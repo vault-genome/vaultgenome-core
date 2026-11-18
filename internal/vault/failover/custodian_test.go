@@ -70,6 +70,10 @@ type quorum struct {
 	// primaryClock, when set, is the primary's clock.
 	words        sentinel.WordSource
 	primaryClock func() time.Time
+	// dealTo, when set before a sentinel with no words starts, is how many
+	// of the policy's custodians it deals to: a primary that does not deal
+	// as the policy says.
+	dealTo int
 	// rest is the standby's restorer, and holder what the standby answers
 	// a custodian that asks what it holds whole (keeper_test.go).
 	rest   *restorer.Restorer
@@ -295,6 +299,9 @@ func (q *quorum) sentinel(ctx context.Context) <-chan sentinel.Result {
 	pubs := make([]escrow.PublicKey, len(q.custodians))
 	for i, c := range q.custodians {
 		pubs[i] = c.escrow.PublicKey()
+	}
+	if q.dealTo > 0 {
+		pubs = pubs[:q.dealTo]
 	}
 	cfg := sentinel.Config{
 		Source: dirSource{q.state}, Outbox: q.outbox, Key: q.sentinelKey, Custody: sentineltest.SilentCustody(q.t, 2, pubs),

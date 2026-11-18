@@ -498,6 +498,7 @@ func TestKeeper_FailuresLeaveNothingHalfDone(t *testing.T) {
 			must(t, os.Chmod(filepath.Join(dir, e.Name()), 0o400))
 		}
 	}
+	k.nextAsk = time.Time{} // the standby may be asked in this pass
 	err = k.Tend(context.Background())
 	for _, f := range files {
 		must(t, os.Chmod(f, 0o600))

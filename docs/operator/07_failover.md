@@ -344,8 +344,8 @@ releases its own share, and the standby assembles the key inside its TEE.
   does: from then on nothing on that host opens those envelopes.
 
   What the standby holds is the standby's to say. Before it destroys a
-  key a generation was dealt to, the custodian asks the standby, under
-  its own signature, which is the newest generation it holds whole
+  key, the custodian asks the standby, under its own signature, which is
+  the newest generation it holds whole
   (`POST /v1/crosscloud/holding` at the standby's endpoint, by the
   transport and the verifier registry a release uses), and takes the
   answer only under the report of the standby's TEE at a measurement the
@@ -355,6 +355,14 @@ releases its own share, and the standby assembles the key inside its TEE.
   than `-ask-standby-every` (30 s). The record of a destruction names
   the standby's word it rests on. And no key is destroyed while the
   operator's stop list stops everything or refuses that standby (§7).
+
+  What a key opens the custodian does not read from its copy of the
+  outbox alone: its own audit log says which shares it holds under
+  which key, and a copy that has lost its oldest records destroys
+  nothing. A key the custodian has no record of a share under is held
+  to open the last generation before the copy begins. A destruction
+  that is on its log and was not carried out — the host stopped between
+  the two — is carried out first at the next start.
 
   The custodian's escrow key goes the same way once the sentinel deals to
   the keys of its words: the file at `key_escrow_path` then holds the
@@ -433,12 +441,18 @@ Four things about a custodian's keys are the operator's to decide:
   dates the primary writes.
 - **Watch how far the standby is behind.** While the standby does not
   hold a later generation whole, or cannot be asked, the custodians
-  destroy nothing a generation was dealt to and keep every key since the
-  generation it last held. That is right — it is what the standby could
+  destroy no key. That is right — it is what the standby could
   still need — and it is also keys kept longer than the policy meant. A
   custodian that goes on logging `no key is destroyed yet` is the sign;
   the cause is the replication of the bundles, or the way from the
   custodians to the standby.
+- **Keep a custodian's copy of the outbox whole.** A copy needs the
+  sentinel's records and the shares files, not the bundles; what
+  replicates it should add files and not remove them. A copy that has
+  lost its oldest records is safe: the custodian keeps the keys of the
+  generations before it for longer, and under `--quarantine` keeps every
+  key until the copy shows a generation older than the quarantine. It
+  is also keys kept longer than the policy meant.
 - **A new policy begins at the escrow keys.** A custodian's word is given
   under one policy, so a sentinel started under the next holds none at
   first. A share it deals to an escrow key the custodian has destroyed

@@ -69,16 +69,21 @@ given release can still open.
   `listen_address`, `tls`), takes its shares between failovers
   (`KEY_SHARE_HELD`), answers the sentinel (`GET /v1/custody/word`), and
   destroys a key (`KEY_SHARE_DESTROYED`) when four things hold: the
-  generations dealt to it are past the policy's `retain_generations`
+  generations it may open are past the policy's `retain_generations`
   (`acpctl failover issue --retain-generations`, two by default) and its
   quarantine by the sentinel's records; the sentinel has dealt to a
-  later key; the generation that followed has been on the custodian's
+  later key; a generation that followed has been on the custodian's
   own log for the quarantine, by its own clock; and the standby has
   said, under its chip's report, that it holds a late enough generation
   whole. For that the custodian asks the standby (`POST
   /v1/crosscloud/holding`, no more often than `-ask-standby-every`), and
-  a standby that is behind, or silent, destroys nothing. No key is
-  destroyed while the operator's stop stands. The custodian's escrow key
+  a standby that is behind, or silent, destroys nothing: no key goes
+  without its word. What a key may open is not read from the
+  custodian's copy of the outbox alone — its own log says which shares
+  it holds under which key — so a copy that has lost its oldest records
+  destroys nothing, and while a copy shows no generation older than the
+  quarantine every key is kept. No key is destroyed while the operator's
+  stop stands. The custodian's escrow key
   of the policy is destroyed with the others; `sagvd identity` then
   prints `"key_escrow_storage": "destroyed"`. Seen on the release
   binaries: three generations, a key for each share, the key of the

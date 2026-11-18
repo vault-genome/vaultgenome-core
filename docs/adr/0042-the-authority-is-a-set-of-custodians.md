@@ -304,29 +304,52 @@ published work this record names where it uses it.
    once, bundles are large and reach the standby later. So nothing is
    destroyed that opens the generation the standby holds whole, the
    `retain_generations` − 1 before it, or any later one, however far
-   behind the standby is. And the policy may distrust what was sealed
-   within its quarantine before the trigger, so nothing sealed since the
-   newest generation older than that quarantine at the sentinel's last
-   word is destroyed either. The rest a custodian destroys, and it
+   behind the standby is. Those before it are counted among the
+   generations the custodian trusts, and by their numbers where its copy
+   of the outbox does not reach that far back. And the policy may
+   distrust what was sealed within its quarantine before the trigger, so
+   nothing sealed since the newest generation older than that quarantine
+   at the sentinel's last word is destroyed either. The rest a custodian destroys, and it
    records `KEY_SHARE_DESTROYED` before it does.
 
    What it destroys is the private key the envelope was dealt to. The
    envelope is in every copy of the outbox and cannot be called back, so
    a share is gone only when nothing opens its envelope. That is why a
    share goes to a key of its own (decision 4). A custodian destroys a
-   key when four things hold: every generation dealt to it is past what
-   the custodian keeps by the sentinel's records; the sentinel has since
-   dealt to a later key of that custodian; the custodian itself first
-   recorded the generation that went to that later key at least the
-   policy's quarantine ago, by its own clock and on its own log; and the
-   standby holds whole a generation late enough that none dealt to the
-   key is among those kept for it. The escrow key of the policy is one
-   of those keys, and goes the same way once the sentinel deals to the
-   keys of words; a key no generation was dealt to opens nothing the
-   standby could need, and waits for no word of it. From then on the
-   custodian, taken whole, gives the shares it still keeps and none of
-   the older ones. A sentinel that deals again to a key its custodian
-   has destroyed is told so in that custodian's word, as a fault.
+   key when four things hold: every generation the key may open is past
+   what the custodian keeps by the sentinel's records; the sentinel has
+   since dealt to a later key of that custodian; the custodian itself
+   first recorded a generation that went to a later key since at least
+   the policy's quarantine ago, by its own clock and on its own log; and
+   the standby holds whole a generation late enough that none the key
+   may open is among those kept for it. No key goes without the
+   standby's word. The escrow key of the policy is one of those keys,
+   and goes the same way once the sentinel deals to the keys of words.
+   From then on the custodian, taken whole, gives the shares it still
+   keeps and none of the older ones. A sentinel that deals again to a
+   key its custodian has destroyed is told so in that custodian's word,
+   as a fault.
+
+   What a key may open is not read from the custodian's copy of the
+   outbox alone. A copy can lose its oldest records — to whoever can
+   write to it, or to a tool that mirrors an outbox whose old
+   generations were removed — and the chain read from it then begins
+   later, as if the keys those records dealt to had been dealt nothing.
+   So a key may open every generation that a record under the
+   sentinel's key in the copy deals to it, trusted or not; every
+   generation the custodian's own log says it holds a share of under
+   that key; and, when neither names one and the copy does not begin at
+   generation 0, the last generation before the copy begins. For the
+   same reason a copy that shows no generation older than the policy's
+   quarantine does not show the one a failover would choose, and while
+   it does not, every key that may open anything is kept. What can only
+   delay a destruction is taken on less than what brings one about.
+
+   A destruction that is on the custodian's log and was not carried out
+   — the custodian stopped between the record and the act — is carried
+   out before anything else at its next pass, whatever its copy of the
+   outbox, the standby and the operator's stop say then: the record
+   stands, on the word it was made on.
 
    What the standby holds is the standby's to say. The custodian asks it
    (`vault-genome/standby-holding-query/v1`), under its own signing key
@@ -347,12 +370,15 @@ published work this record names where it uses it.
    more often than once a second, so that one that asks without pause
    does not keep the others from an answer.
 
-   The first two conditions are read from the sentinel's records, and
-   only from records that are the sentinel's as a failover would hold
-   them: under its key, no newer than its last heartbeat, and under the
-   primary chip's report when the policy pins it. Whoever writes to a
-   custodian's copy of the outbox without the sentinel's key moves
-   nothing. A primary in an attacker's hands does write such records: it
+   That the sentinel has moved on, and how far, is read from the
+   sentinel's records, and only from records that are the sentinel's as
+   a failover would hold them: under its key, no newer than its last
+   heartbeat, and under the primary chip's report when the policy pins
+   it. Whoever writes to a custodian's copy of the outbox without the
+   sentinel's key puts nothing into it that counts, and what such a one
+   takes out of it destroys nothing: the custodian's own log, and the
+   bound above, stand where a record is missing. A primary in an
+   attacker's hands does write such records: it
    can seal many generations at once and date them as it likes, and by
    the records alone the generations sealed before it was taken would be
    past what a custodian keeps at once. The third condition is what it
@@ -389,7 +415,7 @@ published work this record names where it uses it.
 |---|---|---|
 | A generation's key | from its sealing until its generation is past `retain_generations` | by k shares of one sharing: that generation is disclosed; the operator is told by the custodians' records; nothing later depends on it |
 | A share | one sharing: from a dealing to the certificate of the next | one or up to k − 1: nothing is learned; the custodian is held lost and the shares are made anew |
-| A key a custodian's word offers for a share | from the word until every generation dealt to it is past what the custodian keeps, the sentinel has dealt to a later key, the policy's quarantine has passed, by the custodian's clock, since the custodian first recorded the generation that went to that later key, and the standby has said, under its chip's report, that it holds a late enough generation whole | the shares dealt to it, as above |
+| A key a custodian's word offers for a share | from the word until every generation it may open is past what the custodian keeps, the sentinel has dealt to a later key, the policy's quarantine has passed, by the custodian's clock, since the custodian first recorded a generation that went to a later key, and the standby has said, under its chip's report, that it holds a late enough generation whole | the shares dealt to it, as above |
 | A custodian's escrow key in the policy | from its provisioning until the same, for the generations dealt to it before the sentinel held a word; a machine of the reserve keeps its own until it takes a place; never accepted after the custodian's membership | the shares dealt to it, as above |
 | A custodian's signing key | the same | it can sign as that custodian and so stall a re-dealing or lie in one, and be named; it cannot release a share it does not hold or reach a threshold alone; a word also needs the chip's report, so the key alone does not move that custodian's next shares to another machine |
 | The sentinel's key; the operator's key | as today | as ADR 0012 and ADR 0017 say |
@@ -534,10 +560,18 @@ Where it does not rest on a standard, said plainly:
   back to.
 - **A standby that is behind keeps keys alive.** For as long as the
   standby does not hold a later generation whole, or does not answer,
-  the custodians keep every key since the generation it last held. That
-  is the cost of never destroying what it could need, and it is paid in
-  the exposure a destruction was to end: an operator watches how far
-  behind the standby is.
+  the custodians destroy no key. That is the cost of never destroying
+  what it could need, and it is paid in the exposure a destruction was
+  to end: an operator watches how far behind the standby is.
+- **A copy of the outbox that does not begin at generation 0 keeps keys
+  alive.** A custodian whose copy has lost its oldest records keeps the
+  keys of the generations before it until the standby holds whole a
+  generation of the copy late enough, and, under a quarantine, keeps
+  every key until the copy shows a generation older than the
+  quarantine. A chain that begins after generation 0 for another reason
+  — a sentinel started on a standby from its parent (ADR 0041) — is
+  held to the same: a custodian cannot tell the two apart, and is not
+  asked to.
 - **Destruction is of a file.** A custodian destroys a key by overwriting
   and removing the file that holds it, sealed to its chip. A copy of the
   disk taken before — a snapshot, a backup — still holds that file, and
@@ -625,7 +659,8 @@ Where it does not rest on a standard, said plainly:
   destruction rests on: the generation, the time of the answer, the
   measurement it was attested at and the digest of the report.
 - A custodian destroys its escrow key of the policy with the others,
-  once the sentinel deals to the keys of its words. The policy still
+  once the sentinel deals to the keys of its words and the standby has
+  said what it holds. The policy still
   names the custodian by that key's public half, which the record left
   in its place keeps. Whatever else that host opened with the key — an
   escrow envelope beside a bundle, for a gate job or a release by hand —
@@ -732,6 +767,14 @@ released by two signatures, the restore EXACT — needs nothing else.
     to the machine; it changes the policy, and is not done here.
 15. A custodian destroys nothing while the operator's stop stands
     (decision 10).
+16. What a key may open when the custodian's copy of the outbox does not
+    say (decision 9): the custodian's own log of the shares it holds;
+    for a key with no record, the last generation before the copy
+    begins; no key without the standby's word; and every key kept while
+    the copy shows no generation older than the quarantine. It was found
+    by reading the code as first built: a copy whose oldest records were
+    taken out had the custodian destroy, without the standby's word, the
+    keys those records had dealt to.
 
 ## References
 

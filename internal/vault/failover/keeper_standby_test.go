@@ -12,11 +12,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
@@ -73,9 +75,10 @@ func TestKeeper_AStandbyThatIsBehindLosesNothing(t *testing.T) {
 		if w := wordOf(t, k.Word()); !equalGenerations(heldGenerations(w), 0, 1, 2, 3) {
 			t.Fatalf("custodian %d holds %v with the standby at generation 0", i+1, heldGenerations(w))
 		}
-		// Its escrow key of the policy went when the sentinel moved on: no
-		// generation was dealt to it, and it waits for no word.
-		if d := destructions(t, c); len(d) != 1 || len(d[0].Generations) != 0 || d[0].Standby != nil {
+		// Its escrow key of the policy went when the sentinel moved on, and
+		// on the standby's word like any other key: it opens no generation,
+		// and this custodian's copy of the outbox begins at the first.
+		if d := destructions(t, c); len(d) != 1 || len(d[0].Generations) != 0 || d[0].Standby == nil || d[0].Standby.Generation != 0 {
 			t.Fatalf("custodian %d destroyed %+v with the standby at generation 0", i+1, d)
 		}
 		if !strings.Contains(k.waiting, "the standby holds generation 0 whole: what opens it and the 1 before it is kept") {
@@ -282,7 +285,7 @@ func TestKeeper_NothingIsDestroyedUnderTheOperatorsStop(t *testing.T) {
 	c1.stop = revocation.List{Serial: 4}
 	tend(t, k)
 	d := destructions(t, c1)
-	if len(d) != 2 || len(d[0].Generations) != 0 || d[0].Standby != nil || !equalGenerations(d[1].Generations, 0) || d[1].Standby == nil {
+	if len(d) != 2 || len(d[0].Generations) != 0 || d[0].Standby == nil || !equalGenerations(d[1].Generations, 0) || d[1].Standby == nil {
 		t.Fatalf("with the stop lifted: %+v", d)
 	}
 
@@ -373,5 +376,244 @@ func TestKeeper_ReadsTheRecordsOnceForAGeneration(t *testing.T) {
 	must(t, err)
 	if len(trusted) != 3 || k.chainLast != gen2.Generation {
 		t.Fatalf("after generation 2: %d generations, last %d", len(trusted), k.chainLast)
+	}
+}
+
+// A custodian's copy of the outbox is not its memory. Whoever can write to
+// the copy — or a tool that mirrors an outbox whose oldest generations
+// were pruned — takes the oldest records away, and the chain the custodian
+// reads then begins later: by the copy alone, the keys those records dealt
+// to were dealt nothing. No key goes on that. With the standby behind, at
+// a generation the copy no longer has, the custodian takes no word and
+// destroys nothing. When the standby names a generation of the copy, what
+// opens it and the one before it is kept by the generations' numbers: by
+// what the custodian's own log says it holds under a key, and, for a key
+// it has no record of a share under, as if that key had been dealt the
+// last generation before the copy begins.
+func TestKeeper_ACopyThatLostItsOldestRecordsDestroysNothingEarly(t *testing.T) {
+	for name, withheld := range map[string]bool{
+		"the shares were held":        false,
+		"the shares never reached it": true,
+	} {
+		t.Run(name, func(t *testing.T) {
+			q := newQuorum(t)
+			clock := shared_time.NewSystemClock()
+			c1 := q.custodians[0]
+			c1.outbox = t.TempDir()
+			ks := q.keepers(clock)
+			k := ks[0]
+			only := []*Keeper{k, nil, nil}
+			var gen0 sentinel.SealRecord
+			pass := func() {
+				t.Helper()
+				copyOutbox(t, q.outbox, c1.outbox)
+				if withheld && gen0.Custody != nil {
+					// Generation 0's shares never reach this custodian's copy.
+					must(t, os.Remove(filepath.Join(c1.outbox, gen0.Custody.Shares)))
+				}
+				tend(t, k)
+			}
+			pass()
+			q.sentinel(context.Background())
+			gen0 = q.next(only, 1, "weights v1")
+			q.holder.set(func(h *holder) {
+				h.say = func() (sentinel.WholeGeneration, bool) { return wholeOf(gen0), true }
+			})
+			pass()
+			gen1 := q.next(only, 2, "weights v2")
+			pass()
+			gen2 := q.next(only, 3, "weights v3")
+			pass()
+			gen3 := q.next(only, 4, "weights v4")
+			pass()
+			store := q.store(c1)
+			held := func(rec sentinel.SealRecord) bool {
+				key, ok := store.Lookup(rec.Custody.Custodians[0].EscrowKey)
+				return ok && key.Held()
+			}
+			// The standby is at generation 0: the escrow key of the policy,
+			// which nothing was dealt to, is all that went.
+			if d := destructions(t, c1); len(d) != 1 || len(d[0].Generations) != 0 || !held(gen0) || !held(gen1) {
+				t.Fatalf("before the copy lost anything: %+v; the keys of generations 0 and 1 held: %v %v", d, held(gen0), held(gen1))
+			}
+
+			// The copy loses the records of generations 0 and 1, and the
+			// custodian starts again.
+			for _, rec := range []sentinel.SealRecord{gen0, gen1} {
+				must(t, os.Remove(filepath.Join(c1.outbox, sentinel.RecordName(rec.Generation))))
+			}
+			k = q.keeper(1, clock)
+			tend(t, k)
+			if d := destructions(t, c1); len(d) != 1 || !held(gen0) || !held(gen1) {
+				t.Fatalf("with the standby at generation 0, after the copy lost its oldest records: %d destructions %+v; the keys of generations 0 and 1 held: %v %v", len(d), d, held(gen0), held(gen1))
+			}
+			if !strings.Contains(k.waiting, "which is none of the sentinel's generations in this custodian's copy of the outbox") {
+				t.Fatalf("the custodian waits because %q", k.waiting)
+			}
+
+			// The standby holds generation 2, the first the copy still has:
+			// what opens it and generation 1 before it is kept.
+			q.holder.set(func(h *holder) {
+				h.say = func() (sentinel.WholeGeneration, bool) { return wholeOf(gen2), true }
+			})
+			tend(t, k)
+			d := destructions(t, c1)
+			if withheld {
+				// The key generation 0 was dealt to: this custodian has no
+				// record of a share under it, and it may have opened the
+				// generation before the copy begins.
+				if len(d) != 1 || !held(gen0) || !held(gen1) {
+					t.Fatalf("with the standby at generation 2: %+v; held %v %v", d, held(gen0), held(gen1))
+				}
+			} else if len(d) != 2 || !equalGenerations(d[1].Generations, 0) || d[1].Standby == nil || d[1].Standby.Generation != 2 || held(gen0) || !held(gen1) {
+				t.Fatalf("with the standby at generation 2: %+v; held %v %v", d, held(gen0), held(gen1))
+			}
+
+			// It holds generation 3: generation 1's key goes, and the key
+			// this custodian has no record of a share under.
+			q.holder.set(func(h *holder) {
+				h.say = func() (sentinel.WholeGeneration, bool) { return wholeOf(gen3), true }
+			})
+			tend(t, k)
+			d = destructions(t, c1)
+			if len(d) != 3 || held(gen0) || held(gen1) || !held(gen2) || !held(gen3) {
+				t.Fatalf("with the standby at generation 3: %+v; held %v %v %v %v", d, held(gen0), held(gen1), held(gen2), held(gen3))
+			}
+			for _, p := range d {
+				if p.Standby == nil {
+					t.Fatalf("a destruction without the standby's word: %+v", p)
+				}
+			}
+			if withheld && (len(d[1].Generations) != 0 || !equalGenerations(d[2].Generations, 1)) {
+				t.Fatalf("the records of the two destructions: %+v", d[1:])
+			}
+			if !withheld && !equalGenerations(d[2].Generations, 1) {
+				t.Fatalf("the record of the last destruction: %+v", d[2])
+			}
+		})
+	}
+}
+
+// A record that deals to fewer custodians than the policy names is a
+// fault this custodian records, and no more: it has no place in it, and
+// reading it for one stops nothing.
+func TestKeeper_ARecordDealtToFewerCustodiansIsAFaultAndNoMore(t *testing.T) {
+	q := newQuorum(t)
+	q.dealTo = 2
+	c3 := q.custodians[2]
+	k := q.keeper(3, shared_time.NewSystemClock())
+	tend(t, k)
+	q.sentinel(context.Background())
+	q.next(nil, 1, "weights v1")
+	tend(t, k)
+	tend(t, k)
+	if got := kindsOf(c3); got[audit_event.KindCustodyFault] != 1 || got[audit_event.KindKeyShareHeld] != 0 || got[audit_event.KindKeyShareDestroyed] != 0 {
+		t.Fatalf("custodian three's log: %v", got)
+	}
+	if w := wordOf(t, k.Word()); len(w.Faults) != 1 || !strings.Contains(w.Faults[0].Reason, "dealt 2 of 2; the policy's custody is 2 of 3") {
+		t.Fatalf("custodian three's word: %+v", w)
+	}
+}
+
+// A destruction on the custodian's log is carried out before anything
+// else, and whatever its copy of the outbox says: the record stands. Here
+// the copy has lost the sentinel's heartbeat, so nothing in it is trusted
+// and no key is outlived by it.
+func TestKeeper_ARecordedDestructionIsCarriedOutWhateverTheCopySays(t *testing.T) {
+	q := newQuorum(t)
+	clock := shared_time.NewSystemClock()
+	c1 := q.custodians[0]
+	c1.outbox = t.TempDir()
+	ks := q.keepers(clock)
+	k := ks[0]
+	tend(t, k)
+	q.sentinel(context.Background())
+	gen0 := q.next([]*Keeper{k, nil, nil}, 1, "weights v1")
+	copyOutbox(t, q.outbox, c1.outbox)
+	tend(t, k)
+	store := q.store(c1)
+	tag := gen0.Custody.Custodians[0].EscrowKey
+	if key, ok := store.Lookup(tag); !ok || !key.Held() || !equalGenerations(heldGenerations(wordOf(t, k.Word())), 0) {
+		t.Fatalf("the key of generation 0 before its destruction: %+v %v", key, ok)
+	}
+	raw, err := json.Marshal(shareDestroyedPayload{PolicySerial: q.pol.Serial, Sentinel: k.sid, Index: 1, EscrowKey: tag,
+		Generations: []uint64{0}, KeyIDs: []ids.KeyID{ids.KeyID(gen0.KeyID)}, Reason: "recorded by a run that did not finish", DestroyedAt: time.Now().UTC()})
+	must(t, err)
+	_, err = c1.audit.Emit(audit_event.KindKeyShareDestroyed, raw, "", "", "")
+	must(t, err)
+	must(t, os.Remove(filepath.Join(c1.outbox, sentinel.HeartbeatFile)))
+	events, asked := len(c1.audit.Events()), q.holder.asks()
+	again := q.keeper(1, clock)
+	tend(t, again)
+	if key, _ := store.Lookup(tag); key.Held() || len(c1.audit.Events()) != events || q.holder.asks() != asked {
+		t.Fatalf("the destruction on record: key held %v, %d events (were %d), the standby asked %d times", key.Held(), len(c1.audit.Events()), events, q.holder.asks()-asked)
+	}
+	if w := wordOf(t, again.Word()); len(w.Held) != 0 {
+		t.Fatalf("after it the custodian's word holds %v", heldGenerations(w))
+	}
+}
+
+// The policy's quarantine has a failover choose the newest generation older
+// than it, whatever newer ones stand, and a custodian keeps what opens
+// that generation. When its copy of the outbox has lost that generation's
+// record, every generation the copy still shows is within the quarantine:
+// the one a failover would choose is not among them, and the custodian
+// keeps every key that may open anything — whatever the standby holds.
+func TestKeeper_ACopyThatLostTheGenerationAFailoverWouldChooseKeepsItsKey(t *testing.T) {
+	q := newQuorum(t)
+	q.resign(func(p *Policy) { p.QuarantineSeconds = 3600 })
+	var err error
+	q.verifiers, err = q.pol.CustodianVerifiers(simulatedAnchor)
+	must(t, err)
+	// The primary's clock leaps two hours after generation 1.
+	var leap atomic.Int64
+	q.primaryClock = func() time.Time { return time.Now().Add(time.Duration(leap.Load())) }
+	own := shared_time.NewFakeClock(time.Now().UTC())
+	c1 := q.custodians[0]
+	c1.outbox = t.TempDir()
+	ks := q.keepers(own)
+	k := ks[0]
+	only := []*Keeper{k, nil, nil}
+	pass := func() {
+		t.Helper()
+		copyOutbox(t, q.outbox, c1.outbox)
+		tend(t, k)
+	}
+	pass()
+	q.sentinel(context.Background())
+	gen0 := q.next(only, 1, "weights v1")
+	pass()
+	gen1 := q.next(only, 2, "weights v2")
+	pass()
+	leap.Store(int64(2 * time.Hour))
+	q.next(only, 3, "weights v3")
+	pass()
+	q.next(only, 4, "weights v4")
+	pass()
+	own.Step(time.Hour + time.Second)
+	pass()
+	store := q.store(c1)
+	held := func(rec sentinel.SealRecord) bool {
+		key, ok := store.Lookup(rec.Custody.Custodians[0].EscrowKey)
+		return ok && key.Held()
+	}
+	// Generation 1 is the newest older than the quarantine by the
+	// primary's records: a failover would choose it, and its key stays.
+	// Generation 0's has gone, and the escrow key of the policy.
+	if d := destructions(t, c1); len(d) != 2 || held(gen0) || !held(gen1) {
+		t.Fatalf("before the copy lost anything: %+v; the keys of generations 0 and 1 held: %v %v", d, held(gen0), held(gen1))
+	}
+
+	// The copy loses the records of generations 0 and 1: what it still
+	// shows, generations 2 and 3, is within the quarantine.
+	for _, rec := range []sentinel.SealRecord{gen0, gen1} {
+		must(t, os.Remove(filepath.Join(c1.outbox, sentinel.RecordName(rec.Generation))))
+	}
+	k = q.keeper(1, own)
+	tend(t, k)
+	own.Step(time.Minute)
+	tend(t, k)
+	if d := destructions(t, c1); len(d) != 2 || !held(gen1) {
+		t.Fatalf("after the copy lost the generation a failover would choose: %d destructions %+v; its key held: %v", len(d), d, held(gen1))
 	}
 }
