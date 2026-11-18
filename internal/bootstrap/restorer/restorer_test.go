@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -44,6 +45,33 @@ type fixture struct {
 	keys     *keys.InMemoryStore
 	tee      *tee.Simulated
 	r        *Restorer
+	// logs is what the restorer logged.
+	logs *logBuffer
+}
+
+// logBuffer keeps what a restorer logs, for a test that reads it while
+// the restorer runs.
+type logBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *logBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *logBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func (b *logBuffer) Reset() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.buf.Reset()
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -57,6 +85,7 @@ func newFixture(t *testing.T) *fixture {
 		restores: filepath.Join(root, "restored"),
 		keys:     keys.NewInMemoryStore(shared_time.NewSystemClock()),
 		tee:      dest,
+		logs:     &logBuffer{},
 	}
 	f.r = f.open()
 	return f
@@ -68,7 +97,7 @@ func (f *fixture) open() *Restorer {
 		BundleDir: f.bundles, RestoreDir: f.restores,
 		Keys: f.keys, Erase: f.keys.EraseSealing, TEE: f.tee, Kind: tee.ProviderSimulated,
 		Rescan: 20 * time.Millisecond,
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Logger: slog.New(slog.NewTextHandler(f.logs, nil)),
 	})
 	require.NoError(f.t, err)
 	return r

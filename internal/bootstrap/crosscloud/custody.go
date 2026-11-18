@@ -9,13 +9,17 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	krt "github.com/vault-genome/vaultgenome-core/internal/contracts/key_release_token"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 )
 
@@ -44,6 +48,13 @@ import (
 // share, or a refused share, here for.
 const DefaultMaxKeysPerCustodian = 8
 
+// DefaultHoldingEvery is the least time between two answers to one
+// custodian that asks what this destination holds whole. Every answer is
+// a report of the TEE. A custodian asks when it has a key to destroy; one
+// that asks without pause is answered at this pace, and the others at
+// theirs.
+const DefaultHoldingEvery = time.Second
+
 // Custody is the set of custodians a destination takes a genome key's
 // shares from, as the operator's failover policy names it.
 type Custody struct {
@@ -67,6 +78,24 @@ type Custody struct {
 	// refuses the handshake: there is nothing here to assemble. Nil: this
 	// destination names no key and takes the shares of any.
 	Assembling func() (ids.KeyID, error)
+
+	// Whole, when set, has this destination answer a custodian that asks
+	// what it holds whole (decision 9): the newest generation whose seal
+	// record, shares and bundle — with the digest the record names — are
+	// here, or false. A custodian destroys what opens its shares of
+	// earlier generations on the answer, so it is given under the TEE's
+	// report, to a custodian of the policy alone and to its question
+	// alone. PolicySerial, PolicySHA256 and Sentinel are the operator's
+	// policy this destination stands under and the sentinel it names: a
+	// question under another policy is not answered. Nil: no such
+	// question is answered.
+	Whole        func() (sentinel.WholeGeneration, bool, error)
+	PolicySerial uint64
+	PolicySHA256 string
+	Sentinel     string
+	// HoldingEvery is the least time between two answers to one
+	// custodian; zero selects DefaultHoldingEvery.
+	HoldingEvery time.Duration
 }
 
 // checked returns a copy of c that the Receiver keeps, or why c is not a
@@ -85,10 +114,18 @@ func (c *Custody) checked() (*Custody, error) {
 		return bad(fmt.Sprintf("%d custodians under a threshold of %d", len(c.Custodians), c.Threshold))
 	case c.MaxKeys < 0:
 		return bad("MaxKeys must not be negative")
+	case c.HoldingEvery < 0:
+		return bad("HoldingEvery must not be negative")
+	case c.Whole != nil && (c.PolicySerial == 0 || c.PolicySHA256 == "" || c.Sentinel == ""):
+		return bad("a destination that says what it holds whole says it under a policy: its serial, its digest and the sentinel it names")
 	}
-	out := &Custody{Threshold: c.Threshold, Custodians: make(map[ids.KeyID]uint32, len(c.Custodians)), MaxKeys: c.MaxKeys, Assembling: c.Assembling}
+	out := &Custody{Threshold: c.Threshold, Custodians: make(map[ids.KeyID]uint32, len(c.Custodians)), MaxKeys: c.MaxKeys, Assembling: c.Assembling,
+		Whole: c.Whole, PolicySerial: c.PolicySerial, PolicySHA256: c.PolicySHA256, Sentinel: c.Sentinel, HoldingEvery: c.HoldingEvery}
 	if out.MaxKeys == 0 {
 		out.MaxKeys = DefaultMaxKeysPerCustodian
+	}
+	if out.HoldingEvery == 0 {
+		out.HoldingEvery = DefaultHoldingEvery
 	}
 	indices := map[uint32]ids.KeyID{}
 	for kid, index := range c.Custodians {
@@ -118,6 +155,71 @@ func (r *Receiver) custodianOf(kid ids.KeyID, where string) (uint32, error) {
 			fmt.Sprintf("%s: signing key %q is not a custodian's in this destination's failover policy", where, kid), nil)
 	}
 	return index, nil
+}
+
+// custodianKey gives the signing key and the place of the custodian that
+// signs under kid, as the policy names them.
+func (r *Receiver) custodianKey(kid string) (crypto.SuitePublicKey, uint32, bool) {
+	index, ok := r.custody.Custodians[ids.KeyID(kid)]
+	if !ok {
+		return crypto.SuitePublicKey{}, 0, false
+	}
+	vk, err := r.sourceKeys.Resolve(ids.KeyID(kid), keys.PurposeSigningAuthority)
+	if err != nil {
+		return crypto.SuitePublicKey{}, 0, false
+	}
+	return crypto.SuitePublicKey{Suite: vk.Suite, Bytes: vk.PublicKey}, index, true
+}
+
+// HandleHoldingQuery answers a custodian that asks which is the newest
+// generation this destination holds whole (ADR 0042, decision 9). The
+// question is taken only under the signature of a custodian of the
+// policy, under that policy; each custodian is answered no more often
+// than HoldingEvery; and the answer — the policy, who asked, the
+// question's number, the generation — goes out under the TEE's report.
+// Nothing is changed here by a question: what this destination is
+// assembling, and the shares it holds, stay as they are.
+func (r *Receiver) HandleHoldingQuery(raw []byte) ([]byte, error) {
+	c := r.custody
+	if c == nil || c.Whole == nil {
+		return nil, shared_errors.Structural(shared_errors.CodeFieldValueInvalid,
+			"crosscloud.HandleHoldingQuery: this destination takes whole keys from one authority, or was not given what it says of the generations it holds; it answers no such question", nil)
+	}
+	q, err := sentinel.ParseHoldingQuery(raw, sentinel.HoldingQueryCheck{
+		PolicySerial: c.PolicySerial, PolicySHA256: c.PolicySHA256, Sentinel: c.Sentinel, Custodian: r.custodianKey,
+	})
+	if err != nil {
+		return nil, shared_errors.Authority(shared_errors.CodeAttestationDenied,
+			"crosscloud.HandleHoldingQuery: the question is not one of this destination's custodians', under its policy", err)
+	}
+	now := r.clock.Now().UTC()
+	r.mu.Lock()
+	last, asked := r.heldAsked[q.Custodian]
+	if asked && now.Sub(last) < c.HoldingEvery {
+		r.mu.Unlock()
+		return nil, shared_errors.Operational(shared_errors.CodeResourceExhausted,
+			fmt.Sprintf("crosscloud.HandleHoldingQuery: custodian %d was answered %s ago; a custodian is answered once in %s", q.Index, now.Sub(last).Round(time.Millisecond), c.HoldingEvery), nil)
+	}
+	r.heldAsked[q.Custodian] = now
+	r.mu.Unlock()
+
+	whole, ok, err := c.Whole()
+	if err != nil {
+		return nil, shared_errors.Operational(shared_errors.CodeResourceExhausted,
+			"crosscloud.HandleHoldingQuery: what this destination holds could not be read", err)
+	}
+	h := sentinel.Holding{
+		PolicySerial: c.PolicySerial, PolicySHA256: c.PolicySHA256, Sentinel: c.Sentinel,
+		Custodian: q.Custodian, Nonce: q.Nonce, At: now,
+	}
+	if ok {
+		h.Whole = &whole
+	}
+	if h, err = sentinel.AttestHolding(h, r.localTEE, r.kind); err != nil {
+		return nil, shared_errors.Operational(shared_errors.CodeResourceExhausted,
+			"crosscloud.HandleHoldingQuery: the answer could not be put under the TEE's report", err)
+	}
+	return sentinel.EncodeHolding(h)
 }
 
 // name says which key this destination is assembling, for one handshake;

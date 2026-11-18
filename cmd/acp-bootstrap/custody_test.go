@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/bootstrap/crosscloud"
 	cchr "github.com/vault-genome/vaultgenome-core/internal/contracts/cross_cloud_handshake_request"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
+	records "github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
@@ -164,6 +166,54 @@ func TestDaemon_UnderCustody(t *testing.T) {
 	// The key of one authority is nobody's here.
 	if err := handshake(u.authority, u.authKID); err == nil {
 		t.Fatal("a handshake under a key that is no custodian's was answered")
+	}
+
+	// A custodian that asks what this destination holds whole is answered
+	// under its TEE's report and under the operator's policy: nothing yet.
+	raw, err := os.ReadFile(cfg.Custody.PolicyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pol, err := failover.Parse(raw, u.operator.Public(), "operator-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, sid := pol.Sentinel()
+	vk, err := u.custodians[1].Resolve(custodianID(2), keys.PurposeSigningAuthority)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub := crypto.SuitePublicKey{Suite: vk.Suite, Bytes: vk.PublicKey}
+	nonce := bytes.Repeat([]byte{9}, tee.NonceMinBytes)
+	q, err := records.SignHoldingQuery(records.HoldingQuery{
+		PolicySerial: pol.Serial, PolicySHA256: hex.EncodeToString(pol.Digest()), Sentinel: sid,
+		Custodian: string(custodianID(2)), SigningKey: records.SigningKeyDigest(pub), Index: 2, Nonce: nonce, At: time.Now().UTC(),
+	}, pub, func(msg []byte) ([]byte, error) {
+		return u.custodians[1].Sign(custodianID(2), keys.PurposeSigningAuthority, msg)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	question, err := records.EncodeHoldingQuery(q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err = http.Post(r.url+"/v1/crosscloud/holding", "application/json", bytes.NewReader(question))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ = io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("the question of what is held whole: %d %s", resp.StatusCode, body)
+	}
+	chip := u.producer(t)
+	holding, _, err := records.ParseHolding(body, records.HoldingCheck{
+		PolicySerial: pol.Serial, PolicySHA256: hex.EncodeToString(pol.Digest()), Sentinel: sid, Custodian: string(custodianID(2)), Nonce: nonce,
+		Verifier: tee.NewSimulatedVerifier(chip.PublicKey(), measurement), Measurements: []string{hex.EncodeToString(measurement)},
+	})
+	if err != nil || holding.Whole != nil {
+		t.Fatalf("the answer: %+v (%v)", holding, err)
 	}
 }
 

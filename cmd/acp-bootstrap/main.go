@@ -8,6 +8,7 @@ import (
 	"crypto/ed25519"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/pem"
 	"errors"
 	"flag"
@@ -26,6 +27,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/bootstrap/crosscloud"
 	"github.com/vault-genome/vaultgenome-core/internal/bootstrap/restorer"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/awskms"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
@@ -289,8 +291,13 @@ func newDaemon(cfg Config, logger *slog.Logger) (*daemon, error) {
 		// Which key this destination is assembling: the newest generation
 		// its copy of the outbox holds whole, under the policy's sentinel
 		// key (decision 6).
-		sentinelKey, _ := policy.Sentinel()
+		sentinelKey, sentinelID := policy.Sentinel()
 		custody.Assembling = func() (ids.KeyID, error) { return rest.Assembling(sentinelKey) }
+		// And what it answers a custodian that asks what it holds whole,
+		// before that custodian destroys a key (decision 9): the same
+		// generation, under the policy it stands under.
+		custody.Whole = func() (sentinel.WholeGeneration, bool, error) { return rest.Whole(sentinelKey) }
+		custody.PolicySerial, custody.PolicySHA256, custody.Sentinel = policy.Serial, hex.EncodeToString(policy.Digest()), sentinelID
 	}
 	receiver, err = crosscloud.NewReceiver(rcfg)
 	if err != nil {

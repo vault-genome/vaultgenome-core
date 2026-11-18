@@ -6,6 +6,7 @@ package kms
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -267,11 +268,14 @@ func TestHTTPTransport_ReadsTheStandby(t *testing.T) {
 	t.Parallel()
 	var custody string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer tok" || r.Method != http.MethodGet {
+		if r.Header.Get("Authorization") != "Bearer tok" || (r.Method != http.MethodGet) != (r.URL.Path == "/v1/crosscloud/holding") {
 			http.Error(w, "no", http.StatusUnauthorized)
 			return
 		}
 		switch r.URL.Path {
+		case "/v1/crosscloud/holding":
+			question, _ := io.ReadAll(r.Body)
+			_, _ = w.Write(append([]byte("the answer to "), question...))
 		case "/v1/crosscloud/custody":
 			_, _ = w.Write([]byte(custody))
 		case "/v1/genome/outbox":
@@ -305,7 +309,15 @@ func TestHTTPTransport_ReadsTheStandby(t *testing.T) {
 	_, err = tr.FetchOutboxFile(ctx, srv.URL, "gen-000009.seal.json")
 	require.True(t, shared_errors.Is(err, shared_errors.CategoryOperational), "a record the standby does not hold: %v", err)
 
+	// A custodian's question goes as it is and the answer comes back as it
+	// is: the transport reads neither.
+	raw, err = tr.FetchHolding(ctx, srv.URL, []byte("a signed question"))
+	require.NoError(t, err)
+	require.Equal(t, "the answer to a signed question", string(raw))
+
 	stranger := NewHTTPTransport(HTTPTransportConfig{HTTPClient: srv.Client()})
+	_, err = stranger.FetchHolding(ctx, srv.URL, []byte("a signed question"))
+	require.True(t, shared_errors.Is(err, shared_errors.CategoryAuthority))
 	_, err = stranger.FetchAssembling(ctx, srv.URL)
 	require.True(t, shared_errors.Is(err, shared_errors.CategoryAuthority))
 	_, err = stranger.FetchOutboxFile(ctx, srv.URL, "gen-000001.seal.json")

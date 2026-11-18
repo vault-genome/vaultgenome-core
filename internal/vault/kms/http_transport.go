@@ -205,6 +205,16 @@ func (t *HTTPTransport) FetchAssembling(ctx context.Context, endpoint string) (i
 	return view.Assembling, nil
 }
 
+// FetchHolding sends a custodian's signed question — which is the newest
+// generation you hold whole? — to a destination under custody and
+// returns its answer as it came: POST <endpoint>/v1/crosscloud/holding
+// (ADR 0042, decision 9). Neither is read here. The answer carries the
+// report of the destination's TEE over the question's number, and the
+// custodian that asked holds it to that (sentinel.ParseHolding).
+func (t *HTTPTransport) FetchHolding(ctx context.Context, endpoint string, query []byte) ([]byte, error) {
+	return t.postJSON(ctx, joinEndpoint(endpoint, "/v1/crosscloud/holding"), query)
+}
+
 // postJSON is the shared POST + classified-error helper.
 func (t *HTTPTransport) postJSON(ctx context.Context, url string, body []byte) ([]byte, error) {
 	return t.do(ctx, http.MethodPost, url, body)

@@ -198,11 +198,19 @@ type entry struct {
 	signed *receipt.Signed
 }
 
-// indexed caches one bundle file's key ID, keyed by its size and mtime.
+// indexed caches one bundle file's key ID, keyed by its size and mtime,
+// and its digest once it was read for one.
 type indexed struct {
 	size  int64
 	mtime time.Time
 	kid   string // "" when the file is not a readable v3 bundle
+	// sum is the file's SHA-256 (hex), read once for a file of this size
+	// and time; summed says that it was.
+	sum    string
+	summed bool
+	// seen: the file, as it is now, was held to a seal record before; a
+	// file that is not the bundle its record names is said once.
+	seen bool
 }
 
 // Restorer restores released genomes. Construct with New; run Run in a
@@ -458,23 +466,30 @@ func (r *Restorer) scan() map[string]string {
 	return found
 }
 
-// Assembling returns the key of the newest generation this destination
-// holds whole (ADR 0042, decision 6): of the chain of seal records in
-// BundleDir that verify under sentinelKey — the key the operator's policy
-// names — the newest whose key custodians hold in shares, whose shares
-// file stands beside it and is the sharing the record commits to, and
-// whose bundle is here. BundleDir is then a copy of the primary's outbox,
-// records and shares files with the bundles. That key is what a
-// destination under custody tells every custodian it is assembling.
+// Whole returns the newest generation this destination holds whole (ADR
+// 0042, decisions 6 and 9): of the chain of seal records in BundleDir
+// that verify under sentinelKey — the key the operator's policy names —
+// the newest whose key custodians hold in shares, whose shares file stands
+// beside it and is the sharing the record commits to, and whose bundle is
+// here with the digest the record names. BundleDir is then a copy of the
+// primary's outbox, records and shares files with the bundles. A bundle
+// that is here in part, or damaged, is not the generation's bundle: the
+// generation before it is the newest held whole. False when none is.
+//
+// It is what a destination under custody tells every custodian it is
+// assembling, and what it answers a custodian that asks what it holds: a
+// custodian destroys what opens its shares of earlier generations on that
+// answer, so the bundle is read, and not only found. A file is read once
+// for as long as its size and time stay what they were.
 //
 // The record's signature keeps a stray or a stale file from being named.
 // Whether the record carries the primary chip's report at the measurement
 // the policy pins is for each custodian to hold it to, as it holds every
 // generation it releases a share of.
-func (r *Restorer) Assembling(sentinelKey crypto.SuitePublicKey) (ids.KeyID, error) {
+func (r *Restorer) Whole(sentinelKey crypto.SuitePublicKey) (sentinel.WholeGeneration, bool, error) {
 	chain, _, err := sentinel.ReadChain(r.cfg.BundleDir, sentinelKey)
 	if err != nil {
-		return "", fmt.Errorf("restorer: %w", err)
+		return sentinel.WholeGeneration{}, false, fmt.Errorf("restorer: %w", err)
 	}
 	held := r.scan()
 	for i := len(chain) - 1; i >= 0; i-- {
@@ -485,11 +500,67 @@ func (r *Restorer) Assembling(sentinelKey crypto.SuitePublicKey) (ids.KeyID, err
 		if _, err := sentinel.CheckShares(r.cfg.BundleDir, rec); err != nil {
 			continue
 		}
-		if _, ok := held[rec.KeyID]; ok {
-			return ids.KeyID(rec.KeyID), nil
+		path, ok := held[rec.KeyID]
+		if !ok {
+			continue
 		}
+		if sum, first, err := r.digest(path); err != nil || sum != rec.BundleSHA256 {
+			if first {
+				why := fmt.Sprintf("its digest is %s; the seal record of generation %d names %s", sum, rec.Generation, rec.BundleSHA256)
+				if err != nil {
+					why = err.Error()
+				}
+				r.log.Warn("a bundle here is not the one its generation's record names; the generation is not held whole",
+					slog.String("bundle", filepath.Base(path)), slog.String("key_id", rec.KeyID), slog.String("why", why))
+			}
+			continue
+		}
+		return sentinel.WholeGeneration{Generation: rec.Generation, KeyID: rec.KeyID, BundleSHA256: rec.BundleSHA256}, true, nil
 	}
-	return "", fmt.Errorf("restorer: %s holds no generation whole: a bundle, its seal record under the policy's sentinel key, and its shares", r.cfg.BundleDir)
+	return sentinel.WholeGeneration{}, false, nil
+}
+
+// Assembling returns the key of the newest generation this destination
+// holds whole (Whole): what it tells every custodian, under its TEE's
+// quote, that it is assembling. An error when it holds none.
+func (r *Restorer) Assembling(sentinelKey crypto.SuitePublicKey) (ids.KeyID, error) {
+	whole, ok, err := r.Whole(sentinelKey)
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		return "", fmt.Errorf("restorer: %s holds no generation whole: a bundle with the digest its seal record names, that record under the policy's sentinel key, and its shares", r.cfg.BundleDir)
+	}
+	return ids.KeyID(whole.KeyID), nil
+}
+
+// digest returns the SHA-256 (hex) of the bundle file at path, and
+// whether this is the first time the file, as it is now, is asked for.
+// The file is read once for as long as its size and time stay what they
+// were when the reading began: a file that changes while it is read has
+// another size or time afterwards, and is read again.
+func (r *Restorer) digest(path string) (sum string, first bool, err error) {
+	r.scanMu.Lock()
+	defer r.scanMu.Unlock()
+	before, err := os.Stat(path)
+	if err != nil {
+		return "", true, err
+	}
+	c, known := r.index[path]
+	if !known || c.size != before.Size() || !c.mtime.Equal(before.ModTime()) {
+		c = indexed{size: before.Size(), mtime: before.ModTime(), kid: headerKeyID(path)}
+	}
+	first, c.seen = !c.seen, true
+	defer func() { r.index[path] = c }()
+	if c.summed {
+		return c.sum, first, nil
+	}
+	id, err := bundle.Identify(path)
+	if err != nil {
+		return "", first, err
+	}
+	c.sum, c.summed = id.SHA256, true
+	return c.sum, first, nil
 }
 
 func headerKeyID(path string) string {

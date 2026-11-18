@@ -34,6 +34,10 @@ import (
 //	                               shares held, the releases it was
 //	                               assembled from and the shares refused.
 //	                               Nothing in it is secret.
+//	POST /v1/crosscloud/holding   — on such a destination: a custodian's
+//	                               signed question, and under the TEE's
+//	                               report the newest generation held
+//	                               whole (decision 9).
 //
 // All responses are JSON. Errors carry the project's classified
 // envelope:
@@ -89,7 +93,38 @@ func (h *HTTPHandler) Routes() map[string]http.HandlerFunc {
 		"/v1/crosscloud/handshake": h.HandleHandshake,
 		"/v1/crosscloud/token":     h.HandleToken,
 		"/v1/crosscloud/custody":   h.HandleCustody,
+		"/v1/crosscloud/holding":   h.HandleHolding,
 	}
+}
+
+// HandleHolding services POST /v1/crosscloud/holding.
+func (h *HTTPHandler) HandleHolding(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeMethodNotAllowed(w, http.MethodPost)
+		return
+	}
+	if !h.checkBearer(r) {
+		writeClassifiedError(w, http.StatusUnauthorized, shared_errors.Authority(
+			shared_errors.CodeAttestationDenied,
+			"crosscloud.HandleHolding: bearer token missing or invalid",
+			nil,
+		))
+		return
+	}
+	body, err := readBody(r)
+	if err != nil {
+		writeClassifiedError(w, http.StatusBadRequest, err)
+		return
+	}
+	answer, err := h.receiver.HandleHoldingQuery(body)
+	if err != nil {
+		h.log.Warn("crosscloud holding question refused", slog.String("err", err.Error()))
+		writeClassifiedError(w, classifiedErrorStatus(err), err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(answer)
 }
 
 // HandleCustody services GET /v1/crosscloud/custody.

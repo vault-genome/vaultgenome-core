@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -142,6 +143,59 @@ func TestAssembling_TheNewestGenerationHeldWhole(t *testing.T) {
 	got, err = f.r.Assembling(p.key.Public())
 	require.NoError(t, err)
 	require.Equal(t, ids.KeyID(chain[1].KeyID), got)
+
+	// A bundle that is here in part, or damaged, is not its generation's
+	// bundle: its header names the key, and its digest is not the one the
+	// seal record names. The generation before it is the newest held
+	// whole, and that is said once for the file as it is.
+	whole, ok, err := f.r.Whole(p.key.Public())
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, sentinel.WholeGeneration{Generation: 1, KeyID: chain[1].KeyID, BundleSHA256: chain[1].BundleSHA256}, whole)
+	uploaded := filepath.Join(f.bundles, "uploaded.genome")
+	later := time.Now().Add(time.Hour)
+	for name, damaged := range map[string][]byte{
+		"in part": blob[:len(blob)-7],
+		"damaged": append(append([]byte{}, blob[:len(blob)-1]...), blob[len(blob)-1]^0x01),
+	} {
+		require.NoError(t, os.WriteFile(uploaded, damaged, 0o644), name)
+		later = later.Add(time.Hour)
+		require.NoError(t, os.Chtimes(uploaded, later, later))
+		f.logs.Reset()
+		for range 2 {
+			got, err = f.r.Assembling(p.key.Public())
+			require.NoError(t, err, name)
+			require.Equal(t, ids.KeyID(chain[0].KeyID), got, name)
+		}
+		require.Equal(t, 1, strings.Count(f.logs.String(), "is not the one its generation's record names"), name)
+	}
+	// A bundle that cannot be read is not whole either.
+	require.NoError(t, os.WriteFile(uploaded, blob, 0o644))
+	later = later.Add(time.Hour)
+	require.NoError(t, os.Chtimes(uploaded, later, later))
+	if os.Geteuid() != 0 {
+		got, err = f.r.Assembling(p.key.Public())
+		require.NoError(t, err)
+		require.Equal(t, ids.KeyID(chain[1].KeyID), got, "the scan has read its header")
+		f.r.index[uploaded] = indexed{size: int64(len(blob)), mtime: later, kid: chain[1].KeyID}
+		require.NoError(t, os.Chmod(uploaded, 0o000))
+		got, err = f.r.Assembling(p.key.Public())
+		require.NoError(t, err)
+		require.Equal(t, ids.KeyID(chain[0].KeyID), got)
+		require.NoError(t, os.Chmod(uploaded, 0o644))
+	}
+	// What is not there, and what is no file, has no digest.
+	_, _, err = f.r.digest(filepath.Join(f.bundles, "absent.genome"))
+	require.ErrorIs(t, err, os.ErrNotExist)
+	_, _, err = f.r.digest(f.bundles)
+	require.Error(t, err)
+	// Whole again, it is named again.
+	later = later.Add(time.Hour)
+	require.NoError(t, os.Chtimes(uploaded, later, later))
+	got, err = f.r.Assembling(p.key.Public())
+	require.NoError(t, err)
+	require.Equal(t, ids.KeyID(chain[1].KeyID), got)
+	require.NoError(t, os.Remove(uploaded))
 
 	// A generation whose key went to one authority's escrow has no shares
 	// to assemble: the newest one dealt to custodians is named. (The

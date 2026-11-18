@@ -176,6 +176,9 @@ type Receiver struct {
 	assembling []ids.KeyID
 	// named is the key this destination last said it is assembling.
 	named ids.KeyID
+	// heldAsked is when each custodian was last answered what this
+	// destination holds whole, by its signing key ID.
+	heldAsked map[string]time.Time
 }
 
 // pendingKey is one handshake's recipient key, waiting for its token.
@@ -237,6 +240,7 @@ func NewReceiver(cfg Config) (*Receiver, error) {
 		delivered:        make(map[ids.KeyID][32]byte),
 		custody:          custody,
 		assemblies:       make(map[ids.KeyID]*assembly),
+		heldAsked:        make(map[string]time.Time),
 	}
 	if r.clock == nil {
 		r.clock = shared_time.NewSystemClock()
