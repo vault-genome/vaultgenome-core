@@ -6,6 +6,9 @@ package kms
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -194,4 +197,117 @@ func TestConfirmRestore_ARecordOfAKeysReleaseNamesNoShare(t *testing.T) {
 	payload := string(f.auditChain.events[len(f.auditChain.events)-1].Payload)
 	require.NotContains(t, payload, `"custody"`)
 	require.NotContains(t, payload, `"share_used"`)
+}
+
+// A custodian may release its shares of more than one key under one
+// decision; the release it confirms against is the one of the key that
+// was assembled.
+func TestFindAuthorizedReleaseOf(t *testing.T) {
+	t.Parallel()
+	f := makeFixture(t)
+	older, newer := deal(t, "genome-cccccccccccc-g2-dddddddddddd"), deal(t, "genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb")
+	first := releasedShare(t, f, older, 2)
+	second := releasedShare(t, f, newer, 2)
+	require.Equal(t, first.DecisionID, second.DecisionID)
+	require.NotEqual(t, first.TokenID, second.TokenID)
+	events := auditEvents(f)
+
+	got, err := FindAuthorizedReleaseOf(events, first.DecisionID, older.keyID)
+	require.NoError(t, err)
+	require.Equal(t, first.TokenID, got.TokenID, "the release of the older key, though a later release stands under the decision")
+	got, err = FindAuthorizedReleaseOf(events, first.DecisionID, newer.keyID)
+	require.NoError(t, err)
+	require.Equal(t, second.TokenID, got.TokenID)
+	require.Equal(t, f.coord.SigningKeyID(), f.coord.signingKID)
+
+	_, err = FindAuthorizedReleaseOf(events, first.DecisionID, "genome-eeeeeeeeeeee-g1-ffffffffffff")
+	require.ErrorContains(t, err, "records no authorized release of key")
+	require.True(t, shared_errors.Is(err, shared_errors.CategoryAuthority))
+	_, err = FindAuthorizedReleaseOf(events, "dec-never", older.keyID)
+	require.True(t, shared_errors.Is(err, shared_errors.CategoryAuthority), "a key released under another decision")
+	bad := append(events, audit_event.AuditEvent{EventID: "e-bad", Kind: audit_event.KindKeyReleaseAuthorized, Payload: []byte("{")})
+	_, err = FindAuthorizedReleaseOf(bad, first.DecisionID, older.keyID)
+	require.True(t, shared_errors.Is(err, shared_errors.CategoryIntegrity), "a release on the log that does not decode: %v", err)
+}
+
+// One who holds the sentinel's record and not the bundle expects the
+// bundle and the payload the record names, and no tree; an expectation
+// that names no bundle is none.
+func TestConfirmRestore_ExpectedByTheRecordAlone(t *testing.T) {
+	t.Parallel()
+	f := makeFixture(t)
+	d := deal(t, "genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb")
+	rel := releasedShare(t, f, d, 2)
+	f.coord.receipts = &fakeReceipts{signed: sign(t, receiptOfShares(rel, d, another(1), own(f, rel, 2)), f.destProducer)}
+	byRecord := expected()
+	byRecord.TreeSHA256 = ""
+	res, err := f.coord.ConfirmRestore(context.Background(), ConfirmRequest{Release: rel, DestinationEndpoint: "https://dest", KeyID: d.keyID, Expect: byRecord})
+	require.NoError(t, err)
+	require.True(t, res.MatchedOperatorBundle)
+
+	otherBundle := *byRecord
+	otherBundle.BundleSHA256 = strings.Repeat("11", 32)
+	_, err = f.coord.ConfirmRestore(context.Background(), ConfirmRequest{Release: rel, DestinationEndpoint: "https://dest", KeyID: d.keyID, Expect: &otherBundle})
+	require.ErrorContains(t, err, "bundle_sha256")
+	for name, e := range map[string]ExpectedGenome{
+		"no bundle":  {PayloadSHA256: byRecord.PayloadSHA256, TreeSHA256: expected().TreeSHA256},
+		"no payload": {BundleSHA256: byRecord.BundleSHA256},
+		"nothing":    {},
+	} {
+		e := e
+		_, err := f.coord.ConfirmRestore(context.Background(), ConfirmRequest{Release: rel, DestinationEndpoint: "https://dest", KeyID: d.keyID, Expect: &e})
+		require.ErrorContains(t, err, "an expected genome names its bundle and its payload", name)
+		require.True(t, shared_errors.Is(err, shared_errors.CategoryStructural), name)
+	}
+}
+
+// What a custodian reads from a standby beside the release: the key it
+// last said it is assembling, and the outbox's records it holds.
+func TestHTTPTransport_ReadsTheStandby(t *testing.T) {
+	t.Parallel()
+	var custody string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer tok" || r.Method != http.MethodGet {
+			http.Error(w, "no", http.StatusUnauthorized)
+			return
+		}
+		switch r.URL.Path {
+		case "/v1/crosscloud/custody":
+			_, _ = w.Write([]byte(custody))
+		case "/v1/genome/outbox":
+			if r.URL.Query().Get("name") == "gen-000001.seal.json" {
+				_, _ = w.Write([]byte("the record, as it stands"))
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"this destination holds no ` + r.URL.Query().Get("name") + `"}`))
+		}
+	}))
+	defer srv.Close()
+	tr := NewHTTPTransport(HTTPTransportConfig{HTTPClient: srv.Client(), BearerToken: "tok"})
+	ctx := context.Background()
+
+	custody = `{"threshold":2,"assembling":"genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb","keys":[]}`
+	kid, err := tr.FetchAssembling(ctx, srv.URL)
+	require.NoError(t, err)
+	require.Equal(t, ids.KeyID("genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb"), kid)
+	custody = `{"threshold":2,"keys":[]}`
+	kid, err = tr.FetchAssembling(ctx, srv.URL)
+	require.NoError(t, err)
+	require.Empty(t, kid, "a standby that has named no key yet")
+	custody = `{"assembling":`
+	_, err = tr.FetchAssembling(ctx, srv.URL)
+	require.ErrorContains(t, err, "does not decode")
+
+	raw, err := tr.FetchOutboxFile(ctx, srv.URL, "gen-000001.seal.json")
+	require.NoError(t, err)
+	require.Equal(t, "the record, as it stands", string(raw))
+	_, err = tr.FetchOutboxFile(ctx, srv.URL, "gen-000009.seal.json")
+	require.True(t, shared_errors.Is(err, shared_errors.CategoryOperational), "a record the standby does not hold: %v", err)
+
+	stranger := NewHTTPTransport(HTTPTransportConfig{HTTPClient: srv.Client()})
+	_, err = stranger.FetchAssembling(ctx, srv.URL)
+	require.True(t, shared_errors.Is(err, shared_errors.CategoryAuthority))
+	_, err = stranger.FetchOutboxFile(ctx, srv.URL, "gen-000001.seal.json")
+	require.True(t, shared_errors.Is(err, shared_errors.CategoryAuthority))
 }

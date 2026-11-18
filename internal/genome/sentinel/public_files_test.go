@@ -119,3 +119,34 @@ func TestPublicFilesOfAnOutbox(t *testing.T) {
 		t.Fatalf("a directory under a record's name: %v", err)
 	}
 }
+
+// Shares that came from another holder are held to their record before
+// they are in an outbox, as those in it are.
+func TestCheckSharesBytes(t *testing.T) {
+	r := newRig(t)
+	_, pubs := custodianKeys(t, 3)
+	s, err := New(r.custody(2, pubs))
+	must(t, err)
+	r.tickFor(s, 3*time.Second)
+	write(t, filepath.Join(r.state, "adapter.safetensors"), "weights v2")
+	r.tickFor(s, 3*time.Second)
+	chain := r.chain()
+	raw0, err := os.ReadFile(filepath.Join(r.outbox, SharesName(0)))
+	must(t, err)
+	raw1, err := os.ReadFile(filepath.Join(r.outbox, SharesName(1)))
+	must(t, err)
+	if doc, err := CheckSharesBytes(chain[1], raw1); err != nil || doc.KeyID != chain[1].KeyID {
+		t.Fatalf("a generation's own shares: %+v, %v", doc, err)
+	}
+	if _, err := CheckSharesBytes(chain[1], raw0); err == nil || !strings.Contains(err.Error(), "holds shares of key "+chain[0].KeyID) {
+		t.Fatalf("another generation's shares: %v", err)
+	}
+	if _, err := CheckSharesBytes(chain[1], []byte("{")); err == nil {
+		t.Fatal("bytes that are no shares passed")
+	}
+	one := chain[1]
+	one.Custody = nil
+	if _, err := CheckSharesBytes(one, raw1); err == nil || !strings.Contains(err.Error(), "escrowed to one authority") {
+		t.Fatalf("shares for a record of one authority's escrow: %v", err)
+	}
+}
