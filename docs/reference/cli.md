@@ -18,7 +18,7 @@ Usage:
         -destination-endpoint URL {-key-file KID:PATH | -key-escrow ENVELOPE}... [-session-id ID] [-manifest-id ID]
   sagvd crosscloud-confirm -config PATH -decision-id ID -destination-endpoint URL \
         {-bundle PATH | -key-id KID} [-require-gate EQUIVALENT|EXACT] [-wait DURATION]
-  sagvd failover -config PATH -policy POLICY.json -outbox DIR [-standby-outbox DIR] [-poll 2s] [-confirm-wait 15m] [-report PATH]
+  sagvd failover -config PATH -policy POLICY.json -outbox DIR [-standby-outbox DIR] [-poll 2s] [-confirm-wait 15m] [-ask-standby-every 30s] [-report PATH]
   sagvd escrow-provision -config PATH -out SEALED -pub PUBLIC.pem [-recovery-to RECOVERY.pem -recovery-out ENVELOPE] [-stdin]
   sagvd seal-keys -config PATH
   sagvd version

@@ -61,20 +61,24 @@ func TestKeeper_WhatItIsNotStartedOn(t *testing.T) {
 		edit func(*KeeperConfig)
 		want string
 	}{
-		"no outbox":           {func(c *KeeperConfig) { c.Outbox = "" }, "outbox, keys, signing key, TEE, clock and audit log required"},
-		"no keys":             {func(c *KeeperConfig) { c.Keys = nil }, "outbox, keys, signing key, TEE, clock and audit log required"},
-		"no signer":           {func(c *KeeperConfig) { c.Sign = nil }, "outbox, keys, signing key, TEE, clock and audit log required"},
-		"no chip":             {func(c *KeeperConfig) { c.Chip = nil }, "outbox, keys, signing key, TEE, clock and audit log required"},
-		"no chip kind":        {func(c *KeeperConfig) { c.ChipKind = "" }, "outbox, keys, signing key, TEE, clock and audit log required"},
-		"no clock":            {func(c *KeeperConfig) { c.Clock = nil }, "outbox, keys, signing key, TEE, clock and audit log required"},
-		"no audit log":        {func(c *KeeperConfig) { c.Journal = nil }, "outbox, keys, signing key, TEE, clock and audit log required"},
-		"a policy of one":     {func(c *KeeperConfig) { c.Policy = oneAuthority }, "names no custodians"},
-		"a pinned primary":    {func(c *KeeperConfig) { c.Policy = pinned }, "the policy pins the primary's simulated TEE, and no verifier for it was given"},
-		"no custodian":        {func(c *KeeperConfig) { c.Keys = q.store(strangerHost) }, "this authority's escrow key"},
-		"another's key ID":    {func(c *KeeperConfig) { c.SigningKeyID = "custodian-3" }, `this authority signs under "custodian-3"`},
-		"another signing key": {func(c *KeeperConfig) { c.SigningKey = otherKey }, "another signing key for custodian-2"},
-		"another suite's key": {func(c *KeeperConfig) { c.SigningKey.Suite = crypto.SuiteECDSAP384SHA384 }, "another signing key for custodian-2"},
-		"no verifier for it":  {func(c *KeeperConfig) { c.Verifiers = CustodianVerifiers{1: q.verifiers[1]} }, "no verifier for the TEE of custodian 2"},
+		"no outbox":             {func(c *KeeperConfig) { c.Outbox = "" }, "outbox, keys, signing key, TEE, clock and audit log required"},
+		"no keys":               {func(c *KeeperConfig) { c.Keys = nil }, "outbox, keys, signing key, TEE, clock and audit log required"},
+		"no signer":             {func(c *KeeperConfig) { c.Sign = nil }, "outbox, keys, signing key, TEE, clock and audit log required"},
+		"no chip":               {func(c *KeeperConfig) { c.Chip = nil }, "outbox, keys, signing key, TEE, clock and audit log required"},
+		"no chip kind":          {func(c *KeeperConfig) { c.ChipKind = "" }, "outbox, keys, signing key, TEE, clock and audit log required"},
+		"no clock":              {func(c *KeeperConfig) { c.Clock = nil }, "outbox, keys, signing key, TEE, clock and audit log required"},
+		"no audit log":          {func(c *KeeperConfig) { c.Journal = nil }, "outbox, keys, signing key, TEE, clock and audit log required"},
+		"no way to the standby": {func(c *KeeperConfig) { c.Standby = nil }, "the way to the standby, a verifier for its TEE and the stop list required"},
+		"no standby verifier":   {func(c *KeeperConfig) { c.StandbyVerifier = nil }, "the way to the standby, a verifier for its TEE and the stop list required"},
+		"no stop list":          {func(c *KeeperConfig) { c.Stop = nil }, "the way to the standby, a verifier for its TEE and the stop list required"},
+		"a negative pace":       {func(c *KeeperConfig) { c.AskStandbyEvery = -time.Second }, "the time between two questions to the standby must not be negative"},
+		"a policy of one":       {func(c *KeeperConfig) { c.Policy = oneAuthority }, "names no custodians"},
+		"a pinned primary":      {func(c *KeeperConfig) { c.Policy = pinned }, "the policy pins the primary's simulated TEE, and no verifier for it was given"},
+		"no custodian":          {func(c *KeeperConfig) { c.Keys = q.store(strangerHost) }, "this authority's escrow key"},
+		"another's key ID":      {func(c *KeeperConfig) { c.SigningKeyID = "custodian-3" }, `this authority signs under "custodian-3"`},
+		"another signing key":   {func(c *KeeperConfig) { c.SigningKey = otherKey }, "another signing key for custodian-2"},
+		"another suite's key":   {func(c *KeeperConfig) { c.SigningKey.Suite = crypto.SuiteECDSAP384SHA384 }, "another signing key for custodian-2"},
+		"no verifier for it":    {func(c *KeeperConfig) { c.Verifiers = CustodianVerifiers{1: q.verifiers[1]} }, "no verifier for the TEE of custodian 2"},
 		// It holds the others' shares to their words too: a verifier for
 		// each of them, known at the start and not at the first such share.
 		"no verifier for another": {func(c *KeeperConfig) { c.Verifiers = CustodianVerifiers{1: q.verifiers[1], 2: q.verifiers[2]} }, "no verifier for the TEE of custodian 3"},
@@ -210,7 +214,7 @@ func TestKeeper_WhatIsNotTheSentinels(t *testing.T) {
 	gen1.Custody = &custody
 	record(gen1, true)
 	heartbeat(1000, &last, true)
-	must(t, k.Tend())
+	must(t, k.Tend(context.Background()))
 	if !equalGenerations(held(), 0) {
 		t.Fatalf("a generation after the sentinel's last word: the word holds %v", held())
 	}
@@ -218,7 +222,7 @@ func TestKeeper_WhatIsNotTheSentinels(t *testing.T) {
 	record(gen1, false)
 	next := sentinel.Link{Generation: 1, BundleSHA256: gen1.BundleSHA256, SealedAt: gen1.SealedAt}
 	heartbeat(1001, &next, true)
-	must(t, k.Tend())
+	must(t, k.Tend(context.Background()))
 	if !equalGenerations(held(), 0) {
 		t.Fatalf("a record without the chip's report: the word holds %v", held())
 	}
@@ -236,7 +240,7 @@ func TestKeeper_WhatIsNotTheSentinels(t *testing.T) {
 		},
 	} {
 		write()
-		must(t, k.Tend())
+		must(t, k.Tend(context.Background()))
 		if len(held()) != 0 {
 			t.Errorf("%s: the word holds %v", name, held())
 		}
@@ -249,7 +253,7 @@ func TestKeeper_WhatIsNotTheSentinels(t *testing.T) {
 	skipAsRoot(t)
 	heartbeat(1005, &last, true)
 	must(t, os.Chmod(c1.outbox, 0o300))
-	err = k.Tend()
+	err = k.Tend(context.Background())
 	must(t, os.Chmod(c1.outbox, 0o755))
 	wantErr(t, "an outbox that cannot be listed", err, "permission denied")
 }
@@ -289,13 +293,13 @@ func TestKeeper_SharesItCannotTake(t *testing.T) {
 	raw, err := os.ReadFile(shares)
 	must(t, err)
 	must(t, os.Remove(shares))
-	must(t, k.Tend())
+	must(t, k.Tend(context.Background()))
 	if w := wordOf(t, k.Word()); len(w.Held) != 0 || len(w.Faults) != 0 || len(c2.audit.Events()) != 0 {
 		t.Fatalf("shares that have not come: word %+v, %d events", w, len(c2.audit.Events()))
 	}
 	// They come, and the custodian holds its share.
 	must(t, os.WriteFile(shares, raw, 0o644))
-	must(t, k.Tend())
+	must(t, k.Tend(context.Background()))
 	if w := wordOf(t, k.Word()); !equalGenerations(heldGenerations(w), 0) {
 		t.Fatalf("after the shares came the word holds %v", heldGenerations(w))
 	}
@@ -310,14 +314,14 @@ func TestKeeper_SharesItCannotTake(t *testing.T) {
 	other, err := doc.Marshal()
 	must(t, err)
 	must(t, os.WriteFile(filepath.Join(c2.outbox, gen0.Custody.Shares), other, 0o644))
-	must(t, k.Tend())
+	must(t, k.Tend(context.Background()))
 	if reason := fault(k); !strings.Contains(reason, "is not the sharing its record commits to") {
 		t.Fatalf("reason %q", reason)
 	}
 	// A keeper started again finds the fault on its log and records it
 	// once.
 	again := q.keeper(2, clock)
-	must(t, again.Tend())
+	must(t, again.Tend(context.Background()))
 	if kindsOf(c2)[audit_event.KindCustodyFault] != 1 || len(wordOf(t, again.Word()).Faults) != 1 {
 		t.Fatal("a fault on the log was recorded again, or not said")
 	}
@@ -326,7 +330,7 @@ func TestKeeper_SharesItCannotTake(t *testing.T) {
 	was := q.pol
 	q.resign(func(p *Policy) { c := *p.Custody; c.Threshold = 3; p.Custody = &c })
 	k = fresh()
-	must(t, k.Tend())
+	must(t, k.Tend(context.Background()))
 	if reason := fault(k); !strings.Contains(reason, "generation 0: dealt 2 of 3; the policy's custody is 3 of 3") {
 		t.Fatalf("reason %q", reason)
 	}
@@ -348,7 +352,7 @@ func TestKeeper_SharesItCannotTake(t *testing.T) {
 		p.Custody = &c
 	})
 	lost := fresh()
-	must(t, lost.Tend())
+	must(t, lost.Tend(context.Background()))
 	if reason := fault(lost); !strings.Contains(reason, "and no word of it offers another") {
 		t.Fatalf("reason %q", reason)
 	}
@@ -360,7 +364,7 @@ func TestKeeper_SharesItCannotTake(t *testing.T) {
 	sealed, err := os.ReadFile(keyFile)
 	must(t, err)
 	must(t, os.WriteFile(keyFile, []byte("not a key"), 0o600))
-	must(t, k.Tend())
+	must(t, k.Tend(context.Background()))
 	if reason := fault(k); !strings.Contains(reason, "sharekeys: key 0") {
 		t.Fatalf("reason %q", reason)
 	}
@@ -391,13 +395,13 @@ func TestKeeper_FailuresLeaveNothingHalfDone(t *testing.T) {
 	// written. It holds the share; it has no new word to say.
 	dir2 := filepath.Join(c2.dirs[escrow.KeyTag(c2.escrow.PublicKey())], "share-keys")
 	must(t, os.Chmod(dir2, 0o500))
-	err := ks[1].Tend()
+	err := ks[1].Tend(context.Background())
 	must(t, os.Chmod(dir2, 0o700))
 	wantErr(t, "no key can be made for the next share", err, "permission denied")
 	if kindsOf(c2)[audit_event.KindKeyShareHeld] != 1 || len(wordOf(t, ks[1].Word()).Held) != 0 {
 		t.Fatalf("custodian two: log %v, word %+v", kindsOf(c2), wordOf(t, ks[1].Word()))
 	}
-	must(t, ks[1].Tend())
+	must(t, ks[1].Tend(context.Background()))
 	if w := wordOf(t, ks[1].Word()); !equalGenerations(heldGenerations(w), 0) {
 		t.Fatalf("custodian two's word holds %v", heldGenerations(w))
 	}
@@ -415,7 +419,7 @@ func TestKeeper_FailuresLeaveNothingHalfDone(t *testing.T) {
 	lostCfg = withAudit(lostCfg, c2.audit)
 	lost, err := NewKeeper(lostCfg)
 	must(t, err)
-	must(t, lost.Tend())
+	must(t, lost.Tend(context.Background()))
 	if w := wordOf(t, lost.Word()); len(w.Faults) != 1 || !strings.Contains(w.Faults[0].Reason, "which this custodian has no record of") {
 		t.Fatalf("the word of a custodian that lost its keys: %+v", w)
 	}
@@ -439,12 +443,12 @@ func TestKeeper_FailuresLeaveNothingHalfDone(t *testing.T) {
 	must(t, err)
 	q.words.(*keeperWords).answer(q.pol.Custody.Custodians[0].Endpoint, k)
 	q.words.(*keeperWords).answer(q.pol.Custody.Custodians[1].Endpoint, nil)
-	wantErr(t, "a log that cannot be written", k.Tend(), "the log is full")
+	wantErr(t, "a log that cannot be written", k.Tend(context.Background()), "the log is full")
 	if len(k.held) != 0 || len(c1.audit.Events()) != 0 {
 		t.Fatalf("a share whose record could not be written is held: %v", k.held)
 	}
 	broken = false
-	must(t, k.Tend())
+	must(t, k.Tend(context.Background()))
 	if w := wordOf(t, k.Word()); !equalGenerations(heldGenerations(w), 0) {
 		t.Fatalf("once the log could be written the word holds %v", heldGenerations(w))
 	}
@@ -455,15 +459,15 @@ func TestKeeper_FailuresLeaveNothingHalfDone(t *testing.T) {
 	gen1 := q.next([]*Keeper{k, nil, nil}, 2, "weights v2")
 	chip, sign := k.cfg.Chip, k.cfg.Sign
 	k.cfg.Chip = silentChip{}
-	wantErr(t, "a chip that does not quote", k.Tend(), "custodian 1's word")
+	wantErr(t, "a chip that does not quote", k.Tend(context.Background()), "custodian 1's word")
 	k.cfg.Chip = chip
 	k.cfg.Sign = func([]byte) ([]byte, error) { return nil, errors.New("the signing key is gone") }
-	wantErr(t, "a key that does not sign", k.Tend(), "the signing key is gone")
+	wantErr(t, "a key that does not sign", k.Tend(context.Background()), "the signing key is gone")
 	k.cfg.Sign = sign
 	if got := wordOf(t, k.Word()); got.Seq != said || !equalGenerations(heldGenerations(got), 0) {
 		t.Fatalf("a word that could not be said replaced the one before: %+v", got)
 	}
-	must(t, k.Tend())
+	must(t, k.Tend(context.Background()))
 	if got := wordOf(t, k.Word()); !equalGenerations(heldGenerations(got), 0, 1) {
 		t.Fatalf("the word holds %v", heldGenerations(got))
 	}
@@ -473,7 +477,7 @@ func TestKeeper_FailuresLeaveNothingHalfDone(t *testing.T) {
 	dir := filepath.Join(c1.dirs[escrow.KeyTag(c1.escrow.PublicKey())], "share-keys")
 	gen2 := q.next([]*Keeper{k, nil, nil}, 3, "weights v3")
 	must(t, os.Chmod(dir, 0o500))
-	err = k.Tend()
+	err = k.Tend(context.Background())
 	must(t, os.Chmod(dir, 0o700))
 	wantErr(t, "a directory of keys that cannot be written", err, "permission denied")
 
@@ -494,13 +498,13 @@ func TestKeeper_FailuresLeaveNothingHalfDone(t *testing.T) {
 			must(t, os.Chmod(filepath.Join(dir, e.Name()), 0o400))
 		}
 	}
-	err = k.Tend()
+	err = k.Tend(context.Background())
 	for _, f := range files {
 		must(t, os.Chmod(f, 0o600))
 	}
 	wantErr(t, "a key that cannot be destroyed", err, "destroy key")
 	destroyed := kindsOf(c1)[audit_event.KindKeyShareDestroyed]
-	must(t, k.Tend())
+	must(t, k.Tend(context.Background()))
 	if key, _ := store.Lookup(due.Tag); key.Held() {
 		t.Fatal("the key was not destroyed once its file could be overwritten")
 	}
@@ -564,7 +568,7 @@ func TestCustodyMatches_TheKeysOfWords(t *testing.T) {
 	wantErr(t, "another custodian's word", edited(func(_ *sentinel.Custody, d *escrow.Shares) { d.Shares[1].Word = d.Shares[0].Word }), "the word beside it is not custodian 2's")
 	wantErr(t, "a word that is none", edited(func(_ *sentinel.Custody, d *escrow.Shares) { d.Shares[1].Word = []byte("{}") }), "the word beside it is not custodian 2's")
 	// Custodian two's own later word offers another key than the share went to.
-	must(t, ks[1].Tend())
+	must(t, ks[1].Tend(context.Background()))
 	later := ks[1].Word()
 	wantErr(t, "a word that offers another key", edited(func(_ *sentinel.Custody, d *escrow.Shares) { d.Shares[1].Word = later }), "the word beside it offers")
 	// Another sentinel's word, and no verifier for the custodian's chip.

@@ -1,11 +1,11 @@
 # ADR 0042 — The authority is a set of custodians: a genome key in shares, released by two of them, and a lost custodian replaced by the rest
 
-- **Status:** Proposed (2026-11-18) — decided; of the steps under "Implementation", 1 to 8 are in the tree: the shares, the policy, the word a custodian gives the sentinel that it holds its share, the heartbeat that names what each holds, a key for each share and its destruction, the release by two custodians, the standby that checks and combines, and all of it on the release binaries. One condition of decision 9 is not in the tree yet: a custodian does not ask what the standby holds whole. With a standby whose copy of the outbox is behind by more generations than a custodian keeps, a custodian therefore destroys what opens the last generation that standby could restore — seen on the release binaries on 2026-11-18. Until that condition is in, custody with destruction is not to be run where a model matters. Not in the tree either: everything of decision 8. This line changes with the steps
+- **Status:** Proposed (2026-11-18) — decided; of the steps under "Implementation", 1 to 8 are in the tree: the shares, the policy, the word a custodian gives the sentinel that it holds its share, the heartbeat that names what each holds, a key for each share and its destruction on the standby's word, the release by two custodians, the standby that checks and combines, and all of it on the release binaries. Not in the tree yet: the run on real chips (step 9) and everything of decision 8. This line changes with the steps
 - **Date:** 2026-11-18
 - **Deciders:** Serhii Nikolaichuk, Rodion Sorokin
 - **Extends:** ADR 0010 (the operator's stop), ADR 0011 (key escrow), ADR 0012 (the sentinel and the failover policy), ADR 0017 (the chip's word over every record), ADR 0029 and ADR 0030 (the KEM suites; the FIPS build), ADR 0032 (the protocols in ProVerif), ADR 0041 (a standby goes on by itself)
 - **Supersedes in part:** ADR 0016 — its consequence "Automatic re-provisioning is not offered" and its alternative "Threshold custody can wrap the same envelope later". How a custodian's own keys are sealed to its host (ADR 0016, 0022, 0037, 0038) stands
-- **Amends:** the seal record (`vault-genome/seal-record/v2`: the custody of the key); the sentinel's heartbeat (`vault-genome/heartbeat/v2`: what each custodian holds); a custodian's word to the sentinel (`vault-genome/custody-word/v1`); what stands beside a bundle in place of one escrow envelope (`vault-genome/key-shares/v1`); the failover policy (`vault-genome/failover-policy/v3`: the custodians, the threshold, the reserve); the key release token (a share as a purpose); the restore receipt (the releases it used); `sagvd failover` (a custodian); `acp-bootstrap` (it verifies and combines); `acpctl`; the audit log (new kinds)
+- **Amends:** the seal record (`vault-genome/seal-record/v2`: the custody of the key); the sentinel's heartbeat (`vault-genome/heartbeat/v2`: what each custodian holds); a custodian's word to the sentinel (`vault-genome/custody-word/v1`); a custodian's question to the standby and the standby's word of what it holds whole (`vault-genome/standby-holding-query/v1`, `vault-genome/standby-holding/v1`); what stands beside a bundle in place of one escrow envelope (`vault-genome/key-shares/v1`); the failover policy (`vault-genome/failover-policy/v3`: the custodians, the threshold, the reserve); the key release token (a share as a purpose); the restore receipt (the releases it used); `sagvd failover` (a custodian); `acp-bootstrap` (it verifies and combines); `acpctl`; the audit log (new kinds)
 
 ## Context
 
@@ -185,10 +185,14 @@ published work this record names where it uses it.
    primary is lost they can differ by a generation; custodians that each
    released the share of their own newest generation could give the
    standby shares of two keys and no key. So the standby restores the
-   newest generation it holds whole — the bundle, the seal record under
-   the policy's sentinel key, and the shares that record commits to — and
-   for which k custodians release a share. Its answer to a custodian's
-   handshake names the key it is assembling, and its chip's quote commits
+   newest generation it holds whole — the seal record under the policy's
+   sentinel key, the shares that record commits to, and the bundle, with
+   the digest that record names — and for which k custodians release a
+   share. A bundle that is here in part, or damaged, is not its
+   generation's bundle, and the generation before it is the newest held
+   whole: the standby names nothing it could not restore. Its answer to
+   a custodian's handshake names the key it is assembling, and its
+   chip's quote commits
    to the name with the handshake key, so that the name is the attested
    standby's own; a custodian releases its share of that key when the
    generation passes its own checks — the seal record under the policy's
@@ -294,26 +298,54 @@ published work this record names where it uses it.
    A custodian keeps what opens its shares of the newest generations, as
    many as the policy's `retain_generations` says (two unless it says
    otherwise), and of every generation a failover under the policy could
-   still choose: the policy may distrust what was sealed within its
-   quarantine before the trigger, so nothing sealed since the newest
-   generation older than that quarantine at the sentinel's last word is
-   destroyed, however many generations that is. The rest it destroys,
-   and it records `KEY_SHARE_DESTROYED` before it does.
+   still choose. A failover restores the newest generation the standby
+   holds whole (decision 6), and a standby's copy of the outbox can be
+   behind: records and shares are small and reach the custodians at
+   once, bundles are large and reach the standby later. So nothing is
+   destroyed that opens the generation the standby holds whole, the
+   `retain_generations` − 1 before it, or any later one, however far
+   behind the standby is. And the policy may distrust what was sealed
+   within its quarantine before the trigger, so nothing sealed since the
+   newest generation older than that quarantine at the sentinel's last
+   word is destroyed either. The rest a custodian destroys, and it
+   records `KEY_SHARE_DESTROYED` before it does.
 
    What it destroys is the private key the envelope was dealt to. The
    envelope is in every copy of the outbox and cannot be called back, so
    a share is gone only when nothing opens its envelope. That is why a
    share goes to a key of its own (decision 4). A custodian destroys a
-   key when three things hold: every generation dealt to it is past what
-   the custodian keeps; the sentinel has since dealt to a later key of
-   that custodian; and the custodian itself first recorded the generation
-   that went to that later key at least the policy's quarantine ago, by
-   its own clock and on its own log. The escrow key of the policy is one
+   key when four things hold: every generation dealt to it is past what
+   the custodian keeps by the sentinel's records; the sentinel has since
+   dealt to a later key of that custodian; the custodian itself first
+   recorded the generation that went to that later key at least the
+   policy's quarantine ago, by its own clock and on its own log; and the
+   standby holds whole a generation late enough that none dealt to the
+   key is among those kept for it. The escrow key of the policy is one
    of those keys, and goes the same way once the sentinel deals to the
-   keys of words. From then on the custodian, taken whole, gives the
-   shares it still keeps and none of the older ones. A sentinel that
-   deals again to a key its custodian has destroyed is told so in that
-   custodian's word, as a fault.
+   keys of words; a key no generation was dealt to opens nothing the
+   standby could need, and waits for no word of it. From then on the
+   custodian, taken whole, gives the shares it still keeps and none of
+   the older ones. A sentinel that deals again to a key its custodian
+   has destroyed is told so in that custodian's word, as a fault.
+
+   What the standby holds is the standby's to say. The custodian asks it
+   (`vault-genome/standby-holding-query/v1`), under its own signing key
+   and with a number of its own, at the endpoint the policy gives for the
+   standby; the standby answers a custodian of its policy, and no one
+   else, with the newest generation it holds whole
+   (`vault-genome/standby-holding/v1`) — the policy, who asked, the
+   number, the generation, its key and the digest of its bundle — under
+   the report of its TEE. The custodian takes the answer only with that
+   report at a measurement the policy pins for the standby, under its
+   own policy, to itself and to its number, and only when the generation
+   named is one of the sentinel's it holds a trusted record of: the same
+   key, the same bundle. A standby that does not answer, holds nothing
+   whole, or names a generation the custodian does not know destroys
+   nothing: the keys stay. The record of a destruction names the word it
+   rests on. A custodian asks only when a key is otherwise due, and no
+   more often than it is set to; the standby answers each custodian no
+   more often than once a second, so that one that asks without pause
+   does not keep the others from an answer.
 
    The first two conditions are read from the sentinel's records, and
    only from records that are the sentinel's as a failover would hold
@@ -328,13 +360,18 @@ published work this record names where it uses it.
    custodian's log and by the custodian's clock. So what was sealed
    before the primary was taken stays with the custodians for the
    policy's quarantine after they first see what followed it, whatever
-   the primary writes. Destruction is the one thing here that cannot be
-   undone, and it is the custodian's own act on its own evidence.
+   the primary writes. The fourth is not the primary's to say at all.
+   Destruction is the one thing here that cannot be undone, and it is
+   the custodian's own act on its own evidence and the standby's word.
 
 10. **Only a person stops it.** Every custodian applies the operator's
     stop list (ADR 0010) before every release and before every step of a
     replacement. A release needs k custodians, so a stop that has reached
-    n − k + 1 of them stops every release.
+    n − k + 1 of them stops every release. And a custodian destroys no
+    key while the stop list it holds stops everything, or refuses the
+    standby whose word the destruction would rest on: the list is read
+    anew before every destruction, and one that cannot be read destroys
+    nothing. What a stop finds is still there when it is lifted.
 
 ### Functions that need more than one party (NIST SP 800-152 FR 6.98–6.99)
 
@@ -352,7 +389,7 @@ published work this record names where it uses it.
 |---|---|---|
 | A generation's key | from its sealing until its generation is past `retain_generations` | by k shares of one sharing: that generation is disclosed; the operator is told by the custodians' records; nothing later depends on it |
 | A share | one sharing: from a dealing to the certificate of the next | one or up to k − 1: nothing is learned; the custodian is held lost and the shares are made anew |
-| A key a custodian's word offers for a share | from the word until every generation dealt to it is past what the custodian keeps, the sentinel has dealt to a later key, and the policy's quarantine has passed, by the custodian's clock, since the custodian first recorded the generation that went to that later key | the shares dealt to it, as above |
+| A key a custodian's word offers for a share | from the word until every generation dealt to it is past what the custodian keeps, the sentinel has dealt to a later key, the policy's quarantine has passed, by the custodian's clock, since the custodian first recorded the generation that went to that later key, and the standby has said, under its chip's report, that it holds a late enough generation whole | the shares dealt to it, as above |
 | A custodian's escrow key in the policy | from its provisioning until the same, for the generations dealt to it before the sentinel held a word; a machine of the reserve keeps its own until it takes a place; never accepted after the custodian's membership | the shares dealt to it, as above |
 | A custodian's signing key | the same | it can sign as that custodian and so stall a re-dealing or lie in one, and be named; it cannot release a share it does not hold or reach a threshold alone; a word also needs the chip's report, so the key alone does not move that custodian's next shares to another machine |
 | The sentinel's key; the operator's key | as today | as ADR 0012 and ADR 0017 say |
@@ -411,6 +448,13 @@ Where it does not rest on a standard, said plainly:
   cannot be called back leaves this way to meet it, and it is the usual
   one of protocols that keep old traffic secret after a later compromise.
   The models of step 6 are of it.
+- The standby's word of what it holds whole, on which every destruction
+  of a key a generation was dealt to waits, is in no standard read for
+  this record either. The standard gives the requirement — a key is
+  destroyed as soon as it is no longer required (NIST SP 800-57 Part 1
+  §8.3.4) — and a key is required for as long as the generation it opens
+  may be the last the standby could restore. How a custodian learns
+  that it is not is ours; the models of step 6, part six, are of it.
 - PCI PIN's custodians are people. Ours are machines that have attested.
   Its principles are kept; conformance to it is not claimed for them.
 - A confidential VM is not a secure cryptographic device in PCI's sense,
@@ -469,6 +513,31 @@ Where it does not rest on a standard, said plainly:
   such a primary cannot make the custodians destroy what opens the
   earlier generations sooner than the quarantine, so the operator, with
   a new policy, still has them to choose.
+- **What the standby's word is held to.** The report says that a machine
+  at a measurement the policy pins for the standby made the answer, to
+  this question and not an earlier one. Which machine it was, the
+  certificate of the endpoint says, and nothing else here: a machine of
+  the standby's image in other hands answers truly for its own disk.
+  A party that holds a certificate the custodians accept for the
+  standby's endpoint and can start that image on a genuine chip can so
+  have the custodians destroy keys the standby still needs (the models
+  of step 6, part six). It is the party that at a failover would be
+  given the custodians' shares in the standby's place: a standby is
+  named to a custodian by its endpoint and its measurement for both.
+  Question 14 is about naming it by a key made on its chip.
+- **Whole when it was read.** The standby reads a bundle once and holds
+  that digest for as long as the file's size and time stay what they
+  were. A bundle that rots on the standby's disk afterwards is found at
+  the restore, by the bundle's own authentication, and not before.
+  `retain_generations` of two or more keeps the generation before it
+  openable; the operator who has it at one has no generation to fall
+  back to.
+- **A standby that is behind keeps keys alive.** For as long as the
+  standby does not hold a later generation whole, or does not answer,
+  the custodians keep every key since the generation it last held. That
+  is the cost of never destroying what it could need, and it is paid in
+  the exposure a destruction was to end: an operator watches how far
+  behind the standby is.
 - **Destruction is of a file.** A custodian destroys a key by overwriting
   and removing the file that holds it, sealed to its chip. A copy of the
   disk taken before — a snapshot, a backup — still holds that file, and
@@ -547,6 +616,14 @@ Where it does not rest on a standard, said plainly:
   an older generation's bundle can no longer be opened once its shares
   are destroyed. An operator who needs older generations to open raises
   the number, and every re-dealing then covers that many keys.
+- The standby gains a duty and a question to answer: it reads every
+  bundle once, to hold it to its seal record's digest before it says
+  that it holds the generation whole, and it answers the custodians of
+  its policy under its chip's report (`POST /v1/crosscloud/holding`). A
+  custodian gains a way to the standby between failovers; it had one at
+  a failover. `KEY_SHARE_DESTROYED` names the standby's word a
+  destruction rests on: the generation, the time of the answer, the
+  measurement it was attested at and the digest of the report.
 - A custodian destroys its escrow key of the policy with the others,
   once the sentinel deals to the keys of its words. The policy still
   names the custodian by that key's public half, which the record left
@@ -589,9 +666,9 @@ released by two signatures, the restore EXACT — needs nothing else.
 | 3 | The package of shares, `internal/genome/keyshare`: Shamir over the scalars of P-384, Pedersen's commitments, H from RFC 9380, constant time | RFC 9591's vectors on P-256 for the field arithmetic, RFC 9380's for H; every k of n give the key and k − 1 leave every key equally likely, exhaustively on small fields for 2 of 3 and 3 of 5; a second reader in Python (`tools/keyshare/reader.py`) on recorded sharings, in the `differential` workflow |
 | 4 | The sentinel and `acpctl genome seal` deal shares (`--custodian-key`, `--threshold`); `key-shares/v1`; seal record v2 | package tests: every pair of three custodians opens what was sealed and one does not; the shares in the outbox held to the signed record; the chip's report over the commitments; what a sentinel wrote before this record read and written again to the byte (`testdata/sentinel-v1-documents.json`); one authority releasing no key held in shares |
 | 5 | Policy v3: the threshold, the custodians, the reserve, and what a set is held to; `acpctl failover issue` takes each machine from the file `sagvd identity` printed on it | package tests: the section under the operator's signature; each refusal by name, when the policy is signed and when it is read; the recorded v1 and v2 policies read to the digests their failovers were recorded under; `sagvd failover` refusing such a policy before it unseals a key |
-| 6 | A custodian holds its share and says so in a word its chip quotes, naming the key of its next share; the sentinel deals to that key, and its heartbeat names what each custodian holds; a custodian destroys the keys the policy no longer has it keep; a custodian releases its share | ProVerif, the word: eight models, forty verdicts (`formal/README.md`, part five); package tests |
-| 7 | The standby checks, combines, and names the releases; receipt v2 | package tests |
-| 8 | On the release binaries: the plan's acceptance and the refusals — one custodian alone, two shares from one custodian, a spoiled share named | `test/integration` |
+| 6 | A custodian holds its share and says so in a word its chip quotes, naming the key of its next share; the sentinel deals to that key, and its heartbeat names what each custodian holds; a custodian destroys the keys the policy no longer has it keep, on the standby's word that it holds a later generation whole and never under the operator's stop; a custodian releases its share | ProVerif, the word of a custodian: eight models, forty verdicts (`formal/README.md`, part five); the word of the standby: six models, twenty-five verdicts (part six); package tests |
+| 7 | The standby checks, combines, and names the releases; receipt v2; it holds a generation whole only with the bundle's digest, and says under its chip's report what it holds | package tests |
+| 8 | On the release binaries: the plan's acceptance and the refusals — one custodian alone, two shares from one custodian, a spoiled share named; and of step 6: a key for each share and the old keys destroyed, a standby that is behind losing nothing, and a standby that catches up letting the keys go | `test/integration` |
 | 9 | The kit `scripts/hardware-test/authority-quorum`, part one, on real chips | the kit's checks |
 | 10 | ProVerif: the replacement — an attacker's machine does not become a custodian; one custodian does not change the set; an old share with a new one opens nothing | `make formal-check` |
 | 11 | The replacement: heartbeats, loss, re-dealing, the certificate | package tests; every interleaving and every crash point for three custodians keeps k valid shares of one sharing with working custodians; ten losses in a row |
@@ -645,6 +722,16 @@ released by two signatures, the restore EXACT — needs nothing else.
     would take that from a primary whose sentinel key is taken, and
     custodians whose first sights fall on either side of the bound would
     then choose different generations; it is not done here.
+14. The fourth condition of a destruction: the standby's word of what it
+    holds whole, the bound kept for it — the generation it names and
+    `retain_generations` − 1 before it — and that a standby that is
+    silent destroys nothing. And the limit it has: the report names the
+    program and the endpoint's certificate the machine. Naming the
+    standby in the policy by a key made and sealed on its chip, as ADR
+    0041 names a standby's sentinel, would bind the word, and a release,
+    to the machine; it changes the policy, and is not done here.
+15. A custodian destroys nothing while the operator's stop stands
+    (decision 10).
 
 ## References
 

@@ -5,8 +5,10 @@ package failover
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -54,8 +56,89 @@ func (k *keeperWords) answer(endpoint string, kp *Keeper) {
 	k.keepers[endpoint] = kp
 }
 
+// holder is the standby as a custodian asks it what it holds whole: the
+// rig's standby chip, the policy as it stands, and the restorer's word —
+// or what a test has it say.
+type holder struct {
+	q *quorum
+
+	mu    sync.Mutex
+	asked int
+	// say, when set, is what the standby holds whole in place of the
+	// restorer's word; fail, what its endpoint answers in place of an
+	// answer; edit changes the answer before the chip quotes it, and
+	// after changes it once it is quoted.
+	say   func() (sentinel.WholeGeneration, bool)
+	fail  error
+	edit  func(*sentinel.Holding)
+	after func(*sentinel.Holding)
+}
+
+// set changes what the holder answers, under its lock.
+func (h *holder) set(change func(h *holder)) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	change(h)
+}
+
+func (h *holder) asks() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.asked
+}
+
+func (h *holder) FetchHolding(_ context.Context, endpoint string, raw []byte) ([]byte, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.asked++
+	q := h.q
+	if h.fail != nil {
+		return nil, h.fail
+	}
+	if endpoint != q.pol.Standby.Endpoint {
+		return nil, fmt.Errorf("asked at %s; the policy's standby is at %s", endpoint, q.pol.Standby.Endpoint)
+	}
+	_, sid := q.pol.Sentinel()
+	digest := hex.EncodeToString(q.pol.Digest())
+	query, err := sentinel.ParseHoldingQuery(raw, sentinel.HoldingQueryCheck{PolicySerial: q.pol.Serial, PolicySHA256: digest, Sentinel: sid,
+		Custodian: func(kid string) (crypto.SuitePublicKey, uint32, bool) {
+			for _, m := range q.pol.Custody.Custodians {
+				if m.SigningKeyID == kid {
+					return m.SigningKey(), m.Index, true
+				}
+			}
+			return crypto.SuitePublicKey{}, 0, false
+		}})
+	if err != nil {
+		return nil, err
+	}
+	answer := sentinel.Holding{PolicySerial: q.pol.Serial, PolicySHA256: digest, Sentinel: sid, Custodian: query.Custodian, Nonce: query.Nonce, At: time.Now().UTC()}
+	whole, ok, err := q.rest.Whole(q.sentinelKey.Public())
+	if h.say != nil {
+		err = nil
+		whole, ok = h.say()
+	}
+	if err != nil {
+		return nil, err
+	}
+	if ok {
+		answer.Whole = &whole
+	}
+	if h.edit != nil {
+		h.edit(&answer)
+	}
+	if answer, err = sentinel.AttestHolding(answer, q.standby, tee.ProviderSimulated); err != nil {
+		return nil, err
+	}
+	if h.after != nil {
+		h.after(&answer)
+	}
+	return sentinel.EncodeHolding(answer)
+}
+
 // keeperConfig is custodian i's keeper as `sagvd failover` wires it on
-// its host: its keys, its signing key, its chip and its own audit log.
+// its host: its keys, its signing key, its chip and its own audit log,
+// the way to the standby and the operator's stop list.
 func (q *quorum) keeperConfig(i int, clock shared_time.Clock) KeeperConfig {
 	q.t.Helper()
 	c := q.custodians[i-1]
@@ -64,6 +147,11 @@ func (q *quorum) keeperConfig(i int, clock shared_time.Clock) KeeperConfig {
 		SigningKeyID: c.kid, SigningKey: crypto.SuitePublicKey{Suite: c.vk.Suite, Bytes: c.vk.PublicKey},
 		Sign: func(msg []byte) ([]byte, error) { return c.signer.Sign(c.kid, keys.PurposeSigningAuthority, msg) },
 		Chip: c.chip, ChipKind: tee.ProviderSimulated, Clock: clock,
+		Standby: q.holder, StandbyVerifier: tee.NewSimulatedVerifier(q.standby.PublicKey(), q.standby.Measurement()),
+		Stop: func(kind tee.Provider, measurement []byte) (bool, string, error) {
+			stopped, why := c.stop.Denies(kind, measurement)
+			return stopped, why, nil
+		},
 		Journal: func(act func([]audit_event.AuditEvent, func(audit_event.Kind, []byte) error) error) error {
 			return act(c.audit.Events(), func(kind audit_event.Kind, payload []byte) error {
 				_, err := c.audit.Emit(kind, payload, "", "", "")
@@ -145,11 +233,14 @@ func (q *quorum) next(ks []*Keeper, n int, content string) sentinel.SealRecord {
 	return sentinel.SealRecord{}
 }
 
+// tend is one pass of each keeper. The standby may be asked in every
+// pass: the pace of asking has a test of its own.
 func tend(t *testing.T, ks ...*Keeper) {
 	t.Helper()
 	for _, k := range ks {
 		if k != nil {
-			must(t, k.Tend())
+			k.nextAsk = time.Time{}
+			must(t, k.Tend(context.Background()))
 		}
 	}
 }
@@ -304,7 +395,7 @@ func TestKeeper_HoldsSaysAndDestroys(t *testing.T) {
 	// twice.
 	events := len(c1.audit.Events())
 	again := q.keeper(1, clock)
-	must(t, again.Tend())
+	must(t, again.Tend(context.Background()))
 	if len(c1.audit.Events()) != events {
 		t.Fatal("a keeper started again recorded what was on its log")
 	}
@@ -429,7 +520,7 @@ func TestKeeper_AFaultIsSaidAndAnswered(t *testing.T) {
 	for {
 		copyOutbox(t, q.outbox, c2.outbox)
 		spoilShare(t, filepath.Join(c2.outbox, gen0.Custody.Shares), 2)
-		must(t, ks[1].Tend())
+		must(t, ks[1].Tend(context.Background()))
 		if w = wordOf(t, ks[1].Word()); len(w.Held) == 1 {
 			break
 		}

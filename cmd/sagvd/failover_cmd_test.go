@@ -177,6 +177,7 @@ func TestFailoverCmd_RefusesBeforeWatching(t *testing.T) {
 	}{
 		"no flags":       {nil, "-config, -policy and -outbox required"},
 		"bad poll":       {[]string{"-config", f.cfgPath, "-policy", good, "-outbox", f.outbox, "-poll", "0s"}, "must be positive"},
+		"bad pace":       {[]string{"-config", f.cfgPath, "-policy", good, "-outbox", f.outbox, "-ask-standby-every", "0s"}, "-ask-standby-every must be positive"},
 		"missing config": {[]string{"-config", filepath.Join(f.dir, "absent.json"), "-policy", good, "-outbox", f.outbox}, "absent.json"},
 		"disabled":       {[]string{"-config", disabled.cfgPath, "-policy", good, "-outbox", f.outbox}, "crosscloud.enabled=false"},
 		"no escrow":      {[]string{"-config", noEscrow.cfgPath, "-policy", good, "-outbox", f.outbox}, "key_escrow_path required"},

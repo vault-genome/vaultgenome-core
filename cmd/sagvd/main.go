@@ -409,7 +409,7 @@ func printUsage() {
 	fmt.Println("        -destination-endpoint URL {-key-file KID:PATH | -key-escrow ENVELOPE}... [-session-id ID] [-manifest-id ID]")
 	fmt.Println("  sagvd crosscloud-confirm -config PATH -decision-id ID -destination-endpoint URL \\")
 	fmt.Println("        {-bundle PATH | -key-id KID} [-require-gate EQUIVALENT|EXACT] [-wait DURATION]")
-	fmt.Println("  sagvd failover -config PATH -policy POLICY.json -outbox DIR [-standby-outbox DIR] [-poll 2s] [-confirm-wait 15m] [-report PATH]")
+	fmt.Println("  sagvd failover -config PATH -policy POLICY.json -outbox DIR [-standby-outbox DIR] [-poll 2s] [-confirm-wait 15m] [-ask-standby-every 30s] [-report PATH]")
 	fmt.Println("  sagvd escrow-provision -config PATH -out SEALED -pub PUBLIC.pem [-recovery-to RECOVERY.pem -recovery-out ENVELOPE] [-stdin]")
 	fmt.Println("  sagvd seal-keys -config PATH")
 	fmt.Println("  sagvd version")

@@ -6,6 +6,7 @@
 package integration
 
 import (
+	"bytes"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -87,9 +88,12 @@ type custodianHost struct {
 }
 
 type custodyRig struct {
-	x          *xcc
-	state      string
-	outbox     string
+	x      *xcc
+	state  string
+	outbox string
+	// replica is the standby's copy of the outbox: the outbox itself, read
+	// in place, unless a test keeps a copy of its own to hold back.
+	replica    string
 	restored   string
 	canary     string
 	seed       string
@@ -103,10 +107,20 @@ type custodyRig struct {
 // signing key, an audit key and an escrow key made and sealed on it.
 func newCustodyRig(t *testing.T, timeout string) *custodyRig {
 	t.Helper()
+	return newCustodyRigWithReplica(t, timeout, "")
+}
+
+// newCustodyRigWithReplica is newCustodyRig with a standby that reads a
+// copy of the outbox of its own, at replica, which the test fills.
+func newCustodyRigWithReplica(t *testing.T, timeout, replica string) *custodyRig {
+	t.Helper()
 	x := newXCC(t)
 	r := &custodyRig{x: x, outbox: filepath.Join(t.TempDir(), "outbox"), restored: t.TempDir()}
 	if err := os.MkdirAll(r.outbox, 0o755); err != nil {
 		t.Fatal(err)
+	}
+	if r.replica = replica; replica == "" {
+		r.replica = r.outbox
 	}
 	var rightResp []byte
 	r.state, rightResp = modelGenomeDir(t, "AADAPwAAAMA=", "AACAPgAAQEA=") // [1.5, -2], [0.25, 3]
@@ -128,7 +142,7 @@ func newCustodyRig(t *testing.T, timeout string) *custodyRig {
 	destCfg := x.destinationConfig(t, "standby", map[string]any{
 		"source_authority": map[string]any{},
 		"custody":          map[string]any{"policy_path": r.policy, "operator_kid": "operator-1", "operator_public_key_path": x.operatorPEM},
-		"genome": map[string]any{"bundle_dir": r.outbox, "restore_dir": r.restored, "rescan_seconds": 1,
+		"genome": map[string]any{"bundle_dir": r.replica, "restore_dir": r.restored, "rescan_seconds": 1,
 			"gate": map[string]any{"command": []string{door, "{genome}"}, "atol": 1e-3, "rtol": 1e-3, "required": true}},
 	})
 	id := identityOf(t, bins.bootstrap, destCfg)
@@ -261,8 +275,10 @@ func (r *custodyRig) failover(t *testing.T, i int, report, confirmWait, cfg stri
 	if cfg == "" {
 		cfg = c.cfg
 	}
+	// It asks the standby what it holds whole no more often than the
+	// standby answers one custodian.
 	return startProc(t, fmt.Sprintf("sagvd failover (custodian %d)", i), bins.sagvd, "failover", "-config", cfg, "-policy", r.policy,
-		"-outbox", c.outbox, "-poll", "200ms", "-confirm-wait", confirmWait, "-report", report)
+		"-outbox", c.outbox, "-poll", "200ms", "-confirm-wait", confirmWait, "-ask-standby-every", "1500ms", "-report", report)
 }
 
 func (r *custodyRig) records(t *testing.T) int {
@@ -512,6 +528,36 @@ func (c *custodianHost) auditEvents(t *testing.T) []auditEvent {
 		events = append(events, e)
 	}
 	return events
+}
+
+// shareDestroyed is what is read here of a custodian's record that it
+// destroyed a key: the generations dealt to it, and the standby's word the
+// destruction rests on.
+type shareDestroyed struct {
+	PolicySerial uint64   `json:"policy_serial"`
+	Index        uint32   `json:"index"`
+	EscrowKey    string   `json:"escrow_key"`
+	Generations  []uint64 `json:"generations"`
+	Standby      *struct {
+		Generation     uint64 `json:"generation"`
+		BundleSHA256   string `json:"bundle_sha256"`
+		EvidenceSHA256 string `json:"evidence_sha256"`
+	} `json:"standby"`
+}
+
+// destroyedOn reports whether the custodian's record says it destroyed
+// the key with that tag on the standby's word that it holds that
+// generation whole.
+func (c *custodianHost) destroyedOn(t *testing.T, tag string, standbyHolds uint64) bool {
+	t.Helper()
+	for _, e := range c.auditEvents(t) {
+		var p shareDestroyed
+		if e.Kind == "KEY_SHARE_DESTROYED" && json.Unmarshal(e.Payload, &p) == nil && p.EscrowKey == tag &&
+			p.Standby != nil && p.Standby.Generation == standbyHolds && len(p.Standby.EvidenceSHA256) == 64 {
+			return true
+		}
+	}
+	return false
 }
 
 // failoverKinds is what a failover that released this custodian's share
@@ -845,16 +891,14 @@ func TestLiveCustody_AKeyForEachShareAndTheOldKeysDestroyed(t *testing.T) {
 		// destroyed. On its record:
 		waitFor(t, 20*time.Second, fmt.Sprintf("custodian %d recording the destruction of the key of its share of generation 0", i+1), func() bool {
 			for _, e := range c.auditEvents(t) {
-				var p struct {
-					PolicySerial uint64   `json:"policy_serial"`
-					Index        uint32   `json:"index"`
-					EscrowKey    string   `json:"escrow_key"`
-					Generations  []uint64 `json:"generations"`
-				}
+				var p shareDestroyed
 				if e.Kind != "KEY_SHARE_DESTROYED" || json.Unmarshal(e.Payload, &p) != nil {
 					continue
 				}
-				if p.PolicySerial == 1 && int(p.Index) == i+1 && p.EscrowKey == first.tag && slices.Equal(p.Generations, []uint64{0}) {
+				// On the standby's word that it holds the third generation
+				// whole, under its chip's report.
+				if p.PolicySerial == 1 && int(p.Index) == i+1 && p.EscrowKey == first.tag && slices.Equal(p.Generations, []uint64{0}) &&
+					p.Standby != nil && p.Standby.Generation == 2 && len(p.Standby.EvidenceSHA256) == 64 {
 					return true
 				}
 			}
@@ -923,5 +967,149 @@ func TestLiveCustody_AKeyForEachShareAndTheOldKeysDestroyed(t *testing.T) {
 	}
 	if view.Threshold != 2 || view.Assembling != keyID || len(view.Keys) != 1 || view.Keys[0].State != "assembled" {
 		t.Fatalf("the standby's view %+v", view)
+	}
+}
+
+// replicate copies to the standby's own copy of the outbox what reached it
+// of a generation: its seal record and its shares, and, when whole is
+// set, its bundle.
+func (r *custodyRig) replicate(t *testing.T, generation int, whole bool) {
+	t.Helper()
+	names := []string{fmt.Sprintf("gen-%06d.genome.shares", generation), fmt.Sprintf("gen-%06d.seal.json", generation)}
+	if whole {
+		names = append([]string{fmt.Sprintf("gen-%06d.genome", generation)}, names...)
+	}
+	for _, name := range names {
+		raw, err := os.ReadFile(filepath.Join(r.outbox, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(r.replica, name+".part"), raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(filepath.Join(r.replica, name+".part"), filepath.Join(r.replica, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// behind brings the rig to a standby whose copy of the outbox is behind:
+// the three custodians run and hold their shares of three generations;
+// the records and the shares of all three reached the standby, and the
+// bundle of the first alone — bundles are large and travel slowly. By
+// the sentinel's records the first generation is past the two a
+// custodian keeps. Each custodian has asked the standby and was told
+// that it holds the first generation whole, and has said why it keeps
+// the key. It returns the custodians, their reports, the sentinel and
+// the adapter of the first generation.
+func (r *custodyRig) behind(t *testing.T) (procs []*proc, reports []string, primary *proc, first []byte) {
+	t.Helper()
+	adapter := filepath.Join(r.state, "adapter", "adapter_model.safetensors")
+	first, err := os.ReadFile(adapter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 3; i++ {
+		reports = append(reports, filepath.Join(t.TempDir(), fmt.Sprintf("report-%d.json", i)))
+		procs = append(procs, r.failover(t, i, reports[i-1], "60s", ""))
+	}
+	primary = r.sentinel(t)
+	for g, weights := range []string{"", "lora weights, epoch 2", "lora weights, epoch 3"} {
+		if weights != "" {
+			if err := os.WriteFile(adapter, []byte(weights), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		waitFor(t, 20*time.Second, fmt.Sprintf("generation %d", g), func() bool { return r.records(t) >= g+1 })
+		r.waitHeld(t, uint64(g), 1, 2, 3)
+		r.replicate(t, g, g == 0)
+	}
+	for i, p := range procs {
+		waitFor(t, 30*time.Second, fmt.Sprintf("custodian %d saying that it keeps the key of generation 0 for the standby", i+1), func() bool {
+			return strings.Contains(p.log.String(), "the standby holds generation 0 whole: what opens it and the 1 before it is kept")
+		})
+		c := r.custodians[i]
+		if d := r.dealtTo(t, 0, i+1); !slices.Equal(c.keys(t)[d.tag], []string{"sealed"}) {
+			t.Fatalf("custodian %d: the key its share of generation 0 was dealt to, %s, is %v on its disk; the standby holds no later generation whole", i+1, d.tag, c.keys(t)[d.tag])
+		}
+	}
+	return procs, reports, primary, first
+}
+
+// A standby whose copy of the outbox is behind loses nothing. The
+// custodians saw three generations and the standby holds the first alone
+// whole; when the primary is lost, that generation is the one the standby
+// can restore, and the custodians still hold what opens their shares of
+// it: no key of a generation is destroyed before the standby holds a
+// later one whole.
+func TestLiveCustody_AStandbyThatIsBehindLosesNothing(t *testing.T) {
+	r := newCustodyRigWithReplica(t, "30s", t.TempDir())
+	procs, reports, primary, first := r.behind(t)
+
+	writeSecret(t, r.canary, []byte("read by an intruder"))
+	if code := exitCode(primary); code != 3 {
+		t.Fatalf("sentinel exited %d, want 3 (compromised)\n%s", code, primary.log.String())
+	}
+	var keyID string
+	used := 0
+	for n, p := range procs {
+		rep := readCustodianReport(t, p, reports[n])
+		if code := exitCode(p); code != 0 || rep.Status != "restored" || rep.Genome == nil || rep.Genome.Generation != 0 {
+			t.Fatalf("%s exited %d: %+v, genome %+v\n%s", p.name, code, rep, rep.Genome, p.log.String())
+		}
+		if rep.Restore == nil || rep.Restore.Gate == nil || rep.Restore.Gate.Level != "EXACT" {
+			t.Fatalf("%s: restore %+v", p.name, rep.Restore)
+		}
+		if rep.Custody != nil && rep.Custody.ShareUsed != nil && *rep.Custody.ShareUsed {
+			used++
+		}
+		keyID = rep.Genome.KeyID
+	}
+	if used != 2 {
+		t.Fatalf("%d custodians' shares gave the key, want 2", used)
+	}
+	restored, err := os.ReadFile(filepath.Join(r.restored, keyID, "adapter", "adapter_model.safetensors"))
+	if err != nil || !bytes.Equal(restored, first) {
+		t.Fatalf("the standby restored %q (%v), want the first generation's adapter", restored, err)
+	}
+}
+
+// A standby that catches up lets the keys go. While it holds the first
+// generation alone, the custodians keep what opens their shares of it;
+// once the bundles of the next two have reached it, each custodian asks
+// again, is told under the standby's chip's report that it holds the
+// third generation whole, and destroys the key of the first: the record
+// names that word. The failover after it restores the third generation.
+func TestLiveCustody_AStandbyThatCatchesUpLetsTheKeysGo(t *testing.T) {
+	r := newCustodyRigWithReplica(t, "30s", t.TempDir())
+	procs, reports, primary, _ := r.behind(t)
+
+	r.replicate(t, 1, true)
+	r.replicate(t, 2, true)
+	for i, c := range r.custodians {
+		d := r.dealtTo(t, 0, i+1)
+		waitFor(t, 30*time.Second, fmt.Sprintf("custodian %d destroying the key of generation 0 on the standby's word", i+1), func() bool {
+			return c.destroyedOn(t, d.tag, 2) && slices.Equal(c.keys(t)[d.tag], []string{"destroyed"})
+		})
+	}
+
+	if _, killed := procs[2].stop(); killed {
+		t.Fatalf("custodian 3 ignored SIGTERM\n%s", procs[2].log.String())
+	}
+	writeSecret(t, r.canary, []byte("read by an intruder"))
+	if code := exitCode(primary); code != 3 {
+		t.Fatalf("sentinel exited %d, want 3 (compromised)\n%s", code, primary.log.String())
+	}
+	var keyID string
+	for n, p := range procs[:2] {
+		rep := readCustodianReport(t, p, reports[n])
+		if code := exitCode(p); code != 0 || rep.Status != "restored" || rep.Genome == nil || rep.Genome.Generation != 2 {
+			t.Fatalf("%s exited %d: %+v, genome %+v\n%s", p.name, code, rep, rep.Genome, p.log.String())
+		}
+		keyID = rep.Genome.KeyID
+	}
+	restored, err := os.ReadFile(filepath.Join(r.restored, keyID, "adapter", "adapter_model.safetensors"))
+	if err != nil || string(restored) != "lora weights, epoch 3" {
+		t.Fatalf("the standby restored %q (%v)", restored, err)
 	}
 }

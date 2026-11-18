@@ -70,6 +70,10 @@ type quorum struct {
 	// primaryClock, when set, is the primary's clock.
 	words        sentinel.WordSource
 	primaryClock func() time.Time
+	// rest is the standby's restorer, and holder what the standby answers
+	// a custodian that asks what it holds whole (keeper_test.go).
+	rest   *restorer.Restorer
+	holder *holder
 }
 
 type custodian struct {
@@ -152,6 +156,7 @@ func newQuorum(t *testing.T, gateVals ...float32) *quorum {
 		TEE: q.standby, Kind: tee.ProviderSimulated, Clock: clock, Rescan: 20 * time.Millisecond, Gate: gate, Logger: slog.New(slog.DiscardHandler),
 		RefusedShares: func(kid ids.KeyID) []receipt.RefusedShare { return q.receiver.Refused(kid) }})
 	must(t, err)
+	q.rest, q.holder = rest, &holder{q: q}
 	sentinelPub := q.sentinelKey.Public()
 	q.receiver, err = crosscloud.NewReceiver(crosscloud.Config{SourceAuthorityKeys: resolver, LocalTEE: q.standby, Kind: tee.ProviderSimulated,
 		Registrar: keystore, Clock: clock, OnDelivery: rest.Delivered,

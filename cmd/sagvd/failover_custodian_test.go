@@ -35,6 +35,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 )
 
 // freeAddr is a loopback address nothing listens at.
@@ -330,14 +331,57 @@ func TestCustodianHost_AHostThatFails(t *testing.T) {
 	// not open is no keeper, and no listener.
 	broken := f.cfg
 	broken.CrossCloud.AuditLogPath = filepath.Join(f.dir, "absent", "xcc-audit.db")
-	_, err = startCustodian(broken, clock, mat, pol, keys, f.outbox, nil, logger)
+	_, err = startCustodian(broken, clock, mat, pol, keys, f.outbox, nil, time.Second, logger)
 	require.ErrorContains(t, err, "absent")
 	ln, err := net.Listen("tcp", f.cfg.CrossCloud.Custody.ListenAddress)
 	require.NoError(t, err, "the address was taken though the keeper did not start")
 	require.NoError(t, ln.Close())
 
+	// What the keeper asks the standby with, and the operator's stop it
+	// destroys nothing under, are held to the configuration before it
+	// starts: the verifier registry, a verifier for the standby's TEE, the
+	// transport to the standby, the profile the stop list is verified
+	// under.
+	noRegistry, noTransport, noProfile, otherStandby := f.cfg, f.cfg, f.cfg, pol
+	noRegistry.CrossCloud.VerifierRegistryPath = filepath.Join(f.dir, "absent-registry.json")
+	noTransport.CrossCloud.TransportTLS = TLSClientConfig{Enabled: true, ClientCert: filepath.Join(f.dir, "absent.crt"), ClientKey: filepath.Join(f.dir, "absent.key"), CABundle: filepath.Join(f.dir, "absent-ca.crt")}
+	noProfile.Crypto.Profile = "no-such-profile"
+	otherStandby.Standby.Kind = string(tee.ProviderGCPSEVSNP)
+	for name, tc := range map[string]struct {
+		cfg  Config
+		pol  failover.Policy
+		want string
+	}{
+		"no verifier registry":        {noRegistry, pol, "verifier_registry_path"},
+		"no verifier for the standby": {f.cfg, otherStandby, "this authority has no verifier for it"},
+		"no transport to the standby": {noTransport, pol, "load mTLS client cert/key"},
+		"no such profile":             {noProfile, pol, "failover: crypto"},
+	} {
+		_, err = startCustodian(tc.cfg, clock, mat, tc.pol, keys, f.outbox, nil, time.Second, logger)
+		require.ErrorContains(t, err, tc.want, name)
+	}
+
+	// The operator's stop is read anew each time it is asked: a stop
+	// issued while the custodian runs counts, and a list that does not
+	// read is an error, not "no stop".
+	sigPol, err := f.cfg.Crypto.SignaturePolicy()
+	require.NoError(t, err)
+	stops := operatorStops(f.cfg.CrossCloud.OperatorStop, sigPol)
+	stopped, _, err := stops(tee.ProviderSimulated, nil)
+	require.NoError(t, err)
+	require.False(t, stopped)
+	writeStopList(t, f.cfg.CrossCloud.OperatorStop.ListPath, f.operator, revocation.List{Serial: 2, StopAll: true, Reason: "an intrusion is being looked into"})
+	stopped, why, err := stops(tee.ProviderSimulated, nil)
+	require.NoError(t, err)
+	require.True(t, stopped)
+	require.Contains(t, why, "an intrusion is being looked into")
+	require.NoError(t, os.WriteFile(f.cfg.CrossCloud.OperatorStop.ListPath, []byte("{"), 0o644))
+	_, _, err = stops(tee.ProviderSimulated, nil)
+	require.Error(t, err)
+	writeStopList(t, f.cfg.CrossCloud.OperatorStop.ListPath, f.operator, revocation.List{Serial: 3})
+
 	// A listener that stops under the custodian is said, once.
-	host, err := startCustodian(f.cfg, clock, mat, pol, keys, f.outbox, nil, logger)
+	host, err := startCustodian(f.cfg, clock, mat, pol, keys, f.outbox, nil, time.Second, logger)
 	require.NoError(t, err)
 	require.Equal(t, f.cfg.CrossCloud.Custody.ListenAddress, host.Addr())
 	require.NoError(t, host.ln.Close())

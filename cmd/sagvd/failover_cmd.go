@@ -54,6 +54,8 @@ const (
 //	                        when the policy names the standby's sentinel
 //	-poll <duration>        how often the outboxes are read (default 2s)
 //	-confirm-wait <dur>     how long the standby may take to restore and gate (default 15m)
+//	-ask-standby-every <d>  as a custodian: the least time between two questions
+//	                        to the standby of what it holds whole (default 30s)
 //	-report <path>          also write the report here
 //
 // The audit log is opened to check the policy before watching, then closed
@@ -67,7 +69,7 @@ func runFailoverCmd(ctx context.Context, args []string) (int, error) {
 	fs := flag.NewFlagSet("sagvd failover", flag.ContinueOnError)
 	var (
 		configPath, policyPath, outbox, standbyOutbox, reportPath string
-		poll, confirmWait                                         time.Duration
+		poll, confirmWait, askStandbyEvery                        time.Duration
 	)
 	fs.StringVar(&configPath, "config", "", "path to sagvd JSON config (required)")
 	fs.StringVar(&policyPath, "policy", "", "the operator's signed failover policy (required)")
@@ -75,6 +77,7 @@ func runFailoverCmd(ctx context.Context, args []string) (int, error) {
 	fs.StringVar(&standbyOutbox, "standby-outbox", "", "the standby's own outbox, replicated here (required when the policy names the standby's sentinel)")
 	fs.DurationVar(&poll, "poll", 2*time.Second, "how often the outboxes are read")
 	fs.DurationVar(&confirmWait, "confirm-wait", 15*time.Minute, "how long the standby may take to restore and gate")
+	fs.DurationVar(&askStandbyEvery, "ask-standby-every", failover.DefaultAskStandbyEvery, "as a custodian (ADR 0042): the least time between two questions to the standby of what it holds whole; a custodian destroys a key only on that word")
 	fs.StringVar(&reportPath, "report", "", "also write the report to this file")
 	if err := fs.Parse(args); err != nil {
 		return failoverExitFailed, err
@@ -82,8 +85,8 @@ func runFailoverCmd(ctx context.Context, args []string) (int, error) {
 	switch {
 	case configPath == "" || policyPath == "" || outbox == "":
 		return failoverExitFailed, errors.New("failover: -config, -policy and -outbox required")
-	case poll <= 0 || confirmWait <= 0:
-		return failoverExitFailed, errors.New("failover: -poll and -confirm-wait must be positive")
+	case poll <= 0 || confirmWait <= 0 || askStandbyEvery <= 0:
+		return failoverExitFailed, errors.New("failover: -poll, -confirm-wait and -ask-standby-every must be positive")
 	}
 
 	cfg, err := LoadConfigFile(configPath)
@@ -217,7 +220,7 @@ func runFailoverCmd(ctx context.Context, args []string) (int, error) {
 		// A custodian between failovers: it takes the shares the sentinel
 		// deals it, answers the sentinel that asks what it holds, and
 		// destroys the keys the policy no longer has it keep.
-		host, herr := startCustodian(cfg, clock, mat, pol, *custodianKeys, outbox, primary, logger)
+		host, herr := startCustodian(cfg, clock, mat, pol, *custodianKeys, outbox, primary, askStandbyEvery, logger)
 		if herr != nil {
 			return failoverExitFailed, herr
 		}

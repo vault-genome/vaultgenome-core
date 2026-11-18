@@ -22,6 +22,7 @@ import (
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 )
 
 // custodianHost is what `sagvd failover` is beside its watch when the
@@ -67,8 +68,28 @@ func openCustodianKeys(cfg Config, mat *materials, pol failover.Policy) (failove
 }
 
 // startCustodian builds the keeper over this host's keys and its audit
-// log, and starts answering for its word.
-func startCustodian(cfg Config, clock shared_time.Clock, mat *materials, pol failover.Policy, custodianKeys failover.CustodianKeys, outbox string, primary tee.Verifier, logger *slog.Logger) (*custodianHost, error) {
+// log, and starts answering for its word. The keeper asks the standby
+// what it holds whole before it destroys a key, no more often than
+// askStandbyEvery: by the transport and the verifier a release to that
+// standby uses. And it destroys nothing while the operator's stop list,
+// read anew each time, stops everything or refuses that standby.
+func startCustodian(cfg Config, clock shared_time.Clock, mat *materials, pol failover.Policy, custodianKeys failover.CustodianKeys, outbox string, primary tee.Verifier, askStandbyEvery time.Duration, logger *slog.Logger) (*custodianHost, error) {
+	registry, err := loadVerifierRegistry(cfg.CrossCloud.VerifierRegistryPath, cfg.CrossCloud.InsecureSimulatedDestinations)
+	if err != nil {
+		return nil, err
+	}
+	standby, err := registry.Resolve(tee.Provider(pol.Standby.Kind))
+	if err != nil {
+		return nil, fmt.Errorf("failover: the policy's standby is %s, and this authority has no verifier for it: %w", pol.Standby.Kind, err)
+	}
+	transport, err := buildHTTPTransport(cfg.TEE, cfg.CrossCloud)
+	if err != nil {
+		return nil, err
+	}
+	sigPol, err := cfg.Crypto.SignaturePolicy()
+	if err != nil {
+		return nil, fmt.Errorf("failover: crypto: %w", err)
+	}
 	keeper, err := failover.NewKeeper(failover.KeeperConfig{
 		Policy: pol, Outbox: outbox, CustodianKeys: custodianKeys, Primary: primary,
 		SigningKeyID: mat.AuthoritySigningKeyID,
@@ -77,6 +98,8 @@ func startCustodian(cfg Config, clock shared_time.Clock, mat *materials, pol fai
 			return mat.Store.Sign(mat.AuthoritySigningKeyID, keys.PurposeSigningAuthority, msg)
 		},
 		Chip: mat.Producer, ChipKind: mat.Provider, Clock: clock, Log: logger,
+		Standby: transport, StandbyVerifier: standby, AskStandbyEvery: askStandbyEvery,
+		Stop: operatorStops(cfg.CrossCloud.OperatorStop, sigPol),
 		// The log is opened, verified end to end, for each thing there is to
 		// record, and closed again: other releases can run meanwhile.
 		Journal: func(act func([]audit_event.AuditEvent, func(audit_event.Kind, []byte) error) error) error {
@@ -117,6 +140,21 @@ func startCustodian(cfg Config, clock shared_time.Clock, mat *materials, pol fai
 		}
 	}()
 	return h, nil
+}
+
+// operatorStops says whether the operator's stop list stops everything or
+// refuses a destination of that kind at that measurement, and why. The
+// list is read, and verified under the pinned operator key, each time it
+// is asked: a stop the operator issued since the custodian started counts.
+func operatorStops(stop OperatorStopConfig, sigPol kms.SignaturePolicy) func(tee.Provider, []byte) (bool, string, error) {
+	return func(kind tee.Provider, measurement []byte) (bool, string, error) {
+		list, err := loadOperatorStop(stop, sigPol)
+		if err != nil {
+			return false, "", err
+		}
+		stopped, why := list.Denies(kind, measurement)
+		return stopped, why, nil
+	}
 }
 
 // loadCustodianTLS reads the certificate the custodian answers under; the
@@ -175,7 +213,7 @@ func (h *custodianHost) watch(ctx context.Context, w *failover.Watcher, poll tim
 			state = w.State
 			logger.Info("failover watch", slog.String("state", state))
 		}
-		if err := h.keeper.Tend(); err != nil {
+		if err := h.keeper.Tend(ctx); err != nil {
 			if msg := err.Error(); msg != trouble {
 				trouble = msg
 				logger.Error("the custodian could not tend its shares; it will try again", slog.String("err", msg))
