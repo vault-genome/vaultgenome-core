@@ -82,6 +82,10 @@ const (
 	// PurposeCrossCloudDEK is a DEK encapsulated to a destination's
 	// handshake key, carried by a KeyReleaseToken.
 	PurposeCrossCloudDEK = "xcc-dek"
+	// PurposeCrossCloudShare is one custodian's share of a DEK
+	// encapsulated to a destination's handshake key, carried by a
+	// KeyReleaseToken of shares (ADR 0042).
+	PurposeCrossCloudShare = "xcc-share"
 	// PurposeEscrowDEK is a genome's DEK encapsulated to an escrow key.
 	PurposeEscrowDEK = "escrow-dek"
 	// PurposeEscrowRecovery is an escrow private key encapsulated to a

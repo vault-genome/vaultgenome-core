@@ -1,0 +1,252 @@
+// Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package kms
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
+	krt "github.com/vault-genome/vaultgenome-core/internal/contracts/key_release_token"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
+	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
+)
+
+// dealt is a genome key split two of three, as a sentinel deals it.
+type dealt struct {
+	keyID  ids.KeyID
+	key    []byte
+	shares []keyshare.Share
+	cm     keyshare.Commitments
+}
+
+func deal(t *testing.T, keyID string) dealt {
+	t.Helper()
+	key := make([]byte, keyshare.KeySize)
+	_, err := rand.Read(key)
+	require.NoError(t, err)
+	shares, cm, err := keyshare.Split(key, 2, 3, rand.Reader)
+	require.NoError(t, err)
+	return dealt{keyID: ids.KeyID(keyID), key: key, shares: shares, cm: cm}
+}
+
+// material is what the custodian with the given index releases of d: its
+// share and where the share stands in the sharing.
+func (d dealt) material(index int) KeyMaterial {
+	sh := d.shares[index-1]
+	return KeyMaterial{
+		KeyID: d.keyID, Purpose: krt.PurposeSealingShare, Plaintext: sh.Bytes(),
+		Share: &krt.Share{Scheme: keyshare.Scheme, Index: sh.Index, Commitments: d.cm},
+	}
+}
+
+func shareRequest(f *fixture, m ...KeyMaterial) CoordinationRequest {
+	req := validRequest(f)
+	req.KeysToRelease = m
+	return req
+}
+
+// A custodian releases its share by the release a single authority
+// releases a key by: the same handshake, attestation and policy, the
+// same three events on its record. What travels is a token of shares —
+// the share under a label of its own, bound to its place in the sharing
+// — and what the record says is which share of which sharing it was.
+func TestCoordinateRestore_ReleasesAShare(t *testing.T) {
+	t.Parallel()
+	f := makeFixture(t)
+	d := deal(t, "genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb")
+	res, err := f.coord.CoordinateRestore(context.Background(), shareRequest(f, d.material(2)))
+	require.NoError(t, err)
+
+	require.Len(t, f.auditChain.events, 3)
+	require.Equal(t, audit_event.KindKeyReleaseAuthorized, f.auditChain.events[2].Kind)
+	var recorded struct {
+		KeyIDs []string        `json:"key_ids"`
+		Shares []ReleasedShare `json:"shares"`
+	}
+	require.NoError(t, json.Unmarshal(f.auditChain.events[2].Payload, &recorded))
+	require.Equal(t, []string{string(d.keyID)}, recorded.KeyIDs)
+	require.Equal(t, []ReleasedShare{{KeyID: d.keyID, Index: 2, Threshold: 2, Sharing: d.cm.ID()}}, recorded.Shares)
+
+	require.Len(t, f.transport.sentTokens, 1)
+	tok := f.transport.sentTokens[0]
+	require.NoError(t, tok.Validate())
+	require.NoError(t, tok.VerifySignature(f.keyStore))
+	require.Equal(t, krt.SchemaVersionShares, tok.SchemaVersion)
+	require.Equal(t, res.TokenID, tok.TokenID)
+	require.Len(t, tok.Wrapped, 1)
+	w := tok.Wrapped[0]
+	require.Equal(t, krt.PurposeSealingShare, w.Purpose)
+	require.Equal(t, &krt.Share{Scheme: keyshare.Scheme, Index: 2, Commitments: d.cm}, w.Share)
+	require.Equal(t, shareWrapAAD(tok.TokenID, tok.DestinationMeasurement, d.keyID, *w.Share), w.AAD)
+	require.NotEqual(t, canonicalWrapAAD(tok.TokenID, tok.DestinationMeasurement, d.keyID), w.AAD, "a share is not bound as a key is")
+
+	// The destination's handshake key opens it as a share, and as nothing else.
+	plain, err := Suite(w.Suite).Unwrap(PurposeCrossCloudShare, w.Ciphertext, f.transport.recipientPriv, w.AAD)
+	require.NoError(t, err)
+	got, err := keyshare.ParseShare(plain)
+	require.NoError(t, err)
+	require.Equal(t, d.shares[1], got)
+	require.NoError(t, d.cm.Check(got))
+	_, err = Suite(w.Suite).Unwrap(PurposeCrossCloudDEK, w.Ciphertext, f.transport.recipientPriv, w.AAD)
+	require.Error(t, err, "a share opened under the label of a key")
+	require.False(t, bytes.Contains(w.Ciphertext, d.key))
+}
+
+// Two custodians' releases, each its own handshake and its own token,
+// give the destination two shares that combine to the key; either alone
+// gives nothing.
+func TestCoordinateRestore_TwoReleasesGiveTheKey(t *testing.T) {
+	t.Parallel()
+	d := deal(t, "genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb")
+	var got []keyshare.Share
+	for _, index := range []int{1, 3} {
+		f := makeFixture(t) // each custodian is an authority of its own
+		_, err := f.coord.CoordinateRestore(context.Background(), shareRequest(f, d.material(index)))
+		require.NoError(t, err)
+		w := f.transport.sentTokens[0].Wrapped[0]
+		plain, err := Suite(w.Suite).Unwrap(PurposeCrossCloudShare, w.Ciphertext, f.transport.recipientPriv, w.AAD)
+		require.NoError(t, err)
+		sh, err := keyshare.ParseShare(plain)
+		require.NoError(t, err)
+		got = append(got, sh)
+	}
+	key, err := keyshare.Combine(got, d.cm)
+	require.NoError(t, err)
+	require.Equal(t, d.key, key)
+	_, err = keyshare.Combine(got[:1], d.cm)
+	require.ErrorContains(t, err, "needs 2 shares")
+}
+
+// One custodian's shares of two keys — of two generations — travel in one
+// token, each bound to its own key and sharing.
+func TestCoordinateRestore_SharesOfTwoKeysInOneRelease(t *testing.T) {
+	t.Parallel()
+	f := makeFixture(t)
+	newer, older := deal(t, "genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb"), deal(t, "genome-cccccccccccc-g2-dddddddddddd")
+	_, err := f.coord.CoordinateRestore(context.Background(), shareRequest(f, newer.material(3), older.material(3)))
+	require.NoError(t, err)
+	tok := f.transport.sentTokens[0]
+	require.NoError(t, tok.Validate())
+	require.Len(t, tok.Wrapped, 2)
+	require.NotEqual(t, tok.Wrapped[0].AAD, tok.Wrapped[1].AAD)
+	for i, d := range []dealt{newer, older} {
+		w := tok.Wrapped[i]
+		plain, err := Suite(w.Suite).Unwrap(PurposeCrossCloudShare, w.Ciphertext, f.transport.recipientPriv, w.AAD)
+		require.NoError(t, err)
+		sh, err := keyshare.ParseShare(plain)
+		require.NoError(t, err)
+		require.NoError(t, d.cm.Check(sh), "share %d against its own sharing", i)
+		// under the other entry's binding it does not open
+		_, err = Suite(w.Suite).Unwrap(PurposeCrossCloudShare, w.Ciphertext, f.transport.recipientPriv, tok.Wrapped[1-i].AAD)
+		require.Error(t, err)
+	}
+}
+
+// What is not a share of the sharing it names is refused before anything
+// is sent: no handshake, nothing on the record.
+func TestCoordinateRestore_RefusesWhatIsNotTheShareItSays(t *testing.T) {
+	t.Parallel()
+	d := deal(t, "genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb")
+	other := deal(t, "genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb")
+	spoiled := d.material(2)
+	spoiled.Plaintext = append([]byte{}, spoiled.Plaintext...)
+	spoiled.Plaintext[len(spoiled.Plaintext)-1] ^= 1
+	for name, tc := range map[string]struct {
+		material []KeyMaterial
+		category shared_errors.Category
+		want     string
+	}{
+		"the purpose of a share, no sharing": {[]KeyMaterial{{KeyID: d.keyID, Purpose: krt.PurposeSealingShare, Plaintext: d.shares[0].Bytes()}}, shared_errors.CategoryStructural, "does not say of which sharing"},
+		"a share under the purpose of a key": {[]KeyMaterial{func() KeyMaterial { m := d.material(1); m.Purpose = krt.PurposeSealing; return m }()}, shared_errors.CategoryStructural, "its Purpose must be PurposeSealingShare"},
+		"another scheme": {[]KeyMaterial{func() KeyMaterial {
+			m := d.material(1)
+			s := *m.Share
+			s.Scheme = "shamir-gf256"
+			m.Share = &s
+			return m
+		}()}, shared_errors.CategoryStructural, `a share of scheme "shamir-gf256"`},
+		"bytes that are no share":     {[]KeyMaterial{func() KeyMaterial { m := d.material(1); m.Plaintext = d.key; return m }()}, shared_errors.CategoryStructural, "a share is 100 bytes"},
+		"another index than it names": {[]KeyMaterial{func() KeyMaterial { m := d.material(1); s := *m.Share; s.Index = 2; m.Share = &s; return m }()}, shared_errors.CategoryStructural, "is the share with index 1, named as index 2"},
+		"a spoiled share":             {[]KeyMaterial{spoiled}, shared_errors.CategoryIntegrity, "the share with index 2 does not check against the commitments"},
+		"a share of another sharing":  {[]KeyMaterial{func() KeyMaterial { m := d.material(1); m.Plaintext = other.shares[0].Bytes(); return m }()}, shared_errors.CategoryIntegrity, "does not check against the commitments"},
+		"commitments that are no points": {[]KeyMaterial{func() KeyMaterial {
+			m := d.material(1)
+			s := *m.Share
+			s.Commitments = [][]byte{{1}, {2}}
+			m.Share = &s
+			return m
+		}()}, shared_errors.CategoryIntegrity, "commitment 0"},
+		"a key beside a share":  {[]KeyMaterial{d.material(1), validKeyMaterial()[0]}, shared_errors.CategoryStructural, "of keys or of shares of keys, not of both"},
+		"a share beside a key":  {[]KeyMaterial{validKeyMaterial()[0], d.material(1)}, shared_errors.CategoryStructural, "of keys or of shares of keys, not of both"},
+		"two shares of one key": {[]KeyMaterial{d.material(1), d.material(2)}, shared_errors.CategoryStructural, "is a second share of key"},
+	} {
+		f := makeFixture(t)
+		_, err := f.coord.CoordinateRestore(context.Background(), shareRequest(f, tc.material...))
+		require.Error(t, err, name)
+		require.Equal(t, tc.category, shared_errors.CategoryOf(err), "%s: %v", name, err)
+		require.ErrorContains(t, err, tc.want, name)
+		require.Empty(t, f.auditChain.events, "%s: nothing on the record", name)
+		require.Empty(t, f.transport.sentHandshakes, "%s: no handshake", name)
+		require.Empty(t, f.transport.sentTokens, name)
+	}
+}
+
+// The binding of a wrapped share covers the token, the destination, the
+// key, the scheme, the index and the commitments, each behind its length;
+// the value for a fixed input is fixed here.
+func TestShareWrapAAD_BindsEveryPart(t *testing.T) {
+	t.Parallel()
+	share := krt.Share{Scheme: keyshare.Scheme, Index: 2, Commitments: [][]byte{bytes.Repeat([]byte{2}, 49), bytes.Repeat([]byte{3}, 49)}}
+	measurement := bytes.Repeat([]byte{0x42}, 48)
+	base := shareWrapAAD("tok-1", measurement, "genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb", share)
+	require.Len(t, base, 32)
+	// Computed apart from this code, in Python's hashlib, from the
+	// definition in ShareWrapAAD's comment and in keyshare.Commitments.ID.
+	require.Equal(t, "e1d17f8be3867200337aeedcb160976cb8b1871363d79798ed20b17bed6f881a", hex.EncodeToString(base), "the fixed value")
+
+	edit := func(f func(tok *ids.DecisionID, m *[]byte, kid *ids.KeyID, s *krt.Share)) []byte {
+		tok, m, kid := ids.DecisionID("tok-1"), append([]byte{}, measurement...), ids.KeyID("genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb")
+		s := krt.Share{Scheme: share.Scheme, Index: share.Index, Commitments: [][]byte{append([]byte{}, share.Commitments[0]...), append([]byte{}, share.Commitments[1]...)}}
+		f(&tok, &m, &kid, &s)
+		return shareWrapAAD(tok, m, kid, s)
+	}
+	for name, aad := range map[string][]byte{
+		"the token":       edit(func(tok *ids.DecisionID, _ *[]byte, _ *ids.KeyID, _ *krt.Share) { *tok = "tok-2" }),
+		"the measurement": edit(func(_ *ids.DecisionID, m *[]byte, _ *ids.KeyID, _ *krt.Share) { (*m)[0] ^= 1 }),
+		"the key": edit(func(_ *ids.DecisionID, _ *[]byte, kid *ids.KeyID, _ *krt.Share) {
+			*kid = "genome-aaaaaaaaaaaa-g4-bbbbbbbbbbbb"
+		}),
+		"the scheme":        edit(func(_ *ids.DecisionID, _ *[]byte, _ *ids.KeyID, s *krt.Share) { s.Scheme += "x" }),
+		"the index":         edit(func(_ *ids.DecisionID, _ *[]byte, _ *ids.KeyID, s *krt.Share) { s.Index = 3 }),
+		"a commitment":      edit(func(_ *ids.DecisionID, _ *[]byte, _ *ids.KeyID, s *krt.Share) { s.Commitments[1][0] ^= 1 }),
+		"where a part ends": edit(func(tok *ids.DecisionID, m *[]byte, _ *ids.KeyID, _ *krt.Share) { *tok = "tok-1B"; *m = (*m)[1:] }),
+		"one more of them": edit(func(_ *ids.DecisionID, _ *[]byte, _ *ids.KeyID, s *krt.Share) {
+			s.Commitments = append(s.Commitments, s.Commitments[0])
+		}),
+	} {
+		require.NotEqual(t, base, aad, "%s is bound", name)
+	}
+	require.Equal(t, base, edit(func(*ids.DecisionID, *[]byte, *ids.KeyID, *krt.Share) {}), "the same input, the same value")
+}
+
+// A release of whole keys is recorded as it was: its event names no shares.
+func TestCoordinateRestore_AReleaseOfKeysNamesNoShares(t *testing.T) {
+	t.Parallel()
+	f := makeFixture(t)
+	_, err := f.coord.CoordinateRestore(context.Background(), validRequest(f))
+	require.NoError(t, err)
+	require.NotContains(t, string(f.auditChain.events[2].Payload), `"shares"`)
+	require.Equal(t, krt.SchemaVersionCurrent, f.transport.sentTokens[0].SchemaVersion)
+	for _, w := range f.transport.sentTokens[0].Wrapped {
+		require.Nil(t, w.Share)
+	}
+}

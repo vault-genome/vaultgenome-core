@@ -88,6 +88,26 @@ given release can still open.
   schema 2 and the same bytes as before; a destination of an earlier
   release refuses a schema-3 token.
 
+- **A release authority can release its share of a genome key, and
+  confirm the restore the share was for**
+  ([ADR 0042](docs/adr/0042-the-authority-is-a-set-of-custodians.md),
+  step 6; `internal/vault/kms`). The release is the attested release as
+  it is — the same handshake, the same verification of the destination's
+  Evidence, the same release policy and stop list, the same three audit
+  events — and what travels is a schema-3 token: the share encapsulated
+  under a label of its own (`xcc-share`) and bound to the token, the
+  destination's measurement, the key, the scheme, the share's index and
+  the ID of the sharing's commitments. A share that does not check
+  against the commitments it travels with is not released.
+  `KEY_RELEASE_AUTHORIZED` then also says which share of which sharing
+  it was. The restore is confirmed by a v2 receipt: the sharing must be
+  the one the share was of, and a release the receipt names under this
+  authority's index or key must be its own in every part. A key needs
+  only as many shares as its threshold, so a receipt that names other
+  custodians' releases confirms the restore too, and the record says the
+  share was not needed (`share_used`). A release of a whole key, and its
+  confirmation, are what they were. **No command releases a share yet.**
+
 - **Restore receipt v2: a receipt that names the releases a key was
   assembled from**
   ([ADR 0042](docs/adr/0042-the-authority-is-a-set-of-custodians.md),

@@ -10,9 +10,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
@@ -35,8 +37,26 @@ type AuthorizedRelease struct {
 	DestinationKind        tee.Provider
 	DestinationMeasurement []byte
 	KeyIDs                 []ids.KeyID
-	AuthorizedAt           time.Time
-	AuditID                ids.AuditEventID
+	// Shares, when what was released is a custodian's shares of those keys
+	// and not the keys (ADR 0042): which share of which sharing.
+	Shares       []ReleasedShare
+	AuthorizedAt time.Time
+	AuditID      ids.AuditEventID
+}
+
+// share returns the share of key kid this release was of; nil when the
+// release was of whole keys.
+func (r AuthorizedRelease) share(kid ids.KeyID) (*ReleasedShare, error) {
+	if len(r.Shares) == 0 {
+		return nil, nil
+	}
+	for i := range r.Shares {
+		if r.Shares[i].KeyID == kid {
+			return &r.Shares[i], nil
+		}
+	}
+	return nil, shared_errors.Integrity(shared_errors.CodeCrossFieldInconsistent,
+		fmt.Sprintf("kms.ConfirmRestore: the recorded release under decision %q is of shares and names none of key %q", r.DecisionID, kid), nil)
 }
 
 // FindAuthorizedRelease returns the release the audit log recorded for
@@ -63,6 +83,7 @@ func FindAuthorizedRelease(events []audit_event.AuditEvent, decisionID ids.Decis
 			DestinationKind:        p.DestinationKind,
 			DestinationMeasurement: p.DestinationMeasurement,
 			KeyIDs:                 p.KeyIDs,
+			Shares:                 p.Shares,
 			AuthorizedAt:           p.AuthorizedAt,
 			AuditID:                e.EventID,
 		}, nil
@@ -101,8 +122,13 @@ type ConfirmResult struct {
 	// MatchedOperatorBundle is true when the request carried an
 	// ExpectedGenome and the receipt matched it.
 	MatchedOperatorBundle bool
-	ConfirmedAt           time.Time
-	AuditID               ids.AuditEventID
+	// ShareUsed, for a release of a share (ADR 0042), says whether the
+	// share was among those the destination assembled the key from: a key
+	// needs only as many as its threshold, and other custodians' may have
+	// reached the destination first. Nil for a release of a whole key.
+	ShareUsed   *bool
+	ConfirmedAt time.Time
+	AuditID     ids.AuditEventID
 }
 
 // restoreConfirmedPayload is the JSON payload of a
@@ -130,7 +156,13 @@ type restoreConfirmedPayload struct {
 	MatchedOperatorBundle  bool           `json:"matched_operator_bundle"`
 	Gate                   *receipt.Gate  `json:"gate,omitempty"`
 	RequiredGate           string         `json:"required_gate,omitempty"`
-	ConfirmedAt            time.Time      `json:"confirmed_at"`
+	// Custody and ShareUsed, when what this authority released was its
+	// share of the key (ADR 0042): the sharing and the releases as the
+	// receipt names them, and whether this authority's share was among
+	// those that gave the key.
+	Custody     *receipt.Custody `json:"custody,omitempty"`
+	ShareUsed   *bool            `json:"share_used,omitempty"`
+	ConfirmedAt time.Time        `json:"confirmed_at"`
 }
 
 // ConfirmRestore fetches the destination's receipt for a released
@@ -141,6 +173,13 @@ type restoreConfirmedPayload struct {
 // restored genome to be the operator's. Only then does it record the
 // restore as completed (KindCrossCloudRestoreCompleted). Nothing is
 // recorded for a receipt that fails.
+//
+// A release of a share (ADR 0042) is confirmed by a receipt that names
+// the releases the key was assembled from (shareConfirmed): the sharing
+// has to be the one this authority's share was of, and a release named
+// under this authority's index or key has to be this authority's own. A
+// receipt of one release does not confirm a release of a share, nor a
+// receipt of shares the release of a key.
 func (c *Coordinator) ConfirmRestore(ctx context.Context, req ConfirmRequest) (ConfirmResult, error) {
 	if c.receipts == nil {
 		return ConfirmResult{}, shared_errors.Structural(shared_errors.CodeRequiredFieldMissing, "kms.ConfirmRestore: no ReceiptFetcher configured", nil)
@@ -160,6 +199,10 @@ func (c *Coordinator) ConfirmRestore(ctx context.Context, req ConfirmRequest) (C
 		return ConfirmResult{}, shared_errors.Authority(shared_errors.CodeAttestationDenied,
 			fmt.Sprintf("kms.ConfirmRestore: key %q was not released under decision %q", req.KeyID, rel.DecisionID), nil)
 	}
+	share, err := rel.share(req.KeyID)
+	if err != nil {
+		return ConfirmResult{}, err
+	}
 	verifier, err := c.verifiers.Resolve(rel.DestinationKind)
 	if err != nil {
 		return ConfirmResult{}, err
@@ -177,13 +220,29 @@ func (c *Coordinator) ConfirmRestore(ctx context.Context, req ConfirmRequest) (C
 		return ConfirmResult{}, shared_errors.Integrity(shared_errors.CodeAttestationDenied,
 			fmt.Sprintf("kms.ConfirmRestore: the receipt is signed by TEE measurement %x, but the key was released to %x", []byte(measurement), rel.DestinationMeasurement), nil)
 	}
-	for _, m := range []struct{ field, got, want string }{
-		{"decision_id", rc.DecisionID, string(rel.DecisionID)},
-		{"request_id", rc.RequestID, string(rel.RequestID)},
-		{"token_id", rc.TokenID, string(rel.TokenID)},
+	agree := []struct{ field, got, want string }{
 		{"key_id", rc.KeyID, string(req.KeyID)},
 		{"destination_kind", rc.DestinationKind, string(rel.DestinationKind)},
-	} {
+	}
+	var shareUsed *bool
+	switch {
+	case share != nil:
+		used, err := c.shareConfirmed(rc, rel, *share)
+		if err != nil {
+			return ConfirmResult{}, err
+		}
+		shareUsed = &used
+	case rc.Custody != nil:
+		return ConfirmResult{}, shared_errors.Integrity(shared_errors.CodeAttestationDenied,
+			fmt.Sprintf("kms.ConfirmRestore: the receipt is of a key assembled from custodians' shares; decision %q released the key itself", rel.DecisionID), nil)
+	default:
+		agree = slices.Concat([]struct{ field, got, want string }{
+			{"decision_id", rc.DecisionID, string(rel.DecisionID)},
+			{"request_id", rc.RequestID, string(rel.RequestID)},
+			{"token_id", rc.TokenID, string(rel.TokenID)},
+		}, agree)
+	}
+	for _, m := range agree {
 		if m.got != m.want {
 			return ConfirmResult{}, shared_errors.Integrity(shared_errors.CodeAttestationDenied,
 				fmt.Sprintf("kms.ConfirmRestore: receipt %s %q, the recorded release says %q", m.field, m.got, m.want), nil)
@@ -238,6 +297,8 @@ func (c *Coordinator) ConfirmRestore(ctx context.Context, req ConfirmRequest) (C
 		MatchedOperatorBundle:  matched,
 		Gate:                   rc.Gate,
 		RequiredGate:           req.RequireGate,
+		Custody:                rc.Custody,
+		ShareUsed:              shareUsed,
 		ConfirmedAt:            confirmedAt,
 	})
 	if err != nil {
@@ -247,5 +308,45 @@ func (c *Coordinator) ConfirmRestore(ctx context.Context, req ConfirmRequest) (C
 	if err != nil {
 		return ConfirmResult{}, err
 	}
-	return ConfirmResult{Receipt: rc, ReceiptSHA256: receiptSum[:], MatchedOperatorBundle: matched, ConfirmedAt: confirmedAt, AuditID: auditID}, nil
+	return ConfirmResult{Receipt: rc, ReceiptSHA256: receiptSum[:], MatchedOperatorBundle: matched, ShareUsed: shareUsed, ConfirmedAt: confirmedAt, AuditID: auditID}, nil
+}
+
+// shareConfirmed holds the receipt of a key assembled from shares to this
+// authority's recorded release of its share. The sharing must be the one
+// the share was of: its scheme, its threshold and the ID of its
+// commitments. A release the receipt names under this authority's index,
+// or under its signing key, must be this authority's own in every part:
+// index, key, decision, request and token. It reports whether the share
+// was among those that gave the key; a receipt that names other
+// custodians' releases only is true as well, and says the share was not
+// needed.
+func (c *Coordinator) shareConfirmed(rc receipt.Receipt, rel AuthorizedRelease, share ReleasedShare) (bool, error) {
+	cu := rc.Custody
+	if cu == nil {
+		return false, shared_errors.Integrity(shared_errors.CodeAttestationDenied,
+			fmt.Sprintf("kms.ConfirmRestore: the receipt names one release of the whole key; decision %q released a share of it, and a share alone gives no key", rel.DecisionID), nil)
+	}
+	for _, m := range []struct{ field, got, want string }{
+		{"scheme", cu.Scheme, keyshare.Scheme},
+		{"threshold", strconv.Itoa(cu.Threshold), strconv.Itoa(share.Threshold)},
+		{"sharing", cu.Sharing, share.Sharing},
+	} {
+		if m.got != m.want {
+			return false, shared_errors.Integrity(shared_errors.CodeAttestationDenied,
+				fmt.Sprintf("kms.ConfirmRestore: receipt custody %s %q, the recorded release says %q", m.field, m.got, m.want), nil)
+		}
+	}
+	for _, r := range cu.Releases {
+		byIndex, byKey := r.Index == share.Index, r.Custodian == string(c.signingKID)
+		switch {
+		case !byIndex && !byKey:
+			continue
+		case byIndex && byKey && r.DecisionID == string(rel.DecisionID) && r.RequestID == string(rel.RequestID) && r.TokenID == string(rel.TokenID):
+			return true, nil
+		}
+		return false, shared_errors.Integrity(shared_errors.CodeAttestationDenied,
+			fmt.Sprintf("kms.ConfirmRestore: the receipt names the release of share %d by custodian %q under decision %q, request %q and token %q; this authority, %q, released share %d under decision %q, request %q and token %q",
+				r.Index, r.Custodian, r.DecisionID, r.RequestID, r.TokenID, c.signingKID, share.Index, rel.DecisionID, rel.RequestID, rel.TokenID), nil)
+	}
+	return false, nil
 }

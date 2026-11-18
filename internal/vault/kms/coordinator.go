@@ -5,6 +5,8 @@ package kms
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +16,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	cchr "github.com/vault-genome/vaultgenome-core/internal/contracts/cross_cloud_handshake_request"
 	krt "github.com/vault-genome/vaultgenome-core/internal/contracts/key_release_token"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
@@ -176,8 +179,13 @@ func (c *Coordinator) Suites() SuitePolicy { return c.suites }
 // Coordinator only orchestrates the cross-cloud delivery.
 type KeyMaterial struct {
 	KeyID     ids.KeyID
-	Purpose   uint8 // expected krt.PurposeSealing
+	Purpose   uint8 // krt.PurposeSealing, or krt.PurposeSealingShare with Share
 	Plaintext []byte
+	// Share, with Purpose krt.PurposeSealingShare, says which share of
+	// which sharing Plaintext is (ADR 0042): a custodian releases its
+	// share of a key, never the key. A request releases keys or shares,
+	// not both.
+	Share *krt.Share
 }
 
 // CoordinationRequest bundles all per-restore inputs.
@@ -311,6 +319,10 @@ type keyReleaseAuthorizedPayload struct {
 	DestinationKind        tee.Provider   `json:"destination_kind"`
 	DestinationMeasurement []byte         `json:"destination_measurement"`
 	KeyIDs                 []ids.KeyID    `json:"key_ids"`
+	// Shares, when what was released is a custodian's shares of those
+	// keys and not the keys (ADR 0042): which share of which sharing,
+	// in the order of KeyIDs.
+	Shares []ReleasedShare `json:"shares,omitempty"`
 	// DeliveryMode is the KEM suite the DEKs were encapsulated under
 	// (ADR 0029); CryptoProfile the profile that chose it.
 	DeliveryMode       string    `json:"delivery_mode"`
@@ -319,6 +331,16 @@ type keyReleaseAuthorizedPayload struct {
 	PolicyVersion      string    `json:"policy_version"`
 	PolicyReason       string    `json:"policy_reason"`
 	AuthorizedAt       time.Time `json:"authorized_at"`
+}
+
+// ReleasedShare is one share a custodian released, as its audit log
+// records it: the key, the share's index, how many shares of the sharing
+// give the key back, and the sharing's name — the ID of its commitments.
+type ReleasedShare struct {
+	KeyID     ids.KeyID `json:"key_id"`
+	Index     uint32    `json:"index"`
+	Threshold int       `json:"threshold"`
+	Sharing   string    `json:"sharing"`
 }
 
 // --- Coordinator main logic ----------------------------------------
@@ -562,9 +584,13 @@ func (c *Coordinator) CoordinateRestore(
 				err,
 			)
 	}
+	// A request releases keys or shares (validateRequest): the token is
+	// of the one or of the other.
+	schema := krt.SchemaVersionCurrent
+	var released []ReleasedShare
 	wrappedKeys := make([]krt.WrappedKey, 0, len(req.KeysToRelease))
 	for i, m := range req.KeysToRelease {
-		if m.Purpose != krt.PurposeSealing {
+		if m.Share == nil && m.Purpose != krt.PurposeSealing {
 			return CoordinationResult{HandshakeRequestID: requestID, HandshakeAuditID: hsAuditID, AttestationAuditID: avAuditID, DestinationMeasurement: measurementBytes},
 				shared_errors.Structural(
 					shared_errors.CodeFieldValueInvalid,
@@ -572,8 +598,14 @@ func (c *Coordinator) CoordinateRestore(
 					nil,
 				)
 		}
-		aad := canonicalWrapAAD(tokenID, measurementBytes, m.KeyID)
-		ct, err := suite.Wrap(PurposeCrossCloudDEK, m.Plaintext, recipientPub, aad)
+		purpose, aad := PurposeCrossCloudDEK, canonicalWrapAAD(tokenID, measurementBytes, m.KeyID)
+		if m.Share != nil {
+			sharing := keyshare.Commitments(m.Share.Commitments)
+			schema = krt.SchemaVersionShares
+			purpose, aad = PurposeCrossCloudShare, shareWrapAAD(tokenID, measurementBytes, m.KeyID, *m.Share)
+			released = append(released, ReleasedShare{KeyID: m.KeyID, Index: m.Share.Index, Threshold: sharing.Threshold(), Sharing: sharing.ID()})
+		}
+		ct, err := suite.Wrap(purpose, m.Plaintext, recipientPub, aad)
 		if err != nil {
 			return CoordinationResult{HandshakeRequestID: requestID, HandshakeAuditID: hsAuditID, AttestationAuditID: avAuditID, DestinationMeasurement: measurementBytes}, err
 		}
@@ -583,6 +615,7 @@ func (c *Coordinator) CoordinateRestore(
 			Suite:      string(suite),
 			Ciphertext: ct,
 			AAD:        aad,
+			Share:      m.Share,
 		})
 	}
 
@@ -596,6 +629,7 @@ func (c *Coordinator) CoordinateRestore(
 		DestinationKind:        req.DestinationKind,
 		DestinationMeasurement: measurementBytes,
 		KeyIDs:                 keyIDs,
+		Shares:                 released,
 		DeliveryMode:           string(suite),
 		CryptoProfile:          string(c.suites.Profile()),
 		RecipientKeySHA256:     recipientKeyHash[:],
@@ -624,7 +658,7 @@ func (c *Coordinator) CoordinateRestore(
 
 	// 9. Build + sign + dispatch KeyReleaseToken.
 	token := krt.KeyReleaseToken{
-		SchemaVersion:          krt.SchemaVersionCurrent,
+		SchemaVersion:          schema,
 		TokenID:                tokenID,
 		DecisionID:             req.DecisionID,
 		RequestID:              requestID,
@@ -686,6 +720,11 @@ func (c *Coordinator) validateRequest(req CoordinationRequest) error {
 	if len(req.KeysToRelease) == 0 {
 		return shared_errors.Structural(shared_errors.CodeRequiredFieldMissing, "kms.CoordinateRestore: KeysToRelease must contain at least one key", nil)
 	}
+	// An entry is a share when it says so either way: by its purpose or
+	// by its share section. What says it half-way is refused below.
+	isShare := func(m KeyMaterial) bool { return m.Share != nil || m.Purpose == krt.PurposeSealingShare }
+	shares := isShare(req.KeysToRelease[0])
+	seen := make(map[ids.KeyID]bool, len(req.KeysToRelease))
 	for i, m := range req.KeysToRelease {
 		if m.KeyID.IsZero() {
 			return shared_errors.Structural(shared_errors.CodeRequiredFieldMissing, fmt.Sprintf("kms.CoordinateRestore: KeysToRelease[%d].KeyID required", i), nil)
@@ -693,6 +732,20 @@ func (c *Coordinator) validateRequest(req CoordinationRequest) error {
 		if len(m.Plaintext) == 0 {
 			return shared_errors.Structural(shared_errors.CodeRequiredFieldMissing, fmt.Sprintf("kms.CoordinateRestore: KeysToRelease[%d].Plaintext required", i), nil)
 		}
+		if isShare(m) != shares {
+			return shared_errors.Structural(shared_errors.CodeCrossFieldInconsistent, "kms.CoordinateRestore: a release is of keys or of shares of keys, not of both", nil)
+		}
+		if !shares {
+			continue
+		}
+		if err := checkShare(i, m); err != nil {
+			return err
+		}
+		if seen[m.KeyID] {
+			return shared_errors.Structural(shared_errors.CodeCrossFieldInconsistent,
+				fmt.Sprintf("kms.CoordinateRestore: KeysToRelease[%d] is a second share of key %q; a custodian has one", i, m.KeyID), nil)
+		}
+		seen[m.KeyID] = true
 	}
 	if len(req.SourceMeasurement) != 0 {
 		if _, err := tee.MeasurementFromBytes(req.SourceMeasurement); err != nil {
@@ -704,6 +757,64 @@ func (c *Coordinator) validateRequest(req CoordinationRequest) error {
 		}
 	}
 	return nil
+}
+
+// checkShare holds a share that is to be released to what it says it is,
+// before anything is sent: a share of this build's scheme that checks
+// against the commitments it travels with, under the index it names. A
+// share that does not check is not released: the destination would find
+// the fault and name this authority for it.
+func checkShare(i int, m KeyMaterial) error {
+	if m.Share == nil {
+		return shared_errors.Structural(shared_errors.CodeRequiredFieldMissing,
+			fmt.Sprintf("kms.CoordinateRestore: KeysToRelease[%d] has the purpose of a share and does not say of which sharing", i), nil)
+	}
+	if m.Purpose != krt.PurposeSealingShare {
+		return shared_errors.Structural(shared_errors.CodeFieldValueInvalid,
+			fmt.Sprintf("kms.CoordinateRestore: KeysToRelease[%d] is a share; its Purpose must be PurposeSealingShare (=%d); got %d", i, krt.PurposeSealingShare, m.Purpose), nil)
+	}
+	if m.Share.Scheme != keyshare.Scheme {
+		return shared_errors.Structural(shared_errors.CodeFieldValueInvalid,
+			fmt.Sprintf("kms.CoordinateRestore: KeysToRelease[%d] is a share of scheme %q; this build shares under %q", i, m.Share.Scheme, keyshare.Scheme), nil)
+	}
+	sh, err := keyshare.ParseShare(m.Plaintext)
+	if err != nil {
+		return shared_errors.Structural(shared_errors.CodeFieldValueInvalid, fmt.Sprintf("kms.CoordinateRestore: KeysToRelease[%d]", i), err)
+	}
+	if sh.Index != m.Share.Index {
+		return shared_errors.Structural(shared_errors.CodeCrossFieldInconsistent,
+			fmt.Sprintf("kms.CoordinateRestore: KeysToRelease[%d] is the share with index %d, named as index %d", i, sh.Index, m.Share.Index), nil)
+	}
+	if err := keyshare.Commitments(m.Share.Commitments).Check(sh); err != nil {
+		return shared_errors.Integrity(shared_errors.CodeFieldValueInvalid, fmt.Sprintf("kms.CoordinateRestore: KeysToRelease[%d] is not released", i), err)
+	}
+	return nil
+}
+
+// shareAADLabel leads the additional data of a wrapped share.
+const shareAADLabel = "vault-genome xcc-share-aad v1"
+
+// shareWrapAAD computes the additional data a wrapped share is bound to:
+// SHA-256 over the label and, each behind its length, the token ID, the
+// destination's measurement, the key ID, the scheme, the share's index
+// and the sharing's ID (keyshare.Commitments.ID). A share moved to
+// another token, another destination, another key, another index or
+// another set of commitments does not open.
+func shareWrapAAD(tokenID ids.DecisionID, destinationMeasurement []byte, keyID ids.KeyID, share krt.Share) []byte {
+	var index [4]byte
+	binary.BigEndian.PutUint32(index[:], share.Index)
+	h := sha256.New()
+	h.Write([]byte(shareAADLabel))
+	for _, part := range [][]byte{
+		[]byte(tokenID), destinationMeasurement, []byte(keyID), []byte(share.Scheme), index[:],
+		[]byte(keyshare.Commitments(share.Commitments).ID()),
+	} {
+		var n [4]byte
+		binary.BigEndian.PutUint32(n[:], uint32(len(part)))
+		h.Write(n[:])
+		h.Write(part)
+	}
+	return h.Sum(nil)
 }
 
 // canonicalWrapAAD computes the AAD bound into each WrappedKey's
