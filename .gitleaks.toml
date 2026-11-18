@@ -47,6 +47,15 @@ paths = [
   # generic-api-key rule matches the signatures and the example token by
   # shape.
   '''internal/shared/awssigv4/testdata/aws-signing-test-suite/.*''',
+  # internal/genome/keyshare/testdata/vectors.json: recorded sharings of
+  # keys made for the vectors and used for nothing else (ADR 0042, step
+  # 3), each with the coefficients of its polynomials, its shares and its
+  # commitments, so that a second reader written apart from the package
+  # (tools/keyshare/reader.py) is held to the same bytes. A sharing's key
+  # has to stand in a vector for the vector to say what the shares give.
+  # gitleaks' generic-api-key rule matches the `"key": "<64 hex>"` lines
+  # by shape; they open nothing.
+  '''internal/genome/keyshare/testdata/vectors\.json''',
 ]
 regexes = [
   # `type PrivateKey = ed25519.PrivateKey` in internal/shared/crypto: a Go
@@ -64,4 +73,9 @@ regexes = [
   # Azure DCAP client, and stays listed because the gate scans the history.
   '''150434D1488BF80308B69398E5C7F0FA1C6C6C3C''',
   '''BC528686B50D79E339D3721CEB3E94ADBE1229CF''',
+  # The name of a secret-sharing scheme as the formats carry it (ADR 0042:
+  # `shamir-pedersen-p384-v1`), and names of that shape that tests put in
+  # its place. It names an algorithm; the generic-api-key rule matches it
+  # by shape where it follows `keyshare.Scheme`.
+  '''shamir-pedersen-p384-v[0-9]+''',
 ]
