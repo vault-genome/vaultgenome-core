@@ -10,14 +10,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
-	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
@@ -195,100 +193,6 @@ func TestGenome_SealToCustodians_Refusals(t *testing.T) {
 	}
 }
 
-// A sentinel started with --custodian-key and --threshold deals every
-// generation's key to the custodians: the signed record says who holds
-// which share, and two of them open what it sealed.
-func TestSentinel_WatchDealsToCustodians(t *testing.T) {
-	dir := t.TempDir()
-	seed, pub, _ := sentinelKeys(t, dir)
-	keys, pems := custodianPEMs(t, dir, 3)
-	state, outbox := filepath.Join(dir, "state"), filepath.Join(dir, "outbox")
-	require.NoError(t, os.MkdirAll(state, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(state, "adapter.safetensors"), []byte("weights"), 0o644))
-	canary := filepath.Join(dir, "canary")
-	require.NoError(t, os.WriteFile(canary, []byte("quiet"), 0o600))
-
-	go func() {
-		// Once the first genome is sealed, the run is ended by its tripwire.
-		for {
-			if m, _ := filepath.Glob(filepath.Join(outbox, "gen-*.seal.json")); len(m) > 0 {
-				_ = os.WriteFile(canary, []byte("touched"), 0o600)
-				return
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-	}()
-	args := append([]string{"watch", "--content-dir", state, "--outbox", outbox, "--key", seed,
-		"--tripwire", canary, "--interval", "20ms", "--settle", "0s"}, custodianArgs(pems, 2)...)
-	code, _, stderr := runCmd(sentinelRun, args...)
-	require.Equal(t, 3, code, stderr)
-	require.Contains(t, stderr, "sentinel deals every genome key to custodians in shares")
-	require.Contains(t, stderr, `"threshold":2`)
-
-	pk, err := readSigningPublicKey(pub)
-	require.NoError(t, err)
-	chain, rejected, err := sentinel.ReadChain(outbox, pk)
-	require.NoError(t, err)
-	require.Empty(t, rejected)
-	require.Len(t, chain, 1)
-	rec := chain[0]
-	require.Equal(t, sentinel.SealSchemaV2, rec.Schema)
-	require.NotNil(t, rec.Custody)
-	require.Equal(t, 2, rec.Custody.Threshold)
-	require.Len(t, rec.Custody.Custodians, 3)
-	for i, cu := range rec.Custody.Custodians {
-		require.Equal(t, escrow.KeyTag(keys[i].PublicKey()), cu.EscrowKey)
-		require.EqualValues(t, i+1, cu.Index)
-	}
-	require.Empty(t, rec.Escrow)
-	_, err = os.Stat(filepath.Join(outbox, sentinel.EscrowName(0)))
-	require.True(t, os.IsNotExist(err), "no envelope to one authority")
-
-	_, doc, err := sentinel.CheckGenomeShares(outbox, rec)
-	require.NoError(t, err)
-	dek, err := keyFromShares(t, doc, keys[1], keys[2])
-	require.NoError(t, err)
-	blob, err := os.ReadFile(filepath.Join(outbox, rec.Bundle))
-	require.NoError(t, err)
-	_, h, err := bundle.OpenBytes(blob, dek)
-	require.NoError(t, err)
-	require.Equal(t, rec.KeyID, h.KeyID)
-}
-
-// The key goes one way: to one authority or to custodians, and a custody
-// that cannot hold a sharing is refused before the sentinel starts.
-func TestSentinel_WatchRefusesABadCustody(t *testing.T) {
-	dir := t.TempDir()
-	seed, _, escrowPEM := sentinelKeys(t, dir)
-	_, pems := custodianPEMs(t, dir, 3)
-	state := t.TempDir()
-	outbox := filepath.Join(dir, "o")
-	base := []string{"watch", "--content-dir", state, "--outbox", outbox, "--key", seed}
-	with := func(extra ...string) []string { return append(append([]string{}, base...), extra...) }
-	for name, tc := range map[string]struct {
-		args []string
-		want string
-	}{
-		"neither an authority nor custodians": {base, "and not both"},
-		"both":                                {with(append(custodianArgs(pems, 2), "--escrow-to", escrowPEM)...), "and not both"},
-		"a threshold with an authority":       {with("--escrow-to", escrowPEM, "--threshold", "2"), "and not both"},
-		"custodians without a threshold":      {with("--custodian-key", pems[0], "--custodian-key", pems[1]), "--custodian-key needs --threshold"},
-		"a threshold without custodians":      {with("--threshold", "2"), "--threshold needs the custodians"},
-		"a threshold of one":                  {with(custodianArgs(pems, 1)...), "the threshold is at least 2"},
-		"a threshold above the set":           {with(custodianArgs(pems, 4)...), "custody of 4 of 3"},
-		"one key for two custodians":          {with(custodianArgs([]string{pems[0], pems[0], pems[1]}, 2)...), "named for two custodians"},
-		"not a key":                           {with(custodianArgs([]string{pems[0], seed, pems[1]}, 2)...), "--custodian-key 2"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			code, _, stderr := runCmd(sentinelRun, tc.args...)
-			require.Equal(t, 2, code, stderr)
-			require.Contains(t, stderr, tc.want)
-		})
-	}
-	_, err := os.Stat(outbox)
-	require.True(t, os.IsNotExist(err), "a refused sentinel made no outbox")
-}
-
 // identityFile writes what `sagvd identity` prints on a custodian's host:
 // its signing key, its escrow key, its simulated TEE — and fields a policy
 // does not read. edit changes it before it is written.
@@ -398,7 +302,7 @@ func TestFailover_IssueVerifyWithCustodians(t *testing.T) {
 	code, stdout, stderr = runCmd(failoverRun, "verify", "--in", policy, "--pubkey", opPub, "--kid", "operator-1")
 	require.Equal(t, 0, code, stderr)
 	for _, want := range []string{
-		"custody:          any 2 of 3 custodians release a genome key; a reserve of 2 (ADR 0042)",
+		"custody:          any 2 of 3 custodians release a genome key; a reserve of 2; each keeps its shares of the 2 newest generations (ADR 0042)",
 		"    custodian 1:    c1 (ed25519), escrow key " + printed.Tag + " (",
 		"), simulated, measurements " + strings.Repeat("7c", 32) + ", place site-1, https://c1.example:8443",
 		"    custodian 3:    c3 (ed25519)",
@@ -431,8 +335,8 @@ func TestFailover_IssueVerifyWithCustodians(t *testing.T) {
 		want string
 	}{
 		"custodians without a threshold": {with(two...), 2, "--custodian needs --threshold"},
-		"a threshold without custodians": {with("--threshold", "2"), 2, "--threshold and --reserve go with the custodians"},
-		"a reserve without custodians":   {with("--reserve", c("r1", "spare-1")), 2, "--threshold and --reserve go with the custodians"},
+		"a threshold without custodians": {with("--threshold", "2"), 2, "--threshold, --reserve and --retain-generations go with the custodians"},
+		"a reserve without custodians":   {with("--reserve", c("r1", "spare-1")), 2, "--threshold, --reserve and --retain-generations go with the custodians"},
 		"no place":                       {with("--threshold", "2", "--custodian", "identity="+ids["c1"]+",endpoint=https://c1.example"), 2, "--custodian 1: "},
 		"an unknown part":                {with("--threshold", "2", "--custodian", c("c1", "site-1")+",rack=7"), 2, `"rack" is not one of identity, endpoint, place`},
 		"a part twice":                   {with("--threshold", "2", "--custodian", c("c1", "site-1")+",place=site-9"), 2, "place is given twice"},

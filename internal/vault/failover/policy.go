@@ -189,6 +189,28 @@ type Custody struct {
 	// them, in this order, takes the place of a custodian that is lost;
 	// nobody chooses.
 	Reserve []Custodian `json:"reserve,omitempty"`
+	// RetainGenerations is how many of the newest generations a custodian
+	// keeps what opens its shares of (decision 9): two when absent. It
+	// keeps more when the policy's quarantine could have a failover choose
+	// an older one, and destroys the rest.
+	RetainGenerations int `json:"retain_generations,omitempty"`
+}
+
+// DefaultRetainGenerations is how many generations' shares a custodian
+// keeps when the policy does not say; MaxRetainGenerations bounds what it
+// may say: a custodian's word names every share it holds.
+const (
+	DefaultRetainGenerations = 2
+	MaxRetainGenerations     = sentinel.MaxWordHeld / 2
+)
+
+// Retain is how many of the newest generations a custodian keeps what
+// opens its shares of.
+func (c *Custody) Retain() int {
+	if c.RetainGenerations == 0 {
+		return DefaultRetainGenerations
+	}
+	return c.RetainGenerations
 }
 
 // Custodian is one custodian, or one machine of the reserve, as the
@@ -337,6 +359,8 @@ func (p Policy) validateCustody(standby string) error {
 			c.Threshold, len(c.Custodians), keyshare.MinThreshold, keyshare.MaxShares)
 	case len(c.Reserve) > keyshare.MaxShares:
 		return fmt.Errorf("failover: a reserve of %d machines; at most %d", len(c.Reserve), keyshare.MaxShares)
+	case c.RetainGenerations < 0 || c.RetainGenerations > MaxRetainGenerations:
+		return fmt.Errorf("failover: retain_generations %d: a custodian keeps the shares of 1 to %d generations (%d when the policy does not say)", c.RetainGenerations, MaxRetainGenerations, DefaultRetainGenerations)
 	case len(c.Reserve) > 0 && len(c.Custodians) == c.Threshold:
 		// A lost custodian is replaced by as many of the others as the
 		// threshold, each dealing its share anew (ADR 0042, decision 8).

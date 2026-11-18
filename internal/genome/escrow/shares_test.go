@@ -256,3 +256,43 @@ func TestShares_AShareThatDoesNotCheckIsRefused(t *testing.T) {
 		}
 	}
 }
+
+// A share dealt to a key that came in a custodian's word carries that
+// word beside it, byte for byte, through the document's encoding; a share
+// dealt to the escrow key of the policy carries none.
+func TestSealSharesTo_CarriesTheWordAKeyCameIn(t *testing.T) {
+	kid, dek := sealed(t)
+	keys, pubs := custodians(t, writes(t), writes(t), writes(t))
+	word := []byte(`{"schema":"vault-genome/custody-word/v1","seq":7}`)
+	doc, err := SealSharesTo(dek, kid, 2, []Recipient{{Key: pubs[0]}, {Key: pubs[1], Word: word}, {Key: pubs[2]}}, rand.Reader)
+	require.NoError(t, err)
+	raw, err := doc.Marshal()
+	require.NoError(t, err)
+	back, err := ParseShares(raw)
+	require.NoError(t, err)
+	require.Empty(t, back.Shares[0].Word)
+	require.JSONEq(t, string(word), string(back.Shares[1].Word))
+	require.Empty(t, back.Shares[2].Word)
+	for _, k := range keys {
+		_, err := back.Open(k)
+		require.NoError(t, err)
+	}
+	// Without words it is the document SealShares writes.
+	plain, err := SealShares(dek, kid, 2, pubs, rand.Reader)
+	require.NoError(t, err)
+	plainRaw, err := plain.Marshal()
+	require.NoError(t, err)
+	require.NotContains(t, string(plainRaw), `"word"`)
+
+	// A word that is no document, and one too long.
+	_, err = SealSharesTo(dek, kid, 2, []Recipient{{Key: pubs[0], Word: []byte("held")}, {Key: pubs[1]}, {Key: pubs[2]}}, rand.Reader)
+	require.ErrorContains(t, err, "the word custodian 1's key came in")
+	long := append(append([]byte(`{"p":"`), make([]byte, MaxWordBytes)...), `"}`...)
+	for i := 6; i < len(long)-2; i++ {
+		long[i] = 'a'
+	}
+	_, err = SealSharesTo(dek, kid, 2, []Recipient{{Key: pubs[0]}, {Key: pubs[1], Word: long}, {Key: pubs[2]}}, rand.Reader)
+	require.ErrorContains(t, err, "the word custodian 2's key came in")
+	back.Shares[1].Word = long
+	require.ErrorContains(t, back.Validate(), "carries a word of")
+}

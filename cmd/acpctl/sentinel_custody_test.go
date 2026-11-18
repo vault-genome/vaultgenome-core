@@ -1,0 +1,382 @@
+// Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package main
+
+import (
+	"bytes"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
+)
+
+// wordCustodian is one custodian of a test policy: its signing key, its
+// simulated chip, its escrow key in the policy, and the endpoint it
+// answers at with whatever word the test has it say.
+type wordCustodian struct {
+	t       *testing.T
+	index   uint32
+	signing *crypto.SigningKey
+	chip    *tee.Simulated
+	escrow  *escrow.PrivateKey
+	server  *httptest.Server
+
+	mu   sync.Mutex
+	word []byte
+	seq  uint64
+}
+
+func (c *wordCustodian) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if r.URL.Path != sentinel.WordPath || c.word == nil {
+		http.NotFound(w, r)
+		return
+	}
+	_, _ = w.Write(c.word)
+}
+
+// say has the custodian answer with a new word under pol for the
+// sentinel sid, and returns the key that word offers.
+func (c *wordCustodian) say(pol failover.Policy, sid string, held []sentinel.HeldShare) *escrow.PrivateKey {
+	c.t.Helper()
+	next, err := escrow.GenerateKey(kms.PolicyForThisProcess().Writes())
+	require.NoError(c.t, err)
+	pemBytes, err := escrow.PublicPEM(next.PublicKey())
+	require.NoError(c.t, err)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.seq++
+	w := sentinel.Word{
+		PolicySerial: pol.Serial, PolicySHA256: hex.EncodeToString(pol.Digest()), Sentinel: sid,
+		Custodian: fmt.Sprintf("custodian-%d", c.index), SigningKey: sentinel.SigningKeyDigest(c.signing.Public()), Index: c.index,
+		Seq: c.seq, At: time.Now().UTC(), Held: held, NextKeyPEM: string(pemBytes),
+	}
+	w, err = sentinel.AttestWord(w, c.chip, tee.ProviderSimulated)
+	require.NoError(c.t, err)
+	w, err = sentinel.SignWord(w, c.signing.Public(), c.signing.Sign)
+	require.NoError(c.t, err)
+	c.word, err = sentinel.EncodeWord(w)
+	require.NoError(c.t, err)
+	return next
+}
+
+// custodyPolicy signs a policy for the sentinel whose public key is at
+// sentinelPub that names three custodians, any two of whom give a key
+// back, and writes it and the operator's public key into dir. edit
+// changes the policy before it is signed.
+func custodyPolicy(t *testing.T, dir, sentinelPub string, edit func(*failover.Policy)) (policyPath, operatorPub string, custodians []*wordCustodian, pol failover.Policy) {
+	t.Helper()
+	operator, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+	require.NoError(t, err)
+	spub, err := readSigningPublicKey(sentinelPub)
+	require.NoError(t, err)
+	now := time.Now().UTC()
+	pol = failover.Policy{
+		Serial: 3, IssuedAt: now.Add(-time.Minute), NotAfter: now.Add(time.Hour),
+		SentinelPublicKey: spub.Bytes, SentinelAlg: crypto.RecordAlg(spub.Suite),
+		Standby:      failover.Standby{Kind: "simulated", Endpoint: "https://standby.test", Measurements: []string{hex.EncodeToString(bytes.Repeat([]byte{0xab}, 32))}},
+		Custody:      &failover.Custody{Threshold: 2},
+		Triggers:     failover.Triggers{CompromiseReport: true},
+		SigningKeyID: "operator-1",
+	}
+	for i := 1; i <= 3; i++ {
+		c := &wordCustodian{t: t, index: uint32(i)}
+		c.signing, err = crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+		require.NoError(t, err)
+		c.chip, err = tee.NewSimulated([]byte("custodian-image"), bytes.Repeat([]byte{byte(0x50 + i)}, 32))
+		require.NoError(t, err)
+		c.escrow, err = escrow.GenerateKey(kms.PolicyForThisProcess().Writes())
+		require.NoError(t, err)
+		c.server = httptest.NewServer(c)
+		t.Cleanup(c.server.Close)
+		pemBytes, err := escrow.PublicPEM(c.escrow.PublicKey())
+		require.NoError(t, err)
+		pol.Custody.Custodians = append(pol.Custody.Custodians, failover.Custodian{
+			Index: uint32(i), SigningKeyID: fmt.Sprintf("custodian-%d", i), SigningPublicKey: c.signing.Public().Bytes,
+			EscrowPublicKeyPEM: string(pemBytes), Kind: "simulated", Measurements: []string{hex.EncodeToString(c.chip.Measurement())},
+			AttestorPublicKey: c.chip.PublicKey(), Endpoint: c.server.URL, Place: fmt.Sprintf("place-%d", i),
+		})
+		custodians = append(custodians, c)
+	}
+	if edit != nil {
+		edit(&pol)
+	}
+	pol, err = failover.Sign(pol, operator)
+	require.NoError(t, err)
+	raw, err := json.Marshal(pol)
+	require.NoError(t, err)
+	policyPath, operatorPub = filepath.Join(dir, "policy.json"), filepath.Join(dir, "operator.pem")
+	require.NoError(t, os.WriteFile(policyPath, raw, 0o644))
+	pemBytes, err := operator.Public().PEM()
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(operatorPub, pemBytes, 0o644))
+	return policyPath, operatorPub, custodians, pol
+}
+
+// watchUnderPolicy runs `sentinel watch` under the policy until its
+// tripwire fires. before runs once the sentinel has started — its
+// heartbeat is in the outbox — and before the state it is to seal is
+// written; the run is ended when the outbox holds want generations.
+func watchUnderPolicy(t *testing.T, dir, seed, policyPath, operatorPub string, want int, before func(outbox string), extra ...string) (outbox, stderr string) {
+	t.Helper()
+	state := filepath.Join(dir, "state")
+	outbox = filepath.Join(dir, "outbox")
+	require.NoError(t, os.MkdirAll(state, 0o755))
+	canary := filepath.Join(dir, "canary")
+	require.NoError(t, os.WriteFile(canary, []byte("quiet"), 0o600))
+	go func() {
+		for {
+			if _, err := os.Stat(filepath.Join(outbox, sentinel.HeartbeatFile)); err == nil {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		if before != nil {
+			before(outbox)
+		}
+		for g := 0; g < want; g++ {
+			_ = os.WriteFile(filepath.Join(state, "adapter.safetensors"), []byte(fmt.Sprintf("weights %d", g)), 0o644)
+			for {
+				if m, _ := filepath.Glob(filepath.Join(outbox, "gen-*.seal.json")); len(m) > g {
+					break
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+		}
+		_ = os.WriteFile(canary, []byte("touched"), 0o600)
+	}()
+	args := append([]string{"watch", "--content-dir", state, "--outbox", outbox, "--key", seed, "--tripwire", canary,
+		"--interval", "20ms", "--settle", "0s", "--ask-every", "10ms",
+		"--policy", policyPath, "--operator-pub", operatorPub, "--operator-kid", "operator-1", "--insecure-simulated-custodians"}, extra...)
+	code, _, stderr := runCmd(sentinelRun, args...)
+	require.Equal(t, 3, code, stderr)
+	return outbox, stderr
+}
+
+// A sentinel started under a policy that names custodians deals every
+// generation's key to them in shares. While none of them has answered,
+// each share goes to the custodian's escrow key in the policy, and the
+// heartbeat says that it holds no word of any of them.
+func TestSentinel_WatchDealsToThePolicysCustodians(t *testing.T) {
+	dir := t.TempDir()
+	seed, pub, _ := sentinelKeys(t, dir)
+	policyPath, operatorPub, custodians, pol := custodyPolicy(t, dir, pub, nil)
+	outbox, stderr := watchUnderPolicy(t, dir, seed, policyPath, operatorPub, 1, nil)
+	require.Contains(t, stderr, "sentinel deals every genome key to custodians in shares")
+	require.Contains(t, stderr, `"policy_serial":3`)
+	require.Contains(t, stderr, `"threshold":2`)
+
+	pk, err := readSigningPublicKey(pub)
+	require.NoError(t, err)
+	chain, rejected, err := sentinel.ReadChain(outbox, pk)
+	require.NoError(t, err)
+	require.Empty(t, rejected)
+	require.Len(t, chain, 1)
+	rec := chain[0]
+	require.Equal(t, sentinel.SealSchemaV2, rec.Schema)
+	require.Equal(t, 2, rec.Custody.Threshold)
+	keys := make([]*escrow.PrivateKey, len(custodians))
+	for i, c := range custodians {
+		keys[i] = c.escrow
+		require.Equal(t, escrow.KeyTag(c.escrow.PublicKey()), rec.Custody.Custodians[i].EscrowKey)
+	}
+	_, doc, err := sentinel.CheckGenomeShares(outbox, rec)
+	require.NoError(t, err)
+	_, err = keyFromShares(t, doc, keys[0], keys[2])
+	require.NoError(t, err)
+
+	h, _, err := sentinel.ReadHeartbeat(outbox, pk)
+	require.NoError(t, err)
+	require.Equal(t, sentinel.HeartbeatSchemaV2, h.Schema)
+	require.EqualValues(t, pol.Serial, h.Custody.PolicySerial)
+	require.Len(t, h.Custody.Holders, 3)
+	for i, holder := range h.Custody.Holders {
+		require.Equal(t, fmt.Sprintf("custodian-%d", i+1), holder.Custodian)
+		require.Zero(t, holder.Word)
+	}
+}
+
+// Custodians that have said their words get their shares to the keys
+// those words offer; the word is beside the share, and the heartbeat
+// names the word of each. The words are asked for over HTTP, and each is
+// held to the custodian's signature and its chip's report.
+func TestSentinel_WatchDealsToTheKeysOfWords(t *testing.T) {
+	dir := t.TempDir()
+	seed, pub, _ := sentinelKeys(t, dir)
+	policyPath, operatorPub, custodians, pol := custodyPolicy(t, dir, pub, nil)
+	pk, err := readSigningPublicKey(pub)
+	require.NoError(t, err)
+	sid := sentinel.KeyID(pk)
+
+	offered := make([]*escrow.PrivateKey, 2)
+	offered[0] = custodians[0].say(pol, sid, nil)
+	offered[1] = custodians[1].say(pol, sid, nil)
+	// Custodian three answers with a word of another machine: its chip's
+	// report, another signing key. It is not taken.
+	stranger, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+	require.NoError(t, err)
+	custodians[2].signing = stranger
+	custodians[2].say(pol, sid, nil)
+
+	outbox, stderr := watchUnderPolicy(t, dir, seed, policyPath, operatorPub, 1, func(outbox string) {
+		for _, i := range []uint32{1, 2} {
+			for {
+				if _, err := os.Stat(filepath.Join(outbox, sentinel.WordFile(i))); err == nil {
+					break
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+		}
+	})
+	require.Contains(t, stderr, "a custodian's word taken")
+	require.Contains(t, stderr, "a custodian's word was not taken")
+	require.Contains(t, stderr, "the policy's custodian 3 signs under")
+
+	chain, _, err := sentinel.ReadChain(outbox, pk)
+	require.NoError(t, err)
+	require.Len(t, chain, 1)
+	rec := chain[0]
+	require.Equal(t, escrow.KeyTag(offered[0].PublicKey()), rec.Custody.Custodians[0].EscrowKey)
+	require.Equal(t, escrow.KeyTag(offered[1].PublicKey()), rec.Custody.Custodians[1].EscrowKey)
+	require.Equal(t, escrow.KeyTag(custodians[2].escrow.PublicKey()), rec.Custody.Custodians[2].EscrowKey)
+	_, doc, err := sentinel.CheckGenomeShares(outbox, rec)
+	require.NoError(t, err)
+	require.NotEmpty(t, doc.Shares[0].Word)
+	require.NotEmpty(t, doc.Shares[1].Word)
+	require.Empty(t, doc.Shares[2].Word)
+	_, err = keyFromShares(t, doc, offered[0], offered[1])
+	require.NoError(t, err)
+	_, err = keyFromShares(t, doc, offered[1], custodians[2].escrow)
+	require.NoError(t, err)
+
+	h, _, err := sentinel.ReadHeartbeat(outbox, pk)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, h.Custody.Holders[0].Word)
+	require.EqualValues(t, 1, h.Custody.Holders[1].Word)
+	require.Zero(t, h.Custody.Holders[2].Word)
+	_, err = os.Stat(filepath.Join(outbox, sentinel.WordFile(3)))
+	require.True(t, os.IsNotExist(err), "a word that was not taken is not kept")
+}
+
+// The key goes one way, to one authority or to the custodians of a
+// policy; and a sentinel is not started under a policy that is not its
+// own, that it cannot verify, or whose custodians' reports it has
+// nothing to verify with.
+func TestSentinel_WatchRefusesAPolicyItCannotDealBy(t *testing.T) {
+	dir := t.TempDir()
+	seed, pub, escrowPEM := sentinelKeys(t, dir)
+	policyPath, operatorPub, _, _ := custodyPolicy(t, dir, pub, nil)
+	state := t.TempDir()
+	outbox := filepath.Join(dir, "o")
+	base := []string{"watch", "--content-dir", state, "--outbox", outbox, "--key", seed}
+	with := func(extra ...string) []string { return append(append([]string{}, base...), extra...) }
+	under := func(policy string, extra ...string) []string {
+		return with(append([]string{"--policy", policy, "--operator-pub", operatorPub, "--operator-kid", "operator-1", "--insecure-simulated-custodians"}, extra...)...)
+	}
+	write := func(name, content string) string {
+		path := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+		return path
+	}
+
+	// Policies that are not this sentinel's to deal by.
+	otherDir := t.TempDir()
+	_, otherPub, _ := sentinelKeys(t, otherDir)
+	anotherSentinel, _, _, _ := custodyPolicy(t, otherDir, otherPub, nil)
+	oneAuthorityDir := t.TempDir()
+	oneAuthority, oneAuthorityOperator, _, _ := custodyPolicy(t, oneAuthorityDir, pub, func(p *failover.Policy) { p.Custody = nil })
+	pinnedDir := t.TempDir()
+	pinned, pinnedOperator, _, _ := custodyPolicy(t, pinnedDir, pub, func(p *failover.Policy) {
+		p.Primary = &failover.Primary{Kind: "simulated", Measurements: []string{hex.EncodeToString(bytes.Repeat([]byte{0x77}, 32))}, AttestorPublicKey: bytes.Repeat([]byte{0x01}, 32)}
+	})
+	sevDir := t.TempDir()
+	sev, sevOperator, _, _ := custodyPolicy(t, sevDir, pub, func(p *failover.Policy) {
+		p.Custody.Custodians[1].Kind, p.Custody.Custodians[1].AttestorPublicKey = "gcp-sev-snp", nil
+		p.Custody.Custodians[1].Measurements = []string{hex.EncodeToString(bytes.Repeat([]byte{0x66}, 48))}
+	})
+	teeSeed := filepath.Join(dir, "tee.seed")
+	require.NoError(t, os.WriteFile(teeSeed, bytes.Repeat([]byte{0x09}, 32), 0o600))
+
+	for name, tc := range map[string]struct {
+		args []string
+		want string
+	}{
+		"neither an authority nor a policy":    {base, "and not both"},
+		"both":                                 {under(policyPath, "--escrow-to", escrowPEM), "and not both"},
+		"a custodians' flag with an authority": {with("--escrow-to", escrowPEM, "--ask-every", "1s"), "and not both"},
+		"an operator key and no policy":        {with("--operator-pub", operatorPub, "--operator-kid", "operator-1"), "the custodians are named by the operator's policy: pass --policy"},
+		"a policy and no operator key":         {with("--policy", policyPath), "--policy needs the operator's key"},
+		"a policy and no operator key ID":      {with("--policy", policyPath, "--operator-pub", operatorPub), "--policy needs the operator's key"},
+		"a negative asking time":               {under(policyPath, "--ask-every", "-1s"), "--ask-every must not be negative"},
+		"an operator key that is none":         {with("--policy", policyPath, "--operator-pub", write("not-a-key.pem", "not a key"), "--operator-kid", "operator-1"), "--operator-pub"},
+		"a policy that is not there":           {under(filepath.Join(dir, "absent.json")), "--policy"},
+		"a policy that is none":                {under(write("not-a-policy.json", "{}")), "--policy: failover"},
+		"a policy of another signer":           {with("--policy", policyPath, "--operator-pub", operatorPub, "--operator-kid", "operator-2"), "this authority trusts operator key"},
+		"a policy under another key":           {with("--policy", policyPath, "--operator-pub", oneAuthorityOperator, "--operator-kid", "operator-1"), "signature does not verify"},
+		"a policy without custodians":          {with("--policy", oneAuthority, "--operator-pub", oneAuthorityOperator, "--operator-kid", "operator-1"), "names no custodians"},
+		"a policy for another sentinel":        {with("--policy", anotherSentinel, "--operator-pub", filepath.Join(otherDir, "operator.pem"), "--operator-kid", "operator-1"), "this sentinel's key is sentinel-"},
+		"a pinned primary and no TEE":          {with("--policy", pinned, "--operator-pub", pinnedOperator, "--operator-kid", "operator-1", "--insecure-simulated-custodians"), "this sentinel attests nothing"},
+		"a pinned primary and another TEE":     {with("--policy", pinned, "--operator-pub", pinnedOperator, "--operator-kid", "operator-1", "--insecure-simulated-custodians", "--tee", "simulated", "--tee-seed", teeSeed), "no record of this sentinel would count"},
+		"simulated custodians not allowed":     {with("--policy", policyPath, "--operator-pub", operatorPub, "--operator-kid", "operator-1"), "only with --insecure-simulated-custodians"},
+		"a hardware custodian and no chain":    {with("--policy", sev, "--operator-pub", sevOperator, "--operator-kid", "operator-1", "--insecure-simulated-custodians"), "nothing was given to verify a gcp-sev-snp report with"},
+		"an AMD chain that is not there":       {with("--policy", sev, "--operator-pub", sevOperator, "--operator-kid", "operator-1", "--custodian-amd-cert-chain", filepath.Join(dir, "absent.pem")), "--custodian-amd-cert-chain"},
+		"an AMD chain that is none":            {with("--policy", sev, "--operator-pub", sevOperator, "--operator-kid", "operator-1", "--insecure-simulated-custodians", "--custodian-amd-cert-chain", write("chain.pem", "not a chain")), "--policy: "},
+		"a CA bundle that is not there":        {under(policyPath, "--custodian-ca", filepath.Join(dir, "absent-ca.pem")), "--custodian-ca"},
+		"a CA bundle with no certificate":      {under(policyPath, "--custodian-ca", write("ca.pem", "no certificate")), "holds no certificate"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			code, _, stderr := runCmd(sentinelRun, tc.args...)
+			require.Equal(t, 2, code, stderr)
+			require.Contains(t, stderr, tc.want)
+		})
+	}
+	_, err := os.Stat(outbox)
+	require.True(t, os.IsNotExist(err), "a refused sentinel made no outbox")
+}
+
+// A policy that has run out stops a failover, not the keeping of the
+// state: the sentinel says so and deals all the same. A custodians' CA
+// bundle is taken for their endpoints.
+func TestSentinel_WatchUnderAPolicyThatHasRunOut(t *testing.T) {
+	dir := t.TempDir()
+	seed, pub, _ := sentinelKeys(t, dir)
+	policyPath, operatorPub, custodians, _ := custodyPolicy(t, dir, pub, func(p *failover.Policy) {
+		p.IssuedAt, p.NotAfter = time.Now().Add(-2*time.Hour).UTC(), time.Now().Add(-time.Hour).UTC()
+	})
+	// A CA bundle, as --custodian-ca takes one: here the certificate of a
+	// test server, which signs for no endpoint of the policy.
+	tlsServer := httptest.NewTLSServer(http.NotFoundHandler())
+	defer tlsServer.Close()
+	ca := filepath.Join(dir, "ca.pem")
+	require.NoError(t, os.WriteFile(ca, pemCertificate(tlsServer.Certificate().Raw), 0o644))
+	outbox, stderr := watchUnderPolicy(t, dir, seed, policyPath, operatorPub, 1, nil, "--custodian-ca", ca)
+	require.Contains(t, stderr, "warning: failover: policy serial 3 expired")
+	pk, err := readSigningPublicKey(pub)
+	require.NoError(t, err)
+	chain, _, err := sentinel.ReadChain(outbox, pk)
+	require.NoError(t, err)
+	require.Len(t, chain, 1)
+	require.Equal(t, escrow.KeyTag(custodians[0].escrow.PublicKey()), chain[0].Custody.Custodians[0].EscrowKey)
+}
+
+func pemCertificate(der []byte) []byte {
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+}

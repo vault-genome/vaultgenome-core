@@ -1,0 +1,156 @@
+// Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package failover
+
+import (
+	"encoding/hex"
+	"errors"
+	"fmt"
+
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
+)
+
+// PinnedVerifier builds the verifier for a TEE the policy pins: who is
+// pinned (the primary, the standby's sentinel, a custodian), its kind,
+// the measurements it must attest one of and, for a simulated TEE, its
+// attestation key. anchor holds what verifies a report of that kind
+// whatever it measures — the AMD chain, the KDS mirror and the VCEK cache
+// of a SEV-SNP entry — and comes from the configuration of whoever
+// verifies; its own pin is replaced by the policy's.
+func PinnedVerifier(who, kindName string, measurementsHex []string, attestor []byte, anchor *tee.VerifierSpec) (tee.Verifier, error) {
+	kind, err := tee.ParseProvider(kindName)
+	if err != nil {
+		return nil, fmt.Errorf("failover: %s kind: %w", who, err)
+	}
+	if anchor == nil || anchor.Provider != kind {
+		return nil, fmt.Errorf("failover: the policy pins a %s %s, and nothing was given to verify a %s report with", kind, who, kind)
+	}
+	if len(measurementsHex) == 0 {
+		return nil, fmt.Errorf("failover: a pinned %s needs at least one measurement", who)
+	}
+	measurements := make([]tee.Measurement, 0, len(measurementsHex))
+	for _, m := range measurementsHex {
+		b, err := hex.DecodeString(m)
+		if err != nil {
+			return nil, fmt.Errorf("failover: %s measurement: %w", who, err)
+		}
+		measurements = append(measurements, tee.Measurement(b))
+	}
+	switch kind {
+	case tee.ProviderGCPSEVSNP:
+		spec := *anchor
+		spec.ExpectedMeasurement = measurements[0]
+		spec.GCPSEV.AcceptableMeasurements = measurements
+		return tee.BuildVerifier(spec)
+	case tee.ProviderSimulated:
+		// One verifier per measurement; a record verifies under any. A
+		// simulated TEE has no anchors: its entry says only that whoever
+		// verifies accepts one.
+		verifiers := make([]tee.Verifier, 0, len(measurements))
+		for _, m := range measurements {
+			verifiers = append(verifiers, tee.NewSimulatedVerifier(crypto.PublicKey(attestor), m))
+		}
+		return AnyVerifier(verifiers), nil
+	default:
+		return nil, fmt.Errorf("failover: the policy pins a %s %s; no verifier this build can run for it (supported: gcp-sev-snp, simulated)", kind, who)
+	}
+}
+
+// AnyVerifier accepts evidence any of its verifiers accepts.
+type AnyVerifier []tee.Verifier
+
+func (a AnyVerifier) Verify(ev tee.Evidence, nonce tee.Nonce) (tee.Measurement, error) {
+	m, _, err := a.VerifyDetailed(ev, nonce)
+	return m, err
+}
+
+// VerifyDetailed keeps the accepting verifier's detail.
+func (a AnyVerifier) VerifyDetailed(ev tee.Evidence, nonce tee.Nonce) (tee.Measurement, *tee.AttestationDetail, error) {
+	var last error
+	for _, v := range a {
+		m, d, err := tee.VerifyDetailed(v, ev, nonce)
+		if err == nil {
+			return m, d, nil
+		}
+		last = err
+	}
+	if last == nil {
+		last = errors.New("no verifier")
+	}
+	return nil, nil, last
+}
+
+// CustodianVerifiers are the verifiers of the custodians' TEEs, by index:
+// what a custodian's word is verified with.
+type CustodianVerifiers map[uint32]tee.Verifier
+
+// CustodianVerifiers builds, for every custodian the policy names, the
+// verifier of its TEE at the measurements the policy pins for it. anchor
+// gives what verifies a report of a TEE kind; a kind it has nothing for
+// is an error, said before anything runs.
+func (p Policy) CustodianVerifiers(anchor func(kind tee.Provider) *tee.VerifierSpec) (CustodianVerifiers, error) {
+	if p.Custody == nil {
+		return nil, nil
+	}
+	out := make(CustodianVerifiers, len(p.Custody.Custodians))
+	for _, m := range p.Custody.Custodians {
+		kind, err := tee.ParseProvider(m.Kind)
+		if err != nil {
+			return nil, fmt.Errorf("failover: custodian %d kind: %w", m.Index, err)
+		}
+		v, err := PinnedVerifier(fmt.Sprintf("custodian %d", m.Index), m.Kind, m.Measurements, m.AttestorPublicKey, anchor(kind))
+		if err != nil {
+			return nil, err
+		}
+		out[m.Index] = v
+	}
+	return out, nil
+}
+
+// WordCheck is what custodian m's word is held to under this policy, by
+// the sentinel sentinelID or by whoever reads a word that sentinel took.
+func (p Policy) WordCheck(m Custodian, sentinelID string, verifiers CustodianVerifiers) (sentinel.WordCheck, error) {
+	standing, err := m.EscrowKey()
+	if err != nil {
+		return sentinel.WordCheck{}, fmt.Errorf("failover: custodian %d: %w", m.Index, err)
+	}
+	v, ok := verifiers[m.Index]
+	if !ok {
+		return sentinel.WordCheck{}, fmt.Errorf("failover: no verifier for the TEE of custodian %d", m.Index)
+	}
+	return sentinel.WordCheck{
+		PolicySerial: p.Serial, PolicySHA256: hex.EncodeToString(p.Digest()), Sentinel: sentinelID,
+		Custodian: m.SigningKeyID, Index: m.Index, Key: m.SigningKey(), Suite: standing.Suite(),
+		Verifier: v, Measurements: m.Measurements,
+	}, nil
+}
+
+// SentinelCustody is the custodians of this policy as the primary's
+// sentinel is configured with them: the threshold, the policy's serial
+// and digest, and each custodian's signing key, escrow key, endpoint and
+// pinned TEE. How the sentinel asks for their words is the caller's to
+// add.
+func (p Policy) SentinelCustody(verifiers CustodianVerifiers) (*sentinel.CustodyConfig, error) {
+	if p.Custody == nil {
+		return nil, fmt.Errorf("failover: policy serial %d names no custodians", p.Serial)
+	}
+	c := &sentinel.CustodyConfig{Threshold: p.Custody.Threshold, PolicySerial: p.Serial, PolicySHA256: hex.EncodeToString(p.Digest())}
+	for _, m := range p.Custody.Custodians {
+		standing, err := m.EscrowKey()
+		if err != nil {
+			return nil, fmt.Errorf("failover: custodian %d: %w", m.Index, err)
+		}
+		v, ok := verifiers[m.Index]
+		if !ok {
+			return nil, fmt.Errorf("failover: no verifier for the TEE of custodian %d", m.Index)
+		}
+		c.Custodians = append(c.Custodians, sentinel.CustodianConfig{
+			Custodian: m.SigningKeyID, Key: m.SigningKey(), Standing: standing, Endpoint: m.Endpoint,
+			Verifier: v, Measurements: m.Measurements,
+		})
+	}
+	return c, nil
+}

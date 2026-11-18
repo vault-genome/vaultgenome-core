@@ -311,10 +311,17 @@ releases its own share, and the standby assembles the key inside its TEE.
   It finds its own place among the policy's custodians by its escrow key,
   and refuses to start when it is none of them. Its copy of the outbox
   needs the sentinel's records and the shares files; it needs no bundle.
-- **The sentinel** deals to the custodians: `acpctl sentinel watch …
-  --custodian-key c1-escrow.pem --custodian-key c2-escrow.pem
-  --custodian-key c3-escrow.pem --threshold 2`, the keys in the order of
-  the policy's custodians, in place of `--escrow-to` (§3).
+- **The sentinel** deals to the custodians the policy names: `acpctl
+  sentinel watch … --policy failover-2.json --operator-pub operator.pem
+  --operator-kid operator-1`, in place of `--escrow-to` (§3). It starts
+  only under a policy the operator signed that names its own key and,
+  when the policy pins the primary, the TEE it attests with. It asks each
+  custodian for its word at the endpoint the policy gives, and verifies
+  the report of each custodian's chip: `--custodian-amd-cert-chain` (and,
+  where there is no route to AMD, `--custodian-amd-kds-url` and
+  `--custodian-vcek-cache-dir`) for custodians on `gcp-sev-snp`,
+  `--custodian-ca` when their endpoints' certificates are not under the
+  system's roots.
 - **The standby** is given the policy in place of one authority's key:
 
   ```json

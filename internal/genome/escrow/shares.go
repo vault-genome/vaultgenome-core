@@ -50,11 +50,29 @@ type Shares struct {
 // SealedShare is one custodian's share of a key.
 type SealedShare struct {
 	Index uint32 `json:"index"`
-	// Custodian is the tag of the escrow public key the share is
-	// encapsulated to: it names the custodian that can open it.
+	// Custodian is the tag of the public key the share is encapsulated
+	// to: it names the key of that custodian that opens it.
 	Custodian  string `json:"custodian"`
 	Suite      string `json:"suite"`
 	Ciphertext []byte `json:"ciphertext"`
+	// Word is the custodian's word that offered that key, as the
+	// custodian gave it, when the key is one it named for this share and
+	// not its escrow key in the operator's policy (ADR 0042, decision 4).
+	// It is not this package's to read: whoever holds the policy holds
+	// the word to the custodian's signature and its chip's report, and
+	// the key it offers to Custodian.
+	Word json.RawMessage `json:"word,omitempty"`
+}
+
+// MaxWordBytes bounds the word a share may carry.
+const MaxWordBytes = 64 << 10
+
+// Recipient is one custodian a share is dealt to: the key the share is
+// encapsulated to and, when that key came in a word of the custodian's,
+// that word.
+type Recipient struct {
+	Key  PublicKey
+	Word []byte
 }
 
 // sharesAAD binds a share's envelope to the key, the dealing, the share's
@@ -102,8 +120,26 @@ func CheckCustodians(threshold int, custodians []PublicKey) error {
 // 1, 2, … in the order of the keys. rnd is the source of the sharing's
 // randomness.
 func SealShares(dek []byte, keyID string, threshold int, custodians []PublicKey, rnd io.Reader) (Shares, error) {
+	to := make([]Recipient, len(custodians))
+	for i, pub := range custodians {
+		to[i] = Recipient{Key: pub}
+	}
+	return SealSharesTo(dek, keyID, threshold, to, rnd)
+}
+
+// SealSharesTo is SealShares with, for each custodian, the key its share
+// goes to and the word that key came in: the document carries the word
+// beside the share.
+func SealSharesTo(dek []byte, keyID string, threshold int, to []Recipient, rnd io.Reader) (Shares, error) {
 	if err := bundle.CheckKey(keyID, dek); err != nil {
 		return Shares{}, err
+	}
+	custodians := make([]PublicKey, len(to))
+	for i, r := range to {
+		custodians[i] = r.Key
+		if len(r.Word) > MaxWordBytes || (len(r.Word) > 0 && !json.Valid(r.Word)) {
+			return Shares{}, fmt.Errorf("escrow: the word custodian %d's key came in is not a JSON document of at most %d bytes", i+1, MaxWordBytes)
+		}
 	}
 	if err := CheckCustodians(threshold, custodians); err != nil {
 		return Shares{}, err
@@ -124,7 +160,7 @@ func SealShares(dek []byte, keyID string, threshold int, custodians []PublicKey,
 		if err != nil {
 			return Shares{}, fmt.Errorf("escrow: seal share %d: %w", sh.Index, err)
 		}
-		doc.Shares[i] = SealedShare{Index: sh.Index, Custodian: KeyTag(pub), Suite: string(pub.Suite()), Ciphertext: ct}
+		doc.Shares[i] = SealedShare{Index: sh.Index, Custodian: KeyTag(pub), Suite: string(pub.Suite()), Ciphertext: ct, Word: to[i].Word}
 	}
 	return doc, nil
 }
@@ -160,6 +196,8 @@ func (d Shares) Validate() error {
 			return fmt.Errorf("escrow: share %d of %s is under an unknown KEM suite %q", s.Index, d.KeyID, s.Suite)
 		case len(s.Ciphertext) == 0:
 			return fmt.Errorf("escrow: share %d of %s is empty", s.Index, d.KeyID)
+		case len(s.Word) > MaxWordBytes:
+			return fmt.Errorf("escrow: share %d of %s carries a word of %d bytes; at most %d", s.Index, d.KeyID, len(s.Word), MaxWordBytes)
 		}
 		seen[s.Custodian] = true
 	}

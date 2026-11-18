@@ -19,6 +19,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel/sentineltest"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
@@ -66,7 +67,7 @@ func newPrimary(t *testing.T, outbox string) *primary {
 	require.NoError(t, os.MkdirAll(outbox, 0o755))
 	p.cfg = sentinel.Config{
 		Source: treeSource{p.state}, Outbox: outbox, Key: p.key, Interval: 10 * time.Millisecond, Settle: 20 * time.Millisecond,
-		Custody: &sentinel.CustodyConfig{Threshold: 2, Custodians: pubs},
+		Custody: sentineltest.SilentCustody(t, 2, pubs),
 	}
 	return p
 }

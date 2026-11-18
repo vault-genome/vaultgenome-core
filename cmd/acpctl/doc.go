@@ -31,8 +31,9 @@
 //     for `sagvd escrow-provision -stdin` on a new one.
 //   - sentinel keygen|identity|seal-key|watch: on the primary, keep a running model's
 //     state sealed generation by generation — each key to the release
-//     authority (--escrow-to) or in shares to custodians (--custodian-key,
-//     --threshold, ADR 0042) — attest every record with the
+//     authority (--escrow-to) or in shares to the custodians the operator's
+//     policy names (--policy, ADR 0042), each share to the key its
+//     custodian named in its word — attest every record with the
 //     primary's TEE (--tee, ADR 0017), report when a tripwire fires
 //     (ADR 0012); identity prints what the operator pins.
 //   - console invite: a pass, the single-use file a person opens in vgconsole
@@ -40,8 +41,9 @@
 //   - failover issue|verify: the operator's signed failover policy — the
 //     sentinel's key, the primary's TEE, the one standby, the triggers, the
 //     grace on `stopped`, the quarantine, the required gate; and, in place
-//     of the one release authority, the custodians, their threshold and
-//     their reserve (--custodian, --threshold, --reserve, ADR 0042).
+//     of the one release authority, the custodians, their threshold, their
+//     reserve and how many generations' shares each keeps (--custodian,
+//     --threshold, --reserve, --retain-generations, ADR 0042).
 //   - recover: unseal a VG-VAULT-01 envelope with the TEE backend it names.
 //   - tee prefetch / cache-status: a host that will have no route to the
 //     vendors fills its peer verifier's caches while it has one (the VCEK

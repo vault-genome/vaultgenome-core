@@ -26,6 +26,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel/sentineltest"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
@@ -252,7 +253,7 @@ func (q *quorum) sentinel(ctx context.Context) <-chan sentinel.Result {
 		pubs[i] = c.escrow.PublicKey()
 	}
 	cfg := sentinel.Config{
-		Source: dirSource{q.state}, Outbox: q.outbox, Key: q.sentinelKey, Custody: &sentinel.CustodyConfig{Threshold: 2, Custodians: pubs},
+		Source: dirSource{q.state}, Outbox: q.outbox, Key: q.sentinelKey, Custody: sentineltest.SilentCustody(q.t, 2, pubs),
 		Wires: []sentinel.Wire{&sentinel.PathWire{Path: q.canary}}, Interval: 20 * time.Millisecond, Settle: 40 * time.Millisecond,
 	}
 	if q.chip != nil {

@@ -717,10 +717,13 @@ var forbiddenWriteSelectors = map[string]struct{}{
 //     identifiers and TEE Evidence — that carry no genome material.
 //   - the sentinel's outbox (genome/sentinel, ADR 0012): escrow envelopes —
 //     a genome key encapsulated to the release authority, ciphertext to
-//     everyone else — and signed seal records, heartbeats and compromise
-//     reports, which are public statements of digests, generations and
-//     times. The genomes it seals are written by genome/bundle, sealed; its
-//     io.Copy feeds tripwire hashes. It never materialises an opened genome.
+//     everyone else — or, under custody (ADR 0042), the shares of that key,
+//     each encapsulated to its custodian; signed seal records, heartbeats
+//     and compromise reports, which are public statements of digests,
+//     generations and times; and the custodians' words, public statements
+//     the custodians signed. The genomes it seals are written by
+//     genome/bundle, sealed; its io.Copy feeds tripwire hashes. It never
+//     materialises an opened genome.
 //   - a custodian's keys (genome/sharekeys, ADR 0042, decisions 4 and 9):
 //     each private key sealed to the custodian's TEE before it is written —
 //     ciphertext to everyone but that chip at that measurement — the record

@@ -13,6 +13,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel/sentineltest"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 )
 
@@ -28,7 +29,7 @@ func toCustodians(t *testing.T, threshold, n int) func(*sentinel.Config) {
 	}
 	return func(c *sentinel.Config) {
 		c.Escrow = escrow.PublicKey{}
-		c.Custody = &sentinel.CustodyConfig{Threshold: threshold, Custodians: pubs}
+		c.Custody = sentineltest.SilentCustody(t, threshold, pubs)
 	}
 }
 

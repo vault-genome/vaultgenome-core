@@ -73,6 +73,10 @@ type rig struct {
 	pub    crypto.SuitePublicKey
 	escrow *escrow.PrivateKey
 	clock  *clock
+	// custodians and words are the rig's custodians and what they answer
+	// when asked for their words (custody_rig_test.go).
+	custodians map[int]*testCustodian
+	words      *wordBook
 }
 
 func newRig(t *testing.T) *rig {

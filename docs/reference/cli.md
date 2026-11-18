@@ -133,7 +133,8 @@ USAGE
     attestation public key. It opens no listener.
 
 CONFIG FORMAT
-    JSON file with sections: http, tee, source_authority, genome, health, log.
+    JSON file with sections: http, tee, source_authority or custody, genome,
+    health, log.
     See cmd/acp-bootstrap/config.go for the full schema.
 
 ENDPOINTS
@@ -146,6 +147,11 @@ ENDPOINTS
     GET  /v1/genome/receipt?key_id=ID
                                   — a completed restore's receipt, signed
                                     with this TEE's Evidence
+    GET  /v1/crosscloud/custody   — (custody section) the custodians, and
+                                    where each key taken in shares stands
+    GET  /v1/genome/outbox?name=FILE
+                                  — (genome section) one of the sentinel's
+                                    records or shares files held here
 
 REFERENCES
     ADR 0006 — Cross-Cloud KMS-Mediated Restore

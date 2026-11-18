@@ -22,8 +22,8 @@ import (
 
 // The Continuity Drill under custody, live and local (ADR 0042, step 8):
 // no one machine holds a genome's key. The primary's sentinel (`acpctl
-// sentinel watch --custodian-key … --threshold 2`) deals the key of every
-// generation to three custodians in shares; each custodian is a release
+// sentinel watch --policy …`, under the operator's policy) deals the key
+// of every generation to three custodians in shares; each custodian is a release
 // authority of its own (`sagvd failover`, its own keys, its own audit
 // log); the standby (`acp-bootstrap` with a `custody` section) takes the
 // key only in their shares. When the primary is lost, and a custodian
@@ -228,11 +228,9 @@ func (r *custodyRig) newCustodian(t *testing.T, i int, standby map[string]string
 // to the three custodians, in the order of the policy.
 func (r *custodyRig) sentinel(t *testing.T) *proc {
 	t.Helper()
-	args := []string{"sentinel", "watch", "--content-dir", r.state, "--outbox", r.outbox, "--threshold", "2",
+	args := []string{"sentinel", "watch", "--content-dir", r.state, "--outbox", r.outbox,
+		"--policy", r.policy, "--operator-pub", r.x.operatorPEM, "--operator-kid", "operator-1", "--insecure-simulated-custodians",
 		"--key", r.seed, "--tripwire", r.canary, "--interval", "200ms", "--settle", "300ms"}
-	for _, c := range r.custodians {
-		args = append(args, "--custodian-key", c.escrowPEM)
-	}
 	return startProc(t, "sentinel", bins.acpctl, args...)
 }
 

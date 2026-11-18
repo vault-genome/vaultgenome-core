@@ -35,11 +35,18 @@ func custodianKeys(t *testing.T, n int) ([]*escrow.PrivateKey, []escrow.PublicKe
 	return keys, pubs
 }
 
-// custody is the rig's configuration with the keys going to custodians.
+// custody is the rig's configuration with the keys going to custodians
+// whose escrow keys in the policy are pubs. None of them answers when
+// asked for its word until the test has it say one (rig.say): every share
+// goes to the escrow key of the policy until then.
 func (r *rig) custody(threshold int, pubs []escrow.PublicKey, wires ...Wire) Config {
+	r.t.Helper()
 	cfg := r.config(wires...)
 	cfg.Escrow = escrow.PublicKey{}
-	cfg.Custody = &CustodyConfig{Threshold: threshold, Custodians: pubs}
+	cfg.Custody = &CustodyConfig{Threshold: threshold, PolicySerial: testPolicySerial, PolicySHA256: testPolicySHA256, Ask: r.book()}
+	for i, pub := range pubs {
+		cfg.Custody.Custodians = append(cfg.Custody.Custodians, r.custodian(i+1, pub).config())
+	}
 	return cfg
 }
 
@@ -567,12 +574,19 @@ func TestNewRefusesACustodyThatCannotHoldAKey(t *testing.T) {
 		"a threshold of one":               {func(c *Config) { c.Custody.Threshold = 1 }, "the threshold is at least 2"},
 		"a threshold above the custodians": {func(c *Config) { c.Custody.Threshold = 4 }, "custody of 4 of 3"},
 		"no custodians":                    {func(c *Config) { c.Custody.Custodians = nil }, "custody of 2 of 0"},
-		"a custodian without a key": {func(c *Config) {
-			c.Custody.Custodians = []escrow.PublicKey{pubs[0], {}, pubs[2]}
-		}, "custodian 2 has no escrow public key"},
-		"one key for two custodians": {func(c *Config) {
-			c.Custody.Custodians = []escrow.PublicKey{pubs[0], pubs[1], pubs[0]}
-		}, "named for two custodians"},
+		"a custodian without a key":        {func(c *Config) { c.Custody.Custodians[1].Standing = escrow.PublicKey{} }, "custodian 2 has no escrow public key"},
+		"one key for two custodians":       {func(c *Config) { c.Custody.Custodians[2].Standing = pubs[0] }, "named for two custodians"},
+		"no policy serial":                 {func(c *Config) { c.Custody.PolicySerial = 0 }, "its serial and its digest required"},
+		"no policy digest":                 {func(c *Config) { c.Custody.PolicySHA256 = "ab" }, "its serial and its digest required"},
+		"no way to ask":                    {func(c *Config) { c.Custody.Ask = nil }, "a way to ask the custodians for their words required"},
+		"a negative time":                  {func(c *Config) { c.Custody.AskEvery = -time.Second }, "must not be negative"},
+		"a negative bound":                 {func(c *Config) { c.Custody.AskTimeout = -time.Second }, "must not be negative"},
+		"a custodian without a name":       {func(c *Config) { c.Custody.Custodians[0].Custodian = "" }, "custodian 1: a signing key ID of its own required"},
+		"two custodians of one name":       {func(c *Config) { c.Custody.Custodians[2].Custodian = c.Custody.Custodians[0].Custodian }, "custodian 3: a signing key ID of its own required"},
+		"a custodian that signs nothing":   {func(c *Config) { c.Custody.Custodians[1].Key = crypto.SuitePublicKey{} }, "custodian 2: its signing key required"},
+		"a custodian without an endpoint":  {func(c *Config) { c.Custody.Custodians[1].Endpoint = "" }, "custodian 2: the endpoint it is asked at required"},
+		"a custodian without a verifier":   {func(c *Config) { c.Custody.Custodians[2].Verifier = nil }, "custodian 3: a verifier for its TEE"},
+		"a custodian not pinned":           {func(c *Config) { c.Custody.Custodians[2].Measurements = nil }, "custodian 3: a verifier for its TEE"},
 	} {
 		cfg := r.custody(2, pubs)
 		c.edit(&cfg)

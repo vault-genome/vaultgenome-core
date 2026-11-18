@@ -43,12 +43,15 @@ import (
 
 // Schemas of the three records a sentinel signs. A seal record is v2 when
 // the generation's key is held by custodians in shares (ADR 0042), and
-// the v1 it always was when it is escrowed to one release authority.
+// the v1 it always was when it is escrowed to one release authority. A
+// heartbeat is v2 exactly when it says what the custodians hold, and the
+// v1 it always was otherwise.
 const (
-	SealSchema       = "vault-genome/seal-record/v1"
-	SealSchemaV2     = "vault-genome/seal-record/v2"
-	HeartbeatSchema  = "vault-genome/heartbeat/v1"
-	CompromiseSchema = "vault-genome/compromise/v1"
+	SealSchema        = "vault-genome/seal-record/v1"
+	SealSchemaV2      = "vault-genome/seal-record/v2"
+	HeartbeatSchema   = "vault-genome/heartbeat/v1"
+	HeartbeatSchemaV2 = "vault-genome/heartbeat/v2"
+	CompromiseSchema  = "vault-genome/compromise/v1"
 )
 
 // Heartbeat statuses.
@@ -278,8 +281,11 @@ type Heartbeat struct {
 	// Last is the newest generation sealed, nil before the first.
 	Last *Link `json:"last,omitempty"`
 	// Wires is how many tripwires are armed.
-	Wires       int          `json:"wires"`
-	Attestation *Attestation `json:"attestation,omitempty"`
+	Wires int `json:"wires"`
+	// Custody, in a v2 heartbeat, is what the custodians the sentinel
+	// deals to have said they hold (ADR 0042, decision 4).
+	Custody     *HeartbeatCustody `json:"custody,omitempty"`
+	Attestation *Attestation      `json:"attestation,omitempty"`
 	// Alg is the signature suite the record was signed under (ADR 0031):
 	// absent for ed25519, the suite id otherwise. Under the signature,
 	// outside the attestation (which binds the content alone).
@@ -287,16 +293,85 @@ type Heartbeat struct {
 	Signature []byte                `json:"signature,omitempty"`
 }
 
+// HeartbeatCustody is the sentinel's account of its custodians: under
+// which policy it deals, and for each custodian what its newest word
+// says. It is the sentinel's reading of words the custodians signed; the
+// words themselves are in the outbox (WordFile).
+type HeartbeatCustody struct {
+	PolicySerial uint64 `json:"policy_serial"`
+	// Holders are the custodians in the order of their indices from 1.
+	Holders []Holder `json:"holders"`
+}
+
+// Holder is one custodian in a heartbeat.
+type Holder struct {
+	Index     uint32 `json:"index"`
+	Custodian string `json:"custodian"`
+	// Word is the sequence number of the newest word the sentinel holds
+	// of the custodian: 0 while it holds none, and deals that custodian's
+	// shares to its escrow key in the policy.
+	Word uint64 `json:"word,omitempty"`
+	// Held is the newest generation of this sentinel's whose share that
+	// word says the custodian holds; absent when it says so of none.
+	Held *uint64 `json:"held,omitempty"`
+	// Fault is the newest generation of this sentinel's whose share that
+	// word says the custodian could not take.
+	Fault *HolderFault `json:"fault,omitempty"`
+}
+
+// HolderFault is a share a custodian said it could not take.
+type HolderFault struct {
+	Generation uint64 `json:"generation"`
+	Reason     string `json:"reason"`
+}
+
+func (c *HeartbeatCustody) validate() error {
+	switch {
+	case c.PolicySerial == 0:
+		return errors.New("sentinel: a heartbeat names the policy its custodians are under")
+	case len(c.Holders) < keyshare.MinThreshold || len(c.Holders) > keyshare.MaxShares:
+		return fmt.Errorf("sentinel: a heartbeat of %d custodians", len(c.Holders))
+	}
+	seen := make(map[string]bool, len(c.Holders))
+	for i, h := range c.Holders {
+		switch {
+		case h.Index != uint32(i+1) || h.Custodian == "" || len(h.Custodian) > maxWordCustodian || seen[h.Custodian]:
+			return errors.New("sentinel: a heartbeat names its custodians in the order of their indices from 1, each once")
+		case h.Word == 0 && (h.Held != nil || h.Fault != nil):
+			return fmt.Errorf("sentinel: a heartbeat says what custodian %d holds, and names no word of it", h.Index)
+		case h.Fault != nil && (h.Fault.Reason == "" || len(h.Fault.Reason) > MaxWordFaultReason):
+			return fmt.Errorf("sentinel: a heartbeat's fault of custodian %d gives a reason of 1 to %d bytes", h.Index, MaxWordFaultReason)
+		}
+		seen[h.Custodian] = true
+	}
+	return nil
+}
+
+// schema is the schema a heartbeat has by what it says.
+func (h Heartbeat) schema() string {
+	if h.Custody != nil {
+		return HeartbeatSchemaV2
+	}
+	return HeartbeatSchema
+}
+
 func (h Heartbeat) validate() error {
 	switch {
-	case h.Schema != HeartbeatSchema:
-		return fmt.Errorf("sentinel: schema %q, want %q", h.Schema, HeartbeatSchema)
+	case h.Schema != HeartbeatSchema && h.Schema != HeartbeatSchemaV2:
+		return fmt.Errorf("sentinel: schema %q, want %q or %q", h.Schema, HeartbeatSchema, HeartbeatSchemaV2)
+	case h.Schema != h.schema():
+		return fmt.Errorf("sentinel: the heartbeat is %q and says of its custodians as %q does", h.Schema, h.schema())
 	case !sentinelIDRE.MatchString(h.Sentinel):
 		return fmt.Errorf("sentinel: %q is not a sentinel key id", h.Sentinel)
 	case h.Seq == 0 || h.At.IsZero() || h.StartedAt.IsZero():
 		return errors.New("sentinel: heartbeat seq, at and started_at required")
 	case h.Status != StatusWatching && h.Status != StatusStopped && h.Status != StatusCompromised:
 		return fmt.Errorf("sentinel: heartbeat status %q", h.Status)
+	}
+	if h.Custody != nil {
+		if err := h.Custody.validate(); err != nil {
+			return err
+		}
 	}
 	if err := h.Attestation.validate(); err != nil {
 		return err
@@ -445,7 +520,7 @@ func AttestRecord(r SealRecord, producer tee.Producer, kind tee.Provider) (SealR
 }
 
 func AttestHeartbeat(h Heartbeat, producer tee.Producer, kind tee.Provider) (Heartbeat, error) {
-	h.Schema = HeartbeatSchema
+	h.Schema = h.schema()
 	att, err := attest(h, producer, kind)
 	h.Attestation = att
 	return h, err
@@ -520,7 +595,7 @@ func SignRecord(r SealRecord, key *crypto.SigningKey) (SealRecord, error) {
 }
 
 func SignHeartbeat(h Heartbeat, key *crypto.SigningKey) (Heartbeat, error) {
-	h.Schema = HeartbeatSchema
+	h.Schema = h.schema()
 	h.Alg = crypto.RecordAlg(key.Suite())
 	sig, err := signatureOver(h, key)
 	h.Signature = sig

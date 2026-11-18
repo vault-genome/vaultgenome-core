@@ -41,9 +41,11 @@ type Config struct {
 	// suite (ADR 0029): every genome's key is encapsulated to it and
 	// nothing else keeps it. Either Escrow or Custody is set.
 	Escrow escrow.PublicKey
-	// Custody, in Escrow's place, names the custodians of the keys (ADR
-	// 0042): every genome's key is split into shares, one encapsulated
-	// to each custodian's escrow key, and nothing keeps the key.
+	// Custody, in Escrow's place, names the custodians of the keys as the
+	// operator's policy names them (ADR 0042): every genome's key is
+	// split into shares, one encapsulated to a key of each custodian's —
+	// the key its newest word offers, or its escrow key in the policy
+	// while the sentinel holds no word of it — and nothing keeps the key.
 	Custody *CustodyConfig
 	// Rand is the source of a sharing's randomness; crypto/rand when nil.
 	Rand io.Reader
@@ -66,18 +68,6 @@ type Config struct {
 	Settle   time.Duration
 	Clock    func() time.Time
 	Log      *slog.Logger
-}
-
-// CustodyConfig names the custodians a sentinel deals every key to: their
-// escrow public keys, in the order of the indices their shares take from
-// 1, and how many shares give a key back.
-type CustodyConfig struct {
-	Threshold  int
-	Custodians []escrow.PublicKey
-}
-
-func (c *CustodyConfig) validate() error {
-	return escrow.CheckCustodians(c.Threshold, c.Custodians)
 }
 
 // Outcome is how a sentinel's run ended.
@@ -110,6 +100,9 @@ type Sentinel struct {
 	seenFP    string // fingerprint seen at the last tick
 	seenSince time.Time
 	sealed    int
+	// custody is what the sentinel knows of its custodians; nil when the
+	// keys go to one release authority.
+	custody *custodyState
 }
 
 // New checks cfg, arms every wire and reads the outbox: a sentinel resumes
@@ -177,6 +170,9 @@ func New(cfg Config) (*Sentinel, error) {
 		}
 	}
 	s.parent = cfg.Parent
+	if cfg.Custody != nil {
+		s.loadCustody(chain)
+	}
 	if h, _, err := ReadHeartbeat(cfg.Outbox, pub); err == nil {
 		s.seq = h.Seq // heartbeats keep rising across restarts
 	}
@@ -196,6 +192,15 @@ func (s *Sentinel) ID() string { return s.id }
 // outbox; a seal that fails is logged and tried again.
 func (s *Sentinel) Run(ctx context.Context) (Result, error) {
 	s.log.Info("sentinel started", slog.String("outbox", s.cfg.Outbox), slog.Int("wires", len(s.cfg.Wires)))
+	if s.cfg.Custody != nil {
+		// The custodians are asked beside the ticks, so that one that is
+		// slow to answer delays no seal and no heartbeat; and no longer
+		// than the run, so that nothing is written once it has ended.
+		actx, stop := context.WithCancel(ctx)
+		asked := make(chan struct{})
+		go func() { defer close(asked); s.askLoop(actx) }()
+		defer func() { stop(); <-asked }()
+	}
 	ticker := time.NewTicker(s.cfg.Interval)
 	defer ticker.Stop()
 	for {
@@ -229,6 +234,7 @@ func (s *Sentinel) tick() (Result, bool, error) {
 		return Result{Outcome: OutcomeCompromised, Generations: s.sealed, Last: s.lastLink(), Compromise: &c}, true, err
 	}
 	s.maybeSeal()
+	s.maybeReseal()
 	return Result{}, false, s.heartbeat(StatusWatching)
 }
 
@@ -245,7 +251,7 @@ func (s *Sentinel) maybeSeal() {
 	if fp == s.sealedFP || now.Sub(s.seenSince) < s.cfg.Settle {
 		return
 	}
-	if err := s.seal(fp); err != nil {
+	if err := s.seal(fp, false); err != nil {
 		// Most often the state changed while it was read: wait for it to
 		// settle again.
 		s.seenSince = now
@@ -256,17 +262,19 @@ func (s *Sentinel) maybeSeal() {
 // seal describes the state and, if it is not what was last sealed, seals
 // it as the next generation: bundle, then the key's escrow envelope or,
 // under custody, its shares, then — the commit point — the signed record.
-func (s *Sentinel) seal(fp string) error {
+// With anew, the state is sealed though it is what was last sealed: a
+// generation of the same content under a new key (maybeReseal).
+func (s *Sentinel) seal(fp string, anew bool) error {
 	src := s.cfg.Source
 	h, err := bundle.Describe(src.Kind(), src.Ref(), src.Capture())
 	if err != nil {
 		return err
 	}
-	if s.last != nil && s.last.PayloadSHA256 == h.PayloadSHA256 {
+	if !anew && s.last != nil && s.last.PayloadSHA256 == h.PayloadSHA256 {
 		s.sealedFP = fp // the same content as the newest genome
 		return nil
 	}
-	if s.last == nil && s.parent != nil && s.parent.Header.PayloadSHA256 == h.PayloadSHA256 {
+	if !anew && s.last == nil && s.parent != nil && s.parent.Header.PayloadSHA256 == h.PayloadSHA256 {
 		s.sealedFP = fp // the state as it was restored: the parent holds it
 		return nil
 	}
@@ -305,7 +313,7 @@ func (s *Sentinel) seal(fp string) error {
 	var keyRaw []byte
 	if c := s.cfg.Custody; c != nil {
 		var doc escrow.Shares
-		doc, err = escrow.SealShares(out.DEK, out.Header.KeyID, c.Threshold, c.Custodians, s.cfg.Rand)
+		doc, err = escrow.SealSharesTo(out.DEK, out.Header.KeyID, c.Threshold, s.recipients(), s.cfg.Rand)
 		if err == nil {
 			keyRaw, err = doc.Marshal()
 		}
@@ -355,6 +363,9 @@ func (s *Sentinel) seal(fp string) error {
 	}
 	s.last, s.parent, s.sealedFP = &rec, nil, fp
 	s.sealed++
+	if rec.Custody != nil {
+		s.dealtUnder(rec)
+	}
 	s.log.Info("genome sealed",
 		slog.Uint64("generation", gen),
 		slog.String("key_id", rec.KeyID),
@@ -385,6 +396,9 @@ func (s *Sentinel) heartbeat(status string) error {
 		Status:    status,
 		Last:      s.lastLink(),
 		Wires:     len(s.cfg.Wires),
+	}
+	if s.cfg.Custody != nil {
+		h.Custody = s.holders()
 	}
 	if s.cfg.Attestor != nil {
 		var err error

@@ -17,7 +17,6 @@ import (
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
-	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
@@ -476,74 +475,34 @@ func pinnedVerifier(cfg Config, who, kindName string, measurementsHex []string, 
 	if err != nil {
 		return nil, fmt.Errorf("failover: %s kind: %w", who, err)
 	}
+	anchors, err := verifierAnchors(cfg)
+	if err != nil {
+		return nil, err
+	}
+	anchor := anchors(kind)
+	if anchor == nil {
+		return nil, fmt.Errorf("failover: the policy pins a %s %s, and this authority's verifier registry has no %s entry to take its anchors from", kind, who, kind)
+	}
+	return failover.PinnedVerifier(who, kindName, measurementsHex, attestor, anchor)
+}
+
+// verifierAnchors reads this authority's verifier registry and returns,
+// for a TEE kind, the entry whose anchors verify a report of that kind;
+// nil for a kind the registry has no entry of.
+func verifierAnchors(cfg Config) (func(tee.Provider) *tee.VerifierSpec, error) {
 	specs, err := loadVerifierSpecs(cfg.CrossCloud.VerifierRegistryPath, cfg.CrossCloud.InsecureSimulatedDestinations)
 	if err != nil {
 		return nil, err
 	}
-	var anchor *tee.VerifierSpec
-	for i := range specs {
-		if specs[i].Provider == kind {
-			anchor = &specs[i].Spec
-		}
-	}
-	if anchor == nil {
-		return nil, fmt.Errorf("failover: the policy pins a %s %s, and this authority's verifier registry has no %s entry to take its anchors from", kind, who, kind)
-	}
-	measurements := make([]tee.Measurement, 0, len(measurementsHex))
-	for _, m := range measurementsHex {
-		b, err := hex.DecodeString(m)
-		if err != nil {
-			return nil, fmt.Errorf("failover: %s measurement: %w", who, err)
-		}
-		measurements = append(measurements, tee.Measurement(b))
-	}
-	switch kind {
-	case tee.ProviderGCPSEVSNP:
-		spec := *anchor
-		spec.ExpectedMeasurement = measurements[0]
-		spec.GCPSEV.AcceptableMeasurements = measurements
-		return tee.BuildVerifier(spec)
-	case tee.ProviderSimulated:
-		// One verifier per measurement; a record verifies under any.
-		verifiers := make([]tee.Verifier, 0, len(measurements))
-		for _, m := range measurements {
-			spec := *anchor
-			spec.AttestorPubKey = crypto.PublicKey(attestor)
-			spec.ExpectedMeasurement = m
-			v, err := tee.BuildVerifier(spec)
-			if err != nil {
-				return nil, err
+	return func(kind tee.Provider) *tee.VerifierSpec {
+		var anchor *tee.VerifierSpec
+		for i := range specs {
+			if specs[i].Provider == kind {
+				anchor = &specs[i].Spec
 			}
-			verifiers = append(verifiers, v)
 		}
-		return anyVerifier(verifiers), nil
-	default:
-		return nil, fmt.Errorf("failover: the policy pins a %s %s; no verifier this build can run for it (supported: gcp-sev-snp, simulated)", kind, who)
-	}
-}
-
-// anyVerifier accepts evidence any of its verifiers accepts.
-type anyVerifier []tee.Verifier
-
-func (a anyVerifier) Verify(ev tee.Evidence, nonce tee.Nonce) (tee.Measurement, error) {
-	m, _, err := a.VerifyDetailed(ev, nonce)
-	return m, err
-}
-
-// VerifyDetailed keeps the accepting verifier's detail.
-func (a anyVerifier) VerifyDetailed(ev tee.Evidence, nonce tee.Nonce) (tee.Measurement, *tee.AttestationDetail, error) {
-	var last error
-	for _, v := range a {
-		m, d, err := tee.VerifyDetailed(v, ev, nonce)
-		if err == nil {
-			return m, d, nil
-		}
-		last = err
-	}
-	if last == nil {
-		last = errors.New("no verifier")
-	}
-	return nil, nil, last
+		return anchor
+	}, nil
 }
 
 // preflightFailover checks, on the audit log as it stands, that this

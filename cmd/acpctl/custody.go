@@ -138,16 +138,16 @@ func custodianFromFlag(value string) (failover.Custodian, error) {
 // and --threshold; nil when none was given. What the set must be — the
 // threshold, the places, the families — is the policy's to hold it to
 // when it is signed.
-func custodyFromFlags(custodians, reserve []string, threshold int) (*failover.Custody, error) {
+func custodyFromFlags(custodians, reserve []string, threshold, retain int) (*failover.Custody, error) {
 	switch {
-	case len(custodians) == 0 && len(reserve) == 0 && threshold == 0:
+	case len(custodians) == 0 && len(reserve) == 0 && threshold == 0 && retain == 0:
 		return nil, nil
 	case len(custodians) == 0:
-		return nil, errors.New("--threshold and --reserve go with the custodians: pass --custodian for each")
+		return nil, errors.New("--threshold, --reserve and --retain-generations go with the custodians: pass --custodian for each")
 	case threshold == 0:
 		return nil, errors.New("--custodian needs --threshold: how many custodians' shares give a genome key back")
 	}
-	c := &failover.Custody{Threshold: threshold}
+	c := &failover.Custody{Threshold: threshold, RetainGenerations: retain}
 	for i, v := range custodians {
 		m, err := custodianFromFlag(v)
 		if err != nil {
