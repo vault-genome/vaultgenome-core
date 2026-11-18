@@ -153,7 +153,14 @@ given release can still open.
   newer generation comes to be held whole before the key is assembled,
   it names that one from then on and drops what it held of the older
   key, so that a share sent long before cannot hold a restore to an old
-  generation; once a key is assembled the name stays with it.
+  generation; once a key is assembled the name stays with it. The key
+  named is that of the newest generation the destination holds whole:
+  the bundle, the seal record under the policy's sentinel key, and the
+  shares the record commits to (`restorer.Assembling`). A custodian whose
+  own copy of the outbox is behind is given the records and the shares
+  files the destination holds, as they stand, by
+  `GET /v1/genome/outbox?name=FILE`; they authenticate themselves, and no
+  bundle is served. A custodian needs no bundle (`sentinel.CheckShares`).
 
 - **Restore receipt v2: a receipt that names the releases a key was
   assembled from**

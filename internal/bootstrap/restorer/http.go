@@ -14,6 +14,7 @@ import (
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 )
 
@@ -23,6 +24,13 @@ import (
 //	GET  /v1/genome/restores           — every restore's record
 //	GET  /v1/genome/receipt?key_id=ID  — a completed restore's signed receipt
 //	POST /v1/genome/bundles            — a sealed bundle, into BundleDir
+//	GET  /v1/genome/outbox?name=FILE   — one of the sentinel's records or
+//	                                     shares files that BundleDir holds,
+//	                                     as it stands: for a custodian whose
+//	                                     own copy of the outbox is behind
+//	                                     (ADR 0042, decision 6). They
+//	                                     authenticate themselves; no bundle
+//	                                     is served.
 //
 // With a bearer token set, every request must carry it.
 //
@@ -54,6 +62,24 @@ func (r *Restorer) Routes(bearerToken string) map[string]http.HandlerFunc {
 		"/v1/genome/bundles": guardMethod(http.MethodPost, r.receiveBundle),
 		"/v1/genome/restores": guard(func(w http.ResponseWriter, _ *http.Request) {
 			writeJSON(w, http.StatusOK, map[string]any{"restores": r.Records()})
+		}),
+		"/v1/genome/outbox": guard(func(w http.ResponseWriter, req *http.Request) {
+			name := req.URL.Query().Get("name")
+			if !sentinel.IsPublicFile(name) {
+				writeError(w, http.StatusBadRequest, "name must be a seal record, a shares file, the heartbeat or the compromise report of an outbox")
+				return
+			}
+			raw, err := sentinel.ReadPublicFile(r.cfg.BundleDir, name)
+			switch {
+			case errors.Is(err, sentinel.ErrAbsent):
+				writeError(w, http.StatusNotFound, "this destination holds no "+name)
+			case err != nil:
+				r.log.Error("genome outbox: cannot read", slog.String("file", name), slog.String("err", err.Error()))
+				writeError(w, http.StatusInternalServerError, "cannot read "+name)
+			default:
+				w.Header().Set("Content-Type", "application/octet-stream")
+				_, _ = w.Write(raw)
+			}
 		}),
 		"/v1/genome/receipt": guard(func(w http.ResponseWriter, req *http.Request) {
 			kid := req.URL.Query().Get("key_id")

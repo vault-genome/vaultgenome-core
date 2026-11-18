@@ -4,11 +4,13 @@
 package sentinel
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 
@@ -151,29 +153,92 @@ func CheckGenomeShares(dir string, rec SealRecord) (bundle.Identity, escrow.Shar
 	if err != nil {
 		return bundle.Identity{}, escrow.Shares{}, err
 	}
-	raw, err := readBounded(filepath.Join(dir, rec.Custody.Shares))
+	doc, err := CheckShares(dir, rec)
 	if err != nil {
 		return bundle.Identity{}, escrow.Shares{}, err
+	}
+	return id, doc, nil
+}
+
+// CheckShares is the part of CheckGenomeShares that needs no bundle: the
+// outbox must hold the shares of the record's key, of the sharing the
+// record commits to. A custodian decides on it: what it releases is its
+// share, and the record, signed and quoted, says which bundle the key
+// opens; the bundle itself — the whole genome — it does not need to hold.
+func CheckShares(dir string, rec SealRecord) (escrow.Shares, error) {
+	c := rec.Custody
+	if c == nil {
+		return escrow.Shares{}, fmt.Errorf("sentinel: generation %d's key is escrowed to one authority, not held in shares", rec.Generation)
+	}
+	raw, err := readBounded(filepath.Join(dir, c.Shares))
+	if err != nil {
+		return escrow.Shares{}, err
 	}
 	doc, err := escrow.ParseShares(raw)
 	if err != nil {
-		return bundle.Identity{}, escrow.Shares{}, err
+		return escrow.Shares{}, err
 	}
-	c := rec.Custody
 	switch {
 	case doc.KeyID != rec.KeyID:
-		return bundle.Identity{}, escrow.Shares{}, fmt.Errorf("sentinel: %s holds shares of key %s, the record says %s", c.Shares, doc.KeyID, rec.KeyID)
+		return escrow.Shares{}, fmt.Errorf("sentinel: %s holds shares of key %s, the record says %s", c.Shares, doc.KeyID, rec.KeyID)
 	case doc.Scheme != c.Scheme || doc.Threshold != c.Threshold || doc.Sharing != c.Commitments.ID():
-		return bundle.Identity{}, escrow.Shares{}, fmt.Errorf("sentinel: %s is not the sharing its record commits to", c.Shares)
+		return escrow.Shares{}, fmt.Errorf("sentinel: %s is not the sharing its record commits to", c.Shares)
 	case len(doc.Shares) != len(c.Custodians):
-		return bundle.Identity{}, escrow.Shares{}, fmt.Errorf("sentinel: %s holds %d shares, the record names %d custodians", c.Shares, len(doc.Shares), len(c.Custodians))
+		return escrow.Shares{}, fmt.Errorf("sentinel: %s holds %d shares, the record names %d custodians", c.Shares, len(doc.Shares), len(c.Custodians))
 	}
 	for i, cu := range c.Custodians {
 		if doc.Shares[i].Index != cu.Index || doc.Shares[i].Custodian != cu.EscrowKey {
-			return bundle.Identity{}, escrow.Shares{}, fmt.Errorf("sentinel: share %d of %s is not for the custodian the record names", cu.Index, c.Shares)
+			return escrow.Shares{}, fmt.Errorf("sentinel: share %d of %s is not for the custodian the record names", cu.Index, c.Shares)
 		}
 	}
-	return id, doc, nil
+	return doc, nil
+}
+
+// publicFileRE matches the outbox's files that say nothing to anyone who
+// may not know it: the sentinel's signed records and the custodians'
+// shares, each sealed to its custodian. The bundles are not among them.
+var publicFileRE = regexp.MustCompile(`^(gen-[0-9]{6,}\.(seal\.json|genome\.shares)|heartbeat\.json|compromise\.json)$`)
+
+// IsPublicFile reports whether name is one of the outbox's records or
+// shares files: what one holder of a copy of the outbox may give another
+// (ADR 0042, decision 6). They authenticate themselves — records by the
+// sentinel's signature and its chip's report, shares by the record's
+// commitments — so who hands them over does not matter.
+func IsPublicFile(name string) bool { return publicFileRE.MatchString(name) }
+
+// ReadPublicFile reads one of the outbox's records or shares files as it
+// stands, unverified: ErrAbsent when the outbox holds none of that name.
+// A name that is not such a file is refused.
+func ReadPublicFile(dir, name string) ([]byte, error) {
+	if !IsPublicFile(name) {
+		return nil, fmt.Errorf("sentinel: %q is not a record or a shares file of an outbox", name)
+	}
+	return readRecord(dir, name)
+}
+
+// AdoptPublicFile puts a record or a shares file that came from another
+// holder of the outbox into dir, where the readers of this package find
+// it. Nothing is verified here: every reader verifies what it reads. A
+// file of that name that is already there with other bytes is kept, and
+// reported: a seal record or a shares file never changes once written,
+// and the newer of two heartbeats is for the reader to tell.
+func AdoptPublicFile(dir, name string, raw []byte) error {
+	if !IsPublicFile(name) {
+		return fmt.Errorf("sentinel: %q is not a record or a shares file of an outbox", name)
+	}
+	if len(raw) == 0 || len(raw) > maxRecordBytes {
+		return fmt.Errorf("sentinel: %s is %d bytes; a record is 1 to %d", name, len(raw), maxRecordBytes)
+	}
+	have, err := readRecord(dir, name)
+	switch {
+	case err == nil && bytes.Equal(have, raw):
+		return nil
+	case err == nil && name != HeartbeatFile && name != CompromiseFile:
+		return fmt.Errorf("sentinel: the outbox already holds another %s", name)
+	case err != nil && !errors.Is(err, ErrAbsent):
+		return err
+	}
+	return writeAtomic(dir, name, raw, false)
 }
 
 // ErrAbsent reports that the outbox has no such record.

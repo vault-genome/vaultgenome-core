@@ -136,8 +136,9 @@ published work this record names where it uses it.
    sentinel key and chip — and counts shares together only when their
    tokens name the same commitments: with fewer than k custodians in an
    attacker's hands, one of any k tokens is an honest custodian's, and the
-   commitments are the record's. The standby reads no record of the
-   sentinel itself; the models of step 2 are of exactly this. With k valid
+   commitments are the record's. The standby takes no commitment from a
+   record it holds itself; the models of step 2 are of exactly this. With
+   k valid
    shares of one sharing it interpolates K and t, requires K below 2²⁵⁶,
    E_0 = K·P + t·H, and the key's tag in its ID, and restores as it does
    today. The receipt (`vault-genome/restore-receipt/v2`) names every
@@ -153,17 +154,32 @@ published work this record names where it uses it.
    standby under such a policy takes no whole key from anyone: a custodian
    holds none.
 
-   Which generation: the standby restores the newest generation whose
-   bundle it holds and for which k custodians release a share. Its answer
-   to a custodian's handshake names the key it is assembling; a custodian
-   releases its share of that key when the generation passes its own
-   checks — the seal record under the policy's sentinel key and chip, the
-   share valid, the generation no newer than the sentinel's last word as
-   the custodian knows it, the policy's bound on the age of the state. A
-   custodian whose copy of the outbox is behind is given the records by
-   the standby: records and envelopes authenticate themselves. A custodian
-   may so release its shares of more than one generation under one
-   decision, to that standby and to no one else, and the restore is
+   Which generation: the custodians and the standby each hold a copy of
+   the primary's outbox, the copies come by different ways, and when the
+   primary is lost they can differ by a generation; custodians that each
+   released the share of their own newest generation could give the
+   standby shares of two keys and no key. So the standby restores the
+   newest generation it holds whole — the bundle, the seal record under
+   the policy's sentinel key, and the shares that record commits to — and
+   for which k custodians release a share. Its answer to a custodian's
+   handshake names the key it is assembling, and its chip's quote commits
+   to the name with the handshake key, so that the name is the attested
+   standby's own; a custodian releases its share of that key when the
+   generation passes its own checks — the seal record under the policy's
+   sentinel key and chip, the share valid, the generation no newer than
+   the sentinel's last word as the custodian knows it, the policy's bound
+   on the age of the state. The name does not stay with what the standby
+   was first sent: when a newer generation comes to be held whole before
+   a key is assembled, the standby names that one from then on and drops
+   the shares of the older key, so that a share sent long before cannot
+   hold a restore to an old generation; a custodian that has released
+   comes again and is told the new name. Once a key is assembled the name
+   stays with it. A custodian whose copy of the outbox is behind is given
+   the records by the standby (`GET /v1/genome/outbox`): records and
+   envelopes authenticate themselves. A custodian needs no bundle: the
+   record, signed and quoted, says which bundle the key opens. A
+   custodian may so release its shares of more than one generation under
+   one decision, to that standby and to no one else, and the restore is
    confirmed once. One policy serial still performs at most one failover.
 
 7. **The operator's policy names the custodians, the threshold and the
@@ -496,12 +512,13 @@ released by two signatures, the restore EXACT — needs nothing else.
    is the only exported point arithmetic of P-384 in the toolchain.
 9. The shape of receipt v2.
 10. Decision 6 as built: the standby takes the commitments from the
-    custodians' tokens and reads no record of the sentinel. Reading the
-    seal record itself, under the policy's sentinel key and chip, would
+    custodians' tokens, and holds the sentinel's records only to say
+    which generation it holds whole. Holding each share to the seal
+    record itself, under the policy's sentinel key and chip, would
     hold what is restored to the primary's word even with k custodians in
     an attacker's hands — a case outside this record's assumptions, where
-    the key is disclosed already; it would put the outbox's records and a
-    verifier for the primary's chip on the standby.
+    the key is disclosed already; it needs a verifier for the primary's
+    chip on the standby.
 
 ## References
 

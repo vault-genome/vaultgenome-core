@@ -1,0 +1,121 @@
+// Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package sentinel
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// A custodian decides on the records and its share, without the bundle:
+// the shares of a generation are held to its record where the bundle is
+// not, and where a file is missing or is another sharing's the answer is
+// the one CheckGenomeShares gives.
+func TestCheckSharesNeedsNoBundle(t *testing.T) {
+	r := newRig(t)
+	_, pubs := custodianKeys(t, 3)
+	s, err := New(r.custody(2, pubs))
+	must(t, err)
+	r.tickFor(s, 3*time.Second)
+	rec := r.chain()[0]
+
+	withBundle, err := CheckShares(r.outbox, rec)
+	must(t, err)
+	must(t, os.Remove(filepath.Join(r.outbox, rec.Bundle)))
+	if _, _, err := CheckGenomeShares(r.outbox, rec); err == nil {
+		t.Fatal("the bundle is gone and the whole check passed")
+	}
+	doc, err := CheckShares(r.outbox, rec)
+	must(t, err)
+	if doc.Sharing != withBundle.Sharing || doc.Sharing != rec.Custody.Commitments.ID() || len(doc.Shares) != 3 {
+		t.Fatalf("shares %+v", doc)
+	}
+
+	one := rec
+	one.Custody = nil
+	if _, err := CheckShares(r.outbox, one); err == nil || !strings.Contains(err.Error(), "escrowed to one authority") {
+		t.Fatalf("a record of one authority's escrow: %v", err)
+	}
+	must(t, os.Remove(filepath.Join(r.outbox, SharesName(0))))
+	if _, err := CheckShares(r.outbox, rec); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("no shares file: %v", err)
+	}
+}
+
+// The outbox's records and shares files are what one holder of a copy
+// gives another; a bundle, or any other path, is not among them.
+func TestPublicFilesOfAnOutbox(t *testing.T) {
+	for name, want := range map[string]bool{
+		"gen-000000.seal.json": true, "gen-000123.genome.shares": true, "gen-1234567.seal.json": true,
+		HeartbeatFile: true, CompromiseFile: true,
+		"gen-000000.genome": false, "gen-000000.genome.escrow": false, "gen-00.seal.json": false,
+		"../gen-000000.seal.json": false, "a/gen-000000.seal.json": false, "gen-000000.seal.json.tmp": false,
+		".heartbeat.json.tmp": false, "": false, "heartbeat.json\x00": false,
+	} {
+		if got := IsPublicFile(name); got != want {
+			t.Errorf("IsPublicFile(%q) = %v", name, got)
+		}
+	}
+
+	r := newRig(t)
+	_, pubs := custodianKeys(t, 3)
+	s, err := New(r.custody(2, pubs))
+	must(t, err)
+	r.tickFor(s, 3*time.Second)
+	record, err := ReadPublicFile(r.outbox, RecordName(0))
+	must(t, err)
+	shares, err := ReadPublicFile(r.outbox, SharesName(0))
+	must(t, err)
+	heartbeat, err := ReadPublicFile(r.outbox, HeartbeatFile)
+	must(t, err)
+	if _, err := ReadPublicFile(r.outbox, BundleName(0)); err == nil || !strings.Contains(err.Error(), "is not a record or a shares file") {
+		t.Fatalf("a bundle was read as a public file: %v", err)
+	}
+	if _, err := ReadPublicFile(r.outbox, RecordName(7)); !errors.Is(err, ErrAbsent) {
+		t.Fatalf("a record that is not there: %v", err)
+	}
+
+	// Another holder adopts them into a copy of its own, and its readers
+	// find there what the first holder's found.
+	copyDir := t.TempDir()
+	must(t, AdoptPublicFile(copyDir, RecordName(0), record))
+	must(t, AdoptPublicFile(copyDir, SharesName(0), shares))
+	must(t, AdoptPublicFile(copyDir, HeartbeatFile, heartbeat))
+	chain, rejected, err := ReadChain(copyDir, r.key.Public())
+	must(t, err)
+	if len(chain) != 1 || len(rejected) != 0 {
+		t.Fatalf("chain %d, rejected %v", len(chain), rejected)
+	}
+	if _, err := CheckShares(copyDir, chain[0]); err != nil {
+		t.Fatalf("the adopted shares: %v", err)
+	}
+	if h, _, err := ReadHeartbeat(copyDir, r.key.Public()); err != nil || h.Last == nil || h.Last.Generation != 0 {
+		t.Fatalf("the adopted heartbeat: %+v, %v", h, err)
+	}
+
+	// The same bytes again are no change; other bytes under the name of a
+	// record or of a shares file are refused, and a heartbeat is replaced.
+	must(t, AdoptPublicFile(copyDir, RecordName(0), record))
+	if err := AdoptPublicFile(copyDir, RecordName(0), append([]byte(" "), record...)); err == nil || !strings.Contains(err.Error(), "already holds another gen-000000.seal.json") {
+		t.Fatalf("another record under the name of one that is there: %v", err)
+	}
+	if err := AdoptPublicFile(copyDir, SharesName(0), []byte("{}")); err == nil || !strings.Contains(err.Error(), "already holds another") {
+		t.Fatalf("other shares under the name of those that are there: %v", err)
+	}
+	must(t, AdoptPublicFile(copyDir, HeartbeatFile, append(heartbeat, '\n')))
+	for name, raw := range map[string][]byte{BundleName(0): record, RecordName(1): nil, RecordName(2): make([]byte, maxRecordBytes+1)} {
+		if err := AdoptPublicFile(copyDir, name, raw); err == nil {
+			t.Errorf("adopted %s of %d bytes", name, len(raw))
+		}
+	}
+	// A name that cannot be read as a file is an error, not an absence.
+	must(t, os.Mkdir(filepath.Join(copyDir, RecordName(3)), 0o755))
+	if err := AdoptPublicFile(copyDir, RecordName(3), record); err == nil || errors.Is(err, ErrAbsent) {
+		t.Fatalf("a directory under a record's name: %v", err)
+	}
+}

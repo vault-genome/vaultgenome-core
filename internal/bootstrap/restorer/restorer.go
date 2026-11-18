@@ -48,6 +48,8 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/restore"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
@@ -218,6 +220,9 @@ type Restorer struct {
 	// uploadMu orders bundles received over the API: the check that no
 	// other bundle carries the same key, and the rename that stores one.
 	uploadMu sync.Mutex
+	// scanMu orders the readers of BundleDir's index: the restore loop
+	// and whoever asks what is held whole.
+	scanMu sync.Mutex
 }
 
 // New validates cfg, creates the directories, loads the receipts of
@@ -425,6 +430,8 @@ func (r *Restorer) waiting() []string {
 // scan maps key IDs to the bundle files in BundleDir that carry them,
 // reading only the header of files it has not seen unchanged before.
 func (r *Restorer) scan() map[string]string {
+	r.scanMu.Lock()
+	defer r.scanMu.Unlock()
 	names, err := filepath.Glob(filepath.Join(r.cfg.BundleDir, "*.genome"))
 	if err != nil {
 		r.log.Warn("genome bundle scan failed", slog.String("err", err.Error()))
@@ -449,6 +456,40 @@ func (r *Restorer) scan() map[string]string {
 		}
 	}
 	return found
+}
+
+// Assembling returns the key of the newest generation this destination
+// holds whole (ADR 0042, decision 6): of the chain of seal records in
+// BundleDir that verify under sentinelKey — the key the operator's policy
+// names — the newest whose key custodians hold in shares, whose shares
+// file stands beside it and is the sharing the record commits to, and
+// whose bundle is here. BundleDir is then a copy of the primary's outbox,
+// records and shares files with the bundles. That key is what a
+// destination under custody tells every custodian it is assembling.
+//
+// The record's signature keeps a stray or a stale file from being named.
+// Whether the record carries the primary chip's report at the measurement
+// the policy pins is for each custodian to hold it to, as it holds every
+// generation it releases a share of.
+func (r *Restorer) Assembling(sentinelKey crypto.SuitePublicKey) (ids.KeyID, error) {
+	chain, _, err := sentinel.ReadChain(r.cfg.BundleDir, sentinelKey)
+	if err != nil {
+		return "", fmt.Errorf("restorer: %w", err)
+	}
+	held := r.scan()
+	for i := len(chain) - 1; i >= 0; i-- {
+		rec := chain[i]
+		if rec.Custody == nil {
+			continue
+		}
+		if _, err := sentinel.CheckShares(r.cfg.BundleDir, rec); err != nil {
+			continue
+		}
+		if _, ok := held[rec.KeyID]; ok {
+			return ids.KeyID(rec.KeyID), nil
+		}
+	}
+	return "", fmt.Errorf("restorer: %s holds no generation whole: a bundle, its seal record under the policy's sentinel key, and its shares", r.cfg.BundleDir)
 }
 
 func headerKeyID(path string) string {
