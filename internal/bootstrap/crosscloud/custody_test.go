@@ -886,3 +886,156 @@ func TestHTTPHandler_Custody(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, rec.Code)
 	require.Contains(t, rec.Body.String(), "it has no custodians")
 }
+
+// naming is what a destination holds whole, as its restorer would say it:
+// the key of the newest generation, which a test moves on.
+type naming struct {
+	mu  sync.Mutex
+	kid ids.KeyID
+	err error
+}
+
+func (n *naming) set(kid ids.KeyID) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.kid = kid
+}
+
+func (n *naming) assembling() (ids.KeyID, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.kid, n.err
+}
+
+// follow has the custodian release as a custodian does: it learns from
+// the destination's attested answer which key is being assembled and
+// releases its share of that key, if it holds one.
+func (f *custodyFixture) follow(index uint32, holds ...genomeKey) (ids.KeyID, error) {
+	var asked ids.KeyID
+	_, err := f.coords[index].CoordinateRestore(context.Background(), kms.CoordinationRequest{
+		DecisionID:          ids.DecisionID(fmt.Sprintf("dec-of-custodian-%d", index)),
+		DestinationKind:     tee.ProviderSimulated,
+		DestinationEndpoint: "https://standby.test",
+		Share: func(assembling ids.KeyID) (kms.KeyMaterial, error) {
+			asked = assembling
+			for _, g := range holds {
+				if g.kid == assembling {
+					return g.material(index), nil
+				}
+			}
+			return kms.KeyMaterial{}, fmt.Errorf("custodian %d holds no share of %s", index, assembling)
+		},
+	})
+	return asked, err
+}
+
+// The destination says which key it is assembling, under its TEE's quote;
+// each custodian releases its share of that key, and two of them give it.
+// Which generation is restored is so not for any one custodian to choose.
+func TestCustody_TheDestinationNamesTheKeyAndCustodiansFollow(t *testing.T) {
+	t.Parallel()
+	g4, g5 := dealGenomeKey(t, 4), dealGenomeKey(t, 5)
+	n := &naming{kid: g5.kid}
+	f := makeCustodyFixture(t, func(c *Config) { c.Custody.Assembling = n.assembling })
+
+	asked, err := f.follow(1, g4, g5)
+	require.NoError(t, err)
+	require.Equal(t, g5.kid, asked, "the name reached the custodian under Evidence that verified")
+	require.Equal(t, string(g5.kid), f.view(t).Assembling)
+	// A custodian whose copy is behind holds no share of that key, and releases none.
+	_, err = f.follow(2, g4)
+	require.ErrorContains(t, err, "custodian 2 holds no share of "+string(g5.kid))
+	require.Nil(t, f.registered.key(g5.kid))
+	_, err = f.follow(3, g4, g5)
+	require.NoError(t, err)
+	require.Equal(t, g5.key, f.registered.key(g5.kid))
+	require.Nil(t, f.registered.key(g4.kid))
+	require.Len(t, f.deliveries.all(), 1)
+
+	// Once a key is assembled the name stays with it, whatever comes to
+	// be held afterwards: one policy performs one failover.
+	g6 := dealGenomeKey(t, 6)
+	n.set(g6.kid)
+	asked, err = f.follow(2, g4, g5, g6)
+	require.NoError(t, err, "its share of the assembled key is checked and not needed")
+	require.Equal(t, g5.kid, asked)
+	require.Len(t, f.deliveries.all(), 1)
+	require.Nil(t, f.registered.key(g6.kid))
+}
+
+// When a newer generation comes to be held whole before the key is
+// assembled, the destination names it from then on and drops what it
+// held of the older key: a share that came earlier does not hold the
+// destination to an older generation. The custodians follow the name.
+func TestCustody_TheNameMovesOnAndOlderSharesAreDropped(t *testing.T) {
+	t.Parallel()
+	g4, g5 := dealGenomeKey(t, 4), dealGenomeKey(t, 5)
+	n := &naming{kid: g4.kid}
+	f := makeCustodyFixture(t, func(c *Config) { c.Custody.Assembling = n.assembling })
+
+	asked, err := f.follow(1, g4, g5)
+	require.NoError(t, err)
+	require.Equal(t, g4.kid, asked)
+	require.Len(t, f.view(t).Keys[0].Held, 1)
+
+	// A handshake answered while generation 4 was the name, whose token
+	// comes after the name has moved on.
+	late := &faulty{f: f, index: 3}
+	requestID, decisionID, resp, err := late.handshake(t)
+	require.NoError(t, err)
+	require.Equal(t, g4.kid, resp.Assembling)
+
+	n.set(g5.kid)
+	asked, err = f.follow(2, g4, g5)
+	require.NoError(t, err)
+	require.Equal(t, g5.kid, asked)
+	v := f.view(t)
+	require.Equal(t, string(g5.kid), v.Assembling)
+	require.Len(t, v.Keys, 1, "what was held of the older key is dropped")
+	require.Equal(t, string(g5.kid), v.Keys[0].KeyID)
+
+	_, err = f.receiver.HandleKeyReleaseToken(late.token(t, requestID, decisionID, resp, craft{g: g4}))
+	require.ErrorContains(t, err, fmt.Sprintf("this destination is now assembling key %q", g5.kid))
+	require.True(t, shared_errors.Is(err, shared_errors.CategoryAuthority))
+	require.Nil(t, f.registered.key(g4.kid))
+
+	// The first custodian comes again, is told the new name, and its
+	// share with the second's gives the newer key.
+	asked, err = f.follow(1, g4, g5)
+	require.NoError(t, err)
+	require.Equal(t, g5.kid, asked)
+	require.Equal(t, g5.key, f.registered.key(g5.kid))
+	require.Nil(t, f.registered.key(g4.kid))
+}
+
+// A token brings shares of the key its handshake named, and of no other;
+// and a destination with nothing to assemble answers no handshake.
+func TestCustody_OnlyTheKeyNamedInTheHandshake(t *testing.T) {
+	t.Parallel()
+	g4, g5 := dealGenomeKey(t, 4), dealGenomeKey(t, 5)
+	n := &naming{kid: g5.kid}
+	f := makeCustodyFixture(t, func(c *Config) { c.Custody.Assembling = n.assembling })
+
+	c2 := &faulty{f: f, index: 2}
+	requestID, decisionID, resp, err := c2.handshake(t)
+	require.NoError(t, err)
+	_, err = f.receiver.HandleKeyReleaseToken(c2.token(t, requestID, decisionID, resp, craft{g: g4}))
+	require.ErrorContains(t, err, fmt.Sprintf("is a share of key %q; in this token's handshake the destination said it is assembling %q", g4.kid, g5.kid))
+	require.True(t, shared_errors.Is(err, shared_errors.CategoryAuthority))
+	require.Empty(t, f.view(t).Keys)
+
+	n.mu.Lock()
+	n.err = fmt.Errorf("no generation is held whole")
+	n.mu.Unlock()
+	_, _, _, err = c2.handshake(t)
+	require.ErrorContains(t, err, "this destination has no generation to assemble a key for")
+	require.ErrorContains(t, err, "no generation is held whole")
+	require.True(t, shared_errors.Is(err, shared_errors.CategoryOperational), "a custodian asks again")
+	require.Zero(t, f.receiver.Outstanding(), "no handshake key is left waiting")
+
+	n.mu.Lock()
+	n.err, n.kid = nil, "dek-1"
+	n.mu.Unlock()
+	_, _, _, err = c2.handshake(t)
+	require.ErrorContains(t, err, `"dek-1" is not a genome key's ID`)
+}

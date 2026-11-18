@@ -94,6 +94,8 @@ type producerBackedTransport struct {
 	quoteBareNonce bool        // destination quotes over the bare nonce, not the challenge
 	substituteKey  []byte      // a man in the middle replaces the presented key
 	chosenKey      []byte      // the destination itself presents (and quotes over) this key
+	assembling     ids.KeyID   // the destination says it is assembling this key, and quotes over the name (ADR 0042)
+	renameTo       ids.KeyID   // a man in the middle replaces the name the destination quoted over
 
 	recipientPriv  []byte // private half of the key the destination generated
 	recipientPub   []byte // the key the destination presented
@@ -131,6 +133,9 @@ func (t *producerBackedTransport) SendHandshakeRequest(
 		t.recipientPriv, t.recipientPub = nil, t.chosenKey
 	}
 	challenge := RecipientChallengeV2(suite, t.recipientPub, req.HandshakeNonce)
+	if t.assembling != "" {
+		challenge = RecipientChallengeV3(suite, t.recipientPub, req.HandshakeNonce, t.assembling)
+	}
 	if t.quoteBareNonce {
 		challenge = req.HandshakeNonce
 	}
@@ -139,7 +144,10 @@ func (t *producerBackedTransport) SendHandshakeRequest(
 		return HandshakeResponse{}, err
 	}
 	m := t.producer.Measurement()
-	resp := HandshakeResponse{Evidence: evidence, MeasurementHint: m[:], RecipientPublicKey: t.recipientPub, RecipientKeySuite: string(suite)}
+	resp := HandshakeResponse{Evidence: evidence, MeasurementHint: m[:], RecipientPublicKey: t.recipientPub, RecipientKeySuite: string(suite), Assembling: t.assembling}
+	if t.renameTo != "" {
+		resp.Assembling = t.renameTo
+	}
 	switch {
 	case t.withholdKey:
 		resp.RecipientPublicKey = nil

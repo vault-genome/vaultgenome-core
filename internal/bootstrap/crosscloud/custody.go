@@ -58,6 +58,15 @@ type Custody struct {
 	// here for, so that a faulty custodian cannot fill this destination's
 	// memory; zero selects DefaultMaxKeysPerCustodian.
 	MaxKeys int
+	// Assembling, when set, says which key this destination is assembling:
+	// the newest generation it holds whole (decision 6). Every handshake
+	// asks it; the answer goes into the handshake's answer under the TEE's
+	// quote, and only shares of the key named are taken. When the answer
+	// moves on to another key, what was held for the earlier one is
+	// dropped; once a key is assembled the name stays with it. An error
+	// refuses the handshake: there is nothing here to assemble. Nil: this
+	// destination names no key and takes the shares of any.
+	Assembling func() (ids.KeyID, error)
 }
 
 // checked returns a copy of c that the Receiver keeps, or why c is not a
@@ -77,7 +86,7 @@ func (c *Custody) checked() (*Custody, error) {
 	case c.MaxKeys < 0:
 		return bad("MaxKeys must not be negative")
 	}
-	out := &Custody{Threshold: c.Threshold, Custodians: make(map[ids.KeyID]uint32, len(c.Custodians)), MaxKeys: c.MaxKeys}
+	out := &Custody{Threshold: c.Threshold, Custodians: make(map[ids.KeyID]uint32, len(c.Custodians)), MaxKeys: c.MaxKeys, Assembling: c.Assembling}
 	if out.MaxKeys == 0 {
 		out.MaxKeys = DefaultMaxKeysPerCustodian
 	}
@@ -109,6 +118,48 @@ func (r *Receiver) custodianOf(kid ids.KeyID, where string) (uint32, error) {
 			fmt.Sprintf("%s: signing key %q is not a custodian's in this destination's failover policy", where, kid), nil)
 	}
 	return index, nil
+}
+
+// name says which key this destination is assembling, for one handshake;
+// zero when it names none. A key already assembled keeps the name: one
+// policy performs one failover, and a custodian that comes afterwards is
+// told what was assembled. When the name moves to another key, the shares
+// held for any other are dropped: they will not be needed, and a share
+// that came long ago does not hold the destination to an old generation.
+func (r *Receiver) name() (ids.KeyID, error) {
+	if r.custody == nil || r.custody.Assembling == nil {
+		return "", nil
+	}
+	r.mu.Lock()
+	for _, kid := range r.assembling {
+		if r.assemblies[kid].done != nil {
+			r.mu.Unlock()
+			return kid, nil
+		}
+	}
+	r.mu.Unlock()
+	kid, err := r.custody.Assembling()
+	if err == nil && !bundle.IsKeyID(string(kid)) {
+		err = fmt.Errorf("%q is not a genome key's ID", kid)
+	}
+	if err != nil {
+		return "", shared_errors.Operational(shared_errors.CodeResourceExhausted,
+			"crosscloud.HandleHandshakeRequest: this destination has no generation to assemble a key for", err)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if kid != r.named {
+		// Nothing is assembled yet, so everything held is of a key named
+		// before this one.
+		for _, other := range r.assembling {
+			for _, h := range r.assemblies[other].held {
+				zeroize(h.raw)
+			}
+			delete(r.assemblies, other)
+		}
+		r.assembling, r.named = nil, kid
+	}
+	return kid, nil
 }
 
 // assembly is one key on its way here in shares.
@@ -156,6 +207,24 @@ func (r *Receiver) takeShares(token krt.KeyReleaseToken, pk *pendingKey, custodi
 			zeroize(e.raw)
 		}
 	}()
+	// A destination that names the key it is assembling takes shares of
+	// that key: the one it named in this token's handshake, if it is
+	// still the one it is assembling.
+	if !pk.assembling.IsZero() {
+		r.mu.Lock()
+		named := r.named
+		r.mu.Unlock()
+		for i, w := range token.Wrapped {
+			switch {
+			case w.KeyID != pk.assembling:
+				return 0, shared_errors.Authority(shared_errors.CodeAttestationDenied,
+					fmt.Sprintf("crosscloud.HandleKeyReleaseToken: wrapped[%d] is a share of key %q; in this token's handshake the destination said it is assembling %q", i, w.KeyID, pk.assembling), nil)
+			case w.KeyID != named:
+				return 0, shared_errors.Authority(shared_errors.CodeAttestationDenied,
+					fmt.Sprintf("crosscloud.HandleKeyReleaseToken: this destination is now assembling key %q; a share of %q is no longer taken", named, w.KeyID), nil)
+			}
+		}
+	}
 	for i, w := range token.Wrapped {
 		e, reason, err := r.openShare(token, pk, custodian, i, w)
 		if err != nil {
@@ -490,7 +559,10 @@ func (r *Receiver) Refused(kid ids.KeyID) []receipt.RefusedShare {
 type CustodyView struct {
 	Threshold  int             `json:"threshold"`
 	Custodians []CustodianView `json:"custodians"`
-	Keys       []AssemblyView  `json:"keys"`
+	// Assembling is the key this destination last said it is assembling,
+	// when it names one.
+	Assembling string         `json:"assembling,omitempty"`
+	Keys       []AssemblyView `json:"keys"`
 }
 
 // CustodianView is one custodian the destination takes shares from.
@@ -531,7 +603,7 @@ func (r *Receiver) CustodyView() (view CustodyView, ok bool) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	view = CustodyView{Threshold: r.custody.Threshold, Keys: []AssemblyView{}}
+	view = CustodyView{Threshold: r.custody.Threshold, Assembling: string(r.named), Keys: []AssemblyView{}}
 	for kid, index := range r.custody.Custodians {
 		view.Custodians = append(view.Custodians, CustodianView{Index: index, SigningKeyID: string(kid)})
 	}

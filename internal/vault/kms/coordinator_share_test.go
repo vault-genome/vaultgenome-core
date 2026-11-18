@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -249,4 +250,122 @@ func TestCoordinateRestore_AReleaseOfKeysNamesNoShares(t *testing.T) {
 	for _, w := range f.transport.sentTokens[0].Wrapped {
 		require.Nil(t, w.Share)
 	}
+}
+
+// A custodian does not choose the key by itself: the destination says,
+// under its Evidence, which key it is assembling, and the custodian
+// releases its share of that key — when the generation passes its own
+// checks, which is what the Share function stands for here.
+func TestCoordinateRestore_ReleasesTheShareOfTheKeyTheDestinationIsAssembling(t *testing.T) {
+	t.Parallel()
+	f := makeFixture(t)
+	d := deal(t, "genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb")
+	f.transport.assembling = d.keyID
+	var asked []ids.KeyID
+	req := validRequest(f)
+	req.KeysToRelease = nil
+	req.Share = func(assembling ids.KeyID) (KeyMaterial, error) {
+		asked = append(asked, assembling)
+		return d.material(2), nil
+	}
+	res, err := f.coord.CoordinateRestore(context.Background(), req)
+	require.NoError(t, err)
+	require.Equal(t, []ids.KeyID{d.keyID}, asked, "asked once, after the Evidence verified")
+
+	require.Len(t, f.auditChain.events, 3)
+	var verified attestationVerifiedPayload
+	require.NoError(t, json.Unmarshal(f.auditChain.events[1].Payload, &verified))
+	require.Equal(t, d.keyID, verified.Assembling, "what the destination said is on the record with its Evidence")
+	tok := f.transport.sentTokens[0]
+	require.Equal(t, res.TokenID, tok.TokenID)
+	require.Equal(t, krt.SchemaVersionShares, tok.SchemaVersion)
+	require.Equal(t, d.keyID, tok.Wrapped[0].KeyID)
+	plain, err := Suite(tok.Wrapped[0].Suite).Unwrap(PurposeCrossCloudShare, tok.Wrapped[0].Ciphertext, f.transport.recipientPriv, tok.Wrapped[0].AAD)
+	require.NoError(t, err)
+	require.Equal(t, d.shares[1].Bytes(), plain)
+}
+
+// The name is the attested destination's own or the release does not
+// happen; and a custodian that does not vouch for the generation releases
+// nothing, with the refusal on its record.
+func TestCoordinateRestore_RefusesWhenTheNameOrTheShareDoesNotHold(t *testing.T) {
+	t.Parallel()
+	d := deal(t, "genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb")
+	other := deal(t, "genome-cccccccccccc-g2-dddddddddddd")
+	share := func(m KeyMaterial, err error) func(ids.KeyID) (KeyMaterial, error) {
+		return func(ids.KeyID) (KeyMaterial, error) { return m, err }
+	}
+	spoiled := d.material(2)
+	spoiled.Plaintext = append([]byte{}, spoiled.Plaintext...)
+	spoiled.Plaintext[len(spoiled.Plaintext)-1] ^= 1
+	for name, tc := range map[string]struct {
+		tune   func(tr *producerBackedTransport)
+		share  func(ids.KeyID) (KeyMaterial, error)
+		stage  string
+		want   string
+		events int // on the record before the refusal: the handshake, and the attestation when it verified
+	}{
+		"a name changed in transit": {func(tr *producerBackedTransport) { tr.renameTo = other.keyID }, share(other.material(2), nil),
+			denialAttestation, "Evidence does not verify", 1},
+		"a name added in transit": {func(tr *producerBackedTransport) { tr.assembling, tr.renameTo = "", d.keyID }, share(d.material(2), nil),
+			denialAttestation, "Evidence does not verify", 1},
+		"a destination that names no key": {func(tr *producerBackedTransport) { tr.assembling = "" }, share(d.material(2), nil),
+			denialCustody, "the destination named no key it is assembling", 2},
+		"the custodian does not vouch for the generation": {nil, share(KeyMaterial{}, errors.New("generation 3 is after the sentinel's last word")),
+			denialCustody, "generation 3 is after the sentinel's last word", 2},
+		"a share of another key than the one named": {nil, share(other.material(2), nil),
+			denialCustody, `the destination is assembling key "genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb"; the share offered is of key "genome-cccccccccccc-g2-dddddddddddd"`, 2},
+		"an empty share": {nil, share(KeyMaterial{KeyID: d.keyID, Purpose: krt.PurposeSealingShare, Share: d.material(2).Share}, nil),
+			denialCustody, "the share offered is empty", 2},
+		"a share that does not check": {nil, share(spoiled, nil),
+			denialCustody, "does not check against the commitments", 2},
+		"a whole key in place of a share": {nil, share(KeyMaterial{KeyID: d.keyID, Purpose: krt.PurposeSealing, Plaintext: d.key}, nil),
+			denialCustody, "does not say of which sharing", 2},
+	} {
+		f := makeFixture(t)
+		f.transport.assembling = d.keyID
+		if tc.tune != nil {
+			tc.tune(f.transport)
+		}
+		req := validRequest(f)
+		req.KeysToRelease, req.Share = nil, tc.share
+		_, err := f.coord.CoordinateRestore(context.Background(), req)
+		require.ErrorContains(t, err, tc.want, name)
+		require.Empty(t, f.transport.sentTokens, "%s: nothing is released", name)
+		require.Len(t, f.auditChain.events, tc.events+1, name)
+		last := f.auditChain.events[len(f.auditChain.events)-1]
+		require.Equal(t, audit_event.KindKeyReleaseDenied, last.Kind, name)
+		var denied keyReleaseDeniedPayload
+		require.NoError(t, json.Unmarshal(last.Payload, &denied))
+		require.Equal(t, tc.stage, denied.Stage, name)
+	}
+
+	// A request says the keys or how the share is chosen, not both.
+	f := makeFixture(t)
+	req := validRequest(f)
+	req.Share = share(d.material(2), nil)
+	_, err := f.coord.CoordinateRestore(context.Background(), req)
+	require.ErrorContains(t, err, "not both")
+	require.Empty(t, f.auditChain.events)
+	// And the optional fields of the source are held to their form either way.
+	req.KeysToRelease, req.SourceMeasurement = nil, []byte{1, 2, 3}
+	_, err = f.coord.CoordinateRestore(context.Background(), req)
+	require.ErrorContains(t, err, "SourceMeasurement must be 32, 48 or 64 bytes")
+}
+
+// The challenge that carries the name commits to every part, and is no
+// challenge of an earlier kind.
+func TestRecipientChallengeV3(t *testing.T) {
+	t.Parallel()
+	suite := PolicyForThisProcess().Writes()
+	pub, nonce := bytes.Repeat([]byte{7}, 32), bytes.Repeat([]byte{9}, 32)
+	base := RecipientChallengeV3(suite, pub, nonce, "genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb")
+	require.Len(t, base, 64)
+	require.Equal(t, base, RecipientChallengeV3(suite, pub, nonce, "genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb"))
+	require.NotEqual(t, base, RecipientChallengeV3(suite, pub, nonce, "genome-aaaaaaaaaaaa-g4-bbbbbbbbbbbb"), "the name")
+	require.NotEqual(t, base, RecipientChallengeV3(suite, pub, bytes.Repeat([]byte{8}, 32), "genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb"), "the nonce")
+	require.NotEqual(t, base, RecipientChallengeV3(suite, bytes.Repeat([]byte{6}, 32), nonce, "genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb"), "the key")
+	require.NotEqual(t, base, RecipientChallengeV3(suite+"x", pub, nonce, "genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb"), "the suite")
+	require.NotEqual(t, RecipientChallengeV2(suite, pub, nonce), RecipientChallengeV3(suite, pub, nonce, ""), "an empty name is still another kind of challenge")
+	require.NotEqual(t, RecipientChallengeV3(suite, pub, append(nonce, 'a'), "b"), RecipientChallengeV3(suite, pub, nonce, "ab"), "where a part ends")
 }

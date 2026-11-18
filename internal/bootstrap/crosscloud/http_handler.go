@@ -16,6 +16,7 @@ import (
 	cchr "github.com/vault-genome/vaultgenome-core/internal/contracts/cross_cloud_handshake_request"
 	krt "github.com/vault-genome/vaultgenome-core/internal/contracts/key_release_token"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 )
 
 // HTTPHandler wraps a Receiver in an HTTP request handler suitable
@@ -163,15 +164,17 @@ func (h *HTTPHandler) HandleHandshake(w http.ResponseWriter, r *http.Request) {
 		slog.String("recipient_key_suite", logSafe(resp.RecipientKeySuite)),
 	)
 	wire := struct {
-		Evidence           []byte `json:"evidence"`
-		MeasurementHint    []byte `json:"measurement_hint,omitempty"`
-		RecipientPublicKey []byte `json:"recipient_public_key"`
-		RecipientKeySuite  string `json:"recipient_key_suite"`
+		Evidence           []byte    `json:"evidence"`
+		MeasurementHint    []byte    `json:"measurement_hint,omitempty"`
+		RecipientPublicKey []byte    `json:"recipient_public_key"`
+		RecipientKeySuite  string    `json:"recipient_key_suite"`
+		Assembling         ids.KeyID `json:"assembling,omitempty"`
 	}{
 		Evidence:           resp.Evidence,
 		MeasurementHint:    resp.MeasurementHint,
 		RecipientPublicKey: resp.RecipientPublicKey,
 		RecipientKeySuite:  resp.RecipientKeySuite,
+		Assembling:         resp.Assembling,
 	}
 	writeJSON(w, http.StatusOK, wire)
 }

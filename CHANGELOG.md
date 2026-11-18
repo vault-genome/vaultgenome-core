@@ -135,6 +135,26 @@ given release can still open.
   moment of signing, and `GET /v1/genome/restores` shows the same.
   **`acp-bootstrap` is not given a policy yet.**
 
+- **Which generation: the destination says which key it is assembling,
+  under its chip's quote, and a custodian releases its share of that
+  key**
+  ([ADR 0042](docs/adr/0042-the-authority-is-a-set-of-custodians.md),
+  decision 6; `internal/vault/kms`, `internal/bootstrap/crosscloud`).
+  Custodians and the standby each hold a copy of the primary's outbox,
+  and the copies can differ by a generation when the primary is lost. So
+  that two custodians do not release shares of two keys, the destination
+  names the key in its answer to every handshake, and its TEE quotes over
+  a challenge that commits to the name with the handshake key
+  (`RecipientChallengeV3`); a name changed in transit does not verify.
+  The custodian is asked for its share of that key only after the
+  Evidence has verified, and releases it or records why it releases none
+  (`KEY_RELEASE_DENIED`, stage `custody`). The destination takes shares
+  of the key it named in that token's handshake and of no other. When a
+  newer generation comes to be held whole before the key is assembled,
+  it names that one from then on and drops what it held of the older
+  key, so that a share sent long before cannot hold a restore to an old
+  generation; once a key is assembled the name stays with it.
+
 - **Restore receipt v2: a receipt that names the releases a key was
   assembled from**
   ([ADR 0042](docs/adr/0042-the-authority-is-a-set-of-custodians.md),

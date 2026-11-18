@@ -234,10 +234,11 @@ func (t *HTTPTransport) do(ctx context.Context, method, url string, body []byte)
 // handler returns for /v1/crosscloud/handshake. Carries the same
 // fields as kms.HandshakeResponse, JSON-encoded.
 type httpHandshakeResponse struct {
-	Evidence           []byte `json:"evidence"`
-	MeasurementHint    []byte `json:"measurement_hint,omitempty"`
-	RecipientPublicKey []byte `json:"recipient_public_key,omitempty"`
-	RecipientKeySuite  string `json:"recipient_key_suite,omitempty"`
+	Evidence           []byte    `json:"evidence"`
+	MeasurementHint    []byte    `json:"measurement_hint,omitempty"`
+	RecipientPublicKey []byte    `json:"recipient_public_key,omitempty"`
+	RecipientKeySuite  string    `json:"recipient_key_suite,omitempty"`
+	Assembling         ids.KeyID `json:"assembling,omitempty"`
 }
 
 // classifyHTTPError maps a non-2xx HTTP response into the project's

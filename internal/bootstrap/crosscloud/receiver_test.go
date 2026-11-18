@@ -752,7 +752,7 @@ func (t *receiverBackedTransport) SendHandshakeRequest(
 	if err != nil {
 		return kms.HandshakeResponse{}, err
 	}
-	return kms.HandshakeResponse{Evidence: resp.Evidence, MeasurementHint: resp.MeasurementHint, RecipientPublicKey: resp.RecipientPublicKey, RecipientKeySuite: resp.RecipientKeySuite}, nil
+	return kms.HandshakeResponse{Evidence: resp.Evidence, MeasurementHint: resp.MeasurementHint, RecipientPublicKey: resp.RecipientPublicKey, RecipientKeySuite: resp.RecipientKeySuite, Assembling: resp.Assembling}, nil
 }
 
 func (t *receiverBackedTransport) SendKeyReleaseToken(

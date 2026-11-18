@@ -195,6 +195,15 @@ type CoordinationRequest struct {
 	DestinationEndpoint string
 	KeysToRelease       []KeyMaterial
 
+	// Share, in place of KeysToRelease, is how a custodian releases (ADR
+	// 0042, decision 6). The destination says, under its Evidence, which
+	// key it is assembling; once that Evidence has verified, Share is
+	// called with the key's ID and returns this custodian's share of that
+	// key, or the reason the custodian releases none: the generation has
+	// to pass the custodian's own checks. A request has KeysToRelease or
+	// Share, not both.
+	Share func(assembling ids.KeyID) (KeyMaterial, error)
+
 	// SessionID and ManifestID are propagated into audit events as
 	// correlators. Both may be zero if the cross-cloud operation
 	// is not bound to a specific Session / Manifest (rare in
@@ -262,7 +271,10 @@ type attestationVerifiedPayload struct {
 	EvidenceHash       []byte                 `json:"evidence_hash"`
 	RecipientKeySHA256 []byte                 `json:"recipient_key_sha256"`
 	RecipientKeySuite  string                 `json:"recipient_key_suite"`
-	VerifiedAt         time.Time              `json:"verified_at"`
+	// Assembling is the key the destination said, under this Evidence,
+	// that it is assembling from custodians' shares (ADR 0042).
+	Assembling ids.KeyID `json:"assembling,omitempty"`
+	VerifiedAt time.Time `json:"verified_at"`
 }
 
 // Stages at which a key release can be refused, as recorded in
@@ -270,6 +282,7 @@ type attestationVerifiedPayload struct {
 const (
 	denialAttestation = "attestation" // the destination could not prove its TEE or its key
 	denialPolicy      = "policy"      // the operator's policy refused the verified destination
+	denialCustody     = "custody"     // the custodian releases no share of the key the destination is assembling
 )
 
 // keyReleaseDeniedPayload is the JSON payload of a KindKeyReleaseDenied
@@ -504,7 +517,13 @@ func (c *Coordinator) CoordinateRestore(
 	if err != nil {
 		return early, err
 	}
-	measurement, detail, err := tee.VerifyDetailed(verifier, hsResp.Evidence, RecipientChallengeV2(suite, recipientPub, nonce))
+	// A destination that names the key it is assembling quoted over the
+	// challenge that commits to the name as well (ADR 0042, decision 6).
+	challenge := RecipientChallengeV2(suite, recipientPub, nonce)
+	if !hsResp.Assembling.IsZero() {
+		challenge = RecipientChallengeV3(suite, recipientPub, nonce, hsResp.Assembling)
+	}
+	measurement, detail, err := tee.VerifyDetailed(verifier, hsResp.Evidence, challenge)
 	if err != nil {
 		return early, c.deny(req, requestID, denialAttestation, nil, shared_errors.Integrity(
 			shared_errors.CodeAttestationDenied,
@@ -525,6 +544,7 @@ func (c *Coordinator) CoordinateRestore(
 		EvidenceHash:           evidenceHash[:],
 		RecipientKeySHA256:     recipientKeyHash[:],
 		RecipientKeySuite:      string(suite),
+		Assembling:             hsResp.Assembling,
 		VerifiedAt:             c.clock.Now().UTC(),
 	})
 	if err != nil {
@@ -544,6 +564,17 @@ func (c *Coordinator) CoordinateRestore(
 	)
 	if err != nil {
 		return CoordinationResult{HandshakeRequestID: requestID, HandshakeAuditID: hsAuditID}, err
+	}
+
+	// A custodian learns here which key the attested destination is
+	// assembling, and releases its share of that key or none.
+	if req.Share != nil {
+		attested := CoordinationResult{HandshakeRequestID: requestID, HandshakeAuditID: hsAuditID, AttestationAuditID: avAuditID, DestinationMeasurement: measurementBytes}
+		material, err := c.shareOf(req, hsResp.Assembling)
+		if err != nil {
+			return attested, c.deny(req, requestID, denialCustody, measurementBytes, err)
+		}
+		req.KeysToRelease = []KeyMaterial{material}
 	}
 
 	// 6. Apply policy.
@@ -717,6 +748,12 @@ func (c *Coordinator) validateRequest(req CoordinationRequest) error {
 	if req.DestinationEndpoint == "" {
 		return shared_errors.Structural(shared_errors.CodeRequiredFieldMissing, "kms.CoordinateRestore: DestinationEndpoint required", nil)
 	}
+	if req.Share != nil {
+		if len(req.KeysToRelease) != 0 {
+			return shared_errors.Structural(shared_errors.CodeCrossFieldInconsistent, "kms.CoordinateRestore: a request names the keys to release or how a custodian's share is chosen, not both", nil)
+		}
+		return c.validateSource(req)
+	}
 	if len(req.KeysToRelease) == 0 {
 		return shared_errors.Structural(shared_errors.CodeRequiredFieldMissing, "kms.CoordinateRestore: KeysToRelease must contain at least one key", nil)
 	}
@@ -747,6 +784,38 @@ func (c *Coordinator) validateRequest(req CoordinationRequest) error {
 		}
 		seen[m.KeyID] = true
 	}
+	return c.validateSource(req)
+}
+
+// shareOf asks the custodian for its share of the key the destination
+// is assembling and holds the answer to what a release of a share is: of
+// that key and no other, and what checkShare holds every share to.
+func (c *Coordinator) shareOf(req CoordinationRequest, assembling ids.KeyID) (KeyMaterial, error) {
+	if assembling.IsZero() {
+		return KeyMaterial{}, shared_errors.Authority(shared_errors.CodeAttestationDenied,
+			"kms.CoordinateRestore: the destination named no key it is assembling: it takes no shares, or it holds no generation to assemble", nil)
+	}
+	m, err := req.Share(assembling)
+	if err != nil {
+		return KeyMaterial{}, shared_errors.Authority(shared_errors.CodeAttestationDenied,
+			fmt.Sprintf("kms.CoordinateRestore: no share of key %q, which the destination is assembling, is released", assembling), err)
+	}
+	if m.KeyID != assembling {
+		return KeyMaterial{}, shared_errors.Structural(shared_errors.CodeCrossFieldInconsistent,
+			fmt.Sprintf("kms.CoordinateRestore: the destination is assembling key %q; the share offered is of key %q", assembling, m.KeyID), nil)
+	}
+	if len(m.Plaintext) == 0 {
+		return KeyMaterial{}, shared_errors.Structural(shared_errors.CodeRequiredFieldMissing, "kms.CoordinateRestore: the share offered is empty", nil)
+	}
+	if err := checkShare(0, m); err != nil {
+		return KeyMaterial{}, err
+	}
+	return m, nil
+}
+
+// validateSource holds the optional mutual-attestation fields to their
+// form.
+func (c *Coordinator) validateSource(req CoordinationRequest) error {
 	if len(req.SourceMeasurement) != 0 {
 		if _, err := tee.MeasurementFromBytes(req.SourceMeasurement); err != nil {
 			return shared_errors.Structural(

@@ -38,6 +38,11 @@ type HandshakeResponse struct {
 	// from the source's list: the first of the source's preferences its
 	// own policy accepts.
 	RecipientKeySuite string
+	// Assembling is the ID of the key this destination is assembling from
+	// custodians' shares (ADR 0042, decision 6), when it is such a
+	// destination and names one. Evidence was then quoted over
+	// kms.RecipientChallengeV3, which commits to the name as well.
+	Assembling ids.KeyID
 }
 
 // KeyRegistrar is the destination-side keystore abstraction used to
@@ -169,6 +174,8 @@ type Receiver struct {
 	custody    *Custody
 	assemblies map[ids.KeyID]*assembly
 	assembling []ids.KeyID
+	// named is the key this destination last said it is assembling.
+	named ids.KeyID
 }
 
 // pendingKey is one handshake's recipient key, waiting for its token.
@@ -178,8 +185,12 @@ type pendingKey struct {
 	decisionID ids.DecisionID
 	// signer is the key the handshake was signed under: its token comes
 	// under the same key or does not use the handshake up.
-	signer  ids.KeyID
-	expires time.Time
+	signer ids.KeyID
+	// assembling is the key this destination named in its answer to the
+	// handshake, when it names one (ADR 0042): the token's shares are of
+	// that key.
+	assembling ids.KeyID
+	expires    time.Time
 }
 
 // NewReceiver validates the Config and returns a ready-to-use
@@ -307,11 +318,22 @@ func (r *Receiver) HandleHandshakeRequest(
 	if err != nil {
 		return HandshakeResponse{}, err
 	}
-	if err := r.remember(req.RequestID, req.DecisionID, req.SigningKeyID, suite, priv); err != nil {
+	// A destination under custody says which key it is assembling, and
+	// its TEE commits to the name with the handshake key.
+	assembling, err := r.name()
+	if err != nil {
+		zeroize(priv)
+		return HandshakeResponse{}, err
+	}
+	if err := r.remember(req.RequestID, req.DecisionID, req.SigningKeyID, assembling, suite, priv); err != nil {
 		return HandshakeResponse{}, err
 	}
 
-	evidence, err := r.localTEE.Quote(kms.RecipientChallengeV2(suite, pub, req.HandshakeNonce))
+	challenge := kms.RecipientChallengeV2(suite, pub, req.HandshakeNonce)
+	if !assembling.IsZero() {
+		challenge = kms.RecipientChallengeV3(suite, pub, req.HandshakeNonce, assembling)
+	}
+	evidence, err := r.localTEE.Quote(challenge)
 	if err != nil {
 		r.forget(req.RequestID)
 		return HandshakeResponse{}, shared_errors.Operational(
@@ -327,6 +349,7 @@ func (r *Receiver) HandleHandshakeRequest(
 		MeasurementHint:    measurementCopy,
 		RecipientPublicKey: pub,
 		RecipientKeySuite:  string(suite),
+		Assembling:         assembling,
 	}, nil
 }
 
@@ -510,7 +533,7 @@ func (r *Receiver) Outstanding() int {
 // remember records a handshake's key. A request ID that is already
 // outstanding is refused, not replaced: replacing it would let a
 // replayed handshake invalidate the key the source is about to wrap to.
-func (r *Receiver) remember(id ids.RequestID, decision ids.DecisionID, signer ids.KeyID, suite kms.Suite, priv []byte) error {
+func (r *Receiver) remember(id ids.RequestID, decision ids.DecisionID, signer, assembling ids.KeyID, suite kms.Suite, priv []byte) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.purgeExpiredLocked()
@@ -535,6 +558,7 @@ func (r *Receiver) remember(id ids.RequestID, decision ids.DecisionID, signer id
 		suite:      suite,
 		decisionID: decision,
 		signer:     signer,
+		assembling: assembling,
 		expires:    r.clock.Now().Add(r.ttl),
 	}
 	return nil

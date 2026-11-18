@@ -8,6 +8,7 @@ import (
 
 	cchr "github.com/vault-genome/vaultgenome-core/internal/contracts/cross_cloud_handshake_request"
 	krt "github.com/vault-genome/vaultgenome-core/internal/contracts/key_release_token"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 )
 
 // HandshakeResponse is the destination's reply to a
@@ -44,6 +45,13 @@ type HandshakeResponse struct {
 	// under. The Coordinator refuses an answer under a suite its policy
 	// does not accept, and one that names no suite at all.
 	RecipientKeySuite string
+
+	// Assembling is the ID of the key a destination that takes a genome
+	// key in custodians' shares is assembling (ADR 0042, decision 6);
+	// empty from any other destination. When it is set the Evidence was
+	// quoted over RecipientChallengeV3, which commits to it, so that the
+	// name is the attested destination's own.
+	Assembling ids.KeyID
 }
 
 // Transport is the wire-delivery abstraction the Coordinator uses to
