@@ -1,0 +1,490 @@
+# ADR 0042 — The authority is a set of custodians: a genome key in shares, released by two of them, and a lost custodian replaced by the rest
+
+- **Status:** Proposed (2026-11-18) — decided; nothing is implemented yet. "Implementation" below lists the steps and what each is proven by, and this line changes with them
+- **Date:** 2026-11-18
+- **Deciders:** Serhii Nikolaichuk, Rodion Sorokin
+- **Extends:** ADR 0010 (the operator's stop), ADR 0011 (key escrow), ADR 0012 (the sentinel and the failover policy), ADR 0017 (the chip's word over every record), ADR 0029 and ADR 0030 (the KEM suites; the FIPS build), ADR 0032 (the protocols in ProVerif), ADR 0041 (a standby goes on by itself)
+- **Supersedes in part:** ADR 0016 — its consequence "Automatic re-provisioning is not offered" and its alternative "Threshold custody can wrap the same envelope later". How a custodian's own keys are sealed to its host (ADR 0016, 0022, 0037, 0038) stands
+- **Amends:** the seal record (`vault-genome/seal-record/v2`: the custody of the key); the sentinel's heartbeat (what each custodian holds); what stands beside a bundle in place of one escrow envelope (`vault-genome/key-shares/v1`); the failover policy (`vault-genome/failover-policy/v3`: the custodians, the threshold, the reserve); the key release token (a share as a purpose); the restore receipt (the releases it used); `sagvd failover` (a custodian); `acp-bootstrap` (it verifies and combines); `acpctl`; the audit log (new kinds)
+
+## Context
+
+One machine holds what opens every genome. The release authority's escrow
+key opens the key of each generation, it is sealed to the authority's host
+(ADR 0016), and when that host is gone a person brings the authority back
+from the operator's recovery envelope (C28). ADR 0016 says why: "Automatic
+re-provisioning is not offered: a key that reseals itself unattended is a
+key an intruder can ask for."
+
+Four facts of the code are what this record changes.
+
+- `escrow.Seal` encapsulates the whole key of a generation to one escrow
+  public key (`vault-genome/key-escrow/v2`); the seal record names that
+  key's tag (`escrow_key`).
+- `failover.Executor.Failover` is one process: it chooses the generation,
+  records `FAILOVER_DECIDED`, opens the envelope and hands the key itself
+  to `kms.Coordinator.CoordinateRestore` under `PurposeSealing`.
+- `crosscloud.Receiver.HandleKeyReleaseToken` verifies one token under
+  the source authority's key and registers the key it unwraps; a standby
+  holds the whole key after one release.
+- A lost authority is restored by `acpctl escrow recover` piped into
+  `sagvd escrow-provision -stdin`: the same key, sealed to a new chip, by
+  a person who holds the recovery key.
+
+What is asked of the authority now (the plan of 2026-11-08, stage 1, and
+its additions of 2026-11-18): no one machine may be enough to take the
+key; the loss of one machine may not stop a failover; a lost custodian is
+replaced by the protocol, without a person; and only a person stops it.
+
+What the standards require of such a design is collected, requirement by
+requirement, in "What this rests on" below. In short: a key outside the
+device that uses it exists only as shares, each of which gives no
+knowledge of the key, at least two are needed, and no holder ever has
+enough of them (NIST SP 800-57 Part 1 Rev. 5 §8.1.5.2.1; NIST SP 800-152
+§6.7.4–§6.7.5; FIPS 140-3 as the Implementation Guidance gives it in
+9.5.A; PCI PIN Security Requirements v3.1, Requirements 6 and 21); what a
+damaged or lost site held is treated as disclosed and replaced (NIST SP
+800-152 §10.1); and the recovery policy, the lifetimes and the
+dependencies of the keys are written down (NIST SP 800-152 §6.4.17 and
+§6.8.1; NIST SP 800-57 Part 1 Appendix B.5).
+
+No standard read for this record describes a set of custodians that
+replaces one of its members and makes the shares anew without assembling
+the key. NIST describes the operation — "the shareholders can perform
+resharing without a dealer … without ever reconstructing the secret",
+also "for new threshold structures", citing Desmedt and Jajodia (NIST IR
+8214 §3.1.3) — and in January 2026 called for submissions of threshold
+schemes (NIST IR 8214C); it has approved none. The method is in the
+published work this record names where it uses it.
+
+## Decision
+
+1. **The key of each generation is split when it is sealed.** The
+   sentinel, having sealed a generation under a fresh key, splits that key
+   into shares, one for each custodian the policy names, and erases the
+   key and everything the splitting used. There is no long-lived key that
+   the custodians share: each generation has its own key, as before, and
+   its own shares. The primary still keeps nothing that opens what it
+   sealed.
+
+2. **The scheme is Shamir's, with a threshold of at least two; the default
+   is 2 of 3.** The field is the field of scalars of NIST P-384, of prime
+   order q. The key, thirty-two bytes, is the integer K below 2²⁵⁶ they
+   spell, big-endian, and is shared as it is: no key is derived from
+   another. For a threshold k and n custodians the sentinel draws two
+   polynomials of degree k − 1 over that field, F with F(0) = K and G with
+   G(0) = t for a uniformly random t, every other coefficient uniformly
+   random; the share of the custodian with index i (1 ≤ i ≤ n) is the pair
+   (F(i), G(i)). Any k shares give K by interpolation at zero; k − 1 give
+   nothing: every value of the key is equally likely (Shamir 1979). The
+   formats carry k and n; a policy with k below two is refused. The
+   scheme's name in the formats is `shamir-pedersen-p384-v1`.
+
+3. **Every share can be checked by whoever holds it, and the check tells
+   nothing about the key.** The seal record carries commitments to the
+   coefficients of the two polynomials, E_j = f_j·P + g_j·H for j from 0
+   to k − 1, where P is the base point of P-384 and H a second point whose
+   logarithm to the base P nobody knows: the output of RFC 9380's
+   `P384_XMD:SHA-384_SSWU_RO_` on a fixed label of this product. A share
+   (s, t) with index i is valid when s·P + t·H equals the sum of i^j·E_j.
+   These are Pedersen's commitments (Pedersen 1991, §3–§4): E_0 is
+   uniformly distributed whatever the key is, so the record reveals
+   nothing of it, and a party that could open a commitment two ways would
+   know the logarithm of H. The record is signed by the sentinel and
+   quoted by the primary's chip like every record since ADR 0017, so the
+   commitments have the standing the record has.
+
+   Feldman's commitments, which RFC 9591 uses, are not taken: they publish
+   K·P, and a commitment to the key itself is information about the key
+   (Herzberg et al. 1995, §2.2).
+
+4. **Each share goes to its custodian in an envelope of its own.** Beside
+   the bundle, in place of the one escrow envelope, the sentinel writes
+   `vault-genome/key-shares/v1`: for each custodian, its index and its
+   share encapsulated to that custodian's escrow public key under that
+   key's suite (ADR 0029, ADR 0030), bound to the key ID, the index, the
+   threshold and the digest of the commitments. A custodian that receives
+   its envelope opens it, checks the share against the seal record,
+   records `KEY_SHARE_HELD` and answers the sentinel with a signed word
+   that it holds it; the sentinel keeps those words beside the generation
+   and names in its heartbeat, for each custodian, the newest generation
+   that custodian holds. A share that does not check is refused and
+   reported. The sentinel has erased the key by then and cannot deal it
+   again: it seals the state anew, as the next generation under a new
+   key.
+
+5. **A custodian is a release authority that holds shares.** It is a
+   `sagvd` with its own signing key, its own escrow key made and sealed on
+   its host, its own audit log and its own copy of the outbox. It watches
+   the primary as the authority does today and decides by itself: the
+   records under the sentinel key the policy names and the chip the policy
+   pins, the trigger, the quarantine, the policy's window, the stop list.
+   It records `FAILOVER_DECIDED` before anything moves, and what it then
+   releases to the standby, by the attested release of ADR 0009 and ADR
+   0029 as it is, is its share: a wrapped key of a new purpose, a share,
+   whose plaintext is the index and the pair. No custodian sees another's
+   share, and none ever holds the key.
+
+6. **The standby checks each share, combines k of them from k different
+   custodians, and says which releases it used.** `acp-bootstrap` accepts
+   a share only under the signature of a custodian the policy names, holds
+   it to the commitments of the seal record of the bundle it restores, and
+   refuses a second share from the same custodian or with the same index.
+   With k valid shares of one sharing it interpolates K and t, requires K
+   below 2²⁵⁶, E_0 = K·P + t·H, and the key's tag in its ID, and restores
+   as it does today. The receipt (`vault-genome/restore-receipt/v2`) names
+   every release it used — custodian, decision, request, token, index —
+   and each custodian confirms it as the authority does today. A share
+   that fails its check is on the standby's record with the custodian that
+   signed it, and the standby goes on with the others.
+
+   Which generation: the standby restores the newest generation whose
+   bundle it holds and for which k custodians release a share. Its answer
+   to a custodian's handshake names the key it is assembling; a custodian
+   releases its share of that key when the generation passes its own
+   checks — the seal record under the policy's sentinel key and chip, the
+   share valid, the generation no newer than the sentinel's last word as
+   the custodian knows it, the policy's bound on the age of the state. A
+   custodian whose copy of the outbox is behind is given the records by
+   the standby: records and envelopes authenticate themselves. A custodian
+   may so release its shares of more than one generation under one
+   decision, to that standby and to no one else, and the restore is
+   confirmed once. One policy serial still performs at most one failover.
+
+7. **The operator's policy names the custodians, the threshold and the
+   reserve.** `vault-genome/failover-policy/v3` is v2 with one section
+   more, `custody`: the threshold; for each custodian its index, its
+   signing key, its escrow key, its TEE and the measurements it must
+   attest, its endpoint and the place it stands in; and the reserve, in
+   order — machines provisioned the same way, their keys made and sealed
+   on them before the operator signs. A policy is refused when k or more
+   of its custodians are of a family whose sealing key is not one
+   machine's (`aws-sev-snp`, ADR 0038), or when custodians enough to reach
+   the threshold name one place. A policy without the section is the v2 it
+   was, to the byte: one authority, one escrow envelope, as before.
+
+8. **A lost custodian is replaced by the rest, and every share is made
+   anew.** This is what stands in place of ADR 0016's "not offered".
+
+   *Lost.* Custodians sign heartbeats and read each other's. A custodian
+   that has not heard another for longer than the policy says records that
+   it holds it lost; k such records, by k custodians of the current set,
+   are the decision. The operator's signature removes a custodian too.
+
+   *Who comes in.* The next machine of the policy's reserve, in the
+   operator's order; the custodians choose nothing. Each of them verifies
+   its attestation at the measurement the policy pins before it deals to
+   it.
+
+   *Re-dealing.* For every generation they hold shares of, k custodians of
+   the old set each deal their own share to the members of the new set, by
+   two fresh polynomials of the new threshold whose values at zero are the
+   two halves of that share, each sub-share in an envelope to its
+   recipient, with commitments to the fresh coefficients, in one signed
+   message (Desmedt and Jajodia 1997, §4). The commitment to an old share
+   is not taken from the custodian that holds it: every party computes it
+   from the commitments of the sharing being replaced. A member of the new
+   set checks every sub-share it receives against the dealer's commitments
+   and that computed value, and when all k check it holds its new share —
+   the combination of the sub-shares by the interpolation weights of the
+   dealers — and can compute the commitments of the new sharing, whose
+   first is the old E_0: the key is the same and anyone can see that it
+   is. These are the two checks of Wong, Wang and Wing (2002, §4), the
+   subshares and the shares they are subshares of, with the second made by
+   construction, and Pedersen's linear combinations (1991, §5.1), to which
+   Desmedt and Jajodia point for this (§6).
+
+   *When the new shares stand.* A member that has checked signs an
+   acceptance naming the dealing messages by digest. The acceptances of
+   all members of the new set are the certificate of the new sharing. A
+   member puts its new share in force, destroys its share of the old
+   sharing and records both only when it has seen that certificate with
+   its own acceptance in it; until then it keeps both. A sub-share that
+   does not check is answered with a signed accusation; the dealer answers
+   by opening that one envelope; whoever is shown wrong is named in the
+   record of every custodian, nothing is put in force, and the old shares
+   stay (Herzberg et al. 1995, §3.4).
+
+   *What it gives.* The key is assembled nowhere. A share of the old
+   sharing combines with no share of the new one (Wong, Wang and Wing
+   2002, Theorem 2), and once the old shares of the remaining custodians
+   are destroyed the lost machine's share opens nothing (Desmedt and
+   Jajodia 1997, Corollary 3). A custodian is never restored: no recovery
+   envelope of a custodian's escrow key exists, and nothing existing is
+   copied or re-sealed. Renewal without a change of the set is the same
+   act with the same members, when the policy says.
+
+   The reason of ADR 0016 stands and is met another way: no key reseals
+   itself, and nobody can ask for one. What enters is a machine the
+   operator named and provisioned in advance, after it has attested, and
+   what it receives is a new share that fewer than k custodians cannot
+   make.
+
+9. **The next generation goes to the new set under a new key, and what is
+   no longer needed is destroyed.** The sentinel deals to the set in force
+   as the custodians' signed records show it. Keys of generations are
+   independent of one another, as they are today. A custodian keeps its
+   shares of the newest generations, as many as the policy's
+   `retain_generations` says (two unless it says otherwise), destroys the
+   rest and records `KEY_SHARE_DESTROYED`.
+
+10. **Only a person stops it.** Every custodian applies the operator's
+    stop list (ADR 0010) before every release and before every step of a
+    replacement. A release needs k custodians, so a stop that has reached
+    n − k + 1 of them stops every release.
+
+### Functions that need more than one party (NIST SP 800-152 FR 6.98–6.99)
+
+| Function | Parties | Why fewer cannot |
+|---|---|---|
+| Releasing a generation's key to a standby | k of n custodians, each by its own decision | k − 1 shares leave every key equally likely; the standby combines only k valid shares of one sharing from k custodians |
+| Holding a custodian lost | k custodians of the set in force | one record starts nothing |
+| Re-dealing: replacement or renewal | k custodians of the old set deal; every member of the new set accepts | fewer than k dealers do not determine a new share; without every acceptance nothing is put in force and nothing is destroyed |
+| Naming custodians, threshold and reserve; removing a custodian; the stop | the operator's signature | as today (ADR 0010, ADR 0012) |
+| Sealing and dealing a generation | the sentinel on the attested primary | it is where the key is made and used |
+
+### Lifetimes (FR 6.102) and what depends on what (FR 6.103–6.104)
+
+| Key | Lives | If it is compromised |
+|---|---|---|
+| A generation's key | from its sealing until its generation is past `retain_generations` | by k shares of one sharing: that generation is disclosed; the operator is told by the custodians' records; nothing later depends on it |
+| A share | one sharing: from a dealing to the certificate of the next | one or up to k − 1: nothing is learned; the custodian is held lost and the shares are made anew |
+| A custodian's escrow key | the custodian's membership; never accepted after it | its shares, as above |
+| A custodian's signing key | the same | it can sign as that custodian and so stall a re-dealing or lie in one, and be named; it cannot release a share it does not hold or reach a threshold alone |
+| The sentinel's key; the operator's key | as today | as ADR 0012 and ADR 0017 say |
+
+### The recovery policy (NIST SP 800-57 Part 1, Appendix B.5)
+
+1. *What is saved.* The key of each generation within `retain_generations`, as shares, and the seal record with the commitments.
+2. *How and where.* One share with each custodian, sealed to its host; the custodians in places the policy names, without common administration.
+3. *Who protects it.* Each custodian, a machine attested at a measurement the operator pinned.
+4. *Who may have it, and when.* The standby the policy names, attested at the measurement the policy pins, after a trigger the policy allows, when k custodians have each decided; no one else.
+5. *Who changes the policy.* The operator, by a signature and a higher serial.
+6. *Audit.* Each custodian's signed log: shares held, decisions, releases, custodians held lost, re-dealings, destructions, faults; `acpctl audit verify`.
+7. *Aged strength.* Every envelope names its suite; a re-dealing puts the new shares under the suites of the keys in the policy then in force.
+8. *Who is told.* Every release, loss, replacement and fault is an audit event and a line of the custodian's report.
+9. *If the recovery system is itself compromised.* One custodian: it is held lost and the shares are made anew. k custodians of one sharing: the keys they held shares of are disclosed; the operator stops, signs a new policy with a new set, and generations sealed from then on are under new keys.
+
+## What this rests on
+
+| Requirement | Where it is met |
+|---|---|
+| A key outside the module that uses it exists only as shares; each gives no knowledge; k − 1 give nothing but the length (NIST SP 800-57 Part 1 Rev. 5, glossary and §8.1.5.2.1; NIST SP 800-152 §6.7.5, FR 6.100–6.101; PCI PIN v3.1, Requirements 6 and 21) | Decisions 1, 2 |
+| At least two components; each entered or output under its own authentication (FIPS 140-3 Implementation Guidance 9.5.A, [09.22], [09.23]) | Decisions 2, 5, 6 |
+| The split-knowledge provision "can for example be satisfied by implementations of the Shamir and Blakley secret sharing schemes" (NIST IR 8214 §6.2, of FIPS 140-2 §4.7.4); a recognised secret-sharing scheme (PCI PIN v3.1, Requirements 8 and 21) | Decision 2 |
+| Each share is distributed separately to its recipient, encrypted under an approved scheme to the recipient's key; receipt is confirmed (NIST SP 800-57 Part 1 §8.1.5.2.2; NIST SP 800-152 §6.6.3, PR 6.71) | Decision 4 |
+| The integrity of key information is verified in transit and in storage (NIST SP 800-57 Part 1 §6.2.1.2, §6.2.2.2; NIST SP 800-152 §6.5, §10.7) | Decisions 3, 4, 6, 8 |
+| Functions under multiparty control, with k, n and the reason (NIST SP 800-152 §6.7.4, FR 6.98–6.99) | The table above |
+| No custodian ever has, or has had, shares enough for the threshold; custodians who together reach it are not under one authority (PCI PIN v3.1, Requirements 21 and 25) | Decisions 7, 8 |
+| Backup in separate places, protected as the operational copy is, under multiparty control (NIST SP 800-152 §6.4.15, §10.1; NIST SP 800-57 Part 1 §8.2.2.1, §8.3.1) | Decisions 4, 7 |
+| What a damaged site held is treated as compromised and replaced; a compromised key is replaced by one independent of it (NIST SP 800-152 §10.1; NIST SP 800-57 Part 1 §8.2.3.1; NIST SP 800-133 Rev. 2 §6.5; PCI PIN v3.1, Requirement 22) | Decisions 8, 9 |
+| Keys and shares no longer needed are destroyed, and the destruction is recorded (NIST SP 800-57 Part 1 §8.3.4; PCI PIN v3.1, Requirement 24) | Decisions 8, 9 |
+| A departed entity is de-registered and its keys are not accepted again (NIST SP 800-57 Part 1 §8.3.2–§8.3.5) | Decision 8 |
+| The recovery policy, the lifetimes and the dependencies are specified (NIST SP 800-152 §6.4.17, §6.8.1; NIST SP 800-57 Part 1 Appendix B.5) | The tables above |
+| Every use of key material is logged (PCI PIN v3.1, Requirement 26; NIST SP 800-57 Part 1 Appendix B.4) | Decisions 4, 5, 8, 9 |
+
+Where it does not rest on a standard, said plainly:
+
+- The re-dealing of decision 8 is a composition of published results, not
+  a standard: Shamir 1979 (new pieces under the same free term); Pedersen
+  1991 (the commitments and their linear combinations); Herzberg, Jarecki,
+  Krawczyk and Yung 1995 (the adversary that takes places one at a time,
+  the erasure of old shares, accusations with signed evidence); Desmedt
+  and Jajodia 1997 (redistribution to a new set); Wong, Wang and Wing 2002
+  (the two checks). None of them puts Pedersen's commitments into a
+  redistribution, and Wong, Wang and Wing cannot name a faulty dealer:
+  "In the absence of a trusted information repository, the new members
+  must rely on the old shareholders to deliver this information." Here
+  the commitments come from a record the sentinel signed and the chip
+  quoted.
+  That composition is ours to prove: the models, the tests and the
+  hardware named under "Implementation".
+- PCI PIN's custodians are people. Ours are machines that have attested.
+  Its principles are kept; conformance to it is not claimed for them.
+- A confidential VM is not a secure cryptographic device in PCI's sense,
+  and it is not a FIPS 140 module. The rule that is kept is that the
+  whole key exists only in the memory of a machine that attested, while
+  it uses it. The cryptographic module is the Go Cryptographic Module
+  (ADR 0030), at level 1, where the split-knowledge requirements of level
+  3 are not mandatory; they are followed.
+- The arithmetic of shares and commitments is this product's code and not
+  a service of the module. Under the `fips` and `cnsa` profiles the claim
+  of ADR 0030 — only approved services of the module are invoked — is
+  about the module's services, and the record of the FIPS build will say
+  that the splitting is done beside it.
+- The strength of the whole is that of the suite each share travels under
+  (ADR 0029): X25519 under `general`, P-384 under `fips`, ML-KEM-1024 with
+  P-384 under `cnsa`. This record changes none of that.
+
+## What it assumes, and its limits
+
+- **One custodian at a time.** With k of n, fewer than k custodians of one
+  sharing may be compromised, and a re-dealing needs k working custodians
+  of the old set and every member of the new one. With 2 of 3: one
+  custodian may be lost or compromised; from a loss until the certificate
+  of the new sharing, both that remain must work correctly. Two lost at
+  once is beyond 2 of 3: a larger set (the same formats, stage 5 of the
+  plan) or a new policy signed by the operator.
+- **The reserve.** Losses one after another are survived for as long as
+  the policy's reserve lasts; when it is used up the operator signs a
+  policy with more.
+- **Checks are computational, secrecy is not.** A share's check holds
+  unless the logarithm of H to the base P is found; a party that could
+  find it at the time of a re-dealing could deal shares that check and do
+  not combine. The secrecy of the key against fewer than k custodians
+  does not depend on any such problem.
+- **The primary's word.** A compromised primary can seal what it likes
+  and deal shares of a key that opens nothing; that was so before (ADR
+  0012, ADR 0017) and the standby's check of the key's tag and its gate
+  are what catch it.
+- **Dead or cut off.** A custodian that the others cannot reach is held
+  lost though it lives; when it comes back it finds a set it is not in,
+  and its share combines with nothing. A primary that k custodians cannot
+  see is failed over though it lives (C35); k observers in different
+  places narrow that, and do not end it.
+- **Common causes.** Custodians of one chip family share that family's
+  flaws. The policy can name custodians on AMD SEV-SNP and on Intel TDX
+  (ADR 0022); it does not require it.
+
+## Alternatives considered
+
+- **One authority and its recovery ceremony (ADR 0016).** One machine
+  holds what opens every generation, and its loss waits for a person.
+- **Three authorities, each with the whole key, and a destination that
+  wants two signatures.** Any one of them, compromised, has the key; the
+  two signatures guard the destination and not the key.
+- **One long-lived key that the custodians hold in shares and decrypt
+  with together.** There is no threshold decapsulation for ML-KEM in the
+  toolchain, so the `cnsa` and post-quantum suites would be out; one
+  secret would stand behind every generation ever sealed; and NIST has
+  approved no threshold scheme (NIST IR 8214C).
+- **Shamir's scheme over GF(2⁸), as KMIP 2.1 lists it, without
+  commitments.** Simple, and enough for release. But a share cannot be
+  checked before it is used, and in a re-dealing "a compromised old
+  shareholder … can undetectably distribute 'subshares' of some random
+  value" (Wong, Wang and Wing 2002): the key would be destroyed in
+  silence by one faulty machine.
+- **Feldman's commitments (RFC 9591, Appendix C).** They publish K·P. For
+  a key known to lie below 2²⁵⁶ that is a target for a search of about
+  2¹²⁸ group operations (the kangaroo method on an interval of that
+  width; our estimate, question 3 below), half the strength of the key,
+  and a sufficiently large quantum computer reads K from it. Pedersen's
+  reveal nothing.
+- **Recover the lost custodian's share for its replacement and leave the
+  others as they are (Herzberg et al. 1995, §4).** The lost machine's
+  share stays valid, and each replacement adds one more valid share to
+  those that exist; a machine that held one share would be followed by
+  one that holds another of the same sharing.
+- **Assemble the key in one place and split it again.** Then "an
+  adversary that compromises the recovery server immediately gains the
+  ability to see all secrets" (Wong, Wang and Wing 2002, the archive
+  paper, §1).
+- **Re-key only: let the next generation go to the new set and re-deal
+  nothing.** That is decision 9 and it is kept; alone it leaves the
+  newest generation at k of k until the next sealing, and it needs a
+  server that holds the model to be alive.
+
+## Consequences
+
+- A policy with `custody` is refused by a release authority and a
+  destination of an earlier release; a policy without it works as it
+  did. A sentinel under such a policy writes seal record v2 and
+  `key-shares/v1`; an earlier reader refuses both.
+- A share is ninety-six bytes and a commitment forty-nine; a generation
+  under 2 of 3 costs three envelopes and two commitments. A release needs
+  k handshakes instead of one. The time of a failover is measured on
+  hardware with the rest.
+- A custodian keeps shares of `retain_generations` generations. Today the
+  one escrow key opens every generation ever sealed to it; under custody
+  an older generation's bundle can no longer be opened once its shares
+  are destroyed. An operator who needs older generations to open raises
+  the number, and every re-dealing then covers that many keys.
+- A custodian whose host restarts on another chip cannot unseal its keys
+  and is replaced. Where cloud instances land on another host as a matter
+  of course, replacements are routine, and the reserve is sized for it.
+- The primary gains a path to the custodians that it did not need to the
+  one authority: it learns the set in force and their word that they hold
+  each generation's shares.
+- The audit schema gains kinds and moves on: `KEY_SHARE_HELD`,
+  `CUSTODIAN_LOST`, `CUSTODY_SET_CHANGED`, `KEY_SHARES_REDEALT`,
+  `KEY_SHARE_DESTROYED`, `CUSTODY_FAULT`; a share's release is a
+  `KEY_RELEASE_AUTHORIZED` with the share's purpose.
+- Field arithmetic on secret values has to run in constant time, which
+  `math/big` does not; what it is taken from, and whether that is a new
+  dependency under the dependency policy, is decided with the package
+  (step 3).
+
+## Implementation
+
+One step, one commit; the record on hardware in a pull request of its
+own. The release by two custodians is built and run on hardware before
+the replacement is: everything in it rests on a standard, and the plan's
+acceptance — an authority and the primary destroyed at once, the key
+released by two signatures, the restore EXACT — needs nothing else.
+
+| Step | What | Proven by |
+|---|---|---|
+| 1 | This record | review |
+| 2 | ProVerif: the release by k custodians — the key secret with one custodian in the attacker's hands; no opening without k decisions; the assumption row with k compromised | `make formal-check` |
+| 3 | The package of shares: Shamir over the scalars of P-384, Pedersen's commitments, H from RFC 9380, constant time | RFC 9591's vectors on P-256 for the field arithmetic, RFC 9380's for H; every pair of three gives the key and one gives nothing, exhaustively on a small field; a second reader in Python |
+| 4 | The sentinel and `acpctl genome seal` deal shares; seal record v2 | package tests |
+| 5 | Policy v3 | signatures, refusals |
+| 6 | A custodian holds and releases its share | package tests |
+| 7 | The standby checks, combines, and names the releases; receipt v2 | package tests |
+| 8 | On the release binaries: the plan's acceptance and the refusals — one custodian alone, two shares from one custodian, a spoiled share named | `test/integration` |
+| 9 | The kit `scripts/hardware-test/authority-quorum`, part one, on real chips | the kit's checks |
+| 10 | ProVerif: the replacement — an attacker's machine does not become a custodian; one custodian does not change the set; an old share with a new one opens nothing | `make formal-check` |
+| 11 | The replacement: heartbeats, loss, re-dealing, the certificate | package tests; every interleaving and every crash point for three custodians keeps k valid shares of one sharing with working custodians; ten losses in a row |
+| 12 | On the release binaries: a replacement, a second loss after it, the refusals | `test/integration` |
+| 13 | The kit, part two: a custodian and the primary destroyed, the restore, the set made whole without a person, a second custodian destroyed, a release by the two that remain; first in one cloud, then in places without common administration | the kit's checks |
+
+## Questions for the review
+
+1. The field and the curve: the scalars of P-384, so that a 256-bit key is
+   a field element as it is; the alternative is P-256 with the key derived
+   from the shared scalar.
+2. H from `P384_XMD:SHA-384_SSWU_RO_` on a fixed label, and the wording
+   of the label.
+3. The estimate under "Feldman's commitments": about 2¹²⁸ group
+   operations for a key below 2²⁵⁶ on a curve of 384 bits.
+4. The rule of decision 6 for custodians whose copies of the outbox
+   differ: the standby names the key, each custodian holds it to its own
+   checks.
+5. The order of decision 8 — deal, check, accept, certificate, in force,
+   destroy — and what a custodian that has accepted may and may not do
+   before it sees the certificate; a second re-dealing started while the
+   first has no certificate.
+6. `retain_generations`, and two as its default.
+7. The sentence about the FIPS build under "What this rests on".
+8. The dependency for constant-time arithmetic (step 3).
+9. The shape of receipt v2.
+
+## References
+
+Standards. NIST SP 800-57 Part 1 Rev. 5 (glossary; §6.2; §8.1.5.2;
+§8.2.2–§8.2.3; §8.3; Appendix B); NIST SP 800-152 (§6.4.15, §6.4.17,
+§6.5–§6.8, §10); NIST SP 800-130 (the same sections); NIST SP 800-133
+Rev. 2 (§6.3, §6.5); FIPS 140-3 and its Implementation Guidance (3.4.A,
+9.5.A); PCI PIN Security Requirements and Testing Procedures v3.1
+(Requirements 6, 8, 9, 10, 12, 13, 21, 22, 24–28), by number only: the
+document is licensed; OASIS KMIP 2.1 (§2.8, §13.1); RFC 9180; RFC 9380;
+RFC 9591 (Appendices C and D). ISO/IEC 19592-2:2017 specifies Shamir's
+scheme; it is named here and was not read.
+
+NIST reports, not standards. NIST IR 8214 (March 2019) §2.2, §2.3, §3.1.3,
+§6.2; NIST IR 8214A (July 2020) §5.3.1; NIST IR 8214C (January 2026)
+§9.2.4.3, §11.7.
+
+Published work. A. Shamir, "How to Share a Secret", Communications of the
+ACM 22(11), 1979. P. Feldman, "A Practical Scheme for Non-interactive
+Verifiable Secret Sharing", FOCS 1987. T. P. Pedersen, "Non-Interactive
+and Information-Theoretic Secure Verifiable Secret Sharing", CRYPTO '91.
+A. Herzberg, S. Jarecki, H. Krawczyk, M. Yung, "Proactive Secret Sharing
+Or: How to Cope With Perpetual Leakage", CRYPTO '95. Y. Desmedt, S.
+Jajodia, "Redistributing secret shares to new access structures and its
+applications", 1997. T. M. Wong, C. Wang, J. M. Wing, "Verifiable Secret
+Redistribution for Threshold Sharing Schemes", CMU-CS-02-114, 2002, and
+"Verifiable Secret Redistribution for Archive Systems", IEEE SISW 2002.
+
+Each is held byte for byte in the project library with its hash, and what
+each is cited for is there with the line it is on.
