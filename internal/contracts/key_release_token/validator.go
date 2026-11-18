@@ -19,7 +19,10 @@ import (
 //   - Wrapped is non-empty (no token releases zero keys).
 //   - Each WrappedKey:
 //   - KeyID non-zero
-//   - Purpose == PurposeSealing (Phase 4 admits only sealing)
+//   - Purpose == PurposeSealing in schemas 1 and 2; in schema 3
+//     (ADR 0042) PurposeSealingShare, with the Share section: a scheme,
+//     an index from 1 and at least two commitments. A token holds keys
+//     or shares, never both, and no two shares of one key.
 //   - Suite non-empty from schema 2, empty in schema 1 (ADR 0029)
 //   - Ciphertext non-empty
 //   - AAD non-empty (binds wrap to token)
@@ -75,6 +78,8 @@ func (t KeyReleaseToken) Validate() error {
 			nil,
 		)
 	}
+	shares := t.SchemaVersion == SchemaVersionShares
+	seen := make(map[string]bool, len(t.Wrapped))
 	for i, w := range t.Wrapped {
 		if w.KeyID.IsZero() {
 			return shared_errors.Structural(
@@ -83,12 +88,18 @@ func (t KeyReleaseToken) Validate() error {
 				nil,
 			)
 		}
-		if w.Purpose != PurposeSealing {
-			return shared_errors.Structural(
-				shared_errors.CodeFieldValueInvalid,
-				fmt.Sprintf("key_release_token: wrapped[%d].purpose must be %d (sealing); got %d", i, PurposeSealing, w.Purpose),
-				nil,
-			)
+		if err := w.validateShare(i, shares); err != nil {
+			return err
+		}
+		if shares {
+			if seen[string(w.KeyID)] {
+				return shared_errors.Structural(
+					shared_errors.CodeCrossFieldInconsistent,
+					fmt.Sprintf("key_release_token: wrapped[%d] is a second share of key %q; a token carries one custodian's share of a key, and a custodian has one", i, w.KeyID),
+					nil,
+				)
+			}
+			seen[string(w.KeyID)] = true
 		}
 		if t.SchemaVersion >= 2 && w.Suite == "" {
 			return shared_errors.Structural(
@@ -153,6 +164,73 @@ func (t KeyReleaseToken) Validate() error {
 			"key_release_token: audit_event_id required (un-evidenced releases are invalid)",
 			nil,
 		)
+	}
+	return nil
+}
+
+// validateShare holds a wrapped entry to what its token is: a key in
+// schemas 1 and 2, with no share section; a share in schema 3, with
+// one in its form.
+func (w WrappedKey) validateShare(i int, shares bool) error {
+	if !shares {
+		if w.Purpose != PurposeSealing {
+			return shared_errors.Structural(
+				shared_errors.CodeFieldValueInvalid,
+				fmt.Sprintf("key_release_token: wrapped[%d].purpose must be %d (sealing); got %d", i, PurposeSealing, w.Purpose),
+				nil,
+			)
+		}
+		if w.Share != nil {
+			return shared_errors.Structural(
+				shared_errors.CodeCrossFieldInconsistent,
+				fmt.Sprintf("key_release_token: wrapped[%d].share is a schema-%d section; a token of keys has none", i, SchemaVersionShares),
+				nil,
+			)
+		}
+		return nil
+	}
+	if w.Purpose != PurposeSealingShare {
+		return shared_errors.Structural(
+			shared_errors.CodeFieldValueInvalid,
+			fmt.Sprintf("key_release_token: wrapped[%d].purpose must be %d (a share of a sealing key) in a schema-%d token; got %d", i, PurposeSealingShare, SchemaVersionShares, w.Purpose),
+			nil,
+		)
+	}
+	s := w.Share
+	switch {
+	case s == nil:
+		return shared_errors.Structural(
+			shared_errors.CodeRequiredFieldMissing,
+			fmt.Sprintf("key_release_token: wrapped[%d].share required: which share of which sharing the entry holds", i),
+			nil,
+		)
+	case s.Scheme == "":
+		return shared_errors.Structural(
+			shared_errors.CodeRequiredFieldMissing,
+			fmt.Sprintf("key_release_token: wrapped[%d].share.scheme required", i),
+			nil,
+		)
+	case s.Index == 0:
+		return shared_errors.Structural(
+			shared_errors.CodeFieldValueInvalid,
+			fmt.Sprintf("key_release_token: wrapped[%d].share.index is from 1", i),
+			nil,
+		)
+	case len(s.Commitments) < 2:
+		return shared_errors.Structural(
+			shared_errors.CodeFieldValueInvalid,
+			fmt.Sprintf("key_release_token: wrapped[%d].share.commitments: a sharing has at least two; got %d", i, len(s.Commitments)),
+			nil,
+		)
+	}
+	for j, c := range s.Commitments {
+		if len(c) == 0 {
+			return shared_errors.Structural(
+				shared_errors.CodeRequiredFieldMissing,
+				fmt.Sprintf("key_release_token: wrapped[%d].share.commitments[%d] is empty", i, j),
+				nil,
+			)
+		}
 	}
 	return nil
 }

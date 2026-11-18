@@ -78,6 +78,16 @@ given release can still open.
   `sagvd failover` refuses a v3 policy at start, before it unseals a key:
   the custodians' own command is the next step.
 
+- **Key release token schema 3: a token of shares**
+  ([ADR 0042](docs/adr/0042-the-authority-is-a-set-of-custodians.md),
+  step 6). A wrapped entry may be one custodian's share of a genome key
+  in place of the key: its purpose says so, and a `share` section names
+  the scheme, the share's index and the commitments every share of that
+  sharing is checked against, all under the custodian's signature. A
+  token holds keys or shares, never both. A token of whole keys is still
+  schema 2 and the same bytes as before; a destination of an earlier
+  release refuses a schema-3 token.
+
 - **A failover policy can name the standby's own sentinel, and the
   authority then records the chain the standby continues**
   ([ADR 0041](docs/adr/0041-a-standby-goes-on-by-itself.md), decision 4):
