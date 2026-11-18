@@ -50,6 +50,50 @@ given release can still open.
   failed one query — a word of another machine of the same image, signed
   again under a stolen key, was taken — and the word names its signing
   key since.
+- **A custodian holds its shares, says so, and destroys the keys it no
+  longer needs**
+  ([ADR 0042](docs/adr/0042-the-authority-is-a-set-of-custodians.md),
+  step 6, decisions 4, 9 and 10). The sentinel deals under the
+  operator's policy — `acpctl sentinel watch --policy FILE --operator-pub
+  KEY --operator-kid ID` in place of `--custodian-key` and `--threshold`
+  there — and asks each custodian, at the endpoint the policy gives, for
+  its word (`vault-genome/custody-word/v1`): the shares it holds, those
+  it could not take, and the key its next share is to go to, under the
+  custodian's signature and its chip's report. Each share is dealt to
+  the key of its custodian's newest word, and to the custodian's escrow
+  key of the policy while the sentinel holds none; the word stands
+  beside the share. The heartbeat (`vault-genome/heartbeat/v2`) names
+  what each custodian holds, and a custodian that could not take a share
+  has the state sealed anew, once. `sagvd failover` on a custodian's
+  host, with the new `crosscloud.custody` section (`keys_dir`,
+  `listen_address`, `tls`), takes its shares between failovers
+  (`KEY_SHARE_HELD`), answers the sentinel (`GET /v1/custody/word`), and
+  destroys a key (`KEY_SHARE_DESTROYED`) when four things hold: the
+  generations dealt to it are past the policy's `retain_generations`
+  (`acpctl failover issue --retain-generations`, two by default) and its
+  quarantine by the sentinel's records; the sentinel has dealt to a
+  later key; the generation that followed has been on the custodian's
+  own log for the quarantine, by its own clock; and the standby has
+  said, under its chip's report, that it holds a late enough generation
+  whole. For that the custodian asks the standby (`POST
+  /v1/crosscloud/holding`, no more often than `-ask-standby-every`), and
+  a standby that is behind, or silent, destroys nothing. No key is
+  destroyed while the operator's stop stands. The custodian's escrow key
+  of the policy is destroyed with the others; `sagvd identity` then
+  prints `"key_escrow_storage": "destroyed"`. Seen on the release
+  binaries: three generations, a key for each share, the key of the
+  first destroyed on the record and on the disk; a standby two
+  generations behind when the primary is lost, restored from the one
+  generation it holds; and the same standby caught up, after which the
+  key goes. **The directory of a custodian's keys must not be
+  snapshotted or backed up:** a destroyed key is overwritten and
+  removed, and a copy taken before still holds it.
+- **A destination under custody holds a generation whole only with its
+  bundle's digest** (ADR 0042, decisions 6 and 9;
+  `internal/bootstrap/restorer`). Until now the bundle's header was
+  enough; now the bundle is read once and held to the digest its seal
+  record names, so a bundle that arrived in part, or damaged, is not
+  named to the custodians, and the generation before it is.
 - **The word of the standby, modelled before it is built** (ADR 0042,
   step 6, decision 9): six more models and twenty-five verdicts
   (`formal/README.md`, part six; the recorded run is now of forty-five
@@ -65,9 +109,10 @@ given release can still open.
 
 - **A genome key can be dealt to custodians in shares**
   ([ADR 0042](docs/adr/0042-the-authority-is-a-set-of-custodians.md),
-  steps 3 and 4). `acpctl genome seal` and `acpctl sentinel watch` take
-  `--custodian-key KEY.pem`, once for each custodian, and `--threshold K` in
-  place of `--escrow-to`: the key is split so that any K of the
+  steps 3 and 4). `acpctl genome seal` takes `--custodian-key KEY.pem`,
+  once for each custodian, and `--threshold K` in place of `--escrow-to`
+  (a sentinel deals by the operator's policy: `acpctl sentinel watch
+  --policy`, below): the key is split so that any K of the
   custodians give it back and fewer learn nothing of it (Shamir's scheme
   over the scalars of P-384 with Pedersen's commitments,
   `internal/genome/keyshare`), and one share is encapsulated to each

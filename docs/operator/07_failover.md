@@ -311,6 +311,56 @@ releases its own share, and the standby assembles the key inside its TEE.
   It finds its own place among the policy's custodians by its escrow key,
   and refuses to start when it is none of them. Its copy of the outbox
   needs the sentinel's records and the shares files; it needs no bundle.
+
+  What makes the host a custodian's is one section more of its config:
+
+  ```json
+  "crosscloud": {
+    "key_escrow_path": "/etc/sagvd/escrow.sealed",
+    "custody": { "keys_dir": "/var/lib/sagvd/share-keys", "listen_address": "0.0.0.0:9446",
+                 "tls": { "enabled": true, "server_cert": "/etc/sagvd/tls/custodian.crt",
+                          "server_key": "/etc/sagvd/tls/custodian.key" } }
+  }
+  ```
+
+  `keys_dir` holds the keys its shares are dealt to: one for each share,
+  made on this host and sealed to its chip as the escrow key is.
+  `listen_address` is where it answers the sentinel that asks what it
+  holds — `GET /v1/custody/word`, at the endpoint the policy gives for it
+  (`--custodian …,endpoint=URL`, §4). Off the loopback the listener needs
+  `tls`; its key file may be sealed (`sagvd seal-keys`). The word it
+  serves is signed under its signing key and carries its chip's report:
+  it is believed for that, not for the address it came from.
+
+  Between failovers the custodian takes each share the sentinel deals it,
+  holds it to the seal record, records `KEY_SHARE_HELD`, and says in its
+  word what it holds and which key its next share is to go to. It keeps
+  what opens its shares of every generation a failover could still
+  choose: the generation the standby holds whole, the
+  `--retain-generations` − 1 before it (two generations in all unless
+  the policy says otherwise) and every later one; and whatever the
+  policy's `--quarantine` could have a failover go back to. The keys of
+  older shares it destroys, and records `KEY_SHARE_DESTROYED` before it
+  does: from then on nothing on that host opens those envelopes.
+
+  What the standby holds is the standby's to say. Before it destroys a
+  key a generation was dealt to, the custodian asks the standby, under
+  its own signature, which is the newest generation it holds whole
+  (`POST /v1/crosscloud/holding` at the standby's endpoint, by the
+  transport and the verifier registry a release uses), and takes the
+  answer only under the report of the standby's TEE at a measurement the
+  policy pins. A standby that does not answer, or holds no later
+  generation whole, destroys nothing: the keys stay, the custodian logs
+  why once (`no key is destroyed yet`), and it asks again no more often
+  than `-ask-standby-every` (30 s). The record of a destruction names
+  the standby's word it rests on. And no key is destroyed while the
+  operator's stop list stops everything or refuses that standby (§7).
+
+  The custodian's escrow key goes the same way once the sentinel deals to
+  the keys of its words: the file at `key_escrow_path` then holds the
+  record of the destroyed key's public half, `sagvd identity` prints
+  `"key_escrow_storage": "destroyed"`, and the policy goes on naming the
+  custodian by that key.
 - **The sentinel** deals to the custodians the policy names: `acpctl
   sentinel watch … --policy failover-2.json --operator-pub operator.pem
   --operator-kid operator-1`, in place of `--escrow-to` (§3). It starts
@@ -321,7 +371,15 @@ releases its own share, and the standby assembles the key inside its TEE.
   where there is no route to AMD, `--custodian-amd-kds-url` and
   `--custodian-vcek-cache-dir`) for custodians on `gcp-sev-snp`,
   `--custodian-ca` when their endpoints' certificates are not under the
-  system's roots.
+  system's roots. A custodian's share goes to the key its newest word
+  names, and to its escrow key of the policy while the sentinel holds no
+  word of it. `heartbeat.json` in the outbox says under `custody.holders`,
+  for each custodian, the number of the newest word the sentinel holds of
+  it and the newest generation that word says it holds — or the fault it
+  reports. A custodian that could not take its share (`CUSTODY_FAULT` on
+  its log) has the sentinel seal the state anew, once, as the next
+  generation under a new key: the key of the one it could not take is
+  erased by then.
 - **The standby** is given the policy in place of one authority's key:
 
   ```json
@@ -335,6 +393,13 @@ releases its own share, and the standby assembles the key inside its TEE.
   measurement — as the standby. Its `bundle_dir` is a copy of the whole
   outbox: the records and the shares files with the bundles. It takes a
   share only from a custodian of the policy, and no whole key from anyone.
+  It holds a generation whole only when the bundle's digest is the one
+  the generation's seal record names — it reads each bundle once for
+  that — so a bundle that arrived in part is not restored from, and is
+  logged (`a bundle here is not the one its generation's record names`).
+  It tells a custodian of the policy that asks, under its TEE's report,
+  which is the newest generation it holds whole; each custodian is
+  answered once a second at most.
 
 Which generation is restored is not for one custodian to choose: their
 copies of the outbox come by different ways and can differ when the primary
@@ -350,6 +415,37 @@ custodians stops every release (§7).
 `GET /v1/crosscloud/custody` on the standby shows where each key stands:
 the shares it holds, the releases a key was assembled from, and any share
 it refused, with the custodian that signed it.
+
+Four things about a custodian's keys are the operator's to decide:
+
+- **Keep `keys_dir` and the escrow key file off snapshots and backups.** A
+  destroyed key is overwritten and removed. A copy of the disk taken
+  before still holds it, and it opens on the same chip at the same
+  measurement. A custodian is not restored from a backup: one that is
+  lost is replaced.
+- **Set a quarantine if what was sealed before an intrusion must stay
+  recoverable after it.** With `--quarantine 0s` a custodian keeps what
+  opens the newest `--retain-generations` generations and nothing older,
+  so whoever can change the state the sentinel watches that many times
+  has the keys of every earlier generation destroyed. With a quarantine a
+  custodian destroys a key only that long after it first saw the
+  generation that followed — by its own clock and its own log, whatever
+  dates the primary writes.
+- **Watch how far the standby is behind.** While the standby does not
+  hold a later generation whole, or cannot be asked, the custodians
+  destroy nothing a generation was dealt to and keep every key since the
+  generation it last held. That is right — it is what the standby could
+  still need — and it is also keys kept longer than the policy meant. A
+  custodian that goes on logging `no key is destroyed yet` is the sign;
+  the cause is the replication of the bundles, or the way from the
+  custodians to the standby.
+- **A new policy begins at the escrow keys.** A custodian's word is given
+  under one policy, so a sentinel started under the next holds none at
+  first. A share it deals to an escrow key the custodian has destroyed
+  cannot be taken; the custodian says so in its word, and the sentinel
+  seals the state anew to the key that word names. That costs one
+  generation and needs no person. Start the custodians under the new
+  policy before the sentinel and it does not happen.
 
 What this build does not do yet, and says when it is asked to: a policy
 that names both custodians and the standby's own sentinel
@@ -439,7 +535,10 @@ incident review. `acpctl genome chain --dir` walks it offline.
 
 - An operator stop list with `--all`, or revoking the standby's measurement,
   refuses the release at the next attempt, including one in progress. The
-  refusal is recorded (`KEY_RELEASE_DENIED`).
+  refusal is recorded (`KEY_RELEASE_DENIED`). Under a policy that names
+  custodians it also stops every custodian it has reached from destroying
+  a key: what the stop finds is still there when it is lifted. A
+  custodian reads the list anew before every destruction.
 - A newer policy serial retires older ones: the executor refuses a serial below
   the highest on record.
 - Let the policy expire (`not_after`), or stop `sagvd failover`.

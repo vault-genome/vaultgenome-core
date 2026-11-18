@@ -361,6 +361,10 @@ config:
 `key_escrow_path` is needed only to release escrowed genome keys (`-key-escrow`);
 it names the sealed key `sagvd escrow-provision` wrote (see [Sealing a
 genome](#sealing-a-genome) above).
+A release host that is a custodian of a failover policy has one section
+more, `crosscloud.custody`: the directory of the keys its shares are dealt
+to and the address it answers the sentinel at
+([07, "Under a policy that names custodians"](07_failover.md#under-a-policy-that-names-custodians)).
 To release to a simulated destination in development, add
 `"insecure_simulated_destinations": true`; without it a simulated entry in the
 verifier registry is refused.
