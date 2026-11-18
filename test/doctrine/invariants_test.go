@@ -721,6 +721,13 @@ var forbiddenWriteSelectors = map[string]struct{}{
 //     reports, which are public statements of digests, generations and
 //     times. The genomes it seals are written by genome/bundle, sealed; its
 //     io.Copy feeds tripwire hashes. It never materialises an opened genome.
+//   - a custodian's keys (genome/sharekeys, ADR 0042, decisions 4 and 9):
+//     each private key sealed to the custodian's TEE before it is written —
+//     ciphertext to everyone but that chip at that measurement — the record
+//     of its public half that a destroyed key leaves, and the number of the
+//     custodian's last word. It writes no share and no genome material: a
+//     share is opened in memory and never stored. Its os.OpenFile calls
+//     also overwrite a key's file with zeros when the key is destroyed.
 //
 // Anything outside these prefixes must route writes through the sealer
 // in /internal/vault/disclosure or through one of the allowlisted
@@ -729,13 +736,14 @@ var allowedWriteSinkPrefixes = []string{
 	"internal/vault/storage/",
 	"internal/audit/store/",
 	"internal/shared/tee/",
-	"internal/contentdir/",      // client-side restore: directory-tree materialisation
-	"internal/ollama/",          // client-side restore: OLLAMA_MODELS materialisation
-	"internal/shared/safetar/",  // extraction step of the restore packages
-	"internal/genome/bundle/",   // sealed ciphertext only
-	"internal/genome/restore/",  // materialisation of an authenticated, opened genome
-	"internal/genome/receipt/",  // restore receipts: public, no genome material
-	"internal/genome/sentinel/", // outbox: escrow envelopes (ciphertext) and signed records
+	"internal/contentdir/",       // client-side restore: directory-tree materialisation
+	"internal/ollama/",           // client-side restore: OLLAMA_MODELS materialisation
+	"internal/shared/safetar/",   // extraction step of the restore packages
+	"internal/genome/bundle/",    // sealed ciphertext only
+	"internal/genome/restore/",   // materialisation of an authenticated, opened genome
+	"internal/genome/receipt/",   // restore receipts: public, no genome material
+	"internal/genome/sentinel/",  // outbox: escrow envelopes (ciphertext) and signed records
+	"internal/genome/sharekeys/", // a custodian's keys, sealed to its TEE; no share, no genome material
 }
 
 // safetarImporters are the only packages permitted to import
