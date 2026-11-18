@@ -204,10 +204,8 @@ acpctl failover verify --in failover-1.json --pubkey operator.pem --kid operator
   as the threshold are of a family whose sealed keys open on more than one
   machine (`aws-sev-snp`, `aws-nitro`); or if it names a reserve for
   exactly as many custodians as the threshold, who could not replace one
-  of their own. **This build signs and checks such
-  a policy and does not yet carry one out:** `sagvd failover` refuses it
-  at start, and the custodians' own command comes with the next steps of
-  ADR 0042.
+  of their own. Such a policy is carried out by the custodians
+  themselves: "Under a policy that names custodians", in §5.
 - `--stopped-grace` bounds how long a sentinel that said `stopped` stands
   the authority down; not back watching within it, the primary fails over
   (`stopped-overdue`). Without it `stopped` is honoured indefinitely, and the
@@ -291,6 +289,72 @@ is decided or recorded a second time: a trigger on the standby that is already
 on record is reported again and not appended. Treat exit code 3 as final
 there: the next step is a new policy.
 
+### Under a policy that names custodians
+
+No one machine holds a genome's key
+([ADR 0042](../adr/0042-the-authority-is-a-set-of-custodians.md)). The
+primary's sentinel splits the key of every generation into shares, one for
+each custodian; any `--threshold` of them give it back, and fewer learn
+nothing of it. When the primary fails, each custodian decides by itself and
+releases its own share, and the standby assembles the key inside its TEE.
+
+- **Each custodian** is a release host as in §1, with a signing key and an
+  escrow key of its own, made on it. `sagvd identity` there prints the file
+  `acpctl failover issue --custodian identity=FILE,…` reads (§4). It runs
+  the same command as one authority does, under the same policy:
+
+  ```bash
+  sagvd failover -config sagvd.json -policy failover-2.json -outbox /var/lib/acp/outbox-replica \
+    -poll 2s -confirm-wait 15m -report /var/lib/acp/failover-2.report.json
+  ```
+
+  It finds its own place among the policy's custodians by its escrow key,
+  and refuses to start when it is none of them. Its copy of the outbox
+  needs the sentinel's records and the shares files; it needs no bundle.
+- **The sentinel** deals to the custodians: `acpctl sentinel watch …
+  --custodian-key c1-escrow.pem --custodian-key c2-escrow.pem
+  --custodian-key c3-escrow.pem --threshold 2`, the keys in the order of
+  the policy's custodians, in place of `--escrow-to` (§3).
+- **The standby** is given the policy in place of one authority's key:
+
+  ```json
+  "custody": { "policy_path": "/etc/vg/failover-2.json", "operator_kid": "operator-1",
+               "operator_public_key_path": "/etc/vg/operator.pem" },
+  "genome":  { "bundle_dir": "/var/lib/acp/outbox-replica", "restore_dir": "/var/lib/acp/restored" }
+  ```
+
+  with no `source_authority`. It starts only under a policy the operator
+  signed that names custodians and names it — its TEE family and its
+  measurement — as the standby. Its `bundle_dir` is a copy of the whole
+  outbox: the records and the shares files with the bundles. It takes a
+  share only from a custodian of the policy, and no whole key from anyone.
+
+Which generation is restored is not for one custodian to choose: their
+copies of the outbox come by different ways and can differ when the primary
+is lost. The standby tells every custodian, under its TEE's quote, which
+key it is assembling — that of the newest generation it holds whole — and
+each custodian holds that generation to its own checks before it releases
+its share: the sentinel's record under the policy's key and chip, the
+quarantine and `--max-rpo`, the operator's stop. A custodian whose copy is
+behind takes the records it lacks from the standby and checks them the
+same way. A stop that has reached all but `threshold − 1` of the
+custodians stops every release (§7).
+
+`GET /v1/crosscloud/custody` on the standby shows where each key stands:
+the shares it holds, the releases a key was assembled from, and any share
+it refused, with the custodian that signed it.
+
+What this build does not do yet, and says when it is asked to: a policy
+that names both custodians and the standby's own sentinel
+(`--standby-sentinel-pub`) is refused at start — the custodians' record of
+the chain a standby continues comes with a later step; a custodian that is
+restarted after its decision does not release again, and the other
+custodians' shares carry the failover; a lost custodian is replaced by
+hand, with a new policy, until the replacement of ADR 0042's decision 8 is
+built. An authority that held genome keys in escrow before a chain moved
+to custodians still holds the keys of the earlier generations: retire its
+policy when the chain moves.
+
 ### Reading the report
 
 | Field | Meaning |
@@ -308,6 +372,7 @@ there: the next step is a new policy.
 | `timing` | `detect_seconds`, `release_seconds`, `restore_seconds`, `gate_seconds`, `failover_seconds`, `rto_seconds`, `rpo_seconds` |
 | `continued` | the generation with which the standby continued the chain: its sentinel, the measurement its record was attested at, the generation, its bundle and its parent's, `sealed_after_restore_seconds` by the standby's clock, and `set_aside` — what the standby's outbox held as that generation and did not count |
 | `standby_trigger` | a trigger on the standby after the failover and the decision recorded for it (`declined`); its `primary_measurement_hex` is the standby's, the primary by then |
+| `custody` | on a custodian: its `index`, the policy's `threshold` and number of `custodians`; `released` — the keys it released its share of; `share_used` — whether its share was among those the key was assembled from (with every custodian alive one of them is told `false`: a key needs only `threshold` shares, and the restore is confirmed all the same); `releases` and `refused` — what the standby's receipt names |
 | `resumed` | this run took the failover up from the audit log; the trigger, the release and the timing are those of the run that carried it out — kept when `-report` names the file that run wrote, absent otherwise |
 | `audit_tip` | the log's tip after the last thing recorded; verify with `acpctl audit verify` |
 

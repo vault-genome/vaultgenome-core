@@ -41,6 +41,15 @@ type Config struct {
 	// every incoming handshake + token signature against it.
 	SourceAuthority SourceAuthorityConfig `json:"source_authority"`
 
+	// Custody, in place of SourceAuthority, makes this a destination that
+	// takes a genome key only in custodians' shares and assembles it
+	// itself (ADR 0042): the operator's signed failover policy names the
+	// custodians — the key each signs under and the index of its shares —
+	// the threshold, and this destination as its standby. It needs Genome:
+	// such a destination restores, and tells the custodians which
+	// generation it holds whole.
+	Custody CustodyConfig `json:"custody,omitempty"`
+
 	// Genome, when set, makes this destination restore the genomes
 	// whose keys are released to it (ADR 0011). Omitted, the daemon only
 	// receives keys.
@@ -286,6 +295,24 @@ type SourceAuthorityConfig struct {
 	//   * a PEM-encoded SubjectPublicKeyInfo.
 	// The format is auto-detected from the leading bytes.
 	PublicKeyPath string `json:"public_key_path"`
+}
+
+// CustodyConfig points at the operator's failover policy and the key it
+// is verified under.
+type CustodyConfig struct {
+	// PolicyPath is the operator's signed failover policy, one that
+	// names custodians (`vault-genome/failover-policy/v3`, as `acpctl
+	// failover issue --custodian … --threshold K` writes it).
+	PolicyPath string `json:"policy_path"`
+	// OperatorKeyID and OperatorPublicKeyPath are the operator's key: the
+	// policy is taken only under its signature.
+	OperatorKeyID         string `json:"operator_kid"`
+	OperatorPublicKeyPath string `json:"operator_public_key_path"`
+}
+
+// Enabled reports whether the section is given at all.
+func (c CustodyConfig) Enabled() bool {
+	return c.PolicyPath != "" || c.OperatorKeyID != "" || c.OperatorPublicKeyPath != ""
 }
 
 // GenomeConfig points the restorer at its directories.
@@ -671,11 +698,25 @@ func (c Config) Validate() error {
 		errs = append(errs, errors.New("tee.workload_descriptor required"))
 	}
 
-	if c.SourceAuthority.KeyID == "" {
-		errs = append(errs, errors.New("source_authority.kid required"))
-	}
-	if c.SourceAuthority.PublicKeyPath == "" {
-		errs = append(errs, errors.New("source_authority.public_key_path required"))
+	if c.Custody.Enabled() {
+		// The custodians of the policy are the sources; there is no one
+		// authority to name beside them.
+		if c.Custody.PolicyPath == "" || c.Custody.OperatorKeyID == "" || c.Custody.OperatorPublicKeyPath == "" {
+			errs = append(errs, errors.New("custody: policy_path, operator_kid and operator_public_key_path required"))
+		}
+		if c.SourceAuthority.KeyID != "" || c.SourceAuthority.PublicKeyPath != "" {
+			errs = append(errs, errors.New("custody and source_authority are both given: a destination takes keys from one authority, or shares from the custodians of the policy, not both"))
+		}
+		if !c.Genome.Enabled() {
+			errs = append(errs, errors.New("custody needs genome: a destination under custody restores, and tells the custodians which generation it holds whole"))
+		}
+	} else {
+		if c.SourceAuthority.KeyID == "" {
+			errs = append(errs, errors.New("source_authority.kid required"))
+		}
+		if c.SourceAuthority.PublicKeyPath == "" {
+			errs = append(errs, errors.New("source_authority.public_key_path required"))
+		}
 	}
 
 	if c.Genome.Enabled() {

@@ -1,6 +1,6 @@
 # ADR 0042 — The authority is a set of custodians: a genome key in shares, released by two of them, and a lost custodian replaced by the rest
 
-- **Status:** Proposed (2026-11-18) — decided; of the steps under "Implementation", 1 to 5 are in the tree: this record, the models of the release, the package of shares, the sealing — `acpctl genome seal` and the sentinel deal a key to custodians — and the policy that names them. No custodian releases a share yet. This line changes with the steps
+- **Status:** Proposed (2026-11-18) — decided; of the steps under "Implementation", 1 to 5 are in the tree, and of 6 and 7 the release itself: a custodian releases its share of the key the standby names, the standby checks and combines, the receipt names the releases, `sagvd failover` runs as a custodian and `acp-bootstrap` under the policy. Not in the tree yet: the word a custodian gives the sentinel that it holds its share, the heartbeat that names what each holds, `retain_generations` and the destruction of shares (decisions 4 and 9), and everything of decision 8. This line changes with the steps
 - **Date:** 2026-11-18
 - **Deciders:** Serhii Nikolaichuk, Rodion Sorokin
 - **Extends:** ADR 0010 (the operator's stop), ADR 0011 (key escrow), ADR 0012 (the sentinel and the failover policy), ADR 0017 (the chip's word over every record), ADR 0029 and ADR 0030 (the KEM suites; the FIPS build), ADR 0032 (the protocols in ProVerif), ADR 0041 (a standby goes on by itself)

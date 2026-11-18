@@ -162,7 +162,24 @@ given release can still open.
   last generation sealed before the intrusion, EXACT; one custodian alone
   gives nothing; with three alive one share is not needed; a copy a
   generation behind catches up; the operator's stop at two of three stops
-  the release. **`sagvd failover` does not start a custodian yet.**
+  the release.
+
+- **`sagvd failover` runs as one of a policy's custodians, and
+  `acp-bootstrap` takes the policy in place of one authority's key**
+  ([ADR 0042](docs/adr/0042-the-authority-is-a-set-of-custodians.md);
+  `docs/operator/07_failover.md`, "Under a policy that names
+  custodians"). The same command, under a `failover-policy/v3`: it finds
+  its place among the custodians by its escrow key and refuses to start
+  when it is none of them, or when that custodian signs under another
+  key. `acp-bootstrap` gains a `custody` section — `policy_path`,
+  `operator_kid`, `operator_public_key_path` — in place of
+  `source_authority`: it starts only under a policy the operator signed
+  that names custodians and names this destination, by TEE family and
+  measurement, as its standby; the operator's, the sentinel's and every
+  custodian's key is held to the cryptographic profile first. It needs
+  the `genome` section, whose `bundle_dir` is then a copy of the whole
+  outbox. Not yet: a policy that names custodians and the standby's own
+  sentinel together is refused at start.
 
 - **Which generation: the destination says which key it is assembling,
   under its chip's quote, and a custodian releases its share of that

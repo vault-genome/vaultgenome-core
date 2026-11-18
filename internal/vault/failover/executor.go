@@ -111,19 +111,12 @@ func wire(cfg Config) (*Executor, error) {
 	if err := cfg.Policy.validate(); err != nil {
 		return nil, err
 	}
-	var me *Custodian
-	if cfg.Policy.Custody != nil {
-		switch {
-		case cfg.Standby == nil:
-			return nil, errors.New("failover: under a policy that names custodians the standby is read as well as released to: what it is assembling, and the records a custodian's copy lacks")
-		case cfg.Policy.ContinuesChain():
-			return nil, fmt.Errorf("failover: policy serial %d names custodians and the standby's own sentinel; the custodians' record of the chain a standby continues is a later step of ADR 0042's plan, and this build carries out the failover only", cfg.Policy.Serial)
-		}
-		m, err := cfg.Policy.custodianOf(cfg.Escrow.PublicKey(), cfg.Coordinator.SigningKeyID())
-		if err != nil {
-			return nil, err
-		}
-		me = &m
+	me, err := cfg.Policy.CustodianFor(cfg.Escrow.PublicKey(), cfg.Coordinator.SigningKeyID())
+	if err != nil {
+		return nil, err
+	}
+	if me != nil && cfg.Standby == nil {
+		return nil, errors.New("failover: under a policy that names custodians the standby is read as well as released to: what it is assembling, and the records a custodian's copy lacks")
 	}
 	if cfg.Policy.PinsPrimary() && cfg.Primary == nil {
 		return nil, fmt.Errorf("failover: the policy pins the primary's %s TEE, and no verifier for it was given", cfg.Policy.Primary.Kind)

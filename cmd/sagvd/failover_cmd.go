@@ -108,12 +108,6 @@ func runFailoverCmd(ctx context.Context, args []string) (int, error) {
 	if err != nil {
 		return failoverExitFailed, err
 	}
-	// A policy that names custodians is not this command's to carry out:
-	// said now, before a key is unsealed or anything is watched, and not
-	// when a trigger fires.
-	if err := pol.OneAuthority(); err != nil {
-		return failoverExitFailed, err
-	}
 	switch {
 	case pol.ContinuesChain() && standbyOutbox == "":
 		return failoverExitFailed, errors.New("failover: the policy names the standby's sentinel: -standby-outbox required (the standby's own outbox, replicated here)")
@@ -137,6 +131,13 @@ func runFailoverCmd(ctx context.Context, args []string) (int, error) {
 		return failoverExitFailed, errors.New("failover: crosscloud.key_escrow_path required: genome keys reach the release authority only through escrow")
 	}
 	logger.Info("failover escrow key", slog.String("escrow_key", escrow.KeyTag(mat.Escrow.PublicKey())), slog.String("storage", mat.EscrowSource))
+	// Under a policy that names custodians this authority is one of them,
+	// or the policy is not its to carry out (ADR 0042): said now, before
+	// anything is watched, and not when a trigger fires.
+	me, err := pol.CustodianFor(mat.Escrow.PublicKey(), mat.AuthoritySigningKeyID)
+	if err != nil {
+		return failoverExitFailed, err
+	}
 
 	// Before watching: the policy stands and names a standby this authority
 	// can verify — and how far the audit log shows its failover went.
@@ -192,8 +193,12 @@ func runFailoverCmd(ctx context.Context, args []string) (int, error) {
 	if _, id, ok := pol.StandbySentinel(); ok {
 		standbyOwn = id
 	}
+	as := "the one release authority: it holds the genomes' keys in escrow"
+	if me != nil {
+		as = fmt.Sprintf("custodian %d of %d, any %d of whom give a key: it holds one share of each", me.Index, len(pol.Custody.Custodians), pol.Custody.Threshold)
+	}
 	logger.Info("failover armed", slog.Uint64("policy_serial", pol.Serial), slog.String("sentinel", sid), slog.String("primary_tee", primaryPin),
-		slog.Int64("stopped_grace_seconds", pol.Triggers.StoppedGraceSeconds),
+		slog.Int64("stopped_grace_seconds", pol.Triggers.StoppedGraceSeconds), slog.String("as", as),
 		slog.String("standby", pol.Standby.Kind+" "+pol.Standby.Endpoint), slog.String("standby_sentinel", standbyOwn), slog.String("outbox", outbox))
 
 	trig, err := failover.NewWatcher(pol, outbox, clock.Now, primary).Watch(ctx, poll, logger)
@@ -310,6 +315,8 @@ func (r *failoverRun) onTheLog(resumed bool, act func(*failover.Executor) error)
 		Audit: xcc.AuditEmitter, Events: xcc.AuditChain.Events, IDs: xcc.IDGenerator, Clock: r.clock,
 		Poll: r.poll, ConfirmWait: r.confirmWait, Log: r.logger,
 		StandbyOutbox: r.standbyOutbox, StandbySentinel: r.standbySentinel,
+		// A custodian reads the standby as well as it releases to it.
+		Standby: xcc.Transport,
 	}
 	var ex *failover.Executor
 	if resumed {

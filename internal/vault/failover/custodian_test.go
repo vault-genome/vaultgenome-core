@@ -620,8 +620,9 @@ func TestCustodians_WhoMayCarryOutACustodyPolicy(t *testing.T) {
 	}
 	q.custodians[0].escrow = mine
 
-	// Without a way to read the standby there is no knowing what it assembles.
-	c := q.custodians[0]
+	// Without a way to read the standby there is no knowing what it
+	// assembles (custodian two's own keys and its own coordinator).
+	c := q.custodians[1]
 	if _, err := New(Config{Policy: q.pol, Outbox: c.outbox, Escrow: c.escrow, Coordinator: ex.cfg.Coordinator, Audit: c.audit, Events: c.audit.Events,
 		IDs: &seqIDs{}, Clock: shared_time.NewSystemClock(), Poll: time.Second, ConfirmWait: time.Second}); err == nil || !strings.Contains(err.Error(), "the standby is read as well as released to") {
 		t.Fatalf("a custodian without a reader of the standby: %v", err)

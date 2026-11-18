@@ -85,8 +85,16 @@ func (f *failoverFixture) policy(t *testing.T, kind string, key *crypto.SigningK
 }
 
 // custodyPolicy signs a policy that names three custodians, any two of
-// whom release a key (ADR 0042), with the operator's key.
+// whom release a key (ADR 0042), with the operator's key. None of them
+// is this authority.
 func (f *failoverFixture) custodyPolicy(t *testing.T) string {
+	t.Helper()
+	return f.custodyPolicyWith(t, "failover-custody.json", nil)
+}
+
+// custodyPolicyWith is custodyPolicy with the custodians edited before
+// the operator signs: to make one of them this authority, for one.
+func (f *failoverFixture) custodyPolicyWith(t *testing.T, name string, edit func(c *failover.Custody)) string {
 	t.Helper()
 	skey, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
 	require.NoError(t, err)
@@ -106,6 +114,9 @@ func (f *failoverFixture) custodyPolicy(t *testing.T) string {
 			AttestorPublicKey: attestor.Public().Bytes, Endpoint: fmt.Sprintf("https://custodian-%d.example:8443", i), Place: fmt.Sprintf("site-%d", i),
 		})
 	}
+	if edit != nil {
+		edit(custody)
+	}
 	p, err := failover.Sign(failover.Policy{
 		Serial:            5,
 		IssuedAt:          time.Now().Add(-time.Minute).UTC(),
@@ -121,7 +132,23 @@ func (f *failoverFixture) custodyPolicy(t *testing.T) string {
 	require.Equal(t, failover.SchemaV3, p.Schema)
 	raw, err := json.Marshal(p)
 	require.NoError(t, err)
-	return writeFile(t, f.dir, "failover-custody.json", raw)
+	return writeFile(t, f.dir, name, raw)
+}
+
+// asCustodian makes the policy's custodian with the given index this
+// authority: its escrow key, and the key it signs under.
+func (f *failoverFixture) asCustodian(t *testing.T, index int, signingKeyID string) func(c *failover.Custody) {
+	t.Helper()
+	raw, err := os.ReadFile(f.cfg.CrossCloud.KeyEscrowPath)
+	require.NoError(t, err)
+	esc, err := escrow.ParsePrivate(raw)
+	require.NoError(t, err)
+	pub, err := escrow.PublicPEM(esc.PublicKey())
+	require.NoError(t, err)
+	return func(c *failover.Custody) {
+		c.Custodians[index-1].EscrowPublicKeyPEM = string(pub)
+		c.Custodians[index-1].SigningKeyID = signingKeyID
+	}
 }
 
 func TestFailoverCmd_RefusesBeforeWatching(t *testing.T) {
@@ -152,7 +179,9 @@ func TestFailoverCmd_RefusesBeforeWatching(t *testing.T) {
 		"forged policy":  {[]string{"-config", f.cfgPath, "-policy", forged, "-outbox", f.outbox}, "does not verify under the operator key"},
 		"missing policy": {[]string{"-config", f.cfgPath, "-policy", filepath.Join(f.dir, "none.json"), "-outbox", f.outbox}, "-policy"},
 		"no verifier":    {[]string{"-config", f.cfgPath, "-policy", unverifiable, "-outbox", f.outbox}, "no verifier for it"},
-		"custodians":     {[]string{"-config", f.cfgPath, "-policy", custody, "-outbox", f.outbox}, "policy serial 5 names custodians, 2 of 3 (ADR 0042): it is carried out by them"},
+		"custodians, and this authority none of them": {[]string{"-config", f.cfgPath, "-policy", custody, "-outbox", f.outbox}, "policy serial 5 names 3 custodians, and this authority's escrow key"},
+		"a custodian's escrow key under another's signing key": {[]string{"-config", f.cfgPath, "-policy", f.custodyPolicyWith(t, "failover-custody-other-signer.json", f.asCustodian(t, 2, "another-authority")), "-outbox", f.outbox},
+			`as custodian 2's, who signs under "another-authority"; this authority signs under "` + f.cfg.Keys.AuthoritySigning.KeyID + `"`},
 		"undefined flag": {[]string{"-key-file", "x"}, "flag provided but not defined"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -181,6 +210,25 @@ func TestFailoverCmd_WatchesUntilStopped(t *testing.T) {
 	require.Equal(t, "stopped", out.Status)
 	require.Equal(t, uint64(4), out.PolicySerial)
 	require.True(t, strings.HasPrefix(out.Sentinel, "sentinel-"))
+}
+
+// Under a policy that names this authority as one of its custodians the
+// command arms as that custodian, watches, and stops as any watch does.
+func TestFailoverCmd_ArmsAsACustodian(t *testing.T) {
+	f := newFailoverFixture(t)
+	policy := f.custodyPolicyWith(t, "failover-custody-mine.json", f.asCustodian(t, 2, f.cfg.Keys.AuthoritySigning.KeyID))
+	report := filepath.Join(f.dir, "report.json")
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	code, err := runFailoverCmd(ctx, []string{"-config", f.cfgPath, "-policy", policy, "-outbox", f.outbox, "-poll", "20ms", "-report", report})
+	require.NoError(t, err)
+	require.Equal(t, failoverExitRestored, code)
+	raw, err := os.ReadFile(report)
+	require.NoError(t, err)
+	var out failoverOutput
+	require.NoError(t, json.Unmarshal(raw, &out))
+	require.Equal(t, "stopped", out.Status)
+	require.Equal(t, uint64(5), out.PolicySerial)
 }
 
 // A policy that already carried out a failover does not arm again.
