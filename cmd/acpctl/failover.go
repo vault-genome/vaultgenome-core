@@ -44,7 +44,7 @@ func failoverCmd(args []string, stdout, stderr io.Writer) int {
 func failoverIssueCmd(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("failover issue", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	var measurements, primaryMeasurements, standbySentinelMeasurements repeatedFlag
+	var measurements, primaryMeasurements, standbySentinelMeasurements, custodians, reserve repeatedFlag
 	var (
 		seedPath    = fs.String("key", "", "Operator key file (acpctl stop keygen) (required)")
 		suiteFlag   = addSuiteFlag(fs)
@@ -67,7 +67,11 @@ func failoverIssueCmd(args []string, stdout, stderr io.Writer) int {
 
 		standbySentinelPub      = fs.String("standby-sentinel-pub", "", "Name the standby's own sentinel (ADR 0041): its public key, PEM or 32 raw bytes (Ed25519). The policy is then schema v2")
 		standbySentinelAttestor = fs.String("standby-sentinel-attestor-pub", "", "A simulated standby's attestation key for its sentinel's reports (PEM or 32 raw bytes); hardware kinds need none")
+
+		threshold = fs.Int("threshold", 0, "With --custodian: how many custodians' shares give a genome key back, and so how many must each decide (at least 2)")
 	)
+	fs.Var(&custodians, "custodian", "A custodian, in place of the one release authority (ADR 0042): identity=FILE,endpoint=URL,place=NAME — the file `sagvd identity` printed on its host, where it is reached, and the place it stands in (repeatable; in the order of their shares' indices from 1). The policy is then schema v3")
+	fs.Var(&reserve, "reserve", "A machine that takes the place of a lost custodian, written as --custodian is (repeatable; in the order they are taken)")
 	fs.Var(&measurements, "standby-measurement", "A measurement (hex) the standby must attest (repeatable; at least one)")
 	fs.Var(&primaryMeasurements, "primary-measurement", "A measurement (hex) the primary's TEE must attest (repeatable; with --primary-kind)")
 	fs.Var(&standbySentinelMeasurements, "standby-sentinel-measurement", "A measurement (hex) the standby's TEE must attest on its sentinel's records (acpctl sentinel identity, on the standby; repeatable; with --standby-sentinel-pub)")
@@ -104,6 +108,11 @@ func failoverIssueCmd(args []string, stdout, stderr io.Writer) int {
 			}
 			primary.AttestorPublicKey = pub
 		}
+	}
+	custody, err := custodyFromFlags(custodians, reserve, *threshold)
+	if err != nil {
+		fmt.Fprintf(stderr, "acpctl failover issue: %v\n", err)
+		return 2
 	}
 	if *gate == "none" {
 		*gate = ""
@@ -156,6 +165,7 @@ func failoverIssueCmd(args []string, stdout, stderr io.Writer) int {
 		SentinelAlg:       crypto.RecordAlg(spub.Suite),
 		Primary:           primary,
 		Standby:           failover.Standby{Kind: *kind, Endpoint: *endpoint, Measurements: measurements, Sentinel: standbySentinel},
+		Custody:           custody,
 		Triggers:          failover.Triggers{CompromiseReport: !*noReport, HeartbeatTimeoutSeconds: int64(timeout.Seconds()), StoppedGraceSeconds: int64(stopGrace.Seconds())},
 		QuarantineSeconds: int64(quarantine.Seconds()),
 		MaxRPOSeconds:     int64(maxRPO.Seconds()),
@@ -179,8 +189,12 @@ func failoverIssueCmd(args []string, stdout, stderr io.Writer) int {
 	if pub, id, ok := p.StandbySentinel(); ok {
 		standbyOwn = fmt.Sprintf(" (its own sentinel: %s, %s)", id, pub.Suite)
 	}
-	fmt.Fprintf(stdout, "failover policy serial %d written to %s: sentinel %s (%s) -> %s %s%s, until %s\n",
-		p.Serial, *out, sentinel.KeyID(spub), spub.Suite, p.Standby.Kind, p.Standby.Endpoint, standbyOwn, p.NotAfter.Format(time.RFC3339))
+	held := ""
+	if c := p.Custody; c != nil {
+		held = fmt.Sprintf(", its keys with %d custodians of whom any %d release one (a reserve of %d)", len(c.Custodians), c.Threshold, len(c.Reserve))
+	}
+	fmt.Fprintf(stdout, "failover policy serial %d written to %s: sentinel %s (%s) -> %s %s%s%s, until %s\n",
+		p.Serial, *out, sentinel.KeyID(spub), spub.Suite, p.Standby.Kind, p.Standby.Endpoint, standbyOwn, held, p.NotAfter.Format(time.RFC3339))
 	return 0
 }
 
@@ -240,6 +254,17 @@ func failoverVerifyCmd(args []string, stdout, stderr io.Writer) int {
 			standbySentinelID, standbySentinelPub.Suite, strings.Join(p.Standby.Sentinel.Measurements, ", "))
 	} else {
 		fmt.Fprintln(stdout, "  standby sentinel: not named")
+	}
+	if c := p.Custody; c != nil {
+		fmt.Fprintf(stdout, "  custody:          any %d of %d custodians release a genome key; a reserve of %d (ADR 0042)\n", c.Threshold, len(c.Custodians), len(c.Reserve))
+		for _, m := range c.Custodians {
+			fmt.Fprintf(stdout, "    custodian %d:    %s\n", m.Index, describeCustodian(m))
+		}
+		for i, m := range c.Reserve {
+			fmt.Fprintf(stdout, "    reserve %d:      %s\n", i+1, describeCustodian(m))
+		}
+	} else {
+		fmt.Fprintln(stdout, "  custody:          one release authority (no custodians named)")
 	}
 	var triggers []string
 	if p.Triggers.CompromiseReport {

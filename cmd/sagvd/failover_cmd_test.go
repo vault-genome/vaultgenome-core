@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 	"os"
 	"path/filepath"
@@ -83,9 +84,50 @@ func (f *failoverFixture) policy(t *testing.T, kind string, key *crypto.SigningK
 	return writeFile(t, f.dir, "failover-"+kind+".json", raw)
 }
 
+// custodyPolicy signs a policy that names three custodians, any two of
+// whom release a key (ADR 0042), with the operator's key.
+func (f *failoverFixture) custodyPolicy(t *testing.T) string {
+	t.Helper()
+	skey, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+	require.NoError(t, err)
+	custody := &failover.Custody{Threshold: 2}
+	for i := 1; i <= 3; i++ {
+		signing, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+		require.NoError(t, err)
+		attestor, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+		require.NoError(t, err)
+		esc, err := escrow.GenerateKey(kms.DefaultSuitePolicy().Writes())
+		require.NoError(t, err)
+		escrowPEM, err := escrow.PublicPEM(esc.PublicKey())
+		require.NoError(t, err)
+		custody.Custodians = append(custody.Custodians, failover.Custodian{
+			Index: uint32(i), SigningKeyID: fmt.Sprintf("custodian-%d", i), SigningPublicKey: signing.Public().Bytes,
+			EscrowPublicKeyPEM: string(escrowPEM), Kind: string(tee.ProviderSimulated), Measurements: []string{makeMeasurementHex(0x66)},
+			AttestorPublicKey: attestor.Public().Bytes, Endpoint: fmt.Sprintf("https://custodian-%d.example:8443", i), Place: fmt.Sprintf("site-%d", i),
+		})
+	}
+	p, err := failover.Sign(failover.Policy{
+		Serial:            5,
+		IssuedAt:          time.Now().Add(-time.Minute).UTC(),
+		NotAfter:          time.Now().Add(time.Hour).UTC(),
+		SentinelPublicKey: skey.Public().Bytes,
+		Standby:           failover.Standby{Kind: string(tee.ProviderSimulated), Endpoint: "https://standby.example:8443", Measurements: []string{makeMeasurementHex(0x55)}},
+		Custody:           custody,
+		Triggers:          failover.Triggers{CompromiseReport: true, HeartbeatTimeoutSeconds: 60},
+		RequireGate:       "EQUIVALENT",
+		SigningKeyID:      "operator-test",
+	}, f.operator)
+	require.NoError(t, err)
+	require.Equal(t, failover.SchemaV3, p.Schema)
+	raw, err := json.Marshal(p)
+	require.NoError(t, err)
+	return writeFile(t, f.dir, "failover-custody.json", raw)
+}
+
 func TestFailoverCmd_RefusesBeforeWatching(t *testing.T) {
 	f := newFailoverFixture(t)
 	good := f.policy(t, string(tee.ProviderSimulated), f.operator)
+	custody := f.custodyPolicy(t)
 	stranger, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
 	require.NoError(t, err)
 	forged := f.policy(t, string(tee.ProviderSimulated), stranger)
@@ -110,6 +152,7 @@ func TestFailoverCmd_RefusesBeforeWatching(t *testing.T) {
 		"forged policy":  {[]string{"-config", f.cfgPath, "-policy", forged, "-outbox", f.outbox}, "does not verify under the operator key"},
 		"missing policy": {[]string{"-config", f.cfgPath, "-policy", filepath.Join(f.dir, "none.json"), "-outbox", f.outbox}, "-policy"},
 		"no verifier":    {[]string{"-config", f.cfgPath, "-policy", unverifiable, "-outbox", f.outbox}, "no verifier for it"},
+		"custodians":     {[]string{"-config", f.cfgPath, "-policy", custody, "-outbox", f.outbox}, "policy serial 5 names custodians, 2 of 3 (ADR 0042): it is carried out by them"},
 		"undefined flag": {[]string{"-key-file", "x"}, "flag provided but not defined"},
 	} {
 		t.Run(name, func(t *testing.T) {

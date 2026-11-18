@@ -108,6 +108,12 @@ func runFailoverCmd(ctx context.Context, args []string) (int, error) {
 	if err != nil {
 		return failoverExitFailed, err
 	}
+	// A policy that names custodians is not this command's to carry out:
+	// said now, before a key is unsealed or anything is watched, and not
+	// when a trigger fires.
+	if err := pol.OneAuthority(); err != nil {
+		return failoverExitFailed, err
+	}
 	switch {
 	case pol.ContinuesChain() && standbyOutbox == "":
 		return failoverExitFailed, errors.New("failover: the policy names the standby's sentinel: -standby-outbox required (the standby's own outbox, replicated here)")

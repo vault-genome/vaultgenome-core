@@ -57,6 +57,27 @@ given release can still open.
   until the steps of ADR 0042 that follow; a one-authority
   `sagvd failover` sets such a generation aside and says why.
 
+- **A failover policy can name custodians, their threshold and their
+  reserve**
+  ([ADR 0042](docs/adr/0042-the-authority-is-a-set-of-custodians.md),
+  step 5): `acpctl failover issue --custodian
+  identity=FILE,endpoint=URL,place=NAME` (once for each, in the order of
+  their shares' indices), `--threshold K` and `--reserve …` (in the order
+  the machines are taken) sign a `vault-genome/failover-policy/v3`. Each
+  machine is read from the file `sagvd identity` printed on it — its
+  signing key, its escrow key, its TEE and measurement — so no key is
+  copied by hand; `acpctl failover verify` prints the set. The policy is
+  refused when it is signed, and again when it is read, if two machines
+  share a signing key, an escrow key or an address; if as many machines
+  as the threshold stand in one place; or if as many as the threshold are
+  of a family whose sealed keys open on more than one machine
+  (`aws-sev-snp`, `aws-nitro`) — the reserve counted with the custodians
+  in both, so that every set a replacement can make keeps the rules; or
+  if it names a reserve for exactly as many custodians as the threshold.
+  A policy without custodians is the v1 or v2 it was, to the byte.
+  `sagvd failover` refuses a v3 policy at start, before it unseals a key:
+  the custodians' own command is the next step.
+
 - **A failover policy can name the standby's own sentinel, and the
   authority then records the chain the standby continues**
   ([ADR 0041](docs/adr/0041-a-standby-goes-on-by-itself.md), decision 4):

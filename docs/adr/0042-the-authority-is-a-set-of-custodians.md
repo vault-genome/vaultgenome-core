@@ -1,6 +1,6 @@
 # ADR 0042 — The authority is a set of custodians: a genome key in shares, released by two of them, and a lost custodian replaced by the rest
 
-- **Status:** Proposed (2026-11-18) — decided; of the steps under "Implementation", 1 to 4 are in the tree: this record, the models of the release, the package of shares, and the sealing — `acpctl genome seal` and the sentinel deal a key to custodians. No custodian releases a share yet. This line changes with the steps
+- **Status:** Proposed (2026-11-18) — decided; of the steps under "Implementation", 1 to 5 are in the tree: this record, the models of the release, the package of shares, the sealing — `acpctl genome seal` and the sentinel deal a key to custodians — and the policy that names them. No custodian releases a share yet. This line changes with the steps
 - **Date:** 2026-11-18
 - **Deciders:** Serhii Nikolaichuk, Rodion Sorokin
 - **Extends:** ADR 0010 (the operator's stop), ADR 0011 (key escrow), ADR 0012 (the sentinel and the failover policy), ADR 0017 (the chip's word over every record), ADR 0029 and ADR 0030 (the KEM suites; the FIPS build), ADR 0032 (the protocols in ProVerif), ADR 0041 (a standby goes on by itself)
@@ -153,16 +153,23 @@ published work this record names where it uses it.
    confirmed once. One policy serial still performs at most one failover.
 
 7. **The operator's policy names the custodians, the threshold and the
-   reserve.** `vault-genome/failover-policy/v3` is v2 with one section
-   more, `custody`: the threshold; for each custodian its index, its
-   signing key, its escrow key, its TEE and the measurements it must
+   reserve.** `vault-genome/failover-policy/v3` is a policy with one
+   section more, `custody`: the threshold; for each custodian its index,
+   its signing key, its escrow key, its TEE and the measurements it must
    attest, its endpoint and the place it stands in; and the reserve, in
    order — machines provisioned the same way, their keys made and sealed
-   on them before the operator signs. A policy is refused when k or more
-   of its custodians are of a family whose sealing key is not one
-   machine's (`aws-sev-snp`, ADR 0038), or when custodians enough to reach
-   the threshold name one place. A policy without the section is the v2 it
-   was, to the byte: one authority, one escrow envelope, as before.
+   on them before the operator signs. No two machines share a signing
+   key, an escrow key or an address, and none has the primary's or the
+   standby's. A policy is refused when k or more machines are of a family
+   whose sealing key is not one machine's (`aws-sev-snp`, ADR 0038;
+   `aws-nitro`, ADR 0036), or when k or more name one place. Both rules
+   count the reserve with the custodians: any machine of the reserve may
+   come to stand beside any custodian, so the rules hold for every set a
+   replacement can make, and a replacement never has to choose. A reserve
+   is refused for k of k custodians: with one of them lost, fewer than k
+   remain to deal its replacement a share (decision 8). A policy without
+   the section is the v1 or the v2 it was, to the byte: one authority,
+   one escrow envelope, as before.
 
 8. **A lost custodian is replaced by the rest, and every share is made
    anew.** This is what stands in place of ADR 0016's "not offered".
@@ -441,7 +448,7 @@ released by two signatures, the restore EXACT — needs nothing else.
 | 2 | ProVerif: the release by k custodians — the key secret with one custodian in the attacker's hands; no opening without k decisions; the assumption row with k compromised | `make formal-check`: eight models, eighty verdicts (`formal/README.md`, part four) |
 | 3 | The package of shares, `internal/genome/keyshare`: Shamir over the scalars of P-384, Pedersen's commitments, H from RFC 9380, constant time | RFC 9591's vectors on P-256 for the field arithmetic, RFC 9380's for H; every k of n give the key and k − 1 leave every key equally likely, exhaustively on small fields for 2 of 3 and 3 of 5; a second reader in Python (`tools/keyshare/reader.py`) on recorded sharings, in the `differential` workflow |
 | 4 | The sentinel and `acpctl genome seal` deal shares (`--custodian-key`, `--threshold`); `key-shares/v1`; seal record v2 | package tests: every pair of three custodians opens what was sealed and one does not; the shares in the outbox held to the signed record; the chip's report over the commitments; what a sentinel wrote before this record read and written again to the byte (`testdata/sentinel-v1-documents.json`); one authority releasing no key held in shares |
-| 5 | Policy v3 | signatures, refusals |
+| 5 | Policy v3: the threshold, the custodians, the reserve, and what a set is held to; `acpctl failover issue` takes each machine from the file `sagvd identity` printed on it | package tests: the section under the operator's signature; each refusal by name, when the policy is signed and when it is read; the recorded v1 and v2 policies read to the digests their failovers were recorded under; `sagvd failover` refusing such a policy before it unseals a key |
 | 6 | A custodian holds its share and says so to the sentinel, whose heartbeat names what each custodian holds; a custodian releases its share | package tests |
 | 7 | The standby checks, combines, and names the releases; receipt v2 | package tests |
 | 8 | On the release binaries: the plan's acceptance and the refusals — one custodian alone, two shares from one custodian, a spoiled share named | `test/integration` |

@@ -4,12 +4,17 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
 )
 
 // custodyFlags are the flags that name the custodians of a genome's key
@@ -54,4 +59,120 @@ func (f *custodyFlags) keys() ([]escrow.PublicKey, error) {
 		return nil, err
 	}
 	return pubs, nil
+}
+
+// custodianIdentity is what `sagvd identity` prints on a custodian's
+// host, the parts a failover policy names the custodian by.
+type custodianIdentity struct {
+	AuthorityKID          string `json:"authority_kid"`
+	AuthorityPublicKeyPEM string `json:"authority_public_key_pem"`
+	TEEProvider           string `json:"tee_provider"`
+	TEEMeasurementHex     string `json:"tee_measurement_hex"`
+	TEEPublicKeyPEM       string `json:"tee_public_key_pem"`
+	KeyEscrowPublicKeyPEM string `json:"key_escrow_public_key_pem"`
+}
+
+// custodianFromFlag reads one value of `failover issue --custodian` or
+// `--reserve`: identity=FILE,endpoint=URL,place=NAME. The identity is the
+// file `sagvd identity` printed on the machine — its signing key, its
+// escrow key, its TEE and what that TEE attests — so that no key is
+// copied by hand; the endpoint and the place are the operator's to say.
+func custodianFromFlag(value string) (failover.Custodian, error) {
+	parts := map[string]string{}
+	for _, kv := range strings.Split(value, ",") {
+		k, v, ok := strings.Cut(kv, "=")
+		switch {
+		case !ok || v == "":
+			return failover.Custodian{}, fmt.Errorf("%q: want identity=FILE,endpoint=URL,place=NAME", value)
+		case k != "identity" && k != "endpoint" && k != "place":
+			return failover.Custodian{}, fmt.Errorf("%q: %q is not one of identity, endpoint, place", value, k)
+		case parts[k] != "":
+			return failover.Custodian{}, fmt.Errorf("%q: %s is given twice", value, k)
+		}
+		parts[k] = v
+	}
+	if len(parts) != 3 {
+		return failover.Custodian{}, fmt.Errorf("%q: want identity=FILE,endpoint=URL,place=NAME, all three", value)
+	}
+	raw, err := os.ReadFile(parts["identity"])
+	if err != nil {
+		return failover.Custodian{}, err
+	}
+	var id custodianIdentity
+	if err := json.Unmarshal(raw, &id); err != nil {
+		return failover.Custodian{}, fmt.Errorf("%s: not what `sagvd identity` prints: %w", parts["identity"], err)
+	}
+	switch {
+	case id.AuthorityKID == "" || id.AuthorityPublicKeyPEM == "":
+		return failover.Custodian{}, fmt.Errorf("%s: no signing key (authority_kid, authority_public_key_pem): not what `sagvd identity` prints", parts["identity"])
+	case id.TEEProvider == "" || id.TEEMeasurementHex == "":
+		return failover.Custodian{}, fmt.Errorf("%s: no TEE and measurement (tee_provider, tee_measurement_hex)", parts["identity"])
+	case id.KeyEscrowPublicKeyPEM == "":
+		return failover.Custodian{}, fmt.Errorf("%s: the host has no escrow key yet (key_escrow_public_key_pem): make one on it with `sagvd escrow-provision` and print its identity again", parts["identity"])
+	}
+	signing, err := crypto.ParsePublicKeyFile([]byte(id.AuthorityPublicKeyPEM))
+	if err != nil {
+		return failover.Custodian{}, fmt.Errorf("%s: authority_public_key_pem: %w", parts["identity"], err)
+	}
+	m := failover.Custodian{
+		SigningKeyID:       id.AuthorityKID,
+		SigningPublicKey:   signing.Bytes,
+		SigningAlg:         crypto.RecordAlg(signing.Suite),
+		EscrowPublicKeyPEM: id.KeyEscrowPublicKeyPEM,
+		Kind:               id.TEEProvider,
+		Measurements:       []string{strings.ToLower(id.TEEMeasurementHex)},
+		Endpoint:           parts["endpoint"],
+		Place:              parts["place"],
+	}
+	if id.TEEProvider == string(tee.ProviderSimulated) {
+		attestor, err := crypto.ParsePublicKeyFile([]byte(id.TEEPublicKeyPEM))
+		if err != nil || attestor.Suite != crypto.SuiteEd25519 {
+			return failover.Custodian{}, fmt.Errorf("%s: a simulated TEE is pinned by its attestation key (tee_public_key_pem, Ed25519)", parts["identity"])
+		}
+		m.AttestorPublicKey = attestor.Bytes
+	}
+	return m, nil
+}
+
+// custodyFromFlags builds a policy's custody from --custodian, --reserve
+// and --threshold; nil when none was given. What the set must be — the
+// threshold, the places, the families — is the policy's to hold it to
+// when it is signed.
+func custodyFromFlags(custodians, reserve []string, threshold int) (*failover.Custody, error) {
+	switch {
+	case len(custodians) == 0 && len(reserve) == 0 && threshold == 0:
+		return nil, nil
+	case len(custodians) == 0:
+		return nil, errors.New("--threshold and --reserve go with the custodians: pass --custodian for each")
+	case threshold == 0:
+		return nil, errors.New("--custodian needs --threshold: how many custodians' shares give a genome key back")
+	}
+	c := &failover.Custody{Threshold: threshold}
+	for i, v := range custodians {
+		m, err := custodianFromFlag(v)
+		if err != nil {
+			return nil, fmt.Errorf("--custodian %d: %w", i+1, err)
+		}
+		m.Index = uint32(i + 1)
+		c.Custodians = append(c.Custodians, m)
+	}
+	for i, v := range reserve {
+		m, err := custodianFromFlag(v)
+		if err != nil {
+			return nil, fmt.Errorf("--reserve %d: %w", i+1, err)
+		}
+		c.Reserve = append(c.Reserve, m)
+	}
+	return c, nil
+}
+
+// describeCustodian is one line of `failover verify` for a custodian or a
+// machine of the reserve.
+func describeCustodian(m failover.Custodian) string {
+	escrowKey := "?"
+	if pub, err := m.EscrowKey(); err == nil {
+		escrowKey = fmt.Sprintf("%s (%s)", escrow.KeyTag(pub), pub.Suite())
+	}
+	return fmt.Sprintf("%s (%s), escrow key %s, %s, measurements %s, place %s, %s",
+		m.SigningKeyID, m.SigningKey().Suite, escrowKey, m.Kind, strings.Join(m.Measurements, ", "), m.Place, m.Endpoint)
 }

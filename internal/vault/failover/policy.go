@@ -42,6 +42,11 @@
 //     trigger there as a failover declined: the policy names nowhere
 //     further to go;
 //   - restarted, it reads from its own audit log how far it got.
+//
+// A policy may name custodians in place of the one release authority (v3,
+// ADR 0042): how many of them give a genome key back, who they are — each
+// with a signing key, an escrow key, a TEE and a place of its own — and
+// which machines, in which order, take the place of one that is lost.
 package failover
 
 import (
@@ -51,11 +56,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
+	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
@@ -66,10 +76,15 @@ import (
 // Schema identifies version 1 of the failover policy. SchemaV2 is version
 // 1 with one section more, standby.sentinel (ADR 0041): a policy carries
 // it exactly when it names the standby's own sentinel, so a policy without
-// the section is the v1 it always was, to the byte.
+// the section is the v1 it always was, to the byte. SchemaV3 is a policy
+// with the section custody (ADR 0042), whether or not it names the
+// standby's sentinel: a policy carries it exactly when it names
+// custodians, so a policy without it is the v1 or the v2 it was, to the
+// byte.
 const (
 	Schema   = "vault-genome/failover-policy/v1"
 	SchemaV2 = "vault-genome/failover-policy/v2"
+	SchemaV3 = "vault-genome/failover-policy/v3"
 )
 
 // Policy is the operator's signed, standing instruction for one failover.
@@ -90,8 +105,11 @@ type Policy struct {
 	// the outbox counts only when it carries a report from that TEE, at
 	// one of these measurements, bound to the record's content. The
 	// sentinel's key alone is then not enough to keep the authority quiet.
-	Primary  *Primary `json:"primary,omitempty"`
-	Standby  Standby  `json:"standby"`
+	Primary *Primary `json:"primary,omitempty"`
+	Standby Standby  `json:"standby"`
+	// Custody, in a v3 policy, names the custodians that hold every genome
+	// key in shares, in place of one release authority (ADR 0042).
+	Custody  *Custody `json:"custody,omitempty"`
 	Triggers Triggers `json:"triggers"`
 	// QuarantineSeconds distrusts genomes sealed within this long before
 	// the trigger: an intrusion may start before a wire sees it.
@@ -155,6 +173,53 @@ type StandbySentinel struct {
 	AttestorPublicKey []byte `json:"attestor_public_key,omitempty"`
 }
 
+// Custody is the set of custodians that hold every genome key in shares
+// (ADR 0042, decision 7): how many of them give a key back, who they are,
+// and who takes the place of one that is lost.
+type Custody struct {
+	// Threshold is how many custodians' shares give a key back, and so
+	// how many custodians must each decide before a key is released: at
+	// least two.
+	Threshold int `json:"threshold"`
+	// Custodians hold the shares, in the order of the shares' indices
+	// from 1.
+	Custodians []Custodian `json:"custodians"`
+	// Reserve are machines provisioned as the custodians are, their keys
+	// made and sealed on them before the policy is signed. The next of
+	// them, in this order, takes the place of a custodian that is lost;
+	// nobody chooses.
+	Reserve []Custodian `json:"reserve,omitempty"`
+}
+
+// Custodian is one custodian, or one machine of the reserve, as the
+// policy names it.
+type Custodian struct {
+	// Index is the index of the custodian's shares: its place among the
+	// custodians, from 1. A machine of the reserve has none until it
+	// takes a place.
+	Index uint32 `json:"index,omitempty"`
+	// SigningKeyID and SigningPublicKey are the key the custodian signs
+	// what it releases under, read under SigningAlg (ADR 0031): absent
+	// for ed25519, the suite id otherwise.
+	SigningKeyID     string                `json:"signing_key_id"`
+	SigningPublicKey []byte                `json:"signing_public_key"`
+	SigningAlg       crypto.SignatureSuite `json:"signing_alg,omitempty"`
+	// EscrowPublicKeyPEM is the escrow key its shares are encapsulated
+	// to, with its KEM suite (ADR 0029), as its host printed it.
+	EscrowPublicKeyPEM string `json:"escrow_public_key_pem"`
+	// Kind is the custodian's TEE and Measurements (hex) what it must
+	// attest one of; AttestorPublicKey pins a simulated one.
+	Kind              string   `json:"kind"`
+	Measurements      []string `json:"measurements"`
+	AttestorPublicKey []byte   `json:"attestor_public_key,omitempty"`
+	// Endpoint is where the custodian is reached.
+	Endpoint string `json:"endpoint"`
+	// Place names what one failure or one administration can take at
+	// once: a site, a provider's region, an account. Machines that name
+	// one place count together against the threshold.
+	Place string `json:"place"`
+}
+
 // Triggers are the signs of failure the policy acts on.
 type Triggers struct {
 	// CompromiseReport: a signed compromise report from the sentinel.
@@ -171,8 +236,8 @@ type Triggers struct {
 
 func (p Policy) validate() error {
 	switch {
-	case p.Schema != Schema && p.Schema != SchemaV2:
-		return fmt.Errorf("failover: schema %q, want %q or %q", p.Schema, Schema, SchemaV2)
+	case p.Schema != Schema && p.Schema != SchemaV2 && p.Schema != SchemaV3:
+		return fmt.Errorf("failover: schema %q, want %q, %q or %q", p.Schema, Schema, SchemaV2, SchemaV3)
 	case p.Serial == 0:
 		return errors.New("failover: serial must be at least 1")
 	case p.IssuedAt.IsZero() || !p.NotAfter.After(p.IssuedAt):
@@ -199,7 +264,8 @@ func (p Policy) validate() error {
 	if _, err := tee.ParseProvider(p.Standby.Kind); err != nil {
 		return fmt.Errorf("failover: standby kind: %w", err)
 	}
-	if err := checkEndpoint(p.Standby.Endpoint); err != nil {
+	standby, err := checkEndpoint("standby", p.Standby.Endpoint)
+	if err != nil {
 		return err
 	}
 	if len(p.Standby.Measurements) == 0 {
@@ -209,6 +275,9 @@ func (p Policy) validate() error {
 		return err
 	}
 	if err := p.validateStandbySentinel(); err != nil {
+		return err
+	}
+	if err := p.validateCustody(standby); err != nil {
 		return err
 	}
 	return p.Primary.validate()
@@ -223,7 +292,7 @@ func (p Policy) validateStandbySentinel() error {
 		return fmt.Errorf("failover: schema %q names the standby's sentinel in standby.sentinel; a policy without one is %q", SchemaV2, Schema)
 	case s == nil:
 		return nil
-	case p.Schema != SchemaV2:
+	case p.Schema != SchemaV2 && p.Schema != SchemaV3:
 		return fmt.Errorf("failover: standby.sentinel needs schema %q", SchemaV2)
 	}
 	suite, err := crypto.RecordSuite(s.Alg)
@@ -237,6 +306,135 @@ func (p Policy) validateStandbySentinel() error {
 		return errors.New("failover: the standby's sentinel key is the primary's; each machine's sentinel signs under its own key, or a record does not say which machine made it")
 	}
 	return checkPin("standby sentinel", p.Standby.Kind, s.Measurements, s.AttestorPublicKey)
+}
+
+// placeRE is what a place may be called: lower-case, so that one place
+// written two ways is not counted as two.
+var placeRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._:/-]{0,127}$`)
+
+// validateCustody holds the section to its schema — v3 has it, v1 and v2
+// do not — and to what a set of custodians must be: a threshold of at
+// least two; every custodian and every machine of the reserve with a
+// signing key, an escrow key, a pinned TEE that can seal, an endpoint and
+// a place, none of them shared; and no place, and no family whose sealed
+// keys open on more than one machine, holding as many machines as the
+// threshold. The reserve counts with the custodians in the two last
+// rules, because any of its machines may come to stand beside any
+// custodian: the rules then hold for every set a replacement can make,
+// and a replacement never has to choose. standby is the machine the
+// standby's endpoint is reached at.
+func (p Policy) validateCustody(standby string) error {
+	c := p.Custody
+	switch {
+	case c == nil && p.Schema == SchemaV3:
+		return fmt.Errorf("failover: schema %q names the custodians in custody; a policy without them is %q or %q", SchemaV3, Schema, SchemaV2)
+	case c == nil:
+		return nil
+	case p.Schema != SchemaV3:
+		return fmt.Errorf("failover: custody needs schema %q", SchemaV3)
+	case c.Threshold < keyshare.MinThreshold || c.Threshold > len(c.Custodians) || len(c.Custodians) > keyshare.MaxShares:
+		return fmt.Errorf("failover: custody of %d of %d: the threshold is at least %d and at most the number of custodians, and there are at most %d custodians",
+			c.Threshold, len(c.Custodians), keyshare.MinThreshold, keyshare.MaxShares)
+	case len(c.Reserve) > keyshare.MaxShares:
+		return fmt.Errorf("failover: a reserve of %d machines; at most %d", len(c.Reserve), keyshare.MaxShares)
+	case len(c.Reserve) > 0 && len(c.Custodians) == c.Threshold:
+		// A lost custodian is replaced by as many of the others as the
+		// threshold, each dealing its share anew (ADR 0042, decision 8).
+		return fmt.Errorf("failover: a reserve is of no use to %d of %d custodians: with one lost, fewer than %d remain to deal its replacement a share", c.Threshold, len(c.Custodians), c.Threshold)
+	}
+	var (
+		kids      = map[string]string{}
+		signing   = map[string]string{string(p.SentinelPublicKey): "the primary's sentinel"}
+		escrows   = map[string]string{}
+		endpoints = map[string]string{standby: "the standby"}
+		places    = map[string]int{}
+		fleet     = map[string]int{}
+	)
+	if s := p.Standby.Sentinel; s != nil {
+		signing[string(s.PublicKey)] = "the standby's sentinel"
+	}
+	taken := func(seen map[string]string, key, who, what string) error {
+		if other, ok := seen[key]; ok {
+			return fmt.Errorf("failover: %s has the %s of %s; every machine has its own", who, what, other)
+		}
+		seen[key] = who
+		return nil
+	}
+	check := func(who string, m Custodian, index uint32) error {
+		if m.Index != index {
+			if index == 0 {
+				return fmt.Errorf("failover: %s names the index %d; a machine of the reserve has none until it takes a place", who, m.Index)
+			}
+			return fmt.Errorf("failover: %s names the index %d; the custodians are named in the order of their indices from 1", who, m.Index)
+		}
+		if m.SigningKeyID == "" {
+			return fmt.Errorf("failover: %s: signing_key_id required", who)
+		}
+		suite, err := crypto.RecordSuite(m.SigningAlg)
+		if err != nil {
+			return fmt.Errorf("failover: %s: signing_alg: %w", who, err)
+		}
+		if len(m.SigningPublicKey) != suite.PublicKeySize() {
+			return fmt.Errorf("failover: %s: signing_public_key must be %d bytes for %s", who, suite.PublicKeySize(), suite)
+		}
+		pub, err := escrow.ParsePublicPEM([]byte(m.EscrowPublicKeyPEM))
+		if err != nil {
+			return fmt.Errorf("failover: %s: escrow_public_key_pem: %w", who, err)
+		}
+		if err := checkPin(who, m.Kind, m.Measurements, m.AttestorPublicKey); err != nil {
+			return err
+		}
+		ownKey, err := tee.SealsToOneMachine(tee.Provider(m.Kind))
+		if err != nil {
+			return fmt.Errorf("failover: %s cannot keep its keys: %w", who, err)
+		}
+		host, err := checkEndpoint(who, m.Endpoint)
+		if err != nil {
+			return err
+		}
+		if !placeRE.MatchString(m.Place) {
+			return fmt.Errorf("failover: %s: place %q: a place is named in lower-case letters, digits and . _ : / -, at most 128 of them", who, m.Place)
+		}
+		for _, err := range []error{
+			taken(kids, m.SigningKeyID, who, "signing key ID"),
+			taken(signing, string(m.SigningPublicKey), who, "signing key"),
+			taken(escrows, escrow.KeyTag(pub), who, "escrow key"),
+			taken(endpoints, host, who, "endpoint"),
+		} {
+			if err != nil {
+				return err
+			}
+		}
+		places[m.Place]++
+		if !ownKey {
+			fleet[m.Kind]++
+		}
+		return nil
+	}
+	for i, m := range c.Custodians {
+		if err := check(fmt.Sprintf("custodian %d", i+1), m, uint32(i+1)); err != nil {
+			return err
+		}
+	}
+	for i, m := range c.Reserve {
+		if err := check(fmt.Sprintf("reserve machine %d", i+1), m, 0); err != nil {
+			return err
+		}
+	}
+	for _, place := range slices.Sorted(maps.Keys(places)) {
+		if n := places[place]; n >= c.Threshold {
+			return fmt.Errorf("failover: %d of the custodians and their reserve stand in the place %q: as many as the threshold of %d, so one place could hold enough shares for a key", n, place, c.Threshold)
+		}
+	}
+	shared := 0
+	for _, n := range fleet {
+		shared += n
+	}
+	if shared >= c.Threshold {
+		kinds := slices.Sorted(maps.Keys(fleet))
+		return fmt.Errorf("failover: %d of the custodians and their reserve are %s, whose sealed keys open on any machine of the same measurement: fewer than the threshold of %d may be", shared, strings.Join(kinds, " or "), c.Threshold)
+	}
+	return nil
 }
 
 func (pr *Primary) validate() error {
@@ -291,16 +489,29 @@ func (p Policy) PrimaryAllows(measurement tee.Measurement) bool {
 	return p.Primary != nil && slices.Contains(p.Primary.Measurements, hex.EncodeToString(measurement))
 }
 
-// checkEndpoint accepts https, and plain http only to a loopback host.
-func checkEndpoint(raw string) error {
+// checkEndpoint accepts https, and plain http only to a loopback host. It
+// returns the machine the endpoint is reached at — its host and port,
+// lower-case, with the scheme's port when none is written — so that one
+// machine written two ways is one machine.
+func checkEndpoint(who, raw string) (string, error) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
-		return fmt.Errorf("failover: standby endpoint %q is not an absolute URL", raw)
+		return "", fmt.Errorf("failover: %s endpoint %q is not an absolute URL", who, raw)
 	}
-	if u.Scheme == "https" || (u.Scheme == "http" && exposure.IsLoopbackHost(u.Hostname())) {
-		return nil
+	port := u.Port()
+	switch {
+	case u.Scheme == "https":
+		if port == "" {
+			port = "443"
+		}
+	case u.Scheme == "http" && exposure.IsLoopbackHost(u.Hostname()):
+		if port == "" {
+			port = "80"
+		}
+	default:
+		return "", fmt.Errorf("failover: %s endpoint %q: https required (plain http only to a loopback host)", who, raw)
 	}
-	return fmt.Errorf("failover: standby endpoint %q: https required (plain http only to a loopback host)", raw)
+	return strings.ToLower(u.Hostname()) + ":" + port, nil
 }
 
 func (p Policy) signedBytes() ([]byte, error) {
@@ -309,8 +520,8 @@ func (p Policy) signedBytes() ([]byte, error) {
 }
 
 // Sign validates p and signs it with the operator key. Schema is filled in
-// when empty: v2 for a policy that names the standby's sentinel, v1 for one
-// that does not.
+// when empty: v3 for a policy that names custodians; otherwise v2 for one
+// that names the standby's sentinel, and v1 for one that does not.
 func Sign(p Policy, key *crypto.SigningKey) (Policy, error) {
 	if key == nil {
 		return Policy{}, errors.New("failover: operator key required")
@@ -319,6 +530,9 @@ func Sign(p Policy, key *crypto.SigningKey) (Policy, error) {
 		p.Schema = Schema
 		if p.Standby.Sentinel != nil {
 			p.Schema = SchemaV2
+		}
+		if p.Custody != nil {
+			p.Schema = SchemaV3
 		}
 	}
 	p.Alg = crypto.RecordAlg(key.Suite())
@@ -384,6 +598,32 @@ func (p Policy) StandbySentinel() (pub crypto.SuitePublicKey, id string, ok bool
 	}
 	pub = crypto.SuitePublicKey{Suite: suite, Bytes: s.PublicKey}
 	return pub, sentinel.KeyID(pub), true
+}
+
+// OneAuthority refuses a policy that names custodians: such a policy is
+// carried out by them, each with its share and its own decision, and a
+// release authority that is one authority, with one escrow key, has no
+// part in it.
+func (p Policy) OneAuthority() error {
+	if c := p.Custody; c != nil {
+		return fmt.Errorf("failover: policy serial %d names custodians, %d of %d (ADR 0042): it is carried out by them, each with its share, and not by one release authority with an escrow key",
+			p.Serial, c.Threshold, len(c.Custodians))
+	}
+	return nil
+}
+
+// SigningKey is the key the custodian signs under.
+func (m Custodian) SigningKey() crypto.SuitePublicKey {
+	suite, err := crypto.RecordSuite(m.SigningAlg)
+	if err != nil {
+		suite = crypto.SuiteEd25519
+	}
+	return crypto.SuitePublicKey{Suite: suite, Bytes: m.SigningPublicKey}
+}
+
+// EscrowKey is the escrow key the custodian's shares are encapsulated to.
+func (m Custodian) EscrowKey() (escrow.PublicKey, error) {
+	return escrow.ParsePublicPEM([]byte(m.EscrowPublicKeyPEM))
 }
 
 // Sentinel returns the pinned sentinel key and its ID.

@@ -101,6 +101,9 @@ func wire(cfg Config) (*Executor, error) {
 	if err := cfg.Policy.validate(); err != nil {
 		return nil, err
 	}
+	if err := cfg.Policy.OneAuthority(); err != nil {
+		return nil, err
+	}
 	if cfg.Policy.PinsPrimary() && cfg.Primary == nil {
 		return nil, fmt.Errorf("failover: the policy pins the primary's %s TEE, and no verifier for it was given", cfg.Policy.Primary.Kind)
 	}

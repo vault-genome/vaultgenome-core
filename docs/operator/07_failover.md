@@ -188,6 +188,26 @@ acpctl failover verify --in failover-1.json --pubkey operator.pem --kid operator
   well (`--standby-sentinel-attestor-pub`). Without these flags the policy
   is v1, as before, and the run ends with the restore. An authority of an
   earlier release refuses a v2 policy.
+- `--custodian`, `--reserve` and `--threshold` name custodians in place of
+  the one release authority
+  ([ADR 0042](../adr/0042-the-authority-is-a-set-of-custodians.md)): each
+  `--custodian identity=FILE,endpoint=URL,place=NAME` is one machine — the
+  file `sagvd identity` printed on it (its signing key, its escrow key, its
+  TEE and measurement), where it is reached, and the place it stands in —
+  in the order of the indices of their shares; `--threshold` is how many
+  of them give a genome key back; each `--reserve`, written the same way,
+  is a machine that takes the place of a lost custodian, in the order
+  given. The policy is then `vault-genome/failover-policy/v3`. It is
+  refused when it is signed if two machines share a signing key, an
+  escrow key or an address; if as many machines as the threshold, the
+  reserve counted with the custodians, stand in one place; or if as many
+  as the threshold are of a family whose sealed keys open on more than one
+  machine (`aws-sev-snp`, `aws-nitro`); or if it names a reserve for
+  exactly as many custodians as the threshold, who could not replace one
+  of their own. **This build signs and checks such
+  a policy and does not yet carry one out:** `sagvd failover` refuses it
+  at start, and the custodians' own command comes with the next steps of
+  ADR 0042.
 - `--stopped-grace` bounds how long a sentinel that said `stopped` stands
   the authority down; not back watching within it, the primary fails over
   (`stopped-overdue`). Without it `stopped` is honoured indefinitely, and the

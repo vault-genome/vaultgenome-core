@@ -39,7 +39,9 @@
 //     (ADR 0039)
 //   - failover issue|verify: the operator's signed failover policy — the
 //     sentinel's key, the primary's TEE, the one standby, the triggers, the
-//     grace on `stopped`, the quarantine, the required gate.
+//     grace on `stopped`, the quarantine, the required gate; and, in place
+//     of the one release authority, the custodians, their threshold and
+//     their reserve (--custodian, --threshold, --reserve, ADR 0042).
 //   - recover: unseal a VG-VAULT-01 envelope with the TEE backend it names.
 //   - tee prefetch / cache-status: a host that will have no route to the
 //     vendors fills its peer verifier's caches while it has one (the VCEK

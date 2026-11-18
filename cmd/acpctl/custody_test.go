@@ -18,6 +18,8 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 )
 
@@ -285,4 +287,179 @@ func TestSentinel_WatchRefusesABadCustody(t *testing.T) {
 	}
 	_, err := os.Stat(outbox)
 	require.True(t, os.IsNotExist(err), "a refused sentinel made no outbox")
+}
+
+// identityFile writes what `sagvd identity` prints on a custodian's host:
+// its signing key, its escrow key, its simulated TEE — and fields a policy
+// does not read. edit changes it before it is written.
+func identityFile(t *testing.T, dir, name string, edit func(id map[string]any)) string {
+	t.Helper()
+	signing, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+	require.NoError(t, err)
+	signingPEM, err := signing.Public().PEM()
+	require.NoError(t, err)
+	attestor, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+	require.NoError(t, err)
+	attestorPEM, err := attestor.Public().PEM()
+	require.NoError(t, err)
+	esc, err := escrow.GenerateKey(kms.PolicyForThisProcess().Writes())
+	require.NoError(t, err)
+	escrowPEM, err := escrow.PublicPEM(esc.PublicKey())
+	require.NoError(t, err)
+	id := map[string]any{
+		"authority_kid":             name,
+		"authority_public_key_pem":  string(signingPEM),
+		"authority_signature_suite": "ed25519",
+		"tee_provider":              "simulated",
+		"tee_measurement_hex":       strings.Repeat("7C", 32),
+		"tee_public_key_pem":        string(attestorPEM),
+		"sealer":                    "simulated",
+		"key_escrow_tag":            escrow.KeyTag(esc.PublicKey()),
+		"key_escrow_public_key_pem": string(escrowPEM),
+		"key_escrow_storage":        "sealed:simulated",
+		"crypto_profile":            "general",
+		"kem_suites":                []string{"hpke-x25519-v2"},
+	}
+	if edit != nil {
+		edit(id)
+	}
+	raw, err := json.MarshalIndent(id, "", "  ")
+	require.NoError(t, err)
+	path := filepath.Join(dir, name+"-identity.json")
+	require.NoError(t, os.WriteFile(path, raw, 0o644))
+	return path
+}
+
+func named(identity, endpoint, place string) string {
+	return "identity=" + identity + ",endpoint=" + endpoint + ",place=" + place
+}
+
+// The operator's flow with custodians: each machine's own identity file,
+// where it is reached and where it stands; the policy signed is v3, and
+// `failover verify` says who holds the keys.
+func TestFailover_IssueVerifyWithCustodians(t *testing.T) {
+	dir := t.TempDir()
+	_, spub, _ := sentinelKeys(t, dir)
+	opSeed, opPub := filepath.Join(dir, "operator.seed"), filepath.Join(dir, "operator.pem")
+	code, _, stderr := runStop("keygen", "-out", opSeed, "-pub", opPub)
+	require.Equal(t, 0, code, stderr)
+	policy := filepath.Join(dir, "failover.json")
+	base := []string{"issue", "--key", opSeed, "--kid", "operator-1", "--serial", "5", "--sentinel-pub", spub,
+		"--standby-kind", "gcp-sev-snp", "--standby-endpoint", "https://standby.example:8443", "--standby-measurement", strings.Repeat("ab", 48),
+		"--heartbeat-timeout", "90s", "--out", policy}
+	with := func(extra ...string) []string { return append(append([]string{}, base...), extra...) }
+
+	ids := map[string]string{}
+	for _, name := range []string{"c1", "c2", "c3", "r1", "r2"} {
+		ids[name] = identityFile(t, dir, name, nil)
+	}
+	c := func(name, place string) string { return named(ids[name], "https://"+name+".example:8443", place) }
+	custody := []string{"--threshold", "2",
+		"--custodian", c("c1", "site-1"), "--custodian", c("c2", "site-2"), "--custodian", c("c3", "site-3"),
+		"--reserve", c("r1", "spare-1"), "--reserve", c("r2", "spare-2")}
+
+	code, stdout, stderr := runCmd(failoverRun, with(custody...)...)
+	require.Equal(t, 0, code, stderr)
+	require.Contains(t, stdout, "serial 5")
+	require.Contains(t, stdout, "its keys with 3 custodians of whom any 2 release one (a reserve of 2)")
+
+	code, stdout, stderr = runCmd(failoverRun, "verify", "--in", policy, "--pubkey", opPub, "--kid", "operator-1", "--json")
+	require.Equal(t, 0, code, stderr)
+	var v struct {
+		Policy failover.Policy `json:"policy"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(stdout), &v))
+	require.Equal(t, failover.SchemaV3, v.Policy.Schema)
+	require.NotNil(t, v.Policy.Custody)
+	require.Equal(t, 2, v.Policy.Custody.Threshold)
+	require.Len(t, v.Policy.Custody.Custodians, 3)
+	require.Len(t, v.Policy.Custody.Reserve, 2)
+	first := v.Policy.Custody.Custodians[0]
+	require.EqualValues(t, 1, first.Index)
+	require.Equal(t, "c1", first.SigningKeyID)
+	require.Equal(t, "site-1", first.Place)
+	require.Equal(t, []string{strings.Repeat("7c", 32)}, first.Measurements, "the measurement in lower case")
+	require.Len(t, first.AttestorPublicKey, 32)
+	var printed struct {
+		Signing string `json:"authority_public_key_pem"`
+		Escrow  string `json:"key_escrow_public_key_pem"`
+		Tag     string `json:"key_escrow_tag"`
+	}
+	raw, err := os.ReadFile(ids["c1"])
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(raw, &printed))
+	wantSigning, err := crypto.ParsePublicKeyFile([]byte(printed.Signing))
+	require.NoError(t, err)
+	require.Equal(t, wantSigning.Bytes, first.SigningPublicKey, "the key the host printed, not one copied by hand")
+	require.Equal(t, printed.Escrow, first.EscrowPublicKeyPEM)
+	require.EqualValues(t, 0, v.Policy.Custody.Reserve[1].Index)
+	require.Equal(t, "r2", v.Policy.Custody.Reserve[1].SigningKeyID)
+
+	code, stdout, stderr = runCmd(failoverRun, "verify", "--in", policy, "--pubkey", opPub, "--kid", "operator-1")
+	require.Equal(t, 0, code, stderr)
+	for _, want := range []string{
+		"custody:          any 2 of 3 custodians release a genome key; a reserve of 2 (ADR 0042)",
+		"    custodian 1:    c1 (ed25519), escrow key " + printed.Tag + " (",
+		"), simulated, measurements " + strings.Repeat("7c", 32) + ", place site-1, https://c1.example:8443",
+		"    custodian 3:    c3 (ed25519)",
+		"    reserve 2:      r2 (ed25519)",
+		"place spare-2, https://r2.example:8443",
+	} {
+		require.Contains(t, stdout, want)
+	}
+
+	// A policy without custodians says so.
+	plain := filepath.Join(dir, "plain.json")
+	code, _, stderr = runCmd(failoverRun, replace(base, policy, plain)...)
+	require.Equal(t, 0, code, stderr)
+	code, stdout, _ = runCmd(failoverRun, "verify", "--in", plain, "--pubkey", opPub, "--kid", "operator-1")
+	require.Equal(t, 0, code)
+	require.Contains(t, stdout, "custody:          one release authority (no custodians named)")
+
+	// What the flags cannot mean is refused before anything is read or signed.
+	noEscrow := identityFile(t, dir, "no-escrow", func(id map[string]any) { delete(id, "key_escrow_public_key_pem") })
+	noSigning := identityFile(t, dir, "no-signing", func(id map[string]any) { delete(id, "authority_public_key_pem") })
+	noTEE := identityFile(t, dir, "no-tee", func(id map[string]any) { delete(id, "tee_measurement_hex") })
+	noAttestor := identityFile(t, dir, "no-attestor", func(id map[string]any) { delete(id, "tee_public_key_pem") })
+	badKey := identityFile(t, dir, "bad-key", func(id map[string]any) { id["authority_public_key_pem"] = "a key" })
+	notJSON := filepath.Join(dir, "not-json")
+	require.NoError(t, os.WriteFile(notJSON, []byte("sagvd: no such file"), 0o644))
+	two := []string{"--custodian", c("c1", "site-1"), "--custodian", c("c2", "site-2")}
+	for name, tc := range map[string]struct {
+		args []string
+		code int
+		want string
+	}{
+		"custodians without a threshold": {with(two...), 2, "--custodian needs --threshold"},
+		"a threshold without custodians": {with("--threshold", "2"), 2, "--threshold and --reserve go with the custodians"},
+		"a reserve without custodians":   {with("--reserve", c("r1", "spare-1")), 2, "--threshold and --reserve go with the custodians"},
+		"no place":                       {with("--threshold", "2", "--custodian", "identity="+ids["c1"]+",endpoint=https://c1.example"), 2, "--custodian 1: "},
+		"an unknown part":                {with("--threshold", "2", "--custodian", c("c1", "site-1")+",rack=7"), 2, `"rack" is not one of identity, endpoint, place`},
+		"a part twice":                   {with("--threshold", "2", "--custodian", c("c1", "site-1")+",place=site-9"), 2, "place is given twice"},
+		"a part without a value":         {with("--threshold", "2", "--custodian", "identity="+ids["c1"]+",endpoint=,place=site-1"), 2, "want identity=FILE,endpoint=URL,place=NAME"},
+		"no identity file":               {with("--threshold", "2", "--custodian", c("c1", "site-1"), "--custodian", named(filepath.Join(dir, "absent.json"), "https://x.example", "site-2")), 2, "--custodian 2: "},
+		"an identity that is not one":    {with("--threshold", "2", "--custodian", named(notJSON, "https://x.example", "site-1")), 2, "not what `sagvd identity` prints"},
+		"a host without an escrow key":   {with("--threshold", "2", "--custodian", named(noEscrow, "https://x.example", "site-1")), 2, "the host has no escrow key yet"},
+		"a host without a signing key":   {with("--threshold", "2", "--custodian", named(noSigning, "https://x.example", "site-1")), 2, "no signing key"},
+		"a host without a measurement":   {with("--threshold", "2", "--custodian", named(noTEE, "https://x.example", "site-1")), 2, "no TEE and measurement"},
+		"a simulated TEE without a key":  {with("--threshold", "2", "--custodian", named(noAttestor, "https://x.example", "site-1")), 2, "pinned by its attestation key"},
+		"a signing key that is none":     {with("--threshold", "2", "--custodian", named(badKey, "https://x.example", "site-1")), 2, "authority_public_key_pem"},
+		"a reserve machine that is none": {with(append(append([]string{"--threshold", "2"}, two...), "--reserve", named(noEscrow, "https://x.example", "spare-1"))...), 2, "--reserve 1: "},
+
+		// What a set of custodians must be is the policy's to say, when it is signed.
+		"a threshold of one":          {with(append([]string{"--threshold", "1"}, two...)...), 1, "the threshold is at least 2"},
+		"two custodians in one place": {with("--threshold", "2", "--custodian", c("c1", "site-1"), "--custodian", c("c2", "site-1")), 1, `stand in the place "site-1"`},
+		"one machine twice":           {with("--threshold", "2", "--custodian", c("c1", "site-1"), "--custodian", named(ids["c1"], "https://other.example", "site-2")), 1, "custodian 2 has the signing key ID of custodian 1"},
+		"a place in capitals":         {with("--threshold", "2", "--custodian", c("c1", "Site-1"), "--custodian", c("c2", "site-2")), 1, `place "Site-1"`},
+		"plain http to a custodian":   {with("--threshold", "2", "--custodian", named(ids["c1"], "http://c1.example", "site-1"), "--custodian", c("c2", "site-2")), 1, "https required"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out := filepath.Join(dir, "refused.json")
+			code, _, stderr := runCmd(failoverRun, replace(tc.args, policy, out)...)
+			require.Equal(t, tc.code, code, stderr)
+			require.Contains(t, stderr, tc.want)
+			_, err := os.Stat(out)
+			require.True(t, os.IsNotExist(err), "a refused policy is not written")
+		})
+	}
 }
