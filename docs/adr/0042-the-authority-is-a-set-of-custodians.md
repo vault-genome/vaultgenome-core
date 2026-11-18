@@ -551,9 +551,9 @@ Where it does not rest on a standard, said plainly:
   given the custodians' shares in the standby's place: a standby is
   named to a custodian by its endpoint and its measurement for both.
   Question 14 is about naming it by a key made on its chip.
-- **Whole when it was read.** The standby reads a bundle once and holds
-  that digest for as long as the file's size and time stay what they
-  were. A bundle that rots on the standby's disk afterwards is found at
+- **Whole when it was read.** The standby reads a bundle once, when the
+  file is as long as its seal record says, and holds that digest for as
+  long as the file's size and time stay what they were. A bundle that rots on the standby's disk afterwards is found at
   the restore, by the bundle's own authentication, and not before.
   `retain_generations` of two or more keeps the generation before it
   openable; the operator who has it at one has no generation to fall

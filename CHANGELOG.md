@@ -98,7 +98,10 @@ given release can still open.
   `internal/bootstrap/restorer`). Until now the bundle's header was
   enough; now the bundle is read once and held to the digest its seal
   record names, so a bundle that arrived in part, or damaged, is not
-  named to the custodians, and the generation before it is.
+  named to the custodians, and the generation before it is. A bundle is
+  read only when it is as long as its record says — one still arriving
+  is not read at every question — once however many ask at a time, and
+  not under the lock the restore loop takes.
 - **The word of the standby, modelled before it is built** (ADR 0042,
   step 6, decision 9): six more models and twenty-five verdicts
   (`formal/README.md`, part six; the recorded run is now of forty-five

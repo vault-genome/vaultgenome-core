@@ -211,6 +211,17 @@ type indexed struct {
 	// seen: the file, as it is now, was held to a seal record before; a
 	// file that is not the bundle its record names is said once.
 	seen bool
+	// reading is the reading of the file, as it is now, for its digest,
+	// while one is under way: whoever asks meanwhile waits for it and
+	// reads nothing again.
+	reading *reading
+}
+
+// reading is one reading of a bundle file for its digest.
+type reading struct {
+	done chan struct{}
+	sum  string
+	err  error
 }
 
 // Restorer restores released genomes. Construct with New; run Run in a
@@ -229,8 +240,13 @@ type Restorer struct {
 	// other bundle carries the same key, and the rename that stores one.
 	uploadMu sync.Mutex
 	// scanMu orders the readers of BundleDir's index: the restore loop
-	// and whoever asks what is held whole.
+	// and whoever asks what is held whole. It is not held while a bundle
+	// is read for its digest.
 	scanMu sync.Mutex
+	// identify reads a bundle file whole (bundle.Identify), and reads
+	// counts the readings.
+	identify func(path string) (bundle.Identity, error)
+	reads    int
 }
 
 // New validates cfg, creates the directories, loads the receipts of
@@ -275,11 +291,12 @@ func New(cfg Config) (*Restorer, error) {
 		}
 	}
 	r := &Restorer{
-		cfg:     cfg,
-		log:     log,
-		entries: map[string]*entry{},
-		index:   map[string]indexed{},
-		wake:    make(chan struct{}, 1),
+		cfg:      cfg,
+		log:      log,
+		entries:  map[string]*entry{},
+		index:    map[string]indexed{},
+		identify: bundle.Identify,
+		wake:     make(chan struct{}, 1),
 	}
 	if err := r.loadReceipts(); err != nil {
 		return nil, err
@@ -480,7 +497,9 @@ func (r *Restorer) scan() map[string]string {
 // assembling, and what it answers a custodian that asks what it holds: a
 // custodian destroys what opens its shares of earlier generations on that
 // answer, so the bundle is read, and not only found. A file is read once
-// for as long as its size and time stay what they were.
+// for as long as its size and time stay what they were, and only when it
+// is as long as its record says: a bundle that is still arriving is not
+// read at every question.
 //
 // The record's signature keeps a stray or a stale file from being named.
 // Whether the record carries the primary chip's report at the measurement
@@ -504,7 +523,7 @@ func (r *Restorer) Whole(sentinelKey crypto.SuitePublicKey) (sentinel.WholeGener
 		if !ok {
 			continue
 		}
-		if sum, first, err := r.digest(path); err != nil || sum != rec.BundleSHA256 {
+		if sum, first, err := r.digest(path, rec.BundleBytes); err != nil || sum != rec.BundleSHA256 {
 			if first {
 				why := fmt.Sprintf("its digest is %s; the seal record of generation %d names %s", sum, rec.Generation, rec.BundleSHA256)
 				if err != nil {
@@ -534,16 +553,20 @@ func (r *Restorer) Assembling(sentinelKey crypto.SuitePublicKey) (ids.KeyID, err
 	return ids.KeyID(whole.KeyID), nil
 }
 
-// digest returns the SHA-256 (hex) of the bundle file at path, and
-// whether this is the first time the file, as it is now, is asked for.
+// digest returns the SHA-256 (hex) of the bundle file at path, which a
+// seal record says is size bytes, and whether this is the first time the
+// file, as it is now, is asked for. A file of another size is not that
+// bundle — it is here in part, or it is another file — and is not read.
 // The file is read once for as long as its size and time stay what they
 // were when the reading began: a file that changes while it is read has
-// another size or time afterwards, and is read again.
-func (r *Restorer) digest(path string) (sum string, first bool, err error) {
+// another size or time afterwards, and is read again. The reading is done
+// outside the scan's lock, so the restore loop goes on meanwhile; whoever
+// asks for the same file while it is read waits for that reading.
+func (r *Restorer) digest(path string, size int64) (sum string, first bool, err error) {
 	r.scanMu.Lock()
-	defer r.scanMu.Unlock()
 	before, err := os.Stat(path)
 	if err != nil {
+		r.scanMu.Unlock()
 		return "", true, err
 	}
 	c, known := r.index[path]
@@ -551,16 +574,53 @@ func (r *Restorer) digest(path string) (sum string, first bool, err error) {
 		c = indexed{size: before.Size(), mtime: before.ModTime(), kid: headerKeyID(path)}
 	}
 	first, c.seen = !c.seen, true
-	defer func() { r.index[path] = c }()
-	if c.summed {
+	switch {
+	case c.size != size:
+		r.index[path] = c
+		r.scanMu.Unlock()
+		return "", first, fmt.Errorf("it is %d bytes; the seal record names %d", c.size, size)
+	case c.summed:
+		r.index[path] = c
+		r.scanMu.Unlock()
 		return c.sum, first, nil
 	}
-	id, err := bundle.Identify(path)
-	if err != nil {
-		return "", first, err
+	rd := c.reading
+	mine := rd == nil
+	if mine {
+		rd = &reading{done: make(chan struct{})}
+		c.reading = rd
+		r.reads++
 	}
-	c.sum, c.summed = id.SHA256, true
-	return c.sum, first, nil
+	r.index[path] = c
+	r.scanMu.Unlock()
+	if !mine {
+		<-rd.done
+		return rd.sum, first, rd.err
+	}
+	// Whatever becomes of the reading, those who wait for it are let go
+	// and the file is free to be read again.
+	rd.err = errors.New("the reading of the bundle did not finish")
+	defer func() {
+		r.scanMu.Lock()
+		// The digest is kept for the file as it was when the reading
+		// began; a file the scan has found changed since has an entry of
+		// its own.
+		if cur, ok := r.index[path]; ok && cur.reading == rd {
+			cur.reading = nil
+			if rd.err == nil {
+				cur.sum, cur.summed = rd.sum, true
+			}
+			r.index[path] = cur
+		}
+		r.scanMu.Unlock()
+		close(rd.done)
+	}()
+	id, err := r.identify(path)
+	if err == nil && id.Size != size {
+		err = fmt.Errorf("it was %d bytes when it was read; the seal record names %d", id.Size, size)
+	}
+	rd.sum, rd.err = id.SHA256, err
+	return rd.sum, first, rd.err
 }
 
 func headerKeyID(path string) string {

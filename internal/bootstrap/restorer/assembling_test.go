@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -162,12 +163,22 @@ func TestAssembling_TheNewestGenerationHeldWhole(t *testing.T) {
 		later = later.Add(time.Hour)
 		require.NoError(t, os.Chtimes(uploaded, later, later))
 		f.logs.Reset()
+		before := f.r.reads
 		for range 2 {
 			got, err = f.r.Assembling(p.key.Public())
 			require.NoError(t, err, name)
 			require.Equal(t, ids.KeyID(chain[0].KeyID), got, name)
 		}
 		require.Equal(t, 1, strings.Count(f.logs.String(), "is not the one its generation's record names"), name)
+		// A file shorter than its record says is still arriving, or was cut
+		// short: it is not read at all. One of the right length is read,
+		// once.
+		if name == "in part" {
+			require.Equal(t, before, f.r.reads, "a bundle that is here in part was read")
+			require.Contains(t, f.logs.String(), "the seal record names")
+		} else {
+			require.Equal(t, before+1, f.r.reads, "a damaged bundle is read once for the file as it is")
+		}
 	}
 	// A bundle that cannot be read is not whole either.
 	require.NoError(t, os.WriteFile(uploaded, blob, 0o644))
@@ -185,9 +196,11 @@ func TestAssembling_TheNewestGenerationHeldWhole(t *testing.T) {
 		require.NoError(t, os.Chmod(uploaded, 0o644))
 	}
 	// What is not there, and what is no file, has no digest.
-	_, _, err = f.r.digest(filepath.Join(f.bundles, "absent.genome"))
+	_, _, err = f.r.digest(filepath.Join(f.bundles, "absent.genome"), 1)
 	require.ErrorIs(t, err, os.ErrNotExist)
-	_, _, err = f.r.digest(f.bundles)
+	dir, err := os.Stat(f.bundles)
+	require.NoError(t, err)
+	_, _, err = f.r.digest(f.bundles, dir.Size())
 	require.Error(t, err)
 	// Whole again, it is named again.
 	later = later.Add(time.Hour)
@@ -265,4 +278,64 @@ func TestHTTP_OutboxRecordsAreServedAndBundlesAreNot(t *testing.T) {
 	require.NoError(t, os.Mkdir(filepath.Join(f.bundles, sentinel.RecordName(5)), 0o755))
 	status, _ = get(sentinel.RecordName(5), "s3cret")
 	require.Equal(t, http.StatusInternalServerError, status)
+}
+
+// A bundle is read whole once for the file as it is, however many ask at
+// once, and the restore loop's scan does not wait for the reading: a key
+// that arrives while a large bundle is read is not kept from its restore.
+func TestWhole_ABundleIsReadOnceAndTheScanDoesNotWaitForIt(t *testing.T) {
+	f := newFixture(t)
+	p := newPrimary(t, f.bundles)
+	chain := p.seal(1)
+	started, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	f.r.identify = func(path string) (bundle.Identity, error) {
+		once.Do(func() { close(started) })
+		<-release
+		return bundle.Identify(path)
+	}
+	answers := make(chan sentinel.WholeGeneration, 3)
+	for range 3 {
+		go func() {
+			whole, _, _ := f.r.Whole(p.key.Public())
+			answers <- whole
+		}()
+	}
+	<-started
+	scanned := make(chan map[string]string, 1)
+	go func() { scanned <- f.r.scan() }()
+	select {
+	case found := <-scanned:
+		require.Contains(t, found, chain[0].KeyID)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the scan waited for the reading of a bundle")
+	}
+	close(release)
+	for range 3 {
+		require.Equal(t, chain[0].KeyID, (<-answers).KeyID)
+	}
+	reads := func() int {
+		f.r.scanMu.Lock()
+		defer f.r.scanMu.Unlock()
+		return f.r.reads
+	}
+	require.Equal(t, 1, reads(), "three questions at once read the bundle once")
+	whole, ok, err := f.r.Whole(p.key.Public())
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, chain[0].KeyID, whole.KeyID)
+	require.Equal(t, 1, reads(), "a bundle that has not changed was read again")
+
+	// A reading that does not come back — here it panics — lets those who
+	// wait for it go, and the file is read again by the next who asks.
+	later := time.Now().Add(time.Hour)
+	require.NoError(t, os.Chtimes(filepath.Join(f.bundles, chain[0].Bundle), later, later))
+	f.r.identify = func(string) (bundle.Identity, error) { panic("the disk went away") }
+	require.Panics(t, func() { _, _, _ = f.r.Whole(p.key.Public()) })
+	f.r.identify = bundle.Identify
+	whole, ok, err = f.r.Whole(p.key.Public())
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, chain[0].KeyID, whole.KeyID)
+	require.Equal(t, 3, reads())
 }
