@@ -335,21 +335,18 @@ func TestPolicyV3WhatTheRulesAllow(t *testing.T) {
 	}
 }
 
-// A release authority that is one authority does not carry out a policy
-// that names custodians: it says so when it is wired, before it watches
-// anything.
-func TestOneAuthorityDoesNotCarryOutACustodyPolicy(t *testing.T) {
-	d := newDrill(t)
-	p := d.policy()
-	p.Schema, p.Signature = "", nil
-	p.Custody = custodyOf(t, 2, 3, 1)
-	signed, err := Sign(p, d.operator)
-	must(t, err)
-	if _, err := d.executor(signed); err == nil || !strings.Contains(err.Error(), "policy serial 7 names custodians, 2 of 3 (ADR 0042): it is carried out by them") {
-		t.Fatalf("an executor under a custody policy: %v", err)
+// A policy that names custodians is not carried out by one release
+// authority with an escrow key, and says so (the release authority that
+// is none of them is refused when it is wired: custodian_test.go).
+func TestOneAuthorityIsNotACustodyPolicysAuthority(t *testing.T) {
+	pPub, _ := operatorKey(t)
+	p := testPolicy(pPub)
+	if err := p.OneAuthority(); err != nil {
+		t.Fatalf("a policy of one authority: %v", err)
 	}
-	if n := len(d.audit.Events()); n != 0 {
-		t.Fatalf("%d audit events: the refusal recorded something", n)
+	p.Custody = custodyOf(t, 2, 3, 1)
+	if err := p.OneAuthority(); err == nil || !strings.Contains(err.Error(), "names custodians, 2 of 3 (ADR 0042): it is carried out by them") {
+		t.Fatalf("a custody policy: %v", err)
 	}
 }
 

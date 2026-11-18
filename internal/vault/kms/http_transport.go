@@ -175,6 +175,36 @@ func (t *HTTPTransport) FetchRestoreReceipt(ctx context.Context, endpoint string
 	return s, nil
 }
 
+// FetchOutboxFile fetches one of the sentinel's records or shares files
+// that the destination holds in its copy of the primary's outbox: GET
+// <endpoint>/v1/genome/outbox?name=<name> (ADR 0042, decision 6). The
+// bytes come as they stand there, unverified: they authenticate
+// themselves, and the caller holds them to that. A destination that holds
+// no such file answers 404, returned as an Operational error.
+func (t *HTTPTransport) FetchOutboxFile(ctx context.Context, endpoint, name string) ([]byte, error) {
+	return t.do(ctx, http.MethodGet, joinEndpoint(endpoint, "/v1/genome/outbox")+"?name="+url.QueryEscape(name), nil)
+}
+
+// FetchAssembling asks a destination that takes a genome key in
+// custodians' shares which key it last said it is assembling: GET
+// <endpoint>/v1/crosscloud/custody. The answer is not attested: it tells
+// a custodian that is waiting whether to come again with a handshake,
+// whose answer is. Empty when the destination has named none yet.
+func (t *HTTPTransport) FetchAssembling(ctx context.Context, endpoint string) (ids.KeyID, error) {
+	body, err := t.do(ctx, http.MethodGet, joinEndpoint(endpoint, "/v1/crosscloud/custody"), nil)
+	if err != nil {
+		return "", err
+	}
+	var view struct {
+		Assembling ids.KeyID `json:"assembling"`
+	}
+	if err := json.Unmarshal(body, &view); err != nil {
+		return "", shared_errors.Structural(shared_errors.CodeFieldValueInvalid,
+			"kms.HTTPTransport.FetchAssembling: the destination's answer does not decode", err)
+	}
+	return view.Assembling, nil
+}
+
 // postJSON is the shared POST + classified-error helper.
 func (t *HTTPTransport) postJSON(ctx context.Context, url string, body []byte) ([]byte, error) {
 	return t.do(ctx, http.MethodPost, url, body)

@@ -164,6 +164,10 @@ func NewCoordinator(cfg Config) (*Coordinator, error) {
 	}, nil
 }
 
+// SigningKeyID is the ID of the key this authority signs its handshakes
+// and tokens under: what a destination and a failover policy know it by.
+func (c *Coordinator) SigningKeyID() ids.KeyID { return c.signingKID }
+
 // Suites returns the policy the Coordinator offers and accepts suites under.
 func (c *Coordinator) Suites() SuitePolicy { return c.suites }
 

@@ -174,6 +174,17 @@ func CheckShares(dir string, rec SealRecord) (escrow.Shares, error) {
 	if err != nil {
 		return escrow.Shares{}, err
 	}
+	return CheckSharesBytes(rec, raw)
+}
+
+// CheckSharesBytes is CheckShares for a shares file that is not in the
+// outbox yet: one that came from another holder, held to the record
+// before it is taken in.
+func CheckSharesBytes(rec SealRecord, raw []byte) (escrow.Shares, error) {
+	c := rec.Custody
+	if c == nil {
+		return escrow.Shares{}, fmt.Errorf("sentinel: generation %d's key is escrowed to one authority, not held in shares", rec.Generation)
+	}
 	doc, err := escrow.ParseShares(raw)
 	if err != nil {
 		return escrow.Shares{}, err

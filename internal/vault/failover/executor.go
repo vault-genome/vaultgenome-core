@@ -67,12 +67,22 @@ type Config struct {
 	Poll        time.Duration
 	ConfirmWait time.Duration
 	Log         *slog.Logger
+	// Standby reads, from a standby under custody, which key it is
+	// assembling and the records this custodian's copy of the outbox
+	// lacks (ADR 0042, decision 6). Required under a policy that names
+	// custodians, where Escrow is this custodian's escrow key; unused
+	// otherwise.
+	Standby StandbyReader
 }
 
-// Executor carries out one failover policy.
+// Executor carries out one failover policy: as the one release authority
+// it names, or, under a policy that names custodians, as one of them.
 type Executor struct {
 	cfg Config
 	log *slog.Logger
+	// me is this authority's place among the policy's custodians; nil
+	// under a policy of one authority.
+	me *Custodian
 }
 
 // New checks the policy is well formed and not spent. Whether it still
@@ -101,8 +111,19 @@ func wire(cfg Config) (*Executor, error) {
 	if err := cfg.Policy.validate(); err != nil {
 		return nil, err
 	}
-	if err := cfg.Policy.OneAuthority(); err != nil {
-		return nil, err
+	var me *Custodian
+	if cfg.Policy.Custody != nil {
+		switch {
+		case cfg.Standby == nil:
+			return nil, errors.New("failover: under a policy that names custodians the standby is read as well as released to: what it is assembling, and the records a custodian's copy lacks")
+		case cfg.Policy.ContinuesChain():
+			return nil, fmt.Errorf("failover: policy serial %d names custodians and the standby's own sentinel; the custodians' record of the chain a standby continues is a later step of ADR 0042's plan, and this build carries out the failover only", cfg.Policy.Serial)
+		}
+		m, err := cfg.Policy.custodianOf(cfg.Escrow.PublicKey(), cfg.Coordinator.SigningKeyID())
+		if err != nil {
+			return nil, err
+		}
+		me = &m
 	}
 	if cfg.Policy.PinsPrimary() && cfg.Primary == nil {
 		return nil, fmt.Errorf("failover: the policy pins the primary's %s TEE, and no verifier for it was given", cfg.Policy.Primary.Kind)
@@ -114,6 +135,7 @@ func wire(cfg Config) (*Executor, error) {
 	return &Executor{
 		cfg: cfg,
 		log: cfg.Log.With(slog.Uint64("policy_serial", cfg.Policy.Serial), slog.String("sentinel", sid)),
+		me:  me,
 	}, nil
 }
 
@@ -157,7 +179,13 @@ type decidedPayload struct {
 
 // Failover acts on a trigger: choose the genome, record the decision,
 // release its escrowed key to the standby, confirm the standby's receipt.
+//
+// Under a policy that names custodians it is custodianFailover: this
+// custodian's share of the key the standby is assembling, and no key.
 func (e *Executor) Failover(ctx context.Context, t Trigger) (Report, error) {
+	if e.me != nil {
+		return e.custodianFailover(ctx, t)
+	}
 	p := e.cfg.Policy
 	_, sid := p.Sentinel()
 	evidence := sha256.Sum256(t.Evidence)
@@ -311,8 +339,11 @@ type Report struct {
 	// the failover, declined on the record (ADR 0041).
 	Continued      *ContinuationReport   `json:"continued,omitempty"`
 	StandbyTrigger *StandbyTriggerReport `json:"standby_trigger,omitempty"`
-	SetAside       []sentinel.Rejected   `json:"set_aside,omitempty"`
-	Ignored        []string              `json:"ignored,omitempty"`
+	// Custody is this authority's part when it is one of the policy's
+	// custodians (ADR 0042): its share, and the releases the key came from.
+	Custody  *CustodyReport      `json:"custody,omitempty"`
+	SetAside []sentinel.Rejected `json:"set_aside,omitempty"`
+	Ignored  []string            `json:"ignored,omitempty"`
 }
 
 // TriggerReport describes the trigger.

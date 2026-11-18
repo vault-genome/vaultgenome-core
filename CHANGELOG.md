@@ -135,6 +135,35 @@ given release can still open.
   moment of signing, and `GET /v1/genome/restores` shows the same.
   **`acp-bootstrap` is not given a policy yet.**
 
+- **A release authority can be one of a policy's custodians**
+  ([ADR 0042](docs/adr/0042-the-authority-is-a-set-of-custodians.md),
+  decisions 5 and 6; `internal/vault/failover`). Under a policy that names
+  custodians the executor finds its own place among them by its escrow
+  key, and is refused when it is none of them or signs under another's
+  key. It watches the primary and decides as one authority does — the
+  trigger, the policy's window, the operator's stop — and records
+  `FAILOVER_DECIDED` before anything moves. What it then releases is its
+  share of the key the standby says, under its chip's quote, that it is
+  assembling, after that generation has passed the custodian's own
+  checks: the seal record in the verified chain of its copy of the
+  outbox, no newer than the sentinel's last word, sealed before the
+  cutoff and within the policy's bound, under the primary's chip when the
+  policy pins it, dealt to the policy's custodians, and its own share
+  valid. A copy that is behind takes the seal records and the shares it
+  lacks from the standby, and a later word of the sentinel if the standby
+  holds one, each held to the sentinel's key first; no bundle travels to a
+  custodian. A share that does not check is not released and is put on
+  the custodian's record (`CUSTODY_FAULT`). The custodian then confirms
+  the standby's receipt against its own release, and its report says
+  which releases the key was assembled from and whether its share was
+  one of them. One policy serial performs one failover for a custodian as
+  for one authority. Proven in one process: the primary and a custodian
+  lost, the two that remain give the key and the standby restores the
+  last generation sealed before the intrusion, EXACT; one custodian alone
+  gives nothing; with three alive one share is not needed; a copy a
+  generation behind catches up; the operator's stop at two of three stops
+  the release. **`sagvd failover` does not start a custodian yet.**
+
 - **Which generation: the destination says which key it is assembling,
   under its chip's quote, and a custodian releases its share of that
   key**

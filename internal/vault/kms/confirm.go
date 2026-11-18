@@ -95,10 +95,40 @@ func FindAuthorizedRelease(events []audit_event.AuditEvent, decisionID ids.Decis
 // ExpectedGenome is the genome the operator released the key for, read
 // from the bundle they hold. With it, ConfirmRestore also requires the
 // destination to have restored exactly that genome.
+//
+// A custodian holds the sentinel's signed record of a generation and not
+// its bundle (ADR 0042): it expects the bundle and the payload the record
+// names and leaves TreeSHA256 empty, which is then not compared. The
+// bundle's digest is always required: it is what says which genome.
 type ExpectedGenome struct {
 	BundleSHA256  string // hex, of the bundle file
 	PayloadSHA256 string // "sha256:<hex>", from its header
-	TreeSHA256    string // hex: tree.Digest(tree.Files(header))
+	TreeSHA256    string // hex: tree.Digest(tree.Files(header)); may be empty
+}
+
+// FindAuthorizedReleaseOf is FindAuthorizedRelease for a decision under
+// which more than one release was made: it returns the latest that
+// released kid, or a share of it. A custodian may release its shares of
+// more than one generation under one decision (ADR 0042, decision 6), and
+// confirms the restore of the one that was assembled.
+func FindAuthorizedReleaseOf(events []audit_event.AuditEvent, decisionID ids.DecisionID, kid ids.KeyID) (AuthorizedRelease, error) {
+	for i := len(events) - 1; i >= 0; i-- {
+		if events[i].Kind != audit_event.KindKeyReleaseAuthorized {
+			continue
+		}
+		rel, err := FindAuthorizedRelease(events[i:i+1], decisionID)
+		if err != nil {
+			if shared_errors.Is(err, shared_errors.CategoryAuthority) {
+				continue // a release of another decision
+			}
+			return AuthorizedRelease{}, err
+		}
+		if slices.Contains(rel.KeyIDs, kid) {
+			return rel, nil
+		}
+	}
+	return AuthorizedRelease{}, shared_errors.Authority(shared_errors.CodeRequiredFieldMissing,
+		fmt.Sprintf("kms.FindAuthorizedReleaseOf: the audit log records no authorized release of key %q for decision %q", kid, decisionID), nil)
 }
 
 // ConfirmRequest asks for a released genome's restore to be confirmed.
@@ -199,6 +229,10 @@ func (c *Coordinator) ConfirmRestore(ctx context.Context, req ConfirmRequest) (C
 		return ConfirmResult{}, shared_errors.Authority(shared_errors.CodeAttestationDenied,
 			fmt.Sprintf("kms.ConfirmRestore: key %q was not released under decision %q", req.KeyID, rel.DecisionID), nil)
 	}
+	if e := req.Expect; e != nil && (e.BundleSHA256 == "" || e.PayloadSHA256 == "") {
+		return ConfirmResult{}, shared_errors.Structural(shared_errors.CodeRequiredFieldMissing,
+			"kms.ConfirmRestore: an expected genome names its bundle and its payload", nil)
+	}
 	share, err := rel.share(req.KeyID)
 	if err != nil {
 		return ConfirmResult{}, err
@@ -255,6 +289,9 @@ func (c *Coordinator) ConfirmRestore(ctx context.Context, req ConfirmRequest) (C
 			{"payload_sha256", rc.PayloadSHA256, e.PayloadSHA256},
 			{"tree_sha256", rc.TreeSHA256, e.TreeSHA256},
 		} {
+			if m.field == "tree_sha256" && m.want == "" {
+				continue // expected by one who holds the record and not the bundle
+			}
 			if m.got != m.want {
 				return ConfirmResult{}, shared_errors.Integrity(shared_errors.CodeAttestationDenied,
 					fmt.Sprintf("kms.ConfirmRestore: the destination restored %s %s, the operator's genome has %s", m.field, m.got, m.want), nil)

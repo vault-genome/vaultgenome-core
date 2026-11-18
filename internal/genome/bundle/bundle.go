@@ -152,6 +152,17 @@ func NewKeyID(payloadSHA256 string, generation uint64, dek []byte) string {
 // IsKeyID reports whether kid has the form NewKeyID gives a genome DEK.
 func IsKeyID(kid string) bool { return keyIDRE.MatchString(kid) }
 
+// GenerationOf returns the generation a genome key's ID names; false for
+// what is not such an ID.
+func GenerationOf(kid string) (uint64, bool) {
+	m := keyIDRE.FindStringSubmatch(kid)
+	if m == nil {
+		return 0, false
+	}
+	g, err := strconv.ParseUint(m[2], 10, 64)
+	return g, err == nil
+}
+
 // CheckKey refuses a DEK that is not the one kid names. The key ID
 // carries the key's tag, so a wrong key file is caught before it opens,
 // releases or registers anything.
