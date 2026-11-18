@@ -25,6 +25,18 @@ given release can still open.
 
 ### Added
 
+- **A kit for the release by two custodians, and its dry run**
+  ([ADR 0042](docs/adr/0042-the-authority-is-a-set-of-custodians.md),
+  step 9; `scripts/hardware-test/authority-quorum`). Five machines — the
+  primary, three custodians and the standby — and three runs: the
+  primary and a custodian lost at once, two custodians each deciding and
+  each releasing a share, the restore under its gate; one custodian
+  alone, which gives no key; and a standby two generations behind with
+  a custodian whose copy of the outbox has lost its oldest record, where
+  nothing that opens what the standby holds is destroyed and that
+  generation comes back. `dry-run.sh` runs the machines' own scripts as
+  processes of one workstation, with a simulated TEE, and holds the
+  record to the kit's checks. The kit has not run on real chips yet.
 - **The release of a genome key by two of three custodians, modelled
   before it is built**
   ([ADR 0042](docs/adr/0042-the-authority-is-a-set-of-custodians.md),

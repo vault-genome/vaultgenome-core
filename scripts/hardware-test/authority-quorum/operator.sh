@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The authority-quorum kit's OPERATOR: what a person of the organisation
+# does, where the kit is run from and on none of the five machines. The
+# operator's key signs the policy and the stop list; no custodian holds
+# it.
+#
+#   operator.sh keys <dir> <acpctl> <keygen>
+#       the operator's key; a stop list that stops nothing; and the
+#       deployment's transport material — the standby's TLS pair, the
+#       client pair the custodians reach it with, their CA and the token.
+#       Transport only: what a custodian releases, and to whom, rests on
+#       signatures and on the chips' reports, not on these.
+#
+#   operator.sh policy <dir> <acpctl> <tee kind> <gate> <silence>
+#       signs the failover policy from what the machines handed over, read
+#       from <dir>/in: custodian-{1,2,3}/identity.json, endpoint and place;
+#       standby/destination.json; primary/sentinel.pem and
+#       sentinel-identity.json. Three custodians, a threshold of two.
+#       Writes <dir>/failover.json and <dir>/failover-verify.txt, and —
+#       when the custodians handed over certificates for their answers —
+#       <dir>/word-cas.pem.
+set -euo pipefail
+CMD="${1:?usage: operator.sh keys|policy <dir> ...}"
+OP="${2:?usage: operator.sh keys|policy <dir> ...}"
+ACPCTL="${3:?the path of acpctl}"
+j() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(eval(sys.argv[2], {"d": d}))' "$1" "$2"; }
+
+case "$CMD" in
+keys)
+  KEYGEN="${4:?the path of keygen}"
+  mkdir -p "$OP/transport"
+  "$ACPCTL" stop keygen --out "$OP/operator.seed" --pub "$OP/operator.pem" > /dev/null
+  "$ACPCTL" stop issue --key "$OP/operator.seed" --kid operator-1 --serial 1 --out "$OP/stop.json" > /dev/null
+  "$KEYGEN" -out "$OP/tree" -quiet
+  cp "$OP/tree/sagvd/tls/server.crt" "$OP/tree/sagvd/tls/server.key" "$OP/tree/shared/tls/ca.crt" \
+     "$OP/tree/acp-compute/tls/client.crt" "$OP/tree/acp-compute/tls/client.key" "$OP/transport/"
+  head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$OP/transport/xcc_token"
+  chmod 600 "$OP/operator.seed" "$OP/transport/server.key" "$OP/transport/client.key" "$OP/transport/xcc_token"
+  ;;
+policy)
+  # (No apostrophe in these: bash 3.2, which macOS still ships, reads one inside a quoted expansion as a quote.)
+  KIND="${4:?the TEE kind of the machines}"
+  GATE="${5:?the gate verdict the receipt must carry}"
+  SILENCE="${6:?how long a silent heartbeat is a loss}"
+  IN="$OP/in"
+  PMEAS="$(j "$IN/primary/sentinel-identity.json" 'd["measurement_hex"]')"
+  DEST="$(j "$IN/standby/destination.json" 'd["endpoint"]')"
+  DMEAS="$(j "$IN/standby/destination.json" 'd["measurement_hex"]')"
+  args=(failover issue --key "$OP/operator.seed" --kid operator-1 --serial 1
+    --sentinel-pub "$IN/primary/sentinel.pem" --primary-kind "$KIND" --primary-measurement "$PMEAS"
+    --standby-kind "$KIND" --standby-endpoint "$DEST" --standby-measurement "$DMEAS"
+    --heartbeat-timeout "$SILENCE" --no-compromise-trigger --stopped-grace 60s --require-gate "$GATE"
+    --threshold 2 --retain-generations 2
+    --reason "authority-quorum drill: the primary and one custodian are lost at once; two custodians each decide and each release a share, and the standby assembles the key")
+  if [ "$KIND" = simulated ]; then
+    # A simulated primary's reports are verified under the key its identity names.
+    j "$IN/primary/sentinel-identity.json" 'd["attestor_public_key_pem"]' > "$OP/primary-attestor.pem"
+    args+=(--primary-attestor-pub "$OP/primary-attestor.pem")
+  fi
+  : > "$OP/word-cas.pem"
+  for i in 1 2 3; do
+    args+=(--custodian "identity=$IN/custodian-$i/identity.json,endpoint=$(cat "$IN/custodian-$i/endpoint"),place=$(cat "$IN/custodian-$i/place")")
+    [ ! -s "$IN/custodian-$i/word.crt" ] || cat "$IN/custodian-$i/word.crt" >> "$OP/word-cas.pem"
+  done
+  [ -s "$OP/word-cas.pem" ] || rm -f "$OP/word-cas.pem"
+  "$ACPCTL" "${args[@]}" --out "$OP/failover.json" > "$OP/failover-issue.txt"
+  "$ACPCTL" failover verify --in "$OP/failover.json" --pubkey "$OP/operator.pem" --kid operator-1 > "$OP/failover-verify.txt"
+  ;;
+*) echo "operator.sh: keys or policy; got $CMD" >&2; exit 2 ;;
+esac

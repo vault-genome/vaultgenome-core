@@ -1,0 +1,256 @@
+#!/bin/bash
+# Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The authority-quorum kit's CUSTODIAN (machines R1, R2, R3): a release
+# host that is one of the policy's three custodians (ADR 0042). It holds
+# no key of a generation: for each one the sentinel deals it a share, in an
+# envelope to a key this machine made and named in its word.
+#
+# It makes every key it has on itself: its signing and audit keys, and its
+# escrow key of the policy, sealed to its chip. It hands the operator what
+# `sagvd identity` prints, and where it answers the sentinel. Under the
+# operator's policy it then runs `sagvd failover`, which is everything a
+# custodian does:
+#
+#   - between failovers it takes each share, holds it to the seal record,
+#     says so in a word its chip quotes, and destroys the keys the policy
+#     no longer has it keep — each only on the standby's word, under the
+#     standby's chip, that it holds a later generation whole;
+#   - when the primary falls silent it decides by itself, and releases its
+#     own share to the standby.
+#
+# The custodians named in handoff/lost-with-the-primary are lost with the
+# primary, at the same moment, the same way: no shutdown.
+#
+# vg-mode=behind, custodian 2: once told (handoff/trim), its copy of the
+# outbox loses the record of generation 0 and does not get it back — what
+# whoever can write to the copy could do. It must still hold the key, and
+# still release its share.
+set -u
+if [ -z "${VG_WHERE:-}" ]; then
+  # A Confidential VM of the run: what it is, is in its metadata.
+  attr() { curl -s -H "Metadata-Flavor: Google" "http://metadata.google.internal/computeMetadata/v1/instance/attributes/$1"; }
+  export VG_WHERE=cloud VG_H=/root VG_BIN=/usr/local/bin VG_TEE=gcp-sev-snp
+  # shellcheck disable=SC2034  # BUCKET is read by common.sh's gcs_get and gcs_put
+  BUCKET=$(attr vg-bucket); VG_MODE=$(attr vg-mode); VG_INDEX=$(attr vg-index)
+  attr vg-common > /root/common.sh
+  # shellcheck source=/dev/null
+  . /root/common.sh
+  attr vg-lib > /root/lib.sh; LIB=/root/lib.sh
+  VG_ADDR=$(md network-interfaces/0/ip)
+  VG_PORTS="9443 9080 9081 8444"
+else
+  LIB="$(cd "$(dirname "$0")" && pwd)/lib.sh"
+fi
+LEG="custodian-$VG_INDEX"; OUT="$VG_H/out"; COPY="$VG_H/copy"; S="$VG_H/secrets"
+mkdir -p "$OUT" "$COPY" "$VG_H/vcek-cache" "$VG_H/transport"; cd "$VG_H"
+exec > >(tee -a "$VG_H/console.log") 2>&1
+# shellcheck source=lib.sh
+. "$LIB"
+trap 'finish FAILED' ERR
+set -eE
+read -r VAULT_PORT API_PORT HEALTH_PORT WORD_PORT <<< "$VG_PORTS"
+KID="custodian-$VG_INDEX"
+
+step "inputs (mode: $VG_MODE, custodian $VG_INDEX)"
+if [ "$VG_WHERE" = cloud ]; then
+  for b in sagvd acpctl keygen; do gcs_get "in/$b" "/usr/local/bin/$b" && chmod +x "/usr/local/bin/$b"; done
+  gcs_get in/amd-milan-cert_chain.pem /root/amd-milan-cert_chain.pem
+  { echo "instance=$(md name)"; echo "zone=$(md zone | awk -F/ '{print $NF}')"; echo "machine=$(md machine-type | awk -F/ '{print $NF}')"; } > "$OUT/metadata.txt"
+  { uname -a; lscpu | head -20; } > "$OUT/system.txt" 2>&1
+fi
+
+step "this machine's own keys (keygen): nothing of them leaves it but public halves"
+"$VG_BIN/keygen" -out "$S" -quiet
+
+step "configfs-tsm (the chip's reports)"
+tsm "$OUT/tsm.txt"
+
+step "sagvd on this chip: its identity; its escrow key of the policy made here and sealed to it"
+[ "$VG_TEE" = simulated ] || head -c 48 /dev/zero > "$VG_H/peer.meas"
+export S KID VAULT_PORT API_PORT HEALTH_PORT
+python3 - <<'PY'
+import json, os
+S, H, TEE, KID = os.environ["S"], os.environ["VG_H"], os.environ["VG_TEE"], os.environ["KID"]
+tee = {"workload_descriptor": "sagvd-custodian-v1"}
+if TEE == "simulated":
+    tee.update({"seed_path": S + "/sagvd/tee_seed", "insecure_simulation": True,
+                "peer": {"public_key_path": S + "/sagvd/peer_worker_pubkey", "measurement_path": S + "/sagvd/peer_worker_measurement"}})
+else:
+    tee.update({"provider": TEE, "peer": {"provider": TEE, "measurement_path": H + "/peer.meas",
+                "amd_cert_chain_path": H + "/amd-milan-cert_chain.pem", "vcek_cache_dir": H + "/vcek-cache"}})
+c = {"vault": {"listen_address": "127.0.0.1:" + os.environ["VAULT_PORT"],
+               "tls": {"enabled": True, "server_cert": S + "/sagvd/tls/server.crt", "server_key": S + "/sagvd/tls/server.key", "client_cas": S + "/shared/tls/ca.crt"}},
+     "http_api": {"listen_address": "127.0.0.1:" + os.environ["API_PORT"], "bearer_token_file": S + "/sagvd/api_token"},
+     "tee": tee,
+     "keys": {"authority_signing": {"kid": KID, "seed_path": S + "/sagvd/authority_signing_seed"},
+              "audit_signing": {"kid": KID + "-audit", "seed_path": S + "/sagvd/audit_signing_seed"},
+              "session_sealing": {"kid": "session-sealing-demo", "material_path": S + "/shared/sealing.key"}},
+     "workers": {"registry_path": S + "/shared/workers.json"},
+     "health": {"listen_address": "127.0.0.1:" + os.environ["HEALTH_PORT"]}, "log": {"level": "info", "format": "json"}}
+json.dump(c, open(H + "/sagvd-base.json", "w"), indent=2)
+PY
+if [ "$VG_WHERE" = cloud ]; then
+  sagvd seal-keys -config "$VG_H/sagvd-base.json" > "$OUT/seal-keys.json" 2> "$OUT/seal-keys.err"
+  note "seal-keys exit=$? sealed=$(python3 -c 'import json,sys;print(",".join(e["name"] for e in json.load(open(sys.argv[1]))["sealed"]))' "$OUT/seal-keys.json" 2>/dev/null)"
+  sagvd identity -config "$VG_H/sagvd-base.json" > "$VG_H/identity-0.json" 2> "$OUT/identity-0.err"
+  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); open(sys.argv[2],"wb").write(bytes.fromhex(d["tee_measurement_hex"]))' "$VG_H/identity-0.json" "$VG_H/peer.meas"
+fi
+"$VG_BIN/sagvd" escrow-provision -config "$VG_H/sagvd-base.json" -out "$VG_H/escrow.sealed" -pub "$VG_H/escrow.pem" \
+  > "$OUT/escrow-provision.json" 2> "$OUT/escrow-provision.err"
+note "escrow-provision exit=$? escrow_key=$(json "$OUT/escrow-provision.json" 'd["escrow_key"]') sealed to $(json "$OUT/escrow-provision.json" 'd["tee"]')"
+
+step "wait for the operator's key and stop list, the way to the standby, and the standby itself"
+for f in operator.pem stop.json; do await "handoff/operator/$f" "$VG_H/$f" 1200; done
+for f in client.crt client.key ca.crt xcc_token; do await "handoff/operator/transport/$f" "$VG_H/transport/$f" 1200; done
+chmod 600 "$VG_H/transport/client.key" "$VG_H/transport/xcc_token"
+await handoff/standby/destination.json "$VG_H/destination.json" 3600 || { echo "no hand-off from the standby"; false; }
+cp "$VG_H/destination.json" "$OUT/destination-handoff.json"
+DEST=$(json "$VG_H/destination.json" 'd["endpoint"]'); DMEAS=$(json "$VG_H/destination.json" 'd["measurement_hex"]')
+note "standby endpoint=$DEST measurement=$DMEAS"
+
+step "the custodian's configuration: a key for each share, an answer for the sentinel, the standby pinned, the operator's stop"
+WORD_URL="http://$VG_ADDR:$WORD_PORT"
+if [ "$VG_WHERE" = cloud ]; then
+  # Off the loopback the word is answered under TLS: a certificate of this
+  # machine's own, for its address, which the sentinel is given.
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 7 -subj "/CN=$KID" \
+    -addext "subjectAltName=IP:$VG_ADDR" -keyout "$VG_H/word.key" -out "$VG_H/word.crt" 2> "$OUT/word-cert.err"
+  chmod 600 "$VG_H/word.key"
+  WORD_URL="https://$VG_ADDR:$WORD_PORT"
+fi
+export DEST DMEAS WORD_PORT
+python3 - <<'PY'
+import json, os
+H, TEE, DMEAS = os.environ["VG_H"], os.environ["VG_TEE"], os.environ["DMEAS"]
+cloud = os.environ["VG_WHERE"] == "cloud"
+d = json.load(open(H + "/destination.json"))
+if TEE == "simulated":
+    open(H + "/standby_attestor.pem", "w").write(d["attestor_public_key_pem"])
+    verifier = {"provider": "simulated", "attestor_pubkey_path": H + "/standby_attestor.pem", "expected_measurement_hex": DMEAS}
+else:
+    verifier = {"provider": TEE, "expected_measurement_hex": DMEAS, "amd_cert_chain_path": H + "/amd-milan-cert_chain.pem", "vcek_cache_dir": H + "/vcek-cache"}
+json.dump({"verifiers": [verifier]}, open(H + "/verifiers.json", "w"), indent=2)
+json.dump({"version": "quorum-policy-v1", "allowed": {TEE: [DMEAS]}}, open(H + "/allow.json", "w"))
+c = json.load(open(H + "/sagvd-base.json"))
+custody = {"keys_dir": H + "/share-keys", "listen_address": ("0.0.0.0:" if cloud else "127.0.0.1:") + os.environ["WORD_PORT"]}
+if cloud:
+    custody["tls"] = {"enabled": True, "server_cert": H + "/word.crt", "server_key": H + "/word.key"}
+c["crosscloud"] = {"enabled": True, "policy_version": "quorum-policy-v1", "audit_log_path": H + "/xcc-audit.db",
+    "operator_stop": {"kid": "operator-1", "public_key_path": H + "/operator.pem", "list_path": H + "/stop.json"},
+    "key_escrow_path": H + "/escrow.sealed", "custody": custody,
+    "policy_allow_list_path": H + "/allow.json", "verifier_registry_path": H + "/verifiers.json",
+    "transport_bearer_token": open(H + "/transport/xcc_token").read().strip(), "request_timeout_seconds": 120 if cloud else 10,
+    "transport_tls": {"enabled": True, "client_cert": H + "/transport/client.crt", "client_key": H + "/transport/client.key",
+                      "ca_bundle": H + "/transport/ca.crt", "server_name": "localhost"}}
+if TEE == "simulated":
+    c["crosscloud"]["insecure_simulated_destinations"] = True
+json.dump(c, open(H + "/sagvd.json", "w"), indent=2)
+PY
+if [ "$VG_WHERE" = cloud ]; then
+  sagvd seal-keys -config "$VG_H/sagvd.json" > "$OUT/seal-keys-2.json" 2> "$OUT/seal-keys-2.err"
+  note "seal-keys (custodian's configuration) exit=$?"
+fi
+cp "$VG_H/verifiers.json" "$OUT/verifiers.json"; cp "$VG_H/allow.json" "$OUT/allow.json"
+"$VG_BIN/sagvd" identity -config "$VG_H/sagvd.json" > "$OUT/identity.json" 2> "$OUT/identity.err"
+note "custodian $VG_INDEX: kid=$(json "$OUT/identity.json" 'd["authority_kid"]') escrow key=$(json "$OUT/identity.json" 'd["key_escrow_tag"]') storage=$(json "$OUT/identity.json" 'd.get("key_escrow_storage")') measurement=$(json "$OUT/identity.json" 'd["tee_measurement_hex"]') word at $WORD_URL"
+python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["audit_public_key_pem"],end="")' "$OUT/identity.json" > "$VG_H/audit.pem"
+
+step "hand the operator what the policy names this custodian by: its identity, and where it answers the sentinel"
+put "$OUT/identity.json" "handoff/$LEG/identity.json"
+[ "$VG_WHERE" != cloud ] || put "$VG_H/word.crt" "handoff/$LEG/word.crt"
+put_str "handoff/$LEG/endpoint" "$WORD_URL"
+
+step "wait for the operator's policy"
+await handoff/operator/failover.json "$VG_H/failover.json" 3600 || { echo "no policy from the operator"; false; }
+cp "$VG_H/failover.json" "$OUT/failover-policy.json"
+
+step "this custodian's copy of the outbox: records and shares, and no bundle"
+( trap - ERR; set +e
+  while true; do
+    pull_into outbox/records.tgz "$COPY" "$(cat "$VG_H/leave-out" 2>/dev/null)"
+    sleep "$CYCLE"
+  done ) &
+PULL=$!
+
+step "sagvd failover: a custodian between failovers, and at one"
+"$VG_BIN/sagvd" failover -config "$VG_H/sagvd.json" -policy "$VG_H/failover.json" -outbox "$COPY" \
+  -poll "$POLL" -confirm-wait "$CONFIRM_WAIT" -ask-standby-every "$ASK_STANDBY" -report "$OUT/report.json" > "$VG_H/failover.log" 2>&1 &
+FAILOVER=$!
+
+step "wait until this custodian answers for its word"
+WORD_CA=(); [ "$VG_WHERE" != cloud ] || WORD_CA=(--cacert "$VG_H/word.crt")
+n=0; until curl -sf ${WORD_CA[@]+"${WORD_CA[@]}"} -o "$VG_H/word.json" "$WORD_URL/v1/custody/word"; do
+  n=$((n + 1)); [ "$n" -lt 300 ] || { echo "this custodian never answered for its word"; tail -5 "$VG_H/failover.log"; false; }
+  kill -0 "$FAILOVER" 2>/dev/null || { echo "sagvd failover ended before it answered"; tail -5 "$VG_H/failover.log"; false; }
+  sleep "$CYCLE"
+done
+cp "$VG_H/word.json" "$OUT/word-first.json"
+note "first word: seq=$(json "$OUT/word-first.json" 'd["seq"]') held=$(json "$OUT/word-first.json" 'len(d.get("held") or [])') attested by $(json "$OUT/word-first.json" 'd["attestation"]["kind"]')"
+put_str "progress/$LEG-answers" "$WORD_URL"
+
+# What this custodian has on its record so far, for whoever runs the kit:
+# shares held, keys destroyed, the newest generation of its copy.
+progress() {
+  "$VG_BIN/acpctl" audit query --audit "$VG_H/xcc-audit.db" --limit 0 --json > "$VG_H/progress.jsonl" 2>/dev/null || return 0
+  python3 - "$VG_H/progress.jsonl" "$COPY" > "$VG_H/progress.txt" <<'PY' || return 0
+import json, os, re, sys
+kinds = [json.loads(l)["kind"] for l in open(sys.argv[1]) if l.strip()]
+gens = sorted(int(m.group(1)) for m in (re.match(r"gen-(\d+)\.seal\.json$", n) for n in os.listdir(sys.argv[2])) if m)
+print("held=%d destroyed=%d faults=%d records=%s" % (kinds.count("KEY_SHARE_HELD"), kinds.count("KEY_SHARE_DESTROYED"), kinds.count("CUSTODY_FAULT"), ",".join(map(str, gens))))
+PY
+  put "$VG_H/progress.txt" "progress/$LEG.txt" 2>/dev/null || true
+}
+
+LOSE=no; TRIMMED=no
+is_lost_with_the_primary() { get handoff/lost-with-the-primary "$VG_H/lost-list" && grep -qw "$VG_INDEX" "$VG_H/lost-list"; }
+step "the custodian works until the failover is over — or until it is lost"
+set +e
+for _ in $(seq 1 36000); do
+  kill -0 "$FAILOVER" 2>/dev/null || break
+  progress
+  if [ "$VG_MODE" = behind ] && [ "$VG_INDEX" = 2 ] && [ "$TRIMMED" = no ] && get handoff/trim "$VG_H/trim"; then
+    # The copy loses its oldest record, and the replication does not bring
+    # it back.
+    echo '^gen-000000\.seal\.json$' > "$VG_H/leave-out"
+    sleep "$CYCLE"; sleep "$CYCLE"
+    rm -f "$COPY/gen-000000.seal.json"
+    TRIMMED=yes
+    note "trimmed at $(date -u +%H:%M:%SZ): gen-000000.seal.json taken out of this custodian's copy; the copy now holds $(cd "$COPY" && echo *)"
+    put_str "progress/$LEG-trimmed" "trimmed"
+  fi
+  if [ "$LOSE" = no ] && get handoff/lose-now "$VG_H/lose-now" && is_lost_with_the_primary; then
+    LOSE=yes
+    progress
+    note "to be lost with the primary: $(cat "$VG_H/progress.txt" 2>/dev/null)"
+    cp "$VG_H/failover.log" "$OUT/failover.log" 2>/dev/null
+    audit_out "$VG_H/xcc-audit.db" "$VG_H/audit.pem" "$KID-audit"
+    trap - ERR
+    finish LOST   # the evidence leaves first: this machine gets no other chance
+  fi
+  if [ "$LOSE" = yes ] && get handoff/lost "$VG_H/lost"; then
+    lost
+  fi
+  sleep "$CYCLE"
+done
+wait "$FAILOVER"; FCODE=$?
+set -e
+kill "$PULL" 2>/dev/null || true
+note "sagvd failover exit=$FCODE"
+cp "$VG_H/failover.log" "$OUT/failover.log" 2>/dev/null || true
+progress; note "at the end: $(cat "$VG_H/progress.txt" 2>/dev/null)"
+
+step "what this custodian holds now: its keys by name, its escrow key of the policy, its copy of the outbox"
+ls "$VG_H/share-keys" > "$OUT/share-keys.txt" 2>&1 || true
+"$VG_BIN/sagvd" identity -config "$VG_H/sagvd.json" > "$OUT/identity-after.json" 2> "$OUT/identity-after.err" || true
+note "escrow key of the policy after the run: $(json "$OUT/identity-after.json" 'd.get("key_escrow_storage")' 2>/dev/null)"
+ls "$COPY" > "$OUT/copy.txt" 2>&1 || true
+[ "$TRIMMED" = no ] || note "trimmed copy at the end: $(tr '\n' ' ' < "$OUT/copy.txt")"
+[ ! -s "$OUT/report.json" ] || note "report: status=$(json "$OUT/report.json" 'd["status"]') generation=$(json "$OUT/report.json" 'd["genome"]["generation"] if d.get("genome") else None') share_used=$(json "$OUT/report.json" 'd["custody"].get("share_used") if d.get("custody") else None') error=$(json "$OUT/report.json" 'd.get("error")')"
+
+step "audit log verify (offline, as an auditor would)"
+audit_out "$VG_H/xcc-audit.db" "$VG_H/audit.pem" "$KID-audit"
+note "audit: $(cat "$OUT/audit-kinds.txt")"
+trap - ERR
+finish DONE

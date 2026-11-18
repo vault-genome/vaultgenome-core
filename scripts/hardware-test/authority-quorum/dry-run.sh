@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+# Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The authority-quorum kit's dry run: the five machines of run.sh as plain
+# processes of one workstation, each in a directory of its own, with a
+# simulated TEE, a directory where the run's bucket would be, and a tree of
+# files where the model would be. No hardware and no cloud.
+#
+# It runs the machines' own scripts — primary.sh, custodian.sh, standby.sh
+# and operator.sh, the ones run.sh boots — and holds the record they leave
+# to check.sh, as run.sh does. What it cannot show is what only a chip
+# shows: real reports, keys sealed to hardware, the model, the timings.
+#
+#   dry-run.sh            the acceptance: the primary and custodian 1 lost at once
+#   dry-run.sh alone      the primary and custodians 1 and 2 lost: one custodian gives no key
+#   dry-run.sh behind     a standby two generations behind, and a custodian
+#                         whose copy of the outbox has lost its oldest record
+#
+#   VG_KEEP=1   leave the run's directory for a look, also when it passes
+set -euo pipefail
+MODE="${1:-quorum}"
+case "$MODE" in quorum|alone|behind) ;; *) echo "mode must be quorum, alone or behind; got $MODE"; exit 2 ;; esac
+HERE="$(cd "$(dirname "$0")" && pwd)"
+ROOT="${VG_ROOT:-$(cd "$HERE/../../.." && pwd)}"
+W="$(mktemp -d)"
+SHARE="$W/share"; BIN="$W/bin"; OP="$W/operator"; EVIDENCE="$W/evidence"
+mkdir -p "$SHARE" "$BIN" "$OP/in" "$EVIDENCE"
+RESULT=FAIL
+log() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*"; }
+cleanup() {
+  set +e
+  pkill -P $$ 2>/dev/null
+  for f in "$W"/*.pid; do [ -f "$f" ] && pkill -P "$(cat "$f")" 2>/dev/null && kill "$(cat "$f")" 2>/dev/null; done
+  pkill -f "$W/" 2>/dev/null
+  sleep 1
+  if [ "$RESULT" = PASS ] && [ -z "${VG_KEEP:-}" ]; then rm -rf "$W"; else echo "left for a look: $W"; fi
+}
+trap cleanup EXIT
+
+has() { [ -f "$SHARE/$1" ]; }
+# wait_obj <object> <seconds> <what is waited for>
+wait_obj() {
+  local n=0
+  until has "$1"; do
+    n=$((n + 1))
+    if [ "$n" -gt $(( $2 * 5 )) ]; then
+      log "   TIMEOUT waiting for $3"
+      for f in "$W"/*.log; do echo "--- $(basename "$f")"; tail -6 "$f"; done
+      exit 1
+    fi
+    sleep 0.2
+  done
+}
+put() { mkdir -p "$(dirname "$SHARE/$2")"; cp "$1" "$SHARE/$2.part" && mv "$SHARE/$2.part" "$SHARE/$2"; }
+say() { echo "$2" > "$W/.say"; put "$W/.say" "$1"; }
+# progress <custodian> <field>: one number of what that custodian last said of its record
+progress() { sed -n "s/.*$2=\([0-9]*\).*/\1/p" "$SHARE/progress/custodian-$1.txt" 2>/dev/null | head -1; }
+
+log "== 0. build sagvd, acp-bootstrap, acpctl and keygen for this machine — mode: $MODE"
+( cd "$ROOT" && for b in sagvd acp-bootstrap acpctl; do go build -o "$BIN/$b" "./cmd/$b"; done && go build -o "$BIN/keygen" ./cmd/acp-keygen )
+echo "$MODE" > "$EVIDENCE/mode.txt"
+git -C "$ROOT" rev-parse HEAD > "$EVIDENCE/code-rev.txt" 2>/dev/null || true
+
+log "== 1. the operator: its key, a stop list that stops nothing, the deployment's transport material"
+bash "$HERE/operator.sh" keys "$OP" "$BIN/acpctl" "$BIN/keygen"
+for f in operator.pem stop.json; do put "$OP/$f" "handoff/operator/$f"; done
+for f in server.crt server.key ca.crt xcc_token client.crt client.key; do put "$OP/transport/$f" "handoff/operator/transport/$f"; done
+LOST_WITH=1; [ "$MODE" != alone ] || LOST_WITH="1 2"
+say handoff/lost-with-the-primary "$LOST_WITH"
+
+log "== 2. the five machines, each in a directory of its own"
+port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
+start() { # start <name> <script> [VAR=value...]
+  local name="$1" script="$2"; shift 2
+  mkdir -p "$W/$name"
+  env VG_WHERE=here "VG_MODE=$MODE" "VG_H=$W/$name" "VG_BIN=$BIN" VG_TEE=simulated VG_ADDR=127.0.0.1 "VG_SHARE=$SHARE" "$@" \
+    bash "$HERE/$script" > "$W/$name.log" 2>&1 &
+  echo $! > "$W/$name.pid"
+}
+for i in 1 2 3; do start "custodian-$i" custodian.sh "VG_INDEX=$i" "VG_PORTS=$(port) $(port) $(port) $(port)"; done
+start standby standby.sh "VG_PORTS=$(port) $(port)"
+start primary primary.sh
+
+log "== 3. the operator signs the policy from what the machines hand over: three custodians, a threshold of two"
+for i in 1 2 3; do
+  wait_obj "handoff/custodian-$i/endpoint" 60 "custodian $i's identity"
+  mkdir -p "$OP/in/custodian-$i"
+  cp "$SHARE/handoff/custodian-$i/identity.json" "$SHARE/handoff/custodian-$i/endpoint" "$OP/in/custodian-$i/"
+  echo "site-$i" > "$OP/in/custodian-$i/place"
+done
+wait_obj handoff/standby/destination.json 60 "the standby's identity"
+wait_obj handoff/primary/sentinel-identity.json 60 "the primary's sentinel"
+mkdir -p "$OP/in/standby" "$OP/in/primary"
+cp "$SHARE/handoff/standby/destination.json" "$OP/in/standby/"
+cp "$SHARE/handoff/primary/sentinel.pem" "$SHARE/handoff/primary/sentinel-identity.json" "$OP/in/primary/"
+bash "$HERE/operator.sh" policy "$OP" "$BIN/acpctl" simulated none 4s
+put "$OP/failover.json" handoff/operator/failover.json
+mkdir -p "$EVIDENCE/operator" && cp "$OP/failover.json" "$OP/failover-verify.txt" "$OP/operator.pem" "$OP/stop.json" "$EVIDENCE/operator/"
+
+log "== 4. three generations, each sealed in shares and held by the three custodians"
+for i in 1 2 3; do wait_obj "progress/custodian-$i-answers" 60 "custodian $i to answer for its word"; done
+say handoff/proceed-0 go
+wait_obj progress/primary-generation-0 90 "generation 0 sealed and held"
+say handoff/proceed-1 go
+wait_obj progress/primary-generation-1 90 "generation 1 sealed and held"
+if [ "$MODE" = behind ]; then
+  log "   custodian 2's copy of the outbox loses its oldest record"
+  say handoff/trim now
+  wait_obj progress/custodian-2-trimmed 60 "custodian 2's copy trimmed"
+fi
+say handoff/proceed-2 go
+wait_obj progress/primary-generation-2 90 "generation 2 sealed and held"
+wait_obj progress/primary-ready 30 "the primary ready"
+
+log "== 5. between failovers: what the custodians destroy, and on whose word"
+if [ "$MODE" = behind ]; then
+  # The standby holds generation 0 and nothing later: time for a custodian
+  # to ask it several times over, and to destroy what it would.
+  sleep 8
+else
+  # The standby holds generation 2: the key of generation 0 goes, beside
+  # the escrow key of the policy.
+  for i in 2 3; do
+    n=0
+    until [ "$(progress "$i" destroyed)" -ge 2 ] 2>/dev/null; do
+      n=$((n + 1)); [ "$n" -le 300 ] || { log "   TIMEOUT: custodian $i destroyed $(progress "$i" destroyed) keys"; tail -5 "$W/custodian-$i/failover.log"; exit 1; }
+      sleep 0.2
+    done
+  done
+fi
+for i in 1 2 3; do log "   custodian $i: $(cat "$SHARE/progress/custodian-$i.txt" 2>/dev/null)"; done
+
+log "== 6. the primary is lost, and with it custodian(s) $LOST_WITH — at the same moment"
+say handoff/lose-now now
+wait_obj out/primary/DONE 30 "the primary's record"
+for i in $LOST_WITH; do wait_obj "out/custodian-$i/LOST" 30 "custodian $i's record"; done
+
+log "== 7. what the custodians that are left do, each by itself"
+LEFT="2 3"; [ "$MODE" != alone ] || LEFT=3
+for i in $LEFT; do wait_obj "out/custodian-$i/DONE" 120 "custodian $i to finish"; done
+say handoff/wrap-up now
+wait_obj out/standby/DONE 60 "the standby to finish"
+
+log "== 8. the record"
+{ echo primary=DONE
+  for i in 1 2 3; do
+    if has "out/custodian-$i/DONE"; then echo "custodian-$i=DONE"; elif has "out/custodian-$i/LOST"; then echo "custodian-$i=LOST"; else echo "custodian-$i=NONE"; fi
+  done
+  echo standby=DONE; } > "$EVIDENCE/legs.txt"
+for leg in primary custodian-1 custodian-2 custodian-3 standby; do
+  mkdir -p "$EVIDENCE/$leg"
+  [ ! -f "$SHARE/out/$leg.tgz" ] || tar -C "$EVIDENCE/$leg" -xzf "$SHARE/out/$leg.tgz"
+done
+echo "$LOST_WITH" > "$EVIDENCE/lost-with-the-primary.txt"
+if bash "$HERE/check.sh" "$EVIDENCE"; then RESULT=PASS; fi
+if [ "$RESULT" = PASS ]; then echo "DRY RUN ($MODE): PASS"; else echo "DRY RUN ($MODE): FAIL"; exit 1; fi

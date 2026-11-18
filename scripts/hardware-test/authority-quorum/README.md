@@ -1,0 +1,187 @@
+# The authority as a set of custodians: a custodian and the primary lost at once
+
+No machine holds a genome's key. The sentinel splits every generation's key
+into three shares, one for each custodian the operator's policy names, and
+any two give the key back. When the primary is lost, and one custodian with
+it at the same moment, the two custodians that are left each decide by
+themselves and each release their own share to the standby; the key comes to
+be inside the standby's TEE, and the last generation is restored there under
+its gate. This kit runs that on real hardware — and, before a run is paid
+for, the same scripts on a workstation.
+
+```bash
+bash scripts/hardware-test/authority-quorum/dry-run.sh                 # no cloud: the five machines as processes of this one
+bash scripts/hardware-test/authority-quorum/dry-run.sh alone           # … one custodian left
+bash scripts/hardware-test/authority-quorum/dry-run.sh behind          # … a standby that is behind
+bash scripts/hardware-test/authority-quorum/run.sh <gcp-project>       # five SEV-SNP machines: the acceptance
+bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> alone
+bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> behind
+bash scripts/hardware-test/authority-quorum/check.sh <evidence directory>   # hold a record to the checks again
+```
+
+**Design:** [ADR 0042](../../../docs/adr/0042-the-authority-is-a-set-of-custodians.md)
+(the authority is a set of custodians), decisions 4, 6, 9 and 10; operator
+runbook [07](../../../docs/operator/07_failover.md), section 5. This is part
+one of the kit: the release by two custodians. The replacement of a lost
+custodian is part two, and is not here.
+
+## The five machines
+
+All five are AMD SEV-SNP Confidential VMs on Compute Engine and attest with
+their own chip.
+
+| | Script | What it holds |
+|---|---|---|
+| **A**, the primary | [`primary.sh`](primary.sh) | the training and, beside it, the sentinel under the operator's policy: it deals every generation's key in three shares |
+| **R1**, custodian 1 | [`custodian.sh`](custodian.sh) | `sagvd failover` and nothing else, in the primary's region: it is lost with the primary |
+| **R2**, **R3**, custodians 2 and 3 | [`custodian.sh`](custodian.sh) | the same, each in a region of its own |
+| **B**, the standby | [`standby.sh`](standby.sh) | the destination (`acp-bootstrap`) under the policy, and its gate, in a region of its own |
+
+The operator — the key that signs the policy and the stop list — is where
+the kit is run from, and on none of the five ([`operator.sh`](operator.sh)).
+The recipe is the training-continuity kit's
+([`recipe.sh`](../training-continuity/recipe.sh)): Qwen2.5-0.5B-Instruct at a
+pinned revision, LoRA rank 8, 8 threads, float32 on the CPU, on the
+hash-pinned runtime. What the five scripts share is in [`lib.sh`](lib.sh).
+
+## What happens
+
+1. Each custodian makes every key it has on itself — its signing key, its
+   audit key, its escrow key of the policy, sealed to its chip — and hands
+   the operator what `sagvd identity` prints and where it answers the
+   sentinel. The standby hands over its endpoint and its measurement, the
+   primary its sentinel's key and its chip's identity.
+2. The operator signs a **v3 failover policy**: the three custodians, each
+   in a place of its own, a threshold of two; the primary's sentinel and
+   chip; the standby's measurement. The only trigger is a lost heartbeat
+   (30 s), and the gate must be EXACT.
+3. Each custodian starts `sagvd failover` and says its first **word**: signed
+   under its key, under its chip's report, naming the key its next share is
+   to go to. Only then does the primary start its sentinel.
+4. A seals **three generations** (steps 80, 160 and 240 of the recipe). Each
+   generation's key goes out in three shares, each to the key its custodian
+   named; each custodian takes its share, holds it to the seal record, and
+   says so; the heartbeat names what each holds.
+5. **Between failovers** each custodian destroys the keys the policy no
+   longer has it keep — its escrow key of the policy, and the key of
+   generation 0 once two newer ones stand — each only on the standby's
+   word, under the standby's chip, that it holds a later generation whole.
+   The record of every destruction names that word.
+6. A holds generation 2 to the whole recipe by `replay` and **answers a
+   question from it**. Then **A and R1 are lost at the same moment**: no
+   shutdown, the power goes. `run.sh` sees both dead in Google's API and
+   deletes them, on the record.
+7. R2 and R3 each see the heartbeat stop, each decide, each verify the
+   standby's chip and release **their own share** of generation 2. B checks
+   each share against the commitments, assembles the key from the two, and
+   restores generation 2 under its EXACT gate. Its receipt, signed in its
+   TEE, names the two releases.
+8. On B the model answers the same question from the restored genome: the
+   tokens A gave.
+
+Reports come back to `evidence/<stamp>/`; [`check.sh`](check.sh) holds them
+to the list above and `run.sh` prints `RESULT: PASS` or `FAIL`. The
+machines, the firewall rule and the bucket are deleted on every exit.
+
+### `alone`: one custodian gives no key
+
+`run.sh <project> alone` loses R1 **and** R2 with the primary. R3 decides and
+releases its share; the standby holds one share of a key that takes two;
+nothing is restored, nothing lies under its restore directory, and
+`sagvd failover` on R3 ends with an error once its wait is over. The record
+goes to `evidence/alone/<stamp>/`.
+
+### `behind`: a standby that is behind, and a copy that lost its oldest record
+
+`run.sh <project> behind` lets nothing of a generation after 0 into the
+standby's copy: by the sentinel's records two newer generations stand, and
+generation 0 is all the standby could restore. No custodian destroys what
+opens its share of it. And R2's copy of the outbox loses the record of
+generation 0 and does not get it back — what whoever can write to a
+custodian's copy could do. R2 still keeps the key: what a key opens it
+knows from its own log. When A and R1 are lost, R2 takes the record it lacks
+from the standby, holds it to its own chain, and releases its share with
+R3; **generation 0 comes back**. The record goes to
+`evidence/behind/<stamp>/`.
+
+## `dry-run.sh`: the same scripts without a cloud
+
+`dry-run.sh` runs `primary.sh`, `custodian.sh` three times, `standby.sh` and
+`operator.sh` — the scripts `run.sh` boots — as processes of one
+workstation, each in a directory of its own, with a simulated TEE, a
+directory where the run's bucket would be, and a tree of files where the
+model would be; then `check.sh` on the record they leave. All three modes.
+It needs Go and Python 3. It says nothing about real chips, sealed keys,
+the model or real timings: the policy's gate is `none` there, and a
+generation is one small file.
+
+## What the record holds
+
+| File | What it says |
+|---|---|
+| `runner.log` | the run, step by step, and every check with its verdict |
+| `mode.txt`, `legs.txt`, `lost-with-the-primary.txt`, `machines.txt` | the mode; how each machine ended; which custodians were lost; names, zones, addresses, the bucket and the rule |
+| `code-rev.txt`, `code-dirty.txt`, `binaries.sha256`, `kit.sha256` | the tree and the binaries that ran |
+| `operator/failover.json`, `failover-verify.txt`, `operator.pem`, `stop.json` | the v3 policy and what it names; the operator's public key and stop list |
+| `operator-destroy.txt` | the primary and the custodians lost with it, seen `TERMINATED` in Google's API, then deleted |
+| `primary/generation-N.seal.json`, `generation-N.sha256`, `heartbeat-last.json`, `outbox.txt` | each generation's seal record with its custody, its files, and the last heartbeat: what each custodian holds |
+| `primary/replay-2.json`, `answer.json` | generation 2 held to the recipe, and the question answered from it |
+| `custodian-N/identity.json`, `identity-after.json`, `word-first.json` | what the policy names the custodian by; its escrow key after the run; its first word |
+| `custodian-N/report.json`, `failover.log` | its part in the failover: trigger, decision, generation, its release, the restore, timings |
+| `custodian-N/audit-events.jsonl`, `audit-kinds.txt`, `audit-verify.json`, `xcc-audit.db`, `audit-public-key.pem` | its audit log — shares held, keys destroyed and the standby's word each rests on, its decision and release — and its offline verification |
+| `custodian-N/share-keys.txt`, `copy.txt` | the keys it has by file name, and what its copy of the outbox holds |
+| `standby/restore-record.json`, `custody-view.json`, `receipt.json`, `receipt-signed.json` | what the destination says it did; the key it assembled; the receipt and the two releases it names |
+| `standby/restored.sha256`, `answer-restored.json`, `replica.txt` | the restored files, the question answered from them, and what its copy of the outbox holds |
+| `*/steps.txt`, `*/console.log`, `*/system.txt`, `metadata.txt` | the script's own account; the machines |
+| `sha256sums.txt` | every file of the record |
+
+No adapter, optimizer state, share or key is in the record: digests,
+answers, token IDs and public halves only.
+
+## What it does not show
+
+- **A standby that goes on by itself.** Under one release authority the
+  standby trains on, seals under a sentinel of its own and the authority
+  records the chain it continues (ADR 0041, the closed-turn kit). Under
+  custodians that is not built yet: a policy that names both custodians
+  and the standby's own sentinel is refused. Here the standby restores,
+  gates and answers; it seals nothing.
+- **A lost custodian replaced.** After this run the set is two custodians.
+  The replacement — the two that are left bringing a machine of the
+  reserve in, without a person — is part two of the kit.
+- **Places without common administration.** `run.sh` puts the five machines
+  in four regions of one cloud project. The custodians are then machines
+  of one administrator, which a deployment's custodians must not be.
+- **Custodians on other chips.** The sentinel verifies a custodian's word
+  under AMD's chain for a `gcp-sev-snp` machine and under nothing else
+  yet.
+- **Transport of each machine's own.** The standby's TLS pair, the client
+  pair the custodians reach it with and the token are the deployment's,
+  made by the operator and handed out through the run's private bucket.
+  What a custodian releases, and to whom, rests on signatures and on the
+  chips' reports, not on them.
+- **A person stopping it.** The operator's stop list stops nothing in the
+  run. The stop at two of three custodians, and no key destroyed under a
+  stop, are exercised by the package tests
+  (`TestCustodians_TheOperatorsStopAtTwoOfThreeStopsTheRelease`,
+  `TestKeeper_NothingIsDestroyedUnderTheOperatorsStop`).
+- **A quarantine.** The policy's quarantine is zero.
+- **A copy changed, not shortened.** In `behind` a record is taken out of a
+  custodian's copy. A record written over, and a shares file that is not
+  its record's sharing, are exercised by the package tests
+  (`TestCustodians_AFileThatDoesNotVerifyGivesWayToTheStandbys`).
+
+## Records
+
+None yet: this part of the kit has run as `dry-run.sh` only.
+
+## Cost
+
+`run.sh`: two `n2d-standard-8` and three `n2d-standard-2` SEV-SNP VMs for
+about an hour, in four regions, and a bucket of about a hundred megabytes.
+That is 22 vCPUs in all and at most 10 N2D vCPUs in one region (the
+primary and custodian 1): a custodian runs `sagvd failover` and nothing
+else, and two vCPUs carry it. Where a project's quota is 32 vCPUs across
+regions and 16 N2D vCPUs in a region, the run leaves room for another
+small machine there. By list prices it is a few dollars a run: an
+estimate from the machines' hours and the traffic, not a bill.
