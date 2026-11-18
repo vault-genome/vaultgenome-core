@@ -36,6 +36,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"sync"
@@ -52,6 +53,15 @@ const DestroyedSchema = "vault-genome/destroyed-share-key/v1"
 // maxFileBytes bounds what is read as one file of the store.
 const maxFileBytes = 64 << 10
 
+// MaxDestroyedKept bounds the records of destroyed keys a store keeps
+// beside the standing key's. A custodian makes a key for every share, and
+// a record for every key it ever destroyed would grow for as long as the
+// custodian lives. A record holds nothing secret: it is there so that a
+// share dealt to a key the custodian destroyed is named as that. The
+// custodian's audit log has every destruction for good. The oldest
+// records beyond the bound are removed before the next key is destroyed.
+const MaxDestroyedKept = 1024
+
 // wordSeqFile holds the sequence number of the custodian's last word.
 const wordSeqFile = "word-seq"
 
@@ -64,10 +74,12 @@ func keyFile(seq uint64) string       { return fmt.Sprintf("key-%06d.json", seq)
 func destroyedFile(seq uint64) string { return fmt.Sprintf("key-%06d.destroyed.json", seq) }
 
 // ErrDestroyed says that the key asked for was this custodian's and that
-// it destroyed it; ErrNotHeld, that the key never was this custodian's.
+// it destroyed it; ErrNotHeld, that the store has no such key: one that
+// never was this custodian's, or one destroyed so long ago that its
+// record is no longer kept (MaxDestroyedKept).
 var (
 	ErrDestroyed = errors.New("sharekeys: this custodian destroyed that key")
-	ErrNotHeld   = errors.New("sharekeys: that key is not this custodian's")
+	ErrNotHeld   = errors.New("sharekeys: this custodian has no such key")
 )
 
 // Sealing is this host's TEE, as keys are sealed to it.
@@ -142,6 +154,9 @@ type Store struct {
 
 	mu   sync.Mutex
 	keys []Key // in the order of Seq
+	// keep is how many records of destroyed keys are kept beside the
+	// standing key's: MaxDestroyedKept.
+	keep int
 }
 
 // Open reads the store in dir, making the directory when there is none,
@@ -173,7 +188,7 @@ func Open(dir string, sealing Sealing, standing string) (*Store, error) {
 	if perm := info.Mode().Perm(); perm&0o077 != 0 {
 		return nil, fmt.Errorf("sharekeys: %s is open to other users (mode %04o); chmod 700 it", dir, perm)
 	}
-	s := &Store{dir: dir, sealing: sealing, standing: standing}
+	s := &Store{dir: dir, sealing: sealing, standing: standing, keep: MaxDestroyedKept}
 	zero, err := s.readStanding()
 	if err != nil {
 		return nil, err
@@ -393,7 +408,7 @@ func (s *Store) Make(suite kms.Suite) (Key, error) {
 
 // Private opens the private half of the key a tag names. The caller
 // clears it when it is done. ErrDestroyed for a key this custodian
-// destroyed; ErrNotHeld for a key that never was its own.
+// destroyed; ErrNotHeld for a key the store has none of.
 func (s *Store) Private(tag string) (*escrow.PrivateKey, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -453,6 +468,13 @@ func (s *Store) Destroy(tag string, at time.Time) error {
 	case at.IsZero():
 		return errors.New("sharekeys: a destruction says when")
 	}
+	// Room for one record more is made first: nothing that cannot be
+	// undone has happened when that fails.
+	if err := s.forget(); err != nil {
+		return err
+	}
+	// forget keeps this key — it is held — and may have moved it.
+	i = slices.IndexFunc(s.keys, func(k Key) bool { return k.Tag == tag })
 	k := s.keys[i]
 	record, err := destroyedRecord(k, at)
 	if k.Seq == 0 {
@@ -480,6 +502,35 @@ func (s *Store) Destroy(tag string, at time.Time) error {
 		return fmt.Errorf("sharekeys: destroy key %d: %w", k.Seq, err)
 	}
 	s.keys[i].DestroyedAt = at.UTC()
+	return nil
+}
+
+// forget removes the oldest records of destroyed keys, so that with one
+// more there are at most as many as the store keeps. The standing key's
+// record is not counted and not removed: the policy names the custodian
+// by it.
+func (s *Store) forget() error {
+	var destroyed []uint64
+	for _, k := range s.keys {
+		if k.Seq != 0 && !k.Held() {
+			destroyed = append(destroyed, k.Seq)
+		}
+	}
+	extra := min(len(destroyed)+1-s.keep, len(destroyed))
+	if extra <= 0 {
+		return nil
+	}
+	gone := map[uint64]bool{}
+	for _, seq := range destroyed[:extra] {
+		if err := os.Remove(filepath.Join(s.dir, destroyedFile(seq))); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("sharekeys: remove the record of destroyed key %d: %w", seq, err)
+		}
+		gone[seq] = true
+	}
+	s.keys = slices.DeleteFunc(s.keys, func(k Key) bool { return gone[k.Seq] })
+	if err := syncDir(s.dir); err != nil {
+		return fmt.Errorf("sharekeys: %w", err)
+	}
 	return nil
 }
 

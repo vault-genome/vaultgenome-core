@@ -6,6 +6,7 @@ package sharekeys
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -174,6 +175,98 @@ func TestDestroyedKeyOpensNothing(t *testing.T) {
 	if k3.Seq != 3 || k4.Seq != 4 {
 		t.Fatalf("keys %d and %d", k3.Seq, k4.Seq)
 	}
+}
+
+// The records of destroyed keys are bounded. Before a key is destroyed the
+// oldest records beyond the bound go, from the directory and from the
+// store; the standing key's record is never among them, and the numbers
+// of the keys go on.
+func TestRecordsOfDestroyedKeysAreBounded(t *testing.T) {
+	h := newHost(t)
+	s := h.open()
+	if s.keep != MaxDestroyedKept {
+		t.Fatalf("a store keeps %d records, want %d", s.keep, MaxDestroyedKept)
+	}
+	s.keep = 2
+	at := time.Date(2026, 11, 18, 20, 0, 0, 0, time.UTC)
+	must(t, s.Destroy(s.Standing().Tag, at))
+	var made []Key
+	for range 5 {
+		k, err := s.Make(h.suite)
+		must(t, err)
+		made = append(made, k)
+	}
+	for _, k := range made[:4] {
+		must(t, s.Destroy(k.Tag, at))
+	}
+	check := func(s *Store) {
+		t.Helper()
+		for i, k := range made[:4] {
+			_, statErr := os.Stat(filepath.Join(h.dir, fmt.Sprintf("key-%06d.destroyed.json", k.Seq)))
+			_, known := s.Lookup(k.Tag)
+			_, err := s.Private(k.Tag)
+			if old := i < 2; old != errors.Is(statErr, os.ErrNotExist) || old == known || old != errors.Is(err, ErrNotHeld) || old == errors.Is(err, ErrDestroyed) {
+				t.Fatalf("destroyed key %d: record on disk %v, in the store %v, its private half %v", k.Seq, statErr, known, err)
+			}
+		}
+		if standing := s.Standing(); standing.Held() || standing.Seq != 0 {
+			t.Fatalf("the standing key %+v", standing)
+		}
+		if keys := s.Keys(); len(keys) != 4 || keys[1].Seq != 3 || keys[2].Seq != 4 || keys[3].Seq != 5 {
+			t.Fatalf("the store's keys %+v", keys)
+		}
+		h.opens(s, made[4])
+	}
+	check(s)
+	again := h.open()
+	check(again)
+	next, err := again.Make(h.suite)
+	must(t, err)
+	if next.Seq != 6 {
+		t.Fatalf("the next key is key %d, want 6", next.Seq)
+	}
+}
+
+// A record that cannot be removed, or a directory that cannot be synced
+// after: the key that was to be destroyed is still held, and is destroyed
+// when the directory lets it.
+func TestBoundedRecordsThatCannotBeRemoved(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes where the mode says no one may")
+	}
+	h := newHost(t)
+	s := h.open()
+	s.keep = 1
+	at := time.Date(2026, 11, 18, 20, 0, 0, 0, time.UTC)
+	k1, err := s.Make(h.suite)
+	must(t, err)
+	k2, err := s.Make(h.suite)
+	must(t, err)
+	k3, err := s.Make(h.suite)
+	must(t, err)
+	must(t, s.Destroy(k1.Tag, at))
+
+	must(t, os.Chmod(h.dir, 0o500))
+	refused(t, s.Destroy(k2.Tag, at), "remove the record of destroyed key 1")
+	must(t, os.Chmod(h.dir, 0o700))
+	if _, err := s.Private(k1.Tag); !errors.Is(err, ErrDestroyed) {
+		t.Fatalf("key 1, whose record could not be removed: %v", err)
+	}
+	h.opens(s, k2)
+
+	// The record goes and the directory cannot be read to be synced.
+	must(t, os.Chmod(h.dir, 0o300))
+	refused(t, s.Destroy(k2.Tag, at), "permission denied")
+	must(t, os.Chmod(h.dir, 0o700))
+	if _, known := s.Lookup(k1.Tag); known {
+		t.Fatal("key 1's record was removed and the store still has it")
+	}
+	h.opens(s, k2)
+	must(t, s.Destroy(k2.Tag, at))
+	if _, err := s.Private(k2.Tag); !errors.Is(err, ErrDestroyed) {
+		t.Fatalf("key 2 after its destruction: %v", err)
+	}
+	h.opens(s, k3)
 }
 
 // The standing key of the policy is destroyed as the others are, and its

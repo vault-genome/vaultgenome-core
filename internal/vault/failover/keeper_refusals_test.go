@@ -416,7 +416,7 @@ func TestKeeper_FailuresLeaveNothingHalfDone(t *testing.T) {
 	lost, err := NewKeeper(lostCfg)
 	must(t, err)
 	must(t, lost.Tend())
-	if w := wordOf(t, lost.Word()); len(w.Faults) != 1 || !strings.Contains(w.Faults[0].Reason, "which is not this custodian's") {
+	if w := wordOf(t, lost.Word()); len(w.Faults) != 1 || !strings.Contains(w.Faults[0].Reason, "which this custodian has no record of") {
 		t.Fatalf("the word of a custodian that lost its keys: %+v", w)
 	}
 	c2.audit = audit2

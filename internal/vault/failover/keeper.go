@@ -430,7 +430,7 @@ func openShare(keys *sharekeys.Store, doc escrow.Shares, index uint32) (keyshare
 	case errors.Is(err, sharekeys.ErrDestroyed):
 		return keyshare.Share{}, fmt.Errorf("share %d of %s is dealt to a key this custodian has destroyed: %w", index, doc.KeyID, err)
 	case errors.Is(err, sharekeys.ErrNotHeld):
-		return keyshare.Share{}, fmt.Errorf("share %d of %s is dealt to the key %s, which is not this custodian's", index, doc.KeyID, tag)
+		return keyshare.Share{}, fmt.Errorf("share %d of %s is dealt to the key %s, which this custodian has no record of: not a key of its own, or one it destroyed long ago", index, doc.KeyID, tag)
 	case err != nil:
 		return keyshare.Share{}, err
 	}
