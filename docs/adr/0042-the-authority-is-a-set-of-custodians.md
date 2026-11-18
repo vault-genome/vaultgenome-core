@@ -1,6 +1,6 @@
 # ADR 0042 — The authority is a set of custodians: a genome key in shares, released by two of them, and a lost custodian replaced by the rest
 
-- **Status:** Proposed (2026-11-18) — decided; of the steps under "Implementation", 1 and 2 are in the tree: this record and the models of the release. Nothing of it runs yet. This line changes with the steps
+- **Status:** Proposed (2026-11-18) — decided; of the steps under "Implementation", 1 to 3 are in the tree: this record, the models of the release and the package of shares. Nothing of it runs yet. This line changes with the steps
 - **Date:** 2026-11-18
 - **Deciders:** Serhii Nikolaichuk, Rodion Sorokin
 - **Extends:** ADR 0010 (the operator's stop), ADR 0011 (key escrow), ADR 0012 (the sentinel and the failover policy), ADR 0017 (the chip's word over every record), ADR 0029 and ADR 0030 (the KEM suites; the FIPS build), ADR 0032 (the protocols in ProVerif), ADR 0041 (a standby goes on by itself)
@@ -390,10 +390,11 @@ Where it does not rest on a standard, said plainly:
   destination of an earlier release; a policy without it works as it
   did. A sentinel under such a policy writes seal record v2 and
   `key-shares/v1`; an earlier reader refuses both.
-- A share is ninety-six bytes and a commitment forty-nine; a generation
-  under 2 of 3 costs three envelopes and two commitments. A release needs
-  k handshakes instead of one. The time of a failover is measured on
-  hardware with the rest.
+- A share is two values of forty-eight bytes, a hundred bytes with its
+  index, and a commitment forty-nine; a generation under 2 of 3 costs
+  three envelopes and two commitments. A release needs k handshakes
+  instead of one. The time of a failover is measured on hardware with the
+  rest.
 - A custodian keeps shares of `retain_generations` generations. Today the
   one escrow key opens every generation ever sealed to it; under custody
   an older generation's bundle can no longer be opened once its shares
@@ -410,9 +411,13 @@ Where it does not rest on a standard, said plainly:
   `KEY_SHARE_DESTROYED`, `CUSTODY_FAULT`; a share's release is a
   `KEY_RELEASE_AUTHORIZED` with the share's purpose.
 - Field arithmetic on secret values has to run in constant time, which
-  `math/big` does not; what it is taken from, and whether that is a new
-  dependency under the dependency policy, is decided with the package
-  (step 3).
+  `math/big` does not. `internal/genome/keyshare` has its own, and it is
+  small: every product in the scheme has one public factor — an index, a
+  power of an index, an interpolation weight — so a secret value meets
+  only modular addition, on six fixed words with no branch on a value,
+  and a product is a chain of such additions shaped by the public factor
+  alone. The points of P-384 are the standard library's. No dependency is
+  added.
 
 ## Implementation
 
@@ -426,7 +431,7 @@ released by two signatures, the restore EXACT — needs nothing else.
 |---|---|---|
 | 1 | This record | review |
 | 2 | ProVerif: the release by k custodians — the key secret with one custodian in the attacker's hands; no opening without k decisions; the assumption row with k compromised | `make formal-check`: eight models, eighty verdicts (`formal/README.md`, part four) |
-| 3 | The package of shares: Shamir over the scalars of P-384, Pedersen's commitments, H from RFC 9380, constant time | RFC 9591's vectors on P-256 for the field arithmetic, RFC 9380's for H; every pair of three gives the key and one gives nothing, exhaustively on a small field; a second reader in Python |
+| 3 | The package of shares, `internal/genome/keyshare`: Shamir over the scalars of P-384, Pedersen's commitments, H from RFC 9380, constant time | RFC 9591's vectors on P-256 for the field arithmetic, RFC 9380's for H; every k of n give the key and k − 1 leave every key equally likely, exhaustively on small fields for 2 of 3 and 3 of 5; a second reader in Python (`tools/keyshare/reader.py`) on recorded sharings, in the `differential` workflow |
 | 4 | The sentinel and `acpctl genome seal` deal shares; seal record v2 | package tests |
 | 5 | Policy v3 | signatures, refusals |
 | 6 | A custodian holds and releases its share | package tests |
@@ -456,7 +461,10 @@ released by two signatures, the restore EXACT — needs nothing else.
    first has no certificate.
 6. `retain_generations`, and two as its default.
 7. The sentence about the FIPS build under "What this rests on".
-8. The dependency for constant-time arithmetic (step 3).
+8. The arithmetic of step 3: addition only on secret values, written in
+   the package, and the group law of P-384 from `crypto/elliptic`, whose
+   methods the library marks deprecated for those who want ECDH and which
+   is the only exported point arithmetic of P-384 in the toolchain.
 9. The shape of receipt v2.
 
 ## References

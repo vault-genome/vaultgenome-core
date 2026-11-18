@@ -1,0 +1,256 @@
+{
+  "scheme": "shamir-pedersen-p384-v1",
+  "second_generator": "03629e939755548f58f8d7f30a943aba6420f954fee630082b5aa92d6d61f7f4db6a0fd1fc350dba8b246aaa36181dca98",
+  "cases": [
+    {
+      "name": "2 of 3",
+      "threshold": 2,
+      "shares": 3,
+      "key": "79af6da398372b2f6dceea214135050ae0fc38200ac8889f34eeaaf8bdb1cd1a",
+      "f": [
+        "0000000000000000000000000000000079af6da398372b2f6dceea214135050ae0fc38200ac8889f34eeaaf8bdb1cd1a",
+        "d3240e40cdc50823b8946d9cbd390291556ee92a53f5f98a647f0161e14f6df883a1a762ef3cfec1c267d5868836ae03"
+      ],
+      "g": [
+        "bdf049510145c97207048fead2062e5b232adb850d7d041a9a0bb52852314f3576b5c0b41386e62699738a4eed3fccb3",
+        "e8daf879e538d572c397fbbc7708be4986929ead6679b7137cc3d6f0051fb35ff9ca5ade1a867e7ee59d6bde3ca52fab"
+      ],
+      "commitments": [
+        "02e4361b5c89054642d4dd1c0dfff2138bba43697a439385f9b4d4bec6268140f9e6d8ea46ea564ba51b1bc72027f7a5bf",
+        "0241145f27f38f3a311cb068506ba232af27fab59b64251b678676701d8ad7b97f26568b9035a49b34c9e8aa5eea9949a4"
+      ],
+      "sharing": "0a71139d4cd9e32de39f2ac5d7aa355c914c5cf437c9216bed16cadf3264858a",
+      "dealt": [
+        {
+          "index": 1,
+          "s": "d3240e40cdc50823b8946d9cbd390291cf1e56cdec2d24b9d24deb8322847303649ddf82fa058760f756807f45e87b1d",
+          "t": "a6cb41cae67e9ee4ca9c8ba7490eeca4a9bd7a3273f6bb2e4f6c3e966319d4b618660ddfe55cbd2a9224dcc25d1fd2eb"
+        },
+        {
+          "index": 2,
+          "s": "a6481c819b8a10477128db397a720523248d3ff840231e446f699f630f9cb31c90257933a091dea7ccd23c9b0159ffad",
+          "t": "8fa63a44cbb774578e348763c017aaee305018dfda70724204ccc80474025a36ba165b0bb732942e8ad62f35ccffd923"
+        },
+        {
+          "index": 3,
+          "s": "796c2ac2694f186b29bd48d637ab07b479fc2922941917cf0c855342fcb4f335bbad12e4471e35eea24df8b6bccb843d",
+          "t": "788132beb0f049ca51cc832037206937b6e2b78d40ea2955ba2d517284eadfb75bc6a83789086b32838781a93cdfdf5b"
+        }
+      ]
+    },
+    {
+      "name": "2 of 2",
+      "threshold": 2,
+      "shares": 2,
+      "key": "5a6d88591f62f5f8e366c3e882d822e89ce2dba5083b2905960cb3fa37c0eb3c",
+      "f": [
+        "000000000000000000000000000000005a6d88591f62f5f8e366c3e882d822e89ce2dba5083b2905960cb3fa37c0eb3c",
+        "8c6585a24911335b9d8f3f5c917b97cb7315654b8fd83148aeee9d25d1dee729f5a58d85eadc76c28eceb700e2a7e60a"
+      ],
+      "g": [
+        "8fddc886072f754b63f766106655b465bc9a8fb916d812202637078244e9ba16d6f01a3b99f30aa4191e1d986f7be276",
+        "96d62a5f39202e5b1a1218dcd53488978e209e5fed83845adbf86befaa578b0ad5a22f622b96774d277cea8135781be5"
+      ],
+      "commitments": [
+        "03aacee89e3173f05dbb74f3968f1e0b402cb8b8760ad2f45391a2795ec6c79f2d360cccfd68bf19fb130eabaafe2db5c9",
+        "02c2c319b5e66f042c0da0d1b73b33921e088a73e4b82a65bbe503fa3ccc8809c982870d0d77fbf0c1ba49899e12cc39bc"
+      ],
+      "sharing": "608e36285fa3d958173e2c8e912e2047e8b7c6e216e45996bf6bb3458c505d1c",
+      "dealt": [
+        {
+          "index": 1,
+          "s": "8c6585a24911335b9d8f3f5c917b97cbcd82eda4af3b27419255610e54b70a129288692af3179fc824db6afb1a68d146",
+          "t": "26b3f2e5404fa3a67e097eed3b8a3cfd4abb2e19045b967b3acc25effb0a174254783beb7cd8da7653aeeeaed82ed4e8"
+        },
+        {
+          "index": 2,
+          "s": "18cb0b44922266b73b1e7eb922f72f97409852f03f13588a79e0b0b2325ec35d3013e8fe95436f0fc6be0891304b8ddd",
+          "t": "bd8a1d44796fd201981b97ca10bec594d8dbcc78f1df1ad616c491dfa561a24d2a1a6b4da86f51c37b2bd9300da6f0cd"
+        }
+      ]
+    },
+    {
+      "name": "3 of 5",
+      "threshold": 3,
+      "shares": 5,
+      "key": "2dae53cfa3141efff062b346263d43d50d0dcb6d96c582049ce6f6f4e8b68797",
+      "f": [
+        "000000000000000000000000000000002dae53cfa3141efff062b346263d43d50d0dcb6d96c582049ce6f6f4e8b68797",
+        "0d881e2fbb7436b67c6aa53bd8c80d13b410a1d6925c1e5653265cb0bbba786e2f928854b0ee4ebc02131cc7ed7255e4",
+        "fd6a0c84dc38fc482bb80327abeae4a8eb6631ca215de18058ce4714a0acb1447313e28a59403d0edbd34b0f21f6b61d"
+      ],
+      "g": [
+        "ea75c19ce9fd7a4344bbc1508ea81147864c348440807cde907d1d7ee5dd79a67dda568eb1bdaebe6a807f06b5186624",
+        "98f532336b8c2161a5876039ba679dc262013d108f865425cfda5fd6a99399a1a5606dc03434bf7c236f9a81b647ec11",
+        "59acfcdf78ce5adb4bb7142098a31c1ae10305ed59bbda76210de6860489c9bbc2b566908fcdc3fba76387860ee08b7e"
+      ],
+      "commitments": [
+        "030fd27baab425b838e180c611a527655c4910a4de1602c2427f2b27582694eff1cf2f26c522083a93966192d7d3d163d8",
+        "030ed0b859362e5aa3e176432908af4e5e8a0f5ccee2d6ab78558c73e2c6bc63fc51723939be0c51fad0fe2262a2b2317c",
+        "02c2302cf50b3b22f4bc37fea5b9409f92b62f0260324677bad7c09a7bc8b7bbcc0373a29093430b307fb5eb83ccb14805"
+      ],
+      "sharing": "c551ecc7df6e53e393e8190774283c007aa65a3eaa46e941b2f5ab081a5998ed",
+      "dealt": [
+        {
+          "index": 1,
+          "s": "0af22ab497ad32fea822a86384b2f1bccd25277056ce1ed6d4f409898e6d3fa8579a289a584366548de145612b5a6a25",
+          "t": "dd17f0afce57f68035fa35aae1b2cb24c950778229c2ab7aba0216599fc3af248dd61d2d2d0f8abb486787a3ad7bb440"
+        },
+        {
+          "index": 2,
+          "s": "10b86e72e7cc5e8da7b55716613baccb43685ea54d43e1aedc5b52f24f884245d81a2f773ae075cc5ca9f71618616607",
+          "t": "83141981a44f2873bea6d2466603bd37ce5ac65ac67c8f035e3f8ebe6e864a3acb22a33a7f4c4734882985e1f6daefe5"
+        },
+        {
+          "index": 3,
+          "s": "1152cb3af05d82acfeb80c18959a312b9077f96e8675678806988f80698e4bad8e8de0043e9cb06c09410c13afcb7b3d",
+          "t": "dc6a3c126be3101ddec197231b9ae780956b210e16ae27784498d42f465c78c88dd9f668f1248ba516b2932c5dfb4286"
+        },
+        {
+          "index": 4,
+          "s": "0cc1410cb1609f5cad2ac76a21ce7eddb453f7cc0262b06253abbf33dc7f5bdf7af53a416378163393a68459f198a9c7",
+          "t": "e91a58622513ad7e964a8441027849ff1e81879c1a5774d9a5aa992a330f0cee7de2090639e7b09207169618161782b0"
+        },
+        {
+          "index": 5,
+          "s": "0303cfe82ad5b49cb30d890b05d895e1aefc59bdc10bbc3dc394e20ca85b72db9d503e2ea972a722fbda5fe8ddc8f1a5",
+          "t": "a9246e70cfe10095e54199a01a9be4b3699dfa04d17877278174ddaf349e06ac9b3adb125995b5fb59558ea51f2fb063"
+        }
+      ]
+    },
+    {
+      "name": "4 of 7",
+      "threshold": 4,
+      "shares": 7,
+      "key": "cbf6fb3b9d5244115d001ddca508a2c5f05627252e768b5aca3381b5cbecf2a2",
+      "f": [
+        "00000000000000000000000000000000cbf6fb3b9d5244115d001ddca508a2c5f05627252e768b5aca3381b5cbecf2a2",
+        "b51e829009bbce38b3e6e0ebca713d1890b9cc417fdeec2911ff18e49d07e0991f81e77d2309eb5ac523fe523c6ef382",
+        "8376f524129927d87ed0a921b700c40a9cf6556ae649afe1df9b7e171cd24a16ad2b389dda683ed6c51fbfe5c8be16c7",
+        "7a8061acea10f7f7e9c3f6b0347100467d6b427eed99586f991d44ee299fd75702856c24910c4c6cb6f0ff84910c6dd4"
+      ],
+      "g": [
+        "6a50a48813b98345fb61d8e65520261f892e50c488cc01200a66e14134267bbd6fb1e06c12b4e9cf6e95bdbf15d70db1",
+        "a9f163c690cbe555ef44d0b3bc7ff339da982a89de7019eb6b3b20cadf4779a8a814ea1c7787ab3f610f4352f7ede15d",
+        "6cacbe211822ce36ffe477e1cc2047a287d2380d4ce3092ec11179d8bb8efa3737849ef004a7ccb122d5e11ef396bc77",
+        "559cf6198d76e08c659620f5633bb9748bc4919109a98a1cf29c82dd62acee8436fd2aadc1c495022a2dd4f3a15ae7ed"
+      ],
+      "commitments": [
+        "024ba6a8f1ea536f3173a2e72ce1615caf9bfa57564ff4c5ca9dfe30b3ad691f01382267fe9dae57582ddd1d5bf3ab787f",
+        "03e787d93831f44a61a87ec40a7bef5ccfc4a55f9571d903286034290099c37cd56ac98590221a9906f0c1493e72acdffe",
+        "023f48171554a41be77af414371a124da8134433253a2f8ef7cd9944bc187e21e4a321878fb1dc2c11fd64fa1387b07582",
+        "02048bd072e32cd64af378aad1e07e3fb343b5ba32d4c8e86e7f472748cb6f0df4d781b8d35fbbfd52f388fe2ccee98e7e"
+      ],
+      "sharing": "953d313ef579fe780424afeb4ac873718db3b80849a5d65ae94915650253b55e",
+      "dealt": [
+        {
+          "index": 1,
+          "s": "b315d9610665ee091c7b80bdb5e3016a77125f66f114388c2054ac44944b76ed676ea5b274445a7e1e7c26079561414c",
+          "t": "d68bbc894a1f175f5021427140fc1a70775d44ecbdc8ae5761ecb1403d72b0422e2e867407f84f472fbc9db9d5f169ff"
+        },
+        {
+          "index": 2,
+          "s": "4c1be717ae63fb92b1301be0146d8c904c9dfd61a3019f69549f50e5f1de05ef8f7bd9db69b92c74a60dc82a56c2813d",
+          "t": "1dce156601938b31062e6180187ef6c1bbcc1295c684aa9acdb350193d0db8d1453b33a56e642e427ff1d7fd124608fd"
+        },
+        {
+          "index": 3,
+          "s": "aa147331745ff86c38b599885645a3193d1d642544b28b46c92c5bd3c3482df71f843ec92c6e244fbda24bcea9961bfa",
+          "t": "41c573b78ae022057f0dfbd32f0f13ce9d162325dcf93297fd65cefc83052c83fec6e812d09404ce5c486a3e92f65a39"
+        },
+        {
+          "index": 4,
+          "s": "ac01c7bbd4bfb4652da3c1d7b61146ac391422ab67bf0ec2f71e349b316c4390c640268dffea6eaffb2f4864c111feaf",
+          "t": "441f9c1736ce1f271c44d72ad812ca5261d6e0033b1f82fd4a85569482c118d59c727ab7df115a86fb0f05f3b9d450e8"
+        },
+        {
+          "index": 5,
+          "s": "30e62ec44be8ff4d0a925cef6e7678f03105c7ed9dbf3c7c1efa904b5963c9288a81f0ee7065dfb0e1966ec79d313ffb",
+          "t": "268a531e5626c5e03f57b94766f0730850a9b2941af0d878d5f65d0da3e0b920b7f8d04293165e837f8075fcb57709b2"
+        },
+        {
+          "index": 6,
+          "s": "17c3f2585641a8f34a1932f0ba1b3b8c1575e2e5784b271048aa71754c7f6f09cb360b6152c8f2e8e0a5893d0ab41ff0",
+          "t": "eab35d6639b3597b49cb67e92f0e66abb02a043eb6666fb88800a616423a769f432edb132e8de755f9c39ea4813acab2"
+        },
+        {
+          "index": 7,
+          "s": "3f9d5c85702f812766d00bfcd3a59026d6e8028c88fae11db4b38d2827d8b7a08f2ed5ab334b7c737b3e48a00995b52d",
+          "t": "92487f88323d1d429d24a8d083d2fdf7c6f33e694779856af2c20cd6dcff30ed279b64731950d51fb33b17f5b22c5daa"
+        }
+      ]
+    },
+    {
+      "name": "2 of 3, the key all zero",
+      "threshold": 2,
+      "shares": 3,
+      "key": "0000000000000000000000000000000000000000000000000000000000000000",
+      "f": [
+        "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "bb783d7eca9af607f39e7cf1a65c706af5e4e4857b827bd98f1cdb5a959aad62dea22f25e10dc551c12a273420a8dc6d"
+      ],
+      "g": [
+        "4ffb2eb9d5aad19b7aafcdc8b58c4370b760d9d180905148b60b625d30fb6fa4d8d0ca3f59d959c8ec26c2646513ad51",
+        "8655761f748d11c409279a55ddb15d3c3c2be2a04c6f9d133e2c6e6aad6721659a76ffbffe6d7da2adbf16360bed92a7"
+      ],
+      "commitments": [
+        "03ddbd646fede890c87db23ad43ddcd2198d21c8143f56e5138fb3d2b32f3baf67c3105a0f83568d42d37444737cce9188",
+        "0380ac733a1bfd283d2f62a83eac10ad42f77d7b9e82e94991926fcd009675f1c6347679fd130ff0b05f69768ff9b85013"
+      ],
+      "sharing": "0db1a008c3b5752a60582081ed9761564e4bb0eaa7ee1a8761afbc5a5dbeaccd",
+      "dealt": [
+        {
+          "index": 1,
+          "s": "bb783d7eca9af607f39e7cf1a65c706af5e4e4857b827bd98f1cdb5a959aad62dea22f25e10dc551c12a273420a8dc6d",
+          "t": "d650a4d94a37e35f83d7681e933da0acf38cbc71ccffee5bf437d0c7de62910a7347c9ff5846d76b99e5d89a71013ff8"
+        },
+        {
+          "index": 2,
+          "s": "76f07afd9535ec0fe73cf9e34cb8e0d5ebc9c90af704f7b356d6693336fe2ce6652a5099796ae328956834fd748c8f67",
+          "t": "5ca61af8bec4f5238cff027470eefde92fb89f12196f8b6f6b00f1b097928490b5a4bc0d0e03ad935ab8d565b029a92c"
+        },
+        {
+          "index": 3,
+          "s": "3268b87c5fd0e217dadb76d4f3155140e1aead907287738d1e8ff70bd861ac69ebb2720d11c800ff69a642c6c8704261",
+          "t": "e2fb9118335206e796269cca4ea05b256be481b265df2882a92d601b44f9a5f6501bbbcd0c712b360877eb9bbc173bd3"
+        }
+      ]
+    },
+    {
+      "name": "2 of 3, the key all ones",
+      "threshold": 2,
+      "shares": 3,
+      "key": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "f": [
+        "00000000000000000000000000000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "16ea5f1877e49d81092c647f4d07ee9b17dc9cba1342a50b79b91f85d5d2343af27d10c075a02dd7e739fa6c9b0afcec"
+      ],
+      "g": [
+        "c4de3cde431e8917fbdf5e85fa554a97e4de732040a79e70ab4bbca5b407d35dbe492f36e93e7d727ebd20a9574dc3aa",
+        "e338972a51c215b48a16918767db1adda316103643b3d9f3b04c9bc21b7683e85f088d83157bf297c1d03ecda2874648"
+      ],
+      "commitments": [
+        "0314106a255971e8146a9c40ebe87d51c6cdd4e7225aaa87b2aa6b76a9e5bafc3d0fb65fda6a358c56efae7571fce7544f",
+        "028aec2aedcf90d7cf1815befd36b42af5e5f8be133c1f228d5f9527cdcfdbe2b60d54f685e4b6868228b93bea1ca905cb"
+      ],
+      "sharing": "4fc00dbce43c09b816951d8786a0fc0e0f835b5b5ebb6e0308008867ad0d4f10",
+      "dealt": [
+        {
+          "index": 1,
+          "s": "16ea5f1877e49d81092c647f4d07ee9c17dc9cba1342a50b79b91f85d5d2343af27d10c075a02dd7e739fa6c9b0afceb",
+          "t": "a816d40894e09ecc85f5f00d6230657587f48356845b786494350ae5db472966c537af07b609c88f53a1460c2d0fe07f"
+        },
+        {
+          "index": 2,
+          "s": "2dd4be30efc93b021258c8fe9a0fdd372fb9397426854a16f3723f0baba46875e4fa2180eb405bafce73f4d93615f9d7",
+          "t": "8b4f6b32e6a2b481100c8194ca0b80532b0a938cc80f52587d1e592602867f6fcc262ed882d513ac28856b6f02d1fd54"
+        },
+        {
+          "index": 3,
+          "s": "44bf1d4967add8831b852d7de717cbd24795d62e39c7ef226d2b5e9181769cb0d777324160e08987b5adef45d120f6c3",
+          "t": "6e88025d3864ca359a23131c31e69b30ce20a3c30bc32c4c6607a76629c5d578d314aea94fa05ec8fd6990d1d8941a29"
+        }
+      ]
+    }
+  ]
+}
