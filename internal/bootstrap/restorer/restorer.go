@@ -97,6 +97,13 @@ type Config struct {
 	// AfterRestore, when set, is the one command run after a restore whose
 	// gate passed (ADR 0041). It needs a required Gate.
 	AfterRestore *AfterRestoreConfig
+
+	// RefusedShares, when set, tells which shares were refused for a key
+	// that came here in custodians' shares (ADR 0042), up to now: the
+	// receipt of such a key's restore names them as they stand when it is
+	// signed, and not only as they stood when the key was assembled.
+	// acp-bootstrap hands it the Receiver's.
+	RefusedShares func(kid ids.KeyID) []receipt.RefusedShare
 }
 
 // Placeholders of an after-restore command's arguments, beside
@@ -161,10 +168,14 @@ const (
 
 // Record is the public account of one released key's restore.
 type Record struct {
-	KeyID         string          `json:"key_id"`
-	DecisionID    string          `json:"decision_id"`
-	RequestID     string          `json:"request_id"`
-	TokenID       string          `json:"token_id"`
+	KeyID string `json:"key_id"`
+	// The one release the key came in; absent for a key assembled here
+	// from custodians' shares, whose releases Custody names (ADR 0042).
+	DecisionID string           `json:"decision_id,omitempty"`
+	RequestID  string           `json:"request_id,omitempty"`
+	TokenID    string           `json:"token_id,omitempty"`
+	Custody    *receipt.Custody `json:"custody,omitempty"`
+
 	State         State           `json:"state"`
 	KeyReceivedAt time.Time       `json:"key_received_at"`
 	Bundle        string          `json:"bundle,omitempty"`
@@ -318,7 +329,7 @@ func (r *Restorer) loadReceipts() error {
 		}
 		r.entries[rc.KeyID] = &entry{
 			rec: Record{
-				KeyID: rc.KeyID, DecisionID: rc.DecisionID, RequestID: rc.RequestID, TokenID: rc.TokenID,
+				KeyID: rc.KeyID, DecisionID: rc.DecisionID, RequestID: rc.RequestID, TokenID: rc.TokenID, Custody: rc.Custody,
 				State: state, KeyReceivedAt: rc.KeyReceivedAt, BundleSHA256: rc.BundleSHA256,
 				FinishedAt: &restoredAt, Gate: rc.Gate,
 				Result: &restore.Result{
@@ -349,9 +360,14 @@ func (r *Restorer) Delivered(d crosscloud.Delivery) {
 			r.order = append(r.order, kid)
 		}
 		r.entries[kid] = &entry{rec: Record{
-			KeyID: kid, DecisionID: string(d.DecisionID), RequestID: string(d.RequestID), TokenID: string(d.TokenID),
+			KeyID: kid, DecisionID: string(d.DecisionID), RequestID: string(d.RequestID), TokenID: string(d.TokenID), Custody: d.Custody,
 			State: StateWaiting, KeyReceivedAt: d.At,
 		}}
+		if c := d.Custody; c != nil {
+			r.log.Info("genome key assembled here from custodians' shares; restore queued", slog.String("key_id", kid),
+				slog.String("sharing", c.Sharing), slog.Int("releases", len(c.Releases)), slog.Int("refused", len(c.Refused)))
+			continue
+		}
 		r.log.Info("genome key released here; restore queued", slog.String("key_id", kid), slog.String("decision_id", string(d.DecisionID)))
 	}
 	r.mu.Unlock()
@@ -619,12 +635,25 @@ func (r *Restorer) sign(kid string, h bundle.Header, res restore.Result, bundleS
 	r.mu.Lock()
 	rec := r.entries[kid].rec
 	r.mu.Unlock()
+	// One release is signed for as v1, as before; a key assembled from
+	// shares as v2, which names every release that gave it and the shares
+	// refused for it up to this moment.
+	schema, custody := receipt.Schema, rec.Custody
+	if custody != nil {
+		schema = receipt.SchemaV2
+		c := *custody
+		if r.cfg.RefusedShares != nil {
+			c.Refused = r.cfg.RefusedShares(ids.KeyID(kid))
+		}
+		custody = &c
+	}
 	signed, err := receipt.Sign(receipt.Receipt{
-		Schema:                 receipt.Schema,
+		Schema:                 schema,
 		KeyID:                  kid,
 		DecisionID:             rec.DecisionID,
 		RequestID:              rec.RequestID,
 		TokenID:                rec.TokenID,
+		Custody:                custody,
 		DestinationKind:        string(r.cfg.Kind),
 		DestinationMeasurement: hex.EncodeToString(r.cfg.TEE.Measurement()),
 		BundleSHA256:           bundleSHA,
@@ -650,7 +679,7 @@ func (r *Restorer) sign(kid string, h bundle.Header, res restore.Result, bundleS
 		state = StateGateFailed
 	}
 	r.update(kid, func(rec *Record) {
-		rec.State, rec.FinishedAt, rec.BundleSHA256, rec.Result, rec.Gate = state, &finished, bundleSHA, &res, verdict
+		rec.State, rec.FinishedAt, rec.BundleSHA256, rec.Result, rec.Gate, rec.Custody = state, &finished, bundleSHA, &res, verdict, custody
 	})
 	r.mu.Lock()
 	r.entries[kid].signed = &signed

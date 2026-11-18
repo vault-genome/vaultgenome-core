@@ -130,7 +130,10 @@ given release can still open.
   assembled from, the shares refused; nothing in it is secret. Such a
   destination takes no whole key, and a destination of one authority no
   share; a token under another key than its handshake's no longer uses
-  the handshake up. **`acp-bootstrap` is not given a policy yet.**
+  the handshake up. The restore of a key assembled so is signed for with
+  receipt v2, which names the releases and the shares refused up to the
+  moment of signing, and `GET /v1/genome/restores` shows the same.
+  **`acp-bootstrap` is not given a policy yet.**
 
 - **Restore receipt v2: a receipt that names the releases a key was
   assembled from**
