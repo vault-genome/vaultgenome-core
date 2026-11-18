@@ -140,18 +140,18 @@ func TestPlaintextEscrowKeyOnlyUnderSimulation(t *testing.T) {
 	_ = mat.Close()
 
 	hardware := &materials{Provider: tee.ProviderGCPSEVSNP}
-	_, _, err = loadEscrowKey(keyPath, hardware)
+	_, _, _, err = loadEscrowKey(keyPath, hardware)
 	require.ErrorContains(t, err, "must be sealed to this host")
 	require.ErrorContains(t, err, "escrow-provision")
 
 	require.NoError(t, os.Chmod(keyPath, 0o644))
 	_, err = LoadMaterials(f.cfg, shared_time.NewSystemClock())
 	require.ErrorContains(t, err, "open to other users")
-	_, _, err = loadEscrowKey(filepath.Join(f.dir, "absent"), hardware)
+	_, _, _, err = loadEscrowKey(filepath.Join(f.dir, "absent"), hardware)
 	require.Error(t, err)
 	big := filepath.Join(f.dir, "big")
 	require.NoError(t, os.WriteFile(big, bytes.Repeat([]byte{'{'}, maxEscrowFileBytes+1), 0o600))
-	_, _, err = loadEscrowKey(big, hardware)
+	_, _, _, err = loadEscrowKey(big, hardware)
 	require.ErrorContains(t, err, "larger than")
 	_, _, err = escrowPublicFromFile(big)
 	require.ErrorContains(t, err, "larger than")

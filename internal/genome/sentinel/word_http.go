@@ -18,10 +18,12 @@ import (
 const WordPath = "/v1/custody/word"
 
 // HTTPWords asks custodians for their words over HTTP: GET
-// <endpoint>/v1/custody/word. The word is a public statement that
-// authenticates itself — the custodian's signature, its chip's report —
-// so the request carries nothing, and what the transport adds is that
-// nobody on the path sees who asks whom.
+// <endpoint>/v1/custody/word. The word authenticates itself — the
+// custodian's signature, its chip's report — so the request carries
+// nothing, and the answer is believed for what it says and not for where
+// it came from. The transport is the policy's rule for every endpoint
+// (https, and plain http only to a loopback host): what it adds is that
+// the path does not read which generations a custodian holds.
 type HTTPWords struct {
 	// Client makes the requests; http.DefaultClient when nil.
 	Client *http.Client

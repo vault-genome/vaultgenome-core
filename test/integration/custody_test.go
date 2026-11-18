@@ -15,18 +15,22 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 )
 
-// The Continuity Drill under custody, live and local (ADR 0042, step 8):
-// no one machine holds a genome's key. The primary's sentinel (`acpctl
-// sentinel watch --policy …`, under the operator's policy) deals the key
-// of every generation to three custodians in shares; each custodian is a release
-// authority of its own (`sagvd failover`, its own keys, its own audit
-// log); the standby (`acp-bootstrap` with a `custody` section) takes the
-// key only in their shares. When the primary is lost, and a custodian
+// The Continuity Drill under custody, live and local (ADR 0042, steps 6
+// and 8): no one machine holds a genome's key. The primary's sentinel
+// (`acpctl sentinel watch --policy …`, under the operator's policy) deals
+// the key of every generation to three custodians in shares, each share
+// to a key its custodian named in a signed word. Each custodian is a
+// release authority of its own (`sagvd failover`, its own keys, its own
+// audit log): between failovers it takes its shares, answers the sentinel
+// that asks what it holds, and destroys the keys the policy no longer has
+// it keep. The standby (`acp-bootstrap` with a `custody` section) takes
+// the key only in their shares. When the primary is lost, and a custodian
 // with it, the two that remain each decide by themselves and each release
 // their own share, and the standby assembles the key inside its TEE.
 
@@ -73,6 +77,13 @@ type custodianHost struct {
 	auditLog  string
 	auditPEM  string
 	outbox    string // its copy of the primary's outbox
+	// Its keys as a custodian: the escrow key the policy names it by, the
+	// directory of the keys its shares are dealt to, and where it answers
+	// the sentinel that asks for its word.
+	escrowFile string
+	escrowTag  string
+	keysDir    string
+	listen     string
 }
 
 type custodyRig struct {
@@ -142,7 +153,7 @@ func newCustodyRig(t *testing.T, timeout string) *custodyRig {
 	for i := 1; i <= 3; i++ {
 		c := r.newCustodian(t, i, id)
 		r.custodians = append(r.custodians, c)
-		issue = append(issue, "--custodian", fmt.Sprintf("identity=%s,endpoint=https://custodian-%d.example:8443,place=site-%d", c.identity, i, i))
+		issue = append(issue, "--custodian", fmt.Sprintf("identity=%s,endpoint=http://%s,place=site-%d", c.identity, c.listen, i))
 	}
 	r.seed = filepath.Join(t.TempDir(), "sentinel.seed")
 	pub := filepath.Join(t.TempDir(), "sentinel.pem")
@@ -157,7 +168,9 @@ func newCustodyRig(t *testing.T, timeout string) *custodyRig {
 
 // newCustodian provisions custodian i as §5 of the operator's guide says:
 // a release host with its own signing and audit keys, an escrow key made
-// in its own process and sealed to its TEE, and the standby pinned.
+// in its own process and sealed to its TEE, a directory for the keys its
+// shares are dealt to, an address it answers the sentinel at, and the
+// standby pinned.
 func (r *custodyRig) newCustodian(t *testing.T, i int, standby map[string]string) *custodianHost {
 	t.Helper()
 	x := r.x
@@ -170,6 +183,7 @@ func (r *custodyRig) newCustodian(t *testing.T, i int, standby map[string]string
 		"provider": standby["tee_provider"], "attestor_pubkey_path": attPath, "expected_measurement_hex": standby["measurement_hex"]}}})
 	allow := writeJSON(t, "allow.json", map[string]any{"version": "drill-policy-v1", "allowed": map[string]any{standby["tee_provider"]: []string{standby["measurement_hex"]}}})
 	c.auditLog = filepath.Join(dir, "xcc-audit.db")
+	c.keysDir, c.listen = filepath.Join(dir, "share-keys"), loopback(t)
 	sec := func(p ...string) string { return filepath.Join(append([]string{x.secrets}, p...)...) }
 	build := func(escrowPath string) map[string]any {
 		cfg := vaultConfig(tree, loopback(t), loopback(t), loopback(t))
@@ -192,6 +206,9 @@ func (r *custodyRig) newCustodian(t *testing.T, i int, standby map[string]string
 		}
 		if escrowPath != "" {
 			xc["key_escrow_path"] = escrowPath
+			// What makes the host a custodian's: a key for each share, and
+			// an answer for the sentinel that asks what it holds.
+			xc["custody"] = map[string]any{"keys_dir": c.keysDir, "listen_address": c.listen}
 		}
 		cfg["crosscloud"] = xc
 		return cfg
@@ -217,6 +234,7 @@ func (r *custodyRig) newCustodian(t *testing.T, i int, standby map[string]string
 	if id["authority_kid"] != c.kid || id["key_escrow_tag"] != provisioned.EscrowKey || id["key_escrow_public_key_pem"] == "" {
 		t.Fatalf("custodian %d: identity %+v", i, id)
 	}
+	c.escrowFile, c.escrowTag = escrowSealed, id["key_escrow_tag"]
 	c.escrowPEM = filepath.Join(dir, "escrow.pem")
 	writeSecret(t, c.escrowPEM, []byte(id["key_escrow_public_key_pem"]))
 	c.auditPEM = filepath.Join(dir, "audit.pem")
@@ -225,7 +243,8 @@ func (r *custodyRig) newCustodian(t *testing.T, i int, standby map[string]string
 }
 
 // sentinel starts the primary's sentinel, dealing every generation's key
-// to the three custodians, in the order of the policy.
+// to the three custodians, in the order of the policy, and asking them
+// for their words at the endpoints the policy gives.
 func (r *custodyRig) sentinel(t *testing.T) *proc {
 	t.Helper()
 	args := []string{"sentinel", "watch", "--content-dir", r.state, "--outbox", r.outbox,
@@ -256,15 +275,19 @@ func (r *custodyRig) records(t *testing.T) int {
 }
 
 // attacked runs the primary to two generations and then has an intruder
-// touch the canary: the sentinel reports the compromise and stops.
-func (r *custodyRig) attacked(t *testing.T) {
+// touch the canary: the sentinel reports the compromise and stops. The
+// intruder comes once the custodians named in holding (from 1) — those
+// that are running — have said they hold their share of both.
+func (r *custodyRig) attacked(t *testing.T, holding ...int) {
 	t.Helper()
 	primary := r.sentinel(t)
 	waitFor(t, 20*time.Second, "generation 0", func() bool { return r.records(t) >= 1 })
+	r.waitHeld(t, 0, holding...)
 	if err := os.WriteFile(filepath.Join(r.state, "adapter", "adapter_model.safetensors"), []byte("lora weights, epoch 2"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, 20*time.Second, "generation 1", func() bool { return r.records(t) >= 2 })
+	r.waitHeld(t, 1, holding...)
 	writeSecret(t, r.canary, []byte("read by an intruder"))
 	if code := exitCode(primary); code != 3 {
 		t.Fatalf("sentinel exited %d, want 3 (compromised)\n%s", code, primary.log.String())
@@ -348,6 +371,180 @@ type custodyView struct {
 	} `json:"keys"`
 }
 
+// heartbeatView is what is read here of the sentinel's heartbeat: the
+// newest generation, and what the custodians have said they hold.
+type heartbeatView struct {
+	Schema string `json:"schema"`
+	Last   *struct {
+		Generation uint64 `json:"generation"`
+	} `json:"last"`
+	Custody *struct {
+		PolicySerial uint64 `json:"policy_serial"`
+		Holders      []struct {
+			Index     uint32  `json:"index"`
+			Custodian string  `json:"custodian"`
+			Word      uint64  `json:"word"`
+			Held      *uint64 `json:"held"`
+			Fault     *struct {
+				Generation uint64 `json:"generation"`
+				Reason     string `json:"reason"`
+			} `json:"fault"`
+		} `json:"holders"`
+	} `json:"custody"`
+}
+
+// heartbeat reads the sentinel's heartbeat from the outbox; false before
+// the first.
+func (r *custodyRig) heartbeat(t *testing.T) (heartbeatView, bool) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(r.outbox, "heartbeat.json"))
+	if err != nil {
+		return heartbeatView{}, false
+	}
+	var h heartbeatView
+	if err := json.Unmarshal(raw, &h); err != nil {
+		t.Fatalf("heartbeat: %v\n%s", err, raw)
+	}
+	return h, true
+}
+
+// waitHeld waits until the sentinel's heartbeat says that each of those
+// custodians (from 1) holds its share of that generation.
+func (r *custodyRig) waitHeld(t *testing.T, generation uint64, custodians ...int) {
+	t.Helper()
+	if len(custodians) == 0 {
+		return
+	}
+	waitFor(t, 30*time.Second, fmt.Sprintf("the heartbeat saying that custodians %v hold generation %d", custodians, generation), func() bool {
+		h, ok := r.heartbeat(t)
+		if !ok || h.Custody == nil || len(h.Custody.Holders) != len(r.custodians) {
+			return false
+		}
+		for _, i := range custodians {
+			if held := h.Custody.Holders[i-1].Held; held == nil || *held != generation {
+				return false
+			}
+		}
+		return true
+	})
+}
+
+// dealt is where the sentinel dealt one custodian's share of a generation.
+type dealt struct {
+	tag  string // the key its envelope is encapsulated to
+	word bool   // the custodian's word that offered that key is beside it
+}
+
+// dealtTo reads from the outbox where the share of that generation went
+// for the custodian with that index (from 1).
+func (r *custodyRig) dealtTo(t *testing.T, generation uint64, index int) dealt {
+	t.Helper()
+	name := fmt.Sprintf("gen-%06d.genome.shares", generation)
+	raw, err := os.ReadFile(filepath.Join(r.outbox, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Shares []struct {
+			Index     uint32          `json:"index"`
+			Custodian string          `json:"custodian"`
+			Word      json.RawMessage `json:"word"`
+		} `json:"shares"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	if len(doc.Shares) != len(r.custodians) || int(doc.Shares[index-1].Index) != index || doc.Shares[index-1].Custodian == "" {
+		t.Fatalf("%s: shares %+v", name, doc.Shares)
+	}
+	return dealt{tag: doc.Shares[index-1].Custodian, word: len(doc.Shares[index-1].Word) > 0}
+}
+
+// keys reads what the custodian's disk holds of its keys, by tag: for the
+// escrow key of the policy and for each key of its shares, "sealed" — the
+// private key, sealed to its TEE — or "destroyed" — the record a destroyed
+// key leaves, its public half. A file that is neither, as one caught
+// while it is being replaced, is "unreadable".
+func (c *custodianHost) keys(t *testing.T) map[string][]string {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(c.keysDir, "key-*.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string][]string{}
+	for _, f := range append(files, c.escrowFile) {
+		var k struct {
+			Schema      string     `json:"schema"`
+			EscrowKey   string     `json:"escrow_key"`
+			Sealed      []byte     `json:"sealed"`
+			DestroyedAt *time.Time `json:"destroyed_at"`
+		}
+		raw, err := os.ReadFile(f)
+		if err == nil {
+			err = json.Unmarshal(raw, &k)
+		}
+		switch {
+		case err != nil || k.EscrowKey == "":
+			out[filepath.Base(f)] = append(out[filepath.Base(f)], "unreadable")
+		case k.Schema == "vault-genome/destroyed-share-key/v1" && k.DestroyedAt != nil && len(k.Sealed) == 0:
+			out[k.EscrowKey] = append(out[k.EscrowKey], "destroyed")
+		case len(k.Sealed) > 0:
+			out[k.EscrowKey] = append(out[k.EscrowKey], "sealed")
+		default:
+			out[k.EscrowKey] = append(out[k.EscrowKey], "unreadable")
+		}
+	}
+	return out
+}
+
+// auditEvents lists the custodian's audit log.
+func (c *custodianHost) auditEvents(t *testing.T) []auditEvent {
+	t.Helper()
+	var events []auditEvent
+	for _, line := range strings.Split(strings.TrimSpace(acpctl(t, "audit", "query", "--audit", c.auditLog, "--limit", "0", "--json")), "\n") {
+		if line == "" {
+			continue
+		}
+		var e auditEvent
+		if err := json.Unmarshal([]byte(line), &e); err != nil {
+			t.Fatalf("custodian %d: audit query line %q: %v", c.index, line, err)
+		}
+		events = append(events, e)
+	}
+	return events
+}
+
+// failoverKinds is what a failover that released this custodian's share
+// and saw the restore leaves on its record: the decision, the release
+// (three events), the confirmation.
+var failoverKinds = []string{"FAILOVER_DECIDED", "CROSS_CLOUD_HANDSHAKE_INITIATED", "CROSS_CLOUD_ATTESTATION_VERIFIED", "KEY_RELEASE_AUTHORIZED", "CROSS_CLOUD_RESTORE_COMPLETED"}
+
+// record reads the custodian's audit log, verified end to end: how many
+// shares it recorded as held and how many keys as destroyed while it kept
+// them, the kinds of what came after — what a failover left — and how
+// many events there are in all.
+func (c *custodianHost) record(t *testing.T) (held, destroyed int, after []string, total int) {
+	t.Helper()
+	ok, count := c.auditVerify(t)
+	events := c.auditEvents(t)
+	if !ok || len(events) != count {
+		t.Fatalf("custodian %d: audit log ok=%v, verify counted %d events, query listed %d", c.index, ok, count, len(events))
+	}
+	kept := 0
+	for kept < len(events) && (events[kept].Kind == "KEY_SHARE_HELD" || events[kept].Kind == "KEY_SHARE_DESTROYED") {
+		if events[kept].Kind == "KEY_SHARE_HELD" {
+			held++
+		} else {
+			destroyed++
+		}
+		kept++
+	}
+	for _, e := range events[kept:] {
+		after = append(after, e.Kind)
+	}
+	return held, destroyed, after, len(events)
+}
+
 func (c *custodianHost) auditVerify(t *testing.T) (bool, int) {
 	t.Helper()
 	out, err := exec.Command(bins.acpctl, "audit", "verify", "--audit", c.auditLog, "--audit-pubkey", c.auditPEM, "--audit-kid", c.kid+"-audit", "--json").Output()
@@ -371,7 +568,7 @@ func TestLiveCustody_PrimaryAndACustodianLost(t *testing.T) {
 	one := r.failover(t, 1, reports[0], "60s", "")
 	two := r.failover(t, 2, reports[1], "60s", "")
 	// Custodian three is never started: it is lost with the primary.
-	r.attacked(t)
+	r.attacked(t, 1, 2)
 
 	var keyID string
 	for n, p := range []*proc{one, two} {
@@ -396,11 +593,25 @@ func TestLiveCustody_PrimaryAndACustodianLost(t *testing.T) {
 			t.Fatalf("%s: released %v", p.name, c.Released)
 		}
 		keyID = rep.Genome.KeyID
-		// On each custodian's own record: the decision, the release (three
-		// events), the confirmation.
-		if ok, events := r.custodians[n].auditVerify(t); !ok || events != 5 || rep.AuditChainLength != 5 {
-			t.Fatalf("%s: audit log ok=%v events=%d report=%d, want 5", p.name, ok, events, rep.AuditChainLength)
+		// On each custodian's own record: its shares of the two generations,
+		// taken while the primary lived, and then the decision, the release
+		// (three events) and the confirmation.
+		held, _, after, total := r.custodians[n].record(t)
+		if held != 2 || !slices.Equal(after, failoverKinds) || rep.AuditChainLength != total {
+			t.Fatalf("%s: its record: %d shares held, then %v; %d events, the report says %d", p.name, held, after, total, rep.AuditChainLength)
 		}
+		// The share it released was dealt to a key it named in a word.
+		if d := r.dealtTo(t, 1, n+1); d.tag == r.custodians[n].escrowTag || !d.word {
+			t.Fatalf("%s: its share of generation 1 was dealt to %+v; its escrow key of the policy is %s", p.name, d, r.custodians[n].escrowTag)
+		}
+	}
+	// The custodian that never answered was dealt its shares to its escrow
+	// key of the policy, and the heartbeat says it holds no word of it.
+	if d := r.dealtTo(t, 1, 3); d.tag != r.custodians[2].escrowTag || d.word {
+		t.Fatalf("custodian 3's share of generation 1 was dealt to %+v; its escrow key of the policy is %s", d, r.custodians[2].escrowTag)
+	}
+	if h, ok := r.heartbeat(t); !ok || h.Custody == nil || h.Custody.Holders[2].Word != 0 || h.Custody.Holders[2].Held != nil {
+		t.Fatalf("the heartbeat's word of custodian 3: %+v", h.Custody)
 	}
 	restored, err := os.ReadFile(filepath.Join(r.restored, keyID, "adapter", "adapter_model.safetensors"))
 	if err != nil || string(restored) != "lora weights, epoch 2" {
@@ -575,5 +786,142 @@ func TestLiveCustody_ASpoiledShareIsNamedAndTheOthersRestore(t *testing.T) {
 	}
 	if log := procs[1].log.String(); !strings.Contains(log, "this custodian's share does not check") {
 		t.Fatalf("the fault is not in its log:\n%s", log)
+	}
+}
+
+// The rest of step 6 on the release binaries. The sentinel deals three
+// generations; each custodian takes its shares, says so in its word and
+// names in it the key of its next share, and the heartbeat says who holds
+// what. The policy has a custodian keep its shares of two generations:
+// once the third is dealt, the key the envelope of its share of the first
+// was dealt to is destroyed — on the custodian's record, and on its disk,
+// where the record of a destroyed key stands in the key's place and
+// nothing is left that opens that envelope. A failover after that goes as
+// it did: the primary is lost and a custodian with it, and the two that
+// remain give the key of the newest generation, each from an envelope
+// dealt to a key of its own.
+func TestLiveCustody_AKeyForEachShareAndTheOldKeysDestroyed(t *testing.T) {
+	r := newCustodyRig(t, "30s")
+	reports := make([]string, 3)
+	procs := make([]*proc, 3)
+	for i := range procs {
+		reports[i] = filepath.Join(t.TempDir(), fmt.Sprintf("report-%d.json", i+1))
+		procs[i] = r.failover(t, i+1, reports[i], "60s", "")
+	}
+	primary := r.sentinel(t)
+	for g, weights := range []string{"", "lora weights, epoch 2", "lora weights, epoch 3"} {
+		if weights != "" {
+			if err := os.WriteFile(filepath.Join(r.state, "adapter", "adapter_model.safetensors"), []byte(weights), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		waitFor(t, 20*time.Second, fmt.Sprintf("generation %d", g), func() bool { return r.records(t) >= g+1 })
+		r.waitHeld(t, uint64(g), 1, 2, 3)
+	}
+	if n := r.records(t); n != 3 {
+		t.Fatalf("the sentinel sealed %d generations, want 3: no custodian had a fault to seal anew for\n%s", n, primary.log.String())
+	}
+
+	// The heartbeat: under which policy, and who holds what.
+	h, _ := r.heartbeat(t)
+	if h.Schema != "vault-genome/heartbeat/v2" || h.Last == nil || h.Last.Generation != 2 || h.Custody == nil || h.Custody.PolicySerial != 1 {
+		t.Fatalf("the heartbeat %+v", h)
+	}
+	for i, holder := range h.Custody.Holders {
+		if int(holder.Index) != i+1 || holder.Custodian != r.custodians[i].kid || holder.Word == 0 || holder.Held == nil || *holder.Held != 2 || holder.Fault != nil {
+			t.Fatalf("the heartbeat's word of custodian %d: %+v", i+1, holder)
+		}
+	}
+
+	for i, c := range r.custodians {
+		// Its shares of the second and the third generation went to keys it
+		// named in its words: a key for each, and neither its escrow key of
+		// the policy.
+		first, second, third := r.dealtTo(t, 0, i+1), r.dealtTo(t, 1, i+1), r.dealtTo(t, 2, i+1)
+		if !second.word || !third.word || slices.Contains([]string{first.tag, third.tag, c.escrowTag}, second.tag) || slices.Contains([]string{first.tag, c.escrowTag}, third.tag) {
+			t.Fatalf("custodian %d: its shares were dealt to %+v, %+v, %+v; its escrow key of the policy is %s", i+1, first, second, third, c.escrowTag)
+		}
+		// The key its share of the first generation was dealt to is
+		// destroyed. On its record:
+		waitFor(t, 20*time.Second, fmt.Sprintf("custodian %d recording the destruction of the key of its share of generation 0", i+1), func() bool {
+			for _, e := range c.auditEvents(t) {
+				var p struct {
+					PolicySerial uint64   `json:"policy_serial"`
+					Index        uint32   `json:"index"`
+					EscrowKey    string   `json:"escrow_key"`
+					Generations  []uint64 `json:"generations"`
+				}
+				if e.Kind != "KEY_SHARE_DESTROYED" || json.Unmarshal(e.Payload, &p) != nil {
+					continue
+				}
+				if p.PolicySerial == 1 && int(p.Index) == i+1 && p.EscrowKey == first.tag && slices.Equal(p.Generations, []uint64{0}) {
+					return true
+				}
+			}
+			return false
+		})
+		// And on its disk: the record of a destroyed key in the place of
+		// that key and of its escrow key of the policy, and the keys of the
+		// two generations it keeps still sealed to it.
+		var keys map[string][]string
+		kept := func() bool {
+			keys = c.keys(t)
+			return slices.Equal(keys[first.tag], []string{"destroyed"}) && slices.Equal(keys[c.escrowTag], []string{"destroyed"}) &&
+				slices.Equal(keys[second.tag], []string{"sealed"}) && slices.Equal(keys[third.tag], []string{"sealed"})
+		}
+		for deadline := time.Now().Add(20 * time.Second); !kept(); time.Sleep(100 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("custodian %d: its keys on disk %v; generation 0 was dealt to %s, 1 to %s, 2 to %s, and its escrow key of the policy is %s", i+1, keys, first.tag, second.tag, third.tag, c.escrowTag)
+			}
+		}
+	}
+
+	// The primary is lost, and custodian three with it: stopped by a
+	// signal, it says so and exits 0.
+	if _, killed := procs[2].stop(); killed {
+		t.Fatalf("custodian 3 ignored SIGTERM\n%s", procs[2].log.String())
+	}
+	if rep := readCustodianReport(t, procs[2], reports[2]); exitCode(procs[2]) != 0 || rep.Status != "stopped" {
+		t.Fatalf("custodian 3 stopped: exit %d, %+v\n%s", exitCode(procs[2]), rep, procs[2].log.String())
+	}
+	writeSecret(t, r.canary, []byte("read by an intruder"))
+	if code := exitCode(primary); code != 3 {
+		t.Fatalf("sentinel exited %d, want 3 (compromised)\n%s", code, primary.log.String())
+	}
+
+	var keyID string
+	for n, p := range procs[:2] {
+		rep := readCustodianReport(t, p, reports[n])
+		if code := exitCode(p); code != 0 || rep.Status != "restored" {
+			t.Fatalf("%s exited %d: %+v\n%s", p.name, code, rep, p.log.String())
+		}
+		if rep.Genome == nil || rep.Genome.Generation != 2 {
+			t.Fatalf("%s: genome %+v, want generation 2", p.name, rep.Genome)
+		}
+		if rep.Restore == nil || rep.Restore.Gate == nil || rep.Restore.Gate.Level != "EXACT" {
+			t.Fatalf("%s: restore %+v", p.name, rep.Restore)
+		}
+		c := rep.Custody
+		if c == nil || int(c.Index) != n+1 || c.ShareUsed == nil || !*c.ShareUsed || len(c.Releases) != 2 || c.Releases[0].Index != 1 || c.Releases[1].Index != 2 {
+			t.Fatalf("%s: custody %+v", p.name, c)
+		}
+		keyID = rep.Genome.KeyID
+		// Its record: the three shares it took and the keys it destroyed,
+		// and then the failover.
+		held, destroyed, after, total := r.custodians[n].record(t)
+		if held != 3 || destroyed == 0 || !slices.Equal(after, failoverKinds) || rep.AuditChainLength != total {
+			t.Fatalf("%s: its record: %d shares held, %d keys destroyed, then %v; %d events, the report says %d", p.name, held, destroyed, after, total, rep.AuditChainLength)
+		}
+	}
+	restored, err := os.ReadFile(filepath.Join(r.restored, keyID, "adapter", "adapter_model.safetensors"))
+	if err != nil || string(restored) != "lora weights, epoch 3" {
+		t.Fatalf("the standby restored %q (%v)", restored, err)
+	}
+	var view custodyView
+	if code := r.standbyGet(t, "/v1/crosscloud/custody", &view); code != http.StatusOK {
+		t.Fatalf("custody view: %d", code)
+	}
+	if view.Threshold != 2 || view.Assembling != keyID || len(view.Keys) != 1 || view.Keys[0].State != "assembled" {
+		t.Fatalf("the standby's view %+v", view)
 	}
 }

@@ -41,7 +41,7 @@ func newTestGenomeJobs(t *testing.T, bundleDir, escrowKey string) *genomeJobs {
 		priv, err = escrow.ReadPrivate(escrowKey)
 		require.NoError(t, err)
 	}
-	g := newGenomeJobs(cfg, shared_time.NewSystemClock(), priv)
+	g := newGenomeJobs(cfg, shared_time.NewSystemClock(), priv, false)
 	require.NotNil(t, g)
 	return g
 }
@@ -217,7 +217,7 @@ func TestGenomeJobs_RefusesWhatItShould(t *testing.T) {
 	require.Equal(t, CodeGenomeTooLarge, shared_errors.CodeOf(err), "refused before the bundle is read")
 
 	// Not configured at all.
-	require.Nil(t, newGenomeJobs(DefaultConfig(), nil, nil))
+	require.Nil(t, newGenomeJobs(DefaultConfig(), nil, nil, false))
 }
 
 func candidate(genomeID string, out []byte) returnpath.CandidateOutput {

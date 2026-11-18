@@ -1,0 +1,479 @@
+// Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package failover
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sharekeys"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
+	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
+)
+
+// keeperWords is what the custodians answer when the sentinel asks: each
+// endpoint's keeper says its word as it stands. A test puts another
+// keeper at an endpoint, or takes one away, while the sentinel asks.
+type keeperWords struct {
+	mu      sync.Mutex
+	keepers map[string]*Keeper
+}
+
+func (k *keeperWords) Word(_ context.Context, endpoint string) ([]byte, error) {
+	k.mu.Lock()
+	kp, ok := k.keepers[endpoint]
+	k.mu.Unlock()
+	if !ok || kp.Word() == nil {
+		return nil, errors.New("the custodian has no word yet")
+	}
+	return kp.Word(), nil
+}
+
+// answer has kp answer at endpoint from now on; nobody, when kp is nil.
+func (k *keeperWords) answer(endpoint string, kp *Keeper) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if kp == nil {
+		delete(k.keepers, endpoint)
+		return
+	}
+	k.keepers[endpoint] = kp
+}
+
+// keeperConfig is custodian i's keeper as `sagvd failover` wires it on
+// its host: its keys, its signing key, its chip and its own audit log.
+func (q *quorum) keeperConfig(i int, clock shared_time.Clock) KeeperConfig {
+	q.t.Helper()
+	c := q.custodians[i-1]
+	cfg := KeeperConfig{
+		Policy: q.pol, Outbox: c.outbox, CustodianKeys: CustodianKeys{Keys: q.store(c), Verifiers: q.verifiers},
+		SigningKeyID: c.kid, SigningKey: crypto.SuitePublicKey{Suite: c.vk.Suite, Bytes: c.vk.PublicKey},
+		Sign: func(msg []byte) ([]byte, error) { return c.signer.Sign(c.kid, keys.PurposeSigningAuthority, msg) },
+		Chip: c.chip, ChipKind: tee.ProviderSimulated, Clock: clock,
+		Journal: func(act func([]audit_event.AuditEvent, func(audit_event.Kind, []byte) error) error) error {
+			return act(c.audit.Events(), func(kind audit_event.Kind, payload []byte) error {
+				_, err := c.audit.Emit(kind, payload, "", "", "")
+				return err
+			})
+		},
+	}
+	if q.chip != nil {
+		cfg.Primary = tee.NewSimulatedVerifier(q.chip.PublicKey(), q.chip.Measurement())
+	}
+	return cfg
+}
+
+func (q *quorum) keeper(i int, clock shared_time.Clock) *Keeper {
+	q.t.Helper()
+	k, err := NewKeeper(q.keeperConfig(i, clock))
+	must(q.t, err)
+	return k
+}
+
+// keepers wires the three custodians' keepers and has the sentinel ask
+// them for their words.
+func (q *quorum) keepers(clock shared_time.Clock) []*Keeper {
+	q.t.Helper()
+	words := &keeperWords{keepers: map[string]*Keeper{}}
+	out := make([]*Keeper, len(q.custodians))
+	for i := range q.custodians {
+		out[i] = q.keeper(i+1, clock)
+		words.answer(q.pol.Custody.Custodians[i].Endpoint, out[i])
+	}
+	q.words = words
+	return out
+}
+
+// taken waits until the sentinel has taken custodian i's word seq: its
+// outbox holds it.
+func (q *quorum) taken(i int, k *Keeper) {
+	q.t.Helper()
+	want := wordOf(q.t, k.Word()).Seq
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		raw, err := os.ReadFile(filepath.Join(q.outbox, sentinel.WordFile(uint32(i))))
+		if err == nil && wordOf(q.t, raw).Seq >= want {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	q.t.Fatalf("the sentinel did not take word %d of custodian %d", want, i)
+}
+
+func wordOf(t *testing.T, raw []byte) sentinel.Word {
+	t.Helper()
+	var w sentinel.Word
+	must(t, json.Unmarshal(raw, &w))
+	return w
+}
+
+// next changes the model, once the sentinel has taken the custodians'
+// words as they stand, and waits for the generation that seals it.
+func (q *quorum) next(ks []*Keeper, n int, content string) sentinel.SealRecord {
+	q.t.Helper()
+	for i, k := range ks {
+		if k != nil && k.Word() != nil {
+			q.taken(i+1, k)
+		}
+	}
+	writeModel(q.t, q.state, content, 1.5, -2)
+	chain := q.waitChain(n)
+	// A keeper takes what the sentinel's heartbeat names: wait for it.
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		h, _, err := sentinel.ReadHeartbeat(q.outbox, q.sentinelKey.Public())
+		if err == nil && h.Last != nil && h.Last.Generation == chain[n-1].Generation {
+			return chain[n-1]
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	q.t.Fatalf("no heartbeat names generation %d", chain[n-1].Generation)
+	return sentinel.SealRecord{}
+}
+
+func tend(t *testing.T, ks ...*Keeper) {
+	t.Helper()
+	for _, k := range ks {
+		if k != nil {
+			must(t, k.Tend())
+		}
+	}
+}
+
+// kindsOf counts the events of each kind on a custodian's log.
+func kindsOf(c *custodian) map[audit_event.Kind]int {
+	out := map[audit_event.Kind]int{}
+	for _, k := range c.audit.kinds() {
+		out[k]++
+	}
+	return out
+}
+
+func heldGenerations(w sentinel.Word) []uint64 {
+	out := make([]uint64, len(w.Held))
+	for i, h := range w.Held {
+		out[i] = h.Generation
+	}
+	return out
+}
+
+func equalGenerations(a []uint64, b ...uint64) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// The whole of decisions 4 and 9, in one process. Each custodian takes
+// the share of every generation, records it, and says so in a word that
+// names the key of its next share; the sentinel deals by those words and
+// its heartbeat says what each holds; a custodian destroys the keys the
+// policy no longer has it keep, the escrow key of the policy among them,
+// and after that the old envelope opens for no one. When the primary is
+// lost, two custodians release their shares of the newest generation —
+// dealt to keys of their words — and the standby restores it.
+func TestKeeper_HoldsSaysAndDestroys(t *testing.T) {
+	q := newQuorum(t, 1.5, -2)
+	clock := shared_time.NewSystemClock()
+	ks := q.keepers(clock)
+	// Custodians one and two say a word before anything is sealed: the
+	// key of their first share. Custodian three says nothing yet.
+	tend(t, ks[0], ks[1])
+	if w := wordOf(t, ks[0].Word()); w.Seq != 1 || len(w.Held) != 0 || w.Index != 1 || w.PolicySerial != q.pol.Serial {
+		t.Fatalf("custodian one's first word %+v", w)
+	}
+	results := q.sentinel(context.Background())
+	silent := []*Keeper{ks[0], ks[1], nil}
+	gen0 := q.next(silent, 1, "weights v1")
+	c1, c3 := q.custodians[0], q.custodians[2]
+	if gen0.Custody.Custodians[0].EscrowKey == escrow.KeyTag(c1.escrow.PublicKey()) {
+		t.Fatal("generation 0, share 1 went to the escrow key of the policy, and custodian one had said its word")
+	}
+	if gen0.Custody.Custodians[2].EscrowKey != escrow.KeyTag(c3.escrow.PublicKey()) {
+		t.Fatal("generation 0, share 3 did not go to the escrow key of the policy")
+	}
+
+	// Everyone takes generation 0 and says so.
+	tend(t, ks...)
+	for i, k := range ks {
+		w := wordOf(t, k.Word())
+		if !equalGenerations(heldGenerations(w), 0) || w.Held[0].KeyID != gen0.KeyID || w.Held[0].Sharing != gen0.Custody.Commitments.ID() || len(w.Faults) != 0 {
+			t.Fatalf("custodian %d's word after generation 0: %+v", i+1, w)
+		}
+		if n := kindsOf(q.custodians[i])[audit_event.KindKeyShareHeld]; n != 1 {
+			t.Fatalf("custodian %d recorded %d shares held", i+1, n)
+		}
+	}
+	// Custodian one's share went to the key of its word: the escrow key of
+	// the policy, which the sentinel has moved on from, is destroyed at
+	// once, and that is on its log beside the share it holds.
+	if got := kindsOf(c1); got[audit_event.KindKeyShareHeld] != 1 || got[audit_event.KindKeyShareDestroyed] != 1 || len(c1.audit.Events()) != 2 {
+		t.Fatalf("custodian one's log after generation 0: %v", got)
+	}
+	// No generation was dealt to that key, and the record says so with an
+	// empty list: a reader of the log is not left to tell nothing from none.
+	if payload := string(c1.audit.Events()[1].Payload); !strings.Contains(payload, `"generations":[]`) || !strings.Contains(payload, `"key_ids":[]`) {
+		t.Fatalf("the record of the escrow key's destruction: %s", payload)
+	}
+	// A pass with nothing new records nothing and says nothing again.
+	before := wordOf(t, ks[0].Word()).Seq
+	tend(t, ks...)
+	if wordOf(t, ks[0].Word()).Seq != before || len(c1.audit.Events()) != 2 {
+		t.Fatal("a pass with nothing new said a word, or recorded an event")
+	}
+
+	gen1 := q.next(ks, 2, "weights v2")
+	tend(t, ks...)
+	gen2 := q.next(ks, 3, "weights v3")
+	tend(t, ks...)
+	h, _, err := sentinel.ReadHeartbeat(q.outbox, q.sentinelKey.Public())
+	must(t, err)
+	if h.Custody == nil || h.Custody.PolicySerial != q.pol.Serial {
+		t.Fatalf("heartbeat custody %+v", h.Custody)
+	}
+	for _, holder := range h.Custody.Holders {
+		if holder.Word == 0 || holder.Held == nil || *holder.Held < 1 {
+			t.Fatalf("the heartbeat says of custodian %d: %+v", holder.Index, holder)
+		}
+	}
+
+	// Each generation went to a key of its own for custodian one, and the
+	// policy has it keep two: the key of generation 0 is destroyed, and the
+	// escrow key of the policy, which no generation was dealt to, as soon
+	// as the sentinel dealt to a later one.
+	tags := map[string]bool{}
+	for _, rec := range []sentinel.SealRecord{gen0, gen1, gen2} {
+		tags[rec.Custody.Custodians[0].EscrowKey] = true
+	}
+	if len(tags) != 3 {
+		t.Fatalf("custodian one's three shares went to %d keys", len(tags))
+	}
+	store := q.store(c1)
+	if store.Standing().Held() {
+		t.Fatal("custodian one still holds the escrow key of the policy")
+	}
+	if key, ok := store.Lookup(gen0.Custody.Custodians[0].EscrowKey); !ok || key.Held() {
+		t.Fatalf("custodian one still holds the key of generation 0: %+v", key)
+	}
+	doc, err := sentinel.CheckShares(q.outbox, gen0)
+	must(t, err)
+	if _, err := openShare(store, doc, 1); !errors.Is(err, sharekeys.ErrDestroyed) {
+		t.Fatalf("the envelope of generation 0 after its key was destroyed: %v", err)
+	}
+	if w := wordOf(t, ks[0].Word()); !equalGenerations(heldGenerations(w), 1, 2) {
+		t.Fatalf("custodian one's word holds %v", heldGenerations(w))
+	}
+	if got := kindsOf(c1); got[audit_event.KindKeyShareHeld] != 3 || got[audit_event.KindKeyShareDestroyed] != 2 || got[audit_event.KindCustodyFault] != 0 {
+		t.Fatalf("custodian one's log: %v", got)
+	}
+	// Custodian three's generation 0 went to its escrow key of the policy:
+	// that key is destroyed with it, and its record stands in its place.
+	if q.store(c3).Standing().Held() {
+		t.Fatal("custodian three still holds the escrow key generation 0 was dealt to")
+	}
+	var destroyed shareDestroyedPayload
+	for _, e := range c3.audit.Events() {
+		if e.Kind == audit_event.KindKeyShareDestroyed {
+			must(t, json.Unmarshal(e.Payload, &destroyed))
+		}
+	}
+	if destroyed.EscrowKey != escrow.KeyTag(c3.escrow.PublicKey()) || !equalGenerations(destroyed.Generations, 0) || destroyed.Index != 3 || destroyed.Sentinel == "" {
+		t.Fatalf("custodian three's destruction on record: %+v", destroyed)
+	}
+
+	// A keeper started again reads back what it holds and records nothing
+	// twice.
+	events := len(c1.audit.Events())
+	again := q.keeper(1, clock)
+	must(t, again.Tend())
+	if len(c1.audit.Events()) != events {
+		t.Fatal("a keeper started again recorded what was on its log")
+	}
+	if w := wordOf(t, again.Word()); !equalGenerations(heldGenerations(w), 1, 2) || w.Seq <= wordOf(t, ks[0].Word()).Seq {
+		t.Fatalf("the word of a keeper started again: %+v", w)
+	}
+
+	// The primary is lost, and custodian two with it.
+	must(t, os.WriteFile(q.canary, []byte("read by an intruder"), 0o600))
+	if res := <-results; res.Outcome != sentinel.OutcomeCompromised {
+		t.Fatalf("sentinel %+v", res)
+	}
+	reports, errs := q.run(20*time.Second, 1, 3)
+	for i, err := range errs {
+		if err != nil || reports[i].Status != StatusRestored {
+			t.Fatalf("custodian %d: %+v %v", []int{1, 3}[i], reports[i], err)
+		}
+	}
+	if got := q.restored(gen2.KeyID); got != "weights v3" {
+		t.Fatalf("restored %q", got)
+	}
+}
+
+// A primary in the attacker's hands seals many generations at once and
+// dates its records as it likes. A custodian still keeps what opens the
+// last generation it had before: a key goes only when the generation that
+// followed it has stood on this custodian's own record for the policy's
+// quarantine.
+func TestKeeper_APrimarysClockDestroysNothingEarly(t *testing.T) {
+	q := newQuorum(t)
+	q.resign(func(p *Policy) { p.QuarantineSeconds = 3600 })
+	var err error
+	q.verifiers, err = q.pol.CustodianVerifiers(simulatedAnchor)
+	must(t, err)
+	// The primary's clock leaps two hours after generation 1.
+	var leap atomic.Int64
+	q.primaryClock = func() time.Time { return time.Now().Add(time.Duration(leap.Load())) }
+	own := shared_time.NewFakeClock(time.Now().UTC())
+	ks := q.keepers(own)
+	tend(t, ks[0])
+	q.sentinel(context.Background())
+	only := []*Keeper{ks[0], nil, nil}
+	gen0 := q.next(only, 1, "weights v1")
+	tend(t, ks[0])
+	q.next(only, 2, "weights v2")
+	tend(t, ks[0])
+	// Within the quarantine by everyone's clock: nothing is destroyed.
+	store := q.store(q.custodians[0])
+	if key, _ := store.Lookup(gen0.Custody.Custodians[0].EscrowKey); !key.Held() {
+		t.Fatal("a key was destroyed within the quarantine")
+	}
+	leap.Store(int64(2 * time.Hour))
+	q.next(only, 3, "weights v3")
+	tend(t, ks[0])
+	q.next(only, 4, "weights v4")
+	tend(t, ks[0])
+	// By the primary's records generations 0 and 1 are two hours old and
+	// two newer ones stand; by this custodian's clock they came just now.
+	if key, _ := store.Lookup(gen0.Custody.Custodians[0].EscrowKey); !key.Held() {
+		t.Fatal("the key of generation 0 was destroyed on the primary's word alone")
+	}
+	if n := kindsOf(q.custodians[0])[audit_event.KindKeyShareDestroyed]; n != 0 || !store.Standing().Held() {
+		t.Fatalf("%d destructions on record within the quarantine of this custodian's own clock", n)
+	}
+	// An hour of this custodian's own time later the keys the sentinel has
+	// moved on from go: the escrow key of the policy and the key of
+	// generation 0. Generation 1 is the newest older than the quarantine by
+	// the primary's records, and stays.
+	own.Step(time.Hour + time.Second)
+	tend(t, ks[0])
+	if key, _ := store.Lookup(gen0.Custody.Custodians[0].EscrowKey); key.Held() || store.Standing().Held() {
+		t.Fatal("the key of generation 0 outlived the quarantine by this custodian's own clock")
+	}
+	if n := kindsOf(q.custodians[0])[audit_event.KindKeyShareDestroyed]; n != 2 {
+		t.Fatalf("%d destructions on record, want the two keys the policy no longer has it keep", n)
+	}
+	if w := wordOf(t, ks[0].Word()); !equalGenerations(heldGenerations(w), 1, 2, 3) {
+		t.Fatalf("after the destruction the word holds %v", heldGenerations(w))
+	}
+}
+
+// A share that does not check is recorded and said; the sentinel seals
+// the state anew, and the custodian holds the share of that generation.
+func TestKeeper_AFaultIsSaidAndAnswered(t *testing.T) {
+	q := newQuorum(t)
+	clock := shared_time.NewSystemClock()
+	ks := q.keepers(clock)
+	q.sentinel(context.Background())
+	gen0 := q.next(nil, 1, "weights v1")
+
+	// Custodian two's envelope of generation 0 is damaged in its copy.
+	c2 := q.custodians[1]
+	c2.outbox = t.TempDir()
+	copyOutbox(t, q.outbox, c2.outbox)
+	spoilShare(t, filepath.Join(c2.outbox, gen0.Custody.Shares), 2)
+	ks[1] = q.keeper(2, clock)
+	q.words.(*keeperWords).answer(q.pol.Custody.Custodians[1].Endpoint, ks[1])
+	tend(t, ks...)
+	w := wordOf(t, ks[1].Word())
+	if len(w.Held) != 0 || len(w.Faults) != 1 || w.Faults[0].Generation != 0 || w.Faults[0].KeyID != gen0.KeyID {
+		t.Fatalf("custodian two's word after the fault: %+v", w)
+	}
+	if got := kindsOf(c2); got[audit_event.KindCustodyFault] != 1 || got[audit_event.KindKeyShareHeld] != 0 {
+		t.Fatalf("custodian two's log: %v", got)
+	}
+	// The same fault at the next pass is on record already.
+	tend(t, ks[1])
+	if kindsOf(c2)[audit_event.KindCustodyFault] != 1 {
+		t.Fatal("one fault was recorded twice")
+	}
+
+	// The sentinel takes the word and seals the state anew.
+	q.taken(2, ks[1])
+	chain := q.waitChain(2)
+	gen1 := chain[1]
+	if gen1.PayloadSHA256 != gen0.PayloadSHA256 || gen1.KeyID == gen0.KeyID {
+		t.Fatalf("generation 1 is not the same state under a new key: %+v", gen1)
+	}
+	copyOutbox(t, q.outbox, c2.outbox)
+	spoilShare(t, filepath.Join(c2.outbox, gen0.Custody.Shares), 2)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		copyOutbox(t, q.outbox, c2.outbox)
+		spoilShare(t, filepath.Join(c2.outbox, gen0.Custody.Shares), 2)
+		must(t, ks[1].Tend())
+		if w = wordOf(t, ks[1].Word()); len(w.Held) == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("custodian two never held generation 1: %+v", w)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if w.Held[0].Generation != 1 || len(w.Faults) != 1 || w.Faults[0].Generation != 0 {
+		t.Fatalf("custodian two's word after the new generation: %+v", w)
+	}
+	if got := kindsOf(c2); got[audit_event.KindCustodyFault] != 1 || got[audit_event.KindKeyShareHeld] != 1 {
+		t.Fatalf("custodian two's log: %v", got)
+	}
+}
+
+// copyOutbox copies the sentinel's records, shares and words — not the
+// bundles: a custodian needs none.
+func copyOutbox(t *testing.T, from, to string) {
+	t.Helper()
+	entries, err := os.ReadDir(from)
+	must(t, err)
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".genome") || strings.HasPrefix(e.Name(), ".") || !e.Type().IsRegular() {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(from, e.Name()))
+		if err != nil {
+			continue // replaced while it was read: the next copy has it
+		}
+		must(t, os.WriteFile(filepath.Join(to, e.Name()), raw, 0o644))
+	}
+}
+
+// spoilShare changes the ciphertext of one custodian's share in a shares
+// file: the document still reads, and that envelope no longer opens.
+func spoilShare(t *testing.T, path string, index int) {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	must(t, err)
+	doc, err := escrow.ParseShares(raw)
+	must(t, err)
+	doc.Shares[index-1].Ciphertext[len(doc.Shares[index-1].Ciphertext)-1] ^= 1
+	out, err := doc.Marshal()
+	must(t, err)
+	must(t, os.WriteFile(path, out, 0o644))
+}

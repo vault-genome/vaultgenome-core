@@ -70,9 +70,13 @@ type Config struct {
 	// Standby reads, from a standby under custody, which key it is
 	// assembling and the records this custodian's copy of the outbox
 	// lacks (ADR 0042, decision 6). Required under a policy that names
-	// custodians, where Escrow is this custodian's escrow key; unused
-	// otherwise.
+	// custodians; unused otherwise.
 	Standby StandbyReader
+	// Custodian, under a policy that names custodians, is this
+	// custodian's keys — in Escrow's place: a custodian has a key for each
+	// share, the escrow key of the policy the first of them — and what
+	// verifies the custodians' words.
+	Custodian *CustodianKeys
 }
 
 // Executor carries out one failover policy: as the one release authority
@@ -103,20 +107,36 @@ func New(cfg Config) (*Executor, error) {
 // spent is New's and Resume's to say.
 func wire(cfg Config) (*Executor, error) {
 	switch {
-	case cfg.Outbox == "" || cfg.Escrow == nil || cfg.Coordinator == nil || cfg.Audit == nil || cfg.Events == nil || cfg.IDs == nil || cfg.Clock == nil:
-		return nil, errors.New("failover: outbox, escrow key, coordinator, audit log, ID generator and clock required")
+	case cfg.Outbox == "" || cfg.Coordinator == nil || cfg.Audit == nil || cfg.Events == nil || cfg.IDs == nil || cfg.Clock == nil:
+		return nil, errors.New("failover: outbox, coordinator, audit log, ID generator and clock required")
 	case cfg.Poll <= 0 || cfg.ConfirmWait <= 0:
 		return nil, errors.New("failover: poll and confirm wait must be positive")
 	}
 	if err := cfg.Policy.validate(); err != nil {
 		return nil, err
 	}
-	me, err := cfg.Policy.CustodianFor(cfg.Escrow.PublicKey(), cfg.Coordinator.SigningKeyID())
+	var identity escrow.PublicKey
+	switch {
+	case cfg.Policy.Custody == nil && cfg.Escrow == nil:
+		return nil, errors.New("failover: the release authority's escrow key required")
+	case cfg.Policy.Custody == nil:
+		identity = cfg.Escrow.PublicKey()
+	case cfg.Custodian == nil || cfg.Custodian.Keys == nil:
+		return nil, errors.New("failover: under a policy that names custodians this custodian's keys are required: a key for each share, its escrow key in the policy the first")
+	default:
+		identity = cfg.Custodian.Keys.Standing().Public
+	}
+	me, err := cfg.Policy.CustodianFor(identity, cfg.Coordinator.SigningKeyID())
 	if err != nil {
 		return nil, err
 	}
 	if me != nil && cfg.Standby == nil {
 		return nil, errors.New("failover: under a policy that names custodians the standby is read as well as released to: what it is assembling, and the records a custodian's copy lacks")
+	}
+	if me != nil {
+		if err := cfg.Policy.checkWordVerifiers(cfg.Custodian.Verifiers); err != nil {
+			return nil, err
+		}
 	}
 	if cfg.Policy.PinsPrimary() && cfg.Primary == nil {
 		return nil, fmt.Errorf("failover: the policy pins the primary's %s TEE, and no verifier for it was given", cfg.Policy.Primary.Kind)

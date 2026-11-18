@@ -106,16 +106,37 @@ func (m Custodian) escrowTag() string {
 }
 
 // custodyMatches holds a generation's custody, as its seal record states
-// it, to the policy's: the same threshold, and every share encapsulated
-// to the escrow key of the custodian the policy gives that index.
-func (p Policy) custodyMatches(c *sentinel.Custody) error {
+// it and its shares document carries it, to the policy's: the same
+// threshold, and every share encapsulated to a key of the custodian the
+// policy gives that index — its escrow key in the policy, or the key a
+// word of that custodian offers. The word is beside the share (decision
+// 4), and is held to what the sentinel held it to: the custodian's
+// signature, its chip's report, this policy and that sentinel.
+func (p Policy) custodyMatches(c *sentinel.Custody, doc escrow.Shares, sentinelID string, verifiers CustodianVerifiers) error {
 	pc := p.Custody
 	if c.Threshold != pc.Threshold || len(c.Custodians) != len(pc.Custodians) {
 		return fmt.Errorf("dealt %d of %d; the policy's custody is %d of %d", c.Threshold, len(c.Custodians), pc.Threshold, len(pc.Custodians))
 	}
 	for i, m := range pc.Custodians {
-		if c.Custodians[i].Index != m.Index || c.Custodians[i].EscrowKey != m.escrowTag() {
-			return fmt.Errorf("share %d is encapsulated to escrow key %s; the policy's custodian %d has %s", c.Custodians[i].Index, c.Custodians[i].EscrowKey, m.Index, m.escrowTag())
+		tag := c.Custodians[i].EscrowKey
+		switch {
+		case c.Custodians[i].Index != m.Index:
+			return fmt.Errorf("share %d stands in the place of the policy's custodian %d", c.Custodians[i].Index, m.Index)
+		case tag == m.escrowTag():
+			continue
+		case len(doc.Shares[i].Word) == 0:
+			return fmt.Errorf("share %d is encapsulated to the key %s; the policy's custodian %d has the escrow key %s, and no word of it offers another", m.Index, tag, m.Index, m.escrowTag())
+		}
+		check, err := p.WordCheck(m, sentinelID, verifiers)
+		if err != nil {
+			return err
+		}
+		_, next, err := sentinel.ParseWord(doc.Shares[i].Word, check)
+		if err != nil {
+			return fmt.Errorf("share %d is encapsulated to the key %s, and the word beside it is not custodian %d's: %w", m.Index, tag, m.Index, err)
+		}
+		if offered := escrow.KeyTag(next); offered != tag {
+			return fmt.Errorf("share %d is encapsulated to the key %s; the word beside it offers %s", m.Index, tag, offered)
 		}
 	}
 	return nil
@@ -142,13 +163,15 @@ type CustodyReport struct {
 // custodyFaultPayload is the JSON payload of a KindCustodyFault audit
 // event: a share that is not what its record says it is.
 type custodyFaultPayload struct {
-	PolicySerial uint64    `json:"policy_serial"`
-	Index        uint32    `json:"index"`
-	Generation   uint64    `json:"generation"`
-	KeyID        ids.KeyID `json:"key_id"`
-	Sharing      string    `json:"sharing"`
-	Reason       string    `json:"reason"`
-	FoundAt      time.Time `json:"found_at"`
+	PolicySerial uint64 `json:"policy_serial"`
+	// Sentinel is the sentinel whose generation the share is of.
+	Sentinel   string    `json:"sentinel,omitempty"`
+	Index      uint32    `json:"index"`
+	Generation uint64    `json:"generation"`
+	KeyID      ids.KeyID `json:"key_id"`
+	Sharing    string    `json:"sharing"`
+	Reason     string    `json:"reason"`
+	FoundAt    time.Time `json:"found_at"`
 }
 
 // vouched is a generation that passed this custodian's own checks, and
@@ -431,16 +454,18 @@ func (e *Executor) vouch(ctx context.Context, t Trigger, kid ids.KeyID) (vouched
 			return vouched{}, err
 		}
 	}
-	if err := p.custodyMatches(rec.Custody); err != nil {
-		return vouched{}, fmt.Errorf("generation %d: %w", generation, err)
-	}
 	doc, err := sentinel.CheckShares(e.cfg.Outbox, rec)
 	if err != nil {
 		return vouched{}, err
 	}
-	// The record names, share by share, the policy's custodians, so the
-	// share this custodian's escrow key opens has this custodian's index.
-	share, err := doc.Open(e.cfg.Escrow)
+	_, sid := p.Sentinel()
+	if err := p.custodyMatches(rec.Custody, doc, sid, e.cfg.Custodian.Verifiers); err != nil {
+		return vouched{}, fmt.Errorf("generation %d: %w", generation, err)
+	}
+	// The record names, share by share, the policy's custodians and the
+	// keys their shares went to: this custodian opens the envelope under
+	// its own index with the key of its own it was dealt to.
+	share, err := openShare(e.cfg.Custodian.Keys, doc, e.me.Index)
 	if err != nil {
 		// A share that is not what its record says is refused and reported.
 		e.fault(rec, err)
@@ -465,8 +490,9 @@ func (e *Executor) vouch(ctx context.Context, t Trigger, kid ids.KeyID) (vouched
 
 // fault puts a share that does not check on this custodian's record.
 func (e *Executor) fault(rec sentinel.SealRecord, reason error) {
+	_, sid := e.cfg.Policy.Sentinel()
 	raw, err := json.Marshal(custodyFaultPayload{
-		PolicySerial: e.cfg.Policy.Serial, Index: e.me.Index, Generation: rec.Generation, KeyID: ids.KeyID(rec.KeyID),
+		PolicySerial: e.cfg.Policy.Serial, Sentinel: sid, Index: e.me.Index, Generation: rec.Generation, KeyID: ids.KeyID(rec.KeyID),
 		Sharing: rec.Custody.Commitments.ID(), Reason: reason.Error(), FoundAt: e.cfg.Clock.Now().UTC(),
 	})
 	if err == nil {

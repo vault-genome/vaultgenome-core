@@ -1333,6 +1333,43 @@ type CrossCloudConfig struct {
 	// every release is checked against it, and without a valid one
 	// nothing is released. Required when enabled.
 	OperatorStop OperatorStopConfig `json:"operator_stop,omitempty"`
+
+	// Custody is this host's own when the operator's failover policy
+	// names it a custodian (ADR 0042): where it keeps the keys its
+	// shares are encapsulated to, and where it answers the primary's
+	// sentinel. `sagvd failover` needs it under such a policy, and
+	// nothing else reads it.
+	Custody CustodianHostConfig `json:"custody,omitempty"`
+}
+
+// CustodianHostConfig is a custodian's own configuration (ADR 0042,
+// decisions 4 and 9).
+type CustodianHostConfig struct {
+	// KeysDir is the directory of the keys this custodian's shares are
+	// encapsulated to: a key for each share, sealed to this host's TEE,
+	// made here and destroyed here when the policy no longer has the
+	// custodian keep the shares dealt to it. The escrow key of the
+	// policy (key_escrow_path) is the first of them. Destruction is of
+	// the file: keep the directory, and key_escrow_path, on storage that
+	// is neither snapshotted nor backed up.
+	KeysDir string `json:"keys_dir,omitempty"`
+
+	// ListenAddress is the host:port this custodian answers the sentinel
+	// at: GET /v1/custody/word gives its word — which shares it holds,
+	// and the key its next share goes to. It is the address of the
+	// endpoint the policy names for this custodian.
+	ListenAddress string `json:"listen_address,omitempty"`
+
+	// TLS is the certificate it answers under: server_cert and
+	// server_key. Required off loopback. The word is a public statement
+	// under the custodian's signature and its chip's report, so no
+	// client certificate is asked for and client_cas is not read.
+	TLS TLSConfig `json:"tls,omitempty"`
+}
+
+// Set reports whether the section says anything.
+func (c CustodianHostConfig) Set() bool {
+	return c.KeysDir != "" || c.ListenAddress != "" || c.TLS.Enabled
 }
 
 // OperatorStopConfig points at the operator's stop list and the public
@@ -1718,6 +1755,23 @@ func (c Config) Validate() error {
 			}
 			if c.CrossCloud.TransportTLS.CABundle == "" {
 				errs = append(errs, errors.New("crosscloud.transport_tls.ca_bundle required when transport_tls.enabled=true"))
+			}
+		}
+		if h := c.CrossCloud.Custody; h.Set() {
+			switch {
+			case h.KeysDir == "" || h.ListenAddress == "":
+				errs = append(errs, errors.New("crosscloud.custody: keys_dir and listen_address go together (a custodian keeps its keys and answers the sentinel)"))
+			case c.EscrowKeyPath() == "":
+				errs = append(errs, errors.New("crosscloud.custody needs crosscloud.key_escrow_path: the escrow key of the policy is the first of a custodian's keys"))
+			default:
+				if _, _, err := net.SplitHostPort(h.ListenAddress); err != nil {
+					errs = append(errs, fmt.Errorf("crosscloud.custody.listen_address %q invalid: %w", h.ListenAddress, err))
+				} else if !exposure.IsLoopback(h.ListenAddress) && !h.TLS.Enabled {
+					errs = append(errs, fmt.Errorf("crosscloud.custody.listen_address %q is reachable from other hosts: crosscloud.custody.tls.enabled=true required", h.ListenAddress))
+				}
+			}
+			if h.TLS.Enabled && (h.TLS.ServerCert == "" || h.TLS.ServerKey == "") {
+				errs = append(errs, errors.New("crosscloud.custody.tls.server_cert and server_key required when crosscloud.custody.tls.enabled=true"))
 			}
 		}
 	}

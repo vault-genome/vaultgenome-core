@@ -128,6 +128,20 @@ func (p Policy) WordCheck(m Custodian, sentinelID string, verifiers CustodianVer
 	}, nil
 }
 
+// checkWordVerifiers says, before anything runs, whether a word of each
+// of the policy's custodians can be verified. A custodian holds every
+// share of a generation to its custodian's word, not its own alone, so
+// one verifier missing would be found at the first share dealt to a
+// word's key — in a failover, at the trigger.
+func (p Policy) checkWordVerifiers(verifiers CustodianVerifiers) error {
+	for _, m := range p.Custody.Custodians {
+		if _, err := p.WordCheck(m, "", verifiers); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // SentinelCustody is the custodians of this policy as the primary's
 // sentinel is configured with them: the threshold, the policy's serial
 // and digest, and each custodian's signing key, escrow key, endpoint and

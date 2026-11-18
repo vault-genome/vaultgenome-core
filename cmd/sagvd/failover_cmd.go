@@ -126,16 +126,27 @@ func runFailoverCmd(ctx context.Context, args []string) (int, error) {
 		return failoverExitFailed, err
 	}
 	defer func() { mat.Store.Zeroize(); _ = mat.Close() }()
-	if mat.Escrow == nil {
-		return failoverExitFailed, errors.New("failover: crosscloud.key_escrow_path required: genome keys reach the release authority only through escrow")
-	}
-	logger.Info("failover escrow key", slog.String("escrow_key", escrow.KeyTag(mat.Escrow.PublicKey())), slog.String("storage", mat.EscrowSource))
+	logger.Info("failover escrow key", slog.String("escrow_key", escrow.KeyTag(mat.EscrowPublic)), slog.String("storage", mat.EscrowSource))
 	// Under a policy that names custodians this authority is one of them,
 	// or the policy is not its to carry out (ADR 0042): said now, before
 	// anything is watched, and not when a trigger fires.
-	me, err := pol.CustodianFor(mat.Escrow.PublicKey(), mat.AuthoritySigningKeyID)
+	me, err := pol.CustodianFor(mat.EscrowPublic, mat.AuthoritySigningKeyID)
 	if err != nil {
 		return failoverExitFailed, err
+	}
+	var custodianKeys *failover.CustodianKeys
+	switch {
+	case me != nil:
+		// A custodian's keys: one for each share, the escrow key of the
+		// policy the first — which it may have destroyed already, once the
+		// sentinel dealt to the keys of its words (decision 9).
+		opened, err := openCustodianKeys(cfg, mat, pol)
+		if err != nil {
+			return failoverExitFailed, err
+		}
+		custodianKeys = &opened
+	case mat.Escrow == nil:
+		return failoverExitFailed, fmt.Errorf("failover: the escrow key at crosscloud.key_escrow_path is %s: a release authority that is one authority opens every genome's envelope with it", mat.EscrowSource)
 	}
 
 	// Before watching: the policy stands and names a standby this authority
@@ -156,7 +167,7 @@ func runFailoverCmd(ctx context.Context, args []string) (int, error) {
 		return failoverExitFailed, err
 	}
 	run := &failoverRun{cfg: cfg, pol: pol, clock: clock, mat: mat, logger: logger, outbox: outbox, standbyOutbox: standbyOutbox,
-		poll: poll, confirmWait: confirmWait, reportPath: reportPath, primary: primary, standbySentinel: standbySentinel}
+		poll: poll, confirmWait: confirmWait, reportPath: reportPath, primary: primary, standbySentinel: standbySentinel, custodianKeys: custodianKeys}
 	_, sid := pol.Sentinel()
 
 	// Started again after the failover: nothing is watched for a second
@@ -200,7 +211,22 @@ func runFailoverCmd(ctx context.Context, args []string) (int, error) {
 		slog.Int64("stopped_grace_seconds", pol.Triggers.StoppedGraceSeconds), slog.String("as", as),
 		slog.String("standby", pol.Standby.Kind+" "+pol.Standby.Endpoint), slog.String("standby_sentinel", standbyOwn), slog.String("outbox", outbox))
 
-	trig, err := failover.NewWatcher(pol, outbox, clock.Now, primary).Watch(ctx, poll, logger)
+	watcher := failover.NewWatcher(pol, outbox, clock.Now, primary)
+	var trig *failover.Trigger
+	if custodianKeys != nil {
+		// A custodian between failovers: it takes the shares the sentinel
+		// deals it, answers the sentinel that asks what it holds, and
+		// destroys the keys the policy no longer has it keep.
+		host, herr := startCustodian(cfg, clock, mat, pol, *custodianKeys, outbox, primary, logger)
+		if herr != nil {
+			return failoverExitFailed, herr
+		}
+		logger.Info("the custodian answers for its word", slog.String("address", host.Addr()), slog.String("path", sentinel.WordPath))
+		trig, err = host.watch(ctx, watcher, poll, logger)
+		host.Close()
+	} else {
+		trig, err = watcher.Watch(ctx, poll, logger)
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return failoverExitRestored, printFailover(failoverOutput{Report: failover.Report{Status: "stopped", PolicySerial: pol.Serial, Sentinel: sid}}, reportPath)
@@ -278,6 +304,9 @@ type failoverRun struct {
 	reportPath            string
 	primary               tee.Verifier
 	standbySentinel       tee.Verifier
+	// custodianKeys is this host's keys when the policy names it a
+	// custodian; nil for the one release authority.
+	custodianKeys *failover.CustodianKeys
 }
 
 // onTheLog opens the audit log, verified end to end, builds the executor
@@ -314,8 +343,9 @@ func (r *failoverRun) onTheLog(resumed bool, act func(*failover.Executor) error)
 		Audit: xcc.AuditEmitter, Events: xcc.AuditChain.Events, IDs: xcc.IDGenerator, Clock: r.clock,
 		Poll: r.poll, ConfirmWait: r.confirmWait, Log: r.logger,
 		StandbyOutbox: r.standbyOutbox, StandbySentinel: r.standbySentinel,
-		// A custodian reads the standby as well as it releases to it.
-		Standby: xcc.Transport,
+		// A custodian reads the standby as well as it releases to it, and
+		// opens its share with the key of its own it was dealt to.
+		Standby: xcc.Transport, Custodian: r.custodianKeys,
 	}
 	var ex *failover.Executor
 	if resumed {
@@ -348,7 +378,7 @@ func (r *failoverRun) goOn(ctx context.Context, out failoverOutput, released fai
 	_, standbyID, _ := r.pol.StandbySentinel()
 	r.logger.Info("failover goes on: the standby's chain and the standby are watched", slog.String("standby_sentinel", standbyID),
 		slog.String("standby_outbox", r.standbyOutbox), slog.Uint64("after_generation", released.Generation))
-	tag := escrow.KeyTag(r.mat.Escrow.PublicKey())
+	tag := escrow.KeyTag(r.mat.EscrowPublic)
 	var setAside []sentinel.Rejected
 	seen := map[string]bool{}
 	state := ""

@@ -162,7 +162,7 @@ func TestCustodians_WhatAGenerationIsHeldTo(t *testing.T) {
 		c.Custodians[2].EscrowPublicKeyPEM = string(strangerPEM)
 		p.Custody = &c
 	})
-	if _, err := with(nil).vouch(ctx, *tr, kid1); err == nil || !strings.Contains(err.Error(), "generation 1: share 3 is encapsulated to escrow key") {
+	if _, err := with(nil).vouch(ctx, *tr, kid1); err == nil || !strings.Contains(err.Error(), "generation 1: share 3 is encapsulated to the key") || !strings.Contains(err.Error(), "and no word of it offers another") {
 		t.Errorf("a share to a key that is not that custodian's: %v", err)
 	}
 	q.pol = was

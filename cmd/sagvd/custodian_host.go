@@ -1,0 +1,192 @@
+// Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package main
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"time"
+
+	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sharekeys"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
+	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
+)
+
+// custodianHost is what `sagvd failover` is beside its watch when the
+// operator's policy names this host a custodian (ADR 0042, decisions 4
+// and 9): the keys its shares are encapsulated to, the keeper that takes
+// the shares the sentinel deals and destroys the keys the policy no
+// longer has it keep, and the listener the sentinel asks for its word.
+type custodianHost struct {
+	keys   failover.CustodianKeys
+	keeper *failover.Keeper
+	server *http.Server
+	ln     net.Listener
+	served chan struct{}
+}
+
+// openCustodianKeys opens this host's keys as a custodian's: the
+// directory crosscloud.custody.keys_dir names, with the escrow key of
+// the policy — key_escrow_path — as its first key, and what verifies the
+// reports of the custodians' chips, from this authority's verifier
+// registry.
+func openCustodianKeys(cfg Config, mat *materials, pol failover.Policy) (failover.CustodianKeys, error) {
+	h := cfg.CrossCloud.Custody
+	if h.KeysDir == "" || h.ListenAddress == "" {
+		return failover.CustodianKeys{}, fmt.Errorf("failover: policy serial %d names custodians: crosscloud.custody.keys_dir and crosscloud.custody.listen_address required (a custodian keeps a key for each share, and answers the sentinel that asks what it holds)", pol.Serial)
+	}
+	sealer, err := mat.TEESealer()
+	if err != nil {
+		return failover.CustodianKeys{}, err
+	}
+	store, err := sharekeys.Open(h.KeysDir, sharekeys.Sealing{Sealer: sealer, Provider: mat.Provider, Measurement: mat.Producer.Measurement()}, cfg.EscrowKeyPath())
+	if err != nil {
+		return failover.CustodianKeys{}, fmt.Errorf("failover: crosscloud.custody.keys_dir: %w", err)
+	}
+	anchors, err := verifierAnchors(cfg)
+	if err != nil {
+		return failover.CustodianKeys{}, err
+	}
+	verifiers, err := pol.CustodianVerifiers(anchors)
+	if err != nil {
+		return failover.CustodianKeys{}, fmt.Errorf("%w (a custodian verifies the reports on the other custodians' words: this authority's verifier registry needs an entry of each custodian's TEE kind)", err)
+	}
+	return failover.CustodianKeys{Keys: store, Verifiers: verifiers}, nil
+}
+
+// startCustodian builds the keeper over this host's keys and its audit
+// log, and starts answering for its word.
+func startCustodian(cfg Config, clock shared_time.Clock, mat *materials, pol failover.Policy, custodianKeys failover.CustodianKeys, outbox string, primary tee.Verifier, logger *slog.Logger) (*custodianHost, error) {
+	keeper, err := failover.NewKeeper(failover.KeeperConfig{
+		Policy: pol, Outbox: outbox, CustodianKeys: custodianKeys, Primary: primary,
+		SigningKeyID: mat.AuthoritySigningKeyID,
+		SigningKey:   crypto.SuitePublicKey{Suite: mat.AuthoritySigningSuite, Bytes: mat.AuthoritySigningPublicKey},
+		Sign: func(msg []byte) ([]byte, error) {
+			return mat.Store.Sign(mat.AuthoritySigningKeyID, keys.PurposeSigningAuthority, msg)
+		},
+		Chip: mat.Producer, ChipKind: mat.Provider, Clock: clock, Log: logger,
+		// The log is opened, verified end to end, for each thing there is to
+		// record, and closed again: other releases can run meanwhile.
+		Journal: func(act func([]audit_event.AuditEvent, func(audit_event.Kind, []byte) error) error) error {
+			xcc, err := LoadCrossCloudMaterials(cfg, clock)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = xcc.Close() }()
+			return act(xcc.AuditChain.Events(), func(kind audit_event.Kind, payload []byte) error {
+				_, err := xcc.AuditEmitter.Emit(kind, payload, "", "", "")
+				return err
+			})
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	h := &custodianHost{keys: custodianKeys, keeper: keeper, served: make(chan struct{})}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET "+sentinel.WordPath, h.word)
+	h.server = &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, MaxHeaderBytes: 8 << 10}
+	hc := cfg.CrossCloud.Custody
+	if h.ln, err = net.Listen("tcp", hc.ListenAddress); err != nil {
+		return nil, fmt.Errorf("failover: crosscloud.custody.listen_address %q: %w", hc.ListenAddress, err)
+	}
+	if hc.TLS.Enabled {
+		pair, err := loadCustodianTLS(cfg.TEE, hc.TLS)
+		if err != nil {
+			_ = h.ln.Close()
+			return nil, err
+		}
+		h.ln = tls.NewListener(h.ln, &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS13})
+	}
+	go func() {
+		defer close(h.served)
+		if err := h.server.Serve(h.ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Error("the custodian's listener stopped", slog.String("err", err.Error()))
+		}
+	}()
+	return h, nil
+}
+
+// loadCustodianTLS reads the certificate the custodian answers under; the
+// key file may be sealed to this host (`sagvd seal-keys`, ADR 0023).
+func loadCustodianTLS(teeCfg TEEConfig, cfg TLSConfig) (tls.Certificate, error) {
+	certPEM, err := os.ReadFile(cfg.ServerCert)
+	if err != nil {
+		return tls.Certificate{}, fmt.Errorf("failover: crosscloud.custody.tls.server_cert: %w", err)
+	}
+	keyPEM, err := readSecret(teeCfg, cfg.ServerKey, 0, "crosscloud.custody.tls.server_key")
+	if err != nil {
+		return tls.Certificate{}, fmt.Errorf("failover: crosscloud.custody.tls.server_key: %w", err)
+	}
+	pair, err := tls.X509KeyPair(certPEM, keyPEM)
+	if err != nil {
+		return tls.Certificate{}, fmt.Errorf("failover: crosscloud.custody.tls: %w", err)
+	}
+	return pair, nil
+}
+
+// word answers the sentinel: this custodian's word as it stands, or 404
+// before it has one.
+func (h *custodianHost) word(w http.ResponseWriter, _ *http.Request) {
+	raw := h.keeper.Word()
+	if raw == nil {
+		http.Error(w, "this custodian has no word yet", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(raw)
+}
+
+// Addr is the address the custodian answers at.
+func (h *custodianHost) Addr() string { return h.ln.Addr().String() }
+
+// Close stops answering.
+func (h *custodianHost) Close() {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_ = h.server.Shutdown(ctx)
+	<-h.served
+}
+
+// watch is the custodian's watch: between two looks at the outbox for a
+// trigger it tends its shares. A pass that fails is said once and tried
+// again at the next look: a custodian that cannot record does not stop
+// watching for the failure it is there for.
+func (h *custodianHost) watch(ctx context.Context, w *failover.Watcher, poll time.Duration, logger *slog.Logger) (*failover.Trigger, error) {
+	state, trouble := "", ""
+	for {
+		if t := w.Observe(); t != nil {
+			logger.Warn("failover triggered", slog.String("trigger", string(t.Kind)), slog.Time("at", t.At))
+			return t, nil
+		}
+		if w.State != state {
+			state = w.State
+			logger.Info("failover watch", slog.String("state", state))
+		}
+		if err := h.keeper.Tend(); err != nil {
+			if msg := err.Error(); msg != trouble {
+				trouble = msg
+				logger.Error("the custodian could not tend its shares; it will try again", slog.String("err", msg))
+			}
+		} else {
+			trouble = ""
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(poll):
+		}
+	}
+}

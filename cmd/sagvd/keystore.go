@@ -84,6 +84,11 @@ type materials struct {
 	// on disk: "sealed:<tee>" or "plaintext" (simulation only).
 	Escrow       *escrow.PrivateKey
 	EscrowSource string
+	// EscrowPublic is the escrow key's public half: what the operator's
+	// policy names this host by. It is set whenever key_escrow_path is —
+	// also when a custodian has destroyed the private half (ADR 0042,
+	// decision 9), and Escrow is nil and EscrowSource "destroyed".
+	EscrowPublic escrow.PublicKey
 
 	tee        TEEConfig
 	sealer     tee.Sealer
@@ -225,7 +230,7 @@ func LoadMaterials(cfg Config, clock shared_time.Clock) (*materials, error) {
 	// 6. The escrow private key, when configured: unsealed on this host's
 	//    TEE and held in memory (ADR 0016).
 	if path := cfg.EscrowKeyPath(); path != "" {
-		m.Escrow, m.EscrowSource, err = loadEscrowKey(path, m)
+		m.Escrow, m.EscrowPublic, m.EscrowSource, err = loadEscrowKey(path, m)
 		if err != nil {
 			_ = m.Close()
 			return nil, err

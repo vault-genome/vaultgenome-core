@@ -27,6 +27,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel/sentineltest"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sharekeys"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
@@ -56,17 +57,32 @@ type quorum struct {
 	receiver    *crosscloud.Receiver
 	pol         Policy
 	custodians  []*custodian
+	// verifiers verify the reports of the custodians' chips on their words.
+	verifiers CustodianVerifiers
 	// chip, when set before the sentinel starts, is the primary's TEE:
 	// every record carries its report.
 	chip *tee.Simulated
 	// down makes the standby answer nothing but 503.
 	down atomic.Bool
+	// words, when set before the sentinel starts, are what the custodians
+	// answer when the sentinel asks: it then deals by the policy and
+	// their words, and not to the escrow keys of the policy alone.
+	// primaryClock, when set, is the primary's clock.
+	words        sentinel.WordSource
+	primaryClock func() time.Time
 }
 
 type custodian struct {
-	index     uint32
-	kid       ids.KeyID
+	index uint32
+	kid   ids.KeyID
+	// escrow is the custodian's escrow key in the policy; chip its TEE,
+	// which seals its keys and quotes its words; stores its keys, by the
+	// escrow key they stand behind (store).
 	escrow    *escrow.PrivateKey
+	chip      *tee.Simulated
+	stores    map[string]*sharekeys.Store
+	dirs      map[string]string // where each store stands: escrow.key and share-keys under it
+	vk        keys.VerifyingKey
 	signer    *keys.InMemoryStore
 	audit     *memAudit
 	outbox    string // its copy of the primary's outbox
@@ -107,16 +123,17 @@ func newQuorum(t *testing.T, gateVals ...float32) *quorum {
 		c := &custodian{index: i, kid: ids.KeyID(fmt.Sprintf("custodian-%d", i)), signer: keys.NewInMemoryStore(clock), audit: &memAudit{}, outbox: q.outbox, stop: revocation.List{Serial: 1}}
 		c.escrow, err = escrow.GenerateKey(kms.PolicyForThisProcess().Writes())
 		must(t, err)
+		c.chip, err = tee.NewSimulated([]byte("custodian-image-v1"), bytes.Repeat([]byte{byte(0x70 + i)}, 32))
+		must(t, err)
 		vk, err := c.signer.GenerateSigning(c.kid, keys.PurposeSigningAuthority)
 		must(t, err)
-		resolver[c.kid], indices[c.kid] = vk, i
+		resolver[c.kid], indices[c.kid], c.vk = vk, i, vk
 		pemBytes, err := escrow.PublicPEM(c.escrow.PublicKey())
 		must(t, err)
-		attestor, _ := operatorKey(t)
 		custody.Custodians = append(custody.Custodians, Custodian{
 			Index: i, SigningKeyID: string(c.kid), SigningPublicKey: vk.PublicKey, EscrowPublicKeyPEM: string(pemBytes),
-			Kind: string(tee.ProviderSimulated), Measurements: []string{hex.EncodeToString(bytes.Repeat([]byte{byte(0x70 + i)}, 32))},
-			AttestorPublicKey: attestor.Bytes, Endpoint: fmt.Sprintf("https://custodian-%d.example:8443", i), Place: fmt.Sprintf("site-%d", i),
+			Kind: string(tee.ProviderSimulated), Measurements: []string{hex.EncodeToString(c.chip.Measurement())},
+			AttestorPublicKey: c.chip.PublicKey(), Endpoint: fmt.Sprintf("https://custodian-%d.example:8443", i), Place: fmt.Sprintf("site-%d", i),
 		})
 		q.custodians = append(q.custodians, c)
 	}
@@ -178,6 +195,8 @@ func newQuorum(t *testing.T, gateVals ...float32) *quorum {
 		RequireGate:       require, SigningKeyID: "operator-1", Custody: custody,
 	}, q.operator)
 	must(t, err)
+	q.verifiers, err = q.pol.CustodianVerifiers(simulatedAnchor)
+	must(t, err)
 	for _, c := range q.custodians {
 		c.transport = kms.NewHTTPTransport(kms.HTTPTransportConfig{HTTPClient: q.srv.Client(), BearerToken: "drill-token", RequestTimeout: 10 * time.Second})
 	}
@@ -219,9 +238,9 @@ func (q *quorum) executorWith(i int, wait time.Duration, edit func(*Config)) (*E
 	})
 	must(q.t, err)
 	cfg := Config{
-		Policy: q.pol, Outbox: c.outbox, Escrow: c.escrow, Coordinator: coord, Audit: c.audit, Events: c.audit.Events,
+		Policy: q.pol, Outbox: c.outbox, Coordinator: coord, Audit: c.audit, Events: c.audit.Events,
 		IDs: &prefixIDs{prefix: string(c.kid) + "-d"}, Clock: shared_time.NewSystemClock(), Poll: 20 * time.Millisecond, ConfirmWait: wait,
-		Standby: c.transport,
+		Standby: c.transport, Custodian: &CustodianKeys{Keys: q.store(c), Verifiers: q.verifiers},
 	}
 	if q.chip != nil {
 		cfg.Primary = tee.NewSimulatedVerifier(q.chip.PublicKey(), q.chip.Measurement())
@@ -230,6 +249,26 @@ func (q *quorum) executorWith(i int, wait time.Duration, edit func(*Config)) (*E
 		edit(&cfg)
 	}
 	return New(cfg)
+}
+
+// store is the custodian's keys behind the escrow key it has now: a
+// directory of its own, the escrow key its key 0, sealed by its chip.
+func (q *quorum) store(c *custodian) *sharekeys.Store {
+	q.t.Helper()
+	tag := escrow.KeyTag(c.escrow.PublicKey())
+	if s, ok := c.stores[tag]; ok {
+		return s
+	}
+	dir := q.t.TempDir()
+	standing := filepath.Join(dir, "escrow.key")
+	must(q.t, os.WriteFile(standing, escrow.PrivatePEM(c.escrow), 0o600))
+	s, err := sharekeys.Open(filepath.Join(dir, "share-keys"), sharekeys.Sealing{Sealer: c.chip, Provider: tee.ProviderSimulated, Measurement: c.chip.Measurement()}, standing)
+	must(q.t, err)
+	if c.stores == nil {
+		c.stores, c.dirs = map[string]*sharekeys.Store{}, map[string]string{}
+	}
+	c.stores[tag], c.dirs[tag] = s, dir
+	return s
 }
 
 // prefixIDs hands out IDs no other custodian's generator gives.
@@ -255,6 +294,13 @@ func (q *quorum) sentinel(ctx context.Context) <-chan sentinel.Result {
 	cfg := sentinel.Config{
 		Source: dirSource{q.state}, Outbox: q.outbox, Key: q.sentinelKey, Custody: sentineltest.SilentCustody(q.t, 2, pubs),
 		Wires: []sentinel.Wire{&sentinel.PathWire{Path: q.canary}}, Interval: 20 * time.Millisecond, Settle: 40 * time.Millisecond,
+		Clock: q.primaryClock,
+	}
+	if q.words != nil {
+		custody, err := q.pol.SentinelCustody(q.verifiers)
+		must(q.t, err)
+		custody.Ask, custody.AskEvery = q.words, 5*time.Millisecond
+		cfg.Custody = custody
 	}
 	if q.chip != nil {
 		cfg.Attestor, cfg.AttestorKind = q.chip, tee.ProviderSimulated
@@ -624,7 +670,7 @@ func TestCustodians_WhoMayCarryOutACustodyPolicy(t *testing.T) {
 	// Without a way to read the standby there is no knowing what it
 	// assembles (custodian two's own keys and its own coordinator).
 	c := q.custodians[1]
-	if _, err := New(Config{Policy: q.pol, Outbox: c.outbox, Escrow: c.escrow, Coordinator: ex.cfg.Coordinator, Audit: c.audit, Events: c.audit.Events,
+	if _, err := New(Config{Policy: q.pol, Outbox: c.outbox, Custodian: &CustodianKeys{Keys: q.store(c), Verifiers: q.verifiers}, Coordinator: ex.cfg.Coordinator, Audit: c.audit, Events: c.audit.Events,
 		IDs: &seqIDs{}, Clock: shared_time.NewSystemClock(), Poll: time.Second, ConfirmWait: time.Second}); err == nil || !strings.Contains(err.Error(), "the standby is read as well as released to") {
 		t.Fatalf("a custodian without a reader of the standby: %v", err)
 	}

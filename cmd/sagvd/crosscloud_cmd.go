@@ -118,6 +118,9 @@ func runCrossCloudRestoreCmd(args []string) error {
 	}
 	defer func() { _ = mat.Close() }()
 	if len(escrows) > 0 {
+		if mat.EscrowSource == escrowSourceDestroyed {
+			return errors.New("crosscloud-restore: -key-escrow: the escrow key at crosscloud.key_escrow_path is destroyed: it was a custodian's, and no envelope sealed to it opens (ADR 0042, decision 9)")
+		}
 		escrowed, err := openEscrows(mat.Escrow, escrows)
 		if err != nil {
 			return err

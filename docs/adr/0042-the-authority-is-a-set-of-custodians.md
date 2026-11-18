@@ -1,6 +1,6 @@
 # ADR 0042 — The authority is a set of custodians: a genome key in shares, released by two of them, and a lost custodian replaced by the rest
 
-- **Status:** Proposed (2026-11-18) — decided; of the steps under "Implementation", 1 to 5 are in the tree, and of 6 and 7 the release itself: a custodian releases its share of the key the standby names, the standby checks and combines, the receipt names the releases, `sagvd failover` runs as a custodian and `acp-bootstrap` under the policy, and step 8 holds it on the release binaries. Not in the tree yet: the word a custodian gives the sentinel that it holds its share, the heartbeat that names what each holds, `retain_generations` and the destruction of shares (decisions 4 and 9), and everything of decision 8. This line changes with the steps
+- **Status:** Proposed (2026-11-18) — decided; of the steps under "Implementation", 1 to 8 are in the tree: the shares, the policy, the word a custodian gives the sentinel that it holds its share, the heartbeat that names what each holds, a key for each share and its destruction, the release by two custodians, the standby that checks and combines, and all of it on the release binaries. One condition of decision 9 is not in the tree yet: a custodian does not ask what the standby holds whole. With a standby whose copy of the outbox is behind by more generations than a custodian keeps, a custodian therefore destroys what opens the last generation that standby could restore — seen on the release binaries on 2026-11-18. Until that condition is in, custody with destruction is not to be run where a model matters. Not in the tree either: everything of decision 8. This line changes with the steps
 - **Date:** 2026-11-18
 - **Deciders:** Serhii Nikolaichuk, Rodion Sorokin
 - **Extends:** ADR 0010 (the operator's stop), ADR 0011 (key escrow), ADR 0012 (the sentinel and the failover policy), ADR 0017 (the chip's word over every record), ADR 0029 and ADR 0030 (the KEM suites; the FIPS build), ADR 0032 (the protocols in ProVerif), ADR 0041 (a standby goes on by itself)
@@ -304,14 +304,32 @@ published work this record names where it uses it.
    envelope is in every copy of the outbox and cannot be called back, so
    a share is gone only when nothing opens its envelope. That is why a
    share goes to a key of its own (decision 4). A custodian destroys a
-   key when every generation dealt to it is past what the custodian
-   keeps and the sentinel has since dealt to a later key of that
-   custodian; the escrow key of the policy is one of those keys, and
-   goes the same way once the sentinel deals to the keys of words. From
-   then on the custodian, taken whole, gives the shares it still keeps
-   and none of the older ones. A sentinel that deals again to a key its
-   custodian has destroyed is told so in that custodian's word, as a
-   fault.
+   key when three things hold: every generation dealt to it is past what
+   the custodian keeps; the sentinel has since dealt to a later key of
+   that custodian; and the custodian itself first recorded the generation
+   that went to that later key at least the policy's quarantine ago, by
+   its own clock and on its own log. The escrow key of the policy is one
+   of those keys, and goes the same way once the sentinel deals to the
+   keys of words. From then on the custodian, taken whole, gives the
+   shares it still keeps and none of the older ones. A sentinel that
+   deals again to a key its custodian has destroyed is told so in that
+   custodian's word, as a fault.
+
+   The first two conditions are read from the sentinel's records, and
+   only from records that are the sentinel's as a failover would hold
+   them: under its key, no newer than its last heartbeat, and under the
+   primary chip's report when the policy pins it. Whoever writes to a
+   custodian's copy of the outbox without the sentinel's key moves
+   nothing. A primary in an attacker's hands does write such records: it
+   can seal many generations at once and date them as it likes, and by
+   the records alone the generations sealed before it was taken would be
+   past what a custodian keeps at once. The third condition is what it
+   cannot move: when a custodian first saw a generation is on the
+   custodian's log and by the custodian's clock. So what was sealed
+   before the primary was taken stays with the custodians for the
+   policy's quarantine after they first see what followed it, whatever
+   the primary writes. Destruction is the one thing here that cannot be
+   undone, and it is the custodian's own act on its own evidence.
 
 10. **Only a person stops it.** Every custodian applies the operator's
     stop list (ADR 0010) before every release and before every step of a
@@ -334,7 +352,7 @@ published work this record names where it uses it.
 |---|---|---|
 | A generation's key | from its sealing until its generation is past `retain_generations` | by k shares of one sharing: that generation is disclosed; the operator is told by the custodians' records; nothing later depends on it |
 | A share | one sharing: from a dealing to the certificate of the next | one or up to k − 1: nothing is learned; the custodian is held lost and the shares are made anew |
-| A key a custodian's word offers for a share | from the word until every generation dealt to it is past what the custodian keeps and the sentinel has dealt to a later key | the shares dealt to it, as above |
+| A key a custodian's word offers for a share | from the word until every generation dealt to it is past what the custodian keeps, the sentinel has dealt to a later key, and the policy's quarantine has passed, by the custodian's clock, since the custodian first recorded the generation that went to that later key | the shares dealt to it, as above |
 | A custodian's escrow key in the policy | from its provisioning until the same, for the generations dealt to it before the sentinel held a word; a machine of the reserve keeps its own until it takes a place; never accepted after the custodian's membership | the shares dealt to it, as above |
 | A custodian's signing key | the same | it can sign as that custodian and so stall a re-dealing or lie in one, and be named; it cannot release a share it does not hold or reach a threshold alone; a word also needs the chip's report, so the key alone does not move that custodian's next shares to another machine |
 | The sentinel's key; the operator's key | as today | as ADR 0012 and ADR 0017 say |
@@ -436,6 +454,21 @@ Where it does not rest on a standard, said plainly:
   and its share combines with nothing. A primary that k custodians cannot
   see is failed over though it lives (C35); k observers in different
   places narrow that, and do not end it.
+- **What a quarantine keeps, and what it does not decide.** With no
+  quarantine in the policy a custodian keeps what opens its shares of
+  the newest `retain_generations` generations and nothing older: whoever
+  can have the primary seal that many generations — by changing the
+  state it watches, without its key — has the keys of every earlier one
+  destroyed. An operator who wants what was sealed before an intrusion
+  to stay recoverable for some time after it sets a quarantine of that
+  time; the custodians then keep it for that long by their own clocks
+  (decision 9). Which generation a failover chooses is still decided by
+  the dates on the sentinel's records, as before (ADR 0012): a primary
+  whose sentinel key is in an attacker's hands can date what it seals so
+  that a failover chooses it. Custody does not change that. It adds that
+  such a primary cannot make the custodians destroy what opens the
+  earlier generations sooner than the quarantine, so the operator, with
+  a new policy, still has them to choose.
 - **Destruction is of a file.** A custodian destroys a key by overwriting
   and removing the file that holds it, sealed to its chip. A copy of the
   disk taken before — a snapshot, a backup — still holds that file, and
@@ -514,6 +547,12 @@ Where it does not rest on a standard, said plainly:
   an older generation's bundle can no longer be opened once its shares
   are destroyed. An operator who needs older generations to open raises
   the number, and every re-dealing then covers that many keys.
+- A custodian destroys its escrow key of the policy with the others,
+  once the sentinel deals to the keys of its words. The policy still
+  names the custodian by that key's public half, which the record left
+  in its place keeps. Whatever else that host opened with the key — an
+  escrow envelope beside a bundle, for a gate job or a release by hand —
+  it opens no longer, and says that the key is destroyed.
 - A custodian whose host restarts on another chip cannot unseal its keys
   and is replaced. Where cloud instances land on another host as a matter
   of course, replacements are routine, and the reserve is sized for it.
@@ -597,6 +636,15 @@ released by two signatures, the restore EXACT — needs nothing else.
     policy among them (decision 9).
 12. The bound on sealing anew after a fault: once for a fault, and not
     again for that custodian until it has held a generation.
+13. The third condition of a destruction (decision 9): the custodian's
+    own clock and its own log, against a primary that seals many
+    generations at once and dates them as it likes. And what it leaves
+    as it was: a failover still chooses its generation by the dates on
+    the sentinel's records (ADR 0012), on every custodian alike. Holding
+    the quarantine to each custodian's own first sight of a generation
+    would take that from a primary whose sentinel key is taken, and
+    custodians whose first sights fall on either side of the bound would
+    then choose different generations; it is not done here.
 
 ## References
 

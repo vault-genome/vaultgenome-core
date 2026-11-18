@@ -29,6 +29,9 @@ type failoverFixture struct {
 	cfgPath  string
 	operator *crypto.SigningKey
 	outbox   string
+	// sentinel is the key of the primary's sentinel the last custody
+	// policy names (custodyPolicyWith).
+	sentinel *crypto.SigningKey
 }
 
 // newFailoverFixture writes a sagvd config that passes validation, with
@@ -98,6 +101,7 @@ func (f *failoverFixture) custodyPolicyWith(t *testing.T, name string, edit func
 	t.Helper()
 	skey, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
 	require.NoError(t, err)
+	f.sentinel = skey
 	custody := &failover.Custody{Threshold: 2}
 	for i := 1; i <= 3; i++ {
 		signing, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
@@ -210,25 +214,6 @@ func TestFailoverCmd_WatchesUntilStopped(t *testing.T) {
 	require.Equal(t, "stopped", out.Status)
 	require.Equal(t, uint64(4), out.PolicySerial)
 	require.True(t, strings.HasPrefix(out.Sentinel, "sentinel-"))
-}
-
-// Under a policy that names this authority as one of its custodians the
-// command arms as that custodian, watches, and stops as any watch does.
-func TestFailoverCmd_ArmsAsACustodian(t *testing.T) {
-	f := newFailoverFixture(t)
-	policy := f.custodyPolicyWith(t, "failover-custody-mine.json", f.asCustodian(t, 2, f.cfg.Keys.AuthoritySigning.KeyID))
-	report := filepath.Join(f.dir, "report.json")
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-	defer cancel()
-	code, err := runFailoverCmd(ctx, []string{"-config", f.cfgPath, "-policy", policy, "-outbox", f.outbox, "-poll", "20ms", "-report", report})
-	require.NoError(t, err)
-	require.Equal(t, failoverExitRestored, code)
-	raw, err := os.ReadFile(report)
-	require.NoError(t, err)
-	var out failoverOutput
-	require.NoError(t, json.Unmarshal(raw, &out))
-	require.Equal(t, "stopped", out.Status)
-	require.Equal(t, uint64(5), out.PolicySerial)
 }
 
 // A policy that already carried out a failover does not arm again.
