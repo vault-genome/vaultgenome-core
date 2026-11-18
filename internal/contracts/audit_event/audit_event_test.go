@@ -133,6 +133,9 @@ func TestAuditEvent_AllKindsAreValidated(t *testing.T) {
 		KindConsoleAction,
 		// The chain a standby continues after a failover (SchemaVersion 10). See ADR 0041.
 		KindChainContinued,
+		// A custodian's log (SchemaVersion 11). See ADR 0042.
+		KindKeyShareHeld, KindKeyShareDestroyed, KindCustodyFault,
+		KindCustodianLost, KindKeySharesRedealt, KindCustodySetChanged,
 	}
 	require.Len(t, all, len(validKinds), "every kind the validator knows is in this list")
 	for _, k := range all {
@@ -195,15 +198,26 @@ func TestAuditEvent_SchemaVersion_V5BackwardCompatible(t *testing.T) {
 	require.NoError(t, e.Validate())
 }
 
-// TestAuditEvent_SchemaVersion_V10CurrentAccepted asserts the current
-// write-side schema version is accepted. ADR 0041 bumps
-// SchemaVersionCurrent from 9 → 10 with KindChainContinued.
-func TestAuditEvent_SchemaVersion_V10CurrentAccepted(t *testing.T) {
+// TestAuditEvent_SchemaVersion_V10BackwardCompatible asserts that a v10
+// record (KindChainContinued, ADR 0041) is still readable by a v11 reader.
+func TestAuditEvent_SchemaVersion_V10BackwardCompatible(t *testing.T) {
+	t.Parallel()
+	e := validFixture()
+	e.SchemaVersion = 10
+	e.Kind = KindChainContinued
+	require.NoError(t, e.Validate())
+}
+
+// TestAuditEvent_SchemaVersion_V11CurrentAccepted asserts the current
+// write-side schema version is accepted. ADR 0042 bumps
+// SchemaVersionCurrent from 10 → 11 with the six kinds of a custodian's
+// log.
+func TestAuditEvent_SchemaVersion_V11CurrentAccepted(t *testing.T) {
 	t.Parallel()
 	e := validFixture()
 	e.SchemaVersion = SchemaVersionCurrent
-	require.Equal(t, uint16(10), SchemaVersionCurrent,
-		"ADR 0041 sets SchemaVersionCurrent to 10; a change here MUST be reflected in an ADR")
+	require.Equal(t, uint16(11), SchemaVersionCurrent,
+		"ADR 0042 sets SchemaVersionCurrent to 11; a change here MUST be reflected in an ADR")
 	require.NoError(t, e.Validate())
 	// The version after it is one this build does not read.
 	e.SchemaVersion = SchemaVersionMax + 1

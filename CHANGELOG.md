@@ -88,6 +88,13 @@ given release can still open.
   schema 2 and the same bytes as before; a destination of an earlier
   release refuses a schema-3 token.
 
+- **Audit schema v11:** six kinds added, a custodian's log
+  ([ADR 0042](docs/adr/0042-the-authority-is-a-set-of-custodians.md)):
+  `KEY_SHARE_HELD`, `KEY_SHARE_DESTROYED`, `CUSTODY_FAULT`,
+  `CUSTODIAN_LOST`, `KEY_SHARES_REDEALT` and `CUSTODY_SET_CHANGED`. No
+  field changed. A v10 reader refuses a v11 event; a v11 reader verifies
+  every earlier event as it did.
+
 - **A failover policy can name the standby's own sentinel, and the
   authority then records the chain the standby continues**
   ([ADR 0041](docs/adr/0041-a-standby-goes-on-by-itself.md), decision 4):

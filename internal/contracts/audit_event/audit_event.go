@@ -76,12 +76,17 @@ const (
 	//            on by itself — the generation after the one released,
 	//            sealed under the sentinel key and the TEE the operator's
 	//            policy names for the standby. Struct shape unchanged.
+	//   v10 → v11: ADR 0042 added six kinds of a custodian's log: a
+	//            share held, a share destroyed, a fault found in what
+	//            it was dealt, a custodian held lost, the shares dealt
+	//            anew, and the set of custodians changed. Struct shape
+	//            unchanged.
 	// See docs/doctrine/bootstrap-contracts.md §5 (contract-frozen
 	// discipline), the Stage F.2 / Stage G doctrine notes in
 	// docs/internal/status-journal.md, ADR 0006 (cross-cloud KMS-mediated
 	// restore) and ADR 0010 (operator stop and recorded refusals).
-	SchemaVersionMax     uint16 = 10
-	SchemaVersionCurrent uint16 = 10
+	SchemaVersionMax     uint16 = 11
+	SchemaVersionCurrent uint16 = 11
 
 	// HashSize is the length in bytes of PrevHash and Hash (SHA-256).
 	HashSize = 32
@@ -261,6 +266,44 @@ const (
 	// checked out. It names the failover's decision ID. It releases
 	// nothing and decides nothing: no key moves under it.
 	KindChainContinued Kind = "CHAIN_CONTINUED"
+
+	// The kinds of a custodian's log (v11, ADR 0042). A custodian is a
+	// release authority that holds shares of genome keys, never a key;
+	// its decision on a trigger is a FAILOVER_DECIDED and its release of
+	// a share a KEY_RELEASE_AUTHORIZED, as a single authority's are.
+
+	// KindKeyShareHeld: the custodian opened the envelope the sentinel
+	// dealt it for a generation and its share checked against the
+	// commitments of that generation's seal record — the record under
+	// the sentinel key the policy names and the chip the policy pins.
+	// From this event the custodian answers for that share.
+	KindKeyShareHeld Kind = "KEY_SHARE_HELD"
+	// KindKeyShareDestroyed: the custodian destroyed its share of a
+	// generation — one the policy no longer has it keep, or one of a
+	// sharing that a new dealing replaced. Appended before the share
+	// is destroyed.
+	KindKeyShareDestroyed Kind = "KEY_SHARE_DESTROYED"
+	// KindCustodyFault: something a custodian was dealt, or was sent in
+	// a dealing, does not check — a share against its commitments, an
+	// envelope that is not for it, a dealer's message against what the
+	// dealer signed — with who signed it and what was wrong. Nothing is
+	// put in force on a fault.
+	KindCustodyFault Kind = "CUSTODY_FAULT"
+	// KindCustodianLost: this custodian holds another custodian lost —
+	// not heard from for longer than the policy says, or removed by the
+	// operator's signature. One such record starts nothing; as many as
+	// the threshold, by custodians of the set in force, are the
+	// decision to replace it.
+	KindCustodianLost Kind = "CUSTODIAN_LOST"
+	// KindKeySharesRedealt: this custodian dealt its share of each
+	// generation it holds anew to the members of a new set, or checked
+	// and accepted what the dealers sent it. No key is assembled.
+	KindKeySharesRedealt Kind = "KEY_SHARES_REDEALT"
+	// KindCustodySetChanged: the custodian saw the certificate of a new
+	// sharing — the acceptance of every member of the new set, its own
+	// among them — and put the new shares in force. Appended before
+	// the shares of the sharing it replaces are destroyed.
+	KindCustodySetChanged Kind = "CUSTODY_SET_CHANGED"
 )
 
 // AuditEvent is one record in the hash-chained audit log.

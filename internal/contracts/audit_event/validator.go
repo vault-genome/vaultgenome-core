@@ -45,6 +45,13 @@ var validKinds = map[Kind]struct{}{
 	KindConsoleAction: {},
 	// The chain a standby continues after a failover (SchemaVersion 10). See ADR 0041.
 	KindChainContinued: {},
+	// A custodian's log (SchemaVersion 11). See ADR 0042.
+	KindKeyShareHeld:      {},
+	KindKeyShareDestroyed: {},
+	KindCustodyFault:      {},
+	KindCustodianLost:     {},
+	KindKeySharesRedealt:  {},
+	KindCustodySetChanged: {},
 }
 
 // Validate runs static consistency checks. Chain continuity (PrevHash
