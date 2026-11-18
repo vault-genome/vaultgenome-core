@@ -59,6 +59,17 @@ given release can still open.
 
 ### Fixed
 
+- **`make build` builds what is in the tree.** The rules for the binaries
+  named the command's directory as their only prerequisite, and a
+  directory's time does not move when a source file is edited in place,
+  nor for any change under `internal/`. With a `bin/` left by an earlier
+  build, `make build`, `make build-fips` and `make build-cross` answered
+  that there was nothing to be done and kept the old binaries, and
+  `make cli-reference`, which builds first and then asks each binary for
+  its usage, wrote the reference of the old ones. The rules now ask the
+  Go tool every time; it compiles nothing again that did not change. A
+  fresh checkout — CI, a release — has no `bin/` and was never affected.
+
 - **A job is counted before it is seen completed.** `sagvd` completed a
   job in its queue and moved the job's counters after it
   (`sagvd_jobs_completed_total`, `sagvd_release_decisions_total`,
