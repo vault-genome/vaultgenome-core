@@ -1,6 +1,6 @@
 # ADR 0042 — The authority is a set of custodians: a genome key in shares, released by two of them, and a lost custodian replaced by the rest
 
-- **Status:** Proposed (2026-11-18) — decided; nothing is implemented yet. "Implementation" below lists the steps and what each is proven by, and this line changes with them
+- **Status:** Proposed (2026-11-18) — decided; of the steps under "Implementation", 1 and 2 are in the tree: this record and the models of the release. Nothing of it runs yet. This line changes with the steps
 - **Date:** 2026-11-18
 - **Deciders:** Serhii Nikolaichuk, Rodion Sorokin
 - **Extends:** ADR 0010 (the operator's stop), ADR 0011 (key escrow), ADR 0012 (the sentinel and the failover policy), ADR 0017 (the chip's word over every record), ADR 0029 and ADR 0030 (the KEM suites; the FIPS build), ADR 0032 (the protocols in ProVerif), ADR 0041 (a standby goes on by itself)
@@ -425,7 +425,7 @@ released by two signatures, the restore EXACT — needs nothing else.
 | Step | What | Proven by |
 |---|---|---|
 | 1 | This record | review |
-| 2 | ProVerif: the release by k custodians — the key secret with one custodian in the attacker's hands; no opening without k decisions; the assumption row with k compromised | `make formal-check` |
+| 2 | ProVerif: the release by k custodians — the key secret with one custodian in the attacker's hands; no opening without k decisions; the assumption row with k compromised | `make formal-check`: eight models, eighty verdicts (`formal/README.md`, part four) |
 | 3 | The package of shares: Shamir over the scalars of P-384, Pedersen's commitments, H from RFC 9380, constant time | RFC 9591's vectors on P-256 for the field arithmetic, RFC 9380's for H; every pair of three gives the key and one gives nothing, exhaustively on a small field; a second reader in Python |
 | 4 | The sentinel and `acpctl genome seal` deal shares; seal record v2 | package tests |
 | 5 | Policy v3 | signatures, refusals |

@@ -25,6 +25,19 @@ given release can still open.
 
 ### Added
 
+- **The release of a genome key by two of three custodians, modelled
+  before it is built**
+  ([ADR 0042](docs/adr/0042-the-authority-is-a-set-of-custodians.md),
+  step 2): eight ProVerif models and eighty recorded verdicts beside the
+  twenty-three models of ADR 0032 (`formal/README.md`, part four; the
+  recorded run is now of thirty-one models and 265 verdicts). With one
+  custodian's keys in the attacker's hands the genome key stays secret
+  and no key is opened without the decision of an honest custodian; with
+  two, the threshold, the key is the attacker's; the whole key escrowed
+  to each custodian — the alternative the ADR refuses — is lost to one;
+  the operator's stop holds a release once it has reached two of the
+  three. Nothing of ADR 0042 runs yet.
+
 - **A failover policy can name the standby's own sentinel, and the
   authority then records the chain the standby continues**
   ([ADR 0041](docs/adr/0041-a-standby-goes-on-by-itself.md), decision 4):

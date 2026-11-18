@@ -7,10 +7,12 @@ that change between them; `results/` holds the ProVerif 2.05 output, unedited, o
 run; `check_results.py` runs the tool and compares its verdicts, query by query, with that run.
 A change to a protocol that changes a verdict fails `make formal-check` and the `formal` workflow.
 
-Three protocols, in this directory: the cross-cloud key release of ADR 0009, 0029, 0010 and 0011
-(eight models), the Return Path handshake of ADR 0014 and 0025 (nine models), and the sentinel and
-the failover of ADR 0012 and 0017 (six models) — twenty-three models, 185 recorded verdicts
-(`results/proverif-20261022T173929Z.txt`).
+Four parts, in this directory: the cross-cloud key release of ADR 0009, 0029, 0010 and 0011
+(eight models), the Return Path handshake of ADR 0014 and 0025 (nine models), the sentinel and
+the failover of ADR 0012 and 0017 (six models), and the custody of ADR 0042 — the release of a
+genome key by two of three custodians (eight models) — thirty-one models, 265 recorded verdicts
+(`results/proverif-20261118T145549Z.txt`; the run of 2026-10-22 over the first three parts, which
+claim C45 names, is kept beside it, and its 185 verdicts are in the new run line for line).
 
 ## The key release: what is modelled, and where it is in the code
 
@@ -188,12 +190,113 @@ row). The chip's quote over every record is what makes a stolen seed worthless o
 the outbox (G, every row but the worm's and the chip key's). The chips' key leaked lets an
 impostor stand in for the standby (last row).
 
+## Custody: what is modelled, and where it is in ADR 0042
+
+These models were written before the code they describe (ADR 0042, step 2 of its
+implementation); the right column names the decision each line models, and will name the code
+when it is in the tree.
+
+| In the model | In ADR 0042 |
+|---|---|
+| The operator's policy of part three; the standby is given the public halves of the three custodians' signing keys | decision 7 |
+| The sentinel splits the genome key: `share(k, r, i)` for the indices one, two, three, the commitment `commit(k, r)` in the seal record, each share encapsulated to its custodian's escrow key with the generation, the index and the commitment as additional data | decisions 1 to 4 |
+| A custodian verifies the policy, and the report and the seal record under the sentinel's key and the primary chip's quote; opens its own envelope; holds the share to the commitment; records its decision; and releases the share by the attested release of part one, the token naming the index and the commitment, under the operator's stop list | decisions 5 and 10 |
+| The standby takes one share from each of two different custodians, each under that custodian's signature, holds each to the commitment both tokens name, combines them, and holds the key and the blinding value it gets to that commitment | decision 6 |
+
+Abstractions, beside those of parts one and three: the sharing is symbolic — two shares of one
+sharing with different indices give the key and the blinding value, one share has no
+destructor at all, and the commitment has none either, so that "one share says nothing" and
+"the commitment says nothing" are what the model assumes, as Shamir's and Pedersen's theorems
+give them, and not what it proves; `checkshare` succeeds only for a share of the sharing
+committed to, so the computational assumption under the commitment's binding is idealized too.
+One generation and one sharing: the re-dealing of decision 8 is part five, with the code that
+does it. Not modelled: the receipt and its confirmation (part one's), the word a custodian gives
+the sentinel that it holds its share, the rule for custodians whose copies of the outbox differ
+(one generation here), the custodians' heartbeats.
+
+| | Query | Reads |
+|---|---|---|
+| **G** | `attacker(kg)` | the genome key stays secret |
+| **F1** | `DecidedBy(i, ser, g) ⇒ PolicyIssued(ser)` | every decision of a custodian corresponds to a policy the operator issued |
+| **F2** | `ReleasedBy(i, ser, m) ⇒ PolicyNames(ser, m)` | a custodian releases its share only to the measurement the policy names |
+| **F3** | `DecidedBy(i, ser, g) ⇒ SentinelReported(g)` | every trigger a custodian acted on is a report the sentinel wrote on its chip |
+| **F4** | `ChosenBy(i, g) ⇒ SentinelSealed(g)` | every generation a custodian chose is one the sentinel sealed on its chip |
+| **Q1** | `Opened(ser, k, i, j) ⇒ DecidedBy(i, ser, g) ∧ DecidedBy(j, ser, g′)` | every opening corresponds to a decision of each of the two custodians whose shares the standby combined |
+| **Q2** | `Opened(ser, k, i, j) ⇒ DecidedBy(one, ser, g) ∨ DecidedBy(two, ser, g)` | every opening corresponds to a decision of custodian one or of custodian two: what is left of Q1 when custodian three is the attacker's |
+| **P** | `AuthorizedIn(ph1)` unreachable | no custodian authorizes a release after the operator has signed the stop; the stop reaches all three custodians unless the row says otherwise |
+| **P2** | `OpenedIn(ph1)` unreachable | no key is opened after the stop: what the stop gives when it has reached two of the three custodians |
+| **L** | `OpenedIn(ph0)` unreachable — expected false | the release runs to its end: an opening is reachable, so the other verdicts are not true of an empty model |
+
+The ten queries of a model are one declaration, so that the tool saturates once for the model
+and not once for each query. Declared one by one they get the same eighty verdicts (compared on
+2026-11-18); the model with two compromised custodians then takes 7 min 52 s in place of 53 s.
+
+## The verdicts: the custody models
+
+| model | what changes | G | F1 | F2 | F3 | F4 | Q1 | Q2 | P | P2 | L |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `custody-base.pv` | the release by two of three custodians, as ADR 0042 decides it | true | true | true | true | true | true | true | true | true | false |
+| `custody-one-custodian-compromised.pv` | custodian three is the attacker's: its escrow key and its signing key | true | true | true | true | true | **false** | true | true | true | false |
+| `custody-two-custodians-compromised.pv` | custodians two and three are the attacker's | **false** | true | true | true | true | **false** | **false** | true | **not proved** (below) | false |
+| `custody-whole-key-to-each.pv` | the alternative ADR 0042 refuses: the whole key escrowed to each custodian, and custodian three the attacker's | **false** | true | true | true | true | **false** | true | true | true | false |
+| `custody-stop-reached-two.pv` | the operator's stop has reached custodians one and two, and not three | true | true | true | true | true | true | true | **false** | true | false |
+| `custody-stop-reached-one.pv` | the operator's stop has reached custodian one only | true | true | true | true | true | true | true | **false** | **false** | false |
+| `custody-tee-key-leaked.pv` | the chips' attestation key has leaked | **false** | true | true | true | true | true | true | true | true | false |
+| `custody-primary-compromised.pv` | the primary is the attacker's: the seed and its chip's quotes | true | true | true | **false** | **false** | true | true | true | true | false |
+
+What the rows show. One custodian in the attacker's hands — its escrow key, so its share of
+every generation, and its signing key — does not give the key (second row, G): that is what the
+sharing is for. It does cost the two decisions: the attacker releases that custodian's share
+without a decision on anyone's record (Q1), and what remains is that no key is opened without a
+decision of an honest custodian (Q2). Two custodians in the attacker's hands are the threshold,
+and everything the sharing protects is gone (third row). The alternative ADR 0042 refuses —
+the whole key escrowed to each custodian, with the destination asking for two signatures — loses
+the key to one compromised custodian (fourth row: the two signatures guard the destination, not
+the key). The operator's stop holds a release when it has reached two of the three custodians,
+whatever the third does (fifth row: P is false, a custodian still authorizes, and P2 is true,
+nothing is opened), and does not when it has reached one (sixth row): n − k + 1, as decision 10
+says. The chips' key leaked lets an impostor stand in for the standby and take both shares
+(seventh row), and a primary in the attacker's hands can trigger the failover and name the
+generation, as in part three, and no more: the key still goes only to the standby the policy
+names (last row). L is false in every row, and that is the answer wanted: in each of these
+models a key is in fact opened.
+
+One verdict of the eighty is neither a yes nor a no. With two custodians in the attacker's
+hands the tool derives an opening after the stop — the attacker, holding two custodians'
+signing keys, signs two releases of a sharing of its own making to the standby — and then
+prints `cannot be proved`: it does not rebuild the trace of its own derivation. ProVerif 2.05
+fails to rebuild a trace in which the attacker, after a phase change, has to compose a term out
+of terms of its own choosing alone. The model below is the whole of it: an attacker that is
+handed a signing key and has to sign a pair of its own choosing gets `false`, with a trace, when
+`phase 1;` is taken out, and `cannot be proved` with it in.
+
+    free c: channel.
+    type skey.
+    type pkey.
+    fun pk(skey): pkey.
+    fun sign(bitstring, skey): bitstring.
+    reduc forall m: bitstring, k: skey; checksig(sign(m, k), pk(k)) = m.
+    free sk: skey [private].
+    event E.
+    query event(E).
+    process
+      out(c, sk);
+      phase 1;
+      in(c, x: bitstring);
+      let (a: bitstring, b: bitstring) = checksig(x, pk(sk)) in
+      event E
+
+The same derivation before the stop is query L of the same model, and there the tool rebuilds
+it. Nothing is claimed by that cell — with the threshold in the attacker's hands no stop
+holds — and the recorded verdict is the tool's own line.
+
 ## Reproduce
 
 ProVerif 2.05 on PATH, or `PROVERIF=/path/to/proverif` (built from
 `https://proverif.inria.fr/proverif2.05.tar.gz`, sha256
 `4871f53c32ab4a04669a060c4886ba5d9080496963fb980a9a62d2c429ceabc4`, with `./build -nointeract`,
-which needs only an OCaml compiler; the twenty-three models take a few seconds):
+which needs only an OCaml compiler; on the machine of the recorded run the models of parts one
+to three take under a minute and those of part four under four):
 
     make formal-check        # the models are what gen.py writes; the verdicts are the recorded ones
     make formal              # a new recorded run in formal/results/
