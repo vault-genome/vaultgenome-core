@@ -50,6 +50,18 @@ given release can still open.
   failed one query — a word of another machine of the same image, signed
   again under a stolen key, was taken — and the word names its signing
   key since.
+- **The word of the standby, modelled before it is built** (ADR 0042,
+  step 6, decision 9): six more models and twenty-five verdicts
+  (`formal/README.md`, part six; the recorded run is now of forty-five
+  models and 330 verdicts). A custodian destroys the key a share was
+  dealt to only when the standby holds a later generation whole; it asks
+  the standby under its own signature and with a number of its own, and
+  the standby's chip quotes over the answer. Which program answered, and
+  that it answered this question and not an earlier one, rest on the
+  report and the number, and hold with the endpoint's certificate in an
+  attacker's hands. Which machine answered rests on that certificate
+  alone: a machine of the standby's image answers truly for its own
+  disk. The ADR says so as a limit.
 
 - **A genome key can be dealt to custodians in shares**
   ([ADR 0042](docs/adr/0042-the-authority-is-a-set-of-custodians.md),

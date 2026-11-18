@@ -7,14 +7,16 @@ that change between them; `results/` holds the ProVerif 2.05 output, unedited, o
 run; `check_results.py` runs the tool and compares its verdicts, query by query, with that run.
 A change to a protocol that changes a verdict fails `make formal-check` and the `formal` workflow.
 
-Five parts, in this directory: the cross-cloud key release of ADR 0009, 0029, 0010 and 0011
+Six parts, in this directory: the cross-cloud key release of ADR 0009, 0029, 0010 and 0011
 (eight models), the Return Path handshake of ADR 0014 and 0025 (nine models), the sentinel and
 the failover of ADR 0012 and 0017 (six models), the custody of ADR 0042 — the release of a
-genome key by two of three custodians (eight models) — and the word of a custodian, by which
-each of its shares goes to a key of its own (eight models): thirty-nine models, 305 recorded
-verdicts (`results/proverif-20261118T175528Z.txt`; the runs of 2026-10-22 over the first three
-parts, which claim C45 names, and of 2026-11-18 14:55Z over the first four are kept beside it,
-and their 185 and 265 verdicts are in the new run line for line).
+genome key by two of three custodians (eight models) — the word of a custodian, by which each
+of its shares goes to a key of its own (eight models), and the word of the standby, by which a
+custodian destroys no key the standby could still need (six models): forty-five models, 330
+recorded verdicts (`results/proverif-20261118T193911Z.txt`; the runs of 2026-10-22 over the
+first three parts, which claim C45 names, and of 2026-11-18 14:55Z and 17:55Z over the first
+four and the first five are kept beside it, and their 185, 265 and 305 verdicts are in the new
+run line for line).
 
 ## The key release: what is modelled, and where it is in the code
 
@@ -211,7 +213,7 @@ destructor at all, and the commitment has none either, so that "one share says n
 "the commitment says nothing" are what the model assumes, as Shamir's and Pedersen's theorems
 give them, and not what it proves; `checkshare` succeeds only for a share of the sharing
 committed to, so the computational assumption under the commitment's binding is idealized too.
-One generation and one sharing: the re-dealing of decision 8 is part six, with the code that
+One generation and one sharing: the re-dealing of decision 8 is part seven, with the code that
 does it. Not modelled here: the receipt and its confirmation (part one's), the word a custodian
 gives the sentinel that it holds its share (part five), the rule for custodians whose copies of
 the outbox differ (one generation here), the custodians' heartbeats.
@@ -361,13 +363,65 @@ code, its own keys, the same measurement — signed it again under the stolen ke
 sentinel dealt the custodian's share to that machine. The word names its signing key since
 (`Word.SigningKey`), and the models are of that.
 
+## The word of the standby: what is modelled, and where it is in ADR 0042
+
+A custodian destroys the key a share was dealt to only when the standby holds a later
+generation whole (ADR 0042, decision 9): until then that generation may be the last the standby
+could restore. These models are of the question and the answer by which the custodian learns it.
+
+| In the model | In ADR 0042 and in the code |
+|---|---|
+| The custodian asks under its signing key, with a number of its own, naming the policy and itself | decision 9; `sentinel.HoldingQuery`, `SignHoldingQuery` (`internal/genome/sentinel/holding.go`); `failover.Keeper` asks through `kms.HTTPTransport.FetchHolding` |
+| The standby answers a custodian of the policy with the newest generation it holds whole, and its chip quotes over the answer: the policy, who asked, the number, the generation | `sentinel.Holding`, `AttestHolding`; `crosscloud.Receiver.HandleHoldingQuery`, `restorer.Restorer.Whole` |
+| The custodian holds the answer to the report at the measurement the policy pins for the standby, to the policy, to itself and to its number | `sentinel.ParseHolding` |
+| The endpoint the policy gives is reached under a certificate of the deployment: the channel `tls` | the custodian's `crosscloud.transport_tls`; the standby's `http.tls` |
+| A machine of the standby's image that is not the standby says, truly, what the attacker put on its disk; a genuine chip the policy does not name quotes anything | the limit "what the standby's word is held to" |
+
+Abstractions: one custodian; the endpoint's certificate is a private channel, which the
+attacker is given whole in the variants that take it; what "whole" is — the bundle's digest
+against the seal record — is the standby's own check and not modelled; a chip at the pinned
+measurement runs the deployment's code, as in part three. Not modelled: how often a custodian
+may ask, the time in the answer, the policy's digest.
+
+| | Query | Reads |
+|---|---|---|
+| **H1** | `inj Takes(n, g) ⇒ inj SaysStandby(n, g)` | a custodian takes "the standby holds g" for its number only if the standby the policy names said so for that number: which machine |
+| **H2** | `inj Takes(n, g) ⇒ inj SaysProgram(n, g)` | it takes it only if a machine at the measurement the policy pins said so for that number: which program, and now |
+| **R** | `Takes(n, g)` unreachable — expected false | a custodian does take an answer, so the other verdicts are not true of an empty model |
+
+## The verdicts: the models of the standby's word
+
+| model | what changes | H1 | H2 | R |
+|---|---|---|---|---|
+| `holding-base.pv` | the question and the answer as the daemons exchange them | true | true | false |
+| `holding-endpoint-taken.pv` | the attacker holds a certificate the custodian accepts for the standby's endpoint | **false** | true | false |
+| `holding-endpoint-taken-nochip.pv` | the same, and the custodian asks no chip's report on the answer | **false** | **false** | false |
+| `holding-endpoint-taken-nononce.pv` | the same, and the custodian does not hold the answer to its number | **false** | **false** | false |
+| `holding-endpoint-taken-tee-key-leaked.pv` | the same, and the chips' attestation key has leaked | **false** | **false** | false |
+| `holding-tee-key-leaked.pv` | the chips' attestation key has leaked; the endpoint is the standby's own | true | true | false |
+
+What they say. Which machine answers rests on the endpoint's certificate, and on nothing else
+here: a chip's report says which program made the answer, not on which machine, and a machine
+of the standby's image in the attacker's hands answers truly for its own disk
+(`holding-endpoint-taken.pv`, H1). With the endpoint the standby's own, the answer is the
+standby's even with the chips' key leaked. Which program, and that it answered this question
+and not an earlier one, rests on the report and the number: with the certificate the
+attacker's, H2 still holds, and falls when the report is not asked for, when the number is not
+held to, or when the chips' key leaks. So a party that has both a certificate the custodian
+accepts for the endpoint and a machine of the standby's image can have a custodian destroy keys
+the standby still needs. It is the party that, at a failover, would be given the custodians'
+shares in the standby's place: the standby is named to a custodian by its endpoint and its
+measurement for both (ADR 0042, the limit "what the standby's word is held to", and question 14
+for the review: a key made on the standby's chip, named by the policy).
+
 ## Reproduce
 
 ProVerif 2.05 on PATH, or `PROVERIF=/path/to/proverif` (built from
 `https://proverif.inria.fr/proverif2.05.tar.gz`, sha256
 `4871f53c32ab4a04669a060c4886ba5d9080496963fb980a9a62d2c429ceabc4`, with `./build -nointeract`,
 which needs only an OCaml compiler; on the machine of the recorded run the models of parts one
-to three take under a minute, those of part four under four and those of part five seconds):
+to three take under a minute, those of part four under four and those of parts five and six
+seconds):
 
     make formal-check        # the models are what gen.py writes; the verdicts are the recorded ones
     make formal              # a new recorded run in formal/results/
