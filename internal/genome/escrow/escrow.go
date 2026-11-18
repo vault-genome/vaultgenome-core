@@ -17,6 +17,13 @@
 // Envelopes of releases before ADR 0029 (schema v1: the ECIES of ADR 0009
 // to an X25519 key) still open, with the same X25519 key, now
 // hpke-x25519-v1; nothing writes v1 any more.
+//
+// When the authority is a set of custodians (ADR 0042) no one of them is
+// handed the key: SealShares splits it into shares, one for each
+// custodian, any threshold of which give it back and fewer of which say
+// nothing of it, and encapsulates each share to its custodian's escrow
+// key in the same way. What then stands beside the bundle is the shares
+// and the commitments each is checked against (SharesSchema).
 package escrow
 
 import (

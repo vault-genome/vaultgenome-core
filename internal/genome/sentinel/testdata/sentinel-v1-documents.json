@@ -1,0 +1,50 @@
+{
+  "documents": [
+    {
+      "file": "gen-000000.seal.json",
+      "kind": "seal-record",
+      "attested": false,
+      "raw": "{\n  \"schema\": \"vault-genome/seal-record/v1\",\n  \"sentinel\": \"sentinel-85174ffebef7f28a\",\n  \"generation\": 0,\n  \"bundle\": \"gen-000000.genome\",\n  \"bundle_sha256\": \"fe6574411f0e0e78393e1e72a35ae17dae774bb61a67ac5223556a261cbb53e6\",\n  \"bundle_bytes\": 3979,\n  \"key_id\": \"genome-335f948ed608-g0-fedc2998ed2e\",\n  \"escrow\": \"gen-000000.genome.escrow\",\n  \"escrow_key\": \"8ac6d4809bec12a6\",\n  \"payload_sha256\": \"sha256:335f948ed6084212967dcfb07df7101ec38ada7abe8d6503abf49cddad0ee851\",\n  \"sealed_at\": \"2026-09-14T12:00:02Z\",\n  \"signature\": \"drVYLFoW2dDQ613cUDq1X9YyazMLapjn/y6Pw6ldPdxf/65gcvsC6iY+eFrV+JIdgJ9NHAK9o9hOAzeByn6JBg==\"\n}\n"
+    },
+    {
+      "file": "gen-000001.seal.json",
+      "kind": "seal-record",
+      "attested": false,
+      "raw": "{\n  \"schema\": \"vault-genome/seal-record/v1\",\n  \"sentinel\": \"sentinel-85174ffebef7f28a\",\n  \"generation\": 1,\n  \"bundle\": \"gen-000001.genome\",\n  \"bundle_sha256\": \"577fbb74af787113430abc16a25332939b6178d8c02f9347522f1a6546d8156e\",\n  \"bundle_bytes\": 4160,\n  \"key_id\": \"genome-9b8b64e15e89-g1-303d3606eb23\",\n  \"escrow\": \"gen-000001.genome.escrow\",\n  \"escrow_key\": \"8ac6d4809bec12a6\",\n  \"payload_sha256\": \"sha256:9b8b64e15e89ab4b72acfcc65a4d8e8596153b365e0060958f2fb3158e77b41f\",\n  \"parent_bundle_sha256\": \"fe6574411f0e0e78393e1e72a35ae17dae774bb61a67ac5223556a261cbb53e6\",\n  \"sealed_at\": \"2026-09-14T12:00:06Z\",\n  \"signature\": \"x6meLtvCLUNJ9jmZ8RMmZJIJiHgKjfApyDHbVOZCTcWAYUpMOv6vmInx4XrZl2NBTw99iuVVgMzy5mb0hYpQDw==\"\n}\n"
+    },
+    {
+      "file": "heartbeat.json",
+      "kind": "heartbeat",
+      "attested": false,
+      "raw": "{\n  \"schema\": \"vault-genome/heartbeat/v1\",\n  \"sentinel\": \"sentinel-85174ffebef7f28a\",\n  \"seq\": 8,\n  \"at\": \"2026-09-14T12:00:07Z\",\n  \"started_at\": \"2026-09-14T12:00:00Z\",\n  \"status\": \"watching\",\n  \"last\": {\n    \"generation\": 1,\n    \"bundle_sha256\": \"577fbb74af787113430abc16a25332939b6178d8c02f9347522f1a6546d8156e\",\n    \"sealed_at\": \"2026-09-14T12:00:06Z\"\n  },\n  \"wires\": 0,\n  \"signature\": \"sS7Z3+SSpu8Pebqx7uPujYfjiPuUWXfKYRoyDmOik2QD0gWnAlS5tmfECqwRIr4DFm0wtZMFNV6Z+UsJWKg5DQ==\"\n}\n"
+    },
+    {
+      "file": "gen-000000.seal.json",
+      "kind": "seal-record",
+      "attested": true,
+      "raw": "{\n  \"schema\": \"vault-genome/seal-record/v1\",\n  \"sentinel\": \"sentinel-85174ffebef7f28a\",\n  \"generation\": 0,\n  \"bundle\": \"gen-000000.genome\",\n  \"bundle_sha256\": \"6cd0a35a19a65c396ee61016eb318467a506253113d37e95ce05e07295becf77\",\n  \"bundle_bytes\": 3979,\n  \"key_id\": \"genome-335f948ed608-g0-fdc31ea21c32\",\n  \"escrow\": \"gen-000000.genome.escrow\",\n  \"escrow_key\": \"d8a2431fc81ba6db\",\n  \"payload_sha256\": \"sha256:335f948ed6084212967dcfb07df7101ec38ada7abe8d6503abf49cddad0ee851\",\n  \"sealed_at\": \"2026-09-14T12:00:02Z\",\n  \"attestation\": {\n    \"kind\": \"simulated\",\n    \"evidence\": \"U0FHVi1URUUtU0lNLVYxAAAB03siYnVuZGxlIjoiZ2VuLTAwMDAwMC5nZW5vbWUiLCJidW5kbGVfYnl0ZXMiOjM5NzksImJ1bmRsZV9zaGEyNTYiOiI2Y2QwYTM1YTE5YTY1YzM5NmVlNjEwMTZlYjMxODQ2N2E1MDYyNTMxMTNkMzdlOTVjZTA1ZTA3Mjk1YmVjZjc3IiwiZXNjcm93IjoiZ2VuLTAwMDAwMC5nZW5vbWUuZXNjcm93IiwiZXNjcm93X2tleSI6ImQ4YTI0MzFmYzgxYmE2ZGIiLCJnZW5lcmF0aW9uIjowLCJrZXlfaWQiOiJnZW5vbWUtMzM1Zjk0OGVkNjA4LWcwLWZkYzMxZWEyMWMzMiIsInBheWxvYWRfc2hhMjU2Ijoic2hhMjU2OjMzNWY5NDhlZDYwODQyMTI5NjdkY2ZiMDdkZjcxMDFlYzM4YWRhN2FiZThkNjUwM2FiZjQ5Y2RkYWQwZWU4NTEiLCJzY2hlbWEiOiJ2YXVsdC1nZW5vbWUvc2VhbC1yZWNvcmQvdjEiLCJzZWFsZWRfYXQiOiIyMDI2LTA5LTE0VDEyOjAwOjAyWiIsInNlbnRpbmVsIjoic2VudGluZWwtODUxNzRmZmViZWY3ZjI4YSJ9QwE7eEqzIyxlSwVVfqHa8EXqmTUKMtZhs6k7ibrEwa9uXyRE2k4EMXAFrKLcz8JomMlyMMNdF3C1DHIGrvamDL4oLSohMuI8XVyCEbJ7W2i9T8FgNiPHOjc9HifhTLcM\"\n  },\n  \"signature\": \"elF5UoGuW0Clh6KXD/BoQbuma7T+1jElX9VaH408BTrzO0FJnYnYP2D5GY2fTG9fRn2RuRP8jjQeLuo3DZhZDg==\"\n}\n"
+    },
+    {
+      "file": "heartbeat.json",
+      "kind": "heartbeat",
+      "attested": true,
+      "raw": "{\n  \"schema\": \"vault-genome/heartbeat/v1\",\n  \"sentinel\": \"sentinel-85174ffebef7f28a\",\n  \"seq\": 4,\n  \"at\": \"2026-09-14T12:00:03Z\",\n  \"started_at\": \"2026-09-14T12:00:00Z\",\n  \"status\": \"watching\",\n  \"last\": {\n    \"generation\": 0,\n    \"bundle_sha256\": \"6cd0a35a19a65c396ee61016eb318467a506253113d37e95ce05e07295becf77\",\n    \"sealed_at\": \"2026-09-14T12:00:02Z\"\n  },\n  \"wires\": 1,\n  \"attestation\": {\n    \"kind\": \"simulated\",\n    \"evidence\": \"U0FHVi1URUUtU0lNLVYxAAABQXsiYXQiOiIyMDI2LTA5LTE0VDEyOjAwOjAzWiIsImxhc3QiOnsiYnVuZGxlX3NoYTI1NiI6IjZjZDBhMzVhMTlhNjVjMzk2ZWU2MTAxNmViMzE4NDY3YTUwNjI1MzExM2QzN2U5NWNlMDVlMDcyOTViZWNmNzciLCJnZW5lcmF0aW9uIjowLCJzZWFsZWRfYXQiOiIyMDI2LTA5LTE0VDEyOjAwOjAyWiJ9LCJzY2hlbWEiOiJ2YXVsdC1nZW5vbWUvaGVhcnRiZWF0L3YxIiwic2VudGluZWwiOiJzZW50aW5lbC04NTE3NGZmZWJlZjdmMjhhIiwic2VxIjo0LCJzdGFydGVkX2F0IjoiMjAyNi0wOS0xNFQxMjowMDowMFoiLCJzdGF0dXMiOiJ3YXRjaGluZyIsIndpcmVzIjoxfUMBO3hKsyMsZUsFVX6h2vBF6pk1CjLWYbOpO4m6xMGvJmizX+0Xv1qP52aESC7kvABjL5MJhoHk51CAIjkR4hkh8P5rDvIDODn3oo9FjsTvQJRIsdiMgjtm7pyps3plBQ==\"\n  },\n  \"signature\": \"FHD8hKtmznbpT9K8e7J5vOTZJNBg2mp3zG+C+yt4lNjI+wN9gFQQxapiSkU+cILH5VBeDdA5oa4/z9QDgiX/DA==\"\n}\n"
+    },
+    {
+      "file": "compromise.json",
+      "kind": "compromise",
+      "attested": true,
+      "raw": "{\n  \"schema\": \"vault-genome/compromise/v1\",\n  \"sentinel\": \"sentinel-85174ffebef7f28a\",\n  \"detected_at\": \"2026-09-14T12:00:04Z\",\n  \"tripped\": [\n    {\n      \"wire\": \"path\",\n      \"target\": \"/var/folders/3y/gqzv7lqn2xz97x45cvn_p8900000gn/T/TestWriteV1Fixture858433280/005/canary\",\n      \"want\": \"5ab045482c78eaeee87035eecb8e94382c6c7bf5fc6ddd8d191ab81e777fe12f\",\n      \"got\": \"b334df800bdec8e2aced5788339d4fcdef4beac586bb53666b586d9fa405358c\"\n    }\n  ],\n  \"last\": {\n    \"generation\": 0,\n    \"bundle_sha256\": \"6cd0a35a19a65c396ee61016eb318467a506253113d37e95ce05e07295becf77\",\n    \"sealed_at\": \"2026-09-14T12:00:02Z\"\n  },\n  \"attestation\": {\n    \"kind\": \"simulated\",\n    \"evidence\": \"U0FHVi1URUUtU0lNLVYxAAACE3siZGV0ZWN0ZWRfYXQiOiIyMDI2LTA5LTE0VDEyOjAwOjA0WiIsImxhc3QiOnsiYnVuZGxlX3NoYTI1NiI6IjZjZDBhMzVhMTlhNjVjMzk2ZWU2MTAxNmViMzE4NDY3YTUwNjI1MzExM2QzN2U5NWNlMDVlMDcyOTViZWNmNzciLCJnZW5lcmF0aW9uIjowLCJzZWFsZWRfYXQiOiIyMDI2LTA5LTE0VDEyOjAwOjAyWiJ9LCJzY2hlbWEiOiJ2YXVsdC1nZW5vbWUvY29tcHJvbWlzZS92MSIsInNlbnRpbmVsIjoic2VudGluZWwtODUxNzRmZmViZWY3ZjI4YSIsInRyaXBwZWQiOlt7ImdvdCI6ImIzMzRkZjgwMGJkZWM4ZTJhY2VkNTc4ODMzOWQ0ZmNkZWY0YmVhYzU4NmJiNTM2NjZiNTg2ZDlmYTQwNTM1OGMiLCJ0YXJnZXQiOiIvdmFyL2ZvbGRlcnMvM3kvZ3F6djdscW4yeHo5N3g0NWN2bl9wODkwMDAwMGduL1QvVGVzdFdyaXRlVjFGaXh0dXJlODU4NDMzMjgwLzAwNS9jYW5hcnkiLCJ3YW50IjoiNWFiMDQ1NDgyYzc4ZWFlZWU4NzAzNWVlY2I4ZTk0MzgyYzZjN2JmNWZjNmRkZDhkMTkxYWI4MWU3NzdmZTEyZiIsIndpcmUiOiJwYXRoIn1dfUMBO3hKsyMsZUsFVX6h2vBF6pk1CjLWYbOpO4m6xMGvaab7G6d/wF1XxAu7HtuBrUeb5AjxnuQ/sg08xdkFya/9tcd2BV99OsgNLUyBFKQe87zMy7+jA5g2ZcjeHE3kCQ==\"\n  },\n  \"signature\": \"t7phlXlYmsV1kG4FpKUx9/XhbKRt31Px89m1bkPkt735A9/FovNNJYHiFawuIFGwfD5Q7XanafsKA+BR1vAvBw==\"\n}\n"
+    },
+    {
+      "file": "heartbeat.json",
+      "kind": "heartbeat",
+      "attested": true,
+      "raw": "{\n  \"schema\": \"vault-genome/heartbeat/v1\",\n  \"sentinel\": \"sentinel-85174ffebef7f28a\",\n  \"seq\": 5,\n  \"at\": \"2026-09-14T12:00:04Z\",\n  \"started_at\": \"2026-09-14T12:00:00Z\",\n  \"status\": \"compromised\",\n  \"last\": {\n    \"generation\": 0,\n    \"bundle_sha256\": \"6cd0a35a19a65c396ee61016eb318467a506253113d37e95ce05e07295becf77\",\n    \"sealed_at\": \"2026-09-14T12:00:02Z\"\n  },\n  \"wires\": 1,\n  \"attestation\": {\n    \"kind\": \"simulated\",\n    \"evidence\": \"U0FHVi1URUUtU0lNLVYxAAABRHsiYXQiOiIyMDI2LTA5LTE0VDEyOjAwOjA0WiIsImxhc3QiOnsiYnVuZGxlX3NoYTI1NiI6IjZjZDBhMzVhMTlhNjVjMzk2ZWU2MTAxNmViMzE4NDY3YTUwNjI1MzExM2QzN2U5NWNlMDVlMDcyOTViZWNmNzciLCJnZW5lcmF0aW9uIjowLCJzZWFsZWRfYXQiOiIyMDI2LTA5LTE0VDEyOjAwOjAyWiJ9LCJzY2hlbWEiOiJ2YXVsdC1nZW5vbWUvaGVhcnRiZWF0L3YxIiwic2VudGluZWwiOiJzZW50aW5lbC04NTE3NGZmZWJlZjdmMjhhIiwic2VxIjo1LCJzdGFydGVkX2F0IjoiMjAyNi0wOS0xNFQxMjowMDowMFoiLCJzdGF0dXMiOiJjb21wcm9taXNlZCIsIndpcmVzIjoxfUMBO3hKsyMsZUsFVX6h2vBF6pk1CjLWYbOpO4m6xMGv7+qcDvnyHtT+EFfinZ830rleHO+fruYSBpqGidSFmcSTTcy1mWWfN9nL/41t0oPxwT+q1VP2djAjQiFjwoxgDg==\"\n  },\n  \"signature\": \"rLprsIbQhWNsE6N8kRvX3g0J0ljVZyH6f8o0/oPy+idYqvjJkkml2CPvXV4ERWM/0ZvsJ8ciSW4vO88RVROWCA==\"\n}\n"
+    }
+  ],
+  "sentinel_seed_hex": "4066766ffe263cfd5bdc03fb92bf2d01cdc6c5c390d92f17043497a0868fc0fc",
+  "tee_descriptor": "primary-v1",
+  "tee_seed_hex": "1111111111111111111111111111111111111111111111111111111111111111",
+  "written_by": "8af6566b4609da97787b235b2eb6a653b2e181cc"
+}

@@ -291,11 +291,21 @@ func (d *drill) runSentinel(ctx context.Context) <-chan sentinel.Result {
 }
 
 func (d *drill) runSentinelOn(ctx context.Context, src sentinel.Source) <-chan sentinel.Result {
+	return d.runSentinelAs(ctx, src, nil)
+}
+
+// runSentinelAs is runSentinelOn with the sentinel's configuration edited
+// first: where its keys go, for one.
+func (d *drill) runSentinelAs(ctx context.Context, src sentinel.Source, edit func(*sentinel.Config)) <-chan sentinel.Result {
 	d.t.Helper()
-	s, err := sentinel.New(sentinel.Config{
+	cfg := sentinel.Config{
 		Source: src, Outbox: d.outbox, Escrow: d.escrow.PublicKey(), Key: d.sentinelKey,
 		Wires: []sentinel.Wire{&sentinel.PathWire{Path: d.canary}}, Interval: 20 * time.Millisecond, Settle: 40 * time.Millisecond,
-	})
+	}
+	if edit != nil {
+		edit(&cfg)
+	}
+	s, err := sentinel.New(cfg)
 	must(d.t, err)
 	// The sentinel stops, at the latest, when the test does — and the test
 	// waits for it, so it never outlives the test that started it.

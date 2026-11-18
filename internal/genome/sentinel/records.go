@@ -7,19 +7,21 @@
 // The sentinel runs beside the workload on the primary. Whenever the state
 // it watches settles into something new, it seals it as the next
 // generation of a genome chain — the key encapsulated to the release
-// authority's escrow key, so the primary keeps nothing that opens what it
-// sealed — and signs a seal record for it. Every tick it also checks its
-// tripwires and writes a signed heartbeat. When a tripwire fires it stops
-// sealing, writes a signed compromise report naming the last genome sealed
-// before it, and exits.
+// authority's escrow key or, when the authority is a set of custodians
+// (ADR 0042), split into shares with one encapsulated to each custodian's,
+// so the primary keeps nothing that opens what it sealed — and signs a
+// seal record for it. Every tick it also checks its tripwires and writes
+// a signed heartbeat. When a tripwire fires it stops sealing, writes a
+// signed compromise report naming the last genome sealed before it, and
+// exits.
 //
 // Everything it writes goes to an outbox directory, replicated wherever the
-// operator likes: bundles and escrow envelopes are ciphertext, and records
-// are public statements. The release authority reads the outbox with the
-// sentinel's public key, which the operator pins in a signed failover
-// policy (internal/vault/failover); a record that does not verify under it
-// is ignored, so whoever can write to the outbox can hide genomes but never
-// add one.
+// operator likes: bundles, escrow envelopes and shares are ciphertext, and
+// records are public statements. The release authority reads the outbox
+// with the sentinel's public key, which the operator pins in a signed
+// failover policy (internal/vault/failover); a record that does not verify
+// under it is ignored, so whoever can write to the outbox can hide genomes
+// but never add one.
 package sentinel
 
 import (
@@ -33,13 +35,18 @@ import (
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
 
-// Schemas of the three records a sentinel signs.
+// Schemas of the three records a sentinel signs. A seal record is v2 when
+// the generation's key is held by custodians in shares (ADR 0042), and
+// the v1 it always was when it is escrowed to one release authority.
 const (
 	SealSchema       = "vault-genome/seal-record/v1"
+	SealSchemaV2     = "vault-genome/seal-record/v2"
 	HeartbeatSchema  = "vault-genome/heartbeat/v1"
 	CompromiseSchema = "vault-genome/compromise/v1"
 )
@@ -57,9 +64,12 @@ const (
 	CompromiseFile = "compromise.json"
 )
 
-// BundleName, EscrowName and RecordName are the outbox files of generation g.
+// BundleName, EscrowName, SharesName and RecordName are the outbox files
+// of generation g: beside the bundle stands its escrow envelope or, under
+// custody, the shares of its key.
 func BundleName(g uint64) string { return fmt.Sprintf("gen-%06d.genome", g) }
 func EscrowName(g uint64) string { return BundleName(g) + ".escrow" }
+func SharesName(g uint64) string { return BundleName(g) + ".shares" }
 func RecordName(g uint64) string { return fmt.Sprintf("gen-%06d.seal.json", g) }
 
 var (
@@ -108,9 +118,67 @@ func (l *Link) validate() error {
 	return nil
 }
 
+// Custody says how a generation's key is held when custodians hold it in
+// shares (ADR 0042): the sharing and its commitments, the file of the
+// shares, and which custodian was dealt which index. It is under the
+// sentinel's signature and the chip's report like the rest of the record,
+// so the commitments every share is checked against are the sentinel's.
+type Custody struct {
+	Scheme    string `json:"scheme"`
+	Threshold int    `json:"threshold"`
+	// Commitments are the commitments of the sharing (keyshare.Commitments).
+	Commitments keyshare.Commitments `json:"commitments"`
+	// Shares is the outbox file of the custodians' shares.
+	Shares     string      `json:"shares"`
+	Custodians []Custodian `json:"custodians"`
+}
+
+// Custodian is one custodian of a sharing: the index its share has and
+// the tag of the escrow key the share is encapsulated to.
+type Custodian struct {
+	Index     uint32 `json:"index"`
+	EscrowKey string `json:"escrow_key"`
+}
+
+// CustodyOf is the custody a seal record states for a key dealt as doc,
+// whose shares stand in the outbox file named.
+func CustodyOf(doc escrow.Shares, file string) *Custody {
+	c := &Custody{Scheme: doc.Scheme, Threshold: doc.Threshold, Commitments: doc.Commitments, Shares: file,
+		Custodians: make([]Custodian, len(doc.Shares))}
+	for i, sh := range doc.Shares {
+		c.Custodians[i] = Custodian{Index: sh.Index, EscrowKey: sh.Custodian}
+	}
+	return c
+}
+
+func (c *Custody) validate(generation uint64) error {
+	switch {
+	case c.Scheme != keyshare.Scheme:
+		return fmt.Errorf("sentinel: the key's shares are of scheme %q, this build reads %q", c.Scheme, keyshare.Scheme)
+	case c.Threshold < keyshare.MinThreshold || c.Threshold != c.Commitments.Threshold():
+		return fmt.Errorf("sentinel: a threshold of %d with %d commitments", c.Threshold, c.Commitments.Threshold())
+	case c.Shares != SharesName(generation):
+		return fmt.Errorf("sentinel: generation %d names the shares file %q", generation, c.Shares)
+	case len(c.Custodians) < c.Threshold || len(c.Custodians) > keyshare.MaxShares:
+		return fmt.Errorf("sentinel: %d custodians for a threshold of %d", len(c.Custodians), c.Threshold)
+	}
+	if err := c.Commitments.Validate(); err != nil {
+		return fmt.Errorf("sentinel: the commitments of generation %d: %w", generation, err)
+	}
+	seen := make(map[string]bool, len(c.Custodians))
+	for i, cu := range c.Custodians {
+		if cu.Index != uint32(i+1) || cu.EscrowKey == "" || seen[cu.EscrowKey] {
+			return errors.New("sentinel: the custodians are named in the order of their indices from 1, each with an escrow key of its own")
+		}
+		seen[cu.EscrowKey] = true
+	}
+	return nil
+}
+
 // SealRecord is the sentinel's signed statement that it sealed a
 // generation: which files hold it, what they hash to, which key opens it
-// (by ID) and that the key went to escrow, and the generation before it.
+// (by ID) and where that key went — to one release authority's escrow
+// key, or in shares to custodians — and the generation before it.
 type SealRecord struct {
 	Schema             string    `json:"schema"`
 	Sentinel           string    `json:"sentinel"`
@@ -119,8 +187,9 @@ type SealRecord struct {
 	BundleSHA256       string    `json:"bundle_sha256"`
 	BundleBytes        int64     `json:"bundle_bytes"`
 	KeyID              string    `json:"key_id"`
-	Escrow             string    `json:"escrow"`
-	EscrowKey          string    `json:"escrow_key"`
+	Escrow             string    `json:"escrow,omitempty"`
+	EscrowKey          string    `json:"escrow_key,omitempty"`
+	Custody            *Custody  `json:"custody,omitempty"`
 	PayloadSHA256      string    `json:"payload_sha256"`
 	ParentBundleSHA256 string    `json:"parent_bundle_sha256,omitempty"`
 	SealedAt           time.Time `json:"sealed_at"`
@@ -139,20 +208,34 @@ func (r SealRecord) Link() Link {
 	return Link{Generation: r.Generation, BundleSHA256: r.BundleSHA256, SealedAt: r.SealedAt}
 }
 
+// schema is the schema a record has by where its key went.
+func (r SealRecord) schema() string {
+	if r.Custody != nil {
+		return SealSchemaV2
+	}
+	return SealSchema
+}
+
 func (r SealRecord) validate() error {
 	switch {
-	case r.Schema != SealSchema:
-		return fmt.Errorf("sentinel: schema %q, want %q", r.Schema, SealSchema)
+	case r.Schema != SealSchema && r.Schema != SealSchemaV2:
+		return fmt.Errorf("sentinel: schema %q, want %q or %q", r.Schema, SealSchema, SealSchemaV2)
+	case r.Schema != r.schema():
+		return fmt.Errorf("sentinel: the record is %q and says where its key went as %q does", r.Schema, r.schema())
 	case !sentinelIDRE.MatchString(r.Sentinel):
 		return fmt.Errorf("sentinel: %q is not a sentinel key id", r.Sentinel)
-	case r.Bundle != BundleName(r.Generation) || r.Escrow != EscrowName(r.Generation):
-		return fmt.Errorf("sentinel: generation %d names files %q and %q", r.Generation, r.Bundle, r.Escrow)
+	case r.Bundle != BundleName(r.Generation):
+		return fmt.Errorf("sentinel: generation %d names the bundle %q", r.Generation, r.Bundle)
 	case !hexDigestRE.MatchString(r.BundleSHA256) || r.BundleBytes <= 0:
 		return errors.New("sentinel: bundle digest and size required")
 	case !bundle.IsKeyID(r.KeyID):
 		return fmt.Errorf("sentinel: %q is not a genome key id", r.KeyID)
-	case r.EscrowKey == "":
+	case r.Custody == nil && r.Escrow != EscrowName(r.Generation):
+		return fmt.Errorf("sentinel: generation %d names files %q and %q", r.Generation, r.Bundle, r.Escrow)
+	case r.Custody == nil && r.EscrowKey == "":
 		return errors.New("sentinel: escrow key tag required")
+	case r.Custody != nil && (r.Escrow != "" || r.EscrowKey != ""):
+		return errors.New("sentinel: a key held in shares has no escrow envelope")
 	case len(r.PayloadSHA256) != len("sha256:")+64:
 		return errors.New("sentinel: payload digest required")
 	case (r.Generation > 0) != (r.ParentBundleSHA256 != ""):
@@ -161,6 +244,11 @@ func (r SealRecord) validate() error {
 		return errors.New("sentinel: malformed parent digest")
 	case r.SealedAt.IsZero():
 		return errors.New("sentinel: sealed_at required")
+	}
+	if r.Custody != nil {
+		if err := r.Custody.validate(r.Generation); err != nil {
+			return err
+		}
 	}
 	return r.Attestation.validate()
 }
@@ -345,7 +433,7 @@ func verifyAttestation(v signable, verifier tee.Verifier) (tee.Measurement, erro
 // TEE's report over the record; sign it afterwards, so the signature
 // covers the report.
 func AttestRecord(r SealRecord, producer tee.Producer, kind tee.Provider) (SealRecord, error) {
-	r.Schema = SealSchema
+	r.Schema = r.schema()
 	att, err := attest(r, producer, kind)
 	r.Attestation = att
 	return r, err
@@ -419,7 +507,7 @@ func verify(v signable, pub crypto.SuitePublicKey) error {
 
 // SignRecord, SignHeartbeat and SignCompromise sign with the sentinel key.
 func SignRecord(r SealRecord, key *crypto.SigningKey) (SealRecord, error) {
-	r.Schema = SealSchema
+	r.Schema = r.schema()
 	r.Alg = crypto.RecordAlg(key.Suite())
 	sig, err := signatureOver(r, key)
 	r.Signature = sig

@@ -87,6 +87,9 @@ const (
 	// PurposeEscrowRecovery is an escrow private key encapsulated to a
 	// recovery key.
 	PurposeEscrowRecovery = "escrow-recovery"
+	// PurposeEscrowShare is one share of a genome's DEK encapsulated to
+	// a custodian's escrow key (ADR 0042).
+	PurposeEscrowShare = "escrow-share"
 )
 
 // hpkeInfoLabel leads the HPKE info of every suite; with the suite id and

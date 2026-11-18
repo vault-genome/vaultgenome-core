@@ -36,7 +36,26 @@ given release can still open.
   two, the threshold, the key is the attacker's; the whole key escrowed
   to each custodian — the alternative the ADR refuses — is lost to one;
   the operator's stop holds a release once it has reached two of the
-  three. Nothing of ADR 0042 runs yet.
+  three.
+
+- **A genome key can be dealt to custodians in shares**
+  ([ADR 0042](docs/adr/0042-the-authority-is-a-set-of-custodians.md),
+  steps 3 and 4). `acpctl genome seal` and `acpctl sentinel watch` take
+  `--custodian-key KEY.pem`, once for each custodian, and `--threshold K` in
+  place of `--escrow-to`: the key is split so that any K of the
+  custodians give it back and fewer learn nothing of it (Shamir's scheme
+  over the scalars of P-384 with Pedersen's commitments,
+  `internal/genome/keyshare`), and one share is encapsulated to each
+  custodian's escrow key. Beside the bundle stands `<bundle>.shares`
+  (`vault-genome/key-shares/v1`) in place of the one escrow envelope, and
+  the sentinel's record of such a generation is
+  `vault-genome/seal-record/v2`: it carries the commitments every share
+  is checked against and names the custodians, under the sentinel's
+  signature and the chip's report. Without the flags everything is
+  written as it was, to the byte, and a chain may pass from one to the
+  other. **Not for use yet:** no release authority releases a share
+  until the steps of ADR 0042 that follow; a one-authority
+  `sagvd failover` sets such a generation aside and says why.
 
 - **A failover policy can name the standby's own sentinel, and the
   authority then records the chain the standby continues**

@@ -5,8 +5,10 @@ package sentinel
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -37,8 +39,14 @@ type Config struct {
 	Outbox string
 	// Escrow is the release authority's escrow public key, under its KEM
 	// suite (ADR 0029): every genome's key is encapsulated to it and
-	// nothing else keeps it.
+	// nothing else keeps it. Either Escrow or Custody is set.
 	Escrow escrow.PublicKey
+	// Custody, in Escrow's place, names the custodians of the keys (ADR
+	// 0042): every genome's key is split into shares, one encapsulated
+	// to each custodian's escrow key, and nothing keeps the key.
+	Custody *CustodyConfig
+	// Rand is the source of a sharing's randomness; crypto/rand when nil.
+	Rand io.Reader
 	// Key signs every record.
 	Key *crypto.SigningKey
 	// Attestor, when set, is the primary's TEE: every record also carries
@@ -58,6 +66,18 @@ type Config struct {
 	Settle   time.Duration
 	Clock    func() time.Time
 	Log      *slog.Logger
+}
+
+// CustodyConfig names the custodians a sentinel deals every key to: their
+// escrow public keys, in the order of the indices their shares take from
+// 1, and how many shares give a key back.
+type CustodyConfig struct {
+	Threshold  int
+	Custodians []escrow.PublicKey
+}
+
+func (c *CustodyConfig) validate() error {
+	return escrow.CheckCustodians(c.Threshold, c.Custodians)
 }
 
 // Outcome is how a sentinel's run ended.
@@ -97,14 +117,24 @@ type Sentinel struct {
 // closed or whose newest genome does not check out.
 func New(cfg Config) (*Sentinel, error) {
 	switch {
-	case cfg.Source == nil || cfg.Outbox == "" || cfg.Escrow.IsZero() || cfg.Key == nil || !cfg.Key.Suite().Valid():
-		return nil, errors.New("sentinel: source, outbox, escrow key and sentinel key required")
+	case cfg.Source == nil || cfg.Outbox == "" || cfg.Key == nil || !cfg.Key.Suite().Valid():
+		return nil, errors.New("sentinel: source, outbox and sentinel key required")
+	case cfg.Escrow.IsZero() == (cfg.Custody == nil):
+		return nil, errors.New("sentinel: either the release authority's escrow key or the custodians of the keys, and not both")
 	case cfg.Interval <= 0:
 		return nil, errors.New("sentinel: interval must be positive")
 	case cfg.Settle < 0:
 		return nil, errors.New("sentinel: settle must not be negative")
 	case (cfg.Attestor == nil) != (cfg.AttestorKind == ""):
 		return nil, errors.New("sentinel: attestor and attestor kind go together")
+	}
+	if cfg.Custody != nil {
+		if err := cfg.Custody.validate(); err != nil {
+			return nil, err
+		}
+	}
+	if cfg.Rand == nil {
+		cfg.Rand = rand.Reader
 	}
 	if cfg.Clock == nil {
 		cfg.Clock = time.Now
@@ -130,7 +160,15 @@ func New(cfg Config) (*Sentinel, error) {
 	}
 	if n := len(chain); n > 0 {
 		last := chain[n-1]
-		if _, _, err := CheckGenome(cfg.Outbox, last); err != nil {
+		// A chain may pass from one authority's escrow to custody and
+		// back: the newest genome is held to what its own record says.
+		var err error
+		if last.Custody != nil {
+			_, _, err = CheckGenomeShares(cfg.Outbox, last)
+		} else {
+			_, _, err = CheckGenome(cfg.Outbox, last)
+		}
+		if err != nil {
 			return nil, fmt.Errorf("sentinel: the newest genome in %s does not check out: %w", cfg.Outbox, err)
 		}
 		s.last = &last
@@ -216,8 +254,8 @@ func (s *Sentinel) maybeSeal() {
 }
 
 // seal describes the state and, if it is not what was last sealed, seals
-// it as the next generation: bundle, then escrow envelope, then — the
-// commit point — the signed record.
+// it as the next generation: bundle, then the key's escrow envelope or,
+// under custody, its shares, then — the commit point — the signed record.
 func (s *Sentinel) seal(fp string) error {
 	src := s.cfg.Source
 	h, err := bundle.Describe(src.Kind(), src.Ref(), src.Capture())
@@ -251,14 +289,42 @@ func (s *Sentinel) seal(fp string) error {
 	if err != nil {
 		return err
 	}
-	env, err := escrow.Seal(out.DEK, out.Header.KeyID, s.cfg.Escrow)
-	clear(out.DEK)
-	var envRaw []byte
-	if err == nil {
-		envRaw, err = env.Marshal()
+	rec := SealRecord{
+		Sentinel:           s.id,
+		Generation:         gen,
+		Bundle:             BundleName(gen),
+		BundleSHA256:       out.SHA256,
+		BundleBytes:        out.Size,
+		KeyID:              out.Header.KeyID,
+		PayloadSHA256:      out.Header.PayloadSHA256,
+		ParentBundleSHA256: out.Header.ParentBundleSHA256,
+		SealedAt:           out.Header.SealedAt,
 	}
+	// keyFile is where the key went: the escrow envelope, or the shares.
+	var keyFile string
+	var keyRaw []byte
+	if c := s.cfg.Custody; c != nil {
+		var doc escrow.Shares
+		doc, err = escrow.SealShares(out.DEK, out.Header.KeyID, c.Threshold, c.Custodians, s.cfg.Rand)
+		if err == nil {
+			keyRaw, err = doc.Marshal()
+		}
+		keyFile = SharesName(gen)
+		if err == nil {
+			rec.Custody = CustodyOf(doc, keyFile)
+		}
+	} else {
+		var env escrow.Envelope
+		env, err = escrow.Seal(out.DEK, out.Header.KeyID, s.cfg.Escrow)
+		if err == nil {
+			keyRaw, err = env.Marshal()
+		}
+		keyFile = EscrowName(gen)
+		rec.Escrow, rec.EscrowKey = keyFile, env.EscrowKey
+	}
+	clear(out.DEK)
 	if err == nil {
-		err = writeAtomic(s.cfg.Outbox, EscrowName(gen), append(envRaw, '\n'), false)
+		err = writeAtomic(s.cfg.Outbox, keyFile, append(keyRaw, '\n'), false)
 	}
 	if err == nil {
 		err = os.Rename(staged, filepath.Join(s.cfg.Outbox, BundleName(gen)))
@@ -267,25 +333,12 @@ func (s *Sentinel) seal(fp string) error {
 		_ = os.Remove(staged)
 		return err
 	}
-	rec := SealRecord{
-		Sentinel:           s.id,
-		Generation:         gen,
-		Bundle:             BundleName(gen),
-		BundleSHA256:       out.SHA256,
-		BundleBytes:        out.Size,
-		KeyID:              out.Header.KeyID,
-		Escrow:             EscrowName(gen),
-		EscrowKey:          env.EscrowKey,
-		PayloadSHA256:      out.Header.PayloadSHA256,
-		ParentBundleSHA256: out.Header.ParentBundleSHA256,
-		SealedAt:           out.Header.SealedAt,
-	}
 	if s.cfg.Attestor != nil {
 		// The chip's word over the record, before the key's: a seal the
 		// chip will not vouch for is not committed.
 		if rec, err = AttestRecord(rec, s.cfg.Attestor, s.cfg.AttestorKind); err != nil {
 			_ = os.Remove(filepath.Join(s.cfg.Outbox, BundleName(gen)))
-			_ = os.Remove(filepath.Join(s.cfg.Outbox, EscrowName(gen)))
+			_ = os.Remove(filepath.Join(s.cfg.Outbox, keyFile))
 			return err
 		}
 	}

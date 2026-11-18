@@ -85,22 +85,42 @@ func ReadChain(dir string, pub crypto.SuitePublicKey) ([]SealRecord, []Rejected,
 	return chain, rejected, nil
 }
 
-// CheckGenome opens nothing and trusts nothing but the record: it checks
-// that the outbox holds the bundle the record describes — its SHA-256, its
-// header's key ID, generation, parent and payload — and an escrow envelope
-// for that key, sealed to the escrow key the record names. It returns the
-// bundle's identity and the envelope.
-func CheckGenome(dir string, rec SealRecord) (bundle.Identity, escrow.Envelope, error) {
+// checkBundle checks that the outbox holds the bundle the record
+// describes — its SHA-256, its size, and its header's key ID, generation,
+// parent and payload — and returns the bundle's identity.
+func checkBundle(dir string, rec SealRecord) (bundle.Identity, error) {
 	id, err := bundle.Identify(filepath.Join(dir, rec.Bundle))
 	if err != nil {
-		return bundle.Identity{}, escrow.Envelope{}, err
+		return bundle.Identity{}, err
 	}
 	h := id.Header
 	switch {
 	case id.SHA256 != rec.BundleSHA256 || id.Size != rec.BundleBytes:
-		return bundle.Identity{}, escrow.Envelope{}, fmt.Errorf("sentinel: %s hashes to %s (%d bytes), the record says %s (%d bytes)", rec.Bundle, id.SHA256, id.Size, rec.BundleSHA256, rec.BundleBytes)
+		return bundle.Identity{}, fmt.Errorf("sentinel: %s hashes to %s (%d bytes), the record says %s (%d bytes)", rec.Bundle, id.SHA256, id.Size, rec.BundleSHA256, rec.BundleBytes)
 	case h.KeyID != rec.KeyID || h.Generation != rec.Generation || h.PayloadSHA256 != rec.PayloadSHA256 || h.ParentBundleSHA256 != rec.ParentBundleSHA256:
-		return bundle.Identity{}, escrow.Envelope{}, fmt.Errorf("sentinel: %s's header is not the one its record describes", rec.Bundle)
+		return bundle.Identity{}, fmt.Errorf("sentinel: %s's header is not the one its record describes", rec.Bundle)
+	}
+	return id, nil
+}
+
+// ErrInShares says that a generation's key is not escrowed to one
+// release authority: custodians hold it in shares (ADR 0042), and
+// CheckGenomeShares reads them.
+var ErrInShares = errors.New("sentinel: the genome's key is held in shares by custodians")
+
+// CheckGenome opens nothing and trusts nothing but the record: it checks
+// that the outbox holds the bundle the record describes — its SHA-256, its
+// header's key ID, generation, parent and payload — and an escrow envelope
+// for that key, sealed to the escrow key the record names. It returns the
+// bundle's identity and the envelope. For a generation whose key is in
+// shares it answers ErrInShares.
+func CheckGenome(dir string, rec SealRecord) (bundle.Identity, escrow.Envelope, error) {
+	if rec.Custody != nil {
+		return bundle.Identity{}, escrow.Envelope{}, fmt.Errorf("%w: generation %d, %d of %d", ErrInShares, rec.Generation, rec.Custody.Threshold, len(rec.Custody.Custodians))
+	}
+	id, err := checkBundle(dir, rec)
+	if err != nil {
+		return bundle.Identity{}, escrow.Envelope{}, err
 	}
 	raw, err := readBounded(filepath.Join(dir, rec.Escrow))
 	if err != nil {
@@ -114,6 +134,46 @@ func CheckGenome(dir string, rec SealRecord) (bundle.Identity, escrow.Envelope, 
 		return bundle.Identity{}, escrow.Envelope{}, fmt.Errorf("sentinel: %s escrows key %s to %s, the record says %s to %s", rec.Escrow, env.KeyID, env.EscrowKey, rec.KeyID, rec.EscrowKey)
 	}
 	return id, env, nil
+}
+
+// CheckGenomeShares is CheckGenome for a generation whose key custodians
+// hold in shares: beside the bundle the outbox must hold the shares of
+// that key, of the sharing the record commits to — the same scheme and
+// threshold, the same commitments, the same custodians under the same
+// indices. It returns the bundle's identity and the shares; it opens no
+// share. The commitments it returns are the record's: what the sentinel
+// signed and its chip quoted.
+func CheckGenomeShares(dir string, rec SealRecord) (bundle.Identity, escrow.Shares, error) {
+	if rec.Custody == nil {
+		return bundle.Identity{}, escrow.Shares{}, fmt.Errorf("sentinel: generation %d's key is escrowed to one authority, not held in shares", rec.Generation)
+	}
+	id, err := checkBundle(dir, rec)
+	if err != nil {
+		return bundle.Identity{}, escrow.Shares{}, err
+	}
+	raw, err := readBounded(filepath.Join(dir, rec.Custody.Shares))
+	if err != nil {
+		return bundle.Identity{}, escrow.Shares{}, err
+	}
+	doc, err := escrow.ParseShares(raw)
+	if err != nil {
+		return bundle.Identity{}, escrow.Shares{}, err
+	}
+	c := rec.Custody
+	switch {
+	case doc.KeyID != rec.KeyID:
+		return bundle.Identity{}, escrow.Shares{}, fmt.Errorf("sentinel: %s holds shares of key %s, the record says %s", c.Shares, doc.KeyID, rec.KeyID)
+	case doc.Scheme != c.Scheme || doc.Threshold != c.Threshold || doc.Sharing != c.Commitments.ID():
+		return bundle.Identity{}, escrow.Shares{}, fmt.Errorf("sentinel: %s is not the sharing its record commits to", c.Shares)
+	case len(doc.Shares) != len(c.Custodians):
+		return bundle.Identity{}, escrow.Shares{}, fmt.Errorf("sentinel: %s holds %d shares, the record names %d custodians", c.Shares, len(doc.Shares), len(c.Custodians))
+	}
+	for i, cu := range c.Custodians {
+		if doc.Shares[i].Index != cu.Index || doc.Shares[i].Custodian != cu.EscrowKey {
+			return bundle.Identity{}, escrow.Shares{}, fmt.Errorf("sentinel: share %d of %s is not for the custodian the record names", cu.Index, c.Shares)
+		}
+	}
+	return id, doc, nil
 }
 
 // ErrAbsent reports that the outbox has no such record.

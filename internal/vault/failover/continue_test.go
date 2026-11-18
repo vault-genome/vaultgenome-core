@@ -6,6 +6,7 @@ package failover
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
@@ -330,6 +332,15 @@ func TestWhatDoesNotContinueTheChain(t *testing.T) {
 			must(t, os.Remove(filepath.Join(dir, second.Escrow)))
 		}, want: "no such file"},
 		"its key escrowed elsewhere": {tag: "another-authority", want: "its key is escrowed to"},
+		"its key in shares with custodians": {scene: func(dir string) {
+			_, cm, err := keyshare.Split(bytes.Repeat([]byte{7}, keyshare.KeySize), 2, 3, rand.Reader)
+			must(t, err)
+			rewrite(dir, func(r *sentinel.SealRecord) {
+				r.Escrow, r.EscrowKey = "", ""
+				r.Custody = &sentinel.Custody{Scheme: keyshare.Scheme, Threshold: 2, Commitments: cm, Shares: sentinel.SharesName(2),
+					Custodians: []sentinel.Custodian{{Index: 1, EscrowKey: "a"}, {Index: 2, EscrowKey: "b"}, {Index: 3, EscrowKey: "c"}}}
+			}, side.key, side.chip)
+		}, want: "held in shares by custodians: generation 2, 2 of 3"},
 		"only the generation after it": {scene: func(dir string) {
 			must(t, os.Remove(filepath.Join(dir, sentinel.RecordName(2))))
 		}},

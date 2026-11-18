@@ -242,8 +242,8 @@ func sentinelWatchCmd(args []string, stdout, stderr io.Writer) int {
 		contentDir   = fs.String("content-dir", "", "Directory whose state is kept sealed (mutually exclusive with --model)")
 		modelRef     = fs.String("model", "", "Ollama model kept sealed (mutually exclusive with --content-dir)")
 		ollamaHome   = fs.String("ollama-home", defaultOllamaHome(), "Path to OLLAMA root")
-		outbox       = fs.String("outbox", "", "Directory the sentinel writes genomes, escrow envelopes and records to (required)")
-		escrowTo     = fs.String("escrow-to", "", "The release authority's escrow public key (PEM): every genome key is sealed to it (required)")
+		outbox       = fs.String("outbox", "", "Directory the sentinel writes genomes, escrow envelopes or shares, and records to (required)")
+		escrowTo     = fs.String("escrow-to", "", "The release authority's escrow public key (PEM): every genome key is sealed to it (this, or --custodian-key with --threshold, is required)")
 		keyPath      = fs.String("key", "", "The sentinel's key file, mode 0600 (acpctl sentinel keygen; sealed by seal-key opens with --tee) (required)")
 		suiteFlag    = addSuiteFlag(fs)
 		parentPath   = fs.String("parent", "", "For an empty outbox: the genome this state was restored from; the chain continues it")
@@ -252,18 +252,22 @@ func sentinelWatchCmd(args []string, stdout, stderr io.Writer) int {
 		probeTimeout = fs.Duration("probe-timeout", 10*time.Second, "How long a probe may run")
 	)
 	tf := addTEEFlags(fs)
+	custody := addCustodyFlags(fs)
 	fs.Var(&tripwires, "tripwire", "A file or directory that must not change (repeatable)")
 	fs.Var(&probes, "probe", "A command that must keep exiting 0, split on spaces (repeatable)")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: acpctl sentinel watch {--content-dir DIR | --model REF} --outbox DIR --escrow-to AUTHORITY.pem --key SEED")
+		fmt.Fprintln(stderr, "usage: acpctl sentinel watch {--content-dir DIR | --model REF} --outbox DIR --key SEED")
+		fmt.Fprintln(stderr, "                             {--escrow-to AUTHORITY.pem | --custodian-key A.pem --custodian-key B.pem ... --threshold K}")
 		fmt.Fprintln(stderr, "                             [--tripwire PATH]... [--probe CMD]... [--interval 5s] [--settle 3s] [--parent BUNDLE]")
 		fmt.Fprintln(stderr, "                             [--tee gcp-sev-snp|simulated [--tee-seed SEED] [--tsm-report-dir DIR] [--sev-guest-device DEV]]")
 		fmt.Fprintln(stderr)
 		fmt.Fprintln(stderr, "Every tick: check the tripwires; if the state settled into something new, seal it as")
-		fmt.Fprintln(stderr, "the next generation (its key sealed only to the release authority); write a signed")
-		fmt.Fprintln(stderr, "heartbeat. When a tripwire fires: seal nothing more, write a signed compromise report")
-		fmt.Fprintln(stderr, "naming the last genome sealed before it, and exit 3. SIGINT/SIGTERM: a heartbeat that")
-		fmt.Fprintln(stderr, "says the sentinel was stopped (no failover), exit 0.")
+		fmt.Fprintln(stderr, "the next generation — its key sealed only to the release authority, or, with")
+		fmt.Fprintln(stderr, "--custodian-key and --threshold, split into shares with one sealed to each custodian, of")
+		fmt.Fprintln(stderr, "which any --threshold give it back (ADR 0042); write a signed heartbeat. When a")
+		fmt.Fprintln(stderr, "tripwire fires: seal nothing more, write a signed compromise report naming the last")
+		fmt.Fprintln(stderr, "genome sealed before it, and exit 3. SIGINT/SIGTERM: a heartbeat that says the")
+		fmt.Fprintln(stderr, "sentinel was stopped (no failover), exit 0.")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -273,8 +277,11 @@ func sentinelWatchCmd(args []string, stdout, stderr io.Writer) int {
 	case (*contentDir == "") == (*modelRef == ""):
 		fmt.Fprintln(stderr, "acpctl sentinel watch: pass exactly one of --content-dir or --model")
 		return 2
-	case *outbox == "" || *escrowTo == "" || *keyPath == "":
-		fmt.Fprintln(stderr, "acpctl sentinel watch: --outbox, --escrow-to and --key are required")
+	case *outbox == "" || *keyPath == "":
+		fmt.Fprintln(stderr, "acpctl sentinel watch: --outbox and --key are required")
+		return 2
+	case (*escrowTo == "") == !custody.set():
+		fmt.Fprintln(stderr, "acpctl sentinel watch: pass the release authority's escrow key (--escrow-to) or the custodians' with a threshold (--custodian-key, --threshold), and not both")
 		return 2
 	}
 
@@ -294,14 +301,26 @@ func sentinelWatchCmd(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	defer key.Zeroize()
-	raw, err := os.ReadFile(*escrowTo)
-	var escrowPub escrow.PublicKey
-	if err == nil {
-		escrowPub, err = escrow.ParsePublicPEM(raw)
-	}
-	if err != nil {
-		fmt.Fprintf(stderr, "acpctl sentinel watch: --escrow-to: %v\n", err)
-		return 2
+	var (
+		escrowPub escrow.PublicKey
+		dealTo    *sentinel.CustodyConfig
+	)
+	if custody.set() {
+		pubs, err := custody.keys()
+		if err != nil {
+			fmt.Fprintf(stderr, "acpctl sentinel watch: %v\n", err)
+			return 2
+		}
+		dealTo = &sentinel.CustodyConfig{Threshold: *custody.threshold, Custodians: pubs}
+	} else {
+		raw, err := os.ReadFile(*escrowTo)
+		if err == nil {
+			escrowPub, err = escrow.ParsePublicPEM(raw)
+		}
+		if err != nil {
+			fmt.Fprintf(stderr, "acpctl sentinel watch: --escrow-to: %v\n", err)
+			return 2
+		}
 	}
 	src := dirSource(*contentDir)
 	if *modelRef != "" {
@@ -323,6 +342,7 @@ func sentinelWatchCmd(args []string, stdout, stderr io.Writer) int {
 		Source:       sentinelSource{src},
 		Outbox:       *outbox,
 		Escrow:       escrowPub,
+		Custody:      dealTo,
 		Key:          key,
 		Attestor:     attestor,
 		AttestorKind: attestorKind,
@@ -346,6 +366,13 @@ func sentinelWatchCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	if attestor != nil {
 		cfg.Log.Info("sentinel attests every record with the primary's TEE", slog.String("tee", string(attestorKind)), slog.String("measurement_hex", hex.EncodeToString(attestor.Measurement())))
+	}
+	if dealTo != nil {
+		tags := make([]string, len(dealTo.Custodians))
+		for i, pub := range dealTo.Custodians {
+			tags[i] = escrow.KeyTag(pub)
+		}
+		cfg.Log.Info("sentinel deals every genome key to custodians in shares", slog.Int("threshold", dealTo.Threshold), slog.Any("custodians", tags))
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

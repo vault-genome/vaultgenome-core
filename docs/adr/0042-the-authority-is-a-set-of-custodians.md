@@ -1,6 +1,6 @@
 # ADR 0042 — The authority is a set of custodians: a genome key in shares, released by two of them, and a lost custodian replaced by the rest
 
-- **Status:** Proposed (2026-11-18) — decided; of the steps under "Implementation", 1 to 3 are in the tree: this record, the models of the release and the package of shares. Nothing of it runs yet. This line changes with the steps
+- **Status:** Proposed (2026-11-18) — decided; of the steps under "Implementation", 1 to 4 are in the tree: this record, the models of the release, the package of shares, and the sealing — `acpctl genome seal` and the sentinel deal a key to custodians. No custodian releases a share yet. This line changes with the steps
 - **Date:** 2026-11-18
 - **Deciders:** Serhii Nikolaichuk, Rodion Sorokin
 - **Extends:** ADR 0010 (the operator's stop), ADR 0011 (key escrow), ADR 0012 (the sentinel and the failover policy), ADR 0017 (the chip's word over every record), ADR 0029 and ADR 0030 (the KEM suites; the FIPS build), ADR 0032 (the protocols in ProVerif), ADR 0041 (a standby goes on by itself)
@@ -102,8 +102,9 @@ published work this record names where it uses it.
    the bundle, in place of the one escrow envelope, the sentinel writes
    `vault-genome/key-shares/v1`: for each custodian, its index and its
    share encapsulated to that custodian's escrow public key under that
-   key's suite (ADR 0029, ADR 0030), bound to the key ID, the index, the
-   threshold and the digest of the commitments. A custodian that receives
+   key's suite (ADR 0029, ADR 0030), bound to the key ID, the digest of
+   the commitments, the index, the threshold and the number of shares. A
+   custodian that receives
    its envelope opens it, checks the share against the seal record,
    records `KEY_SHARE_HELD` and answers the sentinel with a signed word
    that it holds it; the sentinel keeps those words beside the generation
@@ -390,6 +391,13 @@ Where it does not rest on a standard, said plainly:
   destination of an earlier release; a policy without it works as it
   did. A sentinel under such a policy writes seal record v2 and
   `key-shares/v1`; an earlier reader refuses both.
+- A chain may pass from one authority's escrow to custodians, and back:
+  each seal record says where its own key went. A release authority that
+  is one authority sets a generation held in shares aside and says why,
+  as it does a generation escrowed to another authority, and so may fall
+  back to the newest generation whose key it holds, within the bound its
+  policy sets on the age of the state. An operator who moves a chain to
+  custodians retires that authority's policy.
 - A share is two values of forty-eight bytes, a hundred bytes with its
   index, and a commitment forty-nine; a generation under 2 of 3 costs
   three envelopes and two commitments. A release needs k handshakes
@@ -432,9 +440,9 @@ released by two signatures, the restore EXACT — needs nothing else.
 | 1 | This record | review |
 | 2 | ProVerif: the release by k custodians — the key secret with one custodian in the attacker's hands; no opening without k decisions; the assumption row with k compromised | `make formal-check`: eight models, eighty verdicts (`formal/README.md`, part four) |
 | 3 | The package of shares, `internal/genome/keyshare`: Shamir over the scalars of P-384, Pedersen's commitments, H from RFC 9380, constant time | RFC 9591's vectors on P-256 for the field arithmetic, RFC 9380's for H; every k of n give the key and k − 1 leave every key equally likely, exhaustively on small fields for 2 of 3 and 3 of 5; a second reader in Python (`tools/keyshare/reader.py`) on recorded sharings, in the `differential` workflow |
-| 4 | The sentinel and `acpctl genome seal` deal shares; seal record v2 | package tests |
+| 4 | The sentinel and `acpctl genome seal` deal shares (`--custodian-key`, `--threshold`); `key-shares/v1`; seal record v2 | package tests: every pair of three custodians opens what was sealed and one does not; the shares in the outbox held to the signed record; the chip's report over the commitments; what a sentinel wrote before this record read and written again to the byte (`testdata/sentinel-v1-documents.json`); one authority releasing no key held in shares |
 | 5 | Policy v3 | signatures, refusals |
-| 6 | A custodian holds and releases its share | package tests |
+| 6 | A custodian holds its share and says so to the sentinel, whose heartbeat names what each custodian holds; a custodian releases its share | package tests |
 | 7 | The standby checks, combines, and names the releases; receipt v2 | package tests |
 | 8 | On the release binaries: the plan's acceptance and the refusals — one custodian alone, two shares from one custodian, a spoiled share named | `test/integration` |
 | 9 | The kit `scripts/hardware-test/authority-quorum`, part one, on real chips | the kit's checks |
