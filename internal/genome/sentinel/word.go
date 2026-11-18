@@ -1,0 +1,330 @@
+// Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package sentinel
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
+)
+
+// WordSchema names a custodian's word to the sentinel that deals to it
+// (ADR 0042, decisions 4 and 9): which shares it holds, which did not
+// check, and the key its next share is to be encapsulated to.
+const WordSchema = "vault-genome/custody-word/v1"
+
+// Bounds of a word. A custodian holds the shares of the few generations
+// the policy has it keep; a word that lists more is not one.
+const (
+	MaxWordHeld        = 64
+	MaxWordFaults      = 8
+	MaxWordFaultReason = 256
+	maxWordCustodian   = 128
+)
+
+// WordFile is the outbox file of the newest word the sentinel holds of
+// the custodian with that index.
+func WordFile(index uint32) string { return fmt.Sprintf("custodian-%d.word.json", index) }
+
+// Word is a custodian's statement to the sentinel. It is signed under
+// the custodian's signing key, which the operator's policy names, and
+// carries the report of the custodian's TEE over its content, as a
+// sentinel's records carry the primary's (ADR 0017): the signature says
+// which custodian, the report that the word was made on a machine at the
+// measurement the policy pins for it. The sentinel encapsulates that
+// custodian's next share to NextKeyPEM, so a word is held to both before
+// anything is dealt to its key.
+type Word struct {
+	Schema string `json:"schema"`
+	// PolicySerial and PolicySHA256 are the operator's policy the
+	// custodian carries out: a word under another policy is not one this
+	// sentinel deals by.
+	PolicySerial uint64 `json:"policy_serial"`
+	PolicySHA256 string `json:"policy_sha256"`
+	// Sentinel is the sentinel whose generations the word speaks of.
+	Sentinel string `json:"sentinel"`
+	// Custodian is the custodian's signing key ID and Index its place, as
+	// the policy names them. SigningKey is the hex SHA-256 of the public
+	// key the word is signed under: the word names its own signer under
+	// the chip's report, so the word of another machine of the same
+	// image, signed again under a stolen key, is not this custodian's.
+	Custodian  string `json:"custodian"`
+	SigningKey string `json:"signing_key"`
+	Index      uint32 `json:"index"`
+	// Seq rises with every word of a custodian. The sentinel keeps the
+	// word with the highest: an older word put back changes nothing.
+	Seq uint64    `json:"seq"`
+	At  time.Time `json:"at"`
+	// Held are the generations whose share the custodian opened, checked
+	// against the seal record's commitments, and can open still: in the
+	// order of the generations.
+	Held []HeldShare `json:"held,omitempty"`
+	// Faults are the generations whose share the custodian could not
+	// take: an envelope that does not open under a key it holds, or a
+	// share that does not check.
+	Faults []ShareFault `json:"faults,omitempty"`
+	// NextKeyPEM is the public key the custodian's next share is to be
+	// encapsulated to, under its KEM suite: a key made on the custodian's
+	// machine for that purpose, whose private half the custodian destroys
+	// when the policy no longer has it keep the shares dealt to it.
+	NextKeyPEM  string       `json:"next_key_pem"`
+	Attestation *Attestation `json:"attestation,omitempty"`
+	// Alg is the signature suite the word was signed under (ADR 0031):
+	// absent for ed25519, the suite id otherwise.
+	Alg       crypto.SignatureSuite `json:"alg,omitempty"`
+	Signature []byte                `json:"signature,omitempty"`
+}
+
+// HeldShare is one generation whose share a custodian holds.
+type HeldShare struct {
+	Generation uint64 `json:"generation"`
+	KeyID      string `json:"key_id"`
+	// Sharing names the dealing the share is of (keyshare.Commitments.ID).
+	Sharing string `json:"sharing"`
+}
+
+// ShareFault is one generation whose share a custodian could not take.
+type ShareFault struct {
+	Generation uint64 `json:"generation"`
+	KeyID      string `json:"key_id"`
+	Reason     string `json:"reason"`
+}
+
+// SigningKeyDigest names a signing public key as a word names its own:
+// the hex SHA-256 of the key's bytes.
+func SigningKeyDigest(pub crypto.SuitePublicKey) string {
+	sum := sha256.Sum256(pub.Bytes)
+	return hex.EncodeToString(sum[:])
+}
+
+// NextKey is the key the word offers for the custodian's next share.
+func (w Word) NextKey() (escrow.PublicKey, error) {
+	pub, err := escrow.ParsePublicPEM([]byte(w.NextKeyPEM))
+	if err != nil {
+		return escrow.PublicKey{}, fmt.Errorf("sentinel: the word's next key: %w", err)
+	}
+	return pub, nil
+}
+
+// Newest is the newest generation the word says the custodian holds;
+// false when it holds none.
+func (w Word) Newest() (HeldShare, bool) {
+	if len(w.Held) == 0 {
+		return HeldShare{}, false
+	}
+	return w.Held[len(w.Held)-1], true
+}
+
+// Holds reports whether the word says the custodian holds the share of
+// that generation, of that key and that sharing.
+func (w Word) Holds(generation uint64, keyID, sharing string) bool {
+	return slices.Contains(w.Held, HeldShare{Generation: generation, KeyID: keyID, Sharing: sharing})
+}
+
+// FaultOn returns the fault the word reports on that generation's key.
+func (w Word) FaultOn(generation uint64, keyID string) (ShareFault, bool) {
+	for _, f := range w.Faults {
+		if f.Generation == generation && f.KeyID == keyID {
+			return f, true
+		}
+	}
+	return ShareFault{}, false
+}
+
+func checkWordGeneration(generation uint64, keyID string) error {
+	if g, ok := bundle.GenerationOf(keyID); !ok || g != generation {
+		return fmt.Errorf("sentinel: a word names %q as the key of generation %d", keyID, generation)
+	}
+	return nil
+}
+
+func (w Word) validate() error {
+	_, err := w.check()
+	return err
+}
+
+// check holds the word to its form and returns the key it offers.
+func (w Word) check() (escrow.PublicKey, error) {
+	if err := w.form(); err != nil {
+		return escrow.PublicKey{}, err
+	}
+	next, err := w.NextKey()
+	if err != nil {
+		return escrow.PublicKey{}, err
+	}
+	return next, w.Attestation.validate()
+}
+
+func (w Word) form() error {
+	switch {
+	case w.Schema != WordSchema:
+		return fmt.Errorf("sentinel: schema %q, want %q", w.Schema, WordSchema)
+	case w.PolicySerial == 0 || !hexDigestRE.MatchString(w.PolicySHA256):
+		return errors.New("sentinel: a word names the policy it is under, by serial and digest")
+	case !sentinelIDRE.MatchString(w.Sentinel):
+		return fmt.Errorf("sentinel: %q is not a sentinel key id", w.Sentinel)
+	case w.Custodian == "" || len(w.Custodian) > maxWordCustodian || !hexDigestRE.MatchString(w.SigningKey):
+		return errors.New("sentinel: a word names its custodian and the key it is signed under")
+	case w.Index < 1 || w.Index > keyshare.MaxShares:
+		return fmt.Errorf("sentinel: a word of custodian index %d; an index is 1 to %d", w.Index, keyshare.MaxShares)
+	case w.Seq == 0 || w.At.IsZero():
+		return errors.New("sentinel: a word's seq and at required")
+	case len(w.Held) > MaxWordHeld || len(w.Faults) > MaxWordFaults:
+		return fmt.Errorf("sentinel: a word of %d held shares and %d faults; at most %d and %d", len(w.Held), len(w.Faults), MaxWordHeld, MaxWordFaults)
+	}
+	held := make(map[uint64]bool, len(w.Held))
+	for i, s := range w.Held {
+		if err := checkWordGeneration(s.Generation, s.KeyID); err != nil {
+			return err
+		}
+		if !hexDigestRE.MatchString(s.Sharing) {
+			return fmt.Errorf("sentinel: a word names no sharing for generation %d", s.Generation)
+		}
+		if i > 0 && s.Generation <= w.Held[i-1].Generation {
+			return errors.New("sentinel: a word names the shares it holds in the order of their generations, each once")
+		}
+		held[s.Generation] = true
+	}
+	faulted := make(map[uint64]bool, len(w.Faults))
+	for _, f := range w.Faults {
+		if err := checkWordGeneration(f.Generation, f.KeyID); err != nil {
+			return err
+		}
+		switch {
+		case f.Reason == "" || len(f.Reason) > MaxWordFaultReason:
+			return fmt.Errorf("sentinel: a word's fault on generation %d gives a reason of 1 to %d bytes", f.Generation, MaxWordFaultReason)
+		case held[f.Generation] || faulted[f.Generation]:
+			return fmt.Errorf("sentinel: a word says of generation %d both that its share is held and that it is not, or the second twice", f.Generation)
+		}
+		faulted[f.Generation] = true
+	}
+	return nil
+}
+
+// A word attests as a sentinel's records do: the report binds its
+// canonical form without signature and without the report.
+func (w Word) unsigned() any             { w.Signature = nil; return w }
+func (w Word) unattested() any           { w.Signature, w.Alg, w.Attestation = nil, "", nil; return w }
+func (w Word) attestation() *Attestation { return w.Attestation }
+
+// AttestWord attaches the report of the custodian's TEE over the word;
+// sign it afterwards, so that the signature covers the report.
+func AttestWord(w Word, producer tee.Producer, kind tee.Provider) (Word, error) {
+	w.Schema = WordSchema
+	att, err := attest(w, producer, kind)
+	w.Attestation = att
+	return w, err
+}
+
+// SignWord signs the word under the custodian's signing key, which signs
+// through sign and under suite; the word must name that key (SigningKey).
+func SignWord(w Word, pub crypto.SuitePublicKey, sign func(msg []byte) ([]byte, error)) (Word, error) {
+	if sign == nil {
+		return Word{}, errors.New("sentinel: a word is signed under its custodian's key")
+	}
+	w.Schema = WordSchema
+	w.Alg = crypto.RecordAlg(pub.Suite)
+	if err := w.validate(); err != nil {
+		return Word{}, err
+	}
+	if w.SigningKey != SigningKeyDigest(pub) {
+		return Word{}, fmt.Errorf("sentinel: the word names the signing key %s, the key is %s", w.SigningKey, SigningKeyDigest(pub))
+	}
+	msg, err := crypto.CanonicalJSON(w.unsigned())
+	if err != nil {
+		return Word{}, err
+	}
+	if w.Signature, err = sign(msg); err != nil {
+		return Word{}, fmt.Errorf("sentinel: sign the word: %w", err)
+	}
+	return w, nil
+}
+
+// WordCheck is what the sentinel holds a custodian's word to: the policy
+// it deals under, itself, and the custodian as that policy names it.
+type WordCheck struct {
+	PolicySerial uint64
+	PolicySHA256 string
+	// Sentinel is the ID of the sentinel that asks.
+	Sentinel string
+	// Custodian, Index and Key are the custodian's signing key ID, its
+	// place and its signing key.
+	Custodian string
+	Index     uint32
+	Key       crypto.SuitePublicKey
+	// Suite is the KEM suite of the custodian's standing escrow key in
+	// the policy: the key a word offers must be of that suite's family,
+	// so that no word moves a share to a weaker one.
+	Suite kms.Suite
+	// Verifier verifies the report of the custodian's TEE, and
+	// Measurements (hex) are those the policy pins for it.
+	Verifier     tee.Verifier
+	Measurements []string
+}
+
+// ParseWord decodes a custodian's word and accepts it only when it is
+// well formed, is under the policy and for the sentinel that asks, names
+// the custodian the policy names and the key it verifies under, carries
+// the report of that custodian's TEE at a measurement the policy pins,
+// and offers a key of the custodian's own suite. It returns the word and
+// the key it offers.
+func ParseWord(raw []byte, c WordCheck) (Word, escrow.PublicKey, error) {
+	var w Word
+	if err := decode(raw, &w); err != nil {
+		return Word{}, escrow.PublicKey{}, err
+	}
+	next, err := w.check()
+	if err != nil {
+		return Word{}, escrow.PublicKey{}, err
+	}
+	switch {
+	case w.PolicySerial != c.PolicySerial || w.PolicySHA256 != c.PolicySHA256:
+		return Word{}, escrow.PublicKey{}, fmt.Errorf("sentinel: the word is under policy serial %d (%s); this sentinel deals under serial %d (%s)",
+			w.PolicySerial, shortDigest(w.PolicySHA256), c.PolicySerial, shortDigest(c.PolicySHA256))
+	case w.Sentinel != c.Sentinel:
+		return Word{}, escrow.PublicKey{}, fmt.Errorf("sentinel: the word speaks of the generations of %s; this sentinel is %s", w.Sentinel, c.Sentinel)
+	case w.Custodian != c.Custodian || w.Index != c.Index:
+		return Word{}, escrow.PublicKey{}, fmt.Errorf("sentinel: the word is custodian %d's (%s); it was asked of custodian %d (%s)", w.Index, w.Custodian, c.Index, c.Custodian)
+	case w.SigningKey != SigningKeyDigest(c.Key):
+		return Word{}, escrow.PublicKey{}, fmt.Errorf("sentinel: the word names the signing key %s; the policy's custodian %d signs under %s", shortDigest(w.SigningKey), c.Index, shortDigest(SigningKeyDigest(c.Key)))
+	}
+	msg, err := crypto.CanonicalJSON(w.unsigned())
+	if err != nil {
+		return Word{}, escrow.PublicKey{}, err
+	}
+	if err := c.Key.VerifyRecord(w.Alg, msg, w.Signature); err != nil {
+		return Word{}, escrow.PublicKey{}, fmt.Errorf("sentinel: the word's signature does not verify under custodian %d's key: %w", c.Index, err)
+	}
+	m, err := verifyAttestation(w, c.Verifier)
+	if err != nil {
+		return Word{}, escrow.PublicKey{}, fmt.Errorf("sentinel: custodian %d's word: %w", c.Index, err)
+	}
+	if !slices.Contains(c.Measurements, hex.EncodeToString(m)) {
+		return Word{}, escrow.PublicKey{}, fmt.Errorf("sentinel: custodian %d's word is attested at measurement %x, which the policy does not pin for it", c.Index, m)
+	}
+	if !next.Suite().SameFamily(c.Suite) {
+		return Word{}, escrow.PublicKey{}, fmt.Errorf("sentinel: custodian %d's word offers a key under KEM suite %q; its escrow key in the policy is under %q", c.Index, next.Suite(), c.Suite)
+	}
+	return w, next, nil
+}
+
+// EncodeWord is the word as it is served and kept.
+func EncodeWord(w Word) ([]byte, error) { return encode(w) }
+
+func shortDigest(d string) string {
+	if len(d) > 12 {
+		return d[:12] + "…"
+	}
+	return d
+}

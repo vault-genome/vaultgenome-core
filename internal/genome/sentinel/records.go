@@ -349,14 +349,19 @@ func (c Compromise) validate() error {
 	return c.Last.validate()
 }
 
-// signable is a record that signs over its canonical form without its
-// signature, and attests over its canonical form without signature or
-// attestation.
-type signable interface {
+// attestable is a record that attests over its canonical form without
+// signature or attestation.
+type attestable interface {
 	validate() error
-	unsigned() any
 	unattested() any
 	attestation() *Attestation
+}
+
+// signable is a record of the sentinel's own: it also signs, under the
+// sentinel's key, over its canonical form without its signature.
+type signable interface {
+	attestable
+	unsigned() any
 	signature() []byte
 	alg() crypto.SignatureSuite
 	sentinel() string
@@ -383,7 +388,7 @@ func (c Compromise) sentinel() string           { return c.Sentinel }
 
 // attestationNonce is what the TEE report binds: the record's canonical
 // form without signature or attestation.
-func attestationNonce(v signable) (tee.Nonce, error) {
+func attestationNonce(v attestable) (tee.Nonce, error) {
 	msg, err := crypto.CanonicalJSON(v.unattested())
 	if err != nil {
 		return nil, err
@@ -392,7 +397,7 @@ func attestationNonce(v signable) (tee.Nonce, error) {
 }
 
 // attest asks the primary's TEE for a report over v.
-func attest(v signable, producer tee.Producer, kind tee.Provider) (*Attestation, error) {
+func attest(v attestable, producer tee.Producer, kind tee.Provider) (*Attestation, error) {
 	if err := v.validate(); err != nil {
 		return nil, err
 	}
@@ -410,7 +415,7 @@ func attest(v signable, producer tee.Producer, kind tee.Provider) (*Attestation,
 // verifyAttestation checks the record's report under verifier and returns
 // the measurement it attests. The caller decides whether that measurement
 // is the primary the policy pins.
-func verifyAttestation(v signable, verifier tee.Verifier) (tee.Measurement, error) {
+func verifyAttestation(v attestable, verifier tee.Verifier) (tee.Measurement, error) {
 	att := v.attestation()
 	if att == nil {
 		return nil, ErrUnattested
