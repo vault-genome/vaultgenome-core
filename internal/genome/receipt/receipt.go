@@ -3,8 +3,9 @@
 
 // Package receipt is a destination's attested word that it restored a
 // genome: which genome (bundle, payload and restored-tree digests), under
-// which key release (decision, request, token, key), and how long it
-// took.
+// which key release (decision, request, token, key) — or, when the key
+// came in custodians' shares, under which releases of which sharing (ADR
+// 0042) — and how long it took.
 //
 // The destination's TEE quotes over Challenge(receipt bytes), so the
 // receipt is signed by the same hardware whose Evidence won the key
@@ -26,13 +27,29 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
 
-// Schema names this receipt format.
-const Schema = "vault-genome/restore-receipt/v1"
+// The receipt formats. A restore whose key one authority released is
+// signed for as v1, to the byte as before ADR 0042. A restore whose key
+// the destination assembled from custodians' shares is signed for as v2:
+// in place of the one release it names every release whose share gave the
+// key.
+const (
+	Schema   = "vault-genome/restore-receipt/v1"
+	SchemaV2 = "vault-genome/restore-receipt/v2"
+)
+
+// MaxRefused bounds the refused shares a receipt names, and
+// MaxRefusedReason the length of each reason: what a faulty custodian
+// sends does not grow a receipt without bound.
+const (
+	MaxRefused       = 8
+	MaxRefusedReason = 256
+)
 
 const challengeLabel = "vault-genome restore-receipt v1"
 
@@ -40,11 +57,17 @@ const challengeLabel = "vault-genome restore-receipt v1"
 type Receipt struct {
 	Schema string `json:"schema"`
 
-	// The key release this restore used.
+	// The key release this restore used. A v2 receipt has no one release:
+	// the three IDs are absent and Custody names the releases.
 	KeyID      string `json:"key_id"`
-	DecisionID string `json:"decision_id"`
-	RequestID  string `json:"request_id"`
-	TokenID    string `json:"token_id"`
+	DecisionID string `json:"decision_id,omitempty"`
+	RequestID  string `json:"request_id,omitempty"`
+	TokenID    string `json:"token_id,omitempty"`
+
+	// Custody is how a v2 receipt's key came here: the sharing it was
+	// assembled from and the custodians' releases that gave it (ADR 0042,
+	// decision 6). Absent in a v1 receipt.
+	Custody *Custody `json:"custody,omitempty"`
 
 	// The destination that restored it: its TEE family and measurement
 	// (hex). The Evidence over this receipt must verify to the same
@@ -71,6 +94,41 @@ type Receipt struct {
 	// the destination ran it: its sealed fixtures recomputed on this
 	// hardware and held to their references.
 	Gate *Gate `json:"gate,omitempty"`
+}
+
+// Custody says how a key that came in shares was assembled.
+type Custody struct {
+	// Scheme and Threshold are the sharing's; Sharing is its name: the ID
+	// of its commitments, the hex of a SHA-256.
+	Scheme    string `json:"scheme"`
+	Threshold int    `json:"threshold"`
+	Sharing   string `json:"sharing"`
+	// Releases are the releases whose shares gave the key: as many as the
+	// threshold, each by another custodian, in the order of their indices.
+	Releases []Release `json:"releases"`
+	// Refused are shares that reached the destination for this key under
+	// a custodian's signature and failed their check. They gave nothing to
+	// the key; the custodian that signed each is named.
+	Refused []RefusedShare `json:"refused,omitempty"`
+}
+
+// Release is one custodian's release of its share, as the destination
+// took it: the custodian by its index and its signing key ID, and the
+// decision, request and token of that custodian's own release.
+type Release struct {
+	Index      uint32 `json:"index"`
+	Custodian  string `json:"custodian"`
+	DecisionID string `json:"decision_id"`
+	RequestID  string `json:"request_id"`
+	TokenID    string `json:"token_id"`
+}
+
+// RefusedShare is a share the destination did not take, and why.
+type RefusedShare struct {
+	Index     uint32 `json:"index"`
+	Custodian string `json:"custodian"`
+	TokenID   string `json:"token_id"`
+	Reason    string `json:"reason"`
 }
 
 // Gate is a restored model's gate verdict.
@@ -128,18 +186,32 @@ var (
 	hex64RE       = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	payloadRE     = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 	measurementRE = regexp.MustCompile(`^([0-9a-f]{64}|[0-9a-f]{96}|[0-9a-f]{128})$`)
+	schemeRE      = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 )
 
 // Validate checks the receipt is complete and well-formed.
 func (r Receipt) Validate() error {
 	var errs []error
-	if r.Schema != Schema {
-		errs = append(errs, fmt.Errorf("schema %q, want %q", r.Schema, Schema))
+	required := map[string]string{"key_id": r.KeyID, "destination_kind": r.DestinationKind, "content_kind": r.ContentKind}
+	switch r.Schema {
+	case Schema:
+		required["decision_id"], required["request_id"], required["token_id"] = r.DecisionID, r.RequestID, r.TokenID
+		if r.Custody != nil {
+			errs = append(errs, fmt.Errorf("custody is a section of %s; a %s receipt names one release", SchemaV2, Schema))
+		}
+	case SchemaV2:
+		if r.DecisionID != "" || r.RequestID != "" || r.TokenID != "" {
+			errs = append(errs, fmt.Errorf("a %s receipt names its releases under custody, and no decision_id, request_id or token_id beside them", SchemaV2))
+		}
+		if r.Custody == nil {
+			errs = append(errs, errors.New("custody required: the releases the key was assembled from"))
+		} else {
+			errs = append(errs, r.Custody.validate()...)
+		}
+	default:
+		errs = append(errs, fmt.Errorf("schema %q, want %q or %q", r.Schema, Schema, SchemaV2))
 	}
-	for name, v := range map[string]string{
-		"key_id": r.KeyID, "decision_id": r.DecisionID, "request_id": r.RequestID,
-		"token_id": r.TokenID, "destination_kind": r.DestinationKind, "content_kind": r.ContentKind,
-	} {
+	for name, v := range required {
 		if v == "" {
 			errs = append(errs, fmt.Errorf("%s required", name))
 		}
@@ -174,6 +246,57 @@ func (r Receipt) Validate() error {
 		return fmt.Errorf("receipt: %w", err)
 	}
 	return nil
+}
+
+// validate holds a custody section to its form: a sharing by its scheme,
+// threshold and name; as many releases as the threshold, each by another
+// custodian under another token, in the order of their indices; and no
+// more refused shares than a receipt may name.
+func (c *Custody) validate() []error {
+	var errs []error
+	if !schemeRE.MatchString(c.Scheme) {
+		errs = append(errs, fmt.Errorf("custody: scheme %q", c.Scheme))
+	}
+	if c.Threshold < 2 || c.Threshold > 255 {
+		errs = append(errs, fmt.Errorf("custody: threshold %d: a key in shares needs 2 to 255 of them", c.Threshold))
+	}
+	if !hex64RE.MatchString(c.Sharing) {
+		errs = append(errs, errors.New("custody: sharing must be 64 hex"))
+	}
+	if len(c.Releases) != c.Threshold {
+		errs = append(errs, fmt.Errorf("custody: %d releases under a threshold of %d: a key is assembled from exactly as many shares as its threshold", len(c.Releases), c.Threshold))
+	}
+	custodians, tokens := map[string]bool{}, map[string]bool{}
+	for i, rel := range c.Releases {
+		switch {
+		case rel.Index == 0 || rel.Index > 255:
+			errs = append(errs, fmt.Errorf("custody: releases[%d]: index %d: a custodian's index is 1 to 255", i, rel.Index))
+		case i > 0 && rel.Index <= c.Releases[i-1].Index:
+			errs = append(errs, fmt.Errorf("custody: releases[%d]: index %d after %d: releases stand in the order of their indices, one to an index", i, rel.Index, c.Releases[i-1].Index))
+		}
+		if rel.Custodian == "" || rel.DecisionID == "" || rel.RequestID == "" || rel.TokenID == "" {
+			errs = append(errs, fmt.Errorf("custody: releases[%d]: custodian, decision_id, request_id and token_id required", i))
+		}
+		if custodians[rel.Custodian] {
+			errs = append(errs, fmt.Errorf("custody: releases[%d]: custodian %q released a share already: a key needs as many custodians as its threshold", i, rel.Custodian))
+		}
+		if tokens[rel.TokenID] {
+			errs = append(errs, fmt.Errorf("custody: releases[%d]: token %q is another release's", i, rel.TokenID))
+		}
+		custodians[rel.Custodian], tokens[rel.TokenID] = true, true
+	}
+	if len(c.Refused) > MaxRefused {
+		errs = append(errs, fmt.Errorf("custody: %d refused shares; a receipt names at most %d", len(c.Refused), MaxRefused))
+	}
+	for i, ref := range c.Refused {
+		if ref.Index == 0 || ref.Index > 255 || ref.Custodian == "" || ref.TokenID == "" {
+			errs = append(errs, fmt.Errorf("custody: refused[%d]: index, custodian and token_id required", i))
+		}
+		if ref.Reason == "" || len(ref.Reason) > MaxRefusedReason || strings.ContainsAny(ref.Reason, "\r\n") {
+			errs = append(errs, fmt.Errorf("custody: refused[%d]: a reason of one line, at most %d bytes", i, MaxRefusedReason))
+		}
+	}
+	return errs
 }
 
 // Marshal validates r and encodes it. These bytes are what the

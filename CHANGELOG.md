@@ -88,6 +88,21 @@ given release can still open.
   schema 2 and the same bytes as before; a destination of an earlier
   release refuses a schema-3 token.
 
+- **Restore receipt v2: a receipt that names the releases a key was
+  assembled from**
+  ([ADR 0042](docs/adr/0042-the-authority-is-a-set-of-custodians.md),
+  step 7). A destination that assembled a genome key from custodians'
+  shares signs for the restore as `vault-genome/restore-receipt/v2`: in
+  place of the one decision, request and token it names, under `custody`,
+  the sharing — scheme, threshold and the ID of its commitments — and
+  every release whose share gave the key, by the custodian's index and
+  signing key ID and that custodian's own decision, request and token;
+  and any share that reached it for that key and failed its check, with
+  the custodian that signed it. The chip signs the list with the rest. A
+  restore from one authority's release is signed for as v1, to the byte
+  as before: every receipt recorded on hardware reads and is written
+  again to the bytes its chip signed.
+
 - **Audit schema v11:** six kinds added, a custodian's log
   ([ADR 0042](docs/adr/0042-the-authority-is-a-set-of-custodians.md)):
   `KEY_SHARE_HELD`, `KEY_SHARE_DESTROYED`, `CUSTODY_FAULT`,
