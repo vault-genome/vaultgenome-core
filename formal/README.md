@@ -193,15 +193,15 @@ impostor stand in for the standby (last row).
 ## Custody: what is modelled, and where it is in ADR 0042
 
 These models were written before the code they describe (ADR 0042, step 2 of its
-implementation); the right column names the decision each line models, and will name the code
-when it is in the tree.
+implementation); the right column names the decision each line models, and the code where it
+is in the tree.
 
 | In the model | In ADR 0042 |
 |---|---|
-| The operator's policy of part three; the standby is given the public halves of the three custodians' signing keys | decision 7 |
-| The sentinel splits the genome key: `share(k, r, i)` for the indices one, two, three, the commitment `commit(k, r)` in the seal record, each share encapsulated to its custodian's escrow key with the generation, the index and the commitment as additional data | decisions 1 to 4 |
+| The operator's policy of part three; the standby is given the public halves of the three custodians' signing keys | decision 7; `failover.Policy.Custody` (`internal/vault/failover/policy.go`), `crosscloud.Config.Custody` |
+| The sentinel splits the genome key: `share(k, r, i)` for the indices one, two, three, the commitment `commit(k, r)` in the seal record, each share encapsulated to its custodian's escrow key with the generation, the index and the commitment as additional data | decisions 1 to 4; `keyshare.Split`, `escrow.SealShares`, the sentinel's `seal` (`internal/genome/sentinel/watch.go`) |
 | A custodian verifies the policy, and the report and the seal record under the sentinel's key and the primary chip's quote; opens its own envelope; holds the share to the commitment; records its decision; and releases the share by the attested release of part one, the token naming the index and the commitment, under the operator's stop list | decisions 5 and 10 |
-| The standby takes one share from each of two different custodians, each under that custodian's signature, holds each to the commitment both tokens name, combines them, and holds the key and the blinding value it gets to that commitment | decision 6 |
+| The standby takes one share from each of two different custodians, each under that custodian's signature, holds each to the commitment both tokens name, combines them, and holds the key and the blinding value it gets to that commitment | decision 6; `crosscloud.Receiver.takeShares`, `openShare` and `assemble` (`internal/bootstrap/crosscloud/custody.go`), `keyshare.Combine` |
 
 Abstractions, beside those of parts one and three: the sharing is symbolic — two shares of one
 sharing with different indices give the key and the blinding value, one share has no

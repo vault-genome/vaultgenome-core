@@ -12,6 +12,7 @@ import (
 
 	cchr "github.com/vault-genome/vaultgenome-core/internal/contracts/cross_cloud_handshake_request"
 	krt "github.com/vault-genome/vaultgenome-core/internal/contracts/key_release_token"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
@@ -100,15 +101,30 @@ type Config struct {
 	// chosen in the source's order of preference from what the source
 	// offers. Zero selects the general profile.
 	Suites kms.SuitePolicy
+
+	// Custody, when set, makes this a destination that takes a genome key
+	// only in custodians' shares and assembles it itself (ADR 0042,
+	// decision 6): SourceAuthorityKeys then resolves the custodians'
+	// signing keys, and a token of whole keys is refused. Nil: one
+	// authority releases whole keys, as before, and a token of shares is
+	// refused.
+	Custody *Custody
 }
 
-// Delivery describes a key-release token the Receiver accepted.
+// Delivery describes a key the Receiver registered: the key-release token
+// it came in, or, for a key assembled here from custodians' shares, the
+// releases that gave it.
 type Delivery struct {
 	DecisionID ids.DecisionID
 	RequestID  ids.RequestID
 	TokenID    ids.DecisionID
 	KeyIDs     []ids.KeyID
 	At         time.Time
+	// Custody is set for a key assembled from shares (ADR 0042): the
+	// sharing, the releases whose shares gave the key, and the shares
+	// refused for it until then. DecisionID, RequestID and TokenID are
+	// then empty: there is no one release.
+	Custody *receipt.Custody
 }
 
 // Receiver handles cross-cloud handshake requests and key-release
@@ -145,6 +161,14 @@ type Receiver struct {
 	// first answer lost) succeeds instead of tripping the keystore's
 	// duplicate check. A different key under that kid still fails.
 	delivered map[ids.KeyID][32]byte
+
+	// custody is the set of custodians this destination takes shares
+	// from; nil when one authority releases whole keys. assemblies are
+	// the keys on their way in shares, and assembling their order of
+	// arrival (custody.go).
+	custody    *Custody
+	assemblies map[ids.KeyID]*assembly
+	assembling []ids.KeyID
 }
 
 // pendingKey is one handshake's recipient key, waiting for its token.
@@ -152,7 +176,10 @@ type pendingKey struct {
 	priv       []byte
 	suite      kms.Suite
 	decisionID ids.DecisionID
-	expires    time.Time
+	// signer is the key the handshake was signed under: its token comes
+	// under the same key or does not use the handshake up.
+	signer  ids.KeyID
+	expires time.Time
 }
 
 // NewReceiver validates the Config and returns a ready-to-use
@@ -180,6 +207,10 @@ func NewReceiver(cfg Config) (*Receiver, error) {
 	if suites.IsZero() {
 		suites = kms.DefaultSuitePolicy()
 	}
+	custody, err := cfg.Custody.checked()
+	if err != nil {
+		return nil, err
+	}
 	r := &Receiver{
 		sourceKeys:       cfg.SourceAuthorityKeys,
 		localTEE:         cfg.LocalTEE,
@@ -193,6 +224,8 @@ func NewReceiver(cfg Config) (*Receiver, error) {
 		localMeasurement: cfg.LocalTEE.Measurement(),
 		pending:          make(map[ids.RequestID]*pendingKey),
 		delivered:        make(map[ids.KeyID][32]byte),
+		custody:          custody,
+		assemblies:       make(map[ids.KeyID]*assembly),
 	}
 	if r.clock == nil {
 		r.clock = shared_time.NewSystemClock()
@@ -251,6 +284,10 @@ func (r *Receiver) HandleHandshakeRequest(
 		)
 	}
 
+	if _, err := r.custodianOf(req.SigningKeyID, "crosscloud.HandleHandshakeRequest"); err != nil {
+		return HandshakeResponse{}, err
+	}
+
 	if len(req.KEMSuites) == 0 {
 		return HandshakeResponse{}, shared_errors.Structural(
 			shared_errors.CodeRequiredFieldMissing,
@@ -270,7 +307,7 @@ func (r *Receiver) HandleHandshakeRequest(
 	if err != nil {
 		return HandshakeResponse{}, err
 	}
-	if err := r.remember(req.RequestID, req.DecisionID, suite, priv); err != nil {
+	if err := r.remember(req.RequestID, req.DecisionID, req.SigningKeyID, suite, priv); err != nil {
 		return HandshakeResponse{}, err
 	}
 
@@ -309,7 +346,9 @@ func (r *Receiver) Suites() kms.SuitePolicy { return r.suites }
 //     (the policy gate: the source released to this workload).
 //  4. The recipient key of the handshake named by token.RequestID is
 //     taken out of the table (single use, whatever happens next); the
-//     token's DecisionID must match that handshake's.
+//     token must be signed under the key the handshake was signed under —
+//     another signer's token does not use the handshake up — and its
+//     DecisionID must match that handshake's.
 //  5. For each WrappedKey:
 //     a. Purpose must equal krt.PurposeSealing.
 //     b. AAD must equal the canonical SHA-256(TokenID ||
@@ -323,6 +362,12 @@ func (r *Receiver) Suites() kms.SuitePolicy { return r.suites }
 // benign — the source-side coordinator will re-issue or surface to
 // the operator). The handshake key is destroyed either way, so a
 // retry needs a new handshake.
+//
+// A destination under custody (Config.Custody) takes a token of shares
+// instead, by the first four steps and then takeShares (custody.go); the
+// number returned is of the keys that token's shares completed. Each kind
+// of destination refuses the other's token before the handshake is used
+// up.
 func (r *Receiver) HandleKeyReleaseToken(token krt.KeyReleaseToken) (int, error) {
 	if err := token.Validate(); err != nil {
 		return 0, err
@@ -342,7 +387,27 @@ func (r *Receiver) HandleKeyReleaseToken(token krt.KeyReleaseToken) (int, error)
 		)
 	}
 
-	pk, err := r.take(token.RequestID)
+	custodian, err := r.custodianOf(token.SigningKeyID, "crosscloud.HandleKeyReleaseToken")
+	if err != nil {
+		return 0, err
+	}
+	ofShares := len(token.Wrapped) > 0 && token.Wrapped[0].Share != nil
+	switch {
+	case r.custody != nil && !ofShares:
+		return 0, shared_errors.Authority(
+			shared_errors.CodeAttestationDenied,
+			"crosscloud.HandleKeyReleaseToken: this destination takes a genome key only in custodians' shares (ADR 0042); the token carries a key",
+			nil,
+		)
+	case r.custody == nil && ofShares:
+		return 0, shared_errors.Authority(
+			shared_errors.CodeAttestationDenied,
+			"crosscloud.HandleKeyReleaseToken: this destination takes whole keys from one authority; the token carries a custodian's share (ADR 0042)",
+			nil,
+		)
+	}
+
+	pk, err := r.take(token.RequestID, token.SigningKeyID)
 	if err != nil {
 		return 0, err
 	}
@@ -353,6 +418,9 @@ func (r *Receiver) HandleKeyReleaseToken(token krt.KeyReleaseToken) (int, error)
 			fmt.Sprintf("crosscloud.HandleKeyReleaseToken: token decision %q does not match the handshake's decision %q", token.DecisionID, pk.decisionID),
 			nil,
 		)
+	}
+	if r.custody != nil {
+		return r.takeShares(token, pk, custodian)
 	}
 
 	registered := 0
@@ -442,7 +510,7 @@ func (r *Receiver) Outstanding() int {
 // remember records a handshake's key. A request ID that is already
 // outstanding is refused, not replaced: replacing it would let a
 // replayed handshake invalidate the key the source is about to wrap to.
-func (r *Receiver) remember(id ids.RequestID, decision ids.DecisionID, suite kms.Suite, priv []byte) error {
+func (r *Receiver) remember(id ids.RequestID, decision ids.DecisionID, signer ids.KeyID, suite kms.Suite, priv []byte) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.purgeExpiredLocked()
@@ -466,17 +534,27 @@ func (r *Receiver) remember(id ids.RequestID, decision ids.DecisionID, suite kms
 		priv:       priv,
 		suite:      suite,
 		decisionID: decision,
+		signer:     signer,
 		expires:    r.clock.Now().Add(r.ttl),
 	}
 	return nil
 }
 
 // take removes and returns the key for id. It is gone afterwards even if
-// the caller then fails: a handshake key opens at most one token.
-func (r *Receiver) take(id ids.RequestID) (*pendingKey, error) {
+// the caller then fails: a handshake key opens at most one token. A token
+// under another key than the handshake's is refused first and takes
+// nothing: one custodian's token does not use up another's handshake.
+func (r *Receiver) take(id ids.RequestID, signer ids.KeyID) (*pendingKey, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	pk, ok := r.pending[id]
+	if ok && pk.signer != signer {
+		return nil, shared_errors.Integrity(
+			shared_errors.CodeAttestationDenied,
+			fmt.Sprintf("crosscloud.HandleKeyReleaseToken: the token is signed under key %q; the handshake of request %q was signed under %q", signer, id, pk.signer),
+			nil,
+		)
+	}
 	delete(r.pending, id)
 	if ok && !r.clock.Now().Before(pk.expires) {
 		zeroize(pk.priv)

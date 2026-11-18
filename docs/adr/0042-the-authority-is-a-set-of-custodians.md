@@ -128,16 +128,30 @@ published work this record names where it uses it.
 
 6. **The standby checks each share, combines k of them from k different
    custodians, and says which releases it used.** `acp-bootstrap` accepts
-   a share only under the signature of a custodian the policy names, holds
-   it to the commitments of the seal record of the bundle it restores, and
-   refuses a second share from the same custodian or with the same index.
-   With k valid shares of one sharing it interpolates K and t, requires K
-   below 2²⁵⁶, E_0 = K·P + t·H, and the key's tag in its ID, and restores
-   as it does today. The receipt (`vault-genome/restore-receipt/v2`) names
-   every release it used — custodian, decision, request, token, index —
-   and each custodian confirms it as the authority does today. A share
-   that fails its check is on the standby's record with the custodian that
-   signed it, and the standby goes on with the others.
+   a share only under the signature of a custodian the policy names, under
+   that custodian's own handshake and with that custodian's index, and
+   refuses a second share from the same custodian. It holds each share to
+   the commitments its token names — the commitments of the seal record,
+   as the custodian that signed the token read them under the policy's
+   sentinel key and chip — and counts shares together only when their
+   tokens name the same commitments: with fewer than k custodians in an
+   attacker's hands, one of any k tokens is an honest custodian's, and the
+   commitments are the record's. The standby reads no record of the
+   sentinel itself; the models of step 2 are of exactly this. With k valid
+   shares of one sharing it interpolates K and t, requires K below 2²⁵⁶,
+   E_0 = K·P + t·H, and the key's tag in its ID, and restores as it does
+   today. The receipt (`vault-genome/restore-receipt/v2`) names every
+   release it used — custodian, decision, request, token, index — and each
+   custodian confirms it as the authority does today; a custodian whose
+   share came after the key was assembled finds a receipt of the others'
+   releases, of the sharing its own share was of, and records that its
+   share was not needed. A share that fails its check is on the standby's
+   record with the custodian that signed it — in the receipt, and in what
+   the standby shows of the keys it is assembling — and the standby goes
+   on with the others. Shares that all check and give another key than
+   the ID names put their sharing on record as one that gives no key. A
+   standby under such a policy takes no whole key from anyone: a custodian
+   holds none.
 
    Which generation: the standby restores the newest generation whose
    bundle it holds and for which k custodians release a share. Its answer
@@ -481,6 +495,13 @@ released by two signatures, the restore EXACT — needs nothing else.
    methods the library marks deprecated for those who want ECDH and which
    is the only exported point arithmetic of P-384 in the toolchain.
 9. The shape of receipt v2.
+10. Decision 6 as built: the standby takes the commitments from the
+    custodians' tokens and reads no record of the sentinel. Reading the
+    seal record itself, under the policy's sentinel key and chip, would
+    hold what is restored to the primary's word even with k custodians in
+    an attacker's hands — a case outside this record's assumptions, where
+    the key is disclosed already; it would put the outbox's records and a
+    verifier for the primary's chip on the standby.
 
 ## References
 

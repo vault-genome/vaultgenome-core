@@ -108,6 +108,30 @@ given release can still open.
   share was not needed (`share_used`). A release of a whole key, and its
   confirmation, are what they were. **No command releases a share yet.**
 
+- **A destination can take a genome key in custodians' shares and
+  assemble it itself**
+  ([ADR 0042](docs/adr/0042-the-authority-is-a-set-of-custodians.md),
+  step 7; `internal/bootstrap/crosscloud`). Given the custodians of the
+  operator's policy — each one's signing key, its index, the threshold —
+  the receiver takes a share only under the signature of one of them,
+  under that custodian's own handshake and with that custodian's index;
+  opens it only as a share, bound to its token, this TEE, its key, its
+  index and the sharing it names; and holds it to the commitments its
+  token names. Shares count together only when their tokens name the same
+  commitments. With shares from as many custodians as the threshold it
+  combines the key, holds it to the sharing's first commitment and to the
+  tag in the key's own ID, registers it, and names the releases it used.
+  One custodian's share gives nothing, a second share from the same
+  custodian is refused, and a share that fails its check is put on record
+  with the custodian that signed it while the others still give the key.
+  A sharing whose shares check and give another key than the ID names is
+  put on record as one that gives no key. `GET /v1/crosscloud/custody`
+  shows where each key stands: the shares held, the releases it was
+  assembled from, the shares refused; nothing in it is secret. Such a
+  destination takes no whole key, and a destination of one authority no
+  share; a token under another key than its handshake's no longer uses
+  the handshake up. **`acp-bootstrap` is not given a policy yet.**
+
 - **Restore receipt v2: a receipt that names the releases a key was
   assembled from**
   ([ADR 0042](docs/adr/0042-the-authority-is-a-set-of-custodians.md),

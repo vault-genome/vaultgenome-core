@@ -1,0 +1,612 @@
+// Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package crosscloud
+
+import (
+	"bytes"
+	"encoding/binary"
+	"fmt"
+	"sort"
+	"strings"
+
+	krt "github.com/vault-genome/vaultgenome-core/internal/contracts/key_release_token"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
+	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
+)
+
+// A destination under custody takes a genome key in shares (ADR 0042,
+// decision 6). No custodian holds the key, so none can release it: each
+// releases its own share, by the attested release as it is, and the key
+// comes to be here, inside the TEE the shares were released to, when as
+// many shares as the threshold have come from as many custodians.
+//
+// What a share is held to before it counts:
+//
+//   - its token is signed by a custodian the operator's policy names, and
+//     came under that custodian's own handshake;
+//   - it carries that custodian's index and no other;
+//   - it opens only under the handshake's key, as a share, bound to its
+//     token, this TEE, its key, its index and the sharing it names;
+//   - it checks against the commitments its token names.
+//
+// Shares count together only when their tokens name the same commitments:
+// with fewer custodians than the threshold in an attacker's hands, at
+// least one of those tokens is an honest custodian's, which took the
+// commitments from the sentinel's signed record. The key the shares give
+// is then held to the first commitment and to the tag in its own ID.
+
+// DefaultMaxKeysPerCustodian bounds the keys one custodian may have a
+// share, or a refused share, here for.
+const DefaultMaxKeysPerCustodian = 8
+
+// Custody is the set of custodians a destination takes a genome key's
+// shares from, as the operator's failover policy names it.
+type Custody struct {
+	// Threshold is how many shares, each from another custodian, give a
+	// key.
+	Threshold int
+	// Custodians maps the ID of each custodian's signing key to the index
+	// that custodian's shares carry. Config.SourceAuthorityKeys resolves
+	// the keys.
+	Custodians map[ids.KeyID]uint32
+	// MaxKeys bounds, for each custodian, the keys it may have a share
+	// here for, so that a faulty custodian cannot fill this destination's
+	// memory; zero selects DefaultMaxKeysPerCustodian.
+	MaxKeys int
+}
+
+// checked returns a copy of c that the Receiver keeps, or why c is not a
+// set of custodians; nil for nil.
+func (c *Custody) checked() (*Custody, error) {
+	if c == nil {
+		return nil, nil
+	}
+	bad := func(msg string) (*Custody, error) {
+		return nil, shared_errors.Structural(shared_errors.CodeFieldValueInvalid, "crosscloud.NewReceiver: custody: "+msg, nil)
+	}
+	switch {
+	case c.Threshold < keyshare.MinThreshold:
+		return bad(fmt.Sprintf("a threshold of %d: a key in shares needs at least %d", c.Threshold, keyshare.MinThreshold))
+	case len(c.Custodians) < c.Threshold:
+		return bad(fmt.Sprintf("%d custodians under a threshold of %d", len(c.Custodians), c.Threshold))
+	case c.MaxKeys < 0:
+		return bad("MaxKeys must not be negative")
+	}
+	out := &Custody{Threshold: c.Threshold, Custodians: make(map[ids.KeyID]uint32, len(c.Custodians)), MaxKeys: c.MaxKeys}
+	if out.MaxKeys == 0 {
+		out.MaxKeys = DefaultMaxKeysPerCustodian
+	}
+	indices := map[uint32]ids.KeyID{}
+	for kid, index := range c.Custodians {
+		switch other, taken := indices[index]; {
+		case kid.IsZero():
+			return bad("a custodian without a signing key ID")
+		case index < 1 || index > keyshare.MaxShares:
+			return bad(fmt.Sprintf("custodian %q has index %d: an index is 1 to %d", kid, index, keyshare.MaxShares))
+		case taken:
+			return bad(fmt.Sprintf("custodians %q and %q both have index %d", min(kid, other), max(kid, other), index))
+		}
+		indices[index], out.Custodians[kid] = kid, index
+	}
+	return out, nil
+}
+
+// custodianOf returns the index of the custodian that signs under kid.
+// Without custody every key the resolver knows is the one authority's,
+// and the index is zero.
+func (r *Receiver) custodianOf(kid ids.KeyID, where string) (uint32, error) {
+	if r.custody == nil {
+		return 0, nil
+	}
+	index, ok := r.custody.Custodians[kid]
+	if !ok {
+		return 0, shared_errors.Authority(shared_errors.CodeAttestationDenied,
+			fmt.Sprintf("%s: signing key %q is not a custodian's in this destination's failover policy", where, kid), nil)
+	}
+	return index, nil
+}
+
+// assembly is one key on its way here in shares.
+type assembly struct {
+	// held is the one share each custodian released, by its index, until
+	// the key is assembled.
+	held map[uint32]*heldShare
+	// failed names the sharings whose shares gave no key, and why.
+	failed map[string]string
+	// refused are the shares that did not pass, with who signed them.
+	refused []receipt.RefusedShare
+	// combining: shares enough of one sharing are being combined.
+	combining bool
+	// done is set once the key was assembled and registered: the sharing
+	// and the releases that gave it.
+	done *receipt.Custody
+}
+
+// heldShare is a share that passed every check and waits for the others.
+type heldShare struct {
+	sharing string
+	cm      keyshare.Commitments
+	raw     []byte // the share's encoding; zeroed when it is needed no longer
+	release receipt.Release
+}
+
+// opened is one entry of a token, opened and checked.
+type opened struct {
+	keyID   ids.KeyID
+	sharing string
+	cm      keyshare.Commitments
+	raw     []byte
+}
+
+// takeShares takes a token of shares that passed the token's own checks:
+// signed by a custodian of the policy (its index is custodian), for this
+// TEE, under that custodian's handshake (pk). Every entry is opened and
+// checked first; a token is taken whole or not at all, and a share that
+// fails is put on record with the custodian that signed it. It returns
+// the number of keys the token's shares completed.
+func (r *Receiver) takeShares(token krt.KeyReleaseToken, pk *pendingKey, custodian uint32) (int, error) {
+	entries := make([]opened, 0, len(token.Wrapped))
+	defer func() {
+		for _, e := range entries {
+			zeroize(e.raw)
+		}
+	}()
+	for i, w := range token.Wrapped {
+		e, reason, err := r.openShare(token, pk, custodian, i, w)
+		if err != nil {
+			r.refuse(w.KeyID, custodian, token, reason)
+			return 0, err
+		}
+		entries = append(entries, e)
+	}
+	release := receipt.Release{
+		Index: custodian, Custodian: string(token.SigningKeyID),
+		DecisionID: string(token.DecisionID), RequestID: string(token.RequestID), TokenID: string(token.TokenID),
+	}
+
+	r.mu.Lock()
+	for i, e := range entries {
+		if reason := r.placeableLocked(e, custodian); reason != "" {
+			r.mu.Unlock()
+			r.refuse(e.keyID, custodian, token, reason)
+			return 0, shared_errors.Integrity(shared_errors.CodeAttestationDenied,
+				fmt.Sprintf("crosscloud.HandleKeyReleaseToken: wrapped[%d] (key %q): %s", i, e.keyID, reason), nil)
+		}
+	}
+	for _, e := range entries {
+		a := r.assemblyLocked(e.keyID)
+		if a.done != nil {
+			continue // the key is assembled already: checked, and not needed
+		}
+		a.held[custodian] = &heldShare{sharing: e.sharing, cm: e.cm, raw: append([]byte(nil), e.raw...), release: release}
+	}
+	r.mu.Unlock()
+
+	completed := 0
+	for _, e := range entries {
+		if r.assemble(e.keyID) {
+			completed++
+		}
+	}
+	return completed, nil
+}
+
+// openShare opens one entry of a token of shares and holds it to what it
+// has to be. It returns the share, or the reason it is refused — as the
+// record keeps it — and the classified error.
+func (r *Receiver) openShare(token krt.KeyReleaseToken, pk *pendingKey, custodian uint32, i int, w krt.WrappedKey) (opened, string, error) {
+	refused := func(category func(string, string, error) shared_errors.Error, code, reason string, cause error) (opened, string, error) {
+		return opened{}, reason, category(code, fmt.Sprintf("crosscloud.HandleKeyReleaseToken: wrapped[%d] (key %q): %s", i, w.KeyID, reason), cause)
+	}
+	if w.Purpose != krt.PurposeSealingShare || w.Share == nil {
+		return refused(shared_errors.Structural, shared_errors.CodeFieldValueInvalid, "a token of shares carries shares only", nil)
+	}
+	if !bundle.IsKeyID(string(w.KeyID)) {
+		return refused(shared_errors.Structural, shared_errors.CodeFieldValueInvalid, "shares are taken of genome keys, and this is not a genome key's ID", nil)
+	}
+	if w.Share.Scheme != keyshare.Scheme {
+		return refused(shared_errors.Structural, shared_errors.CodeFieldValueInvalid,
+			fmt.Sprintf("a share of scheme %q; this destination combines shares of %q", w.Share.Scheme, keyshare.Scheme), nil)
+	}
+	if w.Share.Index != custodian {
+		return refused(shared_errors.Integrity, shared_errors.CodeAttestationDenied,
+			fmt.Sprintf("names index %d; the shares of the custodian that signed it carry index %d", w.Share.Index, custodian), nil)
+	}
+	cm := keyshare.Commitments(w.Share.Commitments)
+	if err := cm.Validate(); err != nil {
+		return refused(shared_errors.Integrity, shared_errors.CodeFieldValueInvalid, "its commitments are not commitments of a sharing", err)
+	}
+	if cm.Threshold() != r.custody.Threshold {
+		return refused(shared_errors.Integrity, shared_errors.CodeAttestationDenied,
+			fmt.Sprintf("a sharing with a threshold of %d; the policy's threshold is %d", cm.Threshold(), r.custody.Threshold), nil)
+	}
+	sharing := cm.ID()
+	if !bytes.Equal(w.AAD, shareWrapAAD(token.TokenID, token.DestinationMeasurement, w.KeyID, w.Share.Scheme, w.Share.Index, sharing)) {
+		return refused(shared_errors.Integrity, shared_errors.CodeSignatureInvalid, "its additional data is not what this token, this TEE, this key, this index and this sharing give", nil)
+	}
+	if kms.Suite(w.Suite) != pk.suite {
+		return refused(shared_errors.Integrity, shared_errors.CodeAttestationDenied,
+			fmt.Sprintf("under KEM suite %q; the handshake's key is under %q", w.Suite, pk.suite), nil)
+	}
+	raw, err := pk.suite.Unwrap(kms.PurposeCrossCloudShare, w.Ciphertext, pk.priv, w.AAD)
+	if err != nil {
+		return refused(shared_errors.Integrity, shared_errors.CodeSignatureInvalid, "does not open under the handshake's key as a share", err)
+	}
+	share, err := keyshare.ParseShare(raw)
+	if err == nil && share.Index != custodian {
+		err = fmt.Errorf("the share inside has index %d", share.Index)
+	}
+	if err == nil {
+		err = cm.Check(share)
+	}
+	if err != nil {
+		zeroize(raw)
+		return refused(shared_errors.Integrity, shared_errors.CodeAttestationDenied, "is not a share of the sharing its token names: "+err.Error(), nil)
+	}
+	return opened{keyID: w.KeyID, sharing: sharing, cm: cm, raw: raw}, "", nil
+}
+
+// placeableLocked says why a checked share has no place here, or "".
+func (r *Receiver) placeableLocked(e opened, custodian uint32) string {
+	a, known := r.assemblies[e.keyID]
+	if !known {
+		if n := r.keysOfLocked(custodian); n >= r.custody.MaxKeys {
+			return fmt.Sprintf("custodian %d has shares of %d keys here already; no more are taken from it", custodian, n)
+		}
+		return ""
+	}
+	if why, bad := a.failed[e.sharing]; bad {
+		return fmt.Sprintf("sharing %s gives no key: %s", short(e.sharing), why)
+	}
+	if a.done != nil {
+		if a.done.Sharing != e.sharing {
+			return fmt.Sprintf("is of sharing %s; the key was assembled from sharing %s", short(e.sharing), short(a.done.Sharing))
+		}
+		for _, rel := range a.done.Releases {
+			if rel.Index == custodian {
+				return fmt.Sprintf("custodian %d's share of this key was taken already; a custodian has one", custodian)
+			}
+		}
+		return ""
+	}
+	if _, has := a.held[custodian]; has {
+		return fmt.Sprintf("custodian %d's share of this key was taken already; a custodian has one", custodian)
+	}
+	if !a.touchedBy(custodian) {
+		if n := r.keysOfLocked(custodian); n >= r.custody.MaxKeys {
+			return fmt.Sprintf("custodian %d has shares of %d keys here already; no more are taken from it", custodian, n)
+		}
+	}
+	return ""
+}
+
+// touchedBy reports whether the custodian has a share in a: waiting,
+// used, or refused.
+func (a *assembly) touchedBy(custodian uint32) bool {
+	if _, has := a.held[custodian]; has {
+		return true
+	}
+	for _, ref := range a.refused {
+		if ref.Index == custodian {
+			return true
+		}
+	}
+	if a.done != nil {
+		for _, rel := range a.done.Releases {
+			if rel.Index == custodian {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// keysOfLocked counts the keys the custodian has a share here for:
+// waiting, used, or refused.
+func (r *Receiver) keysOfLocked(custodian uint32) int {
+	n := 0
+	for _, a := range r.assemblies {
+		if a.touchedBy(custodian) {
+			n++
+		}
+	}
+	return n
+}
+
+// assemblyLocked returns the assembly of kid, starting one if there is
+// none.
+func (r *Receiver) assemblyLocked(kid ids.KeyID) *assembly {
+	a, ok := r.assemblies[kid]
+	if !ok {
+		a = &assembly{held: map[uint32]*heldShare{}, failed: map[string]string{}}
+		r.assemblies[kid] = a
+		r.assembling = append(r.assembling, kid)
+	}
+	return a
+}
+
+// refuse puts a share that did not pass on record, with the custodian
+// that signed its token: on the key's assembly, where the receipt and the
+// custody view read it. A custodian that already has as many keys here as
+// it may is not given another record.
+func (r *Receiver) refuse(kid ids.KeyID, custodian uint32, token krt.KeyReleaseToken, reason string) {
+	if !bundle.IsKeyID(string(kid)) {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if a, known := r.assemblies[kid]; (!known || !a.touchedBy(custodian)) && r.keysOfLocked(custodian) >= r.custody.MaxKeys {
+		return
+	}
+	a := r.assemblyLocked(kid)
+	if len(a.refused) >= receipt.MaxRefused {
+		return
+	}
+	a.refused = append(a.refused, receipt.RefusedShare{
+		Index: custodian, Custodian: string(token.SigningKeyID), TokenID: string(token.TokenID), Reason: oneLine(reason),
+	})
+}
+
+// assemble combines the shares held for kid when as many as the threshold
+// are of one sharing, holds the key they give to the tag in its ID,
+// registers it and announces the delivery. A sharing whose shares give no
+// key, or another key than kid names, is put on record as failed and its
+// shares are dropped; the others stay. It reports whether the key was
+// assembled by this call.
+func (r *Receiver) assemble(kid ids.KeyID) bool {
+	for {
+		r.mu.Lock()
+		a := r.assemblies[kid]
+		if a == nil || a.done != nil || a.combining {
+			r.mu.Unlock()
+			return false
+		}
+		sharing, used := a.ready(r.custody.Threshold)
+		if used == nil {
+			r.mu.Unlock()
+			return false
+		}
+		a.combining = true
+		cm := used[0].cm
+		raws := make([][]byte, len(used))
+		for i, h := range used {
+			raws[i] = append([]byte(nil), h.raw...)
+		}
+		r.mu.Unlock()
+
+		key, err := combine(kid, raws, cm)
+		for _, raw := range raws {
+			zeroize(raw)
+		}
+		if err == nil {
+			err = r.register(kid, key)
+			zeroize(key)
+		}
+
+		r.mu.Lock()
+		a.combining = false
+		if err != nil {
+			a.failed[sharing] = oneLine(err.Error())
+			for index, h := range a.held {
+				if h.sharing == sharing {
+					zeroize(h.raw)
+					delete(a.held, index)
+				}
+			}
+			r.mu.Unlock()
+			continue // another sharing may have shares enough
+		}
+		done := &receipt.Custody{Scheme: keyshare.Scheme, Threshold: r.custody.Threshold, Sharing: sharing}
+		for _, h := range used {
+			done.Releases = append(done.Releases, h.release)
+		}
+		// What else is held gave nothing to the key: a share of the same
+		// sharing was not needed; one of another sharing is on record.
+		for _, index := range sortedIndices(a.held) {
+			h := a.held[index]
+			if h.sharing != sharing && len(a.refused) < receipt.MaxRefused {
+				a.refused = append(a.refused, receipt.RefusedShare{
+					Index: index, Custodian: h.release.Custodian, TokenID: h.release.TokenID,
+					Reason: fmt.Sprintf("is of sharing %s; the key was assembled from sharing %s", short(h.sharing), short(sharing)),
+				})
+			}
+			zeroize(h.raw)
+			delete(a.held, index)
+		}
+		done.Refused = append([]receipt.RefusedShare(nil), a.refused...)
+		a.done = done
+		delivery := Delivery{KeyIDs: []ids.KeyID{kid}, At: r.clock.Now().UTC(), Custody: cloneCustody(done)}
+		r.mu.Unlock()
+
+		if r.onDelivery != nil {
+			r.onDelivery(delivery)
+		}
+		return true
+	}
+}
+
+// ready returns the sharing that has shares enough, and those shares: as
+// many as the threshold, by the lowest indices. A sharing put on record
+// as failed is not looked at again.
+func (a *assembly) ready(threshold int) (string, []*heldShare) {
+	bySharing := map[string][]*heldShare{}
+	for _, index := range sortedIndices(a.held) {
+		h := a.held[index]
+		bySharing[h.sharing] = append(bySharing[h.sharing], h)
+	}
+	names := make([]string, 0, len(bySharing))
+	for name := range bySharing {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if _, bad := a.failed[name]; !bad && len(bySharing[name]) >= threshold {
+			return name, bySharing[name][:threshold]
+		}
+	}
+	return "", nil
+}
+
+// combine gives the key back from the shares' encodings and holds it to
+// the tag in its ID: a key that is not the one kid names is not a key.
+func combine(kid ids.KeyID, raws [][]byte, cm keyshare.Commitments) ([]byte, error) {
+	shares := make([]keyshare.Share, len(raws))
+	for i, raw := range raws {
+		sh, err := keyshare.ParseShare(raw)
+		if err != nil {
+			return nil, err
+		}
+		shares[i] = sh
+	}
+	key, err := keyshare.Combine(shares, cm)
+	if err != nil {
+		return nil, err
+	}
+	if err := bundle.CheckKey(string(kid), key); err != nil {
+		zeroize(key)
+		return nil, fmt.Errorf("the key its shares give is not the key its ID names: %w", err)
+	}
+	return key, nil
+}
+
+// Refused returns the shares refused for kid so far, with the custodians
+// that signed them: what a receipt for kid names beside the releases.
+func (r *Receiver) Refused(kid ids.KeyID) []receipt.RefusedShare {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	a := r.assemblies[kid]
+	if a == nil {
+		return nil
+	}
+	return append([]receipt.RefusedShare(nil), a.refused...)
+}
+
+// CustodyView is where the keys a destination takes in shares stand.
+type CustodyView struct {
+	Threshold  int             `json:"threshold"`
+	Custodians []CustodianView `json:"custodians"`
+	Keys       []AssemblyView  `json:"keys"`
+}
+
+// CustodianView is one custodian the destination takes shares from.
+type CustodianView struct {
+	Index        uint32 `json:"index"`
+	SigningKeyID string `json:"signing_key_id"`
+}
+
+// AssemblyView is one key on its way in shares, or assembled.
+type AssemblyView struct {
+	KeyID string `json:"key_id"`
+	// State is "collecting" until the key is assembled, then "assembled".
+	State string `json:"state"`
+	// Held are the shares waiting for the others; Custody, once the key is
+	// assembled, the sharing and the releases that gave it.
+	Held    []HeldView       `json:"held,omitempty"`
+	Custody *receipt.Custody `json:"custody,omitempty"`
+	// Refused are the shares that did not pass; FailedSharings the
+	// sharings whose shares gave no key, and why.
+	Refused        []receipt.RefusedShare `json:"refused,omitempty"`
+	FailedSharings map[string]string      `json:"failed_sharings,omitempty"`
+}
+
+// HeldView is a share that passed its checks and waits.
+type HeldView struct {
+	Index     uint32 `json:"index"`
+	Custodian string `json:"custodian"`
+	Sharing   string `json:"sharing"`
+	TokenID   string `json:"token_id"`
+}
+
+// CustodyView returns where the keys this destination takes in shares
+// stand; ok is false for a destination of one authority. Nothing in it is
+// secret: indices, key IDs, the names of sharings, token IDs.
+func (r *Receiver) CustodyView() (view CustodyView, ok bool) {
+	if r.custody == nil {
+		return CustodyView{}, false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	view = CustodyView{Threshold: r.custody.Threshold, Keys: []AssemblyView{}}
+	for kid, index := range r.custody.Custodians {
+		view.Custodians = append(view.Custodians, CustodianView{Index: index, SigningKeyID: string(kid)})
+	}
+	sort.Slice(view.Custodians, func(i, j int) bool { return view.Custodians[i].Index < view.Custodians[j].Index })
+	for _, kid := range r.assembling {
+		a := r.assemblies[kid]
+		v := AssemblyView{KeyID: string(kid), State: "collecting", Refused: append([]receipt.RefusedShare(nil), a.refused...)}
+		for _, index := range sortedIndices(a.held) {
+			h := a.held[index]
+			v.Held = append(v.Held, HeldView{Index: index, Custodian: h.release.Custodian, Sharing: h.sharing, TokenID: h.release.TokenID})
+		}
+		if a.done != nil {
+			v.State, v.Custody = "assembled", cloneCustody(a.done)
+			v.Custody.Refused = nil // listed once, beside it
+		}
+		if len(a.failed) > 0 {
+			v.FailedSharings = make(map[string]string, len(a.failed))
+			for name, why := range a.failed {
+				v.FailedSharings[name] = why
+			}
+		}
+		view.Keys = append(view.Keys, v)
+	}
+	return view, true
+}
+
+func cloneCustody(c *receipt.Custody) *receipt.Custody {
+	out := *c
+	out.Releases = append([]receipt.Release(nil), c.Releases...)
+	out.Refused = append([]receipt.RefusedShare(nil), c.Refused...)
+	return &out
+}
+
+func sortedIndices(held map[uint32]*heldShare) []uint32 {
+	out := make([]uint32, 0, len(held))
+	for index := range held {
+		out = append(out, index)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
+}
+
+// short is the first twelve characters of a sharing's name — the hex of
+// a SHA-256 — for a reason a person reads; the whole name is in the token
+// and in the receipt.
+func short(sharing string) string { return sharing[:12] }
+
+// oneLine fits a reason to what a receipt may carry: one line, bounded.
+func oneLine(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) > receipt.MaxRefusedReason {
+		s = s[:receipt.MaxRefusedReason]
+	}
+	return s
+}
+
+// shareAADLabel leads the additional data of a wrapped share.
+const shareAADLabel = "vault-genome xcc-share-aad v1"
+
+// shareWrapAAD MUST mirror the release side's derivation of a wrapped
+// share's additional data (kms.shareWrapAAD): SHA-256 over the label and,
+// each behind its length as four bytes, the token ID, the destination's
+// measurement, the key ID, the scheme, the share's index as four bytes
+// and the sharing's ID. As with canonicalWrapAAD the two are written
+// apart on purpose, so that a drift in either shows as a refusal here;
+// each is held by its tests to one value that neither computed.
+func shareWrapAAD(tokenID ids.DecisionID, destinationMeasurement []byte, keyID ids.KeyID, scheme string, index uint32, sharing string) []byte {
+	buf := []byte(shareAADLabel)
+	for _, part := range [][]byte{
+		[]byte(tokenID), destinationMeasurement, []byte(keyID), []byte(scheme),
+		binary.BigEndian.AppendUint32(nil, index), []byte(sharing),
+	} {
+		buf = binary.BigEndian.AppendUint32(buf, uint32(len(part)))
+		buf = append(buf, part...)
+	}
+	h := sha256OfBytes(buf)
+	return h[:]
+}

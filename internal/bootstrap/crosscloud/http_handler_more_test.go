@@ -220,9 +220,9 @@ func TestHTTPHandshake_InvalidJSONEnvelope(t *testing.T) {
 	require.Contains(t, env.Error.Message, "invalid JSON body")
 }
 
-// TestHTTP_BodyReadFailure proves both routes report a body that
-// cannot be read as an operational refusal, without touching the
-// receiver.
+// TestHTTP_BodyReadFailure proves both routes that take a body report
+// one that cannot be read as an operational refusal, without touching
+// the receiver.
 func TestHTTP_BodyReadFailure(t *testing.T) {
 	t.Parallel()
 	f := newHTTPFixture(t, "")
@@ -236,7 +236,9 @@ func TestHTTP_BodyReadFailure(t *testing.T) {
 	handler, err := crosscloud.NewHTTPHandler(crosscloud.HTTPHandlerConfig{Receiver: receiver})
 	require.NoError(t, err)
 
-	for path, h := range handler.Routes() {
+	for _, path := range []string{"/v1/crosscloud/handshake", "/v1/crosscloud/token"} {
+		h := handler.Routes()[path]
+		require.NotNil(t, h, path)
 		t.Run(path, func(t *testing.T) {
 			t.Parallel()
 			req := httptest.NewRequest(http.MethodPost, path, errReader{})

@@ -20,13 +20,19 @@ import (
 
 // HTTPHandler wraps a Receiver in an HTTP request handler suitable
 // for mounting into the destination's acp-bootstrap daemon HTTP
-// server. It implements two routes:
+// server. It implements these routes:
 //
 //	POST /v1/crosscloud/handshake — accepts a CrossCloudHandshakeRequest,
 //	                               returns {evidence, measurement_hint,
 //	                               recipient_public_key}.
 //	POST /v1/crosscloud/token     — accepts a KeyReleaseToken,
 //	                               returns {registered: int}.
+//	GET  /v1/crosscloud/custody   — on a destination that takes a genome
+//	                               key in custodians' shares (ADR 0042):
+//	                               the custodians, and for each key the
+//	                               shares held, the releases it was
+//	                               assembled from and the shares refused.
+//	                               Nothing in it is secret.
 //
 // All responses are JSON. Errors carry the project's classified
 // envelope:
@@ -81,7 +87,34 @@ func (h *HTTPHandler) Routes() map[string]http.HandlerFunc {
 	return map[string]http.HandlerFunc{
 		"/v1/crosscloud/handshake": h.HandleHandshake,
 		"/v1/crosscloud/token":     h.HandleToken,
+		"/v1/crosscloud/custody":   h.HandleCustody,
 	}
+}
+
+// HandleCustody services GET /v1/crosscloud/custody.
+func (h *HTTPHandler) HandleCustody(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeMethodNotAllowed(w, http.MethodGet)
+		return
+	}
+	if !h.checkBearer(r) {
+		writeClassifiedError(w, http.StatusUnauthorized, shared_errors.Authority(
+			shared_errors.CodeAttestationDenied,
+			"crosscloud.HandleCustody: bearer token missing or invalid",
+			nil,
+		))
+		return
+	}
+	view, ok := h.receiver.CustodyView()
+	if !ok {
+		writeClassifiedError(w, http.StatusNotFound, shared_errors.Structural(
+			shared_errors.CodeFieldValueInvalid,
+			"crosscloud.HandleCustody: this destination takes whole keys from one authority; it has no custodians",
+			nil,
+		))
+		return
+	}
+	writeJSON(w, http.StatusOK, view)
 }
 
 // HandleHandshake services POST /v1/crosscloud/handshake.
