@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -450,6 +451,63 @@ func TestDaemon_NoWorkPendingEndsTheSessionNormally(t *testing.T) {
 		require.Error(t, err)
 	case <-time.After(10 * time.Second):
 		t.Fatal("the waiting worker was not released at shutdown")
+	}
+}
+
+// A job is counted before it is seen completed: whoever polls a job to
+// its end and then reads the metrics finds it there. The worker takes the
+// queue as it answers, so the daemon drives the flow to its end and stops
+// at the one place left, where it completes the job in the queue. The
+// counters have moved by then, and the job is still running.
+func TestDaemon_AJobIsCountedBeforeItIsSeenCompleted(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mutate  func(*Config)
+		perturb map[[2]int]float32
+		refuse  error // the worker gives the job up with it
+		counted []string
+		ends    string
+	}{
+		"released": {nil, nil, nil,
+			[]string{`sagvd_release_decisions_total{decision="release"} 1`, `sagvd_jobs_completed_total{outcome="success"} 1`}, "succeeded"},
+		"refused by validation": {func(c *Config) { c.Genome.Gate.MaxNonCriticalOutliers = 1 }, map[[2]int]float32{{2, 2}: 5}, nil,
+			[]string{`sagvd_release_decisions_total{decision="refuse"} 1`, `sagvd_jobs_completed_total{outcome="reject"} 1`}, "failed"},
+		"aborted at serve": {nil, nil, errors.New("no GPU today"),
+			[]string{`sagvd_jobs_completed_total{outcome="reject"} 1`}, "failed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newDaemonFixture(t, tc.mutate)
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			id := f.submit(PolicyProfileGate)
+			answer := f.sealed.rightOutput(t, tc.perturb)
+			conn, err := net.Dial("tcp", f.daemon.Addr())
+			require.NoError(t, err)
+			held, done := make(chan struct{}), make(chan error, 1)
+			go func() {
+				done <- f.workerConn(ctx, conn, func(string) ([]byte, error) {
+					f.queue.mu.Lock()
+					close(held)
+					return answer, tc.refuse
+				})
+			}()
+			select {
+			case <-held:
+			case err := <-done:
+				t.Fatalf("the worker ended before it answered: %v", err)
+			}
+			var once sync.Once
+			release := func() { once.Do(f.queue.mu.Unlock) }
+			defer release()
+			for _, line := range tc.counted {
+				metric := line[:strings.LastIndex(line, " ")]
+				require.Eventually(t, func() bool { return f.metric(metric) == line }, 10*time.Second, 5*time.Millisecond,
+					"%s did not move before the queue completed the job", metric)
+			}
+			require.Equal(t, JobStatusRunning, f.queue.jobs[id].Status, "the job is counted while it is still running")
+			release()
+			<-done
+			f.waitJob(id, tc.ends)
+		})
 	}
 }
 
