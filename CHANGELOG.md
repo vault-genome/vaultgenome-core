@@ -181,6 +181,19 @@ given release can still open.
   outbox. Not yet: a policy that names custodians and the standby's own
   sentinel together is refused at start.
 
+  On the release binaries (`test/integration/custody_test.go`, ADR 0042,
+  step 8): a sentinel dealing to three custodians, three `sagvd` each
+  with keys of its own, and an `acp-bootstrap` under the policy. The
+  primary and one custodian lost: the two that remain give the key, the
+  standby restores the generation sealed before the intrusion, gates it
+  EXACT and signs a v2 receipt that names both releases; each custodian's
+  own audit log verifies with five events; the custodian thought lost,
+  coming later, finds the restore done and its share not needed. One
+  custodian alone gives nothing however often it releases, and the
+  standby names the share it refused. A custodian whose own share is
+  spoiled puts the fault on its record and releases nothing, and the
+  other two restore.
+
 - **Which generation: the destination says which key it is assembling,
   under its chip's quote, and a custodian releases its share of that
   key**
