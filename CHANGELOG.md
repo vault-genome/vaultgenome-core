@@ -227,10 +227,12 @@ given release can still open.
   outbox, no newer than the sentinel's last word, sealed before the
   cutoff and within the policy's bound, under the primary's chip when the
   policy pins it, dealt to the policy's custodians, and its own share
-  valid. A copy that is behind takes the seal records and the shares it
-  lacks from the standby, and a later word of the sentinel if the standby
-  holds one, each held to the sentinel's key first; no bundle travels to a
-  custodian. A share that does not check is not released and is put on
+  valid. A copy that is behind, or that has lost its oldest records,
+  takes the seal records and the shares it lacks from the standby, and a
+  later word of the sentinel if the standby holds one, each held to the
+  sentinel's key and to the custodian's own chain first; a file of the
+  copy that does not verify gives way to the standby's that does; no
+  bundle travels to a custodian. A share that does not check is not released and is put on
   the custodian's record (`CUSTODY_FAULT`). The custodian then confirms
   the standby's receipt against its own release, and its report says
   which releases the key was assembled from and whether its share was

@@ -167,16 +167,20 @@ func TestCustodians_WhatAGenerationIsHeldTo(t *testing.T) {
 	}
 	q.pol = was
 
-	// The shares of the generation are not there, and the standby has
-	// none to give; or they are there and are not the record's sharing.
+	// The shares of the generation are not there, or they are there and
+	// are not the record's sharing: the standby is asked, and has none to
+	// give.
 	bare := copyRecords(t, q.outbox)
 	must(t, os.Remove(filepath.Join(bare, sentinel.SharesName(1))))
 	if _, err := with(func(c *Config) { c.Outbox = bare }).vouch(ctx, *tr, kid1); err == nil || !strings.Contains(err.Error(), "the standby's shares of generation 1") {
 		t.Errorf("no shares anywhere: %v", err)
 	}
 	must(t, os.WriteFile(filepath.Join(bare, sentinel.SharesName(1)), read(t, filepath.Join(q.outbox, sentinel.SharesName(0))), 0o644))
-	if _, err := with(func(c *Config) { c.Outbox = bare }).vouch(ctx, *tr, kid1); err == nil || !strings.Contains(err.Error(), "holds shares of key "+chain[0].KeyID) {
+	if _, err := with(func(c *Config) { c.Outbox = bare }).vouch(ctx, *tr, kid1); err == nil || !strings.Contains(err.Error(), "the standby's shares of generation 1") {
 		t.Errorf("the shares of another generation under this one's name: %v", err)
+	}
+	if !bytes.Equal(read(t, filepath.Join(bare, sentinel.SharesName(1))), read(t, filepath.Join(q.outbox, sentinel.SharesName(0)))) {
+		t.Error("a file of the copy was changed with nothing to put in its place")
 	}
 	// The standby gives shares that are not the record's sharing: refused
 	// before they are taken in.
@@ -233,10 +237,20 @@ func TestCustodians_WhatAGenerationIsHeldTo(t *testing.T) {
 	}
 	orphan := t.TempDir()
 	must(t, os.WriteFile(filepath.Join(orphan, sentinel.RecordName(1)), read(t, filepath.Join(q.outbox, sentinel.RecordName(1))), 0o644))
-	// A copy that begins after the generation named does not hold it in
-	// its chain, and the standby is not asked for what lies before.
-	if _, err := with(func(c *Config) { c.Outbox = orphan }).vouch(ctx, *tr, kid0); err == nil || !strings.Contains(err.Error(), "generation 0 is not in the verified chain of this custodian's copy") {
+	// A copy that begins after the generation named asks the standby for
+	// what lies before its first record. A standby with nothing to give
+	// leaves the custodian where it was; a record that verifies and is of
+	// another chain is not the one the copy's first record names as its
+	// parent, and is not taken in.
+	if _, err := with(func(c *Config) { c.Outbox = orphan }).vouch(ctx, *tr, kid0); err == nil || !strings.Contains(err.Error(), "this custodian's copy of the outbox begins after generation 0, and the standby gave no record of generation 0") {
 		t.Errorf("a generation before the copy's first: %v", err)
+	}
+	stray := &fakeStandby{files: map[string][]byte{sentinel.RecordName(0): read(t, filepath.Join(elsewhere.outbox, sentinel.RecordName(0)))}}
+	if _, err := with(func(c *Config) { c.Outbox, c.Standby = orphan, stray }).vouch(ctx, *tr, kid0); err == nil || !strings.Contains(err.Error(), "the standby's record of generation 0: generation 1 of this custodian's chain does not name it as its parent") {
+		t.Errorf("a record of another chain before the copy's first: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(orphan, sentinel.RecordName(0))); err == nil {
+		t.Error("a record of another chain was taken into the custodian's copy before its first")
 	}
 
 	// A custodian whose escrow key does not parse has no tag, and matches

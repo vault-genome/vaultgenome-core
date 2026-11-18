@@ -416,8 +416,9 @@ key it is assembling — that of the newest generation it holds whole — and
 each custodian holds that generation to its own checks before it releases
 its share: the sentinel's record under the policy's key and chip, the
 quarantine and `--max-rpo`, the operator's stop. A custodian whose copy is
-behind takes the records it lacks from the standby and checks them the
-same way. A stop that has reached all but `threshold − 1` of the
+behind, or has lost its oldest records, takes the records it lacks from
+the standby and checks them the same way; a file of its copy that does
+not verify gives way to the standby's that does. A stop that has reached all but `threshold − 1` of the
 custodians stops every release (§7).
 
 `GET /v1/crosscloud/custody` on the standby shows where each key stands:

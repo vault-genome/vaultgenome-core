@@ -252,6 +252,20 @@ func AdoptPublicFile(dir, name string, raw []byte) error {
 	return writeAtomic(dir, name, raw, false)
 }
 
+// ReplacePublicFile puts raw in the place of dir/name, whatever stands
+// there. It is for a holder that has read the file there and found it none
+// of the sentinel's — one that does not verify — and holds one that
+// verifies: what never was a record does not keep a record out.
+func ReplacePublicFile(dir, name string, raw []byte) error {
+	if !IsPublicFile(name) {
+		return fmt.Errorf("sentinel: %q is not a record or a shares file of an outbox", name)
+	}
+	if len(raw) == 0 || len(raw) > maxRecordBytes {
+		return fmt.Errorf("sentinel: %s is %d bytes; a record is 1 to %d", name, len(raw), maxRecordBytes)
+	}
+	return writeAtomic(dir, name, raw, false)
+}
+
 // ErrAbsent reports that the outbox has no such record.
 var ErrAbsent = errors.New("sentinel: no such record")
 

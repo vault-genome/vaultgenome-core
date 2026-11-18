@@ -204,9 +204,12 @@ published work this record names where it uses it.
    the shares of the older key, so that a share sent long before cannot
    hold a restore to an old generation; a custodian that has released
    comes again and is told the new name. Once a key is assembled the name
-   stays with it. A custodian whose copy of the outbox is behind is given
-   the records by the standby (`GET /v1/genome/outbox`): records and
-   envelopes authenticate themselves. A custodian needs no bundle: the
+   stays with it. A custodian whose copy of the outbox does not reach the
+   generation named — it is behind, or it has lost its oldest records — is
+   given the records it lacks by the standby (`GET /v1/genome/outbox`), and
+   a file of its copy that does not verify gives way to the standby's that
+   does: records and envelopes authenticate themselves, and each record
+   is held to the one beside it in the custodian's own chain. A custodian needs no bundle: the
    record, signed and quoted, says which bundle the key opens. A
    custodian may so release its shares of more than one generation under
    one decision, to that standby and to no one else, and the restore is
@@ -767,14 +770,17 @@ released by two signatures, the restore EXACT — needs nothing else.
     to the machine; it changes the policy, and is not done here.
 15. A custodian destroys nothing while the operator's stop stands
     (decision 10).
-16. What a key may open when the custodian's copy of the outbox does not
-    say (decision 9): the custodian's own log of the shares it holds;
+16. A custodian's copy of the outbox is not its memory. What a key may
+    open when the copy does not say (decision 9): the custodian's own log of the shares it holds;
     for a key with no record, the last generation before the copy
     begins; no key without the standby's word; and every key kept while
     the copy shows no generation older than the quarantine. It was found
     by reading the code as first built: a copy whose oldest records were
     taken out had the custodian destroy, without the standby's word, the
-    keys those records had dealt to.
+    keys those records had dealt to. And at a failover (decision 6) such
+    a custodian takes from the standby the records before its first, and
+    replaces a file that does not verify: without that it kept the key
+    and refused the share.
 
 ## References
 

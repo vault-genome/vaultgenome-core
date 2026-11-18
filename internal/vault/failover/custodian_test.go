@@ -498,6 +498,116 @@ func TestCustodians_ThreeAliveOneShareIsNotNeeded(t *testing.T) {
 	}
 }
 
+// A custodian whose copy of the outbox has lost its oldest records, and a
+// standby that is behind: the standby names a generation the custodian's
+// copy no longer begins at. The custodian takes the records before its
+// first from the standby, as it takes those after its last — each under
+// the sentinel's key and named as its parent by the record that follows
+// it in the custodian's own chain — and releases its share. The key it
+// kept for that generation is of use.
+func TestCustodians_ACopyThatLostItsOldestRecordsTakesThemFromTheStandby(t *testing.T) {
+	q := newQuorum(t, 1.5, -2)
+	results := q.sentinel(context.Background())
+	q.waitChain(1)
+	writeModel(t, q.state, "weights v2", 1.5, -2)
+	chain := q.waitChain(2)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		h, _, err := sentinel.ReadHeartbeat(q.outbox, q.sentinelKey.Public())
+		if err == nil && h.Last != nil && h.Last.Generation == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no heartbeat that names generation 1: %+v, %v", h, err)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	must(t, os.WriteFile(q.canary, []byte("read by an intruder"), 0o600))
+	<-results
+
+	// Custodian three's copy is whole; custodian two's has lost the record
+	// of generation 0. Neither holds a bundle.
+	whole, cut := t.TempDir(), t.TempDir()
+	copyOutbox(t, q.outbox, whole)
+	copyOutbox(t, q.outbox, cut)
+	must(t, os.Remove(filepath.Join(cut, sentinel.RecordName(0))))
+	q.custodians[1].outbox, q.custodians[2].outbox = cut, whole
+	// The standby is behind: generation 1's bundle has not reached it, and
+	// generation 0 is the newest it holds whole.
+	must(t, os.Remove(filepath.Join(q.outbox, chain[1].Bundle)))
+
+	reports, errs := q.run(20*time.Second, 2, 3)
+	for i, err := range errs {
+		rep := reports[i]
+		if err != nil || rep.Status != StatusRestored || rep.Genome.Generation != 0 || rep.Genome.KeyID != chain[0].KeyID || !*rep.Custody.ShareUsed {
+			t.Fatalf("custodian %d: %+v custody %+v: %v", []int{2, 3}[i], rep, rep.Custody, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(cut, sentinel.RecordName(0))); err != nil {
+		t.Fatalf("the copy that had lost generation 0's record did not take it in: %v", err)
+	}
+	if got := q.restored(chain[0].KeyID); got != "weights v1" {
+		t.Fatalf("the standby restored %q", got)
+	}
+}
+
+// A file of a custodian's copy that does not verify never was the
+// sentinel's, and does not keep the sentinel's out: a seal record written
+// over, or a shares file that is not the sharing its record commits to,
+// gives way to the standby's, and the custodian releases its share. A
+// record that verifies and differs is another matter — the sentinel
+// writes a record once — and stays.
+func TestCustodians_AFileThatDoesNotVerifyGivesWayToTheStandbys(t *testing.T) {
+	for name, spoil := range map[string]func(t *testing.T, copy string, gen0 sentinel.SealRecord){
+		"a record written over": func(t *testing.T, copy string, _ sentinel.SealRecord) {
+			must(t, os.WriteFile(filepath.Join(copy, sentinel.RecordName(0)), []byte(`{"schema":"vault-genome/seal-record/v2"}`), 0o644))
+		},
+		"a shares file that is not the record's sharing": func(t *testing.T, copy string, gen0 sentinel.SealRecord) {
+			must(t, os.WriteFile(filepath.Join(copy, gen0.Custody.Shares), []byte("not a shares file"), 0o644))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			q := newQuorum(t, 1.5, -2)
+			results := q.sentinel(context.Background())
+			chain := q.waitChain(1)
+			deadline := time.Now().Add(10 * time.Second)
+			for {
+				h, _, err := sentinel.ReadHeartbeat(q.outbox, q.sentinelKey.Public())
+				if err == nil && h.Last != nil && h.Last.Generation == 0 {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("no heartbeat that names generation 0: %+v, %v", h, err)
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			must(t, os.WriteFile(q.canary, []byte("read by an intruder"), 0o600))
+			<-results
+			whole, spoiled := t.TempDir(), t.TempDir()
+			copyOutbox(t, q.outbox, whole)
+			copyOutbox(t, q.outbox, spoiled)
+			spoil(t, spoiled, chain[0])
+			q.custodians[1].outbox, q.custodians[2].outbox = spoiled, whole
+			reports, errs := q.run(20*time.Second, 2, 3)
+			for i, err := range errs {
+				rep := reports[i]
+				if err != nil || rep.Status != StatusRestored || rep.Genome.KeyID != chain[0].KeyID || !*rep.Custody.ShareUsed {
+					t.Fatalf("custodian %d: %+v custody %+v: %v", []int{2, 3}[i], rep, rep.Custody, err)
+				}
+			}
+			for _, file := range []string{sentinel.RecordName(0), chain[0].Custody.Shares} {
+				mine, err := os.ReadFile(filepath.Join(spoiled, file))
+				must(t, err)
+				theirs, err := os.ReadFile(filepath.Join(q.outbox, file))
+				must(t, err)
+				if !bytes.Equal(mine, theirs) {
+					t.Fatalf("%s in the copy is not the sentinel's after the failover", file)
+				}
+			}
+		})
+	}
+}
+
 // A custodian whose copy of the outbox is a generation behind: the
 // standby names the newer generation, the custodian takes the records it
 // lacks from the standby, holds them to the sentinel's key as it holds

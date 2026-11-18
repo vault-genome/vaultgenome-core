@@ -21,6 +21,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/tree"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
@@ -505,18 +506,47 @@ func (e *Executor) fault(rec sentinel.SealRecord, reason error) {
 }
 
 // catchUp returns the verified chain of this custodian's copy of the
-// outbox, brought up to generation from the standby's when it is behind:
-// the seal records it lacks, up to that generation, and that generation's
-// shares. Each record is held to the sentinel's key, to the generation it
-// is given as and to the record before it, and the shares to their
-// record, before it is taken in; the checks of vouch are held over all of
-// it afterwards.
+// outbox, brought to generation from the standby's when the copy does not
+// reach it: the seal records it lacks, up to that generation when the
+// copy is behind and down to it when the copy has lost its oldest
+// records, and that generation's shares. Each record is held to the
+// sentinel's key, to the generation it is given as and to the record
+// beside it in the custodian's own chain — the one before it names its
+// parent, the one after it names it as its parent — and the shares to
+// their record, before it is taken in; the checks of vouch are held over
+// all of it afterwards. A file of the copy that does not verify — it
+// never was the sentinel's — gives way to the standby's that does.
 func (e *Executor) catchUp(ctx context.Context, generation uint64) ([]sentinel.SealRecord, error) {
 	p := e.cfg.Policy
 	pub, _ := p.Sentinel()
 	chain, _, err := sentinel.ReadChain(e.cfg.Outbox, pub)
 	if err != nil {
 		return nil, err
+	}
+	// A copy that has lost its oldest records begins after the generation
+	// the standby names. The records before its first come newest first,
+	// so that the copy is one chain at every moment.
+	for len(chain) > 0 && generation < chain[0].Generation {
+		g := chain[0].Generation - 1
+		raw, err := e.cfg.Standby.FetchOutboxFile(ctx, p.Standby.Endpoint, sentinel.RecordName(g))
+		if err != nil {
+			return nil, fmt.Errorf("this custodian's copy of the outbox begins after generation %d, and the standby gave no record of generation %d: %w", generation, g, err)
+		}
+		r, err := sentinel.ParseRecord(raw, pub)
+		switch {
+		case err != nil:
+		case r.Generation != g:
+			err = fmt.Errorf("it says generation %d", r.Generation)
+		case chain[0].ParentBundleSHA256 != r.BundleSHA256:
+			err = fmt.Errorf("generation %d of this custodian's chain does not name it as its parent", chain[0].Generation)
+		default:
+			err = e.adopt(sentinel.RecordName(g), raw, recordOf(pub, g))
+		}
+		if err != nil {
+			return nil, fmt.Errorf("the standby's record of generation %d: %w", g, err)
+		}
+		chain = append([]sentinel.SealRecord{r}, chain...)
+		e.log.Info("this custodian's copy of the outbox had lost its oldest records; a seal record came from the standby", slog.Uint64("generation", g))
 	}
 	next := uint64(0)
 	if len(chain) > 0 {
@@ -541,7 +571,7 @@ func (e *Executor) catchUp(ctx context.Context, generation uint64) ([]sentinel.S
 		case len(chain) > 0 && r.ParentBundleSHA256 != chain[len(chain)-1].BundleSHA256:
 			err = fmt.Errorf("it does not follow generation %d of this custodian's chain", chain[len(chain)-1].Generation)
 		default:
-			err = sentinel.AdoptPublicFile(e.cfg.Outbox, sentinel.RecordName(g), raw)
+			err = e.adopt(sentinel.RecordName(g), raw, recordOf(pub, g))
 		}
 		if err != nil {
 			return nil, fmt.Errorf("the standby's record of generation %d: %w", g, err)
@@ -552,7 +582,11 @@ func (e *Executor) catchUp(ctx context.Context, generation uint64) ([]sentinel.S
 	if rec.Custody == nil {
 		return chain, nil // vouch says what is wrong with it
 	}
-	if _, err := sentinel.ReadPublicFile(e.cfg.Outbox, sentinel.SharesName(generation)); err == nil {
+	sharesOf := func(have []byte) bool {
+		_, err := sentinel.CheckSharesBytes(rec, have)
+		return err == nil
+	}
+	if have, err := sentinel.ReadPublicFile(e.cfg.Outbox, sentinel.SharesName(generation)); err == nil && sharesOf(have) {
 		return chain, nil
 	}
 	raw, err := e.cfg.Standby.FetchOutboxFile(ctx, p.Standby.Endpoint, sentinel.SharesName(generation))
@@ -560,13 +594,41 @@ func (e *Executor) catchUp(ctx context.Context, generation uint64) ([]sentinel.S
 		_, err = sentinel.CheckSharesBytes(rec, raw)
 	}
 	if err == nil {
-		err = sentinel.AdoptPublicFile(e.cfg.Outbox, sentinel.SharesName(generation), raw)
+		err = e.adopt(sentinel.SharesName(generation), raw, sharesOf)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("the standby's shares of generation %d: %w", generation, err)
 	}
 	e.log.Info("this custodian's copy of the outbox was behind; the shares came from the standby", slog.Uint64("generation", generation))
 	return chain, nil
+}
+
+// recordOf says whether a file is the sentinel's seal record of that
+// generation: under its key, and of that number.
+func recordOf(pub crypto.SuitePublicKey, generation uint64) func([]byte) bool {
+	return func(have []byte) bool {
+		r, err := sentinel.ParseRecord(have, pub)
+		return err == nil && r.Generation == generation
+	}
+}
+
+// adopt takes a record or a shares file that came from the standby, and
+// was held to what it must be, into this custodian's copy of the outbox.
+// A file of that name that is there already and is not what valid holds
+// such a file to — it does not verify — is replaced: it never was the
+// sentinel's. One that is valid and differs stays, and is reported: the
+// sentinel writes a record once.
+func (e *Executor) adopt(name string, raw []byte, valid func(have []byte) bool) error {
+	err := sentinel.AdoptPublicFile(e.cfg.Outbox, name, raw)
+	if err == nil {
+		return nil
+	}
+	have, rerr := sentinel.ReadPublicFile(e.cfg.Outbox, name)
+	if rerr != nil || valid(have) {
+		return err
+	}
+	e.log.Warn("a file of this custodian's copy of the outbox did not verify; the standby's takes its place", slog.String("file", name))
+	return sentinel.ReplacePublicFile(e.cfg.Outbox, name, raw)
 }
 
 // lastWord is the sentinel's last word as this custodian knows it: the
