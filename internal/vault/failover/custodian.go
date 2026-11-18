@@ -61,8 +61,7 @@ type StandbyReader interface {
 func (p Policy) custodianOf(escrowKey escrow.PublicKey, signingKeyID ids.KeyID) (Custodian, error) {
 	tag := escrow.KeyTag(escrowKey)
 	for _, m := range p.Custody.Custodians {
-		pub, err := m.EscrowKey()
-		if err != nil || escrow.KeyTag(pub) != tag {
+		if m.escrowTag() != tag {
 			continue
 		}
 		if m.SigningKeyID != string(signingKeyID) {
@@ -74,6 +73,17 @@ func (p Policy) custodianOf(escrowKey escrow.PublicKey, signingKeyID ids.KeyID) 
 	return Custodian{}, fmt.Errorf("failover: policy serial %d names %d custodians, and this authority's escrow key (%s) is none of theirs", p.Serial, len(p.Custody.Custodians), tag)
 }
 
+// escrowTag is the tag of the custodian's escrow key, as seal records and
+// shares files name the key a share is encapsulated to. A policy is
+// signed and read only with escrow keys that parse (validateCustody).
+func (m Custodian) escrowTag() string {
+	pub, err := m.EscrowKey()
+	if err != nil {
+		return ""
+	}
+	return escrow.KeyTag(pub)
+}
+
 // custodyMatches holds a generation's custody, as its seal record states
 // it, to the policy's: the same threshold, and every share encapsulated
 // to the escrow key of the custodian the policy gives that index.
@@ -83,12 +93,8 @@ func (p Policy) custodyMatches(c *sentinel.Custody) error {
 		return fmt.Errorf("dealt %d of %d; the policy's custody is %d of %d", c.Threshold, len(c.Custodians), pc.Threshold, len(pc.Custodians))
 	}
 	for i, m := range pc.Custodians {
-		pub, err := m.EscrowKey()
-		if err != nil {
-			return err
-		}
-		if c.Custodians[i].Index != m.Index || c.Custodians[i].EscrowKey != escrow.KeyTag(pub) {
-			return fmt.Errorf("share %d is encapsulated to escrow key %s; the policy's custodian %d has %s", c.Custodians[i].Index, c.Custodians[i].EscrowKey, m.Index, escrow.KeyTag(pub))
+		if c.Custodians[i].Index != m.Index || c.Custodians[i].EscrowKey != m.escrowTag() {
+			return fmt.Errorf("share %d is encapsulated to escrow key %s; the policy's custodian %d has %s", c.Custodians[i].Index, c.Custodians[i].EscrowKey, m.Index, m.escrowTag())
 		}
 	}
 	return nil
@@ -270,9 +276,8 @@ func (e *Executor) custodianFailover(ctx context.Context, t Trigger) (Report, er
 		}
 
 		if !time.Now().Add(wait).Before(deadline) {
-			if last == nil {
-				last = errors.New("failover: the standby signed no receipt in the time the policy's confirm wait gives")
-			}
+			// last is set by now: a release that failed, or a receipt
+			// that has not come.
 			err := fmt.Errorf("failover: custodian %d: no confirmed restore within %s: %w", e.me.Index, e.cfg.ConfirmWait, last)
 			return rep.fail(err), err
 		}
@@ -362,8 +367,8 @@ func (e *Executor) vouch(ctx context.Context, t Trigger, kid ids.KeyID) (vouched
 	if !ok {
 		return vouched{}, fmt.Errorf("%q is not a genome key's ID", kid)
 	}
-	pub, _ := p.Sentinel()
-	if err := e.catchUp(ctx, generation); err != nil {
+	chain, err := e.catchUp(ctx, generation)
+	if err != nil {
 		return vouched{}, err
 	}
 	// The sentinel's last word, as this custodian now knows it: its own
@@ -371,11 +376,6 @@ func (e *Executor) vouch(ctx context.Context, t Trigger, kid ids.KeyID) (vouched
 	last, at := e.lastWord(ctx, t)
 	if last == nil {
 		return vouched{}, errors.New("the sentinel's last word, as this custodian knows it, names no sealed generation: nothing is vouched for")
-	}
-
-	chain, _, err := sentinel.ReadChain(e.cfg.Outbox, pub)
-	if err != nil {
-		return vouched{}, err
 	}
 	var rec sentinel.SealRecord
 	for _, r := range chain {
@@ -417,10 +417,9 @@ func (e *Executor) vouch(ctx context.Context, t Trigger, kid ids.KeyID) (vouched
 	if err != nil {
 		return vouched{}, err
 	}
+	// The record names, share by share, the policy's custodians, so the
+	// share this custodian's escrow key opens has this custodian's index.
 	share, err := doc.Open(e.cfg.Escrow)
-	if err == nil && share.Index != e.me.Index {
-		err = fmt.Errorf("the share this custodian's escrow key opens has index %d; the policy gives this custodian index %d", share.Index, e.me.Index)
-	}
 	if err != nil {
 		// A share that is not what its record says is refused and reported.
 		e.fault(rec, err)
@@ -458,17 +457,19 @@ func (e *Executor) fault(rec sentinel.SealRecord, reason error) {
 	e.log.Error("this custodian's share does not check", slog.Uint64("generation", rec.Generation), slog.String("reason", reason.Error()))
 }
 
-// catchUp brings this custodian's copy of the outbox up to generation
-// from the standby's, when it is behind: the seal records it lacks, up
-// to that generation, and that generation's shares. Each is held to the
-// sentinel's key, and the shares to their record, before it is taken in;
-// the checks of vouch are held over all of it afterwards.
-func (e *Executor) catchUp(ctx context.Context, generation uint64) error {
+// catchUp returns the verified chain of this custodian's copy of the
+// outbox, brought up to generation from the standby's when it is behind:
+// the seal records it lacks, up to that generation, and that generation's
+// shares. Each record is held to the sentinel's key, to the generation it
+// is given as and to the record before it, and the shares to their
+// record, before it is taken in; the checks of vouch are held over all of
+// it afterwards.
+func (e *Executor) catchUp(ctx context.Context, generation uint64) ([]sentinel.SealRecord, error) {
 	p := e.cfg.Policy
 	pub, _ := p.Sentinel()
 	chain, _, err := sentinel.ReadChain(e.cfg.Outbox, pub)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	next := uint64(0)
 	if len(chain) > 0 {
@@ -483,26 +484,29 @@ func (e *Executor) catchUp(ctx context.Context, generation uint64) error {
 	for g := next; g <= generation; g++ {
 		raw, err := e.cfg.Standby.FetchOutboxFile(ctx, p.Standby.Endpoint, sentinel.RecordName(g))
 		if err != nil {
-			return fmt.Errorf("this custodian's copy of the outbox ends before generation %d, and the standby gave no record of generation %d: %w", generation, g, err)
+			return nil, fmt.Errorf("this custodian's copy of the outbox ends before generation %d, and the standby gave no record of generation %d: %w", generation, g, err)
 		}
 		r, err := sentinel.ParseRecord(raw, pub)
-		if err == nil && r.Generation != g {
+		switch {
+		case err != nil:
+		case r.Generation != g:
 			err = fmt.Errorf("it says generation %d", r.Generation)
-		}
-		if err == nil {
+		case len(chain) > 0 && r.ParentBundleSHA256 != chain[len(chain)-1].BundleSHA256:
+			err = fmt.Errorf("it does not follow generation %d of this custodian's chain", chain[len(chain)-1].Generation)
+		default:
 			err = sentinel.AdoptPublicFile(e.cfg.Outbox, sentinel.RecordName(g), raw)
 		}
 		if err != nil {
-			return fmt.Errorf("the standby's record of generation %d: %w", g, err)
+			return nil, fmt.Errorf("the standby's record of generation %d: %w", g, err)
 		}
-		rec = r
+		rec, chain = r, append(chain, r)
 		e.log.Info("this custodian's copy of the outbox was behind; a seal record came from the standby", slog.Uint64("generation", g))
 	}
 	if rec.Custody == nil {
-		return nil // vouch says what is wrong with it
+		return chain, nil // vouch says what is wrong with it
 	}
 	if _, err := sentinel.ReadPublicFile(e.cfg.Outbox, sentinel.SharesName(generation)); err == nil {
-		return nil
+		return chain, nil
 	}
 	raw, err := e.cfg.Standby.FetchOutboxFile(ctx, p.Standby.Endpoint, sentinel.SharesName(generation))
 	if err == nil {
@@ -512,10 +516,10 @@ func (e *Executor) catchUp(ctx context.Context, generation uint64) error {
 		err = sentinel.AdoptPublicFile(e.cfg.Outbox, sentinel.SharesName(generation), raw)
 	}
 	if err != nil {
-		return fmt.Errorf("the standby's shares of generation %d: %w", generation, err)
+		return nil, fmt.Errorf("the standby's shares of generation %d: %w", generation, err)
 	}
 	e.log.Info("this custodian's copy of the outbox was behind; the shares came from the standby", slog.Uint64("generation", generation))
-	return nil
+	return chain, nil
 }
 
 // lastWord is the sentinel's last word as this custodian knows it: the

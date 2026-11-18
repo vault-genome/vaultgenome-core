@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -54,6 +55,11 @@ type quorum struct {
 	receiver    *crosscloud.Receiver
 	pol         Policy
 	custodians  []*custodian
+	// chip, when set before the sentinel starts, is the primary's TEE:
+	// every record carries its report.
+	chip *tee.Simulated
+	// down makes the standby answer nothing but 503.
+	down atomic.Bool
 }
 
 type custodian struct {
@@ -142,11 +148,21 @@ func newQuorum(t *testing.T, gateVals ...float32) *quorum {
 	for path, h := range rest.Routes("drill-token") {
 		mux.HandleFunc(path, h)
 	}
-	q.srv = httptest.NewServer(mux)
+	q.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if q.down.Load() {
+			http.Error(w, "the standby is not reachable", http.StatusServiceUnavailable)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	}))
 	t.Cleanup(q.srv.Close)
+	// The standby's restore loop ends with the test, and the test waits
+	// for it: a restore it began is not left writing into a directory the
+	// test is taking away.
 	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	go rest.Run(ctx)
+	stopped := make(chan struct{})
+	go func() { rest.Run(ctx); close(stopped) }()
+	t.Cleanup(func() { cancel(); <-stopped })
 
 	m := q.standby.Measurement()
 	require := "EQUIVALENT"
@@ -170,6 +186,22 @@ func newQuorum(t *testing.T, gateVals ...float32) *quorum {
 // executor wires custodian i (from 1) as `sagvd failover` would on its
 // host; wait is how long it waits for the standby's receipt.
 func (q *quorum) executor(i int, wait time.Duration) (*Executor, error) {
+	return q.executorWith(i, wait, nil)
+}
+
+// resign signs the quorum's policy again with an edit.
+func (q *quorum) resign(edit func(p *Policy)) {
+	q.t.Helper()
+	p := q.pol
+	p.Schema, p.Signature = "", nil
+	edit(&p)
+	var err error
+	q.pol, err = Sign(p, q.operator)
+	must(q.t, err)
+}
+
+// executorWith is executor with the wiring edited first.
+func (q *quorum) executorWith(i int, wait time.Duration, edit func(*Config)) (*Executor, error) {
 	c := q.custodians[i-1]
 	registry, err := tee.NewRegistry([]tee.RegistrySpec{{Provider: tee.ProviderSimulated, Spec: tee.VerifierSpec{
 		Provider: tee.ProviderSimulated, ExpectedMeasurement: q.standby.Measurement(), AttestorPubKey: q.standby.PublicKey()}}})
@@ -185,11 +217,18 @@ func (q *quorum) executor(i int, wait time.Duration) (*Executor, error) {
 		Clock:       shared_time.NewSystemClock(), SigningKeyID: c.kid, Receipts: c.transport,
 	})
 	must(q.t, err)
-	return New(Config{
+	cfg := Config{
 		Policy: q.pol, Outbox: c.outbox, Escrow: c.escrow, Coordinator: coord, Audit: c.audit, Events: c.audit.Events,
 		IDs: &prefixIDs{prefix: string(c.kid) + "-d"}, Clock: shared_time.NewSystemClock(), Poll: 20 * time.Millisecond, ConfirmWait: wait,
 		Standby: c.transport,
-	})
+	}
+	if q.chip != nil {
+		cfg.Primary = tee.NewSimulatedVerifier(q.chip.PublicKey(), q.chip.Measurement())
+	}
+	if edit != nil {
+		edit(&cfg)
+	}
+	return New(cfg)
 }
 
 // prefixIDs hands out IDs no other custodian's generator gives.
@@ -212,10 +251,14 @@ func (q *quorum) sentinel(ctx context.Context) <-chan sentinel.Result {
 	for i, c := range q.custodians {
 		pubs[i] = c.escrow.PublicKey()
 	}
-	s, err := sentinel.New(sentinel.Config{
+	cfg := sentinel.Config{
 		Source: dirSource{q.state}, Outbox: q.outbox, Key: q.sentinelKey, Custody: &sentinel.CustodyConfig{Threshold: 2, Custodians: pubs},
 		Wires: []sentinel.Wire{&sentinel.PathWire{Path: q.canary}}, Interval: 20 * time.Millisecond, Settle: 40 * time.Millisecond,
-	})
+	}
+	if q.chip != nil {
+		cfg.Attestor, cfg.AttestorKind = q.chip, tee.ProviderSimulated
+	}
+	s, err := sentinel.New(cfg)
 	must(q.t, err)
 	ctx, cancel := context.WithCancel(ctx)
 	out := make(chan sentinel.Result, 1)
