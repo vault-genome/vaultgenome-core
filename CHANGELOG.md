@@ -30,13 +30,26 @@ given release can still open.
   ([ADR 0042](docs/adr/0042-the-authority-is-a-set-of-custodians.md),
   step 2): eight ProVerif models and eighty recorded verdicts beside the
   twenty-three models of ADR 0032 (`formal/README.md`, part four; the
-  recorded run is now of thirty-one models and 265 verdicts). With one
+  recorded run was then of thirty-one models and 265 verdicts). With one
   custodian's keys in the attacker's hands the genome key stays secret
   and no key is opened without the decision of an honest custodian; with
   two, the threshold, the key is the attacker's; the whole key escrowed
   to each custodian — the alternative the ADR refuses — is lost to one;
   the operator's stop holds a release once it has reached two of the
   three.
+- **The word of a custodian, modelled before it is built** (ADR 0042,
+  step 6, decisions 4 and 9): eight more models and forty verdicts
+  (`formal/README.md`, part five; the recorded run is now of thirty-nine
+  models and 305 verdicts). A custodian names, in a word it signs and
+  its chip quotes, the key its next share goes to, and destroys a key
+  when the policy no longer has it keep the shares dealt to it. Taken
+  whole later, it gives the share whose key it still holds and none
+  whose key it has destroyed; the escrow key of the policy has to go the
+  same way, or the first generations stay open. The signature and the
+  chip's report each hold when the other is broken. The first draft
+  failed one query — a word of another machine of the same image, signed
+  again under a stolen key, was taken — and the word names its signing
+  key since.
 
 - **A genome key can be dealt to custodians in shares**
   ([ADR 0042](docs/adr/0042-the-authority-is-a-set-of-custodians.md),

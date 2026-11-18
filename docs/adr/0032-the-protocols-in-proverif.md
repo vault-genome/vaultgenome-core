@@ -1,6 +1,6 @@
 # ADR 0032 — The protocols in ProVerif: the proofs, the attacks and the assumptions
 
-- **Status:** Accepted (2026-10-22) — the three parts in the tree: the cross-cloud key release (eight models), the Return Path handshake (nine), the sentinel and the failover (six), with the recorded run (185 verdicts) and the check in CI; claim C45. A fourth part, the custody of ADR 0042 (eight models, eighty verdicts), joined them on 2026-11-18 as that ADR's step 2, written before the code it describes; the recorded run is of the four (265 verdicts)
+- **Status:** Accepted (2026-10-22) — the three parts in the tree: the cross-cloud key release (eight models), the Return Path handshake (nine), the sentinel and the failover (six), with the recorded run (185 verdicts) and the check in CI; claim C45. A fourth part, the custody of ADR 0042 (eight models, eighty verdicts), joined them on 2026-11-18 as that ADR's step 2, written before the code it describes; a fifth, the word of a custodian (eight models, forty verdicts), as its step 6; the recorded run is of the five (305 verdicts)
 - **Tags:** formal, protocol, crosscloud, returnpath, failover, verification
 - **Extends:** ADR 0009 and ADR 0029 (the key binding and the suites), ADR 0010 (the stop list), ADR 0011 (the receipt), ADR 0014 and ADR 0025 (the Return Path), ADR 0012 and ADR 0017 (the failover)
 

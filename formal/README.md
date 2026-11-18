@@ -7,12 +7,14 @@ that change between them; `results/` holds the ProVerif 2.05 output, unedited, o
 run; `check_results.py` runs the tool and compares its verdicts, query by query, with that run.
 A change to a protocol that changes a verdict fails `make formal-check` and the `formal` workflow.
 
-Four parts, in this directory: the cross-cloud key release of ADR 0009, 0029, 0010 and 0011
+Five parts, in this directory: the cross-cloud key release of ADR 0009, 0029, 0010 and 0011
 (eight models), the Return Path handshake of ADR 0014 and 0025 (nine models), the sentinel and
-the failover of ADR 0012 and 0017 (six models), and the custody of ADR 0042 — the release of a
-genome key by two of three custodians (eight models) — thirty-one models, 265 recorded verdicts
-(`results/proverif-20261118T145549Z.txt`; the run of 2026-10-22 over the first three parts, which
-claim C45 names, is kept beside it, and its 185 verdicts are in the new run line for line).
+the failover of ADR 0012 and 0017 (six models), the custody of ADR 0042 — the release of a
+genome key by two of three custodians (eight models) — and the word of a custodian, by which
+each of its shares goes to a key of its own (eight models): thirty-nine models, 305 recorded
+verdicts (`results/proverif-20261118T175528Z.txt`; the runs of 2026-10-22 over the first three
+parts, which claim C45 names, and of 2026-11-18 14:55Z over the first four are kept beside it,
+and their 185 and 265 verdicts are in the new run line for line).
 
 ## The key release: what is modelled, and where it is in the code
 
@@ -209,10 +211,10 @@ destructor at all, and the commitment has none either, so that "one share says n
 "the commitment says nothing" are what the model assumes, as Shamir's and Pedersen's theorems
 give them, and not what it proves; `checkshare` succeeds only for a share of the sharing
 committed to, so the computational assumption under the commitment's binding is idealized too.
-One generation and one sharing: the re-dealing of decision 8 is part five, with the code that
-does it. Not modelled: the receipt and its confirmation (part one's), the word a custodian gives
-the sentinel that it holds its share, the rule for custodians whose copies of the outbox differ
-(one generation here), the custodians' heartbeats.
+One generation and one sharing: the re-dealing of decision 8 is part six, with the code that
+does it. Not modelled here: the receipt and its confirmation (part one's), the word a custodian
+gives the sentinel that it holds its share (part five), the rule for custodians whose copies of
+the outbox differ (one generation here), the custodians' heartbeats.
 
 | | Query | Reads |
 |---|---|---|
@@ -290,13 +292,82 @@ The same derivation before the stop is query L of the same model, and there the 
 it. Nothing is claimed by that cell — with the threshold in the attacker's hands no stop
 holds — and the recorded verdict is the tool's own line.
 
+## The word of a custodian: what is modelled, and where it is in ADR 0042
+
+These models were written before the code they describe (ADR 0042, step 6 of its
+implementation); the right column names the decision each line models, and the code where it
+is in the tree.
+
+| In the model | In ADR 0042 |
+|---|---|
+| The operator's policy names the custodian's signing key, the measurement of its chip and its standing escrow key | decision 7; `failover.Policy.Custody` |
+| The custodian, on its chip, makes a key pair for its next share and names the public half in a word: the policy's serial, its index, the key the word is signed under, the key offered; signed under its signing key, quoted by its chip over the word | decision 4; `sentinel.Word`, `AttestWord`, `SignWord` (`internal/genome/sentinel/word.go`) |
+| The sentinel takes a word under the signature of the custodian the policy names, with the chip's report at the measurement the policy pins, naming the key it verifies under, and deals the share to the key the word offers; with no word, to the standing key of the policy | decision 4; `sentinel.ParseWord` |
+| The custodian is taken, whole, in a later phase: its signing key and every key it then holds go to the attacker; a key it has destroyed does not | decision 9 |
+| A machine of the custodian's image that is not the custodian offers keys of its own under another signing key; a genuine chip the policy does not name quotes anything | the limit "what a word is held to" |
+
+Three shares of one custodian stand for the three ages a share can have when that custodian is
+taken: `sh_first`, dealt to the standing key of the policy before any word; `sh_old`, dealt to
+the key of a word, a key the custodian has destroyed since; `sh_now`, dealt to the key of a
+word, a key it still holds. The sentinel that deals `sh_now` takes any word that verifies, an
+old one put back among them.
+
+Abstractions: one custodian and one share of each age — that one share says nothing of the key
+is part four's; destruction is that a key does not reach the attacker when the custodian is
+taken, so "a destroyed key cannot be had back" is what the model assumes and not what it
+proves (ADR 0042, the limit "destruction is of a file"); a chip at the pinned measurement runs
+the deployment's code as the deployment configured it, as in part three. Not modelled: the
+sequence numbers of words (an old word put back is modelled, and moves a share only to a key
+of the custodian's own), the policy's digest in a word, the suite of the key offered, what a
+word says it holds, the sealing anew after a fault.
+
+| | Query | Reads |
+|---|---|---|
+| **N1** | `attacker(sh_first)` | the share dealt to the standing key stays secret |
+| **N2** | `attacker(sh_old)` | the share dealt to a key the custodian has since destroyed stays secret |
+| **N3** | `attacker(sh_now)` | the share dealt to a key the custodian holds stays secret |
+| **A** | `Dealt(k) ⇒ Named(k)` | the sentinel deals only to a key the policy names for the custodian or that custodian named on its chip |
+| **L** | `Held(s)` unreachable — expected false | the custodian opens a share dealt to the key of its word, so the other verdicts are not true of an empty model |
+
+## The verdicts: the models of the word
+
+| model | what changes | N1 | N2 | N3 | A | L |
+|---|---|---|---|---|---|---|
+| `word-base.pv` | the custodian is taken later: its signing key and the keys it then holds; it has destroyed the standing key and the old share's key | true | true | **false** | true | false |
+| `word-key-not-destroyed.pv` | taken later, and it had not destroyed the key the old share was dealt to | true | **false** | **false** | true | false |
+| `word-standing-key-kept.pv` | taken later, and it still holds the standing key of the policy | **false** | true | **false** | true | false |
+| `word-signing-key-stolen.pv` | never taken; its signing key was stolen at the start | true | true | true | true | false |
+| `word-signing-key-stolen-nochip.pv` | the same, and the sentinel asks no chip's report on a word | true | **false** | **false** | **false** | false |
+| `word-tee-key-leaked.pv` | never taken; the chips' attestation key has leaked | true | true | true | true | false |
+| `word-tee-key-leaked-nosig.pv` | the same, and the sentinel asks no signature on a word | true | **false** | **false** | **false** | false |
+| `word-both-leaked.pv` | the chips' key has leaked and the signing key was stolen | true | **false** | **false** | **false** | false |
+
+What the rows show. A custodian taken whole gives the share whose key it still holds and
+neither of the two whose keys it has destroyed (first row): N3 is false there and is meant to
+be — it is one custodian's share, of which fewer than the threshold say nothing of the key
+(part four) — and N1 and N2 are what the destruction gives. Leave either key undestroyed and
+the share dealt to it goes too (second and third rows): the standing key of the policy has to
+be destroyed like the others, or the first generations stay open for as long as the custodian
+lives. The word is held to two things, and each holds when the other is broken: with the
+custodian's signing key stolen, no share goes to a key the custodian did not name on its chip
+(fourth row), and with the chips' key leaked, none goes to a key the custodian did not sign for
+(sixth). Ask for only one of the two and breaking that one is enough (fifth and seventh rows);
+break both and the word is the attacker's (last row). L is false in every row, and that is the
+answer wanted.
+
+In the first draft of these models the word did not name the key it is signed under, and the
+fourth row failed A: the attacker took the word of another machine of the same image — genuine
+code, its own keys, the same measurement — signed it again under the stolen key, and the
+sentinel dealt the custodian's share to that machine. The word names its signing key since
+(`Word.SigningKey`), and the models are of that.
+
 ## Reproduce
 
 ProVerif 2.05 on PATH, or `PROVERIF=/path/to/proverif` (built from
 `https://proverif.inria.fr/proverif2.05.tar.gz`, sha256
 `4871f53c32ab4a04669a060c4886ba5d9080496963fb980a9a62d2c429ceabc4`, with `./build -nointeract`,
 which needs only an OCaml compiler; on the machine of the recorded run the models of parts one
-to three take under a minute and those of part four under four):
+to three take under a minute, those of part four under four and those of part five seconds):
 
     make formal-check        # the models are what gen.py writes; the verdicts are the recorded ones
     make formal              # a new recorded run in formal/results/
