@@ -4,7 +4,6 @@
 package main
 
 import (
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -484,9 +483,9 @@ type PeerTEEConfig struct {
 	// keeps the key set between runs; GPUPolicy is what the GPU's claims
 	// must say. azure-cgpu peers only, which also take the AMD fields
 	// above (amd_cert_chain_path is the Genoa chain for NCC H100 v5).
-	NRASJWKSURL  string           `json:"nras_jwks_url,omitempty"`
-	NRASCacheDir string           `json:"nras_cache_dir,omitempty"`
-	GPUPolicy    *GPUPolicyConfig `json:"gpu_policy,omitempty"`
+	NRASJWKSURL  string               `json:"nras_jwks_url,omitempty"`
+	NRASCacheDir string               `json:"nras_cache_dir,omitempty"`
+	GPUPolicy    *tee.GPUPolicyConfig `json:"gpu_policy,omitempty"`
 	// PCRDigests (hex, 32 bytes each) pin what the peer's vTPM measured of
 	// its boot: the quote's PCR digest must be one of them (`identity`
 	// prints it as vtpm.pcr_digest_hex). Required for an azure-cgpu,
@@ -608,103 +607,6 @@ func (c *PeerVerifierConfig) validate(peer tee.Provider) []error {
 		errs = append(errs, fmt.Errorf("tee.peer.verifier.mode %q: builtin or rats", c.Mode))
 	}
 	return errs
-}
-
-// pcrDigests decodes PCRDigests; a malformed entry is a config error.
-func pcrDigests(hexes []string) ([][]byte, error) {
-	out := make([][]byte, 0, len(hexes))
-	for _, h := range hexes {
-		b, err := hex.DecodeString(strings.TrimSpace(h))
-		if err != nil || len(b) != 32 {
-			return nil, fmt.Errorf("pcr_digests: %q is not a 32-byte hex digest", h)
-		}
-		out = append(out, b)
-	}
-	return out, nil
-}
-
-// GPUPolicyConfig is the operator's word on NVIDIA's per-GPU claims.
-type GPUPolicyConfig struct {
-	AllowSecureBootOff bool     `json:"allow_secure_boot_off,omitempty"`
-	AllowDebug         bool     `json:"allow_debug,omitempty"`
-	AllowUnsignedRIM   bool     `json:"allow_unsigned_rim,omitempty"`
-	HWModels           []string `json:"hw_models,omitempty"`
-	DriverVersions     []string `json:"driver_versions,omitempty"`
-	VBIOSVersions      []string `json:"vbios_versions,omitempty"`
-	// Evaluation says whose evaluation of the GPU's report the verdict
-	// rests on: "nras" (default) takes NVIDIA's signed tokens; "both"
-	// requires them and the verifier's own evaluation of the attestation
-	// report the evidence carries — the chain to NVIDIA's device root,
-	// the report's signature and nonce, the firmware id, and the runtime
-	// measurements against NVIDIA's reference manifests (ADR 0021).
-	// "own" is refused by this build (the manifests' XML signatures are
-	// not verified). With "both", RIMServiceURL and RIMCacheDir say where
-	// the manifests come from and are kept; the NVIDIA roots are pinned in
-	// the binary unless NVIDIADeviceRootPath / NVIDIARIMRootPath name
-	// other PEM files.
-	Evaluation           string `json:"evaluation,omitempty"`
-	RIMServiceURL        string `json:"rim_service_url,omitempty"`
-	RIMCacheDir          string `json:"rim_cache_dir,omitempty"`
-	NVIDIADeviceRootPath string `json:"nvidia_device_root_path,omitempty"`
-	NVIDIARIMRootPath    string `json:"nvidia_rim_root_path,omitempty"`
-	// Revocation says whether the verifier's own evaluation asks NVIDIA's
-	// OCSP responder about the GPU's certificate chain: "ocsp" (the
-	// default under both and own; answers cached a day under
-	// rim_cache_dir) or "off" (unchecked, on the record). OCSPURL
-	// overrides the responder (default http://ocsp.ndis.nvidia.com).
-	Revocation string `json:"revocation,omitempty"`
-	OCSPURL    string `json:"ocsp_url,omitempty"`
-}
-
-func (g *GPUPolicyConfig) policy() tee.GPUClaimsPolicy {
-	if g == nil {
-		return tee.GPUClaimsPolicy{}
-	}
-	return tee.GPUClaimsPolicy{AllowSecureBootOff: g.AllowSecureBootOff, AllowDebug: g.AllowDebug, AllowUnsignedRIM: g.AllowUnsignedRIM,
-		AcceptableHWModels: g.HWModels, AcceptableDriverVersions: g.DriverVersions, AcceptableVBIOSVersions: g.VBIOSVersions}
-}
-
-// validate checks the evaluation named, if any.
-func (g *GPUPolicyConfig) validate() error {
-	if g == nil {
-		return nil
-	}
-	switch g.Evaluation {
-	case "", tee.GPUEvaluationNRAS, tee.GPUEvaluationBoth, tee.GPUEvaluationOwn:
-	default:
-		return fmt.Errorf("gpu_policy.evaluation %q (one of nras, both, own)", g.Evaluation)
-	}
-	switch g.Revocation {
-	case "", tee.GPURevocationOCSP, tee.GPURevocationOff:
-	default:
-		return fmt.Errorf("gpu_policy.revocation %q (one of ocsp, off)", g.Revocation)
-	}
-	if (g.Revocation != "" || g.OCSPURL != "") && (g.Evaluation == "" || g.Evaluation == tee.GPUEvaluationNRAS) {
-		return errors.New("gpu_policy.revocation and ocsp_url apply to the verifier's own evaluation (evaluation both or own)")
-	}
-	return nil
-}
-
-// apply sets the evaluation fields of a verifier config from the policy,
-// reading the root PEM files it names.
-func (g *GPUPolicyConfig) apply(cfg *tee.AzureCGPUVerifierConfig) error {
-	if g == nil {
-		return nil
-	}
-	cfg.GPUEvaluation, cfg.RIMServiceURL, cfg.RIMCacheDir = g.Evaluation, g.RIMServiceURL, g.RIMCacheDir
-	cfg.GPURevocation, cfg.OCSPURL = g.Revocation, g.OCSPURL
-	var err error
-	if g.NVIDIADeviceRootPath != "" {
-		if cfg.NVIDIADeviceRootPEM, err = os.ReadFile(g.NVIDIADeviceRootPath); err != nil {
-			return fmt.Errorf("gpu_policy.nvidia_device_root_path: %w", err)
-		}
-	}
-	if g.NVIDIARIMRootPath != "" {
-		if cfg.NVIDIARIMRootPEM, err = os.ReadFile(g.NVIDIARIMRootPath); err != nil {
-			return fmt.Errorf("gpu_policy.nvidia_rim_root_path: %w", err)
-		}
-	}
-	return nil
 }
 
 // supportedProviders are the TEE backends this build can attest with
@@ -989,7 +891,7 @@ func validateTEE(t TEEConfig) []error {
 	} else {
 		errs = append(errs, t.Peer.Verifier.validate("")...)
 	}
-	if err := t.Peer.GPUPolicy.validate(); err != nil {
+	if err := t.Peer.GPUPolicy.Validate(); err != nil {
 		errs = append(errs, fmt.Errorf("tee.peer.%w", err))
 	}
 	if peer, _ := t.Peer.ProviderKind(); peer != tee.ProviderAzureCGPU && peer != tee.ProviderAzureSEVSNP && (t.Peer.NRASJWKSURL != "" || t.Peer.NRASCacheDir != "" || t.Peer.GPUPolicy != nil ||
@@ -1002,7 +904,7 @@ func validateTEE(t TEEConfig) []error {
 	if peer, _ := t.Peer.ProviderKind(); peer != tee.ProviderAWSSEVSNP && len(t.Peer.CSPIDs) > 0 {
 		errs = append(errs, errors.New("tee.peer.csp_ids applies to an aws-sev-snp peer only (the VLEK's CSP_ID; ADR 0038)"))
 	}
-	if _, err := pcrDigests(t.Peer.PCRDigests); err != nil {
+	if _, err := tee.PCRDigests(t.Peer.PCRDigests); err != nil {
 		errs = append(errs, fmt.Errorf("tee.peer.%w", err))
 	}
 	return errs

@@ -531,15 +531,7 @@ func verifierAnchors(cfg Config) (func(tee.Provider) *tee.VerifierSpec, error) {
 	if err != nil {
 		return nil, err
 	}
-	return func(kind tee.Provider) *tee.VerifierSpec {
-		var anchor *tee.VerifierSpec
-		for i := range specs {
-			if specs[i].Provider == kind {
-				anchor = &specs[i].Spec
-			}
-		}
-		return anchor
-	}, nil
+	return tee.Anchors(specs), nil
 }
 
 // preflightFailover checks, on the audit log as it stands, that this

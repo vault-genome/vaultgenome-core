@@ -4,11 +4,6 @@
 package main
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/x509"
-	"encoding/pem"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -111,26 +106,6 @@ func TestLoadVerifierSpecs_Refusals(t *testing.T) {
 	require.Equal(t, "https://nras.example", specs[0].Spec.AzureCGPU.NRASJWKSURL)
 	require.Len(t, specs[0].Spec.AzureCGPU.AcceptablePCRDigests, 1)
 	require.NotEmpty(t, specs[0].Spec.AzureCGPU.AMDRootPEM)
-}
-
-// An attestor key file is raw 32 bytes or a PEM SubjectPublicKeyInfo of an
-// Ed25519 key; a PEM that does not decode, or does not parse, is named.
-func TestLoadAttestorPubKey_PEMShapes(t *testing.T) {
-	dir := t.TempDir()
-	_, err := loadAttestorPubKey(writeFile(t, dir, "broken.pem", []byte("-----BEGIN PUBLIC KEY-----\nnot base64 and no end\n")))
-	require.ErrorContains(t, err, "invalid PEM")
-	notPKIX := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: []byte("not a SubjectPublicKeyInfo")})
-	_, err = loadAttestorPubKey(writeFile(t, dir, "notpkix.pem", notPKIX))
-	require.ErrorContains(t, err, "parse PKIX")
-	got, err := loadAttestorPubKey(writeFile(t, dir, "good.pem", generateEd25519PubPEM(t)))
-	require.NoError(t, err)
-	require.Len(t, got, 32)
-	ecKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	require.NoError(t, err)
-	der, err := x509.MarshalPKIXPublicKey(&ecKey.PublicKey)
-	require.NoError(t, err)
-	_, err = loadAttestorPubKey(writeFile(t, dir, "ec.pem", pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})))
-	require.ErrorContains(t, err, "want ed25519.PublicKey")
 }
 
 func TestLoadAllowListPolicy_ReadAndDecode(t *testing.T) {

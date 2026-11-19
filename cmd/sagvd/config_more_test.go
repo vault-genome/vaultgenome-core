@@ -96,7 +96,7 @@ func TestValidateTEE_FieldsBelongToTheirProvider(t *testing.T) {
 		"azure-cgpu peer with key":    {peer("azure-cgpu", func(p *PeerTEEConfig) { p.PublicKeyPath = "/k" }), "an Azure confidential GPU VM's report"},
 		"azure-cgpu peer no chain":    {peer("azure-cgpu", func(p *PeerTEEConfig) { p.AMDCertChainPath = "" }), "amd_cert_chain_path required when tee.peer.provider=azure-cgpu"},
 		"azure-cgpu peer with pcs":    {peer("azure-cgpu", func(p *PeerTEEConfig) { p.AcceptableTCBStatuses = []string{"UpToDate"} }), "apply to a gcp-tdx peer only"},
-		"azure-cgpu peer bad policy":  {peer("azure-cgpu", func(p *PeerTEEConfig) { p.GPUPolicy = &GPUPolicyConfig{Evaluation: "trust-me"} }), "tee.peer.gpu_policy.evaluation"},
+		"azure-cgpu peer bad policy":  {peer("azure-cgpu", func(p *PeerTEEConfig) { p.GPUPolicy = &tee.GPUPolicyConfig{Evaluation: "trust-me"} }), "tee.peer.gpu_policy.evaluation"},
 		"azure-cgpu peer bad digests": {peer("azure-cgpu", func(p *PeerTEEConfig) { p.PCRDigests = []string{"zz"} }), "tee.peer.pcr_digests"},
 		// Under Azure's paravisor the launch measurement says nothing of
 		// the OS: a peer of either family names the boots it may run.
@@ -203,16 +203,6 @@ func TestValidate_RemainingRefusals(t *testing.T) {
 func TestTEEConfig_SEVDevice(t *testing.T) {
 	require.Equal(t, DefaultSEVGuestDevice, TEEConfig{}.SEVDevice())
 	require.Equal(t, "/dev/sev-guest-1", TEEConfig{SEVGuestDevice: "/dev/sev-guest-1"}.SEVDevice())
-}
-
-// The GPU claims policy the verifier gets is the operator's, field for
-// field; no policy is the strict default.
-func TestGPUPolicyConfig_Policy(t *testing.T) {
-	var none *GPUPolicyConfig
-	require.Equal(t, tee.GPUClaimsPolicy{}, none.policy())
-	g := &GPUPolicyConfig{AllowSecureBootOff: true, AllowDebug: true, AllowUnsignedRIM: true, HWModels: []string{"GH100"}, DriverVersions: []string{"570.1"}, VBIOSVersions: []string{"96.00"}}
-	require.Equal(t, tee.GPUClaimsPolicy{AllowSecureBootOff: true, AllowDebug: true, AllowUnsignedRIM: true,
-		AcceptableHWModels: []string{"GH100"}, AcceptableDriverVersions: []string{"570.1"}, AcceptableVBIOSVersions: []string{"96.00"}}, g.policy())
 }
 
 // queue.path is a bbolt file of its own (ADR 0026): never the audit log's.
