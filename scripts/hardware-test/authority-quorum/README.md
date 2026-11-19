@@ -66,7 +66,8 @@ hash-pinned runtime. What the five scripts share is in [`lib.sh`](lib.sh).
    longer has it keep — its escrow key of the policy, and the key of
    generation 0 once two newer ones stand — each only on the standby's
    word, under the standby's chip, that it holds a later generation whole.
-   The record of every destruction names that word.
+   The record of every destruction names that word, and is not dated
+   before it.
 6. A holds generation 2 to the whole recipe by `replay` and **answers a
    question from it**. Then **A and R1 are lost at the same moment**: no
    shutdown, the power goes. `run.sh` sees both dead in Google's API and
@@ -166,6 +167,12 @@ answers, token IDs and public halves only.
   (`TestCustodians_TheOperatorsStopAtTwoOfThreeStopsTheRelease`,
   `TestKeeper_NothingIsDestroyedUnderTheOperatorsStop`).
 - **A quarantine.** The policy's quarantine is zero.
+- **One clock.** A destruction is dated by its custodian's clock, and the
+  word it rests on by the standby's. The check that no destruction is
+  dated before its word compares the two; it holds while the two clocks
+  differ by less than the answer takes on its way back — tens of
+  milliseconds between the regions of a run, and here the machines keep
+  their time from one cloud.
 - **A copy changed, not shortened.** In `behind` a record is taken out of a
   custodian's copy. A record written over, and a shares file that is not
   its record's sharing, are exercised by the package tests

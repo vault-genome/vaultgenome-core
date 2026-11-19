@@ -35,12 +35,16 @@ j() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(eval(sy
 # holds <file> <python expression over d>: true when the expression is
 holds() { [ "$(j "$1" "$2")" = True ]; }
 # events <custodian> <python expression>: over k, the kinds on its audit
-# log in order, and gone, the payloads of the keys it destroyed
+# log in order, and gone, the payloads of the keys it destroyed; t(s) is a
+# time of the log, to the nanosecond, as something that compares
 events() { python3 -c 'import json,sys
 e = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
 k = [x["kind"] for x in e]
 gone = [x["payload"] for x in e if x["kind"] == "KEY_SHARE_DESTROYED"]
-print(eval(sys.argv[2], {"k": k, "gone": gone}))' "$(C "$1")/audit-events.jsonl" "$2" 2>/dev/null; }
+def t(s):  # RFC 3339 in UTC; the zeros a fraction ends with are not written
+    assert s.endswith("Z") and s[19] in ".Z", s
+    return (s[:19], int(s[20:-1].ljust(9, "0")) if s[19] == "." else 0)
+print(eval(sys.argv[2], {"k": k, "gone": gone, "t": t}))' "$(C "$1")/audit-events.jsonl" "$2" 2>/dev/null; }
 said() { [ "$(events "$1" "$2")" = True ]; }
 
 LOST="$(cat "$EVIDENCE/lost-with-the-primary.txt" 2>/dev/null)"
@@ -96,6 +100,12 @@ holds "$P/heartbeat-last.json" 'len(d["custody"]["holders"]) == 3 and all(h.get(
 for i in 1 2 3; do
   holds "$(C "$i")/audit-verify.json" 'd["ok"] is True' && said "$i" 'k.count("KEY_SHARE_HELD") == 3 and k.count("CUSTODY_FAULT") == 0' \
     && ok "the audit log of custodian $i verifies offline; on it: three shares held, no fault" || bad "the audit log of custodian $i does not verify, or does not hold three shares without a fault"
+done
+for i in 1 2 3; do
+  # Two clocks: the time of the destruction is that of the custodian, the
+  # time of the word that of the standby (README.md, what it does not show).
+  said "$i" 'all(t(g["destroyed_at"]) >= t(g["standby"]["at"]) for g in gone)' \
+    && ok "custodian $i: no key is on its record as destroyed before the word of the standby it rests on" || bad "custodian $i has a key on its record as destroyed before the word of the standby it rests on"
 done
 for i in $LEFT; do
   if grep -q '\.genome$' "$(C "$i")/copy.txt" 2>/dev/null || [ ! -s "$(C "$i")/copy.txt" ]; then bad "a bundle is in the copy of the outbox of custodian $i, or the copy is not on the record"; else ok "no bundle travelled to custodian $i: its copy holds records and shares"; fi
