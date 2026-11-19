@@ -230,6 +230,7 @@ for _ in $(seq 1 36000); do
     note "to be lost with the primary: $(cat "$VG_H/progress.txt" 2>/dev/null)"
     cp "$VG_H/failover.log" "$OUT/failover.log" 2>/dev/null
     audit_out "$VG_H/xcc-audit.db" "$VG_H/audit.pem" "$KID-audit"
+    certificates "$VG_H/vcek-cache" "$OUT/vcek-cache.txt"
     finish LOST   # the evidence leaves first: this machine gets no other chance
   fi
   if [ "$LOSE" = yes ] && get handoff/lost "$VG_H/lost"; then
@@ -249,6 +250,7 @@ ls "$VG_H/share-keys" > "$OUT/share-keys.txt" 2>&1 || true
 "$VG_BIN/sagvd" identity -config "$VG_H/sagvd.json" > "$OUT/identity-after.json" 2> "$OUT/identity-after.err" || true
 note "escrow key of the policy after the run: $(json "$OUT/identity-after.json" 'd.get("key_escrow_storage")' 2>/dev/null)"
 ls "$COPY" > "$OUT/copy.txt" 2>&1 || true
+certificates "$VG_H/vcek-cache" "$OUT/vcek-cache.txt"
 [ "$TRIMMED" = no ] || note "trimmed copy at the end: $(tr '\n' ' ' < "$OUT/copy.txt")"
 [ ! -s "$OUT/report.json" ] || note "report: status=$(json "$OUT/report.json" 'd["status"]') generation=$(json "$OUT/report.json" 'd["genome"]["generation"] if d.get("genome") else None') share_used=$(json "$OUT/report.json" 'd["custody"].get("share_used") if d.get("custody") else None') error=$(json "$OUT/report.json" 'd.get("error")')"
 

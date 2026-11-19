@@ -131,6 +131,7 @@ generation is one small file.
 | `custodian-N/report.json`, `failover.log` | its part in the failover: trigger, decision, generation, its release, the restore, timings |
 | `custodian-N/audit-events.jsonl`, `audit-kinds.txt`, `audit-verify.json`, `xcc-audit.db`, `audit-public-key.pem` | its audit log — shares held, keys destroyed and the standby's word each rests on, its decision and release — and its offline verification |
 | `custodian-N/share-keys.txt`, `copy.txt` | the keys it has by file name, and what its copy of the outbox holds |
+| `custodian-N/vcek-cache.txt`, `primary/vcek-cache.txt` | the certificates of the chips whose reports the machine verified, each with the time AMD gave it: what a first pass waited for (empty on a simulated chip) |
 | `standby/restore-record.json`, `custody-view.json`, `receipt.json`, `receipt-signed.json` | what the destination says it did; the key it assembled; the receipt and the two releases it names |
 | `standby/restored.sha256`, `answer-restored.json`, `replica.txt` | the restored files, the question answered from them, and what its copy of the outbox holds |
 | `*/steps.txt`, `*/console.log`, `*/system.txt`, `metadata.txt` | the script's own account; the machines |

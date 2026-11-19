@@ -104,6 +104,23 @@ pull_into() { # pull_into <object> <copy> [<names to leave out, a regex>]
   done
 }
 
+# --- the chips' certificates
+#
+# A verifier asks AMD for the certificate of a chip it sees for the first
+# time, and AMD answers bursts with a wait. certificates <directory> <file>
+# lists what a verifier's cache holds, each with the time it arrived: the
+# record then says what a first pass waited for. On a simulated chip there
+# is none, and the list is empty.
+certificates() {
+  python3 - "$1" > "$2" 2>/dev/null <<'PY' || true
+import os, sys, time
+d = sys.argv[1]
+for n in sorted(os.listdir(d)):
+    s = os.stat(os.path.join(d, n))
+    print("%s.%03dZ %d %s" % (time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(s.st_mtime)), int(s.st_mtime * 1000) % 1000, s.st_size, n))
+PY
+}
+
 # --- the chip
 
 # tee_json <workload descriptor>: the `tee` section of a daemon's

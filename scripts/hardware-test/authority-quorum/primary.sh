@@ -145,6 +145,7 @@ for g in 0 1 2; do
 done
 cp "$OUTBOX/heartbeat.json" "$OUT/heartbeat-last.json"
 ls "$OUTBOX" > "$OUT/outbox.txt"
+certificates "$VG_H/vcek-cache" "$OUT/vcek-cache.txt"
 
 if [ "$VG_WHERE" = cloud ]; then
   step "generation 2 held to the whole recipe: replay runs every step from the base, on this chip"
