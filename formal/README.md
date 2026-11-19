@@ -7,16 +7,17 @@ that change between them; `results/` holds the ProVerif 2.05 output, unedited, o
 run; `check_results.py` runs the tool and compares its verdicts, query by query, with that run.
 A change to a protocol that changes a verdict fails `make formal-check` and the `formal` workflow.
 
-Six parts, in this directory: the cross-cloud key release of ADR 0009, 0029, 0010 and 0011
+Seven parts, in this directory: the cross-cloud key release of ADR 0009, 0029, 0010 and 0011
 (eight models), the Return Path handshake of ADR 0014 and 0025 (nine models), the sentinel and
 the failover of ADR 0012 and 0017 (six models), the custody of ADR 0042 — the release of a
 genome key by two of three custodians (eight models) — the word of a custodian, by which each
-of its shares goes to a key of its own (eight models), and the word of the standby, by which a
-custodian destroys no key the standby could still need (six models): forty-five models, 330
-recorded verdicts (`results/proverif-20261118T193911Z.txt`; the runs of 2026-10-22 over the
-first three parts, which claim C45 names, and of 2026-11-18 14:55Z and 17:55Z over the first
-four and the first five are kept beside it, and their 185, 265 and 305 verdicts are in the new
-run line for line).
+of its shares goes to a key of its own (eight models), the word of the standby, by which a
+custodian destroys no key the standby could still need (six models), and the chain a standby
+continues under custodians, as each of them records it (eleven models): fifty-six models, 385
+recorded verdicts (`results/proverif-20261119T141210Z.txt`; the runs of 2026-10-22 over the
+first three parts, which claim C45 names, and of 2026-11-18 14:55Z, 17:55Z and 19:39Z over the
+first four, five and six are kept beside it, and their 185, 265, 305 and 330 verdicts are in
+the new run line for line).
 
 ## The key release: what is modelled, and where it is in the code
 
@@ -213,7 +214,7 @@ destructor at all, and the commitment has none either, so that "one share says n
 "the commitment says nothing" are what the model assumes, as Shamir's and Pedersen's theorems
 give them, and not what it proves; `checkshare` succeeds only for a share of the sharing
 committed to, so the computational assumption under the commitment's binding is idealized too.
-One generation and one sharing: the re-dealing of decision 8 is part seven, with the code that
+One generation and one sharing: the re-dealing of decision 8 is part eight, with the code that
 does it. Not modelled here: the receipt and its confirmation (part one's), the word a custodian
 gives the sentinel that it holds its share (part five), the rule for custodians whose copies of
 the outbox differ (one generation here), the custodians' heartbeats.
@@ -414,14 +415,76 @@ shares in the standby's place: the standby is named to a custodian by its endpoi
 measurement for both (ADR 0042, the limit "what the standby's word is held to", and question 14
 for the review: a key made on the standby's chip, named by the policy).
 
+## The chain a standby continues, under custodians: what is modelled, and where it is in the code
+
+After a failover the standby goes on by itself (ADR 0041); under custodians its own sentinel
+deals every new key to them in shares, and each custodian records, by itself and on its own
+log, the generation with which the chain is continued. These models were written before the
+code of that record (ADR 0042's plan, the step after the first runs on hardware); the right
+column names what each line models, and the code where it is in the tree already.
+
+| In the model | In ADR 0041, ADR 0042 and the code |
+|---|---|
+| The policy names the primary's sentinel and chip, the standby's chip, and the standby's own sentinel under a key of its own | `failover.Policy`: `standby.sentinel` (ADR 0041) beside `custody` (ADR 0042, decision 7); a policy that gives both sentinels one key is refused (`validateStandbySentinel`) |
+| A sentinel's record names the key it is signed under, and the chip quotes over the record | `sentinel.verify` holds a record's `sentinel` to the pinned key's ID; `AttestRecord` (ADR 0017) |
+| The standby's sentinel seals the generation after the one released — the parent is the released bundle — and deals its key to the custodians in shares | `acpctl sentinel watch --parent` on the standby (ADR 0041); the sealing in shares of part four |
+| A custodian that decided the failover holds the record that continues the chain to the key the policy names for the standby's sentinel, to the report of the standby's chip at the pinned measurement, and to the parent it decided for | `failover.FindContinuation` (ADR 0041); the record is `CHAIN_CONTINUED` |
+| Its own share of that generation a custodian takes, or reports as one it could not take, as of every generation: the record of the chain does not wait for it, so every custodian names the same generation | parts four and five; `failover.Keeper` |
+| The standby's sentinel has an earlier chain under the same key, on another parent; a machine of the standby's image that is not the standby seals a generation of its own on the same parent; a genuine chip the policy does not name quotes anything | a machine that was a primary before; the limit "what a measurement covers" (C53, C54) |
+
+Abstractions, beside those of part four: the failover ends here at the custodian's decision —
+the release and the receipt are part one's and part four's, and that a continuation is recorded
+only from a restore the custodian's own log confirms is the code's check, not the model's; the
+shares go to the custodians' escrow keys (the keys of their words are part five), and that the
+generation is dealt to the policy's custodians — which a custodian holds every generation to
+— is not modelled again here; one continuation. What is assumed of a chip at the pinned
+measurement is what part three assumes of the primary's.
+
+| | Query | Reads |
+|---|---|---|
+| **G2** | `attacker(kg2)` | the key of the generation the standby's sentinel sealed stays secret |
+| **K1** | `ContinuedBy(i, ser, g, p, cm) ⇒ PolicyIssued(ser)` | every continuation a custodian records is under a policy the operator issued |
+| **K2** | `ContinuedBy(i, ser, g, p, cm) ⇒ StandbySealed(g, p, cm)` | it is a generation the standby's sentinel sealed on its chip: that generation, on that parent, under that commitment |
+| **K3** | `ContinuedBy(i, ser, g, p, cm) ⇒ DecidedOn(i, ser, p)` | it follows the bundle that custodian decided the failover for |
+| **L** | `Went(ok)` unreachable — expected false | a continuation is recorded, so the other verdicts are not true of an empty model |
+
+## The verdicts: the models of the continued chain
+
+| model | what changes | G2 | K1 | K2 | K3 | L |
+|---|---|---|---|---|---|---|
+| `continued-base.pv` | the record as each custodian holds it | true | true | true | true | false |
+| `continued-primary-compromised.pv` | the primary is the attacker's: its seed, and its chip's quotes over anything | true | true | true | true | false |
+| `continued-primary-compromised-one-image.pv` | the same, and the standby is a machine of the primary's image: one measurement, two sentinel keys | true | true | true | true | false |
+| `continued-primary-compromised-one-key.pv` | the same, and the policy gives both sentinels one key (the alternative ADR 0041 refuses) | true | true | **false** | true | false |
+| `continued-standby-seed-leaked.pv` | the standby sentinel's seed has leaked and is used off the chip | true | true | true | true | false |
+| `continued-standby-seed-leaked-nochip.pv` | the same, and a custodian asks no chip's report on the record | true | true | **false** | true | false |
+| `continued-tee-key-leaked.pv` | the chips' attestation key has leaked | true | true | true | true | false |
+| `continued-seed-and-tee-key-leaked.pv` | the seed and the chips' key have both leaked | true | true | **false** | true | false |
+| `continued-parent-not-checked.pv` | a custodian does not hold the record's parent to the bundle it decided for (the alternative this part refuses) | true | true | true | **false** | false |
+| `continued-one-custodian-compromised.pv` | custodian three's escrow key is the attacker's | true | true | true | true | false |
+| `continued-two-custodians-compromised.pv` | custodians two and three's escrow keys are the attacker's | **false** | true | true | true | false |
+
+What they say. A record is the standby sentinel's when two things hold together: the signature
+under the key the policy names for it, which the record itself names, and the report of the
+standby's chip over that record. With the seed stolen and used off the chip, K2 holds; it falls
+when the report is not asked for. With the chips' key leaked it holds; it falls when the seed
+is stolen too. A primary in the attacker's hands — its seed, its chip's quotes — continues
+nothing, also when the standby is a machine of the same image and attests the measurement the
+primary does: only the key says which of them sealed a record. Given one key for both it does
+(`continued-primary-compromised-one-key.pv`), which is why a policy may not give them one. The
+parent ties a continuation to the failover a custodian carried out: unchecked, an earlier chain
+under the standby sentinel's key is recorded as the continuation
+(`continued-parent-not-checked.pv`, K3). And the new key is as secret as part four's: one
+custodian in the attacker's hands learns nothing of it, two learn it.
+
 ## Reproduce
 
 ProVerif 2.05 on PATH, or `PROVERIF=/path/to/proverif` (built from
 `https://proverif.inria.fr/proverif2.05.tar.gz`, sha256
 `4871f53c32ab4a04669a060c4886ba5d9080496963fb980a9a62d2c429ceabc4`, with `./build -nointeract`,
 which needs only an OCaml compiler; on the machine of the recorded run the models of parts one
-to three take under a minute, those of part four under four and those of parts five and six
-seconds):
+to three take under a minute, those of part four under four and those of parts five, six and
+seven seconds):
 
     make formal-check        # the models are what gen.py writes; the verdicts are the recorded ones
     make formal              # a new recorded run in formal/results/

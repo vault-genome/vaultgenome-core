@@ -129,9 +129,21 @@ given release can still open.
   read only when it is as long as its record says — one still arriving
   is not read at every question — once however many ask at a time, and
   not under the lock the restore loop takes.
+- **The chain a standby continues under custodians, modelled before it
+  is built** (ADR 0042, step 9a; ADR 0041): eleven more models and
+  fifty-five verdicts (`formal/README.md`, part seven; the recorded run
+  is now of fifty-six models and 385 verdicts). After a failover the
+  standby's own sentinel deals each new key to the custodians, and each
+  custodian records the generation that continues the chain. That record
+  is the standby sentinel's on two things together — the signature under
+  the key the policy names for it, and the standby chip's report over
+  the record — and its parent ties it to the failover the custodian
+  carried out. A primary in an attacker's hands continues nothing, also
+  when the standby is a machine of its own image. The models show each
+  of the three checks to be needed; the code of the record comes next.
 - **The word of the standby, modelled before it is built** (ADR 0042,
   step 6, decision 9): six more models and twenty-five verdicts
-  (`formal/README.md`, part six; the recorded run is now of forty-five
+  (`formal/README.md`, part six; the recorded run was then of forty-five
   models and 330 verdicts). A custodian destroys the key a share was
   dealt to only when the standby holds a later generation whole; it asks
   the standby under its own signature and with a number of its own, and
