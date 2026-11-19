@@ -139,8 +139,25 @@ wait_obj() {
     sleep 10
   done
 }
-# progress <custodian> <field>: one number of what that custodian last said of its record
-progress() { gcloud storage cat "gs://$BUCKET/progress/custodian-$1.txt" --project "$PROJECT" 2>/dev/null | sed -n "s/.*$2=\([0-9]*\).*/\1/p" | head -1; }
+# said <custodian>: what that custodian last said of its record — shares
+# held, keys destroyed, the records of its copy. The custodian writes the
+# object anew every cycle, and `gcloud storage cat` looks an object up and
+# then downloads the generation it found: a read that falls on a rewrite
+# finds that generation gone. So it is read again; a read that still fails
+# says so, and why.
+said() {
+  local try line
+  for try in 1 2 3 4 5; do
+    if line="$(gcloud storage cat "gs://$BUCKET/progress/custodian-$1.txt" --project "$PROJECT" 2>"$BUILD/said.err")" && [ -n "$line" ]; then
+      printf '%s\n' "$line"; return 0
+    fi
+    [ "$try" = 5 ] || sleep 2
+  done
+  printf 'not read in %s tries: %s\n' "$try" "$(tr -s '\n ' '  ' < "$BUILD/said.err" | cut -c1-240)"
+  return 1
+}
+# progress <custodian> <field>: one number of that
+progress() { said "$1" | sed -n "s/.*$2=\([0-9]*\).*/\1/p" | head -1; }
 collect() {
   mkdir -p "$EVIDENCE/$1"
   if fetch "out/$1.tgz" "$BUILD/$1.tgz"; then tar -C "$EVIDENCE/$1" -xzf "$BUILD/$1.tgz" || true; fi
@@ -278,12 +295,12 @@ else
   for i in 2 3; do
     deadline=$(( $(date +%s) + 600 ))
     until [ "$(progress "$i" destroyed)" -ge 2 ] 2>/dev/null; do
-      [ "$(date +%s)" -lt "$deadline" ] || { log "   TIMEOUT: custodian $i destroyed $(progress "$i" destroyed) keys"; exit 1; }
+      [ "$(date +%s)" -lt "$deadline" ] || { log "   TIMEOUT: custodian $i has not destroyed two keys; it last said: $(said "$i")"; exit 1; }
       sleep 10
     done
   done
 fi
-for i in 1 2 3; do log "   custodian $i: $(gcloud storage cat "gs://$BUCKET/progress/custodian-$i.txt" --project "$PROJECT" 2>/dev/null)"; done
+for i in 1 2 3; do log "   custodian $i: $(said "$i")"; done
 
 log "== 7. the primary is lost, and with it custodian(s) $LOST_WITH — at the same moment; seen dead in Google's API, then deleted, on the record"
 say handoff/lose-now now
