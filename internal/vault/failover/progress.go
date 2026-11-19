@@ -65,7 +65,7 @@ func ReadProgress(p Policy, events []audit_event.AuditEvent) (Progress, error) {
 		switch {
 		case !bytes.Equal(d.PolicySHA256, p.Digest()):
 			return Progress{}, fmt.Errorf("failover: policy serial %d already carried out a failover (audit event %s) as another policy than this one; moving again needs a new policy", p.Serial, e.EventID)
-		case d.DecisionID.IsZero() || d.Generation == nil:
+		case d.DecisionID.IsZero() || (d.Generation == nil && p.Custody == nil):
 			return Progress{}, fmt.Errorf("failover: audit event %s records a failover without its decision ID or its generation", e.EventID)
 		case pr.Spent():
 			return Progress{}, fmt.Errorf("failover: the audit log holds two failovers under policy serial %d (%s and audit event %s)", p.Serial, pr.DecisionID, e.EventID)
@@ -94,9 +94,16 @@ func ReadProgress(p Policy, events []audit_event.AuditEvent) (Progress, error) {
 		if c.DecisionID != pr.DecisionID {
 			continue
 		}
-		if c.Generation != *decided.Generation || c.BundleSHA256 != decided.BundleSHA256 {
+		switch {
+		case decided.Generation != nil && (c.Generation != *decided.Generation || c.BundleSHA256 != decided.BundleSHA256):
 			return Progress{}, fmt.Errorf("failover: audit event %s confirms the restore of generation %d (%s); decision %s was to restore generation %d (%s)",
 				e.EventID, c.Generation, c.BundleSHA256, pr.DecisionID, *decided.Generation, decided.BundleSHA256)
+		case pr.Released != nil && (pr.Released.Generation != c.Generation || pr.Released.BundleSHA256 != c.BundleSHA256):
+			// A custodian's decision names no generation — the standby names
+			// the key it assembles, and the custodian vouches for it after —
+			// so what was restored is what the restore's own record says: once.
+			return Progress{}, fmt.Errorf("failover: audit event %s confirms the restore of generation %d (%s) under decision %s, which the log already holds as the restore of generation %d (%s)",
+				e.EventID, c.Generation, c.BundleSHA256, pr.DecisionID, pr.Released.Generation, pr.Released.BundleSHA256)
 		}
 		pr.Released = &Released{DecisionID: pr.DecisionID, Generation: c.Generation, BundleSHA256: c.BundleSHA256, RestoredAt: c.RestoredAt}
 	}

@@ -298,6 +298,28 @@ func TestFailoverCmd_ACustodianAmongCustodiansInOtherClouds(t *testing.T) {
 	require.EqualValues(t, 2, w.Index)
 }
 
+// A policy that names the standby's own sentinel beside the custodians
+// (ADR 0041 with ADR 0042): a custodian's record of the chain the standby
+// continues is in internal/vault/failover, and this command does not go on
+// with it yet. It says so before it watches anything, and records nothing.
+func TestFailoverCmd_ACustodianDoesNotGoOnYet(t *testing.T) {
+	f := newFailoverFixture(t)
+	f.asCustodianHost(t)
+	f.standbySentinel = &failover.StandbySentinel{PublicKey: generateEd25519PubRaw(t), Measurements: []string{makeMeasurementHex(0x55)}, AttestorPublicKey: generateEd25519PubRaw(t)}
+	policy := f.custodyPolicyWith(t, "failover-custody-goes-on.json", f.mine(t, 2))
+	require.True(t, f.readPolicy(t, policy).ContinuesChain())
+	standbyOutbox := filepath.Join(f.dir, "standby-outbox")
+	require.NoError(t, os.MkdirAll(standbyOutbox, 0o755))
+
+	// The standby's outbox is asked for under such a policy, as of one authority.
+	_, err := runFailoverCmd(context.Background(), []string{"-config", f.cfgPath, "-policy", policy, "-outbox", f.outbox})
+	require.ErrorContains(t, err, "-standby-outbox required")
+	_, err = runFailoverCmd(context.Background(), []string{"-config", f.cfgPath, "-policy", policy, "-outbox", f.outbox, "-standby-outbox", standbyOutbox})
+	require.ErrorContains(t, err, "as a custodian this command carries out the failover and does not go on after it yet (ADR 0042, step 9a)")
+	_, err = os.Stat(f.cfg.CrossCloud.Custody.KeysDir)
+	require.True(t, os.IsNotExist(err), "a refused custodian made no keys")
+}
+
 // The custodian answers under the certificate its configuration names,
 // when it names one.
 func TestFailoverCmd_ACustodianAnswersUnderItsCertificate(t *testing.T) {

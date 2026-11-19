@@ -59,15 +59,11 @@ type StandbyReader interface {
 // custodians: nil under a policy of one authority, the custodian whose
 // shares are encapsulated to escrowKey under a policy that names
 // custodians — and the reason this authority cannot carry such a policy
-// out, when it is none of them, when that custodian signs under another
-// key than signingKeyID, or when the policy asks of custodians what this
-// build does not do yet.
+// out, when it is none of them or when that custodian signs under another
+// key than signingKeyID.
 func (p Policy) CustodianFor(escrowKey escrow.PublicKey, signingKeyID ids.KeyID) (*Custodian, error) {
 	if p.Custody == nil {
 		return nil, nil
-	}
-	if p.ContinuesChain() {
-		return nil, fmt.Errorf("failover: policy serial %d names custodians and the standby's own sentinel; the custodians' record of the chain a standby continues is a later step of ADR 0042's plan, and this build carries out the failover only", p.Serial)
 	}
 	m, err := p.custodianOf(escrowKey, signingKeyID)
 	if err != nil {

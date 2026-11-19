@@ -110,6 +110,17 @@ type KeeperConfig struct {
 	// everything or refuses a standby of that kind at that measurement,
 	// and why. While it does, no key is destroyed.
 	Stop func(kind tee.Provider, measurement []byte) (bool, string, error)
+	// Continued makes this the keeper of the chain the standby continues
+	// after this policy's failover (ADR 0041; ADR 0042, step 9a). Outbox is
+	// then this custodian's copy of the standby's own outbox, the sentinel
+	// whose shares are tended is the standby's own, as the policy names it,
+	// and Primary verifies the reports of the standby's TEE on that
+	// sentinel's records: they count only at a measurement the policy pins
+	// for it. Such a keeper destroys no key — until a new policy names a
+	// standby there is none to say it holds a later generation whole — and
+	// needs neither Standby and StandbyVerifier nor Stop. Its first word to
+	// the standby's sentinel offers a key no word offered before.
+	Continued bool
 	// Acts runs whatever changes this custodian's log, its keys or its
 	// word: one such thing at a time, and none once the custodian has
 	// left its shares for a failover — then it returns an error and act
@@ -198,6 +209,9 @@ type Keeper struct {
 	// clock, and waiting why nothing that is due was destroyed: said once.
 	nextAsk time.Time
 	waiting string
+	// offered says that this keeper of a standby's chain has made the key
+	// its first word offers.
+	offered bool
 
 	// chain is the sentinel's generations as this custodian's copy of the
 	// outbox held them when the sentinel's last link was chainLast and
@@ -223,13 +237,17 @@ func NewKeeper(cfg KeeperConfig) (*Keeper, error) {
 	switch {
 	case cfg.Outbox == "" || cfg.Keys == nil || cfg.Sign == nil || cfg.Chip == nil || cfg.ChipKind == "" || cfg.Clock == nil || cfg.Journal == nil:
 		return nil, errors.New("failover: a custodian's outbox, keys, signing key, TEE, clock and audit log required")
-	case cfg.Standby == nil || cfg.StandbyVerifier == nil || cfg.Stop == nil:
+	case !cfg.Continued && (cfg.Standby == nil || cfg.StandbyVerifier == nil || cfg.Stop == nil):
 		return nil, errors.New("failover: a custodian destroys a key on the standby's word and under the operator's stop: the way to the standby, a verifier for its TEE and the stop list required")
 	case cfg.AskStandbyEvery < 0:
 		return nil, errors.New("failover: the time between two questions to the standby must not be negative")
 	case cfg.Policy.Custody == nil:
 		return nil, fmt.Errorf("failover: policy serial %d names no custodians", cfg.Policy.Serial)
-	case cfg.Policy.PinsPrimary() && cfg.Primary == nil:
+	case cfg.Continued && !cfg.Policy.ContinuesChain():
+		return nil, fmt.Errorf("failover: policy serial %d names no standby sentinel: there is no chain of the standby's for a custodian to tend", cfg.Policy.Serial)
+	case cfg.Continued && cfg.Primary == nil:
+		return nil, fmt.Errorf("failover: the records of the standby's sentinel count only with the report of the standby's %s TEE, and no verifier for it was given", cfg.Policy.Standby.Kind)
+	case !cfg.Continued && cfg.Policy.PinsPrimary() && cfg.Primary == nil:
 		return nil, fmt.Errorf("failover: the policy pins the primary's %s TEE, and no verifier for it was given", cfg.Policy.Primary.Kind)
 	}
 	me, err := cfg.Policy.custodianOf(cfg.Keys.Standing().Public, cfg.SigningKeyID)
@@ -256,6 +274,9 @@ func NewKeeper(cfg KeeperConfig) (*Keeper, error) {
 		}
 	}
 	pub, sid := cfg.Policy.Sentinel()
+	if cfg.Continued {
+		pub, sid, _ = cfg.Policy.StandbySentinel()
+	}
 	k := &Keeper{
 		cfg: cfg, me: me, sid: sid, pub: pub,
 		log:  cfg.Log.With(slog.Uint64("policy_serial", cfg.Policy.Serial), slog.Uint64("custodian", uint64(me.Index))),
@@ -469,6 +490,12 @@ func (k *Keeper) unfinished(now time.Time) []entry {
 // under, for its copy of the outbox may have lost the record that dealt
 // to it.
 func (k *Keeper) due(ctx context.Context, trusted []sentinel.SealRecord, from uint64) ([]entry, error) {
+	if k.cfg.Continued {
+		// After a failover no key is destroyed: the standby is the primary
+		// now, and no machine is named to say it holds a later generation
+		// whole.
+		return nil, nil
+	}
 	now := k.now()
 	keys := k.outlived(trusted, from, now)
 	if len(keys) == 0 {
@@ -645,6 +672,11 @@ func (k *Keeper) record(entries []entry) error {
 func (k *Keeper) trusted() ([]sentinel.SealRecord, time.Time, error) {
 	p := k.cfg.Policy
 	attested := func(rec attestedRecord) bool {
+		if k.cfg.Continued {
+			// The standby's own sentinel is always pinned to its chip.
+			m, err := rec.Attested(k.cfg.Primary)
+			return err == nil && p.StandbySentinelAllows(m)
+		}
 		if !p.PinsPrimary() {
 			return true
 		}
@@ -911,12 +943,20 @@ func (k *Keeper) say(trusted []sentinel.SealRecord, from uint64) error {
 		tag, ok := k.dealtTo(rec)
 		used = used || (ok && tag == next.Tag)
 	}
+	// The first word to the standby's sentinel offers a key no word offered
+	// before. The newest key of the store was offered to the primary's
+	// sentinel, which may have dealt a generation to it whose record never
+	// reached this custodian: a key is for one share.
+	if k.cfg.Continued && !k.offered && len(k.held) == 0 {
+		used = true
+	}
 	if used {
 		var err error
 		if next, err = k.cfg.Keys.Make(k.cfg.Keys.Standing().Public.Suite()); err != nil {
 			return err
 		}
 	}
+	k.offered = true
 	pemBytes, err := escrow.PublicPEM(next.Public)
 	w := sentinel.Word{
 		PolicySerial: k.cfg.Policy.Serial, PolicySHA256: hex.EncodeToString(k.cfg.Policy.Digest()), Sentinel: k.sid,

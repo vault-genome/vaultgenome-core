@@ -137,6 +137,12 @@ func runFailoverCmd(ctx context.Context, args []string) (int, error) {
 	if err != nil {
 		return failoverExitFailed, err
 	}
+	if me != nil && pol.ContinuesChain() {
+		// A custodian's record of the chain a standby continues, and its
+		// keeper of the standby's generations, are in internal/vault/failover
+		// (ADR 0042, step 9a); this command does not go on with them yet.
+		return failoverExitFailed, fmt.Errorf("failover: policy serial %d names custodians and the standby's own sentinel; as a custodian this command carries out the failover and does not go on after it yet (ADR 0042, step 9a)", pol.Serial)
+	}
 	var custodianKeys *failover.CustodianKeys
 	switch {
 	case me != nil:

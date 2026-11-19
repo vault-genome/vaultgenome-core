@@ -231,6 +231,12 @@ func (q *quorum) resign(edit func(p *Policy)) {
 
 // executorWith is executor with the wiring edited first.
 func (q *quorum) executorWith(i int, wait time.Duration, edit func(*Config)) (*Executor, error) {
+	return New(q.config(i, wait, edit))
+}
+
+// config is custodian i's wiring as `sagvd failover` would make it on its
+// host, with edit applied.
+func (q *quorum) config(i int, wait time.Duration, edit func(*Config)) Config {
 	c := q.custodians[i-1]
 	registry, err := tee.NewRegistry([]tee.RegistrySpec{{Provider: tee.ProviderSimulated, Spec: tee.VerifierSpec{
 		Provider: tee.ProviderSimulated, ExpectedMeasurement: q.standby.Measurement(), AttestorPubKey: q.standby.PublicKey()}}})
@@ -257,7 +263,7 @@ func (q *quorum) executorWith(i int, wait time.Duration, edit func(*Config)) (*E
 	if edit != nil {
 		edit(&cfg)
 	}
-	return New(cfg)
+	return cfg
 }
 
 // store is the custodian's keys behind the escrow key it has now: a
@@ -797,19 +803,23 @@ func TestCustodians_WhoMayCarryOutACustodyPolicy(t *testing.T) {
 		t.Fatalf("a custodian without a reader of the standby: %v", err)
 	}
 
-	// The custodians' record of a chain the standby continues is a later step.
+	// A policy that names the standby's own sentinel beside the custodians
+	// is a custodian's to carry out as well: after the failover it records
+	// the chain the standby continues (step 9a, custodian_continue_test.go).
 	p := q.pol
 	p.Schema, p.Signature = "", nil
 	standbySentinel, _ := operatorKey(t)
 	p.Standby.Sentinel = &StandbySentinel{PublicKey: standbySentinel.Bytes, Measurements: p.Standby.Measurements, AttestorPublicKey: standbySentinel.Bytes}
 	q.pol, err = Sign(p, q.operator)
 	must(t, err)
-	if _, err := q.executor(2, time.Second); err == nil || !strings.Contains(err.Error(), "names custodians and the standby's own sentinel") {
-		t.Fatalf("custodians under a policy that names the standby's sentinel: %v", err)
+	ex, err = q.executor(2, time.Second)
+	must(t, err)
+	if ex.me == nil || ex.me.Index != 2 || !ex.cfg.Policy.ContinuesChain() {
+		t.Fatalf("custodian two under a policy that names the standby's sentinel is wired as %+v", ex.me)
 	}
 	for _, c := range q.custodians {
 		if n := len(c.audit.Events()); n != 0 {
-			t.Fatalf("%d audit events: a refusal recorded something", n)
+			t.Fatalf("%d audit events: wiring an executor recorded something", n)
 		}
 	}
 }

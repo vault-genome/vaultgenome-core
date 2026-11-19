@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"slices"
 	"time"
@@ -27,6 +28,9 @@ import (
 // sentinel, the release authority reads the standby's outbox and records
 // the generation that continues the chain (CHAIN_CONTINUED). It releases
 // nothing for it: the record says what the authority saw and checked.
+// Under a policy that names custodians as well, each custodian that
+// carried the failover out does the same, by itself and on its own log
+// (ADR 0042, step 9a).
 
 // ContinuesChain reports whether the policy names the standby's own
 // sentinel, and so has a chain for the authority to record after a
@@ -90,6 +94,57 @@ type Continuation struct {
 // earlier chain under the same key, or a later generation that arrived
 // first, is not what the authority waits for.
 func FindContinuation(outbox string, p Policy, released Released, escrowTag string, verifier tee.Verifier) (*Continuation, *sentinel.Rejected, error) {
+	return findContinuation(outbox, p, released, verifier, func(rec sentinel.SealRecord) (bool, error) {
+		_, env, err := sentinel.CheckGenome(outbox, rec)
+		if err == nil && env.EscrowKey != escrowTag {
+			err = fmt.Errorf("its key is escrowed to %s, not to this authority's %s", env.EscrowKey, escrowTag)
+		}
+		return false, err
+	})
+}
+
+// FindCustodianContinuation is FindContinuation as a custodian reads its
+// copy of the standby's outbox (ADR 0042, step 9a). The record is held to
+// the same: the standby sentinel's key, the released bundle as its parent,
+// the report of the standby's TEE at a measurement the policy pins. And in
+// place of one authority's escrow envelope, the generation's key must be
+// held in shares dealt to the policy's custodians — each to that
+// custodian's escrow key in the policy or to the key a word of its own
+// offers, the word beside the share and addressed to the standby's
+// sentinel (verifiers verify the reports on those words).
+//
+// Whether this custodian can open its own share is not asked here: it
+// takes that share, or records that it could not, as it does of every
+// generation (Keeper), and the record of the chain does not wait for it —
+// every custodian names the same generation. A custodian's copy holds the
+// records and the shares, not the bundles: the bundle is not looked for.
+// Shares that have not reached the copy yet are waited for, as a record is.
+func FindCustodianContinuation(outbox string, p Policy, released Released, verifiers CustodianVerifiers, verifier tee.Verifier) (*Continuation, *sentinel.Rejected, error) {
+	if p.Custody == nil {
+		return nil, nil, fmt.Errorf("failover: policy serial %d names no custodians", p.Serial)
+	}
+	_, sid, _ := p.StandbySentinel()
+	return findContinuation(outbox, p, released, verifier, func(rec sentinel.SealRecord) (bool, error) {
+		if rec.Custody == nil {
+			return false, errors.New("its key is escrowed to one authority, not held in shares by the policy's custodians")
+		}
+		doc, err := sentinel.CheckShares(outbox, rec)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			return true, nil
+		case err != nil:
+			return false, err
+		}
+		return false, p.custodyMatches(rec.Custody, doc, sid, verifiers)
+	})
+}
+
+// findContinuation reads the record that can continue the chain and holds
+// it to what does not depend on who reads it: the standby sentinel's key,
+// the generation, the parent, the chip. held then says whether the
+// generation's key is held as the reader needs it — or, with wait, that
+// what would say so has not arrived yet.
+func findContinuation(outbox string, p Policy, released Released, verifier tee.Verifier, held func(sentinel.SealRecord) (wait bool, err error)) (*Continuation, *sentinel.Rejected, error) {
 	pub, _, ok := p.StandbySentinel()
 	if !ok {
 		return nil, nil, errors.New("failover: the policy names no standby sentinel")
@@ -114,11 +169,11 @@ func FindContinuation(outbox string, p Policy, released Released, escrowTag stri
 	if err != nil {
 		return setAside(err.Error())
 	}
-	_, env, err := sentinel.CheckGenome(outbox, rec)
-	if err == nil && env.EscrowKey != escrowTag {
-		err = fmt.Errorf("its key is escrowed to %s, not to this authority's %s", env.EscrowKey, escrowTag)
-	}
-	if err != nil {
+	wait, err := held(rec)
+	switch {
+	case wait:
+		return nil, nil, nil
+	case err != nil:
 		return setAside(err.Error())
 	}
 	sum := sha256.Sum256(raw)
@@ -273,11 +328,21 @@ func (e *Executor) Continue(ctx context.Context, released Released) (Continuatio
 	case released.DecisionID.IsZero():
 		return ContinuationReport{}, errors.New("failover: there is no confirmed restore for the standby to go on from")
 	}
-	tag := escrow.KeyTag(e.cfg.Escrow.PublicKey())
+	// One authority looks for a generation escrowed to it; a custodian, for
+	// one dealt to the policy's custodians.
+	find := func() (*Continuation, *sentinel.Rejected, error) {
+		return FindCustodianContinuation(e.cfg.StandbyOutbox, p, released, e.cfg.Custodian.Verifiers, e.cfg.StandbySentinel)
+	}
+	if e.me == nil {
+		tag := escrow.KeyTag(e.cfg.Escrow.PublicKey())
+		find = func() (*Continuation, *sentinel.Rejected, error) {
+			return FindContinuation(e.cfg.StandbyOutbox, p, released, tag, e.cfg.StandbySentinel)
+		}
+	}
 	var setAside []sentinel.Rejected
 	seen := map[string]bool{}
 	for {
-		c, rejected, err := FindContinuation(e.cfg.StandbyOutbox, p, released, tag, e.cfg.StandbySentinel)
+		c, rejected, err := find()
 		if err != nil {
 			return ContinuationReport{}, err
 		}
