@@ -536,13 +536,26 @@ Six things about a custodian's keys are the operator's to decide:
   generations before it for longer, and under `--quarantine` keeps every
   key until the copy shows a generation older than the quarantine. It
   is also keys kept longer than the policy meant.
-- **A new policy begins at the escrow keys.** A custodian's word is given
-  under one policy, so a sentinel started under the next holds none at
-  first. A share it deals to an escrow key the custodian has destroyed
-  cannot be taken; the custodian says so in its word, and the sentinel
-  seals the state anew to the key that word names. That costs one
-  generation and needs no person. Start the custodians under the new
-  policy before the sentinel and it does not happen.
+- **A new policy keeps what was sealed, and begins at the escrow keys.**
+  What the sentinel sealed under the policy before stays the custodians'
+  to release under the new one, for as long as the new policy names the
+  same machines: the word beside each share is held to the custodian the
+  new policy names in that place, whichever of your policies it was
+  given under. Put another machine in a custodian's place and that
+  machine cannot take the shares dealt to the first one's keys. It says
+  so (`CUSTODY_FAULT`), and the sentinel seals the state anew for the
+  set the policy names now. That costs one generation and needs no
+  person; until that generation is dealt, a failover under the new
+  policy releases nothing sealed before. So change a custodian with the
+  primary alive, and one at a time.
+
+  A custodian's word to a sentinel is given under one policy, so a
+  sentinel started under the next holds none at first. A share it deals
+  to an escrow key the custodian has destroyed cannot be taken; the
+  custodian says so in its word, and the sentinel seals the state anew
+  to the key that word names. That costs one generation too. Start the
+  custodians under the new policy before the sentinel and it does not
+  happen.
 - **After a failover, sign the next policy.** Until a policy names the
   next standby, the custodians destroy no key of the generations sealed
   after the failover. That is right — there is no standby whose word a

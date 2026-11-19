@@ -352,3 +352,52 @@ type refusingChip struct{}
 
 func (refusingChip) Quote(tee.Nonce) (tee.Evidence, error) { return nil, errors.New("no quote") }
 func (refusingChip) Measurement() tee.Measurement          { return nil }
+
+// A word that stands beside a share already dealt is held to the
+// custodian the policy names, under whichever of the operator's policies
+// it was given (WordCheck.Earlier): what the sentinel sealed under one
+// policy is still its custodians' to release under the next. A sentinel
+// that asks takes a word under its own policy only. And Earlier loosens
+// nothing else: not the policy when the serial is this one, not a later
+// serial, not the signature, not the chip.
+func TestWordUnderAnEarlierPolicy(t *testing.T) {
+	r := newWordRig(t)
+	given := r.said(r.word()) // under serial 7
+
+	next := r.check // the operator's next policy: the same custodian, the same sentinel
+	next.PolicySerial, next.PolicySHA256 = 8, strings.Repeat("cd", 32)
+	if _, _, err := ParseWord(given, next); err == nil || !strings.Contains(err.Error(), "the word is under policy serial 7") {
+		t.Fatalf("a sentinel under serial 8 took a word under serial 7: %v", err)
+	}
+	next.Earlier = true
+	w, offered, err := ParseWord(given, next)
+	must(t, err)
+	if w.PolicySerial != 7 || offered.IsZero() {
+		t.Fatalf("the word beside a share, under the next policy: %+v", w)
+	}
+
+	another, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+	must(t, err)
+	otherChip, err := tee.NewSimulated([]byte("another-image"), bytes.Repeat([]byte{0x33}, 32))
+	must(t, err)
+	cases := map[string]struct {
+		edit func(*WordCheck)
+		want string
+	}{
+		"this serial, another policy":              {func(c *WordCheck) { c.PolicySerial = 7 }, "the word is under policy serial 7"},
+		"a serial after the policy's":              {func(c *WordCheck) { c.PolicySerial = 6 }, "the word is under policy serial 7"},
+		"another machine in the custodian's place": {func(c *WordCheck) { c.Key = another.Public() }, "the word names the signing key"},
+		"another sentinel":                         {func(c *WordCheck) { c.Sentinel = "sentinel-0000000000000000" }, "the word speaks of the generations of"},
+		"another place":                            {func(c *WordCheck) { c.Index = 1 }, "the word is custodian 2's"},
+		"a measurement the policy does not pin":    {func(c *WordCheck) { c.Measurements = []string{hexOf(otherChip.Measurement())} }, "which the policy does not pin for it"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			c := next
+			tc.edit(&c)
+			if _, _, err := ParseWord(given, c); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want an error with %q", err, tc.want)
+			}
+		})
+	}
+}

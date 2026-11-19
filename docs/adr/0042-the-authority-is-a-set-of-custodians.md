@@ -132,6 +132,24 @@ published work this record names where it uses it.
    (`vault-genome/heartbeat/v2`) names, for each custodian, the newest
    generation that custodian holds.
 
+   A word beside a share outlives the policy it was given under. When
+   the operator signs the next policy, the generations sealed under the
+   one before are still what a failover would restore, and their shares
+   were dealt to keys that words under that policy offered. So whoever
+   holds a dealing to the policy in force — a custodian that takes its
+   share, one that vouches for a generation before it releases — holds
+   the word beside each share to the custodian that policy names in that
+   place: its signing key, the report of its TEE at a measurement that
+   policy pins, the sentinel whose record it stands beside. The serial
+   the word was given under may be the policy's or one before it; a word
+   under the policy's own serial is under that policy, and none is taken
+   under a later one. A policy that puts another machine in a custodian's
+   place does not inherit the first machine's words: a generation with a
+   share at that machine's key is not released under it, the custodians
+   say so in their words, and the sentinel seals the state anew for the
+   new set. What a sentinel asks of a custodian, to deal by, it takes
+   under its own policy only.
+
    What the sentinel verifies a word's report with is what the custodians
    verify one another's words with: one registry of verifiers, the same
    file on the primary and on every custodian. A word the sentinel takes
@@ -533,6 +551,7 @@ published work this record names where it uses it.
 | The life of a key is bounded so that less is exposed when one key is compromised; the same is had by limiting what one key protects (NIST SP 800-57 Part 1 §5.3, items 2 and 5; §5.5) | Decisions 4, 9: a key for each share |
 | A departed entity is de-registered and its keys are not accepted again (NIST SP 800-57 Part 1 §8.3.2–§8.3.5) | Decision 8 |
 | The recovery policy, the lifetimes and the dependencies are specified (NIST SP 800-152 §6.4.17, §6.8.1; NIST SP 800-57 Part 1 Appendix B.5) | The tables above |
+| The recovery policy addresses the continued accessibility of what is saved, and says under what conditions it is modified and by whom (NIST SP 800-57 Part 1 Appendix B.5, its opening and item 5) | Decision 4: what was dealt under one policy stays its custodians' to release under the operator's next — a word beside a share is held to the custodian the policy in force names, whichever of the operator's policies it was given under |
 | Every use of key material is logged (PCI PIN v3.1, Requirement 26; NIST SP 800-57 Part 1 Appendix B.4) | Decisions 4, 5, 8, 9 |
 | A record of an event says when the event occurred, by the system's own clock (NIST SP 800-53 Rev. 5, AU-3 b and AU-8; NIST SP 800-57 Part 1 Appendix B.4, item 10; NIST SP 800-152 §8.2.4, FR 8.12 and its note) | Decision 9: each record is dated when it is made |
 | The system is recovered to a known state within a time set beforehand, after a disruption, compromise or failure (NIST SP 800-53 Rev. 5, CP-10) | Decision 5: a custodian's watch waits on nothing else it does, so the time until it sees a failure is the heartbeat's timeout and one look |
@@ -793,7 +812,7 @@ released by two signatures, the restore EXACT — needs nothing else.
 | 3 | The package of shares, `internal/genome/keyshare`: Shamir over the scalars of P-384, Pedersen's commitments, H from RFC 9380, constant time | RFC 9591's vectors on P-256 for the field arithmetic, RFC 9380's for H; every k of n give the key and k − 1 leave every key equally likely, exhaustively on small fields for 2 of 3 and 3 of 5; a second reader in Python (`tools/keyshare/reader.py`) on recorded sharings, in the `differential` workflow |
 | 4 | The sentinel and `acpctl genome seal` deal shares (`--custodian-key`, `--threshold`); `key-shares/v1`; seal record v2 | package tests: every pair of three custodians opens what was sealed and one does not; the shares in the outbox held to the signed record; the chip's report over the commitments; what a sentinel wrote before this record read and written again to the byte (`testdata/sentinel-v1-documents.json`); one authority releasing no key held in shares |
 | 5 | Policy v3: the threshold, the custodians, the reserve, and what a set is held to; `acpctl failover issue` takes each machine from the file `sagvd identity` printed on it | package tests: the section under the operator's signature; each refusal by name, when the policy is signed and when it is read; the recorded v1 and v2 policies read to the digests their failovers were recorded under; `sagvd failover` refusing such a policy before it unseals a key |
-| 6 | A custodian holds its share and says so in a word its chip quotes, naming the key of its next share; the sentinel deals to that key, and its heartbeat names what each custodian holds; a custodian destroys the keys the policy no longer has it keep, on the standby's word that it holds a later generation whole and never under the operator's stop; a custodian releases its share | ProVerif, the word of a custodian: eight models, forty verdicts (`formal/README.md`, part five); the word of the standby: six models, twenty-five verdicts (part six); package tests |
+| 6 | A custodian holds its share and says so in a word its chip quotes, naming the key of its next share; the sentinel deals to that key, and its heartbeat names what each custodian holds; a custodian destroys the keys the policy no longer has it keep, on the standby's word that it holds a later generation whole and never under the operator's stop; a custodian releases its share | ProVerif, the word of a custodian: eight models, forty verdicts, and three of a word under the operator's next policy, twelve verdicts (`formal/README.md`, part five); the word of the standby: six models, twenty-five verdicts (part six); package tests |
 | 7 | The standby checks, combines, and names the releases; receipt v2; it holds a generation whole only with the bundle's digest, and says under its chip's report what it holds | package tests |
 | 8 | On the release binaries: the plan's acceptance and the refusals — one custodian alone, two shares from one custodian, a spoiled share named; and of step 6: a key for each share and the old keys destroyed, a standby that is behind losing nothing, and a standby that catches up letting the keys go | `test/integration` |
 | 9 | The kit `scripts/hardware-test/authority-quorum`, part one, on real chips: the acceptance; one custodian alone; a standby that is behind and a custodian whose copy of the outbox lost its oldest record | the kit's checks, first on its dry run |

@@ -107,8 +107,12 @@ func (m Custodian) escrowTag() string {
 // threshold, and every share encapsulated to a key of the custodian the
 // policy gives that index — its escrow key in the policy, or the key a
 // word of that custodian offers. The word is beside the share (decision
-// 4), and is held to what the sentinel held it to: the custodian's
-// signature, its chip's report, this policy and that sentinel.
+// 4), and is held to the custodian this policy names: its signature, its
+// chip's report at a measurement this policy pins, and that sentinel. The
+// sentinel took it under the policy then in force, which may be one
+// before this: what was dealt under one policy of the operator's is still
+// its custodians' to release under the next, for as long as the next
+// names the same machine in that place (formal/README.md, part five).
 func (p Policy) custodyMatches(c *sentinel.Custody, doc escrow.Shares, sentinelID string, verifiers CustodianVerifiers) error {
 	pc := p.Custody
 	if c.Threshold != pc.Threshold || len(c.Custodians) != len(pc.Custodians) {
@@ -128,6 +132,7 @@ func (p Policy) custodyMatches(c *sentinel.Custody, doc escrow.Shares, sentinelI
 		if err != nil {
 			return err
 		}
+		check.Earlier = true
 		_, next, err := sentinel.ParseWord(doc.Shares[i].Word, check)
 		if err != nil {
 			return fmt.Errorf("share %d is encapsulated to the key %s, and the word beside it is not custodian %d's: %w", m.Index, tag, m.Index, err)

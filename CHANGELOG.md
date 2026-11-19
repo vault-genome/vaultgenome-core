@@ -129,6 +129,24 @@ given release can still open.
   read only when it is as long as its record says — one still arriving
   is not read at every question — once however many ask at a time, and
   not under the lock the restore loop takes.
+- **What was sealed under one policy is released under the operator's
+  next** (ADR 0042, decision 4). Until now a custodian held the word
+  beside a share to the policy it was itself running under, so once the
+  operator signed a policy with a higher serial, no generation whose
+  shares had gone to the keys of words could be released: a failover under
+  the new policy, before the sentinel had sealed anything under it,
+  restored nothing. A custodian now holds such a word to the custodian the
+  policy in force names in that place — its signing key, its TEE at a
+  pinned measurement, the sentinel — under whichever earlier policy the
+  word was given (`sentinel.WordCheck.Earlier`). A sentinel that asks a
+  custodian takes a word under its own policy only, as before. A policy
+  that names another machine in a custodian's place does not inherit the
+  first machine's words: that machine reports the shares it cannot take,
+  and the sentinel seals the state anew for the new set — one generation,
+  and no person. Three more models, written before the change
+  (`formal/README.md`, part five; the recorded run is now of fifty-nine
+  models and 397 verdicts). Found by a test of a failover under the next
+  policy; no release carried the defect.
 - **A standby goes on by itself under custodians** (ADR 0042, decision 11
   and step 9a; ADR 0041). A policy may now name custodians and the
   standby's own sentinel together (`acpctl failover issue --custodian …
@@ -157,7 +175,7 @@ given release can still open.
 - **The chain a standby continues under custodians, modelled before it
   is built** (ADR 0042, step 9a; ADR 0041): eleven more models and
   fifty-five verdicts (`formal/README.md`, part seven; the recorded run
-  is now of fifty-six models and 385 verdicts). After a failover the
+  was then of fifty-six models and 385 verdicts). After a failover the
   standby's own sentinel deals each new key to the custodians, and each
   custodian records the generation that continues the chain. That record
   is the standby sentinel's on two things together — the signature under

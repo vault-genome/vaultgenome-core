@@ -256,6 +256,15 @@ func SignWord(w Word, pub crypto.SuitePublicKey, sign func(msg []byte) ([]byte, 
 type WordCheck struct {
 	PolicySerial uint64
 	PolicySHA256 string
+	// Earlier also accepts a word given under a policy before this one —
+	// a lower serial. It is for a word that stands beside a share already
+	// dealt: what such a word says is whose key the share went to, and
+	// that is held to the custodian this policy names — its signing key,
+	// its TEE — under whichever of the operator's policies the word was
+	// given. So what was dealt under one policy is still released under
+	// the next. A sentinel that asks a custodian takes a word under its
+	// own policy only.
+	Earlier bool
 	// Sentinel is the ID of the sentinel that asks.
 	Sentinel string
 	// Custodian, Index and Key are the custodian's signing key ID, its
@@ -274,11 +283,11 @@ type WordCheck struct {
 }
 
 // ParseWord decodes a custodian's word and accepts it only when it is
-// well formed, is under the policy and for the sentinel that asks, names
-// the custodian the policy names and the key it verifies under, carries
-// the report of that custodian's TEE at a measurement the policy pins,
-// and offers a key of the custodian's own suite. It returns the word and
-// the key it offers.
+// well formed, is under the policy — or, with c.Earlier, under one before
+// it — and for the sentinel that asks, names the custodian the policy
+// names and the key it verifies under, carries the report of that
+// custodian's TEE at a measurement the policy pins, and offers a key of
+// the custodian's own suite. It returns the word and the key it offers.
 func ParseWord(raw []byte, c WordCheck) (Word, escrow.PublicKey, error) {
 	var w Word
 	if err := decode(raw, &w); err != nil {
@@ -289,9 +298,14 @@ func ParseWord(raw []byte, c WordCheck) (Word, escrow.PublicKey, error) {
 		return Word{}, escrow.PublicKey{}, err
 	}
 	switch {
+	case c.Earlier && w.PolicySerial < c.PolicySerial:
+		// Given under a policy before this one: held to the custodian
+		// below, not to that policy's digest, which is not here to compare.
 	case w.PolicySerial != c.PolicySerial || w.PolicySHA256 != c.PolicySHA256:
 		return Word{}, escrow.PublicKey{}, fmt.Errorf("sentinel: the word is under policy serial %d (%s); this sentinel deals under serial %d (%s)",
 			w.PolicySerial, shortDigest(w.PolicySHA256), c.PolicySerial, shortDigest(c.PolicySHA256))
+	}
+	switch {
 	case w.Sentinel != c.Sentinel:
 		return Word{}, escrow.PublicKey{}, fmt.Errorf("sentinel: the word speaks of the generations of %s; this sentinel is %s", w.Sentinel, c.Sentinel)
 	case w.Custodian != c.Custodian || w.Index != c.Index:

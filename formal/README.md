@@ -11,13 +11,14 @@ Seven parts, in this directory: the cross-cloud key release of ADR 0009, 0029, 0
 (eight models), the Return Path handshake of ADR 0014 and 0025 (nine models), the sentinel and
 the failover of ADR 0012 and 0017 (six models), the custody of ADR 0042 — the release of a
 genome key by two of three custodians (eight models) — the word of a custodian, by which each
-of its shares goes to a key of its own (eight models), the word of the standby, by which a
-custodian destroys no key the standby could still need (six models), and the chain a standby
-continues under custodians, as each of them records it (eleven models): fifty-six models, 385
-recorded verdicts (`results/proverif-20261119T141210Z.txt`; the runs of 2026-10-22 over the
-first three parts, which claim C45 names, and of 2026-11-18 14:55Z, 17:55Z and 19:39Z over the
-first four, five and six are kept beside it, and their 185, 265, 305 and 330 verdicts are in
-the new run line for line).
+of its shares goes to a key of its own (eight models, and three of a word under the operator's
+next policy), the word of the standby, by which a custodian destroys no key the standby could
+still need (six models), and the chain a standby continues under custodians, as each of them
+records it (eleven models): fifty-nine models, 397 recorded verdicts
+(`results/proverif-20261119T151748Z.txt`; the runs of 2026-10-22 over the first three parts,
+which claim C45 names, of 2026-11-18 14:55Z, 17:55Z and 19:39Z over the first four, five and
+six, and of 2026-11-19 14:12Z over the seven are kept beside it, and their 185, 265, 305, 330
+and 385 verdicts are in the new run line for line).
 
 ## The key release: what is modelled, and where it is in the code
 
@@ -363,6 +364,41 @@ fourth row failed A: the attacker took the word of another machine of the same i
 code, its own keys, the same measurement — signed it again under the stolen key, and the
 sentinel dealt the custodian's share to that machine. The word names its signing key since
 (`Word.SigningKey`), and the models are of that.
+
+## A word under the operator's next policy
+
+The operator signs a policy with a higher serial while the primary lives. What the sentinel
+sealed under the policy before, each share dealt to a key a word of its custodian offered, is
+still what a failover would restore, so a custodian under the policy in force must be able to
+hold such a dealing to that policy. It holds the word beside each share to the custodian the
+policy in force names in that place — its signing key, its chip — and not to the serial the
+word was given under (ADR 0042, decision 4; `sentinel.WordCheck.Earlier`, set by
+`failover.Policy.custodyMatches`). A sentinel that asks a custodian still takes a word under
+its own policy only: that is the first eight models. These three were written when a test
+showed the gap — a failover under the next policy released nothing sealed under the one
+before — and before the code that closes it.
+
+| | Query | Reads |
+|---|---|---|
+| **N** | `attacker(sh_old)` | the share dealt under the policy before stays secret |
+| **M** | `Matched(k) ⇒ Offered(k)` | a dealing is held to be to the custodian of the policy in force only at a key that custodian made on its chip and offered |
+| **L1** | `Matched(k)` unreachable — expected false | a dealing is matched, so M is not true of an empty model |
+| **L2** | `Before(k)` unreachable | whether a word given under the policy before is taken under the policy in force |
+
+| model | what changes | N | M | L1 | L2 |
+|---|---|---|---|---|---|
+| `word-next-policy.pv` | the next policy names the same custodian | true | true | false | false |
+| `word-next-policy-another-machine.pv` | the next policy names another machine in the custodian's place | true | true | false | **true** |
+| `word-next-policy-another-machine-any-signer.pv` | the same, and a word is taken under the signing key it names itself (the alternative this part refuses) | true | **false** | false | false |
+
+What they say. With the same custodian under both policies, its word under the policy before is
+taken under the next (L2 false, first row): what was dealt then is released now. With another
+machine in its place, no word of the first machine is taken (L2 true, second row): the
+generation is not released under that policy, and the code has the machine in the place report
+the share it cannot take, on which the sentinel seals anew. What keeps the first machine's word
+out is the signature under the key the policy in force names: take a word under whatever key it
+names itself, and the first machine's key is held to be the new custodian's (M false, third
+row).
 
 ## The word of the standby: what is modelled, and where it is in ADR 0042
 
