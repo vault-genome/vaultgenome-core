@@ -41,6 +41,7 @@
 #      failure.
 #
 # Usage: run.sh <project> [quorum|alone|behind|quarantine|restart|rearmed] [one-cloud|three-clouds]
+#        run.sh <project> preflight three-clouds
 #   quorum  the acceptance: A and R1 are lost, and B goes on by itself
 #   alone   A and R1 are lost, and R2 is away: R3 alone gives no key, its
 #           decision runs out the life the policy gives it (five minutes
@@ -77,6 +78,14 @@
 #                 run's store to them and back. It needs the AWS and the
 #                 Azure command lines signed in, beside gcloud; what it
 #                 makes in those accounts it deletes on every exit
+#   preflight     with three-clouds, before five machines are paid for: R2,
+#                 R3 and the postman alone. Each of the two is created,
+#                 reached and started by the postman, takes the programs,
+#                 and makes its keys on its own chip; then its part is
+#                 over, and everything is deleted. No policy is signed, and
+#                 neither the primary nor the standby nor R1 is booted: it
+#                 shows that the road to the two other clouds stands, and
+#                 that sagvd takes a custodian's place on their chips
 # Zones, comma-separated and tried in order (the defaults are zones where
 # the kits' records were made, or that Google lists for SEV-SNP on N2D):
 #   VG_ZONES_A   A and R1   europe-west4-a,europe-west4-b,europe-west4-c
@@ -92,11 +101,12 @@
 # e2-small in place of the three (see README.md).
 set -euo pipefail
 
-PROJECT="${1:?usage: run.sh <project> [quorum|alone|behind|quarantine|restart|rearmed] [one-cloud|three-clouds]}"
+PROJECT="${1:?usage: run.sh <project> [quorum|alone|behind|quarantine|restart|rearmed|preflight] [one-cloud|three-clouds]}"
 MODE="${2:-quorum}"
-case "$MODE" in quorum|alone|behind|quarantine|restart|rearmed) ;; *) echo "mode must be quorum, alone, behind, quarantine, restart or rearmed; got $MODE"; exit 2 ;; esac
+case "$MODE" in quorum|alone|behind|quarantine|restart|rearmed|preflight) ;; *) echo "mode must be quorum, alone, behind, quarantine, restart, rearmed or preflight; got $MODE"; exit 2 ;; esac
 LAYOUT="${3:-one-cloud}"
 case "$LAYOUT" in one-cloud|three-clouds) ;; *) echo "the layout is one-cloud or three-clouds; got $LAYOUT"; exit 2 ;; esac
+[ "$MODE" != preflight ] || [ "$LAYOUT" = three-clouds ] || { echo "the preflight is of the layout of three clouds: run.sh <project> preflight three-clouds"; exit 2; }
 ZONES_A="${VG_ZONES_A:-europe-west4-a,europe-west4-b,europe-west4-c}"
 ZONES_B="${VG_ZONES_B:-us-central1-c,us-central1-a,us-central1-b,us-central1-f}"
 ZONES_R2="${VG_ZONES_R2:-europe-west3-a,europe-west3-b,europe-west3-c}"
@@ -159,6 +169,8 @@ if [ "$LAYOUT" = three-clouds ]; then
   # among them, and the postman is.
   ALL=("$PRIMARY" "$STANDBY" "$(custodian 1)" "$POSTMAN")
   LEGS="$LEGS postman"
+  # In the preflight nothing else of the run stands anywhere.
+  if [ "$MODE" = preflight ]; then ALL=("$POSTMAN"); LEGS="custodian-2 custodian-3 postman"; fi
 fi
 
 cleanup() {
@@ -356,10 +368,12 @@ for f in operator.pem stop.json; do put "$OP/$f" "handoff/operator/$f"; done
 for f in server.crt server.key ca.crt xcc_token client.crt client.key; do put "$OP/transport/$f" "handoff/operator/transport/$f"; done
 echo "$LOST_WITH" > "$BUILD/lost-with"; put "$BUILD/lost-with" handoff/lost-with-the-primary
 
-log "== 2. one rule among the run's own machines: the standby's port 8443 and the custodians' 8444 (rule $RULE, tag $TAG)"
-gcloud compute firewall-rules create "$RULE" --project "$PROJECT" --network default --direction INGRESS --action allow \
-  --rules tcp:8443,tcp:8444 --source-tags "$TAG" --target-tags "$TAG" >/dev/null
-CREATED_RULE=1
+if [ "$MODE" != preflight ]; then
+  log "== 2. one rule among the run's own machines: the standby's port 8443 and the custodians' 8444 (rule $RULE, tag $TAG)"
+  gcloud compute firewall-rules create "$RULE" --project "$PROJECT" --network default --direction INGRESS --action allow \
+    --rules tcp:8443,tcp:8444 --source-tags "$TAG" --target-tags "$TAG" >/dev/null
+  CREATED_RULE=1
+fi
 
 ip_of() { gcloud compute instances describe "$1" --project "$PROJECT" --zone "$(zone_of "$1")" --format='value(networkInterfaces[0].networkIP)'; }
 if [ "$LAYOUT" = three-clouds ]; then
@@ -370,6 +384,21 @@ if [ "$LAYOUT" = three-clouds ]; then
   postman_up
   afar_ssh
   wait_obj progress/postman-carries 25 "the postman to reach the two custodians and start custodian.sh on each"
+  if [ "$MODE" = preflight ]; then
+    log "== 4. the preflight: each of the two custodians makes its keys on its own chip, and its part is over (up to 20 min)"
+    for i in 2 3; do wait_obj "out/custodian-$i/DONE" 20 "custodian $i to make its keys on its chip"; done
+    log "== 5. the record"
+    say handoff/postman-stop now
+    wait_obj out/postman/DONE 5 "the postman to finish" || log "   the postman did not finish: its record is not in this one"
+    { for i in 2 3; do echo "custodian-$i=$(has "out/custodian-$i/DONE" && echo DONE || echo NONE)"; done
+      echo "postman=$(has out/postman/DONE && echo DONE || echo NONE)"; } > "$EVIDENCE/legs.txt"
+    for leg in $LEGS; do collect "$leg"; done
+    afar_records
+    { afar_machines; echo "bucket=gs://$BUCKET location=$BUCKET_REGION (deleted with the run)"; } > "$EVIDENCE/machines.txt"
+    if bash "$HERE/check.sh" "$EVIDENCE" 2>&1 | tee -a "$RUNLOG"; then RESULT=PASS; fi
+    log "== evidence: ${EVIDENCE#"$ROOT"/}"
+    if [ "$RESULT" = PASS ]; then log "RESULT: PASS"; exit 0; else log "RESULT: FAIL"; exit 1; fi
+  fi
   log "   then the three on Compute Engine (SEV-SNP): R1 where the primary will be, on the family with a vTPM; B in a region of its own; A"
   # shellcheck disable=SC2086  # the zone lists are split into words on purpose
   {
@@ -383,7 +412,8 @@ if [ "$LAYOUT" = three-clouds ]; then
     echo "custodian-1=$(custodian 1) cloud=gcp zone=$(zone_of "$(custodian 1)") machine=$MACHINE_R ip=$(ip_of "$(custodian 1)") external=$(ext_ip "$(custodian 1)")"
     afar_machines
     echo "bucket=gs://$BUCKET location=$BUCKET_REGION (deleted with the run)"
-    echo "firewall=$RULE tcp:8443,tcp:8444 among the machines tagged $TAG (deleted with the run)"; } > "$EVIDENCE/machines.txt"
+    echo "firewall=$RULE tcp:8443,tcp:8444 among the machines tagged $TAG (deleted with the run)"
+    echo "firewall=$RULE-in tcp:8443 to the standby from the three custodians (deleted with the run)"; } > "$EVIDENCE/machines.txt"
 else
   log "== 3. boot the five machines (SEV-SNP): R1 where the primary will be, R2, R3 and B each in a region of its own, then A"
   # shellcheck disable=SC2086  # the zone lists are split into words on purpose

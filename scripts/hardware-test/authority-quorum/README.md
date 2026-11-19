@@ -26,6 +26,7 @@ bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> quarantine
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> restart
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> rearmed
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> quorum three-clouds   # the custodians in three clouds, on three families of chip
+bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> preflight three-clouds # … first: the two custodians outside Compute Engine and the postman alone
 bash scripts/hardware-test/authority-quorum/dry-run.sh quorum three-clouds             # … as far as a workstation has it
 bash scripts/hardware-test/authority-quorum/check.sh <evidence directory>   # hold a record to the checks again
 ```
@@ -99,6 +100,20 @@ What a run makes outside Compute Engine it deletes on every exit: one EC2
 instance and its security group; one Azure resource group. `run.sh` then
 asks each cloud what is left of the run, and does not end well while
 anything is.
+
+**Before five machines are paid for,** `run.sh <project> preflight
+three-clouds` creates R2, R3 and the postman alone. The postman reaches
+and starts the two; each takes the programs and makes every key it has
+on its own chip — its signing and audit keys sealed to it, its escrow
+key of the policy — and its part is over. No policy is signed, and
+neither the primary nor the standby nor R1 is booted. The record goes to
+`evidence/three-clouds/preflight/<stamp>/` and holds what each chip said
+of itself: the family `sagvd` attests as, its launch measurement, the
+provider of EC2's VLEK or the boot Azure's vTPM measured, and what its
+keys were sealed with. It shows that the road to the two other clouds
+stands and that `sagvd` takes a custodian's place on their chips, and
+nothing of a release. `dry-run.sh preflight three-clouds` is the same
+two custodians and the postman on a workstation.
 
 ## What happens
 

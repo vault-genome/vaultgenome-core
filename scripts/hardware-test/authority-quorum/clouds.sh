@@ -158,7 +158,6 @@ afar_machines() {
   echo "custodian-2=$(custodian 2) cloud=aws region=$AWS_REGION machine=$AWS_TYPE ip=$R2_IP"
   echo "custodian-3=$(custodian 3) cloud=azure location=$AZ_LOCATION machine=$AZ_SIZE ip=$R3_IP resource-group=$AZ_RG"
   echo "postman=$POSTMAN zone=$(zone_of "$POSTMAN") machine=e2-small ip=$(ext_ip "$POSTMAN")"
-  echo "firewall=$RULE-in tcp:8443 to the standby from the three custodians (deleted with the run)"
   echo "aws: instance $AWS_ID and security group $AWS_SG (deleted with the run); azure: resource group $AZ_RG (deleted with the run)"
 }
 

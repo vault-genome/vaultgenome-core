@@ -36,6 +36,10 @@
 #           and its chip's report, the two custodians each refuse; the
 #           standby steps back, and the last generation sealed on the
 #           arming the policy names comes back
+#   preflight  the layout of three clouds before anything else of a run
+#           stands: the two custodians outside the cloud of the run's store
+#           were reached and started by the postman, were carried the
+#           programs, and each made its keys on its own chip
 #
 # In every mode the tripwire was armed before the policy was signed, and
 # the policy names what it was armed with (ADR 0043); and the operator
@@ -109,6 +113,53 @@ f = sys.argv[2:]
 def load(p):
     return json.load(open(p))
 print(eval(sys.argv[1], {"f": f, "load": load, "re": re}))' "$e" "$@" 2>/dev/null)" = True ]; }
+# What custodian.sh reads of the store, by name: what the postman carries
+# to a custodian (postman.sh), and nothing else.
+READS='^(in/(sagvd|acpctl|keygen|amd-[a-z]+(-vlek)?-cert_chain\.pem)|handoff/[^/]+|handoff/operator/(operator\.pem|stop\.json|failover\.json|anchors\.json)|handoff/operator/transport/(client\.crt|client\.key|ca\.crt|xcc_token)|handoff/standby/destination\.json|outbox/records\.tgz|standby-outbox/records\.tgz)$'
+# carried <what the postman says it carried to a custodian>: something, and every name of it one custodian.sh reads
+carried() { READS="$READS" python3 -c 'import os, re, sys
+names = [l.split()[1] for l in open(sys.argv[1]) if l.strip()]
+sys.exit(0 if names and all(re.match(os.environ["READS"], n) for n in names) else 1)' "$1" 2>/dev/null; }
+
+if [ "$MODE" = preflight ]; then
+  PM="$EVIDENCE/postman"
+  grep -E '^(custodian [0-9]+:|rounds=)' "$PM/steps.txt" 2>/dev/null | sed 's/^/   postman      /' || true
+  for i in 2 3; do grep -E '^(chip:|seal-keys|escrow-provision)' "$(C "$i")/steps.txt" 2>/dev/null | sed "s/^/   custodian $i  /" || true; done
+  # shellcheck disable=SC2015  # ok and bad cannot fail, so `check && ok … || bad …` is if-then-else here
+  {
+  log "== the preflight of three clouds: the two custodians outside the cloud of the run's store, each as far as its own keys"
+  [ "$LAYOUT" = three-clouds ] && ok "the record is of the layout of three clouds" || bad "a preflight is of the layout of three clouds; this record says $LAYOUT"
+  [ "$(leg postman)" = DONE ] && ok "the postman finished, and sent its record" || bad "the postman did not finish ($(leg postman))"
+  for i in 2 3; do
+    [ "$(leg "custodian-$i")" = DONE ] && ok "custodian $i was reached and started, and finished its part" || bad "custodian $i did not finish its part ($(leg "custodian-$i"))"
+    grep -q '^store: directory$' "$(C "$i")/steps.txt" 2>/dev/null \
+      && ok "custodian $i stood on a store of its own, not on the store of the run" || bad "custodian $i does not say that its store was a directory of its own"
+    carried "$PM/to-custodian-$i.txt" && grep -q " out/custodian-$i\\.tgz$" "$PM/from-custodian-$i.txt" 2>/dev/null && grep -q " out/custodian-$i/DONE$" "$PM/from-custodian-$i.txt" 2>/dev/null \
+      && ok "what the postman carried to custodian $i is what custodian.sh reads of the store and nothing else ($(wc -l < "$PM/to-custodian-$i.txt" | tr -d ' ') names), and it carried its record back" || bad "the postman carried to custodian $i something custodian.sh does not read, or did not carry its record back"
+    grep -q '^escrow-provision exit=0 ' "$(C "$i")/steps.txt" 2>/dev/null && holds "$(C "$i")/escrow-provision.json" 'bool(d["escrow_key"]) and bool(d["tee"])' \
+      && ok "custodian $i made its escrow key of the policy on itself, sealed to its chip ($(j "$(C "$i")/escrow-provision.json" 'd["tee"]'))" || bad "custodian $i did not make an escrow key sealed to its chip"
+  done
+  if [ -s "$(C 2)/metadata.txt" ] || [ -s "$(C 3)/metadata.txt" ]; then   # real machines: what each chip and each cloud said
+    holds "$(C 2)/identity.json" 'd["tee_provider"] == "aws-sev-snp" and len(d["tee_measurement_hex"]) == 96 and d["aws_sev_snp"]["csp_id"].startswith("CN=cc-") and d["aws_sev_snp"]["csp_id"].endswith(".amazonaws.com") and d["sealer"] == "sev-snp-derived-key"' \
+      && grep -q '^cloud=aws$' "$(C 2)/metadata.txt" 2>/dev/null && [ "$(cat "$(C 2)/product.txt" 2>/dev/null)" = milan ] \
+      && ok "custodian 2, on EC2 ($(sed -n 's/^zone=//p' "$(C 2)/metadata.txt")): sagvd attests as aws-sev-snp — the chip under the VLEK of $(j "$(C 2)/identity.json" 'd["aws_sev_snp"]["csp_id"]') — and seals with the derived key of the firmware" || bad "custodian 2 is not on EC2 attesting as aws-sev-snp under a VLEK and sealing with the derived key"
+    holds "$(C 3)/identity.json" 'd["tee_provider"] == "azure-sev-snp" and len(d["tee_measurement_hex"]) == 96 and len(d["vtpm"]["pcr_digest_hex"]) == 64 and d["sealer"] == "tpm2"' \
+      && grep -q '^cloud=azure$' "$(C 3)/metadata.txt" 2>/dev/null && grep -q '^\(milan\|genoa\|turin\)$' "$(C 3)/product.txt" 2>/dev/null \
+      && ok "custodian 3, on Azure ($(sed -n 's/^zone=//p' "$(C 3)/metadata.txt")): sagvd attests as azure-sev-snp — the chip ($(cat "$(C 3)/product.txt")) and the boot its vTPM measured — and seals to the vTPM" || bad "custodian 3 is not on Azure attesting as azure-sev-snp with its vTPM and sealing to it"
+    for i in 2 3; do
+      grep -q ' in/sagvd$' "$PM/to-custodian-$i.txt" 2>/dev/null && grep -q ' in/acpctl$' "$PM/to-custodian-$i.txt" 2>/dev/null && grep -q ' in/keygen$' "$PM/to-custodian-$i.txt" 2>/dev/null \
+        && ok "the programs custodian $i runs came to it through the postman" || bad "the postman did not carry sagvd, acpctl and keygen to custodian $i"
+      grep -q '^seal-keys exit=0 sealed=.' "$(C "$i")/steps.txt" 2>/dev/null \
+        && ok "custodian $i sealed its key files to its chip: $(sed -n 's/^seal-keys exit=0 sealed=//p' "$(C "$i")/steps.txt")" || bad "custodian $i did not seal its key files"
+    done
+    holds "$EVIDENCE/custodian-2-instance.txt" 'd["sevsnp"] == "enabled" and d["state"] == "running"' \
+      && ok "the record EC2 holds of custodian 2: $(j "$EVIDENCE/custodian-2-instance.txt" 'd["type"]') in $(j "$EVIDENCE/custodian-2-instance.txt" 'd["zone"]'), AMD SEV-SNP enabled" || bad "EC2 does not say that custodian 2 runs with AMD SEV-SNP enabled"
+    holds "$EVIDENCE/custodian-3-instance.txt" 'd["securityType"] == "ConfidentialVM" and d["vtpm"] is True' \
+      && ok "the record Azure holds of custodian 3: $(j "$EVIDENCE/custodian-3-instance.txt" 'd["size"]') in $(j "$EVIDENCE/custodian-3-instance.txt" 'd["location"]'), a Confidential VM with its vTPM" || bad "Azure does not say that custodian 3 is a Confidential VM with a vTPM"
+  fi
+  }
+  if [ "$fail" = 0 ]; then log "RESULT: PASS ($MODE)"; exit 0; else log "RESULT: FAIL ($MODE)"; exit 1; fi
+fi
 
 for i in 1 2 3; do grep -E '^(first word|to be lost|sagvd failover|at the end|escrow key of the policy|report:|trimmed|away at|back at|alone at|killed at|started again at)' "$(C "$i")/steps.txt" 2>/dev/null | sed "s/^/   custodian $i  /" || true; done
 grep -E '^(generation [0-9]|answer from|sentinel running|armed|sentinel killed|sentinel started again|sentinel stopped)' "$P/steps.txt" 2>/dev/null | sed 's/^/   primary      /' || true
@@ -470,7 +521,7 @@ if [ "$LAYOUT" = three-clouds ]; then
   for i in 2 3; do
     grep -q '^store: directory$' "$(C "$i")/steps.txt" 2>/dev/null \
       && ok "custodian $i stood on a store of its own, not on the store of the run" || bad "custodian $i does not say that its store was a directory of its own"
-    says 'bool(open(f[0]).read().split()) and all(re.match(r"^(in/(sagvd|acpctl|keygen|amd-[a-z]+(-vlek)?-cert_chain\.pem)|handoff/[^/]+|handoff/operator/(operator\.pem|stop\.json|failover\.json|anchors\.json)|handoff/operator/transport/(client\.crt|client\.key|ca\.crt|xcc_token)|handoff/standby/destination\.json|outbox/records\.tgz|standby-outbox/records\.tgz)$", l.split()[1]) for l in open(f[0]) if l.strip()) and any(l.split()[1] == "outbox/records.tgz" for l in open(f[0]) if l.strip())' "$PM/to-custodian-$i.txt" \
+    carried "$PM/to-custodian-$i.txt" && grep -q ' outbox/records\.tgz$' "$PM/to-custodian-$i.txt" 2>/dev/null \
       && ok "what the postman carried to custodian $i is what custodian.sh reads of the store and nothing else: the records and shares of the outbox among it, no bundle ($(wc -l < "$PM/to-custodian-$i.txt" | tr -d ' ') names)" || bad "the postman carried to custodian $i something custodian.sh does not read, or not the records of the outbox"
     grep -q " handoff/custodian-$i/identity\.json$" "$PM/from-custodian-$i.txt" 2>/dev/null && grep -q " out/custodian-$i\.tgz$" "$PM/from-custodian-$i.txt" 2>/dev/null && grep -q " out/custodian-$i/DONE$" "$PM/from-custodian-$i.txt" 2>/dev/null \
       && ok "it carried back what custodian $i handed the operator, and its record" || bad "the postman did not carry back the hand-off and the record of custodian $i"

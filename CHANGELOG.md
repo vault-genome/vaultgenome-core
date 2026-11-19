@@ -46,8 +46,10 @@ given release can still open.
   store to the two that cannot read its bucket; the operator says, in one
   document beside the policy, what verifies a report of each family of
   chip the policy names, and every machine that verifies builds its
-  registry of verifiers from it. The records of its runs on real chips
-  come with step 14.
+  registry of verifiers from it. `run.sh <project> preflight
+  three-clouds` brings up the two custodians outside Compute Engine and
+  the postman alone, each custodian as far as its keys on its own chip.
+  The records of its runs on real chips come with step 14.
 - **The release of a genome key by two of three custodians, modelled
   before it is built**
   ([ADR 0042](docs/adr/0042-the-authority-is-a-set-of-custodians.md),

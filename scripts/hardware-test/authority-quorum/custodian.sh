@@ -23,6 +23,12 @@
 # The custodians named in handoff/lost-with-the-primary are lost with the
 # primary, at the same moment, the same way: no shutdown.
 #
+# vg-mode=preflight (run.sh, dry-run.sh; the layout of three clouds): no
+# policy is signed and no standby stands. This machine is reached and
+# started, takes the programs, makes every key it has on its own chip, and
+# its part is over: its record says what the chip is and what was sealed
+# to it.
+#
 # A custodian stands on a chip of any SEV-SNP family the policy can pin
 # (VG_TEE; ADR 0042, decision 7): the daemon's configuration is written
 # for the machine's own. A Compute Engine machine of the run reads what it
@@ -152,6 +158,16 @@ fi
 "$VG_BIN/sagvd" escrow-provision -config "$VG_H/sagvd-base.json" -out "$VG_H/escrow.sealed" -pub "$VG_H/escrow.pem" \
   > "$OUT/escrow-provision.json" 2> "$OUT/escrow-provision.err"
 note "escrow-provision exit=$? escrow_key=$(json "$OUT/escrow-provision.json" 'd["escrow_key"]') sealed to $(json "$OUT/escrow-provision.json" 'd["tee"]')"
+
+if [ "$VG_MODE" = preflight ]; then
+  # What is this machine's alone to do is done: it was started, has the
+  # programs, and its keys are made on its chip and sealed to it.
+  [ ! -s "$VG_H/identity-0.json" ] || cp "$VG_H/identity-0.json" "$OUT/identity.json"
+  step "preflight: this custodian's part is over"
+  trap - ERR
+  finish DONE
+  exit 0
+fi
 
 step "wait for the operator's key and stop list, the way to the standby, and the standby itself"
 for f in operator.pem stop.json; do await "handoff/operator/$f" "$VG_H/$f" 1200; done

@@ -38,13 +38,18 @@
 #                         script run.sh boots) carrying between those and the
 #                         directory that stands for the bucket. The chips are
 #                         simulated ones all the same
+#   dry-run.sh preflight three-clouds
+#                         run.sh's preflight of that layout: custodians 2 and 3
+#                         and the postman alone, each custodian as far as its
+#                         own keys
 #
 #   VG_KEEP=1   leave the run's directory for a look, also when it passes
 set -euo pipefail
 MODE="${1:-quorum}"
-case "$MODE" in quorum|alone|behind|quarantine|restart|rearmed) ;; *) echo "mode must be quorum, alone, behind, quarantine, restart or rearmed; got $MODE"; exit 2 ;; esac
+case "$MODE" in quorum|alone|behind|quarantine|restart|rearmed|preflight) ;; *) echo "mode must be quorum, alone, behind, quarantine, restart, rearmed or preflight; got $MODE"; exit 2 ;; esac
 LAYOUT="${2:-one-cloud}"
 case "$LAYOUT" in one-cloud|three-clouds) ;; *) echo "the layout is one-cloud or three-clouds; got $LAYOUT"; exit 2 ;; esac
+[ "$MODE" != preflight ] || [ "$LAYOUT" = three-clouds ] || { echo "the preflight is of the layout of three clouds: dry-run.sh preflight three-clouds"; exit 2; }
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="${VG_ROOT:-$(cd "$HERE/../../.." && pwd)}"
 W="$(mktemp -d)"
@@ -121,7 +126,7 @@ print(calendar.timegm(time.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S")))' "$SHARE/
 }
 say handoff/lost-with-the-primary "$LOST_WITH"
 
-log "== 2. the five machines, each in a directory of its own"
+[ "$MODE" = preflight ] || log "== 2. the five machines, each in a directory of its own"
 port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
 start() { # start <name> <script> [VAR=value...]
   local name="$1" script="$2"; shift 2
@@ -133,6 +138,24 @@ start() { # start <name> <script> [VAR=value...]
 # Which custodians stand where the run's store does not reach: each has a
 # store of its own, and the postman carries.
 AFAR=""; [ "$LAYOUT" != three-clouds ] || AFAR="2 3"
+if [ "$MODE" = preflight ]; then
+  # run.sh's preflight: the custodians that stand afar and the postman
+  # alone. Each custodian makes its keys, and its part is over.
+  log "== 2. the preflight: custodians $AFAR, each on a store of its own, and the postman"
+  for i in $AFAR; do start "custodian-$i" custodian.sh "VG_INDEX=$i" "VG_PORTS=$(port) $(port) $(port) $(port)" "VG_SHARE=$W/store-$i"; done
+  start postman postman.sh "VG_REMOTES=$(for i in $AFAR; do echo "$i local $W/store-$i"; done)"
+  for i in $AFAR; do wait_obj "out/custodian-$i/DONE" 60 "custodian $i to make its keys"; done
+  say handoff/postman-stop now
+  wait_obj out/postman/DONE 30 "the postman to finish"
+  log "== 3. the record"
+  { for i in $AFAR; do echo "custodian-$i=DONE"; done; echo postman=DONE; } > "$EVIDENCE/legs.txt"
+  for leg in $(for i in $AFAR; do echo "custodian-$i"; done) postman; do
+    mkdir -p "$EVIDENCE/$leg"
+    [ ! -f "$SHARE/out/$leg.tgz" ] || tar -C "$EVIDENCE/$leg" -xzf "$SHARE/out/$leg.tgz"
+  done
+  if bash "$HERE/check.sh" "$EVIDENCE"; then RESULT=PASS; fi
+  if [ "$RESULT" = PASS ]; then echo "DRY RUN ($MODE): PASS"; exit 0; else echo "DRY RUN ($MODE): FAIL"; exit 1; fi
+fi
 for i in 1 2 3; do
   OWN=(); case " $AFAR " in *" $i "*) OWN=("VG_SHARE=$W/store-$i") ;; esac
   start "custodian-$i" custodian.sh "VG_INDEX=$i" "VG_PORTS=$(port) $(port) $(port) $(port)" ${OWN[@]+"${OWN[@]}"}
