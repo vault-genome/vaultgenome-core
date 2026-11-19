@@ -20,6 +20,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -604,4 +605,154 @@ func TestFailoverCmd_ACustodianTakesItsSharesAndSaysSo(t *testing.T) {
 	require.GreaterOrEqual(t, kinds[audit_event.KindKeyShareHeld], 2)
 	require.Equal(t, 1, kinds[audit_event.KindFailoverDecided])
 	require.Zero(t, kinds[audit_event.KindCustodyFault])
+}
+
+// A custodian sees the primary's failure while the standby keeps it
+// waiting: the question it put to the standby — which generation do you
+// hold whole? — is not answered, and the custodian decides all the same,
+// within its looks at the outbox.
+func TestFailoverCmd_ACustodianSeesTheFailureWhileTheStandbyKeepsItWaiting(t *testing.T) {
+	f := newFailoverFixture(t)
+	addr := f.asCustodianHost(t)
+	// A standby that takes a custodian's question and gives no answer
+	// until it is let; anything else it refuses at once.
+	asked, let := make(chan struct{}, 1), make(chan struct{})
+	standby := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/crosscloud/holding" {
+			select {
+			case asked <- struct{}{}:
+			default:
+			}
+			select {
+			case <-let:
+			case <-r.Context().Done():
+			}
+		}
+		http.Error(w, "not now", http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(func() { close(let); standby.Close() })
+	f.standby = standby.URL
+	mine := f.mine(t, 2)
+	policy := f.custodyPolicyWith(t, "failover-custody-waiting.json", func(c *failover.Custody) {
+		mine(c)
+		c.Custodians[1].Endpoint = "http://" + addr
+	})
+	pol := f.readPolicy(t, policy)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	type result struct {
+		code int
+		err  error
+	}
+	done, ended := make(chan result, 1), make(chan struct{})
+	go func() {
+		defer close(ended)
+		code, err := runFailoverCmd(ctx, []string{"-config", f.cfgPath, "-policy", policy, "-outbox", f.outbox, "-poll", "20ms",
+			"-ask-standby-every", "20ms", "-confirm-wait", "300ms", "-report", filepath.Join(f.dir, "report.json")})
+		done <- result{code, err}
+	}()
+	// Whatever the test finds, the command is over before the standby is.
+	t.Cleanup(func() { cancel(); <-ended })
+	ask(t, http.DefaultClient, "http://"+addr)
+
+	verifiers, err := pol.CustodianVerifiers(func(kind tee.Provider) *tee.VerifierSpec { return &tee.VerifierSpec{Provider: kind} })
+	require.NoError(t, err)
+	custody, err := pol.SentinelCustody(verifiers)
+	require.NoError(t, err)
+	custody.Ask, custody.AskEvery, custody.AskTimeout = sentinel.HTTPWords{}, 10*time.Millisecond, 500*time.Millisecond
+	state := modelState(t, "weights v1")
+	_, canary := sealing(t, sentinel.Config{Source: stateDir{state}, Outbox: f.outbox, Key: f.sentinel, Custody: custody}, 0)
+
+	// The sentinel seals on until a key of the custodian's is due, and the
+	// custodian asks the standby what it holds.
+	waiting := false
+	for _, weights := range []string{"weights v2", "weights v3", "weights v4", "weights v5"} {
+		select {
+		case <-asked:
+			waiting = true
+		case <-time.After(2 * time.Second):
+			require.NoError(t, os.WriteFile(filepath.Join(state, "adapter.safetensors"), []byte(weights), 0o644))
+			continue
+		}
+		break
+	}
+	require.True(t, waiting, "the custodian never asked the standby what it holds")
+
+	// The primary fails while the standby keeps the custodian waiting.
+	require.NoError(t, os.WriteFile(canary, []byte("read by an intruder"), 0o600))
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, _, err := sentinel.ReadCompromise(f.outbox, f.sentinel.Public()); err == nil {
+			break
+		}
+		require.True(t, time.Now().Before(deadline), "the sentinel never reported the intrusion")
+	}
+
+	// The custodian decides within its looks at the outbox, 20 ms apart,
+	// and goes to the standby, which gives it nothing: the run ends with
+	// its decision on the record while its question is still unanswered.
+	select {
+	case res := <-done:
+		require.Equal(t, failoverExitFailed, res.code)
+		require.ErrorContains(t, res.err, "no confirmed restore")
+	case <-time.After(3 * time.Second):
+		t.Fatal("the custodian did not see the primary's failure while the standby kept it waiting for an answer")
+	}
+	xcc, err := LoadCrossCloudMaterials(f.cfg, shared_time.NewSystemClock())
+	require.NoError(t, err)
+	kinds := map[audit_event.Kind]int{}
+	for _, e := range xcc.AuditChain.Events() {
+		kinds[e.Kind]++
+	}
+	require.NoError(t, xcc.Close())
+	require.Equal(t, 1, kinds[audit_event.KindFailoverDecided])
+}
+
+// The host lets one thing at a time change the custodian's log, keys or
+// word; leaving the shares waits for what is under way; and nothing is
+// begun once the custodian has left.
+func TestCustodianHost_ActsOneAtATimeAndNoneOnceItHasLeft(t *testing.T) {
+	notYet := func(what string, c <-chan struct{}) {
+		t.Helper()
+		select {
+		case <-c:
+			t.Fatal(what)
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+
+	// One at a time: a second act waits for the first.
+	h := &custodianHost{}
+	started, release := make(chan struct{}), make(chan struct{})
+	first := make(chan error, 1)
+	go func() {
+		first <- h.acts(func() error { close(started); <-release; return nil })
+	}()
+	<-started
+	begun, second := make(chan struct{}), make(chan error, 1)
+	go func() {
+		second <- h.acts(func() error { close(begun); return nil })
+	}()
+	notYet("a second act began while the first was under way", begun)
+	close(release)
+	require.NoError(t, <-first)
+	require.NoError(t, <-second)
+
+	// Leaving waits for an act under way, and lets it finish.
+	h = &custodianHost{}
+	started, release = make(chan struct{}), make(chan struct{})
+	go func() {
+		first <- h.acts(func() error { close(started); <-release; return nil })
+	}()
+	<-started
+	left := make(chan struct{})
+	go func() { h.leave(); close(left) }()
+	notYet("the custodian left its shares while an act was under way", left)
+	close(release)
+	require.NoError(t, <-first)
+	<-left
+
+	// And none is begun after.
+	ran := false
+	require.ErrorIs(t, h.acts(func() error { ran = true; return nil }), errLeft)
+	require.False(t, ran)
 }

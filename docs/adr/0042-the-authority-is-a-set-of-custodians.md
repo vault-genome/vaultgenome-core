@@ -152,6 +152,16 @@ published work this record names where it uses it.
    whose plaintext is the index and the pair. No custodian sees another's
    share, and none ever holds the key.
 
+   Its watch waits on nothing else it does. What it does between
+   failovers — taking its shares, asking the standby, destroying keys
+   (decision 9) — goes on beside the watch. So an answer it is waiting
+   for, from the standby or from the maker of a chip it sees for the
+   first time, does not put off the moment it sees the primary fail: that
+   stays the heartbeat's timeout and one look. And once it has seen it,
+   nothing more of that is begun: a record being written is finished,
+   and an answer that arrives afterwards changes neither its log, nor
+   its keys, nor its word.
+
 6. **The standby checks each share, combines k of them from k different
    custodians, and says which releases it used.** `acp-bootstrap` accepts
    a share only under the signature of a custodian the policy names, under
@@ -459,6 +469,7 @@ published work this record names where it uses it.
 | The recovery policy, the lifetimes and the dependencies are specified (NIST SP 800-152 §6.4.17, §6.8.1; NIST SP 800-57 Part 1 Appendix B.5) | The tables above |
 | Every use of key material is logged (PCI PIN v3.1, Requirement 26; NIST SP 800-57 Part 1 Appendix B.4) | Decisions 4, 5, 8, 9 |
 | A record of an event says when the event occurred, by the system's own clock (NIST SP 800-53 Rev. 5, AU-3 b and AU-8; NIST SP 800-57 Part 1 Appendix B.4, item 10; NIST SP 800-152 §8.2.4, FR 8.12 and its note) | Decision 9: each record is dated when it is made |
+| The system is recovered to a known state within a time set beforehand, after a disruption, compromise or failure (NIST SP 800-53 Rev. 5, CP-10) | Decision 5: a custodian's watch waits on nothing else it does, so the time until it sees a failure is the heartbeat's timeout and one look |
 
 Where it does not rest on a standard, said plainly:
 
@@ -795,7 +806,7 @@ released by two signatures, the restore EXACT — needs nothing else.
 Standards. NIST SP 800-57 Part 1 Rev. 5 (glossary; §6.2; §8.1.5.2;
 §8.2.2–§8.2.3; §8.3; Appendix B); NIST SP 800-152 (§6.4.15, §6.4.17,
 §6.5–§6.8, §8.2.4, §10); NIST SP 800-130 (the same sections); NIST SP
-800-53 Rev. 5 (AU-3, AU-8); NIST SP 800-133 Rev. 2 (§6.3, §6.5); FIPS
+800-53 Rev. 5 (AU-3, AU-8, CP-10); NIST SP 800-133 Rev. 2 (§6.3, §6.5); FIPS
 140-3 and its Implementation Guidance (3.4.A, 9.5.A); PCI PIN Security
 Requirements and Testing Procedures v3.1 (Requirements 6, 8, 9, 10, 12,
 13, 21, 22, 24–28), by number only: the document is licensed; OASIS

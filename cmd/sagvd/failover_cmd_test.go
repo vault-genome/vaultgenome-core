@@ -32,6 +32,9 @@ type failoverFixture struct {
 	// sentinel is the key of the primary's sentinel the last custody
 	// policy names (custodyPolicyWith).
 	sentinel *crypto.SigningKey
+	// standby is where the next custody policy has the standby reached;
+	// https://standby.example:8443, where nothing answers, when empty.
+	standby string
 }
 
 // newFailoverFixture writes a sagvd config that passes validation, with
@@ -121,12 +124,16 @@ func (f *failoverFixture) custodyPolicyWith(t *testing.T, name string, edit func
 	if edit != nil {
 		edit(custody)
 	}
+	standby := "https://standby.example:8443"
+	if f.standby != "" {
+		standby = f.standby
+	}
 	p, err := failover.Sign(failover.Policy{
 		Serial:            5,
 		IssuedAt:          time.Now().Add(-time.Minute).UTC(),
 		NotAfter:          time.Now().Add(time.Hour).UTC(),
 		SentinelPublicKey: skey.Public().Bytes,
-		Standby:           failover.Standby{Kind: string(tee.ProviderSimulated), Endpoint: "https://standby.example:8443", Measurements: []string{makeMeasurementHex(0x55)}},
+		Standby:           failover.Standby{Kind: string(tee.ProviderSimulated), Endpoint: standby, Measurements: []string{makeMeasurementHex(0x55)}},
 		Custody:           custody,
 		Triggers:          failover.Triggers{CompromiseReport: true, HeartbeatTimeoutSeconds: 60},
 		RequireGate:       "EQUIVALENT",

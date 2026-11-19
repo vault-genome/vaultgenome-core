@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
@@ -36,6 +37,36 @@ type custodianHost struct {
 	server *http.Server
 	ln     net.Listener
 	served chan struct{}
+
+	// floor is held by whatever changes this custodian's log, its keys
+	// or its word, one thing at a time. left says the tending is over —
+	// a trigger fired, or the watch was stopped: from then on the keeper
+	// changes nothing, whatever it was waiting for.
+	floor sync.Mutex
+	left  bool
+}
+
+// errLeft is what the keeper is told once this custodian has left its
+// shares.
+var errLeft = errors.New("failover: this custodian has left the tending of its shares")
+
+// acts is the keeper's Acts: one act at a time, and none once the
+// custodian has left its shares.
+func (h *custodianHost) acts(act func() error) error {
+	h.floor.Lock()
+	defer h.floor.Unlock()
+	if h.left {
+		return errLeft
+	}
+	return act()
+}
+
+// leave ends the tending: an act under way is let finish, and none is
+// begun after it.
+func (h *custodianHost) leave() {
+	h.floor.Lock()
+	defer h.floor.Unlock()
+	h.left = true
 }
 
 // openCustodianKeys opens this host's keys as a custodian's: the
@@ -90,6 +121,7 @@ func startCustodian(cfg Config, clock shared_time.Clock, mat *materials, pol fai
 	if err != nil {
 		return nil, fmt.Errorf("failover: crypto: %w", err)
 	}
+	h := &custodianHost{keys: custodianKeys, served: make(chan struct{})}
 	keeper, err := failover.NewKeeper(failover.KeeperConfig{
 		Policy: pol, Outbox: outbox, CustodianKeys: custodianKeys, Primary: primary,
 		SigningKeyID: mat.AuthoritySigningKeyID,
@@ -100,6 +132,7 @@ func startCustodian(cfg Config, clock shared_time.Clock, mat *materials, pol fai
 		Chip: mat.Producer, ChipKind: mat.Provider, Clock: clock, Log: logger,
 		Standby: transport, StandbyVerifier: standby, AskStandbyEvery: askStandbyEvery,
 		Stop: operatorStops(cfg.CrossCloud.OperatorStop, sigPol),
+		Acts: h.acts,
 		// The log is opened, verified end to end, for each thing there is to
 		// record, and closed again: other releases can run meanwhile.
 		Journal: func(act func([]audit_event.AuditEvent, func(audit_event.Kind, []byte) error) error) error {
@@ -117,7 +150,7 @@ func startCustodian(cfg Config, clock shared_time.Clock, mat *materials, pol fai
 	if err != nil {
 		return nil, err
 	}
-	h := &custodianHost{keys: custodianKeys, keeper: keeper, served: make(chan struct{})}
+	h.keeper = keeper
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+sentinel.WordPath, h.word)
 	h.server = &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, MaxHeaderBytes: 8 << 10}
@@ -198,32 +231,43 @@ func (h *custodianHost) Close() {
 	<-h.served
 }
 
-// watch is the custodian's watch: between two looks at the outbox for a
-// trigger it tends its shares. A pass that fails is said once and tried
-// again at the next look: a custodian that cannot record does not stop
-// watching for the failure it is there for.
+// watch is the custodian's watch. It looks at the outbox for a trigger at
+// every poll, as the one release authority does, and nothing else stands
+// in that line: the tending of its shares goes on beside it. So what the
+// tending waits for from outside — the standby's answer, the certificate
+// of a chip seen for the first time — never keeps the custodian from
+// seeing the primary fail. When the watch ends, on a trigger or because
+// it was stopped, the tending is over: a question to the standby is
+// dropped, an act under way is let finish, and a pass still waiting for
+// something changes nothing when it comes.
 func (h *custodianHost) watch(ctx context.Context, w *failover.Watcher, poll time.Duration, logger *slog.Logger) (*failover.Trigger, error) {
-	state, trouble := "", ""
+	tending, stop := context.WithCancel(ctx)
+	go h.tend(tending, poll, logger)
+	t, err := w.Watch(ctx, poll, logger)
+	stop()
+	h.leave()
+	return t, err
+}
+
+// tend tends the custodian's shares, a pass and then a poll's rest, until
+// ctx ends. A pass that fails is said once and tried again at the next: a
+// custodian that cannot record goes on with what it can.
+func (h *custodianHost) tend(ctx context.Context, poll time.Duration, logger *slog.Logger) {
+	trouble := ""
 	for {
-		if t := w.Observe(); t != nil {
-			logger.Warn("failover triggered", slog.String("trigger", string(t.Kind)), slog.Time("at", t.At))
-			return t, nil
-		}
-		if w.State != state {
-			state = w.State
-			logger.Info("failover watch", slog.String("state", state))
-		}
-		if err := h.keeper.Tend(ctx); err != nil {
-			if msg := err.Error(); msg != trouble {
-				trouble = msg
-				logger.Error("the custodian could not tend its shares; it will try again", slog.String("err", msg))
-			}
-		} else {
+		err := h.keeper.Tend(ctx)
+		switch {
+		case ctx.Err() != nil:
+			return
+		case err == nil:
 			trouble = ""
+		case err.Error() != trouble:
+			trouble = err.Error()
+			logger.Error("the custodian could not tend its shares; it will try again", slog.String("err", trouble))
 		}
 		select {
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return
 		case <-time.After(poll):
 		}
 	}

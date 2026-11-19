@@ -110,6 +110,13 @@ type KeeperConfig struct {
 	// everything or refuses a standby of that kind at that measurement,
 	// and why. While it does, no key is destroyed.
 	Stop func(kind tee.Provider, measurement []byte) (bool, string, error)
+	// Acts runs whatever changes this custodian's log, its keys or its
+	// word: one such thing at a time, and none once the custodian has
+	// left its shares for a failover — then it returns an error and act
+	// is not run. Nil runs act as it is. What a pass waits for from
+	// outside, the standby's answer or a chip's certificate, it waits for
+	// outside Acts.
+	Acts func(act func() error) error
 	Log  *slog.Logger
 }
 
@@ -406,7 +413,19 @@ func (k *Keeper) Tend(ctx context.Context) error {
 	if err := k.record(destructions); err != nil {
 		return err
 	}
-	return k.say(trusted, from)
+	return k.acts(func() error { return k.say(trusted, from) })
+}
+
+// acts runs what changes this custodian's log, its keys or its word:
+// under its host's Acts, when the host gave one. A pass reads, checks and
+// asks outside it, so what the pass waits for keeps nothing else waiting;
+// and a host that has left its shares for a failover refuses, so a pass
+// still at work then changes nothing.
+func (k *Keeper) acts(act func() error) error {
+	if k.cfg.Acts == nil {
+		return act()
+	}
+	return k.cfg.Acts(act)
 }
 
 // now is this custodian's clock, read where a record is made. A pass reads
@@ -522,7 +541,9 @@ func (k *Keeper) wait(reason string) {
 // askStandby asks the standby what it holds whole, no more often than
 // AskStandbyEvery, and returns its word; nil when it is not asked now,
 // does not answer, or names no generation this custodian holds a trusted
-// record of. Why not is said once.
+// record of. Why not is said once — but not of a question that was
+// dropped because the pass was called off: that is no answer of the
+// standby's, and no reason.
 func (k *Keeper) askStandby(ctx context.Context, trusted []sentinel.SealRecord, now time.Time) *standbyWord {
 	if now.Before(k.nextAsk) {
 		return nil
@@ -530,7 +551,9 @@ func (k *Keeper) askStandby(ctx context.Context, trusted []sentinel.SealRecord, 
 	k.nextAsk = now.Add(k.cfg.AskStandbyEvery)
 	word, err := k.ask(ctx, trusted, now)
 	if err != nil {
-		k.wait(err.Error())
+		if ctx.Err() == nil {
+			k.wait(err.Error())
+		}
 		return nil
 	}
 	return word
@@ -590,23 +613,25 @@ func (k *Keeper) record(entries []entry) error {
 	if len(entries) == 0 {
 		return nil
 	}
-	return k.cfg.Journal(func(_ []audit_event.AuditEvent, emit func(audit_event.Kind, []byte) error) error {
-		for _, e := range entries {
-			var err error
-			if e.kind != "" {
-				var raw []byte
-				if raw, err = json.Marshal(e.payload); err == nil {
-					err = emit(e.kind, raw)
+	return k.acts(func() error {
+		return k.cfg.Journal(func(_ []audit_event.AuditEvent, emit func(audit_event.Kind, []byte) error) error {
+			for _, e := range entries {
+				var err error
+				if e.kind != "" {
+					var raw []byte
+					if raw, err = json.Marshal(e.payload); err == nil {
+						err = emit(e.kind, raw)
+					}
+				}
+				if err == nil {
+					err = e.then()
+				}
+				if err != nil {
+					return err
 				}
 			}
-			if err == nil {
-				err = e.then()
-			}
-			if err != nil {
-				return err
-			}
-		}
-		return nil
+			return nil
+		})
 	})
 }
 

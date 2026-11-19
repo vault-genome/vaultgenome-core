@@ -343,6 +343,20 @@ releases its own share, and the standby assembles the key inside its TEE.
   older shares it destroys, and records `KEY_SHARE_DESTROYED` before it
   does: from then on nothing on that host opens those envelopes.
 
+  None of this stands in the way of its watch. The custodian looks at
+  its copy of the outbox for the primary's failure at every `-poll`,
+  whatever the tending of its shares is waiting for — the standby's
+  answer, or the certificate of a chip it sees for the first time — and
+  from the moment it sees the failure the tending begins nothing more:
+  no record, no key, no word. Fill `vcek_cache_dir` all the same, before
+  arming, with the certificate of every chip whose report this custodian
+  verifies — the primary's (§4), the standby's and each custodian's:
+  `acpctl tee prefetch` on each machine, and the files copied over
+  ([air_gap.md](runbooks/air_gap.md)). A certificate that is not there
+  is asked of AMD at first sight, AMD answers bursts with a wait, and
+  until the answer the custodian takes no share and destroys no key on
+  that chip's report.
+
   What the standby holds is the standby's to say. Before it destroys a
   key, the custodian asks the standby, under its own signature, which is
   the newest generation it holds whole

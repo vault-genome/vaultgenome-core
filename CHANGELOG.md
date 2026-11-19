@@ -92,11 +92,14 @@ given release can still open.
   a standby that is behind, or silent, destroys nothing: no key goes
   without its word. Each record is dated when it is made — a share's
   once it is checked, a destruction's once that word is in hand, the
-  standby's answer once it has read what it holds. What a key may open
-  is not read from the custodian's copy of the outbox alone — its own
-  log says which shares it holds under which key — so a copy that has
-  lost its oldest records destroys nothing, and while a copy shows no
-  generation older than the quarantine every key is kept. No key is
+  standby's answer once it has read what it holds. The custodian's
+  watch waits on none of this: it looks for the primary's failure at
+  every `-poll` whatever the tending of its shares is waiting for, and
+  once it has seen it the tending begins nothing more. What a key may
+  open is not read from the custodian's copy of the outbox alone — its
+  own log says which shares it holds under which key — so a copy that
+  has lost its oldest records destroys nothing, and while a copy shows
+  no generation older than the quarantine every key is kept. No key is
   destroyed while the operator's
   stop stands. The custodian's escrow key
   of the policy is destroyed with the others; `sagvd identity` then

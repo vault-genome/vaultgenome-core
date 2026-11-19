@@ -697,3 +697,132 @@ func TestKeeper_ARecordIsDatedWhenItIsMade(t *testing.T) {
 		t.Errorf("the word that follows the destruction is dated %s; the standby's word %s, the destruction %s", w.At, d[0].Standby.At, d[0].DestroyedAt)
 	}
 }
+
+// A custodian that has left its shares for a failover changes nothing.
+// Its host has everything a pass changes — the log, the keys, the word —
+// go through one gate (KeeperConfig.Acts). Once the gate refuses, a pass
+// that was still at work records nothing, destroys no key, makes none and
+// says no word.
+func TestKeeper_APassChangesNothingOnceTheCustodianHasLeft(t *testing.T) {
+	q := newQuorum(t, 1.5, -2)
+	clock := shared_time.NewSystemClock()
+	var (
+		left  atomic.Bool
+		acted atomic.Int32
+	)
+	words := &keeperWords{keepers: map[string]*Keeper{}}
+	ks := make([]*Keeper, len(q.custodians))
+	configs := make([]KeeperConfig, len(q.custodians))
+	for i := range q.custodians {
+		configs[i] = q.keeperConfig(i+1, clock)
+		if i == 0 {
+			configs[i].Acts = func(act func() error) error {
+				if left.Load() {
+					return errors.New("left for the failover")
+				}
+				acted.Add(1)
+				return act()
+			}
+		}
+		k, err := NewKeeper(configs[i])
+		must(t, err)
+		ks[i] = k
+		words.answer(q.pol.Custody.Custodians[i].Endpoint, k)
+	}
+	q.words = words
+	tend(t, ks...)
+	if acted.Load() == 0 {
+		t.Fatal("custodian one said its first word past its host's gate")
+	}
+	q.sentinel(context.Background())
+	q.next(ks, 1, "weights v1")
+	tend(t, ks...)
+	c1, store := q.custodians[0], configs[0].Keys
+	held := func() (n int) {
+		for _, key := range store.Keys() {
+			if key.Held() {
+				n++
+			}
+		}
+		return n
+	}
+	events, word, keys, kept := len(c1.audit.Events()), ks[0].Word(), len(store.Keys()), held()
+	if got := kindsOf(c1); got[audit_event.KindKeyShareHeld] != 1 || got[audit_event.KindKeyShareDestroyed] != 1 {
+		t.Fatalf("custodian one's log after generation 0, through its host's gate: %v", got)
+	}
+
+	// The sentinel seals again, and custodian one is called away: the pass
+	// that finds the new share is refused, and leaves everything as it was.
+	q.next(ks, 2, "weights v2")
+	left.Store(true)
+	if err := ks[0].Tend(context.Background()); err == nil {
+		t.Fatal("a pass went on after the custodian had left its shares")
+	}
+	if len(c1.audit.Events()) != events || !bytes.Equal(ks[0].Word(), word) || len(store.Keys()) != keys || held() != kept {
+		t.Fatalf("a pass changed something after the custodian had left: %d events (were %d), %d keys (were %d), %d held (were %d), word changed: %v",
+			len(c1.audit.Events()), events, len(store.Keys()), keys, held(), kept, !bytes.Equal(ks[0].Word(), word))
+	}
+	// The others, who have not left, take the share as before.
+	tend(t, ks[1], ks[2])
+	if n := kindsOf(q.custodians[1])[audit_event.KindKeyShareHeld]; n != 2 {
+		t.Fatalf("custodian two recorded %d shares held", n)
+	}
+}
+
+// silentStandby takes a custodian's question and gives no answer: it
+// returns when the custodian stops waiting, with the reason it stopped.
+type silentStandby struct{ asked chan struct{} }
+
+func (s silentStandby) FetchHolding(ctx context.Context, _ string, _ []byte) ([]byte, error) {
+	select {
+	case s.asked <- struct{}{}:
+	default:
+	}
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// A question that is dropped because the custodian was called away is no
+// answer of the standby's: the pass does not give it as the reason why a
+// key was not destroyed.
+func TestKeeper_AQuestionDroppedIsNoReason(t *testing.T) {
+	q := newQuorum(t, 1.5, -2)
+	clock := shared_time.NewSystemClock()
+	standby := silentStandby{asked: make(chan struct{}, 1)}
+	words := &keeperWords{keepers: map[string]*Keeper{}}
+	ks := make([]*Keeper, len(q.custodians))
+	for i := range q.custodians {
+		cfg := q.keeperConfig(i+1, clock)
+		if i == 0 {
+			cfg.Standby = standby
+		}
+		k, err := NewKeeper(cfg)
+		must(t, err)
+		ks[i] = k
+		words.answer(q.pol.Custody.Custodians[i].Endpoint, k)
+	}
+	q.words = words
+	tend(t, ks...)
+	q.sentinel(context.Background())
+	q.next(ks, 1, "weights v1")
+
+	// Custodian one takes its share; the escrow key of the policy is due,
+	// and it asks the standby, which keeps it waiting.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- ks[0].Tend(ctx) }()
+	select {
+	case <-standby.asked:
+	case <-time.After(10 * time.Second):
+		t.Fatal("custodian one never asked the standby")
+	}
+	cancel()
+	must(t, <-done)
+	if ks[0].waiting != "" {
+		t.Fatalf("a question that was dropped is given as a reason: %q", ks[0].waiting)
+	}
+	if n := kindsOf(q.custodians[0])[audit_event.KindKeyShareDestroyed]; n != 0 {
+		t.Fatalf("custodian one destroyed %d keys without the standby's word", n)
+	}
+}
