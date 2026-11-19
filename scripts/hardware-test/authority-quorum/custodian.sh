@@ -23,6 +23,14 @@
 # The custodians named in handoff/lost-with-the-primary are lost with the
 # primary, at the same moment, the same way: no shutdown.
 #
+# A custodian stands on a chip of any SEV-SNP family the policy can pin
+# (VG_TEE; ADR 0042, decision 7): the daemon's configuration is written
+# for the machine's own. A Compute Engine machine of the run reads what it
+# is from its metadata, and the run's bucket with its own token. A
+# custodian in another cloud is started by the run's postman (postman.sh)
+# with what it is in its environment, and its store is a directory of its
+# own that the postman keeps in step with the bucket.
+#
 # vg-mode=quorum, the acceptance: the policy names the standby's own
 # sentinel too, and a custodian's run does not end with the restore (ADR
 # 0042, decision 11). It records the chain the standby continues, takes
@@ -49,9 +57,10 @@ set -u
 if [ -z "${VG_WHERE:-}" ]; then
   # A Confidential VM of the run: what it is, is in its metadata.
   attr() { curl -s -H "Metadata-Flavor: Google" "http://metadata.google.internal/computeMetadata/v1/instance/attributes/$1"; }
-  export VG_WHERE=cloud VG_H=/root VG_BIN=/usr/local/bin VG_TEE=gcp-sev-snp
+  export VG_WHERE=cloud VG_H=/root VG_BIN=/usr/local/bin VG_CLOUD=gcp
   # shellcheck disable=SC2034  # BUCKET is read by common.sh's gcs_get and gcs_put
   BUCKET=$(attr vg-bucket); VG_MODE=$(attr vg-mode); VG_INDEX=$(attr vg-index)
+  VG_TEE=$(attr vg-tee); export VG_TEE
   attr vg-common > /root/common.sh
   # shellcheck source=/dev/null
   . /root/common.sh
@@ -71,23 +80,39 @@ set -eE
 read -r VAULT_PORT API_PORT HEALTH_PORT WORD_PORT <<< "$VG_PORTS"
 KID="custodian-$VG_INDEX"
 
-step "inputs (mode: $VG_MODE, custodian $VG_INDEX)"
+step "inputs (mode: $VG_MODE, custodian $VG_INDEX, chip family: $VG_TEE)"
+# Where this machine's store of the run is: the run's bucket, or a
+# directory — on a workstation every machine's, in another cloud than the
+# bucket's this machine's own, which the postman keeps in step.
+note "store: $VG_STORE"
 if [ "$VG_WHERE" = cloud ]; then
-  for b in sagvd acpctl keygen; do gcs_get "in/$b" "/usr/local/bin/$b" && chmod +x "/usr/local/bin/$b"; done
-  gcs_get in/amd-milan-cert_chain.pem /root/amd-milan-cert_chain.pem
-  { echo "instance=$(md name)"; echo "zone=$(md zone | awk -F/ '{print $NF}')"; echo "machine=$(md machine-type | awk -F/ '{print $NF}')"; } > "$OUT/metadata.txt"
+  # From the run's store, once they are there: a store the postman fills
+  # has them a moment after this machine is started.
+  for b in sagvd acpctl keygen; do
+    await "in/$b" "$VG_BIN/$b" 900 || { echo "the run's store has no $b"; false; }
+    chmod +x "$VG_BIN/$b"
+  done
+  machine_txt "$OUT/metadata.txt"
   { uname -a; lscpu | head -20; } > "$OUT/system.txt" 2>&1
 fi
 
 step "this machine's own keys (keygen): nothing of them leaves it but public halves"
 "$VG_BIN/keygen" -out "$S" -quiet
 
-step "configfs-tsm (the chip's reports)"
+step "the chip's reports ($VG_TEE), and the AMD chain of this chip's product"
 tsm "$OUT/tsm.txt"
+OWN_CHAIN=""
+if [ "$VG_WHERE" = cloud ]; then
+  PRODUCT="$(chip_product)" || { echo "the product line of this chip could not be read"; false; }
+  OWN_CHAIN="$(own_chain "$PRODUCT")"
+  await "in/$OWN_CHAIN" "$VG_H/$OWN_CHAIN" 900 || { echo "the run's store has no $OWN_CHAIN"; false; }
+  echo "$PRODUCT" > "$OUT/product.txt"
+  note "chip: family=$VG_TEE product=$PRODUCT chain=$OWN_CHAIN"
+fi
 
 step "sagvd on this chip: its identity; its escrow key of the policy made here and sealed to it"
 [ "$VG_TEE" = simulated ] || head -c 48 /dev/zero > "$VG_H/peer.meas"
-export S KID VAULT_PORT API_PORT HEALTH_PORT
+export S KID VAULT_PORT API_PORT HEALTH_PORT OWN_CHAIN
 python3 - <<'PY'
 import json, os
 S, H, TEE, KID = os.environ["S"], os.environ["VG_H"], os.environ["VG_TEE"], os.environ["KID"]
@@ -96,8 +121,17 @@ if TEE == "simulated":
     tee.update({"seed_path": S + "/sagvd/tee_seed", "insecure_simulation": True,
                 "peer": {"public_key_path": S + "/sagvd/peer_worker_pubkey", "measurement_path": S + "/sagvd/peer_worker_measurement"}})
 else:
-    tee.update({"provider": TEE, "peer": {"provider": TEE, "measurement_path": H + "/peer.meas",
-                "amd_cert_chain_path": H + "/amd-milan-cert_chain.pem", "vcek_cache_dir": H + "/vcek-cache"}})
+    # The peer of a release host is the worker of its Return Path, and a
+    # custodian has none: the section is there because a configuration has
+    # one. It names this machine's own family, with what a peer of that
+    # family is asked for: no VCEK cache under a VLEK (EC2), and the boots
+    # a family with a vTPM may run — here none.
+    peer = {"provider": TEE, "measurement_path": H + "/peer.meas", "amd_cert_chain_path": H + "/" + os.environ["OWN_CHAIN"]}
+    if TEE != "aws-sev-snp":
+        peer["vcek_cache_dir"] = H + "/vcek-cache"
+    if TEE in ("gcp-sev-snp-vtpm", "azure-sev-snp"):
+        peer["pcr_digests"] = ["00" * 32]
+    tee.update({"provider": TEE, "peer": peer})
 c = {"vault": {"listen_address": "127.0.0.1:" + os.environ["VAULT_PORT"],
                "tls": {"enabled": True, "server_cert": S + "/sagvd/tls/server.crt", "server_key": S + "/sagvd/tls/server.key", "client_cas": S + "/shared/tls/ca.crt"}},
      "http_api": {"listen_address": "127.0.0.1:" + os.environ["API_PORT"], "bearer_token_file": S + "/sagvd/api_token"},
@@ -138,13 +172,19 @@ if [ "$VG_WHERE" = cloud ]; then
   chmod 600 "$VG_H/word.key"
   WORD_URL="https://$VG_ADDR:$WORD_PORT"
 fi
-export DEST DMEAS WORD_PORT
-verifiers_file "$VG_H/destination.json" "$VG_H/verifiers.json"
+DKIND=$(json "$VG_H/destination.json" 'd["tee_provider"]')
+export DEST DMEAS DKIND WORD_PORT
+# The registry this configuration names, until the operator has said the
+# anchors of every family: the standby's entry alone.
+anchors_file "$VG_H/anchors.json" "$VG_H/destination.json"
+chains "$VG_H/anchors.json"
+verifiers_file "$VG_H/anchors.json" "$VG_H/verifiers.json"
 python3 - <<'PY'
 import json, os
 H, TEE, DMEAS = os.environ["VG_H"], os.environ["VG_TEE"], os.environ["DMEAS"]
 cloud = os.environ["VG_WHERE"] == "cloud"
-json.dump({"version": "quorum-policy-v1", "allowed": {TEE: [DMEAS]}}, open(H + "/allow.json", "w"))
+# What a share may be released to: the standby, on its own family of chip.
+json.dump({"version": "quorum-policy-v1", "allowed": {os.environ["DKIND"]: [DMEAS]}}, open(H + "/allow.json", "w"))
 c = json.load(open(H + "/sagvd-base.json"))
 custody = {"keys_dir": H + "/share-keys", "listen_address": ("0.0.0.0:" if cloud else "127.0.0.1:") + os.environ["WORD_PORT"]}
 if cloud:
@@ -164,19 +204,28 @@ if [ "$VG_WHERE" = cloud ]; then
   sagvd seal-keys -config "$VG_H/sagvd.json" > "$OUT/seal-keys-2.json" 2> "$OUT/seal-keys-2.err"
   note "seal-keys (custodian's configuration) exit=$?"
 fi
-cp "$VG_H/verifiers.json" "$OUT/verifiers.json"; cp "$VG_H/allow.json" "$OUT/allow.json"
+cp "$VG_H/allow.json" "$OUT/allow.json"
 "$VG_BIN/sagvd" identity -config "$VG_H/sagvd.json" > "$OUT/identity.json" 2> "$OUT/identity.err"
 note "custodian $VG_INDEX: kid=$(json "$OUT/identity.json" 'd["authority_kid"]') escrow key=$(json "$OUT/identity.json" 'd["key_escrow_tag"]') storage=$(json "$OUT/identity.json" 'd.get("key_escrow_storage")') measurement=$(json "$OUT/identity.json" 'd["tee_measurement_hex"]') word at $WORD_URL"
 python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["audit_public_key_pem"],end="")' "$OUT/identity.json" > "$VG_H/audit.pem"
 
 step "hand the operator what the policy names this custodian by: its identity, and where it answers the sentinel"
 put "$OUT/identity.json" "handoff/$LEG/identity.json"
-[ "$VG_WHERE" != cloud ] || put "$VG_H/word.crt" "handoff/$LEG/word.crt"
+if [ "$VG_WHERE" = cloud ]; then
+  put "$VG_H/word.crt" "handoff/$LEG/word.crt"
+  put "$OUT/product.txt" "handoff/$LEG/product"
+fi
 put_str "handoff/$LEG/endpoint" "$WORD_URL"
 
-step "wait for the operator's policy"
+step "wait for the operator's policy, and for the anchors of every family of chip it names"
 await handoff/operator/failover.json "$VG_H/failover.json" 3600 || { echo "no policy from the operator"; false; }
 cp "$VG_H/failover.json" "$OUT/failover-policy.json"
+# The registry of verifiers, now whole: the standby, the primary, and the
+# other custodians' words — each on its own family.
+await handoff/operator/anchors.json "$VG_H/anchors.json" 60 || { echo "no anchors from the operator"; false; }
+chains "$VG_H/anchors.json"
+verifiers_file "$VG_H/anchors.json" "$VG_H/verifiers.json"
+cp "$VG_H/anchors.json" "$OUT/anchors.json"; cp "$VG_H/verifiers.json" "$OUT/verifiers.json"
 
 step "this custodian's copy of the outbox: records and shares, and no bundle"
 # Where the standby goes on, its own outbox comes the same way, once
@@ -202,7 +251,10 @@ start_failover() {
 start_failover
 
 step "wait until this custodian answers for its word"
-WORD_CA=(); [ "$VG_WHERE" != cloud ] || WORD_CA=(--cacert "$VG_H/word.crt")
+# Asked on this machine itself, and held to the certificate for the address
+# the others reach it at: a machine's own external address does not have
+# to lead back to it, and from outside it is open to the sentinels alone.
+WORD_CA=(); [ "$VG_WHERE" != cloud ] || WORD_CA=(--cacert "$VG_H/word.crt" --connect-to "$VG_ADDR:$WORD_PORT:127.0.0.1:$WORD_PORT")
 n=0; until curl -sf ${WORD_CA[@]+"${WORD_CA[@]}"} -o "$VG_H/word.json" "$WORD_URL/v1/custody/word"; do
   n=$((n + 1)); [ "$n" -lt 300 ] || { echo "this custodian never answered for its word"; tail -5 "$VG_H/failover.log"; false; }
   kill -0 "$FAILOVER" 2>/dev/null || { echo "sagvd failover ended before it answered"; tail -5 "$VG_H/failover.log"; false; }

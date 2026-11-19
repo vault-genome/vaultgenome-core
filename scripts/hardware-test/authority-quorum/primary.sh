@@ -166,10 +166,12 @@ step "wait for the operator's policy, its key, and what the custodians' answers 
 await handoff/operator/failover.json "$VG_H/failover.json" 7200 || { echo "no policy from the operator"; false; }
 await handoff/operator/operator.pem "$VG_H/operator.pem" 60
 # The sentinel verifies a custodian's word with the registry the custodians
-# verify one another's with: the same file, written the same way.
-await handoff/standby/destination.json "$VG_H/destination.json" 3600 || { echo "no hand-off from the standby"; false; }
-verifiers_file "$VG_H/destination.json" "$VG_H/verifiers.json"
-cp "$VG_H/verifiers.json" "$OUT/verifiers.json"
+# verify one another's with: the operator's anchors, on every machine that
+# verifies, and the AMD chains they name.
+await handoff/operator/anchors.json "$VG_H/anchors.json" 60 || { echo "no anchors from the operator"; false; }
+chains "$VG_H/anchors.json"
+verifiers_file "$VG_H/anchors.json" "$VG_H/verifiers.json"
+cp "$VG_H/anchors.json" "$OUT/anchors.json"; cp "$VG_H/verifiers.json" "$OUT/verifiers.json"
 CUSTODIANS=(--custodian-verifiers "$VG_H/verifiers.json" --insecure-simulated-custodians)
 if [ "$VG_WHERE" = cloud ]; then
   await handoff/operator/word-cas.pem "$VG_H/word-cas.pem" 60

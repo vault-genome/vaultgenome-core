@@ -31,10 +31,20 @@
 #                         on, the standby steps back, and the generation before
 #                         comes back
 #
+#   dry-run.sh <mode> three-clouds
+#                         the layout of run.sh's three clouds, as far as a
+#                         workstation has it: custodians 2 and 3 each on a store
+#                         of its own, and the run's postman (postman.sh, the
+#                         script run.sh boots) carrying between those and the
+#                         directory that stands for the bucket. The chips are
+#                         simulated ones all the same
+#
 #   VG_KEEP=1   leave the run's directory for a look, also when it passes
 set -euo pipefail
 MODE="${1:-quorum}"
 case "$MODE" in quorum|alone|behind|quarantine|restart|rearmed) ;; *) echo "mode must be quorum, alone, behind, quarantine, restart or rearmed; got $MODE"; exit 2 ;; esac
+LAYOUT="${2:-one-cloud}"
+case "$LAYOUT" in one-cloud|three-clouds) ;; *) echo "the layout is one-cloud or three-clouds; got $LAYOUT"; exit 2 ;; esac
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="${VG_ROOT:-$(cd "$HERE/../../.." && pwd)}"
 W="$(mktemp -d)"
@@ -73,14 +83,15 @@ wait_obj() {
     sleep 0.2
   done
 }
-put() { mkdir -p "$(dirname "$SHARE/$2")"; cp "$1" "$SHARE/$2.part" && mv "$SHARE/$2.part" "$SHARE/$2"; }
+put() { mkdir -p "$(dirname "$SHARE/$2")"; cp "$1" "$(dirname "$SHARE/$2")/.$(basename "$2").part" && mv "$(dirname "$SHARE/$2")/.$(basename "$2").part" "$SHARE/$2"; }
 say() { echo "$2" > "$W/.say"; put "$W/.say" "$1"; }
 # progress <custodian> <field>: one number of what that custodian last said of its record
 progress() { sed -n "s/.*$2=\([0-9]*\).*/\1/p" "$SHARE/progress/custodian-$1.txt" 2>/dev/null | head -1; }
 
-log "== 0. build sagvd, acp-bootstrap, acpctl and keygen for this machine — mode: $MODE"
+log "== 0. build sagvd, acp-bootstrap, acpctl and keygen for this machine — mode: $MODE, layout: $LAYOUT"
 ( cd "$ROOT" && for b in sagvd acp-bootstrap acpctl; do go build -o "$BIN/$b" "./cmd/$b"; done && go build -o "$BIN/keygen" ./cmd/acp-keygen )
 echo "$MODE" > "$EVIDENCE/mode.txt"
+echo "$LAYOUT" > "$EVIDENCE/layout.txt"
 git -C "$ROOT" rev-parse HEAD > "$EVIDENCE/code-rev.txt" 2>/dev/null || true
 
 log "== 1. the operator: its key, a stop list that stops nothing, the deployment's transport material"
@@ -119,9 +130,19 @@ start() { # start <name> <script> [VAR=value...]
     bash "$HERE/$script" > "$W/$name.log" 2>&1 &
   echo $! > "$W/$name.pid"
 }
-for i in 1 2 3; do start "custodian-$i" custodian.sh "VG_INDEX=$i" "VG_PORTS=$(port) $(port) $(port) $(port)"; done
+# Which custodians stand where the run's store does not reach: each has a
+# store of its own, and the postman carries.
+AFAR=""; [ "$LAYOUT" != three-clouds ] || AFAR="2 3"
+for i in 1 2 3; do
+  OWN=(); case " $AFAR " in *" $i "*) OWN=("VG_SHARE=$W/store-$i") ;; esac
+  start "custodian-$i" custodian.sh "VG_INDEX=$i" "VG_PORTS=$(port) $(port) $(port) $(port)" ${OWN[@]+"${OWN[@]}"}
+done
 start standby standby.sh "VG_PORTS=$(port) $(port)"
 start primary primary.sh
+if [ -n "$AFAR" ]; then
+  log "   and the postman, between the run's store and the stores of custodians $AFAR"
+  start postman postman.sh "VG_REMOTES=$(for i in $AFAR; do echo "$i local $W/store-$i"; done)"
+fi
 
 log "== 3. the operator signs the policy from what the machines hand over: three custodians, a threshold of two"
 for i in 1 2 3; do
@@ -142,8 +163,10 @@ fi
 wait_obj handoff/primary/sentinel-arm.json 30 "the arming of the primary's sentinel"
 cp "$SHARE/handoff/primary/sentinel.pem" "$SHARE/handoff/primary/sentinel-identity.json" "$SHARE/handoff/primary/sentinel-arm.json" "$OP/in/primary/"
 bash "$HERE/operator.sh" policy "$OP" "$BIN/acpctl" simulated EXACT 4s "$LIFE" "$QUARANTINE" "$TRIGGER" "$GRACE"
+# The anchors first: a machine that has the policy finds them there.
+put "$OP/anchors.json" handoff/operator/anchors.json
 put "$OP/failover.json" handoff/operator/failover.json
-mkdir -p "$EVIDENCE/operator" && cp "$OP/failover.json" "$OP/failover-verify.txt" "$OP/operator.pem" "$OP/stop.json" "$EVIDENCE/operator/"
+mkdir -p "$EVIDENCE/operator" && cp "$OP/failover.json" "$OP/failover-verify.txt" "$OP/operator.pem" "$OP/stop.json" "$OP/anchors.json" "$EVIDENCE/operator/"
 
 log "== 4. three generations, each sealed in shares and held by the three custodians"
 for i in 1 2 3; do wait_obj "progress/custodian-$i-answers" 60 "custodian $i to answer for its word"; done
@@ -228,14 +251,21 @@ else
   say handoff/wrap-up now
 fi
 wait_obj out/standby/DONE 60 "the standby to finish"
+LEGS="primary custodian-1 custodian-2 custodian-3 standby"
+if [ -n "$AFAR" ]; then
+  say handoff/postman-stop now
+  wait_obj out/postman/DONE 30 "the postman to finish"
+  LEGS="$LEGS postman"
+fi
 
 log "== 8. the record"
 { echo primary=DONE
   for i in 1 2 3; do
     if has "out/custodian-$i/DONE"; then echo "custodian-$i=DONE"; elif has "out/custodian-$i/LOST"; then echo "custodian-$i=LOST"; else echo "custodian-$i=NONE"; fi
   done
-  echo standby=DONE; } > "$EVIDENCE/legs.txt"
-for leg in primary custodian-1 custodian-2 custodian-3 standby; do
+  echo standby=DONE
+  [ -z "$AFAR" ] || echo "postman=$(has out/postman/DONE && echo DONE || echo NONE)"; } > "$EVIDENCE/legs.txt"
+for leg in $LEGS; do
   mkdir -p "$EVIDENCE/$leg"
   [ ! -f "$SHARE/out/$leg.tgz" ] || tar -C "$EVIDENCE/$leg" -xzf "$SHARE/out/$leg.tgz"
 done

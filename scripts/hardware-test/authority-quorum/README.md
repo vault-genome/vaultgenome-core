@@ -25,11 +25,13 @@ bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> behind
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> quarantine
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> restart
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> rearmed
+bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> quorum three-clouds   # the custodians in three clouds, on three families of chip
+bash scripts/hardware-test/authority-quorum/dry-run.sh quorum three-clouds             # … as far as a workstation has it
 bash scripts/hardware-test/authority-quorum/check.sh <evidence directory>   # hold a record to the checks again
 ```
 
 **Design:** [ADR 0042](../../../docs/adr/0042-the-authority-is-a-set-of-custodians.md)
-(the authority is a set of custodians), decisions 4, 5, 6, 9, 10 and 11;
+(the authority is a set of custodians), decisions 4, 5, 6, 7, 9, 10 and 11;
 [ADR 0043](../../../docs/adr/0043-the-sentinels-arming-is-on-the-record.md)
 (the sentinel's arming is on the record); operator
 runbook [07](../../../docs/operator/07_failover.md), sections 3 and 5. This is part
@@ -55,6 +57,49 @@ The recipe is the training-continuity kit's
 pinned revision, LoRA rank 8, 8 threads, float32 on the CPU, on the
 hash-pinned runtime. What the five scripts share is in [`lib.sh`](lib.sh).
 
+### In three clouds
+
+`run.sh <project> <mode> three-clouds` puts the three custodians in three
+clouds, on three families of chip a policy can pin (ADR 0042, decision 7):
+
+| | Where | Family | |
+|---|---|---|---|
+| **A**, **B** | Compute Engine | `gcp-sev-snp` | as above |
+| **R1** | Compute Engine, in the primary's region | `gcp-sev-snp-vtpm` | the chip, and the boot its vTPM measured (ADR 0037) |
+| **R2** | EC2 (`m6a.large`, `us-east-2`) | `aws-sev-snp` | the chip under the provider's VLEK (ADR 0038) |
+| **R3** | Azure (`Standard_DC2as_v5`, `westeurope`) | `azure-sev-snp` | the chip, and the boot its vTPM measured |
+| the postman | Compute Engine, a plain `e2-small` | none | [`postman.sh`](postman.sh): it holds no key |
+
+One custodian, and no more, stands on a family whose sealing key is not
+one machine's (`aws-sev-snp`, ADR 0038): a policy in which as many as the
+threshold do is refused.
+
+R2 and R3 cannot read the run's bucket. Each has a store of its own, a
+directory, and the **postman** keeps it and the bucket in step over ssh:
+to a custodian what `custodian.sh` reads of the store, by name, and
+nothing else — the programs it runs, the AMD chains, the operator's key,
+policy and anchors, the client side of the transport, the standby's
+hand-off, the run's signals, and the records and shares of the outboxes,
+never a bundle; from a custodian its hand-off, what it says of its record,
+and its record. Both ways in the order the things were written
+([`postbox.sh`](postbox.sh)). The postman also starts `custodian.sh` on
+the two machines. The workstation speaks to them through their clouds'
+APIs alone: the primary's heartbeat is on that path, and it does not go
+through the network the kit is run from.
+
+The ssh between the postman and a custodian is under keys made for the
+run: the postman's own, and a host key each of the two machines is created
+with (cloud-config), so that the postman takes no host key on first sight.
+From outside its own cloud a custodian's port 22 is open to the postman's
+address, its port 8444 to the primary's and the standby's — a sentinel
+asks it for its word there — and the standby's port 8443 to the three
+custodians ([`clouds.sh`](clouds.sh)).
+
+What a run makes outside Compute Engine it deletes on every exit: one EC2
+instance and its security group; one Azure resource group. `run.sh` then
+asks each cloud what is left of the run, and does not end well while
+anything is.
+
 ## What happens
 
 1. Each custodian makes every key it has on itself — its signing key, its
@@ -70,7 +115,12 @@ hash-pinned runtime. What the five scripts share is in [`lib.sh`](lib.sh).
    chip and its arming; the standby's measurement; in the acceptance the
    standby's own sentinel, pinned to the standby's chip. The only trigger
    is a lost heartbeat (30 s) — in `restart` a compromise report as well —
-   and the gate must be EXACT.
+   and the gate must be EXACT. Beside the policy the operator says the
+   **anchors**: what verifies a report of each family of chip the policy
+   names — the AMD chain of its product and, where the launch measurement
+   does not say it, the boot a vTPM measured, the provider of a VLEK, the
+   project of a Compute Engine instance. Every machine that verifies
+   builds its registry of verifiers from that one document.
 3. Each custodian starts `sagvd failover` and says its first **word**: signed
    under its key, under its chip's report, naming the key its next share is
    to go to. Only then does the primary start its sentinel.
@@ -243,21 +293,29 @@ genome's shape, the gate's door answers each fixture with the reference
 the tree holds, and the training that goes on is a file written a moment
 later.
 
+`dry-run.sh <mode> three-clouds` is that layout as far as a workstation
+has it: custodians 2 and 3 each on a store of its own, and `postman.sh` —
+the script `run.sh` boots — carrying between those and the directory that
+stands for the bucket. It shows the postman's carrying and nothing of the
+clouds: the chips are simulated ones, no machine is created, and no ssh is
+spoken.
+
 ## What the record holds
 
 | File | What it says |
 |---|---|
 | `runner.log` | the run, step by step, and every check with its verdict |
-| `mode.txt`, `legs.txt`, `lost-with-the-primary.txt`, `machines.txt` | the mode; how each machine ended; which custodians were lost; names, zones, addresses, the bucket and the rule |
+| `mode.txt`, `layout.txt`, `legs.txt`, `lost-with-the-primary.txt`, `machines.txt` | the mode and the layout; how each machine ended; which custodians were lost; names, zones, addresses, the bucket and the rules |
 | `code-rev.txt`, `code-dirty.txt`, `binaries.sha256`, `kit.sha256` | the tree and the binaries that ran |
 | `operator/failover.json`, `failover-verify.txt`, `operator.pem`, `stop.json` | the v4 policy and what it names, the sentinel's arming among it; the operator's public key and stop list |
+| `operator/anchors.json`; `primary/`, `custodian-N/`, `standby/` `anchors.json`, `verifiers.json` | what the operator said verifies a report of each family of chip; that document as each machine that verifies held it, and the registry of verifiers it built from it |
 | `operator-destroy.txt` | the primary and the custodians lost with it, seen `TERMINATED` in Google's API, then deleted; in `restart` and `rearmed` the primary, whose power did not go, deleted once its record is in |
 | `primary/generation-N.seal.json`, `generation-N.sha256`, `heartbeat-last.json`, `outbox.txt` | each generation's seal record with its custody, its files, and the last heartbeat: what each custodian holds, and the arming the sentinel stands on |
 | `primary/sentinel-arm.json`, `arming.json` | what `acpctl sentinel arm` printed before the policy was signed, and the arming record of the outbox: the tripwire and the digest it had |
 | `primary/sentinel-again.json`, `sentinel-again.log`, `compromise.json`, `heartbeat-compromised.json`, `outbox-after.txt` | `restart`: what the sentinel said when it was started again, its report, its closing heartbeat, and the outbox afterwards |
 | `primary/heartbeat-stopped.json`, `sentinel-rearm.json`, `sentinel-rearmed.log`, `heartbeat-rearmed.json`, `generation-3.seal.json`, `outbox-after.txt` | `rearmed`: the sentinel's last word on the arming the policy names; what `acpctl sentinel rearm` printed; the sentinel on the new arming, a heartbeat of it, and the generation it sealed there |
 | `primary/replay-2.json`, `answer.json` | generation 2 held to the recipe, and the question answered from it |
-| `custodian-N/identity.json`, `identity-after.json`, `word-first.json` | what the policy names the custodian by; its escrow key after the run; its first word |
+| `custodian-N/identity.json`, `identity-after.json`, `word-first.json`, `product.txt` | what the policy names the custodian by; its escrow key after the run; its first word; the AMD product line of its chip |
 | `custodian-N/report.json`, `failover.log` | its part in the failover: trigger, decision, generation, its release, the restore, timings |
 | `custodian-3/report-act-one.json`, `standby/act-one-custody-view.json`, `act-one-restore-record.json`, `act-one-restored-entries.txt`, `act-one-receipt-status.txt` | `alone`: R3's report when its first decision had run out, and what the standby held then: no share, no restore, and no receipt (the HTTP status it answered) |
 | `custodian-N/audit-events.jsonl`, `audit-kinds.txt`, `audit-verify.json`, `xcc-audit.db`, `audit-public-key.pem` | its audit log — shares held, keys destroyed and the standby's word each rests on, its decision and release — and its offline verification |
@@ -269,7 +327,9 @@ later.
 | `standby/generation-3.seal.json`, `generation-3.sha256`, `heartbeat-b.json`, `outbox-b.txt` | the generation sealed on the standby with its custody and its files; its sentinel's heartbeat — which custodians hold it; its own outbox |
 | `standby/continue.json`, `replay-3.json`, `answer-continued.json`, `trained-at.txt` | the training that went on there, held to the recipe, and the question answered from it |
 | `custodian-N/standby-copy.txt` | the acceptance: what the custodian's copy of the standby's outbox holds |
-| `*/steps.txt`, `*/console.log`, `*/system.txt`, `metadata.txt` | the script's own account; the machines |
+| `*/steps.txt`, `*/console.log`, `*/system.txt`, `metadata.txt` | the script's own account; the machines, each by its own cloud's word |
+| `postman/steps.txt`, `to-custodian-N.txt`, `from-custodian-N.txt`, `postman.err` | three clouds: what the postman carried to each of the two custodians and back, by name, with how many versions of each; what did not go through at first |
+| `custodian-2-instance.txt`, `custodian-3-instance.txt` | three clouds: what EC2 and Azure say of the custodian's machine — its type, where it stands, SEV-SNP enabled, a Confidential VM with its vTPM. Nothing that names an account |
 | `sha256sums.txt` | every file of the record |
 
 No adapter, optimizer state, share or key is in the record: digests,
@@ -289,12 +349,26 @@ answers, token IDs and public halves only.
 - **A lost custodian replaced.** After this run the set is two custodians.
   The replacement — the two that are left bringing a machine of the
   reserve in, without a person — is part two of the kit.
-- **Places without common administration.** `run.sh` puts the five machines
-  in four regions of one cloud project. The custodians are then machines
-  of one administrator, which a deployment's custodians must not be.
-- **Custodians on other chips.** All five machines are `gcp-sev-snp`. A
-  custodian on `gcp-sev-snp-vtpm`, `aws-sev-snp` or `azure-sev-snp` is
-  verified by the same code and is not in a run of this kit.
+- **Places without common administration.** In one cloud `run.sh` puts the
+  five machines in four regions of one project. In three clouds the
+  custodians stand with three providers, on three families of chip — and
+  all three accounts are still one operator's, as the postman and the
+  bucket are. Custodians under administrations that do not answer to one
+  another are a deployment's to arrange; the kit shows that the protocol
+  does not mind where they stand.
+- **Custodians on other chips, outside the layout of three clouds.** In one
+  cloud all five machines are `gcp-sev-snp`. A sentinel itself attests on
+  `gcp-sev-snp` in both layouts: the primary and the standby are on
+  Compute Engine.
+- **The hand-off to a custodian in another cloud, by another road.** The
+  operator's public key, the policy and the anchors reach R2 and R3
+  through the postman, as they reach the other machines through the
+  bucket: the kit's hand-off is the kit's. In a deployment the operator's
+  key is put on a custodian by whoever installs it.
+- **A custodian's console on Azure.** On a run that does not pass, `run.sh`
+  keeps the serial console of every machine on Compute Engine and what
+  EC2 kept of R2's. Azure keeps one only with boot diagnostics, which the
+  run does not set up: R3's trace is its own record, if it sent one.
 - **Transport of each machine's own.** The standby's TLS pair, the client
   pair the custodians reach it with and the token are the deployment's,
   made by the operator and handed out through the run's private bucket.
@@ -336,8 +410,8 @@ answers, token IDs and public halves only.
   word it rests on by the standby's. The check that no destruction is
   dated before its word compares the two; it holds while the two clocks
   differ by less than the answer takes on its way back — tens of
-  milliseconds between the regions of a run, and here the machines keep
-  their time from one cloud.
+  milliseconds between the regions of a run. In one cloud the machines
+  keep their time from one provider; in three clouds from three.
 - **A copy changed, not shortened.** In `behind` a record is taken out of a
   custodian's copy. A record written over, and a shares file that is not
   its record's sharing, are exercised by the package tests
@@ -346,10 +420,14 @@ answers, token IDs and public halves only.
 ## Records
 
 None in the tree yet: the records of this kit's runs on real chips come
-with step 14 of ADR 0042, in a pull request of their own. A record is held
-to the checks of the revision that made it (`code-rev.txt`, `kit.sha256`):
-one of the acceptance from before the standby went on names no sentinel
-of the standby's, and the acceptance's checks of today do not pass on it.
+with step 14 of ADR 0042, in a pull request of their own. A record of the
+layout of three clouds goes to `evidence/three-clouds/<stamp>/`, and of
+another mode than the acceptance to `evidence/three-clouds/<mode>/<stamp>/`.
+A record is held to the checks of the revision that made it
+(`code-rev.txt`, `kit.sha256`): one of the acceptance from before the
+standby went on names no sentinel of the standby's, one from before the
+operator said the anchors holds none, and the checks of today do not pass
+on either.
 
 ## Cost
 
@@ -363,3 +441,13 @@ else, and two vCPUs carry it. Where a project's quota is 32 vCPUs across
 regions and 16 N2D vCPUs in a region, the run leaves room for another
 small machine there. By list prices it is a few dollars a run: an
 estimate from the machines' hours and the traffic, not a bill.
+
+In three clouds: the two `n2d-standard-8`, one `n2d-standard-2` and one
+`e2-small` on Compute Engine, one `m6a.large` on EC2 and one
+`Standard_DC2as_v5` on Azure — 18 N2D vCPUs, and two vCPUs in each of the
+other two accounts — for the same hour and some minutes more: the two
+custodians outside Compute Engine and the postman are brought up first,
+and nothing else is booted until the postman has reached both. It needs
+`aws` and `az` signed in beside `gcloud`, an EC2 region that offers
+SEV-SNP (`VG_AWS_REGION`), and DCasv5 quota where the Azure machine goes
+(`VG_AZURE_LOCATION`).

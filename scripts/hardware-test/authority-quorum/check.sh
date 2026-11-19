@@ -38,7 +38,14 @@
 #           arming the policy names comes back
 #
 # In every mode the tripwire was armed before the policy was signed, and
-# the policy names what it was armed with (ADR 0043).
+# the policy names what it was armed with (ADR 0043); and the operator
+# said what verifies a report of each family of chip the policy names,
+# and every machine that verifies holds a registry built from that.
+#
+# A record of the layout of three clouds (layout.txt) is held to that
+# layout as well: the custodians on three families of chip in three
+# clouds, each cloud's own word for its machine, and what the run's
+# postman carried to the two custodians outside Compute Engine and back.
 #
 # run.sh and dry-run.sh end with it; a record brought back earlier can be
 # held to it again. It reads the record and writes nothing to it.
@@ -95,6 +102,13 @@ TRIGGER=heartbeat-timeout; SAW="the silence of the heartbeat"; REPORTS=False
 [ "$MODE" != rearmed ] || { TRIGGER=stopped-overdue; SAW="a sentinel that said it was stopped and did not come back on the arming the policy names"; }
 SENTINEL_ONLY=no; case "$MODE" in restart|rearmed) SENTINEL_ONLY=yes ;; esac
 ARMING="$(j "$P/sentinel-arm.json" 'd["arming"]')"
+LAYOUT="$(cat "$EVIDENCE/layout.txt" 2>/dev/null || echo one-cloud)"
+# says <python expression over the argument files, as a list f of paths>: true when it is
+says() { local e="$1"; shift; [ "$(python3 -c 'import json, re, sys
+f = sys.argv[2:]
+def load(p):
+    return json.load(open(p))
+print(eval(sys.argv[1], {"f": f, "load": load, "re": re}))' "$e" "$@" 2>/dev/null)" = True ]; }
 
 for i in 1 2 3; do grep -E '^(first word|to be lost|sagvd failover|at the end|escrow key of the policy|report:|trimmed|away at|back at|alone at|killed at|started again at)' "$(C "$i")/steps.txt" 2>/dev/null | sed "s/^/   custodian $i  /" || true; done
 grep -E '^(generation [0-9]|answer from|sentinel running|armed|sentinel killed|sentinel started again|sentinel stopped)' "$P/steps.txt" 2>/dev/null | sed 's/^/   primary      /' || true
@@ -127,6 +141,14 @@ if [ "$GOES" = True ]; then
 fi
 holds "$O/failover.json" 'len({c["place"] for c in d["custody"]["custodians"]}) == 3 and len({c["signing_key_id"] for c in d["custody"]["custodians"]}) == 3' \
   && ok "the three custodians stand in three places, each under a signing key of its own" || bad "the custodians do not stand in three places under three keys"
+says '[a["provider"] for a in load(f[1])["anchors"]][0] == load(f[0])["standby"]["kind"] and sorted(a["provider"] for a in load(f[1])["anchors"]) == sorted({load(f[0])["standby"]["kind"], load(f[0])["primary"]["kind"]} | {c["kind"] for c in load(f[0])["custody"]["custodians"]})' "$O/failover.json" "$O/anchors.json" \
+  && ok "the operator said what verifies a report of each family of chip the policy names, and of no other: $(j "$O/anchors.json" '", ".join(a["provider"] for a in d["anchors"])')" || bad "the anchors of the operator are not those of the families the policy names"
+VERIFY="primary custodian-1 custodian-2 custodian-3"; [ "$GOES" != True ] || VERIFY="$VERIFY standby"
+REGISTRIES=yes
+for m in $VERIFY; do
+  says '[a["provider"] for a in load(f[0])["anchors"]] == [v["provider"] for v in load(f[1])["verifiers"]] and load(f[0]) == load(f[2])' "$O/anchors.json" "$EVIDENCE/$m/verifiers.json" "$EVIDENCE/$m/anchors.json" || REGISTRIES=no
+done
+[ "$REGISTRIES" = yes ] && ok "every machine that verifies — ${VERIFY// /, } — holds those anchors as the operator said them, and a registry of verifiers with an entry of each family" || bad "a machine that verifies does not hold the anchors of the operator, or its registry is not of those families"
 
 log "== between failovers: shares dealt, held and said; keys destroyed on the word of the standby"
 for g in 0 1 2; do
@@ -438,6 +460,38 @@ if [ "$GOES" = True ]; then
       && ok "on the standby, replay held generation $NEXT to the whole recipe: exact" || bad "the replay of generation $NEXT on the standby is not exact"
     [ -n "$(j "$B/answer-continued.json" 'd["genome"]["step"]')" ] && [ "$(j "$B/answer-continued.json" 'd["genome"]["step"]')" -gt "$(j "$P/answer.json" 'd["genome"]["step"]')" ] \
       && ok "the model answers from what training made on the standby: step $(j "$B/answer-continued.json" 'd["genome"]["step"]'), after step $(j "$P/answer.json" 'd["genome"]["step"]') on the primary" || bad "the answer on the standby is not from a later step than the primary reached"
+  fi
+fi
+if [ "$LAYOUT" = three-clouds ]; then
+  log "== three clouds: two custodians outside the cloud of the run's store, and the postman between"
+  PM="$EVIDENCE/postman"
+  [ "$(leg postman)" = DONE ] && ok "the postman finished, and sent its record" || bad "the postman did not finish ($(leg postman))"
+  grep -E '^(custodian [0-9]+:|rounds=)' "$PM/steps.txt" 2>/dev/null | sed 's/^/   postman      /' || true
+  for i in 2 3; do
+    grep -q '^store: directory$' "$(C "$i")/steps.txt" 2>/dev/null \
+      && ok "custodian $i stood on a store of its own, not on the store of the run" || bad "custodian $i does not say that its store was a directory of its own"
+    says 'bool(open(f[0]).read().split()) and all(re.match(r"^(in/(sagvd|acpctl|keygen|amd-[a-z]+(-vlek)?-cert_chain\.pem)|handoff/[^/]+|handoff/operator/(operator\.pem|stop\.json|failover\.json|anchors\.json)|handoff/operator/transport/(client\.crt|client\.key|ca\.crt|xcc_token)|handoff/standby/destination\.json|outbox/records\.tgz|standby-outbox/records\.tgz)$", l.split()[1]) for l in open(f[0]) if l.strip()) and any(l.split()[1] == "outbox/records.tgz" for l in open(f[0]) if l.strip())' "$PM/to-custodian-$i.txt" \
+      && ok "what the postman carried to custodian $i is what custodian.sh reads of the store and nothing else: the records and shares of the outbox among it, no bundle ($(wc -l < "$PM/to-custodian-$i.txt" | tr -d ' ') names)" || bad "the postman carried to custodian $i something custodian.sh does not read, or not the records of the outbox"
+    grep -q " handoff/custodian-$i/identity\.json$" "$PM/from-custodian-$i.txt" 2>/dev/null && grep -q " out/custodian-$i\.tgz$" "$PM/from-custodian-$i.txt" 2>/dev/null && grep -q " out/custodian-$i/DONE$" "$PM/from-custodian-$i.txt" 2>/dev/null \
+      && ok "it carried back what custodian $i handed the operator, and its record" || bad "the postman did not carry back the hand-off and the record of custodian $i"
+  done
+  if [ "$KIND" != simulated ]; then
+    holds "$O/failover.json" '[c["kind"] for c in d["custody"]["custodians"]] == ["gcp-sev-snp-vtpm", "aws-sev-snp", "azure-sev-snp"] and [c["place"].split(":")[0] for c in d["custody"]["custodians"]] == ["gcp", "aws", "azure"]' \
+      && ok "the policy names the three custodians on three families of chip, in three clouds: $(j "$O/failover.json" '", ".join("%s at %s" % (c["kind"], c["place"]) for c in d["custody"]["custodians"])')" || bad "the policy does not name custodians on gcp-sev-snp-vtpm, aws-sev-snp and azure-sev-snp in three clouds"
+    grep -q '^cloud=gcp$' "$(C 1)/metadata.txt" 2>/dev/null && grep -q '^cloud=aws$' "$(C 2)/metadata.txt" 2>/dev/null && grep -q '^cloud=azure$' "$(C 3)/metadata.txt" 2>/dev/null \
+      && ok "each custodian read where it stands from its own cloud: Compute Engine ($(sed -n 's/^zone=//p' "$(C 1)/metadata.txt")), EC2 ($(sed -n 's/^zone=//p' "$(C 2)/metadata.txt")), Azure ($(sed -n 's/^zone=//p' "$(C 3)/metadata.txt"))" || bad "the custodians do not each say a cloud of its own"
+    grep -q 'enableVtpm: true' "$EVIDENCE/operator-destroy.txt" 2>/dev/null \
+      && ok "the record Google held of custodian 1 before it was deleted: a Confidential VM with its vTPM on" || bad "the record Google held of custodian 1 does not show a vTPM"
+    holds "$EVIDENCE/custodian-2-instance.txt" 'd["sevsnp"] == "enabled" and d["state"] == "running"' \
+      && ok "the record EC2 holds of custodian 2: $(j "$EVIDENCE/custodian-2-instance.txt" 'd["type"]') in $(j "$EVIDENCE/custodian-2-instance.txt" 'd["zone"]'), AMD SEV-SNP enabled" || bad "EC2 does not say that custodian 2 runs with AMD SEV-SNP enabled"
+    holds "$EVIDENCE/custodian-3-instance.txt" 'd["securityType"] == "ConfidentialVM" and d["vtpm"] is True' \
+      && ok "the record Azure holds of custodian 3: $(j "$EVIDENCE/custodian-3-instance.txt" 'd["size"]') in $(j "$EVIDENCE/custodian-3-instance.txt" 'd["location"]'), a Confidential VM with its vTPM" || bad "Azure does not say that custodian 3 is a Confidential VM with a vTPM"
+    holds "$(C 1)/identity.json" 'd["tee_provider"] == "gcp-sev-snp-vtpm" and len(d["vtpm"]["pcr_digest_hex"]) == 64' \
+      && holds "$(C 2)/identity.json" 'd["tee_provider"] == "aws-sev-snp" and d["aws_sev_snp"]["csp_id"].startswith("CN=cc-") and d["aws_sev_snp"]["csp_id"].endswith(".amazonaws.com")' \
+      && holds "$(C 3)/identity.json" 'd["tee_provider"] == "azure-sev-snp" and len(d["vtpm"]["pcr_digest_hex"]) == 64' \
+      && ok "the identities the policy names them by: custodian 1 its chip and the boot its vTPM measured; custodian 2 its chip under the VLEK of $(j "$(C 2)/identity.json" 'd["aws_sev_snp"]["csp_id"]'); custodian 3 its chip ($(cat "$(C 3)/product.txt" 2>/dev/null)) and the boot its vTPM measured" || bad "an identity of a custodian is not of the family the layout puts it on"
+    says '{a["provider"]: a for a in load(f[0])["anchors"]}["gcp-sev-snp-vtpm"]["pcr_digests"] == [load(f[1])["vtpm"]["pcr_digest_hex"]] and len({a["provider"]: a for a in load(f[0])["anchors"]}["gcp-sev-snp-vtpm"]["gce_project_ids"]) == 1 and {a["provider"]: a for a in load(f[0])["anchors"]}["aws-sev-snp"]["csp_ids"] == [load(f[2])["aws_sev_snp"]["csp_id"]] and {a["provider"]: a for a in load(f[0])["anchors"]}["azure-sev-snp"]["pcr_digests"] == [load(f[3])["vtpm"]["pcr_digest_hex"]]' "$O/anchors.json" "$(C 1)/identity.json" "$(C 2)/identity.json" "$(C 3)/identity.json" \
+      && ok "the anchors hold each family to what its launch measurement does not say: the boot of custodian 1 and its project, the provider of the VLEK of custodian 2, the boot of custodian 3" || bad "the anchors do not hold the families with a vTPM to a boot, or EC2 to its provider"
   fi
 fi
 # The timings of a custodian that saw the failover through from its

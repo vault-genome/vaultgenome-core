@@ -40,7 +40,14 @@ given release can still open.
   custodian records the chain it continues and holds its share.
   `dry-run.sh` runs the machines' own scripts as processes of one
   workstation, with a simulated TEE, and holds the record to the kit's
-  checks. The records of its runs on real chips come with step 14.
+  checks. `run.sh <project> <mode> three-clouds` puts the custodians in
+  three clouds, on three families of chip — Compute Engine with its vTPM,
+  EC2 and Azure — with a plain machine, the postman, carrying the run's
+  store to the two that cannot read its bucket; the operator says, in one
+  document beside the policy, what verifies a report of each family of
+  chip the policy names, and every machine that verifies builds its
+  registry of verifiers from it. The records of its runs on real chips
+  come with step 14.
 - **The release of a genome key by two of three custodians, modelled
   before it is built**
   ([ADR 0042](docs/adr/0042-the-authority-is-a-set-of-custodians.md),

@@ -36,11 +36,21 @@
 #       Writes <dir>/failover.json and <dir>/failover-verify.txt, and —
 #       when the custodians handed over certificates for their answers —
 #       <dir>/word-cas.pem.
+#       And it says, in <dir>/anchors.json, what verifies a report of each
+#       family of chip the policy names (lib.sh, the registry of
+#       verifiers): the one document every machine that verifies builds
+#       its registry from. A custodian's directory may hold `product` —
+#       the AMD product line of its chip, where the host chooses it; with
+#       VG_GCE_PROJECT set, a Compute Engine instance of a family with a
+#       vTPM is held to that project.
 set -euo pipefail
 CMD="${1:?usage: operator.sh keys|policy <dir> ...}"
 OP="${2:?usage: operator.sh keys|policy <dir> ...}"
 ACPCTL="${3:?the path of acpctl}"
 j() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(eval(sys.argv[2], {"d": d}))' "$1" "$2"; }
+# The anchors are written the one way the kit has for them.
+# shellcheck source=lib.sh
+. "$(cd "$(dirname "$0")" && pwd)/lib.sh"
 
 case "$CMD" in
 keys)
@@ -95,6 +105,7 @@ policy)
   [ -s "$OP/word-cas.pem" ] || rm -f "$OP/word-cas.pem"
   [ -z "$LIFE" ] || args+=(--decision-life "$LIFE")
   [ -z "$QUARANTINE" ] || args+=(--quarantine "$QUARANTINE")
+  anchors_file "$OP/anchors.json" "$IN/standby/destination.json" "$IN/custodian-1" "$IN/custodian-2" "$IN/custodian-3"
   "$ACPCTL" "${args[@]}" --out "$OP/failover.json" > "$OP/failover-issue.txt"
   "$ACPCTL" failover verify --in "$OP/failover.json" --pubkey "$OP/operator.pem" --kid operator-1 > "$OP/failover-verify.txt"
   ;;

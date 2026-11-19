@@ -5,7 +5,8 @@
 # three custodians and the standby — in both places the kit runs them: on
 # AMD SEV-SNP Confidential VMs (run.sh) and as plain processes of one
 # workstation with a simulated TEE (dry-run.sh). The scripts of the
-# machines are the same in both; what differs is said here, once.
+# machines are the same in both; what differs is said here, once. The
+# operator's script reads it for one thing: how the anchors are written.
 #
 # A machine's script is given, in its environment:
 #
@@ -13,10 +14,19 @@
 #   VG_MODE    quorum | alone | behind | quarantine | restart | rearmed
 #   VG_H       the machine's own directory (/root in the cloud)
 #   VG_BIN     where sagvd, acp-bootstrap, acpctl and keygen are
-#   VG_TEE     gcp-sev-snp | simulated
+#   VG_TEE     the family of the machine's chip: gcp-sev-snp,
+#              gcp-sev-snp-vtpm, aws-sev-snp, azure-sev-snp — or simulated
 #   VG_ADDR    the address the other machines reach this one at
-#   VG_SHARE   here: the directory that stands for the run's bucket
-#   BUCKET     cloud: the run's private bucket (../gcp-failover/common.sh)
+#   VG_STORE   bucket | directory: where the run's store is for this
+#              machine. Without it: the bucket in the cloud, the directory
+#              here
+#   VG_SHARE   the directory, where the store is one: on a workstation it
+#              stands for the run's bucket, and is every machine's; on a
+#              custodian in another cloud than the bucket's it is the
+#              machine's own, and the run's postman (postman.sh) keeps it
+#              and the bucket in step
+#   BUCKET     the run's private bucket, where the store is one
+#              (../gcp-failover/common.sh)
 #
 # shellcheck shell=bash
 # shellcheck disable=SC2034  # the names below are read by the scripts that source this file
@@ -59,14 +69,25 @@ step() { echo "== $(date -u +%H:%M:%S) $*"; echo "== $(date -u +%H:%M:%S) $*" >>
 note() { echo "$*" >> "$OUT/steps.txt"; }
 
 # --- the run's store: its private bucket, or the directory that stands for it
+#
+# An object comes to be in the directory through a rename, under a name
+# that begins with a dot until it is whole: no reader sees half of one,
+# and the postman carries nothing whose name begins with a dot.
+
+if [ -z "${VG_STORE:-}" ]; then
+  if [ "${VG_WHERE:-cloud}" = cloud ]; then VG_STORE=bucket; else VG_STORE=directory; fi
+fi
 
 put() { # put <file> <object>
-  if [ "$VG_WHERE" = cloud ]; then gcs_put "$1" "$2"; return; fi
-  mkdir -p "$(dirname "$VG_SHARE/$2")"
-  cp "$1" "$VG_SHARE/$2.part.$$" && mv "$VG_SHARE/$2.part.$$" "$VG_SHARE/$2"
+  if [ "$VG_STORE" = bucket ]; then gcs_put "$1" "$2"; return; fi
+  local dir name
+  # shellcheck disable=SC2153  # VG_SHARE is the machine's own, from its environment; VG_STORE says whether it is read
+  dir="$(dirname "$VG_SHARE/$2")"; name="$(basename "$2")"
+  mkdir -p "$dir"
+  cp "$1" "$dir/.$name.part.$$" && mv "$dir/.$name.part.$$" "$dir/$name"
 }
 get() { # get <object> <file>: false while the object is not there
-  if [ "$VG_WHERE" = cloud ]; then gcs_get "$1" "$2" 2>/dev/null; return; fi
+  if [ "$VG_STORE" = bucket ]; then gcs_get "$1" "$2" 2>/dev/null; return; fi
   [ -f "$VG_SHARE/$1" ] && cp "$VG_SHARE/$1" "$2.part.$$" && mv "$2.part.$$" "$2"
 }
 put_str() { # put_str <object> <text>
@@ -128,23 +149,109 @@ pull_into() { # pull_into <object> <copy> [<names to leave out, a regex>]
 
 # --- the registry of verifiers
 #
-# verifiers_file <the standby's hand-off> <file>: the registry a custodian
-# verifies the standby, the primary and the other custodians' words with
-# (crosscloud.verifier_registry_path), and the primary's sentinel the
-# custodians' words (acpctl sentinel watch --custodian-verifiers). One
-# file, written the same on every machine that verifies: its entry is of
-# the kind of chip the run stands on, with the standby's measurement.
+# The operator says, once, what verifies a report of each family of chip
+# its policy names (handoff/operator/anchors.json; operator.sh): for a
+# family the launch measurement expected of it, the AMD chain of its
+# product by file name, and what else the family asks for — the provider
+# a VLEK must be of on EC2, the boots a family with a vTPM may run, the
+# project a Compute Engine instance must be of. Every machine that
+# verifies turns that one document into its registry, with its own paths:
+# what a custodian verifies the standby, the primary and the other
+# custodians' words with (crosscloud.verifier_registry_path), and a
+# sentinel the custodians' words (acpctl sentinel watch
+# --custodian-verifiers).
+#
+# The policy pins each machine by its launch measurement; an entry gives
+# what verifies a report of the family whatever it measures. The
+# measurement an entry itself carries is that of the first machine of the
+# family: the standby's, for the standby's family.
+
+# anchors_file <file> <the standby's hand-off> [<custodian's hand-off directory>...]:
+# the anchors of the standby's family and of every custodian's. A
+# directory holds identity.json — what `sagvd identity` printed — and, for
+# a chip whose product the host chooses, the product's name in `product`.
+# Before the custodians have handed over, the standby's entry alone: a
+# custodian's configuration names a registry before the policy is signed.
+anchors_file() {
+  python3 - "$@" <<'PY'
+import json, os, sys
+out, standby, custodians = sys.argv[1], json.load(open(sys.argv[2])), sys.argv[3:]
+anchors = []
+def entry(kind):
+    for a in anchors:
+        if a["provider"] == kind:
+            return a
+    anchors.append({"provider": kind})
+    return anchors[-1]
+def add(a, key, value):
+    if value and value not in a.setdefault(key, []):
+        a[key].append(value)
+def chain(a, name):
+    if a.setdefault("chain", name) != name:
+        sys.exit("anchors: two machines on %s stand on chips of two products (%s, %s); a registry has one entry of a family" % (a["provider"], a["chain"], name))
+kind = standby["tee_provider"]
+a = entry(kind)
+a["expected_measurement_hex"] = standby["measurement_hex"]
+if kind == "simulated":
+    a["attestor_public_key_pem"] = standby["attestor_public_key_pem"]
+else:
+    chain(a, "amd-milan-cert_chain.pem")  # the standby is a Compute Engine N2D, AMD Milan: the kit boots no other
+for c in custodians:
+    d = json.load(open(os.path.join(c, "identity.json")))
+    kind = d["tee_provider"]
+    a = entry(kind)
+    a.setdefault("expected_measurement_hex", d["tee_measurement_hex"])
+    if kind == "simulated":
+        a.setdefault("attestor_public_key_pem", d["tee_public_key_pem"])
+        continue
+    product = "milan"
+    if os.path.exists(os.path.join(c, "product")):
+        product = open(os.path.join(c, "product")).read().strip()
+    if product not in ("milan", "genoa", "turin"):
+        sys.exit("anchors: %s names the product %r" % (c, product))
+    if kind == "aws-sev-snp":
+        chain(a, "amd-%s-vlek-cert_chain.pem" % product)
+        add(a, "csp_ids", (d.get("aws_sev_snp") or {}).get("csp_id"))
+    else:
+        chain(a, "amd-%s-cert_chain.pem" % product)
+    if kind in ("gcp-sev-snp-vtpm", "azure-sev-snp"):
+        add(a, "pcr_digests", (d.get("vtpm") or {}).get("pcr_digest_hex"))
+    if kind == "gcp-sev-snp-vtpm":
+        add(a, "gce_project_ids", os.environ.get("VG_GCE_PROJECT"))
+json.dump({"anchors": anchors}, open(out, "w"), indent=2)
+PY
+}
+
+# chains <anchors>: the AMD chains the anchors name, from the run's store
+# into this machine's directory — those it does not hold yet, each once
+# it is there (a store the postman fills has it a moment later).
+chains() {
+  local c
+  for c in $(python3 -c 'import json,sys; print(" ".join(sorted({a["chain"] for a in json.load(open(sys.argv[1]))["anchors"] if a.get("chain")})))' "$1"); do
+    [ -s "$VG_H/$c" ] || await "in/$c" "$VG_H/$c" 300 || { echo "the run's store has no $c"; return 1; }
+  done
+}
+
+# verifiers_file <anchors> <file>: this machine's registry of verifiers.
 verifiers_file() {
   python3 - "$1" "$2" <<'PY'
 import json, os, sys
-H, TEE = os.environ["VG_H"], os.environ["VG_TEE"]
-d = json.load(open(sys.argv[1]))
-if TEE == "simulated":
-    open(H + "/standby_attestor.pem", "w").write(d["attestor_public_key_pem"])
-    verifier = {"provider": "simulated", "attestor_pubkey_path": H + "/standby_attestor.pem", "expected_measurement_hex": d["measurement_hex"]}
-else:
-    verifier = {"provider": TEE, "expected_measurement_hex": d["measurement_hex"], "amd_cert_chain_path": H + "/amd-milan-cert_chain.pem", "vcek_cache_dir": H + "/vcek-cache"}
-json.dump({"verifiers": [verifier]}, open(sys.argv[2], "w"), indent=2)
+H = os.environ["VG_H"]
+verifiers = []
+for a in json.load(open(sys.argv[1]))["anchors"]:
+    v = {"provider": a["provider"], "expected_measurement_hex": a["expected_measurement_hex"]}
+    if a["provider"] == "simulated":
+        open(H + "/standby_attestor.pem", "w").write(a["attestor_public_key_pem"])
+        v["attestor_pubkey_path"] = H + "/standby_attestor.pem"
+    else:
+        v["amd_cert_chain_path"] = H + "/" + a["chain"]
+        if a["provider"] != "aws-sev-snp":  # no VCEK under a VLEK: the VLEK travels with the report
+            v["vcek_cache_dir"] = H + "/vcek-cache"
+        for key in ("csp_ids", "pcr_digests", "gce_project_ids"):
+            if a.get(key):
+                v[key] = a[key]
+    verifiers.append(v)
+json.dump({"verifiers": verifiers}, open(sys.argv[2], "w"), indent=2)
 PY
 }
 
@@ -183,10 +290,21 @@ set_tee_flags() {
   [ "$VG_TEE" != simulated ] || TEE_FLAGS+=(--tee-seed "$VG_H/tee.seed" --workload-descriptor "$1")
 }
 
-# tsm: the chip's reports through configfs-tsm, as every SEV-SNP guest of
-# the kits sets it up (closed-turn/lib.sh). Nothing to do off hardware.
-tsm() { # tsm <evidence file>
+# tsm <evidence file>: what the chip's reports are read through, set up
+# and looked at. A family with no vTPM gives them through configfs-tsm, as
+# every SEV-SNP guest of the kits sets it up (closed-turn/lib.sh). On
+# Azure there is no sev-guest device and no configfs-tsm under the
+# paravisor: the chip's report is the one the vTPM holds, and the daemons
+# read it with tpm2-tools. On Compute Engine's family with a vTPM
+# (gcp-sev-snp-vtpm, ADR 0037) both are there: the chip's report, and the
+# vTPM's quote of the boot. Nothing to do off hardware.
+tsm() {
   [ "$VG_WHERE" = cloud ] || { echo "simulated TEE: no chip on this machine" > "$1"; return 0; }
+  if [ "$VG_TEE" = azure-sev-snp ]; then
+    vtpm_tools || { echo "tpm2-tools could not be installed: the vTPM cannot be read" | tee "$1"; return 1; }
+    { ls -la /dev/tpm0 /dev/tpmrm0 2>&1; tpm2_nvreadpublic 2>&1 | grep -A3 0x1400001; ls /dev/sev-guest /sys/kernel/config/tsm 2>&1; } > "$1" 2>&1 || true
+    return 0
+  fi
   modprobe sev-guest 2>/dev/null || {
     export DEBIAN_FRONTEND=noninteractive
     for _ in $(seq 1 60); do fuser /var/lib/dpkg/lock-frontend >/dev/null 2>&1 || break; sleep 5; done
@@ -197,7 +315,82 @@ tsm() { # tsm <evidence file>
   mountpoint -q /sys/kernel/config || mount -t configfs none /sys/kernel/config
   local n=0
   while [ ! -d /sys/kernel/config/tsm/report ] && [ $n -lt 30 ]; do sleep 1; n=$((n+1)); done
-  { ls -la /sys/kernel/config/tsm/report 2>&1; ls -la /dev/sev-guest 2>&1; dmesg | grep -i -E "sev|snp|tsm" | tail; } > "$1" 2>&1
+  { ls -la /sys/kernel/config/tsm/report 2>&1; ls -la /dev/sev-guest 2>&1; dmesg | grep -i -E "sev|snp|tsm" | tail; } > "$1" 2>&1 || true
+  if [ "$VG_TEE" = gcp-sev-snp-vtpm ]; then
+    vtpm_tools || { echo "tpm2-tools could not be installed: the vTPM cannot be read" | tee -a "$1"; return 1; }
+    # The vTPM's attestation key, as Google certifies it for this instance.
+    { ls -la /dev/tpmrm0 2>&1; tpm2_nvread -C o 0x01c10000 2>/dev/null | openssl x509 -inform der -noout -issuer -subject 2>&1; } >> "$1" 2>&1 || true
+  fi
+}
+
+# vtpm_tools: tpm2-tools, from the distribution's archive, where they are
+# not on the machine yet.
+vtpm_tools() {
+  command -v tpm2_nvread >/dev/null 2>&1 && return 0
+  export DEBIAN_FRONTEND=noninteractive
+  for _ in $(seq 1 60); do fuser /var/lib/dpkg/lock-frontend >/dev/null 2>&1 || break; sleep 5; done
+  apt-get -o DPkg::Lock::Timeout=300 update -qq >/dev/null 2>&1 || true
+  apt-get -o DPkg::Lock::Timeout=300 install -y -qq tpm2-tools >/dev/null 2>&1 || true
+  command -v tpm2_nvread >/dev/null 2>&1
+}
+
+# chip_product: the AMD product line of this machine's chip — milan, genoa
+# or turin. The kit boots Milan on Compute Engine (N2D) and on EC2 (M6a).
+# On Azure the host decides, and the report says: the CPUID family and
+# model of the report the vTPM holds, as the Azure kits read them
+# (azure-sev-snp/returnpath-e2e). The AMD chain a report of the chip is
+# verified under is the product's.
+chip_product() {
+  [ "$VG_TEE" = azure-sev-snp ] || { echo milan; return 0; }
+  tpm2_nvread -C o 0x1400001 -o "$VG_H/hcl-report.bin" 2> "$VG_H/hcl-nvread.err" || return 1
+  python3 - "$VG_H/hcl-report.bin" <<'PY'
+import sys
+b = open(sys.argv[1], "rb").read()
+if b[:4] != b"HCLA":
+    sys.exit("not an HCL report")
+r = b[32:32 + 1184]
+version = int.from_bytes(r[0:4], "little")
+if version < 3:
+    sys.exit("report version %d carries no CPUID family" % version)
+fam, mod = r[0x188], r[0x189]
+if fam == 0x19 and mod <= 0x0F:
+    print("milan")
+elif fam == 0x19 and (0x10 <= mod <= 0x1F or 0xA0 <= mod <= 0xAF):
+    print("genoa")
+elif fam == 0x1A and mod <= 0x11:
+    print("turin")
+else:
+    sys.exit("CPUID family 0x%02x model 0x%02x: not a known SEV-SNP product line" % (fam, mod))
+PY
+}
+
+# own_chain <product>: the file name of the AMD chain a report of this
+# machine's own chip is verified under — on EC2 the chain of the
+# provider's VLEK (ADR 0038), elsewhere that of the chip's VCEK.
+own_chain() {
+  if [ "$VG_TEE" = aws-sev-snp ]; then echo "amd-$1-vlek-cert_chain.pem"; else echo "amd-$1-cert_chain.pem"; fi
+}
+
+# machine_txt <file>: what the machine's cloud says it is — its name, where
+# it stands, its type. Nothing that names the account it belongs to.
+machine_txt() {
+  local t
+  case "${VG_CLOUD:-gcp}" in
+    gcp)
+      { echo "cloud=gcp"; echo "instance=$(md name)"; echo "zone=$(md zone | awk -F/ '{print $NF}')"; echo "machine=$(md machine-type | awk -F/ '{print $NF}')"; } > "$1" ;;
+    aws)
+      t="$(curl -s -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 60')"
+      { echo "cloud=aws"
+        for kv in instance=instance-id zone=placement/availability-zone machine=instance-type; do
+          echo "${kv%%=*}=$(curl -s -H "X-aws-ec2-metadata-token: $t" "http://169.254.169.254/latest/meta-data/${kv#*=}")"
+        done; } > "$1" ;;
+    azure)
+      { echo "cloud=azure"
+        for kv in instance=name zone=location machine=vmSize; do
+          echo "${kv%%=*}=$(curl -s -H Metadata:true "http://169.254.169.254/metadata/instance/compute/${kv#*=}?api-version=2021-02-01&format=text")"
+        done; } > "$1" ;;
+    *) echo "machine_txt: no cloud named ${VG_CLOUD}" >&2; return 1 ;;
+  esac
 }
 
 # lost: this machine is gone, now. In the cloud the power goes through the

@@ -48,7 +48,10 @@ if [ -z "${VG_WHERE:-}" ]; then
   . /root/recipe.sh
   attr vg-lib > /root/lib.sh; LIB=/root/lib.sh
   attr vg-go-on > /usr/local/bin/vg-go-on && chmod +x /usr/local/bin/vg-go-on; GO_ON=/usr/local/bin/vg-go-on
+  # Where the custodians reach this machine: inside the run's network —
+  # or, with custodians in other clouds, at its external address.
   VG_ADDR=$(md network-interfaces/0/ip)
+  [ "$(attr vg-layout)" != three-clouds ] || VG_ADDR=$(md network-interfaces/0/access-configs/0/external-ip)
   VG_PORTS="8443 8444"
 else
   LIB="$(cd "$(dirname "$0")" && pwd)/lib.sh"; GO_ON="$(cd "$(dirname "$0")" && pwd)/go-on.sh"
@@ -165,10 +168,13 @@ step "wait for the operator's policy, and start the destination under it"
 await handoff/operator/failover.json "$VG_H/failover.json" 3600 || { echo "no policy from the operator"; false; }
 if [ "$GOES_ON" = yes ]; then
   # What this machine's sentinel will verify the custodians' words with,
-  # once it goes on: the registry they verify one another's with, written
-  # the same way, and the CA of their answers.
-  verifiers_file "$VG_H/destination.json" "$VG_H/verifiers.json"
-  cp "$VG_H/verifiers.json" "$OUT/verifiers.json"
+  # once it goes on: the registry they verify one another's with — the
+  # operator's anchors and the AMD chains they name — and the CA of their
+  # answers.
+  await handoff/operator/anchors.json "$VG_H/anchors.json" 60 || { echo "no anchors from the operator"; false; }
+  chains "$VG_H/anchors.json"
+  verifiers_file "$VG_H/anchors.json" "$VG_H/verifiers.json"
+  cp "$VG_H/anchors.json" "$OUT/anchors.json"; cp "$VG_H/verifiers.json" "$OUT/verifiers.json"
   [ "$VG_WHERE" != cloud ] || await handoff/operator/word-cas.pem "$VG_H/word-cas.pem" 60
   python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))["genome"]["after_restore"], indent=1))' "$VG_H/dest.json" > "$OUT/after-restore-config.json"
 fi

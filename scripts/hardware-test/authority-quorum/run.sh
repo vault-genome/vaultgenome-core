@@ -40,7 +40,7 @@
 #   7. deletes the machines, the rule and the bucket — always, also on
 #      failure.
 #
-# Usage: run.sh <project> [quorum|alone|behind|quarantine|restart|rearmed]
+# Usage: run.sh <project> [quorum|alone|behind|quarantine|restart|rearmed] [one-cloud|three-clouds]
 #   quorum  the acceptance: A and R1 are lost, and B goes on by itself
 #   alone   A and R1 are lost, and R2 is away: R3 alone gives no key, its
 #           decision runs out the life the policy gives it (five minutes
@@ -65,20 +65,38 @@
 #           came back: after the policy's grace (three minutes here) they
 #           decide, refuse generation 3, B steps back, and generation 2
 #           comes back. R1 is lost when the sentinel is stopped
+# The layout, the third word:
+#   one-cloud     the five machines on Compute Engine, in four regions of
+#                 one project: the rehearsal
+#   three-clouds  the custodians in three clouds, on three families of
+#                 chip (clouds.sh): R1 on Compute Engine with its vTPM
+#                 (gcp-sev-snp-vtpm), R2 on EC2 (aws-sev-snp), R3 on Azure
+#                 (azure-sev-snp). The primary and the standby are on
+#                 Compute Engine as before, and a sixth machine there, the
+#                 postman (postman.sh), starts R2 and R3 and carries the
+#                 run's store to them and back. It needs the AWS and the
+#                 Azure command lines signed in, beside gcloud; what it
+#                 makes in those accounts it deletes on every exit
 # Zones, comma-separated and tried in order (the defaults are zones where
 # the kits' records were made, or that Google lists for SEV-SNP on N2D):
 #   VG_ZONES_A   A and R1   europe-west4-a,europe-west4-b,europe-west4-c
 #   VG_ZONES_B   B          us-central1-c,us-central1-a,us-central1-b,us-central1-f
 #   VG_ZONES_R2  R2         europe-west3-a,europe-west3-b,europe-west3-c
 #   VG_ZONES_R3  R3         asia-southeast1-a,asia-southeast1-b,asia-southeast1-c
+# In three clouds R2 and R3 stand where clouds.sh says (VG_AWS_REGION,
+# VG_AZURE_LOCATION; us-east-2 and westeurope), and the postman in
+# VG_ZONES_P (europe-west3).
 # Cost: two n2d-standard-8 and three n2d-standard-2 SEV-SNP VMs for about
-# an hour, 22 vCPUs in all and at most 10 N2D vCPUs in a region (see
-# README.md).
+# an hour, 22 vCPUs in all and at most 10 N2D vCPUs in a region; in three
+# clouds one n2d-standard-2, one m6a.large, one Standard_DC2as_v5 and one
+# e2-small in place of the three (see README.md).
 set -euo pipefail
 
-PROJECT="${1:?usage: run.sh <project> [quorum|alone|behind|quarantine|restart|rearmed]}"
+PROJECT="${1:?usage: run.sh <project> [quorum|alone|behind|quarantine|restart|rearmed] [one-cloud|three-clouds]}"
 MODE="${2:-quorum}"
 case "$MODE" in quorum|alone|behind|quarantine|restart|rearmed) ;; *) echo "mode must be quorum, alone, behind, quarantine, restart or rearmed; got $MODE"; exit 2 ;; esac
+LAYOUT="${3:-one-cloud}"
+case "$LAYOUT" in one-cloud|three-clouds) ;; *) echo "the layout is one-cloud or three-clouds; got $LAYOUT"; exit 2 ;; esac
 ZONES_A="${VG_ZONES_A:-europe-west4-a,europe-west4-b,europe-west4-c}"
 ZONES_B="${VG_ZONES_B:-us-central1-c,us-central1-a,us-central1-b,us-central1-f}"
 ZONES_R2="${VG_ZONES_R2:-europe-west3-a,europe-west3-b,europe-west3-c}"
@@ -95,7 +113,12 @@ PRIMARY="vg-aq-primary-$LOW"; STANDBY="vg-aq-standby-$LOW"
 BUCKET="$PROJECT-vg-aq-$LOW"; RULE="vg-aq-$LOW"; TAG="vg-aq-$LOW"
 custodian() { echo "vg-aq-custodian-$1-$LOW"; }
 BUILD="$(mktemp -d)"; OP="$BUILD/operator"; mkdir -p "$OP/in"
-EVIDENCE="$HERE/evidence/$STAMP"; [ "$MODE" = quorum ] || EVIDENCE="$HERE/evidence/$MODE/$STAMP"
+# A record's place says what it is of: the layout, where it is not the
+# rehearsal's, and the mode, where it is not the acceptance.
+EVIDENCE="$HERE/evidence"
+[ "$LAYOUT" = one-cloud ] || EVIDENCE="$EVIDENCE/$LAYOUT"
+[ "$MODE" = quorum ] || EVIDENCE="$EVIDENCE/$MODE"
+EVIDENCE="$EVIDENCE/$STAMP"
 mkdir -p "$EVIDENCE"
 RUNLOG="$EVIDENCE/runner.log"
 CHAIN="$ROOT/scripts/hardware-test/gcp-sev-snp/keybind-evidence/20260913T222343Z/kds-vcek-cert_chain.pem"
@@ -128,6 +151,15 @@ ALL=("$PRIMARY" "$STANDBY" "$(custodian 1)" "$(custodian 2)" "$(custodian 3)")
 log() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*" | tee -a "$RUNLOG"; }
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 zone_of() { cat "$BUILD/zone.$1" 2>/dev/null; }
+LEGS="primary standby custodian-1 custodian-2 custodian-3"
+if [ "$LAYOUT" = three-clouds ]; then
+  # shellcheck source=clouds.sh
+  . "$HERE/clouds.sh"
+  # The machines of the run on Compute Engine: custodians 2 and 3 are not
+  # among them, and the postman is.
+  ALL=("$PRIMARY" "$STANDBY" "$(custodian 1)" "$POSTMAN")
+  LEGS="$LEGS postman"
+fi
 
 cleanup() {
   set +e
@@ -137,26 +169,42 @@ cleanup() {
       gcloud compute instances get-serial-port-output "$n" --project "$PROJECT" --zone "$z" > "$EVIDENCE/${n%-"$LOW"}-serial-console.txt" 2>/dev/null
       [ -s "$EVIDENCE/${n%-"$LOW"}-serial-console.txt" ] || rm -f "$EVIDENCE/${n%-"$LOW"}-serial-console.txt"
     done
+    [ "$LAYOUT" != three-clouds ] || afar_trace
+    # And what a machine had sent of its record when the run ended.
+    for leg in $LEGS; do
+      [ -d "$EVIDENCE/$leg" ] || ! has "out/$leg.tgz" || collect "$leg"
+    done
   fi
-  log "cleanup: deleting the five machines, the rule $RULE and gs://$BUCKET"
+  if [ "$LAYOUT" = three-clouds ]; then
+    log "cleanup: deleting the machines on Compute Engine, the rules and gs://$BUCKET; in AWS the instance and its security group; in Azure the resource group $AZ_RG"
+  else
+    log "cleanup: deleting the five machines, the rule $RULE and gs://$BUCKET"
+  fi
   # A delete that fails is asked again, and what it said is kept.
-  left=""; rule_left=""
+  left=""; rule_left=""; afar=""
   for pass in 1 2 3; do
     for n in "${ALL[@]}"; do
       z="$(zone_of "$n")"; [ -n "$z" ] || continue
       gcloud compute instances delete "$n" --project "$PROJECT" --zone "$z" --quiet >/dev/null 2>>"$BUILD/cleanup.err"
     done
     [ "$CREATED_RULE" = 1 ] && gcloud compute firewall-rules delete "$RULE" --project "$PROJECT" --quiet >/dev/null 2>>"$BUILD/cleanup.err"
+    [ "$LAYOUT" != three-clouds ] || afar_down
     gcloud storage rm -r "gs://$BUCKET" --project "$PROJECT" >/dev/null 2>&1
     left="$(gcloud compute instances list --project "$PROJECT" --filter="name~^vg-aq-.*-$LOW\$" --format='value(name)' 2>/dev/null | tr '\n' ' ')"
     rule_left="$(gcloud compute firewall-rules list --project "$PROJECT" --filter="name=$RULE" --format='value(name)' 2>/dev/null | tr '\n' ' ')"
-    [ -n "$left$rule_left" ] || break
-    log "cleanup: pass $pass left ${left}${rule_left}; asking again in 15 s"
+    # What each of the other clouds says is left there of the run.
+    afar=""; [ "$LAYOUT" != three-clouds ] || afar="$(afar_left | tr '\n' ' ')"
+    [ -n "$left$rule_left$afar" ] || break
+    log "cleanup: pass $pass left ${left}${rule_left}${afar}; asking again in 15 s"
     sleep 15
   done
-  echo "instances of this run left after cleanup: ${left:-none}; firewall rules: ${rule_left:-none} at $(now)" | tee "$EVIDENCE/vms-deleted.txt" >> "$RUNLOG"
-  if [ -n "$left$rule_left" ]; then
-    log "CLEANUP INCOMPLETE — delete by hand: ${left}${rule_left}"
+  if [ "$LAYOUT" = three-clouds ]; then
+    echo "instances of this run left on Compute Engine after cleanup: ${left:-none}; firewall rules: ${rule_left:-none}; outside Compute Engine's machines (the EC2 instance and its security group, the Azure resource group, the second rule): ${afar:-none} at $(now)" | tee "$EVIDENCE/vms-deleted.txt" >> "$RUNLOG"
+  else
+    echo "instances of this run left after cleanup: ${left:-none}; firewall rules: ${rule_left:-none} at $(now)" | tee "$EVIDENCE/vms-deleted.txt" >> "$RUNLOG"
+  fi
+  if [ -n "$left$rule_left$afar" ]; then
+    log "CLEANUP INCOMPLETE — delete by hand: ${left}${rule_left}${afar}"
     grep -v 'was not found' "$BUILD/cleanup.err" 2>/dev/null | tr -s '\n ' '  ' | cut -c1-600 | sed 's/^/cleanup said: /' | tee -a "$RUNLOG"
     LEFT_BEHIND=1
   fi
@@ -174,7 +222,6 @@ has() { gcloud storage ls "gs://$BUCKET/$1" --project "$PROJECT" >/dev/null 2>&1
 put() { gcloud storage cp "$1" "gs://$BUCKET/$2" --project "$PROJECT" >/dev/null; }
 say() { echo "$2 at $(now)" > "$BUILD/.say"; put "$BUILD/.say" "$1"; }
 fetch() { gcloud storage cp "gs://$BUCKET/$1" "$2" --project "$PROJECT" >/dev/null 2>&1; }
-LEGS="primary standby custodian-1 custodian-2 custodian-3"
 # wait_obj <object> <minutes> <what is waited for>: the object, once it is
 # there — unless a machine has reported FAILED meanwhile.
 wait_obj() {
@@ -230,17 +277,30 @@ log "== 0. build (linux/amd64, and this machine's acpctl and keygen for the oper
   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$BUILD/keygen" ./cmd/acp-keygen
   mkdir -p "$BUILD/host" && go build -trimpath -o "$BUILD/host/acpctl" ./cmd/acpctl && go build -trimpath -o "$BUILD/host/keygen" ./cmd/acp-keygen )
 cp "$CHAIN" "$BUILD/amd-milan-cert_chain.pem"
+CHAINS=(amd-milan-cert_chain.pem)
+if [ "$LAYOUT" = three-clouds ]; then
+  # The AMD chains of the other families: the chain of EC2's VLEK from the
+  # record of the aws-sev-snp kit, and those of the products an Azure host
+  # may be of, as the tree holds them for the verifiers' tests. A verifier
+  # takes none of them on trust: the root of each is one the binary pins
+  # (ADR 0024).
+  cp "$ROOT/scripts/hardware-test/aws-sev-snp/evidence/20261029T164825Z/guest/amd-milan-vlek-cert_chain.pem" "$BUILD/amd-milan-vlek-cert_chain.pem"
+  cp "$ROOT/internal/shared/tee/testdata/amd/kds-Genoa-cert_chain.pem" "$BUILD/amd-genoa-cert_chain.pem"
+  cp "$ROOT/internal/shared/tee/testdata/amd/kds-Turin-cert_chain.pem" "$BUILD/amd-turin-cert_chain.pem"
+  CHAINS+=(amd-milan-vlek-cert_chain.pem amd-genoa-cert_chain.pem amd-turin-cert_chain.pem)
+fi
 COPYFILE_DISABLE=1 tar --no-xattrs -czf "$BUILD/worker.tgz" -C "$ROOT/workers/genome" --exclude __pycache__ --exclude .pytest_cache vg_genome requirements.txt requirements-ci.lock requirements-cuda.lock requirements-torch-cpu.lock requirements-torch-cu126.lock examples
-( cd "$BUILD" && shasum -a 256 sagvd acp-bootstrap acpctl keygen worker.tgz ) > "$EVIDENCE/binaries.sha256"
-( cd "$HERE" && shasum -a 256 run.sh check.sh lib.sh operator.sh primary.sh custodian.sh standby.sh go-on.sh ../training-continuity/recipe.sh ../gcp-failover/common.sh ) > "$EVIDENCE/kit.sha256"
+( cd "$BUILD" && shasum -a 256 sagvd acp-bootstrap acpctl keygen worker.tgz "${CHAINS[@]}" ) > "$EVIDENCE/binaries.sha256"
+( cd "$HERE" && shasum -a 256 run.sh clouds.sh check.sh lib.sh operator.sh primary.sh custodian.sh standby.sh go-on.sh postman.sh postbox.sh ../training-continuity/recipe.sh ../gcp-failover/common.sh ) > "$EVIDENCE/kit.sha256"
 git -C "$ROOT" rev-parse HEAD > "$EVIDENCE/code-rev.txt"
 git -C "$ROOT" status --porcelain -- workers/genome cmd internal go.mod go.sum scripts/hardware-test/authority-quorum scripts/hardware-test/training-continuity/recipe.sh scripts/hardware-test/gcp-failover/common.sh \
   ':(exclude)scripts/hardware-test/authority-quorum/evidence' > "$EVIDENCE/code-dirty.txt"
 [ -s "$EVIDENCE/code-dirty.txt" ] && log "   note: the tree differs from $(cut -c1-12 "$EVIDENCE/code-rev.txt") in $(wc -l < "$EVIDENCE/code-dirty.txt" | tr -d ' ') paths (code-dirty.txt)"
 echo "$MODE" > "$EVIDENCE/mode.txt"
+echo "$LAYOUT" > "$EVIDENCE/layout.txt"
 echo "$LOST_WITH" > "$EVIDENCE/lost-with-the-primary.txt"
 
-# boot <name> <machine type> <startup script> <custodian index or ""> <zone>...:
+# boot <name> <machine type> <startup script> <custodian index or ""> <family of its chip> <zone>...:
 # the zones in order, in rounds, until one has the capacity. A zone that
 # is out of capacity is tried again in the next round. A zone that does
 # not offer the configuration at all says so under the same error code
@@ -248,7 +308,13 @@ echo "$LOST_WITH" > "$EVIDENCE/lost-with-the-primary.txt"
 # not asked again, and neither is a zone that refuses for any other
 # reason. The boot ends once no zone is left that may yet say yes.
 boot() {
-  local name="$1" type="$2" script="$3" index="$4" z round again said; shift 4
+  local name="$1" type="$2" script="$3" index="$4" tee="$5" z round again said tags="$TAG"; shift 5
+  local vtpm=()
+  # A family whose boot is measured into a vTPM asks for one (ADR 0037).
+  [ "$tee" != gcp-sev-snp-vtpm ] || vtpm=(--shielded-vtpm --shielded-integrity-monitoring)
+  # With custodians in other clouds the standby is reached from outside the
+  # run's network: a tag of its own, for that one rule (clouds.sh).
+  if [ "$LAYOUT" = three-clouds ] && [ "$name" = "$STANDBY" ]; then tags="$TAG,$TAG-b"; fi
   for round in $(seq 1 10); do
     again=0
     for z in "$@"; do
@@ -256,8 +322,9 @@ boot() {
           --machine-type "$type" --min-cpu-platform "AMD Milan" \
           --confidential-compute-type SEV_SNP --maintenance-policy TERMINATE \
           --image-family ubuntu-2404-lts-amd64 --image-project ubuntu-os-cloud --boot-disk-size 40GB \
-          --tags "$TAG" --scopes storage-rw --metadata "vg-bucket=$BUCKET,vg-mode=$MODE,vg-index=$index" \
-          --metadata-from-file "vg-common=$FAILOVER/common.sh,vg-recipe=$TC/recipe.sh,vg-lib=$HERE/lib.sh,vg-go-on=$HERE/go-on.sh,startup-script=$script" >/dev/null 2>"$BUILD/boot.err"; then
+          --tags "$tags" --scopes storage-rw --metadata "vg-bucket=$BUCKET,vg-mode=$MODE,vg-index=$index,vg-tee=$tee,vg-layout=$LAYOUT" \
+          --metadata-from-file "vg-common=$FAILOVER/common.sh,vg-recipe=$TC/recipe.sh,vg-lib=$HERE/lib.sh,vg-go-on=$HERE/go-on.sh,startup-script=$script" \
+          ${vtpm[@]+"${vtpm[@]}"} >/dev/null 2>"$BUILD/boot.err"; then
         echo "$z" > "$BUILD/zone.$name"; log "   $name in $z (round $round)"; return 0
       fi
       # What the zone said, in one line: Google's own sentence when there is one.
@@ -284,7 +351,7 @@ bash "$HERE/operator.sh" keys "$OP" "$BUILD/host/acpctl" "$BUILD/host/keygen"
 FIRST_ZONE_A="${ZONES_A%%,*}"; BUCKET_REGION="${FIRST_ZONE_A%-*}"
 gcloud storage buckets create "gs://$BUCKET" --project "$PROJECT" --location "$BUCKET_REGION" --uniform-bucket-level-access >/dev/null
 gcloud storage cp "$BUILD/sagvd" "$BUILD/acp-bootstrap" "$BUILD/acpctl" "$BUILD/keygen" \
-  "$BUILD/amd-milan-cert_chain.pem" "$BUILD/worker.tgz" "gs://$BUCKET/in/" --project "$PROJECT" >/dev/null
+  "${CHAINS[@]/#/$BUILD/}" "$BUILD/worker.tgz" "gs://$BUCKET/in/" --project "$PROJECT" >/dev/null
 for f in operator.pem stop.json; do put "$OP/$f" "handoff/operator/$f"; done
 for f in server.crt server.key ca.crt xcc_token client.crt client.key; do put "$OP/transport/$f" "handoff/operator/transport/$f"; done
 echo "$LOST_WITH" > "$BUILD/lost-with"; put "$BUILD/lost-with" handoff/lost-with-the-primary
@@ -294,28 +361,66 @@ gcloud compute firewall-rules create "$RULE" --project "$PROJECT" --network defa
   --rules tcp:8443,tcp:8444 --source-tags "$TAG" --target-tags "$TAG" >/dev/null
 CREATED_RULE=1
 
-log "== 3. boot the five machines (SEV-SNP): R1 where the primary will be, R2, R3 and B each in a region of its own, then A"
-# shellcheck disable=SC2086  # the zone lists are split into words on purpose
-{
-boot "$(custodian 1)" "$MACHINE_R" "$HERE/custodian.sh" 1 ${ZONES_A//,/ }
-boot "$(custodian 2)" "$MACHINE_R" "$HERE/custodian.sh" 2 ${ZONES_R2//,/ }
-boot "$(custodian 3)" "$MACHINE_R" "$HERE/custodian.sh" 3 ${ZONES_R3//,/ }
-boot "$STANDBY" "$MACHINE" "$HERE/standby.sh" "" ${ZONES_B//,/ }
-boot "$PRIMARY" "$MACHINE" "$HERE/primary.sh" "" ${ZONES_A//,/ }
-}
 ip_of() { gcloud compute instances describe "$1" --project "$PROJECT" --zone "$(zone_of "$1")" --format='value(networkInterfaces[0].networkIP)'; }
-{ echo "primary=$PRIMARY zone=$(zone_of "$PRIMARY") machine=$MACHINE ip=$(ip_of "$PRIMARY")"
-  echo "standby=$STANDBY zone=$(zone_of "$STANDBY") machine=$MACHINE ip=$(ip_of "$STANDBY")"
-  for i in 1 2 3; do echo "custodian-$i=$(custodian "$i") zone=$(zone_of "$(custodian "$i")") machine=$MACHINE_R ip=$(ip_of "$(custodian "$i")")"; done
-  echo "bucket=gs://$BUCKET location=$BUCKET_REGION (deleted with the run)"
-  echo "firewall=$RULE tcp:8443,tcp:8444 among the machines tagged $TAG (deleted with the run)"; } > "$EVIDENCE/machines.txt"
+if [ "$LAYOUT" = three-clouds ]; then
+  log "== 3. the machines, in three clouds. First the two custodians that stand outside Compute Engine — R2 on EC2, R3 on Azure — and the postman, which starts them"
+  afar_keys
+  aws_up
+  azure_up
+  postman_up
+  afar_ssh
+  wait_obj progress/postman-carries 25 "the postman to reach the two custodians and start custodian.sh on each"
+  log "   then the three on Compute Engine (SEV-SNP): R1 where the primary will be, on the family with a vTPM; B in a region of its own; A"
+  # shellcheck disable=SC2086  # the zone lists are split into words on purpose
+  {
+  boot "$(custodian 1)" "$MACHINE_R" "$HERE/custodian.sh" 1 gcp-sev-snp-vtpm ${ZONES_A//,/ }
+  boot "$STANDBY" "$MACHINE" "$HERE/standby.sh" "" gcp-sev-snp ${ZONES_B//,/ }
+  boot "$PRIMARY" "$MACHINE" "$HERE/primary.sh" "" gcp-sev-snp ${ZONES_A//,/ }
+  }
+  afar_words
+  { echo "primary=$PRIMARY zone=$(zone_of "$PRIMARY") machine=$MACHINE ip=$(ip_of "$PRIMARY") external=$(ext_ip "$PRIMARY")"
+    echo "standby=$STANDBY zone=$(zone_of "$STANDBY") machine=$MACHINE ip=$(ip_of "$STANDBY") external=$(ext_ip "$STANDBY")"
+    echo "custodian-1=$(custodian 1) cloud=gcp zone=$(zone_of "$(custodian 1)") machine=$MACHINE_R ip=$(ip_of "$(custodian 1)") external=$(ext_ip "$(custodian 1)")"
+    afar_machines
+    echo "bucket=gs://$BUCKET location=$BUCKET_REGION (deleted with the run)"
+    echo "firewall=$RULE tcp:8443,tcp:8444 among the machines tagged $TAG (deleted with the run)"; } > "$EVIDENCE/machines.txt"
+else
+  log "== 3. boot the five machines (SEV-SNP): R1 where the primary will be, R2, R3 and B each in a region of its own, then A"
+  # shellcheck disable=SC2086  # the zone lists are split into words on purpose
+  {
+  boot "$(custodian 1)" "$MACHINE_R" "$HERE/custodian.sh" 1 gcp-sev-snp ${ZONES_A//,/ }
+  boot "$(custodian 2)" "$MACHINE_R" "$HERE/custodian.sh" 2 gcp-sev-snp ${ZONES_R2//,/ }
+  boot "$(custodian 3)" "$MACHINE_R" "$HERE/custodian.sh" 3 gcp-sev-snp ${ZONES_R3//,/ }
+  boot "$STANDBY" "$MACHINE" "$HERE/standby.sh" "" gcp-sev-snp ${ZONES_B//,/ }
+  boot "$PRIMARY" "$MACHINE" "$HERE/primary.sh" "" gcp-sev-snp ${ZONES_A//,/ }
+  }
+  { echo "primary=$PRIMARY zone=$(zone_of "$PRIMARY") machine=$MACHINE ip=$(ip_of "$PRIMARY")"
+    echo "standby=$STANDBY zone=$(zone_of "$STANDBY") machine=$MACHINE ip=$(ip_of "$STANDBY")"
+    for i in 1 2 3; do echo "custodian-$i=$(custodian "$i") zone=$(zone_of "$(custodian "$i")") machine=$MACHINE_R ip=$(ip_of "$(custodian "$i")")"; done
+    echo "bucket=gs://$BUCKET location=$BUCKET_REGION (deleted with the run)"
+    echo "firewall=$RULE tcp:8443,tcp:8444 among the machines tagged $TAG (deleted with the run)"; } > "$EVIDENCE/machines.txt"
+fi
 
 log "== 4. the operator signs the policy from what the machines hand over: three custodians, a threshold of two (up to 40 min: the standby and the primary install the model's runtime first)"
+# place_of <custodian index>: the place the policy names that custodian
+# by — its region and, with custodians in three clouds, its cloud first.
+place_of() {
+  local z
+  if [ "$LAYOUT" = three-clouds ]; then
+    case "$1" in
+      1) z="$(zone_of "$(custodian 1)")"; echo "gcp:${z%-*}" ;;
+      2) echo "aws:$AWS_REGION" ;;
+      3) echo "azure:$AZ_LOCATION" ;;
+    esac
+  else
+    z="$(zone_of "$(custodian "$1")")"; echo "${z%-*}"
+  fi
+}
 for i in 1 2 3; do
   wait_obj "handoff/custodian-$i/endpoint" 40 "custodian $i's identity"
   mkdir -p "$OP/in/custodian-$i"
-  for f in identity.json endpoint word.crt; do fetch "handoff/custodian-$i/$f" "$OP/in/custodian-$i/$f"; done
-  z="$(zone_of "$(custodian "$i")")"; echo "${z%-*}" > "$OP/in/custodian-$i/place"
+  for f in identity.json endpoint word.crt product; do fetch "handoff/custodian-$i/$f" "$OP/in/custodian-$i/$f"; done
+  place_of "$i" > "$OP/in/custodian-$i/place"
 done
 wait_obj handoff/standby/destination.json 40 "the standby's identity"
 wait_obj handoff/primary/sentinel-identity.json 40 "the primary's sentinel"
@@ -330,10 +435,15 @@ fetch handoff/primary/sentinel.pem "$OP/in/primary/sentinel.pem"; fetch handoff/
 # What the sentinel's tripwire was armed with: the primary armed it before it handed over.
 wait_obj handoff/primary/sentinel-arm.json 5 "the arming of the primary's sentinel"
 fetch handoff/primary/sentinel-arm.json "$OP/in/primary/sentinel-arm.json"
+# A custodian on Compute Engine's family with a vTPM is held, in the
+# anchors, to an instance of this project.
+[ "$LAYOUT" != three-clouds ] || export VG_GCE_PROJECT="$PROJECT"
 bash "$HERE/operator.sh" policy "$OP" "$BUILD/host/acpctl" gcp-sev-snp EXACT 30s "$LIFE" "$QUARANTINE" "$TRIGGER" "$GRACE"
 put "$OP/word-cas.pem" handoff/operator/word-cas.pem
+# The anchors first: a machine that has the policy finds them there.
+put "$OP/anchors.json" handoff/operator/anchors.json
 put "$OP/failover.json" handoff/operator/failover.json
-mkdir -p "$EVIDENCE/operator" && cp "$OP/failover.json" "$OP/failover-verify.txt" "$OP/operator.pem" "$OP/stop.json" "$EVIDENCE/operator/"
+mkdir -p "$EVIDENCE/operator" && cp "$OP/failover.json" "$OP/failover-verify.txt" "$OP/operator.pem" "$OP/stop.json" "$OP/anchors.json" "$EVIDENCE/operator/"
 
 log "== 5. three generations, each sealed in shares and held by the three custodians (up to 60 min)"
 for i in 1 2 3; do wait_obj "progress/custodian-$i-answers" 20 "custodian $i to answer for its word"; done
@@ -413,7 +523,7 @@ for i in $LOST_WITH; do wait_obj "out/custodian-$i/LOST" 10 "custodian $i's reco
     done
     echo "Google's record of the machine before it is deleted:"
     gcloud compute instances describe "$n" --project "$PROJECT" --zone "$z" \
-      --format='yaml(name,zone.basename(),machineType.basename(),cpuPlatform,confidentialInstanceConfig,status,creationTimestamp,lastStartTimestamp,lastStopTimestamp)' 2>&1 | sed 's/^/  /'
+      --format='yaml(name,zone.basename(),machineType.basename(),cpuPlatform,confidentialInstanceConfig,shieldedInstanceConfig,status,creationTimestamp,lastStartTimestamp,lastStopTimestamp)' 2>&1 | sed 's/^/  /'
     echo "$(now) delete: the machine and its boot disk"
     gcloud compute instances delete "$n" --project "$PROJECT" --zone "$z" --quiet 2>&1 | sed 's/^/  /'
     echo "$(now) after delete: $(gcloud compute instances describe "$n" --project "$PROJECT" --zone "$z" --format='value(status)' 2>&1 | tr '\n' ' ')"
@@ -446,17 +556,26 @@ fi
 wait_obj out/standby/DONE 20 "the standby to finish"
 
 log "== 9. the record"
+if [ "$LAYOUT" = three-clouds ]; then
+  # The postman has carried the custodians' records: it is told to stop,
+  # and sends its own.
+  say handoff/postman-stop now
+  wait_obj out/postman/DONE 5 "the postman to finish" || log "   the postman did not finish: its record is not in this one"
+fi
 { echo "primary=$(has out/primary/DONE && echo DONE || echo NONE)"
   for i in 1 2 3; do
     if has "out/custodian-$i/DONE"; then echo "custodian-$i=DONE"; elif has "out/custodian-$i/LOST"; then echo "custodian-$i=LOST"; else echo "custodian-$i=NONE"; fi
   done
-  echo "standby=$(has out/standby/DONE && echo DONE || echo NONE)"; } > "$EVIDENCE/legs.txt"
+  echo "standby=$(has out/standby/DONE && echo DONE || echo NONE)"
+  [ "$LAYOUT" != three-clouds ] || echo "postman=$(has out/postman/DONE && echo DONE || echo NONE)"; } > "$EVIDENCE/legs.txt"
 for leg in $LEGS; do collect "$leg"; done
 # shellcheck disable=SC2046  # the names are split into words on purpose
 for n in "$STANDBY" $(for i in $LEFT; do custodian "$i"; done); do
-  gcloud compute instances describe "$n" --project "$PROJECT" --zone "$(zone_of "$n")" \
-    --format='yaml(name,zone.basename(),machineType.basename(),cpuPlatform,confidentialInstanceConfig,status,creationTimestamp)' > "$EVIDENCE/${n%-"$LOW"}-instance.txt" 2>&1 || true
+  z="$(zone_of "$n")"; [ -n "$z" ] || continue   # a custodian in another cloud: its cloud's own record, below
+  gcloud compute instances describe "$n" --project "$PROJECT" --zone "$z" \
+    --format='yaml(name,zone.basename(),machineType.basename(),cpuPlatform,confidentialInstanceConfig,shieldedInstanceConfig,status,creationTimestamp)' > "$EVIDENCE/${n%-"$LOW"}-instance.txt" 2>&1 || true
 done
+[ "$LAYOUT" != three-clouds ] || afar_records
 # The checks are a script of their own: a record can be held to them again.
 if bash "$HERE/check.sh" "$EVIDENCE" 2>&1 | tee -a "$RUNLOG"; then RESULT=PASS; fi
 
