@@ -16,9 +16,11 @@ same scripts on a workstation.
 bash scripts/hardware-test/authority-quorum/dry-run.sh                 # no cloud: the five machines as processes of this one
 bash scripts/hardware-test/authority-quorum/dry-run.sh alone           # … one custodian alone, and then two
 bash scripts/hardware-test/authority-quorum/dry-run.sh behind          # … a standby that is behind
+bash scripts/hardware-test/authority-quorum/dry-run.sh quarantine      # … a quarantine: the standby steps back
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project>       # five SEV-SNP machines: the acceptance
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> alone
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> behind
+bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> quarantine
 bash scripts/hardware-test/authority-quorum/check.sh <evidence directory>   # hold a record to the checks again
 ```
 
@@ -148,13 +150,44 @@ from the standby, holds it to its own chain, and releases its share with
 R3; **generation 0 comes back**. The record goes to
 `evidence/behind/<stamp>/`.
 
+### `quarantine`: the newest generation is refused, and the standby steps back
+
+`run.sh <project> quarantine` signs a policy that distrusts what was sealed
+in the four minutes before the trigger (`--quarantine`; twenty seconds in
+the dry run), and loses A and R1 while generation 2 is that young and
+generation 1 is not. The run sees to the timing: the primary says when it
+sealed each generation, generation 2 is trained only once generation 1 is
+older than the quarantine, and the primary is lost while generation 2 is
+younger with 45 seconds to spare — or the run ends saying that it would
+have shown nothing. The primary does not hold generation 2 to the recipe
+in this mode: there is no time for it, and generation 2 is not what comes
+back.
+
+The standby holds generation 2 whole and names it. R2 and R3 each hold it
+to their own checks and find it sealed after the cutoff. Each tells the
+standby so — a refusal under its signing key, given in its own handshake,
+and on its own audit log first (`KEY_RELEASE_DENIED`, with the refusal's
+ID). On the second refusal as many custodians as the threshold can no
+longer release generation 2: the standby erases what it held of it and,
+at its next handshake, names generation 1. R2 and R3 come again, are told
+that name, vouch for it and release; **generation 1 comes back** under its
+gate (ADR 0042, decision 6).
+
+What was left out is on every record: the standby's receipt names
+generation 2 as stepped back from, with the two refusals
+(`custody.stepped_back`); each custodian's report says the same, and its
+audit log holds its own refusal under the ID the receipt names, then its
+release of generation 1, then the restore it confirmed — one decision.
+The key of generation 2 never comes to be on the standby. The record goes
+to `evidence/quarantine/<stamp>/`.
+
 ## `dry-run.sh`: the same scripts without a cloud
 
 `dry-run.sh` runs `primary.sh`, `custodian.sh` three times, `standby.sh` and
 `operator.sh` — the scripts `run.sh` boots — as processes of one
 workstation, each in a directory of its own, with a simulated TEE, a
 directory where the run's bucket would be, and a tree of files where the
-model would be; then `check.sh` on the record they leave. All three modes.
+model would be; then `check.sh` on the record they leave. All four modes.
 It needs Go and Python 3. It says nothing about real chips, sealed keys,
 the model or real timings: a generation there is a small tree in a
 genome's shape, the gate's door answers each fixture with the reference

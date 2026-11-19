@@ -40,7 +40,7 @@
 #   7. deletes the machines, the rule and the bucket — always, also on
 #      failure.
 #
-# Usage: run.sh <project> [quorum|alone|behind]
+# Usage: run.sh <project> [quorum|alone|behind|quarantine]
 #   quorum  the acceptance: A and R1 are lost, and B goes on by itself
 #   alone   A and R1 are lost, and R2 is away: R3 alone gives no key, its
 #           decision runs out the life the policy gives it (five minutes
@@ -49,6 +49,10 @@
 #           the two give the key
 #   behind  the standby is two generations behind, and R2's copy of the
 #           outbox loses its oldest record; A and R1 are lost
+#   quarantine  the policy distrusts what was sealed in the four minutes
+#           before the trigger, and A and R1 are lost while generation 2
+#           is that young: R2 and R3 each refuse it, under their
+#           signatures, B steps back, and generation 1 comes back
 # Zones, comma-separated and tried in order (the defaults are zones where
 # the kits' records were made, or that Google lists for SEV-SNP on N2D):
 #   VG_ZONES_A   A and R1   europe-west4-a,europe-west4-b,europe-west4-c
@@ -60,9 +64,9 @@
 # README.md).
 set -euo pipefail
 
-PROJECT="${1:?usage: run.sh <project> [quorum|alone|behind]}"
+PROJECT="${1:?usage: run.sh <project> [quorum|alone|behind|quarantine]}"
 MODE="${2:-quorum}"
-case "$MODE" in quorum|alone|behind) ;; *) echo "mode must be quorum, alone or behind; got $MODE"; exit 2 ;; esac
+case "$MODE" in quorum|alone|behind|quarantine) ;; *) echo "mode must be quorum, alone, behind or quarantine; got $MODE"; exit 2 ;; esac
 ZONES_A="${VG_ZONES_A:-europe-west4-a,europe-west4-b,europe-west4-c}"
 ZONES_B="${VG_ZONES_B:-us-central1-c,us-central1-a,us-central1-b,us-central1-f}"
 ZONES_R2="${VG_ZONES_R2:-europe-west3-a,europe-west3-b,europe-west3-c}"
@@ -90,6 +94,14 @@ LOST_WITH=1; LEFT="2 3"
 # out — long enough for the second custodian to come back, see the silence
 # and release while the first one's share is at the standby.
 LIFE=""; [ "$MODE" != alone ] || LIFE=5m
+# The run of the quarantine: the policy distrusts what was sealed this
+# long before the trigger. Generation 1 has to be older than that when the
+# primary is lost, and generation 2 younger, and the run sees to both: the
+# primary goes on to generation 2 only once generation 1 is that old, and
+# is lost while generation 2 is that young with QMARGIN seconds to spare —
+# or the run ends saying that it would have shown nothing.
+QUARANTINE=""; QSEC=0; QMARGIN=45
+[ "$MODE" != quarantine ] || { QUARANTINE=4m; QSEC=240; }
 ALL=("$PRIMARY" "$STANDBY" "$(custodian 1)" "$(custodian 2)" "$(custodian 3)")
 log() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*" | tee -a "$RUNLOG"; }
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
@@ -175,6 +187,14 @@ progress() { said "$1" | sed -n "s/.*$2=\([0-9]*\).*/\1/p" | head -1; }
 collect() {
   mkdir -p "$EVIDENCE/$1"
   if fetch "out/$1.tgz" "$BUILD/$1.tgz"; then tar -C "$EVIDENCE/$1" -xzf "$BUILD/$1.tgz" || true; fi
+}
+# sealed_at <generation>: when the primary's sentinel sealed it, as the
+# primary said it, in seconds since the epoch.
+sealed_at() {
+  fetch "progress/primary-generation-$1" "$BUILD/sealed.$1" || return 1
+  python3 -c 'import calendar, re, sys, time
+m = re.search(r"sealed_at=(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)", open(sys.argv[1]).read())
+print(calendar.timegm(time.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S")))' "$BUILD/sealed.$1"
 }
 
 log "== 0. build (linux/amd64, and this machine's acpctl and keygen for the operator) from $(git -C "$ROOT" rev-parse --short=12 HEAD) and pack workers/genome — mode: $MODE"
@@ -285,7 +305,7 @@ if [ "$MODE" = quorum ]; then
   fetch handoff/standby/sentinel.pem "$OP/in/standby/sentinel.pem"; fetch handoff/standby/sentinel-identity.json "$OP/in/standby/sentinel-identity.json"
 fi
 fetch handoff/primary/sentinel.pem "$OP/in/primary/sentinel.pem"; fetch handoff/primary/sentinel-identity.json "$OP/in/primary/sentinel-identity.json"
-bash "$HERE/operator.sh" policy "$OP" "$BUILD/host/acpctl" gcp-sev-snp EXACT 30s "$LIFE"
+bash "$HERE/operator.sh" policy "$OP" "$BUILD/host/acpctl" gcp-sev-snp EXACT 30s "$LIFE" "$QUARANTINE"
 put "$OP/word-cas.pem" handoff/operator/word-cas.pem
 put "$OP/failover.json" handoff/operator/failover.json
 mkdir -p "$EVIDENCE/operator" && cp "$OP/failover.json" "$OP/failover-verify.txt" "$OP/operator.pem" "$OP/stop.json" "$EVIDENCE/operator/"
@@ -300,6 +320,11 @@ if [ "$MODE" = behind ]; then
   log "   custodian 2's copy of the outbox loses its oldest record"
   say handoff/trim now
   wait_obj progress/custodian-2-trimmed 5 "custodian 2's copy trimmed"
+fi
+if [ "$MODE" = quarantine ]; then
+  T1="$(sealed_at 1)"; WAIT=$(( T1 + QSEC + 5 - $(date +%s) ))
+  log "   the quarantine is $QUARANTINE: generation 2 is trained once generation 1 is older than that (in $WAIT s)"
+  [ "$WAIT" -le 0 ] || sleep "$WAIT"
 fi
 say handoff/proceed-2 go
 wait_obj progress/primary-generation-2 20 "generation 2 sealed and held"
@@ -326,6 +351,14 @@ if [ "$MODE" = alone ]; then
   log "   before that custodian 2 goes away: its sagvd failover is stopped, and the machine stays"
   say handoff/away now
   wait_obj progress/custodian-2-away 5 "custodian 2 to be away"
+fi
+if [ "$MODE" = quarantine ]; then
+  T2="$(sealed_at 2)"; NOW="$(date +%s)"
+  log "   generation 1 was sealed $(( NOW - T1 )) s ago and generation 2 $(( NOW - T2 )) s ago; the quarantine is $QSEC s"
+  if [ $(( NOW - T1 )) -le "$QSEC" ] || [ $(( NOW - T2 )) -ge $(( QSEC - QMARGIN )) ]; then
+    log "   the run did not keep its timing: generation 1 is to be older than the quarantine and generation 2 younger, with $QMARGIN s to spare. It would show nothing, and ends here"
+    exit 1
+  fi
 fi
 say handoff/lose-now now
 wait_obj out/primary/DONE 10 "the primary's record"

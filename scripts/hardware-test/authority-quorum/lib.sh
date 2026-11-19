@@ -10,7 +10,7 @@
 # A machine's script is given, in its environment:
 #
 #   VG_WHERE   cloud | here
-#   VG_MODE    quorum | alone | behind
+#   VG_MODE    quorum | alone | behind | quarantine
 #   VG_H       the machine's own directory (/root in the cloud)
 #   VG_BIN     where sagvd, acp-bootstrap, acpctl and keygen are
 #   VG_TEE     gcp-sev-snp | simulated

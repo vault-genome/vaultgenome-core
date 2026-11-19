@@ -20,6 +20,11 @@
 #   behind  a standby two generations behind, and a custodian whose copy of
 #           the outbox has lost its oldest record: nothing that opens what
 #           the standby holds was destroyed, and that generation comes back
+#   quarantine  a policy that distrusts what was sealed shortly before the
+#           trigger, and a primary lost while its newest generation is that
+#           young: the two custodians each refuse it, under their
+#           signatures; the standby steps back; the generation before
+#           comes back, and every record says what was left out
 #
 # run.sh and dry-run.sh end with it; a record brought back earlier can be
 # held to it again. It reads the record and writes nothing to it.
@@ -63,7 +68,7 @@ LEFT="${LEFT# }"; LEFT_LIST="$(echo "$LEFT" | tr ' ' ',')"; LAST_LEFT="${LEFT##*
 GATE="$(j "$O/failover.json" 'd.get("require_gate") or "none"')"
 KIND="$(j "$O/failover.json" 'd["standby"]["kind"]')"
 BMEAS="$(j "$B/destination-identity.json" 'd["measurement_hex"]')"
-LAST=2; [ "$MODE" != behind ] || LAST=0
+LAST=2; [ "$MODE" != behind ] || LAST=0; [ "$MODE" != quarantine ] || LAST=1
 # In the acceptance the standby goes on by itself: the policy names its
 # sentinel, and the custodians that are left hold one share more each.
 GOES=False; [ "$MODE" != quorum ] || GOES=True
@@ -136,7 +141,7 @@ for i in $LEFT; do
     && ok "custodian $i destroyed its escrow key of the policy, which no generation was dealt to; sagvd identity says so" || bad "custodian $i still holds its escrow key of the policy"
 done
 
-if [ "$MODE" = quorum ]; then
+if [ "$MODE" = quorum ] || [ "$MODE" = quarantine ]; then
   for i in $LEFT; do
     said "$i" 'len(gone) == 2 and any(g["generations"] == [0] and g["standby"]["generation"] >= 1 for g in gone)' \
       && ok "custodian $i destroyed the key of generation 0 once the standby held a later generation whole, and no other" || bad "custodian $i did not destroy exactly the key of generation 0 beside its escrow key"
@@ -200,7 +205,7 @@ else
     if [ "$GOES" = True ]; then
       said "$i" 'k[-7:-2] == ["FAILOVER_DECIDED", "CROSS_CLOUD_HANDSHAKE_INITIATED", "CROSS_CLOUD_ATTESTATION_VERIFIED", "KEY_RELEASE_AUTHORIZED", "CROSS_CLOUD_RESTORE_COMPLETED"] and sorted(k[-2:]) == ["CHAIN_CONTINUED", "KEY_SHARE_HELD"]' \
         && ok "on the log of custodian $i: its decision, the chip of the standby verified, its release, the restore confirmed; and after them the chain the standby continues and one share of it, and nothing else" || bad "the log of custodian $i is not: its decision, its release, the confirmation, then the chain continued and a share held"
-    else
+    elif [ "$MODE" != quarantine ]; then   # what its log holds under a quarantine is looked at below
       said "$i" 'k[-5:] == ["FAILOVER_DECIDED", "CROSS_CLOUD_HANDSHAKE_INITIATED", "CROSS_CLOUD_ATTESTATION_VERIFIED", "KEY_RELEASE_AUTHORIZED", "CROSS_CLOUD_RESTORE_COMPLETED"]' \
         && ok "the log of custodian $i ends with its decision, the chip of the standby verified, its release, and the restore confirmed" || bad "the log of custodian $i does not end with its decision, its release and the confirmation"
     fi
@@ -221,6 +226,94 @@ holds "$B/custody-view.json" 'd["threshold"] == 2 and d["keys"][0]["state"] == "
   && ok "the standby says the key was assembled, and keeps no share" || bad "the view of the standby of the key is not: assembled, no share kept"
 [ -s "$P/generation-$LAST.sha256" ] && cmp -s "$P/generation-$LAST.sha256" "$B/restored.sha256" \
   && ok "what the standby restored is, file by file, what the primary sealed as generation $LAST ($(wc -l < "$B/restored.sha256" | tr -d ' ') file(s))" || bad "the restored files are not generation $LAST of the primary"
+if [ "$MODE" = quarantine ]; then
+  log "== a quarantine: the newest generation refused by the two custodians, the standby stepped back, the one before restored"
+  # Each line is a verdict and what it is of.
+  VERDICTS="$(python3 - "$EVIDENCE" "$LEFT" <<'PY'
+import calendar, json, os, re, sys, time
+E, left = sys.argv[1], [int(x) for x in sys.argv[2].split()]
+def load(p):
+    try:
+        return json.load(open(os.path.join(E, p)))
+    except Exception:
+        return {}
+def text(p):
+    try:
+        return open(os.path.join(E, p)).read()
+    except Exception:
+        return ""
+def say(good, yes, no):
+    print(("ok|" + yes) if good else ("bad|" + no))
+def ts(s):  # the seconds of an RFC 3339 time in UTC, with its fraction
+    m = re.match(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?Z$", s)
+    return calendar.timegm(time.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S")) + float(m.group(2) or 0)
+HS, AV = "CROSS_CLOUD_HANDSHAKE_INITIATED", "CROSS_CLOUD_ATTESTATION_VERIFIED"
+names = ", ".join(map(str, left))
+q = load("operator/failover.json").get("quarantine_seconds", 0)
+g1, g2 = load("primary/generation-1.seal.json"), load("primary/generation-2.seal.json")
+say(q > 0, "the policy distrusts what was sealed in the %d s before the trigger" % q, "the policy sets no quarantine")
+given = {}  # custodian -> the IDs of the refusals on its log
+for i in left:
+    rep = load("custodian-%d/report.json" % i)
+    try:
+        at = ts(rep["trigger"]["at"])
+        before2, before1 = at - ts(g2["sealed_at"]), at - ts(g1["sealed_at"])
+        timing = before2 < q <= before1
+    except Exception:
+        timing, before2, before1 = False, 0, 0
+    say(timing, "by the last heartbeat custodian %d saw, generation 2 was sealed %.0f s before it — within the quarantine — and generation 1 %.0f s before it, outside" % (i, before2, before1),
+        "by the last heartbeat custodian %d saw, generation 2 is not within the quarantine with generation 1 outside it" % i)
+    try:
+        events = [json.loads(l) for l in open(os.path.join(E, "custodian-%d/audit-events.jsonl" % i)) if l.strip()]
+    except Exception:
+        events = []
+    kinds = [e["kind"] for e in events]
+    tail = events[len(kinds) - 1 - kinds[::-1].index("FAILOVER_DECIDED"):] if "FAILOVER_DECIDED" in kinds else []
+    k = [e["kind"] for e in tail]
+    tries = k[1:-4]
+    shape = (len(k) >= 8 and kinds.count("FAILOVER_DECIDED") == 1 and k[-4:] == [HS, AV, "KEY_RELEASE_AUTHORIZED", "CROSS_CLOUD_RESTORE_COMPLETED"]
+             and len(tries) % 3 == 0 and all(tries[n:n + 3] == [HS, AV, "KEY_RELEASE_DENIED"] for n in range(0, len(tries), 3)))
+    say(shape, "on the log of custodian %d, under one decision: the chip of the standby verified and generation 2 refused (%d time(s)); the chip verified again, its share of generation 1 released, and the restore confirmed" % (i, len(tries) // 3),
+        "the log of custodian %d is not: one decision, generation 2 refused, generation 1 released, the restore confirmed (%s)" % (i, " ".join(k)))
+    denied = [e["payload"] for e in tail if e["kind"] == "KEY_RELEASE_DENIED"]
+    say(bool(denied) and all(d.get("refusal_id") and d.get("key_id") == g2.get("key_id") and d.get("stage") == "custody"
+                             and "after the cutoff" in d.get("refusal_reason", "") and d.get("decision_open_ms", 0) > 0 for d in denied),
+        "every refusal on the log of custodian %d is of generation 2, with its ID, its reason — sealed after the cutoff — and how long the decision stayed open" % i,
+        "a refusal on the log of custodian %d is not of generation 2, or has no ID, no reason or no life" % i)
+    given[i] = [d.get("refusal_id") for d in denied]
+    released = [e["payload"] for e in tail if e["kind"] == "KEY_RELEASE_AUTHORIZED"]
+    say(len(released) == 1 and released[0].get("key_ids") == [g1.get("key_id")],
+        "custodian %d released its share of generation 1, and of no other" % i, "custodian %d did not release exactly its share of generation 1" % i)
+    back = (rep.get("custody") or {}).get("stepped_back") or []
+    say(len(back) == 1 and back[0].get("key_id") == g2.get("key_id") and back[0].get("generation") == 2
+        and [f.get("index") for f in back[0].get("refusals") or []] == left and all("after the cutoff" in f.get("reason", "") for f in back[0]["refusals"]),
+        "the report of custodian %d says what is not in the restore: generation 2, refused by custodians %s" % (i, names),
+        "the report of custodian %d does not say that the standby stepped back from generation 2" % i)
+    said = text("custodian-%d/failover.log" % i)
+    say("this custodian refused the generation, and told the standby" in said and "the standby stepped back: the generation restored is not the newest it held whole" in said,
+        "custodian %d says so in its own log: it refused and told the standby, and the generation restored is not the newest the standby held" % i,
+        "the log of custodian %d does not say that it refused, or that the standby stepped back" % i)
+back = (load("standby/receipt.json").get("custody") or {}).get("stepped_back") or []
+named = len(back) == 1 and back[0].get("key_id") == g2.get("key_id") and back[0].get("generation") == 2 and [f.get("index") for f in back[0].get("refusals") or []] == left
+say(named, "the receipt, signed in the TEE of the standby, names what it stepped back from: generation 2, on the refusals of custodians %s" % names,
+    "the receipt does not name generation 2 as stepped back from on the refusals of the custodians that were left")
+say(named and all(f.get("refusal_id") in given.get(f["index"], []) for f in back[0]["refusals"]),
+    "every refusal the receipt names is on the log of the custodian that gave it, under the same ID", "a refusal the receipt names is not on the log of its custodian")
+refused = load("standby/custody-view.json").get("refused") or []
+say(len(refused) == 1 and refused[0].get("key_id") == g2.get("key_id") and refused[0].get("stepped_back") is True and len(refused[0].get("refusals") or []) == len(left),
+    "the standby says of itself that it stepped back from generation 2, on the refusals that stand", "the view of the standby does not show generation 2 as stepped back from")
+restores = load("standby/restore-record.json").get("restores") or []
+say(len(restores) == 1 and restores[0].get("key_id") == g1.get("key_id"),
+    "the standby restored generation 1 and nothing else: the key of generation 2 never came to be there", "the standby restored something other than generation 1 alone")
+say("this destination steps back from the generation, and names the one before at its next handshake" in text("standby/acp-bootstrap.log"),
+    "the log of the standby says the step back, at the refusal that made it", "the log of the standby does not say that it stepped back")
+PY
+)"
+  while IFS='|' read -r VERDICT WHAT; do
+    case "$VERDICT" in ok) ok "$WHAT" ;; bad) bad "$WHAT" ;; esac
+  done <<< "$VERDICTS"
+  [ -n "$VERDICTS" ] || bad "the checks of the quarantine could not be made"
+fi
 if [ "$KIND" != simulated ] && [ "$MODE" = quorum ]; then
   holds "$P/replay-2.json" 'd.get("exact") is True and d.get("losses_equal") is True and d.get("max_abs_diff") == 0' \
     && ok "on the primary, replay held generation 2 to the whole recipe: exact" || bad "the replay of generation 2 on the primary is not exact"

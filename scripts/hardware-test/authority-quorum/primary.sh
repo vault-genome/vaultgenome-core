@@ -16,6 +16,13 @@
 # In the cloud the state is the training-continuity drill's recipe on a
 # real model, and the last generation answers a question. On a
 # workstation it is a tree of files that changes.
+#
+# vg-mode=quarantine: the policy distrusts what was sealed shortly before
+# the trigger, and this machine is lost while generation 2 is that young.
+# It says when each generation was sealed, so that whoever runs the kit
+# can see to the timing; and it does not hold generation 2 to the recipe
+# or ask it the question — there is no time for that, and generation 2 is
+# not what comes back.
 set -u
 if [ -z "${VG_WHERE:-}" ]; then
   attr() { curl -s -H "Metadata-Flavor: Google" "http://metadata.google.internal/computeMetadata/v1/instance/attributes/$1"; }
@@ -161,13 +168,13 @@ for g in 0 1 2; do
   cp "$OUTBOX/$RECORD" "$OUT/generation-$g.seal.json"
   note "generation $g: sealed, key $(json "$OUT/generation-$g.seal.json" 'd["key_id"]'), dealt $(json "$OUT/generation-$g.seal.json" 'd["custody"]["threshold"]') of $(json "$OUT/generation-$g.seal.json" 'len(d["custody"]["custodians"])') to $(json "$OUT/generation-$g.seal.json" '[c["escrow_key"] for c in d["custody"]["custodians"]]'); every custodian holds its share"
   sums "$STATE" > "$OUT/generation-$g.sha256"
-  put_str "progress/primary-generation-$g" "sealed and held"
+  put_str "progress/primary-generation-$g" "sealed and held; sealed_at=$(json "$OUT/generation-$g.seal.json" 'd["sealed_at"]')"
 done
 cp "$OUTBOX/heartbeat.json" "$OUT/heartbeat-last.json"
 ls "$OUTBOX" > "$OUT/outbox.txt"
 certificates "$VG_H/vcek-cache" "$OUT/vcek-cache.txt"
 
-if [ "$VG_WHERE" = cloud ]; then
+if [ "$VG_WHERE" = cloud ] && [ "$VG_MODE" != quarantine ]; then
   step "generation 2 held to the whole recipe: replay runs every step from the base, on this chip"
   vg replay --genome "$STATE" --base /opt/base > "$OUT/replay-2.json" 2> "$OUT/replay-2.log"
   # shellcheck disable=SC2153  # STEPS_2 is the recipe's (recipe.sh); STEPS_3, the standby's, is lib.sh's

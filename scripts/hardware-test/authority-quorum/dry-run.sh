@@ -20,11 +20,14 @@
 #                         the two give the key
 #   dry-run.sh behind     a standby two generations behind, and a custodian
 #                         whose copy of the outbox has lost its oldest record
+#   dry-run.sh quarantine the policy distrusts what was sealed shortly before the
+#                         trigger: the two custodians refuse the newest generation,
+#                         the standby steps back, and the one before comes back
 #
 #   VG_KEEP=1   leave the run's directory for a look, also when it passes
 set -euo pipefail
 MODE="${1:-quorum}"
-case "$MODE" in quorum|alone|behind) ;; *) echo "mode must be quorum, alone or behind; got $MODE"; exit 2 ;; esac
+case "$MODE" in quorum|alone|behind|quarantine) ;; *) echo "mode must be quorum, alone, behind or quarantine; got $MODE"; exit 2 ;; esac
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="${VG_ROOT:-$(cd "$HERE/../../.." && pwd)}"
 W="$(mktemp -d)"
@@ -81,6 +84,18 @@ LOST_WITH=1; LEFT="2 3"
 # How long a custodian's decision is open (run.sh): thirty seconds here in
 # the run with one custodian alone, the policy's own fifteen minutes else.
 LIFE=""; [ "$MODE" != alone ] || LIFE=30s
+# The run of the quarantine (run.sh): twenty seconds here. Generation 1 is
+# older than that when the primary is lost, and generation 2 younger with
+# QMARGIN seconds to spare.
+QUARANTINE=""; QSEC=0; QMARGIN=5
+[ "$MODE" != quarantine ] || { QUARANTINE=20s; QSEC=20; }
+# sealed_at <generation>: when the primary's sentinel sealed it, as the
+# primary said it, in seconds since the epoch.
+sealed_at() {
+  python3 -c 'import calendar, re, sys, time
+m = re.search(r"sealed_at=(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)", open(sys.argv[1]).read())
+print(calendar.timegm(time.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S")))' "$SHARE/progress/primary-generation-$1"
+}
 say handoff/lost-with-the-primary "$LOST_WITH"
 
 log "== 2. the five machines, each in a directory of its own"
@@ -113,7 +128,7 @@ if [ "$MODE" = quorum ]; then
   cp "$SHARE/handoff/standby/sentinel.pem" "$SHARE/handoff/standby/sentinel-identity.json" "$OP/in/standby/"
 fi
 cp "$SHARE/handoff/primary/sentinel.pem" "$SHARE/handoff/primary/sentinel-identity.json" "$OP/in/primary/"
-bash "$HERE/operator.sh" policy "$OP" "$BIN/acpctl" simulated EXACT 4s "$LIFE"
+bash "$HERE/operator.sh" policy "$OP" "$BIN/acpctl" simulated EXACT 4s "$LIFE" "$QUARANTINE"
 put "$OP/failover.json" handoff/operator/failover.json
 mkdir -p "$EVIDENCE/operator" && cp "$OP/failover.json" "$OP/failover-verify.txt" "$OP/operator.pem" "$OP/stop.json" "$EVIDENCE/operator/"
 
@@ -127,6 +142,11 @@ if [ "$MODE" = behind ]; then
   log "   custodian 2's copy of the outbox loses its oldest record"
   say handoff/trim now
   wait_obj progress/custodian-2-trimmed 60 "custodian 2's copy trimmed"
+fi
+if [ "$MODE" = quarantine ]; then
+  T1="$(sealed_at 1)"; WAIT=$(( T1 + QSEC + 2 - $(date +%s) ))
+  log "   the quarantine is $QUARANTINE: generation 2 is made once generation 1 is older than that (in $WAIT s)"
+  [ "$WAIT" -le 0 ] || sleep "$WAIT"
 fi
 say handoff/proceed-2 go
 wait_obj progress/primary-generation-2 90 "generation 2 sealed and held"
@@ -155,6 +175,14 @@ if [ "$MODE" = alone ]; then
   log "   before that custodian 2 goes away: its sagvd failover is stopped"
   say handoff/away now
   wait_obj progress/custodian-2-away 30 "custodian 2 to be away"
+fi
+if [ "$MODE" = quarantine ]; then
+  T2="$(sealed_at 2)"; NOW="$(date +%s)"
+  log "   generation 1 was sealed $(( NOW - T1 )) s ago and generation 2 $(( NOW - T2 )) s ago; the quarantine is $QSEC s"
+  if [ $(( NOW - T1 )) -le "$QSEC" ] || [ $(( NOW - T2 )) -ge $(( QSEC - QMARGIN )) ]; then
+    log "   the run did not keep its timing: generation 1 is to be older than the quarantine and generation 2 younger, with $QMARGIN s to spare. It would show nothing, and ends here"
+    exit 1
+  fi
 fi
 say handoff/lose-now now
 wait_obj out/primary/DONE 30 "the primary's record"
