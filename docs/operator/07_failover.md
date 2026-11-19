@@ -683,6 +683,21 @@ SEV-SNP confidential VMs, the authority's escrow key sealed to its chip;
 across three, the authority on a machine of its own, and once more with a
 standby whose gate cannot be passed (C62).
 
+`test/integration/custody_test.go` runs the drill under custodians (§5),
+with the real binaries: the primary lost and a custodian with it, and the
+key given by the two that remain; one custodian alone, which gives nothing
+however often it releases; a spoiled share, named, while the others
+restore; a key for each share and the old keys destroyed; a standby that
+is behind, which loses nothing, and one that catches up and lets the keys
+go. And the standby that goes on by itself under custodians: its own
+sentinel deals what training produces there to the same custodians, each
+custodian records the chain by itself and is started again, and the chain
+moves a second time under the next policy — the generation sealed after
+the first failover released by the same two custodians before anything is
+sealed under the new policy. The kit for real chips is
+`scripts/hardware-test/authority-quorum`; its record comes with step 14 of
+ADR 0042.
+
 ---
 
 _Document history: 2026-09-15 — first version, with ADR 0012. 2026-09-16 — the
@@ -691,4 +706,6 @@ the chain trusted only to the sentinel's last word (ADR 0017). 2026-11-10 —
 training goes on from the restored genome (ADR 0040). 2026-11-11 — its record
 on hardware (C61). 2026-11-17 — the standby goes on by itself: `after_restore`,
 its sentinel named in the policy, the authority's record of the chain and its
-watch on the standby (ADR 0041). 2026-11-18 — its record on hardware (C62)._
+watch on the standby (ADR 0041). 2026-11-18 — its record on hardware (C62).
+2026-11-19 — custodians in place of the one authority (ADR 0042): §4, §5, §6
+and the drill under them (§8)._

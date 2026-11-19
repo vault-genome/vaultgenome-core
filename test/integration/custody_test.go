@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -85,6 +86,10 @@ type custodianHost struct {
 	escrowTag  string
 	keysDir    string
 	listen     string
+	// configFor writes this custodian's config again with another machine
+	// pinned as the standby it releases to: what an operator changes on a
+	// custodian's host when the next policy names the next standby.
+	configFor func(name string, standby map[string]string) string
 }
 
 type custodyRig struct {
@@ -99,6 +104,32 @@ type custodyRig struct {
 	seed       string
 	policy     string
 	custodians []*custodianHost
+	door       string // the gate command of a standby of this rig
+	// What the standby goes on with after a restore (ADR 0041 under ADR
+	// 0042, decision 11), when the rig has it do so: its own sentinel's
+	// key and (simulated) TEE, as the policy names them, its outbox, its
+	// canary, and where the process ID of its sentinel is written.
+	goesOn *standbyOwn
+}
+
+// standbyOwn is the standby's own sentinel as a rig provisions it.
+type standbyOwn struct {
+	seed, pub                string
+	teeSeed                  string
+	measurement, attestorPub string
+	outbox, canary, pidFile  string
+	log                      string
+}
+
+// standbyDescriptor is the workload descriptor of the standby's sentinel.
+const standbyDescriptor = "standby-drill-v1"
+
+// custodyRigOptions shape a custody rig: a standby that reads a copy of
+// the outbox of its own, which the test fills; a standby that goes on by
+// itself after a restore, its sentinel named in the policy.
+type custodyRigOptions struct {
+	replica string
+	goesOn  bool
 }
 
 // newCustodyRig provisions the five machines: the primary's state, key and
@@ -114,6 +145,13 @@ func newCustodyRig(t *testing.T, timeout string) *custodyRig {
 // copy of the outbox of its own, at replica, which the test fills.
 func newCustodyRigWithReplica(t *testing.T, timeout, replica string) *custodyRig {
 	t.Helper()
+	return newCustodyRigWith(t, timeout, custodyRigOptions{replica: replica})
+}
+
+// newCustodyRigWith is newCustodyRig as the options shape it.
+func newCustodyRigWith(t *testing.T, timeout string, o custodyRigOptions) *custodyRig {
+	t.Helper()
+	replica := o.replica
 	x := newXCC(t)
 	r := &custodyRig{x: x, outbox: filepath.Join(t.TempDir(), "outbox"), restored: t.TempDir()}
 	if err := os.MkdirAll(r.outbox, 0o755); err != nil {
@@ -132,6 +170,7 @@ func newCustodyRigWithReplica(t *testing.T, timeout, replica string) *custodyRig
 	if err := os.WriteFile(door, []byte("#!/bin/sh\ncat >/dev/null\ncat "+right+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	r.door = door
 	r.canary = filepath.Join(t.TempDir(), "canary")
 	writeSecret(t, r.canary, []byte("no process reads this"))
 
@@ -139,11 +178,16 @@ func newCustodyRigWithReplica(t *testing.T, timeout, replica string) *custodyRig
 	// bundle directory is a copy of the whole outbox; here it reads it in
 	// place.
 	r.policy = filepath.Join(x.dir, "failover.json")
+	genomeCfg := map[string]any{"bundle_dir": r.replica, "restore_dir": r.restored, "rescan_seconds": 1,
+		"gate": map[string]any{"command": []string{door, "{genome}"}, "atol": 1e-3, "rtol": 1e-3, "required": true}}
+	var standbySentinel []string
+	if o.goesOn {
+		standbySentinel = r.standbyGoesOn(t, genomeCfg)
+	}
 	destCfg := x.destinationConfig(t, "standby", map[string]any{
 		"source_authority": map[string]any{},
 		"custody":          map[string]any{"policy_path": r.policy, "operator_kid": "operator-1", "operator_public_key_path": x.operatorPEM},
-		"genome": map[string]any{"bundle_dir": r.replica, "restore_dir": r.restored, "rescan_seconds": 1,
-			"gate": map[string]any{"command": []string{door, "{genome}"}, "atol": 1e-3, "rtol": 1e-3, "required": true}},
+		"genome":           genomeCfg,
 	})
 	id := identityOf(t, bins.bootstrap, destCfg)
 	var dest struct {
@@ -172,7 +216,7 @@ func newCustodyRigWithReplica(t *testing.T, timeout, replica string) *custodyRig
 	r.seed = filepath.Join(t.TempDir(), "sentinel.seed")
 	pub := filepath.Join(t.TempDir(), "sentinel.pem")
 	acpctl(t, "sentinel", "keygen", "--out", r.seed, "--pub", pub)
-	acpctl(t, append(issue, "--sentinel-pub", pub)...)
+	acpctl(t, append(append(issue, "--sentinel-pub", pub), standbySentinel...)...)
 	if out := acpctl(t, "failover", "verify", "--in", r.policy, "--pubkey", x.operatorPEM, "--kid", "operator-1"); !strings.Contains(out, "stands") || !strings.Contains(out, "custodian-3") {
 		t.Fatalf("failover verify: %s", out)
 	}
@@ -199,7 +243,7 @@ func (r *custodyRig) newCustodian(t *testing.T, i int, standby map[string]string
 	c.auditLog = filepath.Join(dir, "xcc-audit.db")
 	c.keysDir, c.listen = filepath.Join(dir, "share-keys"), loopback(t)
 	sec := func(p ...string) string { return filepath.Join(append([]string{x.secrets}, p...)...) }
-	build := func(escrowPath string) map[string]any {
+	build := func(escrowPath, registry, allow string) map[string]any {
 		cfg := vaultConfig(tree, loopback(t), loopback(t), loopback(t))
 		keys := cfg["keys"].(map[string]any)
 		keys["authority_signing"].(map[string]any)["kid"] = c.kid
@@ -231,11 +275,19 @@ func (r *custodyRig) newCustodian(t *testing.T, i int, standby map[string]string
 	var provisioned struct {
 		EscrowKey string `json:"escrow_key"`
 	}
-	if out, err := runJSON(t, &provisioned, bins.sagvd, "escrow-provision", "-config", writeJSON(t, "sagvd-provision.json", build("")),
+	if out, err := runJSON(t, &provisioned, bins.sagvd, "escrow-provision", "-config", writeJSON(t, "sagvd-provision.json", build("", registry, allow)),
 		"-out", escrowSealed, "-pub", filepath.Join(dir, "escrow-local.pem")); err != nil {
 		t.Fatalf("custodian %d: escrow-provision: %v\n%s", i, err, out)
 	}
-	c.cfg = writeJSON(t, fmt.Sprintf("sagvd-custodian-%d.json", i), build(escrowSealed))
+	c.cfg = writeJSON(t, fmt.Sprintf("sagvd-custodian-%d.json", i), build(escrowSealed, registry, allow))
+	c.configFor = func(name string, next map[string]string) string {
+		nextAtt := filepath.Join(t.TempDir(), "standby_attestor.pem")
+		writeSecret(t, nextAtt, []byte(next["attestor_public_key_pem"]))
+		nextRegistry := writeJSON(t, "verifiers.json", map[string]any{"verifiers": []map[string]any{{
+			"provider": next["tee_provider"], "attestor_pubkey_path": nextAtt, "expected_measurement_hex": next["measurement_hex"]}}})
+		nextAllow := writeJSON(t, "allow.json", map[string]any{"version": "drill-policy-v1", "allowed": map[string]any{next["tee_provider"]: []string{next["measurement_hex"]}}})
+		return writeJSON(t, name, build(escrowSealed, nextRegistry, nextAllow))
+	}
 	printed, err := exec.Command(bins.sagvd, "identity", "-config", c.cfg).Output()
 	if err != nil {
 		t.Fatalf("custodian %d: sagvd identity: %v", i, err)
@@ -277,8 +329,85 @@ func (r *custodyRig) failover(t *testing.T, i int, report, confirmWait, cfg stri
 	}
 	// It asks the standby what it holds whole no more often than the
 	// standby answers one custodian.
-	return startProc(t, fmt.Sprintf("sagvd failover (custodian %d)", i), bins.sagvd, "failover", "-config", cfg, "-policy", r.policy,
-		"-outbox", c.outbox, "-poll", "200ms", "-confirm-wait", confirmWait, "-ask-standby-every", "1500ms", "-report", report)
+	args := []string{"failover", "-config", cfg, "-policy", r.policy,
+		"-outbox", c.outbox, "-poll", "200ms", "-confirm-wait", confirmWait, "-ask-standby-every", "1500ms", "-report", report}
+	if r.goesOn != nil {
+		args = append(args, "-standby-outbox", r.goesOn.outbox)
+	}
+	return startProc(t, fmt.Sprintf("sagvd failover (custodian %d)", i), bins.sagvd, args...)
+}
+
+// standbyGoesOn provisions what the standby goes on with after a restore
+// under custodians (ADR 0042, decision 11): its own sentinel's key and
+// (simulated) TEE, an outbox of its own, and the one command
+// acp-bootstrap runs once its gate has passed. The command starts that
+// sentinel under the operator's policy — the policy that names it — on the
+// restored tree, the bundle it was restored from as its parent; then
+// training goes on: a new adapter, a moment later. It returns the flags
+// that name the sentinel in the policy.
+func (r *custodyRig) standbyGoesOn(t *testing.T, genomeCfg map[string]any) []string {
+	t.Helper()
+	dir := t.TempDir()
+	own := &standbyOwn{seed: filepath.Join(dir, "standby-sentinel.seed"), pub: filepath.Join(dir, "standby-sentinel.pem"),
+		teeSeed: filepath.Join(dir, "standby-tee.seed"), attestorPub: filepath.Join(dir, "standby-attestor.pem"),
+		outbox: filepath.Join(dir, "outbox"), canary: filepath.Join(dir, "canary"), pidFile: filepath.Join(dir, "sentinel.pid"),
+		log: filepath.Join(dir, "sentinel.log")}
+	acpctl(t, "sentinel", "keygen", "--out", own.seed, "--pub", own.pub)
+	writeSecret(t, own.teeSeed, []byte(strings.Repeat("s", 32)))
+	var identity struct {
+		MeasurementHex string `json:"measurement_hex"`
+		AttestorPEM    string `json:"attestor_public_key_pem"`
+	}
+	if out, err := runJSON(t, &identity, bins.acpctl, "sentinel", "identity", "--tee", "simulated", "--tee-seed", own.teeSeed, "--workload-descriptor", standbyDescriptor); err != nil {
+		t.Fatalf("sentinel identity: %v\n%s", err, out)
+	}
+	own.measurement = identity.MeasurementHex
+	writeSecret(t, own.attestorPub, []byte(identity.AttestorPEM))
+	if err := os.MkdirAll(own.outbox, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeSecret(t, own.canary, []byte("no process reads this"))
+	q := func(path string) string { return "'" + path + "'" }
+	script := filepath.Join(dir, "go-on.sh")
+	body := "#!/bin/sh\n" +
+		"# What the standby runs after a restore its gate passed: $1 the restored tree, $2 the bundle it came from.\n" +
+		"# A later restore on a machine that already goes on starts nothing again.\n" +
+		"[ -e " + q(filepath.Join(dir, "going-on")) + " ] && exit 0\n" +
+		": > " + q(filepath.Join(dir, "going-on")) + "\n" +
+		q(bins.acpctl) + " sentinel watch --content-dir \"$1\" --outbox " + q(own.outbox) +
+		" --policy " + q(r.policy) + " --operator-pub " + q(r.x.operatorPEM) + " --operator-kid operator-1 --insecure-simulated-custodians" +
+		" --key " + q(own.seed) + " --parent \"$2\" --tee simulated --tee-seed " + q(own.teeSeed) + " --workload-descriptor " + standbyDescriptor +
+		" --tripwire " + q(own.canary) + " --interval 200ms --settle 300ms --ask-every 200ms >" + q(own.log) + " 2>&1 &\n" +
+		"echo $! > " + q(own.pidFile) + "\n" +
+		"( sleep 1; printf 'lora weights, epoch 3, trained on the standby' > \"$1/adapter/adapter_model.safetensors\" ) >/dev/null 2>&1 &\n" +
+		"exit 0\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	genomeCfg["after_restore"] = map[string]any{"command": []string{script, "{genome}", "{bundle}"}, "timeout_seconds": 30}
+	r.goesOn = own
+	t.Cleanup(func() {
+		own.kill()
+		if t.Failed() {
+			if raw, err := os.ReadFile(own.log); err == nil {
+				t.Logf("---- the standby's sentinel ----\n%s", raw)
+			}
+		}
+	})
+	return []string{"--standby-sentinel-pub", own.pub, "--standby-sentinel-measurement", own.measurement, "--standby-sentinel-attestor-pub", own.attestorPub}
+}
+
+// kill kills the sentinel the standby started, without a word.
+func (o *standbyOwn) kill() {
+	raw, err := os.ReadFile(o.pidFile)
+	if err != nil {
+		return
+	}
+	if pid, err := strconv.Atoi(strings.TrimSpace(string(raw))); err == nil {
+		if p, err := os.FindProcess(pid); err == nil {
+			_ = p.Kill()
+		}
+	}
 }
 
 func (r *custodyRig) records(t *testing.T) int {
@@ -413,7 +542,13 @@ type heartbeatView struct {
 // the first.
 func (r *custodyRig) heartbeat(t *testing.T) (heartbeatView, bool) {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join(r.outbox, "heartbeat.json"))
+	return heartbeatIn(t, r.outbox)
+}
+
+// heartbeatIn reads a sentinel's heartbeat from its outbox.
+func heartbeatIn(t *testing.T, outbox string) (heartbeatView, bool) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(outbox, "heartbeat.json"))
 	if err != nil {
 		return heartbeatView{}, false
 	}
@@ -428,11 +563,17 @@ func (r *custodyRig) heartbeat(t *testing.T) (heartbeatView, bool) {
 // custodians (from 1) holds its share of that generation.
 func (r *custodyRig) waitHeld(t *testing.T, generation uint64, custodians ...int) {
 	t.Helper()
+	r.waitHeldIn(t, r.outbox, generation, custodians...)
+}
+
+// waitHeldIn is waitHeld for the sentinel whose outbox that is.
+func (r *custodyRig) waitHeldIn(t *testing.T, outbox string, generation uint64, custodians ...int) {
+	t.Helper()
 	if len(custodians) == 0 {
 		return
 	}
 	waitFor(t, 30*time.Second, fmt.Sprintf("the heartbeat saying that custodians %v hold generation %d", custodians, generation), func() bool {
-		h, ok := r.heartbeat(t)
+		h, ok := heartbeatIn(t, outbox)
 		if !ok || h.Custody == nil || len(h.Custody.Holders) != len(r.custodians) {
 			return false
 		}
@@ -455,8 +596,14 @@ type dealt struct {
 // for the custodian with that index (from 1).
 func (r *custodyRig) dealtTo(t *testing.T, generation uint64, index int) dealt {
 	t.Helper()
+	return r.dealtIn(t, r.outbox, generation, index)
+}
+
+// dealtIn is dealtTo in the outbox of the sentinel that sealed it.
+func (r *custodyRig) dealtIn(t *testing.T, outbox string, generation uint64, index int) dealt {
+	t.Helper()
 	name := fmt.Sprintf("gen-%06d.genome.shares", generation)
-	raw, err := os.ReadFile(filepath.Join(r.outbox, name))
+	raw, err := os.ReadFile(filepath.Join(outbox, name))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1111,5 +1258,239 @@ func TestLiveCustody_AStandbyThatCatchesUpLetsTheKeysGo(t *testing.T) {
 	restored, err := os.ReadFile(filepath.Join(r.restored, keyID, "adapter", "adapter_model.safetensors"))
 	if err != nil || string(restored) != "lora weights, epoch 3" {
 		t.Fatalf("the standby restored %q (%v)", restored, err)
+	}
+}
+
+// kindsOn counts the events of each kind on the custodian's audit log,
+// verified end to end.
+func (c *custodianHost) kindsOn(t *testing.T) map[string]int {
+	t.Helper()
+	ok, count := c.auditVerify(t)
+	events := c.auditEvents(t)
+	if !ok || len(events) != count {
+		t.Fatalf("custodian %d: audit log ok=%v, verify counted %d events, query listed %d", c.index, ok, count, len(events))
+	}
+	out := map[string]int{}
+	for _, e := range events {
+		out[e.Kind]++
+	}
+	return out
+}
+
+// The standby goes on by itself under custodians, live (ADR 0042, decision
+// 11; ADR 0041), and the chain moves a second time under the operator's
+// next policy. The primary is lost and a custodian with it; the two that
+// remain give the key and the standby restores. Its command starts its own
+// sentinel under the policy that named it, and that sentinel deals what
+// training produces there to the same custodians, once two of them have
+// answered it. Each custodian records the chain by itself, holds its share
+// of every generation since, destroys nothing, and is no worse for being
+// started again. Then the operator signs the next policy: the machine that
+// took over as the primary, a second standby, the same custodians. Nothing
+// is sealed under it before that primary is lost in its turn — and the two
+// custodians release the generation that was sealed after the first
+// failover, under the policy before.
+func TestLiveCustody_TheStandbyGoesOnAndTheChainMovesAgain(t *testing.T) {
+	r := newCustodyRigWith(t, "30s", custodyRigOptions{goesOn: true})
+	own := r.goesOn
+	reports := []string{filepath.Join(t.TempDir(), "report-1.json"), filepath.Join(t.TempDir(), "report-2.json")}
+	procs := []*proc{r.failover(t, 1, reports[0], "60s", ""), r.failover(t, 2, reports[1], "60s", "")}
+	// Custodian three is never started: it is lost with the primary.
+	r.attacked(t, 1, 2)
+
+	// The failover — and then, with nobody doing anything, the chain: on
+	// each custodian's own report.
+	var first [2]failoverReport
+	for n, p := range procs {
+		waitFor(t, jobTimeout, fmt.Sprintf("the chain the standby continues, on custodian %d's report", n+1), func() bool {
+			select {
+			case <-p.exited:
+				t.Fatalf("%s exited before the standby went on\n%s", p.name, p.log.String())
+			default:
+			}
+			var ok bool
+			first[n], ok = peekReport(reports[n])
+			return ok && first[n].Continued != nil
+		})
+		rep := first[n]
+		if rep.Status != "restored" || rep.Resumed || rep.Genome == nil || rep.Genome.Generation != 1 || rep.Restore == nil || rep.Restore.Gate == nil ||
+			rep.Restore.Gate.Level != "EXACT" || rep.StandbyTrigger != nil {
+			t.Fatalf("%s: report %+v\n%s", p.name, rep, p.log.String())
+		}
+		c := rep.Continued
+		if c.Generation != 2 || c.ParentGeneration != 1 || c.ParentBundleSHA256 != rep.Genome.BundleSHA256 || !strings.HasPrefix(c.Sentinel, "sentinel-") {
+			t.Fatalf("%s: continued %+v", p.name, c)
+		}
+	}
+	if first[0].Continued.BundleSHA256 != first[1].Continued.BundleSHA256 || first[0].Continued.KeyID != first[1].Continued.KeyID {
+		t.Fatalf("the two custodians name different generations as the chain's next: %+v and %+v", first[0].Continued, first[1].Continued)
+	}
+	keyID := first[0].Genome.KeyID
+	tree := filepath.Join(r.restored, keyID, "adapter", "adapter_model.safetensors")
+	if trained, err := os.ReadFile(tree); err != nil || string(trained) != "lora weights, epoch 3, trained on the standby" {
+		t.Fatalf("the standby's state is %q (%v)", trained, err)
+	}
+	// The standby's sentinel knew itself for the policy's, and dealt by the
+	// words of the two custodians that answered it: their shares to the
+	// keys of those words, the share of the one that is lost to its escrow
+	// key of the policy. (That it seals nothing before it holds two words,
+	// and takes no word given to the primary's sentinel, are the packages'
+	// tests: here the words may come before training has anything to seal.)
+	if raw, err := os.ReadFile(own.log); err != nil || !strings.Contains(string(raw), "this sentinel is the standby's own under the policy") {
+		t.Fatalf("the standby's sentinel did not say what it is (%v):\n%s", err, raw)
+	}
+	for i := 1; i <= 2; i++ {
+		if d := r.dealtIn(t, own.outbox, 2, i); d.tag == r.custodians[i-1].escrowTag || !d.word {
+			t.Fatalf("generation 2, share %d was dealt to %+v; custodian %d's escrow key of the policy is %s", i, d, i, r.custodians[i-1].escrowTag)
+		}
+	}
+	if d := r.dealtIn(t, own.outbox, 2, 3); d.tag != r.custodians[2].escrowTag || d.word {
+		t.Fatalf("generation 2, share 3 was dealt to %+v; custodian 3's escrow key of the policy is %s", d, r.custodians[2].escrowTag)
+	}
+	r.waitHeldIn(t, own.outbox, 2, 1, 2)
+
+	// Custodian one is started again: stopped, it leaves with 0; started,
+	// it takes the failover up from its own log and goes on.
+	if _, killed := procs[0].stop(); killed {
+		t.Fatal("sagvd failover (custodian 1) ignored SIGTERM")
+	}
+	if code := exitCode(procs[0]); code != 0 {
+		t.Fatalf("custodian 1 exited %d on SIGTERM, want 0\n%s", code, procs[0].log.String())
+	}
+	before := r.custodians[0].kindsOn(t)
+	procs[0] = r.failover(t, 1, reports[0], "60s", "")
+	waitFor(t, 30*time.Second, "custodian 1, started again, watching the standby", func() bool {
+		rep, ok := peekReport(reports[0])
+		return ok && rep.Resumed && rep.Continued != nil && strings.Contains(procs[0].log.String(), `"state":"watching"`)
+	})
+	if rep, _ := peekReport(reports[0]); rep.Status != "restored" || rep.Continued.BundleSHA256 != first[0].Continued.BundleSHA256 ||
+		rep.Decision.DecisionID != first[0].Decision.DecisionID || rep.Timing == nil {
+		t.Fatalf("custodian 1 took the failover up as %+v", rep)
+	}
+
+	// Training goes on: one generation more, which the custodian that was
+	// started again takes too.
+	if err := os.WriteFile(tree, []byte("lora weights, epoch 4, trained on the standby"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r.waitHeldIn(t, own.outbox, 3, 1, 2)
+	for i, c := range r.custodians[:2] {
+		kinds := c.kindsOn(t)
+		// Two generations of the primary's, two of the standby's, and one
+		// record of the chain.
+		if kinds["KEY_SHARE_HELD"] != 4 || kinds["CHAIN_CONTINUED"] != 1 || kinds["CUSTODY_FAULT"] != 0 || kinds["FAILOVER_DECIDED"] != 1 {
+			t.Fatalf("custodian %d's log: %v", i+1, kinds)
+		}
+		// After the failover no key is destroyed: what it destroyed before
+		// — the escrow key of the policy, which no share went to — it
+		// destroyed on the standby's word, while there was a standby.
+		decided := false
+		for _, e := range c.auditEvents(t) {
+			switch {
+			case e.Kind == "FAILOVER_DECIDED":
+				decided = true
+			case e.Kind == "KEY_SHARE_DESTROYED" && decided:
+				t.Fatalf("custodian %d destroyed a key after the failover: %s", i+1, e.Payload)
+			}
+		}
+	}
+	if after := r.custodians[0].kindsOn(t); after["FAILOVER_DECIDED"] != before["FAILOVER_DECIDED"] || after["CHAIN_CONTINUED"] != before["CHAIN_CONTINUED"] ||
+		after["KEY_RELEASE_AUTHORIZED"] != before["KEY_RELEASE_AUTHORIZED"] || after["CROSS_CLOUD_RESTORE_COMPLETED"] != before["CROSS_CLOUD_RESTORE_COMPLETED"] {
+		t.Fatalf("custodian 1, started again, recorded a part of the failover twice: %v after %v", after, before)
+	}
+
+	// The next hop is the operator's: a second standby, and a policy with a
+	// higher serial that names the machine that took over as the primary —
+	// its sentinel, its TEE — and the same custodians.
+	for i, p := range procs {
+		if _, killed := p.stop(); killed {
+			t.Fatalf("sagvd failover (custodian %d) ignored SIGTERM", i+1)
+		}
+		if code := exitCode(p); code != 0 {
+			t.Fatalf("custodian %d exited %d on SIGTERM, want 0\n%s", i+1, code, p.log.String())
+		}
+	}
+	x := r.x
+	policy2 := filepath.Join(x.dir, "failover-2.json")
+	restored2 := t.TempDir()
+	destCfg := x.destinationConfig(t, "standby-2", map[string]any{
+		"source_authority": map[string]any{},
+		"custody":          map[string]any{"policy_path": policy2, "operator_kid": "operator-1", "operator_public_key_path": x.operatorPEM},
+		"genome": map[string]any{"bundle_dir": own.outbox, "restore_dir": restored2, "rescan_seconds": 1,
+			"gate": map[string]any{"command": []string{r.door, "{genome}"}, "atol": 1e-3, "rtol": 1e-3, "required": true}},
+	})
+	id2 := identityOf(t, bins.bootstrap, destCfg)
+	var dest struct {
+		HTTP struct {
+			ListenAddress string `json:"listen_address"`
+		} `json:"http"`
+	}
+	raw, err := os.ReadFile(destCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &dest); err != nil {
+		t.Fatal(err)
+	}
+	issue := []string{"failover", "issue", "--key", x.operatorSeed, "--kid", "operator-1", "--serial", "2",
+		"--sentinel-pub", own.pub, "--primary-kind", "simulated", "--primary-measurement", own.measurement, "--primary-attestor-pub", own.attestorPub,
+		"--standby-kind", "simulated", "--standby-endpoint", "https://" + dest.HTTP.ListenAddress, "--standby-measurement", id2["measurement_hex"],
+		"--heartbeat-timeout", "30s", "--require-gate", "EQUIVALENT", "--reason", "the next hop", "--threshold", "2", "--out", policy2}
+	for i, c := range r.custodians {
+		issue = append(issue, "--custodian", fmt.Sprintf("identity=%s,endpoint=http://%s,place=site-%d", c.identity, c.listen, i+1))
+	}
+	acpctl(t, issue...)
+	x.startDestination(t, destCfg)
+
+	// The custodians under the next policy first, then the sentinel of the
+	// machine that is the primary now. Nothing is sealed under that policy.
+	reports2 := []string{filepath.Join(t.TempDir(), "report-1.json"), filepath.Join(t.TempDir(), "report-2.json")}
+	var procs2 []*proc
+	for i, c := range r.custodians[:2] {
+		cfg := c.configFor(fmt.Sprintf("sagvd-custodian-%d-next.json", i+1), id2)
+		procs2 = append(procs2, startProc(t, fmt.Sprintf("sagvd failover (custodian %d, the next policy)", i+1), bins.sagvd, "failover", "-config", cfg, "-policy", policy2,
+			"-outbox", own.outbox, "-poll", "200ms", "-confirm-wait", "60s", "-ask-standby-every", "1500ms", "-report", reports2[i]))
+	}
+	for i, p := range procs2 {
+		waitFor(t, 30*time.Second, fmt.Sprintf("custodian %d armed under the next policy", i+1), func() bool {
+			select {
+			case <-p.exited:
+				t.Fatalf("%s exited\n%s", p.name, p.log.String())
+			default:
+			}
+			return strings.Contains(p.log.String(), "failover armed")
+		})
+	}
+	own.kill()
+	primary2 := startProc(t, "sentinel (the machine that took over, under the next policy)", bins.acpctl, "sentinel", "watch", "--content-dir", filepath.Join(r.restored, keyID),
+		"--outbox", own.outbox, "--policy", policy2, "--operator-pub", x.operatorPEM, "--operator-kid", "operator-1", "--insecure-simulated-custodians",
+		"--key", own.seed, "--tee", "simulated", "--tee-seed", own.teeSeed, "--workload-descriptor", standbyDescriptor,
+		"--tripwire", own.canary, "--interval", "200ms", "--settle", "300ms", "--ask-every", "200ms")
+	waitFor(t, 20*time.Second, "the sentinel under the next policy", func() bool {
+		return strings.Contains(primary2.log.String(), "sentinel started")
+	})
+	sealed, err := filepath.Glob(filepath.Join(own.outbox, "gen-*.seal.json"))
+	if err != nil || len(sealed) != 2 {
+		t.Fatalf("the standby's outbox holds %d generations before the second failover (%v), want 2", len(sealed), err)
+	}
+	writeSecret(t, own.canary, []byte("read by an intruder"))
+	if code := exitCode(primary2); code != 3 {
+		t.Fatalf("the sentinel under the next policy exited %d, want 3 (compromised)\n%s", code, primary2.log.String())
+	}
+	for n, p := range procs2 {
+		rep := readCustodianReport(t, p, reports2[n])
+		if code := exitCode(p); code != 0 || rep.Status != "restored" {
+			t.Fatalf("%s exited %d: %+v\n%s", p.name, code, rep, p.log.String())
+		}
+		if rep.Genome == nil || rep.Genome.Generation != 3 || rep.Restore == nil || rep.Restore.Gate == nil || rep.Restore.Gate.Level != "EXACT" {
+			t.Fatalf("%s: genome %+v, restore %+v; want generation 3, sealed after the first failover", p.name, rep.Genome, rep.Restore)
+		}
+		if c := rep.Custody; c == nil || len(c.Releases) != 2 || c.ShareUsed == nil || !*c.ShareUsed {
+			t.Fatalf("%s: custody %+v", p.name, rep.Custody)
+		}
+		moved, err := os.ReadFile(filepath.Join(restored2, rep.Genome.KeyID, "adapter", "adapter_model.safetensors"))
+		if err != nil || string(moved) != "lora weights, epoch 4, trained on the standby" {
+			t.Fatalf("the second standby restored %q (%v)", moved, err)
+		}
 	}
 }

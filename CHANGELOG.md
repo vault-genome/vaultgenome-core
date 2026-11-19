@@ -170,8 +170,10 @@ given release can still open.
   destroys no key of the standby's chain: no standby is left whose word a
   destruction could rest on, until the next policy names one. A custodian
   started again after the confirmed restore takes all of this up from its
-  own log. Not yet: one started again between its decision and the
-  confirmed restore refuses to start (`docs/operator/07_failover.md`, §5).
+  own log. Seen on the release binaries (`test/integration`), with the
+  chain moved a second time under the operator's next policy. Not yet:
+  a custodian started again between its decision and the confirmed
+  restore refuses to start (`docs/operator/07_failover.md`, §5).
 - **The chain a standby continues under custodians, modelled before it
   is built** (ADR 0042, step 9a; ADR 0041): eleven more models and
   fifty-five verdicts (`formal/README.md`, part seven; the recorded run
