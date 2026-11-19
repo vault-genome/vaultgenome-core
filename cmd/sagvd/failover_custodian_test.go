@@ -653,7 +653,12 @@ func TestFailoverCmd_ACustodianTakesItsSharesAndSaysSo(t *testing.T) {
 	// The primary fails: its sentinel's wire is touched, and it says so.
 	// The custodian decides on that report — not on the silence after it —
 	// and goes to the standby, which is not there: the run fails with its
-	// decision on the record.
+	// decision on the record. Someone has just connected to the
+	// custodian's listener and said nothing yet: the decision does not
+	// wait for that connection either.
+	silent, err := net.Dial("tcp", addr)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = silent.Close() })
 	require.NoError(t, os.WriteFile(canary, []byte("read by an intruder"), 0o600))
 	var res result
 	select {
@@ -668,6 +673,7 @@ func TestFailoverCmd_ACustodianTakesItsSharesAndSaysSo(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal(rep, &out))
 	require.EqualValues(t, failover.TriggerCompromise, out.Trigger.Kind)
+	require.Less(t, out.Decision.DecidedAt.Sub(out.Trigger.At), time.Second, "the decision waited after the sentinel's report")
 	xcc, err := LoadCrossCloudMaterials(f.cfg, shared_time.NewSystemClock())
 	require.NoError(t, err)
 	kinds := map[audit_event.Kind]int{}

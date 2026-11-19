@@ -225,8 +225,12 @@ func runFailoverCmd(ctx context.Context, args []string) (int, error) {
 			return failoverExitFailed, herr
 		}
 		logger.Info("the custodian answers for its word", slog.String("address", host.Addr()), slog.String("path", sentinel.WordPath))
+		// It answers for as long as this run lasts, with its word as it
+		// stood when the tending ended. The listener is closed when the run
+		// is over and not before the decision: closing waits for whoever is
+		// connected, and a decision waits for no one.
+		defer host.Close()
 		trig, err = host.watch(ctx, watcher, poll, logger)
-		host.Close()
 	} else {
 		trig, err = watcher.Watch(ctx, poll, logger)
 	}

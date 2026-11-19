@@ -330,7 +330,10 @@ releases its own share, and the standby assembles the key inside its TEE.
   (`--custodian …,endpoint=URL`, §4). Off the loopback the listener needs
   `tls`; its key file may be sealed (`sagvd seal-keys`). The word it
   serves is signed under its signing key and carries its chip's report:
-  it is believed for that, not for the address it came from.
+  it is believed for that, not for the address it came from. It answers
+  for as long as the command runs — through a failover too, with its
+  word as it stood when the failover began — and its decision waits for
+  no one who is connected there.
 
   Between failovers the custodian takes each share the sentinel deals it,
   holds it to the seal record, records `KEY_SHARE_HELD`, and says in its

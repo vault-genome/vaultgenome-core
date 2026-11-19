@@ -95,7 +95,8 @@ given release can still open.
   standby's answer once it has read what it holds. The custodian's
   watch waits on none of this: it looks for the primary's failure at
   every `-poll` whatever the tending of its shares is waiting for, and
-  once it has seen it the tending begins nothing more. What a key may
+  once it has seen it the tending begins nothing more; nor does its
+  decision wait for whoever is connected to its listener. What a key may
   open is not read from the custodian's copy of the outbox alone — its
   own log says which shares it holds under which key — so a copy that
   has lost its oldest records destroys nothing, and while a copy shows
