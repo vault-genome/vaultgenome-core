@@ -39,9 +39,9 @@
 #                         directory that stands for the bucket. The chips are
 #                         simulated ones all the same
 #   dry-run.sh preflight three-clouds
-#                         run.sh's preflight of that layout: custodians 2 and 3
-#                         and the postman alone, each custodian as far as its
-#                         own keys
+#                         run.sh's preflight of that layout: the three
+#                         custodians and the postman alone, each custodian as
+#                         far as its own keys
 #
 #   VG_KEEP=1   leave the run's directory for a look, also when it passes
 set -euo pipefail
@@ -139,17 +139,18 @@ start() { # start <name> <script> [VAR=value...]
 # store of its own, and the postman carries.
 AFAR=""; [ "$LAYOUT" != three-clouds ] || AFAR="2 3"
 if [ "$MODE" = preflight ]; then
-  # run.sh's preflight: the custodians that stand afar and the postman
-  # alone. Each custodian makes its keys, and its part is over.
-  log "== 2. the preflight: custodians $AFAR, each on a store of its own, and the postman"
+  # run.sh's preflight: the three custodians and the postman alone. Each
+  # custodian makes its keys, and its part is over.
+  log "== 2. the preflight: the three custodians — $AFAR each on a store of its own — and the postman"
+  start custodian-1 custodian.sh VG_INDEX=1 "VG_PORTS=$(port) $(port) $(port) $(port)"
   for i in $AFAR; do start "custodian-$i" custodian.sh "VG_INDEX=$i" "VG_PORTS=$(port) $(port) $(port) $(port)" "VG_SHARE=$W/store-$i"; done
   start postman postman.sh "VG_REMOTES=$(for i in $AFAR; do echo "$i local $W/store-$i"; done)"
-  for i in $AFAR; do wait_obj "out/custodian-$i/DONE" 60 "custodian $i to make its keys"; done
+  for i in 1 $AFAR; do wait_obj "out/custodian-$i/DONE" 60 "custodian $i to make its keys"; done
   say handoff/postman-stop now
   wait_obj out/postman/DONE 30 "the postman to finish"
   log "== 3. the record"
-  { for i in $AFAR; do echo "custodian-$i=DONE"; done; echo postman=DONE; } > "$EVIDENCE/legs.txt"
-  for leg in $(for i in $AFAR; do echo "custodian-$i"; done) postman; do
+  { for i in 1 $AFAR; do echo "custodian-$i=DONE"; done; echo postman=DONE; } > "$EVIDENCE/legs.txt"
+  for leg in $(for i in 1 $AFAR; do echo "custodian-$i"; done) postman; do
     mkdir -p "$EVIDENCE/$leg"
     [ ! -f "$SHARE/out/$leg.tgz" ] || tar -C "$EVIDENCE/$leg" -xzf "$SHARE/out/$leg.tgz"
   done

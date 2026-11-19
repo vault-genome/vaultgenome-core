@@ -47,8 +47,8 @@ given release can still open.
   document beside the policy, what verifies a report of each family of
   chip the policy names, and every machine that verifies builds its
   registry of verifiers from it. `run.sh <project> preflight
-  three-clouds` brings up the two custodians outside Compute Engine and
-  the postman alone, each custodian as far as its keys on its own chip.
+  three-clouds` brings up the three custodians and the postman alone,
+  each custodian as far as its keys on its own chip.
   The records of its runs on real chips come with step 14.
 - **The release of a genome key by two of three custodians, modelled
   before it is built**

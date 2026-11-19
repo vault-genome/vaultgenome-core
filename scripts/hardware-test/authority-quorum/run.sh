@@ -78,14 +78,15 @@
 #                 run's store to them and back. It needs the AWS and the
 #                 Azure command lines signed in, beside gcloud; what it
 #                 makes in those accounts it deletes on every exit
-#   preflight     with three-clouds, before five machines are paid for: R2,
-#                 R3 and the postman alone. Each of the two is created,
-#                 reached and started by the postman, takes the programs,
-#                 and makes its keys on its own chip; then its part is
-#                 over, and everything is deleted. No policy is signed, and
-#                 neither the primary nor the standby nor R1 is booted: it
-#                 shows that the road to the two other clouds stands, and
-#                 that sagvd takes a custodian's place on their chips
+#   preflight     with three-clouds, before five machines are paid for: the
+#                 three custodians and the postman alone. R2 and R3 are
+#                 created, reached and started by the postman; R1 is booted
+#                 on Compute Engine. Each takes the programs and makes its
+#                 keys on its own chip; then its part is over, and
+#                 everything is deleted. No policy is signed, and neither
+#                 the primary nor the standby is booted: it shows that the
+#                 road to the two other clouds stands, and that sagvd takes
+#                 a custodian's place on each of the three families of chip
 # Zones, comma-separated and tried in order (the defaults are zones where
 # the kits' records were made, or that Google lists for SEV-SNP on N2D):
 #   VG_ZONES_A   A and R1   europe-west4-a,europe-west4-b,europe-west4-c
@@ -169,8 +170,8 @@ if [ "$LAYOUT" = three-clouds ]; then
   # among them, and the postman is.
   ALL=("$PRIMARY" "$STANDBY" "$(custodian 1)" "$POSTMAN")
   LEGS="$LEGS postman"
-  # In the preflight nothing else of the run stands anywhere.
-  if [ "$MODE" = preflight ]; then ALL=("$POSTMAN"); LEGS="custodian-2 custodian-3 postman"; fi
+  # In the preflight the custodians and the postman are all that stands.
+  if [ "$MODE" = preflight ]; then ALL=("$(custodian 1)" "$POSTMAN"); LEGS="custodian-1 custodian-2 custodian-3 postman"; fi
 fi
 
 cleanup() {
@@ -385,16 +386,23 @@ if [ "$LAYOUT" = three-clouds ]; then
   afar_ssh
   wait_obj progress/postman-carries 25 "the postman to reach the two custodians and start custodian.sh on each"
   if [ "$MODE" = preflight ]; then
-    log "== 4. the preflight: each of the two custodians makes its keys on its own chip, and its part is over (up to 20 min)"
-    for i in 2 3; do wait_obj "out/custodian-$i/DONE" 20 "custodian $i to make its keys on its chip"; done
+    log "   then custodian 1 on Compute Engine (SEV-SNP), on the family with a vTPM"
+    # shellcheck disable=SC2086  # the zone list is split into words on purpose
+    boot "$(custodian 1)" "$MACHINE_R" "$HERE/custodian.sh" 1 gcp-sev-snp-vtpm ${ZONES_A//,/ }
+    log "== 4. the preflight: each of the three custodians makes its keys on its own chip, and its part is over (up to 20 min)"
+    for i in 1 2 3; do wait_obj "out/custodian-$i/DONE" 20 "custodian $i to make its keys on its chip"; done
     log "== 5. the record"
     say handoff/postman-stop now
     wait_obj out/postman/DONE 5 "the postman to finish" || log "   the postman did not finish: its record is not in this one"
-    { for i in 2 3; do echo "custodian-$i=$(has "out/custodian-$i/DONE" && echo DONE || echo NONE)"; done
+    { for i in 1 2 3; do echo "custodian-$i=$(has "out/custodian-$i/DONE" && echo DONE || echo NONE)"; done
       echo "postman=$(has out/postman/DONE && echo DONE || echo NONE)"; } > "$EVIDENCE/legs.txt"
     for leg in $LEGS; do collect "$leg"; done
+    gcloud compute instances describe "$(custodian 1)" --project "$PROJECT" --zone "$(zone_of "$(custodian 1)")" \
+      --format='yaml(name,zone.basename(),machineType.basename(),cpuPlatform,confidentialInstanceConfig,shieldedInstanceConfig,status,creationTimestamp)' > "$EVIDENCE/custodian-1-instance.txt" 2>&1 || true
     afar_records
-    { afar_machines; echo "bucket=gs://$BUCKET location=$BUCKET_REGION (deleted with the run)"; } > "$EVIDENCE/machines.txt"
+    { echo "custodian-1=$(custodian 1) cloud=gcp zone=$(zone_of "$(custodian 1)") machine=$MACHINE_R ip=$(ip_of "$(custodian 1)")"
+      afar_machines
+      echo "bucket=gs://$BUCKET location=$BUCKET_REGION (deleted with the run)"; } > "$EVIDENCE/machines.txt"
     if bash "$HERE/check.sh" "$EVIDENCE" 2>&1 | tee -a "$RUNLOG"; then RESULT=PASS; fi
     log "== evidence: ${EVIDENCE#"$ROOT"/}"
     if [ "$RESULT" = PASS ]; then log "RESULT: PASS"; exit 0; else log "RESULT: FAIL"; exit 1; fi

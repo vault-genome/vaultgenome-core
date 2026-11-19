@@ -37,9 +37,9 @@
 #           standby steps back, and the last generation sealed on the
 #           arming the policy names comes back
 #   preflight  the layout of three clouds before anything else of a run
-#           stands: the two custodians outside the cloud of the run's store
-#           were reached and started by the postman, were carried the
-#           programs, and each made its keys on its own chip
+#           stands: the three custodians alone, each as far as its keys on
+#           its own chip — the two outside the cloud of the run's store
+#           reached, started and carried the programs by the postman
 #
 # In every mode the tripwire was armed before the policy was signed, and
 # the policy names what it was armed with (ADR 0043); and the operator
@@ -124,12 +124,15 @@ sys.exit(0 if names and all(re.match(os.environ["READS"], n) for n in names) els
 if [ "$MODE" = preflight ]; then
   PM="$EVIDENCE/postman"
   grep -E '^(custodian [0-9]+:|rounds=)' "$PM/steps.txt" 2>/dev/null | sed 's/^/   postman      /' || true
-  for i in 2 3; do grep -E '^(chip:|seal-keys|escrow-provision)' "$(C "$i")/steps.txt" 2>/dev/null | sed "s/^/   custodian $i  /" || true; done
+  for i in 1 2 3; do grep -E '^(chip:|seal-keys|escrow-provision)' "$(C "$i")/steps.txt" 2>/dev/null | sed "s/^/   custodian $i  /" || true; done
   # shellcheck disable=SC2015  # ok and bad cannot fail, so `check && ok … || bad …` is if-then-else here
   {
-  log "== the preflight of three clouds: the two custodians outside the cloud of the run's store, each as far as its own keys"
+  log "== the preflight of three clouds: the three custodians, each as far as its own keys on its own chip"
   [ "$LAYOUT" = three-clouds ] && ok "the record is of the layout of three clouds" || bad "a preflight is of the layout of three clouds; this record says $LAYOUT"
   [ "$(leg postman)" = DONE ] && ok "the postman finished, and sent its record" || bad "the postman did not finish ($(leg postman))"
+  [ "$(leg custodian-1)" = DONE ] && ok "custodian 1 was started, and finished its part" || bad "custodian 1 did not finish its part ($(leg custodian-1))"
+  grep -q '^escrow-provision exit=0 ' "$(C 1)/steps.txt" 2>/dev/null && holds "$(C 1)/escrow-provision.json" 'bool(d["escrow_key"]) and bool(d["tee"])' \
+    && ok "custodian 1 made its escrow key of the policy on itself, sealed to its chip ($(j "$(C 1)/escrow-provision.json" 'd["tee"]'))" || bad "custodian 1 did not make an escrow key sealed to its chip"
   for i in 2 3; do
     [ "$(leg "custodian-$i")" = DONE ] && ok "custodian $i was reached and started, and finished its part" || bad "custodian $i did not finish its part ($(leg "custodian-$i"))"
     grep -q '^store: directory$' "$(C "$i")/steps.txt" 2>/dev/null \
@@ -139,7 +142,15 @@ if [ "$MODE" = preflight ]; then
     grep -q '^escrow-provision exit=0 ' "$(C "$i")/steps.txt" 2>/dev/null && holds "$(C "$i")/escrow-provision.json" 'bool(d["escrow_key"]) and bool(d["tee"])' \
       && ok "custodian $i made its escrow key of the policy on itself, sealed to its chip ($(j "$(C "$i")/escrow-provision.json" 'd["tee"]'))" || bad "custodian $i did not make an escrow key sealed to its chip"
   done
-  if [ -s "$(C 2)/metadata.txt" ] || [ -s "$(C 3)/metadata.txt" ]; then   # real machines: what each chip and each cloud said
+  if [ -s "$(C 1)/metadata.txt" ] || [ -s "$(C 2)/metadata.txt" ] || [ -s "$(C 3)/metadata.txt" ]; then   # real machines: what each chip and each cloud said
+    grep -q '^store: bucket$' "$(C 1)/steps.txt" 2>/dev/null \
+      && holds "$(C 1)/identity.json" 'd["tee_provider"] == "gcp-sev-snp-vtpm" and len(d["tee_measurement_hex"]) == 96 and len(d["vtpm"]["pcr_digest_hex"]) == 64 and bool(d["sealer"])' \
+      && grep -q '^cloud=gcp$' "$(C 1)/metadata.txt" 2>/dev/null && [ "$(cat "$(C 1)/product.txt" 2>/dev/null)" = milan ] \
+      && ok "custodian 1, on Compute Engine ($(sed -n 's/^zone=//p' "$(C 1)/metadata.txt")), on the store of the run: sagvd attests as gcp-sev-snp-vtpm — the chip and the boot its vTPM measured — and seals with $(j "$(C 1)/identity.json" 'd["sealer"]')" || bad "custodian 1 is not on Compute Engine attesting as gcp-sev-snp-vtpm with the boot its vTPM measured"
+    grep -q 'confidentialInstanceType: SEV_SNP' "$EVIDENCE/custodian-1-instance.txt" 2>/dev/null && grep -q 'enableVtpm: true' "$EVIDENCE/custodian-1-instance.txt" 2>/dev/null \
+      && ok "the record Compute Engine holds of custodian 1: $(sed -n 's/^machineType: //p' "$EVIDENCE/custodian-1-instance.txt") in $(sed -n 's/^zone: //p' "$EVIDENCE/custodian-1-instance.txt"), SEV-SNP, with its vTPM" || bad "Compute Engine does not say that custodian 1 is an SEV-SNP machine with a vTPM"
+    grep -q '^seal-keys exit=0 sealed=.' "$(C 1)/steps.txt" 2>/dev/null \
+      && ok "custodian 1 sealed its key files to its chip: $(sed -n 's/^seal-keys exit=0 sealed=//p' "$(C 1)/steps.txt")" || bad "custodian 1 did not seal its key files"
     holds "$(C 2)/identity.json" 'd["tee_provider"] == "aws-sev-snp" and len(d["tee_measurement_hex"]) == 96 and d["aws_sev_snp"]["csp_id"].startswith("CN=cc-") and d["aws_sev_snp"]["csp_id"].endswith(".amazonaws.com") and d["sealer"] == "sev-snp-derived-key"' \
       && grep -q '^cloud=aws$' "$(C 2)/metadata.txt" 2>/dev/null && [ "$(cat "$(C 2)/product.txt" 2>/dev/null)" = milan ] \
       && ok "custodian 2, on EC2 ($(sed -n 's/^zone=//p' "$(C 2)/metadata.txt")): sagvd attests as aws-sev-snp — the chip under the VLEK of $(j "$(C 2)/identity.json" 'd["aws_sev_snp"]["csp_id"]') — and seals with the derived key of the firmware" || bad "custodian 2 is not on EC2 attesting as aws-sev-snp under a VLEK and sealing with the derived key"
