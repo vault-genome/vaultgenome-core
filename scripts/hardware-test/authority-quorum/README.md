@@ -17,16 +17,22 @@ bash scripts/hardware-test/authority-quorum/dry-run.sh                 # no clou
 bash scripts/hardware-test/authority-quorum/dry-run.sh alone           # … one custodian alone, and then two
 bash scripts/hardware-test/authority-quorum/dry-run.sh behind          # … a standby that is behind
 bash scripts/hardware-test/authority-quorum/dry-run.sh quarantine      # … a quarantine: the standby steps back
+bash scripts/hardware-test/authority-quorum/dry-run.sh restart         # … the sentinel killed, its tripwire touched, started again
+bash scripts/hardware-test/authority-quorum/dry-run.sh rearmed         # … the tripwire armed again without a policy
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project>       # five SEV-SNP machines: the acceptance
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> alone
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> behind
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> quarantine
+bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> restart
+bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> rearmed
 bash scripts/hardware-test/authority-quorum/check.sh <evidence directory>   # hold a record to the checks again
 ```
 
 **Design:** [ADR 0042](../../../docs/adr/0042-the-authority-is-a-set-of-custodians.md)
-(the authority is a set of custodians), decisions 4, 5, 6, 9, 10 and 11; operator
-runbook [07](../../../docs/operator/07_failover.md), section 5. This is part
+(the authority is a set of custodians), decisions 4, 5, 6, 9, 10 and 11;
+[ADR 0043](../../../docs/adr/0043-the-sentinels-arming-is-on-the-record.md)
+(the sentinel's arming is on the record); operator
+runbook [07](../../../docs/operator/07_failover.md), sections 3 and 5. This is part
 one of the kit: the release by two custodians. The replacement of a lost
 custodian is part two, and is not here.
 
@@ -56,12 +62,15 @@ hash-pinned runtime. What the five scripts share is in [`lib.sh`](lib.sh).
    the operator what `sagvd identity` prints and where it answers the
    sentinel. The standby hands over its endpoint and its measurement —
    and, in the acceptance, the key of a sentinel of its own, made on it —
-   the primary its sentinel's key and its chip's identity.
-2. The operator signs a **v3 failover policy**: the three custodians, each
-   in a place of its own, a threshold of two; the primary's sentinel and
-   chip; the standby's measurement; in the acceptance the standby's own
-   sentinel, pinned to the standby's chip. The only trigger is a lost
-   heartbeat (30 s), and the gate must be EXACT.
+   the primary its sentinel's key, its chip's identity, and what its
+   sentinel's tripwire was armed with: it arms the tripwire before it
+   hands over (`acpctl sentinel arm`), under its chip's report.
+2. The operator signs a **v4 failover policy**: the three custodians, each
+   in a place of its own, a threshold of two; the primary's sentinel, its
+   chip and its arming; the standby's measurement; in the acceptance the
+   standby's own sentinel, pinned to the standby's chip. The only trigger
+   is a lost heartbeat (30 s) — in `restart` a compromise report as well —
+   and the gate must be EXACT.
 3. Each custodian starts `sagvd failover` and says its first **word**: signed
    under its key, under its chip's report, naming the key its next share is
    to go to. Only then does the primary start its sentinel.
@@ -181,13 +190,53 @@ release of generation 1, then the restore it confirmed — one decision.
 The key of generation 2 never comes to be on the standby. The record goes
 to `evidence/quarantine/<stamp>/`.
 
+### `restart`: the sentinel is killed, its tripwire touched, and it is started again
+
+In the two runs that follow the primary is not lost; its sentinel is taken
+down ([ADR 0043](../../../docs/adr/0043-the-sentinels-arming-is-on-the-record.md)).
+R1 is lost at that moment all the same, so that two custodians are left.
+
+`run.sh <project> restart` signs a policy with a compromise report as a
+trigger. Once the three generations are held, the primary's sentinel is
+killed with SIGKILL — no heartbeat says it was stopped — and while it is
+down its canary is written over and the model changed. Then the sentinel is
+started again by the same command, as its service would start it. It takes
+its tripwire's baseline from the arming record and not from what it finds:
+at its first tick it reports, under the chip's report, naming the canary,
+what it was armed with and what it is now, and generation 2 as the last
+sealed; it seals nothing, and leaves with 3. R2 and R3 each decide on that
+report, **generation 2 comes back**, and what was put in the model's place
+is in no generation. The record goes to `evidence/restart/<stamp>/`.
+
+### `rearmed`: the tripwire is armed again, and no policy names the new arming
+
+`run.sh <project> rearmed` stops the sentinel with SIGTERM — its last
+heartbeat says `stopped`, on the arming the policy names — writes over its
+canary, changes the model, and arms the tripwire again with `acpctl sentinel
+rearm` and the sentinel's key: what whoever holds that key can do. The
+operator signs nothing. The sentinel is started again; it watches on the
+new arming, says so in every heartbeat, and seals what was planted as
+generation 3 — under its key and its chip's report, and the standby's copy
+of the outbox holds it whole.
+
+To R2 and R3 the sentinel never came back: no heartbeat on the arming the
+policy names follows its `stopped`, and each says in its report which
+heartbeats it did not count. After the policy's grace (`--stopped-grace`,
+three minutes in this run and ten seconds in the dry run: time for
+generation 3 to reach the standby) each decides. The standby names
+generation 3; each custodian finds it sealed after the sentinel's last word
+that counts, and refuses it under its signature; the standby steps back,
+and **generation 2 comes back** (ADR 0042, decision 6). The receipt and the
+custodians' reports name generation 3 as left out, as in `quarantine`. The
+record goes to `evidence/rearmed/<stamp>/`.
+
 ## `dry-run.sh`: the same scripts without a cloud
 
 `dry-run.sh` runs `primary.sh`, `custodian.sh` three times, `standby.sh` and
 `operator.sh` — the scripts `run.sh` boots — as processes of one
 workstation, each in a directory of its own, with a simulated TEE, a
 directory where the run's bucket would be, and a tree of files where the
-model would be; then `check.sh` on the record they leave. All four modes.
+model would be; then `check.sh` on the record they leave. All six modes.
 It needs Go and Python 3. It says nothing about real chips, sealed keys,
 the model or real timings: a generation there is a small tree in a
 genome's shape, the gate's door answers each fixture with the reference
@@ -201,9 +250,12 @@ later.
 | `runner.log` | the run, step by step, and every check with its verdict |
 | `mode.txt`, `legs.txt`, `lost-with-the-primary.txt`, `machines.txt` | the mode; how each machine ended; which custodians were lost; names, zones, addresses, the bucket and the rule |
 | `code-rev.txt`, `code-dirty.txt`, `binaries.sha256`, `kit.sha256` | the tree and the binaries that ran |
-| `operator/failover.json`, `failover-verify.txt`, `operator.pem`, `stop.json` | the v3 policy and what it names; the operator's public key and stop list |
-| `operator-destroy.txt` | the primary and the custodians lost with it, seen `TERMINATED` in Google's API, then deleted |
-| `primary/generation-N.seal.json`, `generation-N.sha256`, `heartbeat-last.json`, `outbox.txt` | each generation's seal record with its custody, its files, and the last heartbeat: what each custodian holds |
+| `operator/failover.json`, `failover-verify.txt`, `operator.pem`, `stop.json` | the v4 policy and what it names, the sentinel's arming among it; the operator's public key and stop list |
+| `operator-destroy.txt` | the primary and the custodians lost with it, seen `TERMINATED` in Google's API, then deleted; in `restart` and `rearmed` the primary, whose power did not go, deleted once its record is in |
+| `primary/generation-N.seal.json`, `generation-N.sha256`, `heartbeat-last.json`, `outbox.txt` | each generation's seal record with its custody, its files, and the last heartbeat: what each custodian holds, and the arming the sentinel stands on |
+| `primary/sentinel-arm.json`, `arming.json` | what `acpctl sentinel arm` printed before the policy was signed, and the arming record of the outbox: the tripwire and the digest it had |
+| `primary/sentinel-again.json`, `sentinel-again.log`, `compromise.json`, `heartbeat-compromised.json`, `outbox-after.txt` | `restart`: what the sentinel said when it was started again, its report, its closing heartbeat, and the outbox afterwards |
+| `primary/heartbeat-stopped.json`, `sentinel-rearm.json`, `sentinel-rearmed.log`, `heartbeat-rearmed.json`, `generation-3.seal.json`, `outbox-after.txt` | `rearmed`: the sentinel's last word on the arming the policy names; what `acpctl sentinel rearm` printed; the sentinel on the new arming, a heartbeat of it, and the generation it sealed there |
 | `primary/replay-2.json`, `answer.json` | generation 2 held to the recipe, and the question answered from it |
 | `custodian-N/identity.json`, `identity-after.json`, `word-first.json` | what the policy names the custodian by; its escrow key after the run; its first word |
 | `custodian-N/report.json`, `failover.log` | its part in the failover: trigger, decision, generation, its release, the restore, timings |
@@ -253,7 +305,21 @@ answers, token IDs and public halves only.
   stop, are exercised by the package tests
   (`TestCustodians_TheOperatorsStopAtTwoOfThreeStopsTheRelease`,
   `TestKeeper_NothingIsDestroyedUnderTheOperatorsStop`).
-- **A quarantine.** The policy's quarantine is zero.
+- **A quarantine outside its own run.** In every mode but `quarantine` the
+  policy's quarantine is zero.
+- **More of the sentinel's arming than one canary.** The primary arms one
+  path and no probe. A start with other tripwires than those of the
+  record, a record that is gone, a probe that stopped passing, and an
+  outbox that was emptied are exercised by the package tests
+  (`TestAStartDoesNotChangeTheArming`,
+  `TestAProbeThatStoppedPassingWhileTheSentinelWasDownFires`,
+  `TestFailoverWhenTheArmingRecordIsGone`). In `restart` and `rearmed` the
+  primary's sentinel alone is taken down; the machine stands until the run
+  deletes it.
+- **A custodian started after the sentinel left its arming.** In `rearmed`
+  R2 and R3 run throughout, and have seen the sentinel's last word that
+  counts. One that is started only afterwards has seen none and waits for
+  a first heartbeat (ADR 0043, "What it assumes, and its limits").
 - **A restore that outlasts a decision, and a restore from an earlier
   alarm.** In `alone` the standby restores within the life of the
   decisions that gave it the key. A standby that takes longer, so that the

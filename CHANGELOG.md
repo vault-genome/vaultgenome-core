@@ -220,6 +220,15 @@ given release can still open.
     the operator signed for; what it seals afterwards is set aside, and
     under custodians the standby steps back from it. `acpctl failover
     verify` prints the pin.
+  - The kit `scripts/hardware-test/authority-quorum` arms the tripwire
+    before the policy is signed in every mode, and has two modes more in
+    which the primary is not lost and its sentinel is taken down:
+    `restart` — killed, its canary written over while it is down, and
+    started again: it reports, seals nothing, and the custodians fail
+    over on its report — and `rearmed` — stopped, and its tripwire armed
+    again with no policy: what it seals from then on the custodians
+    refuse, the standby steps back, and the generation before comes
+    back.
 
   A sentinel of this build writes heartbeats and compromise reports that
   an authority of an earlier release does not read: upgrade the

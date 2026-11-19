@@ -14,18 +14,25 @@
 #       Transport only: what a custodian releases, and to whom, rests on
 #       signatures and on the chips' reports, not on these.
 #
-#   operator.sh policy <dir> <acpctl> <tee kind> <gate> <silence> [<decision life> [<quarantine>]]
+#   operator.sh policy <dir> <acpctl> <tee kind> <gate> <silence> [<decision life> [<quarantine> [<trigger> [<stopped grace>]]]]
 #       signs the failover policy from what the machines handed over, read
 #       from <dir>/in: custodian-{1,2,3}/identity.json, endpoint and place;
-#       standby/destination.json; primary/sentinel.pem and
-#       sentinel-identity.json. Three custodians, a threshold of two.
+#       standby/destination.json; primary/sentinel.pem,
+#       sentinel-identity.json and sentinel-arm.json. Three custodians, a
+#       threshold of two. The policy names what the sentinel's tripwires
+#       were armed with (ADR 0043): the primary armed them before it
+#       handed over, and said the arming's digest.
 #       When the standby handed over a sentinel of its own
 #       (standby/sentinel.pem and sentinel-identity.json), the policy
 #       names it: the standby goes on by itself after a restore. With a
 #       decision life the policy says how long a custodian's decision is
 #       open; without one it is the policy's own fifteen minutes. With a
 #       quarantine it distrusts what was sealed that long before the
-#       trigger; without one, nothing.
+#       trigger; without one, nothing. The trigger is `silence` — a
+#       heartbeat that stops, and no compromise report — unless it is
+#       given as `report`: then a compromise report is a trigger too. A
+#       sentinel that said `stopped` stands the custodians down for the
+#       stopped grace, sixty seconds unless it is given.
 #       Writes <dir>/failover.json and <dir>/failover-verify.txt, and —
 #       when the custodians handed over certificates for their answers —
 #       <dir>/word-cas.pem.
@@ -54,16 +61,20 @@ policy)
   SILENCE="${6:?how long a silent heartbeat is a loss}"
   LIFE="${7:-}"
   QUARANTINE="${8:-}"
+  TRIGGER="${9:-silence}"
+  GRACE="${10:-60s}"
   IN="$OP/in"
+  ARMING="$(j "$IN/primary/sentinel-arm.json" 'd["arming"]')"
   PMEAS="$(j "$IN/primary/sentinel-identity.json" 'd["measurement_hex"]')"
   DEST="$(j "$IN/standby/destination.json" 'd["endpoint"]')"
   DMEAS="$(j "$IN/standby/destination.json" 'd["measurement_hex"]')"
   args=(failover issue --key "$OP/operator.seed" --kid operator-1 --serial 1
-    --sentinel-pub "$IN/primary/sentinel.pem" --primary-kind "$KIND" --primary-measurement "$PMEAS"
+    --sentinel-pub "$IN/primary/sentinel.pem" --sentinel-arming "$ARMING" --primary-kind "$KIND" --primary-measurement "$PMEAS"
     --standby-kind "$KIND" --standby-endpoint "$DEST" --standby-measurement "$DMEAS"
-    --heartbeat-timeout "$SILENCE" --no-compromise-trigger --stopped-grace 60s --require-gate "$GATE"
+    --heartbeat-timeout "$SILENCE" --stopped-grace "$GRACE" --require-gate "$GATE"
     --threshold 2 --retain-generations 2
     --reason "authority-quorum drill: the primary and one custodian are lost at once; two custodians each decide and each release a share, and the standby assembles the key")
+  [ "$TRIGGER" = report ] || args+=(--no-compromise-trigger)
   if [ "$KIND" = simulated ]; then
     # A simulated primary's reports are verified under the key its identity names.
     j "$IN/primary/sentinel-identity.json" 'd["attestor_public_key_pem"]' > "$OP/primary-attestor.pem"

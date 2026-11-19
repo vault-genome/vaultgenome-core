@@ -23,6 +23,20 @@
 # can see to the timing; and it does not hold generation 2 to the recipe
 # or ask it the question — there is no time for that, and generation 2 is
 # not what comes back.
+#
+# The tripwire is armed before the operator signs the policy, and the
+# policy names what it was armed with (ADR 0043). In two modes this
+# machine is not lost; its sentinel is:
+#
+# vg-mode=restart: the sentinel is killed, the tripwire is touched and the
+# model changed while it is down, and the sentinel is started again by the
+# command its service runs. It holds the tripwire to what it was armed
+# with: it reports, and seals nothing.
+#
+# vg-mode=rearmed: the sentinel is stopped, the tripwire is touched and
+# the model changed, and the tripwire is armed again with the sentinel's
+# key — by whoever holds it; no policy names the new arming. The sentinel
+# watches on and seals what was planted as generation 3.
 set -u
 if [ -z "${VG_WHERE:-}" ]; then
   attr() { curl -s -H "Metadata-Flavor: Google" "http://metadata.google.internal/computeMetadata/v1/instance/attributes/$1"; }
@@ -69,6 +83,12 @@ set_tee_flags primary-sentinel-v1
 "$VG_BIN/acpctl" sentinel keygen --out "$VG_H/sentinel.seed" --pub "$VG_H/sentinel.pem" > "$OUT/sentinel-keygen.txt"
 "$VG_BIN/acpctl" sentinel identity "${TEE_FLAGS[@]}" --key "$VG_H/sentinel.seed" > "$OUT/sentinel-identity.json"
 note "primary measurement=$(json "$OUT/sentinel-identity.json" 'd["measurement_hex"]') sentinel=$(json "$OUT/sentinel-identity.json" 'd["sentinel"]')"
+
+step "arm the tripwire: what it was armed with goes on record under this chip's report, and the operator's policy names it (ADR 0043)"
+echo "no process reads this" > "$VG_H/canary"
+"$VG_BIN/acpctl" sentinel arm --outbox "$OUTBOX" --key "$VG_H/sentinel.seed" "${TEE_FLAGS[@]}" --tripwire "$VG_H/canary" > "$OUT/sentinel-arm.json"
+note "armed: arming=$(json "$OUT/sentinel-arm.json" 'd["arming"]') wires=$(json "$OUT/sentinel-arm.json" '[w["target"] for w in d["wires"]]')"
+put "$OUT/sentinel-arm.json" handoff/primary/sentinel-arm.json
 put "$VG_H/sentinel.pem" handoff/primary/sentinel.pem
 put "$OUT/sentinel-identity.json" handoff/primary/sentinel-identity.json
 if [ "$VG_WHERE" = cloud ]; then
@@ -115,6 +135,22 @@ sums() {
   if [ "$VG_WHERE" = cloud ]; then genome_sums "$1"; else ( cd "$1" && find . -type f | LC_ALL=C sort | xargs shasum -a 256 ); fi
 }
 wait_seal() { for _ in $(seq 1 600); do [ -e "$OUTBOX/$1" ] && return 0; sleep "$CYCLE"; done; return 1; }
+# planted: what an intruder leaves in the model's place while nobody watches.
+planted() {
+  echo "weights planted by an intruder" > "$STATE/adapter/adapter_model.safetensors.next"
+  mv "$STATE/adapter/adapter_model.safetensors.next" "$STATE/adapter/adapter_model.safetensors"
+}
+# sentinel_watch <stdout> <stderr>: the sentinel's one command, as its
+# service runs it — the first time and every time it is started again. It
+# takes the place of the shell that calls it, so it is called in the
+# background or in a subshell: the process is then the sentinel itself,
+# and a signal sent to it reaches the sentinel and nothing else.
+sentinel_watch() {
+  exec "$VG_BIN/acpctl" sentinel watch --content-dir "$STATE" --outbox "$OUTBOX" \
+    --policy "$VG_H/failover.json" --operator-pub "$VG_H/operator.pem" --operator-kid operator-1 "${CUSTODIANS[@]}" \
+    --key "$VG_H/sentinel.seed" "${TEE_FLAGS[@]}" --tripwire "$VG_H/canary" \
+    --interval "$INTERVAL" --settle "$SETTLE" > "$1" 2> "$2"
+}
 # held_by_all <generation>: the heartbeat says every custodian holds its share of it.
 held_by_all() {
   python3 -c 'import json,sys
@@ -143,15 +179,14 @@ fi
 step "wait until the three custodians answer for their words: the first generation's shares go to keys they name"
 await handoff/proceed-0 "$VG_H/proceed-0" 3600 || { echo "not told that the custodians answer"; false; }
 
-step "arm a tripwire and start the sentinel under the policy: it deals every key to the three custodians"
-echo "no process reads this" > "$VG_H/canary"
+step "start the sentinel under the policy: it stands on the arming the policy names, and deals every key to the three custodians"
 # The outbox goes out every cycle until the machine is gone: whole for the
-# standby, records and shares alone for the custodians.
-( trap - ERR; set +e; while true; do push_outbox "$OUTBOX" || true; sleep "$CYCLE"; done ) &
-"$VG_BIN/acpctl" sentinel watch --content-dir "$STATE" --outbox "$OUTBOX" \
-  --policy "$VG_H/failover.json" --operator-pub "$VG_H/operator.pem" --operator-kid operator-1 "${CUSTODIANS[@]}" \
-  --key "$VG_H/sentinel.seed" "${TEE_FLAGS[@]}" --tripwire "$VG_H/canary" \
-  --interval "$INTERVAL" --settle "$SETTLE" > "$OUT/sentinel.json" 2> "$OUT/sentinel.log" &
+# standby, records and shares alone for the custodians. The loop ends,
+# between two sendings, once it is told to: nothing of a sending is left
+# on its way that could write over what is sent after it.
+( trap - ERR; set +e; while [ ! -e "$VG_H/push-stop" ]; do push_outbox "$OUTBOX" || true; sleep "$CYCLE"; done ) &
+PUSH=$!
+sentinel_watch "$OUT/sentinel.json" "$OUT/sentinel.log" &
 SENTINEL=$!
 
 for g in 0 1 2; do
@@ -171,6 +206,7 @@ for g in 0 1 2; do
   put_str "progress/primary-generation-$g" "sealed and held; sealed_at=$(json "$OUT/generation-$g.seal.json" 'd["sealed_at"]')"
 done
 cp "$OUTBOX/heartbeat.json" "$OUT/heartbeat-last.json"
+cp "$OUTBOX/arming.json" "$OUT/arming.json"
 ls "$OUTBOX" > "$OUT/outbox.txt"
 certificates "$VG_H/vcek-cache" "$OUT/vcek-cache.txt"
 
@@ -189,6 +225,78 @@ put_str progress/primary-ready "three generations sealed and held"
 
 step "wait to be lost"
 await handoff/lose-now "$VG_H/lose-now" 7200 || { echo "never told to be lost"; false; }
+if [ "$VG_MODE" = restart ] || [ "$VG_MODE" = rearmed ]; then
+  # This machine is not lost. The custodian that is lost in every run is
+  # lost at this moment all the same: it waits for this word.
+  date -u +%Y-%m-%dT%H:%M:%SZ > "$VG_H/lost-at.txt"
+  put "$VG_H/lost-at.txt" handoff/lost
+  # From here the outbox goes out when this script says: what the
+  # custodians see, and when, is the run's to order.
+  : > "$VG_H/push-stop"; wait "$PUSH" 2>/dev/null || true
+  push_records "$OUTBOX"
+  note "sentinel running before it was $([ "$VG_MODE" = restart ] && echo killed || echo stopped): $(kill -0 "$SENTINEL" 2>/dev/null && echo yes || echo no)"
+fi
+if [ "$VG_MODE" = restart ]; then
+  step "THE SENTINEL IS KILLED (SIGKILL: no heartbeat says it was stopped); while it is down the tripwire is touched and the model changed"
+  kill -KILL "$SENTINEL" 2>/dev/null || true; wait "$SENTINEL" 2>/dev/null || true
+  ! kill -0 "$SENTINEL" 2>/dev/null || { echo "the sentinel is still running after SIGKILL"; false; }
+  note "sentinel killed at $(date -u +%H:%M:%SZ): its last heartbeat seq=$(json "$OUTBOX/heartbeat.json" 'd["seq"]') status=$(json "$OUTBOX/heartbeat.json" 'd["status"]')"
+  echo "read by an intruder" > "$VG_H/canary"
+  planted
+  step "the sentinel is started again by the command its service runs: it holds the tripwire to what it was armed with"
+  set +e; trap - ERR
+  ( sentinel_watch "$OUT/sentinel-again.json" "$OUT/sentinel-again.log" ); AGAIN=$?
+  trap 'finish FAILED' ERR; set -e
+  note "sentinel started again: exit=$AGAIN outcome=$(json "$OUT/sentinel-again.json" 'd["outcome"]') sealed=$(json "$OUT/sentinel-again.json" 'd["generations_sealed"]') tripped=$(json "$OUT/sentinel-again.json" 'd["compromise"]["tripped"][0]["target"]')"
+  [ "$AGAIN" = 3 ] || { echo "the sentinel started again did not report: exit $AGAIN"; tail -5 "$OUT/sentinel-again.log"; false; }
+  cp "$OUTBOX/compromise.json" "$OUT/compromise.json"
+  cp "$OUTBOX/heartbeat.json" "$OUT/heartbeat-compromised.json"
+  ls "$OUTBOX" > "$OUT/outbox-after.txt"
+  # The report first, alone: the custodians act on it.
+  push_records "$OUTBOX"; push_outbox "$OUTBOX"
+  step "the primary's part is over: its record leaves, and the machine stands until the run deletes it"
+  trap - ERR
+  finish DONE
+  exit 0
+fi
+if [ "$VG_MODE" = rearmed ]; then
+  step "THE SENTINEL IS STOPPED (SIGTERM: its last heartbeat says so); the tripwire is touched and the model changed"
+  kill -TERM "$SENTINEL" 2>/dev/null || true
+  set +e; trap - ERR
+  wait "$SENTINEL"; STOPPED=$?
+  trap 'finish FAILED' ERR; set -e
+  cp "$OUTBOX/heartbeat.json" "$OUT/heartbeat-stopped.json"
+  note "sentinel stopped at $(date -u +%H:%M:%SZ): exit=$STOPPED; its last heartbeat seq=$(json "$OUT/heartbeat-stopped.json" 'd["seq"]') status=$(json "$OUT/heartbeat-stopped.json" 'd["status"]')"
+  [ "$STOPPED" = 0 ] || { echo "the sentinel did not leave with 0 on SIGTERM: $STOPPED"; tail -5 "$OUT/sentinel.log"; false; }
+  # The custodians see `stopped`: the policy's grace runs from there. They
+  # look at their copies every cycle; three cycles, and each has seen it
+  # before the sentinel's next heartbeat takes its place.
+  push_records "$OUTBOX"
+  for _ in 1 2 3; do sleep "$CYCLE"; done
+  echo "read by an intruder" > "$VG_H/canary"
+  planted
+  step "the tripwire is armed again with the sentinel's key, and no policy names the new arming"
+  "$VG_BIN/acpctl" sentinel rearm --outbox "$OUTBOX" --key "$VG_H/sentinel.seed" "${TEE_FLAGS[@]}" --tripwire "$VG_H/canary" > "$OUT/sentinel-rearm.json"
+  note "armed again: arming=$(json "$OUT/sentinel-rearm.json" 'd["arming"]') replaces=$(json "$OUT/sentinel-rearm.json" 'd["replaces"]')"
+  step "the sentinel is started again: it watches on the new arming, and seals what was planted"
+  sentinel_watch "$OUT/sentinel-rearmed.json" "$OUT/sentinel-rearmed.log" &
+  SENTINEL=$!
+  wait_seal gen-000003.seal.json || { echo "what was planted was not sealed"; tail -5 "$OUT/sentinel-rearmed.log"; false; }
+  # The heartbeat of the tick that sealed it names it.
+  n=0; until [ "$(json "$OUTBOX/heartbeat.json" 'd["last"]["generation"]' 2>/dev/null)" = 3 ]; do n=$((n + 1)); [ "$n" -lt 600 ] || { echo "no heartbeat names generation 3"; false; }; sleep "$CYCLE"; done
+  cp "$OUTBOX/gen-000003.seal.json" "$OUT/generation-3.seal.json"
+  cp "$OUTBOX/heartbeat.json" "$OUT/heartbeat-rearmed.json"
+  ls "$OUTBOX" > "$OUT/outbox-after.txt"
+  note "generation 3: sealed on the new arming at $(json "$OUT/generation-3.seal.json" 'd["sealed_at"]'), key $(json "$OUT/generation-3.seal.json" 'd["key_id"]'); the heartbeat stands on $(json "$OUT/heartbeat-rearmed.json" 'd["arming"]')"
+  # Whole: the standby is to hold what was planted, as a copy of the outbox does.
+  push_outbox "$OUTBOX"
+  put_str progress/primary-planted "generation 3 sealed on the new arming and sent"
+  step "the primary's part is over: its record leaves, and the machine stands, its sentinel watching, until the run deletes it"
+  trap - ERR
+  finish DONE
+  wait "$SENTINEL" 2>/dev/null || true
+  exit 0
+fi
 note "sentinel running when the power went: $(kill -0 "$SENTINEL" 2>/dev/null && echo yes || echo no)"
 step "THE PRIMARY IS LOST: no tripwire, no report — its power goes"
 # The evidence leaves first: this machine gets no other chance.

@@ -10,7 +10,7 @@
 # A machine's script is given, in its environment:
 #
 #   VG_WHERE   cloud | here
-#   VG_MODE    quorum | alone | behind | quarantine
+#   VG_MODE    quorum | alone | behind | quarantine | restart | rearmed
 #   VG_H       the machine's own directory (/root in the cloud)
 #   VG_BIN     where sagvd, acp-bootstrap, acpctl and keygen are
 #   VG_TEE     gcp-sev-snp | simulated
@@ -100,6 +100,14 @@ RECORDS='^(gen-[0-9]{6,}\.(seal\.json|genome\.shares)|heartbeat\.json|compromise
 push_outbox() { # push_outbox <outbox> [<where in the store>, default outbox]
   local to="${2:-outbox}"
   tar -C "$1" -czf "$VG_H/$to.tgz" . 2>/dev/null && put "$VG_H/$to.tgz" "$to/outbox.tgz"
+  push_records "$1" "$to"
+}
+
+# push_records: the records and shares alone, which are small — for a word
+# of the sentinel that the custodians are to see now, and not once the
+# bundles have travelled.
+push_records() { # push_records <outbox> [<where in the store>, default outbox]
+  local to="${2:-outbox}"
   # shellcheck disable=SC2010  # the names are the sentinel's own: digits, dots and letters
   ( cd "$1" && ls | grep -E "$RECORDS" | tar -czf "$VG_H/$to-records.tgz" -T - ) 2>/dev/null && put "$VG_H/$to-records.tgz" "$to/records.tgz"
 }

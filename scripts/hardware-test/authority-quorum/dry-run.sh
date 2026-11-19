@@ -23,11 +23,18 @@
 #   dry-run.sh quarantine the policy distrusts what was sealed shortly before the
 #                         trigger: the two custodians refuse the newest generation,
 #                         the standby steps back, and the one before comes back
+#   dry-run.sh restart    the sentinel is killed, its tripwire touched while it is
+#                         down, and started again: it reports, and the custodians
+#                         fail over on its report
+#   dry-run.sh rearmed    the sentinel is stopped and its tripwire armed again with
+#                         no policy: the custodians refuse what it seals from then
+#                         on, the standby steps back, and the generation before
+#                         comes back
 #
 #   VG_KEEP=1   leave the run's directory for a look, also when it passes
 set -euo pipefail
 MODE="${1:-quorum}"
-case "$MODE" in quorum|alone|behind|quarantine) ;; *) echo "mode must be quorum, alone, behind or quarantine; got $MODE"; exit 2 ;; esac
+case "$MODE" in quorum|alone|behind|quarantine|restart|rearmed) ;; *) echo "mode must be quorum, alone, behind, quarantine, restart or rearmed; got $MODE"; exit 2 ;; esac
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="${VG_ROOT:-$(cd "$HERE/../../.." && pwd)}"
 W="$(mktemp -d)"
@@ -89,6 +96,11 @@ LIFE=""; [ "$MODE" != alone ] || LIFE=30s
 # QMARGIN seconds to spare.
 QUARANTINE=""; QSEC=0; QMARGIN=5
 [ "$MODE" != quarantine ] || { QUARANTINE=20s; QSEC=20; }
+# What is a trigger, and the grace of a sentinel that said `stopped`
+# (run.sh): a compromise report in the run of the sentinel started again;
+# ten seconds of grace here in the run of the sentinel armed again.
+TRIGGER=silence; [ "$MODE" != restart ] || TRIGGER=report
+GRACE=60s; [ "$MODE" != rearmed ] || GRACE=10s
 # sealed_at <generation>: when the primary's sentinel sealed it, as the
 # primary said it, in seconds since the epoch.
 sealed_at() {
@@ -127,8 +139,9 @@ if [ "$MODE" = quorum ]; then
   wait_obj handoff/standby/sentinel-identity.json 30 "the standby's own sentinel"
   cp "$SHARE/handoff/standby/sentinel.pem" "$SHARE/handoff/standby/sentinel-identity.json" "$OP/in/standby/"
 fi
-cp "$SHARE/handoff/primary/sentinel.pem" "$SHARE/handoff/primary/sentinel-identity.json" "$OP/in/primary/"
-bash "$HERE/operator.sh" policy "$OP" "$BIN/acpctl" simulated EXACT 4s "$LIFE" "$QUARANTINE"
+wait_obj handoff/primary/sentinel-arm.json 30 "the arming of the primary's sentinel"
+cp "$SHARE/handoff/primary/sentinel.pem" "$SHARE/handoff/primary/sentinel-identity.json" "$SHARE/handoff/primary/sentinel-arm.json" "$OP/in/primary/"
+bash "$HERE/operator.sh" policy "$OP" "$BIN/acpctl" simulated EXACT 4s "$LIFE" "$QUARANTINE" "$TRIGGER" "$GRACE"
 put "$OP/failover.json" handoff/operator/failover.json
 mkdir -p "$EVIDENCE/operator" && cp "$OP/failover.json" "$OP/failover-verify.txt" "$OP/operator.pem" "$OP/stop.json" "$EVIDENCE/operator/"
 
@@ -170,7 +183,11 @@ else
 fi
 for i in 1 2 3; do log "   custodian $i: $(cat "$SHARE/progress/custodian-$i.txt" 2>/dev/null)"; done
 
-log "== 6. the primary is lost, and with it custodian(s) $LOST_WITH — at the same moment"
+case "$MODE" in
+restart) log "== 6. the primary's sentinel is killed, its tripwire touched while it is down, and started again; custodian(s) $LOST_WITH lost at that moment" ;;
+rearmed) log "== 6. the primary's sentinel is stopped, its tripwire touched and armed again without a policy, and started again; custodian(s) $LOST_WITH lost at that moment" ;;
+*) log "== 6. the primary is lost, and with it custodian(s) $LOST_WITH — at the same moment" ;;
+esac
 if [ "$MODE" = alone ]; then
   log "   before that custodian 2 goes away: its sagvd failover is stopped"
   say handoff/away now

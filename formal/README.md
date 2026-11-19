@@ -160,7 +160,9 @@ key leaked breaks the admission and nothing the TLS carries (last row).
 
 Abstractions, beside those of parts one and two: one generation and one policy serial; the chain
 is one seal record and one report; the executor's clock — the quarantine, the RPO bound, the
-heartbeat timeout, the `stopped` grace, the policy's validity window — is not modelled; the
+heartbeat timeout, the `stopped` grace, the policy's validity window — is not modelled, and
+neither is its watch: which word of the sentinel counts — the tripwires, what they were armed
+with and the arming a policy names (ADR 0043) — is the code's and its tests'; the
 receipt and the confirmation are part one's; the allow-list admits the standby. Two rules are the
 authority's record rather than the protocol, and the symbolic model does not establish them: that
 one policy serial performs at most one failover, and that an older serial is refused (both read

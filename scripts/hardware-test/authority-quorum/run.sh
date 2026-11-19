@@ -40,7 +40,7 @@
 #   7. deletes the machines, the rule and the bucket — always, also on
 #      failure.
 #
-# Usage: run.sh <project> [quorum|alone|behind|quarantine]
+# Usage: run.sh <project> [quorum|alone|behind|quarantine|restart|rearmed]
 #   quorum  the acceptance: A and R1 are lost, and B goes on by itself
 #   alone   A and R1 are lost, and R2 is away: R3 alone gives no key, its
 #           decision runs out the life the policy gives it (five minutes
@@ -53,6 +53,18 @@
 #           before the trigger, and A and R1 are lost while generation 2
 #           is that young: R2 and R3 each refuse it, under their
 #           signatures, B steps back, and generation 1 comes back
+#   restart the primary is not lost; its sentinel is killed, and while it
+#           is down its tripwire is touched and the model changed. Started
+#           again, it holds the tripwire to what it was armed with (ADR
+#           0043): it reports, seals nothing, and R2 and R3 fail over on
+#           its report to generation 2. R1 is lost at that moment
+#   rearmed the sentinel is stopped, its tripwire touched and the model
+#           changed, and the tripwire armed again with the sentinel's key;
+#           no policy names the new arming. The sentinel watches on and
+#           seals what was planted as generation 3. To R2 and R3 it never
+#           came back: after the policy's grace (three minutes here) they
+#           decide, refuse generation 3, B steps back, and generation 2
+#           comes back. R1 is lost when the sentinel is stopped
 # Zones, comma-separated and tried in order (the defaults are zones where
 # the kits' records were made, or that Google lists for SEV-SNP on N2D):
 #   VG_ZONES_A   A and R1   europe-west4-a,europe-west4-b,europe-west4-c
@@ -64,9 +76,9 @@
 # README.md).
 set -euo pipefail
 
-PROJECT="${1:?usage: run.sh <project> [quorum|alone|behind|quarantine]}"
+PROJECT="${1:?usage: run.sh <project> [quorum|alone|behind|quarantine|restart|rearmed]}"
 MODE="${2:-quorum}"
-case "$MODE" in quorum|alone|behind|quarantine) ;; *) echo "mode must be quorum, alone, behind or quarantine; got $MODE"; exit 2 ;; esac
+case "$MODE" in quorum|alone|behind|quarantine|restart|rearmed) ;; *) echo "mode must be quorum, alone, behind, quarantine, restart or rearmed; got $MODE"; exit 2 ;; esac
 ZONES_A="${VG_ZONES_A:-europe-west4-a,europe-west4-b,europe-west4-c}"
 ZONES_B="${VG_ZONES_B:-us-central1-c,us-central1-a,us-central1-b,us-central1-f}"
 ZONES_R2="${VG_ZONES_R2:-europe-west3-a,europe-west3-b,europe-west3-c}"
@@ -102,6 +114,16 @@ LIFE=""; [ "$MODE" != alone ] || LIFE=5m
 # or the run ends saying that it would have shown nothing.
 QUARANTINE=""; QSEC=0; QMARGIN=45
 [ "$MODE" != quarantine ] || { QUARANTINE=4m; QSEC=240; }
+# What is a trigger, and how long a sentinel that said `stopped` stands
+# the custodians down. A compromise report is a trigger in the run where
+# the sentinel is started again over a changed tripwire, and in no other.
+# In the run where it is armed again the grace is three minutes: what was
+# planted has to be sealed and at the standby before the custodians
+# decide, or the run shows a failover and no step back.
+TRIGGER=silence; [ "$MODE" != restart ] || TRIGGER=report
+GRACE=60s; [ "$MODE" != rearmed ] || GRACE=180s
+# In those two runs the primary is not lost: its sentinel is.
+SENTINEL_ONLY=no; case "$MODE" in restart|rearmed) SENTINEL_ONLY=yes ;; esac
 ALL=("$PRIMARY" "$STANDBY" "$(custodian 1)" "$(custodian 2)" "$(custodian 3)")
 log() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*" | tee -a "$RUNLOG"; }
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
@@ -305,7 +327,10 @@ if [ "$MODE" = quorum ]; then
   fetch handoff/standby/sentinel.pem "$OP/in/standby/sentinel.pem"; fetch handoff/standby/sentinel-identity.json "$OP/in/standby/sentinel-identity.json"
 fi
 fetch handoff/primary/sentinel.pem "$OP/in/primary/sentinel.pem"; fetch handoff/primary/sentinel-identity.json "$OP/in/primary/sentinel-identity.json"
-bash "$HERE/operator.sh" policy "$OP" "$BUILD/host/acpctl" gcp-sev-snp EXACT 30s "$LIFE" "$QUARANTINE"
+# What the sentinel's tripwire was armed with: the primary armed it before it handed over.
+wait_obj handoff/primary/sentinel-arm.json 5 "the arming of the primary's sentinel"
+fetch handoff/primary/sentinel-arm.json "$OP/in/primary/sentinel-arm.json"
+bash "$HERE/operator.sh" policy "$OP" "$BUILD/host/acpctl" gcp-sev-snp EXACT 30s "$LIFE" "$QUARANTINE" "$TRIGGER" "$GRACE"
 put "$OP/word-cas.pem" handoff/operator/word-cas.pem
 put "$OP/failover.json" handoff/operator/failover.json
 mkdir -p "$EVIDENCE/operator" && cp "$OP/failover.json" "$OP/failover-verify.txt" "$OP/operator.pem" "$OP/stop.json" "$EVIDENCE/operator/"
@@ -346,7 +371,11 @@ else
 fi
 for i in 1 2 3; do log "   custodian $i: $(said "$i")"; done
 
-log "== 7. the primary is lost, and with it custodian(s) $LOST_WITH — at the same moment; seen dead in Google's API, then deleted, on the record"
+if [ "$SENTINEL_ONLY" = yes ]; then
+  log "== 7. the primary's sentinel is $([ "$MODE" = restart ] && echo "killed, its tripwire touched while it is down, and started again" || echo "stopped, its tripwire touched and armed again without a policy, and started again"); custodian(s) $LOST_WITH lost at that moment, seen dead in Google's API; both machines deleted, on the record"
+else
+  log "== 7. the primary is lost, and with it custodian(s) $LOST_WITH — at the same moment; seen dead in Google's API, then deleted, on the record"
+fi
 if [ "$MODE" = alone ]; then
   log "   before that custodian 2 goes away: its sagvd failover is stopped, and the machine stays"
   say handoff/away now
@@ -361,11 +390,15 @@ if [ "$MODE" = quarantine ]; then
   fi
 fi
 say handoff/lose-now now
-wait_obj out/primary/DONE 10 "the primary's record"
+wait_obj out/primary/DONE 15 "the primary's record"
 for i in $LOST_WITH; do wait_obj "out/custodian-$i/LOST" 10 "custodian $i's record"; done
 {
   for _ in $(seq 1 30); do fetch handoff/lost "$BUILD/lost-at.txt" && break; sleep 2; done
-  echo "the power went at (the primary's clock, written just before sysrq o)=$(cat "$BUILD/lost-at.txt" 2>/dev/null)"
+  if [ "$SENTINEL_ONLY" = yes ]; then
+    echo "the primary's sentinel was taken down at (the primary's clock)=$(cat "$BUILD/lost-at.txt" 2>/dev/null); the primary's power did not go: the machine is deleted now that its record is in"
+  else
+    echo "the power went at (the primary's clock, written just before sysrq o)=$(cat "$BUILD/lost-at.txt" 2>/dev/null)"
+  fi
   # shellcheck disable=SC2046  # the names are split into words on purpose
   for n in "$PRIMARY" $(for i in $LOST_WITH; do custodian "$i"; done); do
     z="$(zone_of "$n")"
@@ -374,6 +407,8 @@ for i in $LOST_WITH; do wait_obj "out/custodian-$i/LOST" 10 "custodian $i's reco
       ST="$(gcloud compute instances describe "$n" --project "$PROJECT" --zone "$z" --format='value(status)' 2>&1 | head -1)"
       echo "$(now) status=$ST"
       case "$ST" in TERMINATED|STOPPED) break ;; esac
+      # A primary whose sentinel alone was taken down is running, and is not waited for.
+      if [ "$SENTINEL_ONLY" = yes ] && [ "$n" = "$PRIMARY" ]; then break; fi
       sleep 2
     done
     echo "Google's record of the machine before it is deleted:"
