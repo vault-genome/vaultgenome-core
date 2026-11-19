@@ -49,6 +49,15 @@
 // (custody.go). Such a destination refuses a token of a whole key, and a
 // destination of one authority refuses a token of shares.
 //
+// It names, in its answer to every handshake and under its TEE's quote,
+// the key it is assembling: that of the newest generation it holds whole.
+// A custodian that found that generation wanting gives, in place of a
+// token, a refusal under its signing key (POST /v1/crosscloud/refusal,
+// HandleKeyReleaseRefusal). When so many custodians' refusals of the
+// generation stand at once that as many as the threshold can no longer
+// release it, the destination steps back and names the generation before
+// (ADR 0042, decision 6).
+//
 // # No new audit kinds
 //
 // Per ADR 0006 explicitly: the cross-cloud handshake adds NO new

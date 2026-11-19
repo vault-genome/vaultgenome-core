@@ -67,6 +67,9 @@ type quorum struct {
 	// standby that has the key and is not done restoring.
 	down      atomic.Bool
 	noReceipt atomic.Bool
+	// refusalsLost is how many more of the custodians' refusals do not
+	// reach the standby: it answers 503 to each, and counts nothing.
+	refusalsLost atomic.Int64
 	// words, when set before the sentinel starts, are what the custodians
 	// answer when the sentinel asks: it then deals by the policy and
 	// their words, and not to the escrow keys of the policy alone.
@@ -209,7 +212,7 @@ func newQuorum(t *testing.T, gateVals ...float32) *quorum {
 	sentinelPub := q.sentinelKey.Public()
 	q.receiver, err = crosscloud.NewReceiver(crosscloud.Config{SourceAuthorityKeys: resolver, LocalTEE: q.standby, Kind: tee.ProviderSimulated,
 		Registrar: keystore, Clock: q.clock, OnDelivery: rest.Delivered,
-		Custody: &crosscloud.Custody{Threshold: 2, Custodians: indices, Assembling: func() (ids.KeyID, error) { return rest.Assembling(sentinelPub) }}})
+		Custody: &crosscloud.Custody{Threshold: 2, Custodians: indices, Assembling: func(setAside func(ids.KeyID) bool) (ids.KeyID, error) { return rest.Assembling(sentinelPub, setAside) }}})
 	must(t, err)
 	handler, err := crosscloud.NewHTTPHandler(crosscloud.HTTPHandlerConfig{Receiver: q.receiver, BearerToken: "drill-token", Logger: slog.New(slog.DiscardHandler)})
 	must(t, err)
@@ -221,7 +224,8 @@ func newQuorum(t *testing.T, gateVals ...float32) *quorum {
 		mux.HandleFunc(path, h)
 	}
 	q.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if q.down.Load() || (q.noReceipt.Load() && strings.HasSuffix(r.URL.Path, "/receipt")) {
+		if q.down.Load() || (q.noReceipt.Load() && strings.HasSuffix(r.URL.Path, "/receipt")) ||
+			(strings.HasSuffix(r.URL.Path, "/refusal") && q.refusalsLost.Add(-1) >= 0) {
 			http.Error(w, "the standby is not reachable", http.StatusServiceUnavailable)
 			return
 		}
@@ -902,6 +906,28 @@ func TestCustodians_AShareThatDoesNotCheckIsReportedAndTheOthersGiveTheKey(t *te
 	}
 	if fault.Index != 2 || fault.Generation != 1 || string(fault.KeyID) != chain[1].KeyID || fault.Sharing != chain[1].Custody.Commitments.ID() || !strings.Contains(fault.Reason, "open share 2") {
 		t.Fatalf("the fault on record %+v", fault)
+	}
+	// What it found it told the standby, under its signature (decision 6).
+	// One custodian's refusal does not send the standby back: the newest
+	// generation was restored, and the receipt names no step back.
+	refused, err := kms.RecordedRefusals(q.custodians[1].audit.Events())
+	must(t, err)
+	if len(refused) != 1 || string(refused[0].KeyID) != chain[1].KeyID || !strings.Contains(refused[0].Reason, "open share 2") {
+		t.Fatalf("custodian two's refusal on its record: %+v", refused)
+	}
+	for _, n := range []int{0, 2} {
+		if len(reports[n].Custody.SteppedBack) != 0 || reports[n].Genome.Generation != 1 {
+			t.Fatalf("one custodian sent the standby back: %+v, generation %d", reports[n].Custody.SteppedBack, reports[n].Genome.Generation)
+		}
+	}
+	signed, _, ok := q.rest.Receipt(chain[1].KeyID)
+	if !ok {
+		t.Fatal("no receipt")
+	}
+	rc, err := receipt.Parse(signed.Receipt)
+	must(t, err)
+	if len(rc.Custody.SteppedBack) != 0 {
+		t.Fatalf("the receipt names a step back: %+v", rc.Custody.SteppedBack)
 	}
 }
 

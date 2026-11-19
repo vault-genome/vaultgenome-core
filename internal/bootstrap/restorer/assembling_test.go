@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -100,24 +101,24 @@ func (p *primary) seal(n int) []sentinel.SealRecord {
 // newest that is; a file that does not verify is not named.
 func TestAssembling_TheNewestGenerationHeldWhole(t *testing.T) {
 	f := newFixture(t)
-	_, err := f.r.Assembling(crypto.SuitePublicKey{Suite: crypto.SuiteEd25519, Bytes: make([]byte, 32)})
+	_, err := f.r.Assembling(crypto.SuitePublicKey{Suite: crypto.SuiteEd25519, Bytes: make([]byte, 32)}, nil)
 	require.ErrorContains(t, err, "holds no generation whole")
 
 	p := newPrimary(t, f.bundles)
 	chain := p.seal(1)
-	got, err := f.r.Assembling(p.key.Public())
+	got, err := f.r.Assembling(p.key.Public(), nil)
 	require.NoError(t, err)
 	require.Equal(t, ids.KeyID(chain[0].KeyID), got)
 
 	chain = p.seal(2)
-	got, err = f.r.Assembling(p.key.Public())
+	got, err = f.r.Assembling(p.key.Public(), nil)
 	require.NoError(t, err)
 	require.Equal(t, ids.KeyID(chain[1].KeyID), got, "the newer generation, once it is here")
 
 	// Under another sentinel's key nothing here is a generation.
 	other, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
 	require.NoError(t, err)
-	_, err = f.r.Assembling(other.Public())
+	_, err = f.r.Assembling(other.Public(), nil)
 	require.ErrorContains(t, err, "holds no generation whole")
 
 	// The newest generation without its shares, or without its bundle, is
@@ -126,7 +127,7 @@ func TestAssembling_TheNewestGenerationHeldWhole(t *testing.T) {
 	raw, err := os.ReadFile(shares)
 	require.NoError(t, err)
 	require.NoError(t, os.Remove(shares))
-	got, err = f.r.Assembling(p.key.Public())
+	got, err = f.r.Assembling(p.key.Public(), nil)
 	require.NoError(t, err)
 	require.Equal(t, ids.KeyID(chain[0].KeyID), got)
 	require.NoError(t, os.WriteFile(shares, raw, 0o644))
@@ -135,13 +136,13 @@ func TestAssembling_TheNewestGenerationHeldWhole(t *testing.T) {
 	blob, err := os.ReadFile(bundlePath)
 	require.NoError(t, err)
 	require.NoError(t, os.Remove(bundlePath))
-	got, err = f.r.Assembling(p.key.Public())
+	got, err = f.r.Assembling(p.key.Public(), nil)
 	require.NoError(t, err)
 	require.Equal(t, ids.KeyID(chain[0].KeyID), got)
 	// The bundle under another file name is the same bundle: it is found
 	// by the key its header names, as an uploaded one is.
 	require.NoError(t, os.WriteFile(filepath.Join(f.bundles, "uploaded.genome"), blob, 0o644))
-	got, err = f.r.Assembling(p.key.Public())
+	got, err = f.r.Assembling(p.key.Public(), nil)
 	require.NoError(t, err)
 	require.Equal(t, ids.KeyID(chain[1].KeyID), got)
 
@@ -165,7 +166,7 @@ func TestAssembling_TheNewestGenerationHeldWhole(t *testing.T) {
 		f.logs.Reset()
 		before := f.r.reads
 		for range 2 {
-			got, err = f.r.Assembling(p.key.Public())
+			got, err = f.r.Assembling(p.key.Public(), nil)
 			require.NoError(t, err, name)
 			require.Equal(t, ids.KeyID(chain[0].KeyID), got, name)
 		}
@@ -185,12 +186,12 @@ func TestAssembling_TheNewestGenerationHeldWhole(t *testing.T) {
 	later = later.Add(time.Hour)
 	require.NoError(t, os.Chtimes(uploaded, later, later))
 	if os.Geteuid() != 0 {
-		got, err = f.r.Assembling(p.key.Public())
+		got, err = f.r.Assembling(p.key.Public(), nil)
 		require.NoError(t, err)
 		require.Equal(t, ids.KeyID(chain[1].KeyID), got, "the scan has read its header")
 		f.r.index[uploaded] = indexed{size: int64(len(blob)), mtime: later, kid: chain[1].KeyID}
 		require.NoError(t, os.Chmod(uploaded, 0o000))
-		got, err = f.r.Assembling(p.key.Public())
+		got, err = f.r.Assembling(p.key.Public(), nil)
 		require.NoError(t, err)
 		require.Equal(t, ids.KeyID(chain[0].KeyID), got)
 		require.NoError(t, os.Chmod(uploaded, 0o644))
@@ -205,7 +206,7 @@ func TestAssembling_TheNewestGenerationHeldWhole(t *testing.T) {
 	// Whole again, it is named again.
 	later = later.Add(time.Hour)
 	require.NoError(t, os.Chtimes(uploaded, later, later))
-	got, err = f.r.Assembling(p.key.Public())
+	got, err = f.r.Assembling(p.key.Public(), nil)
 	require.NoError(t, err)
 	require.Equal(t, ids.KeyID(chain[1].KeyID), got)
 	require.NoError(t, os.Remove(uploaded))
@@ -220,15 +221,59 @@ func TestAssembling_TheNewestGenerationHeldWhole(t *testing.T) {
 	p.cfg.Custody, p.cfg.Escrow = nil, one.PublicKey()
 	chain = p.seal(3)
 	require.Nil(t, chain[2].Custody)
-	got, err = f.r.Assembling(p.key.Public())
+	got, err = f.r.Assembling(p.key.Public(), nil)
 	require.NoError(t, err)
 	require.Equal(t, ids.KeyID(chain[1].KeyID), got)
 
 	// A directory that cannot be read is an error, not an empty answer.
 	gone := newFixture(t)
 	require.NoError(t, os.RemoveAll(gone.bundles))
-	_, err = gone.r.Assembling(p.key.Public())
+	_, err = gone.r.Assembling(p.key.Public(), nil)
 	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+// A destination that has stepped back from a generation — so many
+// custodians have refused it that as many as the threshold can no longer
+// release it (ADR 0042, decision 6) — names the newest it holds whole
+// before it. It is asked of the generations it holds whole and of no
+// other, the newest first; and what it holds whole, for a custodian that
+// asks before it destroys a key, is what it holds, stepped back from or
+// not.
+func TestAssembling_StepsOverWhatIsSetAside(t *testing.T) {
+	f := newFixture(t)
+	p := newPrimary(t, f.bundles)
+	p.seal(1)
+	p.seal(2)
+	chain := p.seal(3)
+	kid := func(g int) ids.KeyID { return ids.KeyID(chain[g].KeyID) }
+	// Generation 2 is not held whole: its bundle is not here.
+	require.NoError(t, os.Remove(filepath.Join(f.bundles, chain[2].Bundle)))
+
+	var asked []ids.KeyID
+	aside := func(set ...ids.KeyID) func(ids.KeyID) bool {
+		asked = nil
+		return func(k ids.KeyID) bool {
+			asked = append(asked, k)
+			return slices.Contains(set, k)
+		}
+	}
+	got, err := f.r.Assembling(p.key.Public(), aside())
+	require.NoError(t, err)
+	require.Equal(t, kid(1), got)
+	require.Equal(t, []ids.KeyID{kid(1)}, asked, "asked of the newest held whole, and of nothing that is not")
+
+	got, err = f.r.Assembling(p.key.Public(), aside(kid(1)))
+	require.NoError(t, err)
+	require.Equal(t, kid(0), got, "the newest held whole before the one stepped back from")
+	require.Equal(t, []ids.KeyID{kid(1), kid(0)}, asked, "the newest first")
+
+	_, err = f.r.Assembling(p.key.Public(), aside(kid(1), kid(0)))
+	require.ErrorContains(t, err, "holds 2 generations whole, and this destination has stepped back from each")
+
+	whole, ok, err := f.r.Whole(p.key.Public())
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, chain[1].KeyID, whole.KeyID, "what it holds whole is not changed by what it has stepped back from")
 }
 
 // The records and the shares files this destination holds are given to

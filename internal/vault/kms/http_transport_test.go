@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	cchr "github.com/vault-genome/vaultgenome-core/internal/contracts/cross_cloud_handshake_request"
 	krt "github.com/vault-genome/vaultgenome-core/internal/contracts/key_release_token"
+	rr "github.com/vault-genome/vaultgenome-core/internal/contracts/release_refusal"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
@@ -181,4 +183,42 @@ func TestHTTPTransport_TokenSendNetworkError(t *testing.T) {
 	err := tx.SendKeyReleaseToken(context.Background(), "http://127.0.0.1:1", krt.KeyReleaseToken{})
 	require.Error(t, err)
 	require.True(t, shared_errors.Is(err, shared_errors.CategoryOperational))
+}
+
+// A custodian's refusal goes to its own path at the destination, as the
+// JSON it is signed as; what the destination answers to it — that it
+// counted it, or why it did not — comes back as the transport's error.
+func TestHTTPTransport_SendsARefusalToItsOwnPath(t *testing.T) {
+	t.Parallel()
+	var got rr.ReleaseRefusal
+	var path, auth string
+	take := true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path, auth = r.Method+" "+r.URL.Path, r.Header.Get("Authorization")
+		if !take {
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_, _ = w.Write([]byte(`{"error":{"category":"integrity","code":"attestation_denied","message":"no outstanding handshake for that request"}}`))
+			return
+		}
+		body, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		require.NoError(t, json.Unmarshal(body, &got))
+		_, _ = w.Write([]byte(`{"counted":1,"stepped_back":false}`))
+	}))
+	defer srv.Close()
+	tx := NewHTTPTransport(HTTPTransportConfig{HTTPClient: srv.Client(), BearerToken: "tok"})
+	sent := rr.ReleaseRefusal{SchemaVersion: rr.SchemaVersionCurrent, RefusalID: "ref-1", DecisionID: "dec-1", RequestID: "req-1", KeyID: "genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb", Index: 2, Reason: "sealed late", DecisionOpenMillis: 1000}
+	require.NoError(t, tx.SendKeyReleaseRefusal(context.Background(), srv.URL+"/", sent))
+	require.Equal(t, "POST /v1/crosscloud/refusal", path)
+	require.Equal(t, "Bearer tok", auth)
+	require.Equal(t, sent, got)
+
+	take = false
+	err := tx.SendKeyReleaseRefusal(context.Background(), srv.URL, sent)
+	require.ErrorContains(t, err, "no outstanding handshake for that request")
+	require.True(t, shared_errors.Is(err, shared_errors.CategoryIntegrity), "%v", err)
+
+	gone := NewHTTPTransport(HTTPTransportConfig{HTTPClient: &http.Client{Timeout: 200 * stdtime.Millisecond}, RequestTimeout: 200 * stdtime.Millisecond})
+	err = gone.SendKeyReleaseRefusal(context.Background(), "http://127.0.0.1:1", sent)
+	require.True(t, shared_errors.Is(err, shared_errors.CategoryOperational), "%v", err)
 }

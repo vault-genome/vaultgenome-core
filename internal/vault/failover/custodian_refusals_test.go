@@ -70,7 +70,7 @@ func read(t *testing.T, path string) []byte {
 // finding reports whether what vouch answered is what the custodian found
 // of the generation — its word on it — and not that it could not find
 // out.
-func finding(err error) bool { return errors.As(err, new(*notVouched)) }
+func finding(err error) bool { return errors.As(err, new(*kms.NotVouched)) }
 
 // What a custodian holds a generation to before it releases a share of
 // it, refusal by refusal. Each is a generation the standby named and this

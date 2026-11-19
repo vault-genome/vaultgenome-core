@@ -29,6 +29,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
@@ -50,6 +51,11 @@ const (
 	MaxRefused       = 8
 	MaxRefusedReason = 256
 )
+
+// MaxSteppedBack bounds the generations a receipt says its destination
+// stepped back from. A destination steps back from no more than a receipt
+// can name: every step is on the record, or it is not taken.
+const MaxSteppedBack = 8
 
 const challengeLabel = "vault-genome restore-receipt v1"
 
@@ -110,6 +116,37 @@ type Custody struct {
 	// a custodian's signature and failed their check. They gave nothing to
 	// the key; the custodian that signed each is named.
 	Refused []RefusedShare `json:"refused,omitempty"`
+	// SteppedBack are the generations the destination stepped back from on
+	// its way to this key (ADR 0042, decision 6), the newest first: each a
+	// generation it held whole, newer than the one restored, that so many
+	// custodians refused that as many as the threshold could no longer
+	// release it. Absent when it stepped back from none: the generation
+	// restored is then the newest it held whole.
+	SteppedBack []SteppedBack `json:"stepped_back,omitempty"`
+}
+
+// SteppedBack is one generation a destination stepped back from, with the
+// custodians' refusals it counted: as they stood when it last named the
+// key it then assembled.
+type SteppedBack struct {
+	KeyID      string `json:"key_id"`
+	Generation uint64 `json:"generation"`
+	// Refusals stand in the order of the custodians' indices, one to a
+	// custodian.
+	Refusals []Refusal `json:"refusals"`
+}
+
+// Refusal is one custodian's refusal of a generation, as the destination
+// counted it: the custodian by its index and its signing key ID, the
+// decision and the request of the handshake the refusal was given in, the
+// refusal's own ID, and the reason the custodian gave.
+type Refusal struct {
+	Index      uint32 `json:"index"`
+	Custodian  string `json:"custodian"`
+	DecisionID string `json:"decision_id"`
+	RequestID  string `json:"request_id"`
+	RefusalID  string `json:"refusal_id"`
+	Reason     string `json:"reason"`
 }
 
 // Release is one custodian's release of its share, as the destination
@@ -207,6 +244,11 @@ func (r Receipt) Validate() error {
 			errs = append(errs, errors.New("custody required: the releases the key was assembled from"))
 		} else {
 			errs = append(errs, r.Custody.validate()...)
+			for i, sb := range r.Custody.SteppedBack {
+				if sb.KeyID == r.KeyID || sb.Generation <= r.Generation {
+					errs = append(errs, fmt.Errorf("custody: stepped_back[%d]: generation %d (key %q) is not newer than generation %d, which was restored: a destination steps back from a newer generation to an older", i, sb.Generation, sb.KeyID, r.Generation))
+				}
+			}
 		}
 	default:
 		errs = append(errs, fmt.Errorf("schema %q, want %q or %q", r.Schema, Schema, SchemaV2))
@@ -250,8 +292,10 @@ func (r Receipt) Validate() error {
 
 // validate holds a custody section to its form: a sharing by its scheme,
 // threshold and name; as many releases as the threshold, each by another
-// custodian under another token, in the order of their indices; and no
-// more refused shares than a receipt may name.
+// custodian under another token, in the order of their indices; no more
+// refused shares than a receipt may name; and the generations stepped
+// back from, the newest first, each with its refusals — one to a
+// custodian, in the order of their indices.
 func (c *Custody) validate() []error {
 	var errs []error
 	if !schemeRE.MatchString(c.Scheme) {
@@ -296,7 +340,63 @@ func (c *Custody) validate() []error {
 			errs = append(errs, fmt.Errorf("custody: refused[%d]: a reason of one line, at most %d bytes", i, MaxRefusedReason))
 		}
 	}
+	if len(c.SteppedBack) > MaxSteppedBack {
+		errs = append(errs, fmt.Errorf("custody: stepped back from %d generations; a receipt names at most %d", len(c.SteppedBack), MaxSteppedBack))
+	}
+	keys := map[string]bool{}
+	for i, sb := range c.SteppedBack {
+		switch {
+		case sb.KeyID == "":
+			errs = append(errs, fmt.Errorf("custody: stepped_back[%d]: key_id required", i))
+		case keys[sb.KeyID]:
+			errs = append(errs, fmt.Errorf("custody: stepped_back[%d]: key %q is named already", i, sb.KeyID))
+		case i > 0 && sb.Generation >= c.SteppedBack[i-1].Generation:
+			errs = append(errs, fmt.Errorf("custody: stepped_back[%d]: generation %d after %d: the generations stepped back from stand the newest first", i, sb.Generation, c.SteppedBack[i-1].Generation))
+		}
+		keys[sb.KeyID] = true
+		if len(sb.Refusals) == 0 || len(sb.Refusals) > 255 {
+			errs = append(errs, fmt.Errorf("custody: stepped_back[%d]: %d refusals: a generation is stepped back from on the refusals of custodians, one to a custodian", i, len(sb.Refusals)))
+		}
+		who, ids := map[string]bool{}, map[string]bool{}
+		for j, f := range sb.Refusals {
+			switch {
+			case f.Index == 0 || f.Index > 255:
+				errs = append(errs, fmt.Errorf("custody: stepped_back[%d].refusals[%d]: index %d: a custodian's index is 1 to 255", i, j, f.Index))
+			case j > 0 && f.Index <= sb.Refusals[j-1].Index:
+				errs = append(errs, fmt.Errorf("custody: stepped_back[%d].refusals[%d]: index %d after %d: refusals stand in the order of their indices, one to an index", i, j, f.Index, sb.Refusals[j-1].Index))
+			}
+			if f.Custodian == "" || f.DecisionID == "" || f.RequestID == "" || f.RefusalID == "" {
+				errs = append(errs, fmt.Errorf("custody: stepped_back[%d].refusals[%d]: custodian, decision_id, request_id and refusal_id required", i, j))
+			}
+			if who[f.Custodian] {
+				errs = append(errs, fmt.Errorf("custody: stepped_back[%d].refusals[%d]: custodian %q is counted already: a refusal is one custodian's", i, j, f.Custodian))
+			}
+			if ids[f.RefusalID] {
+				errs = append(errs, fmt.Errorf("custody: stepped_back[%d].refusals[%d]: refusal %q is another custodian's", i, j, f.RefusalID))
+			}
+			who[f.Custodian], ids[f.RefusalID] = true, true
+			if f.Reason == "" || len(f.Reason) > MaxRefusedReason || strings.ContainsAny(f.Reason, "\r\n") {
+				errs = append(errs, fmt.Errorf("custody: stepped_back[%d].refusals[%d]: a reason of one line, at most %d bytes", i, j, MaxRefusedReason))
+			}
+		}
+	}
 	return errs
+}
+
+// Reason fits a reason to what a receipt may carry: one line, of at most
+// MaxRefusedReason bytes, cut between two characters and never inside
+// one — a character cut in two would be written out as another, longer
+// one, and the receipt would no longer be the one that was signed for.
+func Reason(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) <= MaxRefusedReason {
+		return s
+	}
+	cut := MaxRefusedReason
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return strings.TrimRight(s[:cut], " ")
 }
 
 // Marshal validates r and encodes it. These bytes are what the

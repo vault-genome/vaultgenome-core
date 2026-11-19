@@ -1,6 +1,6 @@
 # ADR 0042 — The authority is a set of custodians: a genome key in shares, released by two of them, and a lost custodian replaced by the rest
 
-- **Status:** Proposed (2026-11-18) — decided; of the steps under "Implementation", 1 to 8 are in the tree: the shares, the policy, the word a custodian gives the sentinel that it holds its share, the heartbeat that names what each holds, a key for each share and its destruction on the standby's word, the release by two custodians, the standby that checks and combines, and all of it on the release binaries. Of step 9 the kit is in the tree and has run as its dry run, the machines' own scripts on a workstation with a simulated TEE; the record of its runs on real chips is step 14's, in a pull request of its own. Of step 9a — a standby that goes on by itself under custodians (decision 11) — the models are in the tree (`formal/README.md`, part seven), and so are a custodian's record of the chain the standby continues, its keeper of the standby's generations (`internal/vault/failover`), and the commands that go on with them: `sagvd failover` as a custodian, after the restore and when it is started again, and `acpctl sentinel watch` as the standby's own sentinel, with their test on the release binaries (`test/integration`: the standby goes on, and the chain moves again under the next policy), and the kit's acceptance, in which the standby goes on (`scripts/hardware-test/authority-quorum`; in the tree as it runs in its dry run, its record on real chips is step 14's). Of step 9b — the life of a custodian's decision, and of a share at the standby (decisions 5 and 6) — the models (`formal/README.md`, part four) and the code are in the tree, with their test on the release binaries (`test/integration`: one custodian alone and then two; a custodian killed in the middle of a failover and started again); the kit's run of it is not. Of step 9c — the standby steps back (decision 6) — the models are in the tree, and nothing else. Not in the tree yet either: everything of decision 8. This line changes with the steps
+- **Status:** Proposed (2026-11-18) — decided; of the steps under "Implementation", 1 to 8 are in the tree: the shares, the policy, the word a custodian gives the sentinel that it holds its share, the heartbeat that names what each holds, a key for each share and its destruction on the standby's word, the release by two custodians, the standby that checks and combines, and all of it on the release binaries. Of step 9 the kit is in the tree and has run as its dry run, the machines' own scripts on a workstation with a simulated TEE; the record of its runs on real chips is step 14's, in a pull request of its own. Of step 9a — a standby that goes on by itself under custodians (decision 11) — the models are in the tree (`formal/README.md`, part seven), and so are a custodian's record of the chain the standby continues, its keeper of the standby's generations (`internal/vault/failover`), and the commands that go on with them: `sagvd failover` as a custodian, after the restore and when it is started again, and `acpctl sentinel watch` as the standby's own sentinel, with their test on the release binaries (`test/integration`: the standby goes on, and the chain moves again under the next policy), and the kit's acceptance, in which the standby goes on (`scripts/hardware-test/authority-quorum`; in the tree as it runs in its dry run, its record on real chips is step 14's). Of step 9b — the life of a custodian's decision, and of a share at the standby (decisions 5 and 6) — the models (`formal/README.md`, part four) and the code are in the tree, with their test on the release binaries (`test/integration`: one custodian alone and then two; a custodian killed in the middle of a failover and started again); the kit's run of it is not. Of step 9c — the standby steps back (decision 6) — the models and the code are in the tree, with their test on the release binaries (`test/integration`: under a quarantine the two custodians refuse the newest generation and the standby restores the one before); the kit's mode for it is not. Not in the tree yet: everything of decision 8. This line changes with the steps
 - **Date:** 2026-11-18
 - **Deciders:** Serhii Nikolaichuk, Rodion Sorokin
 - **Extends:** ADR 0010 (the operator's stop), ADR 0011 (key escrow), ADR 0012 (the sentinel and the failover policy), ADR 0017 (the chip's word over every record), ADR 0029 and ADR 0030 (the KEM suites; the FIPS build), ADR 0032 (the protocols in ProVerif), ADR 0041 (a standby goes on by itself)
@@ -336,23 +336,68 @@ published work this record names where it uses it.
    against the custodian for it. A key that is assembled stays: the
    standby restores it however long that takes.
 
-   The standby steps back. A custodian that does not vouch for the
-   generation the standby names — sealed within the policy's quarantine,
-   or after the sentinel's last word as the custodian knows it, or not
-   dealt as the policy says, or with a share that does not check —
-   releases nothing of it, and says so: a refusal
-   (`vault-genome/release-refusal/v1`) under its signing key, given in
-   its own handshake and naming the request, the key the standby made
-   for that handshake, the generation and the reason. It records the
-   refusal on its own log (`KEY_RELEASE_DENIED`). The standby counts
-   refusals as it counts shares: one for a custodian, for the life of a
-   decision. When n − k + 1 custodians have refused a generation, k
-   releases of it can no longer come. The standby then erases what it
-   holds of that generation, names it no more while those refusals
-   stand, and names the newest generation before it that it holds whole;
-   the custodians that come again are told the new name, and those that
-   vouch for it release. Its receipt names every generation it stepped
-   back from, with the refusals it counted. With 2 of 3 it takes two
+   The standby steps back. A custodian that has found the generation
+   the standby names wanting — sealed within the policy's quarantine, or
+   after the sentinel's last word as the custodian knows it, or past the
+   policy's bound on the age of the state, or not dealt as the policy
+   says, or not of the chain the custodian holds, or with a share that
+   does not check — releases nothing of it, and says so: a refusal (the
+   contract `release_refusal`, schema version 1) under its signing key,
+   given in its own handshake. It names the request and the decision of that
+   handshake, the key the standby made for it, the standby's
+   measurement, the generation, the custodian's index and the reason,
+   and it says, as a token of shares does, how much longer the
+   custodian's decision stays open. The custodian records it on its own
+   log (`KEY_RELEASE_DENIED`, with the refusal's ID) before it sends it.
+   A refusal that did not reach the standby the custodian gives again,
+   in a new handshake; what it could not find out it does not refuse
+   (above).
+
+   The standby holds a refusal to what it is before it counts it: the
+   signature of a custodian the policy names, under that custodian's
+   index; its own measurement; a handshake it answered and that nothing
+   has used — the request, the decision and the key it made for it; and
+   the key it named in that handshake. The handshake is used up by the
+   refusal given in it, as by a token: one custodian's refusal, sent
+   again or sent in another's handshake, is not two. It counts refusals
+   as it keeps shares: one for a custodian, for the life of a decision —
+   from its own answer to the handshake, for as long as the refusal
+   says, and for no longer than `custody.decision_seconds`. And a
+   custodian has one word on a generation there: its refusal takes the
+   place of a share of that generation it released before, and its
+   share that of a refusal.
+
+   When the refusals of n − k + 1 custodians stand at once of the
+   generation the standby is assembling, k releases of it can no longer
+   come. The standby then erases what it holds of that generation,
+   names it no more while those refusals stand, and at its next
+   handshake names the newest generation before it that it holds whole.
+   The custodians see, in what the standby says of the key it is
+   assembling, that it names another or none, come again, are told the
+   new name, and those that vouch for it release. The key of a
+   generation the standby stepped back to is assembled only while the
+   step back stands: when one of those refusals has run out before the
+   last share comes, shares enough give no key — they are erased, and
+   the next handshake names anew. So a step back, like a key, comes only
+   of decisions that are open at once, and when the refusals have run
+   out the newest generation is named again. A key that is assembled is
+   not stepped back from.
+
+   Its receipt names every generation it stepped back from, the newest
+   first, with the refusals that stood when the key was assembled —
+   custodian, decision, request, refusal, reason
+   (`custody.stepped_back`). A custodian that confirms the receipt holds
+   that account to what it knows. By its policy: each such generation
+   is refused by as many custodians as send a standby back, each a
+   custodian the policy names, under its index and its signing key. By
+   its own record: a refusal named as its own is one its log holds —
+   that refusal, of that generation, in that handshake, given to the
+   TEE that signed the receipt — under a decision about this alarm, as
+   a release is (decision 5). Its report of the failover says what was
+   stepped back from: what was sealed after the generation restored is
+   not in the restore. The standby steps back from no more generations
+   than a receipt names — eight. From the ninth it names nothing, and
+   the failover waits for the operator. With 2 of 3 it takes two
    custodians to send the standby back, as it takes two to give a key.
 
 7. **The operator's policy names the custodians, the threshold and the
@@ -743,7 +788,30 @@ Where it does not rest on a standard, said plainly:
   checks would refuse. With 2 of 3 that is two, the number that gives a
   key. With a threshold further above half — 4 of 5 — it is fewer than
   the threshold (two), and with k of k it is one: the operator who
-  chooses such a threshold chooses that with it.
+  chooses such a threshold chooses that with it. How far back is
+  bounded twice: by the policy's bound on the age of the state
+  (`max_rpo_seconds`, when the policy sets one), which every honest
+  custodian holds a generation to, and by the eight generations a
+  standby steps back from at most.
+- **A word of the sentinel that is kept from the custodians.** A
+  custodian vouches for nothing sealed after the sentinel's last word
+  as it knows it. Whoever keeps the sentinel's later words from n − k +
+  1 custodians — their copies of the outbox held behind, and their way
+  to the standby's copy cut — has them refuse what was sealed after the
+  word they know, and the standby restores the generation that word
+  names: the state as the custodians last knew the sentinel to speak
+  of it, and an older one than the standby held. Before the step back
+  the same hand held the failover up altogether. No check tells a word
+  that was withheld from a word that was never said. What would narrow
+  it is under "Questions for the review".
+- **A custodian that released nothing of the generation restored.** Its
+  own share did not check, or it refused the generation and the others
+  did not. It confirms no restore: a confirmation is of a release, and
+  it has none of that key. Its decision runs out, and while it sees the
+  primary silent it decides again. The failover is complete without it
+  — the key needed k custodians, and they confirmed — and that
+  custodian is the operator's to look at: its record says why it
+  released nothing.
 - **The reserve.** Losses one after another are survived for as long as
   the policy's reserve lasts; when it is used up the operator signs a
   policy with more.
@@ -1032,6 +1100,35 @@ released by two signatures, the restore EXACT — needs nothing else.
     a custodian takes from the standby the records before its first, and
     replaces a file that does not verify: without that it kept the key
     and refused the share.
+17. The life of a decision (decisions 5 and 6): fifteen minutes unless
+    the policy says otherwise; each party counts by its own clock from
+    an event of its own, and neither reads the other's; a receipt that
+    names an earlier release of the same custodian counts when both
+    decisions are about one alarm, by the sentinel's own clock.
+18. The threshold above half (decision 7): 2k > n, so that no two sets
+    of custodians that can each give a key decide apart.
+19. The step back (decision 6): n − k + 1 refusals standing at once; a
+    refusal bound to its handshake and counted for the life of its
+    decision; the key of the generation stepped back to assembled only
+    while the step back stands; eight generations at most. And what a
+    refusal may rest on: what the custodian found on records under the
+    sentinel's key, the chips the policy pins, the policy and its own
+    keys — and never what it could not check, since a chip maker that
+    does not answer does not answer any custodian.
+20. A word of the sentinel kept from n − k + 1 custodians (under "What
+    it assumes, and its limits"). A standby that named, in its answer to
+    a handshake and under its chip's quote, the newest word of the
+    sentinel it holds would tell a custodian that a later word exists
+    before it refuses: the custodian would then take that word, or
+    refuse nothing until it has it. It changes what the handshake's
+    quote commits to, and is not done here.
+21. A custodian that released nothing of the generation restored
+    confirms no restore, and decides again while it sees the primary
+    silent. Letting it confirm the others' restore by the sentinel's
+    record alone — the sharing, the bundle, the releases of k custodians
+    of the policy — would spend the policy for it and have it go on
+    with the standby's chain; it is a confirmation without a release of
+    its own, and is not done here.
 
 ## References
 

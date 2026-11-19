@@ -8,6 +8,7 @@ import (
 
 	cchr "github.com/vault-genome/vaultgenome-core/internal/contracts/cross_cloud_handshake_request"
 	krt "github.com/vault-genome/vaultgenome-core/internal/contracts/key_release_token"
+	rr "github.com/vault-genome/vaultgenome-core/internal/contracts/release_refusal"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 )
 
@@ -84,5 +85,15 @@ type Transport interface {
 		ctx context.Context,
 		endpoint string,
 		token krt.KeyReleaseToken,
+	) error
+
+	// SendKeyReleaseRefusal dispatches a custodian's signed refusal of
+	// the key the destination is assembling (ADR 0042, decision 6), in
+	// place of a token, to the destination at the given endpoint. An
+	// error says the destination did not take it: it counts nothing.
+	SendKeyReleaseRefusal(
+		ctx context.Context,
+		endpoint string,
+		refusal rr.ReleaseRefusal,
 	) error
 }

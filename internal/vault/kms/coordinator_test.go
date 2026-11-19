@@ -17,6 +17,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	cchr "github.com/vault-genome/vaultgenome-core/internal/contracts/cross_cloud_handshake_request"
 	krt "github.com/vault-genome/vaultgenome-core/internal/contracts/key_release_token"
+	rr "github.com/vault-genome/vaultgenome-core/internal/contracts/release_refusal"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
@@ -102,6 +103,24 @@ type producerBackedTransport struct {
 	recipientSuite Suite  // the suite the destination generated the key under
 	sentTokens     []krt.KeyReleaseToken
 	sentHandshakes []cchr.CrossCloudHandshakeRequest
+
+	// What the destination was given in place of a token (ADR 0042,
+	// decision 6): a custodian's refusal. refusalErr has it not take one;
+	// onRefusal is called as one arrives.
+	sentRefusals []rr.ReleaseRefusal
+	refusalErr   error
+	onRefusal    func()
+}
+
+func (t *producerBackedTransport) SendKeyReleaseRefusal(_ context.Context, _ string, refusal rr.ReleaseRefusal) error {
+	if t.onRefusal != nil {
+		t.onRefusal()
+	}
+	if t.refusalErr != nil {
+		return t.refusalErr
+	}
+	t.sentRefusals = append(t.sentRefusals, refusal)
+	return nil
 }
 
 func (t *producerBackedTransport) SendHandshakeRequest(

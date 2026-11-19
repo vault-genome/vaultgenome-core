@@ -17,6 +17,7 @@ import (
 
 	cchr "github.com/vault-genome/vaultgenome-core/internal/contracts/cross_cloud_handshake_request"
 	krt "github.com/vault-genome/vaultgenome-core/internal/contracts/key_release_token"
+	rr "github.com/vault-genome/vaultgenome-core/internal/contracts/release_refusal"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
@@ -28,11 +29,12 @@ import (
 //
 // # Endpoints
 //
-// HTTPTransport posts to two paths under the supplied destination
+// HTTPTransport posts to these paths under the supplied destination
 // endpoint base URL:
 //
 //	POST <endpoint>/v1/crosscloud/handshake
 //	POST <endpoint>/v1/crosscloud/token
+//	POST <endpoint>/v1/crosscloud/refusal
 //
 // The destination's HTTP handler is implemented by
 // /internal/bootstrap/crosscloud.HTTPHandler — the symmetric peer
@@ -150,6 +152,17 @@ func (t *HTTPTransport) SendKeyReleaseToken(
 	return err
 }
 
+// SendKeyReleaseRefusal dispatches a custodian's signed refusal to
+// <endpoint>/v1/crosscloud/refusal.
+func (t *HTTPTransport) SendKeyReleaseRefusal(ctx context.Context, endpoint string, refusal rr.ReleaseRefusal) error {
+	body, err := json.Marshal(refusal)
+	if err != nil {
+		return shared_errors.Structural(shared_errors.CodeFieldValueInvalid, "kms.HTTPTransport.SendKeyReleaseRefusal: marshal refusal failed", err)
+	}
+	_, err = t.postJSON(ctx, joinEndpoint(endpoint, "/v1/crosscloud/refusal"), body)
+	return err
+}
+
 // FetchRestoreReceipt fetches the destination's signed receipt for the
 // restore of the genome keyed kid: GET
 // <endpoint>/v1/genome/receipt?key_id=<kid>. A restore that has not
@@ -199,6 +212,16 @@ type Assembling struct {
 	// Held are the indices of the custodians whose share of the key the
 	// destination holds while it waits for the others.
 	Held []uint32
+	// Refused are, for each key the destination counts refusals of, the
+	// indices of the custodians whose refusal of it stands there.
+	Refused map[ids.KeyID][]uint32
+}
+
+// CountsRefusal reports whether the destination says the refusal of key
+// kid by the custodian with that index stands with it. A custodian whose
+// refusal does not — the destination was started again — gives it again.
+func (a Assembling) CountsRefusal(kid ids.KeyID, index uint32) bool {
+	return slices.Contains(a.Refused[kid], index)
 }
 
 // Lacks reports whether the destination says it is still collecting the
@@ -226,12 +249,26 @@ func (t *HTTPTransport) FetchAssembling(ctx context.Context, endpoint string) (A
 				Index uint32 `json:"index"`
 			} `json:"held"`
 		} `json:"keys"`
+		Refused []struct {
+			KeyID    ids.KeyID `json:"key_id"`
+			Refusals []struct {
+				Index uint32 `json:"index"`
+			} `json:"refusals"`
+		} `json:"refused"`
 	}
 	if err := json.Unmarshal(body, &view); err != nil {
 		return Assembling{}, shared_errors.Structural(shared_errors.CodeFieldValueInvalid,
 			"kms.HTTPTransport.FetchAssembling: the destination's answer does not decode", err)
 	}
 	out := Assembling{KeyID: view.Assembling}
+	for _, r := range view.Refused {
+		if out.Refused == nil {
+			out.Refused = map[ids.KeyID][]uint32{}
+		}
+		for _, f := range r.Refusals {
+			out.Refused[r.KeyID] = append(out.Refused[r.KeyID], f.Index)
+		}
+	}
 	for _, k := range view.Keys {
 		if k.KeyID != view.Assembling || view.Assembling == "" {
 			continue

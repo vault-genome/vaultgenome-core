@@ -339,15 +339,20 @@ func TestCoordinateRestore_RefusesWhenTheNameOrTheShareDoesNotHold(t *testing.T)
 		}
 		req := validRequest(f)
 		req.KeysToRelease, req.Share, req.OpenFor = nil, tc.share, openFor(10*time.Minute)
-		_, err := f.coord.CoordinateRestore(context.Background(), req)
+		res, err := f.coord.CoordinateRestore(context.Background(), req)
 		require.ErrorContains(t, err, tc.want, name)
 		require.Empty(t, f.transport.sentTokens, "%s: nothing is released", name)
+		// None of these is the custodian's word on the generation, said as
+		// one (NotVouched): the destination is told nothing.
+		require.Empty(t, f.transport.sentRefusals, "%s: nothing is said to the destination", name)
+		require.Empty(t, res.RefusalID, name)
 		require.Len(t, f.auditChain.events, tc.events+1, name)
 		last := f.auditChain.events[len(f.auditChain.events)-1]
 		require.Equal(t, audit_event.KindKeyReleaseDenied, last.Kind, name)
 		var denied keyReleaseDeniedPayload
 		require.NoError(t, json.Unmarshal(last.Payload, &denied))
 		require.Equal(t, tc.stage, denied.Stage, name)
+		require.Empty(t, denied.RefusalID, name)
 	}
 
 	// A request says the keys or how the share is chosen, not both.

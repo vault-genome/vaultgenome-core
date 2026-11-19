@@ -519,9 +519,48 @@ the standby and checks them the same way; a file of its copy that does
 not verify gives way to the standby's that does. A stop that has reached all but `threshold − 1` of the
 custodians stops every release (§7).
 
+**The standby steps back.** A custodian that finds the generation named
+wanting — sealed within `--quarantine`, after the sentinel's last word,
+past `--max-rpo`, not dealt as the policy says, or with a share of its own
+that does not check — tells the standby so: a refusal under its signing
+key, given in its own handshake, with the reason, and on its own log first
+(`KEY_RELEASE_DENIED`, with a `refusal_id`). When so many custodians have
+refused a generation that `--threshold` of them can no longer release it —
+two of three — the standby erases what it holds of that generation and
+names the newest it holds whole before it. The custodians come again, and
+those that vouch for that one release. So under a quarantine the newest
+generation older than it is restored, as under one authority (§5, above);
+and a generation sealed under a stolen sentinel key after the sentinel's
+last word does not hold the failover up.
+
+What was stepped back from is not in the restore, and every party says so:
+
+- the standby's receipt, under `custody.stepped_back`: each generation,
+  the newest first, with the refusals — custodian, decision, request,
+  refusal, reason;
+- each custodian's report, under `custody.stepped_back`, and its log:
+  `the standby stepped back: the generation restored is not the newest it
+  held whole`, with how many generations;
+- each custodian's audit log: its own refusal, and the receipt's account
+  with the restore it confirmed.
+
+A refusal is counted as a share is kept: for one custodian once, for as
+long as that custodian's decision is open. One custodian alone sends the
+standby nowhere. When the refusals have run out — the failover was not
+completed in the life of those decisions — the newest generation is named
+again, and the custodians decide on it anew. The standby steps back from
+eight generations at most. From the ninth it names nothing, the
+custodians' reports end `not_completed` with `it has stepped back from 9
+generations`, and it is yours to look at: eight generations in a row that
+your own custodians refuse are not a failover to wait out.
+
 `GET /v1/crosscloud/custody` on the standby shows where each key stands:
 the shares it holds, the releases a key was assembled from, and any share
-it refused, with the custodian that signed it.
+it refused, with the custodian that signed it; and under `refused` every
+generation custodians have refused — who, why, until when the refusal is
+counted, and whether the standby has stepped back from it
+(`stepped_back`). Right after a step back it names no key (`assembling`
+is absent) until the next custodian comes.
 
 **After the restore, under a policy that also names the standby's
 sentinel** (`--standby-sentinel-pub`, §4), the standby goes on by itself as
@@ -589,7 +628,11 @@ Six things about a custodian's keys are the operator's to decide:
   has the keys of every earlier generation destroyed. With a quarantine a
   custodian destroys a key only that long after it first saw the
   generation that followed — by its own clock and its own log, whatever
-  dates the primary writes.
+  dates the primary writes. At a failover the custodians refuse what was
+  sealed within the quarantine, and the standby steps back to the newest
+  generation before it: the cost of a quarantine is the training since
+  that generation, and the report names what was left out
+  (`custody.stepped_back`).
 - **Watch how far the standby is behind.** While the standby does not
   hold a later generation whole, or cannot be asked, the custodians
   destroy no key. That is right — it is what the standby could
@@ -659,7 +702,7 @@ moves.
 | `timing` | `detect_seconds`, `release_seconds`, `restore_seconds`, `gate_seconds`, `failover_seconds`, `rto_seconds`, `rpo_seconds` |
 | `continued` | the generation with which the standby continued the chain: its sentinel, the measurement its record was attested at, the generation, its bundle and its parent's, `sealed_after_restore_seconds` by the standby's clock, and `set_aside` — what the standby's outbox held as that generation and did not count |
 | `standby_trigger` | a trigger on the standby after the failover and the decision recorded for it (`declined`); its `primary_measurement_hex` is the standby's, the primary by then |
-| `custody` | on a custodian: its `index`, the policy's `threshold` and number of `custodians`; `taken_up` — this run went on with a decision it found open on its log; `released` — the keys this run released its share of; `share_used` — whether its share was among those the key was assembled from (with every custodian alive one of them is told `false`: a key needs only `threshold` shares, and the restore is confirmed all the same); `releases` and `refused` — what the standby's receipt names. A run that was started again and released nothing reports under `release` the release of its log that the restore was confirmed by, and no `trigger` or `timing` of its own |
+| `custody` | on a custodian: its `index`, the policy's `threshold` and number of `custodians`; `taken_up` — this run went on with a decision it found open on its log; `released` — the keys this run released its share of; `share_used` — whether its share was among those the key was assembled from (with every custodian alive one of them is told `false`: a key needs only `threshold` shares, and the restore is confirmed all the same); `releases` and `refused` — what the standby's receipt names; `stepped_back` — the generations the standby stepped back from, the newest first, each with the custodians that refused it and why: what was sealed after the generation restored is not in the restore. A run that was started again and released nothing reports under `release` the release of its log that the restore was confirmed by, and no `trigger` or `timing` of its own |
 | `resumed` | this run took the failover up from the audit log; the trigger, the release and the timing are those of the run that carried it out — kept when `-report` names the file that run wrote, absent otherwise |
 | `audit_tip` | the log's tip after the last thing recorded; verify with `acpctl audit verify` |
 

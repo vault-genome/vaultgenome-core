@@ -174,8 +174,16 @@ type Receiver struct {
 	custody    *Custody
 	assemblies map[ids.KeyID]*assembly
 	assembling []ids.KeyID
-	// named is the key this destination last said it is assembling.
+	// named is the key this destination last said it is assembling; empty
+	// before it has named one, and from the moment it steps back from the
+	// one it named until its next handshake.
 	named ids.KeyID
+	// refusals are the custodians' refusals of generations this
+	// destination named, by key and by the custodian's index, each until
+	// the decision it was given under is closed; back the generations it
+	// stepped back from when it last named a key (custody.go).
+	refusals map[ids.KeyID]map[uint32]*countedRefusal
+	back     []receipt.SteppedBack
 	// heldAsked is when each custodian was last answered what this
 	// destination holds whole, by its signing key ID.
 	heldAsked map[string]time.Time
@@ -198,6 +206,9 @@ type pendingKey struct {
 	// its token says is left of the custodian's decision (custody.go).
 	answered time.Time
 	expires  time.Time
+	// keySHA256 is the SHA-256 of the public half: what a custodian's
+	// refusal given in this handshake names (ADR 0042, decision 6).
+	keySHA256 [32]byte
 }
 
 // NewReceiver validates the Config and returns a ready-to-use
@@ -245,6 +256,7 @@ func NewReceiver(cfg Config) (*Receiver, error) {
 		custody:          custody,
 		assemblies:       make(map[ids.KeyID]*assembly),
 		heldAsked:        make(map[string]time.Time),
+		refusals:         make(map[ids.KeyID]map[uint32]*countedRefusal),
 	}
 	if r.clock == nil {
 		r.clock = shared_time.NewSystemClock()
@@ -333,7 +345,7 @@ func (r *Receiver) HandleHandshakeRequest(
 		zeroize(priv)
 		return HandshakeResponse{}, err
 	}
-	if err := r.remember(req.RequestID, req.DecisionID, req.SigningKeyID, assembling, suite, priv); err != nil {
+	if err := r.remember(req.RequestID, req.DecisionID, req.SigningKeyID, assembling, suite, priv, pub); err != nil {
 		return HandshakeResponse{}, err
 	}
 
@@ -438,7 +450,7 @@ func (r *Receiver) HandleKeyReleaseToken(token krt.KeyReleaseToken) (int, error)
 		)
 	}
 
-	pk, err := r.take(token.RequestID, token.SigningKeyID)
+	pk, err := r.take(token.RequestID, token.SigningKeyID, "crosscloud.HandleKeyReleaseToken", "token")
 	if err != nil {
 		return 0, err
 	}
@@ -541,7 +553,7 @@ func (r *Receiver) Outstanding() int {
 // remember records a handshake's key. A request ID that is already
 // outstanding is refused, not replaced: replacing it would let a
 // replayed handshake invalidate the key the source is about to wrap to.
-func (r *Receiver) remember(id ids.RequestID, decision ids.DecisionID, signer, assembling ids.KeyID, suite kms.Suite, priv []byte) error {
+func (r *Receiver) remember(id ids.RequestID, decision ids.DecisionID, signer, assembling ids.KeyID, suite kms.Suite, priv, pub []byte) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.purgeExpiredLocked()
@@ -570,22 +582,26 @@ func (r *Receiver) remember(id ids.RequestID, decision ids.DecisionID, signer, a
 		assembling: assembling,
 		answered:   now,
 		expires:    now.Add(r.ttl),
+		keySHA256:  sha256OfBytes(pub),
 	}
 	return nil
 }
 
 // take removes and returns the key for id. It is gone afterwards even if
-// the caller then fails: a handshake key opens at most one token. A token
-// under another key than the handshake's is refused first and takes
-// nothing: one custodian's token does not use up another's handshake.
-func (r *Receiver) take(id ids.RequestID, signer ids.KeyID) (*pendingKey, error) {
+// the caller then fails: a handshake is answered once — its key opens at
+// most one token, or a custodian's refusal is given in it and no token
+// comes. A token or a refusal under another key than the handshake's is
+// refused first and takes nothing: one custodian's word does not use up
+// another's handshake. where and what name the caller and what came, for
+// the refusal's text.
+func (r *Receiver) take(id ids.RequestID, signer ids.KeyID, where, what string) (*pendingKey, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	pk, ok := r.pending[id]
 	if ok && pk.signer != signer {
 		return nil, shared_errors.Integrity(
 			shared_errors.CodeAttestationDenied,
-			fmt.Sprintf("crosscloud.HandleKeyReleaseToken: the token is signed under key %q; the handshake of request %q was signed under %q", signer, id, pk.signer),
+			fmt.Sprintf("%s: the %s is signed under key %q; the handshake of request %q was signed under %q", where, what, signer, id, pk.signer),
 			nil,
 		)
 	}
@@ -597,7 +613,7 @@ func (r *Receiver) take(id ids.RequestID, signer ids.KeyID) (*pendingKey, error)
 	if !ok {
 		return nil, shared_errors.Integrity(
 			shared_errors.CodeAttestationDenied,
-			fmt.Sprintf("crosscloud.HandleKeyReleaseToken: no outstanding handshake for request %q (expired, already used, or never issued)", id),
+			fmt.Sprintf("%s: no outstanding handshake for request %q (expired, already used, or never issued)", where, id),
 			nil,
 		)
 	}

@@ -1012,11 +1012,14 @@ func TestHTTPHandler_Custody(t *testing.T) {
 }
 
 // naming is what a destination holds whole, as its restorer would say it:
-// the key of the newest generation, which a test moves on.
+// the key of the newest generation, which a test moves on, and those of
+// the generations held whole before it, the newest first. It names the
+// newest the destination has not stepped back from.
 type naming struct {
-	mu  sync.Mutex
-	kid ids.KeyID
-	err error
+	mu    sync.Mutex
+	kid   ids.KeyID
+	older []ids.KeyID
+	err   error
 }
 
 func (n *naming) set(kid ids.KeyID) {
@@ -1025,10 +1028,19 @@ func (n *naming) set(kid ids.KeyID) {
 	n.kid = kid
 }
 
-func (n *naming) assembling() (ids.KeyID, error) {
+func (n *naming) assembling(setAside func(ids.KeyID) bool) (ids.KeyID, error) {
 	n.mu.Lock()
-	defer n.mu.Unlock()
-	return n.kid, n.err
+	held, err := append([]ids.KeyID{n.kid}, n.older...), n.err
+	n.mu.Unlock()
+	if err != nil {
+		return "", err
+	}
+	for _, kid := range held {
+		if !setAside(kid) {
+			return kid, nil
+		}
+	}
+	return "", fmt.Errorf("it has stepped back from each of the %d generations it holds whole", len(held))
 }
 
 // follow has the custodian release as a custodian does: it learns from

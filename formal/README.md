@@ -361,9 +361,9 @@ a decision is confirmed under the next, and one from an earlier alarm is refused
 
 ## The standby steps back: what is modelled, and where it is in ADR 0042
 
-Part four, continued. These four models are written before the code they describe (ADR 0042,
-step 9c of its implementation), which is not in the tree yet: the right column names the
-decision alone.
+Part four, continued. These four models were written before the code they describe (ADR 0042,
+step 9c of its implementation); the right column names the decision each line models, and the
+code where it is in the tree.
 
 The standby names the newest generation it holds whole, and each custodian holds that
 generation to its own checks. A custodian that does not vouch for it — it was sealed within the
@@ -377,12 +377,26 @@ being restored; and one custodian in the attacker's hands cannot send the standb
 | In the model | In ADR 0042 |
 |---|---|
 | Two generations, `g1` and `g2` after it, each sealed in shares. In the first span the sentinel's last word names `g1`, so no honest custodian vouches for `g2`; in the second a later word names `g2`, and they vouch for both | decision 6 (which generation); decision 5 (a span) |
-| A custodian given a generation it vouches for releases its share of it (`Custodian`); given one it does not, it signs a refusal that names its request and the key of the standby's handshake (`Refuser`, `RefusedIn`) | decision 6, "The standby steps back" |
-| The standby takes the refusals of two different custodians, each bound to the handshake it was given in, steps back (`BackIn`), and takes two shares of the generation before (`OpenedIn`) | the same |
+| A custodian given a generation it vouches for releases its share of it (`Custodian`); given one it does not, it signs a refusal that names its request and the key of the standby's handshake (`Refuser`, `RefusedIn`) | decision 6, "The standby steps back"; `failover.Executor.vouch`, whose finding is a `kms.NotVouched` (`internal/vault/failover/custodian.go`); `kms.Coordinator.refuse` (`internal/vault/kms/refusal.go`); the contract `internal/contracts/release_refusal` |
+| The standby takes the refusals of two different custodians, each bound to the handshake it was given in, steps back (`BackIn`), and takes two shares of the generation before (`OpenedIn`) | the same; `crosscloud.Receiver.HandleKeyReleaseRefusal`, `steppedBackLocked` and `name` (`internal/bootstrap/crosscloud/custody.go`); `restorer.Assembling`, which steps over what is set aside |
 
-Abstractions, beside those above: the reasons a custodian does not vouch are one relation
-(`beyond`: the generation is after the sentinel's last word); the receipt, which names what the
-standby stepped back from, is not modelled.
+Abstractions, beside those above. The reasons a custodian does not vouch are one relation
+(`beyond`: the generation is after the sentinel's last word). In the code they are the
+findings of its checks (`found`): after the last word, within the quarantine, past the
+policy's bound on the age of the state, not dealt as the policy says, under another chip than
+the one pinned, not of the chain the custodian holds, a share that does not check. What a
+custodian could not check — a record the standby did not give, a chip maker that did not
+answer — is no finding, and no refusal comes of it: the model's custodian refuses on the
+sentinel's word and on nothing else, and so does the code's. A span is the life of a decision,
+as above: in the code a refusal is counted from the standby's answer to its handshake for as
+long as the refusal says its decision stays open, each custodian's by itself, and the key of
+the generation stepped back to is assembled only while as many refusals stand as send the
+standby back — which is what "in that span" comes to when every custodian's span is its own.
+Not modelled here: that a custodian has one word on a generation at the standby, its refusal
+in place of its share or its share in place of its refusal; the bound of eight generations;
+the receipt, which names what the standby stepped back from, and a custodian's check of that
+account against its policy and its own record. These are held by the package tests named
+below.
 
 | | Query | Reads |
 |---|---|---|
@@ -421,6 +435,28 @@ no custodian. With the custodians in it the tool does not finish — it had take
 twenty-four minutes when it was stopped — and a trace of some of the processes of a system is
 a trace of all of them, so the attack it finds is an attack on the whole. Its L2 is true for
 that reason alone: with no custodian in the second span nothing is released there.
+
+Beside the models, the code's own rules are held by tests. At the standby: two refusals and
+the generation before, with what was held of the newer erased and the account of it in what
+the key is delivered with (`TestStepBack_TwoRefusalsAndTheGenerationBefore`); one custodian,
+however often it refuses, is counted once, and an assembled key is not stepped back from
+(`TestStepBack_OneCustodianDoesNotSendItBack`); a refusal is of a custodian of the policy, for
+this TEE, in a handshake the standby answered and nothing has used, of the key named in it
+(`TestStepBack_WhatARefusalIsHeldTo`); it lives as long as its decision, and the key of the
+generation stepped back to is assembled only while the step back stands
+(`TestStepBack_ARefusalLivesAsLongAsItsDecision`); a custodian has one word on a generation
+(`TestStepBack_OneWordOfACustodianOnAGeneration`); no further than a receipt names
+(`TestStepBack_NoFurtherThanAReceiptNames`). At the custodians: under a quarantine the newest
+generation older than it is restored, and a generation sealed under the sentinel's key after
+its last word does not hold the failover
+(`TestCustodians_UnderAQuarantineTheNewestGenerationOlderThanItIsRestored`,
+`TestCustodians_AGenerationSealedAfterTheSentinelsLastWordDoesNotHoldTheFailover`); one
+custodian's refusal sends the standby nowhere
+(`TestCustodians_AShareThatDoesNotCheckIsReportedAndTheOthersGiveTheKey`); what a custodian
+found is told apart from what it could not check (`TestCustodians_WhatAGenerationIsHeldTo`,
+`TestCustodians_AGenerationThatCouldNotBeCheckedIsComeBackTo`); and a receipt's account of a
+step back is held to the policy and to the custodian's own record
+(`TestCustodians_WhatAReceiptsAccountOfAStepBackIsHeldTo`).
 
 ## The word of a custodian: what is modelled, and where it is in ADR 0042
 

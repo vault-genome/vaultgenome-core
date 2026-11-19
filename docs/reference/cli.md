@@ -147,8 +147,16 @@ ENDPOINTS
     GET  /v1/genome/receipt?key_id=ID
                                   — a completed restore's receipt, signed
                                     with this TEE's Evidence
-    GET  /v1/crosscloud/custody   — (custody section) the custodians, and
-                                    where each key taken in shares stands
+    GET  /v1/crosscloud/custody   — (custody section) the custodians, where
+                                    each key taken in shares stands, and
+                                    the generations custodians refused
+    POST /v1/crosscloud/refusal   — (custody section) count a custodian's
+                                    signed refusal of the generation named
+                                    in its handshake
+    POST /v1/crosscloud/holding   — (custody section) answer a custodian's
+                                    signed question with the newest
+                                    generation held whole, under this
+                                    TEE's report
     GET  /v1/genome/outbox?name=FILE
                                   — (genome section) one of the sentinel's
                                     records or shares files held here

@@ -4,6 +4,7 @@
 package failover
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -170,6 +171,13 @@ type CustodyReport struct {
 	Sharing   string                 `json:"sharing,omitempty"`
 	Releases  []receipt.Release      `json:"releases,omitempty"`
 	Refused   []receipt.RefusedShare `json:"refused,omitempty"`
+	// SteppedBack are the generations the standby stepped back from, as
+	// its receipt names them, the newest first: each newer than the one
+	// restored, each refused by so many custodians that as many as the
+	// threshold could no longer release it, with their reasons (ADR 0042,
+	// decision 6). What was sealed after the generation restored is not
+	// in the restore.
+	SteppedBack []receipt.SteppedBack `json:"stepped_back,omitempty"`
 }
 
 // custodyFaultPayload is the JSON payload of a KindCustodyFault audit
@@ -353,11 +361,13 @@ func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Re
 		// Release, when there is a reason to come to the standby: at the
 		// start; whenever it says it is assembling another key than those
 		// this custodian has answered for; when it says it holds no share
-		// of this custodian's of the key it is assembling; and when it
-		// names no key at all. In the last two it was started again, and
-		// what it held is gone: a standby that names nothing names a key
-		// at its next handshake, and this custodian answers for that key
-		// anew, whichever it is.
+		// of this custodian's of the key it is assembling, or counts no
+		// refusal of this custodian's of the key it refused; and when it
+		// names no key at all. In those it was started again, and what it
+		// held is gone — or it has stepped back from the key it named
+		// (decision 6): a standby that names nothing names a key at its
+		// next handshake, and this custodian answers for that key anew,
+		// whichever it is.
 		if t != nil {
 			come, again := len(answered) == 0 && refused == "", bring{}
 			if !come && follow {
@@ -370,6 +380,12 @@ func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Re
 							come, again = true, bring{any: true}
 						}
 					case at.KeyID == refused:
+						// The standby still names the generation this custodian
+						// refused. Its refusal stands there, or the standby was
+						// started again and is told again.
+						if !at.Assembled && !at.CountsRefusal(refused, e.me.Index) && paced {
+							come, again = true, bring{any: true}
+						}
 					case !done:
 						come = true
 					case at.Lacks(e.me.Index) && paced:
@@ -405,13 +421,15 @@ func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Re
 					// The standby could not be reached, or holds nothing whole
 					// yet, or moved on between the handshake and the token.
 					last, wait = err, min(2*wait, 30*time.Second)
-				case errors.As(err, new(*notVouched)):
-					// Not this custodian's generation to release; it comes
-					// again when the standby names another.
-					var nv *notVouched
+				case errors.As(err, new(*kms.NotVouched)):
+					// Not this custodian's generation to release, and the
+					// standby has its word on it; it comes again when the
+					// standby names another.
+					var nv *kms.NotVouched
 					errors.As(err, &nv)
-					refused, last = nv.kid, err
-					e.log.Warn("no share released", slog.String("key_id", string(nv.kid)), slog.String("reason", nv.Error()))
+					refused, last = nv.KeyID, err
+					e.log.Warn("no share released: this custodian refused the generation, and told the standby", slog.String("key_id", string(nv.KeyID)),
+						slog.String("refusal_id", string(res.RefusalID)), slog.String("reason", nv.Error()))
 				default:
 					return rep.fail(err), err // the operator's stop, a standby that does not attest: final
 				}
@@ -428,9 +446,14 @@ func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Re
 			rep.Genome = e.genomeOf(v)
 			rep.Restore = restoreReport(*confirmed, p.RequireGate)
 			rep.Custody.ShareUsed, rep.Custody.Sharing = confirmed.ShareUsed, rc.Custody.Sharing
-			rep.Custody.Releases, rep.Custody.Refused = rc.Custody.Releases, rc.Custody.Refused
+			rep.Custody.Releases, rep.Custody.Refused, rep.Custody.SteppedBack = rc.Custody.Releases, rc.Custody.Refused, rc.Custody.SteppedBack
 			rep.Status = StatusRestored
 			attrs := []any{slog.Bool("share_used", *confirmed.ShareUsed)}
+			if n := len(rc.Custody.SteppedBack); n > 0 {
+				// The newest it stepped back from is the newest it held whole.
+				e.log.Warn("the standby stepped back: the generation restored is not the newest it held whole", slog.Int("stepped_back", n),
+					slog.Uint64("restored_generation", rc.Generation), slog.Uint64("newest_held_whole", rc.Custody.SteppedBack[0].Generation))
+			}
 			if _, now := answered[ids.KeyID(v.rec.KeyID)]; now && t != nil && rep.Release != nil {
 				// The times of a failover this run saw from its trigger on.
 				rep.Timing = timing(*t, Choice{Record: v.rec, RPO: t.At.Sub(v.rec.SealedAt)}, rep.Release.AuthorizedAt, *confirmed)
@@ -497,21 +520,6 @@ func (e *Executor) closeDecision(open OpenDecision, reason string) error {
 	return nil
 }
 
-// notVouched is the reason this custodian releases no share of a key the
-// standby is assembling: the generation does not pass its checks. It is a
-// finding (found), and what the custodian tells the standby is its word
-// on that generation. A generation the custodian could not hold to its
-// checks is no such thing (vouch).
-type notVouched struct {
-	kid ids.KeyID
-	why error
-}
-
-func (n *notVouched) Error() string {
-	return fmt.Sprintf("custodian does not vouch for key %s: %v", n.kid, n.why)
-}
-func (n *notVouched) Unwrap() error { return n.why }
-
 // found marks what a custodian found when it held a generation to its
 // checks: a reason that rests on what it holds under the sentinel's key,
 // the chips the policy pins, the operator's policy and its own keys. What
@@ -572,8 +580,23 @@ func (e *Executor) releaseShare(ctx context.Context, open OpenDecision, t Trigge
 	case reason == nil:
 		v.share.Plaintext = nil
 		return v, res, nil
-	case errors.Is(reason, errReleased) || errors.As(reason, new(*notVouched)):
+	case errors.Is(reason, errReleased):
 		return vouched{}, res, reason
+	case errors.As(reason, new(*kms.NotVouched)) && res.RefusalID != "":
+		// This custodian's word on the generation, and the standby has it:
+		// the coordinator's own refusal, which carries that word. What the
+		// word rests on does not decide how the run goes on from here.
+		return vouched{}, res, err
+	case errors.As(reason, new(*kms.NotVouched)) && shared_errors.Is(err, shared_errors.CategoryOperational):
+		// Its word did not reach the standby, or its decision has run out:
+		// the standby counts nothing, and the custodian comes again.
+		return vouched{}, res, err
+	case errors.As(reason, new(*kms.NotVouched)):
+		// Its word could not be put on its own record, or signed: nothing
+		// was said to the standby, and this run does not go on as if it
+		// had been.
+		return vouched{}, res, shared_errors.Integrity(shared_errors.CodeFieldValueInvalid,
+			fmt.Sprintf("failover: custodian %d found key %s wanting and could not tell the standby so: %v", e.me.Index, named, err), nil)
 	}
 	// The generation could not be held to this custodian's checks: no word
 	// on it, and another try.
@@ -618,6 +641,7 @@ func (e *Executor) confirmReleased(ctx context.Context, open OpenDecision, answe
 			res, err := e.cfg.Coordinator.ConfirmRestore(ctx, kms.ConfirmRequest{
 				Release: rel, DestinationEndpoint: e.cfg.Policy.Standby.Endpoint, KeyID: kid,
 				Expect: &v.expected, RequireGate: e.cfg.Policy.RequireGate, Own: e.ownRelease(open, events, all, kid),
+				SteppedBack: e.steppedBack(open, events, rel.DestinationMeasurement),
 			})
 			switch {
 			case err == nil:
@@ -657,7 +681,6 @@ func (e *Executor) confirmReleased(ctx context.Context, open OpenDecision, answe
 // failover decided now: the standby holds a restore from another alarm,
 // and moving to it takes the operator.
 func (e *Executor) ownRelease(open OpenDecision, events []audit_event.AuditEvent, all []kms.AuthorizedRelease, kid ids.KeyID) func(receipt.Release) (kms.AuthorizedRelease, error) {
-	p := e.cfg.Policy
 	return func(named receipt.Release) (kms.AuthorizedRelease, error) {
 		var own *kms.AuthorizedRelease
 		for i := range all {
@@ -672,19 +695,93 @@ func (e *Executor) ownRelease(open OpenDecision, events []audit_event.AuditEvent
 		case own.DecisionID == open.DecisionID:
 			return *own, nil
 		}
-		earlier, ok, err := decisionOnRecord(p, events, own.DecisionID)
-		switch {
-		case err != nil:
-			return kms.AuthorizedRelease{}, err
-		case !ok:
-			return kms.AuthorizedRelease{}, fmt.Errorf("it was made under decision %s, which is no failover decision of policy serial %d on this custodian's log", own.DecisionID, p.Serial)
-		}
-		life := p.Custody.DecisionLife()
-		if apart := open.TriggerAt.Sub(earlier.TriggerAt); apart > life || apart < -life {
-			return kms.AuthorizedRelease{}, fmt.Errorf("it was made under decision %s, taken on the sentinel's word of %s; the decision being carried out, %s, was taken on the sentinel's word of %s — %s apart by the sentinel's own clock, and a decision lives %s: the two are about two alarms, and what the standby restored on the first is no restore of this failover. The standby holds key %s from the earlier alarm; moving to it takes a new policy (ADR 0042, decision 5)",
-				own.DecisionID, earlier.TriggerAt.Format(time.RFC3339), open.DecisionID, open.TriggerAt.Format(time.RFC3339), apart.Round(time.Second), life, kid)
+		if err := e.oneAlarm(open, events, own.DecisionID); err != nil {
+			return kms.AuthorizedRelease{}, fmt.Errorf("%w, and what the standby restored on the first is no restore of this failover. The standby holds key %s from the earlier alarm; moving to it takes a new policy (ADR 0042, decision 5)", err, kid)
 		}
 		return *own, nil
+	}
+}
+
+// oneAlarm says why an earlier decision of this custodian's is not about
+// the alarm the open one is about, or nil: the sentinel's word the open
+// decision was taken on lies, by the sentinel's own clock, no further
+// from the word the earlier one was taken on than a decision lives.
+func (e *Executor) oneAlarm(open OpenDecision, events []audit_event.AuditEvent, decision ids.DecisionID) error {
+	p := e.cfg.Policy
+	earlier, ok, err := decisionOnRecord(p, events, decision)
+	switch {
+	case err != nil:
+		return err
+	case !ok:
+		return fmt.Errorf("it was made under decision %s, which is no failover decision of policy serial %d on this custodian's log", decision, p.Serial)
+	}
+	life := p.Custody.DecisionLife()
+	if apart := open.TriggerAt.Sub(earlier.TriggerAt); apart > life || apart < -life {
+		return fmt.Errorf("it was made under decision %s, taken on the sentinel's word of %s; the decision being carried out, %s, was taken on the sentinel's word of %s — %s apart by the sentinel's own clock, and a decision lives %s: the two are about two alarms",
+			decision, earlier.TriggerAt.Format(time.RFC3339), open.DecisionID, open.TriggerAt.Format(time.RFC3339), apart.Round(time.Second), life)
+	}
+	return nil
+}
+
+// steppedBack holds what the standby's receipt says of the generations it
+// stepped back from (ADR 0042, decision 6) to what this custodian knows
+// (kms.ConfirmRequest). By its policy: every such generation is refused
+// by as many custodians as send a standby back — so many that fewer than
+// the threshold are left to release it — and each of them is a custodian
+// the policy names, under the index and the signing key it gives it. By
+// its own record: a refusal the receipt names as this custodian's is one
+// its log holds — that refusal, of that generation, given in that
+// handshake to the TEE that signed the receipt — under a decision that is
+// this failover's: the open one, or an earlier one of its own about the
+// same alarm.
+func (e *Executor) steppedBack(open OpenDecision, events []audit_event.AuditEvent, measurement []byte) func([]receipt.SteppedBack) error {
+	p := e.cfg.Policy
+	return func(back []receipt.SteppedBack) error {
+		recorded, err := kms.RecordedRefusals(events)
+		if err != nil {
+			return err
+		}
+		named := map[uint32]string{}
+		for _, m := range p.Custody.Custodians {
+			named[m.Index] = m.SigningKeyID
+		}
+		need := len(p.Custody.Custodians) - p.Custody.Threshold + 1
+		for _, sb := range back {
+			if len(sb.Refusals) < need {
+				return fmt.Errorf("generation %d (key %s) is named as stepped back from on %d refusals; under the policy's custody of %d of %d it takes %d to send the standby back",
+					sb.Generation, sb.KeyID, len(sb.Refusals), p.Custody.Threshold, len(p.Custody.Custodians), need)
+			}
+			for _, f := range sb.Refusals {
+				switch kid, ok := named[f.Index]; {
+				case !ok:
+					return fmt.Errorf("generation %d: a refusal under index %d, and the policy names no custodian of that index", sb.Generation, f.Index)
+				case kid != f.Custodian:
+					return fmt.Errorf("generation %d: a refusal under index %d by %q; the policy's custodian %d signs under %q", sb.Generation, f.Index, f.Custodian, f.Index, kid)
+				case f.Index != e.me.Index:
+					continue // another custodian's: the standby's TEE signs for what it counted
+				}
+				var own *kms.RecordedRefusal
+				for i := range recorded {
+					r := &recorded[i]
+					if string(r.RefusalID) == f.RefusalID && string(r.RequestID) == f.RequestID && string(r.DecisionID) == f.DecisionID && string(r.KeyID) == sb.KeyID {
+						own = r
+					}
+				}
+				switch {
+				case own == nil:
+					return fmt.Errorf("generation %d: the receipt names a refusal of this custodian's (refusal %s, request %s, decision %s), and its audit log records no such refusal of key %s",
+						sb.Generation, f.RefusalID, f.RequestID, f.DecisionID, sb.KeyID)
+				case !bytes.Equal(own.DestinationMeasurement, measurement):
+					return fmt.Errorf("generation %d: refusal %s of this custodian's was given to %s %x; the receipt is signed by TEE measurement %x",
+						sb.Generation, f.RefusalID, own.DestinationKind, own.DestinationMeasurement, measurement)
+				case own.DecisionID != open.DecisionID:
+					if err := e.oneAlarm(open, events, own.DecisionID); err != nil {
+						return fmt.Errorf("generation %d: refusal %s of this custodian's: %w, and what the standby stepped back on at the first is no part of this failover", sb.Generation, f.RefusalID, err)
+					}
+				}
+			}
+		}
+		return nil
 	}
 }
 
@@ -730,16 +827,18 @@ func (e *Executor) expect(v *vouched) {
 // share valid. A copy that is behind is first brought up from the
 // standby's.
 //
-// An error is of one of two kinds. A *notVouched is what the custodian
-// found: the generation does not pass, and that is its word on it. Any
-// other is that it could not find out — the standby did not give a
-// record, a file could not be read, the maker of a chip did not answer —
-// and is no word on the generation: nothing is released and nothing is
-// refused, and the custodian comes again.
+// An error is of one of two kinds. A *kms.NotVouched is what the custodian
+// found: the generation does not pass, and that is its word on it — which
+// it gives the standby under its signature, so that a generation enough
+// custodians refuse does not keep an older one from being restored
+// (decision 6). Any other is that it could not find out — the standby did
+// not give a record, a file could not be read, the maker of a chip did not
+// answer — and is no word on the generation: nothing is released and
+// nothing is refused, and the custodian comes again.
 func (e *Executor) vouch(ctx context.Context, t Trigger, kid ids.KeyID) (vouched, error) {
 	v, err := e.hold(ctx, t, kid)
 	if errors.As(err, new(found)) {
-		return vouched{}, &notVouched{kid: kid, why: err}
+		return vouched{}, &kms.NotVouched{KeyID: kid, Index: e.me.Index, Why: err}
 	}
 	return v, err
 }

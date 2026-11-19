@@ -15,6 +15,7 @@ import (
 
 	cchr "github.com/vault-genome/vaultgenome-core/internal/contracts/cross_cloud_handshake_request"
 	krt "github.com/vault-genome/vaultgenome-core/internal/contracts/key_release_token"
+	rr "github.com/vault-genome/vaultgenome-core/internal/contracts/release_refusal"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 )
@@ -28,6 +29,12 @@ import (
 //	                               recipient_public_key}.
 //	POST /v1/crosscloud/token     — accepts a KeyReleaseToken,
 //	                               returns {registered: int}.
+//	POST /v1/crosscloud/refusal   — on a destination that takes a genome
+//	                               key in custodians' shares (ADR 0042,
+//	                               decision 6): a custodian's signed
+//	                               refusal of the generation named in its
+//	                               handshake; returns {counted: int,
+//	                               stepped_back: bool}.
 //	GET  /v1/crosscloud/custody   — on a destination that takes a genome
 //	                               key in custodians' shares (ADR 0042):
 //	                               the custodians, and for each key the
@@ -92,6 +99,7 @@ func (h *HTTPHandler) Routes() map[string]http.HandlerFunc {
 	return map[string]http.HandlerFunc{
 		"/v1/crosscloud/handshake": h.HandleHandshake,
 		"/v1/crosscloud/token":     h.HandleToken,
+		"/v1/crosscloud/refusal":   h.HandleRefusal,
 		"/v1/crosscloud/custody":   h.HandleCustody,
 		"/v1/crosscloud/holding":   h.HandleHolding,
 	}
@@ -263,6 +271,57 @@ func (h *HTTPHandler) HandleToken(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, struct {
 		Registered int `json:"registered"`
 	}{Registered: registered})
+}
+
+// HandleRefusal services POST /v1/crosscloud/refusal.
+func (h *HTTPHandler) HandleRefusal(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeMethodNotAllowed(w, http.MethodPost)
+		return
+	}
+	if !h.checkBearer(r) {
+		writeClassifiedError(w, http.StatusUnauthorized, shared_errors.Authority(
+			shared_errors.CodeAttestationDenied,
+			"crosscloud.HandleRefusal: bearer token missing or invalid",
+			nil,
+		))
+		return
+	}
+	body, err := readBody(r)
+	if err != nil {
+		writeClassifiedError(w, http.StatusBadRequest, err)
+		return
+	}
+	var refusal rr.ReleaseRefusal
+	if err := json.Unmarshal(body, &refusal); err != nil {
+		writeClassifiedError(w, http.StatusBadRequest, shared_errors.Structural(
+			shared_errors.CodeFieldValueInvalid,
+			"crosscloud.HandleRefusal: invalid JSON body",
+			err,
+		))
+		return
+	}
+	outcome, err := h.receiver.HandleKeyReleaseRefusal(refusal)
+	if err != nil {
+		h.log.Warn("crosscloud refusal not counted", slog.String("err", err.Error()))
+		writeClassifiedError(w, classifiedErrorStatus(err), err)
+		return
+	}
+	attrs := []any{
+		slog.String("refusal_id", logSafe(string(refusal.RefusalID))),
+		slog.String("request_id", logSafe(string(refusal.RequestID))),
+		slog.String("decision_id", logSafe(string(refusal.DecisionID))),
+		slog.String("key_id", logSafe(string(refusal.KeyID))),
+		slog.Uint64("custodian", uint64(refusal.Index)),
+		slog.String("reason", logSafe(refusal.Reason)),
+		slog.Int("counted", outcome.Counted),
+	}
+	if outcome.SteppedBack {
+		h.log.Warn("crosscloud refusal counted: this destination steps back from the generation, and names the one before at its next handshake", attrs...)
+	} else {
+		h.log.Info("crosscloud refusal counted", attrs...)
+	}
+	writeJSON(w, http.StatusOK, outcome)
 }
 
 func (h *HTTPHandler) checkBearer(r *http.Request) bool {

@@ -143,6 +143,47 @@ given release can still open.
   primary — two chains, each with custodians enough. Two sets of k among
   n share a member exactly when 2k is more than n. Found while the life
   of a decision was built; no policy of a release named custodians.
+- **The standby steps back from a generation the custodians refuse**
+  (ADR 0042, decision 6; step 9c). Under custodians the standby named the
+  newest generation it held whole and nothing else. When the custodians
+  did not vouch for that one, nothing was restored, though an older
+  generation they would have released was there: under any policy with a
+  quarantine, where the newest generation is sealed within it by design;
+  and when a generation sealed under a stolen sentinel key after the
+  sentinel's last word reached the standby's copy of the outbox. One
+  authority chooses the newest generation that passes; custodians now do
+  too:
+  - A custodian that found the generation named wanting tells the
+    standby so: a refusal (the contract `release_refusal`, schema version
+    1) under its signing key, given in its own handshake — it names the request, the
+    key the standby made for it, the generation, the reason and how long
+    its decision stays open — and on its own log first
+    (`KEY_RELEASE_DENIED` with a `refusal_id`). `POST
+    /v1/crosscloud/refusal` on the standby.
+  - The standby counts a refusal as it keeps a share: one for a
+    custodian, for the life of that custodian's decision; a custodian has
+    one word on a generation, a share or a refusal. On the refusals of
+    n − k + 1 custodians — two of three — it erases what it holds of that
+    generation and names the newest it holds whole before it. One
+    custodian sends it nowhere. The key of the generation it stepped
+    back to is assembled only while those refusals stand; it steps back
+    from eight generations at most.
+  - The receipt names every generation stepped back from, with the
+    refusals (`custody.stepped_back`; a receipt of a standby that stepped
+    back from nothing is to the byte what it was). A custodian that
+    confirms it holds that account to its policy and to its own record,
+    and its report says what was left out of the restore.
+  - `GET /v1/crosscloud/custody` shows the refusals that stand and what
+    was stepped back from. A custodian whose refusal a restarted standby
+    no longer counts gives it again.
+  - A reason in a receipt is cut between two characters. Until now one
+    longer than a receipt carries could be cut inside a character, and
+    the receipt was then refused when it was read back.
+
+  Seen on the release binaries (`test/integration`): under a quarantine
+  two custodians refuse the newest generation and the standby restores
+  the one before. Found by reading the code of step 9a; no release named
+  custodians.
 - **The life of a custodian's decision, and the standby that steps back,
   modelled before they are built** (ADR 0042, decisions 5 and 6; steps 9b
   and 9c): seven more models and forty-one verdicts (`formal/README.md`,

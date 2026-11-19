@@ -506,9 +506,20 @@ func (r *Restorer) scan() map[string]string {
 // the policy pins is for each custodian to hold it to, as it holds every
 // generation it releases a share of.
 func (r *Restorer) Whole(sentinelKey crypto.SuitePublicKey) (sentinel.WholeGeneration, bool, error) {
+	whole, ok, _, err := r.whole(sentinelKey, nil)
+	return whole, ok, err
+}
+
+// whole is Whole with the generations a destination has stepped back from
+// (ADR 0042, decision 6) stepped over: setAside is asked of each
+// generation that is held whole, the newest first, and one it sets aside
+// is not the answer — the newest held whole before it is. It also says
+// how many were stepped over. A nil setAside sets none aside.
+func (r *Restorer) whole(sentinelKey crypto.SuitePublicKey, setAside func(ids.KeyID) bool) (sentinel.WholeGeneration, bool, int, error) {
+	over := 0
 	chain, _, err := sentinel.ReadChain(r.cfg.BundleDir, sentinelKey)
 	if err != nil {
-		return sentinel.WholeGeneration{}, false, fmt.Errorf("restorer: %w", err)
+		return sentinel.WholeGeneration{}, false, over, fmt.Errorf("restorer: %w", err)
 	}
 	held := r.scan()
 	for i := len(chain) - 1; i >= 0; i-- {
@@ -534,20 +545,31 @@ func (r *Restorer) Whole(sentinelKey crypto.SuitePublicKey) (sentinel.WholeGener
 			}
 			continue
 		}
-		return sentinel.WholeGeneration{Generation: rec.Generation, KeyID: rec.KeyID, BundleSHA256: rec.BundleSHA256}, true, nil
+		if setAside != nil && setAside(ids.KeyID(rec.KeyID)) {
+			over++
+			continue
+		}
+		return sentinel.WholeGeneration{Generation: rec.Generation, KeyID: rec.KeyID, BundleSHA256: rec.BundleSHA256}, true, over, nil
 	}
-	return sentinel.WholeGeneration{}, false, nil
+	return sentinel.WholeGeneration{}, false, over, nil
 }
 
 // Assembling returns the key of the newest generation this destination
-// holds whole (Whole): what it tells every custodian, under its TEE's
-// quote, that it is assembling. An error when it holds none.
-func (r *Restorer) Assembling(sentinelKey crypto.SuitePublicKey) (ids.KeyID, error) {
-	whole, ok, err := r.Whole(sentinelKey)
-	if err != nil {
+// holds whole (Whole) and has not stepped back from: what it tells every
+// custodian, under its TEE's quote, that it is assembling. setAside says
+// which generations it has stepped back from — those so many custodians
+// have refused that as many as the threshold can no longer release them
+// (ADR 0042, decision 6); it is asked only of generations held whole, the
+// newest first, and nil sets none aside. An error when no generation is
+// left to name.
+func (r *Restorer) Assembling(sentinelKey crypto.SuitePublicKey, setAside func(ids.KeyID) bool) (ids.KeyID, error) {
+	whole, ok, over, err := r.whole(sentinelKey, setAside)
+	switch {
+	case err != nil:
 		return "", err
-	}
-	if !ok {
+	case !ok && over > 0:
+		return "", fmt.Errorf("restorer: %s holds %d generations whole, and this destination has stepped back from each: the custodians' refusals stand, and nothing it holds whole is older", r.cfg.BundleDir, over)
+	case !ok:
 		return "", fmt.Errorf("restorer: %s holds no generation whole: a bundle with the digest its seal record names, that record under the policy's sentinel key, and its shares", r.cfg.BundleDir)
 	}
 	return ids.KeyID(whole.KeyID), nil

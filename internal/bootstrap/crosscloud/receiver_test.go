@@ -16,6 +16,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	cchr "github.com/vault-genome/vaultgenome-core/internal/contracts/cross_cloud_handshake_request"
 	krt "github.com/vault-genome/vaultgenome-core/internal/contracts/key_release_token"
+	rr "github.com/vault-genome/vaultgenome-core/internal/contracts/release_refusal"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
@@ -761,6 +762,11 @@ func (t *receiverBackedTransport) SendKeyReleaseToken(
 	tok krt.KeyReleaseToken,
 ) error {
 	_, err := t.receiver.HandleKeyReleaseToken(tok)
+	return err
+}
+
+func (t *receiverBackedTransport) SendKeyReleaseRefusal(_ context.Context, _ string, refusal rr.ReleaseRefusal) error {
+	_, err := t.receiver.HandleKeyReleaseRefusal(refusal)
 	return err
 }
 

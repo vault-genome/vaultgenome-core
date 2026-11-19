@@ -98,6 +98,59 @@ func TestConfirmRestore_OfAShareThatGaveTheKey(t *testing.T) {
 	require.Equal(t, d.cm.ID(), p.Custody.Sharing)
 }
 
+// A destination that stepped back says so in its receipt, and what it
+// says is held to what the custodian that confirms knows — its policy and
+// its own record — by the request's SteppedBack. A receipt that names a
+// step back is not confirmed by a request that was given nothing to hold
+// it to, nor when what it was given refuses; confirmed, the account is on
+// the custodian's record with the rest.
+func TestConfirmRestore_OfADestinationThatSteppedBack(t *testing.T) {
+	t.Parallel()
+	f := makeFixture(t)
+	d := deal(t, "genome-aaaaaaaaaaaa-g1-bbbbbbbbbbbb")
+	rel := releasedShare(t, f, d, 2)
+	back := []receipt.SteppedBack{{KeyID: "genome-aaaaaaaaaaaa-g2-cccccccccccc", Generation: 2, Refusals: []receipt.Refusal{
+		{Index: 1, Custodian: "custodian-1", DecisionID: "dec-other-1", RequestID: "req-other-1a", RefusalID: "ref-1", Reason: "sealed after the cutoff"},
+		{Index: 2, Custodian: string(f.coord.signingKID), DecisionID: string(rel.DecisionID), RequestID: "xcc-req-0000", RefusalID: "ref-2", Reason: "sealed after the cutoff"},
+	}}}
+	rc := receiptOfShares(rel, d, another(1), own(f, rel, 2))
+	rc.Custody.SteppedBack = back
+	f.coord.receipts = &fakeReceipts{signed: sign(t, rc, f.destProducer)}
+	req := ConfirmRequest{Release: rel, DestinationEndpoint: "https://dest", KeyID: d.keyID, Expect: expected()}
+	before := len(f.auditChain.events)
+
+	_, err := f.coord.ConfirmRestore(context.Background(), req)
+	require.ErrorContains(t, err, "stepped back from 1 generations to this one, and this confirmation was given nothing to hold that to")
+	require.True(t, shared_errors.Is(err, shared_errors.CategoryIntegrity), "%v", err)
+
+	var asked []receipt.SteppedBack
+	req.SteppedBack = func(b []receipt.SteppedBack) error {
+		asked = b
+		return errors.New("this custodian's audit log records no refusal ref-2")
+	}
+	_, err = f.coord.ConfirmRestore(context.Background(), req)
+	require.ErrorContains(t, err, "what the receipt says of the generations the destination stepped back from")
+	require.ErrorContains(t, err, "records no refusal ref-2")
+	require.True(t, shared_errors.Is(err, shared_errors.CategoryIntegrity), "%v", err)
+	require.Equal(t, back, asked)
+	require.Len(t, f.auditChain.events, before, "nothing is recorded for a receipt that is refused")
+
+	req.SteppedBack = func([]receipt.SteppedBack) error { return nil }
+	res, err := f.coord.ConfirmRestore(context.Background(), req)
+	require.NoError(t, err)
+	require.True(t, *res.ShareUsed)
+	require.Equal(t, back, res.Receipt.Custody.SteppedBack)
+	var p restoreConfirmedPayload
+	require.NoError(t, json.Unmarshal(f.auditChain.events[len(f.auditChain.events)-1].Payload, &p))
+	require.Equal(t, back, p.Custody.SteppedBack, "what the destination stepped back from is on the custodian's record")
+
+	// A receipt that names none asks nothing of it.
+	f.coord.receipts = &fakeReceipts{signed: sign(t, receiptOfShares(rel, d, another(1), own(f, rel, 2)), f.destProducer)}
+	req.SteppedBack = func([]receipt.SteppedBack) error { t.Fatal("asked of a receipt that names no step back"); return nil }
+	_, err = f.coord.ConfirmRestore(context.Background(), req)
+	require.NoError(t, err)
+}
+
 // A key needs as many shares as its threshold. With three custodians
 // alive, one of them finds the key assembled from the other two: the
 // restore is the one it released its share for — the same chip, the same
@@ -423,6 +476,20 @@ func TestHTTPTransport_ReadsTheStandby(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, at.KeyID, "a standby that has named no key yet")
 	require.False(t, at.Lacks(2), "and so lacks no share of one")
+	// Whose refusals stand with it, generation by generation: it has
+	// stepped back from g3, on the refusals of custodians one and three,
+	// and names g2, which custodian three has refused as well.
+	custody = `{"threshold":2,"assembling":"genome-cccccccccccc-g2-dddddddddddd","keys":[],"refused":[
+		{"key_id":"genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb","stepped_back":true,"refusals":[{"index":1,"custodian":"custodian-1","reason":"sealed late"},{"index":3}]},
+		{"key_id":"genome-cccccccccccc-g2-dddddddddddd","refusals":[{"index":3}]}]}`
+	at, err = tr.FetchAssembling(ctx, srv.URL)
+	require.NoError(t, err)
+	require.Equal(t, Assembling{KeyID: "genome-cccccccccccc-g2-dddddddddddd", Refused: map[ids.KeyID][]uint32{kid: {1, 3}, "genome-cccccccccccc-g2-dddddddddddd": {3}}}, at)
+	require.True(t, at.CountsRefusal(kid, 1))
+	require.True(t, at.CountsRefusal("genome-cccccccccccc-g2-dddddddddddd", 3))
+	require.False(t, at.CountsRefusal(kid, 2), "a custodian whose refusal is not there")
+	require.False(t, at.CountsRefusal("genome-cccccccccccc-g2-dddddddddddd", 1))
+	require.False(t, Assembling{}.CountsRefusal(kid, 1))
 	custody = `{"assembling":`
 	_, err = tr.FetchAssembling(ctx, srv.URL)
 	require.ErrorContains(t, err, "does not decode")

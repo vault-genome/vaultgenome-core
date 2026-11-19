@@ -162,6 +162,15 @@ type ConfirmRequest struct {
 	// the share it used came by. What Own returns is held to the receipt in
 	// every part, as Release is. Nil: only Release counts.
 	Own func(named receipt.Release) (AuthorizedRelease, error)
+
+	// SteppedBack, with a Release of a share, holds what the receipt says
+	// of the generations the destination stepped back from (ADR 0042,
+	// decision 6) to what this authority knows: its policy — how many
+	// custodians send a destination back, and who they are — and its own
+	// record, for a refusal the receipt names as its own. An error refuses
+	// the receipt. A receipt that names a step back is refused when
+	// SteppedBack is nil: nothing was given to hold it to.
+	SteppedBack func(back []receipt.SteppedBack) error
 }
 
 // ConfirmResult is a confirmed restore.
@@ -386,7 +395,8 @@ func (c *Coordinator) ConfirmRestore(ctx context.Context, req ConfirmRequest) (C
 // shareConfirmed holds the receipt of a key assembled from shares to this
 // authority's recorded release of its share. The sharing must be the one
 // the share was of: its scheme, its threshold and the ID of its
-// commitments. A release the receipt names under this authority's index,
+// commitments. What it says of generations stepped back from is the
+// request's SteppedBack to hold. A release the receipt names under this authority's index,
 // or under its signing key, must be this authority's own in every part —
 // index, key, decision, request and token: the request's Release, or a
 // release its Own answers for, made to the TEE that signed the receipt
@@ -408,6 +418,16 @@ func (c *Coordinator) shareConfirmed(rc receipt.Receipt, measurement []byte, req
 		if m.got != m.want {
 			return nil, shared_errors.Integrity(shared_errors.CodeAttestationDenied,
 				fmt.Sprintf("kms.ConfirmRestore: receipt custody %s %q, the recorded release says %q", m.field, m.got, m.want), nil)
+		}
+	}
+	if len(cu.SteppedBack) > 0 {
+		if req.SteppedBack == nil {
+			return nil, shared_errors.Integrity(shared_errors.CodeAttestationDenied,
+				fmt.Sprintf("kms.ConfirmRestore: the receipt says the destination stepped back from %d generations to this one, and this confirmation was given nothing to hold that to", len(cu.SteppedBack)), nil)
+		}
+		if err := req.SteppedBack(cu.SteppedBack); err != nil {
+			return nil, shared_errors.Integrity(shared_errors.CodeAttestationDenied,
+				"kms.ConfirmRestore: what the receipt says of the generations the destination stepped back from", err)
 		}
 	}
 	is := func(r receipt.Release, own AuthorizedRelease) bool {

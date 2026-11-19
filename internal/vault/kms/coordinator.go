@@ -204,8 +204,11 @@ type CoordinationRequest struct {
 	// key it is assembling; once that Evidence has verified, Share is
 	// called with the key's ID and returns this custodian's share of that
 	// key, or the reason the custodian releases none: the generation has
-	// to pass the custodian's own checks. A request has KeysToRelease or
-	// Share, not both.
+	// to pass the custodian's own checks. A reason that is a *NotVouched
+	// is what the custodian found of the generation, and the destination
+	// is told so in a refusal under this authority's signature; any other
+	// is recorded and not sent. A request has KeysToRelease or Share, not
+	// both.
 	Share func(assembling ids.KeyID) (KeyMaterial, error)
 
 	// OpenFor, with a release of shares, says how much longer the
@@ -213,9 +216,10 @@ type CoordinationRequest struct {
 	// 0042, decision 5). It is asked once the destination's Evidence has
 	// verified and the share is chosen, and what it says — in whole
 	// milliseconds, counted down — goes into the token and onto the record:
-	// the destination keeps the share no longer. With no whole millisecond
-	// left no share is released. Required with a release of shares, and
-	// absent with one of keys.
+	// the destination keeps the share no longer. A refusal says it the
+	// same way, and is counted no longer. With no whole millisecond left
+	// no share is released and nothing is refused. Required with a
+	// release of shares, and absent with one of keys.
 	OpenFor func() time.Duration
 
 	// SessionID and ManifestID are propagated into audit events as
@@ -254,6 +258,11 @@ type CoordinationResult struct {
 	PolicyVersion     string
 	TokenID           ids.DecisionID
 	DispatchedAt      time.Time
+	// RefusalID is set when what the destination was given is not a token
+	// but a custodian's refusal of the key it is assembling (ADR 0042,
+	// decision 6): the refusal's ID, as this authority's log records it.
+	// CoordinateRestore then also returns the custodian's reason.
+	RefusalID ids.DecisionID
 }
 
 // --- Audit payload types -------------------------------------------
@@ -310,6 +319,31 @@ type keyReleaseDeniedPayload struct {
 	Reason                 string         `json:"reason"`
 	PolicyVersion          string         `json:"policy_version"`
 	DeniedAt               time.Time      `json:"denied_at"`
+
+	// A custodian that found the generation the destination is assembling
+	// wanting tells the destination so, in a refusal under its signature
+	// (ADR 0042, decision 6). The record of such a denial names that
+	// refusal: its ID, the key refused, the reason as the refusal carries
+	// it, the key the destination made for the handshake the refusal was
+	// given in, and how many more milliseconds the custodian's decision
+	// stayed open. It is made before the refusal is sent. Absent from
+	// every other denial: nothing was said to the destination.
+	RefusalID          ids.DecisionID `json:"refusal_id,omitempty"`
+	KeyID              ids.KeyID      `json:"key_id,omitempty"`
+	RefusalReason      string         `json:"refusal_reason,omitempty"`
+	RecipientKeySHA256 []byte         `json:"recipient_key_sha256,omitempty"`
+	DecisionOpenMillis int64          `json:"decision_open_ms,omitempty"`
+}
+
+// record puts a denial on this authority's log: what p says of it, under
+// the request's decision, destination and policy.
+func (c *Coordinator) record(req CoordinationRequest, requestID ids.RequestID, p keyReleaseDeniedPayload) (ids.AuditEventID, error) {
+	p.DecisionID, p.RequestID, p.DestinationKind, p.PolicyVersion = req.DecisionID, requestID, req.DestinationKind, c.policy.PolicyVersion()
+	payload, err := json.Marshal(p)
+	if err != nil {
+		return "", err
+	}
+	return c.auditChain.Emit(audit_event.KindKeyReleaseDenied, payload, req.SessionID, req.ManifestID, requestID)
 }
 
 // deny records a refused key release before the refusal is returned, so
@@ -317,20 +351,9 @@ type keyReleaseDeniedPayload struct {
 // refusal stands even if it cannot be recorded; the returned error then
 // says so as well.
 func (c *Coordinator) deny(req CoordinationRequest, requestID ids.RequestID, stage string, measurement []byte, refusal error) error {
-	payload, err := json.Marshal(keyReleaseDeniedPayload{
-		DecisionID:             req.DecisionID,
-		RequestID:              requestID,
-		DestinationKind:        req.DestinationKind,
-		DestinationMeasurement: measurement,
-		Stage:                  stage,
-		Reason:                 refusal.Error(),
-		PolicyVersion:          c.policy.PolicyVersion(),
-		DeniedAt:               c.clock.Now().UTC(),
-	})
-	if err == nil {
-		_, err = c.auditChain.Emit(audit_event.KindKeyReleaseDenied, payload, req.SessionID, req.ManifestID, requestID)
-	}
-	if err != nil {
+	if _, err := c.record(req, requestID, keyReleaseDeniedPayload{
+		DestinationMeasurement: measurement, Stage: stage, Reason: refusal.Error(), DeniedAt: c.clock.Now().UTC(),
+	}); err != nil {
 		return errors.Join(refusal, fmt.Errorf("kms.CoordinateRestore: recording the refusal failed: %w", err))
 	}
 	return refusal
@@ -585,11 +608,18 @@ func (c *Coordinator) CoordinateRestore(
 	}
 
 	// A custodian learns here which key the attested destination is
-	// assembling, and releases its share of that key or none.
+	// assembling, and releases its share of that key or none. What it
+	// found of the generation, when it found it wanting, it tells the
+	// destination in the same handshake.
 	if req.Share != nil {
 		attested := CoordinationResult{HandshakeRequestID: requestID, HandshakeAuditID: hsAuditID, AttestationAuditID: avAuditID, DestinationMeasurement: measurementBytes}
 		material, err := c.shareOf(req, hsResp.Assembling)
-		if err != nil {
+		var found *NotVouched
+		switch {
+		case errors.As(err, &found):
+			attested.RefusalID, err = c.refuse(ctx, req, requestID, measurementBytes, recipientKeyHash[:], hsResp.Assembling, found, err)
+			return attested, err
+		case err != nil:
 			return attested, c.deny(req, requestID, denialCustody, measurementBytes, err)
 		}
 		req.KeysToRelease = []KeyMaterial{material}

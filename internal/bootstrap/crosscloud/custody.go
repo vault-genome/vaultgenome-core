@@ -5,13 +5,15 @@ package crosscloud
 
 import (
 	"bytes"
+	"crypto/subtle"
 	"encoding/binary"
 	"fmt"
+	"slices"
 	"sort"
-	"strings"
 	"time"
 
 	krt "github.com/vault-genome/vaultgenome-core/internal/contracts/key_release_token"
+	rr "github.com/vault-genome/vaultgenome-core/internal/contracts/release_refusal"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
@@ -81,7 +83,13 @@ type Custody struct {
 	// dropped; once a key is assembled the name stays with it. An error
 	// refuses the handshake: there is nothing here to assemble. Nil: this
 	// destination names no key and takes the shares of any.
-	Assembling func() (ids.KeyID, error)
+	//
+	// setAside says of a generation held whole that this destination has
+	// stepped back from it: so many custodians have refused it that as
+	// many as the threshold can no longer release it. Such a generation is
+	// not named, and the newest held whole before it is. It is asked only
+	// of generations that are held whole, the newest first.
+	Assembling func(setAside func(ids.KeyID) bool) (ids.KeyID, error)
 
 	// Whole, when set, has this destination answer a custodian that asks
 	// what it holds whole (decision 9): the newest generation whose seal
@@ -161,6 +169,11 @@ func (c *Custody) checked() (*Custody, error) {
 	}
 	return out, nil
 }
+
+// sendsBack is how many custodians' refusals of a generation make this
+// destination step back from it: with that many refusing, fewer than the
+// threshold are left to release it. n − k + 1: two of three.
+func (c *Custody) sendsBack() int { return len(c.Custodians) - c.Threshold + 1 }
 
 // custodianOf returns the index of the custodian that signs under kid.
 // Without custody every key the resolver knows is the one authority's,
@@ -251,13 +264,20 @@ func (r *Receiver) HandleHoldingQuery(raw []byte) ([]byte, error) {
 // told what was assembled. When the name moves to another key, the shares
 // held for any other are dropped: they will not be needed, and a share
 // that came long ago does not hold the destination to an old generation.
+//
+// The key named is of the newest generation held whole that this
+// destination has not stepped back from (decision 6): one that so many
+// custodians have refused that as many as the threshold can no longer
+// release it is stepped over, for as long as those refusals stand. What
+// was stepped over on the way to the name is kept, with the refusals that
+// stood then, for the receipt of the key that is assembled under it. No
+// more generations are stepped over than a receipt can name.
 func (r *Receiver) name() (ids.KeyID, error) {
 	if r.custody == nil || r.custody.Assembling == nil {
 		return "", nil
 	}
-	now := r.clock.Now().UTC()
 	r.mu.Lock()
-	r.expireLocked(now)
+	r.expireLocked(r.clock.Now().UTC())
 	for _, kid := range r.assembling {
 		if r.assemblies[kid].done != nil {
 			r.mu.Unlock()
@@ -265,9 +285,23 @@ func (r *Receiver) name() (ids.KeyID, error) {
 		}
 	}
 	r.mu.Unlock()
-	kid, err := r.custody.Assembling()
-	if err == nil && !bundle.IsKeyID(string(kid)) {
+	var over []receipt.SteppedBack
+	kid, err := r.custody.Assembling(func(whole ids.KeyID) bool {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.expireLocked(r.clock.Now().UTC())
+		back, aside := r.steppedBackLocked(whole)
+		if aside {
+			over = append(over, back)
+		}
+		return aside
+	})
+	switch {
+	case err != nil:
+	case !bundle.IsKeyID(string(kid)):
 		err = fmt.Errorf("%q is not a genome key's ID", kid)
+	case len(over) > receipt.MaxSteppedBack:
+		err = fmt.Errorf("it has stepped back from %d generations, and steps back from no more than a receipt can name (%d): what is older than those is not assembled while the custodians' refusals stand", len(over), receipt.MaxSteppedBack)
 	}
 	if err != nil {
 		return "", shared_errors.Operational(shared_errors.CodeResourceExhausted,
@@ -286,7 +320,197 @@ func (r *Receiver) name() (ids.KeyID, error) {
 		}
 		r.assembling, r.named = nil, kid
 	}
+	r.back = over
 	return kid, nil
+}
+
+// countedRefusal is a custodian's refusal of a generation that stands
+// here: as a receipt names it, and until when.
+type countedRefusal struct {
+	rec receipt.Refusal
+	// until is when the custodian's decision is closed, by this
+	// destination's count: as for a share (keptUntil).
+	until time.Time
+}
+
+// steppedBackLocked says whether this destination has stepped back from
+// the generation whose key is kid — so many custodians' refusals of it
+// stand that as many as the threshold can no longer release it — and
+// returns those refusals as a receipt names them.
+func (r *Receiver) steppedBackLocked(kid ids.KeyID) (receipt.SteppedBack, bool) {
+	live := r.refusals[kid]
+	if len(live) < r.custody.sendsBack() {
+		return receipt.SteppedBack{}, false
+	}
+	generation, _ := bundle.GenerationOf(string(kid))
+	out := receipt.SteppedBack{KeyID: string(kid), Generation: generation}
+	for _, index := range sortedKeys(live) {
+		out.Refusals = append(out.Refusals, live[index].rec)
+	}
+	return out, true
+}
+
+// RefusalOutcome is what became of a custodian's refusal here.
+type RefusalOutcome struct {
+	// Counted is how many custodians' refusals of the generation stand
+	// now, this one among them.
+	Counted int `json:"counted"`
+	// SteppedBack: that many are enough. As many custodians as the
+	// threshold can no longer release the generation, and this destination
+	// names it no more while the refusals stand: its next handshake names
+	// the newest it holds whole before it.
+	SteppedBack bool `json:"stepped_back"`
+}
+
+// HandleKeyReleaseRefusal takes a custodian's refusal of the generation
+// this destination named in that custodian's handshake (ADR 0042,
+// decision 6). What it is held to before it counts:
+//
+//   - it is well formed, and signed by a custodian the operator's policy
+//     names, under that custodian's index;
+//   - it is for this TEE;
+//   - it was given in a handshake this destination answered and that
+//     nothing has used: it names the request, the decision the handshake
+//     was made under, and the key this destination made for it. The
+//     handshake is used up by it, as by a token;
+//   - it is of the key this destination named in that handshake.
+//
+// A refusal is counted as a share is kept: one for a custodian, until the
+// decision it was given under is closed — for as long as the refusal says
+// is left of it, counted from this destination's answer to the handshake,
+// and for no longer than the policy lets a decision live. A custodian's
+// later refusal of a generation takes the place of its earlier one, and
+// its refusal takes the place of a share of that generation it released
+// before: a custodian has one word on a generation.
+//
+// When the refusals that stand of the generation being assembled are as
+// many as leave fewer custodians than the threshold to release it, this
+// destination steps back: it erases the shares it holds of that
+// generation and names it no more while those refusals stand. Its next
+// handshake names the newest generation it holds whole before it. A key
+// that is assembled is not stepped back from.
+func (r *Receiver) HandleKeyReleaseRefusal(ref rr.ReleaseRefusal) (RefusalOutcome, error) {
+	const where = "crosscloud.HandleKeyReleaseRefusal"
+	if r.custody == nil || r.custody.Assembling == nil {
+		return RefusalOutcome{}, shared_errors.Authority(shared_errors.CodeAttestationDenied,
+			where+": this destination names no generation it is assembling from custodians' shares; it counts no refusals", nil)
+	}
+	if err := ref.Validate(); err != nil {
+		return RefusalOutcome{}, err
+	}
+	if err := ref.VerifySignature(r.sourceKeys); err != nil {
+		return RefusalOutcome{}, shared_errors.Integrity(shared_errors.CodeSignatureInvalid, where+": the custodian's signature is invalid", err)
+	}
+	if !bytes.Equal(ref.DestinationMeasurement, r.localMeasurement[:]) {
+		return RefusalOutcome{}, shared_errors.Integrity(shared_errors.CodeAttestationDenied,
+			where+": the refusal's DestinationMeasurement does not match the local TEE Measurement", nil)
+	}
+	custodian, err := r.custodianOf(ref.SigningKeyID, where)
+	if err != nil {
+		return RefusalOutcome{}, err
+	}
+	if ref.Index != custodian {
+		return RefusalOutcome{}, shared_errors.Integrity(shared_errors.CodeAttestationDenied,
+			fmt.Sprintf("%s: the refusal names index %d; the custodian that signed it has index %d", where, ref.Index, custodian), nil)
+	}
+	pk, err := r.take(ref.RequestID, ref.SigningKeyID, where, "refusal")
+	if err != nil {
+		return RefusalOutcome{}, err
+	}
+	zeroize(pk.priv)
+	switch {
+	case ref.DecisionID != pk.decisionID:
+		return RefusalOutcome{}, shared_errors.Integrity(shared_errors.CodeAttestationDenied,
+			fmt.Sprintf("%s: the refusal's decision %q does not match the handshake's decision %q", where, ref.DecisionID, pk.decisionID), nil)
+	case subtle.ConstantTimeCompare(ref.RecipientKeySHA256, pk.keySHA256[:]) != 1:
+		return RefusalOutcome{}, shared_errors.Integrity(shared_errors.CodeAttestationDenied,
+			fmt.Sprintf("%s: the refusal names another key than the one this destination made for the handshake of request %q", where, ref.RequestID), nil)
+	case ref.KeyID != pk.assembling:
+		return RefusalOutcome{}, shared_errors.Integrity(shared_errors.CodeAttestationDenied,
+			fmt.Sprintf("%s: the refusal is of key %q; in its handshake this destination said it is assembling %q", where, ref.KeyID, pk.assembling), nil)
+	}
+
+	now := r.clock.Now().UTC()
+	until := pk.answered.Add(min(time.Duration(ref.DecisionOpenMillis)*time.Millisecond, r.custody.ShareLife)).UTC()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.expireLocked(now)
+	if !now.Before(until) {
+		return RefusalOutcome{}, shared_errors.Operational(shared_errors.CodeResourceExhausted,
+			fmt.Sprintf("%s: the decision this refusal was given under is closed by this destination's count (%s after its answer to the handshake; the refusal gave it %s more): it is not counted, and the custodian's next decision brings its word again",
+				where, now.Sub(pk.answered).Round(time.Millisecond), time.Duration(ref.DecisionOpenMillis)*time.Millisecond), nil)
+	}
+	live := r.refusals[ref.KeyID]
+	if _, has := live[custodian]; !has && r.refusedKeysLocked(custodian) >= r.custody.MaxKeys {
+		return RefusalOutcome{}, shared_errors.Integrity(shared_errors.CodeAttestationDenied,
+			fmt.Sprintf("%s: custodian %d has refusals of %d generations here already; no more are counted from it", where, custodian, r.custody.MaxKeys), nil)
+	}
+	if live == nil {
+		live = map[uint32]*countedRefusal{}
+		r.refusals[ref.KeyID] = live
+	}
+	live[custodian] = &countedRefusal{until: until, rec: receipt.Refusal{
+		Index: custodian, Custodian: string(ref.SigningKeyID), DecisionID: string(ref.DecisionID), RequestID: string(ref.RequestID),
+		RefusalID: string(ref.RefusalID), Reason: oneLine(ref.Reason),
+	}}
+	out := RefusalOutcome{Counted: len(live)}
+	a := r.assemblies[ref.KeyID]
+	if a != nil && (a.done != nil || a.combining) {
+		// The key is assembled, or is being: it came of shares that were
+		// released, and a refusal that comes after them undoes none.
+		return out, nil
+	}
+	// A custodian has one word on a generation: its share of this one, if
+	// it released one before, is not kept beside its refusal.
+	if a != nil {
+		if h, has := a.held[custodian]; has {
+			zeroize(h.raw)
+			delete(a.held, custodian)
+		}
+	}
+	if ref.KeyID == r.named && len(live) >= r.custody.sendsBack() {
+		if a != nil {
+			for _, h := range a.held {
+				zeroize(h.raw)
+			}
+			delete(r.assemblies, ref.KeyID)
+			r.assembling = slices.DeleteFunc(r.assembling, func(k ids.KeyID) bool { return k == ref.KeyID })
+		}
+		r.named, out.SteppedBack = "", true
+	}
+	return out, nil
+}
+
+// stillSteppedBackLocked returns the generations this destination stepped
+// over when it named kid — those after it — each with the refusals that
+// stand of it now, and whether each is still one it has stepped back
+// from.
+func (r *Receiver) stillSteppedBackLocked(kid ids.KeyID) ([]receipt.SteppedBack, bool) {
+	generation, _ := bundle.GenerationOf(string(kid))
+	var over []receipt.SteppedBack
+	for _, b := range r.back {
+		if b.Generation <= generation {
+			continue
+		}
+		now, aside := r.steppedBackLocked(ids.KeyID(b.KeyID))
+		if !aside {
+			return nil, false
+		}
+		over = append(over, now)
+	}
+	return over, true
+}
+
+// refusedKeysLocked counts the generations the custodian has a refusal
+// standing here of.
+func (r *Receiver) refusedKeysLocked(custodian uint32) int {
+	n := 0
+	for _, live := range r.refusals {
+		if _, has := live[custodian]; has {
+			n++
+		}
+	}
+	return n
 }
 
 // assembly is one key on its way here in shares.
@@ -329,8 +553,9 @@ func (r *Receiver) keptUntil(token krt.KeyReleaseToken, pk *pendingKey) time.Tim
 	return pk.answered.Add(min(time.Duration(token.DecisionOpenMillis)*time.Millisecond, r.custody.ShareLife)).UTC()
 }
 
-// expireLocked erases every share whose decision is closed: a later
-// decision of that custodian's brings the share again.
+// expireLocked erases every share whose decision is closed, and counts no
+// more a refusal whose decision is: a later decision of that custodian's
+// brings its share, or its refusal, again.
 func (r *Receiver) expireLocked(now time.Time) {
 	for _, a := range r.assemblies {
 		if a.done != nil || a.combining {
@@ -341,6 +566,16 @@ func (r *Receiver) expireLocked(now time.Time) {
 				zeroize(h.raw)
 				delete(a.held, index)
 			}
+		}
+	}
+	for kid, live := range r.refusals {
+		for index, f := range live {
+			if !now.Before(f.until) {
+				delete(live, index)
+			}
+		}
+		if len(live) == 0 {
+			delete(r.refusals, kid)
 		}
 	}
 }
@@ -378,6 +613,12 @@ func (r *Receiver) takeShares(token krt.KeyReleaseToken, pk *pendingKey, custodi
 			case w.KeyID != pk.assembling:
 				return 0, shared_errors.Authority(shared_errors.CodeAttestationDenied,
 					fmt.Sprintf("crosscloud.HandleKeyReleaseToken: wrapped[%d] is a share of key %q; in this token's handshake the destination said it is assembling %q", i, w.KeyID, pk.assembling), nil)
+			case named.IsZero():
+				// It named this key in the token's handshake and names none
+				// now: it stepped back from it, or the step back it named
+				// it on no longer stands.
+				return 0, shared_errors.Authority(shared_errors.CodeAttestationDenied,
+					fmt.Sprintf("crosscloud.HandleKeyReleaseToken: this destination names no key at this moment — it has stepped back from key %q, or from what it named that key on; a share of it is no longer taken, and the next handshake says what is assembled", w.KeyID), nil)
 			case w.KeyID != named:
 				return 0, shared_errors.Authority(shared_errors.CodeAttestationDenied,
 					fmt.Sprintf("crosscloud.HandleKeyReleaseToken: this destination is now assembling key %q; a share of %q is no longer taken", named, w.KeyID), nil)
@@ -430,6 +671,13 @@ func (r *Receiver) takeShares(token krt.KeyReleaseToken, pk *pendingKey, custodi
 			zeroize(was.raw)
 		}
 		a.held[custodian] = &heldShare{sharing: e.sharing, cm: e.cm, raw: append([]byte(nil), e.raw...), release: release, until: until}
+		// And one word on a generation: its share takes the place of a
+		// refusal of that generation it gave before.
+		if live := r.refusals[e.keyID]; live != nil {
+			if delete(live, custodian); len(live) == 0 {
+				delete(r.refusals, e.keyID)
+			}
+		}
 	}
 	r.mu.Unlock()
 
@@ -611,6 +859,30 @@ func (r *Receiver) assemble(kid ids.KeyID) bool {
 			r.mu.Unlock()
 			return false
 		}
+		// The key of a generation this destination stepped back to is
+		// assembled only while the step back stands: while every newer
+		// generation it stepped over is still refused by as many custodians
+		// as send it back. Shares enough are not enough when one of those
+		// refusals has run out since the key was named: the decisions the
+		// step back rested on are no longer open together with those the
+		// shares came under. What is held of the key is then erased and the
+		// name given up, as at a step back: the next handshake names what
+		// is to be assembled now, and the custodians, who see that nothing
+		// is named, come again.
+		r.expireLocked(r.clock.Now().UTC())
+		over, stands := r.stillSteppedBackLocked(kid)
+		if !stands {
+			for _, h := range a.held {
+				zeroize(h.raw)
+			}
+			delete(r.assemblies, kid)
+			r.assembling = slices.DeleteFunc(r.assembling, func(k ids.KeyID) bool { return k == kid })
+			if r.named == kid {
+				r.named, r.back = "", nil
+			}
+			r.mu.Unlock()
+			return false
+		}
 		a.combining = true
 		cm := used[0].cm
 		raws := make([][]byte, len(used))
@@ -659,6 +931,9 @@ func (r *Receiver) assemble(kid ids.KeyID) bool {
 			delete(a.held, index)
 		}
 		done.Refused = append([]receipt.RefusedShare(nil), a.refused...)
+		// What this destination stepped back from on its way to the key,
+		// with the refusals that stood as its shares were combined.
+		done.SteppedBack = over
 		a.done = done
 		delivery := Delivery{KeyIDs: []ids.KeyID{kid}, At: r.clock.Now().UTC(), Custody: cloneCustody(done)}
 		r.mu.Unlock()
@@ -731,9 +1006,32 @@ type CustodyView struct {
 	Threshold  int             `json:"threshold"`
 	Custodians []CustodianView `json:"custodians"`
 	// Assembling is the key this destination last said it is assembling,
-	// when it names one.
+	// when it names one: none before its first handshake, and none from
+	// the moment it steps back from the one it named until its next.
 	Assembling string         `json:"assembling,omitempty"`
 	Keys       []AssemblyView `json:"keys"`
+	// Refused are the generations custodians have refused, the newest
+	// first, each with the refusals that stand of it (decision 6).
+	Refused []RefusedView `json:"refused,omitempty"`
+}
+
+// RefusedView is one generation custodians have refused.
+type RefusedView struct {
+	KeyID      string `json:"key_id"`
+	Generation uint64 `json:"generation"`
+	// SteppedBack: so many refusals stand that as many custodians as the
+	// threshold can no longer release the generation. This destination
+	// names it no more while they stand.
+	SteppedBack bool          `json:"stepped_back"`
+	Refusals    []RefusalView `json:"refusals"`
+}
+
+// RefusalView is one custodian's refusal that stands.
+type RefusalView struct {
+	receipt.Refusal
+	// CountedUntil is when the refusal is counted no more: when the
+	// decision it was given under is closed, by this destination's count.
+	CountedUntil time.Time `json:"counted_until"`
 }
 
 // CustodianView is one custodian the destination takes shares from.
@@ -804,6 +1102,18 @@ func (r *Receiver) CustodyView() (view CustodyView, ok bool) {
 		}
 		view.Keys = append(view.Keys, v)
 	}
+	for kid, live := range r.refusals {
+		generation, _ := bundle.GenerationOf(string(kid))
+		v := RefusedView{KeyID: string(kid), Generation: generation, SteppedBack: len(live) >= r.custody.sendsBack()}
+		for _, index := range sortedKeys(live) {
+			v.Refusals = append(v.Refusals, RefusalView{Refusal: live[index].rec, CountedUntil: live[index].until})
+		}
+		view.Refused = append(view.Refused, v)
+	}
+	sort.Slice(view.Refused, func(i, j int) bool {
+		a, b := view.Refused[i], view.Refused[j]
+		return a.Generation > b.Generation || (a.Generation == b.Generation && a.KeyID < b.KeyID)
+	})
 	return view, true
 }
 
@@ -811,15 +1121,23 @@ func cloneCustody(c *receipt.Custody) *receipt.Custody {
 	out := *c
 	out.Releases = append([]receipt.Release(nil), c.Releases...)
 	out.Refused = append([]receipt.RefusedShare(nil), c.Refused...)
+	out.SteppedBack = nil
+	for _, b := range c.SteppedBack {
+		b.Refusals = append([]receipt.Refusal(nil), b.Refusals...)
+		out.SteppedBack = append(out.SteppedBack, b)
+	}
 	return &out
 }
 
-func sortedIndices(held map[uint32]*heldShare) []uint32 {
-	out := make([]uint32, 0, len(held))
-	for index := range held {
+func sortedIndices(held map[uint32]*heldShare) []uint32 { return sortedKeys(held) }
+
+// sortedKeys returns the custodians' indices a map is keyed by, in order.
+func sortedKeys[V any](m map[uint32]V) []uint32 {
+	out := make([]uint32, 0, len(m))
+	for index := range m {
 		out = append(out, index)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	slices.Sort(out)
 	return out
 }
 
@@ -829,13 +1147,7 @@ func sortedIndices(held map[uint32]*heldShare) []uint32 {
 func short(sharing string) string { return sharing[:12] }
 
 // oneLine fits a reason to what a receipt may carry: one line, bounded.
-func oneLine(s string) string {
-	s = strings.Join(strings.Fields(s), " ")
-	if len(s) > receipt.MaxRefusedReason {
-		s = s[:receipt.MaxRefusedReason]
-	}
-	return s
-}
+func oneLine(s string) string { return receipt.Reason(s) }
 
 // shareAADLabel leads the additional data of a wrapped share.
 const shareAADLabel = "vault-genome xcc-share-aad v1"

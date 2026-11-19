@@ -70,6 +70,16 @@ type custodianReport struct {
 			Custodian string `json:"custodian"`
 			TokenID   string `json:"token_id"`
 		} `json:"releases"`
+		SteppedBack []struct {
+			KeyID      string `json:"key_id"`
+			Generation uint64 `json:"generation"`
+			Refusals   []struct {
+				Index     uint32 `json:"index"`
+				Custodian string `json:"custodian"`
+				RefusalID string `json:"refusal_id"`
+				Reason    string `json:"reason"`
+			} `json:"refusals"`
+		} `json:"stepped_back"`
 	} `json:"custody"`
 	AuditChainLength int `json:"audit_chain_length"`
 }
@@ -140,6 +150,10 @@ type custodyRigOptions struct {
 	// policy (`acpctl failover issue --decision-life`); fifteen minutes,
 	// the policy's own default, when empty.
 	life string
+	// quarantine is how long before the trigger the rig's policy
+	// distrusts what was sealed (`acpctl failover issue --quarantine`);
+	// none when empty.
+	quarantine string
 }
 
 // newCustodyRig provisions the five machines: the primary's state, key and
@@ -220,6 +234,9 @@ func newCustodyRigWith(t *testing.T, timeout string, o custodyRigOptions) *custo
 		"--heartbeat-timeout", timeout, "--require-gate", "EQUIVALENT", "--reason", "custody drill", "--threshold", "2", "--out", r.policy}
 	if o.life != "" {
 		issue = append(issue, "--decision-life", o.life)
+	}
+	if o.quarantine != "" {
+		issue = append(issue, "--quarantine", o.quarantine)
 	}
 	for i := 1; i <= 3; i++ {
 		c := r.newCustodian(t, i, id)
@@ -469,9 +486,18 @@ func (r *custodyRig) records(t *testing.T) int {
 // that are running — have said they hold their share of both.
 func (r *custodyRig) attacked(t *testing.T, holding ...int) {
 	t.Helper()
+	r.attackedAfter(t, 0, holding...)
+}
+
+// attackedAfter is attacked with that much time between the sealing of
+// generation 0 and the training that generation 1 seals: what a policy's
+// quarantine tells apart.
+func (r *custodyRig) attackedAfter(t *testing.T, between time.Duration, holding ...int) {
+	t.Helper()
 	primary := r.sentinel(t)
 	waitFor(t, 20*time.Second, "generation 0", func() bool { return r.records(t) >= 1 })
 	r.waitHeld(t, 0, holding...)
+	time.Sleep(between)
 	if err := os.WriteFile(filepath.Join(r.state, "adapter", "adapter_model.safetensors"), []byte("lora weights, epoch 2"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -1121,6 +1147,77 @@ func TestLiveCustody_AStandbyKilledInTheMiddleOfARestoreIsComeToAgain(t *testing
 		if ok, _ := r.custodians[i].auditVerify(t); !ok {
 			t.Fatalf("custodian %d's audit log does not verify", i+1)
 		}
+	}
+}
+
+// Under a policy with a quarantine the newest generation the standby
+// holds whole was sealed too late for the custodians to vouch for. Each
+// tells the standby so, under its signature; on the refusals of two the
+// standby steps back and names the generation before, and the two give
+// that key. The standby's receipt, each custodian's report and each
+// custodian's audit log say what was stepped back from, who refused it
+// and why (ADR 0042, decision 6).
+func TestLiveCustody_UnderAQuarantineTheStandbyStepsBack(t *testing.T) {
+	r := newCustodyRigWith(t, "30s", custodyRigOptions{quarantine: "10s"})
+	// Generation 0 is sealed well before the quarantine; generation 1
+	// within it.
+	r.attackedAfter(t, 11*time.Second)
+	reports := []string{filepath.Join(t.TempDir(), "report-1.json"), filepath.Join(t.TempDir(), "report-2.json")}
+	one, two := r.failover(t, 1, reports[0], ""), r.failover(t, 2, reports[1], "")
+	var restored string
+	for i, p := range []*proc{one, two} {
+		rep := readCustodianReport(t, p, reports[i])
+		if code := exitCode(p); code != 0 || rep.Status != "restored" || rep.Custody == nil || rep.Custody.ShareUsed == nil || !*rep.Custody.ShareUsed {
+			t.Fatalf("%s: exit %d, %+v\n%s", p.name, code, rep, p.log.String())
+		}
+		if rep.Genome == nil || rep.Genome.Generation != 0 || rep.Restore == nil || rep.Restore.Gate == nil || rep.Restore.Gate.Level != "EXACT" {
+			t.Fatalf("%s: genome %+v, restore %+v", p.name, rep.Genome, rep.Restore)
+		}
+		restored = rep.Genome.KeyID
+		back := rep.Custody.SteppedBack
+		if len(back) != 1 || back[0].Generation != 1 || len(back[0].Refusals) != 2 {
+			t.Fatalf("%s: what the standby stepped back from: %+v", p.name, back)
+		}
+		for n, f := range back[0].Refusals {
+			if int(f.Index) != n+1 || f.Custodian != fmt.Sprintf("custodian-%d", n+1) || f.RefusalID == "" || !strings.Contains(f.Reason, "after the cutoff") {
+				t.Fatalf("%s: refusal %d: %+v", p.name, n, f)
+			}
+		}
+		if len(rep.Custody.Released) != 1 || rep.Custody.Released[0] != rep.Genome.KeyID {
+			t.Fatalf("%s released %v", p.name, rep.Custody.Released)
+		}
+		log := p.log.String()
+		if !strings.Contains(log, "this custodian refused the generation, and told the standby") || !strings.Contains(log, "the standby stepped back: the generation restored is not the newest it held whole") {
+			t.Fatalf("%s does not say what happened:\n%s", p.name, log)
+		}
+		// On its own record: the refusal, with its ID, before the release.
+		kinds := r.custodians[i].kindsOn(t)
+		if kinds["KEY_RELEASE_DENIED"] != 1 || kinds["KEY_RELEASE_AUTHORIZED"] != 1 || kinds["CROSS_CLOUD_RESTORE_COMPLETED"] != 1 || kinds["FAILOVER_DECIDED"] != 1 {
+			t.Fatalf("custodian %d's record: %v", i+1, kinds)
+		}
+		if ok, _ := r.custodians[i].auditVerify(t); !ok {
+			t.Fatalf("custodian %d's audit log does not verify", i+1)
+		}
+	}
+	// The standby: the older generation restored, the newer never.
+	if got, err := os.ReadFile(filepath.Join(r.restored, restored, "adapter", "adapter_model.safetensors")); err != nil || strings.Contains(string(got), "epoch 2") || strings.Contains(string(got), "planted") {
+		t.Fatalf("the standby restored %q (%v); generation 0 holds the weights of the first epoch", got, err)
+	}
+	entries, err := os.ReadDir(r.restored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trees := 0
+	for _, e := range entries {
+		if e.IsDir() {
+			trees++
+		}
+	}
+	if trees != 1 {
+		t.Fatalf("the standby restored %d trees: %v", trees, entries)
+	}
+	if log := r.x.dest.log.String(); !strings.Contains(log, "this destination steps back from the generation, and names the one before at its next handshake") {
+		t.Fatalf("the standby does not say it stepped back:\n%s", log)
 	}
 }
 

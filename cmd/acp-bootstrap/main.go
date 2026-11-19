@@ -116,8 +116,16 @@ ENDPOINTS
     GET  /v1/genome/receipt?key_id=ID
                                   — a completed restore's receipt, signed
                                     with this TEE's Evidence
-    GET  /v1/crosscloud/custody   — (custody section) the custodians, and
-                                    where each key taken in shares stands
+    GET  /v1/crosscloud/custody   — (custody section) the custodians, where
+                                    each key taken in shares stands, and
+                                    the generations custodians refused
+    POST /v1/crosscloud/refusal   — (custody section) count a custodian's
+                                    signed refusal of the generation named
+                                    in its handshake
+    POST /v1/crosscloud/holding   — (custody section) answer a custodian's
+                                    signed question with the newest
+                                    generation held whole, under this
+                                    TEE's report
     GET  /v1/genome/outbox?name=FILE
                                   — (genome section) one of the sentinel's
                                     records or shares files held here
@@ -292,7 +300,7 @@ func newDaemon(cfg Config, logger *slog.Logger) (*daemon, error) {
 		// its copy of the outbox holds whole, under the policy's sentinel
 		// key (decision 6).
 		sentinelKey, sentinelID := policy.Sentinel()
-		custody.Assembling = func() (ids.KeyID, error) { return rest.Assembling(sentinelKey) }
+		custody.Assembling = func(setAside func(ids.KeyID) bool) (ids.KeyID, error) { return rest.Assembling(sentinelKey, setAside) }
 		// And what it answers a custodian that asks what it holds whole,
 		// before that custodian destroys a key (decision 9): the same
 		// generation, under the policy it stands under.
