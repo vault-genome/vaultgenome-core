@@ -166,12 +166,12 @@ if [ "$MODE" != alone ]; then
     [ -n "$(j "$P/answer.json" 'd["token_ids"]')" ] && [ "$(j "$P/answer.json" 'd["token_ids"]')" = "$(j "$B/answer-restored.json" 'd["token_ids"]')" ] \
       && ok "the model answers the question from the restored genome with the tokens it gave on the primary" || bad "the answer from the restored genome is not the answer of the primary"
   fi
-  python3 - "$(C "$LAST_LEFT")/report.json" <<'PY' 2>/dev/null | sed 's/^/   /' || true
+  python3 - "$(C "$LAST_LEFT")/report.json" "$LAST_LEFT" <<'PY' 2>/dev/null | sed 's/^/   /' || true
 import json, sys
 t = json.load(open(sys.argv[1])).get("timing") or {}
 if t:
-    print("timings of one custodian: silence seen after %.1f s, its share released %.1f s later, the restore confirmed %.1f s after the last heartbeat; the state restored was %.1f s old" % (
-        t.get("detect_seconds", 0), t.get("failover_seconds", 0), t.get("rto_seconds", 0), t.get("rpo_seconds", 0)))
+    print("timings of custodian %s, by its report: it saw the silence %.1f s after the last heartbeat it had seen, released its share %.1f s later, and had the restore confirmed %.1f s after it saw the silence (%.1f s in all); the state restored was sealed %.1f s before the last heartbeat" % (
+        sys.argv[2], t.get("detect_seconds", 0), t.get("release_seconds", 0), t.get("failover_seconds", 0), t.get("rto_seconds", 0), t.get("rpo_seconds", 0)))
 PY
 else
   log "== one custodian alone gives no key"
