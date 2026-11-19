@@ -458,6 +458,7 @@ published work this record names where it uses it.
 | A departed entity is de-registered and its keys are not accepted again (NIST SP 800-57 Part 1 §8.3.2–§8.3.5) | Decision 8 |
 | The recovery policy, the lifetimes and the dependencies are specified (NIST SP 800-152 §6.4.17, §6.8.1; NIST SP 800-57 Part 1 Appendix B.5) | The tables above |
 | Every use of key material is logged (PCI PIN v3.1, Requirement 26; NIST SP 800-57 Part 1 Appendix B.4) | Decisions 4, 5, 8, 9 |
+| A record of an event says when the event occurred, by the system's own clock (NIST SP 800-53 Rev. 5, AU-3 b and AU-8; NIST SP 800-57 Part 1 Appendix B.4, item 10; NIST SP 800-152 §8.2.4, FR 8.12 and its note) | Decision 9: each record is dated when it is made |
 
 Where it does not rest on a standard, said plainly:
 
@@ -793,13 +794,14 @@ released by two signatures, the restore EXACT — needs nothing else.
 
 Standards. NIST SP 800-57 Part 1 Rev. 5 (glossary; §6.2; §8.1.5.2;
 §8.2.2–§8.2.3; §8.3; Appendix B); NIST SP 800-152 (§6.4.15, §6.4.17,
-§6.5–§6.8, §10); NIST SP 800-130 (the same sections); NIST SP 800-133
-Rev. 2 (§6.3, §6.5); FIPS 140-3 and its Implementation Guidance (3.4.A,
-9.5.A); PCI PIN Security Requirements and Testing Procedures v3.1
-(Requirements 6, 8, 9, 10, 12, 13, 21, 22, 24–28), by number only: the
-document is licensed; OASIS KMIP 2.1 (§2.8, §13.1); RFC 9180; RFC 9380;
-RFC 9591 (Appendices C and D). ISO/IEC 19592-2:2017 specifies Shamir's
-scheme; it is named here and was not read.
+§6.5–§6.8, §8.2.4, §10); NIST SP 800-130 (the same sections); NIST SP
+800-53 Rev. 5 (AU-3, AU-8); NIST SP 800-133 Rev. 2 (§6.3, §6.5); FIPS
+140-3 and its Implementation Guidance (3.4.A, 9.5.A); PCI PIN Security
+Requirements and Testing Procedures v3.1 (Requirements 6, 8, 9, 10, 12,
+13, 21, 22, 24–28), by number only: the document is licensed; OASIS
+KMIP 2.1 (§2.8, §13.1); RFC 9180; RFC 9380; RFC 9591 (Appendices C and
+D). ISO/IEC 19592-2:2017 specifies Shamir's scheme; it is named here
+and was not read.
 
 NIST reports, not standards. NIST IR 8214 (March 2019) §2.2, §2.3, §3.1.3,
 §6.2; NIST IR 8214A (July 2020) §5.3.1; NIST IR 8214C (January 2026)
