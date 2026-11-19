@@ -455,7 +455,59 @@ custodians stops every release (§7).
 the shares it holds, the releases a key was assembled from, and any share
 it refused, with the custodian that signed it.
 
-Four things about a custodian's keys are the operator's to decide:
+**After the restore, under a policy that also names the standby's
+sentinel** (`--standby-sentinel-pub`, §4), the standby goes on by itself as
+it does under one authority (§2, §6), and the custodians go on with it:
+
+- **The standby's own sentinel** is one of the services its
+  `after_restore` starts (§2), under the same policy: `acpctl sentinel
+  watch … --policy failover-2.json --operator-pub operator.pem
+  --operator-kid operator-1 --custodian-verifiers … --tee gcp-sev-snp
+  --parent {bundle}`, with the key the policy names for it. It starts
+  only on the standby's TEE at a measurement the policy pins for that
+  sentinel, and on an outbox that holds none of its generations only with
+  `--parent`. It deals to the same custodians, and seals nothing until it
+  holds the words of `--threshold` of them: by then the custodians have
+  left the escrow keys of the policy and may have destroyed them, and a
+  generation dealt to those keys is one nobody could open. Until then it
+  logs `no generation is sealed yet`, once, and its heartbeats go on. The
+  share of a custodian that does not answer — one lost with the primary —
+  goes to that custodian's escrow key of the policy, where nobody takes
+  it; the others' give the key back.
+- **Each custodian** is started with `-standby-outbox`: its copy of the
+  standby's own outbox, the records and the shares files. Its run does
+  not end with the restore. By itself, on its own log, it records
+  `CHAIN_CONTINUED` for the generation after the one restored, once, and
+  writes the report again with `continued`. It accepts for that only the
+  seal record signed by the standby sentinel's key, naming the restored
+  bundle as its parent, carrying the standby chip's report at a pinned
+  measurement, and dealing the key to the policy's custodians: the
+  policy's threshold, and each share to a key that is its custodian's.
+  A record that fails a check is noted once and waited past. Whether its
+  own share of that generation is good is a record of its own, as for
+  every generation: `KEY_SHARE_HELD`, or `CUSTODY_FAULT`, and the
+  sentinel seals anew.
+
+  From the restore on the custodian tends the standby's chain as it
+  tended the primary's. It answers the standby's sentinel for its word
+  and takes each share that sentinel deals it. A word is addressed to
+  one sentinel. Until the restore is confirmed on its log, the
+  custodian's answer is the word it has for the primary's sentinel; the
+  standby's sentinel does not take that word, and asks again. The
+  custodian destroys no key of the standby's chain: no standby is left
+  to say that it holds a later generation whole, so those keys are kept
+  until the next policy names one. And it watches the standby's sentinel
+  as it watched the primary's; a trigger there is recorded as
+  `FAILOVER_DECIDED`, declined, and ends the run with exit code 3: sign
+  the next policy (§6).
+- **A custodian started again** after the restore was confirmed on its
+  log takes the failover up from there, as one authority does: it
+  prints a report marked `resumed`, answers for its word, tends the
+  standby's chain from what its log says it holds, records the chain if
+  it is not on record yet, and goes on watching the standby. Nothing is
+  decided, released or recorded a second time.
+
+Six things about a custodian's keys are the operator's to decide:
 
 - **Keep `keys_dir` and the escrow key file off snapshots and backups.** A
   destroyed key is overwritten and removed. A copy of the disk taken
@@ -491,13 +543,17 @@ Four things about a custodian's keys are the operator's to decide:
   seals the state anew to the key that word names. That costs one
   generation and needs no person. Start the custodians under the new
   policy before the sentinel and it does not happen.
+- **After a failover, sign the next policy.** Until a policy names the
+  next standby, the custodians destroy no key of the generations sealed
+  after the failover. That is right — there is no standby whose word a
+  destruction could rest on — and it is keys kept for as long as the
+  next policy is not signed.
 
-What this build does not do yet, and says when it is asked to: a policy
-that names both custodians and the standby's own sentinel
-(`--standby-sentinel-pub`) is refused at start — the custodians' record of
-the chain a standby continues comes with a later step; a custodian that is
-restarted after its decision does not release again, and the other
-custodians' shares carry the failover; a lost custodian is replaced by
+What this build does not do yet, and says when it is asked to: a
+custodian that is started again after its decision and before the
+standby's restore is confirmed on its log refuses to start — it does not
+release again, the other custodians' shares carry the failover, and it
+tends no chain until the next policy; a lost custodian is replaced by
 hand, with a new policy, until the replacement of ADR 0042's decision 8 is
 built; and a machine the policy pins is verified on an SEV-SNP
 family alone (`gcp-sev-snp`, `gcp-sev-snp-vtpm`, `aws-sev-snp`,
@@ -537,7 +593,9 @@ The standby is now the primary.
 ([ADR 0041](../adr/0041-a-standby-goes-on-by-itself.md)) it has gone on by
 itself: training continues from the restored genome, its own sentinel seals
 what training produces as the chain's next generations, the model answers,
-and the authority has recorded the chain it continues and watches it. What
+and the authority has recorded the chain it continues and watches it.
+Under custodians each of them has recorded it by itself, and holds its
+share of every generation sealed since (§5). What
 is left for a person is the next hop: choose the next standby and sign a
 new policy with a higher serial — this machine's sentinel as the primary's
 (`--sentinel-pub`), the next standby and its sentinel.

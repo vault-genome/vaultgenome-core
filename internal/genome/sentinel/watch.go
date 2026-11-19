@@ -103,6 +103,9 @@ type Sentinel struct {
 	// custody is what the sentinel knows of its custodians; nil when the
 	// keys go to one release authority.
 	custody *custodyState
+	// saidAwaiting: that the first generation waits for the custodians'
+	// words has been said.
+	saidAwaiting bool
 }
 
 // New checks cfg, arms every wire and reads the outbox: a sentinel resumes
@@ -249,6 +252,9 @@ func (s *Sentinel) maybeSeal() {
 		s.seenFP, s.seenSince = fp, now
 	}
 	if fp == s.sealedFP || now.Sub(s.seenSince) < s.cfg.Settle {
+		return
+	}
+	if s.awaitsWords() {
 		return
 	}
 	if err := s.seal(fp, false); err != nil {

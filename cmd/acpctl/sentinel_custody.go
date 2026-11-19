@@ -54,49 +54,77 @@ func (f *sentinelCustodyFlags) set() bool {
 }
 
 // custody reads the policy under the operator's key, holds it to this
-// sentinel — it must name this sentinel's key and, when it pins the
-// primary's TEE, the TEE this sentinel attests with — and returns the
-// custodians as the sentinel deals to them.
-func (f *sentinelCustodyFlags) custody(key *crypto.SigningKey, attestorKind tee.Provider, attestor tee.Producer) (*sentinel.CustodyConfig, failover.Policy, error) {
+// sentinel, and returns the custodians as the sentinel deals to them. The
+// policy must name this sentinel's key: as the primary's sentinel — then,
+// when it pins the primary's TEE, with the TEE this sentinel attests with
+// — or as the standby's own (ADR 0041), which is always pinned to the
+// standby's TEE. The third result says which of the two it is: the
+// standby's own sentinel goes on after a failover, and seals its first
+// generation once it holds the words of as many custodians as give a key
+// back (ADR 0042, step 9a).
+func (f *sentinelCustodyFlags) custody(key *crypto.SigningKey, attestorKind tee.Provider, attestor tee.Producer) (*sentinel.CustodyConfig, failover.Policy, bool, error) {
+	fail := func(err error) (*sentinel.CustodyConfig, failover.Policy, bool, error) {
+		return nil, failover.Policy{}, false, err
+	}
 	switch {
 	case *f.policy == "":
-		return nil, failover.Policy{}, errors.New("the custodians are named by the operator's policy: pass --policy")
+		return fail(errors.New("the custodians are named by the operator's policy: pass --policy"))
 	case *f.operatorPub == "" || *f.operatorKID == "":
-		return nil, failover.Policy{}, errors.New("--policy needs the operator's key it is verified under: --operator-pub and --operator-kid")
+		return fail(errors.New("--policy needs the operator's key it is verified under: --operator-pub and --operator-kid"))
 	case *f.askEvery < 0:
-		return nil, failover.Policy{}, errors.New("--ask-every must not be negative")
+		return fail(errors.New("--ask-every must not be negative"))
 	}
 	operator, err := readSigningPublicKey(*f.operatorPub)
 	if err != nil {
-		return nil, failover.Policy{}, fmt.Errorf("--operator-pub: %w", err)
+		return fail(fmt.Errorf("--operator-pub: %w", err))
 	}
 	raw, err := os.ReadFile(*f.policy)
 	if err != nil {
-		return nil, failover.Policy{}, fmt.Errorf("--policy: %w", err)
+		return fail(fmt.Errorf("--policy: %w", err))
 	}
 	pol, err := failover.Parse(raw, operator, *f.operatorKID)
 	if err != nil {
-		return nil, failover.Policy{}, fmt.Errorf("--policy: %w", err)
+		return fail(fmt.Errorf("--policy: %w", err))
 	}
 	if pol.Custody == nil {
-		return nil, failover.Policy{}, fmt.Errorf("--policy: policy serial %d names no custodians: its genome keys go to one release authority (--escrow-to)", pol.Serial)
+		return fail(fmt.Errorf("--policy: policy serial %d names no custodians: its genome keys go to one release authority (--escrow-to)", pol.Serial))
 	}
+	mine := key.Public()
+	same := func(k crypto.SuitePublicKey) bool { return k.Suite == mine.Suite && bytes.Equal(k.Bytes, mine.Bytes) }
 	named, id := pol.Sentinel()
-	if mine := key.Public(); named.Suite != mine.Suite || !bytes.Equal(named.Bytes, mine.Bytes) {
-		return nil, failover.Policy{}, fmt.Errorf("--policy: policy serial %d names the sentinel %s; this sentinel's key is %s", pol.Serial, id, sentinel.KeyID(mine))
-	}
-	if pol.PinsPrimary() {
+	standbyKey, standbyID, continues := pol.StandbySentinel()
+	standby := false
+	switch {
+	case same(named):
+		if pol.PinsPrimary() {
+			switch {
+			case attestor == nil:
+				return fail(fmt.Errorf("--policy: policy serial %d pins the primary's %s TEE, and this sentinel attests nothing: pass --tee, or no record of it counts", pol.Serial, pol.Primary.Kind))
+			case string(attestorKind) != pol.Primary.Kind || !pol.PrimaryAllows(attestor.Measurement()):
+				return fail(fmt.Errorf("--policy: policy serial %d pins the primary as %s at %v; this host is %s at %x: no record of this sentinel would count",
+					pol.Serial, pol.Primary.Kind, pol.Primary.Measurements, attestorKind, attestor.Measurement()))
+			}
+		}
+	case continues && same(standbyKey):
+		// The standby's own sentinel: its records count only with the
+		// report of the standby's TEE, at a measurement the policy pins for
+		// it.
+		standby = true
 		switch {
 		case attestor == nil:
-			return nil, failover.Policy{}, fmt.Errorf("--policy: policy serial %d pins the primary's %s TEE, and this sentinel attests nothing: pass --tee, or no record of it counts", pol.Serial, pol.Primary.Kind)
-		case string(attestorKind) != pol.Primary.Kind || !pol.PrimaryAllows(attestor.Measurement()):
-			return nil, failover.Policy{}, fmt.Errorf("--policy: policy serial %d pins the primary as %s at %v; this host is %s at %x: no record of this sentinel would count",
-				pol.Serial, pol.Primary.Kind, pol.Primary.Measurements, attestorKind, attestor.Measurement())
+			return fail(fmt.Errorf("--policy: policy serial %d names this sentinel the standby's own, whose records count only with the report of the standby's %s TEE, and this sentinel attests nothing: pass --tee", pol.Serial, pol.Standby.Kind))
+		case string(attestorKind) != pol.Standby.Kind || !pol.StandbySentinelAllows(attestor.Measurement()):
+			return fail(fmt.Errorf("--policy: policy serial %d pins the standby's sentinel as %s at %v; this host is %s at %x: no record of this sentinel would count",
+				pol.Serial, pol.Standby.Kind, pol.Standby.Sentinel.Measurements, attestorKind, attestor.Measurement()))
 		}
+	case continues:
+		return fail(fmt.Errorf("--policy: policy serial %d names the sentinel %s and the standby's sentinel %s; this sentinel's key is %s", pol.Serial, id, standbyID, sentinel.KeyID(mine)))
+	default:
+		return fail(fmt.Errorf("--policy: policy serial %d names the sentinel %s; this sentinel's key is %s", pol.Serial, id, sentinel.KeyID(mine)))
 	}
 	anchors, err := f.anchors()
 	if err != nil {
-		return nil, failover.Policy{}, err
+		return fail(err)
 	}
 	verifiers, err := pol.CustodianVerifiers(anchors)
 	var custody *sentinel.CustodyConfig
@@ -110,14 +138,21 @@ func (f *sentinelCustodyFlags) custody(key *crypto.SigningKey, attestorKind tee.
 				kinds = append(kinds, m.Kind)
 			}
 		}
-		return nil, failover.Policy{}, fmt.Errorf("--policy: %w (the custodians are %v: their reports are verified with the entries of --custodian-verifiers, one for each kind, and a simulated one's only with --insecure-simulated-custodians)", err, kinds)
+		return fail(fmt.Errorf("--policy: %w (the custodians are %v: their reports are verified with the entries of --custodian-verifiers, one for each kind, and a simulated one's only with --insecure-simulated-custodians)", err, kinds))
 	}
 	client, err := f.client()
 	if err != nil {
-		return nil, failover.Policy{}, err
+		return fail(err)
 	}
 	custody.Ask, custody.AskEvery = sentinel.HTTPWords{Client: client}, *f.askEvery
-	return custody, pol, nil
+	if standby {
+		// After a failover the custodians have moved their shares off the
+		// escrow keys of the policy, and may have destroyed them: the first
+		// generation sealed here waits for the words of as many custodians
+		// as give a key back.
+		custody.WordsBeforeFirstSeal = pol.Custody.Threshold
+	}
+	return custody, pol, standby, nil
 }
 
 // anchors is what verifies a report of each kind of TEE among the

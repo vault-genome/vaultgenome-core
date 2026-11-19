@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,6 +23,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel/sentineltest"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
@@ -252,6 +254,204 @@ func TestFailoverCmd_GoesOnAfterTheFailover(t *testing.T) {
 		kinds = append(kinds, string(e.Kind))
 	}
 	require.Equal(t, []string{"FAILOVER_DECIDED", "CROSS_CLOUD_RESTORE_COMPLETED", "CHAIN_CONTINUED", "FAILOVER_DECIDED"}, kinds)
+}
+
+// wordsAt asks one custodian for its word where a test has it answer, and
+// nobody else: the other custodians of the policy are not there.
+type wordsAt struct {
+	endpoint, url string
+}
+
+func (w wordsAt) Word(ctx context.Context, endpoint string) ([]byte, error) {
+	if endpoint != w.endpoint {
+		return nil, io.ErrUnexpectedEOF
+	}
+	return sentinel.HTTPWords{Client: http.DefaultClient}.Word(ctx, w.url)
+}
+
+// A custodian goes on after the failover (ADR 0041 with ADR 0042, step
+// 9a). Started again after it — its own log holds the decision and the
+// confirmed restore — sagvd failover answers the standby's sentinel for
+// its word, records the chain the standby continues, once, takes its
+// share of the standby's generation, and destroys nothing. It watches the
+// standby, and a trigger there is declined on its record with exit code 3.
+func TestFailoverCmd_ACustodianGoesOnAfterTheFailover(t *testing.T) {
+	f := newFailoverFixture(t)
+	addr := f.asCustodianHost(t)
+	standbyKey, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+	require.NoError(t, err)
+	chip, err := tee.NewSimulated([]byte("standby-sentinel"), bytes.Repeat([]byte{0x61}, 32))
+	require.NoError(t, err)
+	f.standbySentinel = &failover.StandbySentinel{PublicKey: standbyKey.Public().Bytes,
+		Measurements: []string{hex.EncodeToString(chip.Measurement())}, AttestorPublicKey: chip.PublicKey()}
+	policy := f.custodyPolicyWith(t, "failover-custody-goes-on.json", f.mine(t, 2))
+	pol := f.readPolicy(t, policy)
+	require.True(t, pol.ContinuesChain())
+	require.Equal(t, failover.SchemaV3, pol.Schema)
+	standbyID := sentinel.KeyID(standbyKey.Public())
+	standbyOutbox := filepath.Join(f.dir, "standby-outbox")
+	report := filepath.Join(f.dir, "report.json")
+	args := []string{"-config", f.cfgPath, "-policy", policy, "-outbox", f.outbox, "-standby-outbox", standbyOutbox, "-poll", "20ms", "-report", report}
+
+	// The standby's outbox is asked for, as of one authority.
+	_, err = runFailoverCmd(context.Background(), []string{"-config", f.cfgPath, "-policy", policy, "-outbox", f.outbox})
+	require.ErrorContains(t, err, "-standby-outbox required")
+
+	// The primary sealed generation 0 in shares, and this custodian carried
+	// the failover out: its decision — which names no generation, the
+	// standby names the key — and the confirmed restore are on its log.
+	var standing []escrow.PublicKey
+	for _, m := range pol.Custody.Custodians {
+		pub, err := m.EscrowKey()
+		require.NoError(t, err)
+		standing = append(standing, pub)
+	}
+	released, _ := sealing(t, sentinel.Config{Source: stateDir{modelState(t, "weights v1")}, Outbox: f.outbox, Key: f.sentinel,
+		Custody: sentineltest.SilentCustody(t, 2, standing)}, 0)
+	emit := func(kind audit_event.Kind, payload map[string]any) {
+		t.Helper()
+		raw, err := json.Marshal(payload)
+		require.NoError(t, err)
+		xcc, err := LoadCrossCloudMaterials(f.cfg, shared_time.NewSystemClock())
+		require.NoError(t, err)
+		_, err = xcc.AuditEmitter.Emit(kind, raw, "", "", "")
+		require.NoError(t, err)
+		require.NoError(t, xcc.Close())
+	}
+	emit(audit_event.KindFailoverDecided, map[string]any{"decision": failover.DecisionFailover, "policy_serial": pol.Serial, "policy_sha256": pol.Digest(),
+		"decision_id": "dec-live", "standby_kind": pol.Standby.Kind, "standby_endpoint": pol.Standby.Endpoint})
+
+	// Decided and never confirmed: there is nothing to go on with.
+	_, err = runFailoverCmd(context.Background(), args)
+	require.ErrorContains(t, err, "already carried out a failover (decision dec-live), and the standby's restore was never confirmed")
+
+	emit(audit_event.KindCrossCloudRestoreCompleted, map[string]any{"decision_id": "dec-live", "generation": 0, "bundle_sha256": released.BundleSHA256,
+		"restored_at": time.Now().UTC()})
+
+	verifiers, err := pol.CustodianVerifiers(func(kind tee.Provider) *tee.VerifierSpec { return &tee.VerifierSpec{Provider: kind} })
+	require.NoError(t, err)
+	check, err := pol.WordCheck(pol.Custody.Custodians[1], standbyID, verifiers)
+	require.NoError(t, err)
+	wordNow := func() (sentinel.Word, bool) {
+		resp, err := http.Get("http://" + addr + sentinel.WordPath)
+		if err != nil {
+			return sentinel.Word{}, false
+		}
+		defer func() { _ = resp.Body.Close() }()
+		raw, err := io.ReadAll(resp.Body)
+		if err != nil || resp.StatusCode != http.StatusOK {
+			return sentinel.Word{}, false
+		}
+		w, _, err := sentinel.ParseWord(raw, check)
+		require.NoError(t, err, "the custodian's word is one the standby's sentinel takes")
+		return w, true
+	}
+
+	// run starts the command and stops it by its context once until says
+	// so; it returns the exit code and the last report written.
+	run := func(until func() bool) (int, failoverOutput) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		var (
+			code   int
+			runErr error
+		)
+		captureStdout(t, func() {
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				code, runErr = runFailoverCmd(ctx, args)
+			}()
+			for until != nil && ctx.Err() == nil {
+				if until() {
+					cancel()
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			<-done
+		})
+		require.NoError(t, runErr)
+		raw, err := os.ReadFile(report)
+		require.NoError(t, err)
+		var out failoverOutput
+		require.NoError(t, json.Unmarshal(raw, &out), string(raw))
+		return code, out
+	}
+
+	// The standby goes on: its own sentinel under the same policy, the
+	// restored bundle its parent, asking this custodian for its word.
+	parent, err := bundle.Identify(filepath.Join(f.outbox, released.Bundle))
+	require.NoError(t, err)
+	custody, err := pol.SentinelCustody(verifiers)
+	require.NoError(t, err)
+	custody.Ask, custody.AskEvery = wordsAt{endpoint: pol.Custody.Custodians[1].Endpoint, url: "http://" + addr}, 5*time.Millisecond
+	var (
+		next   sentinel.SealRecord
+		canary string
+	)
+	started := false
+	code, out := run(func() bool {
+		// Started again, the custodian answers the standby's sentinel: its
+		// word is addressed to that sentinel, and holds nothing yet.
+		w, ok := wordNow()
+		if !ok {
+			return false
+		}
+		require.Equal(t, standbyID, w.Sentinel)
+		if !started {
+			started = true
+			require.Empty(t, w.Held)
+			next, canary = sealing(t, sentinel.Config{Source: stateDir{modelState(t, "weights v2, trained on the standby")}, Outbox: standbyOutbox,
+				Key: standbyKey, Parent: &parent, Attestor: chip, AttestorKind: tee.ProviderSimulated, Custody: custody}, 1)
+		}
+		raw, _ := os.ReadFile(report)
+		return strings.Contains(string(raw), `"continued"`) && len(w.Held) == 1
+	})
+	require.Equal(t, failoverExitRestored, code)
+	require.True(t, out.Resumed)
+	require.NotNil(t, out.Continued)
+	require.Equal(t, uint64(1), out.Continued.Generation)
+	require.Equal(t, next.BundleSHA256, out.Continued.BundleSHA256)
+	require.Equal(t, released.BundleSHA256, out.Continued.ParentBundleSHA256)
+	require.Equal(t, standbyID, out.Continued.Sentinel)
+	require.Equal(t, hex.EncodeToString(chip.Measurement()), out.Continued.MeasurementHex)
+	require.NotNil(t, next.Custody)
+	require.Len(t, next.Custody.Custodians, 3)
+
+	kindsOnTheLog := func() []string {
+		xcc, err := LoadCrossCloudMaterials(f.cfg, shared_time.NewSystemClock())
+		require.NoError(t, err)
+		defer func() { _ = xcc.Close() }()
+		var kinds []string
+		for _, e := range xcc.AuditChain.Events() {
+			kinds = append(kinds, string(e.Kind))
+		}
+		return kinds
+	}
+	kinds := kindsOnTheLog()
+	require.Equal(t, []string{"FAILOVER_DECIDED", "CROSS_CLOUD_RESTORE_COMPLETED"}, kinds[:2])
+	require.ElementsMatch(t, []string{"CHAIN_CONTINUED", "KEY_SHARE_HELD"}, kinds[2:], "the chain recorded once, the share of the standby's generation held, nothing destroyed")
+
+	// The standby is intruded on. Started once more, the custodian finds
+	// the chain on its record, sees the standby's report and declines.
+	require.NoError(t, os.WriteFile(canary, []byte("read by an intruder"), 0o600))
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(filepath.Join(standbyOutbox, sentinel.CompromiseFile))
+		return err == nil
+	}, 10*time.Second, 10*time.Millisecond, "the standby's sentinel did not report")
+	code, out = run(nil)
+	require.Equal(t, failoverExitDeclined, code)
+	require.True(t, out.Resumed)
+	require.NotNil(t, out.Continued, "the chain is read from the log")
+	require.NotNil(t, out.StandbyTrigger)
+	require.EqualValues(t, failover.TriggerCompromise, out.StandbyTrigger.Trigger.Kind)
+	require.Equal(t, failover.DecisionDeclined, out.StandbyTrigger.Decision.Decision)
+	require.Contains(t, out.StandbyTrigger.Decision.Reason, "names nowhere further to go")
+	kinds = kindsOnTheLog()
+	require.Len(t, kinds, 5)
+	require.Equal(t, "FAILOVER_DECIDED", kinds[4])
 }
 
 // A report found where this run writes is kept only when it is this

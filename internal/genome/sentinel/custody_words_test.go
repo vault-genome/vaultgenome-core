@@ -611,3 +611,74 @@ func TestOldDealingsAreForgotten(t *testing.T) {
 		t.Fatalf("%d dealings kept", len(s.custody.dealt))
 	}
 }
+
+// A sentinel that is to hold its custodians' words before its first seal
+// (CustodyConfig.WordsBeforeFirstSeal) — one that goes on after a
+// failover, whose custodians have left the escrow keys of the policy —
+// seals nothing while fewer of them have answered: the state settles and
+// waits. Once enough have, it seals: their shares to the keys of their
+// words, the share of the one that has not answered to its escrow key of
+// the policy. And after its first generation it waits for nobody.
+func TestTheFirstSealWaitsForTheCustodiansWords(t *testing.T) {
+	r := newRig(t)
+	_, pubs := custodianKeys(t, 3)
+	cfg := r.custody(2, pubs)
+	cfg.Custody.WordsBeforeFirstSeal = 2
+	s, err := New(cfg)
+	must(t, err)
+	write(t, filepath.Join(r.state, "adapter.safetensors"), "weights v2, trained after the failover")
+	r.tickFor(s, 6*time.Second)
+	if n := len(r.chain()); n != 0 {
+		t.Fatalf("%d generations sealed with no custodian's word in hand", n)
+	}
+	if h := r.heartbeat(); h.Status != StatusWatching || h.Last != nil {
+		t.Fatalf("a sentinel that waits for words is alive and has sealed nothing: %+v", h)
+	}
+
+	// One word is fewer than it needs.
+	c1, c3 := r.custodians[1], r.custodians[3]
+	key1 := r.say(c1, s.ID(), nil, nil)
+	s.AskCustodians(context.Background())
+	r.tickFor(s, 6*time.Second)
+	if n := len(r.chain()); n != 0 {
+		t.Fatalf("%d generations sealed with one word of the two needed", n)
+	}
+
+	// Two are enough.
+	key3 := r.say(c3, s.ID(), nil, nil)
+	s.AskCustodians(context.Background())
+	r.tickFor(s, 6*time.Second)
+	chain := r.chain()
+	if len(chain) != 1 {
+		t.Fatalf("%d generations sealed with two words in hand", len(chain))
+	}
+	want := []string{escrow.KeyTag(key1.PublicKey()), escrow.KeyTag(pubs[1]), escrow.KeyTag(key3.PublicKey())}
+	for i, m := range chain[0].Custody.Custodians {
+		if m.EscrowKey != want[i] {
+			t.Fatalf("share %d is dealt to %s, want %s", i+1, m.EscrowKey, want[i])
+		}
+	}
+
+	// Started again on its chain with custodians that answer nothing, it
+	// seals the next state as any sentinel does: the first generation is
+	// there, and the words it holds are in its outbox.
+	again := r.custody(2, pubs)
+	again.Custody.WordsBeforeFirstSeal = 2
+	again.Custody.Ask = &wordBook{words: map[string][]byte{}}
+	s2, err := New(again)
+	must(t, err)
+	next := r.sealNext(s2, "weights v3")
+	if next.Generation != chain[0].Generation+1 || next.Custody.Custodians[0].EscrowKey != want[0] || next.Custody.Custodians[2].EscrowKey != want[2] {
+		t.Fatalf("the next generation %+v", next.Custody.Custodians)
+	}
+
+	// The number is held to the custodians there are.
+	for _, n := range []int{-1, 4} {
+		bad := r.custody(2, pubs)
+		bad.Custody.WordsBeforeFirstSeal = n
+		bad.Outbox = t.TempDir()
+		if _, err := New(bad); err == nil || !strings.Contains(err.Error(), "the words to hold before the first seal") {
+			t.Fatalf("words before the first seal %d: %v", n, err)
+		}
+	}
+}

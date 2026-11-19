@@ -129,6 +129,31 @@ given release can still open.
   read only when it is as long as its record says — one still arriving
   is not read at every question — once however many ask at a time, and
   not under the lock the restore loop takes.
+- **A standby goes on by itself under custodians** (ADR 0042, decision 11
+  and step 9a; ADR 0041). A policy may now name custodians and the
+  standby's own sentinel together (`acpctl failover issue --custodian …
+  --standby-sentinel-pub …`); until now a custodian refused such a policy.
+  After a restore the standby's `after_restore` starts that sentinel under
+  the same policy — `acpctl sentinel watch --policy … --tee … --parent
+  {bundle}` — and it deals every new key to the policy's custodians. It
+  starts only on the standby's TEE at a measurement the policy pins for
+  it, on an outbox that holds none of its generations only with
+  `--parent`, and seals no generation before it holds the words of as many
+  custodians as give a key back: by then the custodians have left the
+  escrow keys of the policy. Each custodian (`sagvd failover
+  -standby-outbox DIR`) goes on after the restore it confirmed. By itself,
+  on its own log, it records `CHAIN_CONTINUED` for the generation after
+  the one restored: the record under the standby sentinel's key, with the
+  standby chip's report, naming the restored bundle as its parent, and
+  dealt to the policy's custodians. It takes its share of every generation
+  the standby seals, answers the standby's sentinel for its word, and
+  watches the standby as it watched the primary; a trigger there is
+  declined on the record (exit code 3). After a failover a custodian
+  destroys no key of the standby's chain: no standby is left whose word a
+  destruction could rest on, until the next policy names one. A custodian
+  started again after the confirmed restore takes all of this up from its
+  own log. Not yet: one started again between its decision and the
+  confirmed restore refuses to start (`docs/operator/07_failover.md`, §5).
 - **The chain a standby continues under custodians, modelled before it
   is built** (ADR 0042, step 9a; ADR 0041): eleven more models and
   fifty-five verdicts (`formal/README.md`, part seven; the recorded run
@@ -140,7 +165,7 @@ given release can still open.
   the record — and its parent ties it to the failover the custodian
   carried out. A primary in an attacker's hands continues nothing, also
   when the standby is a machine of its own image. The models show each
-  of the three checks to be needed; the code of the record comes next.
+  of the three checks to be needed; the code is the entry above.
 - **The word of the standby, modelled before it is built** (ADR 0042,
   step 6, decision 9): six more models and twenty-five verdicts
   (`formal/README.md`, part six; the recorded run was then of forty-five

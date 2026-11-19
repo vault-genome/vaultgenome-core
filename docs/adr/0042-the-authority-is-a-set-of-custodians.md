@@ -1,6 +1,6 @@
 # ADR 0042 — The authority is a set of custodians: a genome key in shares, released by two of them, and a lost custodian replaced by the rest
 
-- **Status:** Proposed (2026-11-18) — decided; of the steps under "Implementation", 1 to 8 are in the tree: the shares, the policy, the word a custodian gives the sentinel that it holds its share, the heartbeat that names what each holds, a key for each share and its destruction on the standby's word, the release by two custodians, the standby that checks and combines, and all of it on the release binaries. Of step 9 the kit is in the tree and has run as its dry run, the machines' own scripts on a workstation with a simulated TEE; the record of its runs on real chips is step 14's, in a pull request of its own. Of step 9a — a standby that goes on by itself under custodians (ADR 0041) — the models are in the tree (`formal/README.md`, part seven), and so are a custodian's record of the chain the standby continues and its keeper of the standby's generations (`internal/vault/failover`); the daemons do not go on with them yet: as a custodian, `sagvd failover` refuses a policy that names the standby's own sentinel. Not in the tree yet either: everything of decision 8. This line changes with the steps
+- **Status:** Proposed (2026-11-18) — decided; of the steps under "Implementation", 1 to 8 are in the tree: the shares, the policy, the word a custodian gives the sentinel that it holds its share, the heartbeat that names what each holds, a key for each share and its destruction on the standby's word, the release by two custodians, the standby that checks and combines, and all of it on the release binaries. Of step 9 the kit is in the tree and has run as its dry run, the machines' own scripts on a workstation with a simulated TEE; the record of its runs on real chips is step 14's, in a pull request of its own. Of step 9a — a standby that goes on by itself under custodians (decision 11) — the models are in the tree (`formal/README.md`, part seven), and so are a custodian's record of the chain the standby continues, its keeper of the standby's generations (`internal/vault/failover`), and the commands that go on with them: `sagvd failover` as a custodian, after the restore and when it is started again, and `acpctl sentinel watch` as the standby's own sentinel; its test on the release binaries and the kit's acceptance are not. Not in the tree yet either: everything of decision 8. This line changes with the steps
 - **Date:** 2026-11-18
 - **Deciders:** Serhii Nikolaichuk, Rodion Sorokin
 - **Extends:** ADR 0010 (the operator's stop), ADR 0011 (key escrow), ADR 0012 (the sentinel and the failover policy), ADR 0017 (the chip's word over every record), ADR 0029 and ADR 0030 (the KEM suites; the FIPS build), ADR 0032 (the protocols in ProVerif), ADR 0041 (a standby goes on by itself)
@@ -432,6 +432,57 @@ published work this record names where it uses it.
     anew before every destruction, and one that cannot be read destroys
     nothing. What a stop finds is still there when it is lifted.
 
+11. **After a failover the standby continues the chain, and each
+    custodian goes on with it.** A policy may name the standby's own
+    sentinel as ADR 0041 has it: a key of its own, pinned to the
+    standby's TEE. Once its restore has passed the gate, the standby
+    starts that sentinel on the restored generation as its parent, and
+    the sentinel deals every new key to the custodians of the same
+    policy as decision 4 has the primary's do. It seals no generation
+    before it holds the words of k custodians: by the time of a failover
+    the custodians have left the escrow keys of the policy and may have
+    destroyed them (decision 9), and a generation dealt to those keys
+    would be one nobody opens. The share of a custodian that does not
+    answer goes to its escrow key of the policy, where nobody takes it;
+    the set is made whole by decision 8.
+
+    A custodian's work does not end with the restore it confirmed. It
+    records on its own log the generation with which the chain is
+    continued (`CHAIN_CONTINUED`, once), and only from a restore that log
+    confirms. The generation is the one after that it released its share
+    of. Its seal record is under the key the policy names for the
+    standby's sentinel, which the record names itself; carries the report
+    of the standby's chip at a measurement the policy pins for that
+    sentinel; names the restored bundle as its parent; and deals the key
+    to the policy's custodians at the policy's threshold, each share to a
+    key that is its custodian's. The models of part seven are of these
+    checks, each with the alternative that drops it. The record does not
+    wait for the custodian's own share. A custodian that had not yet
+    answered the new sentinel is dealt that generation's share at its
+    escrow key of the policy, which it may no longer have; it records
+    the chain all the same, and its share by the rule of every
+    generation: `KEY_SHARE_HELD`, or `CUSTODY_FAULT` and the sentinel
+    seals anew (decision 4). So every custodian names the same
+    generation, and none is left without the record.
+
+    From the confirmed restore on, the custodian tends the standby's
+    chain: it takes the shares the standby's sentinel deals it, and its
+    word is addressed to that sentinel. Its first word there offers a
+    key no share has gone to, since the key its last word to the
+    primary's sentinel offered may have been dealt to by a generation
+    whose record never reached this custodian. It destroys no key of
+    that chain. A destruction rests on the word of a standby that holds
+    a later generation whole (decision 9), and after a failover the
+    policy names no such machine: the keys are kept until the operator's
+    next policy names one. A destruction recorded before the failover
+    and not carried out is still carried out. A custodian that is
+    started again reads from its own log that the failover was carried
+    out and its restore confirmed, and goes on from there; it decides
+    nothing and releases nothing a second time. And it watches the
+    standby's sentinel as it watched the primary's: a trigger there is
+    declined on the record, since one policy serial still performs one
+    failover.
+
 ### Functions that need more than one party (NIST SP 800-152 FR 6.98–6.99)
 
 | Function | Parties | Why fewer cannot |
@@ -440,13 +491,13 @@ published work this record names where it uses it.
 | Holding a custodian lost | k custodians of the set in force | one record starts nothing |
 | Re-dealing: replacement or renewal | k custodians of the old set deal; every member of the new set accepts | fewer than k dealers do not determine a new share; without every acceptance nothing is put in force and nothing is destroyed |
 | Naming custodians, threshold and reserve; removing a custodian; the stop | the operator's signature | as today (ADR 0010, ADR 0012) |
-| Sealing and dealing a generation | the sentinel on the attested primary | it is where the key is made and used |
+| Sealing and dealing a generation | the sentinel on the attested primary; after a failover, the standby's own on the attested standby (decision 11) | it is where the key is made and used |
 
 ### Lifetimes (FR 6.102) and what depends on what (FR 6.103–6.104)
 
 | Key | Lives | If it is compromised |
 |---|---|---|
-| A generation's key | from its sealing until its generation is past `retain_generations` | by k shares of one sharing: that generation is disclosed; the operator is told by the custodians' records; nothing later depends on it |
+| A generation's key | from its sealing until its generation is past `retain_generations`; one sealed after a failover, until the operator's next policy names a standby and that standby holds a later generation whole (decision 11) | by k shares of one sharing: that generation is disclosed; the operator is told by the custodians' records; nothing later depends on it |
 | A share | one sharing: from a dealing to the certificate of the next | one or up to k − 1: nothing is learned; the custodian is held lost and the shares are made anew |
 | A key a custodian's word offers for a share | from the word until every generation it may open is past what the custodian keeps, the sentinel has dealt to a later key, the policy's quarantine has passed, by the custodian's clock, since the custodian first recorded a generation that went to a later key, and the standby has said, under its chip's report, that it holds a late enough generation whole | the shares dealt to it, as above |
 | A custodian's escrow key in the policy | from its provisioning until the same, for the generations dealt to it before the sentinel held a word; a machine of the reserve keeps its own until it takes a place; never accepted after the custodian's membership | the shares dealt to it, as above |
@@ -472,7 +523,7 @@ published work this record names where it uses it.
 | A key outside the module that uses it exists only as shares; each gives no knowledge; k − 1 give nothing but the length (NIST SP 800-57 Part 1 Rev. 5, glossary and §8.1.5.2.1; NIST SP 800-152 §6.7.5, FR 6.100–6.101; PCI PIN v3.1, Requirements 6 and 21) | Decisions 1, 2 |
 | At least two components; each entered or output under its own authentication (FIPS 140-3 Implementation Guidance 9.5.A, [09.22], [09.23]) | Decisions 2, 5, 6 |
 | The split-knowledge provision "can for example be satisfied by implementations of the Shamir and Blakley secret sharing schemes" (NIST IR 8214 §6.2, of FIPS 140-2 §4.7.4); a recognised secret-sharing scheme (PCI PIN v3.1, Requirements 8 and 21) | Decision 2 |
-| Each share is distributed separately to its recipient, encrypted under an approved scheme to the recipient's key; receipt is confirmed (NIST SP 800-57 Part 1 §8.1.5.2.2; NIST SP 800-152 §6.6.3, PR 6.71) | Decision 4 |
+| Each share is distributed separately to its recipient, encrypted under an approved scheme to the recipient's key; receipt is confirmed (NIST SP 800-57 Part 1 §8.1.5.2.2; NIST SP 800-152 §6.6.3, PR 6.71) | Decision 4; decision 11: after a failover no generation is sealed before k custodians have named the keys their shares go to |
 | The integrity of key information is verified in transit and in storage (NIST SP 800-57 Part 1 §6.2.1.2, §6.2.2.2; NIST SP 800-152 §6.5, §10.7) | Decisions 3, 4, 6, 8 |
 | Functions under multiparty control, with k, n and the reason (NIST SP 800-152 §6.7.4, FR 6.98–6.99) | The table above |
 | No custodian ever has, or has had, shares enough for the threshold; custodians who together reach it are not under one authority (PCI PIN v3.1, Requirements 21 and 25) | Decisions 7, 8 |
@@ -485,6 +536,8 @@ published work this record names where it uses it.
 | Every use of key material is logged (PCI PIN v3.1, Requirement 26; NIST SP 800-57 Part 1 Appendix B.4) | Decisions 4, 5, 8, 9 |
 | A record of an event says when the event occurred, by the system's own clock (NIST SP 800-53 Rev. 5, AU-3 b and AU-8; NIST SP 800-57 Part 1 Appendix B.4, item 10; NIST SP 800-152 §8.2.4, FR 8.12 and its note) | Decision 9: each record is dated when it is made |
 | The system is recovered to a known state within a time set beforehand, after a disruption, compromise or failure (NIST SP 800-53 Rev. 5, CP-10) | Decision 5: a custodian's watch waits on nothing else it does, so the time until it sees a failure is the heartbeat's timeout and one look |
+| After recovery the system is returned to a fully operational state: its monitoring is established again, and it is prepared for the next failure (NIST SP 800-53 Rev. 5, CP-10, on reconstitution) | Decision 11: the standby's own sentinel watches the machine that took over, every key sealed there is in shares with the custodians, and each custodian watches it as it watched the primary |
+| A component that fails leaves a known state, and the state information its restart needs is preserved (NIST SP 800-53 Rev. 5, SC-24) | Decisions 9, 11: what a custodian holds, what it has destroyed or recorded to destroy, and how far its failover went are read from its own log when it is started again |
 
 Where it does not rest on a standard, said plainly:
 
@@ -516,6 +569,8 @@ Where it does not rest on a standard, said plainly:
   §8.3.4) — and a key is required for as long as the generation it opens
   may be the last the standby could restore. How a custodian learns
   that it is not is ours; the models of step 6, part six, are of it.
+  After a failover no machine can say it, and nothing is destroyed until
+  the next policy names one (decision 11).
 - PCI PIN's custodians are people. Ours are machines that have attested.
   Its principles are kept; conformance to it is not claimed for them.
 - A confidential VM is not a secure cryptographic device in PCI's sense,
@@ -742,7 +797,7 @@ released by two signatures, the restore EXACT — needs nothing else.
 | 7 | The standby checks, combines, and names the releases; receipt v2; it holds a generation whole only with the bundle's digest, and says under its chip's report what it holds | package tests |
 | 8 | On the release binaries: the plan's acceptance and the refusals — one custodian alone, two shares from one custodian, a spoiled share named; and of step 6: a key for each share and the old keys destroyed, a standby that is behind losing nothing, and a standby that catches up letting the keys go | `test/integration` |
 | 9 | The kit `scripts/hardware-test/authority-quorum`, part one, on real chips: the acceptance; one custodian alone; a standby that is behind and a custodian whose copy of the outbox lost its oldest record | the kit's checks, first on its dry run |
-| 9a | The standby goes on by itself under custodians (ADR 0041): its own sentinel, under the key the policy names for it, deals each new key to the custodians in shares; each custodian records, on its own log, the generation that continues the chain, and holds its shares of the standby's generations; after a failover no key is destroyed until a new policy names a standby | ProVerif, the continued chain: eleven models, fifty-five verdicts (`formal/README.md`, part seven), written before the code; package tests; `test/integration`; the kit's acceptance |
+| 9a | The standby goes on by itself under custodians (decision 11; ADR 0041): its own sentinel, under the key the policy names for it, deals each new key to the custodians in shares; each custodian records, on its own log, the generation that continues the chain, and holds its shares of the standby's generations; after a failover no key is destroyed until a new policy names a standby | ProVerif, the continued chain: eleven models, fifty-five verdicts (`formal/README.md`, part seven), written before the code; package tests; `test/integration`; the kit's acceptance |
 | 10 | ProVerif: the replacement — an attacker's machine does not become a custodian; one custodian does not change the set; an old share with a new one opens nothing | `make formal-check` |
 | 11 | The replacement: heartbeats, loss, re-dealing, the certificate | package tests; every interleaving and every crash point for three custodians keeps k valid shares of one sharing with working custodians; ten losses in a row |
 | 12 | On the release binaries: a replacement, a second loss after it, the refusals | `test/integration` |

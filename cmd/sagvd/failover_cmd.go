@@ -137,12 +137,6 @@ func runFailoverCmd(ctx context.Context, args []string) (int, error) {
 	if err != nil {
 		return failoverExitFailed, err
 	}
-	if me != nil && pol.ContinuesChain() {
-		// A custodian's record of the chain a standby continues, and its
-		// keeper of the standby's generations, are in internal/vault/failover
-		// (ADR 0042, step 9a); this command does not go on with them yet.
-		return failoverExitFailed, fmt.Errorf("failover: policy serial %d names custodians and the standby's own sentinel; as a custodian this command carries out the failover and does not go on after it yet (ADR 0042, step 9a)", pol.Serial)
-	}
 	var custodianKeys *failover.CustodianKeys
 	switch {
 	case me != nil:
@@ -201,6 +195,18 @@ func runFailoverCmd(ctx context.Context, args []string) (int, error) {
 		if err := printFailover(out, reportPath); err != nil {
 			return failoverExitFailed, err
 		}
+		if custodianKeys != nil {
+			// A custodian started again after the failover has no chain of
+			// the primary's to tend: it answers for its word, and goOn has
+			// it tend the standby's.
+			host := newCustodianHost(cfg, clock, mat, pol, *custodianKeys, logger)
+			if err := host.listen(); err != nil {
+				return failoverExitFailed, err
+			}
+			logger.Info("the custodian answers for its word", slog.String("address", host.Addr()), slog.String("path", sentinel.WordPath))
+			defer host.Close()
+			run.host = host
+		}
 		return run.goOn(ctx, out, *progress.Released)
 	}
 
@@ -236,6 +242,7 @@ func runFailoverCmd(ctx context.Context, args []string) (int, error) {
 		// is over and not before the decision: closing waits for whoever is
 		// connected, and a decision waits for no one.
 		defer host.Close()
+		run.host = host
 		trig, err = host.watch(ctx, watcher, poll, logger)
 	} else {
 		trig, err = watcher.Watch(ctx, poll, logger)
@@ -318,8 +325,10 @@ type failoverRun struct {
 	primary               tee.Verifier
 	standbySentinel       tee.Verifier
 	// custodianKeys is this host's keys when the policy names it a
-	// custodian; nil for the one release authority.
+	// custodian; nil for the one release authority. host is then what it
+	// tends its shares and answers for its word with.
 	custodianKeys *failover.CustodianKeys
+	host          *custodianHost
 }
 
 // onTheLog opens the audit log, verified end to end, builds the executor
@@ -375,6 +384,19 @@ func (r *failoverRun) onTheLog(resumed bool, act func(*failover.Executor) error)
 	return failoverOutput{AuditChainLength: xcc.AuditChain.Len(), AuditTip: hex.EncodeToString(xcc.AuditChain.Tip()), StopSerial: xcc.StopSerial}, nil
 }
 
+// afterTheFailover is onTheLog for what a run records once its failover is
+// carried out. On a custodian's host it takes the floor its keeper's acts
+// take: this process opens its audit log for one thing at a time, whether
+// the keeper of the standby's chain records a share or the run records
+// the chain.
+func (r *failoverRun) afterTheFailover(act func(*failover.Executor) error) (failoverOutput, error) {
+	if r.host != nil {
+		r.host.floor.Lock()
+		defer r.host.floor.Unlock()
+	}
+	return r.onTheLog(true, act)
+}
+
 // goOn is what is left after a confirmed restore under a policy that
 // names the standby's sentinel (ADR 0041). The audit log stays closed
 // while it waits. It reads the standby's outbox for the generation that
@@ -383,21 +405,39 @@ func (r *failoverRun) onTheLog(resumed bool, act func(*failover.Executor) error)
 // the record and ends the run with failoverExitDeclined; a signal ends it
 // with failoverExitRestored. The report is printed again each time it
 // gains something.
+//
+// A custodian does the same by itself (ADR 0042, step 9a), and beside it
+// tends the chain the standby continues: it takes the shares the
+// standby's sentinel deals it and answers that sentinel for its word. It
+// destroys no key.
 func (r *failoverRun) goOn(ctx context.Context, out failoverOutput, released failover.Released) (int, error) {
 	watcher, err := failover.NewStandbyWatcher(r.pol, r.standbyOutbox, r.clock.Now, r.standbySentinel)
 	if err != nil {
 		return failoverExitFailed, err
 	}
+	tag := escrow.KeyTag(r.mat.EscrowPublic)
+	find := func() (*failover.Continuation, *sentinel.Rejected, error) {
+		return failover.FindContinuation(r.standbyOutbox, r.pol, released, tag, r.standbySentinel)
+	}
+	if r.host != nil {
+		if err := r.host.tendStandby(r.standbyOutbox, r.standbySentinel); err != nil {
+			return failoverExitFailed, err
+		}
+		stop := r.host.goOn(ctx, r.poll, r.logger)
+		defer stop()
+		find = func() (*failover.Continuation, *sentinel.Rejected, error) {
+			return failover.FindCustodianContinuation(r.standbyOutbox, r.pol, released, r.custodianKeys.Verifiers, r.standbySentinel)
+		}
+	}
 	_, standbyID, _ := r.pol.StandbySentinel()
 	r.logger.Info("failover goes on: the standby's chain and the standby are watched", slog.String("standby_sentinel", standbyID),
 		slog.String("standby_outbox", r.standbyOutbox), slog.Uint64("after_generation", released.Generation))
-	tag := escrow.KeyTag(r.mat.EscrowPublic)
 	var setAside []sentinel.Rejected
 	seen := map[string]bool{}
 	state := ""
 	for {
 		if out.Continued == nil {
-			c, rejected, err := failover.FindContinuation(r.standbyOutbox, r.pol, released, tag, r.standbySentinel)
+			c, rejected, err := find()
 			if err != nil {
 				return failoverExitFailed, err
 			}
@@ -408,7 +448,7 @@ func (r *failoverRun) goOn(ctx context.Context, out failoverOutput, released fai
 			}
 			if c != nil {
 				var continued failover.ContinuationReport
-				logState, err := r.onTheLog(true, func(ex *failover.Executor) (err error) {
+				logState, err := r.afterTheFailover(func(ex *failover.Executor) (err error) {
 					continued, err = ex.RecordContinuation(*c, released)
 					return err
 				})
@@ -426,7 +466,7 @@ func (r *failoverRun) goOn(ctx context.Context, out failoverOutput, released fai
 		if t := watcher.Observe(); t != nil {
 			r.logger.Warn("a trigger on the standby", slog.String("trigger", string(t.Kind)), slog.Time("at", t.At))
 			var declined failover.StandbyTriggerReport
-			logState, err := r.onTheLog(true, func(ex *failover.Executor) (err error) {
+			logState, err := r.afterTheFailover(func(ex *failover.Executor) (err error) {
 				declined, err = ex.DeclineStandbyTrigger(*t)
 				return err
 			})

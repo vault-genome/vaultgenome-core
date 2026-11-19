@@ -306,12 +306,14 @@ func sentinelWatchCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	defer key.Zeroize()
 	var (
-		escrowPub escrow.PublicKey
-		dealTo    *sentinel.CustodyConfig
+		escrowPub   escrow.PublicKey
+		dealTo      *sentinel.CustodyConfig
+		asStandby   bool
+		underSerial uint64
 	)
 	if custody.set() {
 		var pol failover.Policy
-		if dealTo, pol, err = custody.custody(key, attestorKind, attestor); err != nil {
+		if dealTo, pol, asStandby, err = custody.custody(key, attestorKind, attestor); err != nil {
 			fmt.Fprintf(stderr, "acpctl sentinel watch: %v\n", err)
 			return 2
 		}
@@ -320,6 +322,7 @@ func sentinelWatchCmd(args []string, stdout, stderr io.Writer) int {
 			// has run out stops a failover, not the keeping of the state.
 			fmt.Fprintf(stderr, "acpctl sentinel watch: warning: %v; the custodians cannot carry it out until the operator issues another\n", err)
 		}
+		underSerial = pol.Serial
 	} else {
 		raw, err := os.ReadFile(*escrowTo)
 		if err == nil {
@@ -367,6 +370,15 @@ func sentinelWatchCmd(args []string, stdout, stderr io.Writer) int {
 		}
 		cfg.Parent = &id
 	}
+	if asStandby && cfg.Parent == nil {
+		// The standby's own sentinel continues the chain from the generation
+		// restored on its machine. An outbox that holds its chain already
+		// names that generation; an empty one must be told.
+		if chain, _, err := sentinel.ReadChain(*outbox, key.Public()); err != nil || len(chain) == 0 {
+			fmt.Fprintf(stderr, "acpctl sentinel watch: policy serial %d names this sentinel the standby's own: it continues the chain from the generation restored on this machine; on an outbox that holds none of its generations pass --parent, the bundle that generation was restored from\n", underSerial)
+			return 2
+		}
+	}
 	s, err := sentinel.New(cfg)
 	if err != nil {
 		fmt.Fprintf(stderr, "acpctl sentinel watch: %v\n", err)
@@ -382,6 +394,10 @@ func sentinelWatchCmd(args []string, stdout, stderr io.Writer) int {
 		}
 		cfg.Log.Info("sentinel deals every genome key to custodians in shares", slog.Uint64("policy_serial", dealTo.PolicySerial),
 			slog.Int("threshold", dealTo.Threshold), slog.Any("custodians", names))
+		if asStandby {
+			cfg.Log.Info("this sentinel is the standby's own under the policy: it continues the chain after a failover, and seals its first generation once it holds the custodians' words",
+				slog.Uint64("policy_serial", dealTo.PolicySerial), slog.Int("words_needed", dealTo.WordsBeforeFirstSeal))
+		}
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

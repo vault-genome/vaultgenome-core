@@ -298,28 +298,6 @@ func TestFailoverCmd_ACustodianAmongCustodiansInOtherClouds(t *testing.T) {
 	require.EqualValues(t, 2, w.Index)
 }
 
-// A policy that names the standby's own sentinel beside the custodians
-// (ADR 0041 with ADR 0042): a custodian's record of the chain the standby
-// continues is in internal/vault/failover, and this command does not go on
-// with it yet. It says so before it watches anything, and records nothing.
-func TestFailoverCmd_ACustodianDoesNotGoOnYet(t *testing.T) {
-	f := newFailoverFixture(t)
-	f.asCustodianHost(t)
-	f.standbySentinel = &failover.StandbySentinel{PublicKey: generateEd25519PubRaw(t), Measurements: []string{makeMeasurementHex(0x55)}, AttestorPublicKey: generateEd25519PubRaw(t)}
-	policy := f.custodyPolicyWith(t, "failover-custody-goes-on.json", f.mine(t, 2))
-	require.True(t, f.readPolicy(t, policy).ContinuesChain())
-	standbyOutbox := filepath.Join(f.dir, "standby-outbox")
-	require.NoError(t, os.MkdirAll(standbyOutbox, 0o755))
-
-	// The standby's outbox is asked for under such a policy, as of one authority.
-	_, err := runFailoverCmd(context.Background(), []string{"-config", f.cfgPath, "-policy", policy, "-outbox", f.outbox})
-	require.ErrorContains(t, err, "-standby-outbox required")
-	_, err = runFailoverCmd(context.Background(), []string{"-config", f.cfgPath, "-policy", policy, "-outbox", f.outbox, "-standby-outbox", standbyOutbox})
-	require.ErrorContains(t, err, "as a custodian this command carries out the failover and does not go on after it yet (ADR 0042, step 9a)")
-	_, err = os.Stat(f.cfg.CrossCloud.Custody.KeysDir)
-	require.True(t, os.IsNotExist(err), "a refused custodian made no keys")
-}
-
 // The custodian answers under the certificate its configuration names,
 // when it names one.
 func TestFailoverCmd_ACustodianAnswersUnderItsCertificate(t *testing.T) {
@@ -899,15 +877,16 @@ func TestCustodianHost_ActsOneAtATimeAndNoneOnceItHasLeft(t *testing.T) {
 
 	// One at a time: a second act waits for the first.
 	h := &custodianHost{}
+	tending1 := &tending{host: h}
 	started, release := make(chan struct{}), make(chan struct{})
 	first := make(chan error, 1)
 	go func() {
-		first <- h.acts(func() error { close(started); <-release; return nil })
+		first <- tending1.acts(func() error { close(started); <-release; return nil })
 	}()
 	<-started
 	begun, second := make(chan struct{}), make(chan error, 1)
 	go func() {
-		second <- h.acts(func() error { close(begun); return nil })
+		second <- tending1.acts(func() error { close(begun); return nil })
 	}()
 	notYet("a second act began while the first was under way", begun)
 	close(release)
@@ -916,13 +895,14 @@ func TestCustodianHost_ActsOneAtATimeAndNoneOnceItHasLeft(t *testing.T) {
 
 	// Leaving waits for an act under way, and lets it finish.
 	h = &custodianHost{}
+	tending1 = &tending{host: h}
 	started, release = make(chan struct{}), make(chan struct{})
 	go func() {
-		first <- h.acts(func() error { close(started); <-release; return nil })
+		first <- tending1.acts(func() error { close(started); <-release; return nil })
 	}()
 	<-started
 	left := make(chan struct{})
-	go func() { h.leave(); close(left) }()
+	go func() { tending1.leave(); close(left) }()
 	notYet("the custodian left its shares while an act was under way", left)
 	close(release)
 	require.NoError(t, <-first)
@@ -930,6 +910,42 @@ func TestCustodianHost_ActsOneAtATimeAndNoneOnceItHasLeft(t *testing.T) {
 
 	// And none is begun after.
 	ran := false
-	require.ErrorIs(t, h.acts(func() error { ran = true; return nil }), errLeft)
+	require.ErrorIs(t, tending1.acts(func() error { ran = true; return nil }), errLeft)
 	require.False(t, ran)
+
+	// The keeper that comes after it — of the chain the standby continues —
+	// has a gate of its own on the same floor: it acts, a pass of the first
+	// that was still on its way does not, and the two never act at once.
+	tending2 := &tending{host: h}
+	started, release = make(chan struct{}), make(chan struct{})
+	go func() {
+		first <- tending2.acts(func() error { close(started); <-release; return nil })
+	}()
+	<-started
+	late := make(chan error, 1)
+	go func() { late <- tending1.acts(func() error { ran = true; return nil }) }()
+	notYet("an act of the keeper that left came through while the next keeper's was under way", chanOf(late))
+	recorded := make(chan struct{})
+	go func() {
+		h.floor.Lock() // what the run records after the failover takes the same floor
+		close(recorded)
+		h.floor.Unlock()
+	}()
+	notYet("the run recorded while a keeper's act was under way", recorded)
+	close(release)
+	require.NoError(t, <-first)
+	require.ErrorIs(t, <-late, errLeft)
+	require.False(t, ran)
+	<-recorded
+}
+
+// chanOf turns a result that is waited for into a signal that it came.
+func chanOf(errs chan error) <-chan struct{} {
+	came := make(chan struct{})
+	go func() {
+		err := <-errs
+		close(came)
+		errs <- err
+	}()
+	return came
 }

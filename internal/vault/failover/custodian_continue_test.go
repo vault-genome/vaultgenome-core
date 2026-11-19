@@ -19,6 +19,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 )
@@ -461,6 +462,51 @@ func TestKeeper_OfAStandbysChainHoldsEveryGenerationAndDestroysNothing(t *testin
 	w := wordOf(t, restarted.Word())
 	if w.NextKeyPEM != was.NextKeyPEM || !equalGenerations(heldGenerations(w), 2, 3, 4, 5, 6) || len(q.store(c).Keys()) != before {
 		t.Fatalf("started again with shares held: %+v; %d keys, %d before", w, len(q.store(c).Keys()), before)
+	}
+}
+
+// A destruction a custodian recorded before the failover and did not carry
+// out — it stopped between the record and the act, and the primary was
+// lost before it was started again — is carried out by its keeper of the
+// standby's chain, at the first pass: the record stands, on the word it
+// was made on (ADR 0042, decisions 9 and 11). Nothing is recorded for it
+// again, and no other key goes.
+func TestKeeper_OfAStandbysChainFinishesADestructionOnItsRecord(t *testing.T) {
+	q := newQuorum(t, 1.5, -2)
+	side := newStandbySide(t)
+	q.turning(side)
+	chain := q.compromised()
+	q.failedOver(side, 1, 3)
+	c := q.custodians[0]
+	_, primaryID := q.pol.Sentinel()
+
+	tag := chain[0].Custody.Custodians[0].EscrowKey
+	if key, ok := q.store(c).Lookup(tag); !ok || !key.Held() {
+		t.Fatalf("the key custodian 1's share of generation 0 went to, before its destruction: %+v %v", key, ok)
+	}
+	raw, err := json.Marshal(shareDestroyedPayload{PolicySerial: q.pol.Serial, Sentinel: primaryID, Index: 1, EscrowKey: tag,
+		Generations: []uint64{0}, KeyIDs: []ids.KeyID{ids.KeyID(chain[0].KeyID)}, Reason: "recorded by a run that did not finish", DestroyedAt: time.Now().UTC()})
+	must(t, err)
+	_, err = c.audit.Emit(audit_event.KindKeyShareDestroyed, raw, "", "", "")
+	must(t, err)
+	events := len(c.audit.Events())
+
+	k := q.continuing(1, side)
+	must(t, k.Tend(context.Background()))
+	for _, key := range q.store(c).Keys() {
+		if key.Held() == (key.Tag == tag) {
+			t.Fatalf("after the keeper's first pass, key %s: held %v (the destruction on record is of %s)", key.Tag, key.Held(), tag)
+		}
+	}
+	if n := len(c.audit.Events()); n != events {
+		t.Fatalf("the destruction on record was carried out with %d events more on the log", n-events)
+	}
+	// And once: the next pass, and a keeper started again, find nothing
+	// left to do.
+	must(t, k.Tend(context.Background()))
+	must(t, q.continuing(1, side).Tend(context.Background()))
+	if n := len(c.audit.Events()); n != events {
+		t.Fatalf("%d events more on the log after the passes that followed", n-events)
 	}
 }
 

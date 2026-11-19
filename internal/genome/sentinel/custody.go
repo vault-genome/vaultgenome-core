@@ -50,6 +50,15 @@ type CustodyConfig struct {
 	// seconds when zero.
 	AskEvery   time.Duration
 	AskTimeout time.Duration
+	// WordsBeforeFirstSeal is how many custodians' words the sentinel must
+	// hold before it seals the first generation of its outbox; zero seals
+	// at once, each share to its custodian's escrow key of the policy until
+	// that custodian answers. A sentinel that goes on after a failover (ADR
+	// 0041) waits for as many as the threshold: by then the custodians have
+	// moved their shares off the escrow keys of the policy and may have
+	// destroyed them, and a generation dealt to those keys would be one
+	// nobody can open.
+	WordsBeforeFirstSeal int
 }
 
 // CustodianConfig is one custodian as the policy names it.
@@ -89,6 +98,8 @@ func (c *CustodyConfig) validate() error {
 		return errors.New("sentinel: a way to ask the custodians for their words required")
 	case c.AskEvery < 0 || c.AskTimeout < 0:
 		return errors.New("sentinel: the time between two askings and an answer's bound must not be negative")
+	case c.WordsBeforeFirstSeal < 0 || c.WordsBeforeFirstSeal > len(c.Custodians):
+		return fmt.Errorf("sentinel: the words to hold before the first seal are %d; there are %d custodians", c.WordsBeforeFirstSeal, len(c.Custodians))
 	}
 	seen := make(map[string]bool, len(c.Custodians))
 	for i, m := range c.Custodians {
@@ -294,6 +305,40 @@ func (s *Sentinel) askLoop(ctx context.Context) {
 		case <-ticker.C:
 		}
 	}
+}
+
+// wordsHeld is how many custodians the sentinel holds a word of.
+func (s *Sentinel) wordsHeld() int {
+	st := s.custody
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	n := 0
+	for _, w := range st.words {
+		if w.ok {
+			n++
+		}
+	}
+	return n
+}
+
+// awaitsWords reports whether the first generation of this outbox is still
+// to wait for the custodians' words (CustodyConfig.WordsBeforeFirstSeal),
+// and says so once.
+func (s *Sentinel) awaitsWords() bool {
+	c := s.cfg.Custody
+	if c == nil || c.WordsBeforeFirstSeal == 0 || s.last != nil {
+		return false
+	}
+	held := s.wordsHeld()
+	if held >= c.WordsBeforeFirstSeal {
+		return false
+	}
+	if !s.saidAwaiting {
+		s.saidAwaiting = true
+		s.log.Info("no generation is sealed yet: the sentinel waits for the custodians' words, so that every share goes to a key its custodian holds",
+			slog.Int("words_needed", c.WordsBeforeFirstSeal), slog.Int("words_held", held))
+	}
+	return true
 }
 
 // recipients is where the shares of the next generation go: for each

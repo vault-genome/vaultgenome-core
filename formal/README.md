@@ -419,17 +419,17 @@ for the review: a key made on the standby's chip, named by the policy).
 
 After a failover the standby goes on by itself (ADR 0041); under custodians its own sentinel
 deals every new key to them in shares, and each custodian records, by itself and on its own
-log, the generation with which the chain is continued. These models were written before the
-code of that record (ADR 0042's plan, the step after the first runs on hardware); the right
-column names what each line models, and the code where it is in the tree already.
+log, the generation with which the chain is continued (ADR 0042, decision 11). These models
+were written before the code of that record (ADR 0042's plan, step 9a); the right column
+names what each line models, and the code it became.
 
 | In the model | In ADR 0041, ADR 0042 and the code |
 |---|---|
 | The policy names the primary's sentinel and chip, the standby's chip, and the standby's own sentinel under a key of its own | `failover.Policy`: `standby.sentinel` (ADR 0041) beside `custody` (ADR 0042, decision 7); a policy that gives both sentinels one key is refused (`validateStandbySentinel`) |
 | A sentinel's record names the key it is signed under, and the chip quotes over the record | `sentinel.verify` holds a record's `sentinel` to the pinned key's ID; `AttestRecord` (ADR 0017) |
-| The standby's sentinel seals the generation after the one released — the parent is the released bundle — and deals its key to the custodians in shares | `acpctl sentinel watch --parent` on the standby (ADR 0041); the sealing in shares of part four |
-| A custodian that decided the failover holds the record that continues the chain to the key the policy names for the standby's sentinel, to the report of the standby's chip at the pinned measurement, and to the parent it decided for | `failover.FindContinuation` (ADR 0041); the record is `CHAIN_CONTINUED` |
-| Its own share of that generation a custodian takes, or reports as one it could not take, as of every generation: the record of the chain does not wait for it, so every custodian names the same generation | parts four and five; `failover.Keeper` |
+| The standby's sentinel seals the generation after the one released — the parent is the released bundle — and deals its key to the custodians in shares | `acpctl sentinel watch --policy --tee --parent` on the standby, as the sentinel `standby.sentinel` names (`cmd/acpctl/sentinel_custody.go`); the sealing in shares of part four, the first of them once the words of k custodians are held (`sentinel.CustodyConfig.WordsBeforeFirstSeal`) |
+| A custodian that decided the failover holds the record that continues the chain to the key the policy names for the standby's sentinel, to the report of the standby's chip at the pinned measurement, and to the parent it decided for | `failover.FindCustodianContinuation`, over the checks one authority makes (`findContinuation`, ADR 0041); `Executor.RecordContinuation` writes `CHAIN_CONTINUED`, only from a restore the log confirms (`ReadProgress`) |
+| Its own share of that generation a custodian takes, or reports as one it could not take, as of every generation: the record of the chain does not wait for it, so every custodian names the same generation | parts four and five; `failover.Keeper` with `KeeperConfig.Continued`, the keeper of the standby's chain |
 | The standby's sentinel has an earlier chain under the same key, on another parent; a machine of the standby's image that is not the standby seals a generation of its own on the same parent; a genuine chip the policy does not name quotes anything | a machine that was a primary before; the limit "what a measurement covers" (C53, C54) |
 
 Abstractions, beside those of part four: the failover ends here at the custodian's decision —
