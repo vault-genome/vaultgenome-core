@@ -109,6 +109,45 @@ func ask(t *testing.T, client *http.Client, url string) []byte {
 	}
 }
 
+// mirror keeps to a copy of the outbox at from, as what replicates a
+// primary's outbox to a custodian does: every file as it stands, written
+// under another name and renamed, until the test ends. What it cannot
+// read or write at one pass it comes back to at the next.
+func mirror(t *testing.T, from, to string) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	t.Cleanup(func() { cancel(); <-done })
+	go func() {
+		defer close(done)
+		for {
+			entries, _ := os.ReadDir(from)
+			for _, e := range entries {
+				name := e.Name()
+				if e.IsDir() || name[0] == '.' {
+					continue
+				}
+				raw, err := os.ReadFile(filepath.Join(from, name))
+				if err != nil {
+					continue
+				}
+				if was, err := os.ReadFile(filepath.Join(to, name)); err == nil && bytes.Equal(was, raw) {
+					continue
+				}
+				part := filepath.Join(to, "."+name+".part")
+				if os.WriteFile(part, raw, 0o644) == nil {
+					_ = os.Rename(part, filepath.Join(to, name))
+				}
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(5 * time.Millisecond):
+			}
+		}
+	}()
+}
+
 // Under a policy that names this authority one of its custodians, the
 // command watches as that custodian and answers the sentinel: its word,
 // signed under its key and quoted by its chip, names the key of its next
@@ -507,7 +546,9 @@ func TestValidate_CustodianHost(t *testing.T) {
 // primary's failure: it takes its share, records that on its own audit
 // log and says so over HTTP; the sentinel, asking it, names what it holds
 // in its heartbeat and deals its next share to the key of its word; and
-// when the primary fails the custodian decides, on the record.
+// when the primary fails the custodian decides, on the record. The
+// sentinel writes its own outbox and the custodian reads a copy of it, as
+// it does of a primary elsewhere.
 func TestFailoverCmd_ACustodianTakesItsSharesAndSaysSo(t *testing.T) {
 	f := newFailoverFixture(t)
 	addr := f.asCustodianHost(t)
@@ -536,8 +577,10 @@ func TestFailoverCmd_ACustodianTakesItsSharesAndSaysSo(t *testing.T) {
 	custody, err := pol.SentinelCustody(verifiers)
 	require.NoError(t, err)
 	custody.Ask, custody.AskEvery, custody.AskTimeout = sentinel.HTTPWords{}, 10*time.Millisecond, 500*time.Millisecond
+	primaryOutbox := filepath.Join(f.dir, "primary-outbox")
+	mirror(t, primaryOutbox, f.outbox)
 	state := modelState(t, "weights v1")
-	rec0, canary := sealing(t, sentinel.Config{Source: stateDir{state}, Outbox: f.outbox, Key: f.sentinel, Custody: custody}, 0)
+	rec0, canary := sealing(t, sentinel.Config{Source: stateDir{state}, Outbox: primaryOutbox, Key: f.sentinel, Custody: custody}, 0)
 
 	_, sid := pol.Sentinel()
 	check, err := pol.WordCheck(pol.Custody.Custodians[1], sid, verifiers)
@@ -568,6 +611,16 @@ func TestFailoverCmd_ACustodianTakesItsSharesAndSaysSo(t *testing.T) {
 	}
 
 	// The next generation's share goes to a key of the custodian's word.
+	// And a pass that fails is said and tried again: while the custodian's
+	// copy of the outbox cannot be listed it reads no new record, and
+	// takes no share; once it can be, it takes it. A file of the copy is
+	// still read and written by its name, so the copy goes on being kept;
+	// and the sentinel, at its own outbox, is not touched by any of it.
+	closed := os.Geteuid() != 0
+	if closed {
+		require.NoError(t, os.Chmod(f.outbox, 0o300))
+		t.Cleanup(func() { _ = os.Chmod(f.outbox, 0o755) })
+	}
 	require.NoError(t, os.WriteFile(filepath.Join(state, "adapter.safetensors"), []byte("weights v2"), 0o644))
 	var rec1 sentinel.SealRecord
 	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(10 * time.Millisecond) {
@@ -579,22 +632,42 @@ func TestFailoverCmd_ACustodianTakesItsSharesAndSaysSo(t *testing.T) {
 	standing, err := pol.Custody.Custodians[1].EscrowKey()
 	require.NoError(t, err)
 	require.NotEqual(t, escrow.KeyTag(standing), rec1.Custody.Custodians[1].EscrowKey)
-	holds(1)
-
-	// A pass that fails is said and tried again: the outbox cannot be
-	// listed for a while, and the custodian goes on watching.
-	if os.Geteuid() != 0 {
-		require.NoError(t, os.Chmod(f.outbox, 0o300))
-		time.Sleep(100 * time.Millisecond)
+	if closed {
+		for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			h, _, err := sentinel.ReadHeartbeat(f.outbox, f.sentinel.Public())
+			if err == nil && h.Last != nil && h.Last.Generation == 1 {
+				break
+			}
+			require.True(t, time.Now().Before(deadline), "the heartbeat in the custodian's copy never named generation 1")
+		}
+		time.Sleep(200 * time.Millisecond) // ten looks of the custodian's
+		w, _, err := sentinel.ParseWord(ask(t, http.DefaultClient, "http://"+addr), check)
+		require.NoError(t, err)
+		newest, ok := w.Newest()
+		require.True(t, ok)
+		require.EqualValues(t, 0, newest.Generation, "the custodian took a share from a copy of the outbox it could not list")
 		require.NoError(t, os.Chmod(f.outbox, 0o755))
 	}
+	holds(1)
 
-	// The primary fails. The custodian decides and goes to the standby,
-	// which is not there: the run fails with its decision on the record.
+	// The primary fails: its sentinel's wire is touched, and it says so.
+	// The custodian decides on that report — not on the silence after it —
+	// and goes to the standby, which is not there: the run fails with its
+	// decision on the record.
 	require.NoError(t, os.WriteFile(canary, []byte("read by an intruder"), 0o600))
-	res := <-done
+	var res result
+	select {
+	case res = <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the custodian did not decide on the sentinel's report: the heartbeat's timeout of this policy is 60 s")
+	}
 	require.Equal(t, failoverExitFailed, res.code)
 	require.ErrorContains(t, res.err, "no confirmed restore")
+	var out failoverOutput
+	rep, err := os.ReadFile(report)
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(rep, &out))
+	require.EqualValues(t, failover.TriggerCompromise, out.Trigger.Kind)
 	xcc, err := LoadCrossCloudMaterials(f.cfg, shared_time.NewSystemClock())
 	require.NoError(t, err)
 	kinds := map[audit_event.Kind]int{}
