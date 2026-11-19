@@ -222,6 +222,82 @@ func TestFailoverCmd_ACustodianAnswersForItsWord(t *testing.T) {
 	require.True(t, nextAgain.Equal(next))
 }
 
+// A custodian among custodians in other clouds: this authority is the
+// policy's custodian 2, custodian 1 stands on EC2 and custodian 3 on
+// Azure. With a registry that has an entry of each of their kinds — the
+// VLEK chain for EC2, the chain and the boot the vTPM measures for Azure —
+// it builds a verifier for each word it will have to check, starts, and
+// answers for its own. Without the entry of one of them it says, before
+// it watches, whose report it could not verify.
+func TestFailoverCmd_ACustodianAmongCustodiansInOtherClouds(t *testing.T) {
+	f := newFailoverFixture(t)
+	addr := f.asCustodianHost(t)
+	mine := f.mine(t, 2)
+	policy := f.custodyPolicyWith(t, "failover-custody-clouds.json", func(c *failover.Custody) {
+		mine(c)
+		for i, kind := range map[int]tee.Provider{0: tee.ProviderAWSSEVSNP, 2: tee.ProviderAzureSEVSNP} {
+			c.Custodians[i].Kind, c.Custodians[i].AttestorPublicKey = string(kind), nil
+			c.Custodians[i].Measurements = []string{hex.EncodeToString(bytes.Repeat([]byte{byte(0x61 + i)}, 48))}
+		}
+	})
+	testdata := func(parts ...string) string {
+		path, err := filepath.Abs(filepath.Join(append([]string{"..", "..", "internal", "shared", "tee", "testdata"}, parts...)...))
+		require.NoError(t, err)
+		return path
+	}
+	raw, err := os.ReadFile(f.cfg.CrossCloud.VerifierRegistryPath)
+	require.NoError(t, err)
+	var standbyOnly tee.RegistryFile
+	require.NoError(t, json.Unmarshal(raw, &standbyOnly))
+	expected := hex.EncodeToString(bytes.Repeat([]byte{0x11}, 48))
+	aws := tee.RegistryEntry{Provider: string(tee.ProviderAWSSEVSNP), ExpectedMeasurementHex: expected,
+		AMDCertChainPath: testdata("aws-sev-snp", "20261029T155800Z", "host-a", "kds", "vlek-Milan-cert_chain.pem"), CSPIDs: []string{"CN=cc-us-east-2.amazonaws.com"}}
+	azure := tee.RegistryEntry{Provider: string(tee.ProviderAzureSEVSNP), ExpectedMeasurementHex: expected,
+		AMDCertChainPath: testdata("amd", "kds-Milan-cert_chain.pem"), VCEKCacheDir: f.dir, PCRDigests: []string{hex.EncodeToString(bytes.Repeat([]byte{0x5a}, 32))}}
+	registry := func(name string, entries ...tee.RegistryEntry) {
+		out, err := json.Marshal(tee.RegistryFile{Verifiers: append(append([]tee.RegistryEntry(nil), standbyOnly.Verifiers...), entries...)})
+		require.NoError(t, err)
+		f.cfg.CrossCloud.VerifierRegistryPath = writeFile(t, f.dir, name, out)
+		f.write(t, "sagvd.json")
+	}
+
+	registry("registry-ec2-only.json", aws)
+	_, err = runFailoverCmd(context.Background(), []string{"-config", f.cfgPath, "-policy", policy, "-outbox", f.outbox, "-poll", "20ms"})
+	require.ErrorContains(t, err, "the policy pins a azure-sev-snp custodian 3, and nothing was given to verify a azure-sev-snp report with")
+
+	registry("registry-three-clouds.json", aws, azure)
+	ctx, cancel := context.WithCancel(context.Background())
+	type result struct {
+		code int
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		code, err := runFailoverCmd(ctx, []string{"-config", f.cfgPath, "-policy", policy, "-outbox", f.outbox, "-poll", "20ms"})
+		done <- result{code, err}
+	}()
+	word := ask(t, http.DefaultClient, "http://"+addr)
+	cancel()
+	res := <-done
+	require.NoError(t, res.err)
+	require.Equal(t, failoverExitRestored, res.code)
+
+	// Its word is its own: verified as the policy's custodian 2 by whoever
+	// holds the same registry.
+	pol := f.readPolicy(t, policy)
+	specs, err := tee.LoadRegistrySpecs(f.cfg.CrossCloud.VerifierRegistryPath, true)
+	require.NoError(t, err)
+	verifiers, err := pol.CustodianVerifiers(tee.Anchors(specs))
+	require.NoError(t, err)
+	require.Len(t, verifiers, 3)
+	_, sid := pol.Sentinel()
+	check, err := pol.WordCheck(pol.Custody.Custodians[1], sid, verifiers)
+	require.NoError(t, err)
+	w, _, err := sentinel.ParseWord(word, check)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, w.Index)
+}
+
 // The custodian answers under the certificate its configuration names,
 // when it names one.
 func TestFailoverCmd_ACustodianAnswersUnderItsCertificate(t *testing.T) {

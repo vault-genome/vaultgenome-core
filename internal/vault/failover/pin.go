@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
@@ -18,8 +20,10 @@ import (
 // the measurements it must attest one of and, for a simulated TEE, its
 // attestation key. anchor holds what verifies a report of that kind
 // whatever it measures — the AMD chain, the KDS mirror and the VCEK cache
-// of a SEV-SNP entry — and comes from the configuration of whoever
-// verifies; its own pin is replaced by the policy's.
+// of a SEV-SNP entry, the provider of an EC2 entry's VLEK, the boots an
+// entry of a vTPM family accepts — and comes from the configuration of
+// whoever verifies; its own pin is replaced by the policy's. The chip
+// families a machine can be pinned on are tee.PinnableProviders.
 func PinnedVerifier(who, kindName string, measurementsHex []string, attestor []byte, anchor *tee.VerifierSpec) (tee.Verifier, error) {
 	kind, err := tee.ParseProvider(kindName)
 	if err != nil {
@@ -39,13 +43,7 @@ func PinnedVerifier(who, kindName string, measurementsHex []string, attestor []b
 		}
 		measurements = append(measurements, tee.Measurement(b))
 	}
-	switch kind {
-	case tee.ProviderGCPSEVSNP:
-		spec := *anchor
-		spec.ExpectedMeasurement = measurements[0]
-		spec.GCPSEV.AcceptableMeasurements = measurements
-		return tee.BuildVerifier(spec)
-	case tee.ProviderSimulated:
+	if kind == tee.ProviderSimulated {
 		// One verifier per measurement; a record verifies under any. A
 		// simulated TEE has no anchors: its entry says only that whoever
 		// verifies accepts one.
@@ -54,9 +52,23 @@ func PinnedVerifier(who, kindName string, measurementsHex []string, attestor []b
 			verifiers = append(verifiers, tee.NewSimulatedVerifier(crypto.PublicKey(attestor), m))
 		}
 		return AnyVerifier(verifiers), nil
-	default:
-		return nil, fmt.Errorf("failover: the policy pins a %s %s; no verifier this build can run for it (supported: gcp-sev-snp, simulated)", kind, who)
 	}
+	// A chip family: its own verifier, with the anchor's chain and — where
+	// the family has one — the anchor's boot, held to the policy's
+	// measurements (tee.VerifierSpec.Pinned).
+	pinnable := tee.PinnableProviders()
+	if !slices.Contains(pinnable, kind) {
+		names := make([]string, 0, len(pinnable)+1)
+		for _, p := range pinnable {
+			names = append(names, string(p))
+		}
+		return nil, fmt.Errorf("failover: the policy pins a %s %s; no verifier this build can run for it (supported: %s)", kind, who, strings.Join(append(names, string(tee.ProviderSimulated)), ", "))
+	}
+	spec, err := anchor.Pinned(measurements)
+	if err != nil {
+		return nil, fmt.Errorf("failover: %s: %w", who, err)
+	}
+	return tee.BuildVerifier(spec)
 }
 
 // AnyVerifier accepts evidence any of its verifiers accepts.

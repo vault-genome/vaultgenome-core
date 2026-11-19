@@ -6,6 +6,8 @@ package failover
 import (
 	"bytes"
 	"encoding/hex"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -66,6 +68,45 @@ func TestPinnedVerifier(t *testing.T) {
 		_, err := PinnedVerifier("custodian 1", tc.kind, tc.measurements, tc.attestor, tc.anchor)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v, want %q", name, err, tc.want)
+		}
+	}
+}
+
+// A machine the policy pins may stand on any chip family whose verifier is
+// held to the policy's measurements (tee.VerifierSpec.Pinned): the SEV-SNP
+// families of three clouds. What each accepts and refuses is proven on its
+// recorded reports in package tee; here, that the policy's pin reaches it.
+func TestPinnedVerifier_TheChipFamiliesOfThreeClouds(t *testing.T) {
+	read := func(parts ...string) []byte {
+		b, err := os.ReadFile(filepath.Join(append([]string{"..", "..", "shared", "tee", "testdata"}, parts...)...))
+		must(t, err)
+		return b
+	}
+	milan := read("amd", "kds-Milan-cert_chain.pem")
+	vlek := read("aws-sev-snp", "20261029T155800Z", "host-a", "kds", "vlek-Milan-cert_chain.pem")
+	boot := [][]byte{bytes.Repeat([]byte{0x5a}, 32)}
+	measurements := []string{strings.Repeat("ab", 48), strings.Repeat("cd", 48)}
+	for kind, anchor := range map[string]*tee.VerifierSpec{
+		"gcp-sev-snp":      {Provider: tee.ProviderGCPSEVSNP, GCPSEV: tee.GCPSEVVerifierConfig{AMDRootPEM: milan}},
+		"gcp-sev-snp-vtpm": {Provider: tee.ProviderGCPSEVSNPVTPM, GCPSEVVTPM: tee.GCPSEVVTPMVerifierConfig{SEV: tee.GCPSEVVerifierConfig{AMDRootPEM: milan}, AcceptablePCRDigests: boot}},
+		"aws-sev-snp":      {Provider: tee.ProviderAWSSEVSNP, AWSSEVSNP: tee.AWSSEVSNPVerifierConfig{SEV: tee.GCPSEVVerifierConfig{AMDRootPEM: vlek}}},
+		"azure-sev-snp":    {Provider: tee.ProviderAzureSEVSNP, AzureSEVSNP: tee.AzureSEVSNPVerifierConfig{AMDRootPEM: milan, AcceptablePCRDigests: boot}},
+	} {
+		v, err := PinnedVerifier("custodian 2", kind, measurements, nil, anchor)
+		if err != nil || v == nil {
+			t.Errorf("a custodian pinned on %s: %v", kind, err)
+		}
+	}
+	// What a family's verifier needs beside the measurement is still asked
+	// of the entry: a family that measures the system in its vTPM names
+	// the boot.
+	for _, kind := range []string{"gcp-sev-snp-vtpm", "azure-sev-snp"} {
+		provider, err := tee.ParseProvider(kind)
+		must(t, err)
+		bare := &tee.VerifierSpec{Provider: provider}
+		bare.GCPSEVVTPM.SEV.AMDRootPEM, bare.AzureSEVSNP.AMDRootPEM = milan, milan
+		if _, err := PinnedVerifier("custodian 2", kind, measurements, nil, bare); err == nil || !strings.Contains(err.Error(), "pcr_digests") {
+			t.Errorf("a custodian pinned on %s by an entry that names no boot: %v", kind, err)
 		}
 	}
 }

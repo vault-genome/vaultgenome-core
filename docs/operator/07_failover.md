@@ -399,7 +399,15 @@ releases its own share, and the standby assembles the key inside its TEE.
   (`crosscloud.verifier_registry_path` on their hosts). Give the
   sentinel that same file, so that a word it takes is one the custodians
   take: the same chain, the same floor (`min_reported_tcb`, `sev_snp`),
-  the same cache of certificates. `--custodian-ca` names the CA bundle
+  the same cache of certificates. A custodian stands on an SEV-SNP
+  family: `gcp-sev-snp`, `gcp-sev-snp-vtpm`, `aws-sev-snp` or
+  `azure-sev-snp`. The policy pins its launch measurement, and the
+  file's entry of its kind gives what else that family's verifier
+  asks for: the AMD chain; for `aws-sev-snp` the VLEK chain and the
+  provider (`csp_ids`); for `gcp-sev-snp-vtpm` and `azure-sev-snp`
+  the boot (`pcr_digests`), since on those two the vTPM measures
+  the system the custodian runs, which the launch measurement does
+  not (ADR 0037). `--custodian-ca` names the CA bundle
   of the custodians' endpoints when their certificates are not under the
   system's roots. A custodian's share goes to the key its newest word
   names, and to its escrow key of the policy while the sentinel holds no
@@ -491,10 +499,11 @@ the chain a standby continues comes with a later step; a custodian that is
 restarted after its decision does not release again, and the other
 custodians' shares carry the failover; a lost custodian is replaced by
 hand, with a new policy, until the replacement of ADR 0042's decision 8 is
-built; and a custodian, like a primary the policy pins, stands on
-`gcp-sev-snp` — the verifier of a machine the policy pins is built for
-that family alone, and a policy that puts a custodian on another is
-refused when the sentinel and the custodians start. An authority that
+built; and a machine the policy pins is verified on an SEV-SNP
+family alone (`gcp-sev-snp`, `gcp-sev-snp-vtpm`, `aws-sev-snp`,
+`azure-sev-snp`): a policy that puts a custodian on another family
+is refused when the sentinel and the custodians start, and a
+sentinel itself attests on `gcp-sev-snp` (§3). An authority that
 held genome keys in escrow before a chain moved to custodians still holds
 the keys of the earlier generations: retire its policy when the chain
 moves.

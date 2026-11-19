@@ -313,13 +313,11 @@ func TestSentinel_WatchRefusesAPolicyItCannotDealBy(t *testing.T) {
 		p.Custody.Custodians[1].Kind, p.Custody.Custodians[1].AttestorPublicKey = "gcp-sev-snp", nil
 		p.Custody.Custodians[1].Measurements = []string{hex.EncodeToString(bytes.Repeat([]byte{0x66}, 48))}
 	})
-	awsDir := t.TempDir()
-	aws, awsOperator, _, _ := custodyPolicy(t, awsDir, pub, func(p *failover.Policy) {
-		p.Custody.Custodians[1].Kind, p.Custody.Custodians[1].AttestorPublicKey = "aws-sev-snp", nil
+	tdxDir := t.TempDir()
+	tdx, tdxOperator, _, _ := custodyPolicy(t, tdxDir, pub, func(p *failover.Policy) {
+		p.Custody.Custodians[1].Kind, p.Custody.Custodians[1].AttestorPublicKey = "gcp-tdx", nil
 		p.Custody.Custodians[1].Measurements = []string{hex.EncodeToString(bytes.Repeat([]byte{0x66}, 48))}
 	})
-	vlekChain, err := filepath.Abs(filepath.Join("..", "..", "internal", "shared", "tee", "testdata", "aws-sev-snp", "20261029T155800Z", "host-a", "kds", "vlek-Milan-cert_chain.pem"))
-	require.NoError(t, err)
 	teeSeed := filepath.Join(dir, "tee.seed")
 	require.NoError(t, os.WriteFile(teeSeed, bytes.Repeat([]byte{0x09}, 32), 0o600))
 	// Registries of verifiers, as --custodian-verifiers takes one.
@@ -360,11 +358,12 @@ func TestSentinel_WatchRefusesAPolicyItCannotDealBy(t *testing.T) {
 		"a registry whose AMD chain is none":    {with("--policy", sev, "--operator-pub", sevOperator, "--operator-kid", "operator-1", "--insecure-simulated-custodians", "--custodian-verifiers", registry("nochain.json", sevEntry(write("chain.pem", "not a chain")))), "--policy: "},
 		"a registry's simulated entry, unasked": {with("--policy", policyPath, "--operator-pub", operatorPub, "--operator-kid", "operator-1", "--custodian-verifiers", registry("simulated.json", simulatedEntry)), "accepted only with --insecure-simulated-custodians"},
 		"a registry with an authority":          {with("--escrow-to", escrowPEM, "--custodian-verifiers", registry("lone.json", simulatedEntry)), "and not both"},
-		// The registry has an entry of every kind a release goes to; the
-		// verifier of a machine the policy pins is built for gcp-sev-snp
-		// alone, and a custodian on another family is refused by name.
-		"a custodian on another family": {with("--policy", aws, "--operator-pub", awsOperator, "--operator-kid", "operator-1", "--insecure-simulated-custodians", "--custodian-verifiers",
-			registry("aws.json", `"provider":"aws-sev-snp","expected_measurement_hex":"`+m48+`","amd_cert_chain_path":"`+vlekChain+`"`)), "the policy pins a aws-sev-snp custodian 2; no verifier this build can run for it"},
+		// The registry has an entry of every kind a release goes to; a
+		// machine the policy pins stands on a family whose verifier is
+		// held to the policy's measurements (tee.PinnableProviders), and
+		// a custodian on another is refused by name.
+		"a custodian on a family that is not pinned": {with("--policy", tdx, "--operator-pub", tdxOperator, "--operator-kid", "operator-1", "--insecure-simulated-custodians", "--custodian-verifiers",
+			registry("tdx-custodian.json", `"provider":"gcp-tdx","expected_measurement_hex":"`+m48+`"`)), "the policy pins a gcp-tdx custodian 2; no verifier this build can run for it (supported: gcp-sev-snp, gcp-sev-snp-vtpm, aws-sev-snp, azure-sev-snp, simulated)"},
 		"a CA bundle that is not there":   {under(policyPath, "--custodian-ca", filepath.Join(dir, "absent-ca.pem")), "--custodian-ca"},
 		"a CA bundle with no certificate": {under(policyPath, "--custodian-ca", write("ca.pem", "no certificate")), "holds no certificate"},
 	} {
@@ -374,7 +373,7 @@ func TestSentinel_WatchRefusesAPolicyItCannotDealBy(t *testing.T) {
 			require.Contains(t, stderr, tc.want)
 		})
 	}
-	_, err = os.Stat(outbox)
+	_, err := os.Stat(outbox)
 	require.True(t, os.IsNotExist(err), "a refused sentinel made no outbox")
 }
 
@@ -409,6 +408,58 @@ func TestSentinel_WatchVerifiesWordsWithTheCustodiansRegistry(t *testing.T) {
 	require.Empty(t, rejected)
 	require.Len(t, records, 1)
 	require.Len(t, records[0].Custody.Custodians, 3)
+}
+
+// Custodians in three clouds: one on an AMD chip in Google's cloud, one on
+// EC2, one on Azure. The sentinel builds a verifier for each from the
+// registry's entry of its kind — the VLEK chain for EC2, the chain and the
+// boot the vTPM measures for Azure — holds each to the measurement the
+// policy pins, starts and deals.
+func TestSentinel_WatchUnderAPolicyWithCustodiansInThreeClouds(t *testing.T) {
+	dir := t.TempDir()
+	seed, pub, _ := sentinelKeys(t, dir)
+	m := func(b byte) []string { return []string{hex.EncodeToString(bytes.Repeat([]byte{b}, 48))} }
+	policyPath, operatorPub, _, _ := custodyPolicy(t, dir, pub, func(p *failover.Policy) {
+		for i, kind := range []string{"gcp-sev-snp", "aws-sev-snp", "azure-sev-snp"} {
+			p.Custody.Custodians[i].Kind, p.Custody.Custodians[i].AttestorPublicKey = kind, nil
+			p.Custody.Custodians[i].Measurements = m(byte(0x61 + i))
+		}
+	})
+	testdata := func(parts ...string) string {
+		path, err := filepath.Abs(filepath.Join(append([]string{"..", "..", "internal", "shared", "tee", "testdata"}, parts...)...))
+		require.NoError(t, err)
+		return path
+	}
+	milan := testdata("amd", "kds-Milan-cert_chain.pem")
+	vlek := testdata("aws-sev-snp", "20261029T155800Z", "host-a", "kds", "vlek-Milan-cert_chain.pem")
+	expected := hex.EncodeToString(bytes.Repeat([]byte{0x11}, 48))
+	registry := filepath.Join(dir, "verifiers.json")
+	require.NoError(t, os.WriteFile(registry, []byte(`{"verifiers":[`+
+		`{"provider":"gcp-sev-snp","expected_measurement_hex":"`+expected+`","amd_cert_chain_path":"`+milan+`","vcek_cache_dir":"`+dir+`"},`+
+		`{"provider":"aws-sev-snp","expected_measurement_hex":"`+expected+`","amd_cert_chain_path":"`+vlek+`","csp_ids":["CN=cc-us-east-2.amazonaws.com"]},`+
+		`{"provider":"azure-sev-snp","expected_measurement_hex":"`+expected+`","amd_cert_chain_path":"`+milan+`","vcek_cache_dir":"`+dir+`","pcr_digests":["`+hex.EncodeToString(bytes.Repeat([]byte{0x5a}, 32))+`"]}]}`), 0o644))
+
+	outbox, stderr := watchUnderPolicy(t, dir, seed, policyPath, operatorPub, 1, nil, "--custodian-verifiers", registry)
+	require.Contains(t, stderr, "sentinel deals every genome key to custodians in shares")
+	pk, err := readSigningPublicKey(pub)
+	require.NoError(t, err)
+	records, rejected, err := sentinel.ReadChain(outbox, pk)
+	require.NoError(t, err)
+	require.Empty(t, rejected)
+	require.Len(t, records, 1)
+	require.Len(t, records[0].Custody.Custodians, 3)
+
+	// The Azure entry without the boot is no entry: the family's verifier
+	// asks for it, and the sentinel says so before it starts.
+	bare := filepath.Join(dir, "no-boot.json")
+	require.NoError(t, os.WriteFile(bare, []byte(`{"verifiers":[`+
+		`{"provider":"gcp-sev-snp","expected_measurement_hex":"`+expected+`","amd_cert_chain_path":"`+milan+`"},`+
+		`{"provider":"aws-sev-snp","expected_measurement_hex":"`+expected+`","amd_cert_chain_path":"`+vlek+`"},`+
+		`{"provider":"azure-sev-snp","expected_measurement_hex":"`+expected+`","amd_cert_chain_path":"`+milan+`"}]}`), 0o644))
+	code, _, stderr := runCmd(sentinelRun, "watch", "--content-dir", filepath.Join(dir, "state"), "--outbox", filepath.Join(dir, "outbox-2"), "--key", seed,
+		"--policy", policyPath, "--operator-pub", operatorPub, "--operator-kid", "operator-1", "--custodian-verifiers", bare)
+	require.Equal(t, 2, code, stderr)
+	require.Contains(t, stderr, "pcr_digests")
 }
 
 // A policy that has run out stops a failover, not the keeping of the

@@ -138,6 +138,15 @@ published work this record names where it uses it.
    is then a word the custodians take, and no share is dealt to a key
    that those who must check it would refuse.
 
+   A machine the policy pins is held to the policy's measurements by its
+   family's own verifier (`tee.VerifierSpec.Pinned`), on the SEV-SNP
+   families: `gcp-sev-snp`, `gcp-sev-snp-vtpm`, `aws-sev-snp`,
+   `azure-sev-snp`. The policy gives the launch measurement. The
+   registry's entry of that kind gives the rest — the chain, the floor,
+   the provider a VLEK must be of — and, for a family whose vTPM measures
+   the system, the boots it accepts (ADR 0037). A policy that pins a
+   machine on another family is refused before anything runs.
+
    A share that does not check is refused, recorded as `CUSTODY_FAULT`,
    and reported in the custodian's word. The sentinel has erased the key
    by then and cannot deal it again: it seals the state anew, as the next

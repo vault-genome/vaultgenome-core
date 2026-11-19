@@ -75,7 +75,11 @@ given release can still open.
   with the custodians' own verifier registry (`--custodian-verifiers`,
   the file their `crosscloud.verifier_registry_path` names; one reader
   for both, `tee.LoadRegistrySpecs`), so a word the sentinel takes is
-  one the custodians take. Each share is dealt to
+  one the custodians take. A custodian stands on `gcp-sev-snp`,
+  `gcp-sev-snp-vtpm`, `aws-sev-snp` or `azure-sev-snp`: the
+  policy pins its launch measurement, and the registry's entry
+  of its kind gives what else that family's verifier asks for
+  (`tee.VerifierSpec.Pinned`). Each share is dealt to
   the key of its custodian's newest word, and to the custodian's escrow
   key of the policy while the sentinel holds none; the word stands
   beside the share. The heartbeat (`vault-genome/heartbeat/v2`) names
