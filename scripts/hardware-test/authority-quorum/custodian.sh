@@ -206,7 +206,11 @@ PY
 LOSE=no; TRIMMED=no
 is_lost_with_the_primary() { get handoff/lost-with-the-primary "$VG_H/lost-list" && grep -qw "$VG_INDEX" "$VG_H/lost-list"; }
 step "the custodian works until the failover is over — or until it is lost"
-set +e
+# From here to the end of sagvd failover a command that fails is looked at
+# where it stands: one custodian alone ends with an error, and that is the
+# run. The ERR trap is taken off with errexit — bash runs it for a failing
+# command whether or not errexit is on.
+set +e; trap - ERR
 for _ in $(seq 1 36000); do
   kill -0 "$FAILOVER" 2>/dev/null || break
   progress
@@ -226,7 +230,6 @@ for _ in $(seq 1 36000); do
     note "to be lost with the primary: $(cat "$VG_H/progress.txt" 2>/dev/null)"
     cp "$VG_H/failover.log" "$OUT/failover.log" 2>/dev/null
     audit_out "$VG_H/xcc-audit.db" "$VG_H/audit.pem" "$KID-audit"
-    trap - ERR
     finish LOST   # the evidence leaves first: this machine gets no other chance
   fi
   if [ "$LOSE" = yes ] && get handoff/lost "$VG_H/lost"; then
@@ -235,7 +238,7 @@ for _ in $(seq 1 36000); do
   sleep "$CYCLE"
 done
 wait "$FAILOVER"; FCODE=$?
-set -e
+trap 'finish FAILED' ERR; set -e
 kill "$PULL" 2>/dev/null || true
 note "sagvd failover exit=$FCODE"
 cp "$VG_H/failover.log" "$OUT/failover.log" 2>/dev/null || true

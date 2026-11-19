@@ -41,8 +41,15 @@ trap cleanup EXIT
 has() { [ -f "$SHARE/$1" ]; }
 # wait_obj <object> <seconds> <what is waited for>
 wait_obj() {
-  local n=0
+  local n=0 f g
   until has "$1"; do
+    # A machine that reports FAILED ends the run, as it does in run.sh.
+    for f in "$SHARE"/out/*/FAILED; do
+      [ -e "$f" ] || continue
+      log "   $(basename "$(dirname "$f")") reported FAILED while waiting for $3"
+      for g in "$W"/*.log; do echo "--- $(basename "$g")"; tail -6 "$g"; done
+      exit 1
+    done
     n=$((n + 1))
     if [ "$n" -gt $(( $2 * 5 )) ]; then
       log "   TIMEOUT waiting for $3"
