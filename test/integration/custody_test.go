@@ -110,6 +110,7 @@ type custodyRig struct {
 	policy     string
 	custodians []*custodianHost
 	door       string // the gate command of a standby of this rig
+	destCfg    string // the standby's configuration: what it is started with, and started again
 	// What the standby goes on with after a restore (ADR 0041 under ADR
 	// 0042, decision 11), when the rig has it do so: its own sentinel's
 	// key and (simulated) TEE, as the policy names them, its outbox, its
@@ -232,8 +233,38 @@ func newCustodyRigWith(t *testing.T, timeout string, o custodyRigOptions) *custo
 	if out := acpctl(t, "failover", "verify", "--in", r.policy, "--pubkey", x.operatorPEM, "--kid", "operator-1"); !strings.Contains(out, "stands") || !strings.Contains(out, "custodian-3") {
 		t.Fatalf("failover verify: %s", out)
 	}
+	r.destCfg = destCfg
 	x.startDestination(t, destCfg)
 	return r
+}
+
+// holdGate has the standby's gate wait: its door answers nothing until the
+// function returned is called. A restore then stands between the key and
+// the receipt for as long as the test needs.
+func (r *custodyRig) holdGate(t *testing.T) (letGo func()) {
+	t.Helper()
+	hold := filepath.Join(r.x.dir, "gate.hold")
+	if err := os.WriteFile(hold, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	door := "#!/bin/sh\ncat >/dev/null\nwhile [ -e " + hold + " ]; do sleep 0.1; done\ncat " + filepath.Join(r.x.dir, "right.json") + "\n"
+	if err := os.WriteFile(r.door, []byte(door), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		if err := os.Remove(hold); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// restartStandby kills the standby and starts it again as it was started:
+// what it held in memory — handshakes, shares, keys, the name of what it
+// was assembling — is gone.
+func (r *custodyRig) restartStandby(t *testing.T) {
+	t.Helper()
+	r.x.dest.kill()
+	r.x.startDestination(t, r.destCfg)
 }
 
 // newCustodian provisions custodian i as §5 of the operator's guide says:
@@ -1035,6 +1066,61 @@ func TestLiveCustody_ACustodianKilledInTheMiddleGoesOnWhenItIsStartedAgain(t *te
 	last := r.failover(t, 1, reports[0], "")
 	if code := exitCode(last); code != 1 || !strings.Contains(last.log.String(), "already carried out a failover") {
 		t.Fatalf("custodian one with the policy spent: exit %d\n%s", code, last.log.String())
+	}
+}
+
+// The standby is killed in the middle of a restore: it had the key,
+// assembled from the two custodians' shares, and had not signed for the
+// restore. Started again, it has neither the key nor a share, and names
+// nothing until a custodian comes. Both custodians have released, and
+// their decisions are open: each sees that the standby names nothing,
+// comes again and answers anew, under the same decision. The standby
+// assembles the key a second time and restores (ADR 0042, decision 5).
+func TestLiveCustody_AStandbyKilledInTheMiddleOfARestoreIsComeToAgain(t *testing.T) {
+	r := newCustodyRig(t, "30s")
+	r.attacked(t)
+	letGo := r.holdGate(t)
+	reports := []string{filepath.Join(t.TempDir(), "report-1.json"), filepath.Join(t.TempDir(), "report-2.json")}
+	one, two := r.failover(t, 1, reports[0], ""), r.failover(t, 2, reports[1], "")
+	waitFor(t, 30*time.Second, "the key assembled at the standby", func() bool {
+		view, _ := r.holders(t)
+		return len(view.Keys) == 1 && view.Keys[0].State == "assembled"
+	})
+	// The gate holds the restore: no receipt yet, and none will come from
+	// this process.
+	r.restartStandby(t)
+	if view, held := r.holders(t); view.Assembling != "" || len(view.Keys) != 0 || len(held) != 0 {
+		t.Fatalf("the standby, started again, says %+v", view)
+	}
+	letGo()
+
+	for i, p := range []*proc{one, two} {
+		// Well within the life of a decision: fifteen minutes under this
+		// policy.
+		select {
+		case <-p.exited:
+		case <-time.After(60 * time.Second):
+			t.Fatalf("%s did not finish within a minute of the standby's start\n%s", p.name, p.log.String())
+		}
+		rep := readCustodianReport(t, p, reports[i])
+		if code := exitCode(p); code != 0 || rep.Status != "restored" || rep.Custody == nil || rep.Custody.ShareUsed == nil || !*rep.Custody.ShareUsed {
+			t.Fatalf("%s: exit %d, %+v\n%s", p.name, code, rep, p.log.String())
+		}
+		if rep.Restore == nil || rep.Restore.Gate == nil || rep.Restore.Gate.Level != "EXACT" {
+			t.Fatalf("%s: restore %+v", p.name, rep.Restore)
+		}
+		// One decision, carried out: the share released twice under it, and
+		// the restore confirmed by the second release.
+		log := p.log.String()
+		if n := strings.Count(log, `"msg":"failover decided"`); n != 1 || strings.Contains(log, "the failover was not completed") {
+			t.Fatalf("%s decided %d times\n%s", p.name, n, log)
+		}
+		if n := strings.Count(log, "this custodian's share released to the standby"); n != 2 {
+			t.Fatalf("%s released its share %d times, want 2: once before the standby was killed and once after\n%s", p.name, n, log)
+		}
+		if ok, _ := r.custodians[i].auditVerify(t); !ok {
+			t.Fatalf("custodian %d's audit log does not verify", i+1)
+		}
 	}
 }
 

@@ -207,11 +207,16 @@ published work this record names where it uses it.
    records, whether or not it sees the primary's failure at that moment —
    what it released before it stopped may have given the key — and it
    releases its share again only on a trigger it sees then. A standby
-   that was started again holds no share any more: a custodian whose
-   decision is open sees, in what the standby says of the key it is
-   assembling, that its share is not there, and brings it again — each
-   time after twice the wait, since what the standby says there is not
-   attested. When the life has run out and no restore is confirmed, the
+   that was started again holds no share any more, and names no key
+   until a custodian comes: a custodian whose decision is open sees, in
+   what the standby says of the key it is assembling, that its share is
+   not there, or that no key is named at all, and comes again — it
+   brings its share again, of whichever key the standby then names —
+   each time after twice the wait, since what the standby says there is
+   not attested. So a standby that is killed in the middle of a restore
+   and started again is brought the shares again by the custodians that
+   had released them, under the decisions they stand under, and
+   restores. When the life has run out and no restore is confirmed, the
    custodian records that the failover was not completed
    (`FAILOVER_NOT_COMPLETED`) and goes back to what it did before: it
    tends its shares and watches the primary, and a trigger that still
@@ -286,7 +291,15 @@ published work this record names where it uses it.
    generation passes its own checks — the seal record under the policy's
    sentinel key and chip, the share valid, the generation no newer than
    the sentinel's last word as the custodian knows it, the policy's bound
-   on the age of the state. The name does not stay with what the standby
+   on the age of the state. What a custodian found by those checks is its
+   word on the generation. What it could not find out is not: a record
+   the standby did not give, bytes that came by the way to the standby's
+   copy and are not the sentinel's — that way is not attested — a file it
+   could not read, the maker of a chip that did not answer
+   (`tee.ErrUnreachable`). A generation it could not hold to its checks
+   it has not found wanting: it releases nothing, records that and why
+   (`KEY_RELEASE_DENIED`), and comes again, each time after twice the
+   wait. The name does not stay with what the standby
    was first sent: when a newer generation comes to be held whole before
    a key is assembled, the standby names that one from then on and drops
    the shares of the older key, so that a share sent long before cannot

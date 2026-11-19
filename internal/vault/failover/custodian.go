@@ -117,17 +117,17 @@ func (m Custodian) escrowTag() string {
 func (p Policy) custodyMatches(c *sentinel.Custody, doc escrow.Shares, sentinelID string, verifiers CustodianVerifiers) error {
 	pc := p.Custody
 	if c.Threshold != pc.Threshold || len(c.Custodians) != len(pc.Custodians) {
-		return fmt.Errorf("dealt %d of %d; the policy's custody is %d of %d", c.Threshold, len(c.Custodians), pc.Threshold, len(pc.Custodians))
+		return found{fmt.Errorf("dealt %d of %d; the policy's custody is %d of %d", c.Threshold, len(c.Custodians), pc.Threshold, len(pc.Custodians))}
 	}
 	for i, m := range pc.Custodians {
 		tag := c.Custodians[i].EscrowKey
 		switch {
 		case c.Custodians[i].Index != m.Index:
-			return fmt.Errorf("share %d stands in the place of the policy's custodian %d", c.Custodians[i].Index, m.Index)
+			return found{fmt.Errorf("share %d stands in the place of the policy's custodian %d", c.Custodians[i].Index, m.Index)}
 		case tag == m.escrowTag():
 			continue
 		case len(doc.Shares[i].Word) == 0:
-			return fmt.Errorf("share %d is encapsulated to the key %s; the policy's custodian %d has the escrow key %s, and no word of it offers another", m.Index, tag, m.Index, m.escrowTag())
+			return found{fmt.Errorf("share %d is encapsulated to the key %s; the policy's custodian %d has the escrow key %s, and no word of it offers another", m.Index, tag, m.Index, m.escrowTag())}
 		}
 		check, err := p.WordCheck(m, sentinelID, verifiers)
 		if err != nil {
@@ -135,11 +135,16 @@ func (p Policy) custodyMatches(c *sentinel.Custody, doc escrow.Shares, sentinelI
 		}
 		check.Earlier = true
 		_, next, err := sentinel.ParseWord(doc.Shares[i].Word, check)
-		if err != nil {
-			return fmt.Errorf("share %d is encapsulated to the key %s, and the word beside it is not custodian %d's: %w", m.Index, tag, m.Index, err)
+		switch {
+		case errors.Is(err, tee.ErrUnreachable):
+			// The maker of that custodian's chip did not answer: the word
+			// was neither found its custodian's nor found another's.
+			return fmt.Errorf("share %d is encapsulated to the key %s, and the word beside it could not be held to custodian %d's chip: %w", m.Index, tag, m.Index, err)
+		case err != nil:
+			return found{fmt.Errorf("share %d is encapsulated to the key %s, and the word beside it is not custodian %d's: %w", m.Index, tag, m.Index, err)}
 		}
 		if offered := escrow.KeyTag(next); offered != tag {
-			return fmt.Errorf("share %d is encapsulated to the key %s; the word beside it offers %s", m.Index, tag, offered)
+			return found{fmt.Errorf("share %d is encapsulated to the key %s; the word beside it offers %s", m.Index, tag, offered)}
 		}
 	}
 	return nil
@@ -347,20 +352,30 @@ func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Re
 
 		// Release, when there is a reason to come to the standby: at the
 		// start; whenever it says it is assembling another key than those
-		// this custodian has answered for; and when it says it holds no
-		// share of this custodian's of the key it is assembling — it was
-		// started again, and what it held is gone.
+		// this custodian has answered for; when it says it holds no share
+		// of this custodian's of the key it is assembling; and when it
+		// names no key at all. In the last two it was started again, and
+		// what it held is gone: a standby that names nothing names a key
+		// at its next handshake, and this custodian answers for that key
+		// anew, whichever it is.
 		if t != nil {
-			come, again := len(answered) == 0 && refused == "", ids.KeyID("")
+			come, again := len(answered) == 0 && refused == "", bring{}
 			if !come && follow {
-				if at, err := e.cfg.Standby.FetchAssembling(ctx, p.Standby.Endpoint); err == nil && at.KeyID != "" {
+				if at, err := e.cfg.Standby.FetchAssembling(ctx, p.Standby.Endpoint); err == nil {
 					_, done := answered[at.KeyID]
+					paced := !e.cfg.Clock.Now().Before(notBefore)
 					switch {
+					case at.KeyID == "":
+						if paced {
+							come, again = true, bring{any: true}
+						}
 					case at.KeyID == refused:
 					case !done:
 						come = true
-					case at.Lacks(e.me.Index) && !e.cfg.Clock.Now().Before(notBefore):
-						come, again = true, at.KeyID
+					case at.Lacks(e.me.Index) && paced:
+						come, again = true, bring{kid: at.KeyID}
+					}
+					if again != (bring{}) {
 						notBefore, bringAgain = e.cfg.Clock.Now().Add(bringAgain), min(2*bringAgain, 30*time.Second)
 					}
 				}
@@ -380,7 +395,7 @@ func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Re
 						AuthorizedAt: res.DispatchedAt, AuditID: res.KeyReleaseAuditID,
 					}
 					refused, wait, last = "", e.cfg.Poll, nil
-					e.log.Info("this custodian's share released to the standby", slog.String("key_id", string(v.share.KeyID)), slog.Uint64("generation", v.rec.Generation), slog.Bool("again", again != ""))
+					e.log.Info("this custodian's share released to the standby", slog.String("key_id", string(v.share.KeyID)), slog.Uint64("generation", v.rec.Generation), slog.Bool("again", again != (bring{})))
 				case errors.Is(err, errReleased):
 					// The standby's attested word is a key already answered
 					// for; its unattested word said otherwise, and is not
@@ -483,7 +498,10 @@ func (e *Executor) closeDecision(open OpenDecision, reason string) error {
 }
 
 // notVouched is the reason this custodian releases no share of a key the
-// standby is assembling: the generation does not pass its checks.
+// standby is assembling: the generation does not pass its checks. It is a
+// finding (found), and what the custodian tells the standby is its word
+// on that generation. A generation the custodian could not hold to its
+// checks is no such thing (vouch).
 type notVouched struct {
 	kid ids.KeyID
 	why error
@@ -494,15 +512,38 @@ func (n *notVouched) Error() string {
 }
 func (n *notVouched) Unwrap() error { return n.why }
 
+// found marks what a custodian found when it held a generation to its
+// checks: a reason that rests on what it holds under the sentinel's key,
+// the chips the policy pins, the operator's policy and its own keys. What
+// it could not find out — a record the standby did not give, a file that
+// could not be read, a chip's maker that did not answer — is not marked:
+// to that the custodian has no word to give, and it comes again.
+type found struct{ error }
+
+func (f found) Unwrap() error { return f.error }
+
+// bring is what a custodian brings a standby again: its share of the one
+// key the standby says it holds no share of this custodian's of, or of
+// whichever key the standby names next — it named none. The zero value
+// brings nothing again.
+type bring struct {
+	kid ids.KeyID
+	any bool
+}
+
+// of reports whether the custodian's share of kid is one to bring again.
+func (b bring) of(kid ids.KeyID) bool { return b.any || (b.kid != "" && b.kid == kid) }
+
 // releaseShare runs one attested release under the open decision: the
 // standby says which key it is assembling, this custodian holds that
 // generation to its own checks and releases its share of it, saying how
 // much longer the decision stays open. A key in answered was answered for
-// already and is not released again, unless it is the key to bring again.
-func (e *Executor) releaseShare(ctx context.Context, open OpenDecision, t Trigger, answered map[ids.KeyID]vouched, again ids.KeyID) (vouched, kms.CoordinationResult, error) {
+// already and is not released again, unless it is one to bring again.
+func (e *Executor) releaseShare(ctx context.Context, open OpenDecision, t Trigger, answered map[ids.KeyID]vouched, again bring) (vouched, kms.CoordinationResult, error) {
 	p := e.cfg.Policy
 	var (
 		v      vouched
+		named  ids.KeyID
 		reason error
 	)
 	res, err := e.cfg.Coordinator.CoordinateRestore(ctx, kms.CoordinationRequest{
@@ -510,13 +551,12 @@ func (e *Executor) releaseShare(ctx context.Context, open OpenDecision, t Trigge
 		DestinationKind:     tee.Provider(p.Standby.Kind),
 		DestinationEndpoint: p.Standby.Endpoint,
 		Share: func(assembling ids.KeyID) (kms.KeyMaterial, error) {
-			if _, done := answered[assembling]; done && assembling != again {
+			named = assembling
+			if _, done := answered[assembling]; done && !again.of(assembling) {
 				reason = errReleased
 				return kms.KeyMaterial{}, reason
 			}
-			var err error
-			if v, err = e.vouch(ctx, t, assembling); err != nil {
-				reason = &notVouched{kid: assembling, why: err}
+			if v, reason = e.vouch(ctx, t, assembling); reason != nil {
 				return kms.KeyMaterial{}, reason
 			}
 			return v.share, nil
@@ -526,14 +566,19 @@ func (e *Executor) releaseShare(ctx context.Context, open OpenDecision, t Trigge
 	if v.share.Plaintext != nil {
 		defer clear(v.share.Plaintext)
 	}
-	if reason != nil {
+	switch {
+	case reason == nil && err != nil:
+		return vouched{}, res, err
+	case reason == nil:
+		v.share.Plaintext = nil
+		return v, res, nil
+	case errors.Is(reason, errReleased) || errors.As(reason, new(*notVouched)):
 		return vouched{}, res, reason
 	}
-	if err != nil {
-		return vouched{}, res, err
-	}
-	v.share.Plaintext = nil
-	return v, res, nil
+	// The generation could not be held to this custodian's checks: no word
+	// on it, and another try.
+	return vouched{}, res, shared_errors.Operational(shared_errors.CodeResourceExhausted,
+		fmt.Sprintf("failover: custodian %d could not hold key %s, which the standby is assembling, to its checks", e.me.Index, named), reason)
 }
 
 // confirmReleased asks the standby once for the receipt of each key this
@@ -684,11 +729,27 @@ func (e *Executor) expect(v *vouched) {
 // when the policy pins it, dealt to the policy's custodians, and the
 // share valid. A copy that is behind is first brought up from the
 // standby's.
+//
+// An error is of one of two kinds. A *notVouched is what the custodian
+// found: the generation does not pass, and that is its word on it. Any
+// other is that it could not find out — the standby did not give a
+// record, a file could not be read, the maker of a chip did not answer —
+// and is no word on the generation: nothing is released and nothing is
+// refused, and the custodian comes again.
 func (e *Executor) vouch(ctx context.Context, t Trigger, kid ids.KeyID) (vouched, error) {
+	v, err := e.hold(ctx, t, kid)
+	if errors.As(err, new(found)) {
+		return vouched{}, &notVouched{kid: kid, why: err}
+	}
+	return v, err
+}
+
+// hold is vouch's checks; what it finds is marked found.
+func (e *Executor) hold(ctx context.Context, t Trigger, kid ids.KeyID) (vouched, error) {
 	p := e.cfg.Policy
 	generation, ok := bundle.GenerationOf(string(kid))
 	if !ok {
-		return vouched{}, fmt.Errorf("%q is not a genome key's ID", kid)
+		return vouched{}, found{fmt.Errorf("%q is not a genome key's ID", kid)}
 	}
 	chain, err := e.catchUp(ctx, generation)
 	if err != nil {
@@ -698,7 +759,7 @@ func (e *Executor) vouch(ctx context.Context, t Trigger, kid ids.KeyID) (vouched
 	// trigger's, or a later one the standby holds.
 	last, at := e.lastWord(ctx, t)
 	if last == nil {
-		return vouched{}, errors.New("the sentinel's last word, as this custodian knows it, names no sealed generation: nothing is vouched for")
+		return vouched{}, found{errors.New("the sentinel's last word, as this custodian knows it, names no sealed generation: nothing is vouched for")}
 	}
 	var rec sentinel.SealRecord
 	for _, r := range chain {
@@ -709,28 +770,35 @@ func (e *Executor) vouch(ctx context.Context, t Trigger, kid ids.KeyID) (vouched
 	cutoff := at.Add(-time.Duration(p.QuarantineSeconds) * time.Second)
 	switch {
 	case rec.KeyID == "":
+		// After catchUp the chain reaches the generation: there is no
+		// record of it to say anything by.
 		return vouched{}, fmt.Errorf("generation %d is not in the verified chain of this custodian's copy of the outbox", generation)
 	case rec.KeyID != string(kid):
-		return vouched{}, fmt.Errorf("generation %d is sealed under key %s in the sentinel's chain, not %s", generation, rec.KeyID, kid)
+		return vouched{}, found{fmt.Errorf("generation %d is sealed under key %s in the sentinel's chain, not %s", generation, rec.KeyID, kid)}
 	case rec.Generation > last.Generation:
-		return vouched{}, fmt.Errorf("generation %d is after generation %d, the last the sentinel names", generation, last.Generation)
+		return vouched{}, found{fmt.Errorf("generation %d is after generation %d, the last the sentinel names", generation, last.Generation)}
 	case rec.Generation == last.Generation && rec.BundleSHA256 != last.BundleSHA256:
-		return vouched{}, fmt.Errorf("the sentinel's last word names bundle %s for generation %d; the record says %s", last.BundleSHA256, generation, rec.BundleSHA256)
+		return vouched{}, found{fmt.Errorf("the sentinel's last word names bundle %s for generation %d; the record says %s", last.BundleSHA256, generation, rec.BundleSHA256)}
 	case rec.SealedAt.After(cutoff):
-		return vouched{}, fmt.Errorf("generation %d was sealed at %s, after the cutoff %s", generation, rec.SealedAt.Format(time.RFC3339Nano), cutoff.Format(time.RFC3339Nano))
+		return vouched{}, found{fmt.Errorf("generation %d was sealed at %s, after the cutoff %s", generation, rec.SealedAt.Format(time.RFC3339Nano), cutoff.Format(time.RFC3339Nano))}
 	case rec.Custody == nil:
-		return vouched{}, fmt.Errorf("generation %d's key is escrowed to one authority, not held in shares", generation)
+		return vouched{}, found{fmt.Errorf("generation %d's key is escrowed to one authority, not held in shares", generation)}
 	}
 	if limit := time.Duration(p.MaxRPOSeconds) * time.Second; limit > 0 && at.Sub(rec.SealedAt) > limit {
-		return vouched{}, fmt.Errorf("generation %d was sealed %s before the sentinel's last word; the policy allows at most %s", generation, at.Sub(rec.SealedAt).Round(time.Millisecond), limit)
+		return vouched{}, found{fmt.Errorf("generation %d was sealed %s before the sentinel's last word; the policy allows at most %s", generation, at.Sub(rec.SealedAt).Round(time.Millisecond), limit)}
 	}
 	if p.PinsPrimary() {
 		m, err := rec.Attested(e.cfg.Primary)
-		if err == nil && !p.PrimaryAllows(m) {
+		switch {
+		case errors.Is(err, tee.ErrUnreachable):
+			// The chip's maker did not answer: the record's report was
+			// neither found the primary's nor found another's.
+			return vouched{}, fmt.Errorf("generation %d: the report of the primary's chip on its record could not be verified: %w", generation, err)
+		case err == nil && !p.PrimaryAllows(m):
 			err = fmt.Errorf("attested by %s measurement %x, which the policy does not pin as the primary", p.Primary.Kind, m)
 		}
 		if err != nil {
-			return vouched{}, err
+			return vouched{}, found{err}
 		}
 	}
 	doc, err := sentinel.CheckShares(e.cfg.Outbox, rec)
@@ -748,7 +816,7 @@ func (e *Executor) vouch(ctx context.Context, t Trigger, kid ids.KeyID) (vouched
 	if err != nil {
 		// A share that is not what its record says is refused and reported.
 		e.fault(rec, err)
-		return vouched{}, err
+		return vouched{}, found{err}
 	}
 	v := vouched{
 		rec: rec,
@@ -788,6 +856,12 @@ func (e *Executor) fault(rec sentinel.SealRecord, reason error) {
 // their record, before it is taken in; the checks of vouch are held over
 // all of it afterwards. A file of the copy that does not verify — it
 // never was the sentinel's — gives way to the standby's that does.
+//
+// One thing here is a finding (found): a record that is the sentinel's,
+// of the generation asked for, and not of the chain this custodian holds.
+// The rest is what could not be had: the way to the standby's copy is not
+// attested, and bytes that came by it and are not the sentinel's say
+// nothing of the generation.
 func (e *Executor) catchUp(ctx context.Context, generation uint64) ([]sentinel.SealRecord, error) {
 	p := e.cfg.Policy
 	pub, _ := p.Sentinel()
@@ -810,7 +884,7 @@ func (e *Executor) catchUp(ctx context.Context, generation uint64) ([]sentinel.S
 		case r.Generation != g:
 			err = fmt.Errorf("it says generation %d", r.Generation)
 		case chain[0].ParentBundleSHA256 != r.BundleSHA256:
-			err = fmt.Errorf("generation %d of this custodian's chain does not name it as its parent", chain[0].Generation)
+			err = found{fmt.Errorf("generation %d of this custodian's chain does not name it as its parent", chain[0].Generation)}
 		default:
 			err = e.adopt(sentinel.RecordName(g), raw, recordOf(pub, g))
 		}
@@ -841,7 +915,7 @@ func (e *Executor) catchUp(ctx context.Context, generation uint64) ([]sentinel.S
 		case r.Generation != g:
 			err = fmt.Errorf("it says generation %d", r.Generation)
 		case len(chain) > 0 && r.ParentBundleSHA256 != chain[len(chain)-1].BundleSHA256:
-			err = fmt.Errorf("it does not follow generation %d of this custodian's chain", chain[len(chain)-1].Generation)
+			err = found{fmt.Errorf("it does not follow generation %d of this custodian's chain", chain[len(chain)-1].Generation)}
 		default:
 			err = e.adopt(sentinel.RecordName(g), raw, recordOf(pub, g))
 		}

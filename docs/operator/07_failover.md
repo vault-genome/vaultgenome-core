@@ -384,6 +384,20 @@ releases its own share, and the standby assembles the key inside its TEE.
   decision that ran out while the host was down is closed on the log at
   the next start.
 
+  A standby that is killed while it restores loses the key: it was in
+  memory. Started again, it names nothing until a custodian comes, and
+  the custodians whose decisions are open see that: each comes again,
+  brings its share again, and the standby assembles the key and
+  restores. Nothing is asked of the operator, and no decision is spent
+  on it.
+
+  A custodian releases its share of a generation it has checked, and
+  refuses one it has found wanting. What it could not check — the
+  standby did not give it a record, what came was not the sentinel's,
+  the maker of a chip did not answer — it has not found wanting: it
+  releases nothing, records `KEY_RELEASE_DENIED` with the reason, and
+  comes again, after 2 × `-poll`, then 4 ×, up to thirty seconds.
+
   Give a decision a life longer than your standby takes to restore and
   gate. A standby that has the key and takes longer loses nothing: the
   custodians' decisions run out, the primary is still silent, they

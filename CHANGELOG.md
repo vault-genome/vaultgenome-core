@@ -194,13 +194,30 @@ given release can still open.
     standby takes a new policy.
   - A standby that was started again is brought the share anew, at a
     pace that doubles: what says the share is not there is not attested.
+    One that was killed in the middle of a restore names no key when it
+    is back, and the custodians whose shares gave the key have all
+    released: each sees that nothing is named, comes again, and answers
+    for whichever key the standby then names. Until now they waited out
+    the rest of the decision.
+  - What a custodian could not check it has not refused. Bytes that
+    came by the way to the standby's copy of the outbox and are not the
+    sentinel's, a file that could not be read, the maker of a chip that
+    did not answer: the custodian has found nothing of the generation,
+    releases nothing, records that and why, and comes again, each time
+    after twice the wait. Until now any such failure but an unreachable
+    standby was taken for the custodian's word on the generation, and
+    it did not come again while the standby named that generation. A
+    verifier marks an AMD KDS that gave no answer (`tee.ErrUnreachable`)
+    apart from one that answered that there is no such certificate; its
+    refusal is of the class it was.
   - `sagvd failover` as a custodian takes no `-confirm-wait`, and says
     so: how long it waits is the policy's.
 
   Seen on the release binaries (`test/integration`): one custodian alone,
   whose decision runs out, and then two; a custodian killed between its
-  decision and the receipt and started again. Found by reading the code
-  of step 9a; no release carried the defect.
+  decision and the receipt and started again; the standby killed in the
+  middle of a restore and started again. Found by reading the code of
+  steps 9a and 9b; no release carried the defects.
 - **What was sealed under one policy is released under the operator's
   next** (ADR 0042, decision 4). Until now a custodian held the word
   beside a share to the policy it was itself running under, so once the

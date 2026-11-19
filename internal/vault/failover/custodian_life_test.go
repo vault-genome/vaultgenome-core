@@ -4,9 +4,12 @@
 package failover
 
 import (
+	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +20,9 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/bootstrap/crosscloud"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 )
 
@@ -484,4 +490,193 @@ func TestCustodians_AShareTheStandbyNoLongerHoldsIsBroughtAgain(t *testing.T) {
 	if len(held) != 1 || held[0].Index != 2 || held[0].TokenID != string(rels[0].TokenID) {
 		t.Fatalf("the standby holds %+v; the last brought is %s", held, rels[0].TokenID)
 	}
+}
+
+// nameless is a standby whose unattested word names no key: as one says
+// that was started again and has answered no handshake since.
+type nameless struct {
+	StandbyReader
+	asked atomic.Int64
+}
+
+func (n *nameless) FetchAssembling(context.Context, string) (kms.Assembling, error) {
+	n.asked.Add(1)
+	return kms.Assembling{}, nil
+}
+
+// A standby that was started again in the middle of a restore has no key,
+// no share and no name for what it is assembling: it names one at its next
+// handshake, and until a custodian comes there is none. The custodians
+// whose shares gave the key have all released, and none of them has a
+// reason of its own to come. So a custodian whose decision is open, and
+// that sees the standby name nothing, comes again and answers anew for
+// whatever the standby then names — at a pace of its own, since anybody
+// can say such a thing.
+func TestCustodians_AStandbyThatNamesNothingIsComeToAgain(t *testing.T) {
+	q := newQuorum(t, 1.5, -2)
+	q.compromised()
+	trigger := *NewWatcher(q.pol, q.outbox, time.Now, nil).Observe()
+	var said *nameless
+	ex, err := q.executorWith(2, func(c *Config) {
+		said = &nameless{StandbyReader: c.Standby}
+		c.Standby = said
+	})
+	must(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	ended := make(chan error, 1)
+	go func() { _, err := ex.Failover(ctx, trigger); ended <- err }()
+	time.Sleep(2 * time.Second)
+	cancel()
+	if err := <-ended; !errors.Is(err, context.Canceled) {
+		t.Fatalf("the run stopped: %v", err)
+	}
+	// At once, then 20 ms on, 40, 80, 160, 320, 640 and 1280: in two
+	// seconds no more than eight times again, however fast the machine.
+	rels := q.releasesOf(2)
+	if n := len(rels); n < 3 || n > 9 || int(said.asked.Load()) < n-1 {
+		t.Fatalf("a standby that names no key was brought this custodian's share %d times in two seconds of 20 ms polls, asked %d times", n, said.asked.Load())
+	}
+	for _, r := range rels {
+		if r.DecisionID != rels[0].DecisionID {
+			t.Fatalf("the share was brought again under another decision: %+v", rels)
+		}
+	}
+	view, _ := q.receiver.CustodyView()
+	if held := view.Keys[0].Held; len(held) != 1 || held[0].Index != 2 || held[0].TokenID != string(rels[0].TokenID) {
+		t.Fatalf("the standby holds %+v; the last brought is %s", held, rels[0].TokenID)
+	}
+}
+
+// strewn is a standby one file of whose copy of the outbox comes spoiled
+// the first few times it is asked for: the way to that copy is not
+// attested, and what comes by it is not always what the standby holds.
+type strewn struct {
+	StandbyReader
+	file string
+	left atomic.Int64 // how many more times the file comes spoiled
+}
+
+func (f *strewn) FetchOutboxFile(ctx context.Context, endpoint, name string) ([]byte, error) {
+	if name == f.file && f.left.Add(-1) >= 0 {
+		return []byte(`{"schema":"vault-genome/seal-record/v2","generation":1}`), nil
+	}
+	return f.StandbyReader.FetchOutboxFile(ctx, endpoint, name)
+}
+
+// silentMaker verifies as the verifier it wraps does, and for the first
+// few reports of one piece of Evidence says what a verifier says when the
+// maker of the chip did not answer.
+type silentMaker struct {
+	tee.Verifier
+	evidence []byte
+	left     atomic.Int64
+}
+
+func (v *silentMaker) Verify(ev tee.Evidence, nonce tee.Nonce) (tee.Measurement, error) {
+	if bytes.Equal(ev, v.evidence) && v.left.Add(-1) >= 0 {
+		return nil, shared_errors.Integrity(shared_errors.CodeSignatureInvalid, "gcp-sev: fetch VCEK", fmt.Errorf("%w: AMD KDS returned HTTP 503", tee.ErrUnreachable))
+	}
+	return v.Verifier.Verify(ev, nonce)
+}
+
+// A generation a custodian could not hold to its checks is not one it has
+// found wanting. Bytes that came by the way to the standby's copy of the
+// outbox and are not the sentinel's say nothing of the generation; nor
+// does a chip's maker that did not answer. The custodian has no word on
+// the generation then: it releases nothing, refuses nothing, and comes
+// again. When it can check, it vouches and releases, under the same
+// decision.
+func TestCustodians_AGenerationThatCouldNotBeCheckedIsComeBackTo(t *testing.T) {
+	// The two custodians that are left fail over; custodian two is the one
+	// that cannot check at first. Its record afterwards: three tries that
+	// released nothing, each with why, then the release — one decision.
+	failOver := func(t *testing.T, q *quorum, chain []sentinel.SealRecord, two func(*Config)) {
+		t.Helper()
+		ex2, err := q.executorWith(2, two)
+		must(t, err)
+		ex3, err := q.executor(3)
+		must(t, err)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		type ended struct {
+			rep Report
+			err error
+		}
+		done := make(chan ended, 2)
+		for _, ex := range []*Executor{ex2, ex3} {
+			go func(ex *Executor) {
+				rep, err := ex.Run(ctx)
+				done <- ended{rep, err}
+			}(ex)
+		}
+		for range 2 {
+			select {
+			case got := <-done:
+				if got.err != nil || got.rep.Status != StatusRestored || got.rep.Genome.KeyID != chain[1].KeyID || !*got.rep.Custody.ShareUsed {
+					t.Fatalf("report %+v custody %+v: %v", got.rep, got.rep.Custody, got.err)
+				}
+			case <-time.After(10 * time.Second):
+				cancel()
+				<-done
+				<-done
+				t.Fatalf("no restore in ten seconds: custodian two, which could not check the generation three times, did not come again; its record %v", kindsOf(q.custodians[1]))
+			}
+		}
+		kinds := kindsOf(q.custodians[1])
+		if kinds[audit_event.KindKeyReleaseDenied] != 3 || kinds[audit_event.KindKeyReleaseAuthorized] != 1 || kinds[audit_event.KindFailoverDecided] != 1 {
+			t.Fatalf("custodian two's record: %v", kinds)
+		}
+		for _, ev := range q.custodians[1].audit.Events() {
+			if ev.Kind == audit_event.KindKeyReleaseDenied && !strings.Contains(string(ev.Payload), "no share of key") {
+				t.Fatalf("a try that released nothing does not say so: %s", ev.Payload)
+			}
+		}
+		if got := q.restored(chain[1].KeyID); got != "weights v2" {
+			t.Fatalf("the standby restored %q", got)
+		}
+	}
+
+	t.Run("a record that came spoiled", func(t *testing.T) {
+		q := newQuorum(t, 1.5, -2)
+		results := q.sentinel(context.Background())
+		q.waitChain(1)
+		q.until("a heartbeat that names generation 0", func() bool {
+			h, _, err := sentinel.ReadHeartbeat(q.outbox, q.sentinelKey.Public())
+			return err == nil && h.Last != nil && h.Last.Generation == 0
+		})
+		// Custodian two's copy is behind: it takes generation 1's record
+		// from the standby.
+		behind := t.TempDir()
+		for _, name := range []string{sentinel.RecordName(0), sentinel.SharesName(0), sentinel.HeartbeatFile} {
+			raw, err := os.ReadFile(filepath.Join(q.outbox, name))
+			must(t, err)
+			must(t, os.WriteFile(filepath.Join(behind, name), raw, 0o644))
+		}
+		q.custodians[1].outbox = behind
+		writeModel(t, q.state, "weights v2", 1.5, -2)
+		chain := q.waitChain(2)
+		must(t, os.WriteFile(q.canary, []byte("read by an intruder"), 0o600))
+		<-results
+		failOver(t, q, chain, func(c *Config) {
+			way := &strewn{StandbyReader: c.Standby, file: sentinel.RecordName(1)}
+			way.left.Store(3)
+			c.Standby = way
+		})
+	})
+
+	t.Run("the maker of the primary's chip does not answer", func(t *testing.T) {
+		q := newQuorum(t, 1.5, -2)
+		var err error
+		q.chip, err = tee.NewSimulated([]byte("primary-v1"), bytes.Repeat([]byte{6}, 32))
+		must(t, err)
+		q.resign(func(p *Policy) {
+			p.Primary = &Primary{Kind: string(tee.ProviderSimulated), Measurements: []string{hex.EncodeToString(q.chip.Measurement())}, AttestorPublicKey: q.chip.PublicKey()}
+		})
+		chain := q.compromised()
+		failOver(t, q, chain, func(c *Config) {
+			maker := &silentMaker{Verifier: c.Primary, evidence: chain[1].Attestation.Evidence}
+			maker.left.Store(3)
+			c.Primary = maker
+		})
+	})
 }

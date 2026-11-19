@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -56,6 +57,26 @@ func TestCustodians_UnderTheNextPolicyReleaseWhatWasDealtUnderTheOneBefore(t *te
 	must(t, os.WriteFile(q.canary, []byte("read by an intruder"), 0o600))
 	if res := <-results; res.Outcome != sentinel.OutcomeCompromised {
 		t.Fatalf("sentinel %+v", res)
+	}
+	// Each share stands beside its custodian's word, and the word is held
+	// to that custodian's chip. A chip's maker that does not answer has
+	// said nothing of the word: custodian one, asked then, has found
+	// nothing of the generation.
+	tr := NewWatcher(q.pol, q.outbox, time.Now, nil).Observe()
+	if tr == nil {
+		t.Fatal("no trigger")
+	}
+	deaf, err := q.executorWith(1, func(c *Config) {
+		vs := CustodianVerifiers{}
+		for i, v := range c.Custodian.Verifiers {
+			vs[i] = v
+		}
+		vs[2] = unreachable{}
+		c.Custodian = &CustodianKeys{Keys: c.Custodian.Keys, Verifiers: vs}
+	})
+	must(t, err)
+	if _, err := deaf.vouch(context.Background(), *tr, ids.KeyID(gen1.KeyID)); err == nil || !errors.Is(err, tee.ErrUnreachable) || finding(err) || !strings.Contains(err.Error(), "the word beside it could not be held to custodian 2's chip") {
+		t.Fatalf("a word whose chip's maker did not answer: %v (found: %v)", err, finding(err))
 	}
 	reports, errs := q.run(1, 3)
 	for i, err := range errs {

@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -66,9 +67,16 @@ func read(t *testing.T, path string) []byte {
 	return raw
 }
 
+// finding reports whether what vouch answered is what the custodian found
+// of the generation — its word on it — and not that it could not find
+// out.
+func finding(err error) bool { return errors.As(err, new(*notVouched)) }
+
 // What a custodian holds a generation to before it releases a share of
 // it, refusal by refusal. Each is a generation the standby named and this
-// custodian does not vouch for.
+// custodian releases no share of: one it found wanting — its word on that
+// generation — or one it could not hold to its checks, which is no word
+// on it.
 func TestCustodians_WhatAGenerationIsHeldTo(t *testing.T) {
 	q := newQuorum(t)
 	chain := q.compromised()
@@ -114,33 +122,34 @@ func TestCustodians_WhatAGenerationIsHeldTo(t *testing.T) {
 	otherKey := ids.KeyID(chain[1].KeyID[:len(chain[1].KeyID)-12] + "0123456789ab")
 	afterIt := ids.KeyID(strings.Replace(chain[1].KeyID, "-g1-", "-g9-", 1))
 	for name, tc := range map[string]struct {
-		ex   *Executor
-		t    Trigger
-		kid  ids.KeyID
-		want string
+		ex    *Executor
+		t     Trigger
+		kid   ids.KeyID
+		want  string
+		found bool
 	}{
-		"a name that is no genome key's":      {with(nil), *tr, "dek-1", `"dek-1" is not a genome key's ID`},
-		"a generation neither holds":          {with(nil), *tr, afterIt, "ends before generation 9, and the standby gave no record of generation 2"},
-		"another key than the chain's":        {with(nil), *tr, otherKey, "generation 1 is sealed under key " + chain[1].KeyID},
-		"after the sentinel's last word":      {with(nil), lastSaid(sentinel.Link{Generation: 0, BundleSHA256: chain[0].BundleSHA256}, tr.At), kid1, "generation 1 is after generation 0, the last the sentinel names"},
-		"another bundle than the last word's": {with(nil), lastSaid(sentinel.Link{Generation: 1, BundleSHA256: strings.Repeat("ab", 32)}, tr.At), kid1, "the sentinel's last word names bundle " + strings.Repeat("ab", 32)},
-		"sealed after the cutoff":             {with(nil), lastSaid(*tr.reportedLast(), chain[1].SealedAt.Add(-time.Millisecond)), kid1, "generation 1 was sealed at"},
+		"a name that is no genome key's":      {with(nil), *tr, "dek-1", `"dek-1" is not a genome key's ID`, true},
+		"a generation neither holds":          {with(nil), *tr, afterIt, "ends before generation 9, and the standby gave no record of generation 2", false},
+		"another key than the chain's":        {with(nil), *tr, otherKey, "generation 1 is sealed under key " + chain[1].KeyID, true},
+		"after the sentinel's last word":      {with(nil), lastSaid(sentinel.Link{Generation: 0, BundleSHA256: chain[0].BundleSHA256}, tr.At), kid1, "generation 1 is after generation 0, the last the sentinel names", true},
+		"another bundle than the last word's": {with(nil), lastSaid(sentinel.Link{Generation: 1, BundleSHA256: strings.Repeat("ab", 32)}, tr.At), kid1, "the sentinel's last word names bundle " + strings.Repeat("ab", 32), true},
+		"sealed after the cutoff":             {with(nil), lastSaid(*tr.reportedLast(), chain[1].SealedAt.Add(-time.Millisecond)), kid1, "generation 1 was sealed at", true},
 		"a last word that names nothing": {with(nil), func() Trigger {
 			c := *tr.Compromise
 			c.Last = nil
 			out := *tr
 			out.Compromise = &c
 			return out
-		}(), kid1, "names no sealed generation: nothing is vouched for"},
+		}(), kid1, "names no sealed generation: nothing is vouched for", true},
 	} {
-		if _, err := tc.ex.vouch(ctx, tc.t, tc.kid); err == nil || !strings.Contains(err.Error(), tc.want) {
-			t.Errorf("%s: %v", name, err)
+		if _, err := tc.ex.vouch(ctx, tc.t, tc.kid); err == nil || !strings.Contains(err.Error(), tc.want) || finding(err) != tc.found {
+			t.Errorf("%s: %v (found: %v)", name, err, finding(err))
 		}
 	}
 
 	// The policy's bound on the age of the state.
 	q.resign(func(p *Policy) { p.MaxRPOSeconds = 1 })
-	if _, err := with(nil).vouch(ctx, lastSaid(*tr.reportedLast(), chain[1].SealedAt.Add(time.Hour)), kid1); err == nil || !strings.Contains(err.Error(), "the policy allows at most 1s") {
+	if _, err := with(nil).vouch(ctx, lastSaid(*tr.reportedLast(), chain[1].SealedAt.Add(time.Hour)), kid1); err == nil || !strings.Contains(err.Error(), "the policy allows at most 1s") || !finding(err) {
 		t.Errorf("past the policy's bound: %v", err)
 	}
 	q.resign(func(p *Policy) { p.MaxRPOSeconds = 0 })
@@ -153,7 +162,7 @@ func TestCustodians_WhatAGenerationIsHeldTo(t *testing.T) {
 	must(t, err)
 	was := q.pol
 	q.resign(func(p *Policy) { c := *p.Custody; c.Threshold = 3; p.Custody = &c })
-	if _, err := with(nil).vouch(ctx, *tr, kid1); err == nil || !strings.Contains(err.Error(), "generation 1: dealt 2 of 3; the policy's custody is 3 of 3") {
+	if _, err := with(nil).vouch(ctx, *tr, kid1); err == nil || !strings.Contains(err.Error(), "generation 1: dealt 2 of 3; the policy's custody is 3 of 3") || !finding(err) {
 		t.Errorf("another threshold: %v", err)
 	}
 	q.pol = was
@@ -163,21 +172,21 @@ func TestCustodians_WhatAGenerationIsHeldTo(t *testing.T) {
 		c.Custodians[2].EscrowPublicKeyPEM = string(strangerPEM)
 		p.Custody = &c
 	})
-	if _, err := with(nil).vouch(ctx, *tr, kid1); err == nil || !strings.Contains(err.Error(), "generation 1: share 3 is encapsulated to the key") || !strings.Contains(err.Error(), "and no word of it offers another") {
+	if _, err := with(nil).vouch(ctx, *tr, kid1); err == nil || !strings.Contains(err.Error(), "generation 1: share 3 is encapsulated to the key") || !strings.Contains(err.Error(), "and no word of it offers another") || !finding(err) {
 		t.Errorf("a share to a key that is not that custodian's: %v", err)
 	}
 	q.pol = was
 
 	// The shares of the generation are not there, or they are there and
 	// are not the record's sharing: the standby is asked, and has none to
-	// give.
+	// give. The custodian could not check, and found nothing.
 	bare := copyRecords(t, q.outbox)
 	must(t, os.Remove(filepath.Join(bare, sentinel.SharesName(1))))
-	if _, err := with(func(c *Config) { c.Outbox = bare }).vouch(ctx, *tr, kid1); err == nil || !strings.Contains(err.Error(), "the standby's shares of generation 1") {
+	if _, err := with(func(c *Config) { c.Outbox = bare }).vouch(ctx, *tr, kid1); err == nil || !strings.Contains(err.Error(), "the standby's shares of generation 1") || finding(err) {
 		t.Errorf("no shares anywhere: %v", err)
 	}
 	must(t, os.WriteFile(filepath.Join(bare, sentinel.SharesName(1)), read(t, filepath.Join(q.outbox, sentinel.SharesName(0))), 0o644))
-	if _, err := with(func(c *Config) { c.Outbox = bare }).vouch(ctx, *tr, kid1); err == nil || !strings.Contains(err.Error(), "the standby's shares of generation 1") {
+	if _, err := with(func(c *Config) { c.Outbox = bare }).vouch(ctx, *tr, kid1); err == nil || !strings.Contains(err.Error(), "the standby's shares of generation 1") || finding(err) {
 		t.Errorf("the shares of another generation under this one's name: %v", err)
 	}
 	if !bytes.Equal(read(t, filepath.Join(bare, sentinel.SharesName(1))), read(t, filepath.Join(q.outbox, sentinel.SharesName(0)))) {
@@ -187,7 +196,7 @@ func TestCustodians_WhatAGenerationIsHeldTo(t *testing.T) {
 	// before they are taken in.
 	must(t, os.Remove(filepath.Join(bare, sentinel.SharesName(1))))
 	wrong := &fakeStandby{files: map[string][]byte{sentinel.SharesName(1): read(t, filepath.Join(q.outbox, sentinel.SharesName(0)))}}
-	if _, err := with(func(c *Config) { c.Outbox, c.Standby = bare, wrong }).vouch(ctx, *tr, kid1); err == nil || !strings.Contains(err.Error(), "the standby's shares of generation 1") {
+	if _, err := with(func(c *Config) { c.Outbox, c.Standby = bare, wrong }).vouch(ctx, *tr, kid1); err == nil || !strings.Contains(err.Error(), "the standby's shares of generation 1") || finding(err) {
 		t.Errorf("the standby's shares of another generation: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(bare, sentinel.SharesName(1))); err == nil {
@@ -195,7 +204,9 @@ func TestCustodians_WhatAGenerationIsHeldTo(t *testing.T) {
 	}
 
 	// A record the standby gives is held to the sentinel's key and to the
-	// generation it is given as, before it is taken in.
+	// generation it is given as, before it is taken in. Bytes that are not
+	// that record say nothing of the generation: the way they came by is
+	// not attested.
 	behind := t.TempDir()
 	for _, name := range []string{sentinel.RecordName(0), sentinel.SharesName(0)} {
 		must(t, os.WriteFile(filepath.Join(behind, name), read(t, filepath.Join(q.outbox, name)), 0o644))
@@ -205,7 +216,7 @@ func TestCustodians_WhatAGenerationIsHeldTo(t *testing.T) {
 		"the record of another generation": read(t, filepath.Join(q.outbox, sentinel.RecordName(0))),
 	} {
 		gives := &fakeStandby{files: map[string][]byte{sentinel.RecordName(1): file}}
-		if _, err := with(func(c *Config) { c.Outbox, c.Standby = behind, gives }).vouch(ctx, *tr, kid1); err == nil || !strings.Contains(err.Error(), "the standby's record of generation 1") {
+		if _, err := with(func(c *Config) { c.Outbox, c.Standby = behind, gives }).vouch(ctx, *tr, kid1); err == nil || !strings.Contains(err.Error(), "the standby's record of generation 1") || finding(err) {
 			t.Errorf("%s: %v", name, err)
 		}
 		if _, err := os.Stat(filepath.Join(behind, sentinel.RecordName(1))); err == nil {
@@ -215,13 +226,15 @@ func TestCustodians_WhatAGenerationIsHeldTo(t *testing.T) {
 
 	// A record that verifies under the sentinel's key and is of another
 	// chain — another run of that sentinel, on another state — does not
-	// follow the custodian's own generation 0, and is not taken in.
+	// follow the custodian's own generation 0, and is not taken in. That
+	// is a finding: the record is the sentinel's, and not of the chain
+	// this custodian holds.
 	elsewhere := newQuorum(t)
 	elsewhere.sentinelKey = q.sentinelKey
 	writeModel(t, elsewhere.state, "weights of another run", 3, 4)
 	elsewhere.compromised()
 	foreign := &fakeStandby{files: map[string][]byte{sentinel.RecordName(1): read(t, filepath.Join(elsewhere.outbox, sentinel.RecordName(1)))}}
-	if _, err := with(func(c *Config) { c.Outbox, c.Standby = behind, foreign }).vouch(ctx, *tr, kid1); err == nil || !strings.Contains(err.Error(), "the standby's record of generation 1: it does not follow generation 0 of this custodian's chain") {
+	if _, err := with(func(c *Config) { c.Outbox, c.Standby = behind, foreign }).vouch(ctx, *tr, kid1); err == nil || !strings.Contains(err.Error(), "the standby's record of generation 1: it does not follow generation 0 of this custodian's chain") || !finding(err) {
 		t.Errorf("a record of another chain: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(behind, sentinel.RecordName(1))); err == nil {
@@ -243,11 +256,11 @@ func TestCustodians_WhatAGenerationIsHeldTo(t *testing.T) {
 	// leaves the custodian where it was; a record that verifies and is of
 	// another chain is not the one the copy's first record names as its
 	// parent, and is not taken in.
-	if _, err := with(func(c *Config) { c.Outbox = orphan }).vouch(ctx, *tr, kid0); err == nil || !strings.Contains(err.Error(), "this custodian's copy of the outbox begins after generation 0, and the standby gave no record of generation 0") {
+	if _, err := with(func(c *Config) { c.Outbox = orphan }).vouch(ctx, *tr, kid0); err == nil || !strings.Contains(err.Error(), "this custodian's copy of the outbox begins after generation 0, and the standby gave no record of generation 0") || finding(err) {
 		t.Errorf("a generation before the copy's first: %v", err)
 	}
 	stray := &fakeStandby{files: map[string][]byte{sentinel.RecordName(0): read(t, filepath.Join(elsewhere.outbox, sentinel.RecordName(0)))}}
-	if _, err := with(func(c *Config) { c.Outbox, c.Standby = orphan, stray }).vouch(ctx, *tr, kid0); err == nil || !strings.Contains(err.Error(), "the standby's record of generation 0: generation 1 of this custodian's chain does not name it as its parent") {
+	if _, err := with(func(c *Config) { c.Outbox, c.Standby = orphan, stray }).vouch(ctx, *tr, kid0); err == nil || !strings.Contains(err.Error(), "the standby's record of generation 0: generation 1 of this custodian's chain does not name it as its parent") || !finding(err) {
 		t.Errorf("a record of another chain before the copy's first: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(orphan, sentinel.RecordName(0))); err == nil {
@@ -260,8 +273,9 @@ func TestCustodians_WhatAGenerationIsHeldTo(t *testing.T) {
 		t.Errorf("the tag of no key: %q", tag)
 	}
 
-	// A copy that cannot be read is an error, not an empty chain.
-	if _, err := with(func(c *Config) { c.Outbox = filepath.Join(behind, "gone") }).vouch(ctx, *tr, kid1); !errors.Is(err, os.ErrNotExist) {
+	// A copy that cannot be read is an error, not an empty chain — and
+	// no finding.
+	if _, err := with(func(c *Config) { c.Outbox = filepath.Join(behind, "gone") }).vouch(ctx, *tr, kid1); !errors.Is(err, os.ErrNotExist) || finding(err) {
 		t.Errorf("a copy that is not there: %v", err)
 	}
 }
@@ -285,7 +299,7 @@ func TestCustodians_AGenerationOfOneAuthoritysEscrowIsNotACustodians(t *testing.
 	tr := NewWatcher(q.pol, q.outbox, time.Now, nil).Observe()
 	ex, err := q.executorWith(1, func(c *Config) { c.Standby = &fakeStandby{} })
 	must(t, err)
-	if _, err := ex.vouch(context.Background(), *tr, ids.KeyID(chain[0].KeyID)); err == nil || !strings.Contains(err.Error(), "generation 0's key is escrowed to one authority, not held in shares") {
+	if _, err := ex.vouch(context.Background(), *tr, ids.KeyID(chain[0].KeyID)); err == nil || !strings.Contains(err.Error(), "generation 0's key is escrowed to one authority, not held in shares") || !finding(err) {
 		t.Fatalf("a generation of one authority's escrow: %v", err)
 	}
 }
@@ -323,7 +337,7 @@ func TestCustodians_ThePrimarysChipIsHeldToThePolicysPin(t *testing.T) {
 	pin(other)
 	ex, err = q.executor(1)
 	must(t, err)
-	if _, err := ex.vouch(context.Background(), *tr, kid); err == nil || !strings.Contains(err.Error(), "which the policy does not pin as the primary") {
+	if _, err := ex.vouch(context.Background(), *tr, kid); err == nil || !strings.Contains(err.Error(), "which the policy does not pin as the primary") || !finding(err) {
 		t.Fatalf("a record at a measurement the policy does not pin: %v", err)
 	}
 	// And under a verifier the chip's reports do not pass.
@@ -332,8 +346,15 @@ func TestCustodians_ThePrimarysChipIsHeldToThePolicysPin(t *testing.T) {
 	must(t, err)
 	ex, err = q.executorWith(1, func(c *Config) { c.Primary = tee.NewSimulatedVerifier(stranger.PublicKey(), stranger.Measurement()) })
 	must(t, err)
-	if _, err := ex.vouch(context.Background(), *tr, kid); err == nil {
-		t.Fatal("a record whose report does not verify was vouched for")
+	if _, err := ex.vouch(context.Background(), *tr, kid); err == nil || !finding(err) {
+		t.Fatalf("a record whose report does not verify: %v", err)
+	}
+	// A verifier that could not reach the chip's maker has found nothing:
+	// the report was neither found the primary's nor found another's.
+	ex, err = q.executorWith(1, func(c *Config) { c.Primary = unreachable{} })
+	must(t, err)
+	if _, err := ex.vouch(context.Background(), *tr, kid); err == nil || !errors.Is(err, tee.ErrUnreachable) || finding(err) {
+		t.Fatalf("a record whose report could not be verified: %v", err)
 	}
 
 	// A custodian that last saw generation 0 named takes the later word
@@ -352,9 +373,16 @@ func TestCustodians_ThePrimarysChipIsHeldToThePolicysPin(t *testing.T) {
 	if last, at := ex.lastWord(context.Background(), hb); last.Generation != 0 || !at.Equal(hb.At) {
 		t.Fatalf("a later word that is not under the chip was taken: %+v at %s", last, at)
 	}
-	if _, err := ex.vouch(context.Background(), hb, kid); err == nil || !strings.Contains(err.Error(), "generation 1 is after generation 0") {
+	if _, err := ex.vouch(context.Background(), hb, kid); err == nil || !strings.Contains(err.Error(), "generation 1 is after generation 0") || !finding(err) {
 		t.Fatalf("with its own word only: %v", err)
 	}
+}
+
+// unreachable is a verifier whose chip maker does not answer.
+type unreachable struct{}
+
+func (unreachable) Verify(tee.Evidence, tee.Nonce) (tee.Measurement, error) {
+	return nil, shared_errors.Integrity(shared_errors.CodeSignatureInvalid, "gcp-sev: fetch VCEK", fmt.Errorf("%w: no route to AMD KDS", tee.ErrUnreachable))
 }
 
 // How a custodian's run ends when it does not end in a confirmed restore.
