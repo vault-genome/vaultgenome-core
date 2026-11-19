@@ -133,6 +133,19 @@ given release can still open.
   read only when it is as long as its record says — one still arriving
   is not read at every question — once however many ask at a time, and
   not under the lock the restore loop takes.
+- **The life of a custodian's decision, and the standby that steps back,
+  modelled before they are built** (ADR 0042, decisions 5 and 6; steps 9b
+  and 9c): seven more models and forty-one verdicts (`formal/README.md`,
+  part four; the recorded run is now of sixty-six models and 438 verdicts).
+  A key is assembled only from the decisions of custodians that are open
+  at one time; a share the standby kept from an earlier decision, and a
+  share released late under an old one, each give a key that two
+  custodians never decided on together. The standby steps back from a
+  generation only on the refusals of two custodians, each bound to its own
+  handshake: one custodian in the attacker's hands cannot send it back to
+  an older generation, where one refusal that is enough, or a refusal bound
+  to no handshake, can. The last of these models is a smaller one than its
+  base — the whole does not finish in the tool — and says so.
 - **What was sealed under one policy is released under the operator's
   next** (ADR 0042, decision 4). Until now a custodian held the word
   beside a share to the policy it was itself running under, so once the

@@ -10,15 +10,17 @@ A change to a protocol that changes a verdict fails `make formal-check` and the 
 Seven parts, in this directory: the cross-cloud key release of ADR 0009, 0029, 0010 and 0011
 (eight models), the Return Path handshake of ADR 0014 and 0025 (nine models), the sentinel and
 the failover of ADR 0012 and 0017 (six models), the custody of ADR 0042 — the release of a
-genome key by two of three custodians (eight models) — the word of a custodian, by which each
-of its shares goes to a key of its own (eight models, and three of a word under the operator's
-next policy), the word of the standby, by which a custodian destroys no key the standby could
-still need (six models), and the chain a standby continues under custodians, as each of them
-records it (eleven models): fifty-nine models, 397 recorded verdicts
-(`results/proverif-20261119T151748Z.txt`; the runs of 2026-10-22 over the first three parts,
-which claim C45 names, of 2026-11-18 14:55Z, 17:55Z and 19:39Z over the first four, five and
-six, and of 2026-11-19 14:12Z over the seven are kept beside it, and their 185, 265, 305, 330
-and 385 verdicts are in the new run line for line).
+genome key by two of three custodians (eight models), the life of a custodian's decision (three)
+and the standby that steps back from a generation the custodians do not vouch for (four) — the
+word of a custodian, by which each of its shares goes to a key of its own (eight models, and
+three of a word under the operator's next policy), the word of the standby, by which a custodian
+destroys no key the standby could still need (six models), and the chain a standby continues
+under custodians, as each of them records it (eleven models): sixty-six models, 438 recorded
+verdicts (`results/proverif-20261119T175737Z.txt`; the runs of 2026-10-22 over the first three
+parts, which claim C45 names, of 2026-11-18 14:55Z, 17:55Z and 19:39Z over the first four, five
+and six, and of 2026-11-19 14:12Z over the seven and 15:17Z with the word under the next policy
+are kept beside it, and their 185, 265, 305, 330, 385 and 397 verdicts are in the new run line
+for line).
 
 ## The key release: what is modelled, and where it is in the code
 
@@ -296,6 +298,121 @@ The same derivation before the stop is query L of the same model, and there the 
 it. Nothing is claimed by that cell — with the threshold in the attacker's hands no stop
 holds — and the recorded verdict is the tool's own line.
 
+## The life of a decision: what is modelled, and where it is in ADR 0042
+
+Part four, continued. These three models are written before the code they describe (ADR 0042,
+step 9b of its implementation), which is not in the tree yet: the right column names the
+decision alone.
+
+A custodian's decision is open for a span the policy names. Within it the custodian releases
+its share; after it the decision is closed on the custodian's record, and the custodian is free
+to decide again. The standby keeps a share for as long as the decision it was released under is
+open, and no longer. So a key is assembled only from shares whose decisions are open at one
+time: two custodians who each lost sight of the primary once, at different times, do not add up
+to a failover.
+
+| In the model | In ADR 0042 |
+|---|---|
+| A span is a phase of the model, the same for every party: `t0`, then `t1`. A custodian decides in a span (`DecidedIn`) and releases its share in that span | decision 5 |
+| The standby takes one share from each of two different custodians in one span, and combines them (`OpenedIn`) | decision 6 |
+
+Abstractions, beside those of the custody models above. Time is not in the model: the phase
+stands for it. In the code each party counts by its own clock and neither reads the other's.
+A custodian's decision is open for the policy's life from the moment it is on its log. Its
+token says how much of that is left when the token is made, and the standby counts that from
+its own answer to the token's handshake, which it gave before the token was made: the standby
+is done with a share no later than the custodian is done with the decision. What the models do
+not have, and the code relies on, is that the two clocks run at one rate for the life of one
+decision. Not modelled here: a custodian that is started again and goes on with the decision on
+its log (the same decision, in the same span); the confirmation of the receipt, and which of a
+custodian's releases a receipt may name (the receipt is part one's); the share brought again to
+a standby that was started again.
+
+| | Query | Reads |
+|---|---|---|
+| **G** | `attacker(kg)` | the genome key stays secret |
+| **S** | `OpenedIn(ser, i, j, s) ⇒ DecidedIn(i, ser, s) ∧ DecidedIn(j, ser, s)` | a key assembled in a span is assembled from the shares of two custodians that each decided in that span |
+| **L** | `OpenedIn(ser, i, j, t0)` unreachable — expected false | a key is assembled in the first span: the other verdicts are not true of an empty model |
+
+## The verdicts: the models of a decision's life
+
+| model | what changes | G | S | L |
+|---|---|---|---|---|
+| `custody-life-base.pv` | the life of a decision, as ADR 0042 decides it | true | true | false |
+| `custody-life-share-kept.pv` | the alternative this part refuses, and what the standby did before it: a share taken in one span is kept and combined with one taken in the next | true | **false** | true (below) |
+| `custody-life-decision-kept.pv` | the other alternative: a custodian releases in a later span under a decision of an earlier one | true | **false** | true (below) |
+
+What the rows show. With a life on both sides, every key is assembled from two decisions of
+its own span (first row). Take the life off either side and a key is assembled in the second
+span from a decision of the first: a share the standby kept (second row), or a share released
+late under an old decision (third row) — one custodian's decision about one event, and
+another's about another. In those two rows L is true and not false: the variants are built so
+that the first span ends before two shares meet, and the opening they reach is in the second;
+S false, with its trace, is the row's verdict. The key is secret in all three.
+
+## The standby steps back: what is modelled, and where it is in ADR 0042
+
+Part four, continued. These four models are written before the code they describe (ADR 0042,
+step 9c of its implementation), which is not in the tree yet: the right column names the
+decision alone.
+
+The standby names the newest generation it holds whole, and each custodian holds that
+generation to its own checks. A custodian that does not vouch for it — it was sealed within the
+policy's quarantine, or after the sentinel's last word — says so: a refusal under its signing
+key, given in its own handshake with the standby and naming the key the standby made for that
+handshake. When so many custodians have refused that the threshold can no longer be reached —
+two of three — the standby steps back and names the generation before. A generation the
+custodians will not release then does not keep an older one, which they would release, from
+being restored; and one custodian in the attacker's hands cannot send the standby back.
+
+| In the model | In ADR 0042 |
+|---|---|
+| Two generations, `g1` and `g2` after it, each sealed in shares. In the first span the sentinel's last word names `g1`, so no honest custodian vouches for `g2`; in the second a later word names `g2`, and they vouch for both | decision 6 (which generation); decision 5 (a span) |
+| A custodian given a generation it vouches for releases its share of it (`Custodian`); given one it does not, it signs a refusal that names its request and the key of the standby's handshake (`Refuser`, `RefusedIn`) | decision 6, "The standby steps back" |
+| The standby takes the refusals of two different custodians, each bound to the handshake it was given in, steps back (`BackIn`), and takes two shares of the generation before (`OpenedIn`) | the same |
+
+Abstractions, beside those above: the reasons a custodian does not vouch are one relation
+(`beyond`: the generation is after the sentinel's last word); the receipt, which names what the
+standby stepped back from, is not modelled.
+
+| | Query | Reads |
+|---|---|---|
+| **G1**, **G2** | `attacker(kg1)`, `attacker(kg2)` | the keys of both generations stay secret |
+| **B1** | `BackIn(g, i, j, s) ⇒ RefusedIn(i, g, s) ∧ RefusedIn(j, g, s)` | the standby steps back from a generation only on the refusals of the two custodians it counts, each given in that span |
+| **B2** | `BackIn(g, i, j, s) ⇒ RefusedIn(one, g, s) ∨ RefusedIn(two, g, s)` | … and never without the refusal of an honest custodian: what is left of B1 when custodian three is the attacker's |
+| **R** | `OpenedIn(g1, i, j, s) ⇒ BackIn(g2, i′, j′, s)` | the older generation is restored only after a step back from the newer, in that span |
+| **N** | `OpenedIn(g2, i, j, t0)` unreachable | the newer generation is not assembled in the first span, where no honest custodian vouches for it |
+| **L1** | `OpenedIn(g1, i, j, t0)` unreachable — expected false | the older generation is restored in the first span |
+| **L2** | `OpenedIn(g2, i, j, t1)` unreachable — expected false | the newer one in the second |
+
+## The verdicts: the models of the step back
+
+| model | what changes | G1 | G2 | B1 | B2 | R | N | L1 | L2 |
+|---|---|---|---|---|---|---|---|---|---|
+| `custody-back-base.pv` | the step back on two refusals, each in its own handshake | true | true | true | true | true | true | false | false |
+| `custody-back-one-custodian-compromised.pv` | one span in which the last word names `g2`, so that the honest custodians vouch for both generations, and custodian three is the attacker's | true | true | true | true | true | false (below) | **true** | true (below) |
+| `custody-back-one-refusal.pv` | the alternative this part refuses: one refusal is enough, in that same span, with custodian three the attacker's | true | true | **false** | **false** | true | false (below) | **false** | true (below) |
+| `custody-back-refusal-not-bound.pv` | the other alternative: a refusal names the generation and the custodian, and no handshake | true | true | **false** | **false** | true | true | false | true (below) |
+
+What the rows show. The base row is the property: the standby steps back only on two
+refusals of the span it is in, an older generation is restored only after such a step, and
+both restores are reachable. One custodian in the attacker's hands cannot send the standby
+back (second row): where the honest custodians vouch for the newest generation, `g2` is
+restored (N false: in that model its one span is where they vouch) and `g1` never is (L1
+true). Let one refusal be enough and the same attacker can: the standby steps back on the
+attacker's word alone (B1, B2) and restores the older generation in place of the newer the
+others vouch for (third row, L1 false) — an attacker's rollback. A refusal that is bound to no
+handshake is as good in a later span as in the one it was given in: the standby steps back in
+a span where no custodian refused (fourth row, B1 and B2 false).
+
+Three notes on the cells marked "below". The second and third models have one span, so their
+L2 is true of a span that is not there, and their N reads the other way round, as said. And
+the fourth model is a smaller one than the base: its second span holds the standby alone, and
+no custodian. With the custodians in it the tool does not finish — it had taken 4.2 GB after
+twenty-four minutes when it was stopped — and a trace of some of the processes of a system is
+a trace of all of them, so the attack it finds is an attack on the whole. Its L2 is true for
+that reason alone: with no custodian in the second span nothing is released there.
+
 ## The word of a custodian: what is modelled, and where it is in ADR 0042
 
 These models were written before the code they describe (ADR 0042, step 6 of its
@@ -518,9 +635,9 @@ custodian in the attacker's hands learns nothing of it, two learn it.
 ProVerif 2.05 on PATH, or `PROVERIF=/path/to/proverif` (built from
 `https://proverif.inria.fr/proverif2.05.tar.gz`, sha256
 `4871f53c32ab4a04669a060c4886ba5d9080496963fb980a9a62d2c429ceabc4`, with `./build -nointeract`,
-which needs only an OCaml compiler; on the machine of the recorded run the models of parts one
-to three take under a minute, those of part four under four and those of parts five, six and
-seven seconds):
+which needs only an OCaml compiler; on the machine of the recorded run the whole of it takes
+about seven minutes: the models of parts one to three under a minute, those of part four about
+six, and those of parts five, six and seven seconds):
 
     make formal-check        # the models are what gen.py writes; the verdicts are the recorded ones
     make formal              # a new recorded run in formal/results/

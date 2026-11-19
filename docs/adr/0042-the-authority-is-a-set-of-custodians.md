@@ -1,6 +1,6 @@
 # ADR 0042 — The authority is a set of custodians: a genome key in shares, released by two of them, and a lost custodian replaced by the rest
 
-- **Status:** Proposed (2026-11-18) — decided; of the steps under "Implementation", 1 to 8 are in the tree: the shares, the policy, the word a custodian gives the sentinel that it holds its share, the heartbeat that names what each holds, a key for each share and its destruction on the standby's word, the release by two custodians, the standby that checks and combines, and all of it on the release binaries. Of step 9 the kit is in the tree and has run as its dry run, the machines' own scripts on a workstation with a simulated TEE; the record of its runs on real chips is step 14's, in a pull request of its own. Of step 9a — a standby that goes on by itself under custodians (decision 11) — the models are in the tree (`formal/README.md`, part seven), and so are a custodian's record of the chain the standby continues, its keeper of the standby's generations (`internal/vault/failover`), and the commands that go on with them: `sagvd failover` as a custodian, after the restore and when it is started again, and `acpctl sentinel watch` as the standby's own sentinel, with their test on the release binaries (`test/integration`: the standby goes on, and the chain moves again under the next policy), and the kit's acceptance, in which the standby goes on (`scripts/hardware-test/authority-quorum`; in the tree as it runs in its dry run, its record on real chips is step 14's). Not in the tree yet: everything of decision 8. This line changes with the steps
+- **Status:** Proposed (2026-11-18) — decided; of the steps under "Implementation", 1 to 8 are in the tree: the shares, the policy, the word a custodian gives the sentinel that it holds its share, the heartbeat that names what each holds, a key for each share and its destruction on the standby's word, the release by two custodians, the standby that checks and combines, and all of it on the release binaries. Of step 9 the kit is in the tree and has run as its dry run, the machines' own scripts on a workstation with a simulated TEE; the record of its runs on real chips is step 14's, in a pull request of its own. Of step 9a — a standby that goes on by itself under custodians (decision 11) — the models are in the tree (`formal/README.md`, part seven), and so are a custodian's record of the chain the standby continues, its keeper of the standby's generations (`internal/vault/failover`), and the commands that go on with them: `sagvd failover` as a custodian, after the restore and when it is started again, and `acpctl sentinel watch` as the standby's own sentinel, with their test on the release binaries (`test/integration`: the standby goes on, and the chain moves again under the next policy), and the kit's acceptance, in which the standby goes on (`scripts/hardware-test/authority-quorum`; in the tree as it runs in its dry run, its record on real chips is step 14's). Of steps 9b and 9c — the life of a custodian's decision and of a share at the standby, and the standby that steps back (decisions 5 and 6) — the models are in the tree (`formal/README.md`, part four), and nothing else. Not in the tree yet either: everything of decision 8. This line changes with the steps
 - **Date:** 2026-11-18
 - **Deciders:** Serhii Nikolaichuk, Rodion Sorokin
 - **Extends:** ADR 0010 (the operator's stop), ADR 0011 (key escrow), ADR 0012 (the sentinel and the failover policy), ADR 0017 (the chip's word over every record), ADR 0029 and ADR 0030 (the KEM suites; the FIPS build), ADR 0032 (the protocols in ProVerif), ADR 0041 (a standby goes on by itself)
@@ -195,6 +195,50 @@ published work this record names where it uses it.
    and an answer that arrives afterwards changes neither its log, nor
    its keys, nor its word.
 
+   A decision has a life. The policy names it (`custody.decision_seconds`;
+   fifteen minutes unless it says otherwise), and a custodian counts it
+   from the moment the decision is on its log, by its own clock. While
+   the decision is open the custodian carries it out: it releases its
+   share and waits for the standby's receipt. A custodian that is
+   started again finds the open decision on its own log and goes on
+   with that decision before it does anything else; it decides nothing
+   anew. It confirms the standby's receipt by the releases its log
+   records, whether or not it sees the primary's failure at that moment —
+   what it released before it stopped may have given the key — and it
+   releases its share again only on a trigger it sees then. A standby
+   that was started again holds no share any more: a custodian whose
+   decision is open sees, in what the standby says of the key it is
+   assembling, that its share is not there, and brings it again — each
+   time after twice the wait, since what the standby says there is not
+   attested. When the life has run out and no restore is confirmed, the
+   custodian records that the failover was not completed
+   (`FAILOVER_NOT_COMPLETED`) and goes back to what it did before: it
+   tends its shares and watches the primary, and a trigger that still
+   stands, or a later one, is a new decision on new evidence. A decision
+   whose life ran out while the custodian was not running is closed on
+   the record the same way when it is back. What spends the policy for
+   a custodian is a restore it confirmed, and nothing less. So a
+   custodian that alone saw a failure, or whose process was restarted
+   in the seconds between its decision and the receipt, is still a
+   custodian; and one policy serial still performs at most one failover.
+
+   The receipt names, for each custodian, the release its share came by
+   (decision 6), and a custodian may have released more than once. A
+   release it made under the decision that is open is this failover's.
+   One it made under an earlier decision of its own, since closed, is
+   this failover's when the two decisions are about one alarm: the
+   standby had the key and took longer to restore than a decision lives,
+   and the custodian, with the primary still silent, decided again. The
+   test is the sentinel's own clock: the word of the sentinel the later
+   decision was taken on — its last heartbeat, or its report — lies no
+   further from the word the earlier one was taken on than a decision
+   lives. The restore is then recorded under the open decision, with
+   the request and the token the share came by. A sentinel that spoke
+   on for longer than that after the earlier alarm was alive: what the
+   standby restored then is no restore of the failover decided now. The
+   custodian refuses that receipt, records no restore, and says that
+   moving to that standby takes a new policy.
+
 6. **The standby checks each share, combines k of them from k different
    custodians, and says which releases it used.** `acp-bootstrap` accepts
    a share only under the signature of a custodian the policy names, under
@@ -258,6 +302,45 @@ published work this record names where it uses it.
    one decision, to that standby and to no one else, and the restore is
    confirmed once. One policy serial still performs at most one failover.
 
+   A share has the life of the decision it was released under. The
+   custodian's token says for how many more milliseconds its decision
+   stays open, counted down when the token was made (`decision_open_ms`,
+   under the custodian's signature), and the standby keeps the share for
+   that long by its own clock, counted from its answer to the token's
+   handshake — which it gave before the token was made — and for no
+   longer than `custody.decision_seconds`, whatever a token says. So the
+   standby is done with a share no later than the custodian is done
+   with the decision, and neither reads the other's clock. A key is
+   therefore assembled only at a moment when the decisions of k
+   custodians are open at once: decisions made at different times,
+   about different events, do not add up to a failover. A later release
+   by the same custodian takes the place of its earlier one — a
+   custodian has one share of a key — with the life of the decision it
+   comes under; one that comes after the key was assembled is checked
+   and not needed; and a token that arrives when, by the standby's
+   count, its decision is closed brings nothing, with nothing held
+   against the custodian for it. A key that is assembled stays: the
+   standby restores it however long that takes.
+
+   The standby steps back. A custodian that does not vouch for the
+   generation the standby names — sealed within the policy's quarantine,
+   or after the sentinel's last word as the custodian knows it, or not
+   dealt as the policy says, or with a share that does not check —
+   releases nothing of it, and says so: a refusal
+   (`vault-genome/release-refusal/v1`) under its signing key, given in
+   its own handshake and naming the request, the key the standby made
+   for that handshake, the generation and the reason. It records the
+   refusal on its own log (`KEY_RELEASE_DENIED`). The standby counts
+   refusals as it counts shares: one for a custodian, for the life of a
+   decision. When n − k + 1 custodians have refused a generation, k
+   releases of it can no longer come. The standby then erases what it
+   holds of that generation, names it no more while those refusals
+   stand, and names the newest generation before it that it holds whole;
+   the custodians that come again are told the new name, and those that
+   vouch for it release. Its receipt names every generation it stepped
+   back from, with the refusals it counted. With 2 of 3 it takes two
+   custodians to send the standby back, as it takes two to give a key.
+
 7. **The operator's policy names the custodians, the threshold and the
    reserve.** `vault-genome/failover-policy/v3` is a policy with one
    section more, `custody`: the threshold; for each custodian its index,
@@ -265,7 +348,9 @@ published work this record names where it uses it.
    attest, its endpoint and the place it stands in; and the reserve, in
    order — machines provisioned the same way, their keys made and sealed
    on them before the operator signs. It says how many generations'
-   shares a custodian keeps (`retain_generations`, decision 9). No two
+   shares a custodian keeps (`retain_generations`, decision 9), and how
+   long a custodian's decision and a share at the standby live
+   (`decision_seconds`, decisions 5 and 6). No two
    machines share a signing
    key, an escrow key or an address, and none has the primary's or the
    standby's. A policy is refused when k or more machines are of a family
@@ -556,7 +641,7 @@ published work this record names where it uses it.
 | A record of an event says when the event occurred, by the system's own clock (NIST SP 800-53 Rev. 5, AU-3 b and AU-8; NIST SP 800-57 Part 1 Appendix B.4, item 10; NIST SP 800-152 §8.2.4, FR 8.12 and its note) | Decision 9: each record is dated when it is made |
 | The system is recovered to a known state within a time set beforehand, after a disruption, compromise or failure (NIST SP 800-53 Rev. 5, CP-10) | Decision 5: a custodian's watch waits on nothing else it does, so the time until it sees a failure is the heartbeat's timeout and one look |
 | After recovery the system is returned to a fully operational state: its monitoring is established again, and it is prepared for the next failure (NIST SP 800-53 Rev. 5, CP-10, on reconstitution) | Decision 11: the standby's own sentinel watches the machine that took over, every key sealed there is in shares with the custodians, and each custodian watches it as it watched the primary |
-| A component that fails leaves a known state, and the state information its restart needs is preserved (NIST SP 800-53 Rev. 5, SC-24) | Decisions 9, 11: what a custodian holds, what it has destroyed or recorded to destroy, and how far its failover went are read from its own log when it is started again |
+| A component that fails leaves a known state, and the state information its restart needs is preserved (NIST SP 800-53 Rev. 5, SC-24) | Decisions 5, 9, 11: what a custodian holds, what it has destroyed or recorded to destroy, its open decision, and how far its failover went are read from its own log when it is started again |
 
 Where it does not rest on a standard, said plainly:
 
@@ -574,6 +659,14 @@ Where it does not rest on a standard, said plainly:
   quoted.
   That composition is ours to prove: the models, the tests and the
   hardware named under "Implementation".
+- The life of a decision and of a share at the standby, and the number
+  of refusals on which the standby steps back, are in no standard read
+  for this record. The standards give multiparty control with k and n
+  and its rationale (NIST SP 800-152 §6.7.4), and recovery to a known
+  state within a set time (NIST SP 800-53 Rev. 5, CP-10); that the k
+  decisions be about one event, and that a generation the custodians
+  will not release give way to one they will, are ours. The models of
+  part four, continued, are of both.
 - A key of its own for each share, named in the custodian's word and
   destroyed with the share, is in no standard read for this record. The
   standards give the requirement — a key no longer needed is destroyed,
@@ -616,6 +709,14 @@ Where it does not rest on a standard, said plainly:
   of the new sharing, both that remain must work correctly. Two lost at
   once is beyond 2 of 3: a larger set (the same formats, stage 5 of the
   plan) or a new policy signed by the operator.
+- **How many it takes to send the standby back.** n − k + 1 custodians
+  that refuse a generation make the standby step back from it, so that
+  many in an attacker's hands can have an older generation restored in
+  place of a newer one the others vouch for — never one the policy's
+  checks would refuse. With 2 of 3 that is two, the number that gives a
+  key. With a threshold above half — 4 of 5 — it is fewer than the
+  threshold (two), and with k of k it is one: the operator who chooses
+  such a threshold chooses that with it.
 - **The reserve.** Losses one after another are survived for as long as
   the policy's reserve lasts; when it is used up the operator signs a
   policy with more.
@@ -817,6 +918,8 @@ released by two signatures, the restore EXACT — needs nothing else.
 | 8 | On the release binaries: the plan's acceptance and the refusals — one custodian alone, two shares from one custodian, a spoiled share named; and of step 6: a key for each share and the old keys destroyed, a standby that is behind losing nothing, and a standby that catches up letting the keys go | `test/integration` |
 | 9 | The kit `scripts/hardware-test/authority-quorum`, part one, on real chips: the acceptance; one custodian alone; a standby that is behind and a custodian whose copy of the outbox lost its oldest record | the kit's checks, first on its dry run |
 | 9a | The standby goes on by itself under custodians (decision 11; ADR 0041): its own sentinel, under the key the policy names for it, deals each new key to the custodians in shares; each custodian records, on its own log, the generation that continues the chain, and holds its shares of the standby's generations; after a failover no key is destroyed until a new policy names a standby | ProVerif, the continued chain: eleven models, fifty-five verdicts (`formal/README.md`, part seven), written before the code; package tests; `test/integration`; the kit's acceptance |
+| 9b | The life of a custodian's decision, and of a share at the standby (decisions 5 and 6): the policy says how long a decision is open; a custodian that is started again goes on with the decision on its own log; one that runs out is closed on the record, and the custodian watches again; a token of shares says how long its decision stays open, and the standby keeps the share no longer; a receipt is confirmed by the release the share came by, when that release is of the same alarm | ProVerif, the life of a decision: three models, nine verdicts (`formal/README.md`, part four), written before the code; package tests; `test/integration`; the kit's `alone`, with its second act |
+| 9c | The standby steps back (decision 6): a custodian's refusal under its signing key, bound to its handshake; on the refusals of n − k + 1 custodians the standby names the generation before; its receipt names what it stepped back from | ProVerif, the step back: four models, thirty-two verdicts (`formal/README.md`, part four), written before the code; package tests; `test/integration`; the kit's `quarantine` |
 | 10 | ProVerif: the replacement — an attacker's machine does not become a custodian; one custodian does not change the set; an old share with a new one opens nothing | `make formal-check` |
 | 11 | The replacement: heartbeats, loss, re-dealing, the certificate | package tests; every interleaving and every crash point for three custodians keeps k valid shares of one sharing with working custodians; ten losses in a row |
 | 12 | On the release binaries: a replacement, a second loss after it, the refusals | `test/integration` |
