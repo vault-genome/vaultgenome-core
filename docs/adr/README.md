@@ -55,6 +55,7 @@ ADRs interact with the test-enforced invariant system.
 | 0040 | [A genome carries the state training stood in: training goes on from a restored genome and arrives where the recipe arrives](0040-a-genome-carries-the-state-training-stood-in.md) | Accepted | genome, worker, training, failover, determinism |
 | 0041 | [A standby goes on by itself: after a gated restore it trains, seals and answers, and the authority records the chain it continues](0041-a-standby-goes-on-by-itself.md) | Accepted | acp-bootstrap, sentinel, failover policy, audit, worker, answers |
 | 0042 | [The authority is a set of custodians: a genome key in shares, released by two of them, and a lost custodian replaced by the rest](0042-the-authority-is-a-set-of-custodians.md) | Proposed | authority, custody, escrow, failover policy, sentinel, audit, shares |
+| 0043 | [The sentinel's arming is on the record: what its tripwires were armed with is written once, a start holds them to it, and the operator's policy names it](0043-the-sentinels-arming-is-on-the-record.md) | Proposed | sentinel, tripwires, failover policy, heartbeat, authority, custody |
 
 ## Adding an ADR
 

@@ -47,6 +47,12 @@
 // ADR 0042): how many of them give a genome key back, who they are — each
 // with a signing key, an escrow key, a TEE and a place of its own — and
 // which machines, in which order, take the place of one that is lost.
+//
+// A policy may name the arming of the primary's sentinel (v4, ADR 0043):
+// what its tripwires were armed with, by the digest of the record the
+// sentinel keeps of it. A heartbeat or a compromise report then counts
+// only on that arming, so a sentinel whose tripwires were armed anew
+// without the operator's signature is, to every authority, silent.
 package failover
 
 import (
@@ -80,11 +86,16 @@ import (
 // with the section custody (ADR 0042), whether or not it names the
 // standby's sentinel: a policy carries it exactly when it names
 // custodians, so a policy without it is the v1 or the v2 it was, to the
-// byte.
+// byte. SchemaV4 is a policy that names the arming of the primary's
+// sentinel in sentinel_arming (ADR 0043), whatever else it names — the
+// standby's sentinel or not, custodians or not: a policy carries the field
+// exactly when it is v4, so one without it is the v1, v2 or v3 it was, to
+// the byte.
 const (
 	Schema   = "vault-genome/failover-policy/v1"
 	SchemaV2 = "vault-genome/failover-policy/v2"
 	SchemaV3 = "vault-genome/failover-policy/v3"
+	SchemaV4 = "vault-genome/failover-policy/v4"
 )
 
 // Policy is the operator's signed, standing instruction for one failover.
@@ -101,6 +112,13 @@ type Policy struct {
 	// 0031): absent for ed25519, the suite id otherwise. The pinned key
 	// is read under it, never guessed from its length.
 	SentinelAlg crypto.SignatureSuite `json:"sentinel_alg,omitempty"`
+	// SentinelArming, in a v4 policy, pins what the sentinel's tripwires
+	// were armed with (ADR 0043): the digest of its arming record
+	// (sentinel.Arming.Digest, hex). A heartbeat or a compromise report
+	// counts only when it names this arming: the baseline of the tripwires
+	// is then the operator's to change, by a new policy, and no start of
+	// the sentinel's and no hand on the primary changes it quietly.
+	SentinelArming string `json:"sentinel_arming,omitempty"`
 	// Primary, when set, pins the primary's TEE (ADR 0017): a record from
 	// the outbox counts only when it carries a report from that TEE, at
 	// one of these measurements, bound to the record's content. The
@@ -280,8 +298,14 @@ type Triggers struct {
 
 func (p Policy) validate() error {
 	switch {
-	case p.Schema != Schema && p.Schema != SchemaV2 && p.Schema != SchemaV3:
-		return fmt.Errorf("failover: schema %q, want %q, %q or %q", p.Schema, Schema, SchemaV2, SchemaV3)
+	case p.Schema != Schema && p.Schema != SchemaV2 && p.Schema != SchemaV3 && p.Schema != SchemaV4:
+		return fmt.Errorf("failover: schema %q, want %q, %q, %q or %q", p.Schema, Schema, SchemaV2, SchemaV3, SchemaV4)
+	case p.SentinelArming == "" && p.Schema == SchemaV4:
+		return fmt.Errorf("failover: schema %q names the arming of the sentinel in sentinel_arming; a policy without it is %q, %q or %q", SchemaV4, Schema, SchemaV2, SchemaV3)
+	case p.SentinelArming != "" && p.Schema != SchemaV4:
+		return fmt.Errorf("failover: sentinel_arming needs schema %q", SchemaV4)
+	case p.SentinelArming != "" && !armingRE.MatchString(p.SentinelArming):
+		return errors.New("failover: sentinel_arming is the digest of the sentinel's arming record: 64 hex digits, lower case")
 	case p.Serial == 0:
 		return errors.New("failover: serial must be at least 1")
 	case p.IssuedAt.IsZero() || !p.NotAfter.After(p.IssuedAt):
@@ -336,7 +360,7 @@ func (p Policy) validateStandbySentinel() error {
 		return fmt.Errorf("failover: schema %q names the standby's sentinel in standby.sentinel; a policy without one is %q", SchemaV2, Schema)
 	case s == nil:
 		return nil
-	case p.Schema != SchemaV2 && p.Schema != SchemaV3:
+	case p.Schema != SchemaV2 && p.Schema != SchemaV3 && p.Schema != SchemaV4:
 		return fmt.Errorf("failover: standby.sentinel needs schema %q", SchemaV2)
 	}
 	suite, err := crypto.RecordSuite(s.Alg)
@@ -356,6 +380,9 @@ func (p Policy) validateStandbySentinel() error {
 // written two ways is not counted as two.
 var placeRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._:/-]{0,127}$`)
 
+// armingRE is the digest of an arming record, as a policy names it.
+var armingRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
 // validateCustody holds the section to its schema — v3 has it, v1 and v2
 // do not — and to what a set of custodians must be: a threshold of at
 // least two; every custodian and every machine of the reserve with a
@@ -374,7 +401,7 @@ func (p Policy) validateCustody(standby string) error {
 		return fmt.Errorf("failover: schema %q names the custodians in custody; a policy without them is %q or %q", SchemaV3, Schema, SchemaV2)
 	case c == nil:
 		return nil
-	case p.Schema != SchemaV3:
+	case p.Schema != SchemaV3 && p.Schema != SchemaV4:
 		return fmt.Errorf("failover: custody needs schema %q", SchemaV3)
 	case c.Threshold < keyshare.MinThreshold || c.Threshold > len(c.Custodians) || len(c.Custodians) > keyshare.MaxShares:
 		return fmt.Errorf("failover: custody of %d of %d: the threshold is at least %d and at most the number of custodians, and there are at most %d custodians",
@@ -545,6 +572,25 @@ func (p Policy) PrimaryAllows(measurement tee.Measurement) bool {
 	return p.Primary != nil && slices.Contains(p.Primary.Measurements, hex.EncodeToString(measurement))
 }
 
+// PinsArming reports whether the policy names the arming of the primary's
+// sentinel.
+func (p Policy) PinsArming() bool { return p.SentinelArming != "" }
+
+// CountsArming says whether what the sentinel said on the arming of that
+// digest counts under the policy: nil when the policy names no arming, or
+// names this one. A heartbeat or a compromise report that names another,
+// or none, is no word of the sentinel the operator armed: whoever reads it
+// reads silence.
+func (p Policy) CountsArming(arming string) error {
+	switch {
+	case p.SentinelArming == "" || arming == p.SentinelArming:
+		return nil
+	case arming == "":
+		return fmt.Errorf("it names no arming of the sentinel; the policy counts only what is said on the arming %s", p.SentinelArming)
+	}
+	return fmt.Errorf("it stands on the arming %s; the policy names %s", arming, p.SentinelArming)
+}
+
 // checkEndpoint accepts https, and plain http only to a loopback host. It
 // returns the machine the endpoint is reached at — its host and port,
 // lower-case, with the scheme's port when none is written — so that one
@@ -576,8 +622,9 @@ func (p Policy) signedBytes() ([]byte, error) {
 }
 
 // Sign validates p and signs it with the operator key. Schema is filled in
-// when empty: v3 for a policy that names custodians; otherwise v2 for one
-// that names the standby's sentinel, and v1 for one that does not.
+// when empty: v4 for a policy that names the arming of the sentinel;
+// otherwise v3 for one that names custodians, v2 for one that names the
+// standby's sentinel, and v1 for one that does neither.
 func Sign(p Policy, key *crypto.SigningKey) (Policy, error) {
 	if key == nil {
 		return Policy{}, errors.New("failover: operator key required")
@@ -589,6 +636,9 @@ func Sign(p Policy, key *crypto.SigningKey) (Policy, error) {
 		}
 		if p.Custody != nil {
 			p.Schema = SchemaV3
+		}
+		if p.SentinelArming != "" {
+			p.Schema = SchemaV4
 		}
 	}
 	p.Alg = crypto.RecordAlg(key.Suite())

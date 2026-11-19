@@ -38,8 +38,14 @@ import (
 
 // custodianReport is what `sagvd failover` prints on a custodian.
 type custodianReport struct {
-	Status   string `json:"status"`
-	Error    string `json:"error"`
+	Status  string `json:"status"`
+	Error   string `json:"error"`
+	Trigger struct {
+		Kind    string `json:"kind"`
+		Tripped []struct {
+			Target string `json:"target"`
+		} `json:"tripped"`
+	} `json:"trigger"`
 	Decision struct {
 		Decision   string `json:"decision"`
 		Reason     string `json:"reason"`
@@ -113,11 +119,14 @@ type custodyRig struct {
 	outbox string
 	// replica is the standby's copy of the outbox: the outbox itself, read
 	// in place, unless a test keeps a copy of its own to hold back.
-	replica    string
-	restored   string
-	canary     string
-	seed       string
-	policy     string
+	replica  string
+	restored string
+	canary   string
+	seed     string
+	policy   string
+	// arming is the digest of the record of what the sentinel's tripwires
+	// were armed with, as the policy names it.
+	arming     string
 	custodians []*custodianHost
 	door       string // the gate command of a standby of this rig
 	destCfg    string // the standby's configuration: what it is started with, and started again
@@ -246,7 +255,17 @@ func newCustodyRigWith(t *testing.T, timeout string, o custodyRigOptions) *custo
 	r.seed = filepath.Join(t.TempDir(), "sentinel.seed")
 	pub := filepath.Join(t.TempDir(), "sentinel.pem")
 	acpctl(t, "sentinel", "keygen", "--out", r.seed, "--pub", pub)
-	acpctl(t, append(append(issue, "--sentinel-pub", pub), standbySentinel...)...)
+	// The tripwires are armed before the policy is signed, and the policy
+	// names what they were armed with (ADR 0043): the watch then stands on
+	// that record, and the custodians count nothing said on another.
+	var armed struct {
+		Arming string `json:"arming"`
+	}
+	if out, err := runJSON(t, &armed, bins.acpctl, "sentinel", "arm", "--outbox", r.outbox, "--key", r.seed, "--tripwire", r.canary); err != nil || len(armed.Arming) != 64 {
+		t.Fatalf("sentinel arm: %v\n%s", err, out)
+	}
+	r.arming = armed.Arming
+	acpctl(t, append(append(issue, "--sentinel-pub", pub, "--sentinel-arming", r.arming), standbySentinel...)...)
 	if out := acpctl(t, "failover", "verify", "--in", r.policy, "--pubkey", x.operatorPEM, "--kid", "operator-1"); !strings.Contains(out, "stands") || !strings.Contains(out, "custodian-3") {
 		t.Fatalf("failover verify: %s", out)
 	}
@@ -631,6 +650,7 @@ type custodyView struct {
 // newest generation, and what the custodians have said they hold.
 type heartbeatView struct {
 	Schema string `json:"schema"`
+	Arming string `json:"arming"`
 	Last   *struct {
 		Generation uint64 `json:"generation"`
 	} `json:"last"`
@@ -1294,6 +1314,77 @@ func TestLiveCustody_ASpoiledShareIsNamedAndTheOthersRestore(t *testing.T) {
 	}
 }
 
+// The sentinel is killed, and while it is down its tripwire is changed and
+// the model with it. Started again, as a service is, it holds the tripwire
+// to what it was armed with and not to what it finds (ADR 0043): it
+// reports, seals nothing, and the custodians fail over on its report to
+// the generation sealed before. The policy names the arming, and the
+// report stands on it.
+func TestLiveCustody_ATripwireChangedWhileTheSentinelWasDown(t *testing.T) {
+	r := newCustodyRig(t, "30s")
+	reports := []string{filepath.Join(t.TempDir(), "report-1.json"), filepath.Join(t.TempDir(), "report-2.json")}
+	procs := []*proc{r.failover(t, 1, reports[0], ""), r.failover(t, 2, reports[1], "")}
+	primary := r.sentinel(t)
+	waitFor(t, 20*time.Second, "generation 0", func() bool { return r.records(t) >= 1 })
+	r.waitHeld(t, 0, 1, 2)
+	if h, ok := r.heartbeat(t); !ok || h.Arming != r.arming {
+		t.Fatalf("the sentinel's heartbeat stands on %q; the policy names the arming %s", h.Arming, r.arming)
+	}
+
+	// Killed: no heartbeat says that it was stopped.
+	if err := primary.cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	<-primary.exited
+	writeSecret(t, r.canary, []byte("read by an intruder"))
+	if err := os.WriteFile(filepath.Join(r.state, "adapter", "adapter_model.safetensors"), []byte("planted"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	again := r.sentinel(t)
+	if code := exitCode(again); code != 3 {
+		t.Fatalf("the sentinel started again exited %d, want 3 (compromised)\n%s", code, again.log.String())
+	}
+	if n := r.records(t); n != 1 {
+		t.Fatalf("what was planted while the sentinel was down was sealed: %d generations", n)
+	}
+	var report struct {
+		Arming  string `json:"arming"`
+		Tripped []struct {
+			Wire, Target, Want, Got string
+		} `json:"tripped"`
+	}
+	raw, err := os.ReadFile(filepath.Join(r.outbox, "compromise.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &report); err != nil {
+		t.Fatal(err)
+	}
+	if report.Arming != r.arming || len(report.Tripped) != 1 || report.Tripped[0].Target != r.canary || report.Tripped[0].Want == report.Tripped[0].Got {
+		t.Fatalf("the compromise report %s; the policy names the arming %s", raw, r.arming)
+	}
+
+	var keyID string
+	for n, p := range procs {
+		rep := readCustodianReport(t, p, reports[n])
+		if code := exitCode(p); code != 0 || rep.Status != "restored" || rep.Trigger.Kind != "compromise-report" {
+			t.Fatalf("%s exited %d: %+v\n%s", p.name, code, rep, p.log.String())
+		}
+		if len(rep.Trigger.Tripped) != 1 || rep.Trigger.Tripped[0].Target != r.canary {
+			t.Fatalf("%s: the trigger names %+v, want the canary", p.name, rep.Trigger.Tripped)
+		}
+		if rep.Genome == nil || rep.Genome.Generation != 0 || rep.Restore == nil || rep.Restore.Gate == nil || rep.Restore.Gate.Level != "EXACT" {
+			t.Fatalf("%s: genome %+v, restore %+v", p.name, rep.Genome, rep.Restore)
+		}
+		keyID = rep.Genome.KeyID
+	}
+	restored, err := os.ReadFile(filepath.Join(r.restored, keyID, "adapter", "adapter_model.safetensors"))
+	if err != nil || strings.Contains(string(restored), "planted") {
+		t.Fatalf("the standby restored %q (%v)", restored, err)
+	}
+}
+
 // The rest of step 6 on the release binaries. The sentinel deals three
 // generations; each custodian takes its shares, says so in its word and
 // names in it the key of its next share, and the heartbeat says who holds
@@ -1329,8 +1420,11 @@ func TestLiveCustody_AKeyForEachShareAndTheOldKeysDestroyed(t *testing.T) {
 
 	// The heartbeat: under which policy, and who holds what.
 	h, _ := r.heartbeat(t)
-	if h.Schema != "vault-genome/heartbeat/v2" || h.Last == nil || h.Last.Generation != 2 || h.Custody == nil || h.Custody.PolicySerial != 1 {
+	if h.Schema != "vault-genome/heartbeat/v3" || len(h.Arming) != 64 || h.Last == nil || h.Last.Generation != 2 || h.Custody == nil || h.Custody.PolicySerial != 1 {
 		t.Fatalf("the heartbeat %+v", h)
+	}
+	if _, err := os.Stat(filepath.Join(r.outbox, "arming.json")); err != nil {
+		t.Fatalf("the outbox holds no record of what the sentinel's tripwires were armed with: %v", err)
 	}
 	for i, holder := range h.Custody.Holders {
 		if int(holder.Index) != i+1 || holder.Custodian != r.custodians[i].kid || holder.Word == 0 || holder.Held == nil || *holder.Held != 2 || holder.Fault != nil {

@@ -207,7 +207,10 @@ func TestSentinel_WatchDealsToThePolicysCustodians(t *testing.T) {
 
 	h, _, err := sentinel.ReadHeartbeat(outbox, pk)
 	require.NoError(t, err)
-	require.Equal(t, sentinel.HeartbeatSchemaV2, h.Schema)
+	require.Equal(t, sentinel.HeartbeatSchemaV3, h.Schema)
+	arming, _, err := sentinel.ReadArming(outbox, pk)
+	require.NoError(t, err)
+	require.Equal(t, arming.Digest(), h.Arming)
 	require.EqualValues(t, pol.Serial, h.Custody.PolicySerial)
 	require.Len(t, h.Custody.Holders, 3)
 	for i, holder := range h.Custody.Holders {

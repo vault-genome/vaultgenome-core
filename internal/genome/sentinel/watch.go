@@ -100,6 +100,8 @@ type Sentinel struct {
 	seenFP    string // fingerprint seen at the last tick
 	seenSince time.Time
 	sealed    int
+	// arming is the digest of the arming record the sentinel stands on.
+	arming string
 	// custody is what the sentinel knows of its custodians; nil when the
 	// keys go to one release authority.
 	custody *custodyState
@@ -108,9 +110,15 @@ type Sentinel struct {
 	saidAwaiting bool
 }
 
-// New checks cfg, arms every wire and reads the outbox: a sentinel resumes
-// the chain it finds there, and refuses an outbox a compromise report
-// closed or whose newest genome does not check out.
+// New checks cfg and reads the outbox: a sentinel resumes the chain it
+// finds there, and refuses an outbox a compromise report closed or whose
+// newest genome does not check out. Its tripwires it arms once: in an
+// outbox it has not run in, on what it finds, and it puts that on record
+// (the arming record); started again, it holds them to that record and
+// not to what is there now, so that what was changed while it was down
+// fires at its first tick (ADR 0043). It does not start in an outbox it
+// has run in whose arming record is gone, or with other tripwires than
+// those of the record.
 func New(cfg Config) (*Sentinel, error) {
 	switch {
 	case cfg.Source == nil || cfg.Outbox == "" || cfg.Key == nil || !cfg.Key.Suite().Valid():
@@ -179,13 +187,17 @@ func New(cfg Config) (*Sentinel, error) {
 	if h, _, err := ReadHeartbeat(cfg.Outbox, pub); err == nil {
 		s.seq = h.Seq // heartbeats keep rising across restarts
 	}
-	for _, w := range cfg.Wires {
-		if err := w.Arm(); err != nil {
-			return nil, err
-		}
+	arming, err := cfg.armer().arm()
+	if err != nil {
+		return nil, err
 	}
+	s.arming = arming.Digest()
 	return s, nil
 }
+
+// Arming is the digest of the arming record the sentinel stands on: what
+// the operator's policy names for its heartbeats to count.
+func (s *Sentinel) Arming() string { return s.arming }
 
 // ID is the sentinel's key ID.
 func (s *Sentinel) ID() string { return s.id }
@@ -194,7 +206,7 @@ func (s *Sentinel) ID() string { return s.id }
 // compromised). It returns an error only when it cannot write to the
 // outbox; a seal that fails is logged and tried again.
 func (s *Sentinel) Run(ctx context.Context) (Result, error) {
-	s.log.Info("sentinel started", slog.String("outbox", s.cfg.Outbox), slog.Int("wires", len(s.cfg.Wires)))
+	s.log.Info("sentinel started", slog.String("outbox", s.cfg.Outbox), slog.Int("wires", len(s.cfg.Wires)), slog.String("arming", s.arming))
 	if s.cfg.Custody != nil {
 		// The custodians are asked beside the ticks, so that one that is
 		// slow to answer delays no seal and no heartbeat; and no longer
@@ -402,6 +414,7 @@ func (s *Sentinel) heartbeat(status string) error {
 		Status:    status,
 		Last:      s.lastLink(),
 		Wires:     len(s.cfg.Wires),
+		Arming:    s.arming,
 	}
 	if s.cfg.Custody != nil {
 		h.Custody = s.holders()
@@ -436,6 +449,7 @@ func (s *Sentinel) compromised(trips []Trip) (Compromise, error) {
 		DetectedAt: s.now(),
 		Tripped:    trips,
 		Last:       s.lastLink(),
+		Arming:     s.arming,
 	}
 	if s.cfg.Attestor != nil {
 		// The report is written even if the chip will not vouch for it:

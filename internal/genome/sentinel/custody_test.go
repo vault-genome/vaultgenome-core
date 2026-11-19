@@ -127,9 +127,10 @@ func TestSentinelDealsEveryKeyToItsCustodians(t *testing.T) {
 	}
 
 	// What is in the outbox: the bundle, the shares, the record, the
-	// heartbeat. No envelope to one authority, nothing staged.
+	// heartbeat, and what the sentinel's tripwires were armed with. No
+	// envelope to one authority, nothing staged.
 	files := outboxFiles(t, r.outbox)
-	want := map[string]bool{BundleName(0): true, SharesName(0): true, RecordName(0): true, HeartbeatFile: true}
+	want := map[string]bool{BundleName(0): true, SharesName(0): true, RecordName(0): true, HeartbeatFile: true, ArmingFile: true}
 	if len(files) != len(want) {
 		t.Fatalf("the outbox holds %v", files)
 	}
@@ -381,11 +382,14 @@ func TestCustodyIsUnderTheChipsReport(t *testing.T) {
 	r := newRig(t)
 	_, pubs := custodianKeys(t, 3)
 	primary, verifier := simulatedPrimary(t, "primary-v1")
-	attestor := &flakyProducer{Simulated: primary, broken: true}
+	attestor := &flakyProducer{Simulated: primary}
 	cfg := r.custody(2, pubs)
 	cfg.Attestor, cfg.AttestorKind = attestor, tee.ProviderSimulated
 	s, err := New(cfg)
 	must(t, err)
+	// The chip answered when the sentinel was armed, and stops before
+	// anything is sealed.
+	attestor.broken = true
 
 	r.tickFor(s, 4*time.Second)
 	if n := len(r.chain()); n != 0 {
@@ -638,7 +642,7 @@ func TestSealByCustodyCommitsNothingWhenTheSharingFails(t *testing.T) {
 		t.Fatalf("the sentinel did not say why:\n%s", logs.String())
 	}
 	for name := range outboxFiles(t, r.outbox) {
-		if name != HeartbeatFile {
+		if name != HeartbeatFile && name != ArmingFile {
 			t.Errorf("left behind: %s", name)
 		}
 	}

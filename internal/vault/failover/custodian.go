@@ -1081,11 +1081,12 @@ func (e *Executor) adopt(name string, raw []byte, valid func(have []byte) bool) 
 // record the custodian's own trigger fired on, and moves to a later word
 // the standby holds — a compromise report, or a heartbeat with a higher
 // sequence number — when that word verifies as the custodian's own
-// records must: under the sentinel's key and, when the policy pins the
-// primary, its chip. A copy of the outbox that is behind saw the sentinel
-// fall silent at an earlier word than its last; what was sealed between
-// the two is the sentinel's, and the later word says so. A standby that
-// gives no later word changes nothing.
+// records must: under the sentinel's key, on the arming the policy names
+// when it names one and, when the policy pins the primary, under its
+// chip. A copy of the outbox that is behind saw the sentinel fall silent
+// at an earlier word than its last; what was sealed between the two is
+// the sentinel's, and the later word says so. A standby that gives no
+// later word changes nothing.
 func (e *Executor) lastWord(ctx context.Context, t Trigger) (*sentinel.Link, time.Time) {
 	p := e.cfg.Policy
 	pub, _ := p.Sentinel()
@@ -1099,12 +1100,12 @@ func (e *Executor) lastWord(ctx context.Context, t Trigger) (*sentinel.Link, tim
 	}
 	if t.Compromise == nil {
 		if raw, err := e.cfg.Standby.FetchOutboxFile(ctx, p.Standby.Endpoint, sentinel.HeartbeatFile); err == nil {
-			if h, err := sentinel.ParseHeartbeat(raw, pub); err == nil && h.Last != nil && (t.Heartbeat == nil || h.Seq > t.Heartbeat.Seq) && attested(h) {
+			if h, err := sentinel.ParseHeartbeat(raw, pub); err == nil && h.Last != nil && (t.Heartbeat == nil || h.Seq > t.Heartbeat.Seq) && p.CountsArming(h.Arming) == nil && attested(h) {
 				last, at = h.Last, h.At
 			}
 		}
 		if raw, err := e.cfg.Standby.FetchOutboxFile(ctx, p.Standby.Endpoint, sentinel.CompromiseFile); err == nil {
-			if c, err := sentinel.ParseCompromise(raw, pub); err == nil && c.Last != nil && attested(c) {
+			if c, err := sentinel.ParseCompromise(raw, pub); err == nil && c.Last != nil && p.CountsArming(c.Arming) == nil && attested(c) {
 				last, at = c.Last, c.DetectedAt
 			}
 		}

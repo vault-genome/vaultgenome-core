@@ -15,6 +15,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 )
 
 // The Continuity Drill, live and local (ADR 0012): the primary's sentinel
@@ -554,9 +557,18 @@ func TestLiveFailover_AttestedPrimary(t *testing.T) {
 	}
 	rogueTEE := filepath.Join(t.TempDir(), "rogue-tee.seed")
 	writeSecret(t, rogueTEE, []byte(strings.Repeat("r", 32)))
-	rogue := startProc(t, "rogue sentinel", bins.acpctl, "sentinel", "watch", "--content-dir", r.state, "--outbox", rogueOutbox,
+	rogueWatch := []string{"sentinel", "watch", "--content-dir", r.state, "--outbox", rogueOutbox,
 		"--escrow-to", r.escrowPEM, "--key", r.seed, "--interval", "200ms", "--settle", "0s",
-		"--tee", "simulated", "--tee-seed", rogueTEE, "--workload-descriptor", "the-thief's-machine")
+		"--tee", "simulated", "--tee-seed", rogueTEE, "--workload-descriptor", "the-thief's-machine"}
+	// The sentinel as shipped does not start there: the outbox holds what
+	// the primary's tripwires were armed with, and a start does not change
+	// that (ADR 0043). The thief has the seed, and writes an arming of no
+	// tripwires under it — that much the seed gives.
+	if out, err := exec.Command(bins.acpctl, rogueWatch...).CombinedOutput(); err == nil || !strings.Contains(string(out), "was armed with the path tripwire") {
+		t.Fatalf("a sentinel started in a copy of the primary's outbox, without its tripwires: %v\n%s", err, out)
+	}
+	forgeArming(t, rogueOutbox, r.seed)
+	rogue := startProc(t, "rogue sentinel", bins.acpctl, rogueWatch...)
 	waitFor(t, 20*time.Second, "the rogue's generation 2", func() bool { _, err := os.Stat(filepath.Join(rogueOutbox, "gen-000002.seal.json")); return err == nil })
 	rep2 := readReport(t, second, report2)
 	_ = rogue.cmd.Process.Kill()
@@ -872,6 +884,33 @@ func sentinelPubOf(t *testing.T, seed string) string {
 	p := filepath.Join(t.TempDir(), "sentinel.pem")
 	writeSecret(t, p, []byte(id.PEM))
 	return p
+}
+
+// forgeArming puts into outbox an arming record of no tripwires, signed
+// with the sentinel's seed: what whoever holds the seed can write in the
+// place of the record the sentinel made.
+func forgeArming(t *testing.T, outbox, seedPath string) {
+	t.Helper()
+	seed, err := os.ReadFile(seedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := crypto.SigningKeyFromSeed(crypto.SuiteEd25519, seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer key.Zeroize()
+	a, err := sentinel.SignArming(sentinel.Arming{Sentinel: sentinel.KeyID(key.Public()), ArmedAt: time.Now().UTC(), Wires: []sentinel.ArmedWire{}}, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outbox, sentinel.ArmingFile), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // copyDir copies the regular files of src into dst.

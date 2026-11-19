@@ -64,6 +64,7 @@ func failoverIssueCmd(args []string, stdout, stderr io.Writer) int {
 		stopGrace   = fs.Duration("stopped-grace", 0, "Fail over when a sentinel that said `stopped` is not back within this long (0: honour `stopped` indefinitely)")
 		primaryKind = fs.String("primary-kind", "", "Pin the primary's TEE kind (acpctl sentinel identity): every record must carry its report")
 		primaryPub  = fs.String("primary-attestor-pub", "", "A simulated primary's attestation key (PEM or 32 raw bytes); hardware kinds need none")
+		arming      = fs.String("sentinel-arming", "", "Pin what the sentinel's tripwires were armed with (ADR 0043): the digest `acpctl sentinel arm` printed on the primary. A heartbeat or a compromise report then counts only on that arming, so tripwires armed anew without a new policy are, to the authority, a sentinel gone silent. The policy is then schema v4")
 
 		standbySentinelPub      = fs.String("standby-sentinel-pub", "", "Name the standby's own sentinel (ADR 0041): its public key, PEM or 32 raw bytes (Ed25519). The policy is then schema v2")
 		standbySentinelAttestor = fs.String("standby-sentinel-attestor-pub", "", "A simulated standby's attestation key for its sentinel's reports (PEM or 32 raw bytes); hardware kinds need none")
@@ -165,6 +166,7 @@ func failoverIssueCmd(args []string, stdout, stderr io.Writer) int {
 		NotAfter:          now.Add(*validFor),
 		SentinelPublicKey: spub.Bytes,
 		SentinelAlg:       crypto.RecordAlg(spub.Suite),
+		SentinelArming:    strings.ToLower(*arming),
 		Primary:           primary,
 		Standby:           failover.Standby{Kind: *kind, Endpoint: *endpoint, Measurements: measurements, Sentinel: standbySentinel},
 		Custody:           custody,
@@ -195,8 +197,12 @@ func failoverIssueCmd(args []string, stdout, stderr io.Writer) int {
 	if c := p.Custody; c != nil {
 		held = fmt.Sprintf(", its keys with %d custodians of whom any %d release one (a reserve of %d)", len(c.Custodians), c.Threshold, len(c.Reserve))
 	}
-	fmt.Fprintf(stdout, "failover policy serial %d written to %s: sentinel %s (%s) -> %s %s%s%s, until %s\n",
-		p.Serial, *out, sentinel.KeyID(spub), spub.Suite, p.Standby.Kind, p.Standby.Endpoint, standbyOwn, held, p.NotAfter.Format(time.RFC3339))
+	armed := ""
+	if p.PinsArming() {
+		armed = ", armed as " + p.SentinelArming[:16]
+	}
+	fmt.Fprintf(stdout, "failover policy serial %d written to %s: sentinel %s (%s%s) -> %s %s%s%s, until %s\n",
+		p.Serial, *out, sentinel.KeyID(spub), spub.Suite, armed, p.Standby.Kind, p.Standby.Endpoint, standbyOwn, held, p.NotAfter.Format(time.RFC3339))
 	return 0
 }
 
@@ -245,6 +251,11 @@ func failoverVerifyCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "valid failover policy, serial %d, issued %s, until %s: %s\n", p.Serial, p.IssuedAt.Format(time.RFC3339), p.NotAfter.Format(time.RFC3339), standing)
 	fmt.Fprintf(stdout, "  primary sentinel: %s\n", sid)
+	if p.PinsArming() {
+		fmt.Fprintf(stdout, "  sentinel arming:  %s (a heartbeat or a compromise report counts only on it)\n", p.SentinelArming)
+	} else {
+		fmt.Fprintln(stdout, "  sentinel arming:  not pinned (tripwires armed anew in an emptied outbox are not told from those you armed)")
+	}
 	if p.Primary != nil {
 		fmt.Fprintf(stdout, "  primary TEE:      %s, measurements %s (every record must carry its report)\n", p.Primary.Kind, strings.Join(p.Primary.Measurements, ", "))
 	} else {

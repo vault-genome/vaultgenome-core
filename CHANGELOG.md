@@ -184,6 +184,53 @@ given release can still open.
   two custodians refuse the newest generation and the standby restores
   the one before. Found by reading the code of step 9a; no release named
   custodians.
+- **The sentinel's arming is on the record**
+  ([ADR 0043](docs/adr/0043-the-sentinels-arming-is-on-the-record.md)).
+  The sentinel armed its tripwires at every start, on what it found. One
+  that was down — a crash, a reboot, a hand that stopped it — came back
+  blind to what was changed meanwhile: the canary that was rewritten and
+  the binary that was replaced became the new baseline, no wire fired,
+  and the heartbeat went on. Found by reading the code, and shown by a
+  test before the change: the changed state was sealed as the next
+  generation.
+  - The tripwires are armed once. What they were armed with is written
+    to the outbox (`arming.json`, `vault-genome/sentinel-arming/v1`):
+    every wire, and for a path the digest it had, under the sentinel's
+    key and, with `--tee`, its chip's report. `acpctl sentinel arm` does
+    it before the watch, and prints the record's digest; a watch started
+    in an outbox that was never armed does the same.
+  - A start holds the wires to that record. What was changed while the
+    sentinel was down fires at its first tick: a compromise report that
+    names the wire, and nothing sealed after it. A probe that no longer
+    passes is a trip then too, not a start that fails. Run the watch as
+    a service that restarts by itself.
+  - A start changes nothing of it: the sentinel does not start with
+    other wires than those of the record, or in an outbox it has run in
+    whose record is gone or does not verify. `acpctl sentinel rearm`
+    replaces the record — the operator's act, with the sentinel stopped;
+    the record replaced is kept, and the new one names it. `watch` has
+    no flag for it.
+  - Every heartbeat (`vault-genome/heartbeat/v3`) and compromise report
+    (`vault-genome/compromise/v2`) names the arming the sentinel stands
+    on. A policy may pin it: `acpctl failover issue --sentinel-arming`,
+    `vault-genome/failover-policy/v4`. The authority's watch, a
+    custodian's keeper and a custodian's failover then count a word of
+    the sentinel only on that arming. Tripwires armed anew without a new
+    policy are a sentinel gone silent after its last word on the arming
+    the operator signed for; what it seals afterwards is set aside, and
+    under custodians the standby steps back from it. `acpctl failover
+    verify` prints the pin.
+
+  A sentinel of this build writes heartbeats and compromise reports that
+  an authority of an earlier release does not read: upgrade the
+  authority and the custodians before the primary. An outbox of an
+  earlier release holds no arming record, and the sentinel of this build
+  does not start in it: stop the sentinel, install this build, `acpctl
+  sentinel rearm`, name the digest in the next policy, start. A policy without the
+  pin is the v1, v2 or v3 it was, to the byte. An authority of an
+  earlier release refuses a v4 policy. Not closed here, and said in the
+  ADR: an authority that is started when the outbox holds only a word
+  that does not count has seen no heartbeat, and waits for a first one.
 - **The life of a custodian's decision, and the standby that steps back,
   modelled before they are built** (ADR 0042, decisions 5 and 6; steps 9b
   and 9c): seven more models and forty-one verdicts (`formal/README.md`,

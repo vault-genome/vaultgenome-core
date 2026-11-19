@@ -384,9 +384,14 @@ func TestCompromiseIsReportedWhenTheChipIsOffline(t *testing.T) {
 	r := newRig(t)
 	watched := filepath.Join(r.state, "genome.json")
 	cfg := r.config(&PathWire{Path: watched})
-	cfg.Attestor, cfg.AttestorKind = offlineChip{}, tee.ProviderSimulated
+	primary, _ := simulatedPrimary(t, "primary-v1")
+	chip := &flakyProducer{Simulated: primary}
+	cfg.Attestor, cfg.AttestorKind = chip, tee.ProviderSimulated
 	s, err := New(cfg)
 	must(t, err)
+	// The chip answered when the sentinel was armed; it is offline when
+	// the wire fires.
+	chip.broken = true
 	write(t, watched, `{"step":2}`)
 	res, done, err := s.tick()
 	must(t, err)

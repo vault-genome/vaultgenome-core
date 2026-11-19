@@ -141,7 +141,58 @@ acpctl sentinel watch --content-dir /var/lib/model/genome \
   - directories an intruder would write to.
 
   Probes can be any command that exits 0 while the machine is sound. Every wire
-  must pass when the sentinel starts, or it refuses to start.
+  must pass when the sentinel is armed, or it is not armed.
+- **The arming.** The tripwires are armed once
+  ([ADR 0043](../adr/0043-the-sentinels-arming-is-on-the-record.md)). Arm them
+  before you sign the policy, with the tripwires and probes you will give the
+  watch:
+
+  ```bash
+  acpctl sentinel arm --outbox /var/lib/acp/outbox --key /etc/acp/secrets/sentinel.seed \
+    --tee gcp-sev-snp \
+    --tripwire /etc/acp/canary --tripwire /usr/local/bin/acpctl --tripwire /root/.ssh \
+    --probe "systemctl is-active --quiet acp-workload"
+  ```
+
+  It writes `arming.json` into the outbox — every wire, and for a path the
+  digest it had — under the sentinel's key and the chip's report, and prints
+  its digest (`"arming"`). Give that digest to the policy
+  (`--sentinel-arming`, §4). A watch started in an outbox that was never armed
+  arms it the same way, and says the digest when it starts.
+
+  From then on every start holds the wires to that record and not to what it
+  finds. So run the watch as a service that restarts by itself: what was
+  changed while it was down — by a crash, a reboot or another hand — fires at
+  its first tick, with a report that names the wire. The sentinel does not
+  start with other wires than those of the record, or in an outbox it has run
+  in whose record is gone. To the authority that is a sentinel that did not
+  come back, and it fails over; that is the intended end where the baseline
+  can no longer be known.
+
+  When you change something a wire watches yourself — you update `acpctl`,
+  rotate a credential, add or drop a wire — stop the sentinel, then:
+
+  ```bash
+  acpctl sentinel rearm --outbox /var/lib/acp/outbox --key /etc/acp/secrets/sentinel.seed \
+    --tee gcp-sev-snp --tripwire … --probe …
+  ```
+
+  sign a policy that names the new digest, give it to the authority, and
+  start the sentinel. `rearm` is refused while the newest heartbeat does not
+  say `stopped`. The record it replaces is kept beside the new one
+  (`arming-<digest>.json`), which names it. Until the authority holds the
+  new policy the sentinel is silent to it, and `--stopped-grace` (§4) is how
+  long you have. The watch has no flag that does this.
+
+  `rearm` is also what you run in an outbox the sentinel has run in and
+  that holds no `arming.json`: one that a release before this one wrote —
+  stop the sentinel, install this release, `rearm`, name the digest in your
+  next policy, start — or one whose record is gone. In the second case
+  look first at what changed on the machine: the sentinel refused to start
+  because it could not tell. A sentinel that died without a word, its last
+  heartbeat still `watching`, is not armed again in its outbox: the
+  authority has failed over on its silence, and what you run on that
+  machine next starts an outbox of its own (`--parent`, §6).
 - **Replication.** Copy the outbox to where the authority and the standby read
   it, and keep it copying, for example with `gcloud storage rsync` or `rclone` in
   a loop. Copy under a temporary name and rename, so no half-written file ever
@@ -149,7 +200,8 @@ acpctl sentinel watch --content-dir /var/lib/model/genome \
   record.
 - **Exit codes.** 3 means a tripwire fired: the outbox is closed and holds
   `compromise.json`. 0 means it was stopped by SIGINT/SIGTERM, and its last
-  heartbeat says `stopped`, so there is no failover. 1 means an error.
+  heartbeat says `stopped`, so there is no failover. 1 means an error — among
+  them a start that the arming record does not allow.
 
 ## 4. The failover policy
 
@@ -159,6 +211,7 @@ On the operator's machine:
 acpctl failover issue --key operator.seed --kid operator-1 --serial 1 \
   --sentinel-pub sentinel.pem \
   --primary-kind gcp-sev-snp --primary-measurement <measurement_hex from acpctl sentinel identity> \
+  --sentinel-arming <arming from acpctl sentinel arm> \
   --standby-kind gcp-sev-snp --standby-endpoint https://standby.internal:8443 \
   --standby-measurement <measurement_hex from the standby's identity> \
   --heartbeat-timeout 60s --stopped-grace 30m --quarantine 0s --max-rpo 1h --require-gate EQUIVALENT \
@@ -176,6 +229,19 @@ acpctl failover verify --in failover-1.json --pubkey operator.pem --kid operator
   before arming, because a report the authority cannot verify is silence
   too. A simulated primary is pinned by its attestation key as well
   (`--primary-attestor-pub`).
+- `--sentinel-arming` pins what the sentinel's tripwires were armed with
+  ([ADR 0043](../adr/0043-the-sentinels-arming-is-on-the-record.md)): the
+  digest `acpctl sentinel arm` printed (§3). A heartbeat or a compromise
+  report then counts only on that arming. Tripwires armed anew without a
+  new policy — in an outbox that was emptied, or by `rearm` in the hands of
+  whoever holds the sentinel's key — are, to the authority, a sentinel that
+  fell silent after its last word on the arming you signed for; what it
+  seals afterwards comes after that word and is not restored. The policy is
+  then `vault-genome/failover-policy/v4`, and an authority of an earlier
+  release refuses it. Without the flag the policy is what it was, and a
+  sentinel that armed itself anew in an emptied outbox is not told from the
+  one you armed: name the arming. It is the primary sentinel's; the
+  standby's own sentinel is armed on the standby after the restore.
 - `--standby-sentinel-pub` and `--standby-sentinel-measurement` name the
   standby's own sentinel ([ADR 0041](../adr/0041-a-standby-goes-on-by-itself.md)):
   its key (§1), and the measurement its records must be attested at — the

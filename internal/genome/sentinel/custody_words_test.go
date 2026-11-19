@@ -61,7 +61,7 @@ func TestSharesGoToTheKeysOfTheCustodiansWords(t *testing.T) {
 		}
 	}
 	h := r.heartbeat()
-	if h.Schema != HeartbeatSchemaV2 || h.Custody == nil || h.Custody.PolicySerial != testPolicySerial || len(h.Custody.Holders) != 3 {
+	if h.Schema != HeartbeatSchemaV3 || h.Arming != s.Arming() || h.Custody == nil || h.Custody.PolicySerial != testPolicySerial || len(h.Custody.Holders) != 3 {
 		t.Fatalf("heartbeat %+v", h)
 	}
 	for i, holder := range h.Custody.Holders {

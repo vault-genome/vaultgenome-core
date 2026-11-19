@@ -310,14 +310,16 @@ func Resume(cfg Config) (*Executor, Progress, error) {
 
 // standbyView is the policy as the authority watches the standby under it
 // once the failover is done: the standby's sentinel where the primary's
-// was — its key, its TEE pinned — and the same triggers.
+// was — its key, its TEE pinned — and the same triggers. The arming the
+// policy names is the primary sentinel's; the standby's sentinel is armed
+// on the standby after the restore, and the policy names none for it.
 func (p Policy) standbyView() (Policy, error) {
 	s := p.Standby.Sentinel
 	if s == nil {
 		return Policy{}, errors.New("failover: the policy names no standby sentinel")
 	}
 	v := p
-	v.SentinelPublicKey, v.SentinelAlg = s.PublicKey, s.Alg
+	v.SentinelPublicKey, v.SentinelAlg, v.SentinelArming = s.PublicKey, s.Alg, ""
 	v.Primary = &Primary{Kind: p.Standby.Kind, Measurements: s.Measurements, AttestorPublicKey: s.AttestorPublicKey}
 	return v, nil
 }

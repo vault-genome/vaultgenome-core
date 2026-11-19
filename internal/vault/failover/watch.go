@@ -102,9 +102,14 @@ type attestedRecord interface {
 	Attested(tee.Verifier) (tee.Measurement, error)
 }
 
-// attested checks a record's TEE report against the pinned primary and
-// returns the measurement it attests; nil when the policy pins none.
-func (w *Watcher) attested(rec attestedRecord) (tee.Measurement, error) {
+// attested checks a word of the sentinel's — a heartbeat, a compromise
+// report — against what the policy pins: the arming it says it stands on
+// (ADR 0043), and its TEE report against the pinned primary. It returns
+// the measurement the report attests; nil when the policy pins no TEE.
+func (w *Watcher) attested(rec attestedRecord, arming string) (tee.Measurement, error) {
+	if err := w.policy.CountsArming(arming); err != nil {
+		return nil, err
+	}
 	if !w.policy.PinsPrimary() {
 		return nil, nil
 	}
@@ -167,7 +172,7 @@ func (w *Watcher) observe() *Trigger {
 		c, raw, err := sentinel.ReadCompromise(w.outbox, w.pub)
 		var m tee.Measurement
 		if err == nil {
-			m, err = w.attested(c)
+			m, err = w.attested(c, c.Arming)
 		}
 		switch {
 		case err == nil:
@@ -179,7 +184,7 @@ func (w *Watcher) observe() *Trigger {
 	h, raw, err := sentinel.ReadHeartbeat(w.outbox, w.pub)
 	var m tee.Measurement
 	if err == nil && (w.hb == nil || h.Seq > w.hb.Seq) {
-		m, err = w.attested(h)
+		m, err = w.attested(h, h.Arming)
 	}
 	switch {
 	case err == nil && (w.hb == nil || h.Seq > w.hb.Seq):

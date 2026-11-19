@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -27,6 +28,14 @@ type Wire interface {
 	// that is missing, a probe that does not pass — is an error: the
 	// sentinel does not start with a wire it cannot trust.
 	Arm() error
+	// Armed is the wire as an arming record keeps it: what it watches and,
+	// once it is armed, what it was armed with.
+	Armed() ArmedWire
+	// Adopt arms the wire with what an arming record keeps of it, in place
+	// of Arm: a sentinel that is started again holds its wires to what
+	// they were armed with, not to what it finds. A record of another wire
+	// is an error.
+	Adopt(ArmedWire) error
 	// Check reports the trip, or nil while the wire is intact.
 	Check() *Trip
 }
@@ -49,15 +58,36 @@ func (w *PathWire) Arm() error {
 	return nil
 }
 
+// absolute is the path as an arming record names it: absolute, so that a
+// sentinel started again from another directory watches the same file.
+func (w *PathWire) absolute() string {
+	if abs, err := filepath.Abs(w.Path); err == nil {
+		return abs
+	}
+	return w.Path
+}
+
+func (w *PathWire) Armed() ArmedWire {
+	return ArmedWire{Wire: wirePath, Target: w.absolute(), Baseline: w.baseline}
+}
+
+func (w *PathWire) Adopt(a ArmedWire) error {
+	if a.Wire != wirePath || a.Target != w.absolute() {
+		return fmt.Errorf("sentinel: tripwire %s: the arming record is of the %s tripwire %q", w.Path, a.Wire, a.Target)
+	}
+	w.baseline = a.Baseline
+	return nil
+}
+
 func (w *PathWire) Check() *Trip {
 	d, err := pathDigest(w.Path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return &Trip{Wire: "path", Target: w.Path, Want: w.baseline, Got: "missing"}
+		return &Trip{Wire: wirePath, Target: w.Path, Want: w.baseline, Got: "missing"}
 	case err != nil:
-		return &Trip{Wire: "path", Target: w.Path, Want: w.baseline, Got: "unreadable", Detail: err.Error()}
+		return &Trip{Wire: wirePath, Target: w.Path, Want: w.baseline, Got: "unreadable", Detail: err.Error()}
 	case d != w.baseline:
-		return &Trip{Wire: "path", Target: w.Path, Want: w.baseline, Got: d}
+		return &Trip{Wire: wirePath, Target: w.Path, Want: w.baseline, Got: d}
 	}
 	return nil
 }
@@ -157,6 +187,20 @@ func (w *ProbeWire) Arm() error {
 	return nil
 }
 
+func (w *ProbeWire) Armed() ArmedWire {
+	return ArmedWire{Wire: wireProbe, Target: strings.Join(w.Argv, " "), Argv: slices.Clone(w.Argv)}
+}
+
+// Adopt takes the probe as the record names it. A probe has no baseline
+// but its command: whether it still passes is asked at the first tick,
+// and one that does not is a trip, not a refusal to start.
+func (w *ProbeWire) Adopt(a ArmedWire) error {
+	if a.Wire != wireProbe || !slices.Equal(a.Argv, w.Argv) {
+		return fmt.Errorf("sentinel: probe %q: the arming record is of the %s tripwire %q", strings.Join(w.Argv, " "), a.Wire, a.Target)
+	}
+	return nil
+}
+
 func (w *ProbeWire) Check() *Trip {
 	timeout := w.Timeout
 	if timeout <= 0 {
@@ -187,5 +231,5 @@ func (w *ProbeWire) Check() *Trip {
 	if len(detail) > probeOutputLimit {
 		detail = detail[:probeOutputLimit]
 	}
-	return &Trip{Wire: "probe", Target: strings.Join(w.Argv, " "), Got: got, Detail: detail}
+	return &Trip{Wire: wireProbe, Target: strings.Join(w.Argv, " "), Got: got, Detail: detail}
 }

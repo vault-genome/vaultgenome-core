@@ -41,17 +41,23 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
 
-// Schemas of the three records a sentinel signs. A seal record is v2 when
-// the generation's key is held by custodians in shares (ADR 0042), and
-// the v1 it always was when it is escrowed to one release authority. A
-// heartbeat is v2 exactly when it says what the custodians hold, and the
-// v1 it always was otherwise.
+// Schemas of the records a sentinel signs. A seal record is v2 when the
+// generation's key is held by custodians in shares (ADR 0042), and the v1
+// it always was when it is escrowed to one release authority. A heartbeat
+// is v3 exactly when it names the arming the sentinel stands on (ADR
+// 0043), whether or not it says what the custodians hold; without one it
+// is v2 when it says what the custodians hold, and the v1 it always was
+// otherwise. A compromise report is v2 exactly when it names the arming,
+// and the v1 it always was otherwise. A sentinel of this build stands on
+// an arming, and says so in both.
 const (
-	SealSchema        = "vault-genome/seal-record/v1"
-	SealSchemaV2      = "vault-genome/seal-record/v2"
-	HeartbeatSchema   = "vault-genome/heartbeat/v1"
-	HeartbeatSchemaV2 = "vault-genome/heartbeat/v2"
-	CompromiseSchema  = "vault-genome/compromise/v1"
+	SealSchema         = "vault-genome/seal-record/v1"
+	SealSchemaV2       = "vault-genome/seal-record/v2"
+	HeartbeatSchema    = "vault-genome/heartbeat/v1"
+	HeartbeatSchemaV2  = "vault-genome/heartbeat/v2"
+	HeartbeatSchemaV3  = "vault-genome/heartbeat/v3"
+	CompromiseSchema   = "vault-genome/compromise/v1"
+	CompromiseSchemaV2 = "vault-genome/compromise/v2"
 )
 
 // Heartbeat statuses.
@@ -282,8 +288,13 @@ type Heartbeat struct {
 	Last *Link `json:"last,omitempty"`
 	// Wires is how many tripwires are armed.
 	Wires int `json:"wires"`
-	// Custody, in a v2 heartbeat, is what the custodians the sentinel
-	// deals to have said they hold (ADR 0042, decision 4).
+	// Arming, in a v3 heartbeat, is the digest of the arming record the
+	// sentinel stands on (Arming.Digest; ADR 0043): what its tripwires
+	// were armed with. A policy that names an arming counts no heartbeat
+	// on another.
+	Arming string `json:"arming,omitempty"`
+	// Custody is what the custodians the sentinel deals to have said they
+	// hold (ADR 0042, decision 4).
 	Custody     *HeartbeatCustody `json:"custody,omitempty"`
 	Attestation *Attestation      `json:"attestation,omitempty"`
 	// Alg is the signature suite the record was signed under (ADR 0031):
@@ -349,7 +360,10 @@ func (c *HeartbeatCustody) validate() error {
 
 // schema is the schema a heartbeat has by what it says.
 func (h Heartbeat) schema() string {
-	if h.Custody != nil {
+	switch {
+	case h.Arming != "":
+		return HeartbeatSchemaV3
+	case h.Custody != nil:
 		return HeartbeatSchemaV2
 	}
 	return HeartbeatSchema
@@ -357,10 +371,12 @@ func (h Heartbeat) schema() string {
 
 func (h Heartbeat) validate() error {
 	switch {
-	case h.Schema != HeartbeatSchema && h.Schema != HeartbeatSchemaV2:
-		return fmt.Errorf("sentinel: schema %q, want %q or %q", h.Schema, HeartbeatSchema, HeartbeatSchemaV2)
+	case h.Schema != HeartbeatSchema && h.Schema != HeartbeatSchemaV2 && h.Schema != HeartbeatSchemaV3:
+		return fmt.Errorf("sentinel: schema %q, want %q, %q or %q", h.Schema, HeartbeatSchema, HeartbeatSchemaV2, HeartbeatSchemaV3)
 	case h.Schema != h.schema():
-		return fmt.Errorf("sentinel: the heartbeat is %q and says of its custodians as %q does", h.Schema, h.schema())
+		return fmt.Errorf("sentinel: the heartbeat is %q and says of its arming and its custodians as %q does", h.Schema, h.schema())
+	case h.Arming != "" && !hexDigestRE.MatchString(h.Arming):
+		return errors.New("sentinel: a heartbeat names its arming by the record's digest")
 	case !sentinelIDRE.MatchString(h.Sentinel):
 		return fmt.Errorf("sentinel: %q is not a sentinel key id", h.Sentinel)
 	case h.Seq == 0 || h.At.IsZero() || h.StartedAt.IsZero():
@@ -396,11 +412,15 @@ type Trip struct {
 // names the newest generation sealed before detection; the sentinel sealed
 // nothing after.
 type Compromise struct {
-	Schema      string       `json:"schema"`
-	Sentinel    string       `json:"sentinel"`
-	DetectedAt  time.Time    `json:"detected_at"`
-	Tripped     []Trip       `json:"tripped"`
-	Last        *Link        `json:"last,omitempty"`
+	Schema     string    `json:"schema"`
+	Sentinel   string    `json:"sentinel"`
+	DetectedAt time.Time `json:"detected_at"`
+	Tripped    []Trip    `json:"tripped"`
+	Last       *Link     `json:"last,omitempty"`
+	// Arming, in a v2 report, is the digest of the arming record the
+	// sentinel stood on when the wire fired (Arming.Digest; ADR 0043). A
+	// policy that names an arming counts no report on another.
+	Arming      string       `json:"arming,omitempty"`
 	Attestation *Attestation `json:"attestation,omitempty"`
 	// Alg is the signature suite the record was signed under (ADR 0031):
 	// absent for ed25519, the suite id otherwise. Under the signature,
@@ -409,10 +429,22 @@ type Compromise struct {
 	Signature []byte                `json:"signature,omitempty"`
 }
 
+// schema is the schema a compromise report has by what it says.
+func (c Compromise) schema() string {
+	if c.Arming != "" {
+		return CompromiseSchemaV2
+	}
+	return CompromiseSchema
+}
+
 func (c Compromise) validate() error {
 	switch {
-	case c.Schema != CompromiseSchema:
-		return fmt.Errorf("sentinel: schema %q, want %q", c.Schema, CompromiseSchema)
+	case c.Schema != CompromiseSchema && c.Schema != CompromiseSchemaV2:
+		return fmt.Errorf("sentinel: schema %q, want %q or %q", c.Schema, CompromiseSchema, CompromiseSchemaV2)
+	case c.Schema != c.schema():
+		return fmt.Errorf("sentinel: the compromise report is %q and says of its arming as %q does", c.Schema, c.schema())
+	case c.Arming != "" && !hexDigestRE.MatchString(c.Arming):
+		return errors.New("sentinel: a compromise report names its arming by the record's digest")
 	case !sentinelIDRE.MatchString(c.Sentinel):
 		return fmt.Errorf("sentinel: %q is not a sentinel key id", c.Sentinel)
 	case c.DetectedAt.IsZero() || len(c.Tripped) == 0:
@@ -527,7 +559,7 @@ func AttestHeartbeat(h Heartbeat, producer tee.Producer, kind tee.Provider) (Hea
 }
 
 func AttestCompromise(c Compromise, producer tee.Producer, kind tee.Provider) (Compromise, error) {
-	c.Schema = CompromiseSchema
+	c.Schema = c.schema()
 	att, err := attest(c, producer, kind)
 	c.Attestation = att
 	return c, err
@@ -603,7 +635,7 @@ func SignHeartbeat(h Heartbeat, key *crypto.SigningKey) (Heartbeat, error) {
 }
 
 func SignCompromise(c Compromise, key *crypto.SigningKey) (Compromise, error) {
-	c.Schema = CompromiseSchema
+	c.Schema = c.schema()
 	c.Alg = crypto.RecordAlg(key.Suite())
 	sig, err := signatureOver(c, key)
 	c.Signature = sig

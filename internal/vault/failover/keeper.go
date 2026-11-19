@@ -683,8 +683,11 @@ func (k *Keeper) trusted() ([]sentinel.SealRecord, time.Time, error) {
 		m, err := rec.Attested(k.cfg.Primary)
 		return err == nil && p.PrimaryAllows(m)
 	}
+	// The arming the policy names is the primary sentinel's: the standby's
+	// own sentinel, which goes on after a failover, is held to none.
+	armed := func(h sentinel.Heartbeat) bool { return k.cfg.Continued || p.CountsArming(h.Arming) == nil }
 	h, _, err := sentinel.ReadHeartbeat(k.cfg.Outbox, k.pub)
-	if errors.Is(err, sentinel.ErrAbsent) || (err == nil && (!attested(h) || h.Last == nil)) {
+	if errors.Is(err, sentinel.ErrAbsent) || (err == nil && (!armed(h) || !attested(h) || h.Last == nil)) {
 		return nil, time.Time{}, nil
 	}
 	if err != nil {
