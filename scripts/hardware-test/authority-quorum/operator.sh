@@ -19,6 +19,9 @@
 #       from <dir>/in: custodian-{1,2,3}/identity.json, endpoint and place;
 #       standby/destination.json; primary/sentinel.pem and
 #       sentinel-identity.json. Three custodians, a threshold of two.
+#       When the standby handed over a sentinel of its own
+#       (standby/sentinel.pem and sentinel-identity.json), the policy
+#       names it: the standby goes on by itself after a restore.
 #       Writes <dir>/failover.json and <dir>/failover-verify.txt, and —
 #       when the custodians handed over certificates for their answers —
 #       <dir>/word-cas.pem.
@@ -59,6 +62,13 @@ policy)
     # A simulated primary's reports are verified under the key its identity names.
     j "$IN/primary/sentinel-identity.json" 'd["attestor_public_key_pem"]' > "$OP/primary-attestor.pem"
     args+=(--primary-attestor-pub "$OP/primary-attestor.pem")
+  fi
+  if [ -s "$IN/standby/sentinel.pem" ]; then
+    args+=(--standby-sentinel-pub "$IN/standby/sentinel.pem" --standby-sentinel-measurement "$(j "$IN/standby/sentinel-identity.json" 'd["measurement_hex"]')")
+    if [ "$KIND" = simulated ]; then
+      j "$IN/standby/sentinel-identity.json" 'd["attestor_public_key_pem"]' > "$OP/standby-sentinel-attestor.pem"
+      args+=(--standby-sentinel-attestor-pub "$OP/standby-sentinel-attestor.pem")
+    fi
   fi
   : > "$OP/word-cas.pem"
   for i in 1 2 3; do

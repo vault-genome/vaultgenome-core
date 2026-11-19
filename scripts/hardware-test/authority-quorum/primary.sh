@@ -83,7 +83,22 @@ generation() {
       rm -rf "$STATE" && mv "$VG_H/stage" "$STATE"
     fi
   else
+    # No model on a workstation: a tree in a genome's shape — the
+    # description, two fixtures with their references, the weights as a
+    # file — so that the standby's gate has something to hold a restore to.
     mkdir -p "$STATE/adapter"
+    [ -e "$STATE/genome.json" ] || python3 - "$STATE" <<'PY'
+import hashlib, json, sys
+state = sys.argv[1]
+fixtures = json.dumps({"schema": "vault-genome/lora-fixtures/v1", "fixtures": [
+    {"id": "fx-000", "critical": True, "expected": {"dtype": "f32", "shape": [2], "raw_b64": "AADAPwAAAMA="}},
+    {"id": "fx-001", "expected": {"dtype": "f32", "shape": [2], "raw_b64": "AACAPgAAQEA="}}]}).encode()
+open(state + "/fixtures.json", "wb").write(fixtures)
+json.dump({"schema": "vault-genome/lora-genome/v1",
+           "base": {"name": "dry-run/no-model", "manifest": {"files": {"model.safetensors": "sha256:00"}, "digest": "sha256:base"}},
+           "adapter": {"dir": "adapter", "weights_sha256": "sha256:cd"},
+           "fixtures": {"file": "fixtures.json", "sha256": "sha256:" + hashlib.sha256(fixtures).hexdigest()}}, open(state + "/genome.json", "w"))
+PY
     echo "the weights of generation $1" > "$STATE/adapter/adapter_model.safetensors.next"
     mv "$STATE/adapter/adapter_model.safetensors.next" "$STATE/adapter/adapter_model.safetensors"
   fi
@@ -155,6 +170,7 @@ certificates "$VG_H/vcek-cache" "$OUT/vcek-cache.txt"
 if [ "$VG_WHERE" = cloud ]; then
   step "generation 2 held to the whole recipe: replay runs every step from the base, on this chip"
   vg replay --genome "$STATE" --base /opt/base > "$OUT/replay-2.json" 2> "$OUT/replay-2.log"
+  # shellcheck disable=SC2153  # STEPS_2 is the recipe's (recipe.sh); STEPS_3, the standby's, is lib.sh's
   replay_is_exact "$OUT/replay-2.json" || { echo "generation 2 is not the recipe taken to step $STEPS_2"; false; }
   note "generation 2: replay exact=$(json "$OUT/replay-2.json" 'd["exact"]') losses_equal=$(json "$OUT/replay-2.json" 'd["losses_equal"]')"
   step "the model answers a question from generation 2: the answer the standby must give from what it restores"

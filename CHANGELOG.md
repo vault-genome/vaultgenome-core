@@ -34,9 +34,13 @@ given release can still open.
   alone, which gives no key; and a standby two generations behind with
   a custodian whose copy of the outbox has lost its oldest record, where
   nothing that opens what the standby holds is destroyed and that
-  generation comes back. `dry-run.sh` runs the machines' own scripts as
-  processes of one workstation, with a simulated TEE, and holds the
-  record to the kit's checks. The kit has not run on real chips yet.
+  generation comes back. In the first of the three the standby then goes
+  on by itself (decision 11): its own sentinel, named in the policy,
+  deals what training makes there to the same custodians, and each
+  custodian records the chain it continues and holds its share.
+  `dry-run.sh` runs the machines' own scripts as processes of one
+  workstation, with a simulated TEE, and holds the record to the kit's
+  checks. The records of its runs on real chips come with step 14.
 - **The release of a genome key by two of three custodians, modelled
   before it is built**
   ([ADR 0042](docs/adr/0042-the-authority-is-a-set-of-custodians.md),

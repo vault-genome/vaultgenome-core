@@ -23,6 +23,12 @@
 # The custodians named in handoff/lost-with-the-primary are lost with the
 # primary, at the same moment, the same way: no shutdown.
 #
+# vg-mode=quorum, the acceptance: the policy names the standby's own
+# sentinel too, and a custodian's run does not end with the restore (ADR
+# 0042, decision 11). It records the chain the standby continues, takes
+# its share of what the standby's sentinel seals — from its copy of the
+# standby's outbox — and is stopped when the run is over.
+#
 # vg-mode=behind, custodian 2: once told (handoff/trim), its copy of the
 # outbox loses the record of generation 0 and does not get it back — what
 # whoever can write to the copy could do. It must still hold the key, and
@@ -43,8 +49,8 @@ if [ -z "${VG_WHERE:-}" ]; then
 else
   LIB="$(cd "$(dirname "$0")" && pwd)/lib.sh"
 fi
-LEG="custodian-$VG_INDEX"; OUT="$VG_H/out"; COPY="$VG_H/copy"; S="$VG_H/secrets"
-mkdir -p "$OUT" "$COPY" "$VG_H/vcek-cache" "$VG_H/transport"; cd "$VG_H"
+LEG="custodian-$VG_INDEX"; OUT="$VG_H/out"; COPY="$VG_H/copy"; STANDBY_COPY="$VG_H/standby-copy"; S="$VG_H/secrets"
+mkdir -p "$OUT" "$COPY" "$STANDBY_COPY" "$VG_H/vcek-cache" "$VG_H/transport"; cd "$VG_H"
 exec > >(tee -a "$VG_H/console.log") 2>&1
 # shellcheck source=lib.sh
 . "$LIB"
@@ -161,15 +167,19 @@ await handoff/operator/failover.json "$VG_H/failover.json" 3600 || { echo "no po
 cp "$VG_H/failover.json" "$OUT/failover-policy.json"
 
 step "this custodian's copy of the outbox: records and shares, and no bundle"
+# Where the standby goes on, its own outbox comes the same way, once
+# there is one: records and shares.
 ( trap - ERR; set +e
   while true; do
     pull_into outbox/records.tgz "$COPY" "$(cat "$VG_H/leave-out" 2>/dev/null)"
+    [ "$GOES_ON" = no ] || pull_into standby-outbox/records.tgz "$STANDBY_COPY"
     sleep "$CYCLE"
   done ) &
 PULL=$!
 
-step "sagvd failover: a custodian between failovers, and at one"
-"$VG_BIN/sagvd" failover -config "$VG_H/sagvd.json" -policy "$VG_H/failover.json" -outbox "$COPY" \
+step "sagvd failover: a custodian between failovers, at one, and — where the standby goes on — after it"
+GOING_ON=(); [ "$GOES_ON" = no ] || GOING_ON=(-standby-outbox "$STANDBY_COPY")
+"$VG_BIN/sagvd" failover -config "$VG_H/sagvd.json" -policy "$VG_H/failover.json" -outbox "$COPY" ${GOING_ON[@]+"${GOING_ON[@]}"} \
   -poll "$POLL" -confirm-wait "$CONFIRM_WAIT" -ask-standby-every "$ASK_STANDBY" -report "$OUT/report.json" > "$VG_H/failover.log" 2>&1 &
 FAILOVER=$!
 
@@ -192,12 +202,12 @@ progress() {
 import json, os, re, sys
 kinds = [json.loads(l)["kind"] for l in open(sys.argv[1]) if l.strip()]
 gens = sorted(int(m.group(1)) for m in (re.match(r"gen-(\d+)\.seal\.json$", n) for n in os.listdir(sys.argv[2])) if m)
-print("held=%d destroyed=%d faults=%d records=%s" % (kinds.count("KEY_SHARE_HELD"), kinds.count("KEY_SHARE_DESTROYED"), kinds.count("CUSTODY_FAULT"), ",".join(map(str, gens))))
+print("held=%d destroyed=%d faults=%d continued=%d records=%s" % (kinds.count("KEY_SHARE_HELD"), kinds.count("KEY_SHARE_DESTROYED"), kinds.count("CUSTODY_FAULT"), kinds.count("CHAIN_CONTINUED"), ",".join(map(str, gens))))
 PY
   put "$VG_H/progress.txt" "progress/$LEG.txt" 2>/dev/null || true
 }
 
-LOSE=no; TRIMMED=no
+LOSE=no; TRIMMED=no; CONTINUED=no; STOPPED=no
 is_lost_with_the_primary() { get handoff/lost-with-the-primary "$VG_H/lost-list" && grep -qw "$VG_INDEX" "$VG_H/lost-list"; }
 step "the custodian works until the failover is over — or until it is lost"
 # From here to the end of sagvd failover a command that fails is looked at
@@ -217,6 +227,20 @@ for _ in $(seq 1 36000); do
     TRIMMED=yes
     note "trimmed at $(date -u +%H:%M:%SZ): gen-000000.seal.json taken out of this custodian's copy; the copy now holds $(cd "$COPY" && echo *)"
     put_str "progress/$LEG-trimmed" "trimmed"
+  fi
+  if [ "$GOES_ON" = yes ] && [ "$CONTINUED" = no ] && grep -q 'continued=1 ' "$VG_H/progress.txt" 2>/dev/null \
+      && [ "$(sed -n 's/^held=\([0-9]*\) .*/\1/p' "$VG_H/progress.txt")" -ge 4 ]; then
+    # On this custodian's own record: the chain the standby continues, and
+    # its share of the generation the standby's sentinel sealed.
+    CONTINUED=yes
+    note "went on: $(cat "$VG_H/progress.txt")"
+    put_str "progress/$LEG-continued" "the chain recorded, and a share of the standby's generation held"
+  fi
+  if [ "$GOES_ON" = yes ] && [ "$STOPPED" = no ] && get handoff/wrap-up "$VG_H/wrap-up"; then
+    # The run is over: a custodian that goes on is stopped, and leaves with 0.
+    STOPPED=yes
+    note "told that the run is over at $(date -u +%H:%M:%SZ): sagvd failover is stopped (SIGTERM)"
+    kill -TERM "$FAILOVER" 2>/dev/null
   fi
   if [ "$LOSE" = no ] && get handoff/lose-now "$VG_H/lose-now" && is_lost_with_the_primary; then
     LOSE=yes
@@ -244,6 +268,7 @@ ls "$VG_H/share-keys" > "$OUT/share-keys.txt" 2>&1 || true
 "$VG_BIN/sagvd" identity -config "$VG_H/sagvd.json" > "$OUT/identity-after.json" 2> "$OUT/identity-after.err" || true
 note "escrow key of the policy after the run: $(json "$OUT/identity-after.json" 'd.get("key_escrow_storage")' 2>/dev/null)"
 ls "$COPY" > "$OUT/copy.txt" 2>&1 || true
+[ "$GOES_ON" = no ] || ls "$STANDBY_COPY" > "$OUT/standby-copy.txt" 2>&1 || true
 certificates "$VG_H/vcek-cache" "$OUT/vcek-cache.txt"
 [ "$TRIMMED" = no ] || note "trimmed copy at the end: $(tr '\n' ' ' < "$OUT/copy.txt")"
 [ ! -s "$OUT/report.json" ] || note "report: status=$(json "$OUT/report.json" 'd["status"]') generation=$(json "$OUT/report.json" 'd["genome"]["generation"] if d.get("genome") else None') share_used=$(json "$OUT/report.json" 'd["custody"].get("share_used") if d.get("custody") else None') error=$(json "$OUT/report.json" 'd.get("error")')"

@@ -6,8 +6,11 @@ any two give the key back. When the primary is lost, and one custodian with
 it at the same moment, the two custodians that are left each decide by
 themselves and each release their own share to the standby; the key comes to
 be inside the standby's TEE, and the last generation is restored there under
-its gate. This kit runs that on real hardware — and, before a run is paid
-for, the same scripts on a workstation.
+its gate. Then the standby goes on by itself: its own sentinel, which the
+policy named before the failure, deals the key of what training makes there
+to the same custodians, and each of them records the chain it continues.
+This kit runs that on real hardware — and, before a run is paid for, the
+same scripts on a workstation.
 
 ```bash
 bash scripts/hardware-test/authority-quorum/dry-run.sh                 # no cloud: the five machines as processes of this one
@@ -20,7 +23,7 @@ bash scripts/hardware-test/authority-quorum/check.sh <evidence directory>   # ho
 ```
 
 **Design:** [ADR 0042](../../../docs/adr/0042-the-authority-is-a-set-of-custodians.md)
-(the authority is a set of custodians), decisions 4, 6, 9 and 10; operator
+(the authority is a set of custodians), decisions 4, 6, 9, 10 and 11; operator
 runbook [07](../../../docs/operator/07_failover.md), section 5. This is part
 one of the kit: the release by two custodians. The replacement of a lost
 custodian is part two, and is not here.
@@ -35,7 +38,7 @@ their own chip.
 | **A**, the primary | [`primary.sh`](primary.sh) | the training and, beside it, the sentinel under the operator's policy: it deals every generation's key in three shares |
 | **R1**, custodian 1 | [`custodian.sh`](custodian.sh) | `sagvd failover` and nothing else, in the primary's region: it is lost with the primary |
 | **R2**, **R3**, custodians 2 and 3 | [`custodian.sh`](custodian.sh) | the same, each in a region of its own |
-| **B**, the standby | [`standby.sh`](standby.sh) | the destination (`acp-bootstrap`) under the policy, and its gate, in a region of its own |
+| **B**, the standby | [`standby.sh`](standby.sh) | the destination (`acp-bootstrap`) under the policy, and its gate, in a region of its own; in the acceptance, after the restore, what [`go-on.sh`](go-on.sh) starts: its own sentinel under the policy, and the training |
 
 The operator — the key that signs the policy and the stop list — is where
 the kit is run from, and on none of the five ([`operator.sh`](operator.sh)).
@@ -49,12 +52,14 @@ hash-pinned runtime. What the five scripts share is in [`lib.sh`](lib.sh).
 1. Each custodian makes every key it has on itself — its signing key, its
    audit key, its escrow key of the policy, sealed to its chip — and hands
    the operator what `sagvd identity` prints and where it answers the
-   sentinel. The standby hands over its endpoint and its measurement, the
-   primary its sentinel's key and its chip's identity.
+   sentinel. The standby hands over its endpoint and its measurement —
+   and, in the acceptance, the key of a sentinel of its own, made on it —
+   the primary its sentinel's key and its chip's identity.
 2. The operator signs a **v3 failover policy**: the three custodians, each
    in a place of its own, a threshold of two; the primary's sentinel and
-   chip; the standby's measurement. The only trigger is a lost heartbeat
-   (30 s), and the gate must be EXACT.
+   chip; the standby's measurement; in the acceptance the standby's own
+   sentinel, pinned to the standby's chip. The only trigger is a lost
+   heartbeat (30 s), and the gate must be EXACT.
 3. Each custodian starts `sagvd failover` and says its first **word**: signed
    under its key, under its chip's report, naming the key its next share is
    to go to. Only then does the primary start its sentinel.
@@ -79,6 +84,22 @@ hash-pinned runtime. What the five scripts share is in [`lib.sh`](lib.sh).
    TEE, names the two releases.
 8. On B the model answers the same question from the restored genome: the
    tokens A gave.
+9. **B goes on by itself.** Once the gate has passed and the receipt is
+   signed, `acp-bootstrap` runs its one command ([`go-on.sh`](go-on.sh)):
+   B's own sentinel under the operator's policy, with the restored bundle
+   as its parent, and training from the restored state to step 320. The
+   sentinel seals nothing before it holds the words of two custodians —
+   words addressed to it; then it seals what training made as
+   **generation 3**: the shares of R2 and R3 to the keys of those words,
+   the share of R1, which is lost, to its escrow key of the policy. B
+   holds generation 3 to the whole recipe by `replay`, and the model
+   answers from it.
+10. **R2 and R3 go on with it.** Neither run ends with the restore. Each
+    reads its copy of B's outbox — records and shares, no bundle — records
+    `CHAIN_CONTINUED` for generation 3 by itself, takes its share of it,
+    and says so to B's sentinel. Neither destroys a key after the failover:
+    no standby is left whose word a destruction could rest on. When the
+    run is over each is stopped, and leaves with 0.
 
 Reports come back to `evidence/<stamp>/`; [`check.sh`](check.sh) holds them
 to the list above and `run.sh` prints `RESULT: PASS` or `FAIL`. The
@@ -113,8 +134,10 @@ workstation, each in a directory of its own, with a simulated TEE, a
 directory where the run's bucket would be, and a tree of files where the
 model would be; then `check.sh` on the record they leave. All three modes.
 It needs Go and Python 3. It says nothing about real chips, sealed keys,
-the model or real timings: the policy's gate is `none` there, and a
-generation is one small file.
+the model or real timings: a generation there is a small tree in a
+genome's shape, the gate's door answers each fixture with the reference
+the tree holds, and the training that goes on is a file written a moment
+later.
 
 ## What the record holds
 
@@ -134,6 +157,10 @@ generation is one small file.
 | `custodian-N/vcek-cache.txt`, `primary/vcek-cache.txt` | the certificates of the chips whose reports the machine verified, each with the time AMD gave it: what a first pass waited for (empty on a simulated chip) |
 | `standby/restore-record.json`, `custody-view.json`, `receipt.json`, `receipt-signed.json` | what the destination says it did; the key it assembled; the receipt and the two releases it names |
 | `standby/restored.sha256`, `answer-restored.json`, `replica.txt` | the restored files, the question answered from them, and what its copy of the outbox holds |
+| `standby/standby-sentinel-identity.json`, `after-restore-config.json`, `go-on.log`, `standby-sentinel.log` | the acceptance: the standby's own sentinel as the policy names it; the command `acp-bootstrap` ran after the restore, what it said, and that sentinel's log |
+| `standby/generation-3.seal.json`, `generation-3.sha256`, `heartbeat-b.json`, `outbox-b.txt` | the generation sealed on the standby with its custody and its files; its sentinel's heartbeat — which custodians hold it; its own outbox |
+| `standby/continue.json`, `replay-3.json`, `answer-continued.json`, `trained-at.txt` | the training that went on there, held to the recipe, and the question answered from it |
+| `custodian-N/standby-copy.txt` | the acceptance: what the custodian's copy of the standby's outbox holds |
 | `*/steps.txt`, `*/console.log`, `*/system.txt`, `metadata.txt` | the script's own account; the machines |
 | `sha256sums.txt` | every file of the record |
 
@@ -142,21 +169,24 @@ answers, token IDs and public halves only.
 
 ## What it does not show
 
-- **A standby that goes on by itself.** Under one release authority the
-  standby trains on, seals under a sentinel of its own and the authority
-  records the chain it continues (ADR 0041, the closed-turn kit). Under
-  custodians that is not built yet: a policy that names both custodians
-  and the standby's own sentinel is refused. Here the standby restores,
-  gates and answers; it seals nothing.
+- **The model's answers while training runs, and a second hop.** The
+  standby's script asks the question once of what was restored and once
+  of what training made; the service that answers beside the training is
+  the closed-turn kit's subject (C62). That the chain moves again under
+  the operator's next policy, and that a custodian is no worse for being
+  started again after the failover, are on the release binaries
+  (`TestLiveCustody_TheStandbyGoesOnAndTheChainMovesAgain`), not here.
+- **The standby going on in `behind`.** There the policy names no sentinel
+  of the standby's, and the run ends with the restore, as it did.
 - **A lost custodian replaced.** After this run the set is two custodians.
   The replacement — the two that are left bringing a machine of the
   reserve in, without a person — is part two of the kit.
 - **Places without common administration.** `run.sh` puts the five machines
   in four regions of one cloud project. The custodians are then machines
   of one administrator, which a deployment's custodians must not be.
-- **Custodians on other chips.** The sentinel verifies a custodian's word
-  under AMD's chain for a `gcp-sev-snp` machine and under nothing else
-  yet.
+- **Custodians on other chips.** All five machines are `gcp-sev-snp`. A
+  custodian on `gcp-sev-snp-vtpm`, `aws-sev-snp` or `azure-sev-snp` is
+  verified by the same code and is not in a run of this kit.
 - **Transport of each machine's own.** The standby's TLS pair, the client
   pair the custodians reach it with and the token are the deployment's,
   made by the operator and handed out through the run's private bucket.
@@ -181,12 +211,18 @@ answers, token IDs and public halves only.
 
 ## Records
 
-None yet: this part of the kit has run as `dry-run.sh` only.
+None in the tree yet: the records of this kit's runs on real chips come
+with step 14 of ADR 0042, in a pull request of their own. A record is held
+to the checks of the revision that made it (`code-rev.txt`, `kit.sha256`):
+one of the acceptance from before the standby went on names no sentinel
+of the standby's, and the acceptance's checks of today do not pass on it.
 
 ## Cost
 
 `run.sh`: two `n2d-standard-8` and three `n2d-standard-2` SEV-SNP VMs for
-about an hour, in four regions, and a bucket of about a hundred megabytes.
+about an hour — the acceptance some minutes more, for the training and the
+replay on the standby — in four regions, and a bucket of about a hundred
+megabytes.
 That is 22 vCPUs in all and at most 10 N2D vCPUs in one region (the
 primary and custodian 1): a custodian runs `sagvd failover` and nothing
 else, and two vCPUs carry it. Where a project's quota is 32 vCPUs across

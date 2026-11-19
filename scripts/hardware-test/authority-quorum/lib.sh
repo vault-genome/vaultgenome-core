@@ -33,6 +33,12 @@ fi
 # wait for a restore that cannot come is cut short.
 [ "${VG_MODE:-quorum}" != alone ] || { [ "${VG_WHERE:-cloud}" = cloud ] && CONFIRM_WAIT=3m || CONFIRM_WAIT=15s; }
 
+# In the acceptance the standby goes on by itself after the restore (ADR
+# 0042, decision 11): its own sentinel, named in the policy, and training
+# from the restored generation to this step.
+GOES_ON=no; [ "${VG_MODE:-quorum}" != quorum ] || GOES_ON=yes
+STEPS_3=320
+
 # The question the model is asked on the primary and, from the restored
 # genome, on the standby (closed-turn/lib.sh): the same generation gives
 # the same tokens.
@@ -84,10 +90,11 @@ finish() {
 
 RECORDS='^(gen-[0-9]{6,}\.(seal\.json|genome\.shares)|heartbeat\.json|compromise\.json)$'
 
-push_outbox() { # push_outbox <outbox>
-  tar -C "$1" -czf "$VG_H/outbox.tgz" . 2>/dev/null && put "$VG_H/outbox.tgz" outbox/outbox.tgz
+push_outbox() { # push_outbox <outbox> [<where in the store>, default outbox]
+  local to="${2:-outbox}"
+  tar -C "$1" -czf "$VG_H/$to.tgz" . 2>/dev/null && put "$VG_H/$to.tgz" "$to/outbox.tgz"
   # shellcheck disable=SC2010  # the names are the sentinel's own: digits, dots and letters
-  ( cd "$1" && ls | grep -E "$RECORDS" | tar -czf "$VG_H/records.tgz" -T - ) 2>/dev/null && put "$VG_H/records.tgz" outbox/records.tgz
+  ( cd "$1" && ls | grep -E "$RECORDS" | tar -czf "$VG_H/$to-records.tgz" -T - ) 2>/dev/null && put "$VG_H/$to-records.tgz" "$to/records.tgz"
 }
 
 pull_into() { # pull_into <object> <copy> [<names to leave out, a regex>]

@@ -13,7 +13,10 @@
 #   R2  CUSTODIAN 2 (custodian.sh)  in a region of its own.
 #   R3  CUSTODIAN 3 (custodian.sh)  in a region of its own.
 #   B   STANDBY     (standby.sh)    the destination, in a region of its own:
-#                                   two shares, one key, the gate, the restore.
+#                                   two shares, one key, the gate, the restore;
+#                                   in the acceptance it then goes on by itself
+#                                   (go-on.sh): its own sentinel deals what
+#                                   training makes there to the custodians.
 #
 # The operator — the key that signs the policy and the stop list — is here,
 # where this script runs, and on none of the five (operator.sh).
@@ -29,13 +32,15 @@
 #   5. has the primary and the custodians named for it lost at the same
 #      moment, sees them dead in Google's API and deletes them, on the
 #      record;
-#   6. waits for the custodians that are left and for the standby, brings
-#      the five records back to evidence/<stamp>/ and checks them;
+#   6. waits for the custodians that are left and for the standby — in the
+#      acceptance, until each custodian has recorded the chain the standby
+#      continues and holds its share of the generation sealed there —
+#      brings the five records back to evidence/<stamp>/ and checks them;
 #   7. deletes the machines, the rule and the bucket — always, also on
 #      failure.
 #
 # Usage: run.sh <project> [quorum|alone|behind]
-#   quorum  the acceptance: A and R1 are lost
+#   quorum  the acceptance: A and R1 are lost, and B goes on by itself
 #   alone   A, R1 and R2 are lost: one custodian gives no key
 #   behind  the standby is two generations behind, and R2's copy of the
 #           outbox loses its oldest record; A and R1 are lost
@@ -176,7 +181,7 @@ log "== 0. build (linux/amd64, and this machine's acpctl and keygen for the oper
 cp "$CHAIN" "$BUILD/amd-milan-cert_chain.pem"
 COPYFILE_DISABLE=1 tar --no-xattrs -czf "$BUILD/worker.tgz" -C "$ROOT/workers/genome" --exclude __pycache__ --exclude .pytest_cache vg_genome requirements.txt requirements-ci.lock requirements-cuda.lock requirements-torch-cpu.lock requirements-torch-cu126.lock examples
 ( cd "$BUILD" && shasum -a 256 sagvd acp-bootstrap acpctl keygen worker.tgz ) > "$EVIDENCE/binaries.sha256"
-( cd "$HERE" && shasum -a 256 run.sh check.sh lib.sh operator.sh primary.sh custodian.sh standby.sh ../training-continuity/recipe.sh ../gcp-failover/common.sh ) > "$EVIDENCE/kit.sha256"
+( cd "$HERE" && shasum -a 256 run.sh check.sh lib.sh operator.sh primary.sh custodian.sh standby.sh go-on.sh ../training-continuity/recipe.sh ../gcp-failover/common.sh ) > "$EVIDENCE/kit.sha256"
 git -C "$ROOT" rev-parse HEAD > "$EVIDENCE/code-rev.txt"
 git -C "$ROOT" status --porcelain -- workers/genome cmd internal go.mod go.sum scripts/hardware-test/authority-quorum scripts/hardware-test/training-continuity/recipe.sh scripts/hardware-test/gcp-failover/common.sh \
   ':(exclude)scripts/hardware-test/authority-quorum/evidence' > "$EVIDENCE/code-dirty.txt"
@@ -201,7 +206,7 @@ boot() {
           --confidential-compute-type SEV_SNP --maintenance-policy TERMINATE \
           --image-family ubuntu-2404-lts-amd64 --image-project ubuntu-os-cloud --boot-disk-size 40GB \
           --tags "$TAG" --scopes storage-rw --metadata "vg-bucket=$BUCKET,vg-mode=$MODE,vg-index=$index" \
-          --metadata-from-file "vg-common=$FAILOVER/common.sh,vg-recipe=$TC/recipe.sh,vg-lib=$HERE/lib.sh,startup-script=$script" >/dev/null 2>"$BUILD/boot.err"; then
+          --metadata-from-file "vg-common=$FAILOVER/common.sh,vg-recipe=$TC/recipe.sh,vg-lib=$HERE/lib.sh,vg-go-on=$HERE/go-on.sh,startup-script=$script" >/dev/null 2>"$BUILD/boot.err"; then
         echo "$z" > "$BUILD/zone.$name"; log "   $name in $z (round $round)"; return 0
       fi
       # What the zone said, in one line: Google's own sentence when there is one.
@@ -265,6 +270,11 @@ wait_obj handoff/standby/destination.json 40 "the standby's identity"
 wait_obj handoff/primary/sentinel-identity.json 40 "the primary's sentinel"
 mkdir -p "$OP/in/standby" "$OP/in/primary"
 fetch handoff/standby/destination.json "$OP/in/standby/destination.json"
+if [ "$MODE" = quorum ]; then
+  # The standby's own sentinel, which the policy names: it goes on by itself.
+  wait_obj handoff/standby/sentinel-identity.json 5 "the standby's own sentinel"
+  fetch handoff/standby/sentinel.pem "$OP/in/standby/sentinel.pem"; fetch handoff/standby/sentinel-identity.json "$OP/in/standby/sentinel-identity.json"
+fi
 fetch handoff/primary/sentinel.pem "$OP/in/primary/sentinel.pem"; fetch handoff/primary/sentinel-identity.json "$OP/in/primary/sentinel-identity.json"
 bash "$HERE/operator.sh" policy "$OP" "$BUILD/host/acpctl" gcp-sev-snp EXACT 30s
 put "$OP/word-cas.pem" handoff/operator/word-cas.pem
@@ -329,8 +339,18 @@ for i in $LOST_WITH; do wait_obj "out/custodian-$i/LOST" 10 "custodian $i's reco
 } > "$EVIDENCE/operator-destroy.txt" 2>&1 || true
 
 log "== 8. what the custodians that are left do, each by itself (up to 30 min)"
-for i in $LEFT; do wait_obj "out/custodian-$i/DONE" 30 "custodian $i to finish"; done
-say handoff/wrap-up now
+if [ "$MODE" = quorum ]; then
+  log "   and after the restore: the standby goes on by itself, and each custodian records the chain it continues and holds its share of what is sealed there (up to 40 min)"
+  for i in $LEFT; do wait_obj "progress/custodian-$i-continued" 40 "custodian $i to record the chain the standby continues"; done
+  # The standby also holds what it trained to the whole recipe: a replay of every step.
+  wait_obj progress/standby-went-on 60 "the standby to have gone on"
+  for i in $LEFT; do log "   custodian $i: $(said "$i")"; done
+  say handoff/wrap-up now
+  for i in $LEFT; do wait_obj "out/custodian-$i/DONE" 10 "custodian $i to finish"; done
+else
+  for i in $LEFT; do wait_obj "out/custodian-$i/DONE" 30 "custodian $i to finish"; done
+  say handoff/wrap-up now
+fi
 wait_obj out/standby/DONE 20 "the standby to finish"
 
 log "== 9. the record"

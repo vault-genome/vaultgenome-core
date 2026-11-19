@@ -19,6 +19,12 @@
 # and — where the model runs — the question answered from the restored
 # genome.
 #
+# vg-mode=quorum, the acceptance: after the restore this machine goes on
+# by itself (ADR 0042, decision 11; go-on.sh). Its own sentinel — its key
+# made here before the operator signs, and named in the policy — deals
+# the key of what training produces here to the same custodians, and this
+# machine's own outbox travels to them as the primary's did.
+#
 # vg-mode=behind: this machine's copy stops at generation 0. Two newer
 # generations stand at the primary and with the custodians when the
 # primary is lost; generation 0 is what must come back.
@@ -36,13 +42,17 @@ if [ -z "${VG_WHERE:-}" ]; then
   # shellcheck source=/dev/null
   . /root/recipe.sh
   attr vg-lib > /root/lib.sh; LIB=/root/lib.sh
+  attr vg-go-on > /usr/local/bin/vg-go-on && chmod +x /usr/local/bin/vg-go-on; GO_ON=/usr/local/bin/vg-go-on
   VG_ADDR=$(md network-interfaces/0/ip)
   VG_PORTS="8443 8444"
 else
-  LIB="$(cd "$(dirname "$0")" && pwd)/lib.sh"
+  LIB="$(cd "$(dirname "$0")" && pwd)/lib.sh"; GO_ON="$(cd "$(dirname "$0")" && pwd)/go-on.sh"
 fi
 LEG=standby; OUT="$VG_H/out"; REPLICA="$VG_H/replica"; RESTORED="$VG_H/restored"
-mkdir -p "$OUT" "$REPLICA" "$VG_H/transport"; cd "$VG_H"
+# What this machine goes on with: the model's directory, its own outbox,
+# and where go-on.sh keeps its log.
+MODEL="$VG_H/model"; OUTBOX_B="$VG_H/outbox-b"; GO="$VG_H/go-on"
+mkdir -p "$OUT" "$REPLICA" "$VG_H/transport" "$VG_H/vcek-cache"; cd "$VG_H"
 exec > >(tee -a "$VG_H/console.log") 2>&1
 # shellcheck source=lib.sh
 . "$LIB"
@@ -54,6 +64,7 @@ export API_PORT HEALTH_PORT
 step "inputs (mode: $VG_MODE)"
 if [ "$VG_WHERE" = cloud ]; then
   for b in acp-bootstrap acpctl; do gcs_get "in/$b" "/usr/local/bin/$b" && chmod +x "/usr/local/bin/$b"; done
+  gcs_get in/amd-milan-cert_chain.pem /root/amd-milan-cert_chain.pem
   mkdir -p /opt/worker && gcs_get in/worker.tgz /root/worker.tgz && tar -xzf /root/worker.tgz -C /opt/worker
   { echo "instance=$(md name)"; echo "zone=$(md zone | awk -F/ '{print $NF}')"; echo "machine=$(md machine-type | awk -F/ '{print $NF}')"; } > "$OUT/metadata.txt"
   { uname -a; lscpu; } > "$OUT/system.txt" 2>&1
@@ -67,6 +78,21 @@ fi
 step "configfs-tsm (the chip's reports)"
 tsm "$OUT/tsm.txt"
 
+if [ "$GOES_ON" = yes ]; then
+  step "this machine's own sentinel: its key and this chip's identity; the operator names both in the policy"
+  set_tee_flags standby-sentinel-v1
+  "$VG_BIN/acpctl" sentinel keygen --out "$VG_H/standby-sentinel.seed" --pub "$VG_H/standby-sentinel.pem" > "$OUT/standby-sentinel-keygen.txt"
+  "$VG_BIN/acpctl" sentinel identity "${TEE_FLAGS[@]}" --key "$VG_H/standby-sentinel.seed" > "$OUT/standby-sentinel-identity.json"
+  note "standby sentinel=$(json "$OUT/standby-sentinel-identity.json" 'd["sentinel"]') measurement=$(json "$OUT/standby-sentinel-identity.json" 'd["measurement_hex"]')"
+  if [ "$VG_WHERE" = cloud ]; then
+    acpctl sentinel seal-key --key /root/standby-sentinel.seed --tee gcp-sev-snp > "$OUT/standby-sentinel-seal-key.json"
+    note "standby sentinel seal-key exit=0 sealed=$(json "$OUT/standby-sentinel-seal-key.json" 'd["sealed"]')"
+  fi
+  put "$VG_H/standby-sentinel.pem" handoff/standby/sentinel.pem
+  put "$OUT/standby-sentinel-identity.json" handoff/standby/sentinel-identity.json
+  echo "no process reads this" > "$VG_H/canary-b"
+fi
+
 step "wait for the operator: its key, and this destination's TLS material and token"
 await handoff/operator/operator.pem "$VG_H/operator.pem" 1200
 for f in server.crt server.key ca.crt xcc_token client.crt client.key; do await "handoff/operator/transport/$f" "$VG_H/transport/$f" 1200; done
@@ -78,15 +104,34 @@ chmod 600 "$VG_H/look/client.key" "$VG_H/look/xcc_token"
 
 step "acp-bootstrap on this chip: the destination, under the operator's policy in place of one authority's key"
 TEE_JSON="$(tee_json acp-bootstrap-standby-v1)"
-export TEE_JSON REPLICA RESTORED
+export TEE_JSON REPLICA RESTORED GOES_ON GO_ON MODEL OUTBOX_B GO INTERVAL SETTLE STEPS_3
 python3 - <<'PY'
 import json, os
-H = os.environ["VG_H"]; cloud = os.environ["VG_WHERE"] == "cloud"
+H = os.environ["VG_H"]; cloud = os.environ["VG_WHERE"] == "cloud"; e = os.environ
 genome = {"bundle_dir": os.environ["REPLICA"], "restore_dir": os.environ["RESTORED"], "rescan_seconds": 2 if cloud else 1}
 if cloud:
     # The gate runs the model on what was restored, and must find it EXACT.
     genome["gate"] = {"command": ["/opt/vg/bin/python", "-m", "vg_genome", "door", "--genome", "{genome}", "--base", "/opt/base", "--device", "cpu"],
                       "env": ["PYTHONPATH=/opt/worker", "TOKENIZERS_PARALLELISM=false"], "atol": 0.01, "rtol": 0.001, "timeout_seconds": 300, "required": True}
+else:
+    # No model on a workstation: the gate's door answers each fixture of
+    # the restored genome with the reference it holds, as the right model
+    # would. Nothing goes on after a restore without a required gate (ADR
+    # 0041).
+    door = "import json,sys; sys.stdin.read(); fx = json.load(open(sys.argv[1] + '/fixtures.json'))['fixtures']; print(json.dumps({'outputs': {f['id']: f['expected'] for f in fx}}))"
+    genome["gate"] = {"command": ["python3", "-c", door, "{genome}"], "atol": 0.01, "rtol": 0.001, "required": True}
+if e["GOES_ON"] == "yes":
+    # Once the gate has passed and the receipt is signed, this machine goes
+    # on by itself: its own sentinel under the operator's policy, and training.
+    env = ["VG_WHERE=" + e["VG_WHERE"], "VG_MODEL=" + e["MODEL"], "VG_OUTBOX=" + e["OUTBOX_B"], "VG_POLICY=" + H + "/failover.json",
+           "VG_OPERATOR_PUB=" + H + "/operator.pem", "VG_VERIFIERS=" + H + "/verifiers.json", "VG_SENTINEL_KEY=" + H + "/standby-sentinel.seed",
+           "VG_TEE=" + e["VG_TEE"], "VG_CANARY=" + H + "/canary-b", "VG_RUN=" + e["GO"], "VG_INTERVAL=" + e["INTERVAL"], "VG_SETTLE=" + e["SETTLE"],
+           "VG_ACPCTL=" + e["VG_BIN"] + "/acpctl", "PATH=" + e["PATH"]]
+    if cloud:
+        env += ["VG_WORD_CA=" + H + "/word-cas.pem", "VG_BASE=/opt/base", "VG_STEPS=" + e["STEPS_3"], "VG_ASK_EVERY=5s"]
+    else:
+        env += ["VG_TEE_SEED=" + H + "/tee.seed", "VG_TEE_DESCRIPTOR=standby-sentinel-v1", "VG_ASK_EVERY=300ms"]
+    genome["after_restore"] = {"command": ["/bin/bash", e["GO_ON"], "{genome}", "{bundle}", "{generation}"], "env": env, "timeout_seconds": 300 if cloud else 60}
 c = {"http": {"listen_address": ("0.0.0.0:" if cloud else "127.0.0.1:") + os.environ["API_PORT"], "bearer_token_file": H + "/transport/xcc_token",
               "tls": {"enabled": True, "server_cert": H + "/transport/server.crt", "server_key": H + "/transport/server.key", "client_cas": H + "/transport/ca.crt"}},
      "tee": json.loads(os.environ["TEE_JSON"]),
@@ -113,6 +158,15 @@ put "$VG_H/destination.json" handoff/standby/destination.json
 
 step "wait for the operator's policy, and start the destination under it"
 await handoff/operator/failover.json "$VG_H/failover.json" 3600 || { echo "no policy from the operator"; false; }
+if [ "$GOES_ON" = yes ]; then
+  # What this machine's sentinel will verify the custodians' words with,
+  # once it goes on: the registry they verify one another's with, written
+  # the same way, and the CA of their answers.
+  verifiers_file "$VG_H/destination.json" "$VG_H/verifiers.json"
+  cp "$VG_H/verifiers.json" "$OUT/verifiers.json"
+  [ "$VG_WHERE" != cloud ] || await handoff/operator/word-cas.pem "$VG_H/word-cas.pem" 60
+  python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))["genome"]["after_restore"], indent=1))' "$VG_H/dest.json" > "$OUT/after-restore-config.json"
+fi
 "$VG_BIN/acp-bootstrap" -config "$VG_H/dest.json" > "$VG_H/acp-bootstrap.log" 2>&1 &
 n=0; until curl -sf "http://127.0.0.1:$HEALTH_PORT/readyz" >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
 curl -sf "http://127.0.0.1:$HEALTH_PORT/readyz" >/dev/null || { echo "the destination did not come up"; tail -5 "$VG_H/acp-bootstrap.log"; false; }
@@ -179,6 +233,74 @@ else
   step "nothing was restored: what is left under the restore directory"
   find "$RESTORED" -mindepth 1 2>/dev/null | wc -l | tr -d ' ' > "$OUT/restored-entries.txt" || echo 0 > "$OUT/restored-entries.txt"
   note "entries under the restore directory: $(cat "$OUT/restored-entries.txt")"
+fi
+
+if [ "$STATE" = restored ] && [ "$GOES_ON" = yes ]; then
+  step "this machine goes on by itself: acp-bootstrap ran go-on.sh once the gate had passed"
+  for _ in $(seq 1 600); do
+    api /v1/genome/restores > "$VG_H/restores.json" 2>/dev/null || true
+    [ "$(restore_field "$VG_H/restores.json" '"yes" if r.get("after_restore") else ""')" = yes ] && break
+    sleep "$CYCLE"
+  done
+  api /v1/genome/restores > "$OUT/restore-record.json" 2>/dev/null || true
+  note "after_restore: exit=$(restore_field "$OUT/restore-record.json" 'r["after_restore"]["exit_code"]') seconds=$(restore_field "$OUT/restore-record.json" 'r["after_restore"]["seconds"]')"
+  [ "$(restore_field "$OUT/restore-record.json" 'r["after_restore"]["exit_code"]')" = 0 ] || { echo "the after-restore command did not end well"; cat "$GO/go-on.log" 2>/dev/null; false; }
+  # This machine's own outbox travels as the primary's did: whole, and its
+  # records and shares alone for the custodians.
+  ( trap - ERR; set +e; while true; do push_outbox "$OUTBOX_B" standby-outbox || true; sleep "$CYCLE"; done ) &
+  PUSH=$!
+
+  NEXT=$(( $(json "$OUT/receipt.json" 'd["generation"]') + 1 ))
+  RECORD="$(printf 'gen-%06d.seal.json' "$NEXT")"
+  step "wait for generation $NEXT: what training made here, sealed by this machine's own sentinel and dealt to the custodians"
+  n=0; until [ -e "$OUTBOX_B/$RECORD" ]; do
+    n=$((n + 1)); [ "$n" -lt 2400 ] || { echo "generation $NEXT was not sealed here"; tail -5 "$GO/go-on.log" "$GO/sentinel.log" 2>/dev/null; false; }
+    sleep "$CYCLE"
+  done
+  cp "$OUTBOX_B/$RECORD" "$OUT/generation-$NEXT.seal.json"
+  note "generation $NEXT: sealed here, key $(json "$OUT/generation-$NEXT.seal.json" 'd["key_id"]'), parent bundle $(json "$OUT/generation-$NEXT.seal.json" 'd["parent_bundle_sha256"][:12]'), dealt $(json "$OUT/generation-$NEXT.seal.json" 'd["custody"]["threshold"]') of $(json "$OUT/generation-$NEXT.seal.json" 'len(d["custody"]["custodians"])'), attested by $(json "$OUT/generation-$NEXT.seal.json" 'd["attestation"]["kind"]')"
+
+  step "wait until the custodians that are left hold their shares of it"
+  get handoff/lost-with-the-primary "$VG_H/lost-list" || true
+  # held_by_left <generation>: this machine's sentinel says in its heartbeat
+  # that every custodian not lost with the primary holds its share of it.
+  held_by_left() {
+    python3 -c 'import json,sys
+lost = set(open(sys.argv[3]).read().split())
+hs = (json.load(open(sys.argv[1])).get("custody") or {}).get("holders") or []
+left = [h for h in hs if str(h["index"]) not in lost]
+sys.exit(0 if len(hs) == 3 and left and all(h.get("held") is not None and h["held"] >= int(sys.argv[2]) for h in left) else 1)' "$OUTBOX_B/heartbeat.json" "$1" "$VG_H/lost-list" 2>/dev/null
+  }
+  n=0; until held_by_left "$NEXT"; do
+    n=$((n + 1)); [ "$n" -lt 1200 ] || { echo "the custodians that are left did not hold generation $NEXT"; cat "$OUTBOX_B/heartbeat.json" 2>/dev/null; false; }
+    sleep "$CYCLE"
+  done
+  cp "$OUTBOX_B/heartbeat.json" "$OUT/heartbeat-b.json"
+  ls "$OUTBOX_B" > "$OUT/outbox-b.txt"
+  cp "$GO/go-on.log" "$OUT/go-on.log" 2>/dev/null || true
+  cp "$GO/trained-at.txt" "$OUT/trained-at.txt" 2>/dev/null || true
+  note "went on: $(tail -1 "$OUT/go-on.log" 2>/dev/null); trained at $(cat "$OUT/trained-at.txt" 2>/dev/null); the heartbeat of this machine's sentinel: $(python3 -c 'import json,sys; print([(h["index"], h.get("word"), h.get("held")) for h in json.load(open(sys.argv[1]))["custody"]["holders"]])' "$OUT/heartbeat-b.json" 2>/dev/null)"
+  if [ "$VG_WHERE" = cloud ]; then
+    journalctl -u vg-sentinel --no-pager > "$OUT/standby-sentinel.log" 2>&1 || true
+    cp "$GO/train.json" "$OUT/continue.json" 2>/dev/null || true
+    genome_sums "$MODEL" > "$OUT/generation-$NEXT.sha256"
+    step "what training made here, held to the whole recipe on this chip: replay from the first step"
+    vg replay --genome "$MODEL" --base /opt/base > "$OUT/replay-$NEXT.json" 2> "$OUT/replay-$NEXT.log"
+    replay_is_exact "$OUT/replay-$NEXT.json" || { echo "the continued genome is not the recipe taken to step $STEPS_3"; false; }
+    note "generation $NEXT: replay exact=$(json "$OUT/replay-$NEXT.json" 'd["exact"]') losses_equal=$(json "$OUT/replay-$NEXT.json" 'd["losses_equal"]')"
+    step "the model answers the question from what training made here"
+    vg answer --genome "$MODEL" --base /opt/base --prompt "$QUESTION" --max-new-tokens "$ANSWER_TOKENS" \
+      > "$OUT/answer-continued.json" 2> "$OUT/answer-continued.log"
+    note "answer from the continued genome: step=$(json "$OUT/answer-continued.json" 'd["genome"]["step"]') adapter=$(json "$OUT/answer-continued.json" 'd["genome"]["adapter_sha256"]') text=$(json "$OUT/answer-continued.json" 'repr(d["text"])')"
+  else
+    cp "$GO/sentinel.log" "$OUT/standby-sentinel.log" 2>/dev/null || true
+    ( cd "$MODEL" && find . -type f | LC_ALL=C sort | xargs shasum -a 256 ) > "$OUT/generation-$NEXT.sha256"
+  fi
+  put_str progress/standby-went-on "generation $NEXT sealed here and held by the custodians that are left"
+
+  step "wait to be told that the run is over"
+  await handoff/wrap-up "$VG_H/wrap-up" 3600 || true
+  kill "$PUSH" 2>/dev/null || true
 fi
 cp "$VG_H/acp-bootstrap.log" "$OUT/acp-bootstrap.log" 2>/dev/null || true
 trap - ERR

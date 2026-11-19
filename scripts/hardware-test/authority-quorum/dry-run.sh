@@ -12,7 +12,8 @@
 # to check.sh, as run.sh does. What it cannot show is what only a chip
 # shows: real reports, keys sealed to hardware, the model, the timings.
 #
-#   dry-run.sh            the acceptance: the primary and custodian 1 lost at once
+#   dry-run.sh            the acceptance: the primary and custodian 1 lost at once,
+#                         and the standby goes on by itself after the restore
 #   dry-run.sh alone      the primary and custodians 1 and 2 lost: one custodian gives no key
 #   dry-run.sh behind     a standby two generations behind, and a custodian
 #                         whose copy of the outbox has lost its oldest record
@@ -100,8 +101,13 @@ wait_obj handoff/standby/destination.json 60 "the standby's identity"
 wait_obj handoff/primary/sentinel-identity.json 60 "the primary's sentinel"
 mkdir -p "$OP/in/standby" "$OP/in/primary"
 cp "$SHARE/handoff/standby/destination.json" "$OP/in/standby/"
+if [ "$MODE" = quorum ]; then
+  # The standby's own sentinel, which the policy names: it goes on by itself.
+  wait_obj handoff/standby/sentinel-identity.json 30 "the standby's own sentinel"
+  cp "$SHARE/handoff/standby/sentinel.pem" "$SHARE/handoff/standby/sentinel-identity.json" "$OP/in/standby/"
+fi
 cp "$SHARE/handoff/primary/sentinel.pem" "$SHARE/handoff/primary/sentinel-identity.json" "$OP/in/primary/"
-bash "$HERE/operator.sh" policy "$OP" "$BIN/acpctl" simulated none 4s
+bash "$HERE/operator.sh" policy "$OP" "$BIN/acpctl" simulated EXACT 4s
 put "$OP/failover.json" handoff/operator/failover.json
 mkdir -p "$EVIDENCE/operator" && cp "$OP/failover.json" "$OP/failover-verify.txt" "$OP/operator.pem" "$OP/stop.json" "$EVIDENCE/operator/"
 
@@ -145,8 +151,17 @@ for i in $LOST_WITH; do wait_obj "out/custodian-$i/LOST" 30 "custodian $i's reco
 
 log "== 7. what the custodians that are left do, each by itself"
 LEFT="2 3"; [ "$MODE" != alone ] || LEFT=3
-for i in $LEFT; do wait_obj "out/custodian-$i/DONE" 120 "custodian $i to finish"; done
-say handoff/wrap-up now
+if [ "$MODE" = quorum ]; then
+  log "   and after the restore: the standby goes on by itself, and each custodian records the chain it continues"
+  for i in $LEFT; do wait_obj "progress/custodian-$i-continued" 120 "custodian $i to record the chain the standby continues"; done
+  wait_obj progress/standby-went-on 120 "the standby to have gone on"
+  for i in $LEFT; do log "   custodian $i: $(cat "$SHARE/progress/custodian-$i.txt" 2>/dev/null)"; done
+  say handoff/wrap-up now
+  for i in $LEFT; do wait_obj "out/custodian-$i/DONE" 60 "custodian $i to finish"; done
+else
+  for i in $LEFT; do wait_obj "out/custodian-$i/DONE" 120 "custodian $i to finish"; done
+  say handoff/wrap-up now
+fi
 wait_obj out/standby/DONE 60 "the standby to finish"
 
 log "== 8. the record"
