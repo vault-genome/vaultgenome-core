@@ -208,6 +208,16 @@ type CoordinationRequest struct {
 	// Share, not both.
 	Share func(assembling ids.KeyID) (KeyMaterial, error)
 
+	// OpenFor, with a release of shares, says how much longer the
+	// custodian's decision this release is made under stays open (ADR
+	// 0042, decision 5). It is asked once the destination's Evidence has
+	// verified and the share is chosen, and what it says — in whole
+	// milliseconds, counted down — goes into the token and onto the record:
+	// the destination keeps the share no longer. With no whole millisecond
+	// left no share is released. Required with a release of shares, and
+	// absent with one of keys.
+	OpenFor func() time.Duration
+
 	// SessionID and ManifestID are propagated into audit events as
 	// correlators. Both may be zero if the cross-cloud operation
 	// is not bound to a specific Session / Manifest (rare in
@@ -348,6 +358,10 @@ type keyReleaseAuthorizedPayload struct {
 	PolicyVersion      string    `json:"policy_version"`
 	PolicyReason       string    `json:"policy_reason"`
 	AuthorizedAt       time.Time `json:"authorized_at"`
+	// DecisionOpenMillis, with Shares: for how many more milliseconds the
+	// custodian's decision stayed open when the shares were released, as
+	// the token says it (ADR 0042, decision 5).
+	DecisionOpenMillis int64 `json:"decision_open_ms,omitempty"`
 }
 
 // ReleasedShare is one share a custodian released, as its audit log
@@ -654,6 +668,31 @@ func (c *Coordinator) CoordinateRestore(
 		})
 	}
 
+	// A share is released under a custodian's open decision, and says how
+	// long that decision stays open: asked now, with the share chosen and
+	// wrapped, and after the destination answered the handshake — so the
+	// destination, counting from its answer, is done with the share no
+	// later than the custodian is done with the decision.
+	var openFor int64
+	if len(released) > 0 {
+		openFor = int64(req.OpenFor() / time.Millisecond)
+		attested := CoordinationResult{HandshakeRequestID: requestID, HandshakeAuditID: hsAuditID, AttestationAuditID: avAuditID, DestinationMeasurement: measurementBytes}
+		switch {
+		case openFor < 1:
+			return attested, c.deny(req, requestID, denialCustody, measurementBytes, shared_errors.Operational(
+				shared_errors.CodeResourceExhausted,
+				"kms.CoordinateRestore: the decision this share would be released under has run out: no share is released under it",
+				nil,
+			))
+		case openFor > krt.MaxDecisionOpenMillis:
+			return attested, shared_errors.Structural(
+				shared_errors.CodeFieldValueInvalid,
+				fmt.Sprintf("kms.CoordinateRestore: a decision open for %d more milliseconds; a token of shares says at most %d", openFor, krt.MaxDecisionOpenMillis),
+				nil,
+			)
+		}
+	}
+
 	authorizedAt := c.clock.Now().UTC()
 
 	// 8. Emit KindKeyReleaseAuthorized BEFORE dispatching token.
@@ -671,6 +710,7 @@ func (c *Coordinator) CoordinateRestore(
 		PolicyVersion:          c.policy.PolicyVersion(),
 		PolicyReason:           verdict.Reason,
 		AuthorizedAt:           authorizedAt,
+		DecisionOpenMillis:     openFor,
 	})
 	if err != nil {
 		return CoordinationResult{HandshakeRequestID: requestID, HandshakeAuditID: hsAuditID, AttestationAuditID: avAuditID, DestinationMeasurement: measurementBytes},
@@ -701,6 +741,7 @@ func (c *Coordinator) CoordinateRestore(
 		Wrapped:                wrappedKeys,
 		PolicyVersion:          c.policy.PolicyVersion(),
 		AuthorizedAt:           authorizedAt,
+		DecisionOpenMillis:     openFor,
 		SigningKeyID:           c.signingKID,
 		AuditEventID:           krAuditID,
 		Signature:              []byte{0x00},
@@ -752,9 +793,24 @@ func (c *Coordinator) validateRequest(req CoordinationRequest) error {
 	if req.DestinationEndpoint == "" {
 		return shared_errors.Structural(shared_errors.CodeRequiredFieldMissing, "kms.CoordinateRestore: DestinationEndpoint required", nil)
 	}
+	// A release of shares is made under a custodian's decision, and says
+	// how long that decision stays open; a release of keys has no such
+	// thing to say.
+	needsOpenFor := func(shares bool) error {
+		switch {
+		case shares && req.OpenFor == nil:
+			return shared_errors.Structural(shared_errors.CodeRequiredFieldMissing, "kms.CoordinateRestore: a release of shares says how long the custodian's decision stays open: OpenFor required", nil)
+		case !shares && req.OpenFor != nil:
+			return shared_errors.Structural(shared_errors.CodeCrossFieldInconsistent, "kms.CoordinateRestore: OpenFor is a custodian's, with a release of shares; a release of keys has no decision's life to state", nil)
+		}
+		return nil
+	}
 	if req.Share != nil {
 		if len(req.KeysToRelease) != 0 {
 			return shared_errors.Structural(shared_errors.CodeCrossFieldInconsistent, "kms.CoordinateRestore: a request names the keys to release or how a custodian's share is chosen, not both", nil)
+		}
+		if err := needsOpenFor(true); err != nil {
+			return err
 		}
 		return c.validateSource(req)
 	}
@@ -787,6 +843,9 @@ func (c *Coordinator) validateRequest(req CoordinationRequest) error {
 				fmt.Sprintf("kms.CoordinateRestore: KeysToRelease[%d] is a second share of key %q; a custodian has one", i, m.KeyID), nil)
 		}
 		seen[m.KeyID] = true
+	}
+	if err := needsOpenFor(shares); err != nil {
+		return err
 	}
 	return c.validateSource(req)
 }

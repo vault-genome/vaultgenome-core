@@ -548,7 +548,9 @@ func loadCustody(cfg CustodyConfig, sigPol kms.SignaturePolicy, kind tee.Provide
 		return fail(fmt.Errorf("acp-bootstrap: custody.policy_path: %w", err))
 	}
 	resolver := custodianKeys{}
-	custody := &crosscloud.Custody{Threshold: p.Custody.Threshold, Custodians: map[ids.KeyID]uint32{}}
+	// A share is kept for as long as the policy has a custodian's decision
+	// live (ADR 0042, decisions 5 and 6).
+	custody := &crosscloud.Custody{Threshold: p.Custody.Threshold, Custodians: map[ids.KeyID]uint32{}, ShareLife: p.Custody.DecisionLife()}
 	for _, m := range p.Custody.Custodians {
 		pub := m.SigningKey()
 		if err := sigPol.CheckAcceptedKey(fmt.Sprintf("custodian %d's signing key %s", m.Index, m.SigningKeyID), pub.Suite); err != nil {

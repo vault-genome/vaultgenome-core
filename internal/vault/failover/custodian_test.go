@@ -62,8 +62,11 @@ type quorum struct {
 	// chip, when set before the sentinel starts, is the primary's TEE:
 	// every record carries its report.
 	chip *tee.Simulated
-	// down makes the standby answer nothing but 503.
-	down atomic.Bool
+	// down makes the standby answer nothing but 503; noReceipt makes it
+	// answer that to whoever asks for a receipt, and to nobody else: a
+	// standby that has the key and is not done restoring.
+	down      atomic.Bool
+	noReceipt atomic.Bool
 	// words, when set before the sentinel starts, are what the custodians
 	// answer when the sentinel asks: it then deals by the policy and
 	// their words, and not to the escrow keys of the policy alone.
@@ -78,7 +81,35 @@ type quorum struct {
 	// a custodian that asks what it holds whole (keeper_test.go).
 	rest   *restorer.Restorer
 	holder *holder
+	// clock is the custodians' clock and the standby's: the system's, and
+	// ahead of it by what the drill has let pass.
+	clock *drillClock
 }
+
+// drillClock is the clock of a drill: the system's, moved forward by what
+// the drill lets pass. The custodians and the standby read the same one,
+// so the life of a decision passes for all of them at once, and no drill
+// waits it out.
+type drillClock struct{ ahead atomic.Int64 }
+
+func (c *drillClock) Now() time.Time                  { return time.Now().Add(time.Duration(c.ahead.Load())) }
+func (c *drillClock) Since(t time.Time) time.Duration { return c.Now().Sub(t) }
+
+// pass lets that much time pass for the custodians and the standby.
+func (q *quorum) pass(d time.Duration) { q.clock.ahead.Add(int64(d)) }
+
+// until waits for what a drill is waiting on.
+func (q *quorum) until(what string, come func() bool) {
+	q.t.Helper()
+	for deadline := time.Now().Add(30 * time.Second); !come(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			q.t.Fatalf("%s did not come", what)
+		}
+	}
+}
+
+// did reports whether custodian i's log holds a record of that kind.
+func (q *quorum) did(i int, kind audit_event.Kind) bool { return kindsOf(q.custodians[i-1])[kind] > 0 }
 
 type custodian struct {
 	index uint32
@@ -96,6 +127,20 @@ type custodian struct {
 	outbox    string // its copy of the primary's outbox
 	transport *kms.HTTPTransport
 	stop      revocation.List
+	// made hands out this custodian's IDs: one generator for each prefix,
+	// kept from one executor of the custodian to the next, as a host's
+	// source of IDs gives none twice.
+	made map[string]*prefixIDs
+}
+
+func (c *custodian) ids(prefix string) *prefixIDs {
+	if c.made == nil {
+		c.made = map[string]*prefixIDs{}
+	}
+	if c.made[prefix] == nil {
+		c.made[prefix] = &prefixIDs{prefix: prefix}
+	}
+	return c.made[prefix]
 }
 
 // custodianKeys resolves the custodians' signing keys, as a standby
@@ -112,7 +157,7 @@ func (c custodianKeys) Resolve(kid ids.KeyID, want keys.Purpose) (keys.Verifying
 
 func newQuorum(t *testing.T, gateVals ...float32) *quorum {
 	t.Helper()
-	q := &quorum{t: t, state: t.TempDir(), outbox: filepath.Join(t.TempDir(), "outbox"), restores: t.TempDir()}
+	q := &quorum{t: t, state: t.TempDir(), outbox: filepath.Join(t.TempDir(), "outbox"), restores: t.TempDir(), clock: &drillClock{}}
 	must(t, os.MkdirAll(q.outbox, 0o755))
 	writeModel(t, q.state, "weights v1", 1.5, -2)
 	q.canary = filepath.Join(t.TempDir(), "canary")
@@ -157,13 +202,13 @@ func newQuorum(t *testing.T, gateVals ...float32) *quorum {
 		gate = &restorer.GateConfig{Command: door(t, gateVals...), Tolerance: equivalence.Tolerance{Atol: 1e-2, Rtol: 1e-3}, Timeout: 30 * time.Second, Required: true}
 	}
 	rest, err := restorer.New(restorer.Config{BundleDir: q.outbox, RestoreDir: q.restores, Keys: keystore, Erase: keystore.EraseSealing,
-		TEE: q.standby, Kind: tee.ProviderSimulated, Clock: clock, Rescan: 20 * time.Millisecond, Gate: gate, Logger: slog.New(slog.DiscardHandler),
+		TEE: q.standby, Kind: tee.ProviderSimulated, Clock: q.clock, Rescan: 20 * time.Millisecond, Gate: gate, Logger: slog.New(slog.DiscardHandler),
 		RefusedShares: func(kid ids.KeyID) []receipt.RefusedShare { return q.receiver.Refused(kid) }})
 	must(t, err)
 	q.rest, q.holder = rest, &holder{q: q}
 	sentinelPub := q.sentinelKey.Public()
 	q.receiver, err = crosscloud.NewReceiver(crosscloud.Config{SourceAuthorityKeys: resolver, LocalTEE: q.standby, Kind: tee.ProviderSimulated,
-		Registrar: keystore, Clock: clock, OnDelivery: rest.Delivered,
+		Registrar: keystore, Clock: q.clock, OnDelivery: rest.Delivered,
 		Custody: &crosscloud.Custody{Threshold: 2, Custodians: indices, Assembling: func() (ids.KeyID, error) { return rest.Assembling(sentinelPub) }}})
 	must(t, err)
 	handler, err := crosscloud.NewHTTPHandler(crosscloud.HTTPHandlerConfig{Receiver: q.receiver, BearerToken: "drill-token", Logger: slog.New(slog.DiscardHandler)})
@@ -176,7 +221,7 @@ func newQuorum(t *testing.T, gateVals ...float32) *quorum {
 		mux.HandleFunc(path, h)
 	}
 	q.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if q.down.Load() {
+		if q.down.Load() || (q.noReceipt.Load() && strings.HasSuffix(r.URL.Path, "/receipt")) {
 			http.Error(w, "the standby is not reachable", http.StatusServiceUnavailable)
 			return
 		}
@@ -213,9 +258,9 @@ func newQuorum(t *testing.T, gateVals ...float32) *quorum {
 }
 
 // executor wires custodian i (from 1) as `sagvd failover` would on its
-// host; wait is how long it waits for the standby's receipt.
-func (q *quorum) executor(i int, wait time.Duration) (*Executor, error) {
-	return q.executorWith(i, wait, nil)
+// host.
+func (q *quorum) executor(i int) (*Executor, error) {
+	return q.executorWith(i, nil)
 }
 
 // resign signs the quorum's policy again with an edit.
@@ -230,13 +275,13 @@ func (q *quorum) resign(edit func(p *Policy)) {
 }
 
 // executorWith is executor with the wiring edited first.
-func (q *quorum) executorWith(i int, wait time.Duration, edit func(*Config)) (*Executor, error) {
-	return New(q.config(i, wait, edit))
+func (q *quorum) executorWith(i int, edit func(*Config)) (*Executor, error) {
+	return New(q.config(i, edit))
 }
 
 // config is custodian i's wiring as `sagvd failover` would make it on its
 // host, with edit applied.
-func (q *quorum) config(i int, wait time.Duration, edit func(*Config)) Config {
+func (q *quorum) config(i int, edit func(*Config)) Config {
 	c := q.custodians[i-1]
 	registry, err := tee.NewRegistry([]tee.RegistrySpec{{Provider: tee.ProviderSimulated, Spec: tee.VerifierSpec{
 		Provider: tee.ProviderSimulated, ExpectedMeasurement: q.standby.Measurement(), AttestorPubKey: q.standby.PublicKey()}}})
@@ -247,14 +292,14 @@ func (q *quorum) config(i int, wait time.Duration, edit func(*Config)) Config {
 		AuditChain: c.audit, Signer: c.signer, Verifiers: registry,
 		Policy:      revocation.NewGate(NewGate(allow, q.pol), c.stop),
 		Transport:   c.transport,
-		IDGenerator: &prefixIDs{prefix: string(c.kid)},
+		IDGenerator: c.ids(string(c.kid)),
 		NonceSource: func(n int) ([]byte, error) { b := make([]byte, n); _, err := rand.Read(b); return b, err },
-		Clock:       shared_time.NewSystemClock(), SigningKeyID: c.kid, Receipts: c.transport,
+		Clock:       q.clock, SigningKeyID: c.kid, Receipts: c.transport,
 	})
 	must(q.t, err)
 	cfg := Config{
 		Policy: q.pol, Outbox: c.outbox, Coordinator: coord, Audit: c.audit, Events: c.audit.Events,
-		IDs: &prefixIDs{prefix: string(c.kid) + "-d"}, Clock: shared_time.NewSystemClock(), Poll: 20 * time.Millisecond, ConfirmWait: wait,
+		IDs: c.ids(string(c.kid) + "-d"), Clock: q.clock, Poll: 20 * time.Millisecond,
 		Standby: c.transport, Custodian: &CustodianKeys{Keys: q.store(c), Verifiers: q.verifiers},
 	}
 	if q.chip != nil {
@@ -372,23 +417,36 @@ func (q *quorum) compromised() []sentinel.SealRecord {
 
 // run has the custodians named fail over, each by its own watch and its
 // own decision, at once; it returns their reports and errors in order.
-func (q *quorum) run(wait time.Duration, which ...int) ([]Report, []error) {
+func (q *quorum) run(which ...int) ([]Report, []error) {
+	q.t.Helper()
+	return q.runThen(nil, which...)
+}
+
+// runThen is run with something the drill does while the custodians are
+// at it: wait for what they do, and let the life of a decision pass.
+func (q *quorum) runThen(then func(), which ...int) ([]Report, []error) {
 	q.t.Helper()
 	reports, errs := make([]Report, len(which)), make([]error, len(which))
 	done := make(chan int, len(which))
 	for n, i := range which {
-		ex, err := q.executor(i, wait)
+		ex, err := q.executor(i)
 		must(q.t, err)
 		go func(n int) {
 			reports[n], errs[n] = ex.Run(context.Background())
 			done <- n
 		}(n)
 	}
+	if then != nil {
+		then()
+	}
 	for range which {
 		<-done
 	}
 	return reports, errs
 }
+
+// life is how long a decision of the drill's policy is open.
+func (q *quorum) life() time.Duration { return q.pol.Custody.DecisionLife() }
 
 func (q *quorum) restored(kid string) string {
 	q.t.Helper()
@@ -408,7 +466,7 @@ func TestCustodians_TwoOfThreeFailOverWithACustodianLost(t *testing.T) {
 	chain := q.compromised()
 	writeModel(t, q.state, "weights planted by the intruder", 9, 9)
 
-	reports, errs := q.run(20*time.Second, 1, 3) // custodian two is lost with the primary
+	reports, errs := q.run(1, 3) // custodian two is lost with the primary
 	for n, rep := range reports {
 		must(t, errs[n])
 		if rep.Status != StatusRestored || rep.Genome == nil || rep.Genome.Generation != 1 || rep.Genome.KeyID != chain[1].KeyID {
@@ -447,34 +505,99 @@ func TestCustodians_TwoOfThreeFailOverWithACustodianLost(t *testing.T) {
 		}
 	}
 	// One policy serial performs one failover, for a custodian as for one authority.
-	if _, err := q.executor(1, time.Second); err == nil || !strings.Contains(err.Error(), "already carried out a failover") {
+	if _, err := q.executor(1); err == nil || !strings.Contains(err.Error(), "already carried out a failover") {
 		t.Fatalf("a second failover under the same serial: %v", err)
 	}
 }
 
 // One custodian alone releases its share, and nothing comes of it: the
-// standby holds one share, restores nothing and signs for nothing, and
-// the custodian's run ends failed on its record.
-func TestCustodians_OneAloneGivesNoKey(t *testing.T) {
+// standby holds one share, restores nothing and signs for nothing. The
+// custodian's decision runs out its life and is closed on its record, and
+// the standby is done with the share when the decision is: a second
+// custodian that decides by itself afterwards gives no key either — two
+// decisions that were not open at once are about two events. The policy
+// is spent by none of this: both are custodians still, and when they
+// decide together the two give the key (ADR 0042, decisions 5 and 6).
+func TestCustodians_OneAloneGivesNoKeyAndIsStillACustodian(t *testing.T) {
 	q := newQuorum(t, 1.5, -2)
 	chain := q.compromised()
-	reports, errs := q.run(400*time.Millisecond, 2)
-	if errs[0] == nil || reports[0].Status != StatusFailed || !strings.Contains(reports[0].Error, "custodian 2: no confirmed restore within 400ms") {
-		t.Fatalf("report %+v, err %v", reports[0], errs[0])
+	held := func() []uint32 {
+		var out []uint32
+		view, _ := q.receiver.CustodyView()
+		for _, k := range view.Keys {
+			if k.State != "collecting" {
+				t.Fatalf("the standby's view %+v", view)
+			}
+			for _, h := range k.Held {
+				out = append(out, h.Index)
+			}
+		}
+		return out
 	}
-	if len(reports[0].Custody.Released) != 1 || string(reports[0].Custody.Released[0]) != chain[1].KeyID {
-		t.Fatalf("released %v", reports[0].Custody.Released)
+	alone := func(i int) Report {
+		t.Helper()
+		reports, errs := q.runThen(func() {
+			q.until(fmt.Sprintf("custodian %d's release", i), func() bool { return len(held()) == 1 })
+			if got := held(); got[0] != uint32(i) {
+				t.Errorf("while custodian %d's decision is open the standby holds the shares of %v", i, got)
+			}
+			q.pass(q.life())
+		}, i)
+		want := fmt.Sprintf("custodian %d: no confirmed restore within 15m0s of the decision", i)
+		if errs[0] != nil || reports[0].Status != StatusNotCompleted || !strings.Contains(reports[0].Error, want) {
+			t.Fatalf("custodian %d alone: report %+v, err %v", i, reports[0], errs[0])
+		}
+		if len(reports[0].Custody.Released) != 1 || string(reports[0].Custody.Released[0]) != chain[1].KeyID {
+			t.Fatalf("released %v", reports[0].Custody.Released)
+		}
+		if entries, err := os.ReadDir(q.restores); err != nil || len(entries) != 0 {
+			t.Fatalf("the standby restored %v (%v)", entries, err)
+		}
+		if got := held(); len(got) != 0 {
+			t.Fatalf("with custodian %d's decision closed the standby still holds the shares of %v", i, got)
+		}
+		return reports[0]
 	}
-	if entries, err := os.ReadDir(q.restores); err != nil || len(entries) != 0 {
-		t.Fatalf("the standby restored %v (%v)", entries, err)
-	}
-	view, _ := q.receiver.CustodyView()
-	if len(view.Keys) != 1 || view.Keys[0].State != "collecting" || len(view.Keys[0].Held) != 1 || view.Keys[0].Held[0].Index != 2 {
-		t.Fatalf("the standby's view %+v", view)
-	}
-	got := q.custodians[1].audit.kinds()
-	if got[0] != audit_event.KindFailoverDecided || got[len(got)-1] != audit_event.KindKeyReleaseAuthorized {
+
+	first := alone(2)
+	c2 := q.custodians[1]
+	got := c2.audit.kinds()
+	if got[0] != audit_event.KindFailoverDecided || got[len(got)-2] != audit_event.KindKeyReleaseAuthorized || got[len(got)-1] != audit_event.KindFailoverNotCompleted {
 		t.Fatalf("audit %v", got)
+	}
+	var closed notCompletedPayload
+	must(t, json.Unmarshal(c2.audit.Events()[len(got)-1].Payload, &closed))
+	if closed.DecisionID != first.Decision.DecisionID || closed.Index != 2 || closed.PolicySerial != q.pol.Serial || closed.ClosedAt.Sub(closed.DecidedAt) < q.life() ||
+		!strings.Contains(closed.Reason, "no confirmed restore within 15m0s") {
+		t.Fatalf("the record that closes the decision: %+v", closed)
+	}
+	must(t, CheckNotSpent(q.pol, c2.audit.Events()))
+
+	// Custodian three decides by itself when custodian two's decision is
+	// closed: its share meets none at the standby.
+	alone(3)
+	must(t, CheckNotSpent(q.pol, q.custodians[2].audit.Events()))
+
+	// The primary is still silent. Custodian two decides again, on what it
+	// sees now, and this time custodian three decides with it.
+	reports, errs := q.run(2, 3)
+	for i, err := range errs {
+		if err != nil || reports[i].Status != StatusRestored || reports[i].Genome.KeyID != chain[1].KeyID || !*reports[i].Custody.ShareUsed {
+			t.Fatalf("custodian %d in the last act: %+v %v", []int{2, 3}[i], reports[i], err)
+		}
+	}
+	if reports[0].Decision.DecisionID == first.Decision.DecisionID || reports[0].Custody.TakenUp {
+		t.Fatalf("custodian two's second decision is its first: %+v", reports[0].Decision)
+	}
+	if got := q.restored(chain[1].KeyID); got != "weights v2" {
+		t.Fatalf("restored %q", got)
+	}
+	kinds := kindsOf(c2)
+	if kinds[audit_event.KindFailoverDecided] != 2 || kinds[audit_event.KindFailoverNotCompleted] != 1 || kinds[audit_event.KindKeyReleaseAuthorized] != 2 || kinds[audit_event.KindCrossCloudRestoreCompleted] != 1 {
+		t.Fatalf("custodian two's log after its two decisions: %v", kinds)
+	}
+	if err := CheckNotSpent(q.pol, c2.audit.Events()); err == nil || !strings.Contains(err.Error(), "already carried out a failover") {
+		t.Fatalf("a policy whose restore custodian two confirmed: %v", err)
 	}
 }
 
@@ -485,7 +608,7 @@ func TestCustodians_OneAloneGivesNoKey(t *testing.T) {
 func TestCustodians_ThreeAliveOneShareIsNotNeeded(t *testing.T) {
 	q := newQuorum(t, 1.5, -2)
 	chain := q.compromised()
-	reports, errs := q.run(20*time.Second, 1, 2, 3)
+	reports, errs := q.run(1, 2, 3)
 	used := 0
 	for n, rep := range reports {
 		must(t, errs[n])
@@ -542,7 +665,7 @@ func TestCustodians_ACopyThatLostItsOldestRecordsTakesThemFromTheStandby(t *test
 	// generation 0 is the newest it holds whole.
 	must(t, os.Remove(filepath.Join(q.outbox, chain[1].Bundle)))
 
-	reports, errs := q.run(20*time.Second, 2, 3)
+	reports, errs := q.run(2, 3)
 	for i, err := range errs {
 		rep := reports[i]
 		if err != nil || rep.Status != StatusRestored || rep.Genome.Generation != 0 || rep.Genome.KeyID != chain[0].KeyID || !*rep.Custody.ShareUsed {
@@ -594,7 +717,7 @@ func TestCustodians_AFileThatDoesNotVerifyGivesWayToTheStandbys(t *testing.T) {
 			copyOutbox(t, q.outbox, spoiled)
 			spoil(t, spoiled, chain[0])
 			q.custodians[1].outbox, q.custodians[2].outbox = spoiled, whole
-			reports, errs := q.run(20*time.Second, 2, 3)
+			reports, errs := q.run(2, 3)
 			for i, err := range errs {
 				rep := reports[i]
 				if err != nil || rep.Status != StatusRestored || rep.Genome.KeyID != chain[0].KeyID || !*rep.Custody.ShareUsed {
@@ -650,9 +773,9 @@ func TestCustodians_ACopyThatIsBehindCatchesUpFromTheStandby(t *testing.T) {
 	<-results
 
 	// Its trigger is the heartbeat it last saw going silent.
-	ex2, err := q.executor(2, 20*time.Second)
+	ex2, err := q.executor(2)
 	must(t, err)
-	ex3, err := q.executor(3, 20*time.Second)
+	ex3, err := q.executor(3)
 	must(t, err)
 	reports := make(chan Report, 2)
 	for _, ex := range []*Executor{ex2, ex3} {
@@ -699,7 +822,12 @@ func TestCustodians_TheOperatorsStopAtTwoOfThreeStopsTheRelease(t *testing.T) {
 	for _, i := range []int{1, 2} {
 		q.custodians[i-1].stop = revocation.List{Serial: 2, StopAll: true, Reason: "incident review"}
 	}
-	reports, errs := q.run(400*time.Millisecond, 1, 2, 3)
+	// The third releases its share and waits for as long as its decision
+	// is open.
+	reports, errs := q.runThen(func() {
+		q.until("the release of the custodian the stop did not reach", func() bool { return q.did(3, audit_event.KindKeyReleaseAuthorized) })
+		q.pass(q.life())
+	}, 1, 2, 3)
 	for n := range []int{0, 1} {
 		if errs[n] == nil || reports[n].Status != StatusFailed || !strings.Contains(reports[n].Error, "operator stop") {
 			t.Fatalf("custodian %d under the stop: %+v, %v", n+1, reports[n], errs[n])
@@ -709,7 +837,7 @@ func TestCustodians_TheOperatorsStopAtTwoOfThreeStopsTheRelease(t *testing.T) {
 			t.Fatalf("custodian %d's audit %v", n+1, got)
 		}
 	}
-	if errs[2] == nil || !strings.Contains(reports[2].Error, "no confirmed restore") {
+	if errs[2] != nil || reports[2].Status != StatusNotCompleted || !strings.Contains(reports[2].Error, "no confirmed restore") {
 		t.Fatalf("the custodian the stop did not reach: %+v, %v", reports[2], errs[2])
 	}
 	if entries, err := os.ReadDir(q.restores); err != nil || len(entries) != 0 {
@@ -744,20 +872,27 @@ func TestCustodians_AShareThatDoesNotCheckIsReportedAndTheOthersGiveTheKey(t *te
 	}
 	q.custodians[1].outbox = spoiled
 
-	reports, errs := q.run(2*time.Second, 1, 2, 3)
+	// The two whose shares check restore; the third has nothing to wait
+	// for but the end of its decision.
+	reports, errs := q.runThen(func() {
+		q.until("the restore by the two whose shares check", func() bool {
+			return q.did(1, audit_event.KindCrossCloudRestoreCompleted) && q.did(3, audit_event.KindCrossCloudRestoreCompleted) && q.did(2, audit_event.KindKeyReleaseDenied)
+		})
+		q.pass(q.life())
+	}, 1, 2, 3)
 	for _, n := range []int{0, 2} {
 		must(t, errs[n])
 		if reports[n].Status != StatusRestored || !*reports[n].Custody.ShareUsed || reports[n].Genome.KeyID != chain[1].KeyID {
 			t.Fatalf("report %+v", reports[n])
 		}
 	}
-	if errs[1] == nil || reports[1].Status != StatusFailed || !strings.Contains(reports[1].Error, "does not vouch for key "+chain[1].KeyID) || len(reports[1].Custody.Released) != 0 {
+	if errs[1] != nil || reports[1].Status != StatusNotCompleted || !strings.Contains(reports[1].Error, "does not vouch for key "+chain[1].KeyID) || len(reports[1].Custody.Released) != 0 {
 		t.Fatalf("the custodian with the spoiled share: %+v, %v", reports[1], errs[1])
 	}
 	kinds := q.custodians[1].audit.kinds()
 	if fmt.Sprint(kinds) != fmt.Sprint([]audit_event.Kind{audit_event.KindFailoverDecided, audit_event.KindCrossCloudHandshakeInitiated,
-		audit_event.KindCrossCloudAttestationVerified, audit_event.KindCustodyFault, audit_event.KindKeyReleaseDenied}) {
-		t.Fatalf("its audit log %v: one handshake, the fault, the refusal, and it does not come again for the same key", kinds)
+		audit_event.KindCrossCloudAttestationVerified, audit_event.KindCustodyFault, audit_event.KindKeyReleaseDenied, audit_event.KindFailoverNotCompleted}) {
+		t.Fatalf("its audit log %v: one handshake, the fault, the refusal — it does not come again for the same key — and the decision closed", kinds)
 	}
 	var fault custodyFaultPayload
 	for _, e := range q.custodians[1].audit.Events() {
@@ -774,7 +909,7 @@ func TestCustodians_AShareThatDoesNotCheckIsReportedAndTheOthersGiveTheKey(t *te
 // that names custodians.
 func TestCustodians_WhoMayCarryOutACustodyPolicy(t *testing.T) {
 	q := newQuorum(t)
-	ex, err := q.executor(2, time.Second)
+	ex, err := q.executor(2)
 	must(t, err)
 	if ex.me == nil || ex.me.Index != 2 {
 		t.Fatalf("custodian two is wired as %+v", ex.me)
@@ -785,12 +920,12 @@ func TestCustodians_WhoMayCarryOutACustodyPolicy(t *testing.T) {
 	must(t, err)
 	mine := q.custodians[0].escrow
 	q.custodians[0].escrow = stranger
-	if _, err := q.executor(1, time.Second); err == nil || !strings.Contains(err.Error(), "names 3 custodians, and this authority's escrow key") {
+	if _, err := q.executor(1); err == nil || !strings.Contains(err.Error(), "names 3 custodians, and this authority's escrow key") {
 		t.Fatalf("an authority that is no custodian: %v", err)
 	}
 	// A custodian's escrow key on an authority that signs under another's key.
 	q.custodians[0].escrow = q.custodians[1].escrow
-	if _, err := q.executor(1, time.Second); err == nil || !strings.Contains(err.Error(), `as custodian 2's, who signs under "custodian-2"; this authority signs under "custodian-1"`) {
+	if _, err := q.executor(1); err == nil || !strings.Contains(err.Error(), `as custodian 2's, who signs under "custodian-2"; this authority signs under "custodian-1"`) {
 		t.Fatalf("a custodian's escrow key under another's signing key: %v", err)
 	}
 	q.custodians[0].escrow = mine
@@ -812,7 +947,7 @@ func TestCustodians_WhoMayCarryOutACustodyPolicy(t *testing.T) {
 	p.Standby.Sentinel = &StandbySentinel{PublicKey: standbySentinel.Bytes, Measurements: p.Standby.Measurements, AttestorPublicKey: standbySentinel.Bytes}
 	q.pol, err = Sign(p, q.operator)
 	must(t, err)
-	ex, err = q.executor(2, time.Second)
+	ex, err = q.executor(2)
 	must(t, err)
 	if ex.me == nil || ex.me.Index != 2 || !ex.cfg.Policy.ContinuesChain() {
 		t.Fatalf("custodian two under a policy that names the standby's sentinel is wired as %+v", ex.me)

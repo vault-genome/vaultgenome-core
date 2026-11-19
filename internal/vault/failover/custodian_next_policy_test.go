@@ -57,7 +57,7 @@ func TestCustodians_UnderTheNextPolicyReleaseWhatWasDealtUnderTheOneBefore(t *te
 	if res := <-results; res.Outcome != sentinel.OutcomeCompromised {
 		t.Fatalf("sentinel %+v", res)
 	}
-	reports, errs := q.run(5*time.Second, 1, 3)
+	reports, errs := q.run(1, 3)
 	for i, err := range errs {
 		if err != nil || reports[i].Status != StatusRestored {
 			t.Fatalf("custodian %d under the next policy: %+v %v", []int{1, 3}[i], reports[i], err)
@@ -98,9 +98,15 @@ func TestCustodians_UnderAPolicyThatNamesAnotherMachineNothingOfTheOldIsReleased
 	if res := <-results; res.Outcome != sentinel.OutcomeCompromised {
 		t.Fatalf("sentinel %+v", res)
 	}
-	reports, errs := q.run(2*time.Second, 1, 3)
+	// Neither releases, and each closes its decision when its life is over.
+	reports, errs := q.runThen(func() {
+		q.until("the refusals of both", func() bool {
+			return q.did(1, audit_event.KindKeyReleaseDenied) && q.did(3, audit_event.KindKeyReleaseDenied)
+		})
+		q.pass(q.life())
+	}, 1, 3)
 	for i, err := range errs {
-		if err == nil || reports[i].Status != StatusFailed || !strings.Contains(err.Error(), "the word beside it is not custodian 2's") {
+		if err != nil || reports[i].Status != StatusNotCompleted || !strings.Contains(reports[i].Error, "the word beside it is not custodian 2's") {
 			t.Fatalf("custodian %d under a policy with another machine in custodian 2's place: %+v %v", []int{1, 3}[i], reports[i], err)
 		}
 	}
@@ -227,7 +233,7 @@ func TestCustodians_AnotherMachineInACustodiansPlaceCostsOneGeneration(t *testin
 	if res := <-results; res.Outcome != sentinel.OutcomeCompromised {
 		t.Fatalf("sentinel %+v", res)
 	}
-	reports, errs := q.run(20*time.Second, 1, 3)
+	reports, errs := q.run(1, 3)
 	for i, err := range errs {
 		if err != nil || reports[i].Status != StatusRestored || reports[i].Genome == nil || reports[i].Genome.Generation != gen2.Generation {
 			t.Fatalf("custodian %d: %+v %v", []int{1, 3}[i], reports[i], err)

@@ -14,14 +14,16 @@
 #       Transport only: what a custodian releases, and to whom, rests on
 #       signatures and on the chips' reports, not on these.
 #
-#   operator.sh policy <dir> <acpctl> <tee kind> <gate> <silence>
+#   operator.sh policy <dir> <acpctl> <tee kind> <gate> <silence> [<decision life>]
 #       signs the failover policy from what the machines handed over, read
 #       from <dir>/in: custodian-{1,2,3}/identity.json, endpoint and place;
 #       standby/destination.json; primary/sentinel.pem and
 #       sentinel-identity.json. Three custodians, a threshold of two.
 #       When the standby handed over a sentinel of its own
 #       (standby/sentinel.pem and sentinel-identity.json), the policy
-#       names it: the standby goes on by itself after a restore.
+#       names it: the standby goes on by itself after a restore. With a
+#       decision life the policy says how long a custodian's decision is
+#       open; without one it is the policy's own fifteen minutes.
 #       Writes <dir>/failover.json and <dir>/failover-verify.txt, and —
 #       when the custodians handed over certificates for their answers —
 #       <dir>/word-cas.pem.
@@ -48,6 +50,7 @@ policy)
   KIND="${4:?the TEE kind of the machines}"
   GATE="${5:?the gate verdict the receipt must carry}"
   SILENCE="${6:?how long a silent heartbeat is a loss}"
+  LIFE="${7:-}"
   IN="$OP/in"
   PMEAS="$(j "$IN/primary/sentinel-identity.json" 'd["measurement_hex"]')"
   DEST="$(j "$IN/standby/destination.json" 'd["endpoint"]')"
@@ -76,6 +79,7 @@ policy)
     [ ! -s "$IN/custodian-$i/word.crt" ] || cat "$IN/custodian-$i/word.crt" >> "$OP/word-cas.pem"
   done
   [ -s "$OP/word-cas.pem" ] || rm -f "$OP/word-cas.pem"
+  [ -z "$LIFE" ] || args+=(--decision-life "$LIFE")
   "$ACPCTL" "${args[@]}" --out "$OP/failover.json" > "$OP/failover-issue.txt"
   "$ACPCTL" failover verify --in "$OP/failover.json" --pubkey "$OP/operator.pem" --kid operator-1 > "$OP/failover-verify.txt"
   ;;

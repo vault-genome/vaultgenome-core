@@ -55,6 +55,10 @@ const DefaultMaxKeysPerCustodian = 8
 // theirs.
 const DefaultHoldingEvery = time.Second
 
+// DefaultShareLife is the longest a destination keeps a share it has
+// taken when it is not told: the default life of a custodian's decision.
+const DefaultShareLife = 15 * time.Minute
+
 // Custody is the set of custodians a destination takes a genome key's
 // shares from, as the operator's failover policy names it.
 type Custody struct {
@@ -96,6 +100,17 @@ type Custody struct {
 	// HoldingEvery is the least time between two answers to one
 	// custodian; zero selects DefaultHoldingEvery.
 	HoldingEvery time.Duration
+	// ShareLife is the longest a share that was taken is kept while its
+	// key is not assembled: the life of a custodian's decision, as the
+	// policy names it (ADR 0042, decisions 5 and 6). A custodian releases
+	// only under an open decision, and its token says how long that
+	// decision stays open: the share is kept for that long, counted from
+	// this destination's answer to the token's handshake, and for no
+	// longer than ShareLife whatever the token says. So a key is assembled
+	// only from shares whose decisions are open at one moment, and
+	// decisions made at different times do not add up. Zero selects
+	// DefaultShareLife.
+	ShareLife time.Duration
 }
 
 // checked returns a copy of c that the Receiver keeps, or why c is not a
@@ -116,13 +131,18 @@ func (c *Custody) checked() (*Custody, error) {
 		return bad("MaxKeys must not be negative")
 	case c.HoldingEvery < 0:
 		return bad("HoldingEvery must not be negative")
+	case c.ShareLife < 0:
+		return bad("ShareLife must not be negative")
 	case c.Whole != nil && (c.PolicySerial == 0 || c.PolicySHA256 == "" || c.Sentinel == ""):
 		return bad("a destination that says what it holds whole says it under a policy: its serial, its digest and the sentinel it names")
 	}
 	out := &Custody{Threshold: c.Threshold, Custodians: make(map[ids.KeyID]uint32, len(c.Custodians)), MaxKeys: c.MaxKeys, Assembling: c.Assembling,
-		Whole: c.Whole, PolicySerial: c.PolicySerial, PolicySHA256: c.PolicySHA256, Sentinel: c.Sentinel, HoldingEvery: c.HoldingEvery}
+		Whole: c.Whole, PolicySerial: c.PolicySerial, PolicySHA256: c.PolicySHA256, Sentinel: c.Sentinel, HoldingEvery: c.HoldingEvery, ShareLife: c.ShareLife}
 	if out.MaxKeys == 0 {
 		out.MaxKeys = DefaultMaxKeysPerCustodian
+	}
+	if out.ShareLife == 0 {
+		out.ShareLife = DefaultShareLife
 	}
 	if out.HoldingEvery == 0 {
 		out.HoldingEvery = DefaultHoldingEvery
@@ -235,7 +255,9 @@ func (r *Receiver) name() (ids.KeyID, error) {
 	if r.custody == nil || r.custody.Assembling == nil {
 		return "", nil
 	}
+	now := r.clock.Now().UTC()
 	r.mu.Lock()
+	r.expireLocked(now)
 	for _, kid := range r.assembling {
 		if r.assemblies[kid].done != nil {
 			r.mu.Unlock()
@@ -283,12 +305,44 @@ type assembly struct {
 	done *receipt.Custody
 }
 
-// heldShare is a share that passed every check and waits for the others.
+// heldShare is a share that passed every check and waits for the others,
+// until the decision it was released under is closed.
 type heldShare struct {
 	sharing string
 	cm      keyshare.Commitments
 	raw     []byte // the share's encoding; zeroed when it is needed no longer
 	release receipt.Release
+	// until is when the custodian's decision is closed, by this
+	// destination's count (keptUntil).
+	until time.Time
+}
+
+// keptUntil is when a share that comes in token, under the handshake pk,
+// is done with here: when the custodian's decision it was released under
+// is closed. The token says how much of that decision was left when it
+// was made, and this destination answered the handshake before
+// that; counting from the answer, by its own clock, it is done with the
+// share no later than the custodian is done with the decision. No clock
+// of the custodian's is read, and none has to agree with this one. What a
+// token may claim is bounded by the life the policy gives a decision.
+func (r *Receiver) keptUntil(token krt.KeyReleaseToken, pk *pendingKey) time.Time {
+	return pk.answered.Add(min(time.Duration(token.DecisionOpenMillis)*time.Millisecond, r.custody.ShareLife)).UTC()
+}
+
+// expireLocked erases every share whose decision is closed: a later
+// decision of that custodian's brings the share again.
+func (r *Receiver) expireLocked(now time.Time) {
+	for _, a := range r.assemblies {
+		if a.done != nil || a.combining {
+			continue
+		}
+		for index, h := range a.held {
+			if !now.Before(h.until) {
+				zeroize(h.raw)
+				delete(a.held, index)
+			}
+		}
+	}
 }
 
 // opened is one entry of a token, opened and checked.
@@ -343,7 +397,18 @@ func (r *Receiver) takeShares(token krt.KeyReleaseToken, pk *pendingKey, custodi
 		DecisionID: string(token.DecisionID), RequestID: string(token.RequestID), TokenID: string(token.TokenID),
 	}
 
+	now := r.clock.Now().UTC()
+	until := r.keptUntil(token, pk)
 	r.mu.Lock()
+	r.expireLocked(now)
+	if !now.Before(until) {
+		// Checked, and of a decision that is closed by now: not a fault of
+		// the share, so nothing goes on record against the custodian.
+		r.mu.Unlock()
+		return 0, shared_errors.Operational(shared_errors.CodeResourceExhausted,
+			fmt.Sprintf("crosscloud.HandleKeyReleaseToken: the decision this token's shares were released under is closed by this destination's count (%s after its answer to the handshake; the token gave it %s more): the shares are not taken, and the custodian's next decision brings them again",
+				now.Sub(pk.answered).Round(time.Millisecond), time.Duration(token.DecisionOpenMillis)*time.Millisecond), nil)
+	}
 	for i, e := range entries {
 		if reason := r.placeableLocked(e, custodian); reason != "" {
 			r.mu.Unlock()
@@ -357,7 +422,14 @@ func (r *Receiver) takeShares(token krt.KeyReleaseToken, pk *pendingKey, custodi
 		if a.done != nil {
 			continue // the key is assembled already: checked, and not needed
 		}
-		a.held[custodian] = &heldShare{sharing: e.sharing, cm: e.cm, raw: append([]byte(nil), e.raw...), release: release}
+		// A custodian has one share of a key: its later release takes the
+		// place of its earlier one — it was started again, or its earlier
+		// decision ran out and this is its next — with the life of the
+		// decision it comes under.
+		if was, has := a.held[custodian]; has {
+			zeroize(was.raw)
+		}
+		a.held[custodian] = &heldShare{sharing: e.sharing, cm: e.cm, raw: append([]byte(nil), e.raw...), release: release, until: until}
 	}
 	r.mu.Unlock()
 
@@ -441,15 +513,9 @@ func (r *Receiver) placeableLocked(e opened, custodian uint32) string {
 		if a.done.Sharing != e.sharing {
 			return fmt.Sprintf("is of sharing %s; the key was assembled from sharing %s", short(e.sharing), short(a.done.Sharing))
 		}
-		for _, rel := range a.done.Releases {
-			if rel.Index == custodian {
-				return fmt.Sprintf("custodian %d's share of this key was taken already; a custodian has one", custodian)
-			}
-		}
+		// The custodian's share of the sharing the key was assembled from,
+		// come again or come late: checked, and not needed.
 		return ""
-	}
-	if _, has := a.held[custodian]; has {
-		return fmt.Sprintf("custodian %d's share of this key was taken already; a custodian has one", custodian)
 	}
 	if !a.touchedBy(custodian) {
 		if n := r.keysOfLocked(custodian); n >= r.custody.MaxKeys {
@@ -697,6 +763,10 @@ type HeldView struct {
 	Custodian string `json:"custodian"`
 	Sharing   string `json:"sharing"`
 	TokenID   string `json:"token_id"`
+	// KeptUntil is when the share is erased if the key is not assembled by
+	// then: when the decision it was released under is closed, by this
+	// destination's count.
+	KeptUntil time.Time `json:"kept_until"`
 }
 
 // CustodyView returns where the keys this destination takes in shares
@@ -706,7 +776,9 @@ func (r *Receiver) CustodyView() (view CustodyView, ok bool) {
 	if r.custody == nil {
 		return CustodyView{}, false
 	}
+	now := r.clock.Now().UTC()
 	r.mu.Lock()
+	r.expireLocked(now)
 	defer r.mu.Unlock()
 	view = CustodyView{Threshold: r.custody.Threshold, Assembling: string(r.named), Keys: []AssemblyView{}}
 	for kid, index := range r.custody.Custodians {
@@ -718,7 +790,7 @@ func (r *Receiver) CustodyView() (view CustodyView, ok bool) {
 		v := AssemblyView{KeyID: string(kid), State: "collecting", Refused: append([]receipt.RefusedShare(nil), a.refused...)}
 		for _, index := range sortedIndices(a.held) {
 			h := a.held[index]
-			v.Held = append(v.Held, HeldView{Index: index, Custodian: h.release.Custodian, Sharing: h.sharing, TokenID: h.release.TokenID})
+			v.Held = append(v.Held, HeldView{Index: index, Custodian: h.release.Custodian, Sharing: h.sharing, TokenID: h.release.TokenID, KeptUntil: h.until})
 		}
 		if a.done != nil {
 			v.State, v.Custody = "assembled", cloneCustody(a.done)

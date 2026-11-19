@@ -6,10 +6,12 @@ package failover
 import (
 	"bytes"
 	"encoding/hex"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
@@ -194,4 +196,32 @@ func TestPolicyGivesTheSentinelItsCustodians(t *testing.T) {
 			t.Fatalf("retain_generations %d: %v", n, err)
 		}
 	}
+
+	// decision_seconds: how long a custodian's decision is open (decision
+	// 5), said or not, and held to its bounds. A policy that does not say
+	// is the policy it was, to the byte.
+	if p.Custody.DecisionLife() != DefaultDecisionLife || strings.Contains(string(mustJSON(t, p)), "decision_seconds") {
+		t.Fatalf("a policy that does not say: a decision is open for %s", p.Custody.DecisionLife())
+	}
+	said = v3Policy(t, sentinelKey)
+	said.Custody.DecisionSeconds = 180
+	signed, err = Sign(said, key)
+	must(t, err)
+	if signed.Custody.DecisionLife() != 3*time.Minute || !strings.Contains(string(mustJSON(t, signed)), `"decision_seconds":180`) {
+		t.Fatalf("decision life %s", signed.Custody.DecisionLife())
+	}
+	for _, n := range []int64{-1, int64(MaxDecisionLife/time.Second) + 1} {
+		bad := v3Policy(t, sentinelKey)
+		bad.Custody.DecisionSeconds = n
+		if _, err := Sign(bad, key); err == nil || !strings.Contains(err.Error(), "decision_seconds") {
+			t.Fatalf("decision_seconds %d: %v", n, err)
+		}
+	}
+}
+
+func mustJSON(t *testing.T, v any) []byte {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	must(t, err)
+	return raw
 }

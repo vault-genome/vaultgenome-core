@@ -88,7 +88,7 @@ func (q *quorum) failedOver(side *standbySide, which ...int) (map[int]*Executor,
 	}
 	done := make(chan result, len(which))
 	for _, i := range which {
-		ex, err := q.executorWith(i, 20*time.Second, func(cfg *Config) { cfg.StandbyOutbox, cfg.StandbySentinel = side.outbox, side.verifier })
+		ex, err := q.executorWith(i, func(cfg *Config) { cfg.StandbyOutbox, cfg.StandbySentinel = side.outbox, side.verifier })
 		must(q.t, err)
 		exs[i] = ex
 		go func(i int) {
@@ -555,16 +555,16 @@ func TestCustodians_StartedAgainAndATriggerOnTheStandby(t *testing.T) {
 
 	// A new executor under the same policy is refused, as before: the
 	// policy is spent. What is left is to go on.
-	if _, err := q.executorWith(1, time.Second, going); err == nil || !strings.Contains(err.Error(), "already carried out a failover") {
+	if _, err := q.executorWith(1, going); err == nil || !strings.Contains(err.Error(), "already carried out a failover") {
 		t.Fatalf("a second failover under the same serial: %v", err)
 	}
 	// Without the standby's outbox there is nothing to go on with.
-	if _, _, err := Resume(q.config(1, time.Second, nil)); err == nil || !strings.Contains(err.Error(), "the standby's outbox and a verifier for its TEE are required") {
+	if _, _, err := Resume(q.config(1, nil)); err == nil || !strings.Contains(err.Error(), "the standby's outbox and a verifier for its TEE are required") {
 		t.Fatalf("resumed without the standby's outbox: %v", err)
 	}
 	resumed := map[int]*Executor{}
 	for _, i := range []int{1, 3} {
-		ex, pr, err := Resume(q.config(i, time.Second, going))
+		ex, pr, err := Resume(q.config(i, going))
 		must(t, err)
 		if ex.me == nil || int(ex.me.Index) != i || !pr.Spent() || pr.DecisionID != reports[i].Decision.DecisionID || pr.Released == nil ||
 			pr.Released.Generation != 1 || pr.Released.BundleSHA256 != chain[1].BundleSHA256 || pr.Continued != nil {
@@ -573,7 +573,7 @@ func TestCustodians_StartedAgainAndATriggerOnTheStandby(t *testing.T) {
 		resumed[i] = ex
 	}
 	// The custodian that carried nothing out has nothing to go on with.
-	if _, _, err := Resume(q.config(2, time.Second, going)); err == nil || !strings.Contains(err.Error(), "has not carried out a failover") {
+	if _, _, err := Resume(q.config(2, going)); err == nil || !strings.Contains(err.Error(), "has not carried out a failover") {
 		t.Fatalf("the custodian that was lost resumed: %v", err)
 	}
 
@@ -653,15 +653,49 @@ func TestReadProgress_ACustodiansDecisionNamesNoGeneration(t *testing.T) {
 	decided := eventOf(t, 1, audit_event.KindFailoverDecided, decidedPayload{Decision: DecisionFailover, PolicySerial: q.pol.Serial, PolicySHA256: q.pol.Digest(), DecisionID: "dec-9"})
 	restored := eventOf(t, 2, audit_event.KindCrossCloudRestoreCompleted, restoredPayload{"dec-9", 4, bundleB, t0})
 
+	// Decided, and no restore confirmed: the decision is open, and the
+	// policy is not spent by it (decision 5).
 	pr, err := ReadProgress(q.pol, []audit_event.AuditEvent{decided})
 	must(t, err)
-	if !pr.Spent() || pr.Released != nil {
+	if pr.Spent() || pr.Released != nil || pr.Open == nil || pr.Open.DecisionID != "dec-9" {
 		t.Fatalf("decided, not yet restored: %+v", pr)
 	}
+	must(t, CheckNotSpent(q.pol, []audit_event.AuditEvent{decided}))
 	pr, err = ReadProgress(q.pol, []audit_event.AuditEvent{decided, restored, restored})
 	must(t, err)
-	if pr.Released == nil || pr.Released.Generation != 4 || pr.Released.BundleSHA256 != bundleB || !pr.Released.RestoredAt.Equal(t0) {
-		t.Fatalf("restored: %+v", pr.Released)
+	if !pr.Spent() || pr.Open != nil || pr.DecisionID != "dec-9" || pr.Released == nil || pr.Released.Generation != 4 || pr.Released.BundleSHA256 != bundleB || !pr.Released.RestoredAt.Equal(t0) {
+		t.Fatalf("restored: %+v", pr)
+	}
+	if err := CheckNotSpent(q.pol, []audit_event.AuditEvent{decided, restored}); err == nil || !strings.Contains(err.Error(), "already carried out a failover (decision dec-9)") {
+		t.Fatalf("a policy whose restore this custodian confirmed: %v", err)
+	}
+
+	// A decision that ran out its life is closed by a record of its own,
+	// and the custodian may decide again: the second is open, the first is
+	// not. Two open at once are not a log this code wrote.
+	closed := eventOf(t, 2, audit_event.KindFailoverNotCompleted, notCompletedPayload{DecisionID: "dec-9", PolicySerial: q.pol.Serial, PolicySHA256: q.pol.Digest(), Index: 1, Reason: "no confirmed restore", DecidedAt: t0, ClosedAt: t0})
+	pr, err = ReadProgress(q.pol, []audit_event.AuditEvent{decided, closed})
+	must(t, err)
+	if pr.Spent() || pr.Open != nil {
+		t.Fatalf("a decision closed on the record: %+v", pr)
+	}
+	second := eventOf(t, 3, audit_event.KindFailoverDecided, decidedPayload{Decision: DecisionFailover, PolicySerial: q.pol.Serial, PolicySHA256: q.pol.Digest(), DecisionID: "dec-10", DecidedAt: t0.Add(time.Hour)})
+	pr, err = ReadProgress(q.pol, []audit_event.AuditEvent{decided, closed, second})
+	must(t, err)
+	if pr.Spent() || pr.Open == nil || pr.Open.DecisionID != "dec-10" || !pr.Open.DecidedAt.Equal(t0.Add(time.Hour)) {
+		t.Fatalf("a second decision after the first was closed: %+v", pr)
+	}
+	later := eventOf(t, 4, audit_event.KindCrossCloudRestoreCompleted, restoredPayload{"dec-10", 4, bundleB, t0})
+	pr, err = ReadProgress(q.pol, []audit_event.AuditEvent{decided, closed, second, later})
+	must(t, err)
+	if !pr.Spent() || pr.DecisionID != "dec-10" || pr.Open != nil {
+		t.Fatalf("the second decision's restore confirmed: %+v", pr)
+	}
+	if _, err := ReadProgress(q.pol, []audit_event.AuditEvent{decided, second}); err == nil || !strings.Contains(err.Error(), "two open decisions under policy serial") {
+		t.Fatalf("two decisions open at once: %v", err)
+	}
+	if _, err := ReadProgress(q.pol, []audit_event.AuditEvent{decided, restored, closed, second, later}); err == nil || !strings.Contains(err.Error(), "two failovers carried out under policy serial") {
+		t.Fatalf("two restores confirmed under two decisions: %v", err)
 	}
 	for name, second := range map[string]restoredPayload{
 		"another generation": {"dec-9", 5, bundleB, t0},

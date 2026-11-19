@@ -302,7 +302,7 @@ func TestFailover_IssueVerifyWithCustodians(t *testing.T) {
 	code, stdout, stderr = runCmd(failoverRun, "verify", "--in", policy, "--pubkey", opPub, "--kid", "operator-1")
 	require.Equal(t, 0, code, stderr)
 	for _, want := range []string{
-		"custody:          any 2 of 3 custodians release a genome key; a reserve of 2; each keeps its shares of the 2 newest generations (ADR 0042)",
+		"custody:          any 2 of 3 custodians release a genome key; a reserve of 2; each keeps its shares of the 2 newest generations; a decision is open for 15m0s (ADR 0042)",
 		"    custodian 1:    c1 (ed25519), escrow key " + printed.Tag + " (",
 		"), simulated, measurements " + strings.Repeat("7c", 32) + ", place site-1, https://c1.example:8443",
 		"    custodian 3:    c3 (ed25519)",
@@ -311,6 +311,20 @@ func TestFailover_IssueVerifyWithCustodians(t *testing.T) {
 	} {
 		require.Contains(t, stdout, want)
 	}
+
+	// How long a custodian's decision is open is the operator's to say.
+	lived := filepath.Join(dir, "lived.json")
+	code, _, stderr = runCmd(failoverRun, append(replace(with(custody...), policy, lived), "--decision-life", "3m")...)
+	require.Equal(t, 0, code, stderr)
+	code, stdout, stderr = runCmd(failoverRun, "verify", "--in", lived, "--pubkey", opPub, "--kid", "operator-1")
+	require.Equal(t, 0, code, stderr)
+	require.Contains(t, stdout, "each keeps its shares of the 2 newest generations; a decision is open for 3m0s (ADR 0042)")
+	raw, err = os.ReadFile(lived)
+	require.NoError(t, err)
+	require.Contains(t, string(raw), `"decision_seconds": 180`)
+	raw, err = os.ReadFile(policy)
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "decision_seconds", "a policy that does not say carries no such field")
 
 	// A policy without custodians says so.
 	plain := filepath.Join(dir, "plain.json")
@@ -334,21 +348,24 @@ func TestFailover_IssueVerifyWithCustodians(t *testing.T) {
 		code int
 		want string
 	}{
-		"custodians without a threshold": {with(two...), 2, "--custodian needs --threshold"},
-		"a threshold without custodians": {with("--threshold", "2"), 2, "--threshold, --reserve and --retain-generations go with the custodians"},
-		"a reserve without custodians":   {with("--reserve", c("r1", "spare-1")), 2, "--threshold, --reserve and --retain-generations go with the custodians"},
-		"no place":                       {with("--threshold", "2", "--custodian", "identity="+ids["c1"]+",endpoint=https://c1.example"), 2, "--custodian 1: "},
-		"an unknown part":                {with("--threshold", "2", "--custodian", c("c1", "site-1")+",rack=7"), 2, `"rack" is not one of identity, endpoint, place`},
-		"a part twice":                   {with("--threshold", "2", "--custodian", c("c1", "site-1")+",place=site-9"), 2, "place is given twice"},
-		"a part without a value":         {with("--threshold", "2", "--custodian", "identity="+ids["c1"]+",endpoint=,place=site-1"), 2, "want identity=FILE,endpoint=URL,place=NAME"},
-		"no identity file":               {with("--threshold", "2", "--custodian", c("c1", "site-1"), "--custodian", named(filepath.Join(dir, "absent.json"), "https://x.example", "site-2")), 2, "--custodian 2: "},
-		"an identity that is not one":    {with("--threshold", "2", "--custodian", named(notJSON, "https://x.example", "site-1")), 2, "not what `sagvd identity` prints"},
-		"a host without an escrow key":   {with("--threshold", "2", "--custodian", named(noEscrow, "https://x.example", "site-1")), 2, "the host has no escrow key yet"},
-		"a host without a signing key":   {with("--threshold", "2", "--custodian", named(noSigning, "https://x.example", "site-1")), 2, "no signing key"},
-		"a host without a measurement":   {with("--threshold", "2", "--custodian", named(noTEE, "https://x.example", "site-1")), 2, "no TEE and measurement"},
-		"a simulated TEE without a key":  {with("--threshold", "2", "--custodian", named(noAttestor, "https://x.example", "site-1")), 2, "pinned by its attestation key"},
-		"a signing key that is none":     {with("--threshold", "2", "--custodian", named(badKey, "https://x.example", "site-1")), 2, "authority_public_key_pem"},
-		"a reserve machine that is none": {with(append(append([]string{"--threshold", "2"}, two...), "--reserve", named(noEscrow, "https://x.example", "spare-1"))...), 2, "--reserve 1: "},
+		"custodians without a threshold":     {with(two...), 2, "--custodian needs --threshold"},
+		"a threshold without custodians":     {with("--threshold", "2"), 2, "--threshold, --reserve, --retain-generations and --decision-life go with the custodians"},
+		"a reserve without custodians":       {with("--reserve", c("r1", "spare-1")), 2, "--threshold, --reserve, --retain-generations and --decision-life go with the custodians"},
+		"a decision life without custodians": {with("--decision-life", "3m"), 2, "--decision-life go with the custodians"},
+		"a decision life of half a second":   {with(append(two, "--custodian", c("c3", "site-3"), "--threshold", "2", "--decision-life", "1500ms")...), 2, "--decision-life 1.5s: a whole number of seconds"},
+		"a decision life of two days":        {with(append(two, "--custodian", c("c3", "site-3"), "--threshold", "2", "--decision-life", "48h")...), 1, "decision_seconds 172800"},
+		"no place":                           {with("--threshold", "2", "--custodian", "identity="+ids["c1"]+",endpoint=https://c1.example"), 2, "--custodian 1: "},
+		"an unknown part":                    {with("--threshold", "2", "--custodian", c("c1", "site-1")+",rack=7"), 2, `"rack" is not one of identity, endpoint, place`},
+		"a part twice":                       {with("--threshold", "2", "--custodian", c("c1", "site-1")+",place=site-9"), 2, "place is given twice"},
+		"a part without a value":             {with("--threshold", "2", "--custodian", "identity="+ids["c1"]+",endpoint=,place=site-1"), 2, "want identity=FILE,endpoint=URL,place=NAME"},
+		"no identity file":                   {with("--threshold", "2", "--custodian", c("c1", "site-1"), "--custodian", named(filepath.Join(dir, "absent.json"), "https://x.example", "site-2")), 2, "--custodian 2: "},
+		"an identity that is not one":        {with("--threshold", "2", "--custodian", named(notJSON, "https://x.example", "site-1")), 2, "not what `sagvd identity` prints"},
+		"a host without an escrow key":       {with("--threshold", "2", "--custodian", named(noEscrow, "https://x.example", "site-1")), 2, "the host has no escrow key yet"},
+		"a host without a signing key":       {with("--threshold", "2", "--custodian", named(noSigning, "https://x.example", "site-1")), 2, "no signing key"},
+		"a host without a measurement":       {with("--threshold", "2", "--custodian", named(noTEE, "https://x.example", "site-1")), 2, "no TEE and measurement"},
+		"a simulated TEE without a key":      {with("--threshold", "2", "--custodian", named(noAttestor, "https://x.example", "site-1")), 2, "pinned by its attestation key"},
+		"a signing key that is none":         {with("--threshold", "2", "--custodian", named(badKey, "https://x.example", "site-1")), 2, "authority_public_key_pem"},
+		"a reserve machine that is none":     {with(append(append([]string{"--threshold", "2"}, two...), "--reserve", named(noEscrow, "https://x.example", "spare-1"))...), 2, "--reserve 1: "},
 
 		// What a set of custodians must be is the policy's to say, when it is signed.
 		"a threshold of one":          {with(append([]string{"--threshold", "1"}, two...)...), 1, "the threshold is at least 2"},

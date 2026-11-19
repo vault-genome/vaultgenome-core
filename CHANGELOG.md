@@ -146,6 +146,51 @@ given release can still open.
   an older generation, where one refusal that is enough, or a refusal bound
   to no handshake, can. The last of these models is a smaller one than its
   base — the whole does not finish in the tool — and says so.
+- **A custodian's decision has a life, and no decision takes a custodian
+  out of service** (ADR 0042, decisions 5 and 6). Until now a custodian
+  that had decided was spent for its policy whatever came of the decision.
+  One that saw a failure alone, or whose process was restarted in the
+  seconds between its decision and the standby's receipt, refused to
+  start again until the operator signed a new policy. And a share
+  released under a decision that came to nothing waited at the standby
+  without end: two custodians who each lost sight of the primary once,
+  days apart, gave the key. Now the policy says how long a decision is
+  open (`acpctl failover issue --decision-life`, `custody.decision_seconds`;
+  fifteen minutes unless it says otherwise), and:
+  - A custodian carries its decision out for that long. One that is
+    started again goes on with the decision its own log holds: it
+    confirms the standby's receipt by the release that log records, and
+    releases its share again only on a failure it sees then. Stopped
+    while its decision is open, `sagvd failover` exits 0 with
+    `"status": "stopped"`.
+  - A decision that runs out with no restore confirmed is closed on the
+    record (`FAILOVER_NOT_COMPLETED`; `"status": "not_completed"` in the
+    report). The command does not end: the custodian tends its shares
+    and watches again, and a failure it still sees is a new decision.
+    What spends the policy for a custodian is a restore it confirmed.
+  - The standby keeps a share only while its decision is open. A token
+    of shares says how much of the decision is left (`decision_open_ms`,
+    under the custodian's signature), and the standby counts that from
+    its own answer to the handshake, by its own clock, for no longer
+    than the policy's life. A key is assembled only while the decisions
+    of as many custodians as give it are open at once. A later release
+    of the same custodian takes the place of its earlier one.
+  - A receipt may name an earlier release of the same custodian: it
+    released again after a restart, or the standby had the key and took
+    longer to restore than a decision lives. It is confirmed by that
+    release when both decisions are about one alarm, by the sentinel's
+    own clock, and recorded under the decision that is open. A restore
+    the standby made on an earlier alarm is refused, and moving to that
+    standby takes a new policy.
+  - A standby that was started again is brought the share anew, at a
+    pace that doubles: what says the share is not there is not attested.
+  - `sagvd failover` as a custodian takes no `-confirm-wait`, and says
+    so: how long it waits is the policy's.
+
+  Seen on the release binaries (`test/integration`): one custodian alone,
+  whose decision runs out, and then two; a custodian killed between its
+  decision and the receipt and started again. Found by reading the code
+  of step 9a; no release carried the defect.
 - **What was sealed under one policy is released under the operator's
   next** (ADR 0042, decision 4). Until now a custodian held the word
   beside a share to the policy it was itself running under, so once the
@@ -188,9 +233,7 @@ given release can still open.
   destruction could rest on, until the next policy names one. A custodian
   started again after the confirmed restore takes all of this up from its
   own log. Seen on the release binaries (`test/integration`), with the
-  chain moved a second time under the operator's next policy. Not yet:
-  a custodian started again between its decision and the confirmed
-  restore refuses to start (`docs/operator/07_failover.md`, §5).
+  chain moved a second time under the operator's next policy.
 - **The chain a standby continues under custodians, modelled before it
   is built** (ADR 0042, step 9a; ADR 0041): eleven more models and
   fifty-five verdicts (`formal/README.md`, part seven; the recorded run
@@ -417,12 +460,12 @@ given release can still open.
   as before: every receipt recorded on hardware reads and is written
   again to the bytes its chip signed.
 
-- **Audit schema v11:** six kinds added, a custodian's log
+- **Audit schema v11:** seven kinds added, a custodian's log
   ([ADR 0042](docs/adr/0042-the-authority-is-a-set-of-custodians.md)):
   `KEY_SHARE_HELD`, `KEY_SHARE_DESTROYED`, `CUSTODY_FAULT`,
-  `CUSTODIAN_LOST`, `KEY_SHARES_REDEALT` and `CUSTODY_SET_CHANGED`. No
-  field changed. A v10 reader refuses a v11 event; a v11 reader verifies
-  every earlier event as it did.
+  `CUSTODIAN_LOST`, `KEY_SHARES_REDEALT`, `CUSTODY_SET_CHANGED` and
+  `FAILOVER_NOT_COMPLETED`. No field changed. A v10 reader refuses a v11
+  event; a v11 reader verifies every earlier event as it did.
 
 - **A failover policy can name the standby's own sentinel, and the
   authority then records the chain the standby continues**

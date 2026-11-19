@@ -14,7 +14,10 @@
 #
 #   dry-run.sh            the acceptance: the primary and custodian 1 lost at once,
 #                         and the standby goes on by itself after the restore
-#   dry-run.sh alone      the primary and custodians 1 and 2 lost: one custodian gives no key
+#   dry-run.sh alone      the primary and custodian 1 lost, custodian 2 away: custodian 3
+#                         alone gives no key and is a custodian still; killed in the
+#                         middle of a failover it goes on, and with custodian 2 back
+#                         the two give the key
 #   dry-run.sh behind     a standby two generations behind, and a custodian
 #                         whose copy of the outbox has lost its oldest record
 #
@@ -74,7 +77,10 @@ log "== 1. the operator: its key, a stop list that stops nothing, the deployment
 bash "$HERE/operator.sh" keys "$OP" "$BIN/acpctl" "$BIN/keygen"
 for f in operator.pem stop.json; do put "$OP/$f" "handoff/operator/$f"; done
 for f in server.crt server.key ca.crt xcc_token client.crt client.key; do put "$OP/transport/$f" "handoff/operator/transport/$f"; done
-LOST_WITH=1; [ "$MODE" != alone ] || LOST_WITH="1 2"
+LOST_WITH=1; LEFT="2 3"
+# How long a custodian's decision is open (run.sh): thirty seconds here in
+# the run with one custodian alone, the policy's own fifteen minutes else.
+LIFE=""; [ "$MODE" != alone ] || LIFE=30s
 say handoff/lost-with-the-primary "$LOST_WITH"
 
 log "== 2. the five machines, each in a directory of its own"
@@ -107,7 +113,7 @@ if [ "$MODE" = quorum ]; then
   cp "$SHARE/handoff/standby/sentinel.pem" "$SHARE/handoff/standby/sentinel-identity.json" "$OP/in/standby/"
 fi
 cp "$SHARE/handoff/primary/sentinel.pem" "$SHARE/handoff/primary/sentinel-identity.json" "$OP/in/primary/"
-bash "$HERE/operator.sh" policy "$OP" "$BIN/acpctl" simulated EXACT 4s
+bash "$HERE/operator.sh" policy "$OP" "$BIN/acpctl" simulated EXACT 4s "$LIFE"
 put "$OP/failover.json" handoff/operator/failover.json
 mkdir -p "$EVIDENCE/operator" && cp "$OP/failover.json" "$OP/failover-verify.txt" "$OP/operator.pem" "$OP/stop.json" "$EVIDENCE/operator/"
 
@@ -145,12 +151,16 @@ fi
 for i in 1 2 3; do log "   custodian $i: $(cat "$SHARE/progress/custodian-$i.txt" 2>/dev/null)"; done
 
 log "== 6. the primary is lost, and with it custodian(s) $LOST_WITH — at the same moment"
+if [ "$MODE" = alone ]; then
+  log "   before that custodian 2 goes away: its sagvd failover is stopped"
+  say handoff/away now
+  wait_obj progress/custodian-2-away 30 "custodian 2 to be away"
+fi
 say handoff/lose-now now
 wait_obj out/primary/DONE 30 "the primary's record"
 for i in $LOST_WITH; do wait_obj "out/custodian-$i/LOST" 30 "custodian $i's record"; done
 
 log "== 7. what the custodians that are left do, each by itself"
-LEFT="2 3"; [ "$MODE" != alone ] || LEFT=3
 if [ "$MODE" = quorum ]; then
   log "   and after the restore: the standby goes on by itself, and each custodian records the chain it continues"
   for i in $LEFT; do wait_obj "progress/custodian-$i-continued" 120 "custodian $i to record the chain the standby continues"; done
@@ -158,6 +168,16 @@ if [ "$MODE" = quorum ]; then
   for i in $LEFT; do log "   custodian $i: $(cat "$SHARE/progress/custodian-$i.txt" 2>/dev/null)"; done
   say handoff/wrap-up now
   for i in $LEFT; do wait_obj "out/custodian-$i/DONE" 60 "custodian $i to finish"; done
+elif [ "$MODE" = alone ]; then
+  log "   act one: custodian 3 alone. It decides and releases its share; its decision runs out its life ($LIFE), and it is a custodian still"
+  wait_obj progress/custodian-3-act-one 120 "custodian 3's decision to run out"
+  wait_obj progress/standby-act-one 30 "the standby to say what it holds"
+  log "   act two: custodian 3 is killed in the middle of a failover and started again, and custodian 2 comes back"
+  say handoff/act-two now
+  wait_obj progress/custodian-3-killed 120 "custodian 3 to be killed with its decision open, and started again"
+  say handoff/back now
+  for i in $LEFT; do wait_obj "out/custodian-$i/DONE" 120 "custodian $i to finish"; done
+  say handoff/wrap-up now
 else
   for i in $LEFT; do wait_obj "out/custodian-$i/DONE" 120 "custodian $i to finish"; done
   say handoff/wrap-up now

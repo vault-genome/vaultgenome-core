@@ -134,7 +134,7 @@ func TestAuditEvent_AllKindsAreValidated(t *testing.T) {
 		// The chain a standby continues after a failover (SchemaVersion 10). See ADR 0041.
 		KindChainContinued,
 		// A custodian's log (SchemaVersion 11). See ADR 0042.
-		KindKeyShareHeld, KindKeyShareDestroyed, KindCustodyFault,
+		KindKeyShareHeld, KindKeyShareDestroyed, KindCustodyFault, KindFailoverNotCompleted,
 		KindCustodianLost, KindKeySharesRedealt, KindCustodySetChanged,
 	}
 	require.Len(t, all, len(validKinds), "every kind the validator knows is in this list")

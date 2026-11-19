@@ -408,7 +408,7 @@ func TestKeeper_HoldsSaysAndDestroys(t *testing.T) {
 	if res := <-results; res.Outcome != sentinel.OutcomeCompromised {
 		t.Fatalf("sentinel %+v", res)
 	}
-	reports, errs := q.run(20*time.Second, 1, 3)
+	reports, errs := q.run(1, 3)
 	for i, err := range errs {
 		if err != nil || reports[i].Status != StatusRestored {
 			t.Fatalf("custodian %d: %+v %v", []int{1, 3}[i], reports[i], err)

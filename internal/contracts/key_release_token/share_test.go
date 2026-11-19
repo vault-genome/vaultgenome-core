@@ -16,10 +16,12 @@ import (
 )
 
 // shareFixture is a token of one share: custodian 2's share of a genome
-// key, of a sharing two shares give back.
+// key, of a sharing two shares give back, released under a decision that
+// stays open ten more minutes.
 func shareFixture() KeyReleaseToken {
 	tok := validFixture()
 	tok.SchemaVersion = SchemaVersionShares
+	tok.DecisionOpenMillis = 600_000
 	tok.Wrapped = []WrappedKey{{
 		KeyID:      ids.KeyID("genome-aaaaaaaaaaaa-g7-bbbbbbbbbbbb"),
 		Purpose:    PurposeSealingShare,
@@ -52,6 +54,7 @@ func TestKeyReleaseToken_ATokenOfKeysIsWhatItWas(t *testing.T) {
 	sum = sha256.Sum256(raw)
 	require.Equal(t, "0a0f22b5765fa070899b8d997f8a07696b43e45bcf2fb6c1bf70211fe8dce9b0", hex.EncodeToString(sum[:]), "the bytes on the wire")
 	require.NotContains(t, string(raw), `"share"`)
+	require.NotContains(t, string(raw), `"decision_open_ms"`)
 }
 
 // A token of shares validates, travels as JSON and comes back the same,
@@ -84,6 +87,12 @@ func TestKeyReleaseToken_ATokenOfShares(t *testing.T) {
 		require.NoError(t, err, name)
 		require.NotEqual(t, base, cb, "%s is under the signature", name)
 	}
+	// How long the decision stays open is under the signature too.
+	longer := shareFixture()
+	longer.DecisionOpenMillis++
+	cb, err := longer.CanonicalBytes()
+	require.NoError(t, err)
+	require.NotEqual(t, base, cb, "what is left of the decision is under the signature")
 
 	// One custodian's shares of two keys in one token: of two generations.
 	two := shareFixture()
@@ -141,6 +150,12 @@ func TestKeyReleaseToken_ShareRefusals(t *testing.T) {
 			second.Share = &share
 			tok.Wrapped = append(tok.Wrapped, second)
 		}, shared_errors.CodeCrossFieldInconsistent, "is a second share of key"},
+		"nothing left of the decision":          {func(tok *KeyReleaseToken) { tok.DecisionOpenMillis = 0 }, shared_errors.CodeFieldValueInvalid, "decision_open_ms must be 1 to 86400000 in a token of shares"},
+		"a decision open for less than nothing": {func(tok *KeyReleaseToken) { tok.DecisionOpenMillis = -1 }, shared_errors.CodeFieldValueInvalid, "decision_open_ms must be 1 to 86400000 in a token of shares"},
+		"a decision open for more than a day":   {func(tok *KeyReleaseToken) { tok.DecisionOpenMillis = MaxDecisionOpenMillis + 1 }, shared_errors.CodeFieldValueInvalid, "got 86400001"},
+		"a key under a decision's life": {func(tok *KeyReleaseToken) {
+			tok.SchemaVersion, tok.Wrapped = SchemaVersionCurrent, validFixture().Wrapped
+		}, shared_errors.CodeCrossFieldInconsistent, "decision_open_ms is a schema-3 field; a token of keys has none"},
 		"no suite":      {func(tok *KeyReleaseToken) { tok.Wrapped[0].Suite = "" }, shared_errors.CodeRequiredFieldMissing, "suite required from schema 2"},
 		"no ciphertext": {func(tok *KeyReleaseToken) { tok.Wrapped[0].Ciphertext = nil }, shared_errors.CodeRequiredFieldMissing, "ciphertext required"},
 		"no aad":        {func(tok *KeyReleaseToken) { tok.Wrapped[0].AAD = nil }, shared_errors.CodeRequiredFieldMissing, "aad required"},

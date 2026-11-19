@@ -6,6 +6,7 @@ package kms
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -121,6 +122,111 @@ func TestConfirmRestore_OfAShareThatWasNotNeeded(t *testing.T) {
 	require.NotNil(t, p.ShareUsed)
 	require.False(t, *p.ShareUsed)
 	require.Equal(t, rc.Custody, p.Custody)
+}
+
+// A custodian may release its share of a key more than once — it was
+// started again, or a decision of its own ran out — and the destination
+// keeps one share of it: its receipt names the release that share came
+// by. That release is this custodian's only when the custodian answers
+// for it, from its own record; what it answers with is held to the
+// receipt in every part, and the restore is recorded under the decision
+// being confirmed with the request and the token of the release the share
+// came by.
+func TestConfirmRestore_OfAnEarlierReleaseOfTheSameShare(t *testing.T) {
+	t.Parallel()
+	f := makeFixture(t)
+	d := deal(t, "genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb")
+	first := releasedShare(t, f, d, 2)
+	latest := releasedShare(t, f, d, 2)
+	require.NotEqual(t, first.TokenID, latest.TokenID)
+	all, err := AuthorizedReleases(auditEvents(f))
+	require.NoError(t, err)
+	require.Equal(t, []AuthorizedRelease{latest, first}, all, "every release on the record, the latest first")
+
+	// The destination assembled the key from the share that came first.
+	f.coord.receipts = &fakeReceipts{signed: sign(t, receiptOfShares(latest, d, another(1), own(f, first, 2)), f.destProducer)}
+	req := ConfirmRequest{Release: latest, DestinationEndpoint: "https://dest", KeyID: d.keyID, Expect: expected()}
+	before := len(f.auditChain.events)
+
+	// Nobody answers for the earlier release: it is not this confirmation's.
+	_, err = f.coord.ConfirmRestore(context.Background(), req)
+	require.ErrorContains(t, err, "this authority, ")
+	require.Equal(t, shared_errors.CategoryIntegrity, shared_errors.CategoryOf(err))
+
+	// The custodian answers that it does not count, and why.
+	req.Own = func(receipt.Release) (AuthorizedRelease, error) {
+		return AuthorizedRelease{}, errors.New("it was made under a decision about another alarm")
+	}
+	_, err = f.coord.ConfirmRestore(context.Background(), req)
+	require.ErrorContains(t, err, "which does not count for decision")
+	require.ErrorContains(t, err, "it was made under a decision about another alarm")
+	require.Equal(t, shared_errors.CategoryIntegrity, shared_errors.CategoryOf(err))
+
+	// What it answers with has to be the release the receipt names: another
+	// token, another share, another key or another TEE is none.
+	for name, answer := range map[string]func(r AuthorizedRelease) AuthorizedRelease{
+		"another token":    func(r AuthorizedRelease) AuthorizedRelease { r.TokenID = "tok-of-nothing"; return r },
+		"another request":  func(r AuthorizedRelease) AuthorizedRelease { r.RequestID = "req-of-nothing"; return r },
+		"another decision": func(r AuthorizedRelease) AuthorizedRelease { r.DecisionID = "dec-of-nothing"; return r },
+		"another sharing": func(r AuthorizedRelease) AuthorizedRelease {
+			r.Shares = []ReleasedShare{{KeyID: d.keyID, Index: 2, Threshold: 2, Sharing: strings.Repeat("ab", 32)}}
+			return r
+		},
+		"another index": func(r AuthorizedRelease) AuthorizedRelease {
+			r.Shares = []ReleasedShare{{KeyID: d.keyID, Index: 3, Threshold: 2, Sharing: d.cm.ID()}}
+			return r
+		},
+		"a release of keys": func(r AuthorizedRelease) AuthorizedRelease { r.Shares = nil; return r },
+	} {
+		req.Own = func(receipt.Release) (AuthorizedRelease, error) { return answer(first), nil }
+		_, err = f.coord.ConfirmRestore(context.Background(), req)
+		require.ErrorContains(t, err, "is not the release the receipt names", name)
+	}
+	req.Own = func(receipt.Release) (AuthorizedRelease, error) {
+		r := first
+		r.DestinationMeasurement = append([]byte{0xff}, first.DestinationMeasurement[1:]...)
+		return r, nil
+	}
+	_, err = f.coord.ConfirmRestore(context.Background(), req)
+	require.ErrorContains(t, err, "was made to")
+	req.Own = func(receipt.Release) (AuthorizedRelease, error) {
+		r := first
+		r.Shares = []ReleasedShare{{KeyID: "genome-cccccccccccc-g2-dddddddddddd", Index: 2, Threshold: 2, Sharing: d.cm.ID()}}
+		return r, nil
+	}
+	_, err = f.coord.ConfirmRestore(context.Background(), req)
+	require.ErrorContains(t, err, "names none of key")
+	require.Len(t, f.auditChain.events, before, "nothing is recorded for a receipt that fails")
+
+	// It answers with its recorded release: confirmed.
+	var asked []receipt.Release
+	req.Own = func(named receipt.Release) (AuthorizedRelease, error) {
+		asked = append(asked, named)
+		return first, nil
+	}
+	res, err := f.coord.ConfirmRestore(context.Background(), req)
+	require.NoError(t, err)
+	require.Equal(t, []receipt.Release{own(f, first, 2)}, asked, "asked once, about the release under its own index and key, and about no other custodian's")
+	require.True(t, *res.ShareUsed)
+	require.Equal(t, first, res.By)
+	var p restoreConfirmedPayload
+	require.NoError(t, json.Unmarshal(f.auditChain.events[len(f.auditChain.events)-1].Payload, &p))
+	require.Equal(t, latest.DecisionID, p.DecisionID, "recorded under the decision being confirmed")
+	require.Equal(t, first.RequestID, p.RequestID)
+	require.Equal(t, first.TokenID, p.TokenID, "with the token the share came by")
+	require.Equal(t, string(first.AuditID), p.ReleaseAuditID)
+
+	// A receipt that names the release being confirmed, or no release of
+	// this custodian's, asks nothing.
+	asked = nil
+	for _, rc := range []receipt.Receipt{receiptOfShares(latest, d, another(1), own(f, latest, 2)), receiptOfShares(latest, d, another(1), another(3))} {
+		f.coord.receipts = &fakeReceipts{signed: sign(t, rc, f.destProducer)}
+		res, err = f.coord.ConfirmRestore(context.Background(), req)
+		require.NoError(t, err)
+	}
+	require.Empty(t, asked)
+	require.False(t, *res.ShareUsed)
+	require.Equal(t, latest, res.By, "a share that was not needed: confirmed by the release being confirmed")
 }
 
 // A receipt that does not agree with the recorded release of the share is
@@ -291,14 +397,32 @@ func TestHTTPTransport_ReadsTheStandby(t *testing.T) {
 	tr := NewHTTPTransport(HTTPTransportConfig{HTTPClient: srv.Client(), BearerToken: "tok"})
 	ctx := context.Background()
 
+	const kid = ids.KeyID("genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb")
 	custody = `{"threshold":2,"assembling":"genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb","keys":[]}`
-	kid, err := tr.FetchAssembling(ctx, srv.URL)
+	at, err := tr.FetchAssembling(ctx, srv.URL)
 	require.NoError(t, err)
-	require.Equal(t, ids.KeyID("genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb"), kid)
+	require.Equal(t, Assembling{KeyID: kid}, at)
+	require.True(t, at.Lacks(2), "it names the key and holds no share of it")
+	// Whose shares of the key it names it holds, and nothing of another key's.
+	custody = `{"threshold":2,"assembling":"genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb","keys":[
+		{"key_id":"genome-cccccccccccc-g2-dddddddddddd","state":"collecting","held":[{"index":2}]},
+		{"key_id":"genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb","state":"collecting","held":[{"index":1,"custodian":"custodian-1"},{"index":3}]}]}`
+	at, err = tr.FetchAssembling(ctx, srv.URL)
+	require.NoError(t, err)
+	require.Equal(t, Assembling{KeyID: kid, Held: []uint32{1, 3}}, at)
+	require.True(t, at.Lacks(2))
+	require.False(t, at.Lacks(3))
+	// A key that is assembled lacks nobody's share.
+	custody = `{"threshold":2,"assembling":"genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb","keys":[{"key_id":"genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb","state":"assembled"}]}`
+	at, err = tr.FetchAssembling(ctx, srv.URL)
+	require.NoError(t, err)
+	require.Equal(t, Assembling{KeyID: kid, Assembled: true}, at)
+	require.False(t, at.Lacks(2))
 	custody = `{"threshold":2,"keys":[]}`
-	kid, err = tr.FetchAssembling(ctx, srv.URL)
+	at, err = tr.FetchAssembling(ctx, srv.URL)
 	require.NoError(t, err)
-	require.Empty(t, kid, "a standby that has named no key yet")
+	require.Empty(t, at.KeyID, "a standby that has named no key yet")
+	require.False(t, at.Lacks(2), "and so lacks no share of one")
 	custody = `{"assembling":`
 	_, err = tr.FetchAssembling(ctx, srv.URL)
 	require.ErrorContains(t, err, "does not decode")

@@ -80,6 +80,11 @@ const (
 	// layer self-contained.
 	PurposeSealing uint8 = 3
 
+	// MaxDecisionOpenMillis bounds what a token of shares may say is left
+	// of its custodian's decision (DecisionOpenMillis): a day, the most a
+	// failover policy lets a decision live.
+	MaxDecisionOpenMillis int64 = 24 * 60 * 60 * 1000
+
 	// PurposeSealingShare marks a wrapped entry that is one share of a
 	// sealing key (ADR 0042): what is wrapped is not the key KeyID names
 	// but a custodian's share of it. A share is never registered as a
@@ -137,6 +142,17 @@ type KeyReleaseToken struct {
 	// AuthorizedAt is suspicious and SHOULD be rejected per operator
 	// policy.
 	AuthorizedAt time.Time `json:"authorized_at"`
+
+	// DecisionOpenMillis, in a token of shares (schema 3), is how many
+	// more milliseconds the custodian's decision this share is released
+	// under stays open, counted down when the token was made (ADR 0042,
+	// decision 5). The destination keeps the share no longer than that,
+	// counted by its own clock from its answer to the token's handshake —
+	// which it gave before the token was made — so the share is gone there
+	// by the time the decision is closed. A custodian releases no share
+	// under a decision that has no whole millisecond left. Absent in a
+	// token of keys.
+	DecisionOpenMillis int64 `json:"decision_open_ms,omitempty"`
 
 	SigningKeyID ids.KeyID `json:"signing_key_id"`
 	// Alg is the signature suite the signature was made under (ADR

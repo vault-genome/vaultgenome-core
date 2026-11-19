@@ -42,8 +42,9 @@
 //     sentinel's key, the primary's TEE, the one standby, the triggers, the
 //     grace on `stopped`, the quarantine, the required gate; and, in place
 //     of the one release authority, the custodians, their threshold, their
-//     reserve and how many generations' shares each keeps (--custodian,
-//     --threshold, --reserve, --retain-generations, ADR 0042).
+//     reserve, how many generations' shares each keeps and how long a
+//     decision of theirs is open (--custodian, --threshold, --reserve,
+//     --retain-generations, --decision-life, ADR 0042).
 //   - recover: unseal a VG-VAULT-01 envelope with the TEE backend it names.
 //   - tee prefetch / cache-status: a host that will have no route to the
 //     vendors fills its peer verifier's caches while it has one (the VCEK

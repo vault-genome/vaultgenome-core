@@ -194,6 +194,10 @@ type Custody struct {
 	// keeps more when the policy's quarantine could have a failover choose
 	// an older one, and destroys the rest.
 	RetainGenerations int `json:"retain_generations,omitempty"`
+	// DecisionSeconds is how long a custodian's decision is open, and how
+	// long the standby keeps a share it has taken (decisions 5 and 6):
+	// fifteen minutes when absent. Each counts it by its own clock.
+	DecisionSeconds int64 `json:"decision_seconds,omitempty"`
 }
 
 // DefaultRetainGenerations is how many generations' shares a custodian
@@ -203,6 +207,24 @@ const (
 	DefaultRetainGenerations = 2
 	MaxRetainGenerations     = sentinel.MaxWordHeld / 2
 )
+
+// DefaultDecisionLife is how long a custodian's decision is open when the
+// policy does not say; MaxDecisionLife bounds what it may say. A standby
+// must restore and gate within it for one decision to see the restore: a
+// larger model takes a longer life.
+const (
+	DefaultDecisionLife = 15 * time.Minute
+	MaxDecisionLife     = 24 * time.Hour
+)
+
+// DecisionLife is how long a custodian's decision is open, and how long
+// the standby keeps a share it has taken.
+func (c *Custody) DecisionLife() time.Duration {
+	if c.DecisionSeconds == 0 {
+		return DefaultDecisionLife
+	}
+	return time.Duration(c.DecisionSeconds) * time.Second
+}
 
 // Retain is how many of the newest generations a custodian keeps what
 // opens its shares of.
@@ -361,6 +383,8 @@ func (p Policy) validateCustody(standby string) error {
 		return fmt.Errorf("failover: a reserve of %d machines; at most %d", len(c.Reserve), keyshare.MaxShares)
 	case c.RetainGenerations < 0 || c.RetainGenerations > MaxRetainGenerations:
 		return fmt.Errorf("failover: retain_generations %d: a custodian keeps the shares of 1 to %d generations (%d when the policy does not say)", c.RetainGenerations, MaxRetainGenerations, DefaultRetainGenerations)
+	case c.DecisionSeconds < 0 || c.DecisionSeconds > int64(MaxDecisionLife/time.Second):
+		return fmt.Errorf("failover: decision_seconds %d: a custodian's decision is open for 1 second to %s (%s when the policy does not say)", c.DecisionSeconds, MaxDecisionLife, DefaultDecisionLife)
 	case len(c.Reserve) > 0 && len(c.Custodians) == c.Threshold:
 		// A lost custodian is replaced by as many of the others as the
 		// threshold, each dealing its share anew (ADR 0042, decision 8).
@@ -687,6 +711,18 @@ func (p Policy) ActiveAt(t time.Time) error {
 // CheckNotSpent refuses a policy that already carried out a failover, and
 // one older than a policy already applied, per the verified audit log.
 func CheckNotSpent(p Policy, events []audit_event.AuditEvent) error {
+	if p.Custody != nil {
+		// For a custodian the policy is spent by a restore it confirmed: a
+		// decision that came to nothing is closed on its record (decision 5).
+		pr, err := ReadProgress(p, events)
+		switch {
+		case err != nil:
+			return err
+		case pr.Spent():
+			return fmt.Errorf("failover: policy serial %d already carried out a failover (decision %s); moving again needs a new policy", p.Serial, pr.DecisionID)
+		}
+		return nil
+	}
 	var highest uint64
 	for _, e := range events {
 		if e.Kind != audit_event.KindFailoverDecided {

@@ -70,6 +70,7 @@ func failoverIssueCmd(args []string, stdout, stderr io.Writer) int {
 
 		threshold = fs.Int("threshold", 0, "With --custodian: how many custodians' shares give a genome key back, and so how many must each decide (at least 2)")
 		retain    = fs.Int("retain-generations", 0, "With --custodian: how many of the newest generations a custodian keeps what opens its shares of (default 2); it keeps more while the quarantine could have a failover choose an older one")
+		life      = fs.Duration("decision-life", 0, "With --custodian: how long a custodian's decision is open, and so the longest a share it released waits at the standby for the others' (default 15m). A custodian whose decision ran out with no restore confirmed records that and watches again. Longer than the standby takes to restore and gate")
 	)
 	fs.Var(&custodians, "custodian", "A custodian, in place of the one release authority (ADR 0042): identity=FILE,endpoint=URL,place=NAME — the file `sagvd identity` printed on its host, where it is reached, and the place it stands in (repeatable; in the order of their shares' indices from 1). The policy is then schema v3")
 	fs.Var(&reserve, "reserve", "A machine that takes the place of a lost custodian, written as --custodian is (repeatable; in the order they are taken)")
@@ -110,7 +111,7 @@ func failoverIssueCmd(args []string, stdout, stderr io.Writer) int {
 			primary.AttestorPublicKey = pub
 		}
 	}
-	custody, err := custodyFromFlags(custodians, reserve, *threshold, *retain)
+	custody, err := custodyFromFlags(custodians, reserve, *threshold, *retain, *life)
 	if err != nil {
 		fmt.Fprintf(stderr, "acpctl failover issue: %v\n", err)
 		return 2
@@ -257,7 +258,7 @@ func failoverVerifyCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "  standby sentinel: not named")
 	}
 	if c := p.Custody; c != nil {
-		fmt.Fprintf(stdout, "  custody:          any %d of %d custodians release a genome key; a reserve of %d; each keeps its shares of the %d newest generations (ADR 0042)\n", c.Threshold, len(c.Custodians), len(c.Reserve), c.Retain())
+		fmt.Fprintf(stdout, "  custody:          any %d of %d custodians release a genome key; a reserve of %d; each keeps its shares of the %d newest generations; a decision is open for %s (ADR 0042)\n", c.Threshold, len(c.Custodians), len(c.Reserve), c.Retain(), c.DecisionLife())
 		for _, m := range c.Custodians {
 			fmt.Fprintf(stdout, "    custodian %d:    %s\n", m.Index, describeCustodian(m))
 		}

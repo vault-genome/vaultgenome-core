@@ -14,7 +14,7 @@ same scripts on a workstation.
 
 ```bash
 bash scripts/hardware-test/authority-quorum/dry-run.sh                 # no cloud: the five machines as processes of this one
-bash scripts/hardware-test/authority-quorum/dry-run.sh alone           # … one custodian left
+bash scripts/hardware-test/authority-quorum/dry-run.sh alone           # … one custodian alone, and then two
 bash scripts/hardware-test/authority-quorum/dry-run.sh behind          # … a standby that is behind
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project>       # five SEV-SNP machines: the acceptance
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> alone
@@ -23,7 +23,7 @@ bash scripts/hardware-test/authority-quorum/check.sh <evidence directory>   # ho
 ```
 
 **Design:** [ADR 0042](../../../docs/adr/0042-the-authority-is-a-set-of-custodians.md)
-(the authority is a set of custodians), decisions 4, 6, 9, 10 and 11; operator
+(the authority is a set of custodians), decisions 4, 5, 6, 9, 10 and 11; operator
 runbook [07](../../../docs/operator/07_failover.md), section 5. This is part
 one of the kit: the release by two custodians. The replacement of a lost
 custodian is part two, and is not here.
@@ -105,13 +105,35 @@ Reports come back to `evidence/<stamp>/`; [`check.sh`](check.sh) holds them
 to the list above and `run.sh` prints `RESULT: PASS` or `FAIL`. The
 machines, the firewall rule and the bucket are deleted on every exit.
 
-### `alone`: one custodian gives no key
+### `alone`: one custodian gives no key, and is a custodian still
 
-`run.sh <project> alone` loses R1 **and** R2 with the primary. R3 decides and
-releases its share; the standby holds one share of a key that takes two;
-nothing is restored, nothing lies under its restore directory, and
-`sagvd failover` on R3 ends with an error once its wait is over. The record
-goes to `evidence/alone/<stamp>/`.
+`run.sh <project> alone` loses R1 with the primary, and has R2 away: its
+`sagvd failover` is stopped before the loss, as an operator stops it, and
+leaves with 0. The machine stays. The operator's policy gives a decision a
+life of five minutes (`--decision-life`; thirty seconds in the dry run), so
+that one is seen to run out. Two acts (ADR 0042, decision 5):
+
+1. **R3 alone.** It sees the silence, decides and releases its share. One
+   share is no key. Its decision runs out its life with no restore
+   confirmed: the report says `not_completed`, `FAILOVER_NOT_COMPLETED` is
+   on its log, and `sagvd failover` goes on running — R3 is a custodian
+   still, and decides again for as long as the primary is silent. At that
+   moment the standby holds no share: it was done with R3's when the
+   decision closed. It has restored nothing, and has no receipt to give.
+2. **R3 is killed in the middle of a failover, and R2 comes back.** With a
+   decision of its own just taken, its share at the standby and no receipt
+   yet, R3's `sagvd failover` is killed as a host dies, and started again.
+   It finds the decision open on its own audit log and goes on with it: no
+   second decision. R2's `sagvd failover` is started again; it sees the
+   silence, decides and releases. The standby has two shares of decisions
+   that are open at once: it assembles the key, restores generation 2
+   under its gate, and signs for it naming both releases. Each of the two
+   confirms the restore — R3 under the decision it was killed in the
+   middle of.
+
+The record goes to `evidence/alone/<stamp>/`. A record of this mode made
+before decision 5 was built is of another run — R1 and R2 both lost, and R3
+ending with an error — and is held to the checks of its own revision.
 
 ### `behind`: a standby that is behind, and a copy that lost its oldest record
 
@@ -152,6 +174,7 @@ later.
 | `primary/replay-2.json`, `answer.json` | generation 2 held to the recipe, and the question answered from it |
 | `custodian-N/identity.json`, `identity-after.json`, `word-first.json` | what the policy names the custodian by; its escrow key after the run; its first word |
 | `custodian-N/report.json`, `failover.log` | its part in the failover: trigger, decision, generation, its release, the restore, timings |
+| `custodian-3/report-act-one.json`, `standby/act-one-custody-view.json`, `act-one-restore-record.json`, `act-one-restored-entries.txt`, `act-one-receipt-status.txt` | `alone`: R3's report when its first decision had run out, and what the standby held then: no share, no restore, and no receipt (the HTTP status it answered) |
 | `custodian-N/audit-events.jsonl`, `audit-kinds.txt`, `audit-verify.json`, `xcc-audit.db`, `audit-public-key.pem` | its audit log — shares held, keys destroyed and the standby's word each rests on, its decision and release — and its offline verification |
 | `custodian-N/share-keys.txt`, `copy.txt` | the keys it has by file name, and what its copy of the outbox holds |
 | `custodian-N/vcek-cache.txt`, `primary/vcek-cache.txt` | the certificates of the chips whose reports the machine verified, each with the time AMD gave it: what a first pass waited for (empty on a simulated chip) |
@@ -198,6 +221,18 @@ answers, token IDs and public halves only.
   (`TestCustodians_TheOperatorsStopAtTwoOfThreeStopsTheRelease`,
   `TestKeeper_NothingIsDestroyedUnderTheOperatorsStop`).
 - **A quarantine.** The policy's quarantine is zero.
+- **A restore that outlasts a decision, and a restore from an earlier
+  alarm.** In `alone` the standby restores within the life of the
+  decisions that gave it the key. A standby that takes longer, so that the
+  custodians decide again and confirm under their next decision, and a
+  restore the custodians refuse because the primary spoke on after the
+  alarm it was made on, are exercised by the package tests
+  (`TestCustodians_ARestoreThatOutlastsADecisionIsConfirmedUnderTheNext`,
+  `TestCustodians_ARestoreFromAnEarlierAlarmIsNotThisFailovers`).
+- **A machine restarted.** R3's process is killed and started again on
+  the same boot; R2's is stopped and started again. Neither machine is
+  powered off: a custodian's keys opened again after a reboot are the
+  sealing's subject (ADR 0022, ADR 0037), not this kit's.
 - **One clock.** A destruction is dated by its custodian's clock, and the
   word it rests on by the standby's. The check that no destruction is
   dated before its word compares the two; it holds while the two clocks

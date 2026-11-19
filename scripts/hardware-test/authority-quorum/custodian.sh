@@ -33,6 +33,18 @@
 # outbox loses the record of generation 0 and does not get it back — what
 # whoever can write to the copy could do. It must still hold the key, and
 # still release its share.
+#
+# vg-mode=alone (ADR 0042, decision 5): custodian 1 is lost with the
+# primary. Custodian 2 is away — its sagvd failover is stopped before the
+# loss (handoff/away), and leaves with 0. Custodian 3, alone, decides and
+# releases its share; nothing can come of one share, its decision runs
+# out the life the policy gives it, and sagvd failover goes on: it is a
+# custodian still, and decides again for as long as the primary is
+# silent. Then (handoff/act-two) it is killed with a decision of its own
+# just taken and its share at the standby, and started again; custodian 2
+# comes back (handoff/back), sees the silence and releases; the standby
+# has its key, and each of the two confirms the restore — custodian 3 by
+# going on with the decision it finds on its own log.
 set -u
 if [ -z "${VG_WHERE:-}" ]; then
   # A Confidential VM of the run: what it is, is in its metadata.
@@ -179,9 +191,15 @@ PULL=$!
 
 step "sagvd failover: a custodian between failovers, at one, and — where the standby goes on — after it"
 GOING_ON=(); [ "$GOES_ON" = no ] || GOING_ON=(-standby-outbox "$STANDBY_COPY")
-"$VG_BIN/sagvd" failover -config "$VG_H/sagvd.json" -policy "$VG_H/failover.json" -outbox "$COPY" ${GOING_ON[@]+"${GOING_ON[@]}"} \
-  -poll "$POLL" -confirm-wait "$CONFIRM_WAIT" -ask-standby-every "$ASK_STANDBY" -report "$OUT/report.json" > "$VG_H/failover.log" 2>&1 &
-FAILOVER=$!
+# How long it waits for a restore is the policy's to say: the life of its
+# decision. Started again, it writes on in the same log.
+: > "$VG_H/failover.log"
+start_failover() {
+  "$VG_BIN/sagvd" failover -config "$VG_H/sagvd.json" -policy "$VG_H/failover.json" -outbox "$COPY" ${GOING_ON[@]+"${GOING_ON[@]}"} \
+    -poll "$POLL" -ask-standby-every "$ASK_STANDBY" -report "$OUT/report.json" >> "$VG_H/failover.log" 2>&1 &
+  FAILOVER=$!
+}
+start_failover
 
 step "wait until this custodian answers for its word"
 WORD_CA=(); [ "$VG_WHERE" != cloud ] || WORD_CA=(--cacert "$VG_H/word.crt")
@@ -208,16 +226,79 @@ PY
 }
 
 LOSE=no; TRIMMED=no; CONTINUED=no; STOPPED=no
+# The run with one custodian alone: whether this custodian is away, what
+# of the act with one custodian is on its record, and where the killing
+# of the one that is alone stands.
+IS_AWAY=no; BACK=no; ACT_ONE=no; KILLING=no; DECISIONS=0; DECIDED_AT=0
+said_in_log() { grep -c "$1" "$VG_H/failover.log" 2>/dev/null; }
+# in_the_middle: the last decision sagvd failover has taken is open, and
+# its share has gone out — by the order of what it said in its log.
+in_the_middle() {
+  awk '/"msg":"failover decided"/ { decided = 1; released = 0; closed = 0 }
+       /share released to the standby/ { if (decided) released = 1 }
+       /the failover was not completed: the decision is closed/ { if (decided) closed = 1 }
+       /failover complete: the standby restored the genome/ { if (decided) closed = 1 }
+       END { exit !(decided && released && !closed) }' "$VG_H/failover.log" 2>/dev/null
+}
 is_lost_with_the_primary() { get handoff/lost-with-the-primary "$VG_H/lost-list" && grep -qw "$VG_INDEX" "$VG_H/lost-list"; }
 step "the custodian works until the failover is over — or until it is lost"
 # From here to the end of sagvd failover a command that fails is looked at
-# where it stands: one custodian alone ends with an error, and that is the
-# run. The ERR trap is taken off with errexit — bash runs it for a failing
-# command whether or not errexit is on.
+# where it stands. The ERR trap is taken off with errexit — bash runs it
+# for a failing command whether or not errexit is on.
 set +e; trap - ERR
 for _ in $(seq 1 36000); do
+  if [ "$IS_AWAY" = yes ]; then
+    # Away: nothing runs here until this custodian is told to come back.
+    if get handoff/back "$VG_H/back"; then
+      IS_AWAY=no; BACK=yes
+      start_failover
+      note "back at $(date -u +%H:%M:%SZ): sagvd failover started again"
+      put_str "progress/$LEG-back" "back"
+    fi
+    sleep "$CYCLE"; continue
+  fi
   kill -0 "$FAILOVER" 2>/dev/null || break
   progress
+  if [ "$VG_MODE" = alone ] && [ "$VG_INDEX" = "$AWAY" ] && [ "$BACK" = no ] && get handoff/away "$VG_H/away"; then
+    # Not lost: away. sagvd failover is stopped as an operator stops it,
+    # and has failed at nothing.
+    kill -TERM "$FAILOVER" 2>/dev/null; wait "$FAILOVER"; AWAY_CODE=$?
+    IS_AWAY=yes
+    progress
+    note "away at $(date -u +%H:%M:%SZ): sagvd failover stopped (SIGTERM), exit=$AWAY_CODE; $(cat "$VG_H/progress.txt" 2>/dev/null)"
+    put_str "progress/$LEG-away" "away"
+    continue
+  fi
+  if [ "$VG_MODE" = alone ] && [ "$VG_INDEX" = "$KILLED" ]; then
+    # How many decisions sagvd failover has taken so far. A decision is
+    # dated here when this script first sees it, by this machine's clock:
+    # no more than one look after it was taken.
+    D="$(said_in_log '"msg":"failover decided"')"
+    if [ "${D:-0}" -gt "$DECISIONS" ]; then DECISIONS="$D"; DECIDED_AT="$(date +%s)"; fi
+    if [ "$ACT_ONE" = no ] && [ "$(json "$OUT/report.json" 'd["status"]' 2>/dev/null)" = not_completed ]; then
+      # One custodian alone: its decision ran out its life, the report says
+      # so, and sagvd failover is running still.
+      ACT_ONE=yes
+      cp "$OUT/report.json" "$OUT/report-act-one.json"
+      RUNNING=no; ! kill -0 "$FAILOVER" 2>/dev/null || RUNNING=yes
+      note "alone at $(date -u +%H:%M:%SZ): the report says $(json "$OUT/report-act-one.json" 'd["status"]'): $(json "$OUT/report-act-one.json" 'd["error"][:140]'); sagvd failover running=$RUNNING"
+      put_str "progress/$LEG-act-one" "not_completed"
+    fi
+    if [ "$ACT_ONE" = yes ] && [ "$KILLING" = no ] && get handoff/act-two "$VG_H/act-two"; then KILLING=wanted; fi
+    AGE=$(( $(date +%s) - DECIDED_AT ))
+    if [ "$KILLING" = wanted ] && [ "$AGE" -le "$FRESH" ] && in_the_middle; then
+      # In the middle of a failover: decided, the share gone out, nothing
+      # come back. Killed as a host dies, and started again.
+      kill -KILL "$FAILOVER" 2>/dev/null; wait "$FAILOVER" 2>/dev/null
+      KILLING=over
+      note "killed at $(date -u +%H:%M:%SZ): sagvd failover (SIGKILL) $AGE s after its decision number $DECISIONS, its share at the standby and no receipt yet"
+      sleep "$CYCLE"
+      start_failover
+      note "started again at $(date -u +%H:%M:%SZ)"
+      put_str "progress/$LEG-killed" "killed and started again"
+      continue
+    fi
+  fi
   if [ "$VG_MODE" = behind ] && [ "$VG_INDEX" = 2 ] && [ "$TRIMMED" = no ] && get handoff/trim "$VG_H/trim"; then
     # The copy loses its oldest record, and the replication does not bring
     # it back.
@@ -271,7 +352,7 @@ ls "$COPY" > "$OUT/copy.txt" 2>&1 || true
 [ "$GOES_ON" = no ] || ls "$STANDBY_COPY" > "$OUT/standby-copy.txt" 2>&1 || true
 certificates "$VG_H/vcek-cache" "$OUT/vcek-cache.txt"
 [ "$TRIMMED" = no ] || note "trimmed copy at the end: $(tr '\n' ' ' < "$OUT/copy.txt")"
-[ ! -s "$OUT/report.json" ] || note "report: status=$(json "$OUT/report.json" 'd["status"]') generation=$(json "$OUT/report.json" 'd["genome"]["generation"] if d.get("genome") else None') share_used=$(json "$OUT/report.json" 'd["custody"].get("share_used") if d.get("custody") else None') error=$(json "$OUT/report.json" 'd.get("error")')"
+[ ! -s "$OUT/report.json" ] || note "report: status=$(json "$OUT/report.json" 'd["status"]') generation=$(json "$OUT/report.json" 'd["genome"]["generation"] if d.get("genome") else None') share_used=$(json "$OUT/report.json" 'd["custody"].get("share_used") if d.get("custody") else None') taken_up=$(json "$OUT/report.json" 'd["custody"].get("taken_up") if d.get("custody") else None') error=$(json "$OUT/report.json" 'd.get("error")')"
 
 step "audit log verify (offline, as an auditor would)"
 audit_out "$VG_H/xcc-audit.db" "$VG_H/audit.pem" "$KID-audit"

@@ -300,9 +300,8 @@ holds — and the recorded verdict is the tool's own line.
 
 ## The life of a decision: what is modelled, and where it is in ADR 0042
 
-Part four, continued. These three models are written before the code they describe (ADR 0042,
-step 9b of its implementation), which is not in the tree yet: the right column names the
-decision alone.
+Part four, continued. These three models were written before the code they describe (ADR 0042,
+step 9b of its implementation).
 
 A custodian's decision is open for a span the policy names. Within it the custodian releases
 its share; after it the decision is closed on the custodian's record, and the custodian is free
@@ -313,8 +312,8 @@ to a failover.
 
 | In the model | In ADR 0042 |
 |---|---|
-| A span is a phase of the model, the same for every party: `t0`, then `t1`. A custodian decides in a span (`DecidedIn`) and releases its share in that span | decision 5 |
-| The standby takes one share from each of two different custodians in one span, and combines them (`OpenedIn`) | decision 6 |
+| A span is a phase of the model, the same for every party: `t0`, then `t1`. A custodian decides in a span (`DecidedIn`) and releases its share in that span | decision 5; `failover.Executor.carryOut` and `closes`, and `releaseShare`, which tells the coordinator how long the decision stays open (`internal/vault/failover/custodian.go`); `kms.CoordinationRequest.OpenFor`, `KeyReleaseToken.DecisionOpenMillis` |
+| The standby takes one share from each of two different custodians in one span, and combines them (`OpenedIn`) | decision 6; `crosscloud.Receiver.keptUntil` and `expireLocked`, in `takeShares` (`internal/bootstrap/crosscloud/custody.go`) |
 
 Abstractions, beside those of the custody models above. Time is not in the model: the phase
 stands for it. In the code each party counts by its own clock and neither reads the other's.
@@ -325,8 +324,8 @@ is done with a share no later than the custodian is done with the decision. What
 not have, and the code relies on, is that the two clocks run at one rate for the life of one
 decision. Not modelled here: a custodian that is started again and goes on with the decision on
 its log (the same decision, in the same span); the confirmation of the receipt, and which of a
-custodian's releases a receipt may name (the receipt is part one's); the share brought again to
-a standby that was started again.
+custodian's releases a receipt may name (the receipt is part one's; the rule is held by the
+package tests named below); the share brought again to a standby that was started again.
 
 | | Query | Reads |
 |---|---|---|
@@ -349,6 +348,16 @@ late under an old decision (third row) — one custodian's decision about one ev
 another's about another. In those two rows L is true and not false: the variants are built so
 that the first span ends before two shares meet, and the opening they reach is in the second;
 S false, with its trace, is the row's verdict. The key is secret in all three.
+
+Beside the models, the code's own rules are held by tests: a share is erased at the standby
+when its decision is closed, by the standby's count
+(`TestCustody_AShareLivesAsLongAsItsDecision`); one custodian alone, then another alone, give
+no key, and the two together do (`TestCustodians_OneAloneGivesNoKeyAndIsStillACustodian`); a
+custodian started again goes on with its decision and confirms by its record
+(`TestCustodians_StartedAgainBeforeTheReceiptItConfirmsFromItsRecord`); a restore that outlasts
+a decision is confirmed under the next, and one from an earlier alarm is refused
+(`TestCustodians_ARestoreThatOutlastsADecisionIsConfirmedUnderTheNext`,
+`TestCustodians_ARestoreFromAnEarlierAlarmIsNotThisFailovers`).
 
 ## The standby steps back: what is modelled, and where it is in ADR 0042
 

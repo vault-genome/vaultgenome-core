@@ -76,11 +76,11 @@ const (
 	//            on by itself — the generation after the one released,
 	//            sealed under the sentinel key and the TEE the operator's
 	//            policy names for the standby. Struct shape unchanged.
-	//   v10 → v11: ADR 0042 added six kinds of a custodian's log: a
+	//   v10 → v11: ADR 0042 added seven kinds of a custodian's log: a
 	//            share held, a share destroyed, a fault found in what
-	//            it was dealt, a custodian held lost, the shares dealt
-	//            anew, and the set of custodians changed. Struct shape
-	//            unchanged.
+	//            it was dealt, a failover that was not completed, a
+	//            custodian held lost, the shares dealt anew, and the
+	//            set of custodians changed. Struct shape unchanged.
 	// See docs/doctrine/bootstrap-contracts.md §5 (contract-frozen
 	// discipline), the Stage F.2 / Stage G doctrine notes in
 	// docs/internal/status-journal.md, ADR 0006 (cross-cloud KMS-mediated
@@ -289,6 +289,13 @@ const (
 	// dealer signed — with who signed it and what was wrong. Nothing is
 	// put in force on a fault.
 	KindCustodyFault Kind = "CUSTODY_FAULT"
+	// KindFailoverNotCompleted: a custodian's decision to fail over ran
+	// out its life, as the policy names it, with no restore confirmed —
+	// fewer custodians than the threshold decided, or the standby did
+	// not restore in time. The decision is closed by this record, and
+	// the custodian watches again: what spends a policy for it is a
+	// restore it confirmed (decision 5).
+	KindFailoverNotCompleted Kind = "FAILOVER_NOT_COMPLETED"
 	// KindCustodianLost: this custodian holds another custodian lost —
 	// not heard from for longer than the policy says, or removed by the
 	// operator's signature. One such record starts nothing; as many as

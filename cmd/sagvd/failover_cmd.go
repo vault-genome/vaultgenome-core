@@ -45,6 +45,12 @@ const (
 // one failover — and ends the run. Started again after the failover, it
 // reads from the audit log how far it got and goes on from there.
 //
+// A custodian (ADR 0042) waits for the standby's receipt for as long as
+// its decision is open, which the policy says (decision 5). A decision
+// that runs out with no restore confirmed is closed on its record, and
+// the custodian tends its shares and watches again. Started again with a
+// decision open on its log, it goes on with that decision first.
+//
 // Flags:
 //
 //	-config <path>          sagvd JSON config (required)
@@ -53,7 +59,10 @@ const (
 //	-standby-outbox <dir>   the standby's own outbox, replicated here: required
 //	                        when the policy names the standby's sentinel
 //	-poll <duration>        how often the outboxes are read (default 2s)
-//	-confirm-wait <dur>     how long the standby may take to restore and gate (default 15m)
+//	-confirm-wait <dur>     as the one release authority: how long the standby
+//	                        may take to restore and gate (default 15m). A
+//	                        custodian waits for as long as the policy has a
+//	                        decision live, and is not given the flag
 //	-ask-standby-every <d>  as a custodian: the least time between two questions
 //	                        to the standby of what it holds whole (default 30s)
 //	-report <path>          also write the report here
@@ -76,12 +85,14 @@ func runFailoverCmd(ctx context.Context, args []string) (int, error) {
 	fs.StringVar(&outbox, "outbox", "", "the primary's outbox, replicated here (required)")
 	fs.StringVar(&standbyOutbox, "standby-outbox", "", "the standby's own outbox, replicated here (required when the policy names the standby's sentinel)")
 	fs.DurationVar(&poll, "poll", 2*time.Second, "how often the outboxes are read")
-	fs.DurationVar(&confirmWait, "confirm-wait", 15*time.Minute, "how long the standby may take to restore and gate")
+	fs.DurationVar(&confirmWait, "confirm-wait", 15*time.Minute, "as the one release authority: how long the standby may take to restore and gate. A custodian (ADR 0042) waits for as long as the policy has a decision live (acpctl failover issue --decision-life), and is not given this flag")
 	fs.DurationVar(&askStandbyEvery, "ask-standby-every", failover.DefaultAskStandbyEvery, "as a custodian (ADR 0042): the least time between two questions to the standby of what it holds whole; a custodian destroys a key only on that word")
 	fs.StringVar(&reportPath, "report", "", "also write the report to this file")
 	if err := fs.Parse(args); err != nil {
 		return failoverExitFailed, err
 	}
+	given := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
 	switch {
 	case configPath == "" || policyPath == "" || outbox == "":
 		return failoverExitFailed, errors.New("failover: -config, -policy and -outbox required")
@@ -139,6 +150,9 @@ func runFailoverCmd(ctx context.Context, args []string) (int, error) {
 	}
 	var custodianKeys *failover.CustodianKeys
 	switch {
+	case me != nil && given["confirm-wait"]:
+		return failoverExitFailed, fmt.Errorf("failover: -confirm-wait is the one release authority's. Policy serial %d names this host a custodian, and a custodian waits for the standby's receipt for as long as its decision is open: %s, as the policy says (`acpctl failover issue --decision-life`; ADR 0042, decision 5)",
+			pol.Serial, pol.Custody.DecisionLife())
 	case me != nil:
 		// A custodian's keys: one for each share, the escrow key of the
 		// policy the first — which it may have destroyed already, once the
@@ -226,14 +240,13 @@ func runFailoverCmd(ctx context.Context, args []string) (int, error) {
 		slog.Int64("stopped_grace_seconds", pol.Triggers.StoppedGraceSeconds), slog.String("as", as),
 		slog.String("standby", pol.Standby.Kind+" "+pol.Standby.Endpoint), slog.String("standby_sentinel", standbyOwn), slog.String("outbox", outbox))
 
-	watcher := failover.NewWatcher(pol, outbox, clock.Now, primary)
-	var trig *failover.Trigger
+	var host *custodianHost
 	if custodianKeys != nil {
 		// A custodian between failovers: it takes the shares the sentinel
 		// deals it, answers the sentinel that asks what it holds, and
 		// destroys the keys the policy no longer has it keep.
-		host, herr := startCustodian(cfg, clock, mat, pol, *custodianKeys, outbox, primary, askStandbyEvery, logger)
-		if herr != nil {
+		var herr error
+		if host, herr = startCustodian(cfg, clock, mat, pol, *custodianKeys, outbox, primary, askStandbyEvery, logger); herr != nil {
 			return failoverExitFailed, herr
 		}
 		logger.Info("the custodian answers for its word", slog.String("address", host.Addr()), slog.String("path", sentinel.WordPath))
@@ -243,37 +256,90 @@ func runFailoverCmd(ctx context.Context, args []string) (int, error) {
 		// connected, and a decision waits for no one.
 		defer host.Close()
 		run.host = host
-		trig, err = host.watch(ctx, watcher, poll, logger)
-	} else {
-		trig, err = watcher.Watch(ctx, poll, logger)
 	}
-	if err != nil {
-		if ctx.Err() != nil {
-			return failoverExitRestored, printFailover(failoverOutput{Report: failover.Report{Status: "stopped", PolicySerial: pol.Serial, Sentinel: sid}}, reportPath)
-		}
-		return failoverExitFailed, err
-	}
-
-	// A trigger fired: open the audit log again, verified end to end, and
-	// act on it.
 	var (
-		rep    failover.Report
-		runErr error
+		rep failover.Report
+		out failoverOutput
 	)
-	out, err := run.onTheLog(false, func(ex *failover.Executor) error {
-		rep, runErr = ex.Failover(ctx, *trig)
-		return nil
-	})
-	if err != nil {
-		return failoverExitFailed, err
-	}
-	out.Report = rep
-	if err := printFailover(out, reportPath); err != nil {
-		return failoverExitFailed, err
+	// A decision of this custodian's that is open on its log — it was
+	// started again before the restore was confirmed — is gone on with
+	// before anything else is watched for (ADR 0042, decision 5).
+	takeUp := host != nil && progress.Open != nil
+	for {
+		watcher := failover.NewWatcher(pol, outbox, clock.Now, primary)
+		var runErr error
+		if takeUp {
+			takeUp = false
+			logger.Warn("a decision is open on this custodian's log: it goes on with it before it watches for another",
+				slog.String("decision_id", string(progress.Open.DecisionID)), slog.Time("decided_at", progress.Open.DecidedAt))
+			// The tending of its shares waits, as it does during any
+			// failover: the keeper built above has done nothing yet, and
+			// does nothing.
+			host.tendingNow().leave()
+			open := false
+			out, err = run.onTheLog(false, func(ex *failover.Executor) error {
+				rep, open, runErr = ex.TakeUp(ctx, watcher.Observe)
+				return nil
+			})
+			if err == nil && runErr == nil && !open {
+				// Nothing is open after all: the log has moved since it was read.
+				err = errors.New("failover: the decision that was open on this custodian's log is open no more; start it again")
+			}
+		} else {
+			var trig *failover.Trigger
+			if host != nil {
+				trig, err = host.watch(ctx, watcher, poll, logger)
+			} else {
+				trig, err = watcher.Watch(ctx, poll, logger)
+			}
+			if err != nil {
+				if ctx.Err() != nil {
+					return failoverExitRestored, printFailover(failoverOutput{Report: failover.Report{Status: "stopped", PolicySerial: pol.Serial, Sentinel: sid}}, reportPath)
+				}
+				return failoverExitFailed, err
+			}
+
+			// A trigger fired: open the audit log again, verified end to end,
+			// and act on it.
+			out, err = run.onTheLog(false, func(ex *failover.Executor) error {
+				rep, runErr = ex.Failover(ctx, *trig)
+				return nil
+			})
+		}
+		if err != nil {
+			return failoverExitFailed, err
+		}
+		if host != nil && runErr != nil && ctx.Err() != nil && errors.Is(runErr, ctx.Err()) {
+			// A custodian stopped while its decision is open has failed at
+			// nothing: the decision stays open on its log, and the next
+			// start goes on with it.
+			rep.Status, rep.Error = "stopped", "stopped while this custodian's decision is open: the next start goes on with it"
+			runErr = nil
+		}
+		out.Report = rep
+		if err := printFailover(out, reportPath); err != nil {
+			return failoverExitFailed, err
+		}
+		switch {
+		case runErr != nil:
+			return failoverExitFailed, runErr
+		case rep.Status == "stopped":
+			return failoverExitRestored, nil
+		}
+		if rep.Status != failover.StatusNotCompleted {
+			break
+		}
+		// A custodian's decision ran out its life with no restore confirmed.
+		// It is closed on the record, the policy is not spent, and this
+		// custodian is one still: it tends its shares and watches again
+		// (ADR 0042, decision 5). A trigger that still stands is a new
+		// decision, on what the custodian sees then.
+		logger.Warn("the failover was not completed; this custodian tends its shares and watches again", slog.String("why", rep.Error))
+		if err := host.tendPrimary(outbox, primary, askStandbyEvery); err != nil {
+			return failoverExitFailed, err
+		}
 	}
 	switch {
-	case runErr != nil:
-		return failoverExitFailed, runErr
 	case rep.Status == failover.StatusDeclined:
 		return failoverExitDeclined, nil
 	case !pol.ContinuesChain():
@@ -585,7 +651,8 @@ func verifierAnchors(cfg Config) (func(tee.Provider) *tee.VerifierSpec, error) {
 // it stands and is not spent — or, when it names the standby's sentinel,
 // it already carried out its failover, the standby's restore was
 // confirmed, and what is left is to go on. It returns how far the log
-// shows the failover went.
+// shows the failover went: for a custodian, also a decision of its own
+// that is open there.
 func preflightFailover(cfg Config, clock shared_time.Clock, pol failover.Policy) (failover.Progress, error) {
 	xcc, err := LoadCrossCloudMaterials(cfg, clock)
 	if err != nil {
@@ -599,7 +666,12 @@ func preflightFailover(cfg Config, clock shared_time.Clock, pol failover.Policy)
 		if err := pol.ActiveAt(clock.Now()); err != nil {
 			return failover.Progress{}, err
 		}
-		return failover.Progress{}, failover.CheckNotSpent(pol, xcc.AuditChain.Events())
+		if err := failover.CheckNotSpent(pol, xcc.AuditChain.Events()); err != nil || pol.Custody == nil {
+			return failover.Progress{}, err
+		}
+		// A custodian's policy is not spent by a decision that is open on
+		// its log: the run goes on with it (ADR 0042, decision 5).
+		return failover.ReadProgress(pol, xcc.AuditChain.Events())
 	}
 	progress, err := failover.ReadProgress(pol, xcc.AuditChain.Events())
 	switch {

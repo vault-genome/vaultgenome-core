@@ -204,8 +204,11 @@ acpctl failover verify --in failover-1.json --pubkey operator.pem --kid operator
   as the threshold are of a family whose sealed keys open on more than one
   machine (`aws-sev-snp`, `aws-nitro`); or if it names a reserve for
   exactly as many custodians as the threshold, who could not replace one
-  of their own. Such a policy is carried out by the custodians
-  themselves: "Under a policy that names custodians", in §5.
+  of their own. `--decision-life` is how long a custodian's decision is
+  open, and so how long a share it released waits at the standby for
+  the others': fifteen minutes unless the policy says otherwise ("A
+  decision has a life", in §5). Such a policy is carried out by the
+  custodians themselves: "Under a policy that names custodians", in §5.
 - `--stopped-grace` bounds how long a sentinel that said `stopped` stands
   the authority down; not back watching within it, the primary fails over
   (`stopped-overdue`). Without it `stopped` is honoured indefinitely, and the
@@ -305,12 +308,15 @@ releases its own share, and the standby assembles the key inside its TEE.
 
   ```bash
   sagvd failover -config sagvd.json -policy failover-2.json -outbox /var/lib/acp/outbox-replica \
-    -poll 2s -confirm-wait 15m -report /var/lib/acp/failover-2.report.json
+    -poll 2s -report /var/lib/acp/failover-2.report.json
   ```
 
   It finds its own place among the policy's custodians by its escrow key,
   and refuses to start when it is none of them. Its copy of the outbox
   needs the sentinel's records and the shares files; it needs no bundle.
+  It takes no `-confirm-wait`: how long a custodian waits for the standby
+  is the policy's to say (`--decision-life`, §4), the same for all of
+  them, and the command refuses the flag.
 
   What makes the host a custodian's is one section more of its config:
 
@@ -345,6 +351,50 @@ releases its own share, and the standby assembles the key inside its TEE.
   policy's `--quarantine` could have a failover go back to. The keys of
   older shares it destroys, and records `KEY_SHARE_DESTROYED` before it
   does: from then on nothing on that host opens those envelopes.
+
+  **A decision has a life.** When the primary fails, the custodian
+  records its decision (`FAILOVER_DECIDED`), releases its share, and
+  waits for the standby's receipt for as long as the decision is open:
+  the policy's `--decision-life`, by the custodian's own clock. Its
+  token tells the standby how long that still is, and the standby keeps
+  the share for that long and no longer. So a key is assembled only
+  while the decisions of `--threshold` custodians are open at once: one
+  custodian alone gives nothing, and two that decide a life apart give
+  nothing either — theirs are decisions about two events.
+
+  A decision that runs out with no restore confirmed is closed on the
+  custodian's log (`FAILOVER_NOT_COMPLETED`) and reported
+  (`"status": "not_completed"`, with what it was last waiting for). The
+  command does not end. The custodian tends its shares and watches
+  again, and a failure it still sees is a new decision, on what it sees
+  then. A custodian is taken out of service by no false alarm and by no
+  restart.
+
+  Stop a custodian while its decision is open and it exits 0 with
+  `"status": "stopped"`: it has failed at nothing. Started again, it
+  finds the decision on its own log and goes on with it before anything
+  else: it confirms the standby's receipt by the release its log
+  records, and releases its share again only if it sees the failure
+  then. While it does that it tends no share and has no word to give
+  (`GET /v1/custody/word` answers 404), as during any failover. A
+  decision that ran out while the host was down is closed on the log at
+  the next start.
+
+  Give a decision a life longer than your standby takes to restore and
+  gate. A standby that has the key and takes longer loses nothing: the
+  custodians' decisions run out, the primary is still silent, they
+  decide again, and they confirm the restore under the second decision
+  — but that is one round more, and a `not_completed` on each log. Do
+  not make it much longer than that either: it is also how far apart
+  two custodians may see a failure and still be counted as seeing one.
+
+  One refusal needs a person. If the custodians decided, the standby
+  restored, nobody confirmed it in time, and the primary then proved
+  alive — the custodians had lost sight of it, not it its life — the
+  standby holds a restore of an alarm that is over. A custodian whose
+  share gave that key will not confirm it for a later failure: `the two
+  are about two alarms … moving to it takes a new policy`. Issue a new
+  policy, with a standby that has restored nothing.
 
   None of this stands in the way of its watch. The custodian looks at
   its copy of the outbox for the primary's failure at every `-poll`,
@@ -562,13 +612,10 @@ Six things about a custodian's keys are the operator's to decide:
   destruction could rest on — and it is keys kept for as long as the
   next policy is not signed.
 
-What this build does not do yet, and says when it is asked to: a
-custodian that is started again after its decision and before the
-standby's restore is confirmed on its log refuses to start — it does not
-release again, the other custodians' shares carry the failover, and it
-tends no chain until the next policy; a lost custodian is replaced by
-hand, with a new policy, until the replacement of ADR 0042's decision 8 is
-built; and a machine the policy pins is verified on an SEV-SNP
+What this build does not do yet, and says when it is asked to: a lost
+custodian is replaced by hand, with a new policy, until the replacement
+of ADR 0042's decision 8 is built; and a machine the policy pins is
+verified on an SEV-SNP
 family alone (`gcp-sev-snp`, `gcp-sev-snp-vtpm`, `aws-sev-snp`,
 `azure-sev-snp`): a policy that puts a custodian on another family
 is refused when the sentinel and the custodians start, and a
@@ -581,7 +628,7 @@ moves.
 
 | Field | Meaning |
 | - | - |
-| `status`, `error` | `restored`, `declined` or `failed`, and for `failed` why. `integrity[restore_failed]` is the standby's own word that its restore failed, with its reason after it — a bundle that did not open, a required gate that could not be run; nothing was started there (§2). `operational[restore_in_progress]` is the last answer before `-confirm-wait` ran out |
+| `status`, `error` | `restored`, `declined` or `failed`, and for `failed` why. `integrity[restore_failed]` is the standby's own word that its restore failed, with its reason after it — a bundle that did not open, a required gate that could not be run; nothing was started there (§2). `operational[restore_in_progress]` is the last answer before `-confirm-wait` ran out. On a custodian also `not_completed` — its decision ran out its life with no restore confirmed; `error` says what it was last waiting for, and the command goes on — and `stopped`, when it was stopped while its decision is open (§5) |
 | `trigger.kind`, `trigger.at` | `compromise-report` (when the sentinel detected it), `heartbeat-timeout` (the last heartbeat) or `stopped-overdue` (the stop that was not lifted in time), by the primary's clock |
 | `trigger.primary_measurement_hex` | what the trigger record's TEE report attests, under a pinning policy |
 | `ignored` | records that did not count: unsigned, foreign, or — under a pinning policy — without the primary chip's report |
@@ -594,7 +641,7 @@ moves.
 | `timing` | `detect_seconds`, `release_seconds`, `restore_seconds`, `gate_seconds`, `failover_seconds`, `rto_seconds`, `rpo_seconds` |
 | `continued` | the generation with which the standby continued the chain: its sentinel, the measurement its record was attested at, the generation, its bundle and its parent's, `sealed_after_restore_seconds` by the standby's clock, and `set_aside` — what the standby's outbox held as that generation and did not count |
 | `standby_trigger` | a trigger on the standby after the failover and the decision recorded for it (`declined`); its `primary_measurement_hex` is the standby's, the primary by then |
-| `custody` | on a custodian: its `index`, the policy's `threshold` and number of `custodians`; `released` — the keys it released its share of; `share_used` — whether its share was among those the key was assembled from (with every custodian alive one of them is told `false`: a key needs only `threshold` shares, and the restore is confirmed all the same); `releases` and `refused` — what the standby's receipt names |
+| `custody` | on a custodian: its `index`, the policy's `threshold` and number of `custodians`; `taken_up` — this run went on with a decision it found open on its log; `released` — the keys this run released its share of; `share_used` — whether its share was among those the key was assembled from (with every custodian alive one of them is told `false`: a key needs only `threshold` shares, and the restore is confirmed all the same); `releases` and `refused` — what the standby's receipt names. A run that was started again and released nothing reports under `release` the release of its log that the restore was confirmed by, and no `trigger` or `timing` of its own |
 | `resumed` | this run took the failover up from the audit log; the trigger, the release and the timing are those of the run that carried it out — kept when `-report` names the file that run wrote, absent otherwise |
 | `audit_tip` | the log's tip after the last thing recorded; verify with `acpctl audit verify` |
 
@@ -685,8 +732,11 @@ standby whose gate cannot be passed (C62).
 
 `test/integration/custody_test.go` runs the drill under custodians (§5),
 with the real binaries: the primary lost and a custodian with it, and the
-key given by the two that remain; one custodian alone, which gives nothing
-however often it releases; a spoiled share, named, while the others
+key given by the two that remain; one custodian alone, whose decision
+runs out and is closed and who gives the key with a second custodian
+afterwards; a custodian killed between its decision and the receipt, which
+goes on with that decision when it is started again and confirms the
+restore by its own record; a spoiled share, named, while the others
 restore; a key for each share and the old keys destroyed; a standby that
 is behind, which loses nothing, and one that catches up and lets the keys
 go. And the standby that goes on by itself under custodians: its own

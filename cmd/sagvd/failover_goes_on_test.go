@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -318,13 +319,32 @@ func TestFailoverCmd_ACustodianGoesOnAfterTheFailover(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, xcc.Close())
 	}
-	emit(audit_event.KindFailoverDecided, map[string]any{"decision": failover.DecisionFailover, "policy_serial": pol.Serial, "policy_sha256": pol.Digest(),
-		"decision_id": "dec-live", "standby_kind": pol.Standby.Kind, "standby_endpoint": pol.Standby.Endpoint})
+	decided := func(id string, at time.Time) {
+		emit(audit_event.KindFailoverDecided, map[string]any{"decision": failover.DecisionFailover, "policy_serial": pol.Serial, "policy_sha256": pol.Digest(),
+			"decision_id": id, "standby_kind": pol.Standby.Kind, "standby_endpoint": pol.Standby.Endpoint, "decided_at": at, "trigger_at": at})
+	}
 
-	// Decided and never confirmed: there is nothing to go on with.
-	_, err = runFailoverCmd(context.Background(), args)
-	require.ErrorContains(t, err, "already carried out a failover (decision dec-live), and the standby's restore was never confirmed")
+	// Decided an hour ago and never confirmed: the policy is not spent by
+	// that (ADR 0042, decision 5). The decision ran out while the custodian
+	// was not running; started again, it closes it on its record and is a
+	// custodian still: the command arms, answers for its word and watches
+	// the primary, until it is stopped.
+	decided("dec-early", time.Now().Add(-time.Hour).UTC())
+	early, stopEarly := context.WithCancel(context.Background())
+	ended := make(chan error, 1)
+	go func() {
+		code, err := runFailoverCmd(early, args)
+		if err == nil && code != failoverExitRestored {
+			err = fmt.Errorf("exit code %d", code)
+		}
+		ended <- err
+	}()
+	ask(t, http.DefaultClient, "http://"+addr)
+	stopEarly()
+	require.NoError(t, <-ended, "a custodian whose decision ran out, stopped while it watches")
 
+	// Then it decided again, and the standby's restore was confirmed.
+	decided("dec-live", time.Now().UTC())
 	emit(audit_event.KindCrossCloudRestoreCompleted, map[string]any{"decision_id": "dec-live", "generation": 0, "bundle_sha256": released.BundleSHA256,
 		"restored_at": time.Now().UTC()})
 
@@ -431,8 +451,11 @@ func TestFailoverCmd_ACustodianGoesOnAfterTheFailover(t *testing.T) {
 		return kinds
 	}
 	kinds := kindsOnTheLog()
-	require.Equal(t, []string{"FAILOVER_DECIDED", "CROSS_CLOUD_RESTORE_COMPLETED"}, kinds[:2])
-	require.ElementsMatch(t, []string{"CHAIN_CONTINUED", "KEY_SHARE_HELD"}, kinds[2:], "the chain recorded once, the share of the standby's generation held, nothing destroyed")
+	// The decision that ran out, and the record that closed it when the
+	// custodian was back; the share of the primary's generation, taken
+	// while it watched again; its next decision, and the restore.
+	require.Equal(t, []string{"FAILOVER_DECIDED", "FAILOVER_NOT_COMPLETED", "KEY_SHARE_HELD", "FAILOVER_DECIDED", "CROSS_CLOUD_RESTORE_COMPLETED"}, kinds[:5])
+	require.ElementsMatch(t, []string{"CHAIN_CONTINUED", "KEY_SHARE_HELD"}, kinds[5:], "the chain recorded once, the share of the standby's generation held, nothing destroyed")
 
 	// The standby is intruded on. Started once more, the custodian finds
 	// the chain on its record, sees the standby's report and declines.
@@ -450,8 +473,8 @@ func TestFailoverCmd_ACustodianGoesOnAfterTheFailover(t *testing.T) {
 	require.Equal(t, failover.DecisionDeclined, out.StandbyTrigger.Decision.Decision)
 	require.Contains(t, out.StandbyTrigger.Decision.Reason, "names nowhere further to go")
 	kinds = kindsOnTheLog()
-	require.Len(t, kinds, 5)
-	require.Equal(t, "FAILOVER_DECIDED", kinds[4])
+	require.Len(t, kinds, 8)
+	require.Equal(t, "FAILOVER_DECIDED", kinds[7])
 }
 
 // A report found where this run writes is kept only when it is this
@@ -542,4 +565,113 @@ func TestStandbySentinelVerifier(t *testing.T) {
 	code, err := runFailoverCmd(context.Background(), []string{"-config", f.cfgPath, "-policy", f.policyFile(t, tdx), "-outbox", f.outbox, "-standby-outbox", t.TempDir()})
 	require.Equal(t, failoverExitFailed, code)
 	require.ErrorContains(t, err, "the policy pins a gcp-tdx standby sentinel; no verifier this build can run for it")
+}
+
+// A custodian started again with a decision open on its log goes on with
+// that decision before it does anything else (ADR 0042, decision 5): it
+// tends no share and has no word to give while the decision is open, and
+// stopped then it has failed at nothing — the decision stays open, and
+// the next start goes on with it. When the decision's life has run out
+// with no restore confirmed, the command closes it on the record and is
+// a custodian on its post again: it answers for its word.
+func TestFailoverCmd_ACustodianStartedAgainGoesOnWithItsOpenDecision(t *testing.T) {
+	f := newFailoverFixture(t)
+	addr := f.asCustodianHost(t)
+	mine := f.mine(t, 2)
+	policy := f.custodyPolicyWith(t, "failover-custody-open.json", func(c *failover.Custody) {
+		mine(c)
+		c.DecisionSeconds = 2 // a decision of this drill lives two seconds
+	})
+	pol := f.readPolicy(t, policy)
+	report := filepath.Join(f.dir, "report.json")
+	args := []string{"-config", f.cfgPath, "-policy", policy, "-outbox", f.outbox, "-poll", "20ms", "-report", report}
+
+	// The flag of the one release authority is not a custodian's: how long
+	// it waits is the policy's to say.
+	_, err := runFailoverCmd(context.Background(), append([]string{"-confirm-wait", "5m"}, args...))
+	require.ErrorContains(t, err, "-confirm-wait is the one release authority's")
+	require.ErrorContains(t, err, "for as long as its decision is open: 2s, as the policy says")
+
+	var standing []escrow.PublicKey
+	for _, m := range pol.Custody.Custodians {
+		pub, err := m.EscrowKey()
+		require.NoError(t, err)
+		standing = append(standing, pub)
+	}
+	sealing(t, sentinel.Config{Source: stateDir{modelState(t, "weights v1")}, Outbox: f.outbox, Key: f.sentinel, Custody: sentineltest.SilentCustody(t, 2, standing)}, 0)
+	kinds := func() []string {
+		xcc, err := LoadCrossCloudMaterials(f.cfg, shared_time.NewSystemClock())
+		require.NoError(t, err)
+		defer func() { _ = xcc.Close() }()
+		var out []string
+		for _, e := range xcc.AuditChain.Events() {
+			out = append(out, string(e.Kind))
+		}
+		return out
+	}
+	decide := func(id string) time.Time {
+		at := time.Now().UTC()
+		raw, err := json.Marshal(map[string]any{"decision": failover.DecisionFailover, "policy_serial": pol.Serial, "policy_sha256": pol.Digest(),
+			"decision_id": id, "standby_kind": pol.Standby.Kind, "standby_endpoint": pol.Standby.Endpoint, "decided_at": at, "trigger_at": at})
+		require.NoError(t, err)
+		xcc, err := LoadCrossCloudMaterials(f.cfg, shared_time.NewSystemClock())
+		require.NoError(t, err)
+		_, err = xcc.AuditEmitter.Emit(audit_event.KindFailoverDecided, raw, "", "", "")
+		require.NoError(t, err)
+		require.NoError(t, xcc.Close())
+		return at
+	}
+	type result struct {
+		code int
+		err  error
+	}
+	start := func() (stop func() result) {
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan result, 1)
+		go func() {
+			code, err := runFailoverCmd(ctx, args)
+			done <- result{code, err}
+		}()
+		return func() result { cancel(); return <-done }
+	}
+	word := func() int {
+		resp, err := http.Get("http://" + addr + sentinel.WordPath)
+		if err != nil {
+			return 0
+		}
+		defer func() { _ = resp.Body.Close() }()
+		return resp.StatusCode
+	}
+
+	// Decided, and stopped before anything came of it.
+	decide("dec-open")
+	stop := start()
+	require.Eventually(t, func() bool { return word() == http.StatusNotFound }, 10*time.Second, 10*time.Millisecond, "the custodian's listener")
+	time.Sleep(200 * time.Millisecond) // ten looks: nothing is tended while the decision is open
+	require.Equal(t, http.StatusNotFound, word(), "a custodian that goes on with its decision has taken no share, and has no word")
+	// Its audit log is the command's while it carries the decision out, as
+	// during any failover: it is read here once the command is stopped.
+	res := stop()
+	require.NoError(t, res.err)
+	require.Equal(t, failoverExitRestored, res.code, "stopped, and failed at nothing")
+	raw, err := os.ReadFile(report)
+	require.NoError(t, err)
+	var out failoverOutput
+	require.NoError(t, json.Unmarshal(raw, &out))
+	require.Equal(t, "stopped", out.Status)
+	require.Contains(t, out.Error, "the next start goes on with it")
+	require.EqualValues(t, "dec-open", out.Decision.DecisionID)
+	require.True(t, out.Custody.TakenUp)
+	require.Equal(t, []string{"FAILOVER_DECIDED"}, kinds(), "the decision is open still")
+
+	// Started again, it goes on with the same decision; its life runs out,
+	// it is closed on the record, and the custodian is on its post again.
+	stop = start()
+	ask(t, http.DefaultClient, "http://"+addr)
+	got := kinds()
+	require.Equal(t, []string{"FAILOVER_DECIDED", "FAILOVER_NOT_COMPLETED"}, got[:2])
+	require.Contains(t, got, "KEY_SHARE_HELD", "back on its post, it took the share the sentinel dealt it")
+	res = stop()
+	require.NoError(t, res.err)
+	require.Equal(t, failoverExitRestored, res.code)
 }

@@ -34,9 +34,43 @@ type Progress struct {
 	Released *Released
 	// Continued is the chain the standby continued, once it is on record.
 	Continued *ContinuationReport
+	// Open is a custodian's decision under this policy that is on its log
+	// with neither a confirmed restore nor the record that it was not
+	// completed (ADR 0042, decision 5); nil when there is none, and always
+	// for the one release authority.
+	Open *OpenDecision
 }
 
-// Spent reports whether the policy carried out its failover.
+// OpenDecision is a custodian's decision that is still to be carried out
+// or closed: a custodian that is started again takes it up from here.
+type OpenDecision struct {
+	DecisionID ids.DecisionID
+	DecidedAt  time.Time
+	// TriggerAt is when the sentinel said the word the decision was taken
+	// on — its last heartbeat, or its compromise report — by the
+	// sentinel's own clock.
+	TriggerAt time.Time
+	AuditID   ids.AuditEventID
+}
+
+// notCompletedPayload is the JSON payload of a KindFailoverNotCompleted
+// audit event: a custodian's decision that ran out its life with no
+// restore confirmed.
+type notCompletedPayload struct {
+	DecisionID   ids.DecisionID `json:"decision_id"`
+	PolicySerial uint64         `json:"policy_serial"`
+	PolicySHA256 []byte         `json:"policy_sha256"`
+	Index        uint32         `json:"index"`
+	Reason       string         `json:"reason"`
+	DecidedAt    time.Time      `json:"decided_at"`
+	ClosedAt     time.Time      `json:"closed_at"`
+}
+
+// Spent reports whether the policy carried out its failover. For the one
+// release authority that is its decision: the whole key goes with it. For
+// a custodian it is a restore it confirmed, and nothing less: a decision
+// that came to nothing is closed on its record, and the custodian watches
+// again.
 func (pr Progress) Spent() bool { return !pr.DecisionID.IsZero() }
 
 // ReadProgress reads, from a verified audit log, how far p's failover
@@ -45,6 +79,9 @@ func (pr Progress) Spent() bool { return !pr.DecisionID.IsZero() }
 // higher serial than p — as CheckNotSpent does — and one whose records of
 // the failover do not agree with each other.
 func ReadProgress(p Policy, events []audit_event.AuditEvent) (Progress, error) {
+	if p.Custody != nil {
+		return readCustodianProgress(p, events)
+	}
 	var (
 		pr      Progress
 		decided decidedPayload
@@ -65,7 +102,7 @@ func ReadProgress(p Policy, events []audit_event.AuditEvent) (Progress, error) {
 		switch {
 		case !bytes.Equal(d.PolicySHA256, p.Digest()):
 			return Progress{}, fmt.Errorf("failover: policy serial %d already carried out a failover (audit event %s) as another policy than this one; moving again needs a new policy", p.Serial, e.EventID)
-		case d.DecisionID.IsZero() || (d.Generation == nil && p.Custody == nil):
+		case d.DecisionID.IsZero() || d.Generation == nil:
 			return Progress{}, fmt.Errorf("failover: audit event %s records a failover without its decision ID or its generation", e.EventID)
 		case pr.Spent():
 			return Progress{}, fmt.Errorf("failover: the audit log holds two failovers under policy serial %d (%s and audit event %s)", p.Serial, pr.DecisionID, e.EventID)
@@ -94,16 +131,9 @@ func ReadProgress(p Policy, events []audit_event.AuditEvent) (Progress, error) {
 		if c.DecisionID != pr.DecisionID {
 			continue
 		}
-		switch {
-		case decided.Generation != nil && (c.Generation != *decided.Generation || c.BundleSHA256 != decided.BundleSHA256):
+		if c.Generation != *decided.Generation || c.BundleSHA256 != decided.BundleSHA256 {
 			return Progress{}, fmt.Errorf("failover: audit event %s confirms the restore of generation %d (%s); decision %s was to restore generation %d (%s)",
 				e.EventID, c.Generation, c.BundleSHA256, pr.DecisionID, *decided.Generation, decided.BundleSHA256)
-		case pr.Released != nil && (pr.Released.Generation != c.Generation || pr.Released.BundleSHA256 != c.BundleSHA256):
-			// A custodian's decision names no generation — the standby names
-			// the key it assembles, and the custodian vouches for it after —
-			// so what was restored is what the restore's own record says: once.
-			return Progress{}, fmt.Errorf("failover: audit event %s confirms the restore of generation %d (%s) under decision %s, which the log already holds as the restore of generation %d (%s)",
-				e.EventID, c.Generation, c.BundleSHA256, pr.DecisionID, pr.Released.Generation, pr.Released.BundleSHA256)
 		}
 		pr.Released = &Released{DecisionID: pr.DecisionID, Generation: c.Generation, BundleSHA256: c.BundleSHA256, RestoredAt: c.RestoredAt}
 	}
@@ -119,6 +149,130 @@ func ReadProgress(p Policy, events []audit_event.AuditEvent) (Progress, error) {
 		pr.Continued = &r
 	}
 	return pr, nil
+}
+
+// readCustodianProgress is ReadProgress for a custodian's log (ADR 0042,
+// decision 5). A custodian may have decided more than once under one
+// policy: a decision that ran out its life with no restore confirmed is
+// closed by a record of its own, and the custodian watches again. What
+// spends the policy is a restore the custodian confirmed. At most one
+// decision is open: on the log with neither.
+func readCustodianProgress(p Policy, events []audit_event.AuditEvent) (Progress, error) {
+	type decision struct {
+		d       decidedPayload
+		auditID ids.AuditEventID
+	}
+	type restore struct {
+		rel     Released
+		auditID ids.AuditEventID
+	}
+	var (
+		decisions []decision
+		closed    = map[ids.DecisionID]bool{}
+		restored  = map[ids.DecisionID]restore{}
+		highest   uint64
+	)
+	for _, e := range events {
+		switch e.Kind {
+		case audit_event.KindFailoverDecided:
+			var d decidedPayload
+			if json.Unmarshal(e.Payload, &d) != nil {
+				return Progress{}, fmt.Errorf("failover: audit event %s does not decode", e.EventID)
+			}
+			highest = max(highest, d.PolicySerial)
+			if d.PolicySerial != p.Serial || d.Decision != DecisionFailover {
+				continue
+			}
+			switch {
+			case !bytes.Equal(d.PolicySHA256, p.Digest()):
+				return Progress{}, fmt.Errorf("failover: policy serial %d already carried out a failover (audit event %s) as another policy than this one; moving again needs a new policy", p.Serial, e.EventID)
+			case d.DecisionID.IsZero():
+				return Progress{}, fmt.Errorf("failover: audit event %s records a failover without its decision ID", e.EventID)
+			}
+			decisions = append(decisions, decision{d, e.EventID})
+		case audit_event.KindFailoverNotCompleted:
+			var c notCompletedPayload
+			if json.Unmarshal(e.Payload, &c) != nil {
+				return Progress{}, fmt.Errorf("failover: audit event %s does not decode", e.EventID)
+			}
+			if c.PolicySerial == p.Serial {
+				closed[c.DecisionID] = true
+			}
+		case audit_event.KindCrossCloudRestoreCompleted:
+			var c struct {
+				DecisionID   ids.DecisionID `json:"decision_id"`
+				BundleSHA256 string         `json:"bundle_sha256"`
+				Generation   uint64         `json:"generation"`
+				RestoredAt   time.Time      `json:"restored_at"`
+			}
+			if json.Unmarshal(e.Payload, &c) != nil {
+				return Progress{}, fmt.Errorf("failover: audit event %s does not decode", e.EventID)
+			}
+			// A custodian's decision names no generation — the standby names
+			// the key it assembles, and the custodian vouches for it after —
+			// so what was restored is what the restore's own record says: once.
+			if was, ok := restored[c.DecisionID]; ok && (was.rel.Generation != c.Generation || was.rel.BundleSHA256 != c.BundleSHA256) {
+				return Progress{}, fmt.Errorf("failover: audit event %s confirms the restore of generation %d (%s) under decision %s, which the log already holds as the restore of generation %d (%s)",
+					e.EventID, c.Generation, c.BundleSHA256, c.DecisionID, was.rel.Generation, was.rel.BundleSHA256)
+			}
+			restored[c.DecisionID] = restore{Released{DecisionID: c.DecisionID, Generation: c.Generation, BundleSHA256: c.BundleSHA256, RestoredAt: c.RestoredAt}, e.EventID}
+		}
+	}
+	var pr Progress
+	for _, dec := range decisions {
+		id := dec.d.DecisionID
+		switch r, done := restored[id]; {
+		case done && !pr.DecisionID.IsZero() && pr.DecisionID != id:
+			return Progress{}, fmt.Errorf("failover: the audit log holds two failovers carried out under policy serial %d (%s and %s)", p.Serial, pr.DecisionID, id)
+		case done:
+			rel := r.rel
+			pr.DecisionID, pr.Released = id, &rel
+		case closed[id]:
+		case pr.Open != nil:
+			return Progress{}, fmt.Errorf("failover: the audit log holds two open decisions under policy serial %d (%s and %s): one of them was to be closed before the other was taken", p.Serial, pr.Open.DecisionID, id)
+		default:
+			pr.Open = &OpenDecision{DecisionID: id, DecidedAt: dec.d.DecidedAt, TriggerAt: dec.d.TriggerAt, AuditID: dec.auditID}
+		}
+	}
+	if pr.Spent() {
+		// The failover was carried out: nothing of it is left open.
+		pr.Open = nil
+	} else if p.Serial < highest {
+		return Progress{}, fmt.Errorf("failover: policy serial %d is older than serial %d already applied in the audit log (rollback refused)", p.Serial, highest)
+	}
+	if !pr.Spent() {
+		return pr, nil
+	}
+	was, auditID, err := continuedOnRecord(events, pr.DecisionID)
+	if err != nil {
+		return Progress{}, err
+	}
+	if was != nil {
+		if was.ParentBundleSHA256 != pr.Released.BundleSHA256 {
+			return Progress{}, fmt.Errorf("failover: audit event %s records a chain continued from a restore that is not on record", auditID)
+		}
+		r := was.report(auditID, pr.Released.RestoredAt)
+		pr.Continued = &r
+	}
+	return pr, nil
+}
+
+// decisionOnRecord returns the decision to fail over with that ID, as
+// this log records it under policy p; ok is false when it records none.
+func decisionOnRecord(p Policy, events []audit_event.AuditEvent, id ids.DecisionID) (d decidedPayload, ok bool, err error) {
+	for _, e := range events {
+		if e.Kind != audit_event.KindFailoverDecided {
+			continue
+		}
+		var was decidedPayload
+		if json.Unmarshal(e.Payload, &was) != nil {
+			return decidedPayload{}, false, fmt.Errorf("failover: audit event %s does not decode", e.EventID)
+		}
+		if was.DecisionID == id && was.Decision == DecisionFailover && was.PolicySerial == p.Serial && bytes.Equal(was.PolicySHA256, p.Digest()) {
+			return was, true, nil
+		}
+	}
+	return decidedPayload{}, false, nil
 }
 
 // Resume builds the executor of a policy that already carried out its

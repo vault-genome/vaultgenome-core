@@ -121,13 +121,13 @@ func TestKeeper_WhatItIsNotStartedOn(t *testing.T) {
 	}
 
 	// An executor under such a policy is wired with the same keys.
-	_, err = q.executorWith(2, time.Second, func(c *Config) { c.Custodian = nil })
+	_, err = q.executorWith(2, func(c *Config) { c.Custodian = nil })
 	wantErr(t, "an executor without the custodian's keys", err, "this custodian's keys are required")
-	_, err = q.executorWith(2, time.Second, func(c *Config) { c.Custodian = &CustodianKeys{} })
+	_, err = q.executorWith(2, func(c *Config) { c.Custodian = &CustodianKeys{} })
 	wantErr(t, "an executor without a key store", err, "this custodian's keys are required")
-	_, err = q.executorWith(2, time.Second, func(c *Config) { c.Custodian = &CustodianKeys{Keys: c.Custodian.Keys} })
+	_, err = q.executorWith(2, func(c *Config) { c.Custodian = &CustodianKeys{Keys: c.Custodian.Keys} })
 	wantErr(t, "an executor without verifiers", err, "no verifier for the TEE of custodian 1")
-	_, err = q.executorWith(2, time.Second, func(c *Config) {
+	_, err = q.executorWith(2, func(c *Config) {
 		c.Custodian = &CustodianKeys{Keys: c.Custodian.Keys, Verifiers: CustodianVerifiers{1: q.verifiers[1], 2: q.verifiers[2]}}
 	})
 	wantErr(t, "an executor without a verifier for another custodian", err, "no verifier for the TEE of custodian 3")

@@ -1,0 +1,487 @@
+// Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package failover
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/vault-genome/vaultgenome-core/internal/bootstrap/crosscloud"
+	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
+)
+
+// The life of a custodian's decision (ADR 0042, decision 5): what a
+// custodian that is started again does with a decision that is open on its
+// log, which of its releases a receipt may name, and what it does when the
+// standby has let its share go.
+
+// leftOpen has custodian i decide on the trigger and release its share,
+// and stops it once the standby holds that share: its decision is open on
+// its log. It returns the decision as the log records it.
+func (q *quorum) leftOpen(i int, t Trigger) decidedPayload {
+	q.t.Helper()
+	ex, err := q.executor(i)
+	must(q.t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	ended := make(chan error, 1)
+	go func() { _, err := ex.Failover(ctx, t); ended <- err }()
+	// The release is on the custodian's record before its token leaves: the
+	// share has arrived when the standby says it holds it.
+	q.until("the custodian's share at the standby", func() bool {
+		view, _ := q.receiver.CustodyView()
+		for _, k := range view.Keys {
+			for _, h := range k.Held {
+				if h.Index == uint32(i) {
+					return true
+				}
+			}
+		}
+		return false
+	})
+	cancel()
+	if err := <-ended; !errors.Is(err, context.Canceled) {
+		q.t.Fatalf("a run stopped after its release: %v", err)
+	}
+	var last decidedPayload
+	for _, e := range q.custodians[i-1].audit.Events() {
+		if e.Kind == audit_event.KindFailoverDecided {
+			must(q.t, json.Unmarshal(e.Payload, &last))
+		}
+	}
+	return last
+}
+
+// leftOpenAfter is leftOpen for a custodian that comes when the key is
+// assembled already: it is stopped once its release is on its record and
+// the standby has answered for it.
+func (q *quorum) leftOpenAfter(i int, t Trigger) decidedPayload {
+	q.t.Helper()
+	q.noReceipt.Store(true)
+	defer q.noReceipt.Store(false)
+	ex, err := q.executor(i)
+	must(q.t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	ended := make(chan error, 1)
+	go func() { _, err := ex.Failover(ctx, t); ended <- err }()
+	// Its token has been taken when it asks for the receipt, which the
+	// standby is kept from giving: that question is on its way by the
+	// time its second look at the standby's word is.
+	q.until("the custodian's release", func() bool { return q.did(i, audit_event.KindKeyReleaseAuthorized) })
+	time.Sleep(100 * time.Millisecond)
+	cancel()
+	if err := <-ended; !errors.Is(err, context.Canceled) {
+		q.t.Fatalf("a run stopped after its release: %v", err)
+	}
+	var last decidedPayload
+	for _, e := range q.custodians[i-1].audit.Events() {
+		if e.Kind == audit_event.KindFailoverDecided {
+			must(q.t, json.Unmarshal(e.Payload, &last))
+		}
+	}
+	return last
+}
+
+// restoreOf is custodian i's record of the confirmed restore.
+func (q *quorum) restoreOf(i int) (out struct {
+	DecisionID string           `json:"decision_id"`
+	RequestID  string           `json:"request_id"`
+	TokenID    string           `json:"token_id"`
+	Custody    *receipt.Custody `json:"custody"`
+	ShareUsed  *bool            `json:"share_used"`
+}) {
+	q.t.Helper()
+	for _, e := range q.custodians[i-1].audit.Events() {
+		if e.Kind == audit_event.KindCrossCloudRestoreCompleted {
+			must(q.t, json.Unmarshal(e.Payload, &out))
+			return out
+		}
+	}
+	q.t.Fatalf("custodian %d recorded no restore", i)
+	return out
+}
+
+// releasesOf is what custodian i's log records of its releases, the
+// latest first.
+func (q *quorum) releasesOf(i int) []kms.AuthorizedRelease {
+	q.t.Helper()
+	all, err := kms.AuthorizedReleases(q.custodians[i-1].audit.Events())
+	must(q.t, err)
+	return all
+}
+
+// A custodian that stopped between its decision and the standby's receipt
+// is started again and takes the decision up from its log. The standby
+// meanwhile assembled the key from the share it had released and another
+// custodian's: the receipt is confirmed by the custodian's record of that
+// release, with no trigger and no second release, and the policy is spent
+// for it as for the other.
+func TestCustodians_StartedAgainBeforeTheReceiptItConfirmsFromItsRecord(t *testing.T) {
+	q := newQuorum(t, 1.5, -2)
+	chain := q.compromised()
+	trigger := *NewWatcher(q.pol, q.outbox, time.Now, nil).Observe()
+	open := q.leftOpen(1, trigger)
+	must(t, CheckNotSpent(q.pol, q.custodians[0].audit.Events()))
+
+	reports, errs := q.run(3)
+	if errs[0] != nil || reports[0].Status != StatusRestored {
+		t.Fatalf("custodian three, with custodian one's share at the standby: %+v, %v", reports[0], errs[0])
+	}
+
+	ex, err := q.executor(1)
+	must(t, err)
+	looked := 0
+	rep, ok, err := ex.TakeUp(context.Background(), func() *Trigger { looked++; return nil })
+	if err != nil || !ok || rep.Status != StatusRestored || !rep.Custody.TakenUp || rep.Decision.DecisionID != open.DecisionID || !*rep.Custody.ShareUsed {
+		t.Fatalf("a decision taken up with no trigger: %+v, ok %v, %v", rep, ok, err)
+	}
+	if looked == 0 {
+		t.Fatal("the custodian did not look for a trigger")
+	}
+	if rep.Trigger != nil || rep.Timing != nil || len(rep.Custody.Released) != 0 {
+		t.Fatalf("a run that saw no trigger and released nothing reports one: trigger %+v, timing %+v, released %v", rep.Trigger, rep.Timing, rep.Custody.Released)
+	}
+	rels := q.releasesOf(1)
+	if len(rels) != 1 {
+		t.Fatalf("custodian one released %d times; it released once, before it stopped", len(rels))
+	}
+	if rep.Release == nil || rep.Release.TokenID != rels[0].TokenID || rep.Release.AuditID != rels[0].AuditID || rep.Release.PolicyVersion == "" ||
+		rep.Genome == nil || rep.Genome.KeyID != chain[1].KeyID || rep.Genome.TreeSHA256 == "" || rep.Restore == nil {
+		t.Fatalf("the report of what was confirmed: release %+v, genome %+v", rep.Release, rep.Genome)
+	}
+	rec := q.restoreOf(1)
+	if rec.DecisionID != string(open.DecisionID) || rec.TokenID != string(rels[0].TokenID) || !*rec.ShareUsed {
+		t.Fatalf("the restore on custodian one's record: %+v", rec)
+	}
+	if err := CheckNotSpent(q.pol, q.custodians[0].audit.Events()); err == nil || !strings.Contains(err.Error(), "already carried out a failover") {
+		t.Fatalf("a policy whose restore custodian one confirmed: %v", err)
+	}
+
+	// Run does the same by itself: custodian two, left with a decision
+	// open and its share not needed any more, goes on with that decision
+	// and confirms; it decides nothing anew.
+	open2 := q.leftOpenAfter(2, trigger)
+	ex2, err := q.executor(2)
+	must(t, err)
+	rep2, err := ex2.Run(context.Background())
+	if err != nil || rep2.Status != StatusRestored || !rep2.Custody.TakenUp || rep2.Decision.DecisionID != open2.DecisionID || *rep2.Custody.ShareUsed {
+		t.Fatalf("Run with a decision open on the log: %+v, %v", rep2, err)
+	}
+	if got := kindsOf(q.custodians[1])[audit_event.KindFailoverDecided]; got != 1 {
+		t.Fatalf("custodian two decided %d times", got)
+	}
+
+	// With nothing open there is nothing to take up; the one release
+	// authority has no such thing at all.
+	if _, ok, err := ex.TakeUp(context.Background(), func() *Trigger { return nil }); ok || err != nil {
+		t.Fatalf("taking up with the policy spent: ok %v, %v", ok, err)
+	}
+	fresh := newQuorum(t)
+	fresh.compromised()
+	ex3, err := fresh.executor(2)
+	must(t, err)
+	if _, ok, err := ex3.TakeUp(context.Background(), func() *Trigger { return nil }); ok || err != nil {
+		t.Fatalf("taking up with nothing decided: ok %v, %v", ok, err)
+	}
+}
+
+// Started again, a custodian releases its share anew only on a trigger it
+// sees now. While it sees none it waits, and confirms nothing that is not
+// there; when the trigger comes it releases under the decision it found —
+// the same one — and the receipt that names its earlier release is its
+// own: the standby had assembled the key before the second came.
+func TestCustodians_StartedAgainItReleasesOnlyOnATriggerItSeesNow(t *testing.T) {
+	q := newQuorum(t, 1.5, -2)
+	chain := q.compromised()
+	trigger := *NewWatcher(q.pol, q.outbox, time.Now, nil).Observe()
+	open := q.leftOpen(1, trigger)
+	first := q.releasesOf(1)[0]
+
+	// Nobody else decides yet. The custodian is back and sees no trigger.
+	ex, err := q.executor(1)
+	must(t, err)
+	var sees atomic.Bool
+	type end struct {
+		rep Report
+		err error
+	}
+	ended := make(chan end, 1)
+	go func() {
+		rep, _, err := ex.TakeUp(context.Background(), func() *Trigger {
+			if sees.Load() {
+				return &trigger
+			}
+			return nil
+		})
+		ended <- end{rep, err}
+	}()
+	time.Sleep(200 * time.Millisecond)
+	if n := len(q.releasesOf(1)); n != 1 {
+		t.Fatalf("with no trigger in sight the custodian released %d times", n)
+	}
+
+	// Custodian three decides: the key is assembled from the share custodian
+	// one released before it stopped. Then custodian one sees the trigger.
+	reports, errs := q.run(3)
+	if errs[0] != nil || reports[0].Status != StatusRestored {
+		t.Fatalf("custodian three: %+v, %v", reports[0], errs[0])
+	}
+	select {
+	case got := <-ended:
+		// It confirmed by its record before it saw anything: that is right too.
+		if got.err != nil || got.rep.Status != StatusRestored {
+			t.Fatalf("custodian one: %+v, %v", got.rep, got.err)
+		}
+	case <-time.After(50 * time.Millisecond):
+		sees.Store(true)
+		got := <-ended
+		if got.err != nil || got.rep.Status != StatusRestored || got.rep.Decision.DecisionID != open.DecisionID {
+			t.Fatalf("custodian one with the trigger in sight: %+v, %v", got.rep, got.err)
+		}
+	}
+	rec := q.restoreOf(1)
+	if rec.DecisionID != string(open.DecisionID) || rec.TokenID != string(first.TokenID) || !*rec.ShareUsed {
+		t.Fatalf("the restore on custodian one's record: %+v; the share came by its first release, %s", rec, first.TokenID)
+	}
+	if got := q.restored(chain[1].KeyID); got != "weights v2" {
+		t.Fatalf("restored %q", got)
+	}
+}
+
+// The receipt names the release the share came by. A custodian that is
+// back, sees the trigger and releases again finds the key assembled from
+// its earlier release: the newer release was checked and not needed, and
+// the receipt is confirmed by the earlier one — under the decision that
+// is open, with the token the share came by.
+func TestCustodians_AReceiptMayNameAnEarlierReleaseUnderTheSameDecision(t *testing.T) {
+	q := newQuorum(t, 1.5, -2)
+	q.compromised()
+	trigger := *NewWatcher(q.pol, q.outbox, time.Now, nil).Observe()
+	open := q.leftOpen(1, trigger)
+	first := q.releasesOf(1)[0]
+	reports, errs := q.run(3)
+	if errs[0] != nil || reports[0].Status != StatusRestored {
+		t.Fatalf("custodian three: %+v, %v", reports[0], errs[0])
+	}
+	// Receipts wait until custodian one has released again.
+	q.noReceipt.Store(true)
+	ex, err := q.executor(1)
+	must(t, err)
+	type end struct {
+		rep Report
+		err error
+	}
+	ended := make(chan end, 1)
+	go func() { rep, err := ex.Failover(context.Background(), trigger); ended <- end{rep, err} }()
+	q.until("custodian one's second release", func() bool { return len(q.releasesOf(1)) == 2 })
+	q.noReceipt.Store(false)
+	got := <-ended
+	if got.err != nil || got.rep.Status != StatusRestored || !got.rep.Custody.TakenUp || got.rep.Decision.DecisionID != open.DecisionID || !*got.rep.Custody.ShareUsed {
+		t.Fatalf("custodian one, released again: %+v, %v", got.rep, got.err)
+	}
+	second := q.releasesOf(1)[0]
+	if second.TokenID == first.TokenID || second.DecisionID != first.DecisionID {
+		t.Fatalf("the two releases: %+v and %+v", first, second)
+	}
+	rec := q.restoreOf(1)
+	if rec.DecisionID != string(open.DecisionID) || rec.TokenID != string(first.TokenID) || rec.RequestID != string(first.RequestID) {
+		t.Fatalf("the restore on record: %+v; the key was assembled from the first release, %s", rec, first.TokenID)
+	}
+	if got.rep.Release.TokenID != second.TokenID {
+		t.Fatalf("the report's release %s; this run released %s", got.rep.Release.TokenID, second.TokenID)
+	}
+}
+
+// A standby that has the key may take longer to restore than a decision
+// lives. The custodians' decisions run out and are closed; the primary is
+// still silent, so they decide again — and find the receipt of the key
+// their earlier releases gave. Both decisions of each are about one
+// alarm, the same word of the sentinel: the restore is this failover's,
+// and is recorded under the decision that is open.
+func TestCustodians_ARestoreThatOutlastsADecisionIsConfirmedUnderTheNext(t *testing.T) {
+	q := newQuorum(t, 1.5, -2)
+	chain := q.compromised()
+	q.noReceipt.Store(true)
+	reports, errs := q.runThen(func() {
+		q.until("the standby's restore", func() bool {
+			entries, err := os.ReadDir(q.restores)
+			return err == nil && len(entries) == 1 && q.did(1, audit_event.KindKeyReleaseAuthorized) && q.did(3, audit_event.KindKeyReleaseAuthorized)
+		})
+		q.pass(q.life())
+	}, 1, 3)
+	var firstDecision [2]string
+	for n, rep := range reports {
+		if errs[n] != nil || rep.Status != StatusNotCompleted {
+			t.Fatalf("custodian %d while the standby gives no receipt: %+v, %v", []int{1, 3}[n], rep, errs[n])
+		}
+		firstDecision[n] = string(rep.Decision.DecisionID)
+	}
+	// The standby had the key, and its restore goes on whatever the
+	// custodians' decisions do.
+	q.until("the standby's restored model", func() bool {
+		_, err := os.Stat(filepath.Join(q.restores, chain[1].KeyID, "adapter", "adapter_model.safetensors"))
+		return err == nil
+	})
+	if got := q.restored(chain[1].KeyID); got != "weights v2" {
+		t.Fatalf("the standby restored %q", got)
+	}
+	firstRelease := [2]kms.AuthorizedRelease{q.releasesOf(1)[0], q.releasesOf(3)[0]}
+
+	q.noReceipt.Store(false)
+	reports, errs = q.run(1, 3)
+	for n, rep := range reports {
+		i := []int{1, 3}[n]
+		if errs[n] != nil || rep.Status != StatusRestored || rep.Custody.TakenUp || string(rep.Decision.DecisionID) == firstDecision[n] || !*rep.Custody.ShareUsed {
+			t.Fatalf("custodian %d in the second pass: %+v, %v", i, rep, errs[n])
+		}
+		rec := q.restoreOf(i)
+		if rec.DecisionID != string(rep.Decision.DecisionID) || rec.TokenID != string(firstRelease[n].TokenID) {
+			t.Fatalf("custodian %d's record of the restore: %+v; decided again as %s, the share came by %s", i, rec, rep.Decision.DecisionID, firstRelease[n].TokenID)
+		}
+		kinds := kindsOf(q.custodians[i-1])
+		if kinds[audit_event.KindFailoverDecided] != 2 || kinds[audit_event.KindFailoverNotCompleted] != 1 || kinds[audit_event.KindCrossCloudRestoreCompleted] != 1 {
+			t.Fatalf("custodian %d's log: %v", i, kinds)
+		}
+		pr, err := ReadProgress(q.pol, q.custodians[i-1].audit.Events())
+		if err != nil || !pr.Spent() || pr.DecisionID != rep.Decision.DecisionID || pr.Open != nil {
+			t.Fatalf("custodian %d's progress: %+v, %v", i, pr, err)
+		}
+	}
+}
+
+// The other case: the custodians' decisions ran out, the standby restored
+// all the same, and the sentinel spoke on — the primary was alive. A
+// decision taken later, on a word the sentinel said more than a decision's
+// life after the first, is about another alarm, and what the standby
+// restored on the first is no restore of it. The custodian whose earlier
+// release gave that key refuses the receipt, says why, and records no
+// restore: moving to that standby takes the operator.
+func TestCustodians_ARestoreFromAnEarlierAlarmIsNotThisFailovers(t *testing.T) {
+	q := newQuorum(t, 1.5, -2)
+	chain := q.compromised()
+	trigger := *NewWatcher(q.pol, q.outbox, time.Now, nil).Observe()
+	q.noReceipt.Store(true)
+	_, errs := q.runThen(func() {
+		q.until("the standby's restore", func() bool {
+			entries, err := os.ReadDir(q.restores)
+			return err == nil && len(entries) == 1 && q.did(1, audit_event.KindKeyReleaseAuthorized) && q.did(3, audit_event.KindKeyReleaseAuthorized)
+		})
+		q.pass(q.life())
+	}, 1, 3)
+	must(t, errs[0])
+	must(t, errs[1])
+	q.noReceipt.Store(false)
+
+	// The sentinel's word the next decision is taken on, by the sentinel's
+	// own clock: within a decision's life of the first it is one alarm
+	// still; a moment past it, another.
+	for name, tc := range map[string]struct {
+		custodian int
+		later     time.Duration
+		refused   bool
+	}{
+		"a word within a decision's life of the first": {1, q.life(), false},
+		"a word past it": {3, q.life() + time.Second, true},
+	} {
+		later := trigger
+		c := *trigger.Compromise
+		c.DetectedAt = trigger.At.Add(tc.later)
+		later.Compromise, later.At = &c, c.DetectedAt
+		ex, err := q.executor(tc.custodian)
+		must(t, err)
+		rep, err := ex.Failover(context.Background(), later)
+		restores := kindsOf(q.custodians[tc.custodian-1])[audit_event.KindCrossCloudRestoreCompleted]
+		switch {
+		case !tc.refused && (err != nil || rep.Status != StatusRestored || restores != 1):
+			t.Errorf("%s: %+v, %v", name, rep, err)
+		case tc.refused && (err == nil || rep.Status != StatusFailed || restores != 0 ||
+			!strings.Contains(rep.Error, "the two are about two alarms") || !strings.Contains(rep.Error, "moving to it takes a new policy") || !strings.Contains(rep.Error, chain[1].KeyID)):
+			t.Errorf("%s: %+v, %v", name, rep, err)
+		}
+		if tc.refused {
+			must(t, CheckNotSpent(q.pol, q.custodians[tc.custodian-1].audit.Events()))
+		}
+	}
+}
+
+// forgetful is a standby whose unattested word says it holds no share of
+// the key it is assembling: as one says that was started again.
+type forgetful struct {
+	StandbyReader
+	asked atomic.Int64
+}
+
+func (f *forgetful) FetchAssembling(ctx context.Context, endpoint string) (kms.Assembling, error) {
+	f.asked.Add(1)
+	at, err := f.StandbyReader.FetchAssembling(ctx, endpoint)
+	at.Held = nil
+	return at, err
+}
+
+// A standby that was started again holds no share any more. A custodian
+// whose decision is open sees, in the standby's unattested word, that its
+// share is not there, and brings it again under the same decision — at a
+// pace of its own, since anybody can say such a thing. A standby that
+// holds the share is brought nothing.
+func TestCustodians_AShareTheStandbyNoLongerHoldsIsBroughtAgain(t *testing.T) {
+	// One custodian alone, for a while, in a drill of its own: its releases
+	// as its log records them, how often it asked, and the standby's view.
+	run := func(standby func(StandbyReader) StandbyReader, wait time.Duration) (rels []kms.AuthorizedRelease, asked int, held []crosscloud.HeldView) {
+		t.Helper()
+		q := newQuorum(t, 1.5, -2)
+		q.compromised()
+		trigger := *NewWatcher(q.pol, q.outbox, time.Now, nil).Observe()
+		var said *forgetful
+		ex, err := q.executorWith(2, func(c *Config) {
+			if standby != nil {
+				c.Standby = standby(c.Standby)
+				said, _ = c.Standby.(*forgetful)
+			}
+		})
+		must(t, err)
+		ctx, cancel := context.WithCancel(context.Background())
+		ended := make(chan error, 1)
+		go func() { _, err := ex.Failover(ctx, trigger); ended <- err }()
+		time.Sleep(wait)
+		cancel()
+		if err := <-ended; !errors.Is(err, context.Canceled) {
+			t.Fatalf("a run stopped: %v", err)
+		}
+		if said != nil {
+			asked = int(said.asked.Load())
+		}
+		view, _ := q.receiver.CustodyView()
+		return q.releasesOf(2), asked, view.Keys[0].Held
+	}
+
+	// As it is, the standby holds the share: one release, however long.
+	if rels, _, held := run(nil, 400*time.Millisecond); len(rels) != 1 || len(held) != 1 {
+		t.Fatalf("a share the standby holds was released %d times; the standby holds %+v", len(rels), held)
+	}
+	// It says it holds none: the share comes again, and each time after
+	// twice the wait — at once, then 20 ms on, 40, 80, 160, 320, 640 and
+	// 1280: in two seconds no more than eight times, however fast the
+	// machine, where a share brought at every look would come many more.
+	rels, asked, held := run(func(s StandbyReader) StandbyReader { return &forgetful{StandbyReader: s} }, 2*time.Second)
+	if n := len(rels); n < 3 || n > 9 || asked < n-1 {
+		t.Fatalf("a share the standby says it does not hold: %d releases in two seconds of 20 ms polls, asked %d times", n, asked)
+	}
+	for _, r := range rels {
+		if r.DecisionID != rels[0].DecisionID {
+			t.Fatalf("the share was brought again under another decision: %+v", rels)
+		}
+	}
+	// The standby keeps one share of a custodian: the last that came.
+	if len(held) != 1 || held[0].Index != 2 || held[0].TokenID != string(rels[0].TokenID) {
+		t.Fatalf("the standby holds %+v; the last brought is %s", held, rels[0].TokenID)
+	}
+}

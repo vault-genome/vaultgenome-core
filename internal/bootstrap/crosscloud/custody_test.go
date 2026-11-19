@@ -185,12 +185,19 @@ func (g genomeKey) material(index uint32) kms.KeyMaterial {
 }
 
 // release has the custodian with the given index release its share of
-// each key, by the attested release, under one decision of its own.
+// each key, by the attested release, under one decision of its own with
+// ten minutes of its life left.
 func (f *custodyFixture) release(index uint32, gs ...genomeKey) (kms.CoordinationResult, error) {
+	return f.releaseWith(index, 10*stdtime.Minute, gs...)
+}
+
+// releaseWith is release under a decision with that much of its life left.
+func (f *custodyFixture) releaseWith(index uint32, left stdtime.Duration, gs ...genomeKey) (kms.CoordinationResult, error) {
 	req := kms.CoordinationRequest{
 		DecisionID:          ids.DecisionID(fmt.Sprintf("dec-of-custodian-%d", index)),
 		DestinationKind:     tee.ProviderSimulated,
 		DestinationEndpoint: "https://standby.test",
+		OpenFor:             func() stdtime.Duration { return left },
 	}
 	for _, g := range gs {
 		req.KeysToRelease = append(req.KeysToRelease, g.material(index))
@@ -222,7 +229,8 @@ func TestCustody_TwoCustodiansGiveTheKey(t *testing.T) {
 	require.Equal(t, []CustodianView{{1, "custodian-1"}, {2, "custodian-2"}, {3, "custodian-3"}}, v.Custodians)
 	require.Len(t, v.Keys, 1)
 	require.Equal(t, "collecting", v.Keys[0].State)
-	require.Equal(t, []HeldView{{Index: 1, Custodian: "custodian-1", Sharing: g.cm.ID(), TokenID: string(first.TokenID)}}, v.Keys[0].Held)
+	require.Equal(t, []HeldView{{Index: 1, Custodian: "custodian-1", Sharing: g.cm.ID(), TokenID: string(first.TokenID),
+		KeptUntil: f.clock.Now().Add(10 * stdtime.Minute).UTC()}}, v.Keys[0].Held, "kept until the decision it came under is closed")
 
 	third, err := f.release(3, g)
 	require.NoError(t, err)
@@ -293,29 +301,138 @@ func TestCustody_AThirdShareIsCheckedAndNotNeeded(t *testing.T) {
 	require.Empty(t, v.Keys[0].Refused)
 	require.Len(t, v.Keys[0].Custody.Releases, 2)
 
-	// A custodian whose share was used does not have a second one taken.
+	// A custodian whose share was used comes again — it was started again
+	// before it had the receipt: its share is checked like the others and
+	// not needed, and the key is what it was.
 	_, err = f.release(2, g)
-	require.ErrorContains(t, err, "custodian 2's share of this key was taken already")
+	require.NoError(t, err)
 	require.Len(t, f.deliveries.all(), 1)
+	v = f.view(t)
+	require.Empty(t, v.Keys[0].Held)
+	require.Empty(t, v.Keys[0].Refused)
+	require.Len(t, v.Keys[0].Custody.Releases, 2)
 }
 
-// One custodian alone gives no key, however often it releases: its second
-// share is refused and put on record with its name.
+// One custodian alone gives no key, however often it releases: a
+// custodian has one share of a key, and its later release takes the place
+// of its earlier one (ADR 0042, decision 6).
 func TestCustody_OneCustodianAloneGivesNothing(t *testing.T) {
 	t.Parallel()
 	f := makeCustodyFixture(t)
 	g := dealGenomeKey(t, 3)
-	_, err := f.release(2, g)
+	first, err := f.release(2, g)
 	require.NoError(t, err)
-	_, err = f.release(2, g)
-	require.ErrorContains(t, err, "custodian 2's share of this key was taken already; a custodian has one")
+	second, err := f.release(2, g)
+	require.NoError(t, err)
+	require.NotEqual(t, first.TokenID, second.TokenID)
 	require.Nil(t, f.registered.key(g.kid))
 	require.Empty(t, f.deliveries.all())
 	v := f.view(t)
 	require.Len(t, v.Keys[0].Held, 1)
-	require.Len(t, v.Keys[0].Refused, 1)
-	require.Equal(t, uint32(2), v.Keys[0].Refused[0].Index)
-	require.Equal(t, "custodian-2", v.Keys[0].Refused[0].Custodian)
+	require.Equal(t, uint32(2), v.Keys[0].Held[0].Index)
+	require.Empty(t, v.Keys[0].Refused)
+
+	// The key is assembled with another custodian's share, and the receipt
+	// names the release that took the place: the later one.
+	_, err = f.release(3, g)
+	require.NoError(t, err)
+	require.Equal(t, g.key, f.registered.key(g.kid))
+	rel := f.deliveries.all()[0].Custody.Releases
+	require.Len(t, rel, 2)
+	require.Equal(t, string(second.TokenID), rel[0].TokenID)
+}
+
+// A share has the life of the decision it was released under (ADR 0042,
+// decisions 5 and 6): its token says how long that decision stays open,
+// and the destination keeps the share for that long by its own clock,
+// counted from its answer to the handshake — and no longer than the life
+// the policy gives a decision. Two custodians whose decisions are not
+// open at once give no key — theirs are decisions about two events — and
+// the one that comes again does.
+func TestCustody_AShareLivesAsLongAsItsDecision(t *testing.T) {
+	t.Parallel()
+	f := makeCustodyFixture(t, func(c *Config) { c.Custody.ShareLife = 15 * stdtime.Minute })
+	g := dealGenomeKey(t, 3)
+	_, err := f.releaseWith(1, 4*stdtime.Minute, g)
+	require.NoError(t, err)
+	f.clock.Step(4*stdtime.Minute - stdtime.Second)
+	v := f.view(t)
+	require.Len(t, v.Keys[0].Held, 1, "while its decision is open the share is kept")
+	require.Equal(t, f.clock.Now().Add(stdtime.Second).UTC(), v.Keys[0].Held[0].KeptUntil)
+	f.clock.Step(stdtime.Second)
+	_, err = f.releaseWith(2, 4*stdtime.Minute, g)
+	require.NoError(t, err)
+	require.Nil(t, f.registered.key(g.kid), "a key assembled from a share whose decision was closed")
+	require.Empty(t, f.deliveries.all())
+	v = f.view(t)
+	require.Len(t, v.Keys[0].Held, 1)
+	require.Equal(t, uint32(2), v.Keys[0].Held[0].Index, "what is kept is the share of the decision that is open")
+
+	// Custodian one decides again and releases again, while custodian
+	// two's decision is open: two decisions about one event.
+	f.clock.Step(stdtime.Minute)
+	_, err = f.releaseWith(1, 4*stdtime.Minute, g)
+	require.NoError(t, err)
+	require.Equal(t, g.key, f.registered.key(g.kid))
+	require.Len(t, f.deliveries.all(), 1)
+
+	// The life is counted from the destination's answer to the handshake,
+	// which it gave before the token was made: thirty seconds between the
+	// two are thirty seconds less for the share here.
+	f = makeCustodyFixture(t)
+	g = dealGenomeKey(t, 4)
+	slow := &faulty{f: f, index: 1}
+	requestID, decisionID, resp, err := slow.handshake(t)
+	require.NoError(t, err)
+	answered := f.clock.Now().UTC()
+	f.clock.Step(30 * stdtime.Second)
+	_, err = f.receiver.HandleKeyReleaseToken(slow.token(t, requestID, decisionID, resp, craft{g: g, open: stdtime.Minute}))
+	require.NoError(t, err)
+	require.Equal(t, answered.Add(stdtime.Minute), f.view(t).Keys[0].Held[0].KeptUntil)
+	f.clock.Step(30 * stdtime.Second)
+	require.Empty(t, f.view(t).Keys[0].Held)
+
+	// A token that comes when, by this count, its decision is closed
+	// brings nothing: the share is not taken, and nothing is held against
+	// the custodian for it.
+	requestID, decisionID, resp, err = slow.handshake(t)
+	require.NoError(t, err)
+	f.clock.Step(stdtime.Minute)
+	_, err = f.receiver.HandleKeyReleaseToken(slow.token(t, requestID, decisionID, resp, craft{g: g, open: stdtime.Minute}))
+	require.ErrorContains(t, err, "is closed by this destination's count")
+	require.True(t, shared_errors.Is(err, shared_errors.CategoryOperational), "%v", err)
+	v = f.view(t)
+	require.Empty(t, v.Keys[0].Held)
+	require.Empty(t, v.Keys[0].Refused)
+
+	// The policy's life of a decision bounds what a token may claim.
+	f = makeCustodyFixture(t, func(c *Config) { c.Custody.ShareLife = 2 * stdtime.Minute })
+	g = dealGenomeKey(t, 5)
+	_, err = f.releaseWith(3, stdtime.Hour, g)
+	require.NoError(t, err)
+	f.clock.Step(2*stdtime.Minute - stdtime.Second)
+	require.Len(t, f.view(t).Keys[0].Held, 1)
+	f.clock.Step(stdtime.Second)
+	require.Empty(t, f.view(t).Keys[0].Held, "a share kept longer than the policy has a decision live")
+
+	// A later release of the same custodian takes the place of its earlier
+	// one, with the life of its own decision.
+	f = makeCustodyFixture(t)
+	g = dealGenomeKey(t, 6)
+	_, err = f.releaseWith(2, stdtime.Minute, g)
+	require.NoError(t, err)
+	f.clock.Step(50 * stdtime.Second)
+	_, err = f.releaseWith(2, 5*stdtime.Minute, g)
+	require.NoError(t, err)
+	f.clock.Step(4 * stdtime.Minute)
+	require.Len(t, f.view(t).Keys[0].Held, 1)
+	_, err = f.releaseWith(3, stdtime.Minute, g)
+	require.NoError(t, err)
+	require.Equal(t, g.key, f.registered.key(g.kid))
+
+	// Zero is the default life, and a negative one is refused (TestCustody_ConfigIsHeldToItsForm).
+	d := makeCustodyFixture(t)
+	require.Equal(t, DefaultShareLife, d.receiver.custody.ShareLife)
 }
 
 // One custodian's shares of two keys — two generations — travel in one
@@ -352,7 +469,8 @@ type craft struct {
 	purpose  string     // the KEM label; a share's unless set
 	suite    string     // the suite the entry names; the handshake's unless set
 	aad      func([]byte) []byte
-	wholeKey bool // a token of a whole key in place of a share
+	wholeKey bool             // a token of a whole key in place of a share
+	open     stdtime.Duration // what the token says is left of its decision; ten minutes unless set
 }
 
 func (c *faulty) signer() ids.KeyID {
@@ -424,6 +542,12 @@ func (c *faulty) token(t *testing.T, requestID ids.RequestID, decisionID ids.Dec
 		DestinationMeasurement: c.f.destMeasure, Wrapped: []krt.WrappedKey{w}, PolicyVersion: "custody-test-v1",
 		AuthorizedAt: stdtime.Date(2026, 11, 18, 12, 0, 1, 0, stdtime.UTC), SigningKeyID: c.signer(),
 		Signature: []byte{0}, AuditEventID: "evt-release",
+	}
+	if !cr.wholeKey {
+		tok.DecisionOpenMillis = (10 * stdtime.Minute).Milliseconds()
+		if cr.open != 0 {
+			tok.DecisionOpenMillis = cr.open.Milliseconds()
+		}
 	}
 	require.NoError(t, tok.SignWith(c.f.source))
 	return tok
@@ -916,6 +1040,7 @@ func (f *custodyFixture) follow(index uint32, holds ...genomeKey) (ids.KeyID, er
 		DecisionID:          ids.DecisionID(fmt.Sprintf("dec-of-custodian-%d", index)),
 		DestinationKind:     tee.ProviderSimulated,
 		DestinationEndpoint: "https://standby.test",
+		OpenFor:             func() stdtime.Duration { return 10 * stdtime.Minute },
 		Share: func(assembling ids.KeyID) (kms.KeyMaterial, error) {
 			asked = assembling
 			for _, g := range holds {

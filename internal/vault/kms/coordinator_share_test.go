@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -51,8 +52,13 @@ func (d dealt) material(index int) KeyMaterial {
 
 func shareRequest(f *fixture, m ...KeyMaterial) CoordinationRequest {
 	req := validRequest(f)
-	req.KeysToRelease = m
+	req.KeysToRelease, req.OpenFor = m, openFor(10*time.Minute)
 	return req
+}
+
+// openFor is a custodian's decision with that much of its life left.
+func openFor(left time.Duration) func() time.Duration {
+	return func() time.Duration { return left }
 }
 
 // A custodian releases its share by the release a single authority
@@ -268,6 +274,10 @@ func TestCoordinateRestore_ReleasesTheShareOfTheKeyTheDestinationIsAssembling(t 
 		asked = append(asked, assembling)
 		return d.material(2), nil
 	}
+	req.OpenFor = func() time.Duration {
+		require.Len(t, asked, 1, "what is left of the decision is asked once the share is chosen")
+		return 10 * time.Minute
+	}
 	res, err := f.coord.CoordinateRestore(context.Background(), req)
 	require.NoError(t, err)
 	require.Equal(t, []ids.KeyID{d.keyID}, asked, "asked once, after the Evidence verified")
@@ -328,7 +338,7 @@ func TestCoordinateRestore_RefusesWhenTheNameOrTheShareDoesNotHold(t *testing.T)
 			tc.tune(f.transport)
 		}
 		req := validRequest(f)
-		req.KeysToRelease, req.Share = nil, tc.share
+		req.KeysToRelease, req.Share, req.OpenFor = nil, tc.share, openFor(10*time.Minute)
 		_, err := f.coord.CoordinateRestore(context.Background(), req)
 		require.ErrorContains(t, err, tc.want, name)
 		require.Empty(t, f.transport.sentTokens, "%s: nothing is released", name)
@@ -348,9 +358,82 @@ func TestCoordinateRestore_RefusesWhenTheNameOrTheShareDoesNotHold(t *testing.T)
 	require.ErrorContains(t, err, "not both")
 	require.Empty(t, f.auditChain.events)
 	// And the optional fields of the source are held to their form either way.
-	req.KeysToRelease, req.SourceMeasurement = nil, []byte{1, 2, 3}
+	req.KeysToRelease, req.SourceMeasurement, req.OpenFor = nil, []byte{1, 2, 3}, openFor(10*time.Minute)
 	_, err = f.coord.CoordinateRestore(context.Background(), req)
 	require.ErrorContains(t, err, "SourceMeasurement must be 32, 48 or 64 bytes")
+}
+
+// A share is released under a custodian's open decision, and the token
+// says how long that decision stays open: milliseconds, counted down,
+// under the signature and on the record. With none left no share is
+// released, and that is on the record too. A release of keys has no
+// decision's life to state.
+func TestCoordinateRestore_AShareSaysHowLongItsDecisionStaysOpen(t *testing.T) {
+	t.Parallel()
+	d := deal(t, "genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb")
+
+	f := makeFixture(t)
+	req := shareRequest(f, d.material(2))
+	req.OpenFor = openFor(90*time.Second + 900*time.Millisecond + 900*time.Microsecond)
+	_, err := f.coord.CoordinateRestore(context.Background(), req)
+	require.NoError(t, err)
+	tok := f.transport.sentTokens[0]
+	require.EqualValues(t, 90_900, tok.DecisionOpenMillis, "counted down to the whole millisecond")
+	require.NoError(t, tok.VerifySignature(f.keyStore))
+	tok.DecisionOpenMillis = 900_000
+	require.Error(t, tok.VerifySignature(f.keyStore), "what is left of the decision is under the signature")
+	var recorded keyReleaseAuthorizedPayload
+	require.NoError(t, json.Unmarshal(f.auditChain.events[2].Payload, &recorded))
+	require.EqualValues(t, 90_900, recorded.DecisionOpenMillis)
+
+	for name, left := range map[string]time.Duration{"less than a millisecond": 999 * time.Microsecond, "nothing": 0, "less than nothing": -time.Minute} {
+		f := makeFixture(t)
+		req := shareRequest(f, d.material(2))
+		req.OpenFor = openFor(left)
+		_, err := f.coord.CoordinateRestore(context.Background(), req)
+		require.ErrorContains(t, err, "has run out: no share is released under it", name)
+		require.True(t, shared_errors.Is(err, shared_errors.CategoryOperational), "%s: %v", name, err)
+		require.Empty(t, f.transport.sentTokens, name)
+		require.Len(t, f.auditChain.events, 3, name)
+		require.Equal(t, audit_event.KindKeyReleaseDenied, f.auditChain.events[2].Kind, name)
+		var denied keyReleaseDeniedPayload
+		require.NoError(t, json.Unmarshal(f.auditChain.events[2].Payload, &denied))
+		require.Equal(t, denialCustody, denied.Stage, name)
+	}
+
+	// More than a token may say: nothing is sent.
+	f = makeFixture(t)
+	req = shareRequest(f, d.material(2))
+	req.OpenFor = openFor(25 * time.Hour)
+	_, err = f.coord.CoordinateRestore(context.Background(), req)
+	require.ErrorContains(t, err, "a token of shares says at most 86400000")
+	require.Empty(t, f.transport.sentTokens)
+
+	// A release of shares says it, and a release of keys does not.
+	f = makeFixture(t)
+	req = shareRequest(f, d.material(2))
+	req.OpenFor = nil
+	_, err = f.coord.CoordinateRestore(context.Background(), req)
+	require.ErrorContains(t, err, "OpenFor required")
+	req = validRequest(f)
+	req.KeysToRelease, req.Share = nil, func(ids.KeyID) (KeyMaterial, error) { return d.material(2), nil }
+	_, err = f.coord.CoordinateRestore(context.Background(), req)
+	require.ErrorContains(t, err, "OpenFor required")
+	req = validRequest(f)
+	req.OpenFor = openFor(time.Minute)
+	_, err = f.coord.CoordinateRestore(context.Background(), req)
+	require.ErrorContains(t, err, "a release of keys has no decision's life to state")
+	require.Empty(t, f.auditChain.events, "refused before anything is recorded")
+
+	// A token of keys says nothing of it.
+	f = makeFixture(t)
+	_, err = f.coord.CoordinateRestore(context.Background(), validRequest(f))
+	require.NoError(t, err)
+	require.Zero(t, f.transport.sentTokens[0].DecisionOpenMillis)
+	raw, err := json.Marshal(f.transport.sentTokens[0])
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "decision_open_ms")
+	require.NotContains(t, string(f.auditChain.events[2].Payload), "decision_open_ms")
 }
 
 // The challenge that carries the name commits to every part, and is no

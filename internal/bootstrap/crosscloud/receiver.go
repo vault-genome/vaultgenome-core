@@ -193,7 +193,11 @@ type pendingKey struct {
 	// handshake, when it names one (ADR 0042): the token's shares are of
 	// that key.
 	assembling ids.KeyID
-	expires    time.Time
+	// answered is when the handshake was taken, just before its answer
+	// was given: a share that comes under it is kept from then, for what
+	// its token says is left of the custodian's decision (custody.go).
+	answered time.Time
+	expires  time.Time
 }
 
 // NewReceiver validates the Config and returns a ready-to-use
@@ -557,13 +561,15 @@ func (r *Receiver) remember(id ids.RequestID, decision ids.DecisionID, signer, a
 			nil,
 		)
 	}
+	now := r.clock.Now()
 	r.pending[id] = &pendingKey{
 		priv:       priv,
 		suite:      suite,
 		decisionID: decision,
 		signer:     signer,
 		assembling: assembling,
-		expires:    r.clock.Now().Add(r.ttl),
+		answered:   now,
+		expires:    now.Add(r.ttl),
 	}
 	return nil
 }

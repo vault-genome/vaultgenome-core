@@ -10,8 +10,13 @@
 #           and restores the last generation; then it goes on by itself,
 #           its own sentinel deals what training makes there to the same
 #           custodians, and each of them records the chain it continues
-#   alone   one custodian left: it releases its share, no key comes to be,
-#           nothing is restored
+#   alone   one custodian lost with the primary and one away. The one that
+#           is left releases its share, and no key comes to be: its decision
+#           runs out the life the policy gives it, the standby is done with
+#           its share, and it is a custodian still. Killed in the middle of
+#           a failover and started again, it goes on with the decision on
+#           its own log; the custodian that was away comes back, and the
+#           two give the key
 #   behind  a standby two generations behind, and a custodian whose copy of
 #           the outbox has lost its oldest record: nothing that opens what
 #           the standby holds was destroyed, and that generation comes back
@@ -37,16 +42,19 @@ j() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(eval(sy
 # holds <file> <python expression over d>: true when the expression is
 holds() { [ "$(j "$1" "$2")" = True ]; }
 # events <custodian> <python expression>: over k, the kinds on its audit
-# log in order, and gone, the payloads of the keys it destroyed; t(s) is a
-# time of the log, to the nanosecond, as something that compares
+# log in order; gone, the payloads of the keys it destroyed; and of(kind),
+# the payloads of the events of that kind, in order. t(s) is a time of the
+# log, to the nanosecond, as something that compares
 events() { python3 -c 'import json,sys
 e = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
 k = [x["kind"] for x in e]
 gone = [x["payload"] for x in e if x["kind"] == "KEY_SHARE_DESTROYED"]
+def of(kind):
+    return [x["payload"] for x in e if x["kind"] == kind]
 def t(s):  # RFC 3339 in UTC; the zeros a fraction ends with are not written
     assert s.endswith("Z") and s[19] in ".Z", s
     return (s[:19], int(s[20:-1].ljust(9, "0")) if s[19] == "." else 0)
-print(eval(sys.argv[2], {"k": k, "gone": gone, "t": t}))' "$(C "$1")/audit-events.jsonl" "$2" 2>/dev/null; }
+print(eval(sys.argv[2], {"k": k, "gone": gone, "of": of, "t": t}))' "$(C "$1")/audit-events.jsonl" "$2" 2>/dev/null; }
 said() { [ "$(events "$1" "$2")" = True ]; }
 
 LOST="$(cat "$EVIDENCE/lost-with-the-primary.txt" 2>/dev/null)"
@@ -61,9 +69,9 @@ LAST=2; [ "$MODE" != behind ] || LAST=0
 GOES=False; [ "$MODE" != quorum ] || GOES=True
 NEXT=$((LAST + 1))
 
-for i in 1 2 3; do grep -E '^(first word|to be lost|sagvd failover|at the end|escrow key of the policy|report:|trimmed)' "$(C "$i")/steps.txt" 2>/dev/null | sed "s/^/   custodian $i  /" || true; done
+for i in 1 2 3; do grep -E '^(first word|to be lost|sagvd failover|at the end|escrow key of the policy|report:|trimmed|away at|back at|alone at|killed at|started again at)' "$(C "$i")/steps.txt" 2>/dev/null | sed "s/^/   custodian $i  /" || true; done
 grep -E '^(generation [0-9]|answer from|sentinel running)' "$P/steps.txt" 2>/dev/null | sed 's/^/   primary      /' || true
-grep -E '^(restore|custody|receipt|restored|answer from|entries|behind)' "$B/steps.txt" 2>/dev/null | sed 's/^/   standby      /' || true
+grep -E '^(restore|custody|receipt|restored|answer from|entries|behind|with one custodian)' "$B/steps.txt" 2>/dev/null | sed 's/^/   standby      /' || true
 
 # shellcheck disable=SC2015  # ok and bad cannot fail, so `check && ok … || bad …` is if-then-else here
 {
@@ -148,7 +156,42 @@ if [ "$MODE" = behind ]; then
     && ok "the copy of custodian 2 had lost the record of generation 0; at the failover it took the record from the standby, held to its own chain" || bad "custodian 2 did not take the record it had lost from the standby"
 fi
 
-if [ "$MODE" != alone ]; then
+if [ "$MODE" = alone ]; then
+  log "== one custodian alone gives no key, and is a custodian still; killed in the middle of a failover it goes on; with a second one back the two give the key"
+  A=2; K=3   # the custodian that was away, and the one that was alone and was killed
+  KEY="$(j "$(C "$A")/report.json" 'd["genome"]["key_id"]')"
+  holds "$O/failover.json" 'd["custody"].get("decision_seconds", 0) > 0' \
+    && ok "the policy gives a decision of a custodian a life of its own: $(j "$O/failover.json" 'd["custody"]["decision_seconds"]') s" || bad "the policy does not say how long a decision is open"
+  grep -q '^away at .* exit=0;' "$(C "$A")/steps.txt" 2>/dev/null \
+    && ok "custodian $A was away when the primary was lost: its sagvd failover had been stopped, and had left with 0" || bad "custodian $A was not away, or its sagvd failover did not leave with 0"
+  holds "$(C "$K")/report-act-one.json" 'd["status"] == "not_completed" and "no confirmed restore within" in d["error"] and d["trigger"]["kind"] == "heartbeat-timeout" and d["decision"]["decision"] == "failover" and len(d["custody"]["released"]) == 1 and d["custody"].get("share_used") is None and d.get("restore") is None' \
+    && ok "custodian $K, alone, decided on the silence of the heartbeat and released its share; its decision ran out its life with no restore confirmed, and its report says so" || bad "the report of custodian $K after its first decision does not say: released, and not completed"
+  grep -q '^alone at .* sagvd failover running=yes$' "$(C "$K")/steps.txt" 2>/dev/null \
+    && ok "sagvd failover went on running there: custodian $K is a custodian still" || bad "sagvd failover of custodian $K ended with its decision"
+  holds "$B/act-one-custody-view.json" 'd["threshold"] == 2 and len(d["keys"]) == 1 and d["keys"][0]["state"] != "assembled" and not d["keys"][0].get("held")' \
+    && holds "$B/act-one-restore-record.json" 'not any(r["state"] == "restored" for r in d.get("restores") or [])' \
+    && [ "$(cat "$B/act-one-restored-entries.txt" 2>/dev/null)" = 0 ] && [ "$(cat "$B/act-one-receipt-status.txt" 2>/dev/null)" = 404 ] \
+    && ok "with that decision run out the standby held no share — it was done with the share of custodian $K when its decision closed —, had restored nothing, and had no receipt to give" || bad "with one decision run out the standby still held a share, or had restored something"
+  grep -q '^killed at .* its share at the standby and no receipt yet$' "$(C "$K")/steps.txt" 2>/dev/null && grep -q '^started again at' "$(C "$K")/steps.txt" 2>/dev/null \
+    && ok "custodian $K was killed in the middle of a failover — a decision of its own just taken, its share at the standby, no receipt yet — and started again" || bad "custodian $K was not killed in the middle of a failover and started again"
+  holds "$(C "$K")/report.json" 'd["status"] == "restored" and d["decision"]["decision"] == "failover" and d["custody"].get("taken_up") is True and d["custody"]["share_used"] is True and d["custody"]["index"] == '"$K"' and d["genome"]["generation"] == '"$LAST"' and d["genome"]["key_id"] == "'"$KEY"'"' \
+    && ok "started again, custodian $K went on with the decision it found on its own log and saw the restore confirmed: its share was one of the two that gave the key" || bad "the report of custodian $K does not say: a decision taken up from its log, its share used, restored"
+  said "$K" 'k.count("FAILOVER_DECIDED") >= 2 and k.count("FAILOVER_NOT_COMPLETED") == k.count("FAILOVER_DECIDED") - 1 and k.count("CROSS_CLOUD_RESTORE_COMPLETED") == 1 and k[-1] == "CROSS_CLOUD_RESTORE_COMPLETED"' \
+    && ok "on the log of custodian $K: every decision but the last closed as not completed, the last confirmed by the restore, and nothing after it" || bad "the log of custodian $K is not: its decisions that ran out, each closed, and the last one confirmed"
+  said "$K" 'of("CROSS_CLOUD_RESTORE_COMPLETED")[0]["decision_id"] == of("FAILOVER_DECIDED")[-1]["decision_id"] and of("FAILOVER_DECIDED")[-1]["decision_id"] not in [c["decision_id"] for c in of("FAILOVER_NOT_COMPLETED")]' \
+    && ok "the restore is on its record under the decision it was killed in the middle of, and no other" || bad "the restore on the log of custodian $K is not under its last decision"
+  holds "$(C "$A")/report.json" 'd["status"] == "restored" and d["trigger"]["kind"] == "heartbeat-timeout" and d["decision"]["decision"] == "failover" and d["genome"]["generation"] == '"$LAST"' and d["custody"]["index"] == '"$A"' and d["custody"]["share_used"] is True and d["custody"]["released"] == [d["genome"]["key_id"]] and not d["custody"].get("taken_up")' \
+    && grep -q '^back at' "$(C "$A")/steps.txt" 2>/dev/null \
+    && ok "custodian $A, back, decided by itself on the silence of the heartbeat, released its share of generation $LAST, and saw the restore confirmed" || bad "the report of custodian $A does not say: back, heartbeat-timeout, generation $LAST, its share released and used, restored"
+  said "$A" 'k.count("FAILOVER_DECIDED") == 1 and "FAILOVER_NOT_COMPLETED" not in k and k[-5:] == ["FAILOVER_DECIDED", "CROSS_CLOUD_HANDSHAKE_INITIATED", "CROSS_CLOUD_ATTESTATION_VERIFIED", "KEY_RELEASE_AUTHORIZED", "CROSS_CLOUD_RESTORE_COMPLETED"]' \
+    && ok "the log of custodian $A has one decision and ends with it: the chip of the standby verified, its release, and the restore confirmed" || bad "the log of custodian $A does not end with its one decision, its release and the confirmation"
+  if [ "$GATE" != none ]; then
+    for i in $LEFT; do
+      holds "$(C "$i")/report.json" 'd["restore"]["gate"]["level"] == "'"$GATE"'"' \
+        && ok "custodian $i: the gate the policy requires ($GATE) is on the restore it confirmed" || bad "custodian $i confirmed a restore without the gate $GATE"
+    done
+  fi
+else
   log "== the failover: the primary and custodian(s) $LOST lost at once; two decisions, two shares, one key"
   KEY="$(j "$(C "$LAST_LEFT")/report.json" 'd["genome"]["key_id"]')"
   for i in $LEFT; do
@@ -166,79 +209,71 @@ if [ "$MODE" != alone ]; then
         && ok "custodian $i: the gate the policy requires ($GATE) is on the restore it confirmed" || bad "custodian $i confirmed a restore without the gate $GATE"
     fi
   done
-  for i in $LOST; do
-    said "$i" '"FAILOVER_DECIDED" not in k and "KEY_RELEASE_AUTHORIZED" not in k' && ok "custodian $i, lost with the primary, decided nothing and released nothing" || bad "custodian $i released something before it was lost"
+fi
+for i in $LOST; do
+  said "$i" '"FAILOVER_DECIDED" not in k and "KEY_RELEASE_AUTHORIZED" not in k' && ok "custodian $i, lost with the primary, decided nothing and released nothing" || bad "custodian $i released something before it was lost"
+done
+holds "$B/restore-record.json" 'd["restores"][0]["state"] == "restored" and d["restores"][0]["key_id"] == "'"$KEY"'"' \
+  && ok "the standby restored the generation the custodians released their shares of" || bad "the record of the standby shows no restore of $KEY"
+holds "$B/receipt.json" 'd["schema"] == "vault-genome/restore-receipt/v2" and d["generation"] == '"$LAST"' and d["custody"]["threshold"] == 2 and d["destination_measurement"] == "'"$BMEAS"'" and [r["index"] for r in d["custody"]["releases"]] == ['"$LEFT_LIST"']' \
+  && ok "the receipt, signed in the TEE of the standby, names the two releases the key was assembled from: custodians $LEFT_LIST" || bad "the receipt does not name two releases by the custodians that were left"
+holds "$B/custody-view.json" 'd["threshold"] == 2 and d["keys"][0]["state"] == "assembled" and not d["keys"][0].get("held")' \
+  && ok "the standby says the key was assembled, and keeps no share" || bad "the view of the standby of the key is not: assembled, no share kept"
+[ -s "$P/generation-$LAST.sha256" ] && cmp -s "$P/generation-$LAST.sha256" "$B/restored.sha256" \
+  && ok "what the standby restored is, file by file, what the primary sealed as generation $LAST ($(wc -l < "$B/restored.sha256" | tr -d ' ') file(s))" || bad "the restored files are not generation $LAST of the primary"
+if [ "$KIND" != simulated ] && [ "$MODE" = quorum ]; then
+  holds "$P/replay-2.json" 'd.get("exact") is True and d.get("losses_equal") is True and d.get("max_abs_diff") == 0' \
+    && ok "on the primary, replay held generation 2 to the whole recipe: exact" || bad "the replay of generation 2 on the primary is not exact"
+  [ -n "$(j "$P/answer.json" 'd["token_ids"]')" ] && [ "$(j "$P/answer.json" 'd["token_ids"]')" = "$(j "$B/answer-restored.json" 'd["token_ids"]')" ] \
+    && ok "the model answers the question from the restored genome with the tokens it gave on the primary" || bad "the answer from the restored genome is not the answer of the primary"
+fi
+if [ "$GOES" = True ]; then
+  log "== after the failover: the standby goes on by itself, and the custodians with it"
+  G="$B/generation-$NEXT.seal.json"
+  holds "$B/restore-record.json" 'd["restores"][0]["after_restore"]["exit_code"] == 0' \
+    && ok "the standby ran its one command after the gate had passed, and it ended well" || bad "the record of the restore shows no command run after it, or one that failed"
+  holds "$G" 'd["generation"] == '"$NEXT"' and d["custody"]["threshold"] == 2 and len(d["custody"]["custodians"]) == 3 and bool(d["attestation"]["evidence"])' \
+    && [ "$(j "$G" 'd["attestation"]["kind"]')" = "$KIND" ] && [ -n "$(j "$G" 'd["sentinel"]')" ] \
+    && [ "$(j "$G" 'd["sentinel"]')" = "$(j "$B/standby-sentinel-identity.json" 'd["sentinel"]')" ] && [ "$(j "$G" 'd["sentinel"]')" != "$(j "$P/generation-$LAST.seal.json" 'd["sentinel"]')" ] \
+    && ok "generation $NEXT was sealed on the standby by its own sentinel, under the report of the chip of the standby, its key dealt 2 of 3" || bad "generation $NEXT is not sealed by the sentinel of the standby under its chip, 2 of 3"
+  [ -n "$(j "$G" 'd["parent_bundle_sha256"]')" ] && [ "$(j "$G" 'd["parent_bundle_sha256"]')" = "$(j "$(C "$LAST_LEFT")/report.json" 'd["genome"]["bundle_sha256"]')" ] \
+    && ok "its parent is the bundle of generation $LAST, which the custodians released their shares of" || bad "the parent of generation $NEXT is not the bundle the failover restored"
+  DEALT=yes
+  for i in $LEFT; do [ "$(j "$G" "d['custody']['custodians'][$((i - 1))]['escrow_key']")" != "$(j "$(C "$i")/identity.json" 'd["key_escrow_tag"]')" ] || DEALT=no; done
+  for i in $LOST; do [ "$(j "$G" "d['custody']['custodians'][$((i - 1))]['escrow_key']")" = "$(j "$(C "$i")/identity.json" 'd["key_escrow_tag"]')" ] || DEALT=no; done
+  [ "$DEALT" = yes ] && ok "its shares went to keys the custodians that are left named to the sentinel of the standby; the share of custodian(s) $LOST, lost, to the escrow key of the policy" || bad "the shares of generation $NEXT did not go to the keys of the words of the custodians that are left"
+  holds "$B/heartbeat-b.json" 'len(d["custody"]["holders"]) == 3 and all((h.get("held") == '"$NEXT"' and h.get("word", 0) > 0) if str(h["index"]) in "'"$LEFT"'".split() else (h.get("held") is None and not h.get("word")) for h in d["custody"]["holders"])' \
+    && ok "the heartbeat of the sentinel of the standby says custodians $LEFT_LIST hold their shares of generation $NEXT, and that it holds no word of custodian(s) $LOST" || bad "the heartbeat of the sentinel of the standby does not say the custodians that are left hold generation $NEXT"
+  [ -s "$B/generation-$NEXT.sha256" ] && ! cmp -s "$P/generation-$LAST.sha256" "$B/generation-$NEXT.sha256" \
+    && ok "what was sealed as generation $NEXT is not what was restored: training went on there" || bad "generation $NEXT is the restored state over again"
+  for i in $LEFT; do
+    holds "$(C "$i")/report.json" 'd["continued"]["generation"] == '"$NEXT"' and d["continued"]["parent_generation"] == '"$LAST"' and d["continued"]["parent_bundle_sha256"] == d["genome"]["bundle_sha256"] and d["continued"]["bundle_sha256"] == "'"$(j "$G" 'd["bundle_sha256"]')"'" and d["continued"]["sentinel"] == "'"$(j "$G" 'd["sentinel"]')"'"' \
+      && said "$i" 'k.count("CHAIN_CONTINUED") == 1' \
+      && ok "custodian $i recorded, by itself and once, generation $NEXT as the one that continues the chain from the bundle it released its share of" || bad "custodian $i did not record generation $NEXT as the chain continued"
+    said "$i" '"KEY_SHARE_DESTROYED" not in k[k.index("FAILOVER_DECIDED"):]' \
+      && ok "custodian $i destroyed no key after the failover" || bad "custodian $i destroyed a key after the failover"
+    grep -q '^told that the run is over' "$(C "$i")/steps.txt" 2>/dev/null && grep -q '^sagvd failover exit=0$' "$(C "$i")/steps.txt" 2>/dev/null \
+      && ok "custodian $i went on until it was told that the run is over, and left with 0" || bad "custodian $i did not go on to the end of the run, or did not leave with 0"
+    if grep -q '\.genome$' "$(C "$i")/standby-copy.txt" 2>/dev/null || [ ! -s "$(C "$i")/standby-copy.txt" ]; then bad "a bundle of the standby is in the copy custodian $i keeps of its outbox, or the copy is not on the record"; else ok "no bundle of the standby travelled to custodian $i"; fi
   done
-  holds "$B/restore-record.json" 'd["restores"][0]["state"] == "restored" and d["restores"][0]["key_id"] == "'"$KEY"'"' \
-    && ok "the standby restored the generation the custodians released their shares of" || bad "the record of the standby shows no restore of $KEY"
-  holds "$B/receipt.json" 'd["schema"] == "vault-genome/restore-receipt/v2" and d["generation"] == '"$LAST"' and d["custody"]["threshold"] == 2 and d["destination_measurement"] == "'"$BMEAS"'" and [r["index"] for r in d["custody"]["releases"]] == ['"$LEFT_LIST"']' \
-    && ok "the receipt, signed in the TEE of the standby, names the two releases the key was assembled from: custodians $LEFT_LIST" || bad "the receipt does not name two releases by the custodians that were left"
-  holds "$B/custody-view.json" 'd["threshold"] == 2 and d["keys"][0]["state"] == "assembled" and not d["keys"][0].get("held")' \
-    && ok "the standby says the key was assembled, and keeps no share" || bad "the view of the standby of the key is not: assembled, no share kept"
-  [ -s "$P/generation-$LAST.sha256" ] && cmp -s "$P/generation-$LAST.sha256" "$B/restored.sha256" \
-    && ok "what the standby restored is, file by file, what the primary sealed as generation $LAST ($(wc -l < "$B/restored.sha256" | tr -d ' ') file(s))" || bad "the restored files are not generation $LAST of the primary"
-  if [ "$KIND" != simulated ] && [ "$MODE" = quorum ]; then
-    holds "$P/replay-2.json" 'd.get("exact") is True and d.get("losses_equal") is True and d.get("max_abs_diff") == 0' \
-      && ok "on the primary, replay held generation 2 to the whole recipe: exact" || bad "the replay of generation 2 on the primary is not exact"
-    [ -n "$(j "$P/answer.json" 'd["token_ids"]')" ] && [ "$(j "$P/answer.json" 'd["token_ids"]')" = "$(j "$B/answer-restored.json" 'd["token_ids"]')" ] \
-      && ok "the model answers the question from the restored genome with the tokens it gave on the primary" || bad "the answer from the restored genome is not the answer of the primary"
+  if [ "$KIND" != simulated ]; then
+    holds "$B/replay-$NEXT.json" 'd.get("exact") is True and d.get("losses_equal") is True and d.get("max_abs_diff") == 0' \
+      && ok "on the standby, replay held generation $NEXT to the whole recipe: exact" || bad "the replay of generation $NEXT on the standby is not exact"
+    [ -n "$(j "$B/answer-continued.json" 'd["genome"]["step"]')" ] && [ "$(j "$B/answer-continued.json" 'd["genome"]["step"]')" -gt "$(j "$P/answer.json" 'd["genome"]["step"]')" ] \
+      && ok "the model answers from what training made on the standby: step $(j "$B/answer-continued.json" 'd["genome"]["step"]'), after step $(j "$P/answer.json" 'd["genome"]["step"]') on the primary" || bad "the answer on the standby is not from a later step than the primary reached"
   fi
-  if [ "$GOES" = True ]; then
-    log "== after the failover: the standby goes on by itself, and the custodians with it"
-    G="$B/generation-$NEXT.seal.json"
-    holds "$B/restore-record.json" 'd["restores"][0]["after_restore"]["exit_code"] == 0' \
-      && ok "the standby ran its one command after the gate had passed, and it ended well" || bad "the record of the restore shows no command run after it, or one that failed"
-    holds "$G" 'd["generation"] == '"$NEXT"' and d["custody"]["threshold"] == 2 and len(d["custody"]["custodians"]) == 3 and bool(d["attestation"]["evidence"])' \
-      && [ "$(j "$G" 'd["attestation"]["kind"]')" = "$KIND" ] && [ -n "$(j "$G" 'd["sentinel"]')" ] \
-      && [ "$(j "$G" 'd["sentinel"]')" = "$(j "$B/standby-sentinel-identity.json" 'd["sentinel"]')" ] && [ "$(j "$G" 'd["sentinel"]')" != "$(j "$P/generation-$LAST.seal.json" 'd["sentinel"]')" ] \
-      && ok "generation $NEXT was sealed on the standby by its own sentinel, under the report of the chip of the standby, its key dealt 2 of 3" || bad "generation $NEXT is not sealed by the sentinel of the standby under its chip, 2 of 3"
-    [ -n "$(j "$G" 'd["parent_bundle_sha256"]')" ] && [ "$(j "$G" 'd["parent_bundle_sha256"]')" = "$(j "$(C "$LAST_LEFT")/report.json" 'd["genome"]["bundle_sha256"]')" ] \
-      && ok "its parent is the bundle of generation $LAST, which the custodians released their shares of" || bad "the parent of generation $NEXT is not the bundle the failover restored"
-    DEALT=yes
-    for i in $LEFT; do [ "$(j "$G" "d['custody']['custodians'][$((i - 1))]['escrow_key']")" != "$(j "$(C "$i")/identity.json" 'd["key_escrow_tag"]')" ] || DEALT=no; done
-    for i in $LOST; do [ "$(j "$G" "d['custody']['custodians'][$((i - 1))]['escrow_key']")" = "$(j "$(C "$i")/identity.json" 'd["key_escrow_tag"]')" ] || DEALT=no; done
-    [ "$DEALT" = yes ] && ok "its shares went to keys the custodians that are left named to the sentinel of the standby; the share of custodian(s) $LOST, lost, to the escrow key of the policy" || bad "the shares of generation $NEXT did not go to the keys of the words of the custodians that are left"
-    holds "$B/heartbeat-b.json" 'len(d["custody"]["holders"]) == 3 and all((h.get("held") == '"$NEXT"' and h.get("word", 0) > 0) if str(h["index"]) in "'"$LEFT"'".split() else (h.get("held") is None and not h.get("word")) for h in d["custody"]["holders"])' \
-      && ok "the heartbeat of the sentinel of the standby says custodians $LEFT_LIST hold their shares of generation $NEXT, and that it holds no word of custodian(s) $LOST" || bad "the heartbeat of the sentinel of the standby does not say the custodians that are left hold generation $NEXT"
-    [ -s "$B/generation-$NEXT.sha256" ] && ! cmp -s "$P/generation-$LAST.sha256" "$B/generation-$NEXT.sha256" \
-      && ok "what was sealed as generation $NEXT is not what was restored: training went on there" || bad "generation $NEXT is the restored state over again"
-    for i in $LEFT; do
-      holds "$(C "$i")/report.json" 'd["continued"]["generation"] == '"$NEXT"' and d["continued"]["parent_generation"] == '"$LAST"' and d["continued"]["parent_bundle_sha256"] == d["genome"]["bundle_sha256"] and d["continued"]["bundle_sha256"] == "'"$(j "$G" 'd["bundle_sha256"]')"'" and d["continued"]["sentinel"] == "'"$(j "$G" 'd["sentinel"]')"'"' \
-        && said "$i" 'k.count("CHAIN_CONTINUED") == 1' \
-        && ok "custodian $i recorded, by itself and once, generation $NEXT as the one that continues the chain from the bundle it released its share of" || bad "custodian $i did not record generation $NEXT as the chain continued"
-      said "$i" '"KEY_SHARE_DESTROYED" not in k[k.index("FAILOVER_DECIDED"):]' \
-        && ok "custodian $i destroyed no key after the failover" || bad "custodian $i destroyed a key after the failover"
-      grep -q '^told that the run is over' "$(C "$i")/steps.txt" 2>/dev/null && grep -q '^sagvd failover exit=0$' "$(C "$i")/steps.txt" 2>/dev/null \
-        && ok "custodian $i went on until it was told that the run is over, and left with 0" || bad "custodian $i did not go on to the end of the run, or did not leave with 0"
-      if grep -q '\.genome$' "$(C "$i")/standby-copy.txt" 2>/dev/null || [ ! -s "$(C "$i")/standby-copy.txt" ]; then bad "a bundle of the standby is in the copy custodian $i keeps of its outbox, or the copy is not on the record"; else ok "no bundle of the standby travelled to custodian $i"; fi
-    done
-    if [ "$KIND" != simulated ]; then
-      holds "$B/replay-$NEXT.json" 'd.get("exact") is True and d.get("losses_equal") is True and d.get("max_abs_diff") == 0' \
-        && ok "on the standby, replay held generation $NEXT to the whole recipe: exact" || bad "the replay of generation $NEXT on the standby is not exact"
-      [ -n "$(j "$B/answer-continued.json" 'd["genome"]["step"]')" ] && [ "$(j "$B/answer-continued.json" 'd["genome"]["step"]')" -gt "$(j "$P/answer.json" 'd["genome"]["step"]')" ] \
-        && ok "the model answers from what training made on the standby: step $(j "$B/answer-continued.json" 'd["genome"]["step"]'), after step $(j "$P/answer.json" 'd["genome"]["step"]') on the primary" || bad "the answer on the standby is not from a later step than the primary reached"
-    fi
-  fi
-  python3 - "$(C "$LAST_LEFT")/report.json" "$LAST_LEFT" <<'PY' 2>/dev/null | sed 's/^/   /' || true
+fi
+# The timings of a custodian that saw the failover through from its
+# trigger: the last one left — or, with one custodian alone, the one that
+# came back.
+TIMED="$LAST_LEFT"; [ "$MODE" != alone ] || TIMED=2
+python3 - "$(C "$TIMED")/report.json" "$TIMED" <<'PY' 2>/dev/null | sed 's/^/   /' || true
 import json, sys
 t = json.load(open(sys.argv[1])).get("timing") or {}
 if t:
     print("timings of custodian %s, by its report: it saw the silence %.1f s after the last heartbeat it had seen, released its share %.1f s later, and had the restore confirmed %.1f s after it saw the silence (%.1f s in all); the state restored was sealed %.1f s before the last heartbeat" % (
         sys.argv[2], t.get("detect_seconds", 0), t.get("release_seconds", 0), t.get("failover_seconds", 0), t.get("rto_seconds", 0), t.get("rpo_seconds", 0)))
 PY
-else
-  log "== one custodian alone gives no key"
-  i="$LAST_LEFT"
-  holds "$(C "$i")/report.json" 'd["status"] != "restored" and "no confirmed restore" in (d.get("error") or "") and d["custody"].get("share_used") is not True' \
-    && grep -q '^sagvd failover exit=[1-9]' "$(C "$i")/steps.txt" 2>/dev/null \
-    && ok "custodian $i decided and released its share; no restore was confirmed, and sagvd failover ended with an error" || bad "the report of custodian $i does not say: released, and no restore"
-  said "$i" '"FAILOVER_DECIDED" in k and "KEY_RELEASE_AUTHORIZED" in k and "CROSS_CLOUD_RESTORE_COMPLETED" not in k' \
-    && ok "the log of custodian $i has its decision and its release, and no restore" || bad "the log of custodian $i is not: decided, released, nothing restored"
-  holds "$B/restore-record.json" 'not any(r["state"] == "restored" for r in d.get("restores") or [])' && [ "$(cat "$B/restored-entries.txt" 2>/dev/null)" = 0 ] \
-    && ok "nothing was restored on the standby, and nothing lies under its restore directory" || bad "something was restored with one custodian"
-  holds "$B/custody-view.json" 'd["threshold"] == 2 and len(d["keys"]) == 1 and d["keys"][0]["state"] != "assembled" and [h["index"] for h in d["keys"][0]["held"]] == ['"$i"']' \
-    && ok "the standby holds one share, that of custodian $i, of a key that takes two: it is no key" || bad "the view of the standby is not one share of two"
-fi
 }
 
 if [ "$fail" = 0 ]; then log "RESULT: PASS ($MODE)"; else log "RESULT: FAIL ($MODE)"; exit 1; fi

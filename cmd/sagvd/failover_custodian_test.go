@@ -632,6 +632,7 @@ func TestFailoverCmd_ACustodianTakesItsSharesAndSaysSo(t *testing.T) {
 	policy := f.custodyPolicyWith(t, "failover-custody-mine.json", func(c *failover.Custody) {
 		mine(c)
 		c.Custodians[1].Endpoint = "http://" + addr
+		c.DecisionSeconds = 1 // a decision of this drill lives a second
 	})
 	pol := f.readPolicy(t, policy)
 	report := filepath.Join(f.dir, "report.json")
@@ -643,7 +644,7 @@ func TestFailoverCmd_ACustodianTakesItsSharesAndSaysSo(t *testing.T) {
 	}
 	done := make(chan result, 1)
 	go func() {
-		code, err := runFailoverCmd(ctx, []string{"-config", f.cfgPath, "-policy", policy, "-outbox", f.outbox, "-poll", "20ms", "-confirm-wait", "300ms", "-report", report})
+		code, err := runFailoverCmd(ctx, []string{"-config", f.cfgPath, "-policy", policy, "-outbox", f.outbox, "-poll", "20ms", "-report", report})
 		done <- result{code, err}
 	}()
 	ask(t, http.DefaultClient, "http://"+addr)
@@ -728,26 +729,24 @@ func TestFailoverCmd_ACustodianTakesItsSharesAndSaysSo(t *testing.T) {
 
 	// The primary fails: its sentinel's wire is touched, and it says so.
 	// The custodian decides on that report — not on the silence after it —
-	// and goes to the standby, which is not there: the run fails with its
-	// decision on the record. Someone has just connected to the
-	// custodian's listener and said nothing yet: the decision does not
-	// wait for that connection either.
+	// and goes to the standby, which is not there. Its decision runs out
+	// its life, a second under this policy, and is closed on the record;
+	// the custodian is one still, and the command does not end (ADR 0042,
+	// decision 5).
+	// Someone has just connected to the custodian's listener and said
+	// nothing yet: the decision does not wait for that connection either.
 	silent, err := net.Dial("tcp", addr)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = silent.Close() })
 	require.NoError(t, os.WriteFile(canary, []byte("read by an intruder"), 0o600))
-	var res result
+	out := notCompleted(t, report, 30*time.Second, "the custodian did not decide on the sentinel's report: the heartbeat's timeout of this policy is 60 s")
 	select {
-	case res = <-done:
-	case <-time.After(30 * time.Second):
-		t.Fatal("the custodian did not decide on the sentinel's report: the heartbeat's timeout of this policy is 60 s")
+	case res := <-done:
+		t.Fatalf("the command ended with its decision closed: %d, %v", res.code, res.err)
+	default:
 	}
-	require.Equal(t, failoverExitFailed, res.code)
-	require.ErrorContains(t, res.err, "no confirmed restore")
-	var out failoverOutput
-	rep, err := os.ReadFile(report)
-	require.NoError(t, err)
-	require.NoError(t, json.Unmarshal(rep, &out))
+	cancel()
+	<-done
 	require.EqualValues(t, failover.TriggerCompromise, out.Trigger.Kind)
 	require.Less(t, out.Decision.DecidedAt.Sub(out.Trigger.At), time.Second, "the decision waited after the sentinel's report")
 	xcc, err := LoadCrossCloudMaterials(f.cfg, shared_time.NewSystemClock())
@@ -758,8 +757,33 @@ func TestFailoverCmd_ACustodianTakesItsSharesAndSaysSo(t *testing.T) {
 	}
 	require.NoError(t, xcc.Close())
 	require.GreaterOrEqual(t, kinds[audit_event.KindKeyShareHeld], 2)
-	require.Equal(t, 1, kinds[audit_event.KindFailoverDecided])
+	// The decision, and the record that closed it; with the report still
+	// standing the custodian may have decided again before it was stopped.
+	require.GreaterOrEqual(t, kinds[audit_event.KindFailoverDecided], 1)
+	require.GreaterOrEqual(t, kinds[audit_event.KindFailoverNotCompleted], 1)
+	require.LessOrEqual(t, kinds[audit_event.KindFailoverDecided]-kinds[audit_event.KindFailoverNotCompleted], 1, "at most one decision is open")
 	require.Zero(t, kinds[audit_event.KindCustodyFault])
+}
+
+// notCompleted waits until the report at path says that a custodian's
+// decision ran out its life with no restore confirmed, and returns it.
+func notCompleted(t *testing.T, path string, within time.Duration, otherwise string) failoverOutput {
+	t.Helper()
+	var out failoverOutput
+	require.Eventually(t, func() bool {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return false
+		}
+		var o failoverOutput
+		if json.Unmarshal(raw, &o) != nil || o.Status != failover.StatusNotCompleted {
+			return false
+		}
+		out = o
+		return true
+	}, within, 10*time.Millisecond, otherwise)
+	require.Contains(t, out.Error, "no confirmed restore")
+	return out
 }
 
 // A custodian sees the primary's failure while the standby keeps it
@@ -791,6 +815,7 @@ func TestFailoverCmd_ACustodianSeesTheFailureWhileTheStandbyKeepsItWaiting(t *te
 	policy := f.custodyPolicyWith(t, "failover-custody-waiting.json", func(c *failover.Custody) {
 		mine(c)
 		c.Custodians[1].Endpoint = "http://" + addr
+		c.DecisionSeconds = 1 // a decision of this drill lives a second
 	})
 	pol := f.readPolicy(t, policy)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -803,7 +828,7 @@ func TestFailoverCmd_ACustodianSeesTheFailureWhileTheStandbyKeepsItWaiting(t *te
 	go func() {
 		defer close(ended)
 		code, err := runFailoverCmd(ctx, []string{"-config", f.cfgPath, "-policy", policy, "-outbox", f.outbox, "-poll", "20ms",
-			"-ask-standby-every", "20ms", "-confirm-wait", "300ms", "-report", filepath.Join(f.dir, "report.json")})
+			"-ask-standby-every", "20ms", "-report", filepath.Join(f.dir, "report.json")})
 		done <- result{code, err}
 	}()
 	// Whatever the test finds, the command is over before the standby is.
@@ -843,15 +868,12 @@ func TestFailoverCmd_ACustodianSeesTheFailureWhileTheStandbyKeepsItWaiting(t *te
 	}
 
 	// The custodian decides within its looks at the outbox, 20 ms apart,
-	// and goes to the standby, which gives it nothing: the run ends with
-	// its decision on the record while its question is still unanswered.
-	select {
-	case res := <-done:
-		require.Equal(t, failoverExitFailed, res.code)
-		require.ErrorContains(t, res.err, "no confirmed restore")
-	case <-time.After(3 * time.Second):
-		t.Fatal("the custodian did not see the primary's failure while the standby kept it waiting for an answer")
-	}
+	// and goes to the standby, which gives it nothing: its decision is on
+	// the record, and closed there when its life of a second has run out,
+	// while its question is still unanswered.
+	notCompleted(t, filepath.Join(f.dir, "report.json"), 10*time.Second, "the custodian did not see the primary's failure while the standby kept it waiting for an answer")
+	cancel()
+	<-done
 	xcc, err := LoadCrossCloudMaterials(f.cfg, shared_time.NewSystemClock())
 	require.NoError(t, err)
 	kinds := map[audit_event.Kind]int{}
@@ -859,7 +881,8 @@ func TestFailoverCmd_ACustodianSeesTheFailureWhileTheStandbyKeepsItWaiting(t *te
 		kinds[e.Kind]++
 	}
 	require.NoError(t, xcc.Close())
-	require.Equal(t, 1, kinds[audit_event.KindFailoverDecided])
+	require.GreaterOrEqual(t, kinds[audit_event.KindFailoverDecided], 1)
+	require.GreaterOrEqual(t, kinds[audit_event.KindFailoverNotCompleted], 1)
 }
 
 // The host lets one thing at a time change the custodian's log, keys or

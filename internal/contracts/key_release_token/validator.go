@@ -26,6 +26,10 @@ import (
 //   - Suite non-empty from schema 2, empty in schema 1 (ADR 0029)
 //   - Ciphertext non-empty
 //   - AAD non-empty (binds wrap to token)
+//   - DecisionOpenMillis is 1 to MaxDecisionOpenMillis in schema 3 — a
+//     share is released under a custodian's open decision, and says for
+//     how many more milliseconds it stays open — and absent in a token of
+//     keys.
 //   - PolicyVersion is non-empty (audit payload requires it).
 //   - AuthorizedAt is non-zero.
 //   - Signature is non-empty (sign-before-send required).
@@ -129,6 +133,20 @@ func (t KeyReleaseToken) Validate() error {
 				nil,
 			)
 		}
+	}
+	switch {
+	case shares && (t.DecisionOpenMillis < 1 || t.DecisionOpenMillis > MaxDecisionOpenMillis):
+		return shared_errors.Structural(
+			shared_errors.CodeFieldValueInvalid,
+			fmt.Sprintf("key_release_token: decision_open_ms must be 1 to %d in a token of shares — for how many more milliseconds the decision the shares are released under stays open; got %d", MaxDecisionOpenMillis, t.DecisionOpenMillis),
+			nil,
+		)
+	case !shares && t.DecisionOpenMillis != 0:
+		return shared_errors.Structural(
+			shared_errors.CodeCrossFieldInconsistent,
+			fmt.Sprintf("key_release_token: decision_open_ms is a schema-%d field; a token of keys has none", SchemaVersionShares),
+			nil,
+		)
 	}
 	if t.PolicyVersion == "" {
 		return shared_errors.Structural(

@@ -36,6 +36,10 @@ const (
 	StatusRestored = "restored" // the standby restored the genome and the receipt was confirmed
 	StatusDeclined = "declined" // the policy did not allow a failover for this trigger
 	StatusFailed   = "failed"   // a failover was decided and did not complete
+	// StatusNotCompleted: a custodian's decision ran out its life with no
+	// restore confirmed. It is closed on that custodian's record, and the
+	// custodian watches again (ADR 0042, decision 5).
+	StatusNotCompleted = "not_completed"
 )
 
 // Config wires an executor.
@@ -63,7 +67,10 @@ type Config struct {
 	IDs    kms.IDGenerator
 	Clock  shared_time.Clock
 	// Poll is how often the outbox is read; ConfirmWait bounds how long the
-	// standby may take to restore and gate once its key is released.
+	// standby may take to restore and gate once its key is released. A
+	// custodian waits for as long as its decision is open, which the
+	// policy says (ADR 0042, decision 5): ConfirmWait is the one release
+	// authority's.
 	Poll        time.Duration
 	ConfirmWait time.Duration
 	Log         *slog.Logger
@@ -109,7 +116,7 @@ func wire(cfg Config) (*Executor, error) {
 	switch {
 	case cfg.Outbox == "" || cfg.Coordinator == nil || cfg.Audit == nil || cfg.Events == nil || cfg.IDs == nil || cfg.Clock == nil:
 		return nil, errors.New("failover: outbox, coordinator, audit log, ID generator and clock required")
-	case cfg.Poll <= 0 || cfg.ConfirmWait <= 0:
+	case cfg.Poll <= 0 || (cfg.Policy.Custody == nil && cfg.ConfirmWait <= 0):
 		return nil, errors.New("failover: poll and confirm wait must be positive")
 	}
 	if err := cfg.Policy.validate(); err != nil {
@@ -154,10 +161,17 @@ func wire(cfg Config) (*Executor, error) {
 
 // Run watches until a trigger fires, then acts on it. It returns when the
 // failover completed, was declined or failed — or, with ctx's error, when
-// ctx ends first. A release authority that should not hold its audit log
-// open while it waits watches with a Watcher and calls Failover itself.
+// ctx ends first. A custodian with a decision open on its log goes on with
+// that decision first (TakeUp), and watches when it has come to nothing; a
+// decision of its own that then runs out is its report, as it is
+// Failover's. A release authority that should not hold its audit log open
+// while it waits watches with a Watcher and calls Failover itself.
 func (e *Executor) Run(ctx context.Context) (Report, error) {
-	t, err := NewWatcher(e.cfg.Policy, e.cfg.Outbox, e.cfg.Clock.Now, e.cfg.Primary).Watch(ctx, e.cfg.Poll, e.log)
+	w := NewWatcher(e.cfg.Policy, e.cfg.Outbox, e.cfg.Clock.Now, e.cfg.Primary)
+	if rep, open, err := e.TakeUp(ctx, w.Observe); open && (err != nil || rep.Status != StatusNotCompleted) {
+		return rep, err
+	}
+	t, err := w.Watch(ctx, e.cfg.Poll, e.log)
 	if err != nil {
 		return Report{}, err
 	}

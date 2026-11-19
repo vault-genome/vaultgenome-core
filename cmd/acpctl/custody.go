@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
@@ -138,16 +139,18 @@ func custodianFromFlag(value string) (failover.Custodian, error) {
 // and --threshold; nil when none was given. What the set must be — the
 // threshold, the places, the families — is the policy's to hold it to
 // when it is signed.
-func custodyFromFlags(custodians, reserve []string, threshold, retain int) (*failover.Custody, error) {
+func custodyFromFlags(custodians, reserve []string, threshold, retain int, life time.Duration) (*failover.Custody, error) {
 	switch {
-	case len(custodians) == 0 && len(reserve) == 0 && threshold == 0 && retain == 0:
+	case len(custodians) == 0 && len(reserve) == 0 && threshold == 0 && retain == 0 && life == 0:
 		return nil, nil
 	case len(custodians) == 0:
-		return nil, errors.New("--threshold, --reserve and --retain-generations go with the custodians: pass --custodian for each")
+		return nil, errors.New("--threshold, --reserve, --retain-generations and --decision-life go with the custodians: pass --custodian for each")
 	case threshold == 0:
 		return nil, errors.New("--custodian needs --threshold: how many custodians' shares give a genome key back")
+	case life < 0 || life%time.Second != 0:
+		return nil, fmt.Errorf("--decision-life %s: a whole number of seconds, and not negative", life)
 	}
-	c := &failover.Custody{Threshold: threshold, RetainGenerations: retain}
+	c := &failover.Custody{Threshold: threshold, RetainGenerations: retain, DecisionSeconds: int64(life / time.Second)}
 	for i, v := range custodians {
 		m, err := custodianFromFlag(v)
 		if err != nil {

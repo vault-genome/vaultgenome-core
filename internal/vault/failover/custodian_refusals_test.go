@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -30,8 +31,8 @@ type fakeStandby struct {
 	files      map[string][]byte
 }
 
-func (f *fakeStandby) FetchAssembling(context.Context, string) (ids.KeyID, error) {
-	return f.assembling, nil
+func (f *fakeStandby) FetchAssembling(context.Context, string) (kms.Assembling, error) {
+	return kms.Assembling{KeyID: f.assembling}, nil
 }
 
 func (f *fakeStandby) FetchOutboxFile(_ context.Context, _, name string) ([]byte, error) {
@@ -80,7 +81,7 @@ func TestCustodians_WhatAGenerationIsHeldTo(t *testing.T) {
 	silent := &fakeStandby{files: map[string][]byte{}}
 	with := func(edit func(*Config)) *Executor {
 		t.Helper()
-		ex, err := q.executorWith(1, time.Second, func(c *Config) {
+		ex, err := q.executorWith(1, func(c *Config) {
 			c.Standby = silent
 			if edit != nil {
 				edit(c)
@@ -282,7 +283,7 @@ func TestCustodians_AGenerationOfOneAuthoritysEscrowIsNotACustodians(t *testing.
 	<-done
 	cancel()
 	tr := NewWatcher(q.pol, q.outbox, time.Now, nil).Observe()
-	ex, err := q.executorWith(1, time.Second, func(c *Config) { c.Standby = &fakeStandby{} })
+	ex, err := q.executorWith(1, func(c *Config) { c.Standby = &fakeStandby{} })
 	must(t, err)
 	if _, err := ex.vouch(context.Background(), *tr, ids.KeyID(chain[0].KeyID)); err == nil || !strings.Contains(err.Error(), "generation 0's key is escrowed to one authority, not held in shares") {
 		t.Fatalf("a generation of one authority's escrow: %v", err)
@@ -311,7 +312,7 @@ func TestCustodians_ThePrimarysChipIsHeldToThePolicysPin(t *testing.T) {
 		t.Fatalf("trigger %+v", tr)
 	}
 	kid := ids.KeyID(chain[1].KeyID)
-	ex, err := q.executor(1, time.Second)
+	ex, err := q.executor(1)
 	must(t, err)
 	if _, err := ex.vouch(context.Background(), *tr, kid); err != nil {
 		t.Fatalf("a record under the pinned chip: %v", err)
@@ -320,7 +321,7 @@ func TestCustodians_ThePrimarysChipIsHeldToThePolicysPin(t *testing.T) {
 	// The same records under a policy that pins another measurement.
 	other := bytes.Repeat([]byte{0x5a}, len(q.chip.Measurement()))
 	pin(other)
-	ex, err = q.executor(1, time.Second)
+	ex, err = q.executor(1)
 	must(t, err)
 	if _, err := ex.vouch(context.Background(), *tr, kid); err == nil || !strings.Contains(err.Error(), "which the policy does not pin as the primary") {
 		t.Fatalf("a record at a measurement the policy does not pin: %v", err)
@@ -329,7 +330,7 @@ func TestCustodians_ThePrimarysChipIsHeldToThePolicysPin(t *testing.T) {
 	pin(q.chip.Measurement())
 	stranger, err := tee.NewSimulated([]byte("another"), bytes.Repeat([]byte{8}, 32))
 	must(t, err)
-	ex, err = q.executorWith(1, time.Second, func(c *Config) { c.Primary = tee.NewSimulatedVerifier(stranger.PublicKey(), stranger.Measurement()) })
+	ex, err = q.executorWith(1, func(c *Config) { c.Primary = tee.NewSimulatedVerifier(stranger.PublicKey(), stranger.Measurement()) })
 	must(t, err)
 	if _, err := ex.vouch(context.Background(), *tr, kid); err == nil {
 		t.Fatal("a record whose report does not verify was vouched for")
@@ -341,12 +342,12 @@ func TestCustodians_ThePrimarysChipIsHeldToThePolicysPin(t *testing.T) {
 	hb.Kind, hb.Compromise = TriggerHeartbeatTimeout, nil
 	hb.Heartbeat = &sentinel.Heartbeat{Seq: 1, Last: &sentinel.Link{Generation: 0, BundleSHA256: chain[0].BundleSHA256}}
 	hb.At = chain[0].SealedAt
-	ex, err = q.executor(1, time.Second)
+	ex, err = q.executor(1)
 	must(t, err)
 	if last, at := ex.lastWord(context.Background(), hb); last.Generation != 1 || !at.After(chain[1].SealedAt) {
 		t.Fatalf("the later word under the chip: %+v at %s", last, at)
 	}
-	ex, err = q.executorWith(1, time.Second, func(c *Config) { c.Primary = tee.NewSimulatedVerifier(stranger.PublicKey(), stranger.Measurement()) })
+	ex, err = q.executorWith(1, func(c *Config) { c.Primary = tee.NewSimulatedVerifier(stranger.PublicKey(), stranger.Measurement()) })
 	must(t, err)
 	if last, at := ex.lastWord(context.Background(), hb); last.Generation != 0 || !at.Equal(hb.At) {
 		t.Fatalf("a later word that is not under the chip was taken: %+v at %s", last, at)
@@ -359,6 +360,9 @@ func TestCustodians_ThePrimarysChipIsHeldToThePolicysPin(t *testing.T) {
 // How a custodian's run ends when it does not end in a confirmed restore.
 func TestCustodians_HowARunEndsOtherwise(t *testing.T) {
 	q := newQuorum(t, 1.5, -2)
+	// A decision of this drill lives a minute: several run out below, and
+	// the policy stands for an hour.
+	q.resign(func(p *Policy) { p.Custody.DecisionSeconds = 60 })
 	chain := q.compromised()
 	tr := NewWatcher(q.pol, q.outbox, time.Now, nil).Observe()
 	trigger := *tr
@@ -368,7 +372,7 @@ func TestCustodians_HowARunEndsOtherwise(t *testing.T) {
 	// A policy that has expired by the custodian's clock: declined, on the
 	// record, and the serial is not spent.
 	late := shared_time.NewFakeClock(time.Now().Add(2 * time.Hour))
-	ex, err := q.executorWith(1, time.Second, func(c *Config) { c.Clock = late })
+	ex, err := q.executorWith(1, func(c *Config) { c.Clock = late })
 	must(t, err)
 	rep, err := ex.Failover(ctx, trigger)
 	must(t, err)
@@ -382,13 +386,13 @@ func TestCustodians_HowARunEndsOtherwise(t *testing.T) {
 
 	// Nothing to name the decision by, or a log that does not take it:
 	// nothing moves.
-	ex, err = q.executorWith(2, time.Second, func(c *Config) { c.IDs = failingIDs{} })
+	ex, err = q.executorWith(2, func(c *Config) { c.IDs = failingIDs{} })
 	must(t, err)
 	if rep, err = ex.Failover(ctx, trigger); err == nil || rep.Status != StatusFailed || !strings.Contains(rep.Error, "id source down") {
 		t.Fatalf("no decision ID: %+v, %v", rep, err)
 	}
 	refusing := &refusingAudit{memAudit: q.custodians[1].audit, refuse: audit_event.KindFailoverDecided}
-	ex, err = q.executorWith(2, time.Second, func(c *Config) { c.Audit = refusing })
+	ex, err = q.executorWith(2, func(c *Config) { c.Audit = refusing })
 	must(t, err)
 	if rep, err = ex.Failover(ctx, trigger); err == nil || rep.Status != StatusFailed || !strings.Contains(rep.Error, "audit log refused the record") {
 		t.Fatalf("a decision that cannot be recorded: %+v, %v", rep, err)
@@ -398,7 +402,7 @@ func TestCustodians_HowARunEndsOtherwise(t *testing.T) {
 	}
 
 	// The run is called off while it waits.
-	ex, err = q.executor(2, time.Minute)
+	ex, err = q.executor(2)
 	must(t, err)
 	waiting, cancel := context.WithCancel(ctx)
 	ended := make(chan error, 1)
@@ -411,18 +415,87 @@ func TestCustodians_HowARunEndsOtherwise(t *testing.T) {
 	if err := <-ended; !errors.Is(err, context.Canceled) {
 		t.Fatalf("a run called off: %v", err)
 	}
-	// Its serial is spent: a decision to fail over is on its record.
-	if _, err := q.executor(2, time.Second); err == nil || !strings.Contains(err.Error(), "already carried out a failover") {
-		t.Fatalf("a spent serial: %v", err)
+	// Its decision is open on its record, and the policy is not spent by
+	// it (decision 5). A custodian started again takes that decision up —
+	// the same one, and no second — releases its share again, and, with
+	// nobody else deciding, closes it when its life has run out.
+	c2 := q.custodians[1]
+	open := decidedPayloadOf(t, c2.audit.Events())
+	// runOut has custodian two act on the trigger and, once its log holds
+	// that many releases, lets the life of a decision pass.
+	runOut := func(releases int) (Report, error) {
+		t.Helper()
+		ex, err := q.executor(2)
+		must(t, err)
+		type end struct {
+			rep Report
+			err error
+		}
+		ended := make(chan end, 1)
+		go func() { rep, err := ex.Failover(ctx, trigger); ended <- end{rep, err} }()
+		q.until("custodian two's release", func() bool { return kindsOf(c2)[audit_event.KindKeyReleaseAuthorized] == releases })
+		q.pass(q.life())
+		got := <-ended
+		return got.rep, got.err
 	}
-	if _, err := ex.Failover(ctx, trigger); err == nil || !strings.Contains(err.Error(), "already carried out a failover") {
-		t.Fatalf("the same executor again: %v", err)
+	rep, err = runOut(2)
+	if err != nil || rep.Status != StatusNotCompleted || !rep.Custody.TakenUp || rep.Decision.DecisionID != open.DecisionID || !rep.Decision.DecidedAt.Equal(open.DecidedAt) {
+		t.Fatalf("a decision taken up from the log: %+v, %v", rep, err)
 	}
+	if got := kindsOf(c2); got[audit_event.KindFailoverDecided] != 1 || got[audit_event.KindKeyReleaseAuthorized] != 2 || got[audit_event.KindFailoverNotCompleted] != 1 {
+		t.Fatalf("custodian two's log after it took its decision up: %v", got)
+	}
+	// With the first closed, the next trigger is a decision of its own.
+	rep, err = runOut(3)
+	if err != nil || rep.Status != StatusNotCompleted || rep.Custody.TakenUp || rep.Decision.DecisionID == open.DecisionID {
+		t.Fatalf("a new decision after the first was closed: %+v, %v", rep, err)
+	}
+	if got := kindsOf(c2); got[audit_event.KindFailoverDecided] != 2 || got[audit_event.KindFailoverNotCompleted] != 2 {
+		t.Fatalf("custodian two's log after its second decision: %v", got)
+	}
+	// A decision that ran out while nobody carried it out — the custodian
+	// was not running — is closed on the record when the custodian is
+	// back, and the trigger at hand is decided on anew.
+	ex, err = q.executor(2)
+	must(t, err)
+	waiting, cancel = context.WithCancel(ctx)
+	go func() { _, err := ex.Failover(waiting, trigger); ended <- err }()
+	q.until("custodian two's third decision and its release", func() bool { return kindsOf(c2)[audit_event.KindKeyReleaseAuthorized] == 4 })
+	cancel()
+	if err := <-ended; !errors.Is(err, context.Canceled) {
+		t.Fatalf("a run called off: %v", err)
+	}
+	var left decidedPayload // the decision left open: the last on the log
+	for _, e := range c2.audit.Events() {
+		if e.Kind == audit_event.KindFailoverDecided {
+			must(t, json.Unmarshal(e.Payload, &left))
+		}
+	}
+	q.pass(q.life())
+	rep, err = runOut(5)
+	if err != nil || rep.Status != StatusNotCompleted || rep.Custody.TakenUp || rep.Decision.DecisionID == left.DecisionID {
+		t.Fatalf("a decision that ran out while the custodian was down: %+v, %v", rep, err)
+	}
+	if got := kindsOf(c2); got[audit_event.KindFailoverDecided] != 4 || got[audit_event.KindFailoverNotCompleted] != 4 {
+		t.Fatalf("custodian two's log after a decision ran out untended: %v", got)
+	}
+	var closing []notCompletedPayload
+	for _, e := range c2.audit.Events() {
+		if e.Kind == audit_event.KindFailoverNotCompleted {
+			var c notCompletedPayload
+			must(t, json.Unmarshal(e.Payload, &c))
+			closing = append(closing, c)
+		}
+	}
+	if c := closing[2]; c.DecisionID != left.DecisionID || !strings.Contains(c.Reason, "its life ran out while this custodian was not carrying it out") {
+		t.Fatalf("the record that closes the decision nobody carried out: %+v", c)
+	}
+	must(t, CheckNotSpent(q.pol, c2.audit.Events()))
 
 	// A log that no longer shows this custodian's own release cannot hold
 	// a receipt to it: the run ends, and says why.
 	c3 := q.custodians[2]
-	ex, err = q.executorWith(3, 5*time.Second, func(c *Config) { c.Events = func() []audit_event.AuditEvent { return nil } })
+	ex, err = q.executorWith(3, func(c *Config) { c.Events = func() []audit_event.AuditEvent { return nil } })
 	must(t, err)
 	if rep, err = ex.Failover(ctx, trigger); err == nil || !strings.Contains(err.Error(), "records no authorized release of key "+`"`+chain[1].KeyID+`"`) {
 		t.Fatalf("a release that is not on the record: %+v, %v", rep, err)
@@ -442,7 +515,7 @@ func TestCustodians_AStandbyThatIsNotReachableIsWaitedFor(t *testing.T) {
 		time.Sleep(300 * time.Millisecond)
 		q.down.Store(false)
 	}()
-	reports, errs := q.run(20*time.Second, 1, 2)
+	reports, errs := q.run(1, 2)
 	for n, rep := range reports {
 		must(t, errs[n])
 		if rep.Status != StatusRestored || rep.Genome.KeyID != chain[1].KeyID {
@@ -468,7 +541,11 @@ type lying struct {
 	says ids.KeyID
 }
 
-func (l *lying) FetchAssembling(context.Context, string) (ids.KeyID, error) { return l.says, nil }
+func (l *lying) FetchAssembling(context.Context, string) (kms.Assembling, error) {
+	// It says it holds every custodian's share of that key: nothing in what
+	// it says is a reason to bring a share again.
+	return kms.Assembling{KeyID: l.says, Held: []uint32{1, 2, 3}}, nil
+}
 
 // The standby's unattested word only tells a custodian to come again; the
 // attested answer is what it acts on. When the two disagree the custodian
@@ -478,9 +555,9 @@ func TestCustodians_TheUnattestedWordIsNotActedOn(t *testing.T) {
 	q := newQuorum(t, 1.5, -2)
 	chain := q.compromised()
 	older := ids.KeyID(chain[0].KeyID)
-	ex1, err := q.executorWith(1, 20*time.Second, func(c *Config) { c.Standby = &lying{StandbyReader: c.Standby, says: older} })
+	ex1, err := q.executorWith(1, func(c *Config) { c.Standby = &lying{StandbyReader: c.Standby, says: older} })
 	must(t, err)
-	ex3, err := q.executor(3, 20*time.Second)
+	ex3, err := q.executor(3)
 	must(t, err)
 	first := make(chan Report, 1)
 	go func() {
@@ -532,7 +609,7 @@ func TestCustodians_TheUnattestedWordIsNotActedOn(t *testing.T) {
 func TestCustodians_AReceiptThePolicyDoesNotAcceptEndsTheRun(t *testing.T) {
 	q := newQuorum(t, 7, 7) // the door answers what the model's fixtures do not
 	q.compromised()
-	reports, errs := q.run(20*time.Second, 1, 3)
+	reports, errs := q.run(1, 3)
 	for n, rep := range reports {
 		if errs[n] == nil || rep.Status != StatusFailed || !strings.Contains(rep.Error, "gate verdict FAIL") {
 			t.Fatalf("report %+v, err %v", rep, errs[n])
@@ -552,7 +629,7 @@ func TestCustodians_AFaultThatCannotBeRecordedIsStillAFault(t *testing.T) {
 	must(t, err)
 	must(t, os.WriteFile(filepath.Join(spoiled, sentinel.SharesName(1)), raw, 0o644))
 	refusing := &refusingAudit{memAudit: q.custodians[0].audit, refuse: audit_event.KindCustodyFault}
-	ex, err := q.executorWith(1, time.Second, func(c *Config) { c.Outbox, c.Audit, c.Standby = spoiled, refusing, &fakeStandby{} })
+	ex, err := q.executorWith(1, func(c *Config) { c.Outbox, c.Audit, c.Standby = spoiled, refusing, &fakeStandby{} })
 	must(t, err)
 	tr := NewWatcher(q.pol, spoiled, time.Now, nil).Observe()
 	if _, err := ex.vouch(context.Background(), *tr, ids.KeyID(chain[1].KeyID)); err == nil || !strings.Contains(err.Error(), "open share 1") {

@@ -34,14 +34,19 @@
 #      record;
 #   6. waits for the custodians that are left and for the standby — in the
 #      acceptance, until each custodian has recorded the chain the standby
-#      continues and holds its share of the generation sealed there —
+#      continues and holds its share of the generation sealed there; with
+#      one custodian alone, through its two acts —
 #      brings the five records back to evidence/<stamp>/ and checks them;
 #   7. deletes the machines, the rule and the bucket — always, also on
 #      failure.
 #
 # Usage: run.sh <project> [quorum|alone|behind]
 #   quorum  the acceptance: A and R1 are lost, and B goes on by itself
-#   alone   A, R1 and R2 are lost: one custodian gives no key
+#   alone   A and R1 are lost, and R2 is away: R3 alone gives no key, its
+#           decision runs out the life the policy gives it (five minutes
+#           here), and it is a custodian still. Then R3 is killed in the
+#           middle of a failover and started again, R2 comes back, and
+#           the two give the key
 #   behind  the standby is two generations behind, and R2's copy of the
 #           outbox loses its oldest record; A and R1 are lost
 # Zones, comma-separated and tried in order (the defaults are zones where
@@ -79,8 +84,12 @@ mkdir -p "$EVIDENCE"
 RUNLOG="$EVIDENCE/runner.log"
 CHAIN="$ROOT/scripts/hardware-test/gcp-sev-snp/keybind-evidence/20260913T222343Z/kds-vcek-cert_chain.pem"
 CREATED_RULE=0; RESULT=FAIL; LEFT_BEHIND=0
-LOST_WITH=1; [ "$MODE" != alone ] || LOST_WITH="1 2"
-LEFT="2 3"; [ "$MODE" != alone ] || LEFT=3
+LOST_WITH=1; LEFT="2 3"
+# How long a custodian's decision is open: the policy's own fifteen minutes,
+# and in the run with one custodian alone five, so that one is seen to run
+# out — long enough for the second custodian to come back, see the silence
+# and release while the first one's share is at the standby.
+LIFE=""; [ "$MODE" != alone ] || LIFE=5m
 ALL=("$PRIMARY" "$STANDBY" "$(custodian 1)" "$(custodian 2)" "$(custodian 3)")
 log() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*" | tee -a "$RUNLOG"; }
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
@@ -276,7 +285,7 @@ if [ "$MODE" = quorum ]; then
   fetch handoff/standby/sentinel.pem "$OP/in/standby/sentinel.pem"; fetch handoff/standby/sentinel-identity.json "$OP/in/standby/sentinel-identity.json"
 fi
 fetch handoff/primary/sentinel.pem "$OP/in/primary/sentinel.pem"; fetch handoff/primary/sentinel-identity.json "$OP/in/primary/sentinel-identity.json"
-bash "$HERE/operator.sh" policy "$OP" "$BUILD/host/acpctl" gcp-sev-snp EXACT 30s
+bash "$HERE/operator.sh" policy "$OP" "$BUILD/host/acpctl" gcp-sev-snp EXACT 30s "$LIFE"
 put "$OP/word-cas.pem" handoff/operator/word-cas.pem
 put "$OP/failover.json" handoff/operator/failover.json
 mkdir -p "$EVIDENCE/operator" && cp "$OP/failover.json" "$OP/failover-verify.txt" "$OP/operator.pem" "$OP/stop.json" "$EVIDENCE/operator/"
@@ -313,6 +322,11 @@ fi
 for i in 1 2 3; do log "   custodian $i: $(said "$i")"; done
 
 log "== 7. the primary is lost, and with it custodian(s) $LOST_WITH — at the same moment; seen dead in Google's API, then deleted, on the record"
+if [ "$MODE" = alone ]; then
+  log "   before that custodian 2 goes away: its sagvd failover is stopped, and the machine stays"
+  say handoff/away now
+  wait_obj progress/custodian-2-away 5 "custodian 2 to be away"
+fi
 say handoff/lose-now now
 wait_obj out/primary/DONE 10 "the primary's record"
 for i in $LOST_WITH; do wait_obj "out/custodian-$i/LOST" 10 "custodian $i's record"; done
@@ -347,6 +361,16 @@ if [ "$MODE" = quorum ]; then
   for i in $LEFT; do log "   custodian $i: $(said "$i")"; done
   say handoff/wrap-up now
   for i in $LEFT; do wait_obj "out/custodian-$i/DONE" 10 "custodian $i to finish"; done
+elif [ "$MODE" = alone ]; then
+  log "   act one: custodian 3 alone. It decides and releases its share; its decision runs out its life ($LIFE), and it is a custodian still (up to 15 min)"
+  wait_obj progress/custodian-3-act-one 15 "custodian 3's decision to run out"
+  wait_obj progress/standby-act-one 5 "the standby to say what it holds"
+  log "   act two: custodian 3 is killed in the middle of a failover and started again, and custodian 2 comes back (up to 30 min)"
+  say handoff/act-two now
+  wait_obj progress/custodian-3-killed 15 "custodian 3 to be killed with its decision open, and started again"
+  say handoff/back now
+  for i in $LEFT; do wait_obj "out/custodian-$i/DONE" 30 "custodian $i to finish"; done
+  say handoff/wrap-up now
 else
   for i in $LEFT; do wait_obj "out/custodian-$i/DONE" 30 "custodian $i to finish"; done
   say handoff/wrap-up now

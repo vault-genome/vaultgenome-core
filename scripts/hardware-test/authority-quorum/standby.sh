@@ -28,7 +28,12 @@
 # vg-mode=behind: this machine's copy stops at generation 0. Two newer
 # generations stand at the primary and with the custodians when the
 # primary is lost; generation 0 is what must come back.
-# vg-mode=alone: one custodian is left. Nothing may be restored here.
+# vg-mode=alone: at first one custodian is left, and nothing may be
+# restored here: when its decision has run out — it says so itself, in
+# progress/custodian-3-act-one — this machine says what it holds: no
+# share, no restore, no receipt. It looks at once, before that custodian
+# has seen the silence anew and decided again. Then a second custodian
+# comes back, and the restore is as in the acceptance.
 set -u
 if [ -z "${VG_WHERE:-}" ]; then
   attr() { curl -s -H "Metadata-Flavor: Google" "http://metadata.google.internal/computeMetadata/v1/instance/attributes/$1"; }
@@ -192,11 +197,26 @@ except Exception:
 
 step "FROM HERE THIS SCRIPT STARTS NOTHING ON THIS MACHINE: it looks"
 step "wait for a restore — or to be told that the run is over"
-STATE=""
+STATE=""; ACT_ONE=no
 for _ in $(seq 1 36000); do
   api /v1/genome/restores > "$VG_H/restores.json" 2>/dev/null || true
   STATE=$(restore_field "$VG_H/restores.json" 'r["state"]')
   case "$STATE" in restored|gate_failed|failed) break ;; esac
+  if [ "$VG_MODE" = alone ] && [ "$ACT_ONE" = no ] && get "progress/custodian-$KILLED-act-one" "$VG_H/act-one-over"; then
+    # One custodian decided alone, and its decision has run out: what this
+    # machine holds of it now, and what it has to show for it.
+    ACT_ONE=yes
+    api /v1/genome/restores > "$OUT/act-one-restore-record.json" 2>/dev/null || true
+    api /v1/crosscloud/custody > "$OUT/act-one-custody-view.json" 2>/dev/null || true
+    find "$RESTORED" -mindepth 1 2>/dev/null | wc -l | tr -d ' ' > "$OUT/act-one-restored-entries.txt"
+    NAMED="$(json "$OUT/act-one-custody-view.json" 'd.get("assembling") or ""' 2>/dev/null)"
+    curl -sS -o /dev/null -w '%{http_code}' --cacert "$VG_H/look/ca.crt" --cert "$VG_H/look/client.crt" --key "$VG_H/look/client.key" \
+      -H "Authorization: Bearer $(cat "$VG_H/look/xcc_token")" "https://localhost:$API_PORT/v1/genome/receipt?key_id=$NAMED" > "$OUT/act-one-receipt-status.txt" 2>/dev/null || true
+    note "with one custodian's decision run out at $(date -u +%H:%M:%SZ): $(python3 -c 'import json,sys
+v = json.load(open(sys.argv[1]))
+print("assembling=%s keys=%s" % (v.get("assembling"), [(k.get("key_id"), k.get("state"), len(k.get("held") or [])) for k in v.get("keys") or []]))' "$OUT/act-one-custody-view.json" 2>/dev/null); entries under the restore directory: $(cat "$OUT/act-one-restored-entries.txt"); a receipt for that key: HTTP $(cat "$OUT/act-one-receipt-status.txt")"
+    put_str progress/standby-act-one "nothing restored"
+  fi
   ! get handoff/wrap-up "$VG_H/wrap-up" || break
   sleep "$CYCLE"
 done

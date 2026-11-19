@@ -22,16 +22,23 @@
 # shellcheck disable=SC2034  # the names below are read by the scripts that source this file
 
 # The pace of the run: the sentinel's interval and settle, how often a
-# custodian looks at its copy of the outbox and asks the standby, the
-# heartbeat's silence that is a loss, and how long a restore is waited for.
+# custodian looks at its copy of the outbox and asks the standby, and the
+# heartbeat's silence that is a loss. How long a custodian waits for a
+# restore is the life of its decision, which the operator's policy says
+# (ADR 0042, decision 5; run.sh, dry-run.sh): the machines are told
+# nothing of it.
 if [ "${VG_WHERE:-cloud}" = cloud ]; then
-  INTERVAL=3s; SETTLE=4s; POLL=1s; ASK_STANDBY=10s; SILENCE=30s; CONFIRM_WAIT=15m; CYCLE=3
+  INTERVAL=3s; SETTLE=4s; POLL=1s; ASK_STANDBY=10s; SILENCE=30s; CYCLE=3
 else
-  INTERVAL=200ms; SETTLE=300ms; POLL=200ms; ASK_STANDBY=1500ms; SILENCE=4s; CONFIRM_WAIT=60s; CYCLE=0.3
+  INTERVAL=200ms; SETTLE=300ms; POLL=200ms; ASK_STANDBY=1500ms; SILENCE=4s; CYCLE=0.3
 fi
-# A lone custodian's share is refused nothing and assembles nothing: its
-# wait for a restore that cannot come is cut short.
-[ "${VG_MODE:-quorum}" != alone ] || { [ "${VG_WHERE:-cloud}" = cloud ] && CONFIRM_WAIT=3m || CONFIRM_WAIT=15s; }
+# The run with one custodian alone (vg-mode=alone): custodian AWAY is not
+# lost with the primary — its sagvd failover is stopped before the loss,
+# and started again when it comes back; custodian KILLED is the one that
+# is alone, and it is killed in the middle of a failover, with a decision
+# of its own no older than FRESH seconds, and started again.
+AWAY=2; KILLED=3
+if [ "${VG_WHERE:-cloud}" = cloud ]; then FRESH=60; else FRESH=6; fi
 
 # In the acceptance the standby goes on by itself after the restore (ADR
 # 0042, decision 11): its own sentinel, named in the policy, and training

@@ -41,9 +41,13 @@ type custodianReport struct {
 	Status   string `json:"status"`
 	Error    string `json:"error"`
 	Decision struct {
-		Decision string `json:"decision"`
-		Reason   string `json:"reason"`
+		Decision   string `json:"decision"`
+		Reason     string `json:"reason"`
+		DecisionID string `json:"decision_id"`
 	} `json:"decision"`
+	Release *struct {
+		TokenID string `json:"token_id"`
+	} `json:"release"`
 	Genome *struct {
 		Generation uint64 `json:"generation"`
 		KeyID      string `json:"key_id"`
@@ -57,6 +61,7 @@ type custodianReport struct {
 		Index      uint32   `json:"index"`
 		Threshold  int      `json:"threshold"`
 		Custodians int      `json:"custodians"`
+		TakenUp    bool     `json:"taken_up"`
 		Released   []string `json:"released"`
 		ShareUsed  *bool    `json:"share_used"`
 		Sharing    string   `json:"sharing"`
@@ -130,6 +135,10 @@ const standbyDescriptor = "standby-drill-v1"
 type custodyRigOptions struct {
 	replica string
 	goesOn  bool
+	// life is how long a custodian's decision is open under the rig's
+	// policy (`acpctl failover issue --decision-life`); fifteen minutes,
+	// the policy's own default, when empty.
+	life string
 }
 
 // newCustodyRig provisions the five machines: the primary's state, key and
@@ -208,6 +217,9 @@ func newCustodyRigWith(t *testing.T, timeout string, o custodyRigOptions) *custo
 	issue := []string{"failover", "issue", "--key", x.operatorSeed, "--kid", "operator-1", "--serial", "1",
 		"--standby-kind", "simulated", "--standby-endpoint", endpoint, "--standby-measurement", id["measurement_hex"],
 		"--heartbeat-timeout", timeout, "--require-gate", "EQUIVALENT", "--reason", "custody drill", "--threshold", "2", "--out", r.policy}
+	if o.life != "" {
+		issue = append(issue, "--decision-life", o.life)
+	}
 	for i := 1; i <= 3; i++ {
 		c := r.newCustodian(t, i, id)
 		r.custodians = append(r.custodians, c)
@@ -320,8 +332,9 @@ func (r *custodyRig) sentinel(t *testing.T) *proc {
 }
 
 // failover starts `sagvd failover` on custodian i (from 1), with cfg in
-// place of its own config when one is given.
-func (r *custodyRig) failover(t *testing.T, i int, report, confirmWait, cfg string) *proc {
+// place of its own config when one is given. How long it waits for the
+// standby's receipt is the policy's to say: the life of its decision.
+func (r *custodyRig) failover(t *testing.T, i int, report, cfg string) *proc {
 	t.Helper()
 	c := r.custodians[i-1]
 	if cfg == "" {
@@ -330,7 +343,7 @@ func (r *custodyRig) failover(t *testing.T, i int, report, confirmWait, cfg stri
 	// It asks the standby what it holds whole no more often than the
 	// standby answers one custodian.
 	args := []string{"failover", "-config", cfg, "-policy", r.policy,
-		"-outbox", c.outbox, "-poll", "200ms", "-confirm-wait", confirmWait, "-ask-standby-every", "1500ms", "-report", report}
+		"-outbox", c.outbox, "-poll", "200ms", "-ask-standby-every", "1500ms", "-report", report}
 	if r.goesOn != nil {
 		args = append(args, "-standby-outbox", r.goesOn.outbox)
 	}
@@ -458,6 +471,47 @@ func readCustodianReport(t *testing.T, p *proc, path string) custodianReport {
 		t.Fatalf("%s: report: %v\n%s", p.name, err, raw)
 	}
 	return rep
+}
+
+// reportSays waits until the report a running custodian writes at path
+// has that status — a custodian whose decision ran out writes its report
+// and does not exit — and returns it.
+func reportSays(t *testing.T, p *proc, path, status string, within time.Duration) custodianReport {
+	t.Helper()
+	var rep custodianReport
+	waitFor(t, within, fmt.Sprintf("%s to report %q", p.name, status), func() bool {
+		select {
+		case <-p.exited:
+			t.Fatalf("%s exited before it reported %q\n%s", p.name, status, p.log.String())
+		default:
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return false
+		}
+		var got custodianReport
+		if json.Unmarshal(raw, &got) != nil || got.Status != status {
+			return false
+		}
+		rep = got
+		return true
+	})
+	return rep
+}
+
+// holders are the custodians whose share of the key it is assembling the
+// standby holds, as it says so.
+func (r *custodyRig) holders(t *testing.T) (view custodyView, held []uint32) {
+	t.Helper()
+	if code := r.standbyGet(t, "/v1/crosscloud/custody", &view); code != http.StatusOK {
+		t.Fatalf("custody view: %d", code)
+	}
+	for _, k := range view.Keys {
+		for _, h := range k.Held {
+			held = append(held, h.Index)
+		}
+	}
+	return view, held
 }
 
 // standbyGet reads from the standby's API as a custodian's transport
@@ -758,8 +812,8 @@ func (c *custodianHost) auditVerify(t *testing.T) (bool, int) {
 func TestLiveCustody_PrimaryAndACustodianLost(t *testing.T) {
 	r := newCustodyRig(t, "30s")
 	reports := []string{filepath.Join(t.TempDir(), "report-1.json"), filepath.Join(t.TempDir(), "report-2.json")}
-	one := r.failover(t, 1, reports[0], "60s", "")
-	two := r.failover(t, 2, reports[1], "60s", "")
+	one := r.failover(t, 1, reports[0], "")
+	two := r.failover(t, 2, reports[1], "")
 	// Custodian three is never started: it is lost with the primary.
 	r.attacked(t, 1, 2)
 
@@ -853,68 +907,141 @@ func TestLiveCustody_PrimaryAndACustodianLost(t *testing.T) {
 	// that was thought lost — finds the restore done and its share not
 	// needed.
 	late := filepath.Join(t.TempDir(), "report-3.json")
-	three := r.failover(t, 3, late, "60s", "")
+	three := r.failover(t, 3, late, "")
 	rep := readCustodianReport(t, three, late)
 	if code := exitCode(three); code != 0 || rep.Status != "restored" || rep.Custody == nil || rep.Custody.ShareUsed == nil || *rep.Custody.ShareUsed {
 		t.Fatalf("the custodian that came late: exit %d, %+v, custody %+v\n%s", code, rep, rep.Custody, three.log.String())
 	}
 }
 
-// One custodian alone gives no key, and a second share from the same
-// custodian is refused: a custodian has one. Nothing is restored, and
-// the standby says whose share it refused.
-func TestLiveCustody_OneCustodianGivesNothingHoweverOftenItReleases(t *testing.T) {
-	r := newCustodyRig(t, "30s")
+// One custodian alone gives no key. Its decision runs out the life the
+// policy gives it and is closed on its record; the standby is done with
+// its share then, and has restored nothing. The custodian is one still:
+// the command does not end, and with the sentinel's report still standing
+// it decides again. When a second custodian decides too, the two give the
+// key (ADR 0042, decision 5).
+func TestLiveCustody_OneCustodianGivesNothingAndIsACustodianStill(t *testing.T) {
+	r := newCustodyRigWith(t, "30s", custodyRigOptions{life: "4s"})
 	r.attacked(t)
-	report := filepath.Join(t.TempDir(), "report.json")
-	alone := r.failover(t, 1, report, "4s", "")
-	rep := readCustodianReport(t, alone, report)
-	if code := exitCode(alone); code != 1 || rep.Status != "failed" || !strings.Contains(rep.Error, "custodian 1: no confirmed restore within 4s") {
-		t.Fatalf("one custodian alone: exit %d, %+v\n%s", code, rep, alone.log.String())
+	reports := []string{filepath.Join(t.TempDir(), "report-1.json"), filepath.Join(t.TempDir(), "report-2.json")}
+	alone := r.failover(t, 1, reports[0], "")
+	waitFor(t, 20*time.Second, "custodian one's share at the standby", func() bool {
+		_, held := r.holders(t)
+		return len(held) == 1 && held[0] == 1
+	})
+	rep := reportSays(t, alone, reports[0], "not_completed", 20*time.Second)
+	if !strings.Contains(rep.Error, "custodian 1: no confirmed restore within 4s of the decision") || rep.Custody == nil || len(rep.Custody.Released) != 1 {
+		t.Fatalf("one custodian alone: %+v\n%s", rep, alone.log.String())
 	}
-	if rep.Custody == nil || len(rep.Custody.Released) != 1 {
-		t.Fatalf("custody %+v", rep.Custody)
-	}
-
-	// The same custodian with another audit log — as one brought back from
-	// a copy that does not know it has released — releases again.
-	raw, err := os.ReadFile(r.custodians[0].cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var cfg map[string]any
-	if err := json.Unmarshal(raw, &cfg); err != nil {
-		t.Fatal(err)
-	}
-	cfg["crosscloud"].(map[string]any)["audit_log_path"] = filepath.Join(t.TempDir(), "another-audit.db")
-	again := r.failover(t, 1, report, "4s", writeJSON(t, "sagvd-custodian-1-again.json", cfg))
-	rep = readCustodianReport(t, again, report)
-	if code := exitCode(again); code != 1 || rep.Status != "failed" {
-		t.Fatalf("the same custodian again: exit %d, %+v\n%s", code, rep, again.log.String())
-	}
-
-	var view custodyView
-	if code := r.standbyGet(t, "/v1/crosscloud/custody", &view); code != http.StatusOK {
-		t.Fatalf("custody view: %d", code)
-	}
-	if len(view.Keys) != 1 || view.Keys[0].State != "collecting" || len(view.Keys[0].Held) != 1 || view.Keys[0].Held[0].Index != 1 {
-		t.Fatalf("the standby's view %+v", view)
-	}
-	if len(view.Keys[0].Refused) == 0 || view.Keys[0].Refused[0].Custodian != "custodian-1" || !strings.Contains(view.Keys[0].Refused[0].Reason, "custodian 1's share of this key was taken already") {
-		t.Fatalf("the share the standby refused %+v", view.Keys[0].Refused)
-	}
+	first := rep.Decision.DecisionID
 	if entries, err := os.ReadDir(r.restored); err != nil || len(entries) != 0 {
 		t.Fatalf("the standby restored %v (%v)", entries, err)
 	}
+	view, _ := r.holders(t)
+	if len(view.Keys) != 1 || view.Keys[0].State != "collecting" || len(view.Keys[0].Refused) != 0 {
+		t.Fatalf("the standby's view %+v", view)
+	}
 	if code := r.standbyGet(t, "/v1/genome/receipt?key_id="+view.Keys[0].KeyID, nil); code != http.StatusNotFound {
 		t.Fatalf("a receipt for a key that was never assembled: %d", code)
+	}
+	if !strings.Contains(alone.log.String(), "this custodian tends its shares and watches again") {
+		t.Fatalf("the custodian did not go back to its post:\n%s", alone.log.String())
+	}
+
+	// Custodian two decides too. Custodian one, which decides anew every
+	// time its decision runs out, is with it in one of them.
+	two := r.failover(t, 2, reports[1], "")
+	for i, p := range []*proc{alone, two} {
+		rep := readCustodianReport(t, p, reports[i])
+		if code := exitCode(p); code != 0 || rep.Status != "restored" || rep.Custody == nil || !*rep.Custody.ShareUsed {
+			t.Fatalf("%s: exit %d, %+v\n%s", p.name, code, rep, p.log.String())
+		}
+		if rep.Restore == nil || rep.Restore.Gate == nil || rep.Restore.Gate.Level != "EXACT" {
+			t.Fatalf("%s: restore %+v", p.name, rep.Restore)
+		}
+		if i == 0 && rep.Decision.DecisionID == first {
+			t.Fatalf("custodian one restored under the decision that ran out: %+v", rep.Decision)
+		}
+	}
+	if ok, _ := r.custodians[0].auditVerify(t); !ok {
+		t.Fatal("custodian one's audit log does not verify")
+	}
+	if log := alone.log.String(); strings.Count(log, `"msg":"failover decided"`) < 2 || !strings.Contains(log, "the failover was not completed: the decision is closed") {
+		t.Fatalf("custodian one's log: it decided, closed that decision and decided again\n%s", log)
+	}
+}
+
+// A custodian is killed between its decision and the standby's receipt:
+// its share has gone out, and nothing has come back. The other custodian
+// decides, the standby assembles the key from the two and restores.
+// Started again, the first finds its decision open on its own audit log
+// and goes on with it — the same decision, and no second: it confirms the
+// restore by the release that log records, and the policy is spent for it
+// as for the other (ADR 0042, decision 5).
+func TestLiveCustody_ACustodianKilledInTheMiddleGoesOnWhenItIsStartedAgain(t *testing.T) {
+	r := newCustodyRig(t, "30s")
+	r.attacked(t)
+	reports := []string{filepath.Join(t.TempDir(), "report-1.json"), filepath.Join(t.TempDir(), "report-2.json")}
+	one := r.failover(t, 1, reports[0], "")
+	waitFor(t, 20*time.Second, "custodian one's share at the standby", func() bool {
+		_, held := r.holders(t)
+		return len(held) == 1 && held[0] == 1
+	})
+	one.kill()
+
+	two := r.failover(t, 2, reports[1], "")
+	rep2 := readCustodianReport(t, two, reports[1])
+	if code := exitCode(two); code != 0 || rep2.Status != "restored" || !*rep2.Custody.ShareUsed {
+		t.Fatalf("custodian two, with custodian one's share at the standby: exit %d, %+v\n%s", code, rep2, two.log.String())
+	}
+
+	again := r.failover(t, 1, reports[0], "")
+	rep := readCustodianReport(t, again, reports[0])
+	if code := exitCode(again); code != 0 || rep.Status != "restored" || rep.Custody == nil || !rep.Custody.TakenUp || !*rep.Custody.ShareUsed {
+		t.Fatalf("custodian one, started again: exit %d, %+v\n%s", code, rep, again.log.String())
+	}
+	if rep.Restore == nil || rep.Restore.Gate == nil || rep.Restore.Gate.Level != "EXACT" || rep.Genome == nil || rep.Genome.Generation != 1 {
+		t.Fatalf("custodian one's report of the restore: %+v, genome %+v", rep.Restore, rep.Genome)
+	}
+	log := again.log.String()
+	if !strings.Contains(log, "a decision is open on this custodian's log") || strings.Contains(log, `"msg":"failover decided"`) {
+		t.Fatalf("custodian one decided again in place of going on with its decision:\n%s", log)
+	}
+	// The receipt names the release custodian one made before it was
+	// killed: the token the share came by, among the two the key was
+	// assembled from.
+	var before string
+	for _, line := range strings.Split(one.log.String(), "\n") {
+		if strings.Contains(line, "this custodian's share released to the standby") {
+			before = line
+		}
+	}
+	if before == "" {
+		t.Fatalf("custodian one's first run did not say it released its share:\n%s", one.log.String())
+	}
+	named := false
+	for _, rel := range rep.Custody.Releases {
+		if rel.Index == 1 && rel.Custodian == "custodian-1" && rel.TokenID != "" {
+			named = true
+		}
+	}
+	if !named || len(rep.Custody.Releases) != 2 {
+		t.Fatalf("the releases the receipt names: %+v", rep.Custody.Releases)
+	}
+	if ok, _ := r.custodians[0].auditVerify(t); !ok {
+		t.Fatal("custodian one's audit log does not verify")
+	}
+	// Started once more, it has nothing left to do under this policy.
+	last := r.failover(t, 1, reports[0], "")
+	if code := exitCode(last); code != 1 || !strings.Contains(last.log.String(), "already carried out a failover") {
+		t.Fatalf("custodian one with the policy spent: exit %d\n%s", code, last.log.String())
 	}
 }
 
 // A custodian whose own share is spoiled names the fault on its record
 // and releases nothing; the other two give the key.
 func TestLiveCustody_ASpoiledShareIsNamedAndTheOthersRestore(t *testing.T) {
-	r := newCustodyRig(t, "30s")
+	r := newCustodyRigWith(t, "30s", custodyRigOptions{life: "8s"})
 	r.attacked(t)
 
 	// Custodian two's copy of the outbox: the records and the shares, no
@@ -953,11 +1080,7 @@ func TestLiveCustody_ASpoiledShareIsNamedAndTheOthersRestore(t *testing.T) {
 	procs := make([]*proc, 3)
 	for i := range procs {
 		reports[i] = filepath.Join(t.TempDir(), fmt.Sprintf("report-%d.json", i+1))
-		wait := "60s"
-		if i == 1 {
-			wait = "6s" // it releases nothing, and so has no restore of its own to confirm
-		}
-		procs[i] = r.failover(t, i+1, reports[i], wait, "")
+		procs[i] = r.failover(t, i+1, reports[i], "")
 	}
 	for _, i := range []int{0, 2} {
 		rep := readCustodianReport(t, procs[i], reports[i])
@@ -968,14 +1091,20 @@ func TestLiveCustody_ASpoiledShareIsNamedAndTheOthersRestore(t *testing.T) {
 			t.Fatalf("%s: restore %+v", procs[i].name, rep.Restore)
 		}
 	}
-	rep := readCustodianReport(t, procs[1], reports[1])
-	if code := exitCode(procs[1]); code != 1 || rep.Status != "failed" || !strings.Contains(rep.Error, "does not vouch for key") || rep.Custody == nil || len(rep.Custody.Released) != 0 {
-		t.Fatalf("the custodian with the spoiled share: exit %d, %+v\n%s", code, rep, procs[1].log.String())
+	// It releases nothing, and so has no restore of its own to confirm:
+	// its decision runs out and is closed, and it is a custodian still.
+	rep := reportSays(t, procs[1], reports[1], "not_completed", 30*time.Second)
+	if !strings.Contains(rep.Error, "does not vouch for key") || rep.Custody == nil || len(rep.Custody.Released) != 0 {
+		t.Fatalf("the custodian with the spoiled share: %+v\n%s", rep, procs[1].log.String())
+	}
+	if took, killed := procs[1].stop(); killed {
+		t.Fatalf("the custodian with the spoiled share ignored SIGTERM for %s", took)
 	}
 	// Its record: the decision, the handshake and the attestation, the
-	// fault, the refusal.
-	if ok, events := r.custodians[1].auditVerify(t); !ok || events != 5 {
-		t.Fatalf("its audit log: ok=%v events=%d, want 5", ok, events)
+	// fault, the refusal, and the decision closed — and whatever it began
+	// of a next decision before it was stopped.
+	if ok, events := r.custodians[1].auditVerify(t); !ok || events < 6 {
+		t.Fatalf("its audit log: ok=%v events=%d, want at least 6", ok, events)
 	}
 	if log := procs[1].log.String(); !strings.Contains(log, "this custodian's share does not check") {
 		t.Fatalf("the fault is not in its log:\n%s", log)
@@ -999,7 +1128,7 @@ func TestLiveCustody_AKeyForEachShareAndTheOldKeysDestroyed(t *testing.T) {
 	procs := make([]*proc, 3)
 	for i := range procs {
 		reports[i] = filepath.Join(t.TempDir(), fmt.Sprintf("report-%d.json", i+1))
-		procs[i] = r.failover(t, i+1, reports[i], "60s", "")
+		procs[i] = r.failover(t, i+1, reports[i], "")
 	}
 	primary := r.sentinel(t)
 	for g, weights := range []string{"", "lora weights, epoch 2", "lora weights, epoch 3"} {
@@ -1158,7 +1287,7 @@ func (r *custodyRig) behind(t *testing.T) (procs []*proc, reports []string, prim
 	}
 	for i := 1; i <= 3; i++ {
 		reports = append(reports, filepath.Join(t.TempDir(), fmt.Sprintf("report-%d.json", i)))
-		procs = append(procs, r.failover(t, i, reports[i-1], "60s", ""))
+		procs = append(procs, r.failover(t, i, reports[i-1], ""))
 	}
 	primary = r.sentinel(t)
 	for g, weights := range []string{"", "lora weights, epoch 2", "lora weights, epoch 3"} {
@@ -1294,7 +1423,7 @@ func TestLiveCustody_TheStandbyGoesOnAndTheChainMovesAgain(t *testing.T) {
 	r := newCustodyRigWith(t, "30s", custodyRigOptions{goesOn: true})
 	own := r.goesOn
 	reports := []string{filepath.Join(t.TempDir(), "report-1.json"), filepath.Join(t.TempDir(), "report-2.json")}
-	procs := []*proc{r.failover(t, 1, reports[0], "60s", ""), r.failover(t, 2, reports[1], "60s", "")}
+	procs := []*proc{r.failover(t, 1, reports[0], ""), r.failover(t, 2, reports[1], "")}
 	// Custodian three is never started: it is lost with the primary.
 	r.attacked(t, 1, 2)
 
@@ -1358,7 +1487,7 @@ func TestLiveCustody_TheStandbyGoesOnAndTheChainMovesAgain(t *testing.T) {
 		t.Fatalf("custodian 1 exited %d on SIGTERM, want 0\n%s", code, procs[0].log.String())
 	}
 	before := r.custodians[0].kindsOn(t)
-	procs[0] = r.failover(t, 1, reports[0], "60s", "")
+	procs[0] = r.failover(t, 1, reports[0], "")
 	waitFor(t, 30*time.Second, "custodian 1, started again, watching the standby", func() bool {
 		rep, ok := peekReport(reports[0])
 		return ok && rep.Resumed && rep.Continued != nil && strings.Contains(procs[0].log.String(), `"state":"watching"`)
@@ -1449,7 +1578,7 @@ func TestLiveCustody_TheStandbyGoesOnAndTheChainMovesAgain(t *testing.T) {
 	for i, c := range r.custodians[:2] {
 		cfg := c.configFor(fmt.Sprintf("sagvd-custodian-%d-next.json", i+1), id2)
 		procs2 = append(procs2, startProc(t, fmt.Sprintf("sagvd failover (custodian %d, the next policy)", i+1), bins.sagvd, "failover", "-config", cfg, "-policy", policy2,
-			"-outbox", own.outbox, "-poll", "200ms", "-confirm-wait", "60s", "-ask-standby-every", "1500ms", "-report", reports2[i]))
+			"-outbox", own.outbox, "-poll", "200ms", "-ask-standby-every", "1500ms", "-report", reports2[i]))
 	}
 	for i, p := range procs2 {
 		waitFor(t, 30*time.Second, fmt.Sprintf("custodian %d armed under the next policy", i+1), func() bool {

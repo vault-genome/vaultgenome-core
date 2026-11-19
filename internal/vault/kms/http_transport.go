@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -185,24 +186,62 @@ func (t *HTTPTransport) FetchOutboxFile(ctx context.Context, endpoint, name stri
 	return t.do(ctx, http.MethodGet, joinEndpoint(endpoint, "/v1/genome/outbox")+"?name="+url.QueryEscape(name), nil)
 }
 
+// Assembling is what a destination that takes a genome key in custodians'
+// shares last said of the key it is assembling. It is not attested: it
+// tells a custodian that is waiting whether to come again with a
+// handshake, whose answer is.
+type Assembling struct {
+	// KeyID is the key; empty when the destination has named none yet.
+	KeyID ids.KeyID
+	// Assembled: the destination has the key already, from as many shares
+	// as give it.
+	Assembled bool
+	// Held are the indices of the custodians whose share of the key the
+	// destination holds while it waits for the others.
+	Held []uint32
+}
+
+// Lacks reports whether the destination says it is still collecting the
+// key's shares and holds none of the custodian with that index: the
+// custodian's share never came, or the destination has let it go — it was
+// started again, or the decision the share came under was closed.
+func (a Assembling) Lacks(index uint32) bool {
+	return a.KeyID != "" && !a.Assembled && !slices.Contains(a.Held, index)
+}
+
 // FetchAssembling asks a destination that takes a genome key in
-// custodians' shares which key it last said it is assembling: GET
-// <endpoint>/v1/crosscloud/custody. The answer is not attested: it tells
-// a custodian that is waiting whether to come again with a handshake,
-// whose answer is. Empty when the destination has named none yet.
-func (t *HTTPTransport) FetchAssembling(ctx context.Context, endpoint string) (ids.KeyID, error) {
+// custodians' shares which key it last said it is assembling, and whose
+// shares of it it holds: GET <endpoint>/v1/crosscloud/custody.
+func (t *HTTPTransport) FetchAssembling(ctx context.Context, endpoint string) (Assembling, error) {
 	body, err := t.do(ctx, http.MethodGet, joinEndpoint(endpoint, "/v1/crosscloud/custody"), nil)
 	if err != nil {
-		return "", err
+		return Assembling{}, err
 	}
 	var view struct {
 		Assembling ids.KeyID `json:"assembling"`
+		Keys       []struct {
+			KeyID ids.KeyID `json:"key_id"`
+			State string    `json:"state"`
+			Held  []struct {
+				Index uint32 `json:"index"`
+			} `json:"held"`
+		} `json:"keys"`
 	}
 	if err := json.Unmarshal(body, &view); err != nil {
-		return "", shared_errors.Structural(shared_errors.CodeFieldValueInvalid,
+		return Assembling{}, shared_errors.Structural(shared_errors.CodeFieldValueInvalid,
 			"kms.HTTPTransport.FetchAssembling: the destination's answer does not decode", err)
 	}
-	return view.Assembling, nil
+	out := Assembling{KeyID: view.Assembling}
+	for _, k := range view.Keys {
+		if k.KeyID != view.Assembling || view.Assembling == "" {
+			continue
+		}
+		out.Assembled = k.State == "assembled"
+		for _, h := range k.Held {
+			out.Held = append(out.Held, h.Index)
+		}
+	}
+	return out, nil
 }
 
 // FetchHolding sends a custodian's signed question — which is the newest

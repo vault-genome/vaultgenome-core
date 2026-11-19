@@ -47,9 +47,10 @@ import (
 // beside the release itself. *kms.HTTPTransport implements it.
 type StandbyReader interface {
 	// FetchAssembling returns the key the standby last said it is
-	// assembling. It is not attested: it tells a waiting custodian whether
-	// to come again with a handshake, whose answer is.
-	FetchAssembling(ctx context.Context, endpoint string) (ids.KeyID, error)
+	// assembling, and whose shares of it it holds. It is not attested: it
+	// tells a waiting custodian whether to come again with a handshake,
+	// whose answer is.
+	FetchAssembling(ctx context.Context, endpoint string) (kms.Assembling, error)
 	// FetchOutboxFile returns one of the sentinel's records or shares
 	// files the standby holds, as it stands there.
 	FetchOutboxFile(ctx context.Context, endpoint, name string) ([]byte, error)
@@ -150,6 +151,10 @@ type CustodyReport struct {
 	Index      uint32 `json:"index"`
 	Threshold  int    `json:"threshold"`
 	Custodians int    `json:"custodians"`
+	// TakenUp: the decision was on this custodian's log already — it was
+	// started again before the restore was confirmed — and this run
+	// carried it out.
+	TakenUp bool `json:"taken_up,omitempty"`
 	// Released are the keys this custodian released its share of, in the
 	// order it released them; the last is the one the standby assembled.
 	Released []ids.KeyID `json:"released,omitempty"`
@@ -191,15 +196,31 @@ var errReleased = errors.New("this custodian has released its share of that key 
 
 // custodianFailover acts on a trigger as a custodian: record the
 // decision, release this custodian's share of the generation the standby
-// is assembling, confirm the standby's receipt.
+// is assembling, confirm the standby's receipt (carryOut). A decision of
+// this custodian's that is open on its log is carried out, and no other
+// is taken; one whose life ran out while nobody carried it out is closed
+// on the record first, and the trigger at hand is decided on anew (ADR
+// 0042, decision 5).
 func (e *Executor) custodianFailover(ctx context.Context, t Trigger) (Report, error) {
 	p := e.cfg.Policy
 	_, sid := p.Sentinel()
 	evidence := sha256.Sum256(t.Evidence)
 	rep := newReport(p, sid, t, evidence[:], t.Ignored)
 	rep.Custody = &CustodyReport{Index: e.me.Index, Threshold: p.Custody.Threshold, Custodians: len(p.Custody.Custodians)}
-	if err := CheckNotSpent(p, e.cfg.Events()); err != nil {
+	now := func() *Trigger { return &t }
+	pr, err := ReadProgress(p, e.cfg.Events())
+	switch {
+	case err != nil:
 		return rep.fail(err), err
+	case pr.Spent():
+		err := fmt.Errorf("failover: policy serial %d already carried out a failover (decision %s); moving again needs a new policy", p.Serial, pr.DecisionID)
+		return rep.fail(err), err
+	case pr.Open != nil && e.cfg.Clock.Now().Before(e.closes(*pr.Open)):
+		return e.carryOut(ctx, now, e.takenUp(rep, *pr.Open), *pr.Open)
+	case pr.Open != nil:
+		if err := e.closeDecision(*pr.Open, "its life ran out while this custodian was not carrying it out"); err != nil {
+			return rep.fail(err), err
+		}
 	}
 
 	// The decision is on the trigger and the policy. Which generation is
@@ -221,7 +242,6 @@ func (e *Executor) custodianFailover(ctx context.Context, t Trigger) (Report, er
 		g := l.Generation
 		payload.ReportedLast = &g
 	}
-	var err error
 	if why != "" {
 		payload.Decision, payload.Reason = DecisionDeclined, why
 	} else {
@@ -245,94 +265,221 @@ func (e *Executor) custodianFailover(ctx context.Context, t Trigger) (Report, er
 		return rep, nil
 	}
 	e.log.Warn("failover decided", slog.String("decision_id", string(payload.DecisionID)), slog.Uint64("custodian", uint64(e.me.Index)))
+	return e.carryOut(ctx, now, rep, OpenDecision{DecisionID: payload.DecisionID, DecidedAt: decidedAt, TriggerAt: t.At, AuditID: auditID})
+}
 
-	released := map[ids.KeyID]vouched{}
-	deadline := time.Now().Add(e.cfg.ConfirmWait)
+// TakeUp carries out the decision that is open on this custodian's log,
+// if there is one (ADR 0042, decision 5): a custodian that is started
+// again goes on with it before it watches for anything else. observe is
+// its watch on the primary's outbox as it stands now (Watcher.Observe).
+// The standby's receipt is confirmed with or without a trigger: what the
+// custodian released before it stopped may have given the key. Its share
+// is released again only on a trigger observe returns — the alarm, as the
+// custodian sees it now. ok is false when no decision is open, and for
+// the one release authority.
+func (e *Executor) TakeUp(ctx context.Context, observe func() *Trigger) (rep Report, ok bool, err error) {
+	if e.me == nil {
+		return Report{}, false, nil
+	}
+	p := e.cfg.Policy
+	_, sid := p.Sentinel()
+	rep = Report{PolicySerial: p.Serial, PolicySHA256: hex.EncodeToString(p.Digest()), Sentinel: sid,
+		Custody: &CustodyReport{Index: e.me.Index, Threshold: p.Custody.Threshold, Custodians: len(p.Custody.Custodians)}}
+	pr, err := ReadProgress(p, e.cfg.Events())
+	switch {
+	case err != nil:
+		return rep.fail(err), true, err
+	case pr.Open == nil:
+		return Report{}, false, nil
+	}
+	rep, err = e.carryOut(ctx, observe, e.takenUp(rep, *pr.Open), *pr.Open)
+	return rep, true, err
+}
+
+// takenUp is the report of a run that carries out a decision it found on
+// this custodian's log.
+func (e *Executor) takenUp(rep Report, open OpenDecision) Report {
+	rep.Decision = &DecisionReport{Decision: DecisionFailover, DecisionID: open.DecisionID, AuditID: open.AuditID, DecidedAt: open.DecidedAt,
+		Reason: fmt.Sprintf("the decision this custodian recorded at %s, taken up from its log", open.DecidedAt.Format(time.RFC3339))}
+	rep.Custody.TakenUp = true
+	e.log.Warn("an open decision is taken up from this custodian's log", slog.String("decision_id", string(open.DecisionID)),
+		slog.Time("decided_at", open.DecidedAt), slog.Time("closes", e.closes(open)))
+	return rep
+}
+
+// closes is when a custodian's decision is closed: the policy's decision
+// life after it was recorded, by this custodian's clock.
+func (e *Executor) closes(open OpenDecision) time.Time {
+	return open.DecidedAt.Add(e.cfg.Policy.Custody.DecisionLife())
+}
+
+// carryOut carries a custodian's open decision out, until it is closed:
+// its share released to the standby, and the standby's receipt confirmed.
+// observe gives the trigger the share is released on — the one the
+// decision was taken on, or, for a decision taken up from the log, what
+// the custodian sees now: nothing is released while it sees none. A
+// decision that runs out with no restore confirmed is closed on the
+// record (notCompleted), and that is no error: the custodian watches
+// again.
+func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Report, open OpenDecision) (Report, error) {
+	p := e.cfg.Policy
+	closes := e.closes(open)
+	answered := map[ids.KeyID]vouched{} // the keys this run released a share of
 	wait := e.cfg.Poll
 	follow := true        // whether the standby's unattested word is still followed
 	var refused ids.KeyID // the key last named that this custodian did not vouch for
 	var last error
+	var t *Trigger
+	// A share the standby says it no longer holds is brought again, at a
+	// pace of its own: what says so is not attested.
+	bringAgain, notBefore := e.cfg.Poll, time.Time{}
 	for {
+		if !e.cfg.Clock.Now().Before(closes) {
+			return e.notCompleted(rep, open, last)
+		}
+		if t == nil {
+			if t = observe(); t != nil && rep.Trigger == nil {
+				evidence := sha256.Sum256(t.Evidence)
+				seen := newReport(p, rep.Sentinel, *t, evidence[:], t.Ignored)
+				rep.Trigger, rep.Ignored = seen.Trigger, seen.Ignored
+			}
+		}
+
 		// Release, when there is a reason to come to the standby: at the
-		// start, and whenever it says it is assembling another key than
-		// those this custodian has answered for.
-		named, come := ids.KeyID(""), len(released) == 0 && refused == ""
-		if !come && follow {
-			if named, err = e.cfg.Standby.FetchAssembling(ctx, p.Standby.Endpoint); err == nil && named != "" {
-				_, done := released[named]
-				come = !done && named != refused
-			}
-		}
-		if come {
-			v, res, err := e.releaseShare(ctx, payload.DecisionID, t, released)
-			switch {
-			case err == nil:
-				released[v.share.KeyID] = v
-				rep.Custody.Released = append(rep.Custody.Released, v.share.KeyID)
-				rep.Genome = e.genomeOf(v)
-				rep.Release = &ReleaseReport{
-					RequestID: res.HandshakeRequestID, TokenID: res.TokenID, DestinationKind: p.Standby.Kind,
-					DestinationMeasurement: hex.EncodeToString(res.DestinationMeasurement), PolicyVersion: res.PolicyVersion,
-					AuthorizedAt: res.DispatchedAt, AuditID: res.KeyReleaseAuditID,
+		// start; whenever it says it is assembling another key than those
+		// this custodian has answered for; and when it says it holds no
+		// share of this custodian's of the key it is assembling — it was
+		// started again, and what it held is gone.
+		if t != nil {
+			come, again := len(answered) == 0 && refused == "", ids.KeyID("")
+			if !come && follow {
+				if at, err := e.cfg.Standby.FetchAssembling(ctx, p.Standby.Endpoint); err == nil && at.KeyID != "" {
+					_, done := answered[at.KeyID]
+					switch {
+					case at.KeyID == refused:
+					case !done:
+						come = true
+					case at.Lacks(e.me.Index) && !e.cfg.Clock.Now().Before(notBefore):
+						come, again = true, at.KeyID
+						notBefore, bringAgain = e.cfg.Clock.Now().Add(bringAgain), min(2*bringAgain, 30*time.Second)
+					}
 				}
-				refused, wait, last = "", e.cfg.Poll, nil
-				e.log.Info("this custodian's share released to the standby", slog.String("key_id", string(v.share.KeyID)), slog.Uint64("generation", v.rec.Generation))
-			case errors.Is(err, errReleased):
-				// The standby's attested word is a key already answered
-				// for; its unattested word said otherwise, and is not
-				// followed again.
-				follow = false
-			case shared_errors.Is(err, shared_errors.CategoryOperational):
-				// The standby could not be reached, or holds nothing whole
-				// yet, or moved on between the handshake and the token.
-				last, wait = err, min(2*wait, 30*time.Second)
-			case errors.As(err, new(*notVouched)):
-				// Not this custodian's generation to release; it comes
-				// again when the standby names another.
-				var nv *notVouched
-				errors.As(err, &nv)
-				refused, last = nv.kid, err
-				e.log.Warn("no share released", slog.String("key_id", string(nv.kid)), slog.String("reason", nv.Error()))
-			default:
-				return rep.fail(err), err // the operator's stop, a standby that does not attest: final
+			}
+			if come {
+				v, res, err := e.releaseShare(ctx, open, *t, answered, again)
+				switch {
+				case err == nil:
+					if _, before := answered[v.share.KeyID]; !before {
+						rep.Custody.Released = append(rep.Custody.Released, v.share.KeyID)
+					}
+					answered[v.share.KeyID] = v
+					rep.Genome = e.genomeOf(v)
+					rep.Release = &ReleaseReport{
+						RequestID: res.HandshakeRequestID, TokenID: res.TokenID, DestinationKind: p.Standby.Kind,
+						DestinationMeasurement: hex.EncodeToString(res.DestinationMeasurement), PolicyVersion: res.PolicyVersion,
+						AuthorizedAt: res.DispatchedAt, AuditID: res.KeyReleaseAuditID,
+					}
+					refused, wait, last = "", e.cfg.Poll, nil
+					e.log.Info("this custodian's share released to the standby", slog.String("key_id", string(v.share.KeyID)), slog.Uint64("generation", v.rec.Generation), slog.Bool("again", again != ""))
+				case errors.Is(err, errReleased):
+					// The standby's attested word is a key already answered
+					// for; its unattested word said otherwise, and is not
+					// followed again.
+					follow = false
+				case shared_errors.Is(err, shared_errors.CategoryOperational):
+					// The standby could not be reached, or holds nothing whole
+					// yet, or moved on between the handshake and the token.
+					last, wait = err, min(2*wait, 30*time.Second)
+				case errors.As(err, new(*notVouched)):
+					// Not this custodian's generation to release; it comes
+					// again when the standby names another.
+					var nv *notVouched
+					errors.As(err, &nv)
+					refused, last = nv.kid, err
+					e.log.Warn("no share released", slog.String("key_id", string(nv.kid)), slog.String("reason", nv.Error()))
+				default:
+					return rep.fail(err), err // the operator's stop, a standby that does not attest: final
+				}
 			}
 		}
 
-		// Confirm: the receipt of any key this custodian released a share of.
-		for kid, v := range released {
-			confirmed, err := e.confirmShare(ctx, payload.DecisionID, kid, v)
-			if err == nil {
-				rc := confirmed.Receipt
-				rep.Genome = e.genomeOf(v)
-				rep.Restore = restoreReport(confirmed, p.RequireGate)
-				rep.Custody.ShareUsed, rep.Custody.Sharing = confirmed.ShareUsed, rc.Custody.Sharing
-				rep.Custody.Releases, rep.Custody.Refused = rc.Custody.Releases, rc.Custody.Refused
-				rep.Status = StatusRestored
-				rep.Timing = timing(t, Choice{Record: v.rec, RPO: t.At.Sub(v.rec.SealedAt)}, rep.Release.AuthorizedAt, confirmed)
-				e.log.Info("failover complete: the standby restored the genome", slog.Bool("share_used", *confirmed.ShareUsed),
-					slog.Float64("failover_seconds", rep.Timing.FailoverSeconds))
-				return rep, nil
+		// Confirm: the receipt of a key this custodian released a share of
+		// under this decision — in this run or, by its record, before it
+		// was started again.
+		confirmed, v, err := e.confirmReleased(ctx, open, answered)
+		switch {
+		case err == nil && confirmed != nil:
+			rc := confirmed.Receipt
+			rep.Genome = e.genomeOf(v)
+			rep.Restore = restoreReport(*confirmed, p.RequireGate)
+			rep.Custody.ShareUsed, rep.Custody.Sharing = confirmed.ShareUsed, rc.Custody.Sharing
+			rep.Custody.Releases, rep.Custody.Refused = rc.Custody.Releases, rc.Custody.Refused
+			rep.Status = StatusRestored
+			attrs := []any{slog.Bool("share_used", *confirmed.ShareUsed)}
+			if _, now := answered[ids.KeyID(v.rec.KeyID)]; now && t != nil && rep.Release != nil {
+				// The times of a failover this run saw from its trigger on.
+				rep.Timing = timing(*t, Choice{Record: v.rec, RPO: t.At.Sub(v.rec.SealedAt)}, rep.Release.AuthorizedAt, *confirmed)
+				attrs = append(attrs, slog.Float64("failover_seconds", rep.Timing.FailoverSeconds))
+			} else if by := confirmed.By; rep.Release == nil {
+				// This run released nothing: the release is the one on its
+				// record that the restore was confirmed by.
+				rep.Release = &ReleaseReport{
+					RequestID: by.RequestID, TokenID: by.TokenID, DestinationKind: string(by.DestinationKind),
+					DestinationMeasurement: hex.EncodeToString(by.DestinationMeasurement), PolicyVersion: by.PolicyVersion,
+					AuthorizedAt: by.AuthorizedAt, AuditID: by.AuditID,
+				}
 			}
-			if !shared_errors.Is(err, shared_errors.CategoryOperational) {
-				return rep.fail(err), err
-			}
-			if last == nil {
-				last = err
-			}
-		}
-
-		if !time.Now().Add(wait).Before(deadline) {
-			// last is set by now: a release that failed, or a receipt
-			// that has not come.
-			err := fmt.Errorf("failover: custodian %d: no confirmed restore within %s: %w", e.me.Index, e.cfg.ConfirmWait, last)
+			e.log.Info("failover complete: the standby restored the genome", attrs...)
+			return rep, nil
+		case err != nil && !shared_errors.Is(err, shared_errors.CategoryOperational):
 			return rep.fail(err), err
+		case err != nil && last == nil:
+			last = err
+		}
+
+		// The next look, and no later than the decision's end.
+		pause := wait
+		if left := closes.Sub(e.cfg.Clock.Now()); left < pause {
+			pause = max(left, time.Millisecond)
 		}
 		select {
 		case <-ctx.Done():
 			return rep.fail(ctx.Err()), ctx.Err()
-		case <-time.After(wait):
+		case <-time.After(pause):
 		}
 	}
+}
+
+// notCompleted closes a decision that ran out its life with no restore
+// confirmed, and reports so. The policy is not spent by it.
+func (e *Executor) notCompleted(rep Report, open OpenDecision, last error) (Report, error) {
+	reason := fmt.Sprintf("no confirmed restore within %s of the decision", e.cfg.Policy.Custody.DecisionLife())
+	if last != nil {
+		reason += ": " + last.Error()
+	}
+	if err := e.closeDecision(open, reason); err != nil {
+		return rep.fail(err), err
+	}
+	rep.Status, rep.Error = StatusNotCompleted, fmt.Sprintf("failover: custodian %d: %s", e.me.Index, reason)
+	return rep, nil
+}
+
+// closeDecision puts on this custodian's record that a decision of its
+// own came to nothing (FAILOVER_NOT_COMPLETED): from then on it is open
+// no more, and the custodian is free to decide again.
+func (e *Executor) closeDecision(open OpenDecision, reason string) error {
+	p := e.cfg.Policy
+	raw, err := json.Marshal(notCompletedPayload{DecisionID: open.DecisionID, PolicySerial: p.Serial, PolicySHA256: p.Digest(), Index: e.me.Index,
+		Reason: reason, DecidedAt: open.DecidedAt, ClosedAt: e.cfg.Clock.Now().UTC()})
+	if err == nil {
+		_, err = e.cfg.Audit.Emit(audit_event.KindFailoverNotCompleted, raw, "", "", "")
+	}
+	if err != nil {
+		return err
+	}
+	e.log.Warn("the failover was not completed: the decision is closed, and this custodian watches again",
+		slog.String("decision_id", string(open.DecisionID)), slog.String("reason", reason))
+	return nil
 }
 
 // notVouched is the reason this custodian releases no share of a key the
@@ -347,21 +494,23 @@ func (n *notVouched) Error() string {
 }
 func (n *notVouched) Unwrap() error { return n.why }
 
-// releaseShare runs one attested release: the standby says which key it
-// is assembling, this custodian holds that generation to its own checks
-// and releases its share of it.
-func (e *Executor) releaseShare(ctx context.Context, decision ids.DecisionID, t Trigger, released map[ids.KeyID]vouched) (vouched, kms.CoordinationResult, error) {
+// releaseShare runs one attested release under the open decision: the
+// standby says which key it is assembling, this custodian holds that
+// generation to its own checks and releases its share of it, saying how
+// much longer the decision stays open. A key in answered was answered for
+// already and is not released again, unless it is the key to bring again.
+func (e *Executor) releaseShare(ctx context.Context, open OpenDecision, t Trigger, answered map[ids.KeyID]vouched, again ids.KeyID) (vouched, kms.CoordinationResult, error) {
 	p := e.cfg.Policy
 	var (
 		v      vouched
 		reason error
 	)
 	res, err := e.cfg.Coordinator.CoordinateRestore(ctx, kms.CoordinationRequest{
-		DecisionID:          decision,
+		DecisionID:          open.DecisionID,
 		DestinationKind:     tee.Provider(p.Standby.Kind),
 		DestinationEndpoint: p.Standby.Endpoint,
 		Share: func(assembling ids.KeyID) (kms.KeyMaterial, error) {
-			if _, done := released[assembling]; done {
+			if _, done := answered[assembling]; done && assembling != again {
 				reason = errReleased
 				return kms.KeyMaterial{}, reason
 			}
@@ -372,6 +521,7 @@ func (e *Executor) releaseShare(ctx context.Context, decision ids.DecisionID, t 
 			}
 			return v.share, nil
 		},
+		OpenFor: func() time.Duration { return e.closes(open).Sub(e.cfg.Clock.Now()) },
 	})
 	if v.share.Plaintext != nil {
 		defer clear(v.share.Plaintext)
@@ -386,17 +536,144 @@ func (e *Executor) releaseShare(ctx context.Context, decision ids.DecisionID, t 
 	return v, res, nil
 }
 
-// confirmShare asks for the standby's receipt of kid once and holds it
-// to this custodian's recorded release of its share.
-func (e *Executor) confirmShare(ctx context.Context, decision ids.DecisionID, kid ids.KeyID, v vouched) (kms.ConfirmResult, error) {
-	release, err := kms.FindAuthorizedReleaseOf(e.cfg.Events(), decision, kid)
+// confirmReleased asks the standby once for the receipt of each key this
+// custodian has, by its record, released a share of under the open
+// decision — the key released last first — and holds what comes to that
+// record. It returns the first restore that confirms, with the generation
+// it is of; nil while none does; and the first error that is not "not
+// yet", or else the first of those.
+func (e *Executor) confirmReleased(ctx context.Context, open OpenDecision, answered map[ids.KeyID]vouched) (*kms.ConfirmResult, vouched, error) {
+	events := e.cfg.Events()
+	all, err := kms.AuthorizedReleases(events)
 	if err != nil {
-		return kms.ConfirmResult{}, err
+		return nil, vouched{}, err
 	}
-	return e.cfg.Coordinator.ConfirmRestore(ctx, kms.ConfirmRequest{
-		Release: release, DestinationEndpoint: e.cfg.Policy.Standby.Endpoint, KeyID: kid,
-		Expect: &v.expected, RequireGate: e.cfg.Policy.RequireGate,
-	})
+	var notYet error
+	seen := map[ids.KeyID]bool{}
+	for _, rel := range all {
+		if rel.DecisionID != open.DecisionID || len(rel.Shares) == 0 {
+			continue
+		}
+		for _, kid := range rel.KeyIDs {
+			if seen[kid] {
+				continue // an earlier release of the same share under this decision
+			}
+			seen[kid] = true
+			v, now := answered[kid]
+			if !now {
+				// Released before this run: what a restore of it has to be is
+				// what the sentinel's record of the generation says.
+				if v, err = e.onRecord(kid); err != nil {
+					if notYet == nil {
+						notYet = shared_errors.Operational(shared_errors.CodeResourceExhausted, "failover: the generation this custodian released its share of", err)
+					}
+					continue
+				}
+			}
+			res, err := e.cfg.Coordinator.ConfirmRestore(ctx, kms.ConfirmRequest{
+				Release: rel, DestinationEndpoint: e.cfg.Policy.Standby.Endpoint, KeyID: kid,
+				Expect: &v.expected, RequireGate: e.cfg.Policy.RequireGate, Own: e.ownRelease(open, events, all, kid),
+			})
+			switch {
+			case err == nil:
+				return &res, v, nil
+			case !shared_errors.Is(err, shared_errors.CategoryOperational):
+				return nil, vouched{}, err
+			case notYet == nil:
+				notYet = err
+			}
+		}
+	}
+	// What this run released is on the record it has just read, or that
+	// record is not this custodian's log as it stands.
+	for kid := range answered {
+		if !seen[kid] {
+			return nil, vouched{}, shared_errors.Authority(shared_errors.CodeRequiredFieldMissing,
+				fmt.Sprintf("failover: this custodian released its share of key %q under decision %q, and its audit log records no authorized release of key %q for that decision", kid, open.DecisionID, kid), nil)
+		}
+	}
+	return nil, vouched{}, notYet
+}
+
+// ownRelease answers for a release the standby's receipt names as this
+// custodian's and that is not the one being confirmed (kms.ConfirmRequest):
+// the release of its record it is, or why it does not count.
+//
+// A custodian's share of a key may have reached the standby by an earlier
+// release: one made under the open decision before the custodian was
+// started again, or — when the standby assembled the key and took longer
+// to restore than a decision lives — one made under a decision that ran
+// out since. The first is this failover's. The second is this failover's
+// only when both decisions are about one alarm: the sentinel's word the
+// open decision was taken on is, by the sentinel's own clock, no further
+// from the word the earlier one was taken on than a decision lives. A
+// sentinel that spoke on for longer than that after the earlier alarm
+// was alive, and what the standby restored then is no restore of the
+// failover decided now: the standby holds a restore from another alarm,
+// and moving to it takes the operator.
+func (e *Executor) ownRelease(open OpenDecision, events []audit_event.AuditEvent, all []kms.AuthorizedRelease, kid ids.KeyID) func(receipt.Release) (kms.AuthorizedRelease, error) {
+	p := e.cfg.Policy
+	return func(named receipt.Release) (kms.AuthorizedRelease, error) {
+		var own *kms.AuthorizedRelease
+		for i := range all {
+			r := &all[i]
+			if string(r.TokenID) == named.TokenID && string(r.RequestID) == named.RequestID && string(r.DecisionID) == named.DecisionID {
+				own = r
+			}
+		}
+		switch {
+		case own == nil:
+			return kms.AuthorizedRelease{}, errors.New("this custodian's audit log records no such release")
+		case own.DecisionID == open.DecisionID:
+			return *own, nil
+		}
+		earlier, ok, err := decisionOnRecord(p, events, own.DecisionID)
+		switch {
+		case err != nil:
+			return kms.AuthorizedRelease{}, err
+		case !ok:
+			return kms.AuthorizedRelease{}, fmt.Errorf("it was made under decision %s, which is no failover decision of policy serial %d on this custodian's log", own.DecisionID, p.Serial)
+		}
+		life := p.Custody.DecisionLife()
+		if apart := open.TriggerAt.Sub(earlier.TriggerAt); apart > life || apart < -life {
+			return kms.AuthorizedRelease{}, fmt.Errorf("it was made under decision %s, taken on the sentinel's word of %s; the decision being carried out, %s, was taken on the sentinel's word of %s — %s apart by the sentinel's own clock, and a decision lives %s: the two are about two alarms, and what the standby restored on the first is no restore of this failover. The standby holds key %s from the earlier alarm; moving to it takes a new policy (ADR 0042, decision 5)",
+				own.DecisionID, earlier.TriggerAt.Format(time.RFC3339), open.DecisionID, open.TriggerAt.Format(time.RFC3339), apart.Round(time.Second), life, kid)
+		}
+		return *own, nil
+	}
+}
+
+// onRecord is the generation whose key is kid, as the verified chain of
+// this custodian's copy of the outbox holds its seal record: what a
+// restore of it has to be, for a share this custodian released before it
+// was started again.
+func (e *Executor) onRecord(kid ids.KeyID) (vouched, error) {
+	pub, _ := e.cfg.Policy.Sentinel()
+	chain, _, err := sentinel.ReadChain(e.cfg.Outbox, pub)
+	if err != nil {
+		return vouched{}, err
+	}
+	for _, rec := range chain {
+		if rec.KeyID == string(kid) {
+			v := vouched{rec: rec}
+			e.expect(&v)
+			return v, nil
+		}
+	}
+	return vouched{}, fmt.Errorf("the seal record of key %s is not in the verified chain of this custodian's copy of the outbox", kid)
+}
+
+// expect sets what a restore of v's generation has to be: the bundle and
+// the payload its seal record names and, for a custodian that also holds
+// the bundle, the restored tree.
+func (e *Executor) expect(v *vouched) {
+	rec := v.rec
+	v.expected = kms.ExpectedGenome{BundleSHA256: rec.BundleSHA256, PayloadSHA256: rec.PayloadSHA256}
+	if id, err := bundle.Identify(filepath.Join(e.cfg.Outbox, rec.Bundle)); err == nil && id.SHA256 == rec.BundleSHA256 {
+		if files, err := tree.Files(id.Header); err == nil {
+			v.expected.TreeSHA256, v.bundle = tree.Digest(files), rec.Bundle
+		}
+	}
 }
 
 // vouch holds the generation whose key the standby is assembling to this
@@ -479,14 +756,8 @@ func (e *Executor) vouch(ctx context.Context, t Trigger, kid ids.KeyID) (vouched
 			KeyID: kid, Purpose: krt.PurposeSealingShare, Plaintext: share.Bytes(),
 			Share: &krt.Share{Scheme: rec.Custody.Scheme, Index: share.Index, Commitments: rec.Custody.Commitments},
 		},
-		expected: kms.ExpectedGenome{BundleSHA256: rec.BundleSHA256, PayloadSHA256: rec.PayloadSHA256},
 	}
-	// A custodian that also holds the bundle expects the restored tree too.
-	if id, err := bundle.Identify(filepath.Join(e.cfg.Outbox, rec.Bundle)); err == nil && id.SHA256 == rec.BundleSHA256 {
-		if files, err := tree.Files(id.Header); err == nil {
-			v.expected.TreeSHA256, v.bundle = tree.Digest(files), rec.Bundle
-		}
-	}
+	e.expect(&v)
 	return v, nil
 }
 
