@@ -195,10 +195,14 @@ acpctl failover verify --in failover-1.json --pubkey operator.pem --kid operator
   file `sagvd identity` printed on it (its signing key, its escrow key, its
   TEE and measurement), where it is reached, and the place it stands in —
   in the order of the indices of their shares; `--threshold` is how many
-  of them give a genome key back; each `--reserve`, written the same way,
+  of them give a genome key back, and is more than half of them (2 of 3,
+  3 of 4, 3 of 5): each decides by itself, and two sets that can each
+  give a key must share a custodian, or one set could go with the standby
+  while another stays with the primary; each `--reserve`, written the same way,
   is a machine that takes the place of a lost custodian, in the order
   given. The policy is then `vault-genome/failover-policy/v3`. It is
-  refused when it is signed if two machines share a signing key, an
+  refused when it is signed if the threshold is not more than half the
+  custodians; if two machines share a signing key, an
   escrow key or an address; if as many machines as the threshold, the
   reserve counted with the custodians, stand in one place; or if as many
   as the threshold are of a family whose sealed keys open on more than one

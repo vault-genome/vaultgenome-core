@@ -369,6 +369,7 @@ func TestFailover_IssueVerifyWithCustodians(t *testing.T) {
 
 		// What a set of custodians must be is the policy's to say, when it is signed.
 		"a threshold of one":          {with(append([]string{"--threshold", "1"}, two...)...), 1, "the threshold is at least 2"},
+		"a threshold of half":         {with(append([]string{"--threshold", "2", "--custodian", c("c3", "site-3"), "--custodian", c("r1", "site-4")}, two...)...), 1, "custody of 2 of 4: the threshold is more than half the custodians (at least 3 of 4)"},
 		"two custodians in one place": {with("--threshold", "2", "--custodian", c("c1", "site-1"), "--custodian", c("c2", "site-1")), 1, `stand in the place "site-1"`},
 		"one machine twice":           {with("--threshold", "2", "--custodian", c("c1", "site-1"), "--custodian", named(ids["c1"], "https://other.example", "site-2")), 1, "custodian 2 has the signing key ID of custodian 1"},
 		"a place in capitals":         {with("--threshold", "2", "--custodian", c("c1", "Site-1"), "--custodian", c("c2", "site-2")), 1, `place "Site-1"`},

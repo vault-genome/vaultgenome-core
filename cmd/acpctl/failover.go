@@ -68,7 +68,7 @@ func failoverIssueCmd(args []string, stdout, stderr io.Writer) int {
 		standbySentinelPub      = fs.String("standby-sentinel-pub", "", "Name the standby's own sentinel (ADR 0041): its public key, PEM or 32 raw bytes (Ed25519). The policy is then schema v2")
 		standbySentinelAttestor = fs.String("standby-sentinel-attestor-pub", "", "A simulated standby's attestation key for its sentinel's reports (PEM or 32 raw bytes); hardware kinds need none")
 
-		threshold = fs.Int("threshold", 0, "With --custodian: how many custodians' shares give a genome key back, and so how many must each decide (at least 2)")
+		threshold = fs.Int("threshold", 0, "With --custodian: how many custodians' shares give a genome key back, and so how many must each decide (at least 2, and more than half the custodians: 2 of 3, 3 of 5)")
 		retain    = fs.Int("retain-generations", 0, "With --custodian: how many of the newest generations a custodian keeps what opens its shares of (default 2); it keeps more while the quarantine could have a failover choose an older one")
 		life      = fs.Duration("decision-life", 0, "With --custodian: how long a custodian's decision is open, and so the longest a share it released waits at the standby for the others' (default 15m). A custodian whose decision ran out with no restore confirmed records that and watches again. Longer than the standby takes to restore and gate")
 	)

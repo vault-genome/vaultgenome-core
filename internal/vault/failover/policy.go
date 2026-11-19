@@ -379,6 +379,14 @@ func (p Policy) validateCustody(standby string) error {
 	case c.Threshold < keyshare.MinThreshold || c.Threshold > len(c.Custodians) || len(c.Custodians) > keyshare.MaxShares:
 		return fmt.Errorf("failover: custody of %d of %d: the threshold is at least %d and at most the number of custodians, and there are at most %d custodians",
 			c.Threshold, len(c.Custodians), keyshare.MinThreshold, keyshare.MaxShares)
+	case 2*c.Threshold <= len(c.Custodians):
+		// Two sets of custodians that can each give a key must share a
+		// custodian, or they could decide apart: one set moves the genome
+		// to the standby while another goes on with the primary, and each
+		// chain has custodians enough to go on (ADR 0042, decision 7). Two
+		// sets of k among n share a member exactly when 2k > n.
+		return fmt.Errorf("failover: custody of %d of %d: the threshold is more than half the custodians (at least %d of %d), so that any two sets of them that can each give a key share a custodian and cannot decide apart",
+			c.Threshold, len(c.Custodians), len(c.Custodians)/2+1, len(c.Custodians))
 	case len(c.Reserve) > keyshare.MaxShares:
 		return fmt.Errorf("failover: a reserve of %d machines; at most %d", len(c.Reserve), keyshare.MaxShares)
 	case c.RetainGenerations < 0 || c.RetainGenerations > MaxRetainGenerations:

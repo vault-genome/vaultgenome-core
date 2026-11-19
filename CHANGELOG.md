@@ -133,6 +133,16 @@ given release can still open.
   read only when it is as long as its record says — one still arriving
   is not read at every question — once however many ask at a time, and
   not under the lock the restore loop takes.
+- **A failover policy's threshold is more than half its custodians** (ADR
+  0042, decision 7): 2 of 3, 3 of 4, 3 of 5 — and not 2 of 4, which
+  `acpctl failover issue` now refuses, as does every reader of a policy.
+  Custodians decide by themselves, each on what it sees. With a threshold
+  of half or less, two sets of them that share no custodian could each
+  give a key: one set moves the genome to the standby and goes on with
+  it there, while another, which still sees the primary, goes on with the
+  primary — two chains, each with custodians enough. Two sets of k among
+  n share a member exactly when 2k is more than n. Found while the life
+  of a decision was built; no policy of a release named custodians.
 - **The life of a custodian's decision, and the standby that steps back,
   modelled before they are built** (ADR 0042, decisions 5 and 6; steps 9b
   and 9c): seven more models and forty-one verdicts (`formal/README.md`,

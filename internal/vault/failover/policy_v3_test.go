@@ -134,15 +134,16 @@ func TestPolicyV3NamesTheCustodians(t *testing.T) {
 		}
 	}
 
-	// The threshold is under the signature too: three of five read as two
-	// of five is another policy.
+	// The threshold is under the signature too: four of five read as three
+	// of five is another policy. (Both are above half: a threshold that is
+	// not is refused before the signature is looked at.)
 	wide := testPolicy(pPub)
-	wide.Custody = custodyOf(t, 3, 5, 2)
+	wide.Custody = custodyOf(t, 4, 5, 2)
 	signedWide, err := Sign(wide, op)
 	must(t, err)
 	lowered := signedWide
 	section := *signedWide.Custody
-	section.Threshold = 2
+	section.Threshold = 3
 	lowered.Custody = &section
 	rawLowered, err := json.Marshal(lowered)
 	must(t, err)
@@ -177,6 +178,34 @@ func TestPolicyV3NamesTheCustodians(t *testing.T) {
 		must(t, err)
 		if s.Schema == SchemaV3 || s.Custody != nil || bytes.Contains(rawPlain, []byte(`"custody"`)) {
 			t.Fatalf("a policy without custodians: schema %q, %s", s.Schema, rawPlain)
+		}
+	}
+}
+
+// The threshold is above half the custodians (ADR 0042, decision 7). Two
+// sets of custodians that can each give a key then share a custodian, so
+// no two of them can decide apart — one moving the genome to the standby
+// while another goes on with the primary, each with custodians enough for
+// its chain. Two sets of k among n share a member exactly when 2k > n.
+func TestPolicyV3_TheThresholdIsAboveHalf(t *testing.T) {
+	_, op := operatorKey(t)
+	pPub, _ := operatorKey(t)
+	for _, tc := range []struct {
+		k, n  int
+		holds bool
+	}{
+		{2, 2, true}, {2, 3, true}, {3, 3, true}, {3, 4, true}, {3, 5, true}, {4, 5, true}, {4, 6, true}, {4, 7, true},
+		{2, 4, false}, {2, 5, false}, {3, 6, false}, {3, 7, false}, {2, 9, false},
+	} {
+		p := testPolicy(pPub)
+		p.Custody = custodyOf(t, tc.k, tc.n, 0)
+		_, err := Sign(p, op)
+		switch {
+		case tc.holds && err != nil:
+			t.Errorf("%d of %d: %v", tc.k, tc.n, err)
+		case !tc.holds && (err == nil || !strings.Contains(err.Error(), fmt.Sprintf("custody of %d of %d: the threshold is more than half the custodians", tc.k, tc.n)) ||
+			!strings.Contains(err.Error(), fmt.Sprintf("at least %d of %d", tc.n/2+1, tc.n))):
+			t.Errorf("%d of %d, where two sets of %d share no custodian: %v", tc.k, tc.n, tc.k, err)
 		}
 	}
 }

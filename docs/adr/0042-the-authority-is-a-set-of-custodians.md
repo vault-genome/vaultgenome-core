@@ -77,8 +77,9 @@ published work this record names where it uses it.
    random; the share of the custodian with index i (1 ≤ i ≤ n) is the pair
    (F(i), G(i)). Any k shares give K by interpolation at zero; k − 1 give
    nothing: every value of the key is equally likely (Shamir 1979). The
-   formats carry k and n; a policy with k below two is refused. The
-   scheme's name in the formats is `shamir-pedersen-p384-v1`.
+   formats carry k and n; a policy with k below two is refused, and so is
+   one whose k is not more than half of n (decision 7). The scheme's name
+   in the formats is `shamir-pedersen-p384-v1`.
 
 3. **Every share can be checked by whoever holds it, and the check tells
    nothing about the key.** The seal record carries commitments to the
@@ -353,7 +354,14 @@ published work this record names where it uses it.
    (`decision_seconds`, decisions 5 and 6). No two
    machines share a signing
    key, an escrow key or an address, and none has the primary's or the
-   standby's. A policy is refused when k or more machines are of a family
+   standby's. The threshold is more than half the custodians: 2 of 3, 3
+   of 4, 3 of 5, and not 2 of 4. The custodians decide by themselves, each
+   on what it sees (decision 5), and two sets of them that can each give a
+   key must share a custodian — or one set could move the genome to the
+   standby and go on with it there while another, which still sees the
+   primary, goes on with the primary, and each chain would have custodians
+   enough to be sealed for and released. Two sets of k among n share a
+   member exactly when 2k is more than n. A policy is refused when k or more machines are of a family
    whose sealing key is not one machine's (`aws-sev-snp`, ADR 0038;
    `aws-nitro`, ADR 0036), or when k or more name one place. Both rules
    count the reserve with the custodians: any machine of the reserve may
@@ -667,6 +675,12 @@ Where it does not rest on a standard, said plainly:
   decisions be about one event, and that a generation the custodians
   will not release give way to one they will, are ours. The models of
   part four, continued, are of both.
+- A threshold above half the custodians is in no standard read for this
+  record either. The standard has a design name its k and n and say why k
+  suffice where k − 1 do not (NIST SP 800-152 §6.7.4), and sets neither.
+  It is what custodians that decide by themselves need, and it is
+  arithmetic: two sets of k among n share a member exactly when 2k is
+  more than n.
 - A key of its own for each share, named in the custodian's word and
   destroyed with the share, is in no standard read for this record. The
   standards give the requirement — a key no longer needed is destroyed,
@@ -714,9 +728,9 @@ Where it does not rest on a standard, said plainly:
   many in an attacker's hands can have an older generation restored in
   place of a newer one the others vouch for — never one the policy's
   checks would refuse. With 2 of 3 that is two, the number that gives a
-  key. With a threshold above half — 4 of 5 — it is fewer than the
-  threshold (two), and with k of k it is one: the operator who chooses
-  such a threshold chooses that with it.
+  key. With a threshold further above half — 4 of 5 — it is fewer than
+  the threshold (two), and with k of k it is one: the operator who
+  chooses such a threshold chooses that with it.
 - **The reserve.** Losses one after another are survived for as long as
   the policy's reserve lasts; when it is used up the operator signs a
   policy with more.
@@ -733,7 +747,19 @@ Where it does not rest on a standard, said plainly:
   lost though it lives; when it comes back it finds a set it is not in,
   and its share combines with nothing. A primary that k custodians cannot
   see is failed over though it lives (C35); k observers in different
-  places narrow that, and do not end it.
+  places narrow that, and do not end it. What the threshold above half
+  gives then (decision 7) is that those k are not answered by another k
+  that stay: fewer custodians than give a key back are left with the
+  primary, and the chain that goes on is the standby's. One case is left
+  to a person. If the decisions of those k run out before the standby
+  has restored — it took longer than a decision lives — and the primary
+  is then seen again, nobody confirms that restore: the custodians are
+  back with the primary, and the standby holds a restore of an alarm
+  that is over. At a later alarm the custodians whose shares gave that
+  key refuse it (decision 5), and the others are fewer than the
+  threshold: nobody takes that standby's chain on, and moving takes a
+  new policy and a standby that has restored nothing. A decision's life
+  longer than the standby's restore keeps it from coming to that.
 - **What a quarantine keeps, and what it does not decide.** With no
   quarantine in the policy a custodian keeps what opens its shares of
   the newest `retain_generations` generations and nothing older: whoever
