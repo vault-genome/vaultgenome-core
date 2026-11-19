@@ -340,10 +340,10 @@ type entry struct {
 // only on the standby's word that it holds whole a generation later than
 // every one the key may open — and say the word again when what it says
 // has changed. Every taking, fault and destruction is on the custodian's
-// log before the keeper acts on it.
+// log before the keeper acts on it, and each is dated when it is recorded
+// (now).
 func (k *Keeper) Tend(ctx context.Context) error {
-	now := k.cfg.Clock.Now().UTC()
-	if err := k.record(k.unfinished(now)); err != nil {
+	if err := k.record(k.unfinished(k.now())); err != nil {
 		return err
 	}
 	trusted, at, err := k.trusted()
@@ -360,6 +360,7 @@ func (k *Keeper) Tend(ctx context.Context) error {
 			continue
 		}
 		tag, err := k.take(rec)
+		now := k.now() // once the share is taken and checked, or found at fault
 		switch {
 		case errors.Is(err, errNotYet):
 			continue
@@ -398,15 +399,23 @@ func (k *Keeper) Tend(ctx context.Context) error {
 	if err := k.record(entries); err != nil {
 		return err
 	}
-	destructions, err := k.due(ctx, trusted, from, now)
+	destructions, err := k.due(ctx, trusted, from)
 	if err != nil {
 		return err
 	}
 	if err := k.record(destructions); err != nil {
 		return err
 	}
-	return k.say(trusted, from, now)
+	return k.say(trusted, from)
 }
+
+// now is this custodian's clock, read where a record is made. A pass reads
+// and checks the sentinel's records and asks the standby, and either can
+// take long; so a share is dated once it is taken and checked, a
+// destruction once the standby's word is in hand, a word once it is made
+// — none of them when the pass began. No record of this custodian's is
+// dated before what it rests on.
+func (k *Keeper) now() time.Time { return k.cfg.Clock.Now().UTC() }
 
 // unfinished returns the destructions on this custodian's log that were
 // not carried out: it stopped between the record and the act. Nothing is
@@ -440,7 +449,8 @@ func (k *Keeper) unfinished(now time.Time) []entry {
 // the standby's word: not one this custodian knows of no generation
 // under, for its copy of the outbox may have lost the record that dealt
 // to it.
-func (k *Keeper) due(ctx context.Context, trusted []sentinel.SealRecord, from uint64, now time.Time) ([]entry, error) {
+func (k *Keeper) due(ctx context.Context, trusted []sentinel.SealRecord, from uint64) ([]entry, error) {
+	now := k.now()
 	keys := k.outlived(trusted, from, now)
 	if len(keys) == 0 {
 		return nil, nil
@@ -474,9 +484,12 @@ func (k *Keeper) due(ctx context.Context, trusted []sentinel.SealRecord, from ui
 		return nil, nil
 	}
 	k.waiting = ""
+	// Dated now: with the standby's word in hand and the operator's stop
+	// read, not when the standby was asked.
+	at := k.now()
 	entries := make([]entry, 0, len(keys))
 	for _, o := range keys {
-		entries = append(entries, k.destruction(o, word, now))
+		entries = append(entries, k.destruction(o, word, at))
 	}
 	return entries, nil
 }
@@ -832,14 +845,15 @@ func (k *Keeper) outlived(trusted []sentinel.SealRecord, from uint64, now time.T
 }
 
 // destruction is the record of one key's destruction and the act that
-// follows it: the key, the generations it is known to open, and the
-// standby's word it rests on.
-func (k *Keeper) destruction(o outlivedKey, word *standbyWord, now time.Time) entry {
+// follows it: the key, the generations it is known to open, the standby's
+// word it rests on, and when — at, this custodian's clock once it had that
+// word.
+func (k *Keeper) destruction(o outlivedKey, word *standbyWord, at time.Time) entry {
 	p := k.cfg.Policy
 	tag := o.key.Tag
 	w := word.holding.Whole
 	payload := shareDestroyedPayload{PolicySerial: p.Serial, Sentinel: k.sid, Index: k.me.Index, EscrowKey: tag,
-		Generations: o.generations, KeyIDs: o.keyIDs, DestroyedAt: now,
+		Generations: o.generations, KeyIDs: o.keyIDs, DestroyedAt: at,
 		Reason: fmt.Sprintf("the policy has this custodian keep its shares of %d generations, and the sentinel deals to a later key of its since generation %d; the standby holds generation %d whole", p.Custody.Retain(), o.after, w.Generation),
 		Standby: &standbyGround{Generation: w.Generation, KeyID: ids.KeyID(w.KeyID), BundleSHA256: w.BundleSHA256,
 			At: word.holding.At, MeasurementHex: hex.EncodeToString(word.measurement), EvidenceSHA256: word.holding.EvidenceSHA256()}}
@@ -848,7 +862,7 @@ func (k *Keeper) destruction(o outlivedKey, word *standbyWord, now time.Time) en
 		payload: payload,
 		then: func() error {
 			k.destroyed[tag] = true
-			if err := k.cfg.Keys.Destroy(tag, now); err != nil {
+			if err := k.cfg.Keys.Destroy(tag, at); err != nil {
 				return err
 			}
 			for _, id := range o.keyIDs {
@@ -864,7 +878,7 @@ func (k *Keeper) destruction(o outlivedKey, word *standbyWord, now time.Time) en
 // changed: the shares it holds, the faults on what it is to keep, and the
 // key of its next share — the newest key of its store, a new one once the
 // sentinel has dealt to that.
-func (k *Keeper) say(trusted []sentinel.SealRecord, from uint64, now time.Time) error {
+func (k *Keeper) say(trusted []sentinel.SealRecord, from uint64) error {
 	keys := k.cfg.Keys.Keys()
 	next := keys[len(keys)-1]
 	used := next.Seq == 0
@@ -912,7 +926,7 @@ func (k *Keeper) say(trusted []sentinel.SealRecord, from uint64, now time.Time) 
 	if err == nil {
 		w.Seq, err = k.cfg.Keys.NextWordSeq()
 	}
-	w.At = now
+	w.At = k.now()
 	if err == nil {
 		w, err = sentinel.AttestWord(w, k.cfg.Chip, k.cfg.ChipKind)
 	}

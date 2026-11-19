@@ -353,8 +353,10 @@ releases its own share, and the standby assembles the key inside its TEE.
   generation whole, destroys nothing: the keys stay, the custodian logs
   why once (`no key is destroyed yet`), and it asks again no more often
   than `-ask-standby-every` (30 s). The record of a destruction names
-  the standby's word it rests on. And no key is destroyed while the
-  operator's stop list stops everything or refuses that standby (§7).
+  the standby's word it rests on, with two times: the standby's, when
+  it gave the answer, and the custodian's, once it had it. And no key
+  is destroyed while the operator's stop list stops everything or
+  refuses that standby (§7).
 
   What a key opens the custodian does not read from its copy of the
   outbox alone: its own audit log says which shares it holds under

@@ -292,3 +292,35 @@ func TestHTTPHandler_Holding(t *testing.T) {
 	status, _ = send(http.MethodPost, "s3cret", make([]byte, 4*1024*1024+1))
 	require.Equal(t, http.StatusBadRequest, status)
 }
+
+// An answer is dated when it is given: once the destination has read what
+// it holds, not when the question came. A bundle that takes forty seconds
+// to read to its last byte leaves no answer dated before the reading it
+// rests on. The pace of answering is counted from the question.
+func TestHolding_AnAnswerIsDatedWhenItIsGiven(t *testing.T) {
+	t.Parallel()
+	var f *holdingFixture
+	f = makeHoldingFixture(t, func(c *Config) {
+		say := c.Custody.Whole
+		c.Custody.Whole = func() (sentinel.WholeGeneration, bool, error) {
+			f.clock.Step(40 * stdtime.Second)
+			return say()
+		}
+	})
+	gen4 := sentinel.WholeGeneration{Generation: 4, KeyID: "genome-aaaaaaaaaaaa-g4-bbbbbbbbbbbb", BundleSHA256: strings.Repeat("4", 64)}
+	f.holds.set(&gen4, nil)
+	asked := f.clock.Now().UTC()
+
+	raw, err := f.receiver.HandleHoldingQuery(f.asks(2, number(1)))
+	require.NoError(t, err)
+	h, err := f.reads(raw, 2, number(1))
+	require.NoError(t, err)
+	require.Equal(t, &gen4, h.Whole)
+	require.Equal(t, asked.Add(40*stdtime.Second), h.At, "the answer is dated once what it says was read, not when the question came")
+	// A second after its question the custodian may ask again, however
+	// long the answer took: here it took forty.
+	raw, err = f.receiver.HandleHoldingQuery(f.asks(2, number(2)))
+	require.NoError(t, err)
+	_, err = f.reads(raw, 2, number(2))
+	require.NoError(t, err)
+}

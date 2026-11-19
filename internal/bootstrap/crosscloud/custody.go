@@ -208,9 +208,12 @@ func (r *Receiver) HandleHoldingQuery(raw []byte) ([]byte, error) {
 		return nil, shared_errors.Operational(shared_errors.CodeResourceExhausted,
 			"crosscloud.HandleHoldingQuery: what this destination holds could not be read", err)
 	}
+	// The answer is dated when it is given: what it says was read just
+	// now, and reading a bundle to its last byte can take long. The pace
+	// above is counted from the question.
 	h := sentinel.Holding{
 		PolicySerial: c.PolicySerial, PolicySHA256: c.PolicySHA256, Sentinel: c.Sentinel,
-		Custodian: q.Custodian, Nonce: q.Nonce, At: now,
+		Custodian: q.Custodian, Nonce: q.Nonce, At: r.clock.Now().UTC(),
 	}
 	if ok {
 		h.Whole = &whole

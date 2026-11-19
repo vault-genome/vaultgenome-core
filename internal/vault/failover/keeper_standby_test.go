@@ -617,3 +617,83 @@ func TestKeeper_ACopyThatLostTheGenerationAFailoverWouldChooseKeepsItsKey(t *tes
 		t.Fatalf("after the copy lost the generation a failover would choose: %d destructions %+v; its key held: %v", len(d), d, held(gen1))
 	}
 }
+
+// stepping is a verifier whose check takes time by a custodian's clock: a
+// chip's certificate fetched from its maker, say. checked is that clock
+// when its last check ended.
+type stepping struct {
+	tee.Verifier
+	clock   *shared_time.FakeClock
+	takes   time.Duration
+	checked *time.Time
+}
+
+func (s stepping) Verify(evidence tee.Evidence, nonce tee.Nonce) (tee.Measurement, error) {
+	s.clock.Step(s.takes)
+	*s.checked = s.clock.Now().UTC()
+	return s.Verifier.Verify(evidence, nonce)
+}
+
+// What a custodian records it dates when it records it: a share once it is
+// taken and checked, a destruction once the standby's word is in hand, its
+// own word once it is made — and not when the pass that led to them began.
+// Checking the word a generation was dealt under can take half a minute,
+// and so can the standby. Neither leaves a record of a share held before
+// it was checked, or of a key destroyed before the word it was destroyed
+// on.
+func TestKeeper_ARecordIsDatedWhenItIsMade(t *testing.T) {
+	q := newQuorum(t)
+	own := shared_time.NewFakeClock(time.Now().UTC())
+	ks := q.keepers(own)
+	k, c := ks[0], q.custodians[0]
+	tend(t, k)
+	q.sentinel(context.Background())
+	gen0 := q.next([]*Keeper{k, nil, nil}, 1, "weights v1")
+
+	// Checking the word generation 0 was dealt under takes this custodian
+	// twenty seconds; the standby takes thirty to say what it holds, and
+	// dates its answer when it gives it.
+	var checked time.Time
+	slow := CustodianVerifiers{}
+	for i, v := range k.cfg.Verifiers {
+		slow[i] = stepping{Verifier: v, clock: own, takes: 20 * time.Second, checked: &checked}
+	}
+	k.cfg.Verifiers = slow
+	q.holder.set(func(h *holder) {
+		h.say = func() (sentinel.WholeGeneration, bool) { return wholeOf(gen0), true }
+		h.edit = func(a *sentinel.Holding) {
+			own.Step(30 * time.Second)
+			a.At = own.Now().UTC()
+		}
+	})
+	began := own.Now().UTC()
+	tend(t, k)
+
+	var held []shareHeldPayload
+	for _, e := range c.audit.Events() {
+		if e.Kind == audit_event.KindKeyShareHeld {
+			var p shareHeldPayload
+			must(t, json.Unmarshal(e.Payload, &p))
+			held = append(held, p)
+		}
+	}
+	d := destructions(t, c)
+	if len(held) != 1 || !checked.After(began) || len(d) != 1 || d[0].Standby == nil || !d[0].Standby.At.After(checked) {
+		t.Fatalf("in a pass begun at %s: %d shares on record, the check of the word ended at %s, destructions %+v", began, len(held), checked, d)
+	}
+	if held[0].HeldAt.Before(checked) {
+		t.Errorf("the share is on record as held at %s; its check ended at %s", held[0].HeldAt, checked)
+	}
+	if first := k.seen[gen0.KeyID]; !first.Equal(held[0].HeldAt) {
+		t.Errorf("the quarantine of generation 0 counts from %s; the share is on record at %s", first, held[0].HeldAt)
+	}
+	if d[0].DestroyedAt.Before(d[0].Standby.At) {
+		t.Errorf("the key is on record as destroyed at %s, on the standby's word of %s", d[0].DestroyedAt, d[0].Standby.At)
+	}
+	if key := q.store(c).Standing(); key.Held() || key.DestroyedAt.Before(d[0].Standby.At) {
+		t.Errorf("the key's own record has it destroyed at %s, on the standby's word of %s", key.DestroyedAt, d[0].Standby.At)
+	}
+	if w := wordOf(t, k.Word()); w.At.Before(d[0].Standby.At) || w.At.Before(d[0].DestroyedAt) {
+		t.Errorf("the word that follows the destruction is dated %s; the standby's word %s, the destruction %s", w.At, d[0].Standby.At, d[0].DestroyedAt)
+	}
+}

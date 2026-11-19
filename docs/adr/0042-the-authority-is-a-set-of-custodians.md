@@ -368,10 +368,15 @@ published work this record names where it uses it.
    key, the same bundle. A standby that does not answer, holds nothing
    whole, or names a generation the custodian does not know destroys
    nothing: the keys stay. The record of a destruction names the word it
-   rests on. A custodian asks only when a key is otherwise due, and no
-   more often than it is set to; the standby answers each custodian no
-   more often than once a second, so that one that asks without pause
-   does not keep the others from an answer.
+   rests on. Each record is dated when it is made: a share's once the
+   share is taken and checked, a destruction's once the standby's word
+   is in hand, the standby's answer once it has read what it says it
+   holds. So a destruction is not dated before its word, the difference
+   between the two machines' clocks aside. A custodian asks only when a
+   key is otherwise due, and no more often than it is set to; the
+   standby answers each custodian no more often than once a second, so
+   that one that asks without pause does not keep the others from an
+   answer.
 
    That the sentinel has moved on, and how far, is read from the
    sentinel's records, and only from records that are the sentinel's as
@@ -660,7 +665,9 @@ Where it does not rest on a standard, said plainly:
   custodian gains a way to the standby between failovers; it had one at
   a failover. `KEY_SHARE_DESTROYED` names the standby's word a
   destruction rests on: the generation, the time of the answer, the
-  measurement it was attested at and the digest of the report.
+  measurement it was attested at and the digest of the report. The
+  answer's time is the standby's clock once it had read what it holds;
+  the destruction's, the custodian's once it had the answer.
 - A custodian destroys its escrow key of the policy with the others,
   once the sentinel deals to the keys of its words and the standby has
   said what it holds. The policy still
