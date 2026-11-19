@@ -28,11 +28,11 @@ import (
 // named in a word, and asks the custodians for their words at the
 // endpoints the policy gives.
 type sentinelCustodyFlags struct {
-	policy, operatorPub, operatorKID      *string
-	amdCertChain, amdKDSURL, vcekCacheDir *string
-	ca                                    *string
-	insecureSimulated                     *bool
-	askEvery                              *time.Duration
+	policy, operatorPub, operatorKID *string
+	verifiers                        *string
+	ca                               *string
+	insecureSimulated                *bool
+	askEvery                         *time.Duration
 }
 
 func addSentinelCustodyFlags(fs *flag.FlagSet) *sentinelCustodyFlags {
@@ -40,9 +40,7 @@ func addSentinelCustodyFlags(fs *flag.FlagSet) *sentinelCustodyFlags {
 		policy:            fs.String("policy", "", "The operator's signed failover policy that names the custodians (ADR 0042): every genome key is split into shares, one for each custodian (this, or --escrow-to, is required)"),
 		operatorPub:       fs.String("operator-pub", "", "With --policy: the operator's public key the policy is verified under: PEM, or 32 raw bytes (Ed25519)"),
 		operatorKID:       fs.String("operator-kid", "", "With --policy: the operator key ID the policy must name as its signer"),
-		amdCertChain:      fs.String("custodian-amd-cert-chain", "", "With --policy: the AMD ASK+ARK chain (PEM) that verifies the reports of gcp-sev-snp custodians"),
-		amdKDSURL:         fs.String("custodian-amd-kds-url", "", "With --policy: a mirror of AMD KDS to fetch the custodians' VCEK from (default: AMD's)"),
-		vcekCacheDir:      fs.String("custodian-vcek-cache-dir", "", "With --policy: where the custodians' VCEK certificates are kept between runs"),
+		verifiers:         fs.String("custodian-verifiers", "", "With --policy: the verifier registry file the custodians' reports are verified with — the file the custodians' own crosscloud.verifier_registry_path names, with an entry for each kind of TEE among them"),
 		ca:                fs.String("custodian-ca", "", "With --policy: the CA bundle (PEM) the custodians' endpoints are verified under (default: the system's)"),
 		insecureSimulated: fs.Bool("insecure-simulated-custodians", false, "With --policy: accept custodians whose TEE is simulated (a key from a file signs their reports); tests only"),
 		askEvery:          fs.Duration("ask-every", 0, "With --policy: the time between two rounds of asking the custodians for their words (default: --interval)"),
@@ -51,8 +49,8 @@ func addSentinelCustodyFlags(fs *flag.FlagSet) *sentinelCustodyFlags {
 
 // set reports whether custody was asked for at all.
 func (f *sentinelCustodyFlags) set() bool {
-	return *f.policy != "" || *f.operatorPub != "" || *f.operatorKID != "" || *f.amdCertChain != "" || *f.amdKDSURL != "" ||
-		*f.vcekCacheDir != "" || *f.ca != "" || *f.insecureSimulated || *f.askEvery != 0
+	return *f.policy != "" || *f.operatorPub != "" || *f.operatorKID != "" || *f.verifiers != "" || *f.ca != "" ||
+		*f.insecureSimulated || *f.askEvery != 0
 }
 
 // custody reads the policy under the operator's key, holds it to this
@@ -96,21 +94,11 @@ func (f *sentinelCustodyFlags) custody(key *crypto.SigningKey, attestorKind tee.
 				pol.Serial, pol.Primary.Kind, pol.Primary.Measurements, attestorKind, attestor.Measurement())
 		}
 	}
-	var chain []byte
-	if *f.amdCertChain != "" {
-		if chain, err = os.ReadFile(*f.amdCertChain); err != nil {
-			return nil, failover.Policy{}, fmt.Errorf("--custodian-amd-cert-chain: %w", err)
-		}
+	anchors, err := f.anchors()
+	if err != nil {
+		return nil, failover.Policy{}, err
 	}
-	verifiers, err := pol.CustodianVerifiers(func(kind tee.Provider) *tee.VerifierSpec {
-		switch {
-		case kind == tee.ProviderSimulated && *f.insecureSimulated:
-			return &tee.VerifierSpec{Provider: kind}
-		case kind == tee.ProviderGCPSEVSNP && chain != nil:
-			return &tee.VerifierSpec{Provider: kind, GCPSEV: tee.GCPSEVVerifierConfig{AMDRootPEM: chain, AMDKDSURL: *f.amdKDSURL, VCEKCacheDir: *f.vcekCacheDir}}
-		}
-		return nil
-	})
+	verifiers, err := pol.CustodianVerifiers(anchors)
 	var custody *sentinel.CustodyConfig
 	if err == nil {
 		custody, err = pol.SentinelCustody(verifiers)
@@ -122,7 +110,7 @@ func (f *sentinelCustodyFlags) custody(key *crypto.SigningKey, attestorKind tee.
 				kinds = append(kinds, m.Kind)
 			}
 		}
-		return nil, failover.Policy{}, fmt.Errorf("--policy: %w (the custodians are %v: a gcp-sev-snp custodian's reports are verified with --custodian-amd-cert-chain, a simulated one's only with --insecure-simulated-custodians)", err, kinds)
+		return nil, failover.Policy{}, fmt.Errorf("--policy: %w (the custodians are %v: their reports are verified with the entries of --custodian-verifiers, one for each kind, and a simulated one's only with --insecure-simulated-custodians)", err, kinds)
 	}
 	client, err := f.client()
 	if err != nil {
@@ -130,6 +118,38 @@ func (f *sentinelCustodyFlags) custody(key *crypto.SigningKey, attestorKind tee.
 	}
 	custody.Ask, custody.AskEvery = sentinel.HTTPWords{Client: client}, *f.askEvery
 	return custody, pol, nil
+}
+
+// anchors is what verifies a report of each kind of TEE among the
+// custodians: the entry of that kind in the registry --custodian-verifiers
+// names. It is the file the custodians verify one another's words with
+// (crosscloud.verifier_registry_path on their hosts), read by the reader
+// they read it with, so a word the sentinel takes is one the custodians
+// take: the same chain, the same floor, the same boots. A simulated
+// custodian has no anchors and needs no entry: --insecure-simulated-custodians
+// alone accepts one, and nothing else does.
+func (f *sentinelCustodyFlags) anchors() (func(tee.Provider) *tee.VerifierSpec, error) {
+	var specs []tee.RegistrySpec
+	if *f.verifiers != "" {
+		var err error
+		specs, err = tee.LoadRegistrySpecs(*f.verifiers, *f.insecureSimulated)
+		switch {
+		case errors.Is(err, tee.ErrSimulatedEntry):
+			return nil, fmt.Errorf("--custodian-verifiers: %w: accepted only with --insecure-simulated-custodians, for development and tests", err)
+		case err != nil:
+			return nil, fmt.Errorf("--custodian-verifiers: %w", err)
+		}
+	}
+	entry := tee.Anchors(specs)
+	return func(kind tee.Provider) *tee.VerifierSpec {
+		if anchor := entry(kind); anchor != nil {
+			return anchor
+		}
+		if kind == tee.ProviderSimulated && *f.insecureSimulated {
+			return &tee.VerifierSpec{Provider: kind}
+		}
+		return nil
+	}, nil
 }
 
 // client is the HTTP client the custodians are asked with: the system's

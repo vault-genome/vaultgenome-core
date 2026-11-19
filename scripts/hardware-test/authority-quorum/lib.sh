@@ -104,6 +104,28 @@ pull_into() { # pull_into <object> <copy> [<names to leave out, a regex>]
   done
 }
 
+# --- the registry of verifiers
+#
+# verifiers_file <the standby's hand-off> <file>: the registry a custodian
+# verifies the standby, the primary and the other custodians' words with
+# (crosscloud.verifier_registry_path), and the primary's sentinel the
+# custodians' words (acpctl sentinel watch --custodian-verifiers). One
+# file, written the same on every machine that verifies: its entry is of
+# the kind of chip the run stands on, with the standby's measurement.
+verifiers_file() {
+  python3 - "$1" "$2" <<'PY'
+import json, os, sys
+H, TEE = os.environ["VG_H"], os.environ["VG_TEE"]
+d = json.load(open(sys.argv[1]))
+if TEE == "simulated":
+    open(H + "/standby_attestor.pem", "w").write(d["attestor_public_key_pem"])
+    verifier = {"provider": "simulated", "attestor_pubkey_path": H + "/standby_attestor.pem", "expected_measurement_hex": d["measurement_hex"]}
+else:
+    verifier = {"provider": TEE, "expected_measurement_hex": d["measurement_hex"], "amd_cert_chain_path": H + "/amd-milan-cert_chain.pem", "vcek_cache_dir": H + "/vcek-cache"}
+json.dump({"verifiers": [verifier]}, open(sys.argv[2], "w"), indent=2)
+PY
+}
+
 # --- the chips' certificates
 #
 # A verifier asks AMD for the certificate of a chip it sees for the first

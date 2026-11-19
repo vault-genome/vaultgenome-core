@@ -132,6 +132,12 @@ published work this record names where it uses it.
    (`vault-genome/heartbeat/v2`) names, for each custodian, the newest
    generation that custodian holds.
 
+   What the sentinel verifies a word's report with is what the custodians
+   verify one another's words with: one registry of verifiers, the same
+   file on the primary and on every custodian. A word the sentinel takes
+   is then a word the custodians take, and no share is dealt to a key
+   that those who must check it would refuse.
+
    A share that does not check is refused, recorded as `CUSTODY_FAULT`,
    and reported in the custodian's word. The sentinel has erased the key
    by then and cannot deal it again: it seals the state anew, as the next

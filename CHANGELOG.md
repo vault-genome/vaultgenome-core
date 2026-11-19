@@ -71,7 +71,11 @@ given release can still open.
   there — and asks each custodian, at the endpoint the policy gives, for
   its word (`vault-genome/custody-word/v1`): the shares it holds, those
   it could not take, and the key its next share is to go to, under the
-  custodian's signature and its chip's report. Each share is dealt to
+  custodian's signature and its chip's report. It verifies that report
+  with the custodians' own verifier registry (`--custodian-verifiers`,
+  the file their `crosscloud.verifier_registry_path` names; one reader
+  for both, `tee.LoadRegistrySpecs`), so a word the sentinel takes is
+  one the custodians take. Each share is dealt to
   the key of its custodian's newest word, and to the custodian's escrow
   key of the policy while the sentinel holds none; the word stands
   beside the share. The heartbeat (`vault-genome/heartbeat/v2`) names

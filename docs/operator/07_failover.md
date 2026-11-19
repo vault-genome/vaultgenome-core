@@ -394,10 +394,13 @@ releases its own share, and the standby assembles the key inside its TEE.
   only under a policy the operator signed that names its own key and,
   when the policy pins the primary, the TEE it attests with. It asks each
   custodian for its word at the endpoint the policy gives, and verifies
-  the report of each custodian's chip: `--custodian-amd-cert-chain` (and,
-  where there is no route to AMD, `--custodian-amd-kds-url` and
-  `--custodian-vcek-cache-dir`) for custodians on `gcp-sev-snp`,
-  `--custodian-ca` when their endpoints' certificates are not under the
+  the report of each custodian's chip with `--custodian-verifiers`: the
+  verifier registry file the custodians verify one another's words with
+  (`crosscloud.verifier_registry_path` on their hosts). Give the
+  sentinel that same file, so that a word it takes is one the custodians
+  take: the same chain, the same floor (`min_reported_tcb`, `sev_snp`),
+  the same cache of certificates. `--custodian-ca` names the CA bundle
+  of the custodians' endpoints when their certificates are not under the
   system's roots. A custodian's share goes to the key its newest word
   names, and to its escrow key of the policy while the sentinel holds no
   word of it. `heartbeat.json` in the outbox says under `custody.holders`,
@@ -488,9 +491,13 @@ the chain a standby continues comes with a later step; a custodian that is
 restarted after its decision does not release again, and the other
 custodians' shares carry the failover; a lost custodian is replaced by
 hand, with a new policy, until the replacement of ADR 0042's decision 8 is
-built. An authority that held genome keys in escrow before a chain moved
-to custodians still holds the keys of the earlier generations: retire its
-policy when the chain moves.
+built; and a custodian, like a primary the policy pins, stands on
+`gcp-sev-snp` — the verifier of a machine the policy pins is built for
+that family alone, and a policy that puts a custodian on another is
+refused when the sentinel and the custodians start. An authority that
+held genome keys in escrow before a chain moved to custodians still holds
+the keys of the earlier generations: retire its policy when the chain
+moves.
 
 ### Reading the report
 

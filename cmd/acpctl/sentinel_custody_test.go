@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -312,35 +313,60 @@ func TestSentinel_WatchRefusesAPolicyItCannotDealBy(t *testing.T) {
 		p.Custody.Custodians[1].Kind, p.Custody.Custodians[1].AttestorPublicKey = "gcp-sev-snp", nil
 		p.Custody.Custodians[1].Measurements = []string{hex.EncodeToString(bytes.Repeat([]byte{0x66}, 48))}
 	})
+	awsDir := t.TempDir()
+	aws, awsOperator, _, _ := custodyPolicy(t, awsDir, pub, func(p *failover.Policy) {
+		p.Custody.Custodians[1].Kind, p.Custody.Custodians[1].AttestorPublicKey = "aws-sev-snp", nil
+		p.Custody.Custodians[1].Measurements = []string{hex.EncodeToString(bytes.Repeat([]byte{0x66}, 48))}
+	})
+	vlekChain, err := filepath.Abs(filepath.Join("..", "..", "internal", "shared", "tee", "testdata", "aws-sev-snp", "20261029T155800Z", "host-a", "kds", "vlek-Milan-cert_chain.pem"))
+	require.NoError(t, err)
 	teeSeed := filepath.Join(dir, "tee.seed")
 	require.NoError(t, os.WriteFile(teeSeed, bytes.Repeat([]byte{0x09}, 32), 0o600))
+	// Registries of verifiers, as --custodian-verifiers takes one.
+	m48 := hex.EncodeToString(bytes.Repeat([]byte{0x11}, 48))
+	registry := func(name string, entries ...string) string {
+		return write(name, `{"verifiers":[{`+strings.Join(entries, `},{`)+`}]}`)
+	}
+	sevEntry := func(chain string) string {
+		return `"provider":"gcp-sev-snp","expected_measurement_hex":"` + m48 + `","amd_cert_chain_path":"` + chain + `"`
+	}
+	simulatedEntry := `"provider":"simulated","expected_measurement_hex":"` + hex.EncodeToString(bytes.Repeat([]byte{0x22}, 32)) + `","attestor_pubkey_path":"` + teeSeed + `"`
 
 	for name, tc := range map[string]struct {
 		args []string
 		want string
 	}{
-		"neither an authority nor a policy":    {base, "and not both"},
-		"both":                                 {under(policyPath, "--escrow-to", escrowPEM), "and not both"},
-		"a custodians' flag with an authority": {with("--escrow-to", escrowPEM, "--ask-every", "1s"), "and not both"},
-		"an operator key and no policy":        {with("--operator-pub", operatorPub, "--operator-kid", "operator-1"), "the custodians are named by the operator's policy: pass --policy"},
-		"a policy and no operator key":         {with("--policy", policyPath), "--policy needs the operator's key"},
-		"a policy and no operator key ID":      {with("--policy", policyPath, "--operator-pub", operatorPub), "--policy needs the operator's key"},
-		"a negative asking time":               {under(policyPath, "--ask-every", "-1s"), "--ask-every must not be negative"},
-		"an operator key that is none":         {with("--policy", policyPath, "--operator-pub", write("not-a-key.pem", "not a key"), "--operator-kid", "operator-1"), "--operator-pub"},
-		"a policy that is not there":           {under(filepath.Join(dir, "absent.json")), "--policy"},
-		"a policy that is none":                {under(write("not-a-policy.json", "{}")), "--policy: failover"},
-		"a policy of another signer":           {with("--policy", policyPath, "--operator-pub", operatorPub, "--operator-kid", "operator-2"), "this authority trusts operator key"},
-		"a policy under another key":           {with("--policy", policyPath, "--operator-pub", oneAuthorityOperator, "--operator-kid", "operator-1"), "signature does not verify"},
-		"a policy without custodians":          {with("--policy", oneAuthority, "--operator-pub", oneAuthorityOperator, "--operator-kid", "operator-1"), "names no custodians"},
-		"a policy for another sentinel":        {with("--policy", anotherSentinel, "--operator-pub", filepath.Join(otherDir, "operator.pem"), "--operator-kid", "operator-1"), "this sentinel's key is sentinel-"},
-		"a pinned primary and no TEE":          {with("--policy", pinned, "--operator-pub", pinnedOperator, "--operator-kid", "operator-1", "--insecure-simulated-custodians"), "this sentinel attests nothing"},
-		"a pinned primary and another TEE":     {with("--policy", pinned, "--operator-pub", pinnedOperator, "--operator-kid", "operator-1", "--insecure-simulated-custodians", "--tee", "simulated", "--tee-seed", teeSeed), "no record of this sentinel would count"},
-		"simulated custodians not allowed":     {with("--policy", policyPath, "--operator-pub", operatorPub, "--operator-kid", "operator-1"), "only with --insecure-simulated-custodians"},
-		"a hardware custodian and no chain":    {with("--policy", sev, "--operator-pub", sevOperator, "--operator-kid", "operator-1", "--insecure-simulated-custodians"), "nothing was given to verify a gcp-sev-snp report with"},
-		"an AMD chain that is not there":       {with("--policy", sev, "--operator-pub", sevOperator, "--operator-kid", "operator-1", "--custodian-amd-cert-chain", filepath.Join(dir, "absent.pem")), "--custodian-amd-cert-chain"},
-		"an AMD chain that is none":            {with("--policy", sev, "--operator-pub", sevOperator, "--operator-kid", "operator-1", "--insecure-simulated-custodians", "--custodian-amd-cert-chain", write("chain.pem", "not a chain")), "--policy: "},
-		"a CA bundle that is not there":        {under(policyPath, "--custodian-ca", filepath.Join(dir, "absent-ca.pem")), "--custodian-ca"},
-		"a CA bundle with no certificate":      {under(policyPath, "--custodian-ca", write("ca.pem", "no certificate")), "holds no certificate"},
+		"neither an authority nor a policy":     {base, "and not both"},
+		"both":                                  {under(policyPath, "--escrow-to", escrowPEM), "and not both"},
+		"a custodians' flag with an authority":  {with("--escrow-to", escrowPEM, "--ask-every", "1s"), "and not both"},
+		"an operator key and no policy":         {with("--operator-pub", operatorPub, "--operator-kid", "operator-1"), "the custodians are named by the operator's policy: pass --policy"},
+		"a policy and no operator key":          {with("--policy", policyPath), "--policy needs the operator's key"},
+		"a policy and no operator key ID":       {with("--policy", policyPath, "--operator-pub", operatorPub), "--policy needs the operator's key"},
+		"a negative asking time":                {under(policyPath, "--ask-every", "-1s"), "--ask-every must not be negative"},
+		"an operator key that is none":          {with("--policy", policyPath, "--operator-pub", write("not-a-key.pem", "not a key"), "--operator-kid", "operator-1"), "--operator-pub"},
+		"a policy that is not there":            {under(filepath.Join(dir, "absent.json")), "--policy"},
+		"a policy that is none":                 {under(write("not-a-policy.json", "{}")), "--policy: failover"},
+		"a policy of another signer":            {with("--policy", policyPath, "--operator-pub", operatorPub, "--operator-kid", "operator-2"), "this authority trusts operator key"},
+		"a policy under another key":            {with("--policy", policyPath, "--operator-pub", oneAuthorityOperator, "--operator-kid", "operator-1"), "signature does not verify"},
+		"a policy without custodians":           {with("--policy", oneAuthority, "--operator-pub", oneAuthorityOperator, "--operator-kid", "operator-1"), "names no custodians"},
+		"a policy for another sentinel":         {with("--policy", anotherSentinel, "--operator-pub", filepath.Join(otherDir, "operator.pem"), "--operator-kid", "operator-1"), "this sentinel's key is sentinel-"},
+		"a pinned primary and no TEE":           {with("--policy", pinned, "--operator-pub", pinnedOperator, "--operator-kid", "operator-1", "--insecure-simulated-custodians"), "this sentinel attests nothing"},
+		"a pinned primary and another TEE":      {with("--policy", pinned, "--operator-pub", pinnedOperator, "--operator-kid", "operator-1", "--insecure-simulated-custodians", "--tee", "simulated", "--tee-seed", teeSeed), "no record of this sentinel would count"},
+		"simulated custodians not allowed":      {with("--policy", policyPath, "--operator-pub", operatorPub, "--operator-kid", "operator-1"), "only with --insecure-simulated-custodians"},
+		"a hardware custodian and no chain":     {with("--policy", sev, "--operator-pub", sevOperator, "--operator-kid", "operator-1", "--insecure-simulated-custodians"), "nothing was given to verify a gcp-sev-snp report with"},
+		"a registry that is not there":          {with("--policy", sev, "--operator-pub", sevOperator, "--operator-kid", "operator-1", "--insecure-simulated-custodians", "--custodian-verifiers", filepath.Join(dir, "absent.json")), "--custodian-verifiers: read verifier_registry_path"},
+		"a registry that is none":               {with("--policy", sev, "--operator-pub", sevOperator, "--operator-kid", "operator-1", "--insecure-simulated-custodians", "--custodian-verifiers", write("broken.json", "{")), "--custodian-verifiers: decode verifier_registry_path"},
+		"a registry with no entry of the kind":  {with("--policy", sev, "--operator-pub", sevOperator, "--operator-kid", "operator-1", "--insecure-simulated-custodians", "--custodian-verifiers", registry("tdx.json", `"provider":"gcp-tdx","expected_measurement_hex":"`+m48+`"`)), "nothing was given to verify a gcp-sev-snp report with"},
+		"a registry whose AMD chain is none":    {with("--policy", sev, "--operator-pub", sevOperator, "--operator-kid", "operator-1", "--insecure-simulated-custodians", "--custodian-verifiers", registry("nochain.json", sevEntry(write("chain.pem", "not a chain")))), "--policy: "},
+		"a registry's simulated entry, unasked": {with("--policy", policyPath, "--operator-pub", operatorPub, "--operator-kid", "operator-1", "--custodian-verifiers", registry("simulated.json", simulatedEntry)), "accepted only with --insecure-simulated-custodians"},
+		"a registry with an authority":          {with("--escrow-to", escrowPEM, "--custodian-verifiers", registry("lone.json", simulatedEntry)), "and not both"},
+		// The registry has an entry of every kind a release goes to; the
+		// verifier of a machine the policy pins is built for gcp-sev-snp
+		// alone, and a custodian on another family is refused by name.
+		"a custodian on another family": {with("--policy", aws, "--operator-pub", awsOperator, "--operator-kid", "operator-1", "--insecure-simulated-custodians", "--custodian-verifiers",
+			registry("aws.json", `"provider":"aws-sev-snp","expected_measurement_hex":"`+m48+`","amd_cert_chain_path":"`+vlekChain+`"`)), "the policy pins a aws-sev-snp custodian 2; no verifier this build can run for it"},
+		"a CA bundle that is not there":   {under(policyPath, "--custodian-ca", filepath.Join(dir, "absent-ca.pem")), "--custodian-ca"},
+		"a CA bundle with no certificate": {under(policyPath, "--custodian-ca", write("ca.pem", "no certificate")), "holds no certificate"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			code, _, stderr := runCmd(sentinelRun, tc.args...)
@@ -348,8 +374,41 @@ func TestSentinel_WatchRefusesAPolicyItCannotDealBy(t *testing.T) {
 			require.Contains(t, stderr, tc.want)
 		})
 	}
-	_, err := os.Stat(outbox)
+	_, err = os.Stat(outbox)
 	require.True(t, os.IsNotExist(err), "a refused sentinel made no outbox")
+}
+
+// The sentinel verifies the custodians' words with the custodians' own
+// registry of verifiers (--custodian-verifiers): an entry for each kind of
+// TEE among them. Under a policy that puts one custodian on an AMD chip in
+// Google's cloud it starts with the entry of that kind and deals; a
+// simulated entry in the same file, as a dry run's registry has one, is
+// read with --insecure-simulated-custodians.
+func TestSentinel_WatchVerifiesWordsWithTheCustodiansRegistry(t *testing.T) {
+	dir := t.TempDir()
+	seed, pub, _ := sentinelKeys(t, dir)
+	policyPath, operatorPub, _, _ := custodyPolicy(t, dir, pub, func(p *failover.Policy) {
+		p.Custody.Custodians[2].Kind, p.Custody.Custodians[2].AttestorPublicKey = "gcp-sev-snp", nil
+		p.Custody.Custodians[2].Measurements = []string{hex.EncodeToString(bytes.Repeat([]byte{0x66}, 48))}
+	})
+	chain, err := filepath.Abs(filepath.Join("..", "..", "internal", "shared", "tee", "testdata", "amd", "kds-Milan-cert_chain.pem"))
+	require.NoError(t, err)
+	attestor := filepath.Join(dir, "attestor.pub")
+	require.NoError(t, os.WriteFile(attestor, bytes.Repeat([]byte{0x09}, 32), 0o600))
+	registry := filepath.Join(dir, "verifiers.json")
+	require.NoError(t, os.WriteFile(registry, []byte(`{"verifiers":[`+
+		`{"provider":"simulated","expected_measurement_hex":"`+hex.EncodeToString(bytes.Repeat([]byte{0x22}, 32))+`","attestor_pubkey_path":"`+attestor+`"},`+
+		`{"provider":"gcp-sev-snp","expected_measurement_hex":"`+hex.EncodeToString(bytes.Repeat([]byte{0x11}, 48))+`","amd_cert_chain_path":"`+chain+`","vcek_cache_dir":"`+dir+`","min_reported_tcb":1}]}`), 0o644))
+
+	outbox, stderr := watchUnderPolicy(t, dir, seed, policyPath, operatorPub, 1, nil, "--custodian-verifiers", registry)
+	require.Contains(t, stderr, "sentinel deals every genome key to custodians in shares")
+	pk, err := readSigningPublicKey(pub)
+	require.NoError(t, err)
+	records, rejected, err := sentinel.ReadChain(outbox, pk)
+	require.NoError(t, err)
+	require.Empty(t, rejected)
+	require.Len(t, records, 1)
+	require.Len(t, records[0].Custody.Custodians, 3)
 }
 
 // A policy that has run out stops a failover, not the keeping of the

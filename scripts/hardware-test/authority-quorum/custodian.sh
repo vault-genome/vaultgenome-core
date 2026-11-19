@@ -121,17 +121,11 @@ if [ "$VG_WHERE" = cloud ]; then
   WORD_URL="https://$VG_ADDR:$WORD_PORT"
 fi
 export DEST DMEAS WORD_PORT
+verifiers_file "$VG_H/destination.json" "$VG_H/verifiers.json"
 python3 - <<'PY'
 import json, os
 H, TEE, DMEAS = os.environ["VG_H"], os.environ["VG_TEE"], os.environ["DMEAS"]
 cloud = os.environ["VG_WHERE"] == "cloud"
-d = json.load(open(H + "/destination.json"))
-if TEE == "simulated":
-    open(H + "/standby_attestor.pem", "w").write(d["attestor_public_key_pem"])
-    verifier = {"provider": "simulated", "attestor_pubkey_path": H + "/standby_attestor.pem", "expected_measurement_hex": DMEAS}
-else:
-    verifier = {"provider": TEE, "expected_measurement_hex": DMEAS, "amd_cert_chain_path": H + "/amd-milan-cert_chain.pem", "vcek_cache_dir": H + "/vcek-cache"}
-json.dump({"verifiers": [verifier]}, open(H + "/verifiers.json", "w"), indent=2)
 json.dump({"version": "quorum-policy-v1", "allowed": {TEE: [DMEAS]}}, open(H + "/allow.json", "w"))
 c = json.load(open(H + "/sagvd-base.json"))
 custody = {"keys_dir": H + "/share-keys", "listen_address": ("0.0.0.0:" if cloud else "127.0.0.1:") + os.environ["WORD_PORT"]}
