@@ -114,6 +114,26 @@ func (q *quorum) until(what string, come func() bool) {
 // did reports whether custodian i's log holds a record of that kind.
 func (q *quorum) did(i int, kind audit_event.Kind) bool { return kindsOf(q.custodians[i-1])[kind] > 0 }
 
+// counts reports whether the standby counts custodian i's refusal of the
+// generation whose key is kid. A refusal is on the custodian's record
+// before it leaves for the standby, so the record does not say that it
+// arrived: a drill that lets time pass waits for this, or the refusal is
+// still on its way when the handshake it answers has run out.
+func (q *quorum) counts(kid string, i int) bool {
+	view, _ := q.receiver.CustodyView()
+	for _, r := range view.Refused {
+		if r.KeyID != kid {
+			continue
+		}
+		for _, f := range r.Refusals {
+			if f.Index == uint32(i) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 type custodian struct {
 	index uint32
 	kid   ids.KeyID
@@ -880,7 +900,7 @@ func TestCustodians_AShareThatDoesNotCheckIsReportedAndTheOthersGiveTheKey(t *te
 	// for but the end of its decision.
 	reports, errs := q.runThen(func() {
 		q.until("the restore by the two whose shares check", func() bool {
-			return q.did(1, audit_event.KindCrossCloudRestoreCompleted) && q.did(3, audit_event.KindCrossCloudRestoreCompleted) && q.did(2, audit_event.KindKeyReleaseDenied)
+			return q.did(1, audit_event.KindCrossCloudRestoreCompleted) && q.did(3, audit_event.KindCrossCloudRestoreCompleted) && q.counts(chain[1].KeyID, 2)
 		})
 		q.pass(q.life())
 	}, 1, 2, 3)

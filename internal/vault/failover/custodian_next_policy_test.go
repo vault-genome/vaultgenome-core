@@ -93,16 +93,19 @@ func TestCustodians_UnderTheNextPolicyReleaseWhatWasDealtUnderTheOneBefore(t *te
 // sentinel dealt under the policy before went, in that place, to a key
 // that is not the new machine's. No custodian vouches for such a
 // generation — the word beside the share is not the word of the custodian
-// the policy in force names — and nothing is released.
+// the policy in force names — and nothing is released: each refuses the
+// newest generation, the standby steps back to the one before it, which
+// was dealt the same way, each refuses that one, and the standby names
+// nothing.
 func TestCustodians_UnderAPolicyThatNamesAnotherMachineNothingOfTheOldIsReleased(t *testing.T) {
 	q := newQuorum(t, 1.5, -2)
 	clock := shared_time.NewSystemClock()
 	ks := q.keepers(clock)
 	tend(t, ks...)
 	results := q.sentinel(context.Background())
-	q.next(ks, 1, "weights v1")
+	gen0 := q.next(ks, 1, "weights v1")
 	tend(t, ks...)
-	q.next(ks, 2, "weights v2")
+	gen1 := q.next(ks, 2, "weights v2")
 	tend(t, ks...)
 
 	another, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
@@ -120,16 +123,51 @@ func TestCustodians_UnderAPolicyThatNamesAnotherMachineNothingOfTheOldIsReleased
 		t.Fatalf("sentinel %+v", res)
 	}
 	// Neither releases, and each closes its decision when its life is over.
+	// The life is let pass when the standby counts every refusal: one that
+	// is still on its way then answers a handshake that has run out, and
+	// the custodian's report would end on that.
+	which := []int{1, 3}
 	reports, errs := q.runThen(func() {
-		q.until("the refusals of both", func() bool {
-			return q.did(1, audit_event.KindKeyReleaseDenied) && q.did(3, audit_event.KindKeyReleaseDenied)
+		q.until("the refusals of both, of both generations, at the standby", func() bool {
+			for _, i := range which {
+				if !q.counts(gen1.KeyID, i) || !q.counts(gen0.KeyID, i) {
+					return false
+				}
+			}
+			return true
 		})
-		q.pass(q.life())
-	}, 1, 3)
-	for i, err := range errs {
-		if err != nil || reports[i].Status != StatusNotCompleted || !strings.Contains(reports[i].Error, "the word beside it is not custodian 2's") {
-			t.Fatalf("custodian %d under a policy with another machine in custodian 2's place: %+v %v", []int{1, 3}[i], reports[i], err)
+		view, _ := q.receiver.CustodyView()
+		if view.Assembling != "" || len(view.Keys) != 0 || len(view.Refused) != 2 || !view.Refused[0].SteppedBack || !view.Refused[1].SteppedBack {
+			t.Errorf("the standby, with both generations refused by two of three: %+v", view)
 		}
+		q.pass(q.life())
+	}, which...)
+	for n, i := range which {
+		// What a report of a decision that ran out ends on is what the
+		// custodian was last waiting for; why it released nothing is on its
+		// record, once for each generation.
+		if errs[n] != nil || reports[n].Status != StatusNotCompleted || !strings.Contains(reports[n].Error, "no confirmed restore within") || len(reports[n].Custody.Released) != 0 {
+			t.Fatalf("custodian %d under a policy with another machine in custodian 2's place: %+v %v", i, reports[n], errs[n])
+		}
+		events := q.custodians[i-1].audit.Events()
+		refused, err := kms.RecordedRefusals(events)
+		must(t, err)
+		of := map[string]int{}
+		for _, r := range refused {
+			if !strings.Contains(r.Reason, "the word beside it is not custodian 2's") {
+				t.Fatalf("custodian %d refused key %s for %q", i, r.KeyID, r.Reason)
+			}
+			of[string(r.KeyID)]++
+		}
+		if len(of) != 2 || of[gen1.KeyID] == 0 || of[gen0.KeyID] == 0 {
+			t.Fatalf("custodian %d's refusals on its record: %v; the generations are %s and %s", i, of, gen1.KeyID, gen0.KeyID)
+		}
+		if q.did(i, audit_event.KindKeyReleaseAuthorized) {
+			t.Fatalf("custodian %d released a share: %v", i, q.custodians[i-1].audit.kinds())
+		}
+	}
+	if entries, err := os.ReadDir(q.restores); err != nil || len(entries) != 0 {
+		t.Fatalf("the standby restored %v (%v)", entries, err)
 	}
 }
 
