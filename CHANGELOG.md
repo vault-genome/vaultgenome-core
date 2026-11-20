@@ -384,6 +384,38 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **A lost custodian replaced by the rest, modelled before it is built**
+  (ADR 0042, decision 8; step 10): twenty-eight models and 178 verdicts
+  (`formal/README.md`, part eight), in four families. A custodian hears
+  another on an answer to a number of its own, under that custodian's
+  signing key and its chip's report, so that one which is gone is not
+  heard again by what it said before. A custodian deals nothing on what
+  it holds alone, or on another's statement alone, and deals only to the
+  machine the operator's policy names as the next of its reserve, to a
+  key that machine made on its chip. The shares made anew: with the lost
+  machine's share in the attacker's hands from the start, and a custodian
+  taken whole after the replacement, the key stays secret; what the
+  standby assembles in the middle of a replacement is the key of the
+  generation; and a custodian destroys its old share only when all three
+  hold their shares of one new sharing. And a sub-share that does not
+  check: the member shows what it was dealt, and whoever reads the record
+  names the one that is wrong.
+  Three things the models settled, and decision 8 now says. A custodian
+  gives the standby every share it has checked, and not only the one it
+  has in force: with the other rule a failover in the middle of a
+  replacement waits for the acceptances to reach a second member. The
+  machine that comes in accepts first, and an acceptance names the
+  dealings and the new commitments: without them a dealer in the
+  attacker's hands has two custodians destroy their old shares for two
+  sharings that give nothing. And in a dispute the accuser shows the key
+  it offered: the naming waits for no answer of the party accused.
+  Each check has a model without it, and each falls. The tool does not
+  count how often a process that runs once takes a step, so that a
+  custodian accepts one re-dealing of a sharing is told to it, and is
+  the code's to show (step 11). The recorded run
+  (`formal/results/proverif-20261120T114847Z.txt`) is of 109 models and
+  724 verdicts; the 546 of the eighty-one models before are in it line
+  for line. The code is steps 11 to 13.
 - **A custodian that released nothing follows the others, modelled
   before it is built** (ADR 0042, decision 11; step 9e): nine models,
   seventy-two verdicts (`formal/README.md`, part seven, continued). A

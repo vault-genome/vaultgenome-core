@@ -7,7 +7,7 @@ that change between them; `results/` holds the ProVerif 2.05 output, unedited, o
 run; `check_results.py` runs the tool and compares its verdicts, query by query, with that run.
 A change to a protocol that changes a verdict fails `make formal-check` and the `formal` workflow.
 
-Seven parts, in this directory: the cross-cloud key release of ADR 0009, 0029, 0010 and 0011
+Eight parts, in this directory: the cross-cloud key release of ADR 0009, 0029, 0010 and 0011
 (eight models), the Return Path handshake of ADR 0014 and 0025 (nine models), the sentinel and
 the failover of ADR 0012 and 0017 (six models), the custody of ADR 0042 — the release of a
 genome key by two of three custodians (eight models), the life of a custodian's decision
@@ -15,15 +15,17 @@ genome key by two of three custodians (eight models), the life of a custodian's 
 and the sentinel's last word as the standby names it (six) — the
 word of a custodian, by which each of its shares goes to a key of its own (eight models, and
 three of a word under the operator's next policy), the word of the standby, by which a custodian
-destroys no key the standby could still need (six models), and the chain a standby continues
+destroys no key the standby could still need (six models), the chain a standby continues
 under custodians, as each of them records it (eleven models) and as a custodian that released
-nothing follows it (nine): eighty-one models, 546 recorded
-verdicts (`results/proverif-20261120T061122Z.txt`; the runs of 2026-10-22 over the first three
+nothing follows it (nine), and the replacement of a lost custodian by the rest — a custodian
+hears another (five models), who decides and which machine comes in (eight), the shares made
+anew (ten) and a sub-share that does not check (five): one hundred and nine models, 724 recorded
+verdicts (`results/proverif-20261120T114847Z.txt`; the runs of 2026-10-22 over the first three
 parts, which claim C45 names, of 2026-11-18 14:55Z, 17:55Z and 19:39Z over the first four, five
 and six, of 2026-11-19 14:12Z over the seven, 15:17Z with the word under the next policy and
 17:57Z with the life of a decision and the step back, and of 2026-11-20 04:44Z with the sentinel's
-last word are kept beside it, and their 185, 265, 305, 330, 385, 397, 438 and 474 verdicts are
-in the new run line for line).
+last word and 06:11Z with the custodian that follows are kept beside it, and their 185, 265,
+305, 330, 385, 397, 438, 474 and 546 verdicts are in the new run line for line).
 
 ## The key release: what is modelled, and where it is in the code
 
@@ -223,10 +225,10 @@ destructor at all, and the commitment has none either, so that "one share says n
 "the commitment says nothing" are what the model assumes, as Shamir's and Pedersen's theorems
 give them, and not what it proves; `checkshare` succeeds only for a share of the sharing
 committed to, so the computational assumption under the commitment's binding is idealized too.
-One generation and one sharing: the re-dealing of decision 8 is part eight, with the code that
-does it. Not modelled here: the receipt and its confirmation (part one's), the word a custodian
-gives the sentinel that it holds its share (part five), the rule for custodians whose copies of
-the outbox differ (one generation here), the custodians' heartbeats.
+One generation and one sharing: the re-dealing of decision 8 is part eight. Not modelled here:
+the receipt and its confirmation (part one's), the word a custodian gives the sentinel that it
+holds its share (part five), the rule for custodians whose copies of the outbox differ (one
+generation here), and what the custodians hear of each other (part eight).
 
 | | Query | Reads |
 |---|---|---|
@@ -833,14 +835,248 @@ hands, F3 is false because custodian one is the attacker — its word counts, as
 does — and the follower still does not move until custodian two, which is not, has confirmed a
 restore (F5). Ask for one word in place of two, and it moves on the attacker's word alone.
 
+## A lost custodian is replaced by the rest: what is modelled, and where it is in ADR 0042
+
+Part eight. These twenty-eight models were written before the code they describe (ADR 0042,
+step 10 of its implementation); the right column names what of decision 8 each line models.
+Four families, in the order of the act: a custodian hears another, or does not (`heard-`); who
+decides that one is lost, and which machine comes in (`replace-`); the shares, made anew
+(`redeal-`); and a sub-share that does not check (`accuse-`). Each family takes from the one
+before what that one shows: the third deals to keys the second shows to be the right machine's,
+and the second starts from a loss the first shows to be no replay.
+
+### A custodian hears another
+
+| In the model | In ADR 0042 |
+|---|---|
+| The policy names custodian one's signing key and the measurement its chip must attest | decision 7 |
+| Custodian two asks with a number of its own; custodian one's answer names the policy, itself, who asked and the number, under its signing key and its chip's report at the measurement the policy pins | decision 8, *Lost* |
+| Custodian one answers in the first stage and is gone in the second | the loss itself |
+
+Abstractions. "For longer than the policy says" is a clock, and a clock is outside the symbolic
+model, as the watch's is in part three: two stages stand for "there" and "gone". The attacker is
+the network. It can keep any answer from arriving, so a custodian that lives can be held lost:
+that is the limit "Dead or cut off" of ADR 0042, and no check ends it. What is assumed of a chip
+at the pinned measurement is what part five assumes: it runs the deployment's code, which
+answers under the key made on that machine and no other.
+
+| | Query | Reads |
+|---|---|---|
+| **H** | `Heard(n) ⇒ Answered(n)` | custodian two hears custodian one to its number only if custodian one answered that number |
+| **L0** | `HeardIn(ph0)` unreachable — expected false | it hears it while it is there, so the other verdicts are not true of an empty model |
+| **L1** | `HeardIn(ph1)` unreachable | it does not hear it once it is gone |
+
+| model | what changes | H | L0 | L1 |
+|---|---|---|---|---|
+| `heard-base.pv` | the answer as decision 8 has it | true | false | true |
+| `heard-no-number.pv` | an answer names no number and nobody who asked (the alternative this part refuses) | **false** | false | **false** |
+| `heard-signing-key-stolen.pv` | the signing key of the custodian that is gone was stolen | true | false | true |
+| `heard-signing-key-stolen-nochip.pv` | the same, and no chip's report is asked on an answer (the alternative this part refuses) | **false** | false | **false** |
+| `heard-tee-key-leaked.pv` | the chips' attestation key has leaked | true | false | true |
+
+What the rows show. A custodian that is gone is not heard again, whoever holds the network and
+whatever it kept of the answers given before (L1). Take the number out — a signed "I am here" —
+and any old answer is heard for ever (second row): whoever destroyed a custodian would keep its
+place from being filled. The signing key alone, copied off the machine before it went, answers
+nothing: the report is of a chip at the measurement the policy pins, and a machine of that image
+answers under its own key (third row). Without the report the stolen key speaks for the dead
+(fourth). The chips' key alone does not (fifth): the answer is under the custodian's signing key.
+
+### Who decides, and which machine comes in
+
+| In the model | In ADR 0042 |
+|---|---|
+| The policy names the custodians' signing keys and their measurement, and the next machine of the reserve: its signing key and its measurement | decision 7: `custody.reserve` (`failover.Policy`) |
+| Custodian two holds custodian one lost itself; asks custodian three with a number of its own; and takes custodian three's statement that it holds custodian one lost — the policy, the custodian lost, itself and the number, under its signing key and its chip's report | decision 8, *Lost*: k holdings, by k custodians of the current set, are the decision |
+| The machine that comes in answers with an offer: the policy, the place it takes, the custodian it is for and that custodian's number, and a key it made on its chip, under the signing key the policy names for it and its chip's report at the measurement the policy pins for it | decision 8, *Who comes in* |
+| Custodian two deals `ss` to the key offered, and to no other | decision 8, *Re-dealing*; the shares themselves are the third family |
+
+Abstractions. One sub-share stands for what is dealt. One machine is the reserve, so "the next,
+in the operator's order" is that machine, and the order of a longer reserve is not modelled.
+Not modelled: the operator's signature that removes a custodian, and the operator's stop before
+each step (decision 10) — the stop list is part four's.
+
+| | Query | Reads |
+|---|---|---|
+| **N** | `attacker(ss)` | the sub-share dealt to the machine that comes in stays secret |
+| **W1** | `Dealt(i, ser, kr, kn, n) ⇒ PolicyIssued(ser) ∧ Reserve(ser, kr)` | a custodian deals only to the machine the operator's policy names as the next of its reserve |
+| **W2** | `Dealt(i, ser, kr, kn, n) ⇒ Offered(kr, kn, n)` | ... and to a key that machine made on its chip, for that number |
+| **D1** | `Dealt(two, ser, kr, kn, n) ⇒ HoldsLost(two, ser, one)` | custodian two deals only when it holds custodian one lost itself |
+| **D2** | `Dealt(two, ser, kr, kn, n) ⇒ SaysLost(three, ser, one, n)` | ... and when custodian three said that it does, to custodian two's number |
+| **L** | `Dealt(i, ser, kr, kn, n)` unreachable — expected false | custodian two deals, so the other verdicts are not true of an empty model |
+
+| model | what changes | N | W1 | W2 | D1 | D2 | L |
+|---|---|---|---|---|---|---|---|
+| `replace-base.pv` | the checks as decision 8 has them | true | true | true | true | true | false |
+| `replace-one-custodian-compromised.pv` | custodian three is the attacker's: its signing key, and its chip's quotes | true | true | true | true | **false** | false |
+| `replace-one-custodian-compromised-one-statement-enough.pv` | the same, and a custodian deals on another's statement alone (the alternative this part refuses) | true | true | true | **false** | false | false |
+| `replace-any-machine-of-the-image.pv` | the offer of any machine at the reserve's measurement is taken (the alternative this part refuses) | true | **false** | true | true | true | false |
+| `replace-reserve-signing-key-stolen.pv` | the reserve machine's signing key was stolen | true | true | true | true | true | false |
+| `replace-reserve-signing-key-stolen-nochip.pv` | the same, and no chip's report is asked on an offer (the alternative this part refuses) | **false** | true | **false** | true | true | false |
+| `replace-tee-key-leaked.pv` | the chips' attestation key has leaked | true | true | true | true | true | false |
+| `replace-any-number.pv` | a statement and an offer are taken whatever number they name (the alternative this part refuses) | true | true | **false** | true | **false** | false |
+
+What the rows show. A machine of an attacker's does not become a custodian. A sub-share goes
+only to the machine the operator named beforehand (W1), to a key that machine made on its chip
+for this replacement (W2), and nobody else reads it (N). A machine of the same image that the
+policy does not name is turned away by the signing key (fourth row: without that check W1
+falls, and the sub-share goes to a machine the operator never chose); the signing key stolen is
+turned away by the chip (fifth row), and without the chip's report the thief reads the sub-share
+(sixth). And one custodian does not change the set. With custodian three in the attacker's
+hands its statement is the attacker's (D2 falls), and custodian two still deals only when it
+holds custodian one lost itself (D1): one custodian that lies starts nothing. Let one statement
+be enough and it does (third row). The number is what makes a statement and an offer of now
+(last row): without it a holding that custodian three once had and has no longer counts again,
+and so does an offer whose key its machine has since destroyed.
+
+### The shares
+
+| In the model | In ADR 0042 |
+|---|---|
+| The sentinel's sharing of part four, with one thing more: `share(k, t, p, i)` and `commit(k, t, p)` name the sharing `p`, and the first commitment `e0(k, t)` is the same for every sharing of one key | decisions 1 to 3 |
+| Custodians two and three each deal their own share: commitments to a fresh dealing, and a sub-share for each of the two others in an envelope to the key that one offered for it, in one signed message | decision 8, *Re-dealing* |
+| A member checks each sub-share against the dealer's commitments and against the commitment to the dealer's share, which it computes from the commitments of the sharing being replaced; joins its sub-shares into its new share; computes the new commitments, and holds their first to the old first | decision 8, *Re-dealing*: the two checks, and "the key is the same and anyone can see that it is" |
+| The acceptance names both dealings by digest and the new commitments. The machine that comes in signs first; custodians two and three only with its acceptance in hand. A custodian puts its new share in force and destroys the old one when it holds the acceptances of all three | decision 8, *When the new shares stand* |
+| A member gives the standby every share of the generation it holds and has checked, each named by the commitments of its sharing. The standby takes two shares of one sharing from two different members, to a number of its own; holds each to the commitments named; and holds what it assembles to the first of those commitments. It takes the commitments from the members and holds nothing to the sentinel's record, as in part four | decision 8, *A failover during a replacement*; decision 6 (`crosscloud.Receiver`: shares count together only when their tokens name the same commitments) |
+| Three stages of one replacement: the old shares held and the dealing done; custodian two with its new share in force and the two others not yet; custodian three with its old share destroyed, and then taken whole | the order of decision 8 |
+| The lost machine's share is the attacker's from the start | NIST SP 800-152 §10.1: what a lost site held is treated as disclosed |
+
+Abstractions, beside those of part four. The arithmetic is symbolic. That two shares of one
+sharing give the key and one gives nothing; that shares of two sharings of one key give nothing
+(Wong, Wang and Wing 2002, Theorem 2); that the sub-shares two dealers deal one member join into
+a share of a new sharing of the same key, which the two dealings determine (Desmedt and Jajodia
+1997); that a sub-share checks only against the commitments of its own dealing and the
+commitment to the share dealt (Pedersen 1991); and that two sub-shares of one dealing give the
+share that was dealt — these are what the models assume, as the theorems give them, and not
+what they prove. The arithmetic that has to give them is the code's, with its own tests. The
+keys the sub-shares go to are the second family's. One generation; custodian one lost and
+custodians two and three dealing: the roles are the same for any one lost and the two that stay.
+
+One re-dealing. The tool does not count how many times a process that runs once takes a step,
+and with a dealer in the attacker's hands it would have custodian two accept two dealings of
+custodian three's. A `restriction` tells it what each process here does: a custodian accepts one
+new sharing of a sharing. The code has to hold to the same, also when the machine that was to
+come in never answers and the next of the reserve is taken; that is step 11's, shown there over
+every order of the messages, and not here.
+
+The stages are a scenario, as the spans of part four are: what each member holds in each stage
+is set by the model, and the verdicts say what follows from it. Renewal without a change of the
+set (decision 8, "the same act with the same members") is the same model read with the machine
+at index one being the custodian that was there: nothing in it depends on that machine being
+new. Not modelled: time, the operator's stop, and the accusation, which is the fourth family.
+
+| | Query | Reads |
+|---|---|---|
+| **G** | `attacker(kg)` | the genome key stays secret |
+| **K** | `Opened(g, x, i, j) ⇒ x = kg` | a key the standby assembles is the key of the generation |
+| **C** | `InForce(i, g, cm, n) ⇒ Accepted(one, g, cm, n) ∧ Accepted(two, g, cm, n) ∧ Accepted(three, g, cm, n)` | a custodian puts a new share in force, and destroys the old one, only when all three of the new set hold their shares of that sharing, checked |
+| **C23** | `InForce(i, g, cm, n) ⇒ Accepted(two, g, cm, n) ∧ Accepted(three, g, cm, n)` | ... when custodians two and three do: what is left of C when the machine that came in is the attacker's |
+| **C12** | `InForce(i, g, cm, n) ⇒ Accepted(one, g, cm, n) ∧ Accepted(two, g, cm, n)` | ... when the machine that came in and custodian two do: what is left of C when custodian three is the attacker's |
+| **U** | `InForce(i, g, cm, n) ∧ InForce(j, g, cm, n′) ⇒ n = n′` | the new sharings of one sharing that custodians put in force are one sharing |
+| **L0** | `OpenedOld(ph0)` unreachable — expected false | in the first stage a key is assembled from two old shares |
+| **L23** | `OpenedNew(ph1, two, three)` unreachable — expected false | in the second, from the new shares of custodians two and three |
+| **L21** | `OpenedNew(ph1, two, one)` unreachable — expected false | ... of custodian two and the machine that came in |
+| **L31** | `OpenedNew(ph1, three, one)` unreachable — expected false | ... of custodian three and the machine that came in |
+
+| model | what changes | G | K | C | C23 | C12 | U | L0 | L23 | L21 | L31 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `redeal-base.pv` | the replacement as decision 8 has it; custodian three is taken whole in the third stage, with its new share | true | true | true | true | true | true | false | false | false | false |
+| `redeal-old-share-kept.pv` | custodian three, taken then, still holds its old share | **false** | true | true | true | true | true | false | false | false | false |
+| `redeal-sub-share-key-kept.pv` | custodian three, taken then, still holds the key its sub-share came to | true | true | true | true | true | true | false | false | false | false |
+| `redeal-taken-before-in-force.pv` | custodian three is taken in the second stage, before it has destroyed its old share | **false** | true | true | true | true | true | false | false | false | false |
+| `redeal-only-the-share-in-force-given.pv` | a member gives the standby only the share it has in force (the alternative this part refuses) | true | true | true | true | true | true | false | **true** | **true** | **true** |
+| `redeal-sub-share-shown.pv` | an accusation was made: the sub-share custodian two dealt the machine that comes in is shown to everybody | true | true | true | true | true | true | false | false | false | false |
+| `redeal-newcomer-compromised.pv` | the machine that comes in is the attacker's, and no custodian is taken later | true | true | **false** | true | **false** | true | false | false | false | false |
+| `redeal-dealer-compromised.pv` | custodian three is the attacker's from the start, and the lost machine's share is nobody's | true | true | **false** | **false** | true | true | false | false | false | false |
+| `redeal-dealer-compromised-acceptance-names-no-dealing.pv` | the same, and an acceptance names neither the dealings nor the new commitments (the alternative this part refuses) | true | true | false | false | **false** | **false** | false | false | false | false |
+| `redeal-in-force-at-once.pv` | a custodian puts its new share in force as soon as it has checked it (the alternative this part refuses) | true | true | **false** | **false** | **false** | true | false | false | false | false |
+
+What the rows show. An old share with a new one opens nothing: the attacker holds the lost
+machine's share from the start, reads every message of the replacement, afterwards takes
+custodian three whole with its new share, and does not have the key (first row, G). What does
+that is the erasure: leave custodian three its old share and the key is gone (second row). And
+it is the erasure of the share, not of everything near it: the key its sub-share came to, left
+on the machine, gives the attacker one sub-share of a dealing, and one says nothing (third
+row). Between the loss and the erasure the old shares are two of three with one in the
+attacker's hands, so a custodian taken then gives the key (fourth row). That is the limit ADR
+0042 states — from a loss until the certificate both that remain must work correctly — and a
+replacement is the faster the better.
+
+The key is the same, and a failover in the middle restores the same generation. Whatever the
+standby assembles is the key of the generation (K, in every row), though it takes the
+commitments from the members that give it shares: a member names only a sharing it holds a
+checked share of, it has itself held the first commitment of a new sharing to the first of the
+one the sentinel sealed, and of the two that give, one is honest. The standby assembles the
+key from the old shares before the new ones are checked, and from the new shares of any two of
+the three once custodian two has destroyed its old one (L0, L23, L21, L31), though two of the
+three have not seen the acceptances yet. That last is why a member gives every share it has
+checked and not only the one it has in force. With the other rule (fifth row) nothing is
+assembled in the second stage: custodian two gives a new share, custodian three an old one, the
+machine that came in none, and no two are of one sharing. The failover would wait for the three
+acceptances to reach a second member.
+
+A failure leaves two valid shares of one sharing. A custodian destroys its old share only when
+all three hold their shares of one new sharing, checked (C), and there is one such sharing (U):
+until then custodians two and three hold the old shares, and from then on all three hold the
+new. With the machine that came in the attacker's, its acceptance is the attacker's word, and
+custodians two and three still hold theirs (C23); it reads its own new share and both
+sub-shares, has the lost machine's old share beside them, and does not have the key (seventh
+row, G). With custodian three the attacker's — dealing what it likes, to each as it likes — the
+key stays secret and the same, the machine that came in and custodian two hold one sharing
+(C12), and nothing else is put in force (U) (eighth row). What holds them to one sharing is
+what the acceptance names. Leave the dealings and the new commitments out of it (ninth row) and
+custodian three deals one dealing to custodian two and another to the machine that comes in:
+each accepts, custodian two destroys its old share, and the two hold shares of two sharings,
+which give nothing. And a custodian that puts its share in force as soon as it has checked it
+(last row) destroys the old one while the others may hold nothing.
+
+An accusation costs nothing (sixth row): the sub-share it shows to everybody is one of a
+dealing.
+
+### A sub-share that does not check
+
+| In the model | In ADR 0042 |
+|---|---|
+| The offer of the machine that comes in, under its signing key and its chip's report, with a key for custodian two's sub-share | decision 8, *Who comes in* |
+| Custodian two's dealing: its commitments, the offer it deals to, and the sub-share in an envelope to that offer's key | decision 8, *Re-dealing* |
+| The member opens the envelope and checks the sub-share. If either fails it accuses: the dealing, and the key it offered, under its signing key | decision 8, *A sub-share that does not check* |
+| A reader of the three messages holds the key shown to the key the offer named, and the offer to the one the dealing names; opens the envelope; checks the sub-share as the member did. One that checks names the accuser; one that does not, or an envelope that does not open, names the dealer | the same |
+
+Abstractions. One dealer, one member, one sub-share. What the naming is for — nothing of that
+re-dealing is put in force, and the party named is in every custodian's record — is not
+modelled: the first is query C of the third family, and the second is a record.
+
+| | Query | Reads |
+|---|---|---|
+| **A1** | `NamedDealer(d)` unreachable | the dealer is not named: expected true while the dealer is honest |
+| **A2** | `NamedAccuser(d)` unreachable | the accuser is not named: expected true while the member is honest |
+| **L** | `Took(d)` unreachable — expected false | a sub-share is taken, so the other verdicts are not true of an empty model |
+
+| model | what changes | A1 | A2 | L |
+|---|---|---|---|---|
+| `accuse-base.pv` | the dealer and the member as they are | true | true | false |
+| `accuse-dealer-compromised.pv` | the dealer is the attacker's: its signing key and its share | **false** | true | false |
+| `accuse-newcomer-compromised.pv` | the machine that comes in is the attacker's: its signing key, and its chip's quotes | true | **false** | false |
+| `accuse-newcomer-compromised-nothing-shown.pv` | the same, and the dealer is named on the accuser's word (the alternative this part refuses) | **false** | true | false |
+| `accuse-newcomer-compromised-offer-not-named.pv` | the same, and a dealing does not name the offer it deals to (the alternative this part refuses) | **false** | false | false |
+
+What the rows show. Whoever is named is the one that is wrong. A dealer in the attacker's hands
+that deals what does not check is named, and the member it dealt to is not (second row). A
+member in the attacker's hands that accuses a good dealing names itself, and the dealer is not
+named (third row). Both rest on what is shown and what the dealing names. Name the dealer on
+the accuser's word (fourth row), or let the dealing leave out the offer it deals to, so that
+the accuser can show the key of another offer of its own (fifth), and an honest dealer is
+named. Nothing in it waits for an answer of the party accused: a dealer that is the attacker's
+cannot hold the naming up by keeping silent.
+
 ## Reproduce
 
 ProVerif 2.05 on PATH, or `PROVERIF=/path/to/proverif` (built from
 `https://proverif.inria.fr/proverif2.05.tar.gz`, sha256
 `4871f53c32ab4a04669a060c4886ba5d9080496963fb980a9a62d2c429ceabc4`, with `./build -nointeract`,
 which needs only an OCaml compiler; on the machine of the recorded run the whole of it takes
-about seven minutes: the models of parts one to three under a minute, those of part four about
-six, and those of parts five, six and seven seconds):
+about eight minutes: the models of parts one to three under a minute, those of part four about
+six, and those of parts five to eight seconds):
 
     make formal-check        # the models are what gen.py writes; the verdicts are the recorded ones
     make formal              # a new recorded run in formal/results/
