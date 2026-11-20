@@ -34,6 +34,13 @@ type Progress struct {
 	Released *Released
 	// Continued is the chain the standby continued, once it is on record.
 	Continued *ContinuationReport
+	// Followed are the custodians whose words a custodian went by when it
+	// took the standby's chain for the one that goes on without a restore
+	// of its own (ADR 0042, decision 11; follow.go); nil otherwise. Released
+	// is then the generation of the primary's chain the standby went on
+	// from, under no decision of this custodian's, and Continued the
+	// record it follows.
+	Followed []FollowedWord
 	// Open is a custodian's decision under this policy that is on its log
 	// with neither a confirmed restore nor the record that it was not
 	// completed (ADR 0042, decision 5); nil when there is none, and always
@@ -71,7 +78,11 @@ type notCompletedPayload struct {
 // a custodian it is a restore it confirmed, and nothing less: a decision
 // that came to nothing is closed on its record, and the custodian watches
 // again.
-func (pr Progress) Spent() bool { return !pr.DecisionID.IsZero() }
+//
+// A custodian that follows the others (Followed) has carried nothing out,
+// and the policy is spent for it all the same: the failover was carried
+// out by as many custodians as give a key, and it decides nothing more.
+func (pr Progress) Spent() bool { return !pr.DecisionID.IsZero() || pr.Followed != nil }
 
 // ReadProgress reads, from a verified audit log, how far p's failover
 // went: decided, restored and confirmed, continued. It refuses a log that
@@ -234,6 +245,20 @@ func readCustodianProgress(p Policy, events []audit_event.AuditEvent) (Progress,
 			pr.Open = &OpenDecision{DecisionID: id, DecidedAt: dec.d.DecidedAt, TriggerAt: dec.d.TriggerAt, AuditID: dec.auditID}
 		}
 	}
+	followed, followedID, err := followedOnRecord(p, events)
+	switch {
+	case err != nil:
+		return Progress{}, err
+	case followed != nil && pr.Spent():
+		return Progress{}, fmt.Errorf("failover: audit event %s records that this custodian follows the others under policy serial %d, and the log holds a restore it confirmed itself (decision %s)", followedID, p.Serial, pr.DecisionID)
+	case followed != nil:
+		// It follows the chain the others moved to: nothing of its own is
+		// open, and what the standby went on from is what that record names.
+		r := followed.report(followedID, time.Time{})
+		pr.Open, pr.Followed, pr.Continued = nil, followed.FollowedBy, &r
+		pr.Released = &Released{Generation: followed.ParentGeneration, BundleSHA256: followed.ParentBundleSHA256}
+		return pr, nil
+	}
 	if pr.Spent() {
 		// The failover was carried out: nothing of it is left open.
 		pr.Open = nil
@@ -255,6 +280,36 @@ func readCustodianProgress(p Policy, events []audit_event.AuditEvent) (Progress,
 		pr.Continued = &r
 	}
 	return pr, nil
+}
+
+// followedOnRecord returns the record that this custodian follows the
+// others under policy p — the chain continued, with the custodians whose
+// words it went by — if its log holds one. Two that name different
+// generations are an error: a custodian follows once.
+func followedOnRecord(p Policy, events []audit_event.AuditEvent) (*continuedPayload, ids.AuditEventID, error) {
+	var (
+		found   *continuedPayload
+		auditID ids.AuditEventID
+	)
+	for _, e := range events {
+		if e.Kind != audit_event.KindChainContinued {
+			continue
+		}
+		var c continuedPayload
+		if err := json.Unmarshal(e.Payload, &c); err != nil {
+			return nil, "", fmt.Errorf("failover: audit event %s does not decode", e.EventID)
+		}
+		if len(c.FollowedBy) == 0 || c.PolicySerial != p.Serial || !bytes.Equal(c.PolicySHA256, p.Digest()) {
+			continue
+		}
+		if found != nil && (found.BundleSHA256 != c.BundleSHA256 || found.Generation != c.Generation) {
+			return nil, "", fmt.Errorf("failover: the audit log holds two records that this custodian follows the others under policy serial %d (audit events %s and %s), of different generations", p.Serial, auditID, e.EventID)
+		}
+		if found == nil {
+			found, auditID = &c, e.EventID
+		}
+	}
+	return found, auditID, nil
 }
 
 // decisionOnRecord returns the decision to fail over with that ID, as

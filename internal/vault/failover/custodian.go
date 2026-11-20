@@ -232,6 +232,9 @@ func (e *Executor) custodianFailover(ctx context.Context, t Trigger) (Report, er
 	switch {
 	case err != nil:
 		return rep.fail(err), err
+	case pr.Followed != nil:
+		err := fmt.Errorf("failover: this custodian follows the standby's chain under policy serial %d (audit event %s); moving again needs a new policy", p.Serial, pr.Continued.AuditID)
+		return rep.fail(err), err
 	case pr.Spent():
 		err := fmt.Errorf("failover: policy serial %d already carried out a failover (decision %s); moving again needs a new policy", p.Serial, pr.DecisionID)
 		return rep.fail(err), err
@@ -241,6 +244,12 @@ func (e *Executor) custodianFailover(ctx context.Context, t Trigger) (Report, er
 		if err := e.closeDecision(*pr.Open, "its life ran out while this custodian was not carrying it out"); err != nil {
 			return rep.fail(err), err
 		}
+	}
+	// The others may have carried the failover out already, without this
+	// custodian: then there is nothing for it to decide, and it follows
+	// them (decision 11).
+	if next, ok, err := e.followed(rep); err != nil || ok {
+		return next, err
 	}
 
 	// The decision is on the trigger and the policy. Which generation is
@@ -356,6 +365,13 @@ func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Re
 	for {
 		if !e.cfg.Clock.Now().Before(closes) {
 			return e.notCompleted(rep, open, last)
+		}
+		// The generation may be restored without this custodian's share —
+		// it did not open, or this custodian refused it and the others did
+		// not. Then it follows them, and this decision is closed (decision
+		// 11): it does not run out its life and begin again.
+		if next, ok, err := e.followed(rep); err != nil || ok {
+			return next, err
 		}
 		if t == nil {
 			if t = observe(); t != nil && rep.Trigger == nil {
@@ -519,18 +535,24 @@ func (e *Executor) notCompleted(rep Report, open OpenDecision, last error) (Repo
 // own came to nothing (FAILOVER_NOT_COMPLETED): from then on it is open
 // no more, and the custodian is free to decide again.
 func (e *Executor) closeDecision(open OpenDecision, reason string) error {
+	if err := e.recordClosed(open, reason); err != nil {
+		return err
+	}
+	e.log.Warn("the failover was not completed: the decision is closed, and this custodian watches again",
+		slog.String("decision_id", string(open.DecisionID)), slog.String("reason", reason))
+	return nil
+}
+
+// recordClosed is the record closeDecision makes, and nothing said in the
+// log: what the custodian does next is its caller's to say.
+func (e *Executor) recordClosed(open OpenDecision, reason string) error {
 	p := e.cfg.Policy
 	raw, err := json.Marshal(notCompletedPayload{DecisionID: open.DecisionID, PolicySerial: p.Serial, PolicySHA256: p.Digest(), Index: e.me.Index,
 		Reason: reason, DecidedAt: open.DecidedAt, ClosedAt: e.cfg.Clock.Now().UTC()})
 	if err == nil {
 		_, err = e.cfg.Audit.Emit(audit_event.KindFailoverNotCompleted, raw, "", "", "")
 	}
-	if err != nil {
-		return err
-	}
-	e.log.Warn("the failover was not completed: the decision is closed, and this custodian watches again",
-		slog.String("decision_id", string(open.DecisionID)), slog.String("reason", reason))
-	return nil
+	return err
 }
 
 // found marks what a custodian found when it held a generation to its

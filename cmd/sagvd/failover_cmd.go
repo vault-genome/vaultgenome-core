@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
@@ -195,17 +196,21 @@ func runFailoverCmd(ctx context.Context, args []string) (int, error) {
 			Decision: &failover.DecisionReport{Decision: failover.DecisionFailover, DecisionID: progress.DecisionID},
 			Genome:   &failover.GenomeReport{Generation: progress.Released.Generation, BundleSHA256: progress.Released.BundleSHA256},
 		}
-		// The run that carried the failover out may have left its report
-		// where this one writes: its trigger, release, restore and timing
-		// are in no other place, and are kept.
-		if earlier, ok := earlierReport(reportPath, rep); ok {
+		if progress.Followed != nil {
+			// This custodian carried no failover out: it follows the chain
+			// the others moved to (ADR 0042, decision 11).
+			rep.Status, rep.Decision = failover.StatusFollowed, nil
+		} else if earlier, ok := earlierReport(reportPath, rep); ok {
+			// The run that carried the failover out may have left its report
+			// where this one writes: its trigger, release, restore and timing
+			// are in no other place, and are kept.
 			rep = earlier
 		}
 		// What the standby did since is read from the log, not from a file.
 		rep.Continued, rep.StandbyTrigger = progress.Continued, nil
 		out := failoverOutput{Resumed: true, Report: rep}
 		logger.Info("failover taken up from the audit log", slog.Uint64("policy_serial", pol.Serial), slog.String("decision_id", string(progress.DecisionID)),
-			slog.Uint64("generation", progress.Released.Generation), slog.Bool("chain_continued", progress.Continued != nil))
+			slog.Uint64("generation", progress.Released.Generation), slog.Bool("chain_continued", progress.Continued != nil), slog.Bool("followed_the_others", progress.Followed != nil))
 		if err := printFailover(out, reportPath); err != nil {
 			return failoverExitFailed, err
 		}
@@ -286,9 +291,12 @@ func runFailoverCmd(ctx context.Context, args []string) (int, error) {
 				err = errors.New("failover: the decision that was open on this custodian's log is open no more; start it again")
 			}
 		} else {
-			var trig *failover.Trigger
+			var (
+				trig   *failover.Trigger
+				follow bool
+			)
 			if host != nil {
-				trig, err = host.watch(ctx, watcher, poll, logger)
+				trig, follow, err = run.watchOrFollow(ctx, watcher)
 			} else {
 				trig, err = watcher.Watch(ctx, poll, logger)
 			}
@@ -299,9 +307,18 @@ func runFailoverCmd(ctx context.Context, args []string) (int, error) {
 				return failoverExitFailed, err
 			}
 
-			// A trigger fired: open the audit log again, verified end to end,
-			// and act on it.
+			// A trigger fired, or the others have carried the failover out
+			// without this custodian: open the audit log again, verified end
+			// to end, and act on it.
 			out, err = run.onTheLog(false, func(ex *failover.Executor) error {
+				if follow {
+					var followed bool
+					if rep, followed, runErr = ex.FollowIfCarriedOut(); runErr == nil && !followed {
+						// What was there to follow a moment ago is not: watched again.
+						rep.Status = failover.StatusNotCompleted
+					}
+					return nil
+				}
 				rep, runErr = ex.Failover(ctx, *trig)
 				return nil
 			})
@@ -334,7 +351,9 @@ func runFailoverCmd(ctx context.Context, args []string) (int, error) {
 		// custodian is one still: it tends its shares and watches again
 		// (ADR 0042, decision 5). A trigger that still stands is a new
 		// decision, on what the custodian sees then.
-		logger.Warn("the failover was not completed; this custodian tends its shares and watches again", slog.String("why", rep.Error))
+		if rep.Error != "" {
+			logger.Warn("the failover was not completed; this custodian tends its shares and watches again", slog.String("why", rep.Error))
+		}
 		if err := host.tendPrimary(outbox, primary, askStandbyEvery); err != nil {
 			return failoverExitFailed, err
 		}
@@ -345,11 +364,63 @@ func runFailoverCmd(ctx context.Context, args []string) (int, error) {
 	case !pol.ContinuesChain():
 		return failoverExitRestored, nil
 	}
+	if rep.Status == failover.StatusFollowed {
+		// It carried no failover out and confirmed no restore: what the
+		// standby went on from is what the record it follows names.
+		if rep.Continued == nil {
+			return failoverExitFailed, errors.New("failover: this custodian follows the others, and its report names no chain")
+		}
+		return run.goOn(ctx, out, failover.Released{Generation: rep.Continued.ParentGeneration, BundleSHA256: rep.Continued.ParentBundleSHA256})
+	}
 	released, err := failover.ReleasedBy(rep)
 	if err != nil {
 		return failoverExitFailed, err
 	}
 	return run.goOn(ctx, out, released)
+}
+
+// watchOrFollow is a custodian's watch between failovers and, beside it,
+// a look at the standby's chain every so often: a chain this custodian
+// can follow (failover.FindFollowing) says that the others carried the
+// failover out without it, whatever its own copy of the primary's outbox
+// shows. It returns the trigger, or that there is such a chain.
+func (r *failoverRun) watchOrFollow(ctx context.Context, w *failover.Watcher) (*failover.Trigger, bool, error) {
+	if !r.pol.ContinuesChain() || r.standbyOutbox == "" || r.standbySentinel == nil || r.custodianKeys == nil {
+		trig, err := r.host.watch(ctx, w, r.poll, r.logger)
+		return trig, false, err
+	}
+	watching, stop := context.WithCancel(ctx)
+	defer stop()
+	var found atomic.Bool
+	looked := make(chan struct{})
+	go func() {
+		defer close(looked)
+		every := max(10*r.poll, 2*time.Second)
+		for {
+			select {
+			case <-watching.Done():
+				return
+			case <-time.After(every):
+			}
+			if f, _, err := failover.FindFollowing(r.outbox, r.standbyOutbox, r.pol, r.custodianKeys.Verifiers, r.primary, r.standbySentinel); err == nil && f != nil {
+				found.Store(true)
+				stop()
+				return
+			}
+		}
+	}()
+	trig, err := r.host.watch(watching, w, r.poll, r.logger)
+	stop()
+	<-looked
+	switch {
+	case trig != nil:
+		// A trigger: whether there is a chain to follow is asked again
+		// where the decision would be taken.
+		return trig, false, nil
+	case found.Load() && ctx.Err() == nil:
+		return nil, true, nil
+	}
+	return nil, false, err
 }
 
 // earlierReport reads the report an earlier run of this failover left at

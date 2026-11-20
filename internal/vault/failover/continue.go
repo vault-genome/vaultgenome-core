@@ -200,6 +200,11 @@ type continuedPayload struct {
 	ParentBundleSHA256 string    `json:"parent_bundle_sha256"`
 	RecordSHA256       []byte    `json:"record_sha256"`
 	RecordedAt         time.Time `json:"recorded_at"`
+	// FollowedBy, in the record of a custodian that confirmed no restore
+	// of its own (decision 11; follow.go), are the custodians whose words
+	// beside the record's shares it went by. Such a record has no
+	// DecisionID: the custodian carried no failover out.
+	FollowedBy []FollowedWord `json:"followed_by,omitempty"`
 }
 
 // ContinuationReport is the chain the standby continued, as recorded.
@@ -217,6 +222,9 @@ type ContinuationReport struct {
 	SealedAfterRestoreSeconds *float64         `json:"sealed_after_restore_seconds,omitempty"`
 	RecordedAt                time.Time        `json:"recorded_at"`
 	AuditID                   ids.AuditEventID `json:"audit_id"`
+	// FollowedBy are the custodians whose words this custodian went by,
+	// when it follows the chain without a restore of its own.
+	FollowedBy []FollowedWord `json:"followed_by,omitempty"`
 	// SetAside lists what the standby's outbox held as that generation and
 	// did not count, and why.
 	SetAside []sentinel.Rejected `json:"set_aside,omitempty"`
@@ -228,7 +236,7 @@ func (p continuedPayload) report(auditID ids.AuditEventID, restoredAt time.Time)
 	r := ContinuationReport{
 		Sentinel: p.Sentinel, MeasurementHex: p.MeasurementHex, Generation: p.Generation, BundleSHA256: p.BundleSHA256,
 		KeyID: string(p.KeyID), SealedAt: p.SealedAt, ParentGeneration: p.ParentGeneration, ParentBundleSHA256: p.ParentBundleSHA256,
-		RecordedAt: p.RecordedAt, AuditID: auditID,
+		RecordedAt: p.RecordedAt, AuditID: auditID, FollowedBy: p.FollowedBy,
 	}
 	if !restoredAt.IsZero() {
 		s := p.SealedAt.Sub(restoredAt).Seconds()
@@ -238,7 +246,8 @@ func (p continuedPayload) report(auditID ids.AuditEventID, restoredAt time.Time)
 }
 
 // continuedOnRecord returns the continuation the audit log holds for a
-// failover's decision ID, if any.
+// failover's decision ID, if any. The record of a custodian that follows
+// the others is under no decision, and is read by followedOnRecord.
 func continuedOnRecord(events []audit_event.AuditEvent, decisionID ids.DecisionID) (*continuedPayload, ids.AuditEventID, error) {
 	for _, e := range events {
 		if e.Kind != audit_event.KindChainContinued {

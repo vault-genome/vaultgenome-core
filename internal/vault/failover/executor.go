@@ -40,6 +40,11 @@ const (
 	// restore confirmed. It is closed on that custodian's record, and the
 	// custodian watches again (ADR 0042, decision 5).
 	StatusNotCompleted = "not_completed"
+	// StatusFollowed: a custodian that released nothing of the generation
+	// restored took the standby's chain for the one that goes on, by the
+	// words of as many custodians as the policy's threshold (ADR 0042,
+	// decision 11; follow.go). It decides nothing more under this policy.
+	StatusFollowed = "followed"
 )
 
 // Config wires an executor.
@@ -94,6 +99,9 @@ type Executor struct {
 	// me is this authority's place among the policy's custodians; nil
 	// under a policy of one authority.
 	me *Custodian
+	// notFollowed is why this custodian last could not find out whether
+	// there is a chain for it to follow: said in the log once (follow.go).
+	notFollowed string
 }
 
 // New checks the policy is well formed and not spent. Whether it still

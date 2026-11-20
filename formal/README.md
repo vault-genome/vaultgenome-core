@@ -754,7 +754,8 @@ custodian in the attacker's hands learns nothing of it, two learn it.
 ## A custodian that released nothing follows the others: what is modelled, and where it is in ADR 0042
 
 Part seven, continued. These nine models were written before the code they describe (ADR 0042,
-step 9e of its implementation).
+step 9e of its implementation); the right column names the decision each line models, and the
+code where it is in the tree.
 
 A custodian goes on with the standby's chain from a restore it confirmed itself, and only a
 custodian that released a share confirms one: its confirmation is the standby's receipt held to
@@ -772,7 +773,7 @@ the words of two custodians of the policy that stand beside the record's shares 
 | The policy names the primary's sentinel and chip, the standby's chip and its own sentinel, and the three custodians: their signing keys, and the chip their words are held to | `failover.Policy`: `custody.custodians` beside `standby.sentinel` (decisions 7 and 11) |
 | Custodians one and two carry the failover out: the trigger and the generation under the primary sentinel's key and chip, a release under the custodian's signing key, and the standby's receipt of that restore under the standby's chip (`Confirmed`). Only then does each address a word to the standby's sentinel; before any failover each gave one to the primary's sentinel | decisions 5 and 6, and parts four and five; a custodian's keeper of the standby's chain is started from a restore its own log confirms (decision 11) |
 | The standby restores from the releases of those two, and its sentinel seals the generation after the one restored only once it holds their two words: each of the two shares to the key its custodian's word offers, the third to that custodian's escrow key of the policy | `sentinel.CustodyConfig.WordsBeforeFirstSeal`, the threshold for a sentinel that goes on after a failover (decision 11) |
-| Custodian three, which confirmed nothing, follows when: the record is under the key the policy names for the standby's sentinel and under the standby chip's report; its parent is a generation of the primary's chain whose record it holds; and beside its shares stand the words of custodians one and two — each under this policy, under its custodian's signing key and chip, addressed to the standby's sentinel, offering the key the record deals that custodian's share to (`FollowedBy`) | decision 11, as step 9e builds it; until then the limit "A custodian that released nothing of the generation restored" and question 21 |
+| Custodian three, which confirmed nothing, follows when: the record is under the key the policy names for the standby's sentinel and under the standby chip's report; its parent is a generation of the primary's chain whose record it holds; and beside its shares stand the words of custodians one and two — each under this policy, under its custodian's signing key and chip, addressed to the standby's sentinel, offering the key the record deals that custodian's share to (`FollowedBy`) | decision 11, "A custodian that released nothing of the generation restored follows the others"; `failover.FindFollowing` and `Executor.Follow` (`internal/vault/failover/follow.go`), `Policy.wordsBeside`; the custodian looks for it before it decides, while its decision is open (`carryOut`) and beside its watch (`sagvd failover`, `watchOrFollow`) |
 
 Abstractions, beside those of part seven. Custodians one and two carry the failover out and
 custodian three follows: the roles are the same for any two and the third. The failover ends at

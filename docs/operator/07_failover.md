@@ -669,6 +669,26 @@ it does under one authority (§2, §6), and the custodians go on with it:
   own share of that generation is good is a record of its own, as for
   every generation: `KEY_SHARE_HELD`, or `CUSTODY_FAULT`, and the
   sentinel seals anew.
+- **A custodian that released nothing** of the generation restored — its
+  share did not open, or it refused the generation and the others did
+  not — confirmed no restore, and follows the others. In its copy of the
+  standby's outbox it holds the record that continues the chain as they
+  did, holds its parent to a generation of the primary's chain whose
+  record it holds itself, and holds the words that stand beside the
+  record's shares: of as many custodians as the policy's threshold,
+  each under this policy, under its custodian's signing key and chip,
+  addressed to the standby's sentinel. Then its log says `this custodian
+  released nothing of the generation restored, and follows the others`,
+  with the custodians whose words it went by; a decision of its own
+  that was open is closed (`FAILOVER_NOT_COMPLETED`), `CHAIN_CONTINUED`
+  is recorded once with `followed_by`, and its report says `"status":
+  "followed"`. From there it does what the others do: it decides
+  nothing more under that policy, answers the standby's sentinel for
+  its word, and holds a share from the next generation sealed. It does
+  so also while it still sees the primary: the two that left give the
+  key, and the one that stayed gives none. Look at its record for why
+  it released nothing — `CUSTODY_FAULT`, or its refusal. Nothing is to
+  be done for it to come back.
 
   From the restore on the custodian tends the standby's chain as it
   tended the primary's. It answers the standby's sentinel for its word
@@ -764,7 +784,7 @@ moves.
 
 | Field | Meaning |
 | - | - |
-| `status`, `error` | `restored`, `declined` or `failed`, and for `failed` why. `integrity[restore_failed]` is the standby's own word that its restore failed, with its reason after it — a bundle that did not open, a required gate that could not be run; nothing was started there (§2). `operational[restore_in_progress]` is the last answer before `-confirm-wait` ran out. On a custodian also `not_completed` — its decision ran out its life with no restore confirmed; `error` says what it was last waiting for, and the command goes on — and `stopped`, when it was stopped while its decision is open (§5) |
+| `status`, `error` | `restored`, `declined` or `failed`, and for `failed` why. `integrity[restore_failed]` is the standby's own word that its restore failed, with its reason after it — a bundle that did not open, a required gate that could not be run; nothing was started there (§2). `operational[restore_in_progress]` is the last answer before `-confirm-wait` ran out. On a custodian also `not_completed` — its decision ran out its life with no restore confirmed; `error` says what it was last waiting for, and the command goes on — `stopped`, when it was stopped while its decision is open (§5) — and `followed`: it released nothing of the generation restored and follows the others by their words (§5, under a policy that names custodians), with `continued` and no restore of its own |
 | `trigger.kind`, `trigger.at` | `compromise-report` (when the sentinel detected it), `heartbeat-timeout` (the last heartbeat) or `stopped-overdue` (the stop that was not lifted in time), by the primary's clock |
 | `trigger.primary_measurement_hex` | what the trigger record's TEE report attests, under a pinning policy |
 | `ignored` | records that did not count: unsigned, foreign, or — under a pinning policy — without the primary chip's report |
@@ -775,7 +795,7 @@ moves.
 | `release.policy_version` | `…;failover=<serial>;revocation=<serial>` |
 | `restore.gate` | the standby's gate verdict, signed by its TEE |
 | `timing` | `detect_seconds`, `release_seconds`, `restore_seconds`, `gate_seconds`, `failover_seconds`, `rto_seconds`, `rpo_seconds` |
-| `continued` | the generation with which the standby continued the chain: its sentinel, the measurement its record was attested at, the generation, its bundle and its parent's, `sealed_after_restore_seconds` by the standby's clock, and `set_aside` — what the standby's outbox held as that generation and did not count |
+| `continued` | the generation with which the standby continued the chain: its sentinel, the measurement its record was attested at, the generation, its bundle and its parent's, `sealed_after_restore_seconds` by the standby's clock, and `set_aside` — what the standby's outbox held as that generation and did not count; on a custodian that follows the others, `followed_by` — the custodians whose words it went by, each with the digest of the word |
 | `standby_trigger` | a trigger on the standby after the failover and the decision recorded for it (`declined`); its `primary_measurement_hex` is the standby's, the primary by then |
 | `custody` | on a custodian: its `index`, the policy's `threshold` and number of `custodians`; `taken_up` — this run went on with a decision it found open on its log; `released` — the keys this run released its share of; `share_used` — whether its share was among those the key was assembled from (with every custodian alive one of them is told `false`: a key needs only `threshold` shares, and the restore is confirmed all the same); `releases` and `refused` — what the standby's receipt names; `stepped_back` — the generations the standby stepped back from, the newest first, each with the custodians that refused it and why: what was sealed after the generation restored is not in the restore. A run that was started again and released nothing reports under `release` the release of its log that the restore was confirmed by, and no `trigger` or `timing` of its own |
 | `resumed` | this run took the failover up from the audit log; the trigger, the release and the timing are those of the run that carried it out — kept when `-report` names the file that run wrote, absent otherwise |

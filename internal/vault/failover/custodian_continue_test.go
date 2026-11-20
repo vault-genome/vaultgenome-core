@@ -46,8 +46,9 @@ func (q *quorum) turning(side *standbySide) {
 // goesOn starts the standby's own sentinel on the restored tree, the
 // bundle it was restored from as its parent, the standby's TEE vouching
 // for every record: it deals every key to the policy's custodians, each
-// share to the key its custodian's word names, as words gives them.
-func (q *quorum) goesOn(side *standbySide, restored, parentBundle string, words sentinel.WordSource) (canaryPath string) {
+// share to the key its custodian's word names, as words gives them. edit,
+// when given, changes how it is told to deal before it starts.
+func (q *quorum) goesOn(side *standbySide, restored, parentBundle string, words sentinel.WordSource, edit ...func(*sentinel.CustodyConfig)) (canaryPath string) {
 	q.t.Helper()
 	parent, err := bundle.Identify(parentBundle)
 	must(q.t, err)
@@ -56,6 +57,9 @@ func (q *quorum) goesOn(side *standbySide, restored, parentBundle string, words 
 	custody, err := q.pol.SentinelCustody(q.verifiers)
 	must(q.t, err)
 	custody.Ask, custody.AskEvery = words, 5*time.Millisecond
+	for _, e := range edit {
+		e(custody)
+	}
 	sn, err := sentinel.New(sentinel.Config{
 		Source: dirSource{restored}, Outbox: side.outbox, Key: side.key, Parent: &parent, Custody: custody,
 		Attestor: side.chip, AttestorKind: tee.ProviderSimulated,

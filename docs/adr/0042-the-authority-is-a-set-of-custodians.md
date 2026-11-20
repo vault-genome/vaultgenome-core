@@ -682,6 +682,42 @@ published work this record names where it uses it.
     declined on the record, since one policy serial still performs one
     failover.
 
+    A custodian that released nothing of the generation restored follows
+    the others. Its share did not open, or it refused the generation and
+    the others did not: it confirmed no restore, and a confirmation is of
+    a release. It is not left with a primary that is gone. Beside the
+    shares of the record that continues the chain stand the words of the
+    custodians that carried the failover out: the standby's sentinel
+    sealed nothing before it held the words of k of them, and a
+    custodian addresses a word to that sentinel only after a restore it
+    confirmed. The custodian holds the record as the others did — the
+    key the policy names for the standby's sentinel, the report of the
+    standby's chip, the dealing to the policy's custodians. It holds the
+    record's parent to a generation of the primary's chain whose record
+    it holds in its own copy of the outbox, under the primary's chip
+    when the policy pins it. And it holds the words: of no fewer
+    custodians than the threshold, each the word of the custodian the
+    policy names in that place — its signing key, its chip — given under
+    this policy and no other, addressed to the standby's sentinel, and
+    offering the key the record deals that custodian's share to. Then it
+    records the chain, once, with the custodians whose words it went by
+    in place of a decision of its own (`CHAIN_CONTINUED` with
+    `followed_by`); a decision of its own that is open is closed on the
+    record first. From there it is as the others: it decides nothing
+    more under that policy, answers the standby's sentinel for its word,
+    and takes its shares from the next generation on — the one it
+    followed by was dealt before its word. What it found of its own
+    share stays on its record. It looks for such a chain before it
+    decides, while a decision of its own is open, and beside its watch:
+    a custodian that still sees the primary follows all the same, since
+    k custodians that have gone leave no k behind (decision 7). What it
+    could not find out — a file not read, the maker of a chip not
+    answering — is nothing to follow yet, and it looks again. The models
+    of part seven, continued, are of these checks, each with the
+    alternative that drops it; a standby whose chip and sentinel key are
+    both the attacker's is their bound (under "What it assumes, and its
+    limits").
+
 ### Functions that need more than one party (NIST SP 800-152 FR 6.98–6.99)
 
 | Function | Parties | Why fewer cannot |
@@ -844,11 +880,20 @@ Where it does not rest on a standard, said plainly:
 - **A custodian that released nothing of the generation restored.** Its
   own share did not check, or it refused the generation and the others
   did not. It confirms no restore: a confirmation is of a release, and
-  it has none of that key. Its decision runs out, and while it sees the
-  primary silent it decides again. The failover is complete without it
-  — the key needed k custodians, and they confirmed — and that
-  custodian is the operator's to look at: its record says why it
-  released nothing.
+  it has none of that key. It follows the others by their words
+  (decision 11), and the chain has it back from the generation sealed
+  after its own word: its share of the standby's first generation went
+  to its escrow key of the policy, which it may have destroyed, and
+  that one generation rests on the shares of the others. What it goes
+  by is the standby's record and the custodians' words, and a word does
+  not say which restore its custodian confirmed. A standby whose chip
+  and sentinel key are both the attacker's can therefore show it a
+  record of its own making, on another generation of the primary's
+  chain than the one restored. Such a standby holds what was restored
+  there in any case, and it does not lead the custodian before k
+  custodians of the policy have each addressed it a word, which each
+  does only after a restore it confirmed. The custodian's record says
+  why it released nothing, and whose words it went by.
 - **The reserve.** Losses one after another are survived for as long as
   the policy's reserve lasts; when it is used up the operator signs a
   policy with more.
@@ -1065,6 +1110,7 @@ released by two signatures, the restore EXACT — needs nothing else.
 | 9b | The life of a custodian's decision, and of a share at the standby (decisions 5 and 6): the policy says how long a decision is open; a custodian that is started again goes on with the decision on its own log; one that runs out is closed on the record, and the custodian watches again; a token of shares says how long its decision stays open, and the standby keeps the share no longer; a receipt is confirmed by the release the share came by, when that release is of the same alarm | ProVerif, the life of a decision: three models, nine verdicts (`formal/README.md`, part four), written before the code; package tests; `test/integration`; the kit's `alone`, with its second act |
 | 9c | The standby steps back (decision 6): a custodian's refusal under its signing key, bound to its handshake; on the refusals of n − k + 1 custodians the standby names the generation before; its receipt names what it stepped back from | ProVerif, the step back: four models, thirty-two verdicts (`formal/README.md`, part four), written before the code; package tests; `test/integration`; the kit's `quarantine` |
 | 9d | The sentinel's last word, as the standby names it (decision 6): the standby's answer to a handshake names, under its chip's quote, the words of the sentinel's that its copy holds; a custodian takes the word named and no other, and a word it could not read is no finding | ProVerif, the last word: six models, thirty-six verdicts (`formal/README.md`, part four), written before the code; package tests; `test/integration`; the kit's `word` |
+| 9e | A custodian that released nothing of the generation restored follows the others (decision 11): by the record that continues the chain and, beside its shares, the words of k custodians of the policy addressed to the standby's sentinel; it records the chain once, with whose words it went by, and decides nothing more under that policy | ProVerif, the custodian that follows: nine models, seventy-two verdicts (`formal/README.md`, part seven, continued), written before the code; package tests; `test/integration` |
 | 10 | ProVerif: the replacement — an attacker's machine does not become a custodian; one custodian does not change the set; an old share with a new one opens nothing | `make formal-check` |
 | 11 | The replacement: heartbeats, loss, re-dealing, the certificate | package tests; every interleaving and every crash point for three custodians keeps k valid shares of one sharing with working custodians; ten losses in a row |
 | 12 | On the release binaries: a replacement, a second loss after it, the refusals | `test/integration` |
@@ -1162,12 +1208,13 @@ released by two signatures, the restore EXACT — needs nothing else.
     the bound that is left, a word kept from the standby as well (under
     "What it assumes, and its limits").
 21. A custodian that released nothing of the generation restored
-    confirms no restore, and decides again while it sees the primary
-    silent. Letting it confirm the others' restore by the sentinel's
-    record alone — the sharing, the bundle, the releases of k custodians
-    of the policy — would spend the policy for it and have it go on
-    with the standby's chain; it is a confirmation without a release of
-    its own, and is not done here.
+    follows the others (decision 11): what it holds the record and the
+    words to; that a word counts only under the policy in force and to
+    the standby's sentinel; that it follows also while it still sees the
+    primary; and the bound — a word does not say which restore its
+    custodian confirmed, so a standby that is the attacker's altogether
+    names the parent. A field of the word for the restore confirmed
+    would close that, and changes what a custodian signs.
 
 ## References
 

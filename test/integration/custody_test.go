@@ -1979,3 +1979,245 @@ func TestLiveCustody_ACopyBehindTheLastWordTakesItAsTheStandbyNamesIt(t *testing
 		t.Fatalf("the standby stepped back:\n%s", log)
 	}
 }
+
+// All three custodians live, and the share of one of them does not open.
+// The two others give the key, the standby restores and goes on by itself:
+// its own sentinel deals what training makes there by the words of those
+// two. The third released nothing, and so confirmed no restore — and it
+// follows the two (ADR 0042, decision 11): on the record that continues
+// the chain and the words of the two beside its shares it records, once,
+// that the standby's chain goes on, answers the standby's sentinel for
+// its word, and holds its share of the next generation sealed there. It
+// decides nothing more under that policy, and what it found of its own
+// share stays on its record.
+func TestLiveCustody_ACustodianThatReleasedNothingFollowsTheOthers(t *testing.T) {
+	r := newCustodyRigWith(t, "30s", custodyRigOptions{goesOn: true, life: "8s"})
+	own := r.goesOn
+	r.attacked(t)
+
+	// Custodian two's copy of the primary's outbox: the records and the
+	// shares, and in the newest shares its own envelope replaced.
+	spoiled := t.TempDir()
+	entries, err := os.ReadDir(r.outbox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".genome") || strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(r.outbox, e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if e.Name() == "gen-000001.genome.shares" {
+			var doc map[string]any
+			if err := json.Unmarshal(raw, &doc); err != nil {
+				t.Fatal(err)
+			}
+			shares := doc["shares"].([]any)
+			shares[1].(map[string]any)["ciphertext"] = shares[0].(map[string]any)["ciphertext"]
+			if raw, err = json.Marshal(doc); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(spoiled, e.Name()), raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.custodians[1].outbox = spoiled
+
+	reports := make([]string, 3)
+	procs := make([]*proc, 3)
+	for i := range procs {
+		reports[i] = filepath.Join(t.TempDir(), fmt.Sprintf("report-%d.json", i+1))
+		procs[i] = r.failover(t, i+1, reports[i], "")
+	}
+	// The two whose shares check restore, and each records the chain the
+	// standby continues.
+	var first failoverReport
+	for _, i := range []int{0, 2} {
+		p := procs[i]
+		waitFor(t, jobTimeout, fmt.Sprintf("the chain the standby continues, on custodian %d's report", i+1), func() bool {
+			select {
+			case <-p.exited:
+				t.Fatalf("%s exited before the standby went on\n%s", p.name, p.log.String())
+			default:
+			}
+			rep, ok := peekReport(reports[i])
+			if ok && rep.Continued != nil {
+				first = rep
+			}
+			return ok && rep.Continued != nil
+		})
+		if first.Status != "restored" || first.Genome == nil || first.Genome.Generation != 1 || first.Continued.Generation != 2 {
+			t.Fatalf("%s: report %+v\n%s", p.name, first, p.log.String())
+		}
+	}
+	// The third found its share wanting, and said so.
+	waitFor(t, 30*time.Second, "custodian 2 to find that its share does not check", func() bool {
+		return strings.Contains(procs[1].log.String(), "this custodian's share does not check")
+	})
+
+	// Generation 2 was dealt before it followed: by the words of the two.
+	for _, i := range []int{1, 3} {
+		if d := r.dealtIn(t, own.outbox, 2, i); d.tag == r.custodians[i-1].escrowTag || !d.word {
+			t.Fatalf("generation 2, share %d was dealt to %+v; custodian %d's escrow key of the policy is %s", i, d, i, r.custodians[i-1].escrowTag)
+		}
+	}
+	if d := r.dealtIn(t, own.outbox, 2, 2); d.word {
+		t.Fatalf("generation 2, share 2 was dealt by a word of custodian 2, which had confirmed nothing: %+v", d)
+	}
+
+	// Training goes on, and the generation sealed now is dealt by three
+	// words: the third custodian's is among them.
+	waitFor(t, jobTimeout, "custodian 2 to answer the standby's sentinel for its word", func() bool {
+		select {
+		case <-procs[1].exited:
+			t.Fatalf("%s exited: a custodian that follows goes on\n%s", procs[1].name, procs[1].log.String())
+		default:
+		}
+		h, ok := heartbeatIn(t, own.outbox)
+		return ok && h.Custody != nil && len(h.Custody.Holders) == 3 && h.Custody.Holders[1].Word > 0
+	})
+	tree := filepath.Join(r.restored, first.Genome.KeyID, "adapter", "adapter_model.safetensors")
+	if err := os.WriteFile(tree, []byte("lora weights, epoch 4, trained on the standby"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r.waitHeldIn(t, own.outbox, 3, 1, 2, 3)
+	if d := r.dealtIn(t, own.outbox, 3, 2); d.tag == r.custodians[1].escrowTag || !d.word {
+		t.Fatalf("generation 3, share 2 was dealt to %+v, not to a key a word of custodian 2 offers", d)
+	}
+
+	// On the third custodian's own record: its fault, one record of the
+	// chain it follows, and no decision taken after that.
+	kinds := r.custodians[1].kindsOn(t)
+	if kinds["CHAIN_CONTINUED"] != 1 || kinds["CUSTODY_FAULT"] < 1 || kinds["KEY_RELEASE_AUTHORIZED"] != 0 {
+		t.Fatalf("custodian 2's log: %v\n%s", kinds, procs[1].log.String())
+	}
+	decided := kinds["FAILOVER_DECIDED"]
+	time.Sleep(10 * time.Second) // longer than a decision of this policy lives
+	if again := r.custodians[1].kindsOn(t); again["FAILOVER_DECIDED"] != decided || again["CHAIN_CONTINUED"] != 1 {
+		t.Fatalf("custodian 2 decided again after it followed: %v, then %v", kinds, again)
+	}
+	// Started again, it reads from its own log that it follows the others,
+	// and goes on from there: nothing is decided, nothing recorded twice.
+	if _, killed := procs[1].stop(); killed {
+		t.Fatal("sagvd failover (custodian 2) ignored SIGTERM")
+	}
+	if code := exitCode(procs[1]); code != 0 {
+		t.Fatalf("custodian 2 exited %d on SIGTERM, want 0\n%s", code, procs[1].log.String())
+	}
+	procs[1] = r.failover(t, 2, reports[1], "")
+	waitFor(t, 30*time.Second, "custodian 2, started again, watching the standby", func() bool {
+		rep, ok := peekReport(reports[1])
+		return ok && rep.Resumed && rep.Status == "followed" && rep.Continued != nil && strings.Contains(procs[1].log.String(), `"state":"watching"`)
+	})
+	if again := r.custodians[1].kindsOn(t); again["FAILOVER_DECIDED"] != decided || again["CHAIN_CONTINUED"] != 1 {
+		t.Fatalf("custodian 2, started again, recorded something of the failover anew: %v", again)
+	}
+	for i, p := range procs {
+		if took, killed := p.stop(); killed {
+			t.Fatalf("sagvd failover (custodian %d) ignored SIGTERM for %s", i+1, took)
+		}
+		if ok, _ := r.custodians[i].auditVerify(t); !ok {
+			t.Fatalf("custodian %d's audit log does not verify", i+1)
+		}
+	}
+}
+
+// A custodian that sees no trigger follows all the same (ADR 0042,
+// decision 11). Custodian two's copy of the primary's outbox stopped
+// before the sentinel's report: by what it holds the sentinel is watching,
+// and its silence is not yet a minute old. The two others fail over on
+// the report, and the standby goes on. Custodian two has decided nothing,
+// and beside its watch it finds the chain it can follow: the record, and
+// the words of the two. It follows them with no decision on its record.
+func TestLiveCustody_ACustodianThatSeesNoTriggerFollowsTheOthers(t *testing.T) {
+	r := newCustodyRigWith(t, "60s", custodyRigOptions{goesOn: true})
+	own := r.goesOn
+	primary := r.sentinel(t)
+	waitFor(t, 20*time.Second, "generation 0", func() bool { return r.records(t) >= 1 })
+	if err := os.WriteFile(filepath.Join(r.state, "adapter", "adapter_model.safetensors"), []byte("lora weights, epoch 2"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 20*time.Second, "generation 1", func() bool { return r.records(t) >= 2 })
+	waitFor(t, 20*time.Second, "a heartbeat that names generation 1", func() bool {
+		h, ok := r.heartbeat(t)
+		return ok && h.Last != nil && h.Last.Generation == 1
+	})
+	// Custodian two's copy is taken now, while the sentinel watches: the
+	// records, the shares and the heartbeat. Nothing later reaches it.
+	stale := t.TempDir()
+	entries, err := os.ReadDir(r.outbox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".genome") || strings.HasPrefix(e.Name(), ".") || e.Name() == "compromise.json" {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(r.outbox, e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(stale, e.Name()), raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.custodians[1].outbox = stale
+	writeSecret(t, r.canary, []byte("read by an intruder"))
+	if code := exitCode(primary); code != 3 {
+		t.Fatalf("sentinel exited %d, want 3 (compromised)\n%s", code, primary.log.String())
+	}
+
+	reports := make([]string, 3)
+	procs := make([]*proc, 3)
+	for i := range procs {
+		reports[i] = filepath.Join(t.TempDir(), fmt.Sprintf("report-%d.json", i+1))
+		procs[i] = r.failover(t, i+1, reports[i], "")
+	}
+	for _, i := range []int{0, 2} {
+		p := procs[i]
+		waitFor(t, jobTimeout, fmt.Sprintf("the chain the standby continues, on custodian %d's report", i+1), func() bool {
+			select {
+			case <-p.exited:
+				t.Fatalf("%s exited before the standby went on\n%s", p.name, p.log.String())
+			default:
+			}
+			rep, ok := peekReport(reports[i])
+			return ok && rep.Status == "restored" && rep.Continued != nil
+		})
+	}
+	// Custodian two follows them: its report says so, and whose words it
+	// went by are on its log.
+	waitFor(t, 30*time.Second, "custodian 2 to follow the others", func() bool {
+		select {
+		case <-procs[1].exited:
+			t.Fatalf("%s exited: a custodian that follows goes on\n%s", procs[1].name, procs[1].log.String())
+		default:
+		}
+		rep, ok := peekReport(reports[1])
+		return ok && rep.Status == "followed" && rep.Continued != nil
+	})
+	if log := procs[1].log.String(); !strings.Contains(log, "follows the others") || strings.Contains(log, "failover triggered") || strings.Contains(log, "failover decided") {
+		t.Fatalf("custodian 2 followed on a trigger, or did not say that it follows:\n%s", log)
+	}
+	waitFor(t, 30*time.Second, "custodian 2 to answer the standby's sentinel for its word", func() bool {
+		h, ok := heartbeatIn(t, own.outbox)
+		return ok && h.Custody != nil && len(h.Custody.Holders) == 3 && h.Custody.Holders[1].Word > 0
+	})
+	for i, p := range procs {
+		if took, killed := p.stop(); killed {
+			t.Fatalf("sagvd failover (custodian %d) ignored SIGTERM for %s", i+1, took)
+		}
+		if code := exitCode(p); code != 0 {
+			t.Fatalf("custodian %d exited %d on SIGTERM, want 0\n%s", i+1, code, p.log.String())
+		}
+	}
+	// No decision of its own, no release, and one record of the chain.
+	kinds := r.custodians[1].kindsOn(t)
+	if kinds["FAILOVER_DECIDED"] != 0 || kinds["KEY_RELEASE_AUTHORIZED"] != 0 || kinds["KEY_RELEASE_DENIED"] != 0 || kinds["CHAIN_CONTINUED"] != 1 {
+		t.Fatalf("custodian 2's log: %v\n%s", kinds, procs[1].log.String())
+	}
+}

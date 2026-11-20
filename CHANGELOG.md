@@ -290,6 +290,28 @@ given release can still open.
   words, and a custodian of this build does not take it: custodians and
   the standby move together. What is left is said in the ADR: a word
   kept from the standby as well is one nobody can go by.
+- **A custodian that released nothing of the generation restored follows
+  the others** (ADR 0042, decision 11; step 9e). A custodian went on
+  with the standby's chain only from a restore it had confirmed, and
+  only one that released a share confirms. One whose share did not
+  open, or that refused the generation the others released, stayed
+  with a primary that was gone: its decision ran out, it decided
+  again, and the chain that went on had two custodians of three. Now
+  it looks, in its copy of the standby's outbox, for the record that
+  continues the chain — under the standby sentinel's key and chip, on
+  a generation of the primary's chain whose record it holds itself —
+  with the words of as many custodians as the threshold beside its
+  shares: each under this policy, under its custodian's signing key
+  and chip, addressed to the standby's sentinel, which a custodian
+  does only after a restore it confirmed. Then it records the chain
+  once, with whose words it went by (`CHAIN_CONTINUED` with
+  `followed_by`), closes a decision of its own that was open, and
+  reports `"status": "followed"`; it decides nothing more under
+  that policy, answers the standby's sentinel for its word, and holds
+  a share from the next generation sealed. It follows also while it
+  still sees the primary. What is left is said in the ADR: its share
+  of the standby's first generation was dealt before its word, and a
+  standby that is the attacker's altogether names the parent.
 - **A custodian that released nothing follows the others, modelled
   before it is built** (ADR 0042, decision 11; step 9e): nine models,
   seventy-two verdicts (`formal/README.md`, part seven, continued). A
