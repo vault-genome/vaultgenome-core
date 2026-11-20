@@ -16,12 +16,14 @@ and the sentinel's last word as the standby names it (six) — the
 word of a custodian, by which each of its shares goes to a key of its own (eight models, and
 three of a word under the operator's next policy), the word of the standby, by which a custodian
 destroys no key the standby could still need (six models), and the chain a standby continues
-under custodians, as each of them records it (eleven models): seventy-two models, 474 recorded
-verdicts (`results/proverif-20261120T044426Z.txt`; the runs of 2026-10-22 over the first three
+under custodians, as each of them records it (eleven models) and as a custodian that released
+nothing follows it (nine): eighty-one models, 546 recorded
+verdicts (`results/proverif-20261120T061122Z.txt`; the runs of 2026-10-22 over the first three
 parts, which claim C45 names, of 2026-11-18 14:55Z, 17:55Z and 19:39Z over the first four, five
 and six, of 2026-11-19 14:12Z over the seven, 15:17Z with the word under the next policy and
-17:57Z with the life of a decision and the step back are kept beside it, and their 185, 265,
-305, 330, 385, 397 and 438 verdicts are in the new run line for line).
+17:57Z with the life of a decision and the step back, and of 2026-11-20 04:44Z with the sentinel's
+last word are kept beside it, and their 185, 265, 305, 330, 385, 397, 438 and 474 verdicts are
+in the new run line for line).
 
 ## The key release: what is modelled, and where it is in the code
 
@@ -748,6 +750,86 @@ parent ties a continuation to the failover a custodian carried out: unchecked, a
 under the standby sentinel's key is recorded as the continuation
 (`continued-parent-not-checked.pv`, K3). And the new key is as secret as part four's: one
 custodian in the attacker's hands learns nothing of it, two learn it.
+
+## A custodian that released nothing follows the others: what is modelled, and where it is in ADR 0042
+
+Part seven, continued. These nine models were written before the code they describe (ADR 0042,
+step 9e of its implementation).
+
+A custodian goes on with the standby's chain from a restore it confirmed itself, and only a
+custodian that released a share confirms one: its confirmation is the standby's receipt held to
+its own release. One whose share did not open, or that refused the generation the two others
+released, confirmed nothing. Before this part it stayed with a primary that was gone, and the
+chain that went on had two custodians of three. What it can go by is in the standby's chain
+already: the standby's sentinel seals nothing until it holds the words of as many custodians as
+the threshold, and a custodian addresses a word to that sentinel only after a restore it
+confirmed. So the third custodian holds the record that continues the chain as the two did,
+holds its parent to a generation of the primary's chain whose record it holds itself, and holds
+the words of two custodians of the policy that stand beside the record's shares — and follows.
+
+| In the model | In ADR 0042 |
+|---|---|
+| The policy names the primary's sentinel and chip, the standby's chip and its own sentinel, and the three custodians: their signing keys, and the chip their words are held to | `failover.Policy`: `custody.custodians` beside `standby.sentinel` (decisions 7 and 11) |
+| Custodians one and two carry the failover out: the trigger and the generation under the primary sentinel's key and chip, a release under the custodian's signing key, and the standby's receipt of that restore under the standby's chip (`Confirmed`). Only then does each address a word to the standby's sentinel; before any failover each gave one to the primary's sentinel | decisions 5 and 6, and parts four and five; a custodian's keeper of the standby's chain is started from a restore its own log confirms (decision 11) |
+| The standby restores from the releases of those two, and its sentinel seals the generation after the one restored only once it holds their two words: each of the two shares to the key its custodian's word offers, the third to that custodian's escrow key of the policy | `sentinel.CustodyConfig.WordsBeforeFirstSeal`, the threshold for a sentinel that goes on after a failover (decision 11) |
+| Custodian three, which confirmed nothing, follows when: the record is under the key the policy names for the standby's sentinel and under the standby chip's report; its parent is a generation of the primary's chain whose record it holds; and beside its shares stand the words of custodians one and two — each under this policy, under its custodian's signing key and chip, addressed to the standby's sentinel, offering the key the record deals that custodian's share to (`FollowedBy`) | decision 11, as step 9e builds it; until then the limit "A custodian that released nothing of the generation restored" and question 21 |
+
+Abstractions, beside those of part seven. Custodians one and two carry the failover out and
+custodian three follows: the roles are the same for any two and the third. The failover ends at
+the standby's receipt, which stands for the restore; the shares of the generation restored, and
+that it is dealt to the policy's custodians, are part four's. A word offers one key and says
+nothing of what its custodian holds (part five). The primary's chain has two generations, and
+the compromise report names the second. One continuation.
+
+| | Query | Reads |
+|---|---|---|
+| **G2** | `attacker(kg2)` | the key of the generation the standby's sentinel sealed stays secret |
+| **F1** | `FollowedBy(j, ser, g, p, cm) ⇒ PolicyIssued(ser)` | the follower follows under a policy the operator issued |
+| **F2** | `FollowedBy(j, ser, g, p, cm) ⇒ StandbySealed(g, p, cm)` | what it follows is a generation the standby's sentinel sealed on its chip: that generation, on that parent, under that commitment |
+| **F6** | `FollowedBy(j, ser, g, p, cm) ⇒ PrimarySealed(p)` | the parent is a generation the primary's sentinel sealed |
+| **F3** | `FollowedBy(j, ser, g, p, cm) ⇒ Confirmed(one, ser, p1) ∧ Confirmed(two, ser, p2)` | custodians one and two each confirmed a restore under that policy |
+| **F4** | `FollowedBy(j, ser, g, p, cm) ⇒ Confirmed(one, ser, p) ∧ Confirmed(two, ser, p)` | ... the restore of that parent |
+| **F5** | `FollowedBy(j, ser, g, p, cm) ⇒ Confirmed(two, ser, p2)` | custodian two confirmed a restore under that policy |
+| **L** | `Went(ok)` unreachable — expected false | the follower follows, so the other verdicts are not true of an empty model |
+
+## The verdicts: the models of the custodian that follows
+
+| model | what changes | G2 | F1 | F2 | F6 | F3 | F4 | F5 | L |
+|---|---|---|---|---|---|---|---|---|---|
+| `follows-base.pv` | the follower's checks as they are | true | true | true | true | true | true | true | false |
+| `follows-standby-seed-leaked.pv` | the standby sentinel's seed has leaked and is used off the chip | true | true | true | true | true | true | true | false |
+| `follows-tee-key-leaked.pv` | the chips' attestation key has leaked | true | true | true | true | true | true | true | false |
+| `follows-standby-compromised.pv` | the standby is the attacker's: its sentinel's seed, and its chip's quotes at its measurement | true | true | **false** | true | true | **false** | true | false |
+| `follows-standby-compromised-words-not-asked.pv` | the same, and the follower takes the record alone (the alternative this part refuses) | true | true | false | true | **false** | false | **false** | false |
+| `follows-standby-compromised-addressee-not-asked.pv` | the same, and a word counts whichever sentinel it is addressed to (the alternative this part refuses) | true | true | false | true | **false** | false | **false** | false |
+| `follows-standby-compromised-parent-not-checked.pv` | the same, and the follower does not hold the record's parent to a generation of the primary's it holds (the alternative this part refuses) | true | true | false | **false** | true | false | true | false |
+| `follows-standby-and-one-custodian-compromised.pv` | the standby and custodian one are the attacker's: fewer custodians than the threshold | true | true | false | true | false (below) | false | true | false |
+| `follows-standby-and-one-custodian-compromised-one-word.pv` | the same, and one custodian's word is enough (the alternative this part refuses) | true | true | false | true | false | false | **false** | false |
+
+What they say. With the standby as the policy pins it, the follower follows one thing: the
+generation the standby's sentinel sealed on its chip, on the bundle that custodians one and two
+each confirmed the restore of, under a policy the operator issued (the first row). The seed of
+the standby's sentinel, stolen and used off the chip, changes nothing, and neither does the
+chips' key in the attacker's hands: the record needs the seed and the chip together, and the
+words need the custodians' signing keys.
+
+A standby that is the attacker's altogether — the seed, and the chip's quotes at the pinned
+measurement — can show the follower a record its sentinel never sealed (F2), on another
+generation of the primary's chain than the one that was restored (F4). That is the bound of
+this part, and it is the standby's, not the follower's: such a standby holds whatever was
+restored there, and the chain it makes is on a machine that is the attacker's already. What it
+cannot do is lead the follower alone. Two custodians of the policy each confirmed a restore
+under that policy before the follower moved (F3), and the parent is still a generation the
+primary's sentinel sealed (F6). Each of the follower's checks is what holds one of those: take
+the words away, or count a word addressed to another sentinel — every custodian gives the
+primary's sentinel such words before any failover — and the same standby leads the follower
+with no custodian having confirmed anything (F3 and F5 fall); leave the parent unchecked and it
+names a parent nobody sealed (F6 falls).
+
+The last two rows are the threshold. With the standby and one custodian in the attacker's
+hands, F3 is false because custodian one is the attacker — its word counts, as its share
+does — and the follower still does not move until custodian two, which is not, has confirmed a
+restore (F5). Ask for one word in place of two, and it moves on the attacker's word alone.
 
 ## Reproduce
 

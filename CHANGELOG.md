@@ -290,6 +290,29 @@ given release can still open.
   words, and a custodian of this build does not take it: custodians and
   the standby move together. What is left is said in the ADR: a word
   kept from the standby as well is one nobody can go by.
+- **A custodian that released nothing follows the others, modelled
+  before it is built** (ADR 0042, decision 11; step 9e): nine models,
+  seventy-two verdicts (`formal/README.md`, part seven, continued). A
+  custodian went on with the standby's chain only from a restore it had
+  confirmed, and only one that released a share confirms: a custodian
+  whose share did not open, or that refused what the two others
+  released, stayed with a primary that was gone, and the chain that went
+  on had two custodians of three. In the models it holds the record that
+  continues the chain as the two did, holds its parent to a generation
+  of the primary's chain whose record it holds, and holds the words of
+  two custodians of the policy that stand beside the record's shares,
+  each addressed to the standby's sentinel — which a custodian gives
+  only after a restore it confirmed. With the standby as the policy pins
+  it, the follower follows the generation the standby's sentinel sealed
+  on the bundle those two confirmed the restore of, and nothing else. A
+  standby that is the attacker's altogether can show it another record,
+  and is the bound: it leads the follower nowhere before two custodians
+  of the policy have each confirmed a restore. Each check has a model
+  without it — no word asked, a word to any sentinel, the parent not
+  held, one word in place of two — and each falls. The recorded run
+  (`formal/results/proverif-20261120T061122Z.txt`) is of eighty-one
+  models and 546 verdicts; the 474 of the seventy-two models before are
+  in it line for line. The code is the next change.
 - **The sentinel's last word, as the standby names it, modelled before
   it is built** (ADR 0042, decision 6; step 9d): six more models and
   thirty-six verdicts (`formal/README.md`, part four; the recorded run
