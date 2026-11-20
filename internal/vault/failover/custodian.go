@@ -426,8 +426,14 @@ func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Re
 					follow = false
 				case shared_errors.Is(err, shared_errors.CategoryOperational):
 					// The standby could not be reached, or holds nothing whole
-					// yet, or moved on between the handshake and the token.
+					// yet, or moved on between the handshake and the token; or
+					// this custodian could not hold the generation to its
+					// checks — a record, or the word of the sentinel's the
+					// standby named, did not come. Nothing is said of the
+					// generation, and whoever runs this custodian reads here
+					// what it waits for.
 					last, wait = err, min(2*wait, 30*time.Second)
+					e.log.Warn("no share released, and no word on the generation: this custodian comes again", slog.String("reason", err.Error()), slog.Duration("in", wait))
 				case errors.As(err, new(*kms.NotVouched)):
 					// Not this custodian's generation to release, and the
 					// standby has its word on it; it comes again when the

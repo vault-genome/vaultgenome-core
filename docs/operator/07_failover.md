@@ -589,7 +589,9 @@ its copy holds — its latest heartbeat and its report of a compromise, by
 file and digest — and a custodian whose own copy is behind takes the word
 named, and no other. A word it was named and could not read is no reason
 to refuse: it records that it could not hold the generation to its checks
-(`KEY_RELEASE_DENIED`), releases nothing, and comes again. A stop that has reached all but `threshold − 1` of the
+(`KEY_RELEASE_DENIED`), releases nothing, and comes again; each time, its
+log says what it waits for (`no share released, and no word on the
+generation: this custodian comes again`, with the reason). A stop that has reached all but `threshold − 1` of the
 custodians stops every release (§7).
 
 **The standby steps back.** A custodian that finds the generation named

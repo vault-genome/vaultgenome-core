@@ -74,10 +74,15 @@ func (q *quorum) cameAgain(which ...int) bool {
 
 // nothingSaid holds that, so far, none of the custodians named has refused
 // the generation whose key is kid — on its own record or at the standby —
-// and that the standby has restored nothing.
+// and that the standby has restored nothing. And that each has said, in
+// its log, why it released nothing: whoever runs it reads there that the
+// word the standby named could not be had, and that it comes again.
 func (q *quorum) nothingSaid(kid string, which ...int) {
 	q.t.Helper()
 	for _, i := range which {
+		if log := q.custodians[i-1].log.String(); !strings.Contains(log, "no share released") || !strings.Contains(log, "comes again") || !strings.Contains(log, "of the sentinel's") {
+			q.t.Errorf("custodian %d's log does not say that it released nothing for want of the word the standby named, and comes again:\n%s", i, log)
+		}
 		recorded, err := kms.RecordedRefusals(q.custodians[i-1].audit.Events())
 		must(q.t, err)
 		if len(recorded) != 0 || q.counts(kid, i) {

@@ -254,6 +254,16 @@ given release can still open.
   earlier release refuses a v4 policy. Not closed here, and said in the
   ADR: an authority that is started when the outbox holds only a word
   that does not count has seen no heartbeat, and waits for a first one.
+- **A custodian that releases nothing, and has no word on the generation,
+  says in its log what it waits for.** What it could not find out — the
+  standby not reached, a record or the sentinel's word the standby named
+  not had, the maker of a chip not answering — it put on its audit record
+  (`KEY_RELEASE_DENIED`) and came again, up to every thirty seconds, and
+  its log said nothing meanwhile: whoever ran it saw a decision, and then
+  silence. Each such attempt is now a line of its log, with the reason:
+  `no share released, and no word on the generation: this custodian comes
+  again`. Found by the first run of the built programs with the path to
+  the standby closed for the sentinel's words.
 - **A custodian whose copy of the outbox is behind the sentinel's last
   word takes that word as the standby names it, under the standby's
   chip** (ADR 0042, decision 6; step 9d). A custodian vouches for

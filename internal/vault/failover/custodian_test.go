@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -160,6 +161,26 @@ type custodian struct {
 	// kept from one executor of the custodian to the next, as a host's
 	// source of IDs gives none twice.
 	made map[string]*prefixIDs
+	// log is what this custodian's executors said in their log.
+	log logged
+}
+
+// logged is a log a test reads while what writes it runs.
+type logged struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *logged) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *logged) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
 }
 
 func (c *custodian) ids(prefix string) *prefixIDs {
@@ -342,6 +363,7 @@ func (q *quorum) config(i int, edit func(*Config)) Config {
 		Policy: q.pol, Outbox: c.outbox, Coordinator: coord, Audit: c.audit, Events: c.audit.Events,
 		IDs: c.ids(string(c.kid) + "-d"), Clock: q.clock, Poll: 20 * time.Millisecond,
 		Standby: c.transport, Custodian: &CustodianKeys{Keys: q.store(c), Verifiers: q.verifiers},
+		Log: slog.New(slog.NewTextHandler(&c.log, nil)),
 	}
 	if q.chip != nil {
 		cfg.Primary = tee.NewSimulatedVerifier(q.chip.PublicKey(), q.chip.Measurement())
