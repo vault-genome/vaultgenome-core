@@ -616,6 +616,17 @@ func writeFile(dir, name string, data []byte, exclusive bool) error {
 	return syncDir(dir)
 }
 
+// WriteFile and Wipe are how this store writes a file and destroys one,
+// for the stores that keep a custodian's other secrets beside its keys
+// (internal/vault/redeal/kept): one way of doing either, in one place.
+func WriteFile(dir, name string, data []byte, exclusive bool) error {
+	return writeFile(dir, name, data, exclusive)
+}
+
+// Wipe overwrites the file at path and removes it; a file that is not
+// there is not an error.
+func Wipe(path string) error { return wipe(path) }
+
 // overwrite replaces the bytes of the file at path with zeros, in place,
 // and syncs it. A file that is not there is not an error: the
 // destruction it belongs to got further than this.

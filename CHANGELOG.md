@@ -400,6 +400,29 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **What a machine keeps of a re-dealing, where a restart finds it**
+  (ADR 0042, decision 8; step 11; `internal/vault/redeal/kept`). A
+  directory of the machine alone, with one in it for each re-dealing,
+  named by the re-dealing's ID. The keys it offered: one for a dealer at
+  a time, made when the dealer first asks, sealed to the machine's TEE
+  and seen to open there before it is named; destroyed — the record of
+  its public half first, then the file — when what was dealt to it is
+  joined or it is given up in an accusation, and the next is another
+  key. What was said, as it came: the dealings, the acceptances, the
+  records in force, the accusations, each under its maker's place and
+  its digest; nothing is taken on the word of a file's name. And what is
+  secret and the machine's own: the sub-shares it dealt itself, sealed
+  at their dealing, and its shares of the new sharings, sealed at their
+  key and their sharing — a share only when it checks against the
+  commitments it lies with, when it is kept and again when it is read.
+  The store holds the rule that a custodian deals its share of a
+  generation once in a re-dealing: a dealing of its own that names a
+  generation an earlier one named is refused, and so is a second dealing
+  of no generation. A destruction that a restart interrupted is finished
+  when the re-dealing is opened again, and the sub-shares of a dealing
+  whose statement was never written are wiped: that dealing never left.
+  Seventy-three rules of the store have each a break that a test
+  catches. Nothing uses the store yet.
 - **A sub-share that does not check: the accusation, and who it shows
   wrong** (ADR 0042, decision 8; step 11;
   `internal/vault/redeal/statement`). A member that is dealt a sub-share
