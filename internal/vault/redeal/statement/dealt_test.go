@@ -49,7 +49,16 @@ type replacement struct {
 
 func newReplacement(t *testing.T) *replacement {
 	t.Helper()
-	x := &replacement{t: t, policy: strings.Repeat("ab", 32), members: map[uint32]*machine{}, offered: map[[2]uint32]*escrow.PrivateKey{}, raws: map[[2]uint32][]byte{}}
+	profile, err := kms.ParseProfile("")
+	require.NoError(t, err)
+	return newReplacementUnder(t, profile.Writes())
+}
+
+// newReplacementUnder is the re-dealing with every escrow key, and every
+// key offered, under one KEM suite.
+func newReplacementUnder(t *testing.T, suite kms.Suite) *replacement {
+	t.Helper()
+	x := &replacement{suite: suite, t: t, policy: strings.Repeat("ab", 32), members: map[uint32]*machine{}, offered: map[[2]uint32]*escrow.PrivateKey{}, raws: map[[2]uint32][]byte{}}
 	x.lost = newMachine(t, "custodian-1", 1, "custodian-v1")
 	x.members[1] = newMachine(t, "reserve-1", 1, "custodian-v1")
 	x.members[2] = newMachine(t, "custodian-2", 2, "custodian-v1")
@@ -58,9 +67,6 @@ func newReplacement(t *testing.T) *replacement {
 		From: []Seat{{1, "custodian-1"}, {2, "custodian-2"}, {3, "custodian-3"}},
 		To:   []Seat{{1, "reserve-1"}, {2, "custodian-2"}, {3, "custodian-3"}}}
 	require.NoError(t, x.r.Validate())
-	suite, err := kms.ParseProfile("")
-	require.NoError(t, err)
-	x.suite = suite.Writes()
 	for g := uint64(4); g <= 5; g++ {
 		dek := make([]byte, 32)
 		_, err := rand.Read(dek)
@@ -77,7 +83,7 @@ func newReplacement(t *testing.T) *replacement {
 			if member == dealer {
 				continue
 			}
-			key, err := escrow.GenerateKey(suite.Writes())
+			key, err := escrow.GenerateKey(suite)
 			require.NoError(t, err)
 			x.offered[[2]uint32{member, dealer}] = key
 		}

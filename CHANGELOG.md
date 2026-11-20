@@ -400,6 +400,34 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **A sub-share that does not check: the accusation, and who it shows
+  wrong** (ADR 0042, decision 8; step 11;
+  `internal/vault/redeal/statement`). A member that is dealt a sub-share
+  which does not open, or does not check, says so in one statement
+  (`vault-genome/custody-accusation/v1`): the dealing, by its digest,
+  and the private half of the key of its offer in that dealing, given
+  up, under its signing key and its chip's report. Whoever holds the
+  dealing and the accusation judges from the two as they came
+  (`Dispute.Judge`): it takes each as its maker's, opens with that key
+  the envelope the dealing carries for the accuser in every generation,
+  and holds each sub-share to the dealer's commitments and to the
+  sharing the dealing replaces. An envelope that does not open, a
+  sub-share that does not check, and a dealing that shows its dealer
+  wrong by itself name the dealer; when everything opens and checks, the
+  accuser. Nobody is named when a statement is not its maker's or cannot
+  be checked here and now, when the accusation is of another dealing or
+  gives up another key than that of the accuser's offer, or when whoever
+  judges does not hold the commitments of a sharing the dealing
+  replaces. The key decides nothing by being given: under ML-KEM a
+  member can give up a key that names its offer's public half and is
+  another key — the second half of the seed is not in the public half —,
+  and it opens what the offered key opens; a test says so. Thirty rules
+  of the accusation and of the judgment have each a break that a test
+  catches. The models of part eight (`accuse-*`) name the accuser when
+  the sub-share checks, the dealer when it does not or the envelope does
+  not open, and nobody otherwise; the code does the same, and adds the
+  dealing that is wrong by itself. Nothing sends, records or acts on a
+  verdict yet.
 - **What one process cannot check, it holds against nobody** (ADR 0042,
   decision 8; step 11; `internal/genome/escrow`,
   `internal/vault/redeal/statement`). Whether a sub-share's envelope
