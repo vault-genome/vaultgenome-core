@@ -337,6 +337,22 @@ given release can still open.
   by the record, to the hour of NIST SP 800-152 (PF 10.1). The dry run
   passes in both layouts; the record was spoiled in sixty ways, and each
   is caught.
+- **The kit loses its custodian before the primary does its part**
+  (`scripts/hardware-test/authority-quorum`). The custodian that is lost
+  with the primary was told so at the moment the primary was, and went
+  when its machine's power did, a few seconds later. In the run where
+  the primary's sentinel is killed and started again, the sentinel's
+  report is out within those seconds, and a custodian acts on a report
+  at once. On real servers on 20 November the custodian that was to be
+  lost was still running when the report came: it decided and released
+  its share, as a custodian should, and the record held three releases
+  where the run is of two (51 checks held, 3 did not). The product was
+  right; the run did not order its own events. Now that custodian's
+  `sagvd failover` is killed first and its record leaves, the primary
+  waits for that record before its own part, in every run, and two new
+  checks hold the order to the primary's own record. Where the
+  primary's power goes, thirty seconds of silence stood between the
+  loss and any decision, and what those runs show is unchanged.
 - **The kit's run of the sentinel armed again kills the custodians and
   starts them again** (`scripts/hardware-test/authority-quorum`, mode
   `rearmed`; ADR 0042, step 9g). While the sentinel speaks on, on the

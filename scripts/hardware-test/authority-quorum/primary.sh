@@ -274,6 +274,17 @@ put_str progress/primary-ready "three generations sealed and held"
 
 step "wait to be lost"
 await handoff/lose-now "$VG_H/lose-now" 7200 || { echo "never told to be lost"; false; }
+# The custodians that are lost with this machine go first: each kills its
+# sagvd failover and sends its record, and this machine does its part only
+# when those records are in. What happens here next — the power going, or
+# the sentinel's report, which a custodian acts on within seconds — then
+# finds none of them deciding.
+get handoff/lost-with-the-primary "$VG_H/lost-list" || : > "$VG_H/lost-list"
+read -r LOST_WITH < "$VG_H/lost-list" || true   # one line of indices, or none
+for i in ${LOST_WITH:-}; do
+  await "out/custodian-$i/LOST" "$VG_H/lost-custodian-$i" 600 || { echo "custodian $i, to be lost with this machine, did not send its record"; false; }
+  note "custodian $i is gone: its record is in at $(date -u +%H:%M:%SZ)"
+done
 if [ "$VG_MODE" = restart ] || [ "$VG_MODE" = rearmed ]; then
   # This machine is not lost. The custodian that is lost in every run is
   # lost at this moment all the same: it waits for this word.

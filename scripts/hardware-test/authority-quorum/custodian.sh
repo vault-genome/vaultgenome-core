@@ -21,7 +21,11 @@
 #     own share to the standby.
 #
 # The custodians named in handoff/lost-with-the-primary are lost with the
-# primary, at the same moment, the same way: no shutdown.
+# primary, the same way: no shutdown. Such a custodian's sagvd failover is
+# killed first, and its record leaves; the primary waits for that record
+# before its own part, so that whatever its sentinel says or stops saying
+# then finds that custodian deciding nothing. The power of both machines
+# goes at the primary's word.
 #
 # Before any of that it holds its own chip to the release's verifier
 # (lib.sh, admit): a host whose chip firmware is below AMD's floor ends
@@ -555,6 +559,18 @@ PY
   fi
   if [ "$LOSE" = no ] && get handoff/lose-now "$VG_H/lose-now" && is_lost_with_the_primary; then
     LOSE=yes
+    # This custodian is lost with the primary. Its sagvd failover goes
+    # first, killed: from here it decides nothing and releases nothing,
+    # whatever the primary's sentinel says next. Then its record leaves,
+    # and the primary, which waits for that record, does its own part only
+    # after it. The power of this machine goes on the primary's word.
+    kill -KILL "$FAILOVER" 2>/dev/null; wait "$FAILOVER" 2>/dev/null
+    if kill -0 "$FAILOVER" 2>/dev/null; then
+      note "sagvd failover is still running after SIGKILL"
+      finish FAILED
+      exit 1
+    fi
+    note "sagvd failover killed (SIGKILL) at $(date -u +%H:%M:%SZ): this custodian is lost with the primary"
     progress
     note "to be lost with the primary: $(cat "$VG_H/progress.txt" 2>/dev/null)"
     cp "$VG_H/failover.log" "$OUT/failover.log" 2>/dev/null
@@ -562,8 +578,7 @@ PY
     audit_out "$VG_H/xcc-audit.db" "$VG_H/audit.pem" "$KID-audit"
     certificates "$VG_H/vcek-cache" "$OUT/vcek-cache.txt"
     finish LOST   # the evidence leaves first: this machine gets no other chance
-  fi
-  if [ "$LOSE" = yes ] && get handoff/lost "$VG_H/lost"; then
+    await handoff/lost "$VG_H/lost" 900 || true
     lost
   fi
   sleep "$CYCLE"

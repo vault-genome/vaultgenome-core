@@ -188,8 +188,11 @@ workstation.
    before it.
 6. A holds generation 2 to the whole recipe by `replay` and **answers a
    question from it**. Then **A and R1 are lost at the same moment**: no
-   shutdown, the power goes. `run.sh` sees both dead in Google's API and
-   deletes them, on the record.
+   shutdown, the power goes. R1's `sagvd failover` is killed first and
+   R1's record leaves; A waits for that record before its own part, so
+   that nothing A's sentinel says or stops saying finds R1 still
+   deciding; then the power of both goes. `run.sh` sees both dead in
+   Google's API and deletes them, on the record.
 7. R2 and R3 each see the heartbeat stop, each decide, each verify the
    standby's chip and release **their own share** of generation 2. B checks
    each share against the commitments, assembles the key from the two, and
@@ -296,7 +299,10 @@ to `evidence/quarantine/<stamp>/`.
 
 In the two runs that follow the primary is not lost; its sentinel is taken
 down ([ADR 0043](../../../docs/adr/0043-the-sentinels-arming-is-on-the-record.md)).
-R1 is lost at that moment all the same, so that two custodians are left.
+R1 is lost at that moment all the same, so that two custodians are left:
+its `sagvd failover` killed and its record in before the sentinel is
+touched. A custodian acts on a sentinel's report within seconds, and one
+that was still running then would release its share with the others.
 
 `run.sh <project> restart` signs a policy with a compromise report as a
 trigger. Once the three generations are held, the primary's sentinel is

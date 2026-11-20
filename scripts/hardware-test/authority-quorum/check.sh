@@ -242,6 +242,18 @@ else
   [ "$(leg primary)" = DONE ] && ok "the primary sent its record and was lost" || bad "the primary did not finish its part ($(leg primary))"
 fi
 for i in $LOST; do [ "$(leg "custodian-$i")" = LOST ] && ok "custodian $i was lost with the primary" || bad "custodian $i was to be lost with the primary ($(leg "custodian-$i"))"; done
+# The order of the loss: the custodian's sagvd failover killed, its record
+# in, and only then the primary's own part — by the primary's own record.
+for i in $LOST; do
+  grep -q '^sagvd failover killed (SIGKILL) at ' "$(C "$i")/steps.txt" 2>/dev/null \
+    && ok "custodian $i: its sagvd failover was killed before its record left, so that it could decide nothing from there" \
+    || bad "the record of custodian $i does not say that its sagvd failover was killed before its record left"
+  GONE_AT="$(grep -n "^custodian $i is gone: its record is in at " "$P/steps.txt" 2>/dev/null | head -1 | cut -d: -f1)"
+  PART_AT="$(grep -nE '^== [0-9:]+ THE (PRIMARY IS LOST|SENTINEL IS KILLED|SENTINEL IS STOPPED)' "$P/steps.txt" 2>/dev/null | head -1 | cut -d: -f1)"
+  [ -n "$GONE_AT" ] && [ -n "$PART_AT" ] && [ "$GONE_AT" -lt "$PART_AT" ] \
+    && ok "the primary did its part only after the record of custodian $i was in: what its sentinel said, or stopped saying, found that custodian gone" \
+    || bad "the primary's record does not show the record of custodian $i in before the primary's own part (lines ${GONE_AT:-none} and ${PART_AT:-none})"
+done
 for i in $LEFT; do [ "$(leg "custodian-$i")" = DONE ] && ok "custodian $i finished" || bad "custodian $i did not finish ($(leg "custodian-$i"))"; done
 [ "$(leg standby)" = DONE ] && ok "the standby finished" || bad "the standby did not finish ($(leg standby))"
 NOT=""
