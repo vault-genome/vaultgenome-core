@@ -1267,11 +1267,20 @@ type CustodianHostConfig struct {
 	// under the custodian's signature and its chip's report, so no
 	// client certificate is asked for and client_cas is not read.
 	TLS TLSConfig `json:"tls,omitempty"`
+
+	// PeerCA is the CA bundle (PEM) under which this custodian verifies
+	// the endpoints of the other custodians when it asks them whether
+	// they are there (ADR 0042, decision 8): POST /v1/custody/question,
+	// at the endpoint the policy gives for each. The system's roots when
+	// empty. An answer is believed for the answering custodian's
+	// signature and its chip's report, not for the endpoint it came from;
+	// this custodian answers the others at its own listener.
+	PeerCA string `json:"peer_ca,omitempty"`
 }
 
 // Set reports whether the section says anything.
 func (c CustodianHostConfig) Set() bool {
-	return c.KeysDir != "" || c.ListenAddress != "" || c.TLS.Enabled
+	return c.KeysDir != "" || c.ListenAddress != "" || c.TLS.Enabled || c.PeerCA != ""
 }
 
 // OperatorStopConfig points at the operator's stop list and the public

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -250,6 +251,48 @@ func TestRun_AsksAtItsPaceUntilItIsStopped(t *testing.T) {
 	s.questions()
 	time.Sleep(lostAfter / 2)
 	require.Empty(t, s.questions())
+}
+
+// A host whose log is another's for a while says so with ErrLater: the
+// round is not kept waiting, it is said once and not as an error, and the
+// holding is recorded when the log is free.
+func TestRun_ALogThatIsNotFreeIsNoTrouble(t *testing.T) {
+	const lostAfter = 1200 * time.Millisecond
+	s := newSet(t, 3, 2)
+	said := &counted{said: map[string]int{}}
+	var later atomic.Int64
+	busy := atomic.Bool{}
+	busy.Store(true)
+	cfg := s.config(2)
+	cfg.Clock, cfg.LostAfter, cfg.Log = shared_time.NewSystemClock(), lostAfter, slog.New(said)
+	cfg.Acts = func(act func() error) error {
+		if busy.Load() {
+			later.Add(1)
+			return fmt.Errorf("%w: a failover has it", ErrLater)
+		}
+		return act()
+	}
+	h, err := New(cfg)
+	require.NoError(t, err)
+	s.machines[2].h = h
+	// Custodian 3 answers by the same clock, and custodian 1 is not there.
+	other := s.config(3)
+	other.Clock, other.LostAfter = shared_time.NewSystemClock(), lostAfter
+	s.machines[3].h, err = New(other)
+	require.NoError(t, err)
+	s.goes(1)
+	ctx, stop := context.WithCancel(context.Background())
+	var running sync.WaitGroup
+	running.Go(func() { h.Run(ctx) })
+	require.Eventually(t, func() bool { return later.Load() >= 3 }, 30*time.Second, 10*time.Millisecond)
+	require.Empty(t, s.lostTo(2))
+	require.Empty(t, s.machines[2].log.kinds())
+	require.Equal(t, 1, said.times("what this custodian hears of the others waits for its audit log to be free"))
+	require.Zero(t, said.times("this custodian could not record what it hears of the others; it will try again"))
+	busy.Store(false)
+	require.Eventually(t, func() bool { return len(s.lostTo(2)) == 1 }, 30*time.Second, 10*time.Millisecond)
+	stop()
+	running.Wait()
 }
 
 func TestNew_WhatIsRefused(t *testing.T) {

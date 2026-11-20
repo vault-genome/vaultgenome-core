@@ -432,7 +432,8 @@ releases its own share, and the standby assembles the key inside its TEE.
     "key_escrow_path": "/etc/sagvd/escrow.sealed",
     "custody": { "keys_dir": "/var/lib/sagvd/share-keys", "listen_address": "0.0.0.0:9446",
                  "tls": { "enabled": true, "server_cert": "/etc/sagvd/tls/custodian.crt",
-                          "server_key": "/etc/sagvd/tls/custodian.key" } }
+                          "server_key": "/etc/sagvd/tls/custodian.key" },
+                 "peer_ca": "/etc/sagvd/tls/custodians-ca.pem" }
   }
   ```
 
@@ -447,6 +448,30 @@ releases its own share, and the standby assembles the key inside its TEE.
   for as long as the command runs — through a failover too, with its
   word as it stood when the failover began — and its decision waits for
   no one who is connected there.
+
+  **The custodians hear each other** (ADR 0042, decision 8). At the same
+  listener a custodian answers the other custodians of its policy, and
+  it asks each of them, at the endpoint the policy gives:
+  `POST /v1/custody/question`, a question under the asker's signing key
+  with a number of its own. `peer_ca` is the CA bundle the others'
+  endpoints are verified under — the bundle the sentinel is given as
+  `--custodian-ca` serves — and the system's roots when it is absent. An
+  answer is taken for the answering custodian's signature, its chip's
+  report and the asker's number, not for the address it came from. A
+  custodian counts its own questions: when another has answered none of
+  them for longer than the policy's `--lost-after` (five minutes unless
+  the policy says otherwise), it records `CUSTODIAN_LOST`; when that one
+  answers again, `CUSTODIAN_HEARD`. A holding does not outlive the run
+  that made it: started again, the command records `CUSTODIAN_HEARD` for
+  what the run before held lost, and counts from its start. What it
+  could not ask, and an answer it could not check because the maker of a
+  chip was not reached, it does not count as the other's silence. While
+  a failover is carried out the audit log is the failover's: what the
+  custodian hears of the others meanwhile it records when the failover
+  has let the log go. Two custodians that hold the third lost are the
+  decision that it is; what follows from the decision is not in this
+  build yet (below), and until it is, `CUSTODIAN_LOST` of one custodian
+  on the logs of two others is the sign to replace it by hand.
 
   Between failovers the custodian takes each share the sentinel deals it,
   holds it to the seal record, records `KEY_SHARE_HELD`, and says in its
@@ -799,6 +824,18 @@ Six things about a custodian's keys are the operator's to decide:
   to the key that word names. That costs one generation too. Start the
   custodians under the new policy before the sentinel and it does not
   happen.
+- **A new policy reaches the custodians one after another, and they go
+  on hearing each other.** A custodian tells another that it is there
+  whatever policy that one is under, and says in its log when one
+  answers under another policy than its own. What it holds lost it says
+  only to a custodian under the same policy, so custodians under two
+  policies decide nothing together until they are under one.
+- **A custodian whose measurement changes is a lost custodian.** Its
+  keys were sealed at the measurement before and do not open at another
+  — its image was changed, or the cloud changed the firmware under it —
+  and the others do not hear it at a measurement the policy does not pin
+  for it: after `--lost-after` they hold it lost. It is replaced, by a
+  machine with keys of its own; it is not brought back.
 - **After a failover, sign the next policy.** Until a policy names the
   next standby, the custodians destroy no key of the generations sealed
   after the failover. That is right — there is no standby whose word a

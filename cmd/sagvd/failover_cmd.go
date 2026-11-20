@@ -295,7 +295,7 @@ func runFailoverCmd(ctx context.Context, args []string) (int, error) {
 			// does nothing.
 			host.tendingNow().leave()
 			open := false
-			out, err = run.onTheLog(false, func(ex *failover.Executor) error {
+			out, err = run.carryOut(func(ex *failover.Executor) error {
 				rep, open, runErr = ex.TakeUp(ctx, watcher.Observe)
 				return nil
 			})
@@ -323,7 +323,7 @@ func runFailoverCmd(ctx context.Context, args []string) (int, error) {
 			// A trigger fired, or the others have carried the failover out
 			// without this custodian: open the audit log again, verified end
 			// to end, and act on it.
-			out, err = run.onTheLog(false, func(ex *failover.Executor) error {
+			out, err = run.carryOut(func(ex *failover.Executor) error {
 				if follow {
 					var followed bool
 					if rep, followed, runErr = ex.FollowIfCarriedOut(); runErr == nil && !followed {
@@ -545,6 +545,22 @@ func (r *failoverRun) onTheLog(resumed bool, act func(*failover.Executor) error)
 		return failoverOutput{}, err
 	}
 	return failoverOutput{AuditChainLength: xcc.AuditChain.Len(), AuditTip: hex.EncodeToString(xcc.AuditChain.Tip()), StopSerial: xcc.StopSerial}, nil
+}
+
+// carryOut is onTheLog for the failover itself. On a custodian's host it
+// holds the floor for as long as the log is open — the life of its
+// decision at the most. The keeper has left its shares by then; the
+// custodian's hearing of the others goes on through a failover, and the
+// log is one handle's at a time (its file is locked while it is open):
+// what the custodian hears then it records when the failover has let the
+// log go, and does not wait at the file for it
+// (custodianHost.whenTheFloorIsFree).
+func (r *failoverRun) carryOut(act func(*failover.Executor) error) (failoverOutput, error) {
+	if r.host != nil {
+		r.host.floor.Lock()
+		defer r.host.floor.Unlock()
+	}
+	return r.onTheLog(false, act)
 }
 
 // afterTheFailover is onTheLog for what a run records once its failover is

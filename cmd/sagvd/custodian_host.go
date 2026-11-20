@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -24,13 +25,16 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/hearing"
 )
 
 // custodianHost is what `sagvd failover` is beside its watch when the
-// operator's policy names this host a custodian (ADR 0042, decisions 4
-// and 9): the keys its shares are encapsulated to, the keeper that takes
+// operator's policy names this host a custodian (ADR 0042, decisions 4,
+// 8 and 9): the keys its shares are encapsulated to, the keeper that takes
 // the shares a sentinel deals and destroys the keys the policy no longer
-// has it keep, and the listener a sentinel asks for its word.
+// has it keep, the listener a sentinel asks for its word, and its hearing
+// of the other custodians — it asks them whether they are there, at the
+// endpoints the policy gives, and answers them at that listener.
 //
 // It tends one chain at a time. Before a failover, the primary's: the
 // shares the primary's sentinel deals. After a failover whose restore was
@@ -50,9 +54,16 @@ type custodianHost struct {
 	served chan struct{}
 
 	// floor is held by whatever changes this custodian's log, its keys or
-	// its word, one thing at a time: an act of the keeper that tends, or
-	// what the run itself records after a failover.
+	// its word, one thing at a time: an act of the keeper that tends, a
+	// failover for as long as it is carried out, what the run records
+	// after it, or what this custodian records of the others.
 	floor sync.Mutex
+	// hearing is how this custodian hears the others (decision 8). It asks
+	// them from the moment it listens until it is closed — through a
+	// failover too — and hears stops that asking and waits for the round
+	// under way.
+	hearing *hearing.Hearing
+	hears   func()
 	// current is the tending whose word the custodian answers with; nil
 	// while there is none.
 	mu      sync.Mutex
@@ -144,10 +155,89 @@ func startCustodian(cfg Config, clock shared_time.Clock, mat *materials, pol fai
 	return h, nil
 }
 
-// newCustodianHost is a custodian's host that tends nothing yet and
-// answers nobody yet.
+// newCustodianHost is a custodian's host that tends nothing yet, answers
+// nobody yet and asks nobody yet.
 func newCustodianHost(cfg Config, clock shared_time.Clock, mat *materials, pol failover.Policy, custodianKeys failover.CustodianKeys, logger *slog.Logger) *custodianHost {
 	return &custodianHost{cfg: cfg, clock: clock, mat: mat, pol: pol, logger: logger, keys: custodianKeys, served: make(chan struct{})}
+}
+
+// errFloorTaken is what the hearing is told when this custodian's audit
+// log is another's for longer than a moment.
+var errFloorTaken = fmt.Errorf("%w: a failover is being carried out on it, and what this custodian hears of the others is recorded when the failover has let it go", hearing.ErrLater)
+
+// floorWait is how long the hearing waits for the floor: a second, and no
+// more than half the time between two of its rounds, so that waiting never
+// keeps it from asking at its pace. An act of the keeper is over in less;
+// a failover holds the floor for as long as its decision is open.
+func (h *custodianHost) floorWait() time.Duration {
+	return min(time.Second, h.hearing.Every()/2)
+}
+
+// whenTheFloorIsFree is the hearing's Acts. What this custodian records of
+// the others it records when nothing else has its log, and it does not
+// stand in line behind a failover: it goes on asking the others, and at a
+// later round records what it has heard by then.
+func (h *custodianHost) whenTheFloorIsFree(act func() error) error {
+	const look = 2 * time.Millisecond
+	for waited, wait := time.Duration(0), h.floorWait(); !h.floor.TryLock(); waited += look {
+		if waited >= wait {
+			return errFloorTaken
+		}
+		time.Sleep(look)
+	}
+	defer h.floor.Unlock()
+	return act()
+}
+
+// hear builds this custodian's hearing of the others (ADR 0042, decision
+// 8), and reads from its audit log what an earlier run held lost. The
+// set, the threshold and how long a silent custodian goes before it is
+// held lost are the policy's, and so is the pace: every custodian of a
+// policy asks and answers at one. The questions go to the endpoints the
+// policy gives, verified under crosscloud.custody.peer_ca. What it holds
+// lost goes on its audit log, when the floor is free.
+func (h *custodianHost) hear() error {
+	me, err := h.pol.CustodianFor(h.mat.EscrowPublic, h.mat.AuthoritySigningKeyID)
+	if err != nil {
+		return err
+	}
+	if me == nil {
+		return fmt.Errorf("failover: policy serial %d names no custodians: there is nobody for this host to hear", h.pol.Serial)
+	}
+	hc, err := h.pol.Hearing(*me, h.keys.Verifiers)
+	if err != nil {
+		return err
+	}
+	client, err := peerClient(h.cfg.CrossCloud.Custody)
+	if err != nil {
+		return err
+	}
+	kc := h.keeperConfig()
+	hc.Sign, hc.Chip, hc.ChipKind = kc.Sign, kc.Chip, kc.ChipKind
+	hc.Ask, hc.Clock, hc.Journal, hc.Acts, hc.Log = hearing.HTTP{Client: client}, h.clock, kc.Journal, h.whenTheFloorIsFree, h.logger
+	h.hearing, err = hearing.New(hc)
+	return err
+}
+
+// peerClient is the HTTP client this custodian asks the others with: the
+// system's roots, or the bundle crosscloud.custody.peer_ca names. It
+// shows no certificate of its own: a question is under its asker's
+// signature. How long an answer is waited for is the hearing's to say,
+// with each question.
+func peerClient(hc CustodianHostConfig) (*http.Client, error) {
+	transport := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13}, MaxIdleConnsPerHost: 2, IdleConnTimeout: 90 * time.Second}
+	if hc.PeerCA != "" {
+		pemBytes, err := os.ReadFile(hc.PeerCA)
+		if err != nil {
+			return nil, fmt.Errorf("failover: crosscloud.custody.peer_ca: %w", err)
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(pemBytes) {
+			return nil, fmt.Errorf("failover: crosscloud.custody.peer_ca: %s holds no certificate", hc.PeerCA)
+		}
+		transport.TLSClientConfig.RootCAs = pool
+	}
+	return &http.Client{Transport: transport}, nil
 }
 
 // keeperConfig is what every keeper of this host has: the policy, its
@@ -236,11 +326,17 @@ func (h *custodianHost) take(kc failover.KeeperConfig) error {
 	return nil
 }
 
-// listen starts answering for the custodian's word at the address its
-// configuration names.
+// listen starts answering at the address the custodian's configuration
+// names — a sentinel for its word, the other custodians' questions — and
+// starts asking the other custodians whether they are there. Nothing is
+// listened on when its hearing of them cannot be built.
 func (h *custodianHost) listen() error {
+	if err := h.hear(); err != nil {
+		return err
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+sentinel.WordPath, h.word)
+	mux.Handle("POST "+hearing.QuestionPath, h.hearing)
 	h.server = &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, MaxHeaderBytes: 8 << 10}
 	hc := h.cfg.CrossCloud.Custody
 	var err error
@@ -262,6 +358,18 @@ func (h *custodianHost) listen() error {
 			logger.Error("the custodian's listener stopped", slog.String("err", err.Error()))
 		}
 	}()
+	// It asks only once it answers: a custodian that hears the others and
+	// cannot be heard would be held lost by them while it holds none.
+	asking, stop := context.WithCancel(context.Background())
+	asked := make(chan struct{})
+	go func() {
+		defer close(asked)
+		h.hearing.Run(asking)
+	}()
+	h.hears = func() {
+		stop()
+		<-asked
+	}
 	return nil
 }
 
@@ -319,8 +427,11 @@ func (h *custodianHost) word(w http.ResponseWriter, _ *http.Request) {
 // Addr is the address the custodian answers at.
 func (h *custodianHost) Addr() string { return h.ln.Addr().String() }
 
-// Close stops answering.
+// Close stops asking the other custodians, and answering.
 func (h *custodianHost) Close() {
+	if h.hears != nil {
+		h.hears()
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	_ = h.server.Shutdown(ctx)

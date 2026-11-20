@@ -167,6 +167,11 @@ type custodyRigOptions struct {
 	// custodians down under the rig's policy (`acpctl failover issue
 	// --stopped-grace`); without end when empty.
 	grace string
+	// lostAfter is how long a custodian goes without an answer of another
+	// before it holds it lost under the rig's policy (`acpctl failover
+	// issue --lost-after`); five minutes, the policy's own default, when
+	// empty.
+	lostAfter string
 }
 
 // newCustodyRig provisions the five machines: the primary's state, key and
@@ -253,6 +258,9 @@ func newCustodyRigWith(t *testing.T, timeout string, o custodyRigOptions) *custo
 	}
 	if o.grace != "" {
 		issue = append(issue, "--stopped-grace", o.grace)
+	}
+	if o.lostAfter != "" {
+		issue = append(issue, "--lost-after", o.lostAfter)
 	}
 	for i := 1; i <= 3; i++ {
 		c := r.newCustodian(t, i, id)
@@ -2226,5 +2234,110 @@ func TestLiveCustody_ACustodianThatSeesNoTriggerFollowsTheOthers(t *testing.T) {
 	kinds := r.custodians[1].kindsOn(t)
 	if kinds["FAILOVER_DECIDED"] != 0 || kinds["KEY_RELEASE_AUTHORIZED"] != 0 || kinds["KEY_RELEASE_DENIED"] != 0 || kinds["CHAIN_CONTINUED"] != 1 {
 		t.Fatalf("custodian 2's log: %v\n%s", kinds, procs[1].log.String())
+	}
+}
+
+// heldLostOn is what a custodian's audit log says of whom it held lost and
+// whom no longer, in order: "lost 1 silence", "heard 1 answered".
+func (c *custodianHost) heldLostOn(t *testing.T) []string {
+	t.Helper()
+	var out []string
+	for _, e := range c.auditEvents(t) {
+		var p struct {
+			Index      uint32 `json:"index"`
+			Subject    uint32 `json:"subject"`
+			SubjectKey string `json:"subject_key"`
+			Ground     string `json:"ground"`
+		}
+		what := map[string]string{"CUSTODIAN_LOST": "lost", "CUSTODIAN_HEARD": "heard"}[e.Kind]
+		if what == "" {
+			continue
+		}
+		if err := json.Unmarshal(e.Payload, &p); err != nil {
+			t.Fatalf("custodian %d: %s: %v", c.index, e.Kind, err)
+		}
+		if int(p.Index) != c.index || p.SubjectKey == "" {
+			t.Fatalf("custodian %d: %s by custodian %d of %q", c.index, e.Kind, p.Index, p.SubjectKey)
+		}
+		out = append(out, fmt.Sprintf("%s %d %s", what, p.Subject, p.Ground))
+	}
+	return out
+}
+
+// The custodians hear each other, live (ADR 0042, decision 8): three
+// `sagvd failover` commands, each a custodian of the operator's policy,
+// which has them hold a custodian lost after three seconds without an
+// answer. For longer than that none holds another lost: each asks the
+// others at the endpoints the policy gives, and takes their answers under
+// their keys and their (simulated) chips. Custodian 1 is killed. The other
+// two record that they hold it lost — each by itself, on its own log —
+// and go on hearing each other. It is started again: both record that
+// they hear it, and it holds nobody lost itself. Every log verifies.
+func TestLiveCustody_ACustodianThatGoesSilentIsHeldLostByTheOthers(t *testing.T) {
+	r := newCustodyRigWith(t, "60s", custodyRigOptions{lostAfter: "3s"})
+	primary := r.sentinel(t)
+	defer primary.kill()
+	waitFor(t, 20*time.Second, "generation 0", func() bool { return r.records(t) >= 1 })
+	dir := t.TempDir()
+	procs := make([]*proc, 3)
+	for i := 1; i <= 3; i++ {
+		procs[i-1] = r.failover(t, i, filepath.Join(dir, fmt.Sprintf("report-%d.json", i)), "")
+	}
+	r.waitHeld(t, 0, 1, 2, 3)
+
+	// Twice the policy's three seconds: nobody holds anybody lost. (A
+	// custodian that was started before another says that the other did
+	// not answer, and then that it answers.)
+	time.Sleep(6 * time.Second)
+	for i, c := range r.custodians {
+		if said := c.heldLostOn(t); len(said) != 0 {
+			t.Fatalf("custodian %d holds a custodian lost though all three answer: %v\n%s", i+1, said, procs[i].log.String())
+		}
+		if log := procs[i].log.String(); strings.Count(log, `"msg":"this custodian hears a custodian"`) != 2 ||
+			strings.Contains(log, "this custodian holds a custodian lost") || strings.Contains(log, "could not record what it hears") {
+			t.Fatalf("custodian %d did not hear the two others:\n%s", i+1, log)
+		}
+	}
+
+	// Custodian 1 is killed.
+	procs[0].kill()
+	for _, i := range []int{2, 3} {
+		c := r.custodians[i-1]
+		waitFor(t, 30*time.Second, fmt.Sprintf("custodian %d to hold custodian 1 lost", i), func() bool { return len(c.heldLostOn(t)) == 1 })
+		if said := c.heldLostOn(t); said[0] != "lost 1 silence" {
+			t.Fatalf("custodian %d: %v", i, said)
+		}
+	}
+	// It is started again, over the log and the keys it has.
+	procs[0] = r.failover(t, 1, filepath.Join(dir, "report-1-again.json"), "")
+	for _, i := range []int{2, 3} {
+		c := r.custodians[i-1]
+		waitFor(t, 30*time.Second, fmt.Sprintf("custodian %d to hear custodian 1 again", i), func() bool { return len(c.heldLostOn(t)) == 2 })
+		if said := c.heldLostOn(t); said[1] != "heard 1 answered" {
+			t.Fatalf("custodian %d: %v", i, said)
+		}
+	}
+	// Twice the three seconds once more: the two that stayed heard each
+	// other all along, and custodian 1 hears both.
+	time.Sleep(6 * time.Second)
+	if log := procs[0].log.String(); strings.Count(log, `"msg":"this custodian hears a custodian"`) != 2 {
+		t.Fatalf("custodian 1, started again, did not hear the two others:\n%s", log)
+	}
+	want := [][]string{nil, {"lost 1 silence", "heard 1 answered"}, {"lost 1 silence", "heard 1 answered"}}
+	for i, c := range r.custodians {
+		if said := c.heldLostOn(t); !slices.Equal(said, want[i]) {
+			t.Fatalf("custodian %d's log says %v, want %v\n%s", i+1, said, want[i], procs[i].log.String())
+		}
+		if ok, _ := c.auditVerify(t); !ok {
+			t.Fatalf("custodian %d's audit log does not verify", i+1)
+		}
+	}
+	for _, i := range []int{2, 3} {
+		log := procs[i-1].log.String()
+		for _, line := range []string{`"msg":"this custodian holds a custodian lost"`, `"msg":"this custodian holds a custodian lost no longer"`} {
+			if strings.Count(log, line) != 1 {
+				t.Fatalf("custodian %d says %q %d times:\n%s", i, line, strings.Count(log, line), log)
+			}
+		}
 	}
 }

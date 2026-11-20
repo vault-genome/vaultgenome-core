@@ -336,6 +336,8 @@ func TestHearing_CustodiansUnderTwoPoliciesOfTheOperatorHearEachOther(t *testing
 	// once that it is under its own again, when that is so.
 	const another = "a custodian answers under another policy than this custodian's: they hear each other, and decide nothing together until they are under one"
 	require.Equal(t, 1, said.times(another))
+	// And once that it hears custodian 3, at its first answer.
+	require.Equal(t, 1, said.times("this custodian hears a custodian"))
 	s.start(1)
 	s.rounds(3, 2)
 	require.Equal(t, 1, said.times("a custodian answers under this custodian's policy"))

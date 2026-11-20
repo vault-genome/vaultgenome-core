@@ -124,7 +124,10 @@ type Config struct {
 	// the time of act: act reads what is on it and appends to it.
 	Journal func(act func(events []audit_event.AuditEvent, emit func(audit_event.Kind, []byte) error) error) error
 	// Acts runs what changes this custodian's log: one such thing at a
-	// time on its host. Nil runs act as it is.
+	// time on its host. Nil runs act as it is. A host whose log is not
+	// free now does not keep the round waiting: it returns an error that
+	// wraps ErrLater, and the record is made at a later round, on what the
+	// custodian has heard by then.
 	Acts func(act func() error) error
 	// Every is the time between two rounds of questions, and Timeout how
 	// long an answer is waited for; zero selects a sixth of LostAfter for
@@ -161,6 +164,12 @@ var (
 	// custodian lost.
 	ErrUndecided = errors.New("hearing: fewer custodians than the threshold hold that custodian lost")
 )
+
+// ErrLater is what a host's Acts returns when this custodian's audit log
+// is not free now — a failover is being carried out on it — and what the
+// custodian hears of the others is to be recorded at a later round. It is
+// no trouble of the log's: Run says it once, and not as an error.
+var ErrLater = errors.New("hearing: this custodian's audit log is not free now")
 
 // The grounds of a holding and of its end, as the audit log names them.
 const (
@@ -554,6 +563,7 @@ func (h *Hearing) count(p *peer, r result) bool {
 	who := slog.Uint64("of", uint64(p.m.Place))
 	switch r.how {
 	case heard:
+		first := p.heard.IsZero()
 		p.asked, p.heard = r.at, r.at
 		p.from, p.to, p.unanswered, p.why = time.Time{}, time.Time{}, 0, ""
 		if p.lost {
@@ -570,6 +580,9 @@ func (h *Hearing) count(p *peer, r result) bool {
 		switch {
 		case said != "" && p.said != said:
 			h.log.Warn("a custodian answers under another policy than this custodian's: they hear each other, and decide nothing together until they are under one", who, slog.String("its_policy", r.under))
+		case first:
+			// Said once for each custodian in a run: its first answer.
+			h.log.Info("this custodian hears a custodian", who)
 		case said == "" && strings.HasPrefix(p.said, "under "):
 			h.log.Info("a custodian answers under this custodian's policy", who)
 		case said == "" && p.said != "":
@@ -869,7 +882,11 @@ func (h *Hearing) Run(ctx context.Context) {
 			return
 		case err == nil:
 			trouble = ""
-		case err.Error() != trouble:
+		case err.Error() == trouble:
+		case errors.Is(err, ErrLater):
+			trouble = err.Error()
+			h.log.Info("what this custodian hears of the others waits for its audit log to be free", slog.String("why", trouble))
+		default:
 			trouble = err.Error()
 			h.log.Error("this custodian could not record what it hears of the others; it will try again", slog.String("err", trouble))
 		}

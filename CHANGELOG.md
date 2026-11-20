@@ -400,6 +400,28 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **`sagvd failover` as a custodian hears the other custodians, and
+  answers them** (ADR 0042, decision 8; step 11). At the listener where
+  it answers a sentinel for its word, a custodian now answers the other
+  custodians of its policy too (`POST /v1/custody/question`), and it
+  asks each of them, at the endpoint the policy gives, whether it is
+  there: from the moment it listens, through a failover, and after one.
+  `crosscloud.custody.peer_ca` names the CA bundle their endpoints are
+  verified under; the system's roots when it is absent. A custodian that
+  has had no answer of another for longer than the policy's
+  `--lost-after` records `CUSTODIAN_LOST`, and `CUSTODIAN_HEARD` when
+  that one answers again or when the command is started again. The pace
+  of the questions and of the answers is the policy's, with no setting
+  of its own: every custodian of a policy asks and answers at one. A
+  failover now holds the custodian's audit log as one thing among the
+  things that change it, for as long as it is carried out; what the
+  custodian hears of the others meanwhile is recorded when the failover
+  has let the log go, and is not kept waiting at the file. On the
+  release binaries: three custodians hear each other for twice the
+  policy's time and hold nobody lost; one is killed, and the two others
+  record that they hold it lost; it is started again, and both record
+  that they hear it (`test/integration`). Nothing follows from a loss
+  yet: the replacement is the rest of step 11.
 - **The custodians of a policy hear each other, and as many of them as
   the threshold decide that one is lost** (ADR 0042, decision 8; step
   11; `internal/vault/redeal/hearing`). Each custodian asks every other
@@ -427,7 +449,7 @@ given release can still open.
   names — and their verdicts are the ones they were
   (`formal/results/proverif-20261120T150510Z.txt`: 109 models, 724
   verdicts, each as recorded before). Sixty-four rules of the code have
-  each a break that a test catches. No program asks or answers yet.
+  each a break that a test catches.
 - **A failover policy says how long a custodian goes unheard before the
   others hold it lost** (ADR 0042, decisions 7 and 8; step 11):
   `custody.lost_seconds`, set by `acpctl failover issue --lost-after`,
