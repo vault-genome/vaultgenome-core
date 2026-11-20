@@ -22,12 +22,13 @@ under custodians, as each of them records it (eleven models) and as a custodian 
 nothing follows it (nine), and the replacement of a lost custodian by the rest — a custodian
 hears another (five models), who decides and which machine comes in (eight), the shares made
 anew (ten) and a sub-share that does not check (five): one hundred and nine models, 724 recorded
-verdicts (`results/proverif-20261120T114847Z.txt`; the runs of 2026-10-22 over the first three
+verdicts (`results/proverif-20261120T133517Z.txt`; the runs of 2026-10-22 over the first three
 parts, which claim C45 names, of 2026-11-18 14:55Z, 17:55Z and 19:39Z over the first four, five
 and six, of 2026-11-19 14:12Z over the seven, 15:17Z with the word under the next policy and
 17:57Z with the life of a decision and the step back, and of 2026-11-20 04:44Z with the sentinel's
-last word and 06:11Z with the custodian that follows are kept beside it, and their 185, 265,
-305, 330, 385, 397, 438, 474 and 546 verdicts are in the new run line for line).
+last word, 06:11Z with the custodian that follows and 11:48Z with the replacement, its
+acceptances then in an order, are kept beside it, and their 185, 265, 305, 330, 385, 397, 438,
+474, 546 and 724 verdicts are in the new run line for line).
 
 ## The key release: what is modelled, and where it is in the code
 
@@ -938,7 +939,7 @@ and so does an offer whose key its machine has since destroyed.
 | The sentinel's sharing of part four, with one thing more: `share(k, t, p, i)` and `commit(k, t, p)` name the sharing `p`, and the first commitment `e0(k, t)` is the same for every sharing of one key | decisions 1 to 3 |
 | Custodians two and three each deal their own share: commitments to a fresh dealing, and a sub-share for each of the two others in an envelope to the key that one offered for it, in one signed message | decision 8, *Re-dealing* |
 | A member checks each sub-share against the dealer's commitments and against the commitment to the dealer's share, which it computes from the commitments of the sharing being replaced; joins its sub-shares into its new share; computes the new commitments, and holds their first to the old first | decision 8, *Re-dealing*: the two checks, and "the key is the same and anyone can see that it is" |
-| The acceptance names both dealings by digest and the new commitments. The machine that comes in signs first; custodians two and three only with its acceptance in hand. A custodian puts its new share in force and destroys the old one when it holds the acceptances of all three | decision 8, *When the new shares stand* |
+| The acceptance names both dealings by digest and the new commitments, and binds nobody. A custodian puts its new share in force and destroys the old one when it holds the acceptances of all three | decision 8, *When the new shares stand* |
 | A member gives the standby every share of the generation it holds and has checked, each named by the commitments of its sharing. The standby takes two shares of one sharing from two different members, to a number of its own; holds each to the commitments named; and holds what it assembles to the first of those commitments. It takes the commitments from the members and holds nothing to the sentinel's record, as in part four | decision 8, *A failover during a replacement*; decision 6 (`crosscloud.Receiver`: shares count together only when their tokens name the same commitments) |
 | Three stages of one replacement: the old shares held and the dealing done; custodian two with its new share in force and the two others not yet; custodian three with its old share destroyed, and then taken whole | the order of decision 8 |
 | The lost machine's share is the attacker's from the start | NIST SP 800-152 §10.1: what a lost site held is treated as disclosed |
@@ -956,10 +957,13 @@ custodians two and three dealing: the roles are the same for any one lost and th
 
 One re-dealing. The tool does not count how many times a process that runs once takes a step,
 and with a dealer in the attacker's hands it would have custodian two accept two dealings of
-custodian three's. A `restriction` tells it what each process here does: a custodian accepts one
-new sharing of a sharing. The code has to hold to the same, also when the machine that was to
-come in never answers and the next of the reserve is taken; that is step 11's, shown there over
-every order of the messages, and not here.
+custodian three's. A `restriction` tells it what each process here does: in one re-dealing a
+custodian accepts one new sharing — a second, different dealing of one dealer in a re-dealing is
+that dealer's fault on the record. That of several re-dealings of one sharing at most one comes
+to stand, and that no key is lost on the way — the machine that was to come in never answers and
+the next of the reserve is taken; a renewal is under way when a custodian is lost — is the rule
+of putting in force (decision 8, *More than one re-dealing of a sharing*). It is not modelled
+here: `internal/vault/redeal` holds it and walks every order of acts.
 
 The stages are a scenario, as the spans of part four are: what each member holds in each stage
 is set by the model, and the verdicts say what follows from it. Renewal without a change of the

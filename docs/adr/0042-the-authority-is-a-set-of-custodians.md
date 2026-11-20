@@ -1,6 +1,6 @@
 # ADR 0042 — The authority is a set of custodians: a genome key in shares, released by two of them, and a lost custodian replaced by the rest
 
-- **Status:** Proposed (2026-11-18) — decided; of the steps under "Implementation", 1 to 8 are in the tree: the shares, the policy, the word a custodian gives the sentinel that it holds its share, the heartbeat that names what each holds, a key for each share and its destruction on the standby's word, the release by two custodians, the standby that checks and combines, and all of it on the release binaries. Of step 9 the kit is in the tree and has run as its dry run, the machines' own scripts on a workstation with a simulated TEE; the record of its runs on real chips is step 14's, in a pull request of its own. Of step 9a — a standby that goes on by itself under custodians (decision 11) — the models are in the tree (`formal/README.md`, part seven), and so are a custodian's record of the chain the standby continues, its keeper of the standby's generations (`internal/vault/failover`), and the commands that go on with them: `sagvd failover` as a custodian, after the restore and when it is started again, and `acpctl sentinel watch` as the standby's own sentinel, with their test on the release binaries (`test/integration`: the standby goes on, and the chain moves again under the next policy), and the kit's acceptance, in which the standby goes on (`scripts/hardware-test/authority-quorum`; in the tree as it runs in its dry run, its record on real chips is step 14's). Of step 9b — the life of a custodian's decision, and of a share at the standby (decisions 5 and 6) — the models (`formal/README.md`, part four) and the code are in the tree, with their test on the release binaries (`test/integration`: one custodian alone and then two; a custodian killed in the middle of a failover and started again), and the kit's mode for it (`alone`; in the tree as it runs in its dry run, its record on real chips is step 14's). Of step 9c — the standby steps back (decision 6) — the models and the code are in the tree, with their test on the release binaries (`test/integration`: under a quarantine the two custodians refuse the newest generation and the standby restores the one before), and the kit's mode for it (`quarantine`; in the tree as it runs in its dry run, its record on real chips is step 14's). Of step 9d — the sentinel's last word, as the standby names it (decision 6) — the models (`formal/README.md`, part four) and the code are in the tree, with their test on the release binaries (`test/integration`: two custodians whose copies end a generation before the sentinel's last word take that word as the standby names it), and the kit's mode for it (`word`; in the tree as it runs in its dry run, its record on real chips is step 14's). Of step 9e — a custodian that released nothing of the generation restored follows the others (decision 11) — the models (`formal/README.md`, part seven, continued) and the code are in the tree, with their tests on the release binaries (`test/integration`: a custodian whose share does not check, and one that sees no trigger, each follow the two that restored), and the kit's mode for it (`follows`: all three custodians alive, one with its share spoiled; in the tree as it runs in its dry run, its record on real chips is step 14's). Of step 9g — a custodian started again goes on from the sentinel's last word that it counted (decision 5) — the code is in the tree, with its tests on the release binaries (`test/integration`: custodians killed and started again while the sentinel speaks on an arming no policy names, with an older heartbeat put back, and while they watch the standby), and the kit's run of it: in the mode `rearmed` the two custodians are killed and started again while the sentinel speaks on the arming no policy names, and in every mode a custodian's record holds what it kept (in the tree as it runs in its dry run, its record on real chips is step 14's). Of step 10 — the replacement of a lost custodian (decision 8) — the models are in the tree (`formal/README.md`, part eight): a custodian hears another, who decides and which machine comes in, the shares made anew, and a sub-share that does not check. Of step 11, its code, the arithmetic is in the tree (`internal/genome/keyshare`: a holder deals its own share, a sub-share is held to its dealing, the commitments of the new sharing are computed and the sub-shares joined), with re-dealings in the vectors file that the second reader deals again; the rest of step 11, and steps 12 and 13, are not in the tree yet. This line changes with the steps
+- **Status:** Proposed (2026-11-18) — decided; of the steps under "Implementation", 1 to 8 are in the tree: the shares, the policy, the word a custodian gives the sentinel that it holds its share, the heartbeat that names what each holds, a key for each share and its destruction on the standby's word, the release by two custodians, the standby that checks and combines, and all of it on the release binaries. Of step 9 the kit is in the tree and has run as its dry run, the machines' own scripts on a workstation with a simulated TEE; the record of its runs on real chips is step 14's, in a pull request of its own. Of step 9a — a standby that goes on by itself under custodians (decision 11) — the models are in the tree (`formal/README.md`, part seven), and so are a custodian's record of the chain the standby continues, its keeper of the standby's generations (`internal/vault/failover`), and the commands that go on with them: `sagvd failover` as a custodian, after the restore and when it is started again, and `acpctl sentinel watch` as the standby's own sentinel, with their test on the release binaries (`test/integration`: the standby goes on, and the chain moves again under the next policy), and the kit's acceptance, in which the standby goes on (`scripts/hardware-test/authority-quorum`; in the tree as it runs in its dry run, its record on real chips is step 14's). Of step 9b — the life of a custodian's decision, and of a share at the standby (decisions 5 and 6) — the models (`formal/README.md`, part four) and the code are in the tree, with their test on the release binaries (`test/integration`: one custodian alone and then two; a custodian killed in the middle of a failover and started again), and the kit's mode for it (`alone`; in the tree as it runs in its dry run, its record on real chips is step 14's). Of step 9c — the standby steps back (decision 6) — the models and the code are in the tree, with their test on the release binaries (`test/integration`: under a quarantine the two custodians refuse the newest generation and the standby restores the one before), and the kit's mode for it (`quarantine`; in the tree as it runs in its dry run, its record on real chips is step 14's). Of step 9d — the sentinel's last word, as the standby names it (decision 6) — the models (`formal/README.md`, part four) and the code are in the tree, with their test on the release binaries (`test/integration`: two custodians whose copies end a generation before the sentinel's last word take that word as the standby names it), and the kit's mode for it (`word`; in the tree as it runs in its dry run, its record on real chips is step 14's). Of step 9e — a custodian that released nothing of the generation restored follows the others (decision 11) — the models (`formal/README.md`, part seven, continued) and the code are in the tree, with their tests on the release binaries (`test/integration`: a custodian whose share does not check, and one that sees no trigger, each follow the two that restored), and the kit's mode for it (`follows`: all three custodians alive, one with its share spoiled; in the tree as it runs in its dry run, its record on real chips is step 14's). Of step 9g — a custodian started again goes on from the sentinel's last word that it counted (decision 5) — the code is in the tree, with its tests on the release binaries (`test/integration`: custodians killed and started again while the sentinel speaks on an arming no policy names, with an older heartbeat put back, and while they watch the standby), and the kit's run of it: in the mode `rearmed` the two custodians are killed and started again while the sentinel speaks on the arming no policy names, and in every mode a custodian's record holds what it kept (in the tree as it runs in its dry run, its record on real chips is step 14's). Of step 10 — the replacement of a lost custodian (decision 8) — the models are in the tree (`formal/README.md`, part eight): a custodian hears another, who decides and which machine comes in, the shares made anew, and a sub-share that does not check. Of step 11, its code, the arithmetic is in the tree (`internal/genome/keyshare`: a holder deals its own share, a sub-share is held to its dealing, the commitments of the new sharing are computed and the sub-shares joined), with re-dealings in the vectors file that the second reader deals again; and so are the rules for more than one re-dealing of a sharing (`internal/vault/redeal`), walked over every order of acts; the rest of step 11, and steps 12 and 13, are not in the tree yet. This line changes with the steps
 - **Date:** 2026-11-18
 - **Deciders:** Serhii Nikolaichuk, Rodion Sorokin
 - **Extends:** ADR 0010 (the operator's stop), ADR 0011 (key escrow), ADR 0012 (the sentinel and the failover policy), ADR 0017 (the chip's word over every record), ADR 0029 and ADR 0030 (the KEM suites; the FIPS build), ADR 0032 (the protocols in ProVerif), ADR 0041 (a standby goes on by itself)
@@ -493,13 +493,16 @@ published work this record names where it uses it.
    such an offer, and only to that key. The custodians that stay offer
    each other keys the same way.
 
-   *Re-dealing.* For every generation they hold shares of, k custodians of
-   the old set each deal their own share to the members of the new set, by
-   two fresh polynomials of the new threshold whose values at zero are the
-   two halves of that share, each sub-share in an envelope to the key its
-   recipient offered for it, with commitments to the fresh coefficients,
-   in one signed message that names those offers (Desmedt and Jajodia
-   1997, §4). The commitment to an old share is not taken from the
+   *Re-dealing.* For every generation they hold shares of, the custodians
+   of the old set that stay — k of them at the least — each deal their own
+   share to the members of the new set, by two fresh polynomials of the
+   new threshold whose values at zero are the two halves of that share,
+   each sub-share in an envelope to the key its recipient offered for it,
+   with commitments to the fresh coefficients, in one signed message that
+   names those offers (Desmedt and Jajodia 1997, §4). A custodian deals
+   once in a re-dealing: a second, different dealing under its signature
+   in the same one is its fault on the record. The commitment to an old
+   share is not taken from the
    custodian that holds it: every party computes it from the commitments
    of the sharing being replaced. A member of the new set checks every
    sub-share it receives against the dealer's commitments and that
@@ -514,14 +517,33 @@ published work this record names where it uses it.
 
    *When the new shares stand.* A member that has checked signs an
    acceptance naming the dealing messages by digest and the commitments
-   of the new sharing. The machine that comes in signs first, and a
-   custodian of the old set only with that acceptance in hand: a
-   re-dealing to a machine that never answers binds no custodian. The
-   acceptances of all members of the new set are the certificate of the
-   new sharing. A member puts its new share in force, destroys its share
-   of the old sharing and records both only when it has seen that
-   certificate with its own acceptance in it; until then it keeps both.
-   A custodian accepts one re-dealing of a sharing.
+   of the new sharing. An acceptance says that its signer holds its share
+   of that sharing, checked, and binds nobody. The acceptances of all
+   members of the new set are the certificate of the new sharing. A
+   member puts its new share in force, destroys its share of the old
+   sharing and records both only when it has seen that certificate with
+   its own acceptance in it; until then it keeps both.
+
+   *More than one re-dealing of a sharing.* A sharing may be dealt anew
+   more than once before any re-dealing of it stands: to the next machine
+   of the reserve when the one that was to come in does not answer, or by
+   the same custodians, as a renewal, while one of them is being lost.
+   Each makes shares of another sharing of the same key, and custodians
+   that destroyed their old shares for two of them would leave the key
+   with nobody. The re-dealings of a sharing are in an order — a renewal
+   first, then the machines of the reserve in the operator's order — and
+   a custodian keeps to this: it puts a re-dealing in force on its
+   certificate unless it has dealt in a later one; then it does so only
+   when, for every later one it dealt in, it holds the signed record of
+   another dealer of that later one that it has put the earlier one in
+   force. Putting one in force, it destroys its share of the old sharing
+   and its shares of every other re-dealing of it. A re-dealing needs the
+   dealing of every one of its dealers, and the first of them to put an
+   earlier one in force had nobody to go behind: it did so before it
+   dealt in the later one, and, its share destroyed, never deals in it.
+   So among those who deal in the later of two re-dealings, at most one
+   comes to stand. No rule asks for a record to be absent, so the order
+   in which records arrive makes no custodian break one.
 
    *A failover during a replacement.* A custodian gives the standby every
    share of the generation that it holds and has checked, each named by
@@ -772,7 +794,7 @@ published work this record names where it uses it.
 |---|---|---|
 | Releasing a generation's key to a standby | k of n custodians, each by its own decision | k − 1 shares leave every key equally likely; the standby combines only k valid shares of one sharing from k custodians |
 | Holding a custodian lost | k custodians of the set in force | one record starts nothing |
-| Re-dealing: replacement or renewal | k custodians of the old set deal; every member of the new set accepts | fewer than k dealers do not determine a new share; without every acceptance nothing is put in force and nothing is destroyed |
+| Re-dealing: replacement or renewal | every custodian of the old set that stays deals, k at the least; every member of the new set accepts | fewer than k dealers do not determine a new share; without every acceptance nothing is put in force and nothing is destroyed |
 | Naming custodians, threshold and reserve; removing a custodian; the stop | the operator's signature | as today (ADR 0010, ADR 0012) |
 | Sealing and dealing a generation | the sentinel on the attested primary; after a failover, the standby's own on the attested standby (decision 11) | it is where the key is made and used |
 
@@ -889,8 +911,9 @@ Where it does not rest on a standard, said plainly:
 ## What it assumes, and its limits
 
 - **One custodian at a time.** With k of n, fewer than k custodians of one
-  sharing may be compromised, and a re-dealing needs k working custodians
-  of the old set and every member of the new one. With 2 of 3: one
+  sharing may be compromised, and a re-dealing needs every custodian of
+  the old set that stays, k at the least, and every member of the new
+  one. With 2 of 3: one
   custodian may be lost or compromised; from a loss until the certificate
   of the new sharing, both that remain must work correctly. Two lost at
   once is beyond 2 of 3: a larger set (the same formats, stage 5 of the
@@ -1161,7 +1184,7 @@ released by two signatures, the restore EXACT — needs nothing else.
 | 9e | A custodian that released nothing of the generation restored follows the others (decision 11): by the record that continues the chain and, beside its shares, the words of k custodians of the policy addressed to the standby's sentinel; it records the chain once, with whose words it went by, and decides nothing more under that policy | ProVerif, the custodian that follows: nine models, seventy-two verdicts (`formal/README.md`, part seven, continued), written before the code; package tests; `test/integration`; the kit's `follows` |
 | 9g | A custodian started again goes on from the sentinel's last word that it counted (decision 5; ADR 0012; closes the limit "The watch's memory" of ADR 0043): each heartbeat it counts is kept beside its audit log, as the sentinel signed it; started again, it holds the one kept to the policy as it holds any, counts the silence and the grace of a `stopped` from its start, and takes nothing older for the sentinel's word — of the primary's sentinel and, after a failover, of the standby's | package tests, each rule with a break that a test catches; `test/integration`; the kit's `rearmed`, in which the two custodians are killed and started again, and `word`. No model: the watch and its clock are outside the symbolic model (`formal/README.md`, part three) |
 | 10 | ProVerif: the replacement — an attacker's machine does not become a custodian; one custodian does not change the set; an old share with a new one opens nothing; the key is the same; a failover in the middle of a replacement assembles the key of the generation; a custodian destroys its old share only when every member holds its share of one new sharing; and whoever is named in a dispute is the one that is wrong | `make formal-check`: twenty-eight models, 178 verdicts (`formal/README.md`, part eight), written before the code |
-| 11 | The replacement: what the custodians hear of each other, the loss, the offers, the re-dealing, the acceptances and the certificate, the accusation | the arithmetic (`internal/genome/keyshare`): every k of a new set give the key, whichever holder is lost, for 2 of 3, 3 of 4 and 3 of 5; what an adversary of this record holds of a re-dealing leaves every key equally likely, exhaustively on small fields; recorded re-dealings that the second reader deals again (`tools/keyshare/reader.py`, in the `differential` workflow). The rest: package tests; every interleaving and every crash point for three custodians keeps k valid shares of one sharing with working custodians, and one re-dealing of a sharing accepted; ten losses in a row |
+| 11 | The replacement: what the custodians hear of each other, the loss, the offers, the re-dealing, the acceptances and the certificate, the accusation | the arithmetic (`internal/genome/keyshare`): every k of a new set give the key, whichever holder is lost, for 2 of 3, 3 of 4 and 3 of 5; what an adversary of this record holds of a re-dealing leaves every key equally likely, exhaustively on small fields; recorded re-dealings that the second reader deals again (`tools/keyshare/reader.py`, in the `differential` workflow). The rules for more than one re-dealing of a sharing (`internal/vault/redeal`): every order of acts in six deployments keeps k shares of one sharing with the custodians that work, lets no two dealers of a re-dealing put two in force, and leaves a re-dealing able to stand; fifteen rules of the code have each a break that the walk or a test catches. The rest: package tests; every crash point for three custodians; ten losses in a row |
 | 12 | On the release binaries: a replacement, a second loss after it, the refusals | `test/integration` |
 | 13 | The kit, part two: a custodian and the primary destroyed, the restore, the set made whole without a person, a second custodian destroyed, a release by the two that remain; first in one cloud, then in places without common administration | the kit's checks |
 
@@ -1177,15 +1200,19 @@ released by two signatures, the restore EXACT — needs nothing else.
 4. The rule of decision 6 for custodians whose copies of the outbox
    differ: the standby names the key, each custodian holds it to its own
    checks.
-5. The order of decision 8 — offer, deal, check, accept (the machine
-   that comes in first), certificate, in force, destroy — and what a
-   custodian that has accepted does before it sees the certificate: it
-   gives the standby both its shares, each named by its sharing, and
-   destroys nothing (the models of part eight). And what the models do
-   not show, because the tool does not count: that a custodian accepts
-   one re-dealing of a sharing, also when the machine that was to come
-   in never accepts and the next of the reserve is taken. That rule is
-   step 11's, with every order of the messages for three custodians.
+5. The order of decision 8 — offer, deal, check, accept, certificate, in
+   force, destroy — and what a custodian that has accepted does before it
+   sees the certificate: it gives the standby both its shares, each named
+   by its sharing, and destroys nothing (the models of part eight). And
+   the rule for more than one re-dealing of a sharing, which the models
+   do not show because the tool does not count: an acceptance binds
+   nobody, and a custodian that has dealt in a later re-dealing puts an
+   earlier one in force only behind another dealer of the later one.
+   `internal/vault/redeal` holds it, and walks every order of acts for
+   six deployments — two machines of the reserve and three, a renewal
+   under way when a custodian is lost or comes back, two replacements
+   that name different custodians lost, three of four — with the key
+   held at every state and a re-dealing able to stand from every state.
 6. `retain_generations`, two as its default, and the rule that nothing a
    failover could still choose under the policy's quarantine is destroyed.
 7. The sentence about the FIPS build under "What this rests on".

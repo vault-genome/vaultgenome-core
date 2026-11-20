@@ -3382,9 +3382,10 @@ VARIANTS_RC = {
 # against the commitment to the dealer's share, which it computes itself from the commitments of
 # the sharing being replaced; its new share is the two sub-shares joined; the new sharing's
 # commitments are computed from the two dealings, and their first is the old sharing's. Then the
-# acceptances, each naming both dealings by digest and the new commitments: the machine that came
-# in signs first, custodians two and three only with its acceptance in hand. A custodian puts its
-# new share in force, and destroys the old one, when it holds the acceptances of all three.
+# acceptances, each naming both dealings by digest and the new commitments, in no order: an
+# acceptance says that its signer holds its share of the new sharing, checked, and binds nobody.
+# A custodian puts its new share in force, and destroys the old one, when it holds the
+# acceptances of all three.
 #
 # What a custodian gives the standby at a failover is every share of the generation it holds and
 # has checked, each named by the commitments of its sharing: the old one until it destroys it,
@@ -3404,8 +3405,11 @@ VARIANTS_RC = {
 # The lost machine's share is the attacker's from the start: the key its envelope was dealt to.
 #
 # The tool does not count how many times a process that runs once takes a step. The restriction
-# tells it what each of these processes does: a custodian accepts one new sharing of a sharing.
-# The code has to do the same, and that is shown there, not here.
+# tells it what each of these processes does: in one re-dealing a custodian accepts one new
+# sharing. A second, different dealing of one dealer in one re-dealing is that dealer's fault on
+# the record (decision 8). One re-dealing is modelled. That of several re-dealings of one sharing
+# at most one comes to stand, and no key is lost on the way, is the rule of putting in force:
+# its code is internal/vault/redeal, which walks every order of acts, and not here.
 # Queries, in the order the tool prints them:
 #   G    the genome key stays secret
 #   K    a key the standby assembles is the key of the generation
@@ -3522,8 +3526,8 @@ event Opened(bitstring, bitstring, bitstring, bitstring).
 event OpenedOld(bitstring).
 event OpenedNew(bitstring, bitstring, bitstring).
 
-(* What each process below does, and the tool does not count: a custodian accepts one new sharing
-   of a sharing. *)
+(* What each process below does, and the tool does not count: in one re-dealing a custodian accepts
+   one new sharing. *)
 restriction i: bitstring, g: bitstring, cm: bitstring, n: bitstring, n2: bitstring;
   event(Accepted(i, g, cm, n)) && event(Accepted(i, g, cm, n2)) ==> n = n2.
 
@@ -3608,20 +3612,18 @@ let Custodian3 =
       if first(ncm) = first(cm) then
       if checkshare(nsh, ncm, three) = ok then
       let acc = {ACC} in
-      in(c, acc4: bitstring);
-      if checksig(acc4, pk(skS4)) = acc then
       event Accepted(three, g, cm, ncm);
       out(c, sign(acc, skS3));
       ( phase 1; ( {THREE_GIVES} )
       | phase 2;
-        in(c, acc2: bitstring);
+        in(c, (acc2: bitstring, acc4: bitstring));
         if checksig(acc2, pk(skS2)) = acc then
+        if checksig(acc4, pk(skS4)) = acc then
         event InForce(three, g, cm, ncm);
         {TAKEN} ) ) ).
 
 (* The machine that comes in, in the place of custodian one: the two dealings, the sub-share of
-   each to it, checked; its share and the new commitments; its acceptance, the first of the
-   three.
+   each to it, checked; its share and the new commitments; its acceptance.
    {COMES_SAYS} *)
 let Comes =
   in(c, (rec: bitstring, srec: bitstring));
@@ -3683,12 +3685,11 @@ process
 """
 
 ACC_RD = "(ACCEPT, g, cm, ncm, h(deal2), h(deal3))"
-TWO_FORCE_RD = ("      in(c, acc4: bitstring);\n"
-                "      if checksig(acc4, pk(skS4)) = acc then\n"
-                "      event Accepted(two, g, cm, ncm);\n"
+TWO_FORCE_RD = ("      event Accepted(two, g, cm, ncm);\n"
                 "      out(c, sign(acc, skS2));\n"
-                "      in(c, acc3: bitstring);\n"
-                "      if checksig(acc3, pk(skS3)) = acc then\n")
+                "      in(c, (acc3: bitstring, acc4: bitstring));\n"
+                "      if checksig(acc3, pk(skS3)) = acc then\n"
+                "      if checksig(acc4, pk(skS4)) = acc then\n")
 # The alternative this part refuses: a custodian puts its new share in force as soon as it has
 # checked it.
 TWO_AT_ONCE_RD = ("      event Accepted(two, g, cm, ncm);\n"
@@ -3701,9 +3702,9 @@ THREE_RD = "  out(c, skS3); out(c, skE3); out(c, skN32);\n"
 BASE_RD = dict(
     ACC=ACC_RD,
     TWO_FORCE=TWO_FORCE_RD,
-    TWO_SAYS=("Its acceptance, once it holds that of the machine that came in; and with custodian three's\n"
-              "   too, its new share in force and the old one destroyed: from the second stage it gives the\n"
-              "   new share and no other."),
+    TWO_SAYS=("Its acceptance; and with those of custodian three and of the machine that came in, its new\n"
+              "   share in force and the old one destroyed: from the second stage it gives the new share and\n"
+              "   no other."),
     THREE_GIVES="!Gives(three, skS3, g, sh, cm) | !Gives(three, skS3, g, nsh, ncm)",
     THREE_SAYS="it gives both its shares",
     TAKEN="out(c, skS3); out(c, nsh)",

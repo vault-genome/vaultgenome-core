@@ -400,6 +400,31 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **The rule for more than one re-dealing of a sharing, walked over
+  every order of acts** (ADR 0042, decision 8; step 11;
+  `internal/vault/redeal`). A sharing may be dealt anew more than once
+  before any re-dealing of it stands — to the next machine of the reserve
+  when the first does not answer, or as a renewal while a custodian is
+  being lost — and custodians that destroyed their old shares for two
+  different re-dealings would leave the key with nobody. The package
+  holds the rules as code with no input or output in it. A custodian
+  deals once in a re-dealing. An acceptance binds nobody. A custodian
+  puts a re-dealing in force on the acceptances of all its members,
+  unless it has dealt in a later one, and then only behind another dealer
+  of that later one. Putting one in force, it destroys its old share and
+  its shares of every other re-dealing. A test walks every order in which
+  the machines can act, with the machines of the reserve and a custodian
+  held lost doing whatever they like, in six deployments of 1,523 to
+  70,041 states: at every state the custodians that work hold enough
+  shares of one sharing, no two dealers of a re-dealing have put two in
+  force, and from every state a re-dealing can still come to stand.
+  Fifteen rules of the code have each a break that the walk or a test
+  catches. Decision 8 says the rule, and no longer has the machine that
+  comes in accept first: nothing rests on that order. The models of the
+  shares are written without it and give the verdicts they gave
+  (`formal/README.md`, part eight): the recorded run
+  (`formal/results/proverif-20261120T133517Z.txt`) has the 724 verdicts
+  of the run before it, line for line.
 - **A sharing of a genome key can be dealt anew by its holders**
   (ADR 0042, decision 8; step 11, the arithmetic;
   `internal/genome/keyshare`). `Deal` deals a holder's own share to the

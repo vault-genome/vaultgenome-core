@@ -90,8 +90,8 @@ event Opened(bitstring, bitstring, bitstring, bitstring).
 event OpenedOld(bitstring).
 event OpenedNew(bitstring, bitstring, bitstring).
 
-(* What each process below does, and the tool does not count: a custodian accepts one new sharing
-   of a sharing. *)
+(* What each process below does, and the tool does not count: in one re-dealing a custodian accepts
+   one new sharing. *)
 restriction i: bitstring, g: bitstring, cm: bitstring, n: bitstring, n2: bitstring;
   event(Accepted(i, g, cm, n)) && event(Accepted(i, g, cm, n2)) ==> n = n2.
 
@@ -126,9 +126,9 @@ let Gives(idx: bitstring, skS: skey, g: bitstring, sh: bitstring, cm: bitstring)
 (* Custodian two: its share of the sharing the sentinel sealed, which it gives while it holds it.
    Its dealing of that share. Custodian three's dealing: the sub-share to it, checked. Its new
    share and the new commitments.
-   Its acceptance, once it holds that of the machine that came in; and with custodian three's
-   too, its new share in force and the old one destroyed: from the second stage it gives the
-   new share and no other. *)
+   Its acceptance; and with those of custodian three and of the machine that came in, its new
+   share in force and the old one destroyed: from the second stage it gives the new share and
+   no other. *)
 let Custodian2 =
   in(c, (rec: bitstring, srec: bitstring));
   if checksig(srec, pk(skSent)) = rec then
@@ -150,12 +150,11 @@ let Custodian2 =
       if first(ncm) = first(cm) then
       if checkshare(nsh, ncm, two) = ok then
       let acc = (ACCEPT, g, cm, ncm, h(deal2), h(deal3)) in
-      in(c, acc4: bitstring);
-      if checksig(acc4, pk(skS4)) = acc then
       event Accepted(two, g, cm, ncm);
       out(c, sign(acc, skS2));
-      in(c, acc3: bitstring);
+      in(c, (acc3: bitstring, acc4: bitstring));
       if checksig(acc3, pk(skS3)) = acc then
+      if checksig(acc4, pk(skS4)) = acc then
       event InForce(two, g, cm, ncm);
       phase 1; !Gives(two, skS2, g, nsh, ncm) ) ).
 
@@ -184,20 +183,18 @@ let Custodian3 =
       if first(ncm) = first(cm) then
       if checkshare(nsh, ncm, three) = ok then
       let acc = (ACCEPT, g, cm, ncm, h(deal2), h(deal3)) in
-      in(c, acc4: bitstring);
-      if checksig(acc4, pk(skS4)) = acc then
       event Accepted(three, g, cm, ncm);
       out(c, sign(acc, skS3));
       ( phase 1; ( !Gives(three, skS3, g, sh, cm) | !Gives(three, skS3, g, nsh, ncm) )
       | phase 2;
-        in(c, acc2: bitstring);
+        in(c, (acc2: bitstring, acc4: bitstring));
         if checksig(acc2, pk(skS2)) = acc then
+        if checksig(acc4, pk(skS4)) = acc then
         event InForce(three, g, cm, ncm);
         out(c, skS3); out(c, nsh); out(c, skN32) ) ) ).
 
 (* The machine that comes in, in the place of custodian one: the two dealings, the sub-share of
-   each to it, checked; its share and the new commitments; its acceptance, the first of the
-   three.
+   each to it, checked; its share and the new commitments; its acceptance.
    From the second stage it gives its share. *)
 let Comes =
   in(c, (rec: bitstring, srec: bitstring));

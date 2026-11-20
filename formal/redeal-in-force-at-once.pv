@@ -90,8 +90,8 @@ event Opened(bitstring, bitstring, bitstring, bitstring).
 event OpenedOld(bitstring).
 event OpenedNew(bitstring, bitstring, bitstring).
 
-(* What each process below does, and the tool does not count: a custodian accepts one new sharing
-   of a sharing. *)
+(* What each process below does, and the tool does not count: in one re-dealing a custodian accepts
+   one new sharing. *)
 restriction i: bitstring, g: bitstring, cm: bitstring, n: bitstring, n2: bitstring;
   event(Accepted(i, g, cm, n)) && event(Accepted(i, g, cm, n2)) ==> n = n2.
 
@@ -180,20 +180,18 @@ let Custodian3 =
       if first(ncm) = first(cm) then
       if checkshare(nsh, ncm, three) = ok then
       let acc = (ACCEPT, g, cm, ncm, h(deal2), h(deal3)) in
-      in(c, acc4: bitstring);
-      if checksig(acc4, pk(skS4)) = acc then
       event Accepted(three, g, cm, ncm);
       out(c, sign(acc, skS3));
       ( phase 1; ( !Gives(three, skS3, g, sh, cm) | !Gives(three, skS3, g, nsh, ncm) )
       | phase 2;
-        in(c, acc2: bitstring);
+        in(c, (acc2: bitstring, acc4: bitstring));
         if checksig(acc2, pk(skS2)) = acc then
+        if checksig(acc4, pk(skS4)) = acc then
         event InForce(three, g, cm, ncm);
         out(c, skS3); out(c, nsh) ) ) ).
 
 (* The machine that comes in, in the place of custodian one: the two dealings, the sub-share of
-   each to it, checked; its share and the new commitments; its acceptance, the first of the
-   three.
+   each to it, checked; its share and the new commitments; its acceptance.
    From the second stage it gives its share. *)
 let Comes =
   in(c, (rec: bitstring, srec: bitstring));
