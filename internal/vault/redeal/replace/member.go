@@ -19,8 +19,8 @@
 //   - It takes it: the dealing is its dealer's, the envelope for this
 //     machine opens with the key it offered, and every sub-share checks
 //     against the dealer's commitments and the sharing the machine holds
-//     for that generation. The dealing is kept, and the offered key stays
-//     until the sub-shares are joined.
+//     for that generation. The dealing is kept, and the offered key stays:
+//     the dealer may deal other generations by an offer that names it.
 //   - It accuses: an envelope does not open, or a sub-share does not
 //     check. It gives up the key it offered that dealer, and whoever reads
 //     the dealing and the accusation finds who is wrong
@@ -35,6 +35,15 @@
 //     this machine does not hold; or it names a generation the machine has
 //     no record of yet. Nothing is shown by any of these, and none of them
 //     is held against anybody.
+//
+// What it took it joins, and what it holds then it accepts (join.go): for
+// every generation that each dealer has dealt, its share of the new
+// sharing, kept, and its acceptance of the dealings the shares are joined
+// from. With a fault on its record of the re-dealing it accepts nothing of
+// it.
+//
+// The acts of a machine are done one after another: the caller does not
+// have two of them run at once.
 package replace
 
 import (
@@ -211,10 +220,10 @@ func (m Member) Dealt(raw []byte) (Outcome, error) {
 	if err != nil {
 		return Outcome{}, err
 	}
-	if has(taken, out.Digest) {
+	if has(taken, place, out.Digest) {
 		return out, nil
 	}
-	if has(refused, out.Digest) {
+	if has(refused, place, out.Digest) {
 		if before, known, err := m.before(out); err != nil || known {
 			return before, err
 		}
@@ -292,11 +301,11 @@ func (m Member) Dealt(raw []byte) (Outcome, error) {
 	return out, nil
 }
 
-// has says whether a statement is among those kept: by its digest, which
-// is of its bytes.
-func has(said []kept.Statement, digest string) bool {
+// has says whether a statement of the machine in a place is among those
+// kept: by its digest, which is of its bytes, as that machine's.
+func has(said []kept.Statement, place uint32, digest string) bool {
 	for _, s := range said {
-		if s.Digest == digest {
+		if s.Place == place && s.Digest == digest {
 			return true
 		}
 	}

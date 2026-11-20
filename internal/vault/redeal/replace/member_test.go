@@ -71,6 +71,7 @@ type rig struct {
 	machines map[uint32]*machine
 	suite    kms.Suite
 	kids     []string
+	deks     [][]byte
 	old      []keyshare.Commitments
 	shares   []map[uint32]keyshare.Share
 	clock    *shared_time.FakeClock
@@ -108,6 +109,7 @@ func newRig(t *testing.T) *rig {
 		shares, cm, err := keyshare.Split(dek, 2, 3, rand.Reader)
 		require.NoError(t, err)
 		x.kids = append(x.kids, bundle.NewKeyID("sha256:"+hex.EncodeToString(payload[:]), g, dek))
+		x.deks = append(x.deks, dek)
 		x.old = append(x.old, cm)
 		x.shares = append(x.shares, map[uint32]keyshare.Share{1: shares[0], 2: shares[1], 3: shares[2]})
 	}

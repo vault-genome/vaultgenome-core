@@ -400,6 +400,40 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **A member joins what it was dealt, and accepts** (ADR 0042, decision
+  8, *When the new shares stand*; step 11;
+  `internal/vault/redeal/replace`). For every generation that each
+  dealer of the re-dealing has dealt, in a dealing the machine took, a
+  member joins the sub-shares — a dealer its own among them, from where
+  it kept it — into its share of the new sharing, keeps the share sealed
+  to its TEE, and signs its acceptance of the dealings the shares are
+  joined from: one of each dealer, and the generations they all deal. A
+  dealer with many generations deals them in several dealings, so a
+  member accepts as often as there is such a set; when every dealer says
+  that it deals no generation, those dealings are accepted too, and the
+  acceptance names none. The share is kept before the acceptance is
+  made, the acceptance before it is on the audit log
+  (`KEY_SHARES_REDEALT`: the acceptance, what it says, the dealings, and
+  for each generation the sharing replaced and the new one), and it is
+  on the log before the caller has it to send; done again, after a
+  restart at any of these, the same acceptance is found and nothing is
+  joined, signed or recorded twice. What a dealer dealt itself is wiped
+  when every generation of that dealing is in a share that is kept and
+  accepted. The key a member offered a dealer is not destroyed when a
+  dealing by it is joined: a dealer deals generations it comes to hold
+  later by an offer that names the same key, and a member that had
+  destroyed it could never be dealt them — the key is held until the
+  re-dealing is over for the machine, or given up in an accusation
+  (review question 25). With a
+  fault on its record of the re-dealing — a dealing it did not take, or
+  an accusation — a machine accepts nothing of it. Which kept dealing
+  counts as taken is now held to the place it is kept under as well as
+  to its digest. A test has the three members of a replacement join and
+  accept: their acceptances are the certificate, any two of the new
+  shares give the key that was shared, and a share of the sharing
+  replaced gives nothing with a new one. Fifty-three rules have each a
+  break that a test catches. Nothing is put in force yet, and nothing
+  calls these acts.
 - **A generation dealt twice shows its dealer wrong** (ADR 0042,
   decision 8; step 11; `internal/vault/redeal/statement`,
   `internal/vault/redeal/kept`, `internal/vault/redeal/replace`). A
@@ -456,9 +490,9 @@ given release can still open.
   named by the re-dealing's ID. The keys it offered: one for a dealer at
   a time, made when the dealer first asks, sealed to the machine's TEE
   and seen to open there before it is named; destroyed — the record of
-  its public half first, then the file — when what was dealt to it is
-  joined or it is given up in an accusation, and the next is another
-  key. What was said, as it came: the dealings, the acceptances, the
+  its public half first, then the file — when the re-dealing is over
+  for the machine or it is given up in an accusation, and the next is
+  another key. What was said, as it came: the dealings, the acceptances, the
   records in force, the accusations, each under its maker's place and
   its digest; nothing is taken on the word of a file's name. And what is
   secret and the machine's own: the sub-shares it dealt itself, sealed

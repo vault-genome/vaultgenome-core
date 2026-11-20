@@ -10,9 +10,10 @@
 //
 // The keys the machine offered. A member makes a key for each dealer's
 // sub-shares and keeps the private half sealed to its TEE — one key for a
-// dealer at a time — until what was dealt to it is joined, or the key is
-// given up in an accusation. Then the key is destroyed, and a record of
-// its public half stays.
+// dealer at a time — for as long as that dealer may deal by it: until the
+// re-dealing is over for this machine, or the key is given up in an
+// accusation. Then the key is destroyed, and a record of its public half
+// stays.
 //
 // What was said, as it came: the dealings — its own and the other
 // dealers' —, the acceptances, the records that the re-dealing is in
@@ -77,7 +78,8 @@ const (
 
 // Why an offered key was destroyed.
 const (
-	// WhyJoined: what was dealt to it is joined into shares that are kept.
+	// WhyJoined: what was dealt to it is joined into shares that are kept,
+	// and the dealer deals by it no more.
 	WhyJoined = "joined"
 	// WhyGivenUp: it was given up in an accusation.
 	WhyGivenUp = "given up"
