@@ -136,6 +136,11 @@ ZONES_R3="${VG_ZONES_R3:-asia-southeast1-a,asia-southeast1-b,asia-southeast1-c}"
 MACHINE=n2d-standard-8
 MACHINE_R=n2d-standard-2
 HERE="$(cd "$(dirname "$0")" && pwd)"
+# What a custodian reads of the store is named twice, in the same words: by
+# the postman that carries it (postman.sh) and by the check that holds a
+# record to it (check.sh). No run is begun on two lists that differ.
+[ "$(grep -m1 "^READS='" "$HERE/postman.sh")" = "$(grep -m1 "^READS='" "$HERE/check.sh")" ] \
+  || { echo "postman.sh and check.sh do not name the same as what a custodian reads of the store (READS)"; exit 2; }
 ROOT="$(cd "$HERE/../../.." && pwd)"
 FAILOVER="$ROOT/scripts/hardware-test/gcp-failover"
 TC="$ROOT/scripts/hardware-test/training-continuity"

@@ -130,16 +130,18 @@ for d, _, files in os.walk(store):
 PY
   fi
 }
+# What custodian.sh reads of the store, by name. check.sh names the same,
+# in the same words, and holds a record to it: run.sh and dry-run.sh begin
+# no run on two lists that differ.
+READS='^(in/(sagvd|acp-compute|acpctl|keygen|amd-[a-z]+(-vlek)?-cert_chain\.pem)|handoff/[^/]+|handoff/operator/(operator\.pem|stop\.json|failover\.json|anchors\.json|word-cas\.pem)|handoff/operator/transport/(client\.crt|client\.key|ca\.crt|xcc_token)|handoff/standby/destination\.json|outbox/records\.tgz|standby-outbox/records\.tgz)$'
 # sent <listing>: of a listing, what a custodian is sent — what
-# custodian.sh reads, by name — and nothing whose name begins with a dot
-sent() {
-  awk '$2 !~ /(^|\/)\./ && ($2 ~ /^in\/(sagvd|acp-compute|acpctl|keygen|amd-[a-z]+(-vlek)?-cert_chain\.pem)$/ ||
-         $2 ~ /^handoff\/[^\/]+$/ ||
-         $2 ~ /^handoff\/operator\/(operator\.pem|stop\.json|failover\.json|anchors\.json|word-cas\.pem)$/ ||
-         $2 ~ /^handoff\/operator\/transport\/(client\.crt|client\.key|ca\.crt|xcc_token)$/ ||
-         $2 == "handoff/standby/destination.json" ||
-         $2 == "outbox/records.tgz" || $2 == "standby-outbox/records.tgz")' "$1"
-}
+# custodian.sh reads, by name — and nothing whose name begins with a dot.
+# A name is held to READS as check.sh holds it: by the same reader.
+sent() { READS="$READS" python3 -c 'import os, re, sys
+for line in open(sys.argv[1]):
+    f = line.split()
+    if len(f) > 1 and not re.search(r"(^|/)\.", f[1]) and re.match(os.environ["READS"], f[1]):
+        sys.stdout.write(line)' "$1"; }
 # news <these> <those>: the lines of the first that the second does not
 # have, in order — the order of their signatures, which is that of time
 news() { LC_ALL=C comm -23 <(LC_ALL=C sort "$1") <(LC_ALL=C sort "$2"); }

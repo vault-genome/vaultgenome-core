@@ -109,11 +109,15 @@ R2 and R3 cannot read the run's bucket. Each has a store of its own, a
 directory, and the **postman** keeps it and the bucket in step over ssh:
 to a custodian what `custodian.sh` reads of the store, by name, and
 nothing else — the programs it runs, the AMD chains, the operator's key,
-policy and anchors, the client side of the transport, the standby's
-hand-off, the run's signals, and the records and shares of the outboxes,
-never a bundle; from a custodian its hand-off, what it says of its record,
-and its record. Both ways in the order the things were written
-([`postbox.sh`](postbox.sh)). The postman also starts `custodian.sh` on
+policy and anchors, the certificates the custodians answer each other
+under, the client side of the transport, the standby's hand-off, the
+run's signals, and the records and shares of the outboxes, never a
+bundle; from a custodian its hand-off, what it says of its record, and
+its record. Both ways in the order the things were written
+([`postbox.sh`](postbox.sh)). That list is named twice, in the same
+words: by the postman that carries, and by [`check.sh`](check.sh), which
+holds a record to it by itself; `run.sh` and `dry-run.sh` begin no run on
+two lists that differ. The postman also starts `custodian.sh` on
 the two machines. The workstation speaks to them through their clouds'
 APIs alone: the primary's heartbeat is on that path, and it does not go
 through the network the kit is run from.

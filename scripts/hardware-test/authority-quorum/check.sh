@@ -144,8 +144,9 @@ def load(p):
     return json.load(open(p))
 print(eval(sys.argv[1], {"f": f, "load": load, "re": re}))' "$e" "$@" 2>/dev/null)" = True ]; }
 # What custodian.sh reads of the store, by name: what the postman carries
-# to a custodian (postman.sh), and nothing else.
-READS='^(in/(sagvd|acp-compute|acpctl|keygen|amd-[a-z]+(-vlek)?-cert_chain\.pem)|handoff/[^/]+|handoff/operator/(operator\.pem|stop\.json|failover\.json|anchors\.json)|handoff/operator/transport/(client\.crt|client\.key|ca\.crt|xcc_token)|handoff/standby/destination\.json|outbox/records\.tgz|standby-outbox/records\.tgz)$'
+# to a custodian, and nothing else. postman.sh names the same, in the same
+# words: run.sh and dry-run.sh begin no run on two lists that differ.
+READS='^(in/(sagvd|acp-compute|acpctl|keygen|amd-[a-z]+(-vlek)?-cert_chain\.pem)|handoff/[^/]+|handoff/operator/(operator\.pem|stop\.json|failover\.json|anchors\.json|word-cas\.pem)|handoff/operator/transport/(client\.crt|client\.key|ca\.crt|xcc_token)|handoff/standby/destination\.json|outbox/records\.tgz|standby-outbox/records\.tgz)$'
 # carried <what the postman says it carried to a custodian>: something, and every name of it one custodian.sh reads
 carried() { READS="$READS" python3 -c 'import os, re, sys
 names = [l.split()[1] for l in open(sys.argv[1]) if l.strip()]

@@ -400,6 +400,20 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **The kit's check names the custodians' certificates among what the
+  postman carries** (`scripts/hardware-test/authority-quorum`). In three
+  clouds the custodians answer each other under certificates of their
+  own, and the operator hands each the certificates of the others
+  (`word-cas.pem`); the postman carried the file to the two custodians
+  outside the run's cloud, as it must, and the check that holds a record
+  to what `custodian.sh` reads of the store did not name it. The
+  acceptance on real machines in three clouds said so: 95 checks of 97,
+  the two that failed being that one for each custodian — the custodians
+  had heard each other across the three clouds, and the standby had
+  restored. A dry run has no such certificates and could not show it.
+  The check names the file now. The list is in `postman.sh` and in
+  `check.sh` in the same words, read by the same reader, and `run.sh`
+  and `dry-run.sh` begin no run on two lists that differ.
 - **The rules for more than one re-dealing are of the set, and hold for
   every generation** (ADR 0042, decision 8, *More than one re-dealing of
   a set*; step 11; `internal/vault/redeal`). The rules were of one

@@ -62,6 +62,11 @@ LAYOUT="${2:-one-cloud}"
 case "$LAYOUT" in one-cloud|three-clouds) ;; *) echo "the layout is one-cloud or three-clouds; got $LAYOUT"; exit 2 ;; esac
 [ "$MODE" != preflight ] || [ "$LAYOUT" = three-clouds ] || { echo "the preflight is of the layout of three clouds: dry-run.sh preflight three-clouds"; exit 2; }
 HERE="$(cd "$(dirname "$0")" && pwd)"
+# What a custodian reads of the store is named twice, in the same words: by
+# the postman that carries it (postman.sh) and by the check that holds a
+# record to it (check.sh). No run is begun on two lists that differ.
+[ "$(grep -m1 "^READS='" "$HERE/postman.sh")" = "$(grep -m1 "^READS='" "$HERE/check.sh")" ] \
+  || { echo "postman.sh and check.sh do not name the same as what a custodian reads of the store (READS)"; exit 2; }
 ROOT="${VG_ROOT:-$(cd "$HERE/../../.." && pwd)}"
 W="$(mktemp -d)"
 SHARE="$W/share"; BIN="$W/bin"; OP="$W/operator"; EVIDENCE="$W/evidence"
