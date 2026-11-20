@@ -36,6 +36,10 @@
 //     no record of yet. Nothing is shown by any of these, and none of them
 //     is held against anybody.
 //
+// A custodian that stays deals as well (deal.go): it asks each other member
+// for a key, opens the re-dealing by their offers, and deals its share of
+// each generation it holds, to every member of the new set and to itself.
+//
 // What it took it joins, and what it holds then it accepts (join.go): for
 // every generation that each dealer has dealt, its share of the new
 // sharing, kept, and its acceptance of the dealings the shares are joined
@@ -50,6 +54,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
@@ -95,6 +100,13 @@ type Member struct {
 	// seal record of the key's generation, held to the sentinel's key and
 	// its chip as the policy names them.
 	Sharing func(keyID string) (keyshare.Commitments, bool)
+	// Held gives this machine's share of a genome key in the sharing this
+	// re-dealing replaces: what a custodian that deals, deals (deal.go). It
+	// is held to the commitments Sharing gives before anything is dealt of
+	// it. Rand is the source of what a dealing draws, a cryptographic one.
+	// A machine that only comes in has neither.
+	Held func(keyID string) (keyshare.Share, error)
+	Rand io.Reader
 	// Kept is what this machine keeps of the re-dealing, and Others what it
 	// keeps of every other re-dealing of the same set: the rules for more
 	// than one re-dealing (internal/vault/redeal) are of the set.

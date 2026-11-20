@@ -309,9 +309,10 @@ const (
 	// KindCustodianLost before it of the same custodian: a holding is
 	// of one run, and what it stands on is said in full on the log.
 	KindCustodianHeard Kind = "CUSTODIAN_HEARD"
-	// KindKeySharesRedealt: this custodian dealt its share of each
-	// generation it holds anew to the members of a new set, or checked
-	// and accepted what the dealers sent it. No key is assembled.
+	// KindKeySharesRedealt: this custodian opened a re-dealing, dealt
+	// its shares of the generations named anew to the members of a new
+	// set, or checked and accepted what the dealers sent it: its payload
+	// names the act. No key is assembled.
 	KindKeySharesRedealt Kind = "KEY_SHARES_REDEALT"
 	// KindCustodySetChanged: a re-dealing stands for this custodian — it
 	// saw the acceptances of the dealers' openings by every member of the

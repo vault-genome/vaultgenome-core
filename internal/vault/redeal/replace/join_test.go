@@ -56,6 +56,9 @@ type party struct {
 	// spoil has its way with what the machine deals, before it signs: keys
 	// are the keys the other members offered it, by place.
 	spoil func(gens []statement.GenerationDealing, keys map[uint32]escrow.PublicKey)
+	// holds stands in the place of the rig's shares of the sharings that
+	// are replaced: what the machine deals as a dealer.
+	holds func(keyID string) (keyshare.Share, error)
 }
 
 func (x *rig) party(place uint32) *party {
@@ -90,7 +93,18 @@ func (p *party) member() Member {
 	if p.sharing != nil {
 		sharing = p.sharing
 	}
-	return Member{Redealing: x.r, Place: p.place, Threshold: 2, Suite: x.suite, Maker: maker, Machines: x.seats, Sharing: sharing, Kept: k, Others: others, Clock: x.clock,
+	holds := func(keyID string) (keyshare.Share, error) {
+		for g, kid := range x.kids {
+			if kid == keyID {
+				return x.shares[g][p.place], nil
+			}
+		}
+		return keyshare.Share{}, errors.New("no share of that key on this machine")
+	}
+	if p.holds != nil {
+		holds = p.holds
+	}
+	return Member{Redealing: x.r, Place: p.place, Threshold: 2, Suite: x.suite, Maker: maker, Machines: x.seats, Sharing: sharing, Held: holds, Rand: rand.Reader, Kept: k, Others: others, Clock: x.clock,
 		Journal: func(act func(events []audit_event.AuditEvent, emit func(audit_event.Kind, []byte) error) error) error {
 			return act(p.log, func(kind audit_event.Kind, payload []byte) error {
 				if p.broken || kind == p.refuses {
@@ -195,7 +209,9 @@ func (p *party) redealt() []RedealtPayload {
 		}
 		var r RedealtPayload
 		require.NoError(p.x.t, json.Unmarshal(e.Payload, &r))
-		out = append(out, r)
+		if r.Act == ActAccepted {
+			out = append(out, r)
+		}
 	}
 	return out
 }

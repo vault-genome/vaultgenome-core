@@ -400,6 +400,39 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **A custodian that stays deals: it asks, opens the re-dealing and
+  deals its shares** (ADR 0042, decision 8, *Who comes in* and
+  *Re-dealing*; step 11; `internal/vault/redeal/replace`). `Ask` makes
+  the custodian's question to another member of the new set for a key,
+  under its signing key and with a number of its own. `Bid` takes the
+  answer: the question is held to this machine's own key first, and the
+  offer to that question — the member asked, under its signature and
+  its TEE's report, to that number, in this re-dealing, of a key of the
+  family of its escrow key in the policy. An offer made to another
+  custodian, in another re-dealing or to no question is none. `Open`
+  makes the dealing that deals no generation, once: opened before, it
+  gives the opening the machine keeps. `Deal` deals the machine's share
+  of each genome key named that it has not dealt in this re-dealing —
+  the share is its host's to give, the commitments are those of the
+  sentinel's record and of nothing else —, to every member of the new
+  set and to itself, each of the others' sub-shares in an envelope to
+  the key of that member's offer; oldest first, each key once, in as
+  many dealings as it takes: a dealing names at most 64 generations and
+  is of at most 4 MiB with what every dealing of its dealer carries.
+  Each dealing is kept with the sub-shares the machine dealt itself,
+  then on the audit log (`KEY_SHARES_REDEALT`, act `opened` or `dealt`:
+  the dealing, and each generation with the sharing replaced and the ID
+  of the fresh dealing), and only then has the caller it to send;
+  `Dealings` gives all of them again, and finishes the record of one
+  that a restart cut off from it. The rules for more than one
+  re-dealing of a set are asked before each act: with a fault on its
+  record a machine asks nothing, opens nothing and deals nothing
+  (`ErrStopped`), nor does one for which another re-dealing stands
+  (`ErrElsewhere`), and it deals only in a re-dealing it has opened
+  (`ErrUnopened`). The whole replacement runs in the tests by the acts
+  of the three machines alone, seventy generations in two dealings
+  among them. Fifty-one rules of the code have each a break that a test
+  catches. Nothing calls these acts yet.
 - **A dry run of the authority-quorum kit ends its machines whole, and
   leaves nothing running**
   (`scripts/hardware-test/authority-quorum/dry-run.sh`). A machine of
