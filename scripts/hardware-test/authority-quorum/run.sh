@@ -404,7 +404,12 @@ if [ "$LAYOUT" = three-clouds ]; then
   # refuses ends the run here, with its reason, while three small machines
   # and the postman stand and no large one.
   log "   each custodian holds its chip to the verifier of the release (up to 15 min)"
-  for i in 1 2 3; do wait_obj "progress/custodian-$i-admitted" 15 "the chip of custodian $i to be admitted by the verifier of the release"; done
+  for i in 1 2 3; do
+    wait_obj "progress/custodian-$i-admitted" 15 "the chip of custodian $i to be admitted by the verifier of the release"
+    # What the custodian said of it, on this record as well: a run that
+    # ends here on another custodian's host has this one's word all the same.
+    if fetch "progress/custodian-$i-admitted" "$BUILD/admitted-$i"; then log "   custodian $i: $(cut -c1-300 "$BUILD/admitted-$i")"; fi
+  done
   if [ "$MODE" = preflight ]; then
     log "== 4. the preflight: each of the three custodians makes its keys on its own chip, and its part is over (up to 20 min)"
     for i in 1 2 3; do wait_obj "out/custodian-$i/DONE" 20 "custodian $i to make its keys on its chip"; done

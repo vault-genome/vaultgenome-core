@@ -416,8 +416,11 @@ answers, token IDs and public halves only.
   key is put on a custodian by whoever installs it.
 - **A custodian's console on Azure.** On a run that does not pass, `run.sh`
   keeps the serial console of every machine on Compute Engine and what
-  EC2 kept of R2's. Azure keeps one only with boot diagnostics, which the
-  run does not set up: R3's trace is its own record, if it sent one.
+  EC2 kept of R2's — with the number of the account taken out: the
+  machine's own agents print it there, and a record names no account
+  (`check.sh` holds every record to that). Azure keeps a console only
+  with boot diagnostics, which the run does not set up: R3's trace is its
+  own record, if it sent one.
 - **Transport of each machine's own.** The standby's TLS pair, the client
   pair the custodians reach it with and the token are the deployment's,
   made by the operator and handed out through the run's private bucket.

@@ -131,6 +131,15 @@ admitted() {
   local as="$2"; [ "$as" != gcp-sev-snp-vtpm ] || as=gcp-sev-snp
   [ -n "$as" ] && grep -q "^admitted: the verifier of the release took this chip's report, as $as — ." "$1/steps.txt" 2>/dev/null
 }
+# names_an_account: the files of the record, three at most, that carry what
+# names a cloud account — an AWS account number where a message or an ARN
+# gives one, or the path of an Azure subscription. A machine's own agents
+# print such things on its console, and a record names no account
+# (clouds.sh takes the number out of the console EC2 keeps).
+names_an_account() {
+  grep -rIlE '[Aa]ccount[^0-9]{0,24}[0-9]{12}([^0-9]|$)|arn:aws[a-z-]*:[a-z0-9-]*:[a-z0-9-]*:[0-9]{12}:|/subscriptions/[0-9a-f]{8}-[0-9a-f]{4}-' "$EVIDENCE" 2>/dev/null \
+    | sed "s|^$EVIDENCE/||" | head -3 | tr '\n' ' '
+}
 
 if [ "$MODE" = preflight ]; then
   PM="$EVIDENCE/postman"
@@ -140,6 +149,8 @@ if [ "$MODE" = preflight ]; then
   {
   log "== the preflight of three clouds: the three custodians, each as far as its own keys on its own chip"
   [ "$LAYOUT" = three-clouds ] && ok "the record is of the layout of three clouds" || bad "a preflight is of the layout of three clouds; this record says $LAYOUT"
+  NAMED="$(names_an_account)"
+  [ -z "$NAMED" ] && ok "no file of the record names a cloud account" || bad "a file of the record names a cloud account: ${NAMED% }"
   [ "$(leg postman)" = DONE ] && ok "the postman finished, and sent its record" || bad "the postman did not finish ($(leg postman))"
   for i in 1 2 3; do
     # The family the chip said it is of, where a chip said so: on a workstation none does.
@@ -215,6 +226,8 @@ admitted "$P" "$(j "$O/failover.json" 'd["primary"]["kind"]')" || NOT="$NOT, the
 for i in 1 2 3; do admitted "$(C "$i")" "$(j "$(C "$i")/identity.json" 'd["tee_provider"]')" || NOT="$NOT, custodian $i"; done
 admitted "$B" "$KIND" || NOT="$NOT, the standby"
 [ -z "$NOT" ] && ok "each of the five machines held its own chip to the verifier of the release before anything was asked of it, and was admitted" || bad "by its own account not admitted by the verifier of the release: ${NOT#, }"
+NAMED="$(names_an_account)"
+[ -z "$NAMED" ] && ok "no file of the record names a cloud account" || bad "a file of the record names a cloud account: ${NAMED% }"
 holds "$O/failover.json" 'd["schema"] == "vault-genome/failover-policy/v4" and d["custody"]["threshold"] == 2 and len(d["custody"]["custodians"]) == 3 and d["triggers"]["compromise_report"] is '"$REPORTS"' and bool(d["primary"]["kind"]) and ("sentinel" in d["standby"]) is '"$GOES" \
   && grep -q "any 2 of 3 custodians" "$O/failover-verify.txt" 2>/dev/null && grep -q ": stands" "$O/failover-verify.txt" 2>/dev/null \
   && ok "the policy of the operator is v4: three custodians, a threshold of two, the chip of the primary pinned; it stands" || bad "the policy is not three custodians at a threshold of two"

@@ -173,12 +173,23 @@ afar_records() {
 }
 
 # afar_trace: on a run that did not pass, what EC2 kept of custodian 2's
-# console. (Azure keeps a console only with boot diagnostics, which the
-# run does not set up: custodian 3's trace is its own record, if it sent
-# one.)
+# console — without the number of the account. The machine's own agents
+# print it there (the SSM agent, when it finds no role for itself), and a
+# record names no account: the number is asked of AWS and taken out, and a
+# console whose account could not be asked is not kept. (Azure keeps a
+# console only with boot diagnostics, which the run does not set up:
+# custodian 3's trace is its own record, if it sent one.)
 afar_trace() {
-  [ -z "$AWS_ID" ] || aws ec2 get-console-output --region "$AWS_REGION" --instance-id "$AWS_ID" --latest --query Output --output text > "$EVIDENCE/custodian-2-serial-console.txt" 2>/dev/null || true
-  [ -s "$EVIDENCE/custodian-2-serial-console.txt" ] || rm -f "$EVIDENCE/custodian-2-serial-console.txt"
+  local out="$EVIDENCE/custodian-2-serial-console.txt" account
+  [ -n "$AWS_ID" ] || return 0
+  account="$(aws sts get-caller-identity --query Account --output text 2>/dev/null)" || return 0
+  case "$account" in
+    [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]) ;;
+    *) return 0 ;;
+  esac
+  aws ec2 get-console-output --region "$AWS_REGION" --instance-id "$AWS_ID" --latest --query Output --output text 2>/dev/null \
+    | sed "s/$account/(the account's number)/g" > "$out" || true
+  [ -s "$out" ] || rm -f "$out"
 }
 
 # afar_down: everything of the run outside Compute Engine's own cleanup —
