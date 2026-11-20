@@ -384,6 +384,26 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **A sharing of a genome key can be dealt anew by its holders**
+  (ADR 0042, decision 8; step 11, the arithmetic;
+  `internal/genome/keyshare`). `Deal` deals a holder's own share to the
+  members of a new set, by two fresh polynomials whose constant terms
+  are the two halves of that share. `Dealing.Check` holds a sub-share to
+  the dealer's commitments and to the commitment the old sharing has for
+  the dealer's share, which is computed and not taken from the dealer.
+  `Redealt` computes the commitments of the new sharing from the
+  dealings and holds their first to the old first, and `Join` gives a
+  member its new share. The key is assembled nowhere. Tests: every k of
+  the new set give the key, whichever holder is lost, for 2 of 3, 3 of 4
+  and 3 of 5; a share of the old sharing is refused by the new
+  commitments, and a new one by the old; and, by exhaustion on small
+  fields, what an adversary of ADR 0042 holds — the lost share with a
+  new share, with all a newcomer was dealt, with a sub-share shown in an
+  accusation — leaves every key equally likely. Fourteen rules of the
+  code have each a break that a test catches. The vectors file holds six
+  re-dealings beside its six sharings, and the second reader
+  (`tools/keyshare/reader.py`) deals them again and agrees. Nothing
+  calls these functions yet: the replacement itself is the next changes.
 - **The tables of the formal models' README are held to the recorded
   run** (`formal/check_readme.py`, in `make formal-check` and the
   `formal` workflow): every row that names a model, cell by cell, against

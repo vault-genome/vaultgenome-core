@@ -5,7 +5,8 @@
 
 It does again, with nothing of the product, what `internal/genome/keyshare`
 does: Shamir's sharing over the scalars of NIST P-384 with Pedersen's
-commitments. The standard library only; the curve, the hash to the curve
+commitments, and the re-dealing of a sharing by its holders to a new set
+(decision 8). The standard library only; the curve, the hash to the curve
 (RFC 9380, P384_XMD:SHA-384_SSWU_RO_) and the field are written out here,
 slowly and plainly, so that whoever checks the product's arithmetic can
 read what it is checked against. Nothing here runs in constant time: it is
@@ -18,8 +19,21 @@ deals the shares and the commitments again from the key and the
 coefficients the case gives, and requires them equal to the case's; checks
 every share against the commitments; gives the key back from every
 threshold-sized set of shares; and requires a share with one bit changed to
-fail its check. Exit 0 when all of it holds; 1 otherwise, with the first
-difference named.
+fail its check.
+
+For every re-dealing of the file it deals each dealer's share again from
+that share and the fresh coefficients the file gives, and requires the
+dealer's commitments and the sub-shares equal to the file's; checks every
+sub-share against the dealer's commitments and the commitment the old
+sharing has for the dealer's share, and requires one with a bit changed to
+fail; computes the commitments of the new sharing from the dealers', and
+requires them equal to the file's, their first equal to the old first, and
+the sharing another one; joins each member's sub-shares, and requires the
+new shares equal to the file's; gives the key back from every
+threshold-sized set of the new shares; and requires every share of the old
+sharing to fail against the new commitments.
+
+Exit 0 when all of it holds; 1 otherwise, with the first difference named.
 """
 import argparse, hashlib, itertools, json, sys
 
@@ -214,6 +228,99 @@ def verify_case(case, H):
     return None
 
 
+def expected(commitments, i):
+    """The commitment a sharing has for the share with index i: the sum of i^j·E_j."""
+    want = INF
+    for j, e in enumerate(commitments):
+        want = add(want, mul(pow(i, j, N), e))
+    return want
+
+
+def weights(xs):
+    """The interpolation weights at zero of the distinct points xs."""
+    ws = []
+    for i in xs:
+        w = 1
+        for l in xs:
+            if l != i:
+                w = w * l % N * pow(l - i, -1, N) % N
+        ws.append(w)
+    return ws
+
+
+def verify_redealing(r, cases, H):
+    name = r["name"]
+    base = cases.get(r["of"])
+    if base is None:
+        return f"{name}: no case named {r['of']!r} to deal anew"
+    key = int(base["key"], 16)
+    old = [decompress(bytes.fromhex(e)) for e in base["commitments"]]
+    old_shares = {s["index"]: (int(s["s"], 16), int(s["t"], 16)) for s in base["dealt"]}
+    thr, members = r["threshold"], r["members"]
+    dealers = [d["dealer"] for d in r["dealings"]]
+    if len(set(dealers)) != len(dealers) or len(dealers) < base["threshold"] or any(i not in old_shares for i in dealers):
+        return f"{name}: the dealers {dealers} are not {base['threshold']} or more different holders of the sharing"
+    if thr < 2 or len(members) < thr or len(set(members)) != len(members) or any(not 1 <= j <= 255 for j in members):
+        return f"{name}: the new set {members} with the threshold {thr} is not a set a key is dealt to"
+    ev = lambda c, x: sum(cj * pow(x, j, N) for j, cj in enumerate(c)) % N
+    ws = weights(dealers)
+    held = []                       # for each dealing, the commitments its sub-shares are held to
+    dealt = {j: [] for j in members}
+    for d in r["dealings"]:
+        i = d["dealer"]
+        f = [old_shares[i][0]] + [int(x, 16) for x in d["f"]]
+        g = [old_shares[i][1]] + [int(x, 16) for x in d["g"]]
+        if len(f) != thr or len(g) != thr:
+            return f"{name}: the dealing of share {i} has not the coefficients of the threshold {thr}"
+        if [compress(commit(fj, gj, H)).hex() for fj, gj in zip(f[1:], g[1:])] != d["fresh"]:
+            return f"{name}: the commitments of the dealing of share {i} differ"
+        # the commitment to the constant terms is not the dealer's to give: it is computed from the old sharing
+        cm = [expected(old, i)] + [decompress(bytes.fromhex(e)) for e in d["fresh"]]
+        if cm[0] != commit(f[0], g[0], H):
+            return f"{name}: share {i} does not open the commitment the old sharing has for it"
+        listed = [(s["index"], int(s["s"], 16), int(s["t"], 16)) for s in d["dealt"]]
+        if listed != [(j, ev(f, j), ev(g, j)) for j in members]:
+            return f"{name}: the sub-shares of share {i} differ"
+        for j, s, t in listed:
+            if not check((j, s, t), cm, H):
+                return f"{name}: the sub-share of share {i} for index {j} does not check"
+            if check((j, s ^ 1, t), cm, H) or check((j, s, t ^ 1), cm, H):
+                return f"{name}: a spoiled sub-share of share {i} for index {j} checks"
+            dealt[j].append((s, t))
+        held.append(cm)
+    new = []
+    for m in range(thr):
+        acc = INF
+        for w, cm in zip(ws, held):
+            acc = add(acc, mul(w, cm[m]))
+        new.append(acc)
+    if [compress(e).hex() for e in new] != r["commitments"]:
+        return f"{name}: the commitments of the new sharing differ"
+    if new[0] != old[0]:
+        return f"{name}: the first commitment of the new sharing is not the old one"
+    if sharing_id(new) != r["sharing"] or r["sharing"] == base["sharing"]:
+        return f"{name}: the new sharing's ID differs, or is the old one's"
+    joined = [(j, sum(w * st[0] for w, st in zip(ws, dealt[j])) % N, sum(w * st[1] for w, st in zip(ws, dealt[j])) % N)
+              for j in members]
+    if joined != [(s["index"], int(s["s"], 16), int(s["t"], 16)) for s in r["joined"]]:
+        return f"{name}: the new shares differ"
+    for sh in joined:
+        if not check(sh, new, H):
+            return f"{name}: the new share with index {sh[0]} does not check"
+    for subset in itertools.combinations(joined, thr):
+        k, t = combine(subset)
+        if k != key or commit(k, t, H) != new[0]:
+            return f"{name}: the new shares {[s[0] for s in subset]} do not give the key"
+    if thr > 2:
+        for subset in itertools.combinations(joined, thr - 1):
+            if combine(subset)[0] == key:
+                return f"{name}: fewer new shares than the threshold interpolate to the key"
+    for i, (s, t) in old_shares.items():
+        if check((i, s, t), new, H):
+            return f"{name}: the old share with index {i} checks against the new commitments"
+    return None
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--vectors", required=True, help="the vectors file of internal/genome/keyshare")
@@ -235,7 +342,14 @@ def main():
         if err:
             print("FAIL:", err)
             return 1
-    print(f"OK: {len(doc['cases'])} cases; the second generator, the commitments, the shares and the keys agree")
+    cases = {case["name"]: case for case in doc["cases"]}
+    for r in doc["redealings"]:
+        err = verify_redealing(r, cases, H)
+        if err:
+            print("FAIL:", err)
+            return 1
+    print(f"OK: {len(doc['cases'])} cases and {len(doc['redealings'])} re-dealings; the second generator, "
+          "the commitments, the shares, the sub-shares and the keys agree")
     return 0
 
 

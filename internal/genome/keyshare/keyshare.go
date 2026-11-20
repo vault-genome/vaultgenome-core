@@ -17,6 +17,12 @@
 // distributed whatever the key is, so the commitments tell nothing of
 // it; a share's check holds unless that logarithm is found.
 //
+// The holders of a sharing can deal it anew, to themselves or to another
+// set, without the key being assembled (redeal.go; ADR 0042, decision
+// 8): each deals its own share as a key is dealt, a member of the new set
+// joins what it was dealt into its share of a new sharing of the same
+// key, and a share of the old sharing is no share of the new one.
+//
 // What must not leak is handled without a branch or a table on its
 // value: the field arithmetic of field.go for the shares and the
 // coefficients, and the standard library's constant-time scalar

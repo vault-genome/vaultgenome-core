@@ -17,8 +17,9 @@ import (
 // The second reader (tools/keyshare/reader.py: the standard library of
 // Python, its own curve, its own hash to the curve, its own field) deals
 // the sharings of the vectors file again from the written-down
-// coefficients and must arrive at the same second generator, the same
-// commitments, the same shares and the same keys as this package.
+// coefficients, and deals them anew as the file's re-dealings do, and
+// must arrive at the same second generator, the same commitments, the
+// same shares, the same sub-shares and the same keys as this package.
 func TestDifferential_SecondReader(t *testing.T) {
 	python, err := exec.LookPath("python3")
 	if err != nil {
@@ -34,5 +35,5 @@ func TestDifferential_SecondReader(t *testing.T) {
 	out, err := exec.Command(python, "-I", reader, "--vectors", vectors).CombinedOutput()
 	t.Logf("second reader: %s", out)
 	require.NoError(t, err, "the second reader does not agree")
-	require.Contains(t, string(out), "OK: 6 cases")
+	require.Contains(t, string(out), "OK: 6 cases and 6 re-dealings")
 }
