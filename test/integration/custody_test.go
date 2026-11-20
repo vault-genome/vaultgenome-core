@@ -416,6 +416,10 @@ func (r *custodyRig) sentinel(t *testing.T) *proc {
 // failover starts `sagvd failover` on custodian i (from 1), with cfg in
 // place of its own config when one is given. How long it waits for the
 // standby's receipt is the policy's to say: the life of its decision.
+// askStandbyEvery is how often a custodian at a failover asks the standby
+// what it holds.
+const askStandbyEvery = 1500 * time.Millisecond
+
 func (r *custodyRig) failover(t *testing.T, i int, report, cfg string) *proc {
 	t.Helper()
 	c := r.custodians[i-1]
@@ -425,7 +429,7 @@ func (r *custodyRig) failover(t *testing.T, i int, report, cfg string) *proc {
 	// It asks the standby what it holds whole no more often than the
 	// standby answers one custodian.
 	args := []string{"failover", "-config", cfg, "-policy", r.policy,
-		"-outbox", c.outbox, "-poll", "200ms", "-ask-standby-every", "1500ms", "-report", report}
+		"-outbox", c.outbox, "-poll", "200ms", "-ask-standby-every", askStandbyEvery.String(), "-report", report}
 	if r.goesOn != nil {
 		args = append(args, "-standby-outbox", r.goesOn.outbox)
 	}
@@ -1148,10 +1152,18 @@ func TestLiveCustody_AStandbyKilledInTheMiddleOfARestoreIsComeToAgain(t *testing
 		return len(view.Keys) == 1 && view.Keys[0].State == "assembled"
 	})
 	// The gate holds the restore: no receipt yet, and none will come from
-	// this process.
+	// this process. The custodians stand still while the standby is
+	// started again and looked at: each asks it what it holds, and gives
+	// its share again when it holds none. The look comes when both would
+	// have come to it — what the standby holds then it holds of itself.
+	goOn := []func(){one.hold(t), two.hold(t)}
 	r.restartStandby(t)
+	time.Sleep(2 * askStandbyEvery)
 	if view, held := r.holders(t); view.Assembling != "" || len(view.Keys) != 0 || len(held) != 0 {
 		t.Fatalf("the standby, started again, says %+v", view)
+	}
+	for _, f := range goOn {
+		f()
 	}
 	letGo()
 

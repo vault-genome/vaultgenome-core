@@ -1249,6 +1249,26 @@ func (p *proc) kill() {
 	<-p.exited
 }
 
+// hold stops the process where it stands (SIGSTOP), and returns the hand
+// that lets it go on (SIGCONT). What a test looks at meanwhile is not
+// changed by this process: it does not run. It is held when hold returns,
+// and a test that ends with it held lets it go first, so that it can
+// answer when it is asked to stop.
+func (p *proc) hold(t *testing.T) (goOn func()) {
+	t.Helper()
+	if err := p.cmd.Process.Signal(syscall.SIGSTOP); err != nil {
+		t.Fatalf("hold %s: %v", p.name, err)
+	}
+	var once sync.Once
+	goOn = func() { once.Do(func() { _ = p.cmd.Process.Signal(syscall.SIGCONT) }) }
+	t.Cleanup(goOn)
+	waitFor(t, 10*time.Second, p.name+" to stand still", func() bool {
+		state, err := exec.Command("ps", "-o", "state=", "-p", strconv.Itoa(p.cmd.Process.Pid)).Output()
+		return err == nil && strings.HasPrefix(strings.TrimSpace(string(state)), "T")
+	})
+	return goOn
+}
+
 // stop sends SIGTERM (the daemons' graceful-shutdown path) and escalates
 // to SIGKILL after 10 s. It reports how long the process took to exit and
 // whether it had to be killed.
