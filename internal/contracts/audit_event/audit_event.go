@@ -287,8 +287,10 @@ const (
 	// KindCustodyFault: something a custodian was dealt, or was sent in
 	// a dealing, does not check — a share against its commitments, an
 	// envelope that is not for it, a dealer's message against what the
-	// dealer signed — with who signed it and what was wrong. Nothing is
-	// put in force on a fault.
+	// dealer signed — with who signed it and what was wrong; or the
+	// custodian judged the accusation of another member, and names
+	// whichever of the two is wrong: the dealer, or the member that
+	// accused it. Nothing is put in force on a fault.
 	KindCustodyFault Kind = "CUSTODY_FAULT"
 	// KindFailoverNotCompleted: a custodian's decision to fail over ran
 	// out its life, as the policy names it, with no restore confirmed —

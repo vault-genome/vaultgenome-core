@@ -400,6 +400,30 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **Every member names whoever an accusation shows wrong** (ADR 0042,
+  decision 8, *A sub-share that does not check*; step 11;
+  `internal/vault/redeal/replace`). A member that is dealt a sub-share
+  which does not open or does not check accuses its dealer and gives up
+  the key it offered; that was in the tree. `Accused` is what every
+  other member does with that accusation and the dealing it is of — the
+  dealer accused among them: it judges by the two statements alone
+  (`statement.Dispute`), each taken as its maker's, and comes to the
+  dealer, to the member that accused, or to nothing. Nothing is shown,
+  and nothing taken, by an accusation of another dealing, by one that
+  gives up another key than that of the accuser's offer, on a sharing
+  this machine has no record of, or by a statement that is not its
+  maker's. What is shown is kept — the accusation, and the dealing
+  unless the machine took or made it — and then on the audit log
+  (`CUSTODY_FAULT`: who is wrong, as the dealer or as the member that
+  accused, the dealing, the accusation, and why). From the keeping on
+  the machine accepts nothing of the re-dealing, deals nothing in it
+  and has nothing of it stand, whichever of the two is wrong. An
+  accusation that comes again comes to the verdict on the log, and is
+  not judged a second time; each accusation has its own verdict there,
+  and a verdict of another re-dealing is none of this one's. `Judge`
+  finishes what a restart cut off between the keeping and the record;
+  a machine's own accusations stay `Resume`'s. Thirty rules of the code
+  have each a break that a test catches. Nothing calls these acts yet.
 - **A custodian that stays deals: it asks, opens the re-dealing and
   deals its shares** (ADR 0042, decision 8, *Who comes in* and
   *Re-dealing*; step 11; `internal/vault/redeal/replace`). `Ask` makes

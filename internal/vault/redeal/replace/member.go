@@ -40,6 +40,10 @@
 // for a key, opens the re-dealing by their offers, and deals its share of
 // each generation it holds, to every member of the new set and to itself.
 //
+// The accusation of another member it judges, by the accusation and the
+// dealing alone, and names on its log whichever of the two is wrong
+// (judge.go).
+//
 // What it took it joins, and what it holds then it accepts (join.go): for
 // every generation that each dealer has dealt, its share of the new
 // sharing, kept, and its acceptance of the dealings the shares are joined
@@ -393,7 +397,8 @@ func (m Member) accuse(out Outcome, raw []byte, tag string, key *escrow.PrivateK
 // nothing for a member that has it. An accusation whose key this machine
 // still holds was kept and the restart fell before the key was destroyed:
 // the fault is put on the log, if it is not there, and the key is
-// destroyed.
+// destroyed. The accusations of the other members are not read here:
+// what a restart interrupted of those is finished by Judge (judge.go).
 func (m Member) Resume() ([][]byte, error) {
 	said, err := m.Kept.Said(kept.Accusation)
 	if err != nil {
