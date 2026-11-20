@@ -151,12 +151,18 @@ if [ "$MODE" = preflight ]; then
       && ok "the record Compute Engine holds of custodian 1: $(sed -n 's/^machineType: //p' "$EVIDENCE/custodian-1-instance.txt") in $(sed -n 's/^zone: //p' "$EVIDENCE/custodian-1-instance.txt"), SEV-SNP, with its vTPM" || bad "Compute Engine does not say that custodian 1 is an SEV-SNP machine with a vTPM"
     grep -q '^seal-keys exit=0 sealed=.' "$(C 1)/steps.txt" 2>/dev/null \
       && ok "custodian 1 sealed its key files to its chip: $(sed -n 's/^seal-keys exit=0 sealed=//p' "$(C 1)/steps.txt")" || bad "custodian 1 did not seal its key files"
+    for i in 1 2 3; do
+      says 'load(f[0])["tee_provider"] == load(f[1])["tee_provider"] and load(f[0])["tee_measurement_hex"] == load(f[1])["tee_measurement_hex"] and load(f[0]).get("vtpm") == load(f[1]).get("vtpm") and load(f[0])["authority_public_key_pem"] == load(f[1])["authority_public_key_pem"]' "$(C "$i")/identity.json" "$(C "$i")/identity-again.json" \
+        && ok "custodian $i, asked again: the key files sealed to its chip open, and the chip says the same of itself" || bad "custodian $i, asked again, does not say the same of itself, or its sealed key files do not open"
+    done
     holds "$(C 2)/identity.json" 'd["tee_provider"] == "aws-sev-snp" and len(d["tee_measurement_hex"]) == 96 and d["aws_sev_snp"]["csp_id"].startswith("CN=cc-") and d["aws_sev_snp"]["csp_id"].endswith(".amazonaws.com") and d["sealer"] == "sev-snp-derived-key"' \
       && grep -q '^cloud=aws$' "$(C 2)/metadata.txt" 2>/dev/null && [ "$(cat "$(C 2)/product.txt" 2>/dev/null)" = milan ] \
       && ok "custodian 2, on EC2 ($(sed -n 's/^zone=//p' "$(C 2)/metadata.txt")): sagvd attests as aws-sev-snp — the chip under the VLEK of $(j "$(C 2)/identity.json" 'd["aws_sev_snp"]["csp_id"]') — and seals with the derived key of the firmware" || bad "custodian 2 is not on EC2 attesting as aws-sev-snp under a VLEK and sealing with the derived key"
     holds "$(C 3)/identity.json" 'd["tee_provider"] == "azure-sev-snp" and len(d["tee_measurement_hex"]) == 96 and len(d["vtpm"]["pcr_digest_hex"]) == 64 and d["sealer"] == "tpm2"' \
       && grep -q '^cloud=azure$' "$(C 3)/metadata.txt" 2>/dev/null && grep -q '^\(milan\|genoa\|turin\)$' "$(C 3)/product.txt" 2>/dev/null \
       && ok "custodian 3, on Azure ($(sed -n 's/^zone=//p' "$(C 3)/metadata.txt")): sagvd attests as azure-sev-snp — the chip ($(cat "$(C 3)/product.txt")) and the boot its vTPM measured — and seals to the vTPM" || bad "custodian 3 is not on Azure attesting as azure-sev-snp with its vTPM and sealing to it"
+    holds "$(C 3)/identity.json" 'd["vtpm"]["pcrs"] == ["sha256:0,1,2,3,4,5,6,7,8,9,11,12,13,14"]' \
+      && ok "the boot custodian 3 quotes is the boot without PCR 10, which Azure's image extends as files are read: the digest pinned for it holds while the machine runs" || bad "custodian 3 quotes its boot over $(j "$(C 3)/identity.json" 'd["vtpm"]["pcrs"]'), not over the boot without PCR 10"
     for i in 2 3; do
       grep -q ' in/sagvd$' "$PM/to-custodian-$i.txt" 2>/dev/null && grep -q ' in/acpctl$' "$PM/to-custodian-$i.txt" 2>/dev/null && grep -q ' in/keygen$' "$PM/to-custodian-$i.txt" 2>/dev/null \
         && ok "the programs custodian $i runs came to it through the postman" || bad "the postman did not carry sagvd, acpctl and keygen to custodian $i"
@@ -550,7 +556,7 @@ if [ "$LAYOUT" = three-clouds ]; then
       && ok "the record Azure holds of custodian 3: $(j "$EVIDENCE/custodian-3-instance.txt" 'd["size"]') in $(j "$EVIDENCE/custodian-3-instance.txt" 'd["location"]'), a Confidential VM with its vTPM" || bad "Azure does not say that custodian 3 is a Confidential VM with a vTPM"
     holds "$(C 1)/identity.json" 'd["tee_provider"] == "gcp-sev-snp-vtpm" and len(d["vtpm"]["pcr_digest_hex"]) == 64' \
       && holds "$(C 2)/identity.json" 'd["tee_provider"] == "aws-sev-snp" and d["aws_sev_snp"]["csp_id"].startswith("CN=cc-") and d["aws_sev_snp"]["csp_id"].endswith(".amazonaws.com")' \
-      && holds "$(C 3)/identity.json" 'd["tee_provider"] == "azure-sev-snp" and len(d["vtpm"]["pcr_digest_hex"]) == 64' \
+      && holds "$(C 3)/identity.json" 'd["tee_provider"] == "azure-sev-snp" and len(d["vtpm"]["pcr_digest_hex"]) == 64 and d["vtpm"]["pcrs"] == ["sha256:0,1,2,3,4,5,6,7,8,9,11,12,13,14"]' \
       && ok "the identities the policy names them by: custodian 1 its chip and the boot its vTPM measured; custodian 2 its chip under the VLEK of $(j "$(C 2)/identity.json" 'd["aws_sev_snp"]["csp_id"]'); custodian 3 its chip ($(cat "$(C 3)/product.txt" 2>/dev/null)) and the boot its vTPM measured" || bad "an identity of a custodian is not of the family the layout puts it on"
     says '{a["provider"]: a for a in load(f[0])["anchors"]}["gcp-sev-snp-vtpm"]["pcr_digests"] == [load(f[1])["vtpm"]["pcr_digest_hex"]] and len({a["provider"]: a for a in load(f[0])["anchors"]}["gcp-sev-snp-vtpm"]["gce_project_ids"]) == 1 and {a["provider"]: a for a in load(f[0])["anchors"]}["aws-sev-snp"]["csp_ids"] == [load(f[2])["aws_sev_snp"]["csp_id"]] and {a["provider"]: a for a in load(f[0])["anchors"]}["azure-sev-snp"]["pcr_digests"] == [load(f[3])["vtpm"]["pcr_digest_hex"]]' "$O/anchors.json" "$(C 1)/identity.json" "$(C 2)/identity.json" "$(C 3)/identity.json" \
       && ok "the anchors hold each family to what its launch measurement does not say: the boot of custodian 1 and its project, the provider of the VLEK of custodian 2, the boot of custodian 3" || bad "the anchors do not hold the families with a vTPM to a boot, or EC2 to its provider"

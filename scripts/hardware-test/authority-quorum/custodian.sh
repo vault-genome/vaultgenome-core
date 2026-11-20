@@ -138,6 +138,14 @@ else:
     if TEE in ("gcp-sev-snp-vtpm", "azure-sev-snp"):
         peer["pcr_digests"] = ["00" * 32]
     tee.update({"provider": TEE, "peer": peer})
+    if TEE == "azure-sev-snp":
+        # The boot without PCR 10, as `acpctl provision` writes it for the
+        # Azure families: the images Azure ships extend PCR 10 — IMA's
+        # log — as files are first read, so a quote or a seal over it
+        # names one moment, and the boot the anchors pin for this
+        # custodian, taken now, would not be the one its next word quotes
+        # (ADR 0037, amendment of 2026-10-28).
+        tee["vtpm_quote_pcrs"] = tee["vtpm_seal_pcrs"] = "sha256:0,1,2,3,4,5,6,7,8,9,11,12,13,14"
 c = {"vault": {"listen_address": "127.0.0.1:" + os.environ["VAULT_PORT"],
                "tls": {"enabled": True, "server_cert": S + "/sagvd/tls/server.crt", "server_key": S + "/sagvd/tls/server.key", "client_cas": S + "/shared/tls/ca.crt"}},
      "http_api": {"listen_address": "127.0.0.1:" + os.environ["API_PORT"], "bearer_token_file": S + "/sagvd/api_token"},
@@ -162,7 +170,14 @@ note "escrow-provision exit=$? escrow_key=$(json "$OUT/escrow-provision.json" 'd
 if [ "$VG_MODE" = preflight ]; then
   # What is this machine's alone to do is done: it was started, has the
   # programs, and its keys are made on its chip and sealed to it.
-  [ ! -s "$VG_H/identity-0.json" ] || cp "$VG_H/identity-0.json" "$OUT/identity.json"
+  if [ -s "$VG_H/identity-0.json" ]; then
+    cp "$VG_H/identity-0.json" "$OUT/identity.json"
+    # Asked again: the files sealed to this chip open, and the chip says
+    # the same of itself — its launch measurement and, where a vTPM
+    # measures the boot, the boot.
+    "$VG_BIN/sagvd" identity -config "$VG_H/sagvd-base.json" > "$OUT/identity-again.json" 2> "$OUT/identity-again.err"
+    note "identity again exit=$?"
+  fi
   step "preflight: this custodian's part is over"
   trap - ERR
   finish DONE

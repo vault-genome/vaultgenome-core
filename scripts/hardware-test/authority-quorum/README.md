@@ -73,7 +73,10 @@ clouds, on three families of chip a policy can pin (ADR 0042, decision 7):
 
 One custodian, and no more, stands on a family whose sealing key is not
 one machine's (`aws-sev-snp`, ADR 0038): a policy in which as many as the
-threshold do is refused.
+threshold do is refused. On Azure the custodian quotes and seals under
+the boot without PCR 10 — IMA's log, which the image extends as files are
+first read — as `acpctl provision` configures that family (ADR 0037): the
+boot the anchors pin for it is then the boot its every later word quotes.
 
 R2 and R3 cannot read the run's bucket. Each has a store of its own, a
 directory, and the **postman** keeps it and the bucket in step over ssh:
