@@ -206,9 +206,9 @@ if [ "$MODE" = preflight ]; then
   if [ "$fail" = 0 ]; then log "RESULT: PASS ($MODE)"; exit 0; else log "RESULT: FAIL ($MODE)"; exit 1; fi
 fi
 
-for i in 1 2 3; do grep -E '^(first word|to be lost|sagvd failover|at the end|escrow key of the policy|report:|trimmed|away at|back at|alone at|killed at|started again at)' "$(C "$i")/steps.txt" 2>/dev/null | sed "s/^/   custodian $i  /" || true; done
+for i in 1 2 3; do grep -E '^(first word|to be lost|sagvd failover|at the end|escrow key of the policy|report:|trimmed|away at|its copy of the outbox stops here|back at|the sentinel.s last word in this custodian|alone at|killed at|started again at)' "$(C "$i")/steps.txt" 2>/dev/null | sed "s/^/   custodian $i  /" || true; done
 grep -E '^(generation [0-9]|answer from|sentinel running|armed|sentinel killed|sentinel started again|sentinel stopped)' "$P/steps.txt" 2>/dev/null | sed 's/^/   primary      /' || true
-grep -E '^(restore|custody|receipt|restored|answer from|entries|behind|with one custodian)' "$B/steps.txt" 2>/dev/null | sed 's/^/   standby      /' || true
+grep -E '^(restore|custody|receipt|restored|answer from|entries|behind|with one custodian|the path|with the path closed|the sentinel.s last word in this machine)' "$B/steps.txt" 2>/dev/null | sed 's/^/   standby      /' || true
 
 # shellcheck disable=SC2015  # ok and bad cannot fail, so `check && ok … || bad …` is if-then-else here
 {
@@ -276,11 +276,23 @@ for i in 1 2 3; do
     && holds "$(C "$i")/word-first.json" 'bool(d["signature"]) and bool(d["attestation"]["evidence"])' \
     && ok "the word of custodian $i is signed and carries the report of its chip" || bad "the word of custodian $i carries no report of its chip"
 done
-holds "$P/heartbeat-last.json" 'len(d["custody"]["holders"]) == 3 and all(h.get("held") == 2 and h.get("word", 0) > 0 for h in d["custody"]["holders"])' \
-  && ok "the last heartbeat of the sentinel says each of the three holds its share of generation 2" || bad "the last heartbeat does not say all three hold generation 2"
+if [ "$MODE" = word ]; then
+  # The two that were left were away when generation 2 was sealed: by the
+  # last word the sentinel had of each, they hold generation 1.
+  holds "$P/heartbeat-last.json" 'len(d["custody"]["holders"]) == 3 and all(h.get("word", 0) > 0 and h.get("held") == (1 if h["index"] in ['"$LEFT_LIST"'] else 2) for h in d["custody"]["holders"])' \
+    && ok "the last heartbeat of the sentinel says custodian(s) $LOST hold(s) generation 2, and custodians $LEFT_LIST — away when it was sealed — generation 1, by the last word of each" || bad "the last heartbeat does not say: custodian(s) $LOST hold(s) generation 2, and custodians $LEFT_LIST generation 1"
+else
+  holds "$P/heartbeat-last.json" 'len(d["custody"]["holders"]) == 3 and all(h.get("held") == 2 and h.get("word", 0) > 0 for h in d["custody"]["holders"])' \
+    && ok "the last heartbeat of the sentinel says each of the three holds its share of generation 2" || bad "the last heartbeat does not say all three hold generation 2"
+fi
 for i in 1 2 3; do
   HELD=3; WHAT="three shares held"
-  case " $LEFT " in *" $i "*) [ "$GOES" != True ] || { HELD=4; WHAT="three shares of generations of the primary held and one of the standby"; } ;; esac
+  case " $LEFT " in *" $i "*)
+    [ "$GOES" != True ] || { HELD=4; WHAT="three shares of generations of the primary held and one of the standby"; }
+    # Away when generation 2 was sealed: its share of that one it opened
+    # at the failover, from the shares the standby gave it.
+    [ "$MODE" != word ] || { HELD=2; WHAT="two shares held, of generations 0 and 1"; } ;;
+  esac
   holds "$(C "$i")/audit-verify.json" 'd["ok"] is True' && said "$i" 'k.count("KEY_SHARE_HELD") == '"$HELD"' and k.count("CUSTODY_FAULT") == 0' \
     && ok "the audit log of custodian $i verifies offline; on it: $WHAT, no fault" || bad "the audit log of custodian $i does not verify, or does not hold $HELD shares without a fault"
 done
@@ -367,7 +379,7 @@ else
     if [ "$GOES" = True ]; then
       said "$i" 'k[-7:-2] == ["FAILOVER_DECIDED", "CROSS_CLOUD_HANDSHAKE_INITIATED", "CROSS_CLOUD_ATTESTATION_VERIFIED", "KEY_RELEASE_AUTHORIZED", "CROSS_CLOUD_RESTORE_COMPLETED"] and sorted(k[-2:]) == ["CHAIN_CONTINUED", "KEY_SHARE_HELD"]' \
         && ok "on the log of custodian $i: its decision, the chip of the standby verified, its release, the restore confirmed; and after them the chain the standby continues and one share of it, and nothing else" || bad "the log of custodian $i is not: its decision, its release, the confirmation, then the chain continued and a share held"
-    elif [ "$MODE" != quarantine ] && [ "$MODE" != rearmed ]; then   # what its log holds where the standby stepped back is looked at below
+    elif [ "$MODE" != quarantine ] && [ "$MODE" != rearmed ] && [ "$MODE" != word ]; then   # what its log holds where the standby stepped back, or where it was kept from the sentinel's word, is looked at below
       said "$i" 'k[-5:] == ["FAILOVER_DECIDED", "CROSS_CLOUD_HANDSHAKE_INITIATED", "CROSS_CLOUD_ATTESTATION_VERIFIED", "KEY_RELEASE_AUTHORIZED", "CROSS_CLOUD_RESTORE_COMPLETED"]' \
         && ok "the log of custodian $i ends with its decision, the chip of the standby verified, its release, and the restore confirmed" || bad "the log of custodian $i does not end with its decision, its release and the confirmation"
     fi
@@ -487,6 +499,127 @@ if [ "$MODE" = quarantine ]; then
   log "== a quarantine: the newest generation refused by the two custodians, the standby stepped back, the one before restored"
   stepped_back 2 1 "after the cutoff"
 fi
+if [ "$MODE" = word ]; then
+  log "== the sentinel's last word: two custodians a generation behind it, the path to the standby closed for it for a time; nothing refused, and generation 2 restored"
+  VERDICTS="$(python3 - "$EVIDENCE" "$LEFT" <<'PY'
+import hashlib, json, os, re, sys
+E, left = sys.argv[1], [int(x) for x in sys.argv[2].split()]
+def load(p):
+    try:
+        return json.load(open(os.path.join(E, p)))
+    except Exception:
+        return {}
+def text(p):
+    try:
+        return open(os.path.join(E, p)).read()
+    except Exception:
+        return ""
+def lines(p):
+    out = []
+    for l in text(p).splitlines():
+        try:
+            out.append(json.loads(l))
+        except Exception:
+            out.append({"unreadable": l})
+    return out
+def say(good, yes, no):
+    print(("ok|" + yes) if good else ("bad|" + no))
+HS, AV, DENIED = "CROSS_CLOUD_HANDSHAKE_INITIATED", "CROSS_CLOUD_ATTESTATION_VERIFIED", "KEY_RELEASE_DENIED"
+g1, g2 = load("primary/generation-1.seal.json"), load("primary/generation-2.seal.json")
+key = g2.get("key_id")
+# The last word of the sentinel as the copy of the standby holds it: the
+# file, and its digest. (No apostrophe anywhere in this script: bash 3.2,
+# which macOS has, reads the heredoc of a command substitution for quotes,
+# and an odd number of them ends its parsing of check.sh.)
+try:
+    theirs = open(os.path.join(E, "standby/replica-heartbeat.json"), "rb").read()
+except Exception:
+    theirs = b""
+digest = hashlib.sha256(theirs).hexdigest()
+word = load("standby/replica-heartbeat.json")
+say(bool(theirs) and (word.get("last") or {}).get("generation") == 2 and (word.get("last") or {}).get("bundle_sha256") == g2.get("bundle_sha256"),
+    "the copy of the standby holds the later word of the sentinel: heartbeat %s, which names generation 2" % word.get("seq"),
+    "the copy of the standby does not hold a heartbeat of the sentinel that names generation 2")
+for i in left:
+    c = "custodian-%d/" % i
+    steps = text(c + "steps.txt")
+    away, own = load(c + "heartbeat-when-away.json"), load(c + "heartbeat-own.json")
+    held = text(c + "copy-when-away.txt").split()
+    say(re.search(r"^away at .* exit=0;", steps, re.M) is not None and re.search(r"^back at ", steps, re.M) is not None
+        and sorted(held) == ["gen-000000.genome.shares", "gen-000000.seal.json", "gen-000001.genome.shares", "gen-000001.seal.json", "heartbeat.json"]
+        and (away.get("last") or {}).get("generation") == 1 and bool(away.get("at")) and bool(g2.get("sealed_at")) and away["at"] < g2["sealed_at"],
+        "custodian %d was away when generation 2 was sealed: its copy of the outbox stopped at the records and shares of generations 0 and 1, and at heartbeat %s of the sentinel, which names generation 1" % (i, away.get("seq")),
+        "custodian %d was not away with a copy that ends at generation 1 and at the word that names it" % i)
+    say(bool(away) and away == own and 0 < (away.get("seq") or 0) < (word.get("seq") or 0),
+        "custodian %d: the last word of the sentinel in its own copy is that heartbeat to the end of the run — an earlier one than the standby holds" % i,
+        "the copy of custodian %d did not keep the earlier word to the end, or it is not earlier than the one the standby holds" % i)
+    flog = text(c + "failover.log")
+    say("was behind; a seal record came from the standby" in flog and "was behind; the shares came from the standby" in flog
+        and {"gen-000002.genome.shares", "gen-000002.seal.json"} <= set(text(c + "copy.txt").split()),
+        "custodian %d, back, took the record and the shares of generation 2 from the standby, held to its own chain" % i,
+        "custodian %d did not take the record and the shares of generation 2 from the standby" % i)
+    events = lines(c + "audit-events.jsonl")
+    kinds = [e.get("kind") for e in events]
+    decided = max([n for n, k in enumerate(kinds) if k == "FAILOVER_DECIDED"], default=-1)
+    tail = events[decided + 1:] if decided >= 0 else []
+    named = [e["payload"] for e in tail if e.get("kind") == AV]
+    say(bool(named) and all(p.get("assembling") == key and {"name": "heartbeat.json", "sha256": digest} in (p.get("words") or []) for p in named),
+        "custodian %d: in each of its %d handshakes the standby named, under the report of its chip, generation 2 and that word of the sentinel by its digest" % (i, len(named)),
+        "custodian %d: a handshake of the standby did not name generation 2 and the later word of the sentinel under its report" % i)
+    denied = [e["payload"] for e in events if e.get("kind") == DENIED]
+    kept = [d for d in denied if "a word of the sentinel\x27s (heartbeat.json, sha256 %s), and it could not be read there" % digest in d.get("reason", "")]
+    say(len(kept) >= 2 and len(kept) == len(denied) and all(not d.get("refusal_id") and d.get("stage") == "custody" for d in denied),
+        "custodian %d could not read the word the standby named, %d times over, and came again each time: on its log each is a release it did not make, with that reason, and none is a refusal" % (i, len(kept)),
+        "custodian %d: its log does not hold two or more releases not made for want of the word the standby named, and nothing else denied (%d denied, %d for want of the word, %d refusals)" % (i, len(denied), len(kept), sum(1 for d in denied if d.get("refusal_id"))))
+    tk = [e.get("kind") for e in tail]
+    n = len(kept)
+    say(n >= 1 and tk == [HS, AV, DENIED] * n + [HS, AV, "KEY_RELEASE_AUTHORIZED", "CROSS_CLOUD_RESTORE_COMPLETED"],
+        "the log of custodian %d from its decision on: %d times the chip of the standby verified and no share released, then its release, and the restore confirmed — and nothing else" % (i, n),
+        "the log of custodian %d from its decision on is not: the releases not made, then its release and the confirmation" % i)
+    say("no share released, and no word on the generation: this custodian comes again" in flog,
+        "custodian %d said in its own log, each time, what it waited for" % i, "the log of sagvd failover on custodian %d does not say what it waited for" % i)
+    rep = load(c + "report.json")
+    say(rep.get("status") == "restored" and (rep.get("genome") or {}).get("generation") == 2 and not (rep.get("custody") or {}).get("stepped_back"),
+        "the report of custodian %d: generation 2 restored, and no step back" % i, "the report of custodian %d does not say generation 2 restored with no step back" % i)
+# The path: what it kept, and when.
+path = lines("standby/path.jsonl")
+words = [e for e in path if e.get("a_word_by_digest")]
+kept, given = [e for e in words if e.get("carried") is False], [e for e in words if e.get("carried") is True]
+opened = text("standby/path-opened-at.txt").strip()
+# The order is that of the path itself: it writes a line for each request as it
+# answers it. Every word it kept, it kept before the first request it saw
+# with the way open.
+first_open = min([n for n, e in enumerate(path) if e.get("method") and e.get("closed") is False], default=len(path))
+last_kept = max([n for n, e in enumerate(path) if e.get("a_word_by_digest") and e.get("carried") is False], default=-1)
+say(len(kept) >= 2 * len(left) and all(e.get("closed") is True and e.get("status") == 503 and ("sha256=" + digest) in e.get("target", "") for e in kept)
+    and bool(opened) and last_kept < first_open,
+    "the path kept that word from whoever asked for it by its digest %d times, until it was opened at %s" % (len(kept), opened),
+    "the path did not keep the word of the sentinel from the custodians until it was opened")
+others = [e for e in path if e.get("method") and not e.get("a_word_by_digest")]
+say(bool(others) and all(e.get("carried") is True for e in others) and any(e.get("target") == "/v1/crosscloud/handshake" and e.get("closed") is True and e.get("status") == 200 for e in others)
+    and any(e.get("target", "").startswith("/v1/genome/outbox?name=gen-000002.seal.json") and e.get("closed") is True and e.get("status") == 200 for e in others),
+    "everything else it carried while it was closed for the word: %d requests, the handshakes and the records of generation 2 among them" % sum(1 for e in others if e.get("closed") is True),
+    "the path did not carry the handshakes and the records while it was closed for the word")
+say(len(given) >= len(left) and all(e.get("closed") is False and e.get("status") == 200 for e in given),
+    "once opened it carried the word: %d readings by digest answered by the standby" % len(given), "the word was not read through the path once it was opened")
+# What the standby held with the path closed still.
+view, was = load("standby/closed-custody-view.json"), load("standby/closed-restore-record.json")
+say(view.get("assembling") == key and not view.get("refused") and not view.get("keys") and was.get("restores") == [] and text("standby/closed-restored-entries.txt").strip() == "0"
+    and sum(1 for e in lines("standby/path-while-closed.jsonl") if e.get("carried") is False) >= len(left),
+    "with the path closed still, the standby was assembling generation 2 and held no share of it, counted no refusal, and had restored nothing",
+    "with the path closed the standby had taken a share, counted a refusal or restored something, or its view of that moment is not on the record")
+final = load("standby/custody-view.json")
+receipt = load("standby/receipt.json")
+say(not final.get("refused") and not (receipt.get("custody") or {}).get("stepped_back") and receipt.get("generation") == 2
+    and "steps back" not in text("standby/acp-bootstrap.log"),
+    "at the end the standby counts no refusal, and its receipt of generation 2 names no generation it stepped back from", "the standby counted a refusal or stepped back")
+PY
+)"
+  while IFS='|' read -r VERDICT WHAT; do
+    case "$VERDICT" in ok) ok "$WHAT" ;; bad) bad "$WHAT" ;; esac
+  done <<< "$VERDICTS"
+  [ -n "$VERDICTS" ] || bad "the checks of the sentinel's last word could not be made"
+fi
 if [ "$MODE" = restart ]; then
   log "== the sentinel killed, its tripwire changed while it was down, and started again: it reports, and seals nothing"
   BASE="$(j "$P/arming.json" 'd["wires"][0]["baseline"]')"
@@ -523,7 +656,7 @@ if [ "$MODE" = rearmed ]; then
   done
   stepped_back 3 2 "the last the sentinel names"
 fi
-if [ "$KIND" != simulated ] && [ "$MODE" = quorum ]; then
+if [ "$KIND" != simulated ] && { [ "$MODE" = quorum ] || [ "$MODE" = word ]; }; then
   holds "$P/replay-2.json" 'd.get("exact") is True and d.get("losses_equal") is True and d.get("max_abs_diff") == 0' \
     && ok "on the primary, replay held generation 2 to the whole recipe: exact" || bad "the replay of generation 2 on the primary is not exact"
   [ -n "$(j "$P/answer.json" 'd["token_ids"]')" ] && [ "$(j "$P/answer.json" 'd["token_ids"]')" = "$(j "$B/answer-restored.json" 'd["token_ids"]')" ] \

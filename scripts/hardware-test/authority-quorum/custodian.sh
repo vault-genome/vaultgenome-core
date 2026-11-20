@@ -52,6 +52,17 @@
 # whoever can write to the copy could do. It must still hold the key, and
 # still release its share.
 #
+# vg-mode=word (ADR 0042, decision 6), custodians 2 and 3: each is away
+# while generation 2 is sealed (handoff/away) — its sagvd failover stopped,
+# and its copy of the outbox taking nothing from then on — and comes back
+# once the primary is lost (handoff/back), with the copy it had: records
+# and shares to generation 1, and the sentinel's word that names
+# generation 1. The standby holds generation 2 and names, under its chip's
+# report, the sentinel's later word; whoever stands on the path does not
+# carry that word for a time (path.py). This custodian must refuse
+# nothing meanwhile, come again, and release its share of generation 2
+# once it has read the word.
+#
 # vg-mode=alone (ADR 0042, decision 5): custodian 1 is lost with the
 # primary. Custodian 2 is away — its sagvd failover is stopped before the
 # loss (handoff/away), and leaves with 0. Custodian 3, alone, decides and
@@ -317,6 +328,9 @@ PY
 }
 
 LOSE=no; TRIMMED=no; CONTINUED=no; STOPPED=no
+# The run of the sentinel's last word: how many times sagvd failover has
+# said, so far, that a word the standby named could not be read there.
+UNREAD=0
 # The run with one custodian alone: whether this custodian is away, what
 # of the act with one custodian is on its record, and where the killing
 # of the one that is alone stands.
@@ -350,13 +364,22 @@ for _ in $(seq 1 36000); do
   fi
   kill -0 "$FAILOVER" 2>/dev/null || break
   progress
-  if [ "$VG_MODE" = alone ] && [ "$VG_INDEX" = "$AWAY" ] && [ "$BACK" = no ] && get handoff/away "$VG_H/away"; then
+  if { [ "$VG_MODE" = alone ] || [ "$VG_MODE" = word ]; } && is_away "$VG_INDEX" && [ "$BACK" = no ] && get handoff/away "$VG_H/away"; then
+    if [ "$VG_MODE" = word ]; then
+      # Its copy of the outbox takes nothing more, to the end of the run:
+      # what it holds now is what it comes back with.
+      echo '.' > "$VG_H/leave-out"
+      sleep "$CYCLE"; sleep "$CYCLE"
+      ls "$COPY" > "$OUT/copy-when-away.txt" 2>&1
+      cp "$COPY/heartbeat.json" "$OUT/heartbeat-when-away.json" 2>/dev/null
+    fi
     # Not lost: away. sagvd failover is stopped as an operator stops it,
     # and has failed at nothing.
     kill -TERM "$FAILOVER" 2>/dev/null; wait "$FAILOVER"; AWAY_CODE=$?
     IS_AWAY=yes
     progress
     note "away at $(date -u +%H:%M:%SZ): sagvd failover stopped (SIGTERM), exit=$AWAY_CODE; $(cat "$VG_H/progress.txt" 2>/dev/null)"
+    [ "$VG_MODE" != word ] || note "its copy of the outbox stops here: $(tr '\n' ' ' < "$OUT/copy-when-away.txt"); the sentinel's last word in it: heartbeat $(json "$OUT/heartbeat-when-away.json" 'd["seq"]' 2>/dev/null), which names generation $(json "$OUT/heartbeat-when-away.json" 'd["last"]["generation"]' 2>/dev/null)"
     put_str "progress/$LEG-away" "away"
     continue
   fi
@@ -388,6 +411,16 @@ for _ in $(seq 1 36000); do
       note "started again at $(date -u +%H:%M:%SZ)"
       put_str "progress/$LEG-killed" "killed and started again"
       continue
+    fi
+  fi
+  if [ "$VG_MODE" = word ] && [ "$BACK" = yes ]; then
+    # Back, and kept from the word the standby named: said to whoever runs
+    # the kit each time sagvd failover says it, by what is in its log —
+    # its record is its own while its decision is open.
+    U="$(said_in_log 'it could not be read there')"
+    if [ "${U:-0}" -gt "$UNREAD" ]; then
+      UNREAD="$U"
+      put_str "progress/$LEG-unread" "$UNREAD time(s), the last at $(date -u +%H:%M:%SZ)"
     fi
   fi
   if [ "$VG_MODE" = behind ] && [ "$VG_INDEX" = 2 ] && [ "$TRIMMED" = no ] && get handoff/trim "$VG_H/trim"; then
@@ -440,6 +473,11 @@ ls "$VG_H/share-keys" > "$OUT/share-keys.txt" 2>&1 || true
 "$VG_BIN/sagvd" identity -config "$VG_H/sagvd.json" > "$OUT/identity-after.json" 2> "$OUT/identity-after.err" || true
 note "escrow key of the policy after the run: $(json "$OUT/identity-after.json" 'd.get("key_escrow_storage")' 2>/dev/null)"
 ls "$COPY" > "$OUT/copy.txt" 2>&1 || true
+if [ "$VG_MODE" = word ]; then
+  # The sentinel's last word in this custodian's own copy, at the end.
+  cp "$COPY/heartbeat.json" "$OUT/heartbeat-own.json" 2>/dev/null || true
+  note "the sentinel's last word in this custodian's own copy at the end: heartbeat $(json "$OUT/heartbeat-own.json" 'd["seq"]' 2>/dev/null), which names generation $(json "$OUT/heartbeat-own.json" 'd["last"]["generation"]' 2>/dev/null); the copy holds $(tr '\n' ' ' < "$OUT/copy.txt")"
+fi
 [ "$GOES_ON" = no ] || ls "$STANDBY_COPY" > "$OUT/standby-copy.txt" 2>&1 || true
 certificates "$VG_H/vcek-cache" "$OUT/vcek-cache.txt"
 [ "$TRIMMED" = no ] || note "trimmed copy at the end: $(tr '\n' ' ' < "$OUT/copy.txt")"

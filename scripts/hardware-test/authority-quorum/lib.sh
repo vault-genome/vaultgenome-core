@@ -56,6 +56,15 @@ if [ "${VG_WHERE:-cloud}" = cloud ]; then WORDS=100; HOLD=300; else WORDS=100; H
 # of its own no older than FRESH seconds, and started again.
 AWAY=2; KILLED=3
 if [ "${VG_WHERE:-cloud}" = cloud ]; then FRESH=60; else FRESH=6; fi
+# The run of the sentinel's last word (vg-mode=word; ADR 0042, decision
+# 6): the two custodians that are left are both away while generation 2 is
+# sealed — their sagvd failover stopped, and their copies of the outbox
+# taking nothing more — and come back once the primary is lost. Each one's
+# copy then ends at generation 1 and at the sentinel's word that names it,
+# and the standby's holds generation 2 and the word that names that.
+[ "${VG_MODE:-quorum}" != word ] || AWAY="2 3"
+# is_away <index>: whether that custodian is one that goes away in this run.
+is_away() { case " $AWAY " in *" $1 "*) return 0 ;; esac; return 1; }
 
 # In the acceptance the standby goes on by itself after the restore (ADR
 # 0042, decision 11): its own sentinel, named in the policy, and training

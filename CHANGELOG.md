@@ -53,7 +53,13 @@ given release can still open.
   provision`, the release's two daemons, one session — so a host whose
   chip firmware is below AMD's floor (ADR 0033) ends a run within
   minutes, with the verifier's reason, before the two large machines are
-  booted.
+  booted. `run.sh <project> word` is the run of the sentinel's last word
+  (decision 6): two custodians away while the newest generation is
+  sealed, back with copies of the outbox that end a generation earlier,
+  and between them and the standby a process with the transport's key
+  (`path.py`) that carries everything but the sentinel's word the standby
+  names — neither custodian refuses, each comes again, and once the word
+  is carried the newest generation comes back, with no step back.
   The records of its runs on real chips come with step 14.
 - **The release of a genome key by two of three custodians, modelled
   before it is built**

@@ -28,6 +28,15 @@
 # vg-mode=behind: this machine's copy stops at generation 0. Two newer
 # generations stand at the primary and with the custodians when the
 # primary is lost; generation 0 is what must come back.
+# vg-mode=word (ADR 0042, decision 6): this machine holds generation 2
+# whole and the sentinel's word that names it; the two custodians that are
+# left come back with copies that end a generation earlier. The destination
+# listens on the loopback alone, and where the policy says the standby is
+# stands the run's path (path.py): whoever is between the custodians and
+# the standby, with the transport's key. It carries everything but the
+# sentinel's words asked for by digest, until this script is told to open
+# it (handoff/open). Just before that this machine says what it holds
+# (handoff/snapshot): no refusal counted, and nothing restored.
 # vg-mode=alone: at first one custodian is left, and nothing may be
 # restored here: when its decision has run out — it says so itself, in
 # progress/custodian-3-act-one — this machine says what it holds: no
@@ -48,13 +57,16 @@ if [ -z "${VG_WHERE:-}" ]; then
   . /root/recipe.sh
   attr vg-lib > /root/lib.sh; LIB=/root/lib.sh
   attr vg-go-on > /usr/local/bin/vg-go-on && chmod +x /usr/local/bin/vg-go-on; GO_ON=/usr/local/bin/vg-go-on
+  attr vg-path > /root/path.py; PATH_PY=/root/path.py
   # Where the custodians reach this machine: inside the run's network —
   # or, with custodians in other clouds, at its external address.
   VG_ADDR=$(md network-interfaces/0/ip)
   [ "$(attr vg-layout)" != three-clouds ] || VG_ADDR=$(md network-interfaces/0/access-configs/0/external-ip)
-  VG_PORTS="8443 8444"
+  # The third port is the destination's own, on the loopback, in the run
+  # where the path stands in front of it.
+  VG_PORTS="8443 8444 8445"
 else
-  LIB="$(cd "$(dirname "$0")" && pwd)/lib.sh"; GO_ON="$(cd "$(dirname "$0")" && pwd)/go-on.sh"
+  LIB="$(cd "$(dirname "$0")" && pwd)/lib.sh"; GO_ON="$(cd "$(dirname "$0")" && pwd)/go-on.sh"; PATH_PY="$(cd "$(dirname "$0")" && pwd)/path.py"
 fi
 LEG=standby; OUT="$VG_H/out"; REPLICA="$VG_H/replica"; RESTORED="$VG_H/restored"
 # What this machine goes on with: the model's directory, its own outbox,
@@ -66,8 +78,16 @@ exec > >(tee -a "$VG_H/console.log") 2>&1
 . "$LIB"
 trap 'finish FAILED' ERR
 set -eE
-read -r API_PORT HEALTH_PORT <<< "$VG_PORTS"
-export API_PORT HEALTH_PORT
+read -r API_PORT HEALTH_PORT INNER_PORT <<< "$VG_PORTS"
+# Where the destination itself listens: where the custodians reach it —
+# or, in the run of the sentinel's last word, on the loopback behind the
+# path.
+DEST_PORT="$API_PORT"; DEST_HOST=""
+if [ "$VG_MODE" = word ]; then
+  [ -n "${INNER_PORT:-}" ] || { echo "the run of the sentinel's last word needs a third port, for the destination behind the path"; false; }
+  DEST_PORT="$INNER_PORT"; DEST_HOST=127.0.0.1
+fi
+export API_PORT HEALTH_PORT DEST_PORT DEST_HOST
 
 step "inputs (mode: $VG_MODE)"
 if [ "$VG_WHERE" = cloud ]; then
@@ -117,6 +137,12 @@ chmod 600 "$VG_H/transport/server.key" "$VG_H/transport/xcc_token" "$VG_H/transp
 # apart from what the daemon seals in place (ADR 0023).
 mkdir -p "$VG_H/look" && cp "$VG_H/transport/ca.crt" "$VG_H/transport/client.crt" "$VG_H/transport/client.key" "$VG_H/transport/xcc_token" "$VG_H/look/"
 chmod 600 "$VG_H/look/client.key" "$VG_H/look/xcc_token"
+if [ "$VG_MODE" = word ]; then
+  # What the path holds: the transport's server pair, as whoever has the
+  # transport's key would, taken before the daemon seals its own in place.
+  mkdir -p "$VG_H/path" && cp "$VG_H/transport/server.crt" "$VG_H/transport/server.key" "$VG_H/transport/ca.crt" "$VG_H/path/"
+  chmod 600 "$VG_H/path/server.key"
+fi
 
 step "acp-bootstrap on this chip: the destination, under the operator's policy in place of one authority's key"
 TEE_JSON="$(tee_json acp-bootstrap-standby-v1)"
@@ -148,7 +174,7 @@ if e["GOES_ON"] == "yes":
     else:
         env += ["VG_TEE_SEED=" + H + "/tee.seed", "VG_TEE_DESCRIPTOR=standby-sentinel-v1", "VG_ASK_EVERY=300ms"]
     genome["after_restore"] = {"command": ["/bin/bash", e["GO_ON"], "{genome}", "{bundle}", "{generation}"], "env": env, "timeout_seconds": 300 if cloud else 60}
-c = {"http": {"listen_address": ("0.0.0.0:" if cloud else "127.0.0.1:") + os.environ["API_PORT"], "bearer_token_file": H + "/transport/xcc_token",
+c = {"http": {"listen_address": (e["DEST_HOST"] or ("0.0.0.0" if cloud else "127.0.0.1")) + ":" + e["DEST_PORT"], "bearer_token_file": H + "/transport/xcc_token",
               "tls": {"enabled": True, "server_cert": H + "/transport/server.crt", "server_key": H + "/transport/server.key", "client_cas": H + "/transport/ca.crt"}},
      "tee": json.loads(os.environ["TEE_JSON"]),
      "source_authority": {},
@@ -189,6 +215,26 @@ fi
 "$VG_BIN/acp-bootstrap" -config "$VG_H/dest.json" > "$VG_H/acp-bootstrap.log" 2>&1 &
 n=0; until curl -sf "http://127.0.0.1:$HEALTH_PORT/readyz" >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
 curl -sf "http://127.0.0.1:$HEALTH_PORT/readyz" >/dev/null || { echo "the destination did not come up"; tail -5 "$VG_H/acp-bootstrap.log"; false; }
+if [ "$VG_MODE" = word ]; then
+  step "the path, where the policy says the standby is: it carries everything but the sentinel's words asked for by digest"
+  : > "$VG_H/path-closed"; : > "$VG_H/path.jsonl"
+  LISTEN=0.0.0.0; [ "$VG_WHERE" = cloud ] || LISTEN=127.0.0.1
+  python3 "$PATH_PY" --listen "$LISTEN:$API_PORT" --upstream "localhost:$DEST_PORT" \
+    --cert "$VG_H/path/server.crt" --key "$VG_H/path/server.key" --client-ca "$VG_H/path/ca.crt" \
+    --upstream-ca "$VG_H/look/ca.crt" --upstream-cert "$VG_H/look/client.crt" --upstream-key "$VG_H/look/client.key" \
+    --closed "$VG_H/path-closed" --log "$VG_H/path.jsonl" > "$VG_H/path.log" 2>&1 &
+  PATHPID=$!
+  # It carries: asked through it, the destination answers what it holds.
+  n=0; until curl -sf -o /dev/null --cacert "$VG_H/look/ca.crt" --cert "$VG_H/look/client.crt" --key "$VG_H/look/client.key" \
+      -H "Authorization: Bearer $(cat "$VG_H/look/xcc_token")" "https://localhost:$API_PORT/v1/crosscloud/custody"; do
+    n=$((n + 1)); [ "$n" -lt 30 ] || { echo "the path does not carry to the destination"; cat "$VG_H/path.log"; tail -3 "$VG_H/path.jsonl"; false; }
+    kill -0 "$PATHPID" 2>/dev/null || { echo "the path ended"; cat "$VG_H/path.log"; false; }
+    sleep 1
+  done
+  note "the path stands at $LISTEN:$API_PORT in front of the destination at 127.0.0.1:$DEST_PORT, closed for the sentinel's words asked for by digest"
+  # Like the destination, it goes on when this script has finished: the
+  # custodians ask for the receipt through it.
+fi
 
 step "replicate: the primary's whole outbox comes into this machine's bundle directory"
 # In the run with a standby that is behind, nothing of a generation after
@@ -200,7 +246,7 @@ HELD_BACK=""
   while true; do pull_into outbox/outbox.tgz "$REPLICA" "$HELD_BACK"; sleep "$CYCLE"; done ) &
 PULL=$!
 
-api() { curl -sS --cacert "$VG_H/look/ca.crt" --cert "$VG_H/look/client.crt" --key "$VG_H/look/client.key" -H "Authorization: Bearer $(cat "$VG_H/look/xcc_token")" "https://localhost:$API_PORT$1"; }
+api() { curl -sS --cacert "$VG_H/look/ca.crt" --cert "$VG_H/look/client.crt" --key "$VG_H/look/client.key" -H "Authorization: Bearer $(cat "$VG_H/look/xcc_token")" "https://localhost:$DEST_PORT$1"; }
 # restore_field <restores.json> <python expression over r>: one value of the first restore's record, "" when there is none
 restore_field() { python3 -c 'import json,sys
 try:
@@ -211,11 +257,31 @@ except Exception:
 
 step "FROM HERE THIS SCRIPT STARTS NOTHING ON THIS MACHINE: it looks"
 step "wait for a restore — or to be told that the run is over"
-STATE=""; ACT_ONE=no
+STATE=""; ACT_ONE=no; SNAPSHOT=no; OPENED=no
 for _ in $(seq 1 36000); do
   api /v1/genome/restores > "$VG_H/restores.json" 2>/dev/null || true
   STATE=$(restore_field "$VG_H/restores.json" 'r["state"]')
   case "$STATE" in restored|gate_failed|failed) break ;; esac
+  if [ "$VG_MODE" = word ] && [ "$SNAPSHOT" = no ] && get handoff/snapshot "$VG_H/snapshot"; then
+    # The path is closed for the sentinel's words still: what this machine
+    # holds, what it counts, and what the path has carried and kept.
+    SNAPSHOT=yes
+    api /v1/genome/restores > "$OUT/closed-restore-record.json" 2>/dev/null || true
+    api /v1/crosscloud/custody > "$OUT/closed-custody-view.json" 2>/dev/null || true
+    find "$RESTORED" -mindepth 1 2>/dev/null | wc -l | tr -d ' ' > "$OUT/closed-restored-entries.txt"
+    cp "$VG_H/path.jsonl" "$OUT/path-while-closed.jsonl"
+    note "with the path closed for the sentinel's words at $(date -u +%H:%M:%SZ): $(python3 -c 'import json,sys
+v = json.load(open(sys.argv[1]))
+print("assembling=%s refusals counted=%s keys=%s" % (v.get("assembling"), v.get("refused") or {}, [(k.get("key_id"), k.get("state"), len(k.get("held") or [])) for k in v.get("keys") or []]))' "$OUT/closed-custody-view.json" 2>/dev/null); entries under the restore directory: $(cat "$OUT/closed-restored-entries.txt"); words the path kept so far: $(grep -c '"carried": false' "$OUT/path-while-closed.jsonl")"
+    put_str progress/standby-snapshot "what the standby holds with the path closed"
+  fi
+  if [ "$VG_MODE" = word ] && [ "$SNAPSHOT" = yes ] && [ "$OPENED" = no ] && get handoff/open "$VG_H/open"; then
+    OPENED=yes
+    rm -f "$VG_H/path-closed"
+    date -u +%Y-%m-%dT%H:%M:%SZ > "$OUT/path-opened-at.txt"
+    note "the path opened at $(cat "$OUT/path-opened-at.txt"): from here it carries the sentinel's words too"
+    put_str progress/standby-opened "the path carries the sentinel's words"
+  fi
   if [ "$VG_MODE" = alone ] && [ "$ACT_ONE" = no ] && get "progress/custodian-$KILLED-act-one" "$VG_H/act-one-over"; then
     # One custodian decided alone, and its decision has run out: what this
     # machine holds of it now, and what it has to show for it.
@@ -239,6 +305,13 @@ kill "$PULL" 2>/dev/null || true
 
 step "what this machine holds, and what it says of the keys it takes in shares"
 ls "$REPLICA" > "$OUT/replica.txt" 2>&1 || true
+if [ "$VG_MODE" = word ]; then
+  # The sentinel's last word in this machine's copy, and what the path did.
+  cp "$REPLICA/heartbeat.json" "$OUT/replica-heartbeat.json" 2>/dev/null || true
+  cp "$VG_H/path.jsonl" "$OUT/path.jsonl" 2>/dev/null || true
+  note "the sentinel's last word in this machine's copy: heartbeat $(json "$OUT/replica-heartbeat.json" 'd["seq"]' 2>/dev/null), which names generation $(json "$OUT/replica-heartbeat.json" 'd["last"]["generation"]' 2>/dev/null), sha256 $(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$OUT/replica-heartbeat.json" 2>/dev/null)"
+  note "the path: $(grep -c '"a_word_by_digest": true' "$OUT/path.jsonl" 2>/dev/null) words asked for by digest, $(grep -c '"carried": false' "$OUT/path.jsonl" 2>/dev/null) kept, $(grep -c '"carried": true' "$OUT/path.jsonl" 2>/dev/null) requests carried in all"
+fi
 api /v1/genome/restores > "$OUT/restore-record.json" 2>/dev/null || true
 api /v1/crosscloud/custody > "$OUT/custody-view.json" 2>/dev/null || true
 note "custody: $(python3 -c 'import json,sys

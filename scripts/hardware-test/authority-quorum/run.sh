@@ -43,7 +43,7 @@
 #   7. deletes the machines, the rule and the bucket — always, also on
 #      failure.
 #
-# Usage: run.sh <project> [quorum|alone|behind|quarantine|restart|rearmed] [one-cloud|three-clouds]
+# Usage: run.sh <project> [quorum|alone|behind|quarantine|restart|rearmed|word] [one-cloud|three-clouds]
 #        run.sh <project> preflight three-clouds
 #   quorum  the acceptance: A and R1 are lost, and B goes on by itself
 #   alone   A and R1 are lost, and R2 is away: R3 alone gives no key, its
@@ -69,6 +69,19 @@
 #           came back: after the policy's grace (three minutes here) they
 #           decide, refuse generation 3, B steps back, and generation 2
 #           comes back. R1 is lost when the sentinel is stopped
+#   word    the sentinel's last word, as the standby names it (ADR 0042,
+#           decision 6). R2 and R3 are away while generation 2 is sealed
+#           — sagvd failover stopped, their copies of the outbox taking
+#           nothing more — and come back once A and R1 are lost: each
+#           one's copy ends at generation 1 and at the sentinel's word
+#           that names it. B holds generation 2 and names, under its
+#           chip's report, the sentinel's later word. And where the policy
+#           says B is stands the run's path (path.py): whoever is between
+#           the custodians and the standby, with the transport's key. It
+#           carries everything but that word, for more than a minute.
+#           R2 and R3 refuse nothing and come again; once the word is
+#           carried they read it, and generation 2 comes back, with no
+#           step back
 # The layout, the third word:
 #   one-cloud     the five machines on Compute Engine, in four regions of
 #                 one project: the rehearsal
@@ -106,9 +119,9 @@
 # e2-small in place of the three (see README.md).
 set -euo pipefail
 
-PROJECT="${1:?usage: run.sh <project> [quorum|alone|behind|quarantine|restart|rearmed|preflight] [one-cloud|three-clouds]}"
+PROJECT="${1:?usage: run.sh <project> [quorum|alone|behind|quarantine|restart|rearmed|word|preflight] [one-cloud|three-clouds]}"
 MODE="${2:-quorum}"
-case "$MODE" in quorum|alone|behind|quarantine|restart|rearmed|preflight) ;; *) echo "mode must be quorum, alone, behind, quarantine, restart, rearmed or preflight; got $MODE"; exit 2 ;; esac
+case "$MODE" in quorum|alone|behind|quarantine|restart|rearmed|word|preflight) ;; *) echo "mode must be quorum, alone, behind, quarantine, restart, rearmed, word or preflight; got $MODE"; exit 2 ;; esac
 LAYOUT="${3:-one-cloud}"
 case "$LAYOUT" in one-cloud|three-clouds) ;; *) echo "the layout is one-cloud or three-clouds; got $LAYOUT"; exit 2 ;; esac
 [ "$MODE" != preflight ] || [ "$LAYOUT" = three-clouds ] || { echo "the preflight is of the layout of three clouds: run.sh <project> preflight three-clouds"; exit 2; }
@@ -349,7 +362,7 @@ boot() {
           --confidential-compute-type SEV_SNP --maintenance-policy TERMINATE \
           --image-family ubuntu-2404-lts-amd64 --image-project ubuntu-os-cloud --boot-disk-size 40GB \
           --tags "$tags" --scopes storage-rw --metadata "vg-bucket=$BUCKET,vg-mode=$MODE,vg-index=$index,vg-tee=$tee,vg-layout=$LAYOUT" \
-          --metadata-from-file "vg-common=$FAILOVER/common.sh,vg-recipe=$TC/recipe.sh,vg-lib=$HERE/lib.sh,vg-go-on=$HERE/go-on.sh,startup-script=$script" \
+          --metadata-from-file "vg-common=$FAILOVER/common.sh,vg-recipe=$TC/recipe.sh,vg-lib=$HERE/lib.sh,vg-go-on=$HERE/go-on.sh,vg-path=$HERE/path.py,startup-script=$script" \
           ${vtpm[@]+"${vtpm[@]}"} >/dev/null 2>"$BUILD/boot.err"; then
         echo "$z" > "$BUILD/zone.$name"; log "   $name in $z (round $round)"; return 0
       fi
@@ -522,6 +535,23 @@ if [ "$MODE" = quarantine ]; then
   log "   the quarantine is $QUARANTINE: generation 2 is trained once generation 1 is older than that (in $WAIT s)"
   [ "$WAIT" -le 0 ] || sleep "$WAIT"
 fi
+if [ "$MODE" = word ]; then
+  # What a custodian destroys between failovers it destroys before it goes
+  # away: its escrow key of the policy, which no generation was dealt to.
+  # The standby holds generation 1 whole, and the keys of generations 0
+  # and 1 are both kept: the one before the newest is what a step back
+  # would ask for.
+  for i in $LEFT; do
+    deadline=$(( $(date +%s) + 600 ))
+    until [ "$(progress "$i" destroyed)" -ge 1 ] 2>/dev/null; do
+      [ "$(date +%s)" -lt "$deadline" ] || { log "   TIMEOUT: custodian $i has not destroyed its escrow key of the policy; it last said: $(said "$i")"; exit 1; }
+      sleep 10
+    done
+  done
+  log "   custodians $LEFT go away before generation 2: sagvd failover stopped, and their copies of the outbox take nothing more"
+  say handoff/away now
+  for i in $LEFT; do wait_obj "progress/custodian-$i-away" 5 "custodian $i to be away"; done
+fi
 say handoff/proceed-2 go
 wait_obj progress/primary-generation-2 20 "generation 2 sealed and held"
 wait_obj progress/primary-ready 30 "the primary ready: generation 2 replayed and the question answered"
@@ -531,6 +561,10 @@ if [ "$MODE" = behind ]; then
   # The standby holds generation 0 and nothing later: time for a custodian
   # to ask it several times over, and to destroy what it would.
   sleep 90
+elif [ "$MODE" = word ]; then
+  # The two that will be left are away: what they destroyed, they destroyed
+  # before they went.
+  sleep 10
 else
   for i in 2 3; do
     deadline=$(( $(date +%s) + 600 ))
@@ -608,6 +642,24 @@ elif [ "$MODE" = alone ]; then
   say handoff/act-two now
   wait_obj progress/custodian-3-killed 15 "custodian 3 to be killed with its decision open, and started again"
   say handoff/back now
+  for i in $LEFT; do wait_obj "out/custodian-$i/DONE" 30 "custodian $i to finish"; done
+  say handoff/wrap-up now
+elif [ "$MODE" = word ]; then
+  log "   custodians $LEFT come back, each with the copy of the outbox it had: generation 1, and the sentinel's word that names it"
+  say handoff/back now
+  for i in $LEFT; do wait_obj "progress/custodian-$i-back" 5 "custodian $i to be back"; done
+  log "   the path to the standby does not carry the sentinel's words: each sees the silence, decides, comes to the standby, is named the later word under the standby's chip, and cannot read it (up to 20 min)"
+  for i in $LEFT; do wait_obj "progress/custodian-$i-unread" 20 "custodian $i to be named a word of the sentinel's and kept from it"; done
+  # And each comes again, several times over, with the path closed still.
+  sleep 75
+  for i in $LEFT; do
+    fetch "progress/custodian-$i-unread" "$BUILD/unread-$i" && log "   custodian $i could not read the word the standby named: $(cat "$BUILD/unread-$i")"
+  done
+  say handoff/snapshot now
+  wait_obj progress/standby-snapshot 5 "the standby to say what it holds with the path closed"
+  log "   the path is opened: it carries the sentinel's words too"
+  say handoff/open now
+  wait_obj progress/standby-opened 5 "the path to be opened"
   for i in $LEFT; do wait_obj "out/custodian-$i/DONE" 30 "custodian $i to finish"; done
   say handoff/wrap-up now
 else

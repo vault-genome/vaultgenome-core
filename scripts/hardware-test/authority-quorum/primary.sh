@@ -159,12 +159,15 @@ sentinel_watch() {
     --key "$VG_H/sentinel.seed" "${TEE_FLAGS[@]}" --tripwire "$VG_H/canary" \
     --interval "$INTERVAL" --settle "$SETTLE" > "$1" 2> "$2"
 }
-# held_by_all <generation>: the heartbeat says every custodian holds its share of it.
-held_by_all() {
+# held_by <generation> <index>...: the heartbeat says of three custodians
+# what they hold, and that each of those named holds its share of that
+# generation.
+held_by() {
   python3 -c 'import json,sys
 c = json.load(open(sys.argv[1])).get("custody") or {}
 hs = c.get("holders") or []
-sys.exit(0 if len(hs) == 3 and all(h.get("held") is not None and h["held"] >= int(sys.argv[2]) for h in hs) else 1)' "$OUTBOX/heartbeat.json" "$1" 2>/dev/null
+who = {int(i) for i in sys.argv[3:]}
+sys.exit(0 if len(hs) == 3 and all(h.get("held") is not None and h["held"] >= int(sys.argv[2]) for h in hs if h["index"] in who) else 1)' "$OUTBOX/heartbeat.json" "$@" 2>/dev/null
 }
 
 step "generation 0: the state the sentinel will find"
@@ -223,20 +226,31 @@ for g in 0 1 2; do
     step "generation $g"
     generation "$g"
   fi
-  step "wait for generation $g to be sealed, and for the three custodians to hold their shares of it"
+  # Who is there to hold it. In the run of the sentinel's last word the two
+  # custodians that will be left are away while generation 2 is sealed:
+  # their shares of it go to the keys their last words offered, and they
+  # hold them only once they are back.
+  HOLDERS="1 2 3"; WHO="the three custodians"; HELD="every custodian holds its share"
+  if [ "$VG_MODE" = word ] && [ "$g" = 2 ]; then
+    HOLDERS="$(for i in 1 2 3; do is_away "$i" || printf '%s ' "$i"; done)"; HOLDERS="${HOLDERS% }"
+    WHO="custodian(s) $HOLDERS, the one(s) not away"; HELD="custodian(s) $HOLDERS hold(s) its share; custodian(s) $AWAY, away, hold(s) generation $((g - 1)) by the last word of each"
+  fi
+  step "wait for generation $g to be sealed, and for $WHO to hold their shares of it"
   RECORD="$(printf 'gen-%06d.seal.json' "$g")"
   wait_seal "$RECORD" || { echo "generation $g not sealed"; tail -5 "$OUT/sentinel.log"; false; }
-  n=0; until held_by_all "$g"; do
+  n=0
+  # shellcheck disable=SC2086  # the indices are split into words on purpose
+  until held_by "$g" $HOLDERS; do
     n=$((n + 1))
     if [ "$n" -ge "$HOLD" ]; then
-      echo "the custodians did not all hold generation $g: $(json "$OUTBOX/heartbeat.json" 'd["custody"]["holders"]')"
+      echo "$WHO did not hold generation $g: $(json "$OUTBOX/heartbeat.json" 'd["custody"]["holders"]')"
       not_taken "$OUT/sentinel.log" | tee -a "$OUT/steps.txt"
       false
     fi
     sleep "$CYCLE"
   done
   cp "$OUTBOX/$RECORD" "$OUT/generation-$g.seal.json"
-  note "generation $g: sealed, key $(json "$OUT/generation-$g.seal.json" 'd["key_id"]'), dealt $(json "$OUT/generation-$g.seal.json" 'd["custody"]["threshold"]') of $(json "$OUT/generation-$g.seal.json" 'len(d["custody"]["custodians"])') to $(json "$OUT/generation-$g.seal.json" '[c["escrow_key"] for c in d["custody"]["custodians"]]'); every custodian holds its share"
+  note "generation $g: sealed, key $(json "$OUT/generation-$g.seal.json" 'd["key_id"]'), dealt $(json "$OUT/generation-$g.seal.json" 'd["custody"]["threshold"]') of $(json "$OUT/generation-$g.seal.json" 'len(d["custody"]["custodians"])') to $(json "$OUT/generation-$g.seal.json" '[c["escrow_key"] for c in d["custody"]["custodians"]]'); $HELD"
   sums "$STATE" > "$OUT/generation-$g.sha256"
   put_str "progress/primary-generation-$g" "sealed and held; sealed_at=$(json "$OUT/generation-$g.seal.json" 'd["sealed_at"]')"
 done

@@ -30,6 +30,11 @@
 #                         no policy: the custodians refuse what it seals from then
 #                         on, the standby steps back, and the generation before
 #                         comes back
+#   dry-run.sh word       custodians 2 and 3 are away while generation 2 is sealed and
+#                         come back with copies that end at generation 1; the path to
+#                         the standby does not carry the sentinel's later word for a
+#                         time: neither refuses, and once it is carried generation 2
+#                         comes back
 #
 #   dry-run.sh <mode> three-clouds
 #                         the layout of run.sh's three clouds, as far as a
@@ -46,7 +51,7 @@
 #   VG_KEEP=1   leave the run's directory for a look, also when it passes
 set -euo pipefail
 MODE="${1:-quorum}"
-case "$MODE" in quorum|alone|behind|quarantine|restart|rearmed|preflight) ;; *) echo "mode must be quorum, alone, behind, quarantine, restart, rearmed or preflight; got $MODE"; exit 2 ;; esac
+case "$MODE" in quorum|alone|behind|quarantine|restart|rearmed|word|preflight) ;; *) echo "mode must be quorum, alone, behind, quarantine, restart, rearmed, word or preflight; got $MODE"; exit 2 ;; esac
 LAYOUT="${2:-one-cloud}"
 case "$LAYOUT" in one-cloud|three-clouds) ;; *) echo "the layout is one-cloud or three-clouds; got $LAYOUT"; exit 2 ;; esac
 [ "$MODE" != preflight ] || [ "$LAYOUT" = three-clouds ] || { echo "the preflight is of the layout of three clouds: dry-run.sh preflight three-clouds"; exit 2; }
@@ -161,7 +166,7 @@ for i in 1 2 3; do
   OWN=(); case " $AFAR " in *" $i "*) OWN=("VG_SHARE=$W/store-$i") ;; esac
   start "custodian-$i" custodian.sh "VG_INDEX=$i" "VG_PORTS=$(port) $(port) $(port) $(port)" ${OWN[@]+"${OWN[@]}"}
 done
-start standby standby.sh "VG_PORTS=$(port) $(port)"
+start standby standby.sh "VG_PORTS=$(port) $(port) $(port)"
 start primary primary.sh
 if [ -n "$AFAR" ]; then
   log "   and the postman, between the run's store and the stores of custodians $AFAR"
@@ -208,6 +213,23 @@ if [ "$MODE" = quarantine ]; then
   log "   the quarantine is $QUARANTINE: generation 2 is made once generation 1 is older than that (in $WAIT s)"
   [ "$WAIT" -le 0 ] || sleep "$WAIT"
 fi
+if [ "$MODE" = word ]; then
+  # What a custodian destroys between failovers it destroys before it goes
+  # away: its escrow key of the policy, which no generation was dealt to.
+  # The standby holds generation 1 whole, and the keys of generations 0
+  # and 1 are both kept: the one before the newest is what a step back
+  # would ask for.
+  for i in $LEFT; do
+    n=0
+    until [ "$(progress "$i" destroyed)" -ge 1 ] 2>/dev/null; do
+      n=$((n + 1)); [ "$n" -le 300 ] || { log "   TIMEOUT: custodian $i destroyed $(progress "$i" destroyed) keys"; tail -5 "$W/custodian-$i/failover.log"; exit 1; }
+      sleep 0.2
+    done
+  done
+  log "   custodians $LEFT go away before generation 2: sagvd failover stopped, and their copies of the outbox take nothing more"
+  say handoff/away now
+  for i in $LEFT; do wait_obj "progress/custodian-$i-away" 30 "custodian $i to be away"; done
+fi
 say handoff/proceed-2 go
 wait_obj progress/primary-generation-2 90 "generation 2 sealed and held"
 wait_obj progress/primary-ready 30 "the primary ready"
@@ -217,6 +239,10 @@ if [ "$MODE" = behind ]; then
   # The standby holds generation 0 and nothing later: time for a custodian
   # to ask it several times over, and to destroy what it would.
   sleep 8
+elif [ "$MODE" = word ]; then
+  # The two that will be left are away: what they destroyed, they destroyed
+  # before they went.
+  sleep 2
 else
   # The standby holds generation 2: the key of generation 0 goes, beside
   # the escrow key of the policy.
@@ -268,6 +294,22 @@ elif [ "$MODE" = alone ]; then
   say handoff/act-two now
   wait_obj progress/custodian-3-killed 120 "custodian 3 to be killed with its decision open, and started again"
   say handoff/back now
+  for i in $LEFT; do wait_obj "out/custodian-$i/DONE" 120 "custodian $i to finish"; done
+  say handoff/wrap-up now
+elif [ "$MODE" = word ]; then
+  log "   custodians $LEFT come back, each with the copy of the outbox it had: generation 1, and the sentinel's word that names it"
+  say handoff/back now
+  for i in $LEFT; do wait_obj "progress/custodian-$i-back" 30 "custodian $i to be back"; done
+  log "   the path to the standby does not carry the sentinel's words: each comes to the standby, is named the later word under the standby's chip, and cannot read it"
+  for i in $LEFT; do wait_obj "progress/custodian-$i-unread" 120 "custodian $i to be named a word of the sentinel's and kept from it"; done
+  # And each comes again, with the path closed still.
+  sleep 6
+  for i in $LEFT; do log "   custodian $i could not read the word the standby named: $(cat "$SHARE/progress/custodian-$i-unread" 2>/dev/null)"; done
+  say handoff/snapshot now
+  wait_obj progress/standby-snapshot 30 "the standby to say what it holds with the path closed"
+  log "   the path is opened: it carries the sentinel's words too"
+  say handoff/open now
+  wait_obj progress/standby-opened 30 "the path to be opened"
   for i in $LEFT; do wait_obj "out/custodian-$i/DONE" 120 "custodian $i to finish"; done
   say handoff/wrap-up now
 else

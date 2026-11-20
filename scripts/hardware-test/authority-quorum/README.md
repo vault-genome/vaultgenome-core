@@ -19,12 +19,14 @@ bash scripts/hardware-test/authority-quorum/dry-run.sh behind          # … a s
 bash scripts/hardware-test/authority-quorum/dry-run.sh quarantine      # … a quarantine: the standby steps back
 bash scripts/hardware-test/authority-quorum/dry-run.sh restart         # … the sentinel killed, its tripwire touched, started again
 bash scripts/hardware-test/authority-quorum/dry-run.sh rearmed         # … the tripwire armed again without a policy
+bash scripts/hardware-test/authority-quorum/dry-run.sh word            # … two custodians behind the sentinel's last word, the path closed for it
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project>       # five SEV-SNP machines: the acceptance
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> alone
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> behind
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> quarantine
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> restart
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> rearmed
+bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> word
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> quorum three-clouds   # the custodians in three clouds, on three families of chip
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> preflight three-clouds # … first: the three custodians and the postman alone
 bash scripts/hardware-test/authority-quorum/dry-run.sh quorum three-clouds             # … as far as a workstation has it
@@ -328,13 +330,50 @@ and **generation 2 comes back** (ADR 0042, decision 6). The receipt and the
 custodians' reports name generation 3 as left out, as in `quarantine`. The
 record goes to `evidence/rearmed/<stamp>/`.
 
+### `word`: two custodians behind the sentinel's last word, and the path closed for it
+
+A custodian vouches for nothing sealed after the sentinel's last word, and
+which word is the last it knows from its own copy of the outbox. `run.sh
+<project> word` puts two copies behind it. Once generation 1 is sealed and
+held, R2 and R3 go away: `sagvd failover` is stopped as an operator stops
+it, and from then on their copies of the outbox take nothing. Generation 2
+is sealed without them — their shares of it go to the keys their last
+words offered, and the sentinel's heartbeat says they hold generation 1.
+The primary and R1 are lost, and R2 and R3 come back with the copies they
+had: records and shares to generation 1, and a heartbeat of the sentinel's
+that names generation 1. To each, generation 2 is sealed after the
+sentinel's last word.
+
+The standby's copy holds generation 2 whole and the sentinel's later word,
+and it names that word in every handshake, by the file's digest, under its
+chip's report (ADR 0042, decision 6). Between the custodians and the
+standby stands the run's **path** (`path.py`): a process on the standby's
+machine that listens where the policy says the standby is, with the
+transport's own TLS pair, and carries every request to the destination,
+which in this run listens on the loopback alone. It is whoever has the
+transport's key and no chip. One thing it does not carry: a word of the
+sentinel's asked for by its digest. To that it answers 503 by itself.
+
+So R2 and R3 each see the silence, decide, take the record and the shares
+of generation 2 from the standby — the path carries those — are named the
+later word under the standby's report, and cannot read it. Neither
+refuses generation 2: each records a release it did not make, with the
+reason, says in its log what it waits for, and comes again — in a real
+run for more than a minute, several times over. Then the standby says
+what it holds (no share, no refusal counted, nothing restored), the path
+is opened, each custodian reads the word, holds it to the sentinel's key
+and the primary's chip, and releases its share: **generation 2 comes
+back**, with no step back. Before this was built the same path made both
+refuse generation 2 under their signatures, and generation 1 came back in
+its place. The record goes to `evidence/word/<stamp>/`.
+
 ## `dry-run.sh`: the same scripts without a cloud
 
 `dry-run.sh` runs `primary.sh`, `custodian.sh` three times, `standby.sh` and
 `operator.sh` — the scripts `run.sh` boots — as processes of one
 workstation, each in a directory of its own, with a simulated TEE, a
 directory where the run's bucket would be, and a tree of files where the
-model would be; then `check.sh` on the record they leave. All six modes.
+model would be; then `check.sh` on the record they leave. All seven modes.
 It needs Go and Python 3. It says nothing about real chips, sealed keys,
 the model or real timings: a generation there is a small tree in a
 genome's shape, the gate's door answers each fixture with the reference
@@ -368,6 +407,9 @@ spoken.
 | `custodian-3/report-act-one.json`, `standby/act-one-custody-view.json`, `act-one-restore-record.json`, `act-one-restored-entries.txt`, `act-one-receipt-status.txt` | `alone`: R3's report when its first decision had run out, and what the standby held then: no share, no restore, and no receipt (the HTTP status it answered) |
 | `custodian-N/audit-events.jsonl`, `audit-kinds.txt`, `audit-verify.json`, `xcc-audit.db`, `audit-public-key.pem` | its audit log — shares held, keys destroyed and the standby's word each rests on, its decision and release — and its offline verification |
 | `custodian-N/share-keys.txt`, `copy.txt` | the keys it has by file name, and what its copy of the outbox holds |
+| `custodian-N/copy-when-away.txt`, `heartbeat-when-away.json`, `heartbeat-own.json` | `word`: what the copy of a custodian that went away held then, the sentinel's last word in it, and that word in its copy at the end of the run |
+| `standby/path.jsonl`, `path-while-closed.jsonl`, `path-opened-at.txt` | `word`: every request the path saw — when, from where, what was asked, whether it was closed for the sentinel's words then, whether it carried it and the status that went back; the same up to the standby's look with the path closed; and when it was opened |
+| `standby/closed-custody-view.json`, `closed-restore-record.json`, `closed-restored-entries.txt`, `replica-heartbeat.json` | `word`: what the standby held with the path closed still — the key it was assembling, no share, no refusal counted, no restore — and the sentinel's last word in its copy, the file the custodians were named by its digest |
 | `custodian-N/vcek-cache.txt`, `primary/vcek-cache.txt` | the certificates of the chips whose reports the machine verified, each with the time AMD gave it: what a first pass waited for (empty on a simulated chip) |
 | `standby/restore-record.json`, `custody-view.json`, `receipt.json`, `receipt-signed.json` | what the destination says it did; the key it assembled; the receipt and the two releases it names |
 | `standby/restored.sha256`, `answer-restored.json`, `replica.txt` | the restored files, the question answered from them, and what its copy of the outbox holds |
@@ -395,6 +437,17 @@ answers, token IDs and public halves only.
   (`TestLiveCustody_TheStandbyGoesOnAndTheChainMovesAgain`), not here.
 - **The standby going on in `behind`.** There the policy names no sentinel
   of the standby's, and the run ends with the restore, as it did.
+- **In `word`, a path anywhere else, and the word kept from the standby
+  too.** The path of that run is a process on the standby's machine with
+  the transport's key: it can read what it carries and choose what not to
+  carry, which is more than a network between two machines can. It shows
+  what whoever stands there gets — a delay — and nothing of a network
+  device. A word kept from the custodians and from the standby as well is
+  the bound the decision record states, and no run shows a way around it:
+  the generation the known word names is restored. A standby started
+  again, and a report of a compromise as the later word, are on the
+  package tests (`TestWords_TheSentinelsWordsThisCopyHolds`,
+  `TestCustodians_WhichWordOfTheSentinelsIsItsLast`).
 - **A lost custodian replaced.** After this run the set is two custodians.
   The replacement — the two that are left bringing a machine of the
   reserve in, without a person — is part two of the kit.
