@@ -30,7 +30,11 @@ import (
 //	                                     own copy of the outbox is behind
 //	                                     (ADR 0042, decision 6). They
 //	                                     authenticate themselves; no bundle
-//	                                     is served.
+//	                                     is served. With &sha256=DIGEST: a
+//	                                     word of the sentinel's this
+//	                                     destination named in a handshake,
+//	                                     the file of that digest, for as
+//	                                     long as it is kept (Words).
 //
 // With a bearer token set, every request must carry it.
 //
@@ -69,6 +73,16 @@ func (r *Restorer) Routes(bearerToken string) map[string]http.HandlerFunc {
 				writeError(w, http.StatusBadRequest, "name must be a seal record, a shares file, the heartbeat or the compromise report of an outbox")
 				return
 			}
+			// A word of the sentinel's this destination named in a handshake
+			// is asked for by its digest (ADR 0042, decision 6), and given as
+			// it was named for as long as it is kept, also when the copy has
+			// moved on to a later one.
+			sum := req.URL.Query().Get("sha256")
+			if named, ok := r.NamedWord(name, sum); ok && sum != "" {
+				w.Header().Set("Content-Type", "application/octet-stream")
+				_, _ = w.Write(named)
+				return
+			}
 			raw, err := sentinel.ReadPublicFile(r.cfg.BundleDir, name)
 			switch {
 			case errors.Is(err, sentinel.ErrAbsent):
@@ -76,6 +90,8 @@ func (r *Restorer) Routes(bearerToken string) map[string]http.HandlerFunc {
 			case err != nil:
 				r.log.Error("genome outbox: cannot read", slog.String("file", name), slog.String("err", err.Error()))
 				writeError(w, http.StatusInternalServerError, "cannot read "+name)
+			case sum != "" && sha256Hex(raw) != sum:
+				writeError(w, http.StatusNotFound, "this destination holds no "+name+" of that digest")
 			default:
 				w.Header().Set("Content-Type", "application/octet-stream")
 				_, _ = w.Write(raw)

@@ -1053,7 +1053,8 @@ func (f *custodyFixture) follow(index uint32, holds ...genomeKey) (ids.KeyID, er
 		DestinationKind:     tee.ProviderSimulated,
 		DestinationEndpoint: "https://standby.test",
 		OpenFor:             func() stdtime.Duration { return 10 * stdtime.Minute },
-		Share: func(assembling ids.KeyID) (kms.KeyMaterial, error) {
+		Share: func(named kms.Named) (kms.KeyMaterial, error) {
+			assembling := named.KeyID
 			asked = assembling
 			for _, g := range holds {
 				if g.kid == assembling {

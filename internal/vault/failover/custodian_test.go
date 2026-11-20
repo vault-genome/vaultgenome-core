@@ -70,6 +70,12 @@ type quorum struct {
 	// refusalsLost is how many more of the custodians' refusals do not
 	// reach the standby: it answers 503 to each, and counts nothing.
 	refusalsLost atomic.Int64
+	// wordsClosed, when not zero, is the HTTP status the standby answers
+	// whoever asks it for a word of the sentinel's — the heartbeat or the
+	// report of a compromise in its copy of the outbox — and for nothing
+	// else; wordsAre, when set, is what it answers in their place.
+	wordsClosed atomic.Int64
+	wordsAre    atomic.Pointer[[]byte]
 	// words, when set before the sentinel starts, are what the custodians
 	// answer when the sentinel asks: it then deals by the policy and
 	// their words, and not to the escrow keys of the policy alone.
@@ -232,7 +238,8 @@ func newQuorum(t *testing.T, gateVals ...float32) *quorum {
 	sentinelPub := q.sentinelKey.Public()
 	q.receiver, err = crosscloud.NewReceiver(crosscloud.Config{SourceAuthorityKeys: resolver, LocalTEE: q.standby, Kind: tee.ProviderSimulated,
 		Registrar: keystore, Clock: q.clock, OnDelivery: rest.Delivered,
-		Custody: &crosscloud.Custody{Threshold: 2, Custodians: indices, Assembling: func(setAside func(ids.KeyID) bool) (ids.KeyID, error) { return rest.Assembling(sentinelPub, setAside) }}})
+		Custody: &crosscloud.Custody{Threshold: 2, Custodians: indices, Assembling: func(setAside func(ids.KeyID) bool) (ids.KeyID, error) { return rest.Assembling(sentinelPub, setAside) },
+			Words: func() ([]kms.OutboxWord, error) { return rest.Words(sentinelPub) }}})
 	must(t, err)
 	handler, err := crosscloud.NewHTTPHandler(crosscloud.HTTPHandlerConfig{Receiver: q.receiver, BearerToken: "drill-token", Logger: slog.New(slog.DiscardHandler)})
 	must(t, err)
@@ -248,6 +255,16 @@ func newQuorum(t *testing.T, gateVals ...float32) *quorum {
 			(strings.HasSuffix(r.URL.Path, "/refusal") && q.refusalsLost.Add(-1) >= 0) {
 			http.Error(w, "the standby is not reachable", http.StatusServiceUnavailable)
 			return
+		}
+		if name := r.URL.Query().Get("name"); strings.HasSuffix(r.URL.Path, "/outbox") && (name == sentinel.HeartbeatFile || name == sentinel.CompromiseFile) {
+			if code := q.wordsClosed.Load(); code != 0 {
+				http.Error(w, "nothing of the sentinel's words comes from the standby", int(code))
+				return
+			}
+			if other := q.wordsAre.Load(); other != nil {
+				_, _ = w.Write(*other)
+				return
+			}
 		}
 		mux.ServeHTTP(w, r)
 	}))

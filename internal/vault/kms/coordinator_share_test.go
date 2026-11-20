@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -267,11 +268,15 @@ func TestCoordinateRestore_ReleasesTheShareOfTheKeyTheDestinationIsAssembling(t 
 	f := makeFixture(t)
 	d := deal(t, "genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb")
 	f.transport.assembling = d.keyID
+	// It says, under the same Evidence, which words of the sentinel's it holds.
+	words := []OutboxWord{{Name: "heartbeat.json", SHA256: strings.Repeat("ab", 32)}, {Name: "compromise.json", SHA256: strings.Repeat("cd", 32)}}
+	f.transport.words = words
 	var asked []ids.KeyID
+	var said []Named
 	req := validRequest(f)
 	req.KeysToRelease = nil
-	req.Share = func(assembling ids.KeyID) (KeyMaterial, error) {
-		asked = append(asked, assembling)
+	req.Share = func(named Named) (KeyMaterial, error) {
+		asked, said = append(asked, named.KeyID), append(said, named)
 		return d.material(2), nil
 	}
 	req.OpenFor = func() time.Duration {
@@ -281,11 +286,13 @@ func TestCoordinateRestore_ReleasesTheShareOfTheKeyTheDestinationIsAssembling(t 
 	res, err := f.coord.CoordinateRestore(context.Background(), req)
 	require.NoError(t, err)
 	require.Equal(t, []ids.KeyID{d.keyID}, asked, "asked once, after the Evidence verified")
+	require.Equal(t, []Named{{KeyID: d.keyID, Words: words}}, said, "the custodian is given what the destination named: the key, and the words")
 
 	require.Len(t, f.auditChain.events, 3)
 	var verified attestationVerifiedPayload
 	require.NoError(t, json.Unmarshal(f.auditChain.events[1].Payload, &verified))
 	require.Equal(t, d.keyID, verified.Assembling, "what the destination said is on the record with its Evidence")
+	require.Equal(t, words, verified.Words, "and so are the words it named")
 	tok := f.transport.sentTokens[0]
 	require.Equal(t, res.TokenID, tok.TokenID)
 	require.Equal(t, krt.SchemaVersionShares, tok.SchemaVersion)
@@ -302,15 +309,20 @@ func TestCoordinateRestore_RefusesWhenTheNameOrTheShareDoesNotHold(t *testing.T)
 	t.Parallel()
 	d := deal(t, "genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb")
 	other := deal(t, "genome-cccccccccccc-g2-dddddddddddd")
-	share := func(m KeyMaterial, err error) func(ids.KeyID) (KeyMaterial, error) {
-		return func(ids.KeyID) (KeyMaterial, error) { return m, err }
+	share := func(m KeyMaterial, err error) func(Named) (KeyMaterial, error) {
+		return func(Named) (KeyMaterial, error) { return m, err }
+	}
+	heartbeat := OutboxWord{Name: "heartbeat.json", SHA256: strings.Repeat("ab", 32)}
+	report := OutboxWord{Name: "compromise.json", SHA256: strings.Repeat("cd", 32)}
+	reword := func(words ...OutboxWord) func(tr *producerBackedTransport) {
+		return func(tr *producerBackedTransport) { tr.words, tr.rewordTo = []OutboxWord{heartbeat}, &words }
 	}
 	spoiled := d.material(2)
 	spoiled.Plaintext = append([]byte{}, spoiled.Plaintext...)
 	spoiled.Plaintext[len(spoiled.Plaintext)-1] ^= 1
 	for name, tc := range map[string]struct {
 		tune   func(tr *producerBackedTransport)
-		share  func(ids.KeyID) (KeyMaterial, error)
+		share  func(Named) (KeyMaterial, error)
 		stage  string
 		want   string
 		events int // on the record before the refusal: the handshake, and the attestation when it verified
@@ -321,6 +333,41 @@ func TestCoordinateRestore_RefusesWhenTheNameOrTheShareDoesNotHold(t *testing.T)
 			denialAttestation, "Evidence does not verify", 1},
 		"a destination that names no key": {func(tr *producerBackedTransport) { tr.assembling = "" }, share(d.material(2), nil),
 			denialCustody, "the destination named no key it is assembling", 2},
+		// The words of the sentinel's are under the quote as the name is.
+		"a word's digest changed in transit": {reword(OutboxWord{Name: heartbeat.Name, SHA256: strings.Repeat("ef", 32)}), share(d.material(2), nil),
+			denialAttestation, "Evidence does not verify", 1},
+		"a word taken out in transit": {reword(), share(d.material(2), nil),
+			denialAttestation, "Evidence does not verify", 1},
+		"a word added in transit": {reword(heartbeat, report), share(d.material(2), nil),
+			denialAttestation, "Evidence does not verify", 1},
+		"a word given another file's name in transit": {reword(OutboxWord{Name: report.Name, SHA256: heartbeat.SHA256}), share(d.material(2), nil),
+			denialAttestation, "Evidence does not verify", 1},
+		"a digest that is no SHA-256": {func(tr *producerBackedTransport) { tr.words = []OutboxWord{{Name: heartbeat.Name, SHA256: "abc"}} }, share(d.material(2), nil),
+			denialAttestation, "are not well formed", 1},
+		"a digest of the length of a SHA-256 that is no hex": {func(tr *producerBackedTransport) {
+			tr.words = []OutboxWord{{Name: heartbeat.Name, SHA256: strings.Repeat("zz", 32)}}
+		}, share(d.material(2), nil),
+			denialAttestation, "its digest is not a SHA-256 in lower-case hex", 1},
+		"a digest in upper case": {func(tr *producerBackedTransport) {
+			tr.words = []OutboxWord{{Name: heartbeat.Name, SHA256: strings.Repeat("AB", 32)}}
+		}, share(d.material(2), nil),
+			denialAttestation, "its digest is not a SHA-256 in lower-case hex", 1},
+		"a file named twice": {func(tr *producerBackedTransport) { tr.words = []OutboxWord{heartbeat, heartbeat} }, share(d.material(2), nil),
+			denialAttestation, `the word "heartbeat.json" is named twice`, 1},
+		"a word with no file's name": {func(tr *producerBackedTransport) { tr.words = []OutboxWord{{SHA256: heartbeat.SHA256}} }, share(d.material(2), nil),
+			denialAttestation, "a file's name of 1 to 128 bytes", 1},
+		"a word with a name longer than a file's": {func(tr *producerBackedTransport) {
+			tr.words = []OutboxWord{{Name: strings.Repeat("n", 129), SHA256: heartbeat.SHA256}}
+		}, share(d.material(2), nil),
+			denialAttestation, "a file's name of 1 to 128 bytes", 1},
+		"more words than a handshake names": {func(tr *producerBackedTransport) {
+			for _, n := range []string{"a", "b", "c", "d", "e"} {
+				tr.words = append(tr.words, OutboxWord{Name: n, SHA256: heartbeat.SHA256})
+			}
+		}, share(d.material(2), nil),
+			denialAttestation, "5 words of the sentinel's named; at most 4", 1},
+		"words and no key": {func(tr *producerBackedTransport) { tr.assembling = ""; w := []OutboxWord{heartbeat}; tr.rewordTo = &w }, share(d.material(2), nil),
+			denialAttestation, "named words of the sentinel's and no key", 1},
 		"the custodian does not vouch for the generation": {nil, share(KeyMaterial{}, errors.New("generation 3 is after the sentinel's last word")),
 			denialCustody, "generation 3 is after the sentinel's last word", 2},
 		"a share of another key than the one named": {nil, share(other.material(2), nil),
@@ -421,7 +468,7 @@ func TestCoordinateRestore_AShareSaysHowLongItsDecisionStaysOpen(t *testing.T) {
 	_, err = f.coord.CoordinateRestore(context.Background(), req)
 	require.ErrorContains(t, err, "OpenFor required")
 	req = validRequest(f)
-	req.KeysToRelease, req.Share = nil, func(ids.KeyID) (KeyMaterial, error) { return d.material(2), nil }
+	req.KeysToRelease, req.Share = nil, func(Named) (KeyMaterial, error) { return d.material(2), nil }
 	_, err = f.coord.CoordinateRestore(context.Background(), req)
 	require.ErrorContains(t, err, "OpenFor required")
 	req = validRequest(f)
@@ -447,13 +494,24 @@ func TestRecipientChallengeV3(t *testing.T) {
 	t.Parallel()
 	suite := PolicyForThisProcess().Writes()
 	pub, nonce := bytes.Repeat([]byte{7}, 32), bytes.Repeat([]byte{9}, 32)
-	base := RecipientChallengeV3(suite, pub, nonce, "genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb")
+	const kid = ids.KeyID("genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb")
+	hb := OutboxWord{Name: "heartbeat.json", SHA256: strings.Repeat("ab", 32)}
+	cr := OutboxWord{Name: "compromise.json", SHA256: strings.Repeat("cd", 32)}
+	base := RecipientChallengeV3(suite, pub, nonce, kid, []OutboxWord{hb})
 	require.Len(t, base, 64)
-	require.Equal(t, base, RecipientChallengeV3(suite, pub, nonce, "genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb"))
-	require.NotEqual(t, base, RecipientChallengeV3(suite, pub, nonce, "genome-aaaaaaaaaaaa-g4-bbbbbbbbbbbb"), "the name")
-	require.NotEqual(t, base, RecipientChallengeV3(suite, pub, bytes.Repeat([]byte{8}, 32), "genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb"), "the nonce")
-	require.NotEqual(t, base, RecipientChallengeV3(suite, bytes.Repeat([]byte{6}, 32), nonce, "genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb"), "the key")
-	require.NotEqual(t, base, RecipientChallengeV3(suite+"x", pub, nonce, "genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb"), "the suite")
-	require.NotEqual(t, RecipientChallengeV2(suite, pub, nonce), RecipientChallengeV3(suite, pub, nonce, ""), "an empty name is still another kind of challenge")
-	require.NotEqual(t, RecipientChallengeV3(suite, pub, append(nonce, 'a'), "b"), RecipientChallengeV3(suite, pub, nonce, "ab"), "where a part ends")
+	require.Equal(t, base, RecipientChallengeV3(suite, pub, nonce, kid, []OutboxWord{hb}))
+	require.NotEqual(t, base, RecipientChallengeV3(suite, pub, nonce, "genome-aaaaaaaaaaaa-g4-bbbbbbbbbbbb", []OutboxWord{hb}), "the name")
+	require.NotEqual(t, base, RecipientChallengeV3(suite, pub, bytes.Repeat([]byte{8}, 32), kid, []OutboxWord{hb}), "the nonce")
+	require.NotEqual(t, base, RecipientChallengeV3(suite, bytes.Repeat([]byte{6}, 32), nonce, kid, []OutboxWord{hb}), "the key")
+	require.NotEqual(t, base, RecipientChallengeV3(suite+"x", pub, nonce, kid, []OutboxWord{hb}), "the suite")
+	require.NotEqual(t, RecipientChallengeV2(suite, pub, nonce), RecipientChallengeV3(suite, pub, nonce, "", nil), "an empty name is still another kind of challenge")
+	require.NotEqual(t, RecipientChallengeV3(suite, pub, append(nonce, 'a'), "b", nil), RecipientChallengeV3(suite, pub, nonce, "ab", nil), "where a part ends")
+	// The words of the sentinel's: each by its name and its digest, in the
+	// order named; none is a statement too, and not the absence of one.
+	require.NotEqual(t, base, RecipientChallengeV3(suite, pub, nonce, kid, nil), "no word")
+	require.NotEqual(t, base, RecipientChallengeV3(suite, pub, nonce, kid, []OutboxWord{{Name: hb.Name, SHA256: strings.Repeat("ac", 32)}}), "a word's digest")
+	require.NotEqual(t, base, RecipientChallengeV3(suite, pub, nonce, kid, []OutboxWord{{Name: cr.Name, SHA256: hb.SHA256}}), "a word's name")
+	require.NotEqual(t, base, RecipientChallengeV3(suite, pub, nonce, kid, []OutboxWord{hb, cr}), "a word more")
+	require.NotEqual(t, RecipientChallengeV3(suite, pub, nonce, kid, []OutboxWord{hb, cr}), RecipientChallengeV3(suite, pub, nonce, kid, []OutboxWord{cr, hb}), "the order")
+	require.NotEqual(t, RecipientChallengeV3(suite, pub, nonce, kid, []OutboxWord{{Name: "ab", SHA256: "c"}}), RecipientChallengeV3(suite, pub, nonce, kid, []OutboxWord{{Name: "a", SHA256: "bc"}}), "where a word's name ends")
 }

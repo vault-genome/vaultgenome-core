@@ -1900,3 +1900,82 @@ func TestLiveCustody_TheStandbyGoesOnAndTheChainMovesAgain(t *testing.T) {
 		}
 	}
 }
+
+// The copies of two custodians are behind the sentinel's last word, and
+// the standby's is not (ADR 0042, decision 6). Each custodian's own copy
+// says the sentinel fell silent when it had named generation 0; the
+// standby holds generation 1 whole, and names — in its answer to a
+// handshake, under its chip's quote — the words of the sentinel's that its
+// copy holds. Each custodian takes the word named, by its digest, holds
+// it as it holds its own, and releases its share of generation 1: the
+// newest generation is restored, with no refusal and no step back.
+func TestLiveCustody_ACopyBehindTheLastWordTakesItAsTheStandbyNamesIt(t *testing.T) {
+	r := newCustodyRig(t, "3s")
+	primary := r.sentinel(t)
+	waitFor(t, 20*time.Second, "generation 0", func() bool { return r.records(t) >= 1 })
+	waitFor(t, 20*time.Second, "a heartbeat that names generation 0", func() bool {
+		h, ok := r.heartbeat(t)
+		return ok && h.Last != nil && h.Last.Generation == 0
+	})
+	// The copies of custodians 1 and 2 are taken now: the record and the
+	// shares of generation 0, and the sentinel's word of this moment.
+	for _, i := range []int{1, 2} {
+		behind := t.TempDir()
+		for _, name := range []string{"gen-000000.seal.json", "gen-000000.genome.shares", "heartbeat.json"} {
+			raw, err := os.ReadFile(filepath.Join(r.outbox, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(behind, name), raw, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r.custodians[i-1].outbox = behind
+	}
+	if err := os.WriteFile(filepath.Join(r.state, "adapter", "adapter_model.safetensors"), []byte("lora weights, epoch 2"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 20*time.Second, "generation 1", func() bool { return r.records(t) >= 2 })
+	writeSecret(t, r.canary, []byte("read by an intruder"))
+	if code := exitCode(primary); code != 3 {
+		t.Fatalf("sentinel exited %d, want 3 (compromised)\n%s", code, primary.log.String())
+	}
+
+	reports := []string{filepath.Join(t.TempDir(), "report-1.json"), filepath.Join(t.TempDir(), "report-2.json")}
+	one, two := r.failover(t, 1, reports[0], ""), r.failover(t, 2, reports[1], "")
+	var restored string
+	for i, p := range []*proc{one, two} {
+		rep := readCustodianReport(t, p, reports[i])
+		if code := exitCode(p); code != 0 || rep.Status != "restored" || rep.Custody == nil || rep.Custody.ShareUsed == nil || !*rep.Custody.ShareUsed {
+			t.Fatalf("%s: exit %d, %+v\n%s", p.name, code, rep, p.log.String())
+		}
+		if rep.Genome == nil || rep.Genome.Generation != 1 || len(rep.Custody.SteppedBack) != 0 {
+			t.Fatalf("%s: genome %+v, stepped back from %+v\n%s", p.name, rep.Genome, rep.Custody.SteppedBack, p.log.String())
+		}
+		restored = rep.Genome.KeyID
+		// Its copy was behind: the trigger is the silence after the word it had.
+		if rep.Trigger.Kind != "heartbeat-timeout" {
+			t.Fatalf("%s: trigger %+v", p.name, rep.Trigger)
+		}
+		// On its own record: one release, and no refusal of anything.
+		kinds := r.custodians[i].kindsOn(t)
+		if kinds["KEY_RELEASE_DENIED"] != 0 || kinds["KEY_RELEASE_AUTHORIZED"] != 1 || kinds["CROSS_CLOUD_RESTORE_COMPLETED"] != 1 || kinds["FAILOVER_DECIDED"] != 1 {
+			t.Fatalf("custodian %d's record: %v\n%s", i+1, kinds, p.log.String())
+		}
+		// The records it lacked came from the standby; the word did too.
+		for _, name := range []string{"gen-000001.seal.json", "gen-000001.genome.shares"} {
+			if _, err := os.Stat(filepath.Join(r.custodians[i].outbox, name)); err != nil {
+				t.Fatalf("custodian %d's copy did not take in %s: %v", i+1, name, err)
+			}
+		}
+		if ok, _ := r.custodians[i].auditVerify(t); !ok {
+			t.Fatalf("custodian %d's audit log does not verify", i+1)
+		}
+	}
+	if got, err := os.ReadFile(filepath.Join(r.restored, restored, "adapter", "adapter_model.safetensors")); err != nil || string(got) != "lora weights, epoch 2" {
+		t.Fatalf("the standby restored %q (%v); generation 1 holds the weights of the second epoch", got, err)
+	}
+	if log := r.x.dest.log.String(); strings.Contains(log, "steps back") {
+		t.Fatalf("the standby stepped back:\n%s", log)
+	}
+}

@@ -126,9 +126,11 @@ ENDPOINTS
                                     signed question with the newest
                                     generation held whole, under this
                                     TEE's report
-    GET  /v1/genome/outbox?name=FILE
+    GET  /v1/genome/outbox?name=FILE[&sha256=DIGEST]
                                   — (genome section) one of the sentinel's
-                                    records or shares files held here
+                                    records or shares files held here; with
+                                    a digest, the word of the sentinel's
+                                    that this destination named under it
 
 REFERENCES
     ADR 0006 — Cross-Cloud KMS-Mediated Restore
@@ -301,6 +303,11 @@ func newDaemon(cfg Config, logger *slog.Logger) (*daemon, error) {
 		// key (decision 6).
 		sentinelKey, sentinelID := policy.Sentinel()
 		custody.Assembling = func(setAside func(ids.KeyID) bool) (ids.KeyID, error) { return rest.Assembling(sentinelKey, setAside) }
+		// And which words of the sentinel's its copy holds: named in every
+		// handshake under the same quote, so that a custodian whose own
+		// copy is behind the sentinel's last word takes it from here, and
+		// refuses nothing for want of reading it (decision 6).
+		custody.Words = func() ([]kms.OutboxWord, error) { return rest.Words(sentinelKey) }
 		// And what it answers a custodian that asks what it holds whole,
 		// before that custodian destroys a key (decision 9): the same
 		// generation, under the policy it stands under.

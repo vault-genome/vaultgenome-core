@@ -316,6 +316,36 @@ published work this record names where it uses it.
    one decision, to that standby and to no one else, and the restore is
    confirmed once. One policy serial still performs at most one failover.
 
+   The sentinel's last word, as the standby names it. Which word of the
+   sentinel's is the last, a custodian knows from its own copy of the
+   outbox, and that copy may be behind: the standby's may hold a later
+   one. So the standby's answer to a handshake names, beside the key, the
+   words of the sentinel's that its copy holds — its latest heartbeat and
+   its report of a compromise, each by its file's name and the SHA-256 of
+   the file, the word and its signatures together — and its chip's quote
+   commits to them as it commits to the key's name
+   (`RecipientChallengeV3`). The standby names a file only when it is the
+   sentinel's under the policy's key, and the heartbeat it names is the
+   latest it has read: an earlier one put back into its copy does not
+   take its place while the standby runs. A custodian takes each word
+   named, that file and no other (`GET
+   /v1/genome/outbox?name=FILE&sha256=DIGEST`; the standby gives the file
+   of a digest it named also when its copy has moved on), and holds it as
+   it holds the words of its own copy: under the sentinel's key, on the
+   arming the policy names, under the primary's chip when the policy pins
+   it. A word that passes, and is later than its own, is the sentinel's
+   last word. One that does not pass does not count, as it would not in
+   the custodian's own copy. And a word the standby named that the
+   custodian could not have — the file did not come, what came is
+   another, the maker of the primary's chip did not answer for the
+   report on it — is what it could not find out: the custodian does not
+   go by its own, earlier word while the standby's chip says that a
+   later one stands. It refuses nothing, records that it could not hold
+   the generation to its checks, and comes again. Whoever stands between
+   a custodian and the standby can so delay a failover, and cannot turn
+   it back to an older generation (`formal/README.md`, part four: the
+   models of the last word).
+
    A share has the life of the decision it was released under. The
    custodian's token says for how many more milliseconds its decision
    stays open, counted down when the token was made (`decision_open_ms`,
@@ -793,17 +823,24 @@ Where it does not rest on a standard, said plainly:
   (`max_rpo_seconds`, when the policy sets one), which every honest
   custodian holds a generation to, and by the eight generations a
   standby steps back from at most.
-- **A word of the sentinel that is kept from the custodians.** A
-  custodian vouches for nothing sealed after the sentinel's last word
-  as it knows it. Whoever keeps the sentinel's later words from n − k +
-  1 custodians — their copies of the outbox held behind, and their way
-  to the standby's copy cut — has them refuse what was sealed after the
-  word they know, and the standby restores the generation that word
-  names: the state as the custodians last knew the sentinel to speak
-  of it, and an older one than the standby held. Before the step back
-  the same hand held the failover up altogether. No check tells a word
-  that was withheld from a word that was never said. What would narrow
-  it is under "Questions for the review".
+- **A word of the sentinel that is kept from the custodians and from
+  the standby.** A custodian vouches for nothing sealed after the
+  sentinel's last word, and takes that word from its own copy of the
+  outbox or, when the standby's copy holds a later one, from the
+  standby, which names it under its chip's quote (decision 6). Whoever
+  keeps the sentinel's later words from n − k + 1 custodians alone —
+  their copies of the outbox held behind, or their reading of the word
+  at the standby cut — delays the failover and does not turn it back:
+  those custodians refuse nothing until they have read the word the
+  standby named. A word that reached neither them nor the standby is
+  one nobody can go by. The custodians then refuse what was sealed
+  after the word they know, and the standby restores the generation
+  that word names: the state as all of them last knew the sentinel to
+  speak of it. No check tells a word that was withheld from a word that
+  was never said. The same is true of a standby that was started again
+  after an earlier heartbeat was put back into its copy: the latest
+  word it had read it does not keep across a restart, and it names what
+  its copy holds.
 - **A custodian that released nothing of the generation restored.** Its
   own share did not check, or it refused the generation and the others
   did not. It confirms no restore: a confirmation is of a release, and
@@ -1027,6 +1064,7 @@ released by two signatures, the restore EXACT — needs nothing else.
 | 9a | The standby goes on by itself under custodians (decision 11; ADR 0041): its own sentinel, under the key the policy names for it, deals each new key to the custodians in shares; each custodian records, on its own log, the generation that continues the chain, and holds its shares of the standby's generations; after a failover no key is destroyed until a new policy names a standby | ProVerif, the continued chain: eleven models, fifty-five verdicts (`formal/README.md`, part seven), written before the code; package tests; `test/integration`; the kit's acceptance |
 | 9b | The life of a custodian's decision, and of a share at the standby (decisions 5 and 6): the policy says how long a decision is open; a custodian that is started again goes on with the decision on its own log; one that runs out is closed on the record, and the custodian watches again; a token of shares says how long its decision stays open, and the standby keeps the share no longer; a receipt is confirmed by the release the share came by, when that release is of the same alarm | ProVerif, the life of a decision: three models, nine verdicts (`formal/README.md`, part four), written before the code; package tests; `test/integration`; the kit's `alone`, with its second act |
 | 9c | The standby steps back (decision 6): a custodian's refusal under its signing key, bound to its handshake; on the refusals of n − k + 1 custodians the standby names the generation before; its receipt names what it stepped back from | ProVerif, the step back: four models, thirty-two verdicts (`formal/README.md`, part four), written before the code; package tests; `test/integration`; the kit's `quarantine` |
+| 9d | The sentinel's last word, as the standby names it (decision 6): the standby's answer to a handshake names, under its chip's quote, the words of the sentinel's that its copy holds; a custodian takes the word named and no other, and a word it could not read is no finding | ProVerif, the last word: six models, thirty-six verdicts (`formal/README.md`, part four), written before the code; package tests; `test/integration` |
 | 10 | ProVerif: the replacement — an attacker's machine does not become a custodian; one custodian does not change the set; an old share with a new one opens nothing | `make formal-check` |
 | 11 | The replacement: heartbeats, loss, re-dealing, the certificate | package tests; every interleaving and every crash point for three custodians keeps k valid shares of one sharing with working custodians; ten losses in a row |
 | 12 | On the release binaries: a replacement, a second loss after it, the refusals | `test/integration` |
@@ -1115,13 +1153,14 @@ released by two signatures, the restore EXACT — needs nothing else.
     sentinel's key, the chips the policy pins, the policy and its own
     keys — and never what it could not check, since a chip maker that
     does not answer does not answer any custodian.
-20. A word of the sentinel kept from n − k + 1 custodians (under "What
-    it assumes, and its limits"). A standby that named, in its answer to
-    a handshake and under its chip's quote, the newest word of the
-    sentinel it holds would tell a custodian that a later word exists
-    before it refuses: the custodian would then take that word, or
-    refuse nothing until it has it. It changes what the handshake's
-    quote commits to, and is not done here.
+20. The sentinel's last word, as the standby names it (decision 6):
+    what the quote of a handshake now commits to — the key, and the
+    words of the sentinel's by file and digest; that a word named and
+    not had is no finding, while a word that does not pass the
+    custodian's own checks does not count; that the standby names the
+    latest heartbeat it has read, and keeps that only while it runs; and
+    the bound that is left, a word kept from the standby as well (under
+    "What it assumes, and its limits").
 21. A custodian that released nothing of the generation restored
     confirms no restore, and decides again while it sees the primary
     silent. Letting it confirm the others' restore by the sentinel's

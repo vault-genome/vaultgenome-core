@@ -26,7 +26,7 @@ import (
 func refusing(f *fixture, found *NotVouched) CoordinationRequest {
 	req := validRequest(f)
 	req.KeysToRelease = nil
-	req.Share = func(ids.KeyID) (KeyMaterial, error) { return KeyMaterial{}, found }
+	req.Share = func(Named) (KeyMaterial, error) { return KeyMaterial{}, found }
 	req.OpenFor = openFor(10 * time.Minute)
 	return req
 }

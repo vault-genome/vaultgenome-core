@@ -18,6 +18,7 @@ import (
 	rr "github.com/vault-genome/vaultgenome-core/internal/contracts/release_refusal"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 )
 
 // HTTPHandler wraps a Receiver in an HTTP request handler suitable
@@ -207,17 +208,19 @@ func (h *HTTPHandler) HandleHandshake(w http.ResponseWriter, r *http.Request) {
 		slog.String("recipient_key_suite", logSafe(resp.RecipientKeySuite)),
 	)
 	wire := struct {
-		Evidence           []byte    `json:"evidence"`
-		MeasurementHint    []byte    `json:"measurement_hint,omitempty"`
-		RecipientPublicKey []byte    `json:"recipient_public_key"`
-		RecipientKeySuite  string    `json:"recipient_key_suite"`
-		Assembling         ids.KeyID `json:"assembling,omitempty"`
+		Evidence           []byte           `json:"evidence"`
+		MeasurementHint    []byte           `json:"measurement_hint,omitempty"`
+		RecipientPublicKey []byte           `json:"recipient_public_key"`
+		RecipientKeySuite  string           `json:"recipient_key_suite"`
+		Assembling         ids.KeyID        `json:"assembling,omitempty"`
+		Words              []kms.OutboxWord `json:"words,omitempty"`
 	}{
 		Evidence:           resp.Evidence,
 		MeasurementHint:    resp.MeasurementHint,
 		RecipientPublicKey: resp.RecipientPublicKey,
 		RecipientKeySuite:  resp.RecipientKeySuite,
 		Assembling:         resp.Assembling,
+		Words:              resp.Words,
 	}
 	writeJSON(w, http.StatusOK, wire)
 }

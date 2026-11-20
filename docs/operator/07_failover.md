@@ -582,7 +582,14 @@ its share: the sentinel's record under the policy's key and chip, the
 quarantine and `--max-rpo`, the operator's stop. A custodian whose copy is
 behind, or has lost its oldest records, takes the records it lacks from
 the standby and checks them the same way; a file of its copy that does
-not verify gives way to the standby's that does. A stop that has reached all but `threshold − 1` of the
+not verify gives way to the standby's that does. The sentinel's last word
+it takes the same way, with one thing more: the standby names, in that
+same answer and under the same quote, the words of the sentinel's that
+its copy holds — its latest heartbeat and its report of a compromise, by
+file and digest — and a custodian whose own copy is behind takes the word
+named, and no other. A word it was named and could not read is no reason
+to refuse: it records that it could not hold the generation to its checks
+(`KEY_RELEASE_DENIED`), releases nothing, and comes again. A stop that has reached all but `threshold − 1` of the
 custodians stops every release (§7).
 
 **The standby steps back.** A custodian that finds the generation named

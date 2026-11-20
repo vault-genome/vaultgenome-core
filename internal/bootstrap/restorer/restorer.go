@@ -247,6 +247,10 @@ type Restorer struct {
 	// counts the readings.
 	identify func(path string) (bundle.Identity, error)
 	reads    int
+
+	// said is what this destination has read of the sentinel's words and
+	// named to the custodians (words.go).
+	said words
 }
 
 // New validates cfg, creates the directories, loads the receipts of

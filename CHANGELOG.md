@@ -254,6 +254,26 @@ given release can still open.
   earlier release refuses a v4 policy. Not closed here, and said in the
   ADR: an authority that is started when the outbox holds only a word
   that does not count has seen no heartbeat, and waits for a first one.
+- **A custodian whose copy of the outbox is behind the sentinel's last
+  word takes that word as the standby names it, under the standby's
+  chip** (ADR 0042, decision 6; step 9d). A custodian vouches for
+  nothing sealed after the sentinel's last word. It asked the standby
+  for a later word by a way no chip vouches for, and took no answer for
+  no word: two custodians whose copies were behind, with their reading
+  of the word at the standby cut for a moment — or by whoever stood
+  between them — refused the newest generation, and the standby stepped
+  back to an older one. Now the standby's answer to a handshake names,
+  under its chip's quote, the words of the sentinel's that its copy
+  holds (`RecipientChallengeV3` commits to them; `GET
+  /v1/genome/outbox?name=FILE&sha256=DIGEST` gives the file named), and
+  the custodian takes the word named and no other. A word it could not
+  read — or whose report the chip's maker did not answer for — is no
+  finding: nothing is refused, and it comes again. A word that does not
+  pass the custodian's own checks does not count, as before. The answer
+  to a handshake of an earlier build of this release line carries no
+  words, and a custodian of this build does not take it: custodians and
+  the standby move together. What is left is said in the ADR: a word
+  kept from the standby as well is one nobody can go by.
 - **The sentinel's last word, as the standby names it, modelled before
   it is built** (ADR 0042, decision 6; step 9d): six more models and
   thirty-six verdicts (`formal/README.md`, part four; the recorded run

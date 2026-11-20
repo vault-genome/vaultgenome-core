@@ -157,9 +157,11 @@ ENDPOINTS
                                     signed question with the newest
                                     generation held whole, under this
                                     TEE's report
-    GET  /v1/genome/outbox?name=FILE
+    GET  /v1/genome/outbox?name=FILE[&sha256=DIGEST]
                                   — (genome section) one of the sentinel's
-                                    records or shares files held here
+                                    records or shares files held here; with
+                                    a digest, the word of the sentinel's
+                                    that this destination named under it
 
 REFERENCES
     ADR 0006 — Cross-Cloud KMS-Mediated Restore

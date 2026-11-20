@@ -5,6 +5,8 @@ package kms
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -426,6 +428,9 @@ func TestConfirmRestore_ExpectedByTheRecordAlone(t *testing.T) {
 func TestHTTPTransport_ReadsTheStandby(t *testing.T) {
 	t.Parallel()
 	var custody string
+	// words are the words of the sentinel's the standby gives by digest:
+	// "<file>?<sha256>" to what it answers.
+	words := map[string][]byte{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer tok" || (r.Method != http.MethodGet) != (r.URL.Path == "/v1/crosscloud/holding") {
 			http.Error(w, "no", http.StatusUnauthorized)
@@ -438,6 +443,15 @@ func TestHTTPTransport_ReadsTheStandby(t *testing.T) {
 		case "/v1/crosscloud/custody":
 			_, _ = w.Write([]byte(custody))
 		case "/v1/genome/outbox":
+			if sum := r.URL.Query().Get("sha256"); sum != "" {
+				if raw, ok := words[r.URL.Query().Get("name")+"?"+sum]; ok {
+					_, _ = w.Write(raw)
+					return
+				}
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(`{"error":"this destination holds no file of that digest"}`))
+				return
+			}
 			if r.URL.Query().Get("name") == "gen-000001.seal.json" {
 				_, _ = w.Write([]byte("the record, as it stands"))
 				return
@@ -500,6 +514,25 @@ func TestHTTPTransport_ReadsTheStandby(t *testing.T) {
 	_, err = tr.FetchOutboxFile(ctx, srv.URL, "gen-000009.seal.json")
 	require.True(t, shared_errors.Is(err, shared_errors.CategoryOperational), "a record the standby does not hold: %v", err)
 
+	// A word of the sentinel's the standby named in a handshake is asked
+	// for by its file's name and its digest. What comes is taken only when
+	// it has that digest: anything else is not the word named, and the
+	// word then could not be had — which says nothing of it.
+	word := []byte("the sentinel's word, and its signatures")
+	sum := sha256.Sum256(word)
+	named := OutboxWord{Name: "heartbeat.json", SHA256: hex.EncodeToString(sum[:])}
+	words[named.Name+"?"+named.SHA256] = word
+	raw, err = tr.FetchOutboxWord(ctx, srv.URL, named)
+	require.NoError(t, err)
+	require.Equal(t, word, raw)
+	words[named.Name+"?"+named.SHA256] = []byte("an earlier word of the sentinel's, and its signatures")
+	_, err = tr.FetchOutboxWord(ctx, srv.URL, named)
+	require.True(t, shared_errors.Is(err, shared_errors.CategoryOperational), "another file in place of the word named: %v", err)
+	require.ErrorContains(t, err, "the word it named has "+named.SHA256)
+	delete(words, named.Name+"?"+named.SHA256)
+	_, err = tr.FetchOutboxWord(ctx, srv.URL, named)
+	require.True(t, shared_errors.Is(err, shared_errors.CategoryOperational), "a word the standby does not give: %v", err)
+
 	// A custodian's question goes as it is and the answer comes back as it
 	// is: the transport reads neither.
 	raw, err = tr.FetchHolding(ctx, srv.URL, []byte("a signed question"))
@@ -512,5 +545,7 @@ func TestHTTPTransport_ReadsTheStandby(t *testing.T) {
 	_, err = stranger.FetchAssembling(ctx, srv.URL)
 	require.True(t, shared_errors.Is(err, shared_errors.CategoryAuthority))
 	_, err = stranger.FetchOutboxFile(ctx, srv.URL, "gen-000001.seal.json")
+	require.True(t, shared_errors.Is(err, shared_errors.CategoryAuthority))
+	_, err = stranger.FetchOutboxWord(ctx, srv.URL, named)
 	require.True(t, shared_errors.Is(err, shared_errors.CategoryAuthority))
 }

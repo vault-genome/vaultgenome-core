@@ -47,7 +47,8 @@ func (f *custodyFixture) answers(index uint32, left stdtime.Duration, vouches fu
 		DestinationKind:     tee.ProviderSimulated,
 		DestinationEndpoint: "https://standby.test",
 		OpenFor:             func() stdtime.Duration { return left },
-		Share: func(assembling ids.KeyID) (kms.KeyMaterial, error) {
+		Share: func(named kms.Named) (kms.KeyMaterial, error) {
+			assembling := named.KeyID
 			asked = assembling
 			if !vouches(assembling) {
 				return kms.KeyMaterial{}, &kms.NotVouched{KeyID: assembling, Index: index, Why: errors.New(sealedLate)}

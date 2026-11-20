@@ -192,6 +192,15 @@ type KeyMaterial struct {
 	Share *krt.Share
 }
 
+// Named is what a destination that takes a genome key in custodians'
+// shares said in a handshake, under its Evidence (ADR 0042, decision 6):
+// the key it is assembling, and the words of the sentinel's that its copy
+// of the outbox holds.
+type Named struct {
+	KeyID ids.KeyID
+	Words []OutboxWord
+}
+
 // CoordinationRequest bundles all per-restore inputs.
 type CoordinationRequest struct {
 	DecisionID          ids.DecisionID
@@ -201,15 +210,16 @@ type CoordinationRequest struct {
 
 	// Share, in place of KeysToRelease, is how a custodian releases (ADR
 	// 0042, decision 6). The destination says, under its Evidence, which
-	// key it is assembling; once that Evidence has verified, Share is
-	// called with the key's ID and returns this custodian's share of that
-	// key, or the reason the custodian releases none: the generation has
-	// to pass the custodian's own checks. A reason that is a *NotVouched
-	// is what the custodian found of the generation, and the destination
-	// is told so in a refusal under this authority's signature; any other
-	// is recorded and not sent. A request has KeysToRelease or Share, not
+	// key it is assembling and which words of the sentinel's its copy of
+	// the outbox holds; once that Evidence has verified, Share is called
+	// with what was named and returns this custodian's share of that key,
+	// or the reason the custodian releases none: the generation has to
+	// pass the custodian's own checks. A reason that is a *NotVouched is
+	// what the custodian found of the generation, and the destination is
+	// told so in a refusal under this authority's signature; any other is
+	// recorded and not sent. A request has KeysToRelease or Share, not
 	// both.
-	Share func(assembling ids.KeyID) (KeyMaterial, error)
+	Share func(named Named) (KeyMaterial, error)
 
 	// OpenFor, with a release of shares, says how much longer the
 	// custodian's decision this release is made under stays open (ADR
@@ -295,9 +305,12 @@ type attestationVerifiedPayload struct {
 	RecipientKeySHA256 []byte                 `json:"recipient_key_sha256"`
 	RecipientKeySuite  string                 `json:"recipient_key_suite"`
 	// Assembling is the key the destination said, under this Evidence,
-	// that it is assembling from custodians' shares (ADR 0042).
-	Assembling ids.KeyID `json:"assembling,omitempty"`
-	VerifiedAt time.Time `json:"verified_at"`
+	// that it is assembling from custodians' shares (ADR 0042); Words the
+	// words of the sentinel's it said, under the same Evidence, that its
+	// copy of the outbox holds.
+	Assembling ids.KeyID    `json:"assembling,omitempty"`
+	Words      []OutboxWord `json:"words,omitempty"`
+	VerifiedAt time.Time    `json:"verified_at"`
 }
 
 // Stages at which a key release can be refused, as recorded in
@@ -559,10 +572,19 @@ func (c *Coordinator) CoordinateRestore(
 		return early, err
 	}
 	// A destination that names the key it is assembling quoted over the
-	// challenge that commits to the name as well (ADR 0042, decision 6).
+	// challenge that commits to the name as well, and to the words of the
+	// sentinel's it says it holds (ADR 0042, decision 6). Only such a
+	// destination names words, and what it names has their form.
 	challenge := RecipientChallengeV2(suite, recipientPub, nonce)
-	if !hsResp.Assembling.IsZero() {
-		challenge = RecipientChallengeV3(suite, recipientPub, nonce, hsResp.Assembling)
+	switch err := checkOutboxWords(hsResp.Words); {
+	case err != nil:
+		return early, c.deny(req, requestID, denialAttestation, nil, shared_errors.Integrity(shared_errors.CodeAttestationDenied,
+			"kms.CoordinateRestore: the words of the sentinel's the destination named are not well formed", err))
+	case hsResp.Assembling.IsZero() && len(hsResp.Words) != 0:
+		return early, c.deny(req, requestID, denialAttestation, nil, shared_errors.Integrity(shared_errors.CodeAttestationDenied,
+			"kms.CoordinateRestore: the destination named words of the sentinel's and no key it is assembling: nothing vouches for them", nil))
+	case !hsResp.Assembling.IsZero():
+		challenge = RecipientChallengeV3(suite, recipientPub, nonce, hsResp.Assembling, hsResp.Words)
 	}
 	measurement, detail, err := tee.VerifyDetailed(verifier, hsResp.Evidence, challenge)
 	if err != nil {
@@ -586,6 +608,7 @@ func (c *Coordinator) CoordinateRestore(
 		RecipientKeySHA256:     recipientKeyHash[:],
 		RecipientKeySuite:      string(suite),
 		Assembling:             hsResp.Assembling,
+		Words:                  hsResp.Words,
 		VerifiedAt:             c.clock.Now().UTC(),
 	})
 	if err != nil {
@@ -613,7 +636,7 @@ func (c *Coordinator) CoordinateRestore(
 	// destination in the same handshake.
 	if req.Share != nil {
 		attested := CoordinationResult{HandshakeRequestID: requestID, HandshakeAuditID: hsAuditID, AttestationAuditID: avAuditID, DestinationMeasurement: measurementBytes}
-		material, err := c.shareOf(req, hsResp.Assembling)
+		material, err := c.shareOf(req, Named{KeyID: hsResp.Assembling, Words: hsResp.Words})
 		var found *NotVouched
 		switch {
 		case errors.As(err, &found):
@@ -883,12 +906,13 @@ func (c *Coordinator) validateRequest(req CoordinationRequest) error {
 // shareOf asks the custodian for its share of the key the destination
 // is assembling and holds the answer to what a release of a share is: of
 // that key and no other, and what checkShare holds every share to.
-func (c *Coordinator) shareOf(req CoordinationRequest, assembling ids.KeyID) (KeyMaterial, error) {
+func (c *Coordinator) shareOf(req CoordinationRequest, named Named) (KeyMaterial, error) {
+	assembling := named.KeyID
 	if assembling.IsZero() {
 		return KeyMaterial{}, shared_errors.Authority(shared_errors.CodeAttestationDenied,
 			"kms.CoordinateRestore: the destination named no key it is assembling: it takes no shares, or it holds no generation to assemble", nil)
 	}
-	m, err := req.Share(assembling)
+	m, err := req.Share(named)
 	if err != nil {
 		return KeyMaterial{}, shared_errors.Authority(shared_errors.CodeAttestationDenied,
 			fmt.Sprintf("kms.CoordinateRestore: no share of key %q, which the destination is assembling, is released", assembling), err)

@@ -116,7 +116,8 @@ const kemBindLabelV2 = "vault-genome xcc-kem-bind v2"
 
 // kemBindLabelV3 is the label of the challenge of a destination that
 // takes a genome key in custodians' shares and says, in the same quote,
-// which key it is assembling (ADR 0042, decision 6).
+// which key it is assembling and which words of the sentinel's its copy
+// of the outbox holds (ADR 0042, decision 6).
 const kemBindLabelV3 = "vault-genome xcc-kem-bind v3"
 
 // aeadTagSize is the AES-256-GCM tag every suite's AEAD appends.
@@ -489,20 +490,33 @@ func RecipientChallengeV2(suite Suite, recipientPub, nonce []byte) []byte {
 // RecipientChallengeV3 is the challenge a destination that takes a genome
 // key in custodians' shares quotes over (ADR 0042, decision 6): it commits
 // to the suite, the handshake key and the nonce as RecipientChallengeV2
-// does, and to the ID of the key the destination is assembling:
+// does, to the ID of the key the destination is assembling, and to the
+// words of the sentinel's that its copy of the outbox holds, each by the
+// name of its file and the SHA-256 of the file's bytes:
 //
-//	SHA-512(label ‖ len32(suite) ‖ suite ‖ len32(pk) ‖ pk ‖ len32(nonce) ‖ nonce ‖ len32(assembling) ‖ assembling)
+//	SHA-512(label ‖ len32(suite) ‖ suite ‖ len32(pk) ‖ pk ‖ len32(nonce) ‖ nonce ‖ len32(assembling) ‖ assembling ‖ len32(words) ‖ words)
+//	words = for each word, in the order given: len32(name) ‖ name ‖ len32(sha256) ‖ sha256
 //
 // A custodian that verifies Evidence under it knows that the attested
-// destination itself named that key for this handshake: a name changed
-// in transit changes the challenge, and the Evidence no longer verifies.
-// The label differs from the earlier ones, so a quote under one never
-// satisfies another.
-func RecipientChallengeV3(suite Suite, recipientPub, nonce []byte, assembling ids.KeyID) []byte {
+// destination itself named that key and those words for this handshake: a
+// name or a digest changed in transit changes the challenge, and the
+// Evidence no longer verifies. A destination that holds no word of the
+// sentinel's says so the same way — the words are empty, and that too is
+// under the quote. The label differs from the earlier ones, so a quote
+// under one never satisfies another.
+func RecipientChallengeV3(suite Suite, recipientPub, nonce []byte, assembling ids.KeyID, words []OutboxWord) []byte {
+	var named []byte
+	var n [4]byte
+	for _, w := range words {
+		for _, part := range [][]byte{[]byte(w.Name), []byte(w.SHA256)} {
+			binary.BigEndian.PutUint32(n[:], uint32(len(part)))
+			named = append(named, n[:]...)
+			named = append(named, part...)
+		}
+	}
 	h := sha512.New()
 	h.Write([]byte(kemBindLabelV3))
-	var n [4]byte
-	for _, part := range [][]byte{[]byte(suite), recipientPub, nonce, []byte(assembling)} {
+	for _, part := range [][]byte{[]byte(suite), recipientPub, nonce, []byte(assembling), named} {
 		binary.BigEndian.PutUint32(n[:], uint32(len(part)))
 		h.Write(n[:])
 		h.Write(part)

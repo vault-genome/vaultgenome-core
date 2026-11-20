@@ -473,7 +473,7 @@ func TestCustodians_ARefusalTheStandbyTookIsNotGivenAgainForItsReason(t *testing
 		c.Custodian = &CustodianKeys{Keys: c.Custodian.Keys, Verifiers: vs}
 	})
 	must(t, err)
-	if _, err := ex.vouch(context.Background(), trigger, ids.KeyID(gen1.KeyID)); !finding(err) || !shared_errors.Is(errors.Unwrap(err), shared_errors.CategoryOperational) {
+	if _, err := ex.vouchKey(context.Background(), trigger, ids.KeyID(gen1.KeyID)); !finding(err) || !shared_errors.Is(errors.Unwrap(err), shared_errors.CategoryOperational) {
 		t.Fatalf("the finding, and what it rests on: %v", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())

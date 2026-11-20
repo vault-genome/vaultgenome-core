@@ -91,6 +91,18 @@ type Custody struct {
 	// of generations that are held whole, the newest first.
 	Assembling func(setAside func(ids.KeyID) bool) (ids.KeyID, error)
 
+	// Words, when set, says which words of the sentinel's this
+	// destination's copy of the outbox holds: its latest heartbeat and its
+	// report of a compromise, each by its file's name and the SHA-256 of
+	// the file's bytes (decision 6). Every handshake that names a key
+	// asks it, and the answer goes out under the TEE's quote beside the
+	// key's name: a custodian whose own copy is behind the sentinel's last
+	// word takes the word named here, and refuses nothing for want of
+	// reading it. An error refuses the handshake: what this destination
+	// holds could not be read, and it says nothing of it under its quote.
+	// Nil: this destination names no word.
+	Words func() ([]kms.OutboxWord, error)
+
 	// Whole, when set, has this destination answer a custodian that asks
 	// what it holds whole (decision 9): the newest generation whose seal
 	// record, shares and bundle — with the digest the record names — are
@@ -144,7 +156,7 @@ func (c *Custody) checked() (*Custody, error) {
 	case c.Whole != nil && (c.PolicySerial == 0 || c.PolicySHA256 == "" || c.Sentinel == ""):
 		return bad("a destination that says what it holds whole says it under a policy: its serial, its digest and the sentinel it names")
 	}
-	out := &Custody{Threshold: c.Threshold, Custodians: make(map[ids.KeyID]uint32, len(c.Custodians)), MaxKeys: c.MaxKeys, Assembling: c.Assembling,
+	out := &Custody{Threshold: c.Threshold, Custodians: make(map[ids.KeyID]uint32, len(c.Custodians)), MaxKeys: c.MaxKeys, Assembling: c.Assembling, Words: c.Words,
 		Whole: c.Whole, PolicySerial: c.PolicySerial, PolicySHA256: c.PolicySHA256, Sentinel: c.Sentinel, HoldingEvery: c.HoldingEvery, ShareLife: c.ShareLife}
 	if out.MaxKeys == 0 {
 		out.MaxKeys = DefaultMaxKeysPerCustodian
@@ -322,6 +334,21 @@ func (r *Receiver) name() (ids.KeyID, error) {
 	}
 	r.back = over
 	return kid, nil
+}
+
+// words says which words of the sentinel's this destination holds, for a
+// handshake that names the key assembling; none when it names no key, or
+// was not given what it holds.
+func (r *Receiver) words(assembling ids.KeyID) ([]kms.OutboxWord, error) {
+	if assembling.IsZero() || r.custody == nil || r.custody.Words == nil {
+		return nil, nil
+	}
+	words, err := r.custody.Words()
+	if err != nil {
+		return nil, shared_errors.Operational(shared_errors.CodeResourceExhausted,
+			"crosscloud.HandleHandshakeRequest: the words of the sentinel's this destination holds could not be read", err)
+	}
+	return words, nil
 }
 
 // countedRefusal is a custodian's refusal of a generation that stands

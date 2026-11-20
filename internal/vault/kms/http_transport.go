@@ -6,6 +6,8 @@ package kms
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -199,6 +201,26 @@ func (t *HTTPTransport) FetchOutboxFile(ctx context.Context, endpoint, name stri
 	return t.do(ctx, http.MethodGet, joinEndpoint(endpoint, "/v1/genome/outbox")+"?name="+url.QueryEscape(name), nil)
 }
 
+// FetchOutboxWord fetches a word of the sentinel's that the destination
+// named in a handshake, under its Evidence (HandshakeResponse.Words): GET
+// <endpoint>/v1/genome/outbox?name=<name>&sha256=<digest> (ADR 0042,
+// decision 6). The destination gives the file of that digest for as long
+// as it keeps it, also when its copy has moved on to a later word. What
+// comes is returned only when its SHA-256 is the digest named: bytes of
+// another digest are not that word, whatever they are, and the error is
+// Operational — the word could not be had, which says nothing of it.
+func (t *HTTPTransport) FetchOutboxWord(ctx context.Context, endpoint string, word OutboxWord) ([]byte, error) {
+	raw, err := t.do(ctx, http.MethodGet, joinEndpoint(endpoint, "/v1/genome/outbox")+"?name="+url.QueryEscape(word.Name)+"&sha256="+url.QueryEscape(word.SHA256), nil)
+	if err != nil {
+		return nil, err
+	}
+	if sum := sha256.Sum256(raw); hex.EncodeToString(sum[:]) != word.SHA256 {
+		return nil, shared_errors.Operational(shared_errors.CodeResourceExhausted,
+			fmt.Sprintf("kms.HTTPTransport.FetchOutboxWord: what the destination gave for %s has the digest %s; the word it named has %s", word.Name, hex.EncodeToString(sum[:]), word.SHA256), nil)
+	}
+	return raw, nil
+}
+
 // Assembling is what a destination that takes a genome key in custodians'
 // shares last said of the key it is assembling. It is not attested: it
 // tells a custodian that is waiting whether to come again with a
@@ -350,11 +372,12 @@ func (t *HTTPTransport) do(ctx context.Context, method, url string, body []byte)
 // handler returns for /v1/crosscloud/handshake. Carries the same
 // fields as kms.HandshakeResponse, JSON-encoded.
 type httpHandshakeResponse struct {
-	Evidence           []byte    `json:"evidence"`
-	MeasurementHint    []byte    `json:"measurement_hint,omitempty"`
-	RecipientPublicKey []byte    `json:"recipient_public_key,omitempty"`
-	RecipientKeySuite  string    `json:"recipient_key_suite,omitempty"`
-	Assembling         ids.KeyID `json:"assembling,omitempty"`
+	Evidence           []byte       `json:"evidence"`
+	MeasurementHint    []byte       `json:"measurement_hint,omitempty"`
+	RecipientPublicKey []byte       `json:"recipient_public_key,omitempty"`
+	RecipientKeySuite  string       `json:"recipient_key_suite,omitempty"`
+	Assembling         ids.KeyID    `json:"assembling,omitempty"`
+	Words              []OutboxWord `json:"words,omitempty"`
 }
 
 // classifyHTTPError maps a non-2xx HTTP response into the project's

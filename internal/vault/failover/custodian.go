@@ -42,7 +42,9 @@ import (
 // chip's quote; the custodian holds that generation to its own checks and
 // releases its share of it, or records why it releases none. A custodian
 // whose copy is behind takes the records it lacks from the standby and
-// holds them to the same checks.
+// holds them to the same checks; the sentinel's last word, when its copy
+// is behind that too, it takes as the standby named it under the same
+// quote.
 
 // StandbyReader reads what a standby under custody gives a custodian
 // beside the release itself. *kms.HTTPTransport implements it.
@@ -55,6 +57,11 @@ type StandbyReader interface {
 	// FetchOutboxFile returns one of the sentinel's records or shares
 	// files the standby holds, as it stands there.
 	FetchOutboxFile(ctx context.Context, endpoint, name string) ([]byte, error)
+	// FetchOutboxWord returns a word of the sentinel's that the standby
+	// named in a handshake under its chip's quote: the file of that name
+	// and that digest, or an error — what came was not that file, or
+	// nothing came.
+	FetchOutboxWord(ctx context.Context, endpoint string, word kms.OutboxWord) ([]byte, error)
 }
 
 // CustodianFor returns this authority's place among the policy's
@@ -543,9 +550,10 @@ type bring struct {
 func (b bring) of(kid ids.KeyID) bool { return b.any || (b.kid != "" && b.kid == kid) }
 
 // releaseShare runs one attested release under the open decision: the
-// standby says which key it is assembling, this custodian holds that
-// generation to its own checks and releases its share of it, saying how
-// much longer the decision stays open. A key in answered was answered for
+// standby says which key it is assembling and which words of the
+// sentinel's it holds, this custodian holds that generation to its own
+// checks and releases its share of it, saying how much longer the decision
+// stays open. A key in answered was answered for
 // already and is not released again, unless it is one to bring again.
 func (e *Executor) releaseShare(ctx context.Context, open OpenDecision, t Trigger, answered map[ids.KeyID]vouched, again bring) (vouched, kms.CoordinationResult, error) {
 	p := e.cfg.Policy
@@ -558,13 +566,13 @@ func (e *Executor) releaseShare(ctx context.Context, open OpenDecision, t Trigge
 		DecisionID:          open.DecisionID,
 		DestinationKind:     tee.Provider(p.Standby.Kind),
 		DestinationEndpoint: p.Standby.Endpoint,
-		Share: func(assembling ids.KeyID) (kms.KeyMaterial, error) {
-			named = assembling
-			if _, done := answered[assembling]; done && !again.of(assembling) {
+		Share: func(said kms.Named) (kms.KeyMaterial, error) {
+			named = said.KeyID
+			if _, done := answered[named]; done && !again.of(named) {
 				reason = errReleased
 				return kms.KeyMaterial{}, reason
 			}
-			if v, reason = e.vouch(ctx, t, assembling); reason != nil {
+			if v, reason = e.vouch(ctx, t, said); reason != nil {
 				return kms.KeyMaterial{}, reason
 			}
 			return v.share, nil
@@ -825,27 +833,30 @@ func (e *Executor) expect(v *vouched) {
 // the policy's bound on the age of the state, under the primary's chip
 // when the policy pins it, dealt to the policy's custodians, and the
 // share valid. A copy that is behind is first brought up from the
-// standby's.
+// standby's, and the sentinel's last word is the later of the custodian's
+// own and the one the standby named in this handshake (lastWord).
 //
 // An error is of one of two kinds. A *kms.NotVouched is what the custodian
 // found: the generation does not pass, and that is its word on it — which
 // it gives the standby under its signature, so that a generation enough
 // custodians refuse does not keep an older one from being restored
 // (decision 6). Any other is that it could not find out — the standby did
-// not give a record, a file could not be read, the maker of a chip did not
-// answer — and is no word on the generation: nothing is released and
-// nothing is refused, and the custodian comes again.
-func (e *Executor) vouch(ctx context.Context, t Trigger, kid ids.KeyID) (vouched, error) {
-	v, err := e.hold(ctx, t, kid)
+// not give a record or the word it named, a file could not be read, the
+// maker of a chip did not answer — and is no word on the generation:
+// nothing is released and nothing is refused, and the custodian comes
+// again.
+func (e *Executor) vouch(ctx context.Context, t Trigger, named kms.Named) (vouched, error) {
+	v, err := e.hold(ctx, t, named)
 	if errors.As(err, new(found)) {
-		return vouched{}, &kms.NotVouched{KeyID: kid, Index: e.me.Index, Why: err}
+		return vouched{}, &kms.NotVouched{KeyID: named.KeyID, Index: e.me.Index, Why: err}
 	}
 	return v, err
 }
 
 // hold is vouch's checks; what it finds is marked found.
-func (e *Executor) hold(ctx context.Context, t Trigger, kid ids.KeyID) (vouched, error) {
+func (e *Executor) hold(ctx context.Context, t Trigger, named kms.Named) (vouched, error) {
 	p := e.cfg.Policy
+	kid := named.KeyID
 	generation, ok := bundle.GenerationOf(string(kid))
 	if !ok {
 		return vouched{}, found{fmt.Errorf("%q is not a genome key's ID", kid)}
@@ -855,8 +866,13 @@ func (e *Executor) hold(ctx context.Context, t Trigger, kid ids.KeyID) (vouched,
 		return vouched{}, err
 	}
 	// The sentinel's last word, as this custodian now knows it: its own
-	// trigger's, or a later one the standby holds.
-	last, at := e.lastWord(ctx, t)
+	// trigger's, or a later one the standby named under its chip's quote.
+	// One the standby named and did not give is not gone by: the custodian
+	// has no word on the generation until it has read it.
+	last, at, err := e.lastWord(ctx, t, named.Words)
+	if err != nil {
+		return vouched{}, err
+	}
 	if last == nil {
 		return vouched{}, found{errors.New("the sentinel's last word, as this custodian knows it, names no sealed generation: nothing is vouched for")}
 	}
@@ -1077,40 +1093,103 @@ func (e *Executor) adopt(name string, raw []byte, valid func(have []byte) bool) 
 }
 
 // lastWord is the sentinel's last word as this custodian knows it: the
-// last generation it names and when it was said. It starts from the
-// record the custodian's own trigger fired on, and moves to a later word
-// the standby holds — a compromise report, or a heartbeat with a higher
-// sequence number — when that word verifies as the custodian's own
-// records must: under the sentinel's key, on the arming the policy names
-// when it names one and, when the policy pins the primary, under its
-// chip. A copy of the outbox that is behind saw the sentinel fall silent
-// at an earlier word than its last; what was sealed between the two is
-// the sentinel's, and the later word says so. A standby that gives no
-// later word changes nothing.
-func (e *Executor) lastWord(ctx context.Context, t Trigger) (*sentinel.Link, time.Time) {
+// last generation it names and when it was said. It starts from the word
+// the custodian's own trigger fired on — what its own copy of the outbox
+// holds — and moves to a later one the standby holds: one of those the
+// standby named in this handshake, under its chip's quote (named). The
+// custodian takes each word named, that file and no other, and holds it as
+// it holds the words of its own copy: under the sentinel's key, on the
+// arming the policy names when it names one and, when the policy pins the
+// primary, under its chip. A word that passes, and is later than the
+// custodian's own, is the sentinel's last: a copy of the outbox that is
+// behind saw the sentinel fall silent at an earlier word than its last,
+// what was sealed between the two is the sentinel's, and the later word
+// says so. A word that does not pass does not count, as it would not in
+// the custodian's own copy.
+//
+// What the standby named and the custodian could not have is an error,
+// and no finding (decision 6): the standby did not give the file, what
+// came is another, or the maker of the primary's chip did not answer for
+// the report on the word. The custodian then does not go by its own,
+// earlier word — a later one may stand, the standby's chip says so — and
+// refuses nothing for it: it comes again. Whoever stands between a
+// custodian and the standby can keep the word from it, and can so delay a
+// failover; it cannot turn one back to an older generation. A standby that
+// names no later word changes nothing.
+func (e *Executor) lastWord(ctx context.Context, t Trigger, named []kms.OutboxWord) (*sentinel.Link, time.Time, error) {
 	p := e.cfg.Policy
 	pub, _ := p.Sentinel()
 	last, at := t.reportedLast(), t.At
-	attested := func(rec attestedRecord) bool {
+	if t.Compromise != nil {
+		// The custodian's own word is the sentinel's report of a compromise:
+		// the sentinel seals nothing after it.
+		return last, at, nil
+	}
+	// counts says whether a word of the sentinel's is one this policy
+	// counts: on the arming it names and under the chip it pins. An error
+	// when the chip's maker did not answer: that is not found out.
+	counts := func(rec attestedRecord, arming string) (bool, error) {
+		if p.CountsArming(arming) != nil {
+			return false, nil
+		}
 		if !p.PinsPrimary() {
-			return true
+			return true, nil
 		}
 		m, err := rec.Attested(e.cfg.Primary)
-		return err == nil && p.PrimaryAllows(m)
+		switch {
+		case errors.Is(err, tee.ErrUnreachable):
+			return false, err
+		case err != nil:
+			return false, nil
+		}
+		return p.PrimaryAllows(m), nil
 	}
-	if t.Compromise == nil {
-		if raw, err := e.cfg.Standby.FetchOutboxFile(ctx, p.Standby.Endpoint, sentinel.HeartbeatFile); err == nil {
-			if h, err := sentinel.ParseHeartbeat(raw, pub); err == nil && h.Last != nil && (t.Heartbeat == nil || h.Seq > t.Heartbeat.Seq) && p.CountsArming(h.Arming) == nil && attested(h) {
-				last, at = h.Last, h.At
+	// The heartbeat first and the report of a compromise after it, in
+	// whatever order the standby named them: a report is the sentinel's
+	// last word whatever heartbeat stands beside it.
+	for _, name := range []string{sentinel.HeartbeatFile, sentinel.CompromiseFile} {
+		for _, w := range named {
+			if w.Name != name {
+				continue
+			}
+			raw, err := e.cfg.Standby.FetchOutboxWord(ctx, p.Standby.Endpoint, w)
+			if err != nil {
+				return nil, time.Time{}, fmt.Errorf("the standby holds a word of the sentinel's (%s, sha256 %s), and it could not be read there: %w", w.Name, w.SHA256, err)
+			}
+			var (
+				said    *sentinel.Link
+				when    time.Time
+				rec     attestedRecord
+				arming  string
+				earlier bool
+			)
+			if name == sentinel.HeartbeatFile {
+				h, err := sentinel.ParseHeartbeat(raw, pub)
+				if err != nil {
+					continue
+				}
+				said, when, rec, arming = h.Last, h.At, h, h.Arming
+				earlier = t.Heartbeat != nil && h.Seq <= t.Heartbeat.Seq
+			} else {
+				c, err := sentinel.ParseCompromise(raw, pub)
+				if err != nil {
+					continue
+				}
+				said, when, rec, arming = c.Last, c.DetectedAt, c, c.Arming
+			}
+			if said == nil || earlier {
+				continue
+			}
+			ok, err := counts(rec, arming)
+			if err != nil {
+				return nil, time.Time{}, fmt.Errorf("the standby holds a word of the sentinel's (%s, sha256 %s), and the report of the primary's chip on it could not be verified: %w", w.Name, w.SHA256, err)
+			}
+			if ok {
+				last, at = said, when
 			}
 		}
-		if raw, err := e.cfg.Standby.FetchOutboxFile(ctx, p.Standby.Endpoint, sentinel.CompromiseFile); err == nil {
-			if c, err := sentinel.ParseCompromise(raw, pub); err == nil && c.Last != nil && p.CountsArming(c.Arming) == nil && attested(c) {
-				last, at = c.Last, c.DetectedAt
-			}
-		}
 	}
-	return last, at
+	return last, at, nil
 }
 
 // genomeOf is the report of a generation this custodian vouched for.

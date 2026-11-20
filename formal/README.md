@@ -464,7 +464,8 @@ step back is held to the policy and to the custodian's own record
 ## The sentinel's last word, as the standby names it: what is modelled, and where it is in ADR 0042
 
 Part four, continued. These six models were written before the code they describe (ADR 0042,
-step 9d of its implementation).
+step 9d of its implementation); the right column names the decision each line models, and the
+code where it is in the tree.
 
 A custodian does not vouch for a generation sealed after the sentinel's last word, and which
 word is the last it knows from its own copy of the outbox — a copy that may be behind. Before
@@ -482,8 +483,8 @@ nor refuses: what it could not check is no finding.
 | In the model | In ADR 0042 |
 |---|---|
 | Two generations, `g1` and `g2` after it, each sealed in shares, and one span. The sentinel's first word names `g1` and a later one `g2`. Which of the two reached a custodian's own copy of the outbox is the attacker's to choose; what reached the standby's copy is given to the standby on a private channel (`sb`) | decision 6 (which generation: no later than the sentinel's last word) |
-| The standby holds the word of its copy to the sentinel's key, and names the digest of the file — the word, the sentinel's signature and the primary chip's quote — beside the generation in every handshake, under its chip's quote (`Opens`, `Back`: the quote is over `h((label_bind, suite, pkb, n, g, h(f)))`) | decision 6, "The sentinel's last word, as the standby names it" |
-| A custodian takes the file of that digest and holds the word in it to the sentinel's key and the primary's chip. One that passes: it vouches or refuses by the later of its own word and that one (`last_of`). One that does not: it goes by its own. Without the file it goes no further | the same |
+| The standby holds the word of its copy to the sentinel's key, and names the digest of the file — the word, the sentinel's signature and the primary chip's quote — beside the generation in every handshake, under its chip's quote (`Opens`, `Back`: the quote is over `h((label_bind, suite, pkb, n, g, h(f)))`) | decision 6, "The sentinel's last word, as the standby names it"; `restorer.Words` (`internal/bootstrap/restorer/words.go`), `crosscloud.Receiver.HandleHandshakeRequest` and `kms.RecipientChallengeV3` |
+| A custodian takes the file of that digest and holds the word in it to the sentinel's key and the primary's chip. One that passes: it vouches or refuses by the later of its own word and that one (`last_of`). One that does not: it goes by its own. Without the file it goes no further | the same; `failover.Executor.lastWord` (`internal/vault/failover/custodian.go`), `kms.HTTPTransport.FetchOutboxWord` |
 
 Abstractions, beside those of the step back above. A word is the generation it names and a
 sequence number, and the sentinel says two; in the code a word is a heartbeat or a compromise

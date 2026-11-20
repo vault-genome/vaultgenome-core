@@ -75,7 +75,7 @@ func TestCustodians_UnderTheNextPolicyReleaseWhatWasDealtUnderTheOneBefore(t *te
 		c.Custodian = &CustodianKeys{Keys: c.Custodian.Keys, Verifiers: vs}
 	})
 	must(t, err)
-	if _, err := deaf.vouch(context.Background(), *tr, ids.KeyID(gen1.KeyID)); err == nil || !errors.Is(err, tee.ErrUnreachable) || finding(err) || !strings.Contains(err.Error(), "the word beside it could not be held to custodian 2's chip") {
+	if _, err := deaf.vouchKey(context.Background(), *tr, ids.KeyID(gen1.KeyID)); err == nil || !errors.Is(err, tee.ErrUnreachable) || finding(err) || !strings.Contains(err.Error(), "the word beside it could not be held to custodian 2's chip") {
 		t.Fatalf("a word whose chip's maker did not answer: %v (found: %v)", err, finding(err))
 	}
 	reports, errs := q.run(1, 3)

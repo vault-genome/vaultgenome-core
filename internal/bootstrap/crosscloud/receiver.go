@@ -43,6 +43,11 @@ type HandshakeResponse struct {
 	// destination and names one. Evidence was then quoted over
 	// kms.RecipientChallengeV3, which commits to the name as well.
 	Assembling ids.KeyID
+	// Words are the words of the sentinel's that this destination's copy
+	// of the outbox holds, when it names a key: kms.RecipientChallengeV3
+	// commits to them too, so that a custodian whose own copy is behind
+	// takes the word this destination's TEE named, and no other.
+	Words []kms.OutboxWord
 }
 
 // KeyRegistrar is the destination-side keystore abstraction used to
@@ -338,9 +343,15 @@ func (r *Receiver) HandleHandshakeRequest(
 	if err != nil {
 		return HandshakeResponse{}, err
 	}
-	// A destination under custody says which key it is assembling, and
-	// its TEE commits to the name with the handshake key.
+	// A destination under custody says which key it is assembling and
+	// which words of the sentinel's it holds, and its TEE commits to both
+	// with the handshake key.
 	assembling, err := r.name()
+	if err != nil {
+		zeroize(priv)
+		return HandshakeResponse{}, err
+	}
+	words, err := r.words(assembling)
 	if err != nil {
 		zeroize(priv)
 		return HandshakeResponse{}, err
@@ -351,7 +362,7 @@ func (r *Receiver) HandleHandshakeRequest(
 
 	challenge := kms.RecipientChallengeV2(suite, pub, req.HandshakeNonce)
 	if !assembling.IsZero() {
-		challenge = kms.RecipientChallengeV3(suite, pub, req.HandshakeNonce, assembling)
+		challenge = kms.RecipientChallengeV3(suite, pub, req.HandshakeNonce, assembling, words)
 	}
 	evidence, err := r.localTEE.Quote(challenge)
 	if err != nil {
@@ -370,6 +381,7 @@ func (r *Receiver) HandleHandshakeRequest(
 		RecipientPublicKey: pub,
 		RecipientKeySuite:  string(suite),
 		Assembling:         assembling,
+		Words:              words,
 	}, nil
 }
 
