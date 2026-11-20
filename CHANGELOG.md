@@ -400,6 +400,21 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **A sub-share travels in an envelope of its own** (ADR 0042, decision
+  8; step 11; `internal/genome/escrow`). When the holders of a sharing
+  deal it anew, each dealer sends every other member of the new set a
+  sub-share of its own share, encapsulated to a key that member made for
+  that dealer's sub-shares and offered it (`escrow-sub-share`, a purpose
+  of its own: a share sealed as a share opens nothing here). The
+  envelope is bound to where it belongs — the re-dealing, the
+  generation, the sharing being replaced, the dealer, the member and the
+  dealer's dealing, which now has a name (`keyshare.Dealing.ID`) — and
+  an envelope moved to any other of these does not open. What opens is
+  held to its place: a sub-share of another dealer or for another member
+  inside it is the dealer's fault, found by the member. On every KEM
+  suite: two dealers' sub-shares, through envelopes, give each member of
+  the new set its share, and any two of them the key. Sixteen rules of
+  the code have each a break that a test catches. Nothing deals yet.
 - **The kit `scripts/hardware-test/authority-quorum`: its custodians hear
   each other, and its checks know what a loss adds to a custodian's
   log.** The operator's policy says how long a custodian goes unheard

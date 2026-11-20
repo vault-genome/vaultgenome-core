@@ -652,3 +652,23 @@ func TestRedeal_ExhaustiveThreeOfFour(t *testing.T) {
 	require.NotZero(t, values)
 	require.Equal(t, map[int]bool{1: true}, keys, "three shares of the old sharing: one key")
 }
+
+// A dealing's ID names the dealer and its commitments, each as it is.
+func TestDealing_ID(t *testing.T) {
+	a, b := bytes.Repeat([]byte{2}, 49), bytes.Repeat([]byte{3}, 49)
+	d := Dealing{Dealer: 2, Fresh: [][]byte{a, b}}
+	id := d.ID()
+	require.Len(t, id, 64)
+	require.Equal(t, id, Dealing{Dealer: 2, Fresh: [][]byte{bytes.Clone(a), bytes.Clone(b)}}.ID())
+	for name, other := range map[string]Dealing{
+		"another dealer":                   {Dealer: 3, Fresh: [][]byte{a, b}},
+		"its commitments in another order": {Dealer: 2, Fresh: [][]byte{b, a}},
+		"one commitment fewer":             {Dealer: 2, Fresh: [][]byte{a}},
+		"none":                             {Dealer: 2},
+		"a byte of one changed":            {Dealer: 2, Fresh: [][]byte{a, append(bytes.Clone(b[:48]), 4)}},
+		"the same bytes cut elsewhere":     {Dealer: 2, Fresh: [][]byte{append(bytes.Clone(a), b[:1]...), b[1:]}},
+		"the same bytes as one":            {Dealer: 2, Fresh: [][]byte{append(bytes.Clone(a), b...)}},
+	} {
+		require.NotEqual(t, id, other.ID(), name)
+	}
+}

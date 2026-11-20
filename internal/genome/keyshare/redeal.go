@@ -4,7 +4,9 @@
 package keyshare
 
 import (
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -104,6 +106,27 @@ func ParseSubShare(b []byte) (SubShare, error) {
 type Dealing struct {
 	Dealer uint32
 	Fresh  [][]byte
+}
+
+// ID names the dealing: the hex of a SHA-256 over the scheme, the dealer
+// and its commitments, each with its length. Two dealings of one share
+// have different IDs, and so have the same commitments under two dealers.
+// It is what the envelope of a sub-share is bound to, and what a member
+// names when it says which dealings its new share was joined from.
+func (d Dealing) ID() string {
+	h := sha256.New()
+	h.Write([]byte("vault-genome key-dealing v1\x00" + Scheme + "\x00"))
+	var n [4]byte
+	binary.BigEndian.PutUint32(n[:], d.Dealer)
+	h.Write(n[:])
+	binary.BigEndian.PutUint32(n[:], uint32(len(d.Fresh)))
+	h.Write(n[:])
+	for _, e := range d.Fresh {
+		binary.BigEndian.PutUint32(n[:], uint32(len(e)))
+		h.Write(n[:])
+		h.Write(e)
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // commitments returns the commitments the dealing's sub-shares are held

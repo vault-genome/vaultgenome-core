@@ -95,6 +95,10 @@ const (
 	// PurposeEscrowShare is one share of a genome's DEK encapsulated to
 	// a custodian's escrow key (ADR 0042).
 	PurposeEscrowShare = "escrow-share"
+	// PurposeEscrowSubShare is one sub-share of a custodian's share,
+	// dealt anew, encapsulated to the key a member of the new set
+	// offered that dealer for it (ADR 0042, decision 8).
+	PurposeEscrowSubShare = "escrow-sub-share"
 )
 
 // hpkeInfoLabel leads the HPKE info of every suite; with the suite id and
