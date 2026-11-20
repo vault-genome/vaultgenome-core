@@ -23,11 +23,15 @@
 # The custodians named in handoff/lost-with-the-primary are lost with the
 # primary, at the same moment, the same way: no shutdown.
 #
+# Before any of that it holds its own chip to the release's verifier
+# (lib.sh, admit): a host whose chip firmware is below AMD's floor ends
+# this machine's part there, with the verifier's reason.
+#
 # vg-mode=preflight (run.sh, dry-run.sh; the layout of three clouds): no
 # policy is signed and no standby stands. This machine is reached and
-# started, takes the programs, makes every key it has on its own chip, and
-# its part is over: its record says what the chip is and what was sealed
-# to it.
+# started, takes the programs, has its chip admitted, makes every key it
+# has on that chip, and its part is over: its record says what the chip is
+# and what was sealed to it.
 #
 # A custodian stands on a chip of any SEV-SNP family the policy can pin
 # (VG_TEE; ADR 0042, decision 7): the daemon's configuration is written
@@ -94,7 +98,7 @@ note "store: $VG_STORE"
 if [ "$VG_WHERE" = cloud ]; then
   # From the run's store, once they are there: a store the postman fills
   # has them a moment after this machine is started.
-  for b in sagvd acpctl keygen; do
+  for b in sagvd acp-compute acpctl keygen; do
     await "in/$b" "$VG_BIN/$b" 900 || { echo "the run's store has no $b"; false; }
     chmod +x "$VG_BIN/$b"
   done
@@ -115,6 +119,10 @@ if [ "$VG_WHERE" = cloud ]; then
   echo "$PRODUCT" > "$OUT/product.txt"
   note "chip: family=$VG_TEE product=$PRODUCT chain=$OWN_CHAIN"
 fi
+
+step "this chip, held to the verifier of the release before anything is asked of it"
+admit "$OWN_CHAIN" || false
+put_str "progress/$LEG-admitted" "$(grep '^admitted: ' "$OUT/steps.txt" | tail -1)"
 
 step "sagvd on this chip: its identity; its escrow key of the policy made here and sealed to it"
 [ "$VG_TEE" = simulated ] || head -c 48 /dev/zero > "$VG_H/peer.meas"

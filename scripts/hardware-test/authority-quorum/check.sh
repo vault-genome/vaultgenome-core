@@ -44,7 +44,9 @@
 # In every mode the tripwire was armed before the policy was signed, and
 # the policy names what it was armed with (ADR 0043); and the operator
 # said what verifies a report of each family of chip the policy names,
-# and every machine that verifies holds a registry built from that.
+# and every machine that verifies holds a registry built from that. And
+# each machine held its own chip to the release's verifier before
+# anything was asked of it (lib.sh, admit).
 #
 # A record of the layout of three clouds (layout.txt) is held to that
 # layout as well: the custodians on three families of chip in three
@@ -115,11 +117,20 @@ def load(p):
 print(eval(sys.argv[1], {"f": f, "load": load, "re": re}))' "$e" "$@" 2>/dev/null)" = True ]; }
 # What custodian.sh reads of the store, by name: what the postman carries
 # to a custodian (postman.sh), and nothing else.
-READS='^(in/(sagvd|acpctl|keygen|amd-[a-z]+(-vlek)?-cert_chain\.pem)|handoff/[^/]+|handoff/operator/(operator\.pem|stop\.json|failover\.json|anchors\.json)|handoff/operator/transport/(client\.crt|client\.key|ca\.crt|xcc_token)|handoff/standby/destination\.json|outbox/records\.tgz|standby-outbox/records\.tgz)$'
+READS='^(in/(sagvd|acp-compute|acpctl|keygen|amd-[a-z]+(-vlek)?-cert_chain\.pem)|handoff/[^/]+|handoff/operator/(operator\.pem|stop\.json|failover\.json|anchors\.json)|handoff/operator/transport/(client\.crt|client\.key|ca\.crt|xcc_token)|handoff/standby/destination\.json|outbox/records\.tgz|standby-outbox/records\.tgz)$'
 # carried <what the postman says it carried to a custodian>: something, and every name of it one custodian.sh reads
 carried() { READS="$READS" python3 -c 'import os, re, sys
 names = [l.split()[1] for l in open(sys.argv[1]) if l.strip()]
 sys.exit(0 if names and all(re.match(os.environ["READS"], n) for n in names) else 1)' "$1" 2>/dev/null; }
+# admitted <a machine's record> <the family of its chip>: by the machine's
+# own account the release's verifier took its chip's report before
+# anything was asked of it — as that family or, for Compute Engine's
+# family with a vTPM, as the family of the same chip without one (lib.sh,
+# admit)
+admitted() {
+  local as="$2"; [ "$as" != gcp-sev-snp-vtpm ] || as=gcp-sev-snp
+  [ -n "$as" ] && grep -q "^admitted: the verifier of the release took this chip's report, as $as — ." "$1/steps.txt" 2>/dev/null
+}
 
 if [ "$MODE" = preflight ]; then
   PM="$EVIDENCE/postman"
@@ -130,6 +141,12 @@ if [ "$MODE" = preflight ]; then
   log "== the preflight of three clouds: the three custodians, each as far as its own keys on its own chip"
   [ "$LAYOUT" = three-clouds ] && ok "the record is of the layout of three clouds" || bad "a preflight is of the layout of three clouds; this record says $LAYOUT"
   [ "$(leg postman)" = DONE ] && ok "the postman finished, and sent its record" || bad "the postman did not finish ($(leg postman))"
+  for i in 1 2 3; do
+    # The family the chip said it is of, where a chip said so: on a workstation none does.
+    FAM="$(j "$(C "$i")/identity.json" 'd["tee_provider"]')"
+    admitted "$(C "$i")" "${FAM:-simulated}" \
+      && ok "the chip of custodian $i was admitted by the verifier of the release before anything was asked of it: $(sed -n 's/^admitted: the verifier of the release took this chip.s report, //p' "$(C "$i")/steps.txt" | tail -1 | cut -c1-150)" || bad "the chip of custodian $i was not admitted by the verifier of the release"
+  done
   [ "$(leg custodian-1)" = DONE ] && ok "custodian 1 was started, and finished its part" || bad "custodian 1 did not finish its part ($(leg custodian-1))"
   grep -q '^escrow-provision exit=0 ' "$(C 1)/steps.txt" 2>/dev/null && holds "$(C 1)/escrow-provision.json" 'bool(d["escrow_key"]) and bool(d["tee"])' \
     && ok "custodian 1 made its escrow key of the policy on itself, sealed to its chip ($(j "$(C 1)/escrow-provision.json" 'd["tee"]'))" || bad "custodian 1 did not make an escrow key sealed to its chip"
@@ -164,8 +181,8 @@ if [ "$MODE" = preflight ]; then
     holds "$(C 3)/identity.json" 'd["vtpm"]["pcrs"] == ["sha256:0,1,2,3,4,5,6,7,8,9,11,12,13,14"]' \
       && ok "the boot custodian 3 quotes is the boot without PCR 10, which Azure's image extends as files are read: the digest pinned for it holds while the machine runs" || bad "custodian 3 quotes its boot over $(j "$(C 3)/identity.json" 'd["vtpm"]["pcrs"]'), not over the boot without PCR 10"
     for i in 2 3; do
-      grep -q ' in/sagvd$' "$PM/to-custodian-$i.txt" 2>/dev/null && grep -q ' in/acpctl$' "$PM/to-custodian-$i.txt" 2>/dev/null && grep -q ' in/keygen$' "$PM/to-custodian-$i.txt" 2>/dev/null \
-        && ok "the programs custodian $i runs came to it through the postman" || bad "the postman did not carry sagvd, acpctl and keygen to custodian $i"
+      grep -q ' in/sagvd$' "$PM/to-custodian-$i.txt" 2>/dev/null && grep -q ' in/acp-compute$' "$PM/to-custodian-$i.txt" 2>/dev/null && grep -q ' in/acpctl$' "$PM/to-custodian-$i.txt" 2>/dev/null && grep -q ' in/keygen$' "$PM/to-custodian-$i.txt" 2>/dev/null \
+        && ok "the programs custodian $i runs came to it through the postman" || bad "the postman did not carry sagvd, acp-compute, acpctl and keygen to custodian $i"
       grep -q '^seal-keys exit=0 sealed=.' "$(C "$i")/steps.txt" 2>/dev/null \
         && ok "custodian $i sealed its key files to its chip: $(sed -n 's/^seal-keys exit=0 sealed=//p' "$(C "$i")/steps.txt")" || bad "custodian $i did not seal its key files"
     done
@@ -193,6 +210,11 @@ fi
 for i in $LOST; do [ "$(leg "custodian-$i")" = LOST ] && ok "custodian $i was lost with the primary" || bad "custodian $i was to be lost with the primary ($(leg "custodian-$i"))"; done
 for i in $LEFT; do [ "$(leg "custodian-$i")" = DONE ] && ok "custodian $i finished" || bad "custodian $i did not finish ($(leg "custodian-$i"))"; done
 [ "$(leg standby)" = DONE ] && ok "the standby finished" || bad "the standby did not finish ($(leg standby))"
+NOT=""
+admitted "$P" "$(j "$O/failover.json" 'd["primary"]["kind"]')" || NOT="$NOT, the primary"
+for i in 1 2 3; do admitted "$(C "$i")" "$(j "$(C "$i")/identity.json" 'd["tee_provider"]')" || NOT="$NOT, custodian $i"; done
+admitted "$B" "$KIND" || NOT="$NOT, the standby"
+[ -z "$NOT" ] && ok "each of the five machines held its own chip to the verifier of the release before anything was asked of it, and was admitted" || bad "by its own account not admitted by the verifier of the release: ${NOT#, }"
 holds "$O/failover.json" 'd["schema"] == "vault-genome/failover-policy/v4" and d["custody"]["threshold"] == 2 and len(d["custody"]["custodians"]) == 3 and d["triggers"]["compromise_report"] is '"$REPORTS"' and bool(d["primary"]["kind"]) and ("sentinel" in d["standby"]) is '"$GOES" \
   && grep -q "any 2 of 3 custodians" "$O/failover-verify.txt" 2>/dev/null && grep -q ": stands" "$O/failover-verify.txt" 2>/dev/null \
   && ok "the policy of the operator is v4: three custodians, a threshold of two, the chip of the primary pinned; it stands" || bad "the policy is not three custodians at a threshold of two"

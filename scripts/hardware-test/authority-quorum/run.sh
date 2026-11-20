@@ -21,10 +21,13 @@
 # The operator — the key that signs the policy and the stop list — is here,
 # where this script runs, and on none of the five (operator.sh).
 #
-#   1. builds sagvd, acp-bootstrap, acpctl and keygen for linux/amd64 and
-#      for this machine, and packs workers/genome;
+#   1. builds sagvd, acp-compute, acp-bootstrap, acpctl and keygen for
+#      linux/amd64 and for this machine, and packs workers/genome;
 #   2. boots the five machines, with one firewall rule of the run's own
-#      among them;
+#      among them; each holds its own chip to the release's verifier
+#      before anything is asked of it (lib.sh, admit), and with custodians
+#      in three clouds the two large machines are booted once the three
+#      custodians' chips are admitted;
 #   3. signs the policy from what the machines hand over;
 #   4. has the primary seal three generations, each held by the three
 #      custodians, and lets the custodians destroy what the policy no
@@ -81,8 +84,9 @@
 #   preflight     with three-clouds, before five machines are paid for: the
 #                 three custodians and the postman alone. R2 and R3 are
 #                 created, reached and started by the postman; R1 is booted
-#                 on Compute Engine. Each takes the programs and makes its
-#                 keys on its own chip; then its part is over, and
+#                 on Compute Engine. Each takes the programs, has its chip
+#                 admitted by the release's verifier and makes its keys
+#                 on that chip; then its part is over, and
 #                 everything is deleted. No policy is signed, and neither
 #                 the primary nor the standby is booted: it shows that the
 #                 road to the two other clouds stands, and that sagvd takes
@@ -292,7 +296,7 @@ log "== 0. build (linux/amd64, and this machine's acpctl and keygen for the oper
 # left out of that one question, for the build alone; code-dirty.txt below
 # names every changed or untracked file of the code, the records aside.
 ( cd "$ROOT" && export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=status.showUntrackedFiles GIT_CONFIG_VALUE_0=no
-  for b in sagvd acp-bootstrap acpctl; do
+  for b in sagvd acp-compute acp-bootstrap acpctl; do
     CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$BUILD/$b" "./cmd/$b"; done
   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$BUILD/keygen" ./cmd/acp-keygen
   mkdir -p "$BUILD/host" && go build -trimpath -o "$BUILD/host/acpctl" ./cmd/acpctl && go build -trimpath -o "$BUILD/host/keygen" ./cmd/acp-keygen )
@@ -310,7 +314,7 @@ if [ "$LAYOUT" = three-clouds ]; then
   CHAINS+=(amd-milan-vlek-cert_chain.pem amd-genoa-cert_chain.pem amd-turin-cert_chain.pem)
 fi
 COPYFILE_DISABLE=1 tar --no-xattrs -czf "$BUILD/worker.tgz" -C "$ROOT/workers/genome" --exclude __pycache__ --exclude .pytest_cache vg_genome requirements.txt requirements-ci.lock requirements-cuda.lock requirements-torch-cpu.lock requirements-torch-cu126.lock examples
-( cd "$BUILD" && shasum -a 256 sagvd acp-bootstrap acpctl keygen worker.tgz "${CHAINS[@]}" ) > "$EVIDENCE/binaries.sha256"
+( cd "$BUILD" && shasum -a 256 sagvd acp-compute acp-bootstrap acpctl keygen worker.tgz "${CHAINS[@]}" ) > "$EVIDENCE/binaries.sha256"
 ( cd "$HERE" && shasum -a 256 run.sh clouds.sh check.sh lib.sh operator.sh primary.sh custodian.sh standby.sh go-on.sh postman.sh postbox.sh ../training-continuity/recipe.sh ../gcp-failover/common.sh ) > "$EVIDENCE/kit.sha256"
 git -C "$ROOT" rev-parse HEAD > "$EVIDENCE/code-rev.txt"
 git -C "$ROOT" status --porcelain -- workers/genome cmd internal go.mod go.sum scripts/hardware-test/authority-quorum scripts/hardware-test/training-continuity/recipe.sh scripts/hardware-test/gcp-failover/common.sh \
@@ -370,7 +374,7 @@ log "== 1. the operator: its key, a stop list that stops nothing, the deployment
 bash "$HERE/operator.sh" keys "$OP" "$BUILD/host/acpctl" "$BUILD/host/keygen"
 FIRST_ZONE_A="${ZONES_A%%,*}"; BUCKET_REGION="${FIRST_ZONE_A%-*}"
 gcloud storage buckets create "gs://$BUCKET" --project "$PROJECT" --location "$BUCKET_REGION" --uniform-bucket-level-access >/dev/null
-gcloud storage cp "$BUILD/sagvd" "$BUILD/acp-bootstrap" "$BUILD/acpctl" "$BUILD/keygen" \
+gcloud storage cp "$BUILD/sagvd" "$BUILD/acp-compute" "$BUILD/acp-bootstrap" "$BUILD/acpctl" "$BUILD/keygen" \
   "${CHAINS[@]/#/$BUILD/}" "$BUILD/worker.tgz" "gs://$BUCKET/in/" --project "$PROJECT" >/dev/null
 for f in operator.pem stop.json; do put "$OP/$f" "handoff/operator/$f"; done
 for f in server.crt server.key ca.crt xcc_token client.crt client.key; do put "$OP/transport/$f" "handoff/operator/transport/$f"; done
@@ -391,11 +395,17 @@ if [ "$LAYOUT" = three-clouds ]; then
   azure_up
   postman_up
   afar_ssh
+  log "   and custodian 1 on Compute Engine (SEV-SNP), where the primary will be, on the family with a vTPM"
+  # shellcheck disable=SC2086  # the zone list is split into words on purpose
+  boot "$(custodian 1)" "$MACHINE_R" "$HERE/custodian.sh" 1 gcp-sev-snp-vtpm ${ZONES_A//,/ }
   wait_obj progress/postman-carries 25 "the postman to reach the two custodians and start custodian.sh on each"
+  # The hosts are the clouds' choice. Nothing else is booted until the
+  # release's verifier has admitted the chip of each custodian: one it
+  # refuses ends the run here, with its reason, while three small machines
+  # and the postman stand and no large one.
+  log "   each custodian holds its chip to the verifier of the release (up to 15 min)"
+  for i in 1 2 3; do wait_obj "progress/custodian-$i-admitted" 15 "the chip of custodian $i to be admitted by the verifier of the release"; done
   if [ "$MODE" = preflight ]; then
-    log "   then custodian 1 on Compute Engine (SEV-SNP), on the family with a vTPM"
-    # shellcheck disable=SC2086  # the zone list is split into words on purpose
-    boot "$(custodian 1)" "$MACHINE_R" "$HERE/custodian.sh" 1 gcp-sev-snp-vtpm ${ZONES_A//,/ }
     log "== 4. the preflight: each of the three custodians makes its keys on its own chip, and its part is over (up to 20 min)"
     for i in 1 2 3; do wait_obj "out/custodian-$i/DONE" 20 "custodian $i to make its keys on its chip"; done
     log "== 5. the record"
@@ -414,10 +424,9 @@ if [ "$LAYOUT" = three-clouds ]; then
     log "== evidence: ${EVIDENCE#"$ROOT"/}"
     if [ "$RESULT" = PASS ]; then log "RESULT: PASS"; exit 0; else log "RESULT: FAIL"; exit 1; fi
   fi
-  log "   then the three on Compute Engine (SEV-SNP): R1 where the primary will be, on the family with a vTPM; B in a region of its own; A"
+  log "   then the two large machines on Compute Engine (SEV-SNP): B in a region of its own, and A"
   # shellcheck disable=SC2086  # the zone lists are split into words on purpose
   {
-  boot "$(custodian 1)" "$MACHINE_R" "$HERE/custodian.sh" 1 gcp-sev-snp-vtpm ${ZONES_A//,/ }
   boot "$STANDBY" "$MACHINE" "$HERE/standby.sh" "" gcp-sev-snp ${ZONES_B//,/ }
   boot "$PRIMARY" "$MACHINE" "$HERE/primary.sh" "" gcp-sev-snp ${ZONES_A//,/ }
   }

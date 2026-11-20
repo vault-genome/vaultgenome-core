@@ -13,7 +13,8 @@
 #   VG_WHERE   cloud | here
 #   VG_MODE    quorum | alone | behind | quarantine | restart | rearmed
 #   VG_H       the machine's own directory (/root in the cloud)
-#   VG_BIN     where sagvd, acp-bootstrap, acpctl and keygen are
+#   VG_BIN     where sagvd, acp-compute, acp-bootstrap, acpctl and keygen
+#              are
 #   VG_TEE     the family of the machine's chip: gcp-sev-snp,
 #              gcp-sev-snp-vtpm, aws-sev-snp, azure-sev-snp — or simulated
 #   VG_ADDR    the address the other machines reach this one at
@@ -413,6 +414,121 @@ PY
 # provider's VLEK (ADR 0038), elsewhere that of the chip's VCEK.
 own_chain() {
   if [ "$VG_TEE" = aws-sev-snp ]; then echo "amd-$1-vlek-cert_chain.pem"; else echo "amd-$1-cert_chain.pem"; fi
+}
+
+# --- the chip, admitted
+#
+# The host is the cloud's choice, and one whose chip firmware is below
+# AMD's floor is refused by every verifier (ADR 0033): by the sentinel
+# that would take a custodian's word, by the custodians that would hold
+# the primary's records or release to the standby. A run would meet the
+# refusal when it asks, with every machine up. So each machine asks first,
+# as a deployment on it is asked (deploy/azure/guest.sh): `acpctl
+# provision` stands up the release's two daemons on this chip, each pinned
+# to the other, and the vault's verifier — the one every other machine
+# runs, with its floor — takes the worker's report, or refuses it and says
+# why. Nothing of it is kept but the record: the keys are made for this
+# and removed, and the daemons are stopped.
+#
+# `acpctl provision` stands up no deployment on Compute Engine's family
+# with a vTPM, whose boot is pinned by hand from the machine's identity
+# (docs/operator/runbooks/real-tee-gcp-sev-snp-vtpm.md). A machine of that
+# family is admitted as gcp-sev-snp: the report of the same chip, held to
+# the same floor. What its vTPM adds is held when a sentinel takes its
+# word.
+
+# admit [<the AMD chain of the chip's product, by file name>]: this
+# machine's chip admitted by the release's own verifier — or not, with the
+# verifier's reason in the machine's account. A real chip's chain is one
+# this machine holds already (own_chain).
+admit() {
+  local chain="${1:-}" d="$VG_H/admission" door=/bin/true as="$VG_TEE" n=0 k p vault worker="" ports pv pa ph pw why=""
+  local opened='"msg":"sagvd session opened"'
+  [ -x "$door" ] || door=/usr/bin/true
+  [ "$as" != gcp-sev-snp-vtpm ] || as=gcp-sev-snp
+  # Four ports nothing listens on, taken at once: no two alike.
+  ports="$(python3 -c 'import socket
+ss = [socket.socket() for _ in range(4)]
+for s in ss:
+    s.bind(("127.0.0.1", 0))
+print(" ".join(str(s.getsockname()[1]) for s in ss))')" || return 1
+  read -r pv pa ph pw <<< "$ports"
+  local flags=(--out "$d" --bin-dir "$VG_BIN" --provider "$as" --door-command "$door"
+    --vault-listen "127.0.0.1:$pv" --api-listen "127.0.0.1:$pa" --vault-health "127.0.0.1:$ph" --worker-health "127.0.0.1:$pw")
+  if [ "$as" = simulated ]; then flags+=(--insecure-simulation); else flags+=(--amd-cert-chain "$VG_H/$chain"); fi
+  rm -rf "$d"
+  if ! "$VG_BIN/acpctl" provision "${flags[@]}" > "$OUT/admission-provision.out" 2> "$OUT/admission-provision.err"; then
+    why="not admitted: acpctl provision stood up no deployment on this chip: $(tail -3 "$OUT/admission-provision.err" | tr '\n' ' ' | cut -c1-600)"
+    echo "$why"; note "$why"; rm -rf "$d"
+    return 1
+  fi
+  cp "$d/provision.json" "$OUT/admission-provision.json" 2>/dev/null || true
+  "$VG_BIN/sagvd" -config "$d/sagvd.json" > "$OUT/admission-vault.log" 2>&1 &
+  vault=$!
+  until curl -sf "http://127.0.0.1:$ph/readyz" > /dev/null 2>&1; do
+    n=$((n + 1))
+    if [ "$n" -ge 180 ] || ! kill -0 "$vault" 2>/dev/null; then break; fi
+    sleep 0.5
+  done
+  if curl -sf "http://127.0.0.1:$ph/readyz" > /dev/null 2>&1; then
+    "$VG_BIN/acp-compute" -config "$d/acp-compute.json" > "$OUT/admission-worker.log" 2>&1 &
+    worker=$!
+    # Three minutes: a verifier asks AMD for the certificate of a chip it
+    # sees for the first time, and AMD answers bursts with a wait. A report
+    # below the floor is refused every time it is shown: that ends the wait.
+    n=0
+    until grep -q "$opened" "$OUT/admission-vault.log" 2>/dev/null; do
+      n=$((n + 1)); [ "$n" -lt 360 ] || break
+      ! grep -q 'TCB floor' "$OUT/admission-worker.log" "$OUT/admission-vault.log" 2>/dev/null || break
+      sleep 0.5
+    done
+    # The verifier's reason, in its words: what the worker was last told
+    # (deploy/azure/guest.sh reads it the same way).
+    grep -q "$opened" "$OUT/admission-vault.log" 2>/dev/null || why="$(python3 -c 'import json, sys
+last, floor = "", ""
+for line in open(sys.argv[1], errors="replace"):
+    i = line.find("{")
+    if i < 0 or "return-path cycle failed" not in line:
+        continue
+    try:
+        last = str(json.loads(line[i:]).get("err") or "")
+    except ValueError:
+        continue
+    if "TCB floor" in last:
+        floor = last
+said = floor or last
+key = "verification failed: "
+i = said.find(key)
+print((said[i + len(key):] if i >= 0 else said)[:600])' "$OUT/admission-worker.log" 2>/dev/null)"
+  else
+    why="sagvd did not come up on this chip: $(tail -1 "$OUT/admission-vault.log" 2>/dev/null | cut -c1-600)"
+  fi
+  for p in "$worker" "$vault"; do
+    [ -n "$p" ] || continue
+    kill -TERM "$p" 2>/dev/null || true
+    k=0; while kill -0 "$p" 2>/dev/null && [ "$k" -lt 50 ]; do sleep 0.2; k=$((k + 1)); done
+    kill -KILL "$p" 2>/dev/null || true
+    wait "$p" 2>/dev/null || true
+  done
+  rm -rf "$d"
+  if grep -q "$opened" "$OUT/admission-vault.log" 2>/dev/null; then
+    note "admitted: the verifier of the release took this chip's report, as $as — $(python3 -c 'import json, sys
+for line in open(sys.argv[1], errors="replace"):
+    i = line.find("{")
+    if i < 0 or "sagvd session opened" not in line:
+        continue
+    e = json.loads(line[i:])
+    print("%s, measurement %s, handshake %s ms" % (e.get("peer_evidence_type"), e.get("peer_measurement"), e.get("handshake_ms")))
+    break' "$OUT/admission-vault.log" 2>/dev/null)"
+    return 0
+  fi
+  case "$why" in
+    *"TCB floor"*) why="REFUSED by the verifier of the release, not by this run: $why — the host the cloud chose for this machine runs chip firmware below AMD's floor (ADR 0033). Run again: the cloud places the machine elsewhere" ;;
+    "sagvd did not come up"*) why="not admitted: $why" ;;
+    *) why="not admitted: the worker opened no session with the verifier of the release in three minutes: ${why:-neither daemon said why (admission-vault.log, admission-worker.log)}" ;;
+  esac
+  echo "$why"; note "$why"
+  return 1
 }
 
 # machine_txt <file>: what the machine's cloud says it is — its name, where

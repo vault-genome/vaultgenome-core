@@ -71,7 +71,12 @@ export API_PORT HEALTH_PORT
 
 step "inputs (mode: $VG_MODE)"
 if [ "$VG_WHERE" = cloud ]; then
-  for b in acp-bootstrap acpctl; do gcs_get "in/$b" "/usr/local/bin/$b" && chmod +x "/usr/local/bin/$b"; done
+  # acp-bootstrap and acpctl for the destination and its sentinel; sagvd,
+  # acp-compute and keygen for the admission of this chip (lib.sh, admit).
+  for b in acp-bootstrap acpctl sagvd acp-compute keygen; do
+    gcs_get "in/$b" "/usr/local/bin/$b" || { echo "the run's bucket has no $b"; false; }
+    chmod +x "/usr/local/bin/$b"
+  done
   gcs_get in/amd-milan-cert_chain.pem /root/amd-milan-cert_chain.pem
   mkdir -p /opt/worker && gcs_get in/worker.tgz /root/worker.tgz && tar -xzf /root/worker.tgz -C /opt/worker
   { echo "instance=$(md name)"; echo "zone=$(md zone | awk -F/ '{print $NF}')"; echo "machine=$(md machine-type | awk -F/ '{print $NF}')"; } > "$OUT/metadata.txt"
@@ -85,6 +90,9 @@ fi
 
 step "configfs-tsm (the chip's reports)"
 tsm "$OUT/tsm.txt"
+
+step "this chip, held to the verifier of the release before anything is asked of it"
+admit "$(own_chain milan)" || false   # the kit boots this machine on a Compute Engine N2D, AMD Milan
 
 if [ "$GOES_ON" = yes ]; then
   step "this machine's own sentinel: its key and this chip's identity; the operator names both in the policy"

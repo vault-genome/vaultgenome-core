@@ -132,7 +132,7 @@ PY
 # sent <listing>: of a listing, what a custodian is sent — what
 # custodian.sh reads, by name — and nothing whose name begins with a dot
 sent() {
-  awk '$2 !~ /(^|\/)\./ && ($2 ~ /^in\/(sagvd|acpctl|keygen|amd-[a-z]+(-vlek)?-cert_chain\.pem)$/ ||
+  awk '$2 !~ /(^|\/)\./ && ($2 ~ /^in\/(sagvd|acp-compute|acpctl|keygen|amd-[a-z]+(-vlek)?-cert_chain\.pem)$/ ||
          $2 ~ /^handoff\/[^\/]+$/ ||
          $2 ~ /^handoff\/operator\/(operator\.pem|stop\.json|failover\.json|anchors\.json)$/ ||
          $2 ~ /^handoff\/operator\/transport\/(client\.crt|client\.key|ca\.crt|xcc_token)$/ ||

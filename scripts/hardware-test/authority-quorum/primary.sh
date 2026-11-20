@@ -63,7 +63,12 @@ set -eE
 
 step "inputs (mode: $VG_MODE)"
 if [ "$VG_WHERE" = cloud ]; then
-  gcs_get in/acpctl /usr/local/bin/acpctl && chmod +x /usr/local/bin/acpctl
+  # acpctl for the sentinel; sagvd, acp-compute and keygen for the
+  # admission of this chip (lib.sh, admit).
+  for b in acpctl sagvd acp-compute keygen; do
+    gcs_get "in/$b" "/usr/local/bin/$b" || { echo "the run's bucket has no $b"; false; }
+    chmod +x "/usr/local/bin/$b"
+  done
   gcs_get in/amd-milan-cert_chain.pem /root/amd-milan-cert_chain.pem
   mkdir -p /opt/worker && gcs_get in/worker.tgz /root/worker.tgz && tar -xzf /root/worker.tgz -C /opt/worker
   { echo "instance=$(md name)"; echo "zone=$(md zone | awk -F/ '{print $NF}')"; echo "machine=$(md machine-type | awk -F/ '{print $NF}')"; } > "$OUT/metadata.txt"
@@ -77,6 +82,9 @@ fi
 
 step "configfs-tsm (the sentinel attests with this chip)"
 tsm "$OUT/tsm.txt"
+
+step "this chip, held to the verifier of the release before anything is asked of it"
+admit "$(own_chain milan)" || false   # the kit boots this machine on a Compute Engine N2D, AMD Milan
 
 step "the sentinel's key and this chip's identity; the operator pins both"
 set_tee_flags primary-sentinel-v1

@@ -48,7 +48,12 @@ given release can still open.
   chip the policy names, and every machine that verifies builds its
   registry of verifiers from it. `run.sh <project> preflight
   three-clouds` brings up the three custodians and the postman alone,
-  each custodian as far as its keys on its own chip.
+  each custodian as far as its keys on its own chip. Every machine of the
+  kit first holds its own chip to the release's verifier — `acpctl
+  provision`, the release's two daemons, one session — so a host whose
+  chip firmware is below AMD's floor (ADR 0033) ends a run within
+  minutes, with the verifier's reason, before the two large machines are
+  booted.
   The records of its runs on real chips come with step 14.
 - **The release of a genome key by two of three custodians, modelled
   before it is built**

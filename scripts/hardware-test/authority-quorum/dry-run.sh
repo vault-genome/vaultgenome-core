@@ -93,8 +93,8 @@ say() { echo "$2" > "$W/.say"; put "$W/.say" "$1"; }
 # progress <custodian> <field>: one number of what that custodian last said of its record
 progress() { sed -n "s/.*$2=\([0-9]*\).*/\1/p" "$SHARE/progress/custodian-$1.txt" 2>/dev/null | head -1; }
 
-log "== 0. build sagvd, acp-bootstrap, acpctl and keygen for this machine — mode: $MODE, layout: $LAYOUT"
-( cd "$ROOT" && for b in sagvd acp-bootstrap acpctl; do go build -o "$BIN/$b" "./cmd/$b"; done && go build -o "$BIN/keygen" ./cmd/acp-keygen )
+log "== 0. build sagvd, acp-compute, acp-bootstrap, acpctl and keygen for this machine — mode: $MODE, layout: $LAYOUT"
+( cd "$ROOT" && for b in sagvd acp-compute acp-bootstrap acpctl; do go build -o "$BIN/$b" "./cmd/$b"; done && go build -o "$BIN/keygen" ./cmd/acp-keygen )
 echo "$MODE" > "$EVIDENCE/mode.txt"
 echo "$LAYOUT" > "$EVIDENCE/layout.txt"
 git -C "$ROOT" rev-parse HEAD > "$EVIDENCE/code-rev.txt" 2>/dev/null || true

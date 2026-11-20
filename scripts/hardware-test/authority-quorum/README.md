@@ -79,13 +79,27 @@ first read — as `acpctl provision` configures that family (ADR 0037): the
 boot the anchors pin for it is then the boot its every later word quotes.
 
 The host is the cloud's choice. One whose chip firmware is below AMD's
-floor is refused by every verifier (ADR 0033), and the sentinel then
-takes no word of the custodian that stands on it. In every layout the
-primary waits, once its sentinel runs, until the sentinel holds the word
-of each of the three custodians; a word it has not taken within five
-minutes it will not take, and the primary ends its part with the
-sentinel's own reason, which `run.sh` prints. Run it again: the cloud
-places the machine elsewhere.
+floor is refused by every verifier (ADR 0033): the sentinel takes no word
+of a custodian that stands on it, and no custodian releases to a standby
+that does. So in every layout each of the five machines first holds its
+own chip to the release's verifier, as a deployment on it is asked
+([`lib.sh`](lib.sh), `admit`): `acpctl provision` stands up the release's
+two daemons on the chip, each pinned to the other, and `sagvd` takes the
+worker's report or refuses it. A machine that is refused ends its part
+with the verifier's reason, which `run.sh` prints; what was stood up for
+the question is removed either way. In three clouds the two large
+machines are booted once the three custodians' chips are admitted: a
+refused host ends the run within minutes, while three small machines and
+the postman stand. Run it again: the cloud places the machine elsewhere.
+A machine on Compute Engine's family with a vTPM is admitted as
+`gcp-sev-snp` — the report of the same chip, held to the same floor —
+because `acpctl provision` stands up no deployment on that family; what
+its vTPM adds is held when the sentinel takes its word.
+
+The primary also waits, once its sentinel runs, until the sentinel holds
+the word of each of the three custodians; a word it has not taken within
+five minutes it will not take, and the primary ends its part with the
+sentinel's own reason.
 
 R2 and R3 cannot read the run's bucket. Each has a store of its own, a
 directory, and the **postman** keeps it and the bucket in step over ssh:
@@ -116,23 +130,28 @@ anything is.
 **Before five machines are paid for,** `run.sh <project> preflight
 three-clouds` brings up the three custodians and the postman, and
 nothing else: R2 and R3 are created, reached and started by the postman,
-and R1 is booted on Compute Engine. Each takes the programs and makes
-every key it has on its own chip — its signing and audit keys sealed to
-it, its escrow key of the policy — and its part is over. No policy is
+and R1 is booted on Compute Engine. Each takes the programs, has its
+chip admitted by the release's verifier, and makes every key it has on
+that chip — its signing and audit keys sealed to it, its escrow key of
+the policy — and its part is over. No policy is
 signed, and neither the primary nor the standby is booted. The record
 goes to `evidence/three-clouds/preflight/<stamp>/` and holds what each
 chip said of itself: the family `sagvd` attests as, its launch
 measurement, the boot a vTPM measured on Compute Engine and on Azure,
-the provider of EC2's VLEK, and what its keys were sealed with. It shows
-that the road to the two other clouds stands and that `sagvd` takes a
-custodian's place on each of the three families of chip, and nothing of
-a release. `dry-run.sh preflight three-clouds` is the same three
-custodians and the postman on a workstation.
+the provider of EC2's VLEK, what its keys were sealed with, and that the
+release's verifier admitted it. It shows that the road to the two other
+clouds stands, that the three hosts the clouds chose are ones a verifier
+takes, and that `sagvd` takes a custodian's place on each of the three
+families of chip — and nothing of a release. `dry-run.sh preflight
+three-clouds` is the same three custodians and the postman on a
+workstation.
 
 ## What happens
 
-1. Each custodian makes every key it has on itself — its signing key, its
-   audit key, its escrow key of the policy, sealed to its chip — and hands
+1. Each machine holds its own chip to the release's verifier, and goes on
+   only once it is admitted. Each custodian makes every key it has on
+   itself — its signing key, its audit key, its escrow key of the policy,
+   sealed to its chip — and hands
    the operator what `sagvd identity` prints and where it answers the
    sentinel. The standby hands over its endpoint and its measurement —
    and, in the acceptance, the key of a sentinel of its own, made on it —
@@ -357,6 +376,7 @@ spoken.
 | `standby/continue.json`, `replay-3.json`, `answer-continued.json`, `trained-at.txt` | the training that went on there, held to the recipe, and the question answered from it |
 | `custodian-N/standby-copy.txt` | the acceptance: what the custodian's copy of the standby's outbox holds |
 | `*/steps.txt`, `*/console.log`, `*/system.txt`, `metadata.txt` | the script's own account; the machines, each by its own cloud's word |
+| `*/admission-provision.json`, `admission-vault.log`, `admission-worker.log` | the chip of each machine held to the release's verifier before anything was asked of it: what `acpctl provision` stood up for the question, and the two daemons' logs — the session `sagvd` opened, or its refusal |
 | `postman/steps.txt`, `to-custodian-N.txt`, `from-custodian-N.txt`, `postman.err` | three clouds: what the postman carried to each of the two custodians and back, by name, with how many versions of each; what did not go through at first |
 | `custodian-2-instance.txt`, `custodian-3-instance.txt` | three clouds: what EC2 and Azure say of the custodian's machine — its type, where it stands, SEV-SNP enabled, a Confidential VM with its vTPM. Nothing that names an account |
 | `sha256sums.txt` | every file of the record |
@@ -455,8 +475,9 @@ another mode than the acceptance to `evidence/three-clouds/<mode>/<stamp>/`.
 A record is held to the checks of the revision that made it
 (`code-rev.txt`, `kit.sha256`): one of the acceptance from before the
 standby went on names no sentinel of the standby's, one from before the
-operator said the anchors holds none, and the checks of today do not pass
-on either.
+operator said the anchors holds none, one from before the machines held
+their chips to the release's verifier says nothing of that, and the
+checks of today do not pass on any of them.
 
 ## Cost
 
@@ -475,8 +496,9 @@ In three clouds: the two `n2d-standard-8`, one `n2d-standard-2` and one
 `e2-small` on Compute Engine, one `m6a.large` on EC2 and one
 `Standard_DC2as_v5` on Azure — 18 N2D vCPUs, and two vCPUs in each of the
 other two accounts — for the same hour and some minutes more: the two
-custodians outside Compute Engine and the postman are brought up first,
-and nothing else is booted until the postman has reached both. It needs
+custodians outside Compute Engine, the postman and R1 are brought up
+first, and the two large machines are booted once the release's verifier
+has admitted the chips of all three custodians. It needs
 `aws` and `az` signed in beside `gcloud`, an EC2 region that offers
 SEV-SNP (`VG_AWS_REGION`), and DCasv5 quota where the Azure machine goes
 (`VG_AZURE_LOCATION`).
