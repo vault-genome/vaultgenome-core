@@ -400,6 +400,40 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **The rules for more than one re-dealing are of the set, and hold for
+  every generation** (ADR 0042, decision 8, *More than one re-dealing of
+  a set*; step 11; `internal/vault/redeal`). The rules were of one
+  sharing: a holder puts a re-dealing in force unless it has dealt in a
+  later one. A set holds a sharing for each generation, and a dealer
+  deals its generations in several dealings. Held to each generation
+  apart, the rules would let one generation come to stand in the
+  re-dealing to the first machine of the reserve and another in that to
+  the second: custodians of no one set. And a re-dealing in which one
+  dealer holds a generation that another never received would have no
+  acceptance at all, and never end. So a re-dealing is of the set
+  first. Every dealer opens it with a dealing that deals no generation,
+  and it stands for a member on the acceptances of those openings by all
+  members of the new set — the same when the set holds no share yet.
+  The rules between re-dealings are kept there: a machine for which one
+  stands takes part in no other, and one that has opened a later
+  re-dealing has an earlier one stand only behind another dealer of the
+  later one. A generation is put in force only in the re-dealing that
+  stands, on the acceptances of all members for it; its old share and
+  its shares in other re-dealings are destroyed then and not before. The
+  walk over every order of acts holds that in eight deployments — of one
+  generation, of two dealt apart, of a set with no share yet; with a
+  renewal under way, two replacements that name different holders lost,
+  three machines of the reserve, three of four —: of every generation
+  the custodians that work hold k shares of one sharing; no machine has
+  two re-dealings stand for it, and no two dealers of a re-dealing stand
+  in two; a generation is in force only where the re-dealing stands; and
+  from every state a re-dealing can still come to stand whole. What a
+  loose machine may sign is taken as signed when it may be, and of the
+  states that differ only in which of two like machines or generations
+  is which, one is walked: 45 to 165,111 states a deployment. Thirty-seven
+  rules have each a break that the walk or the test of the rules
+  catches. Found before the code that puts a re-dealing in force was
+  written: nothing in the tree used the rules yet.
 - **A member joins what it was dealt, and accepts** (ADR 0042, decision
   8, *When the new shares stand*; step 11;
   `internal/vault/redeal/replace`). For every generation that each
@@ -716,26 +750,20 @@ given release can still open.
   answer, is told apart from one that does not check. Twenty-four checks
   of the code have each a break that a test catches. Nothing sends or
   serves these yet.
-- **The rule for more than one re-dealing of a sharing, walked over
-  every order of acts** (ADR 0042, decision 8; step 11;
-  `internal/vault/redeal`). A sharing may be dealt anew more than once
-  before any re-dealing of it stands — to the next machine of the reserve
-  when the first does not answer, or as a renewal while a custodian is
-  being lost — and custodians that destroyed their old shares for two
-  different re-dealings would leave the key with nobody. The package
-  holds the rules as code with no input or output in it. A custodian
-  deals once in a re-dealing. An acceptance binds nobody. A custodian
-  puts a re-dealing in force on the acceptances of all its members,
-  unless it has dealt in a later one, and then only behind another dealer
-  of that later one. Putting one in force, it destroys its old share and
-  its shares of every other re-dealing. A test walks every order in which
-  the machines can act, with the machines of the reserve and a custodian
-  held lost doing whatever they like, in six deployments of 1,523 to
-  70,041 states: at every state the custodians that work hold enough
-  shares of one sharing, no two dealers of a re-dealing have put two in
-  force, and from every state a re-dealing can still come to stand.
-  Fifteen rules of the code have each a break that the walk or a test
-  catches. Decision 8 says the rule, and no longer has the machine that
+- **The rule for more than one re-dealing, walked over every order of
+  acts** (ADR 0042, decision 8; step 11; `internal/vault/redeal`). What
+  a set holds may be dealt anew more than once before any re-dealing
+  stands — to the next machine of the reserve when the first does not
+  answer, or as a renewal while a custodian is being lost — and
+  custodians that destroyed their old shares for two different
+  re-dealings would leave a key with nobody. The package holds the
+  rules as code with no input or output in it, and a test walks every
+  order in which the machines can act, with the machines of the reserve
+  and a custodian held lost doing whatever they like. The rules as they
+  stand, and what the walk holds them to, are in the entry "The rules
+  for more than one re-dealing are of the set" above: they were written
+  for one sharing first, and are of the set and its generations now.
+  Decision 8 says the rule, and no longer has the machine that
   comes in accept first: nothing rests on that order. The models of the
   shares are written without it and give the verdicts they gave
   (`formal/README.md`, part eight): the recorded run

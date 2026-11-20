@@ -965,10 +965,10 @@ One re-dealing. The tool does not count how many times a process that runs once 
 and with a dealer in the attacker's hands it would have custodian two accept two dealings of
 custodian three's. A `restriction` tells it what each process here does: in one re-dealing a
 custodian accepts one new sharing — a second, different dealing of one dealer in a re-dealing is
-that dealer's fault on the record. That of several re-dealings of one sharing at most one comes
-to stand, and that no key is lost on the way — the machine that was to come in never answers and
+that dealer's fault on the record. That of several re-dealings of a set at most one comes to
+stand, and that no key is lost on the way — the machine that was to come in never answers and
 the next of the reserve is taken; a renewal is under way when a custodian is lost — is the rule
-of putting in force (decision 8, *More than one re-dealing of a sharing*). It is not modelled
+of putting in force (decision 8, *More than one re-dealing of a set*). It is not modelled
 here: `internal/vault/redeal` holds it and walks every order of acts.
 
 The stages are a scenario, as the spans of part four are: what each member holds in each stage
