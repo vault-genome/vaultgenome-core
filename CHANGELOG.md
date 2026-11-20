@@ -400,6 +400,24 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **What the machines of a policy say to each other when a custodian is
+  replaced: a question, and three answers** (ADR 0042, decision 8; step
+  11; `internal/vault/redeal/statement`). A machine asks another under
+  its signing key, with a number of its own
+  (`vault-genome/custody-question/v1`), and the machine asked answers a
+  machine of its policy and no other: that it is there
+  (`custody-here/v1`), that it holds a custodian lost
+  (`custody-lost/v1`), or with a key it made for the asker's sub-shares
+  (`custody-offer/v1`). An answer is taken only under the signing key the
+  policy names for that machine, under the report of its TEE at a
+  measurement the policy pins, and to the asker's own number: the three
+  things the models of part eight hold an answer to. An answer names the
+  key it is signed under, so that one made by another machine of the
+  same image and signed again under a stolen key is not that machine's.
+  A report that could not be checked, because the chip's maker did not
+  answer, is told apart from one that does not check. Twenty-four checks
+  of the code have each a break that a test catches. Nothing sends or
+  serves these yet.
 - **The rule for more than one re-dealing of a sharing, walked over
   every order of acts** (ADR 0042, decision 8; step 11;
   `internal/vault/redeal`). A sharing may be dealt anew more than once
