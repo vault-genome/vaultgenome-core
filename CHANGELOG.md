@@ -400,6 +400,22 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **A dry run of the authority-quorum kit ends its machines whole, and
+  leaves nothing running**
+  (`scripts/hardware-test/authority-quorum/dry-run.sh`). A machine of
+  the dry run starts loops of its own and ends them at its own end; a
+  dry run that was over before that — it did not pass, or was
+  interrupted — killed the machine and not its loops, which ran on for
+  good on a directory that was gone: thirty-two of them were found on
+  the workstation these runs are made on, the oldest two days old. Each
+  machine now leads a process group of its own, and the run ends the
+  group; a group is a machine of the run only while a process of this
+  kit or of this run is in it; a run that is killed outright is cleaned
+  up after by a guard it started; and a run that leaves a process
+  running has not passed. Shown by a dry run sent SIGTERM while its
+  machines work, one sent SIGKILL and one left to end: 8 processes left
+  of 26, 28 of 28 and none before; none, none and none now. `run.sh` and
+  the machines' scripts are as they were.
 - **A re-dealing comes to stand for a member, and its generations come
   in force** (ADR 0042, decision 8, *When the new shares stand* and
   *More than one re-dealing of a set*; step 11;

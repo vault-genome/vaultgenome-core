@@ -468,6 +468,13 @@ later. Its policy's times are a tenth of `run.sh`'s and less: a heartbeat
 is lost after four seconds, and a custodian holds another lost after
 twelve.
 
+Each machine of a dry run leads a process group of its own, and the run
+ends it whole — with the loops that carry its outbox and all else it
+started — when the run is over, however it ends: passed, failed or
+interrupted. A run that is killed outright is cleaned up after by a guard
+it started, within seconds. A run that leaves a process running has not
+passed.
+
 `dry-run.sh <mode> three-clouds` is that layout as far as a workstation
 has it: custodians 2 and 3 each on a store of its own, and `postman.sh` —
 the script `run.sh` boots — carrying between those and the directory that

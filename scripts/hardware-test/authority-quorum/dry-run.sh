@@ -73,15 +73,73 @@ SHARE="$W/share"; BIN="$W/bin"; OP="$W/operator"; EVIDENCE="$W/evidence"
 mkdir -p "$SHARE" "$BIN" "$OP/in" "$EVIDENCE"
 RESULT=FAIL
 log() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*"; }
+# A machine of the run leads a process group of its own (start), and so
+# does the guard below. What a machine started — the loops that carry its
+# outbox, its sagvd, what acp-bootstrap ran — is in its group, whoever its
+# parent is by now, and ends with it: a machine that is killed alone
+# leaves its loops running, on a directory that is gone, for good.
+LEADS='import os, sys; os.setpgid(0, 0); os.execvp(sys.argv[1], sys.argv[1:])'
+# machines: the process groups of the run's machines that have a process
+# of this kit or of this run in them still. A number that has come round
+# to another group names no machine.
+machines() {
+  local f g m
+  for f in "$W"/*.pid; do
+    [ -f "$f" ] || continue
+    g="$(cat "$f")"
+    m="$(pgrep -g "$g" 2>/dev/null | paste -sd, -)" || true
+    [ -n "$m" ] || continue
+    if ps -o command= -p "$m" 2>/dev/null | grep -F -e "$HERE/" -e "$W/" > /dev/null; then echo "$g"; fi
+  done
+  return 0
+}
+# running: what of the run runs still — in the group of one of its
+# machines, or named with the run's directory.
+running() {
+  local g p
+  { for g in $(machines); do pgrep -g "$g" || true; done; pgrep -f "$W/" || true; } 2>/dev/null | sort -u | while read -r p; do
+    case "$(ps -o stat= -p "$p" 2>/dev/null)" in ""|Z*) ;; *) echo "$p" ;; esac
+  done
+  return 0
+}
+# stop: every machine of the run ends, with all it started — asked first,
+# and then not asked. It says whether nothing of the run runs after that.
+stop() {
+  local g n=0
+  for g in $(machines); do kill -TERM -- "-$g" 2>/dev/null || true; done
+  pkill -f "$W/" 2>/dev/null || true
+  until [ -z "$(running)" ] || [ "$n" -ge 5 ]; do sleep 0.2; n=$((n + 1)); done
+  for g in $(machines); do kill -KILL -- "-$g" 2>/dev/null || true; done
+  pkill -KILL -f "$W/" 2>/dev/null || true
+  n=0
+  until [ -z "$(running)" ] || [ "$n" -ge 25 ]; do sleep 0.2; n=$((n + 1)); done
+  [ -z "$(running)" ]
+}
+# ended: the run's machines are stopped. A run that leaves a process
+# behind has not passed, whatever its record says.
+ended() {
+  local p
+  if stop; then return 0; fi
+  log "   processes of the run are running still, after its machines were stopped:"
+  for p in $(running); do ps -o pid=,pgid=,command= -p "$p" 2>/dev/null | cut -c1-160; done
+  return 1
+}
+GUARD=""
 cleanup() {
   set +e
+  [ -z "$GUARD" ] || kill -KILL -- "-$GUARD" 2>/dev/null
   pkill -P $$ 2>/dev/null
-  for f in "$W"/*.pid; do [ -f "$f" ] && pkill -P "$(cat "$f")" 2>/dev/null && kill "$(cat "$f")" 2>/dev/null; done
-  pkill -f "$W/" 2>/dev/null
-  sleep 1
+  ended || RESULT=FAIL
   if [ "$RESULT" = PASS ] && [ -z "${VG_KEEP:-}" ]; then rm -rf "$W"; else echo "left for a look: $W"; fi
 }
 trap cleanup EXIT
+# A run that is killed outright cleans up nothing. The guard waits for this
+# process to be gone, and stops the machines of the run then.
+# shellcheck disable=SC2016  # the words after the functions are the guard's to read, not this shell's
+env "W=$W" "HERE=$HERE" python3 -c "$LEADS" bash -c "$(declare -f machines running stop)"'
+while kill -0 "$1" 2>/dev/null; do sleep 1; done
+stop' guard "$$" < /dev/null > /dev/null 2>&1 &
+GUARD=$!
 
 has() { [ -f "$SHARE/$1" ]; }
 # wait_obj <object> <seconds> <what is waited for>
@@ -157,7 +215,7 @@ start() { # start <name> <script> [VAR=value...]
   local name="$1" script="$2"; shift 2
   mkdir -p "$W/$name"
   env VG_WHERE=here "VG_MODE=$MODE" "VG_H=$W/$name" "VG_BIN=$BIN" VG_TEE=simulated VG_ADDR=127.0.0.1 "VG_SHARE=$SHARE" "$@" \
-    bash "$HERE/$script" > "$W/$name.log" 2>&1 &
+    python3 -c "$LEADS" bash "$HERE/$script" > "$W/$name.log" 2>&1 &
   echo $! > "$W/$name.pid"
 }
 # Which custodians stand where the run's store does not reach: each has a
@@ -179,7 +237,7 @@ if [ "$MODE" = preflight ]; then
     mkdir -p "$EVIDENCE/$leg"
     [ ! -f "$SHARE/out/$leg.tgz" ] || tar -C "$EVIDENCE/$leg" -xzf "$SHARE/out/$leg.tgz"
   done
-  if bash "$HERE/check.sh" "$EVIDENCE"; then RESULT=PASS; fi
+  if bash "$HERE/check.sh" "$EVIDENCE" && ended; then RESULT=PASS; fi
   if [ "$RESULT" = PASS ]; then echo "DRY RUN ($MODE): PASS"; exit 0; else echo "DRY RUN ($MODE): FAIL"; exit 1; fi
 fi
 for i in 1 2 3; do
@@ -383,5 +441,5 @@ for leg in $LEGS; do
   [ ! -f "$SHARE/out/$leg.tgz" ] || tar -C "$EVIDENCE/$leg" -xzf "$SHARE/out/$leg.tgz"
 done
 echo "$LOST_WITH" > "$EVIDENCE/lost-with-the-primary.txt"
-if bash "$HERE/check.sh" "$EVIDENCE"; then RESULT=PASS; fi
+if bash "$HERE/check.sh" "$EVIDENCE" && ended; then RESULT=PASS; fi
 if [ "$RESULT" = PASS ]; then echo "DRY RUN ($MODE): PASS"; else echo "DRY RUN ($MODE): FAIL"; exit 1; fi
