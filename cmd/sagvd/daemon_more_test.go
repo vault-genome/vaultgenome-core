@@ -14,6 +14,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -244,27 +246,40 @@ func TestDaemon_RecordRefusal(t *testing.T) {
 
 // tlsFixture is a daemon fixture whose Return Path listener requires
 // mTLS: the vault's pair, the worker's pair, each pinned by the other.
-func tlsFixture(t *testing.T) (*daemonFixture, tls.Certificate) {
+func tlsFixture(t *testing.T, more ...func(*Config)) (*daemonFixture, tls.Certificate) {
 	t.Helper()
 	dir := t.TempDir()
 	serverCert, serverKey := selfSignedPair(t, dir, "vault")
 	clientCert, clientKey := selfSignedPair(t, dir, "worker")
 	f := newDaemonFixture(t, func(c *Config) {
 		c.Vault.TLS = TLSConfig{Enabled: true, ServerCert: serverCert, ServerKey: serverKey, ClientCAs: clientCert}
+		for _, m := range more {
+			m(c)
+		}
 	})
 	pair, err := tls.LoadX509KeyPair(clientCert, clientKey)
 	require.NoError(t, err)
 	return f, pair
 }
 
-func (f *daemonFixture) auditTrustPhases() []string {
-	var phases []string
+// auditTrust is what the record holds of trust decisions and of peers
+// that left before one, in order.
+func (f *daemonFixture) auditTrust() []trustPayload {
+	var out []trustPayload
 	for _, e := range f.audit.chain.Events() {
 		var p trustPayload
 		if e.Kind == "TRUST_EVALUATED" && len(e.Payload) > 0 {
 			_ = json.Unmarshal(e.Payload, &p)
-			phases = append(phases, p.Phase)
+			out = append(out, p)
 		}
+	}
+	return out
+}
+
+func (f *daemonFixture) auditTrustPhases() []string {
+	var phases []string
+	for _, p := range f.auditTrust() {
+		phases = append(phases, p.Phase)
 	}
 	return phases
 }
@@ -291,6 +306,8 @@ func TestDaemon_MTLSRefusesTheUncertifiedAndServesTheCertified(t *testing.T) {
 	_ = bare.Close()
 	require.Eventually(t, func() bool { return len(f.auditTrustPhases()) == 1 }, 5*time.Second, 10*time.Millisecond, "the refusal goes on the record")
 	require.Equal(t, []string{"tls"}, f.auditTrustPhases())
+	refused := f.auditTrust()[0]
+	require.Equal(t, [3]string{"deny", "authority", "tls_handshake_failed"}, [3]string{refused.Outcome, refused.Category, refused.Code}, "a refusal, and on the record as one: %s", refused.Reason)
 	require.Equal(t, `sagvd_handshake_failures_total{phase="tls"} 1`, f.metric(`sagvd_handshake_failures_total{phase="tls"}`))
 
 	// The certified worker is served.
@@ -303,6 +320,92 @@ func TestDaemon_MTLSRefusesTheUncertifiedAndServesTheCertified(t *testing.T) {
 	view := f.waitJob(id, "succeeded")
 	require.Equal(t, "release_authorized", view.State)
 	require.Equal(t, `sagvd_sessions_opened_total 1`, f.metric("sagvd_sessions_opened_total"))
+}
+
+// A peer that hangs up before the TLS handshake is done, and one that
+// says nothing until the handshake has run out of its time, were refused
+// nothing. Each is on the record as what it was — by its code, and under
+// the category of what happens to a connection, not of what the authority
+// decides — as a hang-up in the Return Path handshake is. A peer that
+// does not speak TLS is refused, as one without a certificate is.
+func TestDaemon_AHangUpBeforeTLSIsDoneIsNoRefusal(t *testing.T) {
+	f, _ := tlsFixture(t, func(c *Config) { c.Runtime.HandshakeTimeoutSeconds = 1 })
+	dial := func() net.Conn {
+		t.Helper()
+		conn, err := net.Dial("tcp", f.daemon.Addr())
+		require.NoError(t, err)
+		return conn
+	}
+	// record waits for the n-th record of the TLS stage, and says what it is.
+	record := func(n int, what string) [4]string {
+		t.Helper()
+		require.Eventually(t, func() bool { return len(f.auditTrust()) == n }, 10*time.Second, 10*time.Millisecond, what)
+		p := f.auditTrust()[n-1]
+		return [4]string{p.Outcome, p.Phase, p.Category, p.Code}
+	}
+
+	// It connects, and hangs up.
+	require.NoError(t, dial().Close())
+	require.Equal(t, [4]string{"deny", "tls", "operational", transport.CodePeerDisconnected}, record(1, "a peer that hung up"))
+
+	// It begins a TLS record, and hangs up in the middle of it.
+	conn := dial()
+	_, err := conn.Write([]byte{0x16, 0x03, 0x01})
+	require.NoError(t, err)
+	require.NoError(t, conn.Close())
+	require.Equal(t, [4]string{"deny", "tls", "operational", transport.CodePeerDisconnected}, record(2, "a peer that hung up in the middle of a record"))
+
+	// It connects, and says nothing: the handshake has a second.
+	silent := dial()
+	defer func() { _ = silent.Close() }()
+	require.Equal(t, [4]string{"deny", "tls", "operational", transport.CodeDeadlineExceeded}, record(3, "a peer that said nothing"))
+
+	// It speaks, and not TLS.
+	conn = dial()
+	defer func() { _ = conn.Close() }()
+	_, err = conn.Write([]byte("GET / HTTP/1.1\r\nHost: vault\r\n\r\n"))
+	require.NoError(t, err)
+	require.Equal(t, [4]string{"deny", "tls", "authority", "tls_handshake_failed"}, record(4, "a peer that does not speak TLS"))
+
+	// All four are failures of the TLS handshake to whoever counts them,
+	// and the log line of each names its code, as the record does.
+	require.Equal(t, `sagvd_handshake_failures_total{phase="tls"} 4`, f.metric(`sagvd_handshake_failures_total{phase="tls"}`))
+	var codes []string
+	for _, line := range strings.Split(f.logs.String(), "\n") {
+		if strings.Contains(line, `msg="sagvd TLS handshake failed"`) {
+			codes = append(codes, strings.Fields(line[strings.Index(line, " code=")+1:])[0])
+		}
+	}
+	require.Equal(t, []string{"code=peer_disconnected", "code=peer_disconnected", "code=deadline_exceeded", "code=tls_handshake_failed"}, codes)
+}
+
+// What ended a TLS handshake is told by the error, however it is wrapped:
+// a reset and a broken pipe are the peer gone, a deadline of the
+// connection or of the handshake's context is a deadline, and what the
+// TLS layer itself says of the peer is a refusal.
+func TestTLSRefusal_ByWhatEndedTheHandshake(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err      error
+		category shared_errors.Category
+		code     string
+	}{
+		"closed":                    {io.EOF, shared_errors.CategoryOperational, transport.CodePeerDisconnected},
+		"closed in a record":        {io.ErrUnexpectedEOF, shared_errors.CategoryOperational, transport.CodePeerDisconnected},
+		"reset":                     {&net.OpError{Op: "read", Net: "tcp", Err: os.NewSyscallError("read", syscall.ECONNRESET)}, shared_errors.CategoryOperational, transport.CodePeerDisconnected},
+		"broken pipe":               {&net.OpError{Op: "write", Net: "tcp", Err: os.NewSyscallError("write", syscall.EPIPE)}, shared_errors.CategoryOperational, transport.CodePeerDisconnected},
+		"the handshake's time":      {context.DeadlineExceeded, shared_errors.CategoryOperational, transport.CodeDeadlineExceeded},
+		"the connection's deadline": {&net.OpError{Op: "read", Net: "tcp", Err: os.ErrDeadlineExceeded}, shared_errors.CategoryOperational, transport.CodeDeadlineExceeded},
+		"no certificate":            {errors.New("tls: client didn't provide a certificate"), shared_errors.CategoryAuthority, "tls_handshake_failed"},
+		"not TLS":                   {tls.RecordHeaderError{Msg: "first record does not look like a TLS handshake"}, shared_errors.CategoryAuthority, "tls_handshake_failed"},
+		"the peer's alert":          {&net.OpError{Op: "remote error", Err: errors.New("tls: bad certificate")}, shared_errors.CategoryAuthority, "tls_handshake_failed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := tlsRefusal(tc.err)
+			require.Equal(t, tc.category, shared_errors.CategoryOf(got))
+			require.Equal(t, tc.code, shared_errors.CodeOf(got))
+			require.ErrorIs(t, got, tc.err, "what ended the handshake stays in the reason")
+		})
+	}
 }
 
 // Bytes that are not a Return Path handshake are refused at the handshake,

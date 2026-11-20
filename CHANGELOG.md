@@ -1381,6 +1381,27 @@ given release can still open.
 
 ### Changed
 
+- **A hang-up at the TLS handshake is on the record as a hang-up**
+  (`cmd/sagvd`, `internal/compute/returnpath/transport`). Since 0.9.0
+  the Return Path handshake tells a peer that closed or lost its
+  connection (`peer_disconnected`) and a deadline that passed
+  (`deadline_exceeded`) from a refusal, on the authority's audit as in
+  its log. The TLS handshake before it did not: whatever ended it went
+  on the record as `tls_handshake_failed` under category `authority` —
+  a probe of the port, and a worker stopped in the middle of its dial,
+  read as refusals by the authority. They are classified now as the
+  Return Path handshake classifies them (`transport.Interrupted`), on
+  the `TRUST_EVALUATED` record of phase `tls` and in the log line, which
+  names the code. What the TLS layer says of the peer — no certificate,
+  one that does not verify, a peer that does not speak TLS 1.3 — is
+  `tls_handshake_failed` and `authority`, as it was, and
+  `sagvd_handshake_failures_total{phase="tls"}` counts all of them, as
+  it did. Whoever counted `tls_handshake_failed` records as refusals
+  counted hang-ups among them, and no longer does
+  (`docs/operator/triage_table.md`). An integration test found it: it
+  holds every refusal on the record to carry the delegated Verifier's
+  word, lets hang-ups pass, and under load a worker's hang-up fell in
+  the TLS handshake.
 - `genome.json` gains the `training` section and a genome directory gains
   `state/` (twice the adapter's size, sealed with it). The schema stays
   `vault-genome/lora-genome/v1`: the section is an addition, the gate reads
