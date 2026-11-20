@@ -217,6 +217,27 @@ func TestPolicyGivesTheSentinelItsCustodians(t *testing.T) {
 			t.Fatalf("decision_seconds %d: %v", n, err)
 		}
 	}
+
+	// lost_seconds: how long a custodian goes without an answer of another
+	// before it holds it lost (decision 8), said or not, and held to its
+	// bounds. A policy that does not say is the policy it was, to the byte.
+	if p.Custody.LostAfter() != DefaultLostAfter || strings.Contains(string(mustJSON(t, p)), "lost_seconds") {
+		t.Fatalf("a policy that does not say: a custodian is held lost after %s", p.Custody.LostAfter())
+	}
+	said = v3Policy(t, sentinelKey)
+	said.Custody.LostSeconds = 90
+	signed, err = Sign(said, key)
+	must(t, err)
+	if signed.Custody.LostAfter() != 90*time.Second || !strings.Contains(string(mustJSON(t, signed)), `"lost_seconds":90`) {
+		t.Fatalf("lost after %s", signed.Custody.LostAfter())
+	}
+	for _, n := range []int64{-1, int64(MaxLostAfter/time.Second) + 1} {
+		bad := v3Policy(t, sentinelKey)
+		bad.Custody.LostSeconds = n
+		if _, err := Sign(bad, key); err == nil || !strings.Contains(err.Error(), "lost_seconds") {
+			t.Fatalf("lost_seconds %d: %v", n, err)
+		}
+	}
 }
 
 func mustJSON(t *testing.T, v any) []byte {

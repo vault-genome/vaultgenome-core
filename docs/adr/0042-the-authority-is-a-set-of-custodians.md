@@ -447,7 +447,9 @@ published work this record names where it uses it.
    on them before the operator signs. It says how many generations'
    shares a custodian keeps (`retain_generations`, decision 9), and how
    long a custodian's decision and a share at the standby live
-   (`decision_seconds`, decisions 5 and 6). No two
+   (`decision_seconds`, decisions 5 and 6), and how long a custodian
+   goes without an answer of another before it holds it lost
+   (`lost_seconds`, decision 8). No two
    machines share a signing
    key, an escrow key or an address, and none has the primary's or the
    standby's. The threshold is more than half the custodians: 2 of 3, 3

@@ -400,6 +400,14 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **A failover policy says how long a custodian goes unheard before the
+  others hold it lost** (ADR 0042, decisions 7 and 8; step 11):
+  `custody.lost_seconds`, set by `acpctl failover issue --lost-after`,
+  five minutes when the policy does not say, a day at the most. Shorter,
+  and a break in the network between two custodians is taken for a loss;
+  longer, and the set stands a custodian short for that much longer.
+  `acpctl failover verify` prints it. A policy that does not say is the
+  policy it was, to the byte. Nothing counts by it yet.
 - **What the machines of a policy say to each other when a custodian is
   replaced: a question, and three answers** (ADR 0042, decision 8; step
   11; `internal/vault/redeal/statement`). A machine asks another under

@@ -302,7 +302,7 @@ func TestFailover_IssueVerifyWithCustodians(t *testing.T) {
 	code, stdout, stderr = runCmd(failoverRun, "verify", "--in", policy, "--pubkey", opPub, "--kid", "operator-1")
 	require.Equal(t, 0, code, stderr)
 	for _, want := range []string{
-		"custody:          any 2 of 3 custodians release a genome key; a reserve of 2; each keeps its shares of the 2 newest generations; a decision is open for 15m0s (ADR 0042)",
+		"custody:          any 2 of 3 custodians release a genome key; a reserve of 2; each keeps its shares of the 2 newest generations; a decision is open for 15m0s; a custodian not heard for 5m0s is held lost (ADR 0042)",
 		"    custodian 1:    c1 (ed25519), escrow key " + printed.Tag + " (",
 		"), simulated, measurements " + strings.Repeat("7c", 32) + ", place site-1, https://c1.example:8443",
 		"    custodian 3:    c3 (ed25519)",
@@ -318,13 +318,25 @@ func TestFailover_IssueVerifyWithCustodians(t *testing.T) {
 	require.Equal(t, 0, code, stderr)
 	code, stdout, stderr = runCmd(failoverRun, "verify", "--in", lived, "--pubkey", opPub, "--kid", "operator-1")
 	require.Equal(t, 0, code, stderr)
-	require.Contains(t, stdout, "each keeps its shares of the 2 newest generations; a decision is open for 3m0s (ADR 0042)")
+	require.Contains(t, stdout, "each keeps its shares of the 2 newest generations; a decision is open for 3m0s; a custodian not heard for 5m0s is held lost (ADR 0042)")
 	raw, err = os.ReadFile(lived)
 	require.NoError(t, err)
 	require.Contains(t, string(raw), `"decision_seconds": 180`)
 	raw, err = os.ReadFile(policy)
 	require.NoError(t, err)
 	require.NotContains(t, string(raw), "decision_seconds", "a policy that does not say carries no such field")
+	require.NotContains(t, string(raw), "lost_seconds", "a policy that does not say carries no such field")
+
+	// And so is how long a custodian goes unheard before the others hold it lost.
+	quick := filepath.Join(dir, "quick.json")
+	code, _, stderr = runCmd(failoverRun, append(replace(with(custody...), policy, quick), "--lost-after", "90s")...)
+	require.Equal(t, 0, code, stderr)
+	code, stdout, stderr = runCmd(failoverRun, "verify", "--in", quick, "--pubkey", opPub, "--kid", "operator-1")
+	require.Equal(t, 0, code, stderr)
+	require.Contains(t, stdout, "a decision is open for 15m0s; a custodian not heard for 1m30s is held lost (ADR 0042)")
+	raw, err = os.ReadFile(quick)
+	require.NoError(t, err)
+	require.Contains(t, string(raw), `"lost_seconds": 90`)
 
 	// A policy without custodians says so.
 	plain := filepath.Join(dir, "plain.json")
@@ -349,9 +361,12 @@ func TestFailover_IssueVerifyWithCustodians(t *testing.T) {
 		want string
 	}{
 		"custodians without a threshold":     {with(two...), 2, "--custodian needs --threshold"},
-		"a threshold without custodians":     {with("--threshold", "2"), 2, "--threshold, --reserve, --retain-generations and --decision-life go with the custodians"},
-		"a reserve without custodians":       {with("--reserve", c("r1", "spare-1")), 2, "--threshold, --reserve, --retain-generations and --decision-life go with the custodians"},
-		"a decision life without custodians": {with("--decision-life", "3m"), 2, "--decision-life go with the custodians"},
+		"a threshold without custodians":     {with("--threshold", "2"), 2, "--threshold, --reserve, --retain-generations, --decision-life and --lost-after go with the custodians"},
+		"a reserve without custodians":       {with("--reserve", c("r1", "spare-1")), 2, "--threshold, --reserve, --retain-generations, --decision-life and --lost-after go with the custodians"},
+		"a decision life without custodians": {with("--decision-life", "3m"), 2, "--decision-life and --lost-after go with the custodians"},
+		"a time unheard without custodians":  {with("--lost-after", "90s"), 2, "--decision-life and --lost-after go with the custodians"},
+		"a time unheard of half a second":    {with(append(two, "--custodian", c("c3", "site-3"), "--threshold", "2", "--lost-after", "1500ms")...), 2, "--lost-after 1.5s: a whole number of seconds"},
+		"a time unheard of two days":         {with(append(two, "--custodian", c("c3", "site-3"), "--threshold", "2", "--lost-after", "48h")...), 1, "lost_seconds 172800"},
 		"a decision life of half a second":   {with(append(two, "--custodian", c("c3", "site-3"), "--threshold", "2", "--decision-life", "1500ms")...), 2, "--decision-life 1.5s: a whole number of seconds"},
 		"a decision life of two days":        {with(append(two, "--custodian", c("c3", "site-3"), "--threshold", "2", "--decision-life", "48h")...), 1, "decision_seconds 172800"},
 		"no place":                           {with("--threshold", "2", "--custodian", "identity="+ids["c1"]+",endpoint=https://c1.example"), 2, "--custodian 1: "},

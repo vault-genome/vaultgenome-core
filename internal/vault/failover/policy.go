@@ -216,6 +216,12 @@ type Custody struct {
 	// long the standby keeps a share it has taken (decisions 5 and 6):
 	// fifteen minutes when absent. Each counts it by its own clock.
 	DecisionSeconds int64 `json:"decision_seconds,omitempty"`
+	// LostSeconds is how long a custodian goes without an answer of
+	// another before it holds it lost (decision 8): five minutes when
+	// absent. Each counts it by its own clock, and from its own start at
+	// the earliest: a custodian that was not listening heard nothing, and
+	// that is not the other's silence.
+	LostSeconds int64 `json:"lost_seconds,omitempty"`
 }
 
 // DefaultRetainGenerations is how many generations' shares a custodian
@@ -234,6 +240,25 @@ const (
 	DefaultDecisionLife = 15 * time.Minute
 	MaxDecisionLife     = 24 * time.Hour
 )
+
+// DefaultLostAfter is how long a custodian goes without an answer of
+// another before it holds it lost, when the policy does not say;
+// MaxLostAfter bounds what it may say. Shorter, and a break in the
+// network between two custodians is taken for a loss; longer, and the set
+// stands a custodian short for that much longer.
+const (
+	DefaultLostAfter = 5 * time.Minute
+	MaxLostAfter     = 24 * time.Hour
+)
+
+// LostAfter is how long a custodian goes without an answer of another
+// before it holds it lost.
+func (c *Custody) LostAfter() time.Duration {
+	if c.LostSeconds == 0 {
+		return DefaultLostAfter
+	}
+	return time.Duration(c.LostSeconds) * time.Second
+}
 
 // DecisionLife is how long a custodian's decision is open, and how long
 // the standby keeps a share it has taken.
@@ -420,6 +445,8 @@ func (p Policy) validateCustody(standby string) error {
 		return fmt.Errorf("failover: retain_generations %d: a custodian keeps the shares of 1 to %d generations (%d when the policy does not say)", c.RetainGenerations, MaxRetainGenerations, DefaultRetainGenerations)
 	case c.DecisionSeconds < 0 || c.DecisionSeconds > int64(MaxDecisionLife/time.Second):
 		return fmt.Errorf("failover: decision_seconds %d: a custodian's decision is open for 1 second to %s (%s when the policy does not say)", c.DecisionSeconds, MaxDecisionLife, DefaultDecisionLife)
+	case c.LostSeconds < 0 || c.LostSeconds > int64(MaxLostAfter/time.Second):
+		return fmt.Errorf("failover: lost_seconds %d: a custodian holds another lost after 1 second to %s without an answer of it (%s when the policy does not say)", c.LostSeconds, MaxLostAfter, DefaultLostAfter)
 	case len(c.Reserve) > 0 && len(c.Custodians) == c.Threshold:
 		// A lost custodian is replaced by as many of the others as the
 		// threshold, each dealing its share anew (ADR 0042, decision 8).

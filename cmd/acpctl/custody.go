@@ -139,18 +139,20 @@ func custodianFromFlag(value string) (failover.Custodian, error) {
 // and --threshold; nil when none was given. What the set must be — the
 // threshold, the places, the families — is the policy's to hold it to
 // when it is signed.
-func custodyFromFlags(custodians, reserve []string, threshold, retain int, life time.Duration) (*failover.Custody, error) {
+func custodyFromFlags(custodians, reserve []string, threshold, retain int, life, lost time.Duration) (*failover.Custody, error) {
 	switch {
-	case len(custodians) == 0 && len(reserve) == 0 && threshold == 0 && retain == 0 && life == 0:
+	case len(custodians) == 0 && len(reserve) == 0 && threshold == 0 && retain == 0 && life == 0 && lost == 0:
 		return nil, nil
 	case len(custodians) == 0:
-		return nil, errors.New("--threshold, --reserve, --retain-generations and --decision-life go with the custodians: pass --custodian for each")
+		return nil, errors.New("--threshold, --reserve, --retain-generations, --decision-life and --lost-after go with the custodians: pass --custodian for each")
 	case threshold == 0:
 		return nil, errors.New("--custodian needs --threshold: how many custodians' shares give a genome key back")
 	case life < 0 || life%time.Second != 0:
 		return nil, fmt.Errorf("--decision-life %s: a whole number of seconds, and not negative", life)
+	case lost < 0 || lost%time.Second != 0:
+		return nil, fmt.Errorf("--lost-after %s: a whole number of seconds, and not negative", lost)
 	}
-	c := &failover.Custody{Threshold: threshold, RetainGenerations: retain, DecisionSeconds: int64(life / time.Second)}
+	c := &failover.Custody{Threshold: threshold, RetainGenerations: retain, DecisionSeconds: int64(life / time.Second), LostSeconds: int64(lost / time.Second)}
 	for i, v := range custodians {
 		m, err := custodianFromFlag(v)
 		if err != nil {
