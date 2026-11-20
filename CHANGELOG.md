@@ -320,6 +320,34 @@ given release can still open.
   still sees the primary. What is left is said in the ADR: its share
   of the standby's first generation was dealt before its word, and a
   standby that is the attacker's altogether names the parent.
+- **A release authority started again goes on from the sentinel's last
+  word that it counted** (ADR 0012; ADR 0042, decision 5, step 9g; closes
+  the limit "The watch's memory" of ADR 0043). An authority — the one
+  release authority, or a custodian — decides by silence, counted from the
+  last heartbeat it counted, and held that heartbeat in memory alone.
+  Started again while its copy of the outbox held something that does not
+  count — a word on an arming no policy names, a word of another chip, a
+  file spoiled by whoever can write to the copy — it waited for a first
+  heartbeat without a term: two custodians of three started again at such
+  a moment, and no failover came. And an older heartbeat of the
+  sentinel's, put back into the copy, was that first heartbeat: the
+  generation it named was the newest those custodians vouched for.
+  `sagvd failover` now writes each heartbeat it counts, as the sentinel
+  signed it, beside its audit log
+  (`<crosscloud.audit_log_path>.last-word/<the sentinel's key ID>/heartbeat.json`),
+  for the primary's sentinel and, after a failover, the standby's. Started
+  again, it holds the heartbeat kept to the policy as it holds any — the
+  sentinel's key, the arming, the chip — counts the silence and the grace
+  of a `stopped` from its start, and counts nothing with a lower sequence
+  number. One that does not count under the policy is not taken, and the
+  log and the report say why. The report's `trigger.kept` says that the
+  trigger stands on a heartbeat taken up from the record;
+  `detect_seconds` is then counted from the heartbeat's own time. A
+  heartbeat that cannot be written is counted all the same, and said in
+  the log; a record that cannot be read is an error at the start. Three
+  tests on the release binaries, each failing before the change; every
+  rule of the code has a break that a test catches. No model is touched:
+  the watch and its clock are outside the symbolic model.
 - **A custodian that released nothing follows the others, modelled
   before it is built** (ADR 0042, decision 11; step 9e): nine models,
   seventy-two verdicts (`formal/README.md`, part seven, continued). A

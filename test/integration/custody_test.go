@@ -163,6 +163,10 @@ type custodyRigOptions struct {
 	// distrusts what was sealed (`acpctl failover issue --quarantine`);
 	// none when empty.
 	quarantine string
+	// grace is how long a sentinel that said `stopped` stands the
+	// custodians down under the rig's policy (`acpctl failover issue
+	// --stopped-grace`); without end when empty.
+	grace string
 }
 
 // newCustodyRig provisions the five machines: the primary's state, key and
@@ -246,6 +250,9 @@ func newCustodyRigWith(t *testing.T, timeout string, o custodyRigOptions) *custo
 	}
 	if o.quarantine != "" {
 		issue = append(issue, "--quarantine", o.quarantine)
+	}
+	if o.grace != "" {
+		issue = append(issue, "--stopped-grace", o.grace)
 	}
 	for i := 1; i <= 3; i++ {
 		c := r.newCustodian(t, i, id)

@@ -150,3 +150,64 @@ func TestCheckSharesBytes(t *testing.T) {
 		t.Fatalf("shares for a record of one authority's escrow: %v", err)
 	}
 }
+
+// A reader of an outbox keeps the last heartbeat it counted in a place of
+// its own (KeepHeartbeat): as the sentinel signed it, in the place of the
+// one kept before, with nothing left half written beside it. What is
+// there is read back as an outbox's heartbeat is, and held to the
+// sentinel's key the same.
+func TestKeepHeartbeat(t *testing.T) {
+	r := newRig(t)
+	_, pubs := custodianKeys(t, 3)
+	s, err := New(r.custody(2, pubs))
+	must(t, err)
+	r.tickFor(s, 3*time.Second)
+	first, err := ReadPublicFile(r.outbox, HeartbeatFile)
+	must(t, err)
+	r.tickFor(s, time.Second)
+	second, err := ReadPublicFile(r.outbox, HeartbeatFile)
+	must(t, err)
+	a, err := ParseHeartbeat(first, r.key.Public())
+	must(t, err)
+	b, err := ParseHeartbeat(second, r.key.Public())
+	must(t, err)
+	if b.Seq <= a.Seq {
+		t.Fatalf("heartbeats %d and %d: the second is to be later", a.Seq, b.Seq)
+	}
+
+	place := t.TempDir()
+	if _, _, err := ReadHeartbeat(place, r.key.Public()); !errors.Is(err, ErrAbsent) {
+		t.Fatalf("a place where nothing was kept: %v", err)
+	}
+	for _, raw := range [][]byte{first, second} {
+		must(t, KeepHeartbeat(place, raw))
+		h, got, err := ReadHeartbeat(place, r.key.Public())
+		want, _ := ParseHeartbeat(raw, r.key.Public())
+		if err != nil || h.Seq != want.Seq || string(got) != string(raw) {
+			t.Fatalf("kept heartbeat %d and read back %d (%v)", want.Seq, h.Seq, err)
+		}
+	}
+	names, err := os.ReadDir(place)
+	must(t, err)
+	if len(names) != 1 || names[0].Name() != HeartbeatFile {
+		t.Fatalf("the place holds %v, want the heartbeat alone", names)
+	}
+
+	// Nothing is written that no reader would read.
+	for _, raw := range [][]byte{nil, {}, make([]byte, maxRecordBytes+1)} {
+		if err := KeepHeartbeat(place, raw); err == nil || !strings.Contains(err.Error(), "a record is 1 to") {
+			t.Fatalf("a heartbeat of %d bytes was kept: %v", len(raw), err)
+		}
+	}
+	if h, _, err := ReadHeartbeat(place, r.key.Public()); err != nil || h.Seq != b.Seq {
+		t.Fatalf("after what was refused the place holds heartbeat %d (%v), want %d", h.Seq, err, b.Seq)
+	}
+	// A place that is not there is an error, and nothing is made.
+	gone := filepath.Join(t.TempDir(), "gone")
+	if err := KeepHeartbeat(gone, second); err == nil {
+		t.Fatal("a heartbeat was kept in a directory that is not there")
+	}
+	if _, err := os.Stat(gone); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the directory was made: %v", err)
+	}
+}

@@ -316,6 +316,38 @@ here. It is required with such a policy and refused without one.
   ignores unsigned or foreign records — and, under a pinning policy, records
   without the primary chip's report, or with another chip's — and lists them
   in the report.
+- **What it keeps of the watch.** Each time it counts a heartbeat it writes
+  that heartbeat, as the sentinel signed it, beside its audit log:
+  `<crosscloud.audit_log_path>.last-word/<the sentinel's key ID>/heartbeat.json`,
+  one small file for each sentinel it watches — the primary's and, after a
+  failover under a policy that names it, the standby's. The file is no
+  secret. It is this host's own: keep it where the audit log is kept, and
+  under the same care. Started again, the executor goes on from it and logs
+  `the sentinel's last word is taken up from this authority's record`. It
+  holds that heartbeat to the policy it is started with as it holds any —
+  the sentinel's key, the arming, the chip — counts the silence, and the
+  grace of a `stopped`, from its start, and counts no heartbeat with a lower
+  sequence number. So an executor that is started again while its copy of
+  the outbox holds something that does not count — a word on an arming no
+  policy names, a word of another chip, a spoiled file — fails over on the
+  sentinel's silence as one that was never stopped does, and an older
+  heartbeat put back into its copy is not taken for the sentinel's last word.
+  - A heartbeat kept that does not count under the policy is not taken; the
+    log says `the heartbeat on this authority's record is not taken`, with
+    the reason, and the report lists it. The executor then waits for a first
+    heartbeat, as one that has seen none.
+  - A file there that cannot be read is an error at the start, and so is a
+    directory that cannot be made.
+  - A heartbeat that cannot be written — a full disk — is counted all the
+    same. The log says `the sentinel's last word could not be written to
+    this authority's record`, once, and `… is on this authority's record
+    again` when it is: until then an executor started again would go on from
+    the heartbeat kept before.
+  - Under a pinning policy, a heartbeat kept whose chip's certificate cannot
+    be fetched at the start is neither taken nor set aside: the state reads
+    `holding the heartbeat this authority kept to the primary's chip`, and
+    no heartbeat of the outbox is counted until the chip's maker answers.
+    A `vcek_cache_dir` on the verifier makes the start independent of it.
 - **On a trigger.** It chooses the newest genome the trigger's own record
   vouches for — nothing sealed after the generation that record names — that
   was sealed before the trigger, minus the quarantine, and checks out (with
@@ -786,6 +818,7 @@ moves.
 | - | - |
 | `status`, `error` | `restored`, `declined` or `failed`, and for `failed` why. `integrity[restore_failed]` is the standby's own word that its restore failed, with its reason after it — a bundle that did not open, a required gate that could not be run; nothing was started there (§2). `operational[restore_in_progress]` is the last answer before `-confirm-wait` ran out. On a custodian also `not_completed` — its decision ran out its life with no restore confirmed; `error` says what it was last waiting for, and the command goes on — `stopped`, when it was stopped while its decision is open (§5) — and `followed`: it released nothing of the generation restored and follows the others by their words (§5, under a policy that names custodians), with `continued` and no restore of its own |
 | `trigger.kind`, `trigger.at` | `compromise-report` (when the sentinel detected it), `heartbeat-timeout` (the last heartbeat) or `stopped-overdue` (the stop that was not lifted in time), by the primary's clock |
+| `trigger.kept` | `true` when the heartbeat the trigger stands on is one this executor counted before it was started again, and took up from its own record: in this run it saw no heartbeat rise, and `timing.detect_seconds` is counted from that heartbeat's own time |
 | `trigger.primary_measurement_hex` | what the trigger record's TEE report attests, under a pinning policy |
 | `ignored` | records that did not count: unsigned, foreign, or — under a pinning policy — without the primary chip's report |
 | `trigger.tripped` | the wires that fired |

@@ -124,6 +124,14 @@ signed with Ed25519 by the operator key, and has these fields:
    - The heartbeat timeout runs on the authority's own clock, from when it last
      saw the sequence number rise, so clock skew between machines does not
      matter.
+   - The last heartbeat it counted is kept on the authority's own record,
+     beside its audit log, as the sentinel signed it. An authority that is
+     started again goes on from that heartbeat: it holds it to the policy as it
+     holds any, counts the timeout — and the grace of a `stopped` — from its
+     start, and counts nothing with a lower sequence number. Without it an
+     authority started again while its copy of the outbox held something that
+     does not count waited for a first heartbeat without a term, and took an
+     older heartbeat put back there for that first one (ADR 0042, step 9g).
    - A `stopped` heartbeat makes the executor stand down.
 3. **Chooses the genome.**
    - It reads the chain of verified seal records, oldest to newest. The chain
@@ -154,7 +162,9 @@ signed with Ed25519 by the operator key, and has these fields:
    the standby is a final answer (HTTP 422), so the executor stops waiting.
 7. **Reports** timing:
    - `detect_seconds`: from the last heartbeat seen to the trigger, or from the
-     sentinel's detection to the report being seen;
+     sentinel's detection to the report being seen; for a heartbeat the
+     authority took up from its own record when it was started again
+     (`trigger.kept`), from that heartbeat's own time;
    - the release, restore and gate times;
    - `failover_seconds`: from the trigger being observed to the restore being
      confirmed;

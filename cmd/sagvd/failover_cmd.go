@@ -72,6 +72,12 @@ const (
 // while the executor waits, so other releases can run; it is opened again,
 // and verified again, each time there is something to record.
 //
+// Beside the audit log, in a directory named after it (lastWordDir), the
+// watch keeps the last heartbeat it counted of each sentinel it watches,
+// as the sentinel signed it. Started again, it goes on from that
+// heartbeat: it counts the silence from its start, and takes nothing
+// older for the sentinel's word (failover.Watcher.Keep).
+//
 // Exit codes: 0 restored (or stopped by a signal), 3 declined — a trigger
 // before the failover, or on the standby after it — and 1 failed.
 // Cancelling ctx stops the watch.
@@ -185,7 +191,8 @@ func runFailoverCmd(ctx context.Context, args []string) (int, error) {
 		return failoverExitFailed, err
 	}
 	run := &failoverRun{cfg: cfg, pol: pol, clock: clock, mat: mat, logger: logger, outbox: outbox, standbyOutbox: standbyOutbox,
-		poll: poll, confirmWait: confirmWait, reportPath: reportPath, primary: primary, standbySentinel: standbySentinel, custodianKeys: custodianKeys}
+		poll: poll, confirmWait: confirmWait, reportPath: reportPath, primary: primary, standbySentinel: standbySentinel, custodianKeys: custodianKeys,
+		lastWord: lastWordDir(cfg)}
 	_, sid := pol.Sentinel()
 
 	// Started again after the failover: nothing is watched for a second
@@ -271,7 +278,13 @@ func runFailoverCmd(ctx context.Context, args []string) (int, error) {
 	// before anything else is watched for (ADR 0042, decision 5).
 	takeUp := host != nil && progress.Open != nil
 	for {
+		// The watch goes on from the last heartbeat this authority counted,
+		// which it keeps beside its log: also when it was started again, and
+		// when a decision of its own has run out and it watches anew.
 		watcher := failover.NewWatcher(pol, outbox, clock.Now, primary)
+		if err := watcher.Keep(run.lastWord, logger); err != nil {
+			return failoverExitFailed, err
+		}
 		var runErr error
 		if takeUp {
 			takeUp = false
@@ -423,6 +436,16 @@ func (r *failoverRun) watchOrFollow(ctx context.Context, w *failover.Watcher) (*
 	return nil, false, err
 }
 
+// lastWordDir is where `sagvd failover` keeps the last heartbeat it
+// counted of each sentinel it watches: a directory beside the audit log
+// of the release authority, named after it. What is kept there is no
+// secret — a heartbeat is a public record of the outbox — and it is this
+// host's own: whoever can write there can make the authority forget the
+// sentinel's last word, as whoever can write to its audit log can more.
+func lastWordDir(cfg Config) string {
+	return cfg.CrossCloud.AuditLogPath + ".last-word"
+}
+
 // earlierReport reads the report an earlier run of this failover left at
 // path, and returns it when it is this failover's: restored, under the
 // same policy and decision, of the same genome.
@@ -461,6 +484,9 @@ type failoverRun struct {
 	reportPath            string
 	primary               tee.Verifier
 	standbySentinel       tee.Verifier
+	// lastWord is where the watch keeps the last heartbeat it counted of
+	// each sentinel it watches: beside the audit log (lastWordDir).
+	lastWord string
 	// custodianKeys is this host's keys when the policy names it a
 	// custodian; nil for the one release authority. host is then what it
 	// tends its shares and answers for its word with.
@@ -549,6 +575,11 @@ func (r *failoverRun) afterTheFailover(act func(*failover.Executor) error) (fail
 // destroys no key.
 func (r *failoverRun) goOn(ctx context.Context, out failoverOutput, released failover.Released) (int, error) {
 	watcher, err := failover.NewStandbyWatcher(r.pol, r.standbyOutbox, r.clock.Now, r.standbySentinel)
+	if err == nil {
+		// The standby's sentinel is watched as the primary's was: from the
+		// last heartbeat of its own that this authority counted.
+		err = watcher.Keep(r.lastWord, r.logger)
+	}
 	if err != nil {
 		return failoverExitFailed, err
 	}

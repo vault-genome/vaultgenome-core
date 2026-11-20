@@ -300,6 +300,21 @@ func ReadHeartbeat(dir string, pub crypto.SuitePublicKey) (Heartbeat, []byte, er
 	return h, raw, err
 }
 
+// KeepHeartbeat writes raw — a heartbeat, as a reader of an outbox counted
+// it — to dir, in the place of the heartbeat kept there. It is for a
+// reader that keeps the last heartbeat it counted across its own restarts:
+// the watch of a release authority (ADR 0012). The file is written beside
+// its place, synced and renamed, and the directory synced: what stands
+// there is the heartbeat kept before or this one, and never half of
+// either. Nothing is verified here; ReadHeartbeat reads it back as it
+// reads an outbox's.
+func KeepHeartbeat(dir string, raw []byte) error {
+	if len(raw) == 0 || len(raw) > maxRecordBytes {
+		return fmt.Errorf("sentinel: a heartbeat of %d bytes; a record is 1 to %d", len(raw), maxRecordBytes)
+	}
+	return writeAtomic(dir, HeartbeatFile, raw, false)
+}
+
 // ReadCompromise reads the outbox's compromise report and its raw bytes.
 func ReadCompromise(dir string, pub crypto.SuitePublicKey) (Compromise, []byte, error) {
 	raw, err := readRecord(dir, CompromiseFile)

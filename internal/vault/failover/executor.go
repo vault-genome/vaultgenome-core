@@ -79,6 +79,12 @@ type Config struct {
 	Poll        time.Duration
 	ConfirmWait time.Duration
 	Log         *slog.Logger
+	// LastWord is the directory, of this authority's own and beside its
+	// audit log, in which Run's watch keeps the last heartbeat it counted,
+	// and from which an authority started again takes it up
+	// (Watcher.Keep). Empty: the watch keeps none, and an authority
+	// started again waits for a first heartbeat.
+	LastWord string
 	// Standby reads, from a standby under custody, which key it is
 	// assembling and the records this custodian's copy of the outbox
 	// lacks (ADR 0042, decision 6). Required under a policy that names
@@ -176,6 +182,11 @@ func wire(cfg Config) (*Executor, error) {
 // while it waits watches with a Watcher and calls Failover itself.
 func (e *Executor) Run(ctx context.Context) (Report, error) {
 	w := NewWatcher(e.cfg.Policy, e.cfg.Outbox, e.cfg.Clock.Now, e.cfg.Primary)
+	if e.cfg.LastWord != "" {
+		if err := w.Keep(e.cfg.LastWord, e.log); err != nil {
+			return Report{}, err
+		}
+	}
 	if rep, open, err := e.TakeUp(ctx, w.Observe); open && (err != nil || rep.Status != StatusNotCompleted) {
 		return rep, err
 	}
@@ -387,7 +398,13 @@ type TriggerReport struct {
 	At              time.Time   `json:"at"`
 	ObservedAt      time.Time   `json:"observed_at"`
 	AliveObservedAt *time.Time  `json:"alive_observed_at,omitempty"`
-	EvidenceSHA256  string      `json:"evidence_sha256"`
+	// Kept says that the heartbeat the trigger stands on is one this
+	// authority counted before it was started again, and took up from its
+	// own record: in this run it saw no heartbeat rise, AliveObservedAt
+	// is absent, and the time to detect is counted from the heartbeat's
+	// own time.
+	Kept           bool   `json:"kept,omitempty"`
+	EvidenceSHA256 string `json:"evidence_sha256"`
 	// PrimaryMeasurementHex is what the record's TEE report attests, when
 	// the policy pins the primary.
 	PrimaryMeasurementHex string          `json:"primary_measurement_hex,omitempty"`
@@ -478,6 +495,7 @@ func newReport(p Policy, sid string, t Trigger, evidence []byte, ignored []strin
 			Kind:           t.Kind,
 			At:             t.At,
 			ObservedAt:     t.ObservedAt,
+			Kept:           t.Kept,
 			EvidenceSHA256: hex.EncodeToString(evidence),
 			ReportedLast:   t.reportedLast(),
 		},

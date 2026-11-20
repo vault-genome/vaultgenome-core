@@ -166,11 +166,20 @@ and reports the records already carry.
   policy's `stopped_grace_seconds` bounds how long that may take before
   the authority fails over. That is the control, not a side effect.
 - **The watch's memory.** An authority counts silence from the last word
-  it saw count. One that is started, or started again, when the outbox
-  holds only a word that does not count — another arming, another chip,
-  bytes that are not the sentinel's — has seen none, and waits for a
-  first heartbeat. It was so before this decision, for a report the
-  pinned chip did not sign; it is not closed here.
+  it saw count. When that word was in its memory alone, one that was
+  started again while the outbox held only a word that does not count —
+  another arming, another chip, bytes that are not the sentinel's — had
+  seen none, and waited for a first heartbeat without a term. It was so
+  before this decision, for a report the pinned chip did not sign. It is
+  closed since, by step 9g of ADR 0042: an authority keeps the last
+  heartbeat it counted on its own record, beside its audit log, and one
+  that is started again goes on from it. What is left is that record:
+  whoever removes it from an authority's host as the authority is started
+  again has an authority that has seen none — and has that host. Against
+  the host of one custodian stands the threshold. An authority that is
+  started for the first time when the outbox holds only such a word has
+  seen none either, and nothing was lost by it: it waits for the sentinel
+  the operator's policy names.
 
 ## Consequences
 
