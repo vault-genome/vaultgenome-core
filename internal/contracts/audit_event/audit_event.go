@@ -313,10 +313,12 @@ const (
 	// generation it holds anew to the members of a new set, or checked
 	// and accepted what the dealers sent it. No key is assembled.
 	KindKeySharesRedealt Kind = "KEY_SHARES_REDEALT"
-	// KindCustodySetChanged: the custodian saw the certificate of a new
-	// sharing — the acceptance of every member of the new set, its own
-	// among them — and put the new shares in force. Appended before
-	// the shares of the sharing it replaces are destroyed.
+	// KindCustodySetChanged: a re-dealing stands for this custodian — it
+	// saw the acceptances of the dealers' openings by every member of the
+	// new set, its own among them —, or it put the new shares of the
+	// generations named in force in the re-dealing that stands, on the
+	// acceptances of every member for them. Appended before a share of a
+	// sharing they replace, or of another re-dealing, is destroyed.
 	KindCustodySetChanged Kind = "CUSTODY_SET_CHANGED"
 )
 

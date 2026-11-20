@@ -400,6 +400,44 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **A re-dealing comes to stand for a member, and its generations come
+  in force** (ADR 0042, decision 8, *When the new shares stand* and
+  *More than one re-dealing of a set*; step 11;
+  `internal/vault/redeal/replace`). A member takes the acceptances of
+  the others, and their records that something is in force, each as its
+  member's — under its signature and its TEE's report, of this
+  re-dealing — and keeps them; one it keeps is not held to its chip's
+  report a second time. `Stand` then does what the rules for more than
+  one re-dealing let the machine do. The re-dealing comes to stand for
+  it on the acceptances of the dealers' openings by every member of the
+  new set, when none of the set stands for it yet, and behind another
+  dealer when it has opened a later one. Once it stands, every
+  generation the machine holds the acceptances of every member for is
+  put in force. Of each the machine signs a record that names the
+  acceptances it went by; the certificate is held once more as whoever
+  reads the record will hold it, so that an acceptance which lies under
+  a member's place and is another machine's makes none. The record is
+  kept, then on the audit log (`CUSTODY_SET_CHANGED`: the re-dealing,
+  the set that held the shares and the set in force, the certificate,
+  and the generations with the sharing replaced and the new one), and
+  only then are the machine's shares of that generation in the other
+  re-dealings of the set destroyed — each destruction on the log first
+  (`KEY_SHARE_DESTROYED`). Done again, after a restart at any of these,
+  nothing is signed, recorded or destroyed twice, and what was begun is
+  finished. What a machine has done in the re-dealings of a set is read
+  from where it is kept each time, into the rules of
+  `internal/vault/redeal`; a machine for which a re-dealing stands
+  offers no key in another, joins nothing of it and has it not stand
+  (`ErrElsewhere`), and one with a fault on its record has nothing
+  stand (`ErrStopped`). A re-dealing of another set among those of this
+  one, and two re-dealings of one rank, stop the machine. The share of
+  the sharing a generation replaces is not destroyed here: it lies
+  under a key that may open other generations, and goes with that key,
+  by the custodian's keeper, when every generation the key opens is in
+  force or past what the policy keeps — the record on the log is what
+  the keeper goes by. Seventy-seven rules of this, forty-nine of the joining and
+  fifty-five of a member's other acts have each a break that a test catches.
+  Nothing calls these acts yet.
 - **The kit's check names the custodians' certificates among what the
   postman carries** (`scripts/hardware-test/authority-quorum`). In three
   clouds the custodians answer each other under certificates of their

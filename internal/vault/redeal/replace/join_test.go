@@ -28,15 +28,27 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
 )
 
-// party is one machine of the new set, with what it keeps and its audit
-// log. In the tests of joining every member takes part: the machine that
-// comes in, and the two custodians that stay and deal.
-type party struct {
-	x      *rig
-	place  uint32
+// box is what one machine has, whichever re-dealing it acts in: what it
+// keeps, and its audit log.
+type box struct {
 	dir    string
 	log    []entry
 	broken bool
+	// refuses is the kind of record the audit log does not take, when it
+	// takes the others.
+	refuses audit_event.Kind
+}
+
+// party is one machine of the new set of a re-dealing, with what it keeps
+// and its audit log. In the tests of joining every member takes part: the
+// machine that comes in, and the two custodians that stay and deal.
+type party struct {
+	x     *rig
+	place uint32
+	*box
+	// knows are the other re-dealings of the set that the machine keeps
+	// something of.
+	knows []statement.Redealing
 	// mute has the machine's signing key refuse to sign.
 	mute bool
 	// sharing stands in the place of the rig's record of the sharings.
@@ -47,7 +59,7 @@ type party struct {
 }
 
 func (x *rig) party(place uint32) *party {
-	return &party{x: x, place: place, dir: filepath.Join(x.t.TempDir(), "re-dealings")}
+	return &party{x: x, place: place, box: &box{dir: filepath.Join(x.t.TempDir(), "re-dealings")}}
 }
 
 func (x *rig) parties() map[uint32]*party {
@@ -64,6 +76,12 @@ func (p *party) member() Member {
 	require.NoError(x.t, err)
 	k, err := store.Of(x.r)
 	require.NoError(x.t, err)
+	var others []*kept.Redealing
+	for _, r := range p.knows {
+		o, err := store.Of(r)
+		require.NoError(x.t, err)
+		others = append(others, o)
+	}
 	maker := mc.maker()
 	if p.mute {
 		maker.Sign = func([]byte) ([]byte, error) { return nil, errors.New("the key does not sign") }
@@ -72,10 +90,10 @@ func (p *party) member() Member {
 	if p.sharing != nil {
 		sharing = p.sharing
 	}
-	return Member{Redealing: x.r, Place: p.place, Threshold: 2, Suite: x.suite, Maker: maker, Machines: x.seats, Sharing: sharing, Kept: k, Clock: x.clock,
+	return Member{Redealing: x.r, Place: p.place, Threshold: 2, Suite: x.suite, Maker: maker, Machines: x.seats, Sharing: sharing, Kept: k, Others: others, Clock: x.clock,
 		Journal: func(act func(events []audit_event.AuditEvent, emit func(audit_event.Kind, []byte) error) error) error {
 			return act(p.log, func(kind audit_event.Kind, payload []byte) error {
-				if p.broken {
+				if p.broken || kind == p.refuses {
 					return errors.New("the audit log does not take the record")
 				}
 				p.log = append(p.log, entry{Kind: kind, Payload: payload})
@@ -154,7 +172,7 @@ func (p *party) copy() *party {
 		}
 		return os.WriteFile(filepath.Join(dst, rel), raw, 0o600)
 	}))
-	return &party{x: p.x, place: p.place, dir: dst}
+	return &party{x: p.x, place: p.place, box: &box{dir: dst}, knows: p.knows}
 }
 
 // takes has the machine take a dealing of another member, which it does.

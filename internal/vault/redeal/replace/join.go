@@ -32,9 +32,10 @@ import (
 // its own, when it is a dealer itself, from where it kept them — into its
 // share of the new sharing; keeps the share; and signs that it holds them,
 // checked, naming the dealings and the commitments of the new sharings.
-// When every dealer says in a dealing that it deals no generation, those
-// dealings are such a set too, and its acceptance names no generation: the
-// custodians of a set that holds no share yet are replaced as any other.
+// Every dealer opens the re-dealing with a dealing that deals no
+// generation. The openings are such a set too, and its acceptance names no
+// generation: on the acceptances of the openings by every member the
+// re-dealing stands (stand.go), whether the set holds a share yet or not.
 //
 // An acceptance binds nobody, and nothing is destroyed for it: the share of
 // the sharing replaced stays where it is, and so does the key this machine
@@ -198,30 +199,6 @@ type accepted struct {
 	a      statement.Acceptance
 }
 
-// mine reads the acceptances this machine keeps as its own. One that is
-// none stops the machine: it does not go on as if it had accepted nothing.
-func (m Member) mine() ([]accepted, error) {
-	said, err := m.Kept.Said(kept.Acceptance)
-	if err != nil {
-		return nil, err
-	}
-	var out []accepted
-	for _, s := range said {
-		if s.Place != m.Place {
-			continue
-		}
-		var a statement.Acceptance
-		if err := json.Unmarshal(s.Raw, &a); err != nil {
-			return nil, fmt.Errorf("replace: an acceptance this machine keeps as its own: %w", err)
-		}
-		if a.Place != m.Place || a.Redealing != m.Redealing.ID() {
-			return nil, errors.New("replace: an acceptance this machine keeps as its own is another machine's, or of another re-dealing")
-		}
-		out = append(out, accepted{raw: s.Raw, digest: s.Digest, a: a})
-	}
-	return out, nil
-}
-
 // Join joins what this machine has been dealt, and accepts: for every
 // generation that each dealer has dealt in a dealing this machine took, it
 // joins the sub-shares into its share of the new sharing and keeps the
@@ -234,28 +211,27 @@ func (m Member) mine() ([]accepted, error) {
 // Join done again does nothing twice: a share that is kept is kept as it
 // is, a set of dealings is accepted once, and its acceptance is on the log
 // once. With a fault on this machine's record of the re-dealing it does
-// nothing, and says ErrStopped. Any other error says that something could
+// nothing, and says ErrStopped; with another re-dealing of the set standing
+// for it, ErrElsewhere. Any other error says that something could
 // not be done here and now — a generation this machine has no record of
 // yet, a key it no longer holds —, and nobody is shown wrong by it: what a
 // dealing shows of its dealer it showed when it came (Dealt).
 func (m Member) Join() ([][]byte, error) {
-	for _, kind := range []kept.Kind{kept.Refused, kept.Accusation} {
-		said, err := m.Kept.Said(kind)
-		if err != nil {
-			return nil, err
-		}
-		if len(said) > 0 {
-			return nil, fmt.Errorf("%w: it keeps %d of kind %q", ErrStopped, len(said), kind)
-		}
+	if err := m.stopped(); err != nil {
+		return nil, err
+	}
+	h, parts, rank, err := m.family()
+	if err != nil {
+		return nil, err
+	}
+	if err := h.MayAgree(rank); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrElsewhere, err)
 	}
 	joints, err := m.joints()
 	if err != nil {
 		return nil, err
 	}
-	have, err := m.mine()
-	if err != nil {
-		return nil, err
-	}
+	have := parts[rank].own
 	for _, j := range joints {
 		refs := j.refs()
 		if slices.ContainsFunc(have, func(h accepted) bool { return slices.Equal(h.a.Dealings, refs) }) {
@@ -266,9 +242,10 @@ func (m Member) Join() ([][]byte, error) {
 		}
 	}
 	// What is on the log, and what the caller has, is what is kept.
-	if have, err = m.mine(); err != nil {
+	if _, parts, rank, err = m.family(); err != nil {
 		return nil, err
 	}
+	have = parts[rank].own
 	out := make([][]byte, 0, len(have))
 	for _, h := range have {
 		if err := m.record(h); err != nil {

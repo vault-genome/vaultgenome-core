@@ -95,8 +95,11 @@ type Member struct {
 	// seal record of the key's generation, held to the sentinel's key and
 	// its chip as the policy names them.
 	Sharing func(keyID string) (keyshare.Commitments, bool)
-	// Kept is what this machine keeps of the re-dealing.
-	Kept *kept.Redealing
+	// Kept is what this machine keeps of the re-dealing, and Others what it
+	// keeps of every other re-dealing of the same set: the rules for more
+	// than one re-dealing (internal/vault/redeal) are of the set.
+	Kept   *kept.Redealing
+	Others []*kept.Redealing
 	// Journal has act run with what is on the machine's audit log and with
 	// the way to append to it, as one: what act finds there and what it
 	// appends are of one moment. A fault is on the log once, however often
@@ -140,10 +143,14 @@ func (m Member) seated(place uint32) (statement.Seated, bool) {
 // Offer answers a dealer's question for a key, which the caller has taken
 // as that dealer's (statement.ParseQuestion): with the key this machine
 // holds for that dealer in this re-dealing, made now when it holds none.
-// The key is sealed and kept before the answer exists.
+// The key is sealed and kept before the answer exists. A machine for which
+// another re-dealing of the set stands offers none.
 func (m Member) Offer(q statement.Question) ([]byte, error) {
 	if q.About != statement.AboutOffer || q.Redealing == nil || q.Redealing.ID() != m.Redealing.ID() {
 		return nil, errors.New("replace: the question asks for no offer in this re-dealing")
+	}
+	if err := m.elsewhere(); err != nil {
+		return nil, err
 	}
 	key, err := m.Kept.Offer(q.Place, m.Suite)
 	if err != nil {
