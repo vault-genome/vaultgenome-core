@@ -3014,7 +3014,11 @@ VARIANTS_FL = {
 #
 # Part eight, first: a custodian hears another. Each custodian asks every other, at the endpoint
 # the policy gives, with a number of its own. The answer names the policy, who answers, who asked
-# and the number, under the answering custodian's signing key and its chip's report. A custodian
+# and the number, under the answering custodian's signing key and its chip's report. The asker
+# holds the answer to the machine its policy names — that signing key, the measurement pinned for
+# it — and to its own number, under whatever policy and in whatever place the answer says: that a
+# custodian is there does not depend on the policy it is under, and the operator's next policy
+# reaches the custodians one after another. A custodian
 # that has had no such answer for as long as the policy says holds the other lost. What must not
 # happen is that a custodian which is gone is still heard: whoever took it away would keep its
 # place from being filled. The attacker is the network. A machine of the custodians' image that
@@ -3126,8 +3130,8 @@ CHIP_HR = ("  let (mq: bitstring, rq: bitstring) = checksig(qa, pk(tk)) in\n"
 BASE_HR = dict(
     ANSWER="(HERE, serial1, one, pk2b(pk(skS1)), asker, n)",
     ANSWER_SAYS="the policy, itself, who asked and the number",
-    HELD="(=HERE, =serial, =one, =pkc1, =two, =n)",
-    HELD_SAYS="naming the policy, custodian one, itself and its number",
+    HELD="(=HERE, serx: bitstring, ix: bitstring, =pkc1, =two, =n)",
+    HELD_SAYS="naming custodian one's signing key, itself and its number, under whatever policy and in whatever place it says",
     CHIP=CHIP_HR,
     CHIP_SAYS="under its chip's report at the measurement the policy pins",
     LEAK="",
@@ -3140,8 +3144,8 @@ VARIANTS_HR = {
         title="The alternative this part refuses: an answer names no number and nobody who asked",
         ANSWER="(HERE, serial1, one, pk2b(pk(skS1)))",
         ANSWER_SAYS="the policy and itself, and no number (the alternative refused)",
-        HELD="(=HERE, =serial, =one, =pkc1)",
-        HELD_SAYS="naming the policy and custodian one"),
+        HELD="(=HERE, serx: bitstring, ix: bitstring, =pkc1)",
+        HELD_SAYS="naming custodian one's signing key"),
     "heard-signing-key-stolen.pv": dict(
         title="The signing key of the custodian that is gone was stolen",
         LEAK="  out(c, skS1);\n"),

@@ -57,7 +57,7 @@ let One =
 (* Custodian two asks custodian one, with a number of its own, and hears it on an answer under
    the signing key the policy names for it,
    with no chip's report asked (the alternative refused),
-   naming the policy, custodian one, itself and its number. *)
+   naming custodian one's signing key, itself and its number, under whatever policy and in whatever place it says. *)
 let Asks(ph: bitstring) =
   in(c, pol: bitstring);
   let (=POLICY, serial: bitstring, pkc1: bitstring, mc: bitstring) = checksig(pol, pk(skO)) in
@@ -66,7 +66,7 @@ let Asks(ph: bitstring) =
   out(c, (two, n));
   in(c, (a: bitstring, sa: bitstring, qa: bitstring));
   if checksig(sa, pkC1) = a then
-  let (=HERE, =serial, =one, =pkc1, =two, =n) = a in
+  let (=HERE, serx: bitstring, ix: bitstring, =pkc1, =two, =n) = a in
   event Heard(n);
   event HeardIn(ph).
 

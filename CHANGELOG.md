@@ -400,6 +400,34 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **The custodians of a policy hear each other, and as many of them as
+  the threshold decide that one is lost** (ADR 0042, decision 8; step
+  11; `internal/vault/redeal/hearing`). Each custodian asks every other
+  whether it is there, with a number of its own, and takes for an answer
+  only that custodian's: its signing key, the report of its TEE at a
+  pinned measurement, that number. It counts its own questions. A silence
+  begins at the first one unanswered, and is a loss at one, still
+  unanswered, asked longer after it than `lost_seconds`; a pause of the
+  custodian's own of more than half that time begins the count again,
+  and so does an answer it could not check because the maker of a chip
+  was not reached — or one outage there would have every custodian hold
+  every other lost. A holding is on the custodian's audit log
+  (`CUSTODIAN_LOST`) before it says so to anyone, and so is its end
+  (`CUSTODIAN_HEARD`, a kind added to audit schema v11): the other
+  answered again, or the custodian was started again and counts from its
+  start. One holding starts nothing. The decision is as many holdings as
+  the threshold, the custodian's own among them, on the others'
+  statements to numbers it made for that decision, and on none kept from
+  before. Custodians under the operator's next policy and under the one
+  before it go on hearing each other while the policy reaches them one
+  after another, and decide nothing together until they are under one.
+  A custodian answers a custodian of its set and no other, at a pace.
+  The five models of a custodian's hearing hold an answer to what the
+  code holds it to — the machine and the number, whatever policy it
+  names — and their verdicts are the ones they were
+  (`formal/results/proverif-20261120T150510Z.txt`: 109 models, 724
+  verdicts, each as recorded before). Sixty-four rules of the code have
+  each a break that a test catches. No program asks or answers yet.
 - **A failover policy says how long a custodian goes unheard before the
   others hold it lost** (ADR 0042, decisions 7 and 8; step 11):
   `custody.lost_seconds`, set by `acpctl failover issue --lost-after`,
@@ -891,11 +919,11 @@ given release can still open.
   as before: every receipt recorded on hardware reads and is written
   again to the bytes its chip signed.
 
-- **Audit schema v11:** seven kinds added, a custodian's log
+- **Audit schema v11:** eight kinds added, a custodian's log
   ([ADR 0042](docs/adr/0042-the-authority-is-a-set-of-custodians.md)):
   `KEY_SHARE_HELD`, `KEY_SHARE_DESTROYED`, `CUSTODY_FAULT`,
-  `CUSTODIAN_LOST`, `KEY_SHARES_REDEALT`, `CUSTODY_SET_CHANGED` and
-  `FAILOVER_NOT_COMPLETED`. No field changed. A v10 reader refuses a v11
+  `CUSTODIAN_LOST`, `CUSTODIAN_HEARD`, `KEY_SHARES_REDEALT`,
+  `CUSTODY_SET_CHANGED` and `FAILOVER_NOT_COMPLETED`. No field changed. A v10 reader refuses a v11
   event; a v11 reader verifies every earlier event as it did.
 
 - **A failover policy can name the standby's own sentinel, and the

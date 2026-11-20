@@ -22,13 +22,14 @@ under custodians, as each of them records it (eleven models) and as a custodian 
 nothing follows it (nine), and the replacement of a lost custodian by the rest — a custodian
 hears another (five models), who decides and which machine comes in (eight), the shares made
 anew (ten) and a sub-share that does not check (five): one hundred and nine models, 724 recorded
-verdicts (`results/proverif-20261120T133517Z.txt`; the runs of 2026-10-22 over the first three
+verdicts (`results/proverif-20261120T150510Z.txt`; the runs of 2026-10-22 over the first three
 parts, which claim C45 names, of 2026-11-18 14:55Z, 17:55Z and 19:39Z over the first four, five
 and six, of 2026-11-19 14:12Z over the seven, 15:17Z with the word under the next policy and
 17:57Z with the life of a decision and the step back, and of 2026-11-20 04:44Z with the sentinel's
-last word, 06:11Z with the custodian that follows and 11:48Z with the replacement, its
-acceptances then in an order, are kept beside it, and their 185, 265, 305, 330, 385, 397, 438,
-474, 546 and 724 verdicts are in the new run line for line).
+last word, 06:11Z with the custodian that follows, 11:48Z with the replacement, its
+acceptances then in an order, and 13:35Z with an answer that a custodian is there still held to
+the asker's own policy, are kept beside it, and their 185, 265, 305, 330, 385, 397, 438, 474,
+546, 724 and 724 verdicts are in the new run line for line).
 
 ## The key release: what is modelled, and where it is in the code
 
@@ -853,7 +854,7 @@ and the second starts from a loss the first shows to be no replay.
 | In the model | In ADR 0042 |
 |---|---|
 | The policy names custodian one's signing key and the measurement its chip must attest | decision 7 |
-| Custodian two asks with a number of its own; custodian one's answer names the policy, itself, who asked and the number, under its signing key and its chip's report at the measurement the policy pins | decision 8, *Lost* |
+| Custodian two asks with a number of its own; custodian one's answer names the policy, itself, who asked and the number, under its signing key and its chip's report at the measurement the policy pins. Custodian two holds it to that signing key, that measurement and its own number, under whatever policy and in whatever place the answer says | decision 8, *Lost* |
 | Custodian one answers in the first stage and is gone in the second | the loss itself |
 
 Abstractions. "For longer than the policy says" is a clock, and a clock is outside the symbolic
@@ -884,6 +885,11 @@ place from being filled. The signing key alone, copied off the machine before it
 nothing: the report is of a chip at the measurement the policy pins, and a machine of that image
 answers under its own key (third row). Without the report the stolen key speaks for the dead
 (fourth). The chips' key alone does not (fifth): the answer is under the custodian's signing key.
+None of it rests on the policy the answer names. That a custodian is there does not depend on
+the policy it is under, and the code takes the answer of a custodian that the operator's next
+policy has reached already, or has not reached yet (`internal/vault/redeal/hearing`); what a
+custodian holds lost, and an offer, are taken under the reader's own policy, as the second
+family has them.
 
 ### Who decides, and which machine comes in
 

@@ -76,11 +76,12 @@ const (
 	//            on by itself — the generation after the one released,
 	//            sealed under the sentinel key and the TEE the operator's
 	//            policy names for the standby. Struct shape unchanged.
-	//   v10 → v11: ADR 0042 added seven kinds of a custodian's log: a
+	//   v10 → v11: ADR 0042 added eight kinds of a custodian's log: a
 	//            share held, a share destroyed, a fault found in what
 	//            it was dealt, a failover that was not completed, a
-	//            custodian held lost, the shares dealt anew, and the
-	//            set of custodians changed. Struct shape unchanged.
+	//            custodian held lost, a custodian held lost no longer,
+	//            the shares dealt anew, and the set of custodians
+	//            changed. Struct shape unchanged.
 	// See docs/doctrine/bootstrap-contracts.md §5 (contract-frozen
 	// discipline), the Stage F.2 / Stage G doctrine notes in
 	// docs/internal/status-journal.md, ADR 0006 (cross-cloud KMS-mediated
@@ -302,6 +303,12 @@ const (
 	// the threshold, by custodians of the set in force, are the
 	// decision to replace it.
 	KindCustodianLost Kind = "CUSTODIAN_LOST"
+	// KindCustodianHeard: this custodian holds another lost no longer —
+	// that one answered it again, or this custodian was started again
+	// and counts the other's silence from its start. It ends the
+	// KindCustodianLost before it of the same custodian: a holding is
+	// of one run, and what it stands on is said in full on the log.
+	KindCustodianHeard Kind = "CUSTODIAN_HEARD"
 	// KindKeySharesRedealt: this custodian dealt its share of each
 	// generation it holds anew to the members of a new set, or checked
 	// and accepted what the dealers sent it. No key is assembled.

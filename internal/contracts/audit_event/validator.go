@@ -51,6 +51,7 @@ var validKinds = map[Kind]struct{}{
 	KindCustodyFault:         {},
 	KindFailoverNotCompleted: {},
 	KindCustodianLost:        {},
+	KindCustodianHeard:       {},
 	KindKeySharesRedealt:     {},
 	KindCustodySetChanged:    {},
 }
