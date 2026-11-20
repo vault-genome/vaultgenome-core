@@ -22,6 +22,13 @@ import (
 // envelope moved to another re-dealing, another generation, another
 // sharing of it, another dealer, another member or another dealing of the
 // same dealer does not open.
+//
+// Whether an envelope opens is the same wherever it is opened: a member
+// that says one does not open is believed, or not, by whoever opens it
+// again with the key the member gives up. So an envelope is under the
+// suite this build writes for the family of its key and under no earlier
+// one of that family — which a process under fips140=only does not open,
+// and another does.
 
 const subShareAADLabel = "vault-genome key-sub-share v1\x00"
 
@@ -94,13 +101,14 @@ func SealSubShare(ss keyshare.SubShare, to PublicKey, c SubShareContext) (Sealed
 	case to.IsZero():
 		return SealedSubShare{}, fmt.Errorf("escrow: no key of member %d to seal a sub-share to", c.Member)
 	}
+	suite := to.Suite().Latest()
 	pt := ss.Bytes()
-	ct, err := to.Suite().Wrap(kms.PurposeEscrowSubShare, pt, to.Bytes(), c.aad())
+	ct, err := suite.Wrap(kms.PurposeEscrowSubShare, pt, to.Bytes(), c.aad())
 	clear(pt)
 	if err != nil {
 		return SealedSubShare{}, fmt.Errorf("escrow: seal the sub-share of dealer %d for member %d: %w", c.Dealer, c.Member, err)
 	}
-	return SealedSubShare{Member: c.Member, Key: KeyTag(to), Suite: string(to.Suite()), Ciphertext: ct}, nil
+	return SealedSubShare{Member: c.Member, Key: KeyTag(to), Suite: string(suite), Ciphertext: ct}, nil
 }
 
 // ErrNotThisKey says that a sub-share's envelope is to another key than
@@ -121,15 +129,16 @@ func (s SealedSubShare) Open(key *PrivateKey, c SubShareContext) (keyshare.SubSh
 	if err := c.validate(); err != nil {
 		return keyshare.SubShare{}, err
 	}
-	switch suite := kms.Suite(s.Suite); {
+	suite := key.Suite().Latest()
+	switch {
 	case s.Member != c.Member:
 		return keyshare.SubShare{}, fmt.Errorf("escrow: the envelope is of a sub-share for member %d, not for member %d", s.Member, c.Member)
 	case s.Key != KeyTag(key.PublicKey()):
 		return keyshare.SubShare{}, fmt.Errorf("%w: %s, and this key is %s", ErrNotThisKey, s.Key, KeyTag(key.PublicKey()))
-	case !suite.SameFamily(key.Suite()):
-		return keyshare.SubShare{}, fmt.Errorf("escrow: the sub-share is under KEM suite %q, the key it is opened with under %q", s.Suite, key.Suite())
+	case kms.Suite(s.Suite) != suite:
+		return keyshare.SubShare{}, fmt.Errorf("escrow: the sub-share is under KEM suite %q; one sealed to the key it is opened with is under %q", s.Suite, suite)
 	}
-	pt, err := kms.Suite(s.Suite).Unwrap(kms.PurposeEscrowSubShare, s.Ciphertext, key.Bytes(), c.aad())
+	pt, err := suite.Unwrap(kms.PurposeEscrowSubShare, s.Ciphertext, key.Bytes(), c.aad())
 	if err != nil {
 		return keyshare.SubShare{}, fmt.Errorf("escrow: open the sub-share of dealer %d for member %d: %w", c.Dealer, c.Member, err)
 	}

@@ -1033,6 +1033,17 @@ Where it does not rest on a standard, said plainly:
   the signatures of their members and not to their reports — the dealer
   checked each when it took the offer —, and nothing that one reader
   could find otherwise than another is held against a dealer.
+- **What one process cannot check.** A process under fips140=only reads
+  no key of the X25519 families, and a build does not know every suite a
+  later one writes. What a process cannot check as another would, it
+  holds against nobody: a dealing that carries an offer under a suite it
+  does not have it refuses, and says nothing of the dealer; and a
+  sub-share's envelope is under the suite a build writes for the family
+  of its key and under no earlier one, so that whether it opens is the
+  same wherever it is opened. Custodians that are to replace one another
+  have to have each other's suites: a dealer seals to a key of the family
+  the policy names for each member, and one that does not have that
+  family deals nothing.
 - **Dead or cut off.** A custodian that the others cannot reach is held
   lost though it lives; when it comes back it finds a set it is not in,
   and its share combines with nothing. A primary that k custodians cannot

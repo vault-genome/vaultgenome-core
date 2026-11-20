@@ -400,6 +400,25 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **What one process cannot check, it holds against nobody** (ADR 0042,
+  decision 8; step 11; `internal/genome/escrow`,
+  `internal/vault/redeal/statement`). Whether a sub-share's envelope
+  opens, and whether a dealing shows its dealer wrong, is the same
+  wherever it is found. An envelope is under the suite this build writes
+  for the family of its key, and under no earlier one of that family: an
+  envelope under the suite of an earlier release opens in one process
+  and not in another under fips140=only, and a member that said, truly,
+  that it does not open would have been shown wrong by whoever opened it
+  again. And a reader of a dealing first finds that its own process can
+  hold an offer of every member to what the policy names for it — verify
+  under that signature suite, read a key of that KEM family — and
+  refuses the dealing otherwise, saying nothing of the dealer: under
+  fips140=only a process reads no key of the X25519 families, and to it
+  an offer of one is no offer, where every other reader finds the
+  dealing right. The tests run in both modes. Nineteen rules of the
+  envelope and sixty-five of a re-dealing's statements have each a break
+  that a test catches — one of them only under fips140=only, where it is
+  run.
 - **An offer is made in one re-dealing, and a dealing carries the
   offers it is dealt by** (ADR 0042, decision 8; step 11;
   `internal/vault/redeal/statement`). A question for an offer names the

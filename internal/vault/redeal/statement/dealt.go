@@ -363,6 +363,20 @@ type Seated struct {
 	Suite kms.Suite
 }
 
+// here says whether this process can hold an offer to what the policy
+// names for that member: verify under its signature suite, and read a key
+// of the family of its escrow key. A process under fips140=only cannot for
+// every suite, and a build does not know every suite a policy may name.
+func (s Seated) here() error {
+	if err := s.Key.Suite.Available(); err != nil {
+		return err
+	}
+	if !s.Suite.Latest().Available() {
+		return fmt.Errorf("statement: this process reads no key under KEM suite %q", s.Suite)
+	}
+	return nil
+}
+
 // DealingCheck is what a reader holds a dealing to: the dealer as the
 // policy names it, the re-dealing the reader takes part in, the threshold
 // of the new sharings — the policy's — and the other members of the new
@@ -397,9 +411,11 @@ func dealerFault(err error) error { return fmt.Errorf("%w: %w", ErrDealerFault, 
 // The reports of the TEEs over the offers are not checked again: the
 // dealer checked each when it took the offer, and a report is checked
 // against its chip maker's certificates as they are at that moment, so
-// that a later reader's finding would be no ground against the dealer. An
-// error that wraps ErrDealerFault says that the dealing shows its dealer
-// wrong.
+// that a later reader's finding would be no ground against the dealer.
+// Nor is anything held against the dealer that this process cannot check
+// as another would: under a suite it does not have, the dealing is
+// refused and shows nothing. An error that wraps ErrDealerFault says that
+// the dealing shows its dealer wrong.
 func ParseDealing(raw []byte, c DealingCheck) (Dealing, error) {
 	var d Dealing
 	if err := decodeWithin(raw, &d, MaxDealingBytes); err != nil {
@@ -408,32 +424,39 @@ func ParseDealing(raw []byte, c DealingCheck) (Dealing, error) {
 	if err := made(&d, c.Check); err != nil {
 		return Dealing{}, err
 	}
-	if err := d.form(); err != nil {
-		return Dealing{}, dealerFault(err)
-	}
 	id := c.Redealing.ID()
 	if d.Redealing.ID() != id {
 		return Dealing{}, fmt.Errorf("statement: the dealing of %s is of another re-dealing than this one", c.From)
+	}
+	others := c.Redealing.others(c.Place)
+	members := make([]Seated, len(others))
+	for i, s := range others {
+		ok := false
+		if c.Members != nil {
+			members[i], ok = c.Members(s.Place)
+		}
+		if !ok {
+			return Dealing{}, fmt.Errorf("statement: the reader does not know what the policy holds the member in place %d to", s.Place)
+		}
+		if err := members[i].here(); err != nil {
+			return Dealing{}, fmt.Errorf("statement: this process cannot hold an offer of the member in place %d to what the policy names for it: %w", s.Place, err)
+		}
+	}
+	if err := d.form(); err != nil {
+		return Dealing{}, dealerFault(err)
 	}
 	for _, g := range d.Generations {
 		if len(g.Fresh) != c.Threshold-1 {
 			return Dealing{}, dealerFault(fmt.Errorf("statement: the dealing of %s by %s carries %d commitments; a sharing of threshold %d takes %d", g.KeyID, c.From, len(g.Fresh), c.Threshold, c.Threshold-1))
 		}
 	}
-	for i, s := range d.Redealing.others(d.Place) {
-		member, ok := Seated{}, false
-		if c.Members != nil {
-			member, ok = c.Members(s.Place)
-		}
-		if !ok {
-			return Dealing{}, fmt.Errorf("statement: the reader does not know what the policy holds the member in place %d to", s.Place)
-		}
+	for i, s := range others {
 		o, _ := peekOffer(d.Offers[i]) // the dealing's form has held it
-		if err := signed(&o, s.ID, member.Key); err != nil {
+		if err := signed(&o, s.ID, members[i].Key); err != nil {
 			return Dealing{}, dealerFault(fmt.Errorf("statement: the offer of %s that the dealing carries: %w", s.ID, err))
 		}
-		if key, _ := o.Key(); !key.Suite().SameFamily(member.Suite) {
-			return Dealing{}, dealerFault(fmt.Errorf("statement: the offer of %s that the dealing carries is of a key under KEM suite %q; its escrow key in the policy is under %q", s.ID, key.Suite(), member.Suite))
+		if key, _ := o.Key(); !key.Suite().SameFamily(members[i].Suite) {
+			return Dealing{}, dealerFault(fmt.Errorf("statement: the offer of %s that the dealing carries is of a key under KEM suite %q; its escrow key in the policy is under %q", s.ID, key.Suite(), members[i].Suite))
 		}
 	}
 	return d, nil

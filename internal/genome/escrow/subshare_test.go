@@ -6,6 +6,7 @@ package escrow
 import (
 	"bytes"
 	"crypto/rand"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -117,6 +118,8 @@ func TestSubShare_AnEnvelopeMovedDoesNotOpen(t *testing.T) {
 		"a byte of it changed":             {func(e *SealedSubShare, _ *SubShareContext) { e.Ciphertext[len(e.Ciphertext)-1] ^= 1 }, "open the sub-share"},
 		"cut short":                        {func(e *SealedSubShare, _ *SubShareContext) { e.Ciphertext = e.Ciphertext[:len(e.Ciphertext)-1] }, "open the sub-share"},
 		"said to be under another suite":   {func(e *SealedSubShare, _ *SubShareContext) { e.Suite = "no-such-suite" }, `the sub-share is under KEM suite "no-such-suite"`},
+		"said to be under the suite of an earlier release": {func(e *SealedSubShare, _ *SubShareContext) { e.Suite = string(earlier(t, key.Suite())) },
+			fmt.Sprintf("one sealed to the key it is opened with is under %q", key.Suite())},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e, c2 := env, at
@@ -170,6 +173,41 @@ func TestSubShare_AnEnvelopeThatHoldsAnotherSubShare(t *testing.T) {
 	require.NoError(t, err)
 	_, err = SealedSubShare{Member: 1, Key: KeyTag(key.PublicKey()), Suite: string(key.Suite()), Ciphertext: ct}.Open(key, at)
 	require.ErrorContains(t, err, "open the sub-share")
+}
+
+// earlier is the suite of an earlier release in the family of a suite this
+// build writes: opened by this build where a document of that release is
+// read, and never written.
+func earlier(t *testing.T, suite kms.Suite) kms.Suite {
+	t.Helper()
+	for _, s := range kms.AllSuites() {
+		if s.ReadOnly() && s.SameFamily(suite) {
+			return s
+		}
+	}
+	t.Fatalf("no earlier suite in the family of %s", suite)
+	return ""
+}
+
+// A key that names the suite of an earlier release — one read from a file
+// of that release — is sealed to under the suite this build writes for its
+// family, and the envelope says that suite: there is one way an envelope
+// to a key is made, whatever the key calls itself.
+func TestSubShare_IsUnderTheSuiteThisBuildWrites(t *testing.T) {
+	r := newRedealing(t)
+	fresh := mustKey(t, writes(t))
+	old, err := NewPrivateKey(earlier(t, fresh.Suite()), fresh.Bytes())
+	require.NoError(t, err)
+	require.NotEqual(t, fresh.Suite(), old.Suite())
+	at := r.where(2, 1)
+	env, err := SealSubShare(r.subs[2][1], old.PublicKey(), at)
+	require.NoError(t, err)
+	require.Equal(t, string(fresh.Suite()), env.Suite)
+	for _, key := range []*PrivateKey{old, fresh} {
+		ss, err := env.Open(key, at)
+		require.NoError(t, err)
+		require.Equal(t, r.subs[2][1].Bytes(), ss.Bytes())
+	}
 }
 
 func TestSubShare_WhatIsNotSealed(t *testing.T) {

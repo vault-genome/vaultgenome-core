@@ -16,6 +16,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 )
@@ -494,6 +495,27 @@ func TestDealing_WhatIsNotADealing(t *testing.T) {
 		"a reader that knows one member only": {func(c *DealingCheck) {
 			c.Members = func(place uint32) (Seated, bool) { s, ok := x.seated(place); return s, ok && place == 1 }
 		}, "the reader does not know what the policy holds the member in place 3 to"},
+		// What this process cannot check as another would is held against
+		// nobody: a policy that names, for a member, a suite this build does
+		// not have.
+		"a member under a KEM suite this process does not read": {func(c *DealingCheck) {
+			c.Members = func(place uint32) (Seated, bool) {
+				s, ok := x.seated(place)
+				if place == 3 {
+					s.Suite = "hpke-of-a-later-build"
+				}
+				return s, ok
+			}
+		}, `this process cannot hold an offer of the member in place 3 to what the policy names for it: statement: this process reads no key under KEM suite "hpke-of-a-later-build"`},
+		"a member under a signature suite this process does not verify": {func(c *DealingCheck) {
+			c.Members = func(place uint32) (Seated, bool) {
+				s, ok := x.seated(place)
+				if place == 1 {
+					s.Key.Suite = "a-later-signature"
+				}
+				return s, ok
+			}
+		}, `unknown signature suite "a-later-signature"`},
 	} {
 		c2 := x.dealing(2)
 		c.change(&c2)
@@ -570,10 +592,14 @@ func TestDealing_ThatShowsItsDealerWrong(t *testing.T) {
 	head := Head{Schema: DealingSchema, PolicySerial: serial, PolicySHA256: x.policy, From: two.id, SigningKey: KeyDigest(two.key.Public()), Place: 2, At: at}
 	next := x.r
 	next.Rank, next.To = 2, []Seat{{1, "reserve-2"}, {2, "custodian-2"}, {3, "custodian-3"}}
-	weaker := kms.SuiteHPKEP384
-	if x.suite.SameFamily(weaker) {
-		weaker = kms.SuiteHPKEX25519
+	// A suite of another family than the rig's, that this process has.
+	var weaker kms.Suite
+	for _, s := range kms.CurrentSuites() {
+		if s.Available() && !s.SameFamily(x.suite) {
+			weaker = s
+		}
 	}
+	require.NotEmpty(t, weaker)
 	for name, c := range map[string]struct {
 		raw    []byte
 		change func(c *DealingCheck)
@@ -598,8 +624,6 @@ func TestDealing_ThatShowsItsDealerWrong(t *testing.T) {
 		"envelopes to another key than the offer it carries": {unruly(t, &Dealing{Head: head, Redealing: x.r, Offers: [][]byte{x.offerOf(1, 2, x.r, thief.PublicKey()), x.offer(3, 2)}, Generations: gens}, two), nil,
 			"sub-share 1 of " + x.kids[0] + " is not for the member in place 1, to the key of its offer"},
 		"no offers at all": {unruly(t, &Dealing{Head: head, Redealing: x.r, Generations: []GenerationDealing{}}, two), nil, "a dealing carries 0 offers"},
-		"a re-dealing that is none": {unruly(t, &Dealing{Head: head, Redealing: Redealing{PolicySerial: serial, PolicySHA256: x.policy, From: x.r.From, To: x.r.To}, Offers: x.offers(2), Generations: []GenerationDealing{}}, two), nil,
-			"a renewal deals to the set that holds the shares"},
 	} {
 		check := x.dealing(2)
 		if c.change != nil {
@@ -619,6 +643,41 @@ func TestDealing_ThatShowsItsDealerWrong(t *testing.T) {
 	_, err = ParseDealing(unruly(t, &Dealing{Head: head, Redealing: x.r, Generations: []GenerationDealing{}}, x.members[3]), x.dealing(2))
 	require.ErrorContains(t, err, "does not verify")
 	require.NotErrorIs(t, err, ErrDealerFault)
+}
+
+// x25519PEM is a public key of the X25519 family as a file holds it (RFC
+// 7748, section 6.1): bytes, which a process under fips140=only can write
+// down and cannot use.
+const x25519PEM = "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VuAyEAhSDwCYkwp1R0i33ctD73Wg2/Og0mOBr066SpjqqbTmo=\n-----END PUBLIC KEY-----\n"
+
+// What a process cannot check as another would, it holds against nobody.
+// The policy names a key of the X25519 family for the machine that comes
+// in, and its offer is of one. A process that has that family takes the
+// dealing. A process under fips140=only does not read such a key: to it
+// the offer is no offer, and it refuses the dealing — and says nothing of
+// the dealer, whom every other reader finds right.
+func TestDealing_WhatAProcessCannotCheckShowsNothing(t *testing.T) {
+	x := newReplacement(t)
+	one, two := x.members[1], x.members[2]
+	offer := &Offer{Head: Head{Schema: OfferSchema, PolicySerial: serial, PolicySHA256: x.policy, From: one.id, SigningKey: KeyDigest(one.key.Public()), Place: 1, At: at},
+		Asked: Asked{To: two.id, Number: bytes.Repeat([]byte{0x55}, NumberSize)}, Redealing: x.r.ID(), KeyPEM: x25519PEM}
+	head := Head{Schema: DealingSchema, PolicySerial: serial, PolicySHA256: x.policy, From: two.id, SigningKey: KeyDigest(two.key.Public()), Place: 2, At: at}
+	raw := unruly(t, &Dealing{Head: head, Redealing: x.r, Offers: [][]byte{unruly(t, offer, one), x.offer(3, 2)}, Generations: []GenerationDealing{}}, two)
+	check := x.dealing(2)
+	check.Members = func(place uint32) (Seated, bool) {
+		s, ok := x.seated(place)
+		if place == 1 {
+			s.Suite = kms.SuiteHPKEX25519
+		}
+		return s, ok
+	}
+	_, err := ParseDealing(raw, check)
+	if crypto.FIPSOnly() {
+		require.ErrorContains(t, err, "this process cannot hold an offer of the member in place 1 to what the policy names for it")
+		require.NotErrorIs(t, err, ErrDealerFault)
+		return
+	}
+	require.NoError(t, err)
 }
 
 func TestAcceptance_WhatIsNotAnAcceptance(t *testing.T) {
@@ -860,6 +919,7 @@ func TestRedealing_StatementsAMakerDoesNotMake(t *testing.T) {
 	}{
 		"a dealing under another policy than its re-dealing's": {&Dealing{Head: head(DealingSchema), Redealing: other, Offers: x.offers(2), Generations: []GenerationDealing{}}, "a dealing is under the policy of its re-dealing"},
 		"a dealing under the schema of an acceptance":          {&Dealing{Head: head(AcceptanceSchema), Redealing: x.r, Offers: x.offers(2), Generations: []GenerationDealing{}}, `schema "vault-genome/custody-acceptance/v1", want "vault-genome/custody-dealing/v1"`},
+		"a dealing of a re-dealing that is none":               {&Dealing{Head: head(DealingSchema), Redealing: Redealing{PolicySerial: serial, PolicySHA256: x.policy, From: x.r.From, To: x.r.To}, Offers: x.offers(2), Generations: []GenerationDealing{}}, "a renewal deals to the set that holds the shares"},
 		"an acceptance of a re-dealing named by no digest":     {&Acceptance{Head: head(AcceptanceSchema), Redealing: "the first", Dealings: refs}, "an acceptance names its re-dealing by a digest"},
 		"an acceptance under the schema of a dealing":          {&Acceptance{Head: head(DealingSchema), Redealing: x.r.ID(), Dealings: refs}, `schema "vault-genome/custody-dealing/v1", want "vault-genome/custody-acceptance/v1"`},
 		"an acceptance of a dealer of no place":                {&Acceptance{Head: head(AcceptanceSchema), Redealing: x.r.ID(), Dealings: []DealingRef{{0, refs[0].SHA256}, refs[1]}}, "named by dealer and digest"},
