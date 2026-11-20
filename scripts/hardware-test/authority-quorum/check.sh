@@ -583,6 +583,10 @@ for i in left:
     rep = load(c + "report.json")
     say(rep.get("status") == "restored" and (rep.get("genome") or {}).get("generation") == 2 and not (rep.get("custody") or {}).get("stepped_back"),
         "the report of custodian %d: generation 2 restored, and no step back" % i, "the report of custodian %d does not say generation 2 restored with no step back" % i)
+    rpo = (rep.get("timing") or {}).get("rpo_seconds")
+    say(isinstance(rpo, (int, float)) and rpo >= 0,
+        "the report of custodian %d counts what the restored state does not hold from the last word of the sentinel as it came to know it: sealed %.1f s before that word" % (i, rpo or 0),
+        "the report of custodian %d does not count what the restored state does not hold from the word generation 2 was sealed before (rpo_seconds %s)" % (i, rpo))
 # The path: what it kept, and when.
 path = lines("standby/path.jsonl")
 words = [e for e in path if e.get("a_word_by_digest")]
