@@ -133,11 +133,13 @@ admitted() {
 }
 # names_an_account: the files of the record, three at most, that carry what
 # names a cloud account — an AWS account number where a message or an ARN
-# gives one, or the path of an Azure subscription. A machine's own agents
-# print such things on its console, and a record names no account
-# (clouds.sh takes the number out of the console EC2 keeps).
+# gives one, an IAM unique ID (a user's, a role's, an access key's: the
+# account number is read out of it), or the path of an Azure subscription.
+# A machine's own agents print such things on its console, and a record
+# names no account (clouds.sh takes the number out of the console EC2
+# keeps).
 names_an_account() {
-  grep -rIlE '[Aa]ccount[^0-9]{0,24}[0-9]{12}([^0-9]|$)|arn:aws[a-z-]*:[a-z0-9-]*:[a-z0-9-]*:[0-9]{12}:|/subscriptions/[0-9a-f]{8}-[0-9a-f]{4}-' "$EVIDENCE" 2>/dev/null \
+  grep -rIlE '[Aa]ccount[^0-9]{0,24}[0-9]{12}([^0-9]|$)|arn:aws[a-z-]*:[a-z0-9-]*:[a-z0-9-]*:[0-9]{12}:|(^|[^A-Za-z0-9])(ABIA|ACCA|AGPA|AIDA|AIPA|AKIA|ANPA|ANVA|APKA|AROA|ASCA|ASIA)[A-Z0-9]{16,}([^A-Za-z0-9]|$)|/subscriptions/[0-9a-f]{8}-[0-9a-f]{4}-' "$EVIDENCE" 2>/dev/null \
     | sed "s|^$EVIDENCE/||" | head -3 | tr '\n' ' '
 }
 
