@@ -24,9 +24,11 @@
 //   - It accuses: an envelope does not open, or a sub-share does not
 //     check. It gives up the key it offered that dealer, and whoever reads
 //     the dealing and the accusation finds who is wrong
-//     (statement.Dispute).
-//   - It records that the dealing shows its dealer wrong by itself
-//     (statement.ErrDealerFault), or names for a generation another
+//     (statement.Dispute). The dealing is kept apart from those it took.
+//   - It records that the dealing shows its dealer wrong: by itself
+//     (statement.ErrDealerFault); together with another dealing of that
+//     dealer which this machine keeps — a custodian deals its share of a
+//     generation once —; or because it names for a generation another
 //     sharing than the one this machine holds under the sentinel's record.
 //   - It takes nothing and says why: the dealing is not its dealer's, or
 //     could not be checked here and now; it is dealt by an offer whose key
@@ -109,10 +111,12 @@ type FaultPayload struct {
 	Wrong        uint32 `json:"wrong"`
 	WrongMachine string `json:"wrong_machine"`
 	AsDealer     bool   `json:"as_dealer"`
-	// Dealing is the digest of the dealing, and Accusation that of the
-	// accusation when there is one.
+	// Dealing is the digest of the dealing, Accusation that of the
+	// accusation when there is one, and With that of the earlier dealing of
+	// the same dealer when it is the two together that show it wrong.
 	Dealing    string    `json:"dealing"`
 	Accusation string    `json:"accusation,omitempty"`
+	With       string    `json:"with,omitempty"`
 	Reason     string    `json:"reason"`
 	FoundAt    time.Time `json:"found_at"`
 }
@@ -149,9 +153,11 @@ type Outcome struct {
 	// every member: a sub-share did not open, or did not check. It is
 	// kept, and on the log.
 	Accusation []byte
-	// Fault says that the dealing shows its dealer wrong by itself, or
+	// Fault says that the dealing shows its dealer wrong — by itself,
+	// with an earlier dealing of the same dealer, whose digest is With, or
 	// against the sentinel's record this machine holds; it is on the log.
 	Fault error
+	With  string
 }
 
 // Taken says whether the dealing was taken: kept, with every sub-share for
@@ -176,9 +182,13 @@ func dealer(raw []byte) (uint32, error) {
 
 // Dealt is what this machine does with a dealing as it came. An error
 // says that it took nothing and nobody is shown wrong; the Outcome
-// otherwise says which of the three it came to. A dealing that comes again
-// comes to what it came to before, and to nothing more: no second record,
-// and no second accusation.
+// otherwise says which of the three it came to.
+//
+// A dealing that comes again comes to what it came to before, and to
+// nothing more: a dealing this machine took is taken, whatever came after
+// it; one it accused gives the accusation it keeps; one that showed a
+// fault shows the fault that is on the log. What a dealing came to lies
+// with it where it is kept, and is not asked of the dealing again.
 func (m Member) Dealt(raw []byte) (Outcome, error) {
 	place, err := dealer(raw)
 	if err != nil {
@@ -193,6 +203,24 @@ func (m Member) Dealt(raw []byte) (Outcome, error) {
 		return Outcome{}, fmt.Errorf("replace: a dealing of place %d, where no other machine of this re-dealing deals to this one", place)
 	}
 	out := Outcome{Dealer: place, Digest: statement.Digest(raw)}
+	taken, err := m.Kept.Said(kept.Dealing)
+	if err != nil {
+		return Outcome{}, err
+	}
+	refused, err := m.Kept.Said(kept.Refused)
+	if err != nil {
+		return Outcome{}, err
+	}
+	if has(taken, out.Digest) {
+		return out, nil
+	}
+	if has(refused, out.Digest) {
+		if before, known, err := m.before(out); err != nil || known {
+			return before, err
+		}
+		// Kept as what shows a fault, and a restart fell before the fault
+		// was on the log: it is found again below, and put there.
+	}
 	d, err := statement.ParseDealing(raw, statement.DealingCheck{Check: check, Redealing: m.Redealing, Threshold: m.Threshold, Members: m.seated})
 	switch {
 	case errors.Is(err, statement.ErrDealerFault):
@@ -201,18 +229,24 @@ func (m Member) Dealt(raw []byte) (Outcome, error) {
 	case err != nil:
 		return Outcome{}, err
 	}
+	// A custodian deals its share of a generation once: this dealing and
+	// another of the same dealer that this machine keeps — one it took, or
+	// one it did not — may together show the dealer wrong.
+	for _, s := range append(taken, refused...) {
+		was, err := statement.ReadDealing(s.Raw)
+		if err != nil || s.Digest == out.Digest {
+			continue
+		}
+		if err := statement.Twice(was, d); errors.Is(err, statement.ErrDealerFault) {
+			out.Fault, out.With = err, s.Digest
+			return out, m.fault(out, raw, nil)
+		}
+	}
 	_, offered, _ := d.Offer(m.Place)
 	tag := escrow.KeyTag(offered)
 	key, err := m.Kept.Offered(place, tag)
 	switch {
-	case errors.Is(err, kept.ErrSpent):
-		// The key is destroyed. When it was for this dealing — joined, or
-		// given up in the accusation of it — the dealing came before.
-		if before, known, err := m.before(out, tag); err != nil || known {
-			return before, err
-		}
-		return Outcome{}, fmt.Errorf("%w: %w", ErrNotMine, err)
-	case errors.Is(err, kept.ErrNotOffered):
+	case errors.Is(err, kept.ErrNotOffered) || errors.Is(err, kept.ErrSpent):
 		return Outcome{}, fmt.Errorf("%w: %w", ErrNotMine, err)
 	case err != nil:
 		return Outcome{}, err
@@ -258,23 +292,22 @@ func (m Member) Dealt(raw []byte) (Outcome, error) {
 	return out, nil
 }
 
-// before says what a dealing came to when it came before and the key
-// offered for it is destroyed: taken, when the dealing is kept and the key
-// was destroyed because what it opened is joined; accused, when this
-// machine keeps its accusation of that dealing. Otherwise the dealing is
-// not known: another dealing by an offer that is spent.
-func (m Member) before(out Outcome, tag string) (Outcome, bool, error) {
-	dealings, err := m.Kept.Said(kept.Dealing)
-	if err != nil {
-		return Outcome{}, false, err
+// has says whether a statement is among those kept: by its digest, which
+// is of its bytes.
+func has(said []kept.Statement, digest string) bool {
+	for _, s := range said {
+		if s.Digest == digest {
+			return true
+		}
 	}
-	held := false
-	for _, s := range dealings {
-		held = held || (s.Place == out.Dealer && s.Digest == out.Digest)
-	}
-	if !held {
-		return Outcome{}, false, nil
-	}
+	return false
+}
+
+// before says what a dealing that this machine did not take came to when
+// it came before: the accusation this machine keeps of it, or the fault
+// that is on the log. Neither: a restart fell between the keeping and the
+// record.
+func (m Member) before(out Outcome) (Outcome, bool, error) {
 	accusations, err := m.Kept.Said(kept.Accusation)
 	if err != nil {
 		return Outcome{}, false, err
@@ -286,16 +319,17 @@ func (m Member) before(out Outcome, tag string) (Outcome, bool, error) {
 			return out, true, nil
 		}
 	}
-	spent, err := m.Kept.Spent(out.Dealer)
-	if err != nil {
-		return Outcome{}, false, err
-	}
-	for _, k := range spent {
-		if k.Key == tag && k.Why == kept.WhyJoined {
-			return out, true, nil
+	known := false
+	err = m.Journal(func(events []audit_event.AuditEvent, _ func(audit_event.Kind, []byte) error) error {
+		for _, e := range events {
+			var have FaultPayload
+			if e.Kind == audit_event.KindCustodyFault && json.Unmarshal(e.Payload, &have) == nil && have.Dealing == out.Digest {
+				out.Fault, out.With, known = errors.New(have.Reason), have.With, true
+			}
 		}
-	}
-	return Outcome{}, false, nil
+		return nil
+	})
+	return out, known, err
 }
 
 // accuse makes this machine's accusation of the dealer, keeps the dealing
@@ -309,7 +343,7 @@ func (m Member) accuse(out Outcome, raw []byte, tag string, key *escrow.PrivateK
 	if err != nil {
 		return Outcome{}, err
 	}
-	if _, err := m.Kept.Put(kept.Dealing, out.Dealer, raw); err != nil {
+	if _, err := m.Kept.Put(kept.Refused, out.Dealer, raw); err != nil {
 		return Outcome{}, err
 	}
 	if _, err := m.Kept.Put(kept.Accusation, m.Place, accusation); err != nil {
@@ -385,12 +419,12 @@ func seat(r statement.Redealing, place uint32) bool {
 // when the dealing comes again.
 func (m Member) fault(out Outcome, dealing, accusation []byte) error {
 	if dealing != nil {
-		if _, err := m.Kept.Put(kept.Dealing, out.Dealer, dealing); err != nil {
+		if _, err := m.Kept.Put(kept.Refused, out.Dealer, dealing); err != nil {
 			return err
 		}
 	}
 	p := FaultPayload{PolicySerial: m.Redealing.PolicySerial, PolicySHA256: m.Redealing.PolicySHA256, Index: m.Place, Redealing: m.Redealing.ID(),
-		Wrong: out.Dealer, WrongMachine: m.Redealing.To[out.Dealer-1].ID, AsDealer: true, Dealing: out.Digest, Reason: out.Fault.Error(), FoundAt: m.Clock.Now().UTC()}
+		Wrong: out.Dealer, WrongMachine: m.Redealing.To[out.Dealer-1].ID, AsDealer: true, Dealing: out.Digest, With: out.With, Reason: out.Fault.Error(), FoundAt: m.Clock.Now().UTC()}
 	if accusation != nil {
 		p.Accusation = statement.Digest(accusation)
 	}

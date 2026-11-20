@@ -99,7 +99,7 @@ const (
 var (
 	idRE     = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	tagRE    = regexp.MustCompile(`^[0-9a-f]{16}$`)
-	saidRE   = regexp.MustCompile(`^(dealing|acceptance|in-force|accusation)-([0-9]{3})-([0-9a-f]{64})\.json$`)
+	saidRE   = regexp.MustCompile(`^(dealing|refused|acceptance|in-force|accusation)-([0-9]{3})-([0-9a-f]{64})\.json$`)
 	spentRE  = regexp.MustCompile(`^offer-([0-9]{3})-([0-9a-f]{16})\.spent\.json$`)
 	ownRE    = regexp.MustCompile(`^own-([0-9a-f]{64})\.json$`)
 	shareRE  = regexp.MustCompile(`^share-([0-9]{20})-([0-9a-f]{16})\.json$`)
@@ -126,9 +126,15 @@ var (
 // Kind is the kind of a statement kept as it came.
 type Kind string
 
-// The kinds of statements a re-dealing's directory holds.
+// The kinds of statements a re-dealing's directory holds. A dealing is
+// kept as one of two: Dealing when the machine took it — every sub-share
+// for it opened and checked, or the dealing is its own —, Refused when the
+// machine keeps it as what shows a fault, or as what it accused. What a
+// dealing came to is then on the disk with it, and a restart does not ask
+// again.
 const (
 	Dealing    Kind = "dealing"
+	Refused    Kind = "refused"
 	Acceptance Kind = "acceptance"
 	InForce    Kind = "in-force"
 	Accusation Kind = "accusation"
@@ -136,7 +142,7 @@ const (
 
 func (k Kind) limit() int {
 	switch k {
-	case Dealing, Acceptance:
+	case Dealing, Refused, Acceptance:
 		return statement.MaxDealingBytes
 	case InForce, Accusation:
 		return statement.MaxBytes

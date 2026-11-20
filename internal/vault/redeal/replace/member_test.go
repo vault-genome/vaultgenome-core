@@ -12,6 +12,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -82,6 +83,9 @@ type rig struct {
 	// other, by member and dealer.
 	offered map[[2]uint32]*escrow.PrivateKey
 	n       byte
+	// only are the generations a dealer deals, by their order; all of them
+	// when it is nil.
+	only []int
 }
 
 func newRig(t *testing.T) *rig {
@@ -201,6 +205,9 @@ func (x *rig) deals(dealer uint32, mine []byte, to escrow.PublicKey, spoil func(
 	}
 	var gens []statement.GenerationDealing
 	for g := range x.kids {
+		if x.only != nil && !slices.Contains(x.only, g) {
+			continue
+		}
 		subs, dealing, err := keyshare.Deal(x.shares[g][dealer], x.old[g], 2, []uint32{1, 2, 3}, rand.Reader)
 		require.NoError(x.t, err)
 		gd := statement.GenerationDealing{KeyID: x.kids[g], Sharing: x.old[g].ID(), Fresh: dealing.Fresh}
@@ -270,7 +277,7 @@ func (x *rig) faults() []FaultPayload {
 func TestMember_TakesWhatItIsDealt(t *testing.T) {
 	x := newRig(t)
 	m := x.member()
-	keys := map[uint32]escrow.PublicKey{}
+	keys, dealings := map[uint32]escrow.PublicKey{}, map[uint32][]byte{}
 	for _, dealer := range []uint32{2, 3} {
 		offer, key := x.offerOf(m, dealer)
 		again, same := x.offerOf(m, dealer)
@@ -278,6 +285,7 @@ func TestMember_TakesWhatItIsDealt(t *testing.T) {
 		require.NotEqual(t, offer, again)
 		keys[dealer] = key
 		dealing := x.deals(dealer, offer, key, nil)
+		dealings[dealer] = dealing
 		// The machine is started again between the offer and the dealing.
 		m = x.member()
 		out, err := m.Dealt(dealing)
@@ -290,21 +298,17 @@ func TestMember_TakesWhatItIsDealt(t *testing.T) {
 	}
 	require.False(t, keys[2].Equal(keys[3]))
 	// What custodian 3 dealt is joined, and the key that opened it is
-	// destroyed: the dealing, as it comes again, is the one that was taken.
-	// Another dealing by the same offer is none this machine takes.
-	offer3, key3 := x.offerOf(m, 3)
-	second := x.deals(3, offer3, key3, nil)
-	out3, err := m.Dealt(second)
+	// destroyed: the dealing, as it comes again, is the one that was taken —
+	// what it came to lies with it, and is not asked of it again.
+	require.NoError(t, m.Kept.Spend(3, escrow.KeyTag(keys[3]), kept.WhyJoined, x.clock.Now()))
+	m = x.member()
+	again3, err := m.Dealt(dealings[3])
 	require.NoError(t, err)
-	require.NoError(t, m.Kept.Spend(3, escrow.KeyTag(key3), kept.WhyJoined, x.clock.Now()))
-	again3, err := m.Dealt(second)
-	require.NoError(t, err)
-	require.Equal(t, out3, again3)
-	_, err = m.Dealt(x.deals(3, offer3, key3, nil))
-	require.ErrorIs(t, err, ErrNotMine)
+	require.Equal(t, Outcome{Dealer: 3, Digest: statement.Digest(dealings[3])}, again3)
 	said := x.kept(m, kept.Dealing)
-	require.Len(t, said, 3)
-	require.Equal(t, []uint32{2, 3, 3}, []uint32{said[0].Place, said[1].Place, said[2].Place})
+	require.Len(t, said, 2)
+	require.Equal(t, []uint32{2, 3}, []uint32{said[0].Place, said[1].Place})
+	require.Empty(t, x.kept(m, kept.Refused))
 	require.Empty(t, x.log)
 	require.Empty(t, x.kept(m, kept.Accusation))
 	_, err = m.Kept.Offered(2, escrow.KeyTag(keys[2]))
@@ -356,9 +360,9 @@ func TestMember_AccusesTheDealerOfWhatDoesNotCheck(t *testing.T) {
 			return func(gens []statement.GenerationDealing, where func(int, keyshare.Dealing) escrow.SubShareContext) {
 				subs, _, err := keyshare.Deal(x.shares[1][2], x.old[1], 2, []uint32{1, 2, 3}, rand.Reader)
 				require.NoError(x.t, err)
-				env, err := escrow.SealSubShare(subs[0], to, where(1, keyshare.Dealing{Dealer: 2, Fresh: gens[1].Fresh}))
+				env, err := escrow.SealSubShare(subs[0], to, where(1, keyshare.Dealing{Dealer: 2, Fresh: gens[0].Fresh}))
 				require.NoError(x.t, err)
-				gens[1].SubShares[0] = env
+				gens[0].SubShares[0] = env
 			}
 		}, "the sub-share of "},
 	} {
@@ -367,6 +371,8 @@ func TestMember_AccusesTheDealerOfWhatDoesNotCheck(t *testing.T) {
 			m := x.member()
 			offer, key := x.offerOf(m, 2)
 			tag := escrow.KeyTag(key)
+			// The dealer deals the later of its two generations first.
+			x.only = []int{1}
 			dealing := x.deals(2, offer, key, c.spoil(x, key))
 			x.clock.Step(time.Minute)
 			out, err := m.Dealt(dealing)
@@ -375,8 +381,10 @@ func TestMember_AccusesTheDealerOfWhatDoesNotCheck(t *testing.T) {
 			require.NotNil(t, out.Accusation)
 			require.NoError(t, out.Fault)
 
-			// Kept, both; the key destroyed; one record of it.
-			require.Len(t, x.kept(m, kept.Dealing), 1)
+			// Kept, both — the dealing apart from those it took —; the key
+			// destroyed; one record of it.
+			require.Empty(t, x.kept(m, kept.Dealing))
+			require.Len(t, x.kept(m, kept.Refused), 1)
 			accusations := x.kept(m, kept.Accusation)
 			require.Len(t, accusations, 1)
 			require.Equal(t, out.Accusation, accusations[0].Raw)
@@ -404,39 +412,57 @@ func TestMember_AccusesTheDealerOfWhatDoesNotCheck(t *testing.T) {
 			require.Equal(t, statement.Verdict{Place: 2, ID: "custodian-2", Dealer: true, Reason: v.Reason}, v)
 
 			// The key it gave up is offered no more, and what is dealt by the
-			// offer of it again is nothing this machine takes.
+			// offer of it again — the dealer's other generation — is nothing
+			// this machine takes.
 			m = x.member()
 			_, next := x.offerOf(m, 2)
 			require.False(t, next.Equal(key))
+			x.only = []int{0}
 			_, err = m.Dealt(x.deals(2, offer, key, nil))
 			require.ErrorIs(t, err, ErrNotMine)
+			require.ErrorIs(t, err, kept.ErrSpent)
 			// The dealing it accused comes again: it comes to the same
 			// accusation, and to nothing more.
 			same, err := m.Dealt(dealing)
 			require.NoError(t, err)
 			require.Equal(t, out, same)
 			require.Len(t, x.kept(m, kept.Accusation), 1)
-			// The dealer deals again by the new offer, and rightly; that
-			// dealing is taken, joined, and — as it comes again — the one
-			// that was taken: the accusation of the other dealing is not of
-			// it, and nor is what another member accused it of.
+			// The dealer deals its other generation by the new offer, and
+			// rightly: that dealing is taken. What another member accuses
+			// the accused dealing of is that member's, and not this
+			// machine's accusation.
 			offer2, _ := x.offerOf(m, 2)
 			right := x.deals(2, offer2, next, nil)
 			took, err := m.Dealt(right)
 			require.NoError(t, err)
 			require.True(t, took.Taken())
-			require.NoError(t, m.Kept.Spend(2, escrow.KeyTag(next), kept.WhyJoined, x.clock.Now()))
-			theirs, err := json.Marshal(statement.Accusation{Dealer: 2, Dealing: statement.Digest(right)})
+			// And the generation it was accused of, dealt again: a custodian
+			// deals a generation once, and the second dealing of it shows the
+			// dealer wrong with the first, right as it may be in itself.
+			x.only = []int{1}
+			dup := x.deals(2, offer2, next, nil)
+			twice, err := m.Dealt(dup)
+			require.NoError(t, err)
+			require.ErrorIs(t, twice.Fault, statement.ErrDealerFault)
+			require.Equal(t, statement.Digest(dealing), twice.With)
+			require.Len(t, x.faults(), 2)
+			// That dealing comes again: it comes to its fault, and to no
+			// accusation — not the one this machine made of the other
+			// dealing, and not one another member made of this.
+			theirs, err := json.Marshal(statement.Accusation{Dealer: 2, Dealing: statement.Digest(dup)})
 			require.NoError(t, err)
 			_, err = m.Kept.Put(kept.Accusation, 3, theirs)
 			require.NoError(t, err)
-			came, err := m.Dealt(right)
+			came, err := m.Dealt(dup)
 			require.NoError(t, err)
-			require.Equal(t, took, came)
+			require.Nil(t, came.Accusation)
+			require.Equal(t, twice.Fault.Error(), came.Fault.Error())
+			require.Equal(t, twice.With, came.With)
+			require.Len(t, x.faults(), 2)
 			again, err := m.Resume()
 			require.NoError(t, err)
 			require.Equal(t, [][]byte{out.Accusation}, again, "the accusation is sent again after a restart")
-			require.Len(t, x.log, 1, "and what was finished is not done twice")
+			require.Len(t, x.log, 2, "and what was finished is not done twice")
 		})
 	}
 }
@@ -548,9 +574,10 @@ func TestMember_RecordsADealingThatShowsItsDealerWrong(t *testing.T) {
 		require.Equal(t, FaultPayload{PolicySerial: serial, PolicySHA256: x.policy, Index: 1, Redealing: x.r.ID(), Wrong: 2, WrongMachine: "custodian-2", AsDealer: true,
 			Dealing: statement.Digest(c.dealing), FoundAt: start}, faults[0], name)
 		found := false
-		for _, s := range x.kept(m, kept.Dealing) {
+		for _, s := range x.kept(m, kept.Refused) {
 			found = found || s.Digest == statement.Digest(c.dealing)
 		}
+		require.Empty(t, x.kept(m, kept.Dealing), name)
 		require.True(t, found, name)
 		require.Empty(t, x.kept(m, kept.Accusation), name)
 		_, err = m.Kept.Offered(2, escrow.KeyTag(key))
@@ -577,23 +604,25 @@ func TestMember_RecordsADealingThatShowsItsDealerWrong(t *testing.T) {
 		require.NoError(t, err)
 	}
 	require.Len(t, x.faults(), 2)
-	// A dealing kept as what shows its dealer wrong was not taken: when the
-	// key offered for it is destroyed — the re-dealing is over for this
-	// machine —, the dealing, as it comes again to a member that would hold
-	// it to the right threshold, is none it takes.
-	require.NoError(t, m.Kept.Spend(2, escrow.KeyTag(key), kept.WhyOver, x.clock.Now()))
-	_, err := x.member().Dealt(good)
-	require.ErrorIs(t, err, ErrNotMine)
-	// Nor when another key offered that dealer was destroyed because what
-	// it opened is joined: that was another dealing.
-	later := x.member()
-	offer2, key2 := x.offerOf(later, 2)
-	took, err := later.Dealt(x.deals(2, offer2, key2, nil))
+	// A dealing kept as what shows its dealer wrong was not taken, and is
+	// not taken later: it comes to the fault that is on the log, whatever
+	// the member that reads it again would hold it to.
+	same, err := x.member().Dealt(good)
 	require.NoError(t, err)
-	require.True(t, took.Taken())
-	require.NoError(t, later.Kept.Spend(2, escrow.KeyTag(key2), kept.WhyJoined, x.clock.Now()))
-	_, err = later.Dealt(good)
-	require.ErrorIs(t, err, ErrNotMine)
+	require.ErrorContains(t, same.Fault, "a sharing of threshold 3 takes 2")
+	require.Len(t, x.faults(), 2)
+	// What the machine kept is lost, and its log is not: the dealing comes
+	// again, shows the fault again, and the fault is on the log as it was —
+	// once.
+	bare := *x
+	bare.dir = filepath.Join(t.TempDir(), "kept-anew")
+	anew := bare.member()
+	anew.Threshold = 3
+	found, err := anew.Dealt(good)
+	require.NoError(t, err)
+	require.ErrorIs(t, found.Fault, statement.ErrDealerFault)
+	require.Len(t, bare.faults(), 2)
+	require.Len(t, bare.kept(anew, kept.Refused), 1)
 	// The log does not take the record: the act says so, and is done again.
 	y := *x
 	y.dir = filepath.Join(t.TempDir(), "another")
@@ -611,6 +640,77 @@ func TestMember_RecordsADealingThatShowsItsDealerWrong(t *testing.T) {
 	require.NoError(t, err)
 	require.Error(t, out.Fault)
 	require.Len(t, x.log, 1)
+}
+
+// A custodian deals its share of a generation once in a re-dealing. A
+// dealer with many generations deals them in several dealings, and a
+// member takes each; a second dealing of a generation it has dealt shows
+// the dealer wrong together with the first, and is kept beside it.
+func TestMember_RecordsAGenerationDealtTwice(t *testing.T) {
+	x := newRig(t)
+	m := x.member()
+	offer, key := x.offerOf(m, 2)
+	var first, second []byte
+	for g, raw := range []*[]byte{&first, &second} {
+		x.only = []int{g}
+		*raw = x.deals(2, offer, key, nil)
+		out, err := m.Dealt(*raw)
+		require.NoError(t, err)
+		require.True(t, out.Taken(), "a dealing of another generation, by the same offer")
+	}
+	require.Len(t, x.kept(m, kept.Dealing), 2)
+	require.Empty(t, x.log)
+	// What lies among the dealings it keeps and cannot be read as one is no
+	// dealing to hold another to.
+	_, err := m.Kept.Put(kept.Dealing, 2, []byte("what is no dealing"))
+	require.NoError(t, err)
+
+	x.only = []int{1}
+	anew := x.deals(2, offer, key, nil)
+	x.clock.Step(time.Minute)
+	out, err := m.Dealt(anew)
+	require.NoError(t, err)
+	require.False(t, out.Taken())
+	require.Nil(t, out.Accusation)
+	require.ErrorIs(t, out.Fault, statement.ErrDealerFault)
+	require.ErrorContains(t, out.Fault, "custodian-2 deals its share of "+x.kids[1]+" in two dealings of one re-dealing")
+	require.Equal(t, statement.Digest(second), out.With)
+	faults := x.faults()
+	require.Len(t, faults, 1)
+	require.Equal(t, FaultPayload{PolicySerial: serial, PolicySHA256: x.policy, Index: 1, Redealing: x.r.ID(), Wrong: 2, WrongMachine: "custodian-2", AsDealer: true,
+		Dealing: statement.Digest(anew), With: statement.Digest(second), Reason: out.Fault.Error(), FoundAt: start.Add(time.Minute)}, faults[0])
+	require.Len(t, x.kept(m, kept.Dealing), 3, "what it took is as it was")
+	refused := x.kept(m, kept.Refused)
+	require.Len(t, refused, 1, "the second dealing of the generation is kept, apart")
+	require.Equal(t, statement.Digest(anew), refused[0].Digest)
+	_, err = m.Kept.Offered(2, escrow.KeyTag(key))
+	require.NoError(t, err, "no key is given up for it")
+	// Whoever reads the two finds the same.
+	check := statement.DealingCheck{Check: x.check(2), Redealing: x.r, Threshold: 2, Members: m.seated}
+	require.ErrorIs(t, check.Twice(second, anew), statement.ErrDealerFault)
+	require.NoError(t, check.Twice(first, anew))
+
+	// It comes again, and after a restart: the same, once. And what was
+	// taken is as it was.
+	for _, again := range []Member{m, x.member()} {
+		same, err := again.Dealt(anew)
+		require.NoError(t, err)
+		require.Equal(t, out.Fault.Error(), same.Fault.Error())
+		require.Len(t, x.faults(), 1)
+		for _, taken := range [][]byte{first, second} {
+			was, err := again.Dealt(taken)
+			require.NoError(t, err)
+			require.True(t, was.Taken())
+		}
+	}
+	// The other dealer deals the same generations, as it must: that is no
+	// second dealing of anybody's.
+	x.only = nil
+	offer3, key3 := x.offerOf(m, 3)
+	out, err = m.Dealt(x.deals(3, offer3, key3, nil))
+	require.NoError(t, err)
+	require.True(t, out.Taken())
+	require.Len(t, x.faults(), 1)
 }
 
 // What a member takes nothing of, with nobody shown wrong and nothing
@@ -671,6 +771,7 @@ func TestMember_WhatItTakesNothingOf(t *testing.T) {
 		}
 		require.Equal(t, Outcome{}, out, name)
 		require.Empty(t, x.kept(m, kept.Dealing), name)
+		require.Empty(t, x.kept(m, kept.Refused), name)
 		require.Empty(t, x.kept(m, kept.Accusation), name)
 		require.Empty(t, x.log, name)
 		_, err = m.Kept.Offered(2, escrow.KeyTag(key))
@@ -687,6 +788,7 @@ func TestMember_WhatItTakesNothingOf(t *testing.T) {
 	_, err := mute.Dealt(spoiled)
 	require.ErrorContains(t, err, "the key does not sign")
 	require.Empty(t, x.kept(mute, kept.Dealing))
+	require.Empty(t, x.kept(mute, kept.Refused))
 	require.Empty(t, x.kept(mute, kept.Accusation))
 	require.Empty(t, x.log)
 	_, err = mute.Kept.Offered(2, escrow.KeyTag(key))

@@ -400,6 +400,28 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **A generation dealt twice shows its dealer wrong** (ADR 0042,
+  decision 8; step 11; `internal/vault/redeal/statement`,
+  `internal/vault/redeal/kept`, `internal/vault/redeal/replace`). A
+  custodian deals its share of a generation once in a re-dealing; a
+  dealer with more generations than one dealing holds deals them in
+  several, each generation in one. Two dealings of one dealer that both
+  deal a generation — or both say that it deals none — show the dealer
+  wrong together, whichever of them a member took (`statement.Twice`;
+  `DealingCheck.Twice` for whoever reads the two as they came). A member
+  holds every dealing that comes to those of the same dealer it keeps,
+  and records the second with the first it names; what it took before is
+  as it was. For that, what a dealing came to lies with it where it is
+  kept: the dealings a machine took, and those it keeps as what shows a
+  fault or as what it accused, are kept apart (`kept.Refused`). A
+  dealing that was taken is taken when it comes again, whatever came
+  after it, and is read again without being verified again
+  (`statement.ReadDealing`): a report of a TEE is checked against its
+  chip maker's certificates as they are at that moment. A fault that is
+  on the log and whose dealing the machine no longer keeps is not put
+  there twice. Seventy-six rules of a re-dealing's statements,
+  seventy-four of the store and fifty-five of a member's acts have each
+  a break that a test catches.
 - **A member of a re-dealing: the key it offers, and what it does with
   a dealing** (ADR 0042, decision 8; step 11;
   `internal/vault/redeal/replace`). The first acts of a machine in a

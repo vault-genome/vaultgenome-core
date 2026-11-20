@@ -466,6 +466,9 @@ func TestSaid_IsKeptAsItCame(t *testing.T) {
 	require.NoError(t, err)
 	_, err = k.Put(Acceptance, 1, []byte("an acceptance"))
 	require.NoError(t, err)
+	// A dealing the machine did not take is kept apart from those it took.
+	_, err = k.Put(Refused, 2, []byte("a dealing that shows a fault"))
+	require.NoError(t, err)
 	_, err = k.Put(InForce, 3, []byte("a record in force"))
 	require.NoError(t, err)
 	_, err = k.Put(Accusation, 1, []byte("an accusation"))
@@ -480,7 +483,7 @@ func TestSaid_IsKeptAsItCame(t *testing.T) {
 		want[0], want[1] = want[1], want[0]
 	}
 	require.Equal(t, want, said)
-	for kind, raw := range map[Kind]string{Acceptance: "an acceptance", InForce: "a record in force", Accusation: "an accusation"} {
+	for kind, raw := range map[Kind]string{Acceptance: "an acceptance", InForce: "a record in force", Accusation: "an accusation", Refused: "a dealing that shows a fault"} {
 		said, err := k.Said(kind)
 		require.NoError(t, err)
 		require.Len(t, said, 1)
@@ -497,13 +500,14 @@ func TestSaid_IsKeptAsItCame(t *testing.T) {
 		raw   []byte
 		says  string
 	}{
-		"of no kind the store keeps":       {"offer", 2, two, `a statement of kind "offer" is not kept`},
-		"that says nothing":                {Dealing, 2, nil, "a statement of 0 bytes"},
-		"a record in force too long":       {InForce, 2, bytes.Repeat([]byte(" "), statement.MaxBytes+1), `one of kind "in-force" is 1 to 65536`},
-		"an accusation too long":           {Accusation, 2, bytes.Repeat([]byte(" "), statement.MaxBytes+1), `one of kind "accusation" is 1 to 65536`},
-		"a dealing too long":               {Dealing, 2, bytes.Repeat([]byte(" "), statement.MaxDealingBytes+1), `one of kind "dealing" is 1 to 4194304`},
-		"of a machine in no place":         {Dealing, 0, two, "a statement of the machine in place 0"},
-		"of a machine in a place past all": {Acceptance, 256, two, "a statement of the machine in place 256"},
+		"of no kind the store keeps":          {"offer", 2, two, `a statement of kind "offer" is not kept`},
+		"that says nothing":                   {Dealing, 2, nil, "a statement of 0 bytes"},
+		"a record in force too long":          {InForce, 2, bytes.Repeat([]byte(" "), statement.MaxBytes+1), `one of kind "in-force" is 1 to 65536`},
+		"an accusation too long":              {Accusation, 2, bytes.Repeat([]byte(" "), statement.MaxBytes+1), `one of kind "accusation" is 1 to 65536`},
+		"a dealing too long":                  {Dealing, 2, bytes.Repeat([]byte(" "), statement.MaxDealingBytes+1), `one of kind "dealing" is 1 to 4194304`},
+		"a dealing it did not take, too long": {Refused, 2, bytes.Repeat([]byte(" "), statement.MaxDealingBytes+1), `one of kind "refused" is 1 to 4194304`},
+		"of a machine in no place":            {Dealing, 0, two, "a statement of the machine in place 0"},
+		"of a machine in a place past all":    {Acceptance, 256, two, "a statement of the machine in place 256"},
 	} {
 		_, err := k.Put(c.kind, c.place, c.raw)
 		require.ErrorContains(t, err, c.says, name)

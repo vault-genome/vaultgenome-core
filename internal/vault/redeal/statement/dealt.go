@@ -462,6 +462,65 @@ func ParseDealing(raw []byte, c DealingCheck) (Dealing, error) {
 	return d, nil
 }
 
+// ReadDealing decodes a dealing that its reader has taken before
+// (ParseDealing) and kept: nothing of it is verified again. A report of a
+// TEE is checked against its chip maker's certificates as they are at the
+// moment of the check, and what a machine took when it came is not to be
+// lost to it because it reads it again later.
+func ReadDealing(raw []byte) (Dealing, error) {
+	var d Dealing
+	if err := decodeWithin(raw, &d, MaxDealingBytes); err != nil {
+		return Dealing{}, err
+	}
+	return d, d.form()
+}
+
+// Twice holds two dealings of one dealer in one re-dealing to the rule
+// that a custodian deals its share of a generation once (decision 8). Each
+// is one the caller has taken as that dealer's, and they are two: not the
+// same statement. When both deal a generation — or both say that the
+// dealer deals none — the two together show the dealer wrong, whichever of
+// them a member took: the error wraps ErrDealerFault. Two that deal
+// different generations show nothing.
+func Twice(a, b Dealing) error {
+	switch {
+	case a.From != b.From || a.Place != b.Place || a.Redealing.ID() != b.Redealing.ID():
+		return errors.New("statement: the two dealings are not of one dealer in one re-dealing")
+	case len(a.Generations) == 0 && len(b.Generations) == 0:
+		return dealerFault(fmt.Errorf("statement: %s says in two dealings of one re-dealing that it deals no generation", a.From))
+	}
+	dealt := map[string]bool{}
+	for _, g := range a.Generations {
+		dealt[g.KeyID] = true
+	}
+	for _, g := range b.Generations {
+		if dealt[g.KeyID] {
+			return dealerFault(fmt.Errorf("statement: %s deals its share of %s in two dealings of one re-dealing", a.From, g.KeyID))
+		}
+	}
+	return nil
+}
+
+// Twice takes two dealings as they came as that dealer's, in that
+// re-dealing (ParseDealing), and holds them to the rule that a custodian
+// deals its share of a generation once. The same statement twice shows
+// nothing. An error that wraps ErrDealerFault says that one of them, or
+// the two together, show the dealer wrong.
+func (c DealingCheck) Twice(a, b []byte) error {
+	first, err := ParseDealing(a, c)
+	if err != nil {
+		return err
+	}
+	second, err := ParseDealing(b, c)
+	if err != nil {
+		return err
+	}
+	if Digest(a) == Digest(b) {
+		return nil
+	}
+	return Twice(first, second)
+}
+
 // Offer returns the offer the dealing carries of the member in a place,
 // with its key.
 func (d Dealing) Offer(place uint32) (Offer, escrow.PublicKey, bool) {

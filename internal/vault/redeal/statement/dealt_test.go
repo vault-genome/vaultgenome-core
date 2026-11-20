@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -649,6 +650,88 @@ func TestDealing_ThatShowsItsDealerWrong(t *testing.T) {
 	_, err = ParseDealing(unruly(t, &Dealing{Head: head, Redealing: x.r, Generations: []GenerationDealing{}}, x.members[3]), x.dealing(2))
 	require.ErrorContains(t, err, "does not verify")
 	require.NotErrorIs(t, err, ErrDealerFault)
+}
+
+// A custodian deals its share of a generation once in a re-dealing. Two
+// dealings of one dealer that both deal a generation show it wrong
+// together, whichever of them a member took; so do two that both say it
+// deals none. Two that deal different generations are the way a dealer
+// with many generations deals them.
+func TestDealing_TwiceIsTheDealersFault(t *testing.T) {
+	x := newReplacement(t)
+	gens, _ := x.dealt(2)
+	anew, _ := x.dealt(2)
+	two := x.members[2].maker()
+	deal := func(gens []GenerationDealing, at time.Time) []byte {
+		raw, err := two.Deal(x.r, x.offers(2), gens, at)
+		require.NoError(t, err)
+		return raw
+	}
+	both, older, newer, none := deal(gens, at), deal(gens[:1], at), deal(anew[1:], at), deal(nil, at)
+	check := x.dealing(2)
+	for name, c := range map[string]struct {
+		a, b []byte
+		says string
+	}{
+		"a generation dealt in one dealing, and dealt anew in another": {both, newer, "custodian-2 deals its share of " + x.kids[1] + " in two dealings of one re-dealing"},
+		"the same, the other way round":                                {newer, both, "custodian-2 deals its share of " + x.kids[1] + " in two dealings of one re-dealing"},
+		"a generation dealt alone, and with another":                   {older, both, "custodian-2 deals its share of " + x.kids[0] + " in two dealings of one re-dealing"},
+		"the same generations in a dealing made at another moment":     {both, deal(gens, at.Add(time.Second)), "custodian-2 deals its share of " + x.kids[0]},
+		"no generation, said twice":                                    {none, deal(nil, at.Add(time.Second)), "custodian-2 says in two dealings of one re-dealing that it deals no generation"},
+	} {
+		err := check.Twice(c.a, c.b)
+		require.ErrorContains(t, err, c.says, name)
+		require.ErrorIs(t, err, ErrDealerFault, name)
+	}
+	for name, pair := range map[string][2][]byte{
+		"one dealing, as it came twice":            {both, both},
+		"the dealing of no generation, twice":      {none, none},
+		"two dealings of different generations":    {older, newer},
+		"a dealing of none, and one of some later": {none, newer},
+	} {
+		require.NoError(t, check.Twice(pair[0], pair[1]), name)
+	}
+	// What is not that dealer's shows nothing of it, with whatever it is
+	// paired; and the dealings of two dealers are no pair.
+	gens3, _ := x.dealt(3)
+	other, err := x.members[3].maker().Deal(x.r, x.offers(3), gens3, at)
+	require.NoError(t, err)
+	forged := again(t, newer, x.members[3].key, func(map[string]any) {})
+	for name, pair := range map[string][2][]byte{"the dealing of another dealer": {both, other}, "the same, the other way round": {other, newer}, "what is no dealing": {both, []byte("{")},
+		"a dealing of the same generation that another signed in the dealer's name": {both, forged}, "the same, the other way round, again": {forged, both}} {
+		err := check.Twice(pair[0], pair[1])
+		require.Error(t, err, name)
+		require.NotErrorIs(t, err, ErrDealerFault, name)
+	}
+	a, err := ParseDealing(both, check)
+	require.NoError(t, err)
+	b, err := ParseDealing(other, x.dealing(3))
+	require.NoError(t, err)
+	require.ErrorContains(t, Twice(a, b), "the two dealings are not of one dealer in one re-dealing")
+	next := x.r
+	next.Rank, next.To = 2, []Seat{{1, "reserve-2"}, {2, "custodian-2"}, {3, "custodian-3"}}
+	elsewhere := a
+	elsewhere.Redealing = next
+	require.ErrorContains(t, Twice(a, elsewhere), "the two dealings are not of one dealer in one re-dealing")
+	// One that shows the dealer wrong by itself does so in a pair.
+	wrong := check
+	wrong.Threshold = 3
+	require.ErrorIs(t, wrong.Twice(older, newer), ErrDealerFault)
+
+	// A dealing its reader took and kept is read again as it is, and not
+	// verified again: with a verifier whose chip maker no longer answers for
+	// it, it is the dealing that was taken.
+	read, err := ReadDealing(both)
+	require.NoError(t, err)
+	require.Equal(t, a, read)
+	_, err = ReadDealing([]byte("{"))
+	require.ErrorContains(t, err, "decode")
+	_, err = ReadDealing(bytes.Repeat([]byte(" "), MaxDealingBytes+1))
+	require.ErrorContains(t, err, "a statement is at most 4194304")
+	unformed := unruly(t, &Dealing{Head: Head{Schema: DealingSchema, PolicySerial: serial, PolicySHA256: x.policy, From: "custodian-2", SigningKey: KeyDigest(x.members[2].key.Public()), Place: 2, At: at},
+		Redealing: x.r, Generations: []GenerationDealing{}}, x.members[2])
+	_, err = ReadDealing(unformed)
+	require.ErrorContains(t, err, "a dealing carries 0 offers")
 }
 
 // x25519PEM is a public key of the X25519 family as a file holds it (RFC
