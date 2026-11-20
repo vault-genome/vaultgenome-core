@@ -102,7 +102,7 @@
 # VG_ZONES_P (europe-west3).
 # Cost: two n2d-standard-8 and three n2d-standard-2 SEV-SNP VMs for about
 # an hour, 22 vCPUs in all and at most 10 N2D vCPUs in a region; in three
-# clouds one n2d-standard-2, one m6a.large, one Standard_DC2as_v5 and one
+# clouds one n2d-standard-2, one m6a.large, one Standard_DC4as_v5 and one
 # e2-small in place of the three (see README.md).
 set -euo pipefail
 

@@ -68,7 +68,7 @@ clouds, on three families of chip a policy can pin (ADR 0042, decision 7):
 | **A**, **B** | Compute Engine | `gcp-sev-snp` | as above |
 | **R1** | Compute Engine, in the primary's region | `gcp-sev-snp-vtpm` | the chip, and the boot its vTPM measured (ADR 0037) |
 | **R2** | EC2 (`m6a.large`, `us-east-2`) | `aws-sev-snp` | the chip under the provider's VLEK (ADR 0038) |
-| **R3** | Azure (`Standard_DC2as_v5`, `westeurope`) | `azure-sev-snp` | the chip, and the boot its vTPM measured |
+| **R3** | Azure (`Standard_DC4as_v5`, `westeurope`) | `azure-sev-snp` | the chip, and the boot its vTPM measured |
 | the postman | Compute Engine, a plain `e2-small` | none | [`postman.sh`](postman.sh): it holds no key |
 
 One custodian, and no more, stands on a family whose sealing key is not
@@ -497,11 +497,17 @@ estimate from the machines' hours and the traffic, not a bill.
 
 In three clouds: the two `n2d-standard-8`, one `n2d-standard-2` and one
 `e2-small` on Compute Engine, one `m6a.large` on EC2 and one
-`Standard_DC2as_v5` on Azure — 18 N2D vCPUs, and two vCPUs in each of the
-other two accounts — for the same hour and some minutes more: the two
+`Standard_DC4as_v5` on Azure — 18 N2D vCPUs, two vCPUs on EC2 and four on
+Azure — for the same hour and some minutes more: the two
 custodians outside Compute Engine, the postman and R1 are brought up
 first, and the two large machines are booted once the release's verifier
 has admitted the chips of all three custodians. It needs
 `aws` and `az` signed in beside `gcloud`, an EC2 region that offers
 SEV-SNP (`VG_AWS_REGION`), and DCasv5 quota where the Azure machine goes
-(`VG_AZURE_LOCATION`).
+(`VG_AZURE_LOCATION`). Which host a machine is placed on is the cloud's to
+choose: one whose chip firmware is below AMD's floor is refused by the
+admission, the run ends within minutes with the verifier's reason, and
+the next run is placed anew. The Azure machine's size (`VG_AZURE_SIZE`)
+is the one the deploy kit's records were made on; on 2026-11-20 four
+machines of the size below it, in two regions, each stood on a host under
+that floor.

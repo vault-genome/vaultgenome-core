@@ -42,7 +42,13 @@
 AWS_REGION="${VG_AWS_REGION:-us-east-2}"
 AWS_TYPE="${VG_AWS_TYPE:-m6a.large}"
 AZ_LOCATION="${VG_AZURE_LOCATION:-westeurope}"
-AZ_SIZE="${VG_AZURE_SIZE:-Standard_DC2as_v5}"
+# Which host a machine is placed on is Azure's to choose, and the
+# admission refuses one whose chip firmware is below AMD's floor (lib.sh,
+# admit; ADR 0033). The size is the one the deploy kit's records were made
+# on (../azure-deploy): on 2026-11-20 four machines of the size below it,
+# Standard_DC2as_v5, in two regions, each stood on a host under that
+# floor, and the two of this size did not.
+AZ_SIZE="${VG_AZURE_SIZE:-Standard_DC4as_v5}"
 AZ_IMAGE="${VG_AZURE_IMAGE:-Canonical:ubuntu-24_04-lts:cvm:latest}"
 AZ_ADMIN=vg
 ZONES_P="${VG_ZONES_P:-europe-west3-a,europe-west3-b,europe-west3-c}"
