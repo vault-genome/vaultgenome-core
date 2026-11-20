@@ -21,7 +21,7 @@
 #
 #   AWS     one instance and one security group
 #   Azure   one resource group — a virtual machine and what one comes with
-#   Google  one machine more, and one firewall rule more
+#   Google  one machine more, and two firewall rules more
 #
 # The workstation speaks to R2 and R3 through their clouds' APIs alone. The
 # ssh between the postman and them is under keys made here for the run:
@@ -33,7 +33,11 @@
 #
 #   R2, R3 port 22     from the postman's address
 #   R2, R3 port 8444   from the primary's and the standby's addresses: a
-#                      sentinel asks a custodian for its word there
+#                      sentinel asks a custodian for its word there; and
+#                      from the addresses of the two other custodians: the
+#                      custodians ask each other whether they are there
+#   R1 port 8444       from the same addresses — the policy names for it
+#                      the one address all of them reach
 #   the standby 8443   from the addresses of the three custodians
 #
 # shellcheck shell=bash
@@ -54,7 +58,7 @@ AZ_ADMIN=vg
 ZONES_P="${VG_ZONES_P:-europe-west3-a,europe-west3-b,europe-west3-c}"
 POSTMAN="vg-aq-postman-$LOW"
 AZ_RG="vg-aq-$LOW"
-AWS_ID=""; AWS_SG=""; CREATED_AZ=0; CREATED_RULE_IN=0
+AWS_ID=""; AWS_SG=""; CREATED_AZ=0; CREATED_RULE_IN=0; CREATED_RULE_R=0
 R2_IP=""; R3_IP=""
 
 # afar_keys: the keys of the path between the postman and the two
@@ -143,20 +147,25 @@ afar_ssh() {
   log "   ssh to $(custodian 2) and $(custodian 3): from the postman at $p, and from nowhere else"
 }
 
-# afar_words: a sentinel reaches the two custodians for their words — the
-# primary's, and the standby's own once it goes on — and the three
-# custodians reach the standby.
+# afar_words: a sentinel reaches the three custodians for their words —
+# the primary's, and the standby's own once it goes on; each custodian
+# reaches the two others, to ask whether they are there; and the three
+# custodians reach the standby. A custodian is reached at the address the
+# policy names for it, the same from everywhere.
 afar_words() {
   local a b r1
   a="$(ext_ip "$PRIMARY")"; b="$(ext_ip "$STANDBY")"; r1="$(ext_ip "$(custodian 1)")"
   aws ec2 authorize-security-group-ingress --region "$AWS_REGION" --group-id "$AWS_SG" \
-    --ip-permissions "IpProtocol=tcp,FromPort=8444,ToPort=8444,IpRanges=[{CidrIp=$a/32},{CidrIp=$b/32}]" >/dev/null
+    --ip-permissions "IpProtocol=tcp,FromPort=8444,ToPort=8444,IpRanges=[{CidrIp=$a/32},{CidrIp=$b/32},{CidrIp=$r1/32},{CidrIp=$R3_IP/32}]" >/dev/null
   az network nsg rule create -g "$AZ_RG" --nsg-name "$(nsg)" -n custodian-word --priority 1010 --direction Inbound --access Allow --protocol Tcp \
-    --source-address-prefixes "$a/32" "$b/32" --destination-port-ranges 8444 -o none
+    --source-address-prefixes "$a/32" "$b/32" "$r1/32" "$R2_IP/32" --destination-port-ranges 8444 -o none
   gcloud compute firewall-rules create "$RULE-in" --project "$PROJECT" --network default --direction INGRESS --action allow \
     --rules tcp:8443 --source-ranges "$r1/32,$R2_IP/32,$R3_IP/32" --target-tags "$TAG-b" >/dev/null
   CREATED_RULE_IN=1
-  log "   port 8444 of $(custodian 2) and $(custodian 3): from the primary ($a) and the standby ($b); port 8443 of the standby: from the three custodians ($r1, $R2_IP, $R3_IP) (rule $RULE-in)"
+  gcloud compute firewall-rules create "$RULE-r" --project "$PROJECT" --network default --direction INGRESS --action allow \
+    --rules tcp:8444 --source-ranges "$a/32,$b/32,$R2_IP/32,$R3_IP/32" --target-tags "$TAG-r" >/dev/null
+  CREATED_RULE_R=1
+  log "   port 8444 of each custodian: from the primary ($a), the standby ($b) and the two other custodians ($r1, $R2_IP, $R3_IP; rule $RULE-r for $(custodian 1)); port 8443 of the standby: from the three custodians (rule $RULE-in)"
 }
 
 # afar_machines: the lines of machines.txt for what stands outside Compute Engine's SEV-SNP machines
@@ -208,6 +217,7 @@ afar_down() {
   [ -z "$AWS_SG" ] || aws ec2 delete-security-group --region "$AWS_REGION" --group-id "$AWS_SG" >/dev/null 2>>"$BUILD/cleanup.err"
   [ "$CREATED_AZ" != 1 ] || az group delete -n "$AZ_RG" --yes >/dev/null 2>>"$BUILD/cleanup.err"
   [ "$CREATED_RULE_IN" != 1 ] || gcloud compute firewall-rules delete "$RULE-in" --project "$PROJECT" --quiet >/dev/null 2>>"$BUILD/cleanup.err"
+  [ "$CREATED_RULE_R" != 1 ] || gcloud compute firewall-rules delete "$RULE-r" --project "$PROJECT" --quiet >/dev/null 2>>"$BUILD/cleanup.err"
 }
 
 # afar_left: what of the run still stands outside Compute Engine's
@@ -221,6 +231,6 @@ afar_left() {
   [ -z "$out" ] || echo "$out"
   out="$(az group exists -n "$AZ_RG" 2>/dev/null)" || out="azure-not-read"
   case "$out" in false) ;; true) echo "azure-resource-group:$AZ_RG" ;; *) echo "azure-not-read" ;; esac
-  out="$(gcloud compute firewall-rules list --project "$PROJECT" --filter="name=$RULE-in" --format='value(name)' 2>/dev/null)" || out="gcp-rule-not-read"
+  out="$(gcloud compute firewall-rules list --project "$PROJECT" --filter="name=$RULE-in OR name=$RULE-r" --format='value(name)' 2>/dev/null)" || out="gcp-rule-not-read"
   [ -z "$out" ] || echo "$out"
 }

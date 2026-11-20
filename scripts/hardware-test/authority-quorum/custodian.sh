@@ -117,6 +117,10 @@ if [ -z "${VG_WHERE:-}" ]; then
   . /root/common.sh
   attr vg-lib > /root/lib.sh; LIB=/root/lib.sh
   VG_ADDR=$(md network-interfaces/0/ip)
+  # With custodians in other clouds this one is asked from outside the
+  # run's network as well — the custodians ask each other — and the policy
+  # names one address for it: the one all of them reach.
+  [ "$(attr vg-layout)" != three-clouds ] || VG_ADDR=$(md network-interfaces/0/access-configs/0/external-ip)
   VG_PORTS="9443 9080 9081 8444"
 else
   LIB="$(cd "$(dirname "$0")" && pwd)/lib.sh"
@@ -269,6 +273,9 @@ c = json.load(open(H + "/sagvd-base.json"))
 custody = {"keys_dir": H + "/share-keys", "listen_address": ("0.0.0.0:" if cloud else "127.0.0.1:") + os.environ["WORD_PORT"]}
 if cloud:
     custody["tls"] = {"enabled": True, "server_cert": H + "/word.crt", "server_key": H + "/word.key"}
+    # The other custodians answer under certificates of their own: this
+    # one verifies their endpoints under what the operator gathered.
+    custody["peer_ca"] = H + "/word-cas.pem"
 c["crosscloud"] = {"enabled": True, "policy_version": "quorum-policy-v1", "audit_log_path": H + "/xcc-audit.db",
     "operator_stop": {"kid": "operator-1", "public_key_path": H + "/operator.pem", "list_path": H + "/stop.json"},
     "key_escrow_path": H + "/escrow.sealed", "custody": custody,
@@ -306,6 +313,12 @@ await handoff/operator/anchors.json "$VG_H/anchors.json" 60 || { echo "no anchor
 chains "$VG_H/anchors.json"
 verifiers_file "$VG_H/anchors.json" "$VG_H/verifiers.json"
 cp "$VG_H/anchors.json" "$OUT/anchors.json"; cp "$VG_H/verifiers.json" "$OUT/verifiers.json"
+if [ "$VG_WHERE" = cloud ]; then
+  # And the certificates the custodians answer under, each its own: what
+  # this one verifies the endpoints of the others with when it asks them.
+  await handoff/operator/word-cas.pem "$VG_H/word-cas.pem" 60 || { echo "no certificates of the custodians from the operator"; false; }
+  cp "$VG_H/word-cas.pem" "$OUT/word-cas.pem"
+fi
 
 step "this custodian's copy of the outbox: records and shares, and no bundle"
 # Where the standby goes on, its own outbox comes the same way, once
@@ -345,19 +358,40 @@ note "first word: seq=$(json "$OUT/word-first.json" 'd["seq"]') held=$(json "$OU
 put_str "progress/$LEG-answers" "$WORD_URL"
 
 # What this custodian has on its record so far, for whoever runs the kit:
-# shares held, keys destroyed, the newest generation of its copy.
+# shares held, keys destroyed, the newest generation of its copy, and which
+# custodians it holds lost now — a holding its log has not ended.
 progress() {
   "$VG_BIN/acpctl" audit query --audit "$VG_H/xcc-audit.db" --limit 0 --json > "$VG_H/progress.jsonl" 2>/dev/null || return 0
   python3 - "$VG_H/progress.jsonl" "$COPY" > "$VG_H/progress.txt" <<'PY' || return 0
 import json, os, re, sys
-kinds = [json.loads(l)["kind"] for l in open(sys.argv[1]) if l.strip()]
+events = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
+kinds = [e["kind"] for e in events]
 gens = sorted(int(m.group(1)) for m in (re.match(r"gen-(\d+)\.seal\.json$", n) for n in os.listdir(sys.argv[2])) if m)
-print("held=%d destroyed=%d faults=%d continued=%d records=%s" % (kinds.count("KEY_SHARE_HELD"), kinds.count("KEY_SHARE_DESTROYED"), kinds.count("CUSTODY_FAULT"), kinds.count("CHAIN_CONTINUED"), ",".join(map(str, gens))))
+lost = []
+for e in events:
+    subject = (e.get("payload") or {}).get("subject")
+    if e["kind"] == "CUSTODIAN_LOST" and subject not in lost:
+        lost.append(subject)
+    elif e["kind"] == "CUSTODIAN_HEARD" and subject in lost:
+        lost.remove(subject)
+print("held=%d destroyed=%d faults=%d continued=%d records=%s holds_lost=%s" % (kinds.count("KEY_SHARE_HELD"), kinds.count("KEY_SHARE_DESTROYED"), kinds.count("CUSTODY_FAULT"), kinds.count("CHAIN_CONTINUED"), ",".join(map(str, gens)), ",".join(map(str, sorted(lost))) or "none"))
 PY
   put "$VG_H/progress.txt" "progress/$LEG.txt" 2>/dev/null || true
 }
+# holds_lost <index>...: by its own log, this custodian holds each of them
+# lost now.
+holds_lost() {
+  local i now
+  now=",$(sed -n 's/.* holds_lost=\([0-9,]*\).*/\1/p' "$VG_H/progress.txt" 2>/dev/null),"
+  [ "$#" -gt 0 ] || return 1
+  for i in "$@"; do case "$now" in *",$i,"*) ;; *) return 1 ;; esac; done
+}
 
 LOSE=no; TRIMMED=no; CONTINUED=no; STOPPED=no
+# What this custodian hears of the others (ADR 0042, decision 8): whether
+# it has said that it hears the two of them, and whether its own log says
+# that it holds lost the custodian that was lost with the primary.
+HEARS=no; HOLDS=no
 # The run of the sentinel armed again: whether this custodian has been
 # killed and started again.
 AGAIN=no
@@ -422,6 +456,25 @@ for _ in $(seq 1 36000); do
   fi
   kill -0 "$FAILOVER" 2>/dev/null || break
   progress
+  if [ "$HEARS" = no ] && [ "$(said_in_log '"msg":"this custodian hears a custodian"')" -ge 2 ]; then
+    # Each of the two others has answered a question of this custodian's:
+    # under its own key, under its chip's report, to this one's number.
+    HEARS=yes
+    note "heard the two other custodians by $(date -u +%H:%M:%SZ): $(grep '"msg":"this custodian hears a custodian"' "$VG_H/failover.log" | sed -n 's/.*"of":\([0-9]*\).*/custodian \1/p' | sort -u | tr '\n' ' ')"
+    put_str "progress/$LEG-hears" "the two others"
+  fi
+  if [ "$HOLDS" = no ] && [ -s "$VG_H/lost-list" ] && ! grep -qw "$VG_INDEX" "$VG_H/lost-list"; then
+    # A custodian was lost with the primary, and this one is not it. When
+    # its own log says that it holds that custodian lost, it says so to
+    # whoever runs the kit: by the record, not by the clock.
+    read -r LOST_ONES < "$VG_H/lost-list" || true
+    # shellcheck disable=SC2086  # a list of indices
+    if holds_lost ${LOST_ONES:-}; then
+      HOLDS=yes
+      note "holds custodian(s) $LOST_ONES lost at $(date -u +%H:%M:%SZ), by its own log: $(cat "$VG_H/progress.txt" 2>/dev/null)"
+      put_str "progress/$LEG-holds-lost" "$LOST_ONES"
+    fi
+  fi
   if { [ "$VG_MODE" = alone ] || [ "$VG_MODE" = word ]; } && is_away "$VG_INDEX" && [ "$BACK" = no ] && get handoff/away "$VG_H/away"; then
     if [ "$VG_MODE" = word ]; then
       # Its copy of the outbox takes nothing more, to the end of the run:

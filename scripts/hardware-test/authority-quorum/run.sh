@@ -183,6 +183,12 @@ QUARANTINE=""; QSEC=0; QMARGIN=45
 # again from its start (ADR 0042, step 9g).
 TRIGGER=silence; [ "$MODE" != restart ] || TRIGGER=report
 GRACE=60s; [ "$MODE" != rearmed ] || GRACE=180s
+# How long a custodian goes without an answer of another before it holds it
+# lost (ADR 0042, decision 8): two minutes here. A custodian asks each of
+# the others every sixth of that. It is longer than the silence of the
+# heartbeat that is a trigger, so the loss of a custodian with the primary
+# is recorded after the failover it falls into, and not before it.
+LOST_AFTER=120s
 # In those two runs the primary is not lost: its sentinel is.
 SENTINEL_ONLY=no; case "$MODE" in restart|rearmed) SENTINEL_ONLY=yes ;; esac
 ALL=("$PRIMARY" "$STANDBY" "$(custodian 1)" "$(custodian 2)" "$(custodian 3)")
@@ -241,7 +247,7 @@ cleanup() {
     sleep 15
   done
   if [ "$LAYOUT" = three-clouds ]; then
-    echo "instances of this run left on Compute Engine after cleanup: ${left:-none}; firewall rules: ${rule_left:-none}; outside Compute Engine's machines (the EC2 instance and its security group, the Azure resource group, the second rule): ${afar:-none} at $(now)" | tee "$EVIDENCE/vms-deleted.txt" >> "$RUNLOG"
+    echo "instances of this run left on Compute Engine after cleanup: ${left:-none}; firewall rules: ${rule_left:-none}; outside Compute Engine's machines (the EC2 instance and its security group, the Azure resource group, the two rules more): ${afar:-none} at $(now)" | tee "$EVIDENCE/vms-deleted.txt" >> "$RUNLOG"
   else
     echo "instances of this run left after cleanup: ${left:-none}; firewall rules: ${rule_left:-none} at $(now)" | tee "$EVIDENCE/vms-deleted.txt" >> "$RUNLOG"
   fi
@@ -364,6 +370,9 @@ boot() {
   # With custodians in other clouds the standby is reached from outside the
   # run's network: a tag of its own, for that one rule (clouds.sh).
   if [ "$LAYOUT" = three-clouds ] && [ "$name" = "$STANDBY" ]; then tags="$TAG,$TAG-b"; fi
+  # And the custodian on Compute Engine is asked by the two custodians in
+  # the other clouds, as it asks them: a tag of its own for that rule.
+  if [ "$LAYOUT" = three-clouds ] && [ "$name" = "$(custodian 1)" ]; then tags="$TAG,$TAG-r"; fi
   for round in $(seq 1 10); do
     again=0
     for z in "$@"; do
@@ -467,7 +476,8 @@ if [ "$LAYOUT" = three-clouds ]; then
     afar_machines
     echo "bucket=gs://$BUCKET location=$BUCKET_REGION (deleted with the run)"
     echo "firewall=$RULE tcp:8443,tcp:8444 among the machines tagged $TAG (deleted with the run)"
-    echo "firewall=$RULE-in tcp:8443 to the standby from the three custodians (deleted with the run)"; } > "$EVIDENCE/machines.txt"
+    echo "firewall=$RULE-in tcp:8443 to the standby from the three custodians (deleted with the run)"
+    echo "firewall=$RULE-r tcp:8444 to custodian 1 from the primary, the standby and the two other custodians (deleted with the run)"; } > "$EVIDENCE/machines.txt"
 else
   log "== 3. boot the five machines (SEV-SNP): R1 where the primary will be, R2, R3 and B each in a region of its own, then A"
   # shellcheck disable=SC2086  # the zone lists are split into words on purpose
@@ -522,7 +532,7 @@ fetch handoff/primary/sentinel-arm.json "$OP/in/primary/sentinel-arm.json"
 # A custodian on Compute Engine's family with a vTPM is held, in the
 # anchors, to an instance of this project.
 [ "$LAYOUT" != three-clouds ] || export VG_GCE_PROJECT="$PROJECT"
-bash "$HERE/operator.sh" policy "$OP" "$BUILD/host/acpctl" gcp-sev-snp EXACT 30s "$LIFE" "$QUARANTINE" "$TRIGGER" "$GRACE"
+bash "$HERE/operator.sh" policy "$OP" "$BUILD/host/acpctl" gcp-sev-snp EXACT 30s "$LIFE" "$QUARANTINE" "$TRIGGER" "$GRACE" "$LOST_AFTER"
 put "$OP/word-cas.pem" handoff/operator/word-cas.pem
 # The anchors first: a machine that has the policy finds them there.
 put "$OP/anchors.json" handoff/operator/anchors.json
@@ -531,6 +541,10 @@ mkdir -p "$EVIDENCE/operator" && cp "$OP/failover.json" "$OP/failover-verify.txt
 
 log "== 5. three generations, each sealed in shares and held by the three custodians (up to 60 min)"
 for i in 1 2 3; do wait_obj "progress/custodian-$i-answers" 20 "custodian $i to answer for its word"; done
+# Each custodian asks the two others, and takes their answers: nothing is
+# sealed, and nobody is lost, before all three have said so.
+for i in 1 2 3; do wait_obj "progress/custodian-$i-hears" 10 "custodian $i to hear the two other custodians"; done
+log "   the three custodians hear each other: each has had, of each of the two others, an answer under that custodian's key and its chip"
 say handoff/proceed-0 go
 wait_obj progress/primary-generation-0 40 "generation 0 sealed and held"
 say handoff/proceed-1 go
@@ -660,6 +674,13 @@ if [ "$MODE" = quorum ] || [ "$MODE" = follows ]; then
   # The standby also holds what it trained to the whole recipe: a replay of every step.
   wait_obj progress/standby-went-on 60 "the standby to have gone on"
   for i in $LEFT; do log "   custodian $i: $(said "$i")"; done
+  if [ -n "$LOST_WITH" ]; then
+    # The custodian that was lost with the primary has answered nobody
+    # since: each of the two that are left records, by itself, that it
+    # holds it lost — once its failover has let its log go.
+    for i in $LEFT; do wait_obj "progress/custodian-$i-holds-lost" 15 "custodian $i to record that it holds custodian(s) $LOST_WITH lost"; done
+    log "   custodians $LEFT each hold custodian(s) $LOST_WITH lost, by their own logs (the policy: after $LOST_AFTER without an answer)"
+  fi
   say handoff/wrap-up now
   for i in $LEFT; do wait_obj "out/custodian-$i/DONE" 10 "custodian $i to finish"; done
 elif [ "$MODE" = alone ]; then

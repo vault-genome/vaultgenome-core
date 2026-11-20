@@ -14,7 +14,7 @@
 #       Transport only: what a custodian releases, and to whom, rests on
 #       signatures and on the chips' reports, not on these.
 #
-#   operator.sh policy <dir> <acpctl> <tee kind> <gate> <silence> [<decision life> [<quarantine> [<trigger> [<stopped grace>]]]]
+#   operator.sh policy <dir> <acpctl> <tee kind> <gate> <silence> [<decision life> [<quarantine> [<trigger> [<stopped grace> [<lost after>]]]]]
 #       signs the failover policy from what the machines handed over, read
 #       from <dir>/in: custodian-{1,2,3}/identity.json, endpoint and place;
 #       standby/destination.json; primary/sentinel.pem,
@@ -32,10 +32,14 @@
 #       heartbeat that stops, and no compromise report — unless it is
 #       given as `report`: then a compromise report is a trigger too. A
 #       sentinel that said `stopped` stands the custodians down for the
-#       stopped grace, sixty seconds unless it is given.
+#       stopped grace, sixty seconds unless it is given. With `lost after`
+#       the policy says how long a custodian goes without an answer of
+#       another before it holds it lost (ADR 0042, decision 8); without
+#       it, the policy's own five minutes.
 #       Writes <dir>/failover.json and <dir>/failover-verify.txt, and —
 #       when the custodians handed over certificates for their answers —
-#       <dir>/word-cas.pem.
+#       <dir>/word-cas.pem: what a sentinel verifies the custodians'
+#       endpoints under, and each custodian those of the others.
 #       And it says, in <dir>/anchors.json, what verifies a report of each
 #       family of chip the policy names (lib.sh, the registry of
 #       verifiers): the one document every machine that verifies builds
@@ -73,6 +77,7 @@ policy)
   QUARANTINE="${8:-}"
   TRIGGER="${9:-silence}"
   GRACE="${10:-60s}"
+  LOST_AFTER="${11:-}"
   IN="$OP/in"
   ARMING="$(j "$IN/primary/sentinel-arm.json" 'd["arming"]')"
   PMEAS="$(j "$IN/primary/sentinel-identity.json" 'd["measurement_hex"]')"
@@ -105,6 +110,7 @@ policy)
   [ -s "$OP/word-cas.pem" ] || rm -f "$OP/word-cas.pem"
   [ -z "$LIFE" ] || args+=(--decision-life "$LIFE")
   [ -z "$QUARANTINE" ] || args+=(--quarantine "$QUARANTINE")
+  [ -z "$LOST_AFTER" ] || args+=(--lost-after "$LOST_AFTER")
   anchors_file "$OP/anchors.json" "$IN/standby/destination.json" "$IN/custodian-1" "$IN/custodian-2" "$IN/custodian-3"
   "$ACPCTL" "${args[@]}" --out "$OP/failover.json" > "$OP/failover-issue.txt"
   "$ACPCTL" failover verify --in "$OP/failover.json" --pubkey "$OP/operator.pem" --kid operator-1 > "$OP/failover-verify.txt"

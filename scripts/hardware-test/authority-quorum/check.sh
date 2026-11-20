@@ -92,9 +92,16 @@ holds() { [ "$(j "$1" "$2")" = True ]; }
 # events <custodian> <python expression>: over k, the kinds on its audit
 # log in order; gone, the payloads of the keys it destroyed; and of(kind),
 # the payloads of the events of that kind, in order. t(s) is a time of the
-# log, to the nanosecond, as something that compares
+# log, to the nanosecond, as something that compares.
+#
+# What a custodian hears of the others (ADR 0042, decision 8) is on the
+# same log — CUSTODIAN_LOST, CUSTODIAN_HEARD — and is not among these: when
+# a loss is recorded is the silence of another custodian to say, and where
+# it falls among what this one did with its shares and at its failover is
+# no part of either. It is looked at by itself, further down.
 events() { python3 -c 'import json,sys
 e = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
+e = [x for x in e if x["kind"] not in ("CUSTODIAN_LOST", "CUSTODIAN_HEARD")]
 k = [x["kind"] for x in e]
 gone = [x["payload"] for x in e if x["kind"] == "KEY_SHARE_DESTROYED"]
 def of(kind):
@@ -499,6 +506,7 @@ for i in left:
         events = [json.loads(l) for l in open(os.path.join(E, "custodian-%d/audit-events.jsonl" % i)) if l.strip()]
     except Exception:
         events = []
+    events = [e for e in events if e["kind"] not in ("CUSTODIAN_LOST", "CUSTODIAN_HEARD")]  # what it heard of the others: looked at by itself
     kinds = [e["kind"] for e in events]
     tail = events[len(kinds) - 1 - kinds[::-1].index("FAILOVER_DECIDED"):] if "FAILOVER_DECIDED" in kinds else []
     k = [e["kind"] for e in tail]
@@ -609,7 +617,7 @@ for i in left:
         and {"gen-000002.genome.shares", "gen-000002.seal.json"} <= set(text(c + "copy.txt").split()),
         "custodian %d, back, took the record and the shares of generation 2 from the standby, held to its own chain" % i,
         "custodian %d did not take the record and the shares of generation 2 from the standby" % i)
-    events = lines(c + "audit-events.jsonl")
+    events = [e for e in lines(c + "audit-events.jsonl") if e.get("kind") not in ("CUSTODIAN_LOST", "CUSTODIAN_HEARD")]  # what it heard of the others: looked at by itself
     kinds = [e.get("kind") for e in events]
     decided = max([n for n, k in enumerate(kinds) if k == "FAILOVER_DECIDED"], default=-1)
     tail = events[decided + 1:] if decided >= 0 else []
@@ -817,6 +825,115 @@ while IFS='|' read -r VERDICT WHAT; do
   case "$VERDICT" in ok) ok "$WHAT" ;; bad) bad "$WHAT" ;; esac
 done <<< "$VERDICTS"
 [ -n "$VERDICTS" ] || bad "the checks of what the custodians kept could not be made"
+
+# What the custodians heard of each other (ADR 0042, decision 8). Each asks
+# the two others, at the endpoints the policy names, and says in its log
+# when it first has an answer of one: that custodian's signature, its
+# chip's report, the asker's own number. A custodian that goes without an
+# answer of another for longer than the policy says records that it holds
+# it lost, and records the end of that when the other answers again, or
+# when it is itself started again. So, of every custodian's own log: it
+# heard both the others; it held lost nobody that was there all along — a
+# custodian this run lost with the primary, kept away, or killed and
+# started again may have been silent that long, and no other; every
+# holding is of the policy, on silence, and ended once at the most; and no
+# custodian that was lost for good answered again. And where the standby
+# goes on, so that the custodians that are left are there long enough:
+# each of them holds lost the custodian that was lost with the primary,
+# recorded after the failover that loss fell into — a failover has the log
+# to itself — on questions that span more than the policy's time. No
+# apostrophe in the program below: it is read inside a command
+# substitution, and bash 3.2 counts them there.
+log "== what the custodians heard of each other"
+VERDICTS="$(python3 - "$EVIDENCE" "$LEFT" "$MODE" "$LOST" <<'PY'
+import calendar, json, os, re, sys, time
+E, left, MODE = sys.argv[1], [int(x) for x in sys.argv[2].split()], sys.argv[3]
+lost = [int(x) for x in sys.argv[4].split()]
+def text(p):
+    try:
+        return open(os.path.join(E, p), "rb").read().decode("utf-8", "replace")
+    except Exception:
+        return ""
+def load(p):
+    try:
+        return json.loads(text(p))
+    except Exception:
+        return {}
+def say(good, yes, no):
+    print(("ok|" + yes) if good else ("bad|" + no))
+def ts(s):  # the seconds of an RFC 3339 time in UTC, with its fraction
+    m = re.match(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?Z$", s or "")
+    return calendar.timegm(time.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S")) + float(m.group(2) or 0) if m else 0.0
+pol = load("operator/failover.json")
+after = ((pol.get("custody") or {}).get("lost_seconds") or 300) * 1000
+named = dict((m.get("index"), m.get("signing_key_id")) for m in (pol.get("custody") or {}).get("custodians") or [])
+# Who was not there at some time of this run, by the run itself: lost with
+# the primary; away, and back; killed, and started again.
+away = {"alone": [2], "word": [2, 3]}.get(MODE, [])
+again = {"alone": [2, 3], "word": [2, 3], "rearmed": left}.get(MODE, [])
+down = set(lost) | set(away) | set(again)
+goes = MODE in ("quorum", "follows")
+for i in (1, 2, 3):
+    c = "custodian-%d/" % i
+    others = [n for n in (1, 2, 3) if n != i]
+    flog = text(c + "failover.log")
+    heard = set()
+    for l in flog.splitlines():
+        if "\"msg\":\"this custodian hears a custodian\"" in l:
+            m = re.search(r"\"of\":(\d+)", l)
+            if m:
+                heard.add(int(m.group(1)))
+    say(heard == set(others) and "could not record what it hears" not in flog,
+        "custodian %d heard the two others: it says so in its log of each, at the first answer it had of it under the key the policy names and the report of its chip, to a number of its own" % i,
+        "custodian %d does not say in its log that it heard each of the two others (it says so of %s), or it could not record what it heard" % (i, sorted(heard) or "none"))
+    events = []
+    for l in text(c + "audit-events.jsonl").splitlines():
+        try:
+            events.append(json.loads(l))
+        except ValueError:
+            pass
+    kinds = [e.get("kind") for e in events]
+    hearing = [(n, e.get("kind"), e.get("payload") or {}) for n, e in enumerate(events) if e.get("kind") in ("CUSTODIAN_LOST", "CUSTODIAN_HEARD")]
+    wrong, held, ever, said = [], {}, [], []
+    for n, kind, p in hearing:
+        subject = p.get("subject")
+        if p.get("index") != i or p.get("policy_serial") != pol.get("serial") or subject not in others or p.get("subject_key") != named.get(subject):
+            wrong.append("%s of custodian %s is not a record of this custodian about another, as the policy names it" % (kind, subject))
+            continue
+        if kind == "CUSTODIAN_LOST":
+            if subject in held:
+                wrong.append("custodian %s is held lost twice with no end between" % subject)
+            if p.get("ground") != "silence" or p.get("lost_after_ms") != after or p.get("questions", 0) < 2 or ts(p.get("unanswered_to")) - ts(p.get("unanswered_from")) <= after / 1000.0:
+                wrong.append("the holding of custodian %s does not stand on questions unanswered for longer than the policy says" % subject)
+            if subject not in down:
+                wrong.append("custodian %s was there all along, and is held lost" % subject)
+            held[subject] = (n, p)
+            ever.append(subject)
+            said.append("held custodian %s lost (%d questions unanswered over %.0f s)" % (subject, p.get("questions", 0), ts(p.get("unanswered_to")) - ts(p.get("unanswered_from"))))
+        else:
+            if subject not in held:
+                wrong.append("the end of a holding of custodian %s that was not there" % subject)
+            ground = p.get("ground")
+            if ground not in ("answered", "restarted") or (ground == "restarted" and i not in again) or (ground == "answered" and subject in lost):
+                wrong.append("the holding of custodian %s ended as %s, which this run does not have" % (subject, ground))
+            held.pop(subject, None)
+            said.append("held it lost no longer (%s)" % ground)
+    say(not wrong,
+        "on the log of custodian %d: %s" % (i, "; ".join(said) if said else "it held no custodian lost"),
+        "the log of custodian %d: %s" % (i, "; ".join(wrong)))
+    if goes and lost and i in left:
+        steps = text(c + "steps.txt")
+        confirmed = max([n for n, k in enumerate(kinds) if k == "CROSS_CLOUD_RESTORE_COMPLETED"], default=-1)
+        good = all(x in held and held[x][0] > confirmed >= 0 for x in lost) and bool(re.search(r"(?m)^holds custodian\(s\) %s lost at " % " ".join(map(str, lost)), steps))
+        say(good,
+            "custodian %d holds custodian(s) %s lost at the end, by its own log, and recorded it after its failover was over: the loss fell into the failover, and a failover has the log to itself" % (i, ", ".join(map(str, lost))),
+            "custodian %d does not hold custodian(s) %s lost at the end, or recorded the loss before its restore was confirmed" % (i, ", ".join(map(str, lost))))
+PY
+)"
+while IFS='|' read -r VERDICT WHAT; do
+  case "$VERDICT" in ok) ok "$WHAT" ;; bad) bad "$WHAT" ;; esac
+done <<< "$VERDICTS"
+[ -n "$VERDICTS" ] || bad "the checks of what the custodians heard of each other could not be made"
 if [ "$KIND" != simulated ] && { [ "$MODE" = quorum ] || [ "$MODE" = word ] || [ "$MODE" = follows ]; }; then
   holds "$P/replay-2.json" 'd.get("exact") is True and d.get("losses_equal") is True and d.get("max_abs_diff") == 0' \
     && ok "on the primary, replay held generation 2 to the whole recipe: exact" || bad "the replay of generation 2 on the primary is not exact"
@@ -920,6 +1037,7 @@ for l in text(c + "audit-events.jsonl").splitlines():
             es.append(json.loads(l))
         except ValueError:
             pass
+es = [e for e in es if e.get("kind") not in ("CUSTODIAN_LOST", "CUSTODIAN_HEARD")]  # what it heard of the others: looked at by itself
 k = [e.get("kind") for e in es]
 def of(kind):
     return [(n, e.get("payload") or {}) for n, e in enumerate(es) if e.get("kind") == kind]

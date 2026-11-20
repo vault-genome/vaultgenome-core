@@ -15,7 +15,8 @@
 #   to a custodian     what custodian.sh reads of the store, and nothing
 #                      else of it: the programs it runs and the AMD chains
 #                      (in/); the operator's key, stop list, policy and
-#                      anchors, and the client side of the transport to the
+#                      anchors, the certificates the custodians answer
+#                      under, and the client side of the transport to the
 #                      standby (handoff/operator/); the standby's hand-off;
 #                      the run's signals (the files of handoff/ itself);
 #                      the records and shares of the primary's outbox and
@@ -134,7 +135,7 @@ PY
 sent() {
   awk '$2 !~ /(^|\/)\./ && ($2 ~ /^in\/(sagvd|acp-compute|acpctl|keygen|amd-[a-z]+(-vlek)?-cert_chain\.pem)$/ ||
          $2 ~ /^handoff\/[^\/]+$/ ||
-         $2 ~ /^handoff\/operator\/(operator\.pem|stop\.json|failover\.json|anchors\.json)$/ ||
+         $2 ~ /^handoff\/operator\/(operator\.pem|stop\.json|failover\.json|anchors\.json|word-cas\.pem)$/ ||
          $2 ~ /^handoff\/operator\/transport\/(client\.crt|client\.key|ca\.crt|xcc_token)$/ ||
          $2 == "handoff/standby/destination.json" ||
          $2 == "outbox/records.tgz" || $2 == "standby-outbox/records.tgz")' "$1"

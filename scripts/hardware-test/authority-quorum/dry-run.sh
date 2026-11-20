@@ -134,6 +134,9 @@ QUARANTINE=""; QSEC=0; QMARGIN=5
 # the whole of it again from its start.
 TRIGGER=silence; [ "$MODE" != restart ] || TRIGGER=report
 GRACE=60s; [ "$MODE" != rearmed ] || GRACE=20s
+# How long a custodian goes without an answer of another before it holds it
+# lost (run.sh): twelve seconds here, and a question every two.
+LOST_AFTER=12s
 # sealed_at <generation>: when the primary's sentinel sealed it, as the
 # primary said it, in seconds since the epoch.
 sealed_at() {
@@ -203,7 +206,7 @@ if [ "$MODE" = quorum ] || [ "$MODE" = follows ]; then
 fi
 wait_obj handoff/primary/sentinel-arm.json 30 "the arming of the primary's sentinel"
 cp "$SHARE/handoff/primary/sentinel.pem" "$SHARE/handoff/primary/sentinel-identity.json" "$SHARE/handoff/primary/sentinel-arm.json" "$OP/in/primary/"
-bash "$HERE/operator.sh" policy "$OP" "$BIN/acpctl" simulated EXACT 4s "$LIFE" "$QUARANTINE" "$TRIGGER" "$GRACE"
+bash "$HERE/operator.sh" policy "$OP" "$BIN/acpctl" simulated EXACT 4s "$LIFE" "$QUARANTINE" "$TRIGGER" "$GRACE" "$LOST_AFTER"
 # The anchors first: a machine that has the policy finds them there.
 put "$OP/anchors.json" handoff/operator/anchors.json
 put "$OP/failover.json" handoff/operator/failover.json
@@ -211,6 +214,9 @@ mkdir -p "$EVIDENCE/operator" && cp "$OP/failover.json" "$OP/failover-verify.txt
 
 log "== 4. three generations, each sealed in shares and held by the three custodians"
 for i in 1 2 3; do wait_obj "progress/custodian-$i-answers" 60 "custodian $i to answer for its word"; done
+# Each custodian asks the two others, and takes their answers (run.sh).
+for i in 1 2 3; do wait_obj "progress/custodian-$i-hears" 60 "custodian $i to hear the two other custodians"; done
+log "   the three custodians hear each other"
 say handoff/proceed-0 go
 wait_obj progress/primary-generation-0 90 "generation 0 sealed and held"
 say handoff/proceed-1 go
@@ -314,6 +320,12 @@ if [ "$MODE" = quorum ] || [ "$MODE" = follows ]; then
   for i in $LEFT; do wait_obj "progress/custodian-$i-continued" 120 "custodian $i to record the chain the standby continues"; done
   wait_obj progress/standby-went-on 120 "the standby to have gone on"
   for i in $LEFT; do log "   custodian $i: $(cat "$SHARE/progress/custodian-$i.txt" 2>/dev/null)"; done
+  if [ -n "$LOST_WITH" ]; then
+    # Each of the two that are left records that it holds lost the
+    # custodian that was lost with the primary (run.sh).
+    for i in $LEFT; do wait_obj "progress/custodian-$i-holds-lost" 120 "custodian $i to record that it holds custodian(s) $LOST_WITH lost"; done
+    log "   custodians $LEFT each hold custodian(s) $LOST_WITH lost, by their own logs"
+  fi
   say handoff/wrap-up now
   for i in $LEFT; do wait_obj "out/custodian-$i/DONE" 60 "custodian $i to finish"; done
 elif [ "$MODE" = alone ]; then

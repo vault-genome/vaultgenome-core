@@ -400,6 +400,28 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **The kit `scripts/hardware-test/authority-quorum`: its custodians hear
+  each other, and its checks know what a loss adds to a custodian's
+  log.** The operator's policy says how long a custodian goes unheard
+  before the others hold it lost: two minutes on real machines, twelve
+  seconds in the dry run. Each custodian is given the certificates the
+  custodians answer under (`crosscloud.custody.peer_ca`); in three clouds
+  the policy names, for the custodian on Compute Engine, the one address
+  the custodians in the other clouds reach too, and port 8444 of each
+  custodian is open to the two others. Nothing is sealed, and nobody is
+  lost, before each of the three has said that it hears the two others;
+  and in the acceptance the run waits until each of the two custodians
+  that are left has recorded, by itself, that it holds lost the one that
+  went with the primary. `check.sh` leaves `CUSTODIAN_LOST` and
+  `CUSTODIAN_HEARD` out of what it holds to an order — when a loss is
+  recorded is another custodian's silence to say — and holds every
+  custodian's log to this: it heard both the others; it held lost nobody
+  that was there all along; every holding is its own, under the policy,
+  on questions unanswered for longer than the policy says, and ended
+  once at the most; no custodian lost for good answered again; and, in
+  the acceptance, the loss was recorded after the restore was confirmed.
+  Seventeen dry runs pass; every check of the new section has a
+  spoiling of a kept record that it catches. Not yet on real chips.
 - **`sagvd failover` as a custodian hears the other custodians, and
   answers them** (ADR 0042, decision 8; step 11). At the listener where
   it answers a sentinel for its word, a custodian now answers the other

@@ -122,9 +122,12 @@ The ssh between the postman and a custodian is under keys made for the
 run: the postman's own, and a host key each of the two machines is created
 with (cloud-config), so that the postman takes no host key on first sight.
 From outside its own cloud a custodian's port 22 is open to the postman's
-address, its port 8444 to the primary's and the standby's — a sentinel
-asks it for its word there — and the standby's port 8443 to the three
-custodians ([`clouds.sh`](clouds.sh)).
+address; its port 8444 to the primary's and the standby's — a sentinel
+asks it for its word there — and to the two other custodians', which ask
+it whether it is there; and the standby's port 8443 to the three
+custodians ([`clouds.sh`](clouds.sh)). The policy names one address for
+each custodian, the one all of them reach: in this layout R1's is its
+address outside Compute Engine's network too.
 
 What a run makes outside Compute Engine it deletes on every exit: one EC2
 instance and its security group; one Azure resource group. `run.sh` then
@@ -167,13 +170,22 @@ workstation.
    chip and its arming; the standby's measurement; in the acceptance the
    standby's own sentinel, pinned to the standby's chip. The only trigger
    is a lost heartbeat (30 s) — in `restart` a compromise report as well —
-   and the gate must be EXACT. Beside the policy the operator says the
+   and the gate must be EXACT. A custodian that has had no answer of
+   another for two minutes holds it lost (`--lost-after`). Beside the
+   policy the operator says the
    **anchors**: what verifies a report of each family of chip the policy
    names — the AMD chain of its product and, where the launch measurement
    does not say it, the boot a vTPM measured, the provider of a VLEK, the
    project of a Compute Engine instance. Every machine that verifies
    builds its registry of verifiers from that one document.
-3. Each custodian starts `sagvd failover` and says its first **word**: signed
+3. Each custodian starts `sagvd failover`. **The three hear each other**
+   (ADR 0042, decision 8): each asks the two others at the endpoints the
+   policy names, every twenty seconds, and takes an answer only under
+   that custodian's signing key and its chip's report, to a number of its
+   own — over the certificates the custodians answer under, which the
+   operator gathered. Nothing is sealed, and nobody is lost, before each
+   of the three has said in its log that it hears the two others.
+   Each custodian says its first **word**: signed
    under its key, under its chip's report, naming the key its next share is
    to go to. Only then does the primary start its sentinel.
 4. A seals **three generations** (steps 80, 160 and 240 of the recipe). Each
@@ -214,8 +226,15 @@ workstation.
     reads its copy of B's outbox — records and shares, no bundle — records
     `CHAIN_CONTINUED` for generation 3 by itself, takes its share of it,
     and says so to B's sentinel. Neither destroys a key after the failover:
-    no standby is left whose word a destruction could rest on. When the
-    run is over each is stopped, and leaves with 0.
+    no standby is left whose word a destruction could rest on.
+11. **R2 and R3 each record that R1 is lost.** R1 has answered neither of
+    them since it was lost with the primary. The loss fell into the
+    failover, and a failover has a custodian's log to itself: once the
+    restore is confirmed, each of the two records `CUSTODIAN_LOST` by
+    itself — two minutes of its own questions without an answer — and
+    the run waits for both records. Two such holdings are the decision
+    that R1 is lost; what follows from it is part two of the kit. When
+    the run is over each is stopped, and leaves with 0.
 
 Reports come back to `evidence/<stamp>/`; [`check.sh`](check.sh) holds them
 to the list above and `run.sh` prints `RESULT: PASS` or `FAIL`. The
@@ -441,7 +460,9 @@ It needs Go and Python 3. It says nothing about real chips, sealed keys,
 the model or real timings: a generation there is a small tree in a
 genome's shape, the gate's door answers each fixture with the reference
 the tree holds, and the training that goes on is a file written a moment
-later.
+later. Its policy's times are a tenth of `run.sh`'s and less: a heartbeat
+is lost after four seconds, and a custodian holds another lost after
+twelve.
 
 `dry-run.sh <mode> three-clouds` is that layout as far as a workstation
 has it: custodians 2 and 3 each on a store of its own, and `postman.sh` —
@@ -515,9 +536,17 @@ answers, token IDs and public halves only.
   again, and a report of a compromise as the later word, are on the
   package tests (`TestWords_TheSentinelsWordsThisCopyHolds`,
   `TestCustodians_WhichWordOfTheSentinelsIsItsLast`).
-- **A lost custodian replaced.** After this run the set is two custodians.
-  The replacement — the two that are left bringing a machine of the
-  reserve in, without a person — is part two of the kit.
+- **A lost custodian replaced.** After this run the set is two custodians,
+  each of which has recorded that it holds the third lost. The
+  replacement — the two that are left bringing a machine of the reserve
+  in, without a person — is part two of the kit. In the runs where the
+  standby does not go on, a custodian's command ends with the restore,
+  before the two minutes are over: its log then holds no record of the
+  loss. And a custodian that this run keeps away, or kills and starts
+  again, may or may not be silent for two minutes; what `check.sh` holds
+  every log to is that nobody who was there all along was held lost, that
+  every holding stands on questions unanswered for longer than the policy
+  says, and that no custodian lost for good answered again.
 - **Another reason to release nothing, and a standby that is not what the
   policy pins.** In `follows` R2 releases nothing because its share does
   not open. A custodian that sees no trigger at all, or refuses the
