@@ -400,6 +400,28 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **What the members of a re-dealing say of it: the dealing, the
+  acceptance, the record that it is in force** (ADR 0042, decision 8;
+  step 11; `internal/vault/redeal/statement`). A re-dealing has a name:
+  the policy, the set whose shares are dealt anew and the set they are
+  dealt to — the same set for a renewal, the set with one seat changed,
+  by the machine of the reserve at its rank, for a replacement. A dealer
+  says its dealing in one statement (`vault-genome/custody-dealing/v1`):
+  the offers it deals by, one of each other member, and for every
+  generation its commitments and each sub-share in its envelope, to the
+  key of that member's offer. A member says that it holds its share of
+  every new sharing, checked (`custody-acceptance/v1`), naming the
+  dealings by digest and the new commitments; it binds nobody. The
+  acceptances of all the members, saying the same, are the certificate;
+  and a member that puts the new shares in force records it
+  (`custody-in-force/v1`), naming that certificate. Each is under its
+  machine's signing key and its chip's report, as an answer is; a
+  statement of the custodian that is lost, made in the name of the
+  machine in its place, is not that machine's. The test says a
+  re-dealing from its dealings to the record that it is in force, and
+  any two of the new set then give each generation's key. Forty-five
+  rules of the code have each a break that a test catches. Nothing
+  sends or stores these yet.
 - **A sub-share travels in an envelope of its own** (ADR 0042, decision
   8; step 11; `internal/genome/escrow`). When the holders of a sharing
   deal it anew, each dealer sends every other member of the new set a

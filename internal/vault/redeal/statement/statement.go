@@ -196,9 +196,13 @@ type Check struct {
 	Measurements []string
 }
 
-func decode(raw []byte, v any) error {
-	if len(raw) > MaxBytes {
-		return fmt.Errorf("statement: %d bytes; a statement is at most %d", len(raw), MaxBytes)
+func decode(raw []byte, v any) error { return decodeWithin(raw, v, MaxBytes) }
+
+// decodeWithin is decode for a statement that may be longer than most: a
+// dealing carries an envelope for every member and every generation.
+func decodeWithin(raw []byte, v any, limit int) error {
+	if len(raw) > limit {
+		return fmt.Errorf("statement: %d bytes; a statement is at most %d", len(raw), limit)
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()

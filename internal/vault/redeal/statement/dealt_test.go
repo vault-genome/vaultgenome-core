@@ -1,0 +1,709 @@
+// Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package statement
+
+import (
+	"bytes"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
+)
+
+// replacement is a re-dealing as the tests have it: custodians 1, 2 and 3
+// hold two generations two of three; custodian 1 is lost, and the first
+// machine of the reserve takes its place. Custodians 2 and 3 deal.
+type replacement struct {
+	t      *testing.T
+	policy string
+	r      Redealing
+	// members are the machines of the new set by place; lost is the
+	// custodian that held place 1.
+	members map[uint32]*machine
+	lost    *machine
+	// For each generation, oldest first: the key's ID, the key, the
+	// commitments of the sharing replaced, and the old shares by place.
+	kids   []string
+	deks   [][]byte
+	old    []keyshare.Commitments
+	shares []map[uint32]keyshare.Share
+	// offered are the keys each member made for each dealer's sub-shares,
+	// by member and dealer, and offers the digests the dealers name.
+	offered map[[2]uint32]*escrow.PrivateKey
+}
+
+func newReplacement(t *testing.T) *replacement {
+	t.Helper()
+	x := &replacement{t: t, policy: strings.Repeat("ab", 32), members: map[uint32]*machine{}, offered: map[[2]uint32]*escrow.PrivateKey{}}
+	x.lost = newMachine(t, "custodian-1", 1, "custodian-v1")
+	x.members[1] = newMachine(t, "reserve-1", 1, "custodian-v1")
+	x.members[2] = newMachine(t, "custodian-2", 2, "custodian-v1")
+	x.members[3] = newMachine(t, "custodian-3", 3, "custodian-v1")
+	x.r = Redealing{PolicySerial: serial, PolicySHA256: x.policy, Rank: 1,
+		From: []Seat{{1, "custodian-1"}, {2, "custodian-2"}, {3, "custodian-3"}},
+		To:   []Seat{{1, "reserve-1"}, {2, "custodian-2"}, {3, "custodian-3"}}}
+	require.NoError(t, x.r.Validate())
+	suite, err := kms.ParseProfile("")
+	require.NoError(t, err)
+	for g := uint64(4); g <= 5; g++ {
+		dek := make([]byte, 32)
+		_, err := rand.Read(dek)
+		require.NoError(t, err)
+		payload := sha256.Sum256(dek)
+		kid := bundle.NewKeyID("sha256:"+hex.EncodeToString(payload[:]), g, dek)
+		shares, cm, err := keyshare.Split(dek, 2, 3, rand.Reader)
+		require.NoError(t, err)
+		x.kids, x.deks, x.old = append(x.kids, kid), append(x.deks, dek), append(x.old, cm)
+		x.shares = append(x.shares, map[uint32]keyshare.Share{1: shares[0], 2: shares[1], 3: shares[2]})
+	}
+	for _, member := range []uint32{1, 2, 3} {
+		for _, dealer := range []uint32{2, 3} {
+			if member == dealer {
+				continue
+			}
+			key, err := escrow.GenerateKey(suite.Writes())
+			require.NoError(t, err)
+			x.offered[[2]uint32{member, dealer}] = key
+		}
+	}
+	return x
+}
+
+// offers are the offers the dealer names: of each other member, in order.
+func (x *replacement) offers(dealer uint32) []OfferRef {
+	var out []OfferRef
+	for _, member := range []uint32{1, 2, 3} {
+		if member != dealer {
+			out = append(out, OfferRef{Place: member, SHA256: strings.Repeat(fmt.Sprintf("%d%d", member, dealer), 32), Key: escrow.KeyTag(x.offered[[2]uint32{member, dealer}].PublicKey())})
+		}
+	}
+	return out
+}
+
+// where is the place of a sub-share of generation g.
+func (x *replacement) where(g int, dealer, member uint32, dealing keyshare.Dealing) escrow.SubShareContext {
+	return escrow.SubShareContext{Redealing: x.r.ID(), KeyID: x.kids[g], Sharing: x.old[g].ID(), Dealer: dealer, Member: member, Dealing: dealing.ID()}
+}
+
+// dealt is what the dealer deals: for each generation its commitments and
+// the sub-shares in their envelopes; and the sub-share it keeps for itself.
+func (x *replacement) dealt(dealer uint32) ([]GenerationDealing, []keyshare.SubShare) {
+	x.t.Helper()
+	var out []GenerationDealing
+	var own []keyshare.SubShare
+	for g := range x.kids {
+		subs, dealing, err := keyshare.Deal(x.shares[g][dealer], x.old[g], 2, []uint32{1, 2, 3}, rand.Reader)
+		require.NoError(x.t, err)
+		gd := GenerationDealing{KeyID: x.kids[g], Sharing: x.old[g].ID(), Fresh: dealing.Fresh}
+		for _, ss := range subs {
+			if ss.Index == dealer {
+				own = append(own, ss)
+				continue
+			}
+			env, err := escrow.SealSubShare(ss, x.offered[[2]uint32{ss.Index, dealer}].PublicKey(), x.where(g, dealer, ss.Index, dealing))
+			require.NoError(x.t, err)
+			gd.SubShares = append(gd.SubShares, env)
+		}
+		out = append(out, gd)
+	}
+	return out, own
+}
+
+// check is what a reader holds a statement of the member in that place to.
+func (x *replacement) check(place uint32) Check {
+	m := x.members[place]
+	return Check{PolicySerial: serial, PolicySHA256: x.policy, From: m.id, Place: place, Key: m.key.Public(),
+		Verifier: tee.NewSimulatedVerifier(m.chip.PublicKey(), m.chip.Measurement()), Measurements: []string{hex.EncodeToString(m.chip.Measurement())}}
+}
+
+// A re-dealing said from its dealings to the record that it is in force.
+// Custodians 2 and 3 each deal their share of both generations; every
+// member opens the sub-shares dealt to it out of the dealings as they are
+// read, holds each to its dealer's commitments, and joins them; the three
+// accept, saying the same; the certificate stands; and a member records
+// that it put the new shares in force. Any two of the new set then give
+// each generation's key, and a share of the sharing replaced gives nothing
+// with a new one.
+func TestRedealing_FromTheDealingsToInForce(t *testing.T) {
+	x := newReplacement(t)
+	raws, own := map[uint32][]byte{}, map[uint32][]keyshare.SubShare{}
+	read := map[uint32]Dealing{}
+	for _, dealer := range []uint32{2, 3} {
+		gens, kept := x.dealt(dealer)
+		raw, err := x.members[dealer].maker().Deal(x.r, x.offers(dealer), gens, at)
+		require.NoError(t, err)
+		d, err := ParseDealing(raw, DealingCheck{Check: x.check(dealer), Redealing: x.r, Threshold: 2})
+		require.NoError(t, err)
+		require.Equal(t, DealingSchema, d.Schema)
+		require.Equal(t, x.members[dealer].id, d.From)
+		require.Equal(t, x.r.ID(), d.Redealing.ID())
+		require.Len(t, d.Generations, 2)
+		raws[dealer], own[dealer], read[dealer] = raw, kept, d
+	}
+	refs := []DealingRef{{Place: 2, SHA256: Digest(raws[2])}, {Place: 3, SHA256: Digest(raws[3])}}
+
+	shares := map[uint32][]keyshare.Share{}
+	var accepted []AcceptedGeneration
+	for _, member := range []uint32{1, 2, 3} {
+		accepted = nil
+		for g := range x.kids {
+			var subs []keyshare.SubShare
+			var dealings []keyshare.Dealing
+			for _, dealer := range []uint32{2, 3} {
+				gd := read[dealer].Generations[g]
+				dealing := keyshare.Dealing{Dealer: dealer, Fresh: gd.Fresh}
+				dealings = append(dealings, dealing)
+				if dealer == member {
+					subs = append(subs, own[dealer][g])
+					continue
+				}
+				for _, env := range gd.SubShares {
+					if env.Member != member {
+						continue
+					}
+					ss, err := env.Open(x.offered[[2]uint32{member, dealer}], x.where(g, dealer, member, dealing))
+					require.NoError(t, err)
+					require.NoError(t, dealing.Check(x.old[g], ss))
+					subs = append(subs, ss)
+				}
+			}
+			share, cm, err := keyshare.Join(x.old[g], dealings, subs)
+			require.NoError(t, err)
+			shares[member] = append(shares[member], share)
+			accepted = append(accepted, AcceptedGeneration{KeyID: x.kids[g], Sharing: x.old[g].ID(), Commitments: cm})
+		}
+	}
+
+	var acceptances []Acceptance
+	var certificate []AcceptanceRef
+	for _, member := range []uint32{1, 2, 3} {
+		raw, err := x.members[member].maker().Accept(x.r, refs, accepted, at)
+		require.NoError(t, err)
+		a, err := ParseAcceptance(raw, RedealingCheck{Check: x.check(member), Redealing: x.r})
+		require.NoError(t, err)
+		require.Equal(t, AcceptanceSchema, a.Schema)
+		acceptances = append(acceptances, a)
+		certificate = append(certificate, AcceptanceRef{Place: member, SHA256: Digest(raw)})
+	}
+	says, err := Certificate(x.r, acceptances)
+	require.NoError(t, err)
+	require.Equal(t, acceptances[0].Says(), says)
+	require.Len(t, says, 64)
+
+	raw, err := x.members[3].maker().PutInForce(x.r, says, certificate, at)
+	require.NoError(t, err)
+	f, err := ParseInForce(raw, RedealingCheck{Check: x.check(3), Redealing: x.r})
+	require.NoError(t, err)
+	require.Equal(t, InForceSchema, f.Schema)
+	require.Equal(t, says, f.Says)
+	require.Equal(t, certificate, f.Acceptances)
+
+	for g := range x.kids {
+		cm := accepted[g].Commitments
+		for _, pair := range [][2]uint32{{1, 2}, {1, 3}, {2, 3}} {
+			key, err := keyshare.Combine([]keyshare.Share{shares[pair[0]][g], shares[pair[1]][g]}, cm)
+			require.NoError(t, err)
+			require.Equal(t, x.deks[g], key)
+		}
+		_, err := keyshare.Combine([]keyshare.Share{x.shares[g][1], shares[2][g]}, cm)
+		require.Error(t, err, "the lost custodian's share with a new one")
+	}
+}
+
+func TestRedealing_ItsForm(t *testing.T) {
+	x := newReplacement(t)
+	renewal := x.r
+	renewal.Rank, renewal.To = 0, renewal.From
+	require.NoError(t, renewal.Validate())
+	require.Equal(t, []Seat{{2, "custodian-2"}, {3, "custodian-3"}}, x.r.Dealers())
+	require.Equal(t, renewal.From, renewal.Dealers())
+	comes, ok := x.r.Comes()
+	require.True(t, ok)
+	require.Equal(t, Seat{1, "reserve-1"}, comes)
+	_, ok = renewal.Comes()
+	require.False(t, ok)
+
+	seats := func(ids ...string) []Seat {
+		var out []Seat
+		for i, id := range ids {
+			out = append(out, Seat{Place: uint32(i + 1), ID: id})
+		}
+		return out
+	}
+	id := x.r.ID()
+	require.Len(t, id, 64)
+	for name, c := range map[string]struct {
+		change func(r *Redealing)
+		says   string
+	}{
+		"no policy":                      {func(r *Redealing) { r.PolicySerial = 0 }, "names the policy it is under"},
+		"a policy digest that is none":   {func(r *Redealing) { r.PolicySHA256 = "ab" }, "names the policy it is under"},
+		"from one custodian":             {func(r *Redealing) { r.From = seats("custodian-1") }, "the set whose shares are dealt anew of 1 custodians"},
+		"to no set":                      {func(r *Redealing) { r.To = nil }, "the set they are dealt to of 0 custodians"},
+		"places out of their order":      {func(r *Redealing) { r.From = []Seat{{2, "custodian-2"}, {1, "custodian-1"}, {3, "custodian-3"}} }, "is not in the order of its places from 1"},
+		"a custodian with no name":       {func(r *Redealing) { r.To[1].ID = "" }, "is named by a signing key ID"},
+		"a machine in two places":        {func(r *Redealing) { r.To = seats("reserve-1", "custodian-2", "custodian-2") }, "names custodian-2 in two places"},
+		"to a set of another size":       {func(r *Redealing) { r.To = seats("reserve-1", "custodian-2", "custodian-3", "reserve-2") }, "keeps the number of places"},
+		"a custodian that changes place": {func(r *Redealing) { r.To = seats("custodian-2", "reserve-1", "custodian-3") }, "a custodian keeps its place"},
+		"a renewal with a seat changed":  {func(r *Redealing) { r.Rank = 0 }, "a renewal deals to the set that holds the shares"},
+		"a replacement of nobody":        {func(r *Redealing) { r.To = r.From }, "a replacement changes one seat, and this one changes 0"},
+		"a replacement of two":           {func(r *Redealing) { r.To = seats("reserve-1", "reserve-2", "custodian-3") }, "a replacement changes one seat, and this one changes 2"},
+		"one custodian left to deal": {func(r *Redealing) {
+			r.From, r.To = seats("custodian-1", "custodian-2"), seats("reserve-1", "custodian-2")
+		}, "a re-dealing by 1 custodians; at least 2 deal"},
+	} {
+		r := x.r
+		r.From, r.To = append([]Seat(nil), x.r.From...), append([]Seat(nil), x.r.To...)
+		c.change(&r)
+		require.ErrorContains(t, r.Validate(), c.says, name)
+		require.NotEqual(t, id, r.ID(), name)
+	}
+	// What a re-dealing names is all in its ID.
+	for name, change := range map[string]func(r *Redealing){
+		"another policy":           func(r *Redealing) { r.PolicySerial++ },
+		"another digest":           func(r *Redealing) { r.PolicySHA256 = strings.Repeat("cd", 32) },
+		"another rank":             func(r *Redealing) { r.Rank = 2 },
+		"another machine comes in": func(r *Redealing) { r.To[0].ID = "reserve-2" },
+		"another custodian is lost": func(r *Redealing) {
+			r.To = seats("custodian-1", "reserve-1", "custodian-3")
+		},
+	} {
+		r := x.r
+		r.From, r.To = append([]Seat(nil), x.r.From...), append([]Seat(nil), x.r.To...)
+		change(&r)
+		require.NoError(t, r.Validate(), name)
+		require.NotEqual(t, id, r.ID(), name)
+	}
+}
+
+func TestDealing_WhatIsNotADealing(t *testing.T) {
+	x := newReplacement(t)
+	gens, _ := x.dealt(2)
+	two := x.members[2].maker()
+	good, err := two.Deal(x.r, x.offers(2), gens, at)
+	require.NoError(t, err)
+	// A dealer with no share to deal yet deals no generation, and comes in
+	// all the same.
+	empty, err := two.Deal(x.r, x.offers(2), nil, at)
+	require.NoError(t, err)
+	d, err := ParseDealing(empty, DealingCheck{Check: x.check(2), Redealing: x.r, Threshold: 2})
+	require.NoError(t, err)
+	require.Empty(t, d.Generations)
+
+	clone := func() []GenerationDealing {
+		out := make([]GenerationDealing, len(gens))
+		for i, g := range gens {
+			out[i] = g
+			out[i].SubShares = append([]escrow.SealedSubShare(nil), g.SubShares...)
+			out[i].Fresh = append([][]byte(nil), g.Fresh...)
+		}
+		return out
+	}
+	many := make([]GenerationDealing, MaxGenerations+1)
+	for name, c := range map[string]struct {
+		make func() ([]byte, error)
+		says string
+	}{
+		"by the machine that comes in": {func() ([]byte, error) { return x.members[1].maker().Deal(x.r, x.offers(2), gens, at) }, "custodian-1 in place 1 does not deal in this re-dealing"},
+		"by a machine of no seat": {func() ([]byte, error) {
+			m := two
+			m.Place = 4
+			return m.Deal(x.r, x.offers(2), gens, at)
+		}, "no seat 4 in this re-dealing"},
+		"of a re-dealing that is none": {func() ([]byte, error) {
+			r := x.r
+			r.Rank = 0
+			return two.Deal(r, x.offers(2), gens, at)
+		}, "a renewal deals to the set that holds the shares"},
+		"with an offer too few": {func() ([]byte, error) { return two.Deal(x.r, x.offers(2)[:1], gens, at) }, "a dealing names 1 offers; one of each of the 2 other members"},
+		"with its own offer among them": {func() ([]byte, error) {
+			return two.Deal(x.r, append(x.offers(2), OfferRef{2, strings.Repeat("22", 32), "k"}), gens, at)
+		}, "a dealing names 3 offers"},
+		"with the offers out of order": {func() ([]byte, error) {
+			o := x.offers(2)
+			return two.Deal(x.r, []OfferRef{o[1], o[0]}, gens, at)
+		}, "not one of each other member in the order of their places"},
+		"with an offer named by no digest": {func() ([]byte, error) {
+			o := x.offers(2)
+			o[0].SHA256 = "the first"
+			return two.Deal(x.r, o, gens, at)
+		}, "each by its digest and its key (at 1)"},
+		"with an offer of no key": {func() ([]byte, error) {
+			o := x.offers(2)
+			o[1].Key = ""
+			return two.Deal(x.r, o, gens, at)
+		}, "each by its digest and its key (at 2)"},
+		"of more generations than a dealing holds": {func() ([]byte, error) { return two.Deal(x.r, x.offers(2), many, at) }, "a dealing of 65 generations; at most 64"},
+		"of what is no genome key": {func() ([]byte, error) {
+			g := clone()
+			g[0].KeyID = "a key"
+			return two.Deal(x.r, x.offers(2), g, at)
+		}, `a dealing of "a key" names no genome key`},
+		"of a sharing named by no digest": {func() ([]byte, error) {
+			g := clone()
+			g[1].Sharing = "the old one"
+			return two.Deal(x.r, x.offers(2), g, at)
+		}, "names no genome key, or no sharing of it"},
+		"of a generation twice": {func() ([]byte, error) {
+			g := clone()
+			return two.Deal(x.r, x.offers(2), []GenerationDealing{g[0], g[0]}, at)
+		}, "in order, oldest first, each once"},
+		"of the generations newest first": {func() ([]byte, error) {
+			g := clone()
+			return two.Deal(x.r, x.offers(2), []GenerationDealing{g[1], g[0]}, at)
+		}, "in order, oldest first, each once"},
+		"with no commitments": {func() ([]byte, error) {
+			g := clone()
+			g[0].Fresh = nil
+			return two.Deal(x.r, x.offers(2), g, at)
+		}, "carries no commitments"},
+		"with a sub-share too few": {func() ([]byte, error) {
+			g := clone()
+			g[0].SubShares = g[0].SubShares[:1]
+			return two.Deal(x.r, x.offers(2), g, at)
+		}, "carries 1 sub-shares; one for each of the 2 other members"},
+		"with the sub-shares out of order": {func() ([]byte, error) {
+			g := clone()
+			g[0].SubShares[0], g[0].SubShares[1] = g[0].SubShares[1], g[0].SubShares[0]
+			return two.Deal(x.r, x.offers(2), g, at)
+		}, "sub-share 1 of " + x.kids[0] + " is not for the member in place 1"},
+		"with a sub-share to another key than the offer's": {func() ([]byte, error) {
+			g := clone()
+			g[1].SubShares[1].Key = strings.Repeat("0", 16)
+			return two.Deal(x.r, x.offers(2), g, at)
+		}, "sub-share 2 of " + x.kids[1] + " is not for the member in place 3, to the key of its offer"},
+	} {
+		raw, err := c.make()
+		require.ErrorContains(t, err, c.says, name)
+		require.Nil(t, raw, name)
+	}
+
+	// And what a reader holds a dealing to.
+	check := DealingCheck{Check: x.check(2), Redealing: x.r, Threshold: 2}
+	for name, c := range map[string]struct {
+		change func(c *DealingCheck)
+		says   string
+	}{
+		"another re-dealing: the next machine of the reserve": {func(c *DealingCheck) {
+			c.Redealing.Rank, c.Redealing.To = 2, []Seat{{1, "reserve-2"}, {2, "custodian-2"}, {3, "custodian-3"}}
+		}, "is of another re-dealing than this one"},
+		"another threshold":              {func(c *DealingCheck) { c.Threshold = 3 }, "carries 1 commitments; a sharing of threshold 3 takes 2"},
+		"another policy":                 {func(c *DealingCheck) { c.PolicySerial++ }, "is under policy serial 7"},
+		"another dealer":                 {func(c *DealingCheck) { c.Check = x.check(3) }, "the statement is of custodian-2 in place 2"},
+		"another key of the dealer":      {func(c *DealingCheck) { c.Key = x.members[3].key.Public() }, "names the signing key"},
+		"a chip the policy does not pin": {func(c *DealingCheck) { c.Measurements = []string{strings.Repeat("00", 48)} }, "which the policy does not pin"},
+	} {
+		c2 := check
+		c.change(&c2)
+		_, err := ParseDealing(good, c2)
+		require.ErrorContains(t, err, c.says, name)
+	}
+	_, err = ParseDealing(again(t, good, x.members[2].key, func(m map[string]any) { m["offers"].([]any)[0].(map[string]any)["key"] = "another" }), check)
+	require.ErrorContains(t, err, "sub-share 1 of", "changed after its chip reported on it, and signed again")
+	_, err = ParseDealing(again(t, good, x.members[2].key, func(m map[string]any) { delete(m, "attestation") }), check)
+	require.ErrorIs(t, err, ErrUnattested)
+	_, err = ParseDealing(again(t, good, x.members[3].key, func(map[string]any) {}), check)
+	require.ErrorContains(t, err, "does not verify")
+	_, err = ParseDealing(bytes.Repeat([]byte(" "), MaxDealingBytes+1), check)
+	require.ErrorContains(t, err, "a statement is at most 4194304")
+	_, err = ParseDealing(append(bytes.Clone(good), good...), check)
+	require.ErrorContains(t, err, "trailing")
+}
+
+func TestAcceptance_WhatIsNotAnAcceptance(t *testing.T) {
+	x := newReplacement(t)
+	refs := []DealingRef{{2, strings.Repeat("d2", 32)}, {3, strings.Repeat("d3", 32)}}
+	_, cm, err := keyshare.Split(x.deks[0], 2, 3, rand.Reader)
+	require.NoError(t, err)
+	gens := []AcceptedGeneration{{KeyID: x.kids[0], Sharing: x.old[0].ID(), Commitments: cm}, {KeyID: x.kids[1], Sharing: x.old[1].ID(), Commitments: cm}}
+	one := x.members[1].maker()
+	good, err := one.Accept(x.r, refs, gens, at)
+	require.NoError(t, err)
+	check := RedealingCheck{Check: x.check(1), Redealing: x.r}
+	a, err := ParseAcceptance(good, check)
+	require.NoError(t, err)
+
+	// Two members that accept the same say the same; a member that joined
+	// from another dealing, or came to other commitments, says another
+	// thing.
+	same, err := x.members[3].maker().Accept(x.r, refs, gens, at.Add(1))
+	require.NoError(t, err)
+	b, err := ParseAcceptance(same, RedealingCheck{Check: x.check(3), Redealing: x.r})
+	require.NoError(t, err)
+	require.Equal(t, a.Says(), b.Says())
+	for name, change := range map[string]func(a *Acceptance){
+		"another re-dealing":          func(a *Acceptance) { a.Redealing = strings.Repeat("00", 32) },
+		"another dealing of a dealer": func(a *Acceptance) { a.Dealings = []DealingRef{refs[0], {3, strings.Repeat("ee", 32)}} },
+		"another generation":          func(a *Acceptance) { a.Generations = a.Generations[:1] },
+		"other commitments": func(a *Acceptance) {
+			a.Generations = []AcceptedGeneration{gens[0], {KeyID: x.kids[1], Sharing: x.old[1].ID(), Commitments: x.old[1]}}
+		},
+		"another sharing replaced": func(a *Acceptance) {
+			a.Generations = []AcceptedGeneration{{KeyID: x.kids[0], Sharing: x.old[1].ID(), Commitments: cm}, gens[1]}
+		},
+	} {
+		other := b
+		change(&other)
+		require.NotEqual(t, a.Says(), other.Says(), name)
+	}
+	none, err := one.Accept(x.r, refs, nil, at)
+	require.NoError(t, err)
+	n, err := ParseAcceptance(none, check)
+	require.NoError(t, err)
+	require.Empty(t, n.Generations)
+	require.NotEqual(t, a.Says(), n.Says())
+
+	for name, c := range map[string]struct {
+		make func() ([]byte, error)
+		says string
+	}{
+		"by a machine of no seat": {func() ([]byte, error) {
+			m := one
+			m.Place = 4
+			return m.Accept(x.r, refs, gens, at)
+		}, "no seat 4 in this re-dealing"},
+		"of one dealing":                  {func() ([]byte, error) { return one.Accept(x.r, refs[:1], gens, at) }, "an acceptance names 1 dealings; at least 2 custodians deal"},
+		"of the dealings out of order":    {func() ([]byte, error) { return one.Accept(x.r, []DealingRef{refs[1], refs[0]}, gens, at) }, "in the order of the dealers' places"},
+		"of a dealing twice":              {func() ([]byte, error) { return one.Accept(x.r, []DealingRef{refs[0], refs[0]}, gens, at) }, "in the order of the dealers' places"},
+		"of a dealing named by no digest": {func() ([]byte, error) { return one.Accept(x.r, []DealingRef{refs[0], {3, "the other"}}, gens, at) }, "named by dealer and digest"},
+		"of what is no genome key": {func() ([]byte, error) {
+			return one.Accept(x.r, refs, []AcceptedGeneration{{KeyID: "a key", Sharing: x.old[0].ID(), Commitments: cm}}, at)
+		}, `an acceptance of "a key" names no genome key`},
+		"of the generations newest first": {func() ([]byte, error) { return one.Accept(x.r, refs, []AcceptedGeneration{gens[1], gens[0]}, at) }, "in order, oldest first, each once"},
+		"of commitments that are none": {func() ([]byte, error) {
+			return one.Accept(x.r, refs, []AcceptedGeneration{{KeyID: x.kids[0], Sharing: x.old[0].ID(), Commitments: keyshare.Commitments{[]byte("no point")}}}, at)
+		}, "the new commitments of " + x.kids[0]},
+		"of more generations than an acceptance holds": {func() ([]byte, error) { return one.Accept(x.r, refs, make([]AcceptedGeneration, MaxGenerations+1), at) }, "an acceptance of 65 generations"},
+	} {
+		raw, err := c.make()
+		require.ErrorContains(t, err, c.says, name)
+		require.Nil(t, raw, name)
+	}
+
+	next := x.r
+	next.Rank, next.To = 2, []Seat{{1, "reserve-2"}, {2, "custodian-2"}, {3, "custodian-3"}}
+	// The custodian that is lost, speaking for itself: a statement a Maker
+	// does not make, under its own key and its own chip. It is no member of
+	// the set this re-dealing deals to.
+	own := &Acceptance{Head: Head{Schema: AcceptanceSchema, PolicySerial: serial, PolicySHA256: x.policy, From: x.lost.id,
+		SigningKey: KeyDigest(x.lost.key.Public()), Place: 1, At: at}, Redealing: x.r.ID(), Dealings: refs, Generations: gens}
+	require.NoError(t, attest(own, x.lost.chip, tee.ProviderSimulated))
+	require.NoError(t, sign(own, x.lost.key.Public(), x.lost.key.Sign))
+	ownRaw, err := encode(own)
+	require.NoError(t, err)
+	lostCheck := x.check(1)
+	lostCheck.From, lostCheck.Key = x.lost.id, x.lost.key.Public()
+	lostCheck.Verifier, lostCheck.Measurements = tee.NewSimulatedVerifier(x.lost.chip.PublicKey(), x.lost.chip.Measurement()), []string{hex.EncodeToString(x.lost.chip.Measurement())}
+	_, err = ParseAcceptance(ownRaw, RedealingCheck{Check: lostCheck, Redealing: x.r})
+	require.ErrorContains(t, err, "custodian-1 in place 1 is no member of the set this re-dealing deals to")
+
+	for name, c := range map[string]struct {
+		raw   func() []byte
+		check RedealingCheck
+		says  string
+	}{
+		"of another re-dealing":                       {func() []byte { return good }, RedealingCheck{Check: x.check(1), Redealing: next}, "is of another re-dealing than this one"},
+		"of the next re-dealing, by a member of both": {func() []byte { return same }, RedealingCheck{Check: x.check(3), Redealing: next}, "is of another re-dealing than this one"},
+		"held to another member":                      {func() []byte { return good }, RedealingCheck{Check: x.check(3), Redealing: x.r}, "the statement is of reserve-1 in place 1"},
+		"of a dealing where nobody deals": {func() []byte {
+			raw, err := one.Accept(x.r, []DealingRef{{1, strings.Repeat("d1", 32)}, refs[0]}, gens, at)
+			require.NoError(t, err)
+			return raw
+		}, check, "names a dealing of place 1, where no custodian of this re-dealing deals"},
+		"of a dealing more than there are dealers": {func() []byte {
+			raw, err := one.Accept(x.r, []DealingRef{{1, strings.Repeat("d1", 32)}, refs[0], refs[1]}, gens, at)
+			require.NoError(t, err)
+			return raw
+		}, check, "names 3 dealings; this re-dealing has 2 dealers"},
+		"by the custodian that is lost, in the name of the machine in its place": {func() []byte {
+			raw, err := x.lost.maker().Accept(x.r, refs, gens, at)
+			require.NoError(t, err)
+			return raw
+		}, check, "names the signing key"},
+	} {
+		_, err := ParseAcceptance(c.raw(), c.check)
+		require.ErrorContains(t, err, c.says, name)
+	}
+}
+
+func TestCertificate_IsTheAcceptancesOfAllSayingTheSame(t *testing.T) {
+	x := newReplacement(t)
+	refs := []DealingRef{{2, strings.Repeat("d2", 32)}, {3, strings.Repeat("d3", 32)}}
+	gens := []AcceptedGeneration{{KeyID: x.kids[0], Sharing: x.old[0].ID(), Commitments: x.old[1]}}
+	accept := func(member uint32, r Redealing, refs []DealingRef) Acceptance {
+		raw, err := x.members[member].maker().Accept(r, refs, gens, at)
+		require.NoError(t, err)
+		a, err := ParseAcceptance(raw, RedealingCheck{Check: x.check(member), Redealing: r})
+		require.NoError(t, err)
+		return a
+	}
+	all := []Acceptance{accept(1, x.r, refs), accept(2, x.r, refs), accept(3, x.r, refs)}
+	says, err := Certificate(x.r, all)
+	require.NoError(t, err)
+	require.Equal(t, all[2].Says(), says)
+
+	renewal := x.r
+	renewal.Rank, renewal.To = 0, renewal.From
+	for name, c := range map[string]struct {
+		of   []Acceptance
+		says string
+	}{
+		"two of three":       {all[:2], "2 acceptances; the certificate is the acceptances of all 3 members"},
+		"one member twice":   {[]Acceptance{all[0], all[1], all[1]}, "acceptance 3 is not that of the member in place 3"},
+		"out of their order": {[]Acceptance{all[1], all[0], all[2]}, "acceptance 1 is not that of the member in place 1"},
+		"one of another re-dealing": {[]Acceptance{all[0], all[1], func() Acceptance {
+			a := accept(3, renewal, []DealingRef{{1, strings.Repeat("d1", 32)}, refs[0], refs[1]})
+			return a
+		}()}, "the acceptance of custodian-3 is of another re-dealing"},
+		"one that says another thing": {[]Acceptance{all[0], all[1], accept(3, x.r, []DealingRef{refs[0], {3, strings.Repeat("ee", 32)}})}, "the acceptance of custodian-3 says another thing than that of reserve-1"},
+	} {
+		_, err := Certificate(x.r, c.of)
+		require.ErrorContains(t, err, c.says, name)
+	}
+}
+
+func TestInForce_WhatIsNoRecordOfIt(t *testing.T) {
+	x := newReplacement(t)
+	says := strings.Repeat("5a", 32)
+	cert := []AcceptanceRef{{1, strings.Repeat("a1", 32)}, {2, strings.Repeat("a2", 32)}, {3, strings.Repeat("a3", 32)}}
+	two := x.members[2].maker()
+	good, err := two.PutInForce(x.r, says, cert, at)
+	require.NoError(t, err)
+	check := RedealingCheck{Check: x.check(2), Redealing: x.r}
+	f, err := ParseInForce(good, check)
+	require.NoError(t, err)
+	require.Equal(t, x.r.ID(), f.Redealing)
+
+	for name, c := range map[string]struct {
+		make func() ([]byte, error)
+		says string
+	}{
+		"of a certificate that says nothing": {func() ([]byte, error) { return two.PutInForce(x.r, "", cert, at) }, "by digests"},
+		"of one acceptance":                  {func() ([]byte, error) { return two.PutInForce(x.r, says, cert[:1], at) }, "a certificate of 1 acceptances"},
+		"of the acceptances out of order": {func() ([]byte, error) {
+			return two.PutInForce(x.r, says, []AcceptanceRef{cert[1], cert[0], cert[2]}, at)
+		}, "in the order of their places"},
+		"of an acceptance named by no digest": {func() ([]byte, error) {
+			return two.PutInForce(x.r, says, []AcceptanceRef{cert[0], cert[1], {3, "the third"}}, at)
+		}, "by its digest"},
+		"by a machine of no seat": {func() ([]byte, error) {
+			m := two
+			m.Place = 0
+			return m.PutInForce(x.r, says, cert, at)
+		}, "no seat 0 in this re-dealing"},
+	} {
+		raw, err := c.make()
+		require.ErrorContains(t, err, c.says, name)
+		require.Nil(t, raw, name)
+	}
+
+	next := x.r
+	next.Rank, next.To = 2, []Seat{{1, "reserve-2"}, {2, "custodian-2"}, {3, "custodian-3"}}
+	_, err = ParseInForce(good, RedealingCheck{Check: x.check(2), Redealing: next})
+	require.ErrorContains(t, err, "is of another re-dealing than this one")
+	_, err = ParseInForce(good, RedealingCheck{Check: x.check(3), Redealing: x.r})
+	require.ErrorContains(t, err, "the statement is of custodian-2 in place 2")
+	short, err := two.PutInForce(x.r, says, cert[:2], at)
+	require.NoError(t, err)
+	_, err = ParseInForce(short, check)
+	require.ErrorContains(t, err, "names 2 acceptances; the new set has 3 members")
+	// The custodian that is lost is no member of the new set: its record,
+	// made in the name of the machine in its place, is not that machine's.
+	stale, err := x.lost.maker().PutInForce(x.r, says, cert, at)
+	require.NoError(t, err)
+	_, err = ParseInForce(stale, RedealingCheck{Check: x.check(1), Redealing: x.r})
+	require.ErrorContains(t, err, "names the signing key")
+	_, err = ParseInForce(bytes.Repeat([]byte(" "), MaxBytes+1), check)
+	require.ErrorContains(t, err, "a statement is at most 65536")
+}
+
+// handmade is a statement as a machine could sign it without this
+// package's Maker: under its key and its chip's report, whatever it says.
+func handmade(t *testing.T, s said, m *machine) ([]byte, error) {
+	t.Helper()
+	if err := attest(s, m.chip, tee.ProviderSimulated); err != nil {
+		return nil, err
+	}
+	if err := sign(s, m.key.Public(), m.key.Sign); err != nil {
+		return nil, err
+	}
+	return encode(s)
+}
+
+// What a Maker never makes is refused when it is read, and when it is
+// made: a statement is held to its form before its chip reports on it.
+func TestRedealing_StatementsAMakerDoesNotMake(t *testing.T) {
+	x := newReplacement(t)
+	two := x.members[2]
+	head := func(schema string) Head {
+		return Head{Schema: schema, PolicySerial: serial, PolicySHA256: x.policy, From: two.id, SigningKey: KeyDigest(two.key.Public()), Place: 2, At: at}
+	}
+	refs := []DealingRef{{2, strings.Repeat("d2", 32)}, {3, strings.Repeat("d3", 32)}}
+	cert := []AcceptanceRef{{1, strings.Repeat("a1", 32)}, {2, strings.Repeat("a2", 32)}, {3, strings.Repeat("a3", 32)}}
+	other := x.r
+	other.PolicySerial++
+	for name, c := range map[string]struct {
+		s    said
+		says string
+	}{
+		"a dealing under another policy than its re-dealing's": {&Dealing{Head: head(DealingSchema), Redealing: other, Offers: x.offers(2), Generations: []GenerationDealing{}}, "a dealing is under the policy of its re-dealing"},
+		"a dealing under the schema of an acceptance":          {&Dealing{Head: head(AcceptanceSchema), Redealing: x.r, Offers: x.offers(2), Generations: []GenerationDealing{}}, `schema "vault-genome/custody-acceptance/v1", want "vault-genome/custody-dealing/v1"`},
+		"an acceptance of a re-dealing named by no digest":     {&Acceptance{Head: head(AcceptanceSchema), Redealing: "the first", Dealings: refs}, "an acceptance names its re-dealing by a digest"},
+		"an acceptance under the schema of a dealing":          {&Acceptance{Head: head(DealingSchema), Redealing: x.r.ID(), Dealings: refs}, `schema "vault-genome/custody-dealing/v1", want "vault-genome/custody-acceptance/v1"`},
+		"an acceptance of a dealer of no place":                {&Acceptance{Head: head(AcceptanceSchema), Redealing: x.r.ID(), Dealings: []DealingRef{{0, refs[0].SHA256}, refs[1]}}, "named by dealer and digest"},
+		"a record in force of a re-dealing named by no digest": {&InForce{Head: head(InForceSchema), Redealing: "the first", Says: strings.Repeat("5a", 32), Acceptances: cert}, "by digests"},
+		"a record in force under the schema of an acceptance":  {&InForce{Head: head(AcceptanceSchema), Redealing: x.r.ID(), Says: strings.Repeat("5a", 32), Acceptances: cert}, `want "vault-genome/custody-in-force/v1"`},
+		"a record in force of more acceptances than a set has": {&InForce{Head: head(InForceSchema), Redealing: x.r.ID(), Says: strings.Repeat("5a", 32), Acceptances: make([]AcceptanceRef, keyshare.MaxShares+1)}, "a certificate of 256 acceptances"},
+	} {
+		raw, err := handmade(t, c.s, two)
+		require.ErrorContains(t, err, c.says, name)
+		require.Nil(t, raw, name)
+	}
+	// Nor does a Maker say anything of a re-dealing that is none: a renewal
+	// with a seat changed.
+	none := x.r
+	none.Rank = 0
+	_, err := two.maker().Accept(none, refs, nil, at)
+	require.ErrorContains(t, err, "a renewal deals to the set that holds the shares")
+	_, err = two.maker().PutInForce(none, strings.Repeat("5a", 32), cert, at)
+	require.ErrorContains(t, err, "a renewal deals to the set that holds the shares")
+	// And one that is well formed, of a machine that the re-dealing does not
+	// seat where it says: a dealing by custodian 2 from place 3.
+	d := &Dealing{Head: head(DealingSchema), Redealing: x.r, Offers: x.offers(2), Generations: []GenerationDealing{}}
+	d.Place = 3
+	_, err = handmade(t, d, two)
+	require.ErrorContains(t, err, "custodian-2 in place 3 does not deal in this re-dealing")
+	// What is no statement at all.
+	check := RedealingCheck{Check: x.check(2), Redealing: x.r}
+	_, err = ParseAcceptance([]byte("{"), check)
+	require.ErrorContains(t, err, "decode")
+	_, err = ParseInForce([]byte("{"), check)
+	require.ErrorContains(t, err, "decode")
+	_, err = ParseDealing([]byte("{"), DealingCheck{Check: x.check(2), Redealing: x.r, Threshold: 2})
+	require.ErrorContains(t, err, "decode")
+	_, err = ParseAcceptance(bytes.Repeat([]byte(" "), MaxDealingBytes+1), check)
+	require.ErrorContains(t, err, "a statement is at most")
+	// A record in force is no acceptance, and an acceptance no dealing:
+	// each has fields the other does not.
+	inForce, err := two.maker().PutInForce(x.r, strings.Repeat("5a", 32), cert, at)
+	require.NoError(t, err)
+	_, err = ParseAcceptance(inForce, check)
+	require.ErrorContains(t, err, "decode")
+	acceptance, err := two.maker().Accept(x.r, refs, nil, at)
+	require.NoError(t, err)
+	_, err = ParseDealing(acceptance, DealingCheck{Check: x.check(2), Redealing: x.r, Threshold: 2})
+	require.ErrorContains(t, err, "decode")
+	_, err = ParseInForce(acceptance, check)
+	require.ErrorContains(t, err, "decode")
+}
