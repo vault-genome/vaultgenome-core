@@ -320,6 +320,25 @@ given release can still open.
   still sees the primary. What is left is said in the ADR: its share
   of the standby's first generation was dealt before its word, and a
   standby that is the attacker's altogether names the parent.
+- **The kit's run of the sentinel armed again kills the custodians and
+  starts them again** (`scripts/hardware-test/authority-quorum`, mode
+  `rearmed`; ADR 0042, step 9g). While the sentinel speaks on, on the
+  arming no policy names, the two custodians that are left each get
+  SIGKILL — once the heartbeat in their copy of the outbox is one on that
+  arming, and before they have seen a trigger — and are started again.
+  Each goes on from the sentinel's `stopped`, which it kept beside its
+  audit log, gives the policy's grace again from its own start, and
+  decides; the rest of the run is as it was. `check.sh` holds the record
+  to it: what the custodian had kept when it was killed, what its log says
+  it took up, that it never waited for a first heartbeat, that its
+  trigger stands on a heartbeat it kept, and that the trigger came no
+  sooner than the grace after its start. In every mode a custodian's
+  record now holds what it kept (`last-word/`), and `check.sh` holds it
+  to the heartbeat its trigger stands on; in `word` the two custodians
+  that come back are held to the heartbeat they kept when they went away.
+  With the line that keeps the heartbeat taken out of `sagvd failover`,
+  the mode's dry run ends in a timeout: the custodians started again wait
+  for a first heartbeat.
 - **A release authority started again goes on from the sentinel's last
   word that it counted** (ADR 0012; ADR 0042, decision 5, step 9g; closes
   the limit "The watch's memory" of ADR 0043). An authority — the one

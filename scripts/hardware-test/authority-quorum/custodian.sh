@@ -63,6 +63,18 @@
 # nothing meanwhile, come again, and release its share of generation 2
 # once it has read the word.
 #
+# vg-mode=rearmed (ADR 0043; ADR 0042, step 9g): the primary's sentinel is
+# stopped, armed again with no policy, and speaks on. A custodian that is
+# left is then killed, as a host dies, and started again (handoff/start-again)
+# — once what stands in its copy of the outbox is the sentinel's heartbeat
+# on the arming no policy names, and before the policy's grace has run. The
+# sentinel's last word that counted — that it was stopped — is the one this
+# custodian kept beside its log: it gives it the whole grace again from its
+# start, and then decides.
+#
+# In every mode, what this custodian kept of the sentinels it watched — the
+# last heartbeat of each that it counted — leaves with its record.
+#
 # vg-mode=alone (ADR 0042, decision 5): custodian 1 is lost with the
 # primary. Custodian 2 is away — its sagvd failover is stopped before the
 # loss (handoff/away), and leaves with 0. Custodian 3, alone, decides and
@@ -328,6 +340,25 @@ PY
 }
 
 LOSE=no; TRIMMED=no; CONTINUED=no; STOPPED=no
+# The run of the sentinel armed again: whether this custodian has been
+# killed and started again.
+AGAIN=no
+# kept_out: the last heartbeat of each sentinel that sagvd failover counted,
+# as it keeps them beside its audit log, into this machine's record.
+kept_out() { rm -rf "$OUT/last-word"; cp -R "$VG_H/xcc-audit.db.last-word" "$OUT/last-word" 2>/dev/null || true; }
+# kept_said: what kept_out brought, in a line — each sentinel by its name,
+# and the heartbeat kept of it.
+kept_said() {
+  python3 -c 'import json, os, sys
+out = []
+for n in sorted(os.listdir(sys.argv[1])):
+    try:
+        h = json.load(open(os.path.join(sys.argv[1], n, "heartbeat.json")))
+        out.append("%s heartbeat %s (%s)" % (n, h.get("seq"), h.get("status")))
+    except (OSError, ValueError):
+        out.append("%s nothing that reads" % n)
+print("; ".join(out) or "nothing")' "$OUT/last-word" 2>/dev/null || echo nothing
+}
 # The run of the sentinel's last word: how many times sagvd failover has
 # said, so far, that a word the standby named could not be read there.
 UNREAD=0
@@ -423,6 +454,32 @@ for _ in $(seq 1 36000); do
       put_str "progress/$LEG-unread" "$UNREAD time(s), the last at $(date -u +%H:%M:%SZ)"
     fi
   fi
+  if [ "$VG_MODE" = rearmed ] && [ "$AGAIN" = no ] && get handoff/start-again "$VG_H/start-again" && ! is_lost_with_the_primary; then
+    # Killed and started again — when what stands in this custodian's copy
+    # of the outbox is a word that does not count: the sentinel's heartbeat
+    # on an arming the policy does not name. Until the copy holds that, it
+    # looks again.
+    SAID_ON="$(json "$COPY/heartbeat.json" 'd.get("arming") or ""' 2>/dev/null)"
+    NAMED="$(json "$VG_H/failover.json" 'd.get("sentinel_arming") or ""' 2>/dev/null)"
+    if [ -n "$SAID_ON" ] && [ -n "$NAMED" ] && [ "$SAID_ON" != "$NAMED" ]; then
+      cp "$COPY/heartbeat.json" "$OUT/heartbeat-when-killed.json" 2>/dev/null
+      kill -KILL "$FAILOVER" 2>/dev/null; wait "$FAILOVER" 2>/dev/null
+      # What it had said by then, and what it had kept: the lines of its
+      # log so far, how many triggers it had seen, the heartbeat on its
+      # record.
+      wc -l < "$VG_H/failover.log" | tr -d ' ' > "$OUT/log-lines-when-killed.txt"
+      said_in_log '"msg":"failover triggered"' > "$OUT/triggers-when-killed.txt"
+      rm -rf "$OUT/last-word-when-killed"; cp -R "$VG_H/xcc-audit.db.last-word" "$OUT/last-word-when-killed" 2>/dev/null
+      KILLED_AT="$(date -u +%H:%M:%SZ)"
+      sleep "$CYCLE"
+      date +%s > "$OUT/started-again-at.txt"
+      start_failover
+      AGAIN=yes
+      note "killed at $KILLED_AT: sagvd failover (SIGKILL), with heartbeat $(json "$OUT/heartbeat-when-killed.json" 'd["seq"]' 2>/dev/null) of the sentinel in its copy of the outbox, on the arming $SAID_ON, which the policy does not name; it had seen $(cat "$OUT/triggers-when-killed.txt") trigger(s); started again at $(date -u +%H:%M:%SZ)"
+      put_str "progress/$LEG-started-again" "killed at $KILLED_AT and started again"
+      continue
+    fi
+  fi
   if [ "$VG_MODE" = behind ] && [ "$VG_INDEX" = 2 ] && [ "$TRIMMED" = no ] && get handoff/trim "$VG_H/trim"; then
     # The copy loses its oldest record, and the replication does not bring
     # it back.
@@ -452,6 +509,7 @@ for _ in $(seq 1 36000); do
     progress
     note "to be lost with the primary: $(cat "$VG_H/progress.txt" 2>/dev/null)"
     cp "$VG_H/failover.log" "$OUT/failover.log" 2>/dev/null
+    kept_out
     audit_out "$VG_H/xcc-audit.db" "$VG_H/audit.pem" "$KID-audit"
     certificates "$VG_H/vcek-cache" "$OUT/vcek-cache.txt"
     finish LOST   # the evidence leaves first: this machine gets no other chance
@@ -479,6 +537,8 @@ if [ "$VG_MODE" = word ]; then
   note "the sentinel's last word in this custodian's own copy at the end: heartbeat $(json "$OUT/heartbeat-own.json" 'd["seq"]' 2>/dev/null), which names generation $(json "$OUT/heartbeat-own.json" 'd["last"]["generation"]' 2>/dev/null); the copy holds $(tr '\n' ' ' < "$OUT/copy.txt")"
 fi
 [ "$GOES_ON" = no ] || ls "$STANDBY_COPY" > "$OUT/standby-copy.txt" 2>&1 || true
+kept_out
+note "kept beside the audit log, the last heartbeat counted of each sentinel watched: $(kept_said)"
 certificates "$VG_H/vcek-cache" "$OUT/vcek-cache.txt"
 [ "$TRIMMED" = no ] || note "trimmed copy at the end: $(tr '\n' ' ' < "$OUT/copy.txt")"
 [ ! -s "$OUT/report.json" ] || note "report: status=$(json "$OUT/report.json" 'd["status"]') generation=$(json "$OUT/report.json" 'd["genome"]["generation"] if d.get("genome") else None') share_used=$(json "$OUT/report.json" 'd["custody"].get("share_used") if d.get("custody") else None') taken_up=$(json "$OUT/report.json" 'd["custody"].get("taken_up") if d.get("custody") else None') error=$(json "$OUT/report.json" 'd.get("error")')"

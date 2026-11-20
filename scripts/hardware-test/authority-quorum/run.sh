@@ -66,9 +66,13 @@
 #           changed, and the tripwire armed again with the sentinel's key;
 #           no policy names the new arming. The sentinel watches on and
 #           seals what was planted as generation 3. To R2 and R3 it never
-#           came back: after the policy's grace (three minutes here) they
-#           decide, refuse generation 3, B steps back, and generation 2
-#           comes back. R1 is lost when the sentinel is stopped
+#           came back. While it speaks on, on that arming, R2 and R3 are
+#           each killed and started again (ADR 0042, step 9g): each goes
+#           on from the sentinel's `stopped`, which it kept beside its
+#           audit log, and gives the policy's grace again from its start
+#           (three minutes here). Then they decide, refuse generation 3,
+#           B steps back, and generation 2 comes back. R1 is lost when
+#           the sentinel is stopped
 #   word    the sentinel's last word, as the standby names it (ADR 0042,
 #           decision 6). R2 and R3 are away while generation 2 is sealed
 #           — sagvd failover stopped, their copies of the outbox taking
@@ -170,7 +174,9 @@ QUARANTINE=""; QSEC=0; QMARGIN=45
 # the sentinel is started again over a changed tripwire, and in no other.
 # In the run where it is armed again the grace is three minutes: what was
 # planted has to be sealed and at the standby before the custodians
-# decide, or the run shows a failover and no step back.
+# decide, or the run shows a failover and no step back. Within it the two
+# custodians are killed and started again, and each gives the whole of it
+# again from its start (ADR 0042, step 9g).
 TRIGGER=silence; [ "$MODE" != restart ] || TRIGGER=report
 GRACE=60s; [ "$MODE" != rearmed ] || GRACE=180s
 # In those two runs the primary is not lost: its sentinel is.
@@ -596,6 +602,16 @@ if [ "$MODE" = quarantine ]; then
 fi
 say handoff/lose-now now
 wait_obj out/primary/DONE 15 "the primary's record"
+if [ "$MODE" = rearmed ]; then
+  # The sentinel speaks on, on the arming no policy names, and what it
+  # sealed there is sent. The custodians that are left are killed at that
+  # moment and started again (ADR 0042, step 9g) — before anything else is
+  # done here: the policy's grace runs from the sentinel's word that it
+  # was stopped.
+  log "   the sentinel speaks on the arming no policy names: custodians $LEFT are killed, and started again"
+  say handoff/start-again now
+  for i in $LEFT; do wait_obj "progress/custodian-$i-started-again" 5 "custodian $i to be killed and started again"; done
+fi
 for i in $LOST_WITH; do wait_obj "out/custodian-$i/LOST" 10 "custodian $i's record"; done
 {
   for _ in $(seq 1 30); do fetch handoff/lost "$BUILD/lost-at.txt" && break; sleep 2; done

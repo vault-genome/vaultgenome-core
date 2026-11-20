@@ -321,9 +321,25 @@ of the outbox holds it whole.
 
 To R2 and R3 the sentinel never came back: no heartbeat on the arming the
 policy names follows its `stopped`, and each says in its report which
-heartbeats it did not count. After the policy's grace (`--stopped-grace`,
-three minutes in this run and ten seconds in the dry run: time for
-generation 3 to reach the standby) each decides. The standby names
+heartbeats it did not count.
+
+While the sentinel speaks on, on that arming, **R2 and R3 are each killed
+and started again** (ADR 0042, step 9g): `sagvd failover` gets SIGKILL
+once the heartbeat in its copy of the outbox is one on the arming no policy
+names, and before it has seen a trigger. What stands in the copy does not
+count. What counts is on the custodian's own record: each heartbeat it
+counts it keeps beside its audit log
+(`<audit log>.last-word/<sentinel>/heartbeat.json`), and the one it kept is
+the sentinel's `stopped`. Started again, it says in its log that it takes
+that word up from its record, and gives the sentinel the whole of the
+policy's grace again from its own start (`--stopped-grace`, three minutes
+in this run and twenty seconds in the dry run: time for generation 3 to
+reach the standby, and for the custodians to be killed and started within
+it). Then each decides, and its report says that its trigger stands on a
+heartbeat it kept (`trigger.kept`). Before step 9g a custodian started
+again at that moment waited for a first heartbeat without a term.
+
+The standby names
 generation 3; each custodian finds it sealed after the sentinel's last word
 that counts, and refuses it under its signature; the standby steps back,
 and **generation 2 comes back** (ADR 0042, decision 6). The receipt and the
@@ -402,6 +418,8 @@ spoken.
 | `primary/sentinel-again.json`, `sentinel-again.log`, `compromise.json`, `heartbeat-compromised.json`, `outbox-after.txt` | `restart`: what the sentinel said when it was started again, its report, its closing heartbeat, and the outbox afterwards |
 | `primary/heartbeat-stopped.json`, `sentinel-rearm.json`, `sentinel-rearmed.log`, `heartbeat-rearmed.json`, `generation-3.seal.json`, `outbox-after.txt` | `rearmed`: the sentinel's last word on the arming the policy names; what `acpctl sentinel rearm` printed; the sentinel on the new arming, a heartbeat of it, and the generation it sealed there |
 | `primary/replay-2.json`, `answer.json` | generation 2 held to the recipe, and the question answered from it |
+| `custodian-N/last-word/<sentinel>/heartbeat.json` | every mode: what the custodian kept beside its audit log — the last heartbeat it counted of each sentinel it watched, as the sentinel signed it (ADR 0042, step 9g): the primary's, and in the acceptance the standby's too |
+| `custodian-N/heartbeat-when-killed.json`, `triggers-when-killed.txt`, `log-lines-when-killed.txt`, `last-word-when-killed/`, `started-again-at.txt` | `rearmed`: the heartbeat in the copy of a custodian when it was killed (on the arming no policy names), how many triggers it had seen (none), how long its log was, what it had kept by then (the sentinel's `stopped`), and when it was started again, by its own clock |
 | `custodian-N/identity.json`, `identity-after.json`, `word-first.json`, `product.txt` | what the policy names the custodian by; its escrow key after the run; its first word; the AMD product line of its chip |
 | `custodian-N/report.json`, `failover.log` | its part in the failover: trigger, decision, generation, its release, the restore, timings |
 | `custodian-3/report-act-one.json`, `standby/act-one-custody-view.json`, `act-one-restore-record.json`, `act-one-restored-entries.txt`, `act-one-receipt-status.txt` | `alone`: R3's report when its first decision had run out, and what the standby held then: no share, no restore, and no receipt (the HTTP status it answered) |
@@ -497,10 +515,16 @@ answers, token IDs and public halves only.
   `TestFailoverWhenTheArmingRecordIsGone`). In `restart` and `rearmed` the
   primary's sentinel alone is taken down; the machine stands until the run
   deletes it.
-- **A custodian started after the sentinel left its arming.** In `rearmed`
-  R2 and R3 run throughout, and have seen the sentinel's last word that
-  counts. One that is started only afterwards has seen none and waits for
-  a first heartbeat (ADR 0043, "What it assumes, and its limits").
+- **A custodian that never saw the sentinel on its arming.** In `rearmed`
+  R2 and R3 are killed and started again after the sentinel left the
+  arming the policy names, and go on from its last word that counted,
+  which each kept. A custodian that is started for the first time only
+  then has kept nothing: it has seen no word of the sentinel the policy
+  names, and waits for a first one. That is exercised by the package tests
+  (`TestWatcherTakesFromItsRecordOnlyWhatCountsUnderItsPolicy`), not here.
+  So is a record that was spoiled, or removed, on the custodian's own
+  host: against the host of one custodian stands the threshold (ADR 0043,
+  "What it assumes, and its limits").
 - **A restore that outlasts a decision, and a restore from an earlier
   alarm.** In `alone` the standby restores within the life of the
   decisions that gave it the key. A standby that takes longer, so that the

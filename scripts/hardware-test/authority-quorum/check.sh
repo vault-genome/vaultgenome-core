@@ -32,14 +32,20 @@
 #           the last generation comes back
 #   rearmed the sentinel stopped, its tripwire touched and armed again
 #           with the sentinel's key, and no policy that names the new
-#           arming: what the sentinel seals from then on, under its key
-#           and its chip's report, the two custodians each refuse; the
-#           standby steps back, and the last generation sealed on the
+#           arming; the two custodians killed and started again while it
+#           speaks on that arming, each going on from the sentinel's last
+#           word that it kept: what the sentinel seals from then on, under
+#           its key and its chip's report, the two custodians each refuse;
+#           the standby steps back, and the last generation sealed on the
 #           arming the policy names comes back
 #   preflight  the layout of three clouds before anything else of a run
 #           stands: the three custodians alone, each as far as its keys on
 #           its own chip — the two outside the cloud of the run's store
 #           reached, started and carried the programs by the postman
+#
+# In every mode each custodian that was left kept, beside its audit log,
+# the last heartbeat of the sentinel that it counted: the one its trigger
+# stands on (ADR 0042, step 9g).
 #
 # In every mode the tripwire was armed before the policy was signed, and
 # the policy names what it was armed with (ADR 0043); and the operator
@@ -662,6 +668,112 @@ if [ "$MODE" = rearmed ]; then
   done
   stepped_back 3 2 "the last the sentinel names"
 fi
+# What each custodian that was left kept of the sentinel beside its audit
+# log (ADR 0042, step 9g): the last heartbeat it counted, as the sentinel
+# signed it — the one its trigger stands on. And where a custodian was
+# started again, that it went on from that heartbeat. No apostrophe in the
+# program below: it is read inside a command substitution, and bash 3.2
+# counts them there.
+log "== the sentinel's last word, as each custodian that was left kept it beside its audit log"
+VERDICTS="$(python3 - "$EVIDENCE" "$LEFT" "$MODE" <<'PY'
+import calendar, hashlib, json, os, re, sys, time
+E, left, MODE = sys.argv[1], [int(x) for x in sys.argv[2].split()], sys.argv[3]
+def raw(p):
+    try:
+        return open(os.path.join(E, p), "rb").read()
+    except Exception:
+        return b""
+def load(p):
+    try:
+        return json.loads(raw(p))
+    except Exception:
+        return {}
+def text(p):
+    return raw(p).decode("utf-8", "replace")
+def sha(b):
+    return hashlib.sha256(b).hexdigest() if b else ""
+def say(good, yes, no):
+    print(("ok|" + yes) if good else ("bad|" + no))
+def ts(s):  # the seconds of an RFC 3339 time in UTC, with its fraction
+    m = re.match(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?Z$", s)
+    return calendar.timegm(time.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S")) + float(m.group(2) or 0)
+def took_up(lines):  # what sagvd failover said, each time, that it took up from its record
+    out = []
+    for l in lines:
+        if "last word is taken up from this authority" in l and l.startswith("{"):
+            try:
+                out.append(json.loads(l))
+            except ValueError:
+                pass
+    return out
+sid = load("primary/sentinel-identity.json").get("sentinel", "")
+pol = load("operator/failover.json")
+arming = pol.get("sentinel_arming", "")
+for i in left:
+    c = "custodian-%d/" % i
+    kept = raw(c + "last-word/%s/heartbeat.json" % sid)
+    hb = load(c + "last-word/%s/heartbeat.json" % sid)
+    trig = load(c + "report.json").get("trigger") or {}
+    if trig.get("kind") in ("heartbeat-timeout", "stopped-overdue"):
+        say(bool(kept) and bool(sid) and sha(kept) == trig.get("evidence_sha256"),
+            "custodian %d kept the last heartbeat of the sentinel that it counted: heartbeat %s, the one its trigger stands on" % (i, hb.get("seq")),
+            "what custodian %d kept beside its audit log is not the heartbeat its trigger stands on" % i)
+    else:
+        say(bool(sid) and bool(arming) and hb.get("sentinel") == sid and hb.get("arming") == arming,
+            "custodian %d kept the last heartbeat of the sentinel that it counted: heartbeat %s, on the arming the policy names" % (i, hb.get("seq")),
+            "custodian %d kept no heartbeat of the sentinel on the arming the policy names" % i)
+    if MODE == "quorum":
+        # After the failover it watches the sentinel of the standby, and keeps
+        # the last word of that one the same way, beside the first.
+        bsid = load("standby/standby-sentinel-identity.json").get("sentinel", "")
+        b = load(c + "last-word/%s/heartbeat.json" % bsid)
+        say(bool(bsid) and bsid != sid and b.get("sentinel") == bsid and b.get("seq", 0) > 0,
+            "custodian %d kept the last heartbeat it counted of the sentinel of the standby too, under the name of that sentinel: heartbeat %s" % (i, b.get("seq")),
+            "custodian %d kept no heartbeat of the sentinel of the standby" % i)
+    lines = text(c + "failover.log").splitlines()
+    if MODE == "word":
+        away = load(c + "heartbeat-when-away.json")
+        took = took_up(lines)
+        say(trig.get("kept") is True and bool(away) and bool(took) and took[-1].get("seq") == away.get("seq"),
+            "custodian %d, back, went on from the heartbeat it had kept when it went away (heartbeat %s), and its report says that its trigger stands on a heartbeat it kept" % (i, away.get("seq")),
+            "custodian %d, back, did not go on from the heartbeat it had kept when it went away (the report says kept: %s)" % (i, trig.get("kept")))
+    if MODE == "rearmed":
+        stopped = raw("primary/heartbeat-stopped.json")
+        st = load("primary/heartbeat-stopped.json")
+        new = load("primary/sentinel-rearm.json").get("arming", "")
+        when = load(c + "heartbeat-when-killed.json")
+        seen = text(c + "triggers-when-killed.txt").strip()
+        noted = re.search(r"^killed at \S+: sagvd failover \(SIGKILL\), with heartbeat \d+ of the sentinel in its copy of the outbox, on the arming %s, which the policy does not name; it had seen 0 trigger\(s\); started again at \S+$" % re.escape(new or "?"),
+                          text(c + "steps.txt"), re.M)
+        say(bool(new) and when.get("arming") == new and seen == "0" and bool(noted),
+            "custodian %d was killed (SIGKILL) while its copy of the outbox held heartbeat %s of the sentinel, on the arming no policy names, and before it had seen a trigger; and it was started again" % (i, when.get("seq")),
+            "custodian %d was not killed and started again while its copy held the word on the other arming and before any trigger (triggers it had seen: %s)" % (i, seen or "not said"))
+        say(bool(stopped) and raw(c + "last-word-when-killed/%s/heartbeat.json" % sid) == stopped,
+            "what custodian %d had kept by then is the word of the sentinel that it was stopped (heartbeat %s), and not the word on the other arming" % (i, st.get("seq")),
+            "what custodian %d had kept when it was killed is not the heartbeat of the sentinel that says stopped" % i)
+        try:
+            after = lines[int(text(c + "log-lines-when-killed.txt")):]
+        except Exception:
+            after = []
+        took = took_up(after)
+        waited = [l for l in after if "waiting for the primary" in l and "first heartbeat" in l]
+        say(bool(took) and took[0].get("status") == "stopped" and took[0].get("seq") == st.get("seq") and bool(st) and not waited,
+            "started again, custodian %d said in its log that it took up the last word of the sentinel from its own record — heartbeat %s, stopped — and never that it waited for a first heartbeat" % (i, st.get("seq")),
+            "started again, custodian %d did not go on from the stopped heartbeat it had kept" % i)
+        grace = (pol.get("triggers") or {}).get("stopped_grace_seconds", 0)
+        try:
+            since = ts(trig["observed_at"]) - int(text(c + "started-again-at.txt"))
+        except Exception:
+            since = -1.0
+        say(trig.get("kind") == "stopped-overdue" and trig.get("kept") is True and bool(stopped) and trig.get("evidence_sha256") == sha(stopped) and grace > 0 and since >= grace,
+            "the report of custodian %d: its trigger stands on that heartbeat, which it kept; it gave the sentinel the whole grace of the policy again from its own start (%d s: the trigger came %.1f s after the start)" % (i, grace, since),
+            "the report of custodian %d does not say: stopped-overdue on the heartbeat it kept, and no sooner than the grace of the policy after its start (%.1f s after it; the grace is %s s)" % (i, since, grace))
+PY
+)"
+while IFS='|' read -r VERDICT WHAT; do
+  case "$VERDICT" in ok) ok "$WHAT" ;; bad) bad "$WHAT" ;; esac
+done <<< "$VERDICTS"
+[ -n "$VERDICTS" ] || bad "the checks of what the custodians kept could not be made"
 if [ "$KIND" != simulated ] && { [ "$MODE" = quorum ] || [ "$MODE" = word ]; }; then
   holds "$P/replay-2.json" 'd.get("exact") is True and d.get("losses_equal") is True and d.get("max_abs_diff") == 0' \
     && ok "on the primary, replay held generation 2 to the whole recipe: exact" || bad "the replay of generation 2 on the primary is not exact"
