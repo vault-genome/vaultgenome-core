@@ -328,6 +328,17 @@ func (s *set) questions() []sent {
 	return out
 }
 
+// renewal has a question for an offer name a re-dealing: of the set's
+// shares to the set itself, in which every custodian deals.
+func (s *set) renewal(q *statement.Question) {
+	r := statement.Redealing{PolicySerial: serial, PolicySHA256: policy}
+	for place := uint32(1); int(place) <= len(s.machines); place++ {
+		r.From = append(r.From, statement.Seat{Place: place, ID: s.machines[place].id})
+	}
+	r.To = r.From
+	q.Redealing = &r
+}
+
 // asks is a question of one custodian to another, signed by its asker
 // after change has had its way with it, as it goes over the wire.
 func (s *set) asks(from, to uint32, about string, subject uint32, change func(q *statement.Question)) []byte {

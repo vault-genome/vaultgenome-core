@@ -94,7 +94,7 @@ func TestHTTP_ARefusalSaysWhy(t *testing.T) {
 	status, said, _ = post(s.asks(2, 1, statement.AboutLost, 3, nil))
 	require.Equal(t, http.StatusConflict, status)
 	require.Contains(t, said, "hearing: this custodian does not hold that custodian lost")
-	status, said, _ = post(s.asks(2, 1, statement.AboutOffer, 3, nil))
+	status, said, _ = post(s.asks(2, 1, statement.AboutOffer, 0, s.renewal))
 	require.Equal(t, http.StatusNotFound, status)
 	require.Contains(t, said, "hearing: this custodian answers no such question")
 	// A question longer than a statement is not read; one of that length

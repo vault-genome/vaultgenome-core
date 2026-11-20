@@ -32,7 +32,7 @@ const (
 	// place Subject lost.
 	AboutLost = "lost"
 	// AboutOffer asks the machine asked for a key for the asker's
-	// sub-shares, in the replacement of the custodian in the place Subject.
+	// sub-shares in the re-dealing the question names.
 	AboutOffer = "offer"
 )
 
@@ -53,10 +53,13 @@ type Question struct {
 	Place      uint32 `json:"place"`
 	// To is the signing key ID of the machine asked.
 	To string `json:"to"`
-	// About is what is asked, and Subject the place of the custodian it is
-	// asked about: none for AboutHere.
-	About   string `json:"about"`
-	Subject uint32 `json:"subject,omitempty"`
+	// About is what is asked. Subject is the place of the custodian a
+	// question whether one is lost is about. Redealing is the re-dealing an
+	// offer is asked for: the asker deals in it, and the machine asked is
+	// another member of the set it deals to.
+	About     string     `json:"about"`
+	Subject   uint32     `json:"subject,omitempty"`
+	Redealing *Redealing `json:"redealing,omitempty"`
 	// Number is the asker's, new for every question.
 	Number []byte                `json:"number"`
 	At     time.Time             `json:"at"`
@@ -78,13 +81,21 @@ func (q Question) form() error {
 	}
 	switch q.About {
 	case AboutHere:
-		if q.Subject != 0 {
-			return errors.New("statement: a question whether a machine is there is about no custodian")
+		if q.Subject != 0 || q.Redealing != nil {
+			return errors.New("statement: a question whether a machine is there is about no custodian and no re-dealing")
 		}
-	case AboutLost, AboutOffer:
+	case AboutLost:
 		if q.Subject < 1 || q.Subject > keyshare.MaxShares {
 			return fmt.Errorf("statement: a question about the custodian in place %d; a place is 1 to %d", q.Subject, keyshare.MaxShares)
 		}
+		if q.Redealing != nil {
+			return errors.New("statement: a question whether a custodian is lost names no re-dealing")
+		}
+	case AboutOffer:
+		if q.Subject != 0 || q.Redealing == nil {
+			return errors.New("statement: a question for an offer names the re-dealing the offer is for, and no custodian")
+		}
+		return q.Redealing.asks(q.PolicySerial, q.PolicySHA256, q.Place, q.From, q.To)
 	default:
 		return fmt.Errorf("statement: a question about %q; it is %q, %q or %q", q.About, AboutHere, AboutLost, AboutOffer)
 	}
@@ -268,12 +279,15 @@ func (l *Lost) form() error {
 
 // Offer is the answer of a member of a new set to a custodian that will
 // deal to it: a key, made on the answering machine for that custodian's
-// sub-shares in the replacement of the custodian in the place Subject. Its
-// place is the one it takes, when it comes in from the reserve, or holds.
+// sub-shares in one re-dealing. Its place is the one it takes, when it
+// comes in from the reserve, or holds. An offer made in one re-dealing is
+// no offer in another: not in that of the next machine of the reserve, and
+// not in a later one of the same place.
 type Offer struct {
 	Head
 	Asked
-	Subject uint32 `json:"subject"`
+	// Redealing is the ID of the re-dealing the key is offered in.
+	Redealing string `json:"redealing"`
 	// KeyPEM is the public key the asker's sub-shares are to be
 	// encapsulated to, under its KEM suite.
 	KeyPEM string `json:"key_pem"`
@@ -289,8 +303,8 @@ func (o *Offer) form() error {
 	if err := o.Asked.form(); err != nil {
 		return err
 	}
-	if o.Subject < 1 || o.Subject > keyshare.MaxShares {
-		return fmt.Errorf("statement: an offer in the replacement of the custodian in place %d; a place is 1 to %d", o.Subject, keyshare.MaxShares)
+	if !hexDigestRE.MatchString(o.Redealing) {
+		return errors.New("statement: an offer names the re-dealing it is made in by a digest")
 	}
 	_, err := o.Key()
 	return err
@@ -359,17 +373,21 @@ func (m Maker) AnswerLost(q Question, subjectKey string, at time.Time) ([]byte, 
 
 // AnswerOffer answers a question the caller has parsed with a key for the
 // asker's sub-shares. The caller made the key on this machine for this
-// asker and this replacement, and keeps its private half where a restart
-// finds it before the answer leaves.
+// asker and this re-dealing, in which it has the seat the question gives
+// it, and keeps the private half where a restart finds it before the
+// answer leaves.
 func (m Maker) AnswerOffer(q Question, key escrow.PublicKey, at time.Time) ([]byte, error) {
-	if q.About != AboutOffer {
-		return nil, fmt.Errorf("statement: the question is about %q", q.About)
+	if q.About != AboutOffer || q.Redealing == nil {
+		return nil, fmt.Errorf("statement: the question is about %q, and no question for an offer in a re-dealing", q.About)
+	}
+	if !seated(q.Redealing.To, m.Place, q.To) {
+		return nil, fmt.Errorf("statement: the re-dealing asked about does not seat %s in place %d", q.To, m.Place)
 	}
 	pemBytes, err := escrow.PublicPEM(key)
 	if err != nil {
 		return nil, fmt.Errorf("statement: the key to offer: %w", err)
 	}
-	o := &Offer{Head: Head{Place: m.Place}, Subject: q.Subject, KeyPEM: string(pemBytes)}
+	o := &Offer{Head: Head{Place: m.Place}, Redealing: q.Redealing.ID(), KeyPEM: string(pemBytes)}
 	if err := answer(o, &o.Asked, q, OfferSchema, m.Key, m.Sign, m.Producer, m.Kind, at); err != nil {
 		return nil, err
 	}
@@ -417,15 +435,18 @@ func ParseLost(raw []byte, c AnswerCheck, subjectKey string) (Lost, error) {
 }
 
 // ParseOffer decodes an answer and accepts it only as the offer of the
-// machine asked, for this asker, this number and this replacement, of a
-// key of the family of suite: that of the machine's escrow key in the
-// policy, so that no offer moves a sub-share to a weaker one. It returns
-// the offer and its key.
+// machine asked, for this asker, this number and the re-dealing the
+// question named, of a key of the family of suite: that of the machine's
+// escrow key in the policy, so that no offer moves a sub-share to a weaker
+// one. It returns the offer and its key.
 func ParseOffer(raw []byte, c AnswerCheck, suite kms.Suite) (Offer, escrow.PublicKey, error) {
-	var o Offer
 	if err := c.asked(AboutOffer); err != nil {
 		return Offer{}, escrow.PublicKey{}, err
 	}
+	if c.Question.Redealing == nil {
+		return Offer{}, escrow.PublicKey{}, errors.New("statement: the question named no re-dealing")
+	}
+	var o Offer
 	if err := decode(raw, &o); err != nil {
 		return Offer{}, escrow.PublicKey{}, err
 	}
@@ -435,15 +456,22 @@ func ParseOffer(raw []byte, c AnswerCheck, suite kms.Suite) (Offer, escrow.Publi
 	if err := o.Asked.answers(c.Question); err != nil {
 		return Offer{}, escrow.PublicKey{}, err
 	}
-	if o.Subject != c.Question.Subject {
-		return Offer{}, escrow.PublicKey{}, fmt.Errorf("statement: the offer is in the replacement of place %d; the question was about place %d", o.Subject, c.Question.Subject)
+	if o.Redealing != c.Question.Redealing.ID() {
+		return Offer{}, escrow.PublicKey{}, fmt.Errorf("statement: the offer of %s is made in another re-dealing than the one it was asked for", c.From)
 	}
-	key, err := o.Key()
-	if err != nil {
-		return Offer{}, escrow.PublicKey{}, err
-	}
+	key, _ := o.Key() // the offer's form has held it
 	if !key.Suite().SameFamily(suite) {
 		return Offer{}, escrow.PublicKey{}, fmt.Errorf("statement: the offer of %s is of a key under KEM suite %q; its escrow key in the policy is under %q", c.From, key.Suite(), suite)
 	}
 	return o, key, nil
+}
+
+// peekOffer decodes an offer and holds it to its form only: what a dealing
+// that carries it is held to before anything in it is believed.
+func peekOffer(raw []byte) (Offer, error) {
+	var o Offer
+	if err := decode(raw, &o); err != nil {
+		return Offer{}, err
+	}
+	return o, o.form()
 }

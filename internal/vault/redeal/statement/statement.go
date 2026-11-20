@@ -223,14 +223,23 @@ func encode(v any) ([]byte, error) {
 	return append(raw, '\n'), nil
 }
 
-// held holds a decoded statement to the policy, to the machine the policy
-// names — its place, its signing key — and to that machine's TEE at a
-// measurement the policy pins. An error that wraps tee.ErrUnreachable
-// says that the report could not be checked, not that it does not check.
+// held holds a decoded statement to its form, to the policy, to the
+// machine the policy names — its place, its signing key — and to that
+// machine's TEE at a measurement the policy pins. An error that wraps
+// tee.ErrUnreachable says that the report could not be checked, not that
+// it does not check.
 func held(s said, c Check) error {
 	if err := s.form(); err != nil {
 		return err
 	}
+	return made(s, c)
+}
+
+// made holds a decoded statement to its maker and to nothing of what it
+// says: the policy, the machine the policy names, that machine's
+// signature, and its TEE's report at a measurement the policy pins. A
+// statement that passes is that machine's, whatever its form.
+func made(s said, c Check) error {
 	h := s.head()
 	switch {
 	case h.PolicySerial != c.PolicySerial || h.PolicySHA256 != c.PolicySHA256:
@@ -238,15 +247,9 @@ func held(s said, c Check) error {
 			h.PolicySerial, short(h.PolicySHA256), c.PolicySerial, short(c.PolicySHA256))
 	case h.From != c.From || h.Place != c.Place:
 		return fmt.Errorf("statement: the statement is of %s in place %d; the policy's machine there is %s in place %d", h.From, h.Place, c.From, c.Place)
-	case h.SigningKey != KeyDigest(c.Key):
-		return fmt.Errorf("statement: the statement names the signing key %s; the policy's %s signs under %s", short(h.SigningKey), c.From, short(KeyDigest(c.Key)))
 	}
-	msg, err := canonical(s, false)
-	if err != nil {
+	if err := signed(s, c.From, c.Key); err != nil {
 		return err
-	}
-	if err := c.Key.VerifyRecord(s.seal().Alg, msg, s.seal().Signature); err != nil {
-		return fmt.Errorf("statement: the signature does not verify under the key of %s: %w", c.From, err)
 	}
 	att := s.seal().Attestation
 	if att == nil {
@@ -265,6 +268,23 @@ func held(s said, c Check) error {
 	}
 	if !slices.Contains(c.Measurements, hex.EncodeToString(m)) {
 		return fmt.Errorf("statement: the statement of %s is attested at measurement %x, which the policy does not pin for it", c.From, m)
+	}
+	return nil
+}
+
+// signed holds a decoded statement to the signing key the policy names
+// for its machine: the statement names that key, and its signature
+// verifies under it. Whoever checks it, and whenever, comes to the same.
+func signed(s said, from string, key crypto.SuitePublicKey) error {
+	if h := s.head(); h.SigningKey != KeyDigest(key) {
+		return fmt.Errorf("statement: the statement names the signing key %s; the policy's %s signs under %s", short(h.SigningKey), from, short(KeyDigest(key)))
+	}
+	msg, err := canonical(s, false)
+	if err != nil {
+		return err
+	}
+	if err := key.VerifyRecord(s.seal().Alg, msg, s.seal().Signature); err != nil {
+		return fmt.Errorf("statement: the signature does not verify under the key of %s: %w", from, err)
 	}
 	return nil
 }

@@ -66,15 +66,37 @@ func newRig(t *testing.T) *rig {
 // other question of the rig has.
 func (r *rig) question(about string, subject uint32) Question {
 	r.t.Helper()
+	return r.ask(about, subject, nil)
+}
+
+func (r *rig) ask(about string, subject uint32, in *Redealing) Question {
+	r.t.Helper()
 	r.n++
 	q, err := SignQuestion(Question{
 		PolicySerial: serial, PolicySHA256: r.policy,
 		From: r.asker.id, SigningKey: KeyDigest(r.asker.key.Public()), Place: r.asker.place,
-		To: r.answerer.id, About: about, Subject: subject,
+		To: r.answerer.id, About: about, Subject: subject, Redealing: in,
 		Number: bytes.Repeat([]byte{r.n}, NumberSize), At: at,
 	}, r.asker.key.Public(), r.asker.key.Sign)
 	require.NoError(r.t, err)
 	return q
+}
+
+// replaces is the re-dealing the rig's offers are asked for: custodian 1
+// is lost, and the machine of the reserve at that rank takes its place.
+// Custodians 2 and 3 deal.
+func (r *rig) replaces(rank uint32) Redealing {
+	return Redealing{PolicySerial: serial, PolicySHA256: r.policy, Rank: rank,
+		From: []Seat{{1, "custodian-1"}, {2, "custodian-2"}, {3, "custodian-3"}},
+		To:   []Seat{{1, fmt.Sprintf("reserve-%d", rank)}, {2, "custodian-2"}, {3, "custodian-3"}}}
+}
+
+// offerQuestion is the asker's question to the answerer for an offer in
+// the replacement by the first machine of the reserve.
+func (r *rig) offerQuestion() Question {
+	r.t.Helper()
+	in := r.replaces(1)
+	return r.ask(AboutOffer, 0, &in)
 }
 
 func (r *rig) questionCheck() QuestionCheck {
@@ -202,6 +224,7 @@ func TestQuestion_ItsForm(t *testing.T) {
 		"a short number":                    func(q *Question) { q.Number = q.Number[:NumberSize-1] },
 		"no time":                           func(q *Question) { q.At = time.Time{} },
 		"there, and about a custodian":      func(q *Question) { q.About = AboutHere },
+		"lost, and in a re-dealing":         func(q *Question) { in := r.replaces(1); q.Redealing = &in },
 	} {
 		q := good()
 		change(&q)
@@ -210,6 +233,44 @@ func TestQuestion_ItsForm(t *testing.T) {
 	}
 	_, err = SignQuestion(good(), r.asker.key.Public(), nil)
 	require.Error(t, err, "no signer")
+
+	// A question for an offer names the re-dealing the offer is for: the
+	// asker deals in it, and the machine asked is another of its members.
+	offer := func() Question {
+		q := good()
+		in := r.replaces(1)
+		q.About, q.Subject, q.Redealing = AboutOffer, 0, &in
+		return q
+	}
+	_, err = SignQuestion(offer(), r.asker.key.Public(), r.asker.key.Sign)
+	require.NoError(t, err)
+	renewal := r.replaces(1)
+	renewal.Rank, renewal.To = 0, renewal.From
+	q := offer()
+	q.Redealing = &renewal
+	_, err = SignQuestion(q, r.asker.key.Public(), r.asker.key.Sign)
+	require.NoError(t, err, "in a renewal every custodian deals, and asks every other")
+	for name, c := range map[string]struct {
+		change func(q *Question)
+		says   string
+	}{
+		"in no re-dealing":                  {func(q *Question) { q.Redealing = nil }, "names the re-dealing the offer is for, and no custodian"},
+		"and about a custodian":             {func(q *Question) { q.Subject = 1 }, "names the re-dealing the offer is for, and no custodian"},
+		"in a re-dealing that is none":      {func(q *Question) { q.Redealing.Rank = 0 }, "a renewal deals to the set that holds the shares"},
+		"in one under another policy":       {func(q *Question) { q.Redealing.PolicySerial++ }, "is under the policy of its re-dealing"},
+		"in one under another digest":       {func(q *Question) { q.Redealing.PolicySHA256 = strings.Repeat("cd", 32) }, "is under the policy of its re-dealing"},
+		"by the machine that comes in":      {func(q *Question) { q.Place, q.From = 1, "reserve-1" }, "reserve-1 in place 1 does not deal in the re-dealing it asks an offer for"},
+		"by a custodian in another's place": {func(q *Question) { q.Place = 3 }, "custodian-2 in place 3 does not deal in the re-dealing it asks an offer for"},
+		"by a machine of no place there":    {func(q *Question) { q.Place = 9 }, "custodian-2 in place 9 does not deal"},
+		"of the custodian that is lost":     {func(q *Question) { q.To = "custodian-1" }, "custodian-1 is no other member of the set that re-dealing deals to"},
+		"of itself":                         {func(q *Question) { q.To = q.From }, "custodian-2 is no other member"},
+		"there, and in a re-dealing":        {func(q *Question) { q.About = AboutHere }, "is about no custodian and no re-dealing"},
+	} {
+		q := offer()
+		c.change(&q)
+		_, err := SignQuestion(q, r.asker.key.Public(), r.asker.key.Sign)
+		require.ErrorContains(t, err, c.says, name)
+	}
 }
 
 // refusals holds an answer that parses to everything a reader holds it to:
@@ -260,6 +321,8 @@ func refusals(t *testing.T, r *rig, q Question, raw []byte, parse func(raw []byt
 		"the policy":       func(m map[string]any) { m["policy_serial"] = serial + 1 },
 		"the place":        func(m map[string]any) { m["place"] = 1 },
 		"no report at all": func(m map[string]any) { delete(m, "attestation") },
+		"nobody asked":     func(m map[string]any) { m["to"] = "" },
+		"a short number":   func(m map[string]any) { m["number"] = bytes.Repeat([]byte{0xee}, NumberSize-1) },
 	} {
 		err := parse(again(t, raw, r.answerer.key, change), r.check(q))
 		require.Error(t, err, name)
@@ -346,31 +409,48 @@ func TestLost_IsTheStatementOfThatCustodianAboutThatOne(t *testing.T) {
 	require.ErrorContains(t, err, "of itself")
 	_, err = r.answerer.maker().AnswerLost(r.asked(q), "", at)
 	require.Error(t, err, "nobody named")
+	// signed again as about a place that is none
+	for _, place := range []int{0, 256} {
+		_, err = ParseLost(again(t, raw, r.answerer.key, func(m map[string]any) { m["subject"] = place }), r.check(q), "custodian-1")
+		require.ErrorContains(t, err, "a custodian held lost in place", place)
+	}
 	_, err = r.answerer.maker().AnswerLost(r.question(AboutHere, 0), "custodian-1", at)
 	require.Error(t, err)
 }
 
-func TestOffer_IsAKeyOfThatMachineForThisAskerAndThisReplacement(t *testing.T) {
+func TestOffer_IsAKeyOfThatMachineForThisAskerInThisRedealing(t *testing.T) {
 	r := newRig(t)
 	suite := kms.PolicyForThisProcess().Writes()
 	key, err := escrow.GenerateKey(suite)
 	require.NoError(t, err)
-	q := r.question(AboutOffer, 1)
+	q := r.offerQuestion()
 	raw, err := r.answerer.maker().AnswerOffer(r.asked(q), key.PublicKey(), at)
 	require.NoError(t, err)
 	o, offered, err := ParseOffer(raw, r.check(q), suite)
 	require.NoError(t, err)
 	require.True(t, offered.Equal(key.PublicKey()))
-	require.EqualValues(t, 1, o.Subject)
+	require.Equal(t, r.replaces(1).ID(), o.Redealing)
 	refusals(t, r, q, raw, func(raw []byte, c AnswerCheck) error { _, _, err := ParseOffer(raw, c, suite); return err })
 
-	// for another replacement, another number, or a weaker suite
+	// in another re-dealing — that of the next machine of the reserve, in
+	// the same place —, to another number, or of a weaker suite
 	other := r.check(q)
-	other.Question.Subject = 2
+	next := r.replaces(2)
+	other.Question.Redealing = &next
 	_, _, err = ParseOffer(raw, other, suite)
-	require.ErrorContains(t, err, "replacement of place")
-	_, _, err = ParseOffer(raw, r.check(r.question(AboutOffer, 1)), suite)
+	require.ErrorContains(t, err, "the offer of custodian-3 is made in another re-dealing than the one it was asked for")
+	_, _, err = ParseOffer(raw, r.check(r.offerQuestion()), suite)
 	require.ErrorContains(t, err, "another question", "an offer made once is not taken again")
+	none := r.check(q)
+	none.Question.Redealing = nil
+	_, _, err = ParseOffer(raw, none, suite)
+	require.ErrorContains(t, err, "the question named no re-dealing")
+	// signed again with the re-dealing it names changed: the report no longer binds what is said
+	moved := again(t, raw, r.answerer.key, func(m map[string]any) { m["redealing"] = next.ID() })
+	_, _, err = ParseOffer(moved, other, suite)
+	require.Error(t, err)
+	_, _, err = ParseOffer(again(t, raw, r.answerer.key, func(m map[string]any) { m["redealing"] = "the first" }), r.check(q), suite)
+	require.ErrorContains(t, err, "names the re-dealing it is made in by a digest")
 	foreign := kms.SuiteHPKEP384
 	if suite.SameFamily(foreign) {
 		foreign = kms.SuiteHPKEX25519
@@ -392,9 +472,66 @@ func TestOffer_IsAKeyOfThatMachineForThisAskerAndThisReplacement(t *testing.T) {
 	require.ErrorContains(t, err, "the offer's key")
 
 	_, err = r.answerer.maker().AnswerOffer(r.question(AboutHere, 0), key.PublicKey(), at)
-	require.Error(t, err)
+	require.ErrorContains(t, err, "no question for an offer in a re-dealing")
 	_, err = r.answerer.maker().AnswerOffer(r.asked(q), escrow.PublicKey{}, at)
 	require.Error(t, err, "no key to offer")
+	// A machine offers a key only in the seat the re-dealing gives it: not
+	// from another place, and not in a re-dealing that seats another there.
+	elsewhere := r.answerer.maker()
+	elsewhere.Place = 1
+	_, err = elsewhere.AnswerOffer(r.asked(q), key.PublicKey(), at)
+	require.ErrorContains(t, err, "the re-dealing asked about does not seat custodian-3 in place 1")
+	// And only on its chip.
+	chipless := r.answerer.maker()
+	chipless.Producer = nil
+	_, err = chipless.AnswerOffer(r.asked(q), key.PublicKey(), at)
+	require.ErrorContains(t, err, "a statement is made on its machine's TEE")
+}
+
+// mute is a chip that gives no report.
+type mute struct{ tee.Producer }
+
+func (mute) Quote(tee.Nonce) (tee.Evidence, error) {
+	return nil, errors.New("the chip gives no report")
+}
+
+// A statement is not made when its machine cannot make it its own: its
+// chip gives no report, its key does not sign, or it is given another key
+// to sign under than the one it names.
+func TestStatement_IsNotMadeWhenItsMachineFails(t *testing.T) {
+	r := newRig(t)
+	q := r.question(AboutHere, 0)
+	failing := func([]byte) ([]byte, error) { return nil, errors.New("the key does not sign") }
+
+	m := r.answerer.maker()
+	m.Producer = mute{}
+	_, err := m.AnswerHere(q, at)
+	require.ErrorContains(t, err, "the report of the TEE: the chip gives no report")
+	m = r.answerer.maker()
+	m.Sign = failing
+	_, err = m.AnswerHere(q, at)
+	require.ErrorContains(t, err, "statement: sign: the key does not sign")
+	m.Sign = nil
+	_, err = m.AnswerHere(q, at)
+	require.ErrorContains(t, err, "a statement is signed under its machine's key")
+
+	h := &Here{Head: Head{Schema: HereSchema, PolicySerial: serial, PolicySHA256: r.policy, From: r.answerer.id, SigningKey: KeyDigest(r.asker.key.Public()), Place: 3, At: at},
+		Asked: Asked{To: r.asker.id, Number: bytes.Repeat([]byte{1}, NumberSize)}}
+	require.ErrorContains(t, sign(h, r.answerer.key.Public(), r.answerer.key.Sign), "the statement names the signing key")
+	require.ErrorContains(t, sign(&Here{}, r.answerer.key.Public(), r.answerer.key.Sign), "schema", "nothing that is not a statement is signed as one")
+
+	unsigned := Question{PolicySerial: serial, PolicySHA256: r.policy, From: r.asker.id, SigningKey: KeyDigest(r.asker.key.Public()), Place: 2,
+		To: r.answerer.id, About: AboutHere, Number: bytes.Repeat([]byte{1}, NumberSize), At: at}
+	_, err = SignQuestion(unsigned, r.asker.key.Public(), failing)
+	require.ErrorContains(t, err, "sign the question: the key does not sign")
+
+	// A reader that names its policy by what is no digest is told so in full.
+	raw, err := r.answerer.maker().AnswerHere(q, at)
+	require.NoError(t, err)
+	c := r.check(q)
+	c.PolicySHA256 = "cd"
+	_, err = ParseHere(raw, c)
+	require.ErrorContains(t, err, "the reader's is serial 7 (cd)")
 }
 
 // The three answers are of three schemas, and none passes for another.
@@ -403,7 +540,7 @@ func TestAnswers_OneIsNotAnother(t *testing.T) {
 	suite := kms.PolicyForThisProcess().Writes()
 	key, err := escrow.GenerateKey(suite)
 	require.NoError(t, err)
-	qh, ql, qo := r.question(AboutHere, 0), r.question(AboutLost, 1), r.question(AboutOffer, 1)
+	qh, ql, qo := r.question(AboutHere, 0), r.question(AboutLost, 1), r.offerQuestion()
 	here, err := r.answerer.maker().AnswerHere(qh, at)
 	require.NoError(t, err)
 	lost, err := r.answerer.maker().AnswerLost(ql, "custodian-1", at)

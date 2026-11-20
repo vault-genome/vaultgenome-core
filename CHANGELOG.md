@@ -400,6 +400,33 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **An offer is made in one re-dealing, and a dealing carries the
+  offers it is dealt by** (ADR 0042, decision 8; step 11;
+  `internal/vault/redeal/statement`). A question for an offer names the
+  re-dealing the offer is for — the policy, the set whose shares are
+  dealt anew and the set they are dealt to — and is signed only by a
+  custodian that deals in it, to another member of its new set; the
+  offer names that re-dealing, and a machine offers a key only in the
+  seat the re-dealing gives it. Until now both named the place of the
+  custodian replaced, which the next machine of the reserve fills as
+  the first would have: an offer made in one re-dealing could be dealt
+  by in another. A dealing carries the offers as they came, where it
+  named them by digest, and whoever reads it holds each to its form, to
+  the re-dealing and the dealer it is made for, and to its member's
+  signature under the key the policy names, and every envelope to the
+  key of its member's offer. The reports of the TEEs over the offers
+  are not checked again by a reader: the dealer checked each when it
+  took the offer, and a report is checked against its chip maker's
+  certificates as they are at that moment. A dealing that is its
+  dealer's — under its signature and its chip's report — and that no
+  dealer which keeps to the rules makes is told apart from one refused
+  for another reason (`ErrDealerFault`): the dealing itself, as it
+  came, shows its dealer wrong to every reader under the same policy,
+  whenever it is read. With the offers named by digest, a member dealt
+  to by an offer that is not its own could have said so and shown
+  nothing. Thirty-five checks of the question and the answers, and
+  sixty-one rules of a re-dealing's statements, have each a break that
+  a test catches. Nothing sends or stores these yet.
 - **What the members of a re-dealing say of it: the dealing, the
   acceptance, the record that it is in force** (ADR 0042, decision 8;
   step 11; `internal/vault/redeal/statement`). A re-dealing has a name:

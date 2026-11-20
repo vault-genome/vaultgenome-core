@@ -115,7 +115,7 @@ func TestAnswer_WhatIsRefused(t *testing.T) {
 		"naming its asker's key, under another's signature": {func(t *testing.T, s *set) []byte {
 			return resigned(t, s.asks(2, 1, statement.AboutHere, 0, nil), stranger, func(map[string]any) {})
 		}, ErrNotTaken, "the question's signature does not verify under the key of custodian-2"},
-		"for a key for its sub-shares":                                {func(t *testing.T, s *set) []byte { return s.asks(2, 1, statement.AboutOffer, 3, nil) }, ErrNotServed, `a question about "offer"`},
+		"for a key for its sub-shares":                                {func(t *testing.T, s *set) []byte { return s.asks(2, 1, statement.AboutOffer, 0, s.renewal) }, ErrNotServed, `a question about "offer"`},
 		"whether it holds its asker lost":                             {func(t *testing.T, s *set) []byte { return s.asks(2, 1, statement.AboutLost, 2, nil) }, ErrNotTaken, "the custodian in place 2, which is the asker's own"},
 		"whether it holds itself lost":                                {func(t *testing.T, s *set) []byte { return s.asks(2, 1, statement.AboutLost, 1, nil) }, ErrNotTaken, "the custodian in place 1, which is the asker's own, this custodian's own"},
 		"whether it holds lost a custodian that is none of the set's": {func(t *testing.T, s *set) []byte { return s.asks(2, 1, statement.AboutLost, 9, nil) }, ErrNotTaken, "none of the set's"},
