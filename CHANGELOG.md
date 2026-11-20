@@ -254,6 +254,21 @@ given release can still open.
   earlier release refuses a v4 policy. Not closed here, and said in the
   ADR: an authority that is started when the outbox holds only a word
   that does not count has seen no heartbeat, and waits for a first one.
+- **The sentinel's last word, as the standby names it, modelled before
+  it is built** (ADR 0042, decision 6; step 9d): six more models and
+  thirty-six verdicts (`formal/README.md`, part four; the recorded run
+  of 2026-11-20 04:44Z is of seventy-two models and 474 verdicts). A
+  custodian does not vouch for what was sealed after the sentinel's last
+  word, and its own copy of the outbox may be behind that word. While
+  the standby names the later word under its chip's quote and the
+  custodian takes that word and no other, nobody who stands between
+  them turns a failover back to an older generation; under the rule
+  before, by which a later word was asked by a way no chip vouches for,
+  an attacker with no key does. A word that reached neither the
+  custodians nor the standby is the bound, and is said. A named word
+  that is not under the sentinel's key is not taken: taken on the
+  standby's chip alone, a leaked chip key would open what was sealed
+  after the sentinel's last word.
 - **The life of a custodian's decision, and the standby that steps back,
   modelled before they are built** (ADR 0042, decisions 5 and 6; steps 9b
   and 9c): seven more models and forty-one verdicts (`formal/README.md`,

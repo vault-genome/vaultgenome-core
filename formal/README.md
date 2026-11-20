@@ -10,17 +10,18 @@ A change to a protocol that changes a verdict fails `make formal-check` and the 
 Seven parts, in this directory: the cross-cloud key release of ADR 0009, 0029, 0010 and 0011
 (eight models), the Return Path handshake of ADR 0014 and 0025 (nine models), the sentinel and
 the failover of ADR 0012 and 0017 (six models), the custody of ADR 0042 — the release of a
-genome key by two of three custodians (eight models), the life of a custodian's decision (three)
-and the standby that steps back from a generation the custodians do not vouch for (four) — the
+genome key by two of three custodians (eight models), the life of a custodian's decision
+(three), the standby that steps back from a generation the custodians do not vouch for (four)
+and the sentinel's last word as the standby names it (six) — the
 word of a custodian, by which each of its shares goes to a key of its own (eight models, and
 three of a word under the operator's next policy), the word of the standby, by which a custodian
 destroys no key the standby could still need (six models), and the chain a standby continues
-under custodians, as each of them records it (eleven models): sixty-six models, 438 recorded
-verdicts (`results/proverif-20261119T175737Z.txt`; the runs of 2026-10-22 over the first three
+under custodians, as each of them records it (eleven models): seventy-two models, 474 recorded
+verdicts (`results/proverif-20261120T044426Z.txt`; the runs of 2026-10-22 over the first three
 parts, which claim C45 names, of 2026-11-18 14:55Z, 17:55Z and 19:39Z over the first four, five
-and six, and of 2026-11-19 14:12Z over the seven and 15:17Z with the word under the next policy
-are kept beside it, and their 185, 265, 305, 330, 385 and 397 verdicts are in the new run line
-for line).
+and six, of 2026-11-19 14:12Z over the seven, 15:17Z with the word under the next policy and
+17:57Z with the life of a decision and the step back are kept beside it, and their 185, 265,
+305, 330, 385, 397 and 438 verdicts are in the new run line for line).
 
 ## The key release: what is modelled, and where it is in the code
 
@@ -459,6 +460,76 @@ found is told apart from what it could not check (`TestCustodians_WhatAGeneratio
 `TestCustodians_AGenerationThatCouldNotBeCheckedIsComeBackTo`); and a receipt's account of a
 step back is held to the policy and to the custodian's own record
 (`TestCustodians_WhatAReceiptsAccountOfAStepBackIsHeldTo`).
+
+## The sentinel's last word, as the standby names it: what is modelled, and where it is in ADR 0042
+
+Part four, continued. These six models were written before the code they describe (ADR 0042,
+step 9d of its implementation).
+
+A custodian does not vouch for a generation sealed after the sentinel's last word, and which
+word is the last it knows from its own copy of the outbox — a copy that may be behind. Before
+this part it asked the standby for a later word by a way no chip vouches for, and took no
+answer for no word. Whoever stood between two custodians and the standby could then have them
+refuse the newest generation, and the standby step back to an older one, with no key and no
+chip of anyone's. So the standby names, in every handshake and under its chip's quote, the
+latest word of the sentinel's that its own copy holds: the digest of the file, the word and its
+signatures together. The custodian takes that file and no other, and holds the word in it to
+the sentinel's key and to the primary's chip as it holds its own. A word that passes is the
+sentinel's, and the custodian goes by the later of the two; one that does not pass does not
+count, and it goes by its own. A custodian that is not given the named file neither releases
+nor refuses: what it could not check is no finding.
+
+| In the model | In ADR 0042 |
+|---|---|
+| Two generations, `g1` and `g2` after it, each sealed in shares, and one span. The sentinel's first word names `g1` and a later one `g2`. Which of the two reached a custodian's own copy of the outbox is the attacker's to choose; what reached the standby's copy is given to the standby on a private channel (`sb`) | decision 6 (which generation: no later than the sentinel's last word) |
+| The standby holds the word of its copy to the sentinel's key, and names the digest of the file — the word, the sentinel's signature and the primary chip's quote — beside the generation in every handshake, under its chip's quote (`Opens`, `Back`: the quote is over `h((label_bind, suite, pkb, n, g, h(f)))`) | decision 6, "The sentinel's last word, as the standby names it" |
+| A custodian takes the file of that digest and holds the word in it to the sentinel's key and the primary's chip. One that passes: it vouches or refuses by the later of its own word and that one (`last_of`). One that does not: it goes by its own. Without the file it goes no further | the same |
+
+Abstractions, beside those of the step back above. A word is the generation it names and a
+sequence number, and the sentinel says two; in the code a word is a heartbeat or a compromise
+report, and the later of two is the one the custodian's own checks take for later. There is one
+span: what a span is, and that refusals and shares are of one, is the step back's own part
+above.
+
+| | Query | Reads |
+|---|---|---|
+| **G1**, **G2** | `attacker(kg1)`, `attacker(kg2)` | the keys of both generations stay secret |
+| **W** | `RefusedIn(i, g2, s)` unreachable | no honest custodian refuses the newest generation |
+| **B** | `BackIn(g2, i, j, s)` unreachable | the standby does not step back from it |
+| **R** | `OpenedIn(g1, i, j, s)` unreachable | the older generation is not restored in its place |
+| **L** | `OpenedIn(g2, i, j, s)` unreachable — expected false | the newest generation is restored |
+
+## The verdicts: the models of the last word
+
+| model | what changes | G1 | G2 | W | B | R | L |
+|---|---|---|---|---|---|---|---|
+| `custody-last-word-base.pv` | the sentinel's later word reached the standby, which names it under its chip's quote; which word reached each custodian is the attacker's choice | true | true | true | true | true | false |
+| `custody-last-word-one-custodian-compromised.pv` | the same, and custodian three is the attacker's | true | true | true | true | true | false |
+| `custody-last-word-not-attested.pv` | the rule before this part: a later word is asked of the standby by a way no chip vouches for, and a custodian given none goes by its own | true | true | **false** | **false** | **false** | false |
+| `custody-last-word-withheld-from-standby.pv` | the bound of this part: the later word reached neither the custodians nor the standby | true | true | false | false | false | false |
+| `custody-last-word-tee-key-leaked.pv` | the chips' key leaked, and the sentinel said no later word: `g2` was sealed after its last | false (below) | true | false (below) | false (below) | false (below) | **true** |
+| `custody-last-word-not-the-sentinels.pv` | the alternative this part refuses, with that same leak: the named word is taken on the standby's chip alone, and not held to the sentinel's key | false | **false** | false | false | false | **false** |
+
+What the rows show. The base row is the property: while the standby holds the sentinel's later
+word, no honest custodian refuses the newest generation, the standby does not step back, and
+the older generation is not restored in its place — whichever word the attacker let through to
+each custodian's own copy. One custodian in the attacker's hands changes nothing (second row).
+Under the rule before this part the same attacker, who holds no key, turns the failover back:
+two honest custodians whose copies are behind refuse, the standby steps back, and the older
+generation is restored (third row). The fourth row is what is left of that, and is this part's
+bound, not its failure: a word that reached neither two custodians nor the standby is a word
+nobody can go by, and the generation its predecessor names is restored — a word withheld is
+not told apart from a word never said.
+
+The last two rows are about whose word it is. With the chips' key in the attacker's hands and
+no later word said, the newest generation is one sealed after the sentinel's last word: the
+refusals and the step back are right there (W, B and R are false because they happen, as they
+should), the newest generation is not restored (L true), and its key stays secret (G2). The key
+of the older one does not (G1): a leaked chip key gives what the sentinel's last word names, as
+it does in the custody models above. Take the named word on the standby's chip alone, without
+the sentinel's signature, and the same attacker names a word of its own: the custodians vouch
+for what was sealed after the sentinel's last word, its key is the attacker's (G2 false), and
+the standby restores it (L false).
 
 ## The word of a custodian: what is modelled, and where it is in ADR 0042
 
