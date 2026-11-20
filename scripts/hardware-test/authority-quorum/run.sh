@@ -165,7 +165,9 @@ SENTINEL_ONLY=no; case "$MODE" in restart|rearmed) SENTINEL_ONLY=yes ;; esac
 ALL=("$PRIMARY" "$STANDBY" "$(custodian 1)" "$(custodian 2)" "$(custodian 3)")
 log() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*" | tee -a "$RUNLOG"; }
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
-zone_of() { cat "$BUILD/zone.$1" 2>/dev/null; }
+# zone_of <machine>: the zone it was booted in on Compute Engine; nothing,
+# and no failure, for a machine that stands in another cloud.
+zone_of() { cat "$BUILD/zone.$1" 2>/dev/null || true; }
 LEGS="primary standby custodian-1 custodian-2 custodian-3"
 if [ "$LAYOUT" = three-clouds ]; then
   # shellcheck source=clouds.sh
