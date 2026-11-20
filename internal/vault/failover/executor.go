@@ -447,6 +447,9 @@ type RestoreReport struct {
 type Timing struct {
 	// RPOSeconds: the trigger less the chosen genome's seal time, both by
 	// the primary's clock — the state the restored genome does not hold.
+	// For a custodian the trigger's word is the sentinel's last as it knew
+	// it when it vouched: a later word the standby named, when its own
+	// copy of the outbox was behind (ADR 0042, decision 6).
 	RPOSeconds float64 `json:"rpo_seconds"`
 	// DetectSeconds: for a lost heartbeat, from the last heartbeat seen to
 	// the trigger, by the release authority's clock (the timeout, plus up

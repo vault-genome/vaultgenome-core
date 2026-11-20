@@ -108,6 +108,13 @@ func (q *quorum) restoredNewest(reports []Report, errs []error, which []int, rec
 		if len(recorded) != 0 {
 			q.t.Fatalf("custodian %d's record holds a refusal: %+v", i, recorded)
 		}
+		// What the restored state does not hold is counted from the sentinel's
+		// last word as this custodian came to know it — the later one, which
+		// the standby named — and not from the earlier word of its own copy,
+		// which was said before this generation was sealed.
+		if rep.Timing == nil || rep.Timing.RPOSeconds < 0 {
+			q.t.Fatalf("custodian %d reports the restored state as sealed %v s before the sentinel's last word", i, rep.Timing)
+		}
 	}
 	if got := q.restored(rec.KeyID); got != content {
 		q.t.Fatalf("the standby restored %q", got)

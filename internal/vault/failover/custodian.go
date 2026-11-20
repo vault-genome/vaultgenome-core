@@ -208,6 +208,11 @@ type vouched struct {
 	share    kms.KeyMaterial
 	expected kms.ExpectedGenome
 	bundle   string // the bundle in this custodian's copy of the outbox, when it holds one
+	// lastWordAt is when the sentinel said its last word, as this custodian
+	// knew that word when it vouched: its own trigger's, or a later one the
+	// standby named (lastWord). What the generation does not hold is
+	// counted from there. Zero for a release taken up from the record.
+	lastWordAt time.Time
 }
 
 // errReleased says that this custodian released its share of the key
@@ -485,7 +490,14 @@ func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Re
 			}
 			if _, now := answered[ids.KeyID(v.rec.KeyID)]; now && t != nil && rep.Release != nil {
 				// The times of a failover this run saw from its trigger on.
-				rep.Timing = timing(*t, Choice{Record: v.rec, RPO: t.At.Sub(v.rec.SealedAt)}, rep.Release.AuthorizedAt, *confirmed)
+				// What the restored state does not hold: from its sealing to the
+				// sentinel's last word as this custodian knew it — a later word
+				// than its own trigger's, when the standby named one.
+				said := t.At
+				if !v.lastWordAt.IsZero() {
+					said = v.lastWordAt
+				}
+				rep.Timing = timing(*t, Choice{Record: v.rec, RPO: said.Sub(v.rec.SealedAt)}, rep.Release.AuthorizedAt, *confirmed)
 				attrs = append(attrs, slog.Float64("failover_seconds", rep.Timing.FailoverSeconds))
 			} else if by := confirmed.By; rep.Release == nil {
 				// This run released nothing: the release is the one on its
@@ -962,7 +974,8 @@ func (e *Executor) hold(ctx context.Context, t Trigger, named kms.Named) (vouche
 		return vouched{}, found{err}
 	}
 	v := vouched{
-		rec: rec,
+		rec:        rec,
+		lastWordAt: at,
 		share: kms.KeyMaterial{
 			KeyID: kid, Purpose: krt.PurposeSealingShare, Plaintext: share.Bytes(),
 			Share: &krt.Share{Scheme: rec.Custody.Scheme, Index: share.Index, Commitments: rec.Custody.Commitments},

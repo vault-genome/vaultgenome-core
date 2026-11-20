@@ -290,6 +290,14 @@ given release can still open.
   words, and a custodian of this build does not take it: custodians and
   the standby move together. What is left is said in the ADR: a word
   kept from the standby as well is one nobody can go by.
+- **A custodian's report counts what the restored state does not hold
+  from the sentinel's last word as that custodian knew it.** Its
+  `timing.rpo_seconds` was counted from the word its own trigger fired
+  on. A custodian whose copy of the outbox was behind, and that went by
+  the later word the standby named (decision 6), restored a generation
+  sealed after its own word, and reported a negative number: −297 s in
+  the first run of that case on real machines. It is counted from the
+  word the custodian vouched by.
 - **A custodian that released nothing of the generation restored follows
   the others** (ADR 0042, decision 11; step 9e). A custodian went on
   with the standby's chain only from a restore it had confirmed, and
