@@ -298,7 +298,14 @@ left = [h for h in hs if str(h["index"]) not in lost]
 sys.exit(0 if len(hs) == 3 and left and all(h.get("held") is not None and h["held"] >= int(sys.argv[2]) for h in left) else 1)' "$OUTBOX_B/heartbeat.json" "$1" "$VG_H/lost-list" 2>/dev/null
   }
   n=0; until held_by_left "$NEXT"; do
-    n=$((n + 1)); [ "$n" -lt 1200 ] || { echo "the custodians that are left did not hold generation $NEXT"; cat "$OUTBOX_B/heartbeat.json" 2>/dev/null; false; }
+    n=$((n + 1))
+    if [ "$n" -ge "$HOLD" ]; then
+      echo "the custodians that are left did not hold generation $NEXT: $(json "$OUTBOX_B/heartbeat.json" 'd["custody"]["holders"]' 2>/dev/null)"
+      # What this machine's own sentinel said of the words it did not take.
+      { journalctl -u vg-sentinel --no-pager -o cat 2>/dev/null; cat "$GO/sentinel.log" 2>/dev/null; } > "$VG_H/standby-sentinel.all" || true
+      not_taken "$VG_H/standby-sentinel.all" | tee -a "$OUT/steps.txt"
+      false
+    fi
     sleep "$CYCLE"
   done
   cp "$OUTBOX_B/heartbeat.json" "$OUT/heartbeat-b.json"

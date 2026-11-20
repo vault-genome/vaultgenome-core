@@ -42,6 +42,12 @@ if [ "${VG_WHERE:-cloud}" = cloud ]; then
 else
   INTERVAL=200ms; SETTLE=300ms; POLL=200ms; ASK_STANDBY=1500ms; SILENCE=4s; CYCLE=0.3
 fi
+# How long a sentinel is given to take the word of every custodian it is
+# to deal to, and how long the custodians are given to hold a generation
+# once it is sealed, in cycles: five and fifteen minutes in the cloud. A
+# run that waits longer than that waits for something that will not come,
+# and the script that sees it says what the sentinel said.
+if [ "${VG_WHERE:-cloud}" = cloud ]; then WORDS=100; HOLD=300; else WORDS=100; HOLD=400; fi
 # The run with one custodian alone (vg-mode=alone): custodian AWAY is not
 # lost with the primary — its sagvd failover is stopped before the loss,
 # and started again when it comes back; custodian KILLED is the one that
@@ -106,6 +112,44 @@ finish() {
   cp "$VG_H/console.log" "$OUT/console.log" 2>/dev/null || true
   tar -C "$OUT" -czf "$VG_H/out.tgz" . 2>/dev/null && put "$VG_H/out.tgz" "out/$LEG.tgz" 2>/dev/null || true
   put_str "out/$LEG/$1" "$1 at $(date -u +%Y-%m-%dT%H:%M:%SZ)" 2>/dev/null || true
+}
+
+# --- a word the sentinel does not take
+#
+# A sentinel takes a custodian's word only under the report of that
+# custodian's chip, held to the policy's measurement and to what the
+# registry asks of its family. A word it does not take it names in its
+# log, with the reason. One reason is not the deployment's doing: the
+# host a cloud chose for the machine runs chip firmware below AMD's floor,
+# and the verifier refuses every report of it (ADR 0033). The machine is
+# then made again, and the cloud places it elsewhere.
+
+# not_taken <the sentinel's log>: each custodian whose word the sentinel
+# last refused, and why, one line a custodian.
+not_taken() {
+  python3 - "$1" <<'PY'
+import json, sys
+last = {}
+for line in open(sys.argv[1], errors="replace"):
+    i = line.find("{")
+    if i < 0 or "a custodian's word was not taken" not in line:
+        continue
+    try:
+        e = json.loads(line[i:])
+    except ValueError:
+        continue
+    last[e.get("custodian")] = e.get("err", "")
+for c in sorted(last, key=str):
+    print("the sentinel did not take the word of custodian %s: %s" % (c, last[c][:600]))
+PY
+}
+
+# words_of <heartbeat> <index>...: the sentinel's heartbeat names a word
+# of each of those custodians.
+words_of() {
+  python3 -c 'import json, sys
+hs = {str(h["index"]): h for h in (json.load(open(sys.argv[1])).get("custody") or {}).get("holders") or []}
+sys.exit(0 if all(hs.get(i, {}).get("word") for i in sys.argv[2:]) else 1)' "$@" 2>/dev/null
 }
 
 # --- the outbox on its way

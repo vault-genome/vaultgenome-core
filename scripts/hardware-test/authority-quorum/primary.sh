@@ -191,6 +191,23 @@ PUSH=$!
 sentinel_watch "$OUT/sentinel.json" "$OUT/sentinel.log" &
 SENTINEL=$!
 
+step "wait until the sentinel holds the word of each of the three custodians"
+# Without a custodian's word that custodian's share goes to its escrow key
+# of the policy, and this run is of three custodians that hold their
+# shares under keys of their words. A word the sentinel does not take it
+# does not take later either: the run ends here, with the sentinel's
+# reason, and not when everything else has waited an hour for it.
+n=0; until words_of "$OUTBOX/heartbeat.json" 1 2 3; do
+  n=$((n + 1))
+  if [ "$n" -ge "$WORDS" ]; then
+    echo "the sentinel does not hold the word of every custodian"
+    not_taken "$OUT/sentinel.log" | tee -a "$OUT/steps.txt"
+    false
+  fi
+  sleep "$CYCLE"
+done
+note "the sentinel holds the word of each custodian: $(json "$OUTBOX/heartbeat.json" '[(h["index"], h.get("word")) for h in d["custody"]["holders"]]')"
+
 for g in 0 1 2; do
   if [ "$g" != 0 ]; then
     step "wait to be told to go on to generation $g"
@@ -201,7 +218,15 @@ for g in 0 1 2; do
   step "wait for generation $g to be sealed, and for the three custodians to hold their shares of it"
   RECORD="$(printf 'gen-%06d.seal.json' "$g")"
   wait_seal "$RECORD" || { echo "generation $g not sealed"; tail -5 "$OUT/sentinel.log"; false; }
-  n=0; until held_by_all "$g"; do n=$((n + 1)); [ "$n" -lt 1200 ] || { echo "the custodians did not all hold generation $g"; cat "$OUTBOX/heartbeat.json"; false; }; sleep "$CYCLE"; done
+  n=0; until held_by_all "$g"; do
+    n=$((n + 1))
+    if [ "$n" -ge "$HOLD" ]; then
+      echo "the custodians did not all hold generation $g: $(json "$OUTBOX/heartbeat.json" 'd["custody"]["holders"]')"
+      not_taken "$OUT/sentinel.log" | tee -a "$OUT/steps.txt"
+      false
+    fi
+    sleep "$CYCLE"
+  done
   cp "$OUTBOX/$RECORD" "$OUT/generation-$g.seal.json"
   note "generation $g: sealed, key $(json "$OUT/generation-$g.seal.json" 'd["key_id"]'), dealt $(json "$OUT/generation-$g.seal.json" 'd["custody"]["threshold"]') of $(json "$OUT/generation-$g.seal.json" 'len(d["custody"]["custodians"])') to $(json "$OUT/generation-$g.seal.json" '[c["escrow_key"] for c in d["custody"]["custodians"]]'); every custodian holds its share"
   sums "$STATE" > "$OUT/generation-$g.sha256"

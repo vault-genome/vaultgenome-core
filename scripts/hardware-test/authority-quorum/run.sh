@@ -241,7 +241,14 @@ wait_obj() {
   local deadline=$(( $(date +%s) + $2 * 60 )) l
   until has "$1"; do
     for l in $LEGS; do
-      if has "out/$l/FAILED"; then log "   $l reported FAILED while waiting for $3"; return 1; fi
+      if has "out/$l/FAILED"; then
+        log "   $l reported FAILED while waiting for $3"
+        # The end of its own account, as its record has it.
+        if fetch "out/$l.tgz" "$BUILD/failed-$l.tgz"; then
+          tar -xzOf "$BUILD/failed-$l.tgz" ./steps.txt 2>/dev/null | tail -6 | cut -c1-700 | sed "s/^/      $l: /" | tee -a "$RUNLOG"
+        fi
+        return 1
+      fi
     done
     [ "$(date +%s)" -lt "$deadline" ] || { log "   TIMEOUT waiting for $3"; return 1; }
     sleep 10

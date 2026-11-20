@@ -78,6 +78,15 @@ the boot without PCR 10 — IMA's log, which the image extends as files are
 first read — as `acpctl provision` configures that family (ADR 0037): the
 boot the anchors pin for it is then the boot its every later word quotes.
 
+The host is the cloud's choice. One whose chip firmware is below AMD's
+floor is refused by every verifier (ADR 0033), and the sentinel then
+takes no word of the custodian that stands on it. In every layout the
+primary waits, once its sentinel runs, until the sentinel holds the word
+of each of the three custodians; a word it has not taken within five
+minutes it will not take, and the primary ends its part with the
+sentinel's own reason, which `run.sh` prints. Run it again: the cloud
+places the machine elsewhere.
+
 R2 and R3 cannot read the run's bucket. Each has a store of its own, a
 directory, and the **postman** keeps it and the bucket in step over ssh:
 to a custodian what `custodian.sh` reads of the store, by name, and
