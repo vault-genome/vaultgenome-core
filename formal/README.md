@@ -4,8 +4,10 @@ The formal models of the protocols the daemons run, written for ADR 0032 the way
 [tacra-verification](https://github.com/TWI-Unified-Model/tacra-verification) holds the models of
 TACRA: `gen.py` writes every model from one template, so that the variants differ only in the lines
 that change between them; `results/` holds the ProVerif 2.05 output, unedited, of the recorded
-run; `check_results.py` runs the tool and compares its verdicts, query by query, with that run.
-A change to a protocol that changes a verdict fails `make formal-check` and the `formal` workflow.
+run; `check_results.py` runs the tool and compares its verdicts, query by query, with that run;
+`check_readme.py` holds every row of the tables below, cell by cell, to that run.
+A change to a protocol that changes a verdict fails `make formal-check` and the `formal` workflow,
+and so does a table that says something else than the run.
 
 Eight parts, in this directory: the cross-cloud key release of ADR 0009, 0029, 0010 and 0011
 (eight models), the Return Path handshake of ADR 0014 and 0025 (nine models), the sentinel and
@@ -1078,7 +1080,7 @@ which needs only an OCaml compiler; on the machine of the recorded run the whole
 about eight minutes: the models of parts one to three under a minute, those of part four about
 six, and those of parts five to eight seconds):
 
-    make formal-check        # the models are what gen.py writes; the verdicts are the recorded ones
+    make formal-check        # the models are what gen.py writes; the tables are the run's; the verdicts are the recorded ones
     make formal              # a new recorded run in formal/results/
 
 The `formal` workflow (`.github/workflows/formal.yml`) does the same on every push, with the tool

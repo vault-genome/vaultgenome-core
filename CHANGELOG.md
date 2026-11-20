@@ -384,6 +384,12 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **The tables of the formal models' README are held to the recorded
+  run** (`formal/check_readme.py`, in `make formal-check` and the
+  `formal` workflow): every row that names a model, cell by cell, against
+  the tool's verdicts for that model, in order. A cell that says another
+  verdict, a row too many or too few, a model without a row: each fails
+  the check. The 109 rows of today's tables are the run's.
 - **A lost custodian replaced by the rest, modelled before it is built**
   (ADR 0042, decision 8; step 10): twenty-eight models and 178 verdicts
   (`formal/README.md`, part eight), in four families. A custodian hears
