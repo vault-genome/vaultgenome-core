@@ -400,6 +400,34 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **A member of a re-dealing: the key it offers, and what it does with
+  a dealing** (ADR 0042, decision 8; step 11;
+  `internal/vault/redeal/replace`). The first acts of a machine in a
+  replacement, on what it keeps where a restart finds it. Asked by a
+  dealer for a key, it answers with the one it holds for that dealer in
+  this re-dealing, sealed and kept before the answer exists. Of a
+  dealing it comes to one of four things, and to no fifth. It takes it:
+  the dealing is its dealer's, the envelope opens with the key the
+  machine offered, every sub-share checks against the dealer's
+  commitments and the sharing the machine holds for that generation
+  under the sentinel's record; the dealing is kept. It accuses: an
+  envelope does not open or a sub-share does not check; the dealing and
+  the accusation are kept, the fault is on the audit log
+  (`CUSTODY_FAULT`), and the key it gave up is destroyed — in that
+  order, and a restart between is finished when the machine starts
+  again. It records that the dealing shows its dealer wrong by itself,
+  or names another sharing of a generation than the sentinel's record
+  has; the dealing is kept as what shows it, and no key is given up. Or
+  it takes nothing and says why, with nobody shown wrong: the dealing is
+  not its dealer's or could not be checked here and now, it is dealt by
+  an offer whose key the machine does not hold, or it names a
+  generation the machine has no record of yet. A dealing that comes
+  again comes to what it came to before, and to nothing more: a fault is
+  on the log once, an accusation is made once, and a dealing whose
+  sub-shares are joined is the one that was taken. A test has whoever
+  reads the dealing and the accusation find the dealer wrong: the
+  member's word is not what it rests on. Forty-six rules have each a
+  break that a test catches. Nothing calls these acts yet.
 - **What a machine keeps of a re-dealing, where a restart finds it**
   (ADR 0042, decision 8; step 11; `internal/vault/redeal/kept`). A
   directory of the machine alone, with one in it for each re-dealing,

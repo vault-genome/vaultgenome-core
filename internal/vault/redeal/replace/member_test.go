@@ -1,0 +1,755 @@
+// Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package replace
+
+import (
+	"bytes"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sharekeys"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
+	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/kept"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
+)
+
+const serial = 7
+
+var start = time.Date(2026, 11, 20, 19, 0, 0, 0, time.UTC)
+
+// machine is one machine as the policy names it.
+type machine struct {
+	id    string
+	place uint32
+	key   *crypto.SigningKey
+	chip  *tee.Simulated
+}
+
+func newMachine(t *testing.T, id string, place uint32) *machine {
+	t.Helper()
+	key, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+	require.NoError(t, err)
+	chip, err := tee.NewSimulated([]byte("custodian-v1"), bytes.Repeat([]byte{byte(place)}, 32))
+	require.NoError(t, err)
+	return &machine{id: id, place: place, key: key, chip: chip}
+}
+
+func (m *machine) maker() statement.Maker {
+	return statement.Maker{Place: m.place, Key: m.key.Public(), Sign: m.key.Sign, Producer: m.chip, Kind: tee.ProviderSimulated}
+}
+
+// entry is one record of the audit log of the machine under test.
+type entry = audit_event.AuditEvent
+
+// rig is a replacement as the machine that comes in sees it: custodians 1,
+// 2 and 3 hold two generations two of three; custodian 1 is lost, and the
+// first machine of the reserve — the machine under test — takes its place.
+// Custodians 2 and 3 deal.
+type rig struct {
+	t        *testing.T
+	policy   string
+	r        statement.Redealing
+	machines map[uint32]*machine
+	suite    kms.Suite
+	kids     []string
+	old      []keyshare.Commitments
+	shares   []map[uint32]keyshare.Share
+	clock    *shared_time.FakeClock
+	dir      string
+	sealing  sharekeys.Sealing
+	log      []entry
+	// broken makes the audit log refuse what is appended to it.
+	broken bool
+	// offered are the keys the two custodians that stay made for each
+	// other, by member and dealer.
+	offered map[[2]uint32]*escrow.PrivateKey
+	n       byte
+}
+
+func newRig(t *testing.T) *rig {
+	t.Helper()
+	x := &rig{t: t, policy: strings.Repeat("ab", 32), machines: map[uint32]*machine{}, suite: kms.PolicyForThisProcess().Writes(),
+		clock: shared_time.NewFakeClock(start), dir: filepath.Join(t.TempDir(), "re-dealings"), offered: map[[2]uint32]*escrow.PrivateKey{}}
+	x.machines[1] = newMachine(t, "reserve-1", 1)
+	x.machines[2] = newMachine(t, "custodian-2", 2)
+	x.machines[3] = newMachine(t, "custodian-3", 3)
+	x.r = statement.Redealing{PolicySerial: serial, PolicySHA256: x.policy, Rank: 1,
+		From: []statement.Seat{{Place: 1, ID: "custodian-1"}, {Place: 2, ID: "custodian-2"}, {Place: 3, ID: "custodian-3"}},
+		To:   []statement.Seat{{Place: 1, ID: "reserve-1"}, {Place: 2, ID: "custodian-2"}, {Place: 3, ID: "custodian-3"}}}
+	require.NoError(t, x.r.Validate())
+	x.sealing = sharekeys.Sealing{Sealer: x.machines[1].chip, Provider: tee.ProviderSimulated, Measurement: x.machines[1].chip.Measurement()}
+	for g := uint64(4); g <= 5; g++ {
+		dek := make([]byte, 32)
+		_, err := rand.Read(dek)
+		require.NoError(t, err)
+		payload := sha256.Sum256(dek)
+		shares, cm, err := keyshare.Split(dek, 2, 3, rand.Reader)
+		require.NoError(t, err)
+		x.kids = append(x.kids, bundle.NewKeyID("sha256:"+hex.EncodeToString(payload[:]), g, dek))
+		x.old = append(x.old, cm)
+		x.shares = append(x.shares, map[uint32]keyshare.Share{1: shares[0], 2: shares[1], 3: shares[2]})
+	}
+	for _, pair := range [][2]uint32{{3, 2}, {2, 3}} {
+		key, err := escrow.GenerateKey(x.suite)
+		require.NoError(t, err)
+		x.offered[pair] = key
+	}
+	return x
+}
+
+func (x *rig) check(place uint32) statement.Check {
+	m := x.machines[place]
+	return statement.Check{PolicySerial: serial, PolicySHA256: x.policy, From: m.id, Place: place, Key: m.key.Public(),
+		Verifier: tee.NewSimulatedVerifier(m.chip.PublicKey(), m.chip.Measurement()), Measurements: []string{hex.EncodeToString(m.chip.Measurement())}}
+}
+
+func (x *rig) seats(place uint32) (statement.Check, kms.Suite, bool) {
+	if _, ok := x.machines[place]; !ok {
+		return statement.Check{}, "", false
+	}
+	return x.check(place), x.suite, true
+}
+
+func (x *rig) sharing(keyID string) (keyshare.Commitments, bool) {
+	for g, kid := range x.kids {
+		if kid == keyID {
+			return x.old[g], true
+		}
+	}
+	return nil, false
+}
+
+// member is the machine under test as it is when it starts: what it keeps
+// is read from its directory.
+func (x *rig) member() Member {
+	x.t.Helper()
+	store, err := kept.Open(x.dir, x.sealing)
+	require.NoError(x.t, err)
+	k, err := store.Of(x.r)
+	require.NoError(x.t, err)
+	return Member{Redealing: x.r, Place: 1, Threshold: 2, Suite: x.suite, Maker: x.machines[1].maker(), Machines: x.seats, Sharing: x.sharing, Kept: k, Clock: x.clock,
+		Journal: func(act func(events []audit_event.AuditEvent, emit func(audit_event.Kind, []byte) error) error) error {
+			return act(x.log, func(kind audit_event.Kind, payload []byte) error {
+				if x.broken {
+					return errors.New("the audit log does not take the record")
+				}
+				x.log = append(x.log, entry{Kind: kind, Payload: payload})
+				return nil
+			})
+		}}
+}
+
+// asks is the question of a dealer to a member for an offer in a
+// re-dealing, with a number of its own, as the member takes it.
+func (x *rig) asks(dealer, member uint32, in statement.Redealing) statement.Question {
+	x.t.Helper()
+	d, m := x.machines[dealer], x.machines[member]
+	x.n++
+	q, err := statement.SignQuestion(statement.Question{PolicySerial: serial, PolicySHA256: x.policy, From: d.id, SigningKey: statement.KeyDigest(d.key.Public()), Place: dealer,
+		To: m.id, About: statement.AboutOffer, Redealing: &in, Number: bytes.Repeat([]byte{x.n}, statement.NumberSize), At: start}, d.key.Public(), d.key.Sign)
+	require.NoError(x.t, err)
+	raw, err := statement.EncodeQuestion(q)
+	require.NoError(x.t, err)
+	taken, err := statement.ParseQuestion(raw, statement.QuestionCheck{PolicySerial: serial, PolicySHA256: x.policy, To: m.id, From: d.id, Place: dealer, Key: d.key.Public()})
+	require.NoError(x.t, err)
+	return taken
+}
+
+// offerOf is the machine under test's offer to a dealer, as the dealer
+// takes it, with the key it names.
+func (x *rig) offerOf(m Member, dealer uint32) ([]byte, escrow.PublicKey) {
+	x.t.Helper()
+	q := x.asks(dealer, 1, x.r)
+	raw, err := m.Offer(q)
+	require.NoError(x.t, err)
+	_, key, err := statement.ParseOffer(raw, statement.AnswerCheck{Check: x.check(1), Question: q}, x.suite)
+	require.NoError(x.t, err)
+	return raw, key
+}
+
+// deals is the dealing of a dealer by the offer the machine under test
+// gave it and the offer of the other custodian that stays, after spoil has
+// had its way with what is dealt.
+func (x *rig) deals(dealer uint32, mine []byte, to escrow.PublicKey, spoil func(gens []statement.GenerationDealing, where func(g int, d keyshare.Dealing) escrow.SubShareContext)) []byte {
+	x.t.Helper()
+	other := uint32(5) - dealer
+	q := x.asks(dealer, other, x.r)
+	theirs, err := x.machines[other].maker().AnswerOffer(q, x.offered[[2]uint32{other, dealer}].PublicKey(), start)
+	require.NoError(x.t, err)
+	where := func(member uint32) func(g int, d keyshare.Dealing) escrow.SubShareContext {
+		return func(g int, d keyshare.Dealing) escrow.SubShareContext {
+			return escrow.SubShareContext{Redealing: x.r.ID(), KeyID: x.kids[g], Sharing: x.old[g].ID(), Dealer: dealer, Member: member, Dealing: d.ID()}
+		}
+	}
+	var gens []statement.GenerationDealing
+	for g := range x.kids {
+		subs, dealing, err := keyshare.Deal(x.shares[g][dealer], x.old[g], 2, []uint32{1, 2, 3}, rand.Reader)
+		require.NoError(x.t, err)
+		gd := statement.GenerationDealing{KeyID: x.kids[g], Sharing: x.old[g].ID(), Fresh: dealing.Fresh}
+		for _, ss := range subs {
+			key := to
+			switch ss.Index {
+			case dealer:
+				continue
+			case other:
+				key = x.offered[[2]uint32{other, dealer}].PublicKey()
+			}
+			env, err := escrow.SealSubShare(ss, key, where(ss.Index)(g, dealing))
+			require.NoError(x.t, err)
+			gd.SubShares = append(gd.SubShares, env)
+		}
+		gens = append(gens, gd)
+	}
+	if spoil != nil {
+		spoil(gens, where(1))
+	}
+	offers := [][]byte{mine, theirs}
+	raw, err := x.machines[dealer].maker().Deal(x.r, offers, gens, start)
+	require.NoError(x.t, err)
+	return raw
+}
+
+// resigned is a statement changed and signed again under a key.
+func resigned(t *testing.T, raw []byte, key *crypto.SigningKey, change func(m map[string]any)) []byte {
+	t.Helper()
+	var m map[string]any
+	require.NoError(t, json.Unmarshal(raw, &m))
+	change(m)
+	delete(m, "signature")
+	msg, err := crypto.CanonicalJSON(m)
+	require.NoError(t, err)
+	sig, err := key.Sign(msg)
+	require.NoError(t, err)
+	m["signature"] = sig
+	out, err := json.Marshal(m)
+	require.NoError(t, err)
+	return out
+}
+
+func (x *rig) kept(m Member, kind kept.Kind) []kept.Statement {
+	x.t.Helper()
+	said, err := m.Kept.Said(kind)
+	require.NoError(x.t, err)
+	return said
+}
+
+func (x *rig) faults() []FaultPayload {
+	x.t.Helper()
+	var out []FaultPayload
+	for _, e := range x.log {
+		var p FaultPayload
+		if e.Kind == audit_event.KindCustodyFault && json.Unmarshal(e.Payload, &p) == nil && p.Dealing != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// A member is asked for a key by each dealer, and takes what each deals it:
+// the envelope opens with the key it offered and every sub-share checks.
+// The key is the same until what was dealt to it is joined, a restart or
+// not, and nothing of a dealing that is right is on the log.
+func TestMember_TakesWhatItIsDealt(t *testing.T) {
+	x := newRig(t)
+	m := x.member()
+	keys := map[uint32]escrow.PublicKey{}
+	for _, dealer := range []uint32{2, 3} {
+		offer, key := x.offerOf(m, dealer)
+		again, same := x.offerOf(m, dealer)
+		require.True(t, same.Equal(key), "one key for a dealer, whichever of its questions is answered")
+		require.NotEqual(t, offer, again)
+		keys[dealer] = key
+		dealing := x.deals(dealer, offer, key, nil)
+		// The machine is started again between the offer and the dealing.
+		m = x.member()
+		out, err := m.Dealt(dealing)
+		require.NoError(t, err)
+		require.True(t, out.Taken())
+		require.Equal(t, Outcome{Dealer: dealer, Digest: statement.Digest(dealing)}, out)
+		out, err = m.Dealt(dealing)
+		require.NoError(t, err, "the same dealing, as it comes again")
+		require.True(t, out.Taken())
+	}
+	require.False(t, keys[2].Equal(keys[3]))
+	// What custodian 3 dealt is joined, and the key that opened it is
+	// destroyed: the dealing, as it comes again, is the one that was taken.
+	// Another dealing by the same offer is none this machine takes.
+	offer3, key3 := x.offerOf(m, 3)
+	second := x.deals(3, offer3, key3, nil)
+	out3, err := m.Dealt(second)
+	require.NoError(t, err)
+	require.NoError(t, m.Kept.Spend(3, escrow.KeyTag(key3), kept.WhyJoined, x.clock.Now()))
+	again3, err := m.Dealt(second)
+	require.NoError(t, err)
+	require.Equal(t, out3, again3)
+	_, err = m.Dealt(x.deals(3, offer3, key3, nil))
+	require.ErrorIs(t, err, ErrNotMine)
+	said := x.kept(m, kept.Dealing)
+	require.Len(t, said, 3)
+	require.Equal(t, []uint32{2, 3, 3}, []uint32{said[0].Place, said[1].Place, said[2].Place})
+	require.Empty(t, x.log)
+	require.Empty(t, x.kept(m, kept.Accusation))
+	_, err = m.Kept.Offered(2, escrow.KeyTag(keys[2]))
+	require.NoError(t, err, "the key is held until what was dealt to it is joined")
+	none, err := m.Resume()
+	require.NoError(t, err)
+	require.Empty(t, none)
+
+	// An offer is made only to a question for one in this re-dealing.
+	next := x.r
+	next.Rank, next.To = 2, []statement.Seat{{Place: 1, ID: "reserve-2"}, {Place: 2, ID: "custodian-2"}, {Place: 3, ID: "custodian-3"}}
+	here := x.asks(2, 1, x.r)
+	here.About, here.Redealing = statement.AboutHere, nil
+	odd := x.asks(2, 1, x.r)
+	odd.About = statement.AboutHere
+	for name, q := range map[string]statement.Question{"for another re-dealing": x.asks(2, 3, next), "whether it is there": here, "whether it is there, and of this re-dealing": odd} {
+		_, err := m.Offer(q)
+		require.ErrorContains(t, err, "the question asks for no offer in this re-dealing", name)
+	}
+	// And only with a key it has made and kept, of the family of its escrow
+	// key in the policy.
+	keyless := x.member()
+	keyless.Suite = "no-such-suite"
+	_, err = keyless.Offer(x.asks(2, 1, x.r))
+	require.ErrorContains(t, err, "the key offered dealer 2 is under KEM suite")
+	lost := *x
+	lost.dir = filepath.Join(t.TempDir(), "nothing-kept")
+	keyless = lost.member()
+	keyless.Suite = "no-such-suite"
+	_, err = keyless.Offer(x.asks(3, 1, x.r))
+	require.ErrorContains(t, err, "make a key to offer")
+}
+
+// A sub-share that does not open, or does not check: the member accuses
+// its dealer and gives up the key it offered it. The dealing and the
+// accusation are kept, the fault is on the log, the key is destroyed —
+// and whoever reads the two finds the dealer wrong.
+func TestMember_AccusesTheDealerOfWhatDoesNotCheck(t *testing.T) {
+	for name, c := range map[string]struct {
+		spoil  func(x *rig, to escrow.PublicKey) func([]statement.GenerationDealing, func(int, keyshare.Dealing) escrow.SubShareContext)
+		reason string
+	}{
+		"the envelope of another member in the place of this machine's": {func(*rig, escrow.PublicKey) func([]statement.GenerationDealing, func(int, keyshare.Dealing) escrow.SubShareContext) {
+			return func(gens []statement.GenerationDealing, _ func(int, keyshare.Dealing) escrow.SubShareContext) {
+				gens[0].SubShares[0].Ciphertext = bytes.Clone(gens[0].SubShares[1].Ciphertext)
+			}
+		}, "open the sub-share of dealer 2 for member 1"},
+		"a sub-share of another dealing of the dealer's share": {func(x *rig, to escrow.PublicKey) func([]statement.GenerationDealing, func(int, keyshare.Dealing) escrow.SubShareContext) {
+			return func(gens []statement.GenerationDealing, where func(int, keyshare.Dealing) escrow.SubShareContext) {
+				subs, _, err := keyshare.Deal(x.shares[1][2], x.old[1], 2, []uint32{1, 2, 3}, rand.Reader)
+				require.NoError(x.t, err)
+				env, err := escrow.SealSubShare(subs[0], to, where(1, keyshare.Dealing{Dealer: 2, Fresh: gens[1].Fresh}))
+				require.NoError(x.t, err)
+				gens[1].SubShares[0] = env
+			}
+		}, "the sub-share of "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			x := newRig(t)
+			m := x.member()
+			offer, key := x.offerOf(m, 2)
+			tag := escrow.KeyTag(key)
+			dealing := x.deals(2, offer, key, c.spoil(x, key))
+			x.clock.Step(time.Minute)
+			out, err := m.Dealt(dealing)
+			require.NoError(t, err)
+			require.False(t, out.Taken())
+			require.NotNil(t, out.Accusation)
+			require.NoError(t, out.Fault)
+
+			// Kept, both; the key destroyed; one record of it.
+			require.Len(t, x.kept(m, kept.Dealing), 1)
+			accusations := x.kept(m, kept.Accusation)
+			require.Len(t, accusations, 1)
+			require.Equal(t, out.Accusation, accusations[0].Raw)
+			require.EqualValues(t, 1, accusations[0].Place)
+			_, err = m.Kept.Offered(2, tag)
+			require.ErrorIs(t, err, kept.ErrSpent)
+			spent, err := m.Kept.Spent(2)
+			require.NoError(t, err)
+			require.Len(t, spent, 1)
+			require.Equal(t, kept.WhyGivenUp, spent[0].Why)
+			faults := x.faults()
+			require.Len(t, faults, 1)
+			require.Contains(t, faults[0].Reason, c.reason)
+			faults[0].Reason = ""
+			require.Equal(t, FaultPayload{PolicySerial: serial, PolicySHA256: x.policy, Index: 1, Redealing: x.r.ID(), Wrong: 2, WrongMachine: "custodian-2", AsDealer: true,
+				Dealing: statement.Digest(dealing), Accusation: statement.Digest(out.Accusation), FoundAt: start.Add(time.Minute)}, faults[0])
+
+			// Whoever reads the dealing and the accusation finds the dealer
+			// wrong: this machine's word is not what it rests on.
+			v, err := statement.Dispute{Redealing: x.r, Threshold: 2, Machine: x.seats, Sharing: func(keyID, sharing string) (keyshare.Commitments, bool) {
+				cm, ok := x.sharing(keyID)
+				return cm, ok && cm.ID() == sharing
+			}}.Judge(dealing, out.Accusation)
+			require.NoError(t, err)
+			require.Equal(t, statement.Verdict{Place: 2, ID: "custodian-2", Dealer: true, Reason: v.Reason}, v)
+
+			// The key it gave up is offered no more, and what is dealt by the
+			// offer of it again is nothing this machine takes.
+			m = x.member()
+			_, next := x.offerOf(m, 2)
+			require.False(t, next.Equal(key))
+			_, err = m.Dealt(x.deals(2, offer, key, nil))
+			require.ErrorIs(t, err, ErrNotMine)
+			// The dealing it accused comes again: it comes to the same
+			// accusation, and to nothing more.
+			same, err := m.Dealt(dealing)
+			require.NoError(t, err)
+			require.Equal(t, out, same)
+			require.Len(t, x.kept(m, kept.Accusation), 1)
+			// The dealer deals again by the new offer, and rightly; that
+			// dealing is taken, joined, and — as it comes again — the one
+			// that was taken: the accusation of the other dealing is not of
+			// it, and nor is what another member accused it of.
+			offer2, _ := x.offerOf(m, 2)
+			right := x.deals(2, offer2, next, nil)
+			took, err := m.Dealt(right)
+			require.NoError(t, err)
+			require.True(t, took.Taken())
+			require.NoError(t, m.Kept.Spend(2, escrow.KeyTag(next), kept.WhyJoined, x.clock.Now()))
+			theirs, err := json.Marshal(statement.Accusation{Dealer: 2, Dealing: statement.Digest(right)})
+			require.NoError(t, err)
+			_, err = m.Kept.Put(kept.Accusation, 3, theirs)
+			require.NoError(t, err)
+			came, err := m.Dealt(right)
+			require.NoError(t, err)
+			require.Equal(t, took, came)
+			again, err := m.Resume()
+			require.NoError(t, err)
+			require.Equal(t, [][]byte{out.Accusation}, again, "the accusation is sent again after a restart")
+			require.Len(t, x.log, 1, "and what was finished is not done twice")
+		})
+	}
+}
+
+// A restart between the accusation and the destruction of the key: the
+// accusation is kept, and what follows it is finished when the machine
+// starts again.
+func TestMember_FinishesAnAccusationARestartInterrupted(t *testing.T) {
+	x := newRig(t)
+	m := x.member()
+	offer, key := x.offerOf(m, 2)
+	dealing := x.deals(2, offer, key, func(gens []statement.GenerationDealing, _ func(int, keyshare.Dealing) escrow.SubShareContext) {
+		gens[1].SubShares[0].Ciphertext = bytes.Clone(gens[1].SubShares[1].Ciphertext)
+	})
+	// The log does not take the record: the act stops there, with the
+	// accusation kept and the key still held — what a restart leaves.
+	x.broken = true
+	_, err := m.Dealt(dealing)
+	require.ErrorContains(t, err, "the audit log does not take the record")
+	accusations := x.kept(m, kept.Accusation)
+	require.Len(t, accusations, 1)
+	_, err = m.Kept.Offered(2, escrow.KeyTag(key))
+	require.NoError(t, err)
+	require.Empty(t, x.log)
+	_, err = m.Resume()
+	require.ErrorContains(t, err, "the audit log does not take the record")
+
+	x.broken = false
+	x.clock.Step(time.Hour)
+	m = x.member()
+	sent, err := m.Resume()
+	require.NoError(t, err)
+	require.Equal(t, [][]byte{accusations[0].Raw}, sent)
+	_, err = m.Kept.Offered(2, escrow.KeyTag(key))
+	require.ErrorIs(t, err, kept.ErrSpent)
+	faults := x.faults()
+	require.Len(t, faults, 1)
+	require.Contains(t, faults[0].Reason, "found before this machine was started again")
+	faults[0].Reason = ""
+	require.Equal(t, FaultPayload{PolicySerial: serial, PolicySHA256: x.policy, Index: 1, Redealing: x.r.ID(), Wrong: 2, WrongMachine: "custodian-2", AsDealer: true,
+		Dealing: statement.Digest(dealing), Accusation: statement.Digest(accusations[0].Raw), FoundAt: start.Add(time.Hour)}, faults[0])
+	_, err = m.Resume()
+	require.NoError(t, err)
+	require.Len(t, x.log, 1)
+	v, err := statement.Dispute{Redealing: x.r, Threshold: 2, Machine: x.seats, Sharing: func(keyID, _ string) (keyshare.Commitments, bool) { return x.sharing(keyID) }}.Judge(dealing, accusations[0].Raw)
+	require.NoError(t, err)
+	require.True(t, v.Dealer)
+}
+
+// A dealing that shows its dealer wrong by itself, or against the record
+// of the sentinel this machine holds: it is kept as what shows it, the
+// fault is on the log, and no key is given up for it.
+func TestMember_RecordsADealingThatShowsItsDealerWrong(t *testing.T) {
+	x := newRig(t)
+	m := x.member()
+	offer, key := x.offerOf(m, 2)
+	good := x.deals(2, offer, key, nil)
+	// The dealer carries, for the other custodian, an offer that custodian
+	// did not sign.
+	forged := func() []byte {
+		var d map[string]any
+		require.NoError(t, json.Unmarshal(good, &d))
+		offers := d["offers"].([]any)
+		theirs, err := json.Marshal(offers[1])
+		require.NoError(t, err)
+		var raw []byte
+		require.NoError(t, json.Unmarshal(theirs, &raw))
+		changed := resigned(t, raw, x.machines[2].key, func(map[string]any) {})
+		empty, err := x.machines[2].maker().Deal(x.r, [][]byte{offer, changed}, nil, start)
+		require.NoError(t, err)
+		return empty
+	}()
+	other := x.old[0]
+	// What else a custodian's log holds: a share it took, and a fault of
+	// another kind — a share of its own that did not check.
+	before := []entry{{Kind: audit_event.KindKeyShareHeld, Payload: []byte(`{"generation":4}`)}, {Kind: audit_event.KindCustodyFault, Payload: []byte(`{"policy_serial":7,"index":1,"generation":4,"reason":"a share"}`)},
+		{Kind: audit_event.KindCustodyFault, Payload: []byte("no payload")}}
+	for name, c := range map[string]struct {
+		dealing []byte
+		member  func(m *Member)
+		says    string
+		itself  bool
+	}{
+		"an offer its member did not sign":                   {forged, nil, "the offer of custodian-3 that the dealing carries", true},
+		"commitments of another threshold than the policy's": {good, func(m *Member) { m.Threshold = 3 }, "a sharing of threshold 3 takes 2", true},
+		"another sharing of a generation than the sentinel's record has": {good, func(m *Member) {
+			m.Sharing = func(keyID string) (keyshare.Commitments, bool) { return other, true }
+		}, "names the sharing", false},
+	} {
+		// And a record of another kind that names the same dealing: that the
+		// dealing was taken is not that it shows a fault.
+		named, err := json.Marshal(map[string]string{"dealing": statement.Digest(c.dealing)})
+		require.NoError(t, err)
+		x.log = append(append([]entry(nil), before...), entry{Kind: audit_event.KindKeySharesRedealt, Payload: named})
+		m := x.member()
+		if c.member != nil {
+			c.member(&m)
+		}
+		out, err := m.Dealt(c.dealing)
+		require.NoError(t, err, name)
+		require.False(t, out.Taken(), name)
+		require.Nil(t, out.Accusation, name)
+		require.ErrorContains(t, out.Fault, c.says, name)
+		require.Equal(t, c.itself, errors.Is(out.Fault, statement.ErrDealerFault), name)
+		faults := x.faults()
+		require.Len(t, faults, 1, name)
+		require.Equal(t, out.Fault.Error(), faults[0].Reason, name)
+		faults[0].Reason = ""
+		require.Equal(t, FaultPayload{PolicySerial: serial, PolicySHA256: x.policy, Index: 1, Redealing: x.r.ID(), Wrong: 2, WrongMachine: "custodian-2", AsDealer: true,
+			Dealing: statement.Digest(c.dealing), FoundAt: start}, faults[0], name)
+		found := false
+		for _, s := range x.kept(m, kept.Dealing) {
+			found = found || s.Digest == statement.Digest(c.dealing)
+		}
+		require.True(t, found, name)
+		require.Empty(t, x.kept(m, kept.Accusation), name)
+		_, err = m.Kept.Offered(2, escrow.KeyTag(key))
+		require.NoError(t, err, name)
+		// It comes again, and again after a restart: the fault is on the log
+		// once.
+		for _, again := range []Member{m, x.member()} {
+			if c.member != nil {
+				c.member(&again)
+			}
+			same, err := again.Dealt(c.dealing)
+			require.NoError(t, err, name)
+			require.Equal(t, out.Fault.Error(), same.Fault.Error(), name)
+			require.Len(t, x.log, len(before)+2, name)
+		}
+	}
+	// Two dealings that each show the dealer wrong are two faults on the
+	// log.
+	x.log = nil
+	two := x.member()
+	two.Threshold = 3
+	for _, dealing := range [][]byte{forged, good} {
+		_, err := two.Dealt(dealing)
+		require.NoError(t, err)
+	}
+	require.Len(t, x.faults(), 2)
+	// A dealing kept as what shows its dealer wrong was not taken: when the
+	// key offered for it is destroyed — the re-dealing is over for this
+	// machine —, the dealing, as it comes again to a member that would hold
+	// it to the right threshold, is none it takes.
+	require.NoError(t, m.Kept.Spend(2, escrow.KeyTag(key), kept.WhyOver, x.clock.Now()))
+	_, err := x.member().Dealt(good)
+	require.ErrorIs(t, err, ErrNotMine)
+	// Nor when another key offered that dealer was destroyed because what
+	// it opened is joined: that was another dealing.
+	later := x.member()
+	offer2, key2 := x.offerOf(later, 2)
+	took, err := later.Dealt(x.deals(2, offer2, key2, nil))
+	require.NoError(t, err)
+	require.True(t, took.Taken())
+	require.NoError(t, later.Kept.Spend(2, escrow.KeyTag(key2), kept.WhyJoined, x.clock.Now()))
+	_, err = later.Dealt(good)
+	require.ErrorIs(t, err, ErrNotMine)
+	// The log does not take the record: the act says so, and is done again.
+	y := *x
+	y.dir = filepath.Join(t.TempDir(), "another")
+	x = &y
+	m = x.member()
+	offer, key = x.offerOf(m, 2)
+	good = x.deals(2, offer, key, nil)
+	x.log, x.broken = nil, true
+	bad := x.member()
+	bad.Threshold = 3
+	_, err = bad.Dealt(good)
+	require.ErrorContains(t, err, "the audit log does not take the record")
+	x.broken = false
+	out, err := bad.Dealt(good)
+	require.NoError(t, err)
+	require.Error(t, out.Fault)
+	require.Len(t, x.log, 1)
+}
+
+// What a member takes nothing of, with nobody shown wrong and nothing
+// kept: a dealing that is not its dealer's, or of another re-dealing; one
+// dealt by an offer whose key this machine does not hold; one that names a
+// generation the machine has no record of yet.
+func TestMember_WhatItTakesNothingOf(t *testing.T) {
+	x := newRig(t)
+	m := x.member()
+	offer, key := x.offerOf(m, 2)
+	good := x.deals(2, offer, key, nil)
+	// An offer of this machine's signing key that this machine's store has
+	// no key of: made where what it keeps is another directory.
+	elsewhere := *x
+	elsewhere.dir = filepath.Join(t.TempDir(), "elsewhere")
+	strange, strangeKey := elsewhere.offerOf(elsewhere.member(), 2)
+	next := x.r
+	next.Rank, next.To = 2, []statement.Seat{{Place: 1, ID: "reserve-2"}, {Place: 2, ID: "custodian-2"}, {Place: 3, ID: "custodian-3"}}
+	for name, c := range map[string]struct {
+		dealing []byte
+		member  func(m *Member)
+		is      error
+		says    string
+	}{
+		"dealt by an offer whose key it does not hold": {x.deals(2, strange, strangeKey, nil), nil, ErrNotMine, "this machine offered no such key"},
+		"of a generation it has no record of yet": {good, func(m *Member) {
+			m.Sharing = func(keyID string) (keyshare.Commitments, bool) {
+				cm, ok := x.sharing(keyID)
+				return cm, ok && keyID == x.kids[0]
+			}
+		}, ErrNotYet, x.kids[1]},
+		"with no record of any generation":   {good, func(m *Member) { m.Sharing = nil }, ErrNotYet, x.kids[0]},
+		"that another machine signed":        {resigned(t, good, x.machines[3].key, func(map[string]any) {}), nil, nil, "does not verify"},
+		"changed after its chip reported":    {resigned(t, good, x.machines[2].key, func(d map[string]any) { d["at"] = "2026-11-21T00:00:00Z" }), nil, nil, "does not verify"},
+		"of another re-dealing":              {good, func(m *Member) { m.Redealing = next }, nil, "is of another re-dealing than this one"},
+		"said to be of this machine's place": {resigned(t, good, x.machines[2].key, func(d map[string]any) { d["place"] = 1 }), nil, nil, "a dealing of place 1"},
+		"of a place past the set":            {resigned(t, good, x.machines[2].key, func(d map[string]any) { d["place"] = 4 }), nil, nil, "a dealing of place 4"},
+		"with nobody known to the machine":   {good, func(m *Member) { m.Machines = nil }, nil, "a dealing of place 2"},
+		"of a place past the set, where the policy is said to have a machine": {resigned(t, good, x.machines[2].key, func(d map[string]any) { d["place"] = 4 }), func(m *Member) {
+			m.Machines = func(place uint32) (statement.Check, kms.Suite, bool) {
+				if place == 4 {
+					return x.check(2), x.suite, true
+				}
+				return x.seats(place)
+			}
+		}, nil, "a dealing of place 4, where no other machine of this re-dealing deals to this one"},
+		"that is no statement":     {[]byte("a dealing"), nil, nil, "replace: a dealing:"},
+		"longer than a dealing is": {bytes.Repeat([]byte(" "), statement.MaxDealingBytes+1), nil, nil, "one is at most 4194304"},
+	} {
+		m := x.member()
+		if c.member != nil {
+			c.member(&m)
+		}
+		out, err := m.Dealt(c.dealing)
+		require.ErrorContains(t, err, c.says, name)
+		if c.is != nil {
+			require.ErrorIs(t, err, c.is, name)
+		}
+		require.Equal(t, Outcome{}, out, name)
+		require.Empty(t, x.kept(m, kept.Dealing), name)
+		require.Empty(t, x.kept(m, kept.Accusation), name)
+		require.Empty(t, x.log, name)
+		_, err = m.Kept.Offered(2, escrow.KeyTag(key))
+		require.NoError(t, err, name)
+	}
+	// A sub-share does not open, and the accusation cannot be made — the
+	// key does not sign: nothing is kept, nothing is on the log, and the key
+	// offered is not given up.
+	spoiled := x.deals(2, offer, key, func(gens []statement.GenerationDealing, _ func(int, keyshare.Dealing) escrow.SubShareContext) {
+		gens[0].SubShares[0].Ciphertext = bytes.Clone(gens[0].SubShares[1].Ciphertext)
+	})
+	mute := x.member()
+	mute.Maker.Sign = func([]byte) ([]byte, error) { return nil, errors.New("the key does not sign") }
+	_, err := mute.Dealt(spoiled)
+	require.ErrorContains(t, err, "the key does not sign")
+	require.Empty(t, x.kept(mute, kept.Dealing))
+	require.Empty(t, x.kept(mute, kept.Accusation))
+	require.Empty(t, x.log)
+	_, err = mute.Kept.Offered(2, escrow.KeyTag(key))
+	require.NoError(t, err)
+
+	// What lies in the place of the key it offered and is no key: the
+	// machine does not go on as if it had offered none.
+	broken := *x
+	broken.dir = filepath.Join(t.TempDir(), "broken")
+	bm := broken.member()
+	theirOffer, theirKey := broken.offerOf(bm, 2)
+	require.NoError(t, os.WriteFile(filepath.Join(broken.dir, x.r.ID(), "offer-002.json"), []byte("{}"), 0o600))
+	_, err = bm.Dealt(broken.deals(2, theirOffer, theirKey, nil))
+	require.ErrorContains(t, err, "offer-002.json")
+	require.NotErrorIs(t, err, ErrNotMine)
+
+	// The maker of the dealer's chip does not answer: the dealing could not
+	// be checked, which is not that it does not check.
+	deaf := x.member()
+	deaf.Machines = func(place uint32) (statement.Check, kms.Suite, bool) {
+		c, s, ok := x.seats(place)
+		c.Verifier = unreachable{}
+		return c, s, ok
+	}
+	_, err = deaf.Dealt(good)
+	require.ErrorIs(t, err, tee.ErrUnreachable)
+	require.Empty(t, x.log)
+}
+
+// What a machine keeps as its own accusation and is none stops it when it
+// starts: it does not go on as if it had accused nobody. The accusations
+// of the other members are theirs to send.
+func TestMember_ResumeReadsOnlyItsOwnAccusations(t *testing.T) {
+	x := newRig(t)
+	m := x.member()
+	_, err := m.Kept.Put(kept.Accusation, 3, []byte("the accusation of another member"))
+	require.NoError(t, err)
+	sent, err := m.Resume()
+	require.NoError(t, err)
+	require.Empty(t, sent)
+	require.Empty(t, x.log)
+	given, err := escrow.GenerateKey(x.suite)
+	require.NoError(t, err)
+	past, err := json.Marshal(statement.Accusation{Dealer: 9, Key: escrow.PrivatePEM(given)})
+	require.NoError(t, err)
+	for name, c := range map[string]struct{ raw, says string }{
+		"what is no statement":        {"an accusation", "an accusation this machine keeps as its own:"},
+		"one that gives up no key":    {`{"dealer": 2, "key": "bm8ga2V5"}`, "an accusation this machine keeps as its own:"},
+		"one of a place past the set": {string(past), "an accusation this machine keeps as its own is of place 9"},
+	} {
+		y := *x
+		y.dir = filepath.Join(t.TempDir(), "kept")
+		m := y.member()
+		_, err := m.Kept.Put(kept.Accusation, 1, []byte(c.raw))
+		require.NoError(t, err, name)
+		_, err = m.Resume()
+		require.ErrorContains(t, err, c.says, name)
+	}
+}
+
+// unreachable is a verifier whose chip maker does not answer.
+type unreachable struct{}
+
+func (unreachable) Verify(tee.Evidence, tee.Nonce) (tee.Measurement, error) {
+	return nil, errors.Join(tee.ErrUnreachable, errors.New("no route to the chip maker"))
+}

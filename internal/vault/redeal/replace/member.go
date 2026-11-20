@@ -1,0 +1,413 @@
+// Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// Package replace is what one machine does in a re-dealing (ADR 0042,
+// decision 8), act by act, on what it keeps where a restart finds it
+// (internal/vault/redeal/kept).
+//
+// The statements are internal/vault/redeal/statement's, the arithmetic
+// internal/genome/keyshare's, and the order in which re-dealings of one
+// sharing may come to stand internal/vault/redeal's. What is here joins
+// them into the acts of a machine. Every act is one a restart may fall
+// into: what it decides is kept before anything follows from it, and what
+// it gives the caller to send is on the machine's audit log first.
+//
+// A member of the new set — the machine that comes in, or a custodian that
+// stays — is asked for a key by each dealer, and is dealt to. Of a dealing
+// it comes to one of four things, and to no fifth:
+//
+//   - It takes it: the dealing is its dealer's, the envelope for this
+//     machine opens with the key it offered, and every sub-share checks
+//     against the dealer's commitments and the sharing the machine holds
+//     for that generation. The dealing is kept, and the offered key stays
+//     until the sub-shares are joined.
+//   - It accuses: an envelope does not open, or a sub-share does not
+//     check. It gives up the key it offered that dealer, and whoever reads
+//     the dealing and the accusation finds who is wrong
+//     (statement.Dispute).
+//   - It records that the dealing shows its dealer wrong by itself
+//     (statement.ErrDealerFault), or names for a generation another
+//     sharing than the one this machine holds under the sentinel's record.
+//   - It takes nothing and says why: the dealing is not its dealer's, or
+//     could not be checked here and now; it is dealt by an offer whose key
+//     this machine does not hold; or it names a generation the machine has
+//     no record of yet. Nothing is shown by any of these, and none of them
+//     is held against anybody.
+package replace
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
+	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/kept"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
+)
+
+// What a member takes nothing of, with nobody shown wrong.
+var (
+	// ErrNotMine: the dealing is dealt, for this machine, by an offer whose
+	// key it does not hold — one it never made, or one whose key it has
+	// destroyed.
+	ErrNotMine = errors.New("replace: the dealing is not dealt by an offer whose key this machine holds")
+	// ErrNotYet: the dealing names a generation whose sharing this machine
+	// has no record of yet.
+	ErrNotYet = errors.New("replace: the dealing names a generation this machine has no record of yet")
+)
+
+// Member is one machine's part in a re-dealing as a member of the set it
+// deals to.
+type Member struct {
+	// Redealing is the re-dealing, Place this machine's place in the set
+	// it deals to, and Threshold the threshold of the new sharings: the
+	// policy's.
+	Redealing statement.Redealing
+	Place     uint32
+	Threshold int
+	// Suite is the KEM suite of this machine's escrow key in the policy:
+	// the keys it offers are of its family.
+	Suite kms.Suite
+	// Maker makes this machine's statements: under its signing key, on
+	// its TEE.
+	Maker statement.Maker
+	// Machines gives, for a place of the new set, what the statements of
+	// the machine there are held to and the KEM suite of its escrow key.
+	Machines func(place uint32) (statement.Check, kms.Suite, bool)
+	// Sharing gives the commitments of the sharing of a genome key that
+	// this re-dealing replaces, when this machine holds them: from the
+	// seal record of the key's generation, held to the sentinel's key and
+	// its chip as the policy names them.
+	Sharing func(keyID string) (keyshare.Commitments, bool)
+	// Kept is what this machine keeps of the re-dealing.
+	Kept *kept.Redealing
+	// Journal has act run with what is on the machine's audit log and with
+	// the way to append to it, as one: what act finds there and what it
+	// appends are of one moment. A fault is on the log once, however often
+	// the statement that shows it comes.
+	Journal func(act func(events []audit_event.AuditEvent, emit func(audit_event.Kind, []byte) error) error) error
+	Clock   shared_time.Clock
+}
+
+// FaultPayload is the JSON payload of a KindCustodyFault audit event of a
+// re-dealing: which machine is shown wrong, by which statements as this
+// machine keeps them, and why.
+type FaultPayload struct {
+	PolicySerial uint64 `json:"policy_serial"`
+	PolicySHA256 string `json:"policy_sha256"`
+	// Index is the place of the machine that records.
+	Index     uint32 `json:"index"`
+	Redealing string `json:"redealing"`
+	// Wrong and WrongMachine are the place and the signing key ID of the
+	// machine shown wrong, and AsDealer says whether it is as a dealer:
+	// otherwise as a member that accused.
+	Wrong        uint32 `json:"wrong"`
+	WrongMachine string `json:"wrong_machine"`
+	AsDealer     bool   `json:"as_dealer"`
+	// Dealing is the digest of the dealing, and Accusation that of the
+	// accusation when there is one.
+	Dealing    string    `json:"dealing"`
+	Accusation string    `json:"accusation,omitempty"`
+	Reason     string    `json:"reason"`
+	FoundAt    time.Time `json:"found_at"`
+}
+
+// seated is a machine of the new set as far as an offer that a dealing
+// carries is held to it.
+func (m Member) seated(place uint32) (statement.Seated, bool) {
+	c, suite, ok := m.Machines(place)
+	return statement.Seated{Key: c.Key, Suite: suite}, ok
+}
+
+// Offer answers a dealer's question for a key, which the caller has taken
+// as that dealer's (statement.ParseQuestion): with the key this machine
+// holds for that dealer in this re-dealing, made now when it holds none.
+// The key is sealed and kept before the answer exists.
+func (m Member) Offer(q statement.Question) ([]byte, error) {
+	if q.About != statement.AboutOffer || q.Redealing == nil || q.Redealing.ID() != m.Redealing.ID() {
+		return nil, errors.New("replace: the question asks for no offer in this re-dealing")
+	}
+	key, err := m.Kept.Offer(q.Place, m.Suite)
+	if err != nil {
+		return nil, err
+	}
+	return m.Maker.AnswerOffer(q, key, m.Clock.Now())
+}
+
+// Outcome is what a member came to of a dealing it did not refuse.
+type Outcome struct {
+	// Dealer is the place of the dealer, and Digest the digest of the
+	// dealing.
+	Dealer uint32
+	Digest string
+	// Accusation is this machine's accusation of the dealer, to send to
+	// every member: a sub-share did not open, or did not check. It is
+	// kept, and on the log.
+	Accusation []byte
+	// Fault says that the dealing shows its dealer wrong by itself, or
+	// against the sentinel's record this machine holds; it is on the log.
+	Fault error
+}
+
+// Taken says whether the dealing was taken: kept, with every sub-share for
+// this machine opened and checked.
+func (o Outcome) Taken() bool { return o.Accusation == nil && o.Fault == nil }
+
+// dealer reads, from a dealing as it came, the place its maker says it
+// deals from: so that the dealing can be held to the machine the policy
+// has there. Nothing of it is believed.
+func dealer(raw []byte) (uint32, error) {
+	if len(raw) > statement.MaxDealingBytes {
+		return 0, fmt.Errorf("replace: a dealing of %d bytes; one is at most %d", len(raw), statement.MaxDealingBytes)
+	}
+	var head struct {
+		Place uint32 `json:"place"`
+	}
+	if err := json.Unmarshal(raw, &head); err != nil {
+		return 0, fmt.Errorf("replace: a dealing: %w", err)
+	}
+	return head.Place, nil
+}
+
+// Dealt is what this machine does with a dealing as it came. An error
+// says that it took nothing and nobody is shown wrong; the Outcome
+// otherwise says which of the three it came to. A dealing that comes again
+// comes to what it came to before, and to nothing more: no second record,
+// and no second accusation.
+func (m Member) Dealt(raw []byte) (Outcome, error) {
+	place, err := dealer(raw)
+	if err != nil {
+		return Outcome{}, err
+	}
+	var check statement.Check
+	ok := false
+	if m.Machines != nil {
+		check, _, ok = m.Machines(place)
+	}
+	if !ok || place == m.Place || !seat(m.Redealing, place) {
+		return Outcome{}, fmt.Errorf("replace: a dealing of place %d, where no other machine of this re-dealing deals to this one", place)
+	}
+	out := Outcome{Dealer: place, Digest: statement.Digest(raw)}
+	d, err := statement.ParseDealing(raw, statement.DealingCheck{Check: check, Redealing: m.Redealing, Threshold: m.Threshold, Members: m.seated})
+	switch {
+	case errors.Is(err, statement.ErrDealerFault):
+		out.Fault = err
+		return out, m.fault(out, raw, nil)
+	case err != nil:
+		return Outcome{}, err
+	}
+	_, offered, _ := d.Offer(m.Place)
+	tag := escrow.KeyTag(offered)
+	key, err := m.Kept.Offered(place, tag)
+	switch {
+	case errors.Is(err, kept.ErrSpent):
+		// The key is destroyed. When it was for this dealing — joined, or
+		// given up in the accusation of it — the dealing came before.
+		if before, known, err := m.before(out, tag); err != nil || known {
+			return before, err
+		}
+		return Outcome{}, fmt.Errorf("%w: %w", ErrNotMine, err)
+	case errors.Is(err, kept.ErrNotOffered):
+		return Outcome{}, fmt.Errorf("%w: %w", ErrNotMine, err)
+	case err != nil:
+		return Outcome{}, err
+	}
+	defer key.Clear()
+	// What this machine holds for each generation, before anything is
+	// opened: a generation it has no record of is none it can check.
+	id := m.Redealing.ID()
+	sharings := make([]keyshare.Commitments, len(d.Generations))
+	for i, g := range d.Generations {
+		var held bool
+		if m.Sharing != nil {
+			sharings[i], held = m.Sharing(g.KeyID)
+		}
+		if !held {
+			return Outcome{}, fmt.Errorf("%w: %s", ErrNotYet, g.KeyID)
+		}
+		if sharings[i].ID() != g.Sharing {
+			out.Fault = fmt.Errorf("replace: the dealing of %s by %s names the sharing %s; the one this machine holds of that key under the sentinel's record is %s",
+				g.KeyID, check.From, g.Sharing[:12], sharings[i].ID()[:12])
+			return out, m.fault(out, raw, nil)
+		}
+	}
+	for i, g := range d.Generations {
+		dealt := keyshare.Dealing{Dealer: place, Fresh: g.Fresh}
+		where := escrow.SubShareContext{Redealing: id, KeyID: g.KeyID, Sharing: g.Sharing, Dealer: place, Member: m.Place, Dealing: dealt.ID()}
+		for _, env := range g.SubShares {
+			if env.Member != m.Place {
+				continue
+			}
+			ss, err := env.Open(key, where)
+			if err == nil {
+				err = dealt.Check(sharings[i], ss)
+			}
+			if err != nil {
+				return m.accuse(out, raw, tag, key, fmt.Errorf("the sub-share of %s: %w", g.KeyID, err))
+			}
+		}
+	}
+	if _, err := m.Kept.Put(kept.Dealing, place, raw); err != nil {
+		return Outcome{}, err
+	}
+	return out, nil
+}
+
+// before says what a dealing came to when it came before and the key
+// offered for it is destroyed: taken, when the dealing is kept and the key
+// was destroyed because what it opened is joined; accused, when this
+// machine keeps its accusation of that dealing. Otherwise the dealing is
+// not known: another dealing by an offer that is spent.
+func (m Member) before(out Outcome, tag string) (Outcome, bool, error) {
+	dealings, err := m.Kept.Said(kept.Dealing)
+	if err != nil {
+		return Outcome{}, false, err
+	}
+	held := false
+	for _, s := range dealings {
+		held = held || (s.Place == out.Dealer && s.Digest == out.Digest)
+	}
+	if !held {
+		return Outcome{}, false, nil
+	}
+	accusations, err := m.Kept.Said(kept.Accusation)
+	if err != nil {
+		return Outcome{}, false, err
+	}
+	for _, s := range accusations {
+		var a statement.Accusation
+		if s.Place == m.Place && json.Unmarshal(s.Raw, &a) == nil && a.Dealing == out.Digest {
+			out.Accusation = s.Raw
+			return out, true, nil
+		}
+	}
+	spent, err := m.Kept.Spent(out.Dealer)
+	if err != nil {
+		return Outcome{}, false, err
+	}
+	for _, k := range spent {
+		if k.Key == tag && k.Why == kept.WhyJoined {
+			return out, true, nil
+		}
+	}
+	return Outcome{}, false, nil
+}
+
+// accuse makes this machine's accusation of the dealer, keeps the dealing
+// and the accusation, puts the fault on the log, and destroys the key it
+// gave up — in that order. An accusation that is kept is one whose key is
+// given up: when a restart falls between, Resume finds the accusation with
+// its key still held, and finishes.
+func (m Member) accuse(out Outcome, raw []byte, tag string, key *escrow.PrivateKey, why error) (Outcome, error) {
+	now := m.Clock.Now()
+	accusation, err := m.Maker.Accuse(m.Redealing, out.Dealer, out.Digest, key, now)
+	if err != nil {
+		return Outcome{}, err
+	}
+	if _, err := m.Kept.Put(kept.Dealing, out.Dealer, raw); err != nil {
+		return Outcome{}, err
+	}
+	if _, err := m.Kept.Put(kept.Accusation, m.Place, accusation); err != nil {
+		return Outcome{}, err
+	}
+	out.Accusation, out.Fault = accusation, why
+	if err := m.fault(out, nil, accusation); err != nil {
+		return Outcome{}, err
+	}
+	if err := m.Kept.Spend(out.Dealer, tag, kept.WhyGivenUp, now); err != nil {
+		return Outcome{}, err
+	}
+	out.Fault = nil
+	return out, nil
+}
+
+// Resume finishes what a restart interrupted, and returns this machine's
+// accusations as it keeps them: the caller sends each again, which changes
+// nothing for a member that has it. An accusation whose key this machine
+// still holds was kept and the restart fell before the key was destroyed:
+// the fault is put on the log, if it is not there, and the key is
+// destroyed.
+func (m Member) Resume() ([][]byte, error) {
+	said, err := m.Kept.Said(kept.Accusation)
+	if err != nil {
+		return nil, err
+	}
+	var out [][]byte
+	for _, s := range said {
+		if s.Place != m.Place {
+			continue
+		}
+		var a statement.Accusation
+		if err := json.Unmarshal(s.Raw, &a); err != nil {
+			return nil, fmt.Errorf("replace: an accusation this machine keeps as its own: %w", err)
+		}
+		given, err := escrow.ParsePrivate(a.Key)
+		if err != nil {
+			return nil, fmt.Errorf("replace: an accusation this machine keeps as its own: %w", err)
+		}
+		tag := escrow.KeyTag(given.PublicKey())
+		given.Clear()
+		if !seat(m.Redealing, a.Dealer) {
+			return nil, fmt.Errorf("replace: an accusation this machine keeps as its own is of place %d", a.Dealer)
+		}
+		held, err := m.Kept.Offered(a.Dealer, tag)
+		switch {
+		case err == nil:
+			held.Clear()
+			o := Outcome{Dealer: a.Dealer, Digest: a.Dealing, Fault: errors.New("a sub-share did not open or did not check; found before this machine was started again")}
+			if err := m.fault(o, nil, s.Raw); err != nil {
+				return nil, err
+			}
+			if err := m.Kept.Spend(a.Dealer, tag, kept.WhyGivenUp, m.Clock.Now()); err != nil {
+				return nil, err
+			}
+		case !errors.Is(err, kept.ErrSpent) && !errors.Is(err, kept.ErrNotOffered):
+			return nil, err
+		}
+		out = append(out, s.Raw)
+	}
+	return out, nil
+}
+
+// seat says whether a place is one of the re-dealing's new set.
+func seat(r statement.Redealing, place uint32) bool {
+	return place >= 1 && int(place) <= len(r.To)
+}
+
+// fault keeps the dealing that shows its dealer wrong, when it is given,
+// and puts the fault on the log — once: a dealing is one dealer's, in one
+// re-dealing, and what this machine found of it is on its log already
+// when the dealing comes again.
+func (m Member) fault(out Outcome, dealing, accusation []byte) error {
+	if dealing != nil {
+		if _, err := m.Kept.Put(kept.Dealing, out.Dealer, dealing); err != nil {
+			return err
+		}
+	}
+	p := FaultPayload{PolicySerial: m.Redealing.PolicySerial, PolicySHA256: m.Redealing.PolicySHA256, Index: m.Place, Redealing: m.Redealing.ID(),
+		Wrong: out.Dealer, WrongMachine: m.Redealing.To[out.Dealer-1].ID, AsDealer: true, Dealing: out.Digest, Reason: out.Fault.Error(), FoundAt: m.Clock.Now().UTC()}
+	if accusation != nil {
+		p.Accusation = statement.Digest(accusation)
+	}
+	payload, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	return m.Journal(func(events []audit_event.AuditEvent, emit func(audit_event.Kind, []byte) error) error {
+		for _, e := range events {
+			var have FaultPayload
+			if e.Kind != audit_event.KindCustodyFault || json.Unmarshal(e.Payload, &have) != nil {
+				continue
+			}
+			if have.Dealing == p.Dealing {
+				return nil
+			}
+		}
+		return emit(audit_event.KindCustodyFault, payload)
+	})
+}
