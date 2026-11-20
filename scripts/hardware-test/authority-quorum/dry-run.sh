@@ -32,6 +32,10 @@
 #                         the sentinel's last word that they kept: they refuse what
 #                         it seals from then on, the standby steps back, and the
 #                         generation before comes back
+#   dry-run.sh follows    all three custodians alive, and one of them with its share
+#                         of the newest generation spoiled: the two others give the
+#                         key and the standby goes on; the third follows them, and
+#                         holds its share of the state the standby then seals anew
 #   dry-run.sh word       custodians 2 and 3 are away while generation 2 is sealed and
 #                         come back with copies that end at generation 1; the path to
 #                         the standby does not carry the sentinel's later word for a
@@ -53,7 +57,7 @@
 #   VG_KEEP=1   leave the run's directory for a look, also when it passes
 set -euo pipefail
 MODE="${1:-quorum}"
-case "$MODE" in quorum|alone|behind|quarantine|restart|rearmed|word|preflight) ;; *) echo "mode must be quorum, alone, behind, quarantine, restart, rearmed, word or preflight; got $MODE"; exit 2 ;; esac
+case "$MODE" in quorum|alone|behind|quarantine|restart|rearmed|word|follows|preflight) ;; *) echo "mode must be quorum, alone, behind, quarantine, restart, rearmed, word, follows or preflight; got $MODE"; exit 2 ;; esac
 LAYOUT="${2:-one-cloud}"
 case "$LAYOUT" in one-cloud|three-clouds) ;; *) echo "the layout is one-cloud or three-clouds; got $LAYOUT"; exit 2 ;; esac
 [ "$MODE" != preflight ] || [ "$LAYOUT" = three-clouds ] || { echo "the preflight is of the layout of three clouds: dry-run.sh preflight three-clouds"; exit 2; }
@@ -111,6 +115,10 @@ bash "$HERE/operator.sh" keys "$OP" "$BIN/acpctl" "$BIN/keygen"
 for f in operator.pem stop.json; do put "$OP/$f" "handoff/operator/$f"; done
 for f in server.crt server.key ca.crt xcc_token client.crt client.key; do put "$OP/transport/$f" "handoff/operator/transport/$f"; done
 LOST_WITH=1; LEFT="2 3"
+# In the run where a custodian follows the others no custodian is lost,
+# and the share of one — SPOILED, as lib.sh has it — is spoiled in its copy.
+SPOILED=2
+[ "$MODE" != follows ] || { LOST_WITH=""; LEFT="1 2 3"; }
 # How long a custodian's decision is open (run.sh): thirty seconds here in
 # the run with one custodian alone, the policy's own fifteen minutes else.
 LIFE=""; [ "$MODE" != alone ] || LIFE=30s
@@ -188,7 +196,7 @@ wait_obj handoff/standby/destination.json 60 "the standby's identity"
 wait_obj handoff/primary/sentinel-identity.json 60 "the primary's sentinel"
 mkdir -p "$OP/in/standby" "$OP/in/primary"
 cp "$SHARE/handoff/standby/destination.json" "$OP/in/standby/"
-if [ "$MODE" = quorum ]; then
+if [ "$MODE" = quorum ] || [ "$MODE" = follows ]; then
   # The standby's own sentinel, which the policy names: it goes on by itself.
   wait_obj handoff/standby/sentinel-identity.json 30 "the standby's own sentinel"
   cp "$SHARE/handoff/standby/sentinel.pem" "$SHARE/handoff/standby/sentinel-identity.json" "$OP/in/standby/"
@@ -263,8 +271,13 @@ for i in 1 2 3; do log "   custodian $i: $(cat "$SHARE/progress/custodian-$i.txt
 case "$MODE" in
 restart) log "== 6. the primary's sentinel is killed, its tripwire touched while it is down, and started again; custodian(s) $LOST_WITH lost at that moment" ;;
 rearmed) log "== 6. the primary's sentinel is stopped, its tripwire touched and armed again without a policy, and started again; custodian(s) $LOST_WITH lost at that moment" ;;
+follows) log "== 6. custodian $SPOILED's share of generation 2 is spoiled in its copy of the outbox; then the primary is lost, and no custodian with it" ;;
 *) log "== 6. the primary is lost, and with it custodian(s) $LOST_WITH — at the same moment" ;;
 esac
+if [ "$MODE" = follows ]; then
+  say handoff/spoil now
+  wait_obj "progress/custodian-$SPOILED-spoiled" 30 "custodian $SPOILED's share to be spoiled in its copy"
+fi
 if [ "$MODE" = alone ]; then
   log "   before that custodian 2 goes away: its sagvd failover is stopped"
   say handoff/away now
@@ -292,8 +305,12 @@ fi
 for i in $LOST_WITH; do wait_obj "out/custodian-$i/LOST" 30 "custodian $i's record"; done
 
 log "== 7. what the custodians that are left do, each by itself"
-if [ "$MODE" = quorum ]; then
-  log "   and after the restore: the standby goes on by itself, and each custodian records the chain it continues"
+if [ "$MODE" = quorum ] || [ "$MODE" = follows ]; then
+  if [ "$MODE" = follows ]; then
+    log "   custodians 1 and 3 give the key; custodian $SPOILED, whose share does not open, releases nothing — and follows them once the standby has gone on: each records the chain, and holds its share of the state the standby's sentinel then seals anew"
+  else
+    log "   and after the restore: the standby goes on by itself, and each custodian records the chain it continues"
+  fi
   for i in $LEFT; do wait_obj "progress/custodian-$i-continued" 120 "custodian $i to record the chain the standby continues"; done
   wait_obj progress/standby-went-on 120 "the standby to have gone on"
   for i in $LEFT; do log "   custodian $i: $(cat "$SHARE/progress/custodian-$i.txt" 2>/dev/null)"; done

@@ -11,7 +11,8 @@
 # A machine's script is given, in its environment:
 #
 #   VG_WHERE   cloud | here
-#   VG_MODE    quorum | alone | behind | quarantine | restart | rearmed
+#   VG_MODE    quorum | alone | behind | quarantine | restart | rearmed |
+#              word | follows
 #   VG_H       the machine's own directory (/root in the cloud)
 #   VG_BIN     where sagvd, acp-compute, acp-bootstrap, acpctl and keygen
 #              are
@@ -68,9 +69,18 @@ is_away() { case " $AWAY " in *" $1 "*) return 0 ;; esac; return 1; }
 
 # In the acceptance the standby goes on by itself after the restore (ADR
 # 0042, decision 11): its own sentinel, named in the policy, and training
-# from the restored generation to this step.
-GOES_ON=no; [ "${VG_MODE:-quorum}" != quorum ] || GOES_ON=yes
+# from the restored generation to this step. So it does in the run where a
+# custodian follows the others.
+GOES_ON=no; case "${VG_MODE:-quorum}" in quorum|follows) GOES_ON=yes ;; esac
 STEPS_3=320
+# The run where a custodian follows the others (vg-mode=follows; ADR 0042,
+# decision 11, step 9e): no custodian is lost with the primary. Custodian
+# SPOILED's share of the newest generation is spoiled in its copy of the
+# outbox, so that it releases nothing: the two others give the key, and it
+# follows them. Its share of what the standby's sentinel sealed first went
+# to a key it has destroyed; it says so in its word, and that sentinel
+# seals the state anew, by the words of all three.
+SPOILED=2
 
 # The question the model is asked on the primary and, from the restored
 # genome, on the standby (closed-turn/lib.sh): the same generation gives

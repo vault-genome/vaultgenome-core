@@ -320,6 +320,23 @@ given release can still open.
   still sees the primary. What is left is said in the ADR: its share
   of the standby's first generation was dealt before its word, and a
   standby that is the attacker's altogether names the parent.
+- **A run of the kit where a custodian follows the others**
+  (`scripts/hardware-test/authority-quorum`, mode `follows`; ADR 0042,
+  decision 11, step 9e). The primary is lost alone, and all three
+  custodians are left; the share of one of them, of the newest
+  generation, was spoiled in its copy of the outbox. It decides, finds
+  that its share does not open, says so on its record and to the standby,
+  and releases nothing. The two others give the key, and the standby
+  goes on. The third follows them — by the record with which the
+  standby's sentinel continues the chain and their two words beside its
+  shares — closes its own decision on its record, and records the chain
+  once. Its share of that generation went to a key it had destroyed; it
+  says so in its word, the standby's sentinel seals the same state anew,
+  and all three hold their shares of that: the set is whole again with
+  no person and no new machine, and `check.sh` holds the time that took,
+  by the record, to the hour of NIST SP 800-152 (PF 10.1). The dry run
+  passes in both layouts; the record was spoiled in sixty ways, and each
+  is caught.
 - **The kit's run of the sentinel armed again kills the custodians and
   starts them again** (`scripts/hardware-test/authority-quorum`, mode
   `rearmed`; ADR 0042, step 9g). While the sentinel speaks on, on the

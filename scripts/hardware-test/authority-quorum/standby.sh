@@ -25,6 +25,16 @@
 # the key of what training produces here to the same custodians, and this
 # machine's own outbox travels to them as the primary's did.
 #
+# vg-mode=follows (ADR 0042, decision 11, step 9e): this machine goes on
+# as in the acceptance, with all three custodians alive. Two of them gave
+# the key; the third released nothing — its share did not open. This
+# machine's sentinel seals what training makes by the words of the two,
+# and the third's share of it goes to its escrow key of the policy. The
+# third follows the two, by this machine's record and their words beside
+# its shares, and gives the sentinel its word — which says that it could
+# not take its share of that generation. The sentinel seals the same state
+# anew, as the next generation, and deals its key by the words of three.
+#
 # vg-mode=behind: this machine's copy stops at generation 0. Two newer
 # generations stand at the primary and with the custodians when the
 # primary is lost; generation 0 is what must come back.
@@ -369,6 +379,10 @@ if [ "$STATE" = restored ] && [ "$GOES_ON" = yes ]; then
 
   step "wait until the custodians that are left hold their shares of it"
   get handoff/lost-with-the-primary "$VG_H/lost-list" || true
+  # Where a custodian follows the others, it has no share of this
+  # generation to hold: its share was dealt to its escrow key of the
+  # policy, by no word of its own.
+  [ "$VG_MODE" != follows ] || echo "$SPOILED" >> "$VG_H/lost-list"
   # held_by_left <generation>: this machine's sentinel says in its heartbeat
   # that every custodian not lost with the primary holds its share of it.
   held_by_left() {
@@ -390,6 +404,41 @@ sys.exit(0 if len(hs) == 3 and left and all(h.get("held") is not None and h["hel
     sleep "$CYCLE"
   done
   cp "$OUTBOX_B/heartbeat.json" "$OUT/heartbeat-b.json"
+  FINAL="$NEXT"
+  if [ "$VG_MODE" = follows ]; then
+    cp "$OUTBOX_B/$(printf 'gen-%06d.genome.shares' "$NEXT")" "$OUT/generation-$NEXT.shares.json"
+    step "wait until this machine's sentinel holds a word of every custodian: the one that released nothing has followed the two"
+    n=0; until words_of "$OUTBOX_B/heartbeat.json" 1 2 3; do
+      n=$((n + 1))
+      if [ "$n" -ge "$HOLD" ]; then
+        echo "the sentinel of this machine holds no word of every custodian: $(json "$OUTBOX_B/heartbeat.json" 'd["custody"]["holders"]' 2>/dev/null || echo nothing)"
+        { journalctl -u vg-sentinel --no-pager -o cat 2>/dev/null; cat "$GO/sentinel.log" 2>/dev/null; } > "$VG_H/standby-sentinel.all" || true
+        not_taken "$VG_H/standby-sentinel.all" | tee -a "$OUT/steps.txt"
+        false
+      fi
+      sleep "$CYCLE"
+    done
+    cp "$OUTBOX_B/heartbeat.json" "$OUT/heartbeat-b-every-word.json"
+    note "every custodian's word held at $(date -u +%Y-%m-%dT%H:%M:%SZ): $(python3 -c 'import json,sys; print([(h["index"], h.get("word"), h.get("held")) for h in json.load(open(sys.argv[1]))["custody"]["holders"]])' "$OUT/heartbeat-b-every-word.json" 2>/dev/null || echo nothing)"
+    FINAL=$((NEXT + 1))
+    RECORD="$(printf 'gen-%06d.seal.json' "$FINAL")"
+    step "wait for generation $FINAL: the same state, sealed anew by this machine's sentinel for the custodian that could not take its share, its key dealt by the words of all three"
+    n=0; until [ -e "$OUTBOX_B/$RECORD" ]; do
+      n=$((n + 1)); [ "$n" -lt 2400 ] || { echo "generation $FINAL was not sealed here"; tail -5 "$GO/go-on.log" "$GO/sentinel.log" "$GO/train.log" 2>/dev/null; false; }
+      sleep "$CYCLE"
+    done
+    cp "$OUTBOX_B/$RECORD" "$OUT/generation-$FINAL.seal.json"
+    cp "$OUTBOX_B/$(printf 'gen-%06d.genome.shares' "$FINAL")" "$OUT/generation-$FINAL.shares.json"
+    step "wait until all three custodians hold their shares of it"
+    get handoff/lost-with-the-primary "$VG_H/lost-list" || : > "$VG_H/lost-list"
+    n=0; until held_by_left "$FINAL"; do
+      n=$((n + 1))
+      if [ "$n" -ge "$HOLD" ]; then echo "the three custodians did not hold generation $FINAL: $(json "$OUTBOX_B/heartbeat.json" 'd["custody"]["holders"]' 2>/dev/null || echo nothing)"; false; fi
+      sleep "$CYCLE"
+    done
+    cp "$OUTBOX_B/heartbeat.json" "$OUT/heartbeat-b-final.json"
+    note "generation $FINAL: sealed here at $(json "$OUT/generation-$FINAL.seal.json" 'd["sealed_at"]'), key $(json "$OUT/generation-$FINAL.seal.json" 'd["key_id"]'); the heartbeat of this machine's sentinel: $(python3 -c 'import json,sys; print([(h["index"], h.get("word"), h.get("held")) for h in json.load(open(sys.argv[1]))["custody"]["holders"]])' "$OUT/heartbeat-b-final.json" 2>/dev/null || echo nothing)"
+  fi
   ls "$OUTBOX_B" > "$OUT/outbox-b.txt"
   cp "$GO/go-on.log" "$OUT/go-on.log" 2>/dev/null || true
   cp "$GO/trained-at.txt" "$OUT/trained-at.txt" 2>/dev/null || true
@@ -410,7 +459,7 @@ sys.exit(0 if len(hs) == 3 and left and all(h.get("held") is not None and h["hel
     cp "$GO/sentinel.log" "$OUT/standby-sentinel.log" 2>/dev/null || true
     ( cd "$MODEL" && find . -type f | LC_ALL=C sort | xargs shasum -a 256 ) > "$OUT/generation-$NEXT.sha256"
   fi
-  put_str progress/standby-went-on "generation $NEXT sealed here and held by the custodians that are left"
+  put_str progress/standby-went-on "generation $FINAL sealed here and held by the custodians that are left"
 
   step "wait to be told that the run is over"
   await handoff/wrap-up "$VG_H/wrap-up" 3600 || true

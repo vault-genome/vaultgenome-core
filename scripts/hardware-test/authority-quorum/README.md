@@ -20,6 +20,7 @@ bash scripts/hardware-test/authority-quorum/dry-run.sh quarantine      # … a q
 bash scripts/hardware-test/authority-quorum/dry-run.sh restart         # … the sentinel killed, its tripwire touched, started again
 bash scripts/hardware-test/authority-quorum/dry-run.sh rearmed         # … the tripwire armed again without a policy
 bash scripts/hardware-test/authority-quorum/dry-run.sh word            # … two custodians behind the sentinel's last word, the path closed for it
+bash scripts/hardware-test/authority-quorum/dry-run.sh follows         # … a custodian whose share does not open follows the two that gave the key
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project>       # five SEV-SNP machines: the acceptance
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> alone
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> behind
@@ -27,6 +28,7 @@ bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> quarantine
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> restart
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> rearmed
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> word
+bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> follows
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> quorum three-clouds   # the custodians in three clouds, on three families of chip
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> preflight three-clouds # … first: the three custodians and the postman alone
 bash scripts/hardware-test/authority-quorum/dry-run.sh quorum three-clouds             # … as far as a workstation has it
@@ -383,13 +385,52 @@ back**, with no step back. Before this was built the same path made both
 refuse generation 2 under their signatures, and generation 1 came back in
 its place. The record goes to `evidence/word/<stamp>/`.
 
+### `follows`: a custodian that released nothing follows the others
+
+`run.sh <project> follows` loses the primary alone: all three custodians
+are left. Before that, R2's share of generation 2 is spoiled in its copy
+of the outbox — the envelope of another custodian's share stands in the
+place of its own, and the replication does not bring the one that was
+dealt back: what whoever can write to that copy could do.
+
+All three see the silence and decide. R1 and R3 release their shares, the
+standby assembles the key and restores generation 2, and each of the two
+confirms it. R2 finds that its share does not open, puts that on its
+record, tells the standby that it does not vouch, and releases nothing: it
+cannot confirm a restore, since a confirmation is the standby's receipt
+held to a release of one's own. Before step 9e it stayed there — its
+decision ran out, it saw the silence and decided again, every fifteen
+minutes — and the chain the standby went on with had two custodians of
+three.
+
+The standby goes on by itself, as in the acceptance. Its sentinel seals
+what training made as generation 3 once it holds the words of R1 and R3 —
+each gives its word to that sentinel only after a restore it confirmed —
+and R2's share of it goes to R2's escrow key of the policy. **R2 follows
+the two** (ADR 0042, decision 11): it holds generation 3's record to the
+key and the chip the policy names for the standby's sentinel, its parent
+to generation 2 of the primary's chain, and the two words beside its
+shares to the policy — each under its custodian's key and chip, addressed
+to the standby's sentinel. It closes its own decision on its record,
+records the chain once, with whose words it took it by, and gives the
+standby's sentinel its word.
+
+That word says one thing more: R2 cannot take its share of generation 3 —
+it went to a key R2 destroyed between failovers, as the policy has it do.
+The sentinel **seals the same state anew**, as generation 4, and deals its
+key by the words of all three. Each of the three holds its share of
+generation 4: the set is whole again, with no person and no new machine.
+`check.sh` reads the time from the restore to R2's share from the record,
+and holds it to the hour NIST SP 800-152 (PF 10.1) asks for. The record
+goes to `evidence/follows/<stamp>/`.
+
 ## `dry-run.sh`: the same scripts without a cloud
 
 `dry-run.sh` runs `primary.sh`, `custodian.sh` three times, `standby.sh` and
 `operator.sh` — the scripts `run.sh` boots — as processes of one
 workstation, each in a directory of its own, with a simulated TEE, a
 directory where the run's bucket would be, and a tree of files where the
-model would be; then `check.sh` on the record they leave. All seven modes.
+model would be; then `check.sh` on the record they leave. All eight modes.
 It needs Go and Python 3. It says nothing about real chips, sealed keys,
 the model or real timings: a generation there is a small tree in a
 genome's shape, the gate's door answers each fixture with the reference
@@ -425,6 +466,8 @@ spoken.
 | `custodian-3/report-act-one.json`, `standby/act-one-custody-view.json`, `act-one-restore-record.json`, `act-one-restored-entries.txt`, `act-one-receipt-status.txt` | `alone`: R3's report when its first decision had run out, and what the standby held then: no share, no restore, and no receipt (the HTTP status it answered) |
 | `custodian-N/audit-events.jsonl`, `audit-kinds.txt`, `audit-verify.json`, `xcc-audit.db`, `audit-public-key.pem` | its audit log — shares held, keys destroyed and the standby's word each rests on, its decision and release — and its offline verification |
 | `custodian-N/share-keys.txt`, `copy.txt` | the keys it has by file name, and what its copy of the outbox holds |
+| `custodian-2/shares-2-as-dealt.json`, `shares-2-as-spoiled.json` | `follows`: the shares of generation 2 in R2's copy of the outbox as they were dealt, and as they stood from the spoiling on — R2's own envelope put out by another's |
+| `standby/generation-3.shares.json`, `generation-4.seal.json`, `generation-4.shares.json`, `heartbeat-b-every-word.json`, `heartbeat-b-final.json` | `follows`: the shares of the first generation the standby's sentinel sealed, with the words beside them; the same state sealed anew and its shares; that sentinel's heartbeat once it held a word of every custodian, and once all three held their shares of generation 4 |
 | `custodian-N/copy-when-away.txt`, `heartbeat-when-away.json`, `heartbeat-own.json` | `word`: what the copy of a custodian that went away held then, the sentinel's last word in it, and that word in its copy at the end of the run |
 | `standby/path.jsonl`, `path-while-closed.jsonl`, `path-opened-at.txt` | `word`: every request the path saw — when, from where, what was asked, whether it was closed for the sentinel's words then, whether it carried it and the status that went back; the same up to the standby's look with the path closed; and when it was opened |
 | `standby/closed-custody-view.json`, `closed-restore-record.json`, `closed-restored-entries.txt`, `replica-heartbeat.json` | `word`: what the standby held with the path closed still — the key it was assembling, no share, no refusal counted, no restore — and the sentinel's last word in its copy, the file the custodians were named by its digest |
@@ -469,6 +512,17 @@ answers, token IDs and public halves only.
 - **A lost custodian replaced.** After this run the set is two custodians.
   The replacement — the two that are left bringing a machine of the
   reserve in, without a person — is part two of the kit.
+- **Another reason to release nothing, and a standby that is not what the
+  policy pins.** In `follows` R2 releases nothing because its share does
+  not open. A custodian that sees no trigger at all, or refuses the
+  generation the two others release, follows them by the same checks:
+  that is exercised on the release binaries
+  (`TestLiveCustody_ACustodianThatSeesNoTriggerFollowsTheOthers`) and by
+  the package tests, not here. So is what R2 does not follow: fewer words
+  than the threshold, words under another policy or to the primary's
+  sentinel, a record that is not the standby sentinel's or not on its
+  chain. And R2 holds no share of generation 3: that generation has two
+  holders, and the set is whole from generation 4 on.
 - **Places without common administration.** In one cloud `run.sh` puts the
   five machines in four regions of one project. In three clouds the
   custodians stand with three providers, on three families of chip — and
@@ -558,8 +612,9 @@ A record is held to the checks of the revision that made it
 (`code-rev.txt`, `kit.sha256`): one of the acceptance from before the
 standby went on names no sentinel of the standby's, one from before the
 operator said the anchors holds none, one from before the machines held
-their chips to the release's verifier says nothing of that, and the
-checks of today do not pass on any of them.
+their chips to the release's verifier says nothing of that, one from
+before a custodian kept the sentinel's last word beside its audit log
+holds none, and the checks of today do not pass on any of them.
 
 ## Cost
 

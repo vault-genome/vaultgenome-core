@@ -43,7 +43,7 @@
 #   7. deletes the machines, the rule and the bucket — always, also on
 #      failure.
 #
-# Usage: run.sh <project> [quorum|alone|behind|quarantine|restart|rearmed|word] [one-cloud|three-clouds]
+# Usage: run.sh <project> [quorum|alone|behind|quarantine|restart|rearmed|word|follows] [one-cloud|three-clouds]
 #        run.sh <project> preflight three-clouds
 #   quorum  the acceptance: A and R1 are lost, and B goes on by itself
 #   alone   A and R1 are lost, and R2 is away: R3 alone gives no key, its
@@ -123,9 +123,9 @@
 # e2-small in place of the three (see README.md).
 set -euo pipefail
 
-PROJECT="${1:?usage: run.sh <project> [quorum|alone|behind|quarantine|restart|rearmed|word|preflight] [one-cloud|three-clouds]}"
+PROJECT="${1:?usage: run.sh <project> [quorum|alone|behind|quarantine|restart|rearmed|word|follows|preflight] [one-cloud|three-clouds]}"
 MODE="${2:-quorum}"
-case "$MODE" in quorum|alone|behind|quarantine|restart|rearmed|word|preflight) ;; *) echo "mode must be quorum, alone, behind, quarantine, restart, rearmed, word or preflight; got $MODE"; exit 2 ;; esac
+case "$MODE" in quorum|alone|behind|quarantine|restart|rearmed|word|follows|preflight) ;; *) echo "mode must be quorum, alone, behind, quarantine, restart, rearmed, word, follows or preflight; got $MODE"; exit 2 ;; esac
 LAYOUT="${3:-one-cloud}"
 case "$LAYOUT" in one-cloud|three-clouds) ;; *) echo "the layout is one-cloud or three-clouds; got $LAYOUT"; exit 2 ;; esac
 [ "$MODE" != preflight ] || [ "$LAYOUT" = three-clouds ] || { echo "the preflight is of the layout of three clouds: run.sh <project> preflight three-clouds"; exit 2; }
@@ -156,6 +156,10 @@ RUNLOG="$EVIDENCE/runner.log"
 CHAIN="$ROOT/scripts/hardware-test/gcp-sev-snp/keybind-evidence/20260913T222343Z/kds-vcek-cert_chain.pem"
 CREATED_RULE=0; RESULT=FAIL; LEFT_BEHIND=0
 LOST_WITH=1; LEFT="2 3"
+# In the run where a custodian follows the others no custodian is lost,
+# and the share of one — SPOILED, as lib.sh has it — is spoiled in its copy.
+SPOILED=2
+[ "$MODE" != follows ] || { LOST_WITH=""; LEFT="1 2 3"; }
 # How long a custodian's decision is open: the policy's own fifteen minutes,
 # and in the run with one custodian alone five, so that one is seen to run
 # out — long enough for the second custodian to come back, see the silence
@@ -506,7 +510,7 @@ wait_obj handoff/standby/destination.json 40 "the standby's identity"
 wait_obj handoff/primary/sentinel-identity.json 40 "the primary's sentinel"
 mkdir -p "$OP/in/standby" "$OP/in/primary"
 fetch handoff/standby/destination.json "$OP/in/standby/destination.json"
-if [ "$MODE" = quorum ]; then
+if [ "$MODE" = quorum ] || [ "$MODE" = follows ]; then
   # The standby's own sentinel, which the policy names: it goes on by itself.
   wait_obj handoff/standby/sentinel-identity.json 5 "the standby's own sentinel"
   fetch handoff/standby/sentinel.pem "$OP/in/standby/sentinel.pem"; fetch handoff/standby/sentinel-identity.json "$OP/in/standby/sentinel-identity.json"
@@ -584,6 +588,10 @@ for i in 1 2 3; do log "   custodian $i: $(said "$i")"; done
 
 if [ "$SENTINEL_ONLY" = yes ]; then
   log "== 7. the primary's sentinel is $([ "$MODE" = restart ] && echo "killed, its tripwire touched while it is down, and started again" || echo "stopped, its tripwire touched and armed again without a policy, and started again"); custodian(s) $LOST_WITH lost at that moment, seen dead in Google's API; both machines deleted, on the record"
+elif [ "$MODE" = follows ]; then
+  log "== 7. custodian $SPOILED's share of generation 2 is spoiled in its copy of the outbox; then the primary is lost, and no custodian with it; seen dead in Google's API, then deleted, on the record"
+  say handoff/spoil now
+  wait_obj "progress/custodian-$SPOILED-spoiled" 5 "custodian $SPOILED's share to be spoiled in its copy"
 else
   log "== 7. the primary is lost, and with it custodian(s) $LOST_WITH — at the same moment; seen dead in Google's API, then deleted, on the record"
 fi
@@ -642,9 +650,13 @@ for i in $LOST_WITH; do wait_obj "out/custodian-$i/LOST" 10 "custodian $i's reco
 } > "$EVIDENCE/operator-destroy.txt" 2>&1 || true
 
 log "== 8. what the custodians that are left do, each by itself (up to 30 min)"
-if [ "$MODE" = quorum ]; then
-  log "   and after the restore: the standby goes on by itself, and each custodian records the chain it continues and holds its share of what is sealed there (up to 40 min)"
-  for i in $LEFT; do wait_obj "progress/custodian-$i-continued" 40 "custodian $i to record the chain the standby continues"; done
+if [ "$MODE" = quorum ] || [ "$MODE" = follows ]; then
+  if [ "$MODE" = follows ]; then
+    log "   custodians 1 and 3 give the key; custodian $SPOILED, whose share does not open, releases nothing — and follows them once the standby has gone on: each records the chain, and holds its share of the state the standby's sentinel then seals anew (up to 60 min)"
+  else
+    log "   and after the restore: the standby goes on by itself, and each custodian records the chain it continues and holds its share of what is sealed there (up to 40 min)"
+  fi
+  for i in $LEFT; do wait_obj "progress/custodian-$i-continued" 60 "custodian $i to record the chain the standby continues"; done
   # The standby also holds what it trained to the whole recipe: a replay of every step.
   wait_obj progress/standby-went-on 60 "the standby to have gone on"
   for i in $LEFT; do log "   custodian $i: $(said "$i")"; done
