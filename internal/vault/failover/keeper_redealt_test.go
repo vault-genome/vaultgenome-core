@@ -31,7 +31,7 @@ type redealt map[[2]string]struct {
 	commitments keyshare.Commitments
 }
 
-func (r redealt) open(redealing, keyID string) (keyshare.Share, keyshare.Commitments, error) {
+func (r redealt) Share(redealing, keyID string) (keyshare.Share, keyshare.Commitments, error) {
 	s, ok := r[[2]string{redealing, keyID}]
 	if !ok {
 		return keyshare.Share{}, nil, errors.New("no share of that key in that re-dealing")
@@ -39,13 +39,30 @@ func (r redealt) open(redealing, keyID string) (keyshare.Share, keyshare.Commitm
 	return s.share, s.commitments, nil
 }
 
+func (r redealt) Destroy(redealing, keyID string, _ time.Time) error {
+	delete(r, [2]string{redealing, keyID})
+	return nil
+}
+
+// sharesAs is a custodian's way to what it keeps of re-dealings that opens
+// what a test has it open, and destroys nothing.
+type sharesAs func(redealing, keyID string) (keyshare.Share, keyshare.Commitments, error)
+
+func (f sharesAs) Share(redealing, keyID string) (keyshare.Share, keyshare.Commitments, error) {
+	return f(redealing, keyID)
+}
+
+func (f sharesAs) Destroy(string, string, time.Time) error {
+	return errors.New("nothing is destroyed here")
+}
+
 // keeperOf is custodian i's keeper as it is started on its log now, with
 // the way to what the custodian keeps of re-dealings; the sentinel asks it
 // for its word from then on.
-func (q *quorum) keeperOf(i int, clock shared_time.Clock, open func(string, string) (keyshare.Share, keyshare.Commitments, error)) *Keeper {
+func (q *quorum) keeperOf(i int, clock shared_time.Clock, kept RedealtShares) *Keeper {
 	q.t.Helper()
 	cfg := q.keeperConfig(i, clock)
-	cfg.Redealt = open
+	cfg.Redealt = kept
 	k, err := NewKeeper(cfg)
 	must(q.t, err)
 	q.words.(*keeperWords).answer(q.pol.Custody.Custodians[i-1].Endpoint, k)
@@ -64,6 +81,13 @@ const aRedealing = "111111111111111111111111111111111111111111111111111111111111
 // new sharing: a sharing of some key, two of three.
 func (q *quorum) inForce(c *custodian, index uint32, redealing string, generation uint64, keyID, replaced string, kept redealt) keyshare.Commitments {
 	q.t.Helper()
+	return q.inForceAt(c, index, redealing, generation, keyID, replaced, kept, time.Now().UTC())
+}
+
+// inForceAt is inForce with the time on the record: the custodian's clock
+// when it put the shares in force.
+func (q *quorum) inForceAt(c *custodian, index uint32, redealing string, generation uint64, keyID, replaced string, kept redealt, at time.Time) keyshare.Commitments {
+	q.t.Helper()
 	dek := make([]byte, 32)
 	_, err := rand.Read(dek)
 	must(q.t, err)
@@ -77,7 +101,7 @@ func (q *quorum) inForce(c *custodian, index uint32, redealing string, generatio
 	}
 	payload, err := json.Marshal(replace.StoodPayload{PolicySerial: q.pol.Serial, PolicySHA256: hex.EncodeToString(q.pol.Digest()), Index: index, Redealing: redealing, Rank: 1,
 		InForce: strings.Repeat("cd", 32), Says: strings.Repeat("ef", 32), Acceptances: []statement.AcceptanceRef{},
-		Generations: []replace.RedealtGeneration{{Generation: generation, KeyID: keyID, Sharing: replaced, NewSharing: cm.ID()}}, At: time.Now().UTC()})
+		Generations: []replace.RedealtGeneration{{Generation: generation, KeyID: keyID, Sharing: replaced, NewSharing: cm.ID()}}, At: at})
 	must(q.t, err)
 	_, err = c.audit.Emit(audit_event.KindCustodySetChanged, payload, "", "", "")
 	must(q.t, err)
@@ -135,13 +159,13 @@ func TestKeeper_ARedealingInForceIsWhatTheWordNames(t *testing.T) {
 	must(t, err)
 
 	// The custodian is started again: it reads its log.
-	started := func(open func(string, string) (keyshare.Share, keyshare.Commitments, error)) *Keeper {
+	started := func(kept RedealtShares) *Keeper {
 		t.Helper()
-		k := q.keeperOf(2, clock, open)
+		k := q.keeperOf(2, clock, kept)
 		tend(t, k)
 		return k
 	}
-	k := started(kept.open)
+	k := started(kept)
 	if k.destroyed[""] {
 		t.Fatal("a share destroyed where a re-dealing is kept was read as a key of the store destroyed")
 	}
@@ -172,17 +196,17 @@ func TestKeeper_ARedealingInForceIsWhatTheWordNames(t *testing.T) {
 	must(t, err)
 	_, err = c2.audit.Emit(audit_event.KindCustodyFault, fault, "", "", "")
 	must(t, err)
-	if again := wordOf(t, started(kept.open).Word()); !equalGenerations(heldGenerations(again), 0, 1) || len(again.Faults) != 0 {
+	if again := wordOf(t, started(kept).Word()); !equalGenerations(heldGenerations(again), 0, 1) || len(again.Faults) != 0 {
 		t.Fatalf("with a fault of the sentinel's dealing on the log: held %v, faults %+v", heldGenerations(again), again.Faults)
 	}
-	for name, open := range map[string]func(string, string) (keyshare.Share, keyshare.Commitments, error){
-		"nothing is kept":        redealt{}.open,
+	for name, kept := range map[string]RedealtShares{
+		"nothing is kept":        redealt{},
 		"no way to what is kept": nil,
-		"another sharing is kept": func(string, string) (keyshare.Share, keyshare.Commitments, error) {
+		"another sharing is kept": sharesAs(func(string, string) (keyshare.Share, keyshare.Commitments, error) {
 			return keyshare.Share{}, gen1.Custody.Commitments, nil
-		},
+		}),
 	} {
-		if w := wordOf(t, started(open).Word()); !equalGenerations(heldGenerations(w), 0) || len(w.Faults) != 0 {
+		if w := wordOf(t, started(kept).Word()); !equalGenerations(heldGenerations(w), 0) || len(w.Faults) != 0 {
 			t.Fatalf("%s: the word holds %v, and says the faults %+v", name, heldGenerations(w), w.Faults)
 		}
 	}
@@ -203,7 +227,7 @@ func TestKeeper_ToldOfARedealingReadsItsLogOn(t *testing.T) {
 	// The standby does not answer, so that no key goes by the policy's count.
 	q.holder.set(func(h *holder) { h.fail = errors.New("the standby is not reachable") })
 	kept := redealt{}
-	ks := []*Keeper{q.keeperOf(1, clock, kept.open), q.keeperOf(2, clock, kept.open), q.keeperOf(3, clock, kept.open)}
+	ks := []*Keeper{q.keeperOf(1, clock, kept), q.keeperOf(2, clock, kept), q.keeperOf(3, clock, kept)}
 	tend(t, ks...)
 	results := q.sentinel(context.Background())
 	gen0 := q.next(ks, 1, "weights v1")
@@ -307,7 +331,7 @@ func TestKeeper_ADestroyedKeyLeavesWhatARedealingPutInForce(t *testing.T) {
 	clock := shared_time.NewSystemClock()
 	q.words = &keeperWords{keepers: map[string]*Keeper{}}
 	kept := redealt{}
-	ks := []*Keeper{q.keeperOf(1, clock, kept.open), q.keeperOf(2, clock, kept.open), q.keeperOf(3, clock, kept.open)}
+	ks := []*Keeper{q.keeperOf(1, clock, kept), q.keeperOf(2, clock, kept), q.keeperOf(3, clock, kept)}
 	tend(t, ks...)
 	results := q.sentinel(context.Background())
 	gen0 := q.next(ks, 1, "weights v1")
@@ -342,7 +366,7 @@ func TestKeeper_ADestroyedKeyLeavesWhatARedealingPutInForce(t *testing.T) {
 	}
 	k.Changed()
 	holdsByTheRedealing("reading its log on", k)
-	holdsByTheRedealing("started again", q.keeperOf(2, clock, kept.open))
+	holdsByTheRedealing("started again", q.keeperOf(2, clock, kept))
 	_ = results
 }
 
@@ -357,7 +381,7 @@ func TestKeeper_TakesNothingOfAGenerationARedealingPutInForce(t *testing.T) {
 	clock := shared_time.NewSystemClock()
 	q.words = &keeperWords{keepers: map[string]*Keeper{}}
 	kept := redealt{}
-	ks := []*Keeper{q.keeperOf(1, clock, kept.open), q.keeperOf(2, clock, kept.open), nil}
+	ks := []*Keeper{q.keeperOf(1, clock, kept), q.keeperOf(2, clock, kept), nil}
 	tend(t, ks...)
 	results := q.sentinel(context.Background())
 	gen0 := q.next(ks, 1, "weights v1")
@@ -366,7 +390,7 @@ func TestKeeper_TakesNothingOfAGenerationARedealingPutInForce(t *testing.T) {
 	// 0 in force for it.
 	c3 := q.custodians[2]
 	in := q.inForce(c3, 3, aRedealing, gen0.Generation, gen0.KeyID, gen0.Custody.Commitments.ID(), kept)
-	k := q.keeperOf(3, clock, kept.open)
+	k := q.keeperOf(3, clock, kept)
 	tend(t, k)
 	if got := kindsOf(c3); got[audit_event.KindKeyShareHeld] != 0 || got[audit_event.KindCustodyFault] != 0 {
 		t.Fatalf("custodian three's log: %v; a generation in force by a re-dealing is not taken from the sentinel's record", got)

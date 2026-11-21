@@ -39,7 +39,7 @@ func newReplacing(t *testing.T) *replacing {
 	r := &replacing{quorum: newQuorum(t, 1.5, -2), clock: shared_time.NewSystemClock(), words: &keeperWords{keepers: map[string]*Keeper{}}, kept: redealt{}}
 	r.quorum.words = r.words
 	for i := 1; i <= 3; i++ {
-		r.ks = append(r.ks, r.keeperOf(i, r.clock, r.kept.open))
+		r.ks = append(r.ks, r.keeperOf(i, r.clock, r.kept))
 	}
 	tend(t, r.ks...)
 	return r
@@ -132,7 +132,7 @@ func TestKeeper_TheKeyOfAShareARedealingReplacedIsDestroyed(t *testing.T) {
 	// Nothing again at the next pass, and nothing by a custodian started
 	// again: it reads from its log what it holds and what it destroyed.
 	tend(t, k)
-	again := r.keeperOf(2, r.clock, r.kept.open)
+	again := r.keeperOf(2, r.clock, r.kept)
 	tend(t, again)
 	if n := len(destructions(t, c2)); n != len(d) || held(again) != held(k) {
 		t.Fatalf("%d destructions after a pass more and a restart, %d before; the word %s, and %s before", n, len(d), held(again), held(k))
@@ -458,7 +458,7 @@ func TestKeeper_ACopyThatDoesNotShowAllOfAKeysSharesDestroysNothing(t *testing.T
 	// A copy with nothing in it: no word of the sentinel's at all.
 	whole := c2.outbox
 	c2.outbox = t.TempDir()
-	if k := r.keeperOf(2, r.clock, r.kept.open); k.Tend(context.Background()) != nil || !r.keyHeld(2, tag0) || !r.keyHeld(2, tag1) || len(destructions(t, c2)) != before {
+	if k := r.keeperOf(2, r.clock, r.kept); k.Tend(context.Background()) != nil || !r.keyHeld(2, tag0) || !r.keyHeld(2, tag1) || len(destructions(t, c2)) != before {
 		t.Fatalf("on an empty copy: keys held %v and %v", r.keyHeld(2, tag0), r.keyHeld(2, tag1))
 	}
 
@@ -470,7 +470,7 @@ func TestKeeper_ACopyThatDoesNotShowAllOfAKeysSharesDestroysNothing(t *testing.T
 	copyOutbox(t, whole, cut)
 	must(t, os.Remove(filepath.Join(cut, sentinel.RecordName(0))))
 	c2.outbox = cut
-	k := r.keeperOf(2, r.clock, r.kept.open)
+	k := r.keeperOf(2, r.clock, r.kept)
 	tend(t, k)
 	if !r.keyHeld(2, tag0) || !r.keyHeld(2, tag1) || len(destructions(t, c2)) != before {
 		t.Fatalf("on a copy that lost generation 0: keys held %v and %v", r.keyHeld(2, tag0), r.keyHeld(2, tag1))
@@ -485,7 +485,7 @@ func TestKeeper_ACopyThatDoesNotShowAllOfAKeysSharesDestroysNothing(t *testing.T
 	copyOutbox(t, whole, behind)
 	must(t, os.Remove(filepath.Join(behind, sentinel.RecordName(2))))
 	c2.outbox = behind
-	k = r.keeperOf(2, r.clock, r.kept.open)
+	k = r.keeperOf(2, r.clock, r.kept)
 	tend(t, k)
 	r.taken(2, k)
 	r.said(2, wordOf(t, k.Word()).Seq)
@@ -525,7 +525,7 @@ func TestKeeper_OfAStandbysChainKeepsTheKeyOfAReplacedShare(t *testing.T) {
 	keepers := map[int]*Keeper{}
 	for _, i := range []int{1, 3} {
 		keepers[i] = q.continuing(i, side)
-		keepers[i].cfg.Redealt = kept.open
+		keepers[i].cfg.Redealt = kept
 		must(t, keepers[i].Tend(context.Background()))
 		words.answer(q.pol.Custody.Custodians[i-1].Endpoint, keepers[i])
 	}

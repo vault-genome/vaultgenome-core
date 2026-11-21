@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -125,12 +126,11 @@ type KeeperConfig struct {
 	// everything or refuses a standby of that kind at that measurement,
 	// and why. While it does, no key is destroyed.
 	Stop func(kind tee.Provider, measurement []byte) (bool, string, error)
-	// Redealt opens this custodian's share of a genome key where it keeps
-	// the re-dealing named (internal/vault/redeal/kept), with the
-	// commitments the share is kept with: what the custodian holds of a
-	// generation whose new shares a re-dealing has put in force. Without it
-	// the custodian's word names no such generation.
-	Redealt func(redealing, keyID string) (keyshare.Share, keyshare.Commitments, error)
+	// Redealt is where this custodian keeps the shares re-dealings made
+	// for it: what it holds of a generation whose new shares a re-dealing
+	// has put in force. Without it the custodian's word names no such
+	// generation.
+	Redealt RedealtShares
 	// Continued makes this the keeper of the chain the standby continues
 	// after this policy's failover (ADR 0041; ADR 0042, step 9a). Outbox is
 	// then this custodian's copy of the standby's own outbox, the sentinel
@@ -150,6 +150,20 @@ type KeeperConfig struct {
 	// outside Acts.
 	Acts func(act func() error) error
 	Log  *slog.Logger
+}
+
+// RedealtShares is where a custodian keeps the shares that re-dealings made
+// for it, each by the re-dealing and the genome key
+// (internal/vault/redeal/kept).
+type RedealtShares interface {
+	// Share opens the custodian's share of a genome key where it keeps the
+	// re-dealing named, with the commitments the share is kept with.
+	Share(redealing, keyID string) (keyshare.Share, keyshare.Commitments, error)
+	// Destroy destroys that share. The caller has put the destruction on
+	// the custodian's log, and at is when that record says. A share that
+	// is destroyed already, or that was never kept there, is nothing to
+	// destroy, and no error.
+	Destroy(redealing, keyID string, at time.Time) error
 }
 
 // shareHeldPayload is the JSON payload of a KindKeyShareHeld audit event.
@@ -184,6 +198,26 @@ type shareDestroyedPayload struct {
 	// for each of the generations.
 	Replaced    []replacedGround `json:"replaced,omitempty"`
 	DestroyedAt time.Time        `json:"destroyed_at"`
+}
+
+// redealtDestroyedPayload is the JSON payload of a KindKeyShareDestroyed
+// audit event for a share this custodian kept of a re-dealing, destroyed
+// because the policy no longer has it keep the generation. It names the
+// re-dealing, as the record of every share destroyed where a re-dealing is
+// kept does (replace.GoneSharePayload).
+type redealtDestroyedPayload struct {
+	PolicySerial uint64    `json:"policy_serial"`
+	PolicySHA256 string    `json:"policy_sha256"`
+	Sentinel     string    `json:"sentinel"`
+	Index        uint32    `json:"index"`
+	Redealing    string    `json:"redealing"`
+	Generation   uint64    `json:"generation"`
+	KeyID        ids.KeyID `json:"key_id"`
+	Sharing      string    `json:"sharing"`
+	Reason       string    `json:"reason"`
+	// Standby is the standby's word the destruction rests on.
+	Standby     *standbyGround `json:"standby"`
+	DestroyedAt time.Time      `json:"destroyed_at"`
 }
 
 // replacedGround is one generation whose share a destroyed key opened, as
@@ -265,6 +299,10 @@ type Keeper struct {
 	destroyed map[string]bool
 	read      int
 	changed   atomic.Bool
+	// unkept are the shares of re-dealings whose destruction is on the log
+	// and not known to be carried out, by re-dealing and genome key, with
+	// the time on the record.
+	unkept map[[2]string]time.Time
 
 	// nextAsk is when the standby may be asked again, by this custodian's
 	// clock, and waiting why nothing that is due was destroyed: said once.
@@ -352,6 +390,7 @@ func NewKeeper(cfg KeeperConfig) (*Keeper, error) {
 		cfg: cfg, me: me, sid: sid, pub: pub,
 		log:  cfg.Log.With(slog.Uint64("policy_serial", cfg.Policy.Serial), slog.Uint64("custodian", uint64(me.Index))),
 		held: map[string]heldShare{}, redealt: map[string]redealtShare{}, seen: map[string]time.Time{}, faulted: map[string]string{}, destroyed: map[string]bool{},
+		unkept: map[[2]string]time.Time{},
 	}
 	if err := cfg.Journal(k.readOn); err != nil {
 		return nil, err
@@ -439,15 +478,25 @@ func (k *Keeper) readBack(e audit_event.AuditEvent) error {
 		}
 		for _, g := range p.Generations {
 			k.redealt[g.KeyID] = redealtShare{generation: g.Generation, sharing: g.NewSharing, redealing: p.Redealing}
+			// It first recorded the generation then, if it had taken no share
+			// of it before.
+			k.first(g.KeyID, p.At)
 		}
 	case audit_event.KindKeyShareDestroyed:
 		// A share destroyed where the custodian keeps a re-dealing is no key
-		// of its store destroyed: the record names the re-dealing.
+		// of its store destroyed: the record names the re-dealing. When the
+		// share is the one by which the custodian holds the generation — of
+		// that re-dealing, of that sharing — it holds the generation no more,
+		// and the destruction is carried out if it was not (unfinished).
 		var of replace.GoneSharePayload
 		if err := json.Unmarshal(e.Payload, &of); err != nil {
 			return bad(err)
 		}
 		if of.Redealing != "" {
+			if r, ok := k.redealt[of.KeyID]; ok && r.redealing == of.Redealing && r.sharing == of.Sharing {
+				delete(k.redealt, of.KeyID)
+				k.unkept[[2]string{of.Redealing, of.KeyID}] = of.DestroyedAt
+			}
 			return nil
 		}
 		var p shareDestroyedPayload
@@ -620,6 +669,21 @@ func (k *Keeper) unfinished(now time.Time) []entry {
 			return nil
 		}})
 	}
+	// And the shares of re-dealings, each at the time its record says.
+	for _, of := range slices.SortedFunc(maps.Keys(k.unkept), func(a, b [2]string) int { return cmp.Or(cmp.Compare(a[0], b[0]), cmp.Compare(a[1], b[1])) }) {
+		at := k.unkept[of]
+		entries = append(entries, entry{then: func() error {
+			if k.cfg.Redealt == nil {
+				return fmt.Errorf("failover: this custodian's log has its share of %s in the re-dealing %.12s destroyed, and its keeper has no way to what it keeps of re-dealings", of[1], of[0])
+			}
+			if err := k.cfg.Redealt.Destroy(of[0], of[1], at); err != nil {
+				return err
+			}
+			delete(k.unkept, of)
+			k.log.Info("this custodian carried out a destruction on its record", slog.String("redealing", of[0]), slog.String("key_id", of[1]))
+			return nil
+		}})
+	}
 	return entries
 }
 
@@ -641,7 +705,8 @@ func (k *Keeper) due(ctx context.Context, trusted []sentinel.SealRecord, from ui
 	}
 	now := k.now()
 	keys := k.outlived(trusted, from, now)
-	if len(keys) == 0 {
+	shares := k.outlivedShares(trusted, from, now)
+	if len(keys) == 0 && len(shares) == 0 {
 		return nil, nil
 	}
 	word := k.askStandby(ctx, trusted, now)
@@ -658,10 +723,17 @@ func (k *Keeper) due(ctx context.Context, trusted []sentinel.SealRecord, from ui
 		}
 		return keep
 	})
+	shares = slices.DeleteFunc(shares, func(o outlivedShare) bool {
+		keep := o.generation >= bound
+		if keep {
+			kept++
+		}
+		return keep
+	})
 	if kept > 0 {
 		k.wait(fmt.Sprintf("the standby holds generation %d whole: what opens it and the %d before it is kept", word.holding.Whole.Generation, p.Custody.Retain()-1))
 	}
-	if len(keys) == 0 {
+	if len(keys) == 0 && len(shares) == 0 {
 		return nil, nil
 	}
 	stopped, why, err := k.cfg.Stop(tee.Provider(p.Standby.Kind), word.measurement)
@@ -676,9 +748,12 @@ func (k *Keeper) due(ctx context.Context, trusted []sentinel.SealRecord, from ui
 	// Dated now: with the standby's word in hand and the operator's stop
 	// read, not when the standby was asked.
 	at := k.now()
-	entries := make([]entry, 0, len(keys))
+	entries := make([]entry, 0, len(keys)+len(shares))
 	for _, o := range keys {
 		entries = append(entries, k.destruction(o, word, at))
+	}
+	for _, o := range shares {
+		entries = append(entries, k.unkeeping(o, word, at))
 	}
 	return entries, nil
 }
@@ -1057,6 +1132,77 @@ func (k *Keeper) outlived(trusted []sentinel.SealRecord, from uint64, now time.T
 	return out
 }
 
+// outlivedShare is a share this custodian keeps of a re-dealing, of a
+// generation the policy no longer has it keep.
+type outlivedShare struct {
+	keyID string
+	redealtShare
+	after uint64 // a later generation this custodian has held for the quarantine
+}
+
+// outlivedShares returns the shares this custodian keeps of re-dealings
+// that the policy no longer has it keep, oldest generation first: the
+// generation is past what the custodian keeps by the sentinel's records
+// (from), and the custodian itself first recorded a later generation at
+// least the policy's quarantine ago — the same two things as of a key
+// (outlived), for the same reasons. A share kept of a re-dealing is what
+// opens the generation, as a key is of a share the sentinel dealt, and the
+// policy's count of generations is of both. The generation is the one on
+// this custodian's own log: a share stays no longer because the record of
+// its generation has left the custodian's copy of the outbox.
+func (k *Keeper) outlivedShares(trusted []sentinel.SealRecord, from uint64, now time.Time) []outlivedShare {
+	if k.cfg.Redealt == nil {
+		// No way to what the custodian keeps of re-dealings: nothing of it
+		// can be destroyed, and nothing is recorded as destroyed.
+		return nil
+	}
+	quarantine := time.Duration(k.cfg.Policy.QuarantineSeconds) * time.Second
+	var out []outlivedShare
+	for id, r := range k.redealt {
+		if r.generation >= from {
+			continue
+		}
+		for _, rec := range trusted {
+			if rec.Generation <= r.generation {
+				continue
+			}
+			if first, ok := k.seen[rec.KeyID]; ok && now.Sub(first) >= quarantine {
+				out = append(out, outlivedShare{keyID: id, redealtShare: r, after: rec.Generation})
+				break
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b outlivedShare) int { return cmp.Compare(a.generation, b.generation) })
+	return out
+}
+
+// unkeeping is the record of the destruction of one share kept of a
+// re-dealing and the act that follows it: the share, the standby's word it
+// rests on, and when — at, this custodian's clock once it had that word.
+func (k *Keeper) unkeeping(o outlivedShare, word *standbyWord, at time.Time) entry {
+	p := k.cfg.Policy
+	w := word.holding.Whole
+	of := [2]string{o.redealing, o.keyID}
+	return entry{
+		kind: audit_event.KindKeyShareDestroyed,
+		payload: redealtDestroyedPayload{PolicySerial: p.Serial, PolicySHA256: hex.EncodeToString(p.Digest()), Sentinel: k.sid, Index: k.me.Index,
+			Redealing: o.redealing, Generation: o.generation, KeyID: ids.KeyID(o.keyID), Sharing: o.sharing, DestroyedAt: at,
+			Reason: fmt.Sprintf("the policy has this custodian keep its shares of %d generations, and it has held generation %d, a later one, for the policy's quarantine; the standby holds generation %d whole", p.Custody.Retain(), o.after, w.Generation),
+			Standby: &standbyGround{Generation: w.Generation, KeyID: ids.KeyID(w.KeyID), BundleSHA256: w.BundleSHA256,
+				At: word.holding.At, MeasurementHex: hex.EncodeToString(word.measurement), EvidenceSHA256: word.holding.EvidenceSHA256()}},
+		then: func() error {
+			delete(k.redealt, o.keyID)
+			k.unkept[of] = at
+			if err := k.cfg.Redealt.Destroy(o.redealing, o.keyID, at); err != nil {
+				return err
+			}
+			delete(k.unkept, of)
+			k.log.Info("this custodian destroyed a share it kept of a re-dealing", slog.Uint64("generation", o.generation), slog.String("redealing", o.redealing))
+			return nil
+		},
+	}
+}
+
 // opens is what each key of this custodian's is known to open, by the key's
 // tag: the generations that the records under the sentinel's key in this
 // custodian's copy of the outbox deal to it, trusted or not, and those this
@@ -1377,7 +1523,7 @@ func (k *Keeper) holds(keyID string) (string, bool) {
 		if k.cfg.Redealt == nil {
 			return "", true
 		}
-		if _, kept, err := k.cfg.Redealt(r.redealing, keyID); err != nil || kept.ID() != r.sharing {
+		if _, kept, err := k.cfg.Redealt.Share(r.redealing, keyID); err != nil || kept.ID() != r.sharing {
 			return "", true
 		}
 		return r.sharing, true

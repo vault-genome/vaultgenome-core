@@ -400,6 +400,24 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **The policy's count of generations is of the shares re-dealings
+  made too** (ADR 0042, decision 9; step 11; `internal/vault/failover`).
+  After a re-dealing, what opens a generation is the share the
+  re-dealing made, where the custodian keeps the re-dealing; nothing
+  destroyed it, so custodians taken whole long after a replacement
+  would have given every generation that was in force at it. A
+  custodian now destroys such a share as it destroys a key: when its
+  generation is past what the sentinel's records and the policy's
+  quarantine have it keep, it has itself held a later generation for
+  the quarantine — taken, or put in force by a re-dealing —, the
+  standby holds whole a generation late enough, and no stop of the
+  operator's stands. `KEY_SHARE_DESTROYED` is on the log first, and
+  names the re-dealing, the sharing and the standby's word; a
+  destruction on the record that was not carried out is carried out at
+  the next pass. The custodian's way to what it keeps of re-dealings is
+  one interface (`RedealtShares`: open a share, destroy one), in place
+  of the function of the entry below. Twenty-nine rules of the code
+  have each a break that a test catches.
 - **The key of an envelope whose shares a re-dealing replaced is
   destroyed** (ADR 0042, decisions 8, 9 and 10; step 11;
   `internal/vault/failover`). A re-dealing ends with the old shares
