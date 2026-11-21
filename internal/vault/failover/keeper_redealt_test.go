@@ -200,6 +200,8 @@ func TestKeeper_ToldOfARedealingReadsItsLogOn(t *testing.T) {
 	q := newQuorum(t, 1.5, -2)
 	clock := shared_time.NewSystemClock()
 	q.words = &keeperWords{keepers: map[string]*Keeper{}}
+	// The standby does not answer, so that no key goes by the policy's count.
+	q.holder.set(func(h *holder) { h.fail = errors.New("the standby is not reachable") })
 	kept := redealt{}
 	ks := []*Keeper{q.keeperOf(1, clock, kept.open), q.keeperOf(2, clock, kept.open), q.keeperOf(3, clock, kept.open)}
 	tend(t, ks...)
@@ -209,23 +211,35 @@ func TestKeeper_ToldOfARedealingReadsItsLogOn(t *testing.T) {
 	gen1 := q.next(ks, 2, "weights v2")
 	tend(t, ks...)
 	c2, k := q.custodians[1], ks[1]
+	if k.read != len(c2.audit.Events()) || k.read == 0 {
+		t.Fatalf("the keeper has read %d of the %d events of its log, all of them its own", k.read, len(c2.audit.Events()))
+	}
 
 	in := q.inForce(c2, 2, aRedealing, gen0.Generation, gen0.KeyID, gen0.Custody.Commitments.ID(), kept)
-	// Not told, it goes by what it had read.
+	// Not told, it goes by what it had read — and what it puts on the log
+	// itself meanwhile, the share of the next generation, does not pass for
+	// having read what lies before it there.
+	gen2 := q.next(ks, 3, "weights v3")
 	tend(t, k)
-	if w := wordOf(t, k.Word()); !equalGenerations(heldGenerations(w), 0, 1) || w.Held[0].Sharing != gen0.Custody.Commitments.ID() {
+	if w := wordOf(t, k.Word()); !equalGenerations(heldGenerations(w), 0, 1, 2) || w.Held[0].Sharing != gen0.Custody.Commitments.ID() {
 		t.Fatalf("the word of a keeper that was told nothing: %+v", w.Held)
 	}
-	if k.read == len(c2.audit.Events()) {
-		t.Fatal("a keeper that was told nothing read its log on")
+	if k.read != len(c2.audit.Events())-2 {
+		t.Fatalf("a keeper that was told nothing has read %d of %d events: the record of the re-dealing and its own after it are not read", k.read, len(c2.audit.Events()))
 	}
 	// Told, it reads on, and names the new sharing of generation 0 and the
-	// sentinel's of generation 1.
+	// sentinel's of the others. The key of the share replaced goes in that
+	// pass, and what the keeper records of it, it has read.
 	k.Changed()
 	tend(t, k)
 	w := wordOf(t, k.Word())
-	if !equalGenerations(heldGenerations(w), 0, 1) || w.Held[0].Sharing != in.ID() || w.Held[1].Sharing != gen1.Custody.Commitments.ID() {
+	if !equalGenerations(heldGenerations(w), 0, 1, 2) || w.Held[0].Sharing != in.ID() || w.Held[1].Sharing != gen1.Custody.Commitments.ID() || w.Held[2].Sharing != gen2.Custody.Commitments.ID() {
 		t.Fatalf("the word of a keeper that was told of the re-dealing: %+v", w.Held)
+	}
+	// The record says since which generation the sentinel deals to a later
+	// key: the first, of the two there are by now.
+	if d := destructions(t, c2); len(d) != 1 || len(d[0].Replaced) != 1 || !strings.Contains(d[0].Reason, "since generation 1") {
+		t.Fatalf("the destructions on the log: %+v", d)
 	}
 	if k.read != len(c2.audit.Events()) || k.changed.Load() {
 		t.Fatalf("the keeper read %d of %d events, told still: %v", k.read, len(c2.audit.Events()), k.changed.Load())

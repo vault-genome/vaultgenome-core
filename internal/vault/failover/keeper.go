@@ -5,6 +5,7 @@ package failover
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -54,7 +55,11 @@ import (
 //
 // No key is destroyed without the standby's word that it holds whole a
 // generation later than every one the key may open: until then one of
-// those may be the last the standby could restore. What a key may open is
+// those may be the last the standby could restore. One kind of key goes
+// otherwise: a key that opens nothing but shares of sharings a re-dealing
+// replaced (replaced). Every generation it opens is held still, by the
+// re-dealing, and what the key opens is what the share of the machine that
+// was lost could still be put together with. What a key may open is
 // what the sentinel's records in this custodian's copy of the outbox deal
 // to it, what this custodian's own log says it holds under it, and, for a
 // key with neither, the last generation before the copy begins: the copy
@@ -173,8 +178,31 @@ type shareDestroyedPayload struct {
 	Reason       string      `json:"reason"`
 	// Standby is the standby's word the destruction rests on: the newest
 	// generation it held whole, under its chip's report.
-	Standby     *standbyGround `json:"standby,omitempty"`
-	DestroyedAt time.Time      `json:"destroyed_at"`
+	Standby *standbyGround `json:"standby,omitempty"`
+	// Replaced is what the destruction rests on when the key goes because
+	// every share it opens is of a sharing that a re-dealing replaced: one
+	// for each of the generations.
+	Replaced    []replacedGround `json:"replaced,omitempty"`
+	DestroyedAt time.Time        `json:"destroyed_at"`
+}
+
+// replacedGround is one generation whose share a destroyed key opened, as
+// the destruction's record keeps what replaced it: the re-dealing whose
+// shares are in force for this custodian, and the sharing they are of.
+type replacedGround struct {
+	Generation uint64    `json:"generation"`
+	KeyID      ids.KeyID `json:"key_id"`
+	Redealing  string    `json:"redealing"`
+	Sharing    string    `json:"sharing"`
+}
+
+// offering is the key this keeper's word offers for the custodian's next
+// share: its tag, its number among the custodian's keys, and the number of
+// the first word of this keeper's that offered it.
+type offering struct {
+	key   string
+	seq   uint64
+	since uint64
 }
 
 // standbyGround is the standby's word as a destruction's record keeps it.
@@ -240,8 +268,18 @@ type Keeper struct {
 
 	// nextAsk is when the standby may be asked again, by this custodian's
 	// clock, and waiting why nothing that is due was destroyed: said once.
+	// staying is why a key whose shares a re-dealing replaced was not
+	// destroyed: said once too.
 	nextAsk time.Time
 	waiting string
+	staying string
+	// offers is the key this keeper's word offers. sentinelHolds is the
+	// number of this custodian's word that the sentinel's last heartbeat
+	// says the sentinel holds: 0 when that heartbeat is not the sentinel's
+	// as a failover would hold it, names none, or this custodian's copy of
+	// the outbox does not hold the chain up to the sentinel's last link.
+	offers        offering
+	sentinelHolds uint64
 	// offered says that this keeper of a standby's chain has made the key
 	// its first word offers.
 	offered bool
@@ -525,6 +563,13 @@ func (k *Keeper) Tend(ctx context.Context) error {
 	if err := k.record(entries); err != nil {
 		return err
 	}
+	gone, err := k.replaced(trusted)
+	if err != nil {
+		return err
+	}
+	if err := k.record(gone); err != nil {
+		return err
+	}
 	destructions, err := k.due(ctx, trusted, from)
 	if err != nil {
 		return err
@@ -733,19 +778,25 @@ func (k *Keeper) ask(ctx context.Context, trusted []sentinel.SealRecord, now tim
 
 // record appends the entries to the custodian's log, each followed by
 // what the keeper does on it: an entry that is not on the log has no
-// effect.
+// effect. What the keeper puts on the log it has read, when the log held
+// nothing it had not read: after something that was put there beside it,
+// its own records are read with that, in their order (reread).
 func (k *Keeper) record(entries []entry) error {
 	if len(entries) == 0 {
 		return nil
 	}
 	return k.acts(func() error {
-		return k.cfg.Journal(func(_ []audit_event.AuditEvent, emit func(audit_event.Kind, []byte) error) error {
+		return k.cfg.Journal(func(events []audit_event.AuditEvent, emit func(audit_event.Kind, []byte) error) error {
+			next := len(events) == k.read
 			for _, e := range entries {
 				var err error
 				if e.kind != "" {
 					var raw []byte
 					if raw, err = json.Marshal(e.payload); err == nil {
 						err = emit(e.kind, raw)
+					}
+					if err == nil && next {
+						k.read++
 					}
 				}
 				if err == nil {
@@ -784,6 +835,7 @@ func (k *Keeper) trusted() ([]sentinel.SealRecord, time.Time, error) {
 	// The arming the policy names is the primary sentinel's: the standby's
 	// own sentinel, which goes on after a failover, is held to none.
 	armed := func(h sentinel.Heartbeat) bool { return k.cfg.Continued || p.CountsArming(h.Arming) == nil }
+	k.sentinelHolds = 0
 	h, _, err := sentinel.ReadHeartbeat(k.cfg.Outbox, k.pub)
 	if errors.Is(err, sentinel.ErrAbsent) || (err == nil && (!armed(h) || !attested(h) || h.Last == nil)) {
 		return nil, time.Time{}, nil
@@ -792,6 +844,7 @@ func (k *Keeper) trusted() ([]sentinel.SealRecord, time.Time, error) {
 		return nil, time.Time{}, nil // a heartbeat that does not verify is no word of the sentinel's
 	}
 	if k.chainRead && k.chainLast == h.Last.Generation && k.chainSum == h.Last.BundleSHA256 {
+		k.sentinelHolds = k.wordHeld(h)
 		return k.chain, h.At, nil
 	}
 	chain, _, err := sentinel.ReadChain(k.cfg.Outbox, k.pub)
@@ -820,7 +873,24 @@ func (k *Keeper) trusted() ([]sentinel.SealRecord, time.Time, error) {
 	// A copy that is still behind the sentinel's last word is read again
 	// at the next pass: its records are on their way.
 	k.chain, k.signed, k.chainLast, k.chainSum, k.chainRead = out, signed, h.Last.Generation, h.Last.BundleSHA256, reached
+	if reached {
+		k.sentinelHolds = k.wordHeld(h)
+	}
 	return out, h.At, nil
+}
+
+// wordHeld is the number of this custodian's word that a heartbeat says the
+// sentinel holds: 0 when it says so of none.
+func (k *Keeper) wordHeld(h sentinel.Heartbeat) uint64 {
+	if h.Custody == nil || h.Custody.PolicySerial != k.cfg.Policy.Serial {
+		return 0
+	}
+	for _, holder := range h.Custody.Holders {
+		if holder.Index == k.me.Index && holder.Custodian == string(k.me.SigningKeyID) {
+			return holder.Word
+		}
+	}
+	return 0
 }
 
 // keepFrom is the oldest generation this custodian keeps what opens its
@@ -944,22 +1014,7 @@ func (k *Keeper) outlived(trusted []sentinel.SealRecord, from uint64, now time.T
 	for _, key := range keys {
 		seq[key.Tag] = key.Seq
 	}
-	// The generations each key is known to open, and their keys.
-	opens := map[string]map[uint64]ids.KeyID{}
-	note := func(tag string, generation uint64, id ids.KeyID) {
-		if opens[tag] == nil {
-			opens[tag] = map[uint64]ids.KeyID{}
-		}
-		opens[tag][generation] = id
-	}
-	for _, rec := range k.signed {
-		if tag, ok := k.dealtTo(rec); ok {
-			note(tag, rec.Generation, ids.KeyID(rec.KeyID))
-		}
-	}
-	for id, h := range k.held {
-		note(h.tag, h.generation, ids.KeyID(id))
-	}
+	opens := k.opens()
 	var out []outlivedKey
 	for i, key := range keys {
 		if !key.Held() || i == len(keys)-1 {
@@ -1002,6 +1057,204 @@ func (k *Keeper) outlived(trusted []sentinel.SealRecord, from uint64, now time.T
 	return out
 }
 
+// opens is what each key of this custodian's is known to open, by the key's
+// tag: the generations that the records under the sentinel's key in this
+// custodian's copy of the outbox deal to it, trusted or not, and those this
+// custodian's own log says it holds a share of under it — each with its
+// genome key.
+func (k *Keeper) opens() map[string]map[uint64]ids.KeyID {
+	opens := map[string]map[uint64]ids.KeyID{}
+	note := func(tag string, generation uint64, id ids.KeyID) {
+		if opens[tag] == nil {
+			opens[tag] = map[uint64]ids.KeyID{}
+		}
+		opens[tag][generation] = id
+	}
+	for _, rec := range k.signed {
+		if tag, ok := k.dealtTo(rec); ok {
+			note(tag, rec.Generation, ids.KeyID(rec.KeyID))
+		}
+	}
+	for id, h := range k.held {
+		note(h.tag, h.generation, ids.KeyID(id))
+	}
+	return opens
+}
+
+// replaced returns the destructions of the keys that open nothing but
+// shares of sharings a re-dealing replaced (ADR 0042, decision 8): once the
+// new shares of a generation are in force, the share of its old sharing is
+// destroyed — and of a share the sentinel dealt, that is the key of its
+// envelope (decision 9). Such a key goes without the standby's word and
+// whatever the policy has the custodian keep: every generation it opens is
+// held still, by the re-dealing, on a certificate that says every member of
+// the new set holds its share. It goes when three things hold.
+//
+// This custodian's copy of the outbox shows everything the sentinel dealt
+// to the key (whole). Every generation dealt to it is in force by a
+// re-dealing for this custodian, and the share that re-dealing made is
+// where the custodian keeps it: a destruction cannot be undone, and this
+// one leaves the custodian with that share alone. And the operator's stop
+// does not stop everything.
+//
+// A keeper of the chain a standby continues destroys no key, and not this
+// one (decision 11).
+func (k *Keeper) replaced(trusted []sentinel.SealRecord) ([]entry, error) {
+	if k.cfg.Continued || len(k.redealt) == 0 {
+		// Nothing a re-dealing replaced, or nothing this keeper destroys.
+		return nil, nil
+	}
+	keys := k.cfg.Keys.Keys()
+	seq := map[string]uint64{}
+	for _, key := range keys {
+		seq[key.Tag] = key.Seq
+	}
+	opens := k.opens()
+	type due struct {
+		key     sharekeys.Key
+		grounds []replacedGround
+		over    string
+	}
+	var dues []due
+	// stays is why a key that would go does not: said once, and forgotten at
+	// the first pass with nothing of the kind.
+	stays := ""
+	for _, key := range keys {
+		if !key.Held() || len(opens[key.Tag]) == 0 {
+			continue
+		}
+		grounds, missing := k.grounds(opens[key.Tag])
+		if missing != "" && stays == "" {
+			stays = missing
+		}
+		if grounds == nil {
+			continue
+		}
+		over, ok := k.whole(key, grounds[0].Generation, trusted, seq)
+		if !ok {
+			continue
+		}
+		dues = append(dues, due{key, grounds, over})
+	}
+	p := k.cfg.Policy
+	if len(dues) > 0 {
+		// No standby's word is rested on, so no standby is named to the stop
+		// list: what is asked is whether it stops everything.
+		stopped, why, err := k.cfg.Stop(tee.Provider(p.Standby.Kind), nil)
+		if err != nil {
+			return nil, fmt.Errorf("failover: the operator's stop list: %w", err)
+		}
+		if stopped {
+			stays, dues = "the operator's stop: "+why, nil
+		}
+	}
+	if stays != k.staying {
+		if k.staying = stays; stays != "" {
+			k.log.Info("a key whose shares a re-dealing replaced is not destroyed yet", slog.String("reason", stays))
+		}
+	}
+	at := k.now()
+	entries := make([]entry, 0, len(dues))
+	for _, d := range dues {
+		generations, keyIDs := make([]uint64, len(d.grounds)), make([]ids.KeyID, len(d.grounds))
+		for i, g := range d.grounds {
+			generations[i], keyIDs[i] = g.Generation, g.KeyID
+		}
+		tag := d.key.Tag
+		entries = append(entries, entry{
+			kind: audit_event.KindKeyShareDestroyed,
+			payload: shareDestroyedPayload{PolicySerial: p.Serial, Sentinel: k.sid, Index: k.me.Index, EscrowKey: tag,
+				Generations: generations, KeyIDs: keyIDs, DestroyedAt: at, Replaced: d.grounds,
+				Reason: "every share this key opens is of a sharing that a re-dealing replaced, and its new share is in force for this custodian; " + d.over},
+			then: func() error {
+				if err := k.destroy(tag, keyIDs, at); err != nil {
+					return err
+				}
+				k.log.Info("this custodian destroyed a key whose shares a re-dealing replaced", slog.String("escrow_key", tag), slog.Any("generations", generations))
+				return nil
+			},
+		})
+	}
+	return entries, nil
+}
+
+// grounds holds every generation a key is known to open — at least one —
+// to a re-dealing that has put its new shares in force for this custodian,
+// and returns them oldest first: none, when one of the generations is in
+// force by no re-dealing. Nor are there any when the share a re-dealing
+// made is not where the custodian keeps it; that is something wrong with
+// what the custodian keeps, and grounds says what.
+func (k *Keeper) grounds(opens map[uint64]ids.KeyID) ([]replacedGround, string) {
+	grounds := make([]replacedGround, 0, len(opens))
+	for generation, id := range opens {
+		r, ok := k.redealt[string(id)]
+		if !ok {
+			return nil, ""
+		}
+		grounds = append(grounds, replacedGround{Generation: generation, KeyID: id, Redealing: r.redealing, Sharing: r.sharing})
+	}
+	slices.SortFunc(grounds, func(a, b replacedGround) int { return cmp.Compare(a.Generation, b.Generation) })
+	for _, g := range grounds {
+		if sharing, _ := k.holds(string(g.KeyID)); sharing == "" {
+			return nil, fmt.Sprintf("generation %d is in force by a re-dealing, and the share it made is not where this custodian keeps it: the key of the share it replaced is kept", g.Generation)
+		}
+	}
+	return grounds, ""
+}
+
+// whole says whether this custodian's copy of the outbox shows everything
+// the sentinel dealt to a key — first is the oldest generation the key is
+// known to open — and how it shows that the sentinel deals to it no more.
+//
+// A sentinel deals a custodian's shares to the keys of its words, and takes
+// a word only when it is newer than the one it holds: it goes through a
+// custodian's keys in their order and comes back to none. So what it dealt
+// to one key is one run of generations. The copy shows where the run began
+// when the sentinel's first generation is in it and is the key's first, or
+// when an earlier generation in it deals this custodian a share — to
+// another key, since the key's first is the oldest it is known to open. It
+// shows that the run is over when a generation in it deals to a
+// later key of this custodian's, or when the sentinel's heartbeat names a
+// word of this custodian's that offers a later key and the copy holds the
+// chain up to the heartbeat's last link — every generation sealed before
+// that word was taken is in it then. Both ends are read from records that
+// are the sentinel's as a failover would hold them, and the chain between
+// them has no gap. A copy that records were taken out of shows less, and
+// the key stays.
+func (k *Keeper) whole(key sharekeys.Key, first uint64, trusted []sentinel.SealRecord, seq map[string]uint64) (string, bool) {
+	began := first == 0 && len(trusted) > 0 && trusted[0].Generation == 0
+	over := ""
+	for _, rec := range trusted {
+		tag, ok := k.dealtTo(rec)
+		if !ok {
+			continue
+		}
+		began = began || rec.Generation < first
+		if s, mine := seq[tag]; mine && s > key.Seq && over == "" {
+			over = fmt.Sprintf("the sentinel deals to a later key of this custodian's since generation %d", rec.Generation)
+		}
+	}
+	if over == "" && k.sentinelHolds != 0 && k.offers.seq > key.Seq && k.sentinelHolds >= k.offers.since {
+		over = fmt.Sprintf("the sentinel holds this custodian's word %d, which offers a later key", k.sentinelHolds)
+	}
+	return over, began && over != ""
+}
+
+// destroy carries out a destruction that is on this custodian's log: the
+// key goes, and with it the shares of its envelopes — the generations with
+// those genome keys are no longer among what the sentinel dealt this
+// custodian and it holds. What a re-dealing put in force of them stays.
+func (k *Keeper) destroy(tag string, keyIDs []ids.KeyID, at time.Time) error {
+	k.destroyed[tag] = true
+	if err := k.cfg.Keys.Destroy(tag, at); err != nil {
+		return err
+	}
+	for _, id := range keyIDs {
+		delete(k.held, string(id))
+	}
+	return nil
+}
+
 // destruction is the record of one key's destruction and the act that
 // follows it: the key, the generations it is known to open, the standby's
 // word it rests on, and when — at, this custodian's clock once it had that
@@ -1019,12 +1272,8 @@ func (k *Keeper) destruction(o outlivedKey, word *standbyWord, at time.Time) ent
 		kind:    audit_event.KindKeyShareDestroyed,
 		payload: payload,
 		then: func() error {
-			k.destroyed[tag] = true
-			if err := k.cfg.Keys.Destroy(tag, at); err != nil {
+			if err := k.destroy(tag, o.keyIDs, at); err != nil {
 				return err
-			}
-			for _, id := range o.keyIDs {
-				delete(k.held, string(id))
 			}
 			k.log.Info("this custodian destroyed a key", slog.String("escrow_key", tag), slog.Any("generations", o.generations))
 			return nil
@@ -1110,6 +1359,9 @@ func (k *Keeper) say(trusted []sentinel.SealRecord, from uint64) error {
 	k.mu.Lock()
 	k.word, k.content = raw, content
 	k.mu.Unlock()
+	if k.offers.key != next.Tag {
+		k.offers = offering{key: next.Tag, seq: next.Seq, since: w.Seq}
+	}
 	k.log.Info("this custodian's word", slog.Uint64("seq", w.Seq), slog.Int("held", len(w.Held)), slog.Int("faults", len(w.Faults)), slog.String("next_key", next.Tag))
 	return nil
 }

@@ -400,6 +400,37 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **The key of an envelope whose shares a re-dealing replaced is
+  destroyed** (ADR 0042, decisions 8, 9 and 10; step 11;
+  `internal/vault/failover`). A re-dealing ends with the old shares
+  destroyed: until then the share of the machine that was lost can
+  still be put together with them. Of a share the sentinel dealt, what
+  there is to destroy is the key of its envelope, and a custodian's key
+  went by the policy's count of generations, its quarantine and the
+  standby's word alone. Now a key that opens nothing but shares of
+  sharings a re-dealing replaced goes for that, without the standby's
+  word: every generation it opens is held still, by the re-dealing. It
+  goes when the custodian's copy of the outbox shows everything the
+  sentinel dealt to the key — where that began, and that it is over: a
+  later generation went to a later key, or the sentinel's heartbeat
+  names a word of the custodian's that offers a later key, with the
+  chain held up to the heartbeat's last link —, when every generation
+  among that is in force by a re-dealing on the custodian's own log
+  with the share it made where the custodian keeps it, and when the
+  operator's stop does not stop everything. It does not go at the
+  moment the new share comes in force: a sentinel that still held the
+  word that offered the key would deal the next generation to it, and
+  the custodians that stay would have destroyed their keys at one
+  moment. Nor does it wait for the next generation to be sealed: the
+  heartbeat is read for the word the sentinel holds. The record
+  (`KEY_SHARE_DESTROYED`) names, for each generation, the re-dealing
+  and the new sharing (`replaced`) in place of a standby's word. A copy
+  that records were taken out of destroys nothing, and a keeper of the
+  chain a standby continues destroys no key, as before; the decision's
+  limits say what a silent sentinel and a failover leave. What a keeper
+  puts on its custodian's log it has read, when nothing was put there
+  beside it. Thirty-nine rules of the code have each a break that a
+  test catches.
 - **A custodian's keeper reads the records of a re-dealing, and its word
   names the sharing in force** (ADR 0042, decisions 4, 8 and 9; step 11;
   `internal/vault/failover`). A custodian between failovers says to the
@@ -428,8 +459,8 @@ given release can still open.
   names a re-dealing) is not read as a key of the custodian's store
   destroyed. Twenty-four rules of the code have each a break that a
   test catches. The sentinel does not read a word's new sharing as held
-  yet: that, the key of the envelope that held the share replaced, and
-  a release after a replacement are the next parts of this step.
+  yet: that, and a release after a replacement, are the next parts of
+  this step.
 - **The lineage of a set in force** (ADR 0042, decision 9; step 11;
   `internal/vault/redeal/replace`). When a custodian is replaced nobody
   signs a new policy: what says that the set changed is the re-dealing
