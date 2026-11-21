@@ -400,6 +400,19 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **A custodian's watch returns once the tending beside it is over**
+  (step 11; `cmd/sagvd`). The tending of a custodian's shares — its
+  keeper's passes and, since the replacements, its rounds, its decisions
+  and its dealings — goes on beside its watch, in a goroutine of its own.
+  The watch stopped it and returned without waiting, the command then let
+  go of its keys, and a pass or a round under way could still sign with
+  them: the race detector found a decision's question signed while the
+  command zeroed the signing key. Now the watch returns once the pass and
+  the rounds under way are over, as the tending after a failover already
+  did. Test: the rounds wait on the stop list until they are let go, and
+  the watch, stopped meanwhile, does not return before. Two breaks, each
+  caught; the test the race detector failed on passes four times under
+  it.
 - **A custodian hears the set in force for it** (ADR 0042, decision 8;
   step 11; `cmd/sagvd`, `internal/vault/failover`). After a replacement
   the custodians still heard the custodians the policy names, and the

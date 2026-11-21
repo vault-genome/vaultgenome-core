@@ -1027,6 +1027,57 @@ func custodianSeesTheFailure(t *testing.T, edit func(t *testing.T, c *failover.C
 	require.GreaterOrEqual(t, kinds[audit_event.KindFailoverNotCompleted], 1)
 }
 
+// A custodian's watch returns only once the tending beside it is over: the
+// pass and the rounds under way when the watch ends finish first, and
+// nothing of the tending runs after the watch. The command lets go of the
+// keys a pass or a round signs with — a question of its hearing, a dealing
+// — once the watch has returned. Here the rounds after the first pass wait
+// on the operator's stop list until the test lets them go: the watch,
+// stopped meanwhile, does not return before.
+func TestCustodianHost_TheWatchReturnsOnceTheTendingIsOver(t *testing.T) {
+	f := newFailoverFixture(t)
+	f.asCustodianHost(t)
+	pol := f.readPolicy(t, f.custodyPolicyWith(t, "failover-custody-watch.json", f.mine(t, 2)))
+	clock := shared_time.NewSystemClock()
+	mat, err := LoadMaterials(f.cfg, clock)
+	require.NoError(t, err)
+	defer func() { mat.Store.Zeroize(); _ = mat.Close() }()
+	keys, err := openCustodianKeys(f.cfg, mat, pol)
+	require.NoError(t, err)
+	host, err := newCustodianHost(f.cfg, clock, mat, pol, keys, slog.New(slog.DiscardHandler))
+	require.NoError(t, err)
+	require.NoError(t, host.tendPrimary(f.outbox, nil, time.Second))
+	entered, release := make(chan struct{}, 1), make(chan struct{})
+	host.replacing, host.said = &failover.Replacements{}, map[string]string{}
+	host.stopsAll = func() (bool, string, error) {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		<-release
+		return true, "the drill's stop", nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		_, _ = host.watch(ctx, failover.NewWatcher(pol, f.outbox, time.Now, nil), 20*time.Millisecond, slog.New(slog.DiscardHandler))
+	}()
+	<-entered
+	cancel()
+	select {
+	case <-watched:
+		t.Fatal("the watch returned while the rounds beside it were under way")
+	case <-time.After(300 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case <-watched:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the watch did not return once the rounds beside it were over")
+	}
+}
+
 // The host lets one thing at a time change the custodian's log, keys or
 // word; leaving the shares waits for what is under way; and nothing is
 // begun once the custodian has left.

@@ -639,7 +639,7 @@ func (r *failoverRun) goOn(ctx context.Context, out failoverOutput, released fai
 		if err := r.host.tendStandby(r.standbyOutbox, r.standbySentinel); err != nil {
 			return failoverExitFailed, err
 		}
-		stop := r.host.goOn(ctx, r.poll, r.logger)
+		stop := r.host.tendBeside(ctx, r.poll, r.logger)
 		defer stop()
 		find = func() (*failover.Continuation, *sentinel.Rejected, error) {
 			return failover.FindCustodianContinuation(r.standbyOutbox, r.pol, released, r.custodianKeys.Verifiers, r.standbySentinel)

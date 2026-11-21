@@ -1000,22 +1000,24 @@ func (h *custodianHost) Close() {
 // of a chip seen for the first time — never keeps the custodian from
 // seeing the primary fail. When the watch ends, on a trigger or because
 // it was stopped, the tending is over: a question to the standby is
-// dropped, an act under way is let finish, and a pass still waiting for
-// something changes nothing when it comes.
+// dropped, an act under way is let finish, a pass still waiting for
+// something changes nothing when it comes, and the watch returns once the
+// pass and the rounds under way are over (tendBeside). Nothing of the
+// tending runs after it: what a pass or a round signs with, the command
+// lets go of when the watch has returned.
 func (h *custodianHost) watch(ctx context.Context, w *failover.Watcher, poll time.Duration, logger *slog.Logger) (*failover.Trigger, error) {
-	t := h.tendingNow()
-	tending, stop := context.WithCancel(ctx)
-	go h.tend(tending, t, poll, logger)
+	stop := h.tendBeside(ctx, poll, logger)
 	trig, err := w.Watch(ctx, poll, logger)
 	stop()
-	t.leave()
 	return trig, err
 }
 
-// goOn tends the chain this host has taken up (tendStandby) until ctx
-// ends or the returned function is called: that function ends the tending
-// as a watch's end does, and returns when the pass under way is over.
-func (h *custodianHost) goOn(ctx context.Context, poll time.Duration, logger *slog.Logger) (stop func()) {
+// tendBeside tends this host's shares — the keeper in use, of the primary's
+// chain or of the one the standby continues (tendStandby) — until ctx ends
+// or the returned function is called. That function ends the tending: an
+// act under way is let finish and none is begun after, and it returns once
+// the pass and the rounds under way are over.
+func (h *custodianHost) tendBeside(ctx context.Context, poll time.Duration, logger *slog.Logger) (stop func()) {
 	t := h.tendingNow()
 	tending, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
