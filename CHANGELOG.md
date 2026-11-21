@@ -400,6 +400,22 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **An opening says what its dealer holds** (ADR 0042, decision 8;
+  step 11; `internal/vault/redeal/statement`). The dealing by which a
+  custodian opens a re-dealing — the one that deals no generation — can
+  now name the generations its dealer holds by sharings that
+  re-dealings made, each by its genome key and the ID of that sharing
+  (`Dealing.Holds`, `Maker.Open`): once each, oldest first, as many as
+  a re-dealing deals, under the dealer's signature and its TEE's report
+  with the rest. Only an opening says it. A dealing of a generation is
+  held to the opening of its dealer (`Opened`): of a generation the
+  opening names, it deals the sharing named, or the two statements
+  together show the dealer wrong, whoever reads them. This is what a
+  re-dealing of a set that an earlier one left will go by — the sharing
+  such a one replaces is not the same for every member at every moment,
+  and so is said before anything is dealt. Nothing reads it yet, and an
+  opening that names nothing has the form it had. Fourteen rules of the
+  code have each a break that a test catches.
 - **A machine carries a replacement out by its own rounds** (ADR 0042,
   decision 8; step 11; `internal/vault/failover`). What one machine
   does in a re-dealing was acts of a package, given their parts by the

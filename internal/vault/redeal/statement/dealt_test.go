@@ -1057,3 +1057,110 @@ func TestRedealing_StatementsAMakerDoesNotMake(t *testing.T) {
 	_, err = ParseInForce(acceptance, check)
 	require.ErrorContains(t, err, "decode")
 }
+
+// The dealing by which a dealer opens a re-dealing says which generations
+// it holds by sharings that re-dealings made: under its signature with the
+// rest, each generation once and oldest first, by a genome key and a
+// sharing — and only an opening says it. A dealing of a generation that
+// the opening names deals the sharing named, or the two together show
+// their dealer wrong, whoever reads them.
+func TestDealing_AnOpeningSaysWhatItsDealerHolds(t *testing.T) {
+	x := newReplacement(t)
+	gens, _ := x.dealt(2)
+	two := x.members[2]
+	made := strings.Repeat("cd", 32)
+	holds := []Holding{{KeyID: x.kids[0], Sharing: made}, {KeyID: x.kids[1], Sharing: x.old[1].ID()}}
+	raw, err := two.maker().Open(x.r, x.offers(2), holds, at)
+	require.NoError(t, err)
+	opening, err := ParseDealing(raw, x.dealing(2))
+	require.NoError(t, err)
+	require.Equal(t, holds, opening.Holds)
+	require.Empty(t, opening.Generations)
+	sharing, named := opening.Holding(x.kids[0])
+	require.True(t, named)
+	require.Equal(t, made, sharing)
+	unnamed := bundle.NewKeyID("sha256:"+strings.Repeat("00", 32), 6, make([]byte, 32))
+	_, named = opening.Holding(unnamed)
+	require.False(t, named)
+	// A machine that kept it reads the same.
+	kept, err := ReadDealing(raw)
+	require.NoError(t, err)
+	require.Equal(t, holds, kept.Holds)
+	// What it says is under its signature: with another sharing in its
+	// place it is nobody's statement, and shows nothing of the dealer.
+	_, err = ParseDealing(bytes.Replace(raw, []byte(made), []byte(strings.Repeat("ef", 32)), 1), x.dealing(2))
+	require.Error(t, err)
+	require.NotErrorIs(t, err, ErrDealerFault)
+
+	// A dealer that holds nothing by a re-dealing names nothing: its opening
+	// is the dealing of no generation, with no word of what it holds.
+	bare, err := two.maker().Open(x.r, x.offers(2), nil, at)
+	require.NoError(t, err)
+	require.NotContains(t, string(bare), `"holds"`)
+	plain, err := ParseDealing(bare, x.dealing(2))
+	require.NoError(t, err)
+	require.Empty(t, plain.Holds)
+	require.Empty(t, plain.Generations)
+	// A dealer opens a re-dealing once, whatever each opening says it holds.
+	require.ErrorIs(t, x.dealing(2).Twice(raw, bare), ErrDealerFault)
+
+	// What no opening says: a Maker makes none of these, and one that its
+	// dealer signed all the same shows the dealer wrong by itself.
+	head := Head{Schema: DealingSchema, PolicySerial: serial, PolicySHA256: x.policy, From: two.id, SigningKey: KeyDigest(two.key.Public()), Place: 2, At: at}
+	many := make([]Holding, MaxGenerations+1)
+	for i := range many {
+		many[i] = Holding{KeyID: bundle.NewKeyID("sha256:"+strings.Repeat("00", 32), uint64(10+i), make([]byte, 32)), Sharing: made}
+	}
+	for name, c := range map[string]struct {
+		holds []Holding
+		says  string
+	}{
+		"the newest generation first":              {[]Holding{holds[1], holds[0]}, "are in order, oldest first, each once"},
+		"a generation twice":                       {[]Holding{holds[0], holds[0]}, "are in order, oldest first, each once"},
+		"what is no genome key":                    {[]Holding{{KeyID: "a-key", Sharing: made}}, "which is no genome key, or names no sharing of it"},
+		"what is no sharing":                       {[]Holding{{KeyID: x.kids[0], Sharing: "the sentinel's"}}, "which is no genome key, or names no sharing of it"},
+		"more generations than a re-dealing deals": {many, "at most 64"},
+	} {
+		_, err := two.maker().Open(x.r, x.offers(2), c.holds, at)
+		require.ErrorContains(t, err, c.says, name)
+		_, err = ParseDealing(unruly(t, &Dealing{Head: head, Redealing: x.r, Offers: x.offers(2), Holds: c.holds, Generations: []GenerationDealing{}}, two), x.dealing(2))
+		require.ErrorContains(t, err, c.says, name)
+		require.ErrorIs(t, err, ErrDealerFault, name)
+	}
+	// Only an opening says it.
+	_, err = ParseDealing(unruly(t, &Dealing{Head: head, Redealing: x.r, Offers: x.offers(2), Holds: holds, Generations: gens}, two), x.dealing(2))
+	require.ErrorContains(t, err, "a dealing that deals a generation says nothing of what its dealer holds")
+	require.ErrorIs(t, err, ErrDealerFault)
+
+	// A dealing held to its dealer's opening. The rig's dealings deal each
+	// generation by the sharing the rig split it into: the first is not the
+	// sharing the opening names for it, the second is.
+	dealt := func(m *machine, place uint32, gens []GenerationDealing) Dealing {
+		raw, err := m.maker().Deal(x.r, x.offers(place), gens, at)
+		require.NoError(t, err)
+		d, err := ParseDealing(raw, x.dealing(place))
+		require.NoError(t, err)
+		return d
+	}
+	both := dealt(two, 2, gens)
+	err = Opened(opening, both)
+	require.ErrorIs(t, err, ErrDealerFault)
+	require.ErrorContains(t, err, "custodian-2 says in its opening that it holds "+x.kids[0]+" by the sharing "+made[:12]+", and deals the sharing "+x.old[0].ID()[:12]+" of it")
+	require.NoError(t, Opened(opening, dealt(two, 2, gens[1:])), "the generation dealt by the sharing its opening names")
+	require.NoError(t, Opened(plain, both), "an opening that names nothing says nothing of a dealing")
+	// What is no opening and its dealing shows nothing.
+	gens3, _ := x.dealt(3)
+	require.ErrorContains(t, Opened(opening, dealt(x.members[3], 3, gens3)), "the opening and the dealing are not of one dealer in one re-dealing")
+	next := x.r
+	next.Rank, next.To = 2, []Seat{{1, "reserve-2"}, {2, "custodian-2"}, {3, "custodian-3"}}
+	elsewhere := both
+	elsewhere.Redealing = next
+	require.ErrorContains(t, Opened(opening, elsewhere), "the opening and the dealing are not of one dealer in one re-dealing")
+	another := both
+	another.Place = 3
+	require.ErrorContains(t, Opened(opening, another), "the opening and the dealing are not of one dealer in one re-dealing")
+	renamed := both
+	renamed.From = "custodian-3"
+	require.ErrorContains(t, Opened(opening, renamed), "the opening and the dealing are not of one dealer in one re-dealing")
+	require.ErrorContains(t, Opened(both, both), "what is given for an opening deals a generation")
+}
