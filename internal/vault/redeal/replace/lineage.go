@@ -18,9 +18,8 @@ import (
 //
 // The operator's policy names the custodians and, in the operator's order,
 // the machines of the reserve. When a custodian is replaced nobody signs a
-// new policy: what says that the set changed is the re-dealing that stands
-// — the acceptances of its dealers' openings by every member of the new
-// set. So the set in force is the policy's custodians, and then every
+// new policy: what says that the set changed is the re-dealing that stands.
+// So the set in force is the policy's custodians, and then every
 // re-dealing that came to stand since, each of the set the one before it
 // left: a lineage. The standby that is given a share, the sentinel that
 // deals the next generation, and a custodian that was no member of a
@@ -29,6 +28,17 @@ import (
 // then. The new sharing of a generation is held to the lineage likewise: by
 // its certificate in the re-dealing that made it, and to the sharing it
 // replaces, whose key it shares.
+//
+// That a re-dealing stands is not shown by the acceptances of its openings.
+// An acceptance binds nobody: a custodian that stays accepts the openings
+// of every re-dealing of the set it is dealt in — to the first machine of
+// the reserve, and to the second when the first is slow to answer — and at
+// most one of them comes to stand for any member (internal/vault/redeal).
+// Which one, each member says for itself, in its record that it put the
+// certificate of the openings in force (statement.InForce). A step of a
+// lineage carries such records of as many members of the new set as the
+// policy's threshold: fewer custodians than can give a key cannot show
+// whoever was no part of a re-dealing a set that never came to be.
 
 // LineageSchema is the schema of a lineage.
 const LineageSchema = "vault-genome/custody-lineage/v1"
@@ -37,12 +47,14 @@ const LineageSchema = "vault-genome/custody-lineage/v1"
 // changes as often as the policy's reserve has machines.
 const MaxSteps = keyshare.MaxShares
 
-// Step is one re-dealing that stands: the re-dealing, and the acceptances
-// of its openings by every member of the new set, in the order of their
-// places, each as it came.
+// Step is one re-dealing that stands: the re-dealing; the acceptances of
+// its openings by every member of the new set, in the order of their
+// places; and the records of members of the new set that it stands for
+// them — each as it came.
 type Step struct {
 	Redealing   statement.Redealing `json:"redealing"`
 	Acceptances [][]byte            `json:"acceptances"`
+	Stands      [][]byte            `json:"stands"`
 }
 
 // Lineage is how the set in force came to be: the re-dealings that stand,
@@ -57,6 +69,9 @@ type Lineage struct {
 type Named struct {
 	PolicySerial uint64
 	PolicySHA256 string
+	// Threshold is the policy's: as many members of a new set say that a
+	// re-dealing stands for them, before it is a step of the lineage.
+	Threshold int
 	// Custodians are the custodians the policy names, in their places, and
 	// Reserve the machines of its reserve in the operator's order, each by
 	// its signing key ID.
@@ -136,6 +151,8 @@ func (n Named) Set(l Lineage) ([]statement.Seat, error) {
 // walk is Set, with the rank the last replacement of the lineage went to.
 func (n Named) walk(l Lineage) ([]statement.Seat, uint32, error) {
 	switch {
+	case n.Threshold < keyshare.MinThreshold:
+		return nil, 0, fmt.Errorf("replace: a lineage is held to the policy's threshold, and none of at least %d was given", keyshare.MinThreshold)
 	case l.Schema != LineageSchema:
 		return nil, 0, fmt.Errorf("replace: a lineage of schema %q; this is %q", l.Schema, LineageSchema)
 	case len(l.Steps) > MaxSteps:
@@ -150,10 +167,13 @@ func (n Named) walk(l Lineage) ([]statement.Seat, uint32, error) {
 		if err != nil {
 			return nil, 0, fmt.Errorf("replace: re-dealing %d of the lineage: %w", i+1, err)
 		}
-		// That a re-dealing stands is the certificate of its openings: the
-		// one that names no generation.
+		// A re-dealing stands on the certificate of its openings: the one
+		// that names no generation.
 		if len(acceptances[0].Generations) != 0 {
 			return nil, 0, fmt.Errorf("replace: re-dealing %d of the lineage: the acceptances are of generations, and not of the openings by which a re-dealing stands", i+1)
+		}
+		if err := n.stands(s.Redealing, acceptances[0].Says(), s.Stands); err != nil {
+			return nil, 0, fmt.Errorf("replace: re-dealing %d of the lineage: %w", i+1, err)
 		}
 		set = slices.Clone(s.Redealing.To)
 		if s.Redealing.Rank > 0 {
@@ -161,6 +181,38 @@ func (n Named) walk(l Lineage) ([]statement.Seat, uint32, error) {
 		}
 	}
 	return set, rank, nil
+}
+
+// stands holds the records given that a re-dealing stands: each a member of
+// the new set's own record that it put the certificate of the openings in
+// force, under its signature and its TEE's report. As many members as the
+// policy's threshold say so, or the re-dealing is no step.
+func (n Named) stands(r statement.Redealing, says string, raws [][]byte) error {
+	stood := map[uint32]bool{}
+	for _, raw := range raws {
+		at, err := place("a record that the re-dealing stands", raw, statement.MaxBytes)
+		if err != nil {
+			return err
+		}
+		if at < 1 || int(at) > len(r.To) {
+			return fmt.Errorf("replace: a record that the re-dealing stands names the place %d; the new set has %d", at, len(r.To))
+		}
+		// The machine in that place is one the policy names: the certificate
+		// of the openings has an acceptance of it.
+		check, _ := n.Machine(r.To[at-1].ID, at)
+		f, err := statement.ParseInForce(raw, statement.RedealingCheck{Check: check, Redealing: r})
+		if err != nil {
+			return fmt.Errorf("replace: the record of the member in place %d that the re-dealing stands: %w", at, err)
+		}
+		if f.Says != says {
+			return fmt.Errorf("replace: the record of the member in place %d is of another certificate than that of the openings", at)
+		}
+		stood[at] = true
+	}
+	if len(stood) < n.Threshold {
+		return fmt.Errorf("replace: %d members of the new set record that the re-dealing stands for them; fewer than the policy's threshold of %d show it to nobody", len(stood), n.Threshold)
+	}
+	return nil
 }
 
 // Sharing holds the certificate of a generation's new sharing to a lineage:
@@ -197,9 +249,12 @@ func (n Named) Sharing(l Lineage, step int, raws [][]byte, keyID string, old key
 }
 
 // Standing returns the step this re-dealing is in a lineage, once it
-// stands for this machine: the re-dealing, and the acceptances of the
-// openings by every member of the new set as this machine keeps them. Any
-// member can give it; whoever is given it holds it to the policy (Named).
+// stands for this machine: the re-dealing, the acceptances of the openings
+// by every member of the new set as this machine keeps them, and the
+// records that it stands — this machine's own, and those of the other
+// members that it keeps. Any member can give it; whoever is given it holds
+// it to the policy (Named), and takes it once as many members as the
+// policy's threshold say that it stands for them.
 func (m Member) Standing() (Step, error) {
 	_, parts, rank, err := m.family()
 	if err != nil {
@@ -212,6 +267,9 @@ func (m Member) Standing() (Step, error) {
 	s := Step{Redealing: m.Redealing}
 	for _, seat := range m.Redealing.To {
 		s.Acceptances = append(s.Acceptances, p.said[seat.Place][p.agreed].Raw)
+		if f, ok := p.forced[seat.Place][p.agreed]; ok {
+			s.Stands = append(s.Stands, f.Raw)
+		}
 	}
 	return s, nil
 }

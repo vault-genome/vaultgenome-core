@@ -105,9 +105,9 @@ func (x *rig) more(n int) {
 
 // replaced has the two custodians open the re-dealing and deal every
 // generation of the rig, every member take what the others dealt, join,
-// accept, hear the others, and have the re-dealing stand: all by the acts
-// of the machines, and none made by hand. It returns each member's
-// acceptances.
+// accept, hear the others, have the re-dealing stand, and take the others'
+// records that it stands for them: all by the acts of the machines, and
+// none made by hand. It returns each member's acceptances.
 func (x *rig) replaced(p map[uint32]*party) map[uint32][][]byte {
 	x.t.Helper()
 	dealt := map[uint32][][]byte{}
@@ -128,10 +128,22 @@ func (x *rig) replaced(p map[uint32]*party) map[uint32][][]byte {
 	}
 	accepted := x.accepts(p)
 	x.hears(p, accepted)
+	stood := map[uint32][][]byte{}
 	for place := uint32(1); place <= 3; place++ {
 		records, err := p[place].member().Stand()
 		require.NoError(x.t, err)
 		require.Len(x.t, records, len(accepted[place]), "that the re-dealing stands, and a record for each set of dealings")
+		stood[place] = records
+	}
+	for place := uint32(1); place <= 3; place++ {
+		for from, records := range stood {
+			if from == place {
+				continue
+			}
+			for _, raw := range records {
+				require.NoError(x.t, p[place].member().InForce(raw))
+			}
+		}
 	}
 	return accepted
 }

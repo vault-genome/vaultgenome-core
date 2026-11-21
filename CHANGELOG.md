@@ -484,8 +484,15 @@ given release can still open.
   signs a new policy: what says that the set changed is the re-dealing
   that stands. A `Lineage` is the re-dealings that have come to stand
   since the policy, each with the acceptances of its openings by every
-  member of its new set (`Member.Standing` gives a machine's step of
-  it). `Named.Set` holds a lineage to the policy as whoever was no part
+  member of its new set and with the records, by as many of those
+  members as the policy's threshold, that it stands for them
+  (`Member.Standing` gives a machine's step of it, with its own record
+  and those of the other members that it keeps). The acceptances alone
+  show nothing: an acceptance binds nobody, a custodian that stays
+  accepts the openings of every re-dealing of its set, and at most one
+  of them comes to stand — so two re-dealings of one set, to the first
+  machine of the reserve and to the second, would each have passed for
+  the one that stands. `Named.Set` holds a lineage to the policy as whoever was no part
   of its re-dealings does — the standby that is given a share, the
   sentinel that deals the next generation, a custodian that was no
   member — and returns the set it ends in: each re-dealing is under this
@@ -499,8 +506,8 @@ given release can still open.
   key, or it is none. A renewal — every custodian deals, the set stays —
   is a step that changes no place and takes no machine of the reserve;
   it runs in the tests by the acts that run a replacement, and any two
-  of the renewed shares give each key. Thirty rules of the code have each
-  a break that a test catches. Nothing calls these acts yet.
+  of the renewed shares give each key. Forty-three rules of the code
+  have each a break that a test catches. Nothing calls these acts yet.
 - **The share a replacement replaces is destroyed when its generation is
   in force, and one replacement follows another** (ADR 0042, decision 8,
   *More than one re-dealing of a set* and *What it gives*; step 11;

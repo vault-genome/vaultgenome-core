@@ -672,10 +672,18 @@ published work this record names where it uses it.
    by every member of its new set, and a replacement with the machine
    the policy's reserve has at its rank in the one place that changes,
    the reserve gone through in the operator's order. Nobody signs a new
-   policy for it. Any member of a set gives the lineage; whoever is
-   given it — the sentinel, the standby, a custodian that was no part of
-   a re-dealing — holds it to the policy the same way, and takes the
-   machine that came in for a custodian only then. The new sharing of a
+   policy for it. That a re-dealing came to stand, its acceptances do
+   not show: an acceptance binds nobody, a custodian that stays accepts
+   the openings of every re-dealing of the set it is dealt in, and at
+   most one of them stands (decision 8). Which one, each member says for
+   itself, in its record that it put that certificate in force; a step
+   of the lineage carries such records of as many members of the new
+   set as the policy's threshold. Fewer custodians than can give a key
+   do not show anybody a set that never came to be. Any member of a set
+   gives the lineage; whoever is given it — the sentinel, the standby, a
+   custodian that was no part of a re-dealing — holds it to the policy
+   the same way, and takes the machine that came in for a custodian only
+   then. The new sharing of a
    generation is held to the lineage likewise: by its certificate in the
    re-dealing that made it, and as a sharing of the key that the sharing
    before it shared.
@@ -1227,6 +1235,16 @@ Where it does not rest on a standard, said plainly:
   — a sentinel started on a standby from its parent (ADR 0041) — is
   held to the same: a custodian cannot tell the two apart, and is not
   asked to.
+- **A set is renewed once.** A re-dealing is named by its policy, the
+  set whose shares are dealt anew, the set they are dealt to, and its
+  rank in the reserve. A replacement never has the name of an earlier
+  one: the set changes with each, and the reserve is gone through one
+  way. A renewal, which leaves the set, has one name for a set: under a
+  policy a set renews its shares once, and a replacement that was begun
+  beside a renewal and overtaken by it is not begun again — the next
+  machine of the reserve is taken. Renewing on a schedule needs a
+  re-dealing to name the one it follows. That is not built, and nothing
+  here starts a renewal: the policy has no word for when.
 - **The key of a replaced share waits for the sentinel, and after a
   failover it stays.** A custodian destroys what opens a share that a
   re-dealing replaced when its copy of the outbox shows everything the

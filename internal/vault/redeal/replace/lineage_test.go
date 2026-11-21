@@ -33,7 +33,7 @@ func (x *rig) named(reserve []string, more ...*machine) Named {
 	for _, m := range more {
 		known[m.id] = m
 	}
-	return Named{PolicySerial: serial, PolicySHA256: x.policy, Reserve: reserve,
+	return Named{PolicySerial: serial, PolicySHA256: x.policy, Threshold: 2, Reserve: reserve,
 		Custodians: []statement.Seat{{Place: 1, ID: "custodian-1"}, {Place: 2, ID: "custodian-2"}, {Place: 3, ID: "custodian-3"}},
 		Machine: func(id string, place uint32) (statement.Check, bool) {
 			m, ok := known[id]
@@ -72,6 +72,14 @@ func TestLineage_TheSetInForceAsWhoeverWasNoPartOfItHoldsIt(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, x.r, step.Redealing)
 	require.Len(t, step.Acceptances, 3)
+	// With it, the records that it stands: its own, and those of the other
+	// members that it keeps, in the order of their places.
+	require.Len(t, step.Stands, 3)
+	for i, raw := range step.Stands {
+		at, err := place("a record", raw, statement.MaxBytes)
+		require.NoError(t, err)
+		require.Equal(t, uint32(i+1), at)
+	}
 	for place := uint32(2); place <= 3; place++ {
 		theirs, err := p[place].member().Standing()
 		require.NoError(t, err)
@@ -151,13 +159,28 @@ func TestLineage_WhatShowsNoSet(t *testing.T) {
 	accepted := x.replaced(p)
 	step, err := p[1].member().Standing()
 	require.NoError(t, err)
+	require.Len(t, step.Stands, 3)
 	policy := x.named([]string{"reserve-1", "reserve-2"})
 	change := func(with func(s *Step)) Lineage {
-		s := Step{Redealing: step.Redealing, Acceptances: slices.Clone(step.Acceptances)}
+		s := Step{Redealing: step.Redealing, Acceptances: slices.Clone(step.Acceptances), Stands: slices.Clone(step.Stands)}
 		s.Redealing.From, s.Redealing.To = slices.Clone(step.Redealing.From), slices.Clone(step.Redealing.To)
 		with(&s)
 		return lineage(s)
 	}
+	// placed has a statement say it is of another place.
+	placed := func(raw []byte, place int) []byte {
+		var s map[string]any
+		require.NoError(t, json.Unmarshal(raw, &s))
+		s["place"] = place
+		out, err := json.Marshal(s)
+		require.NoError(t, err)
+		return out
+	}
+	// The record of a member that a generation is in force: its second.
+	records, err := p[2].member().Stand()
+	require.NoError(t, err)
+	require.Len(t, records, 2)
+	require.Equal(t, step.Stands[1], records[0])
 	unsigned := func(raw []byte) []byte {
 		var s map[string]any
 		require.NoError(t, json.Unmarshal(raw, &s))
@@ -184,12 +207,22 @@ func TestLineage_WhatShowsNoSet(t *testing.T) {
 		"of another set than the policy's":       {policy, change(func(s *Step) { s.Redealing.From[1].ID, s.Redealing.To[1].ID = "custodian-9", "custodian-9" }), "of another set than the one in force before it"},
 		"a machine the reserve has not there":    {x.named([]string{"reserve-2", "reserve-1"}), lineage(step), "is not the machine the policy's reserve has there"},
 		"a rank past the reserve":                {x.named(nil), lineage(step), "is not the machine the policy's reserve has there"},
-		"a machine the policy does not name":     {Named{PolicySerial: serial, PolicySHA256: x.policy, Custodians: policy.Custodians, Reserve: policy.Reserve}, lineage(step), "the policy names no machine"},
+		"a machine the policy does not name":     {Named{PolicySerial: serial, PolicySHA256: x.policy, Threshold: 2, Custodians: policy.Custodians, Reserve: policy.Reserve}, lineage(step), "the policy names no machine"},
 		"two of the three acceptances":           {policy, change(func(s *Step) { s.Acceptances = s.Acceptances[:2] }), "a certificate is the acceptances of all 3 members"},
 		"the acceptances in another order":       {policy, change(func(s *Step) { s.Acceptances[0], s.Acceptances[1] = s.Acceptances[1], s.Acceptances[0] }), "the acceptance of the member in place 1"},
 		"an acceptance under no signature":       {policy, change(func(s *Step) { s.Acceptances[2] = unsigned(s.Acceptances[2]) }), "the acceptance of the member in place 3"},
 		"the acceptances of generations":         {policy, change(func(s *Step) { s.Acceptances = [][]byte{accepted[1][1], accepted[2][1], accepted[3][1]} }), "and not of the openings by which a re-dealing stands"},
 		"one acceptance of generations among it": {policy, change(func(s *Step) { s.Acceptances[1] = generations }), "the acceptance of the member in place 2"},
+		"no record that it stands":               {policy, change(func(s *Step) { s.Stands = nil }), "0 members of the new set record that the re-dealing stands for them; fewer than the policy's threshold of 2"},
+		"one member's record that it stands":     {policy, change(func(s *Step) { s.Stands = s.Stands[2:] }), "1 members of the new set record that the re-dealing stands for them"},
+		"one member's record, twice":             {policy, change(func(s *Step) { s.Stands = [][]byte{s.Stands[0], s.Stands[0]} }), "1 members of the new set record that the re-dealing stands for them"},
+		"a record under no signature":            {policy, change(func(s *Step) { s.Stands[1] = unsigned(s.Stands[1]) }), "the record of the member in place 2 that the re-dealing stands"},
+		"a record under another member's place":  {policy, change(func(s *Step) { s.Stands[0] = placed(s.Stands[0], 3) }), "the record of the member in place 3 that the re-dealing stands"},
+		"a record of a place the set has not":    {policy, change(func(s *Step) { s.Stands[0] = placed(s.Stands[0], 4) }), "names the place 4; the new set has 3"},
+		"a record of no place":                   {policy, change(func(s *Step) { s.Stands[0] = placed(s.Stands[0], 0) }), "names the place 0; the new set has 3"},
+		"a record that is no statement":          {policy, change(func(s *Step) { s.Stands[0] = []byte("{") }), "a record that the re-dealing stands"},
+		"a record that a generation is in force": {policy, change(func(s *Step) { s.Stands = [][]byte{s.Stands[0], records[1]} }), "the record of the member in place 2 is of another certificate than that of the openings"},
+		"an acceptance in a record's place":      {policy, change(func(s *Step) { s.Stands[1] = s.Acceptances[1] }), "the record of the member in place 2 that the re-dealing stands"},
 	} {
 		_, err := c.policy.Set(c.lineage)
 		require.ErrorContains(t, err, c.want, name)
@@ -406,7 +439,33 @@ func TestLineage_TheReDealingsOfOneSet(t *testing.T) {
 // stands makes by hand the step a re-dealing is in a lineage: every member
 // of its new set signs that it accepts the openings of its dealers, which
 // are named here and no more.
-func stands(t *testing.T, r statement.Redealing, by map[string]*machine, at time.Time) Step {
+func stands(t *testing.T, r statement.Redealing, by map[string]*machine, at time.Time, for_ ...uint32) Step {
+	t.Helper()
+	s := accepts(t, r, by, at)
+	var (
+		refs []statement.AcceptanceRef
+		says string
+	)
+	for i, raw := range s.Acceptances {
+		a := accepted1(t, raw)
+		refs, says = append(refs, statement.AcceptanceRef{Place: uint32(i + 1), SHA256: statement.Digest(raw)}), a.Says()
+	}
+	for _, seat := range r.To {
+		if len(for_) > 0 && !slices.Contains(for_, seat.Place) {
+			continue
+		}
+		m := by[seat.ID]
+		raw, err := statement.Maker{Place: seat.Place, Key: m.key.Public(), Sign: m.key.Sign, Producer: m.chip, Kind: tee.ProviderSimulated}.PutInForce(r, says, refs, at)
+		require.NoError(t, err)
+		s.Stands = append(s.Stands, raw)
+	}
+	return s
+}
+
+// accepts signs, by hand, the acceptances of a re-dealing's openings by
+// every member of its new set, and nothing more: nobody has said that the
+// re-dealing stands.
+func accepts(t *testing.T, r statement.Redealing, by map[string]*machine, at time.Time) Step {
 	t.Helper()
 	var refs []statement.DealingRef
 	for _, dealer := range r.Dealers() {
@@ -420,6 +479,56 @@ func stands(t *testing.T, r statement.Redealing, by map[string]*machine, at time
 		s.Acceptances = append(s.Acceptances, raw)
 	}
 	return s
+}
+
+// An acceptance binds nobody. Two re-dealings of the policy's set, to the
+// first machine of the reserve and to the second: every member of each new
+// set has accepted its openings — a custodian that stays accepts those of
+// both — and at most one of the two comes to stand. So the acceptances
+// alone show whoever was no part of them neither set. The members' own
+// records that a re-dealing stands for them do: of as many of them as the
+// policy's threshold.
+func TestLineage_AnAcceptanceShowsNoReDealingThatStands(t *testing.T) {
+	x := newRig(t)
+	first, second := x.r, x.r
+	second.To = slices.Clone(x.r.To)
+	second.To[0].ID, second.Rank = "reserve-2", 2
+	require.NoError(t, second.Validate())
+	other := newMachine(t, "reserve-2", 1)
+	by := map[string]*machine{other.id: other}
+	for _, m := range x.machines {
+		by[m.id] = m
+	}
+	policy := x.named([]string{"reserve-1", "reserve-2"}, other)
+	now := x.clock.Now()
+	for _, r := range []statement.Redealing{first, second} {
+		_, err := policy.Set(lineage(accepts(t, r, by, now)))
+		require.ErrorContains(t, err, "0 members of the new set record that the re-dealing stands for them; fewer than the policy's threshold of 2 show it to nobody")
+		// One member's word is one custodian's, and not enough.
+		_, err = policy.Set(lineage(stands(t, r, by, now, 3)))
+		require.ErrorContains(t, err, "1 members of the new set record that the re-dealing stands for them")
+	}
+	// The second came to stand: the two custodians that stay say so, and the
+	// machine that came in has not been heard from since.
+	set, err := policy.Set(lineage(stands(t, second, by, now, 2, 3)))
+	require.NoError(t, err)
+	require.Equal(t, second.To, set)
+	// A policy of three of three is shown a set by all three.
+	strict := policy
+	strict.Threshold = 3
+	_, err = strict.Set(lineage(stands(t, second, by, now, 2, 3)))
+	require.ErrorContains(t, err, "2 members of the new set record that the re-dealing stands for them; fewer than the policy's threshold of 3")
+	_, err = strict.Set(lineage(stands(t, second, by, now)))
+	require.NoError(t, err)
+	// And a lineage is held to no policy that gives no threshold.
+	for _, none := range []int{0, 1} {
+		loose := policy
+		loose.Threshold = none
+		_, err = loose.Set(lineage(stands(t, second, by, now)))
+		require.ErrorContains(t, err, "a lineage is held to the policy's threshold, and none of at least 2 was given")
+		_, err = loose.Set(lineage())
+		require.ErrorContains(t, err, "a lineage is held to the policy's threshold")
+	}
 }
 
 // A renewal takes no machine of the reserve, and does not turn the reserve
