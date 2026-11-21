@@ -70,7 +70,8 @@ type StoodPayload struct {
 // GoneSharePayload is the JSON payload of a KindKeyShareDestroyed audit
 // event of a re-dealing: this machine's share of a generation's new
 // sharing in one re-dealing, destroyed because the generation is in force
-// in another.
+// in another — another of the same set, or one of the set that this
+// sharing was dealt to, which replaces it.
 type GoneSharePayload struct {
 	PolicySerial uint64 `json:"policy_serial"`
 	PolicySHA256 string `json:"policy_sha256"`
@@ -441,7 +442,9 @@ func (m Member) force(p *part, says string) error {
 // stands for it yet, and behind another dealer when it has opened a later
 // one. And, once it stands, the machine puts in force every generation it
 // holds the acceptances of every member for: its shares of that generation
-// in the other re-dealings of the set are destroyed then.
+// in the other re-dealings of the set are destroyed then, and so is its
+// share of the sharing replaced, where that is one it keeps of an earlier
+// re-dealing (Earlier).
 //
 // Each of these is a record this machine signs, keeps and puts on the log
 // (CUSTODY_SET_CHANGED) before anything is destroyed for it. Stand returns
@@ -519,7 +522,15 @@ func (m Member) settle() ([][]byte, error) {
 					if r == rank {
 						continue
 					}
-					if err := m.gone(parts[r], g); err != nil {
+					if err := m.gone(parts[r].kept, g, "", "the generation is in force in another re-dealing of the set"); err != nil {
+						return nil, err
+					}
+				}
+				// And the share of the sharing replaced, where it is one this
+				// machine keeps of an earlier re-dealing: the one by which the
+				// set that held it came to hold it.
+				for _, earlier := range m.Earlier {
+					if err := m.gone(earlier, g, g.Sharing, "the sharing is replaced: the generation is in force in a re-dealing of the set that held it"); err != nil {
 						return nil, err
 					}
 				}
@@ -556,23 +567,25 @@ func (m Member) stood(own accepted, record told) error {
 }
 
 // gone destroys this machine's share of a generation in another re-dealing
-// of the set, the generation being in force in this one: the destruction
-// is on the log first, once.
-func (m Member) gone(o *part, g statement.AcceptedGeneration) error {
-	held, err := o.kept.Shares()
+// that it keeps, the generation being in force in this one — the share of
+// the sharing named, or of whichever sharing it holds there when none is:
+// the destruction is on the log first, once.
+func (m Member) gone(o *kept.Redealing, g statement.AcceptedGeneration, sharing, reason string) error {
+	held, err := o.Shares()
 	if err != nil {
 		return err
 	}
+	in := o.Redealing()
 	for _, s := range held {
-		if s.KeyID != g.KeyID || !s.DestroyedAt.IsZero() {
+		if s.KeyID != g.KeyID || !s.DestroyedAt.IsZero() || (sharing != "" && s.Sharing != sharing) {
 			continue
 		}
 		// The time of the destruction is the one on the log: when a restart
 		// fell between the record and the destruction, that of the record.
 		at := m.Clock.Now().UTC()
 		n, _ := bundle.GenerationOf(g.KeyID)
-		p := GoneSharePayload{PolicySerial: o.r.PolicySerial, PolicySHA256: o.r.PolicySHA256, Index: m.Place, Redealing: o.r.ID(), InForce: m.Redealing.ID(),
-			Generation: n, KeyID: g.KeyID, Sharing: s.Sharing, Reason: "the generation is in force in another re-dealing of the set", DestroyedAt: at}
+		p := GoneSharePayload{PolicySerial: in.PolicySerial, PolicySHA256: in.PolicySHA256, Index: m.Place, Redealing: in.ID(), InForce: m.Redealing.ID(),
+			Generation: n, KeyID: g.KeyID, Sharing: s.Sharing, Reason: reason, DestroyedAt: at}
 		payload, err := json.Marshal(p)
 		if err != nil {
 			return err
@@ -590,7 +603,7 @@ func (m Member) gone(o *part, g statement.AcceptedGeneration) error {
 		if err != nil {
 			return err
 		}
-		if err := o.kept.DestroyShare(g.KeyID, at); err != nil {
+		if err := o.DestroyShare(g.KeyID, at); err != nil {
 			return err
 		}
 	}

@@ -400,6 +400,28 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **The share a replacement replaces is destroyed when its generation is
+  in force, and one replacement follows another** (ADR 0042, decision 8,
+  *More than one re-dealing of a set* and *What it gives*; step 11;
+  `internal/vault/redeal/replace`). A custodian that stayed through a
+  replacement holds its share of the new sharing where it keeps that
+  re-dealing. When a later replacement of the set puts the generation in
+  force, that share — of the sharing replaced, and of no other — is
+  destroyed: the destruction is on the audit log first
+  (`KEY_SHARE_DESTROYED`: the re-dealing whose share it was, and the one
+  in which the generation is in force), once, and is finished after a
+  restart that fell between. A share the sentinel dealt lies in an
+  envelope to a key of the custodian's and goes with that key, by the
+  custodian's keeper, as before. In the tests ten custodians are lost
+  one after another — whichever place they held, the machines that came
+  in before among them — and each is replaced by the next machine of the
+  reserve, while the sentinel seals new generations for the set in
+  force. After each replacement any two shares of the set in force give
+  every key, and what a custodian that stayed held of the sharing
+  replaced is destroyed where it was kept; after the last no machine of
+  the first set is a custodian, and nothing the first set held is a
+  share of anything in force. Eight rules of the code have each a break
+  that a test catches. Nothing calls these acts yet.
 - **What the machines of a re-dealing give each other, and a machine's
   turn** (ADR 0042, decision 8, *How the statements travel*; step 11;
   `internal/vault/redeal/replace`). A `Parcel` is one machine's own

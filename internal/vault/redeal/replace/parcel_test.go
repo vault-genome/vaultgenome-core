@@ -6,9 +6,11 @@ package replace
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	mrand "math/rand"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -16,6 +18,7 @@ import (
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/kept"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
 )
@@ -35,7 +38,11 @@ type wire struct {
 }
 
 func (x *rig) wire(p map[uint32]*party, seed int64, lost, forgets int) *wire {
-	return &wire{x: x, p: p, bids: map[uint32]map[uint32]Bid{2: {}, 3: {}}, rnd: mrand.New(mrand.NewSource(seed)), lost: lost, forgets: forgets}
+	w := &wire{x: x, p: p, bids: map[uint32]map[uint32]Bid{}, rnd: mrand.New(mrand.NewSource(seed)), lost: lost, forgets: forgets}
+	for _, dealer := range x.r.Dealers() {
+		w.bids[dealer.Place] = map[uint32]Bid{}
+	}
+	return w
 }
 
 func (w *wire) arrives() bool { return w.rnd.Intn(100) >= w.lost }
@@ -100,14 +107,137 @@ func (w *wire) round() map[uint32]Turned {
 }
 
 // done says whether the re-dealing stands for every machine with every
-// generation of the rig in force.
+// generation of the rig in force: each has, of this re-dealing, its record
+// that it stands and its record of the generations.
 func (w *wire) done() bool {
 	for place := uint32(1); place <= 3; place++ {
-		if len(w.p[place].stood()) != 2 {
+		n := 0
+		for _, s := range w.p[place].stood() {
+			if s.Redealing == w.x.r.ID() {
+				n++
+			}
+		}
+		if n != 2 {
 			return false
 		}
 	}
 	return true
+}
+
+// after is the replacement that follows this one, once it stands: of the
+// set now in force the custodian in a place is lost, and the n-th machine
+// of the reserve comes in there. What a custodian that stays deals then is
+// the share it holds of the sharing in force — the one this replacement
+// made, or the sentinel's for a generation sealed since —, read from where
+// the machine keeps it; and the machines that stay are the machines they
+// were, with what they keep and their logs.
+func (x *rig) after(p map[uint32]*party, lost uint32, n int) (*rig, map[uint32]*party) {
+	x.t.Helper()
+	y := *x
+	y.machines = maps.Clone(x.machines)
+	y.machines[lost] = newMachine(x.t, fmt.Sprintf("reserve-%d", n), lost)
+	y.r = statement.Redealing{PolicySerial: serial, PolicySHA256: x.policy, Rank: uint32(n), From: x.r.To, To: slices.Clone(x.r.To)}
+	y.r.To[lost-1] = statement.Seat{Place: lost, ID: y.machines[lost].id}
+	require.NoError(x.t, y.r.Validate())
+	y.old, y.shares = make([]keyshare.Commitments, len(x.kids)), make([]map[uint32]keyshare.Share, len(x.kids))
+	for g, keyID := range x.kids {
+		y.old[g], y.shares[g] = x.old[g], x.shares[g]
+		if _, in, err := p[1].member().Kept.Share(keyID); err == nil {
+			// In force by this replacement.
+			y.old[g], y.shares[g] = in, map[uint32]keyshare.Share{}
+			for place := uint32(1); place <= 3; place++ {
+				share, held, err := p[place].member().Kept.Share(keyID)
+				require.NoError(x.t, err)
+				require.Equal(x.t, in.ID(), held.ID())
+				y.shares[g][place] = share
+			}
+		} else {
+			require.ErrorIs(x.t, err, kept.ErrNoShare)
+		}
+	}
+	q := map[uint32]*party{lost: y.party(lost)}
+	for place := uint32(1); place <= 3; place++ {
+		if place != lost {
+			q[place] = &party{x: &y, place: place, box: p[place].box, earlier: []statement.Redealing{x.r}}
+		}
+	}
+	return &y, q
+}
+
+// One custodian after another is lost, ten of them, and each is replaced
+// by the next machine of the reserve — whichever place it held, the
+// machines that came in before among them. Meanwhile the sentinel seals new
+// generations and deals them to the set in force. After each replacement
+// any two shares of the set in force give every key, and a share of the
+// sharing replaced gives nothing with one of the new; after the last no
+// machine of the first set is a custodian, and what the first set held
+// opens nothing.
+func TestTurn_TenCustodiansAreLostOneAfterAnotherAndEachIsReplaced(t *testing.T) {
+	// Under the race detector, which finds nothing in one goroutine, three.
+	steps := 10
+	if raceDetector {
+		steps = 3
+	}
+	x := newRig(t)
+	p := x.parties()
+	first := slices.Clone(x.shares)
+	for n := 1; ; n++ {
+		w := x.wire(p, int64(100+n), 25, 10)
+		for rounds := 0; !w.done(); rounds++ {
+			require.Less(t, rounds, 300, "replacement %d did not come to stand", n)
+			x.clock.Step(time.Second)
+			for place, out := range w.round() {
+				require.False(t, out.Stopped || out.Elsewhere, "replacement %d, machine %d", n, place)
+			}
+		}
+		for g, keyID := range x.kids {
+			_, in, err := p[1].member().Kept.Share(keyID)
+			require.NoError(t, err)
+			require.Equal(t, x.old[g][0], in[0], "the same key")
+			x.gives(p, g, in)
+		}
+		// What a custodian that stayed held of the sharings replaced, by the
+		// replacement before this one, is destroyed: each destruction on its
+		// log, and the share gone from where it was kept.
+		for place := uint32(1); place <= 3; place++ {
+			for _, before := range p[place].earlier {
+				old, err := p[place].member().Earlier[0].Shares()
+				require.NoError(t, err)
+				require.NotEmpty(t, old)
+				for _, s := range old {
+					require.False(t, s.DestroyedAt.IsZero(), "replacement %d, machine %d: its share of %s in the replacement before", n, place, s.KeyID)
+				}
+				destroyed := 0
+				for _, gone := range p[place].gone() {
+					if gone.Redealing == before.ID() && gone.InForce == x.r.ID() {
+						destroyed++
+					}
+				}
+				require.Len(t, old, destroyed, "replacement %d, machine %d", n, place)
+			}
+		}
+		if n == steps {
+			break
+		}
+		// Every third time the sentinel has sealed a generation more, and
+		// dealt it to the set in force.
+		if n%3 == 0 {
+			x.more(1)
+		}
+		x, p = x.after(p, uint32(n%3+1), n+1)
+	}
+	for _, seat := range x.r.To {
+		require.Contains(t, seat.ID, "reserve-", "place %d", seat.Place)
+	}
+	// A share of the first sharing is none of the sharing in force.
+	for g := range first {
+		_, in, err := p[1].member().Kept.Share(x.kids[g])
+		require.NoError(t, err)
+		for place := uint32(1); place <= 3; place++ {
+			var bad *keyshare.BadShareError
+			require.ErrorAs(t, in.Check(first[g][place]), &bad)
+		}
+	}
 }
 
 // The three machines of a replacement give each other parcels, in whatever
@@ -410,4 +540,101 @@ func TestStand_AMachineWithAFaultFinishesWhatItPutInForce(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, out.Stopped)
 	require.Len(t, out.Parcel.InForce, 2)
+}
+
+// When a generation is in force by a replacement, a custodian that stayed
+// destroys its share of the sharing replaced, where it keeps that of the
+// replacement before: the destruction on its log first, once, and finished
+// after a restart that fell between. A share of another sharing of the
+// key, kept of some other re-dealing, is not this one's to destroy.
+func TestStand_TheShareOfTheSharingReplacedIsDestroyedAndNoOther(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes where the mode of a directory forbids it")
+	}
+	x := newRig(t)
+	p := x.parties()
+	x.replaced(p)
+	y, q := x.after(p, 2, 2)
+	// Custodian 3 keeps, of a re-dealing that is none of these, a share of
+	// the first sharing of a key: the one the sentinel dealt.
+	apart := x.r
+	apart.Rank = 9
+	apart.To = []statement.Seat{{Place: 1, ID: "reserve-9"}, {Place: 2, ID: "custodian-2"}, {Place: 3, ID: "custodian-3"}}
+	require.NoError(t, apart.Validate())
+	q[3].earlier = append(q[3].earlier, apart)
+	other := q[3].member().Earlier[1]
+	require.NoError(t, other.PutShare(x.kids[0], x.shares[0][3], x.old[0]))
+
+	// The second replacement, as far as the certificates.
+	dealt := map[uint32][][]byte{}
+	for _, dealer := range []uint32{1, 3} {
+		bids := q[dealer].bids(q)
+		opening, err := q[dealer].member().Open(bids)
+		require.NoError(t, err)
+		rest, err := q[dealer].member().Deal(bids, y.kids)
+		require.NoError(t, err)
+		dealt[dealer] = append([][]byte{opening}, rest...)
+	}
+	for place := uint32(1); place <= 3; place++ {
+		for _, dealer := range []uint32{1, 3} {
+			if dealer != place {
+				q[place].takes(dealt[dealer]...)
+			}
+		}
+	}
+	y.hears(q, y.accepts(q))
+	before := filepath.Join(q[3].dir, x.r.ID())
+	t.Cleanup(func() { _ = os.Chmod(before, 0o700) })
+
+	// The log takes no record of a destruction: nothing is destroyed.
+	q[3].refuses = audit_event.KindKeyShareDestroyed
+	_, err := q[3].member().Stand()
+	require.ErrorContains(t, err, "the audit log does not take the record")
+	held, err := q[3].member().Earlier[0].Shares()
+	require.NoError(t, err)
+	require.Len(t, held, 2)
+	for _, s := range held {
+		require.True(t, s.DestroyedAt.IsZero(), "the share of %s", s.KeyID)
+	}
+	require.Len(t, q[3].stood(), 4, "of the first replacement, and of this one: in force before anything is destroyed for it")
+	q[3].refuses = ""
+	// The store refuses the destruction: it is on the log, and the share is
+	// there still.
+	require.NoError(t, os.Chmod(before, 0o500))
+	x.clock.Step(time.Minute)
+	logged := x.clock.Now()
+	_, err = q[3].member().Stand()
+	require.ErrorContains(t, err, "destroy the share of "+x.kids[0])
+	require.Len(t, q[3].gone(), 1)
+	_, _, err = q[3].member().Earlier[0].Share(x.kids[0])
+	require.NoError(t, err)
+	require.NoError(t, os.Chmod(before, 0o700))
+	// It finishes: both shares of the replacement before are destroyed, each
+	// under the time its record has, and each recorded once.
+	x.clock.Step(time.Hour)
+	_, err = q[3].member().Stand()
+	require.NoError(t, err)
+	_, err = q[3].member().Stand()
+	require.NoError(t, err)
+	gone := q[3].gone()
+	require.Len(t, gone, 2)
+	held, err = q[3].member().Earlier[0].Shares()
+	require.NoError(t, err)
+	for g, s := range held {
+		require.False(t, s.DestroyedAt.IsZero())
+		require.Equal(t, GoneSharePayload{PolicySerial: serial, PolicySHA256: x.policy, Index: 3, Redealing: x.r.ID(), InForce: y.r.ID(),
+			Generation: uint64(4 + g), KeyID: x.kids[g], Sharing: s.Sharing, Reason: gone[g].Reason, DestroyedAt: gone[g].DestroyedAt}, gone[g])
+		require.Contains(t, gone[g].Reason, "the sharing is replaced")
+		require.Equal(t, y.old[g].ID(), s.Sharing, "the sharing this replacement replaces")
+	}
+	require.Equal(t, logged, gone[0].DestroyedAt, "the time of the record that the restart found")
+	require.Equal(t, logged, held[0].DestroyedAt)
+	// The share of the other sharing is where it was.
+	_, cm, err := other.Share(x.kids[0])
+	require.NoError(t, err)
+	require.Equal(t, x.old[0].ID(), cm.ID())
+	// The machine that came in by this replacement held nothing before.
+	_, err = q[2].member().Stand()
+	require.NoError(t, err)
+	require.Empty(t, q[2].gone())
 }

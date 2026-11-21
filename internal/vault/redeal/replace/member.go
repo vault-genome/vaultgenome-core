@@ -116,6 +116,13 @@ type Member struct {
 	// than one re-dealing (internal/vault/redeal) are of the set.
 	Kept   *kept.Redealing
 	Others []*kept.Redealing
+	// Earlier is what this machine keeps of the re-dealings by which the
+	// set whose shares are dealt anew came to hold them: where a share this
+	// re-dealing replaces is one of those, it is destroyed when its
+	// generation is in force here (stand.go). A share that the sentinel
+	// dealt is in an envelope to a key of the custodian's, and goes with
+	// that key, by the custodian's keeper.
+	Earlier []*kept.Redealing
 	// Journal has act run with what is on the machine's audit log and with
 	// the way to append to it, as one: what act finds there and what it
 	// appends are of one moment. A fault is on the log once, however often

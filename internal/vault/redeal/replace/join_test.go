@@ -47,8 +47,10 @@ type party struct {
 	place uint32
 	*box
 	// knows are the other re-dealings of the set that the machine keeps
-	// something of.
-	knows []statement.Redealing
+	// something of, and earlier those by which the set came to hold what is
+	// dealt anew.
+	knows   []statement.Redealing
+	earlier []statement.Redealing
 	// mute has the machine's signing key refuse to sign.
 	mute bool
 	// sharing stands in the place of the rig's record of the sharings.
@@ -79,11 +81,16 @@ func (p *party) member() Member {
 	require.NoError(x.t, err)
 	k, err := store.Of(x.r)
 	require.NoError(x.t, err)
-	var others []*kept.Redealing
+	var others, earlier []*kept.Redealing
 	for _, r := range p.knows {
 		o, err := store.Of(r)
 		require.NoError(x.t, err)
 		others = append(others, o)
+	}
+	for _, r := range p.earlier {
+		o, err := store.Of(r)
+		require.NoError(x.t, err)
+		earlier = append(earlier, o)
 	}
 	maker := mc.maker()
 	if p.mute {
@@ -104,7 +111,7 @@ func (p *party) member() Member {
 	if p.holds != nil {
 		holds = p.holds
 	}
-	return Member{Redealing: x.r, Place: p.place, Threshold: 2, Suite: x.suite, Maker: maker, Machines: x.seats, Sharing: sharing, Held: holds, Rand: rand.Reader, Kept: k, Others: others, Clock: x.clock,
+	return Member{Redealing: x.r, Place: p.place, Threshold: 2, Suite: x.suite, Maker: maker, Machines: x.seats, Sharing: sharing, Held: holds, Rand: rand.Reader, Kept: k, Others: others, Earlier: earlier, Clock: x.clock,
 		Journal: func(act func(events []audit_event.AuditEvent, emit func(audit_event.Kind, []byte) error) error) error {
 			return act(p.log, func(kind audit_event.Kind, payload []byte) error {
 				if p.broken || kind == p.refuses {
@@ -186,7 +193,7 @@ func (p *party) copy() *party {
 		}
 		return os.WriteFile(filepath.Join(dst, rel), raw, 0o600)
 	}))
-	return &party{x: p.x, place: p.place, box: &box{dir: dst}, knows: p.knows}
+	return &party{x: p.x, place: p.place, box: &box{dir: dst}, knows: p.knows, earlier: p.earlier}
 }
 
 // takes has the machine take a dealing of another member, which it does.
