@@ -128,6 +128,27 @@ func TestWordIsTakenAsSaid(t *testing.T) {
 	if WordFile(2) != "custodian-2.word.json" {
 		t.Fatalf("word file %q", WordFile(2))
 	}
+	if got.InForce != "" {
+		t.Fatalf("a word of the policy's own set names the re-dealing %q", got.InForce)
+	}
+	// A word names the re-dealing its custodian's set in force came by,
+	// under the custodian's signature and its chip's report: another in its
+	// place is no word of the custodian's.
+	in := r.word()
+	in.InForce = strings.Repeat("c", 64)
+	raw := r.said(in)
+	got, _, err = ParseWord(raw, r.check)
+	must(t, err)
+	if got.InForce != in.InForce {
+		t.Fatalf("the word names the re-dealing %q; it was said with %q", got.InForce, in.InForce)
+	}
+	moved := bytes.Replace(raw, []byte(in.InForce), []byte(strings.Repeat("d", 64)), 1)
+	if bytes.Equal(moved, raw) {
+		t.Fatal("the re-dealing is not where the word says it")
+	}
+	if _, _, err := ParseWord(moved, r.check); err == nil {
+		t.Fatal("a word whose set in force was changed after it was signed is taken")
+	}
 }
 
 // A word may report a share it could not take.
@@ -186,23 +207,25 @@ func TestWordRefusals(t *testing.T) {
 		change func(*Word)
 		want   string
 	}{
-		"no policy":         {func(w *Word) { w.PolicySHA256 = "" }, "names the policy it is under"},
-		"no serial":         {func(w *Word) { w.PolicySerial = 0 }, "names the policy it is under"},
-		"no sentinel":       {func(w *Word) { w.Sentinel = "primary" }, "is not a sentinel key id"},
-		"no custodian":      {func(w *Word) { w.Custodian = "" }, "names its custodian"},
-		"a long custodian":  {func(w *Word) { w.Custodian = strings.Repeat("c", 129) }, "names its custodian"},
-		"index 0":           {func(w *Word) { w.Index = 0 }, "an index is 1 to 255"},
-		"index 256":         {func(w *Word) { w.Index = 256 }, "an index is 1 to 255"},
-		"no seq":            {func(w *Word) { w.Seq = 0 }, "seq and at required"},
-		"no time":           {func(w *Word) { w.At = time.Time{} }, "seq and at required"},
-		"held out of order": {func(w *Word) { w.Held[0], w.Held[1] = w.Held[1], w.Held[0] }, "in the order of their generations"},
-		"held twice":        {func(w *Word) { w.Held[1] = w.Held[0] }, "in the order of their generations"},
-		"another key's id":  {func(w *Word) { w.Held[1].KeyID = genomeKeyID(9) }, "as the key of generation 4"},
-		"not a key id":      {func(w *Word) { w.Held[1].KeyID = "key-4" }, "as the key of generation 4"},
-		"no sharing":        {func(w *Word) { w.Held[1].Sharing = "abc" }, "names no sharing for generation 4"},
-		"too many held":     {func(w *Word) { w.Held = make([]HeldShare, MaxWordHeld+1) }, "at most 64 and 8"},
-		"too many faults":   {func(w *Word) { w.Faults = make([]ShareFault, MaxWordFaults+1) }, "at most 64 and 8"},
-		"a fault no reason": {func(w *Word) { w.Faults = []ShareFault{{Generation: 5, KeyID: genomeKeyID(5)}} }, "a reason of 1 to 256 bytes"},
+		"no policy":        {func(w *Word) { w.PolicySHA256 = "" }, "names the policy it is under"},
+		"no serial":        {func(w *Word) { w.PolicySerial = 0 }, "names the policy it is under"},
+		"no sentinel":      {func(w *Word) { w.Sentinel = "primary" }, "is not a sentinel key id"},
+		"no custodian":     {func(w *Word) { w.Custodian = "" }, "names its custodian"},
+		"a long custodian": {func(w *Word) { w.Custodian = strings.Repeat("c", 129) }, "names its custodian"},
+		"index 0":          {func(w *Word) { w.Index = 0 }, "an index is 1 to 255"},
+		"index 256":        {func(w *Word) { w.Index = 256 }, "an index is 1 to 255"},
+		"no seq":           {func(w *Word) { w.Seq = 0 }, "seq and at required"},
+		"a set in force by what is no re-dealing's ID": {func(w *Word) { w.InForce = "re-dealing-1" }, "names the re-dealing its custodian's set in force came by"},
+		"a set in force by a short ID":                 {func(w *Word) { w.InForce = strings.Repeat("a", 63) }, "names the re-dealing its custodian's set in force came by"},
+		"no time":                                      {func(w *Word) { w.At = time.Time{} }, "seq and at required"},
+		"held out of order":                            {func(w *Word) { w.Held[0], w.Held[1] = w.Held[1], w.Held[0] }, "in the order of their generations"},
+		"held twice":                                   {func(w *Word) { w.Held[1] = w.Held[0] }, "in the order of their generations"},
+		"another key's id":                             {func(w *Word) { w.Held[1].KeyID = genomeKeyID(9) }, "as the key of generation 4"},
+		"not a key id":                                 {func(w *Word) { w.Held[1].KeyID = "key-4" }, "as the key of generation 4"},
+		"no sharing":                                   {func(w *Word) { w.Held[1].Sharing = "abc" }, "names no sharing for generation 4"},
+		"too many held":                                {func(w *Word) { w.Held = make([]HeldShare, MaxWordHeld+1) }, "at most 64 and 8"},
+		"too many faults":                              {func(w *Word) { w.Faults = make([]ShareFault, MaxWordFaults+1) }, "at most 64 and 8"},
+		"a fault no reason":                            {func(w *Word) { w.Faults = []ShareFault{{Generation: 5, KeyID: genomeKeyID(5)}} }, "a reason of 1 to 256 bytes"},
 		"a fault long reason": {func(w *Word) {
 			w.Faults = []ShareFault{{Generation: 5, KeyID: genomeKeyID(5), Reason: strings.Repeat("r", 257)}}
 		}, "a reason of 1 to 256 bytes"},

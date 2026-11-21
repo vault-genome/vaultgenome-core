@@ -62,6 +62,13 @@ type Word struct {
 	Custodian  string `json:"custodian"`
 	SigningKey string `json:"signing_key"`
 	Index      uint32 `json:"index"`
+	// InForce is the ID of the re-dealing by which the set of custodians in
+	// force for this custodian came to be, as its own log has it: the last
+	// of its lineage (ADR 0042, decision 9). Empty while that set is the one
+	// the policy names. A sentinel that does not know the re-dealing asks
+	// the custodian how its set came to be, and deals to that set once it
+	// has held what it is given to the policy.
+	InForce string `json:"in_force,omitempty"`
 	// Seq rises with every word of a custodian. The sentinel keeps the
 	// word with the highest: an older word put back changes nothing.
 	Seq uint64    `json:"seq"`
@@ -178,6 +185,8 @@ func (w Word) form() error {
 		return errors.New("sentinel: a word names its custodian and the key it is signed under")
 	case w.Index < 1 || w.Index > keyshare.MaxShares:
 		return fmt.Errorf("sentinel: a word of custodian index %d; an index is 1 to %d", w.Index, keyshare.MaxShares)
+	case w.InForce != "" && !hexDigestRE.MatchString(w.InForce):
+		return errors.New("sentinel: a word names the re-dealing its custodian's set in force came by, by its ID")
 	case w.Seq == 0 || w.At.IsZero():
 		return errors.New("sentinel: a word's seq and at required")
 	case len(w.Held) > MaxWordHeld || len(w.Faults) > MaxWordFaults:

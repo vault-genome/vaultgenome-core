@@ -125,6 +125,10 @@ func TestKeeper_OfTheMachineThatCameIn(t *testing.T) {
 	if w.Index != 3 || w.Custodian != "reserve-1" || !equalGenerations(heldGenerations(w), 0) || w.Held[0].Sharing != in0[3] || len(w.Faults) != 0 {
 		t.Fatalf("its word: %+v", w)
 	}
+	// Its word names the set in force for it by the re-dealing it came by.
+	if w.InForce != r.ID() {
+		t.Fatalf("the word of the machine that came in names the set in force by %q; the re-dealing is %s", w.InForce, r.ID())
+	}
 	if held, err := kn.Held(); err != nil || len(held) != 1 || held[0] != gen0.KeyID {
 		t.Fatalf("the generations it holds: %v, %v", held, err)
 	}
@@ -171,6 +175,9 @@ func TestKeeper_OfTheMachineThatCameIn(t *testing.T) {
 		if !equalGenerations(heldGenerations(w), 0, 1, 2) || w.Held[2].Sharing != gen1.Custody.Commitments.ID() || len(w.Faults) != 0 {
 			t.Fatalf("%s after a generation dealt to the new set: %+v, faults %+v", name, w.Held, w.Faults)
 		}
+		if w.InForce != r.ID() {
+			t.Fatalf("%s names the set in force by %q; the re-dealing that stands for it is %s", name, w.InForce, r.ID())
+		}
 	}
 	if w := wordOf(t, kn.Word()); !equalGenerations(heldGenerations(w), 0, 2) || w.Held[1].Sharing != gen1.Custody.Commitments.ID() || len(w.Faults) != 0 {
 		t.Fatalf("the machine that came in after a generation dealt to the new set: %+v, faults %+v", w.Held, w.Faults)
@@ -200,6 +207,11 @@ func TestKeeper_OfTheMachineThatCameIn(t *testing.T) {
 	w = wordOf(t, ks[2].Word())
 	if !equalGenerations(heldGenerations(w), 0, 1) || len(w.Faults) != 1 || w.Faults[0].Generation != 2 || !strings.Contains(w.Faults[0].Reason, "share 3 is encapsulated to the key") {
 		t.Fatalf("the machine that was replaced: holds %v, faults %+v", heldGenerations(w), w.Faults)
+	}
+	// Nothing on its log has a re-dealing stand for it: its word names the
+	// policy's set.
+	if w.InForce != "" {
+		t.Fatalf("the machine that was replaced names the set in force by %q", w.InForce)
 	}
 	// And a custodian that stays and was not told of the re-dealing takes
 	// nothing dealt to the new set either, until it is.

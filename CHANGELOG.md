@@ -400,6 +400,17 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **A custodian's word names its set in force** (ADR 0042, decision 9;
+  step 11; `internal/genome/sentinel`, `internal/vault/failover`). The
+  sentinel is to deal to the set of custodians in force, and a custodian's
+  word said nothing of which set that is for it. Now it names the
+  re-dealing by which the set in force for it came to be, as its own log
+  has it, and none while the set is the policy's (`Word.InForce`): under
+  the custodian's signature and its chip's report with the rest of the
+  word, and what is no re-dealing's ID is no word. A keeper names the last
+  re-dealing that stands for its machine. Nothing reads it yet: the
+  sentinel's part is the step after next. Three rules of the code have
+  each a break that a test catches.
 - **Ten custodians lost one after another, by the machines; and every
   moment at which the certificate of the replacement before may come**
   (ADR 0042, decision 8; step 11; `internal/vault/failover`,

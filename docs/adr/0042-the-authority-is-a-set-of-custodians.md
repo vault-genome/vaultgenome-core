@@ -832,6 +832,11 @@ published work this record names where it uses it.
    re-dealing that made it, and as a sharing of the key that the sharing
    before it shared.
 
+   A custodian's word names the set in force for it by the re-dealing
+   it came by, as its own log has it — none, while that set is the
+   policy's own (`in_force`) —, under its signature and its chip's
+   report with the rest of the word.
+
    A custodian holds a dealing of the sentinel's to the sets of its own
    lineage, as its own log has them: the set in force for it, and those
    before it. What was dealt to a set before it changed is its

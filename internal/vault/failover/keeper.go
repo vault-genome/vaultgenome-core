@@ -1596,10 +1596,13 @@ func (k *Keeper) say(trusted []sentinel.SealRecord, from uint64) error {
 	}
 	k.offered = true
 	pemBytes, err := escrow.PublicPEM(next.Public)
+	// The word names the set in force for this custodian by the re-dealing it
+	// came by, from this custodian's own log: none while the set is the
+	// policy's.
 	w := sentinel.Word{
 		PolicySerial: k.cfg.Policy.Serial, PolicySHA256: hex.EncodeToString(k.cfg.Policy.Digest()), Sentinel: k.sid,
 		Custodian: k.me.SigningKeyID, SigningKey: sentinel.SigningKeyDigest(k.cfg.SigningKey), Index: k.me.Index,
-		NextKeyPEM: string(pemBytes),
+		InForce: k.sets[len(k.sets)-1].by, NextKeyPEM: string(pemBytes),
 	}
 	for _, rec := range trusted {
 		// What it holds is what it can give still: where the share is kept

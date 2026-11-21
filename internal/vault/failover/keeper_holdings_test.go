@@ -149,9 +149,20 @@ func TestKeeper_NamesEverySharingItHoldsACheckedShareOf(t *testing.T) {
 	}
 	of := func(g int, cm keyshare.Commitments) [2]string { return [2]string{gens[g].KeyID, cm.ID()} }
 
+	// The set in force for the custodian, as its word names it: by the last
+	// re-dealing on its log that stands for it — none while the set is the
+	// policy's.
+	inForce := func(why, want string) {
+		t.Helper()
+		if got := wordOf(t, k.Word()).InForce; got != want {
+			t.Fatalf("%s: the word names the set in force by %q; %q was to be named", why, got, want)
+		}
+	}
+
 	// What the sentinel dealt, and nothing else: it names nothing, and gives
 	// its share of that sharing — the one it was dealt, held to the record.
 	names("by the sentinel's sharings alone")
+	inForce("by the sentinel's sharings alone", "")
 	for g := range gens {
 		sh, err := k.ShareOf(gens[g].KeyID, sealed(g))
 		must(t, err)
@@ -178,6 +189,7 @@ func TestKeeper_NamesEverySharingItHoldsACheckedShareOf(t *testing.T) {
 	q.stood(c2, 2, r1)
 	a0 := joined(r1.ID(), 0)
 	names("a share joined in a re-dealing that stands, in force by nothing", [2]string{gens[0].KeyID, sealed(0)}, of(0, a0))
+	inForce("one re-dealing stands", r1.ID())
 
 	// What it keeps of a re-dealing that does not stand for it is none of
 	// what it holds: it is not named, and not given.
@@ -233,6 +245,7 @@ func TestKeeper_NamesEverySharingItHoldsACheckedShareOf(t *testing.T) {
 		t.Fatalf("an opening names %d sharings of a generation: the test is of four", statement.MaxHeld)
 	}
 	names("five sharings of one generation", append([][2]string{of(0, d0), {gens[1].KeyID, sealed(1)}, of(1, c1)}, made...)...)
+	inForce("four re-dealings stand, one after another", r4.ID())
 	// The one it does not name it holds all the same, and gives.
 	if sh, err := k.ShareOf(gens[2].KeyID, sealed(2)); err != nil || gens[2].Custody.Commitments.Check(sh) != nil {
 		t.Fatalf("its share of generation 2 in the sentinel's sharing, which its opening has no room for: %v", err)
