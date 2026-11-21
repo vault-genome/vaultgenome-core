@@ -400,6 +400,31 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **A keeper counts every share it keeps of a re-dealing, and says what
+  it holds by re-dealings** (ADR 0042, decisions 8 and 9; step 11;
+  `internal/vault/failover`). The policy's count of generations was held
+  over the shares by which a custodian holds a generation. A share it
+  made in a re-dealing that never put it in force — the re-dealing did
+  not come to stand, or a later one overtook the generation — lay where
+  the re-dealing is kept for good: it opens the generation as much as
+  the other does, with enough of its kind, and nothing had it destroyed.
+  The keeper now lists what its custodian keeps of re-dealings
+  (`RedealtShares.Kept`, `KeptShare`) and destroys each such share by
+  the conditions of the others — the generation past what the policy
+  keeps, a later one held for the quarantine, the standby's word, the
+  operator's stop —, under the generation its genome key names, with
+  the same record. A destruction of the keeper's own that is on the log
+  and was not carried out is carried out at its next pass, of whichever
+  share it is; what a re-dealing records of another share is that
+  re-dealing's to finish. A store that cannot say what it keeps fails
+  the pass, and destroys nothing. And a keeper gives what a re-dealing
+  of its set needs of it: the generations it holds by sharings that
+  re-dealings made, oldest first (`Keeper.Redealt`, what its opening
+  says), the commitments of such a sharing by its ID (`Keeper.Made`),
+  and the sets of its lineage with the re-dealings that stand for it
+  (`Keeper.Lineage`). Thirty-two rules of the code have each a break
+  that a test catches: eighteen that are new, and fourteen of the
+  keeper's that were there, in the code as it reads now.
 - **What a re-dealing deals anew is one thing for every member** (ADR
   0042, decision 8; step 11; `internal/vault/redeal/replace`). A member
   records a dealer wrong whose dealing names another sharing than the

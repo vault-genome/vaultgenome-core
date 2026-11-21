@@ -66,6 +66,30 @@ func (k *keptShares) Share(redealing, keyID string) (keyshare.Share, keyshare.Co
 	return o.Share(keyID)
 }
 
+func (k *keptShares) Kept() ([]KeptShare, error) {
+	all, err := k.store.Redealings()
+	if err != nil {
+		return nil, err
+	}
+	var out []KeptShare
+	for _, r := range all {
+		o, err := k.store.Of(r)
+		if err != nil {
+			return nil, err
+		}
+		held, err := o.Shares()
+		if err != nil {
+			return nil, err
+		}
+		for _, s := range held {
+			if s.DestroyedAt.IsZero() {
+				out = append(out, KeptShare{Redealing: r.ID(), KeyID: s.KeyID, Sharing: s.Sharing})
+			}
+		}
+	}
+	return out, nil
+}
+
 func (k *keptShares) Destroy(redealing, keyID string, at time.Time) error {
 	o, err := k.of(redealing)
 	if err != nil || o == nil {

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -31,7 +32,8 @@ func TestKeptShares_OpensAndDestroysWhatTheStoreKeeps(t *testing.T) {
 	r, err := q.pol.Replacement(q.pol.Set(), 2, 1)
 	must(t, err)
 	chip := q.custodians[0].chip
-	store, err := kept.Open(filepath.Join(t.TempDir(), "re-dealings"), sharekeys.Sealing{Sealer: chip, Provider: tee.ProviderSimulated, Measurement: chip.Measurement()})
+	root := filepath.Join(t.TempDir(), "re-dealings")
+	store, err := kept.Open(root, sharekeys.Sealing{Sealer: chip, Provider: tee.ProviderSimulated, Measurement: chip.Measurement()})
 	must(t, err)
 	of, err := store.Of(r)
 	must(t, err)
@@ -58,6 +60,17 @@ func TestKeptShares_OpensAndDestroysWhatTheStoreKeeps(t *testing.T) {
 		t.Fatalf("a re-dealing the store has nothing of: %v", err)
 	}
 
+	// What it keeps and has not destroyed, of every re-dealing of the store:
+	// here one share, and nothing of a re-dealing it keeps nothing in.
+	next, err := q.pol.Replacement(q.pol.Set(), 3, 1)
+	must(t, err)
+	if _, err := store.Of(next); err != nil {
+		t.Fatal(err)
+	}
+	if all, err := shs.Kept(); err != nil || len(all) != 1 || all[0] != (KeptShare{Redealing: r.ID(), KeyID: keyID, Sharing: cm.ID()}) {
+		t.Fatalf("what the store keeps: %+v, %v", all, err)
+	}
+
 	// Nothing to destroy, and no error: never kept, here or anywhere.
 	at := time.Now().UTC()
 	must(t, shs.Destroy(r.ID(), other, at))
@@ -75,6 +88,26 @@ func TestKeptShares_OpensAndDestroysWhatTheStoreKeeps(t *testing.T) {
 	must(t, err)
 	if len(held) != 1 || held[0].KeyID != keyID || !held[0].DestroyedAt.Equal(at) {
 		t.Fatalf("what the store says of the share: %+v, destroyed at %s", held, at)
+	}
+	// A share that is destroyed is none it keeps.
+	if all, err := shs.Kept(); err != nil || len(all) != 0 {
+		t.Fatalf("what the store keeps after the destruction: %+v, %v", all, err)
+	}
+	// What cannot be read of the store is said, and is not "nothing kept":
+	// a file where a share lies that is none, and a store that is closed.
+	if os.Geteuid() != 0 {
+		junk := filepath.Join(root, r.ID(), "share-00000000000000000009-0123456789abcdef.json")
+		must(t, os.WriteFile(junk, []byte("{}"), 0o600))
+		if _, err := shs.Kept(); err == nil {
+			t.Fatal("a store with what is no share where a share lies says what it keeps")
+		}
+		must(t, os.Remove(junk))
+		must(t, os.Chmod(root, 0))
+		_, err := shs.Kept()
+		must(t, os.Chmod(root, 0o700))
+		if err == nil {
+			t.Fatal("a store that cannot be read says what it keeps")
+		}
 	}
 
 	// A destruction says when, and a key that is no genome key's is none the

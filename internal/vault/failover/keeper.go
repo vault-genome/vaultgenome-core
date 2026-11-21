@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
@@ -30,6 +31,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/replace"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
 )
 
 // A custodian between failovers (ADR 0042, decisions 4 and 9). For every
@@ -172,6 +174,16 @@ type RedealtShares interface {
 	// is destroyed already, or that was never kept there, is nothing to
 	// destroy, and no error.
 	Destroy(redealing, keyID string, at time.Time) error
+	// Kept lists the shares the custodian keeps of re-dealings and has not
+	// destroyed: those by which it holds a generation, and those it made
+	// in a re-dealing that never put them in force for it.
+	Kept() ([]KeptShare, error)
+}
+
+// KeptShare is a share a custodian keeps of a re-dealing: the re-dealing,
+// the genome key, and the sharing the share is of.
+type KeptShare struct {
+	Redealing, KeyID, Sharing string
 }
 
 // shareHeldPayload is the JSON payload of a KindKeyShareHeld audit event.
@@ -284,6 +296,9 @@ type heldShare struct {
 type inForce struct {
 	custodians []Custodian
 	verifiers  CustodianVerifiers
+	// by is the re-dealing by which the set came to be in force for this
+	// machine: none, of the policy's own.
+	by string
 }
 
 // redealtShare is one generation whose new shares a re-dealing has put in
@@ -523,7 +538,7 @@ func (k *Keeper) readBack(e audit_event.AuditEvent) error {
 			if len(verifiers) != len(set) {
 				return fmt.Errorf("failover: audit event %s has a re-dealing stand for this machine, and its keeper was given no verifier for the TEE of every machine of the set it deals to", e.EventID)
 			}
-			k.sets = append(k.sets, inForce{custodians: set, verifiers: verifiers})
+			k.sets = append(k.sets, inForce{custodians: set, verifiers: verifiers, by: p.Redealing})
 		}
 		for _, g := range p.Generations {
 			k.redealt[g.KeyID] = redealtShare{generation: g.Generation, sharing: g.NewSharing, redealing: p.Redealing}
@@ -537,14 +552,26 @@ func (k *Keeper) readBack(e audit_event.AuditEvent) error {
 		// share is the one by which the custodian holds the generation — of
 		// that re-dealing, of that sharing — it holds the generation no more,
 		// and the destruction is carried out if it was not (unfinished).
-		var of replace.GoneSharePayload
+		// The record of the keeper's own — a share past the policy's count,
+		// on the standby's word — has what a re-dealing's record of a
+		// destroyed share has (replace.GoneSharePayload), and that word.
+		var of redealtDestroyedPayload
 		if err := json.Unmarshal(e.Payload, &of); err != nil {
 			return bad(err)
 		}
 		if of.Redealing != "" {
-			if r, ok := k.redealt[of.KeyID]; ok && r.redealing == of.Redealing && r.sharing == of.Sharing {
-				delete(k.redealt, of.KeyID)
-				k.unkept[[2]string{of.Redealing, of.KeyID}] = of.DestroyedAt
+			keyID := string(of.KeyID)
+			r, ok := k.redealt[keyID]
+			held := ok && r.redealing == of.Redealing && r.sharing == of.Sharing
+			if held {
+				delete(k.redealt, keyID)
+			}
+			// It is carried out if it was not: of the share by which the
+			// custodian held the generation, whoever recorded it; and of any
+			// share where the record is this keeper's own. What a re-dealing
+			// records of another share is that re-dealing's to finish.
+			if held || of.Standby != nil {
+				k.unkept[[2]string{of.Redealing, keyID}] = of.DestroyedAt
 			}
 			return nil
 		}
@@ -763,7 +790,10 @@ func (k *Keeper) due(ctx context.Context, trusted []sentinel.SealRecord, from ui
 	}
 	now := k.now()
 	keys := k.outlived(trusted, from, now)
-	shares := k.outlivedShares(trusted, from, now)
+	shares, err := k.outlivedShares(trusted, from, now)
+	if err != nil {
+		return nil, err
+	}
 	if len(keys) == 0 && len(shares) == 0 {
 		return nil, nil
 	}
@@ -1233,30 +1263,59 @@ type outlivedShare struct {
 // policy's count of generations is of both. The generation is the one on
 // this custodian's own log: a share stays no longer because the record of
 // its generation has left the custodian's copy of the outbox.
-func (k *Keeper) outlivedShares(trusted []sentinel.SealRecord, from uint64, now time.Time) []outlivedShare {
+//
+// The count is of every share the custodian keeps of a re-dealing, and not
+// only of the one it holds the generation by. A share it made in a
+// re-dealing that never put it in force — one that did not come to stand,
+// or whose generation a later re-dealing overtook — opens the generation as
+// much as the other does, with enough of its kind, and nothing else has it
+// destroyed.
+func (k *Keeper) outlivedShares(trusted []sentinel.SealRecord, from uint64, now time.Time) ([]outlivedShare, error) {
 	if k.cfg.Redealt == nil {
 		// No way to what the custodian keeps of re-dealings: nothing of it
 		// can be destroyed, and nothing is recorded as destroyed.
-		return nil
+		return nil, nil
+	}
+	kept, err := k.cfg.Redealt.Kept()
+	if err != nil {
+		return nil, fmt.Errorf("failover: what this custodian keeps of re-dealings: %w", err)
 	}
 	quarantine := time.Duration(k.cfg.Policy.QuarantineSeconds) * time.Second
-	var out []outlivedShare
-	for id, r := range k.redealt {
-		if r.generation >= from {
-			continue
-		}
+	// later is a later generation this custodian has held for the
+	// quarantine.
+	later := func(generation uint64) (uint64, bool) {
 		for _, rec := range trusted {
-			if rec.Generation <= r.generation {
+			if rec.Generation <= generation {
 				continue
 			}
 			if first, ok := k.seen[rec.KeyID]; ok && now.Sub(first) >= quarantine {
-				out = append(out, outlivedShare{keyID: id, redealtShare: r, after: rec.Generation})
-				break
+				return rec.Generation, true
 			}
 		}
+		return 0, false
 	}
-	slices.SortFunc(out, func(a, b outlivedShare) int { return cmp.Compare(a.generation, b.generation) })
-	return out
+	var out []outlivedShare
+	for id, r := range k.redealt {
+		if after, ok := later(r.generation); ok && r.generation < from {
+			out = append(out, outlivedShare{keyID: id, redealtShare: r, after: after})
+		}
+	}
+	for _, s := range kept {
+		if r, held := k.redealt[s.KeyID]; held && r.redealing == s.Redealing {
+			continue
+		}
+		// The generation is the one its genome key names: what is kept
+		// under a name that is no genome key's is of no generation, and is
+		// counted with none.
+		n, ok := bundle.GenerationOf(s.KeyID)
+		if after, is := later(n); ok && is && n < from {
+			out = append(out, outlivedShare{keyID: s.KeyID, redealtShare: redealtShare{generation: n, sharing: s.Sharing, redealing: s.Redealing}, after: after})
+		}
+	}
+	slices.SortFunc(out, func(a, b outlivedShare) int {
+		return cmp.Or(cmp.Compare(a.generation, b.generation), cmp.Compare(a.redealing, b.redealing))
+	})
+	return out, nil
 }
 
 // unkeeping is the record of the destruction of one share kept of a
@@ -1680,6 +1739,49 @@ func (k *Keeper) Sealed(keyID string) (keyshare.Commitments, bool) {
 		}
 	}
 	return nil, false
+}
+
+// Redealt gives the generations this custodian holds by sharings that
+// re-dealings made, oldest first, each with that sharing: what its opening
+// says when its set is dealt anew (replace.Member.Holds).
+func (k *Keeper) Redealt() []statement.Holding {
+	out := make([]statement.Holding, 0, len(k.redealt))
+	for _, id := range slices.SortedFunc(maps.Keys(k.redealt), func(a, b string) int {
+		return cmp.Or(cmp.Compare(k.redealt[a].generation, k.redealt[b].generation), cmp.Compare(a, b))
+	}) {
+		out = append(out, statement.Holding{KeyID: id, Sharing: k.redealt[id].sharing})
+	}
+	return out
+}
+
+// Made gives the commitments of the sharing by which this custodian holds a
+// generation, when a re-dealing made it and it is the one asked for by its
+// ID (replace.Member.Made): they are kept with the custodian's share.
+func (k *Keeper) Made(keyID, sharing string) (keyshare.Commitments, bool) {
+	// Of a generation no re-dealing put in force, it holds no such sharing:
+	// the ID of none is no sharing's.
+	if k.redealt[keyID].sharing != sharing {
+		return nil, false
+	}
+	_, kept, err := k.Share(keyID)
+	return kept, err == nil
+}
+
+// Lineage gives the sets of custodians of this machine's lineage, oldest
+// first — the policy's, and what each re-dealing that stands for this
+// machine deals to —, and the IDs of those re-dealings in their order: one
+// fewer than the sets. The last set is the one in force for this machine.
+func (k *Keeper) Lineage() ([][]statement.Seat, []string) {
+	sets, standing := make([][]statement.Seat, len(k.sets)), make([]string, 0, len(k.sets))
+	for i, set := range k.sets {
+		for _, m := range set.custodians {
+			sets[i] = append(sets[i], statement.Seat{Place: m.Index, ID: m.SigningKeyID})
+		}
+		if i > 0 {
+			standing = append(standing, set.by)
+		}
+	}
+	return sets, standing
 }
 
 // Held are the genome keys of the generations this custodian holds a share

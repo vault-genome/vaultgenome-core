@@ -6,6 +6,7 @@ package failover
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -96,6 +97,12 @@ func TestKeeper_OfTheMachineThatCameIn(t *testing.T) {
 		return k
 	}
 	kn := cameIn()
+	// Its lineage: the policy's set, and the set the re-dealing deals to —
+	// the one in force for it —, by that re-dealing.
+	sets, standing := kn.Lineage()
+	if len(sets) != 2 || !slices.Equal(sets[0], r.From) || !slices.Equal(sets[1], r.To) || !slices.Equal(standing, []string{r.ID()}) {
+		t.Fatalf("the lineage of the machine that came in: the sets %+v, by the re-dealings %v", sets, standing)
+	}
 	if kn.Index() != 3 || len(kn.sets) != 2 || kn.sets[1].custodians[2].SigningKeyID != "reserve-1" || kn.sets[1].custodians[2].Index != 3 {
 		t.Fatalf("the machine that came in: place %d, the sets of its lineage %+v", kn.Index(), kn.sets)
 	}

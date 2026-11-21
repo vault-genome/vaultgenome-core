@@ -246,7 +246,16 @@ func tend(t *testing.T, ks ...*Keeper) {
 	for _, k := range ks {
 		if k != nil {
 			k.nextAsk = time.Time{}
-			must(t, k.Tend(context.Background()))
+			// A pass that brings the keeper down is the test's to say.
+			func() {
+				t.Helper()
+				defer func() {
+					if p := recover(); p != nil {
+						t.Fatalf("a pass brought the keeper down: %v", p)
+					}
+				}()
+				must(t, k.Tend(context.Background()))
+			}()
 		}
 	}
 }

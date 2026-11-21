@@ -44,6 +44,14 @@ func (r redealt) Destroy(redealing, keyID string, _ time.Time) error {
 	return nil
 }
 
+func (r redealt) Kept() ([]KeptShare, error) {
+	var out []KeptShare
+	for of, s := range r {
+		out = append(out, KeptShare{Redealing: of[0], KeyID: of[1], Sharing: s.commitments.ID()})
+	}
+	return out, nil
+}
+
 // sharesAs is a custodian's way to what it keeps of re-dealings that opens
 // what a test has it open, and destroys nothing.
 type sharesAs func(redealing, keyID string) (keyshare.Share, keyshare.Commitments, error)
@@ -55,6 +63,8 @@ func (f sharesAs) Share(redealing, keyID string) (keyshare.Share, keyshare.Commi
 func (f sharesAs) Destroy(string, string, time.Time) error {
 	return errors.New("nothing is destroyed here")
 }
+
+func (f sharesAs) Kept() ([]KeptShare, error) { return nil, nil }
 
 // keeperOf is custodian i's keeper as it is started on its log now, with
 // the way to what the custodian keeps of re-dealings; the sentinel asks it
