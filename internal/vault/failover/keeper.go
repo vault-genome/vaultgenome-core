@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
@@ -42,6 +43,14 @@ import (
 // record that is none of these is neither held nor counted, so whoever
 // can write to this custodian's copy of the outbox puts nothing into it
 // that moves anything.
+//
+// A re-dealing changes what the custodian holds of a generation (ADR 0042,
+// decision 8): once the new shares are in force for it, its share is of
+// the new sharing, where it keeps the re-dealing, and the one in the
+// envelope is of a sharing that is replaced. The keeper reads that from
+// the custodian's log, where the re-dealing put it, and holds the two
+// apart: what the sentinel dealt it, by the key of its envelope, and what a
+// re-dealing put in force for it, by the re-dealing.
 //
 // No key is destroyed without the standby's word that it holds whole a
 // generation later than every one the key may open: until then one of
@@ -189,16 +198,21 @@ type standbyWord struct {
 	measurement tee.Measurement
 }
 
-// heldShare is one generation whose share this custodian holds: of which
-// sharing, and in the envelope to which of its keys. Once a re-dealing has
-// put new shares of the generation in force for this custodian (ADR 0042,
-// decision 8), sharing is the new sharing and redealing the re-dealing: the
-// share is where the custodian keeps that re-dealing, and the one in the
-// envelope is of a sharing that is replaced.
+// heldShare is one generation whose share the sentinel dealt this
+// custodian, and it took: of which sharing, and in the envelope to which of
+// its keys.
 type heldShare struct {
 	generation uint64
 	sharing    string
 	tag        string
+}
+
+// redealtShare is one generation whose new shares a re-dealing has put in
+// force for this custodian (ADR 0042, decision 8): the new sharing, and the
+// re-dealing — the share is where the custodian keeps that re-dealing.
+type redealtShare struct {
+	generation uint64
+	sharing    string
 	redealing  string
 }
 
@@ -211,12 +225,18 @@ type Keeper struct {
 	log *slog.Logger
 
 	// What is on this custodian's audit log, by genome key ID: the shares
-	// it holds, when it first recorded a generation — taken or refused —
-	// by its own clock, and the faults and destructions already there.
+	// it took from the sentinel's records, the generations a re-dealing put
+	// in force for it, when it first recorded a generation — taken or
+	// refused — by its own clock, and the faults and destructions already
+	// there. read is how many events of the log that is, and changed says
+	// that the keeper was told of more (Changed).
 	held      map[string]heldShare
+	redealt   map[string]redealtShare
 	seen      map[string]time.Time
 	faulted   map[string]string
 	destroyed map[string]bool
+	read      int
+	changed   atomic.Bool
 
 	// nextAsk is when the standby may be asked again, by this custodian's
 	// clock, and waiting why nothing that is due was destroyed: said once.
@@ -293,20 +313,49 @@ func NewKeeper(cfg KeeperConfig) (*Keeper, error) {
 	k := &Keeper{
 		cfg: cfg, me: me, sid: sid, pub: pub,
 		log:  cfg.Log.With(slog.Uint64("policy_serial", cfg.Policy.Serial), slog.Uint64("custodian", uint64(me.Index))),
-		held: map[string]heldShare{}, seen: map[string]time.Time{}, faulted: map[string]string{}, destroyed: map[string]bool{},
+		held: map[string]heldShare{}, redealt: map[string]redealtShare{}, seen: map[string]time.Time{}, faulted: map[string]string{}, destroyed: map[string]bool{},
 	}
-	err = cfg.Journal(func(events []audit_event.AuditEvent, _ func(audit_event.Kind, []byte) error) error {
-		for _, e := range events {
-			if err := k.readBack(e); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err != nil {
+	if err := cfg.Journal(k.readOn); err != nil {
 		return nil, err
 	}
 	return k, nil
+}
+
+// readOn takes into what the keeper knows every event of this custodian's
+// log that it has not read yet.
+func (k *Keeper) readOn(events []audit_event.AuditEvent, _ func(audit_event.Kind, []byte) error) error {
+	if len(events) < k.read {
+		return fmt.Errorf("failover: this custodian's audit log has %d events, and its keeper has read %d of it", len(events), k.read)
+	}
+	for _, e := range events[k.read:] {
+		if err := k.readBack(e); err != nil {
+			return err
+		}
+		k.read++
+	}
+	return nil
+}
+
+// Changed tells the keeper that something was put on this custodian's log
+// beside it — a re-dealing put new shares in force for the custodian. The
+// keeper reads the log on before its next pass does anything else. Until
+// then it goes by what it had read: it holds what it held, and nothing it
+// does on that is wrong, only late.
+func (k *Keeper) Changed() { k.changed.Store(true) }
+
+// reread reads this custodian's log on when the keeper was told that
+// something was put there beside it. What the keeper put there itself
+// since is read with it and changes nothing: each of its records says what
+// the keeper did on it.
+func (k *Keeper) reread() error {
+	if !k.changed.Swap(false) {
+		return nil
+	}
+	err := k.acts(func() error { return k.cfg.Journal(k.readOn) })
+	if err != nil {
+		k.changed.Store(true)
+	}
+	return err
 }
 
 // readBack takes one event of this custodian's log into what the keeper
@@ -325,6 +374,8 @@ func (k *Keeper) readBack(e audit_event.AuditEvent) error {
 		if p.Sentinel == k.sid {
 			k.held[string(p.KeyID)] = heldShare{generation: p.Generation, sharing: p.Sharing, tag: p.EscrowKey}
 			k.first(string(p.KeyID), p.HeldAt)
+			// A share taken ends the fault recorded of that generation before.
+			delete(k.faulted, string(p.KeyID))
 		}
 	case audit_event.KindCustodyFault:
 		var p custodyFaultPayload
@@ -349,9 +400,7 @@ func (k *Keeper) readBack(e audit_event.AuditEvent) error {
 			return nil
 		}
 		for _, g := range p.Generations {
-			h := k.held[g.KeyID]
-			h.generation, h.sharing, h.redealing = g.Generation, g.NewSharing, p.Redealing
-			k.held[g.KeyID] = h
+			k.redealt[g.KeyID] = redealtShare{generation: g.Generation, sharing: g.NewSharing, redealing: p.Redealing}
 		}
 	case audit_event.KindKeyShareDestroyed:
 		// A share destroyed where the custodian keeps a re-dealing is no key
@@ -411,6 +460,9 @@ type entry struct {
 // log before the keeper acts on it, and each is dated when it is recorded
 // (now).
 func (k *Keeper) Tend(ctx context.Context) error {
+	if err := k.reread(); err != nil {
+		return err
+	}
 	if err := k.record(k.unfinished(k.now())); err != nil {
 		return err
 	}
@@ -425,6 +477,12 @@ func (k *Keeper) Tend(ctx context.Context) error {
 			continue
 		}
 		if _, ok := k.held[rec.KeyID]; ok {
+			continue
+		}
+		if _, ok := k.redealt[rec.KeyID]; ok {
+			// In force by a re-dealing: this custodian's share of the generation
+			// is the one the re-dealing made, and the sentinel's record deals it
+			// nothing more to take.
 			continue
 		}
 		tag, err := k.take(rec)
@@ -1007,11 +1065,12 @@ func (k *Keeper) say(trusted []sentinel.SealRecord, from uint64) error {
 		NextKeyPEM: string(pemBytes),
 	}
 	for _, rec := range trusted {
-		if h, ok := k.held[rec.KeyID]; ok {
-			// What it holds is what it can give still: where the share is
-			// kept has the last word on that.
-			if k.holds(rec.KeyID, h) {
-				w.Held = append(w.Held, sentinel.HeldShare{Generation: rec.Generation, KeyID: rec.KeyID, Sharing: h.sharing})
+		// What it holds is what it can give still: where the share is kept
+		// has the last word on that. Of a generation in force by a re-dealing
+		// it names the new sharing, and that alone.
+		if sharing, ok := k.holds(rec.KeyID); ok {
+			if sharing != "" {
+				w.Held = append(w.Held, sentinel.HeldShare{Generation: rec.Generation, KeyID: rec.KeyID, Sharing: sharing})
 			}
 		} else if reason, ok := k.faulted[rec.KeyID]; ok && rec.Generation >= from {
 			w.Faults = append(w.Faults, sentinel.ShareFault{Generation: rec.Generation, KeyID: rec.KeyID, Reason: reason})
@@ -1055,20 +1114,30 @@ func (k *Keeper) say(trusted []sentinel.SealRecord, from uint64) error {
 	return nil
 }
 
-// holds says whether this custodian can still give the share its log says
-// it holds: the key of the envelope is in its store — or, of a generation
-// whose new shares a re-dealing put in force, the share of that sharing is
-// where it keeps the re-dealing.
-func (k *Keeper) holds(keyID string, h heldShare) bool {
-	if h.redealing == "" {
-		key, ok := k.cfg.Keys.Lookup(h.tag)
-		return ok && key.Held()
+// holds says whether this custodian's log has it hold a share of the
+// generation with that key, and names the sharing of the share it can give
+// still — none when it cannot. Of a generation in force by a re-dealing
+// that is the new sharing, when the share of it is where the custodian
+// keeps the re-dealing; of any other, the sharing the sentinel dealt, while
+// the key of the envelope is in the custodian's store.
+func (k *Keeper) holds(keyID string) (string, bool) {
+	if r, ok := k.redealt[keyID]; ok {
+		if k.cfg.Redealt == nil {
+			return "", true
+		}
+		if _, kept, err := k.cfg.Redealt(r.redealing, keyID); err != nil || kept.ID() != r.sharing {
+			return "", true
+		}
+		return r.sharing, true
 	}
-	if k.cfg.Redealt == nil {
-		return false
+	h, ok := k.held[keyID]
+	if !ok {
+		return "", false
 	}
-	_, kept, err := k.cfg.Redealt(h.redealing, keyID)
-	return err == nil && kept.ID() == h.sharing
+	if key, ok := k.cfg.Keys.Lookup(h.tag); !ok || !key.Held() {
+		return "", true
+	}
+	return h.sharing, true
 }
 
 // bounded cuts a reason to what a word may carry.

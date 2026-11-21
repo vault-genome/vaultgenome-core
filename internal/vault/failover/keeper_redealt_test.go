@@ -9,12 +9,16 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/replace"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
@@ -34,6 +38,26 @@ func (r redealt) open(redealing, keyID string) (keyshare.Share, keyshare.Commitm
 	}
 	return s.share, s.commitments, nil
 }
+
+// keeperOf is custodian i's keeper as it is started on its log now, with
+// the way to what the custodian keeps of re-dealings; the sentinel asks it
+// for its word from then on.
+func (q *quorum) keeperOf(i int, clock shared_time.Clock, open func(string, string) (keyshare.Share, keyshare.Commitments, error)) *Keeper {
+	q.t.Helper()
+	cfg := q.keeperConfig(i, clock)
+	cfg.Redealt = open
+	k, err := NewKeeper(cfg)
+	must(q.t, err)
+	q.words.(*keeperWords).answer(q.pol.Custody.Custodians[i-1].Endpoint, k)
+	return k
+}
+
+// knows is what a keeper has read from its custodian's log.
+func knows(k *Keeper) []any {
+	return []any{k.held, k.redealt, k.seen, k.faulted, k.destroyed, k.read}
+}
+
+const aRedealing = "1111111111111111111111111111111111111111111111111111111111111111"
 
 // inForce puts on a custodian's log that a re-dealing put the new shares
 // of a generation in force for the custodian in a place, and returns the
@@ -84,7 +108,7 @@ func TestKeeper_ARedealingInForceIsWhatTheWordNames(t *testing.T) {
 	}
 
 	// Generation 1 is in force by a re-dealing, for custodian two.
-	const redealing = "1111111111111111111111111111111111111111111111111111111111111111"
+	const redealing = aRedealing
 	kept := redealt{}
 	in := q.inForce(c2, 2, redealing, gen1.Generation, gen1.KeyID, gen1.Custody.Commitments.ID(), kept)
 	// Records that are not this custodian's: of another place, and under
@@ -113,11 +137,7 @@ func TestKeeper_ARedealingInForceIsWhatTheWordNames(t *testing.T) {
 	// The custodian is started again: it reads its log.
 	started := func(open func(string, string) (keyshare.Share, keyshare.Commitments, error)) *Keeper {
 		t.Helper()
-		cfg := q.keeperConfig(2, clock)
-		cfg.Redealt = open
-		k, err := NewKeeper(cfg)
-		must(t, err)
-		q.words.(*keeperWords).answer(q.pol.Custody.Custodians[1].Endpoint, k)
+		k := q.keeperOf(2, clock, open)
 		tend(t, k)
 		return k
 	}
@@ -144,7 +164,17 @@ func TestKeeper_ARedealingInForceIsWhatTheWordNames(t *testing.T) {
 
 	// What it can give no more it does not name: the share is not where the
 	// re-dealing is kept, the custodian has no way to it, or what is kept
-	// there is of another sharing.
+	// there is of another sharing. Nor does it say a fault of it: one on its
+	// log is of the sentinel's dealing, which the re-dealing replaced.
+	_, sid := q.pol.Sentinel()
+	fault, err := json.Marshal(custodyFaultPayload{PolicySerial: q.pol.Serial, Sentinel: sid, Index: 2, Generation: gen1.Generation, KeyID: ids.KeyID(gen1.KeyID),
+		Sharing: gen1.Custody.Commitments.ID(), Reason: "the envelope did not open", FoundAt: time.Now().UTC()})
+	must(t, err)
+	_, err = c2.audit.Emit(audit_event.KindCustodyFault, fault, "", "", "")
+	must(t, err)
+	if again := wordOf(t, started(kept.open).Word()); !equalGenerations(heldGenerations(again), 0, 1) || len(again.Faults) != 0 {
+		t.Fatalf("with a fault of the sentinel's dealing on the log: held %v, faults %+v", heldGenerations(again), again.Faults)
+	}
 	for name, open := range map[string]func(string, string) (keyshare.Share, keyshare.Commitments, error){
 		"nothing is kept":        redealt{}.open,
 		"no way to what is kept": nil,
@@ -152,9 +182,255 @@ func TestKeeper_ARedealingInForceIsWhatTheWordNames(t *testing.T) {
 			return keyshare.Share{}, gen1.Custody.Commitments, nil
 		},
 	} {
-		if held := heldGenerations(wordOf(t, started(open).Word())); !equalGenerations(held, 0) {
-			t.Fatalf("%s: the word holds %v", name, held)
+		if w := wordOf(t, started(open).Word()); !equalGenerations(heldGenerations(w), 0) || len(w.Faults) != 0 {
+			t.Fatalf("%s: the word holds %v, and says the faults %+v", name, heldGenerations(w), w.Faults)
 		}
 	}
 	_ = results
+}
+
+// A keeper that is running is told when a re-dealing has put something on
+// the custodian's log (Changed), and reads the log on before its next pass
+// does anything else: from then on it names the new sharing. Until it is
+// told it goes by what it had read — the share the sentinel dealt, which
+// the custodian holds still. What it reads on leaves it knowing what a
+// keeper started on the same log knows: its own records, read again with
+// the rest, change nothing.
+func TestKeeper_ToldOfARedealingReadsItsLogOn(t *testing.T) {
+	q := newQuorum(t, 1.5, -2)
+	clock := shared_time.NewSystemClock()
+	q.words = &keeperWords{keepers: map[string]*Keeper{}}
+	kept := redealt{}
+	ks := []*Keeper{q.keeperOf(1, clock, kept.open), q.keeperOf(2, clock, kept.open), q.keeperOf(3, clock, kept.open)}
+	tend(t, ks...)
+	results := q.sentinel(context.Background())
+	gen0 := q.next(ks, 1, "weights v1")
+	tend(t, ks...)
+	gen1 := q.next(ks, 2, "weights v2")
+	tend(t, ks...)
+	c2, k := q.custodians[1], ks[1]
+
+	in := q.inForce(c2, 2, aRedealing, gen0.Generation, gen0.KeyID, gen0.Custody.Commitments.ID(), kept)
+	// Not told, it goes by what it had read.
+	tend(t, k)
+	if w := wordOf(t, k.Word()); !equalGenerations(heldGenerations(w), 0, 1) || w.Held[0].Sharing != gen0.Custody.Commitments.ID() {
+		t.Fatalf("the word of a keeper that was told nothing: %+v", w.Held)
+	}
+	if k.read == len(c2.audit.Events()) {
+		t.Fatal("a keeper that was told nothing read its log on")
+	}
+	// Told, it reads on, and names the new sharing of generation 0 and the
+	// sentinel's of generation 1.
+	k.Changed()
+	tend(t, k)
+	w := wordOf(t, k.Word())
+	if !equalGenerations(heldGenerations(w), 0, 1) || w.Held[0].Sharing != in.ID() || w.Held[1].Sharing != gen1.Custody.Commitments.ID() {
+		t.Fatalf("the word of a keeper that was told of the re-dealing: %+v", w.Held)
+	}
+	if k.read != len(c2.audit.Events()) || k.changed.Load() {
+		t.Fatalf("the keeper read %d of %d events, told still: %v", k.read, len(c2.audit.Events()), k.changed.Load())
+	}
+	// What it knows is what a keeper started on that log knows.
+	fresh, err := NewKeeper(q.keeperConfig(2, clock))
+	must(t, err)
+	if !reflect.DeepEqual(knows(k), knows(fresh)) {
+		t.Fatalf("a keeper that read its log on knows\n%+v\nand one started on that log\n%+v", knows(k), knows(fresh))
+	}
+	// Told again with nothing new on the log, it reads nothing, and says
+	// nothing again.
+	k.Changed()
+	tend(t, k)
+	if again := wordOf(t, k.Word()); again.Seq != w.Seq || !reflect.DeepEqual(knows(k), knows(fresh)) {
+		t.Fatalf("told again with nothing new: word %d after %d", again.Seq, w.Seq)
+	}
+
+	// A log shorter than what the keeper has read is not this custodian's
+	// log as it was: nothing of it is read.
+	if err := k.readOn(c2.audit.Events()[:k.read-1], nil); err == nil || !strings.Contains(err.Error(), "has read") {
+		t.Fatalf("a log shorter than what was read: %v", err)
+	}
+	// And a pass that cannot read the log on is told still at the next.
+	journal := k.cfg.Journal
+	k.cfg.Journal = func(func([]audit_event.AuditEvent, func(audit_event.Kind, []byte) error) error) error {
+		return errors.New("the log does not open")
+	}
+	k.Changed()
+	if err := k.Tend(context.Background()); err == nil || !strings.Contains(err.Error(), "does not open") {
+		t.Fatalf("a pass that could not read the log on: %v", err)
+	}
+	if !k.changed.Load() {
+		t.Fatal("a keeper that could not read its log on forgot that it was told")
+	}
+	k.cfg.Journal = journal
+	tend(t, k)
+	if k.changed.Load() {
+		t.Fatal("the keeper read its log on and is told still")
+	}
+
+	// The log is read on as it is written to: by the host's leave. A host
+	// that has left its shares for a failover gives none, and nothing is read.
+	read := k.read
+	q.inForce(c2, 2, aRedealing, gen1.Generation, gen1.KeyID, gen1.Custody.Commitments.ID(), kept)
+	k.cfg.Acts = func(func() error) error { return errors.New("the custodian has left its shares for a failover") }
+	k.Changed()
+	if err := k.Tend(context.Background()); err == nil || !strings.Contains(err.Error(), "left its shares") {
+		t.Fatalf("a pass of a custodian that has left its shares: %v", err)
+	}
+	if k.read != read || !k.changed.Load() {
+		t.Fatalf("the keeper read %d events, %d before, without its host's leave", k.read, read)
+	}
+	_ = results
+}
+
+// The destruction of a key of the custodian's store says nothing of a
+// share it keeps of a re-dealing: the envelope that key opened held the
+// share of the sharing replaced. A custodian whose log has, of one
+// generation, the share taken, the re-dealing that put its new share in
+// force, and the destruction of the key of the envelope, holds the
+// generation by the re-dealing — started on that log, and reading it on.
+func TestKeeper_ADestroyedKeyLeavesWhatARedealingPutInForce(t *testing.T) {
+	q := newQuorum(t, 1.5, -2)
+	clock := shared_time.NewSystemClock()
+	q.words = &keeperWords{keepers: map[string]*Keeper{}}
+	kept := redealt{}
+	ks := []*Keeper{q.keeperOf(1, clock, kept.open), q.keeperOf(2, clock, kept.open), q.keeperOf(3, clock, kept.open)}
+	tend(t, ks...)
+	results := q.sentinel(context.Background())
+	gen0 := q.next(ks, 1, "weights v1")
+	tend(t, ks...)
+	c2, k := q.custodians[1], ks[1]
+	tag := gen0.Custody.Custodians[1].EscrowKey
+	if h := k.held[gen0.KeyID]; h.tag != tag || tag == escrow.KeyTag(c2.escrow.PublicKey()) {
+		t.Fatalf("custodian two holds generation 0 under %q; the record deals it to %q", h.tag, tag)
+	}
+
+	in := q.inForce(c2, 2, aRedealing, gen0.Generation, gen0.KeyID, gen0.Custody.Commitments.ID(), kept)
+	_, sid := q.pol.Sentinel()
+	gone, err := json.Marshal(shareDestroyedPayload{PolicySerial: q.pol.Serial, Sentinel: sid, Index: 2, EscrowKey: tag,
+		Generations: []uint64{gen0.Generation}, KeyIDs: []ids.KeyID{ids.KeyID(gen0.KeyID)}, Reason: "a destruction on the record", DestroyedAt: time.Now().UTC()})
+	must(t, err)
+	_, err = c2.audit.Emit(audit_event.KindKeyShareDestroyed, gone, "", "", "")
+	must(t, err)
+
+	holdsByTheRedealing := func(how string, k *Keeper) {
+		t.Helper()
+		tend(t, k)
+		if key, ok := q.store(c2).Lookup(tag); !ok || key.Held() {
+			t.Fatalf("%s: the destruction on the record was not carried out", how)
+		}
+		if _, ok := k.held[gen0.KeyID]; ok {
+			t.Fatalf("%s: the share of the envelope is held still, and its key is destroyed", how)
+		}
+		w := wordOf(t, k.Word())
+		if !equalGenerations(heldGenerations(w), 0) || w.Held[0].Sharing != in.ID() {
+			t.Fatalf("%s: the word holds %+v; generation 0 is in force by the re-dealing, of the sharing %s", how, w.Held, in.ID())
+		}
+	}
+	k.Changed()
+	holdsByTheRedealing("reading its log on", k)
+	holdsByTheRedealing("started again", q.keeperOf(2, clock, kept.open))
+	_ = results
+}
+
+// A custodian takes nothing from the sentinel's record of a generation
+// that a re-dealing put in force for it: its share is the one the
+// re-dealing made. So the machine that came in — to whose place the record
+// deals a share at a key of the machine it replaced — records neither a
+// share taken there nor a fault, and its word names the generation by the
+// new sharing.
+func TestKeeper_TakesNothingOfAGenerationARedealingPutInForce(t *testing.T) {
+	q := newQuorum(t, 1.5, -2)
+	clock := shared_time.NewSystemClock()
+	q.words = &keeperWords{keepers: map[string]*Keeper{}}
+	kept := redealt{}
+	ks := []*Keeper{q.keeperOf(1, clock, kept.open), q.keeperOf(2, clock, kept.open), nil}
+	tend(t, ks...)
+	results := q.sentinel(context.Background())
+	gen0 := q.next(ks, 1, "weights v1")
+	tend(t, ks...)
+	// Custodian three has taken nothing yet, and a re-dealing put generation
+	// 0 in force for it.
+	c3 := q.custodians[2]
+	in := q.inForce(c3, 3, aRedealing, gen0.Generation, gen0.KeyID, gen0.Custody.Commitments.ID(), kept)
+	k := q.keeperOf(3, clock, kept.open)
+	tend(t, k)
+	if got := kindsOf(c3); got[audit_event.KindKeyShareHeld] != 0 || got[audit_event.KindCustodyFault] != 0 {
+		t.Fatalf("custodian three's log: %v; a generation in force by a re-dealing is not taken from the sentinel's record", got)
+	}
+	if w := wordOf(t, k.Word()); !equalGenerations(heldGenerations(w), 0) || w.Held[0].Sharing != in.ID() || len(w.Faults) != 0 {
+		t.Fatalf("custodian three's word: %+v", w)
+	}
+	// The next generation, which no re-dealing dealt, it takes as ever.
+	ks[2] = k
+	gen1 := q.next(ks, 2, "weights v2")
+	tend(t, k)
+	if w := wordOf(t, k.Word()); !equalGenerations(heldGenerations(w), 0, 1) || w.Held[1].Sharing != gen1.Custody.Commitments.ID() || kindsOf(c3)[audit_event.KindKeyShareHeld] != 1 {
+		t.Fatalf("custodian three's word after generation 1: %+v", w)
+	}
+	_ = results
+}
+
+// A share taken ends the fault the custodian recorded of that generation
+// before: the pass that takes it forgets the fault, and so does a keeper
+// that reads the two records from the log.
+func TestKeeper_AShareTakenEndsTheFaultBeforeItOnTheLog(t *testing.T) {
+	q := newQuorum(t, 1.5, -2)
+	clock := shared_time.NewSystemClock()
+	c1 := q.custodians[0]
+	_, sid := q.pol.Sentinel()
+	const keyID = "genome-key-000000000007-aaaaaaaaaaaaaaaa"
+	at := time.Now().UTC()
+	for _, e := range []struct {
+		kind    audit_event.Kind
+		payload any
+	}{
+		{audit_event.KindCustodyFault, custodyFaultPayload{PolicySerial: q.pol.Serial, Sentinel: sid, Index: 1, Generation: 7, KeyID: keyID, Sharing: strings.Repeat("ab", 32), Reason: "the envelope did not open", FoundAt: at}},
+		{audit_event.KindKeyShareHeld, shareHeldPayload{PolicySerial: q.pol.Serial, Sentinel: sid, Index: 1, Generation: 7, KeyID: keyID, Sharing: strings.Repeat("ab", 32), EscrowKey: "a-key", HeldAt: at.Add(time.Second)}},
+	} {
+		raw, err := json.Marshal(e.payload)
+		must(t, err)
+		_, err = c1.audit.Emit(e.kind, raw, "", "", "")
+		must(t, err)
+	}
+	k, err := NewKeeper(q.keeperConfig(1, clock))
+	must(t, err)
+	if _, faulted := k.faulted[keyID]; faulted || k.held[keyID].tag != "a-key" || !k.seen[keyID].Equal(at) {
+		t.Fatalf("after a fault and then the share taken: faulted %v, held %+v, first seen %s", k.faulted, k.held[keyID], k.seen[keyID])
+	}
+}
+
+// A custodian tends the chain the standby continues, and a re-dealing puts
+// a generation of the primary's chain in force for it. Started again before
+// it holds a share of the standby's chain, it offers another key that no
+// word offered, as every custodian does then — it cannot know whether the
+// key before reached the standby's sentinel: what a re-dealing put in force
+// is no share it took of the standby's chain.
+func TestKeeper_OfAStandbysChainOffersANewKeyAfterARedealing(t *testing.T) {
+	q := newQuorum(t, 1.5, -2)
+	side := newStandbySide(t)
+	q.turning(side)
+	chain := q.compromised()
+	q.failedOver(side, 1, 3)
+	c1 := q.custodians[0]
+	k := q.continuing(1, side)
+	must(t, k.Tend(context.Background()))
+	first := wordOf(t, k.Word())
+
+	q.inForce(c1, 1, aRedealing, chain[1].Generation, chain[1].KeyID, chain[1].Custody.Commitments.ID(), redealt{})
+	before := q.store(c1).Keys()
+	again := q.continuing(1, side)
+	if len(again.redealt) != 1 || len(again.held) != 0 {
+		t.Fatalf("the keeper of the standby's chain read %d generations in force by a re-dealing and %d shares taken", len(again.redealt), len(again.held))
+	}
+	must(t, again.Tend(context.Background()))
+	after := q.store(c1).Keys()
+	_, standbyID, _ := q.pol.StandbySentinel()
+	check, err := q.pol.WordCheck(q.pol.Custody.Custodians[0], standbyID, q.verifiers)
+	must(t, err)
+	w, next, err := sentinel.ParseWord(again.Word(), check)
+	must(t, err)
+	if w.NextKeyPEM == first.NextKeyPEM || w.Seq <= first.Seq || len(after) != len(before)+1 || escrow.KeyTag(next) != after[len(after)-1].Tag || len(w.Held) != 0 {
+		t.Fatalf("started again before a share of the standby's chain, with a re-dealing on its log: word %d offers %s after word %d; %d keys before, %d after",
+			w.Seq, escrow.KeyTag(next), first.Seq, len(before), len(after))
+	}
 }

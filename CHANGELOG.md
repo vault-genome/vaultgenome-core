@@ -411,15 +411,25 @@ given release can still open.
   (`KeeperConfig.Redealt`), and the word names that sharing. It names
   the generation only while the share is there, of that sharing: one
   that cannot be opened, another sharing kept in its place, or a
-  custodian with no way to what it keeps is not a share held. A
-  generation in force by a re-dealing is not taken a second time from
-  the sentinel's record. A share destroyed where a re-dealing is kept
-  (`KEY_SHARE_DESTROYED` that names a re-dealing) is not read as a key
-  of the custodian's store destroyed, as it was before this. Ten rules
-  of the code have each a break that a test catches. The sentinel does
-  not read a word's new sharing as held yet: that, the key of the
-  envelope that held the share replaced, and a release after a
-  replacement are the next parts of this step.
+  custodian with no way to what it keeps is not a share held — and a
+  fault recorded of the sentinel's dealing of that generation is not
+  said of it either. What a re-dealing put in force is held apart from
+  what the sentinel dealt: the destruction of a key of the custodian's
+  store takes the share of the envelope and leaves the share of the
+  re-dealing; a keeper of the chain a standby continues still offers a
+  key no word offered before; and a generation in force by a re-dealing
+  is not taken from the sentinel's record — so the machine that came
+  in, to whose place the record deals a share at a key of the machine
+  it replaced, records no fault there. A keeper that is running is told
+  that something was put on the custodian's log beside it
+  (`Keeper.Changed`) and reads the log on before its next pass, by its
+  host's leave; until then it goes by what it had read. A share
+  destroyed where a re-dealing is kept (`KEY_SHARE_DESTROYED` that
+  names a re-dealing) is not read as a key of the custodian's store
+  destroyed. Twenty-four rules of the code have each a break that a
+  test catches. The sentinel does not read a word's new sharing as held
+  yet: that, the key of the envelope that held the share replaced, and
+  a release after a replacement are the next parts of this step.
 - **The lineage of a set in force** (ADR 0042, decision 9; step 11;
   `internal/vault/redeal/replace`). When a custodian is replaced nobody
   signs a new policy: what says that the set changed is the re-dealing
