@@ -44,6 +44,9 @@ type neighbour struct {
 	mu  sync.Mutex
 	srv *http.Server
 	log []audit_event.AuditEvent
+	// offers, when set before it comes, are the questions for a key posted
+	// to it, as they came; it answers none of them.
+	offers chan []byte
 }
 
 func newNeighbour(t *testing.T, seed byte) *neighbour {
@@ -93,6 +96,9 @@ func (n *neighbour) comes() {
 	require.NoError(n.t, err)
 	mux := http.NewServeMux()
 	mux.Handle("POST "+hearing.QuestionPath, n.h)
+	if n.offers != nil {
+		mux.HandleFunc("POST "+failover.OfferPath, recorded(n.offers))
+	}
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	n.mu.Lock()
 	n.srv = srv
@@ -107,6 +113,19 @@ func (n *neighbour) goes() {
 	n.mu.Unlock()
 	if srv != nil {
 		_ = srv.Close()
+	}
+}
+
+// recorded keeps what is posted to it, as it came, and answers that it has
+// no answer now.
+func recorded(posted chan []byte) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(io.LimitReader(r.Body, statement.MaxBytes))
+		select {
+		case posted <- raw:
+		default:
+		}
+		http.Error(w, "not now", http.StatusServiceUnavailable)
 	}
 }
 

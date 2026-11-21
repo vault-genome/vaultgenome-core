@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -84,6 +85,15 @@ type custodianHost struct {
 	kept      *kept.Store
 	machines  failover.MachineVerifiers
 	replacing *failover.Replacements
+	// carrier is how this machine asks the others of its re-dealings, and
+	// stopsAll says whether the operator's stop stands. What the rounds of
+	// the tending goroutine keep from one to the next: the records that
+	// something is in force each last round of a re-dealing gave, and what
+	// it last said under each head (rounds).
+	carrier  failover.Carrier
+	stopsAll func() (bool, string, error)
+	inForce  map[string]int
+	said     map[string]string
 }
 
 // tending is one keeper of this host, and whether it has left its shares
@@ -241,13 +251,155 @@ func (h *custodianHost) redeal() error {
 		Share:   func(keyID, sharing string) (keyshare.Share, error) { return keeper().ShareOf(keyID, sharing) },
 		Sealed:  func(keyID string) (keyshare.Commitments, bool) { return keeper().Sealed(keyID) },
 		Lineage: func() ([][]statement.Seat, []string) { return keeper().Lineage() },
-		Journal: kc.Journal, Clock: h.clock,
+		// What a round puts on the log it puts there when nothing else has
+		// the log: a failover holds it for as long as it is carried out.
+		Journal: func(act func([]audit_event.AuditEvent, func(audit_event.Kind, []byte) error) error) error {
+			return h.whenTheFloorIsFree(func() error { return kc.Journal(act) })
+		},
+		Clock: h.clock,
 	})
 	if err != nil {
 		return err
 	}
-	h.replacing = rs
+	client, err := peerClient(h.cfg.CrossCloud.Custody)
+	if err != nil {
+		return err
+	}
+	sigPol, err := h.cfg.Crypto.SignaturePolicy()
+	if err != nil {
+		return fmt.Errorf("failover: crypto: %w", err)
+	}
+	stop := h.cfg.CrossCloud.OperatorStop
+	h.replacing, h.carrier = rs, failover.HTTPCarrier{Client: client}
+	h.stopsAll = func() (bool, string, error) {
+		list, err := loadOperatorStop(stop, sigPol)
+		if err != nil || !list.StopAll {
+			return false, "", err
+		}
+		_, why := list.Denies("", nil)
+		return true, why, nil
+	}
+	h.inForce, h.said = map[string]int{}, map[string]string{}
 	return nil
+}
+
+// rounds takes this machine's rounds in the re-dealings of its set (ADR
+// 0042, decision 8), after a pass of its keeper and never beside one
+// (failover.Replacements): none while the operator's stop stands. It asks
+// how its set came to be when a question reached it of a set it had not
+// been shown (Learn); opens the replacement of a custodian it holds lost,
+// once as many custodians as the threshold have decided with it that it is
+// (hearing.Hearing.Decide) — the replacement by the next machine of the
+// reserve of the machine in that place of the set in force
+// (Replacements.Next), none when that machine was replaced already —; and
+// takes a round in each re-dealing it takes part in (Replacements.Taking):
+// a custodian that stays, in one it opened — until then only when it has
+// decided, with that decision —; the machine that comes in, in one it was
+// asked into. What a round puts in force for this custodian its
+// keeper reads on before its next pass (Keeper.Changed). What could not be
+// done now is said when it changes, and comes again with the next.
+func (h *custodianHost) rounds(ctx context.Context, t *tending) error {
+	rs := h.replacing
+	if rs == nil {
+		return nil
+	}
+	stopped, why, err := h.stopsAll()
+	switch {
+	case err != nil:
+		return fmt.Errorf("failover: the operator's stop list could not be read, and no re-dealing goes on: %w", err)
+	case stopped:
+		h.sayOnce("stop", "no re-dealing goes on while the operator's stop stands", why)
+		return nil
+	}
+	if err := rs.Refresh(); err != nil {
+		return err
+	}
+	var errs []error
+	if err := rs.Learn(ctx, h.carrier); err != nil {
+		errs = append(errs, err)
+	}
+	for _, lost := range h.hearing.Lost() {
+		r, err := rs.Next(lost.Place, lost.ID)
+		if err != nil {
+			h.sayOnce(fmt.Sprintf("next %d", lost.Place), "a custodian held lost has no replacement to open", err.Error())
+			continue
+		}
+		if opened, err := rs.Opened(r); err != nil || opened {
+			// Opened: its rounds are taken below.
+			errs = append(errs, err)
+			continue
+		}
+		if _, err := h.hearing.Decide(ctx, lost.Place); err != nil {
+			h.sayOnce(fmt.Sprintf("decide %d", lost.Place), "a custodian held lost is not decided lost yet", err.Error())
+			continue
+		}
+		h.sayOnce(fmt.Sprintf("decided %d", lost.Place), "the custodians decided a custodian lost: this custodian opens its replacement", fmt.Sprintf("%s in place %d, by the re-dealing %.12s to the machine at rank %d of the reserve", lost.ID, lost.Place, r.ID(), r.Rank))
+		errs = append(errs, h.round(ctx, t, r))
+	}
+	taking, err := rs.Taking()
+	if err != nil {
+		return errors.Join(append(errs, err)...)
+	}
+	for _, r := range taking {
+		if h.stays(r) {
+			// A custodian that stays deals in a re-dealing it opened; until it
+			// has, it answers those that deal, and deals nothing but by its
+			// own decision (above).
+			if opened, err := rs.Opened(r); err != nil || !opened {
+				errs = append(errs, err)
+				continue
+			}
+		}
+		errs = append(errs, h.round(ctx, t, r))
+	}
+	return errors.Join(errs...)
+}
+
+// round is one round of this machine in a re-dealing, dealing the
+// generations its keeper holds; its keeper is told when the round put
+// something more in force for it.
+func (h *custodianHost) round(ctx context.Context, t *tending, r statement.Redealing) error {
+	held, err := t.keeper.Held()
+	if err != nil {
+		return err
+	}
+	turned, err := h.replacing.Round(ctx, r, h.carrier, held)
+	if err != nil {
+		return fmt.Errorf("failover: a round in the re-dealing %.12s: %w", r.ID(), err)
+	}
+	if n := len(turned.Parcel.InForce); n != h.inForce[r.ID()] {
+		h.inForce[r.ID()] = n
+		t.keeper.Changed()
+	}
+	later := make([]string, len(turned.Later))
+	for i, err := range turned.Later {
+		later[i] = err.Error()
+	}
+	h.sayOnce("round "+r.ID(), "a round in a re-dealing left something for the next", strings.Join(later, "; "))
+	return nil
+}
+
+// stays says whether this machine deals in the re-dealing: a custodian of
+// the set it deals anew that is in the set it deals to.
+func (h *custodianHost) stays(r statement.Redealing) bool {
+	for _, d := range r.Dealers() {
+		if d.ID == string(h.mat.AuthoritySigningKeyID) {
+			return true
+		}
+	}
+	return false
+}
+
+// sayOnce says in the log what the rounds came to under that head, when it
+// is not what was said last; nothing when it is empty.
+func (h *custodianHost) sayOnce(head, msg, what string) {
+	if h.said[head] == what {
+		return
+	}
+	h.said[head] = what
+	if what != "" {
+		h.logger.Info(msg, slog.String("what", what))
+	}
 }
 
 // errFloorTaken is what the hearing is told when this custodian's audit
@@ -333,7 +485,7 @@ func peerClient(hc CustodianHostConfig) (*http.Client, error) {
 // keys, the key it signs its word under, its chip, and its audit log.
 func (h *custodianHost) keeperConfig() failover.KeeperConfig {
 	cfg, clock, mat := h.cfg, h.clock, h.mat
-	return failover.KeeperConfig{
+	kc := failover.KeeperConfig{
 		Policy: h.pol, CustodianKeys: h.keys,
 		SigningKeyID: mat.AuthoritySigningKeyID,
 		SigningKey:   crypto.SuitePublicKey{Suite: mat.AuthoritySigningSuite, Bytes: mat.AuthoritySigningPublicKey},
@@ -355,6 +507,13 @@ func (h *custodianHost) keeperConfig() failover.KeeperConfig {
 			})
 		},
 	}
+	if h.kept != nil {
+		// What a re-dealing put in force for it, the lineage it was shown when
+		// it came into its set, and what verifies the machines of a set a
+		// re-dealing left.
+		kc.Machines, kc.Redealt, kc.Shown = h.machines, failover.KeptShares(h.kept), h.kept.Lineage
+	}
+	return kc
 }
 
 // tendPrimary makes this host the keeper of the primary's chain: outbox
@@ -607,7 +766,7 @@ func (h *custodianHost) goOn(ctx context.Context, poll time.Duration, logger *sl
 func (h *custodianHost) tend(ctx context.Context, t *tending, poll time.Duration, logger *slog.Logger) {
 	trouble := ""
 	for {
-		err := t.keeper.Tend(ctx)
+		err := errors.Join(t.keeper.Tend(ctx), h.rounds(ctx, t))
 		switch {
 		case ctx.Err() != nil:
 			return

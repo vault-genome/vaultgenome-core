@@ -400,6 +400,23 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **A custodian takes its rounds in the re-dealings of its set by itself**
+  (ADR 0042, decision 8; step 11; `cmd/sagvd`). After each pass of its
+  keeper — never beside one — and while the operator's stop does not
+  stand (a stop list that cannot be read stops them too), the custodian
+  opens the replacement of a custodian it holds lost once as many
+  custodians as the threshold have decided with it that it is
+  (`hearing.Decide`): by the next machine of the reserve, of the machine
+  in that place of the set in force. It takes its rounds in each
+  re-dealing it takes part in: one it opened, or, as the machine that
+  comes in, one it was asked into; asked a key in a replacement it did not
+  decide on, it answers and deals nothing. A round's records go on the
+  log when nothing else has it, and the keeper is told what a round put
+  in force. Tests: a custodian that holds custodian three lost with
+  custodian one opens its replacement and asks custodian one and the
+  machine of the reserve for a key; alone, under the stop, or asked into
+  a replacement it did not decide on, it asks nobody. Seven rules of the
+  code have each a break that a test catches.
 - **What a machine takes its rounds in, and what it opens** (ADR 0042,
   decision 8; step 11; `internal/vault/failover`). `Replacements.Next`
   is the replacement of the machine held lost in a place of the set in
