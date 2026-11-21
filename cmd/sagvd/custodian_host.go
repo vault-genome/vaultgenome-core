@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sharekeys"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
@@ -26,6 +27,8 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/hearing"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/kept"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
 )
 
 // custodianHost is what `sagvd failover` is beside its watch when the
@@ -72,6 +75,15 @@ type custodianHost struct {
 	current      *tending
 	primary      failover.KeeperConfig
 	tendsPrimary bool
+
+	// kept is what this machine keeps of the re-dealings of its set, and
+	// machines what verifies every machine the policy names — the reserve
+	// with the custodians —, when the policy names a reserve; nil
+	// otherwise (openRedealings). replacing is this machine as a member of
+	// those re-dealings, when it tends the primary's chain (redeal).
+	kept      *kept.Store
+	machines  failover.MachineVerifiers
+	replacing *failover.Replacements
 }
 
 // tending is one keeper of this host, and whether it has left its shares
@@ -149,8 +161,14 @@ func openCustodianKeys(cfg Config, mat *materials, pol failover.Policy) (failove
 // listener that answers for its word. Nothing is listened on before the
 // keeper stands.
 func startCustodian(cfg Config, clock shared_time.Clock, mat *materials, pol failover.Policy, custodianKeys failover.CustodianKeys, outbox string, primary tee.Verifier, askStandbyEvery time.Duration, logger *slog.Logger) (*custodianHost, error) {
-	h := newCustodianHost(cfg, clock, mat, pol, custodianKeys, logger)
+	h, err := newCustodianHost(cfg, clock, mat, pol, custodianKeys, logger)
+	if err != nil {
+		return nil, err
+	}
 	if err := h.tendPrimary(outbox, primary, askStandbyEvery); err != nil {
+		return nil, err
+	}
+	if err := h.redeal(); err != nil {
 		return nil, err
 	}
 	if err := h.listen(); err != nil {
@@ -160,9 +178,76 @@ func startCustodian(cfg Config, clock shared_time.Clock, mat *materials, pol fai
 }
 
 // newCustodianHost is a custodian's host that tends nothing yet, answers
-// nobody yet and asks nobody yet.
-func newCustodianHost(cfg Config, clock shared_time.Clock, mat *materials, pol failover.Policy, custodianKeys failover.CustodianKeys, logger *slog.Logger) *custodianHost {
-	return &custodianHost{cfg: cfg, clock: clock, mat: mat, pol: pol, logger: logger, keys: custodianKeys, served: make(chan struct{})}
+// nobody yet and asks nobody yet. Under a policy that names a reserve it
+// opens what it keeps of the re-dealings of its set: every keeper of the
+// host reads them.
+func newCustodianHost(cfg Config, clock shared_time.Clock, mat *materials, pol failover.Policy, custodianKeys failover.CustodianKeys, logger *slog.Logger) (*custodianHost, error) {
+	h := &custodianHost{cfg: cfg, clock: clock, mat: mat, pol: pol, logger: logger, keys: custodianKeys, served: make(chan struct{})}
+	if err := h.openRedealings(); err != nil {
+		return nil, err
+	}
+	return h, nil
+}
+
+// openRedealings opens, under a policy that names a reserve, where this
+// machine keeps the re-dealings of its set — crosscloud.custody.
+// redealings_dir, sealed to this host's TEE — and what verifies every
+// machine the policy names: this authority's verifier registry, an entry
+// for each kind of TEE among the custodians and the reserve.
+func (h *custodianHost) openRedealings() error {
+	if len(h.pol.Custody.Reserve) == 0 {
+		return nil
+	}
+	dir := h.cfg.CrossCloud.Custody.RedealingsDir
+	if dir == "" {
+		return fmt.Errorf("failover: policy serial %d names a reserve: crosscloud.custody.redealings_dir required (a custodian keeps there what it says and is dealt when its set is dealt anew)", h.pol.Serial)
+	}
+	sealer, err := h.mat.TEESealer()
+	if err != nil {
+		return err
+	}
+	store, err := kept.Open(dir, sharekeys.Sealing{Sealer: sealer, Provider: h.mat.Provider, Measurement: h.mat.Producer.Measurement()})
+	if err != nil {
+		return fmt.Errorf("failover: crosscloud.custody.redealings_dir: %w", err)
+	}
+	anchors, err := verifierAnchors(h.cfg)
+	if err != nil {
+		return err
+	}
+	machines, err := h.pol.MachineVerifiers(anchors)
+	if err != nil {
+		return fmt.Errorf("%w (a machine of a re-dealing verifies the reports of every machine the policy names: this authority's verifier registry needs an entry of each kind of TEE among the custodians and the reserve)", err)
+	}
+	h.kept, h.machines = store, machines
+	return nil
+}
+
+// redeal makes this machine, under a policy that names a reserve, a member
+// of the re-dealings of its set (ADR 0042, decision 8): what it says there
+// is under the key the policy names for it and its chip's report, what it
+// holds is what the keeper of the primary's chain says, and what it keeps
+// is in crosscloud.custody.redealings_dir. It answers the others at its
+// listener. Nothing under a policy without a reserve.
+func (h *custodianHost) redeal() error {
+	if h.kept == nil {
+		return nil
+	}
+	kc := h.keeperConfig()
+	keeper := func() *failover.Keeper { return h.tendingNow().keeper }
+	rs, err := failover.NewReplacements(failover.Replacing{
+		Policy: h.pol, Machines: h.machines, SigningKeyID: kc.SigningKeyID, SigningKey: kc.SigningKey, Sign: kc.Sign,
+		Chip: kc.Chip, ChipKind: kc.ChipKind, Store: h.kept,
+		Holds:   func() ([]statement.Holding, error) { return keeper().Holdings() },
+		Share:   func(keyID, sharing string) (keyshare.Share, error) { return keeper().ShareOf(keyID, sharing) },
+		Sealed:  func(keyID string) (keyshare.Commitments, bool) { return keeper().Sealed(keyID) },
+		Lineage: func() ([][]statement.Seat, []string) { return keeper().Lineage() },
+		Journal: kc.Journal, Clock: h.clock,
+	})
+	if err != nil {
+		return err
+	}
+	h.replacing = rs
+	return nil
 }
 
 // errFloorTaken is what the hearing is told when this custodian's audit
@@ -369,6 +454,15 @@ func (h *custodianHost) listen() error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+sentinel.WordPath, h.word)
 	mux.Handle("POST "+hearing.QuestionPath, h.hearing)
+	if rs := h.replacing; rs != nil {
+		// What it says in the re-dealings of its set: an offer for a key,
+		// what its parcel holds and each statement of it, and how its set
+		// came to be — asked by the other machines, and by the sentinel.
+		mux.HandleFunc("POST "+failover.OfferPath, rs.ServeOffer)
+		mux.HandleFunc("GET "+failover.ContentsPath, rs.ServeContents)
+		mux.HandleFunc("GET "+failover.StatementPath, rs.ServeStatement)
+		mux.HandleFunc("GET "+sentinel.LineagePath, rs.ServeLineage)
+	}
 	h.server = &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, MaxHeaderBytes: 8 << 10}
 	hc := h.cfg.CrossCloud.Custody
 	var err error

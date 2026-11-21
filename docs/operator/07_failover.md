@@ -449,6 +449,27 @@ releases its own share, and the standby assembles the key inside its TEE.
   word as it stood when the failover began — and its decision waits for
   no one who is connected there.
 
+  Under a policy that names a reserve (`--reserve`, §4) the set can be
+  dealt anew (ADR 0042, decision 8), and a custodian keeps the
+  re-dealings of its set — what it says and is dealt in them — in one
+  directory more:
+
+  ```json
+    "custody": { …, "redealings_dir": "/var/lib/sagvd/re-dealings" }
+  ```
+
+  It is required under such a policy, sealed to the chip, and kept as
+  `keys_dir` is: off snapshots and backups, for what a re-dealing
+  replaces is destroyed there. At its listener the custodian then
+  answers the other machines of the policy — `POST /v1/custody/offer`, a
+  question for a key; `GET /v1/custody/parcel` and
+  `/v1/custody/parcel/statement`, what its parcel of a re-dealing holds
+  and each statement of it — and the sentinel, `GET /v1/custody/lineage`:
+  how its set came to be. Each of these is under its maker's signature
+  and its chip's report, and is believed for that alone. The registry
+  of verifiers (`crosscloud.verifier_registry_path`) needs an entry of
+  each kind of TEE among the custodians and the reserve.
+
   **The custodians hear each other** (ADR 0042, decision 8). At the same
   listener a custodian answers the other custodians of its policy, and
   it asks each of them, at the endpoint the policy gives:

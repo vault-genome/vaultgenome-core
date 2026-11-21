@@ -23,6 +23,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -38,6 +39,8 @@ import (
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/replace"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 )
 
@@ -793,37 +796,139 @@ func notCompleted(t *testing.T, path string, within time.Duration, otherwise str
 // hold whole? — is not answered, and the custodian decides all the same,
 // within its looks at the outbox.
 func TestFailoverCmd_ACustodianSeesTheFailureWhileTheStandbyKeepsItWaiting(t *testing.T) {
-	custodianSeesTheFailure(t, nil)
+	custodianSeesTheFailure(t, nil, nil, nil)
 }
 
-// Under a policy that names a reserve, a custodian's failover is wired with
-// what it holds between failovers (failover.Config.Held): a keeper of the
-// run's own on the log it holds open. It decides and goes to the standby
-// as under a policy that names none.
+// Under a policy that names a reserve, a custodian keeps the re-dealings of
+// its set in crosscloud.custody.redealings_dir, and is a member of them: at
+// its listener it answers the other machines — for a key, for what its
+// parcel holds and each statement of it — and gives whoever asks how its
+// set came to be. Its failover is wired with what it holds between
+// failovers (failover.Config.Held): a keeper of the run's own on the log it
+// holds open. It decides and goes to the standby as under a policy that
+// names none.
 func TestFailoverCmd_ACustodianUnderAPolicyThatNamesAReserve(t *testing.T) {
+	// Custodian one's signing key, held here: it asks this custodian for a
+	// key in a replacement of custodian three.
+	one, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+	require.NoError(t, err)
+	var redealings string
 	custodianSeesTheFailure(t, func(t *testing.T, c *failover.Custody) {
-		signing, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+		withOneInReserve(t, c)
+		c.Custodians[0].SigningPublicKey = one.Public().Bytes
+	}, func(t *testing.T, f *failoverFixture, addr string) {
+		redealings = filepath.Join(f.dir, "re-dealings")
+		f.cfg.CrossCloud.Custody.RedealingsDir = redealings
+		f.write(t, "sagvd.json")
+	}, func(t *testing.T, addr string, pol failover.Policy) {
+		// How its set came to be: the policy's own, by no re-dealing.
+		raw := got(t, "http://"+addr+sentinel.LineagePath, http.StatusOK)
+		var l replace.Lineage
+		require.NoError(t, json.Unmarshal(raw, &l))
+		require.Empty(t, l.Steps)
+		// Custodian one, which deals in the replacement of custodian three,
+		// asks it for a key: the question is held to custodian one's key in
+		// the policy, the TEE of every machine is one it can verify, and it
+		// answers with its offer, which it keeps where it keeps re-dealings.
+		r, err := pol.Replacement(pol.Set(), 3, 1)
 		require.NoError(t, err)
-		attestor, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+		q, err := statement.SignQuestion(statement.Question{PolicySerial: r.PolicySerial, PolicySHA256: r.PolicySHA256, From: "custodian-1",
+			SigningKey: statement.KeyDigest(one.Public()), Place: 1, To: pol.Custody.Custodians[1].SigningKeyID, About: statement.AboutOffer,
+			Redealing: &r, Number: bytes.Repeat([]byte{7}, statement.NumberSize), At: time.Now().UTC()}, one.Public(), one.Sign)
 		require.NoError(t, err)
-		esc, err := escrow.GenerateKey(kms.DefaultSuitePolicy().Writes())
+		question, err := statement.EncodeQuestion(q)
 		require.NoError(t, err)
-		escrowPEM, err := escrow.PublicPEM(esc.PublicKey())
-		require.NoError(t, err)
-		c.Reserve = append(c.Reserve, failover.Custodian{
-			SigningKeyID: "reserve-1", SigningPublicKey: signing.Public().Bytes, EscrowPublicKeyPEM: string(escrowPEM),
-			Kind: string(tee.ProviderSimulated), Measurements: []string{makeMeasurementHex(0x67)}, AttestorPublicKey: attestor.Public().Bytes,
-			Endpoint: "https://reserve-1.example:8443", Place: "site-4",
-		})
+		posted := func(body []byte) (int, string) {
+			resp, err := http.Post("http://"+addr+failover.OfferPath, "application/json", bytes.NewReader(body))
+			require.NoError(t, err)
+			defer func() { _ = resp.Body.Close() }()
+			said, _ := io.ReadAll(resp.Body)
+			return resp.StatusCode, string(said)
+		}
+		code, said := posted(question)
+		require.Equal(t, http.StatusOK, code, said)
+		var offer struct {
+			From      string `json:"from"`
+			To        string `json:"to"`
+			Redealing string `json:"redealing"`
+			KeyPEM    string `json:"key_pem"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(said), &offer))
+		require.Equal(t, r.ID(), offer.Redealing)
+		require.Equal(t, pol.Custody.Custodians[1].SigningKeyID, offer.From)
+		require.Equal(t, "custodian-1", offer.To)
+		require.True(t, strings.HasPrefix(offer.KeyPEM, "-----BEGIN PUBLIC KEY-----"), offer.KeyPEM)
+		// What is no question is not taken; of the replacement, in which it
+		// has taken no round, it has no parcel to give.
+		code, _ = posted([]byte("{"))
+		require.Equal(t, http.StatusForbidden, code)
+		for _, path := range []string{failover.ContentsPath + "?redealing=" + r.ID(), failover.StatementPath + "?redealing=" + r.ID() + "&digest=" + strings.Repeat("ab", 32)} {
+			require.Contains(t, string(got(t, "http://"+addr+path, http.StatusNotFound)), "has no parcel of that re-dealing")
+		}
 	})
+	kept, err := os.ReadDir(redealings)
+	require.NoError(t, err, "the custodian keeps the re-dealings of its set where its configuration says")
+	require.NotEmpty(t, kept, "and keeps there the re-dealing it was asked a key in")
+}
+
+// A policy that names a reserve has a custodian keep the re-dealings of its
+// set: without crosscloud.custody.redealings_dir it does not start.
+func TestFailoverCmd_AReserveWantsWhereTheReDealingsAreKept(t *testing.T) {
+	f := newFailoverFixture(t)
+	addr := f.asCustodianHost(t)
+	mine := f.mine(t, 2)
+	policy := f.custodyPolicyWith(t, "failover-custody-reserve.json", func(c *failover.Custody) {
+		mine(c)
+		c.Custodians[1].Endpoint = "http://" + addr
+		withOneInReserve(t, c)
+	})
+	// A command that started anyway is stopped: the test says so, and does
+	// not wait for its deadline.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	_, err := runFailoverCmd(ctx, []string{"-config", f.cfgPath, "-policy", policy, "-outbox", f.outbox, "-poll", "20ms"})
+	require.ErrorContains(t, err, "crosscloud.custody.redealings_dir required")
+}
+
+// withOneInReserve has the policy name a reserve of one machine.
+func withOneInReserve(t *testing.T, c *failover.Custody) {
+	signing, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+	require.NoError(t, err)
+	attestor, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+	require.NoError(t, err)
+	esc, err := escrow.GenerateKey(kms.DefaultSuitePolicy().Writes())
+	require.NoError(t, err)
+	escrowPEM, err := escrow.PublicPEM(esc.PublicKey())
+	require.NoError(t, err)
+	c.Reserve = append(c.Reserve, failover.Custodian{
+		SigningKeyID: "reserve-1", SigningPublicKey: signing.Public().Bytes, EscrowPublicKeyPEM: string(escrowPEM),
+		Kind: string(tee.ProviderSimulated), Measurements: []string{makeMeasurementHex(0x67)}, AttestorPublicKey: attestor.Public().Bytes,
+		Endpoint: "https://reserve-1.example:8443", Place: "site-4",
+	})
+}
+
+// got gets what a listener gives at a URL, held to the status it gives.
+func got(t *testing.T, url string, status int) []byte {
+	t.Helper()
+	resp, err := http.Get(url)
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.Equal(t, status, resp.StatusCode, "%s: %s", url, raw)
+	return raw
 }
 
 // custodianSeesTheFailure is the drill of a custodian that sees the
 // primary's failure while the standby keeps it waiting, under a policy
-// edited by edit.
-func custodianSeesTheFailure(t *testing.T, edit func(t *testing.T, c *failover.Custody)) {
+// edited by edit, with the custodian's configuration edited by configure,
+// and what listening asks of its listener once it answers.
+func custodianSeesTheFailure(t *testing.T, edit func(t *testing.T, c *failover.Custody), configure func(t *testing.T, f *failoverFixture, addr string), listening func(t *testing.T, addr string, pol failover.Policy)) {
 	f := newFailoverFixture(t)
 	addr := f.asCustodianHost(t)
+	if configure != nil {
+		configure(t, f, addr)
+	}
 	// A standby that takes a custodian's question and gives no answer
 	// until it is let; anything else it refuses at once.
 	asked, let := make(chan struct{}, 1), make(chan struct{})
@@ -868,6 +973,9 @@ func custodianSeesTheFailure(t *testing.T, edit func(t *testing.T, c *failover.C
 	// Whatever the test finds, the command is over before the standby is.
 	t.Cleanup(func() { cancel(); <-ended })
 	ask(t, http.DefaultClient, "http://"+addr)
+	if listening != nil {
+		listening(t, addr, pol)
+	}
 
 	machines, err := pol.MachineVerifiers(func(kind tee.Provider) *tee.VerifierSpec { return &tee.VerifierSpec{Provider: kind} })
 	require.NoError(t, err)

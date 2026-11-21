@@ -1276,11 +1276,21 @@ type CustodianHostConfig struct {
 	// signature and its chip's report, not for the endpoint it came from;
 	// this custodian answers the others at its own listener.
 	PeerCA string `json:"peer_ca,omitempty"`
+
+	// RedealingsDir is the directory where this machine keeps what it says
+	// and is dealt in the re-dealings of its set (ADR 0042, decision 8):
+	// the keys it offers, the statements of every member, its sub-shares
+	// and its new shares, each sealed to this host's TEE, and the lineage
+	// it was shown when it came into a set. Required when the operator's
+	// policy names a reserve. What a re-dealing replaces is destroyed
+	// there: keep it, as keys_dir, on storage that is neither snapshotted
+	// nor backed up.
+	RedealingsDir string `json:"redealings_dir,omitempty"`
 }
 
 // Set reports whether the section says anything.
 func (c CustodianHostConfig) Set() bool {
-	return c.KeysDir != "" || c.ListenAddress != "" || c.TLS.Enabled || c.PeerCA != ""
+	return c.KeysDir != "" || c.ListenAddress != "" || c.TLS.Enabled || c.PeerCA != "" || c.RedealingsDir != ""
 }
 
 // OperatorStopConfig points at the operator's stop list and the public

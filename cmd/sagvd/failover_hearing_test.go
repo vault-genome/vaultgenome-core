@@ -294,7 +294,8 @@ func TestCustodianHost_WhatItHearsIsRecordedWhenTheLogIsFree(t *testing.T) {
 
 	// The floor is taken before the custodian starts to ask, as a failover
 	// that is taken up from its log takes it.
-	host := newCustodianHost(f.cfg, clock, mat, pol, keys, logger)
+	host, err := newCustodianHost(f.cfg, clock, mat, pol, keys, logger)
+	require.NoError(t, err)
 	require.NoError(t, host.tendPrimary(f.outbox, nil, time.Second))
 	host.floor.Lock()
 	require.NoError(t, host.listen())

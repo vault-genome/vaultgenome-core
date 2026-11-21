@@ -225,7 +225,10 @@ func runFailoverCmd(ctx context.Context, args []string) (int, error) {
 			// A custodian started again after the failover has no chain of
 			// the primary's to tend: it answers for its word, and goOn has
 			// it tend the standby's.
-			host := newCustodianHost(cfg, clock, mat, pol, *custodianKeys, logger)
+			host, err := newCustodianHost(cfg, clock, mat, pol, *custodianKeys, logger)
+			if err != nil {
+				return failoverExitFailed, err
+			}
 			if err := host.listen(); err != nil {
 				return failoverExitFailed, err
 			}

@@ -400,6 +400,18 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **A custodian under a policy that names a reserve takes part in the
+  re-dealings of its set** (ADR 0042, decision 8; step 11; `cmd/sagvd`).
+  Its host answered nothing of a re-dealing. Now it keeps them in
+  `crosscloud.custody.redealings_dir` (required under such a policy;
+  sealed to the TEE, and off snapshots and backups as `keys_dir`),
+  verifies every machine the policy names, and answers at its listener
+  the other machines — a question for a key, what its parcel holds and a
+  statement of it — and the sentinel, how its set came to be. Its rounds
+  are the next commit. Tests: it answers custodian one's question for a
+  key with its offer and keeps the re-dealing, gives the lineage of the
+  policy's own set, and without the directory does not start. Eight rules
+  of the code have each a break that a test catches.
 - **The machines of a re-dealing carry their statements over HTTP**
   (ADR 0042, decision 8; step 11; `internal/vault/failover`). They gave
   each other what they have from hand to hand, in tests. Now
