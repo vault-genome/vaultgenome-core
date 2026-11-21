@@ -113,8 +113,11 @@ type Custody struct {
 	// threshold, each by another custodian, in the order of their indices.
 	Releases []Release `json:"releases"`
 	// Refused are shares that reached the destination for this key under
-	// a custodian's signature and failed their check. They gave nothing to
-	// the key; the custodian that signed each is named.
+	// a custodian's signature and were not taken into it: they failed their
+	// check, or they are of another sharing than the one the key was
+	// assembled from — a custodian may hold a share of more than one
+	// (ADR 0042, decision 8). They gave nothing to the key; the custodian
+	// that signed each is named.
 	Refused []RefusedShare `json:"refused,omitempty"`
 	// SteppedBack are the generations the destination stepped back from on
 	// its way to this key (ADR 0042, decision 6), the newest first: each a

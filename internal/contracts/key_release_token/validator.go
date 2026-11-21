@@ -4,7 +4,9 @@
 package key_release_token
 
 import (
+	"bytes"
 	"fmt"
+	"slices"
 
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 )
@@ -22,7 +24,10 @@ import (
 //   - Purpose == PurposeSealing in schemas 1 and 2; in schema 3
 //     (ADR 0042) PurposeSealingShare, with the Share section: a scheme,
 //     an index from 1 and at least two commitments. A token holds keys
-//     or shares, never both, and no two shares of one key.
+//     or shares, never both, and no two shares of one sharing of a key:
+//     a custodian may hold a share of more than one sharing of a key — a
+//     re-dealing's, beside the one before it (ADR 0042, decision 8) — and
+//     carries each once.
 //   - Suite non-empty from schema 2, empty in schema 1 (ADR 0029)
 //   - Ciphertext non-empty
 //   - AAD non-empty (binds wrap to token)
@@ -83,7 +88,9 @@ func (t KeyReleaseToken) Validate() error {
 		)
 	}
 	shares := t.SchemaVersion == SchemaVersionShares
-	seen := make(map[string]bool, len(t.Wrapped))
+	// The sharings of each key the token carries a share of, by their
+	// commitments.
+	seen := make(map[string][][][]byte, len(t.Wrapped))
 	for i, w := range t.Wrapped {
 		if w.KeyID.IsZero() {
 			return shared_errors.Structural(
@@ -96,14 +103,14 @@ func (t KeyReleaseToken) Validate() error {
 			return err
 		}
 		if shares {
-			if seen[string(w.KeyID)] {
+			if slices.ContainsFunc(seen[string(w.KeyID)], func(cm [][]byte) bool { return slices.EqualFunc(cm, w.Share.Commitments, bytes.Equal) }) {
 				return shared_errors.Structural(
 					shared_errors.CodeCrossFieldInconsistent,
-					fmt.Sprintf("key_release_token: wrapped[%d] is a second share of key %q; a token carries one custodian's share of a key, and a custodian has one", i, w.KeyID),
+					fmt.Sprintf("key_release_token: wrapped[%d] is a second share of one sharing of key %q; a token carries a custodian's share of each sharing of a key once", i, w.KeyID),
 					nil,
 				)
 			}
-			seen[string(w.KeyID)] = true
+			seen[string(w.KeyID)] = append(seen[string(w.KeyID)], w.Share.Commitments)
 		}
 		if t.SchemaVersion >= 2 && w.Suite == "" {
 			return shared_errors.Structural(

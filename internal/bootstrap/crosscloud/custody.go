@@ -45,10 +45,27 @@ import (
 // least one of those tokens is an honest custodian's, which took the
 // commitments from the sentinel's signed record. The key the shares give
 // is then held to the first commitment and to the tag in its own ID.
+//
+// A custodian may hold a share of more than one sharing of a key: during a
+// re-dealing, the old sharing and the new (ADR 0042, decision 8). It
+// releases each, and they wait here side by side, one for each sharing; a
+// later release of a sharing takes the place of the custodian's earlier
+// one of that sharing. A key is assembled from as many shares of one
+// sharing, each from another custodian, as the threshold — whichever
+// sharing that is.
 
 // DefaultMaxKeysPerCustodian bounds the keys one custodian may have a
 // share, or a refused share, here for.
 const DefaultMaxKeysPerCustodian = 8
+
+// MaxSharingsPerCustodian bounds the sharings of one key a custodian may
+// have a share of here. A custodian may hold a checked share of more than
+// one sharing of a generation — the one the sentinel dealt, the one a
+// re-dealing put in force for it, one it joined that is not in force yet —
+// and releases each (ADR 0042, decision 8); its opening of a re-dealing
+// names them, no more than this many (statement.MaxHeld). A share of a
+// further sharing is refused.
+const MaxSharingsPerCustodian = 4
 
 // DefaultHoldingEvery is the least time between two answers to one
 // custodian that asks what this destination holds whole. Every answer is
@@ -325,9 +342,7 @@ func (r *Receiver) name() (ids.KeyID, error) {
 		// Nothing is assembled yet, so everything held is of a key named
 		// before this one.
 		for _, other := range r.assembling {
-			for _, h := range r.assemblies[other].held {
-				zeroize(h.raw)
-			}
+			r.assemblies[other].dropAll()
 			delete(r.assemblies, other)
 		}
 		r.assembling, r.named = nil, kid
@@ -487,19 +502,14 @@ func (r *Receiver) HandleKeyReleaseRefusal(ref rr.ReleaseRefusal) (RefusalOutcom
 		// released, and a refusal that comes after them undoes none.
 		return out, nil
 	}
-	// A custodian has one word on a generation: its share of this one, if
-	// it released one before, is not kept beside its refusal.
+	// A custodian has one word on a generation: its shares of this one, if
+	// it released any before, are not kept beside its refusal.
 	if a != nil {
-		if h, has := a.held[custodian]; has {
-			zeroize(h.raw)
-			delete(a.held, custodian)
-		}
+		a.dropOf(custodian)
 	}
 	if ref.KeyID == r.named && len(live) >= r.custody.sendsBack() {
 		if a != nil {
-			for _, h := range a.held {
-				zeroize(h.raw)
-			}
+			a.dropAll()
 			delete(r.assemblies, ref.KeyID)
 			r.assembling = slices.DeleteFunc(r.assembling, func(k ids.KeyID) bool { return k == ref.KeyID })
 		}
@@ -542,9 +552,11 @@ func (r *Receiver) refusedKeysLocked(custodian uint32) int {
 
 // assembly is one key on its way here in shares.
 type assembly struct {
-	// held is the one share each custodian released, by its index, until
-	// the key is assembled.
-	held map[uint32]*heldShare
+	// held are the shares the custodians released, by the custodian's index
+	// and then by the sharing: one for each sharing a custodian has a share
+	// of here, no more than MaxSharingsPerCustodian, until the key is
+	// assembled.
+	held map[uint32]map[string]*heldShare
 	// failed names the sharings whose shares gave no key, and why.
 	failed map[string]string
 	// refused are the shares that did not pass, with who signed them.
@@ -554,6 +566,34 @@ type assembly struct {
 	// done is set once the key was assembled and registered: the sharing
 	// and the releases that gave it.
 	done *receipt.Custody
+}
+
+// dropOf erases every share the custodian has here.
+func (a *assembly) dropOf(custodian uint32) {
+	for _, h := range a.held[custodian] {
+		zeroize(h.raw)
+	}
+	delete(a.held, custodian)
+}
+
+// dropAll erases every share held here.
+func (a *assembly) dropAll() {
+	for index := range a.held {
+		a.dropOf(index)
+	}
+}
+
+// dropSharing erases every share of one sharing.
+func (a *assembly) dropSharing(sharing string) {
+	for index, of := range a.held {
+		if h, has := of[sharing]; has {
+			zeroize(h.raw)
+			delete(of, sharing)
+		}
+		if len(of) == 0 {
+			delete(a.held, index)
+		}
+	}
 }
 
 // heldShare is a share that passed every check and waits for the others,
@@ -588,9 +628,14 @@ func (r *Receiver) expireLocked(now time.Time) {
 		if a.done != nil || a.combining {
 			continue
 		}
-		for index, h := range a.held {
-			if !now.Before(h.until) {
-				zeroize(h.raw)
+		for index, of := range a.held {
+			for sharing, h := range of {
+				if !now.Before(h.until) {
+					zeroize(h.raw)
+					delete(of, sharing)
+				}
+			}
+			if len(of) == 0 {
 				delete(a.held, index)
 			}
 		}
@@ -677,27 +722,38 @@ func (r *Receiver) takeShares(token krt.KeyReleaseToken, pk *pendingKey, custodi
 			fmt.Sprintf("crosscloud.HandleKeyReleaseToken: the decision this token's shares were released under is closed by this destination's count (%s after its answer to the handshake; the token gave it %s more): the shares are not taken, and the custodian's next decision brings them again",
 				now.Sub(pk.answered).Round(time.Millisecond), time.Duration(token.DecisionOpenMillis)*time.Millisecond), nil)
 	}
+	// The sharings of each key this token brings, entry by entry: with what
+	// is held, no more sharings of a key than a custodian may have here. A
+	// token that carries a share of one sharing twice is no token
+	// (key_release_token's Validate).
+	bringing := map[ids.KeyID][]string{}
 	for i, e := range entries {
-		if reason := r.placeableLocked(e, custodian); reason != "" {
+		if reason := r.placeableLocked(e, custodian, bringing[e.keyID]); reason != "" {
 			r.mu.Unlock()
 			r.refuse(e.keyID, custodian, token, reason)
 			return 0, shared_errors.Integrity(shared_errors.CodeAttestationDenied,
 				fmt.Sprintf("crosscloud.HandleKeyReleaseToken: wrapped[%d] (key %q): %s", i, e.keyID, reason), nil)
 		}
+		bringing[e.keyID] = append(bringing[e.keyID], e.sharing)
 	}
 	for _, e := range entries {
 		a := r.assemblyLocked(e.keyID)
 		if a.done != nil {
 			continue // the key is assembled already: checked, and not needed
 		}
-		// A custodian has one share of a key: its later release takes the
-		// place of its earlier one — it was started again, or its earlier
-		// decision ran out and this is its next — with the life of the
-		// decision it comes under.
-		if was, has := a.held[custodian]; has {
+		// A custodian has one share of a key for each sharing it has one of:
+		// its later release of a sharing takes the place of its earlier one —
+		// it was started again, or its earlier decision ran out and this is
+		// its next — with the life of the decision it comes under.
+		of := a.held[custodian]
+		if of == nil {
+			of = map[string]*heldShare{}
+			a.held[custodian] = of
+		}
+		if was, has := of[e.sharing]; has {
 			zeroize(was.raw)
 		}
-		a.held[custodian] = &heldShare{sharing: e.sharing, cm: e.cm, raw: append([]byte(nil), e.raw...), release: release, until: until}
+		of[e.sharing] = &heldShare{sharing: e.sharing, cm: e.cm, raw: append([]byte(nil), e.raw...), release: release, until: until}
 		// And one word on a generation: its share takes the place of a
 		// refusal of that generation it gave before.
 		if live := r.refusals[e.keyID]; live != nil {
@@ -772,12 +828,17 @@ func (r *Receiver) openShare(token krt.KeyReleaseToken, pk *pendingKey, custodia
 	return opened{keyID: w.KeyID, sharing: sharing, cm: cm, raw: raw}, "", nil
 }
 
-// placeableLocked says why a checked share has no place here, or "".
-func (r *Receiver) placeableLocked(e opened, custodian uint32) string {
+// placeableLocked says why a checked share has no place here, or "". also
+// are the sharings of the same key that the custodian's token brings before
+// this share.
+func (r *Receiver) placeableLocked(e opened, custodian uint32, also []string) string {
 	a, known := r.assemblies[e.keyID]
 	if !known {
 		if n := r.keysOfLocked(custodian); n >= r.custody.MaxKeys {
 			return fmt.Sprintf("custodian %d has shares of %d keys here already; no more are taken from it", custodian, n)
+		}
+		if !slices.Contains(also, e.sharing) && len(also) >= MaxSharingsPerCustodian {
+			return fmt.Sprintf("custodian %d brings shares of %d sharings of this key; no more than %d are taken from one custodian", custodian, len(also)+1, MaxSharingsPerCustodian)
 		}
 		return ""
 	}
@@ -796,6 +857,17 @@ func (r *Receiver) placeableLocked(e opened, custodian uint32) string {
 		if n := r.keysOfLocked(custodian); n >= r.custody.MaxKeys {
 			return fmt.Sprintf("custodian %d has shares of %d keys here already; no more are taken from it", custodian, n)
 		}
+	}
+	// The sharings of this key it has a share of here, with those its token
+	// brings: no more than a custodian may have.
+	sharings := slices.Clone(also)
+	for sharing := range a.held[custodian] {
+		if !slices.Contains(sharings, sharing) {
+			sharings = append(sharings, sharing)
+		}
+	}
+	if !slices.Contains(sharings, e.sharing) && len(sharings) >= MaxSharingsPerCustodian {
+		return fmt.Sprintf("custodian %d has shares of %d sharings of this key here; no more than %d are taken from one custodian", custodian, len(sharings), MaxSharingsPerCustodian)
 	}
 	return ""
 }
@@ -838,7 +910,7 @@ func (r *Receiver) keysOfLocked(custodian uint32) int {
 func (r *Receiver) assemblyLocked(kid ids.KeyID) *assembly {
 	a, ok := r.assemblies[kid]
 	if !ok {
-		a = &assembly{held: map[uint32]*heldShare{}, failed: map[string]string{}}
+		a = &assembly{held: map[uint32]map[string]*heldShare{}, failed: map[string]string{}}
 		r.assemblies[kid] = a
 		r.assembling = append(r.assembling, kid)
 	}
@@ -899,9 +971,7 @@ func (r *Receiver) assemble(kid ids.KeyID) bool {
 		r.expireLocked(r.clock.Now().UTC())
 		over, stands := r.stillSteppedBackLocked(kid)
 		if !stands {
-			for _, h := range a.held {
-				zeroize(h.raw)
-			}
+			a.dropAll()
 			delete(r.assemblies, kid)
 			r.assembling = slices.DeleteFunc(r.assembling, func(k ids.KeyID) bool { return k == kid })
 			if r.named == kid {
@@ -931,12 +1001,7 @@ func (r *Receiver) assemble(kid ids.KeyID) bool {
 		a.combining = false
 		if err != nil {
 			a.failed[sharing] = oneLine(err.Error())
-			for index, h := range a.held {
-				if h.sharing == sharing {
-					zeroize(h.raw)
-					delete(a.held, index)
-				}
-			}
+			a.dropSharing(sharing)
 			r.mu.Unlock()
 			continue // another sharing may have shares enough
 		}
@@ -947,15 +1012,16 @@ func (r *Receiver) assemble(kid ids.KeyID) bool {
 		// What else is held gave nothing to the key: a share of the same
 		// sharing was not needed; one of another sharing is on record.
 		for _, index := range sortedIndices(a.held) {
-			h := a.held[index]
-			if h.sharing != sharing && len(a.refused) < receipt.MaxRefused {
-				a.refused = append(a.refused, receipt.RefusedShare{
-					Index: index, Custodian: h.release.Custodian, TokenID: h.release.TokenID,
-					Reason: fmt.Sprintf("is of sharing %s; the key was assembled from sharing %s", short(h.sharing), short(sharing)),
-				})
+			for _, other := range sortedSharings(a.held[index]) {
+				h := a.held[index][other]
+				if h.sharing != sharing && len(a.refused) < receipt.MaxRefused {
+					a.refused = append(a.refused, receipt.RefusedShare{
+						Index: index, Custodian: h.release.Custodian, TokenID: h.release.TokenID,
+						Reason: fmt.Sprintf("is of sharing %s; the key was assembled from sharing %s", short(h.sharing), short(sharing)),
+					})
+				}
 			}
-			zeroize(h.raw)
-			delete(a.held, index)
+			a.dropOf(index)
 		}
 		done.Refused = append([]receipt.RefusedShare(nil), a.refused...)
 		// What this destination stepped back from on its way to the key,
@@ -973,13 +1039,16 @@ func (r *Receiver) assemble(kid ids.KeyID) bool {
 }
 
 // ready returns the sharing that has shares enough, and those shares: as
-// many as the threshold, by the lowest indices. A sharing put on record
+// many as the threshold, each of another custodian, by the lowest indices.
+// A custodian has one share of a sharing here, so the shares of a sharing
+// are as many as the custodians that released one. A sharing put on record
 // as failed is not looked at again.
 func (a *assembly) ready(threshold int) (string, []*heldShare) {
 	bySharing := map[string][]*heldShare{}
 	for _, index := range sortedIndices(a.held) {
-		h := a.held[index]
-		bySharing[h.sharing] = append(bySharing[h.sharing], h)
+		for sharing, h := range a.held[index] {
+			bySharing[sharing] = append(bySharing[sharing], h)
+		}
 	}
 	names := make([]string, 0, len(bySharing))
 	for name := range bySharing {
@@ -1114,8 +1183,10 @@ func (r *Receiver) CustodyView() (view CustodyView, ok bool) {
 		a := r.assemblies[kid]
 		v := AssemblyView{KeyID: string(kid), State: "collecting", Refused: append([]receipt.RefusedShare(nil), a.refused...)}
 		for _, index := range sortedIndices(a.held) {
-			h := a.held[index]
-			v.Held = append(v.Held, HeldView{Index: index, Custodian: h.release.Custodian, Sharing: h.sharing, TokenID: h.release.TokenID, KeptUntil: h.until})
+			for _, sharing := range sortedSharings(a.held[index]) {
+				h := a.held[index][sharing]
+				v.Held = append(v.Held, HeldView{Index: index, Custodian: h.release.Custodian, Sharing: h.sharing, TokenID: h.release.TokenID, KeptUntil: h.until})
+			}
 		}
 		if a.done != nil {
 			v.State, v.Custody = "assembled", cloneCustody(a.done)
@@ -1156,7 +1227,18 @@ func cloneCustody(c *receipt.Custody) *receipt.Custody {
 	return &out
 }
 
-func sortedIndices(held map[uint32]*heldShare) []uint32 { return sortedKeys(held) }
+func sortedIndices(held map[uint32]map[string]*heldShare) []uint32 { return sortedKeys(held) }
+
+// sortedSharings returns the sharings one custodian has a share of here,
+// in order.
+func sortedSharings(of map[string]*heldShare) []string {
+	out := make([]string, 0, len(of))
+	for sharing := range of {
+		out = append(out, sharing)
+	}
+	slices.Sort(out)
+	return out
+}
 
 // sortedKeys returns the custodians' indices a map is keyed by, in order.
 func sortedKeys[V any](m map[uint32]V) []uint32 {

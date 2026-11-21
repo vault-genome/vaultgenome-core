@@ -102,6 +102,16 @@ func TestKeyReleaseToken_ATokenOfShares(t *testing.T) {
 	second.Share = &share
 	two.Wrapped = append(two.Wrapped, second)
 	require.NoError(t, two.Validate())
+
+	// One custodian's shares of two sharings of one key: during a
+	// re-dealing, the old one and the new.
+	sharings := shareFixture()
+	other := sharings.Wrapped[0]
+	otherShare := *other.Share
+	otherShare.Commitments = [][]byte{bytes.Repeat([]byte{0x06}, 49), bytes.Repeat([]byte{0x07}, 49)}
+	other.Share = &otherShare
+	sharings.Wrapped = append(sharings.Wrapped, other)
+	require.NoError(t, sharings.Validate())
 }
 
 // Signed by the custodian, a token of shares verifies as signed and not
@@ -143,13 +153,13 @@ func TestKeyReleaseToken_ShareRefusals(t *testing.T) {
 		"one commitment":      {func(tok *KeyReleaseToken) { tok.Wrapped[0].Share.Commitments = tok.Wrapped[0].Share.Commitments[:1] }, shared_errors.CodeFieldValueInvalid, "a sharing has at least two; got 1"},
 		"no commitments":      {func(tok *KeyReleaseToken) { tok.Wrapped[0].Share.Commitments = nil }, shared_errors.CodeFieldValueInvalid, "a sharing has at least two; got 0"},
 		"an empty commitment": {func(tok *KeyReleaseToken) { tok.Wrapped[0].Share.Commitments[1] = nil }, shared_errors.CodeRequiredFieldMissing, "share.commitments[1] is empty"},
-		"two shares of one key": {func(tok *KeyReleaseToken) {
+		"two shares of one sharing of one key": {func(tok *KeyReleaseToken) {
 			second := tok.Wrapped[0]
 			share := *second.Share
 			share.Index = 3
 			second.Share = &share
 			tok.Wrapped = append(tok.Wrapped, second)
-		}, shared_errors.CodeCrossFieldInconsistent, "is a second share of key"},
+		}, shared_errors.CodeCrossFieldInconsistent, "is a second share of one sharing of key"},
 		"nothing left of the decision":          {func(tok *KeyReleaseToken) { tok.DecisionOpenMillis = 0 }, shared_errors.CodeFieldValueInvalid, "decision_open_ms must be 1 to 86400000 in a token of shares"},
 		"a decision open for less than nothing": {func(tok *KeyReleaseToken) { tok.DecisionOpenMillis = -1 }, shared_errors.CodeFieldValueInvalid, "decision_open_ms must be 1 to 86400000 in a token of shares"},
 		"a decision open for more than a day":   {func(tok *KeyReleaseToken) { tok.DecisionOpenMillis = MaxDecisionOpenMillis + 1 }, shared_errors.CodeFieldValueInvalid, "got 86400001"},

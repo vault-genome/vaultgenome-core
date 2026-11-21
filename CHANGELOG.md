@@ -400,6 +400,27 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **The standby takes from a custodian a share of each sharing of a key**
+  (ADR 0042, decisions 6 and 8; step 11; `internal/bootstrap/crosscloud`,
+  `internal/contracts/key_release_token`). During a re-dealing a custodian
+  holds a share of the old sharing of a generation and of the new, and in
+  a failover then, its share of one sharing may be the one that gives the
+  key with the others' while the other gives nothing. The standby held one
+  share of a key for each custodian — a later release took the place of
+  the earlier whatever its sharing —, and a token of shares could carry
+  one share of a key. Now the standby holds, from each custodian, one
+  share of each sharing of a key, no more than a re-dealing's opening may
+  name (`MaxSharingsPerCustodian`, four, as `statement.MaxHeld`); a later
+  release of a sharing takes the place of the custodian's earlier one of
+  that sharing, and a share of a further sharing is refused; a key is
+  assembled from as many shares of one sharing, each from another
+  custodian, as the threshold, whichever sharing that is, and the
+  custodian's shares of the others are named in the receipt as not taken
+  into the key. A token of shares may carry a share of each sharing of a
+  key, and is no token when it carries one sharing twice. A custodian's
+  refusal of a generation takes the place of every share of it it
+  released. Fourteen rules of the code have each a break that a test
+  catches.
 - **A custodian records a fault only on what it found** (ADR 0042,
   decision 4; step 11; `internal/vault/failover`). A keeper recorded
   `CUSTODY_FAULT` on any error of its check of a share: the maker of

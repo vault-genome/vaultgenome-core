@@ -499,15 +499,41 @@ func (c *faulty) handshake(t *testing.T) (ids.RequestID, ids.DecisionID, Handsha
 	return requestID, decisionID, resp, err
 }
 
-// token builds and signs the token the craft describes for a handshake.
-func (c *faulty) token(t *testing.T, requestID ids.RequestID, decisionID ids.DecisionID, resp HandshakeResponse, cr craft) krt.KeyReleaseToken {
+// token builds and signs the token the crafts describe for a handshake:
+// one entry for each craft, the first saying what kind of token it is.
+func (c *faulty) token(t *testing.T, requestID ids.RequestID, decisionID ids.DecisionID, resp HandshakeResponse, cr craft, more ...craft) krt.KeyReleaseToken {
 	t.Helper()
-	suite := kms.Suite(resp.RecipientKeySuite)
 	tokenID := ids.DecisionID(fmt.Sprintf("faulty-%d-tok-%d", c.index, c.n))
-	w := krt.WrappedKey{KeyID: cr.g.kid, Suite: string(suite)}
 	schema := krt.SchemaVersionShares
 	if cr.wholeKey {
 		schema = krt.SchemaVersionCurrent
+	}
+	var wrapped []krt.WrappedKey
+	for _, each := range append([]craft{cr}, more...) {
+		wrapped = append(wrapped, c.entry(t, tokenID, resp, each))
+	}
+	tok := krt.KeyReleaseToken{
+		SchemaVersion: schema, TokenID: tokenID, DecisionID: decisionID, RequestID: requestID,
+		DestinationMeasurement: c.f.destMeasure, Wrapped: wrapped, PolicyVersion: "custody-test-v1",
+		AuthorizedAt: stdtime.Date(2026, 11, 18, 12, 0, 1, 0, stdtime.UTC), SigningKeyID: c.signer(),
+		Signature: []byte{0}, AuditEventID: "evt-release",
+	}
+	if !cr.wholeKey {
+		tok.DecisionOpenMillis = (10 * stdtime.Minute).Milliseconds()
+		if cr.open != 0 {
+			tok.DecisionOpenMillis = cr.open.Milliseconds()
+		}
+	}
+	require.NoError(t, tok.SignWith(c.f.source))
+	return tok
+}
+
+// entry is one entry of a token, as the craft describes it.
+func (c *faulty) entry(t *testing.T, tokenID ids.DecisionID, resp HandshakeResponse, cr craft) krt.WrappedKey {
+	t.Helper()
+	suite := kms.Suite(resp.RecipientKeySuite)
+	w := krt.WrappedKey{KeyID: cr.g.kid, Suite: string(suite)}
+	if cr.wholeKey {
 		w.Purpose, w.AAD = krt.PurposeSealing, canonicalWrapAAD(tokenID, c.f.destMeasure, cr.g.kid)
 		ct, err := suite.Wrap(kms.PurposeCrossCloudDEK, cr.g.key, resp.RecipientPublicKey, w.AAD)
 		require.NoError(t, err)
@@ -537,28 +563,16 @@ func (c *faulty) token(t *testing.T, requestID ids.RequestID, decisionID ids.Dec
 	if cr.suite != "" {
 		w.Suite = cr.suite
 	}
-	tok := krt.KeyReleaseToken{
-		SchemaVersion: schema, TokenID: tokenID, DecisionID: decisionID, RequestID: requestID,
-		DestinationMeasurement: c.f.destMeasure, Wrapped: []krt.WrappedKey{w}, PolicyVersion: "custody-test-v1",
-		AuthorizedAt: stdtime.Date(2026, 11, 18, 12, 0, 1, 0, stdtime.UTC), SigningKeyID: c.signer(),
-		Signature: []byte{0}, AuditEventID: "evt-release",
-	}
-	if !cr.wholeKey {
-		tok.DecisionOpenMillis = (10 * stdtime.Minute).Milliseconds()
-		if cr.open != 0 {
-			tok.DecisionOpenMillis = cr.open.Milliseconds()
-		}
-	}
-	require.NoError(t, tok.SignWith(c.f.source))
-	return tok
+	return w
 }
 
-// send runs a handshake and delivers the crafted token.
-func (c *faulty) send(t *testing.T, cr craft) (krt.KeyReleaseToken, error) {
+// send runs a handshake and delivers the crafted token: one entry for
+// each craft.
+func (c *faulty) send(t *testing.T, cr craft, more ...craft) (krt.KeyReleaseToken, error) {
 	t.Helper()
 	requestID, decisionID, resp, err := c.handshake(t)
 	require.NoError(t, err)
-	tok := c.token(t, requestID, decisionID, resp, cr)
+	tok := c.token(t, requestID, decisionID, resp, cr, more...)
 	_, err = c.f.receiver.HandleKeyReleaseToken(tok)
 	return tok, err
 }

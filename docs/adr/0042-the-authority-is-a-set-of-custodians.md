@@ -269,7 +269,12 @@ published work this record names where it uses it.
    custodians, and says which releases it used.** `acp-bootstrap` accepts
    a share only under the signature of a custodian the policy names, under
    that custodian's own handshake and with that custodian's index, and
-   refuses a second share from the same custodian. It holds each share to
+   takes from one custodian one share of each sharing of a key: during a
+   re-dealing a custodian holds a share of the old sharing and of the new
+   (decision 8), and releases each. A later release of a sharing takes the
+   place of the custodian's earlier one of it; a share of a further
+   sharing than a re-dealing's opening names (four) is refused, and so is
+   a token that carries one sharing twice. It holds each share to
    the commitments its token names — the commitments of the seal record,
    as the custodian that signed the token read them under the policy's
    sentinel key and chip — and counts shares together only when their
