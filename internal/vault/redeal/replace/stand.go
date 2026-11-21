@@ -448,12 +448,18 @@ func (m Member) force(p *part, says string) error {
 // its records as it keeps them, each on the log: the caller sends each to
 // every member, again when it was sent before. Done again it does nothing
 // twice, and finishes what a restart interrupted. With a fault on this
-// machine's record of the re-dealing it does nothing, and says ErrStopped;
-// with another re-dealing of the set standing for it, ErrElsewhere. That a
+// machine's record of the re-dealing it puts nothing more in force, and
+// says ErrStopped — what it put in force before the fault it finishes; with
+// another re-dealing of the set standing for it, ErrElsewhere. That a
 // certificate is not whole yet, or that the rules do not let the
 // re-dealing stand yet, is no error: there is nothing new to return.
 func (m Member) Stand() ([][]byte, error) {
 	if err := m.stopped(); err != nil {
+		// What it put in force before the fault is finished all the same: its
+		// record on the log, and what is destroyed for it.
+		if _, serr := m.settle(); serr != nil {
+			return nil, serr
+		}
 		return nil, err
 	}
 	h, parts, rank, err := m.family()
@@ -482,13 +488,21 @@ func (m Member) Stand() ([][]byte, error) {
 			return nil, err
 		}
 	}
-	// What is on the log, what is destroyed for it, and what the caller has,
-	// is what is kept: read again, so that what a restart interrupted is
-	// finished the same way as what was done now.
-	if _, parts, rank, err = m.family(); err != nil {
+	return m.settle()
+}
+
+// settle finishes what this machine has put in force, and returns its
+// records of it as it keeps them: each on the log, and the machine's shares
+// of each generation in the other re-dealings of the set destroyed for it.
+// What is on the log, what is destroyed, and what the caller has, is what
+// is kept: read from there, so that what a restart interrupted is finished
+// the same way as what was done now.
+func (m Member) settle() ([][]byte, error) {
+	_, parts, rank, err := m.family()
+	if err != nil {
 		return nil, err
 	}
-	p = parts[rank]
+	p := parts[rank]
 	var out [][]byte
 	// That the re-dealing stands first, then its generations.
 	for _, set := range []bool{true, false} {

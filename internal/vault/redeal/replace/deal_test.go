@@ -209,9 +209,13 @@ func TestDeal_TheCustodiansThatStayReplaceTheOneThatIsLost(t *testing.T) {
 			require.NoError(t, keyshare.Dealing{Dealer: dealer, Fresh: d.Generations[g].Fresh}.Check(x.old[g], own[keyID]))
 		}
 		require.Equal(t, []DealtPayload{opened, want}, p[dealer].dealer())
-		// Dealt again: nothing is dealt twice.
+		// Dealt again: nothing is dealt twice — and with nothing left to deal
+		// no offer is asked for.
 		x.clock.Step(time.Second)
 		none, err := p[dealer].member().Deal(bids[dealer], x.kids)
+		require.NoError(t, err)
+		require.Empty(t, none)
+		none, err = p[dealer].member().Deal(nil, x.kids)
 		require.NoError(t, err)
 		require.Empty(t, none)
 		require.Len(t, p[dealer].log, 2)

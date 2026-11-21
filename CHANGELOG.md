@@ -400,6 +400,32 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **What the machines of a re-dealing give each other, and a machine's
+  turn** (ADR 0042, decision 8, *How the statements travel*; step 11;
+  `internal/vault/redeal/replace`). A `Parcel` is one machine's own
+  statements of a re-dealing as it keeps them: its dealings, its
+  acceptances, its records that something is in force, and its
+  accusations, each with the dealing accused. It carries nothing that
+  is not on its machine's log. `Take` takes a parcel statement by
+  statement, each as its maker's or not at all, says what it did not
+  take, and takes the rest all the same. `Turn` is everything a machine
+  does in a re-dealing without being asked: it finishes what a restart
+  cut off, opens and deals when it is a custodian that stays, joins and
+  accepts, has the re-dealing stand and puts its generations in force —
+  each as far as the rules and what it has heard let it —, makes up its
+  parcel, and says whether a fault is on its record or another
+  re-dealing stands for it, and what could not be done yet. In the
+  tests the three machines of a replacement give each other parcels
+  under twelve schedules drawn at random — two in five questions and
+  parcels lost, a custodian started again with no offer in its memory
+  one turn in five, the turns in any order — and under each the
+  re-dealing comes to stand for all three, every generation comes in
+  force, any two of the new shares give each key, and every record is
+  on its log once. Two things came with it. A machine with a fault on
+  its record finishes what it put in force before the fault: its
+  record, and the shares destroyed for it. And a custodian with nothing
+  left to deal is asked for no offers. Thirty-one rules of the code have each
+  a break that a test catches. Nothing calls these acts yet.
 - **Every member names whoever an accusation shows wrong** (ADR 0042,
   decision 8, *A sub-share that does not check*; step 11;
   `internal/vault/redeal/replace`). A member that is dealt a sub-share

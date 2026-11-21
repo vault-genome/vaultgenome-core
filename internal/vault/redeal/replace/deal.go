@@ -381,8 +381,8 @@ func plan(gens []statement.GenerationDealing, opening []byte) ([][2]int, error) 
 // member of the new set, by the offers it took. It returns the dealings it
 // made now, each kept with the sub-shares this machine dealt itself and on
 // the log; the caller sends each to every other member. There are none
-// when every key named is dealt already: a share is dealt once in a
-// re-dealing.
+// when every key named is dealt already — a share is dealt once in a
+// re-dealing —, and then no offers are needed either.
 //
 // It deals only in a re-dealing it has opened (ErrUnopened). With a fault
 // on its record of the re-dealing it does nothing, and says ErrStopped;
@@ -411,10 +411,6 @@ func (m Member) Deal(bids []Bid, keyIDs []string) ([][]byte, error) {
 	if m.Held == nil || m.Sharing == nil || m.Rand == nil {
 		return nil, errors.New("replace: a machine that deals has its shares, the record of their sharings and a source of what a dealing draws")
 	}
-	offers, keys, err := m.offers(bids)
-	if err != nil {
-		return nil, err
-	}
 	// The keys named, each once, oldest first; and of those the ones not
 	// dealt here before.
 	type named struct {
@@ -433,6 +429,15 @@ func (m Member) Deal(bids []Bid, keyIDs []string) ([][]byte, error) {
 		todo = append(todo, named{n, keyID})
 	}
 	sort.Slice(todo, func(a, b int) bool { return todo[a].n < todo[b].n })
+	// With nothing left to deal no offer is asked for: a custodian that was
+	// started again after it dealt holds none, and needs none.
+	if len(todo) == 0 {
+		return nil, nil
+	}
+	offers, keys, err := m.offers(bids)
+	if err != nil {
+		return nil, err
+	}
 	id, members := m.Redealing.ID(), make([]uint32, len(m.Redealing.To))
 	for i, s := range m.Redealing.To {
 		members[i] = s.Place
