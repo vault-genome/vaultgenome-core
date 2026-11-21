@@ -1269,12 +1269,14 @@ type CustodianHostConfig struct {
 	TLS TLSConfig `json:"tls,omitempty"`
 
 	// PeerCA is the CA bundle (PEM) under which this custodian verifies
-	// the endpoints of the other custodians when it asks them whether
-	// they are there (ADR 0042, decision 8): POST /v1/custody/question,
-	// at the endpoint the policy gives for each. The system's roots when
-	// empty. An answer is believed for the answering custodian's
-	// signature and its chip's report, not for the endpoint it came from;
-	// this custodian answers the others at its own listener.
+	// the endpoints of the other machines of its policy when it asks them
+	// (ADR 0042, decision 8): the custodians, whether they are there —
+	// POST /v1/custody/question —, and the machines of a re-dealing of its
+	// set, for a key, a parcel and how their set came to be; each at the
+	// endpoint the policy gives for it. The system's roots when empty. An
+	// answer is believed for the answering machine's signature and its
+	// chip's report, not for the endpoint it came from; this custodian
+	// answers the others at its own listener.
 	PeerCA string `json:"peer_ca,omitempty"`
 
 	// RedealingsDir is the directory where this machine keeps what it says

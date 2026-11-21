@@ -87,6 +87,18 @@ func (v MachineVerifiers) In(set []Custodian) CustodianVerifiers {
 	return out
 }
 
+// ReserveFor returns this machine among the machines of the policy's
+// reserve — by its escrow key and the signing key it signs under —, and
+// whether it is one of them: a machine that takes the place of a lost
+// custodian when the custodians that stay replace it (ADR 0042, decision
+// 8). Its place is the one the replacement that brings it in gives it.
+func (p Policy) ReserveFor(escrowKey escrow.PublicKey, signingKeyID ids.KeyID) (Custodian, bool) {
+	if p.Custody == nil {
+		return Custodian{}, false
+	}
+	return p.reserveOf(escrowKey, signingKeyID)
+}
+
 // reserveOf finds, among the machines of the policy's reserve, the one this
 // machine is: by its escrow key, and held to the signing key it signs
 // under, as custodianOf holds a custodian.

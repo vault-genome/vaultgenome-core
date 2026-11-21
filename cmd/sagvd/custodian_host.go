@@ -86,6 +86,12 @@ type custodianHost struct {
 	kept      *kept.Store
 	machines  failover.MachineVerifiers
 	replacing *failover.Replacements
+	// reserve says that this host is a machine of the policy's reserve, and
+	// place the place a re-dealing that brings it in gives it — zero until
+	// one does, and for a custodian of the policy, which has its own
+	// (comeIn).
+	reserve bool
+	place   uint32
 	// carrier is how this machine asks the others of its re-dealings, and
 	// stopsAll says whether the operator's stop stands. What the rounds of
 	// the tending goroutine keep from one to the next: the records that
@@ -188,6 +194,85 @@ func startCustodian(cfg Config, clock shared_time.Clock, mat *materials, pol fai
 	return h, nil
 }
 
+// errNoShareYet is what a machine of the reserve that no re-dealing has
+// asked in says of a share it is asked for: it holds none.
+var errNoShareYet = errors.New("failover: this machine of the reserve has come into no set yet, and holds no share")
+
+// startReserve is a machine of the policy's reserve until a re-dealing of
+// the custodians brings it into their set (ADR 0042, decision 8): it keeps
+// the re-dealings it is asked into, answers at its listener the
+// custodians that deal — for a key, for what its parcel holds and each
+// statement of it, for how its set came to be —, and comes in (comeIn).
+// It returns once a re-dealing stands for it: from then on it is a
+// custodian in the place that re-dealing gave it, and is run as one.
+func startReserve(ctx context.Context, cfg Config, clock shared_time.Clock, mat *materials, pol failover.Policy, custodianKeys failover.CustodianKeys, outbox string, primary tee.Verifier, askStandbyEvery, poll time.Duration, logger *slog.Logger) (*custodianHost, error) {
+	h, err := newCustodianHost(cfg, clock, mat, pol, custodianKeys, logger)
+	if err != nil {
+		return nil, err
+	}
+	h.reserve = true
+	if err := h.redeal(); err != nil {
+		return nil, err
+	}
+	if err := h.listen(); err != nil {
+		return nil, err
+	}
+	if err := h.comeIn(ctx, outbox, primary, askStandbyEvery, poll); err != nil {
+		h.Close()
+		return nil, err
+	}
+	return h, nil
+}
+
+// comeIn waits for a re-dealing to bring this machine of the reserve into
+// the custodians' set. A machine comes into one place: the one the first
+// re-dealing that asks it in gives it — kept where it keeps that
+// re-dealing, and read from there when it is started again. From then on
+// it keeps shares in that place: its keeper is the primary's chain's in
+// that place, and it takes its rounds after each pass of it. It asks how
+// the set it is asked into came to be, when it was not shown that. It
+// returns once a re-dealing stands for it, and with ctx's error when ctx
+// ends first.
+func (h *custodianHost) comeIn(ctx context.Context, outbox string, primary tee.Verifier, askStandbyEvery, poll time.Duration) error {
+	me := string(h.mat.AuthoritySigningKeyID)
+	trouble := ""
+	for {
+		err := h.replacing.Learn(ctx, h.carrier)
+		if h.place == 0 {
+			kept, kerr := h.kept.Redealings()
+			for _, r := range kept {
+				if come, ok := r.Comes(); ok && come.ID == me {
+					h.place = come.Place
+					break
+				}
+			}
+			err = errors.Join(err, kerr)
+			if h.place != 0 {
+				h.logger.Info("this machine of the reserve is asked into the custodians' set", slog.Uint64("place", uint64(h.place)))
+				if err := h.tendPrimary(outbox, primary, askStandbyEvery); err != nil {
+					return err
+				}
+			}
+		}
+		if t := h.tendingNow(); t != nil {
+			err = errors.Join(err, t.keeper.Tend(ctx), h.rounds(ctx, t))
+			if _, standing := t.keeper.Lineage(); len(standing) > 0 {
+				h.logger.Info("a re-dealing stands for this machine of the reserve: it is a custodian", slog.Uint64("place", uint64(h.place)), slog.String("redealing", standing[0]))
+				return nil
+			}
+		}
+		if said := fmt.Sprint(err); err != nil && said != trouble {
+			trouble = said
+			h.logger.Info("this machine of the reserve has not come in yet", slog.String("why", said))
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(poll):
+		}
+	}
+}
+
 // newCustodianHost is a custodian's host that tends nothing yet, answers
 // nobody yet and asks nobody yet. Under a policy that names a reserve it
 // opens what it keeps of the re-dealings of its set: every keeper of the
@@ -244,14 +329,42 @@ func (h *custodianHost) redeal() error {
 		return nil
 	}
 	kc := h.keeperConfig()
-	keeper := func() *failover.Keeper { return h.tendingNow().keeper }
+	// A machine of the reserve that no re-dealing has asked in yet has no
+	// keeper: it holds nothing, its set is the policy's, and nothing stands
+	// for it.
+	keeper := func() *failover.Keeper {
+		if t := h.tendingNow(); t != nil {
+			return t.keeper
+		}
+		return nil
+	}
 	rs, err := failover.NewReplacements(failover.Replacing{
 		Policy: h.pol, Machines: h.machines, SigningKeyID: kc.SigningKeyID, SigningKey: kc.SigningKey, Sign: kc.Sign,
 		Chip: kc.Chip, ChipKind: kc.ChipKind, Store: h.kept,
-		Holds:   func() ([]statement.Holding, error) { return keeper().Holdings() },
-		Share:   func(keyID, sharing string) (keyshare.Share, error) { return keeper().ShareOf(keyID, sharing) },
-		Sealed:  func(keyID string) (replace.Sealed, bool) { return keeper().Sealed(keyID) },
-		Lineage: func() ([][]statement.Seat, []string) { return keeper().Lineage() },
+		Holds: func() ([]statement.Holding, error) {
+			if k := keeper(); k != nil {
+				return k.Holdings()
+			}
+			return nil, nil
+		},
+		Share: func(keyID, sharing string) (keyshare.Share, error) {
+			if k := keeper(); k != nil {
+				return k.ShareOf(keyID, sharing)
+			}
+			return keyshare.Share{}, errNoShareYet
+		},
+		Sealed: func(keyID string) (replace.Sealed, bool) {
+			if k := keeper(); k != nil {
+				return k.Sealed(keyID)
+			}
+			return replace.Sealed{}, false
+		},
+		Lineage: func() ([][]statement.Seat, []string) {
+			if k := keeper(); k != nil {
+				return k.Lineage()
+			}
+			return nil, nil
+		},
 		// What a round puts on the log it puts there when nothing else has
 		// the log: a failover holds it for as long as it is carried out.
 		Journal: func(act func([]audit_event.AuditEvent, func(audit_event.Kind, []byte) error) error) error {
@@ -319,7 +432,11 @@ func (h *custodianHost) rounds(ctx context.Context, t *tending) error {
 	if err := rs.Learn(ctx, h.carrier); err != nil {
 		errs = append(errs, err)
 	}
-	for _, lost := range h.hearing.Lost() {
+	var held []hearing.Holding
+	if h.hearing != nil {
+		held = h.hearing.Lost()
+	}
+	for _, lost := range held {
 		r, err := rs.Next(lost.Place, lost.ID)
 		if err != nil {
 			h.sayOnce(fmt.Sprintf("next %d", lost.Place), "a custodian held lost has no replacement to open", err.Error())
@@ -412,6 +529,9 @@ var errFloorTaken = fmt.Errorf("%w: a failover is being carried out on it, and w
 // keeps it from asking at its pace. An act of the keeper is over in less;
 // a failover holds the floor for as long as its decision is open.
 func (h *custodianHost) floorWait() time.Duration {
+	if h.hearing == nil {
+		return time.Second
+	}
 	return min(time.Second, h.hearing.Every()/2)
 }
 
@@ -522,6 +642,7 @@ func (h *custodianHost) keeperConfig() failover.KeeperConfig {
 			return h.replacing.Shows()
 		}
 	}
+	kc.Place = h.place
 	return kc
 }
 
@@ -616,12 +737,16 @@ func (h *custodianHost) take(kc failover.KeeperConfig) error {
 // starts asking the other custodians whether they are there. Nothing is
 // listened on when its hearing of them cannot be built.
 func (h *custodianHost) listen() error {
-	if err := h.hear(); err != nil {
-		return err
+	if !h.reserve {
+		if err := h.hear(); err != nil {
+			return err
+		}
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+sentinel.WordPath, h.word)
-	mux.Handle("POST "+hearing.QuestionPath, h.hearing)
+	if h.hearing != nil {
+		mux.Handle("POST "+hearing.QuestionPath, h.hearing)
+	}
 	if rs := h.replacing; rs != nil {
 		// What it says in the re-dealings of its set: an offer for a key,
 		// what its parcel holds and each statement of it, and how its set
@@ -652,6 +777,10 @@ func (h *custodianHost) listen() error {
 			logger.Error("the custodian's listener stopped", slog.String("err", err.Error()))
 		}
 	}()
+	if h.hearing == nil {
+		// A machine of the reserve hears no custodian before it is one.
+		return nil
+	}
 	// It asks only once it answers: a custodian that hears the others and
 	// cannot be heard would be held lost by them while it holds none.
 	asking, stop := context.WithCancel(context.Background())

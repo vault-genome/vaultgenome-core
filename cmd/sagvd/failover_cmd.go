@@ -152,18 +152,22 @@ func runFailoverCmd(ctx context.Context, args []string) (int, error) {
 	// or the policy is not its to carry out (ADR 0042): said now, before
 	// anything is watched, and not when a trigger fires.
 	me, err := pol.CustodianFor(mat.EscrowPublic, mat.AuthoritySigningKeyID)
-	if err != nil {
+	// Or a machine of the policy's reserve: it comes into the place a
+	// replacement of a lost custodian gives it (ADR 0042, decision 8).
+	spare, inReserve := pol.ReserveFor(mat.EscrowPublic, mat.AuthoritySigningKeyID)
+	if err != nil && !inReserve {
 		return failoverExitFailed, err
 	}
 	var custodianKeys *failover.CustodianKeys
 	switch {
-	case me != nil && given["confirm-wait"]:
+	case (me != nil || inReserve) && given["confirm-wait"]:
 		return failoverExitFailed, fmt.Errorf("failover: -confirm-wait is the one release authority's. Policy serial %d names this host a custodian, and a custodian waits for the standby's receipt for as long as its decision is open: %s, as the policy says (`acpctl failover issue --decision-life`; ADR 0042, decision 5)",
 			pol.Serial, pol.Custody.DecisionLife())
-	case me != nil:
+	case me != nil || inReserve:
 		// A custodian's keys: one for each share, the escrow key of the
 		// policy the first — which it may have destroyed already, once the
-		// sentinel dealt to the keys of its words (decision 9).
+		// sentinel dealt to the keys of its words (decision 9). A machine of
+		// the reserve has them as a custodian does, for the place it takes.
 		opened, err := openCustodianKeys(cfg, mat, pol)
 		if err != nil {
 			return failoverExitFailed, err
@@ -248,8 +252,11 @@ func runFailoverCmd(ctx context.Context, args []string) (int, error) {
 		standbyOwn = id
 	}
 	as := "the one release authority: it holds the genomes' keys in escrow"
-	if me != nil {
+	switch {
+	case me != nil:
 		as = fmt.Sprintf("custodian %d of %d, any %d of whom give a key: it holds one share of each", me.Index, len(pol.Custody.Custodians), pol.Custody.Threshold)
+	case inReserve:
+		as = fmt.Sprintf("%s of the reserve, which takes the place of a lost custodian when the custodians that stay replace it", spare.SigningKeyID)
 	}
 	logger.Info("failover armed", slog.Uint64("policy_serial", pol.Serial), slog.String("sentinel", sid), slog.String("primary_tee", primaryPin),
 		slog.Int64("stopped_grace_seconds", pol.Triggers.StoppedGraceSeconds), slog.String("as", as),
@@ -261,7 +268,17 @@ func runFailoverCmd(ctx context.Context, args []string) (int, error) {
 		// deals it, answers the sentinel that asks what it holds, and
 		// destroys the keys the policy no longer has it keep.
 		var herr error
-		if host, herr = startCustodian(cfg, clock, mat, pol, *custodianKeys, outbox, primary, askStandbyEvery, logger); herr != nil {
+		if inReserve {
+			// A machine of the reserve is a custodian once a re-dealing brings
+			// it into the set, and nothing of a failover is its before.
+			host, herr = startReserve(ctx, cfg, clock, mat, pol, *custodianKeys, outbox, primary, askStandbyEvery, poll, logger)
+			if herr != nil && ctx.Err() != nil {
+				return failoverExitRestored, printFailover(failoverOutput{Report: failover.Report{Status: "stopped", PolicySerial: pol.Serial, Sentinel: sid}}, reportPath)
+			}
+		} else {
+			host, herr = startCustodian(cfg, clock, mat, pol, *custodianKeys, outbox, primary, askStandbyEvery, logger)
+		}
+		if herr != nil {
 			return failoverExitFailed, herr
 		}
 		logger.Info("the custodian answers for its word", slog.String("address", host.Addr()), slog.String("path", sentinel.WordPath))
@@ -543,7 +560,8 @@ func (r *failoverRun) onTheLog(resumed bool, act func(*failover.Executor) error)
 			return failoverOutput{}, err
 		}
 		if held != nil {
-			fc.Held = held
+			// A machine of the reserve releases in the place it took.
+			fc.Held, fc.Place = held, r.host.place
 		}
 	}
 	var ex *failover.Executor

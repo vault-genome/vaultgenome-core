@@ -400,6 +400,28 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **The hosts replace a lost custodian by themselves, a machine of the
+  reserve among them** (ADR 0042, decision 8; step 11; `cmd/sagvd`).
+  `sagvd failover` refused a machine the policy names in its reserve. Now
+  it arms it as one: until a replacement asks it in it holds nothing, has
+  no word, hears no custodian and watches no primary, and answers the
+  custodians that deal at the endpoint the policy gives it; asked in, it
+  keeps shares in the place the replacement gives it — read again from
+  where it keeps the replacement when it is started again — and takes its
+  rounds; once the replacement stands for it, it is a custodian of the
+  set. Stopped before that, it ends as a stopped custodian does. The
+  runbook (`docs/operator/07_failover.md`) says that the custodians
+  replace a lost one themselves, and how a machine of the reserve is
+  configured and run. Tests: four hosts and the primary's sentinel over
+  HTTP — custodian three stops, the two that stay decide it is lost, each
+  only until it has opened its replacement, the machine of the reserve
+  comes into place three, generation 0 is held by all three in the new
+  sharing, the sentinel comes to deal to the set the replacement left, and
+  generation 1 is held by all three by the sentinel's sharing and stays
+  so; and a machine of the reserve before it comes in, asked in, stopped
+  and started again. Twelve rules have each a break that a test catches;
+  a failover after a replacement, in which the machine that came in
+  releases in its place, waits for the built programs (step 12).
 - **A custodian's word names only a re-dealing it can show** (ADR 0042,
   decision 9; step 11; `internal/vault/failover`). A custodian's word
   named the re-dealing its set came by as soon as the re-dealing stood for
