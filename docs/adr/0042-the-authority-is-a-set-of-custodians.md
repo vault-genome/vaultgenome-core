@@ -174,6 +174,18 @@ published work this record names where it uses it.
    sealing until it has held a generation again, so that a faulty
    custodian cannot keep the primary sealing.
 
+   A fault is what a custodian finds against what it was dealt: a shares
+   file of its copy that is not what the record says, a dealing that is
+   not what the set the record names is, an envelope dealt to a key it
+   has destroyed or never had, a share that does not open with its key or
+   does not check. What it could not find out is none — the maker of a
+   chip that did not answer, a file of its copy or a key of its own that
+   it could not read, a set of custodians it does not know yet (decision
+   9): it records nothing, says why in its own log when the reason
+   changes, and holds the dealing again at its next pass. In a failover
+   the same holds for what it refuses: a key of its own it could not read
+   is no word on the generation, and it comes again.
+
 5. **A custodian is a release authority that holds shares.** It is a
    `sagvd` with its own signing key, its own escrow key made and sealed on
    its host, its own audit log and its own copy of the outbox. It watches

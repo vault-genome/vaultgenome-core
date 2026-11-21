@@ -400,6 +400,24 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **A custodian records a fault only on what it found** (ADR 0042,
+  decision 4; step 11; `internal/vault/failover`). A keeper recorded
+  `CUSTODY_FAULT` on any error of its check of a share: the maker of
+  another custodian's chip that did not answer for the word beside that
+  custodian's share, a shares file of its copy or a key of its own that it
+  could not read — none of which says anything of what it was dealt —,
+  and its word reported it, and a fault on the newest generation has the
+  sentinel seal the state anew. In a failover, a key of its own it could
+  not read had it refuse the generation under its signature and record a
+  fault. Now what a custodian finds against what it was dealt is marked
+  as found — a shares file that is not what the record says, a dealing
+  that is not what the set the record names is, an envelope dealt to a key
+  it destroyed or never had, a share that does not open or does not check
+  — and is a fault, as before; what it could not find out records
+  nothing, is said in its own log, whole, when the reason changes, and is
+  held again at its next pass; in a failover it is no word on the
+  generation, and the custodian comes again. Twelve rules of the code
+  have each a break that a test catches.
 - **A keeper holds a dealing to the set its record names, and a set it
   does not know yet is no fault** (ADR 0042, decision 9; step 11;
   `internal/vault/failover`). A keeper held a dealing of the sentinel's

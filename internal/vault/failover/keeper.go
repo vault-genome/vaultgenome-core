@@ -360,7 +360,10 @@ type Keeper struct {
 	shownSum [32]byte
 	// unknown are the re-dealings whose sets the sentinel has dealt to and
 	// this machine does not know, as it has said once of each (errNotKnown).
+	// unsure are the generations whose share the last pass could not hold to
+	// the record, and why, as it said (take): what is no fault.
 	unknown map[string]bool
+	unsure  map[string]string
 
 	// nextAsk is when the standby may be asked again, by this custodian's
 	// clock, and waiting why nothing that is due was destroyed: said once.
@@ -713,6 +716,9 @@ func (k *Keeper) Tend(ctx context.Context) error {
 	}
 	from := k.keepFrom(trusted, at)
 	var entries []entry
+	// unsure are the generations of this pass whose share this custodian
+	// could not hold to its record, and why: said when the reason changes.
+	unsure := map[string]string{}
 	for _, rec := range trusted {
 		if rec.Generation < from {
 			continue
@@ -751,6 +757,19 @@ func (k *Keeper) Tend(ctx context.Context) error {
 			// and nobody is at fault.
 			k.others[rec.KeyID] = true
 			continue
+		case err != nil && !errors.As(err, new(found)):
+			// What this custodian could not find out — a file or a key of its
+			// own it could not read, a chip's maker that did not answer — is no
+			// word on what it was dealt: nothing is recorded, and the dealing is
+			// held again at the next pass. The reason is said whole: it goes
+			// in no word.
+			reason := err.Error()
+			if k.unsure[rec.KeyID] != reason {
+				k.log.Warn("this custodian could not hold its share to the record: it holds it again at its next pass",
+					slog.Uint64("generation", rec.Generation), slog.String("reason", reason))
+			}
+			unsure[rec.KeyID] = reason
+			continue
 		case err != nil:
 			reason := bounded(err.Error())
 			if k.faulted[rec.KeyID] == reason {
@@ -783,6 +802,7 @@ func (k *Keeper) Tend(ctx context.Context) error {
 			})
 		}
 	}
+	k.unsure = unsure
 	if err := k.record(entries); err != nil {
 		return err
 	}
@@ -1195,17 +1215,28 @@ var errNotKnown = errors.New("the generation was dealt to a set of custodians th
 // the record's commitments. It returns the tag of the key the share was
 // dealt to. A set this machine does not know yet is errNotKnown; a set in
 // which another machine has this machine's place, errAnothers.
+//
+// What it finds against the dealing is marked found: the shares file of its
+// copy that is not what the record says, a dealing that is not what the set
+// the record names is, an envelope dealt to a key it does not have, a share
+// that does not open or does not check. What it could not find out is not:
+// a file it could not read, the maker of a chip that did not answer, a key
+// of its own it could not read. Only what it found is a fault (Tend).
 func (k *Keeper) take(rec sentinel.SealRecord) (string, error) {
 	set, known := k.setBy(rec.Custody.InForce)
 	if !known {
 		return "", errNotKnown
 	}
 	doc, err := sentinel.CheckShares(k.cfg.Outbox, rec)
-	if errors.Is(err, fs.ErrNotExist) {
+	var unread *fs.PathError
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
 		return "", errNotYet
-	}
-	if err != nil {
+	case errors.As(err, &unread):
+		// The file is there, and could not be read: nothing is found of it.
 		return "", err
+	case err != nil:
+		return "", found{err}
 	}
 	if err := k.cfg.Policy.dealtTo(set.custodians, rec.Custody, doc, k.sid, set.verifiers); err != nil {
 		return "", fmt.Errorf("generation %d: %w", rec.Generation, err)
@@ -1246,20 +1277,28 @@ func (k *Keeper) setBy(by string) (inForce, bool) {
 }
 
 // openShare opens the share of the custodian with that index with the
-// key of the store its envelope was dealt to.
+// key of the store its envelope was dealt to. What it finds is marked
+// found: an envelope dealt to a key this custodian destroyed or has no
+// record of, and one that does not open with its key or holds a share that
+// does not check. A key of its own it could not read or unseal is not: that
+// says nothing of what it was dealt.
 func openShare(keys *sharekeys.Store, doc escrow.Shares, index uint32) (keyshare.Share, error) {
 	tag := doc.Shares[index-1].Custodian
 	priv, err := keys.Private(tag)
 	switch {
 	case errors.Is(err, sharekeys.ErrDestroyed):
-		return keyshare.Share{}, fmt.Errorf("share %d of %s is dealt to a key this custodian has destroyed: %w", index, doc.KeyID, err)
+		return keyshare.Share{}, found{fmt.Errorf("share %d of %s is dealt to a key this custodian has destroyed: %w", index, doc.KeyID, err)}
 	case errors.Is(err, sharekeys.ErrNotHeld):
-		return keyshare.Share{}, fmt.Errorf("share %d of %s is dealt to the key %s, which this custodian has no record of: not a key of its own, or one it destroyed long ago", index, doc.KeyID, tag)
+		return keyshare.Share{}, found{fmt.Errorf("share %d of %s is dealt to the key %s, which this custodian has no record of: not a key of its own, or one it destroyed long ago", index, doc.KeyID, tag)}
 	case err != nil:
 		return keyshare.Share{}, err
 	}
 	defer priv.Clear()
-	return doc.Open(priv)
+	sh, err := doc.Open(priv)
+	if err != nil {
+		return keyshare.Share{}, found{err}
+	}
+	return sh, nil
 }
 
 // dealtTo is the tag of the key a record deals this custodian's share to,

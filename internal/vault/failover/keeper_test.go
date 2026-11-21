@@ -382,7 +382,9 @@ func TestKeeper_HoldsSaysAndDestroys(t *testing.T) {
 	}
 	doc, err := sentinel.CheckShares(q.outbox, gen0)
 	must(t, err)
-	if _, err := openShare(store, doc, 1); !errors.Is(err, sharekeys.ErrDestroyed) {
+	// An envelope dealt to a key the custodian destroyed is what it finds
+	// against what it was dealt.
+	if _, err := openShare(store, doc, 1); !errors.Is(err, sharekeys.ErrDestroyed) || !errors.As(err, new(found)) {
 		t.Fatalf("the envelope of generation 0 after its key was destroyed: %v", err)
 	}
 	if w := wordOf(t, ks[0].Word()); !equalGenerations(heldGenerations(w), 1, 2) {

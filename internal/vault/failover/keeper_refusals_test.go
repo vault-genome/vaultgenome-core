@@ -358,17 +358,24 @@ func TestKeeper_SharesItCannotTake(t *testing.T) {
 	}
 	c2.escrow, q.pol = mine, was
 
-	// The file of the key the share was dealt to no longer reads.
+	// The file of the key the share was dealt to no longer reads as a key:
+	// that is the custodian's own store, and says nothing of what it was
+	// dealt. No fault is recorded and its word says nothing of the
+	// generation; once the file reads again, it holds the share.
 	k = fresh()
 	keyFile := filepath.Join(c2.dirs[escrow.KeyTag(c2.escrow.PublicKey())], "escrow.key")
 	sealed, err := os.ReadFile(keyFile)
 	must(t, err)
 	must(t, os.WriteFile(keyFile, []byte("not a key"), 0o600))
 	must(t, k.Tend(context.Background()))
-	if reason := fault(k); !strings.Contains(reason, "sharekeys: key 0") {
-		t.Fatalf("reason %q", reason)
+	if w := wordOf(t, k.Word()); len(w.Held) != 0 || len(w.Faults) != 0 || kindsOf(c2)[audit_event.KindCustodyFault] != 0 || !strings.Contains(k.unsure[gen0.KeyID], "sharekeys: key 0") {
+		t.Fatalf("a key of its own that does not read: word %+v, log %v, said %q", w, kindsOf(c2), k.unsure[gen0.KeyID])
 	}
 	must(t, os.WriteFile(keyFile, sealed, 0o600))
+	must(t, k.Tend(context.Background()))
+	if w := wordOf(t, k.Word()); !equalGenerations(heldGenerations(w), 0) || len(w.Faults) != 0 {
+		t.Fatalf("once its key reads again the word holds %v, faults %+v", heldGenerations(w), w.Faults)
+	}
 
 	// A reason longer than a word may carry is cut to it.
 	if got := bounded(strings.Repeat("r", 1000)); len(got) != sentinel.MaxWordFaultReason {

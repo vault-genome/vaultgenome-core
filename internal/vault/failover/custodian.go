@@ -976,10 +976,15 @@ func (e *Executor) hold(ctx context.Context, t Trigger, named kms.Named) (vouche
 	// keys their shares went to: this custodian opens the envelope under
 	// its own index with the key of its own it was dealt to.
 	share, err := openShare(e.cfg.Custodian.Keys, doc, e.me.Index)
-	if err != nil {
+	switch {
+	case errors.As(err, new(found)):
 		// A share that is not what its record says is refused and reported.
 		e.fault(rec, err)
-		return vouched{}, found{err}
+		return vouched{}, err
+	case err != nil:
+		// A key of its own it could not read or unseal: that says nothing of
+		// the generation, and the custodian comes again.
+		return vouched{}, fmt.Errorf("generation %d: %w", generation, err)
 	}
 	v := vouched{
 		rec:        rec,
