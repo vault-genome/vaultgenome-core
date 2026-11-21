@@ -26,6 +26,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/replace"
 )
 
 // A custodian between failovers (ADR 0042, decisions 4 and 9). For every
@@ -110,6 +111,12 @@ type KeeperConfig struct {
 	// everything or refuses a standby of that kind at that measurement,
 	// and why. While it does, no key is destroyed.
 	Stop func(kind tee.Provider, measurement []byte) (bool, string, error)
+	// Redealt opens this custodian's share of a genome key where it keeps
+	// the re-dealing named (internal/vault/redeal/kept), with the
+	// commitments the share is kept with: what the custodian holds of a
+	// generation whose new shares a re-dealing has put in force. Without it
+	// the custodian's word names no such generation.
+	Redealt func(redealing, keyID string) (keyshare.Share, keyshare.Commitments, error)
 	// Continued makes this the keeper of the chain the standby continues
 	// after this policy's failover (ADR 0041; ADR 0042, step 9a). Outbox is
 	// then this custodian's copy of the standby's own outbox, the sentinel
@@ -182,11 +189,17 @@ type standbyWord struct {
 	measurement tee.Measurement
 }
 
-// heldShare is one generation whose share this custodian holds.
+// heldShare is one generation whose share this custodian holds: of which
+// sharing, and in the envelope to which of its keys. Once a re-dealing has
+// put new shares of the generation in force for this custodian (ADR 0042,
+// decision 8), sharing is the new sharing and redealing the re-dealing: the
+// share is where the custodian keeps that re-dealing, and the one in the
+// envelope is of a sharing that is replaced.
 type heldShare struct {
 	generation uint64
 	sharing    string
 	tag        string
+	redealing  string
 }
 
 // Keeper is a custodian between failovers.
@@ -322,7 +335,34 @@ func (k *Keeper) readBack(e audit_event.AuditEvent) error {
 			k.faulted[string(p.KeyID)] = p.Reason
 			k.first(string(p.KeyID), p.FoundAt)
 		}
+	case audit_event.KindCustodySetChanged:
+		// A re-dealing put new shares in force for this custodian: from this
+		// record on it holds, of each generation named, its share of the new
+		// sharing. A record that names none says that the re-dealing stands.
+		var p replace.StoodPayload
+		if err := json.Unmarshal(e.Payload, &p); err != nil {
+			return bad(err)
+		}
+		// Under this policy — its digest names it, its serial with it — and of
+		// this custodian's place.
+		if p.PolicySHA256 != hex.EncodeToString(k.cfg.Policy.Digest()) || p.Index != k.me.Index {
+			return nil
+		}
+		for _, g := range p.Generations {
+			h := k.held[g.KeyID]
+			h.generation, h.sharing, h.redealing = g.Generation, g.NewSharing, p.Redealing
+			k.held[g.KeyID] = h
+		}
 	case audit_event.KindKeyShareDestroyed:
+		// A share destroyed where the custodian keeps a re-dealing is no key
+		// of its store destroyed: the record names the re-dealing.
+		var of replace.GoneSharePayload
+		if err := json.Unmarshal(e.Payload, &of); err != nil {
+			return bad(err)
+		}
+		if of.Redealing != "" {
+			return nil
+		}
 		var p shareDestroyedPayload
 		if err := json.Unmarshal(e.Payload, &p); err != nil {
 			return bad(err)
@@ -968,9 +1008,9 @@ func (k *Keeper) say(trusted []sentinel.SealRecord, from uint64) error {
 	}
 	for _, rec := range trusted {
 		if h, ok := k.held[rec.KeyID]; ok {
-			// What it holds is what it can open still: the store has the last
-			// word on that.
-			if key, ok := k.cfg.Keys.Lookup(h.tag); ok && key.Held() {
+			// What it holds is what it can give still: where the share is
+			// kept has the last word on that.
+			if k.holds(rec.KeyID, h) {
 				w.Held = append(w.Held, sentinel.HeldShare{Generation: rec.Generation, KeyID: rec.KeyID, Sharing: h.sharing})
 			}
 		} else if reason, ok := k.faulted[rec.KeyID]; ok && rec.Generation >= from {
@@ -1013,6 +1053,22 @@ func (k *Keeper) say(trusted []sentinel.SealRecord, from uint64) error {
 	k.mu.Unlock()
 	k.log.Info("this custodian's word", slog.Uint64("seq", w.Seq), slog.Int("held", len(w.Held)), slog.Int("faults", len(w.Faults)), slog.String("next_key", next.Tag))
 	return nil
+}
+
+// holds says whether this custodian can still give the share its log says
+// it holds: the key of the envelope is in its store — or, of a generation
+// whose new shares a re-dealing put in force, the share of that sharing is
+// where it keeps the re-dealing.
+func (k *Keeper) holds(keyID string, h heldShare) bool {
+	if h.redealing == "" {
+		key, ok := k.cfg.Keys.Lookup(h.tag)
+		return ok && key.Held()
+	}
+	if k.cfg.Redealt == nil {
+		return false
+	}
+	_, kept, err := k.cfg.Redealt(h.redealing, keyID)
+	return err == nil && kept.ID() == h.sharing
 }
 
 // bounded cuts a reason to what a word may carry.

@@ -400,6 +400,26 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **A custodian's keeper reads the records of a re-dealing, and its word
+  names the sharing in force** (ADR 0042, decisions 4, 8 and 9; step 11;
+  `internal/vault/failover`). A custodian between failovers says to the
+  sentinel which generations it holds, each by its key and its sharing.
+  Once a re-dealing has put new shares of a generation in force for it —
+  the `CUSTODY_SET_CHANGED` record on its own log, under this policy and
+  of its own place — the keeper holds, of that generation, its share of
+  the new sharing, where the custodian keeps the re-dealing
+  (`KeeperConfig.Redealt`), and the word names that sharing. It names
+  the generation only while the share is there, of that sharing: one
+  that cannot be opened, another sharing kept in its place, or a
+  custodian with no way to what it keeps is not a share held. A
+  generation in force by a re-dealing is not taken a second time from
+  the sentinel's record. A share destroyed where a re-dealing is kept
+  (`KEY_SHARE_DESTROYED` that names a re-dealing) is not read as a key
+  of the custodian's store destroyed, as it was before this. Ten rules
+  of the code have each a break that a test catches. The sentinel does
+  not read a word's new sharing as held yet: that, the key of the
+  envelope that held the share replaced, and a release after a
+  replacement are the next parts of this step.
 - **The lineage of a set in force** (ADR 0042, decision 9; step 11;
   `internal/vault/redeal/replace`). When a custodian is replaced nobody
   signs a new policy: what says that the set changed is the re-dealing
