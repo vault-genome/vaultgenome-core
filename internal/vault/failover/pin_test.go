@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -126,10 +127,14 @@ func TestPolicyGivesTheSentinelItsCustodians(t *testing.T) {
 	if len(verifiers) != 3 {
 		t.Fatalf("%d verifiers", len(verifiers))
 	}
-	c, err := p.SentinelCustody(verifiers)
+	machines, err := p.MachineVerifiers(simulatedAnchor)
+	must(t, err)
+	c, err := p.SentinelCustody(machines)
 	must(t, err)
 	digest := hex.EncodeToString(p.Digest())
-	if c.Threshold != 2 || c.PolicySerial != p.Serial || c.PolicySHA256 != digest || len(c.Custodians) != 3 || c.Ask != nil {
+	// How it asks for words and for lineages is the caller's; how it holds a
+	// lineage to the policy is the policy's.
+	if c.Threshold != 2 || c.PolicySerial != p.Serial || c.PolicySHA256 != digest || len(c.Custodians) != 3 || c.Ask != nil || c.Lineage != nil || c.SetOf == nil {
 		t.Fatalf("custody %+v", c)
 	}
 	for i, m := range p.Custody.Custodians {
@@ -154,7 +159,9 @@ func TestPolicyGivesTheSentinelItsCustodians(t *testing.T) {
 	if _, err := p.CustodianVerifiers(func(tee.Provider) *tee.VerifierSpec { return nil }); err == nil || !strings.Contains(err.Error(), "nothing was given to verify") {
 		t.Fatalf("no anchors: %v", err)
 	}
-	if _, err := p.SentinelCustody(CustodianVerifiers{1: verifiers[1]}); err == nil || !strings.Contains(err.Error(), "no verifier for the TEE of custodian 2") {
+	partial := maps.Clone(machines)
+	delete(partial, p.Custody.Custodians[1].SigningKeyID)
+	if _, err := p.SentinelCustody(partial); err == nil || !strings.Contains(err.Error(), "no verifier for the TEE of "+p.Custody.Custodians[1].SigningKeyID+", which the set has in place 2") {
 		t.Fatalf("a custodian without a verifier: %v", err)
 	}
 	if _, err := p.WordCheck(p.Custody.Custodians[2], "sentinel-0123456789abcdef", CustodianVerifiers{}); err == nil || !strings.Contains(err.Error(), "no verifier for the TEE of custodian 3") {
@@ -163,7 +170,7 @@ func TestPolicyGivesTheSentinelItsCustodians(t *testing.T) {
 	broken := p
 	broken.Custody = &Custody{Threshold: 2, Custodians: append([]Custodian(nil), p.Custody.Custodians...)}
 	broken.Custody.Custodians[1].EscrowPublicKeyPEM = "not a key"
-	if _, err := broken.SentinelCustody(verifiers); err == nil || !strings.Contains(err.Error(), "custodian 2") {
+	if _, err := broken.SentinelCustody(machines); err == nil || !strings.Contains(err.Error(), "custodian 2") {
 		t.Fatalf("a custodian whose escrow key does not parse: %v", err)
 	}
 	if _, err := broken.WordCheck(broken.Custody.Custodians[1], "sentinel-0123456789abcdef", verifiers); err == nil || !strings.Contains(err.Error(), "custodian 2") {

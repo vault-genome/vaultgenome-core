@@ -54,9 +54,9 @@ func (q *quorum) goesOn(side *standbySide, restored, parentBundle string, words 
 	must(q.t, err)
 	canary := filepath.Join(q.t.TempDir(), "canary")
 	must(q.t, os.WriteFile(canary, []byte("no process reads this"), 0o600))
-	custody, err := q.pol.SentinelCustody(q.verifiers)
+	custody, err := q.pol.SentinelCustody(q.machineVerifiers())
 	must(q.t, err)
-	custody.Ask, custody.AskEvery = words, 5*time.Millisecond
+	custody.Ask, custody.AskEvery, custody.Lineage = words, 5*time.Millisecond, q.lineageOf()
 	for _, e := range edit {
 		e(custody)
 	}

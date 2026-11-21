@@ -470,8 +470,25 @@ func TestCustodyRecordRefusesEachDefect(t *testing.T) {
 	must(t, err)
 	back, err := ParseRecord(raw, pub)
 	must(t, err)
-	if back.Custody == nil || back.Custody.Commitments.ID() != good.Custody.Commitments.ID() {
+	if back.Custody == nil || back.Custody.Commitments.ID() != good.Custody.Commitments.ID() || back.Custody.InForce != "" {
 		t.Fatalf("read back as %+v", back)
+	}
+	// A record whose shares are dealt to a set a re-dealing left in force
+	// names that re-dealing by its ID, under the signature: it reads back with
+	// it, and with another in its place it does not verify.
+	toSet := good
+	setCustody := *good.Custody
+	setCustody.InForce = strings.Repeat("1", 64)
+	toSet.Custody = &setCustody
+	toSet, err = SignRecord(toSet, key)
+	must(t, err)
+	setRaw, err := encode(toSet)
+	must(t, err)
+	if back, err := ParseRecord(setRaw, pub); err != nil || back.Custody.InForce != setCustody.InForce {
+		t.Fatalf("a record naming the set it is dealt to read back as %+v, %v", back.Custody, err)
+	}
+	if _, err := ParseRecord(bytes.Replace(setRaw, []byte(setCustody.InForce), []byte(strings.Repeat("2", 64)), 1), pub); err == nil {
+		t.Error("a record with the set it is dealt to edited verified")
 	}
 
 	many := make([]Custodian, keyshare.MaxShares+1)
@@ -508,10 +525,13 @@ func TestCustodyRecordRefusesEachDefect(t *testing.T) {
 		"a custodian without a key": func(c *Custody, _ *SealRecord) {
 			c.Custodians = []Custodian{{1, "a"}, {2, ""}, {3, "c"}}
 		},
-		"an escrow envelope as well":  func(_ *Custody, r *SealRecord) { r.Escrow = EscrowName(1) },
-		"an escrow key tag as well":   func(_ *Custody, r *SealRecord) { r.EscrowKey = "k" },
-		"both an envelope and a tag":  func(_ *Custody, r *SealRecord) { r.Escrow, r.EscrowKey = EscrowName(1), "k" },
-		"the bundle of another place": func(_ *Custody, r *SealRecord) { r.Bundle = BundleName(2) },
+		"a set named by no ID":         func(c *Custody, _ *SealRecord) { c.InForce = "re-dealing-1" },
+		"a set named by an ID cut":     func(c *Custody, _ *SealRecord) { c.InForce = strings.Repeat("1", 63) },
+		"a set named by an ID in caps": func(c *Custody, _ *SealRecord) { c.InForce = strings.Repeat("A", 64) },
+		"an escrow envelope as well":   func(_ *Custody, r *SealRecord) { r.Escrow = EscrowName(1) },
+		"an escrow key tag as well":    func(_ *Custody, r *SealRecord) { r.EscrowKey = "k" },
+		"both an envelope and a tag":   func(_ *Custody, r *SealRecord) { r.Escrow, r.EscrowKey = EscrowName(1), "k" },
+		"the bundle of another place":  func(_ *Custody, r *SealRecord) { r.Bundle = BundleName(2) },
 	}
 	for name, edit := range rows {
 		r := good

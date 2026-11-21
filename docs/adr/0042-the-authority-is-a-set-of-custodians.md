@@ -837,6 +837,26 @@ published work this record names where it uses it.
    policy's own (`in_force`) —, under its signature and its chip's
    report with the rest of the word.
 
+   The sentinel learns the set in force from those words. A word that
+   names a re-dealing the sentinel does not know has it ask that
+   custodian for the lineage of its set; it holds what it is given to the
+   policy as anybody does, and takes it only when it carries the lineage
+   it deals by further. It keeps the lineage in its outbox before it
+   deals to the set it shows — a restart holds it to the policy again and
+   does not go back to the policy's own set by itself —, and from then on
+   asks the machines of that set for their words and deals to them. A
+   machine that came into a place starts over: its shares go to its
+   escrow key in the policy until it gives its word, and neither the word
+   nor the faults of the custodian before it count for it. The record of
+   every generation names the set its shares were dealt to, by the
+   re-dealing that set came by (`in_force`), under the sentinel's
+   signature and its chip's report with the rest of the record; so does
+   the heartbeat. What the heartbeat says a custodian holds counts the
+   sentinel's own dealings alone: a share a re-dealing made is none the
+   sentinel dealt. A custodian that gave a lineage is not asked for one
+   again until it says another word, and two askings run one after the
+   other.
+
    A custodian holds a dealing of the sentinel's to the sets of its own
    lineage: the set in force for it and those before it, as its own log
    has them, and — for a machine that came into a set a re-dealing left —

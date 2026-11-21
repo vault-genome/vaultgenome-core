@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -23,12 +24,50 @@ import (
 // holds. A share a custodian could not take cannot be dealt again — the
 // key is erased when the generation is sealed — so the sentinel seals the
 // state anew, once for a fault.
+//
+// It deals to the set of custodians in force. That is the one the
+// operator's policy names until a custodian is replaced, and nobody signs
+// a new policy for a replacement: the set in force is then the one a
+// lineage shows — the re-dealings that came to stand since the policy,
+// each with the signed records of the members of its new set. A
+// custodian's word names the re-dealing its set in force came by. A word
+// that names one the sentinel does not know has the sentinel ask that
+// custodian how its set came to be, hold the lineage it is given to the
+// policy, and — when it shows the set the sentinel deals to carried
+// further — keep it in the outbox and deal to the set it shows.
 
 // WordSource asks a custodian for its word at the endpoint the operator's
 // policy gives. The bytes are taken as they come: ParseWord holds them to
 // the custodian's signature and its chip's report.
 type WordSource interface {
 	Word(ctx context.Context, endpoint string) ([]byte, error)
+}
+
+// LineageSource asks a custodian how the set of custodians in force for it
+// came to be — the lineage of its set (ADR 0042, decision 9) — at the
+// endpoint the operator's policy gives. The bytes are taken as they come:
+// CustodyConfig.SetOf holds them to the policy.
+type LineageSource interface {
+	Lineage(ctx context.Context, endpoint string) ([]byte, error)
+}
+
+// InForce is a set of custodians a lineage shows in force, as
+// CustodyConfig.SetOf holds it to the operator's policy: the custodians in
+// the order of their places, each as the policy names the machine there,
+// and the IDs of the lineage's re-dealings in their order.
+type InForce struct {
+	Custodians []CustodianConfig
+	Redealings []string
+}
+
+// MaxLineageBytes bounds a lineage as a sentinel asks for it and keeps it.
+const MaxLineageBytes = 16 << 20
+
+// LineageFile is the outbox file of the lineage of the set a sentinel deals
+// to under the operator's policy of that serial. A policy names its own
+// custodians, so the lineage of one is no lineage under the next.
+func LineageFile(policySerial uint64) string {
+	return fmt.Sprintf("custody-lineage-%d.json", policySerial)
 }
 
 // CustodyConfig names the custodians a sentinel deals every key to, as
@@ -59,6 +98,15 @@ type CustodyConfig struct {
 	// destroyed them, and a generation dealt to those keys would be one
 	// nobody can open.
 	WordsBeforeFirstSeal int
+	// Lineage asks a custodian how its set in force came to be, and SetOf
+	// holds what it gives to the operator's policy: the set of custodians
+	// the lineage shows in force, and its re-dealings, or why it shows none.
+	// With both, the sentinel deals to the set in force that the
+	// custodians' words name and a lineage shows (ADR 0042, decision 9);
+	// with neither, to Custodians for good. A sentinel that keeps a lineage
+	// in its outbox (LineageFile) holds it to SetOf again when it starts.
+	Lineage LineageSource
+	SetOf   func(lineage []byte) (InForce, error)
 }
 
 // CustodianConfig is one custodian as the policy names it.
@@ -100,6 +148,8 @@ func (c *CustodyConfig) validate() error {
 		return errors.New("sentinel: the time between two askings and an answer's bound must not be negative")
 	case c.WordsBeforeFirstSeal < 0 || c.WordsBeforeFirstSeal > len(c.Custodians):
 		return fmt.Errorf("sentinel: the words to hold before the first seal are %d; there are %d custodians", c.WordsBeforeFirstSeal, len(c.Custodians))
+	case (c.Lineage == nil) != (c.SetOf == nil):
+		return errors.New("sentinel: a sentinel that is told of a set in force asks a custodian for its lineage and holds it to the policy: both, or neither")
 	}
 	seen := make(map[string]bool, len(c.Custodians))
 	for i, m := range c.Custodians {
@@ -118,9 +168,10 @@ func (c *CustodyConfig) validate() error {
 	return nil
 }
 
-// check is what custodian i's word (i from 0) is held to.
-func (s *Sentinel) check(i int) WordCheck {
-	c, m := s.cfg.Custody, s.cfg.Custody.Custodians[i]
+// check is what the word of custodian m, in place i of the set (i from 0),
+// is held to.
+func (s *Sentinel) check(i int, m CustodianConfig) WordCheck {
+	c := s.cfg.Custody
 	return WordCheck{
 		PolicySerial: c.PolicySerial, PolicySHA256: c.PolicySHA256, Sentinel: s.id,
 		Custodian: m.Custodian, Index: uint32(i + 1), Key: m.Key, Suite: m.Standing.Suite(),
@@ -137,6 +188,10 @@ type heldWord struct {
 	// refused is why the last answer of the custodian was not taken; it is
 	// logged when it changes.
 	refused string
+	// lineageGiven says that the custodian gave a lineage when it was asked
+	// for one under this word: it is not asked again until it says another
+	// word (learn).
+	lineageGiven bool
 }
 
 // dealing is one generation dealt under custody, as words name it.
@@ -147,9 +202,23 @@ type dealing struct {
 
 // custodyState is what a sentinel knows of its custodians.
 type custodyState struct {
-	mu    sync.Mutex
-	words []heldWord
-	dealt map[uint64]dealing
+	mu sync.Mutex
+	// asking is held while the sentinel asks its custodians (AskCustodians):
+	// two askings at once run one after the other. Only an asking changes
+	// the set the sentinel deals to (learn), so the set an asking goes
+	// through is the one in force until it is done, and a lineage it takes
+	// carries further the one held when it takes it.
+	asking sync.Mutex
+	// set are the custodians the sentinel deals to, in the order of their
+	// places: those CustodyConfig names, until a lineage shows another set
+	// in force; lineage are the IDs of that lineage's re-dealings, none
+	// until then. refused is why the last lineage a custodian gave was not
+	// taken, by custodian: logged when it changes.
+	set     []CustodianConfig
+	lineage []string
+	refused map[string]string
+	words   []heldWord
+	dealt   map[uint64]dealing
 	// resealed is, for each custodian, the generation sealed anew for a
 	// fault of its own: until it holds that generation or a later one, a
 	// further fault of that custodian seals nothing.
@@ -157,12 +226,33 @@ type custodyState struct {
 }
 
 // loadCustody reads back what the outbox holds of the custodians: the
-// dealings of the chain and the newest word of each. A word in the outbox
-// that no longer verifies — another policy, a key that changed — is left
-// aside and said.
-func (s *Sentinel) loadCustody(chain []SealRecord) {
+// lineage of the set in force under this policy, held to the policy again;
+// the dealings of the chain; and the newest word of each custodian of that
+// set. A word in the outbox that no longer verifies — another policy, a key
+// that changed, the machine that was in its place before — is left aside
+// and said. A lineage of this policy that no longer holds is an error: the
+// set it showed is the one the sentinel deals to, and it does not go back
+// to the policy's own on its own.
+func (s *Sentinel) loadCustody(chain []SealRecord) error {
 	c := s.cfg.Custody
-	st := &custodyState{words: make([]heldWord, len(c.Custodians)), dealt: map[uint64]dealing{}, resealed: make([]*uint64, len(c.Custodians))}
+	st := &custodyState{set: c.Custodians, refused: map[string]string{}, words: make([]heldWord, len(c.Custodians)), dealt: map[uint64]dealing{}, resealed: make([]*uint64, len(c.Custodians))}
+	raw, err := readLineage(s.cfg.Outbox, LineageFile(c.PolicySerial))
+	switch {
+	case errors.Is(err, ErrAbsent):
+	case err != nil:
+		return fmt.Errorf("sentinel: the lineage of the custodians' set in %s: %w", s.cfg.Outbox, err)
+	case c.SetOf == nil:
+		return fmt.Errorf("sentinel: %s holds the lineage of the custodians' set under policy serial %d, and this sentinel was given no way to hold it to the policy", s.cfg.Outbox, c.PolicySerial)
+	default:
+		in, err := c.SetOf(raw)
+		if err == nil && len(in.Custodians) != len(c.Custodians) {
+			err = fmt.Errorf("sentinel: it shows a set of %d custodians; the policy names %d", len(in.Custodians), len(c.Custodians))
+		}
+		if err != nil {
+			return fmt.Errorf("sentinel: the lineage of the custodians' set in %s does not hold: %w", s.cfg.Outbox, err)
+		}
+		st.set, st.lineage = in.Custodians, in.Redealings
+	}
 	for _, rec := range chain {
 		if rec.Custody != nil {
 			st.dealt[rec.Generation] = dealing{keyID: rec.KeyID, sharing: rec.Custody.Commitments.ID()}
@@ -170,7 +260,7 @@ func (s *Sentinel) loadCustody(chain []SealRecord) {
 	}
 	s.custody = st
 	s.pruneDealt()
-	for i := range c.Custodians {
+	for i, m := range st.set {
 		name := WordFile(uint32(i + 1))
 		raw, err := readRecord(s.cfg.Outbox, name)
 		if errors.Is(err, ErrAbsent) {
@@ -181,7 +271,7 @@ func (s *Sentinel) loadCustody(chain []SealRecord) {
 			next escrow.PublicKey
 		)
 		if err == nil {
-			w, next, err = ParseWord(raw, s.check(i))
+			w, next, err = ParseWord(raw, s.check(i, m))
 		}
 		if err == nil {
 			err = s.clashes(i, next)
@@ -192,6 +282,7 @@ func (s *Sentinel) loadCustody(chain []SealRecord) {
 		}
 		st.words[i] = heldWord{ok: true, raw: raw, word: w, next: next}
 	}
+	return nil
 }
 
 // pruneDealt forgets the dealings no word can name any more.
@@ -212,8 +303,10 @@ func (s *Sentinel) pruneDealt() {
 // shares of one sharing to one key would be one holder with two shares.
 // It also refuses a custodian's own escrow key offered again as the key
 // of its next share: the word is there to move the shares off that key.
+// The custodians are those of the set in force; the caller holds the lock,
+// or has the state to itself.
 func (s *Sentinel) clashes(i int, next escrow.PublicKey) error {
-	for j, m := range s.cfg.Custody.Custodians {
+	for j, m := range s.custody.set {
 		switch {
 		case next.Equal(m.Standing) && j == i:
 			return fmt.Errorf("sentinel: custodian %d's word offers its escrow key of the policy as the key of its next share", i+1)
@@ -229,6 +322,10 @@ func (s *Sentinel) clashes(i int, next escrow.PublicKey) error {
 // written to the outbox first, so a restart finds it. A custodian that
 // does not answer, or whose answer is not taken, changes nothing: its
 // next share goes where the last would have.
+//
+// Then, when a word it holds names a re-dealing that is not of the lineage
+// it deals by, it asks how the set came to be (learn). Two askings at once
+// run one after the other.
 func (s *Sentinel) AskCustodians(ctx context.Context) {
 	c := s.cfg.Custody
 	if c == nil {
@@ -238,19 +335,31 @@ func (s *Sentinel) AskCustodians(ctx context.Context) {
 	if timeout == 0 {
 		timeout = defaultAskTimeout
 	}
-	for i, m := range c.Custodians {
+	s.custody.asking.Lock()
+	defer s.custody.asking.Unlock()
+	for i, m := range s.inForce() {
 		actx, cancel := context.WithTimeout(ctx, timeout)
 		raw, err := c.Ask.Word(actx, m.Endpoint)
 		cancel()
 		if ctx.Err() != nil {
 			return
 		}
-		s.take(i, raw, err)
+		s.take(i, m, raw, err)
 	}
+	s.learn(ctx, timeout)
 }
 
-// take holds custodian i's answer to what a word must be and takes it.
-func (s *Sentinel) take(i int, raw []byte, err error) {
+// inForce is the set of custodians the sentinel deals to now.
+func (s *Sentinel) inForce() []CustodianConfig {
+	st := s.custody
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.set
+}
+
+// take holds the answer of custodian m, in place i of the set in force, to
+// what a word must be and takes it.
+func (s *Sentinel) take(i int, m CustodianConfig, raw []byte, err error) {
 	st := s.custody
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -267,7 +376,7 @@ func (s *Sentinel) take(i int, raw []byte, err error) {
 		err = fmt.Errorf("sentinel: an answer of %d bytes; a word is at most %d", len(raw), escrow.MaxWordBytes)
 	}
 	if err == nil {
-		w, next, err = ParseWord(raw, s.check(i))
+		w, next, err = ParseWord(raw, s.check(i, m))
 	}
 	if err == nil && held.ok && w.Seq <= held.word.Seq {
 		err = fmt.Errorf("sentinel: custodian %d's word has sequence number %d; the sentinel holds its word %d", i+1, w.Seq, held.word.Seq)
@@ -287,6 +396,107 @@ func (s *Sentinel) take(i int, raw []byte, err error) {
 	}
 	*held = heldWord{ok: true, raw: raw, word: w, next: next}
 	s.log.Info("a custodian's word taken", slog.Int("custodian", i+1), slog.Uint64("seq", w.Seq), slog.String("next_key", escrow.KeyTag(next)))
+}
+
+// learn asks how the set in force came to be, when the word of a custodian
+// the sentinel holds names a re-dealing that is not of the lineage it deals
+// by: it asks that custodian for its lineage (CustodyConfig.Lineage), holds
+// what it is given to the policy (SetOf), and takes it when it shows the
+// set the sentinel deals to carried further — its re-dealings begin with
+// those of the lineage held, and are more. The lineage goes into the outbox
+// first, so that a restart and whoever copies the outbox find it; then the
+// sentinel deals to the set it shows. A place whose machine changed has
+// that machine's word dropped: its shares go to the escrow key the policy
+// names for the machine now there, until that machine gives its word.
+//
+// The custodians are asked one after another, until one gives a lineage
+// that is taken. What is not taken is said, once for a reason. A custodian
+// that is behind — its word names a re-dealing of the lineage held, or
+// none — is asked nothing; nor is one that gave a lineage under the word
+// the sentinel holds of it, until it says another: what it gives is
+// fetched once for a word, however large and however often the sentinel
+// asks. One that did not answer is asked again at the next round.
+//
+// It runs inside an asking (AskCustodians): the words it reads and the
+// lineage it holds are not changed by anything else while it runs.
+func (s *Sentinel) learn(ctx context.Context, timeout time.Duration) {
+	c, st := s.cfg.Custody, s.custody
+	if c.Lineage == nil {
+		return
+	}
+	type unknown struct {
+		place               int
+		custodian, endpoint string
+	}
+	st.mu.Lock()
+	var ask []unknown
+	for i, w := range st.words {
+		if w.ok && !w.lineageGiven && w.word.InForce != "" && !slices.Contains(st.lineage, w.word.InForce) {
+			ask = append(ask, unknown{place: i, custodian: st.set[i].Custodian, endpoint: st.set[i].Endpoint})
+		}
+	}
+	held := st.lineage
+	st.mu.Unlock()
+	for _, u := range ask {
+		actx, cancel := context.WithTimeout(ctx, timeout)
+		raw, err := c.Lineage.Lineage(actx, u.endpoint)
+		cancel()
+		if ctx.Err() != nil {
+			return
+		}
+		if err == nil {
+			st.mu.Lock()
+			st.words[u.place].lineageGiven = true
+			st.mu.Unlock()
+		}
+		var in InForce
+		if err == nil && len(raw) > MaxLineageBytes {
+			err = fmt.Errorf("sentinel: a lineage of %d bytes; one is at most %d", len(raw), MaxLineageBytes)
+		}
+		if err == nil {
+			in, err = c.SetOf(raw)
+		}
+		switch {
+		case err != nil:
+		case len(in.Custodians) != len(st.words):
+			err = fmt.Errorf("sentinel: it shows a set of %d custodians; this sentinel deals to %d", len(in.Custodians), len(st.words))
+		case len(in.Redealings) <= len(held) || !slices.Equal(in.Redealings[:len(held)], held):
+			err = errors.New("sentinel: it does not carry further the lineage of the set this sentinel deals to")
+		}
+		if err == nil {
+			err = writeAtomic(s.cfg.Outbox, LineageFile(c.PolicySerial), raw, false)
+		}
+		if err != nil {
+			st.mu.Lock()
+			if reason := err.Error(); st.refused[u.custodian] != reason {
+				st.refused[u.custodian] = reason
+				s.log.Warn("a custodian's lineage was not taken", slog.String("custodian", u.custodian), slog.String("err", reason))
+			}
+			st.mu.Unlock()
+			continue
+		}
+		s.inForceNow(in)
+		return
+	}
+}
+
+// inForceNow has the sentinel deal to the set a lineage shows in force from
+// now on. A place whose machine changed starts over: no word of the machine
+// there is held, and no fault of the one before it counts.
+func (s *Sentinel) inForceNow(in InForce) {
+	st := s.custody
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	var changed []int
+	for i, m := range in.Custodians {
+		if st.set[i].Custodian != m.Custodian {
+			st.words[i], st.resealed[i] = heldWord{}, nil
+			changed = append(changed, i)
+		}
+	}
+	st.set, st.lineage = in.Custodians, in.Redealings
+	s.log.Info("the sentinel deals to the set of custodians a lineage shows in force",
+		slog.Int("redealings", len(in.Redealings)), slog.String("by", st.by()), slog.Any("places_changed", indices(changed)))
 }
 
 // askLoop asks the custodians until ctx ends.
@@ -341,21 +551,34 @@ func (s *Sentinel) awaitsWords() bool {
 	return true
 }
 
-// recipients is where the shares of the next generation go: for each
-// custodian the key its newest word offers, with that word, or its escrow
-// key in the policy while the sentinel holds no word of it.
-func (s *Sentinel) recipients() []escrow.Recipient {
+// recipients is where the shares of the next generation go — for each
+// custodian of the set in force the key its newest word offers, with that
+// word, or its escrow key in the policy while the sentinel holds no word
+// of it — and the re-dealing that set came by, which the record of the
+// generation names (Custody.InForce). The two are read together: the set
+// the record names is the one the shares went to.
+func (s *Sentinel) recipients() ([]escrow.Recipient, string) {
 	st := s.custody
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	to := make([]escrow.Recipient, len(st.words))
 	for i, w := range st.words {
-		to[i] = escrow.Recipient{Key: s.cfg.Custody.Custodians[i].Standing}
+		to[i] = escrow.Recipient{Key: st.set[i].Standing}
 		if w.ok {
 			to[i] = escrow.Recipient{Key: w.next, Word: w.raw}
 		}
 	}
-	return to
+	return to, st.by()
+}
+
+// by is the re-dealing the set the sentinel deals to came by: the last of
+// the lineage it deals by, none while that is the policy's own set. The
+// caller holds the lock.
+func (st *custodyState) by() string {
+	if n := len(st.lineage); n > 0 {
+		return st.lineage[n-1]
+	}
+	return ""
 }
 
 // dealtUnder remembers a generation dealt to the custodians.
@@ -367,16 +590,18 @@ func (s *Sentinel) dealtUnder(rec SealRecord) {
 	s.pruneDealt()
 }
 
-// holders is what the heartbeat says of the custodians: for each, the
-// newest generation of this sentinel's that its word holds — the same key
-// and the same sharing as the sentinel dealt — and the newest it reports
-// a fault on.
+// holders is what the heartbeat says of the custodians of the set in
+// force: for each, the newest generation of this sentinel's that its word
+// holds — the same key and the same sharing as the sentinel dealt — and
+// the newest it reports a fault on; and the re-dealing the set came by. A
+// share a re-dealing made is no sharing this sentinel dealt, and the
+// heartbeat says nothing of it.
 func (s *Sentinel) holders() *HeartbeatCustody {
 	c, st := s.cfg.Custody, s.custody
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	out := &HeartbeatCustody{PolicySerial: c.PolicySerial, Holders: make([]Holder, len(c.Custodians))}
-	for i, m := range c.Custodians {
+	out := &HeartbeatCustody{PolicySerial: c.PolicySerial, InForce: st.by(), Holders: make([]Holder, len(st.set))}
+	for i, m := range st.set {
 		h := Holder{Index: uint32(i + 1), Custodian: m.Custodian}
 		if w := st.words[i]; w.ok {
 			h.Word = w.word.Seq

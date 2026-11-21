@@ -5,6 +5,7 @@ package failover
 
 import (
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/replace"
 )
 
 // PinnedVerifier builds the verifier for a TEE the policy pins: who is
@@ -154,29 +156,70 @@ func (p Policy) checkWordVerifiers(verifiers CustodianVerifiers) error {
 	return nil
 }
 
-// SentinelCustody is the custodians of this policy as the primary's
-// sentinel is configured with them: the threshold, the policy's serial
-// and digest, and each custodian's signing key, escrow key, endpoint and
-// pinned TEE. How the sentinel asks for their words is the caller's to
-// add.
-func (p Policy) SentinelCustody(verifiers CustodianVerifiers) (*sentinel.CustodyConfig, error) {
+// SentinelCustody is the custodians of this policy as a sentinel is
+// configured with them: the threshold, the policy's serial and digest, and
+// each custodian's signing key, escrow key, endpoint and pinned TEE. How the
+// sentinel asks for their words and for the lineage of their set is the
+// caller's to add. machines verifies the TEE of every machine the policy
+// names, its reserve with its custodians: with it, the sentinel holds a
+// lineage a custodian gives to this policy (SetOf), and deals to the set it
+// shows in force (ADR 0042, decision 9).
+func (p Policy) SentinelCustody(machines MachineVerifiers) (*sentinel.CustodyConfig, error) {
 	if p.Custody == nil {
 		return nil, fmt.Errorf("failover: policy serial %d names no custodians", p.Serial)
 	}
 	c := &sentinel.CustodyConfig{Threshold: p.Custody.Threshold, PolicySerial: p.Serial, PolicySHA256: hex.EncodeToString(p.Digest())}
-	for _, m := range p.Custody.Custodians {
+	var err error
+	if c.Custodians, err = p.sentinelSet(p.Custody.Custodians, machines); err != nil {
+		return nil, err
+	}
+	named := p.Named(machines)
+	c.SetOf = func(raw []byte) (sentinel.InForce, error) {
+		if len(raw) > sentinel.MaxLineageBytes {
+			return sentinel.InForce{}, fmt.Errorf("failover: a lineage of %d bytes; one is at most %d", len(raw), sentinel.MaxLineageBytes)
+		}
+		var l replace.Lineage
+		if err := json.Unmarshal(raw, &l); err != nil {
+			return sentinel.InForce{}, fmt.Errorf("failover: a lineage that does not decode: %w", err)
+		}
+		set, err := named.Set(l)
+		if err != nil {
+			return sentinel.InForce{}, err
+		}
+		members, err := p.InForce(set)
+		if err != nil {
+			return sentinel.InForce{}, err
+		}
+		in := sentinel.InForce{}
+		if in.Custodians, err = p.sentinelSet(members, machines); err != nil {
+			return sentinel.InForce{}, err
+		}
+		for _, s := range l.Steps {
+			in.Redealings = append(in.Redealings, s.Redealing.ID())
+		}
+		return in, nil
+	}
+	return c, nil
+}
+
+// sentinelSet is a set of custodians as a sentinel deals to it: each
+// machine in its place, with its signing key, its escrow key in the policy,
+// its endpoint and its pinned TEE.
+func (p Policy) sentinelSet(set []Custodian, machines MachineVerifiers) ([]sentinel.CustodianConfig, error) {
+	out := make([]sentinel.CustodianConfig, 0, len(set))
+	for _, m := range set {
 		standing, err := m.EscrowKey()
 		if err != nil {
 			return nil, fmt.Errorf("failover: custodian %d: %w", m.Index, err)
 		}
-		v, ok := verifiers[m.Index]
+		v, ok := machines[m.SigningKeyID]
 		if !ok {
-			return nil, fmt.Errorf("failover: no verifier for the TEE of custodian %d", m.Index)
+			return nil, fmt.Errorf("failover: no verifier for the TEE of %s, which the set has in place %d", m.SigningKeyID, m.Index)
 		}
-		c.Custodians = append(c.Custodians, sentinel.CustodianConfig{
+		out = append(out, sentinel.CustodianConfig{
 			Custodian: m.SigningKeyID, Key: m.SigningKey(), Standing: standing, Endpoint: m.Endpoint,
 			Verifier: v, Measurements: m.Measurements,
 		})
 	}
-	return c, nil
+	return out, nil
 }

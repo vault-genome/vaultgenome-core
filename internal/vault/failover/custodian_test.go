@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -64,6 +65,9 @@ type quorum struct {
 	// dealing, when set, changes whom a sentinel started after it deals to:
 	// the set a re-dealing left in force, in place of the policy's.
 	dealing func(*sentinel.CustodyConfig)
+	// lineages, when set, is where the sentinel asks a custodian how its set
+	// came to be; where it is not, no custodian answers (lineageOf).
+	lineages sentinel.LineageSource
 	// verifiers verify the reports of the custodians' chips on their words.
 	verifiers CustodianVerifiers
 	// chip, when set before the sentinel starts, is the primary's TEE:
@@ -413,6 +417,34 @@ func (p *prefixIDs) NewDecisionID() (ids.DecisionID, error) {
 	return ids.DecisionID(fmt.Sprintf("%s-dec-%d", p.prefix, p.n.Add(1))), nil
 }
 
+// machineVerifiers verifies the TEE of every machine the rig's policy
+// names, as it stands: its custodians and its reserve.
+func (q *quorum) machineVerifiers() MachineVerifiers {
+	q.t.Helper()
+	machines, err := q.pol.MachineVerifiers(simulatedAnchor)
+	must(q.t, err)
+	return machines
+}
+
+// lineageOf is where a sentinel of the rig asks a custodian how its set
+// came to be: the rig's way, or one where nobody answers. A sentinel is
+// told of a set in force as acpctl starts it — with a way to ask and the
+// policy to hold the answer to —, and asks only when a word names a
+// re-dealing it does not know.
+func (q *quorum) lineageOf() sentinel.LineageSource {
+	if q.lineages != nil {
+		return q.lineages
+	}
+	return noLineage{}
+}
+
+// noLineage is a way to the custodians' lineages where none answers.
+type noLineage struct{}
+
+func (noLineage) Lineage(context.Context, string) ([]byte, error) {
+	return nil, errors.New("no custodian of this rig gives a lineage")
+}
+
 // sentinel starts the primary's sentinel, dealing to the three custodians.
 func (q *quorum) sentinel(ctx context.Context) <-chan sentinel.Result {
 	q.t.Helper()
@@ -429,9 +461,9 @@ func (q *quorum) sentinel(ctx context.Context) <-chan sentinel.Result {
 		Clock: q.primaryClock,
 	}
 	if q.words != nil {
-		custody, err := q.pol.SentinelCustody(q.verifiers)
+		custody, err := q.pol.SentinelCustody(q.machineVerifiers())
 		must(q.t, err)
-		custody.Ask, custody.AskEvery = q.words, 5*time.Millisecond
+		custody.Ask, custody.AskEvery, custody.Lineage = q.words, 5*time.Millisecond, q.lineageOf()
 		if q.dealing != nil {
 			q.dealing(custody)
 		}

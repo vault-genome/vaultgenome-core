@@ -126,25 +126,29 @@ func (f *sentinelCustodyFlags) custody(key *crypto.SigningKey, attestorKind tee.
 	if err != nil {
 		return fail(err)
 	}
-	verifiers, err := pol.CustodianVerifiers(anchors)
+	// Every machine the policy names, its reserve with its custodians: a
+	// machine of the reserve deals with the sentinel once a replacement has
+	// brought it into the set in force (ADR 0042, decision 9).
+	machines, err := pol.MachineVerifiers(anchors)
 	var custody *sentinel.CustodyConfig
 	if err == nil {
-		custody, err = pol.SentinelCustody(verifiers)
+		custody, err = pol.SentinelCustody(machines)
 	}
 	if err != nil {
 		kinds := []string{}
-		for _, m := range pol.Custody.Custodians {
+		for _, m := range append(slices.Clone(pol.Custody.Custodians), pol.Custody.Reserve...) {
 			if !slices.Contains(kinds, m.Kind) {
 				kinds = append(kinds, m.Kind)
 			}
 		}
-		return fail(fmt.Errorf("--policy: %w (the custodians are %v: their reports are verified with the entries of --custodian-verifiers, one for each kind, and a simulated one's only with --insecure-simulated-custodians)", err, kinds))
+		return fail(fmt.Errorf("--policy: %w (the custodians and the machines of the reserve are %v: their reports are verified with the entries of --custodian-verifiers, one for each kind, and a simulated one's only with --insecure-simulated-custodians)", err, kinds))
 	}
 	client, err := f.client()
 	if err != nil {
 		return fail(err)
 	}
 	custody.Ask, custody.AskEvery = sentinel.HTTPWords{Client: client}, *f.askEvery
+	custody.Lineage = sentinel.HTTPLineage{Client: client}
 	if standby {
 		// After a failover the custodians have moved their shares off the
 		// escrow keys of the policy, and may have destroyed them: the first

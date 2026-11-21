@@ -649,18 +649,18 @@ func TestFailoverCmd_ACustodianTakesItsSharesAndSaysSo(t *testing.T) {
 	}()
 	ask(t, http.DefaultClient, "http://"+addr)
 
-	verifiers, err := pol.CustodianVerifiers(func(kind tee.Provider) *tee.VerifierSpec { return &tee.VerifierSpec{Provider: kind} })
+	machines, err := pol.MachineVerifiers(func(kind tee.Provider) *tee.VerifierSpec { return &tee.VerifierSpec{Provider: kind} })
 	require.NoError(t, err)
-	custody, err := pol.SentinelCustody(verifiers)
+	custody, err := pol.SentinelCustody(machines)
 	require.NoError(t, err)
-	custody.Ask, custody.AskEvery, custody.AskTimeout = sentinel.HTTPWords{}, 10*time.Millisecond, 500*time.Millisecond
+	custody.Ask, custody.AskEvery, custody.AskTimeout, custody.Lineage = sentinel.HTTPWords{}, 10*time.Millisecond, 500*time.Millisecond, sentinel.HTTPLineage{}
 	primaryOutbox := filepath.Join(f.dir, "primary-outbox")
 	mirror(t, primaryOutbox, f.outbox)
 	state := modelState(t, "weights v1")
 	rec0, canary := sealing(t, sentinel.Config{Source: stateDir{state}, Outbox: primaryOutbox, Key: f.sentinel, Custody: custody}, 0)
 
 	_, sid := pol.Sentinel()
-	check, err := pol.WordCheck(pol.Custody.Custodians[1], sid, verifiers)
+	check, err := pol.WordCheck(pol.Custody.Custodians[1], sid, machines.In(pol.Custody.Custodians))
 	require.NoError(t, err)
 	holds := func(generation uint64) sentinel.Word {
 		t.Helper()
@@ -835,11 +835,11 @@ func TestFailoverCmd_ACustodianSeesTheFailureWhileTheStandbyKeepsItWaiting(t *te
 	t.Cleanup(func() { cancel(); <-ended })
 	ask(t, http.DefaultClient, "http://"+addr)
 
-	verifiers, err := pol.CustodianVerifiers(func(kind tee.Provider) *tee.VerifierSpec { return &tee.VerifierSpec{Provider: kind} })
+	machines, err := pol.MachineVerifiers(func(kind tee.Provider) *tee.VerifierSpec { return &tee.VerifierSpec{Provider: kind} })
 	require.NoError(t, err)
-	custody, err := pol.SentinelCustody(verifiers)
+	custody, err := pol.SentinelCustody(machines)
 	require.NoError(t, err)
-	custody.Ask, custody.AskEvery, custody.AskTimeout = sentinel.HTTPWords{}, 10*time.Millisecond, 500*time.Millisecond
+	custody.Ask, custody.AskEvery, custody.AskTimeout, custody.Lineage = sentinel.HTTPWords{}, 10*time.Millisecond, 500*time.Millisecond, sentinel.HTTPLineage{}
 	state := modelState(t, "weights v1")
 	_, canary := sealing(t, sentinel.Config{Source: stateDir{state}, Outbox: f.outbox, Key: f.sentinel, Custody: custody}, 0)
 

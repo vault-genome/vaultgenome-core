@@ -94,7 +94,7 @@ func TestSharesGoToTheKeysOfTheCustodiansWords(t *testing.T) {
 	doc, err := CheckShares(r.outbox, gen1)
 	must(t, err)
 	for i, c := range []*testCustodian{c1, c2} {
-		w, next, err := ParseWord(doc.Shares[i].Word, s.check(i))
+		w, next, err := ParseWord(doc.Shares[i].Word, s.check(i, s.custody.set[i]))
 		must(t, err)
 		if w.Seq != c.seq || escrow.KeyTag(next) != doc.Shares[i].Custodian {
 			t.Fatalf("share %d carries word %d offering %s", i+1, w.Seq, escrow.KeyTag(next))

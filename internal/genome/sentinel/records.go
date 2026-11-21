@@ -129,9 +129,10 @@ func (l *Link) validate() error {
 
 // Custody says how a generation's key is held when custodians hold it in
 // shares (ADR 0042): the sharing and its commitments, the file of the
-// shares, and which custodian was dealt which index. It is under the
-// sentinel's signature and the chip's report like the rest of the record,
-// so the commitments every share is checked against are the sentinel's.
+// shares, which custodian was dealt which index, and the set of custodians
+// they are. It is under the sentinel's signature and the chip's report like
+// the rest of the record, so the commitments every share is checked against
+// are the sentinel's, and so is the set the shares are dealt to.
 type Custody struct {
 	Scheme    string `json:"scheme"`
 	Threshold int    `json:"threshold"`
@@ -140,6 +141,14 @@ type Custody struct {
 	// Shares is the outbox file of the custodians' shares.
 	Shares     string      `json:"shares"`
 	Custodians []Custodian `json:"custodians"`
+	// InForce names the set of custodians the shares are dealt to: the
+	// re-dealing by which that set came to be in force, by its ID — the last
+	// of the lineage the sentinel kept when it dealt them (LineageFile) —,
+	// or none for the custodians the policy names (ADR 0042, decision 9).
+	// Whoever holds the record holds the dealing to that set, and to no
+	// other: a set it does not know yet is one it cannot judge the dealing
+	// by yet.
+	InForce string `json:"in_force,omitempty"`
 }
 
 // Custodian is one custodian of a sharing: the index its share has and
@@ -150,10 +159,11 @@ type Custodian struct {
 }
 
 // CustodyOf is the custody a seal record states for a key dealt as doc,
-// whose shares stand in the outbox file named.
-func CustodyOf(doc escrow.Shares, file string) *Custody {
+// whose shares stand in the outbox file named, to the set of custodians in
+// force by the re-dealing named (none: the policy's own).
+func CustodyOf(doc escrow.Shares, file, inForce string) *Custody {
 	c := &Custody{Scheme: doc.Scheme, Threshold: doc.Threshold, Commitments: doc.Commitments, Shares: file,
-		Custodians: make([]Custodian, len(doc.Shares))}
+		Custodians: make([]Custodian, len(doc.Shares)), InForce: inForce}
 	for i, sh := range doc.Shares {
 		c.Custodians[i] = Custodian{Index: sh.Index, EscrowKey: sh.Custodian}
 	}
@@ -170,6 +180,8 @@ func (c *Custody) validate(generation uint64) error {
 		return fmt.Errorf("sentinel: generation %d names the shares file %q", generation, c.Shares)
 	case len(c.Custodians) < c.Threshold || len(c.Custodians) > keyshare.MaxShares:
 		return fmt.Errorf("sentinel: %d custodians for a threshold of %d", len(c.Custodians), c.Threshold)
+	case c.InForce != "" && !hexDigestRE.MatchString(c.InForce):
+		return fmt.Errorf("sentinel: generation %d names the re-dealing the set of custodians it is dealt to came by, by its ID", generation)
 	}
 	if err := c.Commitments.Validate(); err != nil {
 		return fmt.Errorf("sentinel: the commitments of generation %d: %w", generation, err)
@@ -310,7 +322,12 @@ type Heartbeat struct {
 // words themselves are in the outbox (WordFile).
 type HeartbeatCustody struct {
 	PolicySerial uint64 `json:"policy_serial"`
-	// Holders are the custodians in the order of their indices from 1.
+	// InForce is the re-dealing by which the set the sentinel deals to came
+	// to be in force: the last of the lineage it keeps (LineageFile). None
+	// while it deals to the custodians the policy names.
+	InForce string `json:"in_force,omitempty"`
+	// Holders are the custodians of that set in the order of their indices
+	// from 1.
 	Holders []Holder `json:"holders"`
 }
 
@@ -342,6 +359,8 @@ func (c *HeartbeatCustody) validate() error {
 		return errors.New("sentinel: a heartbeat names the policy its custodians are under")
 	case len(c.Holders) < keyshare.MinThreshold || len(c.Holders) > keyshare.MaxShares:
 		return fmt.Errorf("sentinel: a heartbeat of %d custodians", len(c.Holders))
+	case c.InForce != "" && !hexDigestRE.MatchString(c.InForce):
+		return errors.New("sentinel: a heartbeat names the re-dealing its custodians' set came by, by its ID")
 	}
 	seen := make(map[string]bool, len(c.Holders))
 	for i, h := range c.Holders {

@@ -270,6 +270,16 @@ func (w wordsAt) Word(ctx context.Context, endpoint string) ([]byte, error) {
 	return sentinel.HTTPWords{Client: http.DefaultClient}.Word(ctx, w.url)
 }
 
+// Lineage asks that custodian how its set came to be, where the test has
+// it answer, as the sentinel asks it when its word names a re-dealing the
+// sentinel does not know.
+func (w wordsAt) Lineage(ctx context.Context, endpoint string) ([]byte, error) {
+	if endpoint != w.endpoint {
+		return nil, io.ErrUnexpectedEOF
+	}
+	return sentinel.HTTPLineage{Client: http.DefaultClient}.Lineage(ctx, w.url)
+}
+
 // A custodian goes on after the failover (ADR 0041 with ADR 0042, step
 // 9a). Started again after it — its own log holds the decision and the
 // confirmed restore — sagvd failover answers the standby's sentinel for
@@ -404,9 +414,12 @@ func TestFailoverCmd_ACustodianGoesOnAfterTheFailover(t *testing.T) {
 	// restored bundle its parent, asking this custodian for its word.
 	parent, err := bundle.Identify(filepath.Join(f.outbox, released.Bundle))
 	require.NoError(t, err)
-	custody, err := pol.SentinelCustody(verifiers)
+	machines, err := pol.MachineVerifiers(func(kind tee.Provider) *tee.VerifierSpec { return &tee.VerifierSpec{Provider: kind} })
 	require.NoError(t, err)
-	custody.Ask, custody.AskEvery = wordsAt{endpoint: pol.Custody.Custodians[1].Endpoint, url: "http://" + addr}, 5*time.Millisecond
+	custody, err := pol.SentinelCustody(machines)
+	require.NoError(t, err)
+	at := wordsAt{endpoint: pol.Custody.Custodians[1].Endpoint, url: "http://" + addr}
+	custody.Ask, custody.AskEvery, custody.Lineage = at, 5*time.Millisecond, at
 	var (
 		next   sentinel.SealRecord
 		canary string

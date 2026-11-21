@@ -400,6 +400,34 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **The sentinel deals to the set of custodians in force** (ADR 0042,
+  decision 9; step 11; `internal/genome/sentinel`,
+  `internal/vault/failover`, `acpctl`). After a custodian was replaced
+  the sentinel dealt every generation to the set the operator's policy
+  names still: the share of the lost custodian's place went to that
+  custodian, and the machine that came in got none. Now a word that names
+  a re-dealing the sentinel does not know has it ask that custodian how
+  its set came to be (`GET <endpoint>/v1/custody/lineage`). It holds the
+  lineage it is given to the policy as anybody does
+  (`Policy.SentinelCustody` gives it the way, `CustodyConfig.SetOf`),
+  takes it only when it carries the lineage it deals by further, keeps it
+  in its outbox before anything else
+  (`custody-lineage-<policy serial>.json`), and from then on asks the
+  machines of the set it shows for their words and deals to them. A
+  machine that came into a place starts over: its shares go to its escrow
+  key in the policy until it gives its word, and neither the word nor the
+  faults of the custodian before it count for it. Started again, the
+  sentinel holds the lineage it keeps to the policy again; one that does
+  not hold stops it from starting, and it does not go back to the
+  policy's own set by itself. The record of every generation names the
+  set its shares were dealt to, by the re-dealing that set came by
+  (`custody.in_force`), under the sentinel's signature and its chip's
+  report with the rest of the record; so does the heartbeat. A custodian
+  that gave a lineage is not asked for one again until it says another
+  word, however often the sentinel asks; two askings run one after the
+  other. The sentinel `acpctl` starts verifies the TEEs of the machines
+  of the reserve with those of the custodians. Thirty-eight rules of the
+  code have each a break that a test catches.
 - **A machine that comes into a set a re-dealing left knows the sets it
   was shown** (ADR 0042, decision 9; step 11; `internal/vault/failover`).
   A keeper held a dealing of the sentinel's to the sets of its machine's

@@ -182,7 +182,9 @@ func New(cfg Config) (*Sentinel, error) {
 	}
 	s.parent = cfg.Parent
 	if cfg.Custody != nil {
-		s.loadCustody(chain)
+		if err := s.loadCustody(chain); err != nil {
+			return nil, err
+		}
 	}
 	if h, _, err := ReadHeartbeat(cfg.Outbox, pub); err == nil {
 		s.seq = h.Seq // heartbeats keep rising across restarts
@@ -331,13 +333,14 @@ func (s *Sentinel) seal(fp string, anew bool) error {
 	var keyRaw []byte
 	if c := s.cfg.Custody; c != nil {
 		var doc escrow.Shares
-		doc, err = escrow.SealSharesTo(out.DEK, out.Header.KeyID, c.Threshold, s.recipients(), s.cfg.Rand)
+		to, by := s.recipients()
+		doc, err = escrow.SealSharesTo(out.DEK, out.Header.KeyID, c.Threshold, to, s.cfg.Rand)
 		if err == nil {
 			keyRaw, err = doc.Marshal()
 		}
 		keyFile = SharesName(gen)
 		if err == nil {
-			rec.Custody = CustodyOf(doc, keyFile)
+			rec.Custody = CustodyOf(doc, keyFile, by)
 		}
 	} else {
 		var env escrow.Envelope

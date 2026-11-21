@@ -54,7 +54,7 @@ func ReadChain(dir string, pub crypto.SuitePublicKey) ([]SealRecord, []Rejected,
 			rejected = append(rejected, Rejected{e.Name(), "generation out of range"})
 			continue
 		}
-		raw, err := readBounded(filepath.Join(dir, e.Name()))
+		raw, err := readBounded(filepath.Join(dir, e.Name()), maxRecordBytes)
 		if err != nil {
 			rejected = append(rejected, Rejected{e.Name(), err.Error()})
 			continue
@@ -124,7 +124,7 @@ func CheckGenome(dir string, rec SealRecord) (bundle.Identity, escrow.Envelope, 
 	if err != nil {
 		return bundle.Identity{}, escrow.Envelope{}, err
 	}
-	raw, err := readBounded(filepath.Join(dir, rec.Escrow))
+	raw, err := readBounded(filepath.Join(dir, rec.Escrow), maxRecordBytes)
 	if err != nil {
 		return bundle.Identity{}, escrow.Envelope{}, err
 	}
@@ -170,7 +170,7 @@ func CheckShares(dir string, rec SealRecord) (escrow.Shares, error) {
 	if c == nil {
 		return escrow.Shares{}, fmt.Errorf("sentinel: generation %d's key is escrowed to one authority, not held in shares", rec.Generation)
 	}
-	raw, err := readBounded(filepath.Join(dir, c.Shares))
+	raw, err := readBounded(filepath.Join(dir, c.Shares), maxRecordBytes)
 	if err != nil {
 		return escrow.Shares{}, err
 	}
@@ -326,14 +326,25 @@ func ReadCompromise(dir string, pub crypto.SuitePublicKey) (Compromise, []byte, 
 }
 
 func readRecord(dir, name string) ([]byte, error) {
-	raw, err := readBounded(filepath.Join(dir, name))
+	raw, err := readBounded(filepath.Join(dir, name), maxRecordBytes)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, ErrAbsent
 	}
 	return raw, err
 }
 
-func readBounded(path string) ([]byte, error) {
+// readLineage reads the lineage the outbox keeps under that name, as a
+// record is read and bounded by what a lineage may be: ErrAbsent when there
+// is none.
+func readLineage(dir, name string) ([]byte, error) {
+	raw, err := readBounded(filepath.Join(dir, name), MaxLineageBytes)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, ErrAbsent
+	}
+	return raw, err
+}
+
+func readBounded(path string, limit int64) ([]byte, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return nil, err
@@ -341,8 +352,8 @@ func readBounded(path string) ([]byte, error) {
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("sentinel: %s is not a regular file", filepath.Base(path))
 	}
-	if info.Size() > maxRecordBytes {
-		return nil, fmt.Errorf("sentinel: %s is %d bytes, over %d", filepath.Base(path), info.Size(), maxRecordBytes)
+	if info.Size() > limit {
+		return nil, fmt.Errorf("sentinel: %s is %d bytes, over %d", filepath.Base(path), info.Size(), limit)
 	}
 	return os.ReadFile(path)
 }
