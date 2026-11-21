@@ -526,11 +526,17 @@ func (m Member) settle() ([][]byte, error) {
 						return nil, err
 					}
 				}
-				// And the share of the sharing replaced, where it is one this
-				// machine keeps of an earlier re-dealing: the one by which the
-				// set that held it came to hold it.
+				// And what it keeps of the generation in the re-dealings before
+				// this one: its share of the sharing replaced, where a
+				// re-dealing made that; and a share of another sharing, made
+				// there and in force for it never — the generation is held
+				// by the set this re-dealing deals to, and nothing earlier
+				// puts it in force again.
 				for _, earlier := range m.Earlier {
 					if err := m.gone(earlier, g, g.Sharing, "the sharing is replaced: the generation is in force in a re-dealing of the set that held it"); err != nil {
+						return nil, err
+					}
+					if err := m.gone(earlier, g, "", "the generation is in force in a re-dealing of a later set: this share comes in force no more"); err != nil {
 						return nil, err
 					}
 				}

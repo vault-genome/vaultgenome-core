@@ -400,6 +400,38 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **What a re-dealing deals anew is one thing for every member** (ADR
+  0042, decision 8; step 11; `internal/vault/redeal/replace`). A member
+  records a dealer wrong whose dealing names another sharing than the
+  one dealt anew, and went by the one sharing it was given for a
+  generation. That is right while every sharing is the sentinel's. A
+  sharing that a re-dealing made comes in force for one custodian
+  before another, and a second re-dealing begun in between would have a
+  member hold an honest dealer's share to a sharing the dealer did not
+  hold yet, or no longer. Now the acts of a member go by what the
+  openings say (`Member.Holds`, `Member.Made`): a re-dealing deals anew,
+  by the sentinel's sharing, every generation that its dealer's opening
+  does not name, and by a sharing that a re-dealing made, every
+  generation that the opening of every dealer names by it. A dealer
+  deals the second kind once it holds the other dealers' openings, and
+  deals generation by generation: what cannot be dealt now is said, and
+  the rest is dealt all the same. A generation the dealers do not hold
+  alike is not dealt anew (`ErrNotHere`); it stays with those who hold
+  it, and nobody is at fault. A dealer is recorded wrong for the sharing
+  its dealing names only where every reader finds the same: against its
+  own opening, whichever of the two came first, or — where the opening
+  does not name the generation — against the sentinel's record, and the
+  record of the fault names the opening. Until a dealer's opening is
+  here, a dealing of it that names anything but the sentinel's sharing
+  is not taken and shows nothing. An accusation over a share of a
+  sharing that a re-dealing made is judged by that sharing. And when a
+  generation comes in force, a member destroys what it keeps of it in
+  the re-dealings before: its share of the sharing replaced, and now
+  also a share it made there that never came in force — which an
+  earlier re-dealing could otherwise have put in force after a later
+  one. Ten custodians lost one after another are replaced this way, each
+  opening naming what the replacement before made. Twenty-seven rules of
+  the code have each a break that a test catches.
 - **An opening says what its dealer holds** (ADR 0042, decision 8;
   step 11; `internal/vault/redeal/statement`). The dealing by which a
   custodian opens a re-dealing — the one that deals no generation — can

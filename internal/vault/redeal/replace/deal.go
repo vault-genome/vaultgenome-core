@@ -313,7 +313,16 @@ func (m Member) Open(bids []Bid) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	raw, err := m.Maker.Deal(m.Redealing, offers, nil, m.Clock.Now())
+	// What it holds by sharings that re-dealings made, it says now: what
+	// the dealers all hold alike is dealt anew from the sharing named
+	// (replaces.go).
+	var holds []statement.Holding
+	if m.Holds != nil {
+		if holds, err = m.Holds(); err != nil {
+			return nil, err
+		}
+	}
+	raw, err := m.Maker.Open(m.Redealing, offers, holds, m.Clock.Now())
 	if err != nil {
 		return nil, err
 	}
@@ -376,20 +385,25 @@ func plan(gens []statement.GenerationDealing, opening []byte) ([][2]int, error) 
 }
 
 // Deal deals this machine's shares of the genome keys named: for each that
-// it has not dealt in this re-dealing, its share of the sharing being
-// replaced — which Held gives, and Sharing the commitments of — to every
-// member of the new set, by the offers it took. It returns the dealings it
-// made now, each kept with the sub-shares this machine dealt itself and on
-// the log; the caller sends each to every other member. There are none
-// when every key named is dealt already — a share is dealt once in a
-// re-dealing —, and then no offers are needed either.
+// it has not dealt in this re-dealing, its share — which Held gives — of
+// the sharing dealt anew (replaces.go), to every member of the new set, by
+// the offers it took. A generation its opening does not name it deals by
+// the sharing the sentinel dealt; one its opening names, by the sharing
+// named, once the opening of every dealer is here and names the same. It
+// returns the dealings it made now, each kept with the sub-shares this
+// machine dealt itself and on the log; the caller sends each to every
+// other member. There are none when every key named is dealt already — a
+// share is dealt once in a re-dealing —, and then no offers are needed
+// either.
 //
 // It deals only in a re-dealing it has opened (ErrUnopened). With a fault
 // on its record of the re-dealing it does nothing, and says ErrStopped;
 // with another re-dealing of the set standing for it, ErrElsewhere. Any
-// other error says that something could not be done here and now — a key
-// this machine has no record of yet, a share it does not hold — and nobody
-// is shown wrong by it.
+// other error says what could not be dealt here and now, generation by
+// generation — a key this machine has no record of yet, an opening that
+// has not come, a share it does not hold, a generation the dealers do not
+// hold alike (ErrNotHere) —, and nobody is shown wrong by it: what could
+// be dealt is dealt and returned all the same.
 func (m Member) Deal(bids []Bid, keyIDs []string) ([][]byte, error) {
 	if err := m.deals(); err != nil {
 		return nil, err
@@ -444,17 +458,30 @@ func (m Member) Deal(bids []Bid, keyIDs []string) ([][]byte, error) {
 	}
 	gens := make([]statement.GenerationDealing, 0, len(todo))
 	own := make([]keyshare.SubShare, 0, len(todo))
+	// What cannot be dealt now is said, generation by generation, and the
+	// rest is dealt all the same.
+	var later []error
 	for _, t := range todo {
-		old, held := m.Sharing(t.keyID)
-		if !held {
-			return nil, fmt.Errorf("%w: %s", ErrNotYet, t.keyID)
+		old, err := m.replaced(m.Place, t.keyID, "")
+		if err != nil {
+			later = append(later, err)
+			continue
 		}
 		share, err := m.Held(t.keyID)
 		if err != nil {
-			return nil, fmt.Errorf("replace: this machine's share of %s: %w", t.keyID, err)
+			later = append(later, fmt.Errorf("replace: this machine's share of %s: %w", t.keyID, err))
+			continue
 		}
 		if share.Index != m.Place {
-			return nil, fmt.Errorf("replace: the share of %s is of place %d, and this machine's place is %d", t.keyID, share.Index, m.Place)
+			later = append(later, fmt.Errorf("replace: the share of %s is of place %d, and this machine's place is %d", t.keyID, share.Index, m.Place))
+			continue
+		}
+		// The share in force for it is of the sharing dealt anew, or the
+		// generation is not this machine's to deal here: it holds it by a
+		// sharing that came in force for it after it opened the re-dealing.
+		if old.Check(share) != nil {
+			later = append(later, fmt.Errorf("%w: this machine holds %s by another sharing than %.12s, which its opening has it deal", ErrNotHere, t.keyID, old.ID()))
+			continue
 		}
 		// It holds the share of the sharing being replaced: the rules are
 		// asked whether it may deal it here.
@@ -506,7 +533,7 @@ func (m Member) Deal(bids []Bid, keyIDs []string) ([][]byte, error) {
 		}
 		out = append(out, raw)
 	}
-	return out, nil
+	return out, errors.Join(later...)
 }
 
 // Dealings returns this machine's dealings in the re-dealing as it keeps

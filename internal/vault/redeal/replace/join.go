@@ -307,13 +307,13 @@ func (m Member) accept(j joint) error {
 	}
 	generations := make([]statement.AcceptedGeneration, 0, len(j.keyIDs))
 	for _, keyID := range j.keyIDs {
-		var old keyshare.Commitments
-		held := false
-		if m.Sharing != nil {
-			old, held = m.Sharing(keyID)
-		}
-		if !held {
-			return fmt.Errorf("%w: %s", ErrNotYet, keyID)
+		// The sharing the generation is dealt anew from: the one the first
+		// dealer's dealing names, where that is what this re-dealing deals
+		// anew — and every other dealing of the joint names the same.
+		first := j.dealings[0]
+		old, err := m.replaced(first.d.Place, keyID, first.deals[keyID].Sharing)
+		if err != nil {
+			return err
 		}
 		dealings := make([]keyshare.Dealing, len(j.dealings))
 		subs := make([]keyshare.SubShare, len(j.dealings))

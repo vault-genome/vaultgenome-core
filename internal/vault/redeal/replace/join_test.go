@@ -61,6 +61,9 @@ type party struct {
 	// holds stands in the place of the rig's shares of the sharings that
 	// are replaced: what the machine deals as a dealer.
 	holds func(keyID string) (keyshare.Share, error)
+	// names stands in the place of what the rig has the machine's opening
+	// say it holds by sharings that re-dealings made.
+	names func() ([]statement.Holding, error)
 }
 
 func (x *rig) party(place uint32) *party {
@@ -111,7 +114,21 @@ func (p *party) member() Member {
 	if p.holds != nil {
 		holds = p.holds
 	}
-	return Member{Redealing: x.r, Place: p.place, Threshold: 2, Suite: x.suite, Maker: maker, Machines: x.seats, Sharing: sharing, Held: holds, Rand: rand.Reader, Kept: k, Others: others, Earlier: earlier, Clock: x.clock,
+	// What its opening says: the generations it holds a share of by a
+	// sharing that a re-dealing made, oldest first.
+	says := func() ([]statement.Holding, error) {
+		var out []statement.Holding
+		for g, kid := range x.kids {
+			if _, mine := x.shares[g][p.place]; mine && x.made[kid] {
+				out = append(out, statement.Holding{KeyID: kid, Sharing: x.old[g].ID()})
+			}
+		}
+		return out, nil
+	}
+	if p.names != nil {
+		says = p.names
+	}
+	return Member{Redealing: x.r, Place: p.place, Threshold: 2, Suite: x.suite, Maker: maker, Machines: x.seats, Sharing: sharing, Made: x.madeBy, Held: holds, Holds: says, Rand: rand.Reader, Kept: k, Others: others, Earlier: earlier, Clock: x.clock,
 		Journal: func(act func(events []audit_event.AuditEvent, emit func(audit_event.Kind, []byte) error) error) error {
 			return act(p.log, func(kind audit_event.Kind, payload []byte) error {
 				if p.broken || kind == p.refuses {
@@ -679,9 +696,9 @@ func TestJoin_WhatItCannotJoinNow(t *testing.T) {
 			}
 		}, ErrNotYet, "", 1},
 		"no record of any generation": {1, func(t *testing.T, w world, m *Member) { m.Sharing = nil }, ErrNotYet, "", 0},
-		"another sharing of a generation than the dealings name": {1, func(t *testing.T, w world, m *Member) {
+		"another record of the sentinel's than the dealings name, before the openings came": {1, func(t *testing.T, w world, m *Member) {
 			m.Sharing = func(string) (keyshare.Commitments, bool) { return w.x.old[1], true }
-		}, nil, "names the sharing", 0},
+		}, ErrNotYet, "the opening of the dealer in place 2 has not come", 0},
 		"the key it offered a dealer is destroyed": {1, func(t *testing.T, w world, m *Member) {
 			require.NoError(t, m.Kept.Spend(3, tag(t, w, 3), kept.WhyOver, w.x.clock.Now()))
 		}, kept.ErrSpent, "", 0},
@@ -724,7 +741,11 @@ func TestJoin_WhatItCannotJoinNow(t *testing.T) {
 			m := q.member()
 			c.set(t, w, &m)
 			was := len(q.said(kept.Acceptance))
-			got, err := m.Join()
+			var (
+				got [][]byte
+				err error
+			)
+			require.NotPanics(t, func() { got, err = m.Join() })
 			require.Error(t, err)
 			require.NotErrorIs(t, err, ErrStopped)
 			if c.is != nil {
@@ -740,6 +761,22 @@ func TestJoin_WhatItCannotJoinNow(t *testing.T) {
 		})
 	}
 
+	// With the openings here, what the dealings name is held to the record
+	// of the sentinel's that this machine has: where that is another, the
+	// openings are accepted, and nothing of a generation is.
+	z := newRig(t)
+	zp := z.parties()
+	two, three := zp[2].deal(zp, 0, 1), zp[3].deal(zp, 0, 1)
+	zp[1].takes(two, three, z.opens(two), z.opens(three))
+	other := zp[1].member()
+	other.Sharing = func(string) (keyshare.Commitments, bool) { return z.old[1], true }
+	_, err := other.Join()
+	require.ErrorContains(t, err, "the dealing of "+z.kids[0]+" by place 2 names the sharing")
+	require.NotErrorIs(t, err, ErrNotYet)
+	require.Len(t, zp[1].said(kept.Acceptance), 1, "of the openings")
+	require.Empty(t, zp[1].held())
+	require.Empty(t, zp[1].said(kept.Refused), "nobody is shown wrong")
+
 	// The record of the generation comes: what was kept of the one before is
 	// kept as it is, and the rest is joined and accepted.
 	x := newRig(t)
@@ -749,7 +786,7 @@ func TestJoin_WhatItCannotJoinNow(t *testing.T) {
 		cm, ok := x.sharing(keyID)
 		return cm, ok && keyID == x.kids[0]
 	}
-	_, err := p[1].member().Join()
+	_, err = p[1].member().Join()
 	require.ErrorIs(t, err, ErrNotYet)
 	require.ErrorContains(t, err, x.kids[1])
 	p[1].sharing = nil

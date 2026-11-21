@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -74,10 +75,15 @@ type rig struct {
 	deks     [][]byte
 	old      []keyshare.Commitments
 	shares   []map[uint32]keyshare.Share
-	clock    *shared_time.FakeClock
-	dir      string
-	sealing  sharekeys.Sealing
-	log      []entry
+	// sealed are the sharings the sentinel dealt, by genome key: old is
+	// each generation's sharing in force, which is the sentinel's until a
+	// re-dealing has made another — and made says of which keys one has.
+	sealed  map[string]keyshare.Commitments
+	made    map[string]bool
+	clock   *shared_time.FakeClock
+	dir     string
+	sealing sharekeys.Sealing
+	log     []entry
 	// broken makes the audit log refuse what is appended to it.
 	broken bool
 	// offered are the keys the two custodians that stay made for each
@@ -92,7 +98,8 @@ type rig struct {
 func newRig(t *testing.T) *rig {
 	t.Helper()
 	x := &rig{t: t, policy: strings.Repeat("ab", 32), machines: map[uint32]*machine{}, suite: kms.PolicyForThisProcess().Writes(),
-		clock: shared_time.NewFakeClock(start), dir: filepath.Join(t.TempDir(), "re-dealings"), offered: map[[2]uint32]*escrow.PrivateKey{}}
+		clock: shared_time.NewFakeClock(start), dir: filepath.Join(t.TempDir(), "re-dealings"), offered: map[[2]uint32]*escrow.PrivateKey{},
+		sealed: map[string]keyshare.Commitments{}, made: map[string]bool{}}
 	x.machines[1] = newMachine(t, "reserve-1", 1)
 	x.machines[2] = newMachine(t, "custodian-2", 2)
 	x.machines[3] = newMachine(t, "custodian-3", 3)
@@ -111,6 +118,7 @@ func newRig(t *testing.T) *rig {
 		x.kids = append(x.kids, bundle.NewKeyID("sha256:"+hex.EncodeToString(payload[:]), g, dek))
 		x.deks = append(x.deks, dek)
 		x.old = append(x.old, cm)
+		x.sealed[x.kids[len(x.kids)-1]] = cm
 		x.shares = append(x.shares, map[uint32]keyshare.Share{1: shares[0], 2: shares[1], 3: shares[2]})
 	}
 	for _, pair := range [][2]uint32{{3, 2}, {2, 3}} {
@@ -134,13 +142,32 @@ func (x *rig) seats(place uint32) (statement.Check, kms.Suite, bool) {
 	return x.check(place), x.suite, true
 }
 
+// sharing is the sentinel's record of a generation's sharing.
 func (x *rig) sharing(keyID string) (keyshare.Commitments, bool) {
+	cm, ok := x.sealed[keyID]
+	return cm, ok
+}
+
+// madeBy gives the commitments of the sharing in force of a generation by
+// its ID, where a re-dealing made that sharing.
+func (x *rig) madeBy(keyID, sharing string) (keyshare.Commitments, bool) {
 	for g, kid := range x.kids {
-		if kid == keyID {
+		if kid == keyID && x.made[kid] && x.old[g].ID() == sharing {
 			return x.old[g], true
 		}
 	}
 	return nil, false
+}
+
+// opens is the opening of the dealer of a dealing the rig made, by the
+// offers that dealing carries, naming what it is to say its dealer holds.
+func (x *rig) opens(dealing []byte, holds ...statement.Holding) []byte {
+	x.t.Helper()
+	d, err := statement.ReadDealing(dealing)
+	require.NoError(x.t, err)
+	raw, err := x.machines[d.Place].maker().Open(x.r, d.Offers, holds, start)
+	require.NoError(x.t, err)
+	return raw
 }
 
 // member is the machine under test as it is when it starts: what it keeps
@@ -151,7 +178,7 @@ func (x *rig) member() Member {
 	require.NoError(x.t, err)
 	k, err := store.Of(x.r)
 	require.NoError(x.t, err)
-	return Member{Redealing: x.r, Place: 1, Threshold: 2, Suite: x.suite, Maker: x.machines[1].maker(), Machines: x.seats, Sharing: x.sharing, Kept: k, Clock: x.clock,
+	return Member{Redealing: x.r, Place: 1, Threshold: 2, Suite: x.suite, Maker: x.machines[1].maker(), Machines: x.seats, Sharing: x.sharing, Made: x.madeBy, Kept: k, Clock: x.clock,
 		Journal: func(act func(events []audit_event.AuditEvent, emit func(audit_event.Kind, []byte) error) error) error {
 			return act(x.log, func(kind audit_event.Kind, payload []byte) error {
 				if x.broken {
@@ -514,9 +541,8 @@ func TestMember_FinishesAnAccusationARestartInterrupted(t *testing.T) {
 	require.True(t, v.Dealer)
 }
 
-// A dealing that shows its dealer wrong by itself, or against the record
-// of the sentinel this machine holds: it is kept as what shows it, the
-// fault is on the log, and no key is given up for it.
+// A dealing that shows its dealer wrong by itself: it is kept as what shows
+// it, the fault is on the log, and no key is given up for it.
 func TestMember_RecordsADealingThatShowsItsDealerWrong(t *testing.T) {
 	x := newRig(t)
 	m := x.member()
@@ -537,7 +563,6 @@ func TestMember_RecordsADealingThatShowsItsDealerWrong(t *testing.T) {
 		require.NoError(t, err)
 		return empty
 	}()
-	other := x.old[0]
 	// What else a custodian's log holds: a share it took, and a fault of
 	// another kind — a share of its own that did not check.
 	before := []entry{{Kind: audit_event.KindKeyShareHeld, Payload: []byte(`{"generation":4}`)}, {Kind: audit_event.KindCustodyFault, Payload: []byte(`{"policy_serial":7,"index":1,"generation":4,"reason":"a share"}`)},
@@ -550,9 +575,6 @@ func TestMember_RecordsADealingThatShowsItsDealerWrong(t *testing.T) {
 	}{
 		"an offer its member did not sign":                   {forged, nil, "the offer of custodian-3 that the dealing carries", true},
 		"commitments of another threshold than the policy's": {good, func(m *Member) { m.Threshold = 3 }, "a sharing of threshold 3 takes 2", true},
-		"another sharing of a generation than the sentinel's record has": {good, func(m *Member) {
-			m.Sharing = func(keyID string) (keyshare.Commitments, bool) { return other, true }
-		}, "names the sharing", false},
 	} {
 		// And a record of another kind that names the same dealing: that the
 		// dealing was taken is not that it shows a fault.
@@ -766,7 +788,11 @@ func TestMember_WhatItTakesNothingOf(t *testing.T) {
 		if c.member != nil {
 			c.member(&m)
 		}
-		out, err := m.Dealt(c.dealing)
+		var (
+			out Outcome
+			err error
+		)
+		require.NotPanics(t, func() { out, err = m.Dealt(c.dealing) }, name)
 		require.ErrorContains(t, err, c.says, name)
 		if c.is != nil {
 			require.ErrorIs(t, err, c.is, name)
@@ -856,4 +882,210 @@ type unreachable struct{}
 
 func (unreachable) Verify(tee.Evidence, tee.Nonce) (tee.Measurement, error) {
 	return nil, errors.Join(tee.ErrUnreachable, errors.New("no route to the chip maker"))
+}
+
+// What a dealing may name for the sharing it deals anew is said by its
+// dealer's opening and by the sentinel's record, and by nothing a member
+// supposes. Of a generation the opening names, the dealing deals the
+// sharing named: another shows the dealer wrong by its own two statements,
+// whichever of them came first. Of a generation the opening does not name
+// it deals what the sentinel dealt: another shows the dealer wrong to
+// whoever holds the sentinel's record. And until the opening is here a
+// dealing that names anything but the sentinel's sharing shows nothing: it
+// is not taken, and nobody is at fault.
+func TestMember_ADealingIsHeldToItsDealersOpening(t *testing.T) {
+	// fresh is the machine that comes in with nothing kept, the dealing of
+	// custodian two as the rig has it — each generation by the sharing the
+	// sentinel dealt —, and the dealing of custodian three.
+	fresh := func(t *testing.T) (*rig, Member, []byte, []byte) {
+		x := newRig(t)
+		m := x.member()
+		offer, key := x.offerOf(m, 2)
+		two := x.deals(2, offer, key, nil)
+		offer, key = x.offerOf(m, 3)
+		three := x.deals(3, offer, key, nil)
+		return x, m, two, three
+	}
+	made := strings.Repeat("cd", 32)
+	taken := func(t *testing.T, m Member, raw []byte) {
+		t.Helper()
+		out, err := m.Dealt(raw)
+		require.NoError(t, err)
+		require.True(t, out.Taken())
+	}
+	wrong := func(t *testing.T, x *rig, m Member, raw, with []byte, says string, itself bool) {
+		t.Helper()
+		out, err := m.Dealt(raw)
+		require.NoError(t, err)
+		require.ErrorContains(t, out.Fault, says)
+		require.Equal(t, itself, errors.Is(out.Fault, statement.ErrDealerFault))
+		require.Equal(t, statement.Digest(with), out.With)
+		faults := x.faults()
+		require.Len(t, faults, 1)
+		require.Equal(t, FaultPayload{PolicySerial: serial, PolicySHA256: x.policy, Index: 1, Redealing: x.r.ID(), Wrong: 2, WrongMachine: "custodian-2", AsDealer: true,
+			Dealing: statement.Digest(raw), With: statement.Digest(with), Reason: out.Fault.Error(), FoundAt: start}, faults[0])
+		require.Len(t, x.kept(m, kept.Refused), 1)
+		// It comes again, and after a restart: the fault that is on the log.
+		again, err := x.member().Dealt(raw)
+		require.NoError(t, err)
+		require.Equal(t, out.Fault.Error(), again.Fault.Error())
+		require.Len(t, x.faults(), 1)
+	}
+
+	t.Run("the opening names a generation, and the dealing deals another sharing of it", func(t *testing.T) {
+		x, m, two, _ := fresh(t)
+		opening := x.opens(two, statement.Holding{KeyID: x.kids[0], Sharing: made})
+		taken(t, m, opening)
+		wrong(t, x, m, two, opening, "custodian-2 says in its opening that it holds "+x.kids[0]+" by the sharing "+made[:12], true)
+	})
+	t.Run("the same, the dealing first", func(t *testing.T) {
+		x, m, two, _ := fresh(t)
+		taken(t, m, two)
+		wrong(t, x, m, x.opens(two, statement.Holding{KeyID: x.kids[0], Sharing: made}), two, "custodian-2 says in its opening that it holds "+x.kids[0], true)
+		// What it took before the opening came is kept as it was taken.
+		require.Len(t, x.kept(m, kept.Dealing), 1)
+	})
+	t.Run("the opening names nothing, and the dealing names another sharing than the sentinel's record has", func(t *testing.T) {
+		x, m, two, _ := fresh(t)
+		opening := x.opens(two)
+		taken(t, m, opening)
+		m.Sharing = func(string) (keyshare.Commitments, bool) { return x.old[0], true }
+		// Whoever holds another record of the sentinel's than the dealer dealt
+		// by finds the dealer wrong: the record is the sentinel's, and one.
+		out, err := m.Dealt(two)
+		require.NoError(t, err)
+		require.ErrorContains(t, out.Fault, "the dealing of "+x.kids[1]+" by custodian-2 names the sharing "+x.old[1].ID()[:12]+"; the one this machine holds of that key under the sentinel's record is "+x.old[0].ID()[:12])
+		require.NotErrorIs(t, out.Fault, statement.ErrDealerFault)
+		require.Equal(t, statement.Digest(opening), out.With, "the opening, which names no other sharing, is what the dealing is held to")
+		require.Len(t, x.faults(), 1)
+	})
+	t.Run("the opening has not come, and the dealing names another sharing than the sentinel's record has", func(t *testing.T) {
+		x, m, two, _ := fresh(t)
+		m.Sharing = func(string) (keyshare.Commitments, bool) { return x.old[0], true }
+		_, err := m.Dealt(two)
+		require.ErrorIs(t, err, ErrNotYet)
+		require.ErrorContains(t, err, "the opening of the dealer in place 2 has not come")
+		require.Empty(t, x.faults())
+		require.Empty(t, x.kept(m, kept.Dealing))
+		require.Empty(t, x.kept(m, kept.Refused))
+	})
+
+	// A sharing that a re-dealing made: the first generation is held by one,
+	// and custodian two deals its share of that.
+	anew := func(t *testing.T) (*rig, Member, []byte, []byte, statement.Holding) {
+		x := newRig(t)
+		shares, cm, err := keyshare.Split(x.deks[0], 2, 3, rand.Reader)
+		require.NoError(t, err)
+		x.old[0], x.shares[0], x.made[x.kids[0]] = cm, map[uint32]keyshare.Share{1: shares[0], 2: shares[1], 3: shares[2]}, true
+		m := x.member()
+		offer, key := x.offerOf(m, 2)
+		two := x.deals(2, offer, key, nil)
+		offer, key = x.offerOf(m, 3)
+		three := x.deals(3, offer, key, nil)
+		return x, m, two, three, statement.Holding{KeyID: x.kids[0], Sharing: cm.ID()}
+	}
+	t.Run("a sharing a re-dealing made is dealt anew when every dealer holds the generation by it", func(t *testing.T) {
+		x, m, two, three, holds := anew(t)
+		taken(t, m, x.opens(two, holds))
+		// The other dealer's opening has not come: it says whether that
+		// dealer holds the generation by the same sharing.
+		_, err := m.Dealt(two)
+		require.ErrorIs(t, err, ErrNotYet)
+		require.ErrorContains(t, err, "the opening of the dealer in place 3 has not come, and says whether it holds "+x.kids[0]+" by the sharing "+holds.Sharing[:12]+" too")
+		taken(t, m, x.opens(three, holds))
+		// This machine has not been shown the sharing.
+		blind := m
+		blind.Made = nil
+		require.NotPanics(t, func() { _, err = blind.Dealt(two) })
+		require.ErrorIs(t, err, ErrNotYet)
+		require.ErrorContains(t, err, "the sharing "+holds.Sharing[:12]+" of "+x.kids[0]+", which a re-dealing made and this machine has not been shown")
+		// What it is shown as that sharing and is another is none.
+		blind.Made = func(string, string) (keyshare.Commitments, bool) { return x.sealed[x.kids[0]], true }
+		_, err = blind.Dealt(two)
+		require.ErrorIs(t, err, ErrNotYet)
+		require.Empty(t, x.faults())
+		require.Len(t, x.kept(m, kept.Dealing), 2, "the two openings, and no dealing of a generation yet")
+		// It holds the sharing: both dealings are taken, each sub-share held
+		// to the sharing the openings name.
+		taken(t, m, two)
+		taken(t, m, three)
+		require.Empty(t, x.faults())
+	})
+	t.Run("a generation the dealers do not hold alike is not dealt anew here", func(t *testing.T) {
+		for name, theirs := range map[string][]statement.Holding{
+			"the other dealer names nothing":         nil,
+			"the other dealer names another sharing": {{KeyID: "", Sharing: made}},
+		} {
+			x, m, two, three, holds := anew(t)
+			for i := range theirs {
+				theirs[i].KeyID = x.kids[0]
+			}
+			taken(t, m, x.opens(two, holds))
+			taken(t, m, x.opens(three, theirs...))
+			_, err := m.Dealt(two)
+			require.ErrorIs(t, err, ErrNotHere, name)
+			require.ErrorContains(t, err, "the dealer in place 2 holds "+x.kids[0]+" by the sharing "+holds.Sharing[:12]+", and the dealer in place 3 does not", name)
+			require.Empty(t, x.faults(), name)
+			require.Empty(t, x.kept(m, kept.Refused), name)
+		}
+	})
+}
+
+// The openings a machine goes by are those it keeps as the openings of the
+// dealers of this re-dealing. What lies among its dealings and is none —
+// what does not read, an opening that does not hold to its form, the
+// opening of one dealer under the place of another, an opening of another
+// re-dealing, a dealing of generations — is the opening of nobody.
+func TestOpenings_WhatIsKeptAndIsNoOpeningOfThatDealer(t *testing.T) {
+	x := newRig(t)
+	m := x.member()
+	offer, key := x.offerOf(m, 2)
+	two := x.deals(2, offer, key, nil)
+	// Custodian 3 deals the second generation, by the sentinel's sharing,
+	// and holds the first by a sharing that a re-dealing made.
+	offer, key = x.offerOf(m, 3)
+	x.only = []int{1}
+	three := x.deals(3, offer, key, nil)
+	x.only = nil
+	holds := statement.Holding{KeyID: x.kids[0], Sharing: strings.Repeat("cd", 32)}
+	// An opening of custodian 3 that names what it holds newest first: it
+	// decodes, and is none.
+	disordered := resigned(t, x.opens(three, holds), x.machines[3].key, func(m map[string]any) {
+		m["holds"] = []any{map[string]any{"key_id": x.kids[1], "sharing": holds.Sharing}, map[string]any{"key_id": x.kids[0], "sharing": holds.Sharing}}
+	})
+	// An opening of custodian 3 in the re-dealing to the next machine of the
+	// reserve.
+	y := *x
+	y.machines = maps.Clone(x.machines)
+	y.machines[1] = newMachine(t, "reserve-2", 1)
+	y.r.Rank, y.r.To = 2, []statement.Seat{{Place: 1, ID: "reserve-2"}, {Place: 2, ID: "custodian-2"}, {Place: 3, ID: "custodian-3"}}
+	require.NoError(t, y.r.Validate())
+	y.dir = filepath.Join(t.TempDir(), "elsewhere")
+	other := y.member()
+	offer, key = y.offerOf(other, 3)
+	elsewhere := y.opens(y.deals(3, offer, key, nil), holds)
+
+	for name, raw := range map[string][]byte{
+		"what does not read":                              []byte("an opening"),
+		"an opening that does not hold to its form":       disordered,
+		"the opening of custodian 2":                      x.opens(two, holds),
+		"an opening of custodian 3 in another re-dealing": elsewhere,
+		"a dealing of generations by custodian 3":         three,
+	} {
+		_, err := m.Kept.Put(kept.Dealing, 3, raw)
+		require.NoError(t, err, name)
+		got, err := m.openings()
+		require.NoError(t, err, name)
+		require.Empty(t, got, name)
+	}
+	// And the opening of custodian 3, as it came.
+	opening := x.opens(three, holds)
+	out, err := m.Dealt(opening)
+	require.NoError(t, err)
+	require.True(t, out.Taken())
+	got, err := m.openings()
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.Equal(t, statement.Digest(opening), got[3].digest)
+	require.Equal(t, []statement.Holding{holds}, got[3].d.Holds)
 }

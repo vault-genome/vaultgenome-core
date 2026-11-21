@@ -9,7 +9,6 @@ import (
 	"fmt"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
-	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/kept"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
 )
@@ -30,15 +29,9 @@ import (
 
 // dispute is what this machine judges an accusation by.
 func (m Member) dispute() statement.Dispute {
-	return statement.Dispute{Redealing: m.Redealing, Threshold: m.Threshold, Machine: m.Machines,
-		Sharing: func(keyID, _ string) (keyshare.Commitments, bool) {
-			if m.Sharing == nil {
-				return nil, false
-			}
-			// Whoever judges holds what it is given to the ID the dealing
-			// names (statement.Dispute.Judge).
-			return m.Sharing(keyID)
-		}}
+	// The sharing the dealing names, where this machine holds it: the one
+	// the sentinel dealt, or one a re-dealing made.
+	return statement.Dispute{Redealing: m.Redealing, Threshold: m.Threshold, Machine: m.Machines, Sharing: m.sharing}
 }
 
 // judged returns the verdict this machine has on its log for an accusation,

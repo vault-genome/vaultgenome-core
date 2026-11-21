@@ -4,6 +4,7 @@
 package replace
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -412,5 +413,50 @@ func TestJudge_ReadsTheAccusationsOfTheOthers(t *testing.T) {
 	own, err := p[3].member().Resume()
 	require.NoError(t, err)
 	require.Len(t, own, 1)
+	require.Len(t, p[3].faults(), 1)
+}
+
+// An accusation over a share of a sharing that a re-dealing made is judged
+// by that sharing: whoever judges holds its commitments — with its own
+// share of it, or as it was shown them — and names whichever of the two is
+// wrong; one that holds none of that sharing judges nothing, and names
+// nobody.
+func TestAccused_OverASharingThatAReDealingMade(t *testing.T) {
+	x := newRig(t)
+	shares, cm, err := keyshare.Split(x.deks[0], 2, 3, rand.Reader)
+	require.NoError(t, err)
+	x.old[0], x.shares[0], x.made[x.kids[0]] = cm, map[uint32]keyshare.Share{1: shares[0], 2: shares[1], 3: shares[2]}, true
+	holds := statement.Holding{KeyID: x.kids[0], Sharing: cm.ID()}
+	p := x.parties()
+	// Custodian 2 deals the machine that comes in a sub-share of the first
+	// generation that does not open.
+	p[2].spoil = func(gens []statement.GenerationDealing, _ map[uint32]escrow.PublicKey) {
+		for i, s := range gens[0].SubShares {
+			if s.Member == 1 {
+				gens[0].SubShares[i].Ciphertext[0] ^= 1
+			}
+		}
+	}
+	dealing := p[2].deal(p, 0, 1)
+	p[2].spoil = nil
+	three := p[3].deal(p, 0, 1)
+	// The openings of both dealers name the sharing, and the machine that
+	// comes in has them: it accuses.
+	p[1].takes(x.opens(dealing, holds), x.opens(three, holds))
+	out, err := p[1].member().Dealt(dealing)
+	require.NoError(t, err)
+	require.NotNil(t, out.Accusation)
+	// A machine that holds nothing of that sharing — the sentinel's record
+	// of the generation is of another — judges nothing.
+	blind := p[3].copy().member()
+	blind.Made = nil
+	require.NotPanics(t, func() { _, err = blind.Accused(dealing, out.Accusation) })
+	require.ErrorContains(t, err, "does not hold the commitments")
+	require.Empty(t, p[3].faults())
+	// Custodian 3 holds it, and names the dealer.
+	v, err := p[3].member().Accused(dealing, out.Accusation)
+	require.NoError(t, err)
+	require.Equal(t, statement.Verdict{Place: 2, ID: "custodian-2", Dealer: true, Reason: v.Reason}, v)
+	require.Contains(t, v.Reason, "does not open")
 	require.Len(t, p[3].faults(), 1)
 }
