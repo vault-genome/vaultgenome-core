@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/replace"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
@@ -69,6 +71,31 @@ func (p Policy) MachineVerifiers(anchor func(kind tee.Provider) *tee.VerifierSpe
 		out[m.SigningKeyID] = v
 	}
 	return out, nil
+}
+
+// In gives the verifiers of the custodians of a set by their places there:
+// what a word of the machine in a place is verified with.
+func (v MachineVerifiers) In(set []Custodian) CustodianVerifiers {
+	out := make(CustodianVerifiers, len(set))
+	for _, m := range set {
+		if verifier, ok := v[m.SigningKeyID]; ok {
+			out[m.Index] = verifier
+		}
+	}
+	return out
+}
+
+// reserveOf finds, among the machines of the policy's reserve, the one this
+// machine is: by its escrow key, and held to the signing key it signs
+// under, as custodianOf holds a custodian.
+func (p Policy) reserveOf(escrowKey escrow.PublicKey, signingKeyID ids.KeyID) (Custodian, bool) {
+	tag := escrow.KeyTag(escrowKey)
+	for _, m := range p.Custody.Reserve {
+		if m.escrowTag() == tag && m.SigningKeyID == string(signingKeyID) {
+			return m, true
+		}
+	}
+	return Custodian{}, false
 }
 
 // Set is the set of custodians the policy names, as a re-dealing names a

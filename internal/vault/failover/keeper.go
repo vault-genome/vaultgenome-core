@@ -126,6 +126,14 @@ type KeeperConfig struct {
 	// everything or refuses a standby of that kind at that measurement,
 	// and why. While it does, no key is destroyed.
 	Stop func(kind tee.Provider, measurement []byte) (bool, string, error)
+	// Place is the place of a machine of the policy's reserve among the
+	// custodians: the one it takes in the re-dealing that deals to it. A
+	// custodian the policy names has its place from the policy. Machines
+	// verify the reports of every machine the policy names, the reserve
+	// with the custodians: what the words beside the shares of a set a
+	// re-dealing left in force are held to.
+	Place    uint32
+	Machines MachineVerifiers
 	// Redealt is where this custodian keeps the shares re-dealings made
 	// for it: what it holds of a generation whose new shares a re-dealing
 	// has put in force. Without it the custodian's word names no such
@@ -269,6 +277,15 @@ type heldShare struct {
 	tag        string
 }
 
+// inForce is one set of custodians of this machine's lineage: each machine
+// in its place, as the policy names it, and the verifiers of their TEEs by
+// those places — for the policy's own set, the first, those the keeper was
+// given for it (CustodianKeys.Verifiers).
+type inForce struct {
+	custodians []Custodian
+	verifiers  CustodianVerifiers
+}
+
 // redealtShare is one generation whose new shares a re-dealing has put in
 // force for this custodian (ADR 0042, decision 8): the new sharing, and the
 // re-dealing — the share is where the custodian keeps that re-dealing.
@@ -299,6 +316,13 @@ type Keeper struct {
 	destroyed map[string]bool
 	read      int
 	changed   atomic.Bool
+	// sets are the sets of custodians of this machine's lineage, oldest
+	// first: the policy's, and the set each re-dealing that stands for it
+	// left in force, as its own log has them. others are the generations
+	// whose share for this machine's place was dealt to the machine that
+	// had the place before it: nothing of its own, and no fault.
+	sets   []inForce
+	others map[string]bool
 	// unkept are the shares of re-dealings whose destruction is on the log
 	// and not known to be carried out, by re-dealing and genome key, with
 	// the time on the record.
@@ -360,8 +384,16 @@ func NewKeeper(cfg KeeperConfig) (*Keeper, error) {
 		return nil, fmt.Errorf("failover: the policy pins the primary's %s TEE, and no verifier for it was given", cfg.Policy.Primary.Kind)
 	}
 	me, err := cfg.Policy.custodianOf(cfg.Keys.Standing().Public, cfg.SigningKeyID)
-	if err != nil {
+	switch spare, reserve := cfg.Policy.reserveOf(cfg.Keys.Standing().Public, cfg.SigningKeyID); {
+	case err != nil && !reserve:
 		return nil, err
+	case err != nil && (cfg.Place < 1 || int(cfg.Place) > len(cfg.Policy.Custody.Custodians)):
+		return nil, fmt.Errorf("failover: policy serial %d names %s in its reserve: it keeps shares in the place it takes, one of %d, and was given the place %d", cfg.Policy.Serial, cfg.SigningKeyID, len(cfg.Policy.Custody.Custodians), cfg.Place)
+	case err != nil:
+		me = spare
+		me.Index = cfg.Place
+	case cfg.Place != 0 && cfg.Place != me.Index:
+		return nil, fmt.Errorf("failover: policy serial %d names %s as custodian %d, and it was given the place %d", cfg.Policy.Serial, cfg.SigningKeyID, me.Index, cfg.Place)
 	}
 	if !bytes.Equal(me.SigningPublicKey, cfg.SigningKey.Bytes) || me.SigningKey().Suite != cfg.SigningKey.Suite {
 		return nil, fmt.Errorf("failover: the policy names another signing key for %s than the one this custodian signs under", me.SigningKeyID)
@@ -390,7 +422,8 @@ func NewKeeper(cfg KeeperConfig) (*Keeper, error) {
 		cfg: cfg, me: me, sid: sid, pub: pub,
 		log:  cfg.Log.With(slog.Uint64("policy_serial", cfg.Policy.Serial), slog.Uint64("custodian", uint64(me.Index))),
 		held: map[string]heldShare{}, redealt: map[string]redealtShare{}, seen: map[string]time.Time{}, faulted: map[string]string{}, destroyed: map[string]bool{},
-		unkept: map[[2]string]time.Time{},
+		unkept: map[[2]string]time.Time{}, others: map[string]bool{},
+		sets: []inForce{{custodians: cfg.Policy.Custody.Custodians}},
 	}
 	if err := cfg.Journal(k.readOn); err != nil {
 		return nil, err
@@ -475,6 +508,22 @@ func (k *Keeper) readBack(e audit_event.AuditEvent) error {
 		// this custodian's place.
 		if p.PolicySHA256 != hex.EncodeToString(k.cfg.Policy.Digest()) || p.Index != k.me.Index {
 			return nil
+		}
+		if len(p.Generations) == 0 {
+			// The re-dealing stands for this machine: the set it deals to is
+			// in force for it from here on.
+			set, err := k.cfg.Policy.InForce(p.To)
+			if err != nil {
+				return fmt.Errorf("failover: audit event %s: %w", e.EventID, err)
+			}
+			if int(k.me.Index) > len(set) || set[k.me.Index-1].SigningKeyID != k.me.SigningKeyID {
+				return fmt.Errorf("failover: audit event %s has a re-dealing stand for this machine in place %d, and the set it deals to has another machine there", e.EventID, k.me.Index)
+			}
+			verifiers := k.cfg.Machines.In(set)
+			if len(verifiers) != len(set) {
+				return fmt.Errorf("failover: audit event %s has a re-dealing stand for this machine, and its keeper was given no verifier for the TEE of every machine of the set it deals to", e.EventID)
+			}
+			k.sets = append(k.sets, inForce{custodians: set, verifiers: verifiers})
 		}
 		for _, g := range p.Generations {
 			k.redealt[g.KeyID] = redealtShare{generation: g.Generation, sharing: g.NewSharing, redealing: p.Redealing}
@@ -572,10 +621,19 @@ func (k *Keeper) Tend(ctx context.Context) error {
 			// nothing more to take.
 			continue
 		}
+		if k.others[rec.KeyID] {
+			continue
+		}
 		tag, err := k.take(rec)
 		now := k.now() // once the share is taken and checked, or found at fault
 		switch {
 		case errors.Is(err, errNotYet):
+			continue
+		case errors.Is(err, errAnothers):
+			// Dealt to the set as it was before this machine came in: the share
+			// of its place is at a key of the machine it replaced. The
+			// generation comes to it by the re-dealing, or not at all.
+			k.others[rec.KeyID] = true
 			continue
 		case err != nil:
 			reason := bounded(err.Error())
@@ -999,10 +1057,17 @@ func (k *Keeper) keepFrom(trusted []sentinel.SealRecord, at time.Time) uint64 {
 // custodian's copy of the outbox: nothing to take yet, and no fault.
 var errNotYet = errors.New("the shares have not reached this custodian's copy of the outbox")
 
+// errAnothers says that a generation was dealt to a set of this machine's
+// lineage in which another machine had its place: the one it replaced.
+var errAnothers = errors.New("the share of this machine's place was dealt to the machine it replaced")
+
 // take opens this custodian's share of a generation and holds it to the
-// record: dealt to the policy's custodians, in an envelope a key of this
-// custodian's opens, and valid against the record's commitments. It
-// returns the tag of the key the share was dealt to.
+// record: dealt to a set of custodians of this machine's lineage — the one
+// in force, or one before it: what was dealt to a set before it changed is
+// its custodians' still —, in an envelope a key of this custodian's opens,
+// and valid against the record's commitments. It returns the tag of the
+// key the share was dealt to. A dealing to none of those sets is refused
+// for what it has against the set in force.
 func (k *Keeper) take(rec sentinel.SealRecord) (string, error) {
 	doc, err := sentinel.CheckShares(k.cfg.Outbox, rec)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -1011,8 +1076,26 @@ func (k *Keeper) take(rec sentinel.SealRecord) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := k.cfg.Policy.custodyMatches(rec.Custody, doc, k.sid, k.cfg.Verifiers); err != nil {
-		return "", fmt.Errorf("generation %d: %w", rec.Generation, err)
+	var refused error
+	for i := len(k.sets) - 1; i >= 0; i-- {
+		set := k.sets[i]
+		if i == 0 {
+			set.verifiers = k.cfg.Verifiers
+		}
+		err := k.cfg.Policy.dealtTo(set.custodians, rec.Custody, doc, k.sid, set.verifiers)
+		if err == nil {
+			if set.custodians[k.me.Index-1].SigningKeyID != k.me.SigningKeyID {
+				return "", errAnothers
+			}
+			refused = nil
+			break
+		}
+		if refused == nil {
+			refused = err
+		}
+	}
+	if refused != nil {
+		return "", fmt.Errorf("generation %d: %w", rec.Generation, refused)
 	}
 	// The share is opened and checked, and not kept: what this custodian
 	// holds is the key that opens its envelope.
@@ -1536,6 +1619,88 @@ func (k *Keeper) holds(keyID string) (string, bool) {
 		return "", true
 	}
 	return h.sharing, true
+}
+
+// Share gives this custodian's share of a generation in the sharing in
+// force for it, with the commitments of that sharing: the share a
+// re-dealing made, where one put the generation in force; the share the
+// sentinel dealt, opened from its envelope and held to the seal record,
+// otherwise. It is what a custodian that stays deals when its set is dealt
+// anew, and what the sharing dealt anew is known by (replace.Member's Held
+// and Sharing). A share its word would not name, Share does not give: of a
+// generation it holds nothing of, one whose envelope's key is destroyed,
+// or one whose share is not where the re-dealing is kept. The record the
+// sentinel's share is held to is one the last pass trusted.
+//
+// Share and Held read what a pass writes: the caller does not have them
+// run while a pass does.
+func (k *Keeper) Share(keyID string) (keyshare.Share, keyshare.Commitments, error) {
+	if r, ok := k.redealt[keyID]; ok {
+		if k.cfg.Redealt == nil {
+			return keyshare.Share{}, nil, fmt.Errorf("failover: %s is in force by a re-dealing, and this custodian's keeper has no way to what it keeps of re-dealings", keyID)
+		}
+		sh, kept, err := k.cfg.Redealt.Share(r.redealing, keyID)
+		if err != nil {
+			return keyshare.Share{}, nil, err
+		}
+		if kept.ID() != r.sharing {
+			return keyshare.Share{}, nil, fmt.Errorf("failover: what is kept of %s in the re-dealing %.12s is of the sharing %.12s; the one in force is %.12s", keyID, r.redealing, kept.ID(), r.sharing)
+		}
+		return sh, kept, nil
+	}
+	if _, ok := k.held[keyID]; !ok {
+		return keyshare.Share{}, nil, fmt.Errorf("failover: this custodian holds no share of %s", keyID)
+	}
+	for _, rec := range k.chain {
+		if rec.KeyID != keyID {
+			continue
+		}
+		doc, err := sentinel.CheckShares(k.cfg.Outbox, rec)
+		if err != nil {
+			return keyshare.Share{}, nil, err
+		}
+		sh, err := openShare(k.cfg.Keys, doc, k.me.Index)
+		if err != nil {
+			return keyshare.Share{}, nil, err
+		}
+		return sh, rec.Custody.Commitments, nil
+	}
+	return keyshare.Share{}, nil, fmt.Errorf("failover: this custodian's copy of the outbox has no record of the sentinel's for %s that its last pass trusted", keyID)
+}
+
+// Sharing gives the commitments of the sharing in force of a generation,
+// whether this custodian holds a share of it or not: those of the sharing a
+// re-dealing put in force for it, as they are kept with its share; or
+// those of the sentinel's record that its last pass trusted. It is what the
+// shares this machine is dealt in a re-dealing are held to
+// (replace.Member's Sharing).
+func (k *Keeper) Sharing(keyID string) (keyshare.Commitments, bool) {
+	if _, ok := k.redealt[keyID]; ok {
+		_, kept, err := k.Share(keyID)
+		return kept, err == nil
+	}
+	for _, rec := range k.chain {
+		if rec.KeyID == keyID {
+			return rec.Custody.Commitments, true
+		}
+	}
+	return nil, false
+}
+
+// Held are the genome keys of the generations this custodian holds a share
+// of — the sentinel's, or one a re-dealing made — in the order of the
+// generations: what it deals when its set is dealt anew.
+func (k *Keeper) Held() []string {
+	generations := map[string]uint64{}
+	for id, h := range k.held {
+		generations[id] = h.generation
+	}
+	for id, r := range k.redealt {
+		generations[id] = r.generation
+	}
+	return slices.SortedFunc(maps.Keys(generations), func(a, b string) int {
+		return cmp.Or(cmp.Compare(generations[a], generations[b]), cmp.Compare(a, b))
+	})
 }
 
 // bounded cuts a reason to what a word may carry.

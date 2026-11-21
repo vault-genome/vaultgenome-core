@@ -123,11 +123,19 @@ func (m Custodian) escrowTag() string {
 // its custodians' to release under the next, for as long as the next
 // names the same machine in that place (formal/README.md, part five).
 func (p Policy) custodyMatches(c *sentinel.Custody, doc escrow.Shares, sentinelID string, verifiers CustodianVerifiers) error {
+	return p.dealtTo(p.Custody.Custodians, c, doc, sentinelID, verifiers)
+}
+
+// dealtTo is custodyMatches for a set of custodians: the policy's own, or
+// a set a re-dealing left in force (InForce), each machine in its place
+// and verifiers by those places. A machine of the reserve that took a
+// place is held to what the policy names for it, as a custodian is.
+func (p Policy) dealtTo(set []Custodian, c *sentinel.Custody, doc escrow.Shares, sentinelID string, verifiers CustodianVerifiers) error {
 	pc := p.Custody
-	if c.Threshold != pc.Threshold || len(c.Custodians) != len(pc.Custodians) {
-		return found{fmt.Errorf("dealt %d of %d; the policy's custody is %d of %d", c.Threshold, len(c.Custodians), pc.Threshold, len(pc.Custodians))}
+	if c.Threshold != pc.Threshold || len(c.Custodians) != len(set) {
+		return found{fmt.Errorf("dealt %d of %d; the policy's custody is %d of %d", c.Threshold, len(c.Custodians), pc.Threshold, len(set))}
 	}
-	for i, m := range pc.Custodians {
+	for i, m := range set {
 		tag := c.Custodians[i].EscrowKey
 		switch {
 		case c.Custodians[i].Index != m.Index:

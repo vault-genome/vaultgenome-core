@@ -141,7 +141,13 @@ func (h *holder) FetchHolding(_ context.Context, endpoint string, raw []byte) ([
 // the way to the standby and the operator's stop list.
 func (q *quorum) keeperConfig(i int, clock shared_time.Clock) KeeperConfig {
 	q.t.Helper()
-	c := q.custodians[i-1]
+	return q.keeperConfigOf(q.custodians[i-1], clock)
+}
+
+// keeperConfigOf is keeperConfig for a machine: a custodian, or a machine
+// of the policy's reserve.
+func (q *quorum) keeperConfigOf(c *custodian, clock shared_time.Clock) KeeperConfig {
+	q.t.Helper()
 	cfg := KeeperConfig{
 		Policy: q.pol, Outbox: c.outbox, CustodianKeys: CustodianKeys{Keys: q.store(c), Verifiers: q.verifiers},
 		SigningKeyID: c.kid, SigningKey: crypto.SuitePublicKey{Suite: c.vk.Suite, Bytes: c.vk.PublicKey},

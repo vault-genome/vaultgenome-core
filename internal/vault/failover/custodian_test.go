@@ -61,6 +61,9 @@ type quorum struct {
 	// reserve are the machines of the policy's reserve, in the operator's
 	// order, when a test gave the policy one (withReserve).
 	reserve []*custodian
+	// dealing, when set, changes whom a sentinel started after it deals to:
+	// the set a re-dealing left in force, in place of the policy's.
+	dealing func(*sentinel.CustodyConfig)
 	// verifiers verify the reports of the custodians' chips on their words.
 	verifiers CustodianVerifiers
 	// chip, when set before the sentinel starts, is the primary's TEE:
@@ -429,6 +432,9 @@ func (q *quorum) sentinel(ctx context.Context) <-chan sentinel.Result {
 		custody, err := q.pol.SentinelCustody(q.verifiers)
 		must(q.t, err)
 		custody.Ask, custody.AskEvery = q.words, 5*time.Millisecond
+		if q.dealing != nil {
+			q.dealing(custody)
+		}
 		cfg.Custody = custody
 	}
 	if q.chip != nil {

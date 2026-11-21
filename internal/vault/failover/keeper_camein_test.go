@@ -1,0 +1,256 @@
+// Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package failover
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
+	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/replace"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
+)
+
+// stood puts on a machine's log that a re-dealing stands for it, in a
+// place: the set the re-dealing deals to is in force for that machine from
+// there on.
+func (q *quorum) stood(c *custodian, index uint32, r statement.Redealing) {
+	q.t.Helper()
+	payload, err := json.Marshal(replace.StoodPayload{PolicySerial: r.PolicySerial, PolicySHA256: r.PolicySHA256, Index: index, Redealing: r.ID(), Rank: r.Rank,
+		From: r.From, To: r.To, InForce: strings.Repeat("cd", 32), Says: strings.Repeat("ef", 32), Acceptances: []statement.AcceptanceRef{},
+		Generations: []replace.RedealtGeneration{}, At: time.Now().UTC()})
+	must(q.t, err)
+	_, err = c.audit.Emit(audit_event.KindCustodySetChanged, payload, "", "", "")
+	must(q.t, err)
+}
+
+// counting is a verifier that counts its checks.
+type counting struct {
+	tee.Verifier
+	n *atomic.Int64
+}
+
+func (c counting) Verify(evidence tee.Evidence, nonce tee.Nonce) (tee.Measurement, error) {
+	c.n.Add(1)
+	return c.Verifier.Verify(evidence, nonce)
+}
+
+// The machine that came in is a custodian in the place it took. Its keeper
+// has its place from the re-dealing that deals to it, holds the sentinel's
+// dealings to the sets of its lineage — the policy's, and the one the
+// re-dealing left in force — and takes what is dealt to its own keys. A
+// generation dealt to the set as it was before, with the share of its
+// place at a key of the machine it replaced, is none of its own and no
+// fault: it holds that generation by the re-dealing, and says so. The
+// custodians that stay take the dealings to the new set as they took those
+// to the old; the machine that was replaced, should it still run, cannot.
+func TestKeeper_OfTheMachineThatCameIn(t *testing.T) {
+	q := newQuorum(t, 1.5, -2)
+	q.withReserve(1)
+	clock := shared_time.NewSystemClock()
+	words := &keeperWords{keepers: map[string]*Keeper{}}
+	q.words = words
+	q.holder.set(func(h *holder) { h.fail = context.DeadlineExceeded })
+	machines, err := q.pol.MachineVerifiers(simulatedAnchor)
+	must(t, err)
+	// Each machine keeps what re-dealings made for it in a store of its own.
+	kept := map[uint32]redealt{1: {}, 2: {}, 3: {}}
+	ks := []*Keeper{q.keeperOf(1, clock, kept[1]), q.keeperOf(2, clock, kept[2]), q.keeperOf(3, clock, redealt{})}
+	tend(t, ks...)
+	first, stop := context.WithCancel(context.Background())
+	results := q.sentinel(first)
+	gen0 := q.next(ks, 1, "weights v1")
+	tend(t, ks...)
+	late := q.next(ks, 2, "weights v2")
+	tend(t, ks...)
+
+	// Custodian three is lost, and replaced by the first machine of the
+	// reserve: the re-dealing stands for the two that stay and for the
+	// machine that came in, and generation 0 is in force by it for each.
+	// Generation 1 is not dealt anew yet.
+	r, err := q.pol.Replacement(q.pol.Set(), 3, 1)
+	must(t, err)
+	n := q.reserve[0]
+	in0 := map[uint32]string{}
+	for place, c := range map[uint32]*custodian{1: q.custodians[0], 2: q.custodians[1], 3: n} {
+		q.stood(c, place, r)
+		in0[place] = q.inForce(c, place, r.ID(), gen0.Generation, gen0.KeyID, gen0.Custody.Commitments.ID(), kept[place]).ID()
+	}
+	cameIn := func() *Keeper {
+		t.Helper()
+		cfg := q.keeperConfigOf(n, clock)
+		cfg.Place, cfg.Machines, cfg.Redealt = 3, machines, kept[3]
+		k, err := NewKeeper(cfg)
+		must(t, err)
+		words.answer(q.pol.Custody.Reserve[0].Endpoint, k)
+		return k
+	}
+	kn := cameIn()
+	if kn.Index() != 3 || len(kn.sets) != 2 || kn.sets[1].custodians[2].SigningKeyID != "reserve-1" || kn.sets[1].custodians[2].Index != 3 {
+		t.Fatalf("the machine that came in: place %d, the sets of its lineage %+v", kn.Index(), kn.sets)
+	}
+	// The words beside the shares are checked with verifiers that count.
+	var checks atomic.Int64
+	counted := CustodianVerifiers{}
+	for i, v := range kn.cfg.Verifiers {
+		counted[i] = counting{Verifier: v, n: &checks}
+	}
+	kn.cfg.Verifiers = counted
+	tend(t, kn)
+	// Generations 0 and 1 were dealt to the policy's set, the share of place
+	// three to a key of custodian three's: nothing of them is taken, and
+	// nothing is at fault. Generation 0 the machine holds by the re-dealing;
+	// generation 1 it does not hold. The word is its own, of its place.
+	if got := kindsOf(n); got[audit_event.KindKeyShareHeld] != 0 || got[audit_event.KindCustodyFault] != 0 {
+		t.Fatalf("its log after its first pass: %v", got)
+	}
+	w := wordOf(t, kn.Word())
+	if w.Index != 3 || w.Custodian != "reserve-1" || !equalGenerations(heldGenerations(w), 0) || w.Held[0].Sharing != in0[3] || len(w.Faults) != 0 {
+		t.Fatalf("its word: %+v", w)
+	}
+	if held := kn.Held(); len(held) != 1 || held[0] != gen0.KeyID {
+		t.Fatalf("the generations it holds: %v", held)
+	}
+	// That generation 1 is another machine's it has found once: a pass more
+	// checks no word again.
+	once := checks.Load()
+	tend(t, kn)
+	if once == 0 || checks.Load() != once || !kn.others[late.KeyID] || kn.others[gen0.KeyID] {
+		t.Fatalf("%d checks of the words beside the shares in the first pass, %d after the second; another machine's: %v", once, checks.Load(), kn.others)
+	}
+
+	// The sentinel deals to the set in force: the machine that came in, in
+	// place three.
+	stop()
+	<-results
+	q.dealing = func(c *sentinel.CustodyConfig) {
+		m := q.pol.Custody.Reserve[0]
+		standing, err := m.EscrowKey()
+		must(t, err)
+		c.Custodians[2] = sentinel.CustodianConfig{Custodian: m.SigningKeyID, Key: m.SigningKey(), Standing: standing, Endpoint: m.Endpoint,
+			Verifier: machines[m.SigningKeyID], Measurements: m.Measurements}
+	}
+	results = q.sentinel(context.Background())
+	// The custodians that stay are told of the re-dealing; each is given the
+	// verifiers of every machine the policy names.
+	stayed := func(i int) *Keeper {
+		t.Helper()
+		cfg := q.keeperConfig(i, clock)
+		cfg.Machines, cfg.Redealt = machines, kept[uint32(i)]
+		k, err := NewKeeper(cfg)
+		must(t, err)
+		words.answer(q.pol.Custody.Custodians[i-1].Endpoint, k)
+		tend(t, k)
+		return k
+	}
+	k1, k2 := stayed(1), stayed(2)
+	gen1 := q.next([]*Keeper{k1, k2, nil}, 3, "weights v3")
+	if gen1.Custody.Custodians[2].EscrowKey == escrow.KeyTag(q.custodians[2].escrow.PublicKey()) {
+		t.Fatal("generation 1 went to the escrow key of the custodian that was replaced")
+	}
+	tend(t, k1, k2, kn)
+	for name, k := range map[string]*Keeper{"custodian one": k1, "custodian two": k2} {
+		w := wordOf(t, k.Word())
+		if !equalGenerations(heldGenerations(w), 0, 1, 2) || w.Held[2].Sharing != gen1.Custody.Commitments.ID() || len(w.Faults) != 0 {
+			t.Fatalf("%s after a generation dealt to the new set: %+v, faults %+v", name, w.Held, w.Faults)
+		}
+	}
+	if w := wordOf(t, kn.Word()); !equalGenerations(heldGenerations(w), 0, 2) || w.Held[1].Sharing != gen1.Custody.Commitments.ID() || len(w.Faults) != 0 {
+		t.Fatalf("the machine that came in after a generation dealt to the new set: %+v, faults %+v", w.Held, w.Faults)
+	}
+	if held := kn.Held(); len(held) != 2 || held[0] != gen0.KeyID || held[1] != gen1.KeyID {
+		t.Fatalf("the generations it holds, the one by the re-dealing first: %v", held)
+	}
+	if got := kindsOf(n); got[audit_event.KindKeyShareHeld] != 1 || got[audit_event.KindCustodyFault] != 0 {
+		t.Fatalf("the log of the machine that came in: %v", got)
+	}
+	// Its share went to a key of its own, which opens it; started again, it
+	// reads its place and what it holds from its log.
+	sh, cm, err := kn.Share(gen1.KeyID)
+	must(t, err)
+	if sh.Index != 3 || cm.ID() != gen1.Custody.Commitments.ID() {
+		t.Fatalf("its share of generation 1: index %d of the sharing %s", sh.Index, cm.ID())
+	}
+	again := cameIn()
+	tend(t, again)
+	if w := wordOf(t, again.Word()); !equalGenerations(heldGenerations(w), 0, 2) || kindsOf(n)[audit_event.KindKeyShareHeld] != 1 {
+		t.Fatalf("started again: %+v", w.Held)
+	}
+
+	// The machine that was replaced runs on, with the policy and nothing
+	// more: the share of its place is another machine's, and it says so.
+	tend(t, ks[2])
+	w = wordOf(t, ks[2].Word())
+	if !equalGenerations(heldGenerations(w), 0, 1) || len(w.Faults) != 1 || w.Faults[0].Generation != 2 || !strings.Contains(w.Faults[0].Reason, "share 3 is encapsulated to the key") {
+		t.Fatalf("the machine that was replaced: holds %v, faults %+v", heldGenerations(w), w.Faults)
+	}
+	// And a custodian that stays and was not told of the re-dealing takes
+	// nothing dealt to the new set either, until it is.
+	untold, err := NewKeeper(func() KeeperConfig { cfg := q.keeperConfig(1, clock); cfg.Redealt = kept[1]; return cfg }())
+	wantErr(t, "a custodian that stays, with a re-dealing on its log and no verifier for the machine that came in", err, "was given no verifier for the TEE of every machine of the set it deals to")
+	if untold != nil {
+		t.Fatal("a keeper was made of it")
+	}
+	_ = results
+}
+
+// What a keeper is not made of, and what it does not read: a machine of
+// the reserve with no place, or one the set has not; a custodian of the
+// policy in another place than its own; and a log on which a re-dealing
+// stands for this machine in a place where the set it deals to has
+// another.
+func TestKeeper_OfAMachineOfTheReserveNeedsItsPlace(t *testing.T) {
+	q := newQuorum(t, 1.5, -2)
+	q.withReserve(1)
+	clock := shared_time.NewSystemClock()
+	machines, err := q.pol.MachineVerifiers(simulatedAnchor)
+	must(t, err)
+	n := q.reserve[0]
+	of := func(c *custodian, place uint32) error {
+		cfg := q.keeperConfigOf(c, clock)
+		cfg.Place, cfg.Machines = place, machines
+		_, err := NewKeeper(cfg)
+		return err
+	}
+	wantErr(t, "a machine of the reserve with no place", of(n, 0), "names reserve-1 in its reserve: it keeps shares in the place it takes, one of 3, and was given the place 0")
+	wantErr(t, "a machine of the reserve in a place the set has not", of(n, 4), "one of 3, and was given the place 4")
+	must(t, of(n, 2))
+	wantErr(t, "a custodian in another place than its own", of(q.custodians[0], 2), "names custodian-1 as custodian 1, and it was given the place 2")
+	must(t, of(q.custodians[0], 1))
+	must(t, of(q.custodians[0], 0))
+	// A machine the policy names nowhere is none, with a place or without.
+	stranger := &custodian{kid: "another-machine", escrow: n.escrow, chip: n.chip, vk: n.vk, signer: n.signer, audit: &memAudit{}, outbox: n.outbox}
+	wantErr(t, "a machine the policy does not name", of(stranger, 2), "is none of theirs")
+	// Nor is a machine that signs as the reserve's and keeps another escrow
+	// key than the one the policy names for it.
+	other, err := escrow.GenerateKey(kms.PolicyForThisProcess().Writes())
+	must(t, err)
+	stranger = &custodian{kid: n.kid, escrow: other, chip: n.chip, vk: n.vk, signer: n.signer, audit: &memAudit{}, outbox: n.outbox}
+	wantErr(t, "a machine with another escrow key than the reserve's", of(stranger, 2), "is none of theirs")
+
+	// A re-dealing stands for the machine in place two, by its log — and
+	// the set it deals to has the machine in place three.
+	r, err := q.pol.Replacement(q.pol.Set(), 3, 1)
+	must(t, err)
+	q.stood(n, 2, r)
+	wantErr(t, "a re-dealing that stands for it in another machine's place", of(n, 2), "has a re-dealing stand for this machine in place 2, and the set it deals to has another machine there")
+	// In place three the same log reads: the record is of another place.
+	must(t, of(n, 3))
+	// A set with a machine the policy does not name is no set of the
+	// machine's lineage.
+	strange := r
+	strange.To = append(strange.To[:0:0], r.To...)
+	strange.To[1].ID = "another-machine"
+	q.stood(n, 3, strange)
+	wantErr(t, "a set with a machine the policy does not name", of(n, 3), "names no machine another-machine")
+}

@@ -400,6 +400,29 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **The machine that came in has a keeper, and a keeper gives its share
+  of the sharing in force** (ADR 0042, decisions 8 and 9; step 11;
+  `internal/vault/failover`). A keeper was of a custodian the policy
+  names, and held every dealing of the sentinel's to the policy's
+  custodians. A machine of the reserve now has one in the place it
+  takes (`KeeperConfig.Place`), and a keeper holds a dealing to the
+  sets of its machine's lineage — the policy's, and the set each
+  re-dealing that stands for it left in force, read from its own log —
+  the newest first, each machine to the signing key and the chip the
+  policy names for it (`KeeperConfig.Machines`). The machine that came
+  in takes what is dealt to its own keys; a generation dealt to the set
+  as it was before, with the share of its place at a key of the machine
+  it replaced, it neither takes nor reports — that is found once, and
+  not checked again at every pass. A custodian with a re-dealing on its
+  log and no verifier for a machine of the new set is not started. And
+  a keeper gives what its custodian deals when the set is dealt anew:
+  its share of a generation in the sharing in force, with the
+  commitments of that sharing (`Keeper.Share`) — the share a re-dealing
+  made, or the sentinel's, opened from its envelope and held to the
+  seal record —, the generations it holds (`Keeper.Held`), and the
+  commitments of the sharing in force of a generation whether it holds
+  a share of it or not (`Keeper.Sharing`). Twenty-seven rules of the
+  code have each a break that a test catches.
 - **The policy's side of a set in force, and a keeper's way to its
   custodian's store of re-dealings** (ADR 0042, decisions 8 and 9; step
   11; `internal/vault/failover`). A lineage is held to the operator's
