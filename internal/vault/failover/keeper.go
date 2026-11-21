@@ -1707,6 +1707,15 @@ func (k *Keeper) Share(keyID string) (keyshare.Share, keyshare.Commitments, erro
 		}
 		return sh, kept, nil
 	}
+	return k.dealt(keyID)
+}
+
+// dealt gives the share the sentinel dealt this custodian of a generation,
+// opened from its envelope and held to the seal record, with the
+// commitments of that sharing: of a generation it took a share of, whose
+// record its last pass trusted, while the key of the envelope is in its
+// store.
+func (k *Keeper) dealt(keyID string) (keyshare.Share, keyshare.Commitments, error) {
 	if _, ok := k.held[keyID]; !ok {
 		return keyshare.Share{}, nil, fmt.Errorf("failover: this custodian holds no share of %s", keyID)
 	}
@@ -1741,24 +1750,160 @@ func (k *Keeper) Sealed(keyID string) (keyshare.Commitments, bool) {
 	return nil, false
 }
 
-// Redealt gives the generations this custodian holds by sharings that
-// re-dealings made, oldest first, each with that sharing and its
-// commitments, which are kept with the custodian's share: what its opening
-// says when its set is dealt anew (replace.Member.Holds). A generation
-// whose share is not where the custodian keeps the re-dealing is not
-// named: it has nothing of it to deal.
-func (k *Keeper) Redealt() []statement.Holding {
-	out := make([]statement.Holding, 0, len(k.redealt))
-	for _, id := range slices.SortedFunc(maps.Keys(k.redealt), func(a, b string) int {
-		return cmp.Or(cmp.Compare(k.redealt[a].generation, k.redealt[b].generation), cmp.Compare(a, b))
-	}) {
-		_, kept, err := k.Share(id)
-		if err != nil {
-			continue
+// checked is one sharing of a generation that this custodian holds a checked
+// share of, by where it keeps the share: the re-dealing that made it, or
+// none for what the sentinel dealt.
+type checked struct {
+	sharing   string
+	redealing string
+}
+
+// checked lists the sharings of a generation that this custodian holds a
+// checked share of, the newest last. First the sharing in force for it:
+// what a re-dealing put in force, or — while none has — what the sentinel
+// dealt, with the key of the envelope in its store. Then the sharings it
+// has joined a share of in the re-dealings that stand for it and that are
+// not in force: of those re-dealings the ones after the re-dealing by which
+// it holds the generation, in the order of its lineage. A share is the
+// custodian's from the moment it joined and checked it; in force says only
+// that the shares before it may go (ADR 0042, decision 8).
+//
+// What it keeps of a re-dealing that does not stand for it is no sharing of
+// its set, and what it keeps of one before the re-dealing by which it holds
+// the generation comes in force no more: neither is listed. kept is what
+// its store of re-dealings keeps (RedealtShares.Kept).
+func (k *Keeper) checked(keyID string, kept []KeptShare) []checked {
+	at := map[string]int{}
+	for i, set := range k.sets {
+		if i > 0 {
+			at[set.by] = i
 		}
-		out = append(out, statement.Holding{KeyID: id, Sharing: kept.ID(), Commitments: kept})
+	}
+	var (
+		out  []checked
+		from int
+	)
+	if r, in := k.redealt[keyID]; in {
+		out, from = append(out, checked{sharing: r.sharing, redealing: r.redealing}), at[r.redealing]
+	} else if sharing, _ := k.holds(keyID); sharing != "" {
+		out = append(out, checked{sharing: sharing})
+	}
+	// A re-dealing that does not stand for it has no place in its lineage,
+	// and is after none.
+	var joined []KeptShare
+	for _, s := range kept {
+		if s.KeyID == keyID && at[s.Redealing] > from {
+			joined = append(joined, s)
+		}
+	}
+	slices.SortFunc(joined, func(a, b KeptShare) int { return cmp.Compare(at[a.Redealing], at[b.Redealing]) })
+	for _, s := range joined {
+		out = append(out, checked{sharing: s.Sharing, redealing: s.Redealing})
 	}
 	return out
+}
+
+// share opens this custodian's share of one of the sharings it holds a
+// checked share of, with the commitments of that sharing: where it keeps
+// the re-dealing that made it, or from the sentinel's envelope. What it
+// opens is held to the sharing asked for.
+func (k *Keeper) share(keyID string, of checked) (keyshare.Share, keyshare.Commitments, error) {
+	var (
+		sh  keyshare.Share
+		cm  keyshare.Commitments
+		err error
+	)
+	switch {
+	case of.redealing == "":
+		sh, cm, err = k.dealt(keyID)
+	case k.cfg.Redealt == nil:
+		err = errors.New("failover: this custodian's keeper has no way to what it keeps of re-dealings")
+	default:
+		sh, cm, err = k.cfg.Redealt.Share(of.redealing, keyID)
+	}
+	if err != nil {
+		return keyshare.Share{}, nil, err
+	}
+	if cm.ID() != of.sharing {
+		return keyshare.Share{}, nil, fmt.Errorf("failover: what this custodian keeps of %s as its share of the sharing %.12s is of the sharing %.12s", keyID, of.sharing, cm.ID())
+	}
+	return sh, cm, nil
+}
+
+// listed is what the custodian's store of re-dealings keeps: nothing, for a
+// keeper that was given no way to it.
+func (k *Keeper) listed() ([]KeptShare, error) {
+	if k.cfg.Redealt == nil {
+		return nil, nil
+	}
+	return k.cfg.Redealt.Kept()
+}
+
+// Holdings gives the sharings this custodian holds a checked share of, for
+// every generation of which it holds a share of a sharing that a re-dealing
+// made: what its opening says when its set is dealt anew
+// (replace.Member.Holds). The generations oldest first; under each the
+// sharing in force for it and then those it has joined that are not
+// (checked), each with its commitments, the newest statement.MaxHeld of
+// them. A generation it holds by what the sentinel dealt and by nothing
+// else is not named: that sharing is one for every reader. Nor is a sharing
+// named whose share is not where the custodian keeps it, or does not open:
+// it has nothing of it to deal.
+//
+// A store of re-dealings that cannot say what it keeps is an error: an
+// opening that named less than its dealer holds would have a generation
+// dealt anew from an older sharing than the newest the dealers hold, or
+// not at all.
+//
+// Holdings, ShareOf, Share, Held and Sealed read what a pass writes: the
+// caller does not have them run while a pass does.
+func (k *Keeper) Holdings() ([]statement.Holding, error) {
+	kept, err := k.listed()
+	if err != nil {
+		return nil, err
+	}
+	var out []statement.Holding
+	for _, keyID := range k.known(kept) {
+		var of []statement.Holding
+		made := false
+		for _, c := range k.checked(keyID, kept) {
+			_, cm, err := k.share(keyID, c)
+			if err != nil {
+				continue
+			}
+			of, made = append(of, statement.Holding{KeyID: keyID, Sharing: c.sharing, Commitments: cm}), made || c.redealing != ""
+		}
+		if !made {
+			continue
+		}
+		if len(of) > statement.MaxHeld {
+			of = of[len(of)-statement.MaxHeld:]
+		}
+		out = append(out, of...)
+	}
+	return out, nil
+}
+
+// ShareOf gives this custodian's share of a generation in one of the
+// sharings it holds a checked share of, by the sharing's ID: what the
+// sentinel dealt, while no re-dealing has put the generation in force for
+// it; what a re-dealing put in force; or what it joined in a re-dealing
+// that stands for it and that is not in force (checked). It is what a
+// custodian that stays deals when its set is dealt anew
+// (replace.Member.Held).
+func (k *Keeper) ShareOf(keyID, sharing string) (keyshare.Share, error) {
+	kept, err := k.listed()
+	if err != nil {
+		return keyshare.Share{}, err
+	}
+	for _, c := range k.checked(keyID, kept) {
+		if c.sharing != sharing {
+			continue
+		}
+		sh, _, err := k.share(keyID, c)
+		return sh, err
+	}
+	return keyshare.Share{}, fmt.Errorf("failover: this custodian holds no share of %s in the sharing %.12s", keyID, sharing)
 }
 
 // Lineage gives the sets of custodians of this machine's lineage, oldest
@@ -1778,11 +1923,16 @@ func (k *Keeper) Lineage() ([][]statement.Seat, []string) {
 	return sets, standing
 }
 
-// Held are the genome keys of the generations this custodian holds a share
-// of — the sentinel's, or one a re-dealing made — in the order of the
-// generations: what it deals when its set is dealt anew.
-func (k *Keeper) Held() []string {
+// known are the genome keys of the generations this custodian's log and its
+// store of re-dealings have anything of, in the order of the generations:
+// oldest first.
+func (k *Keeper) known(kept []KeptShare) []string {
 	generations := map[string]uint64{}
+	for _, s := range kept {
+		if n, ok := bundle.GenerationOf(s.KeyID); ok {
+			generations[s.KeyID] = n
+		}
+	}
 	for id, h := range k.held {
 		generations[id] = h.generation
 	}
@@ -1792,6 +1942,25 @@ func (k *Keeper) Held() []string {
 	return slices.SortedFunc(maps.Keys(generations), func(a, b string) int {
 		return cmp.Or(cmp.Compare(generations[a], generations[b]), cmp.Compare(a, b))
 	})
+}
+
+// Held are the genome keys of the generations this custodian holds a
+// checked share of — what the sentinel dealt, what a re-dealing put in
+// force, or what it joined in a re-dealing that stands for it (checked) —
+// in the order of the generations: what it deals when its set is dealt
+// anew. A store of re-dealings that cannot say what it keeps is an error.
+func (k *Keeper) Held() ([]string, error) {
+	kept, err := k.listed()
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, keyID := range k.known(kept) {
+		if len(k.checked(keyID, kept)) > 0 {
+			out = append(out, keyID)
+		}
+	}
+	return out, nil
 }
 
 // bounded cuts a reason to what a word may carry.

@@ -721,12 +721,19 @@ published work this record names where it uses it.
    The generation is held by a later set; an earlier re-dealing, in
    which the member then holds no share of it, puts it in force no more.
 
-   The acts of a member go by this (`internal/vault/redeal/replace`). A
-   custodian's keeper does not yet name what its custodian has joined
-   and is not in force, and gives the acts of a member nothing of what
-   it holds by re-dealings. Until then no machine takes part in a
-   re-dealing of a set that an earlier one left: under one policy a
-   second custodian that is lost is not replaced yet.
+   The acts of a member go by this (`internal/vault/redeal/replace`),
+   and a custodian's keeper says what its custodian holds a checked
+   share of (`internal/vault/failover`): the sharing in force for it —
+   what the sentinel dealt until a re-dealing put the generation in
+   force, what that re-dealing made from then on — and then what the
+   custodian joined, and keeps, in the re-dealings that stand for it
+   after that one, in the order of its lineage. What it keeps of a
+   re-dealing that does not stand for it is no sharing of its set, and
+   what it keeps of a re-dealing before the one by which it holds the
+   generation comes in force no more: neither is named. That is not
+   given to the acts of a member yet. Until then no machine takes part
+   in a re-dealing of a set that an earlier one left: under one policy
+   a second custodian that is lost is not replaced yet.
 
    *A failover during a replacement.* A custodian gives the standby every
    share of the generation that it holds and has checked, each named by

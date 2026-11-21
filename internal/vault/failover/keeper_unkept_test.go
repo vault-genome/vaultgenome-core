@@ -484,9 +484,12 @@ func TestKeeper_AShareItOnlyKeepsOfARedealingGoesByTheSameCount(t *testing.T) {
 	r.kept[nameless] = r.kept[[2]string{apart, gen0.KeyID}]
 	tend(t, k)
 	// What it only keeps is none of what it holds: its word names the
-	// sentinel's sharings, and its opening would name nothing.
-	if w := wordOf(t, k.Word()); !equalGenerations(heldGenerations(w), 0, 1) || w.Held[0].Sharing != gen0.Custody.Commitments.ID() || len(k.Redealt()) != 0 {
-		t.Fatalf("with shares it only keeps: the word holds %+v, by re-dealings %+v", w.Held, k.Redealt())
+	// sentinel's sharings. And its opening would name nothing: the
+	// re-dealing those shares are of does not stand for it.
+	said, err := k.Holdings()
+	must(t, err)
+	if w := wordOf(t, k.Word()); !equalGenerations(heldGenerations(w), 0, 1) || w.Held[0].Sharing != gen0.Custody.Commitments.ID() || len(said) != 0 {
+		t.Fatalf("with shares it only keeps: the word holds %+v, by re-dealings %+v", w.Held, said)
 	}
 	// Generation 2 puts generation 0 past what the policy keeps. The standby
 	// does not answer, and nothing goes.

@@ -41,8 +41,8 @@ func TestKeeper_GivesItsShareOfTheSharingInForce(t *testing.T) {
 			t.Fatalf("generation %d: share %d of the sharing %s, which checks: %v; the record's sharing is %s", rec.Generation, sh.Index, cm.ID(), cm.Check(sh), rec.Custody.Commitments.ID())
 		}
 	}
-	if held := k.Held(); !slices.Equal(held, []string{gen0.KeyID, gen1.KeyID}) {
-		t.Fatalf("the generations custodian two holds: %v", held)
+	if held, err := k.Held(); err != nil || !slices.Equal(held, []string{gen0.KeyID, gen1.KeyID}) {
+		t.Fatalf("the generations custodian two holds: %v, %v", held, err)
 	}
 	// The sharing the sentinel dealt of a generation is known by its
 	// commitments, to a custodian that holds a share of it and to one that
@@ -86,8 +86,8 @@ func TestKeeper_GivesItsShareOfTheSharingInForce(t *testing.T) {
 	if cm.ID() != in0.ID() || !bytes.Equal(sh.Bytes(), kept.share.Bytes()) {
 		t.Fatalf("generation 0 after the re-dealing: a share of the sharing %s; in force is %s", cm.ID(), in0.ID())
 	}
-	if held := k.Held(); !slices.Equal(held, []string{gen0.KeyID, gen1.KeyID}) {
-		t.Fatalf("the generations custodian two holds after the re-dealing: %v", held)
+	if held, err := k.Held(); err != nil || !slices.Equal(held, []string{gen0.KeyID, gen1.KeyID}) {
+		t.Fatalf("the generations custodian two holds after the re-dealing: %v, %v", held, err)
 	}
 	// What the sentinel dealt of it is what it was.
 	if cm, ok := k.Sealed(gen0.KeyID); !ok || cm.ID() != gen0.Custody.Commitments.ID() {
@@ -100,7 +100,13 @@ func TestKeeper_GivesItsShareOfTheSharingInForce(t *testing.T) {
 	named := func(h statement.Holding, keyID string, cm keyshare.Commitments) bool {
 		return h.KeyID == keyID && h.Sharing == cm.ID() && h.Commitments.ID() == cm.ID()
 	}
-	if said := k.Redealt(); len(said) != 1 || !named(said[0], gen0.KeyID, in0) {
+	holdings := func(k *Keeper) []statement.Holding {
+		t.Helper()
+		said, err := k.Holdings()
+		must(t, err)
+		return said
+	}
+	if said := holdings(k); len(said) != 1 || !named(said[0], gen0.KeyID, in0) {
 		t.Fatalf("what custodian two holds by re-dealings: %+v", said)
 	}
 
@@ -109,7 +115,7 @@ func TestKeeper_GivesItsShareOfTheSharingInForce(t *testing.T) {
 	wantErr(t, "a generation it holds nothing of", second(k.Share("genome-000000000009-g9-000000000000")), "this custodian holds no share of")
 	delete(r.kept, [2]string{aRedealing, gen0.KeyID})
 	wantErr(t, "a share that is not where the re-dealing is kept", second(k.Share(gen0.KeyID)), "no share of that key in that re-dealing")
-	if said := k.Redealt(); len(said) != 0 {
+	if said := holdings(k); len(said) != 0 {
 		t.Fatalf("a generation whose share is not where the re-dealing is kept is named as held: %+v", said)
 	}
 	r.kept[[2]string{aRedealing, gen0.KeyID}] = struct {
@@ -117,7 +123,7 @@ func TestKeeper_GivesItsShareOfTheSharingInForce(t *testing.T) {
 		commitments keyshare.Commitments
 	}{kept.share, gen1.Custody.Commitments}
 	wantErr(t, "another sharing kept in its place", second(k.Share(gen0.KeyID)), "the one in force is "+in0.ID()[:12])
-	if said := k.Redealt(); len(said) != 0 {
+	if said := holdings(k); len(said) != 0 {
 		t.Fatalf("a generation with another sharing kept in the place of the one in force is named as held: %+v", said)
 	}
 	r.kept[[2]string{aRedealing, gen0.KeyID}] = kept
@@ -148,7 +154,7 @@ func TestKeeper_GivesItsShareOfTheSharingInForce(t *testing.T) {
 	}
 	// Both generations are held by sharings that re-dealings made, and are
 	// named oldest first.
-	if said := fresh.Redealt(); len(said) != 2 || !named(said[0], gen0.KeyID, in0) || !named(said[1], gen1.KeyID, in1) {
+	if said := holdings(fresh); len(said) != 2 || !named(said[0], gen0.KeyID, in0) || !named(said[1], gen1.KeyID, in1) {
 		t.Fatalf("what custodian two holds by re-dealings, with two generations: %+v", said)
 	}
 	_ = results

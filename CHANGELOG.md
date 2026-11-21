@@ -400,6 +400,34 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **A keeper names every sharing its custodian holds a checked share
+  of** (ADR 0042, decision 8; step 11; `internal/vault/failover`). A
+  keeper named what a re-dealing had put in force for its custodian, one
+  sharing of a generation. An opening now says every sharing its dealer
+  holds a checked share of, and the keeper gives that
+  (`Keeper.Holdings`, in the place of `Keeper.Redealt`): for each
+  generation of which the custodian holds a share of a sharing that a
+  re-dealing made, the sharing in force for it — what the sentinel
+  dealt, until a re-dealing put the generation in force; what that
+  re-dealing made, from then on — and after it the sharings the
+  custodian joined a share of, and keeps, in the re-dealings that stand
+  for it after that one, in the order of its lineage, whatever order
+  its store lists them in. Each is named with the commitments its share
+  is kept with, the newest `MaxHeld` of a generation. A generation held
+  by the sentinel's sharing alone is not named; nor is what the
+  custodian keeps of a re-dealing that does not stand for it, what it
+  keeps of a re-dealing before the one by which it holds the
+  generation, or a sharing whose share does not open or is of another
+  sharing than the one named. And the keeper gives the custodian's
+  share of any of them, or of the sentinel's sharing, by the sharing
+  (`Keeper.ShareOf`). The generations a custodian deals when its set is
+  dealt anew are all those it holds a checked share of, the ones it has
+  only joined among them (`Keeper.Held`). A store of re-dealings that
+  cannot say what it keeps is said, and nothing is named: an opening
+  that named less than its dealer holds would have a generation dealt
+  anew from an older sharing. Nothing gives this to the acts of a
+  member yet. Twenty-one rules of the code have each a break that a
+  test catches.
 - **A re-dealing deals a generation anew from the newest sharing every
   dealer holds a share of** (ADR 0042, decision 8; step 11;
   `internal/vault/redeal/statement`, `internal/vault/redeal/replace`).

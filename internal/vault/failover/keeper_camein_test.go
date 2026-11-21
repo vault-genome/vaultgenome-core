@@ -125,8 +125,8 @@ func TestKeeper_OfTheMachineThatCameIn(t *testing.T) {
 	if w.Index != 3 || w.Custodian != "reserve-1" || !equalGenerations(heldGenerations(w), 0) || w.Held[0].Sharing != in0[3] || len(w.Faults) != 0 {
 		t.Fatalf("its word: %+v", w)
 	}
-	if held := kn.Held(); len(held) != 1 || held[0] != gen0.KeyID {
-		t.Fatalf("the generations it holds: %v", held)
+	if held, err := kn.Held(); err != nil || len(held) != 1 || held[0] != gen0.KeyID {
+		t.Fatalf("the generations it holds: %v, %v", held, err)
 	}
 	// That generation 1 is another machine's it has found once: a pass more
 	// checks no word again.
@@ -175,7 +175,7 @@ func TestKeeper_OfTheMachineThatCameIn(t *testing.T) {
 	if w := wordOf(t, kn.Word()); !equalGenerations(heldGenerations(w), 0, 2) || w.Held[1].Sharing != gen1.Custody.Commitments.ID() || len(w.Faults) != 0 {
 		t.Fatalf("the machine that came in after a generation dealt to the new set: %+v, faults %+v", w.Held, w.Faults)
 	}
-	if held := kn.Held(); len(held) != 2 || held[0] != gen0.KeyID || held[1] != gen1.KeyID {
+	if held, err := kn.Held(); err != nil || len(held) != 2 || held[0] != gen0.KeyID || held[1] != gen1.KeyID {
 		t.Fatalf("the generations it holds, the one by the re-dealing first: %v", held)
 	}
 	if got := kindsOf(n); got[audit_event.KindKeyShareHeld] != 1 || got[audit_event.KindCustodyFault] != 0 {

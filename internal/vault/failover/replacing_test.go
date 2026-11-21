@@ -196,7 +196,9 @@ func (x *replacingRig) round(m *replacer, r statement.Redealing) replace.Turned 
 	if m.out != nil {
 		carrier = m.out
 	}
-	turned, err := m.rs.Round(context.Background(), r, asking{Carrier: carrier, t: x.t, me: m.named}, m.keeper.Held())
+	held, err := m.keeper.Held()
+	must(x.t, err)
+	turned, err := m.rs.Round(context.Background(), r, asking{Carrier: carrier, t: x.t, me: m.named}, held)
 	must(x.t, err)
 	if n := len(turned.Parcel.InForce); n != m.stood[r.ID()] {
 		m.stood[r.ID()] = n
@@ -1042,7 +1044,8 @@ func TestReplacing_TwoMachinesThatAskEachOtherAtOneMomentAnswerEachOther(t *test
 	}
 	done := make(chan ended, 2)
 	for _, c := range []*replacer{one, two} {
-		held := c.keeper.Held()
+		held, err := c.keeper.Held()
+		must(t, err)
 		go func() {
 			turned, err := c.rs.Round(context.Background(), r, asking{Carrier: from{m, c.named.Endpoint}, t: t, me: c.named}, held)
 			done <- ended{c, turned, err}
