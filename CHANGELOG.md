@@ -400,6 +400,21 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **The machines of a re-dealing carry their statements over HTTP**
+  (ADR 0042, decision 8; step 11; `internal/vault/failover`). They gave
+  each other what they have from hand to hand, in tests. Now
+  `HTTPCarrier` carries a question for a key (`OfferPath`), what a parcel
+  holds and a statement of it (`ContentsPath`, `StatementPath`) and the
+  lineage of a set (`sentinel.LineagePath`) to the endpoint the
+  operator's policy gives for each machine, and reads no answer past what
+  the protocol lets it take; a machine answers there
+  (`Replacements.ServeOffer`, `ServeContents`, `ServeStatement`,
+  `ServeLineage`), each only to its own method, with a question it does
+  not take 403, one of a re-dealing it takes no part in 404, and one of a
+  set it does not know yet 409. Tests: a lost custodian replaced by the
+  machines' rounds over HTTP, each at its own server; what each handler
+  refuses; what the carrier does not read. Eighteen rules of the code
+  have each a break that a test catches.
 - **A round fetches a member's parcel by its contents** (ADR 0042,
   decision 8; step 11; `internal/vault/failover`). A machine's round in a
   re-dealing fetched each other member's whole parcel, every round
