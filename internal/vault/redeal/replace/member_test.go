@@ -153,6 +153,18 @@ func (x *rig) sharing(keyID string) (keyshare.Commitments, bool) {
 	return cm, ok
 }
 
+// sealedOf is what a member reads of the sentinel's records whose
+// commitments f gives: each dealt to the custodians the policy names.
+func sealedOf(f func(keyID string) (keyshare.Commitments, bool)) func(string) (Sealed, bool) {
+	if f == nil {
+		return nil
+	}
+	return func(keyID string) (Sealed, bool) {
+		cm, ok := f(keyID)
+		return Sealed{Commitments: cm}, ok
+	}
+}
+
 // holding is what an opening says of a generation its dealer holds by a
 // sharing that a re-dealing made: the key, and that sharing with its
 // commitments.
@@ -217,7 +229,7 @@ func (x *rig) member() Member {
 	require.NoError(x.t, err)
 	k, err := store.Of(x.r)
 	require.NoError(x.t, err)
-	return Member{Redealing: x.r, Place: 1, Threshold: 2, Suite: x.suite, Maker: x.machines[1].maker(), Machines: x.seats, Sharing: x.sharing, Kept: k, Clock: x.clock,
+	return Member{Redealing: x.r, Place: 1, Threshold: 2, Suite: x.suite, Maker: x.machines[1].maker(), Machines: x.seats, Sharing: sealedOf(x.sharing), Kept: k, Clock: x.clock,
 		Journal: func(act func(events []audit_event.AuditEvent, emit func(audit_event.Kind, []byte) error) error) error {
 			return act(x.log, func(kind audit_event.Kind, payload []byte) error {
 				if x.broken {
@@ -800,10 +812,10 @@ func TestMember_WhatItTakesNothingOf(t *testing.T) {
 	}{
 		"dealt by an offer whose key it does not hold": {x.deals(2, strange, strangeKey, nil), nil, ErrNotMine, "this machine offered no such key"},
 		"of a generation it has no record of yet": {good, func(m *Member) {
-			m.Sharing = func(keyID string) (keyshare.Commitments, bool) {
+			m.Sharing = sealedOf(func(keyID string) (keyshare.Commitments, bool) {
 				cm, ok := x.sharing(keyID)
 				return cm, ok && keyID == x.kids[0]
-			}
+			})
 		}, ErrNotYet, x.kids[1]},
 		"with no record of any generation":   {good, func(m *Member) { m.Sharing = nil }, ErrNotYet, x.kids[0]},
 		"that another machine signed":        {resigned(t, good, x.machines[3].key, func(map[string]any) {}), nil, nil, "does not verify"},
@@ -990,7 +1002,7 @@ func TestMember_ADealingIsHeldToItsDealersOpening(t *testing.T) {
 		x, m, two, _ := fresh(t)
 		opening := x.opens(two)
 		taken(t, m, opening)
-		m.Sharing = func(string) (keyshare.Commitments, bool) { return x.old[0], true }
+		m.Sharing = sealedOf(func(string) (keyshare.Commitments, bool) { return x.old[0], true })
 		// Whoever holds another record of the sentinel's than the dealer dealt
 		// by finds the dealer wrong: the record is the sentinel's, and one.
 		out, err := m.Dealt(two)
@@ -1000,9 +1012,41 @@ func TestMember_ADealingIsHeldToItsDealersOpening(t *testing.T) {
 		require.Equal(t, statement.Digest(opening), out.With, "the opening, which names no other sharing, is what the dealing is held to")
 		require.Len(t, x.faults(), 1)
 	})
+	// The sentinel dealt the second generation to the set this re-dealing
+	// deals to: a dealing of it shows its dealer wrong, by itself and the
+	// record — with the opening here or not, and whatever the opening says.
+	dealtHere := func(x *rig) func(string) (Sealed, bool) {
+		return func(keyID string) (Sealed, bool) {
+			s, ok := sealedOf(x.sharing)(keyID)
+			if keyID == x.kids[1] {
+				s.InForce = x.r.ID()
+			}
+			return s, ok
+		}
+	}
+	for name, opened := range map[string]bool{"the opening here": true, "the opening not come": false} {
+		t.Run("a dealing of a generation the sentinel dealt to the set this re-dealing deals to, "+name, func(t *testing.T) {
+			x, m, two, _ := fresh(t)
+			if opened {
+				taken(t, m, x.opens(two))
+			}
+			m.Sharing = dealtHere(x)
+			out, err := m.Dealt(two)
+			require.NoError(t, err)
+			require.ErrorContains(t, out.Fault, "custodian-2 deals "+x.kids[1]+" anew in a re-dealing to the set the sentinel dealt it to, which holds it already")
+			require.NotErrorIs(t, out.Fault, statement.ErrDealerFault)
+			require.Empty(t, out.With, "the dealing and the sentinel's record show it, and no other statement of the dealer's")
+			require.Len(t, x.faults(), 1)
+			// It comes again to the fault on the log, and to nothing more.
+			again, err := m.Dealt(two)
+			require.NoError(t, err)
+			require.Equal(t, out.Fault.Error(), again.Fault.Error())
+			require.Len(t, x.faults(), 1)
+		})
+	}
 	t.Run("the opening has not come, and the dealing names another sharing than the sentinel's record has", func(t *testing.T) {
 		x, m, two, _ := fresh(t)
-		m.Sharing = func(string) (keyshare.Commitments, bool) { return x.old[0], true }
+		m.Sharing = sealedOf(func(string) (keyshare.Commitments, bool) { return x.old[0], true })
 		_, err := m.Dealt(two)
 		require.ErrorIs(t, err, ErrNotYet)
 		require.ErrorContains(t, err, "the opening of the dealer in place 2 has not come")
@@ -1066,7 +1110,7 @@ func TestMember_ADealingIsHeldToItsDealersOpening(t *testing.T) {
 	t.Run("with no record of the sentinel's nothing of the generation is taken", func(t *testing.T) {
 		x, m, two, _, holds := anew(t)
 		taken(t, m, x.opens(two, holds))
-		m.Sharing = func(keyID string) (keyshare.Commitments, bool) { return x.sealed[keyID], keyID != x.kids[0] }
+		m.Sharing = sealedOf(func(keyID string) (keyshare.Commitments, bool) { return x.sealed[keyID], keyID != x.kids[0] })
 		_, err := m.Dealt(two)
 		require.ErrorIs(t, err, ErrNotYet)
 		require.ErrorContains(t, err, x.kids[0])

@@ -503,6 +503,39 @@ func TestDeal_WhoDealsAndWhen(t *testing.T) {
 	require.Len(t, only.Generations, 1)
 	require.Equal(t, x.kids[0], only.Generations[0].KeyID)
 	require.Len(t, behind.said(kept.Dealing), 2, "the opening, and the dealing of the generation it could deal")
+	// A generation the sentinel dealt to the set this re-dealing deals to is
+	// none of its own: nothing of it is dealt, nothing of it is left for
+	// later, and the other generation is dealt.
+	left := p[2].copy()
+	left.dealtTo = map[string]string{x.kids[1]: x.r.ID()}
+	ours, err := left.member().Deal(bids, x.kids)
+	require.NoError(t, err)
+	require.Len(t, ours, 1)
+	first, err := statement.ReadDealing(ours[0])
+	require.NoError(t, err)
+	require.Len(t, first.Generations, 1)
+	require.Equal(t, x.kids[0], first.Generations[0].KeyID)
+	// Started again it holds no offer, and asks for none: nothing of its own
+	// is left to deal.
+	none, err := left.member().Deal(nil, x.kids)
+	require.NoError(t, err)
+	require.Empty(t, none)
+	require.Len(t, left.said(kept.Dealing), 2, "the opening, and the dealing of the generation of its own")
+	// A generation the sentinel dealt to another set — by another re-dealing
+	// — is not the set this one deals to: what the rules have of it goes.
+	elsewhere := p[2].copy()
+	elsewhere.dealtTo = map[string]string{x.kids[1]: strings.Repeat("7", 64)}
+	both, err := elsewhere.member().Deal(bids, x.kids)
+	require.NoError(t, err)
+	var generations []string
+	for _, raw := range both {
+		d, err := statement.ReadDealing(raw)
+		require.NoError(t, err)
+		for _, g := range d.Generations {
+			generations = append(generations, g.KeyID)
+		}
+	}
+	require.Equal(t, x.kids, generations)
 	// And so with a share that is none of the sharing dealt anew: it is said
 	// each time, the other generation is dealt, and nothing is held against
 	// anybody.

@@ -58,7 +58,7 @@ type Replacing struct {
 	// that stand for it (Keeper.Lineage).
 	Holds   func() ([]statement.Holding, error)
 	Share   func(keyID, sharing string) (keyshare.Share, error)
-	Sealed  func(keyID string) (keyshare.Commitments, bool)
+	Sealed  func(keyID string) (replace.Sealed, bool)
 	Lineage func() ([][]statement.Seat, []string)
 	// Journal opens this machine's audit log for the time of act, and Clock
 	// is its clock. Rand is what a dealing draws from: the system's when

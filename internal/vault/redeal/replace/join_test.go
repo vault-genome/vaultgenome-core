@@ -53,8 +53,11 @@ type party struct {
 	earlier []statement.Redealing
 	// mute has the machine's signing key refuse to sign.
 	mute bool
-	// sharing stands in the place of the rig's record of the sharings.
+	// sharing stands in the place of the rig's record of the sharings, and
+	// dealtTo says of a generation the set the sentinel dealt it to, by the
+	// re-dealing that set came by, where it is not the policy's own.
 	sharing func(keyID string) (keyshare.Commitments, bool)
+	dealtTo map[string]string
 	// spoil has its way with what the machine deals, before it signs: keys
 	// are the keys the other members offered it, by place.
 	spoil func(gens []statement.GenerationDealing, keys map[uint32]escrow.PublicKey)
@@ -130,6 +133,13 @@ func (p *party) member() Member {
 	if p.sharing != nil {
 		sharing = p.sharing
 	}
+	read := sealedOf(sharing)
+	if p.dealtTo != nil {
+		read = func(keyID string) (Sealed, bool) {
+			cm, ok := sharing(keyID)
+			return Sealed{Commitments: cm, InForce: p.dealtTo[keyID]}, ok
+		}
+	}
 	// What the machine holds a checked share of, as its keeper has it: what
 	// the sentinel dealt it, until a re-dealing has put the generation in
 	// force for it; and what it keeps of the re-dealings before this one
@@ -192,7 +202,7 @@ func (p *party) member() Member {
 	if p.names != nil {
 		says = p.names
 	}
-	return Member{Redealing: x.r, Place: p.place, Threshold: 2, Suite: x.suite, Maker: maker, Machines: x.seats, Sharing: sharing, Held: holds, Holds: says, Rand: rand.Reader, Kept: k, Others: others, Earlier: earlier, Clock: x.clock,
+	return Member{Redealing: x.r, Place: p.place, Threshold: 2, Suite: x.suite, Maker: maker, Machines: x.seats, Sharing: read, Held: holds, Holds: says, Rand: rand.Reader, Kept: k, Others: others, Earlier: earlier, Clock: x.clock,
 		Journal: func(act func(events []audit_event.AuditEvent, emit func(audit_event.Kind, []byte) error) error) error {
 			return act(p.log, func(kind audit_event.Kind, payload []byte) error {
 				if p.broken || kind == p.refuses {
@@ -754,14 +764,14 @@ func TestJoin_WhatItCannotJoinNow(t *testing.T) {
 		shares int
 	}{
 		"a generation it has no record of any more": {1, func(t *testing.T, w world, m *Member) {
-			m.Sharing = func(keyID string) (keyshare.Commitments, bool) {
+			m.Sharing = sealedOf(func(keyID string) (keyshare.Commitments, bool) {
 				cm, ok := w.x.sharing(keyID)
 				return cm, ok && keyID == w.x.kids[0]
-			}
+			})
 		}, ErrNotYet, "", 1},
 		"no record of any generation": {1, func(t *testing.T, w world, m *Member) { m.Sharing = nil }, ErrNotYet, "", 0},
 		"another record of the sentinel's than the dealings name, before the openings came": {1, func(t *testing.T, w world, m *Member) {
-			m.Sharing = func(string) (keyshare.Commitments, bool) { return w.x.old[1], true }
+			m.Sharing = sealedOf(func(string) (keyshare.Commitments, bool) { return w.x.old[1], true })
 		}, ErrNotYet, "the opening of the dealer in place 2 has not come", 0},
 		"the key it offered a dealer is destroyed": {1, func(t *testing.T, w world, m *Member) {
 			require.NoError(t, m.Kept.Spend(3, tag(t, w, 3), kept.WhyOver, w.x.clock.Now()))
@@ -837,7 +847,7 @@ func TestJoin_WhatItCannotJoinNow(t *testing.T) {
 	two, three := zp[2].deal(zp, 0, 1), zp[3].deal(zp, 0, 1)
 	zp[1].takes(two, three, z.opens(two), z.opens(three))
 	other := zp[1].member()
-	other.Sharing = func(string) (keyshare.Commitments, bool) { return z.old[1], true }
+	other.Sharing = sealedOf(func(string) (keyshare.Commitments, bool) { return z.old[1], true })
 	_, err := other.Join()
 	require.ErrorContains(t, err, "the dealing of "+z.kids[0]+" by custodian-2 names the sharing")
 	require.NotErrorIs(t, err, ErrNotYet)

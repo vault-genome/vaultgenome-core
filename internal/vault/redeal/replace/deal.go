@@ -391,11 +391,13 @@ func plan(gens []statement.GenerationDealing, opening []byte) ([][2]int, error) 
 // the sharing the sentinel dealt, at once; one its opening names, from the
 // newest sharing that every dealer holds a share of, once the opening of
 // every dealer is here — whether that sharing is in force for this machine
-// or not. It returns the dealings it made now, each kept with the
+// or not. A generation the sentinel dealt to the set this re-dealing deals
+// to it does not deal, and asks no offer for: that set holds it already
+// (replaces.go). It returns the dealings it made now, each kept with the
 // sub-shares this machine dealt itself and on the log; the caller sends
 // each to every other member. There are none when every key named is dealt
-// already — a share is dealt once in a re-dealing —, and then no offers
-// are needed either.
+// already — a share is dealt once in a re-dealing — or is none of its own,
+// and then no offers are needed either.
 //
 // It deals only in a re-dealing it has opened (ErrUnopened). With a fault
 // on its record of the re-dealing it does nothing, and says ErrStopped;
@@ -439,6 +441,12 @@ func (m Member) Deal(bids []Bid, keyIDs []string) ([][]byte, error) {
 			return nil, fmt.Errorf("replace: %q names no genome key", keyID)
 		}
 		if h.Seen[rank].Dealt[keyID] || slices.ContainsFunc(todo, func(t named) bool { return t.keyID == keyID }) {
+			continue
+		}
+		// A generation the sentinel dealt to the set this re-dealing deals to
+		// is none of its own (replaces.go): nothing is dealt of it, and no
+		// offer is asked for it.
+		if s, held := m.Sharing(keyID); held && s.InForce == m.Redealing.ID() {
 			continue
 		}
 		todo = append(todo, named{n, keyID})

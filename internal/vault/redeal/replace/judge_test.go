@@ -204,10 +204,10 @@ func TestAccused_WhatShowsNothing(t *testing.T) {
 		"another dealing than the one the accusation is of": {other, accusation, nil, "of another dealing than the one shown with it"},
 		"a key that is not the one of the accuser's offer":  {dealing, anotherKey, nil, "is not the key of the accuser's offer"},
 		"a sharing this machine has no record of": {dealing, accusation, func(m *Member) {
-			m.Sharing = func(string) (keyshare.Commitments, bool) { return nil, false }
+			m.Sharing = sealedOf(func(string) (keyshare.Commitments, bool) { return nil, false })
 		}, "does not hold the commitments"},
 		"a record of another sharing of that key": {dealing, accusation, func(m *Member) {
-			m.Sharing = func(string) (keyshare.Commitments, bool) { return x.old[1], true }
+			m.Sharing = sealedOf(func(string) (keyshare.Commitments, bool) { return x.old[1], true })
 		}, "does not hold the commitments"},
 		"no record of the sharings at all":       {dealing, accusation, func(m *Member) { m.Sharing = nil }, "does not hold the commitments"},
 		"an accusation that is not its member's": {dealing, unsigned(accusation), nil, "signature"},

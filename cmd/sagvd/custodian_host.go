@@ -29,6 +29,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/hearing"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/kept"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/replace"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
 )
 
@@ -249,7 +250,7 @@ func (h *custodianHost) redeal() error {
 		Chip: kc.Chip, ChipKind: kc.ChipKind, Store: h.kept,
 		Holds:   func() ([]statement.Holding, error) { return keeper().Holdings() },
 		Share:   func(keyID, sharing string) (keyshare.Share, error) { return keeper().ShareOf(keyID, sharing) },
-		Sealed:  func(keyID string) (keyshare.Commitments, bool) { return keeper().Sealed(keyID) },
+		Sealed:  func(keyID string) (replace.Sealed, bool) { return keeper().Sealed(keyID) },
 		Lineage: func() ([][]statement.Seat, []string) { return keeper().Lineage() },
 		// What a round puts on the log it puts there when nothing else has
 		// the log: a failover holds it for as long as it is carried out.

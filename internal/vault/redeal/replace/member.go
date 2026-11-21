@@ -108,12 +108,14 @@ type Member struct {
 	// Machines gives, for a place of the new set, what the statements of
 	// the machine there are held to and the KEM suite of its escrow key.
 	Machines func(place uint32) (statement.Check, kms.Suite, bool)
-	// Sharing gives the commitments of the sharing the sentinel dealt of a
-	// genome key, when this machine holds them: from the seal record of
-	// the key's generation, held to the sentinel's key and its chip as the
-	// policy names them. It is one sharing for every reader, and what a
-	// re-dealing deals anew of a generation that no opening names.
-	Sharing func(keyID string) (keyshare.Commitments, bool)
+	// Sharing gives what the sentinel's record of a genome key's generation
+	// says, when this machine holds it: the commitments of the sharing the
+	// sentinel dealt, and the set it dealt it to. The record is held to the
+	// sentinel's key and its chip as the policy names them. It is one
+	// sharing for every reader, and what a re-dealing deals anew of a
+	// generation that no opening names — unless the set it was dealt to is
+	// the one the re-dealing deals to (replaces.go).
+	Sharing func(keyID string) (Sealed, bool)
 	// Holds gives the sharings this machine holds a checked share of, for
 	// every generation of which it holds a share of a sharing that a
 	// re-dealing made: the one in force for it, and those it has joined in
@@ -310,6 +312,17 @@ func (m Member) Dealt(raw []byte) (Outcome, error) {
 		if errors.Is(err, statement.ErrDealerFault) {
 			out.Fault, out.With = err, s.Digest
 			return out, m.fault(out, raw, nil)
+		}
+	}
+	// A generation the sentinel dealt to the set this re-dealing deals to is
+	// none of its own to deal (replaces.go): the dealing and the sentinel's
+	// record show the dealer wrong by themselves, whatever else it says.
+	if m.Sharing != nil {
+		for _, g := range d.Generations {
+			if s, held := m.Sharing(g.KeyID); held && s.InForce == m.Redealing.ID() {
+				out.Fault = fmt.Errorf("replace: %s deals %s anew in a re-dealing to the set the sentinel dealt it to, which holds it already", m.Redealing.To[place-1].ID, g.KeyID)
+				return out, m.fault(out, raw, nil)
+			}
 		}
 	}
 	_, offered, _ := d.Offer(m.Place)

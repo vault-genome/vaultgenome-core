@@ -55,7 +55,7 @@ func TestKeeper_GivesItsShareOfTheSharingInForce(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if cm, ok := of.Sealed(gen1.KeyID); !ok || cm.ID() != gen1.Custody.Commitments.ID() {
+		if s, ok := of.Sealed(gen1.KeyID); !ok || s.Commitments.ID() != gen1.Custody.Commitments.ID() || s.InForce != gen1.Custody.InForce {
 			t.Fatalf("%s: the sharing the sentinel dealt of generation 1: %v", name, ok)
 		}
 		if _, ok := of.Sealed("genome-000000000009-g9-000000000000"); ok {
@@ -90,7 +90,7 @@ func TestKeeper_GivesItsShareOfTheSharingInForce(t *testing.T) {
 		t.Fatalf("the generations custodian two holds after the re-dealing: %v, %v", held, err)
 	}
 	// What the sentinel dealt of it is what it was.
-	if cm, ok := k.Sealed(gen0.KeyID); !ok || cm.ID() != gen0.Custody.Commitments.ID() {
+	if s, ok := k.Sealed(gen0.KeyID); !ok || s.Commitments.ID() != gen0.Custody.Commitments.ID() || s.InForce != gen0.Custody.InForce {
 		t.Fatalf("the sharing the sentinel dealt of generation 0, after the re-dealing: %v", ok)
 	}
 	// What it holds by sharings that re-dealings made is generation 0, by

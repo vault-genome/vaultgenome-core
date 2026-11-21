@@ -50,6 +50,31 @@ import (
 // A generation of which the dealers hold no sharing in common is not dealt
 // anew here. It stays with those who hold it, by the sharings they hold it
 // by, and nobody is at fault.
+//
+// And a re-dealing deals nothing of a generation the sentinel dealt to the
+// set it deals to. The sentinel's record says which set it dealt each
+// generation to (sentinel.Custody.InForce): the one the policy names, or
+// the one a re-dealing left, by that re-dealing's ID. A generation dealt to
+// the set this re-dealing leaves is that set's already — every member
+// holds its share of the sentinel's sharing, the machine that came in
+// among them —, and to deal it anew would only put another sharing in
+// place of the one the record names. So a dealer deals nothing of it, and
+// a dealing of it shows its dealer wrong to whoever holds the record. That
+// too is a function of the sentinel's record and the re-dealing, the same
+// for every member whatever reached it first: the rounds of a re-dealing go
+// on after it stands, and a generation the sentinel deals meanwhile is
+// dealt anew in it, or not, by what the record says, not by when it came.
+
+// Sealed is what a re-dealing reads of the sentinel's record of a
+// generation: the commitments of the sharing the sentinel dealt, and the
+// set it dealt it to — by the ID of the re-dealing that set came to be in
+// force by, none for the custodians the policy names. A dealer leaves a
+// generation dealt to the set its re-dealing deals to out of what it deals
+// (Deal), and a member finds the dealer of one wrong (Dealt).
+type Sealed struct {
+	Commitments keyshare.Commitments
+	InForce     string
+}
 
 // opened is the opening of a dealer as this machine keeps it.
 type opened struct {
@@ -81,8 +106,8 @@ func (m Member) openings() (map[uint32]opened, error) {
 // none.
 func (m Member) sealed(keyID string) (keyshare.Commitments, error) {
 	if m.Sharing != nil {
-		if cm, held := m.Sharing(keyID); held {
-			return cm, nil
+		if s, held := m.Sharing(keyID); held {
+			return s.Commitments, nil
 		}
 	}
 	return nil, fmt.Errorf("%w: %s", ErrNotYet, keyID)
@@ -96,8 +121,8 @@ func (m Member) sealed(keyID string) (keyshare.Commitments, error) {
 // same in whichever opening they are found.
 func (m Member) sharing(openings map[uint32]opened, keyID, id string) (keyshare.Commitments, bool) {
 	if m.Sharing != nil {
-		if cm, held := m.Sharing(keyID); held && cm.ID() == id {
-			return cm, true
+		if s, held := m.Sharing(keyID); held && s.Commitments.ID() == id {
+			return s.Commitments, true
 		}
 	}
 	for _, o := range openings {
@@ -170,7 +195,9 @@ func (m Member) base(openings map[uint32]opened, keyID string) (keyshare.Commitm
 //     ErrNotYet: it is the opening that says whether the dealer holds it.
 //
 // Without the sentinel's record of the key nothing of it is taken:
-// ErrNotYet.
+// ErrNotYet. (A dealing of a key the sentinel dealt to the set this
+// re-dealing deals to does not come here: it shows its dealer wrong when it
+// comes, in Dealt.)
 func (m Member) anew(openings map[uint32]opened, dealer uint32, keyID, named string) (cm keyshare.Commitments, wrong, err error) {
 	sealed, err := m.sealed(keyID)
 	if err != nil {

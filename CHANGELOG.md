@@ -400,6 +400,20 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **A re-dealing deals nothing of a generation the sentinel dealt to the
+  set it deals to** (ADR 0042, decision 8; step 11;
+  `internal/vault/redeal/replace`, `internal/vault/failover`). The rounds
+  of a re-dealing go on after it stands, and they dealt anew a generation
+  the sentinel had dealt to the set the re-dealing left — which every
+  member held by the sentinel's sharing already —, put another sharing in
+  its place and destroyed the one the record names. Now the sentinel's
+  record decides (`in_force`): a dealer leaves such a generation out and
+  asks no key for it, and a member dealt it finds the dealer wrong, by the
+  dealing and the record alone. Tests: two generations the sentinel deals
+  to the set a replacement left, each taken first by another machine while
+  the rounds go on, with nothing re-dealt, destroyed or held against
+  anyone (it failed before the change); the dealer's and the member's
+  acts. Four rules of the code have each a break that a test catches.
 - **A custodian takes its rounds in the re-dealings of its set by itself**
   (ADR 0042, decision 8; step 11; `cmd/sagvd`). After each pass of its
   keeper — never beside one — and while the operator's stop does not

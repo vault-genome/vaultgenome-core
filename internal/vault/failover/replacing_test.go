@@ -555,7 +555,7 @@ func TestReplacing_TheMachinesReplaceACustodianThatIsLost(t *testing.T) {
 	member, err := one.rs.c.member(r, nil)
 	must(t, err)
 	for _, g := range gens {
-		if cm, ok := member.Sharing(g.KeyID); !ok || cm.ID() != g.Custody.Commitments.ID() {
+		if s, ok := member.Sharing(g.KeyID); !ok || s.Commitments.ID() != g.Custody.Commitments.ID() || s.InForce != g.Custody.InForce {
 			t.Fatalf("the sharing of generation %d that the re-dealing replaces, after it: %v", g.Generation, ok)
 		}
 		// What the sentinel dealt is the sharing replaced: the machine holds
@@ -664,6 +664,89 @@ func TestReplacing_AGenerationDealtToTheOldSetIsDealtAnew(t *testing.T) {
 	if _, err := keyshare.Combine([]keyshare.Share{a, b}, cm); err != nil {
 		t.Fatalf("the new shares of generation 1: %v", err)
 	}
+	_ = results
+}
+
+// What the sentinel deals to the set a re-dealing left is that set's
+// already: no machine deals it anew in the re-dealing, whatever reaches
+// whom first. The rounds of a re-dealing go on after it stands, and deal
+// anew what the sentinel deals to the set as it was (above); of a
+// generation the sentinel dealt to the set in force they deal nothing —
+// every member holds it by the sentinel's sharing, nothing of it is
+// destroyed, and nobody is at fault. Generation 1 is taken by the two that
+// stay, who take their rounds before the machine that came in has its
+// share; generation 2 is taken by the machine that came in first.
+func TestReplacing_AGenerationDealtToTheNewSetIsNotDealtAnew(t *testing.T) {
+	x := newReplacingRig(t, 1)
+	x.lineages = lineagesAt(x.carrier)
+	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
+	ks := []*Keeper{one.keeper, two.keeper, three.keeper}
+	tend(t, ks...)
+	results := x.sentinel(context.Background())
+	gen0 := x.next(ks, 1, "weights v1")
+	tend(t, ks...)
+	delete(x.carrier, three.named.Endpoint)
+	r, err := x.pol.Replacement(x.pol.Set(), 3, 1)
+	must(t, err)
+	in := x.wire(x.reserve[0], 3, nil)
+	set := []*replacer{one, two, in}
+	x.replaced(r, set, gen0.KeyID)
+	tend(t, one.keeper, two.keeper, in.keeper)
+	x.inForceAt(r)
+	// What each machine has recorded of re-dealt and destroyed shares once
+	// the replacement stands: no more of either comes.
+	type kinds struct{ redealt, destroyed int }
+	of := func(m *replacer) kinds {
+		k := kindsOf(m.c)
+		return kinds{k[audit_event.KindKeySharesRedealt], k[audit_event.KindKeyShareDestroyed]}
+	}
+	stood := map[*replacer]kinds{}
+	for _, m := range set {
+		stood[m] = of(m)
+	}
+	rounds := func(ms ...*replacer) {
+		for _, m := range ms {
+			x.round(m, r)
+		}
+	}
+	held := func(rec sentinel.SealRecord) {
+		t.Helper()
+		x.dealtTo(rec, set)
+		for _, m := range set {
+			if got := of(m); got != stood[m] {
+				t.Fatalf("%s, after generation %d was dealt to the set in force: %d records of shares re-dealt and %d of shares destroyed, %d and %d when the replacement stood",
+					m.c.kid, rec.Generation, got.redealt, got.destroyed, stood[m].redealt, stood[m].destroyed)
+			}
+		}
+	}
+
+	// Generation 1: the two that stay take it, and take three rounds each
+	// before the machine that came in takes its share; then all three take
+	// their rounds.
+	gen1 := x.next([]*Keeper{one.keeper, two.keeper, in.keeper}, 2, "weights v2")
+	if gen1.Custody.InForce != r.ID() {
+		t.Fatalf("generation 1 is dealt to the set by %q, not to the set the replacement left", gen1.Custody.InForce)
+	}
+	tend(t, one.keeper, two.keeper)
+	for i := 0; i < 3; i++ {
+		rounds(one, two)
+	}
+	for i := 0; i < 3; i++ {
+		rounds(in, one, two)
+	}
+	held(gen1)
+
+	// Generation 2: the machine that came in takes it, and its rounds come
+	// first.
+	gen2 := x.next([]*Keeper{one.keeper, two.keeper, in.keeper}, 3, "weights v3")
+	tend(t, in.keeper)
+	for i := 0; i < 3; i++ {
+		rounds(in)
+	}
+	for i := 0; i < 3; i++ {
+		rounds(one, two, in)
+	}
+	held(gen2)
 	_ = results
 }
 

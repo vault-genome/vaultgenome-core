@@ -735,6 +735,20 @@ published work this record names where it uses it.
    the limits). A dealer deals what it can, generation by generation,
    and says of the rest why not.
 
+   A re-dealing deals nothing of a generation the sentinel dealt to the
+   set it deals to. The sentinel's record names the set it dealt each
+   generation to (`in_force`): the policy's own, or the set a re-dealing
+   left, by that re-dealing's ID. A generation dealt to the set this
+   re-dealing leaves is that set's already — every member holds its
+   share of the sentinel's sharing, the machine that came in among
+   them —, and to deal it anew would only put another sharing in the
+   place of the one the record names, and destroy that one. The rounds
+   of a re-dealing go on after it stands, to deal anew what the sentinel
+   deals to the set as it was until it hears of the new one; so it is
+   the record, and not what reached whom first, that says whether a
+   generation the sentinel deals meanwhile is dealt anew. A dealer deals
+   nothing of such a generation and asks no key for it.
+
    A member takes a dealing by the opening of its own dealer, and waits
    for no other. Of a generation the opening names, the dealing deals
    one of the sharings named, by the commitments the opening carries; of
@@ -748,16 +762,20 @@ published work this record names where it uses it.
    two statements came first; the opening does not name the generation,
    and the dealing names another sharing than the sentinel's record has;
    or the opening names, and the dealing deals, a sharing of another key
-   than the one the sentinel sealed. Until a dealer's opening is here, a
-   dealing of that dealer which names anything but the sentinel's
-   sharing is not taken, and shows nothing. A generation is joined when
-   every dealer has dealt it from one sharing. What two dealers deal
-   from different sharings, each from one its own opening names, is
-   joined into nothing and keeps nothing else from being joined; no
-   reader can say from it which of them is wrong, and none is recorded.
-   The dealing of another re-dealing of the same set, which arrives
-   after one of them stands, names the sharing they both deal anew and
-   is nobody's fault.
+   than the one the sentinel sealed. And a dealer is on the record as
+   wrong for a generation its dealing deals that the sentinel's record
+   names as dealt to the set the re-dealing deals to, whatever sharing
+   the dealing names and whether its opening is here or not: the dealing
+   and the record show it, and nothing else. Until a dealer's opening is
+   here, a dealing of that dealer which names anything but the
+   sentinel's sharing is not taken, and shows nothing. A generation is
+   joined when every dealer has dealt it from one sharing. What two
+   dealers deal from different sharings, each from one its own opening
+   names, is joined into nothing and keeps nothing else from being
+   joined; no reader can say from it which of them is wrong, and none is
+   recorded. The dealing of another re-dealing of the same set, which
+   arrives after one of them stands, names the sharing they both deal
+   anew and is nobody's fault.
 
    When a generation comes in force in a re-dealing, a member destroys
    what it keeps of that generation in the re-dealings before this one:
@@ -1858,7 +1876,15 @@ released by two signatures, the restore EXACT — needs nothing else.
     custodians lost one after another, each as soon as every member
     holds its share, with the replacement before still going on between
     the two that remain. No symbolic model has it, and no walk over
-    every order of every statement.
+    every order of every statement. And that a re-dealing deals nothing
+    of a generation the sentinel dealt to the set it deals to, the same
+    for every member whatever reached it first: the evidence is the tests
+    of the acts — the dealer's, which deals the rest and asks no key for
+    it, and the member's, which finds such a dealing's dealer wrong with
+    the opening here and not — and of the machines: two generations the
+    sentinel deals to the set a replacement left, each taken first by
+    another machine while the rounds go on, and nothing re-dealt,
+    destroyed or held against anyone.
 
 ## References
 
