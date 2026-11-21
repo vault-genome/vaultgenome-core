@@ -400,6 +400,28 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **The lineage of a set in force** (ADR 0042, decision 9; step 11;
+  `internal/vault/redeal/replace`). When a custodian is replaced nobody
+  signs a new policy: what says that the set changed is the re-dealing
+  that stands. A `Lineage` is the re-dealings that have come to stand
+  since the policy, each with the acceptances of its openings by every
+  member of its new set (`Member.Standing` gives a machine's step of
+  it). `Named.Set` holds a lineage to the policy as whoever was no part
+  of its re-dealings does — the standby that is given a share, the
+  sentinel that deals the next generation, a custodian that was no
+  member — and returns the set it ends in: each re-dealing is under this
+  policy and of the set the one before it left, changes one place and no
+  more, brings in the machine the policy's reserve has at its rank, the
+  reserve gone through in the operator's order, and stands on the
+  acceptances of every member, each under the key and the TEE the
+  policy names for that machine. `Named.Sharing` holds the certificate
+  of a generation's new sharing (`Member.Certificate`) to the lineage
+  and to the sharing in force before it: the new one is of the same
+  key, or it is none. A renewal — every custodian deals, the set stays —
+  is a step that changes no place and takes no machine of the reserve;
+  it runs in the tests by the acts that run a replacement, and any two
+  of the renewed shares give each key. Thirty rules of the code have each
+  a break that a test catches. Nothing calls these acts yet.
 - **The share a replacement replaces is destroyed when its generation is
   in force, and one replacement follows another** (ADR 0042, decision 8,
   *More than one re-dealing of a set* and *What it gives*; step 11;
