@@ -838,10 +838,14 @@ published work this record names where it uses it.
    report with the rest of the word.
 
    A custodian holds a dealing of the sentinel's to the sets of its own
-   lineage, as its own log has them: the set in force for it, and those
-   before it. What was dealt to a set before it changed is its
-   custodians' still, and is dealt anew by the re-dealing. The machine
-   that came in keeps shares in the place the re-dealing gives it. Of a
+   lineage: the set in force for it and those before it, as its own log
+   has them, and — for a machine that came into a set a re-dealing left —
+   the sets of the lineage it was shown when it came in, which its keeper
+   holds to the policy again, as anybody does, and to the set the first
+   re-dealing on its own log deals anew. What was dealt to a set before
+   it changed is its custodians' still, and is dealt anew by the
+   re-dealing. The machine that came in keeps shares in the place the
+   re-dealing gives it. Of a
    generation dealt to the set as it was before, the share of that place
    lies at a key of the machine it replaced: that is none of its own to
    take and nobody's fault, and the generation comes to it by the

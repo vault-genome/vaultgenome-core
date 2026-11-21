@@ -8,6 +8,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -136,6 +137,13 @@ type KeeperConfig struct {
 	// re-dealing left in force are held to.
 	Place    uint32
 	Machines MachineVerifiers
+	// Shown gives the lineage this machine was shown when it came into its
+	// set, as it keeps it (kept.Store.Lineage, which Replacements.Learn
+	// fills): how the set it came into came to be, by re-dealings it was no
+	// member of. It returns nil when none is kept, and so does a nil Shown:
+	// the machine is a custodian the policy names, or came into the
+	// policy's own set.
+	Shown func() ([]byte, error)
 	// Redealt is where this custodian keeps the shares re-dealings made
 	// for it: what it holds of a generation whose new shares a re-dealing
 	// has put in force. Without it the custodian's word names no such
@@ -297,8 +305,10 @@ type inForce struct {
 	custodians []Custodian
 	verifiers  CustodianVerifiers
 	// by is the re-dealing by which the set came to be in force for this
-	// machine: none, of the policy's own.
-	by string
+	// machine — none, of the policy's own —, and from the set it dealt
+	// anew.
+	by   string
+	from []statement.Seat
 }
 
 // redealtShare is one generation whose new shares a re-dealing has put in
@@ -342,6 +352,12 @@ type Keeper struct {
 	// and not known to be carried out, by re-dealing and genome key, with
 	// the time on the record.
 	unkept map[[2]string]time.Time
+	// shown are the sets of the lineage this machine was shown, oldest
+	// first: between the policy's and the one it came into, which it was no
+	// member of (KeeperConfig.Shown). shownSum is the digest of what they
+	// were read from: they are read again when that changes.
+	shown    []inForce
+	shownSum [32]byte
 
 	// nextAsk is when the standby may be asked again, by this custodian's
 	// clock, and waiting why nothing that is due was destroyed: said once.
@@ -443,7 +459,63 @@ func NewKeeper(cfg KeeperConfig) (*Keeper, error) {
 	if err := cfg.Journal(k.readOn); err != nil {
 		return nil, err
 	}
+	if err := k.readShown(); err != nil {
+		return nil, err
+	}
 	return k, nil
+}
+
+// readShown reads the lineage this machine was shown when it came into its
+// set (KeeperConfig.Shown), when what is kept has changed since it was last
+// read, and holds it to the policy as whoever is given a lineage does
+// (Policy.Named): every re-dealing of the set the one before it left, on
+// the word of the members of its new set. The sets it shows are those of
+// this machine's lineage before the one it came into, and the first
+// re-dealing that stands for this machine on its own log deals anew the set
+// it ends in. A lineage that does not hold, or that ends in another set,
+// is no part of this machine's: an error, and the keeper goes by none.
+func (k *Keeper) readShown() error {
+	if k.cfg.Shown == nil {
+		return nil
+	}
+	raw, err := k.cfg.Shown()
+	if err != nil {
+		return fmt.Errorf("failover: the lineage this machine keeps as shown to it: %w", err)
+	}
+	if raw == nil {
+		if k.shown != nil {
+			return errors.New("failover: the lineage this machine kept as shown to it is no longer kept")
+		}
+		return nil
+	}
+	sum := sha256.Sum256(raw)
+	if k.shown != nil && sum == k.shownSum {
+		return nil
+	}
+	var l replace.Lineage
+	if err := json.Unmarshal(raw, &l); err != nil {
+		return fmt.Errorf("failover: the lineage this machine keeps as shown to it: %w", err)
+	}
+	p := k.cfg.Policy
+	end, err := p.Named(k.cfg.Machines).Set(l)
+	if err != nil {
+		return fmt.Errorf("failover: the lineage this machine keeps as shown to it: %w", err)
+	}
+	if len(k.sets) > 1 && !slices.Equal(k.sets[1].from, end) {
+		return errors.New("failover: the lineage this machine keeps as shown to it ends in another set than the one the first re-dealing that stands for it deals anew")
+	}
+	// Each set it shows has been held to the policy by then, machine by
+	// machine: each is one the policy names, with a verifier given for it.
+	shown := make([]inForce, 0, len(l.Steps))
+	for _, s := range l.Steps {
+		set, err := p.InForce(s.Redealing.To)
+		if err != nil {
+			return err
+		}
+		shown = append(shown, inForce{custodians: set, verifiers: k.cfg.Machines.In(set), by: s.Redealing.ID(), from: s.Redealing.From})
+	}
+	k.shown, k.shownSum = shown, sum
+	return nil
 }
 
 // readOn takes into what the keeper knows every event of this custodian's
@@ -538,7 +610,7 @@ func (k *Keeper) readBack(e audit_event.AuditEvent) error {
 			if len(verifiers) != len(set) {
 				return fmt.Errorf("failover: audit event %s has a re-dealing stand for this machine, and its keeper was given no verifier for the TEE of every machine of the set it deals to", e.EventID)
 			}
-			k.sets = append(k.sets, inForce{custodians: set, verifiers: verifiers, by: p.Redealing})
+			k.sets = append(k.sets, inForce{custodians: set, verifiers: verifiers, by: p.Redealing, from: p.From})
 		}
 		for _, g := range p.Generations {
 			k.redealt[g.KeyID] = redealtShare{generation: g.Generation, sharing: g.NewSharing, redealing: p.Redealing}
@@ -626,6 +698,9 @@ func (k *Keeper) Tend(ctx context.Context) error {
 	if err := k.reread(); err != nil {
 		return err
 	}
+	if err := k.readShown(); err != nil {
+		return err
+	}
 	if err := k.record(k.unfinished(k.now())); err != nil {
 		return err
 	}
@@ -659,8 +734,11 @@ func (k *Keeper) Tend(ctx context.Context) error {
 		case errors.Is(err, errAnothers):
 			// Dealt to the set as it was before this machine came in: the share
 			// of its place is at a key of the machine it replaced. The
-			// generation comes to it by the re-dealing, or not at all.
+			// generation comes to it by the re-dealing, or not at all. Nobody
+			// is at fault: what was taken for a fault before this machine was
+			// shown how its set came to be, its word says no more.
 			k.others[rec.KeyID] = true
+			delete(k.faulted, rec.KeyID)
 			continue
 		case err != nil:
 			reason := bounded(err.Error())
@@ -1097,7 +1175,8 @@ var errAnothers = errors.New("the share of this machine's place was dealt to the
 // its custodians' still —, in an envelope a key of this custodian's opens,
 // and valid against the record's commitments. It returns the tag of the
 // key the share was dealt to. A dealing to none of those sets is refused
-// for what it has against the set in force.
+// for what it has against the set in force. The sets of the lineage are
+// the policy's, those this machine was shown, and those of its own log.
 func (k *Keeper) take(rec sentinel.SealRecord) (string, error) {
 	doc, err := sentinel.CheckShares(k.cfg.Outbox, rec)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -1106,9 +1185,10 @@ func (k *Keeper) take(rec sentinel.SealRecord) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	lineage := append(append([]inForce{k.sets[0]}, k.shown...), k.sets[1:]...)
 	var refused error
-	for i := len(k.sets) - 1; i >= 0; i-- {
-		set := k.sets[i]
+	for i := len(lineage) - 1; i >= 0; i-- {
+		set := lineage[i]
 		if i == 0 {
 			set.verifiers = k.cfg.Verifiers
 		}

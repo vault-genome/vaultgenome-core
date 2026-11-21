@@ -375,6 +375,132 @@ func TestReplacing_TheSetsALineageShows(t *testing.T) {
 	}
 }
 
+// The machine that comes into a set an earlier re-dealing left holds the
+// sentinel's dealings to that set to the lineage it was shown. What was
+// dealt to that set before it came in had the share of its place go to the
+// machine it replaces: nobody's fault, and no share for it to take. Before
+// it was shown how its set came to be, such a dealing is to no set of its
+// lineage, and its word reports a fault; once it is shown, no more. And a
+// lineage it keeps that does not hold, or that ends in another set than the
+// one the re-dealing it came in by deals anew, is said, and goes for
+// nothing.
+func TestKeeper_AMachineThatComesInLaterHoldsDealingsToTheSetsItWasShown(t *testing.T) {
+	x := newReplacingRig(t, 2)
+	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
+	ks := []*Keeper{one.keeper, two.keeper, three.keeper}
+	tend(t, ks...)
+	first, stop := context.WithCancel(context.Background())
+	results := x.sentinel(first)
+	gen0 := x.next(ks, 1, "weights v1")
+	tend(t, ks...)
+
+	// Custodian three is lost, and the first machine of the reserve takes
+	// its place.
+	delete(x.carrier, three.named.Endpoint)
+	r1, err := x.pol.Replacement(x.pol.Set(), 3, 1)
+	must(t, err)
+	in1 := x.wire(x.reserve[0], 3, nil)
+	x.replaced(r1, []*replacer{one, two, in1}, gen0.KeyID)
+
+	// The sentinel deals the next generation to the set the replacement
+	// left: the machine that came in, in place three.
+	stop()
+	<-results
+	x.dealing = func(c *sentinel.CustodyConfig) {
+		m := x.pol.Custody.Reserve[0]
+		standing, err := m.EscrowKey()
+		must(t, err)
+		c.Custodians[2] = sentinel.CustodianConfig{Custodian: m.SigningKeyID, Key: m.SigningKey(), Standing: standing, Endpoint: m.Endpoint,
+			Verifier: x.machines[m.SigningKeyID], Measurements: m.Measurements}
+	}
+	results = x.sentinel(context.Background())
+	gen1 := x.next([]*Keeper{one.keeper, two.keeper, in1.keeper}, 2, "weights v2")
+	tend(t, one.keeper, two.keeper, in1.keeper)
+	for _, m := range []*replacer{one, two, in1} {
+		if w := wordOf(t, m.keeper.Word()); !slices.ContainsFunc(w.Held, func(h sentinel.HeldShare) bool { return h.KeyID == gen1.KeyID }) || len(w.Faults) != 0 {
+			t.Fatalf("%s after a generation dealt to the set the replacement left: holds %+v, faults %+v", m.c.kid, w.Held, w.Faults)
+		}
+	}
+
+	// Custodian one is lost, and the second machine of the reserve is to take
+	// its place. Before it is shown how the set came to be, generation 1 was
+	// dealt to no set it knows of: it reports a fault on it.
+	in2 := x.wire(x.reserve[1], 1, nil)
+	tend(t, in2.keeper)
+	if w := wordOf(t, in2.keeper.Word()); len(w.Faults) != 1 || w.Faults[0].Generation != gen1.Generation {
+		t.Fatalf("the machine that comes in, before it is shown its set: faults %+v", w.Faults)
+	}
+	// It is shown the lineage, as it keeps what it is shown: generation 1
+	// went to the set it was shown, the share of place one to custodian
+	// one's key. Nobody's fault, and nothing of it to take.
+	whole, err := two.rs.Lineage()
+	must(t, err)
+	must(t, in2.store.PutLineage(whole))
+	tend(t, in2.keeper)
+	if w := wordOf(t, in2.keeper.Word()); len(w.Faults) != 0 || len(w.Held) != 0 {
+		t.Fatalf("the machine that comes in, shown its set: holds %+v, faults %+v", w.Held, w.Faults)
+	}
+	if got := kindsOf(in2.c); got[audit_event.KindKeyShareHeld] != 0 {
+		t.Fatalf("the machine that comes in took a share of a place that was another machine's: %v", got)
+	}
+
+	// The second replacement stands for it. Now a lineage it keeps that
+	// ends in another set than the one that replacement deals anew — the
+	// policy's own, of no re-dealing — is said at its keeper's next pass,
+	// and so is one whose re-dealing does not hold.
+	delete(x.carrier, one.named.Endpoint)
+	r2, err := x.pol.Replacement(r1.To, 1, 2)
+	must(t, err)
+	x.replaced(r2, []*replacer{two, in1, in2}, gen0.KeyID, gen1.KeyID)
+	var l replace.Lineage
+	must(t, json.Unmarshal(whole, &l))
+	for name, c := range map[string]struct {
+		change func(l *replace.Lineage)
+		want   string
+	}{
+		"a lineage of no re-dealing": {func(l *replace.Lineage) { l.Steps = nil }, "ends in another set than the one the first re-dealing that stands for it deals anew"},
+		"a re-dealing that one member says stands": {func(l *replace.Lineage) {
+			l.Steps[0].Stands = l.Steps[0].Stands[:1]
+		}, "1 members of the new set record that the re-dealing stands for them"},
+	} {
+		spoiled := l
+		spoiled.Steps = slices.Clone(l.Steps)
+		c.change(&spoiled)
+		raw, err := json.Marshal(spoiled)
+		must(t, err)
+		must(t, in2.store.PutLineage(raw))
+		if err := in2.keeper.Tend(context.Background()); err == nil || !strings.Contains(err.Error(), "the lineage this machine keeps as shown to it") || !strings.Contains(err.Error(), c.want) {
+			t.Fatalf("%s: the keeper's pass: %v, want %q", name, err, c.want)
+		}
+	}
+	// What it was shown, kept again: its keeper goes on.
+	must(t, in2.store.PutLineage(whole))
+	tend(t, in2.keeper)
+	// A lineage it kept and keeps no longer is said: it is not "nothing was
+	// shown".
+	shown := in2.keeper.cfg.Shown
+	in2.keeper.cfg.Shown = func() ([]byte, error) { return nil, nil }
+	if err := in2.keeper.Tend(context.Background()); err == nil || !strings.Contains(err.Error(), "is no longer kept") {
+		t.Fatalf("a lineage that is no longer kept: %v", err)
+	}
+	// Nor is one that cannot be read.
+	in2.keeper.cfg.Shown = func() ([]byte, error) { return nil, errors.New("the disk does not answer") }
+	if err := in2.keeper.Tend(context.Background()); err == nil || !strings.Contains(err.Error(), "the disk does not answer") {
+		t.Fatalf("a lineage that cannot be read: %v", err)
+	}
+	in2.keeper.cfg.Shown = shown
+	tend(t, in2.keeper)
+	// Started again, its keeper reads what it was shown and its own log, and
+	// the two agree: the re-dealing it came by deals anew the set the
+	// lineage it was shown ends in.
+	again := x.wire(in2.c, 1, in2)
+	tend(t, again.keeper)
+	if w := wordOf(t, again.keeper.Word()); w.InForce != r2.ID() || len(w.Faults) != 0 {
+		t.Fatalf("started again, the machine that came in names the set in force by %q, with faults %+v", w.InForce, w.Faults)
+	}
+	_ = results
+}
+
 // holds says whether a re-dealing stands for a machine and the machine has
 // joined its share of the new sharing of every generation named: in force
 // for it or not.

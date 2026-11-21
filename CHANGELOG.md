@@ -400,6 +400,24 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **A machine that comes into a set a re-dealing left knows the sets it
+  was shown** (ADR 0042, decision 9; step 11; `internal/vault/failover`).
+  A keeper held a dealing of the sentinel's to the sets of its machine's
+  own log: the policy's, and those the re-dealings that stand for it left.
+  A machine that came in by the second re-dealing of a set, or a later
+  one, was no member of the re-dealings before: a dealing to a set one of
+  them left had the share of its place go to the machine it replaces —
+  nobody's fault, and nothing for it to take —, and its keeper took it
+  for a share it could not take, and its word said so. Now a keeper reads
+  the lineage its machine was shown when it came in, as it keeps it
+  (`KeeperConfig.Shown`, `kept.Store.Lineage`), whenever that changes,
+  holds it to the policy as anybody does, and to the set the first
+  re-dealing on its own log deals anew; and holds a dealing to the sets
+  it shows as it holds one to the policy's. What was taken for a fault
+  before the machine was shown its set, its word says no more. A lineage
+  that does not hold, that ends in another set, that was kept and is no
+  longer, or that cannot be read, is said. Nine rules of the code have
+  each a break that a test catches.
 - **A custodian's word names its set in force** (ADR 0042, decision 9;
   step 11; `internal/genome/sentinel`, `internal/vault/failover`). The
   sentinel is to deal to the set of custodians in force, and a custodian's

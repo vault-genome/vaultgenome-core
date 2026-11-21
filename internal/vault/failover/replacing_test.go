@@ -183,7 +183,7 @@ func (x *replacingRig) wire(c *custodian, place uint32, was *replacer) *replacer
 	m.store, err = kept.Open(m.dir, sharekeys.Sealing{Sealer: c.chip, Provider: tee.ProviderSimulated, Measurement: c.chip.Measurement()})
 	must(x.t, err)
 	cfg := x.keeperConfigOf(c, x.clock)
-	cfg.Machines, cfg.Redealt = x.machines, KeptShares(m.store)
+	cfg.Machines, cfg.Redealt, cfg.Shown = x.machines, KeptShares(m.store), m.store.Lineage
 	if named.Index == 0 {
 		cfg.Place = place
 	}
