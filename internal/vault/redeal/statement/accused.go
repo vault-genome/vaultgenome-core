@@ -118,7 +118,7 @@ type Dispute struct {
 	Machine func(place uint32) (Check, kms.Suite, bool)
 	// Sharing gives the commitments of a sharing of a genome key, by the
 	// key's ID and the sharing's: from the seal record of its generation,
-	// or from the certificate of a re-dealing.
+	// or from the opening of a dealer that names it.
 	Sharing func(keyID, sharing string) (keyshare.Commitments, bool)
 }
 

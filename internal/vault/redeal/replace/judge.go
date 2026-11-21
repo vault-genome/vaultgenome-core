@@ -9,6 +9,7 @@ import (
 	"fmt"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/kept"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
 )
@@ -28,10 +29,16 @@ import (
 // whichever of the two is wrong.
 
 // dispute is what this machine judges an accusation by.
-func (m Member) dispute() statement.Dispute {
+func (m Member) dispute() (statement.Dispute, error) {
 	// The sharing the dealing names, where this machine holds it: the one
-	// the sentinel dealt, or one a re-dealing made.
-	return statement.Dispute{Redealing: m.Redealing, Threshold: m.Threshold, Machine: m.Machines, Sharing: m.sharing}
+	// the sentinel dealt, or one a re-dealing made, which the opening of a
+	// dealer that names it carries.
+	openings, err := m.openings()
+	if err != nil {
+		return statement.Dispute{}, err
+	}
+	return statement.Dispute{Redealing: m.Redealing, Threshold: m.Threshold, Machine: m.Machines,
+		Sharing: func(keyID, id string) (keyshare.Commitments, bool) { return m.sharing(openings, keyID, id) }}, nil
 }
 
 // judged returns the verdict this machine has on its log for an accusation,
@@ -93,7 +100,11 @@ func (m Member) Accused(dealing, accusation []byte) (statement.Verdict, error) {
 // kept, the machine accepts nothing more of the re-dealing, whether the
 // verdict has reached the log or a restart fell before it.
 func (m Member) judge(who uint32, dealing, accusation []byte) (statement.Verdict, error) {
-	v, err := m.dispute().Judge(dealing, accusation)
+	by, err := m.dispute()
+	if err != nil {
+		return statement.Verdict{}, err
+	}
+	v, err := by.Judge(dealing, accusation)
 	if err != nil {
 		return statement.Verdict{}, err
 	}

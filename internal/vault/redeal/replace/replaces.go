@@ -24,7 +24,9 @@ import (
 // one holds the generation by the new sharing and the custodian beside it
 // by the old. Which of them a custodian holds is its own to say, and it
 // says so in its opening (statement.Dealing.Holds): before anything is
-// dealt, under its signature, once.
+// dealt, under its signature, once — the sharing, and its commitments with
+// it, so that whoever is dealt a share of it anew has what to hold the
+// dealing to, and need be shown nothing beside the openings.
 //
 // So a re-dealing deals anew, of the generations its dealers hold:
 //
@@ -64,17 +66,21 @@ func (m Member) openings() (map[uint32]opened, error) {
 }
 
 // sharing gives the commitments of a sharing of a genome key by its ID,
-// when this machine holds them: the one the sentinel dealt, or one that a
-// re-dealing made.
-func (m Member) sharing(keyID, id string) (keyshare.Commitments, bool) {
+// when this machine holds them: the one the sentinel dealt, from its
+// record of the generation; or one that a re-dealing made, from the
+// opening of a dealer that names it, among the openings given. An opening
+// carries the commitments of what it names, and the ID is their digest:
+// they are the same in whichever opening they are found.
+func (m Member) sharing(openings map[uint32]opened, keyID, id string) (keyshare.Commitments, bool) {
 	if m.Sharing != nil {
 		if cm, held := m.Sharing(keyID); held && cm.ID() == id {
 			return cm, true
 		}
 	}
-	// Whoever asks holds what it is given to the ID it asked by.
-	if m.Made != nil {
-		return m.Made(keyID, id)
+	for _, o := range openings {
+		if h, named := o.d.Holding(keyID); named && h.Sharing == id {
+			return h.Commitments, true
+		}
 	}
 	return nil, false
 }
@@ -86,10 +92,9 @@ func (m Member) sharing(keyID, id string) (keyshare.Commitments, bool) {
 //
 //   - The dealer's opening names the key by a sharing that a re-dealing
 //     made: that sharing, once the opening of every dealer is here and
-//     names the key by it, and this machine holds its commitments. An
-//     opening that is not here yet, or commitments this machine has not,
-//     is ErrNotYet; a dealer that does not hold the key by that sharing is
-//     ErrNotHere.
+//     names the key by it — with the commitments the opening carries. An
+//     opening that is not here yet is ErrNotYet; a dealer that does not
+//     hold the key by that sharing is ErrNotHere.
 //   - The dealer's opening does not name the key: the sharing the sentinel
 //     dealt, as this machine holds its record — ErrNotYet when it holds
 //     none.
@@ -128,16 +133,13 @@ func (m Member) replaced(dealer uint32, keyID, named string) (keyshare.Commitmen
 	for _, seat := range m.Redealing.Dealers() {
 		other, here := openings[seat.Place]
 		if !here {
-			return nil, fmt.Errorf("%w: the opening of the dealer in place %d has not come, and says whether it holds %s by the sharing %.12s too", ErrNotYet, seat.Place, keyID, of)
+			return nil, fmt.Errorf("%w: the opening of the dealer in place %d has not come, and says whether it holds %s by the sharing %.12s too", ErrNotYet, seat.Place, keyID, of.Sharing)
 		}
-		if theirs, _ := other.d.Holding(keyID); theirs != of {
-			return nil, fmt.Errorf("%w: the dealer in place %d holds %s by the sharing %.12s, and the dealer in place %d does not", ErrNotHere, dealer, keyID, of, seat.Place)
-		}
-	}
-	if m.Made != nil {
-		if cm, held := m.Made(keyID, of); held && cm.ID() == of {
-			return cm, nil
+		if theirs, _ := other.d.Holding(keyID); theirs.Sharing != of.Sharing {
+			return nil, fmt.Errorf("%w: the dealer in place %d holds %s by the sharing %.12s, and the dealer in place %d does not", ErrNotHere, dealer, keyID, of.Sharing, seat.Place)
 		}
 	}
-	return nil, fmt.Errorf("%w: the sharing %.12s of %s, which a re-dealing made and this machine has not been shown", ErrNotYet, of, keyID)
+	// The opening carries the commitments of what it names, and its form
+	// has held them to the ID.
+	return of.Commitments, nil
 }

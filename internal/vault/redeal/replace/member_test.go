@@ -148,15 +148,19 @@ func (x *rig) sharing(keyID string) (keyshare.Commitments, bool) {
 	return cm, ok
 }
 
-// madeBy gives the commitments of the sharing in force of a generation by
-// its ID, where a re-dealing made that sharing.
-func (x *rig) madeBy(keyID, sharing string) (keyshare.Commitments, bool) {
-	for g, kid := range x.kids {
-		if kid == keyID && x.made[kid] && x.old[g].ID() == sharing {
-			return x.old[g], true
-		}
-	}
-	return nil, false
+// holding is what an opening says of a generation its dealer holds by a
+// sharing that a re-dealing made: the key, and that sharing with its
+// commitments.
+func holding(keyID string, cm keyshare.Commitments) statement.Holding {
+	return statement.Holding{KeyID: keyID, Sharing: cm.ID(), Commitments: cm}
+}
+
+// another is a sharing of which no machine of a rig holds a share.
+func another(t *testing.T) keyshare.Commitments {
+	t.Helper()
+	_, cm, err := keyshare.Split(make([]byte, 32), 2, 3, rand.Reader)
+	require.NoError(t, err)
+	return cm
 }
 
 // opens is the opening of the dealer of a dealing the rig made, by the
@@ -178,7 +182,7 @@ func (x *rig) member() Member {
 	require.NoError(x.t, err)
 	k, err := store.Of(x.r)
 	require.NoError(x.t, err)
-	return Member{Redealing: x.r, Place: 1, Threshold: 2, Suite: x.suite, Maker: x.machines[1].maker(), Machines: x.seats, Sharing: x.sharing, Made: x.madeBy, Kept: k, Clock: x.clock,
+	return Member{Redealing: x.r, Place: 1, Threshold: 2, Suite: x.suite, Maker: x.machines[1].maker(), Machines: x.seats, Sharing: x.sharing, Kept: k, Clock: x.clock,
 		Journal: func(act func(events []audit_event.AuditEvent, emit func(audit_event.Kind, []byte) error) error) error {
 			return act(x.log, func(kind audit_event.Kind, payload []byte) error {
 				if x.broken {
@@ -906,7 +910,8 @@ func TestMember_ADealingIsHeldToItsDealersOpening(t *testing.T) {
 		three := x.deals(3, offer, key, nil)
 		return x, m, two, three
 	}
-	made := strings.Repeat("cd", 32)
+	foreign := another(t)
+	made := foreign.ID()
 	taken := func(t *testing.T, m Member, raw []byte) {
 		t.Helper()
 		out, err := m.Dealt(raw)
@@ -934,14 +939,14 @@ func TestMember_ADealingIsHeldToItsDealersOpening(t *testing.T) {
 
 	t.Run("the opening names a generation, and the dealing deals another sharing of it", func(t *testing.T) {
 		x, m, two, _ := fresh(t)
-		opening := x.opens(two, statement.Holding{KeyID: x.kids[0], Sharing: made})
+		opening := x.opens(two, holding(x.kids[0], foreign))
 		taken(t, m, opening)
 		wrong(t, x, m, two, opening, "custodian-2 says in its opening that it holds "+x.kids[0]+" by the sharing "+made[:12], true)
 	})
 	t.Run("the same, the dealing first", func(t *testing.T) {
 		x, m, two, _ := fresh(t)
 		taken(t, m, two)
-		wrong(t, x, m, x.opens(two, statement.Holding{KeyID: x.kids[0], Sharing: made}), two, "custodian-2 says in its opening that it holds "+x.kids[0], true)
+		wrong(t, x, m, x.opens(two, holding(x.kids[0], foreign)), two, "custodian-2 says in its opening that it holds "+x.kids[0], true)
 		// What it took before the opening came is kept as it was taken.
 		require.Len(t, x.kept(m, kept.Dealing), 1)
 	})
@@ -982,7 +987,7 @@ func TestMember_ADealingIsHeldToItsDealersOpening(t *testing.T) {
 		two := x.deals(2, offer, key, nil)
 		offer, key = x.offerOf(m, 3)
 		three := x.deals(3, offer, key, nil)
-		return x, m, two, three, statement.Holding{KeyID: x.kids[0], Sharing: cm.ID()}
+		return x, m, two, three, holding(x.kids[0], cm)
 	}
 	t.Run("a sharing a re-dealing made is dealt anew when every dealer holds the generation by it", func(t *testing.T) {
 		x, m, two, three, holds := anew(t)
@@ -993,35 +998,36 @@ func TestMember_ADealingIsHeldToItsDealersOpening(t *testing.T) {
 		require.ErrorIs(t, err, ErrNotYet)
 		require.ErrorContains(t, err, "the opening of the dealer in place 3 has not come, and says whether it holds "+x.kids[0]+" by the sharing "+holds.Sharing[:12]+" too")
 		taken(t, m, x.opens(three, holds))
-		// This machine has not been shown the sharing.
-		blind := m
-		blind.Made = nil
-		require.NotPanics(t, func() { _, err = blind.Dealt(two) })
-		require.ErrorIs(t, err, ErrNotYet)
-		require.ErrorContains(t, err, "the sharing "+holds.Sharing[:12]+" of "+x.kids[0]+", which a re-dealing made and this machine has not been shown")
-		// What it is shown as that sharing and is another is none.
-		blind.Made = func(string, string) (keyshare.Commitments, bool) { return x.sealed[x.kids[0]], true }
-		_, err = blind.Dealt(two)
-		require.ErrorIs(t, err, ErrNotYet)
 		require.Empty(t, x.faults())
 		require.Len(t, x.kept(m, kept.Dealing), 2, "the two openings, and no dealing of a generation yet")
-		// It holds the sharing: both dealings are taken, each sub-share held
-		// to the sharing the openings name.
+		// The machine that comes in was no part of the re-dealing that made
+		// the sharing, and is shown nothing beside the openings: they carry
+		// its commitments, and each sub-share is held to those.
+		openings, err := m.openings()
+		require.NoError(t, err)
+		cm, held := m.sharing(openings, x.kids[0], holds.Sharing)
+		require.True(t, held)
+		require.Equal(t, x.old[0], cm)
+		_, held = m.sharing(openings, x.kids[1], holds.Sharing)
+		require.False(t, held, "of the generation the opening names it for")
+		_, held = m.sharing(openings, x.kids[0], foreign.ID())
+		require.False(t, held, "by its ID: what the openings carry of that generation is another sharing")
 		taken(t, m, two)
 		taken(t, m, three)
 		require.Empty(t, x.faults())
 	})
 	t.Run("a generation the dealers do not hold alike is not dealt anew here", func(t *testing.T) {
-		for name, theirs := range map[string][]statement.Holding{
+		for name, theirs := range map[string][]keyshare.Commitments{
 			"the other dealer names nothing":         nil,
-			"the other dealer names another sharing": {{KeyID: "", Sharing: made}},
+			"the other dealer names another sharing": {foreign},
 		} {
 			x, m, two, three, holds := anew(t)
-			for i := range theirs {
-				theirs[i].KeyID = x.kids[0]
+			var others []statement.Holding
+			for _, cm := range theirs {
+				others = append(others, holding(x.kids[0], cm))
 			}
 			taken(t, m, x.opens(two, holds))
-			taken(t, m, x.opens(three, theirs...))
+			taken(t, m, x.opens(three, others...))
 			_, err := m.Dealt(two)
 			require.ErrorIs(t, err, ErrNotHere, name)
 			require.ErrorContains(t, err, "the dealer in place 2 holds "+x.kids[0]+" by the sharing "+holds.Sharing[:12]+", and the dealer in place 3 does not", name)
@@ -1047,12 +1053,15 @@ func TestOpenings_WhatIsKeptAndIsNoOpeningOfThatDealer(t *testing.T) {
 	x.only = []int{1}
 	three := x.deals(3, offer, key, nil)
 	x.only = nil
-	holds := statement.Holding{KeyID: x.kids[0], Sharing: strings.Repeat("cd", 32)}
+	holds := holding(x.kids[0], another(t))
 	// An opening of custodian 3 that names what it holds newest first: it
 	// decodes, and is none.
 	disordered := resigned(t, x.opens(three, holds), x.machines[3].key, func(m map[string]any) {
-		m["holds"] = []any{map[string]any{"key_id": x.kids[1], "sharing": holds.Sharing}, map[string]any{"key_id": x.kids[0], "sharing": holds.Sharing}}
+		named := m["holds"].([]any)[0].(map[string]any)
+		m["holds"] = []any{map[string]any{"key_id": x.kids[1], "sharing": named["sharing"], "commitments": named["commitments"]}, named}
 	})
+	_, err := statement.ReadDealing(disordered)
+	require.ErrorContains(t, err, "are in order, oldest first, each once")
 	// An opening of custodian 3 in the re-dealing to the next machine of the
 	// reserve.
 	y := *x

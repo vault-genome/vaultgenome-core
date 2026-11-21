@@ -417,16 +417,15 @@ func TestJudge_ReadsTheAccusationsOfTheOthers(t *testing.T) {
 }
 
 // An accusation over a share of a sharing that a re-dealing made is judged
-// by that sharing: whoever judges holds its commitments — with its own
-// share of it, or as it was shown them — and names whichever of the two is
-// wrong; one that holds none of that sharing judges nothing, and names
-// nobody.
+// by that sharing: whoever judges has its commitments from the opening of
+// a dealer that names it, and names whichever of the two is wrong; one
+// that has no such opening judges nothing, and names nobody.
 func TestAccused_OverASharingThatAReDealingMade(t *testing.T) {
 	x := newRig(t)
 	shares, cm, err := keyshare.Split(x.deks[0], 2, 3, rand.Reader)
 	require.NoError(t, err)
 	x.old[0], x.shares[0], x.made[x.kids[0]] = cm, map[uint32]keyshare.Share{1: shares[0], 2: shares[1], 3: shares[2]}, true
-	holds := statement.Holding{KeyID: x.kids[0], Sharing: cm.ID()}
+	holds := holding(x.kids[0], cm)
 	p := x.parties()
 	// Custodian 2 deals the machine that comes in a sub-share of the first
 	// generation that does not open.
@@ -446,14 +445,29 @@ func TestAccused_OverASharingThatAReDealingMade(t *testing.T) {
 	out, err := p[1].member().Dealt(dealing)
 	require.NoError(t, err)
 	require.NotNil(t, out.Accusation)
-	// A machine that holds nothing of that sharing — the sentinel's record
-	// of the generation is of another — judges nothing.
-	blind := p[3].copy().member()
-	blind.Made = nil
-	require.NotPanics(t, func() { _, err = blind.Accused(dealing, out.Accusation) })
+	// A machine that has the opening of no dealer has nothing of that
+	// sharing — the sentinel's record of the generation is of another —, and
+	// judges nothing.
+	require.NotPanics(t, func() { _, err = p[3].member().Accused(dealing, out.Accusation) })
 	require.ErrorContains(t, err, "does not hold the commitments")
 	require.Empty(t, p[3].faults())
-	// Custodian 3 holds it, and names the dealer.
+	// An opening that names another sharing of the generation gives it
+	// nothing either.
+	late := p[3].copy()
+	late.takes(x.opens(dealing, holding(x.kids[0], another(t))))
+	_, err = late.member().Accused(dealing, out.Accusation)
+	require.ErrorContains(t, err, "does not hold the commitments")
+	// With the opening of the dealer, custodian 3 has what the opening
+	// carries, and names the dealer.
+	p[3].takes(x.opens(dealing, holds))
+	// A store that cannot be read is said as that: it is not "no opening
+	// names the sharing".
+	unread := p[3].copy()
+	name := string(kept.Dealing) + "-002-" + strings.Repeat("0", 64) + ".json"
+	require.NoError(t, os.WriteFile(filepath.Join(unread.dir, x.r.ID(), name), []byte("not what its name says"), 0o600))
+	_, err = unread.member().Accused(dealing, out.Accusation)
+	require.ErrorContains(t, err, name+" is not the statement its name says")
+	require.Empty(t, unread.log)
 	v, err := p[3].member().Accused(dealing, out.Accusation)
 	require.NoError(t, err)
 	require.Equal(t, statement.Verdict{Place: 2, ID: "custodian-2", Dealer: true, Reason: v.Reason}, v)

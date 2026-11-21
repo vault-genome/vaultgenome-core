@@ -613,7 +613,7 @@ func TestStand_WhatItKeepsOfTheGenerationInTheReDealingsBeforeIsDestroyed(t *tes
 		require.NoError(t, err)
 		said, err := statement.ReadDealing(opening)
 		require.NoError(t, err)
-		require.Equal(t, []statement.Holding{{KeyID: y.kids[0], Sharing: y.old[0].ID()}, {KeyID: y.kids[1], Sharing: y.old[1].ID()}}, said.Holds)
+		require.Equal(t, []statement.Holding{holding(y.kids[0], y.old[0]), holding(y.kids[1], y.old[1])}, said.Holds)
 		dealt[dealer] = [][]byte{opening}
 		// Before the other's opening is here it deals nothing, and says why.
 		none, err := q[dealer].member().Deal(bids[dealer], y.kids)

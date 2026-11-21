@@ -120,7 +120,7 @@ func (p *party) member() Member {
 		var out []statement.Holding
 		for g, kid := range x.kids {
 			if _, mine := x.shares[g][p.place]; mine && x.made[kid] {
-				out = append(out, statement.Holding{KeyID: kid, Sharing: x.old[g].ID()})
+				out = append(out, holding(kid, x.old[g]))
 			}
 		}
 		return out, nil
@@ -128,7 +128,7 @@ func (p *party) member() Member {
 	if p.names != nil {
 		says = p.names
 	}
-	return Member{Redealing: x.r, Place: p.place, Threshold: 2, Suite: x.suite, Maker: maker, Machines: x.seats, Sharing: sharing, Made: x.madeBy, Held: holds, Holds: says, Rand: rand.Reader, Kept: k, Others: others, Earlier: earlier, Clock: x.clock,
+	return Member{Redealing: x.r, Place: p.place, Threshold: 2, Suite: x.suite, Maker: maker, Machines: x.seats, Sharing: sharing, Held: holds, Holds: says, Rand: rand.Reader, Kept: k, Others: others, Earlier: earlier, Clock: x.clock,
 		Journal: func(act func(events []audit_event.AuditEvent, emit func(audit_event.Kind, []byte) error) error) error {
 			return act(p.log, func(kind audit_event.Kind, payload []byte) error {
 				if p.broken || kind == p.refuses {

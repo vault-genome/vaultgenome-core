@@ -400,6 +400,26 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **An opening carries the commitments of each sharing it names** (ADR
+  0042, decision 8; step 11; `internal/vault/redeal/statement`,
+  `internal/vault/redeal/replace`, `internal/vault/failover`). An
+  opening named the sharing a re-dealing made by its ID, and a member
+  that was no part of that re-dealing — the machine that comes in — had
+  to be shown the commitments some other way before it could take a
+  share dealt anew from it. Now the opening gives them (`Holding`
+  carries `Commitments`): the ID is a digest of the commitments, an
+  opening whose two do not agree is none, and one its dealer signed all
+  the same shows the dealer wrong by itself. A member holds what it is
+  dealt of such a sharing to what the openings carry, and so does
+  whoever judges an accusation over it; a machine is shown nothing
+  beside the openings (`Member.Made` and `Keeper.Made` are gone). A
+  keeper names what it holds by re-dealings with the commitments kept
+  with its share, and does not name a generation whose share is not
+  where it keeps the re-dealing (`Keeper.Redealt`). The rule for what a
+  re-dealing deals anew is what it was. No statement of this kind has
+  left a machine yet. Thirteen rules of the code have each a break that
+  a test catches: ten that are new, and three that were there, in the
+  code as it reads now.
 - **The store of re-dealings keeps the lineage a machine was shown**
   (ADR 0042, decision 9; step 11; `internal/vault/redeal/kept`). A
   machine that comes into a set is shown how that set came to be, and is

@@ -867,7 +867,7 @@ func TestDeal_AGenerationTheDealersDoNotHoldAlikeStaysWhereItIs(t *testing.T) {
 	x.replaced(p)
 	y, q := x.after(p, 2, 2)
 	q[3].names = func() ([]statement.Holding, error) {
-		return []statement.Holding{{KeyID: y.kids[0], Sharing: y.old[0].ID()}}, nil
+		return []statement.Holding{holding(y.kids[0], y.old[0])}, nil
 	}
 	q[3].holds = func(keyID string) (keyshare.Share, error) {
 		if keyID == y.kids[1] {

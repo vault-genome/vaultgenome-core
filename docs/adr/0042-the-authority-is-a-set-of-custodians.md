@@ -649,7 +649,12 @@ published work this record names where it uses it.
    before another; for a time one holds a generation by the new sharing
    and the custodian beside it by the old. Which of the two a custodian
    holds is its own to say, and it says so in its opening: before
-   anything is dealt, under its signature, once.
+   anything is dealt, under its signature, once. It names the sharing
+   and gives its commitments with it. Whoever is dealt a share of that
+   sharing anew — the machine that comes in, which was no part of the
+   re-dealing that made it — holds each sub-share to them and is shown
+   nothing beside the openings; the name of a sharing is a digest of its
+   commitments, and no others pass under it.
 
    So of the generations its dealers hold, a re-dealing deals anew those
    they hold by the sharing the sentinel dealt — which no opening names
@@ -665,9 +670,8 @@ published work this record names where it uses it.
    A member takes a share of a generation as dealt anew from the
    sentinel's sharing when the dealing names that sharing and its
    dealer's opening names no other; and from a sharing that a re-dealing
-   made when the opening of every dealer names it and the member holds
-   its commitments — with its own share of it, or as the certificate of
-   the re-dealing that made it shows them. A dealer is on the record as
+   made when the opening of every dealer names it, by the commitments
+   the openings carry. A dealer is on the record as
    wrong for the sharing its dealing names in two cases, and every
    reader finds each the same: the dealing names another sharing of a
    generation than the dealer's own opening does, whichever of the two
@@ -687,11 +691,11 @@ published work this record names where it uses it.
    which the member then holds no share of it, puts it in force no more.
 
    The acts of a member go by this (`internal/vault/redeal/replace`),
-   and a custodian's keeper says what it holds by re-dealings. That is
-   not given to those acts yet, and a machine that comes in is not yet
-   shown the sharings that earlier re-dealings made. Until then no
-   machine takes part in a re-dealing of a set that an earlier one left:
-   under one policy a second custodian that is lost is not replaced yet.
+   and a custodian's keeper says what it holds by re-dealings, each
+   sharing with its commitments. That is not given to those acts yet.
+   Until then no machine takes part in a re-dealing of a set that an
+   earlier one left: under one policy a second custodian that is lost is
+   not replaced yet.
 
    *A failover during a replacement.* A custodian gives the standby every
    share of the generation that it holds and has checked, each named by

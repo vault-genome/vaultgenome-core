@@ -112,19 +112,16 @@ type Member struct {
 	// policy names them. It is one sharing for every reader, and what a
 	// re-dealing deals anew of a generation that no opening names.
 	Sharing func(keyID string) (keyshare.Commitments, bool)
-	// Made gives the commitments of a sharing of a genome key that a
-	// re-dealing made, by the ID of the sharing, when this machine holds
-	// them: with its own share of it, or as it was shown them by the
-	// certificate of the re-dealing that made it. Such a sharing is dealt
-	// anew when the opening of every dealer names it (replaces.go).
-	Made func(keyID, sharing string) (keyshare.Commitments, bool)
 	// Held gives this machine's share of a genome key in the sharing in
 	// force for it: what a custodian that deals, deals (deal.go). It is
 	// held to the commitments of the sharing dealt anew before anything is
 	// dealt of it. Holds gives the generations this machine holds in force
-	// by sharings that re-dealings made, oldest first: what its opening
-	// says. Rand is the source of what a dealing draws, a cryptographic
-	// one. A machine that only comes in has none of the three.
+	// by sharings that re-dealings made, oldest first, each with the
+	// commitments of that sharing: what its opening says, and what the
+	// members of the new set hold to what is dealt them of such a sharing
+	// (replaces.go). Rand is the source of what a dealing draws, a
+	// cryptographic one. A machine that only comes in has none of the
+	// three.
 	Held  func(keyID string) (keyshare.Share, error)
 	Holds func() ([]statement.Holding, error)
 	Rand  io.Reader

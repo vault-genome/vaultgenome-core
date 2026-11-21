@@ -1742,29 +1742,23 @@ func (k *Keeper) Sealed(keyID string) (keyshare.Commitments, bool) {
 }
 
 // Redealt gives the generations this custodian holds by sharings that
-// re-dealings made, oldest first, each with that sharing: what its opening
-// says when its set is dealt anew (replace.Member.Holds).
+// re-dealings made, oldest first, each with that sharing and its
+// commitments, which are kept with the custodian's share: what its opening
+// says when its set is dealt anew (replace.Member.Holds). A generation
+// whose share is not where the custodian keeps the re-dealing is not
+// named: it has nothing of it to deal.
 func (k *Keeper) Redealt() []statement.Holding {
 	out := make([]statement.Holding, 0, len(k.redealt))
 	for _, id := range slices.SortedFunc(maps.Keys(k.redealt), func(a, b string) int {
 		return cmp.Or(cmp.Compare(k.redealt[a].generation, k.redealt[b].generation), cmp.Compare(a, b))
 	}) {
-		out = append(out, statement.Holding{KeyID: id, Sharing: k.redealt[id].sharing})
+		_, kept, err := k.Share(id)
+		if err != nil {
+			continue
+		}
+		out = append(out, statement.Holding{KeyID: id, Sharing: kept.ID(), Commitments: kept})
 	}
 	return out
-}
-
-// Made gives the commitments of the sharing by which this custodian holds a
-// generation, when a re-dealing made it and it is the one asked for by its
-// ID (replace.Member.Made): they are kept with the custodian's share.
-func (k *Keeper) Made(keyID, sharing string) (keyshare.Commitments, bool) {
-	// Of a generation no re-dealing put in force, it holds no such sharing:
-	// the ID of none is no sharing's.
-	if k.redealt[keyID].sharing != sharing {
-		return nil, false
-	}
-	_, kept, err := k.Share(keyID)
-	return kept, err == nil
 }
 
 // Lineage gives the sets of custodians of this machine's lineage, oldest

@@ -235,10 +235,15 @@ type GenerationDealing struct {
 }
 
 // Holding is a generation that a dealer holds by a sharing a re-dealing
-// made: the genome key, and the ID of that sharing's commitments.
+// made: the genome key, the ID of that sharing, and the sharing's
+// commitments. Whoever reads the opening is dealt a share of that sharing
+// anew, and holds each sub-share to these: the ID is a digest of the
+// commitments, so nobody need show them a second time, and nobody can show
+// others under that name.
 type Holding struct {
-	KeyID   string `json:"key_id"`
-	Sharing string `json:"sharing"`
+	KeyID       string               `json:"key_id"`
+	Sharing     string               `json:"sharing"`
+	Commitments keyshare.Commitments `json:"commitments"`
 }
 
 // Dealing is one dealer's dealing in a re-dealing.
@@ -251,7 +256,8 @@ type Dealing struct {
 	Offers [][]byte `json:"offers"`
 	// Holds are, in the dealing by which a dealer opens the re-dealing —
 	// the one that deals no generation —, the generations it holds by
-	// sharings that re-dealings made, oldest first. The sharing the
+	// sharings that re-dealings made, oldest first, each with that
+	// sharing's commitments. The sharing the
 	// sentinel dealt of a generation is one for every reader and is not
 	// named; one that a re-dealing made comes in force for one custodian
 	// before another, so that which of the two a custodian holds is its
@@ -292,6 +298,8 @@ func (d *Dealing) form() error {
 		switch {
 		case !ok || !hexDigestRE.MatchString(h.Sharing):
 			return fmt.Errorf("statement: an opening names %q as held, which is no genome key, or names no sharing of it", h.KeyID)
+		case h.Commitments.Validate() != nil || h.Commitments.ID() != h.Sharing:
+			return fmt.Errorf("statement: an opening names the sharing %.12s of %s, and what it carries with it are not the commitments of that sharing", h.Sharing, h.KeyID)
 		case any && n <= held:
 			return errors.New("statement: the generations an opening names as held are in order, oldest first, each once")
 		}
@@ -390,7 +398,8 @@ func (m Maker) Deal(r Redealing, offers [][]byte, generations []GenerationDealin
 // Open makes the dealing by which this machine opens a re-dealing: the
 // offers it deals by, no generation, and the generations it holds by
 // sharings that re-dealings made — each as the machine holds it in force
-// at this moment, oldest first. It opens a re-dealing once: a second
+// at this moment, with the commitments of that sharing, oldest first. It
+// opens a re-dealing once: a second
 // opening under its signature is its fault on the record, and so is a
 // dealing of a generation that names another sharing than its opening
 // does (Opened).
@@ -548,15 +557,15 @@ func Twice(a, b Dealing) error {
 	return nil
 }
 
-// Holding returns the sharing by which the dealer of an opening says it
-// holds a generation.
-func (d Dealing) Holding(keyID string) (string, bool) {
+// Holding returns what the dealer of an opening says it holds a generation
+// by: the sharing, with its commitments.
+func (d Dealing) Holding(keyID string) (Holding, bool) {
 	for _, h := range d.Holds {
 		if h.KeyID == keyID {
-			return h.Sharing, true
+			return h, true
 		}
 	}
-	return "", false
+	return Holding{}, false
 }
 
 // Opened holds a dealing to the opening of its dealer in the same
@@ -575,8 +584,8 @@ func Opened(opening, d Dealing) error {
 		return errors.New("statement: what is given for an opening deals a generation")
 	}
 	for _, g := range d.Generations {
-		if held, named := opening.Holding(g.KeyID); named && held != g.Sharing {
-			return dealerFault(fmt.Errorf("statement: %s says in its opening that it holds %s by the sharing %.12s, and deals the sharing %.12s of it", d.From, g.KeyID, held, g.Sharing))
+		if held, named := opening.Holding(g.KeyID); named && held.Sharing != g.Sharing {
+			return dealerFault(fmt.Errorf("statement: %s says in its opening that it holds %s by the sharing %.12s, and deals the sharing %.12s of it", d.From, g.KeyID, held.Sharing, g.Sharing))
 		}
 	}
 	return nil
