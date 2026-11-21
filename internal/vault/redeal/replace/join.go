@@ -21,10 +21,13 @@ import (
 // What a member has been dealt it joins, and what it holds then it accepts
 // (ADR 0042, decision 8, "When the new shares stand").
 //
-// A generation is dealt when every dealer of the re-dealing has dealt it:
-// each in one of its dealings, and a dealer with many generations deals
-// them in several. So what a member accepts is one dealing of each dealer
-// and the generations all of them deal — the dealings an acceptance names.
+// A generation is dealt when every dealer of the re-dealing has dealt it,
+// from one sharing: each in one of its dealings, and a dealer with many
+// generations deals them in several. So what a member accepts is one
+// dealing of each dealer and the generations all of them deal — the
+// dealings an acceptance names. What the dealers deal from different
+// sharings — each from one its own opening names — is joined into nothing,
+// and keeps nothing else from being joined: nobody is shown wrong by it.
 // The dealings this machine took fall into such sets by themselves: a
 // dealer deals a generation once, so a generation that every dealer has
 // dealt is in one dealing of each, and in one set. For each set the member
@@ -137,6 +140,9 @@ func (m Member) joints() ([]joint, error) {
 	// are gone through as they are first met: by the dealers in the order of
 	// their places, and in a dealing oldest first.
 	at := map[string][]int{}
+	// from is the sharing the first dealing met of a key deals it anew
+	// from, and apart the keys that another dealer deals from another.
+	from, apart := map[string]string{}, map[string]bool{}
 	var met []string
 	none := make([]int, len(dealers))
 	for i, seat := range dealers {
@@ -157,6 +163,10 @@ func (m Member) joints() ([]joint, error) {
 				if at[g.KeyID] == nil {
 					at[g.KeyID] = make([]int, len(dealers))
 					met = append(met, g.KeyID)
+					from[g.KeyID] = g.Sharing
+				}
+				if g.Sharing != from[g.KeyID] {
+					apart[g.KeyID] = true
 				}
 				at[g.KeyID][i] = a + 1
 			}
@@ -177,7 +187,7 @@ func (m Member) joints() ([]joint, error) {
 	// the first dealer's among them, in which the generations are in order.
 	index := map[string]int{}
 	for _, keyID := range met {
-		if slices.Contains(at[keyID], 0) {
+		if slices.Contains(at[keyID], 0) || apart[keyID] {
 			continue
 		}
 		name := fmt.Sprint(at[keyID])
@@ -282,6 +292,10 @@ func (m Member) Join() ([][]byte, error) {
 // each, and makes and keeps its acceptance of the joint — in that order: an
 // acceptance says of shares that are kept that they are held.
 func (m Member) accept(j joint) error {
+	openings, err := m.openings()
+	if err != nil {
+		return err
+	}
 	id := m.Redealing.ID()
 	keys := make([]*escrow.PrivateKey, len(j.dealings))
 	defer func() {
@@ -308,12 +322,15 @@ func (m Member) accept(j joint) error {
 	generations := make([]statement.AcceptedGeneration, 0, len(j.keyIDs))
 	for _, keyID := range j.keyIDs {
 		// The sharing the generation is dealt anew from: the one the first
-		// dealer's dealing names, where that is what this re-dealing deals
-		// anew — and every other dealing of the joint names the same.
+		// dealer's dealing names, as that dealing was held to it when it
+		// came — and every other dealing of the joint names the same.
 		first := j.dealings[0]
-		old, err := m.replaced(first.d.Place, keyID, first.deals[keyID].Sharing)
+		old, wrong, err := m.anew(openings, first.d.Place, keyID, first.deals[keyID].Sharing)
 		if err != nil {
 			return err
+		}
+		if wrong != nil {
+			return wrong
 		}
 		dealings := make([]keyshare.Dealing, len(j.dealings))
 		subs := make([]keyshare.SubShare, len(j.dealings))

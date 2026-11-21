@@ -28,16 +28,17 @@
 //   - It records that the dealing shows its dealer wrong: by itself
 //     (statement.ErrDealerFault); together with another dealing of that
 //     dealer which this machine keeps — a custodian deals its share of a
-//     generation once, and of a generation its opening names it deals the
-//     sharing named —; or because it names, for a generation its dealer's
-//     opening does not name, another sharing than the one the sentinel
-//     dealt.
+//     generation once, and of a generation its opening names it deals one
+//     of the sharings named —; or against the sentinel's record, with the
+//     dealer's opening: it names, for a generation the opening does not
+//     name, another sharing than the one the sentinel dealt, or deals anew
+//     a sharing that the opening names and that is of another key.
 //   - It takes nothing and says why: the dealing is not its dealer's, or
 //     could not be checked here and now; it is dealt by an offer whose key
-//     this machine does not hold; it names a generation or a sharing the
-//     machine has no record of yet; or it deals a generation that is not
-//     dealt anew in this re-dealing. Nothing is shown by any of these, and
-//     none of them is held against anybody.
+//     this machine does not hold; or it names a generation the machine has
+//     no record of yet, or a sharing of which its dealer's opening, which
+//     has not come, is to say whether the dealer holds a share. Nothing is
+//     shown by any of these, and none of them is held against anybody.
 //
 // A custodian that stays deals as well (deal.go): it asks each other member
 // for a key, opens the re-dealing by their offers, and deals its share of
@@ -80,11 +81,12 @@ var (
 	// destroyed.
 	ErrNotMine = errors.New("replace: the dealing is not dealt by an offer whose key this machine holds")
 	// ErrNotYet: the dealing names a generation whose sharing this machine
-	// has no record of yet.
+	// has no record of yet — the sentinel's record of the generation, or
+	// the opening of its dealer.
 	ErrNotYet = errors.New("replace: the dealing names a generation this machine has no record of yet")
 	// ErrNotHere: the generation is not dealt anew in this re-dealing. Its
-	// dealers do not all hold it by one sharing, by what their openings
-	// say: it stays with those who hold it.
+	// dealers hold no share of one sharing of it in common, by what their
+	// openings say: it stays with those who hold it.
 	ErrNotHere = errors.New("replace: the generation is not dealt anew in this re-dealing")
 )
 
@@ -112,17 +114,19 @@ type Member struct {
 	// policy names them. It is one sharing for every reader, and what a
 	// re-dealing deals anew of a generation that no opening names.
 	Sharing func(keyID string) (keyshare.Commitments, bool)
-	// Held gives this machine's share of a genome key in the sharing in
-	// force for it: what a custodian that deals, deals (deal.go). It is
-	// held to the commitments of the sharing dealt anew before anything is
-	// dealt of it. Holds gives the generations this machine holds in force
-	// by sharings that re-dealings made, oldest first, each with the
-	// commitments of that sharing: what its opening says, and what the
-	// members of the new set hold to what is dealt them of such a sharing
-	// (replaces.go). Rand is the source of what a dealing draws, a
-	// cryptographic one. A machine that only comes in has none of the
-	// three.
-	Held  func(keyID string) (keyshare.Share, error)
+	// Holds gives the sharings this machine holds a checked share of, for
+	// every generation of which it holds a share of a sharing that a
+	// re-dealing made: the one in force for it, and those it has joined in
+	// the re-dealings that stand for it and that are not in force yet — the
+	// generations oldest first, the sharings of each in the order they
+	// were made, each with its commitments. It is what its opening says
+	// (replaces.go). Held gives its share of a genome key in one of them,
+	// or in the sharing the sentinel dealt, by the sharing's ID: what a
+	// custodian that deals, deals (deal.go), held to the commitments of
+	// that sharing before anything is dealt of it. Rand is the source of
+	// what a dealing draws, a cryptographic one. A machine that only comes
+	// in has none of the three.
+	Held  func(keyID, sharing string) (keyshare.Share, error)
 	Holds func() ([]statement.Holding, error)
 	Rand  io.Reader
 	// Kept is what this machine keeps of the re-dealing, and Others what it
@@ -286,9 +290,9 @@ func (m Member) Dealt(raw []byte) (Outcome, error) {
 		return Outcome{}, err
 	}
 	// A custodian deals its share of a generation once, and of a generation
-	// its opening names it deals the sharing named: this dealing and
-	// another of the same dealer that this machine keeps — one it took, or
-	// one it did not — may together show the dealer wrong, whichever of
+	// its opening names it deals one of the sharings named: this dealing
+	// and another of the same dealer that this machine keeps — one it took,
+	// or one it did not — may together show the dealer wrong, whichever of
 	// the two came first.
 	for _, s := range append(taken, refused...) {
 		was, err := statement.ReadDealing(s.Raw)
@@ -319,31 +323,28 @@ func (m Member) Dealt(raw []byte) (Outcome, error) {
 	}
 	defer key.Clear()
 	// The sharing each generation is dealt anew from, before anything is
-	// opened: one this machine has no record of is none it can check, and
-	// a generation that is not dealt anew here it takes no share of.
+	// opened: one this machine has no record of is none it can check. Of a
+	// generation its opening names, the dealer deals one of the sharings
+	// named, and was held to that above; of one it does not name, what the
+	// sentinel dealt, which is one sharing for whoever reads its record.
+	openings, err := m.openings()
+	if err != nil {
+		return Outcome{}, err
+	}
 	id := m.Redealing.ID()
 	sharings := make([]keyshare.Commitments, len(d.Generations))
 	for i, g := range d.Generations {
-		var err error
-		if sharings[i], err = m.replaced(place, g.KeyID, g.Sharing); err != nil {
+		cm, wrong, err := m.anew(openings, place, g.KeyID, g.Sharing)
+		if err != nil {
 			return Outcome{}, err
 		}
-		// Of a generation its opening names, the dealer deals the sharing
-		// named, and was held to that above. Of one it does not name, it
-		// deals what the sentinel dealt, which is one sharing for whoever
-		// reads its record.
-		if sharings[i].ID() != g.Sharing {
-			out.Fault = fmt.Errorf("replace: the dealing of %s by %s names the sharing %s; the one this machine holds of that key under the sentinel's record is %s",
-				g.KeyID, check.From, g.Sharing[:12], sharings[i].ID()[:12])
-			// It is the dealer's opening, which names no other sharing of
-			// the key, that the dealing is held to with that record.
-			openings, err := m.openings()
-			if err != nil {
-				return Outcome{}, err
-			}
-			out.With = openings[place].digest
+		if wrong != nil {
+			// It is the dealer's opening that the dealing is held to, with
+			// the sentinel's record.
+			out.Fault, out.With = wrong, openings[place].digest
 			return out, m.fault(out, raw, nil)
 		}
+		sharings[i] = cm
 	}
 	for i, g := range d.Generations {
 		dealt := keyshare.Dealing{Dealer: place, Fresh: g.Fresh}

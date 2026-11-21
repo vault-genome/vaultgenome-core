@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
@@ -54,6 +55,10 @@ const (
 	// MaxDealingBytes bounds a dealing: for each generation the dealer's
 	// commitments and an envelope for each other member of the new set.
 	MaxDealingBytes = 4 << 20
+	// MaxHeld bounds the sharings an opening names for one generation: the
+	// one in force for its dealer, and those the dealer has joined a share
+	// of that are not in force yet.
+	MaxHeld = 4
 )
 
 const redealingLabel = "vault-genome custody re-dealing v1\x00"
@@ -234,12 +239,12 @@ type GenerationDealing struct {
 	SubShares []escrow.SealedSubShare `json:"sub_shares"`
 }
 
-// Holding is a generation that a dealer holds by a sharing a re-dealing
-// made: the genome key, the ID of that sharing, and the sharing's
-// commitments. Whoever reads the opening is dealt a share of that sharing
-// anew, and holds each sub-share to these: the ID is a digest of the
-// commitments, so nobody need show them a second time, and nobody can show
-// others under that name.
+// Holding is a sharing of a generation that a dealer holds a checked share
+// of: the genome key, the ID of that sharing, and the sharing's
+// commitments. Whoever reads the opening may be dealt a share of that
+// sharing anew, and holds each sub-share to these: the ID is a digest of
+// the commitments, so nobody need show them a second time, and nobody can
+// show others under that name.
 type Holding struct {
 	KeyID       string               `json:"key_id"`
 	Sharing     string               `json:"sharing"`
@@ -255,15 +260,18 @@ type Dealing struct {
 	// places, made in this re-dealing to this dealer.
 	Offers [][]byte `json:"offers"`
 	// Holds are, in the dealing by which a dealer opens the re-dealing —
-	// the one that deals no generation —, the generations it holds by
-	// sharings that re-dealings made, oldest first, each with that
-	// sharing's commitments. The sharing the
-	// sentinel dealt of a generation is one for every reader and is not
-	// named; one that a re-dealing made comes in force for one custodian
-	// before another, so that which of the two a custodian holds is its
-	// own to say, and it says so before anything is dealt. What the
-	// openings of all the dealers name alike is dealt anew from the
-	// sharing named.
+	// the one that deals no generation —, the sharings it holds a checked
+	// share of, for every generation of which it holds a share of a
+	// sharing that a re-dealing made: the generations oldest first, and
+	// under each its sharings in the dealer's order, the newest last, each
+	// with its commitments. A share that a machine has joined and checked
+	// is its share of that sharing whether the sharing has come in force
+	// for it or not — in force says only that the shares it replaces may
+	// go —, and a sharing comes in force for one custodian before another.
+	// So a dealer names all of them, before anything is dealt, and the
+	// generation is dealt anew from the newest that every dealer names. A
+	// generation it holds by what the sentinel dealt and by nothing else
+	// it does not name: that sharing is one for every reader.
 	Holds []Holding `json:"holds,omitempty"`
 	// Generations are the generations whose shares the dealer deals anew
 	// in this statement, oldest first. There may be none.
@@ -287,12 +295,17 @@ func (d *Dealing) form() error {
 		return fmt.Errorf("statement: %s in place %d does not deal in this re-dealing: a custodian deals when it holds a share and stays", d.From, d.Place)
 	case len(d.Generations) > MaxGenerations:
 		return fmt.Errorf("statement: a dealing of %d generations; at most %d", len(d.Generations), MaxGenerations)
-	case len(d.Holds) > MaxGenerations:
-		return fmt.Errorf("statement: an opening that names %d generations its dealer holds; at most %d", len(d.Holds), MaxGenerations)
 	case len(d.Holds) > 0 && len(d.Generations) > 0:
 		return errors.New("statement: a dealing that deals a generation says nothing of what its dealer holds: its opening does")
 	}
-	held, any := uint64(0), false
+	// The generations in order, oldest first, and under each the sharings
+	// its dealer holds a share of: each once, and no more than may be.
+	var (
+		key    string
+		number uint64
+		named  int
+		of     []string
+	)
 	for _, h := range d.Holds {
 		n, ok := bundle.GenerationOf(h.KeyID)
 		switch {
@@ -300,10 +313,20 @@ func (d *Dealing) form() error {
 			return fmt.Errorf("statement: an opening names %q as held, which is no genome key, or names no sharing of it", h.KeyID)
 		case h.Commitments.Validate() != nil || h.Commitments.ID() != h.Sharing:
 			return fmt.Errorf("statement: an opening names the sharing %.12s of %s, and what it carries with it are not the commitments of that sharing", h.Sharing, h.KeyID)
-		case any && n <= held:
-			return errors.New("statement: the generations an opening names as held are in order, oldest first, each once")
 		}
-		held, any = n, true
+		if h.KeyID != key {
+			if named > 0 && n <= number {
+				return errors.New("statement: the generations an opening names as held are in order, oldest first, the sharings of each together")
+			}
+			if named++; named > MaxGenerations {
+				return fmt.Errorf("statement: an opening that names more generations its dealer holds than %d", MaxGenerations)
+			}
+			key, number, of = h.KeyID, n, nil
+		}
+		if slices.Contains(of, h.Sharing) || len(of) == MaxHeld {
+			return fmt.Errorf("statement: an opening names each sharing of %s that its dealer holds a share of once, and at most %d of them", h.KeyID, MaxHeld)
+		}
+		of = append(of, h.Sharing)
 	}
 	members := d.Redealing.others(d.Place)
 	if len(d.Offers) != len(members) {
@@ -396,13 +419,11 @@ func (m Maker) Deal(r Redealing, offers [][]byte, generations []GenerationDealin
 }
 
 // Open makes the dealing by which this machine opens a re-dealing: the
-// offers it deals by, no generation, and the generations it holds by
-// sharings that re-dealings made — each as the machine holds it in force
-// at this moment, with the commitments of that sharing, oldest first. It
-// opens a re-dealing once: a second
-// opening under its signature is its fault on the record, and so is a
-// dealing of a generation that names another sharing than its opening
-// does (Opened).
+// offers it deals by, no generation, and the sharings it holds a checked
+// share of at this moment (Dealing.Holds), each with its commitments. It
+// opens a re-dealing once: a second opening under its signature is its
+// fault on the record, and so is a dealing of a generation its opening
+// names that deals none of the sharings named for it (Opened).
 func (m Maker) Open(r Redealing, offers [][]byte, holds []Holding, at time.Time) ([]byte, error) {
 	d := &Dealing{Redealing: r, Offers: offers, Holds: holds, Generations: []GenerationDealing{}}
 	if err := m.say(d, DealingSchema, r, true, at); err != nil {
@@ -557,25 +578,28 @@ func Twice(a, b Dealing) error {
 	return nil
 }
 
-// Holding returns what the dealer of an opening says it holds a generation
-// by: the sharing, with its commitments.
-func (d Dealing) Holding(keyID string) (Holding, bool) {
+// Held returns the sharings of a generation that the dealer of an opening
+// says it holds a share of, in the opening's order, the newest last: none,
+// when the opening does not name the generation.
+func (d Dealing) Held(keyID string) []Holding {
+	var out []Holding
 	for _, h := range d.Holds {
 		if h.KeyID == keyID {
-			return h, true
+			out = append(out, h)
 		}
 	}
-	return Holding{}, false
+	return out
 }
 
 // Opened holds a dealing to the opening of its dealer in the same
 // re-dealing. Each is one the caller has taken as that dealer's. Of a
-// generation that the opening says its dealer holds by a sharing a
-// re-dealing made, a dealing deals that sharing: one that names another
-// shows the dealer wrong by its own two statements, whoever reads them,
-// and the error wraps ErrDealerFault. Of a generation the opening does not
-// name, the two say nothing of each other: what such a dealing may name is
-// the sentinel's sharing, which its reader holds or does not.
+// generation that the opening names, a dealing deals one of the sharings
+// the opening names for it — those are the sharings its dealer holds a
+// share of —: one that names another shows the dealer wrong by its own two
+// statements, whoever reads them, and the error wraps ErrDealerFault. Of a
+// generation the opening does not name, the two say nothing of each other:
+// what such a dealing may name is the sentinel's sharing, which its reader
+// holds or does not.
 func Opened(opening, d Dealing) error {
 	switch {
 	case opening.From != d.From || opening.Place != d.Place || opening.Redealing.ID() != d.Redealing.ID():
@@ -584,8 +608,9 @@ func Opened(opening, d Dealing) error {
 		return errors.New("statement: what is given for an opening deals a generation")
 	}
 	for _, g := range d.Generations {
-		if held, named := opening.Holding(g.KeyID); named && held.Sharing != g.Sharing {
-			return dealerFault(fmt.Errorf("statement: %s says in its opening that it holds %s by the sharing %.12s, and deals the sharing %.12s of it", d.From, g.KeyID, held.Sharing, g.Sharing))
+		held := opening.Held(g.KeyID)
+		if len(held) > 0 && !slices.ContainsFunc(held, func(h Holding) bool { return h.Sharing == g.Sharing }) {
+			return dealerFault(fmt.Errorf("statement: %s says in its opening which sharings of %s it holds a share of, and deals the sharing %.12s of it, which is none of them", d.From, g.KeyID, g.Sharing))
 		}
 	}
 	return nil

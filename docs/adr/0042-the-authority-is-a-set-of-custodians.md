@@ -638,50 +638,81 @@ published work this record names where it uses it.
    statements are there for whoever asks, and nothing that reaches it
    between its rounds waits to be looked at.
 
-   *What a re-dealing deals anew.* A member records a dealer wrong whose
-   dealing names another sharing than the one dealt anew, so which
-   sharing that is has to be one thing for every member, whatever has
-   reached each of them and in whatever order. What the sentinel dealt
-   of a generation is that: one sharing, the same for every reader of
-   its record, whatever has come in force since. What a re-dealing made
-   is not. A re-dealing stands on its openings and puts its generations
-   in force one by one, each on a certificate that reaches one custodian
-   before another; for a time one holds a generation by the new sharing
-   and the custodian beside it by the old. Which of the two a custodian
-   holds is its own to say, and it says so in its opening: before
-   anything is dealt, under its signature, once. It names the sharing
-   and gives its commitments with it. Whoever is dealt a share of that
-   sharing anew — the machine that comes in, which was no part of the
-   re-dealing that made it — holds each sub-share to them and is shown
-   nothing beside the openings; the name of a sharing is a digest of its
-   commitments, and no others pass under it.
+   *What a re-dealing deals anew.* A generation is dealt anew from one
+   sharing: every dealer deals its share of that one, and every member
+   holds what it is dealt to that one. Which sharing it is has to be one
+   thing for all of them, whatever has reached each and in whatever
+   order. What the sentinel dealt of a generation is that by itself: one
+   sharing, the same for every reader of its record. What a re-dealing
+   made is not. A machine joins its share of the new sharing, checks it,
+   and signs that it holds it; the sharing comes in force for it when
+   the same word of every member has reached it — one moment for one
+   custodian and another for the custodian beside it, and none at all
+   when a member was lost before its word left it.
 
-   So of the generations its dealers hold, a re-dealing deals anew those
-   they hold by the sharing the sentinel dealt — which no opening names
-   — and those that the opening of every dealer names by one sharing. A
-   dealer deals the first when it has opened, and the second when it
-   holds the opening of every other dealer and they name what its own
-   does. A generation the dealers do not hold alike is not dealt anew:
-   it stays with those who hold it, each by the sharing it holds it by,
-   a later re-dealing deals it anew once they hold it alike, and nobody
-   is at fault. A dealer deals what it can, generation by generation,
+   In force says that the shares a sharing replaces may go, and nothing
+   else. The share a machine joined and checked is its share of that
+   sharing from the moment it checked it: two custodians that each hold
+   a checked share of one sharing hold two shares of it, whichever of
+   them it is in force for, and whether or not the third member ever
+   said its word. So a custodian that is lost when every member has
+   signed for its share is replaced as one that is lost a month later:
+   nothing hangs on whom the certificate had reached.
+
+   Which sharings a custodian holds a share of is its own to say, and it
+   says so in its opening: before anything is dealt, under its
+   signature, once. For each generation of which it holds a share of a
+   sharing that a re-dealing made, it names every sharing it holds a
+   checked share of — the one in force for it, the ones it has joined in
+   the re-dealings that stand for it and that are not in force yet, what
+   the sentinel dealt among them when it holds that too — and gives the
+   commitments of each. A generation it holds by what the sentinel dealt
+   and by nothing else it does not name. The name of a sharing is a
+   digest of its commitments, and no others pass under it: whoever is
+   dealt a share of a sharing anew — the machine that comes in, which
+   was no part of the re-dealing that made it — holds each sub-share to
+   what the opening carries, and is shown nothing beside the openings.
+
+   A re-dealing deals a generation anew from the newest sharing that
+   every dealer holds a share of: of the sharings the dealer in the
+   lowest place names, in its order, the last that every other dealer
+   names too, a dealer that names nothing of the generation holding it
+   by what the sentinel dealt. That is a function of the openings and of
+   the sentinel's record, and of nothing a machine supposes. A dealer
+   deals what its own opening does not name when it has opened, and what
+   it names when it holds the opening of every other dealer; it deals
+   its share of the sharing dealt anew, in force for it or not. A
+   generation of which the dealers hold no sharing in common is not
+   dealt anew: it stays with those who hold it, and nobody is at fault.
+   That is the case of a custodian lost before the two that remain held
+   their shares of a generation — two lost within one replacement, which
+   is beyond what a replacement mends ("One custodian at a time", under
+   the limits). A dealer deals what it can, generation by generation,
    and says of the rest why not.
 
-   A member takes a share of a generation as dealt anew from the
-   sentinel's sharing when the dealing names that sharing and its
-   dealer's opening names no other; and from a sharing that a re-dealing
-   made when the opening of every dealer names it, by the commitments
-   the openings carry. A dealer is on the record as
-   wrong for the sharing its dealing names in two cases, and every
-   reader finds each the same: the dealing names another sharing of a
-   generation than the dealer's own opening does, whichever of the two
-   statements came first; or the opening does not name the generation,
-   and the dealing names another sharing than the sentinel's record has.
-   Until a dealer's opening is here, a dealing of that dealer which
-   names anything but the sentinel's sharing is not taken, and shows
-   nothing. The dealing of another re-dealing of the same set, which
-   arrives after one of them stands, names the sharing they both deal
-   anew and is nobody's fault.
+   A member takes a dealing by the opening of its own dealer, and waits
+   for no other. Of a generation the opening names, the dealing deals
+   one of the sharings named, by the commitments the opening carries; of
+   a generation it does not name, what the sentinel dealt. Nothing of a
+   generation is taken without the sentinel's record of it: the first
+   commitment of the sharing dealt anew is the first of that record, or
+   the sharing is of another key. A dealer is on the record as wrong for
+   the sharing its dealing names in three cases, and every reader finds
+   each the same: the dealing names a sharing of a generation that is
+   none of those the dealer's own opening names for it, whichever of the
+   two statements came first; the opening does not name the generation,
+   and the dealing names another sharing than the sentinel's record has;
+   or the opening names, and the dealing deals, a sharing of another key
+   than the one the sentinel sealed. Until a dealer's opening is here, a
+   dealing of that dealer which names anything but the sentinel's
+   sharing is not taken, and shows nothing. A generation is joined when
+   every dealer has dealt it from one sharing. What two dealers deal
+   from different sharings, each from one its own opening names, is
+   joined into nothing and keeps nothing else from being joined; no
+   reader can say from it which of them is wrong, and none is recorded.
+   The dealing of another re-dealing of the same set, which arrives
+   after one of them stands, names the sharing they both deal anew and
+   is nobody's fault.
 
    When a generation comes in force in a re-dealing, a member destroys
    what it keeps of that generation in the re-dealings before this one:
@@ -690,12 +721,12 @@ published work this record names where it uses it.
    The generation is held by a later set; an earlier re-dealing, in
    which the member then holds no share of it, puts it in force no more.
 
-   The acts of a member go by this (`internal/vault/redeal/replace`),
-   and a custodian's keeper says what it holds by re-dealings, each
-   sharing with its commitments. That is not given to those acts yet.
-   Until then no machine takes part in a re-dealing of a set that an
-   earlier one left: under one policy a second custodian that is lost is
-   not replaced yet.
+   The acts of a member go by this (`internal/vault/redeal/replace`). A
+   custodian's keeper does not yet name what its custodian has joined
+   and is not in force, and gives the acts of a member nothing of what
+   it holds by re-dealings. Until then no machine takes part in a
+   re-dealing of a set that an earlier one left: under one policy a
+   second custodian that is lost is not replaced yet.
 
    *A failover during a replacement.* A custodian gives the standby every
    share of the generation that it holds and has checked, each named by
@@ -1178,10 +1209,14 @@ Where it does not rest on a standard, said plainly:
   sharing may be compromised, and a re-dealing needs every custodian of
   the old set that stays, k at the least, and every member of the new
   one. With 2 of 3: one
-  custodian may be lost or compromised; from a loss until the certificate
-  of the new sharing, both that remain must work correctly. Two lost at
-  once is beyond 2 of 3: a larger set (the same formats, stage 5 of the
-  plan) or a new policy signed by the operator.
+  custodian may be lost or compromised; from a loss until every member
+  of the new set holds its share of the new sharing — has joined it and
+  checked it —, both that remain must work correctly. From then on the
+  next loss is survived as the first was, whomever the certificate of
+  the new sharing has reached, and whether it has reached anyone
+  (decision 8, "What a re-dealing deals anew"). Two lost at once is
+  beyond 2 of 3: a larger set (the same formats, stage 5 of the plan) or
+  a new policy signed by the operator.
 - **How many it takes to send the standby back.** n − k + 1 custodians
   that refuse a generation make the standby step back from it, so that
   many in an attacker's hands can have an older generation restored in
@@ -1677,6 +1712,24 @@ released by two signatures, the restore EXACT — needs nothing else.
     of a set, dealt in several messages, come to stand in one re-dealing
     or in none. The evidence is the walk over every order of acts
     (`internal/vault/redeal`); no symbolic model has it.
+27. What a re-dealing deals anew (decision 8, *What a re-dealing deals
+    anew*): that a share a machine has joined and checked is dealt anew
+    whether its sharing is in force for the machine or not — in force
+    deciding only when the shares it replaces are destroyed —, so that a
+    sharing whose certificate never came to be, a member having been
+    lost with its word, is dealt anew by the two that hold checked
+    shares of it. That the sharing is chosen by the openings alone: each
+    dealer names every sharing it holds a share of, with the
+    commitments, and the newest that all of them name is dealt, the
+    order being that of the dealer in the lowest place. That a member
+    takes a dealing by the opening of its own dealer, holds the first
+    commitment of the sharing to the first of the sentinel's record, and
+    is shown no certificate of the sharing dealt anew. And that dealers
+    which deal one generation from two sharings, each named in its own
+    opening, are neither of them recorded wrong. The evidence is the
+    tests of the acts, ten custodians lost one after another among them,
+    each as soon as every member holds its share; no symbolic model and
+    no walk over every order has it.
 
 ## References
 

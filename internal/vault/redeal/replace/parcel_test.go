@@ -35,6 +35,9 @@ type wire struct {
 	// forgets how many of a hundred turns find the custodian started again:
 	// with no offer in its memory.
 	lost, forgets int
+	// gone are the machines that are lost: one takes no turn, answers no
+	// question and is given nothing.
+	gone map[uint32]bool
 }
 
 func (x *rig) wire(p map[uint32]*party, seed int64, lost, forgets int) *wire {
@@ -59,7 +62,7 @@ func (w *wire) turn(place uint32) Turned {
 			clear(held)
 		}
 		for to := uint32(1); to <= 3; to++ {
-			if _, has := held[to]; to == place || has || !w.arrives() {
+			if _, has := held[to]; to == place || has || w.gone[to] || !w.arrives() {
 				continue
 			}
 			// A machine that asks nothing more is not asked for it.
@@ -88,7 +91,7 @@ func (w *wire) turn(place uint32) Turned {
 	raw, err := json.Marshal(out.Parcel)
 	require.NoError(t, err)
 	for _, to := range w.rnd.Perm(3) {
-		if to := uint32(to + 1); to != place && w.arrives() {
+		if to := uint32(to + 1); to != place && !w.gone[to] && w.arrives() {
 			var parcel Parcel
 			require.NoError(t, json.Unmarshal(raw, &parcel))
 			w.p[to].member().Take(parcel)
@@ -97,13 +100,44 @@ func (w *wire) turn(place uint32) Turned {
 	return out
 }
 
-// round is a turn of each machine, in an order of the wire's choosing.
+// round is a turn of each machine that is not lost, in an order of the
+// wire's choosing.
 func (w *wire) round() map[uint32]Turned {
 	out := map[uint32]Turned{}
 	for _, i := range w.rnd.Perm(3) {
-		out[uint32(i+1)] = w.turn(uint32(i + 1))
+		if place := uint32(i + 1); !w.gone[place] {
+			out[place] = w.turn(place)
+		}
 	}
 	return out
+}
+
+// held says whether the re-dealing stands for every machine and every
+// machine has signed that it holds its share of the new sharing of every
+// generation of the rig, checked: each has its record that the re-dealing
+// stands, and an acceptance of its own for each generation. Whether the
+// acceptances of the others have reached it — whether anything is in force
+// for it — it does not say.
+func (w *wire) held() bool {
+	for place := uint32(1); place <= 3; place++ {
+		stands := false
+		for _, s := range w.p[place].stood() {
+			stands = stands || (s.Redealing == w.x.r.ID() && len(s.Generations) == 0)
+		}
+		accepted := map[string]bool{}
+		for _, s := range w.p[place].said(kept.Acceptance) {
+			if s.Place != place {
+				continue
+			}
+			for _, g := range accepted1(w.x.t, s.Raw).Generations {
+				accepted[g.KeyID] = true
+			}
+		}
+		if !stands || len(accepted) != len(w.x.kids) {
+			return false
+		}
+	}
+	return true
 }
 
 // done says whether the re-dealing stands for every machine with every
@@ -147,25 +181,32 @@ func (x *rig) after(p map[uint32]*party, lost uint32, n int) (*rig, map[uint32]*
 	y.old, y.shares, y.made = make([]keyshare.Commitments, len(x.kids)), make([]map[uint32]keyshare.Share, len(x.kids)), maps.Clone(x.made)
 	for g, keyID := range x.kids {
 		y.old[g], y.shares[g] = x.old[g], x.shares[g]
-		if _, in, err := p[1].member().Kept.Share(keyID); err == nil {
-			// In force by this replacement: a sharing that a re-dealing made,
-			// which the openings of the next one name.
+		for at := uint32(1); at <= 3; at++ {
+			_, in, err := p[at].member().Kept.Share(keyID)
+			if err != nil {
+				require.ErrorIs(x.t, err, kept.ErrNoShare)
+				continue
+			}
+			// A sharing that this replacement made, of which the machines keep
+			// their shares — in force for them or not —, and which the
+			// openings of the next one name.
 			y.made[keyID] = true
 			y.old[g], y.shares[g] = in, map[uint32]keyshare.Share{}
 			for place := uint32(1); place <= 3; place++ {
-				share, held, err := p[place].member().Kept.Share(keyID)
-				require.NoError(x.t, err)
-				require.Equal(x.t, in.ID(), held.ID())
-				y.shares[g][place] = share
+				if share, held, err := p[place].member().Kept.Share(keyID); err == nil {
+					require.Equal(x.t, in.ID(), held.ID())
+					y.shares[g][place] = share
+				}
 			}
-		} else {
-			require.ErrorIs(x.t, err, kept.ErrNoShare)
+			break
 		}
 	}
+	// The machines that stay keep what they kept of the re-dealings they
+	// were members of, this one the last of them.
 	q := map[uint32]*party{lost: y.party(lost)}
 	for place := uint32(1); place <= 3; place++ {
 		if place != lost {
-			q[place] = &party{x: &y, place: place, box: p[place].box, earlier: []statement.Redealing{x.r}}
+			q[place] = &party{x: &y, place: place, box: p[place].box, earlier: append(slices.Clone(p[place].earlier), x.r)}
 		}
 	}
 	return &y, q
@@ -235,12 +276,17 @@ func TestTurn_TenCustodiansAreLostOneAfterAnotherAndEachIsReplaced(t *testing.T)
 		// replacement before this one, is destroyed: each destruction on its
 		// log, and the share gone from where it was kept.
 		for place := uint32(1); place <= 3; place++ {
-			for _, before := range p[place].earlier {
-				old, err := p[place].member().Earlier[0].Shares()
+			earlier := p[place].member().Earlier
+			for i, before := range p[place].earlier {
+				old, err := earlier[i].Shares()
 				require.NoError(t, err)
 				require.NotEmpty(t, old)
 				for _, s := range old {
-					require.False(t, s.DestroyedAt.IsZero(), "replacement %d, machine %d: its share of %s in the replacement before", n, place, s.KeyID)
+					require.False(t, s.DestroyedAt.IsZero(), "replacement %d, machine %d: its share of %s in a replacement before", n, place, s.KeyID)
+				}
+				// Those of the replacement before this one, by this one.
+				if i != len(earlier)-1 {
+					continue
 				}
 				destroyed := 0
 				for _, gone := range p[place].gone() {
@@ -273,6 +319,104 @@ func TestTurn_TenCustodiansAreLostOneAfterAnotherAndEachIsReplaced(t *testing.T)
 			require.ErrorAs(t, in.Check(first[g][place]), &bad)
 		}
 	}
+}
+
+// One custodian after another is lost, ten of them, each as soon as every
+// member of the set holds its share of the new sharing of every generation
+// and has signed that it does — and no later: the word of all has reached
+// whom it has reached, a sharing is in force for one custodian and not for
+// the one beside it, and for some it never comes in force at all, the lost
+// custodian's word having gone with it. The two that remain go on giving
+// each other what they hold of the replacements before, while the next one
+// runs. Each replacement deals every generation anew all the same — from
+// the newest sharing the two hold a share of —, so that after each of them
+// all three machines hold every generation, and the next loss is survived
+// as the one before it was. After the last, any two shares of the set in
+// force give every key.
+func TestTurn_ACustodianIsLostAsSoonAsEveryMemberHoldsItsShare(t *testing.T) {
+	// Under the race detector, which finds nothing in one goroutine, three.
+	steps := 10
+	if raceDetector {
+		steps = 3
+	}
+	x := newRig(t)
+	p := x.parties()
+	// The replacements before the one that runs, the newest last: of each
+	// the machines that are not lost go on taking their turns.
+	var before []*wire
+	apart := 0
+	for n := 1; ; n++ {
+		w := x.wire(p, int64(300+n), 25, 10)
+		for rounds := 0; !w.held(); rounds++ {
+			require.Less(t, rounds, 300, "replacement %d: not every member came to hold its share of every generation", n)
+			x.clock.Step(time.Second)
+			for place, out := range w.round() {
+				require.False(t, out.Stopped || out.Elsewhere, "replacement %d, machine %d", n, place)
+			}
+			for _, earlier := range before {
+				for place, out := range earlier.round() {
+					require.False(t, out.Stopped, "replacement %d, machine %d in a replacement before it", n, place)
+				}
+			}
+		}
+		// Every machine holds a share of the new sharing of every generation,
+		// any two give the key — and of each generation it is one sharing,
+		// which is of the key the sentinel sealed.
+		inForce := 0
+		for g, keyID := range x.kids {
+			_, in, err := p[1].member().Kept.Share(keyID)
+			require.NoError(t, err)
+			require.Equal(t, x.sealed[keyID][0], in[0], "replacement %d: the same key", n)
+			x.gives(p, g, in)
+			for place := uint32(1); place <= 3; place++ {
+				if p[place].inForce(keyID) {
+					inForce++
+				}
+			}
+		}
+		// How often the custodian was lost with a sharing in force for some
+		// and not for all: the case the rule is there for.
+		if inForce != 3*len(x.kids) {
+			apart++
+		}
+		x.unblamed(p)
+		if n == steps {
+			// The last replacement is carried to its end: every generation in
+			// force for every machine.
+			for rounds := 0; !w.done(); rounds++ {
+				require.Less(t, rounds, 300, "the last replacement did not put every generation in force")
+				x.clock.Step(time.Second)
+				w.round()
+			}
+			break
+		}
+		if n%3 == 0 {
+			x.more(1)
+		}
+		lost := uint32(n%3 + 1)
+		// The custodian is lost to every replacement it was a member of.
+		w.gone = map[uint32]bool{lost: true}
+		for _, earlier := range before {
+			earlier.gone[lost] = true
+		}
+		// Of the replacements before, those with two machines left go on.
+		before = append(before, w)
+		before = slices.DeleteFunc(before, func(e *wire) bool { return len(e.gone) > 1 })
+		x, p = x.after(p, lost, n+1)
+	}
+	require.Positive(t, apart, "no custodian was lost with a sharing in force for some and not for all: the test shows nothing")
+	for _, seat := range x.r.To {
+		require.Contains(t, seat.ID, "reserve-", "place %d", seat.Place)
+	}
+	for g, keyID := range x.kids {
+		_, in, err := p[1].member().Kept.Share(keyID)
+		require.NoError(t, err)
+		x.gives(p, g, in)
+		for place := uint32(1); place <= 3; place++ {
+			require.True(t, p[place].inForce(keyID), "machine %d: %s", place, keyID)
+		}
+	}
+	x.unblamed(p)
 }
 
 // The three machines of a replacement give each other parcels, in whatever

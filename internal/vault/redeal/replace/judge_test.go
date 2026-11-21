@@ -4,7 +4,6 @@
 package replace
 
 import (
-	"crypto/rand"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -422,9 +421,8 @@ func TestJudge_ReadsTheAccusationsOfTheOthers(t *testing.T) {
 // that has no such opening judges nothing, and names nobody.
 func TestAccused_OverASharingThatAReDealingMade(t *testing.T) {
 	x := newRig(t)
-	shares, cm, err := keyshare.Split(x.deks[0], 2, 3, rand.Reader)
-	require.NoError(t, err)
-	x.old[0], x.shares[0], x.made[x.kids[0]] = cm, map[uint32]keyshare.Share{1: shares[0], 2: shares[1], 3: shares[2]}, true
+	shares, cm := x.redealt(0)
+	x.old[0], x.shares[0], x.made[x.kids[0]] = cm, shares, true
 	holds := holding(x.kids[0], cm)
 	p := x.parties()
 	// Custodian 2 deals the machine that comes in a sub-share of the first

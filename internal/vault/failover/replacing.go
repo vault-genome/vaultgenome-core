@@ -183,18 +183,18 @@ func (c Replacing) member(r statement.Redealing) (replace.Member, error) {
 		// What the re-dealing replaces is what the sentinel dealt.
 		Sharing: c.Sealed,
 	}
-	m.Held = func(keyID string) (keyshare.Share, error) {
+	m.Held = func(keyID, sharing string) (keyshare.Share, error) {
 		sh, of, err := c.Share(keyID)
 		if err != nil {
 			return keyshare.Share{}, err
 		}
-		// The share in force for this machine is the sentinel's, or it is
-		// none this re-dealing deals anew: one that a re-dealing made — this
-		// one, once it has put the generation in force — is of another
-		// sharing. Where the machine has no record of the sentinel's, the
-		// ID is that of no sharing.
-		if sealed, _ := c.Sealed(keyID); of.ID() != sealed.ID() {
-			return keyshare.Share{}, fmt.Errorf("failover: this machine's share of %s is of the sharing %.12s, and not of the one the sentinel dealt, which this re-dealing replaces", keyID, of.ID())
+		// A re-dealing of the policy's own set deals anew what the sentinel
+		// dealt, and asks for this machine's share of that sharing. The
+		// share in force for the machine is that one, or it is none to deal
+		// here: one that a re-dealing made — this one, once it has put the
+		// generation in force — is of another sharing.
+		if of.ID() != sharing {
+			return keyshare.Share{}, fmt.Errorf("failover: this machine's share of %s is of the sharing %.12s, and not of %.12s, which this re-dealing deals anew", keyID, of.ID(), sharing)
 		}
 		return sh, nil
 	}

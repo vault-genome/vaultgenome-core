@@ -425,7 +425,8 @@ func TestReplacing_TheMachinesReplaceACustodianThatIsLost(t *testing.T) {
 		if cm, ok := member.Sharing(g.KeyID); !ok || cm.ID() != g.Custody.Commitments.ID() {
 			t.Fatalf("the sharing of generation %d that the re-dealing replaces, after it: %v", g.Generation, ok)
 		}
-		if _, err := member.Held(g.KeyID); err == nil || !strings.Contains(err.Error(), "is of the sharing "+sharing[g.KeyID][:12]+", and not of the one the sentinel dealt") {
+		sealed := g.Custody.Commitments.ID()
+		if _, err := member.Held(g.KeyID, sealed); err == nil || !strings.Contains(err.Error(), "is of the sharing "+sharing[g.KeyID][:12]+", and not of "+sealed[:12]+", which this re-dealing deals anew") {
 			t.Fatalf("the share of generation %d to deal, after the re-dealing put it in force: %v", g.Generation, err)
 		}
 	}

@@ -10,8 +10,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -100,6 +102,11 @@ func (x *rig) more(n int) {
 		x.deks = append(x.deks, dek)
 		x.old = append(x.old, cm)
 		x.sealed[x.kids[len(x.kids)-1]] = cm
+		// The sentinel deals to the set in force: the machines of the rig.
+		x.given[x.kids[len(x.kids)-1]] = map[string]keyshare.Share{}
+		for place, m := range x.machines {
+			x.given[x.kids[len(x.kids)-1]][m.id] = shares[place-1]
+		}
 		x.shares = append(x.shares, map[uint32]keyshare.Share{1: shares[0], 2: shares[1], 3: shares[2]})
 	}
 }
@@ -457,18 +464,30 @@ func TestDeal_WhoDealsAndWhen(t *testing.T) {
 		q.sharing = func(string) (keyshare.Commitments, bool) { return nil, false }
 	}, x.kids...)
 	cannot("the share is sealed to another host", func(q *party) {
-		q.holds = func(string) (keyshare.Share, error) {
+		q.holds = func(string, string) (keyshare.Share, error) {
 			return keyshare.Share{}, errors.New("the share is sealed to another host")
 		}
 	}, x.kids...)
 	cannot("is of place 3, and this machine's place is 2", func(q *party) {
-		q.holds = func(string) (keyshare.Share, error) { return x.shares[0][3], nil }
+		q.holds = func(string, string) (keyshare.Share, error) { return x.shares[0][3], nil }
 	}, x.kids[0])
-	// A share that is none of the sharing dealt anew: the generation is not
-	// this machine's to deal here.
-	cannot("this machine holds "+x.kids[0]+" by another sharing than "+x.old[0].ID()[:12], func(q *party) {
-		q.holds = func(string) (keyshare.Share, error) { return x.shares[1][2], nil }
+	// What it is given as its share of the sharing dealt anew, and is none of
+	// it: nothing of it is dealt.
+	cannot("what this machine keeps as its share of "+x.kids[0]+" in the sharing "+x.old[0].ID()[:12]+": keyshare: the share with index 2 does not check", func(q *party) {
+		q.holds = func(string, string) (keyshare.Share, error) { return x.shares[1][2], nil }
 	}, x.kids[0])
+	// It is asked for its share by the genome key and by the sharing dealt
+	// anew: what the sentinel dealt, of a generation its opening does not
+	// name.
+	var asked [][2]string
+	asks := p[2].copy()
+	asks.holds = func(keyID, sharing string) (keyshare.Share, error) {
+		asked = append(asked, [2]string{keyID, sharing})
+		return keyshare.Share{}, errors.New("asked, and not given")
+	}
+	_, err = asks.member().Deal(bids, x.kids)
+	require.ErrorContains(t, err, "asked, and not given")
+	require.Equal(t, [][2]string{{x.kids[0], x.sealed[x.kids[0]].ID()}, {x.kids[1], x.sealed[x.kids[1]].ID()}}, asked)
 	// What cannot be dealt now is said, generation by generation, and the
 	// rest is dealt all the same: the record of the second generation has
 	// not come, and the first is dealt.
@@ -484,13 +503,18 @@ func TestDeal_WhoDealsAndWhen(t *testing.T) {
 	require.Len(t, only.Generations, 1)
 	require.Equal(t, x.kids[0], only.Generations[0].KeyID)
 	require.Len(t, behind.said(kept.Dealing), 2, "the opening, and the dealing of the generation it could deal")
-	// And one that is not dealt anew here is not dealt later either: it is
-	// said each time, and nothing is held against anybody.
+	// And so with a share that is none of the sharing dealt anew: it is said
+	// each time, the other generation is dealt, and nothing is held against
+	// anybody.
 	apart := p[2].copy()
-	apart.holds = func(string) (keyshare.Share, error) { return x.shares[1][2], nil }
+	apart.holds = func(string, string) (keyshare.Share, error) { return x.shares[1][2], nil }
 	rest, err := apart.member().Deal(bids, x.kids)
-	require.ErrorIs(t, err, ErrNotHere)
+	require.ErrorContains(t, err, "what this machine keeps as its share of "+x.kids[0])
 	require.Len(t, rest, 1, "the second generation, of which the share is what it holds")
+	again, err := apart.member().Deal(bids, x.kids)
+	require.ErrorContains(t, err, "what this machine keeps as its share of "+x.kids[0])
+	require.Empty(t, again)
+	require.Empty(t, apart.said(kept.Refused))
 	// So with a share that is not read, and with one of another place: the
 	// other generation is dealt.
 	for name, c := range map[string]struct {
@@ -503,7 +527,7 @@ func TestDeal_WhoDealsAndWhen(t *testing.T) {
 		"a share of another place": {func() (keyshare.Share, error) { return x.shares[0][3], nil }, "is of place 3, and this machine's place is 2"},
 	} {
 		q := p[2].copy()
-		q.holds = func(keyID string) (keyshare.Share, error) {
+		q.holds = func(keyID, _ string) (keyshare.Share, error) {
 			if keyID == x.kids[0] {
 				return c.first()
 			}
@@ -853,123 +877,311 @@ func TestDeal_TheReDealingsOfOneSet(t *testing.T) {
 	}
 }
 
-// A second replacement, of the set the first left. A sharing that the
-// first made comes in force for one custodian before another: here
-// custodian 3 holds the second generation by the sentinel's sharing still,
-// and the machine in place 1 by the sharing the first replacement made.
-// Each says in its opening what it holds. The first generation, which both
-// hold by one sharing, is dealt anew from it and comes in force. The second
-// they do not hold alike: it is not dealt anew here, each keeps the share it
-// holds, and nobody is at fault — whatever either of them dealt of it.
-func TestDeal_AGenerationTheDealersDoNotHoldAlikeStaysWhereItIs(t *testing.T) {
-	x := newRig(t)
-	p := x.parties()
-	x.replaced(p)
-	y, q := x.after(p, 2, 2)
-	q[3].names = func() ([]statement.Holding, error) {
-		return []statement.Holding{holding(y.kids[0], y.old[0])}, nil
-	}
-	q[3].holds = func(keyID string) (keyshare.Share, error) {
-		if keyID == y.kids[1] {
-			return x.shares[1][3], nil
-		}
-		return y.shares[0][3], nil
+// apart has the machines of the rig carry the replacement out by their own
+// acts as far as their acceptances, each generation dealt in a dealing of
+// its own, so that each has a certificate of its own: the custodians that
+// stay open and deal, every member takes what the others dealt — but for
+// what skip keeps from it, by dealer, member and the generation's order —,
+// joins and accepts, and the re-dealing comes to stand for all three. The
+// acceptances of the generations are given to nobody yet: it returns them,
+// by member and genome key.
+func (x *rig) apart(p map[uint32]*party, skip func(dealer, member uint32, g int) bool) map[uint32]map[string][]byte {
+	t := x.t
+	t.Helper()
+	var dealers []uint32
+	for _, s := range x.r.Dealers() {
+		dealers = append(dealers, s.Place)
 	}
 	bids, openings := map[uint32][]Bid{}, map[uint32][]byte{}
-	for _, dealer := range []uint32{1, 3} {
-		var err error
-		bids[dealer] = q[dealer].bids(q)
-		openings[dealer], err = q[dealer].member().Open(bids[dealer])
+	for _, dealer := range dealers {
+		bids[dealer] = p[dealer].bids(p)
+		opening, err := p[dealer].member().Open(bids[dealer])
 		require.NoError(t, err)
+		openings[dealer] = opening
 	}
 	for place := uint32(1); place <= 3; place++ {
-		for _, dealer := range []uint32{1, 3} {
+		for _, dealer := range dealers {
 			if dealer != place {
-				q[place].takes(openings[dealer])
+				p[place].takes(openings[dealer])
 			}
 		}
 	}
-
-	// The machine in place 1 deals the first generation, and says of the
-	// second that it is not dealt anew here.
-	one, err := q[1].member().Deal(bids[1], y.kids)
-	require.ErrorIs(t, err, ErrNotHere)
-	require.ErrorContains(t, err, "the dealer in place 1 holds "+y.kids[1]+" by the sharing "+y.old[1].ID()[:12]+", and the dealer in place 3 does not")
-	require.Len(t, one, 1)
-	d, err := statement.ReadDealing(one[0])
-	require.NoError(t, err)
-	require.Len(t, d.Generations, 1)
-	require.Equal(t, y.kids[0], d.Generations[0].KeyID)
-	require.Equal(t, y.old[0].ID(), d.Generations[0].Sharing)
-	// Again, and nothing is dealt twice: it says the same.
-	again, err := q[1].member().Deal(bids[1], y.kids)
-	require.ErrorIs(t, err, ErrNotHere)
-	require.Empty(t, again)
-	// Custodian 3 deals the first by the sharing the first replacement made,
-	// and the second by the sentinel's: what it holds.
-	three, err := q[3].member().Deal(bids[3], y.kids)
-	require.NoError(t, err)
-	require.Len(t, three, 1)
-	d, err = statement.ReadDealing(three[0])
-	require.NoError(t, err)
-	require.Len(t, d.Generations, 2)
-	require.Equal(t, y.old[0].ID(), d.Generations[0].Sharing)
-	require.Equal(t, x.sealed[y.kids[1]].ID(), d.Generations[1].Sharing)
-
-	// Every member takes what was dealt, accepts what every dealer dealt,
-	// and has the re-dealing stand.
-	q[1].takes(three...)
-	q[3].takes(one...)
-	q[2].takes(one...)
-	q[2].takes(three...)
-	y.hears(q, y.accepts(q))
-	stood := map[uint32][][]byte{}
-	for place := uint32(1); place <= 3; place++ {
-		records, err := q[place].member().Stand()
-		require.NoError(t, err)
-		stood[place] = records
-	}
-	for place := uint32(1); place <= 3; place++ {
-		for from, records := range stood {
-			if from != place {
-				for _, raw := range records {
-					require.NoError(t, q[place].member().InForce(raw))
+	for g, keyID := range x.kids {
+		for _, dealer := range dealers {
+			dealt, err := p[dealer].member().Deal(bids[dealer], []string{keyID})
+			require.NoError(t, err)
+			require.Len(t, dealt, 1)
+			for place := uint32(1); place <= 3; place++ {
+				if place != dealer && (skip == nil || !skip(dealer, place, g)) {
+					p[place].takes(dealt[0])
 				}
 			}
 		}
 	}
+	accepted, agreed := map[uint32]map[string][]byte{}, map[uint32][]byte{}
 	for place := uint32(1); place <= 3; place++ {
-		m := q[place].member()
-		// The first generation is in force by this re-dealing, and the second
-		// is not: of it this machine made no share here.
-		var inForce []string
-		for _, s := range q[place].stood() {
-			if s.Redealing != y.r.ID() {
+		got, err := p[place].member().Join()
+		require.NoError(t, err)
+		accepted[place] = map[string][]byte{}
+		for _, raw := range got {
+			a := accepted1(t, raw)
+			if len(a.Generations) == 0 {
+				agreed[place] = raw
 				continue
 			}
-			for _, g := range s.Generations {
-				inForce = append(inForce, g.KeyID)
+			require.Len(t, a.Generations, 1, "each generation in a dealing of its own")
+			accepted[place][a.Generations[0].KeyID] = raw
+		}
+	}
+	for place := uint32(1); place <= 3; place++ {
+		for from, raw := range agreed {
+			if from != place {
+				require.NoError(t, p[place].member().Accepted(raw))
 			}
 		}
-		require.Equal(t, []string{y.kids[0]}, inForce, "machine %d", place)
-		_, _, err := m.Kept.Share(y.kids[1])
-		require.ErrorIs(t, err, kept.ErrNoShare, "machine %d", place)
-		// Nobody is shown wrong, and nothing is stopped.
-		require.Empty(t, q[place].said(kept.Refused), "machine %d", place)
-		require.Empty(t, q[place].said(kept.Accusation), "machine %d", place)
-		for _, e := range q[place].log {
-			require.NotEqual(t, audit_event.KindCustodyFault, e.Kind, "machine %d", place)
+	}
+	stood := map[uint32][]byte{}
+	for place := uint32(1); place <= 3; place++ {
+		records, err := p[place].member().Stand()
+		require.NoError(t, err)
+		require.Len(t, records, 1, "that the re-dealing stands, and no generation yet")
+		stood[place] = records[0]
+	}
+	for place := uint32(1); place <= 3; place++ {
+		for from, raw := range stood {
+			if from != place {
+				require.NoError(t, p[place].member().InForce(raw))
+			}
 		}
-		if place == 2 {
+	}
+	return accepted
+}
+
+// certified gives the members named the acceptances of a generation by the
+// others, and has each do with them what it may.
+func (x *rig) certified(p map[uint32]*party, accepted map[uint32]map[string][]byte, keyID string, to ...uint32) {
+	x.t.Helper()
+	for _, place := range to {
+		for from := uint32(1); from <= 3; from++ {
+			if raw, said := accepted[from][keyID]; said && from != place {
+				require.NoError(x.t, p[place].member().Accepted(raw))
+			}
+		}
+		_, err := p[place].member().Stand()
+		require.NoError(x.t, err)
+	}
+}
+
+// unblamed holds that nobody is shown wrong on any machine's record of the
+// re-dealing: nothing kept apart, no accusation, no fault on a log.
+func (x *rig) unblamed(p map[uint32]*party) {
+	x.t.Helper()
+	for place := uint32(1); place <= 3; place++ {
+		require.Empty(x.t, p[place].said(kept.Refused), "machine %d", place)
+		require.Empty(x.t, p[place].said(kept.Accusation), "machine %d", place)
+		for _, e := range p[place].log {
+			require.NotEqual(x.t, audit_event.KindCustodyFault, e.Kind, "machine %d", place)
+		}
+	}
+}
+
+// dealtFrom is the sharing the machine's log has it deal a generation anew
+// from in the rig's re-dealing: none, when it dealt nothing of it there.
+func (p *party) dealtFrom(keyID string) string {
+	p.x.t.Helper()
+	for _, d := range p.dealer() {
+		if d.Redealing != p.x.r.ID() {
 			continue
 		}
-		// A custodian that stayed has destroyed its share of the sharing the
-		// first generation was dealt anew from, and keeps what it holds of
-		// the second by the first replacement.
-		_, _, err = m.Earlier[0].Share(y.kids[0])
-		require.ErrorIs(t, err, kept.ErrShareDestroyed, "machine %d", place)
-		_, cm, err := m.Earlier[0].Share(y.kids[1])
-		require.NoError(t, err, "machine %d", place)
-		require.Equal(t, y.old[1].ID(), cm.ID())
+		for _, g := range d.Generations {
+			if g.KeyID == keyID {
+				return g.Sharing
+			}
+		}
+	}
+	return ""
+}
+
+// A custodian is lost when every member of the set has signed that it holds
+// its share of the new sharing of a generation — and the word of all has
+// reached one of the two that remain and not the other, or neither, or
+// both. A share that a machine has joined and checked is its share of that
+// sharing, in force for it or not: each of the two names in its opening
+// every sharing it holds a share of, the generation is dealt anew from the
+// newest that both hold, and when the second replacement has put it in
+// force all three machines hold it. What the first replacement would have
+// put in force for a custodian its word had not reached, it puts in force
+// no more.
+func TestDeal_ASharingIsDealtAnewByThoseWhoHoldAShareOfItInForceOrNot(t *testing.T) {
+	for name, reached := range map[string][]uint32{
+		"the word of all reached every member":                         {1, 2, 3},
+		"it reached the machine that came in, and not the custodian":   {1, 2},
+		"it reached the custodian, and not the machine that came in":   {2, 3},
+		"it reached the custodian that is lost, and neither that stay": {2},
+		"it reached nobody: the custodian was lost with its word":      nil,
+	} {
+		// Under the race detector, which finds nothing in one goroutine, two
+		// of the five.
+		if raceDetector && len(reached) != 2 {
+			continue
+		}
+		x := newRig(t)
+		p := x.parties()
+		accepted := x.apart(p, nil)
+		x.certified(p, accepted, x.kids[0], 1, 2, 3)
+		x.certified(p, accepted, x.kids[1], reached...)
+		for place := uint32(1); place <= 3; place++ {
+			require.Equal(t, slices.Contains(reached, place), p[place].inForce(x.kids[1]), "%s: machine %d", name, place)
+		}
+		_, made, err := p[3].member().Kept.Share(x.kids[1])
+		require.NoError(t, err, name)
+		sealed := x.sealed[x.kids[1]]
+		require.Equal(t, sealed[0], made[0], name)
+
+		// Custodian 2 is lost, and the second machine of the reserve comes in.
+		y, q := x.after(p, 2, 2)
+		// The machine that came in first holds each generation by what the
+		// first replacement made, and by nothing else. The custodian holds the
+		// second by what the sentinel dealt as well, until the new sharing is
+		// in force for it.
+		one, err := q[1].member().Holds()
+		require.NoError(t, err, name)
+		require.Equal(t, []statement.Holding{holding(y.kids[0], y.old[0]), holding(y.kids[1], made)}, one, name)
+		three, err := q[3].member().Holds()
+		require.NoError(t, err, name)
+		want := []statement.Holding{holding(y.kids[0], y.old[0]), holding(y.kids[1], made)}
+		if !slices.Contains(reached, 3) {
+			want = []statement.Holding{holding(y.kids[0], y.old[0]), holding(y.kids[1], sealed), holding(y.kids[1], made)}
+		}
+		require.Equal(t, want, three, name)
+
+		w := y.wire(q, 31, 0, 0)
+		for rounds := 0; !w.done(); rounds++ {
+			require.Less(t, rounds, 30, "%s: the second replacement did not come to stand with every generation in force", name)
+			y.clock.Step(time.Second)
+			for place, out := range w.round() {
+				require.False(t, out.Stopped || out.Elsewhere, "%s: machine %d", name, place)
+			}
+		}
+		for g, keyID := range y.kids {
+			// Both dealers dealt the generation anew from the sharing the first
+			// replacement made.
+			for _, dealer := range []uint32{1, 3} {
+				require.Equal(t, y.old[g].ID(), q[dealer].dealtFrom(keyID), "%s: machine %d deals %s", name, dealer, keyID)
+			}
+			_, in, err := q[1].member().Kept.Share(keyID)
+			require.NoError(t, err, name)
+			require.Equal(t, x.sealed[keyID][0], in[0], "%s: the same key", name)
+			require.NotEqual(t, y.old[g].ID(), in.ID(), name)
+			y.gives(q, g, in)
+		}
+		require.Equal(t, made.ID(), y.old[1].ID(), name)
+		y.unblamed(q)
+		// What a custodian that stayed kept of the second generation in the
+		// first replacement is destroyed, in force there or not.
+		for _, place := range []uint32{1, 3} {
+			_, _, err := q[place].member().Earlier[0].Share(y.kids[1])
+			require.ErrorIs(t, err, kept.ErrShareDestroyed, "%s: machine %d", name, place)
+		}
+		// The word of all, of the first replacement, reaches at last whom it
+		// had not reached: nothing comes in force by it any more.
+		before := len(p[3].stood()) + len(p[1].stood())
+		x.certified(p, accepted, x.kids[1], 1, 3)
+		require.Equal(t, before, len(p[3].stood())+len(p[1].stood()), name)
+		for _, place := range []uint32{1, 3} {
+			for _, s := range p[place].stood() {
+				if s.Redealing != x.r.ID() || slices.Contains(reached, place) {
+					continue
+				}
+				for _, g := range s.Generations {
+					require.NotEqual(t, x.kids[1], g.KeyID, "%s: machine %d", name, place)
+				}
+			}
+		}
+	}
+}
+
+// One of the two custodians that remain never joined its share of the new
+// sharing of a generation: the dealing of the custodian that is lost did
+// not reach it. That is two custodians lost before every member held its
+// share, which no replacement mends. The two hold no sharing of that
+// generation in common, it is not dealt anew, and each keeps what it holds
+// of it; nobody is at fault, and the replacement stands with the generation
+// they both hold.
+func TestDeal_AGenerationOfWhichTheDealersHoldNoSharingInCommonStaysWhereItIs(t *testing.T) {
+	for name, without := range map[string]uint32{
+		"the machine that came in did not join": 1,
+		"the custodian did not join":            3,
+	} {
+		// Under the race detector, which finds nothing in one goroutine, one
+		// of the two.
+		if raceDetector && without != 1 {
+			continue
+		}
+		x := newRig(t)
+		p := x.parties()
+		// The dealing of custodian 2 of the second generation reaches the
+		// other of the two, and not this one.
+		accepted := x.apart(p, func(dealer, member uint32, g int) bool { return dealer == 2 && member == without && g == 1 })
+		x.certified(p, accepted, x.kids[0], 1, 2, 3)
+		_, _, err := p[without].member().Kept.Share(x.kids[1])
+		require.ErrorIs(t, err, kept.ErrNoShare, name)
+		with := 4 - without
+		_, made, err := p[with].member().Kept.Share(x.kids[1])
+		require.NoError(t, err, name)
+		sealed := x.sealed[x.kids[1]]
+
+		y, q := x.after(p, 2, 2)
+		w := y.wire(q, 32, 0, 0)
+		later := map[uint32]string{}
+		for rounds := 0; rounds < 12; rounds++ {
+			y.clock.Step(time.Second)
+			for place, out := range w.round() {
+				require.False(t, out.Stopped || out.Elsewhere, "%s: machine %d", name, place)
+				later[place] = fmt.Sprint(out.Later)
+			}
+		}
+		// The first generation is in force by the second replacement for all
+		// three, and the second for none.
+		for place := uint32(1); place <= 3; place++ {
+			var inForce []string
+			for _, s := range q[place].stood() {
+				if s.Redealing != y.r.ID() {
+					continue
+				}
+				for _, g := range s.Generations {
+					inForce = append(inForce, g.KeyID)
+				}
+			}
+			require.Equal(t, []string{y.kids[0]}, inForce, "%s: machine %d", name, place)
+			_, _, err := q[place].member().Kept.Share(y.kids[1])
+			require.ErrorIs(t, err, kept.ErrNoShare, "%s: machine %d", name, place)
+		}
+		_, in, err := q[2].member().Kept.Share(y.kids[0])
+		require.NoError(t, err, name)
+		y.gives(q, 0, in)
+		y.unblamed(q)
+		if without == 1 {
+			// The machine that came in names nothing of the generation, and has
+			// no share of what the sentinel dealt to deal. The custodian holds
+			// what the sentinel dealt and what it joined; the one they could
+			// hold in common is the sentinel's, and it deals that.
+			require.Contains(t, later[1], "this machine's share of "+y.kids[1]+" in the sharing "+sealed.ID()[:12])
+			require.Empty(t, q[1].dealtFrom(y.kids[1]), name)
+			require.Equal(t, sealed.ID(), q[3].dealtFrom(y.kids[1]), name)
+		} else {
+			// The machine that came in holds the generation by what it joined,
+			// and the custodian by what the sentinel dealt: no sharing in
+			// common, and it says so each round.
+			require.Contains(t, later[1], ErrNotHere.Error())
+			require.Contains(t, later[1], "its dealers hold no share of one sharing of "+y.kids[1]+" in common")
+			require.Empty(t, q[1].dealtFrom(y.kids[1]), name)
+			require.Equal(t, sealed.ID(), q[3].dealtFrom(y.kids[1]), name)
+		}
+		// Each keeps what it held of it: nothing is destroyed for a generation
+		// that is not dealt anew.
+		_, still, err := q[with].member().Earlier[0].Share(y.kids[1])
+		require.NoError(t, err, name)
+		require.Equal(t, made.ID(), still.ID(), name)
 	}
 }

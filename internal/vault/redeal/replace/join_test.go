@@ -58,12 +58,39 @@ type party struct {
 	// spoil has its way with what the machine deals, before it signs: keys
 	// are the keys the other members offered it, by place.
 	spoil func(gens []statement.GenerationDealing, keys map[uint32]escrow.PublicKey)
-	// holds stands in the place of the rig's shares of the sharings that
-	// are replaced: what the machine deals as a dealer.
-	holds func(keyID string) (keyshare.Share, error)
-	// names stands in the place of what the rig has the machine's opening
-	// say it holds by sharings that re-dealings made.
+	// holds stands in the place of the shares the machine holds: what it
+	// deals as a dealer, by the genome key and the sharing dealt anew.
+	holds func(keyID, sharing string) (keyshare.Share, error)
+	// names stands in the place of what the machine's opening says: the
+	// sharings it holds a checked share of.
 	names func() ([]statement.Holding, error)
+}
+
+// inForce says whether the machine's log has a re-dealing put a generation
+// in force for it, and stands whether it has a re-dealing stand for it.
+func (p *party) inForce(keyID string) bool {
+	for _, e := range p.log {
+		var s StoodPayload
+		if e.Kind != audit_event.KindCustodySetChanged || json.Unmarshal(e.Payload, &s) != nil {
+			continue
+		}
+		for _, g := range s.Generations {
+			if g.KeyID == keyID {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (p *party) stands(r statement.Redealing) bool {
+	for _, e := range p.log {
+		var s StoodPayload
+		if e.Kind == audit_event.KindCustodySetChanged && json.Unmarshal(e.Payload, &s) == nil && s.Redealing == r.ID() && len(s.Generations) == 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func (x *rig) party(place uint32) *party {
@@ -103,25 +130,62 @@ func (p *party) member() Member {
 	if p.sharing != nil {
 		sharing = p.sharing
 	}
-	holds := func(keyID string) (keyshare.Share, error) {
-		for g, kid := range x.kids {
-			if kid == keyID {
-				return x.shares[g][p.place], nil
+	// What the machine holds a checked share of, as its keeper has it: what
+	// the sentinel dealt it, until a re-dealing has put the generation in
+	// force for it; and what it keeps of the re-dealings before this one
+	// that stand for it — the share in force for it, and those it joined
+	// that are not.
+	var standing []*kept.Redealing
+	for i, r := range p.earlier {
+		if p.stands(r) {
+			standing = append(standing, earlier[i])
+		}
+	}
+	holds := func(keyID, sharing string) (keyshare.Share, error) {
+		if x.sealed[keyID].ID() == sharing {
+			if sh, given := x.given[keyID][mc.id]; given {
+				return sh, nil
 			}
 		}
-		return keyshare.Share{}, errors.New("no share of that key on this machine")
+		for _, k := range standing {
+			if sh, cm, err := k.Share(keyID); err == nil && cm.ID() == sharing {
+				return sh, nil
+			}
+		}
+		return keyshare.Share{}, errors.New("no share of that sharing of the key on this machine")
 	}
 	if p.holds != nil {
 		holds = p.holds
 	}
-	// What its opening says: the generations it holds a share of by a
-	// sharing that a re-dealing made, oldest first.
+	// What its opening says: every sharing it holds a share of, for each
+	// generation of which it holds a share of a sharing a re-dealing made —
+	// the generations oldest first, the sharings of each in the order they
+	// were made.
 	says := func() ([]statement.Holding, error) {
 		var out []statement.Holding
-		for g, kid := range x.kids {
-			if _, mine := x.shares[g][p.place]; mine && x.made[kid] {
-				out = append(out, holding(kid, x.old[g]))
+		for _, kid := range x.kids {
+			var of []statement.Holding
+			if _, given := x.given[kid][mc.id]; given && !p.inForce(kid) {
+				of = append(of, holding(kid, x.sealed[kid]))
 			}
+			for _, k := range standing {
+				_, cm, err := k.Share(kid)
+				switch {
+				case err == nil:
+					of = append(of, holding(kid, cm))
+				case !errors.Is(err, kept.ErrNoShare) && !errors.Is(err, kept.ErrShareDestroyed):
+					return nil, err
+				}
+			}
+			if len(of) == 1 && of[0].Sharing == x.sealed[kid].ID() {
+				continue
+			}
+			// An opening names so many sharings of a generation and no more:
+			// the newest of them.
+			if len(of) > statement.MaxHeld {
+				of = of[len(of)-statement.MaxHeld:]
+			}
+			out = append(out, of...)
 		}
 		return out, nil
 	}
@@ -726,6 +790,10 @@ func TestJoin_WhatItCannotJoinNow(t *testing.T) {
 			_, err = m.Kept.Put(kept.Acceptance, 1, elsewhere)
 			require.NoError(t, err)
 		}, nil, "is another machine's, or of another re-dealing", 0},
+		"a dealing kept as taken, and an opening of its dealer that names other sharings of what it deals": {1, func(t *testing.T, w world, m *Member) {
+			_, err := m.Kept.Put(kept.Dealing, 2, w.x.opens(w.dealt[2], holding(w.x.kids[0], another(t))))
+			require.NoError(t, err)
+		}, nil, ", which its opening does not", 0},
 		"two dealings of a dealer that deal one generation, both kept as taken": {1, func(t *testing.T, w world, m *Member) {
 			_, err := m.Kept.Put(kept.Dealing, 2, w.x.party(2).deal(w.p, 1))
 			require.NoError(t, err)
@@ -771,7 +839,7 @@ func TestJoin_WhatItCannotJoinNow(t *testing.T) {
 	other := zp[1].member()
 	other.Sharing = func(string) (keyshare.Commitments, bool) { return z.old[1], true }
 	_, err := other.Join()
-	require.ErrorContains(t, err, "the dealing of "+z.kids[0]+" by place 2 names the sharing")
+	require.ErrorContains(t, err, "the dealing of "+z.kids[0]+" by custodian-2 names the sharing")
 	require.NotErrorIs(t, err, ErrNotYet)
 	require.Len(t, zp[1].said(kept.Acceptance), 1, "of the openings")
 	require.Empty(t, zp[1].held())

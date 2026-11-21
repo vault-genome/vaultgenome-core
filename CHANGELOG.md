@@ -400,6 +400,46 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **A re-dealing deals a generation anew from the newest sharing every
+  dealer holds a share of** (ADR 0042, decision 8; step 11;
+  `internal/vault/redeal/statement`, `internal/vault/redeal/replace`).
+  An opening named one sharing of a generation, the one in force for its
+  dealer, and a generation was dealt anew when every dealer named the
+  same. A sharing comes in force for one custodian before another. A
+  custodian lost when every member had signed for its share of a new
+  sharing, with the certificate at one of the two that remained and not
+  yet at the other, left the two naming different sharings: the
+  generation was not dealt anew, and after the replacement two machines
+  of three held it. The loss of either would have lost it. A share that
+  a machine has joined and checked is its share whether the sharing is
+  in force for it or not — in force says that the shares it replaces
+  may go, and no more. So an opening now names every sharing its dealer
+  holds a checked share of, each with its commitments (`Dealing.Holds`,
+  `Dealing.Held`; at most `MaxHeld` of a generation), and a generation
+  is dealt anew from the newest that every dealer names, the order
+  being that of the dealer in the lowest place (`Member.Holds`, and
+  `Member.Held` by the sharing). A dealer deals its share of that
+  sharing, in force for it or not. A member takes a dealing by the
+  opening of its own dealer, and holds the first commitment of the
+  sharing dealt anew to the sentinel's record; a generation is joined
+  when every dealer dealt it from one sharing, and what two dealers
+  deal from different sharings is joined into nothing, keeps nothing
+  else from being joined, and shows nobody wrong. A dealer is on the
+  record as wrong when its dealing names a sharing that is none of
+  those its opening names, and when it deals a sharing its opening
+  names that is of another key than the sentinel sealed. Dealers that
+  hold no sharing of a generation in common deal nothing of it: that is
+  two custodians lost within one replacement. The limit "One custodian
+  at a time" of ADR 0042 says what the code needs: both that remain
+  work correctly until every member holds its share, not until a
+  certificate has reached anyone. Tests: a custodian lost with the
+  certificate at each of the two that remain, at neither, and at
+  nobody; dealers with no sharing in common; ten custodians lost one
+  after another, each as soon as every member holds its share, the
+  machines of the replacements before still giving each other what
+  they hold. Forty-one rules of the code have each a break that a test
+  catches, among them the rule as it was. No machine takes part in a
+  re-dealing of a set that an earlier one left yet.
 - **An opening carries the commitments of each sharing it names** (ADR
   0042, decision 8; step 11; `internal/vault/redeal/statement`,
   `internal/vault/redeal/replace`, `internal/vault/failover`). An

@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1058,41 +1059,50 @@ func TestRedealing_StatementsAMakerDoesNotMake(t *testing.T) {
 	require.ErrorContains(t, err, "decode")
 }
 
-// The dealing by which a dealer opens a re-dealing says which generations
-// it holds by sharings that re-dealings made: under its signature with the
-// rest, each generation once and oldest first, by a genome key and a
-// sharing with its commitments — and only an opening says it. A dealing of
-// a generation that the opening names deals the sharing named, or the two
-// together show their dealer wrong, whoever reads them.
+// The dealing by which a dealer opens a re-dealing says which sharings it
+// holds a share of: under its signature with the rest, the generations
+// oldest first and under each its sharings, each once, each with its
+// commitments — and only an opening says it. A dealing of a generation
+// that the opening names deals one of the sharings named for it, or the
+// two together show their dealer wrong, whoever reads them.
 func TestDealing_AnOpeningSaysWhatItsDealerHolds(t *testing.T) {
 	x := newReplacement(t)
 	gens, _ := x.dealt(2)
 	two := x.members[2]
-	// A sharing that a re-dealing made, of which the rig deals nothing.
-	_, foreign, err := keyshare.Split(make([]byte, 32), 2, 3, rand.Reader)
-	require.NoError(t, err)
+	// Sharings that re-dealings made, of which the rig deals nothing.
+	other := func() keyshare.Commitments {
+		_, cm, err := keyshare.Split(make([]byte, 32), 2, 3, rand.Reader)
+		require.NoError(t, err)
+		return cm
+	}
+	foreign, later := other(), other()
 	made := foreign.ID()
-	holds := []Holding{{KeyID: x.kids[0], Sharing: made, Commitments: foreign}, {KeyID: x.kids[1], Sharing: x.old[1].ID(), Commitments: x.old[1]}}
+	// The dealer holds the first generation by two sharings — one in force
+	// for it, and one it has joined that is not yet —, and the second by one.
+	holds := []Holding{
+		{KeyID: x.kids[0], Sharing: made, Commitments: foreign},
+		{KeyID: x.kids[0], Sharing: later.ID(), Commitments: later},
+		{KeyID: x.kids[1], Sharing: x.old[1].ID(), Commitments: x.old[1]},
+	}
 	raw, err := two.maker().Open(x.r, x.offers(2), holds, at)
 	require.NoError(t, err)
 	opening, err := ParseDealing(raw, x.dealing(2))
 	require.NoError(t, err)
 	require.Equal(t, holds, opening.Holds)
 	require.Empty(t, opening.Generations)
-	held, named := opening.Holding(x.kids[0])
-	require.True(t, named)
-	// The sharing, and its commitments with it: whoever reads the opening
-	// has what a share of that sharing is held to.
-	require.Equal(t, holds[0], held)
-	require.Equal(t, made, held.Commitments.ID())
+	// The sharings of a generation, in the opening's order, each with its
+	// commitments: whoever reads the opening has what a share of any of
+	// them is held to.
+	require.Equal(t, holds[:2], opening.Held(x.kids[0]))
+	require.Equal(t, holds[2:], opening.Held(x.kids[1]))
+	require.Equal(t, made, opening.Held(x.kids[0])[0].Commitments.ID())
 	unnamed := bundle.NewKeyID("sha256:"+strings.Repeat("00", 32), 6, make([]byte, 32))
-	_, named = opening.Holding(unnamed)
-	require.False(t, named)
+	require.Empty(t, opening.Held(unnamed))
 	// A machine that kept it reads the same.
 	kept, err := ReadDealing(raw)
 	require.NoError(t, err)
 	require.Equal(t, holds, kept.Holds)
-	// What it says is under its signature: with foreign sharing in its
+	// What it says is under its signature: with another sharing in its
 	// place it is nobody's statement, and shows nothing of the dealer.
 	_, err = ParseDealing(bytes.Replace(raw, []byte(made), []byte(strings.Repeat("ef", 32)), 1), x.dealing(2))
 	require.Error(t, err)
@@ -1110,28 +1120,46 @@ func TestDealing_AnOpeningSaysWhatItsDealerHolds(t *testing.T) {
 	// A dealer opens a re-dealing once, whatever each opening says it holds.
 	require.ErrorIs(t, x.dealing(2).Twice(raw, bare), ErrDealerFault)
 
+	// As many sharings of one generation as may be, and as many generations.
+	full := make([]Holding, MaxHeld)
+	for i := range full {
+		cm := other()
+		full[i] = Holding{KeyID: x.kids[0], Sharing: cm.ID(), Commitments: cm}
+	}
+	_, err = two.maker().Open(x.r, x.offers(2), full, at)
+	require.NoError(t, err)
+	wide := make([]Holding, MaxGenerations)
+	for i := range wide {
+		wide[i] = Holding{KeyID: bundle.NewKeyID("sha256:"+strings.Repeat("00", 32), uint64(10+i), make([]byte, 32)), Sharing: made, Commitments: foreign}
+	}
+	_, err = two.maker().Open(x.r, x.offers(2), wide, at)
+	require.NoError(t, err)
+
 	// What no opening says: a Maker makes none of these, and one that its
 	// dealer signed all the same shows the dealer wrong by itself.
 	head := Head{Schema: DealingSchema, PolicySerial: serial, PolicySHA256: x.policy, From: two.id, SigningKey: KeyDigest(two.key.Public()), Place: 2, At: at}
-	many := make([]Holding, MaxGenerations+1)
-	for i := range many {
-		many[i] = Holding{KeyID: bundle.NewKeyID("sha256:"+strings.Repeat("00", 32), uint64(10+i), make([]byte, 32)), Sharing: made, Commitments: foreign}
-	}
+	one := other()
+	many := append(slices.Clone(wide), Holding{KeyID: bundle.NewKeyID("sha256:"+strings.Repeat("00", 32), uint64(10+len(wide)), make([]byte, 32)), Sharing: made, Commitments: foreign})
 	// What is of the size of commitments and is no point of the curve.
 	junk := keyshare.Commitments{make([]byte, len(foreign[0])), make([]byte, len(foreign[1]))}
+	once := "names each sharing of " + x.kids[0] + " that its dealer holds a share of once, and at most 4 of them"
 	for name, c := range map[string]struct {
 		holds []Holding
 		says  string
 	}{
-		"the newest generation first":              {[]Holding{holds[1], holds[0]}, "are in order, oldest first, each once"},
-		"a generation twice":                       {[]Holding{holds[0], holds[0]}, "are in order, oldest first, each once"},
-		"what is no genome key":                    {[]Holding{{KeyID: "a-key", Sharing: made, Commitments: foreign}}, "which is no genome key, or names no sharing of it"},
-		"what is no sharing":                       {[]Holding{{KeyID: x.kids[0], Sharing: "the sentinel's", Commitments: foreign}}, "which is no genome key, or names no sharing of it"},
-		"a sharing with no commitments":            {[]Holding{{KeyID: x.kids[0], Sharing: made}}, "names the sharing " + made[:12] + " of " + x.kids[0] + ", and what it carries with it are not the commitments of that sharing"},
-		"a sharing with those of foreign":          {[]Holding{{KeyID: x.kids[0], Sharing: made, Commitments: x.old[1]}}, "are not the commitments of that sharing"},
-		"a sharing with one commitment of its two": {[]Holding{{KeyID: x.kids[0], Sharing: foreign[:1].ID(), Commitments: foreign[:1]}}, "are not the commitments of that sharing"},
-		"commitments that are no points":           {[]Holding{{KeyID: x.kids[0], Sharing: junk.ID(), Commitments: junk}}, "are not the commitments of that sharing"},
-		"more generations than a re-dealing deals": {many, "at most 64"},
+		"the newest generation first":                {[]Holding{holds[2], holds[0]}, "are in order, oldest first, the sharings of each together"},
+		"the sharings of a generation apart":         {[]Holding{holds[0], holds[2], holds[1]}, "are in order, oldest first, the sharings of each together"},
+		"a sharing of a generation twice":            {[]Holding{holds[0], holds[0]}, once},
+		"a sharing twice, with another between":      {[]Holding{holds[0], holds[1], holds[0]}, once},
+		"more sharings of a generation than may be":  {append(slices.Clone(full), Holding{KeyID: x.kids[0], Sharing: one.ID(), Commitments: one}), once},
+		"what is no genome key":                      {[]Holding{{KeyID: "a-key", Sharing: made, Commitments: foreign}}, "which is no genome key, or names no sharing of it"},
+		"what is no sharing":                         {[]Holding{{KeyID: x.kids[0], Sharing: "the sentinel's", Commitments: foreign}}, "which is no genome key, or names no sharing of it"},
+		"a sharing with no commitments":              {[]Holding{{KeyID: x.kids[0], Sharing: made}}, "names the sharing " + made[:12] + " of " + x.kids[0] + ", and what it carries with it are not the commitments of that sharing"},
+		"a sharing with those of another":            {[]Holding{{KeyID: x.kids[0], Sharing: made, Commitments: x.old[1]}}, "are not the commitments of that sharing"},
+		"a sharing with one commitment of its two":   {[]Holding{{KeyID: x.kids[0], Sharing: foreign[:1].ID(), Commitments: foreign[:1]}}, "are not the commitments of that sharing"},
+		"commitments that are no points":             {[]Holding{{KeyID: x.kids[0], Sharing: junk.ID(), Commitments: junk}}, "are not the commitments of that sharing"},
+		"more generations than a re-dealing deals":   {many, "names more generations its dealer holds than 64"},
+		"the second sharing of a generation unsound": {[]Holding{holds[0], {KeyID: x.kids[0], Sharing: later.ID(), Commitments: x.old[1]}}, "are not the commitments of that sharing"},
 	} {
 		_, err := two.maker().Open(x.r, x.offers(2), c.holds, at)
 		require.ErrorContains(t, err, c.says, name)
@@ -1145,8 +1173,8 @@ func TestDealing_AnOpeningSaysWhatItsDealerHolds(t *testing.T) {
 	require.ErrorIs(t, err, ErrDealerFault)
 
 	// A dealing held to its dealer's opening. The rig's dealings deal each
-	// generation by the sharing the rig split it into: the first is not the
-	// sharing the opening names for it, the second is.
+	// generation by the sharing the rig split it into: the first is none of
+	// the sharings the opening names for it, the second is the one named.
 	dealt := func(m *machine, place uint32, gens []GenerationDealing) Dealing {
 		raw, err := m.maker().Deal(x.r, x.offers(place), gens, at)
 		require.NoError(t, err)
@@ -1157,8 +1185,19 @@ func TestDealing_AnOpeningSaysWhatItsDealerHolds(t *testing.T) {
 	both := dealt(two, 2, gens)
 	err = Opened(opening, both)
 	require.ErrorIs(t, err, ErrDealerFault)
-	require.ErrorContains(t, err, "custodian-2 says in its opening that it holds "+x.kids[0]+" by the sharing "+made[:12]+", and deals the sharing "+x.old[0].ID()[:12]+" of it")
+	require.ErrorContains(t, err, "custodian-2 says in its opening which sharings of "+x.kids[0]+" it holds a share of, and deals the sharing "+x.old[0].ID()[:12]+" of it, which is none of them")
 	require.NoError(t, Opened(opening, dealt(two, 2, gens[1:])), "the generation dealt by the sharing its opening names")
+	// Either of the sharings the opening names for a generation: the one
+	// named first, and the one named last.
+	for _, cm := range []keyshare.Commitments{foreign, later} {
+		of := slices.Clone(gens)
+		of[0].Sharing = cm.ID()
+		require.NoError(t, Opened(opening, dealt(two, 2, of)), "the sharing %.12s", cm.ID())
+	}
+	// And none that it names for another generation.
+	of := slices.Clone(gens)
+	of[0].Sharing = x.old[1].ID()
+	require.ErrorIs(t, Opened(opening, dealt(two, 2, of)), ErrDealerFault)
 	require.NoError(t, Opened(plain, both), "an opening that names nothing says nothing of a dealing")
 	// What is no opening and its dealing shows nothing.
 	gens3, _ := x.dealt(3)
