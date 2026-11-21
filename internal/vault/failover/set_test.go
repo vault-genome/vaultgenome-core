@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/vault-genome/vaultgenome-core/internal/bootstrap/crosscloud"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
@@ -51,6 +52,36 @@ func (q *quorum) withReserve(n int) {
 	var err error
 	q.verifiers, err = q.pol.CustodianVerifiers(simulatedAnchor)
 	must(q.t, err)
+	q.followingStandby()
+}
+
+// followingStandby has the standby hear the set of custodians in force, as
+// acp-bootstrap has it under a policy that names a reserve: by the lineage
+// its copy of the outbox keeps, held to the policy with every machine's TEE
+// verified, and every machine's signing key known to it.
+func (q *quorum) followingStandby() {
+	q.t.Helper()
+	pol, machines := q.pol, q.machineVerifiers()
+	resolver, indices := custodianKeys{}, map[ids.KeyID]uint32{}
+	for _, c := range q.custodians {
+		resolver[c.kid], indices[c.kid] = c.vk, c.index
+	}
+	for _, c := range q.reserve {
+		resolver[c.kid] = c.vk
+	}
+	q.serve(resolver, &crosscloud.Custody{Threshold: pol.Custody.Threshold, Custodians: indices,
+		Lineage: func() ([]byte, error) { return q.rest.Lineage(pol.Serial) },
+		SetOf: func(raw []byte) (crosscloud.InForce, error) {
+			members, redealings, err := pol.HoldLineage(machines, raw)
+			if err != nil {
+				return crosscloud.InForce{}, err
+			}
+			in := crosscloud.InForce{Custodians: map[ids.KeyID]uint32{}, Redealings: redealings}
+			for _, m := range members {
+				in.Custodians[ids.KeyID(m.SigningKeyID)] = m.Index
+			}
+			return in, nil
+		}})
 }
 
 // The policy's side of a set in force: the set it names, the machines a

@@ -400,6 +400,32 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **A failover after a replacement** (ADR 0042, decision 9; step 11;
+  `internal/vault/failover`). A custodian's failover held every
+  generation to the policy's own set and released the one share the
+  sentinel dealt it: after a replacement the record of a generation names
+  the set the replacement left, and the key of the envelope of a
+  generation dealt anew is destroyed — the failover would have found a
+  fault and refused where the custodian holds the generation. Now the
+  executor is given what the custodian holds between failovers, as its
+  keeper knows it (`Config.Held`, required under a policy that names a
+  reserve: `Keeper.ReadOn`, `SetIn`, `Redealt`), and a machine of the
+  reserve its place (`Config.Place`). The record is held to the set it
+  names, as the custodian's log has it when the standby asks — the keeper
+  reads on first: a keeper behind its log would have the custodian say
+  it holds no share of what a re-dealing made it —; every share of the
+  generation the custodian holds checked is released, the sentinel's in
+  its own place and each a re-dealing made, the newest four; an envelope
+  whose key went as a re-dealing's shares came in force is no fault; a
+  set it does not know is no word; and holding no share of the
+  generation is a word the standby counts, which can never keep a
+  generation from being restored and lets the standby step back from one
+  that can no longer be. Tests: a custodian that stayed and the machine
+  that came in fail over after a replacement, and the standby restores
+  from their shares — a generation dealt to the set the replacement left,
+  and one dealt before it and dealt anew, the custodian's keeper last
+  read before the replacement —; each rule of the release; the wiring.
+  Thirty-four rules of the code have each a break that a test catches.
 - **A custodian's release carries a share of each sharing of the key
   named** (ADR 0042, decisions 6 and 8; step 11; `internal/vault/kms`). The
   release side took one share of a key from a custodian, and refused a

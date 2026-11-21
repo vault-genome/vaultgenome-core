@@ -101,6 +101,12 @@ type quorum struct {
 	// a custodian that asks what it holds whole (keeper_test.go).
 	rest   *restorer.Restorer
 	holder *holder
+	// keystore is the standby's store of keys; routes is what it answers
+	// at, and taking its receiver, which takes what the custodians release
+	// (serve).
+	keystore *keys.InMemoryStore
+	routes   atomic.Pointer[http.ServeMux]
+	taking   atomic.Pointer[crosscloud.Receiver]
 	// clock is the custodians' clock and the standby's: the system's, and
 	// ahead of it by what the drill has let pass.
 	clock *drillClock
@@ -263,24 +269,10 @@ func newQuorum(t *testing.T, gateVals ...float32) *quorum {
 	}
 	rest, err := restorer.New(restorer.Config{BundleDir: q.outbox, RestoreDir: q.restores, Keys: keystore, Erase: keystore.EraseSealing,
 		TEE: q.standby, Kind: tee.ProviderSimulated, Clock: q.clock, Rescan: 20 * time.Millisecond, Gate: gate, Logger: slog.New(slog.DiscardHandler),
-		RefusedShares: func(kid ids.KeyID) []receipt.RefusedShare { return q.receiver.Refused(kid) }})
+		RefusedShares: func(kid ids.KeyID) []receipt.RefusedShare { return q.taking.Load().Refused(kid) }})
 	must(t, err)
-	q.rest, q.holder = rest, &holder{q: q}
-	sentinelPub := q.sentinelKey.Public()
-	q.receiver, err = crosscloud.NewReceiver(crosscloud.Config{SourceAuthorityKeys: resolver, LocalTEE: q.standby, Kind: tee.ProviderSimulated,
-		Registrar: keystore, Clock: q.clock, OnDelivery: rest.Delivered,
-		Custody: &crosscloud.Custody{Threshold: 2, Custodians: indices, Assembling: func(setAside func(ids.KeyID) bool) (ids.KeyID, error) { return rest.Assembling(sentinelPub, setAside) },
-			Words: func() ([]kms.OutboxWord, error) { return rest.Words(sentinelPub) }}})
-	must(t, err)
-	handler, err := crosscloud.NewHTTPHandler(crosscloud.HTTPHandlerConfig{Receiver: q.receiver, BearerToken: "drill-token", Logger: slog.New(slog.DiscardHandler)})
-	must(t, err)
-	mux := http.NewServeMux()
-	for path, h := range handler.Routes() {
-		mux.HandleFunc(path, h)
-	}
-	for path, h := range rest.Routes("drill-token") {
-		mux.HandleFunc(path, h)
-	}
+	q.rest, q.holder, q.keystore = rest, &holder{q: q}, keystore
+	q.serve(resolver, &crosscloud.Custody{Threshold: 2, Custodians: indices})
 	q.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if q.down.Load() || (q.noReceipt.Load() && strings.HasSuffix(r.URL.Path, "/receipt")) ||
 			(strings.HasSuffix(r.URL.Path, "/refusal") && q.refusalsLost.Add(-1) >= 0) {
@@ -297,7 +289,7 @@ func newQuorum(t *testing.T, gateVals ...float32) *quorum {
 				return
 			}
 		}
-		mux.ServeHTTP(w, r)
+		q.routes.Load().ServeHTTP(w, r)
 	}))
 	t.Cleanup(q.srv.Close)
 	// The standby's restore loop ends with the test, and the test waits
@@ -315,7 +307,7 @@ func newQuorum(t *testing.T, gateVals ...float32) *quorum {
 	}
 	q.pol, err = Sign(Policy{
 		Serial: 7, IssuedAt: time.Now().Add(-time.Minute).UTC(), NotAfter: time.Now().Add(time.Hour).UTC(),
-		SentinelPublicKey: sentinelPub.Bytes,
+		SentinelPublicKey: q.sentinelKey.Public().Bytes,
 		Standby:           Standby{Kind: string(tee.ProviderSimulated), Endpoint: q.srv.URL, Measurements: []string{hex.EncodeToString(m[:])}},
 		Triggers:          Triggers{CompromiseReport: true, HeartbeatTimeoutSeconds: 1},
 		RequireGate:       require, SigningKeyID: "operator-1", Custody: custody,
@@ -327,6 +319,33 @@ func newQuorum(t *testing.T, gateVals ...float32) *quorum {
 		c.transport = kms.NewHTTPTransport(kms.HTTPTransportConfig{HTTPClient: q.srv.Client(), BearerToken: "drill-token", RequestTimeout: 10 * time.Second})
 	}
 	return q
+}
+
+// serve has the standby take what the custodians release by a receiver
+// over custody, and answer at its endpoint by that receiver and its
+// restorer: the newest generation it holds whole, and its words.
+func (q *quorum) serve(resolver custodianKeys, custody *crosscloud.Custody) {
+	q.t.Helper()
+	sentinelPub := q.sentinelKey.Public()
+	custody.Assembling = func(setAside func(ids.KeyID) bool) (ids.KeyID, error) {
+		return q.rest.Assembling(sentinelPub, setAside)
+	}
+	custody.Words = func() ([]kms.OutboxWord, error) { return q.rest.Words(sentinelPub) }
+	receiver, err := crosscloud.NewReceiver(crosscloud.Config{SourceAuthorityKeys: resolver, LocalTEE: q.standby, Kind: tee.ProviderSimulated,
+		Registrar: q.keystore, Clock: q.clock, OnDelivery: q.rest.Delivered, Custody: custody})
+	must(q.t, err)
+	handler, err := crosscloud.NewHTTPHandler(crosscloud.HTTPHandlerConfig{Receiver: receiver, BearerToken: "drill-token", Logger: slog.New(slog.DiscardHandler)})
+	must(q.t, err)
+	mux := http.NewServeMux()
+	for path, h := range handler.Routes() {
+		mux.HandleFunc(path, h)
+	}
+	for path, h := range q.rest.Routes("drill-token") {
+		mux.HandleFunc(path, h)
+	}
+	q.receiver = receiver
+	q.taking.Store(receiver)
+	q.routes.Store(mux)
 }
 
 // executor wires custodian i (from 1) as `sagvd failover` would on its
@@ -354,7 +373,12 @@ func (q *quorum) executorWith(i int, edit func(*Config)) (*Executor, error) {
 // config is custodian i's wiring as `sagvd failover` would make it on its
 // host, with edit applied.
 func (q *quorum) config(i int, edit func(*Config)) Config {
-	c := q.custodians[i-1]
+	return q.configOf(q.custodians[i-1], edit)
+}
+
+// configOf is config for a machine of the rig: a custodian, or a machine
+// of the reserve.
+func (q *quorum) configOf(c *custodian, edit func(*Config)) Config {
 	registry, err := tee.NewRegistry([]tee.RegistrySpec{{Provider: tee.ProviderSimulated, Spec: tee.VerifierSpec{
 		Provider: tee.ProviderSimulated, ExpectedMeasurement: q.standby.Measurement(), AttestorPubKey: q.standby.PublicKey()}}})
 	must(q.t, err)

@@ -580,6 +580,15 @@ func TestKeeper_AMachineThatComesInLaterHoldsDealingsToTheSetsItWasShown(t *test
 	// went to the set it was shown, the share of place one to custodian
 	// one's key. Nobody's fault, and nothing of it to take.
 	must(t, in2.store.PutLineage(whole))
+	// What a failover asks of it is what it keeps now, not what its keeper's
+	// last pass read (ReadOn).
+	if _, _, known := in2.keeper.SetIn(r1.ID()); known {
+		t.Fatal("before it read what it was shown, the machine that comes in knows the set the first replacement left")
+	}
+	must(t, in2.keeper.ReadOn(in2.c.audit.Events()))
+	if set, _, known := in2.keeper.SetIn(r1.ID()); !known || len(set) != 3 || set[2].SigningKeyID != "reserve-1" {
+		t.Fatalf("the set the first replacement left, read on: %v, %+v", known, set)
+	}
 	tend(t, in2.keeper)
 	if w := wordOf(t, in2.keeper.Word()); len(w.Faults) != 0 || len(w.Held) != 0 {
 		t.Fatalf("the machine that comes in, shown its set: holds %+v, faults %+v", w.Held, w.Faults)

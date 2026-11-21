@@ -2115,6 +2115,68 @@ func (k *Keeper) Held() ([]string, error) {
 	return out, nil
 }
 
+// ReadOn takes into what the keeper knows every event of this custodian's
+// log, as given, that it has not read yet, and the lineage this machine
+// keeps as shown to it when that has changed: what a failover holds this
+// custodian's generations to is what its log says when it asks (SetIn,
+// Redealt), not what the keeper's last pass read. A re-dealing that came to
+// stand for this machine since that pass, or put new shares in force for
+// it, counts. The caller does not have it run while a pass does.
+func (k *Keeper) ReadOn(events []audit_event.AuditEvent) error {
+	if err := k.readOn(events, nil); err != nil {
+		return err
+	}
+	return k.readShown()
+}
+
+// SetIn is the set of custodians of this machine's lineage that a
+// re-dealing left in force, by the re-dealing's ID — the policy's own for
+// none —, with the verifiers of its machines' TEEs: what a failover holds a
+// generation's record to, as the record names it (sentinel.Custody.InForce).
+// False when this machine does not know that set yet.
+func (k *Keeper) SetIn(redealing string) ([]Custodian, CustodianVerifiers, bool) {
+	set, known := k.setBy(redealing)
+	return set.custodians, set.verifiers, known
+}
+
+// Made are a custodian's checked shares of a generation that re-dealings
+// made it, each with the commitments of its sharing, the oldest first, and
+// why one it holds checked could not be opened now.
+type Made struct {
+	Shares []keyshare.Share
+	Of     []keyshare.Commitments
+	// Unopened is why a share of a sharing the custodian holds a checked
+	// share of could not be opened — not where it keeps it, or its seal
+	// would not open —: nil when every one opened. That is no finding of
+	// the generation's.
+	Unopened error
+}
+
+// Redealt gives this custodian's checked shares of a generation that
+// re-dealings made — the one in force for it, and those it joined that are
+// not (checked) —: what it releases in a failover beside the share the
+// sentinel dealt it. A store of re-dealings that cannot say what it keeps
+// is an error.
+func (k *Keeper) Redealt(keyID string) (Made, error) {
+	kept, err := k.listed()
+	if err != nil {
+		return Made{}, err
+	}
+	var made Made
+	for _, c := range k.checked(keyID, kept) {
+		if c.redealing == "" {
+			continue
+		}
+		sh, cm, err := k.share(keyID, c)
+		if err != nil {
+			made.Unopened = errors.Join(made.Unopened, fmt.Errorf("the share of %s in the sharing %.12s: %w", keyID, c.sharing, err))
+			continue
+		}
+		made.Shares, made.Of = append(made.Shares, sh), append(made.Of, cm)
+	}
+	return made, nil
+}
+
 // bounded cuts a reason to what a word may carry.
 func bounded(reason string) string {
 	if len(reason) > sentinel.MaxWordFaultReason {

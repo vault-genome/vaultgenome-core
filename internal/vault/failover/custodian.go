@@ -19,8 +19,10 @@ import (
 	krt "github.com/vault-genome/vaultgenome-core/internal/contracts/key_release_token"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sharekeys"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/tree"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
@@ -210,10 +212,12 @@ type custodyFaultPayload struct {
 }
 
 // vouched is a generation that passed this custodian's own checks, and
-// its share of that generation's key.
+// its shares of that generation's key: one of each sharing it holds a
+// checked share of (shares).
 type vouched struct {
 	rec      sentinel.SealRecord
-	share    kms.KeyMaterial
+	keyID    ids.KeyID
+	shares   []kms.KeyMaterial
 	expected kms.ExpectedGenome
 	bundle   string // the bundle in this custodian's copy of the outbox, when it holds one
 	// lastWordAt is when the sentinel said its last word, as this custodian
@@ -436,10 +440,10 @@ func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Re
 				v, res, err := e.releaseShare(ctx, open, *t, answered, again)
 				switch {
 				case err == nil:
-					if _, before := answered[v.share.KeyID]; !before {
-						rep.Custody.Released = append(rep.Custody.Released, v.share.KeyID)
+					if _, before := answered[v.keyID]; !before {
+						rep.Custody.Released = append(rep.Custody.Released, v.keyID)
 					}
-					answered[v.share.KeyID] = v
+					answered[v.keyID] = v
 					rep.Genome = e.genomeOf(v)
 					rep.Release = &ReleaseReport{
 						RequestID: res.HandshakeRequestID, TokenID: res.TokenID, DestinationKind: p.Standby.Kind,
@@ -447,7 +451,7 @@ func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Re
 						AuthorizedAt: res.DispatchedAt, AuditID: res.KeyReleaseAuditID,
 					}
 					refused, wait, last = "", e.cfg.Poll, nil
-					e.log.Info("this custodian's share released to the standby", slog.String("key_id", string(v.share.KeyID)), slog.Uint64("generation", v.rec.Generation), slog.Bool("again", again != (bring{})))
+					e.log.Info("this custodian's share released to the standby", slog.String("key_id", string(v.keyID)), slog.Uint64("generation", v.rec.Generation), slog.Int("sharings", len(v.shares)), slog.Bool("again", again != (bring{})))
 				case errors.Is(err, errReleased):
 					// The standby's attested word is a key already answered
 					// for; its unattested word said otherwise, and is not
@@ -623,18 +627,20 @@ func (e *Executor) releaseShare(ctx context.Context, open OpenDecision, t Trigge
 			if v, reason = e.vouch(ctx, t, said); reason != nil {
 				return nil, reason
 			}
-			return []kms.KeyMaterial{v.share}, nil
+			return v.shares, nil
 		},
 		OpenFor: func() time.Duration { return e.closes(open).Sub(e.cfg.Clock.Now()) },
 	})
-	if v.share.Plaintext != nil {
-		defer clear(v.share.Plaintext)
+	for _, m := range v.shares {
+		defer clear(m.Plaintext)
 	}
 	switch {
 	case reason == nil && err != nil:
 		return vouched{}, res, err
 	case reason == nil:
-		v.share.Plaintext = nil
+		for i := range v.shares {
+			v.shares[i].Plaintext = nil
+		}
 		return v, res, nil
 	case errors.Is(reason, errReleased):
 		return vouched{}, res, reason
@@ -853,7 +859,7 @@ func (e *Executor) onRecord(kid ids.KeyID) (vouched, error) {
 	}
 	for _, rec := range chain {
 		if rec.KeyID == string(kid) {
-			v := vouched{rec: rec}
+			v := vouched{rec: rec, keyID: kid}
 			e.expect(&v)
 			return v, nil
 		}
@@ -968,34 +974,146 @@ func (e *Executor) hold(ctx context.Context, t Trigger, named kms.Named) (vouche
 	if err != nil {
 		return vouched{}, err
 	}
-	_, sid := p.Sentinel()
-	if err := p.custodyMatches(rec.Custody, doc, sid, e.cfg.Custodian.Verifiers); err != nil {
-		return vouched{}, fmt.Errorf("generation %d: %w", generation, err)
-	}
-	// The record names, share by share, the policy's custodians and the
-	// keys their shares went to: this custodian opens the envelope under
-	// its own index with the key of its own it was dealt to.
-	share, err := openShare(e.cfg.Custodian.Keys, doc, e.me.Index)
-	switch {
-	case errors.As(err, new(found)):
-		// A share that is not what its record says is refused and reported.
-		e.fault(rec, err)
+	shares, err := e.shares(rec, doc)
+	if err != nil {
 		return vouched{}, err
-	case err != nil:
-		// A key of its own it could not read or unseal: that says nothing of
-		// the generation, and the custodian comes again.
-		return vouched{}, fmt.Errorf("generation %d: %w", generation, err)
 	}
-	v := vouched{
-		rec:        rec,
-		lastWordAt: at,
-		share: kms.KeyMaterial{
-			KeyID: kid, Purpose: krt.PurposeSealingShare, Plaintext: share.Bytes(),
-			Share: &krt.Share{Scheme: rec.Custody.Scheme, Index: share.Index, Commitments: rec.Custody.Commitments},
-		},
-	}
+	v := vouched{rec: rec, keyID: kid, shares: shares, lastWordAt: at}
 	e.expect(&v)
 	return v, nil
+}
+
+// shares are this custodian's shares of a generation, each as the token
+// carries it: the share the sentinel dealt it, when the record deals the
+// generation to a set in which this machine has its place, and each share
+// of the generation that re-dealings made it and that it holds checked
+// (Holder.Redealt) — one of each sharing it holds a share of, the oldest
+// first, and no more than kms.MaxSharesOfAKey of them: the newest.
+//
+// The record is held to the set it names (sentinel.Custody.InForce): the
+// policy's own, or a set a re-dealing left in force, as this machine's log
+// and the lineage it was shown say now (Holder.ReadOn). A set this machine
+// does not know is no finding: it has no word on the generation yet, and
+// comes again. An envelope that does not open is a fault, put on the record
+// (fault), and refuses the generation when nothing else of it is held; an
+// envelope whose key went as a re-dealing's shares came in force is none:
+// what the custodian holds of the generation is what re-dealings made. A
+// share it holds by a re-dealing and could not open now is no word either:
+// the others are released, and with none it comes again.
+//
+// A custodian that holds no share of the generation at all — the record
+// deals its place to the machine that had it before, and no re-dealing made
+// it one — refuses it: it is a word the standby counts. It cannot keep the
+// generation from being restored: while as many as the threshold hold a
+// share of one sharing, no more than the custodians beyond the threshold
+// hold none. And it lets an older generation be restored when this one can
+// no longer be: when more of its custodians hold none of it than the
+// policy's custodians beyond the threshold.
+func (e *Executor) shares(rec sentinel.SealRecord, doc escrow.Shares) ([]kms.KeyMaterial, error) {
+	p := e.cfg.Policy
+	if e.cfg.Held != nil {
+		if err := e.cfg.Held.ReadOn(e.cfg.Events()); err != nil {
+			return nil, fmt.Errorf("generation %d: what this custodian holds, as its log has it now: %w", rec.Generation, err)
+		}
+	}
+	set, verifiers, known := e.setIn(rec.Custody.InForce)
+	if !known {
+		return nil, fmt.Errorf("generation %d is dealt to the set the re-dealing %.12s left in force, which this machine does not know yet", rec.Generation, rec.Custody.InForce)
+	}
+	_, sid := p.Sentinel()
+	if err := p.dealtTo(set, rec.Custody, doc, sid, verifiers); err != nil {
+		return nil, fmt.Errorf("generation %d: %w", rec.Generation, err)
+	}
+	var made Made
+	if e.cfg.Held != nil {
+		var err error
+		if made, err = e.cfg.Held.Redealt(rec.KeyID); err != nil {
+			return nil, fmt.Errorf("generation %d: the shares re-dealings made this custodian: %w", rec.Generation, err)
+		}
+	}
+	// A share of the generation by a re-dealing: one it holds checked, opened
+	// now or not.
+	redealt := len(made.Shares) > 0 || made.Unopened != nil
+	var (
+		out      []kms.KeyMaterial
+		envelope error
+		// at is the machine the set has in this custodian's place.
+		at string
+	)
+	if int(e.me.Index) <= len(set) {
+		at = set[e.me.Index-1].SigningKeyID
+	}
+	// The record names, share by share, the custodians of the set and the
+	// keys their shares went to: in its own place this custodian opens the
+	// envelope with the key of its own it was dealt to.
+	if at == e.me.SigningKeyID {
+		share, err := openShare(e.cfg.Custodian.Keys, doc, e.me.Index)
+		switch {
+		case err == nil:
+			out = append(out, shareMaterial(rec.KeyID, share, rec.Custody.Commitments))
+		case errors.Is(err, sharekeys.ErrDestroyed) && redealt:
+			// The key of the envelope went when a re-dealing's shares came in
+			// force for this custodian (Keeper, replaced).
+		case errors.As(err, new(found)):
+			// A share that is not what its record says is reported.
+			e.fault(rec, err)
+			envelope = err
+		default:
+			// A key of its own it could not read or unseal: that says nothing
+			// of the generation.
+			envelope = fmt.Errorf("generation %d: %w", rec.Generation, err)
+		}
+	}
+	for i := range made.Shares {
+		out = append(out, shareMaterial(rec.KeyID, made.Shares[i], made.Of[i]))
+	}
+	if n := len(out) - kms.MaxSharesOfAKey; n > 0 {
+		// The newest it holds go, as its opening names them (Keeper.Holdings):
+		// a destination takes no more from one custodian. The sentinel's
+		// sharing is the oldest, and each re-dealing's newer than the one
+		// before it.
+		for _, m := range out[:n] {
+			clear(m.Plaintext)
+		}
+		out = out[n:]
+	}
+	switch {
+	case len(out) > 0:
+		if made.Unopened != nil {
+			e.log.Warn("a share of this custodian's that a re-dealing made could not be opened; the others are released", slog.Uint64("generation", rec.Generation), slog.String("err", made.Unopened.Error()))
+		}
+		return out, nil
+	case envelope != nil:
+		return nil, envelope
+	case made.Unopened != nil:
+		// What it holds by a re-dealing it could not open now: that says
+		// nothing of the generation.
+		return nil, fmt.Errorf("generation %d: %w", rec.Generation, made.Unopened)
+	}
+	return nil, found{fmt.Errorf("this custodian holds no share of generation %d: the record deals place %d to %q, and no re-dealing has made it a share", rec.Generation, e.me.Index, at)}
+}
+
+// setIn is the set of custodians a record deals a generation to, by the
+// re-dealing that left it in force — none for the policy's own —, with the
+// verifiers of its machines' TEEs: as this custodian's keeper knows it
+// (Holder.SetIn); under a policy with no reserve, the policy's own alone.
+func (e *Executor) setIn(by string) ([]Custodian, CustodianVerifiers, bool) {
+	if e.cfg.Held != nil {
+		return e.cfg.Held.SetIn(by)
+	}
+	if by == "" {
+		return e.cfg.Policy.Custody.Custodians, e.cfg.Custodian.Verifiers, true
+	}
+	return nil, nil, false
+}
+
+// shareMaterial is a share of a genome key as a token carries it, with the
+// commitments of its sharing.
+func shareMaterial(keyID string, share keyshare.Share, of keyshare.Commitments) kms.KeyMaterial {
+	return kms.KeyMaterial{
+		KeyID: ids.KeyID(keyID), Purpose: krt.PurposeSealingShare, Plaintext: share.Bytes(),
+		Share: &krt.Share{Scheme: keyshare.Scheme, Index: share.Index, Commitments: of},
+	}
 }
 
 // fault puts a share that does not check on this custodian's record.

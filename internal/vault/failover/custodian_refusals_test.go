@@ -129,7 +129,7 @@ func TestCustodians_WhatAGenerationIsHeldTo(t *testing.T) {
 	// custodian's own share of it and the genome its record names.
 	v, err := with(nil).vouchKey(ctx, *tr, kid1)
 	must(t, err)
-	if v.rec.Generation != 1 || v.share.KeyID != kid1 || v.share.Share.Index != 1 || v.expected.BundleSHA256 != chain[1].BundleSHA256 || v.expected.TreeSHA256 == "" {
+	if v.rec.Generation != 1 || v.keyID != kid1 || len(v.shares) != 1 || v.shares[0].KeyID != kid1 || v.shares[0].Share.Index != 1 || v.expected.BundleSHA256 != chain[1].BundleSHA256 || v.expected.TreeSHA256 == "" {
 		t.Fatalf("vouched %+v", v)
 	}
 	// An older generation, within the policy's bounds, passes too: the

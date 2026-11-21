@@ -95,6 +95,37 @@ type Config struct {
 	// share, the escrow key of the policy the first of them — and what
 	// verifies the custodians' words.
 	Custodian *CustodianKeys
+	// Held, under a policy that names a reserve, is what this custodian
+	// holds between failovers, as its keeper knows it (the Keeper of the
+	// same host): the sets of custodians its lineage shows, by the
+	// re-dealings that left them, and the shares re-dealings made it holds
+	// checked (ADR 0042, decisions 8 and 9). A generation's record is held
+	// to the set it names, and every checked share of the generation is
+	// released. The host has no pass of the keeper run while the executor
+	// asks. Required under such a policy.
+	Held Holder
+	// Place is the place of a machine of the policy's reserve: the one a
+	// re-dealing that stands for it gave it. Zero for a custodian of the
+	// policy, which has its own.
+	Place uint32
+}
+
+// Holder is what a custodian holds between failovers, as its keeper knows
+// it (Keeper.ReadOn, Keeper.SetIn, Keeper.Redealt).
+type Holder interface {
+	// ReadOn takes in what this custodian's log, as given, holds beyond
+	// what was read of it — a set a re-dealing left in force for this
+	// machine, the generations it put in force —, and the lineage this
+	// machine keeps as shown to it: what SetIn and Redealt say after it is
+	// what they say now.
+	ReadOn(events []audit_event.AuditEvent) error
+	// SetIn is the set of custodians of this machine's lineage that the
+	// re-dealing left in force, the policy's for none, with the verifiers of
+	// its machines' TEEs; false when this machine does not know it.
+	SetIn(redealing string) ([]Custodian, CustodianVerifiers, bool)
+	// Redealt are this custodian's checked shares of a generation that
+	// re-dealings made, and why one of them could not be opened.
+	Redealt(keyID string) (Made, error)
 }
 
 // Executor carries out one failover policy: as the one release authority
@@ -148,6 +179,24 @@ func wire(cfg Config) (*Executor, error) {
 		identity = cfg.Custodian.Keys.Standing().Public
 	}
 	me, err := cfg.Policy.CustodianFor(identity, cfg.Coordinator.SigningKeyID())
+	if c := cfg.Policy.Custody; c != nil {
+		// A machine of the reserve is a custodian in the place a re-dealing
+		// gave it.
+		spare, reserve := cfg.Policy.reserveOf(identity, cfg.Coordinator.SigningKeyID())
+		switch {
+		case err != nil && !reserve:
+		case err != nil && (cfg.Place < 1 || int(cfg.Place) > len(c.Custodians)):
+			err = fmt.Errorf("failover: policy serial %d names %s in its reserve: it releases in the place it takes, one of %d, and was given the place %d", cfg.Policy.Serial, spare.SigningKeyID, len(c.Custodians), cfg.Place)
+		case err != nil:
+			spare.Index = cfg.Place
+			me, err = &spare, nil
+		case cfg.Place != 0 && cfg.Place != me.Index:
+			err = fmt.Errorf("failover: policy serial %d names %s as custodian %d, and it was given the place %d", cfg.Policy.Serial, me.SigningKeyID, me.Index, cfg.Place)
+		}
+		if err == nil && len(c.Reserve) > 0 && cfg.Held == nil {
+			err = fmt.Errorf("failover: policy serial %d names a reserve: a custodian holds a generation's record to the set it names, and releases every share of it it holds, as its keeper knows them — what it holds is required", cfg.Policy.Serial)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}

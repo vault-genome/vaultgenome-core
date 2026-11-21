@@ -912,6 +912,24 @@ published work this record names where it uses it.
    after it are none it knows. A fault is what a custodian finds against
    the set the record names.
 
+   A failover holds the generation the standby names to the same set:
+   the one its record names, as the custodian's log has it when the
+   standby asks — not as its keeper last read it: a re-dealing may have
+   come to stand for it since. The custodian releases every share of the
+   generation it holds checked, in one release, all of its place: the
+   one the sentinel dealt it, where that set has it in its own place, and
+   each a re-dealing made it — one of each sharing, no more than four,
+   the newest. A machine of the reserve releases in the place it took.
+   An envelope whose key went when a re-dealing's shares came in force is
+   no fault; what the custodian releases of that generation is what the
+   re-dealings made. A set it does not know yet is no word on the
+   generation. A custodian that holds no share of the generation at all
+   says so, under its signature, and the standby counts it: while as many
+   custodians as the threshold hold a share of one sharing, no more than
+   those beyond the threshold can say it, so it never keeps a generation
+   from being restored; and once a generation can no longer be put
+   together, those words let the standby step back to one that can.
+
    A custodian keeps what opens its shares of the newest generations, as
    many as the policy's `retain_generations` says (two unless it says
    otherwise), and of every generation a failover under the policy could
