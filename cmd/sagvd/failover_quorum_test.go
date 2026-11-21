@@ -24,6 +24,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
@@ -132,6 +133,29 @@ func (qs *questionsAsked) all() []string {
 	qs.mu.Lock()
 	defer qs.mu.Unlock()
 	return slices.Clone(qs.asked)
+}
+
+// heardOf is what a host's audit log holds of its hearing of the others,
+// once the host is stopped: each holding of a custodian lost and each end
+// of one, by kind, the custodian and the ground.
+func heardOf(t *testing.T, f *failoverFixture) []string {
+	t.Helper()
+	xcc, err := LoadCrossCloudMaterials(f.cfg, shared_time.NewSystemClock())
+	require.NoError(t, err)
+	defer func() { _ = xcc.Close() }()
+	out := []string{}
+	for _, e := range xcc.AuditChain.Events() {
+		if e.Kind != audit_event.KindCustodianLost && e.Kind != audit_event.KindCustodianHeard {
+			continue
+		}
+		var p struct {
+			SubjectKey string `json:"subject_key"`
+			Ground     string `json:"ground"`
+		}
+		require.NoError(t, json.Unmarshal(e.Payload, &p))
+		out = append(out, string(e.Kind)+" "+p.SubjectKey+" "+p.Ground)
+	}
+	return out
 }
 
 // holds says of a word what sharing of a generation it names held: "" for
@@ -329,6 +353,22 @@ func TestFailoverCmd_TheHostsReplaceALostCustodianByThemselves(t *testing.T) {
 			require.Equal(t, rec.Custody.Commitments.ID(), holds(w, 1), "the custodian at %s holds generation 1 by another sharing than the sentinel dealt: the replacement dealt it anew", addr)
 		}
 	}
+
+	// The custodians hear the set in force: the machine that came in asks
+	// the two that stay whether they are there, and they ask it.
+	questions = asked.all()
+	for _, pair := range [][2]string{{"authority-4", "authority-1"}, {"authority-4", "authority-2"}, {"authority-1", "authority-4"}, {"authority-2", "authority-4"}} {
+		require.Contains(t, questions, pair[0]+" "+statement.AboutHere+" "+pair[1], "%s never asked %s whether it is there", pair[0], pair[1])
+	}
+	// And so their logs say: the two that stay held custodian 3 lost and
+	// ended that as replaced; nobody else was held lost by anybody.
+	for _, stop := range stops {
+		stop()
+	}
+	for _, i := range []int{0, 1} {
+		require.Equal(t, []string{"CUSTODIAN_LOST authority-3 silence", "CUSTODIAN_HEARD authority-3 replaced"}, heardOf(t, fs[i]), "what custodian %d holds of the others", i+1)
+	}
+	require.Empty(t, heardOf(t, fs[3]), "what the machine that came in holds of the others")
 }
 
 // A machine of the reserve before a replacement brings it into the

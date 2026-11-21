@@ -400,6 +400,23 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **A custodian hears the set in force for it** (ADR 0042, decision 8;
+  step 11; `cmd/sagvd`, `internal/vault/failover`). After a replacement
+  the custodians still heard the custodians the policy names, and the
+  machine that came in heard nobody: the replaced machine was asked for
+  ever, the new one never, and a second loss could not be decided. Now a
+  custodian's host hears the set in force for it — the last of its
+  keeper's lineage —, every member verified as the policy names it; when
+  a replacement has changed the set, the hearing of the set before is
+  stopped and one of the new set goes on from it: the machine that came
+  in is asked and answered, the one it replaced is not, and that one's
+  holding ends as replaced. A machine of the reserve hears the set once
+  the replacement stands for it. `Policy.Hearing` takes the set. Tests:
+  in the drill of four hosts, the machine that came in and the two that
+  stay ask each other whether they are there, and on their logs the two
+  that stay held custodian 3 lost and ended that as replaced, and nobody
+  else was held lost. Six rules of the code have each a break that the
+  drill catches.
 - **A custodian's hearing of a new set goes on from the hearing before
   it** (ADR 0042, decision 8; step 11; `internal/vault/redeal/hearing`).
   A hearing is of one set, and stays so; a custodian whose set a

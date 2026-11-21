@@ -477,8 +477,9 @@ releases its own share, and the standby assembles the key inside its TEE.
   TEE among the custodians and the reserve.
 
   **The custodians hear each other** (ADR 0042, decision 8). At the same
-  listener a custodian answers the other custodians of its policy, and
-  it asks each of them, at the endpoint the policy gives:
+  listener a custodian answers the other custodians of the set in force
+  for it — the policy's own, until a replacement stands for it —, and it
+  asks each of them, at the endpoint the policy gives:
   `POST /v1/custody/question`, a question under the asker's signing key
   with a number of its own. `peer_ca` is the CA bundle the others'
   endpoints are verified under — here, and when it asks them in the
@@ -491,26 +492,30 @@ releases its own share, and the standby assembles the key inside its TEE.
   the policy says otherwise), it records `CUSTODIAN_LOST`; when that one
   answers again, `CUSTODIAN_HEARD`. A holding does not outlive the run
   that made it: started again, the command records `CUSTODIAN_HEARD` for
-  what the run before held lost, and counts from its start. What it
-  could not ask, and an answer it could not check because the maker of a
-  chip was not reached, it does not count as the other's silence. While
-  a failover is carried out the audit log is the failover's: what the
-  custodian hears of the others meanwhile it records when the failover
-  has let the log go. Two custodians that hold the third lost are the
-  decision that it is, and each of the two opens its replacement (ADR
-  0042, decision 8): by the next machine of the reserve — `--reserve`, in
-  the order the policy names them — to the place the lost one had. One
-  custodian alone opens nothing, and nothing is opened while the
-  operator's stop stands, or while the stop list cannot be read. The
-  machines of the new set carry the replacement out by themselves: the
-  custodians that stay deal their shares anew to every member of the new
-  set, the machine that comes in among them, and each member joins what
-  it is dealt into a share of its own and accepts it. On the acceptances
-  of every member of the new set the replacement stands, the new shares
-  are in force, and the shares they replace are destroyed
-  (`CUSTODY_SET_CHANGED`, then `KEY_SHARE_DESTROYED`). The sentinel
-  learns the set from a custodian's word, takes the lineage that shows
-  it, and deals the next generation to it.
+  what the run before held lost, and counts from its start. Once a
+  replacement stands for the custodian it hears the set the replacement
+  left: the machine that came in is asked and answered, the one it
+  replaced is not, and the holding of that one ends with
+  `CUSTODIAN_HEARD` as replaced; of each custodian that stays it counts
+  on as it counted. What it could not ask, and an answer it could not
+  check because the maker of a chip was not reached, it does not count
+  as the other's silence. While a failover is carried out the audit log
+  is the failover's: what the custodian hears of the others meanwhile it
+  records when the failover has let the log go. Two custodians that hold
+  the third lost are the decision that it is, and each of the two opens
+  its replacement (ADR 0042, decision 8): by the next machine of the
+  reserve — `--reserve`, in the order the policy names them — to the
+  place the lost one had. One custodian alone opens nothing, and nothing
+  is opened while the operator's stop stands, or while the stop list
+  cannot be read. The machines of the new set carry the replacement out
+  by themselves: the custodians that stay deal their shares anew to
+  every member of the new set, the machine that comes in among them, and
+  each member joins what it is dealt into a share of its own and accepts
+  it. On the acceptances of every member of the new set the replacement
+  stands, the new shares are in force, and the shares they replace are
+  destroyed (`CUSTODY_SET_CHANGED`, then `KEY_SHARE_DESTROYED`). The
+  sentinel learns the set from a custodian's word, takes the lineage
+  that shows it, and deals the next generation to it.
 
   **A machine of the reserve runs `sagvd failover` too**, under the same
   policy and stop list, on a config of its own made as a custodian's:
@@ -526,9 +531,10 @@ releases its own share, and the standby assembles the key inside its TEE.
   replacement gives it — the same place when it is started again, read
   from where it keeps the replacement —, and takes its rounds. Once the
   replacement stands for it, it is a custodian of the set: it tends its
-  shares and watches the primary as the others do. A machine of the
-  reserve comes into one place; the reserve is taken in the order the
-  policy names it, a machine for each replacement.
+  shares, hears the others and is heard by them, and watches the primary
+  as the others do. A machine of the reserve comes into one place; the
+  reserve is taken in the order the policy names it, a machine for each
+  replacement.
 
   Between failovers the custodian takes each share the sentinel deals it,
   holds it to the seal record, records `KEY_SHARE_HELD`, and says in its
@@ -923,11 +929,7 @@ Six things about a custodian's keys are the operator's to decide:
   destruction could rest on — and it is keys kept for as long as the
   next policy is not signed.
 
-What this build does not do yet: after a replacement the custodians
-still hear the custodians the policy names, not the set the replacement
-left, and the machine that came in hears none of them — a second loss
-is replaced by hand, with a new policy, until they hear the set in
-force; and a machine the policy pins is
+What this build does not do yet: a machine the policy pins is
 verified on an SEV-SNP
 family alone (`gcp-sev-snp`, `gcp-sev-snp-vtpm`, `aws-sev-snp`,
 `azure-sev-snp`): a policy that puts a custodian on another family

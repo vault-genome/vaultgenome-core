@@ -25,7 +25,7 @@ func TestPolicyGivesACustodianItsHearing(t *testing.T) {
 	verifiers, err := p.CustodianVerifiers(simulatedAnchor)
 	must(t, err)
 	me := p.Custody.Custodians[1]
-	cfg, err := p.Hearing(me, verifiers)
+	cfg, err := p.Hearing(p.Custody.Custodians, me, verifiers)
 	must(t, err)
 	if cfg.PolicySerial != p.Serial || cfg.PolicySHA256 != hex.EncodeToString(p.Digest()) || cfg.Threshold != 2 || cfg.LostAfter != 90*time.Second ||
 		cfg.Me != 2 || !bytes.Equal(cfg.Key.Bytes, me.SigningPublicKey) || cfg.Key.Suite != me.SigningKey().Suite || len(cfg.Members) != 3 {
@@ -46,19 +46,19 @@ func TestPolicyGivesACustodianItsHearing(t *testing.T) {
 	// A policy that does not say: five minutes.
 	silent, err := Sign(v3Policy(t, sentinelKey), key)
 	must(t, err)
-	cfg, err = silent.Hearing(silent.Custody.Custodians[0], verifiers)
+	cfg, err = silent.Hearing(silent.Custody.Custodians, silent.Custody.Custodians[0], verifiers)
 	must(t, err)
 	if cfg.LostAfter != DefaultLostAfter || cfg.Me != 1 {
 		t.Fatalf("a policy that does not say: lost after %s, as custodian %d", cfg.LostAfter, cfg.Me)
 	}
 
 	// What cannot be built.
-	if _, err := p.Hearing(me, CustodianVerifiers{1: verifiers[1], 2: verifiers[2]}); err == nil || !strings.Contains(err.Error(), "no verifier for the TEE of custodian 3") {
+	if _, err := p.Hearing(p.Custody.Custodians, me, CustodianVerifiers{1: verifiers[1], 2: verifiers[2]}); err == nil || !strings.Contains(err.Error(), "no verifier for the TEE of custodian 3") {
 		t.Fatalf("a custodian without a verifier: %v", err)
 	}
 	one := p
 	one.Custody = nil
-	if _, err := one.Hearing(me, verifiers); err == nil || !strings.Contains(err.Error(), "names no custodians") {
+	if _, err := one.Hearing(nil, me, verifiers); err == nil || !strings.Contains(err.Error(), "names no custodians") {
 		t.Fatalf("a policy of one authority: %v", err)
 	}
 }

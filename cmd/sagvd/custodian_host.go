@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -63,11 +64,16 @@ type custodianHost struct {
 	// failover for as long as it is carried out, what the run records
 	// after it, or what this custodian records of the others.
 	floor sync.Mutex
-	// hearing is how this custodian hears the others (decision 8). It asks
-	// them from the moment it listens until it is closed — through a
-	// failover too — and hears stops that asking and waits for the round
-	// under way.
+	// hearing is how this custodian hears the others of the set in force
+	// for it (decision 8), heard the seats of that set, and hears stops its
+	// asking and waits for the round under way. It asks them from the
+	// moment it listens until it is closed — through a failover too —, and
+	// once a re-dealing has changed the set, a hearing of the new one goes
+	// on from it (followTheSet). Under mu: the listener answers the others
+	// by it while the tending goroutine makes it anew. None on a machine
+	// of the reserve before it comes into the set.
 	hearing *hearing.Hearing
+	heard   []statement.Seat
 	hears   func()
 	// current is the tending whose word the custodian answers with; nil
 	// while there is none. primary is how tendPrimary last made the keeper
@@ -218,6 +224,20 @@ func startReserve(ctx context.Context, cfg Config, clock shared_time.Clock, mat 
 		return nil, err
 	}
 	if err := h.comeIn(ctx, outbox, primary, askStandbyEvery, poll); err != nil {
+		h.Close()
+		return nil, err
+	}
+	// From here on it is a custodian of the set: it hears the set in force
+	// for it, and is heard by it, as the others are.
+	set, seats, err := h.setInForce()
+	if err == nil {
+		var hh *hearing.Hearing
+		if hh, err = h.hearingOf(set, nil); err == nil {
+			h.useHearing(hh, seats)
+			h.runHearing()
+		}
+	}
+	if err != nil {
 		h.Close()
 		return nil, err
 	}
@@ -432,9 +452,15 @@ func (h *custodianHost) rounds(ctx context.Context, t *tending) error {
 	if err := rs.Learn(ctx, h.carrier); err != nil {
 		errs = append(errs, err)
 	}
+	// It hears the set in force for it, whatever a round before put in
+	// force: what its keeper read of its log at the pass before.
+	if err := h.followTheSet(); err != nil {
+		errs = append(errs, err)
+	}
 	var held []hearing.Holding
-	if h.hearing != nil {
-		held = h.hearing.Lost()
+	hh := h.hearingNow()
+	if hh != nil {
+		held = hh.Lost()
 	}
 	for _, lost := range held {
 		r, err := rs.Next(lost.Place, lost.ID)
@@ -447,7 +473,7 @@ func (h *custodianHost) rounds(ctx context.Context, t *tending) error {
 			errs = append(errs, err)
 			continue
 		}
-		if _, err := h.hearing.Decide(ctx, lost.Place); err != nil {
+		if _, err := hh.Decide(ctx, lost.Place); err != nil {
 			h.sayOnce(fmt.Sprintf("decide %d", lost.Place), "a custodian held lost is not decided lost yet", err.Error())
 			continue
 		}
@@ -529,10 +555,11 @@ var errFloorTaken = fmt.Errorf("%w: a failover is being carried out on it, and w
 // keeps it from asking at its pace. An act of the keeper is over in less;
 // a failover holds the floor for as long as its decision is open.
 func (h *custodianHost) floorWait() time.Duration {
-	if h.hearing == nil {
+	hh := h.hearingNow()
+	if hh == nil {
 		return time.Second
 	}
-	return min(time.Second, h.hearing.Every()/2)
+	return min(time.Second, hh.Every()/2)
 }
 
 // whenTheFloorIsFree is the hearing's Acts. What this custodian records of
@@ -551,34 +578,146 @@ func (h *custodianHost) whenTheFloorIsFree(act func() error) error {
 	return act()
 }
 
-// hear builds this custodian's hearing of the others (ADR 0042, decision
-// 8), and reads from its audit log what an earlier run held lost. The
-// set, the threshold and how long a silent custodian goes before it is
-// held lost are the policy's, and so is the pace: every custodian of a
-// policy asks and answers at one. The questions go to the endpoints the
-// policy gives, verified under crosscloud.custody.peer_ca. What it holds
-// lost goes on its audit log, when the floor is free.
-func (h *custodianHost) hear() error {
-	me, err := h.pol.CustodianFor(h.mat.EscrowPublic, h.mat.AuthoritySigningKeyID)
-	if err != nil {
-		return err
+// setInForce is the set of custodians in force for this machine: the last
+// of its keeper's lineage — the policy's own until a re-dealing stands for
+// it —, each machine as the policy names it, with its seats; the policy's
+// while it keeps no shares.
+func (h *custodianHost) setInForce() ([]failover.Custodian, []statement.Seat, error) {
+	if t := h.tendingNow(); t != nil {
+		sets, _ := t.keeper.Lineage()
+		seats := sets[len(sets)-1]
+		set, err := h.pol.InForce(seats)
+		return set, seats, err
 	}
-	if me == nil {
-		return fmt.Errorf("failover: policy serial %d names no custodians: there is nobody for this host to hear", h.pol.Serial)
+	return h.pol.Custody.Custodians, h.pol.Set(), nil
+}
+
+// hearingOf builds this custodian's hearing of a set (ADR 0042, decision
+// 8): from the hearing before it in this run, when there is one, which it
+// goes on from (hearing.Config.Before); else from what its audit log holds
+// of an earlier run. The threshold and how long a silent custodian goes
+// before it is held lost are the policy's, and so is the pace: every
+// custodian of a policy asks and answers at one. Each member is verified
+// as the policy names it — the machines of the reserve too, once one is a
+// member. The questions go to the endpoints the policy gives, verified
+// under crosscloud.custody.peer_ca. What it holds lost goes on its audit
+// log, when the floor is free.
+func (h *custodianHost) hearingOf(set []failover.Custodian, before *hearing.Hearing) (*hearing.Hearing, error) {
+	if len(set) == 0 {
+		return nil, fmt.Errorf("failover: policy serial %d names no custodians: there is nobody for this host to hear", h.pol.Serial)
 	}
-	hc, err := h.pol.Hearing(*me, h.keys.Verifiers)
+	i := slices.IndexFunc(set, func(c failover.Custodian) bool { return c.SigningKeyID == string(h.mat.AuthoritySigningKeyID) })
+	if i < 0 {
+		return nil, fmt.Errorf("failover: this machine, %s, is no member of the set in force for it: there is nobody for it to hear", h.mat.AuthoritySigningKeyID)
+	}
+	verifiers := h.keys.Verifiers
+	if h.machines != nil {
+		verifiers = h.machines.In(set)
+	}
+	hc, err := h.pol.Hearing(set, set[i], verifiers)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	client, err := peerClient(h.cfg.CrossCloud.Custody)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	kc := h.keeperConfig()
 	hc.Sign, hc.Chip, hc.ChipKind = kc.Sign, kc.Chip, kc.ChipKind
 	hc.Ask, hc.Clock, hc.Journal, hc.Acts, hc.Log = hearing.HTTP{Client: client}, h.clock, kc.Journal, h.whenTheFloorIsFree, h.logger
-	h.hearing, err = hearing.New(hc)
-	return err
+	hc.Before = before
+	return hearing.New(hc)
+}
+
+// hearingNow is this custodian's hearing of the set in force for it, and
+// useHearing makes one that: none before it hears anybody.
+func (h *custodianHost) hearingNow() *hearing.Hearing {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.hearing
+}
+
+func (h *custodianHost) useHearing(hh *hearing.Hearing, seats []statement.Seat) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.hearing, h.heard = hh, seats
+}
+
+// runHearing starts the rounds of questions of the hearing in use, and
+// stopHearing stops them and waits for the round under way.
+func (h *custodianHost) runHearing() {
+	asking, stop := context.WithCancel(context.Background())
+	asked := make(chan struct{})
+	h.mu.Lock()
+	hh := h.hearing
+	h.hears = func() {
+		stop()
+		<-asked
+	}
+	h.mu.Unlock()
+	go func() {
+		defer close(asked)
+		hh.Run(asking)
+	}()
+}
+
+func (h *custodianHost) stopHearing() {
+	h.mu.Lock()
+	hears := h.hears
+	h.hears = nil
+	h.mu.Unlock()
+	if hears != nil {
+		hears()
+	}
+}
+
+// followTheSet has this custodian hear the set in force for it. When its
+// keeper's lineage has come to another set than the one it hears — a
+// re-dealing stands for it —, the rounds of the hearing of the set before
+// are stopped, and a hearing of the new set goes on from it: the machine
+// that came in is asked and answered, the one it replaced is not, and of
+// each member that stays it counts on (hearing.Config.Before). A machine
+// that hears nobody yet — of the reserve, before it comes in — has nothing
+// to follow.
+func (h *custodianHost) followTheSet() error {
+	before := h.hearingNow()
+	if before == nil {
+		return nil
+	}
+	set, seats, err := h.setInForce()
+	if err != nil {
+		return err
+	}
+	h.mu.Lock()
+	heard := h.heard
+	h.mu.Unlock()
+	if slices.Equal(heard, seats) {
+		return nil
+	}
+	h.stopHearing()
+	next, err := h.hearingOf(set, before)
+	if err != nil {
+		// Nothing of the hearing before was taken: it goes on, and the new
+		// set is tried again at the next rounds.
+		h.runHearing()
+		return fmt.Errorf("failover: the hearing of the set in force for this custodian: %w", err)
+	}
+	h.useHearing(next, seats)
+	h.runHearing()
+	h.logger.Info("this custodian hears the set in force for it", slog.Any("set", seats))
+	return nil
+}
+
+// question is the route of the others' questions whether this custodian is
+// there, and whether it holds one lost: to its hearing of the set in force,
+// none before it hears anybody.
+func (h *custodianHost) question(w http.ResponseWriter, r *http.Request) {
+	hh := h.hearingNow()
+	if hh == nil {
+		http.Error(w, "this machine hears no custodian yet: it is of the reserve, and has come into no set", http.StatusNotFound)
+		return
+	}
+	hh.ServeHTTP(w, r)
 }
 
 // peerClient is the HTTP client this custodian asks the others with: the
@@ -738,15 +877,19 @@ func (h *custodianHost) take(kc failover.KeeperConfig) error {
 // listened on when its hearing of them cannot be built.
 func (h *custodianHost) listen() error {
 	if !h.reserve {
-		if err := h.hear(); err != nil {
+		set, seats, err := h.setInForce()
+		if err != nil {
 			return err
 		}
+		hh, err := h.hearingOf(set, nil)
+		if err != nil {
+			return err
+		}
+		h.useHearing(hh, seats)
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+sentinel.WordPath, h.word)
-	if h.hearing != nil {
-		mux.Handle("POST "+hearing.QuestionPath, h.hearing)
-	}
+	mux.HandleFunc("POST "+hearing.QuestionPath, h.question)
 	if rs := h.replacing; rs != nil {
 		// What it says in the re-dealings of its set: an offer for a key,
 		// what its parcel holds and each statement of it, and how its set
@@ -777,22 +920,13 @@ func (h *custodianHost) listen() error {
 			logger.Error("the custodian's listener stopped", slog.String("err", err.Error()))
 		}
 	}()
-	if h.hearing == nil {
+	if h.hearingNow() == nil {
 		// A machine of the reserve hears no custodian before it is one.
 		return nil
 	}
 	// It asks only once it answers: a custodian that hears the others and
 	// cannot be heard would be held lost by them while it holds none.
-	asking, stop := context.WithCancel(context.Background())
-	asked := make(chan struct{})
-	go func() {
-		defer close(asked)
-		h.hearing.Run(asking)
-	}()
-	h.hears = func() {
-		stop()
-		<-asked
-	}
+	h.runHearing()
 	return nil
 }
 
@@ -852,9 +986,7 @@ func (h *custodianHost) Addr() string { return h.ln.Addr().String() }
 
 // Close stops asking the other custodians, and answering.
 func (h *custodianHost) Close() {
-	if h.hears != nil {
-		h.hears()
-	}
+	h.stopHearing()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	_ = h.server.Shutdown(ctx)

@@ -497,20 +497,24 @@ published work this record names where it uses it.
    own questions: the silence of another begins at the first it did not
    answer, and at a later one, still unanswered, asked longer after that
    first than the policy says, the custodian records that it holds the
-   other lost. A custodian that did not ask heard nothing: when more than
-   half that time lies between two of its questions, the count begins
-   again. So it does at an answer whose report could not be checked
-   because the maker of the chip was not reached — that is neither an
-   answer nor a silence, or one outage of a chip maker would have every
-   custodian hold every other lost. The holding is on the custodian's log
-   before it says so to anyone, and so is its end: the other answered
-   again, or the custodian was started again and counts from its start.
-   A holding does not outlive the run that made it. That a custodian is
-   there does not depend on the policy it is under: custodians under the
-   operator's next policy and under the one before it hear each other —
-   the signing key and a measurement the asker's policy names for that
-   machine, the asker's number — while the policy reaches them one after
-   another.
+   other lost. A custodian that did not ask heard nothing: when more
+   than half that time lies between two of its questions, the count
+   begins again. So it does at an answer whose report could not be
+   checked because the maker of the chip was not reached — that is
+   neither an answer nor a silence, or one outage of a chip maker would
+   have every custodian hold every other lost. The holding is on the
+   custodian's log before it says so to anyone, and so is its end: the
+   other answered again; the custodian was started again and counts from
+   its start; or a re-dealing replaced the other. A holding does not
+   outlive the run that made it, nor the set it is of: once a re-dealing
+   stands for a custodian, it asks and answers the members of the set in
+   force for it — the machine that came in, and not the one it replaced
+   —, and of each member that stays it counts on as it counted. That a
+   custodian is there does not depend on the policy it is under:
+   custodians under the operator's next policy and under the one before
+   it hear each other — the signing key and a measurement the asker's
+   policy names for that machine, the asker's number — while the policy
+   reaches them one after another.
 
    A custodian starts nothing on its own holding. When it is to act, it
    asks the other custodians, each with a new number, whether they hold

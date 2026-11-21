@@ -72,7 +72,7 @@ func (n *neighbour) hears(pol failover.Policy, index int) {
 	n.t.Helper()
 	verifiers, err := pol.CustodianVerifiers(func(kind tee.Provider) *tee.VerifierSpec { return &tee.VerifierSpec{Provider: kind} })
 	require.NoError(n.t, err)
-	cfg, err := pol.Hearing(pol.Custody.Custodians[index-1], verifiers)
+	cfg, err := pol.Hearing(pol.Custody.Custodians, pol.Custody.Custodians[index-1], verifiers)
 	require.NoError(n.t, err)
 	cfg.Sign, cfg.Chip, cfg.ChipKind = n.key.Sign, n.chip, tee.ProviderSimulated
 	cfg.Ask, cfg.Clock = hearing.HTTP{}, shared_time.NewSystemClock()
