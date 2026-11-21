@@ -65,9 +65,13 @@ type custodianHost struct {
 	hearing *hearing.Hearing
 	hears   func()
 	// current is the tending whose word the custodian answers with; nil
-	// while there is none.
-	mu      sync.Mutex
-	current *tending
+	// while there is none. primary is how tendPrimary last made the keeper
+	// of the primary's chain, and tendsPrimary that it did: what a failover
+	// builds a keeper of its own from (holding).
+	mu           sync.Mutex
+	current      *tending
+	primary      failover.KeeperConfig
+	tendsPrimary bool
 }
 
 // tending is one keeper of this host, and whether it has left its shares
@@ -296,7 +300,35 @@ func (h *custodianHost) tendPrimary(outbox string, primary tee.Verifier, askStan
 	kc.Outbox, kc.Primary = outbox, primary
 	kc.Standby, kc.StandbyVerifier, kc.AskStandbyEvery = transport, standby, askStandbyEvery
 	kc.Stop = operatorStops(h.cfg.CrossCloud.OperatorStop, sigPol)
-	return h.take(kc)
+	if err := h.take(kc); err != nil {
+		return err
+	}
+	h.mu.Lock()
+	h.primary, h.tendsPrimary = kc, true
+	h.mu.Unlock()
+	return nil
+}
+
+// holding is what this custodian holds between failovers, for a failover to
+// hold the generation the standby names to (failover.Config.Held): a keeper
+// of the primary's chain of its own, as tendPrimary last made one, on this
+// host's keys — not the keeper that tends the shares, whose knowledge is
+// its passes', and a pass may still be on its way when the watch ends. It
+// opens no audit log of its own: the log is one handle's at a time, the
+// failover's while it runs, and the failover has it read that log on before
+// each thing it asks (failover.Holder.ReadOn). Nil when the host has not
+// tended the primary's chain.
+func (h *custodianHost) holding() (*failover.Keeper, error) {
+	h.mu.Lock()
+	kc, ok := h.primary, h.tendsPrimary
+	h.mu.Unlock()
+	if !ok {
+		return nil, nil
+	}
+	kc.Journal = func(act func([]audit_event.AuditEvent, func(audit_event.Kind, []byte) error) error) error {
+		return act(nil, nil)
+	}
+	return failover.NewKeeper(kc)
 }
 
 // tendStandby makes this host the keeper of the chain the standby

@@ -32,10 +32,12 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sharekeys"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 )
 
@@ -791,6 +793,35 @@ func notCompleted(t *testing.T, path string, within time.Duration, otherwise str
 // hold whole? — is not answered, and the custodian decides all the same,
 // within its looks at the outbox.
 func TestFailoverCmd_ACustodianSeesTheFailureWhileTheStandbyKeepsItWaiting(t *testing.T) {
+	custodianSeesTheFailure(t, nil)
+}
+
+// Under a policy that names a reserve, a custodian's failover is wired with
+// what it holds between failovers (failover.Config.Held): a keeper of the
+// run's own on the log it holds open. It decides and goes to the standby
+// as under a policy that names none.
+func TestFailoverCmd_ACustodianUnderAPolicyThatNamesAReserve(t *testing.T) {
+	custodianSeesTheFailure(t, func(t *testing.T, c *failover.Custody) {
+		signing, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+		require.NoError(t, err)
+		attestor, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+		require.NoError(t, err)
+		esc, err := escrow.GenerateKey(kms.DefaultSuitePolicy().Writes())
+		require.NoError(t, err)
+		escrowPEM, err := escrow.PublicPEM(esc.PublicKey())
+		require.NoError(t, err)
+		c.Reserve = append(c.Reserve, failover.Custodian{
+			SigningKeyID: "reserve-1", SigningPublicKey: signing.Public().Bytes, EscrowPublicKeyPEM: string(escrowPEM),
+			Kind: string(tee.ProviderSimulated), Measurements: []string{makeMeasurementHex(0x67)}, AttestorPublicKey: attestor.Public().Bytes,
+			Endpoint: "https://reserve-1.example:8443", Place: "site-4",
+		})
+	})
+}
+
+// custodianSeesTheFailure is the drill of a custodian that sees the
+// primary's failure while the standby keeps it waiting, under a policy
+// edited by edit.
+func custodianSeesTheFailure(t *testing.T, edit func(t *testing.T, c *failover.Custody)) {
 	f := newFailoverFixture(t)
 	addr := f.asCustodianHost(t)
 	// A standby that takes a custodian's question and gives no answer
@@ -816,6 +847,9 @@ func TestFailoverCmd_ACustodianSeesTheFailureWhileTheStandbyKeepsItWaiting(t *te
 		mine(c)
 		c.Custodians[1].Endpoint = "http://" + addr
 		c.DecisionSeconds = 1 // a decision of this drill lives a second
+		if edit != nil {
+			edit(t, c)
+		}
 	})
 	pol := f.readPolicy(t, policy)
 	ctx, cancel := context.WithCancel(context.Background())

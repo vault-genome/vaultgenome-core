@@ -400,6 +400,20 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **`sagvd failover` gives a custodian's failover what the custodian
+  holds** (ADR 0042, decision 9; step 11; `cmd/sagvd`). Under a policy
+  that names a reserve the failover's executor is given what the
+  custodian holds between failovers; `sagvd` gave it nothing, and a
+  custodian under such a policy did not start. Now the run builds, each
+  time it opens the audit log, a keeper of the primary's chain of its own
+  — as the host's keeper that tends the shares was last made, on the
+  host's keys — and gives it to the executor, which has it read the
+  run's log on before each thing it asks. The keeper that tends the
+  shares is not touched: a pass of it may still be on its way when the
+  watch ends. Test: a custodian that sees the primary fail while the
+  standby keeps it waiting, under a policy that names a reserve, decides
+  and goes to the standby. Four rules of the code have each a break that
+  a test catches.
 - **A failover after a replacement** (ADR 0042, decision 9; step 11;
   `internal/vault/failover`). A custodian's failover held every
   generation to the policy's own set and released the one share the

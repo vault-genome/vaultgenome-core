@@ -532,6 +532,17 @@ func (r *failoverRun) onTheLog(resumed bool, act func(*failover.Executor) error)
 		// opens its share with the key of its own it was dealt to.
 		Standby: xcc.Transport, Custodian: r.custodianKeys,
 	}
+	if r.host != nil {
+		// What it holds is what its log and its keys say when the standby
+		// asks, by a keeper of the run's own that reads this log.
+		held, err := r.host.holding()
+		if err != nil {
+			return failoverOutput{}, err
+		}
+		if held != nil {
+			fc.Held = held
+		}
+	}
 	var ex *failover.Executor
 	if resumed {
 		ex, _, err = failover.Resume(fc)
