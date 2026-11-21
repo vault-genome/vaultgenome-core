@@ -400,6 +400,26 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **A keeper holds a dealing to the set its record names, and a set it
+  does not know yet is no fault** (ADR 0042, decision 9; step 11;
+  `internal/vault/failover`). A keeper held a dealing of the sentinel's
+  to every set it knew of and took one that matched none for a fault: it
+  recorded `CUSTODY_FAULT` and its word said so. But the sentinel can know
+  a set before a member does — it moves to the set a re-dealing left once
+  as many members as the threshold say the re-dealing stands for them —,
+  and a machine that comes in by the second re-dealing of a set sees
+  generations dealt to the set the first left before it is shown how its
+  set came to be. Each recorded a fault that was none, the record stayed
+  on its log, and a fault on the newest generation has the sentinel seal
+  the state anew. Now a keeper holds the dealing to the set the record
+  names (`custody.in_force`) and to no other: the policy's, or the one
+  the named re-dealing left, as its own log or the lineage its machine was
+  shown has it. A dealing that is not what that set is, is a fault; one
+  in which another machine has this machine's place is nobody's; one to a
+  set the machine does not know yet records nothing, is said once for that
+  re-dealing, and is held to the set once the machine knows it. So for the
+  machine that was replaced, should it still run. Ten rules of the
+  code have each a break that a test catches.
 - **The sentinel deals to the set of custodians in force** (ADR 0042,
   decision 9; step 11; `internal/genome/sentinel`,
   `internal/vault/failover`, `acpctl`). After a custodian was replaced
@@ -441,11 +461,10 @@ given release can still open.
   (`KeeperConfig.Shown`, `kept.Store.Lineage`), whenever that changes,
   holds it to the policy as anybody does, and to the set the first
   re-dealing on its own log deals anew; and holds a dealing to the sets
-  it shows as it holds one to the policy's. What was taken for a fault
-  before the machine was shown its set, its word says no more. A lineage
-  that does not hold, that ends in another set, that was kept and is no
-  longer, or that cannot be read, is said. Nine rules of the code have
-  each a break that a test catches.
+  it shows as it holds one to the policy's. A lineage that does not hold,
+  that ends in another set, that was kept and is no longer, or that
+  cannot be read, is said. Nine rules of the code have each a break that
+  a test catches.
 - **A custodian's word names its set in force** (ADR 0042, decision 9;
   step 11; `internal/genome/sentinel`, `internal/vault/failover`). The
   sentinel is to deal to the set of custodians in force, and a custodian's

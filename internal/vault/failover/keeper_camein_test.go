@@ -4,8 +4,13 @@
 package failover
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"log/slog"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -141,16 +146,26 @@ func TestKeeper_OfTheMachineThatCameIn(t *testing.T) {
 	}
 
 	// The sentinel deals to the set in force: the machine that came in, in
-	// place three.
+	// place three. It is started again with the lineage of that set in its
+	// outbox, held to the policy as the test has it — the re-dealing stood on
+	// records the test wrote, which no lineage carries —, and it names the
+	// re-dealing in every record it makes.
 	stop()
 	<-results
+	members, err := q.pol.InForce(r.To)
+	must(t, err)
+	set, err := q.pol.sentinelSet(members, machines)
+	must(t, err)
+	const lineage = "the lineage of the re-dealing"
 	q.dealing = func(c *sentinel.CustodyConfig) {
-		m := q.pol.Custody.Reserve[0]
-		standing, err := m.EscrowKey()
-		must(t, err)
-		c.Custodians[2] = sentinel.CustodianConfig{Custodian: m.SigningKeyID, Key: m.SigningKey(), Standing: standing, Endpoint: m.Endpoint,
-			Verifier: machines[m.SigningKeyID], Measurements: m.Measurements}
+		c.SetOf = func(raw []byte) (sentinel.InForce, error) {
+			if string(raw) != lineage {
+				return sentinel.InForce{}, errors.New("not the lineage of the re-dealing")
+			}
+			return sentinel.InForce{Custodians: set, Redealings: []string{r.ID()}}, nil
+		}
 	}
+	must(t, os.WriteFile(filepath.Join(q.outbox, sentinel.LineageFile(q.pol.Serial)), []byte(lineage), 0o600))
 	results = q.sentinel(context.Background())
 	// The custodians that stay are told of the re-dealing; each is given the
 	// verifiers of every machine the policy names.
@@ -166,8 +181,8 @@ func TestKeeper_OfTheMachineThatCameIn(t *testing.T) {
 	}
 	k1, k2 := stayed(1), stayed(2)
 	gen1 := q.next([]*Keeper{k1, k2, nil}, 3, "weights v3")
-	if gen1.Custody.Custodians[2].EscrowKey == escrow.KeyTag(q.custodians[2].escrow.PublicKey()) {
-		t.Fatal("generation 1 went to the escrow key of the custodian that was replaced")
+	if gen1.Custody.Custodians[2].EscrowKey == escrow.KeyTag(q.custodians[2].escrow.PublicKey()) || gen1.Custody.InForce != r.ID() {
+		t.Fatalf("generation 1 went to the escrow key of the custodian that was replaced, or names the set of %q", gen1.Custody.InForce)
 	}
 	tend(t, k1, k2, kn)
 	for name, k := range map[string]*Keeper{"custodian one": k1, "custodian two": k2} {
@@ -202,11 +217,25 @@ func TestKeeper_OfTheMachineThatCameIn(t *testing.T) {
 	}
 
 	// The machine that was replaced runs on, with the policy and nothing
-	// more: the share of its place is another machine's, and it says so.
-	tend(t, ks[2])
-	w = wordOf(t, ks[2].Word())
-	if !equalGenerations(heldGenerations(w), 0, 1) || len(w.Faults) != 1 || w.Faults[0].Generation != 2 || !strings.Contains(w.Faults[0].Reason, "share 3 is encapsulated to the key") {
-		t.Fatalf("the machine that was replaced: holds %v, faults %+v", heldGenerations(w), w.Faults)
+	// more: generation 1 was dealt to a set it does not know. It records
+	// nothing of it, and says so once, however many passes it makes.
+	var said bytes.Buffer
+	replaced := func() *Keeper {
+		t.Helper()
+		cfg := q.keeperConfig(3, clock)
+		cfg.Log = slog.New(slog.NewTextHandler(&said, nil))
+		k, err := NewKeeper(cfg)
+		must(t, err)
+		return k
+	}()
+	tend(t, replaced)
+	tend(t, replaced)
+	w = wordOf(t, replaced.Word())
+	if !equalGenerations(heldGenerations(w), 0, 1) || len(w.Faults) != 0 || kindsOf(q.custodians[2])[audit_event.KindCustodyFault] != 0 {
+		t.Fatalf("the machine that was replaced: holds %v, faults %+v, its log %v", heldGenerations(w), w.Faults, kindsOf(q.custodians[2]))
+	}
+	if n := strings.Count(said.String(), "does not know yet"); n != 1 || !strings.Contains(said.String(), r.ID()) {
+		t.Fatalf("the machine that was replaced said %d times that it does not know the set:\n%s", n, said.String())
 	}
 	// Nothing on its log has a re-dealing stand for it: its word names the
 	// policy's set.

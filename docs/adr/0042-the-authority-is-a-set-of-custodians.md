@@ -857,22 +857,28 @@ published work this record names where it uses it.
    again until it says another word, and two askings run one after the
    other.
 
-   A custodian holds a dealing of the sentinel's to the sets of its own
-   lineage: the set in force for it and those before it, as its own log
-   has them, and — for a machine that came into a set a re-dealing left —
-   the sets of the lineage it was shown when it came in, which its keeper
-   holds to the policy again, as anybody does, and to the set the first
-   re-dealing on its own log deals anew. What was dealt to a set before
-   it changed is its custodians' still, and is dealt anew by the
-   re-dealing. The machine that came in keeps shares in the place the
-   re-dealing gives it. Of a
-   generation dealt to the set as it was before, the share of that place
-   lies at a key of the machine it replaced: that is none of its own to
-   take and nobody's fault, and the generation comes to it by the
-   re-dealing or not at all. A custodian for which no re-dealing stands
-   holds the policy's set alone, and reports a dealing to any other as a
-   fault — the machine that was replaced among them, should it still
-   run.
+   A custodian holds a dealing of the sentinel's to the set its record
+   names (`in_force`), and to that set alone: the policy's, or one a
+   re-dealing left in force — the set in force for it or one before it,
+   as its own log has them, or, for a machine that came into a set a
+   re-dealing left, one of the lineage it was shown when it came in,
+   which its keeper holds to the policy again, as anybody does, and to
+   the set the first re-dealing on its own log deals anew. What was
+   dealt to a set before it changed is its custodians' still, and is
+   dealt anew by the re-dealing. The machine that came in keeps shares
+   in the place the re-dealing gives it. Of a generation dealt to a set
+   in which the machine it replaced had that place, the share lies at a
+   key of that machine: none of its own to take and nobody's fault, and
+   the generation comes to it by the re-dealing or not at all. A set it
+   does not know yet — of a re-dealing that has not come to stand for
+   it, or of one before it came in that it was not shown — it cannot
+   hold the dealing to: it records nothing of it, says so once, and
+   holds it to that set once it knows it. The sentinel can know a set
+   before a member does: it moves to the set a re-dealing left once as
+   many members as the threshold say the re-dealing stands for them. So
+   does the machine that was replaced, should it still run: the sets
+   after it are none it knows. A fault is what a custodian finds against
+   the set the record names.
 
    A custodian keeps what opens its shares of the newest generations, as
    many as the policy's `retain_generations` says (two unless it says

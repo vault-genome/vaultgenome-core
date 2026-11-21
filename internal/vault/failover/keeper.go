@@ -358,6 +358,9 @@ type Keeper struct {
 	// were read from: they are read again when that changes.
 	shown    []inForce
 	shownSum [32]byte
+	// unknown are the re-dealings whose sets the sentinel has dealt to and
+	// this machine does not know, as it has said once of each (errNotKnown).
+	unknown map[string]bool
 
 	// nextAsk is when the standby may be asked again, by this custodian's
 	// clock, and waiting why nothing that is due was destroyed: said once.
@@ -453,7 +456,7 @@ func NewKeeper(cfg KeeperConfig) (*Keeper, error) {
 		cfg: cfg, me: me, sid: sid, pub: pub,
 		log:  cfg.Log.With(slog.Uint64("policy_serial", cfg.Policy.Serial), slog.Uint64("custodian", uint64(me.Index))),
 		held: map[string]heldShare{}, redealt: map[string]redealtShare{}, seen: map[string]time.Time{}, faulted: map[string]string{}, destroyed: map[string]bool{},
-		unkept: map[[2]string]time.Time{}, others: map[string]bool{},
+		unkept: map[[2]string]time.Time{}, others: map[string]bool{}, unknown: map[string]bool{},
 		sets: []inForce{{custodians: cfg.Policy.Custody.Custodians}},
 	}
 	if err := cfg.Journal(k.readOn); err != nil {
@@ -731,14 +734,22 @@ func (k *Keeper) Tend(ctx context.Context) error {
 		switch {
 		case errors.Is(err, errNotYet):
 			continue
+		case errors.Is(err, errNotKnown):
+			// Dealt to a set this machine does not know yet: nothing is
+			// recorded, and the dealing is held to the set once it does. Said
+			// once for the re-dealing that left the set.
+			if by := rec.Custody.InForce; !k.unknown[by] {
+				k.unknown[by] = true
+				k.log.Info("the sentinel deals to a set of custodians this machine does not know yet: its dealings are held to that set once it does",
+					slog.String("in_force", by), slog.Uint64("generation", rec.Generation))
+			}
+			continue
 		case errors.Is(err, errAnothers):
-			// Dealt to the set as it was before this machine came in: the share
-			// of its place is at a key of the machine it replaced. The
-			// generation comes to it by the re-dealing, or not at all. Nobody
-			// is at fault: what was taken for a fault before this machine was
-			// shown how its set came to be, its word says no more.
+			// Dealt to a set in which the machine this one replaced had its
+			// place: the share of the place is at a key of that machine. The
+			// generation comes to this one by the re-dealing, or not at all,
+			// and nobody is at fault.
 			k.others[rec.KeyID] = true
-			delete(k.faulted, rec.KeyID)
 			continue
 		case err != nil:
 			reason := bounded(err.Error())
@@ -1169,15 +1180,26 @@ var errNotYet = errors.New("the shares have not reached this custodian's copy of
 // lineage in which another machine had its place: the one it replaced.
 var errAnothers = errors.New("the share of this machine's place was dealt to the machine it replaced")
 
+// errNotKnown says that a generation was dealt to a set of custodians this
+// machine does not know yet — of a re-dealing that has not come to stand for
+// it, or of one before it came in that it was not shown —: nothing it holds
+// says whether that dealing is right. It is no fault, and the dealing is held
+// to the set at a later pass, once the machine knows it.
+var errNotKnown = errors.New("the generation was dealt to a set of custodians this machine does not know yet")
+
 // take opens this custodian's share of a generation and holds it to the
-// record: dealt to a set of custodians of this machine's lineage — the one
-// in force, or one before it: what was dealt to a set before it changed is
-// its custodians' still —, in an envelope a key of this custodian's opens,
-// and valid against the record's commitments. It returns the tag of the
-// key the share was dealt to. A dealing to none of those sets is refused
-// for what it has against the set in force. The sets of the lineage are
-// the policy's, those this machine was shown, and those of its own log.
+// record: dealt to the set of custodians the record names
+// (sentinel.Custody.InForce) — the policy's, or one a re-dealing left in
+// force; what was dealt to a set before it changed is its custodians'
+// still —, in an envelope a key of this custodian's opens, and valid against
+// the record's commitments. It returns the tag of the key the share was
+// dealt to. A set this machine does not know yet is errNotKnown; a set in
+// which another machine has this machine's place, errAnothers.
 func (k *Keeper) take(rec sentinel.SealRecord) (string, error) {
+	set, known := k.setBy(rec.Custody.InForce)
+	if !known {
+		return "", errNotKnown
+	}
 	doc, err := sentinel.CheckShares(k.cfg.Outbox, rec)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", errNotYet
@@ -1185,27 +1207,11 @@ func (k *Keeper) take(rec sentinel.SealRecord) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	lineage := append(append([]inForce{k.sets[0]}, k.shown...), k.sets[1:]...)
-	var refused error
-	for i := len(lineage) - 1; i >= 0; i-- {
-		set := lineage[i]
-		if i == 0 {
-			set.verifiers = k.cfg.Verifiers
-		}
-		err := k.cfg.Policy.dealtTo(set.custodians, rec.Custody, doc, k.sid, set.verifiers)
-		if err == nil {
-			if set.custodians[k.me.Index-1].SigningKeyID != k.me.SigningKeyID {
-				return "", errAnothers
-			}
-			refused = nil
-			break
-		}
-		if refused == nil {
-			refused = err
-		}
+	if err := k.cfg.Policy.dealtTo(set.custodians, rec.Custody, doc, k.sid, set.verifiers); err != nil {
+		return "", fmt.Errorf("generation %d: %w", rec.Generation, err)
 	}
-	if refused != nil {
-		return "", fmt.Errorf("generation %d: %w", rec.Generation, refused)
+	if set.custodians[k.me.Index-1].SigningKeyID != k.me.SigningKeyID {
+		return "", errAnothers
 	}
 	// The share is opened and checked, and not kept: what this custodian
 	// holds is the key that opens its envelope.
@@ -1213,6 +1219,30 @@ func (k *Keeper) take(rec sentinel.SealRecord) (string, error) {
 		return "", err
 	}
 	return doc.Shares[k.me.Index-1].Custodian, nil
+}
+
+// setBy is the set of custodians of this machine's lineage that a re-dealing
+// left in force, by the re-dealing's ID, and the policy's own for none: from
+// this custodian's own log, or from the lineage its machine was shown when it
+// came in. The policy's own set is verified with what the keeper was given
+// for it (KeeperConfig.Verifiers).
+func (k *Keeper) setBy(by string) (inForce, bool) {
+	if by == "" {
+		set := k.sets[0]
+		set.verifiers = k.cfg.Verifiers
+		return set, true
+	}
+	for _, set := range k.sets[1:] {
+		if set.by == by {
+			return set, true
+		}
+	}
+	for _, set := range k.shown {
+		if set.by == by {
+			return set, true
+		}
+	}
+	return inForce{}, false
 }
 
 // openShare opens the share of the custodian with that index with the

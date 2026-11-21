@@ -73,6 +73,18 @@ func (h hands) Ask(_ context.Context, to Custodian, question []byte) ([]byte, er
 	return rs.Asked(question)
 }
 
+// lineagesAt is a way to the lineage of each machine's set, from hand to
+// hand by the machine's endpoint, as a sentinel asks for it.
+type lineagesAt hands
+
+func (h lineagesAt) Lineage(_ context.Context, endpoint string) ([]byte, error) {
+	rs, ok := h[endpoint]
+	if !ok {
+		return nil, fmt.Errorf("%s does not answer", endpoint)
+	}
+	return rs.Lineage()
+}
+
 // offered is a carrier that brings one thing as the offer of whoever is
 // asked for a key.
 type offered struct {

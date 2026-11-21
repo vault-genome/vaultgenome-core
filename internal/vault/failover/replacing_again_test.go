@@ -9,9 +9,12 @@ import (
 	"encoding/json"
 	"errors"
 	mrand "math/rand"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
@@ -375,15 +378,153 @@ func TestReplacing_TheSetsALineageShows(t *testing.T) {
 	}
 }
 
+// inForceAt waits for the sentinel's heartbeat to name the set it deals to
+// as the one a re-dealing left.
+func (x *replacingRig) inForceAt(r statement.Redealing) sentinel.Heartbeat {
+	x.t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		h, _, err := sentinel.ReadHeartbeat(x.outbox, x.sentinelKey.Public())
+		if err == nil && h.Custody != nil && h.Custody.InForce == r.ID() {
+			return h
+		}
+	}
+	x.t.Fatalf("no heartbeat names the set the re-dealing %.12s left", r.ID())
+	return sentinel.Heartbeat{}
+}
+
+// dealtTo holds a generation to the set it was dealt to, place by place,
+// and every machine of that set to its share of it: taken, held, and no
+// fault on its log.
+func (x *replacingRig) dealtTo(rec sentinel.SealRecord, set []*replacer) {
+	x.t.Helper()
+	for i, m := range set {
+		tend(x.t, m.keeper)
+		w := wordOf(x.t, m.keeper.Word())
+		if !slices.ContainsFunc(w.Held, func(h sentinel.HeldShare) bool {
+			return h.Generation == rec.Generation && h.Sharing == rec.Custody.Commitments.ID()
+		}) || len(w.Faults) != 0 {
+			x.t.Fatalf("place %d (%s) after generation %d was dealt: holds %+v, faults %+v", i+1, m.c.kid, rec.Generation, w.Held, w.Faults)
+		}
+		if n := kindsOf(m.c)[audit_event.KindCustodyFault]; n != 0 {
+			x.t.Fatalf("%s recorded %d faults", m.c.kid, n)
+		}
+	}
+}
+
+// The sentinel deals to the set the machines left. After a replacement the
+// words of the custodians name the re-dealing; the sentinel asks one of
+// them how its set came to be, holds the lineage to the policy, keeps it in
+// its outbox, and deals the next generation to the set in force: each
+// member takes its share, the machine that came in among them, and nobody
+// records a fault. After a second replacement it follows again. Started
+// again, it deals to the set it keeps.
+func TestReplacing_TheSentinelDealsToTheSetTheMachinesLeft(t *testing.T) {
+	x := newReplacingRig(t, 2)
+	x.lineages = lineagesAt(x.carrier)
+	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
+	ks := []*Keeper{one.keeper, two.keeper, three.keeper}
+	tend(t, ks...)
+	first, stop := context.WithCancel(context.Background())
+	results := x.sentinel(first)
+	gen0 := x.next(ks, 1, "weights v1")
+	tend(t, ks...)
+	if h := x.heartbeatNow(); h.Custody.InForce != "" {
+		t.Fatalf("before any replacement the heartbeat names the set by %q", h.Custody.InForce)
+	}
+
+	// Custodian three is lost, and the first machine of the reserve takes
+	// its place.
+	delete(x.carrier, three.named.Endpoint)
+	r1, err := x.pol.Replacement(x.pol.Set(), 3, 1)
+	must(t, err)
+	in1 := x.wire(x.reserve[0], 3, nil)
+	x.replaced(r1, []*replacer{one, two, in1}, gen0.KeyID)
+	tend(t, one.keeper, two.keeper, in1.keeper)
+	h := x.inForceAt(r1)
+	if h.Custody.Holders[2].Custodian != "reserve-1" || h.Custody.Holders[0].Custodian != "custodian-1" {
+		t.Fatalf("the heartbeat after the first replacement: %+v", h.Custody.Holders)
+	}
+	kept, err := os.ReadFile(filepath.Join(x.outbox, sentinel.LineageFile(x.pol.Serial)))
+	must(t, err)
+	if l, set := x.lineageOf(kept); len(l.Steps) != 1 || !slices.Equal(set, r1.To) {
+		t.Fatalf("the lineage the sentinel keeps: %d re-dealings, the set %+v", len(l.Steps), set)
+	}
+	set := []*replacer{one, two, in1}
+	gen1 := x.next([]*Keeper{one.keeper, two.keeper, in1.keeper}, 2, "weights v2")
+	x.dealtTo(gen1, set)
+
+	// Custodian one is lost, and the second machine of the reserve takes its
+	// place: the sentinel follows.
+	delete(x.carrier, one.named.Endpoint)
+	r2, err := x.pol.Replacement(r1.To, 1, 2)
+	must(t, err)
+	in2 := x.wire(x.reserve[1], 1, nil)
+	x.replaced(r2, []*replacer{two, in1, in2}, gen0.KeyID, gen1.KeyID)
+	tend(t, two.keeper, in1.keeper, in2.keeper)
+	h = x.inForceAt(r2)
+	if h.Custody.Holders[0].Custodian != "reserve-2" || h.Custody.Holders[2].Custodian != "reserve-1" {
+		t.Fatalf("the heartbeat after the second replacement: %+v", h.Custody.Holders)
+	}
+	set = []*replacer{in2, two, in1}
+	gen2 := x.next([]*Keeper{in2.keeper, two.keeper, in1.keeper}, 3, "weights v3")
+	x.dealtTo(gen2, set)
+
+	// Started again, the sentinel deals to the set it keeps.
+	stop()
+	<-results
+	results = x.sentinel(context.Background())
+	gen3 := x.next([]*Keeper{in2.keeper, two.keeper, in1.keeper}, 4, "weights v4")
+	x.dealtTo(gen3, set)
+	if h := x.heartbeatNow(); h.Custody.InForce != r2.ID() {
+		t.Fatalf("started again, the heartbeat names the set by %q", h.Custody.InForce)
+	}
+	// Any two shares of generation 3 give its key, the one in place one the
+	// second machine of the reserve's.
+	shares := make([]keyshare.Share, 3)
+	var cm keyshare.Commitments
+	for i, m := range set {
+		shares[i], cm, err = m.keeper.Share(gen3.KeyID)
+		must(t, err)
+	}
+	for _, pair := range [][2]int{{0, 1}, {0, 2}, {1, 2}} {
+		if _, err := keyshare.Combine([]keyshare.Share{shares[pair[0]], shares[pair[1]]}, cm); err != nil {
+			t.Fatalf("generation 3: the shares of places %d and %d: %v", pair[0]+1, pair[1]+1, err)
+		}
+	}
+	_ = results
+}
+
+// heartbeatNow is the sentinel's heartbeat as it stands.
+func (x *replacingRig) heartbeatNow() sentinel.Heartbeat {
+	x.t.Helper()
+	h, _, err := sentinel.ReadHeartbeat(x.outbox, x.sentinelKey.Public())
+	must(x.t, err)
+	return h
+}
+
+// lineageOf is a lineage as whoever is given it holds it: decoded, and the
+// set it ends in by the policy.
+func (x *replacingRig) lineageOf(raw []byte) (replace.Lineage, []statement.Seat) {
+	x.t.Helper()
+	var l replace.Lineage
+	must(x.t, json.Unmarshal(raw, &l))
+	set, err := x.pol.Named(x.machines).Set(l)
+	must(x.t, err)
+	return l, set
+}
+
 // The machine that comes into a set an earlier re-dealing left holds the
 // sentinel's dealings to that set to the lineage it was shown. What was
 // dealt to that set before it came in had the share of its place go to the
 // machine it replaces: nobody's fault, and no share for it to take. Before
-// it was shown how its set came to be, such a dealing is to no set of its
-// lineage, and its word reports a fault; once it is shown, no more. And a
-// lineage it keeps that does not hold, or that ends in another set than the
-// one the re-dealing it came in by deals anew, is said, and goes for
-// nothing.
+// it was shown how its set came to be, such a dealing is to a set it does
+// not know: it records nothing of it, takes nothing, and holds it to the
+// set once it is shown. And a lineage it keeps that does not hold, or that
+// ends in another set than the one the re-dealing it came in by deals anew,
+// is said, and goes for nothing.
+//
+// The sentinel here learns the set the replacement left as one started
+// again does: from the lineage its outbox keeps, held to the policy.
 func TestKeeper_AMachineThatComesInLaterHoldsDealingsToTheSetsItWasShown(t *testing.T) {
 	x := newReplacingRig(t, 2)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
@@ -401,20 +542,20 @@ func TestKeeper_AMachineThatComesInLaterHoldsDealingsToTheSetsItWasShown(t *test
 	must(t, err)
 	in1 := x.wire(x.reserve[0], 3, nil)
 	x.replaced(r1, []*replacer{one, two, in1}, gen0.KeyID)
+	whole, err := two.rs.Lineage()
+	must(t, err)
 
-	// The sentinel deals the next generation to the set the replacement
-	// left: the machine that came in, in place three.
+	// The sentinel, started again with that lineage in its outbox, deals the
+	// next generation to the set the replacement left — the machine that came
+	// in, in place three —, and its record names that replacement.
 	stop()
 	<-results
-	x.dealing = func(c *sentinel.CustodyConfig) {
-		m := x.pol.Custody.Reserve[0]
-		standing, err := m.EscrowKey()
-		must(t, err)
-		c.Custodians[2] = sentinel.CustodianConfig{Custodian: m.SigningKeyID, Key: m.SigningKey(), Standing: standing, Endpoint: m.Endpoint,
-			Verifier: x.machines[m.SigningKeyID], Measurements: m.Measurements}
-	}
+	must(t, os.WriteFile(filepath.Join(x.outbox, sentinel.LineageFile(x.pol.Serial)), whole, 0o600))
 	results = x.sentinel(context.Background())
 	gen1 := x.next([]*Keeper{one.keeper, two.keeper, in1.keeper}, 2, "weights v2")
+	if gen1.Custody.InForce != r1.ID() {
+		t.Fatalf("generation 1 names the set of %q", gen1.Custody.InForce)
+	}
 	tend(t, one.keeper, two.keeper, in1.keeper)
 	for _, m := range []*replacer{one, two, in1} {
 		if w := wordOf(t, m.keeper.Word()); !slices.ContainsFunc(w.Held, func(h sentinel.HeldShare) bool { return h.KeyID == gen1.KeyID }) || len(w.Faults) != 0 {
@@ -424,23 +565,26 @@ func TestKeeper_AMachineThatComesInLaterHoldsDealingsToTheSetsItWasShown(t *test
 
 	// Custodian one is lost, and the second machine of the reserve is to take
 	// its place. Before it is shown how the set came to be, generation 1 was
-	// dealt to no set it knows of: it reports a fault on it.
+	// dealt to a set it does not know: it records nothing of it, and takes
+	// nothing.
 	in2 := x.wire(x.reserve[1], 1, nil)
 	tend(t, in2.keeper)
-	if w := wordOf(t, in2.keeper.Word()); len(w.Faults) != 1 || w.Faults[0].Generation != gen1.Generation {
-		t.Fatalf("the machine that comes in, before it is shown its set: faults %+v", w.Faults)
+	tend(t, in2.keeper)
+	if w := wordOf(t, in2.keeper.Word()); len(w.Faults) != 0 || len(w.Held) != 0 {
+		t.Fatalf("the machine that comes in, before it is shown its set: holds %+v, faults %+v", w.Held, w.Faults)
+	}
+	if got := kindsOf(in2.c); got[audit_event.KindCustodyFault] != 0 || got[audit_event.KindKeyShareHeld] != 0 || in2.keeper.others[gen1.KeyID] || !in2.keeper.unknown[r1.ID()] {
+		t.Fatalf("the machine that comes in, before it is shown its set: its log %v", got)
 	}
 	// It is shown the lineage, as it keeps what it is shown: generation 1
 	// went to the set it was shown, the share of place one to custodian
 	// one's key. Nobody's fault, and nothing of it to take.
-	whole, err := two.rs.Lineage()
-	must(t, err)
 	must(t, in2.store.PutLineage(whole))
 	tend(t, in2.keeper)
 	if w := wordOf(t, in2.keeper.Word()); len(w.Faults) != 0 || len(w.Held) != 0 {
 		t.Fatalf("the machine that comes in, shown its set: holds %+v, faults %+v", w.Held, w.Faults)
 	}
-	if got := kindsOf(in2.c); got[audit_event.KindKeyShareHeld] != 0 {
+	if got := kindsOf(in2.c); got[audit_event.KindKeyShareHeld] != 0 || got[audit_event.KindCustodyFault] != 0 || !in2.keeper.others[gen1.KeyID] {
 		t.Fatalf("the machine that comes in took a share of a place that was another machine's: %v", got)
 	}
 
@@ -497,6 +641,58 @@ func TestKeeper_AMachineThatComesInLaterHoldsDealingsToTheSetsItWasShown(t *test
 	tend(t, again.keeper)
 	if w := wordOf(t, again.keeper.Word()); w.InForce != r2.ID() || len(w.Faults) != 0 {
 		t.Fatalf("started again, the machine that came in names the set in force by %q, with faults %+v", w.InForce, w.Faults)
+	}
+	_ = results
+}
+
+// A sentinel that deals to the set a re-dealing left and names the policy's
+// in its record — one whose configuration was changed under it, or one in
+// an attacker's hands — has every custodian that holds the record find the
+// fault: the dealing is not what the set the record names is. That rests on
+// the sentinel's signed record, the words beside the shares and the policy;
+// it is found, and recorded.
+func TestKeeper_ADealingThatIsNotWhatTheSetItNamesIsIsAFault(t *testing.T) {
+	x := newReplacingRig(t, 2)
+	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
+	ks := []*Keeper{one.keeper, two.keeper, three.keeper}
+	tend(t, ks...)
+	first, stop := context.WithCancel(context.Background())
+	results := x.sentinel(first)
+	gen0 := x.next(ks, 1, "weights v1")
+	tend(t, ks...)
+	delete(x.carrier, three.named.Endpoint)
+	r1, err := x.pol.Replacement(x.pol.Set(), 3, 1)
+	must(t, err)
+	in1 := x.wire(x.reserve[0], 3, nil)
+	x.replaced(r1, []*replacer{one, two, in1}, gen0.KeyID)
+
+	// The sentinel deals to the set the replacement left, and names none.
+	stop()
+	<-results
+	x.dealing = func(c *sentinel.CustodyConfig) {
+		m := x.pol.Custody.Reserve[0]
+		standing, err := m.EscrowKey()
+		must(t, err)
+		c.Custodians[2] = sentinel.CustodianConfig{Custodian: m.SigningKeyID, Key: m.SigningKey(), Standing: standing, Endpoint: m.Endpoint,
+			Verifier: x.machines[m.SigningKeyID], Measurements: m.Measurements}
+	}
+	results = x.sentinel(context.Background())
+	gen1 := x.next([]*Keeper{one.keeper, two.keeper, in1.keeper}, 2, "weights v2")
+	if gen1.Custody.InForce != "" {
+		t.Fatalf("generation 1 names the set of %q", gen1.Custody.InForce)
+	}
+	tend(t, one.keeper, two.keeper, in1.keeper)
+	for _, m := range []*replacer{one, two, in1} {
+		w := wordOf(t, m.keeper.Word())
+		if slices.ContainsFunc(w.Held, func(h sentinel.HeldShare) bool { return h.KeyID == gen1.KeyID }) ||
+			!slices.ContainsFunc(w.Faults, func(f sentinel.ShareFault) bool {
+				return f.KeyID == gen1.KeyID && strings.Contains(f.Reason, "share 3 is encapsulated to the key")
+			}) {
+			t.Fatalf("%s after a generation dealt to another set than its record names: holds %+v, faults %+v", m.c.kid, w.Held, w.Faults)
+		}
+		if n := kindsOf(m.c)[audit_event.KindCustodyFault]; n == 0 {
+			t.Fatalf("%s recorded no fault", m.c.kid)
+		}
 	}
 	_ = results
 }
