@@ -877,10 +877,18 @@ published work this record names where it uses it.
    re-dealing that made it, and as a sharing of the key that the sharing
    before it shared.
 
-   A custodian's word names the set in force for it by the re-dealing
-   it came by, as its own log has it — none, while that set is the
-   policy's own (`in_force`) —, under its signature and its chip's
-   report with the rest of the word.
+   A custodian's word names the set in force for it by the re-dealing it
+   came by (`in_force`): the last that stands for it on its own log
+   whose step of the lineage it can show — one that carries the records
+   of as many members of the new set as the policy's threshold —; none
+   while that set is the policy's own, or while it can show no such
+   step. The word is under its signature and its chip's report with the
+   rest of it. A word names no set its maker cannot show: the sentinel
+   asks a custodian for its lineage once for each word, and after a
+   replacement a custodian's word changes by nothing but what it can
+   show, so a word that named a re-dealing before its maker kept the
+   records of it that a reader takes would be asked of once, refused,
+   and not asked of again.
 
    The sentinel learns the set in force from those words. A word that
    names a re-dealing the sentinel does not know has it ask that

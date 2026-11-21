@@ -513,6 +513,14 @@ func (h *custodianHost) keeperConfig() failover.KeeperConfig {
 		// it came into its set, and what verifies the machines of a set a
 		// re-dealing left.
 		kc.Machines, kc.Redealt, kc.Shown = h.machines, failover.KeptShares(h.kept), h.kept.Lineage
+		// Its word names what it can show of its lineage (Replacements.Shows):
+		// nothing before its re-dealings are opened (redeal).
+		kc.Shows = func() string {
+			if h.replacing == nil {
+				return ""
+			}
+			return h.replacing.Shows()
+		}
 	}
 	return kc
 }

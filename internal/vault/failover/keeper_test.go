@@ -239,6 +239,25 @@ func (q *quorum) next(ks []*Keeper, n int, content string) sentinel.SealRecord {
 	return sentinel.SealRecord{}
 }
 
+// showsAll is what the machine of a keeper can show of its lineage in a
+// world where every re-dealing that stands for it carries the records a
+// reader takes: the last that stands for it on its log (Keeper.Lineage). It
+// stands in for what Replacements.Shows gives a machine wired into its
+// re-dealings, for a keeper whose test writes the re-dealings' records on
+// its log itself.
+func showsAll(k **Keeper) func() string {
+	return func() string {
+		if *k == nil {
+			return ""
+		}
+		_, ids := (*k).Lineage()
+		if len(ids) == 0 {
+			return ""
+		}
+		return ids[len(ids)-1]
+	}
+}
+
 // tend is one pass of each keeper. The standby may be asked in every
 // pass: the pace of asking has a test of its own.
 func tend(t *testing.T, ks ...*Keeper) {

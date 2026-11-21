@@ -25,7 +25,7 @@ import (
 func (x *replacingRig) keeperOf(m *replacer) *Keeper {
 	x.t.Helper()
 	cfg := x.keeperConfigOf(m.c, x.clock)
-	cfg.Machines, cfg.Redealt, cfg.Shown = x.machines, KeptShares(m.store), m.store.Lineage
+	cfg.Machines, cfg.Redealt, cfg.Shown, cfg.Shows = x.machines, KeptShares(m.store), m.store.Lineage, m.rs.Shows
 	if m.named.Index == 0 {
 		cfg.Place = m.keeper.Index()
 	}

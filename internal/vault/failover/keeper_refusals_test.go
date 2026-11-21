@@ -79,6 +79,9 @@ func TestKeeper_WhatItIsNotStartedOn(t *testing.T) {
 		"another signing key":   {func(c *KeeperConfig) { c.SigningKey = otherKey }, "another signing key for custodian-2"},
 		"another suite's key":   {func(c *KeeperConfig) { c.SigningKey.Suite = crypto.SuiteECDSAP384SHA384 }, "another signing key for custodian-2"},
 		"no verifier for it":    {func(c *KeeperConfig) { c.Verifiers = CustodianVerifiers{1: q.verifiers[1]} }, "no verifier for the TEE of custodian 2"},
+		// A keeper of the re-dealings of its set says in its word the set it
+		// can show: what it can show is given with them.
+		"re-dealings, and not what it can show of them": {func(c *KeeperConfig) { c.Machines, c.Shows = MachineVerifiers{}, nil }, "Shows required with Machines"},
 		// It holds the others' shares to their words too: a verifier for
 		// each of them, known at the start and not at the first such share.
 		"no verifier for another": {func(c *KeeperConfig) { c.Verifiers = CustodianVerifiers{1: q.verifiers[1], 2: q.verifiers[2]} }, "no verifier for the TEE of custodian 3"},

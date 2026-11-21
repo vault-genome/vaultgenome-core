@@ -400,6 +400,25 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **A custodian's word names only a re-dealing it can show** (ADR 0042,
+  decision 9; step 11; `internal/vault/failover`). A custodian's word
+  named the re-dealing its set came by as soon as the re-dealing stood for
+  it on its own log; but whoever asks how its set came to be takes a step
+  of the lineage only with the records of as many members as the
+  threshold, and the sentinel asks a custodian once for each word. Two
+  custodians for which the replacement stood at one moment, each with its
+  own record alone, could each be asked once and refused, and nothing
+  after a replacement changes their words: in a drill of four hosts the
+  sentinel still dealt to the set as it was a minute after the replacement
+  stood. Now the word names the last re-dealing that stands for the
+  custodian whose step it can show (`Replacements.Shows`), and changes
+  when it can show more; what a newcomer was shown of the sets before it
+  is none of its own. A keeper of re-dealings starts only with that given.
+  Tests: the first machine for which a replacement stands names the
+  policy's set, and its lineage is refused, until it keeps another's
+  record; the newcomer shown its set names nothing; a keeper told it can
+  show what stands for none names none. Four rules of the code have each a
+  break that a test catches.
 - **A re-dealing deals nothing of a generation the sentinel dealt to the
   set it deals to** (ADR 0042, decision 8; step 11;
   `internal/vault/redeal/replace`, `internal/vault/failover`). The rounds

@@ -161,6 +161,14 @@ func TestReplacing_WhatAMachineTakesItsRoundsIn(t *testing.T) {
 	if got := taking(in2); !slices.Equal(got, []string{r2.ID()}) {
 		t.Fatalf("shown its set, the machine that comes in takes its rounds in %v", got)
 	}
+	// What it was shown is how the set it comes into came to be, and none of
+	// its own: its word names no re-dealing until one stands for it.
+	tend(t, in2.keeper)
+	must(t, in2.rs.Refresh())
+	tend(t, in2.keeper)
+	if w := wordOf(t, in2.keeper.Word()); w.InForce != "" {
+		t.Fatalf("shown how its set came to be, the machine that comes in names the set by %.12s", w.InForce)
+	}
 	// Once the second replacement stands, the first is done.
 	x.replaced(r2, []*replacer{two, in1, in2}, gen0.KeyID)
 	tend(t, two.keeper, in1.keeper, in2.keeper)

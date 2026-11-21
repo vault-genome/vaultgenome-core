@@ -149,6 +149,12 @@ type KeeperConfig struct {
 	// has put in force. Without it the custodian's word names no such
 	// generation.
 	Redealt RedealtShares
+	// Shows gives the last re-dealing of its lineage the custodian can show
+	// whoever asks how its set came to be (Replacements.Shows): its word
+	// names its set by that, when it is one that stands for it on its own
+	// log. Required with Machines: a word names no set its maker cannot
+	// show.
+	Shows func() string
 	// Continued makes this the keeper of the chain the standby continues
 	// after this policy's failover (ADR 0041; ADR 0042, step 9a). Outbox is
 	// then this custodian's copy of the standby's own outbox, the sentinel
@@ -413,6 +419,8 @@ func NewKeeper(cfg KeeperConfig) (*Keeper, error) {
 		return nil, errors.New("failover: the time between two questions to the standby must not be negative")
 	case cfg.Policy.Custody == nil:
 		return nil, fmt.Errorf("failover: policy serial %d names no custodians", cfg.Policy.Serial)
+	case cfg.Machines != nil && cfg.Shows == nil:
+		return nil, errors.New("failover: a keeper of the re-dealings of its set says in its word the set it can show: Shows required with Machines")
 	case cfg.Continued && !cfg.Policy.ContinuesChain():
 		return nil, fmt.Errorf("failover: policy serial %d names no standby sentinel: there is no chain of the standby's for a custodian to tend", cfg.Policy.Serial)
 	case cfg.Continued && cfg.Primary == nil:
@@ -1746,12 +1754,24 @@ func (k *Keeper) say(trusted []sentinel.SealRecord, from uint64) error {
 	k.offered = true
 	pemBytes, err := escrow.PublicPEM(next.Public)
 	// The word names the set in force for this custodian by the re-dealing it
-	// came by, from this custodian's own log: none while the set is the
-	// policy's.
+	// came by: one its own log has stand for it, and the last of those it
+	// can show whoever asks how its set came to be (Shows). None while the
+	// set is the policy's, or while it can show none yet. When it can show
+	// more, the word says so, and whoever asks of it once for each word is
+	// shown what it names.
+	inForce := ""
+	if k.cfg.Shows != nil {
+		shows := k.cfg.Shows()
+		for _, s := range k.sets[1:] {
+			if s.by == shows {
+				inForce = shows
+			}
+		}
+	}
 	w := sentinel.Word{
 		PolicySerial: k.cfg.Policy.Serial, PolicySHA256: hex.EncodeToString(k.cfg.Policy.Digest()), Sentinel: k.sid,
 		Custodian: k.me.SigningKeyID, SigningKey: sentinel.SigningKeyDigest(k.cfg.SigningKey), Index: k.me.Index,
-		InForce: k.sets[len(k.sets)-1].by, NextKeyPEM: string(pemBytes),
+		InForce: inForce, NextKeyPEM: string(pemBytes),
 	}
 	for _, rec := range trusted {
 		// What it holds is what it can give still: where the share is kept

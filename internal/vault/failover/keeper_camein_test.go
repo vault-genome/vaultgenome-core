@@ -95,7 +95,8 @@ func TestKeeper_OfTheMachineThatCameIn(t *testing.T) {
 	cameIn := func() *Keeper {
 		t.Helper()
 		cfg := q.keeperConfigOf(n, clock)
-		cfg.Place, cfg.Machines, cfg.Redealt = 3, machines, kept[3]
+		var k *Keeper
+		cfg.Place, cfg.Machines, cfg.Redealt, cfg.Shows = 3, machines, kept[3], showsAll(&k)
 		k, err := NewKeeper(cfg)
 		must(t, err)
 		words.answer(q.pol.Custody.Reserve[0].Endpoint, k)
@@ -172,7 +173,8 @@ func TestKeeper_OfTheMachineThatCameIn(t *testing.T) {
 	stayed := func(i int) *Keeper {
 		t.Helper()
 		cfg := q.keeperConfig(i, clock)
-		cfg.Machines, cfg.Redealt = machines, kept[uint32(i)]
+		var k *Keeper
+		cfg.Machines, cfg.Redealt, cfg.Shows = machines, kept[uint32(i)], showsAll(&k)
 		k, err := NewKeeper(cfg)
 		must(t, err)
 		words.answer(q.pol.Custody.Custodians[i-1].Endpoint, k)
@@ -266,8 +268,9 @@ func TestKeeper_OfAMachineOfTheReserveNeedsItsPlace(t *testing.T) {
 	n := q.reserve[0]
 	of := func(c *custodian, place uint32) error {
 		cfg := q.keeperConfigOf(c, clock)
-		cfg.Place, cfg.Machines = place, machines
-		_, err := NewKeeper(cfg)
+		var k *Keeper
+		cfg.Place, cfg.Machines, cfg.Shows = place, machines, showsAll(&k)
+		k, err := NewKeeper(cfg)
 		return err
 	}
 	wantErr(t, "a machine of the reserve with no place", of(n, 0), "names reserve-1 in its reserve: it keeps shares in the place it takes, one of 3, and was given the place 0")

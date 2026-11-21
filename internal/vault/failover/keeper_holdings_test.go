@@ -72,10 +72,21 @@ func TestKeeper_NamesEverySharingItHoldsACheckedShareOf(t *testing.T) {
 	// Each custodian keeps what re-dealings made for it in a store of its
 	// own: this is the store of custodian two.
 	kept := redealt{}
+	// foreign, when set, is what each machine is given that it can show: a
+	// re-dealing that stands for none of them.
+	foreign := ""
 	keeper := func(i int, store RedealtShares) *Keeper {
 		t.Helper()
 		cfg := q.keeperConfig(i, clock)
+		var k *Keeper
+		all := showsAll(&k)
 		cfg.Machines, cfg.Redealt = machines, store
+		cfg.Shows = func() string {
+			if foreign != "" {
+				return foreign
+			}
+			return all()
+		}
 		k, err := NewKeeper(cfg)
 		must(t, err)
 		words.answer(q.pol.Custody.Custodians[i-1].Endpoint, k)
@@ -190,6 +201,14 @@ func TestKeeper_NamesEverySharingItHoldsACheckedShareOf(t *testing.T) {
 	a0 := joined(r1.ID(), 0)
 	names("a share joined in a re-dealing that stands, in force by nothing", [2]string{gens[0].KeyID, sealed(0)}, of(0, a0))
 	inForce("one re-dealing stands", r1.ID())
+	// Its word names only what stands for it on its own log: given that it
+	// can show a re-dealing its log has nothing of, it names none.
+	foreign = strings.Repeat("ab", 32)
+	tend(t, k)
+	inForce("what it can show names a re-dealing that does not stand for it", "")
+	foreign = ""
+	tend(t, k)
+	inForce("one re-dealing stands, and it can show that one", r1.ID())
 
 	// What it keeps of a re-dealing that does not stand for it is none of
 	// what it holds: it is not named, and not given.
@@ -283,8 +302,9 @@ func TestKeeper_NamesEverySharingItHoldsACheckedShareOf(t *testing.T) {
 	// generation it holds.
 	theirs[[2]string{aRedealing, gens[2].KeyID}] = theirs[[2]string{r1.ID(), gens[1].KeyID}]
 	cfg := q.keeperConfigOf(n, clock)
-	cfg.Place, cfg.Machines, cfg.Redealt = 3, machines, theirs
-	kn, err := NewKeeper(cfg)
+	var kn *Keeper
+	cfg.Place, cfg.Machines, cfg.Redealt, cfg.Shows = 3, machines, theirs, showsAll(&kn)
+	kn, err = NewKeeper(cfg)
 	must(t, err)
 	if held, err := kn.Held(); err != nil || !slices.Equal(held, []string{gens[1].KeyID}) {
 		t.Fatalf("the generations the machine that came in holds a share of: %v, %v", held, err)

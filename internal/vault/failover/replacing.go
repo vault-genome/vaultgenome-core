@@ -831,7 +831,42 @@ func (rs *Replacements) Learn(ctx context.Context, carrier Carrier) error {
 func (rs *Replacements) Lineage() ([]byte, error) {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
-	l := replace.Lineage{Schema: replace.LineageSchema, Steps: []replace.Step{}}
+	steps, err := rs.steps()
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(replace.Lineage{Schema: replace.LineageSchema, Steps: steps})
+}
+
+// Shows is the last re-dealing of the lineage this machine gives (Lineage)
+// that it can show whoever asks: the last whose step, and every step
+// before it, carries the records that it stands of as many members of its
+// new set as the policy's threshold — what a reader holds a step to
+// (replace.Named). None when it can show none. A custodian's word names its
+// set by this, where it is a re-dealing that stands for the custodian
+// (KeeperConfig.Shows): a word names no set its maker cannot show, and
+// says another when it can show more.
+func (rs *Replacements) Shows() string {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	steps, err := rs.steps()
+	if err != nil {
+		return ""
+	}
+	shows := ""
+	for _, s := range steps {
+		if len(s.Stands) < rs.c.Policy.Custody.Threshold {
+			break
+		}
+		shows = s.Redealing.ID()
+	}
+	return shows
+}
+
+// steps are the steps of the lineage this machine gives: what it was
+// shown when it came into a set, and each re-dealing that stands for it,
+// with the records of it that it keeps. The caller holds rs.mu.
+func (rs *Replacements) steps() ([]replace.Step, error) {
 	// What it was shown ends in the set that the first re-dealing which
 	// stands for it deals anew, or the two are no one lineage.
 	if len(rs.standing) > 0 {
@@ -843,7 +878,7 @@ func (rs *Replacements) Lineage() ([]byte, error) {
 			return nil, errors.New("failover: what this machine was shown of its set's lineage does not end in the set it came into")
 		}
 	}
-	l.Steps = append(l.Steps, rs.shown.Steps...)
+	steps := append([]replace.Step{}, rs.shown.Steps...)
 	for i, r := range rs.standing {
 		m, err := rs.c.member(r, rs.standing[:i])
 		if err != nil {
@@ -853,9 +888,9 @@ func (rs *Replacements) Lineage() ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		l.Steps = append(l.Steps, step)
+		steps = append(steps, step)
 	}
-	return json.Marshal(l)
+	return steps, nil
 }
 
 // Contents gives what this machine's parcel of the re-dealing of that ID

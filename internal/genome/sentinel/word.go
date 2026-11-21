@@ -63,11 +63,14 @@ type Word struct {
 	SigningKey string `json:"signing_key"`
 	Index      uint32 `json:"index"`
 	// InForce is the ID of the re-dealing by which the set of custodians in
-	// force for this custodian came to be, as its own log has it: the last
-	// of its lineage (ADR 0042, decision 9). Empty while that set is the one
-	// the policy names. A sentinel that does not know the re-dealing asks
-	// the custodian how its set came to be, and deals to that set once it
-	// has held what it is given to the policy.
+	// force for this custodian came to be (ADR 0042, decision 9): the last
+	// that stands for it on its own log whose step of its lineage it can
+	// show — one carrying the records that it stands of as many members of
+	// the new set as the policy's threshold. Empty while that set is the one
+	// the policy names, or while the custodian can show no such step. A
+	// sentinel that does not know the re-dealing asks the custodian how its
+	// set came to be, once for each word, and deals to that set once it has
+	// held what it is given to the policy.
 	InForce string `json:"in_force,omitempty"`
 	// Seq rises with every word of a custodian. The sentinel keeps the
 	// word with the highest: an older word put back changes nothing.

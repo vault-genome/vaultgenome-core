@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -263,6 +264,14 @@ func (x *replacingRig) wire(c *custodian, place uint32, was *replacer) *replacer
 	must(x.t, err)
 	cfg := x.keeperConfigOf(c, x.clock)
 	cfg.Machines, cfg.Redealt, cfg.Shown = x.machines, KeptShares(m.store), m.store.Lineage
+	// Its word names what it can show of its lineage: its re-dealings are
+	// wired below, and there is nothing to show before they are.
+	cfg.Shows = func() string {
+		if m.rs == nil {
+			return ""
+		}
+		return m.rs.Shows()
+	}
 	if named.Index == 0 {
 		cfg.Place = place
 	}
@@ -747,6 +756,101 @@ func TestReplacing_AGenerationDealtToTheNewSetIsNotDealtAnew(t *testing.T) {
 		rounds(one, two, in)
 	}
 	held(gen2)
+	_ = results
+}
+
+// A custodian's word names the re-dealing its set came by only once it can
+// show it: once the lineage it gives carries the records that the
+// re-dealing stands of as many members of the new set as the policy's
+// threshold, which is what whoever asks how its set came to be holds a step
+// to. A sentinel asks a custodian for its lineage once for each word, and
+// nothing that follows a replacement changes a custodian's word by itself: a
+// word that named what its maker could not show yet would be asked of once,
+// refused, and never asked of again. Here the first machine for which the
+// replacement stands names the policy's set while it keeps its own record
+// of it alone, and the lineage it gives is refused; the next, which keeps
+// both, names the replacement, and its lineage is taken; then the first
+// names it too.
+func TestReplacing_AWordNamesOnlyAReDealingItsMakerCanShow(t *testing.T) {
+	x := newReplacingRig(t, 1)
+	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
+	ks := []*Keeper{one.keeper, two.keeper, three.keeper}
+	tend(t, ks...)
+	results := x.sentinel(context.Background())
+	x.next(ks, 1, "weights v1")
+	tend(t, ks...)
+	delete(x.carrier, three.named.Endpoint)
+	r, err := x.pol.Replacement(x.pol.Set(), 3, 1)
+	must(t, err)
+	in := x.wire(x.reserve[0], 3, nil)
+	// What a machine's word names, once its keeper has read what its last
+	// round did and the machine has read that of its keeper.
+	names := func(m *replacer) string {
+		t.Helper()
+		tend(t, m.keeper)
+		must(t, m.rs.Refresh())
+		tend(t, m.keeper)
+		return wordOf(t, m.keeper.Word()).InForce
+	}
+	// Whether whoever is given the lineage a machine gives takes it, and
+	// takes it to show the set the replacement left.
+	shows := func(m *replacer) error {
+		t.Helper()
+		raw, err := m.rs.Lineage()
+		must(t, err)
+		var l replace.Lineage
+		must(t, json.Unmarshal(raw, &l))
+		set, err := x.pol.Named(x.machines).Set(l)
+		if err == nil && !slices.Equal(set, r.To) {
+			return fmt.Errorf("the lineage shows another set: %v", set)
+		}
+		return err
+	}
+	// Rounds, one machine at a time, until the replacement stands for one of
+	// them; nobody has taken a round since.
+	var first *replacer
+	for i := 0; first == nil; i++ {
+		if i == 20 {
+			t.Fatal("the replacement never came to stand")
+		}
+		for _, m := range []*replacer{one, two, in} {
+			x.round(m, r)
+			if x.stands(m, r) {
+				first = m
+				break
+			}
+		}
+	}
+	if got := names(first); got != "" {
+		t.Fatalf("%s, keeping its own record of the replacement alone, names the set by %.12s", first.c.kid, got)
+	}
+	if err := shows(first); err == nil {
+		t.Fatalf("the lineage %s gives with its own record of the replacement alone is taken", first.c.kid)
+	}
+	// Another takes its round: it stands too, and keeps the first one's
+	// record and its own.
+	next := one
+	if first == one {
+		next = two
+	}
+	x.round(next, r)
+	if !x.stands(next, r) {
+		t.Fatalf("the replacement does not stand for %s after its round", next.c.kid)
+	}
+	if got := names(next); got != r.ID() {
+		t.Fatalf("%s, keeping two records of the replacement, names the set by %q", next.c.kid, got)
+	}
+	if err := shows(next); err != nil {
+		t.Fatalf("the lineage %s gives, with two records of the replacement: %v", next.c.kid, err)
+	}
+	// And the first, a round on, keeps the other's record too.
+	x.round(first, r)
+	if got := names(first); got != r.ID() {
+		t.Fatalf("%s, a round on, names the set by %q", first.c.kid, got)
+	}
+	if err := shows(first); err != nil {
+		t.Fatalf("the lineage %s gives, a round on: %v", first.c.kid, err)
+	}
 	_ = results
 }
 
