@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -193,9 +194,11 @@ func TestCoordinateRestore_RefusesWhatIsNotTheShareItSays(t *testing.T) {
 			m.Share = &s
 			return m
 		}()}, shared_errors.CategoryIntegrity, "commitment 0"},
-		"a key beside a share":  {[]KeyMaterial{d.material(1), validKeyMaterial()[0]}, shared_errors.CategoryStructural, "of keys or of shares of keys, not of both"},
-		"a share beside a key":  {[]KeyMaterial{validKeyMaterial()[0], d.material(1)}, shared_errors.CategoryStructural, "of keys or of shares of keys, not of both"},
-		"two shares of one key": {[]KeyMaterial{d.material(1), d.material(2)}, shared_errors.CategoryStructural, "is a second share of key"},
+		"a key beside a share":                 {[]KeyMaterial{d.material(1), validKeyMaterial()[0]}, shared_errors.CategoryStructural, "of keys or of shares of keys, not of both"},
+		"a share beside a key":                 {[]KeyMaterial{validKeyMaterial()[0], d.material(1)}, shared_errors.CategoryStructural, "of keys or of shares of keys, not of both"},
+		"two shares of one sharing of a key":   {[]KeyMaterial{d.material(1), d.material(2)}, shared_errors.CategoryStructural, "share 1 is of place 2, share 0 of place 1; a custodian releases at its place"},
+		"shares of two sharings at two places": {[]KeyMaterial{d.material(1), anotherSharing(t, d).material(2)}, shared_errors.CategoryStructural, "share 1 is of place 2, share 0 of place 1; a custodian releases at its place"},
+		"one share twice":                      {[]KeyMaterial{d.material(2), d.material(2)}, shared_errors.CategoryStructural, "kms.CoordinateRestore: share 1 is a second share of one sharing of key"},
 	} {
 		f := makeFixture(t)
 		_, err := f.coord.CoordinateRestore(context.Background(), shareRequest(f, tc.material...))
@@ -275,9 +278,9 @@ func TestCoordinateRestore_ReleasesTheShareOfTheKeyTheDestinationIsAssembling(t 
 	var said []Named
 	req := validRequest(f)
 	req.KeysToRelease = nil
-	req.Share = func(named Named) (KeyMaterial, error) {
+	req.Share = func(named Named) ([]KeyMaterial, error) {
 		asked, said = append(asked, named.KeyID), append(said, named)
-		return d.material(2), nil
+		return []KeyMaterial{d.material(2)}, nil
 	}
 	req.OpenFor = func() time.Duration {
 		require.Len(t, asked, 1, "what is left of the decision is asked once the share is chosen")
@@ -309,8 +312,8 @@ func TestCoordinateRestore_RefusesWhenTheNameOrTheShareDoesNotHold(t *testing.T)
 	t.Parallel()
 	d := deal(t, "genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb")
 	other := deal(t, "genome-cccccccccccc-g2-dddddddddddd")
-	share := func(m KeyMaterial, err error) func(Named) (KeyMaterial, error) {
-		return func(Named) (KeyMaterial, error) { return m, err }
+	share := func(m KeyMaterial, err error) func(Named) ([]KeyMaterial, error) {
+		return func(Named) ([]KeyMaterial, error) { return []KeyMaterial{m}, err }
 	}
 	heartbeat := OutboxWord{Name: "heartbeat.json", SHA256: strings.Repeat("ab", 32)}
 	report := OutboxWord{Name: "compromise.json", SHA256: strings.Repeat("cd", 32)}
@@ -322,7 +325,7 @@ func TestCoordinateRestore_RefusesWhenTheNameOrTheShareDoesNotHold(t *testing.T)
 	spoiled.Plaintext[len(spoiled.Plaintext)-1] ^= 1
 	for name, tc := range map[string]struct {
 		tune   func(tr *producerBackedTransport)
-		share  func(Named) (KeyMaterial, error)
+		share  func(Named) ([]KeyMaterial, error)
 		stage  string
 		want   string
 		events int // on the record before the refusal: the handshake, and the attestation when it verified
@@ -371,9 +374,9 @@ func TestCoordinateRestore_RefusesWhenTheNameOrTheShareDoesNotHold(t *testing.T)
 		"the custodian does not vouch for the generation": {nil, share(KeyMaterial{}, errors.New("generation 3 is after the sentinel's last word")),
 			denialCustody, "generation 3 is after the sentinel's last word", 2},
 		"a share of another key than the one named": {nil, share(other.material(2), nil),
-			denialCustody, `the destination is assembling key "genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb"; the share offered is of key "genome-cccccccccccc-g2-dddddddddddd"`, 2},
+			denialCustody, `the destination is assembling key "genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb"; share 0 offered is of key "genome-cccccccccccc-g2-dddddddddddd"`, 2},
 		"an empty share": {nil, share(KeyMaterial{KeyID: d.keyID, Purpose: krt.PurposeSealingShare, Share: d.material(2).Share}, nil),
-			denialCustody, "the share offered is empty", 2},
+			denialCustody, "share 0 offered is empty", 2},
 		"a share that does not check": {nil, share(spoiled, nil),
 			denialCustody, "does not check against the commitments", 2},
 		"a whole key in place of a share": {nil, share(KeyMaterial{KeyID: d.keyID, Purpose: krt.PurposeSealing, Plaintext: d.key}, nil),
@@ -468,7 +471,7 @@ func TestCoordinateRestore_AShareSaysHowLongItsDecisionStaysOpen(t *testing.T) {
 	_, err = f.coord.CoordinateRestore(context.Background(), req)
 	require.ErrorContains(t, err, "OpenFor required")
 	req = validRequest(f)
-	req.KeysToRelease, req.Share = nil, func(Named) (KeyMaterial, error) { return d.material(2), nil }
+	req.KeysToRelease, req.Share = nil, func(Named) ([]KeyMaterial, error) { return []KeyMaterial{d.material(2)}, nil }
 	_, err = f.coord.CoordinateRestore(context.Background(), req)
 	require.ErrorContains(t, err, "OpenFor required")
 	req = validRequest(f)
@@ -514,4 +517,76 @@ func TestRecipientChallengeV3(t *testing.T) {
 	require.NotEqual(t, base, RecipientChallengeV3(suite, pub, nonce, kid, []OutboxWord{hb, cr}), "a word more")
 	require.NotEqual(t, RecipientChallengeV3(suite, pub, nonce, kid, []OutboxWord{hb, cr}), RecipientChallengeV3(suite, pub, nonce, kid, []OutboxWord{cr, hb}), "the order")
 	require.NotEqual(t, RecipientChallengeV3(suite, pub, nonce, kid, []OutboxWord{{Name: "ab", SHA256: "c"}}), RecipientChallengeV3(suite, pub, nonce, kid, []OutboxWord{{Name: "a", SHA256: "bc"}}), "where a word's name ends")
+}
+
+// anotherSharing is a sharing of the same key under the same ID: what a
+// re-dealing makes of a generation.
+func anotherSharing(t *testing.T, d dealt) dealt {
+	t.Helper()
+	shares, cm, err := keyshare.Split(d.key, 2, 3, rand.Reader)
+	require.NoError(t, err)
+	return dealt{keyID: d.keyID, key: d.key, shares: shares, cm: cm}
+}
+
+// A custodian may hold a share of more than one sharing of a key — during a
+// re-dealing, the one before and the new one (ADR 0042, decision 8) — and
+// releases one of each in one release: the token carries each, of its own
+// sharing. No more than MaxSharesOfAKey of one key, none of a sharing twice,
+// all at the custodian's one place, at least one, and each of the key the
+// destination named.
+func TestCoordinateRestore_ACustodianReleasesAShareOfEachSharing(t *testing.T) {
+	t.Parallel()
+	d := deal(t, "genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb")
+	anew := anotherSharing(t, d)
+	for name, req := range map[string]func(f *fixture) CoordinationRequest{
+		"named by the caller": func(f *fixture) CoordinationRequest { return shareRequest(f, d.material(2), anew.material(2)) },
+		"chosen once the destination named the key": func(f *fixture) CoordinationRequest {
+			r := validRequest(f)
+			r.KeysToRelease, r.OpenFor = nil, openFor(10*time.Minute)
+			r.Share = func(Named) ([]KeyMaterial, error) { return []KeyMaterial{d.material(2), anew.material(2)}, nil }
+			return r
+		},
+	} {
+		f := makeFixture(t)
+		f.transport.assembling = d.keyID
+		_, err := f.coord.CoordinateRestore(context.Background(), req(f))
+		require.NoError(t, err, name)
+		tok := f.transport.sentTokens[0]
+		require.Len(t, tok.Wrapped, 2, name)
+		for i, want := range []keyshare.Commitments{d.cm, anew.cm} {
+			require.Equal(t, d.keyID, tok.Wrapped[i].KeyID, name)
+			require.Equal(t, want.ID(), keyshare.Commitments(tok.Wrapped[i].Share.Commitments).ID(), "%s: entry %d is of its own sharing", name, i)
+		}
+	}
+
+	more := []KeyMaterial{d.material(2)}
+	for range MaxSharesOfAKey {
+		more = append(more, anotherSharing(t, d).material(2))
+	}
+	{
+		f := makeFixture(t)
+		_, err := f.coord.CoordinateRestore(context.Background(), shareRequest(f, more...))
+		require.ErrorContains(t, err, fmt.Sprintf("past %d; a custodian releases no more", MaxSharesOfAKey), "named by the caller, more sharings than a custodian releases")
+		require.Empty(t, f.transport.sentTokens)
+	}
+	other := deal(t, "genome-cccccccccccc-g2-dddddddddddd")
+	for name, tc := range map[string]struct {
+		shares []KeyMaterial
+		want   string
+	}{
+		"more sharings than a custodian releases": {more, fmt.Sprintf("past %d; a custodian releases no more", MaxSharesOfAKey)},
+		"none at all":        {nil, "was offered"},
+		"one of another key": {[]KeyMaterial{d.material(2), other.material(2)}, `share 1 offered is of key "genome-cccccccccccc-g2-dddddddddddd"`},
+		"one sharing twice":  {[]KeyMaterial{d.material(2), d.material(2)}, "kms.CoordinateRestore: share 1 is a second share of one sharing of key"},
+		"two places":         {[]KeyMaterial{d.material(2), anew.material(3)}, "share 1 is of place 3, share 0 of place 2; a custodian releases at its place"},
+	} {
+		f := makeFixture(t)
+		f.transport.assembling = d.keyID
+		r := validRequest(f)
+		r.KeysToRelease, r.OpenFor = nil, openFor(10*time.Minute)
+		r.Share = func(Named) ([]KeyMaterial, error) { return tc.shares, nil }
+		_, err := f.coord.CoordinateRestore(context.Background(), r)
+		require.ErrorContains(t, err, tc.want, name)
+		require.Empty(t, f.transport.sentTokens, "%s: no token", name)
+	}
 }

@@ -549,3 +549,44 @@ func TestHTTPTransport_ReadsTheStandby(t *testing.T) {
 	_, err = stranger.FetchOutboxWord(ctx, srv.URL, named)
 	require.True(t, shared_errors.Is(err, shared_errors.CategoryAuthority))
 }
+
+// A custodian that released shares of two sharings of a key — during a
+// re-dealing, the one before and the new one (ADR 0042, decision 8) —
+// confirms the restore whichever of the two the key came of, and holds the
+// receipt to its share of that sharing. A key that came of a sharing it
+// released no share of took none of its shares: confirmed, and not needed,
+// when the receipt names other custodians' releases only; refused when the
+// receipt names a release of its own of that sharing.
+func TestConfirmRestore_OfOneOfTheSharingsACustodianReleased(t *testing.T) {
+	t.Parallel()
+	f := makeFixture(t)
+	d := deal(t, "genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb")
+	anew := anotherSharing(t, d)
+	third := anotherSharing(t, d)
+	req := shareRequest(f, d.material(2), anew.material(2))
+	_, err := f.coord.CoordinateRestore(context.Background(), req)
+	require.NoError(t, err)
+	rel, err := FindAuthorizedRelease(auditEvents(f), req.DecisionID)
+	require.NoError(t, err)
+	shares, err := rel.shares(d.keyID)
+	require.NoError(t, err)
+	require.Len(t, shares, 2, "both shares are on the record")
+
+	confirm := func(rc receipt.Receipt) (ConfirmResult, error) {
+		c := *f.coord
+		c.receipts = &fakeReceipts{signed: sign(t, rc, f.destProducer)}
+		return c.ConfirmRestore(context.Background(), ConfirmRequest{Release: rel, DestinationEndpoint: "https://dest", KeyID: d.keyID})
+	}
+	for name, by := range map[string]dealt{"the sharing before": d, "the new sharing": anew} {
+		res, err := confirm(receiptOfShares(rel, by, another(1), own(f, rel, 2)))
+		require.NoError(t, err, name)
+		require.True(t, *res.ShareUsed, name)
+		require.Equal(t, rel.TokenID, res.By.TokenID, name)
+	}
+	res, err := confirm(receiptOfShares(rel, third, another(1), another(3)))
+	require.NoError(t, err, "a key of a sharing this custodian released none of, from the others' releases")
+	require.False(t, *res.ShareUsed)
+	_, err = confirm(receiptOfShares(rel, third, another(1), own(f, rel, 2)))
+	require.ErrorContains(t, err, "this authority released no share of that sharing")
+	require.True(t, shared_errors.Is(err, shared_errors.CategoryIntegrity))
+}

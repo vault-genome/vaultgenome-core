@@ -212,14 +212,16 @@ type CoordinationRequest struct {
 	// 0042, decision 6). The destination says, under its Evidence, which
 	// key it is assembling and which words of the sentinel's its copy of
 	// the outbox holds; once that Evidence has verified, Share is called
-	// with what was named and returns this custodian's share of that key,
+	// with what was named and returns this custodian's shares of that key —
+	// one of each sharing it holds a checked share of: the sentinel's, and
+	// a re-dealing's beside it (decision 8), no more than MaxSharesOfAKey —
 	// or the reason the custodian releases none: the generation has to
 	// pass the custodian's own checks. A reason that is a *NotVouched is
 	// what the custodian found of the generation, and the destination is
 	// told so in a refusal under this authority's signature; any other is
 	// recorded and not sent. A request has KeysToRelease or Share, not
 	// both.
-	Share func(named Named) (KeyMaterial, error)
+	Share func(named Named) ([]KeyMaterial, error)
 
 	// OpenFor, with a release of shares, says how much longer the
 	// custodian's decision this release is made under stays open (ADR
@@ -636,7 +638,7 @@ func (c *Coordinator) CoordinateRestore(
 	// destination in the same handshake.
 	if req.Share != nil {
 		attested := CoordinationResult{HandshakeRequestID: requestID, HandshakeAuditID: hsAuditID, AttestationAuditID: avAuditID, DestinationMeasurement: measurementBytes}
-		material, err := c.shareOf(req, Named{KeyID: hsResp.Assembling, Words: hsResp.Words})
+		materials, err := c.shareOf(req, Named{KeyID: hsResp.Assembling, Words: hsResp.Words})
 		var found *NotVouched
 		switch {
 		case errors.As(err, &found):
@@ -645,7 +647,7 @@ func (c *Coordinator) CoordinateRestore(
 		case err != nil:
 			return attested, c.deny(req, requestID, denialCustody, measurementBytes, err)
 		}
-		req.KeysToRelease = []KeyMaterial{material}
+		req.KeysToRelease = materials
 	}
 
 	// 6. Apply policy.
@@ -874,7 +876,6 @@ func (c *Coordinator) validateRequest(req CoordinationRequest) error {
 	// by its share section. What says it half-way is refused below.
 	isShare := func(m KeyMaterial) bool { return m.Share != nil || m.Purpose == krt.PurposeSealingShare }
 	shares := isShare(req.KeysToRelease[0])
-	seen := make(map[ids.KeyID]bool, len(req.KeysToRelease))
 	for i, m := range req.KeysToRelease {
 		if m.KeyID.IsZero() {
 			return shared_errors.Structural(shared_errors.CodeRequiredFieldMissing, fmt.Sprintf("kms.CoordinateRestore: KeysToRelease[%d].KeyID required", i), nil)
@@ -891,11 +892,11 @@ func (c *Coordinator) validateRequest(req CoordinationRequest) error {
 		if err := checkShare(i, m); err != nil {
 			return err
 		}
-		if seen[m.KeyID] {
-			return shared_errors.Structural(shared_errors.CodeCrossFieldInconsistent,
-				fmt.Sprintf("kms.CoordinateRestore: KeysToRelease[%d] is a second share of key %q; a custodian has one", i, m.KeyID), nil)
+	}
+	if shares {
+		if err := ofOneCustodian(req.KeysToRelease); err != nil {
+			return err
 		}
-		seen[m.KeyID] = true
 	}
 	if err := needsOpenFor(shares); err != nil {
 		return err
@@ -903,31 +904,72 @@ func (c *Coordinator) validateRequest(req CoordinationRequest) error {
 	return c.validateSource(req)
 }
 
-// shareOf asks the custodian for its share of the key the destination
-// is assembling and holds the answer to what a release of a share is: of
-// that key and no other, and what checkShare holds every share to.
-func (c *Coordinator) shareOf(req CoordinationRequest, named Named) (KeyMaterial, error) {
+// MaxSharesOfAKey bounds the shares of one key a custodian releases in one
+// release: one of each sharing it holds a checked share of, no more than a
+// re-dealing's opening names of a generation, and no more than a
+// destination takes from one custodian.
+const MaxSharesOfAKey = 4
+
+// ofOneCustodian says why the shares of a release — each one checkShare
+// holds to — are not what one custodian releases: all of its place (the
+// index of every share), of each sharing of a key once, and no more than
+// MaxSharesOfAKey of one key; nil when they are. A custodian has one share
+// of a sharing, at its place, the same place in each sharing.
+func ofOneCustodian(ms []KeyMaterial) error {
+	seen := make(map[ids.KeyID][]string, len(ms))
+	for i, m := range ms {
+		sharing, of := keyshare.Commitments(m.Share.Commitments).ID(), seen[m.KeyID]
+		switch {
+		case m.Share.Index != ms[0].Share.Index:
+			return shared_errors.Structural(shared_errors.CodeCrossFieldInconsistent,
+				fmt.Sprintf("kms.CoordinateRestore: share %d is of place %d, share 0 of place %d; a custodian releases at its place", i, m.Share.Index, ms[0].Share.Index), nil)
+		case slices.Contains(of, sharing):
+			return shared_errors.Structural(shared_errors.CodeCrossFieldInconsistent,
+				fmt.Sprintf("kms.CoordinateRestore: share %d is a second share of one sharing of key %q; a custodian has one of each", i, m.KeyID), nil)
+		case len(of) == MaxSharesOfAKey:
+			return shared_errors.Structural(shared_errors.CodeCrossFieldInconsistent,
+				fmt.Sprintf("kms.CoordinateRestore: share %d is a share of a sharing of key %q past %d; a custodian releases no more", i, m.KeyID, MaxSharesOfAKey), nil)
+		}
+		seen[m.KeyID] = append(of, sharing)
+	}
+	return nil
+}
+
+// shareOf asks the custodian for its shares of the key the destination is
+// assembling and holds the answer to what a release of shares is: at least
+// one, each of that key and no other, each what checkShare holds every
+// share to, all at one place, and of each sharing once (ofOneCustodian).
+func (c *Coordinator) shareOf(req CoordinationRequest, named Named) ([]KeyMaterial, error) {
 	assembling := named.KeyID
 	if assembling.IsZero() {
-		return KeyMaterial{}, shared_errors.Authority(shared_errors.CodeAttestationDenied,
+		return nil, shared_errors.Authority(shared_errors.CodeAttestationDenied,
 			"kms.CoordinateRestore: the destination named no key it is assembling: it takes no shares, or it holds no generation to assemble", nil)
 	}
-	m, err := req.Share(named)
+	ms, err := req.Share(named)
 	if err != nil {
-		return KeyMaterial{}, shared_errors.Authority(shared_errors.CodeAttestationDenied,
+		return nil, shared_errors.Authority(shared_errors.CodeAttestationDenied,
 			fmt.Sprintf("kms.CoordinateRestore: no share of key %q, which the destination is assembling, is released", assembling), err)
 	}
-	if m.KeyID != assembling {
-		return KeyMaterial{}, shared_errors.Structural(shared_errors.CodeCrossFieldInconsistent,
-			fmt.Sprintf("kms.CoordinateRestore: the destination is assembling key %q; the share offered is of key %q", assembling, m.KeyID), nil)
+	if len(ms) == 0 {
+		return nil, shared_errors.Structural(shared_errors.CodeRequiredFieldMissing,
+			fmt.Sprintf("kms.CoordinateRestore: no share of key %q, which the destination is assembling, was offered", assembling), nil)
 	}
-	if len(m.Plaintext) == 0 {
-		return KeyMaterial{}, shared_errors.Structural(shared_errors.CodeRequiredFieldMissing, "kms.CoordinateRestore: the share offered is empty", nil)
+	for i, m := range ms {
+		if m.KeyID != assembling {
+			return nil, shared_errors.Structural(shared_errors.CodeCrossFieldInconsistent,
+				fmt.Sprintf("kms.CoordinateRestore: the destination is assembling key %q; share %d offered is of key %q", assembling, i, m.KeyID), nil)
+		}
+		if len(m.Plaintext) == 0 {
+			return nil, shared_errors.Structural(shared_errors.CodeRequiredFieldMissing, fmt.Sprintf("kms.CoordinateRestore: share %d offered is empty", i), nil)
+		}
+		if err := checkShare(i, m); err != nil {
+			return nil, err
+		}
 	}
-	if err := checkShare(0, m); err != nil {
-		return KeyMaterial{}, err
+	if err := ofOneCustodian(ms); err != nil {
+		return nil, err
 	}
-	return m, nil
+	return ms, nil
 }
 
 // validateSource holds the optional mutual-attestation fields to their

@@ -24,6 +24,7 @@ import (
 // may release one of each: no more than a re-dealing's opening may name.
 func TestCustody_TheSharingsOfOneCustodianAreAsManyAsAnOpeningNames(t *testing.T) {
 	require.Equal(t, statement.MaxHeld, MaxSharingsPerCustodian)
+	require.Equal(t, MaxSharingsPerCustodian, kms.MaxSharesOfAKey, "a custodian releases no more than a destination takes")
 }
 
 // anotherSharing is a sharing of the same key under the same ID: what a

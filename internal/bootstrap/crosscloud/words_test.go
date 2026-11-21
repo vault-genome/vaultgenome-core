@@ -29,9 +29,9 @@ func (f *custodyFixture) said(index uint32, g genomeKey) (kms.Named, error) {
 		DestinationKind:     tee.ProviderSimulated,
 		DestinationEndpoint: "https://standby.test",
 		OpenFor:             func() stdtime.Duration { return 10 * stdtime.Minute },
-		Share: func(named kms.Named) (kms.KeyMaterial, error) {
+		Share: func(named kms.Named) ([]kms.KeyMaterial, error) {
 			got = named
-			return g.material(index), nil
+			return []kms.KeyMaterial{g.material(index)}, nil
 		},
 	})
 	return got, err

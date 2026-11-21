@@ -614,16 +614,16 @@ func (e *Executor) releaseShare(ctx context.Context, open OpenDecision, t Trigge
 		DecisionID:          open.DecisionID,
 		DestinationKind:     tee.Provider(p.Standby.Kind),
 		DestinationEndpoint: p.Standby.Endpoint,
-		Share: func(said kms.Named) (kms.KeyMaterial, error) {
+		Share: func(said kms.Named) ([]kms.KeyMaterial, error) {
 			named = said.KeyID
 			if _, done := answered[named]; done && !again.of(named) {
 				reason = errReleased
-				return kms.KeyMaterial{}, reason
+				return nil, reason
 			}
 			if v, reason = e.vouch(ctx, t, said); reason != nil {
-				return kms.KeyMaterial{}, reason
+				return nil, reason
 			}
-			return v.share, nil
+			return []kms.KeyMaterial{v.share}, nil
 		},
 		OpenFor: func() time.Duration { return e.closes(open).Sub(e.cfg.Clock.Now()) },
 	})

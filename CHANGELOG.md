@@ -400,6 +400,22 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **A custodian's release carries a share of each sharing of the key
+  named** (ADR 0042, decisions 6 and 8; step 11; `internal/vault/kms`). The
+  release side took one share of a key from a custodian, and refused a
+  second as "a custodian has one". During a re-dealing a custodian holds a
+  checked share of more than one sharing of a generation, and the standby
+  takes one of each. Now `CoordinationRequest.Share` gives the custodian's
+  shares of the key the destination named — one of each sharing, no more
+  than `MaxSharesOfAKey` (four, as the standby takes) — and the token
+  carries each; at least one, each of the key named, all of one place (a
+  custodian's shares are at its place in each sharing) and of a sharing
+  once, on both ways a release names its shares. A restore is confirmed
+  by the receipt of whichever sharing the key came of: held to the
+  custodian's share of that sharing when it released one, and — when it
+  released none of it — confirmed as not needed while the receipt names
+  no release of its own, refused when it does. Thirteen rules of the code
+  have each a break that a test catches.
 - **The standby hears the set of custodians in force** (ADR 0042, decision
   9; step 11; `internal/bootstrap/crosscloud`, `acp-bootstrap`,
   `internal/vault/failover`). After a custodian was replaced the standby

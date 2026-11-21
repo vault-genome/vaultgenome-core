@@ -47,18 +47,18 @@ func (f *custodyFixture) answers(index uint32, left stdtime.Duration, vouches fu
 		DestinationKind:     tee.ProviderSimulated,
 		DestinationEndpoint: "https://standby.test",
 		OpenFor:             func() stdtime.Duration { return left },
-		Share: func(named kms.Named) (kms.KeyMaterial, error) {
+		Share: func(named kms.Named) ([]kms.KeyMaterial, error) {
 			assembling := named.KeyID
 			asked = assembling
 			if !vouches(assembling) {
-				return kms.KeyMaterial{}, &kms.NotVouched{KeyID: assembling, Index: index, Why: errors.New(sealedLate)}
+				return nil, &kms.NotVouched{KeyID: assembling, Index: index, Why: errors.New(sealedLate)}
 			}
 			for _, g := range holds {
 				if g.kid == assembling {
-					return g.material(index), nil
+					return []kms.KeyMaterial{g.material(index)}, nil
 				}
 			}
-			return kms.KeyMaterial{}, fmt.Errorf("custodian %d holds no share of %s", index, assembling)
+			return nil, fmt.Errorf("custodian %d holds no share of %s", index, assembling)
 		},
 	})
 	return asked, res, err
