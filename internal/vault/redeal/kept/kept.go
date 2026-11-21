@@ -142,7 +142,9 @@ const (
 	Accusation Kind = "accusation"
 )
 
-func (k Kind) limit() int {
+// Limit is the most bytes a statement of the kind is kept with — and so
+// the most anybody reads of one —: zero for a kind that is not kept.
+func (k Kind) Limit() int {
 	switch k {
 	case Dealing, Refused, Acceptance:
 		return statement.MaxDealingBytes
@@ -639,7 +641,7 @@ func (k *Redealing) Put(kind Kind, place uint32, raw []byte) (string, error) {
 }
 
 func (k *Redealing) put(kind Kind, place uint32, raw []byte) (string, error) {
-	limit := kind.limit()
+	limit := kind.Limit()
 	switch {
 	case limit == 0:
 		return "", fmt.Errorf("kept: a statement of kind %q is not kept", kind)
@@ -685,7 +687,7 @@ func (k *Redealing) said(kind Kind) ([]Statement, error) {
 		if m == nil || Kind(m[1]) != kind {
 			continue
 		}
-		raw, err := readBounded(filepath.Join(k.dir, e.Name()), kind.limit())
+		raw, err := readBounded(filepath.Join(k.dir, e.Name()), kind.Limit())
 		if err != nil {
 			return nil, err
 		}

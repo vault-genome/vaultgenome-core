@@ -400,6 +400,24 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **The contents of a parcel, by which it is fetched** (ADR 0042,
+  decision 8; step 11; `internal/vault/redeal/replace`). A machine's
+  parcel of a re-dealing — its dealings, acceptances, records that
+  something is in force, and accusations, each with the dealing it
+  accuses — had no bound on what it weighs, and a carrier over a network
+  could only cut off a lawful parcel or read whatever another machine
+  sends. Now a parcel has contents (`Contents`): each statement by kind,
+  digest and length. They are read as the protocol bounds them
+  (`ParseContents`): of the re-dealing, each item of a kind a parcel
+  holds, of a length its kind allows, nothing named twice, and no more
+  of a kind than one machine's parcel holds — a dealer opens once and
+  deals each generation once, a member accepts and records each set once,
+  and accuses, of each other member, no more dealings than that member
+  deals —, at most `MaxContentsBytes` of the re-dealing. A member fetches
+  the statements it does not keep (`Member.Missing`), each by its digest
+  and held to its item (`Item.Admit`), and takes them as a parcel
+  (`Contents.Fetch`). Twenty-eight rules of the code have each a break
+  that a test catches.
 - **`sagvd failover` gives a custodian's failover what the custodian
   holds** (ADR 0042, decision 9; step 11; `cmd/sagvd`). Under a policy
   that names a reserve the failover's executor is given what the

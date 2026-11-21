@@ -52,6 +52,9 @@ const (
 
 var hexDigestRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
+// IsDigest reports whether s is a digest as Digest writes one.
+func IsDigest(s string) bool { return hexDigestRE.MatchString(s) }
+
 // KeyDigest names a signing public key as a statement names its own: the
 // hex SHA-256 of the key's bytes.
 func KeyDigest(pub crypto.SuitePublicKey) string {
