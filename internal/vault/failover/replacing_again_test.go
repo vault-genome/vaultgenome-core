@@ -1,0 +1,472 @@
+// Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package failover
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/kept"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/replace"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
+)
+
+// kept is how many re-dealings a machine keeps anything of.
+func (m *replacer) kept(t *testing.T) int {
+	t.Helper()
+	all, err := m.store.Redealings()
+	must(t, err)
+	return len(all)
+}
+
+// lineage is the lineage a machine gives, as whoever asks holds it: decoded,
+// and the set it ends in by the policy.
+func (x *replacingRig) lineage(m *replacer) (replace.Lineage, []statement.Seat) {
+	x.t.Helper()
+	raw, err := m.rs.Lineage()
+	must(x.t, err)
+	var l replace.Lineage
+	must(x.t, json.Unmarshal(raw, &l))
+	set, err := x.pol.Named(x.machines).Set(l)
+	must(x.t, err)
+	return l, set
+}
+
+// shows is a carrier that gives one thing for the lineage of whoever is
+// asked for one, and counts how often it was asked.
+type shows struct {
+	hands
+	lineage []byte
+	asked   *int
+}
+
+func (s shows) Lineage(context.Context, Custodian) ([]byte, error) {
+	*s.asked++
+	if s.lineage == nil {
+		return nil, errors.New("nobody answers")
+	}
+	return s.lineage, nil
+}
+
+// The plan's step 11, a second time: of the set the first replacement left,
+// a custodian is lost, and the two that remain — one of them the machine
+// that came in by the first — replace it with the next machine of the
+// reserve, each by its own rounds. The custodians that stay know their set
+// by their own logs. The machine that comes in was no part of the
+// re-dealing that made the set: asked for a key, it answers nothing until
+// it has asked the custodian that asks it how the set came to be, held the
+// lineage it is given to the operator's policy, and kept it. Each custodian
+// that stays says in its opening what it holds a share of, deals its share
+// of the sharing the first replacement made, and when the generations are
+// in force in the second, destroys what it kept of the first. Any two of
+// the three new shares give each key, the key the sentinel sealed; the
+// share of the custodian that was lost fits none; and each of the three
+// gives whoever asks the lineage of the set: two re-dealings, which hold to
+// the policy.
+func TestReplacing_ASecondCustodianIsLostAndReplaced(t *testing.T) {
+	x := newReplacingRig(t, 2)
+	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
+	ks := []*Keeper{one.keeper, two.keeper, three.keeper}
+	tend(t, ks...)
+	results := x.sentinel(context.Background())
+	gens := []sentinel.SealRecord{x.next(ks, 1, "weights v1")}
+	tend(t, ks...)
+	gens = append(gens, x.next(ks, 2, "weights v2"))
+	tend(t, ks...)
+	keyIDs := []string{gens[0].KeyID, gens[1].KeyID}
+	sealed := map[string][]byte{}
+	for _, g := range gens {
+		a, cm, err := one.keeper.Share(g.KeyID)
+		must(t, err)
+		b, _, err := two.keeper.Share(g.KeyID)
+		must(t, err)
+		sealed[g.KeyID], err = keyshare.Combine([]keyshare.Share{a, b}, cm)
+		must(t, err)
+	}
+	// With nothing replaced yet a machine gives the lineage of the policy's
+	// own set: no re-dealing.
+	if l, set := x.lineage(two); len(l.Steps) != 0 || !slices.Equal(set, x.pol.Set()) {
+		t.Fatalf("the lineage of the policy's own set: %d re-dealings, the set %+v", len(l.Steps), set)
+	}
+
+	// Custodian three is lost, and the first machine of the reserve takes
+	// its place.
+	delete(x.carrier, three.named.Endpoint)
+	r1, err := x.pol.Replacement(x.pol.Set(), 3, 1)
+	must(t, err)
+	in1 := x.wire(x.reserve[0], 3, nil)
+	x.replaced(r1, []*replacer{one, two, in1}, keyIDs...)
+	first, lost := map[string]string{}, map[string]keyshare.Share{}
+	for _, g := range gens {
+		sh, cm, err := one.keeper.Share(g.KeyID)
+		must(t, err)
+		first[g.KeyID], lost[g.KeyID] = cm.ID(), sh
+	}
+
+	// Custodian one is lost, and the second machine of the reserve is to
+	// take its place: a re-dealing of the set the first one left.
+	delete(x.carrier, one.named.Endpoint)
+	r2, err := x.pol.Replacement(r1.To, 1, 2)
+	must(t, err)
+	in2 := x.wire(x.reserve[1], 1, nil)
+	// The machine that comes in does not know that set to have been in
+	// force, and takes no part by itself: its round is refused, and it keeps
+	// nothing.
+	if _, err := in2.rs.Round(context.Background(), r2, x.carrier, nil); !errors.Is(err, ErrNotShown) {
+		t.Fatalf("the round of a machine in a re-dealing of a set it was not shown: %v", err)
+	}
+	// Nobody has asked it anything: it asks nobody how a set came to be.
+	asked := 0
+	must(t, in2.rs.Learn(context.Background(), shows{hands: x.carrier, asked: &asked}))
+	// Nor does a question that is not its asker's have it ask anybody: the
+	// question of custodian two for a key, under another signature.
+	dealer, err := two.rs.c.member(r2, nil)
+	must(t, err)
+	question, err := dealer.Ask(1, bytes.Repeat([]byte{9}, statement.NumberSize))
+	must(t, err)
+	var forged map[string]any
+	must(t, json.Unmarshal(question, &forged))
+	forged["signature"] = "AAAA" + forged["signature"].(string)[4:]
+	unsigned, err := json.Marshal(forged)
+	must(t, err)
+	if _, err := in2.rs.Asked(unsigned); err == nil || errors.Is(err, ErrNotShown) {
+		t.Fatalf("a question under another signature than its asker's: %v", err)
+	}
+	must(t, in2.rs.Learn(context.Background(), shows{hands: x.carrier, asked: &asked}))
+	if asked != 0 || in2.kept(t) != 0 {
+		t.Fatalf("after a question that is nobody's the machine asked for a lineage %d times, and keeps %d re-dealings", asked, in2.kept(t))
+	}
+	// A custodian that stays asks it for a key: it answers nothing, keeps
+	// nothing of the re-dealing, and nobody is at fault.
+	turned := x.round(two, r2)
+	refused := false
+	for _, err := range turned.Later {
+		refused = refused || (errors.Is(err, ErrNotShown) && strings.Contains(err.Error(), "ask reserve-2 for a key"))
+	}
+	if !refused || in2.kept(t) != 0 || asked != 0 {
+		t.Fatalf("a machine asked into a set it was not shown: refused %v (%v), it keeps %d re-dealings, asked for a lineage %d times", refused, turned.Later, in2.kept(t), asked)
+	}
+	// What it is given for a lineage and is none, it does not keep: what
+	// does not decode, a lineage that ends in another set than the one it is
+	// asked into, one whose re-dealing does not hold to the policy, and one
+	// that is too large to be one.
+	whole, err := two.rs.Lineage()
+	must(t, err)
+	var l replace.Lineage
+	must(t, json.Unmarshal(whole, &l))
+	if len(l.Steps) != 1 || l.Steps[0].Redealing.ID() != r1.ID() {
+		t.Fatalf("the lineage custodian two gives: %d re-dealings", len(l.Steps))
+	}
+	short := l
+	short.Steps = nil
+	none, err := json.Marshal(short)
+	must(t, err)
+	spoiled := l
+	spoiled.Steps = []replace.Step{{Redealing: l.Steps[0].Redealing, Acceptances: l.Steps[0].Acceptances, Stands: l.Steps[0].Stands[:1]}}
+	unstood, err := json.Marshal(spoiled)
+	must(t, err)
+	for name, c := range map[string]struct {
+		lineage []byte
+		want    string
+	}{
+		"what does not decode":                        {[]byte("a lineage"), "does not decode"},
+		"the lineage of the policy's own set":         {none, "ends in another set than the one it asks this machine into"},
+		"a re-dealing that one member says stands":    {unstood, "1 members of the new set record that the re-dealing stands for them"},
+		"more than a lineage is":                      {make([]byte, kept.MaxLineageBytes+1), "a lineage of"},
+		"nobody answers the question for the lineage": {nil, "ask custodian-2 how its set came to be: nobody answers"},
+	} {
+		asked = 0
+		err := in2.rs.Learn(context.Background(), shows{hands: x.carrier, lineage: c.lineage, asked: &asked})
+		if err == nil || !strings.Contains(err.Error(), c.want) || asked != 1 {
+			t.Fatalf("%s: %v (asked %d times), want %q", name, err, asked, c.want)
+		}
+		if raw, err := in2.store.Lineage(); err != nil || raw != nil {
+			t.Fatalf("%s: the machine keeps a lineage: %v", name, err)
+		}
+		if _, err := in2.rs.Round(context.Background(), r2, x.carrier, nil); !errors.Is(err, ErrNotShown) {
+			t.Fatalf("%s: after it, the machine's round: %v", name, err)
+		}
+	}
+
+	// It is given the lineage of the set: it holds it to the policy, keeps
+	// it as it came, and asks no more. From then on it knows the set, and
+	// answers the custodian's question for a key — before it has taken a
+	// round of its own.
+	asked = 0
+	must(t, in2.rs.Learn(context.Background(), shows{hands: x.carrier, lineage: whole, asked: &asked}))
+	raw, err := in2.store.Lineage()
+	must(t, err)
+	if asked != 1 || !bytes.Equal(raw, whole) {
+		t.Fatalf("shown the lineage, the machine asked %d times, and keeps what it was shown: %v", asked, bytes.Equal(raw, whole))
+	}
+	must(t, in2.rs.Learn(context.Background(), shows{hands: x.carrier, asked: &asked}))
+	if asked != 1 {
+		t.Fatalf("a machine that has been shown its set asked for the lineage again: %d times", asked)
+	}
+	turned = x.round(two, r2)
+	for _, err := range turned.Later {
+		if errors.Is(err, ErrNotShown) {
+			t.Fatalf("the machine was shown the set, and refuses the question still: %v", err)
+		}
+	}
+	if in2.kept(t) != 1 {
+		t.Fatalf("after the question of a custodian that deals, the machine keeps %d re-dealings", in2.kept(t))
+	}
+
+	// The three carry the replacement through.
+	members := []*replacer{two, in1, in2}
+	x.replaced(r2, members, keyIDs...)
+	for _, m := range members {
+		if n := kindsOf(m.c)[audit_event.KindCustodyFault]; n != 0 {
+			t.Fatalf("%s recorded %d faults in the second replacement", m.c.kid, n)
+		}
+	}
+
+	// Each keeper names one new sharing of each generation: not the
+	// sentinel's, and not the one the first replacement made.
+	second := map[string]string{}
+	for _, m := range members {
+		w := wordOf(t, m.keeper.Word())
+		if !equalGenerations(heldGenerations(w), 0, 1) || len(w.Faults) != 0 {
+			t.Fatalf("%s after the second replacement holds %v, faults %+v", m.c.kid, heldGenerations(w), w.Faults)
+		}
+		for i, g := range gens {
+			if w.Held[i].Sharing == g.Custody.Commitments.ID() || w.Held[i].Sharing == first[g.KeyID] {
+				t.Fatalf("%s names a sharing of generation %d that the second replacement replaced", m.c.kid, g.Generation)
+			}
+			if was, ok := second[g.KeyID]; ok && was != w.Held[i].Sharing {
+				t.Fatalf("%s names the sharing %s of generation %d; another member names %s", m.c.kid, w.Held[i].Sharing, g.Generation, was)
+			}
+			second[g.KeyID] = w.Held[i].Sharing
+		}
+	}
+	if in2.keeper.Index() != 1 {
+		t.Fatalf("the machine that came in second says its word of the place %d", in2.keeper.Index())
+	}
+	// Any two of the three new shares give each key — the key the sentinel
+	// sealed — and the share of the custodian that was lost, of the sharing
+	// the first replacement made, fits none.
+	for _, g := range gens {
+		shares := map[*replacer]keyshare.Share{}
+		var cm keyshare.Commitments
+		for _, m := range members {
+			var err error
+			shares[m], cm, err = m.keeper.Share(g.KeyID)
+			must(t, err)
+			if cm.ID() != second[g.KeyID] {
+				t.Fatalf("%s gives a share of the sharing %s of generation %d", m.c.kid, cm.ID(), g.Generation)
+			}
+		}
+		for _, pair := range [][2]*replacer{{two, in1}, {two, in2}, {in1, in2}} {
+			key, err := keyshare.Combine([]keyshare.Share{shares[pair[0]], shares[pair[1]]}, cm)
+			must(t, err)
+			if !bytes.Equal(key, sealed[g.KeyID]) {
+				t.Fatalf("generation %d: the new shares of %s and %s give another key than the sentinel sealed", g.Generation, pair[0].c.kid, pair[1].c.kid)
+			}
+		}
+		if _, err := keyshare.Combine([]keyshare.Share{shares[two], lost[g.KeyID]}, cm); err == nil {
+			t.Fatalf("generation %d: the share of the custodian that was lost goes with a new one", g.Generation)
+		}
+	}
+	// The custodians that stayed dealt the sharing the first replacement
+	// made, and have destroyed what they kept of it: each names one sharing
+	// of a generation, the new one, and has no share of the one before.
+	for _, m := range []*replacer{two, in1} {
+		said, err := m.keeper.Holdings()
+		must(t, err)
+		if len(said) != len(gens) {
+			t.Fatalf("%s names %d sharings after the second replacement: %+v", m.c.kid, len(said), said)
+		}
+		for i, g := range gens {
+			if said[i].KeyID != g.KeyID || said[i].Sharing != second[g.KeyID] {
+				t.Fatalf("%s names the sharing %.12s of generation %d", m.c.kid, said[i].Sharing, g.Generation)
+			}
+			if _, err := m.keeper.ShareOf(g.KeyID, first[g.KeyID]); err == nil {
+				t.Fatalf("%s gives its share of generation %d in the sharing the first replacement made, after the second replaced it", m.c.kid, g.Generation)
+			}
+		}
+		before, err := m.store.Of(r1)
+		must(t, err)
+		old, err := before.Shares()
+		must(t, err)
+		if len(old) != len(gens) {
+			t.Fatalf("%s keeps the record of %d shares of the first replacement", m.c.kid, len(old))
+		}
+		for _, s := range old {
+			if s.DestroyedAt.IsZero() {
+				t.Fatalf("%s keeps its share of %s in the first replacement still", m.c.kid, s.KeyID)
+			}
+		}
+	}
+
+	// Each of the three gives the lineage of the set to whoever asks: the
+	// two re-dealings, which hold to the policy and end in the set in
+	// force. The machine that came in second gives the first as it was
+	// shown it, and the second as it keeps it.
+	for _, m := range members {
+		l, set := x.lineage(m)
+		if len(l.Steps) != 2 || l.Steps[0].Redealing.ID() != r1.ID() || l.Steps[1].Redealing.ID() != r2.ID() || !slices.Equal(set, r2.To) {
+			t.Fatalf("the lineage %s gives: %d re-dealings, the set %+v", m.c.kid, len(l.Steps), set)
+		}
+	}
+	if set := r2.To; set[0].ID != "reserve-2" || set[1].ID != "custodian-2" || set[2].ID != "reserve-1" {
+		t.Fatalf("the set in force: %+v", set)
+	}
+
+	// Started again, the machine that came in second knows what it was
+	// shown: it gives the same lineage, and takes its round in the
+	// re-dealing.
+	again := x.wire(in2.c, 1, in2)
+	if l, set := x.lineage(again); len(l.Steps) != 2 || !slices.Equal(set, r2.To) {
+		t.Fatalf("the lineage the machine gives after a restart: %d re-dealings, the set %+v", len(l.Steps), set)
+	}
+	x.round(again, r2)
+	if !x.stands(again, r2, keyIDs...) {
+		t.Fatal("after a restart the second replacement does not stand for the machine that came in by it")
+	}
+	// What it keeps as shown to it, and does not end in the set it came
+	// into, is no beginning of its lineage: it gives none.
+	must(t, again.store.PutLineage(none))
+	must(t, again.rs.Refresh())
+	if _, err := again.rs.Lineage(); err == nil || !strings.Contains(err.Error(), "does not end in the set it came into") {
+		t.Fatalf("the lineage of a machine whose shown lineage ends elsewhere: %v", err)
+	}
+	_ = results
+}
+
+// The sets a lineage shows to have been in force, each with the rank of the
+// reserve its last replacement went to: the policy's own with none, and a
+// renewal — which goes to no machine of the reserve — with the rank before
+// it.
+func TestReplacing_TheSetsALineageShows(t *testing.T) {
+	seats := func(ids ...string) []statement.Seat {
+		out := make([]statement.Seat, len(ids))
+		for i, id := range ids {
+			out[i] = statement.Seat{Place: uint32(i + 1), ID: id}
+		}
+		return out
+	}
+	policy, second, third := seats("a", "b", "c"), seats("a", "b", "x"), seats("y", "b", "x")
+	if got := setsOf(policy); len(got) != 1 || !slices.Equal(got[0].set, policy) || got[0].rank != 0 {
+		t.Fatalf("the sets of a policy alone: %+v", got)
+	}
+	got := setsOf(policy,
+		statement.Redealing{Rank: 2, From: policy, To: second},
+		statement.Redealing{Rank: 0, From: second, To: second},
+		statement.Redealing{Rank: 3, From: second, To: third})
+	want := []inForceSet{{policy, 0}, {second, 2}, {second, 2}, {third, 3}}
+	if len(got) != len(want) {
+		t.Fatalf("the sets of a lineage of three re-dealings: %+v", got)
+	}
+	for i := range want {
+		if !slices.Equal(got[i].set, want[i].set) || got[i].rank != want[i].rank {
+			t.Fatalf("set %d of the lineage: %+v at rank %d; %+v at rank %d was to be", i, got[i].set, got[i].rank, want[i].set, want[i].rank)
+		}
+	}
+}
+
+// A custodian that stays knows its set by its own log, and asks nobody how
+// a set came to be: a question for a key in a re-dealing of a set it does
+// not know is refused, and nothing is asked for it. And a re-dealing to an
+// earlier machine of the reserve than the one that made the set is none a
+// machine takes part in: the reserve is gone through in the operator's
+// order, and a set made the other way no lineage would show.
+func TestReplacing_WhatASetIsKnownBy(t *testing.T) {
+	x := newReplacingRig(t, 3)
+	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
+	ks := []*Keeper{one.keeper, two.keeper, three.keeper}
+	tend(t, ks...)
+	results := x.sentinel(context.Background())
+	gen0 := x.next(ks, 1, "weights v1")
+	tend(t, ks...)
+
+	// Custodian three is lost. The first machine of the reserve never
+	// answers, and the second takes the place: a replacement to rank two.
+	delete(x.carrier, three.named.Endpoint)
+	r1, err := x.pol.Replacement(x.pol.Set(), 3, 2)
+	must(t, err)
+	in := x.wire(x.reserve[1], 3, nil)
+	x.replaced(r1, []*replacer{one, two, in}, gen0.KeyID)
+
+	// A re-dealing of the set it left, to the first machine of the reserve:
+	// back in the operator's order. Nobody takes part — not a custodian that
+	// stays, not the machine that would come in, which was shown how the set
+	// came to be.
+	back, err := x.pol.Replacement(r1.To, 1, 1)
+	must(t, err)
+	if _, err := two.rs.Round(context.Background(), back, x.carrier, nil); !errors.Is(err, ErrNoMember) || !strings.Contains(err.Error(), "it is to the machine at rank 1 of the reserve, and the set it deals anew came by a replacement to rank 2") {
+		t.Fatalf("a custodian's round in a re-dealing back in the reserve: %v", err)
+	}
+	late := x.wire(x.reserve[0], 1, nil)
+	whole, err := two.rs.Lineage()
+	must(t, err)
+	must(t, late.store.PutLineage(whole))
+	must(t, late.rs.Refresh())
+	if _, err := late.rs.Round(context.Background(), back, x.carrier, nil); !errors.Is(err, ErrNoMember) || !strings.Contains(err.Error(), "the reserve is gone through in the operator's order") {
+		t.Fatalf("the round of the machine that would come in by a re-dealing back in the reserve: %v", err)
+	}
+	if two.kept(t) != 1 || late.kept(t) != 0 {
+		t.Fatalf("after a re-dealing back in the reserve: custodian two keeps %d re-dealings, the machine of the reserve %d", two.kept(t), late.kept(t))
+	}
+	// The third machine of the reserve is the next in that order: a
+	// re-dealing to it is one a custodian of the set takes part in.
+	next, err := x.pol.Replacement(r1.To, 1, 3)
+	must(t, err)
+	if _, err := two.rs.Round(context.Background(), next, x.carrier, nil); err != nil {
+		t.Fatalf("a custodian's round in a re-dealing to the next machine of the reserve: %v", err)
+	}
+
+	// A custodian that stays is asked for a key in a re-dealing of a set it
+	// does not know to have been in force — one that a re-dealing to rank
+	// one would have left. It refuses, and asks nobody for a lineage: only
+	// the machine that comes in by a re-dealing asks how the set came to be.
+	never, err := x.pol.Replacement(x.pol.Set(), 3, 1)
+	must(t, err)
+	of, err := x.pol.Replacement(never.To, 1, 3)
+	must(t, err)
+	asker := x.wire(x.reserve[0], 3, nil)
+	member, err := asker.rs.c.member(of, nil)
+	must(t, err)
+	number := bytes.Repeat([]byte{7}, statement.NumberSize)
+	question, err := member.Ask(2, number)
+	must(t, err)
+	if _, err := two.rs.Asked(question); !errors.Is(err, ErrNotShown) {
+		t.Fatalf("a custodian asked for a key in a re-dealing of a set it does not know: %v", err)
+	}
+	asked := 0
+	must(t, two.rs.Learn(context.Background(), shows{hands: x.carrier, asked: &asked}))
+	if asked != 0 {
+		t.Fatalf("a custodian that stays asked for a lineage %d times", asked)
+	}
+
+	// What a machine keeps as the lineage it was shown, and does not read,
+	// is said: it is not "nothing was shown".
+	unread := x.wire(x.reserve[2], 1, nil)
+	must(t, unread.store.PutLineage([]byte("a lineage")))
+	if err := unread.rs.Refresh(); err == nil || !strings.Contains(err.Error(), "the lineage this machine keeps as shown to it") {
+		t.Fatalf("a kept lineage that does not read: %v", err)
+	}
+	if _, err := unread.rs.Round(context.Background(), next, x.carrier, nil); err == nil || !strings.Contains(err.Error(), "the lineage this machine keeps as shown to it") {
+		t.Fatalf("the round of a machine whose kept lineage does not read: %v", err)
+	}
+	// And a re-dealing that stands for a machine by its log, of which it
+	// keeps nothing, is said as well: the machine does not go on as if no
+	// re-dealing stood for it.
+	bare := x.wire(x.reserve[2], 1, nil)
+	x.stood(bare.c, 1, next)
+	bare.keeper.Changed()
+	tend(t, bare.keeper)
+	if err := bare.rs.Refresh(); err == nil || !strings.Contains(err.Error(), "stands for this machine by its log, and it keeps nothing of it") {
+		t.Fatalf("a re-dealing that stands by the log and is not kept: %v", err)
+	}
+	_ = results
+}

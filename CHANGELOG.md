@@ -400,6 +400,41 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **A second custodian that is lost is replaced by the machines, as the
+  first was** (ADR 0042, decisions 8 and 9; step 11;
+  `internal/vault/failover`). A machine took part in re-dealings of the
+  policy's own custodians and of no other set: under one policy a second
+  custodian that was lost stayed lost. Now a machine takes part in a
+  re-dealing of any set it knows to have been in force — the policy's
+  own, a set that a re-dealing which stands for it left, by its own
+  log, or a set it was shown the lineage of — at a later rank of the
+  reserve than the replacement that made that set
+  (`Replacements.Refresh`, `ErrNotShown`). A custodian that stays knows
+  its set by its log. The machine that comes in was no part of the
+  re-dealings that made the set: asked for a key, it answers nothing,
+  and asks the custodian whose question it was — one under the key the
+  policy names for that custodian, and no other — how the set came to
+  be (`Replacements.Learn`, `Carrier.Lineage`). It holds the lineage it
+  is given to the policy, holds the set it ends in to the set it is
+  asked into, keeps it where a restart finds it, and answers from then
+  on. Every machine gives the lineage of its set to whoever asks: what
+  it was shown of the re-dealings before it came in, and the
+  re-dealings that stand for it as it keeps them
+  (`Replacements.Lineage`). The acts of a machine are given by its
+  keeper every sharing it holds a checked share of and its share of the
+  one dealt anew (`Replacing.Holds`, `Replacing.Share` by the sharing),
+  and what it keeps of the re-dealings of its lineage before this one,
+  so that a generation in force in the second replacement has what was
+  kept of it in the first destroyed. Tests: a second custodian lost and
+  replaced by the two that remain — one of them the machine that came
+  in for the first — and the next machine of the reserve, with the same
+  keys before and after, the lineage of two re-dealings held to the
+  policy, and the machine that came in started again; what is given
+  for a lineage and is none; a question that is nobody's; a re-dealing
+  back in the order of the reserve; a custodian that stays asked into a
+  set it does not know. Thirty rules of the code have each a break
+  that a test catches, three of them rules that were there, in the code
+  as it reads now.
 - **A keeper names every sharing its custodian holds a checked share
   of** (ADR 0042, decision 8; step 11; `internal/vault/failover`). A
   keeper named what a re-dealing had put in force for its custodian, one

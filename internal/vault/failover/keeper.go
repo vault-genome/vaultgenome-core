@@ -1684,12 +1684,12 @@ func (k *Keeper) holds(keyID string) (string, bool) {
 // force for it, with the commitments of that sharing: the share a
 // re-dealing made, where one put the generation in force; the share the
 // sentinel dealt, opened from its envelope and held to the seal record,
-// otherwise. It is what a custodian that stays deals when its set is dealt
-// anew, while that sharing is the one the re-dealing replaces
-// (Replacing). A share its word would not name, Share does not give: of a
-// generation it holds nothing of, one whose envelope's key is destroyed,
-// or one whose share is not where the re-dealing is kept. The record the
-// sentinel's share is held to is one the last pass trusted.
+// otherwise. It is the share its word names. A share its word would not
+// name, Share does not give: of a generation it holds nothing of, one
+// whose envelope's key is destroyed, or one whose share is not where the
+// re-dealing is kept. The record the sentinel's share is held to is one
+// the last pass trusted. What it deals when its set is dealt anew is its
+// share of the sharing dealt anew, in force for it or not (ShareOf).
 //
 // Share, Held and Sealed read what a pass writes: the caller does not have
 // them run while a pass does.

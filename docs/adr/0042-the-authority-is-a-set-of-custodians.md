@@ -615,12 +615,30 @@ published work this record names where it uses it.
    nothing but the time it takes; a key is asked for and offered apart,
    and is asked for again by a custodian that was started again.
 
-   A machine takes part in the re-dealings the policy lets its own
-   custodians make: a replacement by the machine the reserve has at the
-   rank named, to a set the machine is of. A rank names one machine, and
-   that machine comes into one place: of two re-dealings of the set to
-   the machine at one rank, a machine takes part in the one it came to
-   keep first. It comes to keep a re-dealing by its own first round — a
+   A machine takes part in the re-dealings the policy lets custodians
+   make: a replacement by the machine the reserve has at the rank named,
+   to a set the machine is of — and of a set the machine knows to have
+   been in force. That is the policy's own set; a set that a re-dealing
+   which stands for the machine left, by its own log; or, for the
+   machine that comes in by the re-dealing, a set it was shown the
+   lineage of. A custodian that stays knows its set by its own log and
+   asks nobody. The machine that comes in was no part of the re-dealings
+   that made the set: asked for a key in a re-dealing of a set it does
+   not know, it answers nothing, and asks the custodian whose question
+   it was — a question under the key the policy names for that custodian
+   — how the set came to be. It holds the lineage it is given to the
+   policy as anybody does (decision 9), holds the set it ends in to the
+   set it is asked into, and keeps it where a restart finds it; then it
+   answers. It gives the lineage in its turn, to whoever asks: what it
+   was shown of the re-dealings before it came in, and after them the
+   re-dealings that stand for it, each as it keeps it. And a re-dealing
+   is to a later machine of the reserve than the replacement that made
+   the set it deals anew: the reserve is gone through in the operator's
+   order, and a set made the other way no lineage would show. A rank
+   names one machine, and that machine comes into one place: of two
+   re-dealings of the set to the machine at one rank, a machine takes
+   part in the one it came to keep first. It comes to keep a re-dealing
+   by its own first round — a
    custodian that stays opens one with it, once it has itself decided
    that the custodian replaced is lost — or by the question for a key of
    a custodian that deals in it, held to the signing key the policy
@@ -730,10 +748,14 @@ published work this record names where it uses it.
    after that one, in the order of its lineage. What it keeps of a
    re-dealing that does not stand for it is no sharing of its set, and
    what it keeps of a re-dealing before the one by which it holds the
-   generation comes in force no more: neither is named. That is not
-   given to the acts of a member yet. Until then no machine takes part
-   in a re-dealing of a set that an earlier one left: under one policy
-   a second custodian that is lost is not replaced yet.
+   generation comes in force no more: neither is named. The acts of a
+   machine are given this by its keeper, and what the machine keeps of
+   the re-dealings of its lineage before the one it takes part in, so
+   that a generation in force in that one has what was kept of it before
+   destroyed. So a second custodian that is lost is replaced as the
+   first was, by the two that remain — one of them, it may be, the
+   machine that came in for the first — and the next machine of the
+   reserve; and so is the next.
 
    *A failover during a replacement.* A custodian gives the standby every
    share of the generation that it holds and has checked, each named by

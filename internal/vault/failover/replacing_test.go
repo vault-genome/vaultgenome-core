@@ -87,6 +87,14 @@ func (h hands) Parcel(_ context.Context, to Custodian, redealing string) ([]byte
 	return rs.Parcel(redealing)
 }
 
+func (h hands) Lineage(_ context.Context, to Custodian) ([]byte, error) {
+	rs, ok := h[to.Endpoint]
+	if !ok {
+		return nil, fmt.Errorf("%s does not answer", to.SigningKeyID)
+	}
+	return rs.Lineage()
+}
+
 // asking is one machine's use of a carrier in a test. A machine does not ask
 // itself — from hand to hand that would wait on its own round for ever —
 // and whoever it asks is not brought down by what it is asked: either is the
@@ -117,6 +125,10 @@ func (a asking) Ask(ctx context.Context, to Custodian, question []byte) ([]byte,
 
 func (a asking) Parcel(ctx context.Context, to Custodian, redealing string) ([]byte, error) {
 	return a.held("its parcel", to, func() ([]byte, error) { return a.Carrier.Parcel(ctx, to, redealing) })
+}
+
+func (a asking) Lineage(ctx context.Context, to Custodian) ([]byte, error) {
+	return a.held("the lineage of its set", to, func() ([]byte, error) { return a.Carrier.Lineage(ctx, to) })
 }
 
 // handed is a carrier that brings one thing as the parcel of whoever is
@@ -178,7 +190,8 @@ func (x *replacingRig) wire(c *custodian, place uint32, was *replacer) *replacer
 	m.rs, err = NewReplacements(Replacing{
 		Policy: x.pol, Machines: x.machines, SigningKeyID: c.kid, SigningKey: crypto.SuitePublicKey{Suite: c.vk.Suite, Bytes: c.vk.PublicKey},
 		Sign: func(msg []byte) ([]byte, error) { return c.signer.Sign(c.kid, keys.PurposeSigningAuthority, msg) },
-		Chip: c.chip, ChipKind: tee.ProviderSimulated, Store: m.store, Share: m.keeper.Share, Sealed: m.keeper.Sealed,
+		Chip: c.chip, ChipKind: tee.ProviderSimulated, Store: m.store,
+		Holds: m.keeper.Holdings, Share: m.keeper.ShareOf, Sealed: m.keeper.Sealed, Lineage: m.keeper.Lineage,
 		Journal: cfg.Journal, Clock: x.clock,
 	})
 	must(x.t, err)
@@ -187,8 +200,11 @@ func (x *replacingRig) wire(c *custodian, place uint32, was *replacer) *replacer
 }
 
 // round is one pass of a machine's keeper and one round of it in a
-// re-dealing: the generations it deals are those its keeper holds. It
-// returns what the round came to.
+// re-dealing: the generations it deals are those its keeper holds. Before
+// the round a machine that was asked into a set it has not been shown asks
+// how that set came to be; one that has not been shown it yet takes no
+// round, and nothing is kept of the re-dealing. It returns what the round
+// came to.
 func (x *replacingRig) round(m *replacer, r statement.Redealing) replace.Turned {
 	x.t.Helper()
 	tend(x.t, m.keeper)
@@ -198,7 +214,11 @@ func (x *replacingRig) round(m *replacer, r statement.Redealing) replace.Turned 
 	}
 	held, err := m.keeper.Held()
 	must(x.t, err)
+	must(x.t, m.rs.Learn(context.Background(), asking{Carrier: carrier, t: x.t, me: m.named}))
 	turned, err := m.rs.Round(context.Background(), r, asking{Carrier: carrier, t: x.t, me: m.named}, held)
+	if errors.Is(err, ErrNotShown) {
+		return replace.Turned{}
+	}
 	must(x.t, err)
 	if n := len(turned.Parcel.InForce); n != m.stood[r.ID()] {
 		m.stood[r.ID()] = n
@@ -211,7 +231,7 @@ func (x *replacingRig) round(m *replacer, r statement.Redealing) replace.Turned 
 // generation named in force.
 func (x *replacingRig) stands(m *replacer, r statement.Redealing, keyIDs ...string) bool {
 	x.t.Helper()
-	member, err := m.rs.c.member(r)
+	member, err := m.rs.c.member(r, nil)
 	must(x.t, err)
 	if _, err := member.Standing(); err != nil {
 		return false
@@ -362,7 +382,7 @@ func TestReplacing_TheMachinesReplaceACustodianThatIsLost(t *testing.T) {
 	// gives, and the new sharing of a generation by its certificate.
 	named := x.pol.Named(x.machines)
 	for _, m := range members {
-		member, err := m.rs.c.member(r)
+		member, err := m.rs.c.member(r, nil)
 		must(t, err)
 		step, err := member.Standing()
 		must(t, err)
@@ -421,15 +441,21 @@ func TestReplacing_TheMachinesReplaceACustodianThatIsLost(t *testing.T) {
 	// What the re-dealing replaced, it replaces still: the sentinel's
 	// sharing, though another is in force. And of that sharing this machine
 	// has no share left to deal.
-	member, err := one.rs.c.member(r)
+	member, err := one.rs.c.member(r, nil)
 	must(t, err)
 	for _, g := range gens {
 		if cm, ok := member.Sharing(g.KeyID); !ok || cm.ID() != g.Custody.Commitments.ID() {
 			t.Fatalf("the sharing of generation %d that the re-dealing replaces, after it: %v", g.Generation, ok)
 		}
+		// What the sentinel dealt is the sharing replaced: the machine holds
+		// the generation by what the re-dealing made, and gives its share of
+		// that.
 		sealed := g.Custody.Commitments.ID()
-		if _, err := member.Held(g.KeyID, sealed); err == nil || !strings.Contains(err.Error(), "is of the sharing "+sharing[g.KeyID][:12]+", and not of "+sealed[:12]+", which this re-dealing deals anew") {
-			t.Fatalf("the share of generation %d to deal, after the re-dealing put it in force: %v", g.Generation, err)
+		if _, err := member.Held(g.KeyID, sealed); err == nil || !strings.Contains(err.Error(), "this custodian holds no share of "+g.KeyID+" in the sharing "+sealed[:12]) {
+			t.Fatalf("the share of generation %d in the sentinel's sharing, after the re-dealing put it in force: %v", g.Generation, err)
+		}
+		if sh, err := member.Held(g.KeyID, sharing[g.KeyID]); err != nil || sh.Index != one.named.Index {
+			t.Fatalf("the share of generation %d in the sharing the re-dealing made: %v", g.Generation, err)
 		}
 	}
 	_ = results
@@ -589,7 +615,7 @@ func TestReplacing_ALateDealingOfAnotherReDealingOfTheSetIsNobodysFault(t *testi
 	if n := kindsOf(two.c)[audit_event.KindCustodyFault]; n != 0 || !turned.Elsewhere || turned.Stopped {
 		t.Fatalf("custodian two in the first re-dealing, after the second stood: %d faults on its log, elsewhere %v, stopped %v, later %v", n, turned.Elsewhere, turned.Stopped, turned.Later)
 	}
-	late, err := two.rs.c.member(first)
+	late, err := two.rs.c.member(first, nil)
 	must(t, err)
 	if said, err := late.Kept.Said(kept.Dealing); err != nil || len(said) == 0 {
 		t.Fatalf("custodian two keeps %d dealings of the first re-dealing (%v): what custodian one dealt there was not taken", len(said), err)
@@ -603,7 +629,7 @@ func TestReplacing_ALateDealingOfAnotherReDealingOfTheSetIsNobodysFault(t *testi
 	// Each keeps the two of the set, and the one that stands has the other
 	// beside it — and neither of the two that are none of this set's.
 	for _, m := range []*replacer{one, two} {
-		member, err := m.rs.c.member(second)
+		member, err := m.rs.c.member(second, nil)
 		must(t, err)
 		if len(member.Others) != 1 || member.Others[0].Redealing().ID() != first.ID() {
 			t.Fatalf("%s: %d other re-dealings of the set beside the second", m.c.kid, len(member.Others))
@@ -650,7 +676,7 @@ func TestReplacing_WhatAMachineTakesNoPartIn(t *testing.T) {
 		"under another policy":                              {one, change(func(r *statement.Redealing) { r.PolicySerial++ }), "it is under policy serial 8"},
 		"under a policy of another digest":                  {one, change(func(r *statement.Redealing) { r.PolicySHA256 = "00" + r.PolicySHA256[2:] }), "this machine carries out serial 7"},
 		"a renewal":                                         {one, change(func(r *statement.Redealing) { r.To, r.Rank = r.From, 0 }), "nothing here takes part in a renewal"},
-		"of the set an earlier re-dealing left":             {one, after, "it deals anew the shares of another set than the custodians the policy names"},
+		"of a set it does not know to have been in force":   {one, after, "this machine does not know the set that re-dealing deals anew to have been in force"},
 		"another machine than the reserve has at that rank": {one, change(func(r *statement.Redealing) { r.To[2].ID = "reserve-2" }), "reserve-2 comes in at rank 1, and is not the machine the policy's reserve has there"},
 		"a rank the reserve has not":                        {one, change(func(r *statement.Redealing) { r.Rank = 3 }), "comes in at rank 3"},
 		"a machine the policy does not name":                {one, change(func(r *statement.Redealing) { r.To[2].ID = "another-machine" }), "another-machine comes in at rank 1"},
@@ -664,8 +690,16 @@ func TestReplacing_WhatAMachineTakesNoPartIn(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want %q", name, err, c.want)
 		}
-		if name != "no re-dealing at all" && !errors.Is(err, ErrNoMember) {
-			t.Errorf("%s: %v is not ErrNoMember", name, err)
+		switch name {
+		case "no re-dealing at all":
+		case "of a set it does not know to have been in force":
+			if !errors.Is(err, ErrNotShown) {
+				t.Errorf("%s: %v is not ErrNotShown", name, err)
+			}
+		default:
+			if !errors.Is(err, ErrNoMember) {
+				t.Errorf("%s: %v is not ErrNoMember", name, err)
+			}
 		}
 		if n := keeps(c.of); n != 0 {
 			t.Errorf("%s: the machine keeps %d re-dealings after it", name, n)
@@ -675,12 +709,12 @@ func TestReplacing_WhatAMachineTakesNoPartIn(t *testing.T) {
 	// for it, and one with no verifier of its own TEE.
 	wrong := one.rs.c
 	wrong.SigningKey = crypto.SuitePublicKey{Suite: two.c.vk.Suite, Bytes: two.c.vk.PublicKey}
-	if _, err := wrong.member(r); err == nil || !strings.Contains(err.Error(), "names another signing key for custodian-1") {
+	if _, err := wrong.member(r, nil); err == nil || !strings.Contains(err.Error(), "names another signing key for custodian-1") {
 		t.Errorf("a machine that signs under another key: %v", err)
 	}
 	wrong = one.rs.c
 	wrong.Machines = MachineVerifiers{}
-	if _, err := wrong.member(r); err == nil || !strings.Contains(err.Error(), "no verifier for the TEE of custodian-1") {
+	if _, err := wrong.member(r, nil); err == nil || !strings.Contains(err.Error(), "no verifier for the TEE of custodian-1") {
 		t.Errorf("a machine with no verifier of its TEE: %v", err)
 	}
 
@@ -701,7 +735,7 @@ func TestReplacing_WhatAMachineTakesNoPartIn(t *testing.T) {
 
 	// Questions. What is no question, and what is not its asker's, is not
 	// answered, and nothing is kept of the re-dealing it names.
-	member, err := one.rs.c.member(r)
+	member, err := one.rs.c.member(r, nil)
 	must(t, err)
 	number := bytes.Repeat([]byte{7}, statement.NumberSize)
 	question, err := member.Ask(3, number)
@@ -756,7 +790,7 @@ func TestReplacing_WhatAMachineTakesNoPartIn(t *testing.T) {
 	// three's — it takes no part in, by question or by a round of its own.
 	elsewhere, err := x.pol.Replacement(x.pol.Set(), 2, 1)
 	must(t, err)
-	asker, err := three.rs.c.member(elsewhere)
+	asker, err := three.rs.c.member(elsewhere, nil)
 	must(t, err)
 	rival, err := asker.Ask(2, number)
 	must(t, err)
@@ -804,6 +838,8 @@ func TestReplacing_WhatAMachineTakesNoPartIn(t *testing.T) {
 		"no audit log":                  {func(c *Replacing) { c.Journal = nil }, "a member of a re-dealing needs where it keeps re-dealings"},
 		"no clock":                      {func(c *Replacing) { c.Clock = nil }, "a member of a re-dealing needs where it keeps re-dealings"},
 		"no share of its keeper's":      {func(c *Replacing) { c.Share = nil }, "a member of a re-dealing needs its keeper"},
+		"no holdings of its keeper's":   {func(c *Replacing) { c.Holds = nil }, "a member of a re-dealing needs its keeper"},
+		"no lineage of its keeper's":    {func(c *Replacing) { c.Lineage = nil }, "a member of a re-dealing needs its keeper"},
 		"no record of the sentinel's":   {func(c *Replacing) { c.Sealed = nil }, "a member of a re-dealing needs its keeper"},
 		"a machine the policy does not": {func(c *Replacing) { c.SigningKeyID = "another-machine" }, "names no machine another-machine"},
 		"a policy with no custodians":   {func(c *Replacing) { c.Policy.Custody = nil }, "names no custodians"},

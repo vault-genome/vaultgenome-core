@@ -47,14 +47,19 @@ type Replacing struct {
 	Sign         func(msg []byte) ([]byte, error)
 	Chip         tee.Producer
 	ChipKind     tee.Provider
-	// Store is where this machine keeps re-dealings.
+	// Store is where this machine keeps re-dealings, and the lineage it was
+	// shown when it came into a set.
 	Store *kept.Store
-	// Share gives this machine's share of a genome key in the sharing in
-	// force for it, with the commitments of that sharing, and Sealed the
-	// commitments of the sharing the sentinel dealt of it. They are its
-	// keeper's (Keeper.Share, Keeper.Sealed).
-	Share  func(keyID string) (keyshare.Share, keyshare.Commitments, error)
-	Sealed func(keyID string) (keyshare.Commitments, bool)
+	// Holds, Share, Sealed and Lineage are its keeper's: the sharings this
+	// machine holds a checked share of (Keeper.Holdings), its share of a
+	// genome key in one of them by the sharing (Keeper.ShareOf), the
+	// commitments of the sharing the sentinel dealt of a genome key
+	// (Keeper.Sealed), and the sets of its lineage with the re-dealings
+	// that stand for it (Keeper.Lineage).
+	Holds   func() ([]statement.Holding, error)
+	Share   func(keyID, sharing string) (keyshare.Share, error)
+	Sealed  func(keyID string) (keyshare.Commitments, bool)
+	Lineage func() ([][]statement.Seat, []string)
 	// Journal opens this machine's audit log for the time of act, and Clock
 	// is its clock. Rand is what a dealing draws from: the system's when
 	// nil.
@@ -64,32 +69,30 @@ type Replacing struct {
 }
 
 // ErrNoMember says that a re-dealing is none this machine takes part in.
+// ErrNotShown says that it is one of a set this machine does not know to
+// have been in force: neither the policy's own, nor one that a re-dealing
+// which stands for this machine left, nor one it was shown the lineage of.
 // ErrNoParcel says that this machine has no parcel of a re-dealing: it has
 // taken no round in it since it was started.
 var (
 	ErrNoMember = errors.New("failover: this machine is no member of that re-dealing")
+	ErrNotShown = errors.New("failover: this machine does not know the set that re-dealing deals anew to have been in force")
 	ErrNoParcel = errors.New("failover: this machine has no parcel of that re-dealing: it has taken no round in it")
 )
 
-// seat holds a re-dealing to what this machine takes part in, and finds
-// the machine's place in it and what the statements of the machine in each
-// place are held to. The re-dealing is one the policy lets its own
-// custodians make: a replacement, by the machine the reserve has at the
-// rank named, that deals to this machine. Nothing here renews a set, and no
-// machine takes part in a renewal: every custodian of a set would have to
-// open one, and none does. Nor is a re-dealing of a set that an earlier one
-// left carried out yet. Which sharing such a one replaces is no one record's
-// to say — the earlier re-dealing may have put a generation in force for
-// one custodian and not yet for another — and a member records a dealer
-// wrong whose dealing names another sharing than the one replaced
-// (replace.Member.Dealt): until the custodians that deal say what each of
-// them holds, before any of them deals, a machine would hold a dealing to
-// what it supposes. A re-dealing of the policy's own set replaces what the
-// sentinel dealt, which is one sharing for every reader, whatever has come
-// in force since.
+// seat holds a re-dealing to the form of what this machine takes part in,
+// and finds the machine's place in it and what the statements of the
+// machine in each place are held to. The re-dealing is one the policy lets
+// custodians make: under this policy, a replacement, by the machine the
+// reserve has at the rank named, that deals to this machine. Nothing here
+// renews a set, and no machine takes part in a renewal: every custodian of
+// a set would have to open one, and none does.
 //
-// seat reads nothing of what the machine keeps, and keeps nothing: it is
-// what a question or a parcel is held to before anything is made for it.
+// Whether the set whose shares it deals anew is one this machine knows to
+// have been in force is not asked here (Replacements.knows): seat reads
+// nothing of what the machine keeps, and keeps nothing. It is what a
+// question is held to before anything is made for it — a question is taken
+// as its asker's by what seat gives, whatever set it is of.
 func (c Replacing) seat(r statement.Redealing) (uint32, func(place uint32) (statement.Check, kms.Suite, bool), error) {
 	p := c.Policy
 	if err := r.Validate(); err != nil {
@@ -99,8 +102,6 @@ func (c Replacing) seat(r statement.Redealing) (uint32, func(place uint32) (stat
 	switch {
 	case r.PolicySerial != p.Serial || r.PolicySHA256 != hex.EncodeToString(p.Digest()):
 		return 0, nil, fmt.Errorf("%w: it is under policy serial %d (%.12s), and this machine carries out serial %d", ErrNoMember, r.PolicySerial, r.PolicySHA256, p.Serial)
-	case !slices.Equal(r.From, p.Set()):
-		return 0, nil, fmt.Errorf("%w: it deals anew the shares of another set than the custodians the policy names", ErrNoMember)
 	case !replaces:
 		return 0, nil, fmt.Errorf("%w: it renews the shares of a set, and nothing here takes part in a renewal", ErrNoMember)
 	}
@@ -151,8 +152,10 @@ func (c Replacing) seat(r statement.Redealing) (uint32, func(place uint32) (stat
 // stands. A rank of the reserve names one machine, and that machine comes
 // into one place: of two re-dealings of the set to the machine at one rank,
 // this machine takes part in the one it came to keep first, and in the
-// other not at all.
-func (c Replacing) member(r statement.Redealing) (replace.Member, error) {
+// other not at all. earlier are the re-dealings that stand for this
+// machine, by which the set whose shares are dealt anew came to be: what it
+// keeps there of a generation goes when the generation is in force here.
+func (c Replacing) member(r statement.Redealing, earlier []statement.Redealing) (replace.Member, error) {
 	place, seated, err := c.seat(r)
 	if err != nil {
 		return replace.Member{}, err
@@ -180,23 +183,10 @@ func (c Replacing) member(r statement.Redealing) (replace.Member, error) {
 		Redealing: r, Place: place, Threshold: c.Policy.Custody.Threshold, Suite: suite,
 		Maker:    statement.Maker{Place: place, Key: c.SigningKey, Sign: c.Sign, Producer: c.Chip, Kind: c.ChipKind},
 		Machines: seated, Rand: c.Rand, Kept: own, Journal: c.Journal, Clock: c.Clock,
-		// What the re-dealing replaces is what the sentinel dealt.
-		Sharing: c.Sealed,
-	}
-	m.Held = func(keyID, sharing string) (keyshare.Share, error) {
-		sh, of, err := c.Share(keyID)
-		if err != nil {
-			return keyshare.Share{}, err
-		}
-		// A re-dealing of the policy's own set deals anew what the sentinel
-		// dealt, and asks for this machine's share of that sharing. The
-		// share in force for the machine is that one, or it is none to deal
-		// here: one that a re-dealing made — this one, once it has put the
-		// generation in force — is of another sharing.
-		if of.ID() != sharing {
-			return keyshare.Share{}, fmt.Errorf("failover: this machine's share of %s is of the sharing %.12s, and not of %.12s, which this re-dealing deals anew", keyID, of.ID(), sharing)
-		}
-		return sh, nil
+		// What the sentinel dealt, which sharings this machine holds a
+		// checked share of, and its share of the one dealt anew: its
+		// keeper's.
+		Sharing: c.Sealed, Holds: c.Holds, Held: c.Share,
 	}
 	for _, o := range others {
 		k, err := c.Store.Of(o)
@@ -204,6 +194,13 @@ func (c Replacing) member(r statement.Redealing) (replace.Member, error) {
 			return replace.Member{}, err
 		}
 		m.Others = append(m.Others, k)
+	}
+	for _, e := range earlier {
+		k, err := c.Store.Of(e)
+		if err != nil {
+			return replace.Member{}, err
+		}
+		m.Earlier = append(m.Earlier, k)
 	}
 	return m, nil
 }
@@ -218,6 +215,9 @@ type Carrier interface {
 	Ask(ctx context.Context, to Custodian, question []byte) ([]byte, error)
 	// Parcel brings the member's parcel of the re-dealing of that ID.
 	Parcel(ctx context.Context, to Custodian, redealing string) ([]byte, error)
+	// Lineage brings how the set in force for that machine came to be, as
+	// the machine gives it (Replacements.Lineage).
+	Lineage(ctx context.Context, to Custodian) ([]byte, error)
 }
 
 // Replacements are the re-dealings a machine takes part in, each carried
@@ -226,14 +226,45 @@ type Carrier interface {
 // there: the caller has a round run when no pass of the keeper does. What
 // the other members have for it, the machine fetches in its rounds; what
 // reaches it between them is a question for a key, answered at once to the
-// custodian whose question it is, and a request for its parcel, which
-// anybody may have. Nothing that arrives is kept to be looked at later: a
-// machine keeps of a re-dealing what its own acts keep.
+// custodian whose question it is, and a request for its parcel or for the
+// lineage of its set, which anybody may have. Nothing that arrives is kept
+// to be looked at later: a machine keeps of a re-dealing what its own acts
+// keep. Of a question it could not answer, for want of knowing the set, it
+// remembers whose it was, and asks that custodian how the set came to be
+// at its next round (Learn).
 type Replacements struct {
 	c Replacing
 
 	mu sync.Mutex
 	of map[string]*replacement
+	// What this machine knows of sets, as of its last round (refresh): the
+	// sets it knows to have been in force, each with the rank of the
+	// reserve its replacement went to; the re-dealings that stand for it,
+	// in the order of its lineage; and the lineage it was shown and keeps.
+	// What reaches the machine between its rounds is held to these, and
+	// reads nothing of its keeper.
+	known    []inForceSet
+	standing []statement.Redealing
+	shown    replace.Lineage
+	// unshown is the custodian whose question this machine could not
+	// answer for want of the set's lineage, and the set: the machine asks
+	// that custodian how the set came to be (Learn).
+	unshown *unshown
+}
+
+// inForceSet is a set of custodians this machine knows to have been in
+// force, and the rank of the reserve that the last replacement before it
+// went to: none, of the policy's own set.
+type inForceSet struct {
+	set  []statement.Seat
+	rank uint32
+}
+
+// unshown is a question for a key this machine did not answer: who asked,
+// and of which set.
+type unshown struct {
+	by   Custodian
+	from []statement.Seat
 }
 
 // replacement is one re-dealing as this machine carries it out: the offers
@@ -256,8 +287,8 @@ func NewReplacements(c Replacing) (*Replacements, error) {
 		return nil, fmt.Errorf("failover: policy serial %d names no custodians", c.Policy.Serial)
 	case c.Store == nil || c.Sign == nil || c.Chip == nil || c.ChipKind == "" || c.Journal == nil || c.Clock == nil:
 		return nil, errors.New("failover: a member of a re-dealing needs where it keeps re-dealings, its signing key, its TEE, its audit log and its clock")
-	case c.Share == nil || c.Sealed == nil:
-		return nil, errors.New("failover: a member of a re-dealing needs its keeper: the share it holds of a genome key, and the sharing the sentinel dealt of it")
+	case c.Holds == nil || c.Share == nil || c.Sealed == nil || c.Lineage == nil:
+		return nil, errors.New("failover: a member of a re-dealing needs its keeper: the sharings it holds a share of, its share of one, the sharing the sentinel dealt of a genome key, and the sets of its lineage")
 	}
 	if _, named := c.Policy.machine(string(c.SigningKeyID)); !named {
 		return nil, fmt.Errorf("failover: policy serial %d names no machine %s, among its custodians or in its reserve", c.Policy.Serial, c.SigningKeyID)
@@ -265,7 +296,105 @@ func NewReplacements(c Replacing) (*Replacements, error) {
 	if c.Rand == nil {
 		c.Rand = rand.Reader
 	}
-	return &Replacements{c: c, of: map[string]*replacement{}}, nil
+	rs := &Replacements{c: c, of: map[string]*replacement{}}
+	if err := rs.refresh(); err != nil {
+		return nil, err
+	}
+	return rs, nil
+}
+
+// Refresh has this machine read again what it knows of sets: from its
+// keeper, which has read its log, and from what it keeps. A round begins
+// with it; the caller has it run after a pass of the keeper as well, when
+// no round follows, and never while a pass does.
+func (rs *Replacements) Refresh() error {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	return rs.refresh()
+}
+
+// setsOf are the sets that a policy's custodians and the re-dealings of a
+// lineage, in their order, show to have been in force: the policy's own,
+// and the set each re-dealing deals to — each with the rank of the reserve
+// that the last replacement up to it went to. A renewal deals to the set
+// that holds the shares and goes to no machine of the reserve: the rank
+// stays (replace.Named holds a lineage to the same).
+func setsOf(policy []statement.Seat, lineage ...statement.Redealing) []inForceSet {
+	out, rank := []inForceSet{{set: policy}}, uint32(0)
+	for _, r := range lineage {
+		if r.Rank > 0 {
+			rank = r.Rank
+		}
+		out = append(out, inForceSet{set: r.To, rank: rank})
+	}
+	return out
+}
+
+// refresh reads the sets this machine knows to have been in force: the
+// policy's own; those of the lineage it was shown and keeps, each step of
+// which it held to the policy before it kept it (Learn); and those that the
+// re-dealings standing for it, by its keeper's reading of its log, deal to.
+func (rs *Replacements) refresh() error {
+	var shown replace.Lineage
+	raw, err := rs.c.Store.Lineage()
+	if err != nil {
+		return err
+	}
+	if raw != nil {
+		if err := json.Unmarshal(raw, &shown); err != nil {
+			return fmt.Errorf("failover: the lineage this machine keeps as shown to it: %w", err)
+		}
+	}
+	all, err := rs.c.Store.Redealings()
+	if err != nil {
+		return err
+	}
+	var lineage, standing []statement.Redealing
+	for _, s := range shown.Steps {
+		lineage = append(lineage, s.Redealing)
+	}
+	_, ids := rs.c.Lineage()
+	for _, id := range ids {
+		i := slices.IndexFunc(all, func(r statement.Redealing) bool { return r.ID() == id })
+		if i < 0 {
+			return fmt.Errorf("failover: the re-dealing %.12s stands for this machine by its log, and it keeps nothing of it", id)
+		}
+		lineage, standing = append(lineage, all[i]), append(standing, all[i])
+	}
+	rs.known, rs.standing, rs.shown = setsOf(rs.c.Policy.Set(), lineage...), standing, shown
+	return nil
+}
+
+// knows holds a re-dealing to what this machine knows of sets: the set
+// whose shares it deals anew is one the machine knows to have been in force
+// — the policy's own, one that a re-dealing standing for it left, or one it
+// was shown the lineage of (ErrNotShown otherwise) —, and it is to a later
+// machine of the reserve than the replacement that made that set: the
+// reserve is gone through in the operator's order, and a re-dealing that
+// went back in it would make a set no lineage shows (replace.Named).
+func (rs *Replacements) knows(r statement.Redealing) error {
+	for _, k := range rs.known {
+		if !slices.Equal(k.set, r.From) {
+			continue
+		}
+		if r.Rank <= k.rank {
+			return fmt.Errorf("%w: it is to the machine at rank %d of the reserve, and the set it deals anew came by a replacement to rank %d: the reserve is gone through in the operator's order", ErrNoMember, r.Rank, k.rank)
+		}
+		return nil
+	}
+	return fmt.Errorf("%w: neither the policy's custodians, nor a set that a re-dealing which stands for this machine left, nor one it was shown the lineage of", ErrNotShown)
+}
+
+// earlier are the re-dealings that stand for this machine, in the order of
+// its lineage, as far as the one that left the set a re-dealing deals anew:
+// none, when that set is the policy's own or one the machine was shown.
+func (rs *Replacements) earlier(r statement.Redealing) []statement.Redealing {
+	for i, s := range rs.standing {
+		if slices.Equal(s.To, r.From) {
+			return rs.standing[:i+1]
+		}
+	}
+	return nil
 }
 
 // the returns this machine's part in a re-dealing, as a member of it. The
@@ -273,7 +402,13 @@ func NewReplacements(c Replacing) (*Replacements, error) {
 // brought it to that first — the machine's own decision, or a question that
 // is its asker's.
 func (rs *Replacements) the(r statement.Redealing) (*replacement, replace.Member, error) {
-	m, err := rs.c.member(r)
+	if _, _, err := rs.c.seat(r); err != nil {
+		return nil, replace.Member{}, err
+	}
+	if err := rs.knows(r); err != nil {
+		return nil, replace.Member{}, err
+	}
+	m, err := rs.c.member(r, rs.earlier(r))
 	if err != nil {
 		return nil, replace.Member{}, err
 	}
@@ -370,6 +505,11 @@ type heard struct {
 func (rs *Replacements) asks(r statement.Redealing) (map[uint32][]byte, []Custodian, error) {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
+	// A round begins with what the machine knows of sets now: its keeper
+	// has read its log since the round before.
+	if err := rs.refresh(); err != nil {
+		return nil, nil, err
+	}
 	x, m, err := rs.the(r)
 	if err != nil {
 		return nil, nil, err
@@ -476,14 +616,115 @@ func (rs *Replacements) Asked(question []byte) ([]byte, error) {
 		return nil, err
 	}
 	// The question is its asker's: only now is anything kept of the
-	// re-dealing it names.
+	// re-dealing it names, or of who asked.
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
 	_, m, err := rs.the(*peek.Redealing)
+	if errors.Is(err, ErrNotShown) {
+		// The machine that comes in by this re-dealing was no part of the
+		// re-dealings that made the set: it asks the custodian that asks it
+		// how the set came to be (Learn), and answers when it has been
+		// shown. A custodian that stays knows its set by its own log, and
+		// asks nobody.
+		if come, _ := peek.Redealing.Comes(); come.ID == string(rs.c.SigningKeyID) {
+			if members, merr := rs.c.Policy.InForce(peek.Redealing.To); merr == nil {
+				rs.unshown = &unshown{by: members[peek.Place-1], from: slices.Clone(peek.Redealing.From)}
+			}
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
 	return m.Offer(q)
+}
+
+// Learn has the machine that comes into a set ask how that set came to be,
+// when a question for a key reached it that it could not answer for want of
+// that (Asked): it asks the custodian whose question it was for the lineage
+// (Carrier.Lineage), holds every re-dealing of it to the policy
+// (replace.Named) — each of the set the one before it left, on the word of
+// every member of its new set —, holds the set it ends in to the set of the
+// question, and keeps it where a restart finds it. From then on it knows
+// that set to have been in force, and answers. With no such question
+// waiting, Learn does nothing.
+//
+// Whoever is asked for a lineage is a machine the policy names, whose
+// question was under its key; what it gives is held to the policy all the
+// same, and a lineage that does not hold, or ends in another set, is not
+// kept. The caller has Learn run as it has a round run: when no pass of the
+// keeper does.
+func (rs *Replacements) Learn(ctx context.Context, carrier Carrier) error {
+	rs.mu.Lock()
+	asked := rs.unshown
+	rs.mu.Unlock()
+	if asked == nil {
+		return nil
+	}
+	raw, err := carrier.Lineage(ctx, asked.by)
+	if err != nil {
+		return fmt.Errorf("ask %s how its set came to be: %w", asked.by.SigningKeyID, err)
+	}
+	if len(raw) > kept.MaxLineageBytes {
+		return fmt.Errorf("failover: a lineage of %d bytes; one is at most %d", len(raw), kept.MaxLineageBytes)
+	}
+	var l replace.Lineage
+	if err := json.Unmarshal(raw, &l); err != nil {
+		return fmt.Errorf("failover: what %s gives for a lineage does not decode: %w", asked.by.SigningKeyID, err)
+	}
+	set, err := rs.c.Policy.Named(rs.c.Machines).Set(l)
+	if err != nil {
+		return fmt.Errorf("failover: the lineage %s gives: %w", asked.by.SigningKeyID, err)
+	}
+	if !slices.Equal(set, asked.from) {
+		return fmt.Errorf("failover: the lineage %s gives ends in another set than the one it asks this machine into", asked.by.SigningKeyID)
+	}
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	if err := rs.c.Store.PutLineage(raw); err != nil {
+		return err
+	}
+	if rs.unshown == asked {
+		rs.unshown = nil
+	}
+	return rs.refresh()
+}
+
+// Lineage gives how the set in force for this machine came to be, for
+// whoever asks: the re-dealings by which it changed since the policy, in
+// their order (replace.Lineage). Those that stand for this machine it gives
+// as it keeps them — the re-dealing, the acceptances of its openings, and
+// the records that it stands (replace.Member.Standing) —; those before it
+// came in, as it was shown them. Anybody may have it: every statement in
+// it is under its maker's signature and its TEE's report, and whoever is
+// given it holds it to the policy (replace.Named).
+func (rs *Replacements) Lineage() ([]byte, error) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	l := replace.Lineage{Schema: replace.LineageSchema, Steps: []replace.Step{}}
+	// What it was shown ends in the set that the first re-dealing which
+	// stands for it deals anew, or the two are no one lineage.
+	if len(rs.standing) > 0 {
+		end := rs.c.Policy.Set()
+		if n := len(rs.shown.Steps); n > 0 {
+			end = rs.shown.Steps[n-1].Redealing.To
+		}
+		if !slices.Equal(end, rs.standing[0].From) {
+			return nil, errors.New("failover: what this machine was shown of its set's lineage does not end in the set it came into")
+		}
+	}
+	l.Steps = append(l.Steps, rs.shown.Steps...)
+	for i, r := range rs.standing {
+		m, err := rs.c.member(r, rs.standing[:i])
+		if err != nil {
+			return nil, err
+		}
+		step, err := m.Standing()
+		if err != nil {
+			return nil, err
+		}
+		l.Steps = append(l.Steps, step)
+	}
+	return json.Marshal(l)
 }
 
 // Parcel gives this machine's parcel of the re-dealing of that ID: its own
