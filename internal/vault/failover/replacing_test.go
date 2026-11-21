@@ -1,0 +1,917 @@
+// Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package failover
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sharekeys"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
+	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/kept"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/replace"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
+)
+
+// replacer is one machine of the rig as it takes part in re-dealings: its
+// keeper, where it keeps re-dealings, and its part in them.
+type replacer struct {
+	c      *custodian
+	named  Custodian
+	keeper *Keeper
+	dir    string
+	store  *kept.Store
+	rs     *Replacements
+	// stood is how many records that something is in force this machine's
+	// last round gave, by re-dealing: when there are more, its keeper is
+	// told.
+	stood map[string]int
+	// out is what brings this machine the others' offers and parcels, where
+	// it is not the rig's hands.
+	out Carrier
+}
+
+// hands is a carrier from hand to hand: each machine by the endpoint the
+// policy gives it. A machine that is not there does not answer.
+type hands map[string]*Replacements
+
+// asked counts the questions for a key that hands carried, by the machine
+// asked.
+var asked sync.Map
+
+func (h hands) Ask(_ context.Context, to Custodian, question []byte) ([]byte, error) {
+	rs, ok := h[to.Endpoint]
+	if !ok {
+		return nil, fmt.Errorf("%s does not answer", to.SigningKeyID)
+	}
+	n, _ := asked.LoadOrStore(rs, new(atomic.Int64))
+	n.(*atomic.Int64).Add(1)
+	return rs.Asked(question)
+}
+
+func (h hands) Parcel(_ context.Context, to Custodian, redealing string) ([]byte, error) {
+	rs, ok := h[to.Endpoint]
+	if !ok {
+		return nil, fmt.Errorf("%s does not answer", to.SigningKeyID)
+	}
+	return rs.Parcel(redealing)
+}
+
+// asking is one machine's use of a carrier in a test. A machine does not ask
+// itself — from hand to hand that would wait on its own round for ever —
+// and whoever it asks is not brought down by what it is asked: either is the
+// test's to say.
+type asking struct {
+	Carrier
+	t  *testing.T
+	me Custodian
+}
+
+func (a asking) held(what string, to Custodian, ask func() ([]byte, error)) (out []byte, err error) {
+	if to.Endpoint == a.me.Endpoint {
+		a.t.Errorf("%s asks itself for %s", a.me.SigningKeyID, what)
+		return nil, errors.New("it asked itself")
+	}
+	defer func() {
+		if p := recover(); p != nil {
+			a.t.Errorf("asked for %s, %s was brought down: %v", what, to.SigningKeyID, p)
+			err = errors.New("it was brought down")
+		}
+	}()
+	return ask()
+}
+
+func (a asking) Ask(ctx context.Context, to Custodian, question []byte) ([]byte, error) {
+	return a.held("a key", to, func() ([]byte, error) { return a.Carrier.Ask(ctx, to, question) })
+}
+
+func (a asking) Parcel(ctx context.Context, to Custodian, redealing string) ([]byte, error) {
+	return a.held("its parcel", to, func() ([]byte, error) { return a.Carrier.Parcel(ctx, to, redealing) })
+}
+
+// handed is a carrier that brings one thing as the parcel of whoever is
+// asked for one.
+type handed struct {
+	hands
+	parcel []byte
+}
+
+func (h handed) Parcel(context.Context, Custodian, string) ([]byte, error) { return h.parcel, nil }
+
+// replacingRig is the rig of the tests of a replacement carried out by the
+// machines themselves: three custodians and a reserve, the sentinel dealing
+// to the policy's custodians, and a standby that does not answer.
+type replacingRig struct {
+	*quorum
+	clock    shared_time.Clock
+	words    *keeperWords
+	machines MachineVerifiers
+	carrier  hands
+}
+
+func newReplacingRig(t *testing.T, reserve int) *replacingRig {
+	t.Helper()
+	x := &replacingRig{quorum: newQuorum(t, 1.5, -2), clock: shared_time.NewSystemClock(), words: &keeperWords{keepers: map[string]*Keeper{}}, carrier: hands{}}
+	x.withReserve(reserve)
+	x.quorum.words = x.words
+	x.holder.set(func(h *holder) { h.fail = errors.New("the standby is not reachable") })
+	var err error
+	x.machines, err = x.pol.MachineVerifiers(simulatedAnchor)
+	must(t, err)
+	return x
+}
+
+// wire makes a machine of the rig one that takes part in re-dealings: a
+// custodian in its place, or a machine of the reserve in the place it is
+// to take. Started again, it is wired again on what it keeps.
+func (x *replacingRig) wire(c *custodian, place uint32, was *replacer) *replacer {
+	x.t.Helper()
+	named, ok := x.pol.machine(string(c.kid))
+	if !ok {
+		x.t.Fatalf("the policy names no machine %s", c.kid)
+	}
+	m := &replacer{c: c, named: named, stood: map[string]int{}, dir: filepath.Join(x.t.TempDir(), "re-dealings")}
+	if was != nil {
+		m.dir = was.dir
+	}
+	var err error
+	m.store, err = kept.Open(m.dir, sharekeys.Sealing{Sealer: c.chip, Provider: tee.ProviderSimulated, Measurement: c.chip.Measurement()})
+	must(x.t, err)
+	cfg := x.keeperConfigOf(c, x.clock)
+	cfg.Machines, cfg.Redealt = x.machines, KeptShares(m.store)
+	if named.Index == 0 {
+		cfg.Place = place
+	}
+	m.keeper, err = NewKeeper(cfg)
+	must(x.t, err)
+	x.words.answer(named.Endpoint, m.keeper)
+	m.rs, err = NewReplacements(Replacing{
+		Policy: x.pol, Machines: x.machines, SigningKeyID: c.kid, SigningKey: crypto.SuitePublicKey{Suite: c.vk.Suite, Bytes: c.vk.PublicKey},
+		Sign: func(msg []byte) ([]byte, error) { return c.signer.Sign(c.kid, keys.PurposeSigningAuthority, msg) },
+		Chip: c.chip, ChipKind: tee.ProviderSimulated, Store: m.store, Share: m.keeper.Share, Sealed: m.keeper.Sealed,
+		Journal: cfg.Journal, Clock: x.clock,
+	})
+	must(x.t, err)
+	x.carrier[named.Endpoint] = m.rs
+	return m
+}
+
+// round is one pass of a machine's keeper and one round of it in a
+// re-dealing: the generations it deals are those its keeper holds. It
+// returns what the round came to.
+func (x *replacingRig) round(m *replacer, r statement.Redealing) replace.Turned {
+	x.t.Helper()
+	tend(x.t, m.keeper)
+	var carrier Carrier = x.carrier
+	if m.out != nil {
+		carrier = m.out
+	}
+	turned, err := m.rs.Round(context.Background(), r, asking{Carrier: carrier, t: x.t, me: m.named}, m.keeper.Held())
+	must(x.t, err)
+	if n := len(turned.Parcel.InForce); n != m.stood[r.ID()] {
+		m.stood[r.ID()] = n
+		m.keeper.Changed()
+	}
+	return turned
+}
+
+// stands says whether a re-dealing stands for a machine with every
+// generation named in force.
+func (x *replacingRig) stands(m *replacer, r statement.Redealing, keyIDs ...string) bool {
+	x.t.Helper()
+	member, err := m.rs.c.member(r)
+	must(x.t, err)
+	if _, err := member.Standing(); err != nil {
+		return false
+	}
+	for _, keyID := range keyIDs {
+		if _, err := member.Certificate(keyID); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// The plan's step 11, by the machines themselves. A custodian is lost; the
+// two that stay and the first machine of the reserve carry the replacement
+// out, each by its own rounds: they ask and offer keys, deal, take, accept,
+// have the re-dealing stand and put every generation in force — every
+// statement carried from hand to hand as its maker made it. Then each
+// keeper names the new sharing; any two of the three new shares give each
+// generation's key, the key the old shares gave; the share of the
+// custodian that was lost fits none of them; the keys of the envelopes that
+// held the shares replaced are destroyed; and whoever was no part of it is
+// shown the new set by the lineage any member gives.
+func TestReplacing_TheMachinesReplaceACustodianThatIsLost(t *testing.T) {
+	x := newReplacingRig(t, 1)
+	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
+	ks := []*Keeper{one.keeper, two.keeper, three.keeper}
+	tend(t, ks...)
+	results := x.sentinel(context.Background())
+	gens := []sentinel.SealRecord{x.next(ks, 1, "weights v1")}
+	tend(t, ks...)
+	gens = append(gens, x.next(ks, 2, "weights v2"))
+	tend(t, ks...)
+	// The keys, as two of the old shares give them; and the share of
+	// custodian three, which is about to be lost.
+	old, lost := map[string][]byte{}, map[string]keyshare.Share{}
+	for _, g := range gens {
+		a, cm, err := one.keeper.Share(g.KeyID)
+		must(t, err)
+		b, _, err := two.keeper.Share(g.KeyID)
+		must(t, err)
+		old[g.KeyID], err = keyshare.Combine([]keyshare.Share{a, b}, cm)
+		must(t, err)
+		lost[g.KeyID], _, err = three.keeper.Share(g.KeyID)
+		must(t, err)
+	}
+
+	// Custodian three is lost: it answers nobody. The policy names the
+	// re-dealing, and the first machine of the reserve is wired in place
+	// three.
+	delete(x.carrier, three.named.Endpoint)
+	r, err := x.pol.Replacement(x.pol.Set(), 3, 1)
+	must(t, err)
+	in := x.wire(x.reserve[0], 3, nil)
+	keyIDs := []string{gens[0].KeyID, gens[1].KeyID}
+
+	// Custodian one has decided, and custodian two has not yet: the
+	// re-dealing stands on the opening of every custodian that deals, and
+	// one alone brings nothing in force.
+	for i := 0; i < 4; i++ {
+		x.round(one, r)
+		x.round(in, r)
+	}
+	if x.stands(one, r) || x.stands(in, r) || kindsOf(one.c)[audit_event.KindCustodySetChanged] != 0 {
+		t.Fatal("the re-dealing stands with one of its two dealers having opened it")
+	}
+	// Custodian two decides, and the three carry it through.
+	members := []*replacer{one, two, in}
+	for rounds := 0; ; rounds++ {
+		if rounds == 20 {
+			t.Fatal("the replacement did not come to stand in 20 rounds")
+		}
+		for _, m := range members {
+			x.round(m, r)
+		}
+		if x.stands(one, r, keyIDs...) && x.stands(two, r, keyIDs...) && x.stands(in, r, keyIDs...) {
+			break
+		}
+	}
+	// A round more, so that every record that the re-dealing stands has
+	// reached every member, and a pass of each keeper on what its log says.
+	for _, m := range members {
+		x.round(m, r)
+	}
+	for _, m := range members {
+		x.round(m, r)
+	}
+
+	// Each keeper names the new sharing of both generations: one sharing
+	// for all three, and not the sentinel's.
+	sharing := map[string]string{}
+	for _, m := range members {
+		w := wordOf(t, m.keeper.Word())
+		if !equalGenerations(heldGenerations(w), 0, 1) || len(w.Faults) != 0 {
+			t.Fatalf("%s after the replacement holds %v, faults %+v", m.c.kid, heldGenerations(w), w.Faults)
+		}
+		for i, g := range gens {
+			if w.Held[i].Sharing == g.Custody.Commitments.ID() {
+				t.Fatalf("%s names the sentinel's sharing of generation %d still", m.c.kid, g.Generation)
+			}
+			if was, ok := sharing[g.KeyID]; ok && was != w.Held[i].Sharing {
+				t.Fatalf("%s names the sharing %s of generation %d; another member names %s", m.c.kid, w.Held[i].Sharing, g.Generation, was)
+			}
+			sharing[g.KeyID] = w.Held[i].Sharing
+		}
+		if w.Index != m.keeper.Index() {
+			t.Fatalf("%s says its word of the place %d", m.c.kid, w.Index)
+		}
+	}
+	if in.keeper.Index() != 3 || len(in.keeper.sets) != 2 {
+		t.Fatalf("the machine that came in: place %d, %d sets in its lineage", in.keeper.Index(), len(in.keeper.sets))
+	}
+	// Any two of the three new shares give each key — the key the old
+	// shares gave — and the share of the custodian that was lost fits none.
+	for _, g := range gens {
+		shares := map[*replacer]keyshare.Share{}
+		var cm keyshare.Commitments
+		for _, m := range members {
+			var err error
+			shares[m], cm, err = m.keeper.Share(g.KeyID)
+			must(t, err)
+			if cm.ID() != sharing[g.KeyID] {
+				t.Fatalf("%s gives a share of the sharing %s of generation %d", m.c.kid, cm.ID(), g.Generation)
+			}
+		}
+		for _, pair := range [][2]*replacer{{one, two}, {one, in}, {two, in}} {
+			key, err := keyshare.Combine([]keyshare.Share{shares[pair[0]], shares[pair[1]]}, cm)
+			must(t, err)
+			if !bytes.Equal(key, old[g.KeyID]) {
+				t.Fatalf("generation %d: the new shares of %s and %s give another key than the old shares gave", g.Generation, pair[0].c.kid, pair[1].c.kid)
+			}
+		}
+		if _, err := keyshare.Combine([]keyshare.Share{shares[one], lost[g.KeyID]}, cm); err == nil {
+			t.Fatalf("generation %d: the share of the custodian that was lost goes with a new one", g.Generation)
+		}
+	}
+	// The custodians that stay have destroyed the key of the envelope of
+	// generation 0: generation 1 went to a later key. Its record names the
+	// re-dealing.
+	for i, m := range []*replacer{one, two} {
+		d := destructions(t, m.c)
+		tag := gens[0].Custody.Custodians[i].EscrowKey
+		if key, ok := x.store(m.c).Lookup(tag); !ok || key.Held() || len(d) == 0 || len(d[len(d)-1].Replaced) == 0 || d[len(d)-1].Replaced[0].Redealing != r.ID() {
+			t.Fatalf("%s: the key of the envelope of generation 0 held still, or destroyed on another ground: %+v", m.c.kid, d)
+		}
+	}
+
+	// Whoever was no part of it is shown the set by the lineage a member
+	// gives, and the new sharing of a generation by its certificate.
+	named := x.pol.Named(x.machines)
+	for _, m := range members {
+		member, err := m.rs.c.member(r)
+		must(t, err)
+		step, err := member.Standing()
+		must(t, err)
+		lineage := replace.Lineage{Schema: replace.LineageSchema, Steps: []replace.Step{step}}
+		set, err := named.Set(lineage)
+		must(t, err)
+		if len(step.Stands) != 3 || len(set) != 3 || set[2].ID != "reserve-1" || set[0].ID != "custodian-1" {
+			t.Fatalf("the lineage %s gives: %d records that it stands, the set %+v", m.c.kid, len(step.Stands), set)
+		}
+		for _, g := range gens {
+			certificate, err := member.Certificate(g.KeyID)
+			must(t, err)
+			cm, err := named.Sharing(lineage, 1, certificate, g.KeyID, g.Custody.Commitments)
+			must(t, err)
+			if cm.ID() != sharing[g.KeyID] {
+				t.Fatalf("the certificate %s gives for generation %d is of the sharing %s", m.c.kid, g.Generation, cm.ID())
+			}
+		}
+	}
+	if known := in.rs.Known(); len(known) != 1 || known[0].ID() != r.ID() {
+		t.Fatalf("the re-dealings the machine that came in knows of: %+v", known)
+	}
+	// Each custodian that deals asked each other member for a key once, in
+	// all those rounds: the machine that came in was asked twice, each
+	// custodian once, and it asked nobody.
+	count := func(m *replacer) int64 {
+		n, ok := asked.Load(m.rs)
+		if !ok {
+			return 0
+		}
+		return n.(*atomic.Int64).Load()
+	}
+	if count(in) != 2 || count(one) != 1 || count(two) != 1 {
+		t.Fatalf("questions for a key: the machine that came in was asked %d times, custodian one %d, custodian two %d", count(in), count(one), count(two))
+	}
+	// A machine has its parcel for whoever asks: its own statements of the
+	// re-dealing. A custodian that dealt has its dealings in it, the machine
+	// that came in none.
+	for _, m := range members {
+		raw, err := m.rs.Parcel(r.ID())
+		must(t, err)
+		var p replace.Parcel
+		if err := json.Unmarshal(raw, &p); err != nil || p.Schema != replace.ParcelSchema || p.Redealing.ID() != r.ID() ||
+			(len(p.Dealings) == 0) != (m == in) || len(p.Acceptances) == 0 || len(p.InForce) == 0 {
+			t.Fatalf("the parcel of %s: %v; %d dealings, %d acceptances, %d records that something is in force", m.c.kid, err, len(p.Dealings), len(p.Acceptances), len(p.InForce))
+		}
+	}
+	// What the re-dealing replaced, it replaces still: the sentinel's
+	// sharing, though another is in force. And of that sharing this machine
+	// has no share left to deal.
+	member, err := one.rs.c.member(r)
+	must(t, err)
+	for _, g := range gens {
+		if cm, ok := member.Sharing(g.KeyID); !ok || cm.ID() != g.Custody.Commitments.ID() {
+			t.Fatalf("the sharing of generation %d that the re-dealing replaces, after it: %v", g.Generation, ok)
+		}
+		if _, err := member.Held(g.KeyID); err == nil || !strings.Contains(err.Error(), "is of the sharing "+sharing[g.KeyID][:12]+", and not of the one the sentinel dealt") {
+			t.Fatalf("the share of generation %d to deal, after the re-dealing put it in force: %v", g.Generation, err)
+		}
+	}
+	_ = results
+}
+
+// replaced carries a replacement through by the rounds of its members,
+// until it stands for each with every generation named in force, and a
+// round more so that each has the others' records and its keeper has read
+// its log.
+func (x *replacingRig) replaced(r statement.Redealing, members []*replacer, keyIDs ...string) {
+	x.t.Helper()
+	for rounds := 0; ; rounds++ {
+		if rounds == 20 {
+			x.t.Fatal("the replacement did not come to stand in 20 rounds")
+		}
+		for _, m := range members {
+			x.round(m, r)
+		}
+		all := true
+		for _, m := range members {
+			all = all && x.stands(m, r, keyIDs...)
+		}
+		if all {
+			break
+		}
+	}
+	for i := 0; i < 2; i++ {
+		for _, m := range members {
+			x.round(m, r)
+		}
+	}
+}
+
+// What the sentinel deals to the set as it was, after the set has changed,
+// the custodians that stay deal anew in the re-dealing that stands: the
+// share of the custodian that was lost is in that dealing too. The machine
+// that came in takes nothing of the sentinel's record — the share of its
+// place is another machine's — and holds the generation by the re-dealing.
+// And a machine that is started again in the middle of a replacement goes
+// on with what it keeps: it asks for the keys again, and nothing is done
+// twice.
+func TestReplacing_AGenerationDealtToTheOldSetIsDealtAnew(t *testing.T) {
+	x := newReplacingRig(t, 1)
+	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
+	ks := []*Keeper{one.keeper, two.keeper, three.keeper}
+	tend(t, ks...)
+	results := x.sentinel(context.Background())
+	gen0 := x.next(ks, 1, "weights v1")
+	tend(t, ks...)
+	delete(x.carrier, three.named.Endpoint)
+	r, err := x.pol.Replacement(x.pol.Set(), 3, 1)
+	must(t, err)
+	in := x.wire(x.reserve[0], 3, nil)
+
+	// The replacement is under way: the two that stay have opened it and
+	// dealt, and the machine that came in has taken a turn. Custodian two is
+	// started again, and so is the machine that came in.
+	x.round(one, r)
+	x.round(two, r)
+	x.round(in, r)
+	two, in = x.wire(two.c, 0, two), x.wire(in.c, 3, in)
+	x.replaced(r, []*replacer{one, two, in}, gen0.KeyID)
+	for _, m := range []*replacer{one, two, in} {
+		if n := kindsOf(m.c)[audit_event.KindCustodyFault]; n != 0 {
+			t.Fatalf("%s recorded %d faults in a replacement that a restart fell into", m.c.kid, n)
+		}
+	}
+
+	// The sentinel deals generation 1 to the policy's custodians still: the
+	// two that stay take it, and the machine that came in takes nothing.
+	gen1 := x.next([]*Keeper{one.keeper, two.keeper, nil}, 2, "weights v2")
+	if gen1.Custody.Custodians[2].EscrowKey == "" {
+		t.Fatal("generation 1 deals no share to place three")
+	}
+	held := kindsOf(in.c)[audit_event.KindKeyShareHeld]
+	x.replaced(r, []*replacer{one, two, in}, gen0.KeyID, gen1.KeyID)
+	sharing := ""
+	for _, m := range []*replacer{one, two, in} {
+		w := wordOf(t, m.keeper.Word())
+		if !equalGenerations(heldGenerations(w), 0, 1) || w.Held[1].Sharing == gen1.Custody.Commitments.ID() || len(w.Faults) != 0 {
+			t.Fatalf("%s after generation 1 was dealt anew: %+v, faults %+v", m.c.kid, w.Held, w.Faults)
+		}
+		if sharing != "" && w.Held[1].Sharing != sharing {
+			t.Fatalf("%s names another new sharing of generation 1 than the member before it", m.c.kid)
+		}
+		sharing = w.Held[1].Sharing
+	}
+	if kindsOf(in.c)[audit_event.KindKeyShareHeld] != held || kindsOf(in.c)[audit_event.KindCustodyFault] != 0 {
+		t.Fatalf("the machine that came in took something of the sentinel's record, or recorded a fault: %v", kindsOf(in.c))
+	}
+	a, cm, err := in.keeper.Share(gen1.KeyID)
+	must(t, err)
+	b, _, err := one.keeper.Share(gen1.KeyID)
+	must(t, err)
+	if _, err := keyshare.Combine([]keyshare.Share{a, b}, cm); err != nil {
+		t.Fatalf("the new shares of generation 1: %v", err)
+	}
+	_ = results
+}
+
+// Two re-dealings of one set: to the first machine of the reserve, and to
+// the second. Custodian one opens the first and deals in it; then both
+// custodians carry the second through, and it stands. What custodian one
+// dealt in the first reaches custodian two late. It names the sharing that
+// both re-dealings replace — the sentinel's — and custodian two, for which
+// the second has put another sharing in force, takes it as what it is and
+// holds nothing against anybody. Neither takes any further part in the
+// first: another re-dealing of the set stands for them.
+func TestReplacing_ALateDealingOfAnotherReDealingOfTheSetIsNobodysFault(t *testing.T) {
+	x := newReplacingRig(t, 2)
+	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
+	ks := []*Keeper{one.keeper, two.keeper, three.keeper}
+	tend(t, ks...)
+	results := x.sentinel(context.Background())
+	gen0 := x.next(ks, 1, "weights v1")
+	tend(t, ks...)
+	delete(x.carrier, three.named.Endpoint)
+	first, err := x.pol.Replacement(x.pol.Set(), 3, 1)
+	must(t, err)
+	second, err := x.pol.Replacement(x.pol.Set(), 3, 2)
+	must(t, err)
+	in1, in2 := x.wire(x.reserve[0], 3, nil), x.wire(x.reserve[1], 3, nil)
+	// Two re-dealings that custodian one keeps and that are none of this
+	// set's: one of the same sets under a policy of another serial, kept
+	// from before; and one under this policy of the set the first would
+	// leave. Neither is another re-dealing of the policy's custodians, and
+	// neither takes a rank among them.
+	stale := first
+	stale.PolicySerial++
+	further, err := x.pol.Replacement(first.To, 2, 2)
+	must(t, err)
+	for _, o := range []statement.Redealing{stale, further} {
+		if _, err := one.store.Of(o); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Custodian one opens the first re-dealing and deals: custodian two and
+	// the first machine of the reserve have each given it a key, and know
+	// of the re-dealing by its question.
+	x.round(one, first)
+	x.round(one, first)
+	if len(two.rs.Known()) != 1 || kindsOf(one.c)[audit_event.KindKeySharesRedealt] == 0 {
+		t.Fatalf("custodian one dealt in the first re-dealing: its log %v; custodian two knows of %d re-dealings", kindsOf(one.c), len(two.rs.Known()))
+	}
+	// The first machine of the reserve is heard from no more, and the
+	// second re-dealing is carried through.
+	delete(x.carrier, in1.named.Endpoint)
+	x.replaced(second, []*replacer{one, two, in2}, gen0.KeyID)
+	if w := wordOf(t, two.keeper.Word()); !equalGenerations(heldGenerations(w), 0) || w.Held[0].Sharing == gen0.Custody.Commitments.ID() {
+		t.Fatalf("custodian two after the second re-dealing: %+v", w.Held)
+	}
+
+	// Custodian two takes its round in the first: what custodian one dealt
+	// there is taken, nobody is at fault, and nothing more comes of it.
+	turned := x.round(two, first)
+	if n := kindsOf(two.c)[audit_event.KindCustodyFault]; n != 0 || !turned.Elsewhere || turned.Stopped {
+		t.Fatalf("custodian two in the first re-dealing, after the second stood: %d faults on its log, elsewhere %v, stopped %v, later %v", n, turned.Elsewhere, turned.Stopped, turned.Later)
+	}
+	late, err := two.rs.c.member(first)
+	must(t, err)
+	if said, err := late.Kept.Said(kept.Dealing); err != nil || len(said) == 0 {
+		t.Fatalf("custodian two keeps %d dealings of the first re-dealing (%v): what custodian one dealt there was not taken", len(said), err)
+	}
+	if turned = x.round(one, first); !turned.Elsewhere || kindsOf(one.c)[audit_event.KindCustodyFault] != 0 {
+		t.Fatalf("custodian one in the first re-dealing, after the second stood: elsewhere %v, its log %v", turned.Elsewhere, kindsOf(one.c))
+	}
+	if x.stands(two, first) || x.stands(one, first) {
+		t.Fatal("the first re-dealing stands beside the second")
+	}
+	// Each keeps the two of the set, and the one that stands has the other
+	// beside it — and neither of the two that are none of this set's.
+	for _, m := range []*replacer{one, two} {
+		member, err := m.rs.c.member(second)
+		must(t, err)
+		if len(member.Others) != 1 || member.Others[0].Redealing().ID() != first.ID() {
+			t.Fatalf("%s: %d other re-dealings of the set beside the second", m.c.kid, len(member.Others))
+		}
+	}
+	_ = results
+}
+
+// What a machine takes no part in, and what it does not answer: a
+// re-dealing under another policy, a renewal, one of a set that an earlier
+// re-dealing left, one the policy does not let the set make, one that deals
+// to a set this machine is not of, a second one to the machine at one rank;
+// a question that names no re-dealing, one that is not its asker's; a
+// parcel that is none, and one that would begin something. Of none of them
+// does it keep anything. And what Replacements is not made of.
+func TestReplacing_WhatAMachineTakesNoPartIn(t *testing.T) {
+	x := newReplacingRig(t, 2)
+	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
+	in := x.wire(x.reserve[0], 3, nil)
+	r, err := x.pol.Replacement(x.pol.Set(), 3, 1)
+	must(t, err)
+	if _, _, err := one.rs.c.seat(r); err != nil {
+		t.Fatalf("a custodian that stays is a member of the replacement of another: %v", err)
+	}
+	keeps := func(m *replacer) int {
+		t.Helper()
+		all, err := m.store.Redealings()
+		must(t, err)
+		return len(all)
+	}
+	change := func(with func(r *statement.Redealing)) statement.Redealing {
+		c := r
+		c.From, c.To = append(c.From[:0:0], r.From...), append(c.To[:0:0], r.To...)
+		with(&c)
+		return c
+	}
+	after, err := x.pol.Replacement(r.To, 2, 2)
+	must(t, err)
+	for name, c := range map[string]struct {
+		of   *replacer
+		r    statement.Redealing
+		want string
+	}{
+		"under another policy":                              {one, change(func(r *statement.Redealing) { r.PolicySerial++ }), "it is under policy serial 8"},
+		"under a policy of another digest":                  {one, change(func(r *statement.Redealing) { r.PolicySHA256 = "00" + r.PolicySHA256[2:] }), "this machine carries out serial 7"},
+		"a renewal":                                         {one, change(func(r *statement.Redealing) { r.To, r.Rank = r.From, 0 }), "nothing here takes part in a renewal"},
+		"of the set an earlier re-dealing left":             {one, after, "it deals anew the shares of another set than the custodians the policy names"},
+		"another machine than the reserve has at that rank": {one, change(func(r *statement.Redealing) { r.To[2].ID = "reserve-2" }), "reserve-2 comes in at rank 1, and is not the machine the policy's reserve has there"},
+		"a rank the reserve has not":                        {one, change(func(r *statement.Redealing) { r.Rank = 3 }), "comes in at rank 3"},
+		"a machine the policy does not name":                {one, change(func(r *statement.Redealing) { r.To[2].ID = "another-machine" }), "another-machine comes in at rank 1"},
+		"no re-dealing at all":                              {one, statement.Redealing{}, "names the policy it is under"},
+		"a set this machine is not of":                      {x.wire(x.reserve[1], 3, nil), r, "the set it deals to has no reserve-2"},
+		"the place of the custodian it replaces":            {three, r, "the set it deals to has no custodian-3"},
+	} {
+		// By its own round, which is how a machine begins: nothing is kept of
+		// what it takes no part in.
+		_, err := c.of.rs.Round(context.Background(), c.r, x.carrier, nil)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", name, err, c.want)
+		}
+		if name != "no re-dealing at all" && !errors.Is(err, ErrNoMember) {
+			t.Errorf("%s: %v is not ErrNoMember", name, err)
+		}
+		if n := keeps(c.of); n != 0 {
+			t.Errorf("%s: the machine keeps %d re-dealings after it", name, n)
+		}
+	}
+	// A machine that signs under another key than the one the policy names
+	// for it, and one with no verifier of its own TEE.
+	wrong := one.rs.c
+	wrong.SigningKey = crypto.SuitePublicKey{Suite: two.c.vk.Suite, Bytes: two.c.vk.PublicKey}
+	if _, err := wrong.member(r); err == nil || !strings.Contains(err.Error(), "names another signing key for custodian-1") {
+		t.Errorf("a machine that signs under another key: %v", err)
+	}
+	wrong = one.rs.c
+	wrong.Machines = MachineVerifiers{}
+	if _, err := wrong.member(r); err == nil || !strings.Contains(err.Error(), "no verifier for the TEE of custodian-1") {
+		t.Errorf("a machine with no verifier of its TEE: %v", err)
+	}
+
+	// Asking a machine for its parcel makes nothing and keeps nothing: of a
+	// re-dealing it has taken no round in, it has none.
+	parcelOf := func(m *replacer, redealing string) (err error) {
+		defer func() {
+			if p := recover(); p != nil {
+				err = fmt.Errorf("it brought the machine down: %v", p)
+			}
+		}()
+		_, err = m.rs.Parcel(redealing)
+		return err
+	}
+	if err := parcelOf(in, r.ID()); !errors.Is(err, ErrNoParcel) {
+		t.Fatalf("the parcel of a machine that has begun nothing in the re-dealing: %v", err)
+	}
+
+	// Questions. What is no question, and what is not its asker's, is not
+	// answered, and nothing is kept of the re-dealing it names.
+	member, err := one.rs.c.member(r)
+	must(t, err)
+	number := bytes.Repeat([]byte{7}, statement.NumberSize)
+	question, err := member.Ask(3, number)
+	must(t, err)
+	// The question to the machine that comes in is no question to custodian
+	// two.
+	wantErr(t, "a question to another machine", second2(two.rs.Asked(question)), "the question is to reserve-1; this machine is custodian-2")
+	wantErr(t, "what is no question", second2(in.rs.Asked([]byte("{"))), "")
+	// A machine with no verifier for the TEE of the custodian that asks
+	// answers nothing: the question could be anybody's.
+	blind := in.rs.c
+	blind.Machines = MachineVerifiers{"reserve-1": x.machines["reserve-1"], "custodian-2": x.machines["custodian-2"], "custodian-3": x.machines["custodian-3"]}
+	unseeing, err := NewReplacements(blind)
+	must(t, err)
+	wantErr(t, "a question of a custodian whose TEE this machine cannot verify", second2(unseeing.Asked(question)), "no verifier for the TEE of the custodian in place 1, which asks")
+	// A question of custodian two's place under custodian one's key is not
+	// custodian two's.
+	forged, err := statement.SignQuestion(statement.Question{PolicySerial: r.PolicySerial, PolicySHA256: r.PolicySHA256, From: "custodian-2",
+		SigningKey: statement.KeyDigest(one.rs.c.SigningKey), Place: 2, To: "reserve-1", About: statement.AboutOffer, Redealing: &r, Number: number, At: x.clock.Now().UTC()},
+		one.rs.c.SigningKey, one.rs.c.Sign)
+	must(t, err)
+	raw, err := statement.EncodeQuestion(forged)
+	must(t, err)
+	if _, err := in.rs.Asked(raw); err == nil {
+		t.Error("a question under another custodian's key was answered")
+	}
+	// A question that names no re-dealing.
+	bare, err := statement.SignQuestion(statement.Question{PolicySerial: r.PolicySerial, PolicySHA256: r.PolicySHA256, From: "custodian-1",
+		SigningKey: statement.KeyDigest(one.rs.c.SigningKey), Place: 1, To: "reserve-1", About: statement.AboutHere, Number: number, At: x.clock.Now().UTC()},
+		one.rs.c.SigningKey, one.rs.c.Sign)
+	must(t, err)
+	raw, err = statement.EncodeQuestion(bare)
+	must(t, err)
+	wantErr(t, "a question that names no re-dealing", second2(in.rs.Asked(raw)), "the question names no re-dealing")
+	if keeps(in) != 0 || keeps(two) != 0 || len(in.rs.Known()) != 0 {
+		t.Fatalf("asked for its parcel, and asked questions that are nobody's: the machine that is to come in keeps %d re-dealings and knows of %d, custodian two keeps %d",
+			keeps(in), len(in.rs.Known()), keeps(two))
+	}
+	// The good one: custodian one asks the machine that comes in, and is
+	// answered. From here on that machine keeps the re-dealing.
+	if _, err := in.rs.Asked(question); err != nil {
+		t.Fatalf("a custodian that deals asks the machine that comes in for a key: %v", err)
+	}
+	if keeps(in) != 1 {
+		t.Fatalf("the machine that comes in keeps %d re-dealings after a question that is its asker's", keeps(in))
+	}
+
+	// A rank of the reserve names one machine, and it comes into one place.
+	// The first machine of the reserve keeps the re-dealing that has it take
+	// place three; the one that would have it take place two — custodian
+	// three asks it for a key in that one, and the question is custodian
+	// three's — it takes no part in, by question or by a round of its own.
+	elsewhere, err := x.pol.Replacement(x.pol.Set(), 2, 1)
+	must(t, err)
+	asker, err := three.rs.c.member(elsewhere)
+	must(t, err)
+	rival, err := asker.Ask(2, number)
+	must(t, err)
+	_, err = in.rs.Asked(rival)
+	if !errors.Is(err, ErrNoMember) || !strings.Contains(err.Error(), "another re-dealing of the set to the machine at rank 1 of the reserve") {
+		t.Fatalf("a question for a key in a second re-dealing to the machine at one rank: %v", err)
+	}
+	if _, err := in.rs.Round(context.Background(), elsewhere, x.carrier, nil); !errors.Is(err, ErrNoMember) {
+		t.Fatalf("a round in a second re-dealing to the machine at one rank: %v", err)
+	}
+	if keeps(in) != 1 || len(in.rs.Known()) != 1 {
+		t.Fatalf("the first machine of the reserve keeps %d re-dealings and knows of %d", keeps(in), len(in.rs.Known()))
+	}
+
+	// It has answered a question and taken no round: it has no parcel yet.
+	// Started again, it knows of no re-dealing and keeps this one.
+	if err := parcelOf(in, r.ID()); !errors.Is(err, ErrNoParcel) {
+		t.Fatalf("the parcel of a machine that has taken no round: %v", err)
+	}
+	again := x.wire(in.c, 3, in)
+	if len(again.rs.Known()) != 0 || keeps(again) != 1 {
+		t.Fatalf("a machine that was started again knows of %d re-dealings and keeps %d", len(again.rs.Known()), keeps(again))
+	}
+
+	// What Replacements is not made of. A machine is not brought down by
+	// what it is not made of either.
+	made := func(c Replacing) (err error) {
+		defer func() {
+			if p := recover(); p != nil {
+				err = fmt.Errorf("it brought the machine down: %v", p)
+			}
+		}()
+		_, err = NewReplacements(c)
+		return err
+	}
+	good := one.rs.c
+	for name, c := range map[string]struct {
+		with func(c *Replacing)
+		want string
+	}{
+		"no store of re-dealings":       {func(c *Replacing) { c.Store = nil }, "a member of a re-dealing needs where it keeps re-dealings"},
+		"no signing key":                {func(c *Replacing) { c.Sign = nil }, "a member of a re-dealing needs where it keeps re-dealings"},
+		"no TEE":                        {func(c *Replacing) { c.Chip = nil }, "a member of a re-dealing needs where it keeps re-dealings"},
+		"no kind of TEE":                {func(c *Replacing) { c.ChipKind = "" }, "a member of a re-dealing needs where it keeps re-dealings"},
+		"no audit log":                  {func(c *Replacing) { c.Journal = nil }, "a member of a re-dealing needs where it keeps re-dealings"},
+		"no clock":                      {func(c *Replacing) { c.Clock = nil }, "a member of a re-dealing needs where it keeps re-dealings"},
+		"no share of its keeper's":      {func(c *Replacing) { c.Share = nil }, "a member of a re-dealing needs its keeper"},
+		"no record of the sentinel's":   {func(c *Replacing) { c.Sealed = nil }, "a member of a re-dealing needs its keeper"},
+		"a machine the policy does not": {func(c *Replacing) { c.SigningKeyID = "another-machine" }, "names no machine another-machine"},
+		"a policy with no custodians":   {func(c *Replacing) { c.Policy.Custody = nil }, "names no custodians"},
+	} {
+		of := good
+		c.with(&of)
+		if err := made(of); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", name, err, c.want)
+		}
+	}
+	// Made with no source of its own, a machine draws what it deals from the
+	// system's.
+	sourceless := good
+	sourceless.Rand = nil
+	if rs, err := NewReplacements(sourceless); err != nil || rs.c.Rand == nil {
+		t.Fatalf("what a machine is made of: %v; it draws from nothing: %v", err, rs != nil && rs.c.Rand == nil)
+	}
+}
+
+// second2 is the error of a call that returns bytes.
+func second2(_ []byte, err error) error { return err }
+
+// A member that does not answer delays a replacement and loses nothing of
+// it: a round says what did not get through, and the next one brings it
+// again. The replacement stands when the member answers.
+func TestReplacing_AMemberThatDoesNotAnswerDelaysAndLosesNothing(t *testing.T) {
+	x := newReplacingRig(t, 1)
+	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
+	ks := []*Keeper{one.keeper, two.keeper, three.keeper}
+	tend(t, ks...)
+	results := x.sentinel(context.Background())
+	gen0 := x.next(ks, 1, "weights v1")
+	tend(t, ks...)
+	delete(x.carrier, three.named.Endpoint)
+	r, err := x.pol.Replacement(x.pol.Set(), 3, 1)
+	must(t, err)
+	in := x.wire(x.reserve[0], 3, nil)
+
+	// The machine that is to come in does not answer yet.
+	delete(x.carrier, in.named.Endpoint)
+	turned := x.round(one, r)
+	said := fmt.Sprint(turned.Later)
+	// What was not heard is said, and what the turn could not do for it: the
+	// re-dealing is opened with an offer of every member.
+	if !strings.Contains(said, "ask reserve-1 for a key: reserve-1 does not answer") || !strings.Contains(said, "ask reserve-1 for its parcel: reserve-1 does not answer") ||
+		!strings.Contains(said, "open the re-dealing: ") || len(turned.Parcel.Dealings) != 0 || turned.Stopped || turned.Elsewhere {
+		t.Fatalf("a round with a member that does not answer: later %v, %d dealings in its parcel", turned.Later, len(turned.Parcel.Dealings))
+	}
+	x.round(two, r)
+	x.round(one, r)
+	if x.stands(one, r) || kindsOf(one.c)[audit_event.KindKeySharesRedealt] != 0 {
+		t.Fatal("something was dealt, or stands, with a member that gave no key")
+	}
+	// It answers, and the replacement goes through.
+	x.carrier[in.named.Endpoint] = in.rs
+	x.replaced(r, []*replacer{one, two, in}, gen0.KeyID)
+	if w := wordOf(t, in.keeper.Word()); !equalGenerations(heldGenerations(w), 0) {
+		t.Fatalf("the machine that came in holds %v", heldGenerations(w))
+	}
+	_ = results
+}
+
+// What a member gives for its parcel is held to nothing by itself. What is
+// no parcel, a parcel of another schema or of another re-dealing, is not
+// taken. A statement says of itself what place its maker has, before it is
+// held to anything: one that names a place the set has not — none, or one
+// past its last — is nobody's. The round says so of each, the machine is
+// not brought down, nothing is on its log, and the replacement goes
+// through.
+func TestReplacing_WhatIsGivenForAParcelAndIsNobodysIsNotTaken(t *testing.T) {
+	x := newReplacingRig(t, 1)
+	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
+	ks := []*Keeper{one.keeper, two.keeper, three.keeper}
+	tend(t, ks...)
+	results := x.sentinel(context.Background())
+	gen0 := x.next(ks, 1, "weights v1")
+	tend(t, ks...)
+	delete(x.carrier, three.named.Endpoint)
+	r, err := x.pol.Replacement(x.pol.Set(), 3, 1)
+	must(t, err)
+	in := x.wire(x.reserve[0], 3, nil)
+	encoded := func(p replace.Parcel) []byte {
+		raw, err := json.Marshal(p)
+		must(t, err)
+		return raw
+	}
+	elsewhere, err := x.pol.Replacement(x.pol.Set(), 2, 1)
+	must(t, err)
+	for name, c := range map[string]struct {
+		parcel []byte
+		want   string
+	}{
+		"what is no parcel":              {[]byte("{"), "a parcel that does not decode"},
+		"a parcel of another schema":     {encoded(replace.Parcel{Schema: "vault-genome/custody-parcel/v0", Redealing: r}), "a parcel of schema"},
+		"a parcel of another re-dealing": {encoded(replace.Parcel{Schema: replace.ParcelSchema, Redealing: elsewhere}), "the parcel is of another re-dealing than this one"},
+	} {
+		in.out = handed{x.carrier, c.parcel}
+		turned := x.round(in, r)
+		if said := fmt.Sprint(turned.Later); strings.Count(said, "the parcel of custodian-") != 2 || strings.Count(said, c.want) != 2 {
+			t.Fatalf("%s, given for the parcel of each of the two others: later %v", name, turned.Later)
+		}
+	}
+	in.out = nil
+
+	// Custodian one opens the re-dealing. Then the two others are each
+	// given, for a parcel, statements of places the set has not.
+	x.round(one, r)
+	places := []uint32{0, 4, 1 << 31}
+	parcel := replace.Parcel{Schema: replace.ParcelSchema, Redealing: r}
+	for _, place := range places {
+		head := []byte(fmt.Sprintf(`{"place":%d}`, place))
+		parcel.Dealings = append(parcel.Dealings, head)
+		parcel.Acceptances = append(parcel.Acceptances, head)
+		parcel.InForce = append(parcel.InForce, head)
+		parcel.Charges = append(parcel.Charges, replace.Charge{Accusation: head, Dealing: head})
+	}
+	for _, m := range []*replacer{two, in} {
+		m.out = handed{x.carrier, encoded(parcel)}
+		turned := func() replace.Turned {
+			defer func() {
+				if p := recover(); p != nil {
+					t.Fatalf("statements of places the set has not brought %s down: %v", m.c.kid, p)
+				}
+			}()
+			return x.round(m, r)
+		}()
+		m.out = nil
+		// Each of the two others gave it, and each statement in it is said.
+		want := 2 * 4 * len(places)
+		if n := strings.Count(fmt.Sprint(turned.Later), "where no other"); n != want || turned.Stopped || kindsOf(m.c)[audit_event.KindCustodyFault] != 0 {
+			t.Fatalf("%s, given %d statements of places the set has not: %d said to be nobody's, stopped %v, its log %v; later %v",
+				m.c.kid, want, n, turned.Stopped, kindsOf(m.c), turned.Later)
+		}
+	}
+	x.replaced(r, []*replacer{one, two, in}, gen0.KeyID)
+	_ = results
+}

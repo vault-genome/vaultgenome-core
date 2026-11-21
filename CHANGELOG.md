@@ -400,6 +400,44 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **A machine carries a replacement out by its own rounds** (ADR 0042,
+  decision 8; step 11; `internal/vault/failover`). What one machine
+  does in a re-dealing was acts of a package, given their parts by the
+  tests. `Replacing` now gives a machine those parts from what it has:
+  the policy (the re-dealing is one the policy lets its own custodians
+  make — the machine the reserve has at that rank, into one place —, to
+  a set the machine is of; nothing takes part in a renewal), the signing
+  key and the chip the policy names for each member, its own store of
+  re-dealings (the other re-dealings of the same set, at most one of
+  which stands), and its keeper (`Keeper.Share`, and `Keeper.Sealed` in
+  place of `Keeper.Sharing`). `Replacements` carries a re-dealing out
+  round by round over a `Carrier`: a custodian that deals asks each
+  member for a key, once; the machine fetches every other member's
+  parcel and takes it, each statement as its maker's or not at all; and
+  it takes its turn. Its own parcel is there for whoever asks. A member
+  that does not answer delays a replacement and loses nothing of it,
+  and a machine started again in the middle goes on with what it keeps.
+  In the tests three machines replace a lost custodian this way, from
+  hand to hand: the new shares give the key the old ones gave, the
+  share of the lost custodian fits none of them, the keys of the
+  replaced shares' envelopes are destroyed, a generation the sentinel
+  deals to the old set afterwards is dealt anew, and the lineage any
+  member gives shows the new set to whoever holds the policy. Three
+  things hold for whatever reaches a machine. Nothing is kept on what
+  is under no signature: a machine comes to keep a re-dealing by its
+  own first round or by the question of a custodian that deals in it,
+  held to that custodian's key first, and nothing that arrives waits to
+  be looked at later. A rank of the reserve names one machine, which
+  comes into one place: a machine takes part in one re-dealing of the
+  set to it. And a statement that says of itself that it is of a place
+  the set has not is nobody's, and brings nothing down. A re-dealing of
+  a set that an earlier one left is not carried out yet: a member
+  records a dealer wrong whose dealing names another sharing than the
+  one replaced, and of such a set that sharing is not the same for
+  every member at every moment — the custodians that deal are to say
+  what they hold, in their openings, before anything is dealt. Until
+  then a second custodian lost under one policy is not replaced.
+  Fifty-seven rules of the code have each a break that a test catches.
 - **The machine that came in has a keeper, and a keeper gives its share
   of the sharing in force** (ADR 0042, decisions 8 and 9; step 11;
   `internal/vault/failover`). A keeper was of a custodian the policy
@@ -419,10 +457,9 @@ given release can still open.
   its share of a generation in the sharing in force, with the
   commitments of that sharing (`Keeper.Share`) — the share a re-dealing
   made, or the sentinel's, opened from its envelope and held to the
-  seal record —, the generations it holds (`Keeper.Held`), and the
-  commitments of the sharing in force of a generation whether it holds
-  a share of it or not (`Keeper.Sharing`). Twenty-seven rules of the
-  code have each a break that a test catches.
+  seal record —, and the generations it holds (`Keeper.Held`).
+  Twenty-seven rules of the code have each a break that a test
+  catches.
 - **The policy's side of a set in force, and a keeper's way to its
   custodian's store of re-dealings** (ADR 0042, decisions 8 and 9; step
   11; `internal/vault/failover`). A lineage is held to the operator's
@@ -432,11 +469,10 @@ given release can still open.
   held to in whatever place a set gives it — that machine's own signing
   key and its own chip (`Policy.Named`, with `Policy.MachineVerifiers`
   for the custodians and the reserve alike); the custodians of a set as
-  the policy names each machine (`Policy.InForce`); and the re-dealings
+  the policy names each machine (`Policy.InForce`); and the re-dealing
   it lets a set make — the machine the reserve has at a rank into one
-  place (`Policy.Replacement`), or the same set again
-  (`Policy.Renewal`). A machine the policy does not name is held to
-  nothing, whatever verifier is given under its name. `KeptShares` is
+  place (`Policy.Replacement`). A machine the policy does not name is
+  held to nothing, whatever verifier is given under its name. `KeptShares` is
   the keeper's `RedealtShares` over the store of re-dealings: the share
   of a genome key in the re-dealing with that ID, opened with its
   commitments, or destroyed there once; a share that is destroyed

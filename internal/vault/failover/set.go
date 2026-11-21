@@ -22,7 +22,9 @@ import (
 // policy: the set in force is then the policy's custodians and every
 // re-dealing that has come to stand since (replace.Lineage). What is here
 // is the policy's side of that — the machines it names, what the statements
-// of each are held to, and the re-dealings it lets a set make.
+// of each are held to, and the re-dealing it lets a set make: a
+// replacement. A renewal, by which a set would deal its shares anew to
+// itself, it names none: nothing here starts one or takes part in one.
 
 // MachineVerifiers are the verifiers of the TEEs of every machine a policy
 // names — its custodians and the machines of its reserve — by signing key
@@ -161,12 +163,5 @@ func (p Policy) Replacement(from []statement.Seat, lost, rank uint32) (statement
 	to := slices.Clone(from)
 	to[lost-1] = statement.Seat{Place: lost, ID: p.Custody.Reserve[rank-1].SigningKeyID}
 	r := statement.Redealing{PolicySerial: p.Serial, PolicySHA256: hex.EncodeToString(p.Digest()), From: slices.Clone(from), To: to, Rank: rank}
-	return r, r.Validate()
-}
-
-// Renewal names the re-dealing by which a set deals its shares anew to
-// itself.
-func (p Policy) Renewal(set []statement.Seat) (statement.Redealing, error) {
-	r := statement.Redealing{PolicySerial: p.Serial, PolicySHA256: hex.EncodeToString(p.Digest()), From: slices.Clone(set), To: slices.Clone(set)}
 	return r, r.Validate()
 }

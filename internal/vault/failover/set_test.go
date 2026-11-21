@@ -56,8 +56,8 @@ func (q *quorum) withReserve(n int) {
 // The policy's side of a set in force: the set it names, the machines a
 // lineage is held to — its custodians and its reserve, each to its own
 // signing key and its own chip, in whatever place a set gives it — and the
-// re-dealings it lets a set make: the next machine of the reserve into one
-// place, or the same set again.
+// re-dealing it lets a set make: the machine the reserve has at a rank into
+// one place.
 func TestPolicy_NamesTheMachinesASetInForceIsHeldTo(t *testing.T) {
 	q := newQuorum(t, 1.5, -2)
 	q.withReserve(2)
@@ -139,12 +139,6 @@ func TestPolicy_NamesTheMachinesASetInForceIsHeldTo(t *testing.T) {
 			t.Errorf("%s: %v, want %q", name, err, c.want)
 		}
 	}
-	renewal, err := p.Renewal(r.To)
-	must(t, err)
-	if renewal.Rank != 0 || len(renewal.From) != 3 || renewal.From[1].ID != "reserve-1" || renewal.To[1] != renewal.From[1] || renewal.ID() == r.ID() {
-		t.Fatalf("the renewal of the set: %+v", renewal)
-	}
-
 	// The custodians of a set, as the policy names each machine.
 	in, err := p.InForce(r.To)
 	must(t, err)

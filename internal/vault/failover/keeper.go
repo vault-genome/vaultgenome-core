@@ -1626,14 +1626,14 @@ func (k *Keeper) holds(keyID string) (string, bool) {
 // re-dealing made, where one put the generation in force; the share the
 // sentinel dealt, opened from its envelope and held to the seal record,
 // otherwise. It is what a custodian that stays deals when its set is dealt
-// anew, and what the sharing dealt anew is known by (replace.Member's Held
-// and Sharing). A share its word would not name, Share does not give: of a
+// anew, while that sharing is the one the re-dealing replaces
+// (Replacing). A share its word would not name, Share does not give: of a
 // generation it holds nothing of, one whose envelope's key is destroyed,
 // or one whose share is not where the re-dealing is kept. The record the
 // sentinel's share is held to is one the last pass trusted.
 //
-// Share and Held read what a pass writes: the caller does not have them
-// run while a pass does.
+// Share, Held and Sealed read what a pass writes: the caller does not have
+// them run while a pass does.
 func (k *Keeper) Share(keyID string) (keyshare.Share, keyshare.Commitments, error) {
 	if r, ok := k.redealt[keyID]; ok {
 		if k.cfg.Redealt == nil {
@@ -1668,17 +1668,12 @@ func (k *Keeper) Share(keyID string) (keyshare.Share, keyshare.Commitments, erro
 	return keyshare.Share{}, nil, fmt.Errorf("failover: this custodian's copy of the outbox has no record of the sentinel's for %s that its last pass trusted", keyID)
 }
 
-// Sharing gives the commitments of the sharing in force of a generation,
-// whether this custodian holds a share of it or not: those of the sharing a
-// re-dealing put in force for it, as they are kept with its share; or
-// those of the sentinel's record that its last pass trusted. It is what the
-// shares this machine is dealt in a re-dealing are held to
-// (replace.Member's Sharing).
-func (k *Keeper) Sharing(keyID string) (keyshare.Commitments, bool) {
-	if _, ok := k.redealt[keyID]; ok {
-		_, kept, err := k.Share(keyID)
-		return kept, err == nil
-	}
+// Sealed gives the commitments of the sharing the sentinel dealt of a
+// generation, whether this custodian holds a share of it or not: those of
+// the sentinel's record that its last pass trusted. It is what a re-dealing
+// of the policy's own custodians replaces, whatever has come in force
+// since.
+func (k *Keeper) Sealed(keyID string) (keyshare.Commitments, bool) {
 	for _, rec := range k.chain {
 		if rec.KeyID == keyID {
 			return rec.Custody.Commitments, true
