@@ -236,6 +236,52 @@ func (s *Store) Redealings() ([]statement.Redealing, error) {
 	return out, nil
 }
 
+// lineageFile is where a store keeps the lineage its machine was shown, and
+// MaxLineageBytes bounds it: the re-dealings by which a set came to be, each
+// with the acceptances of its openings and the records that it stands.
+const (
+	lineageFile     = "lineage.json"
+	MaxLineageBytes = 16 << 20
+)
+
+// PutLineage keeps the lineage the machine was shown, as it came, in place
+// of the one it kept before.
+//
+// A machine that comes into a set is shown how that set came to be, and
+// holds what it is shown to the operator's policy (replace.Named). It is
+// asked for it in its turn — by the sentinel, by the standby, by the next
+// machine that comes in — and when the custodians that were there from the
+// first are gone, nobody else has the beginning of it. So it keeps it where
+// a restart finds it. The caller has held it to the policy, and keeps none
+// that shows less than the one kept.
+func (s *Store) PutLineage(raw []byte) error {
+	if len(raw) == 0 || len(raw) > MaxLineageBytes {
+		return fmt.Errorf("kept: a lineage of %d bytes; one is 1 to %d", len(raw), MaxLineageBytes)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := sharekeys.WriteFile(s.dir, lineageFile, raw, false); err != nil {
+		return fmt.Errorf("kept: %w", err)
+	}
+	return nil
+}
+
+// Lineage returns the lineage the store keeps, as it was shown: none when
+// the machine was shown none. Whoever is given it holds it to the policy
+// again: nothing is taken on the store's word.
+func (s *Store) Lineage() ([]byte, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	raw, err := readBounded(filepath.Join(s.dir, lineageFile), MaxLineageBytes)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("kept: %w", err)
+	}
+	return raw, nil
+}
+
 // Redealing is what the machine keeps of one re-dealing.
 type Redealing struct {
 	s   *Store

@@ -400,6 +400,18 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **The store of re-dealings keeps the lineage a machine was shown**
+  (ADR 0042, decision 9; step 11; `internal/vault/redeal/kept`). A
+  machine that comes into a set is shown how that set came to be, and is
+  asked for it in its turn — by the sentinel, by the standby, by the next
+  machine that comes in. When the custodians that were there from the
+  first are gone, nobody else has the beginning of it. `Store.PutLineage`
+  keeps what the machine was shown, as it came, in place of the one kept
+  before, where a restart finds it; `Store.Lineage` gives it back, or
+  none. A lineage is of 1 to `MaxLineageBytes` bytes, and what the store
+  cannot read of it is said and is not "none". Nothing shows a machine a
+  lineage yet. Seven rules of the code have each a break that a test
+  catches.
 - **A round does not hold the machine while it waits for another**
   (ADR 0042, decision 8; step 11; `internal/vault/failover`). A round
   of a machine in a re-dealing made its questions, asked each member

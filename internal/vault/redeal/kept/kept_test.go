@@ -885,3 +885,65 @@ func swap2(t *testing.T, into, from []byte, field string) []byte {
 	t.Helper()
 	return []byte(swap(t, into, from, field))
 }
+
+// A machine that came into a set keeps the lineage it was shown, as it
+// came: a restart finds it, a later one takes its place, and the store
+// that was shown none has none. It lies beside the re-dealings and is none
+// of them.
+func TestStore_KeepsTheLineageItsMachineWasShown(t *testing.T) {
+	h := newHost(t)
+	s := h.open()
+	got, err := s.Lineage()
+	require.NoError(t, err)
+	require.Nil(t, got, "a machine that was shown no lineage keeps none")
+
+	first := []byte(`{"schema":"vault-genome/custody-lineage/v1","steps":[{"redealing":"one"}]}`)
+	require.NoError(t, s.PutLineage(first))
+	got, err = h.open().Lineage()
+	require.NoError(t, err)
+	require.Equal(t, first, got, "as it came, after a restart")
+	longer := []byte(`{"schema":"vault-genome/custody-lineage/v1","steps":[{"redealing":"one"},{"redealing":"two"}]}`)
+	require.NoError(t, s.PutLineage(longer))
+	got, err = s.Lineage()
+	require.NoError(t, err)
+	require.Equal(t, longer, got, "the one shown later, in place of the one before")
+	info, err := os.Stat(filepath.Join(h.dir, "lineage.json"))
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	all, err := s.Redealings()
+	require.NoError(t, err)
+	require.Empty(t, all, "a lineage is no re-dealing of the store's")
+
+	// What is no lineage to keep: nothing, and more than one may be.
+	require.ErrorContains(t, s.PutLineage(nil), "a lineage of 0 bytes")
+	require.ErrorContains(t, s.PutLineage(make([]byte, MaxLineageBytes+1)), "one is 1 to 16777216")
+	require.NoError(t, s.PutLineage(bytes.Repeat([]byte{'x'}, MaxLineageBytes)))
+	got, err = s.Lineage()
+	require.NoError(t, err)
+	require.Len(t, got, MaxLineageBytes)
+	require.NoError(t, s.PutLineage(longer))
+
+	// What the store cannot read is said, and is not "none": a file where
+	// the lineage lies that is larger than one may be, what is no file, and
+	// a store that is closed.
+	path := filepath.Join(h.dir, "lineage.json")
+	require.NoError(t, os.WriteFile(path, make([]byte, MaxLineageBytes+1), 0o600))
+	_, err = s.Lineage()
+	require.ErrorContains(t, err, "lineage.json is 16777217 bytes, over 16777216")
+	require.NoError(t, os.Remove(path))
+	require.NoError(t, os.Mkdir(path, 0o700))
+	_, err = s.Lineage()
+	require.ErrorContains(t, err, "lineage.json is not a regular file")
+	require.ErrorContains(t, s.PutLineage(longer), "kept: ")
+	require.NoError(t, os.Remove(path))
+	if os.Geteuid() != 0 {
+		require.NoError(t, os.Chmod(h.dir, 0o500))
+		t.Cleanup(func() { _ = os.Chmod(h.dir, 0o700) })
+		require.ErrorContains(t, s.PutLineage(longer), "kept: ")
+		require.NoError(t, os.Chmod(h.dir, 0o700))
+	}
+	require.NoError(t, s.PutLineage(longer))
+	got, err = s.Lineage()
+	require.NoError(t, err)
+	require.Equal(t, longer, got)
+}
