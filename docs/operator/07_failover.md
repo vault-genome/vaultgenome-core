@@ -464,11 +464,17 @@ releases its own share, and the standby assembles the key inside its TEE.
   answers the other machines of the policy — `POST /v1/custody/offer`, a
   question for a key; `GET /v1/custody/parcel` and
   `/v1/custody/parcel/statement`, what its parcel of a re-dealing holds
-  and each statement of it — and the sentinel, `GET /v1/custody/lineage`:
-  how its set came to be. Each of these is under its maker's signature
-  and its chip's report, and is believed for that alone. The registry
-  of verifiers (`crosscloud.verifier_registry_path`) needs an entry of
-  each kind of TEE among the custodians and the reserve.
+  and each statement of it — and the sentinel,
+  `GET /v1/custody/lineage`: how its set came to be. Each of these is
+  under its maker's signature and its chip's report, and is believed for
+  that alone. It asks the other machines of a re-dealing the same
+  way, all of them at once, and waits for each a sixth of the
+  policy's `--lost-after` at most, as its hearing waits for an answer: a
+  machine that answers slowly, or not at all, costs a round that long
+  and keeps nothing of the others from coming in it, and what did not
+  come comes with the next round. The registry of verifiers
+  (`crosscloud.verifier_registry_path`) needs an entry of each kind of
+  TEE among the custodians and the reserve.
 
   **The custodians hear each other** (ADR 0042, decision 8). At the same
   listener a custodian answers the other custodians of its policy, and

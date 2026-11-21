@@ -563,26 +563,44 @@ func (rs *Replacements) Known() []statement.Redealing {
 // a question for a key, a request for what its parcel holds —; and what
 // came is taken, and the turn taken, when the asking is over. Two machines
 // that ask each other at one moment would otherwise wait on each other for
-// as long as the carrier lets them. The caller does not have two rounds of
-// one machine run at once.
+// as long as the carrier lets them. It asks every other member at once,
+// and waits for each no longer than the policy's time for an answer
+// (Custody.AnswerWait): for its offer, the contents of its parcel and every
+// statement of it, together. A member that answers slowly, or not at all,
+// costs a round that time and no more, and keeps nothing of the others from
+// coming in it; what did not come by then comes again with the next round.
+// The caller does not have two rounds of one machine run at once.
 func (rs *Replacements) Round(ctx context.Context, r statement.Redealing, carrier Carrier, keyIDs []string) (replace.Turned, error) {
 	questions, others, err := rs.asks(r)
 	if err != nil {
 		return replace.Turned{}, err
 	}
-	var later []error
-	brought := make([]heard, 0, len(others))
-	for _, to := range others {
-		h := heard{from: to}
-		if question, asked := questions[to.Index]; asked {
-			if h.offer, err = carrier.Ask(ctx, to, question); err != nil {
-				later = append(later, fmt.Errorf("ask %s for a key: %w", to.SigningKeyID, err))
-			} else {
-				h.question = question
+	wait := rs.c.Policy.Custody.AnswerWait()
+	brought := make([]heard, len(others))
+	laters := make([][]error, len(others))
+	var asking sync.WaitGroup
+	for i, to := range others {
+		asking.Go(func() {
+			mctx, cancel := context.WithTimeout(ctx, wait)
+			defer cancel()
+			h := heard{from: to}
+			var later []error
+			if question, asked := questions[to.Index]; asked {
+				offer, err := carrier.Ask(mctx, to, question)
+				if err != nil {
+					later = append(later, fmt.Errorf("ask %s for a key: %w", to.SigningKeyID, err))
+				} else {
+					h.offer, h.question = offer, question
+				}
 			}
-		}
-		h.parcel, h.came, later = rs.fetch(ctx, carrier, r, to, later)
-		brought = append(brought, h)
+			h.parcel, h.came, later = rs.fetch(mctx, carrier, r, to, later)
+			brought[i], laters[i] = h, later
+		})
+	}
+	asking.Wait()
+	var later []error
+	for _, l := range laters {
+		later = append(later, l...)
 	}
 	return rs.turn(r, brought, keyIDs, later)
 }
@@ -777,7 +795,8 @@ func (rs *Replacements) Asked(question []byte) ([]byte, error) {
 // every member of its new set —, holds the set it ends in to the set of the
 // question, and keeps it where a restart finds it. From then on it knows
 // that set to have been in force, and answers. With no such question
-// waiting, Learn does nothing.
+// waiting, Learn does nothing. It waits for the lineage no longer than the
+// policy's time for an answer (Custody.AnswerWait).
 //
 // Whoever is asked for a lineage is a machine the policy names, whose
 // question was under its key; what it gives is held to the policy all the
@@ -791,7 +810,9 @@ func (rs *Replacements) Learn(ctx context.Context, carrier Carrier) error {
 	if asked == nil {
 		return nil
 	}
-	raw, err := carrier.Lineage(ctx, asked.by)
+	actx, cancel := context.WithTimeout(ctx, rs.c.Policy.Custody.AnswerWait())
+	raw, err := carrier.Lineage(actx, asked.by)
+	cancel()
 	if err != nil {
 		return fmt.Errorf("ask %s how its set came to be: %w", asked.by.SigningKeyID, err)
 	}

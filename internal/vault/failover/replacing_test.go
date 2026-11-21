@@ -197,23 +197,36 @@ type handed struct {
 	from     replace.Parcel
 	as       []byte
 	// read, when set, are the lengths it was given to read no further
-	// than: of contents, and of statements.
+	// than: of contents, and of statements. A round asks its members at
+	// once, so they are kept under a lock.
 	read *lengths
 }
 
-type lengths struct{ contents, statements []int }
+type lengths struct {
+	mu                   sync.Mutex
+	contents, statements []int
+}
+
+func (l *lengths) of(contents bool, n int) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if contents {
+		l.contents = append(l.contents, n)
+	} else {
+		l.statements = append(l.statements, n)
+	}
+}
 
 func (h handed) Contents(_ context.Context, _ Custodian, _ string, n int) ([]byte, error) {
-	if h.read != nil {
-		h.read.contents = append(h.read.contents, n)
-	}
+	h.read.of(true, n)
 	return h.contents, nil
 }
 
 func (h handed) Statement(_ context.Context, _ Custodian, _, digest string, n int) ([]byte, error) {
-	if h.read != nil {
-		h.read.statements = append(h.read.statements, n)
-	}
+	h.read.of(false, n)
 	if h.as != nil {
 		return h.as, nil
 	}

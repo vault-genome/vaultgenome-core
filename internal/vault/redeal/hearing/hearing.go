@@ -288,6 +288,14 @@ type Hearing struct {
 	answered map[paced]time.Time
 }
 
+// AnswerWait is how long a custodian waits for another's answer when its
+// configuration does not say (Config.Timeout): a sixth of the time after
+// which a silent custodian is held lost. The machines of a re-dealing wait
+// for each other as long (failover.Custody.AnswerWait).
+func AnswerWait(lostAfter time.Duration) time.Duration {
+	return lostAfter / 6
+}
+
 // New checks the wiring, finds this custodian among the set, and reads
 // from its audit log the holdings an earlier run left open: their ends are
 // owed to the log, and are put on it by the first round.
@@ -306,7 +314,7 @@ func New(cfg Config) (*Hearing, error) {
 		cfg.Every = cfg.LostAfter / 6
 	}
 	if cfg.Timeout == 0 {
-		cfg.Timeout = cfg.LostAfter / 6
+		cfg.Timeout = AnswerWait(cfg.LostAfter)
 	}
 	if cfg.AnswerEvery == 0 {
 		cfg.AnswerEvery = min(cfg.Every/2, time.Second)

@@ -77,6 +77,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/exposure"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/hearing"
 )
 
 // Schema identifies version 1 of the failover policy. SchemaV2 is version
@@ -258,6 +259,15 @@ func (c *Custody) LostAfter() time.Duration {
 		return DefaultLostAfter
 	}
 	return time.Duration(c.LostSeconds) * time.Second
+}
+
+// AnswerWait is how long a machine of the policy waits for another's
+// answer in the re-dealings of its set: as long as a custodian's hearing
+// waits for one when nothing else is said (hearing.AnswerWait), a sixth of
+// the time after which a silent custodian is held lost. A round of a
+// re-dealing waits on no member longer than that (Replacements.Round).
+func (c *Custody) AnswerWait() time.Duration {
+	return hearing.AnswerWait(c.LostAfter())
 }
 
 // DecisionLife is how long a custodian's decision is open, and how long

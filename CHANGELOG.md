@@ -400,6 +400,22 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **The machines of a re-dealing wait for each other no longer than the
+  policy's time for an answer** (ADR 0042, decision 8; step 11;
+  `internal/vault/failover`). A round asked the other members one after
+  another and waited for each as long as the carrier let it, and the
+  host's carrier set no bound: a member that took a question and never
+  answered could hold the round — and the host's tending with it, which
+  takes the rounds after each pass — for good. Now a round asks every
+  member at once and waits for each, for all it asks of it together, no
+  longer than a custodian's hearing waits for an answer: a sixth of the
+  policy's `lost_seconds` (`hearing.AnswerWait`, `Custody.AnswerWait`); a
+  machine asked into a set it was not shown waits for its lineage as
+  long. What did not come comes with the next round. Tests: two members
+  that do not answer cost a round that time once; one that does not
+  answer keeps nothing of the other back; one that answers each thing
+  late costs no more; the lineage asked of a member that does not answer.
+  Five rules of the code have each a break that a test catches.
 - **The hosts replace a lost custodian by themselves, a machine of the
   reserve among them** (ADR 0042, decision 8; step 11; `cmd/sagvd`).
   `sagvd failover` refused a machine the policy names in its reserve. Now

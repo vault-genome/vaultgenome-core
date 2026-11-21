@@ -640,7 +640,16 @@ published work this record names where it uses it.
    statements it does not keep, each by its digest, and reads no more of
    one than its contents name, within what a statement of its kind may
    be. Nothing comes off the wire past what the protocol bounds, and
-   what a machine has taken is not fetched again.
+   what a machine has taken is not fetched again. Nor does a machine
+   wait on another past what the policy bounds: it asks every other
+   member at once, and waits for each — for its offer, its contents and
+   every statement it fetches of it, together — no longer than a
+   custodian's hearing waits for an answer, a sixth of the time after
+   which a silent custodian is held lost. A machine that answers slowly,
+   or not at all, costs a round that time and keeps nothing of the
+   others from coming in it; what did not come comes with the next
+   round. A machine asked into a set it was not shown waits for its
+   lineage as long.
 
    A machine takes part in the re-dealings the policy lets custodians
    make: a replacement by the machine the reserve has at the rank named,
