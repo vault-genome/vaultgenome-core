@@ -400,6 +400,18 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **What a machine takes its rounds in, and what it opens** (ADR 0042,
+  decision 8; step 11; `internal/vault/failover`). `Replacements.Next`
+  is the replacement of the machine held lost in a place of the set in
+  force by the next machine of the reserve — every custodian that stays
+  comes to the same one; none when that machine was replaced already —;
+  `Opened` says whether this machine has opened a re-dealing
+  (its opening is kept; asking keeps nothing); `Taking` are the
+  re-dealings it takes its rounds in: of this policy, the newest of each
+  line, none behind a re-dealing that stands for it. Tests: through two
+  replacements, a rival re-dealing of the policy's set, a machine not
+  shown its set, and the next policy. Nine rules of the code have each a
+  break that a test catches.
 - **A custodian under a policy that names a reserve takes part in the
   re-dealings of its set** (ADR 0042, decision 8; step 11; `cmd/sagvd`).
   Its host answered nothing of a re-dealing. Now it keeps them in

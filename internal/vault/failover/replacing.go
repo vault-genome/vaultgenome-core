@@ -438,6 +438,94 @@ func (rs *Replacements) the(r statement.Redealing) (*replacement, replace.Member
 	return x, m, nil
 }
 
+// Next is the replacement of the machine id in that place of the set in
+// force for this machine — the last set it knows to have been in force, as
+// of its last round or Refresh — by the machine the reserve has at the rank
+// after the one the replacement that made that set went to: the reserve is
+// gone through in the operator's order. It is what a custodian that stays
+// opens once it has itself decided that machine lost
+// (hearing.Hearing.Decide), and every custodian that stays comes to the
+// same one. The policy says whether there is such a machine
+// (Policy.Replacement); and when the set in force has another machine in
+// that place, there is none: the machine held lost was replaced already.
+func (rs *Replacements) Next(place uint32, id string) (statement.Redealing, error) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	last := rs.known[len(rs.known)-1]
+	r, err := rs.c.Policy.Replacement(last.set, place, last.rank+1)
+	if err != nil {
+		return statement.Redealing{}, err
+	}
+	if at := last.set[place-1].ID; at != id {
+		return statement.Redealing{}, fmt.Errorf("failover: place %d of the set in force for this machine is %s's, not %s's: the machine held lost was replaced already", place, at, id)
+	}
+	return r, nil
+}
+
+// Opened says whether this machine has opened the re-dealing: its opening
+// is kept where it keeps the re-dealing. A custodian that stays takes its
+// rounds in a re-dealing it opened, or once it has itself decided the
+// custodian replaced lost; until then it answers the questions of those
+// that deal, and deals nothing (Round). Asking keeps nothing of a
+// re-dealing this machine does not keep.
+func (rs *Replacements) Opened(r statement.Redealing) (bool, error) {
+	place, _, err := rs.c.seat(r)
+	if err != nil {
+		return false, err
+	}
+	all, err := rs.c.Store.Redealings()
+	if err != nil || !slices.ContainsFunc(all, func(k statement.Redealing) bool { return k.ID() == r.ID() }) {
+		return false, err
+	}
+	k, err := rs.c.Store.Of(r)
+	if err != nil {
+		return false, err
+	}
+	dealt, err := k.Said(kept.Dealing)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(dealt, func(s kept.Statement) bool { return s.Place == place }), nil
+}
+
+// Taking are the re-dealings this machine takes its rounds in, of those it
+// keeps — it came to keep each by its own round or by a question of a
+// custodian that deals in it, held to the sets it knew (the) —: each of
+// this policy that is not behind another, a re-dealing that stands for
+// this machine dealing anew the set it made or being another re-dealing of
+// the same set; in the order of their IDs. Once the next one stands, the
+// one before it has nothing more to do; and of the re-dealings of one set,
+// one stands. While a re-dealing is the newest, its rounds go on: a
+// generation the sentinel dealt to the set it replaces is dealt anew in it.
+func (rs *Replacements) Taking() ([]statement.Redealing, error) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	all, err := rs.c.Store.Redealings()
+	if err != nil {
+		return nil, err
+	}
+	var out []statement.Redealing
+	for _, r := range all {
+		if _, _, err := rs.c.seat(r); err != nil || rs.behind(r) {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+// behind says whether a re-dealing that stands for this machine deals anew
+// the set the re-dealing made, or is another re-dealing of the set it deals
+// anew.
+func (rs *Replacements) behind(r statement.Redealing) bool {
+	for _, s := range rs.standing {
+		if slices.Equal(s.From, r.To) || (slices.Equal(s.From, r.From) && s.ID() != r.ID()) {
+			return true
+		}
+	}
+	return false
+}
+
 // Known are the re-dealings this machine has taken part in since it was
 // started — begun itself, or asked into by another member — in the order
 // of their IDs.
