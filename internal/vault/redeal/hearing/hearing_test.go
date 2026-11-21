@@ -6,9 +6,11 @@ package hearing
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -628,4 +630,109 @@ func TestHearing_WhatALogIsActsOneAtATime(t *testing.T) {
 	s.rounds(1, 2)
 	require.Equal(t, 2, acts)
 	require.Equal(t, []uint32{1}, s.lostTo(2))
+}
+
+// A hearing of the set in force after a re-dealing goes on from the
+// hearing before it in the same run (Config.Before). Custodian 2 hears 1, 3
+// and 4 of four, any three of whom decide. 1 and 3 have been silent long
+// enough to be held lost, 4 for less; then 1 answers again while the log is
+// not free, and the end of its holding is owed to the log. A re-dealing
+// replaces 3 by a machine of the reserve, in place 3, and the hearing of
+// the new set takes over: at its first round it puts on the log the end it
+// was owed, and ends the holding of 3, as replaced; it counts 4's silence
+// on from where the hearing before had it, and holds 4 lost at the round
+// that one would have — its record says when the silence began, under the
+// hearing before —; and it counts the machine that came in from now. The
+// log is not read again: nothing on it is ended twice, and nothing else is
+// recorded.
+func TestHearing_ANewSetGoesOnFromTheHearingBefore(t *testing.T) {
+	s := newSet(t, 4, 3).startAll()
+	s.goes(1)
+	s.goes(3)
+	s.rounds(3, 2)
+	s.goes(4)
+	fourFrom := s.clock.Now().Add(every)
+	rounds := 0
+	for ; !slices.Contains(s.lostTo(2), 3); rounds++ {
+		require.Less(t, rounds, 20, "custodian 3 was never held lost")
+		s.rounds(1, 2)
+	}
+	held := s.clock.Now()
+	require.Equal(t, []uint32{1, 3}, s.lostTo(2))
+	require.Equal(t, []audit_event.Kind{audit_event.KindCustodianLost, audit_event.KindCustodianLost}, s.machines[2].log.kinds())
+	// Custodian 1 answers while the log is not free: the end of its holding
+	// is owed.
+	s.comes(1)
+	s.machines[2].log.breakWith(ErrLater)
+	for _, err := range s.round(every, 2) {
+		require.ErrorIs(t, err, ErrLater)
+	}
+	answered := s.clock.Now()
+	require.Equal(t, []uint32{3}, s.lostTo(2))
+	s.machines[2].log.breakWith(nil)
+	// The rounds custodian 4 has gone unanswered, and the rounds custodian 3
+	// went before it was held lost.
+	fourSilent, threeSilent := rounds+1, rounds+3
+
+	// The machine that comes in, in place 3: on the wire, and silent.
+	key, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+	require.NoError(t, err)
+	chip, err := tee.NewSimulated([]byte("custodian-v1"), bytes.Repeat([]byte{9}, 32))
+	require.NoError(t, err)
+	in := &machine{place: 3, id: "reserve-1", endpoint: "https://reserve-1.test", key: key, chip: chip, log: &journal{}}
+	s.wire.mu.Lock()
+	s.wire.hosts[in.endpoint] = in
+	s.wire.mu.Unlock()
+	cfg := s.config(2)
+	cfg.Members[2] = Member{Place: 3, ID: in.id, Key: key.Public(), Endpoint: in.endpoint,
+		Verifier: &chipCheck{Verifier: tee.NewSimulatedVerifier(chip.PublicKey(), chip.Measurement())}, Measurements: []string{hex.EncodeToString(chip.Measurement())}}
+	before := s.machines[2].h
+
+	// What it does not go on from: a hearing under another policy, or
+	// another custodian's.
+	other := cfg
+	other.PolicySerial, other.Before = serial+1, before
+	_, err = New(other)
+	require.ErrorContains(t, err, "under another policy")
+	of1 := s.config(1)
+	of1.Members[2], of1.Before = cfg.Members[2], before
+	_, err = New(of1)
+	require.ErrorContains(t, err, "the hearing before is custodian-2's, and this one custodian-1's")
+
+	cfg.Before = before
+	next, err := New(cfg)
+	require.NoError(t, err)
+	s.wire.mu.Lock()
+	s.machines[2].h = next
+	s.wire.mu.Unlock()
+	require.Empty(t, s.lostTo(2), "the machine replaced is no member, custodian 1 answers, and custodian 4 is not held lost yet")
+
+	// Its first round puts the end it was owed on the log, and ends the
+	// holding of 3, as replaced.
+	s.rounds(1, 2)
+	fourSilent++
+	ended := s.clock.Now()
+	require.Equal(t, []audit_event.Kind{audit_event.KindCustodianLost, audit_event.KindCustodianLost, audit_event.KindCustodianHeard, audit_event.KindCustodianHeard},
+		s.machines[2].log.kinds())
+	one := s.machines[2].log.ended(t, 2)
+	require.EqualValues(t, 1, one.Subject)
+	require.Equal(t, GroundAnswered, one.Ground)
+	require.NotNil(t, one.HeardAt)
+	require.Equal(t, answered, *one.HeardAt)
+	require.Equal(t, heardPayload{
+		PolicySerial: serial, PolicySHA256: policy, Index: 2, Subject: 3, SubjectKey: "custodian-3",
+		LostAt: held, Ground: GroundReplaced, EndedAt: ended,
+	}, s.machines[2].log.ended(t, 3))
+	// Custodian 4 is held lost at the round custodian 3 was, counted from
+	// before the set changed; the machine that came in is not.
+	for ; fourSilent < threeSilent; fourSilent++ {
+		require.Empty(t, s.lostTo(2), "custodian 4 held lost before it went unanswered as long as custodian 3 did")
+		s.rounds(1, 2)
+	}
+	require.Equal(t, []uint32{4}, s.lostTo(2))
+	require.Len(t, s.machines[2].log.kinds(), 5)
+	four := s.machines[2].log.lost(t, 4)
+	require.EqualValues(t, 4, four.Subject)
+	require.Equal(t, fourFrom, four.UnansweredFrom, "the silence of custodian 4 is counted from its first unanswered question, under the hearing before")
+	require.Equal(t, threeSilent, four.Questions)
 }

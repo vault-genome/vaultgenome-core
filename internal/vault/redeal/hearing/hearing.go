@@ -59,6 +59,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -144,6 +145,18 @@ type Config struct {
 	// nil.
 	Nonce func(n int) ([]byte, error)
 	Log   *slog.Logger
+	// Before is the hearing this one follows in the same run, of the set
+	// that was in force before this one — a re-dealing has replaced a
+	// member —, under the same policy and of the same custodian. Its
+	// rounds of questions have ended. Of each member that stays, in its
+	// place and by its signing key ID, what that hearing knew goes on here:
+	// when the member last answered, its count of the member's silence,
+	// and its holding of it lost. A holding of a machine that is no member
+	// any more ends, as replaced. What that hearing owed the log, this one
+	// owes, and the log is not read again: what is open on it is that
+	// hearing's. Without Before, what the log holds open from a run before
+	// ends, as restarted.
+	Before *Hearing
 }
 
 // What a question to this custodian is refused with.
@@ -181,6 +194,9 @@ const (
 	// GroundRestarted: this custodian was started again, and counts the
 	// other's silence from its start.
 	GroundRestarted = "restarted"
+	// GroundReplaced: the custodian held lost is no member of the set this
+	// custodian hears any more: a re-dealing replaced it (Config.Before).
+	GroundReplaced = "replaced"
 )
 
 // maxReason bounds a reason on a record.
@@ -370,6 +386,16 @@ func New(cfg Config) (*Hearing, error) {
 	slices.Sort(h.order)
 	h.maker = statement.Maker{Place: h.me.Place, Key: cfg.Key, Sign: cfg.Sign, Producer: cfg.Chip, Kind: cfg.ChipKind}
 	h.log = cfg.Log.With(slog.Uint64("policy_serial", cfg.PolicySerial), slog.Uint64("custodian", uint64(h.me.Place)))
+	if b := cfg.Before; b != nil {
+		switch {
+		case b.cfg.PolicySerial != cfg.PolicySerial || b.cfg.PolicySHA256 != cfg.PolicySHA256:
+			return nil, errors.New("hearing: the hearing before is under another policy: a hearing goes on from one under the same policy alone")
+		case b.me.ID != h.me.ID:
+			return nil, fmt.Errorf("hearing: the hearing before is %s's, and this one %s's", b.me.ID, h.me.ID)
+		}
+		h.takeOver(b)
+		return h, nil
+	}
 
 	// The holdings on the log that nothing on it ends, in the order they
 	// were made.
@@ -404,6 +430,34 @@ func New(cfg Config) (*Hearing, error) {
 		h.ends = append(h.ends, ending{of: o, ground: GroundRestarted})
 	}
 	return h, nil
+}
+
+// takeOver has this hearing go on from the one before it in the same run
+// (Config.Before), whose rounds have ended: no pass of it runs while what
+// it knew is taken over, and none is to run after.
+func (h *Hearing) takeOver(b *Hearing) {
+	b.round.Lock()
+	defer b.round.Unlock()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	// What it owed the log first, in its order; then the ends of the
+	// holdings of the machines that are no members any more.
+	h.ends = append(h.ends, b.ends...)
+	b.ends = nil
+	for _, place := range b.order {
+		was := b.peers[place]
+		if p, stays := h.peers[place]; stays && p.m.ID == was.m.ID {
+			m := p.m
+			*p = *was
+			p.m = m
+			continue
+		}
+		if was.lost {
+			h.ends = append(h.ends, ending{of: was.holding, ground: GroundReplaced})
+			was.lost = false
+		}
+	}
+	maps.Copy(h.answered, b.answered)
 }
 
 // Every is the time between two rounds of questions.

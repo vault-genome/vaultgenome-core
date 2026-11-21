@@ -400,6 +400,23 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **A custodian's hearing of a new set goes on from the hearing before
+  it** (ADR 0042, decision 8; step 11; `internal/vault/redeal/hearing`).
+  A hearing is of one set, and stays so; a custodian whose set a
+  re-dealing changed is to hear the new one. Now a hearing can be made of
+  the new set from the one before it in the same run (`Config.Before`):
+  of each member that stays, in its place and by its signing key ID, what
+  the hearing before knew goes on — when it last answered, the count of
+  its silence, its holding of it lost —; the holding of a machine that is
+  no member any more ends on the log as `replaced`; what the hearing
+  before owed the log is owed here, and the log is not read again. A
+  hearing under another policy, or another custodian's, is not gone on
+  from. Test: of four, 1 and 3 held lost and 4 silent for less; 1 answers
+  while the log is not free; the set changes, 3 replaced, and the new
+  hearing records the end it was owed and 3's as replaced, and holds 4
+  lost at the round the hearing before would have, its silence counted
+  from then. Eight rules of the code have each a break that the test
+  catches.
 - **The machines of a re-dealing wait for each other no longer than the
   policy's time for an answer** (ADR 0042, decision 8; step 11;
   `internal/vault/failover`). A round asked the other members one after
