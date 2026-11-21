@@ -631,8 +631,12 @@ published work this record names where it uses it.
    round a custodian that deals asks the members it holds no offer of
    for a key; the machine fetches the statements of every other member
    and takes each as its maker's or not at all; and it takes its turn.
-   Its own statements are there for whoever asks, and nothing that
-   reaches it between its rounds waits to be looked at.
+   A round does not hold the machine while it waits for another: what
+   it asks is made first, the machine answers what reaches it while it
+   asks, and what came is taken when the asking is over — two machines
+   that ask each other at one moment answer each other. Its own
+   statements are there for whoever asks, and nothing that reaches it
+   between its rounds waits to be looked at.
 
    *What a re-dealing deals anew.* A member records a dealer wrong whose
    dealing names another sharing than the one dealt anew, so which

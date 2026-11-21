@@ -400,6 +400,22 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **A round does not hold the machine while it waits for another**
+  (ADR 0042, decision 8; step 11; `internal/vault/failover`). A round
+  of a machine in a re-dealing made its questions, asked each member
+  for a key and for its parcel, took what came and took its turn — with
+  the machine held from the first to the last. A machine that is held
+  answers nobody: two machines whose rounds fell at one moment would
+  each have waited for the other's answer for as long as the carrier
+  let them, and done so again at their next rounds. Now a round makes
+  what it asks, asks with the machine free for what reaches it — a
+  question for a key, a request for its parcel —, and takes what came
+  and its turn when the asking is over. No program ran rounds over a
+  network yet. Each question has a number drawn for it, a source that
+  gives nothing is said, and what is given for an offer and is none is
+  said and opens nothing. Twenty-three rules of the round have each a
+  break that a test catches, the fourteen that were there in the code
+  as it reads now.
 - **A keeper counts every share it keeps of a re-dealing, and says what
   it holds by re-dealings** (ADR 0042, decisions 8 and 9; step 11;
   `internal/vault/failover`). The policy's count of generations was held

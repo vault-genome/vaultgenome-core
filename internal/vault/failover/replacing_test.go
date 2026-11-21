@@ -9,11 +9,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
@@ -51,8 +53,8 @@ type replacer struct {
 type hands map[string]*Replacements
 
 // asked counts the questions for a key that hands carried, by the machine
-// asked.
-var asked sync.Map
+// asked, and numbers the numbers they carried, by the number.
+var asked, numbers sync.Map
 
 func (h hands) Ask(_ context.Context, to Custodian, question []byte) ([]byte, error) {
 	rs, ok := h[to.Endpoint]
@@ -61,8 +63,21 @@ func (h hands) Ask(_ context.Context, to Custodian, question []byte) ([]byte, er
 	}
 	n, _ := asked.LoadOrStore(rs, new(atomic.Int64))
 	n.(*atomic.Int64).Add(1)
+	if q, err := statement.PeekQuestion(question); err == nil {
+		times, _ := numbers.LoadOrStore(string(q.Number), new(atomic.Int64))
+		times.(*atomic.Int64).Add(1)
+	}
 	return rs.Asked(question)
 }
+
+// offered is a carrier that brings one thing as the offer of whoever is
+// asked for a key.
+type offered struct {
+	hands
+	offer []byte
+}
+
+func (o offered) Ask(context.Context, Custodian, []byte) ([]byte, error) { return o.offer, nil }
 
 func (h hands) Parcel(_ context.Context, to Custodian, redealing string) ([]byte, error) {
 	rs, ok := h[to.Endpoint]
@@ -381,6 +396,14 @@ func TestReplacing_TheMachinesReplaceACustodianThatIsLost(t *testing.T) {
 	if count(in) != 2 || count(one) != 1 || count(two) != 1 {
 		t.Fatalf("questions for a key: the machine that came in was asked %d times, custodian one %d, custodian two %d", count(in), count(one), count(two))
 	}
+	// And each question had a number of its own, drawn for it: in this test
+	// and in every other that ran before it, no number came twice.
+	numbers.Range(func(number, times any) bool {
+		if n := times.(*atomic.Int64).Load(); n != 1 || len(number.(string)) != statement.NumberSize || number.(string) == string(make([]byte, statement.NumberSize)) {
+			t.Fatalf("a question's number %x came %d times", number, n)
+		}
+		return true
+	})
 	// A machine has its parcel for whoever asks: its own statements of the
 	// re-dealing. A custodian that dealt has its dealings in it, the machine
 	// that came in none.
@@ -788,6 +811,15 @@ func TestReplacing_WhatAMachineTakesNoPartIn(t *testing.T) {
 			t.Errorf("%s: %v, want %q", name, err, c.want)
 		}
 	}
+	// A source that gives nothing: no question is made, and the round says
+	// so.
+	dry := good
+	dry.Rand = bytes.NewReader(nil)
+	drawn, err := NewReplacements(dry)
+	must(t, err)
+	if _, err := drawn.Round(context.Background(), r, x.carrier, nil); !errors.Is(err, io.EOF) {
+		t.Fatalf("a round of a machine whose source gives nothing: %v", err)
+	}
 	// Made with no source of its own, a machine draws what it deals from the
 	// system's.
 	sourceless := good
@@ -825,6 +857,11 @@ func TestReplacing_AMemberThatDoesNotAnswerDelaysAndLosesNothing(t *testing.T) {
 	if !strings.Contains(said, "ask reserve-1 for a key: reserve-1 does not answer") || !strings.Contains(said, "ask reserve-1 for its parcel: reserve-1 does not answer") ||
 		!strings.Contains(said, "open the re-dealing: ") || len(turned.Parcel.Dealings) != 0 || turned.Stopped || turned.Elsewhere {
 		t.Fatalf("a round with a member that does not answer: later %v, %d dealings in its parcel", turned.Later, len(turned.Parcel.Dealings))
+	}
+	// A member that did not answer gave nothing: no offer and no parcel of
+	// it is looked at, and its silence is said once of each.
+	if strings.Contains(said, "the offer of reserve-1") || strings.Contains(said, "the parcel of reserve-1") || strings.Count(said, "reserve-1 does not answer") != 2 {
+		t.Fatalf("what did not come of a member that does not answer was looked at: %v", turned.Later)
 	}
 	x.round(two, r)
 	x.round(one, r)
@@ -882,6 +919,15 @@ func TestReplacing_WhatIsGivenForAParcelAndIsNobodysIsNotTaken(t *testing.T) {
 	}
 	in.out = nil
 
+	// What is given for an offer and is none is not taken for the answer
+	// to the question, and is said: nothing is opened on it.
+	one.out = offered{x.carrier, []byte("{")}
+	turned := x.round(one, r)
+	if said := fmt.Sprint(turned.Later); strings.Count(said, "the offer of ") != 2 || !strings.Contains(said, "the offer of custodian-2: ") || !strings.Contains(said, "the offer of reserve-1: ") || len(turned.Parcel.Dealings) != 0 {
+		t.Fatalf("with what is no offer given for each: later %v, %d dealings", turned.Later, len(turned.Parcel.Dealings))
+	}
+	one.out = nil
+
 	// Custodian one opens the re-dealing. Then the two others are each
 	// given, for a parcel, statements of places the set has not.
 	x.round(one, r)
@@ -911,6 +957,116 @@ func TestReplacing_WhatIsGivenForAParcelAndIsNobodysIsNotTaken(t *testing.T) {
 			t.Fatalf("%s, given %d statements of places the set has not: %d said to be nobody's, stopped %v, its log %v; later %v",
 				m.c.kid, want, n, turned.Stopped, kindsOf(m.c), turned.Later)
 		}
+	}
+	x.replaced(r, []*replacer{one, two, in}, gen0.KeyID)
+	_ = results
+}
+
+// meeting is a carrier by which two machines ask each other at one moment:
+// the first thing either asks the other is carried only when both have
+// asked.
+type meeting struct {
+	hands
+	a, b string
+
+	mu    sync.Mutex
+	asked map[string]bool
+	both  chan struct{}
+}
+
+func (m *meeting) meet(from, to string) error {
+	if !(from == m.a && to == m.b) && !(from == m.b && to == m.a) {
+		return nil
+	}
+	m.mu.Lock()
+	if !m.asked[from] {
+		m.asked[from] = true
+		if len(m.asked) == 2 {
+			close(m.both)
+		}
+	}
+	m.mu.Unlock()
+	select {
+	case <-m.both:
+		return nil
+	case <-time.After(10 * time.Second):
+		return errors.New("the other machine did not ask at that moment")
+	}
+}
+
+// from is the meeting as one machine uses it.
+type from struct {
+	*meeting
+	me string
+}
+
+func (f from) Ask(ctx context.Context, to Custodian, question []byte) ([]byte, error) {
+	if err := f.meet(f.me, to.Endpoint); err != nil {
+		return nil, err
+	}
+	return f.hands.Ask(ctx, to, question)
+}
+
+func (f from) Parcel(ctx context.Context, to Custodian, redealing string) ([]byte, error) {
+	if err := f.meet(f.me, to.Endpoint); err != nil {
+		return nil, err
+	}
+	return f.hands.Parcel(ctx, to, redealing)
+}
+
+// A round does not hold the machine while it waits for another. The two
+// custodians that deal take their rounds at one moment, and each asks the
+// other — for a key, and for its parcel — while the other is asking it:
+// each answers, both rounds end, and the replacement goes through. A
+// machine held for the length of its round would have the two wait on each
+// other.
+func TestReplacing_TwoMachinesThatAskEachOtherAtOneMomentAnswerEachOther(t *testing.T) {
+	x := newReplacingRig(t, 1)
+	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
+	ks := []*Keeper{one.keeper, two.keeper, three.keeper}
+	tend(t, ks...)
+	results := x.sentinel(context.Background())
+	gen0 := x.next(ks, 1, "weights v1")
+	tend(t, ks...)
+	delete(x.carrier, three.named.Endpoint)
+	r, err := x.pol.Replacement(x.pol.Set(), 3, 1)
+	must(t, err)
+	in := x.wire(x.reserve[0], 3, nil)
+
+	m := &meeting{hands: x.carrier, a: one.named.Endpoint, b: two.named.Endpoint, asked: map[string]bool{}, both: make(chan struct{})}
+	type ended struct {
+		of     *replacer
+		turned replace.Turned
+		err    error
+	}
+	done := make(chan ended, 2)
+	for _, c := range []*replacer{one, two} {
+		held := c.keeper.Held()
+		go func() {
+			turned, err := c.rs.Round(context.Background(), r, asking{Carrier: from{m, c.named.Endpoint}, t: t, me: c.named}, held)
+			done <- ended{c, turned, err}
+		}()
+	}
+	for i := 0; i < 2; i++ {
+		select {
+		case e := <-done:
+			if e.err != nil {
+				t.Fatalf("the round of %s: %v", e.of.c.kid, e.err)
+			}
+			// Each was asked for a key by the other while it asked the other
+			// for one, and each was answered. (Neither had a parcel yet: that
+			// is said, and comes with the next round.)
+			if said := fmt.Sprint(e.turned.Later); strings.Contains(said, "for a key") || strings.Contains(said, "the offer of") {
+				t.Fatalf("the round of %s was not given the key it asked the other custodian for: %v", e.of.c.kid, e.turned.Later)
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatal("two machines that asked each other at one moment wait on each other")
+		}
+	}
+	select {
+	case <-m.both:
+	default:
+		t.Fatal("the two machines did not ask each other at one moment: the test showed nothing")
 	}
 	x.replaced(r, []*replacer{one, two, in}, gen0.KeyID)
 	_ = results

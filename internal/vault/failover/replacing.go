@@ -320,55 +320,109 @@ func (rs *Replacements) Known() []statement.Redealing {
 // custodian replaced is lost: with its first round it opens the re-dealing.
 // Until then it answers the questions of the custodians that do deal
 // (Asked), and deals nothing.
+//
+// A round does not hold the machine while it waits for another. What it
+// asks is made first; while it asks, the machine answers what reaches it —
+// a question for a key, a request for its parcel —; and what came is taken,
+// and the turn taken, when the asking is over. Two machines that ask each
+// other at one moment would otherwise wait on each other for as long as
+// the carrier lets them. The caller does not have two rounds of one machine
+// run at once.
 func (rs *Replacements) Round(ctx context.Context, r statement.Redealing, carrier Carrier, keyIDs []string) (replace.Turned, error) {
+	questions, others, err := rs.asks(r)
+	if err != nil {
+		return replace.Turned{}, err
+	}
+	var later []error
+	brought := make([]heard, 0, len(others))
+	for _, to := range others {
+		h := heard{from: to}
+		if question, asked := questions[to.Index]; asked {
+			if h.offer, err = carrier.Ask(ctx, to, question); err != nil {
+				later = append(later, fmt.Errorf("ask %s for a key: %w", to.SigningKeyID, err))
+			} else {
+				h.question = question
+			}
+		}
+		if h.parcel, err = carrier.Parcel(ctx, to, r.ID()); err != nil {
+			later = append(later, fmt.Errorf("ask %s for its parcel: %w", to.SigningKeyID, err))
+		} else {
+			h.came = true
+		}
+		brought = append(brought, h)
+	}
+	return rs.turn(r, brought, keyIDs, later)
+}
+
+// heard is what a round brought of one member: its offer for the question
+// this machine asked it — the question is there when the offer came —, and
+// its parcel, when that came.
+type heard struct {
+	from            Custodian
+	question, offer []byte
+	parcel          []byte
+	came            bool
+}
+
+// asks makes the questions of a round: one for each member this machine
+// holds no offer of, when it deals. It returns them by place, with the
+// other members of the new set in the order of their places.
+func (rs *Replacements) asks(r statement.Redealing) (map[uint32][]byte, []Custodian, error) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	x, m, err := rs.the(r)
+	if err != nil {
+		return nil, nil, err
+	}
+	questions, others := map[uint32][]byte{}, make([]Custodian, 0, len(x.members))
+	for _, to := range x.members {
+		if to.Index == x.me {
+			continue
+		}
+		others = append(others, to)
+		if _, held := x.bids[to.Index]; held || !x.deals {
+			continue
+		}
+		number := make([]byte, statement.NumberSize)
+		if _, err := io.ReadFull(rs.c.Rand, number); err != nil {
+			return nil, nil, err
+		}
+		question, err := m.Ask(to.Index, number)
+		if errors.Is(err, replace.ErrStopped) || errors.Is(err, replace.ErrElsewhere) {
+			// The turn says so: no key is asked for.
+			continue
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		questions[to.Index] = question
+	}
+	return questions, others, nil
+}
+
+// turn takes what a round brought — each offer as the answer to the
+// question this machine asked, each parcel statement by statement — and
+// takes the machine's turn.
+func (rs *Replacements) turn(r statement.Redealing, brought []heard, keyIDs []string, later []error) (replace.Turned, error) {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
 	x, m, err := rs.the(r)
 	if err != nil {
 		return replace.Turned{}, err
 	}
-	var later []error
-	if x.deals {
-		for _, to := range x.members {
-			if _, held := x.bids[to.Index]; held || to.Index == x.me {
-				continue
-			}
-			number := make([]byte, statement.NumberSize)
-			if _, err := io.ReadFull(rs.c.Rand, number); err != nil {
-				return replace.Turned{}, err
-			}
-			question, err := m.Ask(to.Index, number)
-			if errors.Is(err, replace.ErrStopped) || errors.Is(err, replace.ErrElsewhere) {
-				// The turn says so.
-				break
-			}
+	for _, h := range brought {
+		if h.question != nil {
+			bid, err := m.Bid(h.question, h.offer)
 			if err != nil {
-				return replace.Turned{}, err
+				later = append(later, fmt.Errorf("the offer of %s: %w", h.from.SigningKeyID, err))
+			} else {
+				x.bids[h.from.Index] = bid
 			}
-			offer, err := carrier.Ask(ctx, to, question)
-			if err != nil {
-				later = append(later, fmt.Errorf("ask %s for a key: %w", to.SigningKeyID, err))
-				continue
+		}
+		if h.came {
+			for _, err := range take(m, h.parcel) {
+				later = append(later, fmt.Errorf("the parcel of %s: %w", h.from.SigningKeyID, err))
 			}
-			bid, err := m.Bid(question, offer)
-			if err != nil {
-				later = append(later, fmt.Errorf("the offer of %s: %w", to.SigningKeyID, err))
-				continue
-			}
-			x.bids[to.Index] = bid
-		}
-	}
-	for _, to := range x.members {
-		if to.Index == x.me {
-			continue
-		}
-		theirs, err := carrier.Parcel(ctx, to, r.ID())
-		if err != nil {
-			later = append(later, fmt.Errorf("ask %s for its parcel: %w", to.SigningKeyID, err))
-			continue
-		}
-		for _, err := range take(m, theirs) {
-			later = append(later, fmt.Errorf("the parcel of %s: %w", to.SigningKeyID, err))
 		}
 	}
 	bids := slices.SortedFunc(maps.Values(x.bids), func(a, b replace.Bid) int { return cmp.Compare(a.Place(), b.Place()) })
