@@ -58,6 +58,9 @@ type quorum struct {
 	receiver    *crosscloud.Receiver
 	pol         Policy
 	custodians  []*custodian
+	// reserve are the machines of the policy's reserve, in the operator's
+	// order, when a test gave the policy one (withReserve).
+	reserve []*custodian
 	// verifiers verify the reports of the custodians' chips on their words.
 	verifiers CustodianVerifiers
 	// chip, when set before the sentinel starts, is the primary's TEE:

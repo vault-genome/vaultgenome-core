@@ -400,6 +400,26 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **The policy's side of a set in force, and a keeper's way to its
+  custodian's store of re-dealings** (ADR 0042, decisions 8 and 9; step
+  11; `internal/vault/failover`). A lineage is held to the operator's
+  policy, and the policy now gives what it is held to: the set it
+  names (`Policy.Set`); its custodians, its reserve in the operator's
+  order, its threshold, and what the statements of each machine are
+  held to in whatever place a set gives it — that machine's own signing
+  key and its own chip (`Policy.Named`, with `Policy.MachineVerifiers`
+  for the custodians and the reserve alike); the custodians of a set as
+  the policy names each machine (`Policy.InForce`); and the re-dealings
+  it lets a set make — the machine the reserve has at a rank into one
+  place (`Policy.Replacement`), or the same set again
+  (`Policy.Renewal`). A machine the policy does not name is held to
+  nothing, whatever verifier is given under its name. `KeptShares` is
+  the keeper's `RedealtShares` over the store of re-dealings: the share
+  of a genome key in the re-dealing with that ID, opened with its
+  commitments, or destroyed there once; a share that is destroyed
+  already or was never kept is nothing to destroy, and what the store
+  refuses is not passed over. Thirty-three rules of the code have each
+  a break that a test catches. Nothing calls these yet.
 - **The policy's count of generations is of the shares re-dealings
   made too** (ADR 0042, decision 9; step 11; `internal/vault/failover`).
   After a re-dealing, what opens a generation is the share the
