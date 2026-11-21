@@ -5,9 +5,12 @@ package crosscloud
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/binary"
+	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"time"
@@ -148,6 +151,32 @@ type Custody struct {
 	// decisions made at different times do not add up. Zero selects
 	// DefaultShareLife.
 	ShareLife time.Duration
+
+	// Lineage and SetOf say which set of custodians is in force (ADR 0042,
+	// decision 9). Custodians are those the operator's policy names; once a
+	// custodian is replaced, the set in force is the one a lineage shows,
+	// and nobody signs a new policy for it. Lineage reads the lineage this
+	// destination's copy of the outbox keeps — the sentinel keeps the
+	// lineage of the set it deals to there (sentinel.LineageFile) —, nil
+	// when it keeps none; SetOf holds a lineage to the policy, as anybody
+	// given one holds it, and gives the set it shows in force. With both,
+	// this destination takes shares, refusals and questions from the
+	// machines of that set, place by place, as far as a lineage it holds
+	// goes; with neither, from Custodians for good. A lineage is taken only
+	// when it carries the one held further, and the machine that was in a
+	// place before is heard no more there: what it released and refused here
+	// is dropped.
+	Lineage func() ([]byte, error)
+	SetOf   func(lineage []byte) (InForce, error)
+}
+
+// InForce is a set of custodians a lineage shows in force, as
+// Custody.SetOf holds it to the operator's policy: the signing key ID of
+// the machine in each place, with that place, and the IDs of the lineage's
+// re-dealings in their order.
+type InForce struct {
+	Custodians map[ids.KeyID]uint32
+	Redealings []string
 }
 
 // checked returns a copy of c that the Receiver keeps, or why c is not a
@@ -172,9 +201,12 @@ func (c *Custody) checked() (*Custody, error) {
 		return bad("ShareLife must not be negative")
 	case c.Whole != nil && (c.PolicySerial == 0 || c.PolicySHA256 == "" || c.Sentinel == ""):
 		return bad("a destination that says what it holds whole says it under a policy: its serial, its digest and the sentinel it names")
+	case (c.Lineage == nil) != (c.SetOf == nil):
+		return bad("a destination that follows the set in force reads a lineage and holds it to the policy: both, or neither")
 	}
 	out := &Custody{Threshold: c.Threshold, Custodians: make(map[ids.KeyID]uint32, len(c.Custodians)), MaxKeys: c.MaxKeys, Assembling: c.Assembling, Words: c.Words,
-		Whole: c.Whole, PolicySerial: c.PolicySerial, PolicySHA256: c.PolicySHA256, Sentinel: c.Sentinel, HoldingEvery: c.HoldingEvery, ShareLife: c.ShareLife}
+		Whole: c.Whole, PolicySerial: c.PolicySerial, PolicySHA256: c.PolicySHA256, Sentinel: c.Sentinel, HoldingEvery: c.HoldingEvery, ShareLife: c.ShareLife,
+		Lineage: c.Lineage, SetOf: c.SetOf}
 	if out.MaxKeys == 0 {
 		out.MaxKeys = DefaultMaxKeysPerCustodian
 	}
@@ -204,25 +236,31 @@ func (c *Custody) checked() (*Custody, error) {
 // threshold are left to release it. n − k + 1: two of three.
 func (c *Custody) sendsBack() int { return len(c.Custodians) - c.Threshold + 1 }
 
-// custodianOf returns the index of the custodian that signs under kid.
-// Without custody every key the resolver knows is the one authority's,
-// and the index is zero.
+// custodianOf returns the index of the custodian that signs under kid: the
+// place of the machine of the set in force that does. Without custody every
+// key the resolver knows is the one authority's, and the index is zero.
 func (r *Receiver) custodianOf(kid ids.KeyID, where string) (uint32, error) {
 	if r.custody == nil {
 		return 0, nil
 	}
-	index, ok := r.custody.Custodians[kid]
+	r.follow()
+	r.mu.Lock()
+	index, ok := r.inForce[kid]
+	r.mu.Unlock()
 	if !ok {
 		return 0, shared_errors.Authority(shared_errors.CodeAttestationDenied,
-			fmt.Sprintf("%s: signing key %q is not a custodian's in this destination's failover policy", where, kid), nil)
+			fmt.Sprintf("%s: signing key %q is not a custodian's in this destination's failover policy: no machine of the set in force signs under it", where, kid), nil)
 	}
 	return index, nil
 }
 
 // custodianKey gives the signing key and the place of the custodian that
-// signs under kid, as the policy names them.
+// signs under kid: a machine of the set in force, as the policy names it.
 func (r *Receiver) custodianKey(kid string) (crypto.SuitePublicKey, uint32, bool) {
-	index, ok := r.custody.Custodians[ids.KeyID(kid)]
+	r.follow()
+	r.mu.Lock()
+	index, ok := r.inForce[ids.KeyID(kid)]
+	r.mu.Unlock()
 	if !ok {
 		return crypto.SuitePublicKey{}, 0, false
 	}
@@ -231,6 +269,98 @@ func (r *Receiver) custodianKey(kid string) (crypto.SuitePublicKey, uint32, bool
 		return crypto.SuitePublicKey{}, 0, false
 	}
 	return crypto.SuitePublicKey{Suite: vk.Suite, Bytes: vk.PublicKey}, index, true
+}
+
+// follow has this destination hear the set in force that the lineage its
+// copy of the outbox keeps shows, when what it keeps has changed since it
+// was taken (Custody.Lineage): held to the policy (Custody.SetOf), and
+// taken only when it shows a set of as many places as the policy's, each
+// place once, and carries the lineage held further. What is not taken
+// changes nothing, is said in the custody view, and is read again at the
+// next call: a lineage that could not be read or held now may be later.
+// One following runs at a time, and the lineage is read and held outside
+// the lock the rest of the destination goes by.
+func (r *Receiver) follow() {
+	c := r.custody
+	if c == nil || c.Lineage == nil {
+		return
+	}
+	r.followMu.Lock()
+	defer r.followMu.Unlock()
+	raw, err := c.Lineage()
+	if err == nil && raw == nil {
+		return // no lineage kept: the set held stays
+	}
+	sum := sha256.Sum256(raw)
+	r.mu.Lock()
+	same, held := err == nil && sum == r.lineageSum, r.lineage
+	r.mu.Unlock()
+	if same {
+		return
+	}
+	var in InForce
+	if err == nil && len(raw) > sentinel.MaxLineageBytes {
+		err = fmt.Errorf("a lineage of %d bytes; one is at most %d", len(raw), sentinel.MaxLineageBytes)
+	}
+	if err == nil {
+		in, err = c.SetOf(raw)
+	}
+	if err == nil {
+		err = c.placesOf(in)
+	}
+	if err == nil && (len(in.Redealings) <= len(held) || !slices.Equal(in.Redealings[:len(held)], held)) {
+		err = errors.New("it does not carry further the lineage of the set this destination holds in force")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err != nil {
+		r.lineageRefused = oneLine("the lineage this destination's copy of the outbox keeps is not taken: " + err.Error())
+		return
+	}
+	r.inForceNowLocked(in, sum)
+}
+
+// placesOf says why a set is not one of as many places as the policy's,
+// each held once by a machine of its own; nil when it is.
+func (c *Custody) placesOf(in InForce) error {
+	if len(in.Custodians) != len(c.Custodians) {
+		return fmt.Errorf("it shows a set of %d custodians; the policy names %d", len(in.Custodians), len(c.Custodians))
+	}
+	seen := make(map[uint32]bool, len(in.Custodians))
+	for kid, index := range in.Custodians {
+		if kid.IsZero() || index < 1 || int(index) > len(c.Custodians) || seen[index] {
+			return fmt.Errorf("it shows a set whose places are not each of 1 to %d once, each with a machine", len(c.Custodians))
+		}
+		seen[index] = true
+	}
+	return nil
+}
+
+// inForceNowLocked has this destination hear the set a lineage shows from
+// now on. A place whose machine changed is heard from the new machine
+// alone: the shares the machine before released here, and its refusals,
+// are dropped — a machine that was replaced has no word here any more. A
+// key assembled holds no share any more. The caller holds the lock.
+func (r *Receiver) inForceNowLocked(in InForce, sum [32]byte) {
+	was := make(map[uint32]ids.KeyID, len(r.inForce))
+	for kid, index := range r.inForce {
+		was[index] = kid
+	}
+	for kid, index := range in.Custodians {
+		if was[index] == kid {
+			continue
+		}
+		for _, a := range r.assemblies {
+			a.dropOf(index)
+		}
+		for key, live := range r.refusals {
+			if delete(live, index); len(live) == 0 {
+				delete(r.refusals, key)
+			}
+		}
+	}
+	r.inForce = maps.Clone(in.Custodians)
+	r.lineage, r.lineageSum, r.lineageRefused = slices.Clone(in.Redealings), sum, ""
 }
 
 // HandleHoldingQuery answers a custodian that asks which is the newest
@@ -1099,8 +1229,13 @@ func (r *Receiver) Refused(kid ids.KeyID) []receipt.RefusedShare {
 
 // CustodyView is where the keys a destination takes in shares stand.
 type CustodyView struct {
-	Threshold  int             `json:"threshold"`
-	Custodians []CustodianView `json:"custodians"`
+	Threshold int `json:"threshold"`
+	// Custodians are those of the set in force: the policy's, or the set a
+	// lineage this destination holds shows, by the re-dealing InForce names.
+	// LineageRefused is why the last lineage read here was not taken.
+	Custodians     []CustodianView `json:"custodians"`
+	InForce        string          `json:"in_force,omitempty"`
+	LineageRefused string          `json:"lineage_refused,omitempty"`
 	// Assembling is the key this destination last said it is assembling,
 	// when it names one: none before its first handshake, and none from
 	// the moment it steps back from the one it named until its next.
@@ -1174,8 +1309,11 @@ func (r *Receiver) CustodyView() (view CustodyView, ok bool) {
 	r.mu.Lock()
 	r.expireLocked(now)
 	defer r.mu.Unlock()
-	view = CustodyView{Threshold: r.custody.Threshold, Assembling: string(r.named), Keys: []AssemblyView{}}
-	for kid, index := range r.custody.Custodians {
+	view = CustodyView{Threshold: r.custody.Threshold, Assembling: string(r.named), Keys: []AssemblyView{}, LineageRefused: r.lineageRefused}
+	if n := len(r.lineage); n > 0 {
+		view.InForce = r.lineage[n-1]
+	}
+	for kid, index := range r.inForce {
 		view.Custodians = append(view.Custodians, CustodianView{Index: index, SigningKeyID: string(kid)})
 	}
 	sort.Slice(view.Custodians, func(i, j int) bool { return view.Custodians[i].Index < view.Custodians[j].Index })

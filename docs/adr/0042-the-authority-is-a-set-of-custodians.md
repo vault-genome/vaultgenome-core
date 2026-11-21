@@ -874,6 +874,21 @@ published work this record names where it uses it.
    again until it says another word, and two askings run one after the
    other.
 
+   The standby hears the set in force too. The operator copies the whole
+   outbox to where the custodians and the standby read it, the lineage
+   the sentinel keeps with it; the standby holds the lineage its copy
+   keeps to the policy as the sentinel does, every machine's TEE verified
+   with the same registry the custodians verify one another with — a
+   policy that names a reserve has `acp-bootstrap` given that registry
+   (`custody.custodian_verifiers`), or it does not start —, and takes it
+   only when it carries the lineage held further. From then on it takes
+   shares, refusals and questions from the machines of that set, place by
+   place, and from no other: the machine that was replaced has no word
+   there any more, and what it released or refused there is dropped. A
+   machine that was lost, and may be in other hands, can then neither
+   bring a share nor, with one more machine in those hands, send the
+   standby back with refusals.
+
    A custodian holds a dealing of the sentinel's to the set its record
    names (`in_force`), and to that set alone: the policy's, or one a
    re-dealing left in force — the set in force for it or one before it,

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"crypto/subtle"
 	"fmt"
+	"maps"
 	"sync"
 	"time"
 
@@ -192,6 +193,18 @@ type Receiver struct {
 	// heldAsked is when each custodian was last answered what this
 	// destination holds whole, by its signing key ID.
 	heldAsked map[string]time.Time
+	// inForce is the set of custodians this destination hears, by the
+	// signing key ID of the machine in each place: the policy's, until a
+	// lineage its copy of the outbox keeps shows another (Custody.Lineage,
+	// follow). lineage are the IDs of that lineage's re-dealings and
+	// lineageSum the digest of what it was read from; lineageRefused is why
+	// the last lineage read was not taken. followMu has one following run
+	// at a time (custody.go).
+	inForce        map[ids.KeyID]uint32
+	lineage        []string
+	lineageSum     [32]byte
+	lineageRefused string
+	followMu       sync.Mutex
 }
 
 // pendingKey is one handshake's recipient key, waiting for its token.
@@ -271,6 +284,9 @@ func NewReceiver(cfg Config) (*Receiver, error) {
 	}
 	if r.maxPending == 0 {
 		r.maxPending = DefaultMaxPending
+	}
+	if custody != nil {
+		r.inForce = maps.Clone(custody.Custodians)
 	}
 	return r, nil
 }

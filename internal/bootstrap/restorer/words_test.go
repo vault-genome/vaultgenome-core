@@ -229,3 +229,23 @@ func TestHTTP_ANamedWordIsGivenByItsDigest(t *testing.T) {
 	status, _ = get(sentinel.CompromiseFile, sha256Hex(first))
 	require.Equal(t, http.StatusNotFound, status)
 }
+
+// The lineage of the set of custodians in force, as this destination's
+// copy of the outbox keeps it beside the sentinel's records: as it lies,
+// that of the policy asked for, none when the copy keeps none, and one too
+// long for a lineage is not read.
+func TestWords_TheLineageThisCopyKeeps(t *testing.T) {
+	f := newFixture(t)
+	require.NoError(t, os.MkdirAll(f.bundles, 0o700))
+	got, err := f.r.Lineage(7)
+	require.NoError(t, err)
+	require.Nil(t, got, "a copy that keeps no lineage")
+	require.NoError(t, os.WriteFile(filepath.Join(f.bundles, sentinel.LineageFile(7)), []byte("the lineage of serial 7"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(f.bundles, sentinel.LineageFile(6)), []byte("the lineage of serial 6"), 0o600))
+	got, err = f.r.Lineage(7)
+	require.NoError(t, err)
+	require.Equal(t, "the lineage of serial 7", string(got))
+	require.NoError(t, os.WriteFile(filepath.Join(f.bundles, sentinel.LineageFile(7)), make([]byte, sentinel.MaxLineageBytes+1), 0o600))
+	_, err = f.r.Lineage(7)
+	require.ErrorContains(t, err, "over")
+}

@@ -173,33 +173,48 @@ func (p Policy) SentinelCustody(machines MachineVerifiers) (*sentinel.CustodyCon
 	if c.Custodians, err = p.sentinelSet(p.Custody.Custodians, machines); err != nil {
 		return nil, err
 	}
-	named := p.Named(machines)
 	c.SetOf = func(raw []byte) (sentinel.InForce, error) {
-		if len(raw) > sentinel.MaxLineageBytes {
-			return sentinel.InForce{}, fmt.Errorf("failover: a lineage of %d bytes; one is at most %d", len(raw), sentinel.MaxLineageBytes)
-		}
-		var l replace.Lineage
-		if err := json.Unmarshal(raw, &l); err != nil {
-			return sentinel.InForce{}, fmt.Errorf("failover: a lineage that does not decode: %w", err)
-		}
-		set, err := named.Set(l)
+		members, redealings, err := p.HoldLineage(machines, raw)
 		if err != nil {
 			return sentinel.InForce{}, err
 		}
-		members, err := p.InForce(set)
-		if err != nil {
-			return sentinel.InForce{}, err
-		}
-		in := sentinel.InForce{}
+		in := sentinel.InForce{Redealings: redealings}
 		if in.Custodians, err = p.sentinelSet(members, machines); err != nil {
 			return sentinel.InForce{}, err
-		}
-		for _, s := range l.Steps {
-			in.Redealings = append(in.Redealings, s.Redealing.ID())
 		}
 		return in, nil
 	}
 	return c, nil
+}
+
+// HoldLineage holds a lineage to this policy as anybody given one holds it
+// (Policy.Named) — the sentinel, the standby, a machine that came into a
+// set — and gives the set it shows in force, each machine as this policy
+// names it in its place, and the IDs of its re-dealings in their order.
+// machines verifies the TEE of every machine the policy names. A lineage
+// longer than one may be, one that does not decode, and one that does not
+// hold give none.
+func (p Policy) HoldLineage(machines MachineVerifiers, raw []byte) ([]Custodian, []string, error) {
+	if len(raw) > sentinel.MaxLineageBytes {
+		return nil, nil, fmt.Errorf("failover: a lineage of %d bytes; one is at most %d", len(raw), sentinel.MaxLineageBytes)
+	}
+	var l replace.Lineage
+	if err := json.Unmarshal(raw, &l); err != nil {
+		return nil, nil, fmt.Errorf("failover: a lineage that does not decode: %w", err)
+	}
+	set, err := p.Named(machines).Set(l)
+	if err != nil {
+		return nil, nil, err
+	}
+	members, err := p.InForce(set)
+	if err != nil {
+		return nil, nil, err
+	}
+	redealings := make([]string, 0, len(l.Steps))
+	for _, s := range l.Steps {
+		redealings = append(redealings, s.Redealing.ID())
+	}
+	return members, redealings, nil
 }
 
 // sentinelSet is a set of custodians as a sentinel deals to it: each

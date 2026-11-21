@@ -141,3 +141,12 @@ func sha256Hex(raw []byte) string {
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
 }
+
+// Lineage is the lineage of the set of custodians in force under the policy
+// of that serial, as this destination's copy of the outbox keeps it beside
+// the sentinel's records (ADR 0042, decision 9): unverified — the receiver
+// holds it to the policy before it hears the set it shows —, nil when the
+// copy keeps none.
+func (r *Restorer) Lineage(policySerial uint64) ([]byte, error) {
+	return sentinel.ReadLineage(r.cfg.BundleDir, policySerial)
+}

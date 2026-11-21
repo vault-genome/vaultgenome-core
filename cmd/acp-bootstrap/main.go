@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -313,6 +314,12 @@ func newDaemon(cfg Config, logger *slog.Logger) (*daemon, error) {
 		// generation, under the policy it stands under.
 		custody.Whole = func() (sentinel.WholeGeneration, bool, error) { return rest.Whole(sentinelKey) }
 		custody.PolicySerial, custody.PolicySHA256, custody.Sentinel = policy.Serial, hex.EncodeToString(policy.Digest()), sentinelID
+		// And which set of custodians is in force, under a policy whose set
+		// can change: the lineage the sentinel keeps beside its records, as
+		// this copy of the outbox holds it (decision 9).
+		if custody.SetOf != nil {
+			custody.Lineage = func() ([]byte, error) { return rest.Lineage(policy.Serial) }
+		}
 	}
 	receiver, err = crosscloud.NewReceiver(rcfg)
 	if err != nil {
@@ -566,16 +573,57 @@ func loadCustody(cfg CustodyConfig, sigPol kms.SignaturePolicy, kind tee.Provide
 	// A share is kept for as long as the policy has a custodian's decision
 	// live (ADR 0042, decisions 5 and 6).
 	custody := &crosscloud.Custody{Threshold: p.Custody.Threshold, Custodians: map[ids.KeyID]uint32{}, ShareLife: p.Custody.DecisionLife()}
-	for _, m := range p.Custody.Custodians {
+	// The custodians, and the machines of the reserve: a machine of the
+	// reserve signs here once a replacement has brought it into the set in
+	// force (decision 9).
+	for i, m := range append(slices.Clone(p.Custody.Custodians), p.Custody.Reserve...) {
 		pub := m.SigningKey()
-		if err := sigPol.CheckAcceptedKey(fmt.Sprintf("custodian %d's signing key %s", m.Index, m.SigningKeyID), pub.Suite); err != nil {
+		what := fmt.Sprintf("custodian %d's signing key %s", m.Index, m.SigningKeyID)
+		if i >= len(p.Custody.Custodians) {
+			what = fmt.Sprintf("the signing key %s of the machine of the reserve at rank %d", m.SigningKeyID, i-len(p.Custody.Custodians)+1)
+		}
+		if err := sigPol.CheckAcceptedKey(what, pub.Suite); err != nil {
 			return fail(fmt.Errorf("acp-bootstrap: custody.policy_path: %w", err))
 		}
 		kid := ids.KeyID(m.SigningKeyID)
 		resolver[kid] = keys.VerifyingKey{KeyID: kid, Purpose: keys.PurposeSigningAuthority, Suite: pub.Suite, PublicKey: pub.Bytes, CreatedAt: clock.Now().UTC().Unix()}
-		custody.Custodians[kid] = m.Index
+		if i < len(p.Custody.Custodians) {
+			custody.Custodians[kid] = m.Index
+		}
+	}
+	if len(p.Custody.Reserve) == 0 {
+		return p, resolver, custody, nil
+	}
+	// The set in force changes without a new policy: this destination holds
+	// the lineage that shows it to the policy as the sentinel does, every
+	// machine's TEE verified as the custodians verify one another's.
+	anchors, err := cfg.anchors()
+	if err != nil {
+		return fail(fmt.Errorf("acp-bootstrap: %w", err))
+	}
+	machines, err := p.MachineVerifiers(anchors)
+	if err != nil {
+		return fail(fmt.Errorf("acp-bootstrap: custody.custodian_verifiers: policy serial %d names a reserve, and the set in force is held to it with every machine's TEE verified: %w (an entry for each kind of TEE among the custodians and the machines of the reserve; a simulated one's only with custody.insecure_simulated_custodians)", p.Serial, err))
+	}
+	custody.SetOf = func(raw []byte) (crosscloud.InForce, error) {
+		members, redealings, err := p.HoldLineage(machines, raw)
+		if err != nil {
+			return crosscloud.InForce{}, err
+		}
+		return inForceOf(members, redealings), nil
 	}
 	return p, resolver, custody, nil
+}
+
+// inForceOf is a set of custodians a lineage showed, as the receiver hears
+// it: the signing key ID of the machine in each place, with that place, and
+// the lineage's re-dealings.
+func inForceOf(members []failover.Custodian, redealings []string) crosscloud.InForce {
+	in := crosscloud.InForce{Custodians: make(map[ids.KeyID]uint32, len(members)), Redealings: redealings}
+	for _, m := range members {
+		in.Custodians[ids.KeyID(m.SigningKeyID)] = m.Index
+	}
+	return in
 }
 
 // pubkeyResolver is a verify-only keys.Resolver wrapping a single

@@ -635,6 +635,30 @@ releases its own share, and the standby assembles the key inside its TEE.
   which is the newest generation it holds whole; each custodian is
   answered once a second at most.
 
+  Under a policy that names a reserve, the set of custodians changes when
+  one is replaced, and nobody signs a new policy for it: the standby
+  follows the set in force by the lineage its copy of the outbox keeps
+  beside the sentinel's records (`custody-lineage-<serial>.json` — the
+  whole outbox is copied, so it comes with the rest). It holds that
+  lineage to the policy with every machine's TEE verified, and needs the
+  registry those reports are verified with — the file the custodians'
+  own `crosscloud.verifier_registry_path` names:
+
+  ```json
+  "custody": { "policy_path": "/etc/vg/failover-2.json", "operator_kid": "operator-1",
+               "operator_public_key_path": "/etc/vg/operator.pem",
+               "custodian_verifiers": "/etc/vg/verifiers.json" }
+  ```
+
+  Without it, it does not start under such a policy
+  (`custody.insecure_simulated_custodians` accepts simulated machines, for
+  tests). From the lineage on it takes shares, refusals and questions from
+  the machines of the set in force, place by place, and from no other: the
+  machine that was replaced is no custodian there, and what it released or
+  refused there is dropped. `/v1/crosscloud/custody` names the set it
+  hears (`custodians`, `in_force`) and why a lineage it read was not taken
+  (`lineage_refused`).
+
 Which generation is restored is not for one custodian to choose: their
 copies of the outbox come by different ways and can differ when the primary
 is lost. The standby tells every custodian, under its TEE's quote, which

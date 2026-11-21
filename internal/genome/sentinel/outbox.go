@@ -344,6 +344,19 @@ func readLineage(dir, name string) ([]byte, error) {
 	return raw, err
 }
 
+// ReadLineage reads the lineage of the set of custodians in force under
+// the policy of that serial, as a copy of the outbox keeps it beside the
+// sentinel's records (LineageFile): unverified — whoever reads it holds it
+// to the policy —, bounded by what a lineage may be, and nil when the copy
+// keeps none.
+func ReadLineage(dir string, policySerial uint64) ([]byte, error) {
+	raw, err := readLineage(dir, LineageFile(policySerial))
+	if errors.Is(err, ErrAbsent) {
+		return nil, nil
+	}
+	return raw, err
+}
+
 func readBounded(path string, limit int64) ([]byte, error) {
 	info, err := os.Lstat(path)
 	if err != nil {

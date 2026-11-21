@@ -400,6 +400,27 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **The standby hears the set of custodians in force** (ADR 0042, decision
+  9; step 11; `internal/bootstrap/crosscloud`, `acp-bootstrap`,
+  `internal/vault/failover`). After a custodian was replaced the standby
+  took shares, refusals and questions from the custodians the policy names
+  still: the machine that came in was nobody there, and the machine that
+  was replaced — lost, and maybe in other hands — could still refuse a
+  generation and, with one more machine, send the standby back. Now the
+  standby reads the lineage its copy of the outbox keeps beside the
+  sentinel's records (the operator copies the whole outbox), holds it to
+  the policy as the sentinel does (`Policy.HoldLineage`, shared by both),
+  takes it only when it carries the lineage held further, and hears the
+  machines of the set it shows, place by place: what the machine before
+  released or refused in a place whose machine changed is dropped, and a
+  lineage that is not taken changes nothing and is named in the custody
+  view (`lineage_refused`, beside `in_force`). Under a policy that names a
+  reserve, `acp-bootstrap` takes the signatures of the machines of the
+  reserve and is given the registry their TEEs and the custodians' are
+  verified with (`custody.custodian_verifiers`,
+  `custody.insecure_simulated_custodians` for tests); without it, it does
+  not start. Thirty-one rules of the code have each a break that a test
+  catches.
 - **The standby takes from a custodian a share of each sharing of a key**
   (ADR 0042, decisions 6 and 8; step 11; `internal/bootstrap/crosscloud`,
   `internal/contracts/key_release_token`). During a re-dealing a custodian

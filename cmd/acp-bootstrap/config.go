@@ -308,11 +308,52 @@ type CustodyConfig struct {
 	// policy is taken only under its signature.
 	OperatorKeyID         string `json:"operator_kid"`
 	OperatorPublicKeyPath string `json:"operator_public_key_path"`
+	// CustodianVerifiers is the verifier registry file the reports of the
+	// custodians' TEEs and of the machines of the policy's reserve are
+	// verified with: the file their own crosscloud.verifier_registry_path
+	// names, with an entry for each kind of TEE among them. A policy that
+	// names a reserve has its set of custodians change without a new
+	// policy, and this destination follows the set in force by the lineage
+	// its copy of the outbox keeps, held to the policy as the sentinel holds
+	// it (ADR 0042, decision 9): the file is required then.
+	// InsecureSimulatedCustodians accepts machines whose TEE is simulated —
+	// a key from a file signs their reports —, for tests only.
+	CustodianVerifiers          string `json:"custodian_verifiers,omitempty"`
+	InsecureSimulatedCustodians bool   `json:"insecure_simulated_custodians,omitempty"`
 }
 
 // Enabled reports whether the section is given at all.
 func (c CustodyConfig) Enabled() bool {
 	return c.PolicyPath != "" || c.OperatorKeyID != "" || c.OperatorPublicKeyPath != ""
+}
+
+// anchors is what verifies a report of each kind of TEE among the
+// custodians and the machines of the reserve: the entry of that kind in
+// the registry CustodianVerifiers names, read by the reader the custodians
+// read it with. A simulated machine has no anchors and needs no entry:
+// InsecureSimulatedCustodians alone accepts one.
+func (c CustodyConfig) anchors() (func(tee.Provider) *tee.VerifierSpec, error) {
+	var specs []tee.RegistrySpec
+	if c.CustodianVerifiers != "" {
+		var err error
+		specs, err = tee.LoadRegistrySpecs(c.CustodianVerifiers, c.InsecureSimulatedCustodians)
+		switch {
+		case errors.Is(err, tee.ErrSimulatedEntry):
+			return nil, fmt.Errorf("custody.custodian_verifiers: %w: accepted only with custody.insecure_simulated_custodians, for development and tests", err)
+		case err != nil:
+			return nil, fmt.Errorf("custody.custodian_verifiers: %w", err)
+		}
+	}
+	entry := tee.Anchors(specs)
+	return func(kind tee.Provider) *tee.VerifierSpec {
+		if anchor := entry(kind); anchor != nil {
+			return anchor
+		}
+		if kind == tee.ProviderSimulated && c.InsecureSimulatedCustodians {
+			return &tee.VerifierSpec{Provider: kind}
+		}
+		return nil
+	}, nil
 }
 
 // GenomeConfig points the restorer at its directories.
