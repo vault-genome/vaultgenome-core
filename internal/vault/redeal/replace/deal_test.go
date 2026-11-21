@@ -1101,6 +1101,173 @@ func TestDeal_ASharingIsDealtAnewByThoseWhoHoldAShareOfItInForceOrNot(t *testing
 	}
 }
 
+// The moments of a replacement at which something else may reach a member,
+// as phased has them: before the dealers open it; after every member has
+// their openings; after the generations are dealt and taken; after every
+// member has the acceptances of the others; and after the re-dealing stands
+// with what it could put in force.
+const (
+	beforeItOpens = iota
+	onceOpened
+	onceDealt
+	onceAccepted
+	onceInForce
+	phases
+)
+
+// phased has the machines of the rig carry the replacement out by their own
+// acts, one kind of act after another, and calls between at each of the
+// moments above: the dealers open, every member takes the openings, the
+// dealers deal, every member takes the dealings, joins and accepts, takes
+// the acceptances of the others, has the re-dealing stand and puts in force
+// what it may, and takes the others' records of that. What a dealer cannot
+// deal it says, and the rest goes on.
+func (x *rig) phased(p map[uint32]*party, between func(phase int)) {
+	t := x.t
+	t.Helper()
+	var dealers []uint32
+	for _, s := range x.r.Dealers() {
+		dealers = append(dealers, s.Place)
+	}
+	everyone := func(give func(from, to uint32)) {
+		for to := uint32(1); to <= 3; to++ {
+			for from := uint32(1); from <= 3; from++ {
+				if from != to {
+					give(from, to)
+				}
+			}
+		}
+	}
+	between(beforeItOpens)
+	bids, openings := map[uint32][]Bid{}, map[uint32][]byte{}
+	for _, dealer := range dealers {
+		bids[dealer] = p[dealer].bids(p)
+		opening, err := p[dealer].member().Open(bids[dealer])
+		require.NoError(t, err)
+		openings[dealer] = opening
+	}
+	everyone(func(from, to uint32) {
+		if raw, opened := openings[from]; opened {
+			p[to].takes(raw)
+		}
+	})
+	between(onceOpened)
+	dealt := map[uint32][][]byte{}
+	for _, dealer := range dealers {
+		made, err := p[dealer].member().Deal(bids[dealer], x.kids)
+		require.NoError(t, err)
+		dealt[dealer] = made
+	}
+	everyone(func(from, to uint32) { p[to].takes(dealt[from]...) })
+	between(onceDealt)
+	accepted := map[uint32][][]byte{}
+	for place := uint32(1); place <= 3; place++ {
+		got, err := p[place].member().Join()
+		require.NoError(t, err)
+		accepted[place] = got
+	}
+	everyone(func(from, to uint32) {
+		for _, raw := range accepted[from] {
+			require.NoError(t, p[to].member().Accepted(raw))
+		}
+	})
+	between(onceAccepted)
+	stood := map[uint32][][]byte{}
+	for place := uint32(1); place <= 3; place++ {
+		records, err := p[place].member().Stand()
+		require.NoError(t, err)
+		stood[place] = records
+	}
+	everyone(func(from, to uint32) {
+		for _, raw := range stood[from] {
+			require.NoError(t, p[to].member().InForce(raw))
+		}
+	})
+	between(onceInForce)
+}
+
+// The certificate of a generation's new sharing, of the first replacement,
+// reaches each of the two custodians that remain at a moment of its own:
+// before the second replacement is opened, at any moment while it is
+// carried out, after it, or never. Every one of those orders comes to the
+// same: both have joined their share of the sharing the first replacement
+// made, both name it, the generation is dealt anew from it and is in force
+// for all three machines by the second replacement, any two of whose shares
+// give the key; nobody is shown wrong; what was kept of the first
+// replacement is destroyed; and the first replacement puts nothing in force
+// once the second has.
+func TestDeal_WheneverTheCertificateOfTheReplacementBeforeReachesTheTwoThatRemain(t *testing.T) {
+	const never = phases
+	when := []string{"before it opens", "once opened", "once dealt", "once accepted", "once in force", "never"}
+	for one := beforeItOpens; one <= never; one++ {
+		for three := beforeItOpens; three <= never; three++ {
+			// Under the race detector, which finds nothing in one goroutine,
+			// the orders in which it reaches both at one moment.
+			if raceDetector && one != three {
+				continue
+			}
+			name := fmt.Sprintf("it reaches the machine that came in %s, and the custodian %s", when[one], when[three])
+			x := newRig(t)
+			p := x.parties()
+			accepted := x.apart(p, nil)
+			x.certified(p, accepted, x.kids[0], 1, 2, 3)
+			// Custodian 2 has the word of all, and is lost with it or without
+			// having passed it on: either way the two that remain have each
+			// the acceptances of the three, or have not.
+			x.certified(p, accepted, x.kids[1], 2)
+			_, made, err := p[3].member().Kept.Share(x.kids[1])
+			require.NoError(t, err, name)
+			y, q := x.after(p, 2, 2)
+			y.phased(q, func(phase int) {
+				for place, at := range map[uint32]int{1: one, 3: three} {
+					if at != phase {
+						continue
+					}
+					x.certified(p, accepted, x.kids[1], place)
+					// Until the second replacement has it in force, the first
+					// puts it in force for whom its certificate reaches.
+					require.Equal(t, phase != onceInForce, func() bool {
+						for _, s := range p[place].stood() {
+							for _, g := range s.Generations {
+								if s.Redealing == x.r.ID() && g.KeyID == x.kids[1] {
+									return true
+								}
+							}
+						}
+						return false
+					}(), "%s: machine %d, at the moment its certificate came", name, place)
+				}
+			})
+			for g, keyID := range y.kids {
+				for _, dealer := range []uint32{1, 3} {
+					require.Equal(t, y.old[g].ID(), q[dealer].dealtFrom(keyID), "%s: machine %d deals %s", name, dealer, keyID)
+				}
+				_, in, err := q[1].member().Kept.Share(keyID)
+				require.NoError(t, err, name)
+				require.Equal(t, x.sealed[keyID][0], in[0], "%s: the same key", name)
+				y.gives(q, g, in)
+				for place := uint32(1); place <= 3; place++ {
+					by := ""
+					for _, s := range q[place].stood() {
+						for _, sg := range s.Generations {
+							if sg.KeyID == keyID {
+								by = s.Redealing
+							}
+						}
+					}
+					require.Equal(t, y.r.ID(), by, "%s: machine %d holds %s in force by the second replacement", name, place, keyID)
+				}
+			}
+			require.Equal(t, made.ID(), y.old[1].ID(), name)
+			y.unblamed(q)
+			for _, place := range []uint32{1, 3} {
+				_, _, err := q[place].member().Earlier[0].Share(y.kids[1])
+				require.ErrorIs(t, err, kept.ErrShareDestroyed, "%s: machine %d", name, place)
+			}
+		}
+	}
+}
+
 // One of the two custodians that remain never joined its share of the new
 // sharing of a generation: the dealing of the custodian that is lost did
 // not reach it. That is two custodians lost before every member held its

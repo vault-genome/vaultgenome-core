@@ -400,6 +400,29 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **Ten custodians lost one after another, by the machines; and every
+  moment at which the certificate of the replacement before may come**
+  (ADR 0042, decision 8; step 11; `internal/vault/failover`,
+  `internal/vault/redeal/replace`). Tests, and no change to what a
+  machine does. By the machines themselves, each with its keeper and its
+  store: ten custodians are lost one after another and each is replaced
+  by the two that remain and the next machine of the reserve — once each
+  when the replacement before has put every generation in force, and
+  once as soon as every member holds its share of the new sharing, in
+  an order of rounds the test draws, the two that remain going on with
+  the replacement before while the next one runs. After the third loss
+  no custodian of the policy is left, and each machine that comes in is
+  shown the set by one that was shown the beginning of its lineage in
+  its turn. After the tenth, any two shares give the keys the sentinel
+  sealed, each machine gives the ten re-dealings and they hold to the
+  policy, and nobody has recorded a fault. By the acts of the members:
+  the certificate of a generation, of the first replacement, reaches
+  each of the two custodians that remain at one of six moments of the
+  second — before it opens, once opened, once dealt, once accepted, once
+  in force, never —, thirty-six orders, and each comes to the same: the
+  generation is dealt anew from the sharing both hold a share of, is in
+  force for all three machines by the second replacement, and the first
+  puts nothing in force after that.
 - **A second custodian that is lost is replaced by the machines, as the
   first was** (ADR 0042, decisions 8 and 9; step 11;
   `internal/vault/failover`). A machine took part in re-dealings of the

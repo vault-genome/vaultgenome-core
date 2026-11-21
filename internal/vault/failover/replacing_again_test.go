@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	mrand "math/rand"
 	"slices"
 	"strings"
 	"testing"
@@ -371,6 +372,211 @@ func TestReplacing_TheSetsALineageShows(t *testing.T) {
 		if !slices.Equal(got[i].set, want[i].set) || got[i].rank != want[i].rank {
 			t.Fatalf("set %d of the lineage: %+v at rank %d; %+v at rank %d was to be", i, got[i].set, got[i].rank, want[i].set, want[i].rank)
 		}
+	}
+}
+
+// holds says whether a re-dealing stands for a machine and the machine has
+// joined its share of the new sharing of every generation named: in force
+// for it or not.
+func (x *replacingRig) holds(m *replacer, r statement.Redealing, keyIDs ...string) bool {
+	x.t.Helper()
+	if !x.stands(m, r) {
+		return false
+	}
+	of, err := m.store.Of(r)
+	must(x.t, err)
+	for _, keyID := range keyIDs {
+		if _, _, err := of.Share(keyID); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// The plan's step 11, ten times over, by the machines themselves: ten
+// custodians are lost one after another, and each is replaced by the two
+// that remain and the next machine of the reserve — whichever place it
+// held, the machines that came in before among them. Each machine that
+// comes in is shown how the set came to be by a machine that was shown the
+// beginning of it in its turn: after the third loss no custodian of the
+// policy is left to show it. Once each is lost when the replacement before
+// has put every generation in force for every member; and once as soon as
+// every member holds its share of the new sharing, whomever the certificate
+// has reached, the two that remain going on with the replacement before
+// while the next one runs. After the last, any two shares of the set in
+// force give every key the sentinel sealed, the lineage each machine gives
+// is the ten re-dealings and holds to the policy, and no machine has
+// recorded a fault.
+func TestReplacing_TenCustodiansAreLostOneAfterAnother(t *testing.T) {
+	for name, early := range map[string]bool{
+		"each when the replacement before is done":     false,
+		"each as soon as every member holds its share": true,
+	} {
+		t.Run(name, func(t *testing.T) {
+			// Under the race detector, three.
+			steps := 10
+			if raceDetector {
+				steps = 3
+			}
+			x := newReplacingRig(t, steps)
+			set := []*replacer{x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)}
+			every := slices.Clone(set)
+			ks := []*Keeper{set[0].keeper, set[1].keeper, set[2].keeper}
+			tend(t, ks...)
+			results := x.sentinel(context.Background())
+			gens := []sentinel.SealRecord{x.next(ks, 1, "weights v1")}
+			tend(t, ks...)
+			gens = append(gens, x.next(ks, 2, "weights v2"))
+			tend(t, ks...)
+			keyIDs := []string{gens[0].KeyID, gens[1].KeyID}
+			sealed := map[string][]byte{}
+			for _, g := range gens {
+				a, cm, err := set[0].keeper.Share(g.KeyID)
+				must(t, err)
+				b, _, err := set[1].keeper.Share(g.KeyID)
+				must(t, err)
+				sealed[g.KeyID], err = keyshare.Combine([]keyshare.Share{a, b}, cm)
+				must(t, err)
+			}
+
+			var (
+				r, before statement.Redealing
+				still     []*replacer
+			)
+			from, apart := x.pol.Set(), 0
+			rnd := mrand.New(mrand.NewSource(11))
+			for n := 1; n <= steps; n++ {
+				// The custodian in this place is lost: it answers nobody, and
+				// takes no round more — in this replacement or the one before.
+				lost := uint32(n%3 + 1)
+				delete(x.carrier, set[lost-1].named.Endpoint)
+				still = slices.DeleteFunc(slices.Clone(set), func(m *replacer) bool { return m == set[lost-1] })
+				before = r
+				var err error
+				r, err = x.pol.Replacement(from, lost, uint32(n))
+				must(t, err)
+				set[lost-1] = x.wire(x.reserve[n-1], lost, nil)
+				every = append(every, set[lost-1])
+				last := n == steps
+				for rounds := 0; ; rounds++ {
+					if rounds == 40 {
+						t.Fatalf("replacement %d did not come as far as it was to in 40 rounds; the machine that comes in could not be shown its set: %v", n, set[lost-1].unlearned)
+					}
+					// The rounds of the machines fall as they fall: in one order
+					// when each custodian is lost with the replacement before
+					// done, and in an order of the test's drawing when it is
+					// lost early — the two that remain of the replacement before
+					// going on with it between the rounds of this one, so that
+					// what one has of it, the other is given.
+					turns := []func(){}
+					for _, m := range set {
+						turns = append(turns, func() { x.round(m, r) })
+					}
+					if n > 1 {
+						for _, m := range still {
+							turns = append(turns, func() { x.round(m, before) })
+						}
+					}
+					if early {
+						rnd.Shuffle(len(turns), func(i, j int) { turns[i], turns[j] = turns[j], turns[i] })
+					}
+					for _, turn := range turns {
+						turn()
+					}
+					done := true
+					for _, m := range set {
+						if early && !last {
+							done = done && x.holds(m, r, keyIDs...)
+						} else {
+							done = done && x.stands(m, r, keyIDs...)
+						}
+					}
+					if done {
+						break
+					}
+				}
+				if !early || last {
+					// A round more, so that every record has reached every member
+					// and each keeper has read its log.
+					for i := 0; i < 2; i++ {
+						for _, m := range set {
+							x.round(m, r)
+						}
+					}
+				} else {
+					// How often a custodian was lost with a generation in force
+					// for some member and not for all.
+					for _, m := range set {
+						if !x.stands(m, r, keyIDs...) {
+							apart++
+							break
+						}
+					}
+				}
+				from = r.To
+			}
+			// With ten of them, in the order of rounds drawn here, some
+			// custodian is lost with a sharing in force for one member and not
+			// for another: that is what losing them early is to show. With the
+			// three of a run under the race detector it need not be so.
+			if early && apart == 0 && !raceDetector {
+				t.Fatal("no custodian was lost with a sharing in force for some and not for all: the test shows nothing of that")
+			}
+
+			// Every machine of the set in force came from the reserve — after
+			// three losses no custodian of the policy is left —, and each gives
+			// the lineage of the set: every re-dealing, held to the policy.
+			for i, m := range set {
+				if steps >= 3 && !strings.HasPrefix(string(m.c.kid), "reserve-") {
+					t.Fatalf("place %d of the set in force is held by %s", i+1, m.c.kid)
+				}
+				l, of := x.lineage(m)
+				if len(l.Steps) != steps || !slices.Equal(of, r.To) {
+					t.Fatalf("the lineage %s gives: %d re-dealings, the set %+v", m.c.kid, len(l.Steps), of)
+				}
+			}
+			// Any two shares of the set in force give each key the sentinel
+			// sealed.
+			for _, g := range gens {
+				shares := make([]keyshare.Share, len(set))
+				var cm keyshare.Commitments
+				for i, m := range set {
+					var err error
+					shares[i], cm, err = m.keeper.Share(g.KeyID)
+					must(t, err)
+				}
+				for _, pair := range [][2]int{{0, 1}, {0, 2}, {1, 2}} {
+					key, err := keyshare.Combine([]keyshare.Share{shares[pair[0]], shares[pair[1]]}, cm)
+					must(t, err)
+					if !bytes.Equal(key, sealed[g.KeyID]) {
+						t.Fatalf("generation %d: the shares of %s and %s give another key than the sentinel sealed", g.Generation, set[pair[0]].c.kid, set[pair[1]].c.kid)
+					}
+				}
+			}
+			// Of all the re-dealings a machine was a member of it keeps the
+			// shares of the last, and no other: what it kept of a generation
+			// before went when the generation came in force after.
+			for _, m := range set {
+				kept, err := KeptShares(m.store).Kept()
+				must(t, err)
+				if len(kept) != len(gens) {
+					t.Fatalf("%s keeps %d shares of re-dealings after the last replacement: %+v", m.c.kid, len(kept), kept)
+				}
+				for _, s := range kept {
+					if s.Redealing != r.ID() {
+						t.Fatalf("%s keeps a share of %s in an earlier re-dealing still", m.c.kid, s.KeyID)
+					}
+				}
+			}
+			// Nobody recorded a fault: not the machines of the set, and not
+			// those that were lost on the way.
+			for _, m := range every {
+				if n := kindsOf(m.c)[audit_event.KindCustodyFault]; n != 0 {
+					t.Fatalf("%s recorded %d faults", m.c.kid, n)
+				}
+			}
+			_ = results
+		})
 	}
 }
 

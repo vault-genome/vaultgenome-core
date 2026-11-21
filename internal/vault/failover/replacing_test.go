@@ -46,6 +46,9 @@ type replacer struct {
 	// out is what brings this machine the others' offers and parcels, where
 	// it is not the rig's hands.
 	out Carrier
+	// unlearned is why the machine, asked into a set it had not been shown,
+	// could not be shown it at its last round: none, when it could.
+	unlearned error
 }
 
 // hands is a carrier from hand to hand: each machine by the endpoint the
@@ -214,7 +217,10 @@ func (x *replacingRig) round(m *replacer, r statement.Redealing) replace.Turned 
 	}
 	held, err := m.keeper.Held()
 	must(x.t, err)
-	must(x.t, m.rs.Learn(context.Background(), asking{Carrier: carrier, t: x.t, me: m.named}))
+	// What it is given for the lineage may not hold yet — the custodian it
+	// asks has not the word of a second member that the set stands —: it
+	// asks again at its next round.
+	m.unlearned = m.rs.Learn(context.Background(), asking{Carrier: carrier, t: x.t, me: m.named})
 	turned, err := m.rs.Round(context.Background(), r, asking{Carrier: carrier, t: x.t, me: m.named}, held)
 	if errors.Is(err, ErrNotShown) {
 		return replace.Turned{}

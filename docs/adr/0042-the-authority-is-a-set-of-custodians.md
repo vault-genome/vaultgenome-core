@@ -1756,9 +1756,14 @@ released by two signatures, the restore EXACT — needs nothing else.
     is shown no certificate of the sharing dealt anew. And that dealers
     which deal one generation from two sharings, each named in its own
     opening, are neither of them recorded wrong. The evidence is the
-    tests of the acts, ten custodians lost one after another among them,
-    each as soon as every member holds its share; no symbolic model and
-    no walk over every order has it.
+    tests of the acts and of the machines: every moment of a second
+    replacement at which the certificate of the first may reach each of
+    the two that remain — before it opens, once opened, once dealt, once
+    accepted, once in force, never; thirty-six orders —, and ten
+    custodians lost one after another, each as soon as every member
+    holds its share, with the replacement before still going on between
+    the two that remain. No symbolic model has it, and no walk over
+    every order of every statement.
 
 ## References
 
