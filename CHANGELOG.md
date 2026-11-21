@@ -400,6 +400,21 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **A round fetches a member's parcel by its contents** (ADR 0042,
+  decision 8; step 11; `internal/vault/failover`). A machine's round in a
+  re-dealing fetched each other member's whole parcel, every round
+  (`Carrier.Parcel`). Now it fetches the contents of the parcel, read as
+  the protocol bounds them, and then only the statements it does not
+  keep, each by its digest and held to the contents (`Carrier.Contents`,
+  `Carrier.Statement`; `Replacements.Contents`, `Replacements.Statement`,
+  `ErrNoStatement`); a carrier reads no more than the length it is given.
+  What did not come or did not hold is said, and comes again with the
+  next round. Tests: the rig's carrier from hand to hand holds what it
+  carries to the protocol's bounds, so every replacement test carries
+  lawful parcels within them; a round once a replacement stands fetches
+  the contents and no statement; what is given for contents and is none,
+  or for a statement and is another, is said. Twelve rules of the code
+  have each a break that a test catches.
 - **The contents of a parcel, by which it is fetched** (ADR 0042,
   decision 8; step 11; `internal/vault/redeal/replace`). A machine's
   parcel of a re-dealing — its dealings, acceptances, records that

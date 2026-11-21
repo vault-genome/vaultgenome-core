@@ -94,12 +94,33 @@ type offered struct {
 
 func (o offered) Ask(context.Context, Custodian, []byte) ([]byte, error) { return o.offer, nil }
 
-func (h hands) Parcel(_ context.Context, to Custodian, redealing string) ([]byte, error) {
+// within holds what is carried to the length the protocol lets it take, as
+// a carrier over a network reads no further: every round of the tests
+// carries what a machine gives within the protocol's bounds, or the round
+// says so.
+func within(raw []byte, err error, n int) ([]byte, error) {
+	if err == nil && len(raw) > n {
+		return nil, fmt.Errorf("%d bytes came, past the %d it may take", len(raw), n)
+	}
+	return raw, err
+}
+
+func (h hands) Contents(_ context.Context, to Custodian, redealing string, n int) ([]byte, error) {
 	rs, ok := h[to.Endpoint]
 	if !ok {
 		return nil, fmt.Errorf("%s does not answer", to.SigningKeyID)
 	}
-	return rs.Parcel(redealing)
+	raw, err := rs.Contents(redealing)
+	return within(raw, err, n)
+}
+
+func (h hands) Statement(_ context.Context, to Custodian, redealing, digest string, n int) ([]byte, error) {
+	rs, ok := h[to.Endpoint]
+	if !ok {
+		return nil, fmt.Errorf("%s does not answer", to.SigningKeyID)
+	}
+	raw, err := rs.Statement(redealing, digest)
+	return within(raw, err, n)
 }
 
 func (h hands) Lineage(_ context.Context, to Custodian) ([]byte, error) {
@@ -138,22 +159,68 @@ func (a asking) Ask(ctx context.Context, to Custodian, question []byte) ([]byte,
 	return a.held("a key", to, func() ([]byte, error) { return a.Carrier.Ask(ctx, to, question) })
 }
 
-func (a asking) Parcel(ctx context.Context, to Custodian, redealing string) ([]byte, error) {
-	return a.held("its parcel", to, func() ([]byte, error) { return a.Carrier.Parcel(ctx, to, redealing) })
+func (a asking) Contents(ctx context.Context, to Custodian, redealing string, n int) ([]byte, error) {
+	return a.held("the contents of its parcel", to, func() ([]byte, error) { return a.Carrier.Contents(ctx, to, redealing, n) })
+}
+
+func (a asking) Statement(ctx context.Context, to Custodian, redealing, digest string, n int) ([]byte, error) {
+	return a.held("a statement of its parcel", to, func() ([]byte, error) { return a.Carrier.Statement(ctx, to, redealing, digest, n) })
 }
 
 func (a asking) Lineage(ctx context.Context, to Custodian) ([]byte, error) {
 	return a.held("the lineage of its set", to, func() ([]byte, error) { return a.Carrier.Lineage(ctx, to) })
 }
 
-// handed is a carrier that brings one thing as the parcel of whoever is
-// asked for one.
-type handed struct {
+// counted is a carrier from hand to hand that counts what it brings.
+type counted struct {
 	hands
-	parcel []byte
+	contents, statements atomic.Int64
 }
 
-func (h handed) Parcel(context.Context, Custodian, string) ([]byte, error) { return h.parcel, nil }
+func (c *counted) Contents(ctx context.Context, to Custodian, redealing string, n int) ([]byte, error) {
+	c.contents.Add(1)
+	return c.hands.Contents(ctx, to, redealing, n)
+}
+
+func (c *counted) Statement(ctx context.Context, to Custodian, redealing, digest string, n int) ([]byte, error) {
+	c.statements.Add(1)
+	return c.hands.Statement(ctx, to, redealing, digest, n)
+}
+
+// handed is a carrier that brings one thing as the contents of the parcel
+// of whoever is asked, and the statements of one parcel — or, as, one thing
+// for each — as its statements.
+type handed struct {
+	hands
+	contents []byte
+	from     replace.Parcel
+	as       []byte
+	// read, when set, are the lengths it was given to read no further
+	// than: of contents, and of statements.
+	read *lengths
+}
+
+type lengths struct{ contents, statements []int }
+
+func (h handed) Contents(_ context.Context, _ Custodian, _ string, n int) ([]byte, error) {
+	if h.read != nil {
+		h.read.contents = append(h.read.contents, n)
+	}
+	return h.contents, nil
+}
+
+func (h handed) Statement(_ context.Context, _ Custodian, _, digest string, n int) ([]byte, error) {
+	if h.read != nil {
+		h.read.statements = append(h.read.statements, n)
+	}
+	if h.as != nil {
+		return h.as, nil
+	}
+	if raw, ok := h.from.Statement(digest); ok {
+		return raw, nil
+	}
+	return nil, ErrNoStatement
+}
 
 // replacingRig is the rig of the tests of a replacement carried out by the
 // machines themselves: three custodians and a reserve, the sentinel dealing
@@ -445,15 +512,41 @@ func TestReplacing_TheMachinesReplaceACustodianThatIsLost(t *testing.T) {
 		return true
 	})
 	// A machine has its parcel for whoever asks: its own statements of the
-	// re-dealing. A custodian that dealt has its dealings in it, the machine
-	// that came in none.
+	// re-dealing, by what it holds and by each statement's digest. A
+	// custodian that dealt has its dealings in it, the machine that came in
+	// none.
 	for _, m := range members {
-		raw, err := m.rs.Parcel(r.ID())
+		raw, err := m.rs.Contents(r.ID())
 		must(t, err)
-		var p replace.Parcel
-		if err := json.Unmarshal(raw, &p); err != nil || p.Schema != replace.ParcelSchema || p.Redealing.ID() != r.ID() ||
-			(len(p.Dealings) == 0) != (m == in) || len(p.Acceptances) == 0 || len(p.InForce) == 0 {
-			t.Fatalf("the parcel of %s: %v; %d dealings, %d acceptances, %d records that something is in force", m.c.kid, err, len(p.Dealings), len(p.Acceptances), len(p.InForce))
+		c, err := replace.ParseContents(raw, r)
+		kinds := map[kept.Kind]int{}
+		for _, it := range c.Items {
+			kinds[it.Kind]++
+			given, err := m.rs.Statement(r.ID(), it.Digest)
+			if err == nil {
+				err = it.Admit(given)
+			}
+			if err != nil {
+				t.Fatalf("the statement %.12s of the parcel of %s: %v", it.Digest, m.c.kid, err)
+			}
+		}
+		if err != nil || (kinds[kept.Dealing] == 0) != (m == in) || kinds[kept.Acceptance] == 0 || kinds[kept.InForce] == 0 {
+			t.Fatalf("the parcel of %s: %v; %d dealings, %d acceptances, %d records that something is in force", m.c.kid, err, kinds[kept.Dealing], kinds[kept.Acceptance], kinds[kept.InForce])
+		}
+		if _, err := m.rs.Statement(r.ID(), strings.Repeat("ab", 32)); !errors.Is(err, ErrNoStatement) {
+			t.Fatalf("a statement of a digest the parcel of %s does not hold: %v", m.c.kid, err)
+		}
+	}
+	// A round fetches the contents of each other member's parcel, and of the
+	// statements only those the machine does not keep: once each has taken
+	// the others', a round more fetches the contents and no statement.
+	for _, m := range members {
+		c := &counted{hands: x.carrier}
+		m.out = c
+		x.round(m, r)
+		m.out = nil
+		if n, k := c.contents.Load(), c.statements.Load(); n != int64(len(members)-1) || k != 0 {
+			t.Fatalf("a round of %s once the replacement stands: the contents of %d parcels and %d statements fetched", m.c.kid, n, k)
 		}
 	}
 	// What the re-dealing replaced, it replaces still: the sentinel's
@@ -744,7 +837,10 @@ func TestReplacing_WhatAMachineTakesNoPartIn(t *testing.T) {
 				err = fmt.Errorf("it brought the machine down: %v", p)
 			}
 		}()
-		_, err = m.rs.Parcel(redealing)
+		if _, err = m.rs.Statement(redealing, strings.Repeat("ab", 32)); !errors.Is(err, ErrNoParcel) {
+			return fmt.Errorf("a statement of it: %w", err)
+		}
+		_, err = m.rs.Contents(redealing)
 		return err
 	}
 	if err := parcelOf(in, r.ID()); !errors.Is(err, ErrNoParcel) {
@@ -953,23 +1049,45 @@ func TestReplacing_WhatIsGivenForAParcelAndIsNobodysIsNotTaken(t *testing.T) {
 	r, err := x.pol.Replacement(x.pol.Set(), 3, 1)
 	must(t, err)
 	in := x.wire(x.reserve[0], 3, nil)
-	encoded := func(p replace.Parcel) []byte {
-		raw, err := json.Marshal(p)
+	encoded := func(c replace.Contents) []byte {
+		raw, err := json.Marshal(c)
 		must(t, err)
 		return raw
 	}
 	elsewhere, err := x.pol.Replacement(x.pol.Set(), 2, 1)
 	must(t, err)
+	head := []byte(`{"place":2}`)
+	single := replace.Parcel{Schema: replace.ParcelSchema, Redealing: r, Dealings: [][]byte{head}}
 	for name, c := range map[string]struct {
-		parcel []byte
-		want   string
+		given handed
+		want  string
 	}{
-		"what is no parcel":              {[]byte("{"), "a parcel that does not decode"},
-		"a parcel of another schema":     {encoded(replace.Parcel{Schema: "vault-genome/custody-parcel/v0", Redealing: r}), "a parcel of schema"},
-		"a parcel of another re-dealing": {encoded(replace.Parcel{Schema: replace.ParcelSchema, Redealing: elsewhere}), "the parcel is of another re-dealing than this one"},
+		"what is no contents":                   {handed{contents: []byte("{")}, "the contents of a parcel"},
+		"contents of another schema":            {handed{contents: encoded(replace.Contents{Schema: "vault-genome/custody-parcel-contents/v0", Redealing: r, Items: []replace.Item{}})}, "contents of schema"},
+		"contents of another re-dealing":        {handed{contents: encoded(replace.Contents{Schema: replace.ContentsSchema, Redealing: elsewhere, Items: []replace.Item{}})}, "the contents are of another re-dealing's parcel than this one"},
+		"a statement that is not the one named": {handed{contents: encoded(single.Contents()), as: []byte(`{"place":12}`)}, "bytes came for a statement of"},
 	} {
-		in.out = handed{x.carrier, c.parcel}
+		c.given.hands = x.carrier
+		read := &lengths{}
+		c.given.read = read
+		in.out = c.given
 		turned := x.round(in, r)
+		// Each read no further than the protocol lets the thing take: the
+		// contents of a parcel of this re-dealing, and a statement of the
+		// length its item names.
+		for _, n := range read.contents {
+			if n != replace.MaxContentsBytes(r) {
+				t.Fatalf("%s: contents read as of %d bytes at the most; a parcel's of this re-dealing are %d", name, n, replace.MaxContentsBytes(r))
+			}
+		}
+		for _, n := range read.statements {
+			if n != len(head) {
+				t.Fatalf("%s: a statement read as of %d bytes at the most; its item names %d", name, n, len(head))
+			}
+		}
+		if len(read.contents) != 2 || (name == "a statement that is not the one named") != (len(read.statements) == 2) {
+			t.Fatalf("%s: the contents read %d times, statements %d", name, len(read.contents), len(read.statements))
+		}
 		if said := fmt.Sprint(turned.Later); strings.Count(said, "the parcel of custodian-") != 2 || strings.Count(said, c.want) != 2 {
 			t.Fatalf("%s, given for the parcel of each of the two others: later %v", name, turned.Later)
 		}
@@ -998,7 +1116,7 @@ func TestReplacing_WhatIsGivenForAParcelAndIsNobodysIsNotTaken(t *testing.T) {
 		parcel.Charges = append(parcel.Charges, replace.Charge{Accusation: head, Dealing: head})
 	}
 	for _, m := range []*replacer{two, in} {
-		m.out = handed{x.carrier, encoded(parcel)}
+		m.out = handed{hands: x.carrier, contents: encoded(parcel.Contents()), from: parcel}
 		turned := func() replace.Turned {
 			defer func() {
 				if p := recover(); p != nil {
@@ -1064,11 +1182,18 @@ func (f from) Ask(ctx context.Context, to Custodian, question []byte) ([]byte, e
 	return f.hands.Ask(ctx, to, question)
 }
 
-func (f from) Parcel(ctx context.Context, to Custodian, redealing string) ([]byte, error) {
+func (f from) Contents(ctx context.Context, to Custodian, redealing string, n int) ([]byte, error) {
 	if err := f.meet(f.me, to.Endpoint); err != nil {
 		return nil, err
 	}
-	return f.hands.Parcel(ctx, to, redealing)
+	return f.hands.Contents(ctx, to, redealing, n)
+}
+
+func (f from) Statement(ctx context.Context, to Custodian, redealing, digest string, n int) ([]byte, error) {
+	if err := f.meet(f.me, to.Endpoint); err != nil {
+		return nil, err
+	}
+	return f.hands.Statement(ctx, to, redealing, digest, n)
 }
 
 // A round does not hold the machine while it waits for another. The two

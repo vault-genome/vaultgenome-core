@@ -630,7 +630,17 @@ published work this record names where it uses it.
    dealing accused — and has them again after its next turn. The order
    in which they arrive, how often, and what is lost on the way change
    nothing but the time it takes; a key is asked for and offered apart,
-   and is asked for again by a custodian that was started again.
+   and is asked for again by a custodian that was started again. They
+   are fetched by what a machine's parcel holds: its contents name each
+   statement by kind, digest and length, and are no longer than the
+   statements one machine of the re-dealing makes can take — a dealer
+   opens once and deals each generation once, a member accepts and
+   records each set of dealings once, and accuses, of each other member,
+   no more dealings than that member deals. Whoever fetches asks for the
+   statements it does not keep, each by its digest, and reads no more of
+   one than its contents name, within what a statement of its kind may
+   be. Nothing comes off the wire past what the protocol bounds, and
+   what a machine has taken is not fetched again.
 
    A machine takes part in the re-dealings the policy lets custodians
    make: a replacement by the machine the reserve has at the rank named,

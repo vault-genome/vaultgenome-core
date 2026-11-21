@@ -73,11 +73,13 @@ type Replacing struct {
 // have been in force: neither the policy's own, nor one that a re-dealing
 // which stands for this machine left, nor one it was shown the lineage of.
 // ErrNoParcel says that this machine has no parcel of a re-dealing: it has
-// taken no round in it since it was started.
+// taken no round in it since it was started. ErrNoStatement says that its
+// parcel holds no statement of that digest.
 var (
-	ErrNoMember = errors.New("failover: this machine is no member of that re-dealing")
-	ErrNotShown = errors.New("failover: this machine does not know the set that re-dealing deals anew to have been in force")
-	ErrNoParcel = errors.New("failover: this machine has no parcel of that re-dealing: it has taken no round in it")
+	ErrNoMember    = errors.New("failover: this machine is no member of that re-dealing")
+	ErrNotShown    = errors.New("failover: this machine does not know the set that re-dealing deals anew to have been in force")
+	ErrNoParcel    = errors.New("failover: this machine has no parcel of that re-dealing: it has taken no round in it")
+	ErrNoStatement = errors.New("failover: this machine's parcel of that re-dealing holds no statement of that digest")
 )
 
 // seat holds a re-dealing to the form of what this machine takes part in,
@@ -209,12 +211,17 @@ func (c Replacing) member(r statement.Redealing, earlier []statement.Redealing) 
 // it: over the custodians' listeners in a deployment, from hand to hand in a
 // test. Every statement carried is under its maker's signature and its TEE's
 // report, and is taken as its maker's or not at all: a carrier is trusted
-// with nothing.
+// with nothing. What it brings it reads no further than the length it is
+// given — the most bytes the protocol lets that thing take.
 type Carrier interface {
 	// Ask gives the member a question for a key and brings back its offer.
 	Ask(ctx context.Context, to Custodian, question []byte) ([]byte, error)
-	// Parcel brings the member's parcel of the re-dealing of that ID.
-	Parcel(ctx context.Context, to Custodian, redealing string) ([]byte, error)
+	// Contents brings the contents of the member's parcel of the re-dealing
+	// of that ID (replace.Contents), and Statement one statement of that
+	// parcel by its digest (statement.Digest), each as it came: no more
+	// than n bytes.
+	Contents(ctx context.Context, to Custodian, redealing string, n int) ([]byte, error)
+	Statement(ctx context.Context, to Custodian, redealing, digest string, n int) ([]byte, error)
 	// Lineage brings how the set in force for that machine came to be, as
 	// the machine gives it (Replacements.Lineage).
 	Lineage(ctx context.Context, to Custodian) ([]byte, error)
@@ -226,8 +233,9 @@ type Carrier interface {
 // there: the caller has a round run when no pass of the keeper does. What
 // the other members have for it, the machine fetches in its rounds; what
 // reaches it between them is a question for a key, answered at once to the
-// custodian whose question it is, and a request for its parcel or for the
-// lineage of its set, which anybody may have. Nothing that arrives is kept
+// custodian whose question it is, and a request for what its parcel holds,
+// for a statement of it, or for the lineage of its set, which anybody may
+// have. Nothing that arrives is kept
 // to be looked at later: a machine keeps of a re-dealing what its own acts
 // keep. Of a question it could not answer, for want of knowing the set, it
 // remembers whose it was, and asks that custodian how the set came to be
@@ -276,7 +284,10 @@ type replacement struct {
 	me      uint32
 	deals   bool
 	bids    map[uint32]replace.Bid
-	parcel  []byte
+	// given is the machine's parcel as of its last turn, and contents what
+	// it holds, as they go to whoever asks; given is nil before the first.
+	given    *replace.Parcel
+	contents []byte
 }
 
 // NewReplacements wires a machine into the re-dealings of its policy's
@@ -442,8 +453,11 @@ func (rs *Replacements) Known() []statement.Redealing {
 
 // Round is one round of this machine in a re-dealing. A custodian that
 // deals asks every member it holds no offer of for a key. The machine
-// fetches the parcel of every other member and takes it, each statement in
-// it as its maker's or not at all. Then it takes its turn
+// fetches the contents of the parcel of every other member, and of each the
+// statements it does not keep, each by its digest and held to the contents
+// (replace.Contents); it takes what came, each statement as its maker's or
+// not at all. Nothing is read past the most the protocol lets it take, and
+// what the machine has taken it does not fetch again. Then it takes its turn
 // (replace.Member.Turn): keyIDs are the genome keys of the generations it
 // deals, when it deals. What the turn made is its parcel, for whoever asks
 // (Parcel). What did not get through — a member that did not answer, a
@@ -458,11 +472,11 @@ func (rs *Replacements) Known() []statement.Redealing {
 //
 // A round does not hold the machine while it waits for another. What it
 // asks is made first; while it asks, the machine answers what reaches it —
-// a question for a key, a request for its parcel —; and what came is taken,
-// and the turn taken, when the asking is over. Two machines that ask each
-// other at one moment would otherwise wait on each other for as long as
-// the carrier lets them. The caller does not have two rounds of one machine
-// run at once.
+// a question for a key, a request for what its parcel holds —; and what
+// came is taken, and the turn taken, when the asking is over. Two machines
+// that ask each other at one moment would otherwise wait on each other for
+// as long as the carrier lets them. The caller does not have two rounds of
+// one machine run at once.
 func (rs *Replacements) Round(ctx context.Context, r statement.Redealing, carrier Carrier, keyIDs []string) (replace.Turned, error) {
 	questions, others, err := rs.asks(r)
 	if err != nil {
@@ -479,23 +493,58 @@ func (rs *Replacements) Round(ctx context.Context, r statement.Redealing, carrie
 				h.question = question
 			}
 		}
-		if h.parcel, err = carrier.Parcel(ctx, to, r.ID()); err != nil {
-			later = append(later, fmt.Errorf("ask %s for its parcel: %w", to.SigningKeyID, err))
-		} else {
-			h.came = true
-		}
+		h.parcel, h.came, later = rs.fetch(ctx, carrier, r, to, later)
 		brought = append(brought, h)
 	}
 	return rs.turn(r, brought, keyIDs, later)
 }
 
+// fetch fetches, of the parcel of a member, what this machine does not keep:
+// its contents, read as the protocol bounds them, and then each statement
+// missing by its digest. It returns what came as a parcel to take, and
+// whether the contents came; what did not come, or did not hold, is said
+// in what it returns of later.
+func (rs *Replacements) fetch(ctx context.Context, carrier Carrier, r statement.Redealing, to Custodian, later []error) (replace.Parcel, bool, []error) {
+	raw, err := carrier.Contents(ctx, to, r.ID(), replace.MaxContentsBytes(r))
+	if err != nil {
+		return replace.Parcel{}, false, append(later, fmt.Errorf("ask %s for its parcel: %w", to.SigningKeyID, err))
+	}
+	c, err := replace.ParseContents(raw, r)
+	if err != nil {
+		return replace.Parcel{}, false, append(later, fmt.Errorf("the parcel of %s: %w", to.SigningKeyID, err))
+	}
+	missing, err := rs.missing(r, to.Index, c)
+	if err != nil {
+		return replace.Parcel{}, false, append(later, fmt.Errorf("the parcel of %s: %w", to.SigningKeyID, err))
+	}
+	p, not := c.Fetch(missing, func(digest string, n int) ([]byte, error) {
+		return carrier.Statement(ctx, to, r.ID(), digest, n)
+	})
+	for _, err := range not {
+		later = append(later, fmt.Errorf("the parcel of %s: %w", to.SigningKeyID, err))
+	}
+	return p, true, later
+}
+
+// missing are the items of a member's contents whose statements this
+// machine does not keep (replace.Member.Missing).
+func (rs *Replacements) missing(r statement.Redealing, from uint32, c replace.Contents) ([]replace.Item, error) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	_, m, err := rs.the(r)
+	if err != nil {
+		return nil, err
+	}
+	return m.Missing(from, c)
+}
+
 // heard is what a round brought of one member: its offer for the question
 // this machine asked it — the question is there when the offer came —, and
-// its parcel, when that came.
+// what came of its parcel, when its contents came.
 type heard struct {
 	from            Custodian
 	question, offer []byte
-	parcel          []byte
+	parcel          replace.Parcel
 	came            bool
 }
 
@@ -560,7 +609,7 @@ func (rs *Replacements) turn(r statement.Redealing, brought []heard, keyIDs []st
 			}
 		}
 		if h.came {
-			for _, err := range take(m, h.parcel) {
+			for _, err := range m.Take(h.parcel) {
 				later = append(later, fmt.Errorf("the parcel of %s: %w", h.from.SigningKeyID, err))
 			}
 		}
@@ -570,20 +619,14 @@ func (rs *Replacements) turn(r statement.Redealing, brought []heard, keyIDs []st
 	if err != nil {
 		return replace.Turned{}, err
 	}
-	if x.parcel, err = json.Marshal(turned.Parcel); err != nil {
+	contents, err := json.Marshal(turned.Parcel.Contents())
+	if err != nil {
 		return replace.Turned{}, err
 	}
+	given := turned.Parcel
+	x.given, x.contents = &given, contents
 	turned.Later = append(later, turned.Later...)
 	return turned, nil
-}
-
-// take takes another member's parcel as it came.
-func take(m replace.Member, raw []byte) []error {
-	var p replace.Parcel
-	if err := json.Unmarshal(raw, &p); err != nil {
-		return []error{fmt.Errorf("failover: a parcel that does not decode: %w", err)}
-	}
-	return m.Take(p)
 }
 
 // Asked answers a question for a key, of a custodian that deals in a
@@ -727,19 +770,37 @@ func (rs *Replacements) Lineage() ([]byte, error) {
 	return json.Marshal(l)
 }
 
-// Parcel gives this machine's parcel of the re-dealing of that ID: its own
-// statements of it, as of its last round. Anybody may have it — each
-// statement in it is under this machine's signature and its TEE's report,
-// and a share that is dealt in it lies in an envelope to its recipient's
-// key. Asking for it makes nothing and keeps nothing: of a re-dealing this
-// machine has taken no round in since it was started, it has none
+// Contents gives what this machine's parcel of the re-dealing of that ID
+// holds — its own statements of it, as of its last round —, each by kind,
+// digest and length (replace.Contents); Statement gives one of them by its
+// digest, or the dealing one of its accusations accuses. Anybody may have
+// them: each statement is under its maker's signature and its TEE's report,
+// and a share that is dealt in one lies in an envelope to its recipient's
+// key. Asking makes nothing and keeps nothing: of a re-dealing this machine
+// has taken no round in since it was started, it has no parcel
 // (ErrNoParcel).
-func (rs *Replacements) Parcel(redealing string) ([]byte, error) {
+func (rs *Replacements) Contents(redealing string) ([]byte, error) {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
 	x, begun := rs.of[redealing]
-	if !begun || x.parcel == nil {
+	if !begun || x.given == nil {
 		return nil, ErrNoParcel
 	}
-	return slices.Clone(x.parcel), nil
+	return slices.Clone(x.contents), nil
+}
+
+// Statement gives one statement of this machine's parcel of the re-dealing
+// of that ID, by its digest (Contents).
+func (rs *Replacements) Statement(redealing, digest string) ([]byte, error) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	x, begun := rs.of[redealing]
+	if !begun || x.given == nil {
+		return nil, ErrNoParcel
+	}
+	raw, held := x.given.Statement(digest)
+	if !held {
+		return nil, ErrNoStatement
+	}
+	return slices.Clone(raw), nil
 }
