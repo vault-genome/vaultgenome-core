@@ -400,6 +400,22 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **A re-dealing under the operator's next policy, modelled before it is
+  built** (ADR 0042, decisions 4 and 8; step 11): three more models and
+  nine verdicts (`formal/README.md`, part eight; the recorded run is now
+  of 112 models and 711 verdicts, the 109 before it with the same
+  verdicts). After a failover the operator signs the next policy, and
+  what a re-dealing made under the policy before — the shares of each
+  generation it dealt anew — is what a failover under the next must be
+  able to release. A custodian holds such a sharing to the policy in
+  force by its certificate: the acceptance of every member of the set the
+  re-dealing left, each held to the machine the policy in force names in
+  that place, its signing key and its chip, and not to the serial it was
+  given under. With that set named by the next policy, the sharing is
+  taken; with another machine in a place, nothing the first machine
+  accepted is; take an acceptance under the key it names itself, and a
+  machine of the same image, or the one replaced, makes a sharing look
+  the set's.
 - **The standby bounds a handshake's body in time, and how many long ones
   it reads at once** (ADR 0042, decision 9; step 11;
   `internal/bootstrap/crosscloud`, `cmd/acp-bootstrap`). A handshake's

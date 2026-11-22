@@ -841,11 +841,12 @@ restore (F5). Ask for one word in place of two, and it moves on the attacker's w
 
 ## A lost custodian is replaced by the rest: what is modelled, and where it is in ADR 0042
 
-Part eight. These twenty-eight models were written before the code they describe (ADR 0042,
-step 10 of its implementation); the right column names what of decision 8 each line models.
-Four families, in the order of the act: a custodian hears another, or does not (`heard-`); who
-decides that one is lost, and which machine comes in (`replace-`); the shares, made anew
-(`redeal-`); and a sub-share that does not check (`accuse-`). Each family takes from the one
+Part eight. These thirty-one models were written before the code they describe (ADR 0042,
+steps 10 and 11 of its implementation); the right column names what of decision 8 each line
+models. Five families, in the order of the act: a custodian hears another, or does not
+(`heard-`); who decides that one is lost, and which machine comes in (`replace-`); the shares,
+made anew (`redeal-`); a sub-share that does not check (`accuse-`); and the shares made anew,
+under the operator's next policy (`redeal-next-policy`). Each family takes from the one
 before what that one shows: the third deals to keys the second shows to be the right machine's,
 and the second starts from a loss the first shows to be no replay.
 
@@ -1080,6 +1081,40 @@ the accuser's word (fourth row), or let the dealing leave out the offer it deals
 the accuser can show the key of another offer of its own (fifth), and an honest dealer is
 named. Nothing in it waits for an answer of the party accused: a dealer that is the attacker's
 cannot hold the naming up by keeping silent.
+
+### A re-dealing under the operator's next policy
+
+After a failover the operator signs the next policy, and it names the custodians in force: the set
+a re-dealing left. What that re-dealing made — the shares of each generation it dealt anew, and
+the record of each generation the sentinel then dealt to that set — is still what a failover under
+the next policy would restore, so a custodian under the policy in force must be able to hold that
+sharing to that policy. It holds it by its certificate: the acceptance of every member of the set
+the re-dealing left, each held to the machine the policy in force names in that place — its signing
+key, its chip — and not to the serial the acceptance was given under (ADR 0042, decisions 4 and 8).
+The standby needs nothing of it: it holds the key the shares give to the first commitment and the
+tag in the key's own ID, whichever sharing gave it. A policy that names another machine in a place
+does not inherit what the first machine accepted. These three were written before the code.
+
+| | Query | Reads |
+|---|---|---|
+| **M** | `Taken(s) ⇒ Named(i, k) ∧ Accepted(i, k, s)`, in each place | a sharing is held to the policy in force only on the acceptance, in each place, of the machine that policy names there |
+| **L1** | `Taken(s)` unreachable — expected false | a sharing is taken, so M is not true of an empty model |
+| **L2** | `Before(s)` unreachable | whether a sharing accepted under the policy before is taken under the policy in force |
+
+| model | what changes | M | L1 | L2 |
+|---|---|---|---|---|
+| `redeal-next-policy.pv` | the next policy names the set the re-dealing left | true | false | false |
+| `redeal-next-policy-another-machine.pv` | the next policy names another machine in place one | true | false | **true** |
+| `redeal-next-policy-another-machine-any-signer.pv` | the same, and an acceptance is taken under the signing key it names itself (the alternative this part refuses) | **false** | false | false |
+
+What they say. With the set the re-dealing left named by the next policy, the sharing it made is
+taken under the next (L2 false, first row): what the re-dealing dealt anew is released now. With
+another machine in place one, nothing the first machine accepted is taken (L2 true, second row):
+the generations of that sharing are not released under that policy, the custodians say so in
+their words, and the sentinel seals anew for the set it names. What keeps the first machine's
+acceptance out is the signature under the key the policy in force names: take an acceptance under
+whatever key it names itself, and a machine the policy in force does not name — the one it
+replaced, or a machine of the same image — makes the sharing look the set's (M false, third row).
 
 ## Reproduce
 
