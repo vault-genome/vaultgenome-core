@@ -573,6 +573,37 @@ func TestKeeper_AFaultIsSaidAndAnswered(t *testing.T) {
 	}
 }
 
+// The pass that takes a share forgets the fault it recorded of that
+// generation before, as a keeper that reads the two records from the log
+// does (TestKeeper_AShareTakenEndsTheFaultBeforeItOnTheLog): custodian
+// two's envelope of generation 0 does not open at one pass, and opens at
+// the next, once its copy has it whole.
+func TestKeeper_ThePassThatTakesAShareEndsTheFaultBeforeIt(t *testing.T) {
+	q := newQuorum(t)
+	clock := shared_time.NewSystemClock()
+	ks := q.keepers(clock)
+	q.sentinel(context.Background())
+	gen0 := q.next(nil, 1, "weights v1")
+	c2 := q.custodians[1]
+	c2.outbox = t.TempDir()
+	copyOutbox(t, q.outbox, c2.outbox)
+	spoilShare(t, filepath.Join(c2.outbox, gen0.Custody.Shares), 2)
+	ks[1] = q.keeper(2, clock)
+	q.words.(*keeperWords).answer(q.pol.Custody.Custodians[1].Endpoint, ks[1])
+	tend(t, ks...)
+	if _, faulted := ks[1].faulted[gen0.KeyID]; !faulted {
+		t.Fatalf("custodian two recorded no fault of generation 0: %v", ks[1].faulted)
+	}
+	copyOutbox(t, q.outbox, c2.outbox)
+	tend(t, ks[1])
+	if _, held := ks[1].held[gen0.KeyID]; !held {
+		t.Fatalf("custodian two took no share of generation 0 once its envelope opened: %+v", ks[1].held)
+	}
+	if reason, faulted := ks[1].faulted[gen0.KeyID]; faulted {
+		t.Fatalf("the pass that took the share of generation 0 kept the fault before it: %q", reason)
+	}
+}
+
 // copyOutbox copies the sentinel's records, shares and words — not the
 // bundles: a custodian needs none.
 func copyOutbox(t *testing.T, from, to string) {
