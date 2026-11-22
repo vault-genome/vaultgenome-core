@@ -416,6 +416,40 @@ given release can still open.
   accepted is; take an acceptance under the key it names itself, and a
   machine of the same image, or the one replaced, makes a sharing look
   the set's.
+- **What a re-dealing made outlives its policy for the operator's next**
+  (ADR 0042, decisions 4 and 8; step 11; `internal/vault/redeal/replace`,
+  `internal/vault/failover`, `cmd/sagvd`). Under the operator's next
+  policy a custodian's keeper read no record of a re-dealing made under
+  the policy before, so a failover under it could neither hold a
+  generation dealt to the set that re-dealing left nor release the shares
+  it made. The next policy now inherits a re-dealing that stood under
+  the one before when the set it left is the next policy's custodians,
+  each in its place, and the re-dealing stands to the next policy's
+  machines — each acceptance and record held to the signing key and the
+  chip the next policy names there (`replace.Named.Inherited`). A
+  custodian's host finds what it inherits when it starts
+  (`failover.InheritedRedealings`), and its keeper takes those records as
+  of its policy's own set: the set they left is that set, and their
+  shares are its shares. Under a policy that names no reserve the host
+  opens where it keeps the re-dealings all the same, when it is set, and
+  takes part in no re-dealing. A next policy that names another machine
+  in a place, another key, or another measurement inherits nothing. Of a
+  lineage of more than one step under the policy before, the step whose
+  set the next policy names is inherited; a generation whose record names
+  a set before it is not released under the next policy. Tests: what the
+  next policy inherits, case by case (`internal/vault/redeal/replace`);
+  a keeper under the next policy after a replacement holds the set it
+  left and gives the shares it made, and not without it, and not under
+  another machine or measurement (`internal/vault/failover`); in a
+  failover under the next policy after a replacement, two of the set the
+  replacement left release their shares of the generation the sentinel
+  dealt to it, and the standby under the next policy assembles the key
+  and restores it, where a custodian given nothing it inherits holds no
+  record that names the replacement (`internal/vault/failover`); in the
+  drill of the hosts' second replacement, each machine of the set in
+  force, its host made under the next policy on what it keeps, inherits
+  the second replacement and not the first, and takes part in no
+  re-dealing (`cmd/sagvd`). 17 breaks, each caught by a test.
 - **The standby bounds a handshake's body in time, and how many long ones
   it reads at once** (ADR 0042, decision 9; step 11;
   `internal/bootstrap/crosscloud`, `cmd/acp-bootstrap`). A handshake's

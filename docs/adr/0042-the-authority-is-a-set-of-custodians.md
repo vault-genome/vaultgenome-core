@@ -894,6 +894,33 @@ published work this record names where it uses it.
    re-dealing that made it, and as a sharing of the key that the sharing
    before it shared.
 
+   *What a re-dealing made outlives its policy for the operator's next.*
+   After a failover the operator signs the next policy, and what a
+   re-dealing made under the policy before — the shares of each
+   generation it dealt anew, and the set a generation's record names —
+   is what a failover under the next must release. The next policy
+   inherits a re-dealing that stood under the one before when the set it
+   left is the next policy's custodians, each in its place, and the
+   re-dealing stands to the next policy's machines: the acceptances of
+   its openings by every member, and the records of as many members as
+   the next policy's threshold that it stands for them, each held, as
+   the statement it is — made under the policy before —, to the signing
+   key and the chip the next policy names in that place. Such a
+   re-dealing is no step of the next policy's lineage: the set it left
+   is that policy's own, a record that names it is held to that set, and
+   the shares it made are its members' under the next policy. A next
+   policy that names another machine in a place, or another key for the
+   one there, or pins another measurement for it, inherits nothing of
+   what the machine there before accepted: those generations are not
+   released under it, and the sentinel seals anew for the set it names.
+   Of a lineage of more than one step under the policy before, the next
+   inherits the step whose set it names: a generation whose record names
+   a set before that step is held under the next policy by no set, and
+   is not released under it; the generation a failover restores is the
+   newest, dealt to the set in force, and that one is. The models of it
+   (`formal/README.md`, part eight, fifth family) were written before
+   the code.
+
    A custodian's word names the set in force for it by the re-dealing it
    came by (`in_force`): the last that stands for it on its own log
    whose step of the lineage it can show — one that carries the records
