@@ -401,6 +401,18 @@ func TestCustodians_WhatWasSealedOnAnotherArmingIsNotRestored(t *testing.T) {
 		if res := <-results; res.Outcome != sentinel.OutcomeStopped {
 			t.Errorf("sentinel %+v", res)
 		}
+		// Each custodian reads that the sentinel was stopped before it is
+		// armed again: the heartbeat that says so is its last word on the
+		// arming the policy names, and the heartbeats of the arming after
+		// it, which take its place in the outbox, are no words of that
+		// sentinel. A custodian that looked only after the arming would
+		// never read the word, and would fail over when the heartbeat times
+		// out instead.
+		for _, i := range which {
+			q.until(fmt.Sprintf("custodian %d's reading that the sentinel was stopped", i), func() bool {
+				return strings.Contains(q.custodians[i-1].log.String(), "sentinel was stopped by its operator")
+			})
+		}
 		must(t, os.WriteFile(q.canary, []byte("read by an intruder"), 0o600))
 		again, err := sentinel.Rearm(sentinel.Config{Outbox: q.outbox, Key: q.sentinelKey, Wires: []sentinel.Wire{&sentinel.PathWire{Path: q.canary}}})
 		must(t, err)
