@@ -11,11 +11,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -111,9 +113,95 @@ type quorum struct {
 	keystore *keys.InMemoryStore
 	routes   atomic.Pointer[http.ServeMux]
 	taking   atomic.Pointer[crosscloud.Receiver]
+	// came is the tokens that came to the standby whole, in the order they
+	// came, and which of them it took: a release is on its custodian's
+	// record before its token leaves, and the record does not say what
+	// arrived (tookToken, tokensCame).
+	came tokensTaken
 	// clock is the custodians' clock and the standby's: the system's, and
 	// ahead of it by what the drill has let pass.
 	clock *drillClock
+}
+
+// tokensTaken keeps the IDs of the tokens that came to the standby whole:
+// those it took, and those it refused; and how many are on their way in.
+type tokensTaken struct {
+	mu       sync.Mutex
+	took     []string
+	refused  []string
+	inFlight atomic.Int64
+}
+
+// tookToken passes a token to the standby, and keeps its ID by what the
+// standby did with it. A token whose request was cut off before its body
+// was whole did not come.
+func (q *quorum) tookToken(w http.ResponseWriter, r *http.Request) {
+	q.came.inFlight.Add(1)
+	defer q.came.inFlight.Add(-1)
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		http.Error(w, "the token did not come whole", http.StatusBadRequest)
+		return
+	}
+	r.Body = io.NopCloser(bytes.NewReader(raw))
+	var tok struct {
+		TokenID string `json:"token_id"`
+	}
+	_ = json.Unmarshal(raw, &tok)
+	took := &statusKept{ResponseWriter: w, status: http.StatusOK}
+	q.routes.Load().ServeHTTP(took, r)
+	q.came.mu.Lock()
+	defer q.came.mu.Unlock()
+	if took.status == http.StatusOK {
+		q.came.took = append(q.came.took, tok.TokenID)
+	} else {
+		q.came.refused = append(q.came.refused, tok.TokenID)
+	}
+}
+
+// tokensCame is the IDs of the tokens that came to the standby whole, once
+// none is on its way in any more: those it took, in the order it took
+// them, and those it refused.
+func (q *quorum) tokensCame() (took, refused []string) {
+	q.t.Helper()
+	q.until("the standby's end of every token on its way in", func() bool { return q.came.inFlight.Load() == 0 })
+	q.came.mu.Lock()
+	defer q.came.mu.Unlock()
+	return slices.Clone(q.came.took), slices.Clone(q.came.refused)
+}
+
+// statusKept passes a response on and keeps its status.
+type statusKept struct {
+	http.ResponseWriter
+	status int
+}
+
+func (s *statusKept) WriteHeader(status int) {
+	s.status = status
+	s.ResponseWriter.WriteHeader(status)
+}
+
+func (s *statusKept) Unwrap() http.ResponseWriter { return s.ResponseWriter }
+
+// cameAsReleased holds what came to the standby to what the custodian's
+// record says it released (newest first, as releasesOf gives it): the
+// standby took every token that came to it whole, and those are the
+// tokens of the record in its order — but for the newest release on the
+// record, which a run cut off after the record and before the token left
+// has, and the standby has not. It returns the token that came last.
+func cameAsReleased(t *testing.T, rels []kms.AuthorizedRelease, took, refused []string) string {
+	t.Helper()
+	if len(refused) != 0 {
+		t.Fatalf("the standby refused the tokens %v of those the custodian released", refused)
+	}
+	recorded := make([]string, len(rels))
+	for i, r := range rels {
+		recorded[len(rels)-1-i] = string(r.TokenID)
+	}
+	if len(recorded) == 0 || len(took) == 0 || (!slices.Equal(took, recorded) && !slices.Equal(took, recorded[:len(recorded)-1])) {
+		t.Fatalf("the tokens the standby took, %v, are not those the custodian recorded, %v, nor all of them but the newest", took, recorded)
+	}
+	return took[len(took)-1]
 }
 
 // drillClock is the clock of a drill: the system's, moved forward by what
@@ -307,6 +395,10 @@ func newQuorum(t *testing.T, gateVals ...float32) *quorum {
 				_, _ = w.Write(*other)
 				return
 			}
+		}
+		if r.Method == http.MethodPost && r.URL.Path == "/v1/crosscloud/token" {
+			q.tookToken(w, r)
+			return
 		}
 		q.routes.Load().ServeHTTP(w, r)
 	}))

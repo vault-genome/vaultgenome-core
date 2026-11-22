@@ -448,8 +448,10 @@ func (f *forgetful) FetchAssembling(ctx context.Context, endpoint string) (kms.A
 // holds the share is brought nothing.
 func TestCustodians_AShareTheStandbyNoLongerHoldsIsBroughtAgain(t *testing.T) {
 	// One custodian alone, for a while, in a drill of its own: its releases
-	// as its log records them, how often it asked, and the standby's view.
-	run := func(standby func(StandbyReader) StandbyReader, wait time.Duration) (rels []kms.AuthorizedRelease, asked int, held []crosscloud.HeldView) {
+	// as its log records them, how often it asked, the standby's view, and
+	// the tokens that came to the standby whole: those it took and those it
+	// refused.
+	run := func(standby func(StandbyReader) StandbyReader, wait time.Duration) (rels []kms.AuthorizedRelease, asked int, held []crosscloud.HeldView, took, refused []string) {
 		t.Helper()
 		q := newQuorum(t, 1.5, -2)
 		q.compromised()
@@ -465,13 +467,23 @@ func TestCustodians_AShareTheStandbyNoLongerHoldsIsBroughtAgain(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		ended := make(chan error, 1)
 		go func() { _, err := ex.Failover(ctx, trigger); ended <- err }()
+		if said == nil {
+			// A standby that says what it holds: the wait is watched from the
+			// moment it holds the share, however long the release took.
+			q.until("the custodian's share at the standby", func() bool {
+				q.came.mu.Lock()
+				defer q.came.mu.Unlock()
+				return len(q.came.took) > 0
+			})
+		}
 		time.Sleep(wait)
 		if said != nil {
 			// A custodian records a release before its token leaves, and a run
 			// cut off between the two has one more on its log than the standby
 			// has. The standby says what it holds as it is from now on; the run
-			// ends once the custodian brings nothing more and the standby holds
-			// the last release the custodian's log records.
+			// ends once the standby holds the last release the custodian's log
+			// records — a bring under way by then may still record one more,
+			// which the end of the run cuts off.
 			said.remembers.Store(true)
 			q.until("the standby's holding the last release the custodian recorded", func() bool {
 				rels := q.releasesOf(2)
@@ -486,19 +498,24 @@ func TestCustodians_AShareTheStandbyNoLongerHoldsIsBroughtAgain(t *testing.T) {
 		if said != nil {
 			asked = int(said.asked.Load())
 		}
+		took, refused = q.tokensCame()
 		view, _ := q.receiver.CustodyView()
-		return q.releasesOf(2), asked, view.Keys[0].Held
+		if len(view.Keys) != 1 {
+			t.Fatalf("the standby assembles %d keys, want 1: %+v", len(view.Keys), view)
+		}
+		return q.releasesOf(2), asked, view.Keys[0].Held, took, refused
 	}
 
-	// As it is, the standby holds the share: one release, however long.
-	if rels, _, held := run(nil, 400*time.Millisecond); len(rels) != 1 || len(held) != 1 {
-		t.Fatalf("a share the standby holds was released %d times; the standby holds %+v", len(rels), held)
+	// As it is, the standby holds the share: one release, however long it
+	// is watched once the share came.
+	if rels, _, held, took, refused := run(nil, 400*time.Millisecond); len(rels) != 1 || len(took) != 1 || len(held) != 1 || held[0].TokenID != cameAsReleased(t, rels, took, refused) {
+		t.Fatalf("a share the standby holds was released %d times, and taken %d times; the standby holds %+v", len(rels), len(took), held)
 	}
 	// It says it holds none: the share comes again, and each time after
 	// twice the wait — at once, then 20 ms on, 40, 80, 160, 320, 640 and
 	// 1280: in two seconds no more than eight times, however fast the
 	// machine, where a share brought at every look would come many more.
-	rels, asked, held := run(func(s StandbyReader) StandbyReader { return &forgetful{StandbyReader: s} }, 2*time.Second)
+	rels, asked, held, took, refused := run(func(s StandbyReader) StandbyReader { return &forgetful{StandbyReader: s} }, 2*time.Second)
 	if n := len(rels); n < 3 || n > 9 || asked < n-1 {
 		t.Fatalf("a share the standby says it does not hold: %d releases in two seconds of 20 ms polls, asked %d times", n, asked)
 	}
@@ -508,9 +525,11 @@ func TestCustodians_AShareTheStandbyNoLongerHoldsIsBroughtAgain(t *testing.T) {
 		}
 	}
 	// The standby keeps one share of a custodian: the last that came, in
-	// place of each before it.
-	if len(held) != 1 || held[0].Index != 2 || held[0].TokenID != string(rels[0].TokenID) {
-		t.Fatalf("the standby holds %+v; the last brought is %s", held, rels[0].TokenID)
+	// place of each before it. What came is what the custodian released,
+	// in its order — the newest release on its record too, unless the run
+	// was cut off after the record and before the token left.
+	if last := cameAsReleased(t, rels, took, refused); len(held) != 1 || held[0].Index != 2 || held[0].TokenID != last {
+		t.Fatalf("the standby holds %+v; the last that came is %s", held, last)
 	}
 }
 
@@ -563,9 +582,18 @@ func TestCustodians_AStandbyThatNamesNothingIsComeToAgain(t *testing.T) {
 			t.Fatalf("the share was brought again under another decision: %+v", rels)
 		}
 	}
+	// The standby keeps the last share that came, in place of each before
+	// it; what came is what the custodian released — the newest release on
+	// its record too, unless the run was cut off after the record and
+	// before the token left.
+	took, refused := q.tokensCame()
+	last := cameAsReleased(t, rels, took, refused)
 	view, _ := q.receiver.CustodyView()
-	if held := view.Keys[0].Held; len(held) != 1 || held[0].Index != 2 || held[0].TokenID != string(rels[0].TokenID) {
-		t.Fatalf("the standby holds %+v; the last brought is %s", held, rels[0].TokenID)
+	if len(view.Keys) != 1 {
+		t.Fatalf("the standby assembles %d keys, want 1: %+v", len(view.Keys), view)
+	}
+	if held := view.Keys[0].Held; len(held) != 1 || held[0].Index != 2 || held[0].TokenID != last {
+		t.Fatalf("the standby holds %+v; the last that came is %s", held, last)
 	}
 }
 
