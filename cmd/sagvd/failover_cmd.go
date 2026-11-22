@@ -560,8 +560,10 @@ func (r *failoverRun) onTheLog(resumed bool, act func(*failover.Executor) error)
 			return failoverOutput{}, err
 		}
 		if held != nil {
-			// A machine of the reserve releases in the place it took.
-			fc.Held, fc.Place = held, r.host.place
+			// A machine of the reserve releases in the place it took; and each
+			// carries the lineage of its set in its handshake with the
+			// standby, once a re-dealing made the set.
+			fc.Held, fc.Place, fc.Lineage = held, r.host.place, r.host.lineage
 		}
 	}
 	var ex *failover.Executor

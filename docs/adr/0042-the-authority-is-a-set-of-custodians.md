@@ -5,7 +5,7 @@
 - **Deciders:** Serhii Nikolaichuk, Rodion Sorokin
 - **Extends:** ADR 0010 (the operator's stop), ADR 0011 (key escrow), ADR 0012 (the sentinel and the failover policy), ADR 0017 (the chip's word over every record), ADR 0029 and ADR 0030 (the KEM suites; the FIPS build), ADR 0032 (the protocols in ProVerif), ADR 0041 (a standby goes on by itself)
 - **Supersedes in part:** ADR 0016 — its consequence "Automatic re-provisioning is not offered" and its alternative "Threshold custody can wrap the same envelope later". How a custodian's own keys are sealed to its host (ADR 0016, 0022, 0037, 0038) stands
-- **Amends:** the seal record (`vault-genome/seal-record/v2`: the custody of the key); the sentinel's heartbeat (`vault-genome/heartbeat/v2`: what each custodian holds); a custodian's word to the sentinel (`vault-genome/custody-word/v1`); a custodian's question to the standby and the standby's word of what it holds whole (`vault-genome/standby-holding-query/v1`, `vault-genome/standby-holding/v1`); what the machines of a policy ask and answer each other when a custodian is replaced (`vault-genome/custody-question/v1`, `vault-genome/custody-here/v1`, `vault-genome/custody-lost/v1`, `vault-genome/custody-offer/v1`), and what the members of a re-dealing say of it (`vault-genome/custody-dealing/v1`, `vault-genome/custody-acceptance/v1`, `vault-genome/custody-in-force/v1`, `vault-genome/custody-accusation/v1`); what stands beside a bundle in place of one escrow envelope (`vault-genome/key-shares/v1`); the failover policy (`vault-genome/failover-policy/v3`: the custodians, the threshold, the reserve); the key release token (a share as a purpose); the restore receipt (the releases it used); `sagvd failover` (a custodian); `acp-bootstrap` (it verifies and combines); `acpctl`; the audit log (new kinds)
+- **Amends:** the seal record (`vault-genome/seal-record/v2`: the custody of the key); the sentinel's heartbeat (`vault-genome/heartbeat/v2`: what each custodian holds); a custodian's word to the sentinel (`vault-genome/custody-word/v1`); a custodian's question to the standby and the standby's word of what it holds whole (`vault-genome/standby-holding-query/v1`, `vault-genome/standby-holding/v1`); what the machines of a policy ask and answer each other when a custodian is replaced (`vault-genome/custody-question/v1`, `vault-genome/custody-here/v1`, `vault-genome/custody-lost/v1`, `vault-genome/custody-offer/v1`), and what the members of a re-dealing say of it (`vault-genome/custody-dealing/v1`, `vault-genome/custody-acceptance/v1`, `vault-genome/custody-in-force/v1`, `vault-genome/custody-accusation/v1`); what stands beside a bundle in place of one escrow envelope (`vault-genome/key-shares/v1`); the failover policy (`vault-genome/failover-policy/v3`: the custodians, the threshold, the reserve); the key release token (a share as a purpose); the restore receipt (the releases it used); the handshake request a custodian sends the standby (`cross-cloud-handshake-request` schema 3: the lineage of the set in force for it); `sagvd failover` (a custodian); `acp-bootstrap` (it verifies and combines); `acpctl`; the audit log (new kinds)
 
 ## Context
 
@@ -941,6 +941,37 @@ published work this record names where it uses it.
    machine that was lost, and may be in other hands, can then neither
    bring a share nor, with one more machine in those hands, send the
    standby back with refusals.
+
+   After the primary is lost the copying stops, and the copy the standby
+   reads may hold the record of a generation dealt to a set a re-dealing
+   left without the lineage of that set. So a custodian whose set a
+   re-dealing made carries its lineage in each handshake with the standby
+   (`custody_lineage`, the handshake request of schema 3), under its
+   signature — as an endpoint in TLS conveys its certificate chain to
+   the peer (RFC 9846, Section 4.5.1). A request that carries no lineage
+   is written as schema 2, to the byte, so a standby that has not moved
+   reads what a single authority sends as it did; schema 3 is the
+   request that carries one. The standby reads it only once the signature
+   verifies, the signer a machine the policy names: a signature is cheap,
+   and a lineage is held to every member's chip. It holds the lineage to
+   the policy as it holds its copy's; one that carries the lineage held
+   further it keeps in its copy before it hears the set it shows, so that
+   a restart hears that set still, and the machine that came in is heard
+   in the handshake that showed how. A lineage that shows the set heard,
+   or one before it, has nothing to take; one that does not hold changes
+   nothing and is said. A standby that follows no set in force refuses a
+   handshake that carries a lineage.
+
+   What the standby knows of a lineage it neither holds to the policy
+   again nor keeps anybody waiting for: the lineage it holds; for each
+   machine, the last bytes it carried that had nothing to take — each
+   machine gives its own records that the re-dealings stand, and comes
+   again with them —; and the last its copy kept that held to the policy
+   and did not carry the lineage held further. A machine the policy names,
+   which may have been lost and be in other hands, can then neither have
+   the standby verify the same lineage over and over nor hold the
+   custodians up while it has another verified. Other bytes of the lineage
+   held, in the copy — the sentinel's over a custodian's —, are no fault.
 
    A custodian holds a dealing of the sentinel's to the set its record
    names (`in_force`), and to that set alone: the policy's, or one a

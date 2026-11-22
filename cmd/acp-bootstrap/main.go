@@ -316,9 +316,12 @@ func newDaemon(cfg Config, logger *slog.Logger) (*daemon, error) {
 		custody.PolicySerial, custody.PolicySHA256, custody.Sentinel = policy.Serial, hex.EncodeToString(policy.Digest()), sentinelID
 		// And which set of custodians is in force, under a policy whose set
 		// can change: the lineage the sentinel keeps beside its records, as
-		// this copy of the outbox holds it (decision 9).
+		// this copy of the outbox holds it, and the lineage a custodian
+		// carries in its handshake, kept there before its set is heard
+		// (decision 9).
 		if custody.SetOf != nil {
 			custody.Lineage = func() ([]byte, error) { return rest.Lineage(policy.Serial) }
+			custody.KeepLineage = func(raw []byte) error { return rest.KeepLineage(policy.Serial, raw) }
 		}
 	}
 	receiver, err = crosscloud.NewReceiver(rcfg)

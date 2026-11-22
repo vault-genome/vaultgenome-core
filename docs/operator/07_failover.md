@@ -197,7 +197,10 @@ acpctl sentinel watch --content-dir /var/lib/model/genome \
   it, and keep it copying, for example with `gcloud storage rsync` or `rclone` in
   a loop. Copy under a temporary name and rename, so no half-written file ever
   appears as `*.genome`. Everything in the outbox is ciphertext or a public
-  record.
+  record. Under a policy that names a reserve the standby writes into its
+  copy too — the lineage a custodian carries to it (§5) —: copy without
+  deleting at the destination and without putting an older file over a newer
+  one (`rclone copy --update`).
 - **Exit codes.** 3 means a tripwire fired: the outbox is closed and holds
   `compromise.json`. 0 means it was stopped by SIGINT/SIGTERM, and its last
   heartbeat says `stopped`, so there is no failover. 1 means an error — among
@@ -726,6 +729,22 @@ releases its own share, and the standby assembles the key inside its TEE.
   refused there is dropped. `/v1/crosscloud/custody` names the set it
   hears (`custodians`, `in_force`) and why a lineage it read was not taken
   (`lineage_refused`).
+
+  The copy may be short of the lineage: once the primary is lost the
+  copying stops, and the record of a generation dealt to the set in force
+  can have arrived while the lineage did not. Nothing is asked of the
+  operator for it. A custodian whose set a replacement made carries its
+  lineage in each handshake with the standby, under its signature; the
+  standby holds it to the policy, writes it into its copy
+  (`custody-lineage-<serial>.json`) before it hears the set it shows, and
+  logs `the lineage the custodian carried is taken`. The machine that came
+  in is heard in that same handshake. One that is not taken is logged
+  with the reason (`the lineage the custodian carried is not taken`) and
+  named in `lineage_refused`. Copy so that the copying neither deletes
+  what the standby wrote there nor puts an older file over a newer one
+  (`rclone copy --update`, not `rclone sync`): an older lineage would not
+  be taken, but after a restart the standby would hear the set it shows
+  until the next handshake brings the later lineage again.
 
 Which generation is restored is not for one custodian to choose: their
 copies of the outbox come by different ways and can differ when the primary

@@ -844,6 +844,17 @@ func (h *custodianHost) holding() (*failover.Keeper, error) {
 	return failover.NewKeeper(kc)
 }
 
+// lineage is how the set in force for this machine came to be, as it gives
+// it to whoever asks (failover.Replacements.Lineage): what the failover
+// carries in its handshake with the standby (failover.Config.Lineage).
+// None on a host that takes part in no re-dealings.
+func (h *custodianHost) lineage() ([]byte, error) {
+	if h.replacing == nil {
+		return nil, nil
+	}
+	return h.replacing.Lineage()
+}
+
 // tendStandby makes this host the keeper of the chain the standby
 // continues, once the standby's restore is confirmed: standbyOutbox is its
 // copy of the standby's own outbox, and standbySentinel verifies the

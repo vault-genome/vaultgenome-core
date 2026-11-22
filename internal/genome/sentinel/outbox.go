@@ -357,6 +357,18 @@ func ReadLineage(dir string, policySerial uint64) ([]byte, error) {
 	return raw, err
 }
 
+// WriteLineage writes a lineage into a copy of the outbox where
+// ReadLineage reads it, in place of what was there, at once: a destination
+// keeps there the lineage a custodian carried to it, once it has held the
+// lineage to the policy and found it carries the one it held further (ADR
+// 0042, decision 9). Bounded as ReadLineage reads.
+func WriteLineage(dir string, policySerial uint64, raw []byte) error {
+	if len(raw) > MaxLineageBytes {
+		return fmt.Errorf("sentinel: a lineage of %d bytes; one is at most %d", len(raw), MaxLineageBytes)
+	}
+	return writeAtomic(dir, LineageFile(policySerial), raw, false)
+}
+
 func readBounded(path string, limit int64) ([]byte, error) {
 	info, err := os.Lstat(path)
 	if err != nil {

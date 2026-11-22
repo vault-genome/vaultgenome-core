@@ -17,6 +17,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/vault-genome/vaultgenome-core/internal/bootstrap/crosscloud"
+	cchr "github.com/vault-genome/vaultgenome-core/internal/contracts/cross_cloud_handshake_request"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
@@ -255,18 +256,24 @@ func TestHTTP_BodyReadFailure(t *testing.T) {
 	}
 }
 
-// TestHTTP_BodyTooLarge proves a body over the 4 MiB ceiling is refused
-// as structural before it is parsed.
+// TestHTTP_BodyTooLarge proves a body over its route's ceiling is refused
+// as structural before it is parsed: 4 MiB for a token, and for a
+// handshake what one that carries a lineage of the bound takes.
 func TestHTTP_BodyTooLarge(t *testing.T) {
 	t.Parallel()
 	f := newHTTPFixture(t, "")
 	const maxBody = 4 * 1024 * 1024
-	huge := bytes.Repeat([]byte("x"), maxBody+1)
-	status, env := postRaw(t, f, "/v1/crosscloud/handshake", bytes.NewReader(huge), nil)
-	require.Equal(t, http.StatusBadRequest, status)
-	require.Equal(t, "structural", env.Error.Category)
-	require.Equal(t, shared_errors.CodeFieldValueInvalid, env.Error.Code)
-	require.Contains(t, env.Error.Message, "request body too large")
+	// A handshake's body takes, besides the rest, a lineage of the bound in
+	// base64.
+	const maxHandshakeBody = maxBody + 4*((cchr.MaxCustodyLineageBytes+2)/3)
+	for route, size := range map[string]int{"/v1/crosscloud/token": maxBody + 1, "/v1/crosscloud/handshake": maxHandshakeBody + 1} {
+		huge := bytes.Repeat([]byte("x"), size)
+		status, env := postRaw(t, f, route, bytes.NewReader(huge), nil)
+		require.Equal(t, http.StatusBadRequest, status, route)
+		require.Equal(t, "structural", env.Error.Category, route)
+		require.Equal(t, shared_errors.CodeFieldValueInvalid, env.Error.Code, route)
+		require.Contains(t, env.Error.Message, "request body too large", route)
+	}
 }
 
 // TestHTTPHandshake_StructuralRefusalIs400 proves a well-formed request

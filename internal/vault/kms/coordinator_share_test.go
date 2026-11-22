@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
+	cchr "github.com/vault-genome/vaultgenome-core/internal/contracts/cross_cloud_handshake_request"
 	krt "github.com/vault-genome/vaultgenome-core/internal/contracts/key_release_token"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
@@ -61,6 +62,36 @@ func shareRequest(f *fixture, m ...KeyMaterial) CoordinationRequest {
 // openFor is a custodian's decision with that much of its life left.
 func openFor(left time.Duration) func() time.Duration {
 	return func() time.Duration { return left }
+}
+
+// A custodian whose set a re-dealing made carries the lineage of that set
+// in its handshake, under its signature (ADR 0042, decision 9): the
+// request is of schema 3, and changed, the handshake does not verify. A
+// custodian of the policy's own set carries none, and its request is of
+// schema 2, as a single authority's is: a destination that has not moved
+// reads it as it did.
+func TestCoordinateRestore_AHandshakeCarriesTheCustodiansLineage(t *testing.T) {
+	t.Parallel()
+	d := deal(t, "genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb")
+	f := makeFixture(t)
+	req := shareRequest(f, d.material(2))
+	req.Lineage = []byte("the lineage of a set of custodians")
+	_, err := f.coord.CoordinateRestore(context.Background(), req)
+	require.NoError(t, err)
+	require.Len(t, f.transport.sentHandshakes, 1)
+	hs := f.transport.sentHandshakes[0]
+	require.Equal(t, cchr.SchemaVersionLineage, hs.SchemaVersion)
+	require.Equal(t, req.Lineage, hs.CustodyLineage)
+	require.NoError(t, hs.VerifySignature(f.keyStore))
+	hs.CustodyLineage = []byte("another lineage")
+	require.Error(t, hs.VerifySignature(f.keyStore), "the lineage is under the signature")
+
+	f = makeFixture(t)
+	_, err = f.coord.CoordinateRestore(context.Background(), shareRequest(f, d.material(2)))
+	require.NoError(t, err)
+	require.Len(t, f.transport.sentHandshakes, 1)
+	require.Empty(t, f.transport.sentHandshakes[0].CustodyLineage)
+	require.Equal(t, uint16(2), f.transport.sentHandshakes[0].SchemaVersion)
 }
 
 // A custodian releases its share by the release a single authority
@@ -479,6 +510,24 @@ func TestCoordinateRestore_AShareSaysHowLongItsDecisionStaysOpen(t *testing.T) {
 	_, err = f.coord.CoordinateRestore(context.Background(), req)
 	require.ErrorContains(t, err, "a release of keys has no decision's life to state")
 	require.Empty(t, f.auditChain.events, "refused before anything is recorded")
+
+	// A lineage goes with a release of shares, within what a handshake
+	// carries: with a release of keys, or past the bound, nothing is
+	// recorded or sent.
+	f = makeFixture(t)
+	req = validRequest(f)
+	req.Lineage = []byte("the lineage of a set of custodians")
+	_, err = f.coord.CoordinateRestore(context.Background(), req)
+	require.ErrorContains(t, err, "a lineage is a custodian's, with a release of shares; a release of keys is one authority's")
+	req = shareRequest(f, d.material(2))
+	req.Lineage = make([]byte, cchr.MaxCustodyLineageBytes+1)
+	_, err = f.coord.CoordinateRestore(context.Background(), req)
+	require.ErrorContains(t, err, "a handshake carries at most")
+	req.KeysToRelease, req.Share = nil, func(Named) ([]KeyMaterial, error) { return []KeyMaterial{d.material(2)}, nil }
+	_, err = f.coord.CoordinateRestore(context.Background(), req)
+	require.ErrorContains(t, err, "a handshake carries at most")
+	require.Empty(t, f.auditChain.events, "refused before anything is recorded")
+	require.Empty(t, f.transport.sentHandshakes)
 
 	// A token of keys says nothing of it.
 	f = makeFixture(t)

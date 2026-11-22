@@ -27,7 +27,10 @@ import (
 //
 //	POST /v1/crosscloud/handshake — accepts a CrossCloudHandshakeRequest,
 //	                               returns {evidence, measurement_hint,
-//	                               recipient_public_key}.
+//	                               recipient_public_key}. Its body may
+//	                               carry the lineage of the custodian's
+//	                               set in force (ADR 0042, decision 9),
+//	                               and is read up to that much more.
 //	POST /v1/crosscloud/token     — accepts a KeyReleaseToken,
 //	                               returns {registered: int}.
 //	POST /v1/crosscloud/refusal   — on a destination that takes a genome
@@ -177,7 +180,7 @@ func (h *HTTPHandler) HandleHandshake(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	body, err := readBody(r)
+	body, err := readBodyUpTo(r, maxHandshakeBody)
 	if err != nil {
 		writeClassifiedError(w, http.StatusBadRequest, err)
 		return
@@ -207,6 +210,15 @@ func (h *HTTPHandler) HandleHandshake(w http.ResponseWriter, r *http.Request) {
 		slog.String("recipient_key_sha256", hex.EncodeToString(keyHash[:])),
 		slog.String("recipient_key_suite", logSafe(resp.RecipientKeySuite)),
 	)
+	switch {
+	case resp.LineageTaken:
+		h.log.Info("crosscloud handshake: the lineage the custodian carried is taken, and this destination hears the set in force it shows",
+			slog.String("request_id", logSafe(string(req.RequestID))), slog.String("custodian", logSafe(string(req.SigningKeyID))))
+	case resp.LineageRefused != "":
+		h.log.Warn("crosscloud handshake: the lineage the custodian carried is not taken",
+			slog.String("request_id", logSafe(string(req.RequestID))), slog.String("custodian", logSafe(string(req.SigningKeyID))),
+			slog.String("reason", logSafe(resp.LineageRefused)))
+	}
 	wire := struct {
 		Evidence           []byte           `json:"evidence"`
 		MeasurementHint    []byte           `json:"measurement_hint,omitempty"`
@@ -340,9 +352,19 @@ func (h *HTTPHandler) checkBearer(r *http.Request) bool {
 	return subtle.ConstantTimeCompare([]byte(tok), []byte(h.bearerToken)) == 1
 }
 
-func readBody(r *http.Request) ([]byte, error) {
-	const maxBody = 4 * 1024 * 1024 // 4 MiB ceiling — token bodies are small
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
+// maxBody is the ceiling of a request body: 4 MiB, tokens and refusals are
+// small. A handshake may carry the lineage of its custodian's set in force,
+// in base64, and is read up to maxHandshakeBody.
+const (
+	maxBody          = 4 * 1024 * 1024
+	maxHandshakeBody = maxBody + 4*((cchr.MaxCustodyLineageBytes+2)/3)
+)
+
+func readBody(r *http.Request) ([]byte, error) { return readBodyUpTo(r, maxBody) }
+
+// readBodyUpTo reads a request body of at most limit bytes.
+func readBodyUpTo(r *http.Request, limit int) ([]byte, error) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, int64(limit)+1))
 	if err != nil {
 		return nil, shared_errors.Operational(
 			shared_errors.CodeResourceExhausted,
@@ -350,7 +372,7 @@ func readBody(r *http.Request) ([]byte, error) {
 			err,
 		)
 	}
-	if len(body) > maxBody {
+	if len(body) > limit {
 		return nil, shared_errors.Structural(
 			shared_errors.CodeFieldValueInvalid,
 			"crosscloud: request body too large",

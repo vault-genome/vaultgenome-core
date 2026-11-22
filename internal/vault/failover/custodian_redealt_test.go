@@ -96,7 +96,7 @@ func TestCustodians_WhatACustodianReleasesOfAGenerationAfterAReDealing(t *testin
 
 	ex := func(c *custodian, held *fakeHeld, place uint32) *Executor {
 		t.Helper()
-		e, err := New(q.configOf(c, func(cfg *Config) { cfg.Standby, cfg.Held, cfg.Place = silent, held, place }))
+		e, err := New(q.configOf(c, func(cfg *Config) { cfg.Standby, cfg.Held, cfg.Lineage, cfg.Place = silent, held, noRedealing, place }))
 		must(t, err)
 		return e
 	}
@@ -212,10 +212,14 @@ func TestCustodians_WhatACustodianReleasesOfAGenerationAfterAReDealing(t *testin
 	}
 }
 
+// noRedealing is the lineage a custodian gives whose set no re-dealing made.
+func noRedealing() ([]byte, error) { return nil, nil }
+
 // How a custodian is wired under a policy that names a reserve: with what
-// it holds between failovers, and — a machine of the reserve — in the
-// place it took, one of the policy's places. A custodian of the policy has
-// its own place; a machine the policy names nowhere is neither.
+// it holds between failovers and the lineage it gives, and — a machine of
+// the reserve — in the place it took, one of the policy's places. A
+// custodian of the policy has its own place; a machine the policy names
+// nowhere is neither.
 func TestCustodians_TheWiringUnderAPolicyThatNamesAReserve(t *testing.T) {
 	q := newQuorum(t)
 	q.withReserve(1)
@@ -226,14 +230,16 @@ func TestCustodians_TheWiringUnderAPolicyThatNamesAReserve(t *testing.T) {
 		want  string
 		place uint32
 	}{
-		"a custodian with what it holds":            {q.custodians[1], func(c *Config) { c.Held = held }, "", 2},
-		"a custodian given its own place":           {q.custodians[1], func(c *Config) { c.Held, c.Place = held, 2 }, "", 2},
-		"a machine of the reserve in a place":       {q.reserve[0], func(c *Config) { c.Held, c.Place = held, 3 }, "", 3},
-		"a custodian with nothing of what it holds": {q.custodians[1], nil, "names a reserve: a custodian holds a generation's record to the set it names", 0},
-		"a machine of the reserve with nothing":     {q.reserve[0], func(c *Config) { c.Place = 3 }, "names a reserve: a custodian holds a generation's record to the set it names", 0},
-		"a custodian given another place":           {q.custodians[1], func(c *Config) { c.Held, c.Place = held, 3 }, "names custodian-2 as custodian 2, and it was given the place 3", 0},
-		"a machine of the reserve in no place":      {q.reserve[0], func(c *Config) { c.Held = held }, "names reserve-1 in its reserve: it releases in the place it takes, one of 3, and was given the place 0", 0},
-		"a machine of the reserve past the places":  {q.reserve[0], func(c *Config) { c.Held, c.Place = held, 4 }, "and was given the place 4", 0},
+		"a custodian with what it holds":            {q.custodians[1], func(c *Config) { c.Held, c.Lineage = held, noRedealing }, "", 2},
+		"a custodian given its own place":           {q.custodians[1], func(c *Config) { c.Held, c.Lineage, c.Place = held, noRedealing, 2 }, "", 2},
+		"a machine of the reserve in a place":       {q.reserve[0], func(c *Config) { c.Held, c.Lineage, c.Place = held, noRedealing, 3 }, "", 3},
+		"a custodian with nothing of what it holds": {q.custodians[1], func(c *Config) { c.Lineage = noRedealing }, "names a reserve: a custodian holds a generation's record to the set it names", 0},
+		"a machine of the reserve with nothing":     {q.reserve[0], func(c *Config) { c.Lineage, c.Place = noRedealing, 3 }, "names a reserve: a custodian holds a generation's record to the set it names", 0},
+		"a custodian with no lineage":               {q.custodians[1], func(c *Config) { c.Held = held }, "names a reserve: a custodian shows the standby how its set in force came to be — its lineage is required", 0},
+		"a machine of the reserve with no lineage":  {q.reserve[0], func(c *Config) { c.Held, c.Place = held, 3 }, "its lineage is required", 0},
+		"a custodian given another place":           {q.custodians[1], func(c *Config) { c.Held, c.Lineage, c.Place = held, noRedealing, 3 }, "names custodian-2 as custodian 2, and it was given the place 3", 0},
+		"a machine of the reserve in no place":      {q.reserve[0], func(c *Config) { c.Held, c.Lineage = held, noRedealing }, "names reserve-1 in its reserve: it releases in the place it takes, one of 3, and was given the place 0", 0},
+		"a machine of the reserve past the places":  {q.reserve[0], func(c *Config) { c.Held, c.Lineage, c.Place = held, noRedealing, 4 }, "and was given the place 4", 0},
 	} {
 		e, err := New(q.configOf(tc.c, tc.edit))
 		switch {

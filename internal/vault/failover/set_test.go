@@ -57,8 +57,9 @@ func (q *quorum) withReserve(n int) {
 
 // followingStandby has the standby hear the set of custodians in force, as
 // acp-bootstrap has it under a policy that names a reserve: by the lineage
-// its copy of the outbox keeps, held to the policy with every machine's TEE
-// verified, and every machine's signing key known to it.
+// its copy of the outbox keeps, or a custodian carries in its handshake and
+// it keeps there, held to the policy with every machine's TEE verified, and
+// every machine's signing key known to it.
 func (q *quorum) followingStandby() {
 	q.t.Helper()
 	pol, machines := q.pol, q.machineVerifiers()
@@ -70,7 +71,8 @@ func (q *quorum) followingStandby() {
 		resolver[c.kid] = c.vk
 	}
 	q.serve(resolver, &crosscloud.Custody{Threshold: pol.Custody.Threshold, Custodians: indices,
-		Lineage: func() ([]byte, error) { return q.rest.Lineage(pol.Serial) },
+		Lineage:     func() ([]byte, error) { return q.rest.Lineage(pol.Serial) },
+		KeepLineage: func(raw []byte) error { return q.rest.KeepLineage(pol.Serial, raw) },
 		SetOf: func(raw []byte) (crosscloud.InForce, error) {
 			members, redealings, err := pol.HoldLineage(machines, raw)
 			if err != nil {

@@ -104,6 +104,15 @@ type Config struct {
 	// released. The host has no pass of the keeper run while the executor
 	// asks. Required under such a policy.
 	Held Holder
+	// Lineage, under a policy that names a reserve, is how this custodian's
+	// set in force came to be, as it gives it to whoever asks
+	// (Replacements.Lineage): it carries it in each handshake with the
+	// standby once a re-dealing made that set (ADR 0042, decision 9), for
+	// the standby's copy of the outbox may not show the set — after the
+	// primary is lost the copying stops — and a custodian that came in by
+	// the re-dealing would not be heard. What cannot be read is said, and
+	// the handshake goes without it. Required under such a policy.
+	Lineage func() ([]byte, error)
 	// Place is the place of a machine of the policy's reserve: the one a
 	// re-dealing that stands for it gave it. Zero for a custodian of the
 	// policy, which has its own.
@@ -193,8 +202,12 @@ func wire(cfg Config) (*Executor, error) {
 		case cfg.Place != 0 && cfg.Place != me.Index:
 			err = fmt.Errorf("failover: policy serial %d names %s as custodian %d, and it was given the place %d", cfg.Policy.Serial, me.SigningKeyID, me.Index, cfg.Place)
 		}
-		if err == nil && len(c.Reserve) > 0 && cfg.Held == nil {
+		switch {
+		case err != nil || len(c.Reserve) == 0:
+		case cfg.Held == nil:
 			err = fmt.Errorf("failover: policy serial %d names a reserve: a custodian holds a generation's record to the set it names, and releases every share of it it holds, as its keeper knows them — what it holds is required", cfg.Policy.Serial)
+		case cfg.Lineage == nil:
+			err = fmt.Errorf("failover: policy serial %d names a reserve: a custodian shows the standby how its set in force came to be — its lineage is required", cfg.Policy.Serial)
 		}
 	}
 	if err != nil {

@@ -38,8 +38,17 @@ type lineageFixture struct {
 	kept    []byte
 	readErr error
 	sets    map[string]InForce
-	// held counts the lineages held to the policy.
-	held int
+	// held counts the lineages held to the policy. A lineage whose bytes
+	// wait names a channel is held only once that channel is closed, and
+	// waiting counts those being held.
+	held    int
+	wait    map[string]chan struct{}
+	waiting int
+	// keepErr, when set, is why a lineage a custodian carried cannot be
+	// kept; keptWhile is, for each that was, the set in force the
+	// destination named at that moment (CustodyView.InForce).
+	keepErr   error
+	keptWhile []string
 }
 
 func (l *lineageFixture) lineage() ([]byte, error) {
@@ -50,13 +59,27 @@ func (l *lineageFixture) lineage() ([]byte, error) {
 
 func (l *lineageFixture) setOf(raw []byte) (InForce, error) {
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	l.held++
 	in, ok := l.sets[string(raw)]
+	gate := l.wait[string(raw)]
+	if gate != nil {
+		l.waiting++
+	}
+	l.mu.Unlock()
+	if gate != nil {
+		<-gate
+	}
 	if !ok {
 		return InForce{}, errors.New("the lineage does not hold")
 	}
 	return in, nil
+}
+
+// heldSoFar is how many lineages were held to the policy.
+func (l *lineageFixture) heldSoFar() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.held
 }
 
 func (l *lineageFixture) keep(raw []byte, err error) {
@@ -65,13 +88,26 @@ func (l *lineageFixture) keep(raw []byte, err error) {
 	l.kept, l.readErr = raw, err
 }
 
+// keepBrought is where the destination keeps a lineage a custodian carried
+// (Custody.KeepLineage): the copy of the outbox, which lineage reads.
+func (l *lineageFixture) keepBrought(raw []byte) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.keepErr != nil {
+		return l.keepErr
+	}
+	v, _ := l.receiver.CustodyView()
+	l.kept, l.readErr, l.keptWhile = raw, nil, append(l.keptWhile, v.InForce)
+	return nil
+}
+
 func makeLineageFixture(t *testing.T, tune ...func(*Config)) *lineageFixture {
 	t.Helper()
 	l := &lineageFixture{sets: map[string]InForce{}}
 	l.custodyFixture = makeCustodyFixture(t, append([]func(*Config){func(c *Config) {
 		_, err := c.SourceAuthorityKeys.(*keys.InMemoryStore).GenerateSigning("reserve-1", keys.PurposeSigningAuthority)
 		require.NoError(t, err)
-		c.Custody.Lineage, c.Custody.SetOf = l.lineage, l.setOf
+		c.Custody.Lineage, c.Custody.SetOf, c.Custody.KeepLineage = l.lineage, l.setOf, l.keepBrought
 	}}, tune...)...)
 	l.reserve = l.coordinatorOf(t, "reserve-1")
 	// The first replacement: custodian three is lost, and the first machine
@@ -268,18 +304,24 @@ func TestCustody_ALineageThatIsNotTakenChangesNothing(t *testing.T) {
 	}
 }
 
-// A destination that follows the set in force reads a lineage and holds it
-// to the policy: both, or neither.
-func TestCustody_BothOrNeitherOfTheLineageAndItsHolding(t *testing.T) {
+// A destination that follows the set in force reads a lineage, holds it to
+// the policy and keeps one a custodian carries: all three, or none.
+func TestCustody_AllOrNoneOfTheLineageItsHoldingAndItsKeeping(t *testing.T) {
 	t.Parallel()
 	for name, tune := range map[string]func(c *Custody){
-		"a lineage and no way to hold it": func(c *Custody) { c.SetOf = nil },
-		"a way to hold and no lineage":    func(c *Custody) { c.Lineage = nil },
+		"a lineage and no way to hold it":  func(c *Custody) { c.SetOf = nil },
+		"a way to hold and no lineage":     func(c *Custody) { c.Lineage = nil },
+		"no way to keep what is carried":   func(c *Custody) { c.KeepLineage = nil },
+		"only a way to keep what is given": func(c *Custody) { c.Lineage, c.SetOf = nil, nil },
 	} {
 		cfg := Config{Custody: &Custody{Threshold: 2, Custodians: map[ids.KeyID]uint32{"a": 1, "b": 2},
-			Lineage: func() ([]byte, error) { return nil, nil }, SetOf: func([]byte) (InForce, error) { return InForce{}, nil }}}
+			Lineage: func() ([]byte, error) { return nil, nil }, SetOf: func([]byte) (InForce, error) { return InForce{}, nil },
+			KeepLineage: func([]byte) error { return nil }}}
 		tune(cfg.Custody)
 		_, err := cfg.Custody.checked()
-		require.ErrorContains(t, err, "both, or neither", name)
+		require.ErrorContains(t, err, "all three, or none", name)
 	}
+	none := Config{Custody: &Custody{Threshold: 2, Custodians: map[ids.KeyID]uint32{"a": 1, "b": 2}}}
+	_, err := none.Custody.checked()
+	require.NoError(t, err, "a destination that follows no set in force")
 }

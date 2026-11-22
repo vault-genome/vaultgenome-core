@@ -234,6 +234,15 @@ type CoordinationRequest struct {
 	// release of shares, and absent with one of keys.
 	OpenFor func() time.Duration
 
+	// Lineage, with a release of shares, is how the set of custodians in
+	// force for this custodian came to be, as a machine of that set gives
+	// it (ADR 0042, decision 9): the handshake carries it under its
+	// signature (cchr.CrossCloudHandshakeRequest.CustodyLineage), and a
+	// destination whose copy of the outbox does not show that set yet takes
+	// it before it holds this custodian to the set. Absent for a custodian
+	// of the policy's own set, and with a release of keys.
+	Lineage []byte
+
 	// SessionID and ManifestID are propagated into audit events as
 	// correlators. Both may be zero if the cross-cloud operation
 	// is not bound to a specific Session / Manifest (rare in
@@ -492,15 +501,22 @@ func (c *Coordinator) CoordinateRestore(
 		return CoordinationResult{}, err
 	}
 
-	// 3. Build + sign + dispatch CrossCloudHandshakeRequest.
+	// 3. Build + sign + dispatch CrossCloudHandshakeRequest: of schema 3
+	// with the lineage of a custodian's set, and as it was written before
+	// without one (cchr.SchemaVersionLineage).
+	hsSchema := cchr.SchemaVersionCurrent
+	if len(req.Lineage) != 0 {
+		hsSchema = cchr.SchemaVersionLineage
+	}
 	hsReq := cchr.CrossCloudHandshakeRequest{
-		SchemaVersion:       cchr.SchemaVersionCurrent,
+		SchemaVersion:       hsSchema,
 		RequestID:           requestID,
 		DecisionID:          req.DecisionID,
 		DestinationTEEKind:  req.DestinationKind,
 		DestinationEndpoint: req.DestinationEndpoint,
 		HandshakeNonce:      nonce,
 		KEMSuites:           c.suites.SuiteIDs(),
+		CustodyLineage:      req.Lineage,
 		SourceEvidence:      req.SourceEvidence,
 		SourceMeasurement:   req.SourceMeasurement,
 		InitiatedAt:         now,
@@ -860,11 +876,25 @@ func (c *Coordinator) validateRequest(req CoordinationRequest) error {
 		}
 		return nil
 	}
+	// The lineage of a custodian's set in force goes with a release of
+	// shares, within what a handshake carries.
+	lineage := func(shares bool) error {
+		switch {
+		case !shares && len(req.Lineage) != 0:
+			return shared_errors.Structural(shared_errors.CodeCrossFieldInconsistent, "kms.CoordinateRestore: a lineage is a custodian's, with a release of shares; a release of keys is one authority's, and has no set of custodians to show", nil)
+		case len(req.Lineage) > cchr.MaxCustodyLineageBytes:
+			return shared_errors.Structural(shared_errors.CodeFieldValueInvalid, fmt.Sprintf("kms.CoordinateRestore: a lineage of %d bytes; a handshake carries at most %d", len(req.Lineage), cchr.MaxCustodyLineageBytes), nil)
+		}
+		return nil
+	}
 	if req.Share != nil {
 		if len(req.KeysToRelease) != 0 {
 			return shared_errors.Structural(shared_errors.CodeCrossFieldInconsistent, "kms.CoordinateRestore: a request names the keys to release or how a custodian's share is chosen, not both", nil)
 		}
 		if err := needsOpenFor(true); err != nil {
+			return err
+		}
+		if err := lineage(true); err != nil {
 			return err
 		}
 		return c.validateSource(req)
@@ -899,6 +929,9 @@ func (c *Coordinator) validateRequest(req CoordinationRequest) error {
 		}
 	}
 	if err := needsOpenFor(shares); err != nil {
+		return err
+	}
+	if err := lineage(shares); err != nil {
 		return err
 	}
 	return c.validateSource(req)

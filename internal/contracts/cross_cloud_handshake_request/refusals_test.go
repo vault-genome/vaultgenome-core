@@ -88,6 +88,9 @@ func TestCrossCloudHandshakeRequest_SignAndVerify(t *testing.T) {
 		}},
 		{"decision id", func(r *CrossCloudHandshakeRequest) { r.DecisionID = "dec-0002" }},
 		{"source measurement dropped", func(r *CrossCloudHandshakeRequest) { r.SourceMeasurement = nil }},
+		{"custody lineage added", func(r *CrossCloudHandshakeRequest) {
+			r.SchemaVersion, r.CustodyLineage = SchemaVersionLineage, []byte(`{"schema":"a lineage"}`)
+		}},
 		{"signature bit", func(r *CrossCloudHandshakeRequest) {
 			r.Signature = append([]byte(nil), r.Signature...)
 			r.Signature[0] ^= 0x01
@@ -102,6 +105,65 @@ func TestCrossCloudHandshakeRequest_SignAndVerify(t *testing.T) {
 			requireRefusal(t, r.VerifySignature(store), shared_errors.CategoryIntegrity, shared_errors.CodeSignatureInvalid)
 		})
 	}
+}
+
+// A request of schema 3 carries the lineage of its custodian's set in
+// force (SchemaVersionLineage, ADR 0042, decision 9). The lineage is under
+// the signature: it verifies with the request, and with a byte of it
+// changed, or with it dropped and the request made one of schema 2, the
+// request does not. It comes through JSON as it went, and a lineage of the
+// bound makes a request still.
+func TestCrossCloudHandshakeRequest_CarriesTheLineageUnderItsSignature(t *testing.T) {
+	t.Parallel()
+	kid := ids.KeyID("vault-key-1")
+	store := newAuthStore(t, kid)
+	r := validFixture()
+	r.SigningKeyID, r.Signature = kid, nil
+	r.SchemaVersion, r.CustodyLineage = SchemaVersionLineage, []byte("the lineage, as a machine of the set gives it")
+	require.NoError(t, r.SignWith(store))
+	require.NoError(t, r.VerifySignature(store))
+
+	raw, err := json.Marshal(r)
+	require.NoError(t, err)
+	var back CrossCloudHandshakeRequest
+	require.NoError(t, json.Unmarshal(raw, &back))
+	require.Equal(t, r.CustodyLineage, back.CustodyLineage)
+	require.NoError(t, back.VerifySignature(store))
+
+	changed := r
+	changed.CustodyLineage = append([]byte(nil), r.CustodyLineage...)
+	changed.CustodyLineage[4] ^= 0x01
+	requireRefusal(t, changed.VerifySignature(store), shared_errors.CategoryIntegrity, shared_errors.CodeSignatureInvalid)
+	dropped := r
+	dropped.SchemaVersion, dropped.CustodyLineage = SchemaVersionCurrent, nil
+	requireRefusal(t, dropped.VerifySignature(store), shared_errors.CategoryIntegrity, shared_errors.CodeSignatureInvalid)
+
+	full := validFixture()
+	full.SchemaVersion, full.CustodyLineage = SchemaVersionLineage, make([]byte, MaxCustodyLineageBytes)
+	require.NoError(t, full.Validate())
+}
+
+// signedBeforeTheLineage is what the fixture request signs, as the code
+// before custody_lineage was added has it sign.
+const signedBeforeTheLineage = `{"audit_event_id":"evt-xcc-0001","decision_id":"dec-0001","destination_endpoint":"https://acp-bootstrap.example.com:8443","destination_tee_kind":"aws-nitro","handshake_nonce":"AAECAwQFBgcICQoLDA0ODw==","initiated_at":"2026-05-09T12:00:00Z","kem_suites":["hpke-x25519-v2","hpke-p384-v2"],"request_id":"xcc-req-0001","schema_version":2,"signature":null,"signing_key_id":"vault-key-1","source_measurement":"QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI="}`
+
+// A request that carries no lineage is written as it was before the
+// lineage came to be (ADR 0042, decision 9): of schema 2, with the same
+// bytes under its signature. A destination that has not moved reads what
+// a single authority, or a custodian of the policy's own set, sends as it
+// did.
+func TestCrossCloudHandshakeRequest_WithoutALineageIsOfSchemaTwoToTheByte(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, uint16(2), SchemaVersionCurrent)
+	require.Equal(t, uint16(3), SchemaVersionLineage)
+	r := validFixture()
+	require.Empty(t, r.CustodyLineage)
+	b, err := r.CanonicalBytes()
+	require.NoError(t, err)
+	require.Equal(t, signedBeforeTheLineage, string(b))
+	raw, err := json.Marshal(r)
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "custody_lineage", "a request without a lineage sends none")
 }
 
 // Every shape rule of Validate is refused as Structural with its own
@@ -123,10 +185,20 @@ func TestCrossCloudHandshakeRequest_Validate_RefusalClosesCanonicalBytesAndVerif
 		{"unknown destination tee kind", func(r *CrossCloudHandshakeRequest) { r.DestinationTEEKind = tee.Provider("abacus") }, shared_errors.CodeFieldValueInvalid},
 		{"destination endpoint missing", func(r *CrossCloudHandshakeRequest) { r.DestinationEndpoint = "" }, shared_errors.CodeRequiredFieldMissing},
 		{"handshake nonce short", func(r *CrossCloudHandshakeRequest) { r.HandshakeNonce = r.HandshakeNonce[:HandshakeNonceMinBytes-1] }, shared_errors.CodeFieldValueInvalid},
-		{"schema 2 without kem suites", func(r *CrossCloudHandshakeRequest) { r.KEMSuites = nil }, shared_errors.CodeRequiredFieldMissing},
+		{"from schema 2 without kem suites", func(r *CrossCloudHandshakeRequest) { r.KEMSuites = nil }, shared_errors.CodeRequiredFieldMissing},
 		{"empty kem suite", func(r *CrossCloudHandshakeRequest) { r.KEMSuites = []string{"hpke-p384-v2", ""} }, shared_errors.CodeFieldValueInvalid},
 		{"kem suite named twice", func(r *CrossCloudHandshakeRequest) { r.KEMSuites = []string{"hpke-p384-v2", "hpke-p384-v2"} }, shared_errors.CodeFieldValueInvalid},
 		{"schema 1 with kem suites", func(r *CrossCloudHandshakeRequest) { r.SchemaVersion = 1 }, shared_errors.CodeCrossFieldInconsistent},
+		{"schema 2 with a custody lineage", func(r *CrossCloudHandshakeRequest) {
+			r.SchemaVersion, r.CustodyLineage = 2, []byte(`{"schema":"a lineage"}`)
+		}, shared_errors.CodeCrossFieldInconsistent},
+		{"schema 1 with a custody lineage", func(r *CrossCloudHandshakeRequest) {
+			r.SchemaVersion, r.KEMSuites, r.CustodyLineage = 1, nil, []byte(`{"schema":"a lineage"}`)
+		}, shared_errors.CodeCrossFieldInconsistent},
+		{"schema 3 without a custody lineage", func(r *CrossCloudHandshakeRequest) { r.SchemaVersion = SchemaVersionLineage }, shared_errors.CodeRequiredFieldMissing},
+		{"custody lineage past its bound", func(r *CrossCloudHandshakeRequest) {
+			r.SchemaVersion, r.CustodyLineage = SchemaVersionLineage, make([]byte, MaxCustodyLineageBytes+1)
+		}, shared_errors.CodeFieldValueInvalid},
 		{"source measurement of 31 bytes", func(r *CrossCloudHandshakeRequest) { r.SourceMeasurement = r.SourceMeasurement[:31] }, shared_errors.CodeFieldValueInvalid},
 		{"initiated at missing", func(r *CrossCloudHandshakeRequest) { r.InitiatedAt = time.Time{} }, shared_errors.CodeRequiredFieldMissing},
 		{"signature missing", func(r *CrossCloudHandshakeRequest) { r.Signature = nil }, shared_errors.CodeRequiredFieldMissing},

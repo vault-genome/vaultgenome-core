@@ -400,6 +400,54 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **A custodian carries the lineage of its set in its handshake with the
+  standby** (ADR 0042, decision 9; step 11; `internal/bootstrap/crosscloud`,
+  `internal/vault/kms`, `internal/vault/failover`, `cmd/sagvd`,
+  `cmd/acp-bootstrap`). After the primary is lost the copying of its outbox
+  stops, and the standby's copy could hold the record of a generation dealt
+  to the set a replacement left while it did not hold that set's lineage:
+  the standby heard the set before, refused the machine that came in, and
+  the key of that generation could not be assembled. A custodian whose set
+  a re-dealing made now carries its lineage in each handshake, under its
+  signature (`custody_lineage`), as an endpoint in TLS conveys its
+  certificate chain to the peer (RFC 9846, Section 4.5.1). A handshake
+  request that carries a lineage is of schema 3; one that carries none —
+  a single authority's, a custodian's of the policy's own set — is written
+  as schema 2, to the byte, so a standby that has not moved reads it as it
+  did. The standby reads the lineage once the signature verifies — the
+  signer a machine the policy names —, holds it to the policy as it holds
+  its copy's, keeps it in its copy before it hears the set it shows
+  (`custody-lineage-<serial>.json`, so that a restart hears the set still)
+  and hears the machine that came in in that same handshake; one that shows
+  the set heard has nothing to take, and one that does not hold is logged
+  and named in `lineage_refused`. A standby that follows no set in force
+  refuses a handshake that carries a lineage; `acp-bootstrap` gives it a
+  way to keep one with the way to read one. What the standby knows of a
+  lineage — the lineage it holds, the last bytes each machine carried that
+  had nothing to take, the last its copy kept that held and did not carry
+  it further — it does not hold to the policy again, and no handshake,
+  token or question waits for a following under way because of it: a
+  machine the policy names, which may be lost and in other hands, can
+  neither have the standby verify the same lineage over and over nor hold
+  the custodians up while it has another verified. Other bytes of the
+  lineage held, kept in the copy — the sentinel's over a custodian's —,
+  are no fault. The handshake body is read up
+  to what a lineage of the bound takes (16 MiB, the bound of a lineage
+  everywhere). Under a policy that names a reserve `sagvd failover` gives
+  its executor the lineage its machine gives; a host whose policy names
+  none gives none, and its custodian says nothing of it. The runbook says
+  to copy the outbox without deleting at the destination and without
+  putting an older file over a newer one. Tests: a failover after a
+  replacement with the standby's copy short of the lineage — the key is
+  assembled by the machine that came in and custodian two, and the copy
+  keeps the lineage again; in the drill of the hosts' second replacement,
+  once the primary is lost each of the three machines of the set in force
+  comes to the standby with a request of schema 3 that carries, under its
+  own key, the lineage of both replacements; a request without a lineage
+  signs the bytes it signed before; while a following holds a lineage to
+  the policy, a custodian that carries what the standby knows releases
+  its share without waiting, and bytes known are held once. 38 breaks,
+  each caught by a test.
 - **A machine gives the part of its lineage it can show** (ADR 0042,
   decision 9; step 11; `internal/vault/failover`). A machine put each
   re-dealing that stands for it in the lineage it gives as soon as the

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -36,10 +37,10 @@ func (x *replacingRig) keeperOf(m *replacer) *Keeper {
 
 // failOver has the machines named fail over, each by its own watch and its
 // own decision, at once, each wired as its host wires it: with what its
-// keeper holds, and a machine of the reserve in the place it took. It
-// returns their reports and errors in order. A failover that has not come
-// to an end in a minute ends with its context's error: what holds it back
-// is the test's to say, not the test's deadline.
+// keeper holds, the lineage it gives, and a machine of the reserve in the
+// place it took. It returns their reports and errors in order. A failover
+// that has not come to an end in a minute ends with its context's error:
+// what holds it back is the test's to say, not the test's deadline.
 func (x *replacingRig) failOver(ms ...*replacer) ([]Report, []error) {
 	x.t.Helper()
 	reports, errs := make([]Report, len(ms)), make([]error, len(ms))
@@ -48,7 +49,7 @@ func (x *replacingRig) failOver(ms ...*replacer) ([]Report, []error) {
 	var wg sync.WaitGroup
 	for n, m := range ms {
 		ex, err := New(x.configOf(m.c, func(cfg *Config) {
-			cfg.Held = m.keeper
+			cfg.Held, cfg.Lineage = m.keeper, m.rs.Lineage
 			if m.named.Index == 0 {
 				cfg.Place = m.keeper.Index()
 			}
@@ -178,6 +179,60 @@ func TestCustodians_FailOverAfterAReplacement(t *testing.T) {
 	x.restoredBy(reports, errs, gen1, gen1.Custody.Commitments.ID(), two, in1)
 	if got := x.restored(gen1.KeyID); got != "weights v2" {
 		t.Fatalf("the standby restored %q", got)
+	}
+}
+
+// A failover after a replacement, with the standby's copy of the outbox
+// short of the lineage: after the primary is lost the copying stops, and
+// the record of the generation dealt to the set the replacement left
+// reached the copy while the lineage did not. The standby hears the
+// policy's own set, and the machine that came in would be no custodian
+// there. Each custodian carries its lineage in its handshake (ADR 0042,
+// decision 9): the standby holds it to the policy, keeps it in its copy,
+// and hears the set it shows — the machine that came in, in that same
+// handshake. The key is assembled from its share and custodian two's.
+func TestCustodians_FailOverAfterAReplacementTheStandbysCopyDoesNotShow(t *testing.T) {
+	x := newReplacingRig(t, 1)
+	x.lineages = lineagesAt(x.carrier)
+	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
+	ks := []*Keeper{one.keeper, two.keeper, three.keeper}
+	tend(t, ks...)
+	results := x.sentinel(context.Background())
+	gen0 := x.next(ks, 1, "weights v1")
+	tend(t, ks...)
+	delete(x.carrier, three.named.Endpoint)
+	r1, err := x.pol.Replacement(x.pol.Set(), 3, 1)
+	must(t, err)
+	in1 := x.wire(x.reserve[0], 3, nil)
+	x.replaced(r1, []*replacer{one, two, in1}, gen0.KeyID)
+	tend(t, one.keeper, two.keeper, in1.keeper)
+	x.inForceAt(r1)
+	gen1 := x.next([]*Keeper{one.keeper, two.keeper, in1.keeper}, 2, "weights v2")
+	x.dealtTo(gen1, []*replacer{one, two, in1})
+	x.compromise(results, gen1)
+
+	// The copy the standby reads holds the record of generation 1, and not
+	// the lineage of the set it was dealt to.
+	must(t, os.Remove(filepath.Join(x.outbox, sentinel.LineageFile(x.pol.Serial))))
+	if view, _ := x.receiver.CustodyView(); view.InForce != "" || len(view.Custodians) != 3 || view.Custodians[2].SigningKeyID != string(three.c.kid) {
+		t.Fatalf("before any handshake the standby hears %+v", view.Custodians)
+	}
+
+	reports, errs := x.failOver(two, in1)
+	x.restoredBy(reports, errs, gen1, gen1.Custody.Commitments.ID(), two, in1)
+	if got := x.restored(gen1.KeyID); got != "weights v2" {
+		t.Fatalf("the standby restored %q", got)
+	}
+	view, _ := x.receiver.CustodyView()
+	if view.InForce != r1.ID() || view.LineageRefused != "" || len(view.Custodians) != 3 || view.Custodians[2].SigningKeyID != string(in1.c.kid) {
+		t.Fatalf("the standby's view of its custodians after the failover: %+v", view)
+	}
+	kept, err := sentinel.ReadLineage(x.outbox, x.pol.Serial)
+	must(t, err)
+	members, redealings, err := x.pol.HoldLineage(x.machines, kept)
+	if err != nil || !slices.Equal(redealings, []string{r1.ID()}) || len(members) != 3 ||
+		!slices.ContainsFunc(members, func(m Custodian) bool { return m.Index == 3 && m.SigningKeyID == string(in1.c.kid) }) {
+		t.Fatalf("what the standby's copy keeps of the lineage after the failover: %+v, %v, %v", members, redealings, err)
 	}
 }
 

@@ -21,8 +21,12 @@ import (
 //     (factory.go AllProviders set).
 //   - DestinationEndpoint is non-empty.
 //   - HandshakeNonce is at least HandshakeNonceMinBytes.
-//   - KEMSuites: schema 2 names at least one suite, none empty, none
+//   - KEMSuites: from schema 2 at least one suite, none empty, none
 //     twice; schema 1 names none (ADR 0029).
+//   - CustodyLineage: a schema-3 request carries one, of at most
+//     MaxCustodyLineageBytes, and a request of an earlier schema none
+//     (SchemaVersionLineage, ADR 0042, decision 9). What it holds is the
+//     destination's to judge, once the signature verifies.
 //   - SourceMeasurement, when present, is 32, 48 or 64 bytes.
 //     SourceEvidence may be empty (mutual attestation is optional).
 //   - InitiatedAt is non-zero.
@@ -115,6 +119,26 @@ func (r CrossCloudHandshakeRequest) Validate() error {
 		return shared_errors.Structural(
 			shared_errors.CodeCrossFieldInconsistent,
 			"cross_cloud_handshake_request: kem_suites is a schema-2 field; a schema-1 request names no suite",
+			nil,
+		)
+	}
+	switch lineage := r.SchemaVersion == SchemaVersionLineage; {
+	case !lineage && len(r.CustodyLineage) != 0:
+		return shared_errors.Structural(
+			shared_errors.CodeCrossFieldInconsistent,
+			fmt.Sprintf("cross_cloud_handshake_request: custody_lineage is a schema-%d field; a schema-%d request carries no lineage", SchemaVersionLineage, r.SchemaVersion),
+			nil,
+		)
+	case lineage && len(r.CustodyLineage) == 0:
+		return shared_errors.Structural(
+			shared_errors.CodeRequiredFieldMissing,
+			fmt.Sprintf("cross_cloud_handshake_request: custody_lineage required in a schema-%d request; a request that carries none is of schema %d", SchemaVersionLineage, SchemaVersionCurrent),
+			nil,
+		)
+	case len(r.CustodyLineage) > MaxCustodyLineageBytes:
+		return shared_errors.Structural(
+			shared_errors.CodeFieldValueInvalid,
+			fmt.Sprintf("cross_cloud_handshake_request: custody_lineage of %d bytes; one is at most %d", len(r.CustodyLineage), MaxCustodyLineageBytes),
 			nil,
 		)
 	}

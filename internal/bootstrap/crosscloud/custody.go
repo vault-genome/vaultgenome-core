@@ -166,8 +166,18 @@ type Custody struct {
 	// when it carries the one held further, and the machine that was in a
 	// place before is heard no more there: what it released and refused here
 	// is dropped.
-	Lineage func() ([]byte, error)
-	SetOf   func(lineage []byte) (InForce, error)
+	//
+	// KeepLineage writes a lineage this destination takes from a custodian
+	// where Lineage reads it, before the set it shows is heard: a custodian
+	// whose set a re-dealing made carries the lineage in its handshake
+	// (cchr.CrossCloudHandshakeRequest.CustodyLineage), for the copy of the
+	// outbox may not hold it — after the primary is lost the copying stops,
+	// and a generation dealt to that set can be in the copy while the
+	// lineage is not. Kept first, the set stays heard when this destination
+	// is started again. Lineage, SetOf and KeepLineage: all three, or none.
+	Lineage     func() ([]byte, error)
+	SetOf       func(lineage []byte) (InForce, error)
+	KeepLineage func(lineage []byte) error
 }
 
 // InForce is a set of custodians a lineage shows in force, as
@@ -201,12 +211,12 @@ func (c *Custody) checked() (*Custody, error) {
 		return bad("ShareLife must not be negative")
 	case c.Whole != nil && (c.PolicySerial == 0 || c.PolicySHA256 == "" || c.Sentinel == ""):
 		return bad("a destination that says what it holds whole says it under a policy: its serial, its digest and the sentinel it names")
-	case (c.Lineage == nil) != (c.SetOf == nil):
-		return bad("a destination that follows the set in force reads a lineage and holds it to the policy: both, or neither")
+	case (c.Lineage == nil) != (c.SetOf == nil) || (c.Lineage == nil) != (c.KeepLineage == nil):
+		return bad("a destination that follows the set in force reads a lineage, holds it to the policy and keeps one a custodian brings: all three, or none")
 	}
 	out := &Custody{Threshold: c.Threshold, Custodians: make(map[ids.KeyID]uint32, len(c.Custodians)), MaxKeys: c.MaxKeys, Assembling: c.Assembling, Words: c.Words,
 		Whole: c.Whole, PolicySerial: c.PolicySerial, PolicySHA256: c.PolicySHA256, Sentinel: c.Sentinel, HoldingEvery: c.HoldingEvery, ShareLife: c.ShareLife,
-		Lineage: c.Lineage, SetOf: c.SetOf}
+		Lineage: c.Lineage, SetOf: c.SetOf, KeepLineage: c.KeepLineage}
 	if out.MaxKeys == 0 {
 		out.MaxKeys = DefaultMaxKeysPerCustodian
 	}
@@ -280,9 +290,21 @@ func (r *Receiver) custodianKey(kid string) (crypto.SuitePublicKey, uint32, bool
 // next call: a lineage that could not be read or held now may be later.
 // One following runs at a time, and the lineage is read and held outside
 // the lock the rest of the destination goes by.
+//
+// Every question, handshake and token of a custodian comes by here, and
+// what the copy keeps is mostly what was held before: bytes the
+// destination knows are not held to the policy again, nor wait for a
+// following under way (knowsKept) — the lineage held, and the last that
+// held to the policy and did not carry it further. The copy has two
+// writers once a custodian carried a lineage here (bring): the copying of
+// the outbox may put the sentinel's bytes of the same re-dealings over the
+// custodian's, and they show the set heard, which is no fault.
 func (r *Receiver) follow() {
 	c := r.custody
 	if c == nil || c.Lineage == nil {
+		return
+	}
+	if raw, err := c.Lineage(); err == nil && (raw == nil || r.knowsKept(sha256.Sum256(raw))) {
 		return
 	}
 	r.followMu.Lock()
@@ -292,12 +314,12 @@ func (r *Receiver) follow() {
 		return // no lineage kept: the set held stays
 	}
 	sum := sha256.Sum256(raw)
-	r.mu.Lock()
-	same, held := err == nil && sum == r.lineageSum, r.lineage
-	r.mu.Unlock()
-	if same {
+	if err == nil && r.knowsKept(sum) {
 		return
 	}
+	r.mu.Lock()
+	held := r.lineage
+	r.mu.Unlock()
 	var in InForce
 	if err == nil && len(raw) > sentinel.MaxLineageBytes {
 		err = fmt.Errorf("a lineage of %d bytes; one is at most %d", len(raw), sentinel.MaxLineageBytes)
@@ -308,16 +330,109 @@ func (r *Receiver) follow() {
 	if err == nil {
 		err = c.placesOf(in)
 	}
-	if err == nil && (len(in.Redealings) <= len(held) || !slices.Equal(in.Redealings[:len(held)], held)) {
-		err = errors.New("it does not carry further the lineage of the set this destination holds in force")
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch {
+	case err != nil:
+		r.lineageRefused = oneLine("the lineage this destination's copy of the outbox keeps is not taken: " + err.Error())
+	case len(in.Redealings) > len(held) && slices.Equal(in.Redealings[:len(held)], held):
+		r.inForceNowLocked(in, sum)
+	case len(held) > 0 && slices.Equal(in.Redealings, held):
+		// Other bytes of the lineage held. What holds to the policy and does
+		// not carry the lineage held further does not as it grows either.
+		r.keptHeld = sum
+	default:
+		r.keptHeld = sum
+		r.lineageRefused = oneLine("the lineage this destination's copy of the outbox keeps is not taken: it does not carry further the lineage of the set this destination holds in force")
+	}
+}
+
+// knowsKept reports whether the lineage of that digest, read from the
+// copy of the outbox, is the one this destination holds, or the last it
+// held to the policy that did not carry it further (follow).
+func (r *Receiver) knowsKept(sum [32]byte) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return sum == r.lineageSum || sum == r.keptHeld
+}
+
+// bring has this destination take the lineage a custodian carried in its
+// handshake, once the handshake's signature has verified (ADR 0042,
+// decision 9): a custodian whose set a re-dealing made shows how that set
+// came to be, which this destination's copy of the outbox may not show. It
+// is held as follow holds the lineage of the copy — to the policy
+// (Custody.SetOf), as a set of as many places as the policy's, each place
+// once — and taken when it carries the lineage held further: it is then
+// written where the copy keeps a lineage (Custody.KeepLineage), and only
+// then is the set it shows heard, so that it is heard still when this
+// destination is started again. A lineage that shows the set heard, or a
+// set before it, has nothing to take, and is no fault. It returns whether
+// the lineage was taken, and why not when it was one to take and was not:
+// what is not taken changes nothing and is said in the custody view. One
+// following runs at a time.
+//
+// What the destination knows already costs nothing and waits for no
+// following under way (knows): the lineage it holds, and the bytes the
+// signer carried before that had nothing to take. Each machine of a set
+// gives its own bytes of the lineage — its own records that the
+// re-dealings stand — and comes again with them; and a machine the policy
+// names, which may have been lost and be in other hands, can neither have
+// the destination hold the same bytes to the policy again and again nor
+// keep the others waiting while it does: one such digest is kept for each
+// signer, and no signer's puts out another's.
+func (r *Receiver) bring(signer ids.KeyID, raw []byte) (bool, error) {
+	c := r.custody
+	sum := sha256.Sum256(raw)
+	if r.knows(signer, sum) {
+		return false, nil
+	}
+	r.followMu.Lock()
+	defer r.followMu.Unlock()
+	if r.knows(signer, sum) {
+		return false, nil
+	}
+	r.mu.Lock()
+	held := r.lineage
+	r.mu.Unlock()
+	in, err := c.SetOf(raw)
+	if err == nil {
+		err = c.placesOf(in)
+	}
+	switch {
+	case err != nil:
+	case len(in.Redealings) <= len(held) && slices.Equal(in.Redealings, held[:len(in.Redealings)]):
+		// What it shows stays so as the lineage held grows: it is the set
+		// heard or one before it, and is so of every lineage held later.
+		r.mu.Lock()
+		if r.carried == nil {
+			r.carried = map[ids.KeyID][32]byte{}
+		}
+		r.carried[signer] = sum
+		r.mu.Unlock()
+		return false, nil
+	case len(in.Redealings) <= len(held) || !slices.Equal(in.Redealings[:len(held)], held):
+		err = errors.New("it goes another way than the lineage of the set this destination holds in force")
+	default:
+		err = c.KeepLineage(raw)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if err != nil {
-		r.lineageRefused = oneLine("the lineage this destination's copy of the outbox keeps is not taken: " + err.Error())
-		return
+		r.lineageRefused = oneLine("the lineage a custodian carried in its handshake is not taken: " + err.Error())
+		return false, err
 	}
 	r.inForceNowLocked(in, sum)
+	return true, nil
+}
+
+// knows reports whether the lineage of that digest is the one this
+// destination holds, or the last the signer carried that had nothing to
+// take (bring).
+func (r *Receiver) knows(signer ids.KeyID, sum [32]byte) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	prior, ok := r.carried[signer]
+	return sum == r.lineageSum || (ok && prior == sum)
 }
 
 // placesOf says why a set is not one of as many places as the policy's,

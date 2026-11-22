@@ -24,12 +24,16 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/vault-genome/vaultgenome-core/internal/compute/returnpath/server"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
+	cchr "github.com/vault-genome/vaultgenome-core/internal/contracts/cross_cloud_handshake_request"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/hearing"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/replace"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
@@ -212,16 +216,17 @@ func runHosts(t *testing.T, fs []*failoverFixture, policy, outbox string) []func
 // sentinelOf is the primary's sentinel, dealing by the custodians' words
 // and following the set in force by the lineage a custodian gives: it seals
 // generation 0 of the state it returns, and seals what is written there.
-func sentinelOf(t *testing.T, pol failover.Policy, f *failoverFixture, outbox string) (string, sentinel.SealRecord) {
+// Whoever reads the canary it returns is an intruder.
+func sentinelOf(t *testing.T, pol failover.Policy, f *failoverFixture, outbox string) (state string, gen0 sentinel.SealRecord, canary string) {
 	t.Helper()
 	machines, err := pol.MachineVerifiers(func(kind tee.Provider) *tee.VerifierSpec { return &tee.VerifierSpec{Provider: kind} })
 	require.NoError(t, err)
 	custody, err := pol.SentinelCustody(machines)
 	require.NoError(t, err)
 	custody.Ask, custody.AskEvery, custody.AskTimeout, custody.Lineage = sentinel.HTTPWords{}, 10*time.Millisecond, 500*time.Millisecond, sentinel.HTTPLineage{}
-	state := modelState(t, "weights v1")
-	gen0, _ := sealing(t, sentinel.Config{Source: stateDir{state}, Outbox: outbox, Key: f.sentinel, Custody: custody}, 0)
-	return state, gen0
+	state = modelState(t, "weights v1")
+	gen0, canary = sealing(t, sentinel.Config{Source: stateDir{state}, Outbox: outbox, Key: f.sentinel, Custody: custody}, 0)
+	return state, gen0, canary
 }
 
 // heldAt waits for the custodian at each address to hold a generation by
@@ -316,6 +321,50 @@ func lineageAt(t *testing.T, addrs []string, rs ...statement.Redealing) {
 	}
 }
 
+// handshakesAt is a standby that keeps the handshake requests the
+// custodians bring it and answers none of them: each is refused at once,
+// and so is everything else asked of it.
+type handshakesAt struct {
+	mu   sync.Mutex
+	seen []cchr.CrossCloudHandshakeRequest
+}
+
+func (h *handshakesAt) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPost && r.URL.Path == "/v1/crosscloud/handshake" {
+		var req cchr.CrossCloudHandshakeRequest
+		if raw, err := io.ReadAll(io.LimitReader(r.Body, 64<<20)); err == nil && json.Unmarshal(raw, &req) == nil {
+			h.mu.Lock()
+			h.seen = append(h.seen, req)
+			h.mu.Unlock()
+		}
+	}
+	http.Error(w, "not now", http.StatusServiceUnavailable)
+}
+
+// of is the last handshake request signed under kid; false while none came.
+func (h *handshakesAt) of(kid string) (cchr.CrossCloudHandshakeRequest, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for i := len(h.seen) - 1; i >= 0; i-- {
+		if string(h.seen[i].SigningKeyID) == kid {
+			return h.seen[i], true
+		}
+	}
+	return cchr.CrossCloudHandshakeRequest{}, false
+}
+
+// signersOf resolves the signing key of every machine a policy names, a
+// custodian or a machine of its reserve.
+func signersOf(t *testing.T, pol failover.Policy) keys.Resolver {
+	t.Helper()
+	vks := map[ids.KeyID]keys.VerifyingKey{}
+	for _, m := range append(slices.Clone(pol.Custody.Custodians), pol.Custody.Reserve...) {
+		k := m.SigningKey()
+		vks[ids.KeyID(m.SigningKeyID)] = keys.VerifyingKey{KeyID: ids.KeyID(m.SigningKeyID), Purpose: keys.PurposeSigningAuthority, Suite: k.Suite, PublicKey: k.Bytes}
+	}
+	return server.NewPublicKeyResolver(vks)
+}
+
 // holds says of a word what sharing of a generation it names held: "" for
 // none.
 func holds(w sentinel.Word, generation uint64) string {
@@ -370,7 +419,7 @@ func TestFailoverCmd_TheHostsReplaceALostCustodianByThemselves(t *testing.T) {
 	for _, addr := range addrs[:3] {
 		ask(t, http.DefaultClient, "http://"+addr)
 	}
-	state, gen0 := sentinelOf(t, pol, fs[0], outbox)
+	state, gen0, _ := sentinelOf(t, pol, fs[0], outbox)
 	heldAt(t, addrs[:3], gen0, "the three custodians never held generation 0")
 
 	// Custodian 3 is lost. The replacement the two that stay come to is the
@@ -581,12 +630,20 @@ func TestFailoverCmd_AMachineOfTheReserveBeforeItComesIn(t *testing.T) {
 // in. The replacement stands for the three, generations 0 and 1 in force
 // in the sharings it made; each gives the lineage of the two replacements;
 // the sentinel comes to deal to the set the second left, and generation 2
-// goes there and stays by the sentinel's sharing. On the logs, custodian 2
-// held 3 lost and then 1, and ended each as replaced; the first machine of
-// the reserve held 1 lost and ended that as replaced; the second held
-// nobody lost.
+// goes there and stays by the sentinel's sharing. Then the primary is lost
+// to an intruder: the three of the set in force each decide by themselves
+// and come to the standby — the machines that came in as custodians in the
+// places they took — and each carries in its handshake, under its own key,
+// the lineage of the two replacements (ADR 0042, decision 9), which holds
+// to the policy and ends in that set. On the logs, custodian 2 held 3 lost
+// and then 1, and ended each as replaced; the first machine of the reserve
+// held 1 lost and ended that as replaced; the second held nobody lost.
 func TestFailoverCmd_TheHostsReplaceASecondLostCustodian(t *testing.T) {
 	fs, addrs := hostsOf(t, 5)
+	standby := &handshakesAt{}
+	srv := httptest.NewServer(standby)
+	t.Cleanup(srv.Close)
+	fs[0].standby = srv.URL
 	mine := []func(c *failover.Custody){fs[0].mine(t, 1), fs[1].mine(t, 2), fs[2].mine(t, 3)}
 	spares := []failover.Custodian{fs[3].asReserve(t, "site-4"), fs[4].asReserve(t, "site-5")}
 	policy := fs[0].custodyPolicyWith(t, "failover-second-loss.json", func(c *failover.Custody) {
@@ -611,7 +668,7 @@ func TestFailoverCmd_TheHostsReplaceASecondLostCustodian(t *testing.T) {
 	for _, addr := range addrs[:3] {
 		ask(t, http.DefaultClient, "http://"+addr)
 	}
-	state, gen0 := sentinelOf(t, pol, fs[0], outbox)
+	state, gen0, canary := sentinelOf(t, pol, fs[0], outbox)
 	heldAt(t, addrs[:3], gen0, "the three custodians never held generation 0")
 
 	// Custodian 3 is lost, and the first machine of the reserve comes into
@@ -635,6 +692,37 @@ func TestFailoverCmd_TheHostsReplaceASecondLostCustodian(t *testing.T) {
 	lineageAt(t, second, r1, r2)
 	followed(t, fs[0], outbox, r2)
 	sealedTo(t, fs[0], state, outbox, 2, "weights v3", r2, second)
+
+	// The primary is lost to an intruder. Each of the three of the set in
+	// force — custodian 2, and the first and second machines of the reserve
+	// in places 3 and 1 — decides by itself and comes to the standby,
+	// carrying the lineage of its set under its own key.
+	require.NoError(t, os.WriteFile(canary, []byte("read by an intruder"), 0o600))
+	inForce := []string{"authority-2", "authority-4", "authority-5"}
+	require.Eventually(t, func() bool {
+		for _, kid := range inForce {
+			if _, came := standby.of(kid); !came {
+				return false
+			}
+		}
+		return true
+	}, 60*time.Second, 50*time.Millisecond, "the machines of the set in force did not all come to the standby")
+	signers := signersOf(t, pol)
+	machines, err := pol.MachineVerifiers(func(kind tee.Provider) *tee.VerifierSpec { return &tee.VerifierSpec{Provider: kind} })
+	require.NoError(t, err)
+	for _, kid := range inForce {
+		req, _ := standby.of(kid)
+		require.NoError(t, req.VerifySignature(signers), "the handshake of %s", kid)
+		require.Equal(t, cchr.SchemaVersionLineage, req.SchemaVersion, "the handshake of %s carries a lineage", kid)
+		members, redealings, err := pol.HoldLineage(machines, req.CustodyLineage)
+		require.NoError(t, err, "the lineage %s carried", kid)
+		require.Equal(t, []string{r1.ID(), r2.ID()}, redealings, "the lineage %s carried", kid)
+		places := map[string]uint32{}
+		for _, m := range members {
+			places[m.SigningKeyID] = m.Index
+		}
+		require.Equal(t, map[string]uint32{"authority-5": 1, "authority-2": 2, "authority-4": 3}, places, "the set the lineage %s carried ends in", kid)
+	}
 
 	for _, stop := range stops {
 		stop()

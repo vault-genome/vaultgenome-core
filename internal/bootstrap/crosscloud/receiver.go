@@ -49,6 +49,14 @@ type HandshakeResponse struct {
 	// commits to them too, so that a custodian whose own copy is behind
 	// takes the word this destination's TEE named, and no other.
 	Words []kms.OutboxWord
+
+	// LineageTaken and LineageRefused say what came of the lineage the
+	// request carried (cchr.CrossCloudHandshakeRequest.CustodyLineage):
+	// taken — this destination hears the set it shows from now on —, or
+	// not taken, and why. For the destination's own log; neither goes on
+	// the wire.
+	LineageTaken   bool
+	LineageRefused string
 }
 
 // KeyRegistrar is the destination-side keystore abstraction used to
@@ -198,12 +206,18 @@ type Receiver struct {
 	// lineage its copy of the outbox keeps shows another (Custody.Lineage,
 	// follow). lineage are the IDs of that lineage's re-dealings and
 	// lineageSum the digest of what it was read from; lineageRefused is why
-	// the last lineage read was not taken. followMu has one following run
-	// at a time (custody.go).
+	// the last lineage read was not taken. keptHeld is the digest of the
+	// last lineage the copy kept that held to the policy and did not carry
+	// the lineage held further (follow); carried is, for each machine that
+	// carried a lineage in its handshake, the digest of the last it carried
+	// that had nothing to take (bring). followMu has one following run at a
+	// time (custody.go).
 	inForce        map[ids.KeyID]uint32
 	lineage        []string
 	lineageSum     [32]byte
 	lineageRefused string
+	keptHeld       [32]byte
+	carried        map[ids.KeyID][32]byte
 	followMu       sync.Mutex
 }
 
@@ -303,13 +317,19 @@ func NewReceiver(cfg Config) (*Receiver, error) {
 //  3. Source signature verified against the source authority's
 //     pre-loaded public key. Nothing below runs for an unsigned or
 //     forged request.
-//  4. The KEM suite is chosen: the first of the source's KEMSuites this
+//  4. A destination under custody takes the lineage the request
+//     carries, when it carries one (ADR 0042, decision 9; Receiver.bring),
+//     and then holds the signer to the set in force: a custodian that came
+//     in by a re-dealing is heard in the handshake that shows how. A
+//     destination that follows no set in force refuses a request that
+//     carries a lineage.
+//  5. The KEM suite is chosen: the first of the source's KEMSuites this
 //     destination's policy accepts (ADR 0029). A request naming none,
 //     or none this policy accepts, is refused.
-//  5. A new key pair under that suite is generated and recorded against
+//  6. A new key pair under that suite is generated and recorded against
 //     the request ID; a request ID already outstanding is a replay and
 //     is refused rather than allowed to replace the key.
-//  6. Local Evidence is quoted over kms.RecipientChallengeV2(suite, pub,
+//  7. Local Evidence is quoted over kms.RecipientChallengeV2(suite, pub,
 //     nonce).
 //
 // The returned HandshakeResponse carries the Evidence, the public key,
@@ -336,7 +356,25 @@ func (r *Receiver) HandleHandshakeRequest(
 		)
 	}
 
+	var (
+		taken   bool
+		refused error
+	)
+	if len(req.CustodyLineage) != 0 {
+		if r.custody == nil || r.custody.Lineage == nil {
+			return HandshakeResponse{}, shared_errors.Structural(
+				shared_errors.CodeCrossFieldInconsistent,
+				"crosscloud.HandleHandshakeRequest: the request carries the lineage of a set of custodians, and this destination follows no set in force: the policy it was given names no reserve",
+				nil,
+			)
+		}
+		taken, refused = r.bring(req.SigningKeyID, req.CustodyLineage)
+	}
 	if _, err := r.custodianOf(req.SigningKeyID, "crosscloud.HandleHandshakeRequest"); err != nil {
+		if refused != nil {
+			err = shared_errors.Authority(shared_errors.CodeAttestationDenied,
+				fmt.Sprintf("%s; the lineage the request carries was not taken: %s", err.Error(), oneLine(refused.Error())), nil)
+		}
 		return HandshakeResponse{}, err
 	}
 
@@ -391,14 +429,19 @@ func (r *Receiver) HandleHandshakeRequest(
 	}
 	measurementCopy := make([]byte, len(r.localMeasurement))
 	copy(measurementCopy, r.localMeasurement[:])
-	return HandshakeResponse{
+	resp := HandshakeResponse{
 		Evidence:           evidence,
 		MeasurementHint:    measurementCopy,
 		RecipientPublicKey: pub,
 		RecipientKeySuite:  string(suite),
 		Assembling:         assembling,
 		Words:              words,
-	}, nil
+		LineageTaken:       taken,
+	}
+	if refused != nil {
+		resp.LineageRefused = oneLine(refused.Error())
+	}
+	return resp, nil
 }
 
 // Suites returns the policy this destination chooses suites under.

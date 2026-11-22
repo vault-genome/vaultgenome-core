@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
+	cchr "github.com/vault-genome/vaultgenome-core/internal/contracts/cross_cloud_handshake_request"
 	krt "github.com/vault-genome/vaultgenome-core/internal/contracts/key_release_token"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
@@ -29,6 +30,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/replace"
 )
 
 // Under a policy that names custodians (ADR 0042) the executor is one of
@@ -601,12 +603,46 @@ type bring struct {
 // of reports whether the custodian's share of kid is one to bring again.
 func (b bring) of(kid ids.KeyID) bool { return b.any || (b.kid != "" && b.kid == kid) }
 
+// carried is the lineage this custodian carries in its handshake with the
+// standby (ADR 0042, decision 9): its own, once a re-dealing made its set
+// in force — none for a custodian of the policy's own set, nor under a
+// policy without a reserve, whose host keeps no lineage and gives none. A
+// lineage that cannot be read, or that a handshake cannot carry, is said,
+// and the handshake goes without it: the standby may show the set by its
+// own copy all the same.
+func (e *Executor) carried() []byte {
+	if e.cfg.Lineage == nil {
+		return nil
+	}
+	raw, err := e.cfg.Lineage()
+	var l replace.Lineage
+	switch {
+	case err != nil:
+	case len(raw) == 0:
+		return nil
+	case len(raw) > cchr.MaxCustodyLineageBytes:
+		err = fmt.Errorf("a lineage of %d bytes; a handshake carries at most %d", len(raw), cchr.MaxCustodyLineageBytes)
+	default:
+		err = json.Unmarshal(raw, &l)
+	}
+	if err != nil {
+		e.log.Warn("this custodian's lineage could not be read: its handshake with the standby goes without it", slog.String("err", err.Error()))
+		return nil
+	}
+	if len(l.Steps) == 0 {
+		return nil
+	}
+	return raw
+}
+
 // releaseShare runs one attested release under the open decision: the
 // standby says which key it is assembling and which words of the
 // sentinel's it holds, this custodian holds that generation to its own
 // checks and releases its share of it, saying how much longer the decision
 // stays open. A key in answered was answered for
-// already and is not released again, unless it is one to bring again.
+// already and is not released again, unless it is one to bring again. The
+// handshake carries this custodian's lineage, once a re-dealing made its set
+// (carried).
 func (e *Executor) releaseShare(ctx context.Context, open OpenDecision, t Trigger, answered map[ids.KeyID]vouched, again bring) (vouched, kms.CoordinationResult, error) {
 	p := e.cfg.Policy
 	var (
@@ -618,6 +654,7 @@ func (e *Executor) releaseShare(ctx context.Context, open OpenDecision, t Trigge
 		DecisionID:          open.DecisionID,
 		DestinationKind:     tee.Provider(p.Standby.Kind),
 		DestinationEndpoint: p.Standby.Endpoint,
+		Lineage:             e.carried(),
 		Share: func(said kms.Named) ([]kms.KeyMaterial, error) {
 			named = said.KeyID
 			if _, done := answered[named]; done && !again.of(named) {

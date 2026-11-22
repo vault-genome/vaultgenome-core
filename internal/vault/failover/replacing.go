@@ -887,7 +887,8 @@ func (rs *Replacements) Shows() string {
 // the steps before it lost with it — the sentinel would not learn the set
 // a replacement left while the next one is under way, nor would the
 // standby, which reads the lineage the sentinel keeps
-// (sentinel.LineageFile).
+// (sentinel.LineageFile) and the one a custodian carries in its
+// handshake (Config.Lineage).
 func (rs *Replacements) showable(steps []replace.Step) []replace.Step {
 	for i, s := range steps {
 		if len(s.Stands) < rs.c.Policy.Custody.Threshold {

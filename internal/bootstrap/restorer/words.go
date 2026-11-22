@@ -150,3 +150,14 @@ func sha256Hex(raw []byte) string {
 func (r *Restorer) Lineage(policySerial uint64) ([]byte, error) {
 	return sentinel.ReadLineage(r.cfg.BundleDir, policySerial)
 }
+
+// KeepLineage writes a lineage into this destination's copy of the outbox,
+// where Lineage reads it: the lineage a custodian carried in its handshake,
+// which the receiver has held to the policy and found to carry the one it
+// held further (ADR 0042, decision 9). Kept before its set is heard, it is
+// heard still when this destination is started again. An older lineage
+// copied over it later from the primary's outbox is not taken: a lineage
+// is taken only when it carries the one held further.
+func (r *Restorer) KeepLineage(policySerial uint64, raw []byte) error {
+	return sentinel.WriteLineage(r.cfg.BundleDir, policySerial, raw)
+}
