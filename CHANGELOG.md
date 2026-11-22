@@ -421,6 +421,24 @@ given release can still open.
   machine replaced takes out the one that came in. The front of
   `formal/README.md` counts the recorded run again: it had been left at
   the run before the models of the next policy.
+- **The operator's stop list removes custodians** (ADR 0042, decision 8;
+  ADR 0010; step 11; `internal/vault/revocation`). A list may remove
+  custodians from the set of a failover policy: each removal names the
+  policy — its serial and digest —, a place in its set and the signing
+  key ID of the machine there, and nothing else. A list that removes
+  custodians is of schema `vault-genome/revocation/v2`; one that removes
+  none is of `vault-genome/revocation/v1`, byte for byte as before, and
+  each of the lists the kits recorded is read and written back to the
+  bytes it has. A reader refuses removals in a list of version 1, a list
+  of version 2 that removes nobody, a removal with no policy serial, a
+  policy digest that is not 64 lowercase hex digits, a place outside 1 to
+  255, a signing key ID empty or longer than 128 bytes, one machine of a
+  policy removed twice, more removals than a set has places, and
+  removals out of their one order, which the operator's signing gives
+  them. A list's digest is of the list as signed, its signature with it.
+  Tests: a list of version 1 against a vector taken from the code before
+  the change, the fifteen lists the kits recorded, each refusal by name;
+  24 breaks, each caught by a test.
 - **A re-dealing under the operator's next policy, modelled before it is
   built** (ADR 0042, decisions 4 and 8; step 11): three more models and
   nine verdicts (`formal/README.md`, part eight; the recorded run is now
