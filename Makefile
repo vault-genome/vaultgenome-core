@@ -133,9 +133,14 @@ clean-bin:
 fmt:
 	$(GO) fmt $(PKG)
 
+# fmt-check lists on stderr the files gofmt would change, and fails; a file
+# gofmt cannot read fails it too. The list is not teed to /dev/stderr: where
+# stderr is a file, Linux opens that file anew and cuts it
+# (make fmt-check 2>>log).
 .PHONY: fmt-check
 fmt-check:
-	@test -z "$$(gofmt -l . | tee /dev/stderr)" || { echo "gofmt: files are not formatted"; exit 1; }
+	@files="$$(gofmt -l .)" || { echo "gofmt: a file could not be read"; exit 1; }; \
+	test -z "$$files" || { printf '%s\n' "$$files" >&2; echo "gofmt: files are not formatted"; exit 1; }
 
 .PHONY: vet
 vet:
