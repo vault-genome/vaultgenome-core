@@ -2437,6 +2437,21 @@ given release can still open.
 
 ### Changed
 
+- **An X25519 key of low order is found by its encoding, not by a
+  probe** (`internal/vault/kms`). `ValidateRecipientPublicKey` held an
+  X25519 key to a probe: it made a key of its own and an exchange with
+  the one given, and took an all-zero secret for a point of low order —
+  two multiplications on the curve and a draw of randomness for each key
+  held. Every machine of a re-dealing holds the keys of the offers it
+  reads on each of its rounds, and on Linux a third of the time of the
+  failover package's tests went there. Now the key's u-coordinate, its
+  top bit cleared as RFC 7748 decodes it, is compared in constant time
+  with the seven encodings of the points of order dividing 8 on the
+  curve and its twist (libsodium's list): what is refused is what was
+  refused before, and nothing else. A test holds the check to X25519
+  itself on each of the seven, with and without the top bit, on the
+  values about p = 2^255−19, on small values, on random bytes and on keys
+  made on the curve; four breaks are caught.
 - **A hang-up at the TLS handshake is on the record as a hang-up**
   (`cmd/sagvd`, `internal/compute/returnpath/transport`). Since 0.9.0
   the Return Path handshake tells a peer that closed or lost its
