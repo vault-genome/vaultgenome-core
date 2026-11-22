@@ -949,6 +949,16 @@ func TestReplacing_ALateDealingOfAnotherReDealingOfTheSetIsNobodysFault(t *testi
 	_ = results
 }
 
+// anotherDigest is a digest of the form of d, and never d: its first hex
+// digit is another. (A digest's first digits overwritten with fixed ones
+// would be d itself once in 256 policies.)
+func anotherDigest(d string) string {
+	if d[0] == '0' {
+		return "1" + d[1:]
+	}
+	return "0" + d[1:]
+}
+
 // What a machine takes no part in, and what it does not answer: a
 // re-dealing under another policy, a renewal, one of a set that an earlier
 // re-dealing left, one the policy does not let the set make, one that deals
@@ -971,10 +981,17 @@ func TestReplacing_WhatAMachineTakesNoPartIn(t *testing.T) {
 		must(t, err)
 		return len(all)
 	}
+	// Each case is of r changed, and a change makes another re-dealing than
+	// r: one that left r as it was would have the case be of r itself, which
+	// the machine takes part in.
 	change := func(with func(r *statement.Redealing)) statement.Redealing {
+		t.Helper()
 		c := r
 		c.From, c.To = append(c.From[:0:0], r.From...), append(c.To[:0:0], r.To...)
 		with(&c)
+		if c.ID() == r.ID() {
+			t.Fatal("a case changes nothing of the re-dealing it is of")
+		}
 		return c
 	}
 	after, err := x.pol.Replacement(r.To, 2, 2)
@@ -985,7 +1002,7 @@ func TestReplacing_WhatAMachineTakesNoPartIn(t *testing.T) {
 		want string
 	}{
 		"under another policy":                              {one, change(func(r *statement.Redealing) { r.PolicySerial++ }), "it is under policy serial 8"},
-		"under a policy of another digest":                  {one, change(func(r *statement.Redealing) { r.PolicySHA256 = "00" + r.PolicySHA256[2:] }), "this machine carries out serial 7"},
+		"under a policy of another digest":                  {one, change(func(r *statement.Redealing) { r.PolicySHA256 = anotherDigest(r.PolicySHA256) }), "this machine carries out serial 7"},
 		"a renewal":                                         {one, change(func(r *statement.Redealing) { r.To, r.Rank = r.From, 0 }), "nothing here takes part in a renewal"},
 		"of a set it does not know to have been in force":   {one, after, "this machine does not know the set that re-dealing deals anew to have been in force"},
 		"another machine than the reserve has at that rank": {one, change(func(r *statement.Redealing) { r.To[2].ID = "reserve-2" }), "reserve-2 comes in at rank 1, and is not the machine the policy's reserve has there"},
