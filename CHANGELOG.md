@@ -439,6 +439,30 @@ given release can still open.
   Tests: a list of version 1 against a vector taken from the code before
   the change, the fifteen lists the kits recorded, each refusal by name;
   24 breaks, each caught by a test.
+- **A custodian holds lost a custodian that the operator's stop list
+  removes** (ADR 0042, decision 8; step 11;
+  `internal/vault/redeal/hearing`). A custodian an attacker holds whole
+  answers as it always did, and its silence never comes. A custodian that
+  reads the operator's removal of a member of its set — under its own
+  policy, the machine in that place by its signing key ID — records that
+  it holds that machine lost on it (`CUSTODIAN_LOST`, ground `operator`,
+  the list named by serial and digest and none of the fields of silence;
+  a holding on silence is recorded as before), and the decision goes on
+  as after a silence. Such a holding is not ended by an answer, and it
+  outlives a restart: it is read back from the log, and goes on with the
+  list read at the next round. It ends when a newer list no longer
+  removes the machine (`CUSTODIAN_HEARD`, ground `withdrawn`, naming that
+  list) or when a re-dealing replaced the machine. A list older than the
+  one a custodian went by, or another list of that serial, is not taken,
+  after a restart too, nor is a list that cannot be read: what is held
+  stays as it is, and the log says why once. A custodian the operator
+  removed is not asked in a decision about another, and nothing it says
+  counts in one. A custodian held lost on its silence when the removal
+  comes is held so until it answers, and on the removal from that round;
+  a removal and a silence at one round make one holding. The description
+  of `CUSTODIAN_HEARD` names every ground of an end. Tests: twelve cases,
+  by name, and the package under the race detector and `fips140=only`;
+  24 breaks, each caught by a test.
 - **A re-dealing under the operator's next policy, modelled before it is
   built** (ADR 0042, decisions 4 and 8; step 11): three more models and
   nine verdicts (`formal/README.md`, part eight; the recorded run is now

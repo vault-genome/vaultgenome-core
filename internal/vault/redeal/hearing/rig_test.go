@@ -192,6 +192,9 @@ type set struct {
 	// checks are the verifiers each custodian holds the others' chips to:
 	// by who verifies, and whose chip.
 	checks map[[2]uint32]*chipCheck
+	// lists are the operator's stop lists as each custodian reads them, by
+	// place: a custodian started before it has one reads none.
+	lists map[uint32]*operatorList
 }
 
 // newSet is a set of n custodians under one policy, with the threshold
@@ -199,7 +202,7 @@ type set struct {
 func newSet(t *testing.T, n, threshold int) *set {
 	t.Helper()
 	s := &set{t: t, clock: shared_time.NewFakeClock(start), threshold: threshold, machines: map[uint32]*machine{}, checks: map[[2]uint32]*chipCheck{},
-		wire: &wire{hosts: map[string]*machine{}, down: map[uint32]bool{}, cut: map[[2]uint32]bool{}}}
+		wire: &wire{hosts: map[string]*machine{}, down: map[uint32]bool{}, cut: map[[2]uint32]bool{}}, lists: map[uint32]*operatorList{}}
 	for place := uint32(1); place <= uint32(n); place++ {
 		key, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
 		require.NoError(t, err)
@@ -229,6 +232,9 @@ func (s *set) config(place uint32) Config {
 		}
 		cfg.Members = append(cfg.Members, Member{Place: p, ID: m.id, Key: m.key.Public(), Endpoint: m.endpoint,
 			Verifier: check, Measurements: []string{hex.EncodeToString(m.chip.Measurement())}})
+	}
+	if l := s.lists[place]; l != nil {
+		cfg.Removals = l.read
 	}
 	return cfg
 }

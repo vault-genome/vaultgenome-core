@@ -301,15 +301,19 @@ const (
 	KindFailoverNotCompleted Kind = "FAILOVER_NOT_COMPLETED"
 	// KindCustodianLost: this custodian holds another custodian lost —
 	// not heard from for longer than the policy says, or removed by the
-	// operator's signature. One such record starts nothing; as many as
+	// operator's signature: its stop list, which the record names by
+	// serial and digest. One such record starts nothing; as many as
 	// the threshold, by custodians of the set in force, are the
 	// decision to replace it.
 	KindCustodianLost Kind = "CUSTODIAN_LOST"
 	// KindCustodianHeard: this custodian holds another lost no longer —
-	// that one answered it again, or this custodian was started again
-	// and counts the other's silence from its start. It ends the
-	// KindCustodianLost before it of the same custodian: a holding is
-	// of one run, and what it stands on is said in full on the log.
+	// that one answered it again; this custodian was started again and
+	// counts the other's silence from its start; a re-dealing replaced
+	// that one; or the operator's newer stop list, which the record
+	// names, no longer removes it. It ends the KindCustodianLost before
+	// it of the same custodian, and what it stands on is said in full on
+	// the log. A holding on silence is of one run; one on the operator's
+	// removal is not ended by an answer, nor by a restart.
 	KindCustodianHeard Kind = "CUSTODIAN_HEARD"
 	// KindKeySharesRedealt: this custodian opened a re-dealing, dealt
 	// its shares of the generations named anew to the members of a new

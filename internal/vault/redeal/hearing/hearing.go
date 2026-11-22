@@ -35,15 +35,28 @@
 //
 // A holding is on the custodian's audit log before it says so to anyone,
 // and so is its end: the other answered again, or this custodian was
-// started again and counts from its start. A holding does not outlive the
-// run that made it.
+// started again and counts from its start. A holding on silence does not
+// outlive the run that made it.
+//
+// The operator's signature removes a custodian too (ADR 0042, decision
+// 8). A custodian an attacker holds whole answers as it always did, and
+// its silence never comes; the operator's stop list removes it: the
+// machine in a place of the set, under the policy (Config.Removals).
+// Every custodian that reads the removal holds that machine lost on it.
+// Such a holding is the operator's, and not this custodian's count: the
+// machine's answers do not end it, and it outlives the run that made it,
+// as the removal does. It ends when a newer list of the operator's no
+// longer removes the machine, or when a re-dealing replaced it. A list
+// older than the one the custodian went by is not taken, nor another list
+// of that serial. And what a custodian the operator removed says counts in
+// no decision about another.
 //
 // One holding starts nothing. When the custodian that holds another lost
 // is to act on it, it asks the others, each with a new number, whether
 // they hold the same one lost, and takes their statements to those
 // numbers: as many holdings as the threshold, its own among them, by
-// custodians of the set, are the decision (Decide). No statement is kept
-// for a later one.
+// custodians of the set that the operator has not removed, are the
+// decision (Decide). No statement is kept for a later one.
 //
 // A custodian answers a custodian of its set and no one else — a question
 // is under its asker's signing key — so that its TEE reports for nobody
@@ -145,18 +158,42 @@ type Config struct {
 	// nil.
 	Nonce func(n int) ([]byte, error)
 	Log   *slog.Logger
+	// Removals reads the operator's stop list as it stands, verified under
+	// the operator's key, and gives what it removes (ADR 0042, decision 8).
+	// It is read at every round. Nil: this custodian reads no removal.
+	Removals func() (Removals, error)
 	// Before is the hearing this one follows in the same run, of the set
 	// that was in force before this one — a re-dealing has replaced a
 	// member —, under the same policy and of the same custodian. Its
 	// rounds of questions have ended. Of each member that stays, in its
 	// place and by its signing key ID, what that hearing knew goes on here:
 	// when the member last answered, its count of the member's silence,
-	// and its holding of it lost. A holding of a machine that is no member
-	// any more ends, as replaced. What that hearing owed the log, this one
-	// owes, and the log is not read again: what is open on it is that
-	// hearing's. Without Before, what the log holds open from a run before
-	// ends, as restarted.
+	// and its holding of it lost; and the stop list that hearing went by.
+	// A holding of a machine that is no member any more ends, as replaced.
+	// What that hearing owed the log, this one owes, and the log is not
+	// read again: what is open on it is that hearing's. Without Before,
+	// what the log holds open from a run before ends, as restarted — but a
+	// holding on the operator's removal of a member of this policy's set,
+	// which goes on, and one of a machine that is no member any more, which
+	// ends as replaced.
 	Before *Hearing
+}
+
+// Removals are the operator's removals of custodians as its stop list has
+// them: the list's serial and digest (lowercase hex), and its removals.
+type Removals struct {
+	Serial uint64
+	SHA256 string
+	Of     []Removal
+}
+
+// Removal is one: of the machine with that signing key ID, in that place
+// of the set of the policy of that serial and digest.
+type Removal struct {
+	PolicySerial uint64
+	PolicySHA256 string
+	Place        uint32
+	ID           string
 }
 
 // What a question to this custodian is refused with.
@@ -197,12 +234,19 @@ const (
 	// GroundReplaced: the custodian held lost is no member of the set this
 	// custodian hears any more: a re-dealing replaced it (Config.Before).
 	GroundReplaced = "replaced"
+	// GroundOperator: the operator's stop list removes the custodian. Its
+	// answers do not end such a holding, and a restart does not.
+	GroundOperator = "operator"
+	// GroundWithdrawn: a newer stop list of the operator's no longer
+	// removes the custodian held lost on its removal.
+	GroundWithdrawn = "withdrawn"
 )
 
 // maxReason bounds a reason on a record.
 const maxReason = 256
 
-// lostPayload is the JSON payload of a KindCustodianLost audit event.
+// lostPayload is the JSON payload of a KindCustodianLost audit event of a
+// holding on silence, and what a custodian knows of any holding.
 type lostPayload struct {
 	PolicySerial uint64 `json:"policy_serial"`
 	PolicySHA256 string `json:"policy_sha256"`
@@ -225,7 +269,31 @@ type lostPayload struct {
 	Questions      int        `json:"questions"`
 	LastHeard      *time.Time `json:"last_heard,omitempty"`
 	Reason         string     `json:"reason"`
-	HeldAt         time.Time  `json:"held_at"`
+	// Removal is the stop list of the operator's a holding on its removal
+	// stands on (removedPayload): a record of such a holding has it, and
+	// none of the fields of silence.
+	Removal *removalRef `json:"removal,omitempty"`
+	HeldAt  time.Time   `json:"held_at"`
+}
+
+// removalRef names a stop list of the operator's by its serial and digest.
+type removalRef struct {
+	ListSerial uint64 `json:"list_serial"`
+	ListSHA256 string `json:"list_sha256"`
+}
+
+// removedPayload is the JSON payload of a KindCustodianLost audit event of
+// a holding on the operator's removal: the list that removes the custodian
+// in place of the count of its silence.
+type removedPayload struct {
+	PolicySerial uint64     `json:"policy_serial"`
+	PolicySHA256 string     `json:"policy_sha256"`
+	Index        uint32     `json:"index"`
+	Subject      uint32     `json:"subject"`
+	SubjectKey   string     `json:"subject_key"`
+	Ground       string     `json:"ground"`
+	Removal      removalRef `json:"removal"`
+	HeldAt       time.Time  `json:"held_at"`
 }
 
 // heardPayload is the JSON payload of a KindCustodianHeard audit event:
@@ -242,7 +310,10 @@ type heardPayload struct {
 	// HeardAt is when this custodian asked the question the other
 	// answered, when the ground is that it answered.
 	HeardAt *time.Time `json:"heard_at,omitempty"`
-	EndedAt time.Time  `json:"ended_at"`
+	// Removal is the operator's newer stop list that no longer removes the
+	// custodian, when the ground is that it was withdrawn.
+	Removal *removalRef `json:"removal,omitempty"`
+	EndedAt time.Time   `json:"ended_at"`
 }
 
 // peer is what this custodian knows of another.
@@ -270,6 +341,7 @@ type ending struct {
 	of      lostPayload
 	ground  string
 	heardAt *time.Time
+	removal *removalRef
 }
 
 // paced names what an asker is answered at a pace: its questions of one
@@ -295,8 +367,14 @@ type Hearing struct {
 	byID  map[string]Member
 
 	// round is held by a round of questions and by a decision: one at a
-	// time.
+	// time. It guards went and listSaid.
 	round sync.Mutex
+	// went is the operator's stop list this custodian went by last — its
+	// serial and digest, from its log when it starts —: one older is not
+	// taken, nor another of that serial. listSaid is what the log was last
+	// told of the list: each thing once.
+	went     removalRef
+	listSaid string
 	// mu guards what the peers hold beside m, the ends owed to the log and
 	// the pace of the answers.
 	mu       sync.Mutex
@@ -413,12 +491,14 @@ func New(cfg Config) (*Hearing, error) {
 				}
 				closed(p.SubjectKey)
 				open = append(open, p)
+				h.wentBy(p.Removal)
 			case audit_event.KindCustodianHeard:
 				var p heardPayload
 				if err := json.Unmarshal(e.Payload, &p); err != nil {
 					return fmt.Errorf("hearing: audit event %s does not decode: %w", e.EventID, err)
 				}
 				closed(p.SubjectKey)
+				h.wentBy(p.Removal)
 			}
 		}
 		return nil
@@ -427,9 +507,29 @@ func New(cfg Config) (*Hearing, error) {
 		return nil, err
 	}
 	for _, o := range open {
-		h.ends = append(h.ends, ending{of: o, ground: GroundRestarted})
+		ground := GroundRestarted
+		if o.Ground == GroundOperator && o.PolicySerial == cfg.PolicySerial && o.PolicySHA256 == cfg.PolicySHA256 {
+			// The operator's removal outlives the run, and so does a holding
+			// on it, of a member of the set: the stop list read at the first
+			// round goes on with it. A machine that is no member any more was
+			// replaced.
+			if p := h.peers[o.Subject]; p != nil && p.m.ID == o.SubjectKey {
+				p.lost, p.holding, p.said = true, o, "lost"
+				continue
+			}
+			ground = GroundReplaced
+		}
+		h.ends = append(h.ends, ending{of: o, ground: ground})
 	}
 	return h, nil
+}
+
+// wentBy takes the stop list a record of this custodian's names as one it
+// went by, when it is the newest so far: a record names a list it took.
+func (h *Hearing) wentBy(ref *removalRef) {
+	if ref != nil && ref.ListSerial >= h.went.ListSerial {
+		h.went = *ref
+	}
 }
 
 // takeOver has this hearing go on from the one before it in the same run
@@ -458,6 +558,7 @@ func (h *Hearing) takeOver(b *Hearing) {
 		}
 	}
 	maps.Copy(h.answered, b.answered)
+	h.went, h.listSaid = b.went, b.listSaid
 }
 
 // Every is the time between two rounds of questions.
@@ -577,10 +678,11 @@ func (h *Hearing) here(ctx context.Context, to Member) result {
 }
 
 // Pass is one round. Every other custodian of the set is asked whether it
-// is there, all at once; the answers are counted; and what follows is put
-// on the audit log — the end of a holding first, then a holding — before
-// this custodian goes by it. A round that was called off counts nothing.
-// An error is of this custodian's log: what could not be recorded is tried
+// is there, all at once; the answers are counted; the operator's stop list
+// is read; and what follows is put on the audit log — the end of a holding
+// first, then a holding on a removal, then one on silence — before this
+// custodian goes by it. A round that was called off counts nothing. An
+// error is of this custodian's log: what could not be recorded is tried
 // again at the next round, and nothing is said of a holding that is not on
 // the log.
 func (h *Hearing) Pass(ctx context.Context) error {
@@ -607,8 +709,14 @@ func (h *Hearing) Pass(ctx context.Context) error {
 		}
 	}
 	h.mu.Unlock()
+	removed, ref := h.removals()
 	if err := h.end(); err != nil {
 		return err
+	}
+	for _, place := range removed {
+		if err := h.holdRemoved(h.peers[place], ref); err != nil {
+			return err
+		}
 	}
 	for _, place := range due {
 		if err := h.hold(h.peers[place]); err != nil {
@@ -616,6 +724,110 @@ func (h *Hearing) Pass(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// removals reads the operator's stop list as it stands, and says what it
+// asks of this custodian: to hold lost the members of the set it removes
+// under this custodian's policy — the machine in that place, by its signing
+// key ID — and does not hold lost yet, and the list they are held lost on;
+// and to hold lost no longer, on a removal, a member the list no longer
+// removes, whose end it puts with the ends owed to the log. A list that
+// cannot be read, that is older than the one this custodian went by, or
+// that is another of its serial asks nothing: what this custodian holds
+// stays as it is, and the log is told why, once. Called under round.
+func (h *Hearing) removals() ([]uint32, removalRef) {
+	if h.cfg.Removals == nil {
+		return nil, removalRef{}
+	}
+	list, err := h.cfg.Removals()
+	switch {
+	case err != nil:
+		why := bounded(err.Error())
+		h.sayList("unread: "+why, func() {
+			h.log.Warn("the operator's stop list could not be read; what this custodian holds on its removals stays as it is", slog.String("reason", why))
+		})
+		return nil, removalRef{}
+	case list.Serial < h.went.ListSerial:
+		h.sayList(fmt.Sprintf("older: %d", list.Serial), func() {
+			h.log.Warn("the operator's stop list is older than the one this custodian went by, and is not taken", slog.Uint64("list_serial", list.Serial), slog.Uint64("went_by", h.went.ListSerial))
+		})
+		return nil, removalRef{}
+	case list.Serial == h.went.ListSerial && list.SHA256 != h.went.ListSHA256:
+		h.sayList(fmt.Sprintf("another: %d %s", list.Serial, short(list.SHA256)), func() {
+			h.log.Warn("the operator's stop list is another than the one this custodian went by under the same serial, and is not taken", slog.Uint64("list_serial", list.Serial),
+				slog.String("list_sha256", short(list.SHA256)), slog.String("went_by", short(h.went.ListSHA256)))
+		})
+		return nil, removalRef{}
+	}
+	ref := removalRef{ListSerial: list.Serial, ListSHA256: list.SHA256}
+	h.went = ref
+	named, me := map[uint32]bool{}, false
+	for _, r := range list.Of {
+		switch {
+		case r.PolicySerial != h.cfg.PolicySerial || r.PolicySHA256 != h.cfg.PolicySHA256:
+		case r.Place == h.me.Place && r.ID == h.me.ID:
+			me = true
+		case h.peers[r.Place] != nil && h.peers[r.Place].m.ID == r.ID:
+			named[r.Place] = true
+		}
+	}
+	said := ""
+	if me {
+		said = "removes this custodian"
+	}
+	h.sayList(said, func() {
+		h.log.Warn("the operator's stop list removes this custodian: the others hold it lost, and replace it", slog.Uint64("list_serial", list.Serial))
+	})
+	var hold []uint32
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, place := range h.order {
+		p := h.peers[place]
+		switch {
+		case named[place] && !p.lost:
+			hold = append(hold, place)
+		case !named[place] && p.lost && p.holding.Ground == GroundOperator:
+			// It holds the other lost no longer from this list on, whatever
+			// the log can be told now: the end is owed to the log.
+			p.lost = false
+			h.ends = append(h.ends, ending{of: p.holding, ground: GroundWithdrawn, removal: &ref})
+		}
+	}
+	return hold, ref
+}
+
+// sayList tells the log what came of reading the operator's stop list
+// when it is not what it was told last; nothing when what is empty.
+func (h *Hearing) sayList(what string, say func()) {
+	if h.listSaid == what {
+		return
+	}
+	h.listSaid = what
+	if what != "" {
+		say()
+	}
+}
+
+// holdRemoved puts on the audit log that this custodian holds the other
+// lost on the operator's removal, and holds it lost once the record is
+// there: one it does not hold lost (removals). Called under round.
+func (h *Hearing) holdRemoved(p *peer, ref removalRef) error {
+	payload := removedPayload{
+		PolicySerial: h.cfg.PolicySerial, PolicySHA256: h.cfg.PolicySHA256, Index: h.me.Place,
+		Subject: p.m.Place, SubjectKey: p.m.ID, Ground: GroundOperator, Removal: ref,
+		HeldAt: h.cfg.Clock.Now().UTC(),
+	}
+	return h.record(audit_event.KindCustodianLost, payload, func() {
+		h.mu.Lock()
+		p.lost, p.said = true, "lost"
+		p.holding = lostPayload{
+			PolicySerial: payload.PolicySerial, PolicySHA256: payload.PolicySHA256, Index: payload.Index,
+			Subject: payload.Subject, SubjectKey: payload.SubjectKey, Ground: GroundOperator, Removal: &ref, HeldAt: payload.HeldAt,
+		}
+		h.mu.Unlock()
+		h.log.Warn("this custodian holds a custodian lost: the operator's stop list removes it", slog.Uint64("of", uint64(p.m.Place)),
+			slog.String("signing_key_id", p.m.ID), slog.Uint64("list_serial", ref.ListSerial))
+	})
 }
 
 // count takes what came of one question into what this custodian knows of
@@ -628,6 +840,14 @@ func (h *Hearing) count(p *peer, r result) bool {
 		first := p.heard.IsZero()
 		p.asked, p.heard = r.at, r.at
 		p.from, p.to, p.unanswered, p.why = time.Time{}, time.Time{}, 0, ""
+		if p.lost && p.holding.Ground == GroundOperator {
+			// The operator removed it: that it answers ends nothing.
+			if p.said != "removed" {
+				p.said = "removed"
+				h.log.Warn("a custodian the operator removed answers; this custodian holds it lost all the same, on the removal", who)
+			}
+			return false
+		}
 		if p.lost {
 			// It holds the other lost no longer from this answer on, whatever
 			// the log can be told now: the end is owed to the log.
@@ -676,10 +896,15 @@ func (h *Hearing) count(p *peer, r result) bool {
 	return !p.lost && r.at.Sub(p.from) > h.cfg.LostAfter
 }
 
-// hold puts on the audit log that this custodian holds the other lost, and
-// holds it lost once the record is there.
+// hold puts on the audit log that this custodian holds the other lost on
+// its silence, and holds it lost once the record is there; nothing when it
+// holds it lost on the operator's removal since the count.
 func (h *Hearing) hold(p *peer) error {
 	h.mu.Lock()
+	if p.lost {
+		h.mu.Unlock()
+		return nil
+	}
 	payload := lostPayload{
 		PolicySerial: h.cfg.PolicySerial, PolicySHA256: h.cfg.PolicySHA256, Index: h.me.Place,
 		Subject: p.m.Place, SubjectKey: p.m.ID, Ground: GroundSilence,
@@ -716,7 +941,7 @@ func (h *Hearing) end() error {
 		payload := heardPayload{
 			PolicySerial: e.of.PolicySerial, PolicySHA256: e.of.PolicySHA256, Index: e.of.Index,
 			Subject: e.of.Subject, SubjectKey: e.of.SubjectKey, LostAt: e.of.HeldAt,
-			Ground: e.ground, HeardAt: e.heardAt, EndedAt: h.cfg.Clock.Now().UTC(),
+			Ground: e.ground, HeardAt: e.heardAt, Removal: e.removal, EndedAt: h.cfg.Clock.Now().UTC(),
 		}
 		err := h.record(audit_event.KindCustodianHeard, payload, func() {
 			h.mu.Lock()
@@ -873,9 +1098,11 @@ type Decision struct {
 // lost, now. This custodian holds it lost itself, or there is none; it
 // asks every other custodian of the set, each with a new number, whether
 // it holds the same one lost, and takes a statement only to that number,
-// under that custodian's signing key and its TEE's report. With fewer
-// holdings than the threshold, its own among them, the error wraps
-// ErrUndecided and says what each of the others answered.
+// under that custodian's signing key and its TEE's report. A custodian it
+// holds lost on the operator's removal it does not ask: what that one says
+// counts in no decision. With fewer holdings than the threshold, its own
+// among them, the error wraps ErrUndecided and says what each of the
+// others answered, or why it was not asked.
 func (h *Hearing) Decide(ctx context.Context, subject uint32) (Decision, error) {
 	h.round.Lock()
 	defer h.round.Unlock()
@@ -883,17 +1110,22 @@ func (h *Hearing) Decide(ctx context.Context, subject uint32) (Decision, error) 
 	if !ok {
 		return Decision{}, fmt.Errorf("hearing: no other custodian of the set is in place %d", subject)
 	}
+	var others []Member
+	var missing []string
 	h.mu.Lock()
 	holds, held := lost.lost, lost.holding.HeldAt
+	for _, place := range h.order {
+		switch p := h.peers[place]; {
+		case place == subject:
+		case p.lost && p.holding.Ground == GroundOperator:
+			missing = append(missing, fmt.Sprintf("custodian %d: the operator removed it, and it is not asked", place))
+		default:
+			others = append(others, p.m)
+		}
+	}
 	h.mu.Unlock()
 	if !holds {
 		return Decision{}, fmt.Errorf("%w: the custodian in place %d; one custodian's holding is asked for before any other's", ErrNotLost, subject)
-	}
-	var others []Member
-	for _, place := range h.order {
-		if place != subject {
-			others = append(others, h.peers[place].m)
-		}
 	}
 	stated := make([]*Statement, len(others))
 	why := make([]string, len(others))
@@ -918,7 +1150,6 @@ func (h *Hearing) Decide(ctx context.Context, subject uint32) (Decision, error) 
 		return Decision{}, err
 	}
 	d := Decision{Subject: subject, SubjectKey: lost.m.ID, Held: held}
-	var missing []string
 	for i, s := range stated {
 		if s == nil {
 			missing = append(missing, why[i])
