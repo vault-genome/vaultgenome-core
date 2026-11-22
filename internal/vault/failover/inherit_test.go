@@ -1,0 +1,159 @@
+// Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package failover
+
+import (
+	"bytes"
+	"context"
+	"encoding/hex"
+	"log/slog"
+	"slices"
+	"testing"
+)
+
+// What the operator's next policy inherits of a replacement (ADR 0042,
+// decisions 4 and 8; the models redeal-next-policy*.pv): custodian three
+// is lost and replaced by the first machine of the reserve, and the
+// replacement deals generation 0 anew. The operator signs the next policy
+// with the set the replacement left: each of its members finds the
+// replacement inherited (InheritedRedealings), and its keeper under the
+// next policy holds a record that names the replacement to the next
+// policy's own set (SetIn) and gives its share of generation 0 that the
+// replacement made (Redealt) — the share its keeper under the policy
+// before gives. A keeper under the next policy that was not given the
+// replacement knows neither. A next policy that puts another machine in
+// place three, or pins another measurement for the machine there, inherits
+// nothing.
+func TestCustodians_TheNextPolicyInheritsAReplacement(t *testing.T) {
+	x := newReplacingRig(t, 2)
+	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
+	ks := []*Keeper{one.keeper, two.keeper, three.keeper}
+	tend(t, ks...)
+	_ = x.sentinel(context.Background())
+	gen0 := x.next(ks, 1, "weights v1")
+	tend(t, ks...)
+	delete(x.carrier, three.named.Endpoint)
+	r1, err := x.pol.Replacement(x.pol.Set(), 3, 1)
+	must(t, err)
+	in1 := x.wire(x.reserve[0], 3, nil)
+	x.replaced(r1, []*replacer{one, two, in1}, gen0.KeyID)
+
+	// The next policy, as the operator signs it: the set the replacement
+	// left, and the rest of the reserve.
+	next := func(edit func(*Policy)) Policy {
+		t.Helper()
+		p := x.pol
+		p.Schema, p.Signature, p.Serial = "", nil, x.pol.Serial+1
+		c := *x.pol.Custody
+		comes := c.Reserve[0]
+		comes.Index = 3
+		c.Custodians = []Custodian{c.Custodians[0], c.Custodians[1], comes}
+		c.Reserve = slices.Clone(c.Reserve[1:])
+		p.Custody = &c
+		if edit != nil {
+			edit(&p)
+		}
+		signed, err := Sign(p, x.operator)
+		must(t, err)
+		return signed
+	}
+	keeperUnder := func(m *replacer, pol Policy, inherited []string) *Keeper {
+		t.Helper()
+		verifiers, err := pol.CustodianVerifiers(simulatedAnchor)
+		must(t, err)
+		machines, err := pol.MachineVerifiers(simulatedAnchor)
+		must(t, err)
+		cfg := x.keeperConfigOf(m.c, x.clock)
+		cfg.Policy, cfg.CustodianKeys.Verifiers = pol, verifiers
+		cfg.Machines, cfg.Redealt, cfg.Shown = machines, KeptShares(m.store), m.store.Lineage
+		cfg.Shows = func() string { return "" }
+		cfg.Inherited = inherited
+		k, err := NewKeeper(cfg)
+		must(t, err)
+		return k
+	}
+	inheritedBy := func(m *replacer, pol Policy) []string {
+		t.Helper()
+		machines, err := pol.MachineVerifiers(simulatedAnchor)
+		must(t, err)
+		got, err := InheritedRedealings(pol, machines, m.store, string(m.c.kid), nil)
+		must(t, err)
+		return got
+	}
+
+	// Under the policy it was made under, the replacement is that policy's
+	// own: nothing is inherited, and nothing is said.
+	var said bytes.Buffer
+	for _, m := range []*replacer{one, two, in1} {
+		got, err := InheritedRedealings(x.pol, x.machines, m.store, string(m.c.kid), slog.New(slog.NewTextHandler(&said, nil)))
+		must(t, err)
+		if len(got) != 0 || said.Len() != 0 {
+			t.Fatalf("%s finds %v inherited by the policy the replacement was made under, and says %q", m.c.kid, got, said.String())
+		}
+	}
+
+	pol2 := next(nil)
+	for _, m := range []*replacer{one, two, in1} {
+		inherited := inheritedBy(m, pol2)
+		if !slices.Equal(inherited, []string{r1.ID()}) {
+			t.Fatalf("%s finds %v inherited by the next policy; the replacement is %.12s", m.c.kid, inherited, r1.ID())
+		}
+		k := keeperUnder(m, pol2, inherited)
+		set, _, known := k.SetIn(r1.ID())
+		if !known || len(set) != 3 {
+			t.Fatalf("%s's keeper under the next policy holds the replacement's set: %v, %+v", m.c.kid, known, set)
+		}
+		for i, c := range set {
+			if c.SigningKeyID != pol2.Custody.Custodians[i].SigningKeyID || c.Index != uint32(i+1) {
+				t.Fatalf("%s's keeper under the next policy has the replacement leave %+v; the next policy names %+v", m.c.kid, set, pol2.Custody.Custodians)
+			}
+		}
+		was, err := m.keeper.Redealt(gen0.KeyID)
+		must(t, err)
+		now, err := k.Redealt(gen0.KeyID)
+		must(t, err)
+		if len(was.Shares) != 1 || len(now.Shares) != 1 || now.Of[0].ID() != was.Of[0].ID() || now.Unopened != nil {
+			t.Fatalf("%s's share of generation 0 that the replacement made: %d under the policy before, %d under the next (%v)", m.c.kid, len(was.Shares), len(now.Shares), now.Unopened)
+		}
+		held, err := k.Held()
+		must(t, err)
+		if !slices.Contains(held, gen0.KeyID) {
+			t.Fatalf("%s's keeper under the next policy holds %v", m.c.kid, held)
+		}
+
+		// Not given the replacement, a keeper under the next policy knows
+		// neither its set nor its shares.
+		bare := keeperUnder(m, pol2, nil)
+		if _, _, known := bare.SetIn(r1.ID()); known {
+			t.Fatalf("%s's keeper under the next policy, given nothing inherited, knows the replacement's set", m.c.kid)
+		}
+		if made, err := bare.Redealt(gen0.KeyID); err != nil || len(made.Shares) != 0 {
+			t.Fatalf("%s's keeper under the next policy, given nothing inherited, gives %d shares that the replacement made (%v)", m.c.kid, len(made.Shares), err)
+		}
+	}
+
+	// Another machine in place three; the machine there pinned to another
+	// measurement.
+	another := next(func(p *Policy) {
+		c := *p.Custody
+		comes := x.pol.Custody.Reserve[1]
+		comes.Index = 3
+		c.Custodians = []Custodian{c.Custodians[0], c.Custodians[1], comes}
+		c.Reserve = nil
+		p.Custody = &c
+	})
+	pinned := next(func(p *Policy) {
+		c := *p.Custody
+		c.Custodians = slices.Clone(c.Custodians)
+		c.Custodians[2].Measurements = []string{hex.EncodeToString(bytes.Repeat([]byte{0x5a}, 32))}
+		p.Custody = &c
+	})
+	for name, pol := range map[string]Policy{"another machine in place three": another, "another measurement pinned for the machine there": pinned} {
+		for _, m := range []*replacer{one, two, in1} {
+			if got := inheritedBy(m, pol); len(got) != 0 {
+				t.Fatalf("%s: %s finds %v inherited", name, m.c.kid, got)
+			}
+		}
+	}
+}

@@ -155,6 +155,15 @@ type KeeperConfig struct {
 	// log. Required with Machines: a word names no set its maker cannot
 	// show.
 	Shows func() string
+	// Inherited are the re-dealings of a policy before this one that this
+	// policy inherits (InheritedRedealings): each stood for this machine and
+	// left in force the set this policy names, its statements held to this
+	// policy's machines (replace.Named.Inherited; ADR 0042, decisions 4 and
+	// 8). The keeper reads their records on its log as records of this
+	// policy's own set: the set they left is that set (SetIn), and the
+	// shares they made are this custodian's shares of their generations
+	// (Redealt).
+	Inherited []string
 	// Continued makes this the keeper of the chain the standby continues
 	// after this policy's failover (ADR 0041; ADR 0042, step 9a). Outbox is
 	// then this custodian's copy of the standby's own outbox, the sentinel
@@ -343,8 +352,10 @@ type Keeper struct {
 	// refused — by its own clock, and the faults and destructions already
 	// there. read is how many events of the log that is, and changed says
 	// that the keeper was told of more (Changed).
-	held      map[string]heldShare
-	redealt   map[string]redealtShare
+	held    map[string]heldShare
+	redealt map[string]redealtShare
+	// inherited are the re-dealings of KeeperConfig.Inherited, by ID.
+	inherited map[string]bool
 	seen      map[string]time.Time
 	faulted   map[string]string
 	destroyed map[string]bool
@@ -469,9 +480,12 @@ func NewKeeper(cfg KeeperConfig) (*Keeper, error) {
 	k := &Keeper{
 		cfg: cfg, me: me, sid: sid, pub: pub, digest: hex.EncodeToString(cfg.Policy.Digest()),
 		log:  cfg.Log.With(slog.Uint64("policy_serial", cfg.Policy.Serial), slog.Uint64("custodian", uint64(me.Index))),
-		held: map[string]heldShare{}, redealt: map[string]redealtShare{}, seen: map[string]time.Time{}, faulted: map[string]string{}, destroyed: map[string]bool{},
+		held: map[string]heldShare{}, redealt: map[string]redealtShare{}, inherited: map[string]bool{}, seen: map[string]time.Time{}, faulted: map[string]string{}, destroyed: map[string]bool{},
 		unkept: map[[2]string]time.Time{}, others: map[string]bool{}, unknown: map[string]bool{},
 		sets: []inForce{{custodians: cfg.Policy.Custody.Custodians}},
+	}
+	for _, id := range cfg.Inherited {
+		k.inherited[id] = true
 	}
 	if err := cfg.Journal(k.readOn); err != nil {
 		return nil, err
@@ -608,9 +622,21 @@ func (k *Keeper) readBack(e audit_event.AuditEvent) error {
 		if err := json.Unmarshal(e.Payload, &p); err != nil {
 			return bad(err)
 		}
-		// Under this policy — its digest names it, its serial with it — and of
-		// this custodian's place.
-		if p.PolicySHA256 != k.digest || p.Index != k.me.Index {
+		// Of this custodian's place, and under this policy — its digest names
+		// it, its serial with it —; or of a re-dealing of a policy before that
+		// this policy inherits (KeeperConfig.Inherited): the set it left is
+		// this policy's own, and the shares it made of each generation are
+		// this custodian's.
+		if p.Index != k.me.Index {
+			return nil
+		}
+		if p.PolicySHA256 != k.digest {
+			if k.inherited[p.Redealing] {
+				for _, g := range p.Generations {
+					k.redealt[g.KeyID] = redealtShare{generation: g.Generation, sharing: g.NewSharing, redealing: p.Redealing}
+					k.first(g.KeyID, p.At)
+				}
+			}
 			return nil
 		}
 		if len(p.Generations) == 0 {
@@ -1268,7 +1294,7 @@ func (k *Keeper) take(rec sentinel.SealRecord) (string, error) {
 // came in. The policy's own set is verified with what the keeper was given
 // for it (KeeperConfig.Verifiers).
 func (k *Keeper) setBy(by string) (inForce, bool) {
-	if by == "" {
+	if by == "" || k.inherited[by] {
 		set := k.sets[0]
 		set.verifiers = k.cfg.Verifiers
 		return set, true
