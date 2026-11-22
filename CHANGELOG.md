@@ -495,6 +495,23 @@ given release can still open.
   that leaves a removal out withdraws it. Tests: the removal of a
   custodian and of a machine of the reserve, each refusal by name; 10
   breaks, each caught by a test.
+- **The console's stop keeps what the list in force revokes and
+  removes** (ADR 0010; ADR 0042, decision 8; `cmd/vgconsole`,
+  `cmd/sagvd`, `internal/console`). Setting or lifting the stop, the
+  holder's application signed a list of the stop and the reason alone:
+  the destinations the list in force revoked were dropped, and so would
+  be its removals of custodians — and a removal a list leaves out is
+  withdrawn. The server now gives the list in force byte for byte with
+  its state (`StopState.List`); the application holds it to the holder's
+  own key and to the serial the server names, and carries what it revokes
+  and removes into the next list. A server that has a list in force and
+  does not give it, or gives one the holder did not sign, gets nothing
+  signed. Before the first list there is nothing to carry, as before.
+  The console's drill checks that a viewer's own computer signs nothing,
+  and sends a list in a viewer's hands to the server itself, which
+  refuses it for the viewer's role. Tests: the next list, case by case;
+  the server's state; the page against the daemon; 7 breaks, each caught
+  by a test.
 - **A re-dealing under the operator's next policy, modelled before it is
   built** (ADR 0042, decisions 4 and 8; step 11): three more models and
   nine verdicts (`formal/README.md`, part eight; the recorded run is now

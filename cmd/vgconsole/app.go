@@ -468,9 +468,11 @@ func (a *App) setStop(ctx context.Context, s *server, cur console.StopState, sto
 		return err
 	}
 	defer key.Zeroize()
-	signed, err := revocation.Sign(revocation.List{
-		Serial: cur.Serial + 1, IssuedAt: time.Now().UTC().Truncate(time.Second), StopAll: stop, Reason: reason, SigningKeyID: cur.KeyID,
-	}, key)
+	next, err := nextStop(cur, key.Public(), stop, reason, time.Now())
+	if err != nil {
+		return err
+	}
+	signed, err := revocation.Sign(next, key)
 	if err != nil {
 		return err
 	}
@@ -479,6 +481,33 @@ func (a *App) setStop(ctx context.Context, s *server, cur console.StopState, sto
 		return err
 	}
 	return s.call(ctx, http.MethodPut, "/v1/console/stop", raw, nil)
+}
+
+// nextStop is the list that follows the one in force: the stop set or
+// lifted, and what the list in force revokes and removes carried as it is,
+// for a list leaves out nothing the person did not ask it to — a removal
+// it left out would be withdrawn. The list in force is held to this
+// person's key first: what is carried is what they signed. A server that
+// has a list in force and does not give it, or gives one that is not
+// theirs, gets nothing signed. Before the first list there is nothing to
+// carry.
+func nextStop(cur console.StopState, pub crypto.SuitePublicKey, stop bool, reason string, now time.Time) (revocation.List, error) {
+	next := revocation.List{Serial: cur.Serial + 1, IssuedAt: now.UTC().Truncate(time.Second), StopAll: stop, Reason: reason, SigningKeyID: cur.KeyID}
+	if cur.Serial == 0 {
+		return next, nil
+	}
+	if len(cur.List) == 0 {
+		return revocation.List{}, errors.New("the server does not give the stop list in force: the next one would leave out what it revokes and removes, and nothing is signed")
+	}
+	inForce, err := revocation.Parse(cur.List, pub, cur.KeyID)
+	if err != nil {
+		return revocation.List{}, fmt.Errorf("the stop list in force is not one this person signed, and nothing is signed: %w", err)
+	}
+	if inForce.Serial != cur.Serial {
+		return revocation.List{}, fmt.Errorf("the stop list in force is of serial %d, and the server says %d: nothing is signed", inForce.Serial, cur.Serial)
+	}
+	next.RevokedMeasurements, next.RemovedCustodians = inForce.RevokedMeasurements, inForce.RemovedCustodians
+	return next, nil
 }
 
 // Move signs the order on this computer and hands it to the source. Before

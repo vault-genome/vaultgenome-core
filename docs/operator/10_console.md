@@ -52,7 +52,7 @@ says in one line whether all is well and what was checked. The buttons:
 | - | - | - |
 | Check now | everyone | A random question to the chip; the answer is verified on their computer. Also every minute while the page is open. |
 | Check the model comes back | `operator`, `owner` | A gate job on the newest sealed genome, under their name. The bank's running model is not touched. |
-| Emergency stop / Lift the stop | the holder | A stop list signed on their computer. Every gate job and key release is refused until it is lifted; the bank's running model is not switched off. |
+| Emergency stop / Lift the stop | the holder | A stop list signed on their computer. Every gate job and key release is refused until it is lifted; the bank's running model is not switched off. The new list keeps what the list in force revokes and removes, once the computer has held that list to the holder's key; a list it cannot hold so, it signs nothing over. |
 | Move to another server | the holder | Below. |
 | Invite a person / Close access | `owner` | A pass as a file; a person off the list at once. |
 

@@ -298,11 +298,13 @@ func TestConsoleStop(t *testing.T) {
 	f := newConsoleFixture(t)
 	owner := f.join(t, "Serhii", console.RoleOwner)
 
-	status, raw := owner.do(t, http.MethodPut, "/v1/console/stop", owner.signStop(t, 1, false))
+	first := owner.signStop(t, 1, false)
+	status, raw := owner.do(t, http.MethodPut, "/v1/console/stop", first)
 	require.Equal(t, http.StatusOK, status, string(raw))
 	st := f.check(t, owner)
 	require.Equal(t, uint64(1), st.Stop.Serial)
 	require.False(t, st.Stop.StopAll)
+	require.Equal(t, first, st.Stop.List, "the list in force, byte for byte, for the holder to carry what it revokes and removes")
 
 	status, raw = owner.do(t, http.MethodPut, "/v1/console/stop", owner.signStop(t, 2, true))
 	require.Equal(t, http.StatusOK, status, string(raw))

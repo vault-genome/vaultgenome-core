@@ -101,18 +101,29 @@ func (m *crossCloudMaterials) Close() error {
 // loadOperatorStop reads the operator's stop list and verifies it under
 // the pinned operator key.
 func loadOperatorStop(cfg OperatorStopConfig, pol kms.SignaturePolicy) (revocation.List, error) {
+	list, _, err := readOperatorStop(cfg, pol)
+	return list, err
+}
+
+// readOperatorStop is loadOperatorStop that gives the list's bytes too, as
+// they were read and verified.
+func readOperatorStop(cfg OperatorStopConfig, pol kms.SignaturePolicy) (revocation.List, []byte, error) {
 	pub, err := loadSigningPublicKey(cfg.PublicKeyPath)
 	if err != nil {
-		return revocation.List{}, fmt.Errorf("public_key_path %q: %w", cfg.PublicKeyPath, err)
+		return revocation.List{}, nil, fmt.Errorf("public_key_path %q: %w", cfg.PublicKeyPath, err)
 	}
 	if err := pol.CheckAcceptedKey("operator key "+cfg.KeyID, pub.Suite); err != nil {
-		return revocation.List{}, fmt.Errorf("public_key_path %q: %w", cfg.PublicKeyPath, err)
+		return revocation.List{}, nil, fmt.Errorf("public_key_path %q: %w", cfg.PublicKeyPath, err)
 	}
 	raw, err := os.ReadFile(cfg.ListPath)
 	if err != nil {
-		return revocation.List{}, fmt.Errorf("list_path: %w (without a valid list nothing is released)", err)
+		return revocation.List{}, nil, fmt.Errorf("list_path: %w (without a valid list nothing is released)", err)
 	}
-	return revocation.Parse(raw, pub, cfg.KeyID)
+	list, err := revocation.Parse(raw, pub, cfg.KeyID)
+	if err != nil {
+		return revocation.List{}, nil, err
+	}
+	return list, raw, nil
 }
 
 // allowListFile is the on-disk JSON schema for

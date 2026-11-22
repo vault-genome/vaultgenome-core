@@ -488,12 +488,12 @@ func (s *consoleServer) stopState() console.StopState {
 		return out
 	}
 	out.HolderPublicKeyHex = hex.EncodeToString(pub.Bytes)
-	list, err := loadOperatorStop(s.stop, s.sigPol)
+	list, raw, err := readOperatorStop(s.stop, s.sigPol)
 	if err != nil {
 		out.Error = err.Error()
 		return out
 	}
-	out.Serial, out.StopAll, out.Reason, out.IssuedAt = list.Serial, list.StopAll, list.Reason, list.IssuedAt
+	out.Serial, out.StopAll, out.Reason, out.IssuedAt, out.List = list.Serial, list.StopAll, list.Reason, list.IssuedAt, raw
 	return out
 }
 
