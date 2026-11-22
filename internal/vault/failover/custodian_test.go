@@ -128,11 +128,26 @@ func (c *drillClock) Since(t time.Time) time.Duration { return c.Now().Sub(t) }
 // pass lets that much time pass for the custodians and the standby.
 func (q *quorum) pass(d time.Duration) { q.clock.ahead.Add(int64(d)) }
 
-// until waits for what a drill is waiting on.
+// until waits for what a drill is waiting on. What did not come is told
+// with the end of every custodian's log, which says what each was doing.
 func (q *quorum) until(what string, come func() bool) {
 	q.t.Helper()
 	for deadline := time.Now().Add(30 * time.Second); !come(); time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(deadline) {
+			for i, c := range q.custodians {
+				log := c.log.String()
+				if len(log) > 4096 {
+					log = "…" + log[len(log)-4096:]
+				}
+				q.t.Logf("custodian %d's log, to its end:\n%s", i+1, log)
+			}
+			if entries, err := os.ReadDir(q.restores); err == nil {
+				var names []string
+				for _, e := range entries {
+					names = append(names, e.Name())
+				}
+				q.t.Logf("what the standby restored: %v", names)
+			}
 			q.t.Fatalf("%s did not come", what)
 		}
 	}

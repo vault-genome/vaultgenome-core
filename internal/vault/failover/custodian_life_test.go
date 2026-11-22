@@ -377,9 +377,11 @@ func TestCustodians_ARestoreFromAnEarlierAlarmIsNotThisFailovers(t *testing.T) {
 	trigger := *NewWatcher(q.pol, q.outbox, time.Now, nil).Observe()
 	q.noReceipt.Store(true)
 	_, errs := q.runThen(func() {
+		// The standby restored: the tree and its receipt, which it keeps
+		// on its disk before it would serve it.
 		q.until("the standby's restore", func() bool {
 			entries, err := os.ReadDir(q.restores)
-			return err == nil && len(entries) == 1 && q.did(1, audit_event.KindKeyReleaseAuthorized) && q.did(3, audit_event.KindKeyReleaseAuthorized)
+			return err == nil && len(entries) == 2 && q.did(1, audit_event.KindKeyReleaseAuthorized) && q.did(3, audit_event.KindKeyReleaseAuthorized)
 		})
 		q.pass(q.life())
 	}, 1, 3)
