@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -615,7 +616,8 @@ func (h *custodianHost) setInForce() ([]failover.Custodian, []statement.Seat, er
 // as the policy names it — the machines of the reserve too, once one is a
 // member. The questions go to the endpoints the policy gives, verified
 // under crosscloud.custody.peer_ca. What it holds lost goes on its audit
-// log, when the floor is free.
+// log, when the floor is free. It reads the operator's stop list at every
+// round, and holds lost a member the list removes (operatorRemovals).
 func (h *custodianHost) hearingOf(set []failover.Custodian, before *hearing.Hearing) (*hearing.Hearing, error) {
 	if len(set) == 0 {
 		return nil, fmt.Errorf("failover: policy serial %d names no custodians: there is nobody for this host to hear", h.pol.Serial)
@@ -636,9 +638,14 @@ func (h *custodianHost) hearingOf(set []failover.Custodian, before *hearing.Hear
 	if err != nil {
 		return nil, err
 	}
+	sigPol, err := h.cfg.Crypto.SignaturePolicy()
+	if err != nil {
+		return nil, fmt.Errorf("failover: crypto: %w", err)
+	}
 	kc := h.keeperConfig()
 	hc.Sign, hc.Chip, hc.ChipKind = kc.Sign, kc.Chip, kc.ChipKind
 	hc.Ask, hc.Clock, hc.Journal, hc.Acts, hc.Log = hearing.HTTP{Client: client}, h.clock, kc.Journal, h.whenTheFloorIsFree, h.logger
+	hc.Removals = operatorRemovals(h.cfg.CrossCloud.OperatorStop, sigPol)
 	hc.Before = before
 	return hearing.New(hc)
 }
@@ -967,6 +974,26 @@ func operatorStops(stop OperatorStopConfig, sigPol kms.SignaturePolicy) func(tee
 		}
 		stopped, why := list.Denies(kind, measurement)
 		return stopped, why, nil
+	}
+}
+
+// operatorRemovals gives what the operator's stop list removes of the
+// custodians of failover policies (ADR 0042, decision 8), and the list by
+// its serial and digest. The list is read, and verified under the pinned
+// operator key, each time it is asked: the hearing holds lost a member its
+// policy's removal names, and its holding ends when the operator's newer
+// list no longer has the removal.
+func operatorRemovals(stop OperatorStopConfig, sigPol kms.SignaturePolicy) func() (hearing.Removals, error) {
+	return func() (hearing.Removals, error) {
+		list, err := loadOperatorStop(stop, sigPol)
+		if err != nil {
+			return hearing.Removals{}, err
+		}
+		out := hearing.Removals{Serial: list.Serial, SHA256: hex.EncodeToString(list.Digest())}
+		for _, r := range list.RemovedCustodians {
+			out.Of = append(out.Of, hearing.Removal{PolicySerial: r.PolicySerial, PolicySHA256: r.PolicySHA256, Place: r.Place, ID: r.SigningKeyID})
+		}
+		return out, nil
 	}
 }
 

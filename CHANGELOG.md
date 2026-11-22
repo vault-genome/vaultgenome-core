@@ -463,6 +463,20 @@ given release can still open.
   of `CUSTODIAN_HEARD` names every ground of an end. Tests: twelve cases,
   by name, and the package under the race detector and `fips140=only`;
   24 breaks, each caught by a test.
+- **The hosts replace a custodian the operator removes, while it
+  answers** (ADR 0042, decision 8; step 11; `cmd/sagvd`). A custodian's
+  host hands its hearing the operator's stop list, read and verified
+  under the pinned operator key at every round, as the list's serial,
+  digest and removals; a list it cannot read is an error, on which the
+  hearing keeps what it holds. In the drill, four hosts — three
+  custodians and a machine of the reserve — and the primary's sentinel:
+  custodian 3 goes on answering, the operator's next list removes it,
+  and custodians 1 and 2 hold it lost on the removal and never on its
+  silence, decide that it is lost, and replace it by the machine of the
+  reserve, generation 0 held by the set the replacement left. ADR 0042
+  says it in decision 8 (*Removed by the operator*), and asks it of the
+  review. Tests: the host's reading of the list, and the drill; 6
+  breaks, each caught by a test.
 - **A re-dealing under the operator's next policy, modelled before it is
   built** (ADR 0042, decisions 4 and 8; step 11): three more models and
   nine verdicts (`formal/README.md`, part eight; the recorded run is now

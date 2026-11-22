@@ -481,6 +481,61 @@ func TestFailoverCmd_TheHostsReplaceALostCustodianByThemselves(t *testing.T) {
 	require.Empty(t, heardOf(t, fs[3]), "what the machine that came in holds of the others")
 }
 
+// The operator removes a custodian that answers (ADR 0042, decision 8).
+// Four hosts — three custodians and a machine of the reserve — and the
+// primary's sentinel, as in the replacement of a lost custodian; the
+// sentinel deals generation 0 to the three custodians. Custodian 3 goes
+// on answering, and the operator's next stop list removes it: custodians
+// 1 and 2 each hold it lost on the removal — never on its silence —,
+// decide with the other that it is, and open its replacement by the
+// machine of the reserve, which stands, generation 0 held by the set it
+// left in the sharing it made. Custodian 3 holds nobody lost on the
+// removal of itself.
+func TestFailoverCmd_TheHostsReplaceACustodianTheOperatorRemoves(t *testing.T) {
+	fs, addrs := hostsOf(t, 4)
+	mine := []func(c *failover.Custody){fs[0].mine(t, 1), fs[1].mine(t, 2), fs[2].mine(t, 3)}
+	spare := fs[3].asReserve(t, "site-4")
+	policy := fs[0].custodyPolicyWith(t, "failover-removed.json", func(c *failover.Custody) {
+		for i, m := range mine {
+			m(c)
+			c.Custodians[i].Endpoint = "http://" + addrs[i]
+		}
+		spare.Endpoint = "http://" + addrs[3]
+		c.Reserve = []failover.Custodian{spare}
+		c.LostSeconds = 20
+	})
+	pol := fs[0].readPolicy(t, policy)
+	outbox := fs[0].outbox
+	stops := runHosts(t, fs, policy, outbox)
+	for _, addr := range addrs[:3] {
+		ask(t, http.DefaultClient, "http://"+addr)
+	}
+	_, gen0, _ := sentinelOf(t, pol, fs[0], outbox)
+	heldAt(t, addrs[:3], gen0, "the three custodians never held generation 0")
+
+	// The operator's next stop list removes custodian 3, which answers.
+	removal := revocation.Removal{PolicySerial: pol.Serial, PolicySHA256: hex.EncodeToString(pol.Digest()), Place: 3, SigningKeyID: "authority-3"}
+	for _, f := range fs {
+		writeStopList(t, f.cfg.CrossCloud.OperatorStop.ListPath, f.operator, revocation.List{Serial: 2, RemovedCustodians: []revocation.Removal{removal}})
+	}
+	r, err := pol.Replacement(pol.Set(), 3, 1)
+	require.NoError(t, err)
+	set := []string{addrs[0], addrs[1], addrs[3]}
+	replacedAt(t, set, r, map[uint64]string{0: gen0.Custody.Commitments.ID()})
+	lineageAt(t, set, r)
+
+	for _, stop := range stops {
+		stop()
+	}
+	for _, i := range []int{0, 1} {
+		require.Equal(t, []string{"CUSTODIAN_LOST authority-3 operator", "CUSTODIAN_HEARD authority-3 replaced"}, heardOf(t, fs[i]), "what custodian %d holds of the others", i+1)
+	}
+	for _, held := range heardOf(t, fs[2]) {
+		require.NotContains(t, held, " operator", "custodian 3 holds a custodian lost on the removal of itself")
+	}
+	require.Empty(t, heardOf(t, fs[3]), "what the machine that came in holds of the others")
+}
+
 // A machine of the reserve before a replacement brings it into the
 // custodians' set (ADR 0042, decision 8). Its command arms as the policy's
 // machine of the reserve, and answers at the endpoint the policy gives it.
