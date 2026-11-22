@@ -333,6 +333,9 @@ type Keeper struct {
 	sid string
 	pub crypto.SuitePublicKey
 	log *slog.Logger
+	// digest is the policy's, in hex: computed once, the policy being the
+	// keeper's for its life.
+	digest string
 
 	// What is on this custodian's audit log, by genome key ID: the shares
 	// it took from the sentinel's records, the generations a re-dealing put
@@ -464,7 +467,7 @@ func NewKeeper(cfg KeeperConfig) (*Keeper, error) {
 		pub, sid, _ = cfg.Policy.StandbySentinel()
 	}
 	k := &Keeper{
-		cfg: cfg, me: me, sid: sid, pub: pub,
+		cfg: cfg, me: me, sid: sid, pub: pub, digest: hex.EncodeToString(cfg.Policy.Digest()),
 		log:  cfg.Log.With(slog.Uint64("policy_serial", cfg.Policy.Serial), slog.Uint64("custodian", uint64(me.Index))),
 		held: map[string]heldShare{}, redealt: map[string]redealtShare{}, seen: map[string]time.Time{}, faulted: map[string]string{}, destroyed: map[string]bool{},
 		unkept: map[[2]string]time.Time{}, others: map[string]bool{}, unknown: map[string]bool{},
@@ -607,7 +610,7 @@ func (k *Keeper) readBack(e audit_event.AuditEvent) error {
 		}
 		// Under this policy — its digest names it, its serial with it — and of
 		// this custodian's place.
-		if p.PolicySHA256 != hex.EncodeToString(k.cfg.Policy.Digest()) || p.Index != k.me.Index {
+		if p.PolicySHA256 != k.digest || p.Index != k.me.Index {
 			return nil
 		}
 		if len(p.Generations) == 0 {
@@ -1016,8 +1019,7 @@ func (k *Keeper) askStandby(ctx context.Context, trusted []sentinel.SealRecord, 
 // counts when it is one of the sentinel's this custodian trusts: the same
 // key, the same bundle.
 func (k *Keeper) ask(ctx context.Context, trusted []sentinel.SealRecord, now time.Time) (*standbyWord, error) {
-	p := k.cfg.Policy
-	digest := hex.EncodeToString(p.Digest())
+	p, digest := k.cfg.Policy, k.digest
 	nonce, err := k.cfg.Nonce(tee.NonceMinBytes)
 	if err != nil {
 		return nil, fmt.Errorf("the question to the standby: %w", err)
@@ -1484,7 +1486,7 @@ func (k *Keeper) unkeeping(o outlivedShare, word *standbyWord, at time.Time) ent
 	of := [2]string{o.redealing, o.keyID}
 	return entry{
 		kind: audit_event.KindKeyShareDestroyed,
-		payload: redealtDestroyedPayload{PolicySerial: p.Serial, PolicySHA256: hex.EncodeToString(p.Digest()), Sentinel: k.sid, Index: k.me.Index,
+		payload: redealtDestroyedPayload{PolicySerial: p.Serial, PolicySHA256: k.digest, Sentinel: k.sid, Index: k.me.Index,
 			Redealing: o.redealing, Generation: o.generation, KeyID: ids.KeyID(o.keyID), Sharing: o.sharing, DestroyedAt: at,
 			Reason: fmt.Sprintf("the policy has this custodian keep its shares of %d generations, and it has held generation %d, a later one, for the policy's quarantine; the standby holds generation %d whole", p.Custody.Retain(), o.after, w.Generation),
 			Standby: &standbyGround{Generation: w.Generation, KeyID: ids.KeyID(w.KeyID), BundleSHA256: w.BundleSHA256,
@@ -1769,7 +1771,7 @@ func (k *Keeper) say(trusted []sentinel.SealRecord, from uint64) error {
 		}
 	}
 	w := sentinel.Word{
-		PolicySerial: k.cfg.Policy.Serial, PolicySHA256: hex.EncodeToString(k.cfg.Policy.Digest()), Sentinel: k.sid,
+		PolicySerial: k.cfg.Policy.Serial, PolicySHA256: k.digest, Sentinel: k.sid,
 		Custodian: k.me.SigningKeyID, SigningKey: sentinel.SigningKeyDigest(k.cfg.SigningKey), Index: k.me.Index,
 		InForce: inForce, NextKeyPEM: string(pemBytes),
 	}

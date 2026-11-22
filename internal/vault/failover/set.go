@@ -129,7 +129,13 @@ func (p Policy) Set() []statement.Seat {
 // does not name, or one with no verifier given, is held to nothing: no
 // statement is taken as its.
 func (p Policy) Named(verifiers MachineVerifiers) replace.Named {
-	n := replace.Named{PolicySerial: p.Serial, PolicySHA256: hex.EncodeToString(p.Digest()), Threshold: p.Custody.Threshold, Custodians: p.Set()}
+	return p.named(hex.EncodeToString(p.Digest()), verifiers)
+}
+
+// named is Named, the policy's digest given in hex: what holds the policy
+// for its life computes it once.
+func (p Policy) named(digest string, verifiers MachineVerifiers) replace.Named {
+	n := replace.Named{PolicySerial: p.Serial, PolicySHA256: digest, Threshold: p.Custody.Threshold, Custodians: p.Set()}
 	for _, m := range p.Custody.Reserve {
 		n.Reserve = append(n.Reserve, m.SigningKeyID)
 	}
@@ -166,6 +172,11 @@ func (p Policy) InForce(set []statement.Seat) ([]Custodian, error) {
 // the place lost with the machine the policy's reserve has at rank: the
 // shares of that set, dealt anew to the set with that one seat changed.
 func (p Policy) Replacement(from []statement.Seat, lost, rank uint32) (statement.Redealing, error) {
+	return p.replacement(hex.EncodeToString(p.Digest()), from, lost, rank)
+}
+
+// replacement is Replacement, the policy's digest given in hex.
+func (p Policy) replacement(digest string, from []statement.Seat, lost, rank uint32) (statement.Redealing, error) {
 	switch {
 	case rank < 1 || int(rank) > len(p.Custody.Reserve):
 		return statement.Redealing{}, fmt.Errorf("failover: the reserve of policy serial %d has %d machines, and none at rank %d", p.Serial, len(p.Custody.Reserve), rank)
@@ -174,6 +185,6 @@ func (p Policy) Replacement(from []statement.Seat, lost, rank uint32) (statement
 	}
 	to := slices.Clone(from)
 	to[lost-1] = statement.Seat{Place: lost, ID: p.Custody.Reserve[rank-1].SigningKeyID}
-	r := statement.Redealing{PolicySerial: p.Serial, PolicySHA256: hex.EncodeToString(p.Digest()), From: slices.Clone(from), To: to, Rank: rank}
+	r := statement.Redealing{PolicySerial: p.Serial, PolicySHA256: digest, From: slices.Clone(from), To: to, Rank: rank}
 	return r, r.Validate()
 }

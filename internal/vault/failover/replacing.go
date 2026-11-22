@@ -37,6 +37,10 @@ import (
 // of the others of its set, and what it holds of the sharings dealt anew.
 type Replacing struct {
 	Policy Policy
+	// digest is the policy's, in hex, as every re-dealing under it names
+	// it: computed once (NewReplacements), the policy being this machine's
+	// for its life (policyDigest).
+	digest string
 	// Machines verify the reports of every machine the policy names, the
 	// reserve with the custodians.
 	Machines MachineVerifiers
@@ -96,18 +100,18 @@ var (
 // question is held to before anything is made for it — a question is taken
 // as its asker's by what seat gives, whatever set it is of.
 func (c Replacing) seat(r statement.Redealing) (uint32, func(place uint32) (statement.Check, kms.Suite, bool), error) {
-	p := c.Policy
+	p, digest := c.Policy, c.policyDigest()
 	if err := r.Validate(); err != nil {
 		return 0, nil, err
 	}
 	come, replaces := r.Comes()
 	switch {
-	case r.PolicySerial != p.Serial || r.PolicySHA256 != hex.EncodeToString(p.Digest()):
+	case r.PolicySerial != p.Serial || r.PolicySHA256 != digest:
 		return 0, nil, fmt.Errorf("%w: it is under policy serial %d (%.12s), and this machine carries out serial %d", ErrNoMember, r.PolicySerial, r.PolicySHA256, p.Serial)
 	case !replaces:
 		return 0, nil, fmt.Errorf("%w: it renews the shares of a set, and nothing here takes part in a renewal", ErrNoMember)
 	}
-	if named, err := p.Replacement(r.From, come.Place, r.Rank); err != nil || named.ID() != r.ID() {
+	if named, err := p.replacement(digest, r.From, come.Place, r.Rank); err != nil || named.ID() != r.ID() {
 		return 0, nil, fmt.Errorf("%w: %s comes in at rank %d, and is not the machine the policy's reserve has there", ErrNoMember, come.ID, r.Rank)
 	}
 	var place uint32
@@ -119,7 +123,7 @@ func (c Replacing) seat(r statement.Redealing) (uint32, func(place uint32) (stat
 	if place == 0 {
 		return 0, nil, fmt.Errorf("%w: the set it deals to has no %s", ErrNoMember, c.SigningKeyID)
 	}
-	named := p.Named(c.Machines)
+	named := p.named(digest, c.Machines)
 	seated := func(place uint32) (statement.Check, kms.Suite, bool) {
 		// A statement says of itself what place its maker has, and is held
 		// to nothing before this: a place the set has not is nobody's.
@@ -157,6 +161,15 @@ func (c Replacing) seat(r statement.Redealing) (uint32, func(place uint32) (stat
 // other not at all. earlier are the re-dealings that stand for this
 // machine, by which the set whose shares are dealt anew came to be: what it
 // keeps there of a generation goes when the generation is in force here.
+// policyDigest is the policy's digest in hex: the one computed when the
+// machine was made, or, for a Replacing that was not, the policy's own.
+func (c Replacing) policyDigest() string {
+	if c.digest != "" {
+		return c.digest
+	}
+	return hex.EncodeToString(c.Policy.Digest())
+}
+
 func (c Replacing) member(r statement.Redealing, earlier []statement.Redealing) (replace.Member, error) {
 	place, seated, err := c.seat(r)
 	if err != nil {
@@ -167,8 +180,9 @@ func (c Replacing) member(r statement.Redealing, earlier []statement.Redealing) 
 		return replace.Member{}, err
 	}
 	var others []statement.Redealing
+	id := r.ID()
 	for _, o := range all {
-		if o.ID() == r.ID() || o.PolicySerial != r.PolicySerial || o.PolicySHA256 != r.PolicySHA256 || !slices.Equal(o.From, r.From) {
+		if o.PolicySerial != r.PolicySerial || o.PolicySHA256 != r.PolicySHA256 || !slices.Equal(o.From, r.From) || o.ID() == id {
 			continue
 		}
 		if o.Rank == r.Rank {
@@ -307,6 +321,7 @@ func NewReplacements(c Replacing) (*Replacements, error) {
 	if c.Rand == nil {
 		c.Rand = rand.Reader
 	}
+	c.digest = hex.EncodeToString(c.Policy.Digest())
 	rs := &Replacements{c: c, of: map[string]*replacement{}}
 	if err := rs.refresh(); err != nil {
 		return nil, err
