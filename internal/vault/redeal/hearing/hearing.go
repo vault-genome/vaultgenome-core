@@ -831,8 +831,9 @@ func (h *Hearing) holdRemoved(p *peer, ref removalRef) error {
 }
 
 // count takes what came of one question into what this custodian knows of
-// the other, and says whether the other is to be held lost now. Called
-// under mu.
+// the other, and says whether the other has gone unanswered for longer
+// than the policy says: what it is held lost on — once, and not when it is
+// held lost already (hold). Called under mu.
 func (h *Hearing) count(p *peer, r result) bool {
 	who := slog.Uint64("of", uint64(p.m.Place))
 	switch r.how {
@@ -893,12 +894,13 @@ func (h *Hearing) count(p *peer, r result) bool {
 		h.log.Warn("a custodian did not answer; it is held lost when it has not answered for longer than the policy says", who,
 			slog.String("lost_after", h.cfg.LostAfter.String()), slog.String("reason", r.why))
 	}
-	return !p.lost && r.at.Sub(p.from) > h.cfg.LostAfter
+	return r.at.Sub(p.from) > h.cfg.LostAfter
 }
 
 // hold puts on the audit log that this custodian holds the other lost on
 // its silence, and holds it lost once the record is there; nothing when it
-// holds it lost on the operator's removal since the count.
+// holds it lost already — on its silence at an earlier round, or on the
+// operator's removal since the count. A holding is recorded once.
 func (h *Hearing) hold(p *peer) error {
 	h.mu.Lock()
 	if p.lost {
