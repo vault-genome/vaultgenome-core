@@ -49,12 +49,22 @@ type lineageFixture struct {
 	// destination named at that moment (CustodyView.InForce).
 	keepErr   error
 	keptWhile []string
+	// dropAfter, when set, is how many reads more find the lineage kept:
+	// the copy keeps none after them — a copy that drops its lineage
+	// between two reads.
+	dropAfter int
 }
 
 func (l *lineageFixture) lineage() ([]byte, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.kept, l.readErr
+	raw := l.kept
+	if l.dropAfter > 0 {
+		if l.dropAfter--; l.dropAfter == 0 {
+			l.kept = nil
+		}
+	}
+	return raw, l.readErr
 }
 
 func (l *lineageFixture) setOf(raw []byte) (InForce, error) {
@@ -244,7 +254,8 @@ func TestCustody_TheMachineThatWasReplacedHasNoWordHere(t *testing.T) {
 // re-dealing, one longer than a lineage may be, one that cannot be read.
 // Taken, a lineage is carried further or not at all: the same again changes
 // nothing, one that goes another way is not taken, and a lineage no longer
-// kept leaves the set held as it is.
+// kept leaves the set held as it is — whether the copy keeps none when it
+// is read, or drops it between the two reads of one following.
 func TestCustody_ALineageThatIsNotTakenChangesNothing(t *testing.T) {
 	t.Parallel()
 	l := makeLineageFixture(t)
@@ -252,6 +263,8 @@ func TestCustody_ALineageThatIsNotTakenChangesNothing(t *testing.T) {
 	l.sets["twice"] = InForce{Custodians: map[ids.KeyID]uint32{custodianKID(1): 1, custodianKID(2): 1, "reserve-1": 3}, Redealings: []string{firstReplacement}}
 	l.sets["empty"] = InForce{Custodians: map[ids.KeyID]uint32{custodianKID(1): 1, custodianKID(2): 2, custodianKID(3): 3}}
 	l.sets["another"] = InForce{Custodians: map[ids.KeyID]uint32{custodianKID(1): 1, custodianKID(2): 2, "reserve-1": 3}, Redealings: []string{secondReplacement, firstReplacement}}
+	// One that carries the lineage held further, and would be taken.
+	l.sets["further"] = InForce{Custodians: map[ids.KeyID]uint32{custodianKID(1): 1, custodianKID(2): 2, "reserve-1": 3}, Redealings: []string{firstReplacement, secondReplacement}}
 	g := dealGenomeKey(t, 3)
 	for name, c := range map[string]struct {
 		kept []byte
@@ -283,13 +296,20 @@ func TestCustody_ALineageThatIsNotTakenChangesNothing(t *testing.T) {
 	for i, c := range []struct {
 		name    string
 		kept    []byte
+		dropped bool
 		refused string
 	}{
-		{"the same lineage", []byte("one"), ""},
-		{"a lineage no longer kept", nil, ""},
-		{"a lineage another way", []byte("another"), "it does not carry further"},
+		{"the same lineage", []byte("one"), false, ""},
+		{"a lineage no longer kept", nil, false, ""},
+		{"a lineage that is there at the first read, and gone at the second", []byte("further"), true, ""},
+		{"a lineage another way", []byte("another"), false, "it does not carry further"},
 	} {
 		l.keep(c.kept, nil)
+		if c.dropped {
+			l.mu.Lock()
+			l.dropAfter = 1
+			l.mu.Unlock()
+		}
 		_, err := l.release(2, dealGenomeKey(t, uint64(4+i)))
 		require.NoError(t, err, c.name)
 		v := l.view(t)
