@@ -56,6 +56,7 @@ func TestNextStop_CarriesWhatTheListInForceRevokesAndRemoves(t *testing.T) {
 		says string
 	}{
 		"no list given":          {console.StopState{KeyID: console.StopKeyID, Serial: 4}, "does not give the stop list in force"},
+		"a list it cannot read":  {console.StopState{KeyID: console.StopKeyID, Serial: 4, Error: "list_path: no such file"}, "the stop list in force cannot be read (list_path: no such file)"},
 		"a list of another key":  {console.StopState{KeyID: console.StopKeyID, Serial: 4, List: inForce(other, 4)}, "not one this person signed"},
 		"a list of another kid":  {console.StopState{KeyID: "operator-2", Serial: 4, List: inForce(key, 4)}, "not one this person signed"},
 		"a list of other serial": {console.StopState{KeyID: console.StopKeyID, Serial: 4, List: inForce(key, 3)}, "is of serial 3, and the server says 4"},

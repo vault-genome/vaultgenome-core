@@ -30,6 +30,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/console"
@@ -89,6 +90,10 @@ type consoleServer struct {
 
 	mu     sync.Mutex // the people file, the invites, the stop list
 	people []console.Person
+	// stopSerial is the highest serial of a stop list this server put in
+	// force, from its audit log when it starts and from each list since: a
+	// list in force that cannot be read is not taken for none.
+	stopSerial atomic.Uint64
 
 	moveMu    sync.Mutex // one move at a time
 	movesDone map[string]bool
@@ -131,7 +136,29 @@ func newConsoleServer(cfg Config, mat *materials, api *HTTPAPIServer, queue *Job
 			return nil, fmt.Errorf("sagvd: console people list: %w", err)
 		}
 	}
+	s.stopSerial.Store(s.stopsOnRecord())
 	return s, nil
+}
+
+// stopsOnRecord is the highest serial of a stop list the console put in
+// force, as its actions on the audit log say: 0 when it put none.
+func (s *consoleServer) stopsOnRecord() uint64 {
+	var highest uint64
+	for i := s.audit.Base(); i < s.audit.Len(); i++ {
+		evt, ok := s.audit.EventAt(i)
+		if !ok {
+			break
+		}
+		var p console.ActionPayload
+		if evt.Kind != audit_event.KindConsoleAction || json.Unmarshal(evt.Payload, &p) != nil {
+			continue
+		}
+		switch p.Action {
+		case console.ActionStopReady, console.ActionStopSet, console.ActionStopLifted:
+			highest = max(highest, p.Serial)
+		}
+	}
+	return highest
 }
 
 func (s *consoleServer) peoplePath() string { return filepath.Join(s.cfg.Dir, "people.json") }
@@ -490,7 +517,9 @@ func (s *consoleServer) stopState() console.StopState {
 	out.HolderPublicKeyHex = hex.EncodeToString(pub.Bytes)
 	list, raw, err := readOperatorStop(s.stop, s.sigPol)
 	if err != nil {
-		out.Error = err.Error()
+		// The serial on the record: a list put in force, that cannot be
+		// read now, is no first list.
+		out.Error, out.Serial = err.Error(), s.stopSerial.Load()
 		return out
 	}
 	out.Serial, out.StopAll, out.Reason, out.IssuedAt, out.List = list.Serial, list.StopAll, list.Reason, list.IssuedAt, raw
@@ -646,9 +675,18 @@ func (s *consoleServer) handleStop(w http.ResponseWriter, r *http.Request, p con
 		consoleError(w, http.StatusForbidden, "list_refused", "this list is not signed by the holder of the emergency stop")
 		return
 	}
-	var current uint64
-	if cur, err := loadOperatorStop(s.stop, s.sigPol); err == nil {
-		current = cur.Serial
+	onRecord := s.stopSerial.Load()
+	current := onRecord
+	cur, err := loadOperatorStop(s.stop, s.sigPol)
+	switch {
+	case err == nil:
+		current = max(current, cur.Serial)
+	case onRecord > 0 || !errors.Is(err, fs.ErrNotExist):
+		// Nothing is released while the list in force cannot be read
+		// (ADR 0010); a list taken over it could be older than one its
+		// readers went by, and would leave out what it revokes and removes.
+		consoleError(w, http.StatusConflict, "list_unreadable", fmt.Sprintf("the stop list in force cannot be read, and nothing is released while it cannot: restore it, or sign the next with acpctl stop issue, its number above %d (%v)", onRecord, err))
+		return
 	}
 	if list.Serial <= current {
 		consoleError(w, http.StatusConflict, "list_old", fmt.Sprintf("this list's number %d is not newer than the one in force (%d)", list.Serial, current))
@@ -669,6 +707,9 @@ func (s *consoleServer) handleStop(w http.ResponseWriter, r *http.Request, p con
 		consoleError(w, http.StatusServiceUnavailable, "audit_unavailable", "the record could not be written, so nothing was changed")
 		return
 	}
+	// The record names the list now: so does the server, as a restart
+	// reads it back.
+	s.stopSerial.Store(max(s.stopSerial.Load(), list.Serial))
 	if err := writeConsoleFile(s.stop.ListPath, raw, 0o644); err != nil {
 		consoleError(w, http.StatusInternalServerError, "list_not_written", "the list could not be written")
 		return

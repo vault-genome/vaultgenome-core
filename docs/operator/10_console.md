@@ -90,4 +90,4 @@ server running: the second server has proved the model and nothing else changed.
 | The journal is damaged | A record failed its signature or its link. | `acpctl audit verify` on the stopped daemon's file, and the incident process. |
 | The new server did not prove itself | The first server refused it: another firmware than the pass pins, or not that chip. Nothing was sent. | As above, for the second server. |
 | The new server did not let this one in | The first server cannot reach the second's console port, or the code expired. | The firewall between the two. Press it again. |
-| The emergency stop cannot be read | The list or its key is unreadable; nothing is released while this lasts (ADR 0010). | Restore the file from the record; only the holder can sign a new one. |
+| The emergency stop cannot be read | The list or its key is unreadable; nothing is released while this lasts (ADR 0010). | Restore the file; or sign the next list with `acpctl stop issue`, its number above the one the server names, naming again what the list revoked and removed. The console signs nothing over a list it cannot read. |

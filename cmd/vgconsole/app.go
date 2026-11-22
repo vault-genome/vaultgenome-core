@@ -497,6 +497,9 @@ func nextStop(cur console.StopState, pub crypto.SuitePublicKey, stop bool, reaso
 		return next, nil
 	}
 	if len(cur.List) == 0 {
+		if cur.Error != "" {
+			return revocation.List{}, fmt.Errorf("the stop list in force cannot be read (%s), and nothing is released while it cannot: restore it, or sign the next with acpctl stop issue; nothing is signed here", cur.Error)
+		}
 		return revocation.List{}, errors.New("the server does not give the stop list in force: the next one would leave out what it revokes and removes, and nothing is signed")
 	}
 	inForce, err := revocation.Parse(cur.List, pub, cur.KeyID)

@@ -2672,6 +2672,24 @@ given release can still open.
 
 ### Fixed
 
+- **The console takes no stop list over one it cannot read** (ADR 0010;
+  `cmd/sagvd`, `cmd/vgconsole`). When the list in force could not be read
+  — a file spoiled, or gone —, the console's server took it for no list:
+  its state named serial 0, it took a new list of any serial, and the
+  holder's computer signed serial 1. A list so taken is older than one its
+  readers went by, and they refuse it as a rollback: the stop the person
+  saw set was not in force anywhere, and the list left out what the one
+  before revoked and removed. The server now keeps the highest serial of
+  a list it put in force — read back from its audit log when it starts,
+  and from each list since —, names it in its state when the list cannot
+  be read, and takes no list over one it cannot read, nor over one gone
+  that its record names (`list_unreadable`); a next list is held to that
+  serial as well, so that an older list put back in place does not make
+  an older next one newer. The holder's computer says the list cannot be
+  read, that nothing is released while it cannot, and how to go on, and
+  signs nothing. Tests: the server's stop, spoiled, gone, started again
+  and put back; the next list; 8 breaks, each caught by a test.
+
 - **The console says a server that is gone does not answer, whatever the
   socket said.** The page chose its words by the text of the network
   error: "refused" read as "the server does not answer", but a connection
