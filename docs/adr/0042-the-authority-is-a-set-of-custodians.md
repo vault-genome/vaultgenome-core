@@ -972,6 +972,10 @@ published work this record names where it uses it.
    the standby verify the same lineage over and over nor hold the
    custodians up while it has another verified. Other bytes of the lineage
    held, in the copy — the sentinel's over a custodian's —, are no fault.
+   Nor can such a machine fill the standby's memory with lineages: a
+   handshake's body is read within the time the standby gives its answer,
+   and no more than two of more than 4 MiB at once — a third is refused,
+   as one to come again, before more of it is read.
 
    A custodian holds a dealing of the sentinel's to the set its record
    names (`in_force`), and to that set alone: the policy's, or one a

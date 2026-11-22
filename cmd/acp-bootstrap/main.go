@@ -332,6 +332,9 @@ func newDaemon(cfg Config, logger *slog.Logger) (*daemon, error) {
 		Receiver:    receiver,
 		BearerToken: cfg.HTTP.BearerToken,
 		Logger:      logger,
+		// A handshake's body comes within the time the server gives its
+		// answer, or it is not waited for.
+		BodyReadTimeout: cfg.HTTP.WriteTimeout(),
 	})
 	if err != nil {
 		return nil, err

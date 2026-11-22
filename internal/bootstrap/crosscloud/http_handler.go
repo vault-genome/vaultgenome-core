@@ -8,10 +8,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	cchr "github.com/vault-genome/vaultgenome-core/internal/contracts/cross_cloud_handshake_request"
 	krt "github.com/vault-genome/vaultgenome-core/internal/contracts/key_release_token"
@@ -30,7 +32,9 @@ import (
 //	                               recipient_public_key}. Its body may
 //	                               carry the lineage of the custodian's
 //	                               set in force (ADR 0042, decision 9),
-//	                               and is read up to that much more.
+//	                               and is read up to that much more,
+//	                               within BodyReadTimeout, and no more
+//	                               than two of more than 4 MiB at once.
 //	POST /v1/crosscloud/token     — accepts a KeyReleaseToken,
 //	                               returns {registered: int}.
 //	POST /v1/crosscloud/refusal   — on a destination that takes a genome
@@ -63,6 +67,11 @@ type HTTPHandler struct {
 	receiver    *Receiver
 	bearerToken string
 	log         *slog.Logger
+	// bodyRead bounds how long a handshake's body may take to arrive, and
+	// large holds the places of the handshakes of a body past maxBody
+	// being read (readHandshakeBody).
+	bodyRead time.Duration
+	large    chan struct{}
 }
 
 // HTTPHandlerConfig bundles HTTPHandler dependencies.
@@ -70,7 +79,21 @@ type HTTPHandlerConfig struct {
 	Receiver    *Receiver
 	BearerToken string
 	Logger      *slog.Logger
+	// BodyReadTimeout bounds how long a handshake's body may take to
+	// arrive: the time the server gives a response, after which no answer
+	// can be written (http.write_timeout_seconds in acp-bootstrap).
+	// Defaults to DefaultBodyReadTimeout.
+	BodyReadTimeout time.Duration
 }
+
+// DefaultBodyReadTimeout is how long a handshake's body may take to
+// arrive when nothing else is said: the time acp-bootstrap's server gives
+// a response by default.
+const DefaultBodyReadTimeout = 30 * time.Second
+
+// largeHandshakesAtOnce is how many handshakes of a body past maxBody —
+// one that carries a long lineage — a destination reads at once.
+const largeHandshakesAtOnce = 2
 
 // NewHTTPHandler returns a ready-to-use HTTPHandler.
 func NewHTTPHandler(cfg HTTPHandlerConfig) (*HTTPHandler, error) {
@@ -81,14 +104,27 @@ func NewHTTPHandler(cfg HTTPHandlerConfig) (*HTTPHandler, error) {
 			nil,
 		)
 	}
+	if cfg.BodyReadTimeout < 0 {
+		return nil, shared_errors.Structural(
+			shared_errors.CodeFieldValueInvalid,
+			"crosscloud.NewHTTPHandler: BodyReadTimeout must not be negative",
+			nil,
+		)
+	}
 	log := cfg.Logger
 	if log == nil {
 		log = slog.Default()
+	}
+	bodyRead := cfg.BodyReadTimeout
+	if bodyRead == 0 {
+		bodyRead = DefaultBodyReadTimeout
 	}
 	return &HTTPHandler{
 		receiver:    cfg.Receiver,
 		bearerToken: cfg.BearerToken,
 		log:         log,
+		bodyRead:    bodyRead,
+		large:       make(chan struct{}, largeHandshakesAtOnce),
 	}, nil
 }
 
@@ -180,11 +216,17 @@ func (h *HTTPHandler) HandleHandshake(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	body, err := readBodyUpTo(r, maxHandshakeBody)
+	body, release, err := h.readHandshakeBody(w, r)
 	if err != nil {
-		writeClassifiedError(w, http.StatusBadRequest, err)
+		status := http.StatusBadRequest
+		if errors.Is(err, errHandshakesBusy) {
+			w.Header().Set("Retry-After", "1")
+			status = http.StatusServiceUnavailable
+		}
+		writeClassifiedError(w, status, err)
 		return
 	}
+	defer release()
 
 	var req cchr.CrossCloudHandshakeRequest
 	if err := json.Unmarshal(body, &req); err != nil {
@@ -366,20 +408,73 @@ func readBody(r *http.Request) ([]byte, error) { return readBodyUpTo(r, maxBody)
 func readBodyUpTo(r *http.Request, limit int) ([]byte, error) {
 	body, err := io.ReadAll(io.LimitReader(r.Body, int64(limit)+1))
 	if err != nil {
-		return nil, shared_errors.Operational(
-			shared_errors.CodeResourceExhausted,
-			"crosscloud: read body failed",
-			err,
-		)
+		return nil, readFailed(err)
 	}
 	if len(body) > limit {
-		return nil, shared_errors.Structural(
-			shared_errors.CodeFieldValueInvalid,
-			"crosscloud: request body too large",
-			nil,
-		)
+		return nil, tooLarge()
 	}
 	return body, nil
+}
+
+// errHandshakesBusy is why a handshake of a body past maxBody is refused
+// while largeHandshakesAtOnce such bodies are being read: one to come
+// again.
+var errHandshakesBusy = errors.New("as many handshakes of a long lineage are being read as are read at once")
+
+// readHandshakeBody reads a handshake's body within the time the server
+// gives a response — one that has not come by then is not waited for —
+// and up to what a handshake that carries a lineage of the bound takes
+// (maxHandshakeBody). A body past maxBody is read on only with one of the
+// largeHandshakesAtOnce places, held until the handshake is answered: with
+// none free the handshake is refused as one to come again
+// (errHandshakesBusy), and the destination holds no more such bodies than
+// that at once — a machine the policy names, which may be in other hands,
+// cannot fill its memory with them. release gives the place back.
+func (h *HTTPHandler) readHandshakeBody(w http.ResponseWriter, r *http.Request) ([]byte, func(), error) {
+	none := func() {}
+	// A writer with no connection under it, as a test's recorder, has no
+	// deadline to set. Once a body is read to its end the server takes the
+	// deadline off the connection itself, as it starts to watch it for the
+	// client going away; a body that was not read to its end keeps it,
+	// which bounds too what the server reads of it before it answers.
+	if err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(h.bodyRead)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		return nil, none, readFailed(err)
+	}
+	head, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
+	if err != nil {
+		return nil, none, readFailed(err)
+	}
+	if len(head) <= maxBody {
+		return head, none, nil
+	}
+	select {
+	case h.large <- struct{}{}:
+	default:
+		return nil, none, shared_errors.Operational(
+			shared_errors.CodeResourceExhausted,
+			fmt.Sprintf("crosscloud: a handshake of more than %d bytes: this destination reads %d at once, and is reading as many; come again", maxBody, largeHandshakesAtOnce),
+			errHandshakesBusy,
+		)
+	}
+	release := func() { <-h.large }
+	rest, err := io.ReadAll(io.LimitReader(r.Body, int64(maxHandshakeBody-len(head))+1))
+	switch {
+	case err != nil:
+		release()
+		return nil, none, readFailed(err)
+	case len(head)+len(rest) > maxHandshakeBody:
+		release()
+		return nil, none, tooLarge()
+	}
+	return append(head, rest...), release, nil
+}
+
+func readFailed(err error) error {
+	return shared_errors.Operational(shared_errors.CodeResourceExhausted, "crosscloud: read body failed", err)
+}
+
+func tooLarge() error {
+	return shared_errors.Structural(shared_errors.CodeFieldValueInvalid, "crosscloud: request body too large", nil)
 }
 
 func writeJSON(w http.ResponseWriter, status int, body interface{}) {

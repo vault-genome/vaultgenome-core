@@ -400,6 +400,22 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **The standby bounds a handshake's body in time, and how many long ones
+  it reads at once** (ADR 0042, decision 9; step 11;
+  `internal/bootstrap/crosscloud`, `cmd/acp-bootstrap`). A handshake's
+  body may carry a lineage of up to 16 MiB, and the standby's server
+  bounded neither how long a body took to arrive nor how many it read at
+  once: a machine the policy names, lost and maybe in other hands, could
+  hold its memory with bodies that came slowly or many at once. Now a
+  handshake's body is read within the time the server gives its answer
+  (`http.write_timeout_seconds`, 30 s by default), and no more than two of
+  more than 4 MiB at once; a third is answered `503` with `Retry-After`,
+  as one to come again, before more of it is read, and the custodian comes
+  again by itself. A handshake answered after its body's time is out keeps
+  its request's context, and its connection serves the next request.
+  Tests on the handler and on `acp-bootstrap` with a body that never comes,
+  with the places taken, and with an answer slower than the body's time.
+  8 breaks, each caught by a test.
 - **A custodian carries the lineage of its set in its handshake with the
   standby** (ADR 0042, decision 9; step 11; `internal/bootstrap/crosscloud`,
   `internal/vault/kms`, `internal/vault/failover`, `cmd/sagvd`,

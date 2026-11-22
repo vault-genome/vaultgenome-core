@@ -746,6 +746,13 @@ releases its own share, and the standby assembles the key inside its TEE.
   be taken, but after a restart the standby would hear the set it shows
   until the next handshake brings the later lineage again.
 
+  A handshake's body must arrive within `http.write_timeout_seconds` (the
+  time the standby gives its answer, 30 s by default), or the standby
+  stops reading it and answers `read body failed`. A handshake of more than
+  4 MiB — one that carries a long lineage — is read two at a time: a third
+  is answered `503` with `Retry-After: 1` and `come again`, and the
+  custodian comes again by itself.
+
 Which generation is restored is not for one custodian to choose: their
 copies of the outbox come by different ways and can differ when the primary
 is lost. The standby tells every custodian, under its TEE's quote, which
