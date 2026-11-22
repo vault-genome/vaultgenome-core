@@ -477,6 +477,24 @@ given release can still open.
   says it in decision 8 (*Removed by the operator*), and asks it of the
   review. Tests: the host's reading of the list, and the drill; 6
   breaks, each caught by a test.
+- **The operator signs the removal of a custodian** (ADR 0042, decision
+  8; step 11; `cmd/acpctl`, `docs/operator/07_failover.md`). `acpctl stop
+  issue --policy <failover policy> --policy-pubkey --policy-kid
+  --remove-custodian <place>:<signing key ID>` puts in the stop list the
+  removal of a custodian of the policy, which it reads verified under the
+  operator key given: named by the policy's serial and digest, a place of
+  its set, and the machine there — a custodian the policy names in that
+  place, or a machine of its reserve, which a replacement may have
+  brought into any place. A place outside the set, a custodian named in
+  another place, a machine the policy does not name, a policy that does
+  not verify, and the flags of a removal given apart are refused, and no
+  list is written. `acpctl stop verify` prints every removal and the
+  list's digest, by which a custodian's record names it. The operator's
+  guide says how to remove a custodian that answers, and that a list is
+  the whole of what the operator stops, revokes and removes: a newer list
+  that leaves a removal out withdraws it. Tests: the removal of a
+  custodian and of a machine of the reserve, each refusal by name; 10
+  breaks, each caught by a test.
 - **A re-dealing under the operator's next policy, modelled before it is
   built** (ADR 0042, decisions 4 and 8; step 11): three more models and
   nine verdicts (`formal/README.md`, part eight; the recorded run is now

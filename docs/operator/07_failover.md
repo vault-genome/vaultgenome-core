@@ -525,6 +525,37 @@ releases its own share, and the standby assembles the key inside its TEE.
   learns the set from a custodian's word, takes the lineage that shows
   it, and deals the next generation to it.
 
+  **The operator removes a custodian that answers.** A custodian an
+  attacker holds whole answers as it always did, and its silence never
+  comes. Remove it with the operator stop of runbook 06, under the same
+  operator key:
+
+  ```bash
+  acpctl stop issue --key operator.seed --kid operator-1 --serial 9 --out stop.json \
+    --policy failover-policy.json --policy-pubkey operator.pem --policy-kid operator-1 \
+    --remove-custodian 3:custodian-3
+  acpctl stop verify --in stop.json --pubkey operator.pem --kid operator-1   # prints the list's digest
+  ```
+
+  A removal names the policy by its serial and digest, a place in its set
+  and the machine there: a custodian the policy names in that place, or a
+  machine of its reserve that a replacement brought into it. Put the list
+  where every custodian reads its stop list. Each custodian reads it at
+  every round of its hearing and records `CUSTODIAN_LOST` with the ground
+  `operator`, naming the list by its serial and digest; the machine's
+  answers do not end that holding, and a restart does not. Two such
+  holdings are the decision, and the replacement goes on as after a
+  silence. The custodian removed is asked nothing in a decision about
+  another, and nothing it says counts in one. A list is the whole of what
+  the operator stops, revokes and removes: a newer list that leaves a
+  removal out withdraws it (`CUSTODIAN_HEARD`, ground `withdrawn`), so
+  name in each new list every removal you keep, until the replacement
+  stands for every custodian; once it stands the removal names no member
+  any more, and can be left out. A list older than one a custodian went
+  by is not taken, nor another list of the same serial: each new list
+  takes a higher serial. Under the operator's next policy, a removal of
+  the policy before removes nobody.
+
   **A machine of the reserve runs `sagvd failover` too**, under the same
   policy and stop list, on a config of its own made as a custodian's:
   `key_escrow_path` is the escrow key the policy names for it, its
