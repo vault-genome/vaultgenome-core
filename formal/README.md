@@ -20,16 +20,19 @@ three of a word under the operator's next policy), the word of the standby, by w
 destroys no key the standby could still need (six models), the chain a standby continues
 under custodians, as each of them records it (eleven models) and as a custodian that released
 nothing follows it (nine), and the replacement of a lost custodian by the rest — a custodian
-hears another (five models), who decides and which machine comes in (eight), the shares made
-anew (ten) and a sub-share that does not check (five): one hundred and nine models, 724 recorded
-verdicts (`results/proverif-20261120T150510Z.txt`; the runs of 2026-10-22 over the first three
-parts, which claim C45 names, of 2026-11-18 14:55Z, 17:55Z and 19:39Z over the first four, five
-and six, of 2026-11-19 14:12Z over the seven, 15:17Z with the word under the next policy and
-17:57Z with the life of a decision and the step back, and of 2026-11-20 04:44Z with the sentinel's
-last word, 06:11Z with the custodian that follows, 11:48Z with the replacement, its
-acceptances then in an order, and 13:35Z with an answer that a custodian is there still held to
-the asker's own policy, are kept beside it, and their 185, 265, 305, 330, 385, 397, 438, 474,
-546, 724 and 724 verdicts are in the new run line for line).
+hears another (five models), who decides and which machine comes in (eight), the operator removes
+a custodian that answers (seven), the shares made anew (ten), a sub-share that does not check
+(five) and the shares made anew under the operator's next policy (three): one hundred and
+nineteen models, 782 recorded verdicts (`results/proverif-20261122T160349Z.txt`; the runs of
+2026-10-22 over the first three parts, which claim C45 names, of 2026-11-18 14:55Z, 17:55Z and
+19:39Z over the first four, five and six, of 2026-11-19 14:12Z over the seven, 15:17Z with the
+word under the next policy and 17:57Z with the life of a decision and the step back, of
+2026-11-20 04:44Z with the sentinel's last word, 06:11Z with the custodian that follows, 11:48Z
+with the replacement, its acceptances then in an order, 13:35Z with an answer that a custodian is
+there still held to the asker's own policy and 15:05Z with that answer held under whatever policy
+it names, and of 2026-11-22 13:23Z with the shares made anew under the operator's next policy,
+are kept beside it, and their 185, 265, 305, 330, 385, 397, 438, 474, 546, 724, 724, 724 and 733
+verdicts are in the new run line for line).
 
 ## The key release: what is modelled, and where it is in the code
 
@@ -841,14 +844,16 @@ restore (F5). Ask for one word in place of two, and it moves on the attacker's w
 
 ## A lost custodian is replaced by the rest: what is modelled, and where it is in ADR 0042
 
-Part eight. These thirty-one models were written before the code they describe (ADR 0042,
+Part eight. These thirty-eight models were written before the code they describe (ADR 0042,
 steps 10 and 11 of its implementation); the right column names what of decision 8 each line
-models. Five families, in the order of the act: a custodian hears another, or does not
-(`heard-`); who decides that one is lost, and which machine comes in (`replace-`); the shares,
-made anew (`redeal-`); a sub-share that does not check (`accuse-`); and the shares made anew,
-under the operator's next policy (`redeal-next-policy`). Each family takes from the one
-before what that one shows: the third deals to keys the second shows to be the right machine's,
-and the second starts from a loss the first shows to be no replay.
+models. Six families, in the order of the act: a custodian hears another, or does not
+(`heard-`); who decides that one is lost, and which machine comes in (`replace-`); the operator
+removes a custodian that answers (`remove-`); the shares, made anew (`redeal-`); a sub-share that
+does not check (`accuse-`); and the shares made anew, under the operator's next policy
+(`redeal-next-policy`). Each family takes from the one
+before what that one shows: the second starts from a loss the first shows to be no replay, the
+third starts the second from the operator's removal in place of a loss, and the shares are dealt
+to keys the second shows to be the right machine's.
 
 ### A custodian hears another
 
@@ -903,8 +908,8 @@ family has them.
 
 Abstractions. One sub-share stands for what is dealt. One machine is the reserve, so "the next,
 in the operator's order" is that machine, and the order of a longer reserve is not modelled.
-Not modelled: the operator's signature that removes a custodian, and the operator's stop before
-each step (decision 10) — the stop list is part four's.
+The operator's signature that removes a custodian is the next family's. Not modelled: the
+operator's stop before each step (decision 10) — the stop list is part four's.
 
 | | Query | Reads |
 |---|---|---|
@@ -938,6 +943,70 @@ holds custodian one lost itself (D1): one custodian that lies starts nothing. Le
 be enough and it does (third row). The number is what makes a statement and an offer of now
 (last row): without it a holding that custodian three once had and has no longer counts again,
 and so does an offer whose key its machine has since destroyed.
+
+### The operator removes a custodian that answers
+
+A custodian an attacker holds whole answers as it always did: its silence never comes, and no
+custodian holds it lost by silence. The operator's signature removes it (ADR 0042, decision 8:
+"The operator's signature removes a custodian too"). The removal is in the operator's stop list
+of ADR 0010, under the operator's key, and names a policy, a place and the signing key of the
+machine there, and nothing else. The operator gains by it nothing it does not have already: it
+signs the policy that names the set. These seven were written before the code.
+
+| In the model | In ADR 0042 |
+|---|---|
+| The operator's stop list removes custodian one under its policy: the policy, the place, the signing key of the machine there, under the operator's key | decision 8, *Lost*; the stop list of ADR 0010 (`internal/vault/revocation`) |
+| Beside it the list has two removals that are not of custodian one under this policy: of custodian one under the policy before, and of another machine of place one under this policy (the machine custodian one replaced, say) | the removals a reader must not take for this one |
+| Custodians two and three each read the removal — under the operator's key, of their own policy, of the machine their set has in that place — and hold custodian one lost on it | decision 8, *Lost*: a holding whose ground is the operator's signature |
+| From there on, the second family: custodian two asks custodian three with a number of its own and takes its statement that it holds custodian one lost, then the offer of the next machine of the reserve, and deals to its key | decision 8, *Lost* and *Who comes in* |
+| Custodian one is the attacker's, whole: its signing key, and its chip's quotes at the custodians' measurement | the case the removal is for |
+
+Abstractions. As in the second family, one sub-share stands for what is dealt and one machine is
+the reserve. The set a custodian hears is the policy's own; a set with a replacement behind it
+names, in a place, the machine that came in, and a removal of the machine it replaced is the one
+the model gives the attacker as "another machine of place one". That custodian one answers is
+not in the model, which has no clock and no silence: here nothing but a removal makes a custodian
+hold another lost. Three rules of the code are outside it: a holding on the operator's signature
+does not end when the machine answers, and outlives a restart of the custodian that holds it; it
+ends when a newer stop list of the operator's no longer removes that machine, or when a
+re-dealing replaced it; and the statement of a custodian the operator removed counts in no
+decision about another. A stop list older than one already read is refused (part one,
+`keyrelease-stop-rollback.pv`).
+
+| | Query | Reads |
+|---|---|---|
+| **N** | `attacker(ss)` | the sub-share dealt to the machine that comes in stays secret |
+| **W1** | `Dealt(i, ser, kr, kn, n) ⇒ PolicyIssued(ser) ∧ Reserve(ser, kr)` | a custodian deals only to the machine the operator's policy names as the next of its reserve |
+| **W2** | `Dealt(i, ser, kr, kn, n) ⇒ Offered(kr, kn, n)` | ... and to a key that machine made on its chip, for that number |
+| **O1** | `Dealt(two, ser, kr, kn, n) ⇒ Removed(ser, one, k1)` | custodian two deals only when the operator removed custodian one — that machine, in its place — under that policy (`k1` is custodian one's signing key) |
+| **O2** | `SaysLost(three, ser, one, n) ⇒ Removed(ser, one, k1)` | custodian three says it holds custodian one lost only when the operator removed it so |
+| **D2** | `Dealt(two, ser, kr, kn, n) ⇒ SaysLost(three, ser, one, n)` | custodian two deals only when custodian three said that it holds custodian one lost, to custodian two's number |
+| **L** | `Dealt(i, ser, kr, kn, n)` unreachable — expected false | custodian two deals, so the other verdicts are not true of an empty model |
+
+| model | what changes | N | W1 | W2 | O1 | O2 | D2 | L |
+|---|---|---|---|---|---|---|---|---|
+| `remove-base.pv` | the removal and the checks as decision 8 has them | true | true | true | true | true | true | false |
+| `remove-custodian-three-compromised-too.pv` | custodian three is the attacker's too: its signing key, and its chip's quotes | true | true | true | true | true | **false** | false |
+| `remove-only-elsewhere.pv` | the operator removes custodian one only elsewhere: under the policy before, and another machine of its place under this policy | true | (vacuous) | (vacuous) | (vacuous) | (vacuous) | (vacuous) | **true** |
+| `remove-only-elsewhere-any-signer.pv` | the same, and a removal is taken under whatever key comes with it (the alternative this part refuses) | true | true | true | **false** | **false** | true | false |
+| `remove-only-elsewhere-any-policy.pv` | the same, and a removal is taken whatever policy it names (the alternative this part refuses) | true | true | true | **false** | **false** | true | false |
+| `remove-only-elsewhere-any-machine.pv` | the same, and a removal of a place is taken whatever machine it names there (the alternative this part refuses) | true | true | true | **false** | **false** | true | false |
+| `remove-tee-key-leaked.pv` | the chips' attestation key has leaked | true | true | true | true | true | true | false |
+
+What the rows show. The removal is the operator's, and only the operator's: with custodian one
+the attacker's whole, a custodian holds it lost only on the operator's removal of that machine
+under its own policy (O1, O2), and from there the replacement is the second family's — to the
+machine the operator named, to a key it made on its chip (W1, W2), read by nobody else (N). With
+custodian three the attacker's too, two of the three custodians are the attacker's: its statement
+is the attacker's (D2 falls), and custodian two still deals only on the operator's removal (O1).
+What the operator removed elsewhere removes nothing here (third row: nothing is dealt). Take a
+removal under whatever key comes with it, and the attacker removes whom it likes (fourth row);
+take it whatever policy it names, and a removal under the policy before takes the machine out of
+the next (fifth); take a place's removal whatever machine it names there, and the removal that
+took out the machine custodian one replaced takes out custodian one as well (sixth) — and, read
+so, every machine that comes into that place after it, until the reserve is spent. The
+chips' key leaked removes nothing (last row): the removal is under the operator's key, and the
+rest is held as the second family holds it.
 
 ### The shares
 

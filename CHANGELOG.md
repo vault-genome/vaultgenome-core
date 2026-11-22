@@ -400,10 +400,31 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **The operator removes a custodian that answers, modelled before it is
+  built** (ADR 0042, decision 8; step 11): seven more models and
+  forty-nine verdicts (`formal/README.md`, part eight, the `remove-`
+  family; the recorded run is now of 119 models and 782 verdicts, the 112
+  before it with the same verdicts). A custodian an attacker holds whole
+  answers as it always did, so silence never takes it out of the set; the
+  operator's signature does. A removal, in the operator's stop list,
+  names a policy, a place and the signing key of the machine there, and
+  nothing else; a custodian holds that machine lost only on a removal
+  under the operator's key, of its own policy, of the machine its set has
+  in that place, and the replacement goes on from there as after a
+  silence. With custodian one the attacker's whole, and custodian three
+  too, a custodian deals only on the operator's removal; a removal of the
+  same machine under the policy before, or of another machine of its
+  place, removes nothing. Take a removal under whatever key comes with
+  it, whatever policy it names, or whatever machine it names in that
+  place, and the attacker removes whom it likes, the removal under the
+  policy before takes the machine out of the next, and the removal of the
+  machine replaced takes out the one that came in. The front of
+  `formal/README.md` counts the recorded run again: it had been left at
+  the run before the models of the next policy.
 - **A re-dealing under the operator's next policy, modelled before it is
   built** (ADR 0042, decisions 4 and 8; step 11): three more models and
   nine verdicts (`formal/README.md`, part eight; the recorded run is now
-  of 112 models and 711 verdicts, the 109 before it with the same
+  of 112 models and 733 verdicts, the 109 before it with the same
   verdicts). After a failover the operator signs the next policy, and
   what a re-dealing made under the policy before — the shares of each
   generation it dealt anew — is what a failover under the next must be
