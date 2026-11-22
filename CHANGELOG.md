@@ -2453,6 +2453,17 @@ given release can still open.
 
 ### Changed
 
+- **The gate runs its tests in parallel jobs** (`.github/workflows/vault-gate.yml`,
+  `docs/doctrine/ci-security-policy.md` §1). The gate was one job of 30
+  minutes, and the tests ran in it four times over — unit, the race
+  detector, `fips140=only`, coverage —, each the whole suite; with the
+  tests of the replacement of a custodian they came, on four cores of
+  Linux, to about 34 minutes. The checks that read the tree and build it
+  are one job now, and each way the tests run a job of its own; the job
+  named `vault-gate`, the check main requires, joins them: it runs
+  whatever they came to, and is green only when every one is, so a job
+  that fails, or never runs, is no green gate. Every step is the step it
+  was, under the same pins.
 - **An X25519 key of low order is found by its encoding, not by a
   probe** (`internal/vault/kms`). `ValidateRecipientPublicKey` held an
   X25519 key to a probe: it made a key of its own and an exchange with

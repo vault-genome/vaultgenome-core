@@ -4,6 +4,13 @@
 # requirement in docs/doctrine/ci-security-policy.md. A PR that does not pass all
 # sub-checks cannot merge to main.
 #
+# The sub-checks run in parallel jobs: `checks` (all but 04 to 07) on one
+# runner, and the tests on a runner for each way they run — unit, the race
+# detector, fips140=only, integration and coverage —, for each of those runs
+# the whole suite and one after another they would not fit one runner's
+# time. The `vault-gate` job, the check main requires, joins them: it is
+# green only when every job is, and it runs, and fails, when one is not.
+#
 # Eighteen sub-checks:
 #   01 fmt          07 coverage           13 sbom
 #   02 vet          08 lint               14 license-headers
@@ -34,7 +41,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  vault-gate:
+  # 01 to 03, and 08 to 18: what reads the tree and builds it.
+  checks:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
@@ -66,35 +74,6 @@ jobs:
       # binary that does not build on the certified module fails here.
       - name: build
         run: make build build-fips
-
-      # 04 unit
-      # The vsock tests (ADR 0036) run over the kernel's loopback transport;
-      # without the module they skip, so it is loaded where the runner has it.
-      - name: vsock loopback for the vsock tests
-        run: sudo modprobe vsock_loopback && lsmod | grep -E '^vsock_loopback' || echo "vsock_loopback not available on this runner; the vsock loopback tests skip"
-
-      - name: unit tests
-        run: make test
-
-      # 05 race
-      - name: race detector
-        run: make test-race
-
-      # 05b the FIPS 140-3 assessment (ADR 0030): the certified module,
-      # enforcement on — a non-approved algorithm fails instead of running
-      - name: fips140=only assessment
-        run: make test-fips140-only
-
-      # 06 integration
-      - name: integration tests
-        # Builds the real sagvd / acp-compute / keygen binaries and runs
-        # them as processes over loopback: mTLS Return Path, bearer-token
-        # REST API, TEE pinning, fail-closed config, graceful SIGTERM.
-        run: make test-integration
-
-      # 07 coverage (+ threshold enforcement inside script)
-      - name: coverage + thresholds
-        run: make coverage-thresholds
 
       # 08 lint
       - name: golangci-lint
@@ -215,5 +194,79 @@ jobs:
       - name: verify-reproducible
         run: make verify-reproducible
 
+  # 04 to 07: the tests, a runner for each way they run.
+  tests:
+    name: ${{ matrix.check }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      # Every way runs to its end: one that fails does not stop the others.
+      fail-fast: false
+      matrix:
+        include:
+          # 04 unit
+          - check: unit tests
+            target: test
+          # 05 race
+          - check: race detector
+            target: test-race
+          # 05b the FIPS 140-3 assessment (ADR 0030): the certified module,
+          # enforcement on — a non-approved algorithm fails instead of running
+          - check: fips140=only assessment
+            target: test-fips140-only
+          # 06 integration: builds the real sagvd / acp-compute / keygen
+          # binaries and runs them as processes over loopback: mTLS Return
+          # Path, bearer-token REST API, TEE pinning, fail-closed config,
+          # graceful SIGTERM.
+          - check: integration tests
+            target: test-integration
+          # 07 coverage (+ threshold enforcement inside script)
+          - check: coverage + thresholds
+            target: coverage-thresholds
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.27.4'
+          cache: true
+          cache-dependency-path: go.sum
+
+      # The vsock tests (ADR 0036) run over the kernel's loopback transport;
+      # without the module they skip, so it is loaded where the runner has it.
+      - name: vsock loopback for the vsock tests
+        run: sudo modprobe vsock_loopback && lsmod | grep -E '^vsock_loopback' || echo "vsock_loopback not available on this runner; the vsock loopback tests skip"
+
+      - name: ${{ matrix.check }}
+        env:
+          TARGET: ${{ matrix.target }}
+        run: make "$TARGET"
+
+  # The merge gate main requires: green only when every job above is. It
+  # runs whatever they came to — a required check that is skipped would
+  # count as passed.
+  vault-gate:
+    needs: [checks, tests]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
       - name: summary
-        run: echo "vault-gate PASSED — all 18 sub-checks green"
+        env:
+          CHECKS: ${{ needs.checks.result }}
+          TESTS: ${{ needs.tests.result }}
+        run: |
+          echo "checks: $CHECKS; tests: $TESTS"
+          if [ "$CHECKS" != success ] || [ "$TESTS" != success ]; then
+            echo "vault-gate FAILED — not every job is green"
+            exit 1
+          fi
+          echo "vault-gate PASSED — all 18 sub-checks green"

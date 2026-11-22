@@ -23,6 +23,13 @@ locally; integration tests, the SBOM and the reproducible build have their
 own targets (`make test-integration`, `make sbom`, `make verify-reproducible`),
 and osv-scanner runs only in CI.
 
+The steps run in parallel jobs: one for everything that reads the tree and
+builds it, and one for each way the tests run — unit, the race detector,
+`fips140=only`, integration, coverage —, since each of those runs the whole
+suite. The job named `vault-gate`, the status check main requires, joins
+them: it runs whatever the others came to, and is green only when every one
+of them is, so a job that fails, or never runs, is no green gate.
+
 ## 2. Toolchain
 
 The Go toolchain is pinned to an exact patch version in every workflow
