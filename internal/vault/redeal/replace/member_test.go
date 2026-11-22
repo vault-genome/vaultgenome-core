@@ -657,6 +657,10 @@ func TestMember_RecordsADealingThatShowsItsDealerWrong(t *testing.T) {
 		require.Empty(t, x.kept(m, kept.Accusation), name)
 		_, err = m.Kept.Offered(2, escrow.KeyTag(key))
 		require.NoError(t, err, name)
+		// A record of another kind that names the dealing comes after the
+		// fault too: what the dealing came to is the fault, whichever record
+		// names it last.
+		x.log = append(x.log, entry{Kind: audit_event.KindKeySharesRedealt, Payload: named})
 		// It comes again, and again after a restart: the fault is on the log
 		// once.
 		for _, again := range []Member{m, x.member()} {
@@ -666,7 +670,7 @@ func TestMember_RecordsADealingThatShowsItsDealerWrong(t *testing.T) {
 			same, err := again.Dealt(c.dealing)
 			require.NoError(t, err, name)
 			require.Equal(t, out.Fault.Error(), same.Fault.Error(), name)
-			require.Len(t, x.log, len(before)+2, name)
+			require.Len(t, x.log, len(before)+3, name)
 		}
 	}
 	// Two dealings that each show the dealer wrong are two faults on the
