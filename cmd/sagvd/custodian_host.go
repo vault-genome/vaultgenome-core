@@ -86,11 +86,15 @@ type custodianHost struct {
 
 	// kept is what this machine keeps of the re-dealings of its set, and
 	// machines what verifies every machine the policy names — the reserve
-	// with the custodians —, when the policy names a reserve; nil
-	// otherwise (openRedealings). replacing is this machine as a member of
-	// those re-dealings, when it tends the primary's chain (redeal).
+	// with the custodians —, when crosscloud.custody.redealings_dir is
+	// set; nil otherwise (openRedealings). inherited are the re-dealings of
+	// a policy before this one that it inherits (failover.
+	// InheritedRedealings). replacing is this machine as a member of the
+	// re-dealings of its set, when the policy names a reserve and it tends
+	// the primary's chain (redeal).
 	kept      *kept.Store
 	machines  failover.MachineVerifiers
+	inherited []string
 	replacing *failover.Replacements
 	// reserve says that this host is a machine of the policy's reserve, and
 	// place the place a re-dealing that brings it in gives it — zero until
@@ -305,18 +309,21 @@ func newCustodianHost(cfg Config, clock shared_time.Clock, mat *materials, pol f
 	return h, nil
 }
 
-// openRedealings opens, under a policy that names a reserve, where this
-// machine keeps the re-dealings of its set — crosscloud.custody.
-// redealings_dir, sealed to this host's TEE — and what verifies every
-// machine the policy names: this authority's verifier registry, an entry
-// for each kind of TEE among the custodians and the reserve.
+// openRedealings opens where this machine keeps the re-dealings of its set
+// — crosscloud.custody.redealings_dir, sealed to this host's TEE; required
+// under a policy that names a reserve — and what verifies every machine
+// the policy names: this authority's verifier registry, an entry for each
+// kind of TEE among the custodians and the reserve. Under a policy that
+// names none it is opened all the same when it is set: what a re-dealing
+// under a policy before made is there, and this policy may inherit it
+// (failover.InheritedRedealings; ADR 0042, decisions 4 and 8).
 func (h *custodianHost) openRedealings() error {
-	if len(h.pol.Custody.Reserve) == 0 {
-		return nil
-	}
 	dir := h.cfg.CrossCloud.Custody.RedealingsDir
-	if dir == "" {
+	switch {
+	case dir == "" && len(h.pol.Custody.Reserve) > 0:
 		return fmt.Errorf("failover: policy serial %d names a reserve: crosscloud.custody.redealings_dir required (a custodian keeps there what it says and is dealt when its set is dealt anew)", h.pol.Serial)
+	case dir == "":
+		return nil
 	}
 	sealer, err := h.mat.TEESealer()
 	if err != nil {
@@ -334,7 +341,14 @@ func (h *custodianHost) openRedealings() error {
 	if err != nil {
 		return fmt.Errorf("%w (a machine of a re-dealing verifies the reports of every machine the policy names: this authority's verifier registry needs an entry of each kind of TEE among the custodians and the reserve)", err)
 	}
-	h.kept, h.machines = store, machines
+	inherited, err := failover.InheritedRedealings(h.pol, machines, store, string(h.mat.AuthoritySigningKeyID), h.logger)
+	if err != nil {
+		return fmt.Errorf("failover: crosscloud.custody.redealings_dir: %w", err)
+	}
+	if len(inherited) > 0 {
+		h.logger.Info("this policy inherits what re-dealings under a policy before made: their set is its own", slog.Any("redealings", inherited))
+	}
+	h.kept, h.machines, h.inherited = store, machines, inherited
 	return nil
 }
 
@@ -345,7 +359,7 @@ func (h *custodianHost) openRedealings() error {
 // is in crosscloud.custody.redealings_dir. It answers the others at its
 // listener. Nothing under a policy without a reserve.
 func (h *custodianHost) redeal() error {
-	if h.kept == nil {
+	if h.kept == nil || len(h.pol.Custody.Reserve) == 0 {
 		return nil
 	}
 	kc := h.keeperConfig()
@@ -771,7 +785,7 @@ func (h *custodianHost) keeperConfig() failover.KeeperConfig {
 		// What a re-dealing put in force for it, the lineage it was shown when
 		// it came into its set, and what verifies the machines of a set a
 		// re-dealing left.
-		kc.Machines, kc.Redealt, kc.Shown = h.machines, failover.KeptShares(h.kept), h.kept.Lineage
+		kc.Machines, kc.Redealt, kc.Shown, kc.Inherited = h.machines, failover.KeptShares(h.kept), h.kept.Lineage, h.inherited
 		// Its word names what it can show of its lineage (Replacements.Shows):
 		// nothing before its re-dealings are opened (redeal).
 		kc.Shows = func() string {

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -731,4 +732,36 @@ func TestFailoverCmd_TheHostsReplaceASecondLostCustodian(t *testing.T) {
 		heardOf(t, fs[1]), "what custodian 2 holds of the others")
 	require.Equal(t, []string{"CUSTODIAN_LOST authority-1 silence", "CUSTODIAN_HEARD authority-1 replaced"}, heardOf(t, fs[3]), "what the first machine of the reserve holds of the others")
 	require.Empty(t, heardOf(t, fs[4]), "what the second machine of the reserve holds of the others")
+
+	// The operator signs the next policy (ADR 0042, decisions 4 and 8): its
+	// custodians the set the second replacement left, and no reserve. Each
+	// machine of that set, its host made under the next policy on what it
+	// keeps, inherits the second replacement — and not the first, whose set
+	// is not the next policy's —, gives its keeper what it inherits, and
+	// takes part in no re-dealing: there is no machine to bring in.
+	next := pol
+	next.Schema, next.Signature, next.Serial = "", nil, pol.Serial+1
+	custody := *pol.Custody
+	in1, in2 := custody.Reserve[0], custody.Reserve[1]
+	in1.Index, in2.Index = 3, 1
+	custody.Custodians, custody.Reserve = []failover.Custodian{in2, custody.Custodians[1], in1}, nil
+	next.Custody = &custody
+	next, err = failover.Sign(next, fs[0].operator)
+	require.NoError(t, err)
+	for _, f := range []*failoverFixture{fs[1], fs[3], fs[4]} {
+		clock := shared_time.NewSystemClock()
+		mat, err := LoadMaterials(f.cfg, clock)
+		require.NoError(t, err)
+		keys, err := openCustodianKeys(f.cfg, mat, next)
+		require.NoError(t, err)
+		host, err := newCustodianHost(f.cfg, clock, mat, next, keys, slog.New(slog.DiscardHandler))
+		require.NoError(t, err)
+		me := string(mat.AuthoritySigningKeyID)
+		require.Equal(t, []string{r2.ID()}, host.inherited, "what %s inherits under the next policy", me)
+		require.Equal(t, host.inherited, host.keeperConfig().Inherited, "what %s's keeper is given", me)
+		require.NoError(t, host.redeal())
+		require.Nil(t, host.replacing, "%s takes part in a re-dealing under a policy that names no reserve", me)
+		mat.Store.Zeroize()
+		require.NoError(t, mat.Close())
+	}
 }
