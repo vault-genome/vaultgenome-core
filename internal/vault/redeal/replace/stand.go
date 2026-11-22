@@ -526,7 +526,7 @@ func (m Member) settle() ([][]byte, error) {
 					if r == rank {
 						continue
 					}
-					if err := m.gone(parts[r].kept, g, "", "the generation is in force in another re-dealing of the set"); err != nil {
+					if err := m.gone(parts[r].kept, g, goneInTheSet); err != nil {
 						return nil, err
 					}
 				}
@@ -537,10 +537,7 @@ func (m Member) settle() ([][]byte, error) {
 				// by the set this re-dealing deals to, and nothing earlier
 				// puts it in force again.
 				for _, earlier := range m.Earlier {
-					if err := m.gone(earlier, g, g.Sharing, "the sharing is replaced: the generation is in force in a re-dealing of the set that held it"); err != nil {
-						return nil, err
-					}
-					if err := m.gone(earlier, g, "", "the generation is in force in a re-dealing of a later set: this share comes in force no more"); err != nil {
+					if err := m.gone(earlier, g, goneBefore(g.Sharing)); err != nil {
 						return nil, err
 					}
 				}
@@ -576,20 +573,42 @@ func (m Member) stood(own accepted, record told) error {
 	})
 }
 
-// gone destroys this machine's share of a generation in another re-dealing
-// that it keeps, the generation being in force in this one — the share of
-// the sharing named, or of whichever sharing it holds there when none is:
-// the destruction is on the log first, once.
-func (m Member) gone(o *kept.Redealing, g statement.AcceptedGeneration, sharing, reason string) error {
+// goneInTheSet is why a share of a generation that this machine keeps of
+// another re-dealing of the set goes, the generation being in force in this
+// one: of whichever sharing it is.
+func goneInTheSet(string) string {
+	return "the generation is in force in another re-dealing of the set"
+}
+
+// goneBefore is why a share of a generation that this machine keeps of a
+// re-dealing before this one goes, the generation being in force in this
+// one, which replaces the sharing named: a share of that sharing is
+// replaced, and a share of another, made there and in force for it never,
+// comes in force no more.
+func goneBefore(replaced string) func(sharing string) string {
+	return func(sharing string) string {
+		if sharing == replaced {
+			return "the sharing is replaced: the generation is in force in a re-dealing of the set that held it"
+		}
+		return "the generation is in force in a re-dealing of a later set: this share comes in force no more"
+	}
+}
+
+// gone destroys this machine's shares of a generation in another re-dealing
+// that it keeps, the generation being in force in this one — each share
+// for the reason why gives of its sharing, the destruction on the log
+// first, once.
+func (m Member) gone(o *kept.Redealing, g statement.AcceptedGeneration, why func(sharing string) string) error {
 	held, err := o.Shares()
 	if err != nil {
 		return err
 	}
 	in := o.Redealing()
 	for _, s := range held {
-		if s.KeyID != g.KeyID || !s.DestroyedAt.IsZero() || (sharing != "" && s.Sharing != sharing) {
+		if s.KeyID != g.KeyID || !s.DestroyedAt.IsZero() {
 			continue
 		}
+		reason := why(s.Sharing)
 		// The time of the destruction is the one on the log: when a restart
 		// fell between the record and the destruction, that of the record.
 		at := m.Clock.Now().UTC()
