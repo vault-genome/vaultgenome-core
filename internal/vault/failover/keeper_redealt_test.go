@@ -482,3 +482,25 @@ func TestKeeper_OfAStandbysChainOffersANewKeyAfterARedealing(t *testing.T) {
 			w.Seq, escrow.KeyTag(next), first.Seq, len(before), len(after))
 	}
 }
+
+// What a re-dealing put in force is a generation the custodian holds, by its
+// log, whatever its store of re-dealings lists: the keeper of the standby's
+// chain took no share of the primary's, and holds the generation a
+// re-dealing put in force for it, which its store does not list. When its
+// set is dealt anew that generation is dealt, and the dealing says why its
+// share cannot be given — it is not left out unsaid.
+func TestKeeper_HoldsWhatARedealingPutInForceByItsLog(t *testing.T) {
+	q := newQuorum(t, 1.5, -2)
+	side := newStandbySide(t)
+	q.turning(side)
+	chain := q.compromised()
+	q.failedOver(side, 1, 3)
+	q.inForce(q.custodians[0], 1, aRedealing, chain[1].Generation, chain[1].KeyID, chain[1].Custody.Commitments.ID(), redealt{})
+	k := q.continuing(1, side)
+	if len(k.redealt) != 1 || len(k.held) != 0 {
+		t.Fatalf("the keeper of the standby's chain read %d generations in force by a re-dealing and %d shares taken", len(k.redealt), len(k.held))
+	}
+	if held, err := k.Held(); err != nil || len(held) != 1 || held[0] != chain[1].KeyID {
+		t.Fatalf("the generations the keeper holds: %v, %v; the one a re-dealing put in force is %s", held, err, chain[1].KeyID)
+	}
+}
