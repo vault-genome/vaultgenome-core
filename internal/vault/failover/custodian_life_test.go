@@ -420,16 +420,20 @@ func TestCustodians_ARestoreFromAnEarlierAlarmIsNotThisFailovers(t *testing.T) {
 }
 
 // forgetful is a standby whose unattested word says it holds no share of
-// the key it is assembling: as one says that was started again.
+// the key it is assembling: as one says that was started again. Once it
+// remembers, its word is the standby's own.
 type forgetful struct {
 	StandbyReader
-	asked atomic.Int64
+	asked     atomic.Int64
+	remembers atomic.Bool
 }
 
 func (f *forgetful) FetchAssembling(ctx context.Context, endpoint string) (kms.Assembling, error) {
 	f.asked.Add(1)
 	at, err := f.StandbyReader.FetchAssembling(ctx, endpoint)
-	at.Held = nil
+	if !f.remembers.Load() {
+		at.Held = nil
+	}
 	return at, err
 }
 
@@ -458,6 +462,19 @@ func TestCustodians_AShareTheStandbyNoLongerHoldsIsBroughtAgain(t *testing.T) {
 		ended := make(chan error, 1)
 		go func() { _, err := ex.Failover(ctx, trigger); ended <- err }()
 		time.Sleep(wait)
+		if said != nil {
+			// A custodian records a release before its token leaves, and a run
+			// cut off between the two has one more on its log than the standby
+			// has. The standby says what it holds as it is from now on; the run
+			// ends once the custodian brings nothing more and the standby holds
+			// the last release the custodian's log records.
+			said.remembers.Store(true)
+			q.until("the standby's holding the last release the custodian recorded", func() bool {
+				rels := q.releasesOf(2)
+				view, _ := q.receiver.CustodyView()
+				return len(rels) > 0 && len(view.Keys) == 1 && len(view.Keys[0].Held) == 1 && view.Keys[0].Held[0].TokenID == string(rels[0].TokenID)
+			})
+		}
 		cancel()
 		if err := <-ended; !errors.Is(err, context.Canceled) {
 			t.Fatalf("a run stopped: %v", err)
@@ -486,7 +503,8 @@ func TestCustodians_AShareTheStandbyNoLongerHoldsIsBroughtAgain(t *testing.T) {
 			t.Fatalf("the share was brought again under another decision: %+v", rels)
 		}
 	}
-	// The standby keeps one share of a custodian: the last that came.
+	// The standby keeps one share of a custodian: the last that came, in
+	// place of each before it.
 	if len(held) != 1 || held[0].Index != 2 || held[0].TokenID != string(rels[0].TokenID) {
 		t.Fatalf("the standby holds %+v; the last brought is %s", held, rels[0].TokenID)
 	}
