@@ -999,6 +999,40 @@ func TestJoin_HoldsWhatItJoinsToItsDealing(t *testing.T) {
 	}
 }
 
+// What a machine accepts it holds, dealing by dealing, to the sharing the
+// generation is dealt anew from — the one the first dealer's dealing names,
+// as the openings hold it —, whatever set of dealings it is given: a
+// dealing of another dealer that names another sharing of the key is
+// refused there too. No set the machine makes of what it took holds one:
+// it holds such dealings apart (joints), and they show their dealer wrong
+// when they come (Dealt). This is the last of the three.
+func TestJoin_AcceptHoldsEveryDealingToTheSharingDealtAnew(t *testing.T) {
+	x := newRig(t)
+	p := x.parties()
+	dealt := map[uint32][]byte{2: p[2].deal(p, 0), 3: p[3].deal(p, 0)}
+	p[1].takes(dealt[2], dealt[3])
+	// Custodian 3's dealing, signed again, naming another sharing of the key.
+	other := resigned(t, dealt[3], x.machines[3].key, func(m map[string]any) {
+		m["generations"].([]any)[0].(map[string]any)["sharing"] = another(t).ID()
+	})
+	read := func(raw []byte) took {
+		d, err := statement.ReadDealing(raw)
+		require.NoError(t, err)
+		tk := took{digest: statement.Digest(raw), d: d, deals: map[string]statement.GenerationDealing{}}
+		for _, g := range d.Generations {
+			tk.deals[g.KeyID] = g
+		}
+		return tk
+	}
+	j := joint{dealings: []took{read(dealt[2]), read(other)}, keyIDs: []string{x.kids[0]}}
+	m := p[1].member()
+	var err error
+	require.NotPanics(t, func() { err = m.accept(j) })
+	require.ErrorContains(t, err, "the dealing of "+x.kids[0]+" by place 3 names the sharing")
+	require.Empty(t, p[1].said(kept.Acceptance))
+	require.Empty(t, p[1].held())
+}
+
 // Nothing in the directory is taken on its word: a file that is not the
 // statement its name says stops the machine, of whichever kind it is.
 func TestJoin_AFileThatIsNotWhatItsNameSays(t *testing.T) {
