@@ -497,25 +497,30 @@ releases its own share, and the standby assembles the key inside its TEE.
   left: the machine that came in is asked and answered, the one it
   replaced is not, and the holding of that one ends with
   `CUSTODIAN_HEARD` as replaced; of each custodian that stays it counts
-  on as it counted. What it could not ask, and an answer it could not
-  check because the maker of a chip was not reached, it does not count
-  as the other's silence. While a failover is carried out the audit log
-  is the failover's: what the custodian hears of the others meanwhile it
-  records when the failover has let the log go. Two custodians that hold
-  the third lost are the decision that it is, and each of the two opens
-  its replacement (ADR 0042, decision 8): by the next machine of the
-  reserve — `--reserve`, in the order the policy names them — to the
-  place the lost one had. One custodian alone opens nothing, and nothing
-  is opened while the operator's stop stands, or while the stop list
-  cannot be read. The machines of the new set carry the replacement out
-  by themselves: the custodians that stay deal their shares anew to
-  every member of the new set, the machine that comes in among them, and
-  each member joins what it is dealt into a share of its own and accepts
-  it. On the acceptances of every member of the new set the replacement
-  stands, the new shares are in force, and the shares they replace are
-  destroyed (`CUSTODY_SET_CHANGED`, then `KEY_SHARE_DESTROYED`). The
-  sentinel learns the set from a custodian's word, takes the lineage
-  that shows it, and deals the next generation to it.
+  on as it counted. Until the replacement stands for every member, those
+  it does not stand for yet refuse the machine that came in, and it
+  counts that as their silence: `--lost-after` is to be well above the
+  time a replacement takes to stand everywhere — seconds, on a network
+  that answers —, as the policy's five minutes are. What it could not
+  ask, and an answer it could not check because the maker of a chip was
+  not reached, it does not count as the other's silence. While a
+  failover is carried out the audit log is the failover's: what the
+  custodian hears of the others meanwhile it records when the failover
+  has let the log go. Two custodians that hold the third lost are the
+  decision that it is, and each of the two opens its replacement (ADR
+  0042, decision 8): by the next machine of the reserve — `--reserve`,
+  in the order the policy names them — to the place the lost one had.
+  One custodian alone opens nothing, and nothing is opened while the
+  operator's stop stands, or while the stop list cannot be read. The
+  machines of the new set carry the replacement out by themselves: the
+  custodians that stay deal their shares anew to every member of the new
+  set, the machine that comes in among them, and each member joins what
+  it is dealt into a share of its own and accepts it. On the acceptances
+  of every member of the new set the replacement stands, the new shares
+  are in force, and the shares they replace are destroyed
+  (`CUSTODY_SET_CHANGED`, then `KEY_SHARE_DESTROYED`). The sentinel
+  learns the set from a custodian's word, takes the lineage that shows
+  it, and deals the next generation to it.
 
   **A machine of the reserve runs `sagvd failover` too**, under the same
   policy and stop list, on a config of its own made as a custodian's:

@@ -36,10 +36,10 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 )
 
-// asReserve makes the policy's first machine of the reserve this authority
-// as it is: its escrow key, the key it signs under, and the simulated TEE
-// it attests with.
-func (f *failoverFixture) asReserve(t *testing.T) failover.Custodian {
+// asReserve makes a machine of the policy's reserve this authority as it
+// is, in the place named: its escrow key, the key it signs under, and the
+// simulated TEE it attests with.
+func (f *failoverFixture) asReserve(t *testing.T, place string) failover.Custodian {
 	t.Helper()
 	esc, err := escrow.ReadPrivate(f.cfg.CrossCloud.KeyEscrowPath)
 	require.NoError(t, err)
@@ -53,7 +53,7 @@ func (f *failoverFixture) asReserve(t *testing.T) failover.Custodian {
 	return failover.Custodian{
 		SigningKeyID: string(mat.AuthoritySigningKeyID), SigningPublicKey: mat.AuthoritySigningPublicKey, EscrowPublicKeyPEM: string(pub),
 		Kind: string(tee.ProviderSimulated), Measurements: []string{hex.EncodeToString(chip.Measurement())}, AttestorPublicKey: chip.PublicKey(),
-		Place: "site-4",
+		Place: place,
 	}
 }
 
@@ -158,6 +158,164 @@ func heardOf(t *testing.T, f *failoverFixture) []string {
 	return out
 }
 
+// hostsOf are n hosts of `sagvd failover` under one operator — its policy
+// and its stop list trusted by each —, each signing under a key of its own
+// by the ID authority-<i+1> and keeping the re-dealings of its set, with
+// the addresses their listeners take.
+func hostsOf(t *testing.T, n int) ([]*failoverFixture, []string) {
+	t.Helper()
+	fs, addrs := make([]*failoverFixture, n), make([]string, n)
+	for i := range fs {
+		fs[i] = newFailoverFixture(t)
+		addrs[i] = fs[i].asCustodianHost(t)
+		fs[i].cfg.CrossCloud.Custody.RedealingsDir = filepath.Join(fs[i].dir, "re-dealings")
+		fs[i].cfg.Keys.AuthoritySigning.KeyID = fmt.Sprintf("authority-%d", i+1)
+		fs[i].write(t, "sagvd.json")
+	}
+	operator := fs[0].operator
+	for _, f := range fs {
+		f.operator = operator
+		require.NoError(t, os.WriteFile(f.cfg.CrossCloud.OperatorStop.PublicKeyPath, operator.Public().Bytes, 0o644))
+		writeStopList(t, f.cfg.CrossCloud.OperatorStop.ListPath, operator, revocation.List{Serial: 1})
+		f.write(t, "sagvd.json")
+	}
+	return fs, addrs
+}
+
+// runHosts runs the command on each host, on its own configuration and the
+// one outbox. stops[i] stops host i, once; each is stopped when the test is
+// over.
+func runHosts(t *testing.T, fs []*failoverFixture, policy, outbox string) []func() {
+	t.Helper()
+	stops := make([]func(), len(fs))
+	for i, f := range fs {
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() {
+			_, err := runFailoverCmd(ctx, []string{"-config", f.cfgPath, "-policy", policy, "-outbox", outbox, "-poll", "20ms",
+				"-ask-standby-every", "20ms", "-report", filepath.Join(f.dir, "report.json")})
+			done <- err
+		}()
+		stopped := false
+		stops[i] = func() {
+			if !stopped {
+				stopped = true
+				cancel()
+				require.NoError(t, <-done, "host %d", i+1)
+			}
+		}
+		t.Cleanup(stops[i])
+	}
+	return stops
+}
+
+// sentinelOf is the primary's sentinel, dealing by the custodians' words
+// and following the set in force by the lineage a custodian gives: it seals
+// generation 0 of the state it returns, and seals what is written there.
+func sentinelOf(t *testing.T, pol failover.Policy, f *failoverFixture, outbox string) (string, sentinel.SealRecord) {
+	t.Helper()
+	machines, err := pol.MachineVerifiers(func(kind tee.Provider) *tee.VerifierSpec { return &tee.VerifierSpec{Provider: kind} })
+	require.NoError(t, err)
+	custody, err := pol.SentinelCustody(machines)
+	require.NoError(t, err)
+	custody.Ask, custody.AskEvery, custody.AskTimeout, custody.Lineage = sentinel.HTTPWords{}, 10*time.Millisecond, 500*time.Millisecond, sentinel.HTTPLineage{}
+	state := modelState(t, "weights v1")
+	gen0, _ := sealing(t, sentinel.Config{Source: stateDir{state}, Outbox: outbox, Key: f.sentinel, Custody: custody}, 0)
+	return state, gen0
+}
+
+// heldAt waits for the custodian at each address to hold a generation by
+// the sharing its record names.
+func heldAt(t *testing.T, addrs []string, rec sentinel.SealRecord, msg string) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		for _, addr := range addrs {
+			if w, ok := wordAt(t, addr); !ok || holds(w, rec.Generation) != rec.Custody.Commitments.ID() {
+				return false
+			}
+		}
+		return true
+	}, 120*time.Second, 50*time.Millisecond, msg)
+}
+
+// replacedAt waits for a re-dealing to stand for the machine at each
+// address, by its word, with each generation named held by all of them in
+// one sharing the re-dealing made: another than the one they held it by
+// before. It returns those sharings.
+func replacedAt(t *testing.T, addrs []string, r statement.Redealing, before map[uint64]string) map[uint64]string {
+	t.Helper()
+	var anew map[uint64]string
+	require.Eventually(t, func() bool {
+		anew = map[uint64]string{}
+		for _, addr := range addrs {
+			w, ok := wordAt(t, addr)
+			if !ok || w.InForce != r.ID() {
+				return false
+			}
+			for g, was := range before {
+				sharing := holds(w, g)
+				if sharing == "" || sharing == was || (anew[g] != "" && sharing != anew[g]) {
+					return false
+				}
+				anew[g] = sharing
+			}
+		}
+		return true
+	}, 120*time.Second, 100*time.Millisecond, "the re-dealing %.12s never stood for the machines at %v, with every generation in force in a sharing it made", r.ID(), addrs)
+	return anew
+}
+
+// followed waits for the sentinel's heartbeat to say that it deals to the
+// set a re-dealing left.
+func followed(t *testing.T, f *failoverFixture, outbox string, r statement.Redealing) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		h, _, err := sentinel.ReadHeartbeat(outbox, f.sentinel.Public())
+		return err == nil && h.Custody != nil && h.Custody.InForce == r.ID()
+	}, 60*time.Second, 50*time.Millisecond, "the sentinel never came to deal to the set the re-dealing %.12s left", r.ID())
+}
+
+// sealedTo has the sentinel seal generation g of what is written, and holds
+// it to the set a re-dealing left: the record names that set, every machine
+// of it holds the generation by the sentinel's sharing, and still does
+// seconds on, while the rounds go on.
+func sealedTo(t *testing.T, f *failoverFixture, state, outbox string, g uint64, weights string, r statement.Redealing, addrs []string) sentinel.SealRecord {
+	t.Helper()
+	require.NoError(t, os.WriteFile(filepath.Join(state, "adapter.safetensors"), []byte(weights), 0o644))
+	var rec sentinel.SealRecord
+	require.Eventually(t, func() bool {
+		var err error
+		rec, _, err = sentinel.ReadRecord(outbox, g, f.sentinel.Public())
+		return err == nil
+	}, 60*time.Second, 50*time.Millisecond, "the sentinel never sealed generation %d", g)
+	require.NotNil(t, rec.Custody)
+	require.Equal(t, r.ID(), rec.Custody.InForce, "the sentinel dealt generation %d to another set than the one the re-dealing left", g)
+	heldAt(t, addrs, rec, fmt.Sprintf("a machine of the set the re-dealing left never held generation %d by the sentinel's sharing", g))
+	for until := time.Now().Add(6 * time.Second); time.Now().Before(until); time.Sleep(200 * time.Millisecond) {
+		for _, addr := range addrs {
+			w, ok := wordAt(t, addr)
+			require.True(t, ok, "the custodian at %s gave no word", addr)
+			require.Equal(t, rec.Custody.Commitments.ID(), holds(w, g), "the custodian at %s holds generation %d by another sharing than the sentinel dealt: a re-dealing dealt it anew", addr, g)
+		}
+	}
+	return rec
+}
+
+// lineageAt holds the lineage the machine at each address gives to the
+// re-dealings named, in their order.
+func lineageAt(t *testing.T, addrs []string, rs ...statement.Redealing) {
+	t.Helper()
+	for _, addr := range addrs {
+		raw := got(t, "http://"+addr+sentinel.LineagePath, http.StatusOK)
+		var l replace.Lineage
+		require.NoError(t, json.Unmarshal(raw, &l))
+		require.Len(t, l.Steps, len(rs), "the lineage %s gives", addr)
+		for i, r := range rs {
+			require.Equal(t, r.ID(), l.Steps[i].Redealing.ID(), "the lineage %s gives, step %d", addr, i+1)
+		}
+	}
+}
+
 // holds says of a word what sharing of a generation it names held: "" for
 // none.
 func holds(w sentinel.Word, generation uint64) string {
@@ -184,26 +342,9 @@ func holds(w sentinel.Word, generation uint64) string {
 // that came in holds it too, and all three hold it by the sentinel's
 // sharing still while the rounds go on.
 func TestFailoverCmd_TheHostsReplaceALostCustodianByThemselves(t *testing.T) {
-	fs := make([]*failoverFixture, 4)
-	addrs := make([]string, 4)
-	for i := range fs {
-		fs[i] = newFailoverFixture(t)
-		addrs[i] = fs[i].asCustodianHost(t)
-		fs[i].cfg.CrossCloud.Custody.RedealingsDir = filepath.Join(fs[i].dir, "re-dealings")
-		// Each machine signs under a key of its own, by an ID of its own.
-		fs[i].cfg.Keys.AuthoritySigning.KeyID = fmt.Sprintf("authority-%d", i+1)
-		fs[i].write(t, "sagvd.json")
-	}
-	// One operator: the policy and the stop list are its, for every host.
-	operator := fs[0].operator
-	for _, f := range fs {
-		f.operator = operator
-		require.NoError(t, os.WriteFile(f.cfg.CrossCloud.OperatorStop.PublicKeyPath, operator.Public().Bytes, 0o644))
-		writeStopList(t, f.cfg.CrossCloud.OperatorStop.ListPath, operator, revocation.List{Serial: 1})
-		f.write(t, "sagvd.json")
-	}
+	fs, addrs := hostsOf(t, 4)
 	mine := []func(c *failover.Custody){fs[0].mine(t, 1), fs[1].mine(t, 2), fs[2].mine(t, 3)}
-	spare := fs[3].asReserve(t)
+	spare := fs[3].asReserve(t, "site-4")
 	// The endpoints of custodians 1 and 2 and of the machine of the reserve
 	// are relays to their listeners, that keep what each is asked.
 	var asked questionsAsked
@@ -216,52 +357,21 @@ func TestFailoverCmd_TheHostsReplaceALostCustodianByThemselves(t *testing.T) {
 		c.Custodians[1].Endpoint = asked.relay(t, "authority-2", addrs[1])
 		spare.Endpoint = asked.relay(t, "authority-4", addrs[3])
 		c.Reserve = []failover.Custodian{spare}
-		c.LostSeconds = 2
+		// A custodian is held lost after much longer than a replacement takes
+		// to stand for every member of the new set, as the protocol takes it to
+		// be: while it stands for some and not yet for others, those still
+		// behind refuse the machine that came in, and it counts that as their
+		// silence.
+		c.LostSeconds = 20
 	})
 	pol := fs[0].readPolicy(t, policy)
 	outbox := fs[0].outbox
-
-	// The four commands, each on its own configuration and the one outbox.
-	stops := make([]func(), 4)
-	for i, f := range fs {
-		ctx, cancel := context.WithCancel(context.Background())
-		done := make(chan error, 1)
-		go func() {
-			_, err := runFailoverCmd(ctx, []string{"-config", f.cfgPath, "-policy", policy, "-outbox", outbox, "-poll", "20ms",
-				"-ask-standby-every", "20ms", "-report", filepath.Join(f.dir, "report.json")})
-			done <- err
-		}()
-		stopped := false
-		stops[i] = func() {
-			if !stopped {
-				stopped = true
-				cancel()
-				require.NoError(t, <-done, "host %d", i+1)
-			}
-		}
-		t.Cleanup(stops[i])
-	}
+	stops := runHosts(t, fs, policy, outbox)
 	for _, addr := range addrs[:3] {
 		ask(t, http.DefaultClient, "http://"+addr)
 	}
-
-	// The primary's sentinel, dealing by the custodians' words and following
-	// the set in force by the lineage a custodian gives.
-	machines, err := pol.MachineVerifiers(func(kind tee.Provider) *tee.VerifierSpec { return &tee.VerifierSpec{Provider: kind} })
-	require.NoError(t, err)
-	custody, err := pol.SentinelCustody(machines)
-	require.NoError(t, err)
-	custody.Ask, custody.AskEvery, custody.AskTimeout, custody.Lineage = sentinel.HTTPWords{}, 10*time.Millisecond, 500*time.Millisecond, sentinel.HTTPLineage{}
-	state := modelState(t, "weights v1")
-	gen0, _ := sealing(t, sentinel.Config{Source: stateDir{state}, Outbox: outbox, Key: fs[0].sentinel, Custody: custody}, 0)
-	require.Eventually(t, func() bool {
-		for _, addr := range addrs[:3] {
-			if w, ok := wordAt(t, addr); !ok || holds(w, gen0.Generation) != gen0.Custody.Commitments.ID() {
-				return false
-			}
-		}
-		return true
-	}, 60*time.Second, 50*time.Millisecond, "the three custodians never held generation 0")
+	state, gen0 := sentinelOf(t, pol, fs[0], outbox)
+	heldAt(t, addrs[:3], gen0, "the three custodians never held generation 0")
 
 	// Custodian 3 is lost. The replacement the two that stay come to is the
 	// one by the first machine of the reserve, to place 3.
@@ -269,22 +379,7 @@ func TestFailoverCmd_TheHostsReplaceALostCustodianByThemselves(t *testing.T) {
 	r, err := pol.Replacement(pol.Set(), 3, 1)
 	require.NoError(t, err)
 	set := []string{addrs[0], addrs[1], addrs[3]}
-	var anew string
-	require.Eventually(t, func() bool {
-		anew = ""
-		for _, addr := range set {
-			w, ok := wordAt(t, addr)
-			if !ok || w.InForce != r.ID() {
-				return false
-			}
-			sharing := holds(w, gen0.Generation)
-			if sharing == "" || sharing == gen0.Custody.Commitments.ID() || (anew != "" && sharing != anew) {
-				return false
-			}
-			anew = sharing
-		}
-		return true
-	}, 120*time.Second, 100*time.Millisecond, "the replacement of custodian 3 never stood for the two that stay and the machine that came in, with generation 0 in force in its sharing")
+	replacedAt(t, set, r, map[uint64]string{0: gen0.Custody.Commitments.ID()})
 
 	// A custodian that stays decides the lost one lost only until it has
 	// opened its replacement; from then on its rounds carry it, and it asks
@@ -307,52 +402,17 @@ func TestFailoverCmd_TheHostsReplaceALostCustodianByThemselves(t *testing.T) {
 
 	// How the set came to be, as each of the three gives it: one
 	// replacement, to the set it left.
-	for _, addr := range set {
-		raw := got(t, "http://"+addr+sentinel.LineagePath, http.StatusOK)
-		var l replace.Lineage
-		require.NoError(t, json.Unmarshal(raw, &l))
-		require.Len(t, l.Steps, 1)
-		require.Equal(t, r.ID(), l.Steps[0].Redealing.ID())
-	}
+	lineageAt(t, set, r)
 
 	// The sentinel learns the set from a custodian's word, takes the lineage,
 	// and says in its heartbeat that it deals to the set the replacement
 	// left. (A generation sealed before that goes to the set as it was, and
-	// the replacement deals it anew: the protocol has that too.)
-	require.Eventually(t, func() bool {
-		h, _, err := sentinel.ReadHeartbeat(outbox, fs[0].sentinel.Public())
-		return err == nil && h.Custody != nil && h.Custody.InForce == r.ID()
-	}, 60*time.Second, 50*time.Millisecond, "the sentinel never came to deal to the set the replacement left")
-
-	// The next generation goes to that set: the machine that came in, in
-	// place 3, holds it by the sentinel's sharing as the two that stay do.
-	require.NoError(t, os.WriteFile(filepath.Join(state, "adapter.safetensors"), []byte("weights v2"), 0o644))
-	var rec sentinel.SealRecord
-	require.Eventually(t, func() bool {
-		var err error
-		rec, _, err = sentinel.ReadRecord(outbox, 1, fs[0].sentinel.Public())
-		return err == nil
-	}, 60*time.Second, 50*time.Millisecond, "the sentinel never sealed generation 1")
-	require.NotNil(t, rec.Custody)
-	require.Equal(t, r.ID(), rec.Custody.InForce, "the sentinel dealt generation 1 to another set than the one the replacement left")
-	require.Eventually(t, func() bool {
-		for _, addr := range set {
-			if w, ok := wordAt(t, addr); !ok || holds(w, 1) != rec.Custody.Commitments.ID() {
-				return false
-			}
-		}
-		return true
-	}, 120*time.Second, 100*time.Millisecond, "a machine of the set the replacement left never held generation 1 by the sentinel's sharing")
-	// And so it stays: the rounds of the replacement go on, and deal nothing
-	// of a generation the sentinel dealt to the set it left — each of the
-	// three holds generation 1 by the sentinel's sharing still, seconds on.
-	for until := time.Now().Add(6 * time.Second); time.Now().Before(until); time.Sleep(200 * time.Millisecond) {
-		for _, addr := range set {
-			w, ok := wordAt(t, addr)
-			require.True(t, ok, "the custodian at %s gave no word", addr)
-			require.Equal(t, rec.Custody.Commitments.ID(), holds(w, 1), "the custodian at %s holds generation 1 by another sharing than the sentinel dealt: the replacement dealt it anew", addr)
-		}
-	}
+	// the replacement deals it anew: the protocol has that too.) The next
+	// generation goes to that set: the machine that came in, in place 3,
+	// holds it by the sentinel's sharing as the two that stay do, and so it
+	// stays while the rounds of the replacement go on.
+	followed(t, fs[0], outbox, r)
+	sealedTo(t, fs[0], state, outbox, 1, "weights v2", r, set)
 
 	// The custodians hear the set in force: the machine that came in asks
 	// the two that stay whether they are there, and they ask it.
@@ -387,7 +447,7 @@ func TestFailoverCmd_AMachineOfTheReserveBeforeItComesIn(t *testing.T) {
 	addr := f.asCustodianHost(t)
 	f.cfg.CrossCloud.Custody.RedealingsDir = filepath.Join(f.dir, "re-dealings")
 	f.write(t, "sagvd.json")
-	spare := f.asReserve(t)
+	spare := f.asReserve(t, "site-4")
 	one := newNeighbour(t, 1)
 	endpoints := []*askedAt{{}, {}, {}}
 	policy := f.custodyPolicyWith(t, "failover-reserve-before.json", func(c *failover.Custody) {
@@ -506,4 +566,81 @@ func TestFailoverCmd_AMachineOfTheReserveBeforeItComesIn(t *testing.T) {
 	code, out = stop()
 	require.Equal(t, failoverExitRestored, code)
 	require.Equal(t, "stopped", out.Status)
+}
+
+// The plan's step 11, a second loss after the first, by the programs: five
+// `sagvd failover` hosts — three custodians and two machines of the
+// reserve — and the primary's sentinel. Custodian 3 is lost and replaced by
+// the first machine of the reserve; the sentinel comes to deal to that set,
+// and deals it generation 1. Then custodian 1 is lost: custodian 2 and the
+// machine that came in — the two of the set in force that remain — hold it
+// lost, decide with each other that it is, and open its replacement by the
+// second machine of the reserve, to place 1. That machine is asked for a
+// key before it was shown how its set came to be: it asks the custodian
+// whose question it was for the lineage, holds it to the policy, and comes
+// in. The replacement stands for the three, generations 0 and 1 in force
+// in the sharings it made; each gives the lineage of the two replacements;
+// the sentinel comes to deal to the set the second left, and generation 2
+// goes there and stays by the sentinel's sharing. On the logs, custodian 2
+// held 3 lost and then 1, and ended each as replaced; the first machine of
+// the reserve held 1 lost and ended that as replaced; the second held
+// nobody lost.
+func TestFailoverCmd_TheHostsReplaceASecondLostCustodian(t *testing.T) {
+	fs, addrs := hostsOf(t, 5)
+	mine := []func(c *failover.Custody){fs[0].mine(t, 1), fs[1].mine(t, 2), fs[2].mine(t, 3)}
+	spares := []failover.Custodian{fs[3].asReserve(t, "site-4"), fs[4].asReserve(t, "site-5")}
+	policy := fs[0].custodyPolicyWith(t, "failover-second-loss.json", func(c *failover.Custody) {
+		for i, m := range mine {
+			m(c)
+			c.Custodians[i].Endpoint = "http://" + addrs[i]
+		}
+		for i := range spares {
+			spares[i].Endpoint = "http://" + addrs[3+i]
+		}
+		c.Reserve = spares
+		// A custodian is held lost after much longer than a replacement takes
+		// to stand for every member of the new set, as the protocol takes it to
+		// be: while it stands for some and not yet for others, those still
+		// behind refuse the machine that came in, and it counts that as their
+		// silence.
+		c.LostSeconds = 20
+	})
+	pol := fs[0].readPolicy(t, policy)
+	outbox := fs[0].outbox
+	stops := runHosts(t, fs, policy, outbox)
+	for _, addr := range addrs[:3] {
+		ask(t, http.DefaultClient, "http://"+addr)
+	}
+	state, gen0 := sentinelOf(t, pol, fs[0], outbox)
+	heldAt(t, addrs[:3], gen0, "the three custodians never held generation 0")
+
+	// Custodian 3 is lost, and the first machine of the reserve comes into
+	// place 3; the sentinel follows, and deals generation 1 to that set.
+	stops[2]()
+	r1, err := pol.Replacement(pol.Set(), 3, 1)
+	require.NoError(t, err)
+	first := []string{addrs[0], addrs[1], addrs[3]}
+	sharings := replacedAt(t, first, r1, map[uint64]string{0: gen0.Custody.Commitments.ID()})
+	followed(t, fs[0], outbox, r1)
+	gen1 := sealedTo(t, fs[0], state, outbox, 1, "weights v2", r1, first)
+	sharings[1] = gen1.Custody.Commitments.ID()
+
+	// Custodian 1 is lost: custodian 2 and the machine that came in decide
+	// that it is, and the second machine of the reserve comes into place 1.
+	stops[0]()
+	r2, err := pol.Replacement(r1.To, 1, 2)
+	require.NoError(t, err)
+	second := []string{addrs[4], addrs[1], addrs[3]}
+	replacedAt(t, second, r2, sharings)
+	lineageAt(t, second, r1, r2)
+	followed(t, fs[0], outbox, r2)
+	sealedTo(t, fs[0], state, outbox, 2, "weights v3", r2, second)
+
+	for _, stop := range stops {
+		stop()
+	}
+	require.Equal(t, []string{"CUSTODIAN_LOST authority-3 silence", "CUSTODIAN_HEARD authority-3 replaced", "CUSTODIAN_LOST authority-1 silence", "CUSTODIAN_HEARD authority-1 replaced"},
+		heardOf(t, fs[1]), "what custodian 2 holds of the others")
+	require.Equal(t, []string{"CUSTODIAN_LOST authority-1 silence", "CUSTODIAN_HEARD authority-1 replaced"}, heardOf(t, fs[3]), "what the first machine of the reserve holds of the others")
+	require.Empty(t, heardOf(t, fs[4]), "what the second machine of the reserve holds of the others")
 }

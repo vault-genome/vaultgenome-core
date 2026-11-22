@@ -400,6 +400,22 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **The hosts replace a second lost custodian by themselves** (ADR 0042,
+  decision 8; step 11; `cmd/sagvd`). A drill of five `sagvd failover`
+  hosts and the primary's sentinel: custodian 3 is lost and replaced by
+  the first machine of the reserve, and the sentinel deals generation 1
+  to that set; then custodian 1 is lost, custodian 2 and the machine that
+  came in decide that it is, and the second machine of the reserve comes
+  into place 1, shown first how its set came to be. Generations 0 and 1
+  are in force in the sharings the second replacement made, each machine
+  gives the lineage of the two replacements, and generation 2 goes to the
+  set the second left and stays by the sentinel's sharing. On the logs
+  each holding of a custodian lost ends as replaced, and nobody else is
+  held lost. The drills hold a custodian lost after 20 s, much longer
+  than a replacement takes to stand for every member, as the protocol
+  takes `lost_seconds` to be; the runbook says so to the operator. Two
+  rules that only a second loss reaches have each a break the drill
+  catches.
 - **A custodian's watch returns once the tending beside it is over**
   (step 11; `cmd/sagvd`). The tending of a custodian's shares — its
   keeper's passes and, since the replacements, its rounds, its decisions
