@@ -155,14 +155,18 @@ func (m Member) read(k *kept.Redealing, rank int, h *redeal.Holder) (*part, erro
 		}
 	}
 	seen := h.Seen[rank]
-	// What it dealt there: its opening, and its generations.
+	// What it dealt there: its opening, and its generations. The others'
+	// dealings it keeps tell nothing of that, and are not read here.
 	dealings, err := k.Said(kept.Dealing)
 	if err != nil {
 		return nil, err
 	}
 	for _, s := range dealings {
+		if s.Place != place {
+			continue
+		}
 		d, err := statement.ReadDealing(s.Raw)
-		if s.Place != place || err != nil || d.Place != place || d.Redealing.ID() != r.ID() {
+		if err != nil || d.Place != place || d.Redealing.ID() != r.ID() {
 			continue
 		}
 		if len(d.Generations) == 0 {
