@@ -207,16 +207,17 @@ func must(t *testing.T, err error) {
 	}
 }
 
-// refused runs what is to be refused and gives what it says: a panic in
-// its place fails the test. What the code refuses it says, and does not
-// fall over on.
-func refused(t *testing.T, what string, f func() error) error {
+// steady runs what the code is given at an edge — what it refuses, or
+// too little to go on — and gives what it says: a panic in its place
+// fails the test. What the code does not take it says, and does not fall
+// over on.
+func steady(t *testing.T, what string, f func() error) error {
 	t.Helper()
 	var err error
 	func() {
 		defer func() {
 			if r := recover(); r != nil {
-				t.Fatalf("%s: a panic in the place of a refusal: %v", what, r)
+				t.Fatalf("%s: a panic in the place of what the code says: %v", what, r)
 			}
 		}()
 		err = f()

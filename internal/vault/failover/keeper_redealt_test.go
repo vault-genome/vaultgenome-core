@@ -294,7 +294,8 @@ func TestKeeper_ToldOfARedealingReadsItsLogOn(t *testing.T) {
 
 	// A log shorter than what the keeper has read is not this custodian's
 	// log as it was: nothing of it is read.
-	if err := k.readOn(c2.audit.Events()[:k.read-1], nil); err == nil || !strings.Contains(err.Error(), "has read") {
+	if err := steady(t, "a log shorter than what was read", func() error { return k.readOn(c2.audit.Events()[:k.read-1], nil) }); err == nil ||
+		!strings.Contains(err.Error(), "has read") {
 		t.Fatalf("a log shorter than what was read: %v", err)
 	}
 	// And a pass that cannot read the log on is told still at the next.

@@ -56,7 +56,7 @@ func TestKeptShares_OpensAndDestroysWhatTheStoreKeeps(t *testing.T) {
 		t.Fatalf("a key no share is kept of: %v", err)
 	}
 	elsewhere := strings.Repeat("ef", 32)
-	if err := refused(t, "a share of a re-dealing the store has nothing of", func() error {
+	if err := steady(t, "a share of a re-dealing the store has nothing of", func() error {
 		_, _, err := shs.Share(elsewhere, keyID)
 		return err
 	}); err == nil || !strings.Contains(err.Error(), "keeps nothing of the re-dealing efefefefefef") {
@@ -77,7 +77,7 @@ func TestKeptShares_OpensAndDestroysWhatTheStoreKeeps(t *testing.T) {
 	// Nothing to destroy, and no error: never kept, here or anywhere.
 	at := time.Now().UTC()
 	must(t, shs.Destroy(r.ID(), other, at))
-	must(t, refused(t, "a destruction in a re-dealing the store has nothing of", func() error { return shs.Destroy(elsewhere, keyID, at) }))
+	must(t, steady(t, "a destruction in a re-dealing the store has nothing of", func() error { return shs.Destroy(elsewhere, keyID, at) }))
 	if _, _, err := shs.Share(r.ID(), keyID); err != nil {
 		t.Fatalf("the share after destructions of others: %v", err)
 	}

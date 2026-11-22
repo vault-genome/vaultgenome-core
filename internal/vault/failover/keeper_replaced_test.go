@@ -458,7 +458,8 @@ func TestKeeper_ACopyThatDoesNotShowAllOfAKeysSharesDestroysNothing(t *testing.T
 	// A copy with nothing in it: no word of the sentinel's at all.
 	whole := c2.outbox
 	c2.outbox = t.TempDir()
-	if k := r.keeperOf(2, r.clock, r.kept); k.Tend(context.Background()) != nil || !r.keyHeld(2, tag0) || !r.keyHeld(2, tag1) || len(destructions(t, c2)) != before {
+	if k := r.keeperOf(2, r.clock, r.kept); steady(t, "a pass on an empty copy", func() error { return k.Tend(context.Background()) }) != nil ||
+		!r.keyHeld(2, tag0) || !r.keyHeld(2, tag1) || len(destructions(t, c2)) != before {
 		t.Fatalf("on an empty copy: keys held %v and %v", r.keyHeld(2, tag0), r.keyHeld(2, tag1))
 	}
 
@@ -548,7 +549,7 @@ func TestKeeper_OfAStandbysChainKeepsTheKeyOfAReplacedShare(t *testing.T) {
 	c1, k := q.custodians[0], keepers[1]
 	in := q.inForce(c1, 1, aRedealing, 3, recs[3].KeyID, recs[3].Custody.Commitments.ID(), kept)
 	k.Changed()
-	must(t, k.Tend(context.Background()))
+	must(t, steady(t, "the pass after the re-dealing", func() error { return k.Tend(context.Background()) }))
 	if w := wordOf(t, k.Word()); !equalGenerations(heldGenerations(w), 2, 3, 4) || w.Held[1].Sharing != in.ID() {
 		t.Fatalf("the word after the re-dealing: %+v", w.Held)
 	}

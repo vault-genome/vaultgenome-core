@@ -309,7 +309,11 @@ func TestAccusation_WhatIsNoAccusation(t *testing.T) {
 			return one.Accuse(r, 2, digest, key, at)
 		}, "a renewal deals to the set that holds the shares"},
 	} {
-		raw, err := c.make()
+		var (
+			raw []byte
+			err error
+		)
+		require.NotPanics(t, func() { raw, err = c.make() }, name)
 		require.ErrorContains(t, err, c.says, name)
 		require.Nil(t, raw, name)
 	}

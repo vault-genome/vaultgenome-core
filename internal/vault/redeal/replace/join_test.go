@@ -366,7 +366,15 @@ func TestJoin_TheMembersJoinAndAccept(t *testing.T) {
 	x := newRig(t)
 	p := x.parties()
 	dealt := map[uint32][]byte{2: p[2].deal(p, 0, 1), 3: p[3].deal(p, 0, 1)}
-	// Of one dealer's dealing alone nothing is joined.
+	// Of one dealer's dealing alone nothing is joined, whichever dealer's it
+	// is: the first dealer's, and the second's.
+	first := p[1].copy()
+	first.takes(dealt[2])
+	require.NotPanics(t, func() {
+		joined, err := first.member().Join()
+		require.NoError(t, err)
+		require.Empty(t, joined)
+	}, "the first dealer's dealing alone")
 	p[1].takes(dealt[3])
 	none, err := p[1].member().Join()
 	require.NoError(t, err)
@@ -561,7 +569,13 @@ func TestJoin_DealingsOfDifferentGenerations(t *testing.T) {
 	first := map[uint32][]byte{}
 	firstOf := make([]statement.Acceptance, 3)
 	for place := uint32(1); place <= 3; place++ {
-		got, err := p[place].member().Join()
+		// A generation one dealer has not dealt is no joint's: generation 1
+		// is not joined yet, and nothing of it is read.
+		var (
+			got [][]byte
+			err error
+		)
+		require.NotPanics(t, func() { got, err = p[place].member().Join() }, "place %d", place)
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		a, err := statement.ParseAcceptance(got[0], statement.RedealingCheck{Check: x.check(place), Redealing: x.r})
@@ -634,7 +648,13 @@ func TestJoin_NoGenerationToDeal(t *testing.T) {
 	p[2].takes(b1)
 	p[3].takes(e2)
 	for place := uint32(1); place <= 3; place++ {
-		got, err := p[place].member().Join()
+		// One dealer's dealing of none is no joint of the dealings of none:
+		// nothing of the other's is read in its place.
+		var (
+			got [][]byte
+			err error
+		)
+		require.NotPanics(t, func() { got, err = p[place].member().Join() }, "place %d", place)
 		require.NoError(t, err)
 		require.Empty(t, got)
 		require.Empty(t, p[place].log)

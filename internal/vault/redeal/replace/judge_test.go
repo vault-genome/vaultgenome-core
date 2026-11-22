@@ -220,7 +220,8 @@ func TestAccused_WhatShowsNothing(t *testing.T) {
 		if c.with != nil {
 			c.with(&m)
 		}
-		_, err := m.Accused(c.dealing, c.accusation)
+		var err error
+		require.NotPanics(t, func() { _, err = m.Accused(c.dealing, c.accusation) }, name)
 		require.ErrorContains(t, err, c.want, name)
 		require.Empty(t, p[3].said(kept.Accusation), name)
 		require.Empty(t, p[3].said(kept.Refused), name)

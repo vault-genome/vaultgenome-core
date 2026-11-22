@@ -342,7 +342,9 @@ func TestRedealing_ItsForm(t *testing.T) {
 		r := x.r
 		r.From, r.To = append([]Seat(nil), x.r.From...), append([]Seat(nil), x.r.To...)
 		c.change(&r)
-		require.ErrorContains(t, r.Validate(), c.says, name)
+		var err error
+		require.NotPanics(t, func() { err = r.Validate() }, name)
+		require.ErrorContains(t, err, c.says, name)
 		require.NotEqual(t, id, r.ID(), name)
 	}
 	// What a re-dealing names is all in its ID.
@@ -481,7 +483,11 @@ func TestDealing_WhatIsNotADealing(t *testing.T) {
 			return two.Deal(x.r, x.offers(2), g, at)
 		}, "sub-share 2 of " + x.kids[1] + " is not for the member in place 3, to the key of its offer"},
 	} {
-		raw, err := c.make()
+		var (
+			raw []byte
+			err error
+		)
+		require.NotPanics(t, func() { raw, err = c.make() }, name)
 		require.ErrorContains(t, err, c.says, name)
 		require.Nil(t, raw, name)
 	}
@@ -836,7 +842,11 @@ func TestAcceptance_WhatIsNotAnAcceptance(t *testing.T) {
 		}, "the new commitments of " + x.kids[0]},
 		"of more generations than an acceptance holds": {func() ([]byte, error) { return one.Accept(x.r, refs, make([]AcceptedGeneration, MaxGenerations+1), at) }, "an acceptance of 65 generations"},
 	} {
-		raw, err := c.make()
+		var (
+			raw []byte
+			err error
+		)
+		require.NotPanics(t, func() { raw, err = c.make() }, name)
 		require.ErrorContains(t, err, c.says, name)
 		require.Nil(t, raw, name)
 	}
@@ -953,7 +963,11 @@ func TestInForce_WhatIsNoRecordOfIt(t *testing.T) {
 			return m.PutInForce(x.r, says, cert, at)
 		}, "no seat 0 in this re-dealing"},
 	} {
-		raw, err := c.make()
+		var (
+			raw []byte
+			err error
+		)
+		require.NotPanics(t, func() { raw, err = c.make() }, name)
 		require.ErrorContains(t, err, c.says, name)
 		require.Nil(t, raw, name)
 	}
