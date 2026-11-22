@@ -128,6 +128,10 @@ type custodyRig struct {
 	// were armed with, as the policy names it.
 	arming     string
 	custodians []*custodianHost
+	// reserve are the machines of the policy's reserve, in its order; and
+	// redealings says that every machine keeps the re-dealings of its set.
+	reserve    []*custodianHost
+	redealings bool
 	door       string // the gate command of a standby of this rig
 	destCfg    string // the standby's configuration: what it is started with, and started again
 	// What the standby goes on with after a restore (ADR 0041 under ADR
@@ -172,6 +176,13 @@ type custodyRigOptions struct {
 	// issue --lost-after`); five minutes, the policy's own default, when
 	// empty.
 	lostAfter string
+	// reserve is how many machines the rig's policy names in its reserve
+	// (`acpctl failover issue --reserve`), each provisioned as a custodian
+	// is: under such a policy every machine keeps the re-dealings of its set
+	// (crosscloud.custody.redealings_dir), and the standby follows the set
+	// in force by the lineage, holding every machine's (simulated) TEE to
+	// the policy (custody.insecure_simulated_custodians).
+	reserve int
 }
 
 // newCustodyRig provisions the five machines: the primary's state, key and
@@ -226,9 +237,13 @@ func newCustodyRigWith(t *testing.T, timeout string, o custodyRigOptions) *custo
 	if o.goesOn {
 		standbySentinel = r.standbyGoesOn(t, genomeCfg)
 	}
+	standbyCustody := map[string]any{"policy_path": r.policy, "operator_kid": "operator-1", "operator_public_key_path": x.operatorPEM}
+	if r.redealings = o.reserve > 0; r.redealings {
+		standbyCustody["insecure_simulated_custodians"] = true
+	}
 	destCfg := x.destinationConfig(t, "standby", map[string]any{
 		"source_authority": map[string]any{},
-		"custody":          map[string]any{"policy_path": r.policy, "operator_kid": "operator-1", "operator_public_key_path": x.operatorPEM},
+		"custody":          standbyCustody,
 		"genome":           genomeCfg,
 	})
 	id := identityOf(t, bins.bootstrap, destCfg)
@@ -266,6 +281,11 @@ func newCustodyRigWith(t *testing.T, timeout string, o custodyRigOptions) *custo
 		c := r.newCustodian(t, i, id)
 		r.custodians = append(r.custodians, c)
 		issue = append(issue, "--custodian", fmt.Sprintf("identity=%s,endpoint=http://%s,place=site-%d", c.identity, c.listen, i))
+	}
+	for j := 1; j <= o.reserve; j++ {
+		c := r.newMachine(t, 0, fmt.Sprintf("reserve-%d", j), id)
+		r.reserve = append(r.reserve, c)
+		issue = append(issue, "--reserve", fmt.Sprintf("identity=%s,endpoint=http://%s,place=site-%d", c.identity, c.listen, 3+j))
 	}
 	r.seed = filepath.Join(t.TempDir(), "sentinel.seed")
 	pub := filepath.Join(t.TempDir(), "sentinel.pem")
@@ -325,8 +345,18 @@ func (r *custodyRig) restartStandby(t *testing.T) {
 // standby pinned.
 func (r *custodyRig) newCustodian(t *testing.T, i int, standby map[string]string) *custodianHost {
 	t.Helper()
+	return r.newMachine(t, i, fmt.Sprintf("custodian-%d", i), standby)
+}
+
+// newMachine provisions a machine of the policy as a custodian is
+// provisioned, signing as kid: custodian i (from 1), or a machine of the
+// reserve (index 0 until a re-dealing brings it into a place). Under a
+// policy with a reserve it keeps the re-dealings of its set where its
+// config says.
+func (r *custodyRig) newMachine(t *testing.T, i int, kid string, standby map[string]string) *custodianHost {
+	t.Helper()
 	x := r.x
-	c := &custodianHost{index: i, kid: fmt.Sprintf("custodian-%d", i), outbox: r.outbox}
+	c := &custodianHost{index: i, kid: kid, outbox: r.outbox}
 	tree := keygenSuite(t, "")
 	dir := t.TempDir()
 	attPath := filepath.Join(dir, "standby_attestor.pem")
@@ -360,7 +390,11 @@ func (r *custodyRig) newCustodian(t *testing.T, i int, standby map[string]string
 			xc["key_escrow_path"] = escrowPath
 			// What makes the host a custodian's: a key for each share, and
 			// an answer for the sentinel that asks what it holds.
-			xc["custody"] = map[string]any{"keys_dir": c.keysDir, "listen_address": c.listen}
+			custody := map[string]any{"keys_dir": c.keysDir, "listen_address": c.listen}
+			if r.redealings {
+				custody["redealings_dir"] = filepath.Join(dir, "re-dealings")
+			}
+			xc["custody"] = custody
 		}
 		cfg["crosscloud"] = xc
 		return cfg
@@ -371,9 +405,9 @@ func (r *custodyRig) newCustodian(t *testing.T, i int, standby map[string]string
 	}
 	if out, err := runJSON(t, &provisioned, bins.sagvd, "escrow-provision", "-config", writeJSON(t, "sagvd-provision.json", build("", registry, allow)),
 		"-out", escrowSealed, "-pub", filepath.Join(dir, "escrow-local.pem")); err != nil {
-		t.Fatalf("custodian %d: escrow-provision: %v\n%s", i, err, out)
+		t.Fatalf("%s: escrow-provision: %v\n%s", c.kid, err, out)
 	}
-	c.cfg = writeJSON(t, fmt.Sprintf("sagvd-custodian-%d.json", i), build(escrowSealed, registry, allow))
+	c.cfg = writeJSON(t, fmt.Sprintf("sagvd-%s.json", c.kid), build(escrowSealed, registry, allow))
 	c.configFor = func(name string, next map[string]string) string {
 		nextAtt := filepath.Join(t.TempDir(), "standby_attestor.pem")
 		writeSecret(t, nextAtt, []byte(next["attestor_public_key_pem"]))
@@ -384,7 +418,7 @@ func (r *custodyRig) newCustodian(t *testing.T, i int, standby map[string]string
 	}
 	printed, err := exec.Command(bins.sagvd, "identity", "-config", c.cfg).Output()
 	if err != nil {
-		t.Fatalf("custodian %d: sagvd identity: %v", i, err)
+		t.Fatalf("%s: sagvd identity: %v", c.kid, err)
 	}
 	c.identity = filepath.Join(dir, "identity.json")
 	if err := os.WriteFile(c.identity, printed, 0o644); err != nil {
@@ -392,7 +426,7 @@ func (r *custodyRig) newCustodian(t *testing.T, i int, standby map[string]string
 	}
 	id := identityOf(t, bins.sagvd, c.cfg)
 	if id["authority_kid"] != c.kid || id["key_escrow_tag"] != provisioned.EscrowKey || id["key_escrow_public_key_pem"] == "" {
-		t.Fatalf("custodian %d: identity %+v", i, id)
+		t.Fatalf("%s: identity %+v", c.kid, id)
 	}
 	c.escrowFile, c.escrowTag = escrowSealed, id["key_escrow_tag"]
 	c.escrowPEM = filepath.Join(dir, "escrow.pem")
@@ -649,9 +683,18 @@ func (r *custodyRig) standbyGet(t *testing.T, path string, v any) int {
 
 // custodyView is what the standby shows of the keys it takes in shares.
 type custodyView struct {
-	Threshold  int    `json:"threshold"`
-	Assembling string `json:"assembling"`
-	Keys       []struct {
+	Threshold int `json:"threshold"`
+	// Custodians is the set it hears, and InForce the re-dealing by which
+	// that set came to be (none for the policy's own); LineageRefused why
+	// a lineage it read was not taken.
+	Custodians []struct {
+		Index        uint32 `json:"index"`
+		SigningKeyID string `json:"signing_key_id"`
+	} `json:"custodians"`
+	InForce        string `json:"in_force"`
+	LineageRefused string `json:"lineage_refused"`
+	Assembling     string `json:"assembling"`
+	Keys           []struct {
 		KeyID string `json:"key_id"`
 		State string `json:"state"`
 		Held  []struct {
@@ -675,7 +718,10 @@ type heartbeatView struct {
 	} `json:"last"`
 	Custody *struct {
 		PolicySerial uint64 `json:"policy_serial"`
-		Holders      []struct {
+		// InForce is the re-dealing by which the set the sentinel deals to
+		// came to be: none for the policy's own.
+		InForce string `json:"in_force"`
+		Holders []struct {
 			Index     uint32  `json:"index"`
 			Custodian string  `json:"custodian"`
 			Word      uint64  `json:"word"`
@@ -820,7 +866,7 @@ func (c *custodianHost) auditEvents(t *testing.T) []auditEvent {
 		}
 		var e auditEvent
 		if err := json.Unmarshal([]byte(line), &e); err != nil {
-			t.Fatalf("custodian %d: audit query line %q: %v", c.index, line, err)
+			t.Fatalf("%s: audit query line %q: %v", c.kid, line, err)
 		}
 		events = append(events, e)
 	}
@@ -871,7 +917,7 @@ func (c *custodianHost) record(t *testing.T) (held, destroyed int, after []strin
 	ok, count := c.auditVerify(t)
 	events := c.auditEvents(t)
 	if !ok || len(events) != count {
-		t.Fatalf("custodian %d: audit log ok=%v, verify counted %d events, query listed %d", c.index, ok, count, len(events))
+		t.Fatalf("%s: audit log ok=%v, verify counted %d events, query listed %d", c.kid, ok, count, len(events))
 	}
 	kept := 0
 	for kept < len(events) && (events[kept].Kind == "KEY_SHARE_HELD" || events[kept].Kind == "KEY_SHARE_DESTROYED") {
@@ -896,7 +942,7 @@ func (c *custodianHost) auditVerify(t *testing.T) (bool, int) {
 		EventCount int  `json:"event_count"`
 	}
 	if jerr := json.Unmarshal(out, &res); jerr != nil {
-		t.Fatalf("custodian %d: acpctl audit verify: %v / %v\n%s", c.index, err, jerr, out)
+		t.Fatalf("%s: acpctl audit verify: %v / %v\n%s", c.kid, err, jerr, out)
 	}
 	return res.OK && err == nil, res.EventCount
 }
@@ -1701,7 +1747,7 @@ func (c *custodianHost) kindsOn(t *testing.T) map[string]int {
 	ok, count := c.auditVerify(t)
 	events := c.auditEvents(t)
 	if !ok || len(events) != count {
-		t.Fatalf("custodian %d: audit log ok=%v, verify counted %d events, query listed %d", c.index, ok, count, len(events))
+		t.Fatalf("%s: audit log ok=%v, verify counted %d events, query listed %d", c.kid, ok, count, len(events))
 	}
 	out := map[string]int{}
 	for _, e := range events {
@@ -2266,10 +2312,10 @@ func (c *custodianHost) heldLostOn(t *testing.T) []string {
 			continue
 		}
 		if err := json.Unmarshal(e.Payload, &p); err != nil {
-			t.Fatalf("custodian %d: %s: %v", c.index, e.Kind, err)
+			t.Fatalf("%s: %s: %v", c.kid, e.Kind, err)
 		}
 		if int(p.Index) != c.index || p.SubjectKey == "" {
-			t.Fatalf("custodian %d: %s by custodian %d of %q", c.index, e.Kind, p.Index, p.SubjectKey)
+			t.Fatalf("%s: %s by the machine in place %d of %q", c.kid, e.Kind, p.Index, p.SubjectKey)
 		}
 		out = append(out, fmt.Sprintf("%s %d %s", what, p.Subject, p.Ground))
 	}

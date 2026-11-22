@@ -1,0 +1,396 @@
+//go:build integration
+
+// Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package integration
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// The replacement of a lost custodian on the release binaries (ADR 0042,
+// decision 8): `sagvd failover` on each custodian and on each machine of
+// the policy's reserve carries it out by itself, over HTTP at the
+// endpoints the policy gives, and every party that holds a set of
+// custodians to the policy follows the set it left — the machines
+// themselves, the primary's sentinel, and the standby. What is checked here
+// is what the programs say: each machine's word and lineage at its
+// listener, its audit log, the sentinel's heartbeat and records, and the
+// standby's view.
+
+// machineWord is what is read here of a machine's word: whose it is, the
+// place it stands in, the re-dealing by which the set in force for it came
+// to be, and the sharing by which it holds each generation.
+type machineWord struct {
+	Custodian string `json:"custodian"`
+	Index     uint32 `json:"index"`
+	InForce   string `json:"in_force"`
+	Held      []struct {
+		Generation uint64 `json:"generation"`
+		Sharing    string `json:"sharing"`
+	} `json:"held"`
+}
+
+// wordOf is the word the machine answers with at its listener; false while
+// it gives none.
+func wordOf(c *custodianHost) (machineWord, bool) {
+	resp, err := http.Get("http://" + c.listen + "/v1/custody/word")
+	if err != nil {
+		return machineWord{}, false
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(resp.Body)
+	var w machineWord
+	if err != nil || resp.StatusCode != http.StatusOK || json.Unmarshal(raw, &w) != nil {
+		return machineWord{}, false
+	}
+	return w, true
+}
+
+// heldBy is the sharing by which the word holds generation g: "" for none.
+func (w machineWord) heldBy(g uint64) string {
+	for _, h := range w.Held {
+		if h.Generation == g {
+			return h.Sharing
+		}
+	}
+	return ""
+}
+
+// seat is a place of a set and the machine in it, as a re-dealing names it.
+type seat struct {
+	Place uint32 `json:"place"`
+	ID    string `json:"id"`
+}
+
+// bySeat is a set's seats in the order of their places.
+func bySeat(s []seat) []seat {
+	s = slices.Clone(s)
+	slices.SortFunc(s, func(a, b seat) int { return int(a.Place) - int(b.Place) })
+	return s
+}
+
+// lineageStep is a step of the lineage a machine gives: the re-dealing,
+// from the set whose shares it dealt anew to the set they were dealt to.
+type lineageStep struct {
+	Redealing struct {
+		PolicySerial uint64 `json:"policy_serial"`
+		From         []seat `json:"from"`
+		To           []seat `json:"to"`
+	} `json:"redealing"`
+}
+
+// lineageOf is how the machine says its set came to be, oldest step first.
+func lineageOf(t *testing.T, c *custodianHost) []lineageStep {
+	t.Helper()
+	resp, err := http.Get("http://" + c.listen + "/v1/custody/lineage")
+	if err != nil {
+		t.Fatalf("%s: lineage: %v", c.kid, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("%s: lineage: %d %v\n%s", c.kid, resp.StatusCode, err, raw)
+	}
+	var l struct {
+		Steps []lineageStep `json:"steps"`
+	}
+	if err := json.Unmarshal(raw, &l); err != nil {
+		t.Fatalf("%s: lineage: %v\n%s", c.kid, err, raw)
+	}
+	return l.Steps
+}
+
+// setChanged is what is read here of a machine's record that a re-dealing
+// stands for it (CUSTODY_SET_CHANGED, no generation named) or that it put
+// the new shares of generations in force in it.
+type setChanged struct {
+	Index       uint32 `json:"index"`
+	Redealing   string `json:"redealing"`
+	From        []seat `json:"from"`
+	To          []seat `json:"to"`
+	Generations []struct {
+		Generation uint64 `json:"generation"`
+		Sharing    string `json:"sharing"`
+		NewSharing string `json:"new_sharing"`
+	} `json:"generations"`
+}
+
+// setChangesOf is every such record of the machine's, in the order of its
+// log.
+func setChangesOf(t *testing.T, c *custodianHost) []setChanged {
+	t.Helper()
+	var out []setChanged
+	for _, e := range c.auditEvents(t) {
+		if e.Kind != "CUSTODY_SET_CHANGED" {
+			continue
+		}
+		var p setChanged
+		if err := json.Unmarshal(e.Payload, &p); err != nil {
+			t.Fatalf("%s: CUSTODY_SET_CHANGED: %v\n%s", c.kid, err, e.Payload)
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// recordInForce is the set a generation's seal record says it was dealt
+// to: the re-dealing by which it came to be, "" for the policy's own.
+func recordInForce(t *testing.T, outbox string, generation uint64) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(outbox, fmt.Sprintf("gen-%06d.seal.json", generation)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rec struct {
+		Custody *struct {
+			InForce string `json:"in_force"`
+		} `json:"custody"`
+	}
+	if err := json.Unmarshal(raw, &rec); err != nil || rec.Custody == nil {
+		t.Fatalf("generation %d's record: %v\n%s", generation, err, raw)
+	}
+	return rec.Custody.InForce
+}
+
+// startMachine starts `sagvd failover` on a machine of the policy — a
+// custodian or a machine of its reserve — as failover does on a
+// custodian.
+func (r *custodyRig) startMachine(t *testing.T, c *custodianHost, report string) *proc {
+	t.Helper()
+	args := []string{"failover", "-config", c.cfg, "-policy", r.policy,
+		"-outbox", c.outbox, "-poll", "200ms", "-ask-standby-every", askStandbyEvery.String(), "-report", report}
+	return startProc(t, "sagvd failover ("+c.kid+")", bins.sagvd, args...)
+}
+
+// A custodian is lost while the primary lives, and the two that stay
+// replace it by themselves, on the release binaries (ADR 0042, decision 8):
+// four `sagvd failover` hosts — three custodians and the machine of the
+// policy's reserve — and the primary's sentinel, under a policy that holds
+// a custodian lost after 20 s without an answer. The sentinel deals
+// generation 0 to the three custodians. Custodian 1 is killed. Custodians 2
+// and 3 each hold it lost on its silence, and the replacement they open
+// brings the machine of the reserve into place 1: it stands for the three,
+// generation 0 is held by each in one new sharing, the same for all three,
+// and the keys the sentinel dealt custodians 2 and 3 their shares of it to
+// are destroyed. Each of the three logs the replacement from the policy's
+// set to the set it left, and gives that lineage. The sentinel deals to
+// that set, and keeps the lineage beside its records. Generation 1 goes to
+// it: the machine that came in holds its share as the two that stayed do,
+// by the sentinel's sharing, and goes on holding it so. With generation 2
+// the machines of that set ask the standby which generation it holds
+// whole, as a custodian does before it destroys a key; the standby, which
+// follows the lineage its copy of the outbox keeps whenever a custodian
+// comes to it, hears that set. On the logs, which all verify: the two that
+// stayed held custodian 1 lost on its silence and ended that as replaced;
+// the machine that came in held nobody lost.
+func TestLiveCustody_ALostCustodianIsReplacedByTheOthers(t *testing.T) {
+	r := newCustodyRigWith(t, "300s", custodyRigOptions{reserve: 1, lostAfter: "20s"})
+	dir := t.TempDir()
+	var procs []*proc
+	for i := 1; i <= 3; i++ {
+		procs = append(procs, r.failover(t, i, filepath.Join(dir, fmt.Sprintf("report-%d.json", i)), ""))
+	}
+	spare := r.reserve[0]
+	spareRun := r.startMachine(t, spare, filepath.Join(dir, "report-reserve-1.json"))
+	procs = append(procs, spareRun)
+	waitFor(t, 30*time.Second, "the machine of the reserve armed as one", func() bool {
+		log := spareRun.log.String()
+		return strings.Contains(log, `"msg":"failover armed"`) && strings.Contains(log, "reserve-1 of the reserve")
+	})
+	r.sentinel(t)
+	waitFor(t, 20*time.Second, "generation 0", func() bool { return r.records(t) >= 1 })
+	r.waitHeld(t, 0, 1, 2, 3)
+	w2, ok := wordOf(r.custodians[1])
+	if !ok || w2.heldBy(0) == "" || w2.InForce != "" {
+		t.Fatalf("custodian 2's word before the loss: %+v", w2)
+	}
+	dealt0 := w2.heldBy(0) // the sentinel's sharing of generation 0
+	tags := map[int]string{2: r.dealtTo(t, 0, 2).tag, 3: r.dealtTo(t, 0, 3).tag}
+
+	// Custodian 1 is lost.
+	procs[0].kill()
+	for _, i := range []int{2, 3} {
+		c := r.custodians[i-1]
+		waitFor(t, 60*time.Second, fmt.Sprintf("custodian %d to hold custodian 1 lost", i), func() bool {
+			return slices.Contains(c.heldLostOn(t), "lost 1 silence")
+		})
+	}
+
+	// The replacement stands for the machine of the reserve, in place 1, and
+	// the two that stayed: each says so, under one re-dealing, and holds
+	// generation 0 in one new sharing.
+	set := []*custodianHost{spare, r.custodians[1], r.custodians[2]}
+	var inForce, anew string
+	waitFor(t, 90*time.Second, "the replacement to stand for the machine of the reserve and the two that stayed", func() bool {
+		inForce, anew = "", ""
+		for k, c := range set {
+			w, ok := wordOf(c)
+			if !ok || w.Custodian != c.kid || w.Index != uint32(k+1) || w.InForce == "" || (inForce != "" && w.InForce != inForce) {
+				return false
+			}
+			held := w.heldBy(0)
+			if held == "" || held == dealt0 || (anew != "" && held != anew) {
+				return false
+			}
+			inForce, anew = w.InForce, held
+		}
+		return true
+	})
+	spare.index = 1 // the place the replacement gave it
+
+	// On each machine's log: the re-dealing stood for it, and it put the new
+	// shares of generation 0 in force in it — from the policy's set to the
+	// set with the machine of the reserve in place 1. The keys the sentinel
+	// dealt the two that stayed their shares of generation 0 to are
+	// destroyed.
+	policySet := []seat{{1, "custodian-1"}, {2, "custodian-2"}, {3, "custodian-3"}}
+	newSet := []seat{{1, "reserve-1"}, {2, "custodian-2"}, {3, "custodian-3"}}
+	for k, c := range set {
+		waitFor(t, 30*time.Second, c.kid+"'s record of generation 0 in force in the re-dealing", func() bool {
+			stood, inForce0 := false, false
+			for _, s := range setChangesOf(t, c) {
+				if s.Redealing != inForce || s.Index != uint32(k+1) || !slices.Equal(bySeat(s.From), policySet) || !slices.Equal(bySeat(s.To), newSet) {
+					t.Fatalf("%s's record of a re-dealing: %+v; in force: %s", c.kid, s, inForce)
+				}
+				switch {
+				case len(s.Generations) == 0:
+					stood = true
+				case len(s.Generations) == 1 && s.Generations[0].Generation == 0 && s.Generations[0].Sharing == dealt0 && s.Generations[0].NewSharing == anew:
+					inForce0 = true
+				default:
+					t.Fatalf("%s's record of generations in force: %+v", c.kid, s.Generations)
+				}
+			}
+			return stood && inForce0
+		})
+	}
+	for i, tag := range tags {
+		c := r.custodians[i-1]
+		waitFor(t, 30*time.Second, fmt.Sprintf("custodian %d to destroy the key of its share of generation 0 by the sentinel's sharing", i), func() bool {
+			return slices.Contains(c.keys(t)[tag], "destroyed")
+		})
+	}
+
+	// How the set came to be, as each of the three gives it: one
+	// replacement, from the policy's set.
+	for _, c := range set {
+		steps := lineageOf(t, c)
+		if len(steps) != 1 || steps[0].Redealing.PolicySerial != 1 || !slices.Equal(bySeat(steps[0].Redealing.From), policySet) || !slices.Equal(bySeat(steps[0].Redealing.To), newSet) {
+			t.Fatalf("the lineage %s gives: %+v", c.kid, steps)
+		}
+	}
+
+	// The sentinel deals to the set the replacement left, and keeps its
+	// lineage beside the records.
+	waitFor(t, 30*time.Second, "the sentinel to deal to the set the replacement left", func() bool {
+		h, ok := r.heartbeat(t)
+		return ok && h.Custody != nil && h.Custody.InForce == inForce
+	})
+	if _, err := os.Stat(filepath.Join(r.outbox, "custody-lineage-1.json")); err != nil {
+		t.Fatalf("the lineage beside the sentinel's records: %v", err)
+	}
+
+	// Generation 1 goes to that set, by the sentinel's sharing, and is held
+	// so by each of the three while their rounds go on.
+	if err := os.WriteFile(filepath.Join(r.state, "adapter", "adapter_model.safetensors"), []byte("lora weights, epoch 2"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 20*time.Second, "generation 1", func() bool { return r.records(t) >= 2 })
+	if got := recordInForce(t, r.outbox, 1); got != inForce {
+		t.Fatalf("generation 1's record names the set of %q, want %q", got, inForce)
+	}
+	var dealt1 string
+	held1 := func() bool {
+		dealt1 = ""
+		for _, c := range set {
+			w, ok := wordOf(c)
+			s := w.heldBy(1)
+			if !ok || s == "" || s == anew || (dealt1 != "" && s != dealt1) {
+				return false
+			}
+			dealt1 = s
+		}
+		return true
+	}
+	waitFor(t, 30*time.Second, "the three to hold generation 1 by the sentinel's sharing", held1)
+	// And so they go on holding it while their rounds go on: every word read
+	// over four seconds names that sharing (a word that could not be read
+	// says nothing of it, and enough of them are read).
+	reads := 0
+	for until := time.Now().Add(4 * time.Second); time.Now().Before(until); time.Sleep(200 * time.Millisecond) {
+		for _, c := range set {
+			if w, ok := wordOf(c); ok {
+				if s := w.heldBy(1); s != dealt1 {
+					t.Fatalf("%s holds generation 1 by %q while the rounds go on; the sentinel dealt it by %s", c.kid, s, dealt1)
+				}
+				reads++
+			}
+		}
+	}
+	if reads < 30 {
+		t.Fatalf("%d words were read in four seconds of the three's rounds, too few to say how they hold generation 1", reads)
+	}
+
+	// Generation 2: the machines of the set ask the standby which generation
+	// it holds whole, and the standby, following the lineage its copy of the
+	// outbox keeps, hears the set the replacement left.
+	if err := os.WriteFile(filepath.Join(r.state, "adapter", "adapter_model.safetensors"), []byte("lora weights, epoch 3"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 20*time.Second, "generation 2", func() bool { return r.records(t) >= 3 })
+	if got := recordInForce(t, r.outbox, 2); got != inForce {
+		t.Fatalf("generation 2's record names the set of %q, want %q", got, inForce)
+	}
+	var view custodyView
+	heard := func() []seat {
+		var out []seat
+		for _, c := range view.Custodians {
+			out = append(out, seat{c.Index, c.SigningKeyID})
+		}
+		return bySeat(out)
+	}
+	for deadline := time.Now().Add(60 * time.Second); ; time.Sleep(200 * time.Millisecond) {
+		view = custodyView{}
+		if code := r.standbyGet(t, "/v1/crosscloud/custody", &view); code == http.StatusOK && view.InForce == inForce && slices.Equal(heard(), newSet) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the standby does not hear the set the replacement left: in force %q (want %q), it hears %v, lineage refused %q", view.InForce, inForce, heard(), view.LineageRefused)
+		}
+	}
+	if view.LineageRefused != "" {
+		t.Fatalf("the standby refused a lineage: %s", view.LineageRefused)
+	}
+
+	// The hosts stop, and their logs say what each held of the others.
+	for _, p := range procs[1:] {
+		if _, killed := p.stop(); killed {
+			t.Fatalf("%s ignored SIGTERM", p.name)
+		}
+		if code := exitCode(p); code != 0 {
+			t.Fatalf("%s exited %d on SIGTERM, want 0\n%s", p.name, code, p.log.String())
+		}
+	}
+	want := map[*custodianHost][]string{r.custodians[1]: {"lost 1 silence", "heard 1 replaced"}, r.custodians[2]: {"lost 1 silence", "heard 1 replaced"}, spare: nil}
+	for c, said := range want {
+		if got := c.heldLostOn(t); !slices.Equal(got, said) {
+			t.Fatalf("%s's log says %v, want %v", c.kid, got, said)
+		}
+	}
+	for _, c := range append([]*custodianHost{r.custodians[0]}, set...) {
+		if ok, _ := c.auditVerify(t); !ok {
+			t.Fatalf("%s's audit log does not verify", c.kid)
+		}
+	}
+}
