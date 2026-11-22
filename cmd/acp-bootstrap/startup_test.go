@@ -17,6 +17,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/vault-genome/vaultgenome-core/internal/shared/porttest"
 )
 
 // help names every command, every endpoint and where the schema lives.
@@ -88,14 +90,7 @@ func waitFor(t *testing.T, what string, timeout time.Duration, cond func() bool)
 func TestRun_ServesAndStopsOnSIGTERM(t *testing.T) {
 	dst := newDestination(t)
 	cfg := dst.config()
-	probe, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	healthAddr := probe.Addr().String()
-	if err := probe.Close(); err != nil {
-		t.Fatal(err)
-	}
+	healthAddr := porttest.Addr(t)
 	cfg.Health.ListenAddress = healthAddr
 	cfg.Log = LogConfig{Level: "error", Format: "text"}
 	cfgPath := writeConfigFile(t, dst.dir, cfg)

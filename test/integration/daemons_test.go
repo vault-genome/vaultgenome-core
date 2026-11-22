@@ -32,6 +32,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/vault-genome/vaultgenome-core/internal/shared/porttest"
 )
 
 const (
@@ -1323,20 +1325,17 @@ func waitFor(t *testing.T, timeout time.Duration, what string, cond func() bool)
 	}
 }
 
-// loopback reserves a free 127.0.0.1 port and returns host:port.
+// loopback is the address of a loopback port this test binary holds, as
+// host:port: no other test takes it while the binary lives (porttest).
 func loopback(t *testing.T) string {
 	t.Helper()
-	return fmt.Sprintf("127.0.0.1:%d", freePort(t))
+	return porttest.Addr(t)
 }
 
+// freePort is a port this test binary holds (porttest).
 func freePort(t *testing.T) int {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = l.Close() }()
-	return l.Addr().(*net.TCPAddr).Port
+	return porttest.Port(t)
 }
 
 func writeJSON(t *testing.T, name string, v any) string {

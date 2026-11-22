@@ -23,6 +23,7 @@ import (
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/porttest"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 )
 
@@ -128,16 +129,12 @@ func writeConfig(t *testing.T, dir, name string, cfg Config) string {
 	return writeFile(t, dir, name, raw)
 }
 
-// freePort returns a loopback address with a port the OS just handed out
-// and released, for a listener whose bound address the test must know
-// before the daemon reports it.
+// freePort returns a loopback address of a port this test binary holds,
+// for a listener whose bound address the test must know before the daemon
+// reports it: no other test takes it while the binary lives (porttest).
 func freePort(t *testing.T) string {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	addr := ln.Addr().String()
-	require.NoError(t, ln.Close())
-	return addr
+	return porttest.Addr(t)
 }
 
 // The daemon refuses to start on every input it cannot stand behind, in

@@ -23,6 +23,7 @@ import (
 	rjm "github.com/vault-genome/vaultgenome-core/internal/contracts/reconstruction_job_manifest"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/porttest"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
@@ -301,12 +302,9 @@ func TestDaemon_DialFailure_BackoffAndMetric(t *testing.T) {
 	t.Parallel()
 	f := newTestFixture(t)
 
-	// Bind-and-close so the address is almost guaranteed to refuse
-	// connections — more robust than an unused port probe.
-	lis, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	addr := lis.Addr().String()
-	_ = lis.Close()
+	// An address that refuses connections: a port this test binary holds,
+	// at which nothing listens and no other test listens (porttest).
+	addr := porttest.Addr(t)
 	f.cfg.Vault.Address = addr
 
 	mat, err := LoadMaterials(f.cfg, f.clock)

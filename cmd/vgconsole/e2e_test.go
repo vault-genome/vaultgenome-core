@@ -23,6 +23,7 @@ import (
 
 	"github.com/vault-genome/vaultgenome-core/internal/console"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/porttest"
 )
 
 // The buttons against the real daemon: the real sagvd, provisioned by the real
@@ -62,18 +63,13 @@ func binaries(t *testing.T) string {
 	return binDir
 }
 
+// freePorts are n loopback addresses of ports this test binary holds: no
+// other test takes them while the binary lives (porttest).
 func freePorts(t *testing.T, n int) []string {
 	t.Helper()
 	out := make([]string, n)
-	var ls []net.Listener
 	for i := range out {
-		l, err := net.Listen("tcp", "127.0.0.1:0")
-		require.NoError(t, err)
-		ls = append(ls, l)
-		out[i] = l.Addr().String()
-	}
-	for _, l := range ls {
-		_ = l.Close()
+		out[i] = porttest.Addr(t)
 	}
 	return out
 }

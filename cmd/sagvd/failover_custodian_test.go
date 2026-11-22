@@ -35,6 +35,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sharekeys"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/porttest"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
@@ -44,14 +45,11 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 )
 
-// freeAddr is a loopback address nothing listens at.
+// freeAddr is a loopback address nothing listens at, of a port this test
+// binary holds: no other test takes it while the binary lives (porttest).
 func freeAddr(t *testing.T) string {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	addr := ln.Addr().String()
-	require.NoError(t, ln.Close())
-	return addr
+	return porttest.Addr(t)
 }
 
 // asCustodianHost makes this authority a custodian's host: a directory
