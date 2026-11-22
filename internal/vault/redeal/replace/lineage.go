@@ -183,6 +183,54 @@ func (n Named) walk(l Lineage) ([]statement.Seat, uint32, error) {
 	return set, rank, nil
 }
 
+// Inherited holds a re-dealing that stood under a policy before this one —
+// a step of that policy's lineage, as a member of the set it left gives it
+// (Member.Standing) — to this policy, the operator's next (ADR 0042,
+// decisions 4 and 8; the models redeal-next-policy*.pv, formal/README.md,
+// part eight): the set it left is this policy's custodians, each in its
+// place, and the re-dealing stands on the acceptances of its openings by
+// every member of that set and on the records of as many of them as this
+// policy's threshold that it stands for them. Each statement is held, as the
+// statement it is — made under the policy before —, to the machine this
+// policy names in that place: its signing key, what verifies its TEE's
+// report, the measurements this policy pins for it. What such a re-dealing
+// made is this policy's own set's; it is no step of this policy's lineage,
+// which begins with that set. A policy that names another machine in a
+// place, or pins another measurement for the one there, inherits nothing of
+// what the machine there before accepted.
+func (n Named) Inherited(s Step) error {
+	r := s.Redealing
+	if err := r.Validate(); err != nil {
+		return err
+	}
+	switch {
+	case n.Threshold < keyshare.MinThreshold:
+		return fmt.Errorf("replace: a re-dealing is held to the policy's threshold, and none of at least %d was given", keyshare.MinThreshold)
+	case n.Machine == nil:
+		return errors.New("replace: a re-dealing is held to the machines the policy names, and none were given")
+	case r.PolicySerial >= n.PolicySerial:
+		return fmt.Errorf("replace: the re-dealing is under policy serial %d; a policy inherits what a re-dealing made under a policy before it, and this one is serial %d", r.PolicySerial, n.PolicySerial)
+	case !slices.Equal(r.To, n.Custodians):
+		return fmt.Errorf("replace: the set the re-dealing %.12s left is not this policy's custodians, each in its place", r.ID())
+	}
+	before := n
+	before.Machine = func(id string, place uint32) (statement.Check, bool) {
+		c, ok := n.Machine(id, place)
+		c.PolicySerial, c.PolicySHA256 = r.PolicySerial, r.PolicySHA256
+		return c, ok
+	}
+	acceptances, err := before.certificate(r, s.Acceptances)
+	if err != nil {
+		return err
+	}
+	// A re-dealing stands on the certificate of its openings: the one that
+	// names no generation.
+	if len(acceptances[0].Generations) != 0 {
+		return errors.New("replace: the acceptances are of generations, and not of the openings by which a re-dealing stands")
+	}
+	return before.stands(r, acceptances[0].Says(), s.Stands)
+}
+
 // stands holds the records given that a re-dealing stands: each a member of
 // the new set's own record that it put the certificate of the openings in
 // force, under its signature and its TEE's report. As many members as the
