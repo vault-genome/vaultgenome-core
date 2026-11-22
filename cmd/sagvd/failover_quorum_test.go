@@ -104,30 +104,49 @@ func (a *askedAt) all() []string {
 // questionsAsked keeps the questions the machines of a policy ask each
 // other at the endpoints the policy gives, in the order they came: who
 // asked whom, about what — whether it is there, whether it holds a
-// custodian lost, or for a key.
+// custodian lost, or for a key —, when each was first asked; and those the
+// machine asked answered with 200. A question that was refused, or that the
+// machine could not take, was asked and was not answered.
 type questionsAsked struct {
-	mu    sync.Mutex
-	asked []string
+	mu       sync.Mutex
+	asked    []string
+	first    map[string]time.Time
+	answered []string
 }
 
 // relay stands at the endpoint the policy gives the machine to, and passes
-// what that machine is asked to its own listener, keeping each question.
+// what that machine is asked to its own listener, keeping each question
+// and whether it was answered.
 func (qs *questionsAsked) relay(t *testing.T, to, listening string) string {
 	t.Helper()
 	proxy := httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: listening})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked := ""
 		if r.Method == http.MethodPost && (r.URL.Path == hearing.QuestionPath || r.URL.Path == failover.OfferPath) {
 			raw, err := io.ReadAll(io.LimitReader(r.Body, statement.MaxBytes+1))
 			if err == nil {
 				if q, err := statement.PeekQuestion(raw); err == nil {
+					asked = q.From + " " + q.About + " " + to
 					qs.mu.Lock()
-					qs.asked = append(qs.asked, q.From+" "+q.About+" "+to)
+					qs.asked = append(qs.asked, asked)
+					if _, ok := qs.first[asked]; !ok {
+						if qs.first == nil {
+							qs.first = map[string]time.Time{}
+						}
+						qs.first[asked] = time.Now()
+					}
 					qs.mu.Unlock()
 				}
 			}
 			r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(raw)), int64(len(raw))
 		}
-		proxy.ServeHTTP(w, r)
+		got := &statusOf{ResponseWriter: w, status: http.StatusOK}
+		proxy.ServeHTTP(got, r)
+		if asked != "" && got.status == http.StatusOK {
+			qs.mu.Lock()
+			qs.answered = append(qs.answered, asked)
+			qs.mu.Unlock()
+		}
 	}))
 	t.Cleanup(srv.Close)
 	return srv.URL
@@ -139,6 +158,39 @@ func (qs *questionsAsked) all() []string {
 	defer qs.mu.Unlock()
 	return slices.Clone(qs.asked)
 }
+
+// answers is what was asked and answered with 200, in order.
+func (qs *questionsAsked) answers() []string {
+	qs.mu.Lock()
+	defer qs.mu.Unlock()
+	return slices.Clone(qs.answered)
+}
+
+// firstAsked is when the last of these questions was first asked.
+func (qs *questionsAsked) firstAsked(questions ...string) time.Time {
+	qs.mu.Lock()
+	defer qs.mu.Unlock()
+	var at time.Time
+	for _, q := range questions {
+		if first := qs.first[q]; first.After(at) {
+			at = first
+		}
+	}
+	return at
+}
+
+// statusOf passes a response on and keeps its status.
+type statusOf struct {
+	http.ResponseWriter
+	status int
+}
+
+func (s *statusOf) WriteHeader(status int) {
+	s.status = status
+	s.ResponseWriter.WriteHeader(status)
+}
+
+func (s *statusOf) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 
 // heardOf is what a host's audit log holds of its hearing of the others,
 // once the host is stopped: each holding of a custodian lost and each end
@@ -466,10 +518,36 @@ func TestFailoverCmd_TheHostsReplaceALostCustodianByThemselves(t *testing.T) {
 
 	// The custodians hear the set in force: the machine that came in asks
 	// the two that stay whether they are there, and they ask it.
+	pairs := [][2]string{{"authority-4", "authority-1"}, {"authority-4", "authority-2"}, {"authority-1", "authority-4"}, {"authority-2", "authority-4"}}
 	questions = asked.all()
-	for _, pair := range [][2]string{{"authority-4", "authority-1"}, {"authority-4", "authority-2"}, {"authority-1", "authority-4"}, {"authority-2", "authority-4"}} {
+	for _, pair := range pairs {
 		require.Contains(t, questions, pair[0]+" "+statement.AboutHere+" "+pair[1], "%s never asked %s whether it is there", pair[0], pair[1])
 	}
+	// And each answers the other: a question of a member of the set in
+	// force goes to the hearing of that set, and each member's report
+	// verifies as the policy names it, the machine of the reserve's too. A
+	// question refused would count as silence only after the policy's time,
+	// which is longer than this test.
+	unanswered := func() (out []string) {
+		answers := asked.answers()
+		for _, pair := range pairs {
+			if q := pair[0] + " " + statement.AboutHere + " " + pair[1]; !slices.Contains(answers, q) {
+				out = append(out, q)
+			}
+		}
+		return out
+	}
+	for deadline := time.Now().Add(30 * time.Second); len(unanswered()) > 0 && time.Now().Before(deadline); {
+		time.Sleep(50 * time.Millisecond)
+	}
+	require.Empty(t, unanswered(), "questions of the set in force that were never answered")
+	// And each takes the other's answer: one whose report does not verify
+	// as the policy names its machine is silence, and that only the
+	// policy's time shows. The two that stay ask the machine that came in
+	// for that long, and two rounds more, before the hosts are stopped.
+	lostAfter := pol.Custody.LostAfter()
+	since := asked.firstAsked("authority-1 "+statement.AboutHere+" authority-4", "authority-2 "+statement.AboutHere+" authority-4")
+	time.Sleep(time.Until(since.Add(lostAfter + 2*lostAfter/6)))
 	// And so their logs say: the two that stay held custodian 3 lost and
 	// ended that as replaced; nobody else was held lost by anybody.
 	for _, stop := range stops {
