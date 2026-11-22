@@ -605,6 +605,7 @@ func TestTurn_FinishesWhatARestartCutOffAndSaysWhereItStands(t *testing.T) {
 // said and left, and the rest is taken all the same. A parcel of another
 // re-dealing, or of another kind of thing, is not read.
 func TestTake_EachStatementAsItsMakersOrNotAtAll(t *testing.T) {
+	defer noPanic(t)
 	x := newRig(t)
 	p := x.parties()
 	bids := p[2].bids(p)

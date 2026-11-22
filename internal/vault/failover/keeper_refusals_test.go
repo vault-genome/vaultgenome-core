@@ -143,6 +143,7 @@ func TestKeeper_WhatItIsNotStartedOn(t *testing.T) {
 // What is in a custodian's copy of the outbox and is not the sentinel's
 // is neither held nor counted.
 func TestKeeper_WhatIsNotTheSentinels(t *testing.T) {
+	defer noPanic(t)
 	q := newQuorum(t)
 	var err error
 	q.chip, err = tee.NewSimulated([]byte("primary-v1"), bytes.Repeat([]byte{6}, 32))

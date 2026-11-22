@@ -566,6 +566,7 @@ func TestKeeper_OfAStandbysChainKeepsTheKeyOfAReplacedShare(t *testing.T) {
 // What a heartbeat says of this custodian's word counts when it is said
 // under this custodian's policy, of its place and of its signing key.
 func TestKeeper_WhichWordTheHeartbeatSaysTheSentinelHolds(t *testing.T) {
+	defer noPanic(t)
 	q := newQuorum(t, 1.5, -2)
 	k := q.keeper(2, shared_time.NewSystemClock())
 	me := string(q.custodians[1].kid)

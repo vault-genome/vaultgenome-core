@@ -53,6 +53,7 @@ func lineage(steps ...Step) Lineage { return Lineage{Schema: LineageSchema, Step
 // set it ends in; and takes the new sharing of a generation by its
 // certificate in that step, as a sharing of the same key.
 func TestLineage_TheSetInForceAsWhoeverWasNoPartOfItHoldsIt(t *testing.T) {
+	defer noPanic(t)
 	x := newRig(t)
 	p := x.parties()
 	// Before the re-dealing stands, no member gives it as a step.
@@ -154,6 +155,7 @@ func TestLineage_TheSetInForceAsWhoeverWasNoPartOfItHoldsIt(t *testing.T) {
 // rank; a step whose acceptances are not those of the openings by every
 // member of its new set, each under its own signature.
 func TestLineage_WhatShowsNoSet(t *testing.T) {
+	defer noPanic(t)
 	x := newRig(t)
 	p := x.parties()
 	accepted := x.replaced(p)
@@ -357,6 +359,7 @@ func TestLineage_TheReserveInItsOrder(t *testing.T) {
 // none of the new. In a lineage a renewal changes no place and takes no
 // machine of the reserve; a replacement after it goes to the first.
 func TestLineage_ARenewalLeavesTheSetAndRenewsTheSharings(t *testing.T) {
+	defer noPanic(t)
 	x := newRig(t)
 	x.machines[1] = newMachine(t, "custodian-1", 1)
 	x.r.To, x.r.Rank = slices.Clone(x.r.From), 0
@@ -535,6 +538,7 @@ func TestLineage_AnAcceptanceShowsNoReDealingThatStands(t *testing.T) {
 // back: after a replacement to the second machine and a renewal, a
 // replacement to the first is none, and one to the third stands.
 func TestLineage_ARenewalDoesNotTurnTheReserveBack(t *testing.T) {
+	defer noPanic(t)
 	x := newRig(t)
 	by := map[string]*machine{}
 	for _, id := range []string{"custodian-1", "custodian-2", "custodian-3", "reserve-1", "reserve-2", "reserve-3"} {

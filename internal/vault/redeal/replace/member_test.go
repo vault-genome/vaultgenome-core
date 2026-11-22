@@ -14,6 +14,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"testing"
@@ -174,6 +175,17 @@ func holding(keyID string, cm keyshare.Commitments) statement.Holding {
 
 // another is a sharing of which no machine of a rig holds a share, and of
 // another key than any the sentinel of a rig sealed.
+// noPanic, deferred first in a test, has a panic of the code under test
+// fail that test by its own verdict: what the code is given at an edge —
+// what it refuses, or too little to go on — it says, and does not fall
+// over on. The tests after it run on.
+func noPanic(t *testing.T) {
+	if r := recover(); r != nil {
+		t.Helper()
+		t.Fatalf("a panic in the place of what the code says: %v\n%s", r, debug.Stack())
+	}
+}
+
 func another(t *testing.T) keyshare.Commitments {
 	t.Helper()
 	_, cm, err := keyshare.Split(make([]byte, 32), 2, 3, rand.Reader)

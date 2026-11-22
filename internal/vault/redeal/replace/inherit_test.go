@@ -29,6 +29,7 @@ import (
 // policy's threshold, or on acceptances of generations in place of those
 // of its openings.
 func TestLineage_WhatTheNextPolicyInherits(t *testing.T) {
+	defer noPanic(t)
 	x := newRig(t)
 	p := x.parties()
 	x.replaced(p)
