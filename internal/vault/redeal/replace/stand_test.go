@@ -714,7 +714,9 @@ func TestStand_TheReDealingsOfOneSet(t *testing.T) {
 	for _, none := range []uint32{0, 4} {
 		m := p[2].member()
 		m.Place = none
-		for _, err := range acts(m) {
+		var errs []error
+		require.NotPanics(t, func() { errs = acts(m) }, "place %d", none)
+		for _, err := range errs {
 			require.ErrorContains(t, err, "in the set this re-dealing deals to")
 		}
 	}

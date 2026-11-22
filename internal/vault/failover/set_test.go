@@ -162,7 +162,10 @@ func TestPolicy_NamesTheMachinesASetInForceIsHeldTo(t *testing.T) {
 		if name == "the same machine once more" {
 			from = r.To // the first machine of the reserve is in place 2 already
 		}
-		_, err := p.Replacement(from, c.lost, c.rank)
+		err := refused(t, name, func() error {
+			_, err := p.Replacement(from, c.lost, c.rank)
+			return err
+		})
 		switch {
 		case name == "a machine of the set" && err != nil:
 			t.Errorf("%s: %v", name, err)

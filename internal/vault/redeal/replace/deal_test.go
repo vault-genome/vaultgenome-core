@@ -426,7 +426,8 @@ func TestDeal_WhoDealsAndWhen(t *testing.T) {
 
 	// Whom it asks.
 	for _, to := range []uint32{0, 2, 4} {
-		_, err := p[2].member().Ask(to, x.number())
+		var err error
+		require.NotPanics(t, func() { _, err = p[2].member().Ask(to, x.number()) }, "place %d", to)
 		require.ErrorContains(t, err, "no other member of this re-dealing's new set", "place %d", to)
 	}
 	_, err = p[2].member().Ask(1, []byte("short"))
@@ -585,7 +586,8 @@ func TestDeal_WhoDealsAndWhen(t *testing.T) {
 	} {
 		m := p[2].member()
 		without(&m)
-		_, err := m.Deal(bids, x.kids)
+		var err error
+		require.NotPanics(t, func() { _, err = m.Deal(bids, x.kids) }, name)
 		require.ErrorContains(t, err, "a machine that deals has", name)
 	}
 	// A source that gives nothing: nothing is dealt, and nothing kept.

@@ -206,3 +206,20 @@ func must(t *testing.T, err error) {
 		t.Fatal(err)
 	}
 }
+
+// refused runs what is to be refused and gives what it says: a panic in
+// its place fails the test. What the code refuses it says, and does not
+// fall over on.
+func refused(t *testing.T, what string, f func() error) error {
+	t.Helper()
+	var err error
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				t.Fatalf("%s: a panic in the place of a refusal: %v", what, r)
+			}
+		}()
+		err = f()
+	}()
+	return err
+}

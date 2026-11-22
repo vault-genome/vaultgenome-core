@@ -348,7 +348,11 @@ func TestNew_WhatIsRefused(t *testing.T) {
 			s := newSet(t, 3, 2)
 			cfg := s.config(2)
 			c.change(s, &cfg)
-			h, err := New(cfg)
+			var (
+				h   *Hearing
+				err error
+			)
+			require.NotPanics(t, func() { h, err = New(cfg) })
 			require.ErrorContains(t, err, c.says)
 			require.Nil(t, h)
 		})
