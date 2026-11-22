@@ -68,6 +68,10 @@ type quorum struct {
 	// lineages, when set, is where the sentinel asks a custodian how its set
 	// came to be; where it is not, no custodian answers (lineageOf).
 	lineages sentinel.LineageSource
+	// beat, when set before the sentinel starts, is its interval — how often
+	// it looks at the state and says its word in a heartbeat —; 20 ms when
+	// not. Each heartbeat is written to disk and synced.
+	beat time.Duration
 	// verifiers verify the reports of the custodians' chips on their words.
 	verifiers CustodianVerifiers
 	// chip, when set before the sentinel starts, is the primary's TEE:
@@ -479,9 +483,13 @@ func (q *quorum) sentinel(ctx context.Context) <-chan sentinel.Result {
 	if q.dealTo > 0 {
 		pubs = pubs[:q.dealTo]
 	}
+	beat := q.beat
+	if beat == 0 {
+		beat = 20 * time.Millisecond
+	}
 	cfg := sentinel.Config{
 		Source: dirSource{q.state}, Outbox: q.outbox, Key: q.sentinelKey, Custody: sentineltest.SilentCustody(q.t, 2, pubs),
-		Wires: []sentinel.Wire{&sentinel.PathWire{Path: q.canary}}, Interval: 20 * time.Millisecond, Settle: 40 * time.Millisecond,
+		Wires: []sentinel.Wire{&sentinel.PathWire{Path: q.canary}}, Interval: beat, Settle: 2 * beat,
 		Clock: q.primaryClock,
 	}
 	if q.words != nil {

@@ -400,6 +400,25 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **Every point of failure of a machine of three, in a replacement** (ADR
+  0042, decision 8; step 11; `internal/vault/failover`). A test carries
+  out the first replacement of a set of three, from the policy's own set,
+  and the second, from the set the first left — whose machine that comes
+  in asks how that set came to be —, each by the machines' own rounds,
+  one machine at a time. At every point of it, before the first round and
+  after each until the last, one of the three fails: it is started again
+  from what it keeps, or it is cut off, reaching nobody and reached by
+  nobody, for two rounds of each of the others, and comes back. Whatever
+  the replacement, the machine, the point and the failure — 174 cases —,
+  the replacement comes to stand for all three as it does with no
+  failure: one new sharing, any two of its shares give the key and the
+  lost machine's share goes with none, each machine keeps the shares of
+  this re-dealing alone, the custodians that stay destroy the key of their
+  old share's envelope, the lineage each gives holds to the policy, and no
+  log records a fault. Under the race detector the point halfway is run,
+  for each machine and each failure. Two breaks are caught; one of them —
+  a keeper started again that reads only what is logged after its start —
+  by this test and by no other test of the replacement.
 - **The hosts replace a second lost custodian by themselves** (ADR 0042,
   decision 8; step 11; `cmd/sagvd`). A drill of five `sagvd failover`
   hosts and the primary's sentinel: custodian 3 is lost and replaced by
