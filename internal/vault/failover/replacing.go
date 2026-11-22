@@ -843,12 +843,13 @@ func (rs *Replacements) Learn(ctx context.Context, carrier Carrier) error {
 
 // Lineage gives how the set in force for this machine came to be, for
 // whoever asks: the re-dealings by which it changed since the policy, in
-// their order (replace.Lineage). Those that stand for this machine it gives
-// as it keeps them — the re-dealing, the acceptances of its openings, and
-// the records that it stands (replace.Member.Standing) —; those before it
-// came in, as it was shown them. Anybody may have it: every statement in
-// it is under its maker's signature and its TEE's report, and whoever is
-// given it holds it to the policy (replace.Named).
+// their order (replace.Lineage), as far as it can show them (showable).
+// Those that stand for this machine it gives as it keeps them — the
+// re-dealing, the acceptances of its openings, and the records that it
+// stands (replace.Member.Standing) —; those before it came in, as it was
+// shown them. Anybody may have it: every statement in it is under its
+// maker's signature and its TEE's report, and whoever is given it holds it
+// to the policy (replace.Named).
 func (rs *Replacements) Lineage() ([]byte, error) {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
@@ -856,17 +857,14 @@ func (rs *Replacements) Lineage() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(replace.Lineage{Schema: replace.LineageSchema, Steps: steps})
+	return json.Marshal(replace.Lineage{Schema: replace.LineageSchema, Steps: rs.showable(steps)})
 }
 
-// Shows is the last re-dealing of the lineage this machine gives (Lineage)
-// that it can show whoever asks: the last whose step, and every step
-// before it, carries the records that it stands of as many members of its
-// new set as the policy's threshold — what a reader holds a step to
-// (replace.Named). None when it can show none. A custodian's word names its
-// set by this, where it is a re-dealing that stands for the custodian
-// (KeeperConfig.Shows): a word names no set its maker cannot show, and
-// says another when it can show more.
+// Shows is the last re-dealing of the lineage this machine gives (Lineage):
+// the last it can show whoever asks (showable). None when it can show none.
+// A custodian's word names its set by this, where it is a re-dealing that
+// stands for the custodian (KeeperConfig.Shows): a word names no set its
+// maker cannot show, and says another when it can show more.
 func (rs *Replacements) Shows() string {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
@@ -874,14 +872,29 @@ func (rs *Replacements) Shows() string {
 	if err != nil {
 		return ""
 	}
-	shows := ""
-	for _, s := range steps {
-		if len(s.Stands) < rs.c.Policy.Custody.Threshold {
-			break
-		}
-		shows = s.Redealing.ID()
+	if shown := rs.showable(steps); len(shown) > 0 {
+		return shown[len(shown)-1].Redealing.ID()
 	}
-	return shows
+	return ""
+}
+
+// showable are the steps of a lineage a reader takes: up to the last whose
+// step, and every step before it, carries the records that it stands of as
+// many members of its new set as the policy's threshold, which is what a
+// reader holds each step to (replace.Named). A re-dealing stands for a
+// machine by its own record first, and the others' come with later rounds:
+// a step short of them would have the reader take nothing of the lineage,
+// the steps before it lost with it — the sentinel would not learn the set
+// a replacement left while the next one is under way, nor would the
+// standby, which reads the lineage the sentinel keeps
+// (sentinel.LineageFile).
+func (rs *Replacements) showable(steps []replace.Step) []replace.Step {
+	for i, s := range steps {
+		if len(s.Stands) < rs.c.Policy.Custody.Threshold {
+			return steps[:i]
+		}
+	}
+	return steps
 }
 
 // steps are the steps of the lineage this machine gives: what it was

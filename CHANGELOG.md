@@ -400,6 +400,25 @@ given release can still open.
   tests on the release binaries, each failing before the change; every
   rule of the code has a break that a test catches. No model is touched:
   the watch and its clock are outside the symbolic model.
+- **A machine gives the part of its lineage it can show** (ADR 0042,
+  decision 9; step 11; `internal/vault/failover`). A machine put each
+  re-dealing that stands for it in the lineage it gives as soon as the
+  re-dealing stood on its own record; whoever is given a lineage takes a
+  step only with the records of as many members of the new set as the
+  threshold, and takes none of the lineage for a step short of them. So
+  while a second replacement stood for a machine on its own record
+  alone, its lineage was refused, the first replacement's step with it:
+  a sentinel that asked it then was refused the set the first left — and
+  the standby, which reads the lineage the sentinel keeps, with it —,
+  and a sentinel asks a custodian again only for another word. Now a
+  machine gives its lineage up to the last step it can show, the step
+  `Replacements.Shows` names for its word. Tests: while the second
+  replacement stands for a machine on its own record alone, the machine
+  gives the lineage of the first, which shows the set the first left, and
+  `Shows` names the first; once the second stands for all, each gives
+  both, and `Shows` names the second; the first machine for which a first
+  replacement stands gives a lineage that shows the policy's set. Three
+  breaks are caught.
 - **Every point of failure of a machine of three, in a replacement** (ADR
   0042, decision 8; step 11; `internal/vault/failover`). A test carries
   out the first replacement of a set of three, from the policy's own set,
@@ -535,7 +554,7 @@ given release can still open.
   when it can show more; what a newcomer was shown of the sets before it
   is none of its own. A keeper of re-dealings starts only with that given.
   Tests: the first machine for which a replacement stands names the
-  policy's set, and its lineage is refused, until it keeps another's
+  policy's set, and its lineage shows that set, until it keeps another's
   record; the newcomer shown its set names nothing; a keeper told it can
   show what stands for none names none. Four rules of the code have each a
   break that a test catches.

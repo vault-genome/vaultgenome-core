@@ -781,9 +781,10 @@ func TestReplacing_AGenerationDealtToTheNewSetIsNotDealtAnew(t *testing.T) {
 // word that named what its maker could not show yet would be asked of once,
 // refused, and never asked of again. Here the first machine for which the
 // replacement stands names the policy's set while it keeps its own record
-// of it alone, and the lineage it gives is refused; the next, which keeps
-// both, names the replacement, and its lineage is taken; then the first
-// names it too.
+// of it alone, and the lineage it gives shows that set: it gives none of
+// the replacement, which it cannot show yet (Replacements.Lineage). The
+// next, which keeps both records, names the replacement, and its lineage
+// shows the set the replacement left; then the first does too.
 func TestReplacing_AWordNamesOnlyAReDealingItsMakerCanShow(t *testing.T) {
 	x := newReplacingRig(t, 1)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
@@ -805,19 +806,14 @@ func TestReplacing_AWordNamesOnlyAReDealingItsMakerCanShow(t *testing.T) {
 		tend(t, m.keeper)
 		return wordOf(t, m.keeper.Word()).InForce
 	}
-	// Whether whoever is given the lineage a machine gives takes it, and
-	// takes it to show the set the replacement left.
-	shows := func(m *replacer) error {
+	// The set whoever is given the lineage a machine gives takes it to show.
+	shown := func(m *replacer) ([]statement.Seat, error) {
 		t.Helper()
 		raw, err := m.rs.Lineage()
 		must(t, err)
 		var l replace.Lineage
 		must(t, json.Unmarshal(raw, &l))
-		set, err := x.pol.Named(x.machines).Set(l)
-		if err == nil && !slices.Equal(set, r.To) {
-			return fmt.Errorf("the lineage shows another set: %v", set)
-		}
-		return err
+		return x.pol.Named(x.machines).Set(l)
 	}
 	// Rounds, one machine at a time, until the replacement stands for one of
 	// them; nobody has taken a round since.
@@ -837,8 +833,8 @@ func TestReplacing_AWordNamesOnlyAReDealingItsMakerCanShow(t *testing.T) {
 	if got := names(first); got != "" {
 		t.Fatalf("%s, keeping its own record of the replacement alone, names the set by %.12s", first.c.kid, got)
 	}
-	if err := shows(first); err == nil {
-		t.Fatalf("the lineage %s gives with its own record of the replacement alone is taken", first.c.kid)
+	if set, err := shown(first); err != nil || !slices.Equal(set, x.pol.Set()) {
+		t.Fatalf("the lineage %s gives with its own record of the replacement alone shows %v, not the policy's set: %v", first.c.kid, set, err)
 	}
 	// Another takes its round: it stands too, and keeps the first one's
 	// record and its own.
@@ -853,16 +849,16 @@ func TestReplacing_AWordNamesOnlyAReDealingItsMakerCanShow(t *testing.T) {
 	if got := names(next); got != r.ID() {
 		t.Fatalf("%s, keeping two records of the replacement, names the set by %q", next.c.kid, got)
 	}
-	if err := shows(next); err != nil {
-		t.Fatalf("the lineage %s gives, with two records of the replacement: %v", next.c.kid, err)
+	if set, err := shown(next); err != nil || !slices.Equal(set, r.To) {
+		t.Fatalf("the lineage %s gives, with two records of the replacement, shows %v, not the set the replacement left: %v", next.c.kid, set, err)
 	}
 	// And the first, a round on, keeps the other's record too.
 	x.round(first, r)
 	if got := names(first); got != r.ID() {
 		t.Fatalf("%s, a round on, names the set by %q", first.c.kid, got)
 	}
-	if err := shows(first); err != nil {
-		t.Fatalf("the lineage %s gives, a round on: %v", first.c.kid, err)
+	if set, err := shown(first); err != nil || !slices.Equal(set, r.To) {
+		t.Fatalf("the lineage %s gives, a round on, shows %v, not the set the replacement left: %v", first.c.kid, set, err)
 	}
 	_ = results
 }

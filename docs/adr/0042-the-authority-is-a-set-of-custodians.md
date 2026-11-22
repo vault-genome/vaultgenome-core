@@ -882,7 +882,11 @@ published work this record names where it uses it.
    of the lineage carries such records of as many members of the new
    set as the policy's threshold. Fewer custodians than can give a key
    do not show anybody a set that never came to be. Any member of a set
-   gives the lineage; whoever is given it — the sentinel, the standby, a
+   gives the lineage as far as it can show it: every step before the
+   first that does not carry such records. A re-dealing stands
+   for a member by its own record first and by the others' as they come,
+   and a step short of them would have nobody take the steps before it
+   either. Whoever is given the lineage — the sentinel, the standby, a
    custodian that was no part of a re-dealing — holds it to the policy
    the same way, and takes the machine that came in for a custodian only
    then. The new sharing of a
