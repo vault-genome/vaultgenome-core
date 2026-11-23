@@ -617,8 +617,10 @@ func writeFile(dir, name string, data []byte, exclusive bool) error {
 }
 
 // WriteFile and Wipe are how this store writes a file and destroys one,
-// for the stores that keep a custodian's other secrets beside its keys
-// (internal/vault/redeal/kept): one way of doing either, in one place.
+// for the stores a custodian keeps beside its keys — its other secrets
+// (internal/vault/redeal/kept), and the operator's policies its copy of the
+// chains it tends keeps (internal/vault/failover's ChainCopy) —: one way
+// of doing either, in one place.
 func WriteFile(dir, name string, data []byte, exclusive bool) error {
 	return writeFile(dir, name, data, exclusive)
 }

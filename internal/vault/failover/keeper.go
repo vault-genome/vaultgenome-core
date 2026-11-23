@@ -173,6 +173,14 @@ type KeeperConfig struct {
 	// custodian's log has a record of such a re-dealing that it does not
 	// inherit yet.
 	Inherits func() ([]string, error)
+	// CopyTo, when set, is the custodian's own copy of the chains it tends
+	// (ChainCopy): the keeper has it hold every record of this sentinel's
+	// chain as it reads them and the shares of each — each held again, as it
+	// is copied, where it is read —, the latest heartbeat of the sentinel's
+	// it has read, and the policy it tends the chain under: what a policy
+	// after this one tends the chain on from, closed. A keeper that tends a
+	// chain from that copy is given none.
+	CopyTo *ChainCopy
 	// Continued makes this the keeper of the chain the standby continues
 	// after this policy's failover (ADR 0041; ADR 0042, step 9a). Outbox is
 	// then this custodian's copy of the standby's own outbox, the sentinel
@@ -389,6 +397,15 @@ type Keeper struct {
 	destroyed map[string]bool
 	read      int
 	changed   atomic.Bool
+	// toCopy are the generations of this sentinel's chain, as last read,
+	// that the custodian's copy does not hold whole yet (KeeperConfig.CopyTo);
+	// copySeq the sequence of the heartbeat the copy holds, 0 before it is
+	// read; policyKept that the copy keeps the policy; copyFault the last
+	// fault in keeping it, said once.
+	toCopy     []sentinel.SealRecord
+	copySeq    uint64
+	policyKept bool
+	copyFault  string
 	// sets are the sets of custodians of this machine's lineage, oldest
 	// first: the policy's, and the set each re-dealing that stands for it
 	// left in force, as its own log has them. others are the generations
@@ -1276,7 +1293,7 @@ func (k *Keeper) trusted() ([]sentinel.SealRecord, time.Time, error) {
 	// own sentinel, which goes on after a failover, is held to none.
 	armed := func(h sentinel.Heartbeat) bool { return k.cfg.Continued || p.CountsArming(h.Arming) == nil }
 	k.sentinelHolds = 0
-	h, _, err := sentinel.ReadHeartbeat(k.cfg.Outbox, k.pub)
+	h, raw, err := sentinel.ReadHeartbeat(k.cfg.Outbox, k.pub)
 	if errors.Is(err, sentinel.ErrAbsent) || (err == nil && (!armed(h) || !attested(h) || h.Last == nil)) {
 		return nil, time.Time{}, nil
 	}
@@ -1285,6 +1302,7 @@ func (k *Keeper) trusted() ([]sentinel.SealRecord, time.Time, error) {
 	}
 	if k.chainRead && k.chainLast == h.Last.Generation && k.chainSum == h.Last.BundleSHA256 {
 		k.sentinelHolds = k.wordHeld(h)
+		k.keepCopy(h, raw)
 		return k.chain, h.At, nil
 	}
 	chain, _, err := sentinel.ReadChain(k.cfg.Outbox, k.pub)
@@ -1316,7 +1334,52 @@ func (k *Keeper) trusted() ([]sentinel.SealRecord, time.Time, error) {
 	if reached {
 		k.sentinelHolds = k.wordHeld(h)
 	}
+	k.toCopy = chain
+	k.keepCopy(h, raw)
 	return out, h.At, nil
+}
+
+// keepCopy has the custodian's own copy of this sentinel's chain
+// (KeeperConfig.CopyTo) hold what this custodian's copy of the outbox holds
+// of it, as last read — each generation it does not hold whole yet, its
+// record and its shares (ChainCopy.Keep), and the sentinel's heartbeat h,
+// read from raw, when it is later than the copy's (ChainCopy.KeepHeartbeat)
+// —, and the policy this keeper tends the chain under. What cannot be
+// copied is said, once, and tried again at the next pass: the copy is what
+// a policy after this one tends the chain on from, and the shares this
+// custodian holds now do not wait for it.
+func (k *Keeper) keepCopy(h sentinel.Heartbeat, raw []byte) {
+	c := k.cfg.CopyTo
+	if c == nil {
+		return
+	}
+	var faults []error
+	if !k.policyKept {
+		if err := c.KeepPolicy(k.sid, k.cfg.Policy); err != nil {
+			faults = append(faults, err)
+		} else {
+			k.policyKept = true
+		}
+	}
+	pending, err := c.Keep(k.sid, k.cfg.Outbox, k.pub, k.toCopy)
+	k.toCopy = pending
+	if err != nil {
+		faults = append(faults, err)
+	}
+	seq, err := c.KeepHeartbeat(k.sid, h, raw, k.pub, k.copySeq)
+	k.copySeq = seq
+	if err != nil {
+		faults = append(faults, err)
+	}
+	fault := ""
+	if len(faults) > 0 {
+		fault = faults[0].Error()
+	}
+	if fault != k.copyFault {
+		if k.copyFault = fault; fault != "" {
+			k.log.Warn("this custodian's own copy of the chain does not hold all of it yet; it is tried again at the next pass", slog.String("reason", fault))
+		}
+	}
 }
 
 // wordHeld is the number of this custodian's word that a heartbeat says the

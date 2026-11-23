@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -97,6 +98,12 @@ type custodianHost struct {
 	machines  failover.MachineVerifiers
 	inherited []string
 	replacing *failover.Replacements
+	// chains is this custodian's own copy of the chains it tends
+	// (failover.ChainCopy), in crosscloud.custody.keys_dir/chains: every
+	// keeper of a sentinel's chain keeps it, and under a policy after the one
+	// a chain was dealt under that chain is tended on from it, closed
+	// (chainsBefore).
+	chains *failover.ChainCopy
 	// reserve says that this host is a machine of the policy's reserve, and
 	// place the place a re-dealing that brings it in gives it — zero until
 	// one does, and for a custodian of the policy, which has its own
@@ -122,22 +129,21 @@ type custodianHost struct {
 type tending struct {
 	host   *custodianHost
 	keeper *failover.Keeper
-	// closed is, once this policy's failover is carried out, the keeper of
-	// the primary's chain it closed, beside the keeper of the standby's
-	// (tendStandby): what the custodian holds of that chain it holds still,
-	// and its set is dealt anew with it. Nil before, and on a host that never
-	// tended the primary's chain.
-	closed *failover.Keeper
+	// closed are the keepers of the chains closed beside the one that tends:
+	// once this policy's failover is carried out, of the primary's chain it
+	// closed, beside the keeper of the standby's (tendStandby); and, under
+	// a policy after the one a chain was dealt under, of that chain, from
+	// this custodian's own copy of it (chainsBefore). What the custodian
+	// holds of a closed chain it holds still, and its set is dealt anew
+	// with it.
+	closed []*failover.Keeper
 	left   bool // under host.floor
 }
 
 // keepers are the tending's keepers: the one whose word is answered with,
-// and the keeper of the closed chain beside it.
+// and the keepers of the closed chains beside it.
 func (t *tending) keepers() []*failover.Keeper {
-	if t.closed == nil {
-		return []*failover.Keeper{t.keeper}
-	}
-	return []*failover.Keeper{t.keeper, t.closed}
+	return append([]*failover.Keeper{t.keeper}, t.closed...)
 }
 
 // tend is a pass of every keeper of the tending, one after the other.
@@ -414,8 +420,19 @@ func newCustodianHost(cfg Config, clock shared_time.Clock, mat *materials, pol f
 	if err := h.openRedealings(); err != nil {
 		return nil, err
 	}
+	chains, err := failover.OpenChainCopy(filepath.Join(cfg.CrossCloud.Custody.KeysDir, chainsDir))
+	if err != nil {
+		return nil, fmt.Errorf("failover: crosscloud.custody.keys_dir: %w", err)
+	}
+	h.chains = chains
 	return h, nil
 }
+
+// chainsDir is where in crosscloud.custody.keys_dir a custodian keeps its
+// own copy of the chains it tends (failover.ChainCopy): records, shares and
+// heartbeats as the sentinels signed them, and the operator's policies,
+// none of them secret — the share keys of the directory read nothing there.
+const chainsDir = "chains"
 
 // openRedealings opens where this machine keeps the re-dealings of its set
 // — crosscloud.custody.redealings_dir, sealed to this host's TEE; required
@@ -910,6 +927,9 @@ func (h *custodianHost) keeperConfig() failover.KeeperConfig {
 			return mat.Store.Sign(mat.AuthoritySigningKeyID, keys.PurposeSigningAuthority, msg)
 		},
 		Chip: mat.Producer, ChipKind: mat.Provider, Clock: clock, Log: h.logger,
+		// Its own copy of the chain it tends, which a policy after this one
+		// tends that chain on from (chainsBefore).
+		CopyTo: h.chains,
 		// The log is opened, verified end to end, for each thing there is to
 		// record, and closed again: other releases can run meanwhile.
 		Journal: func(act func([]audit_event.AuditEvent, func(audit_event.Kind, []byte) error) error) error {
@@ -978,13 +998,134 @@ func (h *custodianHost) tendPrimary(outbox string, primary tee.Verifier, askStan
 	kc.Outbox, kc.Primary = outbox, primary
 	kc.Standby, kc.StandbyVerifier, kc.AskStandbyEvery = transport, standby, askStandbyEvery
 	kc.Stop = operatorStops(h.cfg.CrossCloud.OperatorStop, sigPol)
-	if err := h.take(kc, nil); err != nil {
+	before, err := h.chainsBefore(registry, transport, askStandbyEvery, kc.Stop)
+	if err != nil {
+		return err
+	}
+	if err := h.take(kc, before...); err != nil {
 		return err
 	}
 	h.mu.Lock()
 	h.primary, h.tendsPrimary = kc, true
 	h.mu.Unlock()
 	return nil
+}
+
+// chainsBefore are the keepers of the chains before this policy's that this
+// custodian keeps its own copy of (failover.ChainCopy), each closed: of a
+// sentinel this policy names neither as the primary's nor as the standby's,
+// under the newest policy before this one that named it the primary's —
+// the policy the chain was dealt under —, kept with the copy and verified
+// under the operator's key, and tended from the copy. The key of a share a
+// re-dealing replaced goes once the new share is in force, as it went. What
+// opens a generation this policy no longer keeps goes by this policy's
+// count, on its standby's word — the standby of the policy before answers
+// for that chain no more —: the keeper of this policy's chain counts the
+// shares a re-dealing made of its generations by their generations, and
+// the keys of that chain as keys it knows nothing of. A replacement under
+// this policy deals its generations anew with this policy's (held), and
+// holds what is dealt of them to the sentinel's records there (sealed) —
+// ADR 0042, decision 8, under the operator's next policy. A machine that
+// came into its place by a re-dealing under that policy keeps shares of
+// that chain in the place the re-dealing gave it; one that has no place in
+// that policy's set holds nothing of the chain, and none is made for it.
+func (h *custodianHost) chainsBefore(registry *tee.Registry, standby failover.StandbyAsker, askStandbyEvery time.Duration, stop func(tee.Provider, []byte) (bool, string, error)) ([]failover.KeeperConfig, error) {
+	chains, err := h.chains.Chains()
+	if err != nil {
+		return nil, err
+	}
+	_, primary := h.pol.Sentinel()
+	_, continues, _ := h.pol.StandbySentinel()
+	var operator crypto.SuitePublicKey
+	anchors, anchorsErr := verifierAnchors(h.cfg)
+	me := string(h.mat.AuthoritySigningKeyID)
+	var out []failover.KeeperConfig
+	for _, sid := range chains {
+		if sid == primary || sid == continues {
+			continue
+		}
+		if operator.Bytes == nil {
+			if operator, err = loadSigningPublicKey(h.cfg.CrossCloud.OperatorStop.PublicKeyPath); err != nil {
+				return nil, fmt.Errorf("failover: crosscloud.operator_stop.public_key_path: %w", err)
+			}
+			if anchorsErr != nil {
+				return nil, anchorsErr
+			}
+		}
+		before, ok, err := h.chains.Before(sid, h.pol.Serial, operator, h.cfg.CrossCloud.OperatorStop.KeyID)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			continue
+		}
+		place, holds, err := h.placeUnder(before)
+		if err != nil {
+			return nil, err
+		}
+		if !holds {
+			continue
+		}
+		outbox, err := h.chains.Outbox(sid)
+		if err != nil {
+			return nil, err
+		}
+		verifiers, err := before.CustodianVerifiers(anchors)
+		if err != nil {
+			return nil, fmt.Errorf("failover: the chain of %s, under policy serial %d: %w", sid, before.Serial, err)
+		}
+		machines, err := before.MachineVerifiers(anchors)
+		if err != nil {
+			return nil, fmt.Errorf("failover: the chain of %s, under policy serial %d: %w", sid, before.Serial, err)
+		}
+		primaryV, err := primaryVerifier(h.cfg, before)
+		if err != nil {
+			return nil, fmt.Errorf("failover: the chain of %s, under policy serial %d: %w", sid, before.Serial, err)
+		}
+		standbyV, err := registry.Resolve(tee.Provider(before.Standby.Kind))
+		if err != nil {
+			return nil, fmt.Errorf("failover: the chain of %s: the standby of policy serial %d is %s, and this authority has no verifier for it: %w", sid, before.Serial, before.Standby.Kind, err)
+		}
+		var inherited []string
+		if h.kept != nil {
+			if inherited, err = failover.InheritedRedealings(before, machines, h.kept, me, nil); err != nil {
+				return nil, fmt.Errorf("failover: crosscloud.custody.redealings_dir: %w", err)
+			}
+		}
+		kc := h.keeperConfig()
+		kc.Policy, kc.CustodianKeys = before, failover.CustodianKeys{Keys: h.keys.Keys, Verifiers: verifiers}
+		kc.Machines, kc.Inherited, kc.Inherits, kc.Place = machines, inherited, nil, place
+		kc.Outbox, kc.Primary, kc.Closed, kc.CopyTo = outbox, primaryV, true, nil
+		kc.Standby, kc.StandbyVerifier, kc.AskStandbyEvery, kc.Stop = standby, standbyV, askStandbyEvery, stop
+		out = append(out, kc)
+	}
+	return out, nil
+}
+
+// placeUnder is where this machine keeps shares under a policy before this
+// one: its place among that policy's custodians, or, for a machine of that
+// policy's reserve, the place a re-dealing under it brought it into (0, for
+// one of its custodians: the policy says). False when it had none there.
+func (h *custodianHost) placeUnder(p failover.Policy) (uint32, bool, error) {
+	me := string(h.mat.AuthoritySigningKeyID)
+	for _, c := range p.Custody.Custodians {
+		if c.SigningKeyID == me {
+			return 0, true, nil
+		}
+	}
+	if h.kept == nil {
+		return 0, false, nil
+	}
+	all, err := h.kept.Redealings()
+	if err != nil {
+		return 0, false, fmt.Errorf("failover: crosscloud.custody.redealings_dir: %w", err)
+	}
+	for _, r := range all {
+		if come, ok := r.Comes(); ok && come.ID == me && r.PolicySerial == p.Serial {
+			return come.Place, true, nil
+		}
+	}
+	return 0, false, nil
 }
 
 // holding is what this custodian holds between failovers, for a failover to
@@ -1006,6 +1147,9 @@ func (h *custodianHost) holding() (*failover.Keeper, error) {
 	kc.Journal = func(act func([]audit_event.AuditEvent, func(audit_event.Kind, []byte) error) error) error {
 		return act(nil, nil)
 	}
+	// The keeper that tends the chain keeps the copy of it: this one, made
+	// beside it for a failover, writes nothing there.
+	kc.CopyTo = nil
 	return failover.NewKeeper(kc)
 }
 
@@ -1047,18 +1191,27 @@ func (h *custodianHost) tendStandby(standbyOutbox string, standbySentinel tee.Ve
 	h.mu.Lock()
 	pc, tended := h.primary, h.tendsPrimary
 	h.mu.Unlock()
-	var closed *failover.KeeperConfig
+	var closed []failover.KeeperConfig
 	if tended {
 		pc.Closed = true
-		closed = &pc
+		closed = append(closed, pc)
+		registry, err := loadVerifierRegistry(h.cfg.CrossCloud.VerifierRegistryPath, h.cfg.CrossCloud.InsecureSimulatedDestinations)
+		if err != nil {
+			return err
+		}
+		before, err := h.chainsBefore(registry, pc.Standby, pc.AskStandbyEvery, kc.Stop)
+		if err != nil {
+			return err
+		}
+		closed = append(closed, before...)
 	}
-	return h.take(kc, closed)
+	return h.take(kc, closed...)
 }
 
 // take builds a keeper behind a gate of its own and makes it the one whose
-// word is answered with; and, when closed is given, the keeper of the closed
-// chain beside it, behind the same gate.
-func (h *custodianHost) take(kc failover.KeeperConfig, closed *failover.KeeperConfig) error {
+// word is answered with; and, when closed is given, the keepers of the
+// closed chains beside it, behind the same gate.
+func (h *custodianHost) take(kc failover.KeeperConfig, closed ...failover.KeeperConfig) error {
 	t := &tending{host: h}
 	kc.Acts = t.acts
 	keeper, err := failover.NewKeeper(kc)
@@ -1066,12 +1219,13 @@ func (h *custodianHost) take(kc failover.KeeperConfig, closed *failover.KeeperCo
 		return err
 	}
 	t.keeper = keeper
-	if closed != nil {
-		cc := *closed
+	for _, cc := range closed {
 		cc.Acts = t.acts
-		if t.closed, err = failover.NewKeeper(cc); err != nil {
-			return fmt.Errorf("failover: the keeper of the primary's chain, closed: %w", err)
+		k, err := failover.NewKeeper(cc)
+		if err != nil {
+			return fmt.Errorf("failover: the keeper of a chain closed, under policy serial %d: %w", cc.Policy.Serial, err)
 		}
+		t.closed = append(t.closed, k)
 	}
 	h.mu.Lock()
 	h.current = t
