@@ -25,6 +25,22 @@ given release can still open.
 
 ### Added
 
+- **A replacement held back is said** (ADR 0042, decision 8;
+  `internal/vault/redeal/replace`, `internal/vault/failover`,
+  `cmd/sagvd`). A member that answers and takes no part in a replacement
+  holds it back, and until it comes in force each custodian holds its
+  share of the generations it deals anew by the sharing it replaces,
+  which the share of the machine replaced opens with it. Once the
+  policy's `lost_after` has passed since its first round in a
+  replacement, each machine says, at `WARN` and once for each change,
+  which generations it holds are not in force for it by it and what holds
+  each back — the machines whose opening, whose acceptance of the
+  openings, whose dealing or whose acceptance of the generation it has
+  not seen, by name and place —, so that the operator removes such a
+  machine with its stop list. Tests: package tests; on the release
+  binaries the two custodians that stay say it of machine X, which
+  answers in the place of the reserve; 15 breaks, each caught by a test.
+
 - **A custodian gives its copy of the chains it tends** (ADR 0042,
   decision 11; `internal/vault/failover`, `cmd/sagvd`). On its listener:
   `GET /v1/custody/chains` names each chain it keeps a copy of, by its

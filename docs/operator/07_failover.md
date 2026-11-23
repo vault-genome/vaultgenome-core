@@ -527,8 +527,19 @@ releases its own share, and the standby assembles the key inside its TEE.
 
   **The operator removes a custodian that answers.** A custodian an
   attacker holds whole answers as it always did, and its silence never
-  comes. Remove it with the operator stop of runbook 06, under the same
-  operator key:
+  comes. One that answers and takes no part in a replacement — it does
+  not open or deal, or does not accept — holds the replacement back, and
+  until the replacement comes in force each custodian holds its share of
+  the generations it deals anew by the sharing it replaces, which the
+  share of the machine replaced opens with it. Each machine says so in
+  its log, at `WARN`: once the policy's `lost_after` has passed since its
+  first round in the replacement, "generations this custodian holds have
+  not come in force for it by a re-dealing it takes part in", with
+  `waiting` naming each generation and the machines that hold it back,
+  by name and place (`no_opening_from`, `no_agreement_from`, and of each
+  generation `no_dealing_from` and `no_acceptance_from`). Alert on it.
+  Remove such a machine, as one an attacker holds, with the operator stop
+  of runbook 06, under the same operator key:
 
   ```bash
   acpctl stop issue --key operator.seed --kid operator-1 --serial 9 --out stop.json \

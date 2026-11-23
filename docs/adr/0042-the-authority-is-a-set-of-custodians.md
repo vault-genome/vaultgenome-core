@@ -552,6 +552,22 @@ published work this record names where it uses it.
    give nothing alone. The models of it (`formal/README.md`, part eight,
    the `remove-` family) were written before the code.
 
+   *A re-dealing held back.* A member that answers and takes no part —
+   a dealer that does not open or does not deal, a member that does not
+   accept — holds a re-dealing back for as long as it does: the
+   generations it deals anew do not come in force, and each custodian
+   holds its share of them by the sharing the re-dealing replaces, which
+   the share of the machine replaced opens with it. Each machine says
+   so: once the policy's time (`lost_after`) has passed since its first
+   round in a re-dealing in this run, and a generation it holds is not in
+   force for it by that re-dealing, it says, once for each change, which
+   generations, and what holds each back — the machines whose opening,
+   whose acceptance of the openings, whose dealing or whose acceptance of
+   the generation it has not seen, by name and place. Nothing is said
+   before that time: a re-dealing every member takes part in comes in
+   force within seconds, and a member that does not answer is held lost
+   in that time. What the operator does then is the removal above.
+
    *Who comes in.* The next machine of the policy's reserve, in the
    operator's order; the custodians choose nothing. It answers a
    custodian that asks with an offer: the re-dealing the offer is made
