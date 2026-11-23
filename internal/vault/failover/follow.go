@@ -69,14 +69,18 @@ type Following struct {
 //   - it verifies under the standby sentinel's key the policy names, and
 //     carries a report of the standby's TEE, verified under standby, at a
 //     measurement the policy pins for the standby's sentinel;
-//   - its key is held in shares dealt to the policy's custodians, as every
-//     generation of that chain is (FindCustodianContinuation);
-//   - beside its shares stand the words of no fewer custodians than the
-//     policy's threshold: each the word of the custodian the policy names
-//     in that place — its signing key, its TEE at a pinned measurement —
-//     given under this policy and no other, addressed to the standby's
-//     sentinel, and offering the key the record deals that custodian's
-//     share to.
+//   - its key is held in shares dealt to the set of custodians it names —
+//     the policy's own, or the set a re-dealing left in force, as this
+//     machine's lineage holds it (sets) —, as every generation of that
+//     chain is (FindCustodianContinuation);
+//   - beside its shares stand the words of no fewer machines than the
+//     policy's threshold: each the word of the machine in that place of
+//     that set — its signing key, its TEE at a pinned measurement — given
+//     under this policy and no other, addressed to the standby's sentinel,
+//     and offering the key the record deals that machine's share to.
+//
+// A record dealt to a set this machine does not know yet is nothing to
+// follow yet: it looks again.
 //
 // A custodian gives the standby's sentinel a word only after a restore it
 // confirmed, and the primary's sentinel gets words of another address:
@@ -88,7 +92,7 @@ type Following struct {
 // outbox holds no such record yet. An error is what could not be found
 // out — a file that could not be read, the maker of a chip that did not
 // answer — and is no word on any record: the custodian looks again.
-func FindFollowing(primaryOutbox, standbyOutbox string, p Policy, verifiers CustodianVerifiers, primary, standby tee.Verifier) (*Following, *sentinel.Rejected, error) {
+func FindFollowing(primaryOutbox, standbyOutbox string, p Policy, sets SetResolver, primary, standby tee.Verifier) (*Following, *sentinel.Rejected, error) {
 	if p.Custody == nil {
 		return nil, nil, fmt.Errorf("failover: policy serial %d names no custodians", p.Serial)
 	}
@@ -160,19 +164,23 @@ func FindFollowing(primaryOutbox, standbyOutbox string, p Policy, verifiers Cust
 			setAside(err.Error())
 			continue
 		}
-		switch err := p.custodyMatches(rec.Custody, doc, sid, verifiers); {
+		set, verifiers, known := sets(rec.Custody.InForce)
+		if !known {
+			continue
+		}
+		switch err := p.dealtTo(set, rec.Custody, doc, sid, verifiers); {
 		case errors.Is(err, tee.ErrUnreachable):
 			return nil, nil, fmt.Errorf("generation %d of the standby's chain: %w", generation, err)
 		case err != nil:
 			setAside(err.Error())
 			continue
 		}
-		by, err := p.wordsBeside(rec.Custody, doc, sid, verifiers)
+		by, err := p.wordsBeside(set, rec.Custody, doc, sid, verifiers)
 		if err != nil {
 			return nil, nil, fmt.Errorf("generation %d of the standby's chain: %w", generation, err)
 		}
 		if len(by) < p.Custody.Threshold {
-			setAside(fmt.Sprintf("the words of %d custodian(s) of this policy, addressed to the standby's sentinel, stand beside its shares; the policy's threshold is %d", len(by), p.Custody.Threshold))
+			setAside(fmt.Sprintf("the words of %d machine(s) of the set it was dealt to, addressed to the standby's sentinel, stand beside its shares; the policy's threshold is %d", len(by), p.Custody.Threshold))
 			continue
 		}
 		sum := sha256.Sum256(raw)
@@ -185,17 +193,16 @@ func FindFollowing(primaryOutbox, standbyOutbox string, p Policy, verifiers Cust
 	return nil, rejected, nil
 }
 
-// wordsBeside returns the custodians of the policy whose words stand
-// beside the shares of a dealing and count for a follower: the word of
-// the custodian the policy names in that place, given under this policy
-// and no earlier one, addressed to the sentinel sentinelID, and offering
-// the key the share is encapsulated to. A share with no word beside it,
-// and a word that is not all of that, count for nothing. An error is a
-// word that could not be held to its custodian's chip: the maker of the
-// chip did not answer.
-func (p Policy) wordsBeside(c *sentinel.Custody, doc escrow.Shares, sentinelID string, verifiers CustodianVerifiers) ([]FollowedWord, error) {
+// wordsBeside returns the machines of the set a dealing was dealt to whose
+// words stand beside its shares and count for a follower: the word of the
+// machine in that place of the set, given under this policy and no earlier
+// one, addressed to the sentinel sentinelID, and offering the key the
+// share is encapsulated to. A share with no word beside it, and a word that
+// is not all of that, count for nothing. An error is a word that could not
+// be held to its machine's chip: the maker of the chip did not answer.
+func (p Policy) wordsBeside(set []Custodian, c *sentinel.Custody, doc escrow.Shares, sentinelID string, verifiers CustodianVerifiers) ([]FollowedWord, error) {
 	var by []FollowedWord
-	for i, m := range p.Custody.Custodians {
+	for i, m := range set {
 		if i >= len(doc.Shares) || i >= len(c.Custodians) || len(doc.Shares[i].Word) == 0 {
 			continue
 		}
@@ -297,12 +304,17 @@ func (e *Executor) Follow(f Following) (ContinuationReport, error) {
 
 // following is FindFollowing with this executor's wiring: nothing to
 // follow, and no error, where the policy names no standby sentinel or
-// this executor was given no copy of the standby's outbox.
+// this executor was given no copy of the standby's outbox. The record is
+// held to the set it names as this custodian's log has it now.
 func (e *Executor) following() (*Following, *sentinel.Rejected, error) {
 	if e.me == nil || !e.cfg.Policy.ContinuesChain() || e.cfg.StandbyOutbox == "" || e.cfg.StandbySentinel == nil {
 		return nil, nil, nil
 	}
-	return FindFollowing(e.cfg.Outbox, e.cfg.StandbyOutbox, e.cfg.Policy, e.cfg.Custodian.Verifiers, e.cfg.Primary, e.cfg.StandbySentinel)
+	sets, err := e.setsNow()
+	if err != nil {
+		return nil, nil, err
+	}
+	return FindFollowing(e.cfg.Outbox, e.cfg.StandbyOutbox, e.cfg.Policy, sets, e.cfg.Primary, e.cfg.StandbySentinel)
 }
 
 // FollowIfCarriedOut is for a custodian that has decided nothing — it

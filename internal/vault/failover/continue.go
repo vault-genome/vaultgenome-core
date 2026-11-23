@@ -103,15 +103,40 @@ func FindContinuation(outbox string, p Policy, released Released, escrowTag stri
 	})
 }
 
+// SetResolver gives the set of custodians a re-dealing left in force for
+// this machine, by the re-dealing's ID — the policy's own for none —, with
+// the verifiers of its machines' TEEs, as this machine's lineage holds it;
+// false when this machine does not know that set yet (Keeper.SetIn,
+// Holder.SetIn). A record of the primary's chain, and of the chain the
+// standby continues, is held by it to the set the record names
+// (sentinel.Custody.InForce).
+type SetResolver func(redealing string) ([]Custodian, CustodianVerifiers, bool)
+
+// OwnSet is the SetResolver of a machine whose set no re-dealing has
+// changed: the policy's own custodians, their TEEs verified by verifiers,
+// and no other set.
+func OwnSet(p Policy, verifiers CustodianVerifiers) SetResolver {
+	return func(by string) ([]Custodian, CustodianVerifiers, bool) {
+		if by != "" || p.Custody == nil {
+			return nil, nil, false
+		}
+		return p.Custody.Custodians, verifiers, true
+	}
+}
+
 // FindCustodianContinuation is FindContinuation as a custodian reads its
 // copy of the standby's outbox (ADR 0042, step 9a). The record is held to
 // the same: the standby sentinel's key, the released bundle as its parent,
 // the report of the standby's TEE at a measurement the policy pins. And in
 // place of one authority's escrow envelope, the generation's key must be
-// held in shares dealt to the policy's custodians — each to that
-// custodian's escrow key in the policy or to the key a word of its own
-// offers, the word beside the share and addressed to the standby's
-// sentinel (verifiers verify the reports on those words).
+// held in shares dealt to the set of custodians the record names — the
+// policy's own, or the set a re-dealing left in force, as this machine's
+// lineage holds it (sets) —: each to that machine's escrow key in the
+// policy or to the key a word of its own offers, the word beside the share
+// and addressed to the standby's sentinel, as the primary's records are
+// held when a failover releases from them. A record dealt to a set this
+// machine does not know yet is waited for: nothing it holds says whether
+// that dealing is right.
 //
 // Whether this custodian can open its own share is not asked here: it
 // takes that share, or records that it could not, as it does of every
@@ -119,7 +144,7 @@ func FindContinuation(outbox string, p Policy, released Released, escrowTag stri
 // every custodian names the same generation. A custodian's copy holds the
 // records and the shares, not the bundles: the bundle is not looked for.
 // Shares that have not reached the copy yet are waited for, as a record is.
-func FindCustodianContinuation(outbox string, p Policy, released Released, verifiers CustodianVerifiers, verifier tee.Verifier) (*Continuation, *sentinel.Rejected, error) {
+func FindCustodianContinuation(outbox string, p Policy, released Released, sets SetResolver, verifier tee.Verifier) (*Continuation, *sentinel.Rejected, error) {
 	if p.Custody == nil {
 		return nil, nil, fmt.Errorf("failover: policy serial %d names no custodians", p.Serial)
 	}
@@ -135,7 +160,11 @@ func FindCustodianContinuation(outbox string, p Policy, released Released, verif
 		case err != nil:
 			return false, err
 		}
-		return false, p.custodyMatches(rec.Custody, doc, sid, verifiers)
+		set, verifiers, known := sets(rec.Custody.InForce)
+		if !known {
+			return true, nil
+		}
+		return false, p.dealtTo(set, rec.Custody, doc, sid, verifiers)
 	})
 }
 
@@ -338,9 +367,14 @@ func (e *Executor) Continue(ctx context.Context, released Released) (Continuatio
 		return ContinuationReport{}, errors.New("failover: there is no confirmed restore for the standby to go on from")
 	}
 	// One authority looks for a generation escrowed to it; a custodian, for
-	// one dealt to the policy's custodians.
+	// one dealt to the set of custodians the record names, as its log has
+	// that set now.
 	find := func() (*Continuation, *sentinel.Rejected, error) {
-		return FindCustodianContinuation(e.cfg.StandbyOutbox, p, released, e.cfg.Custodian.Verifiers, e.cfg.StandbySentinel)
+		sets, err := e.setsNow()
+		if err != nil {
+			return nil, nil, err
+		}
+		return FindCustodianContinuation(e.cfg.StandbyOutbox, p, released, sets, e.cfg.StandbySentinel)
 	}
 	if e.me == nil {
 		tag := escrow.KeyTag(e.cfg.Escrow.PublicKey())

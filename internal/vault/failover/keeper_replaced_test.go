@@ -598,7 +598,7 @@ func TestKeeper_OfAStandbysChainTheKeyOfAReplacedShareIsDestroyed(t *testing.T) 
 	// Custodian one records the chain it continues, as its run does once it
 	// finds the standby sentinel's first record; custodian three not yet.
 	continued := func(i int) {
-		c, _, err := FindCustodianContinuation(side.outbox, q.pol, released[i], q.verifiers, side.verifier)
+		c, _, err := FindCustodianContinuation(side.outbox, q.pol, released[i], OwnSet(q.pol, q.verifiers), side.verifier)
 		must(t, err)
 		if c == nil || c.Record.Generation != 2 {
 			t.Fatalf("custodian %d finds the continuation %+v", i, c)

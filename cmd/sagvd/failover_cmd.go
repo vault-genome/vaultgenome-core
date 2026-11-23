@@ -435,7 +435,7 @@ func (r *failoverRun) watchOrFollow(ctx context.Context, w *failover.Watcher) (*
 				return
 			case <-time.After(every):
 			}
-			if f, _, err := failover.FindFollowing(r.outbox, r.standbyOutbox, r.pol, r.custodianKeys.Verifiers, r.primary, r.standbySentinel); err == nil && f != nil {
+			if f, _, err := failover.FindFollowing(r.outbox, r.standbyOutbox, r.pol, r.host.setIn, r.primary, r.standbySentinel); err == nil && f != nil {
 				found.Store(true)
 				stop()
 				return
@@ -644,7 +644,7 @@ func (r *failoverRun) goOn(ctx context.Context, out failoverOutput, released fai
 		stop := r.host.tendBeside(ctx, r.poll, r.logger)
 		defer stop()
 		find = func() (*failover.Continuation, *sentinel.Rejected, error) {
-			return failover.FindCustodianContinuation(r.standbyOutbox, r.pol, released, r.custodianKeys.Verifiers, r.standbySentinel)
+			return failover.FindCustodianContinuation(r.standbyOutbox, r.pol, released, r.host.setIn, r.standbySentinel)
 		}
 	}
 	_, standbyID, _ := r.pol.StandbySentinel()

@@ -684,3 +684,196 @@ func TestLiveCustody_AfterTheFailoverTheSetIsMadeWholeAgain(t *testing.T) {
 		}
 	}
 }
+
+// followedBy is whom a machine's log says it followed the others by: the
+// places and machines of the words beside the shares of the record it
+// follows (CHAIN_CONTINUED with followed_by), none when it records no
+// following.
+func followedBy(t *testing.T, c *custodianHost) []seat {
+	t.Helper()
+	var out []seat
+	for _, e := range c.auditEvents(t) {
+		if e.Kind != "CHAIN_CONTINUED" {
+			continue
+		}
+		var p struct {
+			FollowedBy []struct {
+				Index     uint32 `json:"index"`
+				Custodian string `json:"custodian"`
+			} `json:"followed_by"`
+		}
+		if err := json.Unmarshal(e.Payload, &p); err != nil {
+			t.Fatalf("%s: CHAIN_CONTINUED: %v\n%s", c.kid, err, e.Payload)
+		}
+		for _, w := range p.FollowedBy {
+			out = append(out, seat{Place: w.Index, ID: w.Custodian})
+		}
+	}
+	return out
+}
+
+// A second loss after a replacement, under the same policy (stage 1, step
+// 12: the replacement, and a second loss after it). Custodian 1 is lost
+// while the primary lives, and the first machine of the reserve comes into
+// place 1; generation 1 is dealt to the set that left. Then the primary and
+// custodian 2 are lost at once. The machine that came in and custodian 3
+// each decide on the primary's silence and release their shares of
+// generation 1; the standby restores it, EXACT, and goes on by itself, its
+// own sentinel dealing to the set in force; and each of the two records the
+// chain the standby continues, held to that set and not to the policy's.
+// With no person the two hold custodian 2 lost, and the second machine of
+// the reserve comes into place 2: it follows the chain by the words beside
+// the first record's shares — the machine in place 1 of the set that record
+// was dealt to, and custodian 3 —, the generations the two hold are dealt
+// to it, and each of the two destroys the keys of its old shares of them.
+func TestLiveCustody_AfterAReplacementTheMachineThatCameInReleasesAndTheSetIsMadeWholeAgain(t *testing.T) {
+	r := newCustodyRigWith(t, "5s", custodyRigOptions{goesOn: true, reserve: 2, lostAfter: "20s"})
+	dir := t.TempDir()
+	reports := map[string]string{}
+	var procs []*proc
+	for i := 1; i <= 3; i++ {
+		reports[r.custodians[i-1].kid] = filepath.Join(dir, fmt.Sprintf("report-%d.json", i))
+		procs = append(procs, r.failover(t, i, reports[r.custodians[i-1].kid], ""))
+	}
+	var runs []*proc
+	for j, spare := range r.reserve {
+		reports[spare.kid] = filepath.Join(dir, fmt.Sprintf("report-reserve-%d.json", j+1))
+		run := r.startMachine(t, spare, reports[spare.kid])
+		runs = append(runs, run)
+		waitFor(t, 30*time.Second, spare.kid+" armed as a machine of the reserve", func() bool {
+			log := run.log.String()
+			return strings.Contains(log, `"msg":"failover armed"`) && strings.Contains(log, spare.kid+" of the reserve")
+		})
+	}
+	first, second := r.reserve[0], r.reserve[1]
+	primary := r.sentinel(t)
+	waitFor(t, 20*time.Second, "generation 0", func() bool { return r.records(t) >= 1 })
+	r.waitHeld(t, 0, 1, 2, 3)
+
+	// Custodian 1 is lost while the primary lives; the replacement stands.
+	procs[0].kill()
+	set := []*custodianHost{first, r.custodians[1], r.custodians[2]}
+	standing := func(set []*custodianHost, not string) string {
+		in := ""
+		for k, c := range set {
+			w, ok := wordOf(c)
+			if !ok || w.Custodian != c.kid || w.Index != uint32(k+1) || w.InForce == "" || w.InForce == not || (in != "" && w.InForce != in) {
+				return ""
+			}
+			in = w.InForce
+		}
+		return in
+	}
+	var inForce string
+	waitFor(t, 120*time.Second, "the first replacement to stand", func() bool {
+		inForce = standing(set, "")
+		return inForce != ""
+	})
+	first.index = 1
+	waitFor(t, 30*time.Second, "the sentinel to deal to the set the replacement left", func() bool {
+		h, ok := r.heartbeat(t)
+		return ok && h.Custody != nil && h.Custody.InForce == inForce
+	})
+
+	// Generation 1 goes to that set, and the three hold it.
+	if err := os.WriteFile(filepath.Join(r.state, "adapter", "adapter_model.safetensors"), []byte("lora weights, epoch 2"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 20*time.Second, "generation 1", func() bool { return r.records(t) >= 2 })
+	if got := recordInForce(t, r.outbox, 1); got != inForce {
+		t.Fatalf("generation 1's record names the set of %q, want %q", got, inForce)
+	}
+	waitFor(t, 30*time.Second, "the three to hold generation 1", func() bool {
+		dealt := ""
+		for _, c := range set {
+			w, ok := wordOf(c)
+			s := w.heldBy(1)
+			if !ok || s == "" || (dealt != "" && s != dealt) {
+				return false
+			}
+			dealt = s
+		}
+		return true
+	})
+
+	// The primary and custodian 2 are lost at once. The machine that came in
+	// and custodian 3 release, and the standby restores generation 1, EXACT,
+	// and goes on: its first generation is dealt to the set in force, and
+	// each of the two records the chain it continues.
+	primary.kill()
+	procs[1].kill()
+	for _, c := range []*custodianHost{first, r.custodians[2]} {
+		var rep failoverReport
+		waitFor(t, 2*jobTimeout, c.kid+"'s report of the chain the standby continues", func() bool {
+			var ok bool
+			rep, ok = peekReport(reports[c.kid])
+			return ok && rep.Continued != nil
+		})
+		if rep.Status != "restored" || rep.Genome == nil || rep.Genome.Generation != 1 || rep.Restore == nil || rep.Restore.Gate == nil || rep.Restore.Gate.Level != "EXACT" ||
+			rep.Continued.Generation != 2 || rep.Continued.ParentGeneration != 1 {
+			t.Fatalf("%s: report %+v", c.kid, rep)
+		}
+	}
+	if got := recordInForce(t, r.goesOn.outbox, 2); got != inForce {
+		t.Fatalf("the standby's first generation names the set of %q, want %q", got, inForce)
+	}
+
+	// With no person the two hold custodian 2 lost, and the second machine of
+	// the reserve comes into place 2.
+	set2 := []*custodianHost{first, second, r.custodians[2]}
+	var inForce2 string
+	waitFor(t, 150*time.Second, "the second replacement to stand for the machine that came in first, the second, and custodian 3", func() bool {
+		inForce2 = standing(set2, inForce)
+		return inForce2 != ""
+	})
+	second.index = 2
+	// It follows the chain by the words of the set the standby's first
+	// record was dealt to: the machine in place 1 of it, and custodian 3.
+	waitFor(t, 60*time.Second, "the second machine of the reserve to follow the chain the standby continues", func() bool {
+		rep, ok := peekReport(reports[second.kid])
+		return ok && rep.Status == "followed" && rep.Continued != nil && rep.Continued.Generation == 2 && rep.Continued.ParentGeneration == 1
+	})
+	if got := bySeat(followedBy(t, second)); !slices.Equal(got, []seat{{1, first.kid}, {3, r.custodians[2].kid}}) {
+		t.Fatalf("%s followed by the words of %v", second.kid, got)
+	}
+	// The generations the two hold are dealt to it — the primary's two and
+	// the standby's first —, and each of the two destroys the keys of its old
+	// shares of those the sentinels dealt it.
+	waitFor(t, 60*time.Second, "the second replacement's generations in force for the machine that came in second", func() bool {
+		var gens []uint64
+		for _, sc := range setChangesOf(t, second) {
+			for _, g := range sc.Generations {
+				gens = append(gens, g.Generation)
+			}
+		}
+		slices.Sort(gens)
+		return slices.Equal(gens, []uint64{0, 1, 2})
+	})
+	for _, c := range []*custodianHost{first, r.custodians[2]} {
+		keys := keysOfShares(t, c)
+		waitFor(t, 60*time.Second, fmt.Sprintf("%s to destroy the keys of its old shares of generations 1 and 2", c.kid), func() bool {
+			gone := replacedKeys(t, c)
+			for _, g := range []uint64{1, 2} {
+				if !slices.Contains(gone[keys[g]], g) {
+					return false
+				}
+			}
+			return true
+		})
+	}
+
+	// The hosts stop on SIGTERM, and every log verifies.
+	for _, p := range append([]*proc{procs[2]}, runs...) {
+		if _, killed := p.stop(); killed {
+			t.Fatalf("%s ignored SIGTERM", p.name)
+		}
+		if code := exitCode(p); code != 0 {
+			t.Fatalf("%s exited %d on SIGTERM, want 0\n%s", p.name, code, p.log.String())
+		}
+	}
+	for _, c := range append(append([]*custodianHost{}, r.custodians...), r.reserve...) {
+		if ok, _ := c.auditVerify(t); !ok {
+			t.Fatalf("%s's audit log does not verify", c.kid)
+		}
+	}
+}

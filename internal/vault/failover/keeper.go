@@ -392,6 +392,10 @@ type Keeper struct {
 	// were read from: they are read again when that changes.
 	shown    []inForce
 	shownSum [32]byte
+	// setsMu is held to change sets and shown, and to read them from
+	// outside a pass (SetIn): the one is done by a pass alone, the other
+	// may be done beside one.
+	setsMu sync.RWMutex
 	// unknown are the re-dealings whose sets the sentinel has dealt to and
 	// this machine does not know, as it has said once of each (errNotKnown).
 	// unsure are the generations whose share the last pass could not hold to
@@ -569,7 +573,9 @@ func (k *Keeper) readShown() error {
 		}
 		shown = append(shown, inForce{custodians: set, verifiers: k.cfg.Machines.In(set), by: s.Redealing.ID(), from: s.Redealing.From})
 	}
+	k.setsMu.Lock()
 	k.shown, k.shownSum = shown, sum
+	k.setsMu.Unlock()
 	return nil
 }
 
@@ -690,7 +696,9 @@ func (k *Keeper) readBack(e audit_event.AuditEvent) error {
 			if len(verifiers) != len(set) {
 				return fmt.Errorf("failover: audit event %s has a re-dealing stand for this machine, and its keeper was given no verifier for the TEE of every machine of the set it deals to", e.EventID)
 			}
+			k.setsMu.Lock()
 			k.sets = append(k.sets, inForce{custodians: set, verifiers: verifiers, by: p.Redealing, from: p.From})
+			k.setsMu.Unlock()
 		}
 		for _, g := range p.Generations {
 			k.redealt[g.KeyID] = redealtShare{generation: g.Generation, sharing: g.NewSharing, redealing: p.Redealing}
@@ -1344,6 +1352,8 @@ func (k *Keeper) take(rec sentinel.SealRecord) (string, error) {
 // came in. The policy's own set is verified with what the keeper was given
 // for it (KeeperConfig.Verifiers).
 func (k *Keeper) setBy(by string) (inForce, bool) {
+	k.setsMu.RLock()
+	defer k.setsMu.RUnlock()
 	if by == "" || k.inherited[by] {
 		set := k.sets[0]
 		set.verifiers = k.cfg.Verifiers
@@ -2245,7 +2255,8 @@ func (k *Keeper) ReadOn(events []audit_event.AuditEvent) error {
 // re-dealing left in force, by the re-dealing's ID — the policy's own for
 // none —, with the verifiers of its machines' TEEs: what a failover holds a
 // generation's record to, as the record names it (sentinel.Custody.InForce).
-// False when this machine does not know that set yet.
+// False when this machine does not know that set yet. It may be asked
+// beside a pass: what it says is what the keeper had read when asked.
 func (k *Keeper) SetIn(redealing string) ([]Custodian, CustodianVerifiers, bool) {
 	set, known := k.setBy(redealing)
 	return set.custodians, set.verifiers, known

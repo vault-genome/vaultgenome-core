@@ -1277,8 +1277,12 @@ published work this record names where it uses it.
     standby's sentinel, which the record names itself; carries the report
     of the standby's chip at a measurement the policy pins for that
     sentinel; names the restored bundle as its parent; and deals the key
-    to the policy's custodians at the policy's threshold, each share to a
-    key that is its custodian's. The models of part seven are of these
+    to the set of custodians in force at the policy's threshold — the
+    policy's own, or the set a re-dealing left (decision 8) —, each share
+    to a key that is its machine's. The custodian holds that dealing to
+    the set the record names as its own lineage holds that set, as it
+    holds a record of the primary's when it releases from it; a set it
+    does not know yet is waited for. The models of part seven are of these
     checks, each with the alternative that drops it. The record does not
     wait for the custodian's own share. A custodian that had not yet
     answered the new sentinel is dealt that generation's share at its
@@ -1337,14 +1341,17 @@ published work this record names where it uses it.
     custodian addresses a word to that sentinel only after a restore it
     confirmed. The custodian holds the record as the others did — the
     key the policy names for the standby's sentinel, the report of the
-    standby's chip, the dealing to the policy's custodians. It holds the
+    standby's chip, the dealing to the set the record names. It holds the
     record's parent to a generation of the primary's chain whose record
     it holds in its own copy of the outbox, under the primary's chip
     when the policy pins it. And it holds the words: of no fewer
-    custodians than the threshold, each the word of the custodian the
-    policy names in that place — its signing key, its chip — given under
-    this policy and no other, addressed to the standby's sentinel, and
-    offering the key the record deals that custodian's share to. Then it
+    machines than the threshold, each the word of the machine in that
+    place of the set the record was dealt to — its signing key, its chip
+    — given under this policy and no other, addressed to the standby's
+    sentinel, and offering the key the record deals that machine's share
+    to. So a machine that came into the set by a replacement before the
+    failover, and released its share in it, counts for a follower as the
+    custodian it replaced would have. Then it
     records the chain, once, with the custodians whose words it went by
     in place of a decision of its own (`CHAIN_CONTINUED` with
     `followed_by`); a decision of its own that is open is closed on the

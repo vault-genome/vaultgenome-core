@@ -1144,6 +1144,18 @@ func (e *Executor) setIn(by string) ([]Custodian, CustodianVerifiers, bool) {
 	return nil, nil, false
 }
 
+// setsNow is setIn once this custodian's keeper has read its log as it is
+// now: what a record of the chain the standby continues is held to, as a
+// record of the primary's is when a release is made from it.
+func (e *Executor) setsNow() (SetResolver, error) {
+	if e.cfg.Held != nil {
+		if err := e.cfg.Held.ReadOn(e.cfg.Events()); err != nil {
+			return nil, fmt.Errorf("failover: what this custodian holds, as its log has it now: %w", err)
+		}
+	}
+	return e.setIn, nil
+}
+
 // shareMaterial is a share of a genome key as a token carries it, with the
 // commitments of its sharing.
 func shareMaterial(keyID string, share keyshare.Share, of keyshare.Commitments) kms.KeyMaterial {

@@ -242,6 +242,19 @@ func (t *tending) leave() {
 	t.left = true
 }
 
+// setIn is the set of custodians a re-dealing left in force for this
+// machine, by the re-dealing's ID, as the keeper that tends knows it: what
+// a record of the chain the standby continues is held to when this host
+// looks for that chain, to record it or to follow it (failover.SetResolver)
+// — the policy's own for none, and the policy's own alone before any
+// keeper.
+func (h *custodianHost) setIn(by string) ([]failover.Custodian, failover.CustodianVerifiers, bool) {
+	if t := h.tendingNow(); t != nil {
+		return t.keeper.SetIn(by)
+	}
+	return failover.OwnSet(h.pol, h.keys.Verifiers)(by)
+}
+
 // tendingNow is the tending whose word is answered with.
 func (h *custodianHost) tendingNow() *tending {
 	h.mu.Lock()

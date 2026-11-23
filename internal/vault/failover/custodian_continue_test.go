@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -209,7 +210,7 @@ func TestCustodians_EachRecordsTheChainTheStandbyContinues(t *testing.T) {
 	q.goesOn(side, restored, filepath.Join(q.outbox, reports[1].Genome.Bundle), words)
 	for _, i := range []int{1, 3} {
 		wordTaken(t, side, i, keepers[i])
-		c, rejected, err := FindCustodianContinuation(side.outbox, q.pol, released[i], q.verifiers, side.verifier)
+		c, rejected, err := FindCustodianContinuation(side.outbox, q.pol, released[i], OwnSet(q.pol, q.verifiers), side.verifier)
 		must(t, err)
 		if c != nil || rejected != nil {
 			t.Fatalf("custodian %d: the restored state continued the chain: %+v %+v", i, c, rejected)
@@ -230,10 +231,25 @@ func TestCustodians_EachRecordsTheChainTheStandbyContinues(t *testing.T) {
 
 	for _, i := range []int{1, 3} {
 		c := q.custodians[i-1]
-		got, rejected, err := FindCustodianContinuation(side.outbox, q.pol, released[i], q.verifiers, side.verifier)
+		got, rejected, err := FindCustodianContinuation(side.outbox, q.pol, released[i], OwnSet(q.pol, q.verifiers), side.verifier)
 		must(t, err)
 		if got == nil || rejected != nil || got.Record.Generation != 2 || got.Record.BundleSHA256 != rec.BundleSHA256 || !got.Measurement.Equal(side.chip.Measurement()) {
 			t.Fatalf("custodian %d: continuation %+v, set aside %+v", i, got, rejected)
+		}
+		// The record is held to the set it names, as the custodian's lineage
+		// holds that set. One that knows no such set yet waits for it: the
+		// record is neither taken nor set aside. One that holds another set
+		// there finds the dealing not that set's.
+		unknown := func(string) ([]Custodian, CustodianVerifiers, bool) { return nil, nil, false }
+		if c, rejected, err := FindCustodianContinuation(side.outbox, q.pol, released[i], unknown, side.verifier); err != nil || c != nil || rejected != nil {
+			t.Fatalf("custodian %d, the set unknown: %+v, set aside %+v, %v", i, c, rejected, err)
+		}
+		swapped := slices.Clone(q.pol.Custody.Custodians)
+		swapped[0], swapped[2] = swapped[2], swapped[0]
+		swapped[0].Index, swapped[2].Index = 1, 3
+		other := func(string) ([]Custodian, CustodianVerifiers, bool) { return swapped, q.verifiers, true }
+		if c, rejected, err := FindCustodianContinuation(side.outbox, q.pol, released[i], other, side.verifier); err != nil || c != nil || rejected == nil {
+			t.Fatalf("custodian %d, another set in the record's name: %+v, set aside %+v, %v", i, c, rejected, err)
 		}
 		cr, err := exs[i].RecordContinuation(*got, released[i])
 		must(t, err)
@@ -331,7 +347,7 @@ func TestCustodians_WhatDoesNotContinueTheChain(t *testing.T) {
 
 	find := func(outbox string, p Policy, rel Released, verifier tee.Verifier) (*Continuation, *sentinel.Rejected) {
 		t.Helper()
-		c, rejected, err := FindCustodianContinuation(outbox, p, rel, q.verifiers, verifier)
+		c, rejected, err := FindCustodianContinuation(outbox, p, rel, OwnSet(p, q.verifiers), verifier)
 		must(t, err)
 		return c, rejected
 	}
@@ -371,13 +387,13 @@ func TestCustodians_WhatDoesNotContinueTheChain(t *testing.T) {
 	// A policy that names no standby sentinel has no chain to look for.
 	one := q.pol
 	one.Standby.Sentinel = nil
-	if _, _, err := FindCustodianContinuation(side.outbox, one, released[1], q.verifiers, side.verifier); err == nil || !strings.Contains(err.Error(), "names no standby sentinel") {
+	if _, _, err := FindCustodianContinuation(side.outbox, one, released[1], OwnSet(one, q.verifiers), side.verifier); err == nil || !strings.Contains(err.Error(), "names no standby sentinel") {
 		t.Fatalf("no standby sentinel: %v", err)
 	}
 	// And one authority's policy is not a custodian's to read by.
 	single := q.pol
 	single.Custody = nil
-	if _, _, err := FindCustodianContinuation(side.outbox, single, released[1], q.verifiers, side.verifier); err == nil || !strings.Contains(err.Error(), "names no custodians") {
+	if _, _, err := FindCustodianContinuation(side.outbox, single, released[1], OwnSet(single, q.verifiers), side.verifier); err == nil || !strings.Contains(err.Error(), "names no custodians") {
 		t.Fatalf("no custodians: %v", err)
 	}
 }
