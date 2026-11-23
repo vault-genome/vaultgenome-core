@@ -508,7 +508,7 @@ func TestDeal_WhoDealsAndWhen(t *testing.T) {
 	// none of its own: nothing of it is dealt, nothing of it is left for
 	// later, and the other generation is dealt.
 	left := p[2].copy()
-	left.dealtTo = map[string]string{x.kids[1]: x.r.ID()}
+	left.dealtTo = map[string][]statement.Seat{x.kids[1]: x.r.To}
 	ours, err := left.member().Deal(bids, x.kids)
 	require.NoError(t, err)
 	require.Len(t, ours, 1)
@@ -522,21 +522,27 @@ func TestDeal_WhoDealsAndWhen(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, none)
 	require.Len(t, left.said(kept.Dealing), 2, "the opening, and the dealing of the generation of its own")
-	// A generation the sentinel dealt to another set — by another re-dealing
-	// — is not the set this one deals to: what the rules have of it goes.
-	elsewhere := p[2].copy()
-	elsewhere.dealtTo = map[string]string{x.kids[1]: strings.Repeat("7", 64)}
-	both, err := elsewhere.member().Deal(bids, x.kids)
-	require.NoError(t, err)
-	var generations []string
-	for _, raw := range both {
-		d, err := statement.ReadDealing(raw)
-		require.NoError(t, err)
-		for _, g := range d.Generations {
-			generations = append(generations, g.KeyID)
+	// A generation the sentinel dealt to another set is not the set this one
+	// deals to, whatever it has in common with it: what the rules have of it
+	// goes. So of the set this re-dealing deals anew, and of a set with the
+	// same machine in every place but the last.
+	unlike := slices.Clone(x.r.To)
+	unlike[len(unlike)-1].ID = "another machine"
+	for what, other := range map[string][]statement.Seat{"the set this re-dealing deals anew": x.r.From, "a set unlike it in its last place": unlike} {
+		elsewhere := p[2].copy()
+		elsewhere.dealtTo = map[string][]statement.Seat{x.kids[1]: other}
+		both, err := elsewhere.member().Deal(bids, x.kids)
+		require.NoError(t, err, what)
+		var generations []string
+		for _, raw := range both {
+			d, err := statement.ReadDealing(raw)
+			require.NoError(t, err)
+			for _, g := range d.Generations {
+				generations = append(generations, g.KeyID)
+			}
 		}
+		require.Equal(t, x.kids, generations, what)
 	}
-	require.Equal(t, x.kids, generations)
 	// And so with a share that is none of the sharing dealt anew: it is said
 	// each time, the other generation is dealt, and nothing is held against
 	// anybody.

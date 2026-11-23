@@ -1035,7 +1035,7 @@ func TestMember_ADealingIsHeldToItsDealersOpening(t *testing.T) {
 		return func(keyID string) (Sealed, bool) {
 			s, ok := sealedOf(x.sharing)(keyID)
 			if keyID == x.kids[1] {
-				s.InForce = x.r.ID()
+				s.To = x.r.To
 			}
 			return s, ok
 		}

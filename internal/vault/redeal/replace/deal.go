@@ -446,7 +446,7 @@ func (m Member) Deal(bids []Bid, keyIDs []string) ([][]byte, error) {
 		// A generation the sentinel dealt to the set this re-dealing deals to
 		// is none of its own (replaces.go): nothing is dealt of it, and no
 		// offer is asked for it.
-		if s, held := m.Sharing(keyID); held && s.InForce == m.Redealing.ID() {
+		if s, held := m.Sharing(keyID); held && s.dealtTo(m.Redealing.To) {
 			continue
 		}
 		todo = append(todo, named{n, keyID})

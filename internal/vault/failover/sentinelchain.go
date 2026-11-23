@@ -11,6 +11,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/replace"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
 )
 
 // chainSource is where a sentinel's chain is read, and what it is held
@@ -122,11 +123,16 @@ func (c *sentinelChain) read(src chainSource) (sentinelRead, bool, error) {
 }
 
 // sealed is what the sentinel's record of a generation says of its sharing,
-// as the last read trusted it.
+// as the last read trusted it: its commitments, and the set it dealt it to,
+// the machine in each place.
 func (c *sentinelChain) sealed(keyID string) (replace.Sealed, bool) {
 	for _, rec := range c.trusted {
 		if rec.KeyID == keyID {
-			return replace.Sealed{Commitments: rec.Custody.Commitments, InForce: rec.Custody.InForce}, true
+			to := make([]statement.Seat, len(rec.Custody.Custodians))
+			for i, m := range rec.Custody.Custodians {
+				to[i] = statement.Seat{Place: m.Index, ID: m.Custodian}
+			}
+			return replace.Sealed{Commitments: rec.Custody.Commitments, To: to}, true
 		}
 	}
 	return replace.Sealed{}, false

@@ -52,10 +52,14 @@ import (
 // by, and nobody is at fault.
 //
 // And a re-dealing deals nothing of a generation the sentinel dealt to the
-// set it deals to. The sentinel's record says which set it dealt each
-// generation to (sentinel.Custody.InForce): the one the policy names, or
-// the one a re-dealing left, by that re-dealing's ID. A generation dealt to
-// the set this re-dealing leaves is that set's already — every member
+// set it deals to. The sentinel's record names the set it dealt each
+// generation to, the machine in each place (sentinel.Custody.Custodians):
+// the one a policy names, or the one a re-dealing left. It is that set
+// whatever the policy of its reader, and whatever re-dealing the set came
+// by: under the operator's next policy, which names the set a re-dealing
+// of the policy before left and goes on with that re-dealing, the sentinel
+// deals to that set as the next policy's own. A generation dealt to the
+// set this re-dealing leaves is that set's already — every member
 // holds its share of the sentinel's sharing, the machine that came in
 // among them —, and to deal it anew would only put another sharing in
 // place of the one the record names. So a dealer deals nothing of it, and
@@ -67,14 +71,18 @@ import (
 
 // Sealed is what a re-dealing reads of the sentinel's record of a
 // generation: the commitments of the sharing the sentinel dealt, and the
-// set it dealt it to — by the ID of the re-dealing that set came to be in
-// force by, none for the custodians the policy names. A dealer leaves a
-// generation dealt to the set its re-dealing deals to out of what it deals
-// (Deal), and a member finds the dealer of one wrong (Dealt).
+// set it dealt it to, each machine in its place, as the record names it.
+// A dealer leaves a generation dealt to the set its re-dealing deals to
+// out of what it deals (Deal), a member finds the dealer of one wrong
+// (Dealt), and nothing waits for it (Waiting).
 type Sealed struct {
 	Commitments keyshare.Commitments
-	InForce     string
+	To          []statement.Seat
 }
+
+// dealtTo says whether the sentinel dealt the generation to the set of
+// custodians given, each machine in its place.
+func (s Sealed) dealtTo(set []statement.Seat) bool { return slices.Equal(s.To, set) }
 
 // opened is the opening of a dealer as this machine keeps it.
 type opened struct {

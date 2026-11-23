@@ -102,7 +102,7 @@ func (m Member) Waiting(keyIDs []string) (Waiting, error) {
 			continue
 		}
 		if m.Sharing != nil {
-			if s, held := m.Sharing(keyID); held && s.InForce == m.Redealing.ID() {
+			if s, held := m.Sharing(keyID); held && s.dealtTo(m.Redealing.To) {
 				continue
 			}
 		}

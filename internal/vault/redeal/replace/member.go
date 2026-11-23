@@ -319,7 +319,7 @@ func (m Member) Dealt(raw []byte) (Outcome, error) {
 	// record show the dealer wrong by themselves, whatever else it says.
 	if m.Sharing != nil {
 		for _, g := range d.Generations {
-			if s, held := m.Sharing(g.KeyID); held && s.InForce == m.Redealing.ID() {
+			if s, held := m.Sharing(g.KeyID); held && s.dealtTo(m.Redealing.To) {
 				out.Fault = fmt.Errorf("replace: %s deals %s anew in a re-dealing to the set the sentinel dealt it to, which holds it already", m.Redealing.To[place-1].ID, g.KeyID)
 				return out, m.fault(out, raw, nil)
 			}

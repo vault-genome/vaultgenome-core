@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
 )
 
 // What of a re-dealing keeps the generations a member holds from coming in
@@ -68,7 +70,7 @@ func TestWaiting_OnTheAcceptancesOfAMemberThatTakesNoPart(t *testing.T) {
 
 	// A generation the sentinel dealt to the set the re-dealing deals to is
 	// none it deals anew.
-	p[2].dealtTo = map[string]string{x.kids[1]: x.r.ID()}
+	p[2].dealtTo = map[string][]statement.Seat{x.kids[1]: x.r.To}
 	w, err = p[2].member().Waiting(x.kids)
 	require.NoError(t, err)
 	require.Equal(t, want[:1], w.Generations)

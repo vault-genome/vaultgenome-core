@@ -55,8 +55,8 @@ func TestKeeper_GivesItsShareOfTheSharingInForce(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if s, ok := of.Sealed(gen1.KeyID); !ok || s.Commitments.ID() != gen1.Custody.Commitments.ID() || s.InForce != gen1.Custody.InForce {
-			t.Fatalf("%s: the sharing the sentinel dealt of generation 1: %v", name, ok)
+		if s, ok := of.Sealed(gen1.KeyID); !ok || s.Commitments.ID() != gen1.Custody.Commitments.ID() || !slices.Equal(s.To, setOf(gen1)) || !slices.Equal(s.To, r.pol.Set()) {
+			t.Fatalf("%s: the sharing the sentinel dealt of generation 1, and the set it dealt it to: %v, %+v", name, ok, s.To)
 		}
 		if _, ok := of.Sealed("genome-000000000009-g9-000000000000"); ok {
 			t.Fatalf("%s: the sharing of a generation it has no record of", name)
@@ -90,7 +90,7 @@ func TestKeeper_GivesItsShareOfTheSharingInForce(t *testing.T) {
 		t.Fatalf("the generations custodian two holds after the re-dealing: %v, %v", held, err)
 	}
 	// What the sentinel dealt of it is what it was.
-	if s, ok := k.Sealed(gen0.KeyID); !ok || s.Commitments.ID() != gen0.Custody.Commitments.ID() || s.InForce != gen0.Custody.InForce {
+	if s, ok := k.Sealed(gen0.KeyID); !ok || s.Commitments.ID() != gen0.Custody.Commitments.ID() || !slices.Equal(s.To, setOf(gen0)) {
 		t.Fatalf("the sharing the sentinel dealt of generation 0, after the re-dealing: %v", ok)
 	}
 	// What it holds by sharings that re-dealings made is generation 0, by
@@ -162,3 +162,13 @@ func TestKeeper_GivesItsShareOfTheSharingInForce(t *testing.T) {
 
 // second is the error of a call that returns a share and its commitments.
 func second(_ keyshare.Share, _ keyshare.Commitments, err error) error { return err }
+
+// setOf is the set a record names its shares dealt to, the machine in each
+// place.
+func setOf(rec sentinel.SealRecord) []statement.Seat {
+	out := make([]statement.Seat, len(rec.Custody.Custodians))
+	for i, m := range rec.Custody.Custodians {
+		out[i] = statement.Seat{Place: m.Index, ID: m.Custodian}
+	}
+	return out
+}
