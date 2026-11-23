@@ -76,14 +76,17 @@ func TestKeeper_WhatItIsNotStartedOn(t *testing.T) {
 		"a keeper of the standby's chain without the stop list": {func(c *KeeperConfig) {
 			c.Continued, c.Standby, c.StandbyVerifier, c.Stop = true, nil, nil, nil
 		}, "the stop list required"},
-		"a negative pace":     {func(c *KeeperConfig) { c.AskStandbyEvery = -time.Second }, "the time between two questions to the standby must not be negative"},
-		"a policy of one":     {func(c *KeeperConfig) { c.Policy = oneAuthority }, "names no custodians"},
-		"a pinned primary":    {func(c *KeeperConfig) { c.Policy = pinned }, "the policy pins the primary's simulated TEE, and no verifier for it was given"},
-		"no custodian":        {func(c *KeeperConfig) { c.Keys = q.store(strangerHost) }, "this authority's escrow key"},
-		"another's key ID":    {func(c *KeeperConfig) { c.SigningKeyID = "custodian-3" }, `this authority signs under "custodian-3"`},
-		"another signing key": {func(c *KeeperConfig) { c.SigningKey = otherKey }, "another signing key for custodian-2"},
-		"another suite's key": {func(c *KeeperConfig) { c.SigningKey.Suite = crypto.SuiteECDSAP384SHA384 }, "another signing key for custodian-2"},
-		"no verifier for it":  {func(c *KeeperConfig) { c.Verifiers = CustodianVerifiers{1: q.verifiers[1]} }, "no verifier for the TEE of custodian 2"},
+		// One keeper tends one chain: the primary's, closed or not, or the
+		// standby's.
+		"a closed chain and the standby's at once": {func(c *KeeperConfig) { c.Closed, c.Continued = true, true }, "and not both"},
+		"a negative pace":                          {func(c *KeeperConfig) { c.AskStandbyEvery = -time.Second }, "the time between two questions to the standby must not be negative"},
+		"a policy of one":                          {func(c *KeeperConfig) { c.Policy = oneAuthority }, "names no custodians"},
+		"a pinned primary":                         {func(c *KeeperConfig) { c.Policy = pinned }, "the policy pins the primary's simulated TEE, and no verifier for it was given"},
+		"no custodian":                             {func(c *KeeperConfig) { c.Keys = q.store(strangerHost) }, "this authority's escrow key"},
+		"another's key ID":                         {func(c *KeeperConfig) { c.SigningKeyID = "custodian-3" }, `this authority signs under "custodian-3"`},
+		"another signing key":                      {func(c *KeeperConfig) { c.SigningKey = otherKey }, "another signing key for custodian-2"},
+		"another suite's key":                      {func(c *KeeperConfig) { c.SigningKey.Suite = crypto.SuiteECDSAP384SHA384 }, "another signing key for custodian-2"},
+		"no verifier for it":                       {func(c *KeeperConfig) { c.Verifiers = CustodianVerifiers{1: q.verifiers[1]} }, "no verifier for the TEE of custodian 2"},
 		// A keeper of the re-dealings of its set says in its word the set it
 		// can show: what it can show is given with them.
 		"re-dealings, and not what it can show of them": {func(c *KeeperConfig) { c.Machines, c.Shows = MachineVerifiers{}, nil }, "Shows required with Machines"},

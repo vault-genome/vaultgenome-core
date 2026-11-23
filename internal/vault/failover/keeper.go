@@ -177,6 +177,18 @@ type KeeperConfig struct {
 	// does (replaced): that rests on no standby's word. Its first word to
 	// the standby's sentinel offers a key no word offered before.
 	Continued bool
+	// Closed makes this the keeper of the primary's chain once this policy's
+	// failover is carried out and its restore confirmed, or followed: the
+	// chain is closed there — what the primary's sentinel deals after the
+	// failover is no generation of the chain the standby continues — and
+	// what the custodian holds of it is kept beside the standby's chain,
+	// which a keeper of its own tends (Continued). A closed keeper takes no
+	// share and gives the sentinel no word. It destroys what a keeper of the
+	// primary's chain destroys, as it does: a key on the policy's count, on
+	// the standby's word, and the key of a share a re-dealing replaced, whose
+	// run is over since the chain is closed. Its generations are dealt when
+	// the custodian's set is dealt anew (Held, Holdings, ShareOf, Sealed).
+	Closed bool
 	// Acts runs whatever changes this custodian's log, its keys or its
 	// word: one such thing at a time, and none once the custodian has
 	// left its shares for a failover — then it returns an error and act
@@ -435,6 +447,8 @@ func NewKeeper(cfg KeeperConfig) (*Keeper, error) {
 	switch {
 	case cfg.Outbox == "" || cfg.Keys == nil || cfg.Sign == nil || cfg.Chip == nil || cfg.ChipKind == "" || cfg.Clock == nil || cfg.Journal == nil:
 		return nil, errors.New("failover: a custodian's outbox, keys, signing key, TEE, clock and audit log required")
+	case cfg.Closed && cfg.Continued:
+		return nil, errors.New("failover: a keeper tends the primary's chain, closed or not, or the chain the standby continues, and not both")
 	case cfg.Stop == nil:
 		return nil, errors.New("failover: a custodian destroys a key only while the operator's stop does not stand: the stop list required")
 	case !cfg.Continued && (cfg.Standby == nil || cfg.StandbyVerifier == nil):
@@ -779,7 +793,14 @@ func (k *Keeper) Tend(ctx context.Context) error {
 	// unsure are the generations of this pass whose share this custodian
 	// could not hold to its record, and why: said when the reason changes.
 	unsure := map[string]string{}
-	for _, rec := range trusted {
+	takes := trusted
+	if k.cfg.Closed {
+		// The chain is closed: what its sentinel deals after this policy's
+		// failover is no generation of the chain the standby continues, and
+		// nothing of it is taken — nor found at fault.
+		takes = nil
+	}
+	for _, rec := range takes {
 		if rec.Generation < from {
 			continue
 		}
@@ -879,6 +900,11 @@ func (k *Keeper) Tend(ctx context.Context) error {
 	}
 	if err := k.record(destructions); err != nil {
 		return err
+	}
+	if k.cfg.Closed {
+		// No word goes to the sentinel of a closed chain: the custodian's word
+		// is addressed to the standby's, by the keeper of its chain.
+		return nil
 	}
 	return k.acts(func() error { return k.say(trusted, from) })
 }
@@ -1719,10 +1745,12 @@ func (k *Keeper) grounds(opens map[uint64]ids.KeyID) ([]replacedGround, string) 
 // generation in it deals to a later key of this custodian's, or when the
 // sentinel's heartbeat names a word of this custodian's that offers a later
 // key and the copy holds the chain up to the heartbeat's last link — every
-// generation sealed before that word was taken is in it then. Both ends are
-// read from records that are the sentinel's as a failover would hold them,
-// and the chain between them has no gap. A copy that records were taken out
-// of shows less, and the key stays.
+// generation sealed before that word was taken is in it then. Of a closed
+// chain (Closed) the run of every key is over: nothing its sentinel deals is
+// taken any more, or opened by anyone. Both ends are read from records that
+// are the sentinel's as a failover would hold them, and the chain between
+// them has no gap. A copy that records were taken out of shows less, and
+// the key stays.
 func (k *Keeper) whole(key sharekeys.Key, first uint64, trusted []sentinel.SealRecord, seq map[string]uint64) (string, bool) {
 	began := first == k.chainBegins && len(trusted) > 0 && trusted[0].Generation == k.chainBegins
 	over := ""
@@ -1738,6 +1766,12 @@ func (k *Keeper) whole(key sharekeys.Key, first uint64, trusted []sentinel.SealR
 	}
 	if over == "" && k.sentinelHolds != 0 && k.offers.seq > key.Seq && k.sentinelHolds >= k.offers.since {
 		over = fmt.Sprintf("the sentinel holds this custodian's word %d, which offers a later key", k.sentinelHolds)
+	}
+	if over == "" && k.cfg.Closed {
+		// What the sentinel of a closed chain deals from here on is no
+		// generation of the chain, and nobody opens it: what it dealt to any
+		// key is over.
+		over = "the chain of this sentinel is closed: the standby continues it, and this custodian takes nothing more of it"
 	}
 	return over, began && over != ""
 }
