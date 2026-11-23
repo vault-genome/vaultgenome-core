@@ -122,7 +122,101 @@ type custodianHost struct {
 type tending struct {
 	host   *custodianHost
 	keeper *failover.Keeper
+	// closed is, once this policy's failover is carried out, the keeper of
+	// the primary's chain it closed, beside the keeper of the standby's
+	// (tendStandby): what the custodian holds of that chain it holds still,
+	// and its set is dealt anew with it. Nil before, and on a host that never
+	// tended the primary's chain.
+	closed *failover.Keeper
 	left   bool // under host.floor
+}
+
+// keepers are the tending's keepers: the one whose word is answered with,
+// and the keeper of the closed chain beside it.
+func (t *tending) keepers() []*failover.Keeper {
+	if t.closed == nil {
+		return []*failover.Keeper{t.keeper}
+	}
+	return []*failover.Keeper{t.keeper, t.closed}
+}
+
+// tend is a pass of every keeper of the tending, one after the other.
+func (t *tending) tend(ctx context.Context) error {
+	var errs []error
+	for _, k := range t.keepers() {
+		errs = append(errs, k.Tend(ctx))
+	}
+	return errors.Join(errs...)
+}
+
+// changed tells every keeper of the tending that something was put on the
+// custodian's log beside it (failover.Keeper.Changed).
+func (t *tending) changed() {
+	for _, k := range t.keepers() {
+		k.Changed()
+	}
+}
+
+// held is what a round deals: the genome keys every keeper of the tending
+// holds, each once — the keeper of the standby's chain's, then the closed
+// chain's.
+func (t *tending) held() ([]string, error) {
+	var out []string
+	for _, k := range t.keepers() {
+		ids, err := k.Held()
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range ids {
+			if !slices.Contains(out, id) {
+				out = append(out, id)
+			}
+		}
+	}
+	return out, nil
+}
+
+// holdings is what this machine's opening names: the sharings every keeper
+// of the tending holds a checked share of, each once.
+func (t *tending) holdings() ([]statement.Holding, error) {
+	var out []statement.Holding
+	for _, k := range t.keepers() {
+		hs, err := k.Holdings()
+		if err != nil {
+			return nil, err
+		}
+		for _, h := range hs {
+			if !slices.ContainsFunc(out, func(o statement.Holding) bool { return o.KeyID == h.KeyID && o.Sharing == h.Sharing }) {
+				out = append(out, h)
+			}
+		}
+	}
+	return out, nil
+}
+
+// shareOf is this machine's share of a generation in one of its sharings,
+// from whichever keeper of the tending holds it.
+func (t *tending) shareOf(keyID, sharing string) (keyshare.Share, error) {
+	var errs []error
+	for _, k := range t.keepers() {
+		sh, err := k.ShareOf(keyID, sharing)
+		if err == nil {
+			return sh, nil
+		}
+		errs = append(errs, err)
+	}
+	return keyshare.Share{}, errors.Join(errs...)
+}
+
+// sealed is what the sentinel's record of a generation says of its sharing,
+// from whichever keeper of the tending holds the record.
+func (t *tending) sealed(keyID string) (replace.Sealed, bool) {
+	for _, k := range t.keepers() {
+		if s, ok := k.Sealed(keyID); ok {
+			return s, true
+		}
+	}
+	return replace.Sealed{}, false
 }
 
 // errLeft is what a keeper is told once this custodian has left the
@@ -280,7 +374,7 @@ func (h *custodianHost) comeIn(ctx context.Context, outbox string, primary tee.V
 			}
 		}
 		if t := h.tendingNow(); t != nil {
-			err = errors.Join(err, t.keeper.Tend(ctx), h.rounds(ctx, t))
+			err = errors.Join(err, t.tend(ctx), h.rounds(ctx, t))
 			if _, standing := t.keeper.Lineage(); len(standing) > 0 {
 				h.logger.Info("a re-dealing stands for this machine of the reserve: it is a custodian", slog.Uint64("place", uint64(h.place)), slog.String("redealing", standing[0]))
 				return nil
@@ -356,9 +450,11 @@ func (h *custodianHost) openRedealings() error {
 // redeal makes this machine, under a policy that names a reserve, a member
 // of the re-dealings of its set (ADR 0042, decision 8): what it says there
 // is under the key the policy names for it and its chip's report, what it
-// holds is what the keeper of the primary's chain says, and what it keeps
-// is in crosscloud.custody.redealings_dir. It answers the others at its
-// listener. Nothing under a policy without a reserve.
+// holds is what its keepers say — the keeper of the primary's chain, and
+// after this policy's failover the keeper of the standby's with the
+// primary's, closed, beside it —, and what it keeps is in
+// crosscloud.custody.redealings_dir. It answers the others at its listener.
+// Nothing under a policy without a reserve.
 func (h *custodianHost) redeal() error {
 	if h.kept == nil || len(h.pol.Custody.Reserve) == 0 {
 		return nil
@@ -366,37 +462,33 @@ func (h *custodianHost) redeal() error {
 	kc := h.keeperConfig()
 	// A machine of the reserve that no re-dealing has asked in yet has no
 	// keeper: it holds nothing, its set is the policy's, and nothing stands
-	// for it.
-	keeper := func() *failover.Keeper {
-		if t := h.tendingNow(); t != nil {
-			return t.keeper
-		}
-		return nil
-	}
+	// for it. After this policy's failover what it holds is what the keeper
+	// of the standby's chain and the keeper of the primary's, closed, hold
+	// together; its lineage is its log's, which both read alike.
 	rs, err := failover.NewReplacements(failover.Replacing{
 		Policy: h.pol, Machines: h.machines, SigningKeyID: kc.SigningKeyID, SigningKey: kc.SigningKey, Sign: kc.Sign,
 		Chip: kc.Chip, ChipKind: kc.ChipKind, Store: h.kept,
 		Holds: func() ([]statement.Holding, error) {
-			if k := keeper(); k != nil {
-				return k.Holdings()
+			if t := h.tendingNow(); t != nil {
+				return t.holdings()
 			}
 			return nil, nil
 		},
 		Share: func(keyID, sharing string) (keyshare.Share, error) {
-			if k := keeper(); k != nil {
-				return k.ShareOf(keyID, sharing)
+			if t := h.tendingNow(); t != nil {
+				return t.shareOf(keyID, sharing)
 			}
 			return keyshare.Share{}, errNoShareYet
 		},
 		Sealed: func(keyID string) (replace.Sealed, bool) {
-			if k := keeper(); k != nil {
-				return k.Sealed(keyID)
+			if t := h.tendingNow(); t != nil {
+				return t.sealed(keyID)
 			}
 			return replace.Sealed{}, false
 		},
 		Lineage: func() ([][]statement.Seat, []string) {
-			if k := keeper(); k != nil {
-				return k.Lineage()
+			if t := h.tendingNow(); t != nil {
+				return t.keeper.Lineage()
 			}
 			return nil, nil
 		},
@@ -515,10 +607,12 @@ func (h *custodianHost) rounds(ctx context.Context, t *tending) error {
 }
 
 // round is one round of this machine in a re-dealing, dealing the
-// generations its keeper holds; its keeper is told when the round put
-// something more in force for it.
+// generations its keepers hold — after a failover, those of the closed chain
+// beside the standby's (ADR 0042, decision 8: every share of every
+// generation); its keepers are told when the round put something more in
+// force for it.
 func (h *custodianHost) round(ctx context.Context, t *tending, r statement.Redealing) error {
-	held, err := t.keeper.Held()
+	held, err := t.held()
 	if err != nil {
 		return err
 	}
@@ -528,7 +622,7 @@ func (h *custodianHost) round(ctx context.Context, t *tending, r statement.Redea
 	}
 	if n := len(turned.Parcel.InForce); n != h.inForce[r.ID()] {
 		h.inForce[r.ID()] = n
-		t.keeper.Changed()
+		t.changed()
 	}
 	later := make([]string, len(turned.Later))
 	for i, err := range turned.Later {
@@ -834,7 +928,7 @@ func (h *custodianHost) tendPrimary(outbox string, primary tee.Verifier, askStan
 	kc.Outbox, kc.Primary = outbox, primary
 	kc.Standby, kc.StandbyVerifier, kc.AskStandbyEvery = transport, standby, askStandbyEvery
 	kc.Stop = operatorStops(h.cfg.CrossCloud.OperatorStop, sigPol)
-	if err := h.take(kc); err != nil {
+	if err := h.take(kc, nil); err != nil {
 		return err
 	}
 	h.mu.Lock()
@@ -884,6 +978,14 @@ func (h *custodianHost) lineage() ([]byte, error) {
 // policy's count; the key of a share a re-dealing replaced it destroys,
 // and nothing while the operator's stop list, read anew each time, stops
 // everything.
+//
+// Beside it the host keeps the primary's chain, closed (ADR 0042, decision
+// 11): what the custodian holds of it — the shares the policy's count has
+// it keep — it holds still, by a keeper made as tendPrimary last made one
+// and closed. Its set is dealt anew with those generations too, so that
+// once the new shares are in force the lost machine's share of them opens
+// nothing (decision 8). A host that never tended the primary's chain holds
+// nothing of it.
 func (h *custodianHost) tendStandby(standbyOutbox string, standbySentinel tee.Verifier) error {
 	sigPol, err := h.cfg.Crypto.SignaturePolicy()
 	if err != nil {
@@ -892,12 +994,21 @@ func (h *custodianHost) tendStandby(standbyOutbox string, standbySentinel tee.Ve
 	kc := h.keeperConfig()
 	kc.Continued, kc.Outbox, kc.Primary = true, standbyOutbox, standbySentinel
 	kc.Stop = operatorStops(h.cfg.CrossCloud.OperatorStop, sigPol)
-	return h.take(kc)
+	h.mu.Lock()
+	pc, tended := h.primary, h.tendsPrimary
+	h.mu.Unlock()
+	var closed *failover.KeeperConfig
+	if tended {
+		pc.Closed = true
+		closed = &pc
+	}
+	return h.take(kc, closed)
 }
 
 // take builds a keeper behind a gate of its own and makes it the one whose
-// word is answered with.
-func (h *custodianHost) take(kc failover.KeeperConfig) error {
+// word is answered with; and, when closed is given, the keeper of the closed
+// chain beside it, behind the same gate.
+func (h *custodianHost) take(kc failover.KeeperConfig, closed *failover.KeeperConfig) error {
 	t := &tending{host: h}
 	kc.Acts = t.acts
 	keeper, err := failover.NewKeeper(kc)
@@ -905,6 +1016,13 @@ func (h *custodianHost) take(kc failover.KeeperConfig) error {
 		return err
 	}
 	t.keeper = keeper
+	if closed != nil {
+		cc := *closed
+		cc.Acts = t.acts
+		if t.closed, err = failover.NewKeeper(cc); err != nil {
+			return fmt.Errorf("failover: the keeper of the primary's chain, closed: %w", err)
+		}
+	}
 	h.mu.Lock()
 	h.current = t
 	h.mu.Unlock()
@@ -1098,7 +1216,7 @@ func (h *custodianHost) tendBeside(ctx context.Context, poll time.Duration, logg
 func (h *custodianHost) tend(ctx context.Context, t *tending, poll time.Duration, logger *slog.Logger) {
 	trouble := ""
 	for {
-		err := errors.Join(t.keeper.Tend(ctx), h.rounds(ctx, t))
+		err := errors.Join(t.tend(ctx), h.rounds(ctx, t))
 		switch {
 		case ctx.Err() != nil:
 			return

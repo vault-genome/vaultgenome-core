@@ -144,6 +144,60 @@ func setChangesOf(t *testing.T, c *custodianHost) []setChanged {
 	return out
 }
 
+// keysOfShares is what a custodian's log says of the shares a sentinel dealt
+// it (KEY_SHARE_HELD): the key each generation's share was dealt to, of
+// whichever sentinel's chain. A generation named twice with two keys is a
+// log this test does not read.
+func keysOfShares(t *testing.T, c *custodianHost) map[uint64]string {
+	t.Helper()
+	out := map[uint64]string{}
+	for _, e := range c.auditEvents(t) {
+		if e.Kind != "KEY_SHARE_HELD" {
+			continue
+		}
+		var p struct {
+			Generation uint64 `json:"generation"`
+			EscrowKey  string `json:"escrow_key"`
+		}
+		if err := json.Unmarshal(e.Payload, &p); err != nil || p.EscrowKey == "" {
+			t.Fatalf("%s: KEY_SHARE_HELD: %v\n%s", c.kid, err, e.Payload)
+		}
+		if was, ok := out[p.Generation]; ok && was != p.EscrowKey {
+			t.Fatalf("%s's log has the share of generation %d dealt to %s and to %s", c.kid, p.Generation, was, p.EscrowKey)
+		}
+		out[p.Generation] = p.EscrowKey
+	}
+	return out
+}
+
+// replacedKeys is every key a custodian's log says it destroyed because
+// every share it opened was of a sharing a re-dealing replaced
+// (KEY_SHARE_DESTROYED with the replaced ground), with the generations of
+// those shares.
+func replacedKeys(t *testing.T, c *custodianHost) map[string][]uint64 {
+	t.Helper()
+	out := map[string][]uint64{}
+	for _, e := range c.auditEvents(t) {
+		if e.Kind != "KEY_SHARE_DESTROYED" {
+			continue
+		}
+		var p struct {
+			EscrowKey string `json:"escrow_key"`
+			Replaced  []struct {
+				Generation uint64 `json:"generation"`
+				Redealing  string `json:"redealing"`
+			} `json:"replaced"`
+		}
+		if err := json.Unmarshal(e.Payload, &p); err != nil {
+			t.Fatalf("%s: KEY_SHARE_DESTROYED: %v\n%s", c.kid, err, e.Payload)
+		}
+		for _, g := range p.Replaced {
+			out[p.EscrowKey] = append(out[p.EscrowKey], g.Generation)
+		}
+	}
+	return out
+}
+
 // recordInForce is the set a generation's seal record says it was dealt
 // to: the re-dealing by which it came to be, "" for the policy's own.
 func recordInForce(t *testing.T, outbox string, generation uint64) string {
@@ -165,11 +219,15 @@ func recordInForce(t *testing.T, outbox string, generation uint64) string {
 
 // startMachine starts `sagvd failover` on a machine of the policy — a
 // custodian or a machine of its reserve — as failover does on a
-// custodian.
+// custodian: with the standby's own outbox when the standby goes on by
+// itself.
 func (r *custodyRig) startMachine(t *testing.T, c *custodianHost, report string) *proc {
 	t.Helper()
 	args := []string{"failover", "-config", c.cfg, "-policy", r.policy,
 		"-outbox", c.outbox, "-poll", "200ms", "-ask-standby-every", askStandbyEvery.String(), "-report", report}
+	if r.goesOn != nil {
+		args = append(args, "-standby-outbox", r.goesOn.outbox)
+	}
 	return startProc(t, "sagvd failover ("+c.kid+")", bins.sagvd, args...)
 }
 
@@ -375,6 +433,238 @@ func TestLiveCustody_ALostCustodianIsReplacedByTheOthers(t *testing.T) {
 
 	// The hosts stop, and their logs say what each held of the others.
 	for _, p := range procs[1:] {
+		if _, killed := p.stop(); killed {
+			t.Fatalf("%s ignored SIGTERM", p.name)
+		}
+		if code := exitCode(p); code != 0 {
+			t.Fatalf("%s exited %d on SIGTERM, want 0\n%s", p.name, code, p.log.String())
+		}
+	}
+	want := map[*custodianHost][]string{r.custodians[1]: {"lost 1 silence", "heard 1 replaced"}, r.custodians[2]: {"lost 1 silence", "heard 1 replaced"}, spare: nil}
+	for c, said := range want {
+		if got := c.heldLostOn(t); !slices.Equal(got, said) {
+			t.Fatalf("%s's log says %v, want %v", c.kid, got, said)
+		}
+	}
+	for _, c := range append([]*custodianHost{r.custodians[0]}, set...) {
+		if ok, _ := c.auditVerify(t); !ok {
+			t.Fatalf("%s's audit log does not verify", c.kid)
+		}
+	}
+}
+
+// newestIn is the newest generation whose seal record the outbox holds, and
+// false when it holds none.
+func newestIn(t *testing.T, outbox string) (uint64, bool) {
+	t.Helper()
+	m, err := filepath.Glob(filepath.Join(outbox, "gen-*.seal.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var newest uint64
+	for _, p := range m {
+		var g uint64
+		if _, err := fmt.Sscanf(filepath.Base(p), "gen-%06d.seal.json", &g); err == nil && g >= newest {
+			newest = g
+		}
+	}
+	return newest, len(m) > 0
+}
+
+// The plan's acceptance, and the set made whole after it, on the release
+// binaries (stage 1, §5, acts 1–4; step 13's page, acts 1–5): the primary
+// and custodian 1 are lost at once. Custodians 2 and 3 each decide on the
+// primary's silence and release their shares; the standby restores the
+// last generation sealed, EXACT, and goes on by itself, its own sentinel
+// dealing what training produces there. With no person: the two that stay
+// hold custodian 1 lost on its silence, and the replacement they open
+// brings the machine of the reserve into place 1: it follows the chain the
+// standby continues (its report says so), and the generation the standby's
+// sentinel dealt before the replacement is put in force in one new sharing
+// by all three, with the primary's generations the two that stayed keep.
+// Each of the two destroys the keys of its old shares of all three
+// generations: the lost machine's share of them opens nothing with another.
+// The standby's sentinel deals to the set the replacement
+// left, and its next generation is held by all three, the machine that
+// came in among them. Every log verifies; the two that stayed held
+// custodian 1 lost and ended that as replaced; each host stops on SIGTERM.
+func TestLiveCustody_AfterTheFailoverTheSetIsMadeWholeAgain(t *testing.T) {
+	r := newCustodyRigWith(t, "5s", custodyRigOptions{goesOn: true, reserve: 1, lostAfter: "20s"})
+	own := r.goesOn
+	dir := t.TempDir()
+	reports := []string{filepath.Join(dir, "report-1.json"), filepath.Join(dir, "report-2.json"), filepath.Join(dir, "report-3.json")}
+	var procs []*proc
+	for i := 1; i <= 3; i++ {
+		procs = append(procs, r.failover(t, i, reports[i-1], ""))
+	}
+	spare := r.reserve[0]
+	spareRun := r.startMachine(t, spare, filepath.Join(dir, "report-reserve-1.json"))
+	waitFor(t, 30*time.Second, "the machine of the reserve armed as one", func() bool {
+		log := spareRun.log.String()
+		return strings.Contains(log, `"msg":"failover armed"`) && strings.Contains(log, "reserve-1 of the reserve")
+	})
+	primary := r.sentinel(t)
+	waitFor(t, 20*time.Second, "generation 0", func() bool { return r.records(t) >= 1 })
+	r.waitHeld(t, 0, 1, 2, 3)
+	if err := os.WriteFile(filepath.Join(r.state, "adapter", "adapter_model.safetensors"), []byte("lora weights, epoch 2"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 20*time.Second, "generation 1", func() bool { return r.records(t) >= 2 })
+	r.waitHeld(t, 1, 1, 2, 3)
+
+	// The primary and custodian 1 are lost at once.
+	primary.kill()
+	procs[0].kill()
+
+	// Custodians 2 and 3 each decide on the primary's silence and release;
+	// the standby restores generation 1, EXACT, and goes on.
+	var first [2]failoverReport
+	for n, i := range []int{2, 3} {
+		p := procs[i-1]
+		waitFor(t, 2*jobTimeout, fmt.Sprintf("custodian %d's report of the chain the standby continues", i), func() bool {
+			select {
+			case <-p.exited:
+				t.Fatalf("%s exited before the standby went on\n%s", p.name, p.log.String())
+			default:
+			}
+			var ok bool
+			first[n], ok = peekReport(reports[i-1])
+			return ok && first[n].Continued != nil
+		})
+		rep := first[n]
+		if rep.Status != "restored" || rep.Genome == nil || rep.Genome.Generation != 1 || rep.Restore == nil || rep.Restore.Gate == nil || rep.Restore.Gate.Level != "EXACT" ||
+			rep.Continued.Generation != 2 || rep.Continued.ParentGeneration != 1 {
+			t.Fatalf("%s: report %+v", p.name, rep)
+		}
+	}
+	// The standby's sentinel deals its first generation, 2, by the words of
+	// the two that answer it: each holds it in the sentinel's sharing.
+	var dealt2 string
+	waitFor(t, 30*time.Second, "custodians 2 and 3 to hold generation 2 by the standby's sentinel's sharing", func() bool {
+		dealt2 = ""
+		for _, c := range r.custodians[1:] {
+			w, ok := wordOf(c)
+			s := w.heldBy(2)
+			if !ok || s == "" || (dealt2 != "" && s != dealt2) {
+				return false
+			}
+			dealt2 = s
+		}
+		return true
+	})
+
+	// With no person: custodian 1 is held lost, and the machine of the
+	// reserve comes into place 1; the replacement stands for the three.
+	set := []*custodianHost{spare, r.custodians[1], r.custodians[2]}
+	var inForce string
+	waitFor(t, 120*time.Second, "the replacement to stand for the machine of the reserve and the two that stayed", func() bool {
+		inForce = ""
+		for k, c := range set {
+			w, ok := wordOf(c)
+			if !ok || w.Custodian != c.kid || w.Index != uint32(k+1) || w.InForce == "" || (inForce != "" && w.InForce != inForce) {
+				return false
+			}
+			inForce = w.InForce
+		}
+		return true
+	})
+	spare.index = 1
+	// The machine that came in follows the chain the standby continues, by
+	// the words of the two that stayed.
+	waitFor(t, 60*time.Second, "the machine of the reserve to follow the chain the standby continues", func() bool {
+		rep, ok := peekReport(filepath.Join(dir, "report-reserve-1.json"))
+		return ok && rep.Status == "followed" && rep.Continued != nil && rep.Continued.Generation == 2 && rep.Continued.ParentGeneration == 1
+	})
+	// Generation 2, dealt by the standby's sentinel before the replacement, is
+	// put in force by all three in one new sharing.
+	waitFor(t, 60*time.Second, "generation 2 in force in one new sharing for the three", func() bool {
+		anew := ""
+		for _, c := range set {
+			w, ok := wordOf(c)
+			s := w.heldBy(2)
+			if !ok || s == "" || s == dealt2 || (anew != "" && s != anew) {
+				return false
+			}
+			anew = s
+		}
+		return true
+	})
+
+	// The replacement dealt every generation the two that stayed hold: the
+	// primary's two, which they keep by the policy's count, and the
+	// standby's first. Each of the two destroys what opened its old shares
+	// of them — the keys of the primary's chain on the closing of that
+	// chain, the key of the standby's first generation once its sentinel
+	// deals elsewhere —, so that the lost machine's share of none of them
+	// opens anything with another (ADR 0042, decision 8).
+	for _, c := range set {
+		var gens []uint64
+		for _, sc := range setChangesOf(t, c) {
+			for _, g := range sc.Generations {
+				gens = append(gens, g.Generation)
+			}
+		}
+		slices.Sort(gens)
+		if !slices.Equal(gens, []uint64{0, 1, 2}) {
+			t.Fatalf("%s's log has the replacement put generations %v in force, want 0, 1 and 2", c.kid, gens)
+		}
+	}
+	for _, c := range r.custodians[1:] {
+		keys := keysOfShares(t, c)
+		waitFor(t, 60*time.Second, fmt.Sprintf("%s to destroy the keys of its old shares of generations 0, 1 and 2", c.kid), func() bool {
+			gone := replacedKeys(t, c)
+			for _, g := range []uint64{0, 1, 2} {
+				if !slices.Contains(gone[keys[g]], g) {
+					return false
+				}
+			}
+			return true
+		})
+		held := c.keys(t)
+		for _, g := range []uint64{0, 1, 2} {
+			if st := held[keys[g]]; !slices.Equal(st, []string{"destroyed"}) {
+				t.Fatalf("%s: the key of its old share of generation %d is %v on its disk", c.kid, g, st)
+			}
+		}
+	}
+
+	// The standby's sentinel deals to the set the replacement left, and its
+	// next generation is held by all three, the machine that came in among
+	// them.
+	waitFor(t, 60*time.Second, "the standby's sentinel to deal to the set the replacement left", func() bool {
+		h, ok := heartbeatIn(t, own.outbox)
+		return ok && h.Custody != nil && h.Custody.InForce == inForce
+	})
+	before, _ := newestIn(t, own.outbox)
+	tree := filepath.Join(r.restored, first[0].Genome.KeyID, "adapter", "adapter_model.safetensors")
+	if err := os.WriteFile(tree, []byte("lora weights, epoch 4, trained on the standby"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var g uint64
+	waitFor(t, 30*time.Second, "the standby's sentinel to seal a generation after the replacement", func() bool {
+		var ok bool
+		g, ok = newestIn(t, own.outbox)
+		return ok && g > before
+	})
+	if got := recordInForce(t, own.outbox, g); got != inForce {
+		t.Fatalf("generation %d's record names the set of %q, want %q", g, got, inForce)
+	}
+	waitFor(t, 60*time.Second, fmt.Sprintf("the three to hold generation %d by the standby's sentinel's sharing", g), func() bool {
+		dealt := ""
+		for _, c := range set {
+			w, ok := wordOf(c)
+			s := w.heldBy(g)
+			if !ok || s == "" || (dealt != "" && s != dealt) {
+				return false
+			}
+			dealt = s
+		}
+		return true
+	})
+
+	// The hosts stop on SIGTERM, and their logs say what each held of the
+	// others; every log verifies.
+	for _, p := range []*proc{procs[1], procs[2], spareRun} {
 		if _, killed := p.stop(); killed {
 			t.Fatalf("%s ignored SIGTERM", p.name)
 		}
