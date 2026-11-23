@@ -54,11 +54,12 @@ type party struct {
 	// mute has the machine's signing key refuse to sign.
 	mute bool
 	// sharing stands in the place of the rig's record of the sharings, and
-	// dealtTo says of a generation the set the sentinel dealt it to, each
-	// machine in its place, as its record names it: none, the policy's own
-	// set as the rig has it.
+	// dealtTo says of a generation what else its record names: the set the
+	// sentinel dealt it to, each machine in its place, the re-dealing that
+	// set came by, and the policy it dealt under — none, the policy's own
+	// set as the rig has it. The commitments are the rig's.
 	sharing func(keyID string) (keyshare.Commitments, bool)
-	dealtTo map[string][]statement.Seat
+	dealtTo map[string]Sealed
 	// spoil has its way with what the machine deals, before it signs: keys
 	// are the keys the other members offered it, by place.
 	spoil func(gens []statement.GenerationDealing, keys map[uint32]escrow.PublicKey)
@@ -137,8 +138,10 @@ func (p *party) member() Member {
 	read := sealedOf(sharing)
 	if p.dealtTo != nil {
 		read = func(keyID string) (Sealed, bool) {
-			cm, ok := sharing(keyID)
-			return Sealed{Commitments: cm, To: p.dealtTo[keyID]}, ok
+			s := p.dealtTo[keyID]
+			var ok bool
+			s.Commitments, ok = sharing(keyID)
+			return s, ok
 		}
 	}
 	// What the machine holds a checked share of, as its keeper has it: what

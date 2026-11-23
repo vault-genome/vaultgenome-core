@@ -123,8 +123,9 @@ func (c *sentinelChain) read(src chainSource) (sentinelRead, bool, error) {
 }
 
 // sealed is what the sentinel's record of a generation says of its sharing,
-// as the last read trusted it: its commitments, and the set it dealt it to,
-// the machine in each place.
+// as the last read trusted it: its commitments; the set it dealt it to, the
+// machine in each place; the re-dealing that set came by; and the policy
+// it dealt under.
 func (c *sentinelChain) sealed(keyID string) (replace.Sealed, bool) {
 	for _, rec := range c.trusted {
 		if rec.KeyID == keyID {
@@ -132,7 +133,7 @@ func (c *sentinelChain) sealed(keyID string) (replace.Sealed, bool) {
 			for i, m := range rec.Custody.Custodians {
 				to[i] = statement.Seat{Place: m.Index, ID: m.Custodian}
 			}
-			return replace.Sealed{Commitments: rec.Custody.Commitments, To: to}, true
+			return replace.Sealed{Commitments: rec.Custody.Commitments, To: to, InForce: rec.Custody.InForce, PolicySerial: rec.Custody.PolicySerial}, true
 		}
 	}
 	return replace.Sealed{}, false
@@ -163,9 +164,10 @@ func NewChainRecords(dir string, p Policy, primary tee.Verifier) *ChainRecords {
 }
 
 // Sealed gives what the sentinel's record of a generation says of its
-// sharing — the commitments, and the set the sentinel dealt it to —, as
-// the copy holds it now: none when the copy holds no record of it that is
-// the sentinel's under the policy.
+// sharing — the commitments; the set the sentinel dealt it to, the
+// re-dealing that set came by, and the policy it dealt under —, as the copy
+// holds it now: none when the copy holds no record of it that is the
+// sentinel's under the policy.
 func (c *ChainRecords) Sealed(keyID string) (replace.Sealed, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

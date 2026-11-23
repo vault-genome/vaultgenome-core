@@ -581,8 +581,9 @@ func TestReplacing_TheMachinesReplaceACustodianThatIsLost(t *testing.T) {
 	member, err := one.rs.c.member(r, nil)
 	must(t, err)
 	for _, g := range gens {
-		if s, ok := member.Sharing(g.KeyID); !ok || s.Commitments.ID() != g.Custody.Commitments.ID() || !slices.Equal(s.To, setOf(g)) {
-			t.Fatalf("the sharing of generation %d that the re-dealing replaces, after it: %v", g.Generation, ok)
+		if s, ok := member.Sharing(g.KeyID); !ok || s.Commitments.ID() != g.Custody.Commitments.ID() || !slices.Equal(s.To, setOf(g)) ||
+			s.InForce != g.Custody.InForce || s.PolicySerial != g.Custody.PolicySerial || s.PolicySerial == 0 {
+			t.Fatalf("the sharing of generation %d that the re-dealing replaces, after it: %v, %+v", g.Generation, ok, s)
 		}
 		// What the sentinel dealt is the sharing replaced: the machine holds
 		// the generation by what the re-dealing made, and gives its share of

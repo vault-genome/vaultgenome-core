@@ -504,33 +504,46 @@ func TestDeal_WhoDealsAndWhen(t *testing.T) {
 	require.Len(t, only.Generations, 1)
 	require.Equal(t, x.kids[0], only.Generations[0].KeyID)
 	require.Len(t, behind.said(kept.Dealing), 2, "the opening, and the dealing of the generation it could deal")
-	// A generation the sentinel dealt to the set this re-dealing deals to is
-	// none of its own: nothing of it is dealt, nothing of it is left for
-	// later, and the other generation is dealt.
-	left := p[2].copy()
-	left.dealtTo = map[string][]statement.Seat{x.kids[1]: x.r.To}
-	ours, err := left.member().Deal(bids, x.kids)
-	require.NoError(t, err)
-	require.Len(t, ours, 1)
-	first, err := statement.ReadDealing(ours[0])
-	require.NoError(t, err)
-	require.Len(t, first.Generations, 1)
-	require.Equal(t, x.kids[0], first.Generations[0].KeyID)
-	// Started again it holds no offer, and asks for none: nothing of its own
-	// is left to deal.
-	none, err := left.member().Deal(nil, x.kids)
-	require.NoError(t, err)
-	require.Empty(t, none)
-	require.Len(t, left.said(kept.Dealing), 2, "the opening, and the dealing of the generation of its own")
-	// A generation the sentinel dealt to another set is not the set this one
-	// deals to, whatever it has in common with it: what the rules have of it
-	// goes. So of the set this re-dealing deals anew, and of a set with the
-	// same machine in every place but the last.
+	// A generation the sentinel dealt to the set this re-dealing leaves, as
+	// that set — by this re-dealing under its policy, or as the own set of
+	// the policy after it —, is none of its own: nothing of it is dealt,
+	// nothing of it is left for later, and the other generation is dealt.
+	for what, as := range map[string]Sealed{
+		"by this re-dealing":           {To: x.r.To, InForce: x.r.ID(), PolicySerial: x.r.PolicySerial},
+		"as the next policy's own set": {To: x.r.To, PolicySerial: x.r.PolicySerial + 1},
+	} {
+		left := p[2].copy()
+		left.dealtTo = map[string]Sealed{x.kids[1]: as}
+		ours, err := left.member().Deal(bids, x.kids)
+		require.NoError(t, err, what)
+		require.Len(t, ours, 1, what)
+		first, err := statement.ReadDealing(ours[0])
+		require.NoError(t, err, what)
+		require.Len(t, first.Generations, 1, what)
+		require.Equal(t, x.kids[0], first.Generations[0].KeyID, what)
+		// Started again it holds no offer, and asks for none: nothing of its
+		// own is left to deal.
+		none, err := left.member().Deal(nil, x.kids)
+		require.NoError(t, err, what)
+		require.Empty(t, none, what)
+		require.Len(t, left.said(kept.Dealing), 2, "the opening, and the dealing of the generation of its own: %s", what)
+	}
+	// A generation the sentinel dealt to another set, or to these machines
+	// but not as the set this re-dealing leaves, is none of that, whatever it
+	// has in common with it: what the rules have of it goes. So of the set
+	// this re-dealing deals anew; of a set with the same machine in every
+	// place but the last, by this re-dealing; and of these machines in these
+	// places before this re-dealing, under its policy — a re-dealing may have
+	// put another sharing in force for them since.
 	unlike := slices.Clone(x.r.To)
 	unlike[len(unlike)-1].ID = "another machine"
-	for what, other := range map[string][]statement.Seat{"the set this re-dealing deals anew": x.r.From, "a set unlike it in its last place": unlike} {
+	for what, other := range map[string]Sealed{
+		"the set this re-dealing deals anew":                       {To: x.r.From, PolicySerial: x.r.PolicySerial},
+		"a set unlike it in its last place":                        {To: unlike, InForce: x.r.ID(), PolicySerial: x.r.PolicySerial},
+		"these machines, before this re-dealing, under its policy": {To: x.r.To, PolicySerial: x.r.PolicySerial},
+	} {
 		elsewhere := p[2].copy()
-		elsewhere.dealtTo = map[string][]statement.Seat{x.kids[1]: other}
+		elsewhere.dealtTo = map[string]Sealed{x.kids[1]: other}
 		both, err := elsewhere.member().Deal(bids, x.kids)
 		require.NoError(t, err, what)
 		var generations []string

@@ -314,12 +314,13 @@ func (m Member) Dealt(raw []byte) (Outcome, error) {
 			return out, m.fault(out, raw, nil)
 		}
 	}
-	// A generation the sentinel dealt to the set this re-dealing deals to is
-	// none of its own to deal (replaces.go): the dealing and the sentinel's
-	// record show the dealer wrong by themselves, whatever else it says.
+	// A generation the sentinel dealt to the set this re-dealing leaves, as
+	// that set, is none of its own to deal (replaces.go): the dealing and the
+	// sentinel's record show the dealer wrong by themselves, whatever else it
+	// says.
 	if m.Sharing != nil {
 		for _, g := range d.Generations {
-			if s, held := m.Sharing(g.KeyID); held && s.dealtTo(m.Redealing.To) {
+			if s, held := m.Sharing(g.KeyID); held && s.dealtTo(m.Redealing) {
 				out.Fault = fmt.Errorf("replace: %s deals %s anew in a re-dealing to the set the sentinel dealt it to, which holds it already", m.Redealing.To[place-1].ID, g.KeyID)
 				return out, m.fault(out, raw, nil)
 			}

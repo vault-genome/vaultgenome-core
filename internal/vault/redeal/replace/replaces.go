@@ -52,37 +52,65 @@ import (
 // by, and nobody is at fault.
 //
 // And a re-dealing deals nothing of a generation the sentinel dealt to the
-// set it deals to. The sentinel's record names the set it dealt each
-// generation to, the machine in each place (sentinel.Custody.Custodians):
-// the one a policy names, or the one a re-dealing left. It is that set
-// whatever the policy of its reader, and whatever re-dealing the set came
-// by: under the operator's next policy, which names the set a re-dealing
-// of the policy before left and goes on with that re-dealing, the sentinel
-// deals to that set as the next policy's own. A generation dealt to the
-// set this re-dealing leaves is that set's already — every member
-// holds its share of the sentinel's sharing, the machine that came in
-// among them —, and to deal it anew would only put another sharing in
-// place of the one the record names. So a dealer deals nothing of it, and
-// a dealing of it shows its dealer wrong to whoever holds the record. That
-// too is a function of the sentinel's record and the re-dealing, the same
-// for every member whatever reached it first: the rounds of a re-dealing go
-// on after it stands, and a generation the sentinel deals meanwhile is
-// dealt anew in it, or not, by what the record says, not by when it came.
+// set it leaves, as that set. The sentinel's record names the set it dealt
+// each generation to, the machine in each place (sentinel.Custody.
+// Custodians); the re-dealing that set came by, none for a policy's own
+// (InForce); and the policy it dealt under. A generation is dealt to the
+// set the re-dealing r leaves, as that set, when its record names the
+// machines of r's new set in their places, and either names r, under r's
+// policy — the sentinel dealt it to the set r left, by the lineage that
+// shows r —, or names no re-dealing, under a policy after r's: the
+// operator's next policy names the set a re-dealing of the policy before
+// left as its own and goes on with that re-dealing (Named.Inherited), and
+// the sentinel deals to that set as the next policy's own. Such a
+// generation is that set's already — every member holds its share of the
+// sentinel's sharing, the machine that came in among them —, and to deal
+// it anew would only put another sharing in place of the one the record
+// names. So a dealer deals nothing of it, and a dealing of it shows its
+// dealer wrong to whoever holds the record.
+//
+// A record of those machines in those places that was made before r is
+// none of that: it says what the sentinel dealt them then, and since then
+// a re-dealing may have put a sharing of its own in force for them and
+// their shares of the sentinel's gone (decision 8) — a set comes back to
+// machines it had before when the operator's next policy names one in its
+// reserve. Such a generation is dealt anew as any other.
+//
+// That too is a function of the sentinel's record and the re-dealing, the
+// same for every member whatever reached it first: the rounds of a
+// re-dealing go on after it stands, and a generation the sentinel deals
+// meanwhile is dealt anew in it, or not, by what the record says, not by
+// when it came.
 
 // Sealed is what a re-dealing reads of the sentinel's record of a
-// generation: the commitments of the sharing the sentinel dealt, and the
-// set it dealt it to, each machine in its place, as the record names it.
-// A dealer leaves a generation dealt to the set its re-dealing deals to
-// out of what it deals (Deal), a member finds the dealer of one wrong
-// (Dealt), and nothing waits for it (Waiting).
+// generation, as the record names it: the commitments of the sharing the
+// sentinel dealt; the set it dealt it to, each machine in its place; the
+// re-dealing that set came by, by its ID, none for a policy's own; and the
+// serial of the policy it dealt under. A dealer leaves a generation dealt
+// to the set its re-dealing leaves out of what it deals (Deal), a member
+// finds the dealer of one wrong (Dealt), and nothing waits for it
+// (Waiting).
 type Sealed struct {
-	Commitments keyshare.Commitments
-	To          []statement.Seat
+	Commitments  keyshare.Commitments
+	To           []statement.Seat
+	InForce      string
+	PolicySerial uint64
 }
 
-// dealtTo says whether the sentinel dealt the generation to the set of
-// custodians given, each machine in its place.
-func (s Sealed) dealtTo(set []statement.Seat) bool { return slices.Equal(s.To, set) }
+// dealtTo says whether the sentinel dealt the generation to the set the
+// re-dealing r leaves, as that set: to the machines of r's new set in their
+// places, and by r under r's policy or as the own set of a policy after
+// r's.
+func (s Sealed) dealtTo(r statement.Redealing) bool {
+	switch {
+	case !slices.Equal(s.To, r.To):
+		return false
+	case s.InForce != "":
+		return s.InForce == r.ID() && s.PolicySerial == r.PolicySerial
+	default:
+		return s.PolicySerial > r.PolicySerial
+	}
+}
 
 // opened is the opening of a dealer as this machine keeps it.
 type opened struct {

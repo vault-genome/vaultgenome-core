@@ -443,10 +443,10 @@ func (m Member) Deal(bids []Bid, keyIDs []string) ([][]byte, error) {
 		if h.Seen[rank].Dealt[keyID] || slices.ContainsFunc(todo, func(t named) bool { return t.keyID == keyID }) {
 			continue
 		}
-		// A generation the sentinel dealt to the set this re-dealing deals to
-		// is none of its own (replaces.go): nothing is dealt of it, and no
-		// offer is asked for it.
-		if s, held := m.Sharing(keyID); held && s.dealtTo(m.Redealing.To) {
+		// A generation the sentinel dealt to the set this re-dealing leaves,
+		// as that set, is none of its own (replaces.go): nothing is dealt of
+		// it, and no offer is asked for it.
+		if s, held := m.Sharing(keyID); held && s.dealtTo(m.Redealing) {
 			continue
 		}
 		todo = append(todo, named{n, keyID})

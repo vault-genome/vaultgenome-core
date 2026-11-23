@@ -6,8 +6,10 @@ package failover
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
@@ -55,8 +57,9 @@ func TestKeeper_GivesItsShareOfTheSharingInForce(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if s, ok := of.Sealed(gen1.KeyID); !ok || s.Commitments.ID() != gen1.Custody.Commitments.ID() || !slices.Equal(s.To, setOf(gen1)) || !slices.Equal(s.To, r.pol.Set()) {
-			t.Fatalf("%s: the sharing the sentinel dealt of generation 1, and the set it dealt it to: %v, %+v", name, ok, s.To)
+		if s, ok := of.Sealed(gen1.KeyID); !ok || s.Commitments.ID() != gen1.Custody.Commitments.ID() || !slices.Equal(s.To, setOf(gen1)) || !slices.Equal(s.To, r.pol.Set()) ||
+			s.InForce != "" || s.PolicySerial != r.pol.Serial {
+			t.Fatalf("%s: the sharing the sentinel dealt of generation 1, the set it dealt it to, the re-dealing that set came by and the policy: %v, %+v", name, ok, s)
 		}
 		if _, ok := of.Sealed("genome-000000000009-g9-000000000000"); ok {
 			t.Fatalf("%s: the sharing of a generation it has no record of", name)
@@ -171,4 +174,21 @@ func setOf(rec sentinel.SealRecord) []statement.Seat {
 		out[i] = statement.Seat{Place: m.Index, ID: m.Custodian}
 	}
 	return out
+}
+
+// What the keeper gives a re-dealing of a generation's record is what the
+// record names (replace.Sealed): of one dealt to the set a re-dealing left,
+// the machine in each place, that re-dealing, and the policy it dealt
+// under.
+func TestSentinelChain_GivesWhatTheRecordNamesOfTheSetItDealtTo(t *testing.T) {
+	_, cm, err := keyshare.Split(bytes.Repeat([]byte{7}, 32), 2, 3, rand.Reader)
+	must(t, err)
+	rec := sentinel.SealRecord{KeyID: "genome-000000000001-g1-000000000000", Custody: &sentinel.Custody{Commitments: cm, InForce: strings.Repeat("cd", 32), PolicySerial: 9,
+		Custodians: []sentinel.Custodian{{Index: 1, EscrowKey: "e1", Custodian: "reserve-1"}, {Index: 2, EscrowKey: "e2", Custodian: "custodian-2"}, {Index: 3, EscrowKey: "e3", Custodian: "custodian-3"}}}}
+	c := sentinelChain{trusted: []sentinel.SealRecord{rec}}
+	s, ok := c.sealed(rec.KeyID)
+	want := []statement.Seat{{Place: 1, ID: "reserve-1"}, {Place: 2, ID: "custodian-2"}, {Place: 3, ID: "custodian-3"}}
+	if !ok || s.Commitments.ID() != cm.ID() || !slices.Equal(s.To, want) || s.InForce != rec.Custody.InForce || s.PolicySerial != 9 {
+		t.Fatalf("what the keeper gives of the record: %v, %+v", ok, s)
+	}
 }

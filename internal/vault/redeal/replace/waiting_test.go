@@ -8,8 +8,6 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-
-	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
 )
 
 // What of a re-dealing keeps the generations a member holds from coming in
@@ -68,12 +66,24 @@ func TestWaiting_OnTheAcceptancesOfAMemberThatTakesNoPart(t *testing.T) {
 	_, err = p[2].member().Waiting([]string{"no genome key"})
 	require.Error(t, err)
 
-	// A generation the sentinel dealt to the set the re-dealing deals to is
-	// none it deals anew.
-	p[2].dealtTo = map[string][]statement.Seat{x.kids[1]: x.r.To}
+	// A generation the sentinel dealt to the set the re-dealing leaves, as
+	// that set — by the re-dealing under its policy, or as the own set of the
+	// policy after it —, is none it deals anew. One it dealt to those
+	// machines in those places before the re-dealing, under its policy, is
+	// waited for as any other.
+	for what, as := range map[string]Sealed{
+		"by the re-dealing":            {To: x.r.To, InForce: x.r.ID(), PolicySerial: x.r.PolicySerial},
+		"as the next policy's own set": {To: x.r.To, PolicySerial: x.r.PolicySerial + 1},
+	} {
+		p[2].dealtTo = map[string]Sealed{x.kids[1]: as}
+		w, err = p[2].member().Waiting(x.kids)
+		require.NoError(t, err, what)
+		require.Equal(t, want[:1], w.Generations, what)
+	}
+	p[2].dealtTo = map[string]Sealed{x.kids[1]: {To: x.r.To, PolicySerial: x.r.PolicySerial}}
 	w, err = p[2].member().Waiting(x.kids)
 	require.NoError(t, err)
-	require.Equal(t, want[:1], w.Generations)
+	require.Equal(t, want, w.Generations, "those machines in those places, before the re-dealing")
 	p[2].dealtTo = nil
 
 	// Custodian three's acceptance comes: both generations come in force,

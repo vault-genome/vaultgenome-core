@@ -1029,37 +1029,60 @@ func TestMember_ADealingIsHeldToItsDealersOpening(t *testing.T) {
 		require.Len(t, x.faults(), 1)
 	})
 	// The sentinel dealt the second generation to the set this re-dealing
-	// deals to: a dealing of it shows its dealer wrong, by itself and the
-	// record — with the opening here or not, and whatever the opening says.
-	dealtHere := func(x *rig) func(string) (Sealed, bool) {
+	// leaves, as that set — by this re-dealing under its policy, or as the
+	// own set of the policy after it: a dealing of it shows its dealer wrong,
+	// by itself and the record — with the opening here or not, and whatever
+	// the opening says.
+	dealtAs := func(x *rig, as func(r statement.Redealing) Sealed) func(string) (Sealed, bool) {
 		return func(keyID string) (Sealed, bool) {
 			s, ok := sealedOf(x.sharing)(keyID)
 			if keyID == x.kids[1] {
-				s.To = x.r.To
+				cm := s.Commitments
+				s = as(x.r)
+				s.Commitments = cm
 			}
 			return s, ok
 		}
 	}
-	for name, opened := range map[string]bool{"the opening here": true, "the opening not come": false} {
-		t.Run("a dealing of a generation the sentinel dealt to the set this re-dealing deals to, "+name, func(t *testing.T) {
-			x, m, two, _ := fresh(t)
-			if opened {
-				taken(t, m, x.opens(two))
-			}
-			m.Sharing = dealtHere(x)
-			out, err := m.Dealt(two)
-			require.NoError(t, err)
-			require.ErrorContains(t, out.Fault, "custodian-2 deals "+x.kids[1]+" anew in a re-dealing to the set the sentinel dealt it to, which holds it already")
-			require.NotErrorIs(t, out.Fault, statement.ErrDealerFault)
-			require.Empty(t, out.With, "the dealing and the sentinel's record show it, and no other statement of the dealer's")
-			require.Len(t, x.faults(), 1)
-			// It comes again to the fault on the log, and to nothing more.
-			again, err := m.Dealt(two)
-			require.NoError(t, err)
-			require.Equal(t, out.Fault.Error(), again.Fault.Error())
-			require.Len(t, x.faults(), 1)
-		})
+	here := map[string]func(r statement.Redealing) Sealed{
+		"by this re-dealing": func(r statement.Redealing) Sealed {
+			return Sealed{To: r.To, InForce: r.ID(), PolicySerial: r.PolicySerial}
+		},
+		"as the next policy's own set": func(r statement.Redealing) Sealed { return Sealed{To: r.To, PolicySerial: r.PolicySerial + 1} },
 	}
+	for as, sealed := range here {
+		for name, opened := range map[string]bool{"the opening here": true, "the opening not come": false} {
+			t.Run("a dealing of a generation the sentinel dealt to the set this re-dealing leaves "+as+", "+name, func(t *testing.T) {
+				x, m, two, _ := fresh(t)
+				if opened {
+					taken(t, m, x.opens(two))
+				}
+				m.Sharing = dealtAs(x, sealed)
+				out, err := m.Dealt(two)
+				require.NoError(t, err)
+				require.ErrorContains(t, out.Fault, "custodian-2 deals "+x.kids[1]+" anew in a re-dealing to the set the sentinel dealt it to, which holds it already")
+				require.NotErrorIs(t, out.Fault, statement.ErrDealerFault)
+				require.Empty(t, out.With, "the dealing and the sentinel's record show it, and no other statement of the dealer's")
+				require.Len(t, x.faults(), 1)
+				// It comes again to the fault on the log, and to nothing more.
+				again, err := m.Dealt(two)
+				require.NoError(t, err)
+				require.Equal(t, out.Fault.Error(), again.Fault.Error())
+				require.Len(t, x.faults(), 1)
+			})
+		}
+	}
+	// The sentinel dealt it to these machines in these places before this
+	// re-dealing, under its policy, as the policy's own set: a re-dealing
+	// may have put another sharing in force for them since, and a dealing of
+	// it is taken as any other.
+	t.Run("a dealing of a generation the sentinel dealt to these machines before this re-dealing", func(t *testing.T) {
+		x, m, two, _ := fresh(t)
+		taken(t, m, x.opens(two))
+		m.Sharing = dealtAs(x, func(r statement.Redealing) Sealed { return Sealed{To: r.To, PolicySerial: r.PolicySerial} })
+		taken(t, m, two)
+		require.Empty(t, x.faults())
+	})
 	t.Run("the opening has not come, and the dealing names another sharing than the sentinel's record has", func(t *testing.T) {
 		x, m, two, _ := fresh(t)
 		m.Sharing = sealedOf(func(string) (keyshare.Commitments, bool) { return x.old[0], true })

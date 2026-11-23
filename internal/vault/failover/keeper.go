@@ -2315,11 +2315,13 @@ func (k *Keeper) dealt(keyID string) (keyshare.Share, keyshare.Commitments, erro
 }
 
 // Sealed gives what the sentinel's record of a generation says of its
-// sharing, whether this custodian holds a share of it or not: the
-// commitments, and the set the sentinel dealt it to (sentinel.Custody
-// InForce), as the record its last pass trusted has them. It is what a
-// re-dealing of the set it was dealt to replaces, whatever has come in
-// force since — and nothing a re-dealing to that set deals anew.
+// sharing, whether this custodian holds a share of it or not, as the record
+// its last pass trusted has them: the commitments; the set the sentinel
+// dealt it to, the machine in each place (sentinel.Custody.Custodians); the
+// re-dealing that set came by (InForce); and the policy it dealt under. It
+// is what a re-dealing of the set it was dealt to replaces, whatever has
+// come in force since; a re-dealing that leaves that set, as that set,
+// deals nothing of it anew (replace.Sealed).
 func (k *Keeper) Sealed(keyID string) (replace.Sealed, bool) {
 	return k.sc.sealed(keyID)
 }
