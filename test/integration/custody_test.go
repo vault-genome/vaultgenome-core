@@ -110,6 +110,14 @@ type custodianHost struct {
 	// site is the place a policy names it at (place=…), its own wherever
 	// the machine stands.
 	site string
+	// teeSeed is the file the key of its (simulated) chip comes from
+	// (tee.seed_path): what signs its chip's reports, and nothing else —
+	// the chip's measurement is of the image it runs.
+	teeSeed string
+	// redealings is where it keeps what it says and is dealt in the
+	// re-dealings of its set (crosscloud.custody.redealings_dir), under a
+	// policy with a reserve.
+	redealings string
 	// configFor writes this custodian's config again with another machine
 	// pinned as the standby it releases to: what an operator changes on a
 	// custodian's host when the next policy names the next standby.
@@ -186,6 +194,11 @@ type custodyRigOptions struct {
 	// in force by the lineage, holding every machine's (simulated) TEE to
 	// the policy (custody.insecure_simulated_custodians).
 	reserve int
+	// reserveOn is the image — the workload descriptor of the (simulated)
+	// chip — the machines of the reserve are provisioned and run on, when
+	// it is not the custodians': the policy pins the custodians' image for
+	// them all the same, the one the operator expects there.
+	reserveOn string
 }
 
 // newCustodyRig provisions the five machines: the primary's state, key and
@@ -286,11 +299,19 @@ func newCustodyRigWith(t *testing.T, timeout string, o custodyRigOptions) *custo
 		r.custodians = append(r.custodians, c)
 		issue = append(issue, "--custodian", fmt.Sprintf("identity=%s,endpoint=http://%s,place=%s", c.identity, c.listen, c.site))
 	}
+	image := vaultDescriptor
+	if o.reserveOn != "" {
+		image = o.reserveOn
+	}
 	for j := 1; j <= o.reserve; j++ {
-		c := r.newMachine(t, 0, fmt.Sprintf("reserve-%d", j), id)
+		c := r.newMachineOn(t, 0, fmt.Sprintf("reserve-%d", j), id, image)
 		c.site = fmt.Sprintf("site-%d", 3+j)
 		r.reserve = append(r.reserve, c)
-		issue = append(issue, "--reserve", fmt.Sprintf("identity=%s,endpoint=http://%s,place=%s", c.identity, c.listen, c.site))
+		pinned := c.identity
+		if image != vaultDescriptor {
+			pinned = pinnedTo(t, c, r.custodians[0])
+		}
+		issue = append(issue, "--reserve", fmt.Sprintf("identity=%s,endpoint=http://%s,place=%s", pinned, c.listen, c.site))
 	}
 	r.seed = filepath.Join(t.TempDir(), "sentinel.seed")
 	pub := filepath.Join(t.TempDir(), "sentinel.pem")
@@ -360,10 +381,22 @@ func (r *custodyRig) newCustodian(t *testing.T, i int, standby map[string]string
 // config says.
 func (r *custodyRig) newMachine(t *testing.T, i int, kid string, standby map[string]string) *custodianHost {
 	t.Helper()
+	return r.newMachineOn(t, i, kid, standby, vaultDescriptor)
+}
+
+// newMachineOn is newMachine on a (simulated) chip running the image
+// whose workload descriptor that is: the chip's measurement is of it, and
+// what the machine seals it seals to that measurement.
+func (r *custodyRig) newMachineOn(t *testing.T, i int, kid string, standby map[string]string, image string) *custodianHost {
+	t.Helper()
 	x := r.x
 	c := &custodianHost{index: i, kid: kid, outbox: r.outbox}
 	tree := keygenSuite(t, "")
+	c.teeSeed = filepath.Join(tree, "sagvd", "tee_seed")
 	dir := t.TempDir()
+	if r.redealings {
+		c.redealings = filepath.Join(dir, "re-dealings")
+	}
 	attPath := filepath.Join(dir, "standby_attestor.pem")
 	writeSecret(t, attPath, []byte(standby["attestor_public_key_pem"]))
 	registry := writeJSON(t, "verifiers.json", map[string]any{"verifiers": []map[string]any{{
@@ -374,6 +407,7 @@ func (r *custodyRig) newMachine(t *testing.T, i int, kid string, standby map[str
 	sec := func(p ...string) string { return filepath.Join(append([]string{x.secrets}, p...)...) }
 	build := func(escrowPath, registry, allow string) map[string]any {
 		cfg := vaultConfig(tree, loopback(t), loopback(t), loopback(t))
+		cfg["tee"].(map[string]any)["workload_descriptor"] = image
 		keys := cfg["keys"].(map[string]any)
 		keys["authority_signing"].(map[string]any)["kid"] = c.kid
 		keys["audit_signing"].(map[string]any)["kid"] = c.kid + "-audit"
@@ -396,8 +430,8 @@ func (r *custodyRig) newMachine(t *testing.T, i int, kid string, standby map[str
 			// What makes the host a custodian's: a key for each share, and
 			// an answer for the sentinel that asks what it holds.
 			custody := map[string]any{"keys_dir": c.keysDir, "listen_address": c.listen}
-			if r.redealings {
-				custody["redealings_dir"] = filepath.Join(dir, "re-dealings")
+			if c.redealings != "" {
+				custody["redealings_dir"] = c.redealings
 			}
 			xc["custody"] = custody
 		}
@@ -439,6 +473,31 @@ func (r *custodyRig) newMachine(t *testing.T, i int, kid string, standby map[str
 	c.auditPEM = filepath.Join(dir, "audit.pem")
 	writeSecret(t, c.auditPEM, []byte(id["audit_public_key_pem"]))
 	return c
+}
+
+// pinnedTo is the identity the operator's policy pins c by when the
+// operator expects there the image another machine runs: c's own, with the
+// measurement of like's chip in place of c's.
+func pinnedTo(t *testing.T, c, like *custodianHost) string {
+	t.Helper()
+	read := func(path string) map[string]any {
+		raw, err := os.ReadFile(path)
+		var id map[string]any
+		if err == nil {
+			err = json.Unmarshal(raw, &id)
+		}
+		if err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		return id
+	}
+	id, expected := read(c.identity), read(like.identity)
+	m, ok := expected["tee_measurement_hex"].(string)
+	if !ok || m == "" || m == id["tee_measurement_hex"] {
+		t.Fatalf("%s's chip measures %v and %s's %v: want two measurements", c.kid, id["tee_measurement_hex"], like.kid, expected["tee_measurement_hex"])
+	}
+	id["tee_measurement_hex"] = m
+	return writeJSON(t, c.kid+"-identity-pinned.json", id)
 }
 
 // sentinel starts the primary's sentinel, dealing every generation's key
