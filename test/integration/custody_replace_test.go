@@ -200,6 +200,62 @@ func replacedKeys(t *testing.T, c *custodianHost) map[string][]uint64 {
 	return out
 }
 
+// counted is what a custodian's log says it destroyed by the policy's count
+// under one policy, each on the standby's word that it holds a generation
+// whole: of each key, the generations it was known to open; of each share
+// it kept of a re-dealing, its generation. Each with the generation the
+// standby held whole.
+type counted struct {
+	keys   map[string]countedKey
+	shares map[uint64]uint64
+}
+
+// countedKey is a key destroyed by the count: what it was known to open,
+// and the generation the standby held whole.
+type countedKey struct {
+	generations []uint64
+	standby     uint64
+}
+
+// countedOut reads what the custodian destroyed by the count under the
+// policy with that serial. A destruction on no word of the standby's is not
+// by the count — it rests on a re-dealing that replaced what it opened — and
+// is not read here.
+func countedOut(t *testing.T, c *custodianHost, serial int) counted {
+	t.Helper()
+	out := counted{keys: map[string]countedKey{}, shares: map[uint64]uint64{}}
+	for _, e := range c.auditEvents(t) {
+		if e.Kind != "KEY_SHARE_DESTROYED" {
+			continue
+		}
+		var p struct {
+			PolicySerial uint64   `json:"policy_serial"`
+			EscrowKey    string   `json:"escrow_key"`
+			Generations  []uint64 `json:"generations"`
+			Redealing    string   `json:"redealing"`
+			Generation   uint64   `json:"generation"`
+			Standby      *struct {
+				Generation uint64 `json:"generation"`
+			} `json:"standby"`
+		}
+		if err := json.Unmarshal(e.Payload, &p); err != nil {
+			t.Fatalf("%s: KEY_SHARE_DESTROYED: %v\n%s", c.kid, err, e.Payload)
+		}
+		if p.PolicySerial != uint64(serial) || p.Standby == nil {
+			continue
+		}
+		switch {
+		case p.Redealing != "" && p.EscrowKey == "":
+			out.shares[p.Generation] = p.Standby.Generation
+		case p.EscrowKey != "" && p.Redealing == "" && p.Generations != nil:
+			out.keys[p.EscrowKey] = countedKey{generations: p.Generations, standby: p.Standby.Generation}
+		default:
+			t.Fatalf("%s: a destruction by the count of neither a key nor a share kept of a re-dealing\n%s", c.kid, e.Payload)
+		}
+	}
+	return out
+}
+
 // recordInForce is the set a generation's seal record says it was dealt
 // to: the re-dealing by which it came to be, "" for the policy's own.
 func recordInForce(t *testing.T, outbox string, generation uint64) string {

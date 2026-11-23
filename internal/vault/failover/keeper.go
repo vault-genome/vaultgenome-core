@@ -181,6 +181,15 @@ type KeeperConfig struct {
 	// after this one tends the chain on from, closed. A keeper that tends a
 	// chain from that copy is given none.
 	CopyTo *ChainCopy
+	// Before, when set, gives what this custodian's keys open in the chains
+	// it tends closed beside this one — under a policy after the one a chain
+	// was dealt under, from its own copy of that chain —: of each key whose
+	// run there that copy shows whole, the generations it opens, by their
+	// genome keys (Keeper.Opens). The policy's count goes by what a key
+	// opens, and of a key this keeper's own copy of the outbox and log know
+	// nothing of, by what it opens there (outlived). It is asked during a
+	// pass of this keeper, while no pass of those keepers is under way.
+	Before func() map[string]map[uint64]ids.KeyID
 	// Continued makes this the keeper of the chain the standby continues
 	// after this policy's failover (ADR 0041; ADR 0042, step 9a). Outbox is
 	// then this custodian's copy of the standby's own outbox, the sentinel
@@ -1570,10 +1579,19 @@ type outlivedKey struct {
 // did.
 //
 // What a key may open is taken from everything that says so: every record
-// under the sentinel's key in this custodian's copy, trusted or not, and
-// this custodian's own log of the shares it holds. That the sentinel has
-// moved on is taken from trusted records alone. What can only delay a
-// destruction is taken on less than what brings one about.
+// under the sentinel's key in this custodian's copy, trusted or not, this
+// custodian's own log of the shares it holds, and what its own copy of a
+// chain it tends closed beside this one shows a key to open there, where
+// that copy shows the key's run whole (KeeperConfig.Before). That the
+// sentinel has moved on is taken from trusted records alone. What can only
+// delay a destruction is taken on less than what brings one about. The
+// guess for a key nothing says anything of — the last generation before
+// this custodian's copy begins — is for a key whose records may have left
+// the copy; of a key of a chain before this one, under a policy after the
+// one it was dealt under, the copy of that chain says, and the key goes
+// with the generations it opens: of a generation this policy no longer
+// keeps, the share the sentinel dealt goes as the shares a re-dealing made
+// of it do (outlivedShares), on the same word.
 func (k *Keeper) outlived(trusted []sentinel.SealRecord, from uint64, now time.Time) []outlivedKey {
 	if len(trusted) == 0 {
 		return nil
@@ -1585,6 +1603,14 @@ func (k *Keeper) outlived(trusted []sentinel.SealRecord, from uint64, now time.T
 		seq[key.Tag] = key.Seq
 	}
 	opens := k.opens()
+	if k.cfg.Before != nil {
+		for tag, of := range k.cfg.Before() {
+			if opens[tag] == nil {
+				opens[tag] = map[uint64]ids.KeyID{}
+			}
+			maps.Copy(opens[tag], of)
+		}
+	}
 	var out []outlivedKey
 	for i, key := range keys {
 		if !key.Held() || i == len(keys)-1 {
@@ -1749,6 +1775,31 @@ func (k *Keeper) opens() map[string]map[uint64]ids.KeyID {
 		note(h.tag, h.generation, ids.KeyID(id))
 	}
 	return opens
+}
+
+// Opens is what this custodian's keys open in the chain this keeper tends,
+// of each key whose run there its copy of the outbox shows whole (whole):
+// the generations, by their genome keys (opens). Of a chain it tends
+// closed, the run of every key is over. A keeper of the chain after it
+// counts by this (KeeperConfig.Before). It is what the keeper's last pass
+// read, and is asked while no pass of this keeper is under way.
+func (k *Keeper) Opens() map[string]map[uint64]ids.KeyID {
+	keys := k.cfg.Keys.Keys()
+	seq := make(map[string]uint64, len(keys))
+	for _, key := range keys {
+		seq[key.Tag] = key.Seq
+	}
+	opens, out := k.opens(), map[string]map[uint64]ids.KeyID{}
+	for _, key := range keys {
+		of := opens[key.Tag]
+		if len(of) == 0 {
+			continue
+		}
+		if _, whole := k.whole(key, slices.Min(slices.Collect(maps.Keys(of))), k.chain, seq); whole {
+			out[key.Tag] = maps.Clone(of)
+		}
+	}
+	return out
 }
 
 // replaced returns the destructions of the keys that open nothing but

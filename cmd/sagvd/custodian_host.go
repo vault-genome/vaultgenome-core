@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -25,6 +26,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sharekeys"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
@@ -153,6 +155,24 @@ func (t *tending) tend(ctx context.Context) error {
 		errs = append(errs, k.Tend(ctx))
 	}
 	return errors.Join(errs...)
+}
+
+// before is what the custodian's keys open in the chains the tending tends
+// closed, as each one's keeper has it from the custodian's copy of that
+// chain (failover.Keeper.Opens): what the keeper of the chain it tends
+// counts by (failover.KeeperConfig.Before). It is asked during that
+// keeper's pass, and the passes of a tending are one after the other.
+func (t *tending) before() map[string]map[uint64]ids.KeyID {
+	out := map[string]map[uint64]ids.KeyID{}
+	for _, k := range t.closed {
+		for tag, of := range k.Opens() {
+			if out[tag] == nil {
+				out[tag] = map[uint64]ids.KeyID{}
+			}
+			maps.Copy(out[tag], of)
+		}
+	}
+	return out
 }
 
 // changed tells every keeper of the tending that something was put on the
@@ -1021,14 +1041,15 @@ func (h *custodianHost) tendPrimary(outbox string, primary tee.Verifier, askStan
 // opens a generation this policy no longer keeps goes by this policy's
 // count, on its standby's word — the standby of the policy before answers
 // for that chain no more —: the keeper of this policy's chain counts the
-// shares a re-dealing made of its generations by their generations, and
-// the keys of that chain as keys it knows nothing of. A replacement under
-// this policy deals its generations anew with this policy's (held), and
-// holds what is dealt of them to the sentinel's records there (sealed) —
-// ADR 0042, decision 8, under the operator's next policy. A machine that
-// came into its place by a re-dealing under that policy keeps shares of
-// that chain in the place the re-dealing gave it; one that has no place in
-// that policy's set holds nothing of the chain, and none is made for it.
+// keys of that chain by what the copy shows them to open
+// (failover.KeeperConfig.Before), and the shares a re-dealing made of its
+// generations by their generations. A replacement under this policy deals
+// its generations anew with this policy's (held), and holds what is dealt
+// of them to the sentinel's records there (sealed) — ADR 0042, decision 8,
+// under the operator's next policy. A machine that came into its place by a
+// re-dealing under that policy keeps shares of that chain in the place the
+// re-dealing gave it; one that has no place in that policy's set holds
+// nothing of the chain, and none is made for it.
 func (h *custodianHost) chainsBefore(registry *tee.Registry, standby failover.StandbyAsker, askStandbyEvery time.Duration, stop func(tee.Provider, []byte) (bool, string, error)) ([]failover.KeeperConfig, error) {
 	chains, err := h.chains.Chains()
 	if err != nil {
@@ -1210,10 +1231,12 @@ func (h *custodianHost) tendStandby(standbyOutbox string, standbySentinel tee.Ve
 
 // take builds a keeper behind a gate of its own and makes it the one whose
 // word is answered with; and, when closed is given, the keepers of the
-// closed chains beside it, behind the same gate.
+// closed chains beside it, behind the same gate. The keeper it makes counts
+// the keys of those chains by what the keepers of them have of them
+// (tending.before).
 func (h *custodianHost) take(kc failover.KeeperConfig, closed ...failover.KeeperConfig) error {
 	t := &tending{host: h}
-	kc.Acts = t.acts
+	kc.Acts, kc.Before = t.acts, t.before
 	keeper, err := failover.NewKeeper(kc)
 	if err != nil {
 		return err

@@ -98,8 +98,9 @@ func TestKeeper_HasTheCustodiansCopyHoldTheChainItTends(t *testing.T) {
 // What the custodian holds of a chain it tends closed it holds from its own
 // copy once the outbox it read the chain from is gone — the operator copies
 // no closed chain on, and may clear it: each generation's record and its
-// share, and the key of a share a re-dealing replaced goes as it would have
-// gone (ADR 0042, decision 8, under the operator's next policy).
+// share, what its keys open, and the key of a share a re-dealing replaced
+// goes as it would have gone (ADR 0042, decision 8, under the operator's
+// next policy).
 func TestKeeper_AChainClosedIsTendedFromTheCustodiansCopy(t *testing.T) {
 	r := newReplacing(t)
 	c2 := r.custodians[1]
@@ -145,6 +146,9 @@ func TestKeeper_AChainClosedIsTendedFromTheCustodiansCopy(t *testing.T) {
 		if s, ok := closed.Sealed(rec.KeyID); !ok || s.Commitments.ID() != rec.Custody.Commitments.ID() {
 			t.Fatalf("the sentinel's record of generation %d, from the copy: %v", rec.Generation, ok)
 		}
+	}
+	if opens := closed.Opens(); len(opens[tag1]) != 1 {
+		t.Fatalf("what the copy shows the key of generation 1 to open: %v", opens)
 	}
 
 	// Generation 1 comes in force by a re-dealing: its key goes, on the copy.
