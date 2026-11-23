@@ -28,14 +28,16 @@ import (
 // listener, its audit log, the sentinel's heartbeat and records, and the
 // standby's view.
 
-// machineWord is what is read here of a machine's word: whose it is, the
-// place it stands in, the re-dealing by which the set in force for it came
-// to be, and the sharing by which it holds each generation.
+// machineWord is what is read here of a machine's word: the policy it is
+// given under, whose it is, the place it stands in, the re-dealing by which
+// the set in force for it came to be, and the sharing by which it holds
+// each generation.
 type machineWord struct {
-	Custodian string `json:"custodian"`
-	Index     uint32 `json:"index"`
-	InForce   string `json:"in_force"`
-	Held      []struct {
+	PolicySerial uint64 `json:"policy_serial"`
+	Custodian    string `json:"custodian"`
+	Index        uint32 `json:"index"`
+	InForce      string `json:"in_force"`
+	Held         []struct {
 		Generation uint64 `json:"generation"`
 		Sharing    string `json:"sharing"`
 	} `json:"held"`

@@ -107,6 +107,9 @@ type custodianHost struct {
 	escrowTag  string
 	keysDir    string
 	listen     string
+	// site is the place a policy names it at (place=…), its own wherever
+	// the machine stands.
+	site string
 	// configFor writes this custodian's config again with another machine
 	// pinned as the standby it releases to: what an operator changes on a
 	// custodian's host when the next policy names the next standby.
@@ -279,13 +282,15 @@ func newCustodyRigWith(t *testing.T, timeout string, o custodyRigOptions) *custo
 	}
 	for i := 1; i <= 3; i++ {
 		c := r.newCustodian(t, i, id)
+		c.site = fmt.Sprintf("site-%d", i)
 		r.custodians = append(r.custodians, c)
-		issue = append(issue, "--custodian", fmt.Sprintf("identity=%s,endpoint=http://%s,place=site-%d", c.identity, c.listen, i))
+		issue = append(issue, "--custodian", fmt.Sprintf("identity=%s,endpoint=http://%s,place=%s", c.identity, c.listen, c.site))
 	}
 	for j := 1; j <= o.reserve; j++ {
 		c := r.newMachine(t, 0, fmt.Sprintf("reserve-%d", j), id)
+		c.site = fmt.Sprintf("site-%d", 3+j)
 		r.reserve = append(r.reserve, c)
-		issue = append(issue, "--reserve", fmt.Sprintf("identity=%s,endpoint=http://%s,place=site-%d", c.identity, c.listen, 3+j))
+		issue = append(issue, "--reserve", fmt.Sprintf("identity=%s,endpoint=http://%s,place=%s", c.identity, c.listen, c.site))
 	}
 	r.seed = filepath.Join(t.TempDir(), "sentinel.seed")
 	pub := filepath.Join(t.TempDir(), "sentinel.pem")
@@ -480,13 +485,24 @@ func (r *custodyRig) failover(t *testing.T, i int, report, cfg string) *proc {
 // that name the sentinel in the policy.
 func (r *custodyRig) standbyGoesOn(t *testing.T, genomeCfg map[string]any) []string {
 	t.Helper()
+	own, flags := r.standbyOwnUnder(t, genomeCfg, r.policy, 's', "lora weights, epoch 3, trained on the standby")
+	r.goesOn = own
+	return flags
+}
+
+// standbyOwnUnder is standbyGoesOn for a standby the policy at policy names:
+// its sentinel's chip from a seed of its own (seedByte, thirty-two times),
+// and trained what training writes there once it goes on. It returns that
+// sentinel, and the flags that name it in the policy.
+func (r *custodyRig) standbyOwnUnder(t *testing.T, genomeCfg map[string]any, policy string, seedByte byte, trained string) (*standbyOwn, []string) {
+	t.Helper()
 	dir := t.TempDir()
 	own := &standbyOwn{seed: filepath.Join(dir, "standby-sentinel.seed"), pub: filepath.Join(dir, "standby-sentinel.pem"),
 		teeSeed: filepath.Join(dir, "standby-tee.seed"), attestorPub: filepath.Join(dir, "standby-attestor.pem"),
 		outbox: filepath.Join(dir, "outbox"), canary: filepath.Join(dir, "canary"), pidFile: filepath.Join(dir, "sentinel.pid"),
 		log: filepath.Join(dir, "sentinel.log")}
 	acpctl(t, "sentinel", "keygen", "--out", own.seed, "--pub", own.pub)
-	writeSecret(t, own.teeSeed, []byte(strings.Repeat("s", 32)))
+	writeSecret(t, own.teeSeed, []byte(strings.Repeat(string(seedByte), 32)))
 	var identity struct {
 		MeasurementHex string `json:"measurement_hex"`
 		AttestorPEM    string `json:"attestor_public_key_pem"`
@@ -500,7 +516,9 @@ func (r *custodyRig) standbyGoesOn(t *testing.T, genomeCfg map[string]any) []str
 		t.Fatal(err)
 	}
 	writeSecret(t, own.canary, []byte("no process reads this"))
-	q := func(path string) string { return "'" + path + "'" }
+	// q quotes a word for sh: in single quotes, each single quote of it
+	// closed, escaped and opened again.
+	q := func(word string) string { return "'" + strings.ReplaceAll(word, "'", `'\''`) + "'" }
 	script := filepath.Join(dir, "go-on.sh")
 	body := "#!/bin/sh\n" +
 		"# What the standby runs after a restore its gate passed: $1 the restored tree, $2 the bundle it came from.\n" +
@@ -508,26 +526,25 @@ func (r *custodyRig) standbyGoesOn(t *testing.T, genomeCfg map[string]any) []str
 		"[ -e " + q(filepath.Join(dir, "going-on")) + " ] && exit 0\n" +
 		": > " + q(filepath.Join(dir, "going-on")) + "\n" +
 		q(bins.acpctl) + " sentinel watch --content-dir \"$1\" --outbox " + q(own.outbox) +
-		" --policy " + q(r.policy) + " --operator-pub " + q(r.x.operatorPEM) + " --operator-kid operator-1 --insecure-simulated-custodians" +
+		" --policy " + q(policy) + " --operator-pub " + q(r.x.operatorPEM) + " --operator-kid operator-1 --insecure-simulated-custodians" +
 		" --key " + q(own.seed) + " --parent \"$2\" --tee simulated --tee-seed " + q(own.teeSeed) + " --workload-descriptor " + standbyDescriptor +
 		" --tripwire " + q(own.canary) + " --interval 200ms --settle 300ms --ask-every 200ms >" + q(own.log) + " 2>&1 &\n" +
 		"echo $! > " + q(own.pidFile) + "\n" +
-		"( sleep 1; printf 'lora weights, epoch 3, trained on the standby' > \"$1/adapter/adapter_model.safetensors\" ) >/dev/null 2>&1 &\n" +
+		"( sleep 1; printf '%s' " + q(trained) + " > \"$1/adapter/adapter_model.safetensors\" ) >/dev/null 2>&1 &\n" +
 		"exit 0\n"
 	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	genomeCfg["after_restore"] = map[string]any{"command": []string{script, "{genome}", "{bundle}"}, "timeout_seconds": 30}
-	r.goesOn = own
 	t.Cleanup(func() {
 		own.kill()
 		if t.Failed() {
 			if raw, err := os.ReadFile(own.log); err == nil {
-				t.Logf("---- the standby's sentinel ----\n%s", raw)
+				t.Logf("---- the standby's sentinel (%s) ----\n%s", policy, raw)
 			}
 		}
 	})
-	return []string{"--standby-sentinel-pub", own.pub, "--standby-sentinel-measurement", own.measurement, "--standby-sentinel-attestor-pub", own.attestorPub}
+	return own, []string{"--standby-sentinel-pub", own.pub, "--standby-sentinel-measurement", own.measurement, "--standby-sentinel-attestor-pub", own.attestorPub}
 }
 
 // kill kills the sentinel the standby started, without a word.
