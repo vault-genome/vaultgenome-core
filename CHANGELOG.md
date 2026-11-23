@@ -2752,10 +2752,13 @@ given release can still open.
   had dealt it anew: at the second of ten losses in a row on the release
   binaries the key was not given. The record is still held to the set of
   the policy in force — of a policy that names another machine by itself
-  nothing of the old is released —, and a custodian that holds a share of
+  nothing of the old is released —, place by place: where the record
+  names another machine than that set has there, what was dealt there is
+  none of the set's, and in every other place a dealing that does not
+  hold is refused, as any record's is. A custodian that holds a share of
   the generation that a re-dealing its policy counts made it releases
   that, and nothing of the sentinel's dealing. Tests: package tests; 8
-  breaks, each caught by a test.
+  breaks, and 6 more of the place-by-place check, each caught by a test.
 
 - **A re-dealing holds a generation to the set the sentinel's record
   names, machine by machine** (ADR 0042, decision 8;
@@ -2769,8 +2772,12 @@ given release can still open.
   since. Each custodian of a record now names the machine the set has in
   its place, by its signing key ID (`custody.custodians[].custodian`,
   under the sentinel's signature; a record without it is refused), and a
-  re-dealing holds a generation to those machines. Tests: package tests;
-  10 breaks, each caught by a test.
+  re-dealing holds a generation to those machines and to how the record
+  names their set: by that re-dealing, under its policy, or as the own
+  set of a policy after it. A record of those machines made before the
+  re-dealing is dealt anew: a re-dealing may have put another sharing in
+  force for them since. Tests: package tests; 10 breaks, and 11 more of
+  the re-dealing and the policy, each caught by a test.
 
 - **A record of the policy before is held to that policy's set, and
   costs no generation** (ADR 0042, decisions 4, 8 and 9;

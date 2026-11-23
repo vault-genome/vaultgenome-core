@@ -803,13 +803,20 @@ published work this record names where it uses it.
    generation to, the machine in each place by its signing key ID
    (`custody.custodians[].custodian`), and the re-dealing that set came
    by (`in_force`): none for a policy's own set, or the re-dealing whose
-   set it is. Whether a re-dealing deals a generation anew is held to the
-   machines the record names, place by place, and not to that ID: under
-   the operator's next policy, which names the set a re-dealing of the
-   policy before left and goes on with it, the sentinel deals to that set
-   as the next policy's own, by no re-dealing, and the re-dealing it goes
-   on with deals nothing of such a generation anew either. A generation
-   dealt to the set this re-dealing leaves is that set's already — every
+   set it is. Whether a re-dealing deals a generation anew is held to
+   both: the record names the machines of the set the re-dealing
+   leaves, each in its place, and either names that re-dealing, under
+   its policy, or names none, under a policy after the re-dealing's.
+   The operator's next policy names the set a re-dealing of the policy
+   before left and goes on with it, and the sentinel deals to that set
+   as the next policy's own, by no re-dealing: the re-dealing it goes on
+   with deals nothing of such a generation anew either. A record of
+   those machines in those places made before the re-dealing is none of
+   that: since then a re-dealing may have put a sharing of its own in
+   force for them, and their shares of the sentinel's gone — a set comes
+   back to machines it had before when a policy's reserve names one —,
+   and such a generation is dealt anew as any other. A generation dealt
+   to the set this re-dealing leaves is that set's already — every
    member holds its share of the sentinel's sharing, the machine that
    came in among them —, and to deal it anew would only put another
    sharing in the place of the one the record names, and destroy that
@@ -993,15 +1000,18 @@ published work this record names where it uses it.
    sentinel's dealing of it is released under it. What the step the next
    policy inherits dealt anew of it is: each custodian releases its share
    of that sharing, and nothing of the dealing to a set the next policy
-   does not name; a custodian holds the record to the set of the policy
-   in force all the same, and releases nothing of a generation that holds
-   to another machine in a place and that no re-dealing it counts made it
-   a share of. So the newest generation is restored when the sentinel
-   dealt it to the set in force, and when it sealed it before the
-   replacement stood, to the set the replacement dealt anew; a generation
-   the inherited step did not deal anew is not released under the next
-   policy. The models of it (`formal/README.md`, part eight, fifth
-   family) were written before the code.
+   does not name. A custodian holds the record to the set of the policy
+   in force all the same, place by place: where the record names another
+   machine than that set has there, what was dealt there is none of the
+   set's; in every other place a dealing that does not hold is refused,
+   as any record's is; and it releases nothing of a generation whose
+   record names another machine in a place and that no re-dealing it
+   counts made it a share of. So the newest generation is restored when
+   the sentinel dealt it to the set in force, and when it sealed it
+   before the replacement stood, to the set the replacement dealt anew;
+   a generation the inherited step did not deal anew is not released
+   under the next policy. The models of it (`formal/README.md`, part
+   eight, fifth family) were written before the code.
 
    *A re-dealing the next policy finds under way.* The operator may sign
    the next policy while a re-dealing of the one before that left the
