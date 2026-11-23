@@ -170,9 +170,23 @@ test-race:
 test-fips140-only:
 	GOFIPS140=v1.0.0 GODEBUG=fips140=only $(GO) test -count=1 $(PKG)
 
+# The package of the release binaries runs as long as what it waits for —
+# heartbeats, a custodian held lost after 20 s, decisions and their lives,
+# rounds of re-dealings, policy after policy —, not as long as its CPU:
+# 475 s on four cores of an AMD EPYC (the size of a GitHub runner,
+# ubuntu-latest), 469 s on an Apple M-series machine and 369 s on eight
+# cores before the last checks came in (23.11.2026, at c85090e1). That is
+# past what go test gives a package by default (10 min) with too little to
+# spare, and the package grows with step 12 of the plan's stage 1 — ten
+# losses in a row, policy after policy, are some minutes more. 25 min: under
+# the 30 min of the CI job that runs it (vault-gate.yml, tests), so that a
+# test that hangs ends with go test's stacks of every goroutine, not with
+# the job cut off; measure again when the package grows past half of it.
+INTEGRATION_TIMEOUT ?= 25m
+
 .PHONY: test-integration
 test-integration:
-	$(GO) test -count=1 -tags=integration ./test/integration/...
+	$(GO) test -count=1 -timeout=$(INTEGRATION_TIMEOUT) -tags=integration ./test/integration/...
 
 .PHONY: test-doctrine
 test-doctrine:
