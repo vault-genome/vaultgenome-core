@@ -6,8 +6,12 @@
 package integration
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -117,4 +121,96 @@ func TestLiveCustody_UnderTheNextPolicyAReplacementLeftUnfinishedIsFinished(t *t
 			}
 		}
 	}
+}
+
+// A sentinel started under the next policy on a state that changed while it was
+// down. The primary A is lost alone and B goes on, its sentinel sealing B's
+// first generation to the three. While the operator signs the next policy B's
+// training changes the state its sentinel watches, and the sentinel, started
+// again under the next policy, seals it at once. It deals to the keys of the
+// custodians' words under that policy when it holds them by then; before, to
+// the keys the policy names for them, which a custodian may have destroyed on
+// the count since — and then a custodian that cannot take its share says so in
+// its word, and the sentinel seals the same state anew, to the keys of the
+// words (sentinel.maybeReseal). Either way the changed state is a generation
+// the three hold by one sharing; which way it went is said.
+func TestLiveCustody_UnderTheNextPolicyASentinelStartedOnAChangedStateSealsItForTheThree(t *testing.T) {
+	r := newCustodyRigWith(t, "5s", custodyRigOptions{goesOn: true, reserve: 1, lostAfter: "20s"})
+	h := r.firstHop(t)
+	h.sealed(t, "lora weights, epoch 2")
+	if g := h.losePrimary(t); g != 1 {
+		t.Fatalf("the standby restored generation %d at the loss of the primary alone, want 1", g)
+	}
+	var before uint64
+	waitFor(t, 60*time.Second, "B's first generation, held by the three", func() bool {
+		g, ok := newestIn(t, h.standby.outbox)
+		if !ok || g < 2 {
+			return false
+		}
+		for _, c := range h.set {
+			if w, ok := wordOf(c); !ok || w.heldBy(g) == "" {
+				return false
+			}
+		}
+		before = g
+		return true
+	})
+
+	h2 := h.nextWith(t, r, 'w', func(n *hop) {
+		adapter := filepath.Join(n.primaryContent, "adapter", "adapter_model.safetensors")
+		if err := os.WriteFile(adapter, []byte("lora weights, trained by B while its sentinel was down"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	})
+	// The changed state is the first generation sealed under the next
+	// policy; a generation sealed anew holds the same state.
+	var held uint64
+	waitFor(t, 60*time.Second, "the changed state sealed under the next policy, and held by the three by one sharing", func() bool {
+		newest, ok := newestIn(t, h2.primaryOutbox)
+		if !ok || newest <= before {
+			return false
+		}
+		state := payloadOf(t, h2.primaryOutbox, before+1)
+		for g := newest; g > before; g-- {
+			if payloadOf(t, h2.primaryOutbox, g) != state {
+				continue
+			}
+			sharing := ""
+			for _, c := range h2.set {
+				w, ok := wordOf(c)
+				if !ok || w.PolicySerial != uint64(h2.serial) || w.heldBy(g) == "" || (sharing != "" && w.heldBy(g) != sharing) {
+					sharing = ""
+					break
+				}
+				sharing = w.heldBy(g)
+			}
+			if sharing != "" {
+				held = g
+				return true
+			}
+		}
+		return false
+	})
+	resealed := strings.Contains(h2.primary.log.String(), "a custodian could not take its share: the state is sealed anew")
+	if resealed != (held > before+1) {
+		t.Fatalf("the three hold the changed state as generation %d, the first sealed under the next policy being %d; the sentinel said it sealed anew: %v", held, before+1, resealed)
+	}
+	t.Logf("the changed state is generation %d, held by the three by one sharing; sealed anew for the custodians' words: %v", held, resealed)
+}
+
+// payloadOf is the digest of the state a generation's seal record says the
+// sentinel sealed.
+func payloadOf(t *testing.T, outbox string, generation uint64) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(outbox, fmt.Sprintf("gen-%06d.seal.json", generation)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rec struct {
+		PayloadSHA256 string `json:"payload_sha256"`
+	}
+	if err := json.Unmarshal(raw, &rec); err != nil {
+		t.Fatal(err)
+	}
+	return rec.PayloadSHA256
 }

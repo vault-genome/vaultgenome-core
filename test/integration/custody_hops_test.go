@@ -162,10 +162,32 @@ func (h *hop) sealed(t *testing.T, content string) uint64 {
 // reports the chain it continues. It returns the generation restored.
 func (h *hop) lose(t *testing.T, place int) uint64 {
 	t.Helper()
-	lost := h.set[place-1]
+	return h.failsOver(t, h.set[place-1])
+}
+
+// losePrimary loses the primary alone: every custodian stays, as many of
+// them as the policy's threshold at least decide on its silence and
+// release, and the standby restores the generation released, EXACT, and
+// goes on by itself — each custodian reports the chain it continues, one
+// that released nothing as one that followed the others. It returns the
+// generation restored.
+func (h *hop) losePrimary(t *testing.T) uint64 {
+	t.Helper()
+	return h.failsOver(t, nil)
+}
+
+// failsOver kills the primary, and the custodian lost with it when there
+// is one, and waits for every custodian that stays to report the chain the
+// standby continues: each that released, of the generation restored,
+// EXACT, and as many of them as the policy's threshold at least.
+func (h *hop) failsOver(t *testing.T, lost *custodianHost) uint64 {
+	t.Helper()
 	h.primary.kill()
-	h.runs[lost.kid].kill()
+	if lost != nil {
+		h.runs[lost.kid].kill()
+	}
 	var restored uint64
+	released := 0
 	for _, c := range h.set {
 		if c == lost {
 			continue
@@ -181,11 +203,18 @@ func (h *hop) lose(t *testing.T, place int) uint64 {
 			rep, ok = peekReport(h.reports[c.kid])
 			return ok && rep.Continued != nil
 		})
+		if rep.Status == "followed" && lost == nil {
+			continue // it released nothing, and goes on with the others
+		}
 		if rep.Status != "restored" || rep.Genome == nil || rep.Restore == nil || rep.Restore.Gate == nil || rep.Restore.Gate.Level != "EXACT" ||
-			rep.Continued.ParentGeneration != rep.Genome.Generation || (restored != 0 && rep.Genome.Generation != restored) {
+			rep.Continued.ParentGeneration != rep.Genome.Generation || (released > 0 && rep.Genome.Generation != restored) {
 			t.Fatalf("%s under policy %d: report %+v", c.kid, h.serial, rep)
 		}
 		restored, h.restoredKey = rep.Genome.Generation, rep.Genome.KeyID
+		released++
+	}
+	if released < 2 {
+		t.Fatalf("under policy %d %d custodians released the generation restored; the policy's threshold is 2", h.serial, released)
 	}
 	return restored
 }
@@ -240,6 +269,14 @@ func (h *hop) madeWhole(t *testing.T, place int) string {
 // the new standby, and the sentinel of the machine that took over is started
 // again as the primary's under it.
 func (h *hop) next(t *testing.T, r *custodyRig, seedByte byte) *hop {
+	t.Helper()
+	return h.nextWith(t, r, seedByte, nil)
+}
+
+// nextWith is next, with whileDown run between the stop of the sentinel of
+// the machine that took over and its start under the next policy: what
+// changes then, the sentinel finds when it starts.
+func (h *hop) nextWith(t *testing.T, r *custodyRig, seedByte byte, whileDown func(n *hop)) *hop {
 	t.Helper()
 	for kid, p := range h.runs {
 		select {
@@ -312,6 +349,9 @@ func (h *hop) next(t *testing.T, r *custodyRig, seedByte byte) *hop {
 	}
 	n.armed(t)
 	was.kill()
+	if whileDown != nil {
+		whileDown(n)
+	}
 	n.primary = startProc(t, fmt.Sprintf("sentinel (the primary under policy %d)", serial), bins.acpctl, "sentinel", "watch", "--content-dir", n.primaryContent,
 		"--outbox", n.primaryOutbox, "--policy", n.policy, "--operator-pub", x.operatorPEM, "--operator-kid", "operator-1", "--insecure-simulated-custodians",
 		"--key", was.seed, "--tee", "simulated", "--tee-seed", was.teeSeed, "--workload-descriptor", standbyDescriptor,
