@@ -6,8 +6,10 @@
 package integration
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -123,6 +125,115 @@ func TestLiveCustody_UnderTheNextPolicyAReplacementLeftUnfinishedIsFinished(t *t
 	}
 }
 
+// The chain before, dealt anew by a replacement under the next policy (ADR
+// 0042, decisions 8 and 11). The primary A is lost alone, every custodian
+// alive: the custodians give the key to the standby B, which restores it,
+// EXACT, and goes on, its sentinel sealing B's first generation to the three;
+// no replacement follows, and the shares of A's generations stay with the three
+// by A's sentinel's sharing. The operator signs the next policy: B as the
+// primary, a new standby C, the three as its custodians. Then custodian 1 is
+// lost: with no person the two that stay hold it lost, and the first machine of
+// the reserve comes into place 1 by a replacement under the next policy, which
+// deals A's generations anew with B's. Each custodian that stayed tends A's
+// chain from its own copy of it; the machine that comes in, in no set A's chain
+// was dealt to, takes that chain from them, as they give it. What opens every
+// generation goes at the two that stayed: generation 0, which the next policy
+// no longer keeps once C holds B's first generation whole, by the count, on C's
+// word; the others on the replacement. So the share custodian 1 had of any
+// generation opens nothing with theirs. Then B and custodian 2 are lost at
+// once: the machine that came in and custodian 3 give the key to C, which
+// restores it, EXACT.
+func TestLiveCustody_UnderTheNextPolicyAReplacementDealsTheChainBefore(t *testing.T) {
+	r := newCustodyRigWith(t, "5s", custodyRigOptions{goesOn: true, reserve: 1, lostAfter: "20s"})
+	h := r.firstHop(t)
+	h.sealed(t, "lora weights, epoch 2")
+	if g := h.losePrimary(t); g != 1 {
+		t.Fatalf("the standby restored generation %d at the loss of the primary alone, want 1", g)
+	}
+	var first uint64
+	waitFor(t, 60*time.Second, "B's first generation, held by the three", func() bool {
+		g, ok := newestIn(t, h.standby.outbox)
+		if !ok || g < 2 {
+			return false
+		}
+		first = g
+		for _, c := range h.set {
+			if w, ok := wordOf(c); !ok || w.heldBy(g) == "" {
+				return false
+			}
+		}
+		return true
+	})
+	if first != 2 {
+		t.Fatalf("B's first generation is %d, want 2: the one after the generation restored", first)
+	}
+	// The key each custodian that will stay had its share of each generation
+	// dealt to, of whichever sentinel's chain.
+	keys := map[string]map[uint64]string{}
+	for _, c := range h.set[1:] {
+		keys[c.kid] = keysOfShares(t, c)
+		for g := uint64(0); g <= first; g++ {
+			if keys[c.kid][g] == "" {
+				t.Fatalf("%s's log has no share of generation %d", c.kid, g)
+			}
+		}
+	}
+
+	h2 := h.next(t, r, 'v')
+	lost, in := h2.set[0], h2.reserve[0]
+	h2.runs[lost.kid].kill()
+	set := []*custodianHost{in, h2.set[1], h2.set[2]}
+	waitFor(t, 150*time.Second, fmt.Sprintf("the replacement of place 1 by %s under policy %d", in.kid, h2.serial), func() bool {
+		inForce := ""
+		for k, c := range set {
+			w, ok := wordOf(c)
+			if !ok || w.PolicySerial != uint64(h2.serial) || w.Custodian != c.kid || w.Index != uint32(k+1) || w.InForce == "" || (inForce != "" && w.InForce != inForce) {
+				return false
+			}
+			inForce = w.InForce
+		}
+		return true
+	})
+	in.index = 1
+	h2.set, h2.reserve = set, h2.reserve[1:]
+	// The machine that came in was in no set A's chain was dealt to: it keeps
+	// its own copy of A's chain as the custodians that stayed give it — each
+	// policy, record and heartbeat as theirs —, and holds what it is dealt of
+	// A's generations to those records.
+	before := chainBeforeOf(t, h2.set[1], h2.serial)
+	waitFor(t, 30*time.Second, fmt.Sprintf("%s to keep A's chain as %s gives it", in.kid, h2.set[1].kid), func() bool {
+		return maps.EqualFunc(chainFiles(t, in, before), chainFiles(t, h2.set[1], before), bytes.Equal)
+	})
+	// Every machine of the new set puts A's generation 1 and B's first in
+	// force by the replacement, each on its own record; generation 0 went by
+	// the count before it was dealt anew.
+	for _, c := range h2.set {
+		waitFor(t, 60*time.Second, fmt.Sprintf("%s to put generations 1 and %d in force by the replacement", c.kid, first), func() bool {
+			put := map[uint64]bool{}
+			for _, s := range setChangesOf(t, c) {
+				if len(s.To) > 0 && s.To[0].ID == in.kid {
+					for _, g := range s.Generations {
+						put[g.Generation] = true
+					}
+				}
+			}
+			return put[1] && put[first]
+		})
+	}
+	for _, c := range h2.set[1:] {
+		waitFor(t, 90*time.Second, fmt.Sprintf("%s to destroy what opens generations 0, 1 and %d", c.kid, first), func() bool {
+			counted, replaced := countedOut(t, c, h2.serial), replacedKeys(t, c)
+			k0, byCount := counted.keys[keys[c.kid][0]]
+			gone0 := (byCount && slices.Equal(k0.generations, []uint64{0})) || slices.Contains(replaced[keys[c.kid][0]], 0)
+			return gone0 && slices.Contains(replaced[keys[c.kid][1]], 1) && slices.Contains(replaced[keys[c.kid][first]], first)
+		})
+	}
+
+	if g := h2.lose(t, 2); g < first {
+		t.Fatalf("C restored generation %d, want B's, %d or later", g, first)
+	}
+}
+
 // A sentinel started under the next policy on a state that changed while it was
 // down. The primary A is lost alone and B goes on, its sentinel sealing B's
 // first generation to the three. While the operator signs the next policy B's
@@ -196,6 +307,58 @@ func TestLiveCustody_UnderTheNextPolicyASentinelStartedOnAChangedStateSealsItFor
 		t.Fatalf("the three hold the changed state as generation %d, the first sealed under the next policy being %d; the sentinel said it sealed anew: %v", held, before+1, resealed)
 	}
 	t.Logf("the changed state is generation %d, held by the three by one sharing; sealed anew for the custodians' words: %v", held, resealed)
+}
+
+// chainBeforeOf is the sentinel of the one chain a custodian keeps its own
+// copy of with no policy of that serial kept beside it: the chain it tends
+// closed under that policy.
+func chainBeforeOf(t *testing.T, c *custodianHost, serial int) string {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(c.keysDir, "chains"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(c.keysDir, "chains", e.Name(), fmt.Sprintf("policy-%d.json", serial))); os.IsNotExist(err) {
+			out = append(out, e.Name())
+		}
+	}
+	if len(out) != 1 {
+		t.Fatalf("%s keeps %d chains with no policy serial %d beside them: %v", c.kid, len(out), serial, out)
+	}
+	return out[0]
+}
+
+// chainFiles is what a machine's own copy of a sentinel's chain holds that
+// one machine gives another: each policy, each seal record, the heartbeat.
+// None when it keeps no copy of that chain.
+func chainFiles(t *testing.T, c *custodianHost, sentinelID string) map[string][]byte {
+	t.Helper()
+	dir := filepath.Join(c.keysDir, "chains", sentinelID)
+	entries, err := os.ReadDir(dir)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string][]byte{}
+	for _, e := range entries {
+		name := e.Name()
+		if !strings.HasPrefix(name, "policy-") && !strings.HasSuffix(name, ".seal.json") && name != "heartbeat.json" {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[name] = raw
+	}
+	return out
 }
 
 // payloadOf is the digest of the state a generation's seal record says the

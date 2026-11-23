@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -50,6 +51,13 @@ var sentinelIDRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,127}$`)
 // policyFileRE names a policy kept with a chain: its serial.
 var policyFileRE = regexp.MustCompile(`^policy-([0-9]{1,20})\.json$`)
 
+// recordFileRE names a seal record of a chain: its generation.
+var recordFileRE = regexp.MustCompile(`^gen-([0-9]{6,20})\.seal\.json$`)
+
+// maxChainFileBytes bounds a file of a chain's copy that one machine gives
+// another: a policy, a seal record, a heartbeat.
+const maxChainFileBytes = 1 << 20
+
 // OpenChainCopy opens the copy in dir, making the directory when there is
 // none, and refuses one other users can open.
 func OpenChainCopy(dir string) (*ChainCopy, error) {
@@ -81,16 +89,26 @@ func privateDir(dir string) error {
 
 // Outbox is the copy of the chain of that sentinel: a directory laid out as
 // the sentinel's outbox is, which the readers of the sentinel's records read
-// as one.
+// as one — made when there is none.
 func (c *ChainCopy) Outbox(sentinelID string) (string, error) {
-	if !sentinelIDRE.MatchString(sentinelID) {
-		return "", fmt.Errorf("failover: %q names no sentinel's chain", sentinelID)
+	dir, err := c.chainDir(sentinelID)
+	if err != nil {
+		return "", err
 	}
-	dir := filepath.Join(c.dir, sentinelID)
 	if err := privateDir(dir); err != nil {
 		return "", err
 	}
 	return dir, nil
+}
+
+// chainDir is where the copy keeps the chain of that sentinel, made by
+// nothing here: what reads the copy, and what is asked of it, writes
+// nothing.
+func (c *ChainCopy) chainDir(sentinelID string) (string, error) {
+	if !sentinelIDRE.MatchString(sentinelID) {
+		return "", fmt.Errorf("failover: %q names no sentinel's chain", sentinelID)
+	}
+	return filepath.Join(c.dir, sentinelID), nil
 }
 
 // Keep has the copy of a sentinel's chain hold, from that outbox, the
@@ -244,11 +262,14 @@ func (c *ChainCopy) Chains() ([]string, error) {
 // primary's — the policy the chain was last dealt under before —, verified
 // under the operator's key: none when the copy keeps no such policy.
 func (c *ChainCopy) Before(sentinelID string, serial uint64, operator crypto.SuitePublicKey, kid string) (Policy, bool, error) {
-	dir, err := c.Outbox(sentinelID)
+	dir, err := c.chainDir(sentinelID)
 	if err != nil {
 		return Policy{}, false, err
 	}
 	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return Policy{}, false, nil
+	}
 	if err != nil {
 		return Policy{}, false, err
 	}
@@ -280,4 +301,120 @@ func (c *ChainCopy) Before(sentinelID string, serial uint64, operator crypto.Sui
 		best, found = p, true
 	}
 	return best, found, nil
+}
+
+// Files are the names of what the copy of a sentinel's chain holds that
+// another machine may be given of it (ADR 0042, decision 6: what one holder
+// of a copy may give another): each policy the chain was tended under, each
+// seal record, and the sentinel's heartbeat. The shares files stay: each is
+// sealed to its custodians, and whoever takes the chain for its records
+// needs none of them.
+func (c *ChainCopy) Files(sentinelID string) ([]string, error) {
+	dir, err := c.chainDir(sentinelID)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var policies, records, beat []string
+	for _, e := range entries {
+		switch name := e.Name(); {
+		case !e.Type().IsRegular():
+		case policyFileRE.MatchString(name):
+			policies = append(policies, name)
+		case recordFileRE.MatchString(name):
+			records = append(records, name)
+		case name == sentinel.HeartbeatFile:
+			beat = append(beat, name)
+		}
+	}
+	slices.Sort(policies)
+	slices.Sort(records)
+	return slices.Concat(policies, records, beat), nil
+}
+
+// File is one of the files of the copy of a sentinel's chain that another
+// machine may be given (Files), as the copy holds it.
+func (c *ChainCopy) File(sentinelID, name string) ([]byte, error) {
+	if !policyFileRE.MatchString(name) && !recordFileRE.MatchString(name) && name != sentinel.HeartbeatFile {
+		return nil, fmt.Errorf("failover: %q is no file of a chain's copy that is given", name)
+	}
+	dir, err := c.chainDir(sentinelID)
+	if err != nil {
+		return nil, err
+	}
+	f, err := os.Open(filepath.Join(dir, name))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(f, maxChainFileBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > maxChainFileBytes {
+		return nil, fmt.Errorf("failover: %s of the chain of %s is over %d bytes", name, sentinelID, maxChainFileBytes)
+	}
+	return raw, nil
+}
+
+// AdoptPolicy takes into the copy of a sentinel's chain a policy another
+// holder of a copy gave of it: one the operator signed (Parse, under its
+// key and key ID), of a serial below the policy in force, that names that
+// sentinel as the primary's — the policy the chain was dealt under. It
+// returns the policy.
+func (c *ChainCopy) AdoptPolicy(sentinelID string, raw []byte, operator crypto.SuitePublicKey, kid string, below uint64) (Policy, error) {
+	p, err := Parse(raw, operator, kid)
+	if err != nil {
+		return Policy{}, fmt.Errorf("failover: a policy given of the chain of %s: %w", sentinelID, err)
+	}
+	if p.Serial >= below {
+		return Policy{}, fmt.Errorf("failover: a policy given of the chain of %s is serial %d, not one before serial %d", sentinelID, p.Serial, below)
+	}
+	if _, sid := p.Sentinel(); sid != sentinelID {
+		return Policy{}, fmt.Errorf("failover: a policy given of the chain of %s names %s as the primary's sentinel", sentinelID, sid)
+	}
+	return p, c.KeepPolicy(sentinelID, p)
+}
+
+// AdoptRecord takes into the copy of a sentinel's chain a seal record
+// another holder of a copy gave of it, by its name: under the sentinel's
+// key pub — the key the policy the chain was dealt under names —, and of
+// the generation its name says. A record the copy holds already is the one
+// that held when it was taken (sentinel.AdoptPublicFile).
+func (c *ChainCopy) AdoptRecord(sentinelID, name string, raw []byte, pub crypto.SuitePublicKey) error {
+	m := recordFileRE.FindStringSubmatch(name)
+	if m == nil {
+		return fmt.Errorf("failover: %q names no seal record", name)
+	}
+	n, err := strconv.ParseUint(m[1], 10, 64)
+	if err != nil {
+		return fmt.Errorf("failover: %q names no seal record", name)
+	}
+	rec, err := sentinel.ParseRecord(raw, pub)
+	if err != nil {
+		return fmt.Errorf("failover: %s given of the chain of %s: %w", name, sentinelID, err)
+	}
+	if rec.Generation != n {
+		return fmt.Errorf("failover: %s given of the chain of %s is the record of generation %d", name, sentinelID, rec.Generation)
+	}
+	dir, err := c.Outbox(sentinelID)
+	if err != nil {
+		return err
+	}
+	return sentinel.AdoptPublicFile(dir, name, raw)
+}
+
+// AdoptHeartbeat takes into the copy of a sentinel's chain a heartbeat
+// another holder of a copy gave of the sentinel: under its key pub, and
+// later than the one the copy holds (KeepHeartbeat).
+func (c *ChainCopy) AdoptHeartbeat(sentinelID string, raw []byte, pub crypto.SuitePublicKey) error {
+	h, err := sentinel.ParseHeartbeat(raw, pub)
+	if err != nil {
+		return fmt.Errorf("failover: the heartbeat given of the chain of %s: %w", sentinelID, err)
+	}
+	_, err = c.KeepHeartbeat(sentinelID, h, raw, pub, 0)
+	return err
 }

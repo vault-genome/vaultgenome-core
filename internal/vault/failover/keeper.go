@@ -476,18 +476,11 @@ type Keeper struct {
 	// its first word offers.
 	offered bool
 
-	// chain is the sentinel's generations as this custodian's copy of the
-	// outbox held them when the sentinel's last link was chainLast and
-	// chainSum. Every record of the copy is read and verified to make it,
-	// so it is made again only when the sentinel has sealed another
-	// generation — not at every pass. signed is every generation of the
-	// copy that is under the sentinel's key and held in shares, trusted or
-	// not: it says what a key may open, and brings no destruction about.
-	chain     []sentinel.SealRecord
-	signed    []sentinel.SealRecord
-	chainLast uint64
-	chainSum  string
-	chainRead bool
+	// sc is the sentinel's chain as this custodian's copy of the outbox
+	// holds it, held to the policy (sentinelChain): read and verified anew
+	// only when the sentinel has sealed another generation, not at every
+	// pass.
+	sc sentinelChain
 	// chainBegins is the generation the sentinel's chain begins at: 0, or —
 	// for a sentinel that went on with a chain after a failover — the one
 	// this custodian's log has the chain continued with (CHAIN_CONTINUED),
@@ -1337,67 +1330,19 @@ func (k *Keeper) record(entries []entry) error {
 // read at every pass; the records, once for each generation the sentinel
 // seals.
 func (k *Keeper) trusted() ([]sentinel.SealRecord, time.Time, error) {
-	p := k.cfg.Policy
-	attested := func(rec attestedRecord) bool {
-		if k.cfg.Continued {
-			// The standby's own sentinel is always pinned to its chip.
-			m, err := rec.Attested(k.cfg.Primary)
-			return err == nil && p.StandbySentinelAllows(m)
-		}
-		if !p.PinsPrimary() {
-			return true
-		}
-		m, err := rec.Attested(k.cfg.Primary)
-		return err == nil && p.PrimaryAllows(m)
-	}
-	// The arming the policy names is the primary sentinel's: the standby's
-	// own sentinel, which goes on after a failover, is held to none.
-	armed := func(h sentinel.Heartbeat) bool { return k.cfg.Continued || p.CountsArming(h.Arming) == nil }
 	k.sentinelHolds = 0
-	h, raw, err := sentinel.ReadHeartbeat(k.cfg.Outbox, k.pub)
-	if errors.Is(err, sentinel.ErrAbsent) || (err == nil && (!armed(h) || !attested(h) || h.Last == nil)) {
-		return nil, time.Time{}, nil
-	}
-	if err != nil {
-		return nil, time.Time{}, nil // a heartbeat that does not verify is no word of the sentinel's
-	}
-	if k.chainRead && k.chainLast == h.Last.Generation && k.chainSum == h.Last.BundleSHA256 {
-		k.sentinelHolds = k.wordHeld(h)
-		k.keepCopy(h, raw)
-		return k.chain, h.At, nil
-	}
-	chain, _, err := sentinel.ReadChain(k.cfg.Outbox, k.pub)
-	if err != nil {
+	r, ok, err := k.sc.read(chainSource{outbox: k.cfg.Outbox, pub: k.pub, policy: k.cfg.Policy, primary: k.cfg.Primary, continued: k.cfg.Continued})
+	if err != nil || !ok {
 		return nil, time.Time{}, err
 	}
-	var out, signed []sentinel.SealRecord
-	reached := false // the copy holds the chain up to the sentinel's last link
-	for _, rec := range chain {
-		if rec.Custody != nil {
-			signed = append(signed, rec)
-		}
-		switch {
-		case rec.Generation > h.Last.Generation:
-			continue
-		case rec.Generation == h.Last.Generation && rec.BundleSHA256 != h.Last.BundleSHA256:
-			// The outbox contradicts the sentinel: nothing in it is trusted.
-			return nil, time.Time{}, nil
-		}
-		reached = reached || rec.Generation == h.Last.Generation
-		if rec.Custody == nil || !attested(rec) {
-			continue
-		}
-		out = append(out, rec)
+	if k.sc.reached {
+		k.sentinelHolds = k.wordHeld(r.heartbeat)
 	}
-	// A copy that is still behind the sentinel's last word is read again
-	// at the next pass: its records are on their way.
-	k.chain, k.signed, k.chainLast, k.chainSum, k.chainRead = out, signed, h.Last.Generation, h.Last.BundleSHA256, reached
-	if reached {
-		k.sentinelHolds = k.wordHeld(h)
+	if r.anew {
+		k.toCopy = r.all
 	}
-	k.toCopy = chain
-	k.keepCopy(h, raw)
-	return out, h.At, nil
+	k.keepCopy(r.heartbeat, r.raw)
+	return k.sc.trusted, r.heartbeat.At, nil
 }
 
 // keepCopy has the custodian's own copy of this sentinel's chain
@@ -1818,7 +1763,7 @@ func (k *Keeper) opens() map[string]map[uint64]ids.KeyID {
 		}
 		opens[tag][generation] = id
 	}
-	for _, rec := range k.signed {
+	for _, rec := range k.sc.signed {
 		if tag, ok := k.dealtTo(rec); ok {
 			note(tag, rec.Generation, ids.KeyID(rec.KeyID))
 		}
@@ -1847,7 +1792,7 @@ func (k *Keeper) Opens() map[string]map[uint64]ids.KeyID {
 		if len(of) == 0 {
 			continue
 		}
-		if _, whole := k.whole(key, slices.Min(slices.Collect(maps.Keys(of))), k.chain, seq); whole {
+		if _, whole := k.whole(key, slices.Min(slices.Collect(maps.Keys(of))), k.sc.trusted, seq); whole {
 			out[key.Tag] = maps.Clone(of)
 		}
 	}
@@ -2232,7 +2177,7 @@ func (k *Keeper) dealt(keyID string) (keyshare.Share, keyshare.Commitments, erro
 	if _, ok := k.held[keyID]; !ok {
 		return keyshare.Share{}, nil, fmt.Errorf("failover: this custodian holds no share of %s", keyID)
 	}
-	for _, rec := range k.chain {
+	for _, rec := range k.sc.trusted {
 		if rec.KeyID != keyID {
 			continue
 		}
@@ -2256,12 +2201,7 @@ func (k *Keeper) dealt(keyID string) (keyshare.Share, keyshare.Commitments, erro
 // re-dealing of the set it was dealt to replaces, whatever has come in
 // force since — and nothing a re-dealing to that set deals anew.
 func (k *Keeper) Sealed(keyID string) (replace.Sealed, bool) {
-	for _, rec := range k.chain {
-		if rec.KeyID == keyID {
-			return replace.Sealed{Commitments: rec.Custody.Commitments, InForce: rec.Custody.InForce}, true
-		}
-	}
-	return replace.Sealed{}, false
+	return k.sc.sealed(keyID)
 }
 
 // checked is one sharing of a generation that this custodian holds a checked

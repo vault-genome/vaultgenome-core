@@ -335,8 +335,8 @@ func TestKeeper_ReadsTheRecordsOnceForAGeneration(t *testing.T) {
 	tend(t, ks[0])
 	gen1 := q.next(only, 2, "weights v2")
 	tend(t, ks[0])
-	if k := ks[0]; !k.chainRead || k.chainLast != gen1.Generation || k.chainSum != gen1.BundleSHA256 || len(k.chain) != 2 {
-		t.Fatalf("custodian one's records after generation 1: read %v, last %d, %d generations", k.chainRead, k.chainLast, len(k.chain))
+	if k := ks[0]; !k.sc.reached || k.sc.last != gen1.Generation || k.sc.sum != gen1.BundleSHA256 || len(k.sc.trusted) != 2 {
+		t.Fatalf("custodian one's records after generation 1: read %v, last %d, %d generations", k.sc.reached, k.sc.last, len(k.sc.trusted))
 	}
 
 	// Custodian two's copy is behind: the sentinel's heartbeat names
@@ -351,15 +351,15 @@ func TestKeeper_ReadsTheRecordsOnceForAGeneration(t *testing.T) {
 	k := q.keeper(2, clock)
 	trusted, _, err := k.trusted()
 	must(t, err)
-	if len(trusted) != 1 || k.chainRead {
-		t.Fatalf("a copy behind the sentinel's last word: %d generations, kept as read %v", len(trusted), k.chainRead)
+	if len(trusted) != 1 || k.sc.reached {
+		t.Fatalf("a copy behind the sentinel's last word: %d generations, kept as read %v", len(trusted), k.sc.reached)
 	}
 	// The record comes: the copy is read again, and now it is kept.
 	must(t, os.WriteFile(record, raw, 0o644))
 	trusted, _, err = k.trusted()
 	must(t, err)
-	if len(trusted) != 2 || !k.chainRead || k.chainLast != gen1.Generation || k.chainSum != gen1.BundleSHA256 {
-		t.Fatalf("the copy once the record came: %d generations, read %v, last %d", len(trusted), k.chainRead, k.chainLast)
+	if len(trusted) != 2 || !k.sc.reached || k.sc.last != gen1.Generation || k.sc.sum != gen1.BundleSHA256 {
+		t.Fatalf("the copy once the record came: %d generations, read %v, last %d", len(trusted), k.sc.reached, k.sc.last)
 	}
 	// While the sentinel's last link stands the records are not read
 	// again: one taken away since is not missed.
@@ -374,8 +374,8 @@ func TestKeeper_ReadsTheRecordsOnceForAGeneration(t *testing.T) {
 	copyOutbox(t, q.outbox, c2.outbox)
 	trusted, _, err = k.trusted()
 	must(t, err)
-	if len(trusted) != 3 || k.chainLast != gen2.Generation {
-		t.Fatalf("after generation 2: %d generations, last %d", len(trusted), k.chainLast)
+	if len(trusted) != 3 || k.sc.last != gen2.Generation {
+		t.Fatalf("after generation 2: %d generations, last %d", len(trusted), k.sc.last)
 	}
 }
 

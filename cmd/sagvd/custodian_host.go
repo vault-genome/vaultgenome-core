@@ -106,6 +106,12 @@ type custodianHost struct {
 	// a chain was dealt under that chain is tended on from it, closed
 	// (chainsBefore).
 	chains *failover.ChainCopy
+	// records are the records of the chains before this policy that this
+	// machine holds for their records alone, by sentinel (refreshRecords),
+	// and fetched the re-dealings whose dealers' copies of the chains it has
+	// taken what it lacked of (chainsFrom); both under mu.
+	records map[string]*failover.ChainRecords
+	fetched map[string]bool
 	// reserve says that this host is a machine of the policy's reserve, and
 	// place the place a re-dealing that brings it in gives it — zero until
 	// one does, and for a custodian of the policy, which has its own
@@ -118,6 +124,7 @@ type custodianHost struct {
 	// something is in force each last round of a re-dealing gave, and what
 	// it last said under each head (rounds).
 	carrier  failover.Carrier
+	giver    failover.HTTPCarrier
 	stopsAll func() (bool, string, error)
 	inForce  map[string]int
 	said     map[string]string
@@ -238,14 +245,16 @@ func (t *tending) shareOf(keyID, sharing string) (keyshare.Share, error) {
 }
 
 // sealed is what the sentinel's record of a generation says of its sharing,
-// from whichever keeper of the tending holds the record.
+// from whichever keeper of the tending holds the record — or, of a chain
+// before this policy that this machine holds for its records alone, from
+// those records (custodianHost.refreshRecords).
 func (t *tending) sealed(keyID string) (replace.Sealed, bool) {
 	for _, k := range t.keepers() {
 		if s, ok := k.Sealed(keyID); ok {
 			return s, true
 		}
 	}
-	return replace.Sealed{}, false
+	return t.host.recordsSealed(keyID)
 }
 
 // errLeft is what a keeper is told once this custodian has left the
@@ -439,7 +448,8 @@ func (h *custodianHost) comeIn(ctx context.Context, outbox string, primary tee.V
 // opens what it keeps of the re-dealings of its set: every keeper of the
 // host reads them.
 func newCustodianHost(cfg Config, clock shared_time.Clock, mat *materials, pol failover.Policy, custodianKeys failover.CustodianKeys, logger *slog.Logger) (*custodianHost, error) {
-	h := &custodianHost{cfg: cfg, clock: clock, mat: mat, pol: pol, logger: logger, keys: custodianKeys, served: make(chan struct{})}
+	h := &custodianHost{cfg: cfg, clock: clock, mat: mat, pol: pol, logger: logger, keys: custodianKeys, served: make(chan struct{}),
+		records: map[string]*failover.ChainRecords{}, fetched: map[string]bool{}}
 	if err := h.openRedealings(); err != nil {
 		return nil, err
 	}
@@ -593,7 +603,7 @@ func (h *custodianHost) redeal() error {
 		return fmt.Errorf("failover: crypto: %w", err)
 	}
 	stop := h.cfg.CrossCloud.OperatorStop
-	h.replacing, h.carrier = rs, failover.HTTPCarrier{Client: client}
+	h.replacing, h.carrier, h.giver = rs, failover.HTTPCarrier{Client: client}, failover.HTTPCarrier{Client: client}
 	h.stopsAll = func() (bool, string, error) {
 		list, err := loadOperatorStop(stop, sigPol)
 		if err != nil || !list.StopAll {
@@ -674,6 +684,9 @@ func (h *custodianHost) rounds(ctx context.Context, t *tending) error {
 		return errors.Join(append(errs, err)...)
 	}
 	for _, r := range taking {
+		// What it is dealt of a chain before this policy it holds to that
+		// chain's records: taken from the dealers when it keeps no copy.
+		errs = append(errs, h.chainsFrom(ctx, r))
 		if h.stays(r) {
 			// A custodian that stays deals in a re-dealing it opened; until it
 			// has, it answers those that deal, and deals nothing but by its
@@ -1127,7 +1140,7 @@ func (h *custodianHost) chainsBefore(stop func(tee.Provider, []byte) (bool, stri
 		kc.Stop, kc.Under = stop, h.pol.Serial
 		out = append(out, kc)
 	}
-	return out, nil
+	return out, h.refreshRecords()
 }
 
 // placeUnder is where this machine keeps shares under a policy before this
@@ -1154,6 +1167,210 @@ func (h *custodianHost) placeUnder(p failover.Policy) (uint32, bool, error) {
 		}
 	}
 	return 0, false, nil
+}
+
+// refreshRecords makes what this machine holds of the chains before this
+// policy for their records alone (failover.ChainRecords): each chain its own
+// copy keeps, of a sentinel this policy names neither as the primary's nor
+// as the standby's, under the newest policy before this one that named it
+// the primary's, in whose set this machine had no place — it came into its
+// place under a later policy, and holds nothing of that chain by its
+// sentinel's sharing. What a re-dealing deals it of that chain's
+// generations is held to those records (tending.sealed). A chain it had a
+// place in is tended closed instead (chainsBefore).
+func (h *custodianHost) refreshRecords() error {
+	chains, err := h.chains.Chains()
+	if err != nil {
+		return err
+	}
+	_, primary := h.pol.Sentinel()
+	_, continues, _ := h.pol.StandbySentinel()
+	var operator crypto.SuitePublicKey
+	views := map[string]*failover.ChainRecords{}
+	for _, sid := range chains {
+		if sid == primary || sid == continues {
+			continue
+		}
+		if operator.Bytes == nil {
+			if operator, err = loadSigningPublicKey(h.cfg.CrossCloud.OperatorStop.PublicKeyPath); err != nil {
+				return fmt.Errorf("failover: crosscloud.operator_stop.public_key_path: %w", err)
+			}
+		}
+		before, ok, err := h.chains.Before(sid, h.pol.Serial, operator, h.cfg.CrossCloud.OperatorStop.KeyID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			continue
+		}
+		if _, holds, err := h.placeUnder(before); err != nil || holds {
+			if err != nil {
+				return err
+			}
+			continue
+		}
+		dir, err := h.chains.Outbox(sid)
+		if err != nil {
+			return err
+		}
+		primaryV, err := primaryVerifier(h.cfg, before)
+		if err != nil {
+			return fmt.Errorf("failover: the chain of %s, under policy serial %d: %w", sid, before.Serial, err)
+		}
+		views[sid] = failover.NewChainRecords(dir, before, primaryV)
+	}
+	h.mu.Lock()
+	h.records = views
+	h.mu.Unlock()
+	return nil
+}
+
+// recordsSealed is what the sentinel's record of a generation of a chain
+// before this policy says of its sharing, from the records this machine
+// holds of that chain (refreshRecords): none when it holds no such record.
+func (h *custodianHost) recordsSealed(keyID string) (replace.Sealed, bool) {
+	h.mu.Lock()
+	views := slices.Collect(maps.Values(h.records))
+	h.mu.Unlock()
+	for _, v := range views {
+		if s, ok := v.Sealed(keyID); ok {
+			return s, true
+		}
+	}
+	return replace.Sealed{}, false
+}
+
+// chainsFrom has this machine keep its own copy of each chain before this
+// policy that a dealer of a re-dealing it takes part in keeps a copy of,
+// and hold what it is dealt of those chains' generations to their records
+// (refreshRecords; ADR 0042, decision 6: what one holder of a copy may give
+// another). A machine that comes into a place under this policy was in no
+// set a chain before it was dealt to, and has no other way to the records
+// a dealing of their generations is held to (replace.Member). Each file is
+// held, as it is taken, to the operator's key or to the key of the
+// sentinel the policy names (failover.ChainCopy.AdoptPolicy, AdoptRecord,
+// AdoptHeartbeat): who gives it does not matter. A dealer that does not
+// answer is asked again at the next round; once every dealer answered, the
+// re-dealing is not asked of again.
+func (h *custodianHost) chainsFrom(ctx context.Context, r statement.Redealing) error {
+	h.mu.Lock()
+	done := h.fetched[r.ID()]
+	h.mu.Unlock()
+	if done {
+		return nil
+	}
+	members, err := h.pol.InForce(r.To)
+	if err != nil {
+		return err
+	}
+	operator, err := loadSigningPublicKey(h.cfg.CrossCloud.OperatorStop.PublicKeyPath)
+	if err != nil {
+		return fmt.Errorf("failover: crosscloud.operator_stop.public_key_path: %w", err)
+	}
+	_, primary := h.pol.Sentinel()
+	_, continues, _ := h.pol.StandbySentinel()
+	me := string(h.mat.AuthoritySigningKeyID)
+	var unanswered []error
+	took := false
+	for _, d := range r.Dealers() {
+		if d.ID == me {
+			continue
+		}
+		from := members[d.Place-1]
+		list, err := h.giver.Chains(ctx, from)
+		if err != nil {
+			unanswered = append(unanswered, err)
+			continue
+		}
+		for _, ch := range list {
+			if ch.Sentinel == primary || ch.Sentinel == continues {
+				continue
+			}
+			got, err := h.takeChain(ctx, from, ch, operator)
+			took = took || got
+			if err != nil {
+				unanswered = append(unanswered, err)
+			}
+		}
+	}
+	if took {
+		if err := h.refreshRecords(); err != nil {
+			return err
+		}
+	}
+	if len(unanswered) > 0 {
+		return fmt.Errorf("failover: the copies of the chains the dealers of the re-dealing %.12s keep: %w", r.ID(), errors.Join(unanswered...))
+	}
+	h.mu.Lock()
+	h.fetched[r.ID()] = true
+	h.mu.Unlock()
+	return nil
+}
+
+// takeChain takes into this machine's copy what a dealer gives of one
+// chain: its policies first — of those, the ones the operator signed of a
+// serial before this policy's that name that chain's sentinel as the
+// primary's; a policy of another serial or sentinel is one the dealer
+// tended that chain beside, and is none of this —, then, under the newest
+// of them, its records and its heartbeat, each held to the key of the
+// sentinel that policy names. It says whether it took a policy. What the
+// dealer did not give is said; what it gave and does not hold is said
+// once, and not asked for again: the dealer gave it as it holds it.
+func (h *custodianHost) takeChain(ctx context.Context, from failover.Custodian, ch failover.ChainFiles, operator crypto.SuitePublicKey) (bool, error) {
+	kid := h.cfg.CrossCloud.OperatorStop.KeyID
+	var (
+		before *failover.Policy
+		errs   []error
+	)
+	for _, name := range ch.Files {
+		if !strings.HasPrefix(name, "policy-") {
+			continue
+		}
+		raw, err := h.giver.ChainFile(ctx, from, ch.Sentinel, name)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		p, err := failover.Parse(raw, operator, kid)
+		if err != nil {
+			h.sayOnce("chain "+ch.Sentinel+" "+name, "a file given of a chain before this policy is not taken", err.Error())
+			continue
+		}
+		if _, sid := p.Sentinel(); p.Serial >= h.pol.Serial || sid != ch.Sentinel {
+			continue
+		}
+		if p, err = h.chains.AdoptPolicy(ch.Sentinel, raw, operator, kid, h.pol.Serial); err != nil {
+			h.sayOnce("chain "+ch.Sentinel+" "+name, "a file given of a chain before this policy is not taken", err.Error())
+			continue
+		}
+		if before == nil || p.Serial > before.Serial {
+			before = &p
+		}
+	}
+	if before == nil {
+		return false, errors.Join(errs...)
+	}
+	pub, _ := before.Sentinel()
+	for _, name := range ch.Files {
+		var take func(raw []byte) error
+		switch {
+		case strings.HasPrefix(name, "gen-"):
+			take = func(raw []byte) error { return h.chains.AdoptRecord(ch.Sentinel, name, raw, pub) }
+		case name == sentinel.HeartbeatFile:
+			take = func(raw []byte) error { return h.chains.AdoptHeartbeat(ch.Sentinel, raw, pub) }
+		default:
+			continue
+		}
+		raw, err := h.giver.ChainFile(ctx, from, ch.Sentinel, name)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if err := take(raw); err != nil {
+			h.sayOnce("chain "+ch.Sentinel+" "+name, "a file given of a chain before this policy is not taken", err.Error())
+		}
+	}
+	return true, errors.Join(errs...)
 }
 
 // holding is what this custodian holds between failovers, for a failover to
@@ -1297,6 +1514,10 @@ func (h *custodianHost) listen() error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+sentinel.WordPath, h.word)
 	mux.HandleFunc("POST "+hearing.QuestionPath, h.question)
+	// Its own copy of the chains it tends, to whoever asks: what it gives
+	// authenticates itself (failover.ChainCopy; ADR 0042, decision 6).
+	mux.HandleFunc("GET "+failover.ChainsPath, h.chains.ServeChains)
+	mux.HandleFunc("GET "+failover.ChainPath, h.chains.ServeChain)
 	if rs := h.replacing; rs != nil {
 		// What it says in the re-dealings of its set: an offer for a key,
 		// what its parcel holds and each statement of it, and how its set
