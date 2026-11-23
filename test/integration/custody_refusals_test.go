@@ -344,11 +344,13 @@ func (x *machineX) stop() {
 // it offers one under its own signature, and asks each custodian for its
 // parcel as the machine that comes in would. Each of the two refuses the
 // offer, saying why — it names a signing key, and the policy's machine of
-// the reserve signs under another —, and deals nothing; a parcel asked for
-// is none. Then machine X is gone, the machine of the reserve is started at
-// its address, and the replacement brings it in, as it would have: it
-// stands for the three, generation 0 is held by each in one new sharing,
-// and each puts that in force on its log.
+// the reserve signs under another —, and deals nothing: a parcel asked for
+// is none before the custodian's first round, and names no statement after
+// it — nothing of the re-dealing is given to machine X either way. Then
+// machine X is gone, the machine of the reserve is started at its address,
+// and the replacement brings it in, as it would have: it stands for the
+// three, generation 0 is held by each in one new sharing, and each puts
+// that in force on its log.
 func TestLiveCustody_AMachineNoPolicyNamesIsNotHeard(t *testing.T) {
 	r := newCustodyRigWith(t, "300s", custodyRigOptions{reserve: 1, lostAfter: "20s"})
 	spare := r.reserve[0]
@@ -396,8 +398,15 @@ func TestLiveCustody_AMachineNoPolicyNamesIsNotHeard(t *testing.T) {
 		t.Fatal("machine X was asked for no key")
 	}
 	for _, got := range parcels {
-		if !strings.HasPrefix(got, "404 ") {
-			t.Fatalf("a custodian gave machine X a parcel: %s", got)
+		status, body, _ := strings.Cut(got, " ")
+		var parcel struct {
+			Items []json.RawMessage `json:"items"`
+		}
+		switch {
+		case status == "404":
+		case status == "200" && json.Unmarshal([]byte(body), &parcel) == nil && parcel.Items != nil && len(parcel.Items) == 0:
+		default:
+			t.Fatalf("a custodian gave machine X something of the re-dealing: %s", got)
 		}
 	}
 	for _, c := range []*custodianHost{r.custodians[1], r.custodians[2]} {
