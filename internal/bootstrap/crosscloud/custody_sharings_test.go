@@ -36,18 +36,45 @@ func anotherSharing(t *testing.T, g genomeKey) genomeKey {
 	return genomeKey{kid: g.kid, key: g.key, shares: shares, cm: cm}
 }
 
+// twoSharings deals a key and makes another sharing of it, and names the
+// two old and new so that the old one's ID sorts first, or last. The
+// destination holds each share to the commitments its token names and knows
+// nothing of which sharing the sentinel dealt: which of the two is the
+// sentinel's and which a re-dealing's is the same to it, and which of their
+// IDs sorts first is the draw's — they are digests.
+func twoSharings(t *testing.T, oldFirst bool) (old, anew genomeKey) {
+	t.Helper()
+	old = dealGenomeKey(t, 3)
+	anew = anotherSharing(t, old)
+	if (old.cm.ID() < anew.cm.ID()) != oldFirst {
+		old, anew = anew, old
+	}
+	return old, anew
+}
+
 // The shares one custodian released of two sharings of a key wait side by
 // side; a key is assembled from as many shares of one sharing, each from
 // another custodian, as the threshold. Whichever sharing reaches it first
-// gives the key, and the custodian's share of the other is on the record as
-// not taken into it.
+// gives the key — the old or the new, and the one whose ID sorts first among
+// the custodian's sharings or the one whose ID sorts last: every sharing it
+// holds counts, and not one by its place —, and the custodian's share of the
+// other is on the record as not taken into it.
 func TestCustody_ACustodianHasAShareOfEachSharingItHolds(t *testing.T) {
 	t.Parallel()
-	for name, second := range map[string]bool{"the new sharing gives the key": true, "the old sharing gives the key": false} {
-		t.Run(name, func(t *testing.T) {
+	for _, c := range []struct {
+		name          string
+		second, first bool
+	}{
+		{"the new sharing gives the key, and its ID sorts first", true, true},
+		{"the new sharing gives the key, and its ID sorts last", true, false},
+		{"the old sharing gives the key, and its ID sorts first", false, true},
+		{"the old sharing gives the key, and its ID sorts last", false, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
 			f := makeCustodyFixture(t)
-			old := dealGenomeKey(t, 3)
-			anew := anotherSharing(t, old)
+			// The old sharing sorts first when the one that gives the key is the
+			// new and sorts last, or the old and sorts first.
+			old, anew := twoSharings(t, c.second != c.first)
 			one := &faulty{f: f, index: 1}
 			tok, err := one.send(t, craft{g: old}, craft{g: anew})
 			require.NoError(t, err, "one token of two sharings of one key")
@@ -61,9 +88,10 @@ func TestCustody_ACustodianHasAShareOfEachSharingItHolds(t *testing.T) {
 			require.Equal(t, uint32(1), held[1].Index)
 
 			by, other := old, anew
-			if second {
+			if c.second {
 				by, other = anew, old
 			}
+			require.Equal(t, c.first, by.cm.ID() < other.cm.ID(), "the sharing that gives the key sorts where the case has it")
 			_, err = (&faulty{f: f, index: 2}).send(t, craft{g: by})
 			require.NoError(t, err)
 			require.Equal(t, old.key, f.registered.key(old.kid), "the key both sharings share")
