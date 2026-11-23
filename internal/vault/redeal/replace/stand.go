@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -62,7 +63,9 @@ type StoodPayload struct {
 	Says        string                    `json:"says"`
 	Acceptances []statement.AcceptanceRef `json:"acceptances"`
 	// Generations are the keys whose new shares are in force by it, oldest
-	// first: none, when the record is that the re-dealing stands.
+	// first — of those its certificate accepts, each whose share the machine
+	// held when it made the record —: none, when the record is that the
+	// re-dealing stands.
 	Generations []RedealtGeneration `json:"generations"`
 	At          time.Time           `json:"at"`
 }
@@ -445,10 +448,12 @@ func (m Member) force(p *part, says string) error {
 // openings by every member of the new set — when no re-dealing of the set
 // stands for it yet, and behind another dealer when it has opened a later
 // one. And, once it stands, the machine puts in force every generation it
-// holds the acceptances of every member for: its shares of that generation
-// in the other re-dealings of the set are destroyed then, and so is its
-// share of the sharing replaced, where that is one it keeps of an earlier
-// re-dealing (Earlier).
+// holds its share of and the acceptances of every member for: its shares
+// of that generation in the other re-dealings of the set are destroyed
+// then, and so is its share of the sharing replaced, where that is one it
+// keeps of an earlier re-dealing (Earlier). A generation whose share it
+// holds no more is put in force for nothing, and holds back none of the
+// others (mayForce).
 //
 // Each of these is a record this machine signs, keeps and puts on the log
 // (CUSTODY_SET_CHANGED) before anything is destroyed for it. Stand returns
@@ -484,11 +489,7 @@ func (m Member) Stand() ([][]byte, error) {
 	}
 	for _, own := range p.own {
 		// A generation is put in force where the re-dealing stands, once.
-		may := len(own.a.Generations) > 0
-		for _, g := range own.a.Generations {
-			may = may && h.MayPutInForce(rank, g.KeyID) == nil
-		}
-		if !may {
+		if !m.mayForce(h, rank, own) {
 			continue
 		}
 		if err := m.force(p, own.a.Says()); err != nil {
@@ -498,6 +499,33 @@ func (m Member) Stand() ([][]byte, error) {
 	return m.settle()
 }
 
+// mayForce says whether the rules let this machine put in force what an
+// acceptance of its own accepts of generations: every generation of it
+// whose share the machine holds there may be put in force
+// (redeal.Holder.MayPutInForce), and there is one. A generation comes in
+// force on its own certificate (ADR 0042, decision 8; the models of part
+// eight: InForce(i, g, …)), and the generations one dealing deals share
+// theirs. One whose share the machine holds no more there — the policy's
+// count of generations took it, the generation being past what the policy
+// keeps (failover.Keeper) — is put in force for nothing, and holds back none
+// of the others: had it, a re-dealing whose certificate came after the
+// count would leave every generation dealt with that one by the sharing it
+// replaces, for good — and the share of the machine replaced would give
+// each again with any one other.
+func (m Member) mayForce(h *redeal.Holder, rank int, own accepted) bool {
+	some := false
+	for _, g := range own.a.Generations {
+		if !h.Seen[rank].Share[g.KeyID] {
+			continue
+		}
+		if h.MayPutInForce(rank, g.KeyID) != nil {
+			return false
+		}
+		some = true
+	}
+	return some
+}
+
 // settle finishes what this machine has put in force, and returns its
 // records of it as it keeps them: each on the log, and the machine's shares
 // of each generation in the other re-dealings of the set destroyed for it.
@@ -505,11 +533,12 @@ func (m Member) Stand() ([][]byte, error) {
 // is kept: read from there, so that what a restart interrupted is finished
 // the same way as what was done now.
 func (m Member) settle() ([][]byte, error) {
-	_, parts, rank, err := m.family()
+	h, parts, rank, err := m.family()
 	if err != nil {
 		return nil, err
 	}
 	p := parts[rank]
+	holds := func(keyID string) bool { return h.Seen[rank].Share[keyID] }
 	var out [][]byte
 	// That the re-dealing stands first, then its generations.
 	for _, set := range []bool{true, false} {
@@ -518,10 +547,17 @@ func (m Member) settle() ([][]byte, error) {
 			if !forced || (len(own.a.Generations) == 0) != set {
 				continue
 			}
-			if err := m.stood(own, record); err != nil {
+			gens, err := m.stood(own, record, holds)
+			if err != nil {
 				return nil, err
 			}
-			for _, g := range own.a.Generations {
+			if len(own.a.Generations) > 0 && len(gens) == 0 {
+				// Every share it accepted there went before its record was on
+				// the log: nothing of it is in force, and the record is sent to
+				// nobody.
+				continue
+			}
+			for _, g := range gens {
 				for r := 0; r < len(parts); r++ {
 					if r == rank {
 						continue
@@ -549,28 +585,49 @@ func (m Member) settle() ([][]byte, error) {
 }
 
 // stood puts this machine's record that it put a certificate in force on
-// the log — once.
-func (m Member) stood(own accepted, record told) error {
+// the log — once — and returns the generations the record puts in force:
+// of those the certificate accepts, each whose share the machine holds when
+// the record is made (holds); of a record on the log already, those it
+// names. A record of generations names one at least: of a certificate whose
+// every share went before its record there is none — a record that names no
+// generation says that the re-dealing stands.
+func (m Member) stood(own accepted, record told, holds func(keyID string) bool) ([]statement.AcceptedGeneration, error) {
 	f := record.f
 	p := StoodPayload{PolicySerial: m.Redealing.PolicySerial, PolicySHA256: m.Redealing.PolicySHA256, Index: m.Place, Redealing: m.Redealing.ID(), Rank: m.Redealing.Rank,
-		From: m.Redealing.From, To: m.Redealing.To, InForce: record.Digest, Says: f.Says, Acceptances: f.Acceptances, Generations: []RedealtGeneration{}, At: f.At}
-	for _, g := range own.a.Generations {
-		n, _ := bundle.GenerationOf(g.KeyID)
-		p.Generations = append(p.Generations, RedealtGeneration{Generation: n, KeyID: g.KeyID, Sharing: g.Sharing, NewSharing: g.Commitments.ID()})
-	}
-	payload, err := json.Marshal(p)
-	if err != nil {
-		return err
-	}
-	return m.Journal(func(events []audit_event.AuditEvent, emit func(audit_event.Kind, []byte) error) error {
+		From: m.Redealing.From, To: m.Redealing.To, InForce: record.Digest, Says: f.Says, Acceptances: f.Acceptances, At: f.At}
+	var gens []statement.AcceptedGeneration
+	err := m.Journal(func(events []audit_event.AuditEvent, emit func(audit_event.Kind, []byte) error) error {
+		// What the log reads as now, each time the log is read for it.
+		gens, p.Generations = nil, []RedealtGeneration{}
 		for _, e := range events {
 			var was StoodPayload
 			if e.Kind == audit_event.KindCustodySetChanged && json.Unmarshal(e.Payload, &was) == nil && was.InForce == record.Digest {
+				for _, g := range own.a.Generations {
+					if slices.ContainsFunc(was.Generations, func(r RedealtGeneration) bool { return r.KeyID == g.KeyID }) {
+						gens = append(gens, g)
+					}
+				}
 				return nil
 			}
 		}
+		for _, g := range own.a.Generations {
+			if !holds(g.KeyID) {
+				continue
+			}
+			n, _ := bundle.GenerationOf(g.KeyID)
+			gens = append(gens, g)
+			p.Generations = append(p.Generations, RedealtGeneration{Generation: n, KeyID: g.KeyID, Sharing: g.Sharing, NewSharing: g.Commitments.ID()})
+		}
+		if len(own.a.Generations) > 0 && len(gens) == 0 {
+			return nil
+		}
+		payload, err := json.Marshal(p)
+		if err != nil {
+			return err
+		}
 		return emit(audit_event.KindCustodySetChanged, payload)
 	})
+	return gens, err
 }
 
 // goneInTheSet is why a share of a generation that this machine keeps of

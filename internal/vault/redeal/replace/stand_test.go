@@ -877,3 +877,127 @@ func TestStand_TheStoreRefusesADestruction(t *testing.T) {
 	require.Equal(t, start, q[2].gone()[0].DestroyedAt)
 	require.Equal(t, start, held[0].DestroyedAt)
 }
+
+// A generation comes in force on its own certificate (ADR 0042, decision
+// 8), and the generations one dealing deals share theirs. The policy's
+// count of generations may take a member's share of one of them while that
+// certificate is on its way: the generation is past what the policy keeps
+// (failover.Keeper). The others come in force all the same: the record
+// names those, and what is destroyed for it is destroyed for those alone —
+// the member's share of the generation the count took, in the other
+// re-dealing of the set, stays for the count. Done again, and by a machine
+// started again, it is the same. A record on the log is finished as it
+// names: a share that went after the record changes nothing of what is
+// destroyed for it. A certificate whose every share went puts nothing in
+// force: it has no record, and there is none to send.
+func TestStand_AGenerationWhoseShareWentHoldsBackNoneOfTheOthers(t *testing.T) {
+	x := newRig(t)
+	p := x.parties()
+	y, q := x.second(p)
+	// Both custodians open both re-dealings and deal both generations in
+	// each, in one dealing; every member of each takes, joins and accepts.
+	x.opened(p, 0, 1)
+	y.opened(q, 0, 1)
+	first, second := x.accepts(p), y.accepts(q)
+	x.hears(p, first)
+	y.hears(q, second)
+	generations := accepted1(t, second[2][1])
+	require.Len(t, generations.Generations, 2, "one certificate of both generations")
+	took := start.Add(30 * time.Second)
+
+	// The count takes custodian 2's share of generation 4 in the later
+	// re-dealing, the one that comes to stand for it; generation 5 comes in
+	// force there.
+	require.NoError(t, q[2].member().Kept.DestroyShare(x.kids[0], took))
+	x.clock.Step(time.Minute)
+	got, err := q[2].member().Stand()
+	require.NoError(t, err)
+	require.Len(t, got, 2, "that the re-dealing stands, and the generation that came in force")
+	stood := q[2].stood()
+	require.Len(t, stood, 2)
+	require.Empty(t, stood[0].Generations)
+	require.Equal(t, []RedealtGeneration{{Generation: 5, KeyID: x.kids[1], Sharing: x.old[1].ID(), NewSharing: generations.Generations[1].Commitments.ID()}}, stood[1].Generations)
+	require.True(t, q[2].inForce(x.kids[1]))
+	require.False(t, q[2].inForce(x.kids[0]))
+	gone := q[2].gone()
+	require.Len(t, gone, 1, "destroyed for it: the share of generation 5 in the earlier re-dealing, alone")
+	require.Equal(t, x.kids[1], gone[0].KeyID)
+	_, _, err = p[2].member().Kept.Share(x.kids[1])
+	require.ErrorIs(t, err, kept.ErrShareDestroyed)
+	_, _, err = p[2].member().Kept.Share(x.kids[0])
+	require.NoError(t, err, "its share of generation 4 in the earlier re-dealing is the count's to take")
+	x.clock.Step(time.Minute)
+	again, err := q[2].member().Stand()
+	require.NoError(t, err)
+	require.Equal(t, got, again)
+	require.Equal(t, stood, q[2].stood())
+	require.Len(t, q[2].gone(), 1)
+
+	// Custodian 3 holds both shares, and both come in force; a restart falls
+	// between its record and what is destroyed for it, and the count takes
+	// its share of generation 4 meanwhile. What its record names is
+	// destroyed for it all the same: its share of both generations in the
+	// earlier re-dealing.
+	q[3].refuses = audit_event.KindKeyShareDestroyed
+	_, err = q[3].member().Stand()
+	require.Error(t, err)
+	stood3 := q[3].stood()
+	require.Len(t, stood3, 2)
+	require.Len(t, stood3[1].Generations, 2)
+	require.Empty(t, q[3].gone())
+	require.NoError(t, q[3].member().Kept.DestroyShare(x.kids[0], took))
+	q[3].refuses = ""
+	got3, err := q[3].member().Stand()
+	require.NoError(t, err)
+	require.Len(t, got3, 2)
+	require.Equal(t, stood3, q[3].stood())
+	gone3 := q[3].gone()
+	require.Len(t, gone3, 2)
+	require.Equal(t, []string{x.kids[0], x.kids[1]}, []string{gone3[0].KeyID, gone3[1].KeyID})
+	for _, keyID := range x.kids {
+		_, _, err = p[3].member().Kept.Share(keyID)
+		require.ErrorIs(t, err, kept.ErrShareDestroyed)
+	}
+
+	// The machine that comes in: the count took both its shares. The
+	// re-dealing stands for it, and nothing of it is in force.
+	for _, keyID := range x.kids {
+		require.NoError(t, q[1].member().Kept.DestroyShare(keyID, took))
+	}
+	got1, err := q[1].member().Stand()
+	require.NoError(t, err)
+	require.Len(t, got1, 1, "that the re-dealing stands, and no record of generations")
+	stood1 := q[1].stood()
+	require.Len(t, stood1, 1)
+	require.Empty(t, stood1[0].Generations)
+	require.Len(t, q[1].said(kept.InForce), 1)
+	again1, err := q[1].member().Stand()
+	require.NoError(t, err)
+	require.Equal(t, got1, again1)
+	require.Len(t, q[1].stood(), 1)
+
+	// The machine that was to come in by the earlier re-dealing, which
+	// stands for it: it puts its certificate in force, a restart falls
+	// before its records are on the log, and the count takes both its shares
+	// meanwhile. The re-dealing stands for it, and nothing of its
+	// generations is in force: there is no record of them, and none to send.
+	p[1].refuses = audit_event.KindCustodySetChanged
+	_, err = p[1].member().Stand()
+	require.Error(t, err)
+	require.Len(t, p[1].said(kept.InForce), 2, "both certificates put in force, kept")
+	require.Empty(t, p[1].stood())
+	for _, keyID := range x.kids {
+		require.NoError(t, p[1].member().Kept.DestroyShare(keyID, took))
+	}
+	p[1].refuses = ""
+	gotP, err := p[1].member().Stand()
+	require.NoError(t, err)
+	require.Len(t, gotP, 1, "that the re-dealing stands, and nothing of its generations")
+	stoodP := p[1].stood()
+	require.Len(t, stoodP, 1)
+	require.Empty(t, stoodP[0].Generations)
+	againP, err := p[1].member().Stand()
+	require.NoError(t, err)
+	require.Equal(t, gotP, againP)
+	require.Len(t, p[1].stood(), 1)
+}
