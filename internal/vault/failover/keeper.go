@@ -212,9 +212,24 @@ type KeeperConfig struct {
 	// share and gives the sentinel no word. It destroys what a keeper of the
 	// primary's chain destroys, as it does: a key on the policy's count, on
 	// the standby's word, and the key of a share a re-dealing replaced, whose
-	// run is over since the chain is closed. Its generations are dealt when
-	// the custodian's set is dealt anew (Held, Holdings, ShareOf, Sealed).
+	// run is over since the chain is closed — of a chain before the policy in
+	// force (Under), the last alone. Its generations are dealt when the
+	// custodian's set is dealt anew (Held, Holdings, ShareOf, Sealed).
 	Closed bool
+	// Under, when not 0, is the serial of the policy in force, after the one
+	// this chain was dealt under (Policy): the keeper tends a chain before
+	// the policy in force, closed, from the custodian's own copy of it
+	// (ChainCopy). The count of the chain is that policy's then, on that
+	// policy's standby's word, and the keeper of that policy's chain keeps
+	// it (Before): this keeper counts nothing, and is given no way to a
+	// standby — the standby of the chain's policy answers for nothing under
+	// the policy in force. A re-dealing under a policy after the chain's, up
+	// to the one in force, deals the chain's generations anew with that
+	// policy's (ADR 0042, decision 8, under the operator's next policy):
+	// what it put in force of them for this machine, its record on this
+	// custodian's log says (laterInForce), and the key of the share it
+	// replaced goes as under the chain's own policy (replaced).
+	Under uint64
 	// Acts runs whatever changes this custodian's log, its keys or its
 	// word: one such thing at a time, and none once the custodian has
 	// left its shares for a failover — then it returns an error and act
@@ -495,7 +510,11 @@ func NewKeeper(cfg KeeperConfig) (*Keeper, error) {
 		return nil, errors.New("failover: a keeper tends the primary's chain, closed or not, or the chain the standby continues, and not both")
 	case cfg.Stop == nil:
 		return nil, errors.New("failover: a custodian destroys a key only while the operator's stop does not stand: the stop list required")
-	case !cfg.Continued && (cfg.Standby == nil || cfg.StandbyVerifier == nil):
+	case cfg.Under != 0 && (!cfg.Closed || cfg.Under <= cfg.Policy.Serial):
+		return nil, fmt.Errorf("failover: a keeper of a chain before the policy in force, serial %d, tends it closed, under a policy before that one; this one is serial %d", cfg.Under, cfg.Policy.Serial)
+	case cfg.Under != 0 && (cfg.Standby != nil || cfg.StandbyVerifier != nil || cfg.Before != nil || cfg.CopyTo != nil):
+		return nil, errors.New("failover: a keeper of a chain before the policy in force counts nothing and copies nothing: it is given no standby, no chains before its own and no copy to keep")
+	case !cfg.Continued && cfg.Under == 0 && (cfg.Standby == nil || cfg.StandbyVerifier == nil):
 		return nil, errors.New("failover: a custodian destroys a key on the standby's word: the way to the standby and a verifier for its TEE required")
 	case cfg.AskStandbyEvery < 0:
 		return nil, errors.New("failover: the time between two questions to the standby must not be negative")
@@ -675,7 +694,7 @@ func (k *Keeper) inheritNow() error {
 		}
 		k.inherited[id] = true
 		for _, p := range records {
-			k.inheritedInForce(p)
+			k.inForceBy(p)
 		}
 		delete(k.notYet, id)
 		k.log.Info("this policy inherits a re-dealing of a policy before it, which came to stand for this custodian under this policy", slog.String("redealing", id))
@@ -683,14 +702,38 @@ func (k *Keeper) inheritNow() error {
 	return nil
 }
 
-// inheritedInForce takes a record of a re-dealing this policy inherits: of
-// each generation it names, this custodian holds its share of the new
-// sharing from that record on.
-func (k *Keeper) inheritedInForce(p replace.StoodPayload) {
+// inForceBy takes a record that a re-dealing put new shares in force for
+// this custodian — of this policy, of a re-dealing of a policy before it
+// that this policy inherits, or, of a chain before the policy in force, of
+// a re-dealing under a policy after the chain's (laterInForce): of each
+// generation it names, this custodian holds its share of the new sharing
+// from that record on, and it first recorded the generation then, if it
+// had taken no share of it before.
+func (k *Keeper) inForceBy(p replace.StoodPayload) {
 	for _, g := range p.Generations {
 		k.redealt[g.KeyID] = redealtShare{generation: g.Generation, sharing: g.NewSharing, redealing: p.Redealing}
 		k.first(g.KeyID, p.At)
 	}
+}
+
+// laterInForce takes, for the keeper of a chain before the policy in force
+// (KeeperConfig.Under), a record of a re-dealing under a policy after the
+// chain's, up to the one in force. Such a re-dealing deals the chain's
+// generations anew with that policy's own (ADR 0042, decision 8, under the
+// operator's next policy), and what it put in force of them for this
+// machine is this custodian's share of them (inForceBy): the key of the
+// share it replaced goes as under the chain's own policy (replaced). The
+// record is this machine's when the set it deals to has this machine, by
+// its signing key, in the place the record is of — its place there, not
+// the one it had in the chain's set; of one that is not, nothing is taken,
+// and no key goes on it. A record that the re-dealing stands names no
+// generation and takes nothing here: the sets in force under that policy
+// are its own keeper's to follow.
+func (k *Keeper) laterInForce(p replace.StoodPayload) {
+	if p.PolicySerial > k.cfg.Under || p.Index < 1 || int(p.Index) > len(p.To) || p.To[p.Index-1].ID != string(k.cfg.SigningKeyID) {
+		return
+	}
+	k.inForceBy(p)
 }
 
 // reread reads this custodian's log on when the keeper was told that
@@ -757,6 +800,12 @@ func (k *Keeper) readBack(e audit_event.AuditEvent) error {
 		if err := json.Unmarshal(e.Payload, &p); err != nil {
 			return bad(err)
 		}
+		if k.cfg.Under != 0 && p.PolicySerial > k.cfg.Policy.Serial {
+			// Of a chain before the policy in force: a re-dealing under a
+			// policy after the chain's (laterInForce).
+			k.laterInForce(p)
+			return nil
+		}
 		// Of this custodian's place, and under this policy — its digest names
 		// it, its serial with it —; or of a re-dealing of a policy before that
 		// this policy inherits (KeeperConfig.Inherited): the set it left is
@@ -768,7 +817,7 @@ func (k *Keeper) readBack(e audit_event.AuditEvent) error {
 		if p.PolicySHA256 != k.digest {
 			switch {
 			case k.inherited[p.Redealing]:
-				k.inheritedInForce(p)
+				k.inForceBy(p)
 			case p.PolicySerial < k.cfg.Policy.Serial && slices.Equal(p.To, k.cfg.Policy.Set()):
 				// Of a re-dealing of a policy before this one that left this
 				// policy's own set, and that this policy does not inherit yet:
@@ -797,12 +846,7 @@ func (k *Keeper) readBack(e audit_event.AuditEvent) error {
 			k.sets = append(k.sets, inForce{custodians: set, verifiers: verifiers, by: p.Redealing, from: p.From})
 			k.setsMu.Unlock()
 		}
-		for _, g := range p.Generations {
-			k.redealt[g.KeyID] = redealtShare{generation: g.Generation, sharing: g.NewSharing, redealing: p.Redealing}
-			// It first recorded the generation then, if it had taken no share
-			// of it before.
-			k.first(g.KeyID, p.At)
-		}
+		k.inForceBy(p)
 	case audit_event.KindKeyShareDestroyed:
 		// A share destroyed where the custodian keeps a re-dealing is no key
 		// of its store destroyed: the record names the re-dealing. When the
@@ -1090,6 +1134,14 @@ func (k *Keeper) due(ctx context.Context, trusted []sentinel.SealRecord, from ui
 		// standby is the primary now, and no machine is named to say it holds
 		// a later generation whole. The key of a share a re-dealing replaced
 		// goes otherwise (replaced).
+		return nil, nil
+	}
+	if k.cfg.Under != 0 {
+		// Of a chain before the policy in force the count is that policy's, on
+		// its standby's word: the keeper of its chain counts this chain's keys
+		// by what they open here (Before), and the shares a re-dealing made of
+		// this chain's generations by their generations. This keeper has no
+		// way to a standby.
 		return nil, nil
 	}
 	now := k.now()

@@ -137,9 +137,10 @@ type tending struct {
 	// a policy after the one a chain was dealt under, of that chain, from
 	// this custodian's own copy of it (chainsBefore). What the custodian
 	// holds of a closed chain it holds still, and its set is dealt anew
-	// with it.
-	closed []*failover.Keeper
-	left   bool // under host.floor
+	// with it. earlier are those of them of the chains before this policy.
+	closed  []*failover.Keeper
+	earlier []*failover.Keeper
+	left    bool // under host.floor
 }
 
 // keepers are the tending's keepers: the one whose word is answered with,
@@ -157,14 +158,16 @@ func (t *tending) tend(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// before is what the custodian's keys open in the chains the tending tends
-// closed, as each one's keeper has it from the custodian's copy of that
-// chain (failover.Keeper.Opens): what the keeper of the chain it tends
-// counts by (failover.KeeperConfig.Before). It is asked during that
-// keeper's pass, and the passes of a tending are one after the other.
+// before is what the custodian's keys open in the chains before this
+// policy that the tending tends closed, as each one's keeper has it from
+// the custodian's copy of that chain (failover.Keeper.Opens): what the
+// keeper of this policy's chain counts them by — the one that tends it, or
+// after this policy's failover the one of it closed —
+// (failover.KeeperConfig.Before). It is asked during that keeper's pass,
+// and the passes of a tending are one after the other.
 func (t *tending) before() map[string]map[uint64]ids.KeyID {
 	out := map[string]map[uint64]ids.KeyID{}
-	for _, k := range t.closed {
+	for _, k := range t.earlier {
 		for tag, of := range k.Opens() {
 			if out[tag] == nil {
 				out[tag] = map[uint64]ids.KeyID{}
@@ -1018,7 +1021,7 @@ func (h *custodianHost) tendPrimary(outbox string, primary tee.Verifier, askStan
 	kc.Outbox, kc.Primary = outbox, primary
 	kc.Standby, kc.StandbyVerifier, kc.AskStandbyEvery = transport, standby, askStandbyEvery
 	kc.Stop = operatorStops(h.cfg.CrossCloud.OperatorStop, sigPol)
-	before, err := h.chainsBefore(registry, transport, askStandbyEvery, kc.Stop)
+	before, err := h.chainsBefore(kc.Stop)
 	if err != nil {
 		return err
 	}
@@ -1036,21 +1039,25 @@ func (h *custodianHost) tendPrimary(outbox string, primary tee.Verifier, askStan
 // sentinel this policy names neither as the primary's nor as the standby's,
 // under the newest policy before this one that named it the primary's —
 // the policy the chain was dealt under —, kept with the copy and verified
-// under the operator's key, and tended from the copy. The key of a share a
-// re-dealing replaced goes once the new share is in force, as it went. What
-// opens a generation this policy no longer keeps goes by this policy's
-// count, on its standby's word — the standby of the policy before answers
-// for that chain no more —: the keeper of this policy's chain counts the
-// keys of that chain by what the copy shows them to open
-// (failover.KeeperConfig.Before), and the shares a re-dealing made of its
-// generations by their generations. A replacement under this policy deals
-// its generations anew with this policy's (held), and holds what is dealt
-// of them to the sentinel's records there (sealed) — ADR 0042, decision 8,
-// under the operator's next policy. A machine that came into its place by a
-// re-dealing under that policy keeps shares of that chain in the place the
-// re-dealing gave it; one that has no place in that policy's set holds
-// nothing of the chain, and none is made for it.
-func (h *custodianHost) chainsBefore(registry *tee.Registry, standby failover.StandbyAsker, askStandbyEvery time.Duration, stop func(tee.Provider, []byte) (bool, string, error)) ([]failover.KeeperConfig, error) {
+// under the operator's key, and tended from the copy, under this policy
+// (failover.KeeperConfig.Under). The key of a share a re-dealing replaced
+// goes once the new share is in force, as it went — a re-dealing under that
+// policy, or under one after it up to this one. What opens a generation
+// this policy no longer keeps goes by this policy's count, on its standby's
+// word: the keeper of a chain before counts nothing and is given no
+// standby — the standby of the policy before answers for nothing under this
+// one —, and the keeper of this policy's chain, or after this policy's
+// failover the keeper of it closed, counts the keys of that chain by what
+// the copy shows them to open (failover.KeeperConfig.Before, take), and the
+// shares a re-dealing made of its generations by their generations. A
+// replacement under this policy deals its generations anew with this
+// policy's (held), and holds what is dealt of them to the sentinel's records
+// there (sealed) — ADR 0042, decision 8, under the operator's next policy.
+// A machine that came into its place by a re-dealing under that policy
+// keeps shares of that chain in the place the re-dealing gave it; one that
+// has no place in that policy's set holds nothing of the chain, and none is
+// made for it.
+func (h *custodianHost) chainsBefore(stop func(tee.Provider, []byte) (bool, string, error)) ([]failover.KeeperConfig, error) {
 	chains, err := h.chains.Chains()
 	if err != nil {
 		return nil, err
@@ -1103,21 +1110,21 @@ func (h *custodianHost) chainsBefore(registry *tee.Registry, standby failover.St
 		if err != nil {
 			return nil, fmt.Errorf("failover: the chain of %s, under policy serial %d: %w", sid, before.Serial, err)
 		}
-		standbyV, err := registry.Resolve(tee.Provider(before.Standby.Kind))
-		if err != nil {
-			return nil, fmt.Errorf("failover: the chain of %s: the standby of policy serial %d is %s, and this authority has no verifier for it: %w", sid, before.Serial, before.Standby.Kind, err)
-		}
-		var inherited []string
-		if h.kept != nil {
-			if inherited, err = failover.InheritedRedealings(before, machines, h.kept, me, nil); err != nil {
-				return nil, fmt.Errorf("failover: crosscloud.custody.redealings_dir: %w", err)
-			}
-		}
 		kc := h.keeperConfig()
 		kc.Policy, kc.CustodianKeys = before, failover.CustodianKeys{Keys: h.keys.Keys, Verifiers: verifiers}
-		kc.Machines, kc.Inherited, kc.Inherits, kc.Place = machines, inherited, nil, place
+		kc.Inherits, kc.Place = nil, place
+		if h.kept != nil {
+			// The re-dealings of its set this machine keeps are held to the
+			// machines that policy names; a machine that keeps none — this
+			// policy names no reserve, and goes on with no re-dealing — reads
+			// none, and its keeper is given no machines (keeperConfig).
+			if kc.Inherited, err = failover.InheritedRedealings(before, machines, h.kept, me, nil); err != nil {
+				return nil, fmt.Errorf("failover: crosscloud.custody.redealings_dir: %w", err)
+			}
+			kc.Machines = machines
+		}
 		kc.Outbox, kc.Primary, kc.Closed, kc.CopyTo = outbox, primaryV, true, nil
-		kc.Standby, kc.StandbyVerifier, kc.AskStandbyEvery, kc.Stop = standby, standbyV, askStandbyEvery, stop
+		kc.Stop, kc.Under = stop, h.pol.Serial
 		out = append(out, kc)
 	}
 	return out, nil
@@ -1216,11 +1223,7 @@ func (h *custodianHost) tendStandby(standbyOutbox string, standbySentinel tee.Ve
 	if tended {
 		pc.Closed = true
 		closed = append(closed, pc)
-		registry, err := loadVerifierRegistry(h.cfg.CrossCloud.VerifierRegistryPath, h.cfg.CrossCloud.InsecureSimulatedDestinations)
-		if err != nil {
-			return err
-		}
-		before, err := h.chainsBefore(registry, pc.Standby, pc.AskStandbyEvery, kc.Stop)
+		before, err := h.chainsBefore(kc.Stop)
 		if err != nil {
 			return err
 		}
@@ -1231,9 +1234,10 @@ func (h *custodianHost) tendStandby(standbyOutbox string, standbySentinel tee.Ve
 
 // take builds a keeper behind a gate of its own and makes it the one whose
 // word is answered with; and, when closed is given, the keepers of the
-// closed chains beside it, behind the same gate. The keeper it makes counts
-// the keys of those chains by what the keepers of them have of them
-// (tending.before).
+// closed chains beside it, behind the same gate. The keeper it makes, and
+// the keeper of this policy's chain closed after its failover, count the
+// keys of the chains before this policy by what the keepers of those have
+// of them (tending.before).
 func (h *custodianHost) take(kc failover.KeeperConfig, closed ...failover.KeeperConfig) error {
 	t := &tending{host: h}
 	kc.Acts, kc.Before = t.acts, t.before
@@ -1243,17 +1247,35 @@ func (h *custodianHost) take(kc failover.KeeperConfig, closed ...failover.Keeper
 	}
 	t.keeper = keeper
 	for _, cc := range closed {
-		cc.Acts = t.acts
+		cc = t.beside(cc)
 		k, err := failover.NewKeeper(cc)
 		if err != nil {
 			return fmt.Errorf("failover: the keeper of a chain closed, under policy serial %d: %w", cc.Policy.Serial, err)
 		}
 		t.closed = append(t.closed, k)
+		if cc.Under != 0 {
+			t.earlier = append(t.earlier, k)
+		}
 	}
 	h.mu.Lock()
 	h.current = t
 	h.mu.Unlock()
 	return nil
+}
+
+// beside is a keeper of a closed chain as the tending takes it beside the
+// keeper that tends: under the tending's gate. The keeper of this policy's
+// chain, closed after its failover, counts on this policy's standby's word
+// as the keeper of the chain did before the failover, and the chains before
+// this policy with it (before): the keeper of the chain the standby
+// continues counts nothing. A keeper of a chain before this policy counts
+// nothing (failover.KeeperConfig.Under).
+func (t *tending) beside(cc failover.KeeperConfig) failover.KeeperConfig {
+	cc.Acts = t.acts
+	if cc.Under == 0 {
+		cc.Before = t.before
+	}
+	return cc
 }
 
 // listen starts answering at the address the custodian's configuration

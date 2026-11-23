@@ -1076,6 +1076,28 @@ func TestCustodianHost_TheWatchReturnsOnceTheTendingIsOver(t *testing.T) {
 	}
 }
 
+// Beside the keeper that tends, the keeper of this policy's chain closed
+// after its failover counts the chains before this policy, as the keeper
+// of the chain counted them before the failover (tending.before); the
+// keeper of a chain before this policy counts nothing. Both act under the
+// tending's gate.
+func TestCustodianHost_AfterTheFailoverTheClosedChainCountsTheChainsBefore(t *testing.T) {
+	h := &custodianHost{}
+	tt := &tending{host: h}
+	closed := tt.beside(failover.KeeperConfig{Closed: true})
+	require.NotNil(t, closed.Before, "this policy's chain closed after its failover counts no chain before it")
+	require.NotNil(t, closed.Acts)
+	earlier := tt.beside(failover.KeeperConfig{Closed: true, Under: 3})
+	require.Nil(t, earlier.Before, "a keeper of a chain before this policy was given chains before its own")
+	require.NotNil(t, earlier.Acts)
+	// Each acts through the tending's gate (tending.acts; one act at a time:
+	// TestCustodianHost_ActsOneAtATimeAndNoneOnceItHasLeft).
+	ran := 0
+	require.NoError(t, closed.Acts(func() error { ran++; return nil }))
+	require.NoError(t, earlier.Acts(func() error { ran++; return nil }))
+	require.Equal(t, 2, ran)
+}
+
 // The host lets one thing at a time change the custodian's log, keys or
 // word; leaving the shares waits for what is under way; and nothing is
 // begun once the custodian has left.
