@@ -215,22 +215,37 @@ func (t *tending) held() ([]string, error) {
 	return out, nil
 }
 
-// holdings is what this machine's opening names: the sharings every keeper
-// of the tending holds a checked share of, each once.
-func (t *tending) holdings() ([]statement.Holding, error) {
-	var out []statement.Holding
-	for _, k := range t.keepers() {
-		hs, err := k.Holdings()
+// holdings is what this machine's opening names: what every keeper of the
+// tending holds, as one machine holds it (openingOf).
+func (t *tending) holdings() ([]statement.Holding, error) { return openingOf(t.keepers()) }
+
+// sharer is a keeper as what it holds goes into its machine's opening
+// (failover.Keeper.Sharings).
+type sharer interface {
+	Sharings() ([]failover.HeldGeneration, error)
+}
+
+// openingOf is what the opening of a machine names of what its keepers
+// hold together: the generations in order, and of each every sharing the
+// machine holds a checked share of, in one order (failover.MergeHeld) — not
+// one keeper's list after another's —, by the rule an opening is made by
+// (failover.OpeningOf; ADR 0042, decision 8). What a keeper cannot say is
+// the opening's error: it is made once, and not of less than the machine
+// holds.
+func openingOf[K sharer](keepers []K) ([]statement.Holding, error) {
+	var of [][]failover.HeldGeneration
+	for _, k := range keepers {
+		held, err := k.Sharings()
 		if err != nil {
 			return nil, err
 		}
-		for _, h := range hs {
-			if !slices.ContainsFunc(out, func(o statement.Holding) bool { return o.KeyID == h.KeyID && o.Sharing == h.Sharing }) {
-				out = append(out, h)
-			}
-		}
+		of = append(of, held)
 	}
-	return out, nil
+	held, err := failover.MergeHeld(of...)
+	if err != nil {
+		return nil, err
+	}
+	return failover.OpeningOf(held)
 }
 
 // shareOf is this machine's share of a generation in one of its sharings,

@@ -390,6 +390,38 @@ type redealtShare struct {
 	redealing  string
 }
 
+// standing is where a re-dealing that stands for this machine comes in the
+// order of what the machine holds of a generation (checked): by the serial
+// of the policy it was made under, and among those of one policy by the
+// place on the machine's log of its record that it stands for the machine,
+// 1 for the first event. A re-dealing of a policy before this one that this
+// policy inherits comes before every re-dealing of this policy — this
+// policy's lineage begins at the set it left —, and a re-dealing of a
+// policy after the chain's, which the keeper of a chain before the policy
+// in force takes (laterInForce), after every re-dealing of the chain's own.
+// Every keeper of the machine reads the one log, and gives a re-dealing it
+// takes the records of the same standing (MergeHeld). The zero standing is
+// before every one: it is what the sentinel dealt.
+type standing struct {
+	serial uint64
+	at     int
+}
+
+// onLog is a record of a re-dealing on this custodian's log, and its place
+// there (standing).
+type onLog struct {
+	p  replace.StoodPayload
+	at int
+}
+
+// compare orders two standings, the earlier first.
+func (s standing) compare(o standing) int {
+	return cmp.Or(cmp.Compare(s.serial, o.serial), cmp.Compare(s.at, o.at))
+}
+
+// after says whether s comes after o.
+func (s standing) after(o standing) bool { return s.compare(o) > 0 }
+
 // Keeper is a custodian between failovers.
 type Keeper struct {
 	cfg KeeperConfig
@@ -409,13 +441,17 @@ type Keeper struct {
 	// that the keeper was told of more (Changed).
 	held    map[string]heldShare
 	redealt map[string]redealtShare
+	// stood are the re-dealings that stand for this machine by its log, of
+	// those its policy takes the records of (inForceBy), each with its
+	// standing: what orders the sharings it holds of a generation (checked).
+	stood map[string]standing
 	// inherited are the re-dealings of KeeperConfig.Inherited, by ID, and
 	// those this policy came to inherit since (inheritNow); notYet the
 	// records on this custodian's log of re-dealings of a policy before this
 	// one, each leaving this policy's own set, that are none of them yet, by
-	// re-dealing, oldest first.
+	// re-dealing, oldest first, each with its place on the log.
 	inherited map[string]bool
-	notYet    map[string][]replace.StoodPayload
+	notYet    map[string][]onLog
 	seen      map[string]time.Time
 	faulted   map[string]string
 	destroyed map[string]bool
@@ -567,8 +603,8 @@ func NewKeeper(cfg KeeperConfig) (*Keeper, error) {
 	k := &Keeper{
 		cfg: cfg, me: me, sid: sid, pub: pub, digest: hex.EncodeToString(cfg.Policy.Digest()), cameIn: ofReserve,
 		log:  cfg.Log.With(slog.Uint64("policy_serial", cfg.Policy.Serial), slog.Uint64("custodian", uint64(me.Index))),
-		held: map[string]heldShare{}, redealt: map[string]redealtShare{}, inherited: map[string]bool{}, notYet: map[string][]replace.StoodPayload{},
-		seen: map[string]time.Time{}, faulted: map[string]string{}, destroyed: map[string]bool{},
+		held: map[string]heldShare{}, redealt: map[string]redealtShare{}, inherited: map[string]bool{}, notYet: map[string][]onLog{},
+		seen: map[string]time.Time{}, faulted: map[string]string{}, destroyed: map[string]bool{}, stood: map[string]standing{},
 		unkept: map[[2]string]time.Time{}, others: map[string]bool{}, unknown: map[string]bool{},
 		sets: []inForce{{custodians: cfg.Policy.Custody.Custodians}},
 	}
@@ -693,8 +729,8 @@ func (k *Keeper) inheritNow() error {
 			continue
 		}
 		k.inherited[id] = true
-		for _, p := range records {
-			k.inForceBy(p)
+		for _, r := range records {
+			k.inForceBy(r.p, r.at)
 		}
 		delete(k.notYet, id)
 		k.log.Info("this policy inherits a re-dealing of a policy before it, which came to stand for this custodian under this policy", slog.String("redealing", id))
@@ -708,11 +744,18 @@ func (k *Keeper) inheritNow() error {
 // a re-dealing under a policy after the chain's (laterInForce): of each
 // generation it names, this custodian holds its share of the new sharing
 // from that record on, and it first recorded the generation then, if it
-// had taken no share of it before.
-func (k *Keeper) inForceBy(p replace.StoodPayload) {
+// had taken no share of it before. A record that names no generation says
+// that the re-dealing stands for this machine: at is its place on the
+// custodian's log, 1 for the first event, and with the serial of the
+// policy the re-dealing was made under it is where the re-dealing comes in
+// the order of what the machine holds (standing).
+func (k *Keeper) inForceBy(p replace.StoodPayload, at int) {
 	for _, g := range p.Generations {
 		k.redealt[g.KeyID] = redealtShare{generation: g.Generation, sharing: g.NewSharing, redealing: p.Redealing}
 		k.first(g.KeyID, p.At)
+	}
+	if _, in := k.stood[p.Redealing]; !in && len(p.Generations) == 0 {
+		k.stood[p.Redealing] = standing{serial: p.PolicySerial, at: at}
 	}
 }
 
@@ -727,13 +770,15 @@ func (k *Keeper) inForceBy(p replace.StoodPayload) {
 // its signing key, in the place the record is of — its place there, not
 // the one it had in the chain's set; of one that is not, nothing is taken,
 // and no key goes on it. A record that the re-dealing stands names no
-// generation and takes nothing here: the sets in force under that policy
-// are its own keeper's to follow.
-func (k *Keeper) laterInForce(p replace.StoodPayload) {
+// generation: it gives the re-dealing its place in the order of what the
+// machine holds (standing), after every re-dealing of the chain's own
+// policy, and the sets in force under that policy are its own keeper's to
+// follow. at is the record's place on the custodian's log (inForceBy).
+func (k *Keeper) laterInForce(p replace.StoodPayload, at int) {
 	if p.PolicySerial > k.cfg.Under || p.Index < 1 || int(p.Index) > len(p.To) || p.To[p.Index-1].ID != string(k.cfg.SigningKeyID) {
 		return
 	}
-	k.inForceBy(p)
+	k.inForceBy(p, at)
 }
 
 // reread reads this custodian's log on when the keeper was told that
@@ -807,10 +852,14 @@ func (k *Keeper) readBack(e audit_event.AuditEvent) error {
 			// share of the machine it replaced (takeBefore).
 			k.cameIn = true
 		}
+		// The record's place on the log: where a re-dealing that stands for
+		// this machine comes in the order of what it holds (standing), the
+		// same for every keeper of the machine.
+		at := k.read + 1
 		if k.cfg.Under != 0 && p.PolicySerial > k.cfg.Policy.Serial {
 			// Of a chain before the policy in force: a re-dealing under a
 			// policy after the chain's (laterInForce).
-			k.laterInForce(p)
+			k.laterInForce(p, at)
 			return nil
 		}
 		// Of this custodian's place, and under this policy — its digest names
@@ -824,14 +873,14 @@ func (k *Keeper) readBack(e audit_event.AuditEvent) error {
 		if p.PolicySHA256 != k.digest {
 			switch {
 			case k.inherited[p.Redealing]:
-				k.inForceBy(p)
+				k.inForceBy(p, at)
 			case p.PolicySerial < k.cfg.Policy.Serial && slices.Equal(p.To, k.cfg.Policy.Set()):
 				// Of a re-dealing of a policy before this one that left this
 				// policy's own set, and that this policy does not inherit yet:
 				// it may come to stand for this machine only under this policy
 				// (Inherits), and what it put in force is taken then. Of any
 				// other, nothing: what it made is no share under this policy.
-				k.notYet[p.Redealing] = append(k.notYet[p.Redealing], p)
+				k.notYet[p.Redealing] = append(k.notYet[p.Redealing], onLog{p: p, at: at})
 			}
 			return nil
 		}
@@ -853,7 +902,7 @@ func (k *Keeper) readBack(e audit_event.AuditEvent) error {
 			k.sets = append(k.sets, inForce{custodians: set, verifiers: verifiers, by: p.Redealing, from: p.From})
 			k.setsMu.Unlock()
 		}
-		k.inForceBy(p)
+		k.inForceBy(p, at)
 	case audit_event.KindKeyShareDestroyed:
 		// A share destroyed where the custodian keeps a re-dealing is no key
 		// of its store destroyed: the record names the re-dealing. When the
@@ -2288,40 +2337,37 @@ type checked struct {
 // what a re-dealing put in force, or — while none has — what the sentinel
 // dealt, with the key of the envelope in its store. Then the sharings it
 // has joined a share of in the re-dealings that stand for it and that are
-// not in force: of those re-dealings the ones after the re-dealing by which
-// it holds the generation, in the order of its lineage. A share is the
-// custodian's from the moment it joined and checked it; in force says only
-// that the shares before it may go (ADR 0042, decision 8).
+// not in force: the ones after the re-dealing by which it holds the
+// generation, in the order of what the machine holds (standing) — this
+// policy's own, those of a policy before it that it inherits, and, of a
+// chain before the policy in force, those of a policy after the chain's. A
+// share is the custodian's from the moment it joined and checked it; in
+// force says only that the shares before it may go (ADR 0042, decision 8).
 //
 // What it keeps of a re-dealing that does not stand for it is no sharing of
 // its set, and what it keeps of one before the re-dealing by which it holds
 // the generation comes in force no more: neither is listed. kept is what
 // its store of re-dealings keeps (RedealtShares.Kept).
 func (k *Keeper) checked(keyID string, kept []KeptShare) []checked {
-	at := map[string]int{}
-	for i, set := range k.sets {
-		if i > 0 {
-			at[set.by] = i
-		}
-	}
 	var (
 		out  []checked
-		from int
+		from standing
 	)
 	if r, in := k.redealt[keyID]; in {
-		out, from = append(out, checked{sharing: r.sharing, redealing: r.redealing}), at[r.redealing]
+		out, from = append(out, checked{sharing: r.sharing, redealing: r.redealing}), k.stood[r.redealing]
 	} else if sharing, _ := k.holds(keyID); sharing != "" {
 		out = append(out, checked{sharing: sharing})
 	}
-	// A re-dealing that does not stand for it has no place in its lineage,
-	// and is after none.
+	// A re-dealing that does not stand for it has no place in that order,
+	// and is after none; what the sentinel dealt is before every one that
+	// does.
 	var joined []KeptShare
 	for _, s := range kept {
-		if s.KeyID == keyID && at[s.Redealing] > from {
+		if at, stands := k.stood[s.Redealing]; stands && s.KeyID == keyID && at.after(from) {
 			joined = append(joined, s)
 		}
 	}
-	slices.SortFunc(joined, func(a, b KeptShare) int { return cmp.Compare(at[a.Redealing], at[b.Redealing]) })
+	slices.SortFunc(joined, func(a, b KeptShare) int { return k.stood[a.Redealing].compare(k.stood[b.Redealing]) })
 	for _, s := range joined {
 		out = append(out, checked{sharing: s.Sharing, redealing: s.Redealing})
 	}
@@ -2364,49 +2410,66 @@ func (k *Keeper) listed() ([]KeptShare, error) {
 	return k.cfg.Redealt.Kept()
 }
 
-// Holdings gives the sharings this custodian holds a checked share of, for
-// every generation of which it holds a share of a sharing that a re-dealing
-// made: what its opening says when its set is dealt anew
-// (replace.Member.Holds). The generations oldest first; under each the
-// sharing in force for it and then those it has joined that are not
-// (checked), each with its commitments, the newest statement.MaxHeld of
-// them. A generation it holds by what the sentinel dealt and by nothing
-// else is not named: that sharing is one for every reader. Nor is a sharing
-// named whose share is not where the custodian keeps it, or does not open:
-// it has nothing of it to deal.
+// Sharings gives what this custodian holds of every generation it holds a
+// checked share of: the sharings, the sharing in force for it and then
+// those it has joined that are not (checked), each with its commitments and
+// the re-dealing that made it — none for what the sentinel dealt —; the
+// generations oldest first. A sharing whose share is not where the
+// custodian keeps it, or does not open, is not given: it has nothing of it
+// to deal. It is this keeper's part of what its machine's opening names
+// (MergeHeld, OpeningOf).
 //
 // A store of re-dealings that cannot say what it keeps is an error: an
 // opening that named less than its dealer holds would have a generation
 // dealt anew from an older sharing than the newest the dealers hold, or
 // not at all.
 //
-// Holdings, ShareOf, Share, Held and Sealed read what a pass writes: the
-// caller does not have them run while a pass does.
-func (k *Keeper) Holdings() ([]statement.Holding, error) {
+// Sharings, Holdings, ShareOf, Share, Held and Sealed read what a pass
+// writes: the caller does not have them run while a pass does.
+func (k *Keeper) Sharings() ([]HeldGeneration, error) {
 	kept, err := k.listed()
 	if err != nil {
 		return nil, err
 	}
-	var out []statement.Holding
+	var out []HeldGeneration
 	for _, keyID := range k.known(kept) {
-		var of []statement.Holding
-		made := false
+		n, ok := bundle.GenerationOf(keyID)
+		if !ok {
+			return nil, fmt.Errorf("failover: %q names no genome key", keyID)
+		}
+		g := HeldGeneration{KeyID: keyID, Generation: n}
 		for _, c := range k.checked(keyID, kept) {
 			_, cm, err := k.share(keyID, c)
 			if err != nil {
 				continue
 			}
-			of, made = append(of, statement.Holding{KeyID: keyID, Sharing: c.sharing, Commitments: cm}), made || c.redealing != ""
+			at := k.stood[c.redealing]
+			g.Sharings = append(g.Sharings, HeldSharing{Holding: statement.Holding{KeyID: keyID, Sharing: c.sharing, Commitments: cm},
+				Redealing: c.redealing, Serial: at.serial, Stood: at.at})
 		}
-		if !made {
-			continue
+		if len(g.Sharings) > 0 {
+			out = append(out, g)
 		}
-		if len(of) > statement.MaxHeld {
-			of = of[len(of)-statement.MaxHeld:]
-		}
-		out = append(out, of...)
 	}
 	return out, nil
+}
+
+// Holdings gives the sharings this custodian holds a checked share of, for
+// every generation of which it holds a share of a sharing that a re-dealing
+// made, by the rule of OpeningOf: what its opening says when its set is
+// dealt anew and this keeper is the only one of its machine
+// (replace.Member.Holds). A machine with more keepers names what they hold
+// together (MergeHeld).
+func (k *Keeper) Holdings() ([]statement.Holding, error) {
+	held, err := k.Sharings()
+	if err != nil {
+		return nil, err
+	}
+	merged, err := MergeHeld(held)
+	if err != nil {
+		return nil, err
+	}
+	return OpeningOf(merged)
 }
 
 // ShareOf gives this custodian's share of a generation in one of the
