@@ -34,6 +34,11 @@ type failoverReport struct {
 	Status  string `json:"status"`
 	Error   string `json:"error"`
 	Resumed bool   `json:"resumed"`
+	// Custody is a custodian's part: the keys it released its share of, the
+	// last the one the standby assembled.
+	Custody *struct {
+		Released []string `json:"released"`
+	} `json:"custody"`
 	Trigger struct {
 		Kind    string `json:"kind"`
 		Tripped []struct {
