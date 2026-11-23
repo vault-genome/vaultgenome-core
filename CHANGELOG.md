@@ -2672,6 +2672,27 @@ given release can still open.
 
 ### Fixed
 
+- **After a failover the lost custodian's share opens nothing, of either
+  chain** (ADR 0042, decisions 8, 9 and 11; `internal/vault/failover`,
+  `cmd/sagvd`). A replacement opened after a failover dealt the
+  standby's generations alone, and nothing destroyed the keys of the
+  old shares: the keeper of the standby's chain destroyed no key at all,
+  and the keeper of the primary's chain was let go, with the generations
+  of that chain the custodian keeps by the policy's count. So the share
+  of the machine that was lost could still be put together with an old
+  share of a custodian that stayed. The keeper of the standby's chain
+  now destroys the key of a share a re-dealing replaced, as every
+  keeper does — on no standby's word, under the operator's stop —, and
+  finds where what its sentinel dealt to a key began by the custodian's
+  own record of the chain it continues; it still destroys nothing on
+  the policy's count. The keeper of the primary's chain is kept, closed
+  (`KeeperConfig.Closed`): it takes nothing and says nothing, destroys
+  by the rules it had, and its generations are dealt anew with the
+  standby's. Tests: package tests of both keepers; on the release
+  binaries, the plan's acceptance with the set made whole after it,
+  every old key of the two that stayed destroyed; 24 breaks, each caught
+  by a test.
+
 - **The console takes no stop list over one it cannot read** (ADR 0010;
   `cmd/sagvd`, `cmd/vgconsole`). When the list in force could not be read
   — a file spoiled, or gone —, the console's server took it for no list:

@@ -907,9 +907,14 @@ it does under one authority (§2, §6), and the custodians go on with it:
   one sentinel. Until the restore is confirmed on its log, the
   custodian's answer is the word it has for the primary's sentinel; the
   standby's sentinel does not take that word, and asks again. The
-  custodian destroys no key of the standby's chain: no standby is left
-  to say that it holds a later generation whole, so those keys are kept
-  until the next policy names one. And it watches the standby's sentinel
+  custodian destroys no key of the standby's chain on the policy's
+  count: no standby is left to say that it holds a later generation
+  whole, so those keys are kept until the next policy names one. The key
+  of a share a replacement replaced it destroys as it did before the
+  failover: that rests on no standby's word. What it holds of the
+  primary's chain it keeps, closed: it takes nothing more of that chain
+  and destroys by the rules it had, and a replacement deals those
+  generations with the standby's. And it watches the standby's sentinel
   as it watched the primary's; a trigger there is recorded as
   `FAILOVER_DECIDED`, declined, and ends the run with exit code 3: sign
   the next policy (§6).
@@ -987,9 +992,12 @@ Six things about a custodian's keys are the operator's to decide:
   machine with keys of its own; it is not brought back.
 - **After a failover, sign the next policy.** Until a policy names the
   next standby, the custodians destroy no key of the generations sealed
-  after the failover. That is right — there is no standby whose word a
-  destruction could rest on — and it is keys kept for as long as the
-  next policy is not signed.
+  after the failover on the policy's count. That is right — there is no
+  standby whose word a destruction could rest on — and it is keys kept
+  for as long as the next policy is not signed. A custodian lost in that
+  time is replaced all the same, and the keys of the old shares its
+  replacement replaced are destroyed: the lost machine's share opens
+  nothing with another.
 
 What this build does not do yet: a machine the policy pins is
 verified on an SEV-SNP
