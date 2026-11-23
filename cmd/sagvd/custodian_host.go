@@ -880,10 +880,18 @@ func (h *custodianHost) lineage() ([]byte, error) {
 // continues, once the standby's restore is confirmed: standbyOutbox is its
 // copy of the standby's own outbox, and standbySentinel verifies the
 // standby chip's reports on the records of the standby's sentinel. From
-// then on the custodian answers that sentinel, and destroys no key.
+// then on the custodian answers that sentinel. It destroys no key on the
+// policy's count; the key of a share a re-dealing replaced it destroys,
+// and nothing while the operator's stop list, read anew each time, stops
+// everything.
 func (h *custodianHost) tendStandby(standbyOutbox string, standbySentinel tee.Verifier) error {
+	sigPol, err := h.cfg.Crypto.SignaturePolicy()
+	if err != nil {
+		return fmt.Errorf("failover: crypto: %w", err)
+	}
 	kc := h.keeperConfig()
 	kc.Continued, kc.Outbox, kc.Primary = true, standbyOutbox, standbySentinel
+	kc.Stop = operatorStops(h.cfg.CrossCloud.OperatorStop, sigPol)
 	return h.take(kc)
 }
 

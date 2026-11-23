@@ -68,17 +68,22 @@ func TestKeeper_WhatItIsNotStartedOn(t *testing.T) {
 		"no chip kind":          {func(c *KeeperConfig) { c.ChipKind = "" }, "outbox, keys, signing key, TEE, clock and audit log required"},
 		"no clock":              {func(c *KeeperConfig) { c.Clock = nil }, "outbox, keys, signing key, TEE, clock and audit log required"},
 		"no audit log":          {func(c *KeeperConfig) { c.Journal = nil }, "outbox, keys, signing key, TEE, clock and audit log required"},
-		"no way to the standby": {func(c *KeeperConfig) { c.Standby = nil }, "the way to the standby, a verifier for its TEE and the stop list required"},
-		"no standby verifier":   {func(c *KeeperConfig) { c.StandbyVerifier = nil }, "the way to the standby, a verifier for its TEE and the stop list required"},
-		"no stop list":          {func(c *KeeperConfig) { c.Stop = nil }, "the way to the standby, a verifier for its TEE and the stop list required"},
-		"a negative pace":       {func(c *KeeperConfig) { c.AskStandbyEvery = -time.Second }, "the time between two questions to the standby must not be negative"},
-		"a policy of one":       {func(c *KeeperConfig) { c.Policy = oneAuthority }, "names no custodians"},
-		"a pinned primary":      {func(c *KeeperConfig) { c.Policy = pinned }, "the policy pins the primary's simulated TEE, and no verifier for it was given"},
-		"no custodian":          {func(c *KeeperConfig) { c.Keys = q.store(strangerHost) }, "this authority's escrow key"},
-		"another's key ID":      {func(c *KeeperConfig) { c.SigningKeyID = "custodian-3" }, `this authority signs under "custodian-3"`},
-		"another signing key":   {func(c *KeeperConfig) { c.SigningKey = otherKey }, "another signing key for custodian-2"},
-		"another suite's key":   {func(c *KeeperConfig) { c.SigningKey.Suite = crypto.SuiteECDSAP384SHA384 }, "another signing key for custodian-2"},
-		"no verifier for it":    {func(c *KeeperConfig) { c.Verifiers = CustodianVerifiers{1: q.verifiers[1]} }, "no verifier for the TEE of custodian 2"},
+		"no way to the standby": {func(c *KeeperConfig) { c.Standby = nil }, "the way to the standby and a verifier for its TEE required"},
+		"no standby verifier":   {func(c *KeeperConfig) { c.StandbyVerifier = nil }, "the way to the standby and a verifier for its TEE required"},
+		"no stop list":          {func(c *KeeperConfig) { c.Stop = nil }, "the stop list required"},
+		// A keeper of the chain the standby continues destroys the key of a
+		// share a re-dealing replaced, and that under the operator's stop too.
+		"a keeper of the standby's chain without the stop list": {func(c *KeeperConfig) {
+			c.Continued, c.Standby, c.StandbyVerifier, c.Stop = true, nil, nil, nil
+		}, "the stop list required"},
+		"a negative pace":     {func(c *KeeperConfig) { c.AskStandbyEvery = -time.Second }, "the time between two questions to the standby must not be negative"},
+		"a policy of one":     {func(c *KeeperConfig) { c.Policy = oneAuthority }, "names no custodians"},
+		"a pinned primary":    {func(c *KeeperConfig) { c.Policy = pinned }, "the policy pins the primary's simulated TEE, and no verifier for it was given"},
+		"no custodian":        {func(c *KeeperConfig) { c.Keys = q.store(strangerHost) }, "this authority's escrow key"},
+		"another's key ID":    {func(c *KeeperConfig) { c.SigningKeyID = "custodian-3" }, `this authority signs under "custodian-3"`},
+		"another signing key": {func(c *KeeperConfig) { c.SigningKey = otherKey }, "another signing key for custodian-2"},
+		"another suite's key": {func(c *KeeperConfig) { c.SigningKey.Suite = crypto.SuiteECDSAP384SHA384 }, "another signing key for custodian-2"},
+		"no verifier for it":  {func(c *KeeperConfig) { c.Verifiers = CustodianVerifiers{1: q.verifiers[1]} }, "no verifier for the TEE of custodian 2"},
 		// A keeper of the re-dealings of its set says in its word the set it
 		// can show: what it can show is given with them.
 		"re-dealings, and not what it can show of them": {func(c *KeeperConfig) { c.Machines, c.Shows = MachineVerifiers{}, nil }, "Shows required with Machines"},
@@ -99,7 +104,7 @@ func TestKeeper_WhatItIsNotStartedOn(t *testing.T) {
 
 	// A log that holds what does not decode stops the keeper: it cannot
 	// say what it holds.
-	for _, kind := range []audit_event.Kind{audit_event.KindKeyShareHeld, audit_event.KindCustodyFault, audit_event.KindKeyShareDestroyed} {
+	for _, kind := range []audit_event.Kind{audit_event.KindKeyShareHeld, audit_event.KindCustodyFault, audit_event.KindKeyShareDestroyed, audit_event.KindChainContinued} {
 		c := q.custodians[2]
 		c.audit = &memAudit{}
 		_, err := c.audit.Emit(kind, []byte(`{"policy_serial":"nine"}`), "", "", "")

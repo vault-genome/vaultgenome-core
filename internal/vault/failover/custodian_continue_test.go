@@ -119,9 +119,11 @@ func (q *quorum) continuing(i int, side *standbySide) *Keeper {
 	q.t.Helper()
 	cfg := q.keeperConfig(i, shared_time.NewSystemClock())
 	cfg.Continued, cfg.Outbox, cfg.Primary = true, side.outbox, side.verifier
-	// No standby is asked after a failover, and no stop is read: nothing is
-	// destroyed.
-	cfg.Standby, cfg.StandbyVerifier, cfg.Stop = nil, nil, nil
+	// No standby is asked after a failover: nothing goes on the policy's
+	// count. The custodian's stop list is read as before a failover: the key
+	// of a share a re-dealing replaced goes only while it does not stop
+	// everything.
+	cfg.Standby, cfg.StandbyVerifier = nil, nil
 	k, err := NewKeeper(cfg)
 	must(q.t, err)
 	return k

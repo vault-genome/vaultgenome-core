@@ -127,7 +127,7 @@ type KeeperConfig struct {
 	Nonce func(n int) ([]byte, error)
 	// Stop says whether the operator's stop list, as it stands now, stops
 	// everything or refuses a standby of that kind at that measurement,
-	// and why. While it does, no key is destroyed.
+	// and why. While it does, no key is destroyed. Every keeper has it.
 	Stop func(kind tee.Provider, measurement []byte) (bool, string, error)
 	// Place is the place of a machine of the policy's reserve among the
 	// custodians: the one it takes in the re-dealing that deals to it. A
@@ -170,9 +170,11 @@ type KeeperConfig struct {
 	// whose shares are tended is the standby's own, as the policy names it,
 	// and Primary verifies the reports of the standby's TEE on that
 	// sentinel's records: they count only at a measurement the policy pins
-	// for it. Such a keeper destroys no key — until a new policy names a
-	// standby there is none to say it holds a later generation whole — and
-	// needs neither Standby and StandbyVerifier nor Stop. Its first word to
+	// for it. Such a keeper destroys no key on the policy's count — until a
+	// new policy names a standby there is none to say it holds a later
+	// generation whole —, and needs neither Standby nor StandbyVerifier. The
+	// key of a share that a re-dealing replaced it destroys as every keeper
+	// does (replaced): that rests on no standby's word. Its first word to
 	// the standby's sentinel offers a key no word offered before.
 	Continued bool
 	// Acts runs whatever changes this custodian's log, its keys or its
@@ -415,6 +417,12 @@ type Keeper struct {
 	chainLast uint64
 	chainSum  string
 	chainRead bool
+	// chainBegins is the generation the sentinel's chain begins at: 0, or —
+	// for a sentinel that went on with a chain after a failover — the one
+	// this custodian's log has the chain continued with (CHAIN_CONTINUED),
+	// the last such record of this sentinel's it holds. It says where what
+	// the sentinel dealt to a key may begin (whole).
+	chainBegins uint64
 
 	mu      sync.Mutex
 	word    []byte
@@ -427,8 +435,10 @@ func NewKeeper(cfg KeeperConfig) (*Keeper, error) {
 	switch {
 	case cfg.Outbox == "" || cfg.Keys == nil || cfg.Sign == nil || cfg.Chip == nil || cfg.ChipKind == "" || cfg.Clock == nil || cfg.Journal == nil:
 		return nil, errors.New("failover: a custodian's outbox, keys, signing key, TEE, clock and audit log required")
-	case !cfg.Continued && (cfg.Standby == nil || cfg.StandbyVerifier == nil || cfg.Stop == nil):
-		return nil, errors.New("failover: a custodian destroys a key on the standby's word and under the operator's stop: the way to the standby, a verifier for its TEE and the stop list required")
+	case cfg.Stop == nil:
+		return nil, errors.New("failover: a custodian destroys a key only while the operator's stop does not stand: the stop list required")
+	case !cfg.Continued && (cfg.Standby == nil || cfg.StandbyVerifier == nil):
+		return nil, errors.New("failover: a custodian destroys a key on the standby's word: the way to the standby and a verifier for its TEE required")
 	case cfg.AskStandbyEvery < 0:
 		return nil, errors.New("failover: the time between two questions to the standby must not be negative")
 	case cfg.Policy.Custody == nil:
@@ -613,6 +623,19 @@ func (k *Keeper) readBack(e audit_event.AuditEvent) error {
 		if p.Sentinel == k.sid {
 			k.faulted[string(p.KeyID)] = p.Reason
 			k.first(string(p.KeyID), p.FoundAt)
+		}
+	case audit_event.KindChainContinued:
+		// The chain this sentinel seals was continued after a failover: it
+		// begins at the generation the record names, the one after the
+		// generation the standby restored. The record is this custodian's
+		// own, made on the sentinel's record and the restore its log confirms
+		// (RecordContinuation), or on the words of the custodians it followed.
+		var p continuedPayload
+		if err := json.Unmarshal(e.Payload, &p); err != nil {
+			return bad(err)
+		}
+		if p.Sentinel == k.sid {
+			k.chainBegins = p.Generation
 		}
 	case audit_event.KindCustodySetChanged:
 		// A re-dealing put new shares in force for this custodian: from this
@@ -929,9 +952,10 @@ func (k *Keeper) unfinished(now time.Time) []entry {
 // to it.
 func (k *Keeper) due(ctx context.Context, trusted []sentinel.SealRecord, from uint64) ([]entry, error) {
 	if k.cfg.Continued {
-		// After a failover no key is destroyed: the standby is the primary
-		// now, and no machine is named to say it holds a later generation
-		// whole.
+		// After a failover no key is destroyed on the policy's count: the
+		// standby is the primary now, and no machine is named to say it holds
+		// a later generation whole. The key of a share a re-dealing replaced
+		// goes otherwise (replaced).
 		return nil, nil
 	}
 	now := k.now()
@@ -1570,11 +1594,14 @@ func (k *Keeper) opens() map[string]map[uint64]ids.KeyID {
 // one leaves the custodian with that share alone. And the operator's stop
 // does not stop everything.
 //
-// A keeper of the chain a standby continues destroys no key, and not this
-// one (decision 11).
+// A keeper of the chain a standby continues destroys such a key as well.
+// What keeps it from destroying any other — no standby is named to say
+// that it holds a later generation whole (decision 11) — is not asked of
+// this one, and what a re-dealing gives — the share of the machine that was
+// lost opens nothing — is whole only once the key is gone.
 func (k *Keeper) replaced(trusted []sentinel.SealRecord) ([]entry, error) {
-	if k.cfg.Continued || len(k.redealt) == 0 {
-		// Nothing a re-dealing replaced, or nothing this keeper destroys.
+	if len(k.redealt) == 0 {
+		// Nothing a re-dealing replaced.
 		return nil, nil
 	}
 	keys := k.cfg.Keys.Keys()
@@ -1685,17 +1712,19 @@ func (k *Keeper) grounds(opens map[uint64]ids.KeyID) ([]replacedGround, string) 
 // to one key is one run of generations. The copy shows where the run began
 // when the sentinel's first generation is in it and is the key's first, or
 // when an earlier generation in it deals this custodian a share — to
-// another key, since the key's first is the oldest it is known to open. It
-// shows that the run is over when a generation in it deals to a
-// later key of this custodian's, or when the sentinel's heartbeat names a
-// word of this custodian's that offers a later key and the copy holds the
-// chain up to the heartbeat's last link — every generation sealed before
-// that word was taken is in it then. Both ends are read from records that
-// are the sentinel's as a failover would hold them, and the chain between
-// them has no gap. A copy that records were taken out of shows less, and
-// the key stays.
+// another key, since the key's first is the oldest it is known to open. The
+// sentinel's first generation is 0, or, for a sentinel that went on with a
+// chain after a failover, the one this custodian's log has the chain
+// continued with (chainBegins). It shows that the run is over when a
+// generation in it deals to a later key of this custodian's, or when the
+// sentinel's heartbeat names a word of this custodian's that offers a later
+// key and the copy holds the chain up to the heartbeat's last link — every
+// generation sealed before that word was taken is in it then. Both ends are
+// read from records that are the sentinel's as a failover would hold them,
+// and the chain between them has no gap. A copy that records were taken out
+// of shows less, and the key stays.
 func (k *Keeper) whole(key sharekeys.Key, first uint64, trusted []sentinel.SealRecord, seq map[string]uint64) (string, bool) {
-	began := first == 0 && len(trusted) > 0 && trusted[0].Generation == 0
+	began := first == k.chainBegins && len(trusted) > 0 && trusted[0].Generation == k.chainBegins
 	over := ""
 	for _, rec := range trusted {
 		tag, ok := k.dealtTo(rec)

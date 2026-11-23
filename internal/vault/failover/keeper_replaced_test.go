@@ -6,6 +6,7 @@ package failover
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sharekeys"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
@@ -159,6 +161,35 @@ func TestKeeper_TheKeyOfAShareARedealingReplacedIsDestroyed(t *testing.T) {
 	}
 	if w := wordOf(t, again.Word()); !equalGenerations(heldGenerations(w), 0, 1, 2) || w.Held[1].Sharing != in1.ID() {
 		t.Fatalf("the word after both: %+v", w.Held)
+	}
+	_ = results
+}
+
+// A custodian's record of a chain another sentinel continued says nothing
+// of where this sentinel's chain begins: the key of the first generation of
+// this one goes as it would without that record.
+func TestKeeper_AnotherSentinelsContinuedChainSaysNothingOfWhereThisOneBegins(t *testing.T) {
+	r := newReplacing(t)
+	results := r.sentinel(context.Background())
+	gen0 := r.next(r.ks, 1, "weights v1")
+	tend(t, r.ks...)
+	r.next(r.ks, 2, "weights v2")
+	tend(t, r.ks...)
+	c2, k := r.custodians[1], r.ks[1]
+	r.holder.set(func(h *holder) { h.fail = errors.New("the standby is not reachable") })
+	raw, err := json.Marshal(continuedPayload{PolicySerial: r.pol.Serial, PolicySHA256: r.pol.Digest(), Sentinel: "sentinel-0000000000000000",
+		Generation: 5, ParentGeneration: 4, ParentBundleSHA256: strings.Repeat("ab", 32), RecordedAt: time.Now().UTC()})
+	must(t, err)
+	_, err = c2.audit.Emit(audit_event.KindChainContinued, raw, "", "", "")
+	must(t, err)
+	before := len(destructions(t, c2))
+
+	tag0 := gen0.Custody.Custodians[1].EscrowKey
+	r.inForce(c2, 2, aRedealing, gen0.Generation, gen0.KeyID, gen0.Custody.Commitments.ID(), r.kept)
+	k.Changed()
+	tend(t, k)
+	if d := destructions(t, c2); k.chainBegins != 0 || r.keyHeld(2, tag0) || len(d) != before+1 || d[len(d)-1].EscrowKey != tag0 {
+		t.Fatalf("with another sentinel's chain on the log: the chain begins at %d, the key of generation 0 held %v, %d destructions more", k.chainBegins, r.keyHeld(2, tag0), len(d)-before)
 	}
 	_ = results
 }
@@ -511,22 +542,30 @@ func TestKeeper_ACopyThatDoesNotShowAllOfAKeysSharesDestroysNothing(t *testing.T
 	_ = results
 }
 
-// After a failover a custodian destroys no key (ADR 0042, decision 11),
-// and not the key of a share that a re-dealing replaced in the chain the
-// standby continues.
-func TestKeeper_OfAStandbysChainKeepsTheKeyOfAReplacedShare(t *testing.T) {
+// After a failover a custodian destroys no key on the policy's count (ADR
+// 0042, decision 11), and the key of a share that a re-dealing replaced in
+// the chain the standby continues it destroys, as it does before one: that
+// rests on no standby's word, and until the key is gone the share of the
+// machine that was lost can still be put together with the old one. Where
+// what the standby's sentinel dealt to the key of its first generation
+// began, the custodian's own record of the chain it continues says
+// (CHAIN_CONTINUED): a custodian whose log has no such record yet keeps that
+// key, and destroys the next one, whose run an earlier generation shows
+// begun. Under the operator's stop nothing goes; started again, the
+// custodian does nothing twice.
+func TestKeeper_OfAStandbysChainTheKeyOfAReplacedShareIsDestroyed(t *testing.T) {
 	q := newQuorum(t, 1.5, -2)
 	side := newStandbySide(t)
 	q.turning(side)
 	chain := q.compromised()
-	_, reports, _ := q.failedOver(side, 1, 3)
+	exs, reports, released := q.failedOver(side, 1, 3)
 	restored := filepath.Join(q.restores, chain[1].KeyID)
-	kept := redealt{}
+	kept := map[int]redealt{1: {}, 3: {}}
 	words := &keeperWords{keepers: map[string]*Keeper{}}
 	keepers := map[int]*Keeper{}
 	for _, i := range []int{1, 3} {
 		keepers[i] = q.continuing(i, side)
-		keepers[i].cfg.Redealt = kept
+		keepers[i].cfg.Redealt = kept[i]
 		must(t, keepers[i].Tend(context.Background()))
 		words.answer(q.pol.Custody.Custodians[i-1].Endpoint, keepers[i])
 	}
@@ -543,22 +582,115 @@ func TestKeeper_OfAStandbysChainKeepsTheKeyOfAReplacedShare(t *testing.T) {
 			must(t, keepers[i].Tend(context.Background()))
 		}
 	}
-	// Generation 3 of the standby's chain is in force by a re-dealing for
-	// custodian one: generation 2 shows where its key's shares began, and
-	// generation 4 went to a later key.
-	c1, k := q.custodians[0], keepers[1]
-	in := q.inForce(c1, 1, aRedealing, 3, recs[3].KeyID, recs[3].Custody.Commitments.ID(), kept)
-	k.Changed()
-	must(t, steady(t, "the pass after the re-dealing", func() error { return k.Tend(context.Background()) }))
-	if w := wordOf(t, k.Word()); !equalGenerations(heldGenerations(w), 2, 3, 4) || w.Held[1].Sharing != in.ID() {
-		t.Fatalf("the word after the re-dealing: %+v", w.Held)
+	tag := func(i int, g uint64) string { return recs[g].Custody.Custodians[i-1].EscrowKey }
+	held := func(i int, g uint64) bool {
+		key, ok := q.store(q.custodians[i-1]).Lookup(tag(i, g))
+		if !ok {
+			t.Fatalf("custodian %d has no record of the key of generation %d", i, g)
+		}
+		return key.Held()
 	}
-	if n := kindsOf(c1)["KEY_SHARE_DESTROYED"]; n != 0 {
-		t.Fatalf("custodian one destroyed %d keys after the failover", n)
+	for _, i := range []int{1, 3} {
+		if tag(i, 2) == tag(i, 3) || tag(i, 3) == tag(i, 4) || !held(i, 2) || !held(i, 3) || !held(i, 4) {
+			t.Fatalf("custodian %d's keys of generations 2, 3 and 4: %s, %s, %s", i, tag(i, 2), tag(i, 3), tag(i, 4))
+		}
 	}
-	for _, key := range q.store(c1).Keys() {
-		if !key.Held() {
-			t.Fatalf("custodian one destroyed key %s after the failover", key.Tag)
+	// Custodian one records the chain it continues, as its run does once it
+	// finds the standby sentinel's first record; custodian three not yet.
+	continued := func(i int) {
+		c, _, err := FindCustodianContinuation(side.outbox, q.pol, released[i], q.verifiers, side.verifier)
+		must(t, err)
+		if c == nil || c.Record.Generation != 2 {
+			t.Fatalf("custodian %d finds the continuation %+v", i, c)
+		}
+		_, err = exs[i].RecordContinuation(*c, released[i])
+		must(t, err)
+		keepers[i].Changed()
+	}
+	continued(1)
+
+	// Generations 2 and 3 of the standby's chain are in force by a re-dealing
+	// for both.
+	base := map[int]int{}
+	in := map[int]map[uint64]string{}
+	for _, i := range []int{1, 3} {
+		base[i] = len(destructions(t, q.custodians[i-1]))
+		in[i] = map[uint64]string{}
+		for _, g := range []uint64{2, 3} {
+			in[i][g] = q.inForce(q.custodians[i-1], uint32(i), aRedealing, g, recs[g].KeyID, recs[g].Custody.Commitments.ID(), kept[i]).ID()
+		}
+		keepers[i].Changed()
+	}
+	pass := func(i int) {
+		t.Helper()
+		must(t, steady(t, fmt.Sprintf("custodian %d's pass", i), func() error { return keepers[i].Tend(context.Background()) }))
+	}
+	byKey := func(i int) map[string]shareDestroyedPayload {
+		out := map[string]shareDestroyedPayload{}
+		for _, d := range destructions(t, q.custodians[i-1]) {
+			out[d.EscrowKey] = d
+		}
+		return out
+	}
+	gone := func(i int, g uint64, since string) {
+		t.Helper()
+		d, ok := byKey(i)[tag(i, g)]
+		want := replacedGround{Generation: g, KeyID: ids.KeyID(recs[g].KeyID), Redealing: aRedealing, Sharing: in[i][g]}
+		if !ok || held(i, g) || d.Standby != nil || !equalGenerations(d.Generations, g) || len(d.Replaced) != 1 || d.Replaced[0] != want ||
+			d.Sentinel != keepers[i].sid || !strings.Contains(d.Reason, "a re-dealing replaced") || !strings.Contains(d.Reason, since) {
+			t.Fatalf("custodian %d, the key of generation %d: held %v, its record %+v", i, g, held(i, g), d)
+		}
+	}
+
+	// Custodian one: both keys go — the first generation's run begins where
+	// its record of the chain says, the second's after the first.
+	pass(1)
+	gone(1, 2, "since generation 3")
+	gone(1, 3, "since generation 4")
+	if n := len(destructions(t, q.custodians[0])) - base[1]; !held(1, 4) || n != 2 {
+		t.Fatalf("custodian one: the key of generation 4 held %v; %d destructions", held(1, 4), n)
+	}
+	if w := wordOf(t, keepers[1].Word()); !equalGenerations(heldGenerations(w), 2, 3, 4) || w.Held[0].Sharing != in[1][2] || w.Held[1].Sharing != in[1][3] ||
+		w.Held[2].Sharing != recs[4].Custody.Commitments.ID() {
+		t.Fatalf("custodian one's word after the destructions: %+v", w.Held)
+	}
+
+	// Custodian three: the first generation's key stays — nothing on its log
+	// says where the standby sentinel's chain begins —, the second's goes.
+	pass(3)
+	gone(3, 3, "since generation 4")
+	if n := len(destructions(t, q.custodians[2])) - base[3]; !held(3, 2) || n != 1 {
+		t.Fatalf("custodian three without its record of the chain: the key of generation 2 held %v; %d destructions", held(3, 2), n)
+	}
+	// Once it records the chain it continues, that key goes too — but not
+	// while the operator's stop stops everything.
+	q.custodians[2].stop = revocation.List{Serial: 2, StopAll: true, Reason: "an intrusion is being looked into"}
+	continued(3)
+	pass(3)
+	if !held(3, 2) || !strings.Contains(keepers[3].staying, "the operator's stop: operator stop in force (revocation serial 2): an intrusion is being looked into") {
+		t.Fatalf("under the stop: the key of generation 2 held %v, staying %q", held(3, 2), keepers[3].staying)
+	}
+	q.custodians[2].stop = revocation.List{Serial: 3}
+	pass(3)
+	gone(3, 2, "since generation 3")
+
+	// Nothing on the policy's count, and nothing twice: started again, each
+	// reads from its log what it destroyed and where the chain begins.
+	for _, i := range []int{1, 3} {
+		before := destructions(t, q.custodians[i-1])
+		again := q.continuing(i, side)
+		again.cfg.Redealt = kept[i]
+		if again.chainBegins != 2 {
+			t.Fatalf("custodian %d started again: the chain begins at %d", i, again.chainBegins)
+		}
+		must(t, steady(t, "a pass after a restart", func() error { return again.Tend(context.Background()) }))
+		if n := len(destructions(t, q.custodians[i-1])); n != len(before) || !held(i, 4) {
+			t.Fatalf("custodian %d started again: %d destructions, %d before; the key of generation 4 held %v", i, n, len(before), held(i, 4))
+		}
+		for _, d := range before[base[i]:] {
+			if d.Standby != nil {
+				t.Fatalf("custodian %d destroyed a key on the standby's word after the failover: %+v", i, d)
+			}
 		}
 	}
 }
