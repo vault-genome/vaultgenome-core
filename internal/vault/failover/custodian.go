@@ -1038,6 +1038,20 @@ func (e *Executor) hold(ctx context.Context, t Trigger, named kms.Named) (vouche
 // share it holds by a re-dealing and could not open now is no word either:
 // the others are released, and with none it comes again.
 //
+// A record of a policy before this one that dealt the generation to that
+// policy's own set is held to this policy's set all the same: what was
+// dealt under one policy is its custodians' to release under the next for
+// as long as the next names the same machine in each place, and of a
+// policy that names another machine by itself nothing of the old is
+// released (decision 4). When the dealing went, in a place, to another
+// machine than this policy names there, and a re-dealing this policy
+// counts made this custodian a share of the generation — as one does
+// under the operator's next policy, which names the set a replacement
+// left (decision 8) —, the generation is this custodian's by what the
+// re-dealings made it (Holder.Redealt): it releases those, and nothing of
+// the sentinel's dealing, which went to a set this policy does not name.
+// With nothing a re-dealing made, it is refused as before.
+//
 // A custodian that holds no share of the generation at all — the record
 // deals its place to the machine that had it before, and no re-dealing made
 // it one — refuses it: it is a word the standby counts. It cannot keep the
@@ -1058,8 +1072,15 @@ func (e *Executor) shares(rec sentinel.SealRecord, doc escrow.Shares) ([]kms.Key
 		return nil, fmt.Errorf("generation %d is dealt to the set the re-dealing %.12s left in force, which this machine does not know yet", rec.Generation, rec.Custody.InForce)
 	}
 	_, sid := p.Sentinel()
-	if err := p.dealtTo(set, rec.Custody, doc, sid, verifiers); err != nil {
-		return nil, fmt.Errorf("generation %d: %w", rec.Generation, err)
+	dealing := p.dealtTo(set, rec.Custody, doc, sid, verifiers)
+	// Dealt under the policy before to its own set, which this policy does
+	// not name in a place: the generation is this custodian's only by what
+	// a re-dealing made it (below). Any other dealing that does not hold is
+	// refused here, as it always was.
+	c := rec.Custody
+	before := dealing != nil && c.PolicySerial < p.Serial && c.InForce == "" && errors.As(dealing, new(found))
+	if dealing != nil && !before {
+		return nil, fmt.Errorf("generation %d: %w", rec.Generation, dealing)
 	}
 	var made Made
 	if e.cfg.Held != nil {
@@ -1071,6 +1092,14 @@ func (e *Executor) shares(rec sentinel.SealRecord, doc escrow.Shares) ([]kms.Key
 	// A share of the generation by a re-dealing: one it holds checked, opened
 	// now or not.
 	redealt := len(made.Shares) > 0 || made.Unopened != nil
+	if before {
+		if !redealt {
+			return nil, fmt.Errorf("generation %d: %w", rec.Generation, dealing)
+		}
+		// What the re-dealings made is released, and nothing of the
+		// sentinel's dealing.
+		set = nil
+	}
 	var (
 		out      []kms.KeyMaterial
 		envelope error
