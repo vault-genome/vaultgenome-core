@@ -90,9 +90,11 @@ var (
 // and finds the machine's place in it and what the statements of the
 // machine in each place are held to. The re-dealing is one the policy lets
 // custodians make: under this policy, a replacement, by the machine the
-// reserve has at the rank named, that deals to this machine. Nothing here
-// renews a set, and no machine takes part in a renewal: every custodian of
-// a set would have to open one, and none does.
+// reserve has at the rank named, that deals to this machine. Or one of a
+// policy before this one that left this policy's own set, each machine in
+// its place (inherits): this policy names that set, and goes on with it.
+// Nothing here renews a set, and no machine takes part in a renewal: every
+// custodian of a set would have to open one, and none does.
 //
 // Whether the set whose shares it deals anew is one this machine knows to
 // have been in force is not asked here (Replacements.knows): seat reads
@@ -105,14 +107,22 @@ func (c Replacing) seat(r statement.Redealing) (uint32, func(place uint32) (stat
 		return 0, nil, err
 	}
 	come, replaces := r.Comes()
+	inherited := c.inherits(r)
 	switch {
-	case r.PolicySerial != p.Serial || r.PolicySHA256 != digest:
+	case !inherited && r.PolicySerial < p.Serial:
+		return 0, nil, fmt.Errorf("%w: it is under policy serial %d (%.12s), before the serial %d this machine carries out, and leaves another set than this policy names", ErrNoMember, r.PolicySerial, r.PolicySHA256, p.Serial)
+	case !inherited && (r.PolicySerial != p.Serial || r.PolicySHA256 != digest):
 		return 0, nil, fmt.Errorf("%w: it is under policy serial %d (%.12s), and this machine carries out serial %d", ErrNoMember, r.PolicySerial, r.PolicySHA256, p.Serial)
 	case !replaces:
 		return 0, nil, fmt.Errorf("%w: it renews the shares of a set, and nothing here takes part in a renewal", ErrNoMember)
 	}
-	if named, err := p.replacement(digest, r.From, come.Place, r.Rank); err != nil || named.ID() != r.ID() {
-		return 0, nil, fmt.Errorf("%w: %s comes in at rank %d, and is not the machine the policy's reserve has there", ErrNoMember, come.ID, r.Rank)
+	// The machine that comes in by a re-dealing this policy inherits came by
+	// the reserve of the policy it was made under, and this policy names it
+	// in its place: it is none of this policy's reserve.
+	if !inherited {
+		if named, err := p.replacement(digest, r.From, come.Place, r.Rank); err != nil || named.ID() != r.ID() {
+			return 0, nil, fmt.Errorf("%w: %s comes in at rank %d, and is not the machine the policy's reserve has there", ErrNoMember, come.ID, r.Rank)
+		}
 	}
 	var place uint32
 	for _, s := range r.To {
@@ -135,6 +145,13 @@ func (c Replacing) seat(r statement.Redealing) (uint32, func(place uint32) (stat
 		if !ok {
 			return statement.Check{}, "", false
 		}
+		if inherited {
+			// The machine this policy names in that place, under the policy
+			// the re-dealing was made under: each of its statements names
+			// that policy (statement.Head), as replace.Named.Inherited holds
+			// a step of it.
+			check.PolicySerial, check.PolicySHA256 = r.PolicySerial, r.PolicySHA256
+		}
 		// The policy is one that reads: the escrow key of each machine it
 		// names parses.
 		m, _ := p.machine(id)
@@ -149,6 +166,22 @@ func (c Replacing) seat(r statement.Redealing) (uint32, func(place uint32) (stat
 		return 0, nil, fmt.Errorf("failover: the policy names another signing key for %s than the one this machine signs under", c.SigningKeyID)
 	}
 	return place, seated, nil
+}
+
+// inherits says whether the re-dealing is one of a policy before this one
+// that left this policy's own set, each machine in its place. This policy
+// inherits what such a re-dealing made (InheritedRedealings), and each of
+// its members goes on with it under this policy — its rounds, its answers —
+// until it stands for the member and every generation it deals is in force
+// there, as a restart under the policy it was made under would go on with
+// it (ADR 0042, decision 8, under the operator's next policy): or what it
+// replaced stays in force for one member and not for another, and the
+// share of the machine that was lost opens a generation again with that
+// member's. Which such re-dealing this machine goes on with is asked of
+// what it keeps (Replacements.knows): one it took part in under the policy
+// before, and no other.
+func (c Replacing) inherits(r statement.Redealing) bool {
+	return r.PolicySerial < c.Policy.Serial && slices.Equal(r.To, c.Policy.Set())
 }
 
 // member is this machine as a member of a re-dealing it takes part in
@@ -370,6 +403,11 @@ func (rs *Replacements) refresh() error {
 		if err := json.Unmarshal(raw, &shown); err != nil {
 			return fmt.Errorf("failover: the lineage this machine keeps as shown to it: %w", err)
 		}
+		if shownBefore(shown, rs.c.Policy.Serial) {
+			// Shown under a policy before this one: that policy's, and none
+			// of this one's lineage, which begins at this policy's own set.
+			shown = replace.Lineage{}
+		}
 	}
 	all, err := rs.c.Store.Redealings()
 	if err != nil {
@@ -398,7 +436,24 @@ func (rs *Replacements) refresh() error {
 // machine of the reserve than the replacement that made that set: the
 // reserve is gone through in the operator's order, and a re-dealing that
 // went back in it would make a set no lineage shows (replace.Named).
+//
+// A re-dealing of a policy before this one that left this policy's own set
+// (inherits) was held so under the policy it was made under, when this
+// machine came to keep it; this policy names the set it left. The machine
+// goes on with such a re-dealing if it keeps it — it took part in it under
+// that policy —, and with no other: of one it first hears of now, nothing
+// it holds shows that the set it deals anew was ever in force.
 func (rs *Replacements) knows(r statement.Redealing) error {
+	if rs.c.inherits(r) {
+		kept, err := rs.keeps(r)
+		if err != nil {
+			return err
+		}
+		if !kept {
+			return fmt.Errorf("%w: it is of policy serial %d, before this machine's, and this machine took no part in it under that policy", ErrNoMember, r.PolicySerial)
+		}
+		return nil
+	}
 	for _, k := range rs.known {
 		if !slices.Equal(k.set, r.From) {
 			continue
@@ -411,16 +466,86 @@ func (rs *Replacements) knows(r statement.Redealing) error {
 	return fmt.Errorf("%w: neither the policy's custodians, nor a set that a re-dealing which stands for this machine left, nor one it was shown the lineage of", ErrNotShown)
 }
 
+// keeps says whether this machine keeps anything of the re-dealing.
+func (rs *Replacements) keeps(r statement.Redealing) (bool, error) {
+	all, err := rs.c.Store.Redealings()
+	if err != nil {
+		return false, err
+	}
+	id := r.ID()
+	return slices.ContainsFunc(all, func(o statement.Redealing) bool { return o.ID() == id }), nil
+}
+
 // earlier are the re-dealings that stand for this machine, in the order of
 // its lineage, as far as the one that left the set a re-dealing deals anew:
-// none, when that set is the policy's own or one the machine was shown.
-func (rs *Replacements) earlier(r statement.Redealing) []statement.Redealing {
+// none, when that set is the policy's own or one the machine was shown. Of
+// a re-dealing of a policy before this one (inherits) they are those of
+// that policy that stand for this machine by what it keeps, each the one
+// that left the set the next deals anew: this policy's lineage begins at
+// the set they all lead to, and has none of them.
+func (rs *Replacements) earlier(r statement.Redealing) ([]statement.Redealing, error) {
+	if rs.c.inherits(r) {
+		return rs.before(r)
+	}
 	for i, s := range rs.standing {
 		if slices.Equal(s.To, r.From) {
-			return rs.standing[:i+1]
+			return rs.standing[:i+1], nil
 		}
 	}
-	return nil
+	return nil, nil
+}
+
+// before are the re-dealings of the policy a re-dealing r was made under
+// that stand for this machine by what it keeps, each the one that left the
+// set the next deals anew, as far as the one that left the set r deals
+// anew: oldest first.
+func (rs *Replacements) before(r statement.Redealing) ([]statement.Redealing, error) {
+	all, err := rs.c.Store.Redealings()
+	if err != nil {
+		return nil, err
+	}
+	var out []statement.Redealing
+	for from := r.From; ; {
+		var found *statement.Redealing
+		for _, o := range all {
+			if o.PolicySerial != r.PolicySerial || o.PolicySHA256 != r.PolicySHA256 || !slices.Equal(o.To, from) || o.ID() == r.ID() {
+				continue
+			}
+			stands, err := rs.standsFor(o)
+			if err != nil {
+				return nil, err
+			}
+			if stands {
+				found = &o
+				break
+			}
+		}
+		if found == nil || slices.ContainsFunc(out, func(e statement.Redealing) bool { return e.ID() == found.ID() }) {
+			slices.Reverse(out)
+			return out, nil
+		}
+		out = append(out, *found)
+		from = found.From
+	}
+}
+
+// standsFor says whether a re-dealing this machine keeps stands for it.
+func (rs *Replacements) standsFor(r statement.Redealing) (bool, error) {
+	var place uint32
+	for _, s := range r.To {
+		if s.ID == string(rs.c.SigningKeyID) {
+			place = s.Place
+		}
+	}
+	if place == 0 {
+		return false, nil
+	}
+	k, err := rs.c.Store.Of(r)
+	if err != nil {
+		return false, err
+	}
+	_, err = replace.Member{Redealing: r, Place: place, Kept: k}.Standing()
+	return err == nil, nil
 }
 
 // the returns this machine's part in a re-dealing, as a member of it. The
@@ -434,7 +559,11 @@ func (rs *Replacements) the(r statement.Redealing) (*replacement, replace.Member
 	if err := rs.knows(r); err != nil {
 		return nil, replace.Member{}, err
 	}
-	m, err := rs.c.member(r, rs.earlier(r))
+	earlier, err := rs.earlier(r)
+	if err != nil {
+		return nil, replace.Member{}, err
+	}
+	m, err := rs.c.member(r, earlier)
 	if err != nil {
 		return nil, replace.Member{}, err
 	}

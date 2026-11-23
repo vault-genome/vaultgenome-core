@@ -64,3 +64,21 @@ func InheritedRedealings(p Policy, machines MachineVerifiers, store *kept.Store,
 	}
 	return out, nil
 }
+
+// shownBefore says whether a lineage a machine was shown when it came into a
+// set is of a policy before the one with that serial: every re-dealing of
+// it under an earlier one. It is that policy's: the operator's next policy
+// names its own set — the one the re-dealings it inherits leave —, and the
+// lineage of a machine under it begins at that set. Such a lineage is held
+// to no later policy, and shows no set to have been in force under one.
+func shownBefore(l replace.Lineage, serial uint64) bool {
+	if len(l.Steps) == 0 {
+		return false
+	}
+	for _, s := range l.Steps {
+		if s.Redealing.PolicySerial >= serial {
+			return false
+		}
+	}
+	return true
+}

@@ -164,6 +164,15 @@ type KeeperConfig struct {
 	// shares they made are this custodian's shares of their generations
 	// (Redealt).
 	Inherited []string
+	// Inherits, when set, says which re-dealings of a policy before this one
+	// this policy inherits as of now (InheritedRedealings, by what this
+	// machine keeps). A re-dealing of a policy before that left this
+	// policy's own set may come to stand for this machine only under this
+	// policy, its round going on under it (Replacing.inherits): it is
+	// inherited once this policy inherits it. Asked at each pass while this
+	// custodian's log has a record of such a re-dealing that it does not
+	// inherit yet.
+	Inherits func() ([]string, error)
 	// Continued makes this the keeper of the chain the standby continues
 	// after this policy's failover (ADR 0041; ADR 0042, step 9a). Outbox is
 	// then this custodian's copy of the standby's own outbox, the sentinel
@@ -368,8 +377,13 @@ type Keeper struct {
 	// that the keeper was told of more (Changed).
 	held    map[string]heldShare
 	redealt map[string]redealtShare
-	// inherited are the re-dealings of KeeperConfig.Inherited, by ID.
+	// inherited are the re-dealings of KeeperConfig.Inherited, by ID, and
+	// those this policy came to inherit since (inheritNow); notYet the
+	// records on this custodian's log of re-dealings of a policy before this
+	// one, each leaving this policy's own set, that are none of them yet, by
+	// re-dealing, oldest first.
 	inherited map[string]bool
+	notYet    map[string][]replace.StoodPayload
 	seen      map[string]time.Time
 	faulted   map[string]string
 	destroyed map[string]bool
@@ -508,7 +522,8 @@ func NewKeeper(cfg KeeperConfig) (*Keeper, error) {
 	k := &Keeper{
 		cfg: cfg, me: me, sid: sid, pub: pub, digest: hex.EncodeToString(cfg.Policy.Digest()),
 		log:  cfg.Log.With(slog.Uint64("policy_serial", cfg.Policy.Serial), slog.Uint64("custodian", uint64(me.Index))),
-		held: map[string]heldShare{}, redealt: map[string]redealtShare{}, inherited: map[string]bool{}, seen: map[string]time.Time{}, faulted: map[string]string{}, destroyed: map[string]bool{},
+		held: map[string]heldShare{}, redealt: map[string]redealtShare{}, inherited: map[string]bool{}, notYet: map[string][]replace.StoodPayload{},
+		seen: map[string]time.Time{}, faulted: map[string]string{}, destroyed: map[string]bool{},
 		unkept: map[[2]string]time.Time{}, others: map[string]bool{}, unknown: map[string]bool{},
 		sets: []inForce{{custodians: cfg.Policy.Custody.Custodians}},
 	}
@@ -556,6 +571,15 @@ func (k *Keeper) readShown() error {
 		return fmt.Errorf("failover: the lineage this machine keeps as shown to it: %w", err)
 	}
 	p := k.cfg.Policy
+	if shownBefore(l, p.Serial) {
+		// Shown under a policy before this one: that policy's lineage, held
+		// to it when it was kept, and none of this one's — this policy names
+		// its own set, and this machine's lineage begins there.
+		k.setsMu.Lock()
+		k.shown, k.shownSum = []inForce{}, sum
+		k.setsMu.Unlock()
+		return nil
+	}
 	end, err := p.Named(k.cfg.Machines).Set(l)
 	if err != nil {
 		return fmt.Errorf("failover: the lineage this machine keeps as shown to it: %w", err)
@@ -600,6 +624,48 @@ func (k *Keeper) readOn(events []audit_event.AuditEvent, _ func(audit_event.Kind
 // then it goes by what it had read: it holds what it held, and nothing it
 // does on that is wrong, only late.
 func (k *Keeper) Changed() { k.changed.Store(true) }
+
+// inheritNow asks which re-dealings of a policy before this one this policy
+// inherits now (KeeperConfig.Inherits), while this custodian's log has a
+// record of one that left this policy's own set and is not inherited yet:
+// one that came to stand for this machine only under this policy, its round
+// going on under it. Each this policy inherits now is inherited from here
+// on: what its records say is taken, as of a re-dealing inherited from the
+// start, and what is recorded of it later as it is recorded.
+func (k *Keeper) inheritNow() error {
+	if len(k.notYet) == 0 || k.cfg.Inherits == nil {
+		return nil
+	}
+	ids, err := k.cfg.Inherits()
+	if err != nil {
+		return fmt.Errorf("failover: which re-dealings of a policy before this one this policy inherits: %w", err)
+	}
+	k.setsMu.Lock()
+	defer k.setsMu.Unlock()
+	for _, id := range ids {
+		records, waits := k.notYet[id]
+		if !waits || k.inherited[id] {
+			continue
+		}
+		k.inherited[id] = true
+		for _, p := range records {
+			k.inheritedInForce(p)
+		}
+		delete(k.notYet, id)
+		k.log.Info("this policy inherits a re-dealing of a policy before it, which came to stand for this custodian under this policy", slog.String("redealing", id))
+	}
+	return nil
+}
+
+// inheritedInForce takes a record of a re-dealing this policy inherits: of
+// each generation it names, this custodian holds its share of the new
+// sharing from that record on.
+func (k *Keeper) inheritedInForce(p replace.StoodPayload) {
+	for _, g := range p.Generations {
+		k.redealt[g.KeyID] = redealtShare{generation: g.Generation, sharing: g.NewSharing, redealing: p.Redealing}
+		k.first(g.KeyID, p.At)
+	}
+}
 
 // reread reads this custodian's log on when the keeper was told that
 // something was put there beside it. What the keeper put there itself
@@ -674,11 +740,16 @@ func (k *Keeper) readBack(e audit_event.AuditEvent) error {
 			return nil
 		}
 		if p.PolicySHA256 != k.digest {
-			if k.inherited[p.Redealing] {
-				for _, g := range p.Generations {
-					k.redealt[g.KeyID] = redealtShare{generation: g.Generation, sharing: g.NewSharing, redealing: p.Redealing}
-					k.first(g.KeyID, p.At)
-				}
+			switch {
+			case k.inherited[p.Redealing]:
+				k.inheritedInForce(p)
+			case p.PolicySerial < k.cfg.Policy.Serial && slices.Equal(p.To, k.cfg.Policy.Set()):
+				// Of a re-dealing of a policy before this one that left this
+				// policy's own set, and that this policy does not inherit yet:
+				// it may come to stand for this machine only under this policy
+				// (Inherits), and what it put in force is taken then. Of any
+				// other, nothing: what it made is no share under this policy.
+				k.notYet[p.Redealing] = append(k.notYet[p.Redealing], p)
 			}
 			return nil
 		}
@@ -787,6 +858,9 @@ func (k *Keeper) Tend(ctx context.Context) error {
 		return err
 	}
 	if err := k.readShown(); err != nil {
+		return err
+	}
+	if err := k.inheritNow(); err != nil {
 		return err
 	}
 	if err := k.record(k.unfinished(k.now())); err != nil {

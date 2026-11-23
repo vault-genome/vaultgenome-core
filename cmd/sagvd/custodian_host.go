@@ -460,6 +460,22 @@ func (h *custodianHost) openRedealings() error {
 	return nil
 }
 
+// goesOnWith says whether this machine keeps a re-dealing of a policy before
+// this one that left this policy's own set, each machine in its place.
+func (h *custodianHost) goesOnWith() (bool, error) {
+	all, err := h.kept.Redealings()
+	if err != nil {
+		return false, fmt.Errorf("failover: crosscloud.custody.redealings_dir: %w", err)
+	}
+	set := h.pol.Set()
+	for _, r := range all {
+		if r.PolicySerial < h.pol.Serial && slices.Equal(r.To, set) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // redeal makes this machine, under a policy that names a reserve, a member
 // of the re-dealings of its set (ADR 0042, decision 8): what it says there
 // is under the key the policy names for it and its chip's report, what it
@@ -467,10 +483,23 @@ func (h *custodianHost) openRedealings() error {
 // after this policy's failover the keeper of the standby's with the
 // primary's, closed, beside it —, and what it keeps is in
 // crosscloud.custody.redealings_dir. It answers the others at its listener.
-// Nothing under a policy without a reserve.
+// Under a policy without a reserve no re-dealing is opened, and nothing is
+// made of this: unless this machine keeps a re-dealing of a policy before
+// that left this policy's own set — it goes on with that one under this
+// policy, reserve or none (failover.Replacing), and answers the others of
+// it, until it stands for each of them with every generation in force.
 func (h *custodianHost) redeal() error {
-	if h.kept == nil || len(h.pol.Custody.Reserve) == 0 {
+	if h.kept == nil {
 		return nil
+	}
+	if len(h.pol.Custody.Reserve) == 0 {
+		goesOn, err := h.goesOnWith()
+		if err != nil {
+			return err
+		}
+		if !goesOn {
+			return nil
+		}
 	}
 	kc := h.keeperConfig()
 	// A machine of the reserve that no re-dealing has asked in yet has no
@@ -900,6 +929,14 @@ func (h *custodianHost) keeperConfig() failover.KeeperConfig {
 		// it came into its set, and what verifies the machines of a set a
 		// re-dealing left.
 		kc.Machines, kc.Redealt, kc.Shown, kc.Inherited = h.machines, failover.KeptShares(h.kept), h.kept.Lineage, h.inherited
+		// What this policy inherits as of now: a re-dealing of a policy before
+		// it that this machine goes on with under it may come to stand for it
+		// only then (failover.KeeperConfig.Inherits). Asked at each pass while
+		// that is so, and said by the keeper when it is: nothing said here.
+		me := string(mat.AuthoritySigningKeyID)
+		kc.Inherits = func() ([]string, error) {
+			return failover.InheritedRedealings(h.pol, h.machines, h.kept, me, nil)
+		}
 		// Its word names what it can show of its lineage (Replacements.Shows):
 		// nothing before its re-dealings are opened (redeal).
 		kc.Shows = func() string {

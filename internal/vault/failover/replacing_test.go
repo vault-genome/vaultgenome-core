@@ -277,6 +277,10 @@ func (x *replacingRig) wire(c *custodian, place uint32, was *replacer) *replacer
 	must(x.t, err)
 	cfg := x.keeperConfigOf(c, x.clock)
 	cfg.Machines, cfg.Redealt, cfg.Shown = x.machines, KeptShares(m.store), m.store.Lineage
+	// What the policy it is wired under inherits, as of each asking, as
+	// sagvd's host has it: by what the machine keeps.
+	pol, machines, store := x.pol, x.machines, m.store
+	cfg.Inherits = func() ([]string, error) { return InheritedRedealings(pol, machines, store, string(c.kid), nil) }
 	// Its word names what it can show of its lineage: its re-dealings are
 	// wired below, and there is nothing to show before they are.
 	cfg.Shows = func() string {

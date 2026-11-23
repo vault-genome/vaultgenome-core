@@ -870,8 +870,10 @@ func TestFailoverCmd_TheHostsReplaceASecondLostCustodian(t *testing.T) {
 	// custodians the set the second replacement left, and no reserve. Each
 	// machine of that set, its host made under the next policy on what it
 	// keeps, inherits the second replacement — and not the first, whose set
-	// is not the next policy's —, gives its keeper what it inherits, and
-	// takes part in no re-dealing: there is no machine to bring in.
+	// is not the next policy's —, gives its keeper what it inherits and a
+	// way to ask that again, and goes on with the second replacement, which
+	// stands for it with every generation in force already: it opens none,
+	// there being no machine of the reserve to bring in.
 	next := pol
 	next.Schema, next.Signature, next.Serial = "", nil, pol.Serial+1
 	custody := *pol.Custody
@@ -891,9 +893,21 @@ func TestFailoverCmd_TheHostsReplaceASecondLostCustodian(t *testing.T) {
 		require.NoError(t, err)
 		me := string(mat.AuthoritySigningKeyID)
 		require.Equal(t, []string{r2.ID()}, host.inherited, "what %s inherits under the next policy", me)
-		require.Equal(t, host.inherited, host.keeperConfig().Inherited, "what %s's keeper is given", me)
+		kc := host.keeperConfig()
+		require.Equal(t, host.inherited, kc.Inherited, "what %s's keeper is given", me)
+		require.NotNil(t, kc.Inherits, "%s's keeper is given no way to ask what the next policy inherits", me)
+		asked, err := kc.Inherits()
+		require.NoError(t, err)
+		require.Equal(t, host.inherited, asked, "what %s's keeper is told when it asks what the next policy inherits", me)
 		require.NoError(t, host.redeal())
-		require.Nil(t, host.replacing, "%s takes part in a re-dealing under a policy that names no reserve", me)
+		require.NotNil(t, host.replacing, "%s goes on with no re-dealing under a policy that names no reserve", me)
+		taking, err := host.replacing.Taking()
+		require.NoError(t, err)
+		var goesOn []string
+		for _, r := range taking {
+			goesOn = append(goesOn, r.ID())
+		}
+		require.Equal(t, []string{r2.ID()}, goesOn, "what %s goes on with under the next policy", me)
 		mat.Store.Zeroize()
 		require.NoError(t, mat.Close())
 	}
