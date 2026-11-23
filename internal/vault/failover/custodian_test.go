@@ -594,8 +594,12 @@ func (q *quorum) sentinel(ctx context.Context) <-chan sentinel.Result {
 	if beat == 0 {
 		beat = 20 * time.Millisecond
 	}
+	silent := sentineltest.SilentCustody(q.t, 2, pubs)
+	// It deals under the custodians' policy, as a sentinel the policy
+	// configures does (Policy.SentinelCustody).
+	silent.PolicySerial, silent.PolicySHA256 = q.pol.Serial, hex.EncodeToString(q.pol.Digest())
 	cfg := sentinel.Config{
-		Source: dirSource{q.state}, Outbox: q.outbox, Key: q.sentinelKey, Custody: sentineltest.SilentCustody(q.t, 2, pubs),
+		Source: dirSource{q.state}, Outbox: q.outbox, Key: q.sentinelKey, Custody: silent,
 		Wires: []sentinel.Wire{&sentinel.PathWire{Path: q.canary}}, Interval: beat, Settle: 2 * beat,
 		Clock: q.primaryClock,
 	}

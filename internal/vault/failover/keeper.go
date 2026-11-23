@@ -437,6 +437,11 @@ type Keeper struct {
 	// had the place before it: nothing of its own, and no fault.
 	sets   []inForce
 	others map[string]bool
+	// cameIn: this machine came into its place by a re-dealing — it is a
+	// machine of the policy's reserve, or its log has a re-dealing stand for
+	// it with another machine in its place before —, and not by the
+	// operator's policy alone (takeBefore).
+	cameIn bool
 	// unkept are the shares of re-dealings whose destruction is on the log
 	// and not known to be carried out, by re-dealing and genome key, with
 	// the time on the record.
@@ -534,6 +539,8 @@ func NewKeeper(cfg KeeperConfig) (*Keeper, error) {
 	case cfg.Place != 0 && cfg.Place != me.Index:
 		return nil, fmt.Errorf("failover: policy serial %d names %s as custodian %d, and it was given the place %d", cfg.Policy.Serial, cfg.SigningKeyID, me.Index, cfg.Place)
 	}
+	// A machine of the policy's reserve has its place by a re-dealing.
+	ofReserve := err != nil
 	if !bytes.Equal(me.SigningPublicKey, cfg.SigningKey.Bytes) || me.SigningKey().Suite != cfg.SigningKey.Suite {
 		return nil, fmt.Errorf("failover: the policy names another signing key for %s than the one this custodian signs under", me.SigningKeyID)
 	}
@@ -558,7 +565,7 @@ func NewKeeper(cfg KeeperConfig) (*Keeper, error) {
 		pub, sid, _ = cfg.Policy.StandbySentinel()
 	}
 	k := &Keeper{
-		cfg: cfg, me: me, sid: sid, pub: pub, digest: hex.EncodeToString(cfg.Policy.Digest()),
+		cfg: cfg, me: me, sid: sid, pub: pub, digest: hex.EncodeToString(cfg.Policy.Digest()), cameIn: ofReserve,
 		log:  cfg.Log.With(slog.Uint64("policy_serial", cfg.Policy.Serial), slog.Uint64("custodian", uint64(me.Index))),
 		held: map[string]heldShare{}, redealt: map[string]redealtShare{}, inherited: map[string]bool{}, notYet: map[string][]replace.StoodPayload{},
 		seen: map[string]time.Time{}, faulted: map[string]string{}, destroyed: map[string]bool{},
@@ -792,6 +799,13 @@ func (k *Keeper) readBack(e audit_event.AuditEvent) error {
 		var p replace.StoodPayload
 		if err := json.Unmarshal(e.Payload, &p); err != nil {
 			return bad(err)
+		}
+		if me := string(k.cfg.SigningKeyID); len(p.Generations) == 0 && p.Index == k.me.Index && int(p.Index) <= min(len(p.To), len(p.From)) &&
+			p.To[p.Index-1].ID == me && p.From[p.Index-1].ID != me {
+			// A re-dealing — of this policy or one before — brought this machine
+			// into its place: what was dealt to that place before it is the
+			// share of the machine it replaced (takeBefore).
+			k.cameIn = true
 		}
 		if k.cfg.Under != 0 && p.PolicySerial > k.cfg.Policy.Serial {
 			// Of a chain before the policy in force: a re-dealing under a
@@ -1460,6 +1474,9 @@ var errNotKnown = errors.New("the generation was dealt to a set of custodians th
 // a file it could not read, the maker of a chip that did not answer, a key
 // of its own it could not read. Only what it found is a fault (Tend).
 func (k *Keeper) take(rec sentinel.SealRecord) (string, error) {
+	if c := rec.Custody; c.PolicySerial != k.cfg.Policy.Serial && !k.inheritedSet(c.InForce) {
+		return k.takeBefore(rec)
+	}
 	set, known := k.setBy(rec.Custody.InForce)
 	if !known {
 		return "", errNotKnown
@@ -1487,6 +1504,60 @@ func (k *Keeper) take(rec sentinel.SealRecord) (string, error) {
 		return "", err
 	}
 	return doc.Shares[k.me.Index-1].Custodian, nil
+}
+
+// inheritedSet says whether a record's set is one this policy inherits: the
+// set a re-dealing of a policy before this one left in force, which is this
+// policy's own (KeeperConfig.Inherited).
+func (k *Keeper) inheritedSet(by string) bool {
+	k.setsMu.RLock()
+	defer k.setsMu.RUnlock()
+	return by != "" && k.inherited[by]
+}
+
+// takeBefore takes this custodian's share of a generation the sentinel
+// dealt under another policy than this one, to a set this policy does not
+// inherit (take): a set of that policy's, by which only that policy holds
+// the dealing — never by this policy's own set, whose machines may not be
+// that policy's in a place. A record of a policy after this one this
+// keeper holds to no set yet (errNotKnown). Of a policy before this one,
+// the share of this machine's place is its own when it is dealt to a key of
+// its own: it is opened, and checked against the record. Dealt to a key
+// this custodian has no record of, it is the share of the machine that had
+// the place under that policy: when this machine came into the place by a
+// re-dealing (cameIn), the generation comes to it by that re-dealing, and
+// the share is nothing of its own and no fault (errAnothers; ADR 0042,
+// decision 8). When it came into it by the operator's policy alone, with
+// no re-dealing (decision 4), it is a fault: the machine says it cannot
+// take its share, and the sentinel seals the state anew for the set the
+// policy names now. A record names the policy it was dealt under under the
+// sentinel's signature (sentinel.Custody), so what the sentinel deals under
+// this policy is held to this policy's set, whole, and nothing else.
+func (k *Keeper) takeBefore(rec sentinel.SealRecord) (string, error) {
+	if rec.Custody.PolicySerial > k.cfg.Policy.Serial {
+		return "", errNotKnown
+	}
+	doc, err := sentinel.CheckShares(k.cfg.Outbox, rec)
+	var unread *fs.PathError
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "", errNotYet
+	case errors.As(err, &unread):
+		return "", err
+	case err != nil:
+		return "", found{err}
+	}
+	if int(k.me.Index) > len(doc.Shares) {
+		return "", errAnothers
+	}
+	tag := doc.Shares[k.me.Index-1].Custodian
+	if _, mine := k.cfg.Keys.Lookup(tag); !mine && k.cameIn {
+		return "", errAnothers
+	}
+	if _, err := openShare(k.cfg.Keys, doc, k.me.Index); err != nil {
+		return "", err
+	}
+	return tag, nil
 }
 
 // setBy is the set of custodians of this machine's lineage that a re-dealing

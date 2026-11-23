@@ -149,6 +149,15 @@ type Custody struct {
 	// other: a set it does not know yet is one it cannot judge the dealing
 	// by yet.
 	InForce string `json:"in_force,omitempty"`
+	// PolicySerial and PolicySHA256 are the operator's policy the sentinel
+	// dealt the shares under: the policy whose own set none in InForce
+	// names, and under which the re-dealing it names stands. The set of a
+	// record is that policy's, whatever policy its reader is under (ADR
+	// 0042, decision 8, under the operator's next policy): the custodians
+	// of a later policy hold a dealing to the set of the policy before by
+	// that set, and never by their own.
+	PolicySerial uint64 `json:"policy_serial"`
+	PolicySHA256 string `json:"policy_sha256"`
 }
 
 // Custodian is one custodian of a sharing: the index its share has and
@@ -160,10 +169,11 @@ type Custodian struct {
 
 // CustodyOf is the custody a seal record states for a key dealt as doc,
 // whose shares stand in the outbox file named, to the set of custodians in
-// force by the re-dealing named (none: the policy's own).
-func CustodyOf(doc escrow.Shares, file, inForce string) *Custody {
+// force by the re-dealing named (none: the policy's own), under the
+// operator's policy of that serial and digest.
+func CustodyOf(doc escrow.Shares, file, inForce string, policySerial uint64, policySHA256 string) *Custody {
 	c := &Custody{Scheme: doc.Scheme, Threshold: doc.Threshold, Commitments: doc.Commitments, Shares: file,
-		Custodians: make([]Custodian, len(doc.Shares)), InForce: inForce}
+		Custodians: make([]Custodian, len(doc.Shares)), InForce: inForce, PolicySerial: policySerial, PolicySHA256: policySHA256}
 	for i, sh := range doc.Shares {
 		c.Custodians[i] = Custodian{Index: sh.Index, EscrowKey: sh.Custodian}
 	}
@@ -182,6 +192,8 @@ func (c *Custody) validate(generation uint64) error {
 		return fmt.Errorf("sentinel: %d custodians for a threshold of %d", len(c.Custodians), c.Threshold)
 	case c.InForce != "" && !hexDigestRE.MatchString(c.InForce):
 		return fmt.Errorf("sentinel: generation %d names the re-dealing the set of custodians it is dealt to came by, by its ID", generation)
+	case c.PolicySerial == 0 || !hexDigestRE.MatchString(c.PolicySHA256):
+		return fmt.Errorf("sentinel: generation %d names no operator's policy its shares were dealt under, by serial and digest", generation)
 	}
 	if err := c.Commitments.Validate(); err != nil {
 		return fmt.Errorf("sentinel: the commitments of generation %d: %w", generation, err)

@@ -447,7 +447,8 @@ func custodyRecord(t *testing.T, id string, now time.Time) SealRecord {
 	r := goodRecord(id, now)
 	r.Escrow, r.EscrowKey = "", ""
 	r.Custody = &Custody{Scheme: keyshare.Scheme, Threshold: 2, Commitments: cm, Shares: SharesName(1),
-		Custodians: []Custodian{{1, "aaaaaaaaaaaaaaaa"}, {2, "bbbbbbbbbbbbbbbb"}, {3, "cccccccccccccccc"}}}
+		Custodians:   []Custodian{{1, "aaaaaaaaaaaaaaaa"}, {2, "bbbbbbbbbbbbbbbb"}, {3, "cccccccccccccccc"}},
+		PolicySerial: 7, PolicySHA256: strings.Repeat("ab", 32)}
 	return r
 }
 
@@ -470,8 +471,18 @@ func TestCustodyRecordRefusesEachDefect(t *testing.T) {
 	must(t, err)
 	back, err := ParseRecord(raw, pub)
 	must(t, err)
-	if back.Custody == nil || back.Custody.Commitments.ID() != good.Custody.Commitments.ID() || back.Custody.InForce != "" {
+	if back.Custody == nil || back.Custody.Commitments.ID() != good.Custody.Commitments.ID() || back.Custody.InForce != "" ||
+		back.Custody.PolicySerial != good.Custody.PolicySerial || back.Custody.PolicySHA256 != good.Custody.PolicySHA256 {
 		t.Fatalf("read back as %+v", back)
+	}
+	// The policy the shares were dealt under is under the signature: with
+	// another in its place the record does not verify.
+	edited := bytes.Replace(raw, []byte(`"policy_serial": 7`), []byte(`"policy_serial": 8`), 1)
+	if bytes.Equal(edited, raw) {
+		t.Fatal("the record holds no policy serial to edit")
+	}
+	if _, err := ParseRecord(edited, pub); err == nil {
+		t.Error("a record with the policy its shares were dealt under edited verified")
 	}
 	// A record whose shares are dealt to a set a re-dealing left in force
 	// names that re-dealing by its ID, under the signature: it reads back with
@@ -506,6 +517,9 @@ func TestCustodyRecordRefusesEachDefect(t *testing.T) {
 		"a commitment cut short": func(c *Custody, _ *SealRecord) {
 			c.Commitments = keyshare.Commitments{c.Commitments[0], c.Commitments[1][:48]}
 		},
+		"no policy it was dealt under":     func(c *Custody, _ *SealRecord) { c.PolicySerial = 0 },
+		"a policy of no digest":            func(c *Custody, _ *SealRecord) { c.PolicySHA256 = "" },
+		"a policy digest that is none":     func(c *Custody, _ *SealRecord) { c.PolicySHA256 = "ab" },
 		"another generation's shares file": func(c *Custody, _ *SealRecord) { c.Shares = SharesName(2) },
 		"the escrow file as the shares":    func(c *Custody, _ *SealRecord) { c.Shares = EscrowName(1) },
 		"fewer custodians than needed":     func(c *Custody, _ *SealRecord) { c.Custodians = c.Custodians[:1] },

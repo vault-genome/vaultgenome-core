@@ -340,7 +340,7 @@ func (s *Sentinel) seal(fp string, anew bool) error {
 		}
 		keyFile = SharesName(gen)
 		if err == nil {
-			rec.Custody = CustodyOf(doc, keyFile, by)
+			rec.Custody = CustodyOf(doc, keyFile, by, c.PolicySerial, c.PolicySHA256)
 		}
 	} else {
 		var env escrow.Envelope
