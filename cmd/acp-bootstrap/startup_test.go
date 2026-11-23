@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vault-genome/vaultgenome-core/internal/shared/porttest"
+	"github.com/vault-genome/vaultgenome-core/test/porttest"
 )
 
 // help names every command, every endpoint and where the schema lives.

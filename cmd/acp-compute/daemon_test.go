@@ -23,10 +23,10 @@ import (
 	rjm "github.com/vault-genome/vaultgenome-core/internal/contracts/reconstruction_job_manifest"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
-	"github.com/vault-genome/vaultgenome-core/internal/shared/porttest"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
+	"github.com/vault-genome/vaultgenome-core/test/porttest"
 )
 
 const daemonTestTimeout = 5 * time.Second

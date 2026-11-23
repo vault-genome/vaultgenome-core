@@ -35,7 +35,6 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sharekeys"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
-	"github.com/vault-genome/vaultgenome-core/internal/shared/porttest"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
@@ -43,6 +42,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/replace"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
+	"github.com/vault-genome/vaultgenome-core/test/porttest"
 )
 
 // freeAddr is a loopback address nothing listens at, of a port this test

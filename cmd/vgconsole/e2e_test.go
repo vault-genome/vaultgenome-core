@@ -23,7 +23,7 @@ import (
 
 	"github.com/vault-genome/vaultgenome-core/internal/console"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
-	"github.com/vault-genome/vaultgenome-core/internal/shared/porttest"
+	"github.com/vault-genome/vaultgenome-core/test/porttest"
 )
 
 // The buttons against the real daemon: the real sagvd, provisioned by the real

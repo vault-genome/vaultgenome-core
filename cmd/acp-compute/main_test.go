@@ -18,7 +18,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/vault-genome/vaultgenome-core/internal/shared/porttest"
+	"github.com/vault-genome/vaultgenome-core/test/porttest"
 )
 
 func TestRunDaemon_RefusesWhatItCannotStartFrom(t *testing.T) {

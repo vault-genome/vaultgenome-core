@@ -15,6 +15,12 @@
 // took it lives, by a lock on a file of its own in the user's temporary
 // directory: another process that comes to the port finds it locked and
 // passes over it. A port something already listens at is passed over too.
+//
+// It is a package of the tests, and lives under test/ with them: what it
+// writes — empty lock files in the temporary directory — is no write of the
+// product's, which writes only where the doctrine allows
+// (TestInvariant_07_NoRawExport), and no file of the product imports it
+// (TestInvariant_07_ProductCodeImportsNoTestPackage).
 package porttest
 
 import (

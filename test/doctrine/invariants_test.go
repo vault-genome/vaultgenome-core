@@ -899,6 +899,56 @@ func TestInvariant_07_SafetarOnlyServesRestore(t *testing.T) {
 	}
 }
 
+// TestInvariant_07_ProductCodeImportsNoTestPackage keeps the packages
+// under test/ out of the product. They are the tests' own — what one of
+// them writes, as test/porttest writes its lock files, is no write of the
+// product's, and invariant 07 reads internal/ alone —, so no file outside
+// test/ but a test file imports one of them: a binary that linked one would
+// write where nothing holds it to the doctrine.
+func TestInvariant_07_ProductCodeImportsNoTestPackage(t *testing.T) {
+	t.Parallel()
+	root := locateModuleRoot(t)
+	const testPrefix = "github.com/vault-genome/vaultgenome-core/test/"
+
+	var offenders []string
+	walkErr := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if d.IsDir() {
+			switch {
+			case d.Name() == "vendor", d.Name() == ".git", d.Name() == "node_modules", rel == "test":
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
+		if err != nil {
+			return err
+		}
+		for _, imp := range f.Imports {
+			if p, err := strconv.Unquote(imp.Path.Value); err == nil && strings.HasPrefix(p, testPrefix) {
+				offenders = append(offenders, rel+" imports "+p)
+			}
+		}
+		return nil
+	})
+	if walkErr != nil {
+		t.Fatalf("walking module: %v", walkErr)
+	}
+	if len(offenders) > 0 {
+		t.Errorf("a package of the tests imported by the product: %v", offenders)
+	}
+}
+
 // TestInvariant_07c_AuthorityLinksNoMaterialisation checks, over the
 // real link graph (go list -deps), that no binary other than acpctl and
 // acp-bootstrap links a package that writes genome plaintext to disk.
