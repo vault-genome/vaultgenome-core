@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
@@ -135,6 +136,13 @@ func (p Policy) custodyMatches(c *sentinel.Custody, doc escrow.Shares, sentinelI
 // and verifiers by those places. A machine of the reserve that took a
 // place is held to what the policy names for it, as a custodian is.
 func (p Policy) dealtTo(set []Custodian, c *sentinel.Custody, doc escrow.Shares, sentinelID string, verifiers CustodianVerifiers) error {
+	return p.dealtToBut(set, nil, c, doc, sentinelID, verifiers)
+}
+
+// dealtToBut is dealtTo in every place of set but those but names, by
+// their index in set: what the record dealt there is not held to the
+// machine the set has there (Executor.shares).
+func (p Policy) dealtToBut(set []Custodian, but []int, c *sentinel.Custody, doc escrow.Shares, sentinelID string, verifiers CustodianVerifiers) error {
 	pc := p.Custody
 	if c.Threshold != pc.Threshold || len(c.Custodians) != len(set) {
 		return found{fmt.Errorf("dealt %d of %d; the policy's custody is %d of %d", c.Threshold, len(c.Custodians), pc.Threshold, len(set))}
@@ -144,7 +152,7 @@ func (p Policy) dealtTo(set []Custodian, c *sentinel.Custody, doc escrow.Shares,
 		switch {
 		case c.Custodians[i].Index != m.Index:
 			return found{fmt.Errorf("share %d stands in the place of the policy's custodian %d", c.Custodians[i].Index, m.Index)}
-		case tag == m.escrowTag():
+		case slices.Contains(but, i), tag == m.escrowTag():
 			continue
 		case len(doc.Shares[i].Word) == 0:
 			return found{fmt.Errorf("share %d is encapsulated to the key %s; the policy's custodian %d has the escrow key %s, and no word of it offers another", m.Index, tag, m.Index, m.escrowTag())}
@@ -168,6 +176,23 @@ func (p Policy) dealtTo(set []Custodian, c *sentinel.Custody, doc escrow.Shares,
 		}
 	}
 	return nil
+}
+
+// movedIn are the places of set in which a record names another machine
+// than set has there, by its signing key (sentinel.Custodian.Custodian),
+// by their index in set: none when the record names another number of
+// places, which dealtTo refuses.
+func movedIn(set []Custodian, c *sentinel.Custody) []int {
+	if len(c.Custodians) != len(set) {
+		return nil
+	}
+	var out []int
+	for i, m := range set {
+		if c.Custodians[i].Custodian != m.SigningKeyID {
+			out = append(out, i)
+		}
+	}
+	return out
 }
 
 // CustodyReport is a custodian's part in a failover.
@@ -1043,14 +1068,18 @@ func (e *Executor) hold(ctx context.Context, t Trigger, named kms.Named) (vouche
 // dealt under one policy is its custodians' to release under the next for
 // as long as the next names the same machine in each place, and of a
 // policy that names another machine by itself nothing of the old is
-// released (decision 4). When the dealing went, in a place, to another
-// machine than this policy names there, and a re-dealing this policy
-// counts made this custodian a share of the generation — as one does
-// under the operator's next policy, which names the set a replacement
-// left (decision 8) —, the generation is this custodian's by what the
-// re-dealings made it (Holder.Redealt): it releases those, and nothing of
-// the sentinel's dealing, which went to a set this policy does not name.
-// With nothing a re-dealing made, it is refused as before.
+// released (decision 4). Where the record names, in a place, another
+// machine than this policy names there (sentinel.Custodian.Custodian),
+// what was dealt there is no share of this policy's set; in every other
+// place the record is held to this policy's set as any record is, and one
+// that does not hold there is refused, as it always was. And then, when a
+// re-dealing this policy counts made this custodian a share of the
+// generation — as one does under the operator's next policy, which names
+// the set a replacement left (decision 8) —, the generation is this
+// custodian's by what the re-dealings made it (Holder.Redealt): it
+// releases those, and nothing of the sentinel's dealing, which went to a
+// set this policy does not name. With nothing a re-dealing made, it is
+// refused: the record deals that place to another machine.
 //
 // A custodian that holds no share of the generation at all — the record
 // deals its place to the machine that had it before, and no re-dealing made
@@ -1072,15 +1101,19 @@ func (e *Executor) shares(rec sentinel.SealRecord, doc escrow.Shares) ([]kms.Key
 		return nil, fmt.Errorf("generation %d is dealt to the set the re-dealing %.12s left in force, which this machine does not know yet", rec.Generation, rec.Custody.InForce)
 	}
 	_, sid := p.Sentinel()
-	dealing := p.dealtTo(set, rec.Custody, doc, sid, verifiers)
-	// Dealt under the policy before to its own set, which this policy does
-	// not name in a place: the generation is this custodian's only by what
-	// a re-dealing made it (below). Any other dealing that does not hold is
+	// Dealt under a policy before this one to its own set, which names
+	// another machine than this policy's in a place: there what the
+	// sentinel dealt is none of this set's, and the generation is this
+	// custodian's only by what a re-dealing made it (below). In every other
+	// place, and of any other record, a dealing that does not hold is
 	// refused here, as it always was.
 	c := rec.Custody
-	before := dealing != nil && c.PolicySerial < p.Serial && c.InForce == "" && errors.As(dealing, new(found))
-	if dealing != nil && !before {
-		return nil, fmt.Errorf("generation %d: %w", rec.Generation, dealing)
+	var moved []int
+	if c.PolicySerial < p.Serial && c.InForce == "" {
+		moved = movedIn(set, c)
+	}
+	if err := p.dealtToBut(set, moved, c, doc, sid, verifiers); err != nil {
+		return nil, fmt.Errorf("generation %d: %w", rec.Generation, err)
 	}
 	var made Made
 	if e.cfg.Held != nil {
@@ -1092,9 +1125,11 @@ func (e *Executor) shares(rec sentinel.SealRecord, doc escrow.Shares) ([]kms.Key
 	// A share of the generation by a re-dealing: one it holds checked, opened
 	// now or not.
 	redealt := len(made.Shares) > 0 || made.Unopened != nil
-	if before {
+	if len(moved) > 0 {
 		if !redealt {
-			return nil, fmt.Errorf("generation %d: %w", rec.Generation, dealing)
+			i := moved[0]
+			return nil, fmt.Errorf("generation %d: %w", rec.Generation, found{fmt.Errorf("share %d is dealt to %s, under policy serial %d; this policy names %s in that place, and no re-dealing made this custodian a share of the generation",
+				c.Custodians[i].Index, c.Custodians[i].Custodian, c.PolicySerial, set[i].SigningKeyID)})
 		}
 		// What the re-dealings made is released, and nothing of the
 		// sentinel's dealing.

@@ -154,7 +154,7 @@ func TestCustodians_UnderAPolicyThatNamesAnotherMachineNothingOfTheOldIsReleased
 		must(t, err)
 		of := map[string]int{}
 		for _, r := range refused {
-			if !strings.Contains(r.Reason, "the word beside it is not custodian 2's") {
+			if !strings.Contains(r.Reason, "share 2 is dealt to "+gen1.Custody.Custodians[1].Custodian) {
 				t.Fatalf("custodian %d refused key %s for %q", i, r.KeyID, r.Reason)
 			}
 			of[string(r.KeyID)]++

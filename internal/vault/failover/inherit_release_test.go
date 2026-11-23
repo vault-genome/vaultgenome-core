@@ -6,6 +6,8 @@ package failover
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -184,10 +186,12 @@ func TestCustodians_UnderTheNextPolicyAGenerationOfThePolicyBeforeIsReleasedByWh
 	}
 
 	// Given nothing it inherits, it holds nothing the replacement made, and
-	// refuses the generation.
+	// refuses the generation: the record deals place three to another
+	// machine than the next policy names there.
 	bare, err := New(x.configOf(two.c, func(cfg *Config) { cfg.Held = under(two, nil) }))
 	must(t, err)
-	if _, err := bare.vouchKey(context.Background(), *tr, ids.KeyID(gen1.KeyID)); err == nil || !finding(err) || !strings.Contains(err.Error(), "share 3 is encapsulated") {
+	if _, err := bare.vouchKey(context.Background(), *tr, ids.KeyID(gen1.KeyID)); err == nil || !finding(err) ||
+		!strings.Contains(err.Error(), "share 3 is dealt to "+gen1.Custody.Custodians[2].Custodian+", under policy serial "+fmt.Sprint(gen1.Custody.PolicySerial)+"; this policy names "+next.Custody.Custodians[2].SigningKeyID+" in that place") {
 		t.Fatalf("generation 1 under the next policy, to a custodian given nothing it inherits: %v", err)
 	}
 
@@ -208,6 +212,33 @@ func TestCustodians_UnderTheNextPolicyAGenerationOfThePolicyBeforeIsReleasedByWh
 				clear(m.Plaintext)
 			}
 			t.Fatalf("a record %s whose dealing holds to another machine in place 3: %d shares, %v", what, len(out), err)
+		}
+	}
+	// A record of the policy before is held to the next policy's set in
+	// every place where it names the machine the next policy names there:
+	// one whose dealing does not hold there is refused, as it always was,
+	// though custodian two holds what the replacement made — so with the
+	// share of custodian one's place to a key that is none of custodian
+	// one's, and with a threshold the next policy does not have.
+	for what, c := range map[string]struct {
+		edit func(*sentinel.Custody)
+		says string
+	}{
+		"the share of custodian one's place to another key": {func(c *sentinel.Custody) {
+			c.Custodians = slices.Clone(c.Custodians)
+			c.Custodians[0].EscrowKey = "another key"
+		}, "share 1 is encapsulated to the key another key"},
+		"another threshold": {func(c *sentinel.Custody) { c.Threshold = 3 }, "dealt 3 of 3; the policy's custody is 2 of 3"},
+	} {
+		rec := gen1
+		cu := *gen1.Custody
+		c.edit(&cu)
+		rec.Custody = &cu
+		if out, err := ex.shares(rec, doc); err == nil || !errors.As(err, new(found)) || !strings.Contains(err.Error(), c.says) {
+			for _, m := range out {
+				clear(m.Plaintext)
+			}
+			t.Fatalf("a record of the policy before, %s: %d shares, %v", what, len(out), err)
 		}
 	}
 	// With a store of re-dealings that cannot say what it keeps, a record of
