@@ -333,14 +333,14 @@ func (s *Sentinel) seal(fp string, anew bool) error {
 	var keyRaw []byte
 	if c := s.cfg.Custody; c != nil {
 		var doc escrow.Shares
-		to, by := s.recipients()
+		to, machines, by := s.recipients()
 		doc, err = escrow.SealSharesTo(out.DEK, out.Header.KeyID, c.Threshold, to, s.cfg.Rand)
 		if err == nil {
 			keyRaw, err = doc.Marshal()
 		}
 		keyFile = SharesName(gen)
 		if err == nil {
-			rec.Custody = CustodyOf(doc, keyFile, by, c.PolicySerial, c.PolicySHA256)
+			rec.Custody = CustodyOf(doc, keyFile, by, machines, c.PolicySerial, c.PolicySHA256)
 		}
 	} else {
 		var env escrow.Envelope

@@ -116,6 +116,11 @@ func TestTheSentinelDealsToTheSetALineageShowsInForce(t *testing.T) {
 	if gen0.Custody.InForce != "" {
 		t.Fatalf("generation 0, dealt to the policy's custodians, names the set of %q", gen0.Custody.InForce)
 	}
+	// The record names the set it is dealt to itself, the machine in each
+	// place: here the policy's custodians.
+	if got, want := machinesOf(gen0), []string{c1.config().Custodian, c2.config().Custodian, c3.config().Custodian}; !slices.Equal(got, want) {
+		t.Fatalf("generation 0 names the machines %v; the policy's are %v", got, want)
+	}
 
 	// Custodian three is lost; one and two say that their set came by the
 	// first re-dealing.
@@ -137,6 +142,11 @@ func TestTheSentinelDealsToTheSetALineageShowsInForce(t *testing.T) {
 	gen1 := r.sealNext(s, "weights v3")
 	if gen1.Custody.InForce != firstRedealing {
 		t.Fatalf("generation 1 names the set of %q", gen1.Custody.InForce)
+	}
+	// And the machines of the set the re-dealing left: the machine of the
+	// reserve in place three.
+	if got, want := machinesOf(gen1), []string{c1.config().Custodian, c2.config().Custodian, reserve.config().Custodian}; !slices.Equal(got, want) {
+		t.Fatalf("generation 1 names the machines %v; the set the re-dealing left is %v", got, want)
 	}
 	want := []string{escrow.KeyTag(key1.PublicKey()), escrow.KeyTag(key2.PublicKey()), escrow.KeyTag(pubs[3])}
 	for i, m := range gen1.Custody.Custodians {
@@ -221,9 +231,20 @@ func TestTheSentinelDealsToTheSetALineageShowsInForce(t *testing.T) {
 	// its record names that re-dealing: the share of place one goes to the
 	// escrow key the policy names for the machine that came in there.
 	gen4 := r.sealNext(again, "weights v6")
-	if gen4.Custody.InForce != secondRedealing || gen4.Custody.Custodians[0].EscrowKey != escrow.KeyTag(c5.config().Standing) {
-		t.Fatalf("generation 4 names the set of %q, share 1 dealt to %s", gen4.Custody.InForce, gen4.Custody.Custodians[0].EscrowKey)
+	if gen4.Custody.InForce != secondRedealing || gen4.Custody.Custodians[0].EscrowKey != escrow.KeyTag(c5.config().Standing) ||
+		gen4.Custody.Custodians[0].Custodian != c5.config().Custodian {
+		t.Fatalf("generation 4 names the set of %q, share 1 dealt to %s of %s", gen4.Custody.InForce, gen4.Custody.Custodians[0].EscrowKey, gen4.Custody.Custodians[0].Custodian)
 	}
+}
+
+// machinesOf are the machines a record names in the places of the set its
+// shares are dealt to, in their order.
+func machinesOf(rec SealRecord) []string {
+	var out []string
+	for _, c := range rec.Custody.Custodians {
+		out = append(out, c.Custodian)
+	}
+	return out
 }
 
 // What a custodian gives for a lineage and is not taken changes nothing:

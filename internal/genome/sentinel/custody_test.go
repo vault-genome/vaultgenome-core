@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -447,7 +448,7 @@ func custodyRecord(t *testing.T, id string, now time.Time) SealRecord {
 	r := goodRecord(id, now)
 	r.Escrow, r.EscrowKey = "", ""
 	r.Custody = &Custody{Scheme: keyshare.Scheme, Threshold: 2, Commitments: cm, Shares: SharesName(1),
-		Custodians:   []Custodian{{1, "aaaaaaaaaaaaaaaa"}, {2, "bbbbbbbbbbbbbbbb"}, {3, "cccccccccccccccc"}},
+		Custodians:   []Custodian{{1, "aaaaaaaaaaaaaaaa", "custodian-1"}, {2, "bbbbbbbbbbbbbbbb", "custodian-2"}, {3, "cccccccccccccccc", "custodian-3"}},
 		PolicySerial: 7, PolicySHA256: strings.Repeat("ab", 32)}
 	return r
 }
@@ -504,7 +505,7 @@ func TestCustodyRecordRefusesEachDefect(t *testing.T) {
 
 	many := make([]Custodian, keyshare.MaxShares+1)
 	for i := range many {
-		many[i] = Custodian{Index: uint32(i + 1), EscrowKey: strings.Repeat("a", 12) + string(rune('a'+i%26)) + string(rune('a'+i/26))}
+		many[i] = Custodian{Index: uint32(i + 1), EscrowKey: strings.Repeat("a", 12) + string(rune('a'+i%26)) + string(rune('a'+i/26)), Custodian: fmt.Sprintf("custodian-%d", i+1)}
 	}
 	rows := map[string]func(c *Custody, r *SealRecord){
 		"another scheme":                   func(c *Custody, _ *SealRecord) { c.Scheme = "shamir-gf256" },
@@ -525,19 +526,25 @@ func TestCustodyRecordRefusesEachDefect(t *testing.T) {
 		"fewer custodians than needed":     func(c *Custody, _ *SealRecord) { c.Custodians = c.Custodians[:1] },
 		"more custodians than indices":     func(c *Custody, _ *SealRecord) { c.Custodians = many },
 		"indices from zero": func(c *Custody, _ *SealRecord) {
-			c.Custodians = []Custodian{{0, "a"}, {1, "b"}, {2, "c"}}
+			c.Custodians = []Custodian{{0, "a", "m1"}, {1, "b", "m2"}, {2, "c", "m3"}}
 		},
 		"indices out of order": func(c *Custody, _ *SealRecord) {
-			c.Custodians = []Custodian{{2, "a"}, {1, "b"}, {3, "c"}}
+			c.Custodians = []Custodian{{2, "a", "m1"}, {1, "b", "m2"}, {3, "c", "m3"}}
 		},
 		"an index skipped": func(c *Custody, _ *SealRecord) {
-			c.Custodians = []Custodian{{1, "a"}, {2, "b"}, {4, "c"}}
+			c.Custodians = []Custodian{{1, "a", "m1"}, {2, "b", "m2"}, {4, "c", "m3"}}
 		},
 		"one key for two custodians": func(c *Custody, _ *SealRecord) {
-			c.Custodians = []Custodian{{1, "a"}, {2, "b"}, {3, "a"}}
+			c.Custodians = []Custodian{{1, "a", "m1"}, {2, "b", "m2"}, {3, "a", "m3"}}
 		},
 		"a custodian without a key": func(c *Custody, _ *SealRecord) {
-			c.Custodians = []Custodian{{1, "a"}, {2, ""}, {3, "c"}}
+			c.Custodians = []Custodian{{1, "a", "m1"}, {2, "", "m2"}, {3, "c", "m3"}}
+		},
+		"a place that names no machine": func(c *Custody, _ *SealRecord) {
+			c.Custodians = []Custodian{{1, "a", "m1"}, {2, "b", ""}, {3, "c", "m3"}}
+		},
+		"one machine in two places": func(c *Custody, _ *SealRecord) {
+			c.Custodians = []Custodian{{1, "a", "m1"}, {2, "b", "m2"}, {3, "c", "m1"}}
 		},
 		"a set named by no ID":         func(c *Custody, _ *SealRecord) { c.InForce = "re-dealing-1" },
 		"a set named by an ID cut":     func(c *Custody, _ *SealRecord) { c.InForce = strings.Repeat("1", 63) },
@@ -585,6 +592,7 @@ func TestCustodyRecordRefusesEachDefect(t *testing.T) {
 		"the threshold":   {`"threshold": 2`, `"threshold": 3`},
 		"the scheme":      {keyshare.Scheme, "shamir-pedersen-p384-v2"},
 		"a custodian":     {"aaaaaaaaaaaaaaaa", "dddddddddddddddd"},
+		"a machine":       {`"custodian": "custodian-1"`, `"custodian": "custodian-9"`},
 		"the shares file": {`"shares": "gen-000001.genome.shares"`, `"shares": "gen-000002.genome.shares"`},
 		"an extra field":  {`"threshold": 2`, `"threshold": 2, "note": "x"`},
 	} {

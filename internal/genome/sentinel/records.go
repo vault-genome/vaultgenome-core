@@ -160,22 +160,33 @@ type Custody struct {
 	PolicySHA256 string `json:"policy_sha256"`
 }
 
-// Custodian is one custodian of a sharing: the index its share has and
-// the tag of the escrow key the share is encapsulated to.
+// Custodian is one custodian of a sharing: the index its share has, the
+// tag of the escrow key the share is encapsulated to, and the machine the
+// set the share is dealt to has in that place, by its signing key ID — as
+// the heartbeat names it (ADR 0042, decision 8). With the places of all of
+// them the record names the set it is dealt to itself, the same for every
+// reader under whatever policy: a re-dealing to that set deals nothing of
+// the generation anew.
 type Custodian struct {
 	Index     uint32 `json:"index"`
 	EscrowKey string `json:"escrow_key"`
+	Custodian string `json:"custodian"`
 }
 
 // CustodyOf is the custody a seal record states for a key dealt as doc,
 // whose shares stand in the outbox file named, to the set of custodians in
-// force by the re-dealing named (none: the policy's own), under the
-// operator's policy of that serial and digest.
-func CustodyOf(doc escrow.Shares, file, inForce string, policySerial uint64, policySHA256 string) *Custody {
+// force by the re-dealing named (none: the policy's own) — machines are the
+// signing key IDs of that set's machines, in the order of their places —,
+// under the operator's policy of that serial and digest. A place machines
+// names no machine of is left unnamed, and the record is refused.
+func CustodyOf(doc escrow.Shares, file, inForce string, machines []string, policySerial uint64, policySHA256 string) *Custody {
 	c := &Custody{Scheme: doc.Scheme, Threshold: doc.Threshold, Commitments: doc.Commitments, Shares: file,
 		Custodians: make([]Custodian, len(doc.Shares)), InForce: inForce, PolicySerial: policySerial, PolicySHA256: policySHA256}
 	for i, sh := range doc.Shares {
 		c.Custodians[i] = Custodian{Index: sh.Index, EscrowKey: sh.Custodian}
+		if i < len(machines) {
+			c.Custodians[i].Custodian = machines[i]
+		}
 	}
 	return c
 }
@@ -198,12 +209,15 @@ func (c *Custody) validate(generation uint64) error {
 	if err := c.Commitments.Validate(); err != nil {
 		return fmt.Errorf("sentinel: the commitments of generation %d: %w", generation, err)
 	}
-	seen := make(map[string]bool, len(c.Custodians))
+	seen, machines := make(map[string]bool, len(c.Custodians)), make(map[string]bool, len(c.Custodians))
 	for i, cu := range c.Custodians {
 		if cu.Index != uint32(i+1) || cu.EscrowKey == "" || seen[cu.EscrowKey] {
 			return errors.New("sentinel: the custodians are named in the order of their indices from 1, each with an escrow key of its own")
 		}
-		seen[cu.EscrowKey] = true
+		if cu.Custodian == "" || machines[cu.Custodian] {
+			return fmt.Errorf("sentinel: generation %d names the machine in each place of the set its shares are dealt to, each machine in one place", generation)
+		}
+		seen[cu.EscrowKey], machines[cu.Custodian] = true, true
 	}
 	return nil
 }

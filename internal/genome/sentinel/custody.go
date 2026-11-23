@@ -554,21 +554,25 @@ func (s *Sentinel) awaitsWords() bool {
 // recipients is where the shares of the next generation go — for each
 // custodian of the set in force the key its newest word offers, with that
 // word, or its escrow key in the policy while the sentinel holds no word
-// of it — and the re-dealing that set came by, which the record of the
-// generation names (Custody.InForce). The two are read together: the set
-// the record names is the one the shares went to.
-func (s *Sentinel) recipients() ([]escrow.Recipient, string) {
+// of it —, the machines of that set in their places, by their signing key
+// IDs, and the re-dealing that set came by, which the record of the
+// generation names (Custody.Custodians, Custody.InForce). They are read
+// together: the set the record names is the one the shares went to.
+func (s *Sentinel) recipients() ([]escrow.Recipient, []string, string) {
 	st := s.custody
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	to := make([]escrow.Recipient, len(st.words))
+	to, machines := make([]escrow.Recipient, len(st.words)), make([]string, len(st.set))
 	for i, w := range st.words {
 		to[i] = escrow.Recipient{Key: st.set[i].Standing}
 		if w.ok {
 			to[i] = escrow.Recipient{Key: w.next, Word: w.raw}
 		}
 	}
-	return to, st.by()
+	for i, m := range st.set {
+		machines[i] = m.Custodian
+	}
+	return to, machines, st.by()
 }
 
 // by is the re-dealing the set the sentinel deals to came by: the last of

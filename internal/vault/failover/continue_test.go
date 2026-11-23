@@ -338,7 +338,7 @@ func TestWhatDoesNotContinueTheChain(t *testing.T) {
 			rewrite(dir, func(r *sentinel.SealRecord) {
 				r.Escrow, r.EscrowKey = "", ""
 				r.Custody = &sentinel.Custody{Scheme: keyshare.Scheme, Threshold: 2, Commitments: cm, Shares: sentinel.SharesName(2),
-					Custodians:   []sentinel.Custodian{{Index: 1, EscrowKey: "a"}, {Index: 2, EscrowKey: "b"}, {Index: 3, EscrowKey: "c"}},
+					Custodians:   []sentinel.Custodian{{Index: 1, EscrowKey: "a", Custodian: "custodian-1"}, {Index: 2, EscrowKey: "b", Custodian: "custodian-2"}, {Index: 3, EscrowKey: "c", Custodian: "custodian-3"}},
 					PolicySerial: 7, PolicySHA256: strings.Repeat("ab", 32)}
 			}, side.key, side.chip)
 		}, want: "held in shares by custodians: generation 2, 2 of 3"},
