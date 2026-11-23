@@ -1041,6 +1041,13 @@ the next of the reserve is taken; a renewal is under way when a custodian is los
 of putting in force (decision 8, *More than one re-dealing of a set*). It is not modelled
 here: `internal/vault/redeal` holds it and walks every order of acts.
 
+One generation, too. The models put a generation in force on its own certificate
+(`InForce(i, g, cm, n)`). The code deals the generations a dealer holds in one dealing, whose
+acceptances are one certificate of all of them, and puts in force each generation of it whose
+share the member still holds: one whose share the policy's count took — the generation being
+past what the policy keeps — holds back none of the others (`replace.Member.Stand`), so what C
+and U say of one generation holds of each.
+
 The stages are a scenario, as the spans of part four are: what each member holds in each stage
 is set by the model, and the verdicts say what follows from it. Renewal without a change of the
 set (decision 8, "the same act with the same members") is the same model read with the machine
@@ -1184,6 +1191,14 @@ their words, and the sentinel seals anew for the set it names. What keeps the fi
 acceptance out is the signature under the key the policy in force names: take an acceptance under
 whatever key it names itself, and a machine the policy in force does not name — the one it
 replaced, or a machine of the same image — makes the sharing look the set's (M false, third row).
+
+In the code, the next policy holds a sharing so (`replace.Named.Inherited`,
+`failover.InheritedRedealings`), and goes on so with a re-dealing of the policy before that it
+finds under way — one that left the set it names, and that the machine took part in under that
+policy: every statement of it held to the machine the next policy names in that place, under the
+policy it was made under (`failover.Replacing.seat`). That such a re-dealing is finished at all is
+liveness, which these models do not state; the tests on the release binaries hold it
+(`TestLiveCustody_UnderTheNextPolicyAReplacementLeftUnfinishedIsFinished`).
 
 ## Reproduce
 

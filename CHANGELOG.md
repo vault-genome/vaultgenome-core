@@ -25,6 +25,21 @@ given release can still open.
 
 ### Added
 
+- **The replacement on the release binaries: the second loss under the
+  next policy, and what is refused** (ADR 0042, step 12;
+  `test/integration`). After a replacement and the operator's next
+  policy, the primary and a custodian are lost at once, and the key goes
+  to the next standby, EXACT: with the machine that came in releasing on
+  par with a custodian that stayed, when the primary has sealed under the
+  next policy, and of the generation sealed under the policy before,
+  which the next one inherits, when it has not (`custody_hops_test.go`).
+  Refused, each on the custodians' own record: one custodian alone
+  brings no machine of the reserve in; a machine no policy names, one on
+  a chip not its own, and one on another image than the policy pins are
+  not heard (`custody_refusals_test.go`). `make test-integration` gives
+  the package 25 minutes (`INTEGRATION_TIMEOUT`): it took 475 s on four
+  cores, the size of a CI runner.
+
 - **A kit for the release by two custodians, and its dry run**
   ([ADR 0042](docs/adr/0042-the-authority-is-a-set-of-custodians.md),
   step 9; `scripts/hardware-test/authority-quorum`). Five machines — the
@@ -2671,6 +2686,33 @@ given release can still open.
   (vault-genome/proof-clock run 42046284880).
 
 ### Fixed
+
+- **The operator's next policy finishes a replacement it finds under
+  way, and nothing of it gives a generation again** (ADR 0042, decisions
+  8, 9 and 11; `internal/vault/redeal/replace`, `internal/vault/failover`,
+  `cmd/sagvd`). The operator signed the next policy right after a
+  replacement stood, before the two custodians that stayed put its new
+  shares in force; under it no machine went on with the replacement, and
+  the share of the machine that was lost gave the chain's generations
+  again with either custodian's. Three things stood in the way, each
+  closed. A machine went on only with re-dealings of its own policy: it
+  now goes on with one of the policy before that left the next policy's
+  own set, when it took part in it. No keeper under the next policy knew
+  the chain before, whose generations the replacement deals anew: each
+  custodian now keeps its own copy of every chain it tends
+  (`crosscloud.custody.keys_dir/chains` — records and shares held again
+  where they are read as they are copied, the heartbeat forward only,
+  the policies it tended them under) and tends a chain before closed
+  from it. And the policy's count, back under the next policy, took the
+  replacement's share of a generation that policy no longer keeps before
+  its certificate came, so that certificate — of that generation and of
+  the others dealt with it — came in force never: a generation now comes
+  in force on its own certificate, as the ADR and the models have it,
+  and the count takes the key of the old share of such a generation with
+  its new ones, knowing from the copy of the chain before what the key
+  opens. Tests: package tests; on the release binaries the next policy
+  signed before the replacement's shares were in force for the two that
+  stayed, and after; 40 breaks, each caught by a test.
 
 - **After a failover the lost custodian's share opens nothing, of either
   chain** (ADR 0042, decisions 8, 9 and 11; `internal/vault/failover`,

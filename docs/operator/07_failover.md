@@ -1062,6 +1062,24 @@ Either way, until the next policy is signed nothing moves again: a trigger
 on this machine is declined on the record. That is deliberate: every hop
 takes an operator signature.
 
+**Under custodians, the next policy.** Name in it the set in force: when
+a replacement has dealt the set anew since the policy before (§5), the
+set it left, each machine in its place — the next policy then goes on
+with that replacement where it stands, even if the operator signs it
+before every custodian has put the replacement's shares in force, and
+releases what it dealt. Each custodian keeps its own copy of every chain
+it tends, in `keys_dir/chains`: the records and shares of each
+generation as it read them, the sentinel's latest heartbeat, and each
+policy it tended the chain under. Under the next policy it tends the
+chain before from that copy, closed: a replacement deals that chain's
+generations anew with the rest, the keys of their old shares go once the
+new shares are in force, and what opens a generation the next policy no
+longer keeps goes by that policy's count, on its standby's word. So the
+copy of the old primary's outbox the custodians read under the policy
+before (`-outbox`) is not read under the next one, and may be cleared
+once every custodian runs under it. Nothing in `keys_dir/chains` is
+secret; it is kept with `keys_dir`.
+
 Training goes on there from the restored genome (ADR 0040), on the
 destination's runtime and base:
 
