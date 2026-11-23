@@ -1074,11 +1074,19 @@ policy it tended the chain under. Under the next policy it tends the
 chain before from that copy, closed: a replacement deals that chain's
 generations anew with the rest, the keys of their old shares go once the
 new shares are in force, and what opens a generation the next policy no
-longer keeps goes by that policy's count, on its standby's word. So the
-copy of the old primary's outbox the custodians read under the policy
-before (`-outbox`) is not read under the next one, and may be cleared
-once every custodian runs under it. Nothing in `keys_dir/chains` is
-secret; it is kept with `keys_dir`.
+longer keeps goes by that policy's count, on its standby's word — the
+standby of the policy before is asked nothing of it. So the copy of the
+old primary's outbox the custodians read under the policy before
+(`-outbox`) is not read under the next one, and may be cleared once
+every custodian runs under it. Nothing in `keys_dir/chains` is secret;
+it is kept with `keys_dir`. Each custodian gives that copy on its
+listener (`GET /v1/custody/chains`, `GET /v1/custody/chain`): the
+policies, the records and the sentinel's heartbeat, each signed by you
+or by the sentinel — not the shares files. A machine of the next
+policy's reserve that comes in by a replacement was in no set the chain
+before was dealt to: it takes that chain from the custodians that deal
+to it, each file held to your key or to the sentinel's, and needs
+nothing from you for it.
 
 Training goes on there from the restored genome (ADR 0040), on the
 destination's runtime and base:

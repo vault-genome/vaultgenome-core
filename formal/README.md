@@ -1200,6 +1200,18 @@ policy it was made under (`failover.Replacing.seat`). That such a re-dealing is 
 liveness, which these models do not state; the tests on the release binaries hold it
 (`TestLiveCustody_UnderTheNextPolicyAReplacementLeftUnfinishedIsFinished`).
 
+A re-dealing under the next policy deals the chains before it anew with that policy's own. In the
+code a member holds a dealing of a generation to the commitments of the sharing it is dealt from,
+which the sentinel's record of the generation gives (`replace.Member.Dealt`); of a chain before, to
+that chain's records as a keeper of the chain holds them (`failover.ChainRecords`), and a machine
+that came in under the next policy, in no set the chain was dealt to, takes those records from its
+dealers' copies, each file authenticating itself as it is taken (`failover.ChainCopy`). The keeper of the chain before
+reads what such a re-dealing put in force for its machine, and destroys the key of the share it
+replaced once C and U hold of every generation that key opens, as of any other
+(`failover.KeeperConfig.Under`): the lost machine's old share gives nothing of the chain before
+either (G). That a dealer gives its copy at all is liveness again; the test on the release
+binaries holds it (`TestLiveCustody_UnderTheNextPolicyAReplacementDealsTheChainBefore`).
+
 ## Reproduce
 
 ProVerif 2.05 on PATH, or `PROVERIF=/path/to/proverif` (built from

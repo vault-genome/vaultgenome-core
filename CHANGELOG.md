@@ -25,6 +25,18 @@ given release can still open.
 
 ### Added
 
+- **A custodian gives its copy of the chains it tends** (ADR 0042,
+  decision 11; `internal/vault/failover`, `cmd/sagvd`). On its listener:
+  `GET /v1/custody/chains` names each chain it keeps a copy of, by its
+  sentinel, and the files of it given — the operator's policies, the
+  sentinel's records and its latest heartbeat, each of which
+  authenticates itself; not the shares files, each sealed to its
+  custodians —, and `GET /v1/custody/chain?sentinel=SENTINEL&name=FILE`
+  gives one as the copy holds it (400 for a name that is none of those,
+  404 for a file the copy holds none of). A machine that comes into its
+  place under a later policy takes from them the chains before it, of
+  whose sets it was in none.
+
 - **The replacement on the release binaries: the second loss under the
   next policy, and what is refused** (ADR 0042, step 12;
   `test/integration`). After a replacement and the operator's next
@@ -2710,9 +2722,22 @@ given release can still open.
   in force on its own certificate, as the ADR and the models have it,
   and the count takes the key of the old share of such a generation with
   its new ones, knowing from the copy of the chain before what the key
-  opens. Tests: package tests; on the release binaries the next policy
-  signed before the replacement's shares were in force for the two that
-  stayed, and after; 40 breaks, each caught by a test.
+  opens. A replacement under the next policy deals the chain before anew
+  with that policy's own, and the keys of its old shares go: the machine
+  that comes in — in no set the chain before was dealt to — takes that
+  chain from its dealers' copies, each file held to the operator's key or
+  the sentinel's, and holds what it is dealt of it to those records; the
+  keeper of the chain before takes what a re-dealing under a later policy
+  put in force for its machine. The count of a chain before is the next
+  policy's, on its standby's word, by the keeper of that policy's chain —
+  after its failover, by the keeper of that chain closed —: the keeper of
+  the chain before counts nothing and is given no standby, and the
+  standby of the policy before is asked nothing of it. Tests: package
+  tests; on the release binaries the next policy signed before the
+  replacement's shares were in force for the two that stayed, and after;
+  and the primary lost alone, the next policy signed, a custodian lost
+  under it and replaced by a machine of its reserve, and the key then
+  given to the next standby, EXACT; 67 breaks, each caught by a test.
 
 - **After a failover the lost custodian's share opens nothing, of either
   chain** (ADR 0042, decisions 8, 9 and 11; `internal/vault/failover`,
