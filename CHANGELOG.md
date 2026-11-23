@@ -2715,6 +2715,28 @@ given release can still open.
 
 ### Fixed
 
+- **A record of the policy before is held to that policy's set, and
+  costs no generation** (ADR 0042, decisions 4, 8 and 9;
+  `internal/genome/sentinel`, `internal/vault/failover`). The sentinel's
+  record named the set its shares were dealt to and not the policy it
+  dealt them under, and a custodian under the operator's next policy held
+  a record of the policy before to the set of its own: a machine a
+  replacement of the policy before had brought into a place found the
+  share of that place, dealt to the machine it replaced, at fault, said
+  so, and the sentinel sealed the same state anew — a generation that
+  took the place of an older one in what the policy keeps, so that the
+  older one, the last distinct state before, went by the count. Each
+  record now names the operator's policy it was dealt under, by serial
+  and digest (`custody.policy_serial`, `custody.policy_sha256`, under the
+  sentinel's signature; a record without them is refused); a custodian
+  holds a record of a policy before its own by its own place alone — its
+  share, at a key of its own, opened and checked —, the share of a
+  machine it replaced as nothing of its own and no fault when a
+  re-dealing brought it into the place, and a fault, as before, when the
+  operator's policy alone named it there; a record of a later policy it
+  holds to no set yet. Tests: package tests, with the order the gate ran
+  into; 8 breaks, each caught by a test.
+
 - **The operator's next policy finishes a replacement it finds under
   way, and nothing of it gives a generation again** (ADR 0042, decisions
   8, 9 and 11; `internal/vault/redeal/replace`, `internal/vault/failover`,

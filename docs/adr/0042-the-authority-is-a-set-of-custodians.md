@@ -1020,9 +1020,13 @@ published work this record names where it uses it.
    escrow key in the policy until it gives its word, and neither the word
    nor the faults of the custodian before it count for it. The record of
    every generation names the set its shares were dealt to, by the
-   re-dealing that set came by (`in_force`), under the sentinel's
-   signature and its chip's report with the rest of the record; so does
-   the heartbeat. What the heartbeat says a custodian holds counts the
+   re-dealing that set came by (`in_force`), and the operator's policy it
+   dealt them under, by serial and digest (`policy_serial`,
+   `policy_sha256`), under the sentinel's signature and its chip's report
+   with the rest of the record; so does the heartbeat. The set a record
+   names is of that policy: under the operator's next policy, a record of
+   the policy before names a set of that policy, whose machines may not
+   be the next policy's in a place. What the heartbeat says a custodian holds counts the
    sentinel's own dealings alone: a share a re-dealing made is none the
    sentinel dealt. A custodian that gave a lineage is not asked for one
    again until it says another word, and two askings run one after the
@@ -1090,7 +1094,20 @@ published work this record names where it uses it.
    in the place the re-dealing gives it. Of a generation dealt to a set
    in which the machine it replaced had that place, the share lies at a
    key of that machine: none of its own to take and nobody's fault, and
-   the generation comes to it by the re-dealing or not at all. A set it
+   the generation comes to it by the re-dealing or not at all. So it is of
+   a record of a policy before the custodian's own that is dealt to a set
+   of that policy, which the custodian's policy does not inherit: the
+   custodian holds it by its own place alone — its share, dealt to a key
+   of its own, opened and checked against the record —, never by the set
+   of its own policy; dealt to a key it has no record of, the share is
+   that of the machine that had the place under that policy, nothing of
+   its own and no fault, when a re-dealing brought it into the place
+   (it is a machine of its policy's reserve, or its log has a re-dealing
+   stand for it with another machine in that place before). When the
+   operator's policy alone named it there, with no re-dealing (decision
+   4), it says it cannot take its share, and the sentinel seals the state
+   anew for the set the policy names now. A record of a policy after the
+   custodian's it holds to no set yet. A set it
    does not know yet — of a re-dealing that has not come to stand for
    it, or of one before it came in that it was not shown — it cannot
    hold the dealing to: it records nothing of it, says so once, and
