@@ -1076,6 +1076,38 @@ func TestCustodianHost_TheWatchReturnsOnceTheTendingIsOver(t *testing.T) {
 	}
 }
 
+// What the host says of a re-dealing that keeps generations it holds from
+// coming in force for it (waited): nothing before the policy's time since
+// this run took its first round in it, nor while nothing waits; then each
+// generation, with the machines that hold it back by name and place, and
+// while the re-dealing does not stand for it the machines whose openings
+// and whose acceptances of them have not come — said again only when that
+// changes, not as time goes on.
+func TestCustodianHost_ARedealingThatWaitsIsSaidAfterThePolicysTime(t *testing.T) {
+	to := []statement.Seat{{Place: 1, ID: "reserve-1"}, {Place: 2, ID: "custodian-2"}, {Place: 3, ID: "custodian-3"}}
+	began := time.Date(2026, 11, 23, 9, 0, 0, 0, time.UTC)
+	lost := 20 * time.Second
+	w := replace.Waiting{Openings: []uint32{3}, Agreements: []uint32{1, 3}, Generations: []replace.Awaited{
+		{KeyID: "genome-a-g1-b", Generation: 1, Dealings: []uint32{3}},
+		{KeyID: "genome-a-g2-b", Generation: 2, Acceptances: []uint32{1}},
+	}}
+	said, what := waited(w, to, began, began.Add(lost-time.Millisecond), lost)
+	require.Nil(t, said)
+	require.Empty(t, what, "said before the policy's time")
+	said, what = waited(w, to, began, began.Add(lost), lost)
+	require.Equal(t, &waitingSaid{NoOpeningFrom: []string{"custodian-3 in place 3"}, NoAgreementFrom: []string{"reserve-1 in place 1", "custodian-3 in place 3"},
+		Generations: []awaited{{Generation: 1, NoDealingFrom: []string{"custodian-3 in place 3"}}, {Generation: 2, NoAcceptanceFrom: []string{"reserve-1 in place 1"}}}}, said)
+	_, later := waited(w, to, began, began.Add(time.Hour), lost)
+	require.Equal(t, what, later, "said again as time goes on")
+	stood := began.Add(time.Second)
+	w.Stood, w.Openings, w.Agreements = stood, nil, nil
+	said, other := waited(w, to, began, began.Add(lost), lost)
+	require.NotEqual(t, what, other, "not said again once it stands")
+	require.Equal(t, &stood, said.StoodAt)
+	_, none := waited(replace.Waiting{Stood: stood}, to, began, began.Add(time.Hour), lost)
+	require.Empty(t, none, "said while nothing waits")
+}
+
 // Beside the keeper that tends, the keeper of this policy's chain closed
 // after its failover counts the chains before this policy, as the keeper
 // of the chain counted them before the failover (tending.before); the

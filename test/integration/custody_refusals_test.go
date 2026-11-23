@@ -414,6 +414,23 @@ func TestLiveCustody_AMachineNoPolicyNamesIsNotHeard(t *testing.T) {
 			t.Fatalf("%s's log has a re-dealing stand while machine X answered: %+v", c.kid, s)
 		}
 	}
+	// Generation 0 is held by the shares the replacement replaces for as long
+	// as machine X answers in the place of the reserve: once the policy's
+	// time has passed since its first round in the replacement, each of the
+	// two says so, naming the machine whose acceptance of the openings has
+	// not come.
+	for _, i := range []int{2, 3} {
+		p := procs[i-1]
+		waitFor(t, 60*time.Second, fmt.Sprintf("custodian %d to say the replacement waits on reserve-1", i), func() bool {
+			for _, line := range strings.Split(p.log.String(), "\n") {
+				if strings.Contains(line, `"level":"WARN"`) && strings.Contains(line, "have not come in force for it by a re-dealing it takes part in") &&
+					strings.Contains(line, `"no_agreement_from":["reserve-1 in place 1"`) {
+					return true
+				}
+			}
+			return false
+		})
+	}
 
 	// Machine X goes; the machine of the reserve comes to its address.
 	x.stop()

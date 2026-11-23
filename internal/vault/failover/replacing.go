@@ -1004,6 +1004,27 @@ func (rs *Replacements) Lineage() ([]byte, error) {
 	return json.Marshal(replace.Lineage{Schema: replace.LineageSchema, Steps: rs.showable(steps)})
 }
 
+// Waiting is what of a re-dealing this machine takes part in keeps the
+// generations of keyIDs — those it holds, as a round deals them — from
+// coming in force for it, while the re-dealing stands for it
+// (replace.Member.Waiting): until they do, it holds its share of each by
+// the sharing the re-dealing replaces, and the share of the machine
+// replaced opens them with it. Asking keeps nothing of a re-dealing this
+// machine does not keep.
+func (rs *Replacements) Waiting(r statement.Redealing, keyIDs []string) (replace.Waiting, error) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	all, err := rs.c.Store.Redealings()
+	if err != nil || !slices.ContainsFunc(all, func(k statement.Redealing) bool { return k.ID() == r.ID() }) {
+		return replace.Waiting{}, err
+	}
+	_, m, err := rs.the(r)
+	if err != nil {
+		return replace.Waiting{}, err
+	}
+	return m.Waiting(keyIDs)
+}
+
 // Shows is the last re-dealing of the lineage this machine gives (Lineage):
 // the last it can show whoever asks (showable). None when it can show none.
 // A custodian's word names its set by this, where it is a re-dealing that

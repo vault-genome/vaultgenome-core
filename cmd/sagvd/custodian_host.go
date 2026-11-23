@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -121,12 +122,14 @@ type custodianHost struct {
 	// carrier is how this machine asks the others of its re-dealings, and
 	// stopsAll says whether the operator's stop stands. What the rounds of
 	// the tending goroutine keep from one to the next: the records that
-	// something is in force each last round of a re-dealing gave, and what
-	// it last said under each head (rounds).
+	// something is in force each last round of a re-dealing gave, when this
+	// run took its first round in each, and what it last said under each
+	// head (rounds).
 	carrier  failover.Carrier
 	giver    failover.HTTPCarrier
 	stopsAll func() (bool, string, error)
 	inForce  map[string]int
+	began    map[string]time.Time
 	said     map[string]string
 }
 
@@ -612,7 +615,7 @@ func (h *custodianHost) redeal() error {
 		_, why := list.Denies("", nil)
 		return true, why, nil
 	}
-	h.inForce, h.said = map[string]int{}, map[string]string{}
+	h.inForce, h.began, h.said = map[string]int{}, map[string]time.Time{}, map[string]string{}
 	return nil
 }
 
@@ -724,7 +727,97 @@ func (h *custodianHost) round(ctx context.Context, t *tending, r statement.Redea
 		later[i] = err.Error()
 	}
 	h.sayOnce("round "+r.ID(), "a round in a re-dealing left something for the next", strings.Join(later, "; "))
+	h.sayWaiting(r, held)
 	return nil
+}
+
+// sayWaiting says, once for each change, what of a re-dealing this machine
+// takes part in has kept generations it holds from coming in force for it
+// longer than the policy's time since this run took its first round in it
+// (failover.Replacements.Waiting; waited).
+func (h *custodianHost) sayWaiting(r statement.Redealing, held []string) {
+	began, ok := h.began[r.ID()]
+	if !ok {
+		began = h.clock.Now()
+		h.began[r.ID()] = began
+	}
+	w, err := h.replacing.Waiting(r, held)
+	if err != nil {
+		// What could not be read of the re-dealing the round says.
+		return
+	}
+	head := "waiting " + r.ID()
+	said, what := waited(w, r.To, began, h.clock.Now(), h.pol.Custody.LostAfter())
+	if h.said[head] == what {
+		return
+	}
+	h.said[head] = what
+	if what == "" {
+		return
+	}
+	h.logger.Warn("generations this custodian holds have not come in force for it by a re-dealing it takes part in, in the policy's time: until they do, it holds its share of each by the sharing the re-dealing replaces, and the share of the machine replaced opens them with it; a member that answers and takes no part holds them back for as long as it does, and the operator's stop list removes it (ADR 0042, decision 8)",
+		slog.String("redealing", r.ID()), slog.Time("began_at", began), slog.Any("waiting", said))
+}
+
+// waitingSaid is what the host says of a re-dealing that waits: since when
+// it stands for this machine, or while it does not, the machines whose
+// opening and whose acceptance of the openings it has not seen; and each
+// generation that waits, with the machines that hold it back. Machines are
+// named with their places.
+type waitingSaid struct {
+	StoodAt         *time.Time `json:"stood_at,omitempty"`
+	NoOpeningFrom   []string   `json:"no_opening_from,omitempty"`
+	NoAgreementFrom []string   `json:"no_agreement_from,omitempty"`
+	Generations     []awaited  `json:"generations"`
+}
+
+// awaited is one generation a re-dealing keeps waiting, as the host says
+// it: what holds it back, by machine and place.
+type awaited struct {
+	Generation       uint64   `json:"generation"`
+	NoDealingFrom    []string `json:"no_dealing_from,omitempty"`
+	NoAcceptanceFrom []string `json:"no_acceptance_from,omitempty"`
+}
+
+// waited is what is said, at now, of what waits in a re-dealing that deals
+// to the set to, in which this run took its first round at began
+// (replace.Waiting): nothing while no generation this machine holds waits,
+// nor before the policy's time has passed since began — a re-dealing every
+// member takes part in comes in force within seconds, and a member that
+// does not answer is held lost in that time. what says it all once, to be
+// said when it changes.
+func waited(w replace.Waiting, to []statement.Seat, began, now time.Time, lostAfter time.Duration) (*waitingSaid, string) {
+	if len(w.Generations) == 0 || now.Sub(began) < lostAfter {
+		return nil, ""
+	}
+	name := func(place uint32) string {
+		for _, s := range to {
+			if s.Place == place {
+				return fmt.Sprintf("%s in place %d", s.ID, place)
+			}
+		}
+		return fmt.Sprintf("place %d", place)
+	}
+	names := func(places []uint32) []string {
+		var out []string
+		for _, place := range places {
+			out = append(out, name(place))
+		}
+		return out
+	}
+	said := &waitingSaid{NoOpeningFrom: names(w.Openings), NoAgreementFrom: names(w.Agreements), Generations: make([]awaited, 0, len(w.Generations))}
+	if !w.Stood.IsZero() {
+		stood := w.Stood
+		said.StoodAt = &stood
+	}
+	for _, g := range w.Generations {
+		said.Generations = append(said.Generations, awaited{Generation: g.Generation, NoDealingFrom: names(g.Dealings), NoAcceptanceFrom: names(g.Acceptances)})
+	}
+	raw, err := json.Marshal(said)
+	if err != nil {
+		return said, fmt.Sprintf("%+v", *said)
+	}
+	return said, string(raw)
 }
 
 // stays says whether this machine deals in the re-dealing: a custodian of
