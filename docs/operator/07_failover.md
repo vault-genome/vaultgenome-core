@@ -1078,7 +1078,10 @@ a replacement has dealt the set anew since the policy before (§5), the
 set it left, each machine in its place — the next policy then goes on
 with that replacement where it stands, even if the operator signs it
 before every custodian has put the replacement's shares in force, and
-releases what it dealt. Each custodian keeps its own copy of every chain
+releases what it dealt: of a generation sealed before the replacement
+stood, to the set before it, the custodians release their shares of the
+sharing the replacement made, and nothing of the sentinel's dealing to
+that set. Each custodian keeps its own copy of every chain
 it tends, in `keys_dir/chains`: the records and shares of each
 generation as it read them, the sentinel's latest heartbeat, and each
 policy it tended the chain under. Under the next policy it tends the

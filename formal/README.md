@@ -1193,8 +1193,11 @@ whatever key it names itself, and a machine the policy in force does not name �
 replaced, or a machine of the same image — makes the sharing look the set's (M false, third row).
 
 In the code, the next policy holds a sharing so (`replace.Named.Inherited`,
-`failover.InheritedRedealings`), and goes on so with a re-dealing of the policy before that it
-finds under way — one that left the set it names, and that the machine took part in under that
+`failover.InheritedRedealings`), and a custodian under it releases what the re-dealing dealt
+anew of a generation whose record names a set before the step it inherits, and nothing of the
+sentinel's dealing of it (`failover.Executor.shares`); it goes on so with a re-dealing of the
+policy before that it finds under way — one that left the set it names, and that the machine
+took part in under that
 policy: every statement of it held to the machine the next policy names in that place, under the
 policy it was made under (`failover.Replacing.seat`). That such a re-dealing is finished at all is
 liveness, which these models do not state; the tests on the release binaries hold it

@@ -25,6 +25,17 @@ given release can still open.
 
 ### Added
 
+- **Ten losses in a row on the release binaries** (ADR 0042, step 12;
+  `test/integration`). The primary and a custodian are lost at once ten
+  times over, the place lost going round, so that from the fourth loss on
+  every custodian lost came in by a replacement: each time the two that
+  stay give the key to the standby, EXACT, replace the lost one with the
+  next machine of the reserve, and the operator signs the next policy
+  once the three hold the newest generation by one sharing. At the end
+  the primary alone is lost, and each of the three in force — machines
+  that came in by replacements — gives its share, EXACT. About 250 s on
+  the release binaries; 2 breaks of the repeat, each caught by the test.
+
 - **A replacement held back is said** (ADR 0042, decision 8;
   `internal/vault/redeal/replace`, `internal/vault/failover`,
   `cmd/sagvd`). A member that answers and takes no part in a replacement
@@ -2714,6 +2725,52 @@ given release can still open.
   (vault-genome/proof-clock run 42046284880).
 
 ### Fixed
+
+- **A machine's opening is what all its keepers hold, in one order**
+  (ADR 0042, decision 8; `internal/vault/failover`, `cmd/sagvd`). A
+  machine after a failover, and under a policy after the one a chain was
+  dealt under, has more than one keeper, and its opening of a re-dealing
+  was one keeper's list after another's: at the third of ten losses in a
+  row on the release binaries the machine in place 1 named generations
+  2, 3 and 2 again, made no opening, and the replacement never stood.
+  Each keeper now orders what its machine holds of a generation by where
+  each re-dealing stands for the machine — the serial of the policy it
+  was made under, then the place of its record on the machine's log —,
+  one order for every keeper; the machine names what they hold together,
+  the sentinel's sharing first. The keeper of a chain before the policy
+  in force no longer names a sharing a later policy's re-dealing replaced
+  as joined since, and the keeper of the policy in force names what a
+  re-dealing it inherits made and has not put in force. Tests: package
+  tests; 17 breaks, each caught by a test.
+
+- **Under the next policy, what a replacement made of a generation of
+  the policy before is released** (ADR 0042, decision 8;
+  `internal/vault/failover`). A generation the sentinel sealed under the
+  policy before, to that policy's own set, went in the place replaced to
+  the machine that was lost; under the next policy, which names the set
+  the replacement left, no custodian released it, though the replacement
+  had dealt it anew: at the second of ten losses in a row on the release
+  binaries the key was not given. The record is still held to the set of
+  the policy in force — of a policy that names another machine by itself
+  nothing of the old is released —, and a custodian that holds a share of
+  the generation that a re-dealing its policy counts made it releases
+  that, and nothing of the sentinel's dealing. Tests: package tests; 8
+  breaks, each caught by a test.
+
+- **A re-dealing holds a generation to the set the sentinel's record
+  names, machine by machine** (ADR 0042, decision 8;
+  `internal/genome/sentinel`, `internal/vault/redeal/replace`,
+  `internal/vault/failover`). A re-dealing deals nothing anew of a
+  generation the sentinel dealt to the set it deals to, and knew that set
+  by the ID of the re-dealing the record names: under the operator's next
+  policy the sentinel deals to the set a re-dealing of the policy before
+  left as the policy's own, naming none, and the members of that
+  re-dealing dealt such a generation anew and waited on a dealer lost
+  since. Each custodian of a record now names the machine the set has in
+  its place, by its signing key ID (`custody.custodians[].custodian`,
+  under the sentinel's signature; a record without it is refused), and a
+  re-dealing holds a generation to those machines. Tests: package tests;
+  10 breaks, each caught by a test.
 
 - **A record of the policy before is held to that policy's set, and
   costs no generation** (ADR 0042, decisions 4, 8 and 9;
