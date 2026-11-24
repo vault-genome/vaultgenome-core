@@ -6,6 +6,7 @@ package revocation
 import (
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
@@ -153,6 +155,83 @@ func TestGate(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, v.Authorized)
 	require.Equal(t, 1, inner.calls)
+}
+
+// A gate that reads the operator's list anew takes each decision under the
+// list as it stands then (ADR 0042, decision 10): a stop the operator
+// issues while a custodian's decision is open stops its next release, and
+// lifting it lets the next one through. A list that cannot be read, and
+// one older than a list the gate has applied, release nothing: no verdict
+// is given, and whoever asked comes again. Each decision on record names
+// the list it was taken under.
+func TestLiveGate(t *testing.T) {
+	t.Parallel()
+	inner := &countingPolicy{}
+	now, unreadable := List{Serial: 9}, error(nil)
+	reads := 0
+	g := NewLiveGate(inner, now, func() (List, error) {
+		reads++
+		return now, unreadable
+	})
+	ask := func() (kms.PolicyVerdict, error) {
+		return g.AuthorizeKeyRelease(tee.ProviderSimulated, make([]byte, 32), "dec", []ids.KeyID{"k"})
+	}
+	require.Equal(t, "xcc-2026-09-14;revocation=9", g.PolicyVersion(), "before any decision: the list the gate was made with")
+	require.Zero(t, reads)
+
+	v, err := ask()
+	require.NoError(t, err)
+	require.True(t, v.Authorized)
+	require.Equal(t, 1, inner.calls)
+	require.Equal(t, 1, reads, "the list is read for the decision")
+
+	// The operator stops everything while the gate lives.
+	now = List{Serial: 10, StopAll: true, Reason: "an intrusion is being looked into"}
+	v, err = ask()
+	require.NoError(t, err)
+	require.False(t, v.Authorized)
+	require.Contains(t, v.Reason, "an intrusion is being looked into")
+	require.Equal(t, 1, inner.calls, "what the list refuses never reaches the allow-list")
+	require.Equal(t, uint64(10), g.Serial())
+	require.Equal(t, "xcc-2026-09-14;revocation=10", g.PolicyVersion())
+
+	// The file is put back as it was before the stop: nothing is released
+	// under an older list, and the stop stands.
+	now = List{Serial: 9}
+	v, err = ask()
+	require.True(t, shared_errors.Is(err, shared_errors.CategoryOperational), "%v", err)
+	require.ErrorContains(t, err, "serial 9, older than serial 10 already applied (rollback refused)")
+	require.False(t, v.Authorized)
+	require.Equal(t, 1, inner.calls)
+	require.Equal(t, uint64(10), g.Serial())
+
+	// The list cannot be read: no verdict, and nothing released.
+	now, unreadable = List{Serial: 11}, errors.New("list_path: no such file")
+	v, err = ask()
+	require.True(t, shared_errors.Is(err, shared_errors.CategoryOperational), "%v", err)
+	require.ErrorContains(t, err, "the operator's stop list could not be read, and without a valid list nothing is released")
+	require.ErrorContains(t, err, "no such file")
+	require.False(t, v.Authorized)
+	require.Equal(t, 1, inner.calls)
+	require.Equal(t, uint64(10), g.Serial(), "a list that was not read is not applied")
+
+	// The operator lifts the stop with a newer list.
+	unreadable = nil
+	v, err = ask()
+	require.NoError(t, err)
+	require.True(t, v.Authorized)
+	require.Equal(t, 2, inner.calls)
+	require.Equal(t, "xcc-2026-09-14;revocation=11", g.PolicyVersion())
+	require.Equal(t, 5, reads, "read once for each decision asked")
+
+	// A gate made with one list applies that list for as long as it lives.
+	fixed := NewGate(inner, List{Serial: 3, StopAll: true})
+	now = List{Serial: 12}
+	v, err = fixed.AuthorizeKeyRelease(tee.ProviderSimulated, make([]byte, 32), "dec", []ids.KeyID{"k"})
+	require.NoError(t, err)
+	require.False(t, v.Authorized)
+	require.Equal(t, uint64(3), fixed.Serial())
+	require.Equal(t, 5, reads)
 }
 
 func event(kind audit_event.Kind, policyVersion string) audit_event.AuditEvent {

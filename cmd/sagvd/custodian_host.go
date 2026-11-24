@@ -32,11 +32,11 @@ import (
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
-	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/hearing"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/kept"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/replace"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/trust"
 )
 
 // custodianHost is what `sagvd failover` is beside its watch when the
@@ -119,15 +119,26 @@ type custodianHost struct {
 	// (comeIn).
 	reserve bool
 	place   uint32
-	// carrier is how this machine asks the others of its re-dealings, and
-	// stopsAll says whether the operator's stop stands. What the rounds of
-	// the tending goroutine keep from one to the next: the records that
-	// something is in force each last round of a re-dealing gave, when this
-	// run took its first round in each, and what it last said under each
-	// head (rounds).
-	carrier  failover.Carrier
-	giver    failover.HTTPCarrier
+	// carrier is how this machine asks the others of its re-dealings. What
+	// the rounds of the tending goroutine keep from one to the next: the
+	// records that something is in force each last round of a re-dealing
+	// gave, when this run took its first round in each, and what it last
+	// said under each head (rounds).
+	carrier failover.Carrier
+	giver   failover.HTTPCarrier
+	// stops reads the operator's stop list as it stands, verified, for
+	// everything on this host that goes by it: a release of its failover,
+	// its keepers' destructions, the rounds of its re-dealings and its
+	// hearing of removals. One reader, with one memory: a list older than
+	// one any of them has gone by is refused to all of them
+	// (newOperatorStopSource). Each of the three below reads by it, and is
+	// made where it is (newCustodianHost): stopsAll says whether the
+	// operator's stop of everything stands, for the rounds; removals gives
+	// what the list removes, for the hearing; and every keeper's
+	// configuration takes its stop from it (keeperConfig).
+	stops    trust.StopListSource
 	stopsAll func() (bool, string, error)
+	removals func() (hearing.Removals, error)
 	inForce  map[string]int
 	began    map[string]time.Time
 	said     map[string]string
@@ -592,6 +603,24 @@ func startAfterFailover(cfg Config, clock shared_time.Clock, mat *materials, pol
 func newCustodianHost(cfg Config, clock shared_time.Clock, mat *materials, pol failover.Policy, custodianKeys failover.CustodianKeys, logger *slog.Logger) (*custodianHost, error) {
 	h := &custodianHost{cfg: cfg, clock: clock, mat: mat, pol: pol, logger: logger, keys: custodianKeys, served: make(chan struct{}),
 		records: map[string]*failover.ChainRecords{}, fetched: map[string]bool{}}
+	sigPol, err := cfg.Crypto.SignaturePolicy()
+	if err != nil {
+		return nil, fmt.Errorf("failover: crypto: %w", err)
+	}
+	// A custodian does not start on a stop list it cannot verify: without a
+	// valid list nothing is released, and nothing destroyed.
+	if h.stops, _, err = newOperatorStopSource(cfg.CrossCloud.OperatorStop, sigPol); err != nil {
+		return nil, fmt.Errorf("failover: crosscloud.operator_stop: %w", err)
+	}
+	h.stopsAll = func() (bool, string, error) {
+		list, err := h.stops()
+		if err != nil || !list.StopAll {
+			return false, "", err
+		}
+		_, why := list.Denies("", nil)
+		return true, why, nil
+	}
+	h.removals = operatorRemovals(h.stops)
 	if err := h.openRedealings(); err != nil {
 		return nil, err
 	}
@@ -746,20 +775,7 @@ func (h *custodianHost) redeal() error {
 	if err != nil {
 		return err
 	}
-	sigPol, err := h.cfg.Crypto.SignaturePolicy()
-	if err != nil {
-		return fmt.Errorf("failover: crypto: %w", err)
-	}
-	stop := h.cfg.CrossCloud.OperatorStop
 	h.replacing, h.carrier, h.giver = rs, failover.HTTPCarrier{Client: client}, failover.HTTPCarrier{Client: client}
-	h.stopsAll = func() (bool, string, error) {
-		list, err := loadOperatorStop(stop, sigPol)
-		if err != nil || !list.StopAll {
-			return false, "", err
-		}
-		_, why := list.Denies("", nil)
-		return true, why, nil
-	}
 	h.inForce, h.began, h.said = map[string]int{}, map[string]time.Time{}, map[string]string{}
 	return nil
 }
@@ -1065,14 +1081,10 @@ func (h *custodianHost) hearingOf(set []failover.Custodian, before *hearing.Hear
 	if err != nil {
 		return nil, err
 	}
-	sigPol, err := h.cfg.Crypto.SignaturePolicy()
-	if err != nil {
-		return nil, fmt.Errorf("failover: crypto: %w", err)
-	}
 	kc := h.keeperConfig()
 	hc.Sign, hc.Chip, hc.ChipKind = kc.Sign, kc.Chip, kc.ChipKind
 	hc.Ask, hc.Clock, hc.Journal, hc.Acts, hc.Log = hearing.HTTP{Client: client}, h.clock, kc.Journal, h.whenTheFloorIsFree, h.logger
-	hc.Removals = operatorRemovals(h.cfg.CrossCloud.OperatorStop, sigPol)
+	hc.Removals = h.removals
 	hc.Before = before
 	return hearing.New(hc)
 }
@@ -1201,6 +1213,9 @@ func (h *custodianHost) keeperConfig() failover.KeeperConfig {
 			return mat.Store.Sign(mat.AuthoritySigningKeyID, keys.PurposeSigningAuthority, msg)
 		},
 		Chip: mat.Producer, ChipKind: mat.Provider, Clock: clock, Log: h.logger,
+		// The operator's stop, under which a keeper destroys nothing: by the
+		// host's one reader of the list.
+		Stop: operatorStops(h.stops),
 		// Its own copy of the chain it tends, which a policy after this one
 		// tends that chain on from (chainsBefore).
 		CopyTo: h.chains,
@@ -1285,14 +1300,9 @@ func (h *custodianHost) primaryKeeper(outbox string, primary tee.Verifier, askSt
 	if err != nil {
 		return failover.KeeperConfig{}, err
 	}
-	sigPol, err := h.cfg.Crypto.SignaturePolicy()
-	if err != nil {
-		return failover.KeeperConfig{}, fmt.Errorf("failover: crypto: %w", err)
-	}
 	kc := h.keeperConfig()
 	kc.Outbox, kc.Primary = outbox, primary
 	kc.Standby, kc.StandbyVerifier, kc.AskStandbyEvery = transport, standby, askStandbyEvery
-	kc.Stop = operatorStops(h.cfg.CrossCloud.OperatorStop, sigPol)
 	return kc, nil
 }
 
@@ -1693,13 +1703,8 @@ func (h *custodianHost) lineage() ([]byte, error) {
 // nothing (decision 8). A host that never tended the primary's chain holds
 // nothing of it.
 func (h *custodianHost) tendStandby(standbyOutbox string, standbySentinel tee.Verifier) error {
-	sigPol, err := h.cfg.Crypto.SignaturePolicy()
-	if err != nil {
-		return fmt.Errorf("failover: crypto: %w", err)
-	}
 	kc := h.keeperConfig()
 	kc.Continued, kc.Outbox, kc.Primary = true, standbyOutbox, standbySentinel
-	kc.Stop = operatorStops(h.cfg.CrossCloud.OperatorStop, sigPol)
 	h.mu.Lock()
 	pc, tended := h.primary, h.tendsPrimary
 	h.mu.Unlock()
@@ -1853,10 +1858,12 @@ func (h *custodianHost) listen() error {
 // operatorStops says whether the operator's stop list stops everything or
 // refuses a destination of that kind at that measurement, and why. The
 // list is read, and verified under the pinned operator key, each time it
-// is asked: a stop the operator issued since the custodian started counts.
-func operatorStops(stop OperatorStopConfig, sigPol kms.SignaturePolicy) func(tee.Provider, []byte) (bool, string, error) {
+// is asked: a stop the operator issued since the custodian started counts,
+// and a list older than one this host has gone by is no list (read: the
+// host's one reader of it, custodianHost.stops).
+func operatorStops(read trust.StopListSource) func(tee.Provider, []byte) (bool, string, error) {
 	return func(kind tee.Provider, measurement []byte) (bool, string, error) {
-		list, err := loadOperatorStop(stop, sigPol)
+		list, err := read()
 		if err != nil {
 			return false, "", err
 		}
@@ -1870,10 +1877,11 @@ func operatorStops(stop OperatorStopConfig, sigPol kms.SignaturePolicy) func(tee
 // its serial and digest. The list is read, and verified under the pinned
 // operator key, each time it is asked: the hearing holds lost a member its
 // policy's removal names, and its holding ends when the operator's newer
-// list no longer has the removal.
-func operatorRemovals(stop OperatorStopConfig, sigPol kms.SignaturePolicy) func() (hearing.Removals, error) {
+// list no longer has the removal. read is the host's one reader of the
+// list (custodianHost.stops).
+func operatorRemovals(read trust.StopListSource) func() (hearing.Removals, error) {
 	return func() (hearing.Removals, error) {
-		list, err := loadOperatorStop(stop, sigPol)
+		list, err := read()
 		if err != nil {
 			return hearing.Removals{}, err
 		}

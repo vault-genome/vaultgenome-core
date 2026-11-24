@@ -2736,6 +2736,29 @@ given release can still open.
 
 ### Fixed
 
+- **A stop reaches a release in progress** (ADR 0042, decision 10;
+  `internal/vault/revocation`, `cmd/sagvd`). `sagvd failover` read the
+  operator's stop list when it opened its log for a failover, and went
+  by that list for as long as the log stayed open: the life of a
+  custodian's decision, fifteen minutes as the policy has it by default.
+  A stop the operator issued in that time did not stop the custodian's
+  next release, though the decision record and the operator's guide say
+  it does. And a custodian's keepers and the rounds of its re-dealings
+  each read the list for themselves, with no memory of the newest one:
+  an earlier list put back was taken by them, and a stop of
+  destructions lifted by it. Found by an independent reading, shown by
+  a test on the release binaries that fails without the change. The gate of a failover now reads the list
+  anew before every release (`revocation.NewLiveGate`); a list that
+  cannot be read, or is older than one already gone by, releases
+  nothing, and the custodian comes again. A custodian's host has one
+  reader of the list for everything it does by it, which remembers the
+  newest serial it has given out. Tests: package tests; on the release
+  binaries, three custodians whose decisions are open while the standby
+  is down each refuse their next release under a stop issued in the
+  meantime, on the record under that list's serial, and nothing reaches
+  the standby; 13 breaks, each caught by a test, one of them on the
+  release binaries.
+
 - **A step back after a replacement is confirmed** (ADR 0042, decisions
   6 and 8; `internal/vault/failover`). A custodian that confirms a
   restore holds the receipt's account of the generations the standby

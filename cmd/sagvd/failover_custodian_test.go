@@ -463,6 +463,10 @@ func TestCustodianHost_AHostThatFails(t *testing.T) {
 	// transport to the standby, the profile the stop list is verified
 	// under.
 	noRegistry, noTransport, noProfile, otherStandby := f.cfg, f.cfg, f.cfg, pol
+	// And the operator's stop list is read before the host is anything: a
+	// custodian does not start on a list it cannot verify.
+	noStop := f.cfg
+	noStop.CrossCloud.OperatorStop.ListPath = filepath.Join(f.dir, "absent-stop.json")
 	noRegistry.CrossCloud.VerifierRegistryPath = filepath.Join(f.dir, "absent-registry.json")
 	noTransport.CrossCloud.TransportTLS = TLSClientConfig{Enabled: true, ClientCert: filepath.Join(f.dir, "absent.crt"), ClientKey: filepath.Join(f.dir, "absent.key"), CABundle: filepath.Join(f.dir, "absent-ca.crt")}
 	noProfile.Crypto.Profile = "no-such-profile"
@@ -476,6 +480,7 @@ func TestCustodianHost_AHostThatFails(t *testing.T) {
 		"no verifier for the standby": {f.cfg, otherStandby, "this authority has no verifier for it"},
 		"no transport to the standby": {noTransport, pol, "load mTLS client cert/key"},
 		"no such profile":             {noProfile, pol, "failover: crypto"},
+		"no stop list":                {noStop, pol, "failover: crosscloud.operator_stop: sagvd: operator_stop: list_path"},
 	} {
 		_, err = startCustodian(tc.cfg, clock, mat, tc.pol, keys, f.outbox, nil, time.Second, logger)
 		require.ErrorContains(t, err, tc.want, name)
@@ -486,7 +491,9 @@ func TestCustodianHost_AHostThatFails(t *testing.T) {
 	// read is an error, not "no stop".
 	sigPol, err := f.cfg.Crypto.SignaturePolicy()
 	require.NoError(t, err)
-	stops := operatorStops(f.cfg.CrossCloud.OperatorStop, sigPol)
+	read, _, err := newOperatorStopSource(f.cfg.CrossCloud.OperatorStop, sigPol)
+	require.NoError(t, err)
+	stops := operatorStops(read)
 	stopped, _, err := stops(tee.ProviderSimulated, nil)
 	require.NoError(t, err)
 	require.False(t, stopped)
@@ -508,6 +515,96 @@ func TestCustodianHost_AHostThatFails(t *testing.T) {
 	<-host.served
 	require.Contains(t, logged.String(), "the custodian's listener stopped")
 	host.Close()
+}
+
+// A custodian's host has one reader of the operator's stop list for
+// everything it does by it (ADR 0042, decisions 8 and 10): the stop under
+// which its keepers destroy nothing, the stop of everything that halts the
+// rounds of its re-dealings, and the removals its hearing holds a custodian
+// lost on. Each reads the list as it stands, and the reader remembers the
+// newest list it gave to any of them: once one of the three has gone by a
+// list, an earlier one put back in its place is refused to the other two,
+// which never read the newer one themselves, and the list that follows is
+// taken by all.
+func TestCustodianHost_HasOneReaderOfTheStopList(t *testing.T) {
+	f := newFailoverFixture(t)
+	policyPath := f.custodyPolicyWith(t, "failover-custody-mine.json", f.mine(t, 2))
+	f.asCustodianHost(t)
+	clock := shared_time.NewSystemClock()
+	pol := f.readPolicy(t, policyPath)
+	mat, err := LoadMaterials(f.cfg, clock)
+	require.NoError(t, err)
+	defer func() { mat.Store.Zeroize(); _ = mat.Close() }()
+	keys, err := openCustodianKeys(f.cfg, mat, pol)
+	require.NoError(t, err)
+	path := f.cfg.CrossCloud.OperatorStop.ListPath
+	removal := revocation.Removal{PolicySerial: pol.Serial, PolicySHA256: hex.EncodeToString(pol.Digest()), Place: 3, SigningKeyID: "authority-3"}
+	list := func(serial uint64, stop bool) {
+		t.Helper()
+		l := revocation.List{Serial: serial}
+		if stop {
+			l.StopAll, l.Reason, l.RemovedCustodians = true, "an intrusion is being looked into", []revocation.Removal{removal}
+		}
+		writeStopList(t, path, f.operator, l)
+	}
+	// What each of the three says of the list: its serial where it gives
+	// one, whether the operator's stop stands by it, and whom it removes.
+	type said struct {
+		stopped bool
+		removed int
+	}
+	const keeper, rounds, heard = "its keepers", "the rounds of its re-dealings", "its hearing"
+	readers := func(h *custodianHost) map[string]func() (said, error) {
+		return map[string]func() (said, error){
+			keeper: func() (said, error) {
+				stopped, _, err := h.keeperConfig().Stop(tee.ProviderSimulated, nil)
+				return said{stopped: stopped, removed: -1}, err
+			},
+			rounds: func() (said, error) {
+				stopped, _, err := h.stopsAll()
+				return said{stopped: stopped, removed: -1}, err
+			},
+			heard: func() (said, error) {
+				r, err := h.removals()
+				return said{stopped: r.Serial == 6, removed: len(r.Of)}, err
+			},
+		}
+	}
+	for _, first := range []string{keeper, rounds, heard} {
+		list(5, false)
+		h, err := newCustodianHost(f.cfg, clock, mat, pol, keys, slog.New(slog.NewJSONHandler(io.Discard, nil)))
+		require.NoError(t, err)
+		read := readers(h)
+		for name, r := range read {
+			got, err := r()
+			require.NoError(t, err, name)
+			require.False(t, got.stopped, name)
+			require.LessOrEqual(t, got.removed, 0, name)
+		}
+		// The operator stops everything and removes custodian 3: one of the
+		// three reads it.
+		list(6, true)
+		got, err := read[first]()
+		require.NoError(t, err, first)
+		require.True(t, got.stopped, first)
+		if first == heard {
+			require.Equal(t, 1, got.removed)
+		}
+		// The list before is put back: nobody takes it — the two that never
+		// read the newer one no more than the one that did.
+		list(5, false)
+		for name, r := range read {
+			_, err := r()
+			require.ErrorContains(t, err, "list serial 5 is older than serial 6 already consulted (rollback refused)", "%s, after %s read the newer list", name, first)
+		}
+		// The next list is taken by all.
+		list(7, false)
+		for name, r := range read {
+			got, err := r()
+			require.NoError(t, err, name)
+			require.False(t, got.stopped, name)
+		}
+	}
 }
 
 // A custodian's escrow key that it has destroyed is still the key the

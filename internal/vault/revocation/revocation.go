@@ -35,11 +35,13 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
@@ -301,9 +303,19 @@ func (l List) Digest() []byte {
 
 // Gate applies an operator list in front of a release policy: whatever
 // the list refuses is refused before the inner policy is consulted.
+//
+// A gate made with NewGate applies one list for as long as it lives: it is
+// for a release that is one decision. A gate made with NewLiveGate reads
+// the list anew before every decision (ADR 0042, decision 10): it is for
+// what releases over a time — a custodian's decision stays open for as long
+// as the policy says, and a stop the operator issues in that time stops the
+// next release. Safe for use by several goroutines.
 type Gate struct {
 	inner kms.KeyReleasePolicy
-	list  List
+	read  func() (List, error)
+
+	mu   sync.Mutex
+	list List
 }
 
 // NewGate wraps inner with list.
@@ -311,9 +323,46 @@ func NewGate(inner kms.KeyReleasePolicy, list List) *Gate {
 	return &Gate{inner: inner, list: list}
 }
 
+// NewLiveGate wraps inner with the operator's list as it stands at each
+// decision: first is the list as it was read when the gate was made, and
+// read reads it anew, verified. A list that cannot be read releases
+// nothing, and neither does one older than a list this gate has applied —
+// a stop is not undone by putting an earlier list back —: the decision is
+// then not taken, and whoever asked comes again (an operational error; no
+// verdict is recorded of it).
+func NewLiveGate(inner kms.KeyReleasePolicy, first List, read func() (List, error)) *Gate {
+	return &Gate{inner: inner, list: first, read: read}
+}
+
+// current is the list this decision is taken under: the one the gate was
+// made with, or — of a gate that reads the list anew — the list as it
+// stands now.
+func (g *Gate) current() (List, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.read == nil {
+		return g.list, nil
+	}
+	list, err := g.read()
+	switch {
+	case err != nil:
+		return List{}, shared_errors.Operational(shared_errors.CodeResourceExhausted,
+			"revocation: the operator's stop list could not be read, and without a valid list nothing is released", err)
+	case list.Serial < g.list.Serial:
+		return List{}, shared_errors.Operational(shared_errors.CodeResourceExhausted,
+			fmt.Sprintf("revocation: the operator's stop list is serial %d, older than serial %d already applied (rollback refused): nothing is released under it", list.Serial, g.list.Serial), nil)
+	}
+	g.list = list
+	return list, nil
+}
+
 // AuthorizeKeyRelease implements kms.KeyReleasePolicy.
 func (g *Gate) AuthorizeKeyRelease(kind tee.Provider, measurement []byte, decision ids.DecisionID, keyIDs []ids.KeyID) (kms.PolicyVerdict, error) {
-	if denied, why := g.list.Denies(kind, measurement); denied {
+	list, err := g.current()
+	if err != nil {
+		return kms.PolicyVerdict{}, err
+	}
+	if denied, why := list.Denies(kind, measurement); denied {
 		return kms.PolicyVerdict{Authorized: false, Reason: why}, nil
 	}
 	return g.inner.AuthorizeKeyRelease(kind, measurement, decision, keyIDs)
@@ -321,13 +370,20 @@ func (g *Gate) AuthorizeKeyRelease(kind tee.Provider, measurement []byte, decisi
 
 // PolicyVersion implements kms.KeyReleasePolicy. It names the list's
 // serial alongside the inner policy's version, so every release
-// decision on record says which operator list it was made under.
+// decision on record says which operator list it was made under: of a
+// gate that reads the list anew, the list its last decision was taken
+// under.
 func (g *Gate) PolicyVersion() string {
-	return fmt.Sprintf("%s;revocation=%d", g.inner.PolicyVersion(), g.list.Serial)
+	return fmt.Sprintf("%s;revocation=%d", g.inner.PolicyVersion(), g.Serial())
 }
 
-// Serial returns the serial of the list the gate applies.
-func (g *Gate) Serial() uint64 { return g.list.Serial }
+// Serial returns the serial of the list the gate applies: the one its
+// last decision was taken under.
+func (g *Gate) Serial() uint64 {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.list.Serial
+}
 
 var serialInPolicyVersion = regexp.MustCompile(`;revocation=(\d+)$`)
 

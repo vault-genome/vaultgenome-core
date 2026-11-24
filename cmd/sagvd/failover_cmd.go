@@ -23,6 +23,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/trust"
 )
 
 // Exit codes of sagvd failover.
@@ -510,6 +511,9 @@ type failoverRun struct {
 	// tends its shares and answers for its word with.
 	custodianKeys *failover.CustodianKeys
 	host          *custodianHost
+	// stops is the run's reader of the operator's stop list when it has no
+	// host (stopList).
+	stops trust.StopListSource
 }
 
 // onTheLog opens the audit log, verified end to end, builds the executor
@@ -525,11 +529,22 @@ func (r *failoverRun) onTheLog(resumed bool, act func(*failover.Executor) error)
 	if err != nil {
 		return failoverOutput{}, fmt.Errorf("crypto: %w", err)
 	}
+	// The operator's stop is read anew before every release (ADR 0042,
+	// decision 10): the log stays open for as long as a custodian's decision
+	// does, and a stop issued in that time stops its next release.
+	stops, err := r.stopList()
+	if err != nil {
+		return failoverOutput{}, err
+	}
+	stop, err := stops()
+	if err != nil {
+		return failoverOutput{}, fmt.Errorf("failover: crosscloud.operator_stop: %w", err)
+	}
 	coord, err := kms.NewCoordinator(kms.Config{
 		AuditChain:   xcc.AuditEmitter,
 		Signer:       r.mat.Store,
 		Verifiers:    xcc.VerifierRegistry,
-		Policy:       revocation.NewGate(failover.NewGate(xcc.AllowList, r.pol), xcc.StopList),
+		Policy:       revocation.NewLiveGate(failover.NewGate(xcc.AllowList, r.pol), stop, stops),
 		Transport:    xcc.Transport,
 		IDGenerator:  xcc.IDGenerator,
 		NonceSource:  xcc.NonceSource,
@@ -577,6 +592,27 @@ func (r *failoverRun) onTheLog(resumed bool, act func(*failover.Executor) error)
 		return failoverOutput{}, err
 	}
 	return failoverOutput{AuditChainLength: xcc.AuditChain.Len(), AuditTip: hex.EncodeToString(xcc.AuditChain.Tip()), StopSerial: xcc.StopSerial}, nil
+}
+
+// stopList is this run's reader of the operator's stop list, as it stands
+// each time it is asked and verified: on a custodian's host the host's own,
+// so that its releases, its keepers and its re-dealings go by one memory of
+// the newest list any of them went by; for the one release authority, one
+// made at the first asking.
+func (r *failoverRun) stopList() (trust.StopListSource, error) {
+	if r.host != nil {
+		return r.host.stops, nil
+	}
+	if r.stops == nil {
+		sigPol, err := r.cfg.Crypto.SignaturePolicy()
+		if err != nil {
+			return nil, fmt.Errorf("failover: crypto: %w", err)
+		}
+		if r.stops, _, err = newOperatorStopSource(r.cfg.CrossCloud.OperatorStop, sigPol); err != nil {
+			return nil, fmt.Errorf("failover: crosscloud.operator_stop: %w", err)
+		}
+	}
+	return r.stops, nil
 }
 
 // carryOut is onTheLog for the failover itself. On a custodian's host it

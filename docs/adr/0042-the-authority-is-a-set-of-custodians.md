@@ -1362,7 +1362,16 @@ published work this record names where it uses it.
     key while the stop list it holds stops everything, or refuses the
     standby whose word the destruction would rest on: the list is read
     anew before every destruction, and one that cannot be read destroys
-    nothing. What a stop finds is still there when it is lifted.
+    nothing. It is read anew before every release as well: a custodian's
+    decision stays open for as long as the policy says, and a stop
+    issued in that time stops its next release — the one in progress. A
+    list that cannot be read then releases nothing, and the custodian
+    comes again. One reader of the list serves all a custodian does by
+    it — its releases, its keepers' destructions, the rounds of its
+    re-dealings, its hearing of removals —, with one memory: a list
+    older than one any of them has gone by is no list to any of them,
+    so a stop is not lifted by putting an earlier list back. What a stop
+    finds is still there when it is lifted.
 
 11. **After a failover the standby continues the chain, and each
     custodian goes on with it.** A policy may name the standby's own

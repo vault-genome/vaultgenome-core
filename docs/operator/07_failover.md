@@ -1161,11 +1161,18 @@ incident review. `acpctl genome chain --dir` walks it offline.
 ## 7. Stopping a failover
 
 - An operator stop list with `--all`, or revoking the standby's measurement,
-  refuses the release at the next attempt, including one in progress. The
-  refusal is recorded (`KEY_RELEASE_DENIED`). Under a policy that names
-  custodians it also stops every custodian it has reached from destroying
-  a key: what the stop finds is still there when it is lifted. A
-  custodian reads the list anew before every destruction.
+  refuses the release at the next attempt, including one in progress: a
+  custodian whose decision is open reads the list anew before every
+  release, and its run ends as failed. The refusal is recorded
+  (`KEY_RELEASE_DENIED`, under the serial of the list that refused).
+  Under a policy that names custodians it also stops every custodian it
+  has reached from destroying a key: what the stop finds is still there
+  when it is lifted. A custodian reads the list anew before every
+  destruction. A list it cannot read, and one with a lower serial than a
+  list it has gone by, releases and destroys nothing: its log says so
+  (`no share released, and no word on the generation: this custodian
+  comes again`, with the reason), and it goes on once a valid list is
+  in place. Write the list under another name and rename it into place.
 - A newer policy serial retires older ones: the executor refuses a serial below
   the highest on record.
 - Let the policy expire (`not_after`), or stop `sagvd failover`.

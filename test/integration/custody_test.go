@@ -2183,6 +2183,90 @@ func TestLiveCustody_ACopyBehindTheLastWordTakesItAsTheStandbyNamesIt(t *testing
 	}
 }
 
+// A stop the operator issues while the custodians' decisions are open stops
+// their next release (ADR 0042, decision 10: every custodian applies the
+// operator's stop list before every release). The standby is down when the
+// primary is lost: each custodian decides, cannot reach the standby, and
+// comes again, its decision open and nothing released. The operator stops
+// everything, and the standby comes back. Each custodian's next handshake
+// is refused by the list as it stands then — not the list it read when it
+// decided —: it records the refusal under that list's serial, releases
+// nothing, and its run ends as failed. The standby is given no share and
+// restores nothing. A stop reaches a release in progress.
+func TestLiveCustody_AStopIssuedWhileADecisionIsOpenStopsTheNextRelease(t *testing.T) {
+	r := newCustodyRig(t, "3s")
+	dir := t.TempDir()
+	var (
+		procs   []*proc
+		reports []string
+	)
+	for i := 1; i <= 3; i++ {
+		reports = append(reports, filepath.Join(dir, fmt.Sprintf("report-%d.json", i)))
+		procs = append(procs, r.failover(t, i, reports[i-1], ""))
+	}
+	primary := r.sentinel(t)
+	waitFor(t, 20*time.Second, "generation 0", func() bool { return r.records(t) >= 1 })
+	r.waitHeld(t, 0, 1, 2, 3)
+
+	// The standby goes down, and then the primary is lost to an intruder.
+	r.x.dest.kill()
+	writeSecret(t, r.canary, []byte("read by an intruder"))
+	if code := exitCode(primary); code != 3 {
+		t.Fatalf("sentinel exited %d, want 3 (compromised)\n%s", code, primary.log.String())
+	}
+	for i, p := range procs {
+		waitFor(t, 30*time.Second, fmt.Sprintf("custodian %d to have decided, and to come again for a standby that does not answer", i+1), func() bool {
+			select {
+			case <-p.exited:
+				t.Fatalf("%s exited with its decision open\n%s", p.name, p.log.String())
+			default:
+			}
+			log := p.log.String()
+			return strings.Contains(log, `"msg":"failover decided"`) && strings.Contains(log, `"msg":"no share released, and no word on the generation: this custodian comes again"`)
+		})
+		// Its audit log is its own while the decision is open (the file is
+		// locked): what is on it is read once its run has ended, below.
+	}
+
+	// The operator stops everything; then the standby is back.
+	r.x.issueStop(t, "2", "-all", "-reason", "an intrusion is being looked into")
+	r.x.startDestination(t, r.destCfg)
+
+	for i, p := range procs {
+		if code := exitCode(p); code == 0 {
+			t.Fatalf("%s exited 0 under the operator's stop\n%s", p.name, p.log.String())
+		}
+		log := p.log.String()
+		if !strings.Contains(log, "operator stop in force (revocation serial 2): an intrusion is being looked into") {
+			t.Fatalf("%s did not say that the operator's stop refused its release:\n%s", p.name, log)
+		}
+		c := r.custodians[i]
+		kinds := c.kindsOn(t)
+		if kinds["FAILOVER_DECIDED"] != 1 || kinds["KEY_RELEASE_AUTHORIZED"] != 0 || kinds["KEY_RELEASE_DENIED"] != 1 || kinds["CROSS_CLOUD_RESTORE_COMPLETED"] != 0 {
+			t.Fatalf("custodian %d's log under the stop: %v\n%s", i+1, kinds, log)
+		}
+		// The refusal is on its record under the list that refused: serial 2.
+		refused := false
+		for _, e := range c.auditEvents(t) {
+			var p struct {
+				PolicyVersion string `json:"policy_version"`
+			}
+			if e.Kind == "KEY_RELEASE_DENIED" && json.Unmarshal(e.Payload, &p) == nil {
+				refused = strings.HasSuffix(p.PolicyVersion, ";revocation=2")
+			}
+		}
+		if !refused {
+			t.Fatalf("custodian %d's record of the refusal does not name the stop list of serial 2", i+1)
+		}
+		if ok, _ := c.auditVerify(t); !ok {
+			t.Fatalf("custodian %d's audit log does not verify", i+1)
+		}
+	}
+	if n := len(r.x.destLog("crosscloud token accepted")); n != 0 {
+		t.Fatalf("the standby accepted %d tokens under the operator's stop", n)
+	}
+}
+
 // A custodian whose copy was behind at the failover holds, after it, the
 // generation restored (ADR 0042, decisions 6 and 11). The copies of
 // custodians 1 and 2 end at generation 0, with the sentinel's word of that
