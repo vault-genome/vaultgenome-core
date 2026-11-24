@@ -162,8 +162,10 @@ CHAIN="$ROOT/scripts/hardware-test/gcp-sev-snp/keybind-evidence/20260913T222343Z
 CREATED_RULE=0; RESULT=FAIL; LEFT_BEHIND=0
 LOST_WITH=1; LEFT="2 3"
 # In the run where a custodian follows the others no custodian is lost,
-# and the share of one — SPOILED, as lib.sh has it — is spoiled in its copy.
-SPOILED=2
+# one — KEYLESS, as lib.sh has it — has lost the key of its share, and
+# another — MENDED — has its share spoiled in its copy.
+KEYLESS=2
+MENDED=3
 [ "$MODE" != follows ] || { LOST_WITH=""; LEFT="1 2 3"; }
 # How long a custodian's decision is open: the policy's own fifteen minutes,
 # and in the run with one custodian alone five, so that one is seen to run
@@ -608,9 +610,10 @@ for i in 1 2 3; do log "   custodian $i: $(said "$i")"; done
 if [ "$SENTINEL_ONLY" = yes ]; then
   log "== 7. the primary's sentinel is $([ "$MODE" = restart ] && echo "killed, its tripwire touched while it is down, and started again" || echo "stopped, its tripwire touched and armed again without a policy, and started again"); custodian(s) $LOST_WITH lost at that moment, seen dead in Google's API; both machines deleted, on the record"
 elif [ "$MODE" = follows ]; then
-  log "== 7. custodian $SPOILED's share of generation 2 is spoiled in its copy of the outbox; then the primary is lost, and no custodian with it; seen dead in Google's API, then deleted, on the record"
-  say handoff/spoil now
-  wait_obj "progress/custodian-$SPOILED-spoiled" 5 "custodian $SPOILED's share to be spoiled in its copy"
+  log "== 7. custodian $KEYLESS loses the key its share of generation 2 was dealt to, and custodian $MENDED's share of it is spoiled in its copy of the outbox; then the primary is lost, and no custodian with it; seen dead in Google's API, then deleted, on the record"
+  say handoff/before-the-loss now
+  wait_obj "progress/custodian-$KEYLESS-ready" 5 "custodian $KEYLESS to have lost the key of its share"
+  wait_obj "progress/custodian-$MENDED-ready" 5 "custodian $MENDED's share to be spoiled in its copy"
 else
   log "== 7. the primary is lost, and with it custodian(s) $LOST_WITH — at the same moment; seen dead in Google's API, then deleted, on the record"
 fi
@@ -671,7 +674,7 @@ for i in $LOST_WITH; do wait_obj "out/custodian-$i/LOST" 10 "custodian $i's reco
 log "== 8. what the custodians that are left do, each by itself (up to 30 min)"
 if [ "$MODE" = quorum ] || [ "$MODE" = follows ]; then
   if [ "$MODE" = follows ]; then
-    log "   custodians 1 and 3 give the key; custodian $SPOILED, whose share does not open, releases nothing — and follows them once the standby has gone on: each records the chain, and holds its share of the state the standby's sentinel then seals anew (up to 60 min)"
+    log "   custodians 1 and $MENDED give the key — $MENDED once it has taken the shares its record names from the standby; custodian $KEYLESS, whose share is dealt to a key it no longer has, releases nothing — and follows them once the standby has gone on: each records the chain, and holds its share of the state the standby's sentinel then seals anew (up to 60 min)"
   else
     log "   and after the restore: the standby goes on by itself, and each custodian records the chain it continues and holds its share of what is sealed there (up to 40 min)"
   fi

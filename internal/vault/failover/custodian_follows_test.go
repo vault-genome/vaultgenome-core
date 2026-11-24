@@ -31,13 +31,18 @@ import (
 // only after a restore it confirmed.
 
 // spoiledCopy gives custodian i a copy of the primary's outbox in which
-// its own envelope of generation g is another custodian's: a share that
-// does not open under its key.
+// its own envelope of generation g is another custodian's — a share that
+// does not open under its key —, as the sentinel's doing: the record of
+// that generation, in that copy, is the sentinel's and names the file so.
+// A file its record did not name would be another file than the
+// sentinel's, and nothing found against the dealing
+// (TestKeeper_AnotherFileThanTheRecordNamesIsNoFault).
 func (q *quorum) spoiledCopy(i int, g uint64) {
 	q.t.Helper()
 	dir := q.t.TempDir()
 	entries, err := os.ReadDir(q.outbox)
 	must(q.t, err)
+	var spoiled []byte
 	for _, e := range entries {
 		if !sentinel.IsPublicFile(e.Name()) {
 			continue
@@ -50,9 +55,23 @@ func (q *quorum) spoiledCopy(i int, g uint64) {
 			doc.Shares[i-1].Ciphertext = doc.Shares[i%len(doc.Shares)].Ciphertext
 			raw, err = doc.Marshal()
 			must(q.t, err)
+			spoiled = raw
 		}
 		must(q.t, os.WriteFile(filepath.Join(dir, e.Name()), raw, 0o644))
 	}
+	rec, _, err := sentinel.ReadRecord(q.outbox, g, q.sentinelKey.Public())
+	must(q.t, err)
+	if spoiled == nil || rec.Attestation != nil {
+		q.t.Fatalf("the rig spoils the shares of a generation whose record is under no chip's report: shares found %v, report %v", spoiled != nil, rec.Attestation != nil)
+	}
+	custody := *rec.Custody
+	custody.SharesSHA256 = sentinel.SharesDigest(spoiled)
+	rec.Custody = &custody
+	signed, err := sentinel.SignRecord(rec, q.sentinelKey)
+	must(q.t, err)
+	out, err := json.Marshal(signed)
+	must(q.t, err)
+	must(q.t, os.WriteFile(filepath.Join(dir, sentinel.RecordName(g)), out, 0o644))
 	q.custodians[i-1].outbox = dir
 }
 

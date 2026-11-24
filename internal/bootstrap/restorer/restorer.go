@@ -251,6 +251,11 @@ type Restorer struct {
 	// said is what this destination has read of the sentinel's words and
 	// named to the custodians (words.go).
 	said words
+
+	// sharesSaid is, for each generation whose shares file here was last
+	// found to be another than its record names, what was said of it
+	// (saysOfShares); under scanMu.
+	sharesSaid map[uint64]string
 }
 
 // New validates cfg, creates the directories, loads the receipts of
@@ -295,12 +300,13 @@ func New(cfg Config) (*Restorer, error) {
 		}
 	}
 	r := &Restorer{
-		cfg:      cfg,
-		log:      log,
-		entries:  map[string]*entry{},
-		index:    map[string]indexed{},
-		identify: bundle.Identify,
-		wake:     make(chan struct{}, 1),
+		cfg:        cfg,
+		log:        log,
+		entries:    map[string]*entry{},
+		index:      map[string]indexed{},
+		identify:   bundle.Identify,
+		sharesSaid: map[uint64]string{},
+		wake:       make(chan struct{}, 1),
 	}
 	if err := r.loadReceipts(); err != nil {
 		return nil, err
@@ -526,12 +532,18 @@ func (r *Restorer) whole(sentinelKey crypto.SuitePublicKey, setAside func(ids.Ke
 		return sentinel.WholeGeneration{}, false, over, fmt.Errorf("restorer: %w", err)
 	}
 	held := r.scan()
+	// What this walk finds of the shares files, the newest generation
+	// first: said when it ends.
+	var shares []sharesFound
+	defer func() { r.saysOfShares(chain, shares) }()
 	for i := len(chain) - 1; i >= 0; i-- {
 		rec := chain[i]
 		if rec.Custody == nil {
 			continue
 		}
-		if _, err := sentinel.CheckShares(r.cfg.BundleDir, rec); err != nil {
+		_, err := sentinel.CheckShares(r.cfg.BundleDir, rec)
+		shares = append(shares, sharesFound{generation: rec.Generation, err: err})
+		if err != nil {
 			continue
 		}
 		path, ok := held[rec.KeyID]
@@ -577,6 +589,49 @@ func (r *Restorer) Assembling(sentinelKey crypto.SuitePublicKey, setAside func(i
 		return "", fmt.Errorf("restorer: %s holds no generation whole: a bundle with the digest its seal record names, that record under the policy's sentinel key, and its shares", r.cfg.BundleDir)
 	}
 	return ids.KeyID(whole.KeyID), nil
+}
+
+// sharesFound is what one walk found of a generation's shares file: nil
+// when it is what the generation's record names.
+type sharesFound struct {
+	generation uint64
+	err        error
+}
+
+// saysOfShares says why a shares file here is not what its generation's
+// record names — another file under that name, which whoever can write
+// here can put there; one that does not parse, or is not of the sharing
+// the record commits to —: the generation is not held whole for it, the
+// one before it is named in its place, and whoever runs this destination
+// reads here why. It is said once for as long as the file stays what it
+// is. A file that is not here yet is on its way, and nothing is said of
+// it. What was said of a generation the chain no longer holds is
+// forgotten.
+func (r *Restorer) saysOfShares(chain []sentinel.SealRecord, found []sharesFound) {
+	var say []sharesFound
+	r.scanMu.Lock()
+	if len(chain) > 0 {
+		for g := range r.sharesSaid {
+			if g < chain[0].Generation {
+				delete(r.sharesSaid, g)
+			}
+		}
+	}
+	for _, f := range found {
+		if f.err == nil || errors.Is(f.err, os.ErrNotExist) {
+			delete(r.sharesSaid, f.generation)
+			continue
+		}
+		if why := f.err.Error(); r.sharesSaid[f.generation] != why {
+			r.sharesSaid[f.generation] = why
+			say = append(say, f)
+		}
+	}
+	r.scanMu.Unlock()
+	for _, f := range say {
+		r.log.Warn("the shares file here is not what its generation's record names; the generation is not held whole",
+			slog.Uint64("generation", f.generation), slog.String("why", f.err.Error()))
+	}
 }
 
 // digest returns the SHA-256 (hex) of the bundle file at path, which a

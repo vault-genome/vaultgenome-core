@@ -326,6 +326,17 @@ func TestKeeper_SharesItCannotTake(t *testing.T) {
 	other, err := doc.Marshal()
 	must(t, err)
 	must(t, os.WriteFile(filepath.Join(c2.outbox, gen0.Custody.Shares), other, 0o644))
+	// In its copy only, the file is another than the one the record names:
+	// nothing is found against the dealing, and nothing is held.
+	must(t, k.Tend(context.Background()))
+	if w := wordOf(t, k.Word()); len(w.Held) != 0 || len(w.Faults) != 0 || kindsOf(c2)[audit_event.KindCustodyFault] != 0 || !strings.Contains(k.unsure[gen0.KeyID], "not the shares file its seal record names") {
+		t.Fatalf("a shares file its record does not name: word %+v, log %v, said %q", w, kindsOf(c2), k.unsure[gen0.KeyID])
+	}
+	// Named by the sentinel's record, it is the sentinel's dealing, and at
+	// fault.
+	k = fresh()
+	must(t, os.WriteFile(filepath.Join(c2.outbox, gen0.Custody.Shares), other, 0o644))
+	namedByItsRecord(t, q.sentinelKey, nil, c2.outbox, gen0)
 	must(t, k.Tend(context.Background()))
 	if reason := fault(k); !strings.Contains(reason, "is not the sharing its record commits to") {
 		t.Fatalf("reason %q", reason)

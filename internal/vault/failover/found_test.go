@@ -201,8 +201,28 @@ func TestCustodians_AKeyOfItsOwnItCannotReadIsNoWord(t *testing.T) {
 		t.Fatalf("once it can read its key: %v", err)
 	}
 
-	// Its envelope of the generation is spoiled in its copy of the outbox.
-	spoilShare(t, filepath.Join(q.outbox, chain[1].Custody.Shares), 1)
+	// Its envelope of the generation is spoiled in its copy of the outbox,
+	// by whoever carries the copy: the file is another than the one the
+	// record names, and nothing is found against the dealing by it. The
+	// custodian asks the standby for the file its copy lacks, and this
+	// standby holds none.
+	path := filepath.Join(q.outbox, chain[1].Custody.Shares)
+	asDealt, err := os.ReadFile(path)
+	must(t, err)
+	spoilShare(t, path, 1)
+	if _, err := ex.vouchKey(context.Background(), *tr, kid1); err == nil || finding(err) || !strings.Contains(err.Error(), "the standby's shares of generation 1") {
+		t.Fatalf("a shares file its record does not name: %v (found: %v)", err, finding(err))
+	}
+	if n := kindsOf(c1)[audit_event.KindCustodyFault]; n != 0 {
+		t.Fatalf("custodian one recorded %d faults for a shares file its record does not name", n)
+	}
+	must(t, os.WriteFile(path, asDealt, 0o644))
+	if _, err := ex.vouchKey(context.Background(), *tr, kid1); err != nil {
+		t.Fatalf("with the file as the sentinel wrote it: %v", err)
+	}
+
+	// The same envelope, as the sentinel dealt it: its record names the file.
+	dealtSpoiled(t, q.sentinelKey, nil, q.outbox, chain[1], 1)
 	if _, err := ex.vouchKey(context.Background(), *tr, kid1); err == nil || !finding(err) {
 		t.Fatalf("a share that does not open: %v (found: %v)", err, finding(err))
 	}

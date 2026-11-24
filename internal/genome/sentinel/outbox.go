@@ -177,13 +177,23 @@ func CheckShares(dir string, rec SealRecord) (escrow.Shares, error) {
 	return CheckSharesBytes(rec, raw)
 }
 
+// ErrOtherShares says that a shares file is not the file its seal record
+// names: not the bytes the sentinel wrote. Nothing of it is the sentinel's
+// dealing: what is wrong with it is the fault of nobody its reader can
+// name, and the file the record names is still to come.
+var ErrOtherShares = errors.New("sentinel: not the shares file its seal record names")
+
 // CheckSharesBytes is CheckShares for a shares file that is not in the
 // outbox yet: one that came from another holder, held to the record
-// before it is taken in.
+// before it is taken in. A file that is not the one the record names by
+// its digest gives ErrOtherShares, and nothing of it is read.
 func CheckSharesBytes(rec SealRecord, raw []byte) (escrow.Shares, error) {
 	c := rec.Custody
 	if c == nil {
 		return escrow.Shares{}, fmt.Errorf("sentinel: generation %d's key is escrowed to one authority, not held in shares", rec.Generation)
+	}
+	if got := SharesDigest(raw); got != c.SharesSHA256 {
+		return escrow.Shares{}, fmt.Errorf("%w: what is given as %s is %.12s, and the record of generation %d names %.12s", ErrOtherShares, c.Shares, got, rec.Generation, c.SharesSHA256)
 	}
 	doc, err := escrow.ParseShares(raw)
 	if err != nil {

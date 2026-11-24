@@ -75,12 +75,21 @@ GOES_ON=no; case "${VG_MODE:-quorum}" in quorum|follows) GOES_ON=yes ;; esac
 STEPS_3=320
 # The run where a custodian follows the others (vg-mode=follows; ADR 0042,
 # decision 11, step 9e): no custodian is lost with the primary. Custodian
-# SPOILED's share of the newest generation is spoiled in its copy of the
-# outbox, so that it releases nothing: the two others give the key, and it
-# follows them. Its share of what the standby's sentinel sealed first went
-# to a key it has destroyed; it says so in its word, and that sentinel
-# seals the state anew, by the words of all three.
-SPOILED=2
+# KEYLESS has lost the key its share of the newest generation was dealt to
+# — the file is gone from its keys —, so that it releases nothing: the two
+# others give the key, and it follows them. Its share of what the standby's
+# sentinel sealed first went to a key it has destroyed; it says so in its
+# word, and that sentinel seals the state anew, by the words of all three.
+#
+# Custodian MENDED, one of the two that give the key, has its share of the
+# newest generation spoiled in its copy of the outbox: the envelope of
+# another custodian's share stands in the place of its own, which whoever
+# carries a copy can do. The seal record names its shares file by digest
+# (ADR 0042, decision 1), so that file is another than the sentinel's: the
+# custodian finds no fault by it, takes the file the record names from the
+# standby, and gives its share.
+KEYLESS=2
+MENDED=3
 
 # The question the model is asked on the primary and, from the restored
 # genome, on the standby (closed-turn/lib.sh): the same generation gives

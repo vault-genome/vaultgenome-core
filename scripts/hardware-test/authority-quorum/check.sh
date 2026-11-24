@@ -38,16 +38,21 @@
 #           its key and its chip's report, the two custodians each refuse;
 #           the standby steps back, and the last generation sealed on the
 #           arming the policy names comes back
-#   follows the primary lost and no custodian with it, and one custodian
-#           whose share of the newest generation was spoiled in its copy:
-#           it decides, finds that its share does not open, says so and
-#           releases nothing; the two others give the key and the standby
-#           goes on. The third follows them — by the record with which the
-#           standby's sentinel continues the chain, and their two words
-#           beside its shares — and records the chain once. Its share of
-#           that generation went to a key it has destroyed: it says so,
-#           the standby's sentinel seals the state anew, and all three
-#           hold their shares of that
+#   follows the primary lost and no custodian with it. One custodian has
+#           lost the key its share of the newest generation was dealt to:
+#           it decides, finds its share dealt to a key it has no record
+#           of, says so and releases nothing. Another has that share
+#           spoiled in its copy of the outbox: the file is another than
+#           the one the record of the sentinel names by its digest, so it
+#           finds no fault, takes the file the record names from the
+#           standby, and gives its share. It and the third give the key,
+#           and the standby goes on; its training waits for the word of
+#           the first that it was refused. The first follows them — by
+#           the record with which the standby's sentinel continues the
+#           chain, and their two words beside its shares — and records
+#           the chain once. Its share of that generation went to a key it
+#           has destroyed: it says so, the standby's sentinel seals the
+#           state anew, and all three hold their shares of that
 #   preflight  the layout of three clouds before anything else of a run
 #           stands: the three custodians alone, each as far as its keys on
 #           its own chip — the two outside the cloud of the run's store
@@ -117,8 +122,8 @@ LEFT=""; for i in 1 2 3; do case " $LOST " in *" $i "*) ;; *) LEFT="$LEFT $i" ;;
 LEFT="${LEFT# }"; LEFT_LIST="$(echo "$LEFT" | tr ' ' ',')"; LAST_LEFT="${LEFT##* }"
 # Who gave the key: the custodians that were left — but for the one that
 # released nothing and followed the others, in the run that is of that.
-FOLLOWER=""; GAVE="$LEFT"
-[ "$MODE" != follows ] || { FOLLOWER=2; GAVE="1 3"; }
+FOLLOWER=""; MENDED=""; GAVE="$LEFT"
+[ "$MODE" != follows ] || { FOLLOWER=2; MENDED=3; GAVE="1 3"; }
 GAVE_LIST="$(echo "$GAVE" | tr ' ' ',')"
 GATE="$(j "$O/failover.json" 'd.get("require_gate") or "none"')"
 KIND="$(j "$O/failover.json" 'd["standby"]["kind"]')"
@@ -237,9 +242,9 @@ if [ "$MODE" = preflight ]; then
   if [ "$fail" = 0 ]; then log "RESULT: PASS ($MODE)"; exit 0; else log "RESULT: FAIL ($MODE)"; exit 1; fi
 fi
 
-for i in 1 2 3; do grep -E '^(first word|to be lost|sagvd failover|at the end|escrow key of the policy|report:|trimmed|away at|its copy of the outbox stops here|back at|the sentinel.s last word in this custodian|alone at|killed at|started again at)' "$(C "$i")/steps.txt" 2>/dev/null | sed "s/^/   custodian $i  /" || true; done
+for i in 1 2 3; do grep -E '^(first word|to be lost|sagvd failover|at the end|escrow key of the policy|report:|trimmed|away at|its copy of the outbox stops here|back at|the sentinel.s last word in this custodian|alone at|killed at|started again at|key gone at|spoiled at|refused at)' "$(C "$i")/steps.txt" 2>/dev/null | sed "s/^/   custodian $i  /" || true; done
 grep -E '^(generation [0-9]|answer from|sentinel running|armed|sentinel killed|sentinel started again|sentinel stopped)' "$P/steps.txt" 2>/dev/null | sed 's/^/   primary      /' || true
-grep -E '^(restore|custody|receipt|restored|answer from|entries|behind|with one custodian|the path|with the path closed|the sentinel.s last word in this machine)' "$B/steps.txt" 2>/dev/null | sed 's/^/   standby      /' || true
+grep -E '^(restore|custody|receipt|restored|answer from|entries|behind|with one custodian|the path|with the path closed|the sentinel.s last word in this machine|training let go at)' "$B/steps.txt" 2>/dev/null | sed 's/^/   standby      /' || true
 
 # shellcheck disable=SC2015  # ok and bad cannot fail, so `check && ok … || bad …` is if-then-else here
 {
@@ -342,7 +347,8 @@ for i in 1 2 3; do
   esac
   if [ "$i" = "$FOLLOWER" ]; then
     # Its faults are its own to say, and are looked at below: the share
-    # that did not open, and the share dealt to a key it had destroyed.
+    # dealt to a key that was gone from its keys, and the share dealt to a
+    # key it had destroyed.
     holds "$(C "$i")/audit-verify.json" 'd["ok"] is True' && said "$i" 'k.count("KEY_SHARE_HELD") == 4 and k.count("CUSTODY_FAULT") == 2' \
       && ok "the audit log of custodian $i verifies offline; on it: three shares of generations of the primary held and one of the standby, and two faults" || bad "the audit log of custodian $i does not verify, or does not hold 4 shares and 2 faults"
     continue
@@ -869,9 +875,10 @@ pol = load("operator/failover.json")
 after = ((pol.get("custody") or {}).get("lost_seconds") or 300) * 1000
 named = dict((m.get("index"), m.get("signing_key_id")) for m in (pol.get("custody") or {}).get("custodians") or [])
 # Who was not there at some time of this run, by the run itself: lost with
-# the primary; away, and back; killed, and started again.
-away = {"alone": [2], "word": [2, 3]}.get(MODE, [])
-again = {"alone": [2, 3], "word": [2, 3], "rearmed": left}.get(MODE, [])
+# the primary; away, and back; killed, and started again; stopped for the
+# key it loses, and started again once the primary is lost.
+away = {"alone": [2], "word": [2, 3], "follows": [2]}.get(MODE, [])
+again = {"alone": [2, 3], "word": [2, 3], "rearmed": left, "follows": [2]}.get(MODE, [])
 down = set(lost) | set(away) | set(again)
 goes = MODE in ("quorum", "follows")
 for i in (1, 2, 3):
@@ -984,10 +991,10 @@ fi
 if [ "$MODE" = follows ]; then
   # No apostrophe in the program below: it is read inside a command
   # substitution, and bash 3.2 counts them there.
-  log "== a custodian that released nothing follows the others: its share spoiled, the key given by two, the chain taken on their words, the state sealed anew for it"
-  VERDICTS="$(python3 - "$EVIDENCE" "$FOLLOWER" "$GAVE" "$LAST" <<'PY'
+  log "== a custodian that released nothing follows the others: the key of its share gone, the key given by two — one of them from a copy it mended from the standby —, the chain taken on their words, the state sealed anew for it"
+  VERDICTS="$(python3 - "$EVIDENCE" "$FOLLOWER" "$GAVE" "$LAST" "$MENDED" <<'PY'
 import base64, calendar, hashlib, json, os, re, sys, time
-E, F, gave, LAST = sys.argv[1], int(sys.argv[2]), [int(x) for x in sys.argv[3].split()], int(sys.argv[4])
+E, F, gave, LAST, M = sys.argv[1], int(sys.argv[2]), [int(x) for x in sys.argv[3].split()], int(sys.argv[4]), int(sys.argv[5])
 NEXT, ANEW = LAST + 1, LAST + 2
 def raw(p):
     try:
@@ -1019,34 +1026,62 @@ def said(lines, what):  # what a daemon said in its log, each time, as the JSON 
 names = ", ".join(map(str, gave))
 c = "custodian-%d/" % F
 tag = load(c + "identity.json").get("key_escrow_tag", "")
+g2 = load("primary/generation-%d.seal.json" % LAST)
+def logged(c):  # the audit log of a custodian, without what it heard of the others: that is looked at by itself
+    out = []
+    for l in text(c + "audit-events.jsonl").splitlines():
+        if l.strip():
+            try:
+                out.append(json.loads(l))
+            except ValueError:
+                pass
+    return [e for e in out if e.get("kind") not in ("CUSTODIAN_LOST", "CUSTODIAN_HEARD")]
+def sha(b):
+    return hashlib.sha256(b).hexdigest() if b else ""
 
-# Its share, as it was dealt and as it stood in its copy from then on.
-dealt, spoiled = load(c + "shares-2-as-dealt.json"), load(c + "shares-2-as-spoiled.json")
+# The key its share of that generation was dealt to, gone from its keys.
+tag2 = (((g2.get("custody") or {}).get("custodians") or [{}, {}, {}])[F - 1]).get("escrow_key", "")
+before, after = text(c + "share-keys-before.txt").split(), text(c + "share-keys-after.txt").split()
+gone = sorted(set(before) - set(after))
+taken = re.search(r"^key gone at \S+ \(exit=0\): (key-\d+\.json), the key (\S+) that ", text(c + "steps.txt"), re.M)
+say(bool(tag2) and tag2 != tag and len(gone) == 1 and not set(after) - set(before) and bool(taken) and taken.group(1) == gone[0] and taken.group(2) == tag2,
+    "before the primary was lost one file went from the keys of custodian %d: that of the key its share of generation %d was dealt to, as the record of the sentinel names it; nothing else of its keys was changed" % (F, LAST),
+    "the keys of custodian %d did not lose the one file of the key its share of generation %d was dealt to" % (F, LAST))
+
+# The custodian whose share was spoiled in its copy: as it was dealt, as
+# it stood in its copy from then on, and what its copy held at the end.
+cm = "custodian-%d/" % M
+dealt, spoiled = load(cm + "shares-2-as-dealt.json"), load(cm + "shares-2-as-spoiled.json")
 ds, ss = dealt.get("shares") or [], spoiled.get("shares") or []
-same_but = len(ds) == 3 and len(ss) == 3 and all(ds[n] == ss[n] for n in range(3) if n != F - 1) and {k: v for k, v in dealt.items() if k != "shares"} == {k: v for k, v in spoiled.items() if k != "shares"}
-swapped = same_but and ss[F - 1].get("ciphertext") != ds[F - 1].get("ciphertext") and ss[F - 1].get("ciphertext") in [ds[n].get("ciphertext") for n in range(3) if n != F - 1] \
-    and {k: v for k, v in ss[F - 1].items() if k != "ciphertext"} == {k: v for k, v in ds[F - 1].items() if k != "ciphertext"}
-say(swapped and bool(re.search(r"^spoiled at \S+ \(exit=0\): ", text(c + "steps.txt"), re.M)),
-    "in the copy custodian %d keeps of the outbox, the envelope of its share of generation %d was put out by that of another share before the primary was lost; nothing else of the shares was changed" % (F, LAST),
-    "the shares of generation %d in the copy of custodian %d were not spoiled in its own envelope alone" % (LAST, F))
+same_but = len(ds) == 3 and len(ss) == 3 and all(ds[n] == ss[n] for n in range(3) if n != M - 1) and {k: v for k, v in dealt.items() if k != "shares"} == {k: v for k, v in spoiled.items() if k != "shares"}
+swapped = same_but and ss[M - 1].get("ciphertext") != ds[M - 1].get("ciphertext") and ss[M - 1].get("ciphertext") in [ds[n].get("ciphertext") for n in range(3) if n != M - 1] \
+    and {k: v for k, v in ss[M - 1].items() if k != "ciphertext"} == {k: v for k, v in ds[M - 1].items() if k != "ciphertext"}
+say(swapped and bool(re.search(r"^spoiled at \S+ \(exit=0\): ", text(cm + "steps.txt"), re.M)),
+    "in the copy custodian %d keeps of the outbox, the envelope of its share of generation %d was put out by that of another share before the primary was lost; nothing else of the shares was changed" % (M, LAST),
+    "the shares of generation %d in the copy of custodian %d were not spoiled in its own envelope alone" % (LAST, M))
+named = (g2.get("custody") or {}).get("shares_sha256", "")
+say(len(named) == 64 and sha(raw(cm + "shares-2-as-dealt.json")) == named and sha(raw(cm + "shares-2-as-spoiled.json")) != named and sha(raw(cm + "shares-2-at-the-end.json")) == named,
+    "the record of the sentinel names the shares of generation %d by their digest: the file as it was dealt is that file, the file with the other envelope is not, and at the end the copy of custodian %d holds the file the record names" % (LAST, M),
+    "the copy of custodian %d does not hold, at the end, the shares file that the record of generation %d names by its digest" % (M, LAST))
+ms = logged(cm)
+mk = [e.get("kind") for e in ms]
+mended = said(text(cm + "failover.log").splitlines(), "held another shares file than the one its record names; the one it names came from the standby")
+say(len(mended) == 1 and mended[0].get("named_sha256") == named and mended[0].get("held_sha256") == sha(raw(cm + "shares-2-as-spoiled.json"))
+    and not [e for e in ms if e.get("kind") == "CUSTODY_FAULT" and (e.get("payload") or {}).get("generation") == LAST]
+    and mk.count("KEY_RELEASE_AUTHORIZED") == 1 and "KEY_RELEASE_DENIED" not in mk and "CROSS_CLOUD_RESTORE_COMPLETED" in mk,
+    "custodian %d found no fault by a file its record does not name: its log says, once, that its copy held another shares file and that the one the record names came from the standby, by both digests; it released its share and saw the restore confirmed" % M,
+    "custodian %d did not mend its copy from the standby and release its share with no fault of generation %d on its record" % (M, LAST))
 
-# What it did at the failover, by its own log.
-es = []
-for l in text(c + "audit-events.jsonl").splitlines():
-    if l.strip():
-        try:
-            es.append(json.loads(l))
-        except ValueError:
-            pass
-es = [e for e in es if e.get("kind") not in ("CUSTODIAN_LOST", "CUSTODIAN_HEARD")]  # what it heard of the others: looked at by itself
+# What the custodian that lost its key did at the failover, by its own log.
+es = logged(c)
 k = [e.get("kind") for e in es]
 def of(kind):
     return [(n, e.get("payload") or {}) for n, e in enumerate(es) if e.get("kind") == kind]
 decided, faults, denied, closed, chain = of("FAILOVER_DECIDED"), of("CUSTODY_FAULT"), of("KEY_RELEASE_DENIED"), of("FAILOVER_NOT_COMPLETED"), of("CHAIN_CONTINUED")
-g2 = load("primary/generation-%d.seal.json" % LAST)
 fault2 = [(n, p) for n, p in faults if p.get("generation") == LAST and p.get("key_id") == g2.get("key_id")]
-say(len(decided) == 1 and len(fault2) == 1 and fault2[0][0] > decided[0][0] and "open share %d of %s" % (F, g2.get("key_id")) in fault2[0][1].get("reason", ""),
-    "custodian %d decided by itself, as the others did; it found that its share of generation %d does not open, and put that on its record" % (F, LAST),
+say(len(decided) == 1 and len(fault2) == 1 and fault2[0][0] > decided[0][0]
+    and "share %d of %s is dealt to the key %s, which this custodian has no record of" % (F, g2.get("key_id"), tag2) in fault2[0][1].get("reason", ""),
+    "custodian %d decided by itself, as the others did; it found that its share of generation %d is dealt to a key it has no record of, and put that on its record" % (F, LAST),
     "the log of custodian %d does not hold one decision and, after it, the fault of its share of generation %d" % (F, LAST))
 say(len(denied) == 1 and len(decided) == 1 and denied[0][1].get("decision_id") == decided[0][1].get("decision_id") and denied[0][1].get("stage") == "custody" and denied[0][0] > (fault2[0][0] if fault2 else 10 ** 9)
     and "KEY_RELEASE_AUTHORIZED" not in k and "CROSS_CLOUD_RESTORE_COMPLETED" not in k,
@@ -1056,6 +1091,14 @@ lines = text(c + "failover.log").splitlines()
 say(len(said(lines, "share does not check")) >= 1 and len(said(lines, "no share released: this custodian refused the generation, and told the standby")) >= 1,
     "its log says so, in words: its share does not check; it refused the generation, and told the standby",
     "the log of custodian %d does not say that its share does not check and that it told the standby" % F)
+# The order of the run: what custodian F follows is made after it was
+# refused. It tells the run so, and the standby lets training go on that
+# word; before that there is no chain to follow.
+told = re.search(r"^refused at \S+, by its own log: ", text(c + "steps.txt"), re.M)
+let = re.search(r"^training let go at (\S+): custodian %d had decided by itself and been refused, by its own log, at " % F, text("standby/steps.txt"), re.M)
+say(bool(told) and bool(let),
+    "the run ordered it so: custodian %d told the run that it had decided by itself and been refused, and training on the standby, which the chain it follows begins with, was let go on that word at %s" % (F, let.group(1) if let else ""),
+    "the record does not show that training on the standby waited for the word of custodian %d that it was refused" % F)
 
 # The two others gave the key, and the standby went on: what custodian F followed.
 g3, sh3 = load("standby/generation-%d.seal.json" % NEXT), load("standby/generation-%d.shares.json" % NEXT)

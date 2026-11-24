@@ -68,18 +68,29 @@
 # once it has read the word.
 #
 # vg-mode=follows (ADR 0042, decision 11, step 9e): no custodian is lost
-# with the primary. Custodian SPOILED (lib.sh) has its share of generation
-# 2 spoiled in its copy of the outbox once it is told (handoff/spoil) — the
-# envelope of another custodian's share stands in the place of its own —
-# and the replication does not bring the good one back. When the primary
-# is lost it decides as the others do, finds that its share does not open,
-# says so on its record and to the standby, and releases nothing. The two
-# others give the key. It then follows them: by the record with which the
-# standby's sentinel continues the chain and their two words beside its
-# shares. It records the chain and gives the standby's sentinel its word.
-# Its share of that first generation went to its escrow key of the policy,
-# which it has destroyed: it says so in its word, the sentinel seals the
-# state anew, and it holds its share of that.
+# with the primary. Custodian KEYLESS (lib.sh) loses the key its share of
+# generation 2 was dealt to once it is told (handoff/before-the-loss): its
+# sagvd failover is stopped and the key's file is moved out of its keys —
+# as a disk that lost a file leaves it —, and sagvd failover is started
+# again once the primary is lost. It decides as the others do, finds that its
+# share is dealt to a key it has no record of, says so on its record and
+# to the standby, and releases nothing; it tells the run so
+# (progress/custodian-N-refused), and training on the standby waits for
+# that word (standby.sh). The two others give the key. It
+# then follows them: by the record with which the standby's sentinel
+# continues the chain and their two words beside its shares. It records
+# the chain and gives the standby's sentinel its word. Its share of that
+# first generation went to its escrow key of the policy, which it has
+# destroyed: it says so in its word, the sentinel seals the state anew,
+# and it holds its share of that.
+#
+# In the same run custodian MENDED (lib.sh), told at the same moment, has
+# its share of generation 2 spoiled in its copy of the outbox — the
+# envelope of another custodian's share stands in the place of its own —,
+# and the replication does not bring the one that was dealt back. The seal
+# record names its shares file by digest, so the file is another than the
+# sentinel's: at the failover this custodian finds no fault by it, takes
+# the file the record names from the standby, and gives its share.
 #
 # vg-mode=rearmed (ADR 0043; ADR 0042, step 9g): the primary's sentinel is
 # stopped, armed again with no policy, and speaks on. A custodian that is
@@ -395,15 +406,20 @@ HEARS=no; HOLDS=no
 # The run of the sentinel armed again: whether this custodian has been
 # killed and started again.
 AGAIN=no
-# The run where a custodian follows the others: whether this custodian's
-# share has been spoiled; and how many shares a custodian holds once it has
-# gone on — the three of the primary's generations and that of the
-# standby's first, or, in that run, of the standby's first and of the same
-# state sealed anew for the two that gave the key, and of the state sealed
-# anew alone for the one that followed.
+# The run where a custodian follows the others: whether this custodian has
+# done what it does before the loss — its key gone, or its share spoiled in
+# its copy —; and how many shares a custodian holds once it has gone on —
+# the three of the primary's generations and that of the standby's first,
+# or, in that run, of the standby's first and of the same state sealed anew
+# for the two that gave the key, and of the state sealed anew alone for the
+# one that followed.
+KEY_GONE=no
 SPOILT=no
+# In that run, whether the custodian whose key is gone has told the run
+# that it decided by itself and was refused.
+REFUSED=no
 HELD_ON=4
-if [ "$VG_MODE" = follows ] && [ "$VG_INDEX" != "$SPOILED" ]; then HELD_ON=5; fi
+if [ "$VG_MODE" = follows ] && [ "$VG_INDEX" != "$KEYLESS" ]; then HELD_ON=5; fi
 # kept_out: the last heartbeat of each sentinel that sagvd failover counted,
 # as it keeps them beside its audit log, into this machine's record.
 kept_out() { rm -rf "$OUT/last-word"; cp -R "$VG_H/xcc-audit.db.last-word" "$OUT/last-word" 2>/dev/null || true; }
@@ -451,6 +467,21 @@ for _ in $(seq 1 36000); do
       start_failover
       note "back at $(date -u +%H:%M:%SZ): sagvd failover started again"
       put_str "progress/$LEG-back" "back"
+    fi
+    sleep "$CYCLE"; continue
+  fi
+  if [ "$KEY_GONE" = waiting ]; then
+    # Stopped, its key gone: nothing runs here until the primary is lost.
+    # The primary says so as its power goes (handoff/lost).
+    if get handoff/lost "$VG_H/lost"; then
+      # A run may have it come back later than at once (VG_BACK_AFTER,
+      # seconds): the dry run's way to a custodian that is slow to start
+      # and that the two others hold lost meanwhile, as a server may be.
+      sleep "${VG_BACK_AFTER:-0}"
+      start_failover
+      KEY_GONE=yes
+      note "started again at $(date -u +%H:%M:%SZ): the primary is lost, and sagvd failover reads its keys without the one that is gone"
+      put_str "progress/$LEG-started-again" "started again without the key of its share of generation 2"
     fi
     sleep "$CYCLE"; continue
   fi
@@ -534,10 +565,56 @@ for _ in $(seq 1 36000); do
       put_str "progress/$LEG-unread" "$UNREAD time(s), the last at $(date -u +%H:%M:%SZ)"
     fi
   fi
-  if [ "$VG_MODE" = follows ] && [ "$VG_INDEX" = "$SPOILED" ] && [ "$SPOILT" = no ] && get handoff/spoil "$VG_H/spoil"; then
-    # Its share of the newest generation no longer opens, and the
-    # replication does not bring the good one back: what whoever can write
-    # to this custodian's copy of the outbox could do.
+  if [ "$VG_MODE" = follows ] && [ "$VG_INDEX" = "$KEYLESS" ] && [ "$KEY_GONE" = yes ] && [ "$REFUSED" = no ]; then
+    # Its own log says that it decided and that its release was refused:
+    # the run is told, and training on the standby goes on from there
+    # (standby.sh) — what this custodian then follows, it follows with a
+    # decision of its own to close.
+    R="$(said_in_log 'no share released: this custodian refused the generation, and told the standby')"
+    if [ "${R:-0}" -ge 1 ]; then
+      REFUSED=yes
+      note "refused at $(date -u +%H:%M:%SZ), by its own log: it decided by itself, and released nothing"
+      put_str "progress/$LEG-refused" "had decided by itself and been refused, by its own log, at $(date -u +%H:%M:%SZ)"
+    fi
+  fi
+  if [ "$VG_MODE" = follows ] && [ "$VG_INDEX" = "$KEYLESS" ] && [ "$KEY_GONE" = no ] && get handoff/before-the-loss "$VG_H/before-the-loss"; then
+    # The key its share of the newest generation was dealt to goes from
+    # this machine: its file is moved out of the directory of its keys, as
+    # a disk that lost a file leaves it. sagvd failover reads its keys when
+    # it starts, so it is stopped first; it is started again once the
+    # primary is lost: what has become of its share it finds at the
+    # failover.
+    TAG="$(json "$COPY/gen-000002.seal.json" "d['custody']['custodians'][$VG_INDEX - 1]['escrow_key']" 2>/dev/null)"
+    ls "$VG_H/share-keys" > "$OUT/share-keys-before.txt" 2>&1
+    FILE="$(python3 - "$VG_H/share-keys" "$TAG" <<'PY'
+import json, os, sys
+d, tag = sys.argv[1], sys.argv[2]
+for name in sorted(os.listdir(d)):
+    if not (name.startswith("key-") and name.endswith(".json")) or name.endswith(".destroyed.json"):
+        continue
+    try:
+        if tag and json.load(open(os.path.join(d, name))).get("escrow_key") == tag:
+            print(name)
+            break
+    except ValueError:
+        pass
+PY
+)"
+    kill -TERM "$FAILOVER" 2>/dev/null; wait "$FAILOVER" 2>/dev/null; LEFT_WITH=$?
+    GONE=1
+    if [ -n "$FILE" ]; then
+      mkdir -p "$VG_H/key-gone" && mv "$VG_H/share-keys/$FILE" "$VG_H/key-gone/$FILE"; GONE=$?
+    fi
+    ls "$VG_H/share-keys" > "$OUT/share-keys-after.txt" 2>&1
+    KEY_GONE=waiting
+    note "key gone at $(date -u +%H:%M:%SZ) (exit=$GONE): ${FILE:-no file}, the key ${TAG:-unnamed} that this custodian's share of generation 2 was dealt to, is moved out of its keys; sagvd failover was stopped for it (exit=$LEFT_WITH), and is started again once the primary is lost"
+    put_str "progress/$LEG-ready" "the key of its share of generation 2 is gone from its keys"
+    sleep "$CYCLE"; continue
+  fi
+  if [ "$VG_MODE" = follows ] && [ "$VG_INDEX" = "$MENDED" ] && [ "$SPOILT" = no ] && get handoff/before-the-loss "$VG_H/before-the-loss"; then
+    # Its share of the newest generation no longer opens in its copy, and
+    # the replication does not bring the good one back: what whoever can
+    # write to this custodian's copy of the outbox could do.
     echo '^gen-000002\.genome\.shares$' > "$VG_H/leave-out"
     sleep "$CYCLE"; sleep "$CYCLE"
     cp "$COPY/gen-000002.genome.shares" "$OUT/shares-2-as-dealt.json" 2>/dev/null
@@ -556,7 +633,7 @@ PY
     cp "$COPY/gen-000002.genome.shares" "$OUT/shares-2-as-spoiled.json" 2>/dev/null
     SPOILT=yes
     note "spoiled at $(date -u +%H:%M:%SZ) (exit=$SPOILING): in this custodian's copy of the outbox the envelope of its share of generation 2 is another custodian's; the replication does not bring the one that was dealt back"
-    put_str "progress/$LEG-spoiled" "its share of generation 2 no longer opens"
+    put_str "progress/$LEG-ready" "in its copy, its share of generation 2 no longer opens"
   fi
   if [ "$VG_MODE" = rearmed ] && [ "$AGAIN" = no ] && get handoff/start-again "$VG_H/start-again" && ! is_lost_with_the_primary; then
     # Killed and started again — when what stands in this custodian's copy
@@ -648,6 +725,11 @@ ls "$VG_H/share-keys" > "$OUT/share-keys.txt" 2>&1 || true
 "$VG_BIN/sagvd" identity -config "$VG_H/sagvd.json" > "$OUT/identity-after.json" 2> "$OUT/identity-after.err" || true
 note "escrow key of the policy after the run: $(json "$OUT/identity-after.json" 'd.get("key_escrow_storage")' 2>/dev/null)"
 ls "$COPY" > "$OUT/copy.txt" 2>&1 || true
+if [ "$VG_MODE" = follows ] && [ "$VG_INDEX" = "$MENDED" ]; then
+  # The shares of generation 2 in this custodian's copy at the end: the
+  # file the sentinel's record names, taken from the standby.
+  cp "$COPY/gen-000002.genome.shares" "$OUT/shares-2-at-the-end.json" 2>/dev/null || true
+fi
 if [ "$VG_MODE" = word ]; then
   # The sentinel's last word in this custodian's own copy, at the end.
   cp "$COPY/heartbeat.json" "$OUT/heartbeat-own.json" 2>/dev/null || true

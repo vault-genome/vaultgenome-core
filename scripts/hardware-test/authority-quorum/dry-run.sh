@@ -32,10 +32,12 @@
 #                         the sentinel's last word that they kept: they refuse what
 #                         it seals from then on, the standby steps back, and the
 #                         generation before comes back
-#   dry-run.sh follows    all three custodians alive, and one of them with its share
-#                         of the newest generation spoiled: the two others give the
-#                         key and the standby goes on; the third follows them, and
-#                         holds its share of the state the standby then seals anew
+#   dry-run.sh follows    all three custodians alive; one has lost the key its share
+#                         of the newest generation was dealt to, and another has that
+#                         share spoiled in its copy: the second mends its copy from
+#                         the standby and gives the key with the third, the standby
+#                         goes on; the first follows them, and holds its share of the
+#                         state the standby then seals anew
 #   dry-run.sh word       custodians 2 and 3 are away while generation 2 is sealed and
 #                         come back with copies that end at generation 1; the path to
 #                         the standby does not carry the sentinel's later word for a
@@ -55,6 +57,14 @@
 #                         far as its own keys
 #
 #   VG_KEEP=1   leave the run's directory for a look, also when it passes
+#   VG_BACK_AFTER=<seconds>
+#               with follows: the custodian whose key is gone is started
+#               again that long after the primary is lost. With more than
+#               the policy's time to hold a custodian lost — twelve seconds
+#               here — the two others hold it lost and then hear it again,
+#               as they may of a server that is slow to start; training on
+#               the standby waits for its word all the same, and the run
+#               shows the same order
 set -euo pipefail
 MODE="${1:-quorum}"
 case "$MODE" in quorum|alone|behind|quarantine|restart|rearmed|word|follows|preflight) ;; *) echo "mode must be quorum, alone, behind, quarantine, restart, rearmed, word, follows or preflight; got $MODE"; exit 2 ;; esac
@@ -179,8 +189,10 @@ for f in operator.pem stop.json; do put "$OP/$f" "handoff/operator/$f"; done
 for f in server.crt server.key ca.crt xcc_token client.crt client.key; do put "$OP/transport/$f" "handoff/operator/transport/$f"; done
 LOST_WITH=1; LEFT="2 3"
 # In the run where a custodian follows the others no custodian is lost,
-# and the share of one — SPOILED, as lib.sh has it — is spoiled in its copy.
-SPOILED=2
+# one — KEYLESS, as lib.sh has it — has lost the key of its share, and
+# another — MENDED — has its share spoiled in its copy.
+KEYLESS=2
+MENDED=3
 [ "$MODE" != follows ] || { LOST_WITH=""; LEFT="1 2 3"; }
 # How long a custodian's decision is open (run.sh): thirty seconds here in
 # the run with one custodian alone, the policy's own fifteen minutes else.
@@ -340,12 +352,13 @@ for i in 1 2 3; do log "   custodian $i: $(cat "$SHARE/progress/custodian-$i.txt
 case "$MODE" in
 restart) log "== 6. the primary's sentinel is killed, its tripwire touched while it is down, and started again; custodian(s) $LOST_WITH lost at that moment" ;;
 rearmed) log "== 6. the primary's sentinel is stopped, its tripwire touched and armed again without a policy, and started again; custodian(s) $LOST_WITH lost at that moment" ;;
-follows) log "== 6. custodian $SPOILED's share of generation 2 is spoiled in its copy of the outbox; then the primary is lost, and no custodian with it" ;;
+follows) log "== 6. custodian $KEYLESS loses the key its share of generation 2 was dealt to, and custodian $MENDED's share of it is spoiled in its copy of the outbox; then the primary is lost, and no custodian with it" ;;
 *) log "== 6. the primary is lost, and with it custodian(s) $LOST_WITH — at the same moment" ;;
 esac
 if [ "$MODE" = follows ]; then
-  say handoff/spoil now
-  wait_obj "progress/custodian-$SPOILED-spoiled" 30 "custodian $SPOILED's share to be spoiled in its copy"
+  say handoff/before-the-loss now
+  wait_obj "progress/custodian-$KEYLESS-ready" 60 "custodian $KEYLESS to have lost the key of its share"
+  wait_obj "progress/custodian-$MENDED-ready" 60 "custodian $MENDED's share to be spoiled in its copy"
 fi
 if [ "$MODE" = alone ]; then
   log "   before that custodian 2 goes away: its sagvd failover is stopped"
@@ -376,7 +389,7 @@ for i in $LOST_WITH; do wait_obj "out/custodian-$i/LOST" 30 "custodian $i's reco
 log "== 7. what the custodians that are left do, each by itself"
 if [ "$MODE" = quorum ] || [ "$MODE" = follows ]; then
   if [ "$MODE" = follows ]; then
-    log "   custodians 1 and 3 give the key; custodian $SPOILED, whose share does not open, releases nothing — and follows them once the standby has gone on: each records the chain, and holds its share of the state the standby's sentinel then seals anew"
+    log "   custodians 1 and $MENDED give the key — $MENDED once it has taken the shares its record names from the standby; custodian $KEYLESS, whose share is dealt to a key it no longer has, releases nothing — and follows them once the standby has gone on: each records the chain, and holds its share of the state the standby's sentinel then seals anew"
   else
     log "   and after the restore: the standby goes on by itself, and each custodian records the chain it continues"
   fi

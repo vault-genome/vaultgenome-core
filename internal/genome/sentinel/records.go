@@ -143,9 +143,16 @@ type Custody struct {
 	Threshold int    `json:"threshold"`
 	// Commitments are the commitments of the sharing (keyshare.Commitments).
 	Commitments keyshare.Commitments `json:"commitments"`
-	// Shares is the outbox file of the custodians' shares.
-	Shares     string      `json:"shares"`
-	Custodians []Custodian `json:"custodians"`
+	// Shares is the outbox file of the custodians' shares, and SharesSHA256
+	// the SHA-256 of that file as the sentinel wrote it, in hex. Whoever
+	// holds a copy has that file or has not what the sentinel dealt
+	// (ErrOtherShares): another hand can put an envelope in the place of
+	// one of the sentinel's — to the same key, which is public —, and a
+	// share that then does not open is no dealing of the sentinel's, and
+	// nothing to hold against it.
+	Shares       string      `json:"shares"`
+	SharesSHA256 string      `json:"shares_sha256"`
+	Custodians   []Custodian `json:"custodians"`
 	// InForce names the set of custodians the shares are dealt to: the
 	// re-dealing by which that set came to be in force, by its ID — the last
 	// of the lineage the sentinel kept when it dealt them (LineageFile) —,
@@ -179,13 +186,14 @@ type Custodian struct {
 }
 
 // CustodyOf is the custody a seal record states for a key dealt as doc,
-// whose shares stand in the outbox file named, to the set of custodians in
-// force by the re-dealing named (none: the policy's own) — machines are the
-// signing key IDs of that set's machines, in the order of their places —,
-// under the operator's policy of that serial and digest. A place machines
-// names no machine of is left unnamed, and the record is refused.
-func CustodyOf(doc escrow.Shares, file, inForce string, machines []string, policySerial uint64, policySHA256 string) *Custody {
-	c := &Custody{Scheme: doc.Scheme, Threshold: doc.Threshold, Commitments: doc.Commitments, Shares: file,
+// whose shares stand in the outbox file named — written is that file, byte
+// for byte —, to the set of custodians in force by the re-dealing named
+// (none: the policy's own) — machines are the signing key IDs of that
+// set's machines, in the order of their places —, under the operator's
+// policy of that serial and digest. A place machines names no machine of
+// is left unnamed, and the record is refused.
+func CustodyOf(doc escrow.Shares, file string, written []byte, inForce string, machines []string, policySerial uint64, policySHA256 string) *Custody {
+	c := &Custody{Scheme: doc.Scheme, Threshold: doc.Threshold, Commitments: doc.Commitments, Shares: file, SharesSHA256: SharesDigest(written),
 		Custodians: make([]Custodian, len(doc.Shares)), InForce: inForce, PolicySerial: policySerial, PolicySHA256: policySHA256}
 	for i, sh := range doc.Shares {
 		c.Custodians[i] = Custodian{Index: sh.Index, EscrowKey: sh.Custodian}
@@ -196,6 +204,13 @@ func CustodyOf(doc escrow.Shares, file, inForce string, machines []string, polic
 	return c
 }
 
+// SharesDigest names a shares file as a seal record names it: the hex
+// SHA-256 of its bytes.
+func SharesDigest(file []byte) string {
+	sum := sha256.Sum256(file)
+	return hex.EncodeToString(sum[:])
+}
+
 func (c *Custody) validate(generation uint64) error {
 	switch {
 	case c.Scheme != keyshare.Scheme:
@@ -204,6 +219,8 @@ func (c *Custody) validate(generation uint64) error {
 		return fmt.Errorf("sentinel: a threshold of %d with %d commitments", c.Threshold, c.Commitments.Threshold())
 	case c.Shares != SharesName(generation):
 		return fmt.Errorf("sentinel: generation %d names the shares file %q", generation, c.Shares)
+	case !hexDigestRE.MatchString(c.SharesSHA256):
+		return fmt.Errorf("sentinel: generation %d names its shares file by no digest of it", generation)
 	case len(c.Custodians) < c.Threshold || len(c.Custodians) > keyshare.MaxShares:
 		return fmt.Errorf("sentinel: %d custodians for a threshold of %d", len(c.Custodians), c.Threshold)
 	case c.InForce != "" && !hexDigestRE.MatchString(c.InForce):

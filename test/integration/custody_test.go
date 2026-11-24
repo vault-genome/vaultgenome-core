@@ -21,6 +21,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 )
 
 // The Continuity Drill under custody, live and local (ADR 0042, steps 6
@@ -1444,19 +1447,22 @@ func TestLiveCustody_UnderAQuarantineTheStandbyStepsBack(t *testing.T) {
 	}
 }
 
-// A custodian whose own share is spoiled names the fault on its record
-// and releases nothing; the other two give the key.
-func TestLiveCustody_ASpoiledShareIsNamedAndTheOthersRestore(t *testing.T) {
-	r := newCustodyRigWith(t, "30s", custodyRigOptions{life: "8s"})
-	r.attacked(t)
-
-	// Custodian two's copy of the outbox: the records and the shares, no
-	// bundle, and in the newest shares its own envelope replaced.
-	spoiled := t.TempDir()
+// copyWithAnotherEnvelope makes a copy of the primary's outbox — the records
+// and the shares, no bundle — in which the envelope of custodian i's share
+// of a generation is another custodian's: a share that does not open under
+// its key. Whoever carries a custodian's copy can leave it so, and the file
+// is then another than the one the sentinel's record names: no dealing of
+// the sentinel's. With asDealt, the record of the generation in the copy is
+// signed again with the sentinel's key and names the file as it stands:
+// what a sentinel that dealt the share wrong would have left.
+func (r *custodyRig) copyWithAnotherEnvelope(t *testing.T, i int, generation uint64, asDealt bool) string {
+	t.Helper()
+	dir := t.TempDir()
 	entries, err := os.ReadDir(r.outbox)
 	if err != nil {
 		t.Fatal(err)
 	}
+	var spoiled []byte
 	for _, e := range entries {
 		if strings.HasSuffix(e.Name(), ".genome") || strings.HasPrefix(e.Name(), ".") {
 			continue
@@ -1465,22 +1471,68 @@ func TestLiveCustody_ASpoiledShareIsNamedAndTheOthersRestore(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if e.Name() == "gen-000001.genome.shares" {
+		if e.Name() == sentinel.SharesName(generation) {
 			var doc map[string]any
 			if err := json.Unmarshal(raw, &doc); err != nil {
 				t.Fatal(err)
 			}
 			shares := doc["shares"].([]any)
-			shares[1].(map[string]any)["ciphertext"] = shares[0].(map[string]any)["ciphertext"]
+			shares[i-1].(map[string]any)["ciphertext"] = shares[i%len(shares)].(map[string]any)["ciphertext"]
 			if raw, err = json.Marshal(doc); err != nil {
 				t.Fatal(err)
 			}
+			spoiled = raw
 		}
-		if err := os.WriteFile(filepath.Join(spoiled, e.Name()), raw, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, e.Name()), raw, 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	r.custodians[1].outbox = spoiled
+	if spoiled == nil {
+		t.Fatalf("the primary's outbox holds no shares of generation %d", generation)
+	}
+	if !asDealt {
+		return dir
+	}
+	seed, err := os.ReadFile(r.seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := crypto.SigningKeyFromSeed(crypto.SuiteEd25519, seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer key.Zeroize()
+	rec, _, err := sentinel.ReadRecord(r.outbox, generation, key.Public())
+	if err != nil || rec.Custody == nil || rec.Attestation != nil {
+		t.Fatalf("the record of generation %d: %v; the rig signs again one that is held in shares, under no chip's report", generation, err)
+	}
+	custody := *rec.Custody
+	custody.SharesSHA256 = sentinel.SharesDigest(spoiled)
+	rec.Custody = &custody
+	signed, err := sentinel.SignRecord(rec, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(signed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, sentinel.RecordName(generation)), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// A custodian whose own share is spoiled names the fault on its record
+// and releases nothing; the other two give the key.
+func TestLiveCustody_ASpoiledShareIsNamedAndTheOthersRestore(t *testing.T) {
+	r := newCustodyRigWith(t, "30s", custodyRigOptions{life: "8s"})
+	r.attacked(t)
+
+	// Custodian two's copy of the outbox: the records and the shares, no
+	// bundle, and in the newest shares its own envelope replaced — as the
+	// sentinel dealt it: the record names the file so.
+	r.custodians[1].outbox = r.copyWithAnotherEnvelope(t, 2, 1, true)
 
 	reports := make([]string, 3)
 	procs := make([]*proc, 3)
@@ -1514,6 +1566,58 @@ func TestLiveCustody_ASpoiledShareIsNamedAndTheOthersRestore(t *testing.T) {
 	}
 	if log := procs[1].log.String(); !strings.Contains(log, "this custodian's share does not check") {
 		t.Fatalf("the fault is not in its log:\n%s", log)
+	}
+}
+
+// A custodian whose copy of the outbox holds another shares file than the
+// one the sentinel's record names — its own envelope put out by another's,
+// as whoever carries the copy can leave it — finds nothing against the
+// sentinel by it (ADR 0042, decision 1): the record names its shares file
+// by its digest, and what is not that file is no dealing of the sentinel's.
+// At the failover the custodian takes the file the record names from the
+// standby and gives its share with the other two. No fault is on its
+// record, it refuses nothing, and its copy holds the file as it was dealt.
+func TestLiveCustody_ACopyWithAnotherSharesFileIsMendedFromTheStandby(t *testing.T) {
+	r := newCustodyRigWith(t, "30s", custodyRigOptions{life: "8s"})
+	r.attacked(t)
+	mended := r.copyWithAnotherEnvelope(t, 2, 1, false)
+	r.custodians[1].outbox = mended
+	name := sentinel.SharesName(1)
+	dealt, err := os.ReadFile(filepath.Join(r.outbox, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if had, err := os.ReadFile(filepath.Join(mended, name)); err != nil || bytes.Equal(had, dealt) {
+		t.Fatalf("custodian 2's copy holds the shares as they were dealt (%v): the rig put another envelope in", err)
+	}
+
+	reports := make([]string, 3)
+	procs := make([]*proc, 3)
+	for i := range procs {
+		reports[i] = filepath.Join(t.TempDir(), fmt.Sprintf("report-%d.json", i+1))
+		procs[i] = r.failover(t, i+1, reports[i], "")
+	}
+	for i := range procs {
+		rep := readCustodianReport(t, procs[i], reports[i])
+		if code := exitCode(procs[i]); code != 0 || rep.Status != "restored" || rep.Custody == nil || len(rep.Custody.Released) == 0 {
+			t.Fatalf("%s: exit %d, %+v\n%s", procs[i].name, code, rep, procs[i].log.String())
+		}
+		if rep.Restore == nil || rep.Restore.Gate == nil || rep.Restore.Gate.Level != "EXACT" {
+			t.Fatalf("%s: restore %+v", procs[i].name, rep.Restore)
+		}
+	}
+	log := procs[1].log.String()
+	if !strings.Contains(log, "this custodian's copy of the outbox held another shares file than the one its record names; the one it names came from the standby") {
+		t.Fatalf("custodian 2 does not say that its copy held another shares file, and that it took the one its record names from the standby:\n%s", log)
+	}
+	if strings.Contains(log, "this custodian's share does not check") || strings.Contains(log, "this custodian could not take its share") {
+		t.Fatalf("custodian 2 found its share wanting by a file its record does not name:\n%s", log)
+	}
+	if kinds := r.custodians[1].kindsOn(t); kinds["CUSTODY_FAULT"] != 0 || kinds["KEY_RELEASE_DENIED"] != 0 || kinds["KEY_RELEASE_AUTHORIZED"] != 1 {
+		t.Fatalf("custodian 2's log: %v\n%s", kinds, log)
+	}
+	if has, err := os.ReadFile(filepath.Join(mended, name)); err != nil || !bytes.Equal(has, dealt) {
+		t.Fatalf("custodian 2's copy does not hold the shares as they were dealt (%v)", err)
 	}
 }
 
@@ -2406,36 +2510,9 @@ func TestLiveCustody_ACustodianThatReleasedNothingFollowsTheOthers(t *testing.T)
 	r.attacked(t)
 
 	// Custodian two's copy of the primary's outbox: the records and the
-	// shares, and in the newest shares its own envelope replaced.
-	spoiled := t.TempDir()
-	entries, err := os.ReadDir(r.outbox)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range entries {
-		if strings.HasSuffix(e.Name(), ".genome") || strings.HasPrefix(e.Name(), ".") {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(r.outbox, e.Name()))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if e.Name() == "gen-000001.genome.shares" {
-			var doc map[string]any
-			if err := json.Unmarshal(raw, &doc); err != nil {
-				t.Fatal(err)
-			}
-			shares := doc["shares"].([]any)
-			shares[1].(map[string]any)["ciphertext"] = shares[0].(map[string]any)["ciphertext"]
-			if raw, err = json.Marshal(doc); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if err := os.WriteFile(filepath.Join(spoiled, e.Name()), raw, 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	r.custodians[1].outbox = spoiled
+	// shares, and in the newest shares its own envelope replaced — as the
+	// sentinel dealt it: the record names the file so.
+	r.custodians[1].outbox = r.copyWithAnotherEnvelope(t, 2, 1, true)
 
 	reports := make([]string, 3)
 	procs := make([]*proc, 3)

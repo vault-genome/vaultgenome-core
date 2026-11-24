@@ -1354,7 +1354,13 @@ func (e *Executor) catchUp(ctx context.Context, generation uint64) ([]sentinel.S
 		_, err := sentinel.CheckSharesBytes(rec, have)
 		return err == nil
 	}
-	if have, err := sentinel.ReadPublicFile(e.cfg.Outbox, sentinel.SharesName(generation)); err == nil && sharesOf(have) {
+	// Its own copy's file, when it is the one the record names. A copy that
+	// holds another file under that name — an envelope put in the place of
+	// one, which whoever carries the copy can do — holds none of the
+	// sentinel's: the file the record names is taken from the standby, as
+	// for a copy that is behind, and put in its place.
+	have, haveErr := sentinel.ReadPublicFile(e.cfg.Outbox, sentinel.SharesName(generation))
+	if haveErr == nil && sharesOf(have) {
 		return chain, nil
 	}
 	raw, err := e.cfg.Standby.FetchOutboxFile(ctx, p.Standby.Endpoint, sentinel.SharesName(generation))
@@ -1366,6 +1372,11 @@ func (e *Executor) catchUp(ctx context.Context, generation uint64) ([]sentinel.S
 	}
 	if err != nil {
 		return nil, fmt.Errorf("the standby's shares of generation %d: %w", generation, err)
+	}
+	if haveErr == nil {
+		e.log.Warn("this custodian's copy of the outbox held another shares file than the one its record names; the one it names came from the standby",
+			slog.Uint64("generation", generation), slog.String("held_sha256", sentinel.SharesDigest(have)), slog.String("named_sha256", rec.Custody.SharesSHA256))
+		return chain, nil
 	}
 	e.log.Info("this custodian's copy of the outbox was behind; the shares came from the standby", slog.Uint64("generation", generation))
 	return chain, nil

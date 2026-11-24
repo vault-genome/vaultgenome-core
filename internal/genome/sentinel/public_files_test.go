@@ -4,12 +4,16 @@
 package sentinel
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
 )
 
 // A custodian decides on the records and its share, without the bundle:
@@ -138,11 +142,33 @@ func TestCheckSharesBytes(t *testing.T) {
 	if doc, err := CheckSharesBytes(chain[1], raw1); err != nil || doc.KeyID != chain[1].KeyID {
 		t.Fatalf("a generation's own shares: %+v, %v", doc, err)
 	}
-	if _, err := CheckSharesBytes(chain[1], raw0); err == nil || !strings.Contains(err.Error(), "holds shares of key "+chain[0].KeyID) {
+	// Another generation's shares are another file than the record names;
+	// had the record named them, they would be found shares of another key.
+	if _, err := CheckSharesBytes(chain[1], raw0); !errors.Is(err, ErrOtherShares) {
 		t.Fatalf("another generation's shares: %v", err)
 	}
-	if _, err := CheckSharesBytes(chain[1], []byte("{")); err == nil {
-		t.Fatal("bytes that are no shares passed")
+	named := chain[1]
+	custody := *named.Custody
+	custody.SharesSHA256 = SharesDigest(raw0)
+	named.Custody = &custody
+	if _, err := CheckSharesBytes(named, raw0); err == nil || errors.Is(err, ErrOtherShares) || !strings.Contains(err.Error(), "holds shares of key "+chain[0].KeyID) {
+		t.Fatalf("another generation's shares, named by the record: %v", err)
+	}
+	if _, err := CheckSharesBytes(chain[1], []byte("{")); !errors.Is(err, ErrOtherShares) {
+		t.Fatalf("bytes that are no shares: %v", err)
+	}
+	// The file as the sentinel wrote it, and no byte more or less.
+	for name, other := range map[string][]byte{
+		"a byte more":           append(bytes.Clone(raw1), '\n'),
+		"a byte less":           raw1[:len(raw1)-1],
+		"written out otherwise": bytes.ReplaceAll(raw1, []byte(`": `), []byte(`":`)),
+	} {
+		if _, err := CheckSharesBytes(chain[1], other); !errors.Is(err, ErrOtherShares) {
+			t.Fatalf("the shares with %s: %v", name, err)
+		}
+	}
+	if chain[1].Custody.SharesSHA256 != SharesDigest(raw1) || chain[0].Custody.SharesSHA256 != SharesDigest(raw0) || SharesDigest(raw0) == SharesDigest(raw1) {
+		t.Fatalf("the records name their shares files by %q and %q", chain[0].Custody.SharesSHA256, chain[1].Custody.SharesSHA256)
 	}
 	one := chain[1]
 	one.Custody = nil
@@ -209,5 +235,34 @@ func TestKeepHeartbeat(t *testing.T) {
 	}
 	if _, err := os.Stat(gone); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the directory was made: %v", err)
+	}
+}
+
+// A shares file is the one its seal record names, or it is not the
+// sentinel's: with an envelope another hand made in the place of the
+// sentinel's — to the same key, which is public, of the same sharing — it
+// is held to the record and found another file, and nothing of it is taken
+// for what the sentinel dealt.
+func TestCheckSharesBytes_AnEnvelopeTheSentinelDidNotMake(t *testing.T) {
+	r := newRig(t)
+	_, pubs := custodianKeys(t, 3)
+	s, err := New(r.custody(2, pubs))
+	must(t, err)
+	r.tickFor(s, 3*time.Second)
+	chain := r.chain()
+	raw, err := os.ReadFile(filepath.Join(r.outbox, SharesName(0)))
+	must(t, err)
+	var doc escrow.Shares
+	must(t, json.Unmarshal(raw, &doc))
+	// The envelope of place 2 with one byte of its ciphertext changed: what
+	// whoever carries the file can do without a key of anyone's.
+	doc.Shares[1].Ciphertext[len(doc.Shares[1].Ciphertext)-1] ^= 1
+	other, err := doc.Marshal()
+	must(t, err)
+	if _, err := CheckSharesBytes(chain[0], append(other, '\n')); !errors.Is(err, ErrOtherShares) {
+		t.Fatalf("a shares file with an envelope the sentinel did not make is held to be the one its record names: %v", err)
+	}
+	if _, err := CheckSharesBytes(chain[0], raw); err != nil {
+		t.Fatalf("the file as the sentinel wrote it: %v", err)
 	}
 }

@@ -5,6 +5,7 @@ package failover
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
@@ -42,10 +43,11 @@ func (q *quorum) policyWith(spare int) (Policy, CustodianVerifiers) {
 // itself, with no re-dealing, cannot take that share and says so: the
 // sentinel seals the state anew for it. A custodian that stayed, and had
 // taken nothing of the generation under the policy before, takes its own
-// share under the next. A machine of the next policy's reserve that a
-// re-dealing asks into place 1 finds nothing of its own in the record, and
-// no fault. A keeper under a policy before the one a record names holds the
-// record to no set yet, and finds no fault.
+// share under the next, once its copy holds the shares file the record
+// names: another file there is nothing found. A machine of the next
+// policy's reserve that a re-dealing asks into place 1 finds nothing of its
+// own in the record, and no fault. A keeper under a policy before the one a
+// record names holds the record to no set yet, and finds no fault.
 func TestKeeper_ARecordOfThePolicyBeforeIsHeldToThatPolicysSet(t *testing.T) {
 	q := newQuorum(t)
 	q.withReserve(3)
@@ -119,6 +121,19 @@ func TestKeeper_ARecordOfThePolicyBeforeIsHeldToThatPolicysSet(t *testing.T) {
 	if got := kindsOf(c3); got[audit_event.KindCustodyFault] != 0 || got[audit_event.KindKeyShareHeld] != 0 {
 		t.Fatalf("custodian three under a policy before the record's: %v", got)
 	}
+	// Under the next policy, its copy holding another shares file than the
+	// record names — its envelope damaged by whoever carries the copy —:
+	// nothing is found against the dealing, and nothing taken
+	// (sentinel.ErrOtherShares).
+	whole := c3.outbox
+	c3.outbox = t.TempDir()
+	copyOutbox(t, whole, c3.outbox)
+	spoilShare(t, filepath.Join(c3.outbox, gen0.Custody.Shares), 3)
+	under(c3, next, v)
+	if got := kindsOf(c3); got[audit_event.KindCustodyFault] != 0 || got[audit_event.KindKeyShareHeld] != 0 {
+		t.Fatalf("custodian three under the next policy, its copy holding another shares file than the record names: %v", got)
+	}
+	c3.outbox = whole
 	under(c3, next, v)
 	if got := kindsOf(c3); got[audit_event.KindCustodyFault] != 0 || got[audit_event.KindKeyShareHeld] != 1 {
 		t.Fatalf("custodian three, which stayed, under the next policy: %v", got)

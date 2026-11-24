@@ -27,7 +27,13 @@
 #
 # vg-mode=follows (ADR 0042, decision 11, step 9e): this machine goes on
 # as in the acceptance, with all three custodians alive. Two of them gave
-# the key; the third released nothing — its share did not open. This
+# the key — one of them once it had taken from this machine the shares
+# file the sentinel's record names, in the place of another file its copy
+# held —; the third released nothing: its share was dealt to a key that
+# was gone from its keys. Training here waits until the third says that
+# it decided by itself and was refused (progress/custodian-N-refused): the
+# chain it follows begins with what training makes, and in this run it
+# has an open decision when it finds one. This
 # machine's sentinel seals what training makes by the words of the two,
 # and the third's share of it goes to its escrow key of the policy. The
 # third follows the two, by this machine's record and their words beside
@@ -222,6 +228,17 @@ if [ "$GOES_ON" = yes ]; then
   [ "$VG_WHERE" != cloud ] || await handoff/operator/word-cas.pem "$VG_H/word-cas.pem" 60
   python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))["genome"]["after_restore"], indent=1))' "$VG_H/dest.json" > "$OUT/after-restore-config.json"
 fi
+if [ "$VG_MODE" = follows ]; then
+  # Training here waits for custodian KEYLESS (go-on.sh). The chain that
+  # custodian follows begins with what training makes, and in this run it
+  # has decided by itself, and been refused, before there is one: it is
+  # started again only once the primary is lost, and counts the silence
+  # from there. A custodian that finds the failover carried out while it
+  # has decided nothing follows too, with no decision to close
+  # (TestLiveCustody_ACustodianThatSeesNoTriggerFollowsTheOthers); which
+  # of the two a run shows is not left to the pace of its machines.
+  mkdir -p "$GO"; : > "$GO/train-waits"
+fi
 "$VG_BIN/acp-bootstrap" -config "$VG_H/dest.json" > "$VG_H/acp-bootstrap.log" 2>&1 &
 n=0; until curl -sf "http://127.0.0.1:$HEALTH_PORT/readyz" >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
 curl -sf "http://127.0.0.1:$HEALTH_PORT/readyz" >/dev/null || { echo "the destination did not come up"; tail -5 "$VG_H/acp-bootstrap.log"; false; }
@@ -367,6 +384,15 @@ if [ "$STATE" = restored ] && [ "$GOES_ON" = yes ]; then
   ( trap - ERR; set +e; while true; do push_outbox "$OUTBOX_B" standby-outbox || true; sleep "$CYCLE"; done ) &
   PUSH=$!
 
+  if [ "$VG_MODE" = follows ]; then
+    step "training waits until custodian $KEYLESS has decided by itself and been refused: only then is there a chain for it to follow"
+    await "progress/custodian-$KEYLESS-refused" "$VG_H/keyless-refused" 900 || { echo "custodian $KEYLESS has not said that it was refused: it did not decide by itself, or its release was not refused"; false; }
+    [ -e "$GO/train-waits" ] || { echo "what holds training back here was gone before the run let it go"; false; }
+    rm -f "$GO/train-waits"
+    date -u +%Y-%m-%dT%H:%M:%SZ > "$OUT/training-let-go-at.txt"
+    note "training let go at $(cat "$OUT/training-let-go-at.txt"): custodian $KEYLESS $(cat "$VG_H/keyless-refused" 2>/dev/null)"
+  fi
+
   NEXT=$(( $(json "$OUT/receipt.json" 'd["generation"]') + 1 ))
   RECORD="$(printf 'gen-%06d.seal.json' "$NEXT")"
   step "wait for generation $NEXT: what training made here, sealed by this machine's own sentinel and dealt to the custodians"
@@ -382,7 +408,7 @@ if [ "$STATE" = restored ] && [ "$GOES_ON" = yes ]; then
   # Where a custodian follows the others, it has no share of this
   # generation to hold: its share was dealt to its escrow key of the
   # policy, by no word of its own.
-  [ "$VG_MODE" != follows ] || echo "$SPOILED" >> "$VG_H/lost-list"
+  [ "$VG_MODE" != follows ] || echo "$KEYLESS" >> "$VG_H/lost-list"
   # held_by_left <generation>: this machine's sentinel says in its heartbeat
   # that every custodian not lost with the primary holds its share of it.
   held_by_left() {
@@ -442,6 +468,7 @@ sys.exit(0 if len(hs) == 3 and left and all(h.get("held") is not None and h["hel
   ls "$OUTBOX_B" > "$OUT/outbox-b.txt"
   cp "$GO/go-on.log" "$OUT/go-on.log" 2>/dev/null || true
   cp "$GO/trained-at.txt" "$OUT/trained-at.txt" 2>/dev/null || true
+  cp "$GO/train-waited.txt" "$OUT/train-waited.txt" 2>/dev/null || true
   note "went on: $(tail -1 "$OUT/go-on.log" 2>/dev/null); trained at $(cat "$OUT/trained-at.txt" 2>/dev/null); the heartbeat of this machine's sentinel: $(python3 -c 'import json,sys; print([(h["index"], h.get("word"), h.get("held")) for h in json.load(open(sys.argv[1]))["custody"]["holders"]])' "$OUT/heartbeat-b.json" 2>/dev/null)"
   if [ "$VG_WHERE" = cloud ]; then
     journalctl -u vg-sentinel --no-pager > "$OUT/standby-sentinel.log" 2>&1 || true

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -513,8 +514,9 @@ func TestKeeper_APrimarysClockDestroysNothingEarly(t *testing.T) {
 	}
 }
 
-// A share that does not check is recorded and said; the sentinel seals
-// the state anew, and the custodian holds the share of that generation.
+// A share that does not check, in the file the sentinel's record names, is
+// recorded and said; the sentinel seals the state anew, and the custodian
+// holds the share of that generation.
 func TestKeeper_AFaultIsSaidAndAnswered(t *testing.T) {
 	q := newQuorum(t)
 	clock := shared_time.NewSystemClock()
@@ -522,11 +524,12 @@ func TestKeeper_AFaultIsSaidAndAnswered(t *testing.T) {
 	q.sentinel(context.Background())
 	gen0 := q.next(nil, 1, "weights v1")
 
-	// Custodian two's envelope of generation 0 is damaged in its copy.
+	// Custodian two's envelope of generation 0 is damaged as the sentinel
+	// dealt it: its record names the file with that envelope.
 	c2 := q.custodians[1]
 	c2.outbox = t.TempDir()
 	copyOutbox(t, q.outbox, c2.outbox)
-	spoilShare(t, filepath.Join(c2.outbox, gen0.Custody.Shares), 2)
+	dealtSpoiled(t, q.sentinelKey, nil, c2.outbox, gen0, 2)
 	ks[1] = q.keeper(2, clock)
 	q.words.(*keeperWords).answer(q.pol.Custody.Custodians[1].Endpoint, ks[1])
 	tend(t, ks...)
@@ -558,11 +561,11 @@ func TestKeeper_AFaultIsSaidAndAnswered(t *testing.T) {
 		t.Fatalf("generation 1 is not the same state under a new key: %+v", gen1)
 	}
 	copyOutbox(t, q.outbox, c2.outbox)
-	spoilShare(t, filepath.Join(c2.outbox, gen0.Custody.Shares), 2)
+	dealtSpoiled(t, q.sentinelKey, nil, c2.outbox, gen0, 2)
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		copyOutbox(t, q.outbox, c2.outbox)
-		spoilShare(t, filepath.Join(c2.outbox, gen0.Custody.Shares), 2)
+		dealtSpoiled(t, q.sentinelKey, nil, c2.outbox, gen0, 2)
 		must(t, ks[1].Tend(context.Background()))
 		if w = wordOf(t, ks[1].Word()); len(w.Held) == 1 {
 			break
@@ -580,11 +583,14 @@ func TestKeeper_AFaultIsSaidAndAnswered(t *testing.T) {
 	}
 }
 
-// The pass that takes a share forgets the fault it recorded of that
-// generation before, as a keeper that reads the two records from the log
-// does (TestKeeper_AShareTakenEndsTheFaultBeforeItOnTheLog): custodian
-// two's envelope of generation 0 does not open at one pass, and opens at
-// the next, once its copy has it whole.
+// The pass that takes a share forgets the fault on record of that
+// generation, as a keeper that reads the two records from the log does
+// (TestKeeper_AShareTakenEndsTheFaultBeforeItOnTheLog). What is found
+// against a dealing is found for good — the record names its file by its
+// digest —, so one sentinel's life brings no generation both: the keeper
+// holds to the rule all the same. Custodian two's log has the fault of a
+// generation whose record and shares its copy then holds as they should
+// have been, and a keeper started on them takes the share.
 func TestKeeper_ThePassThatTakesAShareEndsTheFaultBeforeIt(t *testing.T) {
 	q := newQuorum(t)
 	clock := shared_time.NewSystemClock()
@@ -594,7 +600,7 @@ func TestKeeper_ThePassThatTakesAShareEndsTheFaultBeforeIt(t *testing.T) {
 	c2 := q.custodians[1]
 	c2.outbox = t.TempDir()
 	copyOutbox(t, q.outbox, c2.outbox)
-	spoilShare(t, filepath.Join(c2.outbox, gen0.Custody.Shares), 2)
+	dealtSpoiled(t, q.sentinelKey, nil, c2.outbox, gen0, 2)
 	ks[1] = q.keeper(2, clock)
 	q.words.(*keeperWords).answer(q.pol.Custody.Custodians[1].Endpoint, ks[1])
 	tend(t, ks...)
@@ -602,12 +608,72 @@ func TestKeeper_ThePassThatTakesAShareEndsTheFaultBeforeIt(t *testing.T) {
 		t.Fatalf("custodian two recorded no fault of generation 0: %v", ks[1].faulted)
 	}
 	copyOutbox(t, q.outbox, c2.outbox)
-	tend(t, ks[1])
-	if _, held := ks[1].held[gen0.KeyID]; !held {
-		t.Fatalf("custodian two took no share of generation 0 once its envelope opened: %+v", ks[1].held)
+	again := q.keeper(2, clock)
+	if _, faulted := again.faulted[gen0.KeyID]; !faulted {
+		t.Fatalf("started again, custodian two's keeper has no fault of generation 0 from its log: %v", again.faulted)
 	}
-	if reason, faulted := ks[1].faulted[gen0.KeyID]; faulted {
+	tend(t, again)
+	if _, held := again.held[gen0.KeyID]; !held {
+		t.Fatalf("custodian two took no share of generation 0 once its envelope opened: %+v", again.held)
+	}
+	if reason, faulted := again.faulted[gen0.KeyID]; faulted {
 		t.Fatalf("the pass that took the share of generation 0 kept the fault before it: %q", reason)
+	}
+}
+
+// A shares file in a custodian's copy that is another than the file the
+// sentinel's record names is no dealing of the sentinel's (ADR 0042,
+// decision 1): whoever carries the copy can put an envelope in the place
+// of the custodian's, to the same key. The custodian finds nothing against
+// the dealing by it: no fault on its log and none in its word, so that the
+// sentinel seals nothing anew for it. It says, once, that it could not
+// hold its share to the record, and takes the share at the pass after its
+// copy has the file as the sentinel wrote it.
+func TestKeeper_AnotherFileThanTheRecordNamesIsNoFault(t *testing.T) {
+	q := newQuorum(t)
+	clock := shared_time.NewSystemClock()
+	ks := q.keepers(clock)
+	q.sentinel(context.Background())
+	gen0 := q.next(nil, 1, "weights v1")
+	c2 := q.custodians[1]
+	c2.outbox = t.TempDir()
+	copyOutbox(t, q.outbox, c2.outbox)
+	spoilShare(t, filepath.Join(c2.outbox, gen0.Custody.Shares), 2)
+	var said strings.Builder
+	cfg := q.keeperConfig(2, clock)
+	cfg.Log = slog.New(slog.NewTextHandler(&said, nil))
+	k2, err := NewKeeper(cfg)
+	must(t, err)
+	ks[1] = k2
+	q.words.(*keeperWords).answer(q.pol.Custody.Custodians[1].Endpoint, ks[1])
+	const unsure = "this custodian could not hold its share to the record: it holds it again at its next pass"
+	for pass := 1; pass <= 3; pass++ {
+		tend(t, ks...)
+		w := wordOf(t, ks[1].Word())
+		if len(w.Held) != 0 || len(w.Faults) != 0 {
+			t.Fatalf("pass %d: custodian two's word of a copy that holds another file than the record names: %+v", pass, w)
+		}
+		if got := kindsOf(c2); got[audit_event.KindCustodyFault] != 0 || got[audit_event.KindKeyShareHeld] != 0 {
+			t.Fatalf("pass %d: custodian two's log: %v", pass, got)
+		}
+		if log := said.String(); strings.Count(log, unsure) != 1 || !strings.Contains(log, "not the shares file its seal record names") {
+			t.Fatalf("pass %d: custodian two said it could not hold its share %d times:\n%s", pass, strings.Count(log, unsure), log)
+		}
+	}
+	// The sentinel has its word, with no fault in it, and seals nothing anew.
+	q.taken(2, ks[1])
+	time.Sleep(200 * time.Millisecond)
+	if chain, _, err := sentinel.ReadChain(q.outbox, q.sentinelKey.Public()); err != nil || len(chain) != 1 {
+		t.Fatalf("the sentinel sealed %d generations (%v): it was told of no fault", len(chain), err)
+	}
+	// Its copy has the file as the sentinel wrote it.
+	copyOutbox(t, q.outbox, c2.outbox)
+	tend(t, ks[1])
+	if w := wordOf(t, ks[1].Word()); len(w.Held) != 1 || w.Held[0].Generation != 0 || len(w.Faults) != 0 {
+		t.Fatalf("with the file the record names in its copy, custodian two's word: %+v", w)
+	}
+	if got := kindsOf(c2); got[audit_event.KindCustodyFault] != 0 || got[audit_event.KindKeyShareHeld] != 1 {
+		t.Fatalf("custodian two's log: %v", got)
 	}
 }
 
@@ -630,7 +696,10 @@ func copyOutbox(t *testing.T, from, to string) {
 }
 
 // spoilShare changes the ciphertext of one custodian's share in a shares
-// file: the document still reads, and that envelope no longer opens.
+// file: the document still reads, and that envelope no longer opens. The
+// file is then another than the one its seal record names: what whoever
+// carries a copy can make of it, and no dealing of the sentinel's
+// (sentinel.ErrOtherShares). dealtSpoiled is the sentinel's own doing.
 func spoilShare(t *testing.T, path string, index int) {
 	t.Helper()
 	raw, err := os.ReadFile(path)
@@ -641,4 +710,42 @@ func spoilShare(t *testing.T, path string, index int) {
 	out, err := doc.Marshal()
 	must(t, err)
 	must(t, os.WriteFile(path, out, 0o644))
+}
+
+// dealtSpoiled makes the dealing of a generation in dir one its sentinel
+// got wrong: one custodian's envelope does not open, and the sentinel's
+// record names the file as it then is (namedByItsRecord).
+func dealtSpoiled(t *testing.T, key *crypto.SigningKey, chip tee.Producer, dir string, rec sentinel.SealRecord, index int) {
+	t.Helper()
+	spoilShare(t, filepath.Join(dir, rec.Custody.Shares), index)
+	namedByItsRecord(t, key, chip, dir, rec)
+}
+
+// namedByItsRecord has the sentinel's record of a generation, in dir, name
+// the shares file as it stands there: signed again under the sentinel's
+// key, with its chip's report when it had one. What is wrong with the
+// file is then the sentinel's own doing, as a sentinel that dealt it so
+// and signed for it would have left it; a file the record does not name is
+// another file, and no dealing of the sentinel's. A keeper reads the
+// record when it first reads its copy: one that read before this goes by
+// the record it read.
+func namedByItsRecord(t *testing.T, key *crypto.SigningKey, chip tee.Producer, dir string, rec sentinel.SealRecord) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(dir, rec.Custody.Shares))
+	must(t, err)
+	custody := *rec.Custody
+	custody.SharesSHA256 = sentinel.SharesDigest(raw)
+	rec.Custody = &custody
+	if rec.Attestation != nil {
+		if chip == nil {
+			t.Fatal("the record is under a chip's report, and no chip was given to report on it again")
+		}
+		rec, err = sentinel.AttestRecord(rec, chip, tee.Provider(rec.Attestation.Kind))
+		must(t, err)
+	}
+	signed, err := sentinel.SignRecord(rec, key)
+	must(t, err)
+	out, err := json.Marshal(signed)
+	must(t, err)
+	must(t, os.WriteFile(filepath.Join(dir, sentinel.RecordName(rec.Generation)), out, 0o644))
 }

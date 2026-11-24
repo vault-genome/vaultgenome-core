@@ -20,7 +20,7 @@ bash scripts/hardware-test/authority-quorum/dry-run.sh quarantine      # … a q
 bash scripts/hardware-test/authority-quorum/dry-run.sh restart         # … the sentinel killed, its tripwire touched, started again
 bash scripts/hardware-test/authority-quorum/dry-run.sh rearmed         # … the tripwire armed again without a policy
 bash scripts/hardware-test/authority-quorum/dry-run.sh word            # … two custodians behind the sentinel's last word, the path closed for it
-bash scripts/hardware-test/authority-quorum/dry-run.sh follows         # … a custodian whose share does not open follows the two that gave the key
+bash scripts/hardware-test/authority-quorum/dry-run.sh follows         # … a custodian that lost the key of its share follows the two that gave the key
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project>       # five SEV-SNP machines: the acceptance
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> alone
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> behind
@@ -417,20 +417,39 @@ its place. The record goes to `evidence/word/<stamp>/`.
 ### `follows`: a custodian that released nothing follows the others
 
 `run.sh <project> follows` loses the primary alone: all three custodians
-are left. Before that, R2's share of generation 2 is spoiled in its copy
-of the outbox — the envelope of another custodian's share stands in the
-place of its own, and the replication does not bring the one that was
-dealt back: what whoever can write to that copy could do.
+are left. Before that, two things are done to two of them.
 
-All three see the silence and decide. R1 and R3 release their shares, the
-standby assembles the key and restores generation 2, and each of the two
-confirms it. R2 finds that its share does not open, puts that on its
-record, tells the standby that it does not vouch, and releases nothing: it
-cannot confirm a restore, since a confirmation is the standby's receipt
-held to a release of one's own. Before step 9e it stayed there — its
-decision ran out, it saw the silence and decided again, every fifteen
-minutes — and the chain the standby went on with had two custodians of
-three.
+R2 loses the key its share of generation 2 was dealt to: its `sagvd
+failover` is stopped, the key's file is moved out of its keys — as a disk
+that lost a file leaves it —, and it is started again once the primary is
+lost. It counts the silence from there, so it decides a little after the
+two others. The run orders one thing for that: training on the standby
+waits until R2 says that it decided by itself and was refused
+(`progress/custodian-2-refused`; `go-on.sh`, `standby.sh`). The chain R2
+follows begins with what training makes, so R2 has an open decision when
+it finds one. A custodian that has decided nothing when it finds the
+failover carried out follows too, with no decision to close; that order
+is exercised on the release binaries, not here.
+
+R3's share of generation 2 is spoiled in its copy of the outbox — the
+envelope of another custodian's share stands in the place of its own, and
+the replication does not bring the one that was dealt back: what whoever
+can write to that copy could do. The sentinel's record of a generation
+names its shares file by digest (ADR 0042, decision 1), so the file in
+R3's copy is another than the one the record names: not what the sentinel
+dealt, and nothing R3 finds against the sentinel.
+
+All three see the silence and decide. R1 releases its share. **R3 takes
+the shares file its record names from the standby**, puts it in the place
+of the one in its copy, says so in its log with both digests, and releases
+its share: no fault is on its record. The standby assembles the key and
+restores generation 2, and each of the two confirms it. R2 finds that its
+share is dealt to a key it has no record of, puts that on its record,
+tells the standby that it does not vouch, and releases nothing: it cannot
+confirm a restore, since a confirmation is the standby's receipt held to a
+release of one's own. Before step 9e it stayed there — its decision ran
+out, it saw the silence and decided again, every fifteen minutes — and
+the chain the standby went on with had two custodians of three.
 
 The standby goes on by itself, as in the acceptance. Its sentinel seals
 what training made as generation 3 once it holds the words of R1 and R3 —
@@ -468,6 +487,11 @@ later. Its policy's times are a tenth of `run.sh`'s and less: a heartbeat
 is lost after four seconds, and a custodian holds another lost after
 twelve.
 
+`VG_BACK_AFTER=15 dry-run.sh follows` has R2 come back fifteen seconds
+after the primary is lost, as a server that is slow to start would: the
+two others hold it lost and then hear it again, the standby's training
+waits for its word all the same, and the record shows the same order.
+
 Each machine of a dry run leads a process group of its own, and the run
 ends it whole — with the loops that carry its outbox and all else it
 started — when the run is over, however it ends: passed, failed or
@@ -504,7 +528,8 @@ spoken.
 | `custodian-3/report-act-one.json`, `standby/act-one-custody-view.json`, `act-one-restore-record.json`, `act-one-restored-entries.txt`, `act-one-receipt-status.txt` | `alone`: R3's report when its first decision had run out, and what the standby held then: no share, no restore, and no receipt (the HTTP status it answered) |
 | `custodian-N/audit-events.jsonl`, `audit-kinds.txt`, `audit-verify.json`, `xcc-audit.db`, `audit-public-key.pem` | its audit log — shares held, keys destroyed and the standby's word each rests on, its decision and release — and its offline verification |
 | `custodian-N/share-keys.txt`, `copy.txt` | the keys it has by file name, and what its copy of the outbox holds |
-| `custodian-2/shares-2-as-dealt.json`, `shares-2-as-spoiled.json` | `follows`: the shares of generation 2 in R2's copy of the outbox as they were dealt, and as they stood from the spoiling on — R2's own envelope put out by another's |
+| `custodian-2/share-keys-before.txt`, `share-keys-after.txt` | `follows`: R2's keys by file name before and after the key its share of generation 2 was dealt to went from them |
+| `custodian-3/shares-2-as-dealt.json`, `shares-2-as-spoiled.json`, `shares-2-at-the-end.json` | `follows`: the shares of generation 2 in R3's copy of the outbox as they were dealt, as they stood from the spoiling on — R3's own envelope put out by another's —, and at the end of the run: the file the sentinel's record names, taken from the standby |
 | `standby/generation-3.shares.json`, `generation-4.seal.json`, `generation-4.shares.json`, `heartbeat-b-every-word.json`, `heartbeat-b-final.json` | `follows`: the shares of the first generation the standby's sentinel sealed, with the words beside them; the same state sealed anew and its shares; that sentinel's heartbeat once it held a word of every custodian, and once all three held their shares of generation 4 |
 | `custodian-N/copy-when-away.txt`, `heartbeat-when-away.json`, `heartbeat-own.json` | `word`: what the copy of a custodian that went away held then, the sentinel's last word in it, and that word in its copy at the end of the run |
 | `standby/path.jsonl`, `path-while-closed.jsonl`, `path-opened-at.txt` | `word`: every request the path saw — when, from where, what was asked, whether it was closed for the sentinel's words then, whether it carried it and the status that went back; the same up to the standby's look with the path closed; and when it was opened |
@@ -559,9 +584,10 @@ answers, token IDs and public halves only.
   every holding stands on questions unanswered for longer than the policy
   says, and that no custodian lost for good answered again.
 - **Another reason to release nothing, and a standby that is not what the
-  policy pins.** In `follows` R2 releases nothing because its share does
-  not open. A custodian that sees no trigger at all, or refuses the
-  generation the two others release, follows them by the same checks:
+  policy pins.** In `follows` R2 releases nothing because its share is
+  dealt to a key it no longer has. A custodian that sees no trigger at
+  all, or refuses the generation the two others release for another
+  reason, follows them by the same checks:
   that is exercised on the release binaries
   (`TestLiveCustody_ACustodianThatSeesNoTriggerFollowsTheOthers`) and by
   the package tests, not here. So is what R2 does not follow: fewer words

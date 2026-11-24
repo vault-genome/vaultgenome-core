@@ -1092,32 +1092,59 @@ func TestCustodians_TheOperatorsStopAtTwoOfThreeStopsTheRelease(t *testing.T) {
 	}
 }
 
+// A custodian whose copy of the outbox holds another shares file than the
+// one the sentinel's record names — its own envelope put out by another's,
+// which whoever carries the copy can do — finds nothing against the
+// sentinel by it (ADR 0042, decision 1). It takes the file the record
+// names from the standby, puts it in its copy, and gives its share with
+// the others: no fault and no refusal is on its record.
+func TestCustodians_ACopyThatHoldsAnotherSharesFileIsMendedFromTheStandby(t *testing.T) {
+	q := newQuorum(t, 1.5, -2)
+	chain := q.compromised()
+	name := sentinel.SharesName(1)
+	dealt := read(t, filepath.Join(q.outbox, name))
+	copied := copyRecords(t, q.outbox)
+	doc, err := escrow.ParseShares(dealt)
+	must(t, err)
+	doc.Shares[1].Ciphertext = doc.Shares[0].Ciphertext
+	other, err := doc.Marshal()
+	must(t, err)
+	must(t, os.WriteFile(filepath.Join(copied, name), other, 0o644))
+	q.custodians[1].outbox = copied
+
+	reports, errs := q.runThen(func() {
+		q.until("the restore, confirmed by all three", func() bool {
+			return q.did(1, audit_event.KindCrossCloudRestoreCompleted) && q.did(2, audit_event.KindCrossCloudRestoreCompleted) && q.did(3, audit_event.KindCrossCloudRestoreCompleted)
+		})
+	}, 1, 2, 3)
+	for n := range reports {
+		must(t, errs[n])
+		if reports[n].Status != StatusRestored || reports[n].Genome.KeyID != chain[1].KeyID || len(reports[n].Custody.Released) != 1 {
+			t.Fatalf("custodian %d: report %+v", n+1, reports[n])
+		}
+	}
+	kinds := q.custodians[1].audit.kinds()
+	if slices.Contains(kinds, audit_event.KindCustodyFault) || slices.Contains(kinds, audit_event.KindKeyReleaseDenied) || !slices.Contains(kinds, audit_event.KindKeyReleaseAuthorized) {
+		t.Fatalf("custodian two's audit log %v: a shares file its record does not name is no fault of the sentinel's, and no reason to refuse", kinds)
+	}
+	if log := q.custodians[1].log.String(); !strings.Contains(log, "held another shares file than the one its record names; the one it names came from the standby") ||
+		!strings.Contains(log, sentinel.SharesDigest(other)) || !strings.Contains(log, chain[1].Custody.SharesSHA256) {
+		t.Fatalf("custodian two does not say that its copy held another shares file, by both digests:\n%s", log)
+	}
+	if has := read(t, filepath.Join(copied, name)); !bytes.Equal(has, dealt) || sentinel.SharesDigest(has) != chain[1].Custody.SharesSHA256 {
+		t.Fatal("custodian two's copy does not hold the shares file its record names")
+	}
+}
+
 // A custodian whose own share does not open releases nothing and puts
 // the fault on its record; the other two still give the key.
 func TestCustodians_AShareThatDoesNotCheckIsReportedAndTheOthersGiveTheKey(t *testing.T) {
 	q := newQuorum(t, 1.5, -2)
 	chain := q.compromised()
 	// Custodian two's copy of the newest shares holds an envelope that
-	// its key does not open: another custodian's, under its name.
-	spoiled := t.TempDir()
-	entries, err := os.ReadDir(q.outbox)
-	must(t, err)
-	for _, e := range entries {
-		if !sentinel.IsPublicFile(e.Name()) {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(q.outbox, e.Name()))
-		must(t, err)
-		if e.Name() == sentinel.SharesName(1) {
-			doc, err := escrow.ParseShares(raw)
-			must(t, err)
-			doc.Shares[1].Ciphertext = doc.Shares[0].Ciphertext
-			raw, err = doc.Marshal()
-			must(t, err)
-		}
-		must(t, os.WriteFile(filepath.Join(spoiled, e.Name()), raw, 0o644))
-	}
-	q.custodians[1].outbox = spoiled
+	// its key does not open — another custodian's, under its name —, as
+	// the sentinel dealt it: the record in that copy names the file.
+	q.spoiledCopy(2, 1)
 
 	// The two whose shares check restore; the third has nothing to wait
 	// for but the end of its decision.

@@ -29,6 +29,12 @@
 # subject (C62) and are not started here: the standby's script asks the
 # question once, of what training made.
 #
+# A run that orders what training makes here after something else leaves
+# a file before this machine goes on, VG_RUN/train-waits: training starts
+# once that file is gone (standby.sh, vg-mode=follows). The sentinel is
+# started all the same, and seals nothing until training has made
+# something: the state it finds is the one its parent holds.
+#
 # From the environment (after_restore.env):
 #   VG_WHERE         cloud | here
 #   VG_MODEL         the model's directory: training writes it and the
@@ -53,6 +59,13 @@ set -euo pipefail
 if [ "${1:-}" = train ]; then
   # shellcheck source=/dev/null
   . "${2:?usage: go-on.sh train <env file>}"
+  # Held back by the run (VG_RUN/train-waits), training starts when the
+  # run lets it go; how long it waited is left beside that file.
+  if [ -e "$VG_RUN/train-waits" ]; then
+    FROM="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    while [ -e "$VG_RUN/train-waits" ]; do sleep 1; done
+    echo "from $FROM to $(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$VG_RUN/train-waited.txt"
+  fi
   if [ "$VG_WHERE" = cloud ]; then
     env "PYTHONPATH=$VG_WORKER" TOKENIZERS_PARALLELISM=false "$VG_PYTHON" -m vg_genome finetune --continue "$VG_MODEL" --base "$VG_BASE" \
       --steps "$VG_STEPS" --out "$VG_MODEL.next" > "$VG_RUN/train.json" 2>> "$VG_RUN/train.log"

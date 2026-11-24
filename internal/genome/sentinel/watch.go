@@ -340,7 +340,9 @@ func (s *Sentinel) seal(fp string, anew bool) error {
 		}
 		keyFile = SharesName(gen)
 		if err == nil {
-			rec.Custody = CustodyOf(doc, keyFile, by, machines, c.PolicySerial, c.PolicySHA256)
+			// The file as it is written, which the record names by its digest.
+			keyRaw = append(keyRaw, '\n')
+			rec.Custody = CustodyOf(doc, keyFile, keyRaw, by, machines, c.PolicySerial, c.PolicySHA256)
 		}
 	} else {
 		var env escrow.Envelope
@@ -348,12 +350,13 @@ func (s *Sentinel) seal(fp string, anew bool) error {
 		if err == nil {
 			keyRaw, err = env.Marshal()
 		}
+		keyRaw = append(keyRaw, '\n')
 		keyFile = EscrowName(gen)
 		rec.Escrow, rec.EscrowKey = keyFile, env.EscrowKey
 	}
 	clear(out.DEK)
 	if err == nil {
-		err = writeAtomic(s.cfg.Outbox, keyFile, append(keyRaw, '\n'), false)
+		err = writeAtomic(s.cfg.Outbox, keyFile, keyRaw, false)
 	}
 	if err == nil {
 		err = os.Rename(staged, filepath.Join(s.cfg.Outbox, BundleName(gen)))

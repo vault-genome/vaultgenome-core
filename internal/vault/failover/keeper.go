@@ -1774,12 +1774,16 @@ var errNotKnown = errors.New("the generation was dealt to a set of custodians th
 // dealt to. A set this machine does not know yet is errNotKnown; a set in
 // which another machine has this machine's place, errAnothers.
 //
-// What it finds against the dealing is marked found: the shares file of its
-// copy that is not what the record says, a dealing that is not what the set
-// the record names is, an envelope dealt to a key it does not have, a share
-// that does not open or does not check. What it could not find out is not:
-// a file it could not read, the maker of a chip that did not answer, a key
-// of its own it could not read. Only what it found is a fault (Tend).
+// What it finds against the dealing is marked found: the shares file the
+// record names — by its digest: the file the sentinel wrote — that is not
+// what the record says, a dealing that is not what the set the record
+// names is, an envelope dealt to a key it does not have, a share that does
+// not open or does not check. What it could not find out is not: a file it
+// could not read, a file of its copy that is another than the one the
+// record names (sentinel.ErrOtherShares: whoever carries the copy can put
+// one there, and it is no dealing of the sentinel's), the maker of a chip
+// that did not answer, a key of its own it could not read. Only what it
+// found is a fault (Tend).
 func (k *Keeper) take(rec sentinel.SealRecord) (string, error) {
 	if c := rec.Custody; c.PolicySerial != k.cfg.Policy.Serial && !k.inheritedSet(c.InForce) {
 		return k.takeBefore(rec)
@@ -1795,6 +1799,11 @@ func (k *Keeper) take(rec sentinel.SealRecord) (string, error) {
 		return "", errNotYet
 	case errors.As(err, &unread):
 		// The file is there, and could not be read: nothing is found of it.
+		return "", err
+	case errors.Is(err, sentinel.ErrOtherShares):
+		// Its copy holds another file than the one the record names: not
+		// what the sentinel dealt, and nothing is found against the dealing
+		// by it. The file the record names is held when it comes.
 		return "", err
 	case err != nil:
 		return "", found{err}
@@ -1849,7 +1858,7 @@ func (k *Keeper) takeBefore(rec sentinel.SealRecord) (string, error) {
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return "", errNotYet
-	case errors.As(err, &unread):
+	case errors.As(err, &unread), errors.Is(err, sentinel.ErrOtherShares):
 		return "", err
 	case err != nil:
 		return "", found{err}

@@ -292,9 +292,12 @@ func TestChainPassesFromEscrowToCustodyAndBack(t *testing.T) {
 }
 
 // The shares in the outbox are held to the signed record, and to nothing
-// else: another generation's shares, another dealing of the same key, a
-// document with a custodian or a threshold changed, and a missing or
-// damaged file are all refused, and so is a sentinel's restart on them.
+// else. The record names the file by its digest: another generation's
+// shares, another dealing of the same key, a document with a custodian or
+// a threshold changed, and a damaged file are each another file than the
+// one it names, and nothing of them is read; a missing file is missing. A
+// file the record did name is held to the rest of the record all the
+// same. And a sentinel does not start on any of them.
 func TestCheckGenomeSharesTrustsOnlyTheRecord(t *testing.T) {
 	r := newRig(t)
 	_, pubs := custodianKeys(t, 3)
@@ -318,9 +321,24 @@ func TestCheckGenomeSharesTrustsOnlyTheRecord(t *testing.T) {
 		must(t, err)
 		must(t, os.WriteFile(path1, raw, 0o644))
 	}
+	// The file is another than the one the record names, whatever was done
+	// to it, and nothing of it is read (ErrOtherShares). Had the sentinel
+	// written it and named it in its record, what is wrong with it would be
+	// found in it: want says what.
 	refused := func(what, want string) {
 		t.Helper()
-		if _, _, err := CheckGenomeShares(r.outbox, chain[1]); err == nil || !strings.Contains(err.Error(), want) {
+		_, _, err := CheckGenomeShares(r.outbox, chain[1])
+		if raw, rerr := os.ReadFile(path1); rerr == nil && !bytes.Equal(raw, raw1) {
+			if !errors.Is(err, ErrOtherShares) {
+				t.Fatalf("%s: %v, want the file refused as another than the record names", what, err)
+			}
+			named := chain[1]
+			custody := *named.Custody
+			custody.SharesSHA256 = SharesDigest(raw)
+			named.Custody = &custody
+			_, err = CheckSharesBytes(named, raw)
+		}
+		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("%s: %v", what, err)
 		}
 		if _, err := New(r.custody(2, pubs)); err == nil || !strings.Contains(err.Error(), "does not check out") {
@@ -447,7 +465,7 @@ func custodyRecord(t *testing.T, id string, now time.Time) SealRecord {
 	must(t, err)
 	r := goodRecord(id, now)
 	r.Escrow, r.EscrowKey = "", ""
-	r.Custody = &Custody{Scheme: keyshare.Scheme, Threshold: 2, Commitments: cm, Shares: SharesName(1),
+	r.Custody = &Custody{Scheme: keyshare.Scheme, Threshold: 2, Commitments: cm, Shares: SharesName(1), SharesSHA256: strings.Repeat("5c", 32),
 		Custodians:   []Custodian{{1, "aaaaaaaaaaaaaaaa", "custodian-1"}, {2, "bbbbbbbbbbbbbbbb", "custodian-2"}, {3, "cccccccccccccccc", "custodian-3"}},
 		PolicySerial: 7, PolicySHA256: strings.Repeat("ab", 32)}
 	return r
@@ -530,6 +548,9 @@ func TestCustodyRecordRefusesEachDefect(t *testing.T) {
 		"a policy digest that is none":     func(c *Custody, _ *SealRecord) { c.PolicySHA256 = "ab" },
 		"another generation's shares file": func(c *Custody, _ *SealRecord) { c.Shares = SharesName(2) },
 		"the escrow file as the shares":    func(c *Custody, _ *SealRecord) { c.Shares = EscrowName(1) },
+		"no digest of the shares file":     func(c *Custody, _ *SealRecord) { c.SharesSHA256 = "" },
+		"a digest of the file cut short":   func(c *Custody, _ *SealRecord) { c.SharesSHA256 = strings.Repeat("5c", 31) },
+		"a digest of the file in caps":     func(c *Custody, _ *SealRecord) { c.SharesSHA256 = strings.Repeat("5C", 32) },
 		"fewer custodians than needed":     func(c *Custody, _ *SealRecord) { c.Custodians = c.Custodians[:1] },
 		"more custodians than indices":     func(c *Custody, _ *SealRecord) { c.Custodians = many },
 		"indices from zero": func(c *Custody, _ *SealRecord) {

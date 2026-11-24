@@ -161,6 +161,21 @@ func TestKeeper_OfAClosedChainALateShareIsTakenUpToTheGenerationRestored(t *test
 	})
 
 	t.Run("a late share that does not open is no fault of a closed chain", func(t *testing.T) {
+		// As the sentinel dealt it: its record names the file with the
+		// envelope that does not open. On an open chain that is a fault
+		// (TestKeeper_AFaultIsSaidAndAnswered).
+		x := newClosing(t, true)
+		x.reaches(x.gens[2])
+		dealtSpoiled(t, x.sentinelKey, nil, x.c.outbox, x.gens[2], 1)
+		closed := x.closedOf(1, x.clock, redealt{})
+		pass(t, closed)
+		pass(t, closed)
+		if n, faults := len(heldOn(t, x.c)), kindsOf(x.c)[audit_event.KindCustodyFault]; n != 2 || faults != 0 {
+			t.Fatalf("of a share that does not open the custodian's log has %d shares more taken and %d faults: the sentinel of a closed chain is given no word, and a fault is one", n-2, faults)
+		}
+	})
+
+	t.Run("a late shares file that is another than the record names is taken once the one it names comes", func(t *testing.T) {
 		x := newClosing(t, true)
 		x.reaches(x.gens[2])
 		spoilShare(t, filepath.Join(x.c.outbox, x.gens[2].Custody.Shares), 1)
@@ -168,7 +183,7 @@ func TestKeeper_OfAClosedChainALateShareIsTakenUpToTheGenerationRestored(t *test
 		pass(t, closed)
 		pass(t, closed)
 		if n, faults := len(heldOn(t, x.c)), kindsOf(x.c)[audit_event.KindCustodyFault]; n != 2 || faults != 0 {
-			t.Fatalf("of a share that does not open the custodian's log has %d shares more taken and %d faults: the sentinel of a closed chain is given no word, and a fault is one", n-2, faults)
+			t.Fatalf("of a shares file its record does not name the custodian's log has %d shares more taken and %d faults", n-2, faults)
 		}
 		// The share as the sentinel dealt it reaches the copy: it is taken.
 		x.reaches(x.gens[2])

@@ -166,6 +166,19 @@ published work this record names where it uses it.
    the system, the boots it accepts (ADR 0037). A policy that pins a
    machine on another family is refused before anything runs.
 
+   The sentinel's record of a generation names the file of its shares by
+   that file's digest, under its signature and its chip's report with the
+   rest. A custodian holds its share to that file and to no other.
+   Whoever carries a custodian's copy of the outbox can put another
+   envelope in the place of one — to the same key, which is public —,
+   and the file is then another than the one the record names: not what
+   the sentinel dealt. The custodian finds nothing against the sentinel
+   by it. It records no fault and its word reports none; it says that it
+   could not hold its share to the record, holds it again at every pass,
+   and at a failover takes the file the record names from the standby. A
+   standby whose own copy holds another file does not hold that
+   generation whole, names the one before it, and says why in its log.
+
    A share that does not check is refused, recorded as `CUSTODY_FAULT`,
    and reported in the custodian's word. The sentinel has erased the key
    by then and cannot deal it again: it seals the state anew, as the next

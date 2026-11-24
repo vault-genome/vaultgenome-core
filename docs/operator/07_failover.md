@@ -750,7 +750,13 @@ releases its own share, and the standby assembles the key inside its TEE.
   reports. A custodian that could not take its share (`CUSTODY_FAULT` on
   its log) has the sentinel seal the state anew, once, as the next
   generation under a new key: the key of the one it could not take is
-  erased by then.
+  erased by then. A shares file in a custodian's copy that is not the
+  file the sentinel's record names is no such fault: the record names
+  its shares file by digest, and what carries a copy can damage it. The
+  custodian's log says `this custodian could not hold its share to the
+  record` with the two digests, at `WARN`, once for each change, and the
+  custodian takes its share at the pass after its copy holds the file as
+  the sentinel wrote it. Look at what carries its copy of the outbox.
 - **The standby** is given the policy in place of one authority's key:
 
   ```json
@@ -768,6 +774,11 @@ releases its own share, and the standby assembles the key inside its TEE.
   the generation's seal record names — it reads each bundle once for
   that — so a bundle that arrived in part is not restored from, and is
   logged (`a bundle here is not the one its generation's record names`).
+  So with the generation's shares: a file in its copy that is not the one
+  the record names by digest leaves the generation not held whole, and is
+  logged once for as long as it stays so (`the shares file here is not
+  what its generation's record names`, at `WARN`, with why). The standby
+  then names the generation before it; look at what carries its copy.
   It tells a custodian of the policy that asks, under its TEE's report,
   which is the newest generation it holds whole; each custodian is
   answered once a second at most.

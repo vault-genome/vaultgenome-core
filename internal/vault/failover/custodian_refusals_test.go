@@ -704,6 +704,8 @@ func TestCustodians_AFaultThatCannotBeRecordedIsStillAFault(t *testing.T) {
 	raw, err := doc.Marshal()
 	must(t, err)
 	must(t, os.WriteFile(filepath.Join(spoiled, sentinel.SharesName(1)), raw, 0o644))
+	// As the sentinel dealt it: its record names the file.
+	namedByItsRecord(t, q.sentinelKey, nil, spoiled, chain[1])
 	refusing := &refusingAudit{memAudit: q.custodians[0].audit, refuse: audit_event.KindCustodyFault}
 	ex, err := q.executorWith(1, func(c *Config) { c.Outbox, c.Audit, c.Standby = spoiled, refusing, &fakeStandby{} })
 	must(t, err)

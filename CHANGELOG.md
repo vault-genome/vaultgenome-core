@@ -2736,6 +2736,40 @@ given release can still open.
 
 ### Fixed
 
+- **A seal record names its shares file by digest** (ADR 0042, decision
+  1; `internal/genome/sentinel`, `internal/vault/failover`, the
+  `authority-quorum` kit). A sentinel's record of a generation named the
+  file of its shares by name, and a holder of a copy held the file to
+  what both say: the key, the commitments, the custodians and their
+  keys. The envelopes were under nothing: whoever carries a custodian's
+  copy of the outbox could put another envelope in the place of one, to
+  the same key, and the custodian then found that its share does not
+  open — a fault on its record against a sentinel that had dealt
+  rightly, and in its word, on which the sentinel sealed the state anew.
+  Found by two independent readings, shown by a test that fails without
+  the change. The record now names the file by its SHA-256, under the
+  sentinel's signature and its chip's report. A file that is another is
+  not read, and is no dealing of the sentinel's: a custodian's keeper
+  finds no fault by it, says once that it could not hold its share to
+  the record (`WARN`, with both digests), and takes the share once its
+  copy holds the file as the sentinel wrote it; at a failover a
+  custodian whose copy holds another file takes the one the record names
+  from the standby, says so, and gives its share. What is wrong in the
+  file the record does name is the sentinel's, and found as before. A
+  standby whose copy holds another file under that name does not hold
+  the generation whole and names the one before it, as before for a file
+  that did not parse; it now says why (`the shares file here is not what
+  its generation's record names`, `WARN`, once for as long as the file
+  stays what it is). The kit's `follows` run is built on that: R2
+  follows the others because the key of its share is gone from its keys,
+  and R3, whose share is spoiled in its copy, mends the copy from the
+  standby and gives the key. R2 is started again once the primary is
+  lost and decides a little after the two others, so the run orders one
+  thing: training on the standby waits for R2's word that it decided by
+  itself and was refused, and R2 has an open decision when there is a
+  chain for it to follow. No release has written a custody section
+  without the digest.
+
 - **The end of a document is its end** (`internal/shared/safejson`,
   `internal/genome/sentinel`, `internal/genome/escrow`,
   `internal/vault/redeal`). The readers of a sentinel's records and of
