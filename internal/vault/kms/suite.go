@@ -141,8 +141,12 @@ type suiteSpec struct {
 	encLen int
 	// x25519 marks a KEM whose public key is a bare X25519 point, which
 	// must not be a low-order one (every encapsulation to it would share
-	// an all-zero secret).
-	x25519 bool
+	// an all-zero secret). x25519Tail marks a hybrid whose public key ends
+	// in one — its last RecipientKeySize bytes —, which must not be of low
+	// order either: the hybrid's encapsulation refuses such a point, so a
+	// key that carried one would be a key nothing can be wrapped to.
+	x25519     bool
+	x25519Tail bool
 	// export marks a v2 suite: HPKE export-only, the AEAD the module's.
 	export bool
 	// family names the KEM and KDF shared by a v1 and its v2.
@@ -170,7 +174,7 @@ var suiteSpecs = map[Suite]suiteSpec{
 	},
 	SuiteHPKEXWing: {
 		kem: hpke.MLKEM768X25519, kdf: hpke.HKDFSHA256,
-		kemID: 0x647a, kdfID: 0x0001, aeadID: aeadIDExportOnly, pkLen: 1216, encLen: 1120, export: true, family: "hpke-xwing",
+		kemID: 0x647a, kdfID: 0x0001, aeadID: aeadIDExportOnly, pkLen: 1216, encLen: 1120, x25519Tail: true, export: true, family: "hpke-xwing",
 	},
 	// v1: the AEAD inside HPKE (read-only)
 	SuiteHPKEX25519V1: {
@@ -191,7 +195,7 @@ var suiteSpecs = map[Suite]suiteSpec{
 	},
 	SuiteHPKEXWingV1: {
 		kem: hpke.MLKEM768X25519, kdf: hpke.HKDFSHA256, aead: hpke.AES256GCM,
-		kemID: 0x647a, kdfID: 0x0001, aeadID: 0x0002, pkLen: 1216, encLen: 1120, family: "hpke-xwing", readOnly: true,
+		kemID: 0x647a, kdfID: 0x0001, aeadID: 0x0002, pkLen: 1216, encLen: 1120, x25519Tail: true, family: "hpke-xwing", readOnly: true,
 	},
 }
 
@@ -317,8 +321,11 @@ func (s Suite) GenerateRecipientKey() (priv, pub []byte, err error) {
 
 // ValidateRecipientPublicKey accepts pub only if it is a key of s: Npk
 // bytes long, deserializable under the KEM (on the curve; a well-formed
-// ML-KEM encapsulation key), and — for a bare X25519 key — not a
-// low-order point.
+// ML-KEM encapsulation key), and — for a bare X25519 key, and for the
+// X25519 point a hybrid key ends in — not a low-order point. A key it
+// accepts is one Wrap wraps to: whoever takes a key from another party
+// holds it to this once, and wraps to it when a refusal costs what was to
+// be wrapped.
 func (s Suite) ValidateRecipientPublicKey(pub []byte) error {
 	sp, err := s.spec()
 	if err != nil {
@@ -334,6 +341,10 @@ func (s Suite) ValidateRecipientPublicKey(pub []byte) error {
 	}
 	if sp.x25519 {
 		return ValidateRecipientPublicKey(pub)
+	}
+	if sp.x25519Tail && x25519LowOrder(pub[len(pub)-RecipientKeySize:]) {
+		return shared_errors.Integrity(shared_errors.CodeFieldValueInvalid,
+			fmt.Sprintf("kms: the X25519 point of the %s recipient public key is a low-order point", s), nil)
 	}
 	return nil
 }

@@ -2736,6 +2736,22 @@ given release can still open.
 
 ### Fixed
 
+- **A key a suite accepts is one it wraps to** (ADR 0030; ADR 0042,
+  decision 4; `internal/vault/kms`). The hybrid of ML-KEM-768 and X25519
+  (`hpke-xwing`) carries an X25519 point in the last 32 bytes of its
+  public key. A point of low order there fails every encapsulation, as
+  in a bare X25519 key — and `ValidateRecipientPublicKey` refused it for
+  the bare key only. Whoever takes a key from another party holds it to
+  that check once and wraps to it later: under a policy with keys of
+  that suite, a custodian's word that offered such a key was taken, and
+  the sentinel sealed nothing from then on, since every generation's
+  key is dealt to every custodian. One custodian, with one word, stopped
+  the primary sealing. Named as plausible by an independent reading;
+  shown by tests that fail without the change, in `kms` and at the
+  sentinel. The check now refuses a hybrid key whose X25519 point is of
+  low order, and a test holds every suite to the rule that a key it
+  accepts is one it wraps to.
+
 - **A custodian cannot keep the primary sealing** (ADR 0042, decision 4;
   `internal/genome/sentinel`). A custodian that could not take its
   share has the sentinel seal the state anew, and a second fault of its
