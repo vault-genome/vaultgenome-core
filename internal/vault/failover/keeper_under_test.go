@@ -194,7 +194,7 @@ func TestKeeper_OfAChainBeforeIsGivenOnlyWhatItUses(t *testing.T) {
 		"under a policy before it":     func(c *KeeperConfig) { c.Under = q.pol.Serial - 1 },
 		"a way to a standby":           func(c *KeeperConfig) { c.Standby = q.holder },
 		"a verifier for a standby":     func(c *KeeperConfig) { c.StandbyVerifier = q.keeperConfig(1, clock).StandbyVerifier },
-		"chains before its own":        func(c *KeeperConfig) { c.Before = func() map[string]map[uint64]ids.KeyID { return nil } },
+		"chains before its own":        func(c *KeeperConfig) { c.Before = func() map[string]map[ids.KeyID]uint64 { return nil } },
 		"chains to count with its own": func(c *KeeperConfig) { c.Earlier = []string{"sentinel-0000000000000000"} },
 		"a copy of the chain to keep":  func(c *KeeperConfig) { c.CopyTo = copies },
 	} {

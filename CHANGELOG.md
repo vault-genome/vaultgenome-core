@@ -2736,6 +2736,39 @@ given release can still open.
 
 ### Fixed
 
+- **A key that opens shares of two chains goes only when every one of
+  them may, and nothing is destroyed on a log read short** (ADR 0042,
+  decisions 9 and 11; `internal/vault/failover`, `cmd/sagvd`). A
+  custodian's escrow key of the policy takes a share from every sentinel
+  that holds no word of the custodian yet: the primary's first
+  generation, and after a failover the standby's, for a custodian that
+  had not answered its sentinel. Each keeper judged a key by its own
+  chain alone. The keeper of the closed chain destroyed that key on the
+  policy's count, or once a re-dealing had replaced the primary's share
+  under it, and the custodian's share of the first generation of the
+  chain the standby continues went with it: that generation then rested
+  on the custodians whose word the standby's sentinel had held, as few
+  as the threshold. Found by an independent reading, shown by four tests
+  that fail without the change. A keeper now goes by what the
+  custodian's own log has it take with each key, of whichever chain. A
+  key that took a share of the chain the standby continues goes on no
+  count of the closed chain. A key of more than one chain goes as
+  replaced only when every share under it is in force by a re-dealing,
+  by the keeper of the chain the custodian tends; the record
+  (`KEY_SHARE_DESTROYED`) names every generation the key opened, each by
+  its key — two of one number, of two chains, in the order the
+  statements of a re-dealing name them. And a destruction is recorded
+  only on a log read to its end: the log is every keeper's of the
+  custodian, so the keeper that is to destroy looks, with the log open,
+  whether another has put something there since it last read it — when
+  one has, it reads the log on, destroys nothing, and decides again at
+  its next pass; the custodian tells its keepers when one of them put
+  something on the log. Tests: package tests; on the release binaries,
+  every machine of every custody test is held, when the test ends, to
+  the rule that the record of a key's destruction names every share its
+  log has it take with that key, and that rule to a log that breaks it;
+  27 breaks, each caught by a test.
+
 - **Two generations of one number are both dealt anew** (ADR 0042,
   decisions 8 and 11; `internal/vault/redeal/statement`,
   `internal/vault/redeal/replace`, `internal/vault/failover`). When the

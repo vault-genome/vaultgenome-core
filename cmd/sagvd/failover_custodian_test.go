@@ -15,6 +15,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"io"
 	"log/slog"
 	"math/big"
@@ -1135,6 +1136,64 @@ func TestCustodianHost_WhichChainAGenerationIsOf(t *testing.T) {
 	}
 	require.Empty(t, chainOf("taken-from-the-primarys", []logged{tends}), "a keeper that has not read it says nothing")
 	require.Empty(t, chainOf("taken-from-the-primarys", []logged(nil)), "with no keeper nothing says")
+}
+
+// told is a keeper as the tending has it pass: what each of its passes puts
+// on the log, in turn; how often it was told that something was put there
+// beside it; and how often it had been told when each of its passes began.
+type told struct {
+	puts    []uint64
+	put     uint64
+	changed int
+	began   []int
+	err     error
+}
+
+func (k *told) Tend(context.Context) error {
+	if n := len(k.began); n < len(k.puts) {
+		k.put += k.puts[n]
+	}
+	k.began = append(k.began, k.changed)
+	return k.err
+}
+
+func (k *told) Recorded() uint64 { return k.put }
+func (k *told) Changed()         { k.changed++ }
+
+// The keepers of a tending read one log, the custodian's. When a pass of
+// one has put something on it — a share taken, a fault, a destruction —,
+// each of the others is told before its own next pass, and reads the log on
+// then: what one took with a key the others count that key by
+// (failover.Keeper). The keeper that put it there is not told of its own
+// records, and nobody is told of a pass that put nothing there. A pass that
+// fails is a pass still: the others are told of what it put on the log
+// before it failed, each passes, and the error is the round's.
+func TestCustodianHost_AKeeperIsToldWhenAnotherPutSomethingOnTheLog(t *testing.T) {
+	tends, closed, before := &told{puts: []uint64{1, 0, 2}}, &told{puts: []uint64{0, 3, 0}}, &told{}
+	keepers := []*told{tends, closed, before}
+	for round, want := range [][3][]int{
+		// The keeper that tends took a share: the two beside it are told
+		// before they pass.
+		{{0}, {1}, {1}},
+		// The keeper of the closed chain destroyed a key: the keeper that
+		// tends is told for its next pass, the third for this one.
+		{{0, 0}, {1, 1}, {1, 2}},
+		{{0, 0, 1}, {1, 1, 2}, {1, 2, 3}},
+		// A round that put nothing on the log tells nobody.
+		{{0, 0, 1, 1}, {1, 1, 2, 2}, {1, 2, 3, 3}},
+	} {
+		require.NoError(t, tendEach(t.Context(), keepers))
+		for i, k := range keepers {
+			require.Equal(t, want[i], k.began, "round %d, keeper %d: how often it had been told when each of its passes began", round+1, i+1)
+		}
+	}
+	require.Equal(t, []int{1, 2, 3}, []int{tends.changed, closed.changed, before.changed})
+
+	failing, last := &told{puts: []uint64{1}, err: errors.New("the copy of the standby's outbox is not read")}, &told{}
+	require.ErrorIs(t, tendEach(t.Context(), []*told{failing, last}), failing.err)
+	require.Equal(t, []int{1}, last.began, "the keeper after one whose pass failed was told of what that pass put on the log, and passed")
+	require.Zero(t, failing.changed)
+	require.NoError(t, tendEach(t.Context(), []*told(nil)))
 }
 
 // Beside the keeper that tends, the keeper of this policy's chain closed

@@ -1478,6 +1478,35 @@ published work this record names where it uses it.
     once; both are dealt anew, accepted and put in force as any two
     generations are, and the lost machine's share opens neither.
 
+    A key of a custodian's is for one share, and its escrow key of the
+    policy is the exception: every sentinel that holds no word of the
+    custodian deals to it — the primary's at its first generation, the
+    standby's after the failover while the custodian has not answered
+    it, those of the chains before the policy. So one key may open
+    shares of more than one chain, and the custodian's own log says
+    which: the record of each share it took names the key it was dealt
+    to and the sentinel that dealt it. A key that took a share of the
+    chain the standby continues goes on no count of the closed chain,
+    whatever else it opens, as no share of that chain does. A key that
+    took shares of more than one chain goes as replaced only when every
+    one of them, of every chain, is in force by a re-dealing, and then
+    by the keeper of the chain the custodian tends: that chain's
+    sentinel alone may deal to the key still, and the custodian's copy
+    of that chain shows whether it does. The keeper of a closed chain
+    leaves such a key to it. The record of the destruction names every
+    generation the key opened, each by its key.
+
+    The custodian's log is every keeper's of its chains, and its
+    re-dealings': each keeper has read it as far as its last look. What
+    a keeper destroys it decides by that log, and a destruction cannot
+    be undone, so nothing is destroyed on a log read short. With the
+    log open and the custodian's one act at a time in hand, the keeper
+    that is to destroy looks whether it has read the log to its end;
+    when it has not, it reads it on, destroys nothing, and decides again
+    at its next pass. And the custodian tells its keepers when one of
+    them has put something on the log, so that each reads it on before
+    its own pass.
+
     Under the operator's next policy the chain before is tended on from
     the custodian's own copy of it. Every keeper of a chain keeps that
     copy, in `crosscloud.custody.keys_dir/chains`: the record and the

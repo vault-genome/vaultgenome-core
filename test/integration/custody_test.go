@@ -404,6 +404,17 @@ func (r *custodyRig) newMachineOn(t *testing.T, i int, kid string, standby map[s
 	allow := writeJSON(t, "allow.json", map[string]any{"version": "drill-policy-v1", "allowed": map[string]any{standby["tee_provider"]: []string{standby["measurement_hex"]}}})
 	c.auditLog = filepath.Join(dir, "xcc-audit.db")
 	c.keysDir, c.listen = filepath.Join(dir, "share-keys"), loopback(t)
+	// Every machine of a rig is held, when its test ends, to the rule of
+	// every key it destroyed (unnamedShares): the processes of the test are
+	// stopped by then, and the log is where it was.
+	t.Cleanup(func() {
+		if info, err := os.Stat(c.auditLog); err != nil || info.Size() == 0 || t.Failed() {
+			return
+		}
+		for _, lost := range unnamedShares(c.auditEvents(t)) {
+			t.Errorf("%s: %s", c.kid, lost)
+		}
+	})
 	sec := func(p ...string) string { return filepath.Join(append([]string{x.secrets}, p...)...) }
 	build := func(escrowPath, registry, allow string) map[string]any {
 		cfg := vaultConfig(tree, loopback(t), loopback(t), loopback(t))
@@ -947,6 +958,49 @@ func (c *custodianHost) auditEvents(t *testing.T) []auditEvent {
 		events = append(events, e)
 	}
 	return events
+}
+
+// unnamedShares holds a custodian's log to a rule of every destruction of
+// a key (KEY_SHARE_DESTROYED with the key's tag): the record names every
+// share the log has the custodian take with that key (KEY_SHARE_HELD), of
+// whichever sentinel's dealing. A key may open shares of more than one
+// chain — the custodian's escrow key of the policy does, once the standby's
+// sentinel dealt to it after a failover —, and a destruction that names
+// fewer than the log has under the key took with it a share that nothing
+// answers for: no standby's word of that chain, no re-dealing (ADR 0042,
+// decision 11). It returns what breaks the rule, one line for each share;
+// the destruction of a share kept of a re-dealing names no key of the
+// custodian's, and is no part of it.
+func unnamedShares(events []auditEvent) []string {
+	var out []string
+	under := map[string][]string{}
+	for i, e := range events {
+		if e.Kind != "KEY_SHARE_HELD" && e.Kind != "KEY_SHARE_DESTROYED" {
+			continue
+		}
+		var p struct {
+			EscrowKey string   `json:"escrow_key"`
+			KeyID     string   `json:"key_id"`
+			KeyIDs    []string `json:"key_ids"`
+		}
+		if err := json.Unmarshal(e.Payload, &p); err != nil {
+			out = append(out, fmt.Sprintf("event %d, %s: %v", i+1, e.Kind, err))
+			continue
+		}
+		switch {
+		case p.EscrowKey == "":
+		case e.Kind == "KEY_SHARE_HELD":
+			under[p.EscrowKey] = append(under[p.EscrowKey], p.KeyID)
+		default:
+			for _, id := range under[p.EscrowKey] {
+				if !slices.Contains(p.KeyIDs, id) {
+					out = append(out, fmt.Sprintf("event %d: the key %s is destroyed, and the record names %v: the log has this custodian take with that key its share of %s, which the record does not name", i+1, p.EscrowKey, p.KeyIDs, id))
+				}
+			}
+			delete(under, p.EscrowKey)
+		}
+	}
+	return out
 }
 
 // shareDestroyed is what is read here of a custodian's record that it

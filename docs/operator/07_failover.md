@@ -715,7 +715,12 @@ releases its own share, and the standby assembles the key inside its TEE.
   the keys of its words: the file at `key_escrow_path` then holds the
   record of the destroyed key's public half, `sagvd identity` prints
   `"key_escrow_storage": "destroyed"`, and the policy goes on naming the
-  custodian by that key.
+  custodian by that key. A key that took shares of two chains goes only
+  when every share under it may. The escrow key is such a key when, after
+  a failover, the standby's sentinel dealt to it while it held no word of
+  this custodian: it then stays on the policy's count, whatever the
+  primary's generations under it, and it goes once a re-dealing has put
+  every share under it in force.
 - **The sentinel** deals to the custodians the policy names: `acpctl
   sentinel watch … --policy failover-2.json --operator-pub operator.pem
   --operator-kid operator-1`, in place of `--escrow-to` (§3). It starts

@@ -88,12 +88,12 @@ func TestKeeper_TheCountGoesByWhatAKeyOpensInTheChainBefore(t *testing.T) {
 	// With it: generation 0's key goes, on the standby's word, generation 0
 	// named; generation 1's stays.
 	tag2 := gen2.Custody.Custodians[0].EscrowKey
-	opened := map[string]map[uint64]ids.KeyID{tag0: {0: ids.KeyID(gen0.KeyID)}, tag1: {1: ids.KeyID(gen1.KeyID)}, tag2: {0: ids.KeyID(gen0.KeyID)}}
+	opened := map[string]map[ids.KeyID]uint64{tag0: {ids.KeyID(gen0.KeyID): 0}, tag1: {ids.KeyID(gen1.KeyID): 1}, tag2: {ids.KeyID(gen0.KeyID): 0}}
 	knowing := func() *Keeper {
 		t.Helper()
 		cfg := q.keeperConfig(1, clock)
-		cfg.Before = func() map[string]map[uint64]ids.KeyID {
-			out := map[string]map[uint64]ids.KeyID{}
+		cfg.Before = func() map[string]map[ids.KeyID]uint64 {
+			out := map[string]map[ids.KeyID]uint64{}
 			for tag, of := range opened {
 				out[tag] = maps.Clone(of)
 			}
@@ -153,7 +153,7 @@ func TestKeeper_ItsCopyTellsWhatAKeyOpensOnlyOfARunItShowsWhole(t *testing.T) {
 	// shown from where they began.
 	closed := q.closedOf(1, clock, nil)
 	tend(t, closed)
-	want := map[string]map[uint64]ids.KeyID{tag0: {0: ids.KeyID(gen0.KeyID)}, tag1: {1: ids.KeyID(gen1.KeyID)}}
+	want := map[string]map[ids.KeyID]uint64{tag0: {ids.KeyID(gen0.KeyID): 0}, tag1: {ids.KeyID(gen1.KeyID): 1}}
 	if got := closed.Opens(); !maps.EqualFunc(got, want, maps.Equal) {
 		t.Fatalf("what a closed chain's whole copy shows its keys to open: %v, want %v", got, want)
 	}

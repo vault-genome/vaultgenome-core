@@ -159,11 +159,40 @@ func (t *tending) keepers() []*failover.Keeper {
 	return append([]*failover.Keeper{t.keeper}, t.closed...)
 }
 
-// tend is a pass of every keeper of the tending, one after the other.
+// tend is a pass of every keeper of the tending, one after the other. The
+// keepers read one log, the custodian's: when a pass has put something on
+// it — a share taken, a fault, a destruction — the others are told
+// (failover.Keeper.Changed), and each reads the log on before its own pass
+// does anything else. What one took with a key the others count that key
+// by, and a keeper that finds the log read short when it is to destroy
+// decides again a pass later (failover.Keeper).
 func (t *tending) tend(ctx context.Context) error {
+	return tendEach(ctx, t.keepers())
+}
+
+// passer is a keeper as the tending has it pass (failover.Keeper).
+type passer interface {
+	Tend(ctx context.Context) error
+	Recorded() uint64
+	Changed()
+}
+
+// tendEach is a pass of each keeper, in their order, each told of what a
+// pass before it — of another keeper's, in this round or one before — put
+// on the log they share (tend).
+func tendEach[K passer](ctx context.Context, keepers []K) error {
 	var errs []error
-	for _, k := range t.keepers() {
+	for i, k := range keepers {
+		was := k.Recorded()
 		errs = append(errs, k.Tend(ctx))
+		if k.Recorded() == was {
+			continue
+		}
+		for j, other := range keepers {
+			if j != i {
+				other.Changed()
+			}
+		}
 	}
 	return errors.Join(errs...)
 }
@@ -175,12 +204,12 @@ func (t *tending) tend(ctx context.Context) error {
 // after this policy's failover the one of it closed —
 // (failover.KeeperConfig.Before). It is asked during that keeper's pass,
 // and the passes of a tending are one after the other.
-func (t *tending) before() map[string]map[uint64]ids.KeyID {
-	out := map[string]map[uint64]ids.KeyID{}
+func (t *tending) before() map[string]map[ids.KeyID]uint64 {
+	out := map[string]map[ids.KeyID]uint64{}
 	for _, k := range t.earlier {
 		for tag, of := range k.Opens() {
 			if out[tag] == nil {
-				out[tag] = map[uint64]ids.KeyID{}
+				out[tag] = map[ids.KeyID]uint64{}
 			}
 			maps.Copy(out[tag], of)
 		}
