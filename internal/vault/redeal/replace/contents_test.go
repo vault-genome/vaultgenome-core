@@ -272,6 +272,8 @@ func TestContents_WhatIsNotRead(t *testing.T) {
 	}{
 		"longer than the contents of a parcel of the re-dealing": {append(encoded, []byte(strings.Repeat(" ", MaxContentsBytes(x.r)))...), "those of a parcel of this re-dealing are at most"},
 		"something after them":                 {append(append([]byte{}, encoded...), []byte("{}")...), "trailing data"},
+		"a brace after them":                   {append(append([]byte{}, encoded...), '}'), "trailing data"},
+		"a bracket after them":                 {append(append([]byte{}, encoded...), ']'), "trailing data"},
 		"a field they have none of":            {[]byte(strings.Replace(string(encoded), `"items"`, `"extra":1,"items"`, 1)), "unknown field"},
 		"another schema":                       {edit(func(c *Contents) { c.Schema = "vault-genome/custody-parcel-contents/v0" }), "contents of schema"},
 		"another re-dealing's":                 {edit(func(c *Contents) { c.Redealing = y.r }), "of another re-dealing's parcel than this one"},

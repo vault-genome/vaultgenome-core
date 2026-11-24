@@ -472,6 +472,13 @@ func TestCustodyRecordRefusesEachDefect(t *testing.T) {
 	must(t, err)
 	back, err := ParseRecord(raw, pub)
 	must(t, err)
+	// What follows a record is trailing data, whatever it is: another
+	// record, or a brace or a bracket that closes nothing.
+	for _, after := range []string{"{}", "}", "]", " }\n"} {
+		if _, err := ParseRecord(append(bytes.Clone(raw), after...), pub); err == nil || !strings.Contains(err.Error(), "trailing data") {
+			t.Errorf("a record with %q after it: %v", after, err)
+		}
+	}
 	if back.Custody == nil || back.Custody.Commitments.ID() != good.Custody.Commitments.ID() || back.Custody.InForce != "" ||
 		back.Custody.PolicySerial != good.Custody.PolicySerial || back.Custody.PolicySHA256 != good.Custody.PolicySHA256 {
 		t.Fatalf("read back as %+v", back)

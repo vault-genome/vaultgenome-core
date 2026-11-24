@@ -440,9 +440,11 @@ func TestOffer_TheRecordsOfSpentKeysAreBounded(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, other, 0o600))
 	_, err = k.Spent(2)
 	require.ErrorContains(t, err, "is not the record of that key's destruction")
-	require.NoError(t, os.WriteFile(path, []byte(`{"schema":"`+SpentSchema+`"} {}`), 0o600))
-	_, err = k.Spent(2)
-	require.ErrorContains(t, err, "trailing data")
+	for _, after := range []string{` {}`, `}`, `]`, "\n}"} {
+		require.NoError(t, os.WriteFile(path, []byte(`{"schema":"`+SpentSchema+`"}`+after), 0o600))
+		_, err = k.Spent(2)
+		require.ErrorContains(t, err, "trailing data", "%q after the record", after)
+	}
 	require.NoError(t, os.WriteFile(path, bytes.Repeat([]byte(" "), maxSmallBytes+1), 0o600))
 	_, err = k.Spent(2)
 	require.ErrorContains(t, err, "over 65536")

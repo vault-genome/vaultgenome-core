@@ -207,8 +207,10 @@ func TestShares_AChangedDocumentOpensNothing(t *testing.T) {
 	require.Error(t, err)
 	raw, err := doc.Marshal()
 	require.NoError(t, err)
-	_, err = ParseShares(append(raw, []byte("{}")...))
-	require.ErrorContains(t, err, "trailing data")
+	for _, after := range []string{"{}", "}", "]", "\n}"} {
+		_, err = ParseShares(append(append([]byte(nil), raw...), after...))
+		require.ErrorContains(t, err, "trailing data", "%q after the shares", after)
+	}
 }
 
 // A share that opens under the custodian's key and is not a share of the

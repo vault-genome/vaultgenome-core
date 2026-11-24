@@ -13,6 +13,7 @@ import (
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/safejson"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 )
 
@@ -269,7 +270,7 @@ func ParseShares(b []byte) (Shares, error) {
 	if err := dec.Decode(&d); err != nil {
 		return Shares{}, fmt.Errorf("escrow: %w", err)
 	}
-	if dec.More() {
+	if !safejson.Ended(dec) {
 		return Shares{}, errors.New("escrow: trailing data after the shares")
 	}
 	if err := d.Validate(); err != nil {

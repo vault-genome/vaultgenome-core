@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/vault-genome/vaultgenome-core/internal/shared/safejson"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/kept"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
 )
@@ -145,7 +146,7 @@ func ParseContents(raw []byte, r statement.Redealing) (Contents, error) {
 	if err := dec.Decode(&c); err != nil {
 		return Contents{}, fmt.Errorf("replace: the contents of a parcel: %w", err)
 	}
-	if dec.More() {
+	if !safejson.Ended(dec) {
 		return Contents{}, errors.New("replace: the contents of a parcel: trailing data")
 	}
 	switch {

@@ -2736,6 +2736,18 @@ given release can still open.
 
 ### Fixed
 
+- **The end of a document is its end** (`internal/shared/safejson`,
+  `internal/genome/sentinel`, `internal/genome/escrow`,
+  `internal/vault/redeal`). The readers of a sentinel's records and of
+  the words and answers of its layer, of a shares file, of the contents
+  of a parcel and of what a machine keeps of a re-dealing held a
+  document to its end by asking the decoder whether there was more — and
+  a decoder says there is no more before a `}` or a `]`. A record with
+  one of them after it was read as the record alone. Each now takes only
+  the end of what it was given for the end (`safejson.Ended`). Found by
+  an independent reading. Tests: package tests at each reader; 6 breaks,
+  each caught by a test.
+
 - **A lineage with a list longer than one's is not decoded** (ADR 0042,
   decisions 8 and 9; `internal/vault/redeal/replace`,
   `internal/vault/failover`). A lineage — how the set in force came to

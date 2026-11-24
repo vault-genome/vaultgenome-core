@@ -357,6 +357,13 @@ func TestWordVerifiesOnlyAsSaid(t *testing.T) {
 			t.Errorf("%s was taken as a word", name)
 		}
 	}
+	// A word with a brace or a bracket after it is no word: what follows a
+	// document is trailing data, whatever it is.
+	for _, after := range []string{"}", "]", "\n}", " ]"} {
+		if _, _, err := ParseWord(append(bytes.Clone(raw), after...), r.check); err == nil || !strings.Contains(err.Error(), "trailing data") {
+			t.Errorf("a word with %q after it: %v", after, err)
+		}
+	}
 
 	// A signer that fails, and none.
 	if _, err := SignWord(good, r.key.Public(), func([]byte) ([]byte, error) { return nil, errors.New("the key is gone") }); err == nil || !strings.Contains(err.Error(), "the key is gone") {

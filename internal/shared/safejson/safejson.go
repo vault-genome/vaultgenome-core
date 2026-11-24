@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 )
 
 // ErrLongList says that a list in what came holds more things than its
@@ -57,4 +58,13 @@ func Lists(raw []byte, most int) error {
 			return nil // the value has ended: a decoder reads no further
 		}
 	}
+}
+
+// Ended says whether dec has read all there was: nothing but white space
+// follows the value it decoded. Decoder.More says less — it is false
+// before a ']' and before a '}' —, so that a document with one of them
+// after it passed for the document alone.
+func Ended(dec *json.Decoder) bool {
+	_, err := dec.Token()
+	return errors.Is(err, io.EOF)
 }
