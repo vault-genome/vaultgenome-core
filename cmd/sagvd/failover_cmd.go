@@ -226,14 +226,12 @@ func runFailoverCmd(ctx context.Context, args []string) (int, error) {
 			return failoverExitFailed, err
 		}
 		if custodianKeys != nil {
-			// A custodian started again after the failover has no chain of
-			// the primary's to tend: it answers for its word, and goOn has
-			// it tend the standby's.
-			host, err := newCustodianHost(cfg, clock, mat, pol, *custodianKeys, logger)
+			// A custodian started again after the failover is the custodian
+			// it was: it tends the standby's chain, keeps the primary's
+			// closed beside it, and takes its part in the re-dealings of its
+			// set (startAfterFailover).
+			host, err := startAfterFailover(cfg, clock, mat, pol, *custodianKeys, inReserve, outbox, primary, askStandbyEvery, standbyOutbox, standbySentinel, logger)
 			if err != nil {
-				return failoverExitFailed, err
-			}
-			if err := host.listen(); err != nil {
 				return failoverExitFailed, err
 			}
 			logger.Info("the custodian answers for its word", slog.String("address", host.Addr()), slog.String("path", sentinel.WordPath))
@@ -638,6 +636,10 @@ func (r *failoverRun) goOn(ctx context.Context, out failoverOutput, released fai
 		return failover.FindContinuation(r.standbyOutbox, r.pol, released, tag, r.standbySentinel)
 	}
 	if r.host != nil {
+		// The keepers are made here, on the log as it stands now: after a
+		// failover this run carried out, and again over those a host
+		// started after the failover was made with (startAfterFailover) —
+		// no pass was taken between the two.
 		if err := r.host.tendStandby(r.standbyOutbox, r.standbySentinel); err != nil {
 			return failoverExitFailed, err
 		}

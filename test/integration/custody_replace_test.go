@@ -571,7 +571,38 @@ func newestIn(t *testing.T, outbox string) (uint64, bool) {
 // came in among them. Every log verifies; the two that stayed held
 // custodian 1 lost and ended that as replaced; each host stops on SIGTERM.
 func TestLiveCustody_AfterTheFailoverTheSetIsMadeWholeAgain(t *testing.T) {
-	r := newCustodyRigWith(t, "5s", custodyRigOptions{goesOn: true, reserve: 1, lostAfter: "20s"})
+	madeWholeAfterTheFailover(t, false)
+}
+
+// A custodian that is started again after the failover is the custodian it
+// was (ADR 0042, decisions 8 and 11). Once the standby has gone on,
+// custodian 2 is stopped and started: by its log its failover is carried
+// out, and it goes on from there. Everything the set does after the
+// failover it does with that custodian as with the other: the two hold
+// custodian 1 lost, and the replacement they open stands for the three;
+// custodian 2 deals in it what it holds of both chains — the primary's,
+// which it keeps closed beside the standby's —, puts all three generations
+// in force, and destroys the keys of its old shares of all three; it holds
+// what the standby's sentinel deals to the set the replacement left. A
+// custodian that came up after its failover with the standby's chain alone
+// would deal nothing of the primary's generations and answer nobody of the
+// replacement: with two that stay, the set would never be made whole.
+func TestLiveCustody_ACustodianStartedAgainAfterTheFailoverTakesItsPartInTheReplacement(t *testing.T) {
+	madeWholeAfterTheFailover(t, true)
+}
+
+// madeWholeAfterTheFailover is the failover and the replacement after it;
+// again has custodian 2 stopped and started again between the two, once the
+// standby's sentinel has dealt its first generation.
+func madeWholeAfterTheFailover(t *testing.T, again bool) {
+	// Started again, a custodian counts the silence of another anew: the
+	// time it holds one lost after is long enough for the failover to be
+	// over, and custodian 2 started again, before the two decide.
+	lostAfter := "20s"
+	if again {
+		lostAfter = "45s"
+	}
+	r := newCustodyRigWith(t, "5s", custodyRigOptions{goesOn: true, reserve: 1, lostAfter: lostAfter})
 	own := r.goesOn
 	dir := t.TempDir()
 	reports := []string{filepath.Join(dir, "report-1.json"), filepath.Join(dir, "report-2.json"), filepath.Join(dir, "report-3.json")}
@@ -635,11 +666,31 @@ func TestLiveCustody_AfterTheFailoverTheSetIsMadeWholeAgain(t *testing.T) {
 		return true
 	})
 
+	if again {
+		// Custodian 2 is stopped, and started again on what it keeps.
+		if _, killed := procs[1].stop(); killed {
+			t.Fatalf("%s ignored SIGTERM", procs[1].name)
+		}
+		if code := exitCode(procs[1]); code != 0 {
+			t.Fatalf("%s exited %d on SIGTERM, want 0\n%s", procs[1].name, code, procs[1].log.String())
+		}
+		if got := replacedKeys(t, r.custodians[1]); len(got) != 0 {
+			t.Fatalf("custodian 2 destroyed keys as replaced before it was stopped: %v — the replacement was not to begin before it is started again", got)
+		}
+		procs[1] = r.failover(t, 2, reports[1], "")
+		// It hears the custodian that stayed with it, as it did.
+		waitFor(t, 30*time.Second, "custodian 2, started again, to take its failover up from its log, answer for its word and hear custodian 3", func() bool {
+			log := procs[1].log.String()
+			return strings.Contains(log, `"msg":"failover taken up from the audit log"`) && strings.Contains(log, `"msg":"the custodian answers for its word"`) &&
+				strings.Contains(log, `"msg":"this custodian hears a custodian"`)
+		})
+	}
+
 	// With no person: custodian 1 is held lost, and the machine of the
 	// reserve comes into place 1; the replacement stands for the three.
 	set := []*custodianHost{spare, r.custodians[1], r.custodians[2]}
 	var inForce string
-	waitFor(t, 120*time.Second, "the replacement to stand for the machine of the reserve and the two that stayed", func() bool {
+	waitFor(t, 180*time.Second, "the replacement to stand for the machine of the reserve and the two that stayed", func() bool {
 		inForce = ""
 		for k, c := range set {
 			w, ok := wordOf(c)
@@ -741,6 +792,25 @@ func TestLiveCustody_AfterTheFailoverTheSetIsMadeWholeAgain(t *testing.T) {
 		}
 	}
 
+	if again {
+		// The machine that came in is stopped and started too. By its log it
+		// follows the chain the standby continues: it is a custodian in the
+		// place the replacement gave it, which it reads from what it keeps.
+		if _, killed := spareRun.stop(); killed {
+			t.Fatalf("%s ignored SIGTERM", spareRun.name)
+		}
+		if code := exitCode(spareRun); code != 0 {
+			t.Fatalf("%s exited %d on SIGTERM, want 0\n%s", spareRun.name, code, spareRun.log.String())
+		}
+		spareRun = r.startMachine(t, spare, filepath.Join(dir, "report-reserve-1.json"))
+		// It hears the two of its set, and is heard by them, as a custodian is.
+		waitFor(t, 30*time.Second, "the machine of the reserve, started again, to take up from its log, answer for its word and hear the two of its set", func() bool {
+			log := spareRun.log.String()
+			return strings.Contains(log, `"msg":"failover taken up from the audit log"`) && strings.Contains(log, `"msg":"the custodian answers for its word"`) &&
+				strings.Count(log, `"msg":"this custodian hears a custodian"`) == 2
+		})
+	}
+
 	// The standby's sentinel deals to the set the replacement left, and its
 	// next generation is held by all three, the machine that came in among
 	// them.
@@ -787,8 +857,14 @@ func TestLiveCustody_AfterTheFailoverTheSetIsMadeWholeAgain(t *testing.T) {
 	}
 	want := map[*custodianHost][]string{r.custodians[1]: {"lost 1 silence", "heard 1 replaced"}, r.custodians[2]: {"lost 1 silence", "heard 1 replaced"}, spare: nil}
 	for c, said := range want {
-		if got := c.heldLostOn(t); !slices.Equal(got, said) {
-			t.Fatalf("%s's log says %v, want %v", c.kid, got, said)
+		got := c.heldLostOn(t)
+		if again && c == r.custodians[1] && len(got) > len(said) {
+			// What the run before it was stopped held, it ended when it was
+			// started again, and counted anew: the last it says is the same.
+			got = got[len(got)-len(said):]
+		}
+		if !slices.Equal(got, said) {
+			t.Fatalf("%s's log says %v, want %v", c.kid, c.heldLostOn(t), said)
 		}
 	}
 	for _, c := range append([]*custodianHost{r.custodians[0]}, set...) {

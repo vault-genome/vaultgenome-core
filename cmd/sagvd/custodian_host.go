@@ -480,18 +480,12 @@ func startReserve(ctx context.Context, cfg Config, clock shared_time.Clock, mat 
 // returns once a re-dealing stands for it, and with ctx's error when ctx
 // ends first.
 func (h *custodianHost) comeIn(ctx context.Context, outbox string, primary tee.Verifier, askStandbyEvery, poll time.Duration) error {
-	me := string(h.mat.AuthoritySigningKeyID)
 	trouble := ""
 	for {
 		err := h.replacing.Learn(ctx, h.carrier)
 		if h.place == 0 {
-			kept, kerr := h.kept.Redealings()
-			for _, r := range kept {
-				if come, ok := r.Comes(); ok && come.ID == me {
-					h.place = come.Place
-					break
-				}
-			}
+			var kerr error
+			h.place, kerr = h.placeKept()
 			err = errors.Join(err, kerr)
 			if h.place != 0 {
 				h.logger.Info("this machine of the reserve is asked into the custodians' set", slog.Uint64("place", uint64(h.place)))
@@ -517,6 +511,78 @@ func (h *custodianHost) comeIn(ctx context.Context, outbox string, primary tee.V
 		case <-time.After(poll):
 		}
 	}
+}
+
+// placeKept is the place the first re-dealing this machine of the reserve
+// keeps asks it into: 0 while it keeps none that does, and on a host that
+// keeps no re-dealings.
+func (h *custodianHost) placeKept() (uint32, error) {
+	if h.kept == nil {
+		return 0, nil
+	}
+	me := string(h.mat.AuthoritySigningKeyID)
+	kept, err := h.kept.Redealings()
+	for _, r := range kept {
+		if come, ok := r.Comes(); ok && come.ID == me {
+			return come.Place, err
+		}
+	}
+	return 0, err
+}
+
+// startAfterFailover is a custodian started after this policy's failover,
+// which its own log has carried out or followed: the custodian it was
+// (startCustodian), but for the primary's chain, which it keeps closed. It
+// keeps that chain and the chains before this policy beside the chain the
+// standby continues, which it tends; it is a member of the re-dealings of
+// its set, with all it holds of those chains; and it hears the set in force
+// for it, by its keepers' reading of its log, and is heard by it. A machine
+// of the reserve that a re-dealing brought into a place is that custodian,
+// in that place: the place is the one the re-dealing it keeps gave it.
+func startAfterFailover(cfg Config, clock shared_time.Clock, mat *materials, pol failover.Policy, custodianKeys failover.CustodianKeys, ofReserve bool,
+	outbox string, primary tee.Verifier, askStandbyEvery time.Duration, standbyOutbox string, standbySentinel tee.Verifier, logger *slog.Logger) (*custodianHost, error) {
+	h, err := newCustodianHost(cfg, clock, mat, pol, custodianKeys, logger)
+	if err != nil {
+		return nil, err
+	}
+	if ofReserve {
+		h.reserve = true
+		if h.place, err = h.placeKept(); err != nil {
+			return nil, fmt.Errorf("failover: crosscloud.custody.redealings_dir: %w", err)
+		}
+		if h.place == 0 {
+			return nil, fmt.Errorf("failover: this machine's log has the failover of policy serial %d carried out, and the policy names it in the reserve: it keeps no re-dealing that brought it into a custodian's place", pol.Serial)
+		}
+	}
+	if err := h.keptPrimary(outbox, primary, askStandbyEvery); err != nil {
+		return nil, err
+	}
+	if err := h.redeal(); err != nil {
+		return nil, err
+	}
+	if err := h.tendStandby(standbyOutbox, standbySentinel); err != nil {
+		return nil, err
+	}
+	if err := h.listen(); err != nil {
+		return nil, err
+	}
+	if ofReserve {
+		// It hears the set in force for it, and is heard by it, as the
+		// others are (startReserve).
+		set, seats, err := h.setInForce()
+		if err == nil {
+			var hh *hearing.Hearing
+			if hh, err = h.hearingOf(set, nil); err == nil {
+				h.useHearing(hh, seats)
+				h.runHearing()
+			}
+		}
+		if err != nil {
+			h.Close()
+			return nil, err
+		}
+	}
+	return h, nil
 }
 
 // newCustodianHost is a custodian's host that tends nothing yet, answers
@@ -1186,31 +1252,60 @@ func (h *custodianHost) keeperConfig() failover.KeeperConfig {
 // standby uses. And it destroys nothing while the operator's stop list,
 // read anew each time, stops everything or refuses that standby.
 func (h *custodianHost) tendPrimary(outbox string, primary tee.Verifier, askStandbyEvery time.Duration) error {
-	registry, err := loadVerifierRegistry(h.cfg.CrossCloud.VerifierRegistryPath, h.cfg.CrossCloud.InsecureSimulatedDestinations)
+	kc, err := h.primaryKeeper(outbox, primary, askStandbyEvery)
 	if err != nil {
 		return err
 	}
-	standby, err := registry.Resolve(tee.Provider(h.pol.Standby.Kind))
-	if err != nil {
-		return fmt.Errorf("failover: the policy's standby is %s, and this authority has no verifier for it: %w", h.pol.Standby.Kind, err)
-	}
-	transport, err := buildHTTPTransport(h.cfg.TEE, h.cfg.CrossCloud)
-	if err != nil {
-		return err
-	}
-	sigPol, err := h.cfg.Crypto.SignaturePolicy()
-	if err != nil {
-		return fmt.Errorf("failover: crypto: %w", err)
-	}
-	kc := h.keeperConfig()
-	kc.Outbox, kc.Primary = outbox, primary
-	kc.Standby, kc.StandbyVerifier, kc.AskStandbyEvery = transport, standby, askStandbyEvery
-	kc.Stop = operatorStops(h.cfg.CrossCloud.OperatorStop, sigPol)
 	before, err := h.chainsBefore(kc.Stop)
 	if err != nil {
 		return err
 	}
 	if err := h.take(kc, before...); err != nil {
+		return err
+	}
+	h.mu.Lock()
+	h.primary, h.tendsPrimary = kc, true
+	h.mu.Unlock()
+	return nil
+}
+
+// primaryKeeper is the keeper of the primary's chain as this host makes it
+// (tendPrimary), not made yet: on its copy of the primary's outbox, with the
+// way to the standby and the operator's stop.
+func (h *custodianHost) primaryKeeper(outbox string, primary tee.Verifier, askStandbyEvery time.Duration) (failover.KeeperConfig, error) {
+	registry, err := loadVerifierRegistry(h.cfg.CrossCloud.VerifierRegistryPath, h.cfg.CrossCloud.InsecureSimulatedDestinations)
+	if err != nil {
+		return failover.KeeperConfig{}, err
+	}
+	standby, err := registry.Resolve(tee.Provider(h.pol.Standby.Kind))
+	if err != nil {
+		return failover.KeeperConfig{}, fmt.Errorf("failover: the policy's standby is %s, and this authority has no verifier for it: %w", h.pol.Standby.Kind, err)
+	}
+	transport, err := buildHTTPTransport(h.cfg.TEE, h.cfg.CrossCloud)
+	if err != nil {
+		return failover.KeeperConfig{}, err
+	}
+	sigPol, err := h.cfg.Crypto.SignaturePolicy()
+	if err != nil {
+		return failover.KeeperConfig{}, fmt.Errorf("failover: crypto: %w", err)
+	}
+	kc := h.keeperConfig()
+	kc.Outbox, kc.Primary = outbox, primary
+	kc.Standby, kc.StandbyVerifier, kc.AskStandbyEvery = transport, standby, askStandbyEvery
+	kc.Stop = operatorStops(h.cfg.CrossCloud.OperatorStop, sigPol)
+	return kc, nil
+}
+
+// keptPrimary has a host that is started after this policy's failover keep
+// the primary's chain as it kept it before: the keeper of that chain is not
+// made — what the primary's sentinel deals after the failover is no
+// generation of the chain the standby continues, and no pass of an open
+// keeper takes it —, and tendStandby makes it closed, beside the keeper of
+// the standby's chain, with the chains before this policy (ADR 0042,
+// decision 11).
+func (h *custodianHost) keptPrimary(outbox string, primary tee.Verifier, askStandbyEvery time.Duration) error {
+	kc, err := h.primaryKeeper(outbox, primary, askStandbyEvery)
+	if err != nil {
 		return err
 	}
 	h.mu.Lock()

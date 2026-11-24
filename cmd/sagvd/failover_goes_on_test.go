@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -29,6 +30,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/replace"
 )
 
 // stateDir is a sentinel's source: a directory, read the way `acpctl
@@ -469,6 +471,72 @@ func TestFailoverCmd_ACustodianGoesOnAfterTheFailover(t *testing.T) {
 	// while it watched again; its next decision, and the restore.
 	require.Equal(t, []string{"FAILOVER_DECIDED", "FAILOVER_NOT_COMPLETED", "KEY_SHARE_HELD", "FAILOVER_DECIDED", "CROSS_CLOUD_RESTORE_COMPLETED"}, kinds[:5])
 	require.ElementsMatch(t, []string{"CHAIN_CONTINUED", "KEY_SHARE_HELD"}, kinds[5:], "the chain recorded once, the share of the standby's generation held, nothing destroyed")
+
+	// Started after its failover, the host is the custodian it was (ADR
+	// 0042, decision 11): beside the keeper of the standby's chain it has
+	// the keeper of the primary's, closed, and what it holds — what it
+	// deals when its set is dealt anew — is of both: the standby's
+	// generation, then the primary's, whose share it took before the
+	// failover. Making the host puts nothing on its log.
+	func() {
+		clock := shared_time.NewSystemClock()
+		mat, err := LoadMaterials(f.cfg, clock)
+		require.NoError(t, err)
+		defer func() { mat.Store.Zeroize(); _ = mat.Close() }()
+		keys, err := openCustodianKeys(f.cfg, mat, pol)
+		require.NoError(t, err)
+		primary, err := primaryVerifier(f.cfg, pol)
+		require.NoError(t, err)
+		standby, err := standbySentinelVerifier(f.cfg, pol)
+		require.NoError(t, err)
+		logger := slog.New(slog.DiscardHandler)
+
+		// A machine the policy names in its reserve has its place by a
+		// re-dealing: started after a failover with none that asked it in, it
+		// is no custodian of any place.
+		_, err = startAfterFailover(f.cfg, clock, mat, pol, keys, true, f.outbox, primary, time.Second, standbyOutbox, standby, logger)
+		require.ErrorContains(t, err, "it keeps no re-dealing that brought it into a custodian's place")
+
+		host, err := startAfterFailover(f.cfg, clock, mat, pol, keys, false, f.outbox, primary, time.Second, standbyOutbox, standby, logger)
+		require.NoError(t, err)
+		tending := host.tendingNow()
+		require.NotNil(t, tending, "the host tends the standby's chain before it listens")
+		require.Len(t, tending.closed, 1, "the primary's chain, closed, beside the standby's")
+		require.Empty(t, tending.earlier, "this custodian tends no chain before the policy")
+		held, err := tending.held()
+		require.NoError(t, err)
+		require.Equal(t, []string{next.KeyID, released.KeyID}, held, "what the host holds: the standby's generation, and the primary's")
+		require.NotNil(t, host.hearingNow(), "a custodian of the policy hears its set")
+		// It listens: asked for its word before its first pass, it answers
+		// that it has none yet.
+		resp, err := http.Get("http://" + host.Addr() + sentinel.WordPath)
+		require.NoError(t, err)
+		require.NoError(t, resp.Body.Close())
+		require.Equal(t, http.StatusNotFound, resp.StatusCode)
+		require.Nil(t, host.replacing, "under a policy with no reserve, and no re-dealing of a policy before kept, it is a member of none")
+		host.Close()
+
+		// Under a policy that names a reserve it is a member of the
+		// re-dealings of its set, as it was, and says how its set came to be
+		// to whoever asks: the policy's own, by no re-dealing.
+		withReserve := f.readPolicy(t, f.custodyPolicyWith(t, "failover-custody-goes-on-reserve.json", func(c *failover.Custody) {
+			f.mine(t, 2)(c)
+			withOneInReserve(t, c)
+		}))
+		cfg := f.cfg
+		cfg.CrossCloud.Custody.RedealingsDir = filepath.Join(f.dir, "re-dealings")
+		keys, err = openCustodianKeys(cfg, mat, withReserve)
+		require.NoError(t, err)
+		member, err := startAfterFailover(cfg, clock, mat, withReserve, keys, false, f.outbox, primary, time.Second, standbyOutbox, standby, logger)
+		require.NoError(t, err)
+		defer member.Close()
+		require.NotNil(t, member.replacing, "a custodian started after its failover takes its part in the re-dealings of its set")
+		require.Len(t, member.tendingNow().closed, 1)
+		var l replace.Lineage
+		require.NoError(t, json.Unmarshal(got(t, "http://"+member.Addr()+sentinel.LineagePath, http.StatusOK), &l))
+		require.Empty(t, l.Steps)
+	}()
+	require.Equal(t, kinds, kindsOnTheLog(), "making the host put something on the custodian's log")
 
 	// The standby is intruded on. Started once more, the custodian finds
 	// the chain on its record, sees the standby's report and declines.

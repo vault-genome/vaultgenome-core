@@ -958,7 +958,12 @@ it does under one authority (§2, §6), and the custodians go on with it:
   prints a report marked `resumed`, answers for its word, tends the
   standby's chain from what its log says it holds, records the chain if
   it is not on record yet, and goes on watching the standby. Nothing is
-  decided, released or recorded a second time.
+  decided, released or recorded a second time. It is the custodian it
+  was before it was stopped: it keeps the primary's chain, closed, from
+  the copy `-outbox` names — give it the same `-outbox` as before —,
+  takes its part in the replacement of a lost custodian, and hears the
+  set in force for it. A machine of the reserve that had come into a
+  custodian's place is started the same way, and keeps that place.
 
 Six things about a custodian's keys are the operator's to decide:
 

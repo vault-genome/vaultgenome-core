@@ -1417,7 +1417,14 @@ published work this record names where it uses it.
     still carried out. A custodian that is started again reads from its
     own log that the failover was carried out and its restore confirmed,
     and goes on from there; it decides nothing and releases nothing a
-    second time. And it watches the standby's sentinel as it watched the
+    second time. It is the custodian it was: it tends the standby's
+    chain, keeps the primary's closed beside it with the chains before
+    the policy, takes its part in the re-dealings of its set with all it
+    holds of those chains, and hears the set in force for it — a machine
+    of the reserve that a re-dealing brought into a place, in that place.
+    No pass of an open keeper of the primary's chain is taken on the way:
+    what the primary's sentinel dealt since the failover is no generation
+    of the chain. And it watches the standby's sentinel as it watched the
     primary's: a trigger there is declined on the record, since one
     policy serial still performs one failover.
 

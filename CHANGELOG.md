@@ -2736,6 +2736,26 @@ given release can still open.
 
 ### Fixed
 
+- **A custodian started again after its failover is the custodian it
+  was** (ADR 0042, decisions 8 and 11; `cmd/sagvd`). `sagvd failover`
+  on a custodian whose log has the failover carried out came up with the
+  standby's chain alone: no keeper of the primary's chain, closed — so
+  what it held of that chain no replacement dealt anew, and nothing
+  counted or destroyed its keys —; no part in the re-dealings of its
+  set, and no answer to the machines that asked it; a hearing of the
+  policy's own set, whatever set was in force; and for a machine of the
+  reserve that had come into a place, no place. A restart after a
+  failover — a reboot, an upgrade — left the set unable to replace a
+  lost custodian with two that stay. Found by an independent reading,
+  shown by a test on the release binaries that fails without the change.
+  Such a host is now made as it was made before the failover, but for
+  the primary's chain, which it keeps closed without a pass of an open
+  keeper; then the keeper of the standby's chain, the re-dealings, the
+  listener and the hearing of the set in force. Tests: on the release
+  binaries, a custodian stopped and started after the failover deals in
+  the replacement that follows, puts the generations of both chains in
+  force and destroys the keys of its old shares of all of them.
+
 - **The failover's keeper takes what its policy came to inherit** (ADR
   0042, decision 8, under the operator's next policy;
   `internal/vault/failover`). A replacement the policy before had not
