@@ -388,6 +388,19 @@ func TestDealing_WhatIsNotADealing(t *testing.T) {
 		}
 		return out
 	}
+	// A dealing may name the chain each generation is of, by the ID of its
+	// sentinel; of a generation it names none for it says nothing, and
+	// carries no such member.
+	chained := clone()
+	chained[0].Sentinel = "sentinel-00000000000000aa"
+	withChain, err := two.Deal(x.r, x.offers(2), chained, at)
+	require.NoError(t, err)
+	d, err = ParseDealing(withChain, x.dealing(2))
+	require.NoError(t, err)
+	require.Equal(t, []string{"sentinel-00000000000000aa", ""}, []string{d.Generations[0].Sentinel, d.Generations[1].Sentinel})
+	require.Equal(t, 1, bytes.Count(withChain, []byte(`"sentinel"`)))
+	require.Zero(t, bytes.Count(good, []byte(`"sentinel"`)))
+
 	many := make([]GenerationDealing, MaxGenerations+1)
 	next := x.r
 	next.Rank, next.To = 2, []Seat{{1, "reserve-2"}, {2, "custodian-2"}, {3, "custodian-3"}}
@@ -454,6 +467,11 @@ func TestDealing_WhatIsNotADealing(t *testing.T) {
 			g[1].Sharing = "the old one"
 			return two.Deal(x.r, x.offers(2), g, at)
 		}, "names no genome key, or no sharing of it"},
+		"of a chain named by what is no sentinel's ID": {func() ([]byte, error) {
+			g := clone()
+			g[1].Sentinel = "the primary's"
+			return two.Deal(x.r, x.offers(2), g, at)
+		}, "the dealing of " + x.kids[1] + " names its chain by what is no sentinel's ID"},
 		"of a generation twice": {func() ([]byte, error) {
 			g := clone()
 			return two.Deal(x.r, x.offers(2), []GenerationDealing{g[0], g[0]}, at)

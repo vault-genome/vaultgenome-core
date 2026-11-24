@@ -59,11 +59,16 @@ type Replacing struct {
 	// genome key in one of them by the sharing (Keeper.ShareOf), the
 	// commitments of the sharing the sentinel dealt of a genome key
 	// (Keeper.Sealed), and the sets of its lineage with the re-dealings
-	// that stand for it (Keeper.Lineage).
+	// that stand for it (Keeper.Lineage). Chain is the chain a genome key's
+	// generation is of, by the ID of its sentinel, as this machine's own log
+	// has it (Keeper.ChainOf) — none when its log says nothing of the
+	// generation: what its dealings name for a generation, and its records
+	// of a re-dealing (replace.Member.Chain).
 	Holds   func() ([]statement.Holding, error)
 	Share   func(keyID, sharing string) (keyshare.Share, error)
 	Sealed  func(keyID string) (replace.Sealed, bool)
 	Lineage func() ([][]statement.Seat, []string)
+	Chain   func(keyID string) string
 	// Journal opens this machine's audit log for the time of act, and Clock
 	// is its clock. Rand is what a dealing draws from: the system's when
 	// nil.
@@ -235,7 +240,7 @@ func (c Replacing) member(r statement.Redealing, earlier []statement.Redealing) 
 		// What the sentinel dealt, which sharings this machine holds a
 		// checked share of, and its share of the one dealt anew: its
 		// keeper's.
-		Sharing: c.Sealed, Holds: c.Holds, Held: c.Share,
+		Sharing: c.Sealed, Holds: c.Holds, Held: c.Share, Chain: c.Chain,
 	}
 	for _, o := range others {
 		k, err := c.Store.Of(o)
@@ -345,8 +350,8 @@ func NewReplacements(c Replacing) (*Replacements, error) {
 		return nil, fmt.Errorf("failover: policy serial %d names no custodians", c.Policy.Serial)
 	case c.Store == nil || c.Sign == nil || c.Chip == nil || c.ChipKind == "" || c.Journal == nil || c.Clock == nil:
 		return nil, errors.New("failover: a member of a re-dealing needs where it keeps re-dealings, its signing key, its TEE, its audit log and its clock")
-	case c.Holds == nil || c.Share == nil || c.Sealed == nil || c.Lineage == nil:
-		return nil, errors.New("failover: a member of a re-dealing needs its keeper: the sharings it holds a share of, its share of one, the sharing the sentinel dealt of a genome key, and the sets of its lineage")
+	case c.Holds == nil || c.Share == nil || c.Sealed == nil || c.Lineage == nil || c.Chain == nil:
+		return nil, errors.New("failover: a member of a re-dealing needs its keeper: the sharings it holds a share of, its share of one, the sharing the sentinel dealt of a genome key, the chain a genome key is of, and the sets of its lineage")
 	}
 	if _, named := c.Policy.machine(string(c.SigningKeyID)); !named {
 		return nil, fmt.Errorf("failover: policy serial %d names no machine %s, among its custodians or in its reserve", c.Policy.Serial, c.SigningKeyID)

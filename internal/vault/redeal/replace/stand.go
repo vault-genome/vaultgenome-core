@@ -610,13 +610,19 @@ func (m Member) stood(own accepted, record told, holds func(keyID string) bool) 
 				return nil
 			}
 		}
+		// The chain of each generation, as the machine has it when the
+		// record is made (chains).
+		chains, err := m.chains(own.a)
+		if err != nil {
+			return err
+		}
 		for _, g := range own.a.Generations {
 			if !holds(g.KeyID) {
 				continue
 			}
 			n, _ := bundle.GenerationOf(g.KeyID)
 			gens = append(gens, g)
-			p.Generations = append(p.Generations, RedealtGeneration{Generation: n, KeyID: g.KeyID, Sharing: g.Sharing, NewSharing: g.Commitments.ID()})
+			p.Generations = append(p.Generations, RedealtGeneration{Generation: n, KeyID: g.KeyID, Sentinel: chains[g.KeyID], Sharing: g.Sharing, NewSharing: g.Commitments.ID()})
 		}
 		if len(own.a.Generations) > 0 && len(gens) == 0 {
 			return nil

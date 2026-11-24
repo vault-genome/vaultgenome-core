@@ -98,6 +98,14 @@ func (q *quorum) inForce(c *custodian, index uint32, redealing string, generatio
 // when it put the shares in force.
 func (q *quorum) inForceAt(c *custodian, index uint32, redealing string, generation uint64, keyID, replaced string, kept redealt, at time.Time) keyshare.Commitments {
 	q.t.Helper()
+	_, sid := q.pol.Sentinel()
+	return q.inForceOf(c, index, redealing, generation, keyID, sid, replaced, kept, at)
+}
+
+// inForceOf is inForceAt with the chain the record names for the generation,
+// by the ID of its sentinel: none for a record that names none.
+func (q *quorum) inForceOf(c *custodian, index uint32, redealing string, generation uint64, keyID, chain, replaced string, kept redealt, at time.Time) keyshare.Commitments {
+	q.t.Helper()
 	dek := make([]byte, 32)
 	_, err := rand.Read(dek)
 	must(q.t, err)
@@ -111,7 +119,7 @@ func (q *quorum) inForceAt(c *custodian, index uint32, redealing string, generat
 	}
 	payload, err := json.Marshal(replace.StoodPayload{PolicySerial: q.pol.Serial, PolicySHA256: hex.EncodeToString(q.pol.Digest()), Index: index, Redealing: redealing, Rank: 1,
 		InForce: strings.Repeat("cd", 32), Says: strings.Repeat("ef", 32), Acceptances: []statement.AcceptanceRef{},
-		Generations: []replace.RedealtGeneration{{Generation: generation, KeyID: keyID, Sharing: replaced, NewSharing: cm.ID()}}, At: at})
+		Generations: []replace.RedealtGeneration{{Generation: generation, KeyID: keyID, Sentinel: chain, Sharing: replaced, NewSharing: cm.ID()}}, At: at})
 	must(q.t, err)
 	_, err = c.audit.Emit(audit_event.KindCustodySetChanged, payload, "", "", "")
 	must(q.t, err)

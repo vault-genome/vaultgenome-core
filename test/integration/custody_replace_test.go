@@ -123,9 +123,33 @@ type setChanged struct {
 	To          []seat `json:"to"`
 	Generations []struct {
 		Generation uint64 `json:"generation"`
+		KeyID      string `json:"key_id"`
+		Sentinel   string `json:"sentinel"`
 		Sharing    string `json:"sharing"`
 		NewSharing string `json:"new_sharing"`
 	} `json:"generations"`
+}
+
+// chainsOfShares is what a custodian's log says of the sentinel that dealt
+// it each share (KEY_SHARE_HELD), by the generation's genome key: which
+// chain the generation is of.
+func chainsOfShares(t *testing.T, c *custodianHost) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	for _, e := range c.auditEvents(t) {
+		if e.Kind != "KEY_SHARE_HELD" {
+			continue
+		}
+		var p struct {
+			KeyID    string `json:"key_id"`
+			Sentinel string `json:"sentinel"`
+		}
+		if err := json.Unmarshal(e.Payload, &p); err != nil || p.KeyID == "" || p.Sentinel == "" {
+			t.Fatalf("%s: KEY_SHARE_HELD: %v\n%s", c.kid, err, e.Payload)
+		}
+		out[p.KeyID] = p.Sentinel
+	}
+	return out
 }
 
 // setChangesOf is every such record of the machine's, in the order of its
@@ -666,6 +690,37 @@ func TestLiveCustody_AfterTheFailoverTheSetIsMadeWholeAgain(t *testing.T) {
 		if !slices.Equal(gens, []uint64{0, 1, 2}) {
 			t.Fatalf("%s's log has the replacement put generations %v in force, want 0, 1 and 2", c.kid, gens)
 		}
+	}
+	// Each machine's records of the replacement name the chain of each
+	// generation, by its sentinel: the primary's of generations 0 and 1, the
+	// standby's own of generation 2 — as the records of the shares the two
+	// that stayed took name the sentinel that dealt them. The machine that
+	// came in took none, and has each from what both name in their dealings.
+	// A custodian's count of what it keeps goes by it (ADR 0042, decision
+	// 11): a generation of the standby's chain is no generation of the
+	// closed one, whatever its number.
+	chains := map[string]string{}
+	for _, c := range r.custodians[1:] {
+		for keyID, sid := range chainsOfShares(t, c) {
+			if was, ok := chains[keyID]; ok && was != sid {
+				t.Fatalf("the two that stayed have the share of %s from %s and from %s", keyID, was, sid)
+			}
+			chains[keyID] = sid
+		}
+	}
+	of := map[uint64]string{}
+	for _, c := range set {
+		for _, sc := range setChangesOf(t, c) {
+			for _, g := range sc.Generations {
+				if want := chains[g.KeyID]; want == "" || g.Sentinel != want {
+					t.Fatalf("%s's record of the replacement names the chain %q for generation %d (%s); the sentinel that dealt it is %q", c.kid, g.Sentinel, g.Generation, g.KeyID, want)
+				}
+				of[g.Generation] = g.Sentinel
+			}
+		}
+	}
+	if of[0] != of[1] || of[2] == of[1] {
+		t.Fatalf("the generations dealt anew are of the chains %v, want the primary's for 0 and 1 and the standby's own for 2", of)
 	}
 	for _, c := range r.custodians[1:] {
 		keys := keysOfShares(t, c)

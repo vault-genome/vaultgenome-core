@@ -63,6 +63,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
@@ -116,6 +117,15 @@ type Member struct {
 	// generation that no opening names — unless the set it was dealt to is
 	// the one the re-dealing deals to (replaces.go).
 	Sharing func(keyID string) (Sealed, bool)
+	// Chain gives the chain a genome key's generation is of, by the ID of
+	// the sentinel that sealed it, as this machine's own log has it — none
+	// when its log says nothing of the generation, and none from a nil
+	// Chain. The record of a share it took from a sentinel names that
+	// sentinel, and its records of the re-dealings since name the chain
+	// again. It is what the machine's dealing names for a generation
+	// (statement.GenerationDealing.Sentinel), and what its records of its
+	// shares in the re-dealing name (RedealtGeneration.Sentinel; chains).
+	Chain func(keyID string) string
 	// Holds gives the sharings this machine holds a checked share of, for
 	// every generation of which it holds a share of a sharing that a
 	// re-dealing made: the one in force for it, and those it has joined in
@@ -177,6 +187,78 @@ type FaultPayload struct {
 	With       string    `json:"with,omitempty"`
 	Reason     string    `json:"reason"`
 	FoundAt    time.Time `json:"found_at"`
+}
+
+// chain is the chain a genome key's generation is of, as this machine's own
+// log has it (Chain).
+func (m Member) chain(keyID string) string {
+	if m.Chain == nil {
+		return ""
+	}
+	return m.Chain(keyID)
+}
+
+// chains gives the chain each generation of an acceptance of this machine's
+// is of, by the ID of its sentinel: what the machine's records of its shares
+// in the re-dealing name for it (RedealtGeneration.Sentinel), and what its
+// keeper's count then goes by. The machine's own log says first (Chain). Of
+// a generation its log says nothing of — it comes to hold it by this
+// re-dealing — the dealers say: each names the chain in its dealing, from
+// its own log, and the machine takes it when every dealing the acceptance
+// is of names one, and all the same. Its share is joined from all of them,
+// as many as the threshold: a chain they name with one voice is named by an
+// honest dealer while fewer than the threshold are not. Where one names
+// none, or two name two, the machine names none: the generation is counted
+// by nobody on it, and its share stays (failover.Keeper).
+func (m Member) chains(a statement.Acceptance) (map[string]string, error) {
+	out := map[string]string{}
+	var named map[string][]string
+	for _, g := range a.Generations {
+		if own := m.chain(g.KeyID); own != "" {
+			out[g.KeyID] = own
+			continue
+		}
+		if named == nil {
+			var err error
+			if named, err = m.named(a); err != nil {
+				return nil, err
+			}
+		}
+		// Every dealing the acceptance is of, and one at least: each names
+		// what the first names. What they all leave unnamed stays so.
+		of := named[g.KeyID]
+		if len(of) > 0 && len(of) == len(a.Dealings) && !slices.ContainsFunc(of, func(s string) bool { return s != of[0] }) {
+			out[g.KeyID] = of[0]
+		}
+	}
+	return out, nil
+}
+
+// named gives, for each generation, the chain that each dealing an
+// acceptance is of names for it, as this machine keeps those dealings: one
+// entry for each dealing that deals the generation.
+func (m Member) named(a statement.Acceptance) (map[string][]string, error) {
+	said, err := m.Kept.Said(kept.Dealing)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string][]string{}
+	for _, ref := range a.Dealings {
+		for _, s := range said {
+			if s.Digest != ref.SHA256 {
+				continue
+			}
+			d, err := statement.ReadDealing(s.Raw)
+			if err != nil {
+				return nil, fmt.Errorf("replace: a dealing this machine keeps, of place %d: %w", ref.Place, err)
+			}
+			for _, g := range d.Generations {
+				out[g.KeyID] = append(out[g.KeyID], g.Sentinel)
+			}
+			break
+		}
+	}
+	return out, nil
 }
 
 // seated is a machine of the new set as far as an offer that a dealing

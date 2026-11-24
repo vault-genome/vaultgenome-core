@@ -14,6 +14,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 )
@@ -228,6 +229,15 @@ func (r Redealing) asks(serial uint64, digest string, place uint32, asker, asked
 // generation's key.
 type GenerationDealing struct {
 	KeyID string `json:"key_id"`
+	// Sentinel is the chain the generation is of, by the ID of the sentinel
+	// that sealed it, as the dealer's own log has it — none when its log
+	// says nothing of it. A generation's number, which its key's ID carries,
+	// says how old it is in its own chain, and after a failover a set holds
+	// generations of two. A member that comes to hold the generation by the
+	// re-dealing has it of the chain that every dealing its share is joined
+	// from names (replace.Member); nothing else of the re-dealing goes by
+	// it.
+	Sentinel string `json:"sentinel,omitempty"`
 	// Sharing is the ID of the commitments of the sharing being replaced.
 	Sharing string `json:"sharing"`
 	// Fresh are the dealer's commitments to its fresh dealing
@@ -357,6 +367,8 @@ func (d *Dealing) form() error {
 		switch {
 		case !ok || !hexDigestRE.MatchString(g.Sharing):
 			return fmt.Errorf("statement: a dealing of %q names no genome key, or no sharing of it", g.KeyID)
+		case g.Sentinel != "" && !sentinel.IsKeyID(g.Sentinel):
+			return fmt.Errorf("statement: the dealing of %s names its chain by what is no sentinel's ID", g.KeyID)
 		case seen && n <= last:
 			return errors.New("statement: the generations of a dealing are in order, oldest first, each once")
 		case len(g.Fresh) < keyshare.MinThreshold-1:

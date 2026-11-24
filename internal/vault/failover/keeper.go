@@ -190,6 +190,14 @@ type KeeperConfig struct {
 	// nothing of, by what it opens there (outlived). It is asked during a
 	// pass of this keeper, while no pass of those keepers is under way.
 	Before func() map[string]map[uint64]ids.KeyID
+	// Earlier are the chains this custodian tends closed beside this one,
+	// under a policy after the one each was dealt under, by the IDs of their
+	// sentinels: the chains before this keeper's. The policy's count of what
+	// the custodian keeps of re-dealings is of the generations of this
+	// keeper's chain and of those, and of no other chain's (counted): a
+	// generation's number says how old it is in its own chain, and in the
+	// chains that end where that one begins.
+	Earlier []string
 	// Continued makes this the keeper of the chain the standby continues
 	// after this policy's failover (ADR 0041; ADR 0042, step 9a). Outbox is
 	// then this custodian's copy of the standby's own outbox, the sentinel
@@ -441,6 +449,13 @@ type Keeper struct {
 	// that the keeper was told of more (Changed).
 	held    map[string]heldShare
 	redealt map[string]redealtShare
+	// chains is the chain each generation is of, by its genome key: the ID
+	// of the sentinel that sealed it, as this custodian's own log has it —
+	// on the record of the share it took of the generation or of the fault
+	// it found, and on its records of the re-dealings that dealt it anew
+	// (chainOf). A generation whose share has gone stays in it, and one that
+	// two records of the log give to two sentinels is in it as of none.
+	chains map[string]string
 	// stood are the re-dealings that stand for this machine by its log, of
 	// those its policy takes the records of (inForceBy), each with its
 	// standing: what orders the sharings it holds of a generation (checked).
@@ -546,7 +561,7 @@ func NewKeeper(cfg KeeperConfig) (*Keeper, error) {
 		return nil, errors.New("failover: a custodian destroys a key only while the operator's stop does not stand: the stop list required")
 	case cfg.Under != 0 && (!cfg.Closed || cfg.Under <= cfg.Policy.Serial):
 		return nil, fmt.Errorf("failover: a keeper of a chain before the policy in force, serial %d, tends it closed, under a policy before that one; this one is serial %d", cfg.Under, cfg.Policy.Serial)
-	case cfg.Under != 0 && (cfg.Standby != nil || cfg.StandbyVerifier != nil || cfg.Before != nil || cfg.CopyTo != nil):
+	case cfg.Under != 0 && (cfg.Standby != nil || cfg.StandbyVerifier != nil || cfg.Before != nil || cfg.Earlier != nil || cfg.CopyTo != nil):
 		return nil, errors.New("failover: a keeper of a chain before the policy in force counts nothing and copies nothing: it is given no standby, no chains before its own and no copy to keep")
 	case !cfg.Continued && cfg.Under == 0 && (cfg.Standby == nil || cfg.StandbyVerifier == nil):
 		return nil, errors.New("failover: a custodian destroys a key on the standby's word: the way to the standby and a verifier for its TEE required")
@@ -604,7 +619,8 @@ func NewKeeper(cfg KeeperConfig) (*Keeper, error) {
 		cfg: cfg, me: me, sid: sid, pub: pub, digest: hex.EncodeToString(cfg.Policy.Digest()), cameIn: ofReserve,
 		log:  cfg.Log.With(slog.Uint64("policy_serial", cfg.Policy.Serial), slog.Uint64("custodian", uint64(me.Index))),
 		held: map[string]heldShare{}, redealt: map[string]redealtShare{}, inherited: map[string]bool{}, notYet: map[string][]onLog{},
-		seen: map[string]time.Time{}, faulted: map[string]string{}, destroyed: map[string]bool{}, stood: map[string]standing{},
+		chains: map[string]string{},
+		seen:   map[string]time.Time{}, faulted: map[string]string{}, destroyed: map[string]bool{}, stood: map[string]standing{},
 		unkept: map[[2]string]time.Time{}, others: map[string]bool{}, unknown: map[string]bool{},
 		sets: []inForce{{custodians: cfg.Policy.Custody.Custodians}},
 	}
@@ -809,6 +825,7 @@ func (k *Keeper) readBack(e audit_event.AuditEvent) error {
 		if err := json.Unmarshal(e.Payload, &p); err != nil {
 			return bad(err)
 		}
+		k.chainOf(string(p.KeyID), p.Sentinel)
 		if p.Sentinel == k.sid {
 			k.held[string(p.KeyID)] = heldShare{generation: p.Generation, sharing: p.Sharing, tag: p.EscrowKey}
 			k.first(string(p.KeyID), p.HeldAt)
@@ -820,6 +837,7 @@ func (k *Keeper) readBack(e audit_event.AuditEvent) error {
 		if err := json.Unmarshal(e.Payload, &p); err != nil {
 			return bad(err)
 		}
+		k.chainOf(string(p.KeyID), p.Sentinel)
 		if p.Sentinel == k.sid {
 			k.faulted[string(p.KeyID)] = p.Reason
 			k.first(string(p.KeyID), p.FoundAt)
@@ -844,6 +862,11 @@ func (k *Keeper) readBack(e audit_event.AuditEvent) error {
 		var p replace.StoodPayload
 		if err := json.Unmarshal(e.Payload, &p); err != nil {
 			return bad(err)
+		}
+		// Which chain each generation is of is said by the record itself, of
+		// whatever policy and place it is: it is this machine's own.
+		for _, g := range p.Generations {
+			k.chainOf(g.KeyID, g.Sentinel)
 		}
 		if me := string(k.cfg.SigningKeyID); len(p.Generations) == 0 && p.Index == k.me.Index && int(p.Index) <= min(len(p.To), len(p.From)) &&
 			p.To[p.Index-1].ID == me && p.From[p.Index-1].ID != me {
@@ -903,6 +926,20 @@ func (k *Keeper) readBack(e audit_event.AuditEvent) error {
 			k.setsMu.Unlock()
 		}
 		k.inForceBy(p, at)
+	case audit_event.KindKeySharesRedealt:
+		// This machine accepted shares of a re-dealing: the record says which
+		// chain each generation is of, and the keeper takes that alone of it —
+		// what a share kept of a re-dealing that never came in force is
+		// counted by (outlivedShares). A dealer's record of what it dealt is
+		// of the same kind, and names no chain — its dealing does —: nothing
+		// is taken of it.
+		var p replace.RedealtPayload
+		if err := json.Unmarshal(e.Payload, &p); err != nil {
+			return bad(err)
+		}
+		for _, g := range p.Generations {
+			k.chainOf(g.KeyID, g.Sentinel)
+		}
 	case audit_event.KindKeyShareDestroyed:
 		// A share destroyed where the custodian keeps a re-dealing is no key
 		// of its store destroyed: the record names the re-dealing. When the
@@ -942,6 +979,62 @@ func (k *Keeper) readBack(e audit_event.AuditEvent) error {
 		}
 	}
 	return nil
+}
+
+// noChain is what a generation is of when two records of this custodian's
+// log give it to two sentinels: of no chain a keeper counts. No sentinel
+// has that ID.
+const noChain = "of two chains"
+
+// chainOf takes from a record of this custodian's log which chain a
+// generation is of: the sentinel the record names for its genome key. A
+// record that names none says nothing. One that names another sentinel
+// than a record before it leaves the generation of no chain: an honest
+// log has no such two, and what nothing settles no keeper counts.
+func (k *Keeper) chainOf(keyID, sentinelID string) {
+	if sentinelID == "" {
+		return
+	}
+	if was, known := k.chains[keyID]; known && was != sentinelID {
+		sentinelID = noChain
+	}
+	k.chains[keyID] = sentinelID
+}
+
+// ChainOf is the chain a generation is of, by the ID of its sentinel, as
+// this custodian's own log has it for the generation's genome key
+// (chainOf): none when its log says nothing of it, or gives it to two. It
+// is what the keeper has read of the log, and is asked while no pass of
+// this keeper is under way.
+func (k *Keeper) ChainOf(keyID string) string {
+	if s := k.chains[keyID]; s != noChain {
+		return s
+	}
+	return ""
+}
+
+// counted says whether the policy's count that this keeper keeps is of the
+// generation a genome key names (ADR 0042, decisions 9 and 11). A
+// generation's number says how old it is in its own chain. So the count of
+// a chain is of that chain's generations, and of the chains before its
+// policy (KeeperConfig.Earlier), which end where it begins and are counted
+// by their generations with it. It is of no generation of the chain the
+// standby continues after this policy's failover: that chain begins at the
+// generation after the one restored, a number the primary's chain may have
+// reached before it was closed, and the standby's word that it holds a
+// generation of the primary's whole says nothing of it. What opens a
+// generation of that chain is kept until the operator's next policy names
+// a standby.
+//
+// Which chain a generation is of, this custodian's own log says (chainOf),
+// and nothing else does: not the number in its key, and no record under a
+// sentinel's key read now — the primary's sentinel signs what it likes
+// after a failover, and it moves no destruction here. A generation the log
+// says nothing of is counted by nobody: its share stays, and what stays
+// can be destroyed later.
+func (k *Keeper) counted(keyID string) bool {
+	s, known := k.chains[keyID]
+	return known && (s == k.sid || slices.Contains(k.cfg.Earlier, s))
 }
 
 // first remembers when this custodian first recorded a generation.
@@ -1069,6 +1162,7 @@ func (k *Keeper) Tend(ctx context.Context) error {
 				payload: custodyFaultPayload{PolicySerial: k.cfg.Policy.Serial, Sentinel: k.sid, Index: k.me.Index, Generation: rec.Generation,
 					KeyID: ids.KeyID(rec.KeyID), Sharing: rec.Custody.Commitments.ID(), Reason: reason, FoundAt: now},
 				then: func() error {
+					k.chainOf(rec.KeyID, k.sid)
 					k.faulted[rec.KeyID] = reason
 					k.first(rec.KeyID, now)
 					k.log.Error("this custodian could not take its share", slog.Uint64("generation", rec.Generation), slog.String("reason", reason))
@@ -1082,6 +1176,7 @@ func (k *Keeper) Tend(ctx context.Context) error {
 				payload: shareHeldPayload{PolicySerial: k.cfg.Policy.Serial, Sentinel: k.sid, Index: k.me.Index, Generation: rec.Generation,
 					KeyID: ids.KeyID(rec.KeyID), Sharing: sharing, EscrowKey: tag, HeldAt: now},
 				then: func() error {
+					k.chainOf(rec.KeyID, k.sid)
 					k.held[rec.KeyID] = heldShare{generation: rec.Generation, sharing: sharing, tag: tag}
 					k.first(rec.KeyID, now)
 					delete(k.faulted, rec.KeyID)
@@ -1789,6 +1884,13 @@ type outlivedShare struct {
 // this custodian's own log: a share stays no longer because the record of
 // its generation has left the custodian's copy of the outbox.
 //
+// The count is of the generations of this keeper's chain and of the chains
+// before its policy (counted): a re-dealing deals the generations of every
+// chain the custodian tends in one, and the share it made of a generation of
+// another chain — the one the standby continues after this policy's
+// failover — is not this keeper's to count, whatever the generation's
+// number.
+//
 // The count is of every share the custodian keeps of a re-dealing, and not
 // only of the one it holds the generation by. A share it made in a
 // re-dealing that never put it in force — one that did not come to stand,
@@ -1821,12 +1923,18 @@ func (k *Keeper) outlivedShares(trusted []sentinel.SealRecord, from uint64, now 
 	}
 	var out []outlivedShare
 	for id, r := range k.redealt {
+		if !k.counted(id) {
+			continue
+		}
 		if after, ok := later(r.generation); ok && r.generation < from {
 			out = append(out, outlivedShare{keyID: id, redealtShare: r, after: after})
 		}
 	}
 	for _, s := range kept {
 		if r, held := k.redealt[s.KeyID]; held && r.redealing == s.Redealing {
+			continue
+		}
+		if !k.counted(s.KeyID) {
 			continue
 		}
 		// The generation is the one its genome key names: what is kept

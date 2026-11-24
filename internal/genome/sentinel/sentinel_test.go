@@ -674,6 +674,53 @@ func TestRecordsVerifyOnlyAsSigned(t *testing.T) {
 	}
 }
 
+// A record names the key of its own generation. A genome key's ID carries
+// the number of its generation (bundle.NewKeyID), and whoever counts
+// generations by their keys counts on the two being one: a record that
+// names the key of another generation is not signed, and one that is
+// signed all the same is no record to whoever reads it.
+func TestSealRecord_NamesTheKeyOfItsOwnGeneration(t *testing.T) {
+	key, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+	must(t, err)
+	pub := key.Public()
+	now := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
+	rec := SealRecord{Sentinel: KeyID(pub), Generation: 0, Bundle: BundleName(0), Escrow: EscrowName(0), BundleSHA256: strings.Repeat("a", 64), BundleBytes: 1,
+		KeyID: "genome-aaaaaaaaaaaa-g0-bbbbbbbbbbbb", EscrowKey: "k", PayloadSHA256: "sha256:" + strings.Repeat("a", 64), SealedAt: now}
+	signed, err := SignRecord(rec, key)
+	must(t, err)
+	raw, err := encode(signed)
+	must(t, err)
+	if _, err := ParseRecord(raw, pub); err != nil {
+		t.Fatalf("a record of generation 0 that names the key of generation 0: %v", err)
+	}
+	const says = "generation 0 names the key \"genome-aaaaaaaaaaaa-g1-bbbbbbbbbbbb\", which is the key of another generation"
+	other := rec
+	other.KeyID = "genome-aaaaaaaaaaaa-g1-bbbbbbbbbbbb"
+	if _, err := SignRecord(other, key); err == nil || !strings.Contains(err.Error(), says) {
+		t.Fatalf("a record of generation 0 that names the key of generation 1 was signed: %v", err)
+	}
+	// Whoever has the sentinel's key signs what they like: the reader holds
+	// the record to the rule.
+	other = signed
+	other.KeyID = "genome-aaaaaaaaaaaa-g1-bbbbbbbbbbbb"
+	msg, err := crypto.CanonicalJSON(other.unsigned())
+	must(t, err)
+	other.Signature, err = key.Sign(msg)
+	must(t, err)
+	raw, err = encode(other)
+	must(t, err)
+	if _, err := ParseRecord(raw, pub); err == nil || !strings.Contains(err.Error(), says) {
+		t.Fatalf("a signed record of generation 0 that names the key of generation 1 was read: %v", err)
+	}
+	// What names a sentinel's chain has the form of a sentinel key's ID.
+	for id, is := range map[string]bool{KeyID(pub): true, "sentinel-0123456789abcdef": true, "": false, "sentinel-": false,
+		"sentinel-0123456789ABCDEF": false, "sentinel-0123456789abcdef0": false, "custodian-1": false, " sentinel-0123456789abcdef": false} {
+		if IsKeyID(id) != is {
+			t.Errorf("IsKeyID(%q) = %v", id, !is)
+		}
+	}
+}
+
 func TestReadersRefuseWhatIsNotARecord(t *testing.T) {
 	dir := t.TempDir()
 	pubKey, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)

@@ -69,6 +69,9 @@ type party struct {
 	// names stands in the place of what the machine's opening says: the
 	// sharings it holds a checked share of.
 	names func() ([]statement.Holding, error)
+	// chain stands in the place of the machine's own log: which chain it
+	// has a genome key's generation of. Nothing, when nil.
+	chain func(keyID string) string
 }
 
 // inForce says whether the machine's log has a re-dealing put a generation
@@ -206,7 +209,7 @@ func (p *party) member() Member {
 	if p.names != nil {
 		says = p.names
 	}
-	return Member{Redealing: x.r, Place: p.place, Threshold: 2, Suite: x.suite, Maker: maker, Machines: x.seats, Sharing: read, Held: holds, Holds: says, Rand: rand.Reader, Kept: k, Others: others, Earlier: earlier, Clock: x.clock,
+	return Member{Redealing: x.r, Place: p.place, Threshold: 2, Suite: x.suite, Maker: maker, Machines: x.seats, Sharing: read, Chain: p.chain, Held: holds, Holds: says, Rand: rand.Reader, Kept: k, Others: others, Earlier: earlier, Clock: x.clock,
 		Journal: func(act func(events []audit_event.AuditEvent, emit func(audit_event.Kind, []byte) error) error) error {
 			return act(p.log, func(kind audit_event.Kind, payload []byte) error {
 				if p.broken || kind == p.refuses {

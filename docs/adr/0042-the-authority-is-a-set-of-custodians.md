@@ -1437,6 +1437,36 @@ published work this record names where it uses it.
     and it takes none of that chain any more; and a key goes as replaced
     only when every generation it may open is in force by a re-dealing.
 
+    The count of a chain is of that chain's generations. The standby's
+    chain begins at the generation after the one restored, a number the
+    primary's chain may have reached before it was closed: a
+    generation's number, which its key's ID carries, says how old it is
+    in its own chain, and in no other. A re-dealing deals the
+    generations of both chains in one, so each machine says on its own
+    log which chain a generation is of, by the ID of the sentinel that
+    sealed it. The record of a share it took names the sentinel that
+    dealt it. A dealer names the chain of each generation in its
+    dealing, from its own log. A machine's records of a re-dealing —
+    that it accepted its shares, and that it put them in force — name
+    the chain again: by its own log, or, of a generation it comes to
+    hold by the re-dealing, the chain that every dealing its share is
+    joined from names, all the same. Those are as many dealers as the
+    threshold, so what they name with one voice is named by an honest
+    one while fewer than the threshold are not; where a dealer names
+    none, or two name two, the machine names none. The keeper of the
+    closed chain counts a share that a re-dealing made when the
+    custodian's own log has the generation of that chain, or of a chain
+    before the policy. It counts none of the chain the standby
+    continues, whatever the number: the standby's word that it holds a
+    generation of the primary's whole says nothing of it, and what
+    opens a generation of that chain is kept until the operator's next
+    policy names a standby. A generation the log gives no chain, or
+    two, is counted by nobody, and its share stays. No record under a
+    sentinel's key read at the time of the count says which chain a
+    generation is of: the primary's sentinel signs what it likes after
+    the failover. And a sentinel's record names the key of its own
+    generation; one that names the key of another is no record.
+
     Under the operator's next policy the chain before is tended on from
     the custodian's own copy of it. Every keeper of a chain keeps that
     copy, in `crosscloud.custody.keys_dir/chains`: the record and the
@@ -1464,7 +1494,8 @@ published work this record names where it uses it.
     policy before answers for nothing under the policy in force. The
     keeper of the policy's chain — and after the policy's failover the
     keeper of that chain closed — counts the shares a re-dealing made of
-    the chain's generations by their generations, and the keys of its
+    the chain's generations by their generations, each a generation its
+    own log has of that chain, and the keys of its
     shares by what the copy shows them to open, of a key whose run there
     the copy shows whole; the guess of the last generation before a copy
     begins is for a key nothing says anything of. So the key of such a

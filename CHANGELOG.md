@@ -2726,6 +2726,36 @@ given release can still open.
 
 ### Fixed
 
+- **The count of a chain is of that chain's generations** (ADR 0042,
+  decisions 9 and 11; `internal/vault/failover`,
+  `internal/vault/redeal/replace`, `internal/vault/redeal/statement`,
+  `internal/genome/sentinel`, `cmd/sagvd`). After a failover a custodian
+  tends two chains: the primary's, closed, and the one the standby
+  continues from the generation after the one restored — a number the
+  primary's chain may have reached. One re-dealing deals the generations
+  of both, and the keeper of the closed chain counted every share a
+  re-dealing made by the number in its key's ID: on the standby's word
+  that it holds a later generation of the primary's whole it destroyed
+  the share of a generation of the standby's chain with a lower number,
+  at every custodian — the shares of the chain in use. Found by an
+  independent reading of the keeper, shown by a test. Which chain a
+  generation is of is now on each machine's own log, by the ID of the
+  sentinel that sealed it: the record of a share taken names the
+  sentinel already; a dealer names the chain of each generation in its
+  dealing (`generations[].sentinel`, under its signature); and a
+  machine's records of a re-dealing name it for each generation
+  (`generations[].sentinel` of `KEY_SHARES_REDEALT` and
+  `CUSTODY_SET_CHANGED`) — by its own log, or, of a generation it comes
+  to hold by the re-dealing, the chain every dealing its share is joined
+  from names. A keeper counts a share when its custodian's log has the
+  generation of its chain or of a chain before its policy; one of the
+  chain the standby continues is kept until the operator's next policy
+  names a standby, and one the log gives no chain, or two, stays. A
+  sentinel's record that names the key of another generation than its
+  own is refused. Tests: package tests; on the release binaries, after
+  the failover each machine's records of the replacement name the
+  primary's chain and the standby's; 39 breaks, each caught by a test.
+
 - **A custodian's copy of the chains gives nothing by a link out of it**
   (ADR 0042, decision 11; `internal/vault/failover`,
   `internal/bootstrap/restorer`, `internal/bootstrap/crosscloud`,

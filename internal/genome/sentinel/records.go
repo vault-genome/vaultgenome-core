@@ -94,6 +94,10 @@ func KeyID(pub crypto.SuitePublicKey) string {
 	return "sentinel-" + hex.EncodeToString(sum[:8])
 }
 
+// IsKeyID says whether id has the form of a sentinel key's ID (KeyID): what
+// names a sentinel's chain wherever a chain is named.
+func IsKeyID(id string) bool { return sentinelIDRE.MatchString(id) }
+
 // Attestation is the primary's TEE report over a record (ADR 0017). The
 // report's REPORT_DATA binds the record's content — its canonical form
 // without signature and without this field — so the chip signs what the
@@ -277,6 +281,11 @@ func (r SealRecord) validate() error {
 		return errors.New("sentinel: bundle digest and size required")
 	case !bundle.IsKeyID(r.KeyID):
 		return fmt.Errorf("sentinel: %q is not a genome key id", r.KeyID)
+	case !keyOf(r.KeyID, r.Generation):
+		// A key's ID names its generation (bundle.NewKeyID), and whoever
+		// counts generations by their keys counts on that: the record of one
+		// generation names no key of another.
+		return fmt.Errorf("sentinel: generation %d names the key %q, which is the key of another generation", r.Generation, r.KeyID)
 	case r.Custody == nil && r.Escrow != EscrowName(r.Generation):
 		return fmt.Errorf("sentinel: generation %d names files %q and %q", r.Generation, r.Bundle, r.Escrow)
 	case r.Custody == nil && r.EscrowKey == "":
@@ -298,6 +307,12 @@ func (r SealRecord) validate() error {
 		}
 	}
 	return r.Attestation.validate()
+}
+
+// keyOf says whether a genome key's ID names that generation.
+func keyOf(keyID string, generation uint64) bool {
+	g, ok := bundle.GenerationOf(keyID)
+	return ok && g == generation
 }
 
 func (a *Attestation) validate() error {

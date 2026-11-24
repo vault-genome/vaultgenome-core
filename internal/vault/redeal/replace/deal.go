@@ -513,7 +513,7 @@ func (m Member) Deal(bids []Bid, keyIDs []string) ([][]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("replace: deal the share of %s: %w", t.keyID, err)
 		}
-		g := statement.GenerationDealing{KeyID: t.keyID, Sharing: old.ID(), Fresh: dealing.Fresh}
+		g := statement.GenerationDealing{KeyID: t.keyID, Sentinel: m.chain(t.keyID), Sharing: old.ID(), Fresh: dealing.Fresh}
 		for _, ss := range subs {
 			if ss.Index == m.Place {
 				own = append(own, ss)

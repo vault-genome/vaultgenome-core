@@ -537,6 +537,13 @@ func TestKeeper_AFaultIsSaidAndAnswered(t *testing.T) {
 	if got := kindsOf(c2); got[audit_event.KindCustodyFault] != 1 || got[audit_event.KindKeyShareHeld] != 0 {
 		t.Fatalf("custodian two's log: %v", got)
 	}
+	// The record of the fault names the sentinel that dealt the share, as
+	// the record of a share taken does: the keeper has the generation of
+	// that chain from then on, and so has one started again.
+	_, sid := q.pol.Sentinel()
+	if now, again := ks[1].ChainOf(gen0.KeyID), q.keeper(2, clock).ChainOf(gen0.KeyID); now != sid || again != sid {
+		t.Fatalf("after the fault the keeper has generation 0 of the chain %q; started again, of %q; want %s", now, again, sid)
+	}
 	// The same fault at the next pass is on record already.
 	tend(t, ks[1])
 	if kindsOf(c2)[audit_event.KindCustodyFault] != 1 {

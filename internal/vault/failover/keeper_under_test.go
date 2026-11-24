@@ -189,13 +189,14 @@ func TestKeeper_OfAChainBeforeIsGivenOnlyWhatItUses(t *testing.T) {
 	copies, err := OpenChainCopy(filepath.Join(t.TempDir(), "chains"))
 	must(t, err)
 	for name, change := range map[string]func(*KeeperConfig){
-		"not closed":                  func(c *KeeperConfig) { c.Closed = false },
-		"under its own policy":        func(c *KeeperConfig) { c.Under = q.pol.Serial },
-		"under a policy before it":    func(c *KeeperConfig) { c.Under = q.pol.Serial - 1 },
-		"a way to a standby":          func(c *KeeperConfig) { c.Standby = q.holder },
-		"a verifier for a standby":    func(c *KeeperConfig) { c.StandbyVerifier = q.keeperConfig(1, clock).StandbyVerifier },
-		"chains before its own":       func(c *KeeperConfig) { c.Before = func() map[string]map[uint64]ids.KeyID { return nil } },
-		"a copy of the chain to keep": func(c *KeeperConfig) { c.CopyTo = copies },
+		"not closed":                   func(c *KeeperConfig) { c.Closed = false },
+		"under its own policy":         func(c *KeeperConfig) { c.Under = q.pol.Serial },
+		"under a policy before it":     func(c *KeeperConfig) { c.Under = q.pol.Serial - 1 },
+		"a way to a standby":           func(c *KeeperConfig) { c.Standby = q.holder },
+		"a verifier for a standby":     func(c *KeeperConfig) { c.StandbyVerifier = q.keeperConfig(1, clock).StandbyVerifier },
+		"chains before its own":        func(c *KeeperConfig) { c.Before = func() map[string]map[uint64]ids.KeyID { return nil } },
+		"chains to count with its own": func(c *KeeperConfig) { c.Earlier = []string{"sentinel-0000000000000000"} },
+		"a copy of the chain to keep":  func(c *KeeperConfig) { c.CopyTo = copies },
 	} {
 		cfg := q.underConfig(1, clock, in, nil)
 		change(&cfg)

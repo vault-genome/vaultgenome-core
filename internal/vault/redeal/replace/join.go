@@ -57,11 +57,20 @@ var ErrStopped = errors.New("replace: a fault is on this machine's record of the
 const ActAccepted = "accepted"
 
 // RedealtGeneration is one generation of a RedealtPayload: the genome key,
-// the sharing of it that is replaced, and the new one this machine now
-// holds a share of.
+// the chain it is a generation of, the sharing of it that is replaced, and
+// the new one this machine now holds a share of.
 type RedealtGeneration struct {
 	Generation uint64 `json:"generation"`
 	KeyID      string `json:"key_id"`
+	// Sentinel is the chain the generation is of, by the ID of the sentinel
+	// that sealed it, as this machine had it when it made the record: by
+	// its own log, or, of a generation it came to hold by this re-dealing,
+	// by what every dealing its share was joined from names
+	// (Member.chains); none when neither said. The number in a genome key's
+	// ID says how old the generation is in its own chain, and after a
+	// failover a custodian tends two: what it counts by generations it
+	// counts by the chain its own log names for each (failover.Keeper).
+	Sentinel   string `json:"sentinel"`
 	Sharing    string `json:"sharing"`
 	NewSharing string `json:"new_sharing"`
 }
@@ -382,20 +391,26 @@ func (m Member) accept(j joint) error {
 func (m Member) record(h accepted) error {
 	p := RedealtPayload{PolicySerial: m.Redealing.PolicySerial, PolicySHA256: m.Redealing.PolicySHA256, Index: m.Place, Redealing: m.Redealing.ID(),
 		Act: ActAccepted, Acceptance: h.digest, Says: h.a.Says(), Dealings: h.a.Dealings, Generations: []RedealtGeneration{}, AcceptedAt: h.a.At}
-	for _, g := range h.a.Generations {
-		n, _ := bundle.GenerationOf(g.KeyID)
-		p.Generations = append(p.Generations, RedealtGeneration{Generation: n, KeyID: g.KeyID, Sharing: g.Sharing, NewSharing: g.Commitments.ID()})
-	}
-	payload, err := json.Marshal(p)
-	if err != nil {
-		return err
-	}
 	return m.Journal(func(events []audit_event.AuditEvent, emit func(audit_event.Kind, []byte) error) error {
 		for _, e := range events {
 			var was RedealtPayload
 			if e.Kind == audit_event.KindKeySharesRedealt && json.Unmarshal(e.Payload, &was) == nil && was.Act == ActAccepted && was.Acceptance == h.digest {
 				return nil
 			}
+		}
+		// The chain of each generation, as the machine has it when the
+		// record is made (chains).
+		chains, err := m.chains(h.a)
+		if err != nil {
+			return err
+		}
+		for _, g := range h.a.Generations {
+			n, _ := bundle.GenerationOf(g.KeyID)
+			p.Generations = append(p.Generations, RedealtGeneration{Generation: n, KeyID: g.KeyID, Sentinel: chains[g.KeyID], Sharing: g.Sharing, NewSharing: g.Commitments.ID()})
+		}
+		payload, err := json.Marshal(p)
+		if err != nil {
+			return err
 		}
 		return emit(audit_event.KindKeySharesRedealt, payload)
 	})

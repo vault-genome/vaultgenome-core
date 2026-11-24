@@ -275,6 +275,35 @@ func (t *tending) sealed(keyID string) (replace.Sealed, bool) {
 	return t.host.recordsSealed(keyID)
 }
 
+// chained is a keeper as it says which chain a generation is of
+// (failover.Keeper.ChainOf).
+type chained interface {
+	ChainOf(keyID string) string
+}
+
+// chainOf is the chain a genome key's generation is of, by the ID of its
+// sentinel, as this machine's own log has it: what its dealings name for a
+// generation, and its records of a re-dealing (replace.Member.Chain), and
+// what the policy's count then goes by (failover.Keeper). The record of the
+// share it took of the generation names the sentinel that dealt it, and its
+// records of the re-dealings since name the chain again. Every keeper of
+// the tending reads the one log, each as far as its last pass: the first
+// that has the generation says. None when the log says nothing of it — of a
+// generation the machine comes to hold by a re-dealing its dealers say
+// (replace.Member), and no record under a sentinel's key read now does.
+func chainOf[K chained](keyID string, keepers []K) string {
+	for _, k := range keepers {
+		if s := k.ChainOf(keyID); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+// chainOf is the chain a genome key's generation is of, as the keepers of
+// the tending have it from the machine's log (chainOf).
+func (t *tending) chainOf(keyID string) string { return chainOf(keyID, t.keepers()) }
+
 // errLeft is what a keeper is told once this custodian has left the
 // shares that keeper tends.
 var errLeft = errors.New("failover: this custodian has left the tending of its shares")
@@ -601,6 +630,12 @@ func (h *custodianHost) redeal() error {
 				return t.keeper.Lineage()
 			}
 			return nil, nil
+		},
+		Chain: func(keyID string) string {
+			if t := h.tendingNow(); t != nil {
+				return t.chainOf(keyID)
+			}
+			return ""
 		},
 		// What a round puts on the log it puts there when nothing else has
 		// the log: a failover holds it for as long as it is carried out.
@@ -1565,14 +1600,13 @@ func (h *custodianHost) tendStandby(standbyOutbox string, standbySentinel tee.Ve
 // of them (tending.before).
 func (h *custodianHost) take(kc failover.KeeperConfig, closed ...failover.KeeperConfig) error {
 	t := &tending{host: h}
-	kc.Acts, kc.Before = t.acts, t.before
+	kc, closed = t.given(kc, closed)
 	keeper, err := failover.NewKeeper(kc)
 	if err != nil {
 		return err
 	}
 	t.keeper = keeper
 	for _, cc := range closed {
-		cc = t.beside(cc)
 		k, err := failover.NewKeeper(cc)
 		if err != nil {
 			return fmt.Errorf("failover: the keeper of a chain closed, under policy serial %d: %w", cc.Policy.Serial, err)
@@ -1588,17 +1622,43 @@ func (h *custodianHost) take(kc failover.KeeperConfig, closed ...failover.Keeper
 	return nil
 }
 
+// given is what the keepers of a tending are made with: the keeper that
+// tends, and the keepers of the closed chains beside it (beside), each
+// under the tending's gate. The chains before this policy are those of the
+// keepers that tend a chain under a policy after its own
+// (failover.KeeperConfig.Under), by their sentinels: the keeper that tends
+// and the keeper of this policy's chain closed after its failover count
+// their generations with their own (failover.KeeperConfig.Earlier), and the
+// keys of those chains by what their keepers have of them (before).
+func (t *tending) given(kc failover.KeeperConfig, closed []failover.KeeperConfig) (failover.KeeperConfig, []failover.KeeperConfig) {
+	var earlier []string
+	for _, cc := range closed {
+		if cc.Under != 0 {
+			_, sid := cc.Policy.Sentinel()
+			earlier = append(earlier, sid)
+		}
+	}
+	kc.Acts, kc.Before, kc.Earlier = t.acts, t.before, earlier
+	beside := make([]failover.KeeperConfig, len(closed))
+	for i, cc := range closed {
+		beside[i] = t.beside(cc, earlier)
+	}
+	return kc, beside
+}
+
 // beside is a keeper of a closed chain as the tending takes it beside the
 // keeper that tends: under the tending's gate. The keeper of this policy's
 // chain, closed after its failover, counts on this policy's standby's word
 // as the keeper of the chain did before the failover, and the chains before
 // this policy with it (before): the keeper of the chain the standby
 // continues counts nothing. A keeper of a chain before this policy counts
-// nothing (failover.KeeperConfig.Under).
-func (t *tending) beside(cc failover.KeeperConfig) failover.KeeperConfig {
+// nothing (failover.KeeperConfig.Under). earlier are the chains before this
+// policy, by their sentinels: the keeper that counts counts their
+// generations with its own, and no other chain's.
+func (t *tending) beside(cc failover.KeeperConfig, earlier []string) failover.KeeperConfig {
 	cc.Acts = t.acts
 	if cc.Under == 0 {
-		cc.Before = t.before
+		cc.Before, cc.Earlier = t.before, earlier
 	}
 	return cc
 }

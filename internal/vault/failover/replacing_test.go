@@ -300,6 +300,7 @@ func (x *replacingRig) wire(c *custodian, place uint32, was *replacer) *replacer
 		Sign: func(msg []byte) ([]byte, error) { return c.signer.Sign(c.kid, keys.PurposeSigningAuthority, msg) },
 		Chip: c.chip, ChipKind: tee.ProviderSimulated, Store: m.store,
 		Holds: m.keeper.Holdings, Share: m.keeper.ShareOf, Sealed: m.keeper.Sealed, Lineage: m.keeper.Lineage,
+		Chain:   m.keeper.ChainOf,
 		Journal: cfg.Journal, Clock: x.clock,
 	})
 	must(x.t, err)
@@ -453,6 +454,47 @@ func TestReplacing_TheMachinesReplaceACustodianThatIsLost(t *testing.T) {
 	}
 	if in.keeper.Index() != 3 || len(in.keeper.sets) != 2 {
 		t.Fatalf("the machine that came in: place %d, %d sets in its lineage", in.keeper.Index(), len(in.keeper.sets))
+	}
+	// Each machine's records of the re-dealing — that it accepted its shares,
+	// and that it put them in force — name the chain of each generation, the
+	// sentinel's: the two that stay by the shares they took of it, the
+	// machine that came in by what both of them name in their dealings. Its
+	// keeper has each generation of that chain from then on, and counts by
+	// it.
+	_, sid := x.pol.Sentinel()
+	for _, m := range members {
+		named := map[audit_event.Kind]int{}
+		for _, e := range m.c.audit.Events() {
+			var of []replace.RedealtGeneration
+			switch e.Kind {
+			case audit_event.KindKeySharesRedealt:
+				var p replace.RedealtPayload
+				must(t, json.Unmarshal(e.Payload, &p))
+				if p.Act == replace.ActAccepted {
+					of = p.Generations
+				}
+			case audit_event.KindCustodySetChanged:
+				var p replace.StoodPayload
+				must(t, json.Unmarshal(e.Payload, &p))
+				of = p.Generations
+			}
+			for _, g := range of {
+				if g.Sentinel != sid {
+					t.Fatalf("%s: its %s names the chain %q for generation %d, want %s", m.c.kid, e.Kind, g.Sentinel, g.Generation, sid)
+				}
+				named[e.Kind]++
+			}
+		}
+		if named[audit_event.KindKeySharesRedealt] != len(gens) || named[audit_event.KindCustodySetChanged] != len(gens) {
+			t.Fatalf("%s: its records of the re-dealing name the chain of %v generations, want %d accepted and %d in force", m.c.kid, named, len(gens), len(gens))
+		}
+		m.keeper.Changed()
+		tend(t, m.keeper)
+		for _, g := range gens {
+			if got := m.keeper.ChainOf(g.KeyID); got != sid {
+				t.Fatalf("%s: its keeper has generation %d of the chain %q, want %s", m.c.kid, g.Generation, got, sid)
+			}
+		}
 	}
 	// Any two of the three new shares give each key — the key the old
 	// shares gave — and the share of the custodian that was lost fits none.
@@ -1173,6 +1215,7 @@ func TestReplacing_WhatAMachineTakesNoPartIn(t *testing.T) {
 		"no holdings of its keeper's":   {func(c *Replacing) { c.Holds = nil }, "a member of a re-dealing needs its keeper"},
 		"no lineage of its keeper's":    {func(c *Replacing) { c.Lineage = nil }, "a member of a re-dealing needs its keeper"},
 		"no record of the sentinel's":   {func(c *Replacing) { c.Sealed = nil }, "a member of a re-dealing needs its keeper"},
+		"no chain of a genome key":      {func(c *Replacing) { c.Chain = nil }, "a member of a re-dealing needs its keeper"},
 		"a machine the policy does not": {func(c *Replacing) { c.SigningKeyID = "another-machine" }, "names no machine another-machine"},
 		"a policy with no custodians":   {func(c *Replacing) { c.Policy.Custody = nil }, "names no custodians"},
 	} {
