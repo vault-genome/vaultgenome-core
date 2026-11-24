@@ -762,7 +762,9 @@ releases its own share, and the standby assembles the key inside its TEE.
   of the custodians' endpoints when their certificates are not under the
   system's roots. A custodian's share goes to the key its newest word
   names, and to its escrow key of the policy while the sentinel holds no
-  word of it. `heartbeat.json` in the outbox says under `custody.holders`,
+  word of it. `heartbeat.json` in the outbox names the policy the
+  sentinel deals under (`custody.policy_serial`, `custody.policy_sha256`:
+  the same two as in the record of every generation) and says under `custody.holders`,
   for each custodian, the number of the newest word the sentinel holds of
   it, the digest of that word (`word_sha256`: the bytes of
   `custodian-<n>.word.json`), and the newest generation that word says

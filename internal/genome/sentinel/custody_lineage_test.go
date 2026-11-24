@@ -608,7 +608,7 @@ func TestTheLineageInTheOutboxIsHeldAgainAtAStart(t *testing.T) {
 // A heartbeat names the re-dealing its custodians' set came by by its ID,
 // or none.
 func TestAHeartbeatNamesItsSetInForceByARedealing(t *testing.T) {
-	c := &HeartbeatCustody{PolicySerial: 7, Holders: []Holder{{Index: 1, Custodian: "custodian-1"}, {Index: 2, Custodian: "custodian-2"}, {Index: 3, Custodian: "reserve-1"}}}
+	c := &HeartbeatCustody{PolicySerial: 7, PolicySHA256: strings.Repeat("ab", 32), Holders: []Holder{{Index: 1, Custodian: "custodian-1"}, {Index: 2, Custodian: "custodian-2"}, {Index: 3, Custodian: "reserve-1"}}}
 	must(t, c.validate())
 	// With the re-dealing it names the lineage that re-dealing is the last
 	// of, by the digest of its bytes: both, or neither.

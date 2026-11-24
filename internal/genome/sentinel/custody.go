@@ -391,8 +391,8 @@ func (s *Sentinel) loadCustody(chain []SealRecord, was *Heartbeat) error {
 // notAnEarlierSet holds the lineage a sentinel goes by at a start to what
 // it said of its set last, under its own signature: the re-dealing its
 // last heartbeat names, and the one the record of its newest generation
-// names, under this policy — the heartbeat names its policy by serial, the
-// record by its digest —, are re-dealings of that lineage. A set changes
+// names, under this policy — each names its policy by its digest —, are
+// re-dealings of that lineage. A set changes
 // by a re-dealing that comes to stand and never back, so a lineage that
 // does not show one of them — none in the outbox, or an earlier one put in
 // its place — would have the sentinel deal to a set it had left: the
@@ -401,7 +401,7 @@ func (s *Sentinel) notAnEarlierSet(lineage []string, chain []SealRecord, was *He
 	c := s.cfg.Custody
 	type naming struct{ by, redealing string }
 	var named []naming
-	if was != nil && was.Custody != nil && was.Custody.PolicySerial == c.PolicySerial && was.Custody.InForce != "" {
+	if was != nil && was.Custody != nil && was.Custody.PolicySHA256 == c.PolicySHA256 && was.Custody.InForce != "" {
 		named = append(named, naming{"its last heartbeat names", was.Custody.InForce})
 	}
 	if n := len(chain); n > 0 {
@@ -792,7 +792,7 @@ func (s *Sentinel) holders() *HeartbeatCustody {
 	c, st := s.cfg.Custody, s.custody
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	out := &HeartbeatCustody{PolicySerial: c.PolicySerial, InForce: st.by(), LineageSHA256: st.lineageSum, Holders: make([]Holder, len(st.set))}
+	out := &HeartbeatCustody{PolicySerial: c.PolicySerial, PolicySHA256: c.PolicySHA256, InForce: st.by(), LineageSHA256: st.lineageSum, Holders: make([]Holder, len(st.set))}
 	for i, m := range st.set {
 		h := Holder{Index: uint32(i + 1), Custodian: m.Custodian}
 		if w := st.words[i]; w.ok {

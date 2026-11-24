@@ -380,7 +380,12 @@ type Heartbeat struct {
 // says. It is the sentinel's reading of words the custodians signed; the
 // words themselves are in the outbox (WordFile).
 type HeartbeatCustody struct {
+	// PolicySerial and PolicySHA256 are the operator's policy the sentinel
+	// deals under: its serial, and its digest in hex, as the sentinel's
+	// records name it (Custody.PolicySHA256). Whoever reads a heartbeat
+	// holds it to its policy by the digest, which covers the serial.
 	PolicySerial uint64 `json:"policy_serial"`
+	PolicySHA256 string `json:"policy_sha256"`
 	// InForce is the re-dealing by which the set the sentinel deals to came
 	// to be in force: the last of the lineage it keeps (LineageFile). None
 	// while it deals to the custodians the policy names. LineageSHA256
@@ -423,8 +428,8 @@ type HolderFault struct {
 
 func (c *HeartbeatCustody) validate() error {
 	switch {
-	case c.PolicySerial == 0:
-		return errors.New("sentinel: a heartbeat names the policy its custodians are under")
+	case c.PolicySerial == 0 || !hexDigestRE.MatchString(c.PolicySHA256):
+		return errors.New("sentinel: a heartbeat names the policy its custodians are under, by its serial and its digest")
 	case len(c.Holders) < keyshare.MinThreshold || len(c.Holders) > keyshare.MaxShares:
 		return fmt.Errorf("sentinel: a heartbeat of %d custodians", len(c.Holders))
 	case c.InForce != "" && !hexDigestRE.MatchString(c.InForce):

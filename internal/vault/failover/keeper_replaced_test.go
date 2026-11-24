@@ -701,7 +701,9 @@ func TestKeeper_OfAStandbysChainTheKeyOfAReplacedShareIsDestroyed(t *testing.T) 
 }
 
 // What a heartbeat says of this custodian's word counts when it is said
-// under this custodian's policy, of its place and of its signing key.
+// under this custodian's policy — the policy of that digest, whatever
+// serial the heartbeat names beside it —, of its place and of its signing
+// key.
 func TestKeeper_WhichWordTheHeartbeatSaysTheSentinelHolds(t *testing.T) {
 	defer noPanic(t)
 	q := newQuorum(t, 1.5, -2)
@@ -710,15 +712,18 @@ func TestKeeper_WhichWordTheHeartbeatSaysTheSentinelHolds(t *testing.T) {
 	holders := func(custodian string, index uint32) []sentinel.Holder {
 		return []sentinel.Holder{{Index: 1, Custodian: string(q.custodians[0].kid), Word: 3}, {Index: index, Custodian: custodian, Word: 7}}
 	}
+	digest, other := hex.EncodeToString(q.pol.Digest()), strings.Repeat("cd", 32)
 	for name, c := range map[string]struct {
 		custody *sentinel.HeartbeatCustody
 		want    uint64
 	}{
-		"of this custodian":           {&sentinel.HeartbeatCustody{PolicySerial: q.pol.Serial, Holders: holders(me, 2)}, 7},
-		"no custody in the heartbeat": {nil, 0},
-		"under another policy":        {&sentinel.HeartbeatCustody{PolicySerial: q.pol.Serial + 1, Holders: holders(me, 2)}, 0},
-		"of another place":            {&sentinel.HeartbeatCustody{PolicySerial: q.pol.Serial, Holders: holders(me, 3)}, 0},
-		"of another machine there":    {&sentinel.HeartbeatCustody{PolicySerial: q.pol.Serial, Holders: holders("another-machine", 2)}, 0},
+		"of this custodian":                      {&sentinel.HeartbeatCustody{PolicySerial: q.pol.Serial, PolicySHA256: digest, Holders: holders(me, 2)}, 7},
+		"no custody in the heartbeat":            {nil, 0},
+		"under another policy":                   {&sentinel.HeartbeatCustody{PolicySerial: q.pol.Serial + 1, PolicySHA256: other, Holders: holders(me, 2)}, 0},
+		"under another policy of that serial":    {&sentinel.HeartbeatCustody{PolicySerial: q.pol.Serial, PolicySHA256: other, Holders: holders(me, 2)}, 0},
+		"under a policy the heartbeat names not": {&sentinel.HeartbeatCustody{PolicySerial: q.pol.Serial, Holders: holders(me, 2)}, 0},
+		"of another place":                       {&sentinel.HeartbeatCustody{PolicySerial: q.pol.Serial, PolicySHA256: digest, Holders: holders(me, 3)}, 0},
+		"of another machine there":               {&sentinel.HeartbeatCustody{PolicySerial: q.pol.Serial, PolicySHA256: digest, Holders: holders("another-machine", 2)}, 0},
 	} {
 		if got := k.wordHeld(sentinel.Heartbeat{Custody: c.custody}); got != c.want {
 			t.Errorf("%s: the sentinel holds word %d, want %d", name, got, c.want)

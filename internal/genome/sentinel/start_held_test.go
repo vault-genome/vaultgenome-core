@@ -211,9 +211,8 @@ func TestAStartDoesNotGoBackToAnEarlierSetOfCustodians(t *testing.T) {
 		t.Fatalf("under the next policy the sentinel deals to a set that came by %q", by)
 	}
 	must(t, os.Remove(file))
-	must(t, os.WriteFile(hb, before, 0o644))
 	if _, err := New(under(testPolicySerial, other)); err != nil {
-		t.Fatalf("a start under a policy of the same serial and another digest, its newest record of the policy before: %v", err)
+		t.Fatalf("a start under a policy of the same serial and another digest, its heartbeat and its newest record of the policy before: %v", err)
 	}
 }
 

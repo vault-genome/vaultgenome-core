@@ -512,7 +512,7 @@ func TestHeartbeatCustodyRefusals(t *testing.T) {
 	one := uint64(1)
 	good := func() Heartbeat {
 		return Heartbeat{Sentinel: KeyID(key.Public()), Seq: 1, At: now, StartedAt: now, Status: StatusWatching, Custody: &HeartbeatCustody{
-			PolicySerial: 7, Holders: []Holder{
+			PolicySerial: 7, PolicySHA256: strings.Repeat("ab", 32), Holders: []Holder{
 				{Index: 1, Custodian: "custodian-1", Word: 4, WordSHA256: strings.Repeat("4a", 32), Held: &one},
 				{Index: 2, Custodian: "custodian-2", Word: 2, WordSHA256: strings.Repeat("2b", 32), Fault: &HolderFault{Generation: 1, Reason: "the envelope does not open"}},
 				{Index: 3, Custodian: "custodian-3"},
@@ -532,19 +532,21 @@ func TestHeartbeatCustodyRefusals(t *testing.T) {
 		edit func(*Heartbeat)
 		want string
 	}{
-		"no policy":                  {func(h *Heartbeat) { h.Custody.PolicySerial = 0 }, "names the policy its custodians are under"},
-		"one custodian":              {func(h *Heartbeat) { h.Custody.Holders = h.Custody.Holders[:1] }, "a heartbeat of 1 custodians"},
-		"out of order":               {func(h *Heartbeat) { h.Custody.Holders[1].Index = 3 }, "in the order of their indices"},
-		"no name":                    {func(h *Heartbeat) { h.Custody.Holders[2].Custodian = "" }, "in the order of their indices"},
-		"a long name":                {func(h *Heartbeat) { h.Custody.Holders[2].Custodian = strings.Repeat("c", 129) }, "in the order of their indices"},
-		"one name twice":             {func(h *Heartbeat) { h.Custody.Holders[2].Custodian = "custodian-1" }, "in the order of their indices"},
-		"held without a word":        {func(h *Heartbeat) { h.Custody.Holders[2].Held = &one }, "names no word of it"},
-		"a fault without a word":     {func(h *Heartbeat) { h.Custody.Holders[2].Fault = &HolderFault{Reason: "r"} }, "names no word of it"},
-		"a fault without a reason":   {func(h *Heartbeat) { h.Custody.Holders[1].Fault.Reason = "" }, "a reason of 1 to 256 bytes"},
-		"a fault with a long reason": {func(h *Heartbeat) { h.Custody.Holders[1].Fault.Reason = strings.Repeat("r", 257) }, "a reason of 1 to 256 bytes"},
-		"a word without its digest":  {func(h *Heartbeat) { h.Custody.Holders[0].WordSHA256 = "" }, "by its number and by its digest, both or neither"},
-		"a digest without a word":    {func(h *Heartbeat) { h.Custody.Holders[2].WordSHA256 = strings.Repeat("3c", 32) }, "by its number and by its digest, both or neither"},
-		"a digest that is none":      {func(h *Heartbeat) { h.Custody.Holders[0].WordSHA256 = strings.Repeat("4a", 31) + "zz" }, "by its number and by its digest, both or neither"},
+		"no policy":                     {func(h *Heartbeat) { h.Custody.PolicySerial = 0 }, "names the policy its custodians are under, by its serial and its digest"},
+		"a policy by its serial alone":  {func(h *Heartbeat) { h.Custody.PolicySHA256 = "" }, "names the policy its custodians are under, by its serial and its digest"},
+		"a policy by what is no digest": {func(h *Heartbeat) { h.Custody.PolicySHA256 = strings.Repeat("ab", 31) + "zz" }, "names the policy its custodians are under, by its serial and its digest"},
+		"one custodian":                 {func(h *Heartbeat) { h.Custody.Holders = h.Custody.Holders[:1] }, "a heartbeat of 1 custodians"},
+		"out of order":                  {func(h *Heartbeat) { h.Custody.Holders[1].Index = 3 }, "in the order of their indices"},
+		"no name":                       {func(h *Heartbeat) { h.Custody.Holders[2].Custodian = "" }, "in the order of their indices"},
+		"a long name":                   {func(h *Heartbeat) { h.Custody.Holders[2].Custodian = strings.Repeat("c", 129) }, "in the order of their indices"},
+		"one name twice":                {func(h *Heartbeat) { h.Custody.Holders[2].Custodian = "custodian-1" }, "in the order of their indices"},
+		"held without a word":           {func(h *Heartbeat) { h.Custody.Holders[2].Held = &one }, "names no word of it"},
+		"a fault without a word":        {func(h *Heartbeat) { h.Custody.Holders[2].Fault = &HolderFault{Reason: "r"} }, "names no word of it"},
+		"a fault without a reason":      {func(h *Heartbeat) { h.Custody.Holders[1].Fault.Reason = "" }, "a reason of 1 to 256 bytes"},
+		"a fault with a long reason":    {func(h *Heartbeat) { h.Custody.Holders[1].Fault.Reason = strings.Repeat("r", 257) }, "a reason of 1 to 256 bytes"},
+		"a word without its digest":     {func(h *Heartbeat) { h.Custody.Holders[0].WordSHA256 = "" }, "by its number and by its digest, both or neither"},
+		"a digest without a word":       {func(h *Heartbeat) { h.Custody.Holders[2].WordSHA256 = strings.Repeat("3c", 32) }, "by its number and by its digest, both or neither"},
+		"a digest that is none":         {func(h *Heartbeat) { h.Custody.Holders[0].WordSHA256 = strings.Repeat("4a", 31) + "zz" }, "by its number and by its digest, both or neither"},
 	} {
 		bad := good()
 		tc.edit(&bad)

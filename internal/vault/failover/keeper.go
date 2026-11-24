@@ -1738,7 +1738,7 @@ func (k *Keeper) keepCopy(h sentinel.Heartbeat, raw []byte) {
 // wordHeld is the number of this custodian's word that a heartbeat says the
 // sentinel holds: 0 when it says so of none.
 func (k *Keeper) wordHeld(h sentinel.Heartbeat) uint64 {
-	if h.Custody == nil || h.Custody.PolicySerial != k.cfg.Policy.Serial {
+	if h.Custody == nil || h.Custody.PolicySHA256 != hex.EncodeToString(k.cfg.Policy.Digest()) {
 		return 0
 	}
 	for _, holder := range h.Custody.Holders {

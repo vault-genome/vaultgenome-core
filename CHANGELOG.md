@@ -2736,6 +2736,17 @@ given release can still open.
 
 ### Fixed
 
+- **The heartbeat names its policy by its digest too** (ADR 0042,
+  decision 9; `internal/genome/sentinel`, `internal/vault/failover`).
+  The decision has the heartbeat name the operator's policy as the
+  record of every generation does, by serial and digest; it named the
+  serial alone, and its readers held it by that. The custody section
+  now carries `policy_sha256` beside `policy_serial`, a heartbeat
+  without it is none, and a custodian's keeper and the sentinel's own
+  start hold a heartbeat to their policy by the digest: nothing said
+  under another policy of the same serial counts. Noted by an
+  independent reading.
+
 - **A start is held to the sentinel's last word** (ADR 0043, decision
   6; `internal/genome/sentinel`). A sentinel that was started again took
   what it found in its outbox for the state. With the compromise report

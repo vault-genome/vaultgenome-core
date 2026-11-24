@@ -334,6 +334,10 @@ else
   holds "$P/heartbeat-last.json" 'len(d["custody"]["holders"]) == 3 and all(h.get("held") == 2 and h.get("word", 0) > 0 for h in d["custody"]["holders"])' \
     && ok "the last heartbeat of the sentinel says each of the three holds its share of generation 2" || bad "the last heartbeat does not say all three hold generation 2"
 fi
+# The heartbeat names the policy its sentinel deals under as the record of
+# a generation does: whoever reads it holds it to a policy by the digest.
+says '(lambda h, r: h.get("policy_serial") == r.get("policy_serial") and len(h.get("policy_sha256", "")) == 64 and h.get("policy_sha256") == r.get("policy_sha256"))(load(f[0])["custody"], load(f[1])["custody"])' "$P/heartbeat-last.json" "$P/generation-2.seal.json" \
+  && ok "the last heartbeat of the sentinel names the policy it deals under as the record of generation 2 does: by its serial and by its digest" || bad "the last heartbeat of the sentinel does not name the policy of generation 2 by its serial and its digest"
 for i in 1 2 3; do
   HELD=3; WHAT="three shares held"
   case " $LEFT " in *" $i "*)
