@@ -133,6 +133,13 @@ published work this record names where it uses it.
    (`vault-genome/heartbeat/v2`) names, for each custodian, the newest
    generation that custodian holds.
 
+   The sentinel holds a word to its custodian's signature and to the
+   report of its chip under no lock that its heartbeat or a seal takes.
+   A report is verified for as long as the chip's maker takes to answer,
+   and whoever holds one custodian's signing key can name a chip whose
+   certificates are slow to come: the heartbeat is what every custodian
+   watches, and it does not wait on the report of one custodian's chip.
+
    A word beside a share outlives the policy it was given under. When
    the operator signs the next policy, the generations sealed under the
    one before are still what a failover would restore, and their shares

@@ -359,15 +359,26 @@ func (s *Sentinel) inForce() []CustodianConfig {
 
 // take holds the answer of custodian m, in place i of the set in force, to
 // what a word must be and takes it.
+//
+// The word is held to its custodian's signature and to the report of its
+// chip under no lock: the heartbeat and every seal read what the sentinel
+// holds of its custodians (holders, recipients), and a report is verified
+// for as long as the chip's maker takes to answer. Whoever holds one
+// custodian's signing key can name a chip whose certificates are slow to
+// come, and the heartbeat every custodian watches does not wait on that.
+// It runs inside an asking (AskCustodians), and only an asking changes what
+// is held: what it read of this custodian before the report was verified
+// is what is held when it has been.
 func (s *Sentinel) take(i int, m CustodianConfig, raw []byte, err error) {
 	st := s.custody
 	st.mu.Lock()
-	defer st.mu.Unlock()
-	held := &st.words[i]
+	held := st.words[i]
 	if err == nil && bytes.Equal(raw, held.raw) && held.ok {
-		held.refused = ""
+		st.words[i].refused = ""
+		st.mu.Unlock()
 		return
 	}
+	st.mu.Unlock()
 	var (
 		w    Word
 		next escrow.PublicKey
@@ -382,19 +393,25 @@ func (s *Sentinel) take(i int, m CustodianConfig, raw []byte, err error) {
 		err = fmt.Errorf("sentinel: custodian %d's word has sequence number %d; the sentinel holds its word %d", i+1, w.Seq, held.word.Seq)
 	}
 	if err == nil {
+		st.mu.Lock()
 		err = s.clashes(i, next)
+		st.mu.Unlock()
 	}
 	if err == nil {
+		// Into the outbox first, so that a restart finds it; a disk's time
+		// is no more the heartbeat's to wait for than a chip's maker's.
 		err = writeAtomic(s.cfg.Outbox, WordFile(uint32(i+1)), raw, false)
 	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
 	if err != nil {
-		if reason := err.Error(); reason != held.refused {
-			held.refused = reason
+		if reason := err.Error(); reason != st.words[i].refused {
+			st.words[i].refused = reason
 			s.log.Warn("a custodian's word was not taken", slog.Int("custodian", i+1), slog.String("err", reason))
 		}
 		return
 	}
-	*held = heldWord{ok: true, raw: raw, word: w, next: next}
+	st.words[i] = heldWord{ok: true, raw: raw, word: w, next: next}
 	s.log.Info("a custodian's word taken", slog.Int("custodian", i+1), slog.Uint64("seq", w.Seq), slog.String("next_key", escrow.KeyTag(next)))
 }
 

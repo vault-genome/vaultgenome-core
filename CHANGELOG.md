@@ -2736,6 +2736,20 @@ given release can still open.
 
 ### Fixed
 
+- **A word is held to its chip outside the lock of the heartbeat** (ADR
+  0042, decision 4; `internal/genome/sentinel`). A sentinel took a
+  custodian's word under the lock that its heartbeat and every seal
+  take to read what it holds of the custodians, and held the lock while
+  the word was held to its chip: for as long as the chip's maker took
+  to answer, forty seconds a try for a certificate it had not fetched
+  yet. Whoever held one custodian's signing key could name such a chip;
+  the heartbeat then stood still, and the other custodians took the
+  silence for the loss of the primary. Named by an independent reading;
+  shown by a test that fails without the change. The signature and the
+  report are now verified under no lock, and the word goes into the
+  outbox and into what the sentinel holds once they are; only an asking
+  changes what is held, and askings run one after the other.
+
 - **A machine keeps of another no more than a machine makes** (ADR
   0042, decision 8; `internal/vault/redeal/kept`,
   `internal/vault/redeal/replace`). A parcel of a re-dealing was held to
