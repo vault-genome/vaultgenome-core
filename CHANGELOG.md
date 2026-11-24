@@ -2736,6 +2736,26 @@ given release can still open.
 
 ### Fixed
 
+- **A sentinel started again deals to the keys of the words it took**
+  (ADR 0042, decision 4; `internal/genome/sentinel`). At a start a
+  sentinel held every word of its outbox to its custodian's chip again.
+  When the chip's maker did not answer at that moment the word was
+  dropped, and the next generation's share went to the custodian's
+  escrow key of the policy — which custodians destroy once their shares
+  have moved off it: with every maker silent, a generation nobody could
+  open. And the first seal after a start could come before the first
+  asking, by whatever the outbox happened to hold. Named by an
+  independent reading; shown by two tests that fail without the change.
+  The heartbeat now names each word the sentinel holds by the digest of
+  its bytes beside its number (`custody.holders[].word_sha256`). A
+  sentinel that is started again holds the word its own last heartbeat
+  names as it was taken — to its custodian's signature and the policy,
+  and not to the chip's maker a second time —, and any other word of the
+  outbox to all a word is held to. And one that continues a chain seals
+  nothing, a state sealed anew for a fault among it, until its first
+  asking of the custodians has ended: a word said while it was down is
+  taken before a share is dealt.
+
 - **A key a suite accepts is one it wraps to** (ADR 0030; ADR 0042,
   decision 4; `internal/vault/kms`). The hybrid of ML-KEM-768 and X25519
   (`hpke-xwing`) carries an X25519 point in the last 32 bytes of its

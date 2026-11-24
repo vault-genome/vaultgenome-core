@@ -197,6 +197,8 @@ func TestTheSentinelDealsToTheSetALineageShowsInForce(t *testing.T) {
 	if set := again.inForce(); set[2].Custodian != reserve.config().Custodian {
 		t.Fatalf("started again, the sentinel deals to %+v", set)
 	}
+	// It asks its custodians once before it deals a share (TestStartedAgainTheSentinelAsksBeforeItSeals).
+	again.AskCustodians(context.Background())
 	gen3 := r.sealNext(again, "weights v5")
 	if got := gen3.Custody.Custodians[2].EscrowKey; got != escrow.KeyTag(key3.PublicKey()) || gen3.Custody.InForce != firstRedealing {
 		t.Fatalf("started again, generation 3, share 3 is dealt to %s, the set named %q", got, gen3.Custody.InForce)

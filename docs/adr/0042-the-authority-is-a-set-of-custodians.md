@@ -131,7 +131,23 @@ published work this record names where it uses it.
    that every share went to a key its custodian named. The sentinel keeps
    the newest word of each custodian in its outbox, and its heartbeat
    (`vault-genome/heartbeat/v2`) names, for each custodian, the newest
-   generation that custodian holds.
+   generation that custodian holds, and the word the sentinel holds of
+   it: by its number and by the digest of its bytes.
+
+   A sentinel that is started again knows the words it took by that. A
+   word of its outbox that is the one its own last heartbeat names — by
+   the digest, under the sentinel's signature — is held as it was taken:
+   to its custodian's signature and the policy, and not to its chip's
+   maker a second time. That maker may not answer at the moment of a
+   start, and the sentinel then dropped the word and dealt the next
+   share to the custodian's escrow key of the policy, which the
+   custodian has destroyed by then: a generation nobody could open. Any
+   other word found in the outbox is held to all a word is held to. And
+   a sentinel that continues a chain seals nothing until its first
+   asking of the custodians has ended — each asked once, answered or
+   not —, so that a word said while it was down is taken before a share
+   is dealt. Each custodian that does not answer delays that first seal
+   by an answer's bound, and no longer.
 
    The sentinel holds a word to its custodian's signature and to the
    report of its chip under no lock that its heartbeat or a seal takes.

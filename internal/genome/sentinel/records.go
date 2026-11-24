@@ -396,8 +396,12 @@ type Holder struct {
 	Custodian string `json:"custodian"`
 	// Word is the sequence number of the newest word the sentinel holds
 	// of the custodian: 0 while it holds none, and deals that custodian's
-	// shares to its escrow key in the policy.
-	Word uint64 `json:"word,omitempty"`
+	// shares to its escrow key in the policy. WordSHA256 names that word
+	// by the hex SHA-256 of its bytes as the outbox holds them (WordFile):
+	// under the sentinel's signature it says which word the sentinel took,
+	// and a sentinel that is started again knows the word by it (WordCheck).
+	Word       uint64 `json:"word,omitempty"`
+	WordSHA256 string `json:"word_sha256,omitempty"`
 	// Held is the newest generation of this sentinel's whose share that
 	// word says the custodian holds; absent when it says so of none.
 	Held *uint64 `json:"held,omitempty"`
@@ -428,6 +432,8 @@ func (c *HeartbeatCustody) validate() error {
 			return errors.New("sentinel: a heartbeat names its custodians in the order of their indices from 1, each once")
 		case h.Word == 0 && (h.Held != nil || h.Fault != nil):
 			return fmt.Errorf("sentinel: a heartbeat says what custodian %d holds, and names no word of it", h.Index)
+		case (h.Word == 0) != (h.WordSHA256 == "") || (h.WordSHA256 != "" && !hexDigestRE.MatchString(h.WordSHA256)):
+			return fmt.Errorf("sentinel: a heartbeat names the word it holds of custodian %d by its number and by its digest, both or neither", h.Index)
 		case h.Fault != nil && (h.Fault.Reason == "" || len(h.Fault.Reason) > MaxWordFaultReason):
 			return fmt.Errorf("sentinel: a heartbeat's fault of custodian %d gives a reason of 1 to %d bytes", h.Index, MaxWordFaultReason)
 		}

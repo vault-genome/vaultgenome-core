@@ -136,6 +136,8 @@ func TestSharesGoToTheKeysOfTheCustodiansWords(t *testing.T) {
 	r.book().words = map[string][]byte{}
 	again, err := New(r.custody(2, pubs))
 	must(t, err)
+	// It asks its custodians once before it deals a share (TestStartedAgainTheSentinelAsksBeforeItSeals).
+	again.AskCustodians(context.Background())
 	gen2 := r.sealNext(again, "weights v4")
 	if gen2.Custody.Custodians[0].EscrowKey != want[0] || gen2.Custody.Custodians[1].EscrowKey != want[1] {
 		t.Fatalf("after a restart generation 2 is dealt to %+v", gen2.Custody.Custodians)
@@ -511,8 +513,8 @@ func TestHeartbeatCustodyRefusals(t *testing.T) {
 	good := func() Heartbeat {
 		return Heartbeat{Sentinel: KeyID(key.Public()), Seq: 1, At: now, StartedAt: now, Status: StatusWatching, Custody: &HeartbeatCustody{
 			PolicySerial: 7, Holders: []Holder{
-				{Index: 1, Custodian: "custodian-1", Word: 4, Held: &one},
-				{Index: 2, Custodian: "custodian-2", Word: 2, Fault: &HolderFault{Generation: 1, Reason: "the envelope does not open"}},
+				{Index: 1, Custodian: "custodian-1", Word: 4, WordSHA256: strings.Repeat("4a", 32), Held: &one},
+				{Index: 2, Custodian: "custodian-2", Word: 2, WordSHA256: strings.Repeat("2b", 32), Fault: &HolderFault{Generation: 1, Reason: "the envelope does not open"}},
 				{Index: 3, Custodian: "custodian-3"},
 			}}}
 	}
@@ -540,6 +542,9 @@ func TestHeartbeatCustodyRefusals(t *testing.T) {
 		"a fault without a word":     {func(h *Heartbeat) { h.Custody.Holders[2].Fault = &HolderFault{Reason: "r"} }, "names no word of it"},
 		"a fault without a reason":   {func(h *Heartbeat) { h.Custody.Holders[1].Fault.Reason = "" }, "a reason of 1 to 256 bytes"},
 		"a fault with a long reason": {func(h *Heartbeat) { h.Custody.Holders[1].Fault.Reason = strings.Repeat("r", 257) }, "a reason of 1 to 256 bytes"},
+		"a word without its digest":  {func(h *Heartbeat) { h.Custody.Holders[0].WordSHA256 = "" }, "by its number and by its digest, both or neither"},
+		"a digest without a word":    {func(h *Heartbeat) { h.Custody.Holders[2].WordSHA256 = strings.Repeat("3c", 32) }, "by its number and by its digest, both or neither"},
+		"a digest that is none":      {func(h *Heartbeat) { h.Custody.Holders[0].WordSHA256 = strings.Repeat("4a", 31) + "zz" }, "by its number and by its digest, both or neither"},
 	} {
 		bad := good()
 		tc.edit(&bad)
@@ -670,6 +675,8 @@ func TestTheFirstSealWaitsForTheCustodiansWords(t *testing.T) {
 	again.Custody.Ask = &wordBook{words: map[string][]byte{}}
 	s2, err := New(again)
 	must(t, err)
+	// It asks its custodians once before it deals a share (TestStartedAgainTheSentinelAsksBeforeItSeals).
+	s2.AskCustodians(context.Background())
 	next := r.sealNext(s2, "weights v3")
 	if next.Generation != chain[0].Generation+1 || next.Custody.Custodians[0].EscrowKey != want[0] || next.Custody.Custodians[2].EscrowKey != want[2] {
 		t.Fatalf("the next generation %+v", next.Custody.Custodians)

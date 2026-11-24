@@ -5,6 +5,7 @@ package sentinel
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -217,6 +218,8 @@ func TestSentinelDealsEveryKeyToItsCustodians(t *testing.T) {
 	// A restart resumes the chain it finds, and goes on dealing.
 	s, err = New(r.custody(2, pubs))
 	must(t, err)
+	// It asks its custodians once before it deals a share (TestStartedAgainTheSentinelAsksBeforeItSeals).
+	s.AskCustodians(context.Background())
 	write(t, filepath.Join(r.state, "adapter.safetensors"), "weights v3")
 	r.tickFor(s, 3*time.Second)
 	chain = r.chain()
@@ -260,6 +263,9 @@ func TestChainPassesFromEscrowToCustodyAndBack(t *testing.T) {
 
 	s, err := New(r.custody(2, pubs))
 	must(t, err)
+	// It continues a chain: it asks its custodians once before it deals a
+	// share (TestStartedAgainTheSentinelAsksBeforeItSeals).
+	s.AskCustodians(context.Background())
 	write(t, filepath.Join(r.state, "adapter.safetensors"), "weights v2")
 	r.tickFor(s, 3*time.Second)
 

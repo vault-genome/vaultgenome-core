@@ -292,14 +292,30 @@ type WordCheck struct {
 	// Measurements (hex) are those the policy pins for it.
 	Verifier     tee.Verifier
 	Measurements []string
+	// Taken is the digest of a word this sentinel took before, as its own
+	// last heartbeat names it under the sentinel's signature (Holder,
+	// WordDigest); none for a word that comes from a custodian. A word that
+	// is those bytes is held to everything else here, and the report of its
+	// chip — verified when it was taken — is not verified again: at a start
+	// the chip's maker may not answer, and the word the sentinel took is no
+	// less its custodian's for that.
+	Taken string
+}
+
+// WordDigest names a word as a heartbeat names the one its sentinel holds:
+// the hex SHA-256 of its bytes.
+func WordDigest(raw []byte) string {
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
 }
 
 // ParseWord decodes a custodian's word and accepts it only when it is
 // well formed, is under the policy — or, with c.Earlier, under one before
 // it — and for the sentinel that asks, names the custodian the policy
 // names and the key it verifies under, carries the report of that
-// custodian's TEE at a measurement the policy pins, and offers a key of
-// the custodian's own suite. It returns the word and the key it offers.
+// custodian's TEE at a measurement the policy pins — or is the word the
+// sentinel took before (c.Taken) —, and offers a key of the custodian's own
+// suite. It returns the word and the key it offers.
 func ParseWord(raw []byte, c WordCheck) (Word, escrow.PublicKey, error) {
 	var w Word
 	if err := decode(raw, &w); err != nil {
@@ -332,12 +348,14 @@ func ParseWord(raw []byte, c WordCheck) (Word, escrow.PublicKey, error) {
 	if err := c.Key.VerifyRecord(w.Alg, msg, w.Signature); err != nil {
 		return Word{}, escrow.PublicKey{}, fmt.Errorf("sentinel: the word's signature does not verify under custodian %d's key: %w", c.Index, err)
 	}
-	m, err := verifyAttestation(w, c.Verifier)
-	if err != nil {
-		return Word{}, escrow.PublicKey{}, fmt.Errorf("sentinel: custodian %d's word: %w", c.Index, err)
-	}
-	if !slices.Contains(c.Measurements, hex.EncodeToString(m)) {
-		return Word{}, escrow.PublicKey{}, fmt.Errorf("sentinel: custodian %d's word is attested at measurement %x, which the policy does not pin for it", c.Index, m)
+	if c.Taken == "" || c.Taken != WordDigest(raw) {
+		m, err := verifyAttestation(w, c.Verifier)
+		if err != nil {
+			return Word{}, escrow.PublicKey{}, fmt.Errorf("sentinel: custodian %d's word: %w", c.Index, err)
+		}
+		if !slices.Contains(c.Measurements, hex.EncodeToString(m)) {
+			return Word{}, escrow.PublicKey{}, fmt.Errorf("sentinel: custodian %d's word is attested at measurement %x, which the policy does not pin for it", c.Index, m)
+		}
 	}
 	if !next.Suite().SameFamily(c.Suite) {
 		return Word{}, escrow.PublicKey{}, fmt.Errorf("sentinel: custodian %d's word offers a key under KEM suite %q; its escrow key in the policy is under %q", c.Index, next.Suite(), c.Suite)

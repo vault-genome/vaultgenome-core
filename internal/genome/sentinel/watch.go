@@ -105,6 +105,11 @@ type Sentinel struct {
 	// custody is what the sentinel knows of its custodians; nil when the
 	// keys go to one release authority.
 	custody *custodyState
+	// continues: that the sentinel was started in an outbox that holds
+	// generations of its own — it continues a chain —, and saidAsking: that
+	// it has said that it asks its custodians before it seals (awaitsAsking).
+	continues  bool
+	saidAsking bool
 	// saidAwaiting: that the first generation waits for the custodians'
 	// words has been said.
 	saidAwaiting bool
@@ -181,13 +186,17 @@ func New(cfg Config) (*Sentinel, error) {
 		}
 	}
 	s.parent = cfg.Parent
+	// The sentinel's last heartbeat in this outbox, under its own key: its
+	// number, which rises across restarts, and the words it names.
+	var was *Heartbeat
+	if h, _, err := ReadHeartbeat(cfg.Outbox, pub); err == nil {
+		s.seq, was = h.Seq, &h
+	}
 	if cfg.Custody != nil {
-		if err := s.loadCustody(chain); err != nil {
+		s.continues = len(chain) > 0
+		if err := s.loadCustody(chain, was); err != nil {
 			return nil, err
 		}
-	}
-	if h, _, err := ReadHeartbeat(cfg.Outbox, pub); err == nil {
-		s.seq = h.Seq // heartbeats keep rising across restarts
 	}
 	arming, err := cfg.armer().arm()
 	if err != nil {
@@ -268,7 +277,7 @@ func (s *Sentinel) maybeSeal() {
 	if fp == s.sealedFP || now.Sub(s.seenSince) < s.cfg.Settle {
 		return
 	}
-	if s.awaitsWords() {
+	if s.awaitsWords() || s.awaitsAsking() {
 		return
 	}
 	if err := s.seal(fp, false); err != nil {

@@ -192,10 +192,12 @@ func (s *Sentinel) check(i int, m CustodianConfig) WordCheck {
 	}
 }
 
-// heldWord is the newest word the sentinel holds of one custodian.
+// heldWord is the newest word the sentinel holds of one custodian. sum
+// names its bytes as the heartbeat names them (WordDigest).
 type heldWord struct {
 	ok   bool
 	raw  []byte
+	sum  string
 	word Word
 	next escrow.PublicKey
 	// refused is why the last answer of the custodian was not taken; it is
@@ -232,6 +234,10 @@ type custodyState struct {
 	refused map[string]string
 	words   []heldWord
 	dealt   map[uint64]dealing
+	// asked says that an asking of the custodians has ended since the
+	// sentinel started: each was asked once, answered or not. A sentinel
+	// that continues a chain seals nothing before that (awaitsAsking).
+	asked bool
 	// resealed is, for each custodian, the generation sealed anew for a
 	// fault of its own: until it holds that generation or a later one, a
 	// further fault of that custodian seals nothing.
@@ -277,7 +283,17 @@ func (st *custodyState) sealedAnewFor(i int, g uint64, now time.Time) {
 // and said. A lineage of this policy that no longer holds is an error: the
 // set it showed is the one the sentinel deals to, and it does not go back
 // to the policy's own on its own.
-func (s *Sentinel) loadCustody(chain []SealRecord) error {
+//
+// was is the sentinel's last heartbeat in that outbox, under its own
+// signature, when there is one: the word it names in a place, by its
+// digest, is a word the sentinel took, and one of the outbox that is those
+// bytes is held as it was taken — to the policy, to the custodian the set
+// has in that place and to its signature, and not to its chip's maker
+// again (WordCheck.Taken). Any other word of the outbox is held to all of
+// it, as one that comes from a custodian is. Nothing else of the heartbeat
+// is asked: a word named for another machine, or under another policy, is
+// refused as that machine's or that policy's whoever names it.
+func (s *Sentinel) loadCustody(chain []SealRecord, was *Heartbeat) error {
 	c := s.cfg.Custody
 	n := len(c.Custodians)
 	st := &custodyState{set: c.Custodians, refused: map[string]string{}, words: make([]heldWord, n), dealt: map[uint64]dealing{}, resealed: make([]*uint64, n),
@@ -306,6 +322,11 @@ func (s *Sentinel) loadCustody(chain []SealRecord) error {
 	}
 	s.custody = st
 	s.pruneDealt()
+	// What the last heartbeat names, place by place.
+	var named []Holder
+	if was != nil && was.Custody != nil {
+		named = was.Custody.Holders
+	}
 	for i, m := range st.set {
 		name := WordFile(uint32(i + 1))
 		raw, err := readRecord(s.cfg.Outbox, name)
@@ -317,7 +338,11 @@ func (s *Sentinel) loadCustody(chain []SealRecord) error {
 			next escrow.PublicKey
 		)
 		if err == nil {
-			w, next, err = ParseWord(raw, s.check(i, m))
+			check := s.check(i, m)
+			if i < len(named) {
+				check.Taken = named[i].WordSHA256
+			}
+			w, next, err = ParseWord(raw, check)
 		}
 		if err == nil {
 			err = s.clashes(i, next)
@@ -326,7 +351,7 @@ func (s *Sentinel) loadCustody(chain []SealRecord) error {
 			s.log.Warn("a custodian's word in the outbox is not taken up", slog.String("file", name), slog.String("err", err.Error()))
 			continue
 		}
-		st.words[i] = heldWord{ok: true, raw: raw, word: w, next: next}
+		st.words[i] = heldWord{ok: true, raw: raw, sum: WordDigest(raw), word: w, next: next}
 	}
 	return nil
 }
@@ -392,6 +417,9 @@ func (s *Sentinel) AskCustodians(ctx context.Context) {
 		}
 		s.take(i, m, raw, err)
 	}
+	s.custody.mu.Lock()
+	s.custody.asked = true
+	s.custody.mu.Unlock()
 	s.learn(ctx, timeout)
 }
 
@@ -457,7 +485,7 @@ func (s *Sentinel) take(i int, m CustodianConfig, raw []byte, err error) {
 		}
 		return
 	}
-	st.words[i] = heldWord{ok: true, raw: raw, word: w, next: next}
+	st.words[i] = heldWord{ok: true, raw: raw, sum: WordDigest(raw), word: w, next: next}
 	s.log.Info("a custodian's word taken", slog.Int("custodian", i+1), slog.Uint64("seq", w.Seq), slog.String("next_key", escrow.KeyTag(next)))
 }
 
@@ -595,6 +623,35 @@ func (s *Sentinel) wordsHeld() int {
 	return n
 }
 
+// awaitsAsking reports whether a sentinel that continues a chain is still
+// to ask its custodians for the first time since it started, and says so
+// once. Until that asking has ended — each custodian asked once, answered
+// or not — it seals nothing: a word a custodian said while the sentinel was
+// down, or one whose file is gone from the outbox, is taken before a share
+// is dealt, so that the share goes to the key of its custodian's newest
+// word and not to one the custodian has left. A custodian that does not
+// answer delays the first seal by no more than an answer's bound. A state
+// sealed anew for a fault waits with it: the sentinel takes the state it
+// finds for the one it last sealed only at the seal this lets through
+// (maybeReseal).
+func (s *Sentinel) awaitsAsking() bool {
+	if s.cfg.Custody == nil || !s.continues {
+		return false
+	}
+	st := s.custody
+	st.mu.Lock()
+	asked := st.asked
+	st.mu.Unlock()
+	if asked {
+		return false
+	}
+	if !s.saidAsking {
+		s.saidAsking = true
+		s.log.Info("nothing is sealed yet: the sentinel was started again, and asks its custodians once before it deals a share, so that every share goes to the key of its custodian's newest word")
+	}
+	return true
+}
+
 // awaitsWords reports whether the first generation of this outbox is still
 // to wait for the custodians' words (CustodyConfig.WordsBeforeFirstSeal),
 // and says so once.
@@ -672,7 +729,7 @@ func (s *Sentinel) holders() *HeartbeatCustody {
 	for i, m := range st.set {
 		h := Holder{Index: uint32(i + 1), Custodian: m.Custodian}
 		if w := st.words[i]; w.ok {
-			h.Word = w.word.Seq
+			h.Word, h.WordSHA256 = w.word.Seq, w.sum
 			if g, ok := st.heldBy(i); ok {
 				h.Held = &g
 			}

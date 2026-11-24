@@ -746,8 +746,14 @@ releases its own share, and the standby assembles the key inside its TEE.
   names, and to its escrow key of the policy while the sentinel holds no
   word of it. `heartbeat.json` in the outbox says under `custody.holders`,
   for each custodian, the number of the newest word the sentinel holds of
-  it and the newest generation that word says it holds — or the fault it
-  reports. A custodian that could not take its share (`CUSTODY_FAULT` on
+  it, the digest of that word (`word_sha256`: the bytes of
+  `custodian-<n>.word.json`), and the newest generation that word says
+  it holds — or the fault it reports. A sentinel that is started again
+  takes up the words its last heartbeat names without asking a chip's
+  maker again, and seals nothing until it has asked every custodian
+  once (`nothing is sealed yet: the sentinel was started again`, at
+  `INFO`): each custodian that does not answer delays that first seal
+  by the bound of an answer, ten seconds. A custodian that could not take its share (`CUSTODY_FAULT` on
   its log) has the sentinel seal the state anew, once, as the next
   generation under a new key: the key of the one it could not take is
   erased by then. A custodian whose faults keep coming is answered less
