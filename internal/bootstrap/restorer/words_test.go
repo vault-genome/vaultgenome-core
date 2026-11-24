@@ -142,6 +142,14 @@ func TestWords_TheSentinelsWordsThisCopyHolds(t *testing.T) {
 // keptWords of each kind: a custodian that was told a digest is given that
 // file while the copy moves on, and what is older than those is let go —
 // a sentinel says a word every few seconds for as long as it runs.
+// What a request named stays on one line of this destination's log: a line
+// break inside it is a space there, so that a caller puts no record of its
+// own into the log.
+func TestLogSafe_KeepsWhatARequestNamedOnOneLine(t *testing.T) {
+	require.Equal(t, `heartbeat.json level=ERROR msg="forged"  more`, logSafe("heartbeat.json\nlevel=ERROR msg=\"forged\"\r\nmore"))
+	require.Equal(t, sentinel.HeartbeatFile, logSafe(sentinel.HeartbeatFile))
+}
+
 func TestWords_TheLastNamedAreKept(t *testing.T) {
 	f := newFixture(t)
 	p := newPrimary(t, f.bundles)

@@ -341,11 +341,23 @@ func (c *ChainCopy) File(sentinelID, name string) ([]byte, error) {
 	if !policyFileRE.MatchString(name) && !recordFileRE.MatchString(name) && name != sentinel.HeartbeatFile {
 		return nil, fmt.Errorf("failover: %q is no file of a chain's copy that is given", name)
 	}
-	dir, err := c.chainDir(sentinelID)
+	if _, err := c.chainDir(sentinelID); err != nil {
+		return nil, err
+	}
+	// Opened under the copy's directory, and under the chain's inside it, and
+	// nowhere else (os.Root), whatever the two names are: each is held to its
+	// form above, and the directories bound the reading all the same.
+	copies, err := os.OpenRoot(c.dir)
 	if err != nil {
 		return nil, err
 	}
-	f, err := os.Open(filepath.Join(dir, name))
+	defer func() { _ = copies.Close() }()
+	chain, err := copies.OpenRoot(sentinelID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = chain.Close() }()
+	f, err := chain.Open(name)
 	if err != nil {
 		return nil, err
 	}

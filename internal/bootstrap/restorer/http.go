@@ -88,7 +88,7 @@ func (r *Restorer) Routes(bearerToken string) map[string]http.HandlerFunc {
 			case errors.Is(err, sentinel.ErrAbsent):
 				writeError(w, http.StatusNotFound, "this destination holds no "+name)
 			case err != nil:
-				r.log.Error("genome outbox: cannot read", slog.String("file", name), slog.String("err", err.Error()))
+				r.log.Error("genome outbox: cannot read", slog.String("file", logSafe(name)), slog.String("err", logSafe(err.Error())))
 				writeError(w, http.StatusInternalServerError, "cannot read "+name)
 			case sum != "" && sha256Hex(raw) != sum:
 				writeError(w, http.StatusNotFound, "this destination holds no "+name+" of that digest")
@@ -190,4 +190,11 @@ func writeNoReceipt(w http.ResponseWriter, status int, category shared_errors.Ca
 		body["restore"] = rec
 	}
 	writeJSON(w, status, body)
+}
+
+// logSafe keeps a name a request gave on one log line: a carriage return
+// or a newline inside it would otherwise let a caller forge a record in
+// this destination's log (CodeQL go/log-injection).
+func logSafe(s string) string {
+	return strings.NewReplacer("\n", " ", "\r", " ").Replace(s)
 }

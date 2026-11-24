@@ -75,6 +75,24 @@ func TestChainCopy_GivesWhatAuthenticatesItself(t *testing.T) {
 	if _, err := copies.File("sentinel-00000000deadbeef", sentinel.RecordName(0)); !os.IsNotExist(err) {
 		t.Fatalf("a record of a chain the copy keeps none of: %v", err)
 	}
+	// What the copy gives is read under its own directory, and under the
+	// chain's inside it: a file there that is a link out of the copy is not
+	// given, whatever it points at.
+	outside := filepath.Join(t.TempDir(), "outside")
+	must(t, os.WriteFile(outside, []byte("not of the copy"), 0o600))
+	linked := filepath.Join(copies.dir, sid, sentinel.RecordName(gens[0].Generation))
+	held, err := os.ReadFile(linked)
+	must(t, err)
+	must(t, os.Remove(linked))
+	must(t, os.Symlink(outside, linked))
+	if raw, err := copies.File(sid, sentinel.RecordName(gens[0].Generation)); err == nil {
+		t.Fatalf("a link out of the copy was followed: %q was given", raw)
+	}
+	must(t, os.Remove(linked))
+	must(t, os.WriteFile(linked, held, 0o600))
+	if raw, err := copies.File(sid, sentinel.RecordName(gens[0].Generation)); err != nil || !bytes.Equal(raw, held) {
+		t.Fatalf("the record put back as it was: %v", err)
+	}
 	chains, err := copies.Chains()
 	must(t, err)
 	if !slices.Equal(chains, []string{sid}) {

@@ -167,6 +167,7 @@ rules:
         - "internal/genome/restore/**"
         - "internal/genome/receipt/**"
         - "internal/genome/sentinel/**"
+        - "internal/genome/sharekeys/**"
 
   # -------------------------------------------------------------------
   # R-08: TODO/FIXME with no ticket reference

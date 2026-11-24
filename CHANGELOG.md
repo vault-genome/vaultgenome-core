@@ -2726,6 +2726,26 @@ given release can still open.
 
 ### Fixed
 
+- **A custodian's copy of the chains gives nothing by a link out of it**
+  (ADR 0042, decision 11; `internal/vault/failover`,
+  `internal/bootstrap/restorer`, `internal/bootstrap/crosscloud`,
+  `cmd/sagvd`). `GET /v1/custody/chain?sentinel=SENTINEL&name=FILE` read
+  a file of the copy by its path, so a file there that was a link out of
+  the copy's directory was followed, and what it pointed at was given.
+  The two names
+  are held to their forms as before, and the file is now opened under the
+  copy's directory and under the chain's inside it (`os.Root`): no link
+  leads out. Three log lines carried what another machine or a request
+  gave as it came — a standby's refusal as a custodian logs it, why a
+  machine of the reserve has not come in, a name asked of a standby's
+  outbox —, and now keep it on one line. The read deadline of a handshake
+  is set from the system's clock through the one place the code reads
+  that clock. Found by the code scanning a pull request runs (CodeQL, and
+  the project's Semgrep rules), run here against `main` before the branch
+  is sent; the Semgrep rule that keeps raw writes out of `internal/` now
+  names the package of a custodian's keys, as the doctrine test already
+  did. Tests: package tests; 3 breaks, each caught by a test.
+
 - **A machine's opening is what all its keepers hold, in one order**
   (ADR 0042, decision 8; `internal/vault/failover`, `cmd/sagvd`). A
   machine after a failover, and under a policy after the one a chain was

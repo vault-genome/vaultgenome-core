@@ -451,7 +451,7 @@ func (h *custodianHost) comeIn(ctx context.Context, outbox string, primary tee.V
 		}
 		if said := fmt.Sprint(err); err != nil && said != trouble {
 			trouble = said
-			h.logger.Info("this machine of the reserve has not come in yet", slog.String("why", said))
+			h.logger.Info("this machine of the reserve has not come in yet", slog.String("why", logSafe(said)))
 		}
 		select {
 		case <-ctx.Done():

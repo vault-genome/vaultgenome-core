@@ -20,6 +20,7 @@ import (
 	rr "github.com/vault-genome/vaultgenome-core/internal/contracts/release_refusal"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
+	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 )
 
@@ -436,8 +437,10 @@ func (h *HTTPHandler) readHandshakeBody(w http.ResponseWriter, r *http.Request) 
 	// deadline to set. Once a body is read to its end the server takes the
 	// deadline off the connection itself, as it starts to watch it for the
 	// client going away; a body that was not read to its end keeps it,
-	// which bounds too what the server reads of it before it answers.
-	if err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(h.bodyRead)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+	// which bounds too what the server reads of it before it answers. The
+	// deadline is by the system's clock, whatever clock the receiver is run
+	// by: the runtime holds a connection's deadline to that one.
+	if err := http.NewResponseController(w).SetReadDeadline(shared_time.NewSystemClock().Now().Add(h.bodyRead)); err != nil && !errors.Is(err, http.ErrNotSupported) {
 		return nil, none, readFailed(err)
 	}
 	head, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))

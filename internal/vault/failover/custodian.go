@@ -501,8 +501,8 @@ func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Re
 					var nv *kms.NotVouched
 					errors.As(err, &nv)
 					refused, last = nv.KeyID, err
-					e.log.Warn("no share released: this custodian refused the generation, and told the standby", slog.String("key_id", string(nv.KeyID)),
-						slog.String("refusal_id", string(res.RefusalID)), slog.String("reason", nv.Error()))
+					e.log.Warn("no share released: this custodian refused the generation, and told the standby", slog.String("key_id", logSafe(string(nv.KeyID))),
+						slog.String("refusal_id", logSafe(string(res.RefusalID))), slog.String("reason", logSafe(nv.Error())))
 				default:
 					return rep.fail(err), err // the operator's stop, a standby that does not attest: final
 				}
