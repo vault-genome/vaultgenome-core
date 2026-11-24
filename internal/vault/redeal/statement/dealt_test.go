@@ -320,6 +320,10 @@ func TestRedealing_FromTheDealingsToInForce(t *testing.T) {
 	require.NoError(t, err)
 	f, err := ParseInForce(raw, RedealingCheck{Check: x.check(3), Redealing: x.r})
 	require.NoError(t, err)
+	for name, other := range otherForms(t, raw) {
+		_, err := ParseInForce(other, RedealingCheck{Check: x.check(3), Redealing: x.r})
+		require.ErrorIs(t, err, ErrForm, name)
+	}
 	require.Equal(t, InForceSchema, f.Schema)
 	require.Equal(t, says, f.Says)
 	require.Equal(t, certificate, f.Acceptances)
@@ -496,7 +500,7 @@ func TestDealing_WhatIsNotADealing(t *testing.T) {
 			o := x.offers(2)
 			return two.Deal(x.r, [][]byte{o[1], o[0]}, gens, at)
 		}, "not one of each other member of the new set in the order of their places (at 1)"},
-		"with what is no offer":            {func() ([]byte, error) { return two.Deal(x.r, with([]byte("{}")), gens, at) }, "offer 1 of the dealing: statement: schema"},
+		"with what is no offer":            {func() ([]byte, error) { return two.Deal(x.r, with([]byte("{}")), gens, at) }, "offer 1 of the dealing: statement: not in the form a statement is written in"},
 		"with what is no statement":        {func() ([]byte, error) { return two.Deal(x.r, with([]byte("an offer")), gens, at) }, "offer 1 of the dealing: statement: decode"},
 		"with an offer larger than one is": {func() ([]byte, error) { return two.Deal(x.r, with(bytes.Repeat([]byte(" "), MaxBytes+1)), gens, at) }, "offer 1 of the dealing: statement: 65537 bytes"},
 		"with an offer made in the next re-dealing": {func() ([]byte, error) {
@@ -618,7 +622,7 @@ func TestDealing_WhatIsNotADealing(t *testing.T) {
 		"with no report of its chip":                              {again(t, good, x.members[2].key, func(m map[string]any) { delete(m, "attestation") }), "carries no report"},
 		"signed again by another":                                 {again(t, good, x.members[3].key, func(map[string]any) {}), "does not verify"},
 		"larger than a dealing is":                                {bytes.Repeat([]byte(" "), MaxDealingBytes+1), "a statement is at most 4194304"},
-		"twice over":                                              {append(bytes.Clone(good), good...), "trailing"},
+		"twice over":                                              {append(bytes.Clone(good), good...), "not in the form a statement is written in"},
 	} {
 		_, err := ParseDealing(c.raw, check)
 		require.ErrorContains(t, err, c.says, name)
@@ -626,6 +630,16 @@ func TestDealing_WhatIsNotADealing(t *testing.T) {
 	}
 	_, err = ParseDealing(again(t, good, x.members[2].key, func(m map[string]any) { delete(m, "attestation") }), check)
 	require.ErrorIs(t, err, ErrUnattested)
+	// Written otherwise than a statement is written, it is no dealing, and
+	// shows nothing against its dealer: whoever carried it can have made it
+	// so.
+	for name, other := range otherForms(t, good) {
+		_, err := ParseDealing(other, check)
+		require.ErrorIs(t, err, ErrForm, name)
+		require.NotErrorIs(t, err, ErrDealerFault, name)
+		_, err = ReadDealing(other)
+		require.ErrorIs(t, err, ErrForm, "%s, read as kept", name)
+	}
 }
 
 // unruly is a statement as a machine that keeps to no rule could make it:
@@ -704,7 +718,7 @@ func TestDealing_ThatShowsItsDealerWrong(t *testing.T) {
 		}, "the offer of custodian-3 that the dealing carries is of a key under KEM suite"},
 		"commitments of another threshold than the policy's": {good, func(c *DealingCheck) { c.Threshold = 3 }, "carries 1 commitments; a sharing of threshold 3 takes 2"},
 		"what is no offer, where one of a member belongs": {unruly(t, &Dealing{Head: head, Redealing: x.r, Offers: [][]byte{[]byte("{}"), x.offer(3, 2)}, Generations: []GenerationDealing{}}, two), nil,
-			"offer 1 of the dealing: statement: schema"},
+			"offer 1 of the dealing: statement: not in the form a statement is written in"},
 		"an offer made in another re-dealing": {unruly(t, &Dealing{Head: head, Redealing: x.r, Offers: [][]byte{x.offer(1, 2), x.offerOf(3, 2, next, x.offered[[2]uint32{3, 2}].PublicKey())}, Generations: []GenerationDealing{}}, two), nil,
 			"offer 2 of the dealing is made in another re-dealing than the dealing's"},
 		"envelopes to another key than the offer it carries": {unruly(t, &Dealing{Head: head, Redealing: x.r, Offers: [][]byte{x.offerOf(1, 2, x.r, thief.PublicKey()), x.offer(3, 2)}, Generations: gens}, two), nil,
@@ -860,6 +874,10 @@ func TestAcceptance_WhatIsNotAnAcceptance(t *testing.T) {
 	check := RedealingCheck{Check: x.check(1), Redealing: x.r}
 	a, err := ParseAcceptance(good, check)
 	require.NoError(t, err)
+	for name, other := range otherForms(t, good) {
+		_, err := ParseAcceptance(other, check)
+		require.ErrorIs(t, err, ErrForm, name)
+	}
 
 	// Two generations of one number — of two chains, after a failover — are
 	// accepted in one acceptance, the one whose key's ID comes first before

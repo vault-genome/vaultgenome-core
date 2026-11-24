@@ -681,7 +681,7 @@ func TestJoin_NoGenerationToDeal(t *testing.T) {
 		got, err := p[place].member().Join()
 		require.NoError(t, err)
 		require.Len(t, got, 1)
-		require.Contains(t, string(got[0]), `"generations": []`)
+		require.Contains(t, string(got[0]), `"generations":[]`)
 		a, err := statement.ParseAcceptance(got[0], statement.RedealingCheck{Check: x.check(place), Redealing: x.r})
 		require.NoError(t, err)
 		require.Equal(t, refs(map[uint32][]byte{2: e2, 3: e3}), a.Dealings)

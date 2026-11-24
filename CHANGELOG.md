@@ -2736,6 +2736,30 @@ given release can still open.
 
 ### Fixed
 
+- **A statement of a re-dealing is written in one form and named by what
+  was signed** (ADR 0042, decision 8; `internal/vault/redeal/statement`,
+  `internal/shared/safejson`). A statement was signed over its canonical
+  form and written, and read, in another: any bytes that decoded to the
+  same were taken. It was named by the digest of its bytes, and the rule
+  that a custodian deals its share of a generation once went by that
+  name. So whoever carried a dealing could make a second one of it with
+  no key of anyone's — a line feed after it, or, under ECDSA P-384, the
+  same dealing under the other signature that verifies —, and a member
+  given both recorded its honest dealer as wrong; members that had each
+  taken another of the two named different dealings in what they
+  accepted, and the re-dealing never stood. Found by three independent
+  readings, shown by tests that fail without the change. A statement is
+  now written in one form, the canonical form its signature is over, and
+  what is written otherwise is no statement; it is named by what its
+  maker signed, so that the same words under another signature are the
+  same statement, wherever it is kept, accepted or accused. And what
+  came is held to how long a list of a statement may be — 256 things —
+  before it is decoded: a "dealing" of the greatest length made of lists
+  of nothing cost whoever was sent it two seconds and two to three
+  gigabytes, under nobody's signature, to find that it was none. No
+  release writes or reads a statement of a re-dealing yet. Tests:
+  package tests; 14 breaks, each caught by a test.
+
 - **A stop reaches a release in progress** (ADR 0042, decision 10;
   `internal/vault/revocation`, `cmd/sagvd`). `sagvd failover` read the
   operator's stop list when it opened its log for a failover, and went

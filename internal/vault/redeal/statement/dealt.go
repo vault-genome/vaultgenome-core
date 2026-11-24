@@ -65,10 +65,16 @@ const (
 
 const redealingLabel = "vault-genome custody re-dealing v1\x00"
 
-// Digest names a statement as it went over the wire: the hex SHA-256 of
-// its bytes.
+// Digest names a statement: the hex SHA-256 of what its maker signed, its
+// bytes without the signature. A statement is written in one form (decode),
+// so its name is a function of what it says and of nothing else: the same
+// statement under a signature made a second time — or made over by another
+// hand, where a suite lets a signature be made over — has the same name,
+// and what two machines keep of it they keep, and accept, under one name.
+// Bytes that are no JSON object, or one that carries no signature, are named
+// by all of them.
 func Digest(raw []byte) string {
-	sum := sha256.Sum256(raw)
+	sum := sha256.Sum256(unsigned(raw))
 	return hex.EncodeToString(sum[:])
 }
 

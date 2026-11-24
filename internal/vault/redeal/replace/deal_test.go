@@ -662,7 +662,7 @@ func TestBid_AnOfferAnswersAQuestionOfThisMachinesOwn(t *testing.T) {
 	require.ErrorContains(t, err, "the question is of custodian-3 in place 3")
 
 	// A question this machine did not sign as it is: one byte of it changed.
-	changed := bytes.Replace(question, []byte(`"place": 2`), []byte(`"place": 3`), 1)
+	changed := bytes.Replace(question, []byte(`"place":2`), []byte(`"place":3`), 1)
 	require.False(t, bytes.Equal(question, changed))
 	_, err = p[2].member().Bid(changed, offer)
 	require.Error(t, err)

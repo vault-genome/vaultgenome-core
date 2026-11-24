@@ -609,7 +609,15 @@ published work this record names where it uses it.
    signed for, and a message with an offer nobody made shows by itself
    who made it. A custodian deals its share of a generation
    once in a re-dealing: a second, different dealing of it under its
-   signature in the same one is its fault on the record. The commitment to an old
+   signature in the same one is its fault on the record. What makes two
+   dealings different is what their dealer signed, and nothing a carrier
+   can do to them: every statement of a re-dealing is written in one
+   form, the canonical form its signature is over, and bytes that say
+   the same in another form are no statement; and a statement is named
+   — where it is kept, in what a member accepts, in an accusation — by
+   the digest of what was signed, so that the same words under another
+   signature of the dealer's key, which some suites let anyone make of
+   the first, are the same dealing. The commitment to an old
    share is not taken from the
    custodian that holds it: every party computes it from the commitments
    of the sharing being replaced. A member of the new set checks every

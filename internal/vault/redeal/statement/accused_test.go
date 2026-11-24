@@ -284,6 +284,10 @@ func TestAccusation_WhatIsNoAccusation(t *testing.T) {
 	check := RedealingCheck{Check: x.check(1), Redealing: x.r}
 	a, err := ParseAccusation(raw, check)
 	require.NoError(t, err)
+	for name, other := range otherForms(t, raw) {
+		_, err := ParseAccusation(other, check)
+		require.ErrorIs(t, err, ErrForm, name)
+	}
 	require.Equal(t, AccusationSchema, a.Schema)
 	require.Equal(t, x.r.ID(), a.Redealing)
 	require.EqualValues(t, 2, a.Dealer)

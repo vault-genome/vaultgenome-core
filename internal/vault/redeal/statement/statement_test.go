@@ -193,7 +193,7 @@ func TestQuestion_IsTheAskersToThisMachine(t *testing.T) {
 	require.ErrorContains(t, err, "does not verify")
 
 	_, err = ParseQuestion(append(append([]byte{}, raw...), raw...), r.questionCheck())
-	require.ErrorContains(t, err, "trailing")
+	require.ErrorIs(t, err, ErrForm)
 	_, err = ParseQuestion(bytes.Replace(raw, []byte(`"about"`), []byte(`"more": 1, "about"`), 1), r.questionCheck())
 	require.ErrorContains(t, err, "decode")
 	_, err = ParseQuestion(bytes.Repeat([]byte(" "), MaxBytes+1), r.questionCheck())
@@ -337,7 +337,7 @@ func refusals(t *testing.T, r *rig, q Question, raw []byte, parse func(raw []byt
 	twin := again(t, raw, r.answerer.key, func(m map[string]any) { m["signing_key"] = KeyDigest(other.key.Public()) })
 	require.ErrorContains(t, parse(twin, r.check(q)), "names the signing key")
 
-	require.ErrorContains(t, parse(append(append([]byte{}, raw...), raw...), r.check(q)), "trailing")
+	require.ErrorIs(t, parse(append(append([]byte{}, raw...), raw...), r.check(q)), ErrForm)
 	require.ErrorContains(t, parse(bytes.Replace(raw, []byte(`"to"`), []byte(`"more": 1, "to"`), 1), r.check(q)), "decode")
 }
 

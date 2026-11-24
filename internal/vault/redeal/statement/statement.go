@@ -36,6 +36,7 @@ import (
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/safejson"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
 
@@ -199,7 +200,27 @@ type Check struct {
 	Measurements []string
 }
 
+// A statement goes over the wire, and is kept, in one form: its canonical
+// form (crypto.CanonicalJSON), which its signature and the report of its
+// TEE are over. Bytes that decode to a statement and are not that form are
+// no statement. Whoever carries a statement can put a space into it, and
+// one that verified in two forms would be two statements to whoever keeps
+// and compares them: an honest dealer's one dealing would be its second
+// (Twice), under its own signature.
+//
+// ErrForm says that bytes decode to a statement and are not in that form.
+var ErrForm = errors.New("statement: not in the form a statement is written in")
+
 func decode(raw []byte, v any) error { return decodeWithin(raw, v, MaxBytes) }
+
+// MaxList is the most things a list in a statement of any kind holds: the
+// custodians of a set, and the sharings an opening may name as held. The
+// form of each kind says how long each of its lists is; what came with a
+// longer one is not decoded (safejson): a statement of the greatest length
+// made of lists of nothing had its reader work through some hundred times
+// its length — to decode it, and again for the canonical form its
+// signature is over —, for whoever sent it and under nobody's signature.
+const MaxList = max(keyshare.MaxShares, MaxGenerations*MaxHeld)
 
 // decodeWithin is decode for a statement that may be longer than most: a
 // dealing carries an envelope for every member and every generation.
@@ -207,23 +228,58 @@ func decodeWithin(raw []byte, v any, limit int) error {
 	if len(raw) > limit {
 		return fmt.Errorf("statement: %d bytes; a statement is at most %d", len(raw), limit)
 	}
+	if err := safejson.Lists(raw, MaxList); err != nil {
+		return fmt.Errorf("statement: %w", err)
+	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
 		return fmt.Errorf("statement: decode: %w", err)
 	}
-	if dec.More() {
-		return errors.New("statement: trailing data")
+	form, err := crypto.CanonicalJSON(v)
+	if err != nil {
+		return fmt.Errorf("statement: %w", err)
+	}
+	if !bytes.Equal(raw, form) {
+		return ErrForm
 	}
 	return nil
 }
 
-func encode(v any) ([]byte, error) {
-	raw, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return nil, err
+func encode(v any) ([]byte, error) { return crypto.CanonicalJSON(v) }
+
+// unsigned is a statement's bytes without its signature — what its maker
+// signed —, when raw is a JSON object with a "signature" member; raw
+// itself otherwise. Of a statement in its one form that is its canonical
+// form without the signature, byte for byte.
+func unsigned(raw []byte) []byte {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return raw
 	}
-	return append(raw, '\n'), nil
+	for dec.More() {
+		from := int(dec.InputOffset())
+		t, err := dec.Token()
+		name, ok := t.(string)
+		if err != nil || !ok {
+			return raw
+		}
+		var value json.RawMessage
+		if err := dec.Decode(&value); err != nil {
+			return raw
+		}
+		if name != "signature" {
+			continue
+		}
+		to := int(dec.InputOffset())
+		// The member goes with the comma before it; the first member, with
+		// the comma after it.
+		if from < len(raw) && raw[from] != ',' && to < len(raw) && raw[to] == ',' {
+			to++
+		}
+		return slices.Concat(raw[:from], raw[to:])
+	}
+	return raw
 }
 
 // held holds a decoded statement to its form, to the policy, to the
