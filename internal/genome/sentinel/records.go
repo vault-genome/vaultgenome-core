@@ -383,8 +383,13 @@ type HeartbeatCustody struct {
 	PolicySerial uint64 `json:"policy_serial"`
 	// InForce is the re-dealing by which the set the sentinel deals to came
 	// to be in force: the last of the lineage it keeps (LineageFile). None
-	// while it deals to the custodians the policy names.
-	InForce string `json:"in_force,omitempty"`
+	// while it deals to the custodians the policy names. LineageSHA256
+	// names that lineage by the hex SHA-256 of its bytes as the outbox
+	// holds them: under the sentinel's signature it says which lineage the
+	// sentinel held to the policy, and a sentinel that is started again
+	// knows it by that (CustodyConfig.SetTaken).
+	InForce       string `json:"in_force,omitempty"`
+	LineageSHA256 string `json:"lineage_sha256,omitempty"`
 	// Holders are the custodians of that set in the order of their indices
 	// from 1.
 	Holders []Holder `json:"holders"`
@@ -424,6 +429,8 @@ func (c *HeartbeatCustody) validate() error {
 		return fmt.Errorf("sentinel: a heartbeat of %d custodians", len(c.Holders))
 	case c.InForce != "" && !hexDigestRE.MatchString(c.InForce):
 		return errors.New("sentinel: a heartbeat names the re-dealing its custodians' set came by, by its ID")
+	case (c.InForce == "") != (c.LineageSHA256 == "") || (c.LineageSHA256 != "" && !hexDigestRE.MatchString(c.LineageSHA256)):
+		return errors.New("sentinel: a heartbeat names the lineage of its custodians' set by the re-dealing it came by and by the lineage's digest, both or neither")
 	}
 	seen := make(map[string]bool, len(c.Holders))
 	for i, h := range c.Holders {

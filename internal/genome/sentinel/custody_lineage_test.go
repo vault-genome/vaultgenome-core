@@ -70,6 +70,15 @@ func (r *rig) told(threshold int, pubs []escrow.PublicKey, sets map[string]InFor
 		}
 		return in, nil
 	}
+	// The set a lineage shows when it is read and not held again: of the
+	// test's lineages, the same set.
+	cfg.Custody.SetTaken = func(raw []byte) (InForce, error) {
+		in, ok := sets[string(raw)]
+		if !ok {
+			return InForce{}, errors.New("the lineage shows no set")
+		}
+		return in, nil
+	}
 	return cfg, book
 }
 
@@ -536,7 +545,7 @@ func TestTheLineageInTheOutboxIsHeldAgainAtAStart(t *testing.T) {
 		"a set of two":                 {[]byte("small"), nil, "it shows a set of 2 custodians; the policy names 3"},
 		"no way to hold it": {[]byte("one"), func(c Config) Config {
 			custody := *c.Custody
-			custody.Lineage, custody.SetOf = nil, nil
+			custody.Lineage, custody.SetOf, custody.SetTaken = nil, nil, nil
 			c.Custody = &custody
 			return c
 		}, "this sentinel was given no way to hold it to the policy"},
@@ -577,16 +586,20 @@ func TestTheLineageInTheOutboxIsHeldAgainAtAStart(t *testing.T) {
 	if set := s.inForce(); set[2].Custodian != c3.config().Custodian {
 		t.Fatalf("with the lineage of another policy in the outbox the sentinel deals to %+v", set)
 	}
-	// And it is told of a set in force by both, or neither.
+	// And it is told of a set in force by all three, or none: a way to ask
+	// for a lineage, one to hold it to the policy, and one to read again the
+	// lineage it held.
 	for name, change := range map[string]func(c *CustodyConfig){
-		"a way to ask, and none to hold": func(c *CustodyConfig) { c.SetOf = nil },
-		"a way to hold, and none to ask": func(c *CustodyConfig) { c.Lineage = nil },
+		"a way to ask, and none to hold":            func(c *CustodyConfig) { c.SetOf = nil },
+		"a way to hold, and none to ask":            func(c *CustodyConfig) { c.Lineage = nil },
+		"no way to read again the lineage it held":  func(c *CustodyConfig) { c.SetTaken = nil },
+		"a way to read again, and none of the rest": func(c *CustodyConfig) { c.Lineage, c.SetOf = nil, nil },
 	} {
 		custody := *cfg.Custody
 		change(&custody)
 		use := cfg
 		use.Custody = &custody
-		if _, err := New(use); err == nil || !strings.Contains(err.Error(), "both, or neither") {
+		if _, err := New(use); err == nil || !strings.Contains(err.Error(), "all three, or none") {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
@@ -597,12 +610,26 @@ func TestTheLineageInTheOutboxIsHeldAgainAtAStart(t *testing.T) {
 func TestAHeartbeatNamesItsSetInForceByARedealing(t *testing.T) {
 	c := &HeartbeatCustody{PolicySerial: 7, Holders: []Holder{{Index: 1, Custodian: "custodian-1"}, {Index: 2, Custodian: "custodian-2"}, {Index: 3, Custodian: "reserve-1"}}}
 	must(t, c.validate())
-	c.InForce = firstRedealing
+	// With the re-dealing it names the lineage that re-dealing is the last
+	// of, by the digest of its bytes: both, or neither.
+	c.InForce, c.LineageSHA256 = firstRedealing, LineageDigest([]byte("one"))
 	must(t, c.validate())
 	for _, bad := range []string{"re-dealing-1", strings.Repeat("a", 63), strings.Repeat("A", 64)} {
 		c.InForce = bad
 		if err := c.validate(); err == nil || !strings.Contains(err.Error(), "names the re-dealing its custodians' set came by") {
 			t.Fatalf("a heartbeat naming %q: %v", bad, err)
+		}
+	}
+	for name, edit := range map[string]func(c *HeartbeatCustody){
+		"a re-dealing and no lineage": func(c *HeartbeatCustody) { c.LineageSHA256 = "" },
+		"a lineage and no re-dealing": func(c *HeartbeatCustody) { c.InForce = "" },
+		"a lineage by no digest":      func(c *HeartbeatCustody) { c.LineageSHA256 = "one" },
+	} {
+		bad := *c
+		bad.InForce = firstRedealing
+		edit(&bad)
+		if err := bad.validate(); err == nil || !strings.Contains(err.Error(), "by the re-dealing it came by and by the lineage's digest, both or neither") {
+			t.Fatalf("a heartbeat with %s: %v", name, err)
 		}
 	}
 }

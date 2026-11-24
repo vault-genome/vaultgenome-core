@@ -14,6 +14,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/replace"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
 )
 
 // PinnedVerifier builds the verifier for a TEE the policy pins: who is
@@ -172,17 +173,20 @@ func (p Policy) SentinelCustody(machines MachineVerifiers) (*sentinel.CustodyCon
 	if c.Custodians, err = p.sentinelSet(p.Custody.Custodians, machines); err != nil {
 		return nil, err
 	}
-	c.SetOf = func(raw []byte) (sentinel.InForce, error) {
-		members, redealings, err := p.HoldLineage(machines, raw)
-		if err != nil {
-			return sentinel.InForce{}, err
+	set := func(hold func(MachineVerifiers, []byte) ([]Custodian, []string, error)) func([]byte) (sentinel.InForce, error) {
+		return func(raw []byte) (sentinel.InForce, error) {
+			members, redealings, err := hold(machines, raw)
+			if err != nil {
+				return sentinel.InForce{}, err
+			}
+			in := sentinel.InForce{Redealings: redealings}
+			if in.Custodians, err = p.sentinelSet(members, machines); err != nil {
+				return sentinel.InForce{}, err
+			}
+			return in, nil
 		}
-		in := sentinel.InForce{Redealings: redealings}
-		if in.Custodians, err = p.sentinelSet(members, machines); err != nil {
-			return sentinel.InForce{}, err
-		}
-		return in, nil
 	}
+	c.SetOf, c.SetTaken = set(p.HoldLineage), set(p.ShownLineage)
 	return c, nil
 }
 
@@ -194,6 +198,22 @@ func (p Policy) SentinelCustody(machines MachineVerifiers) (*sentinel.CustodyCon
 // longer than one may be, one that does not decode, and one that does not
 // hold give none.
 func (p Policy) HoldLineage(machines MachineVerifiers, raw []byte) ([]Custodian, []string, error) {
+	return p.lineage(machines, raw, replace.Named.Set)
+}
+
+// ShownLineage is HoldLineage for whoever held that lineage before and
+// knows it again by its digest, under a record of its own (a sentinel that
+// is started again: sentinel.CustodyConfig.SetTaken): the set it shows by
+// its re-dealings alone, each under this policy, of the set the one before
+// it left, the reserve gone through in its order (replace.Named.Shown). No
+// statement of it is held to its maker a second time, so no chip's maker is
+// asked, and a certificate that has run out since the lineage was held
+// does not unmake the set.
+func (p Policy) ShownLineage(machines MachineVerifiers, raw []byte) ([]Custodian, []string, error) {
+	return p.lineage(machines, raw, replace.Named.Shown)
+}
+
+func (p Policy) lineage(machines MachineVerifiers, raw []byte, set func(replace.Named, replace.Lineage) ([]statement.Seat, error)) ([]Custodian, []string, error) {
 	if len(raw) > sentinel.MaxLineageBytes {
 		return nil, nil, fmt.Errorf("failover: a lineage of %d bytes; one is at most %d", len(raw), sentinel.MaxLineageBytes)
 	}
@@ -201,11 +221,11 @@ func (p Policy) HoldLineage(machines MachineVerifiers, raw []byte) ([]Custodian,
 	if err != nil {
 		return nil, nil, fmt.Errorf("failover: a lineage that does not decode: %w", err)
 	}
-	set, err := p.Named(machines).Set(l)
+	seats, err := set(p.Named(machines), l)
 	if err != nil {
 		return nil, nil, err
 	}
-	members, err := p.InForce(set)
+	members, err := p.InForce(seats)
 	if err != nil {
 		return nil, nil, err
 	}

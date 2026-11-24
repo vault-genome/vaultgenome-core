@@ -1130,9 +1130,8 @@ published work this record names where it uses it.
    custodian for the lineage of its set; it holds what it is given to the
    policy as anybody does, and takes it only when it carries the lineage
    it deals by further. It keeps the lineage in its outbox before it
-   deals to the set it shows — a restart holds it to the policy again and
-   does not go back to the policy's own set by itself —, and from then on
-   asks the machines of that set for their words and deals to them. A
+   deals to the set it shows, and from then on asks the machines of that
+   set for their words and deals to them. A
    machine that came into a place starts over: its shares go to its
    escrow key in the policy until it gives its word, and neither the word
    nor the faults of the custodian before it count for it. The record of
@@ -1148,6 +1147,25 @@ published work this record names where it uses it.
    sentinel dealt. A custodian that gave a lineage is not asked for one
    again until it says another word, and two askings run one after the
    other.
+
+   A sentinel that is started again does not go back to the policy's own
+   set by itself: it deals to the set the lineage in its outbox shows.
+   Its heartbeat names the lineage it deals by — the re-dealing it ends
+   in (`in_force`) and the digest of its bytes (`lineage_sha256`) —, and
+   the sentinel knows the lineage it held by that. The lineage of its
+   outbox that its own last heartbeat names, under the sentinel's
+   signature, it reads for the set it shows: each re-dealing under this
+   policy, of the set the one before it left, the reserve gone through
+   in the operator's order. No statement of that lineage is held to its
+   maker a second time. Held again at every start, a lineage kept the
+   sentinel from starting in its own outbox whenever a chip's maker did
+   not answer at that moment, or a certificate had run out since the
+   lineage was taken: its heartbeat stopped, and the custodians took the
+   silence for the loss of the primary. Any other lineage found in the
+   outbox — one put there by another hand, or one the sentinel took and
+   had named in no heartbeat when it stopped — is held to the policy as
+   one a custodian gives, with every machine's TEE verified, and a
+   sentinel that cannot hold it does not start.
 
    The standby hears the set in force too. The operator copies the whole
    outbox to where the custodians and the standby read it, the lineage

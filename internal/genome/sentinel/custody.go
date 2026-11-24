@@ -104,10 +104,22 @@ type CustodyConfig struct {
 	// With both, the sentinel deals to the set in force that the
 	// custodians' words name and a lineage shows (ADR 0042, decision 9);
 	// with neither, to Custodians for good. A sentinel that keeps a lineage
-	// in its outbox (LineageFile) holds it to SetOf again when it starts.
-	Lineage LineageSource
-	SetOf   func(lineage []byte) (InForce, error)
+	// in its outbox (LineageFile) holds it to SetOf again when it starts —
+	// unless it is the lineage its own last heartbeat names, by its digest:
+	// that one the sentinel held to the policy when it took it, and SetTaken
+	// reads the set it shows with no statement of it held to its maker a
+	// second time. A chip's maker that does not answer at a start, or a
+	// certificate that has run out since, then does not keep the sentinel
+	// from starting in its own outbox. Lineage, SetOf and SetTaken: all
+	// three, or none.
+	Lineage  LineageSource
+	SetOf    func(lineage []byte) (InForce, error)
+	SetTaken func(lineage []byte) (InForce, error)
 }
+
+// LineageDigest names a lineage as a heartbeat names the one its sentinel
+// deals by: the hex SHA-256 of its bytes.
+func LineageDigest(raw []byte) string { return WordDigest(raw) }
 
 // CustodianConfig is one custodian as the policy names it.
 type CustodianConfig struct {
@@ -161,8 +173,8 @@ func (c *CustodyConfig) validate() error {
 		return errors.New("sentinel: the time between two askings and an answer's bound must not be negative")
 	case c.WordsBeforeFirstSeal < 0 || c.WordsBeforeFirstSeal > len(c.Custodians):
 		return fmt.Errorf("sentinel: the words to hold before the first seal are %d; there are %d custodians", c.WordsBeforeFirstSeal, len(c.Custodians))
-	case (c.Lineage == nil) != (c.SetOf == nil):
-		return errors.New("sentinel: a sentinel that is told of a set in force asks a custodian for its lineage and holds it to the policy: both, or neither")
+	case (c.Lineage == nil) != (c.SetOf == nil) || (c.Lineage == nil) != (c.SetTaken == nil):
+		return errors.New("sentinel: a sentinel that is told of a set in force asks a custodian for its lineage, holds it to the policy, and reads again the one it held: all three, or none")
 	}
 	seen := make(map[string]bool, len(c.Custodians))
 	for i, m := range c.Custodians {
@@ -231,9 +243,13 @@ type custodyState struct {
 	// taken, by custodian: logged when it changes.
 	set     []CustodianConfig
 	lineage []string
-	refused map[string]string
-	words   []heldWord
-	dealt   map[uint64]dealing
+	// lineageSum names the lineage those re-dealings are of, by the digest
+	// of its bytes as the outbox holds them: none while the set is the
+	// policy's own.
+	lineageSum string
+	refused    map[string]string
+	words      []heldWord
+	dealt      map[uint64]dealing
 	// asked says that an asking of the custodians has ended since the
 	// sentinel started: each was asked once, answered or not. A sentinel
 	// that continues a chain seals nothing before that (awaitsAsking).
@@ -276,23 +292,28 @@ func (st *custodyState) sealedAnewFor(i int, g uint64, now time.Time) {
 }
 
 // loadCustody reads back what the outbox holds of the custodians: the
-// lineage of the set in force under this policy, held to the policy again;
-// the dealings of the chain; and the newest word of each custodian of that
-// set. A word in the outbox that no longer verifies — another policy, a key
-// that changed, the machine that was in its place before — is left aside
-// and said. A lineage of this policy that no longer holds is an error: the
-// set it showed is the one the sentinel deals to, and it does not go back
-// to the policy's own on its own.
+// lineage of the set in force under this policy; the dealings of the
+// chain; and the newest word of each custodian of that set. A word in the
+// outbox that no longer verifies — another policy, a key that changed, the
+// machine that was in its place before — is left aside and said. A lineage
+// of this policy that does not hold is an error: the set it showed is the
+// one the sentinel deals to, and it does not go back to the policy's own
+// on its own.
 //
 // was is the sentinel's last heartbeat in that outbox, under its own
-// signature, when there is one: the word it names in a place, by its
-// digest, is a word the sentinel took, and one of the outbox that is those
-// bytes is held as it was taken — to the policy, to the custodian the set
-// has in that place and to its signature, and not to its chip's maker
-// again (WordCheck.Taken). Any other word of the outbox is held to all of
-// it, as one that comes from a custodian is. Nothing else of the heartbeat
-// is asked: a word named for another machine, or under another policy, is
-// refused as that machine's or that policy's whoever names it.
+// signature, when there is one. The lineage it names, by its digest, is
+// the one the sentinel held to the policy when it took it: the lineage of
+// the outbox that is those bytes is read for the set it shows
+// (CustodyConfig.SetTaken), and any other is held to the policy as one a
+// custodian gives (SetOf). The word it names in a place, by its digest, is
+// a word the sentinel took, and one of the outbox that is those bytes is
+// held as it was taken — to the policy, to the custodian the set has in
+// that place and to its signature, and not to its chip's maker again
+// (WordCheck.Taken). Any other word of the outbox is held to all of it,
+// as one that comes from a custodian is. Nothing else of the heartbeat is
+// asked: a word named for another machine, or under another policy, is
+// refused as that machine's or that policy's whoever names it, and a
+// lineage read again is held to this policy re-dealing by re-dealing.
 func (s *Sentinel) loadCustody(chain []SealRecord, was *Heartbeat) error {
 	c := s.cfg.Custody
 	n := len(c.Custodians)
@@ -306,14 +327,22 @@ func (s *Sentinel) loadCustody(chain []SealRecord, was *Heartbeat) error {
 	case c.SetOf == nil:
 		return fmt.Errorf("sentinel: %s holds the lineage of the custodians' set under policy serial %d, and this sentinel was given no way to hold it to the policy", s.cfg.Outbox, c.PolicySerial)
 	default:
-		in, err := c.SetOf(raw)
+		// The lineage its own last heartbeat names is the one the sentinel
+		// held to the policy when it took it: it is read for the set it
+		// shows, and held to no chip's maker a second time. Any other is
+		// held as one a custodian gives.
+		sum, hold := LineageDigest(raw), c.SetOf
+		if was != nil && was.Custody != nil && was.Custody.LineageSHA256 == sum {
+			hold = c.SetTaken
+		}
+		in, err := hold(raw)
 		if err == nil && len(in.Custodians) != len(c.Custodians) {
 			err = fmt.Errorf("sentinel: it shows a set of %d custodians; the policy names %d", len(in.Custodians), len(c.Custodians))
 		}
 		if err != nil {
 			return fmt.Errorf("sentinel: the lineage of the custodians' set in %s does not hold: %w", s.cfg.Outbox, err)
 		}
-		st.set, st.lineage = in.Custodians, in.Redealings
+		st.set, st.lineage, st.lineageSum = in.Custodians, in.Redealings, sum
 	}
 	for _, rec := range chain {
 		if rec.Custody != nil {
@@ -566,7 +595,7 @@ func (s *Sentinel) learn(ctx context.Context, timeout time.Duration) {
 			st.mu.Unlock()
 			continue
 		}
-		s.inForceNow(in)
+		s.inForceNow(in, LineageDigest(raw))
 		return
 	}
 }
@@ -574,7 +603,7 @@ func (s *Sentinel) learn(ctx context.Context, timeout time.Duration) {
 // inForceNow has the sentinel deal to the set a lineage shows in force from
 // now on. A place whose machine changed starts over: no word of the machine
 // there is held, and no fault of the one before it counts.
-func (s *Sentinel) inForceNow(in InForce) {
+func (s *Sentinel) inForceNow(in InForce, lineage string) {
 	st := s.custody
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -586,7 +615,7 @@ func (s *Sentinel) inForceNow(in InForce) {
 			changed = append(changed, i)
 		}
 	}
-	st.set, st.lineage = in.Custodians, in.Redealings
+	st.set, st.lineage, st.lineageSum = in.Custodians, in.Redealings, lineage
 	s.log.Info("the sentinel deals to the set of custodians a lineage shows in force",
 		slog.Int("redealings", len(in.Redealings)), slog.String("by", st.by()), slog.Any("places_changed", indices(changed)))
 }
@@ -725,7 +754,7 @@ func (s *Sentinel) holders() *HeartbeatCustody {
 	c, st := s.cfg.Custody, s.custody
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	out := &HeartbeatCustody{PolicySerial: c.PolicySerial, InForce: st.by(), Holders: make([]Holder, len(st.set))}
+	out := &HeartbeatCustody{PolicySerial: c.PolicySerial, InForce: st.by(), LineageSHA256: st.lineageSum, Holders: make([]Holder, len(st.set))}
 	for i, m := range st.set {
 		h := Holder{Index: uint32(i + 1), Custodian: m.Custodian}
 		if w := st.words[i]; w.ok {

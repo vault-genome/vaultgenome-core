@@ -2736,6 +2736,26 @@ given release can still open.
 
 ### Fixed
 
+- **A sentinel started again deals to the set of the lineage it took**
+  (ADR 0042, decision 9; `internal/genome/sentinel`,
+  `internal/vault/redeal/replace`, `internal/vault/failover`). Once a
+  custodian was replaced, a sentinel held the lineage in its outbox to
+  the policy again at every start, with every machine's TEE verified,
+  and did not start when it could not. A chip's maker that did not
+  answer at that moment, or a certificate that had run out since the
+  lineage was taken, made a restart of the primary its loss: no
+  heartbeat, and the custodians failed over on the silence. Named by an
+  independent reading; shown by a test that fails without the change.
+  The heartbeat now names the lineage the sentinel deals by, by the
+  digest of its bytes (`custody.lineage_sha256`, with `in_force`: both
+  or neither). A sentinel that is started again reads the lineage its
+  own last heartbeat names for the set it shows — each re-dealing under
+  the policy, of the set the one before it left, the reserve in its
+  order (`replace.Named.Shown`, `failover.Policy.ShownLineage`) — and
+  holds no statement of it to its maker a second time. Any other
+  lineage found in the outbox is held as one a custodian gives, and a
+  sentinel that cannot hold it does not start, as before.
+
 - **A sentinel started again deals to the keys of the words it took**
   (ADR 0042, decision 4; `internal/genome/sentinel`). At a start a
   sentinel held every word of its outbox to its custodian's chip again.

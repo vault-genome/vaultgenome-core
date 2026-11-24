@@ -134,7 +134,7 @@ func TestPolicyGivesTheSentinelItsCustodians(t *testing.T) {
 	digest := hex.EncodeToString(p.Digest())
 	// How it asks for words and for lineages is the caller's; how it holds a
 	// lineage to the policy is the policy's.
-	if c.Threshold != 2 || c.PolicySerial != p.Serial || c.PolicySHA256 != digest || len(c.Custodians) != 3 || c.Ask != nil || c.Lineage != nil || c.SetOf == nil {
+	if c.Threshold != 2 || c.PolicySerial != p.Serial || c.PolicySHA256 != digest || len(c.Custodians) != 3 || c.Ask != nil || c.Lineage != nil || c.SetOf == nil || c.SetTaken == nil {
 		t.Fatalf("custody %+v", c)
 	}
 	for i, m := range p.Custody.Custodians {

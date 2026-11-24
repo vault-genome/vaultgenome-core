@@ -165,12 +165,27 @@ func (n Named) step(r statement.Redealing, set []statement.Seat, after uint32) e
 // shows no set: the policy's own custodians are all that whoever asks may
 // go by.
 func (n Named) Set(l Lineage) ([]statement.Seat, error) {
-	set, _, err := n.walk(l)
+	set, _, err := n.walk(l, true)
 	return set, err
 }
 
-// walk is Set, with the rank the last replacement of the lineage went to.
-func (n Named) walk(l Lineage) ([]statement.Seat, uint32, error) {
+// Shown is the set a lineage shows in force by its re-dealings alone: each
+// under this policy, of the set the one before it left, the reserve gone
+// through in the operator's order. No statement of it is held to its
+// maker — no signature, no report of a TEE. It is for whoever held the
+// lineage before, as Set holds it, and knows it again by its digest under
+// a record of its own: a sentinel that is started again, whose last
+// heartbeat names the lineage it deals by. Whoever is given a lineage holds
+// it by Set.
+func (n Named) Shown(l Lineage) ([]statement.Seat, error) {
+	set, _, err := n.walk(l, false)
+	return set, err
+}
+
+// walk is Set, with the rank the last replacement of the lineage went to;
+// without held, it is Shown: the re-dealings are held to the policy and to
+// one another, and the statements they stand on to nothing.
+func (n Named) walk(l Lineage, held bool) ([]statement.Seat, uint32, error) {
 	switch {
 	case n.Threshold < keyshare.MinThreshold:
 		return nil, 0, fmt.Errorf("replace: a lineage is held to the policy's threshold, and none of at least %d was given", keyshare.MinThreshold)
@@ -184,17 +199,19 @@ func (n Named) walk(l Lineage) ([]statement.Seat, uint32, error) {
 		if err := n.step(s.Redealing, set, rank); err != nil {
 			return nil, 0, fmt.Errorf("replace: re-dealing %d of the lineage: %w", i+1, err)
 		}
-		acceptances, err := n.certificate(s.Redealing, s.Acceptances)
-		if err != nil {
-			return nil, 0, fmt.Errorf("replace: re-dealing %d of the lineage: %w", i+1, err)
-		}
-		// A re-dealing stands on the certificate of its openings: the one
-		// that names no generation.
-		if len(acceptances[0].Generations) != 0 {
-			return nil, 0, fmt.Errorf("replace: re-dealing %d of the lineage: the acceptances are of generations, and not of the openings by which a re-dealing stands", i+1)
-		}
-		if err := n.stands(s.Redealing, acceptances[0].Says(), s.Stands); err != nil {
-			return nil, 0, fmt.Errorf("replace: re-dealing %d of the lineage: %w", i+1, err)
+		if held {
+			acceptances, err := n.certificate(s.Redealing, s.Acceptances)
+			if err != nil {
+				return nil, 0, fmt.Errorf("replace: re-dealing %d of the lineage: %w", i+1, err)
+			}
+			// A re-dealing stands on the certificate of its openings: the one
+			// that names no generation.
+			if len(acceptances[0].Generations) != 0 {
+				return nil, 0, fmt.Errorf("replace: re-dealing %d of the lineage: the acceptances are of generations, and not of the openings by which a re-dealing stands", i+1)
+			}
+			if err := n.stands(s.Redealing, acceptances[0].Says(), s.Stands); err != nil {
+				return nil, 0, fmt.Errorf("replace: re-dealing %d of the lineage: %w", i+1, err)
+			}
 		}
 		set = slices.Clone(s.Redealing.To)
 		if s.Redealing.Rank > 0 {
@@ -292,7 +309,7 @@ func (n Named) stands(r statement.Redealing, says string, raws [][]byte) error {
 // the seal record of the generation, or from the certificate of an earlier
 // step —: the new sharing is of the same key, or it is none.
 func (n Named) Sharing(l Lineage, step int, raws [][]byte, keyID string, old keyshare.Commitments) (keyshare.Commitments, error) {
-	if _, _, err := n.walk(l); err != nil {
+	if _, _, err := n.walk(l, true); err != nil {
 		return nil, err
 	}
 	if step < 1 || step > len(l.Steps) {
