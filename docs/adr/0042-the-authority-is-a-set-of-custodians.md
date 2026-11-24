@@ -730,7 +730,15 @@ published work this record names where it uses it.
    statements it does not keep, each by its digest, and reads no more of
    one than its contents name, within what a statement of its kind may
    be. Nothing comes off the wire past what the protocol bounds, and
-   what a machine has taken is not fetched again. Nor does a machine
+   what a machine has taken is not fetched again. What a machine keeps
+   is bounded as what it fetches is: of one machine, of one kind, it
+   keeps no more statements than a machine makes of that kind in one
+   re-dealing — the numbers a parcel's contents are held to —, however
+   many parcels it is given. Each is kept under its maker's signature,
+   so only that machine fills its own count. One that makes more — a
+   dealer that deals a generation again and again, each dealing a new
+   statement that shows it wrong — is shown wrong by the first, and what
+   it sends past the count is neither kept nor put on the log. Nor does a machine
    wait on another past what the policy bounds: it asks every other
    member at once, and waits for each — for its offer, its contents and
    every statement it fetches of it, together — no longer than a

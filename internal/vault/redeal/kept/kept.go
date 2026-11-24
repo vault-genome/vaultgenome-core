@@ -143,6 +143,44 @@ const (
 	Accusation Kind = "accusation"
 )
 
+// The most statements of a kind that one machine makes in one re-dealing.
+// A dealer opens the re-dealing once and deals its share of each
+// generation once, of statement.MaxGenerations at the most: a second
+// opening, or a second dealing of a generation, shows it wrong. A member
+// accepts the openings once, and once each set of dealings that deal one
+// generation at the least; and it records once of each acceptance it
+// signed that it is in force.
+const (
+	MaxDealingsOf    = 1 + statement.MaxGenerations
+	MaxAcceptancesOf = 1 + statement.MaxGenerations
+)
+
+// ErrMost says that the store keeps of one machine, of one kind, as many
+// statements as a machine makes of that kind in one re-dealing (Kind.Most),
+// and keeps no more of it. Each is kept under its maker's signature, so
+// only that machine fills its own count; one that sends more is not what
+// the protocol has in that place, and what it sends past the count is
+// neither kept nor acted on.
+var ErrMost = errors.New("kept: as many statements of that kind are kept of that machine as a machine makes in one re-dealing")
+
+// Most is the most statements of the kind the store keeps of one maker in
+// a re-dealing whose new set has that many members: the dealings of a
+// dealer that this machine took, and as many that it did not; the
+// acceptances of a member, and its records that something is in force; and
+// of an accuser, an accusation of each dealing of each other member. Zero
+// for a kind that is not kept.
+func (k Kind) Most(members int) int {
+	switch k {
+	case Dealing, Refused:
+		return MaxDealingsOf
+	case Acceptance, InForce:
+		return MaxAcceptancesOf
+	case Accusation:
+		return max(members-1, 0) * MaxDealingsOf
+	}
+	return 0
+}
+
 // Limit is the most bytes a statement of the kind is kept with — and so
 // the most anybody reads of one —: zero for a kind that is not kept.
 func (k Kind) Limit() int {
@@ -634,7 +672,8 @@ func saidFile(kind Kind, place uint32, digest string) string {
 
 // Put keeps a statement of the machine in a place as it came, and returns
 // its digest. The caller has taken it as that machine's. Keeping a
-// statement that is kept changes nothing.
+// statement that is kept changes nothing. Of one machine, of one kind, no
+// more are kept than a machine makes in one re-dealing: ErrMost past that.
 func (k *Redealing) Put(kind Kind, place uint32, raw []byte) (string, error) {
 	k.s.mu.Lock()
 	defer k.s.mu.Unlock()
@@ -657,10 +696,65 @@ func (k *Redealing) put(kind Kind, place uint32, raw []byte) (string, error) {
 	if _, err := os.Lstat(filepath.Join(k.dir, name)); err == nil {
 		return digest, nil
 	}
+	have, err := k.count(kind, place)
+	if err != nil {
+		return "", fmt.Errorf("kept: %w", err)
+	}
+	if most := kind.Most(len(k.r.To)); have >= most {
+		return "", fmt.Errorf("%w: %d of kind %q of the machine in place %d", ErrMost, have, kind, place)
+	}
 	if err := sharekeys.WriteFile(k.dir, name, raw, true); err != nil {
 		return "", fmt.Errorf("kept: %w", err)
 	}
 	return digest, nil
+}
+
+// count is how many statements of a kind are kept of the machine in a
+// place, by their names: it is what bounds how many more are kept, and a
+// name the directory holds takes its place whatever lies under it.
+func (k *Redealing) count(kind Kind, place uint32) (int, error) {
+	entries, err := os.ReadDir(k.dir)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, e := range entries {
+		m := saidRE.FindStringSubmatch(e.Name())
+		if m == nil || Kind(m[1]) != kind {
+			continue
+		}
+		if at, _ := strconv.ParseUint(m[2], 10, 32); uint32(at) == place {
+			n++
+		}
+	}
+	return n, nil
+}
+
+// Any says whether a statement of a kind is kept, of whichever maker: the
+// first by its name, read and held to that name as every statement read
+// here is. It reads one statement, however many are kept.
+func (k *Redealing) Any(kind Kind) (bool, error) {
+	k.s.mu.Lock()
+	defer k.s.mu.Unlock()
+	entries, err := os.ReadDir(k.dir)
+	if err != nil {
+		return false, fmt.Errorf("kept: %w", err)
+	}
+	for _, e := range entries {
+		m := saidRE.FindStringSubmatch(e.Name())
+		if m == nil || Kind(m[1]) != kind {
+			continue
+		}
+		raw, err := readBounded(filepath.Join(k.dir, e.Name()), kind.Limit())
+		if err != nil {
+			return false, fmt.Errorf("kept: %w", err)
+		}
+		if statement.Digest(raw) != m[3] {
+			return false, fmt.Errorf("kept: %s is not the statement its name says", e.Name())
+		}
+		return true, nil
+	}
+	return false, nil
 }
 
 // Said returns the statements of a kind that are kept, in the order of

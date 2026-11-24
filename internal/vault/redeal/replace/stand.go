@@ -328,15 +328,17 @@ func (m Member) elsewhere() error {
 }
 
 // stopped says ErrStopped when a fault is on this machine's record of the
-// re-dealing: a dealing it did not take, or an accusation.
+// re-dealing: a dealing it did not take, or an accusation. One is enough,
+// and one is read: every act of the machine asks this first, and what a
+// faulty machine had it keep is not read again at each.
 func (m Member) stopped() error {
 	for _, kind := range []kept.Kind{kept.Refused, kept.Accusation} {
-		said, err := m.Kept.Said(kind)
+		one, err := m.Kept.Any(kind)
 		if err != nil {
 			return err
 		}
-		if len(said) > 0 {
-			return fmt.Errorf("%w: it keeps %d of kind %q", ErrStopped, len(said), kind)
+		if one {
+			return fmt.Errorf("%w: it keeps a statement of kind %q", ErrStopped, kind)
 		}
 	}
 	return nil

@@ -28,18 +28,15 @@ import (
 const ContentsSchema = "vault-genome/custody-parcel-contents/v1"
 
 // The most statements of each kind one machine's parcel of a re-dealing
-// holds. A dealer opens the re-dealing once and deals its share of each
-// generation once, of statement.MaxGenerations at the most: a second
-// opening, or a second dealing of a generation, shows it wrong and is none
-// of its dealings (Member.Dealt). A member accepts the openings once, and
-// once each set of dealings that deal one generation at the least; and it
-// records once of each acceptance it signed that it is in force. An
-// accusation is of a dealing that dealt this machine a sub-share that did
-// not check: of each other member of the new set, of a dealing of its at
-// the most.
+// holds: as many as a machine makes of that kind in one re-dealing, which
+// is as many as a machine keeps of one maker (kept.Kind.Most). One number
+// for both, so that what a machine may be given of another across all its
+// parcels is no more than it may be given in one. An accusation is of a
+// dealing that dealt this machine a sub-share that did not check: of each
+// other member of the new set, of a dealing of its at the most.
 const (
-	MaxDealings    = 1 + statement.MaxGenerations
-	MaxAcceptances = 1 + statement.MaxGenerations
+	MaxDealings    = kept.MaxDealingsOf
+	MaxAcceptances = kept.MaxAcceptancesOf
 	MaxInForce     = MaxAcceptances
 	// MaxAccusationsOf bounds the accusations of one other member's
 	// dealings.
@@ -66,7 +63,7 @@ func maxItems(r statement.Redealing) int {
 }
 
 func maxAccusations(r statement.Redealing) int {
-	return max(len(r.To)-1, 0) * MaxAccusationsOf
+	return kept.Accusation.Most(len(r.To))
 }
 
 // Item is one statement of a parcel: its kind, as a machine keeps a

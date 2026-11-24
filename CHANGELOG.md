@@ -2736,6 +2736,27 @@ given release can still open.
 
 ### Fixed
 
+- **A machine keeps of another no more than a machine makes** (ADR
+  0042, decision 8; `internal/vault/redeal/kept`,
+  `internal/vault/redeal/replace`). A parcel of a re-dealing was held to
+  as many statements of each kind as one machine makes there; what a
+  machine kept across parcels was held to nothing. A dealer with its key
+  that dealt a generation again and again had every member keep each
+  dealing — up to four mebibytes — as what shows it wrong, with a fault
+  on its log for each, for as long as it went on; a dealer and an
+  accuser together did the same with accusations; and a member read
+  every one of them again at each of its acts. Named by two independent
+  readings; shown by a test that fails without the change. The store now
+  keeps of one machine, of one kind, as many statements as a machine
+  makes of that kind in one re-dealing — the numbers a parcel is held
+  to, now in one place for both (`kept.Kind.Most`) — and no more
+  (`kept.ErrMost`): what comes past that is not kept, not judged and not
+  put on the log, and its sender is told which bound it met. A
+  statement is kept under its maker's signature, so only that machine
+  fills its count. And a member that has a fault on its record of a
+  re-dealing reads one of the statements that show it to say that it
+  accepts nothing more, not all of them.
+
 - **A share whose key is gone is a fault** (ADR 0042, decision 4;
   `internal/vault/failover`, the `authority-quorum` kit). A custodian
   reads its keys when it starts. One started again without the key it
