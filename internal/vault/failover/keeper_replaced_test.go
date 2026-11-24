@@ -191,6 +191,11 @@ func TestKeeper_AnotherSentinelsContinuedChainSaysNothingOfWhereThisOneBegins(t 
 	if d := destructions(t, c2); k.chainBegins != 0 || r.keyHeld(2, tag0) || len(d) != before+1 || d[len(d)-1].EscrowKey != tag0 {
 		t.Fatalf("with another sentinel's chain on the log: the chain begins at %d, the key of generation 0 held %v, %d destructions more", k.chainBegins, r.keyHeld(2, tag0), len(d)-before)
 	}
+	// Nor does it say where this one ends, to a keeper whose chain is not
+	// closed: the end of a chain is for the keeper that tends it closed.
+	if k.ended != nil {
+		t.Fatalf("the keeper of a chain that is not closed has it end at %+v", k.ended)
+	}
 	_ = results
 }
 

@@ -551,6 +551,23 @@ type Keeper struct {
 	// the last such record of this sentinel's it holds. It says where what
 	// the sentinel dealt to a key may begin (whole).
 	chainBegins uint64
+	// ended is where this sentinel's chain ends, for the keeper of a chain
+	// that a failover closed — this policy's, or, of a chain before the
+	// policy in force, the failover of the policy the chain was dealt under:
+	// the generation the standby went on from, as this custodian's own
+	// record that the chain was continued names it (CHAIN_CONTINUED) — the
+	// generation it released its share of and saw restored, or the one the
+	// custodians it followed did. Nil until that record is on its log and
+	// the keeper has read it — it reads the log on when the custodian's
+	// other keeper has put something there, the share of the standby's
+	// first generation as a rule (Changed) —, for a chain no failover
+	// closed, and for a keeper of a chain that is not closed. Up to it the
+	// chain is the one the standby continues, whatever
+	// its sentinel signed after: the copy's records to that generation are
+	// the sentinel's (trusted), the custodian takes its shares of them when
+	// they reach its copy late (beforeTheRestore), and what the sentinel
+	// dealt to a key is shown whole only by a copy that reaches it (whole).
+	ended *sentinel.Link
 
 	mu      sync.Mutex
 	word    []byte
@@ -866,6 +883,11 @@ func (k *Keeper) readBack(e audit_event.AuditEvent) error {
 		if p.Sentinel == k.sid {
 			k.chainBegins = p.Generation
 		}
+		if k.cfg.Closed && p.PolicySerial == k.cfg.Policy.Serial && p.Sentinel != k.sid {
+			// The failover of this keeper's policy closed its chain: another
+			// sentinel went on from the generation the record names.
+			k.ended = &sentinel.Link{Generation: p.ParentGeneration, BundleSHA256: p.ParentBundleSHA256}
+		}
 	case audit_event.KindCustodySetChanged:
 		// A re-dealing put new shares in force for this custodian: from this
 		// record on it holds, of each generation named, its share of the new
@@ -1062,6 +1084,43 @@ func (k *Keeper) ofOneChain(of map[ids.KeyID]uint64) bool {
 	return len(chains) <= 1
 }
 
+// restoredIn says where, among the generations this custodian's copy holds
+// as the sentinel's, the one the standby went on from is (ended): false
+// when no failover closed this keeper's chain, when the custodian's record
+// of the continuation is not on its log yet, when the copy does not reach
+// that generation, and when what it holds as that generation is another
+// bundle than the one restored.
+func (k *Keeper) restoredIn(trusted []sentinel.SealRecord) (int, bool) {
+	if k.ended == nil {
+		return 0, false
+	}
+	for i, rec := range trusted {
+		if rec.Generation == k.ended.Generation {
+			return i, rec.BundleSHA256 == k.ended.BundleSHA256
+		}
+	}
+	return 0, false
+}
+
+// beforeTheRestore are the generations of a closed chain whose shares this
+// custodian still takes: of a chain a failover closed, those up to the
+// generation the standby went on from, once its copy holds that generation
+// as the one restored. They are generations of the chain the standby
+// continues — each names the one before it as its parent, up to the one
+// restored — and were sealed before the failover; the custodian may have
+// released its share of the newest of them without having taken it, from a
+// record that reached it by the standby (ADR 0042, decision 6). What the
+// sentinel signed after that generation is none of them. Of a chain that no
+// failover closed — the operator's next policy named another primary —
+// nothing more is taken.
+func (k *Keeper) beforeTheRestore(trusted []sentinel.SealRecord) []sentinel.SealRecord {
+	i, ok := k.restoredIn(trusted)
+	if !ok {
+		return nil
+	}
+	return trusted[:i+1]
+}
+
 // counted says whether the policy's count that this keeper keeps is of the
 // generation a genome key names (ADR 0042, decisions 9 and 11). A
 // generation's number says how old it is in its own chain. So the count of
@@ -1147,8 +1206,10 @@ func (k *Keeper) Tend(ctx context.Context) error {
 	if k.cfg.Closed {
 		// The chain is closed: what its sentinel deals after this policy's
 		// failover is no generation of the chain the standby continues, and
-		// nothing of it is taken — nor found at fault.
-		takes = nil
+		// nothing of it is taken — nor is anything found at fault. What it
+		// dealt up to the generation the standby went on from is of that
+		// chain, and a share of it that reaches this custodian late is taken.
+		takes = k.beforeTheRestore(trusted)
 	}
 	for _, rec := range takes {
 		if rec.Generation < from {
@@ -1188,12 +1249,14 @@ func (k *Keeper) Tend(ctx context.Context) error {
 			// and nobody is at fault.
 			k.others[rec.KeyID] = true
 			continue
-		case err != nil && !errors.As(err, new(found)):
+		case err != nil && (k.cfg.Closed || !errors.As(err, new(found))):
 			// What this custodian could not find out — a file or a key of its
 			// own it could not read, a chip's maker that did not answer — is no
 			// word on what it was dealt: nothing is recorded, and the dealing is
 			// held again at the next pass. The reason is said whole: it goes
-			// in no word.
+			// in no word. Nor is a fault recorded of a closed chain: a fault is
+			// the custodian's word to the sentinel, which then seals anew, and
+			// the sentinel of a closed chain is given no word.
 			reason := err.Error()
 			if k.unsure[rec.KeyID] != reason {
 				k.log.Warn("this custodian could not hold its share to the record: it holds it again at its next pass",
@@ -1589,7 +1652,7 @@ func (k *Keeper) Recorded() uint64 { return k.put }
 // seals.
 func (k *Keeper) trusted() ([]sentinel.SealRecord, time.Time, error) {
 	k.sentinelHolds = 0
-	r, ok, err := k.sc.read(chainSource{outbox: k.cfg.Outbox, pub: k.pub, policy: k.cfg.Policy, primary: k.cfg.Primary, continued: k.cfg.Continued})
+	r, ok, err := k.sc.read(chainSource{outbox: k.cfg.Outbox, pub: k.pub, policy: k.cfg.Policy, primary: k.cfg.Primary, continued: k.cfg.Continued, ended: k.ended})
 	if err != nil || !ok {
 		return nil, time.Time{}, err
 	}
@@ -2371,8 +2434,21 @@ func (k *Keeper) whole(key sharekeys.Key, own map[ids.KeyID]uint64, trusted []se
 	if over == "" && k.cfg.Closed {
 		// What the sentinel of a closed chain deals from here on is no
 		// generation of the chain, and nobody opens it: what it dealt to any
-		// key is over.
-		over = "the chain of this sentinel is closed: the standby continues it, and this custodian takes nothing more of it"
+		// key is over. Of a chain a failover closed, the copy shows all of
+		// that only when it reaches the generation the standby went on from:
+		// a copy that ends before it may lack a generation dealt to this key,
+		// which the custodian takes when it comes (beforeTheRestore). The
+		// chain this policy's failover closed has its end on the custodian's
+		// log once the continuation is recorded, and is waited for; a chain
+		// before the policy with none on the log was closed by no failover.
+		switch i, reaches := k.restoredIn(trusted); {
+		case reaches:
+			over = fmt.Sprintf("the chain of this sentinel is closed: the standby went on from generation %d, which this custodian's copy holds, and nothing sealed after it is taken", trusted[i].Generation)
+		case k.ended != nil || k.cfg.Under == 0:
+			return "", false
+		default:
+			over = "the chain of this sentinel is closed: it is a chain before the policy in force that no failover closed, and nothing more of it is taken"
+		}
 	}
 	return over, began && over != ""
 }

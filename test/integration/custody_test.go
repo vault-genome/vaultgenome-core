@@ -2183,6 +2183,129 @@ func TestLiveCustody_ACopyBehindTheLastWordTakesItAsTheStandbyNamesIt(t *testing
 	}
 }
 
+// A custodian whose copy was behind at the failover holds, after it, the
+// generation restored (ADR 0042, decisions 6 and 11). The copies of
+// custodians 1 and 2 end at generation 0, with the sentinel's word of that
+// moment; the primary seals generation 1 and is lost. Each of the two takes
+// the record and the shares of generation 1 from the standby, releases its
+// share, and the standby restores generation 1 and goes on by itself. No
+// keeper of the two had taken that share. The chain the failover closed
+// ends at the generation the standby went on from, as each custodian's own
+// record of the continuation names it: once that record is on its log, its
+// keeper of the primary's chain, closed, takes the share — by a copy whose
+// last heartbeat is older than the generation — and the custodian holds
+// both of the primary's generations beside the standby's first. A set that
+// is dealt anew after such a failover deals the generation restored with
+// the others.
+func TestLiveCustody_AfterAFailoverFromACopyBehindTheGenerationRestoredIsHeld(t *testing.T) {
+	r := newCustodyRigWith(t, "3s", custodyRigOptions{goesOn: true})
+	primary := r.sentinel(t)
+	waitFor(t, 20*time.Second, "generation 0", func() bool { return r.records(t) >= 1 })
+	waitFor(t, 20*time.Second, "a heartbeat that names generation 0", func() bool {
+		h, ok := r.heartbeat(t)
+		return ok && h.Last != nil && h.Last.Generation == 0
+	})
+	for _, i := range []int{1, 2} {
+		behind := t.TempDir()
+		for _, name := range []string{"gen-000000.seal.json", "gen-000000.genome.shares", "heartbeat.json"} {
+			raw, err := os.ReadFile(filepath.Join(r.outbox, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(behind, name), raw, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r.custodians[i-1].outbox = behind
+	}
+	if err := os.WriteFile(filepath.Join(r.state, "adapter", "adapter_model.safetensors"), []byte("lora weights, epoch 2"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 20*time.Second, "generation 1", func() bool { return r.records(t) >= 2 })
+	writeSecret(t, r.canary, []byte("read by an intruder"))
+	if code := exitCode(primary); code != 3 {
+		t.Fatalf("sentinel exited %d, want 3 (compromised)\n%s", code, primary.log.String())
+	}
+
+	dir := t.TempDir()
+	reports := []string{filepath.Join(dir, "report-1.json"), filepath.Join(dir, "report-2.json")}
+	procs := []*proc{r.failover(t, 1, reports[0], ""), r.failover(t, 2, reports[1], "")}
+	for i, p := range procs {
+		var rep failoverReport
+		waitFor(t, 2*jobTimeout, fmt.Sprintf("custodian %d's report of the chain the standby continues", i+1), func() bool {
+			select {
+			case <-p.exited:
+				t.Fatalf("%s exited before the standby went on\n%s", p.name, p.log.String())
+			default:
+			}
+			var ok bool
+			rep, ok = peekReport(reports[i])
+			return ok && rep.Continued != nil
+		})
+		if rep.Status != "restored" || rep.Genome == nil || rep.Genome.Generation != 1 || rep.Continued.Generation != 2 || rep.Continued.ParentGeneration != 1 {
+			t.Fatalf("%s: report %+v", p.name, rep)
+		}
+	}
+
+	// taken is what a custodian's log has it take: the sentinel that dealt
+	// each generation, and where on the log the record of each is; and where
+	// its record of the continuation is.
+	type taken struct {
+		by        map[uint64]string
+		at        map[uint64]int
+		continued int
+	}
+	takenOn := func(c *custodianHost) taken {
+		out := taken{by: map[uint64]string{}, at: map[uint64]int{}, continued: -1}
+		for n, e := range c.auditEvents(t) {
+			switch e.Kind {
+			case "CHAIN_CONTINUED":
+				out.continued = n
+			case "KEY_SHARE_HELD":
+				var p struct {
+					Generation uint64 `json:"generation"`
+					Sentinel   string `json:"sentinel"`
+				}
+				if err := json.Unmarshal(e.Payload, &p); err != nil || p.Sentinel == "" {
+					t.Fatalf("%s: KEY_SHARE_HELD: %v\n%s", c.kid, err, e.Payload)
+				}
+				if _, twice := out.by[p.Generation]; twice {
+					t.Fatalf("%s's log has it take its share of generation %d twice", c.kid, p.Generation)
+				}
+				out.by[p.Generation], out.at[p.Generation] = p.Sentinel, n
+			}
+		}
+		return out
+	}
+	for i, c := range r.custodians[:2] {
+		var got taken
+		waitFor(t, 30*time.Second, fmt.Sprintf("custodian %d to hold the primary's two generations and the standby's first", i+1), func() bool {
+			got = takenOn(c)
+			return len(got.by) == 3
+		})
+		if got.by[0] == "" || got.by[1] != got.by[0] || got.by[2] == "" || got.by[2] == got.by[0] {
+			t.Fatalf("custodian %d's log has its shares of generations 0, 1 and 2 from %q, %q and %q; the primary's sentinel dealt the first two, the standby's own the third", i+1, got.by[0], got.by[1], got.by[2])
+		}
+		if got.continued < 0 || got.at[0] > got.continued || got.at[1] < got.continued {
+			t.Fatalf("custodian %d's log: generation 0 taken at %d, the continuation recorded at %d, generation 1 taken at %d — the share of the generation restored is taken once the chain's end is on the log", i+1, got.at[0], got.continued, got.at[1])
+		}
+		if kinds := c.kindsOn(t); kinds["CUSTODY_FAULT"] != 0 || kinds["KEY_SHARE_DESTROYED"] != 0 || kinds["CHAIN_CONTINUED"] != 1 {
+			t.Fatalf("custodian %d's log: %v", i+1, kinds)
+		}
+	}
+	for i, p := range procs {
+		if _, killed := p.stop(); killed {
+			t.Fatalf("%s ignored SIGTERM", p.name)
+		}
+		if code := exitCode(p); code != 0 {
+			t.Fatalf("%s exited %d on SIGTERM, want 0\n%s", p.name, code, p.log.String())
+		}
+		if ok, _ := r.custodians[i].auditVerify(t); !ok {
+			t.Fatalf("custodian %d's audit log does not verify", i+1)
+		}
+	}
+}
+
 // All three custodians live, and the share of one of them does not open.
 // The two others give the key, the standby restores and goes on by itself:
 // its own sentinel deals what training makes there by the words of those

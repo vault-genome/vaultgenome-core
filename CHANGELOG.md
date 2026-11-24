@@ -2736,6 +2736,31 @@ given release can still open.
 
 ### Fixed
 
+- **A closed chain ends at the generation the standby went on from**
+  (ADR 0042, decision 11; `internal/vault/failover`). A
+  custodian's keeper of the primary's chain, closed by the failover,
+  took nothing more of it and held what the sentinel dealt to every key
+  for over. But a custodian may release its share of the newest
+  generation from a record that reached it by the standby, its keeper
+  never having taken it: the primary sealed it and was lost. That
+  generation — the one restored — was then held by no keeper, so no
+  replacement dealt it anew, and the lost machine's share of it went on
+  opening it with another's; and a key that opened it together with an
+  older generation was destroyed once a re-dealing had replaced the
+  older share, by a copy that did not show the newer one. Found by an
+  independent reading, shown by tests that fail without the change. The
+  chain's end is now on the custodian's own log: its record of the
+  continuation names the generation the standby went on from. Up to it
+  the copy's records are the sentinel's, whatever heartbeat the copy
+  holds, and a share of them that reaches the custodian late is taken;
+  nothing sealed after it is. And what the sentinel dealt to a key is
+  over only by a copy that reaches that generation. The same holds of a
+  chain before the policy in force that the failover of its own policy
+  closed. Tests: package tests; on the release binaries, two custodians
+  whose copies were behind at the failover each take the share of the
+  generation restored once the continuation is on record; 17 breaks,
+  each caught by a test.
+
 - **A custodian started again after its failover is the custodian it
   was** (ADR 0042, decisions 8 and 11; `cmd/sagvd`). `sagvd failover`
   on a custodian whose log has the failover carried out came up with the

@@ -1430,19 +1430,30 @@ published work this record names where it uses it.
 
     The primary's chain is closed by the failover, and not let go. What
     the custodian holds of it — the generations the policy's count has
-    it keep — it keeps beside the standby's chain. It takes nothing more
-    of it and gives its sentinel no word, since what that sentinel deals
-    after the failover is no generation of the chain the standby
-    continues; and it destroys its keys by the rules of decision 9, the
-    count on the standby's word among them. When its set is dealt anew
-    (decision 8), those generations are dealt with the standby's, and the
-    keys of their old shares go once the new ones are in force: of a
-    closed chain, what the sentinel dealt to a key is over. So the lost
-    machine's share opens nothing with another, of either chain. A
-    record that the primary's sentinel signs after the failover moves no
-    destruction here: the count goes by generations the custodian took,
-    and it takes none of that chain any more; and a key goes as replaced
-    only when every generation it may open is in force by a re-dealing.
+    it keep — it keeps beside the standby's chain. The chain ends at the
+    generation the standby went on from, which the custodian's own
+    record of the continuation names. Nothing its sentinel signs after
+    that generation is taken, and its sentinel is given no word: that is
+    no generation of the chain the standby continues. What was sealed up
+    to it is: each generation names the one before as its parent, up to
+    the one restored. A custodian may have released its share of the
+    newest of them from a record that reached it by the standby — the
+    primary sealed it and was lost —, its keeper never having taken it;
+    so a share of those generations that reaches the custodian's copy
+    late is taken still, and held as the others are. The custodian
+    destroys the chain's keys by the rules of decision 9, the count on
+    the standby's word among them. When its set is dealt anew (decision
+    8), those generations are dealt with the standby's, and the keys of
+    their old shares go once the new ones are in force: of a closed
+    chain, what the sentinel dealt to a key is over — which a copy shows
+    only when it reaches the generation the standby went on from, since
+    one that ends before it may lack a generation dealt to that key. So
+    the lost machine's share opens nothing with another, of either
+    chain. A record that the primary's sentinel signs after the failover
+    moves no destruction here: the count goes by generations the
+    custodian took, and it takes none sealed after the one restored; and
+    a key goes as replaced only when every generation it may open is in
+    force by a re-dealing.
 
     The count of a chain is of that chain's generations. The standby's
     chain begins at the generation after the one restored, a number the
@@ -1546,7 +1557,15 @@ published work this record names where it uses it.
     shares by what the copy shows them to open, of a key whose run there
     the copy shows whole; the guess of the last generation before a copy
     begins is for a key nothing says anything of. So the key of such a
-    generation's old share goes with its new ones, on one word.
+    generation's old share goes with its new ones, on one word. A chain
+    before that the failover of its own policy closed ends where that
+    failover left it, by the custodian's record of that continuation, as
+    the chain of the policy in force does once its failover is carried
+    out: a share of it that reaches the custodian's copy late is taken
+    up to that generation, and a key's run is over only by a copy that
+    reaches it. A chain before with no such record was closed by no
+    failover — the operator's next policy named another primary —, and
+    all its sentinel dealt is over.
 
     A custodian gives its copy of the chains it tends to whoever asks
     (`GET /v1/custody/chains`, which names each chain by its sentinel and

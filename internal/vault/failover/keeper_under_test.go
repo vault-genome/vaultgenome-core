@@ -176,6 +176,19 @@ func TestKeeper_OfAChainBeforeTheCountIsThePolicyInForcesAndALaterReplacementRep
 	if s, ok := k.holds(gens[1].KeyID); !ok || s != cm1.ID() {
 		t.Fatalf("custodian one holds generation 1 by %q (%v), want the new sharing %s", s, ok, cm1.ID())
 	}
+
+	// The key of the newest generation, which no later dealing follows, goes
+	// on the closing of the chain. This custodian's log has no record that
+	// the chain was continued: no failover closed it — the operator's next
+	// policy named another primary —, and all its sentinel dealt is over.
+	q.laterRecord(c1, in, 1, to, redealing, of(gens[2], cm2))
+	k = q.underKeeper(1, clock, in, kept)
+	tend(t, k)
+	d = destructions(t, c1)
+	if got := d[len(d)-1]; len(d) != before+2 || held(c1, gens[2]) || got.EscrowKey != tag(c1, gens[2]) || !equalGenerations(got.Generations, 2) ||
+		!strings.Contains(got.Reason, "the chain of this sentinel is closed") {
+		t.Fatalf("the key of the newest generation of a chain before, replaced: %d destructions more, held %v, its record %+v", len(d)-before, held(c1, gens[2]), got)
+	}
 }
 
 // The keeper of a chain before the policy in force is one only as the

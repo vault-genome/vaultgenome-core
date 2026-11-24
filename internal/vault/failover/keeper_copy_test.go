@@ -130,8 +130,11 @@ func TestKeeper_AChainClosedIsTendedFromTheCustodiansCopy(t *testing.T) {
 	must(t, err)
 
 	// The copy of the outbox the custodian read is cleared. The keeper of the
-	// chain closed, over the custodian's own copy, holds both generations.
+	// chain closed — the standby went on from generation 1, by the
+	// custodian's record of it —, over the custodian's own copy, holds both
+	// generations.
 	must(t, os.RemoveAll(c2.outbox))
+	r.continuedFrom(c2, gen1)
 	ccfg := r.keeperConfig(2, r.clock)
 	ccfg.Redealt, ccfg.Closed, ccfg.Outbox = r.kept, true, dir
 	closed, err := NewKeeper(ccfg)

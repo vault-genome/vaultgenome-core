@@ -947,9 +947,13 @@ it does under one authority (§2, §6), and the custodians go on with it:
   whole, so those keys are kept until the next policy names one. The key
   of a share a replacement replaced it destroys as it did before the
   failover: that rests on no standby's word. What it holds of the
-  primary's chain it keeps, closed: it takes nothing more of that chain
-  and destroys by the rules it had, and a replacement deals those
-  generations with the standby's. And it watches the standby's sentinel
+  primary's chain it keeps, closed: it takes nothing the primary's
+  sentinel signs after the generation the standby went on from, takes
+  what was sealed up to it when that reaches its copy late
+  (`KEY_SHARE_HELD` after `CHAIN_CONTINUED`, naming the primary's
+  sentinel), destroys by the rules it had, and a replacement deals those
+  generations with the standby's. Keep the copy `-outbox` names where it
+  is after a failover. And it watches the standby's sentinel
   as it watched the primary's; a trigger there is recorded as
   `FAILOVER_DECIDED`, declined, and ends the run with exit code 3: sign
   the next policy (§6).

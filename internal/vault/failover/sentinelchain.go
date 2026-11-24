@@ -25,6 +25,15 @@ type chainSource struct {
 	policy    Policy
 	primary   tee.Verifier
 	continued bool
+	// ended is where the chain ends, of a chain this policy's failover
+	// closed, as the custodian's own log has it: the generation the standby
+	// went on from (Keeper.ended). The copy's records up to it are the
+	// sentinel's as its records up to its last heartbeat are, when the last
+	// heartbeat the copy holds is an older one: the custodian held that
+	// generation to the sentinel's last word when it released its share of
+	// it, or follows the custodians that did, and the restore of it is on
+	// its log.
+	ended *sentinel.Link
 }
 
 // sentinelChain is what a copy of a sentinel's outbox holds as the
@@ -90,7 +99,13 @@ func (c *sentinelChain) read(src chainSource) (sentinelRead, bool, error) {
 	if err != nil {
 		return sentinelRead{}, false, nil // a heartbeat that does not verify is no word of the sentinel's
 	}
-	if c.reached && c.last == h.Last.Generation && c.sum == h.Last.BundleSHA256 {
+	// The sentinel's last link: the one its heartbeat names, or the end of
+	// a closed chain where that is later (chainSource.ended).
+	last := *h.Last
+	if e := src.ended; e != nil && e.Generation > last.Generation {
+		last = *e
+	}
+	if c.reached && c.last == last.Generation && c.sum == last.BundleSHA256 {
 		return sentinelRead{heartbeat: h, raw: raw}, true, nil
 	}
 	chain, _, err := sentinel.ReadChain(src.outbox, src.pub)
@@ -104,13 +119,13 @@ func (c *sentinelChain) read(src chainSource) (sentinelRead, bool, error) {
 			signed = append(signed, rec)
 		}
 		switch {
-		case rec.Generation > h.Last.Generation:
+		case rec.Generation > last.Generation:
 			continue
-		case rec.Generation == h.Last.Generation && rec.BundleSHA256 != h.Last.BundleSHA256:
+		case rec.Generation == last.Generation && rec.BundleSHA256 != last.BundleSHA256:
 			// The outbox contradicts the sentinel: nothing in it is trusted.
 			return sentinelRead{}, false, nil
 		}
-		reached = reached || rec.Generation == h.Last.Generation
+		reached = reached || rec.Generation == last.Generation
 		if rec.Custody == nil || !attested(rec) {
 			continue
 		}
@@ -118,7 +133,7 @@ func (c *sentinelChain) read(src chainSource) (sentinelRead, bool, error) {
 	}
 	// A copy that is still behind the sentinel's last word is read again at
 	// the next read: its records are on their way.
-	c.trusted, c.signed, c.last, c.sum, c.reached = trusted, signed, h.Last.Generation, h.Last.BundleSHA256, reached
+	c.trusted, c.signed, c.last, c.sum, c.reached = trusted, signed, last.Generation, last.BundleSHA256, reached
 	return sentinelRead{heartbeat: h, raw: raw, all: chain, anew: true}, true, nil
 }
 

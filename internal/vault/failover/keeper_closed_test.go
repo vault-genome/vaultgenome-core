@@ -4,24 +4,52 @@
 package failover
 
 import (
+	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 )
 
 // closedOf is custodian i's keeper of the primary's chain once this
 // policy's failover is carried out: the chain is closed, and the keeper
-// gives the sentinel no word, so none is asked of it.
+// gives the sentinel no word, so none is asked of it. The custodian's log
+// has the chain continued from the sentinel's newest generation, as a
+// failover that restored it leaves it (continuedFrom), unless the test put
+// the continuation there itself.
 func (q *quorum) closedOf(i int, clock shared_time.Clock, kept RedealtShares) *Keeper {
 	q.t.Helper()
+	c := q.custodians[i-1]
+	if !slices.Contains(c.audit.kinds(), audit_event.KindChainContinued) {
+		pub, _ := q.pol.Sentinel()
+		chain, _, err := sentinel.ReadChain(q.outbox, pub)
+		must(q.t, err)
+		if len(chain) > 0 {
+			q.continuedFrom(c, chain[len(chain)-1])
+		}
+	}
 	cfg := q.keeperConfig(i, clock)
 	cfg.Redealt, cfg.Closed = kept, true
 	k, err := NewKeeper(cfg)
 	must(q.t, err)
 	return k
+}
+
+// continuedFrom puts on a custodian's log its record that the chain was
+// continued, by the standby's own sentinel, from that generation of the
+// primary's: the generation the standby restored.
+func (q *quorum) continuedFrom(c *custodian, restored sentinel.SealRecord) {
+	q.t.Helper()
+	raw, err := json.Marshal(continuedPayload{PolicySerial: q.pol.Serial, PolicySHA256: q.pol.Digest(), Sentinel: standbysChain,
+		Generation: restored.Generation + 1, ParentGeneration: restored.Generation, ParentBundleSHA256: restored.BundleSHA256, RecordedAt: time.Now().UTC()})
+	must(q.t, err)
+	_, err = c.audit.Emit(audit_event.KindChainContinued, raw, "", "", "")
+	must(q.t, err)
 }
 
 // The keeper of the primary's chain after this policy's failover (ADR
