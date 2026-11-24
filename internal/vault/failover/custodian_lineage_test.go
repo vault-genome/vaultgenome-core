@@ -33,6 +33,8 @@ func TestCustodians_WhatACustodianCarriesInItsHandshake(t *testing.T) {
 	must(t, err)
 	noStep, err := json.Marshal(replace.Lineage{Schema: replace.LineageSchema})
 	must(t, err)
+	tooMany, err := json.Marshal(replace.Lineage{Schema: replace.LineageSchema, Steps: make([]replace.Step, replace.MaxSteps+1)})
+	must(t, err)
 	const unread = "this custodian's lineage could not be read: its handshake with the standby goes without it"
 	for _, tc := range []struct {
 		name string
@@ -45,6 +47,7 @@ func TestCustodians_WhatACustodianCarriesInItsHandshake(t *testing.T) {
 		{"no lineage at all", noRedealing, nil, ""},
 		{"a lineage that cannot be read", func() ([]byte, error) { return nil, errors.New("the store does not answer") }, nil, "the store does not answer"},
 		{"what is no lineage", func() ([]byte, error) { return []byte("{"), nil }, nil, "unexpected end of JSON input"},
+		{"more re-dealings than a lineage holds", func() ([]byte, error) { return tooMany, nil }, nil, "a list holds more than its reader takes: more than 255"},
 		{"a lineage past what a handshake carries", func() ([]byte, error) { return make([]byte, cchr.MaxCustodyLineageBytes+1), nil }, nil, "a handshake carries at most"},
 	} {
 		before := strings.Count(c.log.String(), unread)

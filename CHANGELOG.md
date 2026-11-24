@@ -2736,6 +2736,20 @@ given release can still open.
 
 ### Fixed
 
+- **A lineage with a list longer than one's is not decoded** (ADR 0042,
+  decisions 8 and 9; `internal/vault/redeal/replace`,
+  `internal/vault/failover`). A lineage — how the set in force came to
+  be — is given by one machine to another, and may be of sixteen
+  megabytes. Its four readers decoded it as it came and found afterwards
+  that it held more re-dealings than a lineage may: one of that length
+  made of re-dealings that say nothing had its reader lay out three and
+  a half gigabytes first, for whoever sent it, with nothing in it
+  signed. A lineage is now decoded in one place (`replace.ParseLineage`),
+  and what came with a list of more than 255 — its re-dealings, the
+  custodians of a set, the acceptances and the records beside a
+  re-dealing — is not decoded. Tests: package tests, a case at each of
+  the four readers; 6 breaks, each caught by a test.
+
 - **A statement of a re-dealing is written in one form and named by what
   was signed** (ADR 0042, decision 8; `internal/vault/redeal/statement`,
   `internal/shared/safejson`). A statement was signed over its canonical

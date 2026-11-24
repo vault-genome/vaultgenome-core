@@ -5,11 +5,13 @@ package replace
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/safejson"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
 )
 
@@ -63,6 +65,25 @@ type Step struct {
 type Lineage struct {
 	Schema string `json:"schema"`
 	Steps  []Step `json:"steps"`
+}
+
+// ParseLineage decodes a lineage as it came — from another machine, or
+// from where this one keeps it. No list of a lineage holds more than
+// MaxSteps: its re-dealings, the custodians of a set, an acceptance and a
+// record of each member; what came with a longer one is not decoded
+// (safejson). A lineage may be of sixteen megabytes, and one of that
+// length made of re-dealings that say nothing had its reader lay out
+// some hundred times as much before it found a re-dealing too many.
+// Nothing of what is decoded is held to a policy yet (Named.Set).
+func ParseLineage(raw []byte) (Lineage, error) {
+	if err := safejson.Lists(raw, MaxSteps); err != nil {
+		return Lineage{}, fmt.Errorf("replace: %w", err)
+	}
+	var l Lineage
+	if err := json.Unmarshal(raw, &l); err != nil {
+		return Lineage{}, fmt.Errorf("replace: %w", err)
+	}
+	return l, nil
 }
 
 // Named is the operator's policy as far as a set in force is held to it.

@@ -178,11 +178,14 @@ func TestReplacing_ASecondCustodianIsLostAndReplaced(t *testing.T) {
 	spoiled.Steps = []replace.Step{{Redealing: l.Steps[0].Redealing, Acceptances: l.Steps[0].Acceptances, Stands: l.Steps[0].Stands[:1]}}
 	unstood, err := json.Marshal(spoiled)
 	must(t, err)
+	tooMany, err := json.Marshal(replace.Lineage{Schema: replace.LineageSchema, Steps: make([]replace.Step, replace.MaxSteps+1)})
+	must(t, err)
 	for name, c := range map[string]struct {
 		lineage []byte
 		want    string
 	}{
 		"what does not decode":                        {[]byte("a lineage"), "does not decode"},
+		"more re-dealings than a lineage holds":       {tooMany, "does not decode: replace: a list holds more than its reader takes: more than 255"},
 		"the lineage of the policy's own set":         {none, "ends in another set than the one it asks this machine into"},
 		"a re-dealing that one member says stands":    {unstood, "1 members of the new set record that the re-dealing stands for them"},
 		"more than a lineage is":                      {make([]byte, kept.MaxLineageBytes+1), "a lineage of"},
@@ -612,6 +615,8 @@ func TestKeeper_AMachineThatComesInLaterHoldsDealingsToTheSetsItWasShown(t *test
 		want   string
 	}{
 		"a lineage of no re-dealing": {func(l *replace.Lineage) { l.Steps = nil }, "ends in another set than the one the first re-dealing that stands for it deals anew"},
+		"more re-dealings than a lineage holds": {func(l *replace.Lineage) { l.Steps = make([]replace.Step, replace.MaxSteps+1) },
+			"replace: a list holds more than its reader takes: more than 255"},
 		"a re-dealing that one member says stands": {func(l *replace.Lineage) {
 			l.Steps[0].Stands = l.Steps[0].Stands[:1]
 		}, "1 members of the new set record that the re-dealing stands for them"},

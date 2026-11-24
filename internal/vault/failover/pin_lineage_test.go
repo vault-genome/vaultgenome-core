@@ -20,9 +20,10 @@ import (
 // in force — each machine as the policy names it in its place: its signing
 // key, its escrow key in the policy, its endpoint, its pinned TEE and a
 // verifier for it — and the re-dealings that came to stand, in their order.
-// What does not decode, what is longer than a lineage may be, a re-dealing
-// that one member of its new set alone says stands, and a lineage of a
-// machine no verifier is given for, give none.
+// What does not decode, what is longer than a lineage may be or holds a
+// longer list than one's — which is not decoded —, a re-dealing that one
+// member of its new set alone says stands, and a lineage of a machine no
+// verifier is given for, give none.
 func TestPolicy_TheSentinelHoldsALineageToThePolicy(t *testing.T) {
 	x := newReplacingRig(t, 2)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
@@ -65,6 +66,8 @@ func TestPolicy_TheSentinelHoldsALineageToThePolicy(t *testing.T) {
 	half.Steps[0].Stands = half.Steps[0].Stands[:1]
 	halfRaw, err := json.Marshal(half)
 	must(t, err)
+	tooMany, err := json.Marshal(replace.Lineage{Schema: replace.LineageSchema, Steps: make([]replace.Step, replace.MaxSteps+1)})
+	must(t, err)
 	partial := maps.Clone(x.machines)
 	delete(partial, x.pol.Custody.Reserve[0].SigningKeyID)
 	blind, err := x.pol.SentinelCustody(partial)
@@ -76,6 +79,7 @@ func TestPolicy_TheSentinelHoldsALineageToThePolicy(t *testing.T) {
 	}{
 		"what does not decode":                {custody.SetOf, []byte("junk"), "a lineage that does not decode"},
 		"more than a lineage is":              {custody.SetOf, slices.Concat(whole, make([]byte, sentinel.MaxLineageBytes)), "one is at most"},
+		"more re-dealings than one holds":     {custody.SetOf, tooMany, "a lineage that does not decode: replace: a list holds more than its reader takes: more than 255"},
 		"a re-dealing one member says stands": {custody.SetOf, halfRaw, "1 members of the new set record that the re-dealing stands for them"},
 		"a machine no verifier is given for":  {blind.SetOf, whole, x.pol.Custody.Reserve[0].SigningKeyID},
 	} {

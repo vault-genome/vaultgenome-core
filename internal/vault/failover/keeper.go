@@ -688,8 +688,8 @@ func (k *Keeper) readShown() error {
 	if k.shown != nil && sum == k.shownSum {
 		return nil
 	}
-	var l replace.Lineage
-	if err := json.Unmarshal(raw, &l); err != nil {
+	l, err := replace.ParseLineage(raw)
+	if err != nil {
 		return fmt.Errorf("failover: the lineage this machine keeps as shown to it: %w", err)
 	}
 	p := k.cfg.Policy

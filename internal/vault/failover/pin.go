@@ -5,7 +5,6 @@ package failover
 
 import (
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -198,8 +197,8 @@ func (p Policy) HoldLineage(machines MachineVerifiers, raw []byte) ([]Custodian,
 	if len(raw) > sentinel.MaxLineageBytes {
 		return nil, nil, fmt.Errorf("failover: a lineage of %d bytes; one is at most %d", len(raw), sentinel.MaxLineageBytes)
 	}
-	var l replace.Lineage
-	if err := json.Unmarshal(raw, &l); err != nil {
+	l, err := replace.ParseLineage(raw)
+	if err != nil {
 		return nil, nil, fmt.Errorf("failover: a lineage that does not decode: %w", err)
 	}
 	set, err := p.Named(machines).Set(l)

@@ -648,7 +648,7 @@ func (e *Executor) carried() []byte {
 	case len(raw) > cchr.MaxCustodyLineageBytes:
 		err = fmt.Errorf("a lineage of %d bytes; a handshake carries at most %d", len(raw), cchr.MaxCustodyLineageBytes)
 	default:
-		err = json.Unmarshal(raw, &l)
+		l, err = replace.ParseLineage(raw)
 	}
 	if err != nil {
 		e.log.Warn("this custodian's lineage could not be read: its handshake with the standby goes without it", slog.String("err", err.Error()))

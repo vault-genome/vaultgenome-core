@@ -968,8 +968,8 @@ func (rs *Replacements) Learn(ctx context.Context, carrier Carrier) error {
 	if len(raw) > kept.MaxLineageBytes {
 		return fmt.Errorf("failover: a lineage of %d bytes; one is at most %d", len(raw), kept.MaxLineageBytes)
 	}
-	var l replace.Lineage
-	if err := json.Unmarshal(raw, &l); err != nil {
+	l, err := replace.ParseLineage(raw)
+	if err != nil {
 		return fmt.Errorf("failover: what %s gives for a lineage does not decode: %w", asked.by.SigningKeyID, err)
 	}
 	set, err := rs.c.Policy.Named(rs.c.Machines).Set(l)
