@@ -344,6 +344,9 @@ func (s *Sentinel) loadCustody(chain []SealRecord, was *Heartbeat) error {
 		}
 		st.set, st.lineage, st.lineageSum = in.Custodians, in.Redealings, sum
 	}
+	if err := s.notAnEarlierSet(st.lineage, chain, was); err != nil {
+		return err
+	}
 	for _, rec := range chain {
 		if rec.Custody != nil {
 			st.dealt[rec.Generation] = dealing{keyID: rec.KeyID, sharing: rec.Custody.Commitments.ID()}
@@ -381,6 +384,41 @@ func (s *Sentinel) loadCustody(chain []SealRecord, was *Heartbeat) error {
 			continue
 		}
 		st.words[i] = heldWord{ok: true, raw: raw, sum: WordDigest(raw), word: w, next: next}
+	}
+	return nil
+}
+
+// notAnEarlierSet holds the lineage a sentinel goes by at a start to what
+// it said of its set last, under its own signature: the re-dealing its
+// last heartbeat names, and the one the record of its newest generation
+// names, under this policy — the heartbeat names its policy by serial, the
+// record by its digest —, are re-dealings of that lineage. A set changes
+// by a re-dealing that comes to stand and never back, so a lineage that
+// does not show one of them — none in the outbox, or an earlier one put in
+// its place — would have the sentinel deal to a set it had left: the
+// custodians the policy names, the machine that was replaced among them.
+func (s *Sentinel) notAnEarlierSet(lineage []string, chain []SealRecord, was *Heartbeat) error {
+	c := s.cfg.Custody
+	type naming struct{ by, redealing string }
+	var named []naming
+	if was != nil && was.Custody != nil && was.Custody.PolicySerial == c.PolicySerial && was.Custody.InForce != "" {
+		named = append(named, naming{"its last heartbeat names", was.Custody.InForce})
+	}
+	if n := len(chain); n > 0 {
+		if of := chain[n-1].Custody; of != nil && of.PolicySHA256 == c.PolicySHA256 && of.InForce != "" {
+			named = append(named, naming{fmt.Sprintf("the record of generation %d names", chain[n-1].Generation), of.InForce})
+		}
+	}
+	for _, n := range named {
+		if slices.Contains(lineage, n.redealing) {
+			continue
+		}
+		holds := fmt.Sprintf("the lineage in %s shows %d re-dealings and not that one", s.cfg.Outbox, len(lineage))
+		if len(lineage) == 0 {
+			holds = fmt.Sprintf("%s holds no lineage under policy serial %d", s.cfg.Outbox, c.PolicySerial)
+		}
+		return fmt.Errorf("sentinel: %s the re-dealing %s, by which the set this sentinel dealt to came to be in force, and %s: it does not go back to an earlier set by itself. Put the lineage back as a custodian of that set gives it (%s)",
+			n.by, n.redealing, holds, LineageFile(c.PolicySerial))
 	}
 	return nil
 }

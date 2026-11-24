@@ -169,6 +169,24 @@ acpctl sentinel watch --content-dir /var/lib/model/genome \
   come back, and it fails over; that is the intended end where the baseline
   can no longer be known.
 
+  A start is held to what the sentinel said last, too. It reads its own
+  newest heartbeat and its newest record in the outbox, and does not start
+  where the outbox is behind them: the heartbeat says a tripwire fired and
+  `compromise.json` is gone; the generation the heartbeat names is not
+  there; the lineage of the custodians' set (§5) is gone, or is an earlier
+  one; `arming.json` is one you had replaced; or the outbox holds
+  generations and no `heartbeat.json` of this sentinel. Each refusal names
+  what it found. So do not remove single files from an outbox, and do not
+  put single files back into it from a copy. A lineage is the one thing
+  you may put back: take it from a custodian of the set
+  (`GET /v1/custody/lineage`) and write it as
+  `custody-lineage-<serial>.json`; the sentinel holds it to the policy
+  before it goes by it. An outbox restored whole from an earlier copy
+  starts, and is silent to the authority all the same — its heartbeats
+  begin below the number the authority has counted —: what you run on
+  that machine after a restore starts an outbox of its own (`--parent`,
+  §6).
+
   When you change something a wire watches yourself — you update `acpctl`,
   rotate a credential, add or drop a wire — stop the sentinel, then:
 
@@ -761,8 +779,7 @@ releases its own share, and the standby assembles the key inside its TEE.
   for its set without asking a chip's maker; a lineage in the outbox
   that its last heartbeat does not name it holds to the policy again,
   with every machine's TEE verified, and does not start when it cannot
-  (`the lineage of the custodians' set in <outbox> does not hold`): do
-  not put a lineage into a sentinel's outbox by hand. A custodian that could not take its share (`CUSTODY_FAULT` on
+  (`the lineage of the custodians' set in <outbox> does not hold`). A custodian that could not take its share (`CUSTODY_FAULT` on
   its log) has the sentinel seal the state anew, once, as the next
   generation under a new key: the key of the one it could not take is
   erased by then. A custodian whose faults keep coming is answered less

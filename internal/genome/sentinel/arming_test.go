@@ -170,13 +170,28 @@ func TestAStartDoesNotChangeTheArming(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(r.outbox, ArmingFile)); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("a start put an arming record where there was none: %v", err)
 		}
-		// Nor with its seal records gone as well, while its heartbeat stands.
+		// Nor with its seal records gone as well, while its heartbeat stands:
+		// the heartbeat names a generation the outbox holds no more, and a
+		// start is refused by that before it looks at the tripwires.
 		for name := range outboxFiles(t, r.outbox) {
 			if name != HeartbeatFile {
 				must(t, os.Remove(filepath.Join(r.outbox, name)))
 			}
 		}
+		refused(t, r, "its last heartbeat names generation 0", same()...)
+	})
+	t.Run("the arming record is gone where nothing was sealed", func(t *testing.T) {
+		// That the sentinel ran here is known by its heartbeat alone.
+		r := newRig(t)
+		r.tickFor(r.sentinel(same()...), time.Second)
+		if n, h := len(r.chain()), r.heartbeat(); n != 0 || h.Last != nil {
+			t.Fatalf("%d generations; the heartbeat names %+v", n, h.Last)
+		}
+		must(t, os.Remove(filepath.Join(r.outbox, ArmingFile)))
 		refused(t, r, "no arming record", same()...)
+		if _, err := os.Stat(filepath.Join(r.outbox, ArmingFile)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("a start put an arming record where there was none: %v", err)
+		}
 	})
 	t.Run("the arming record was changed", func(t *testing.T) {
 		r := run(t)

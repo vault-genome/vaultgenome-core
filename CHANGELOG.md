@@ -2736,6 +2736,24 @@ given release can still open.
 
 ### Fixed
 
+- **A start is held to the sentinel's last word** (ADR 0043, decision
+  6; `internal/genome/sentinel`). A sentinel that was started again took
+  what it found in its outbox for the state. With the compromise report
+  removed a closed outbox opened again; with its newest records removed
+  it sealed the next state under a number it had used; with its lineage
+  removed it went back to the custodians the policy names, the machine
+  that was replaced among them; an arming the operator had replaced was
+  stood on again when it was put back. Named by an independent reading;
+  shown by six tests that fail without the change. A start now holds
+  the outbox to the sentinel's own newest heartbeat and newest record,
+  under its signature, and does not start where the outbox is behind
+  them — nor where it holds generations and no heartbeat of the
+  sentinel's own, or another's heartbeat. Nothing is sealed before the
+  first heartbeat is in the outbox. Each refusal says what was found
+  and what to do. The whole outbox put back as it was earlier is not
+  seen from the outbox; its readers see it: they count no heartbeat
+  whose number does not rise.
+
 - **A sentinel started again deals to the set of the lineage it took**
   (ADR 0042, decision 9; `internal/genome/sentinel`,
   `internal/vault/redeal/replace`, `internal/vault/failover`). Once a

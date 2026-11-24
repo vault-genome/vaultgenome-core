@@ -124,6 +124,14 @@ type Sentinel struct {
 // fires at its first tick (ADR 0043). It does not start in an outbox it
 // has run in whose arming record is gone, or with other tripwires than
 // those of the record.
+//
+// A start is held to the sentinel's own last word in the outbox — its
+// newest heartbeat and its newest record, under its signature — and takes
+// nothing that is gone since for the state (ADR 0043, decision 6): not a
+// closed outbox whose report is gone, not a chain behind the generation
+// the heartbeat names, not a lineage that shows an earlier set, not an
+// arming the operator replaced, and not an outbox whose heartbeat is gone
+// or another's.
 func New(cfg Config) (*Sentinel, error) {
 	switch {
 	case cfg.Source == nil || cfg.Outbox == "" || cfg.Key == nil || !cfg.Key.Suite().Valid():
@@ -187,10 +195,25 @@ func New(cfg Config) (*Sentinel, error) {
 	}
 	s.parent = cfg.Parent
 	// The sentinel's last heartbeat in this outbox, under its own key: its
-	// number, which rises across restarts, and the words it names.
+	// number, which rises across restarts, the words and the lineage it
+	// names, and what the sentinel said of its outbox last. A start is held
+	// to it. An outbox that holds generations of the sentinel holds its
+	// heartbeat — nothing is sealed before the first one (maybeSeal) —, so
+	// one whose heartbeat is gone has lost the sentinel's last word, and
+	// one whose heartbeat is another's is not this sentinel's to write in.
 	var was *Heartbeat
-	if h, _, err := ReadHeartbeat(cfg.Outbox, pub); err == nil {
+	switch h, _, err := ReadHeartbeat(cfg.Outbox, pub); {
+	case err == nil:
 		s.seq, was = h.Seq, &h
+	case !errors.Is(err, ErrAbsent):
+		return nil, fmt.Errorf("sentinel: %s holds a heartbeat that is not this sentinel's (%w): it does not start where it cannot read its own last word, and writes no heartbeat over another's", cfg.Outbox, err)
+	case len(chain) > 0:
+		return nil, fmt.Errorf("sentinel: %s holds generations of this sentinel and no heartbeat of its own: what it said there last is gone, and nobody counts a heartbeat whose number starts over. Look at what changed; what runs here next starts an outbox of its own", cfg.Outbox)
+	}
+	if was != nil {
+		if err := heldToLast(cfg.Outbox, *was, chain); err != nil {
+			return nil, err
+		}
 	}
 	if cfg.Custody != nil {
 		s.continues = len(chain) > 0
@@ -202,8 +225,48 @@ func New(cfg Config) (*Sentinel, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The arming is replaced by the operator's rearm alone, and the one a
+	// rearm replaced is not stood on again: an arming that is neither the
+	// one the last heartbeat names nor one that replaces it, and that is
+	// older than that heartbeat, was put back.
+	if was != nil && was.Arming != "" && arming.Digest() != was.Arming && arming.Replaces != was.Arming && arming.ArmedAt.Before(was.At) {
+		return nil, fmt.Errorf("sentinel: the arming record in %s (armed %s) is older than its last heartbeat, which names another (%.12s, at %s): an arming the operator replaced is not stood on again. Look at what changed; then `acpctl sentinel rearm`, and a policy that names the new arming",
+			cfg.Outbox, arming.ArmedAt.Format(time.RFC3339), was.Arming, was.At.Format(time.RFC3339))
+	}
 	s.arming = arming.Digest()
 	return s, nil
+}
+
+// heldToLast holds an outbox to the last heartbeat its sentinel wrote
+// there, under its own signature: a file that is gone from the outbox
+// since is not taken for the state. A heartbeat that says a tripwire fired
+// closes the outbox as the compromise report does. And the generation the
+// heartbeat names is in the outbox, as the record it names: with the newest
+// records gone the sentinel would seal the next state under a number it has
+// used — a second record of that generation under its signature. A chain
+// that is ahead of the heartbeat is no loss: the sentinel stopped between a
+// seal and the heartbeat that names it.
+func heldToLast(outbox string, was Heartbeat, chain []SealRecord) error {
+	if was.Status == StatusCompromised {
+		return fmt.Errorf("sentinel: %s holds no compromise report, and its last heartbeat says that a tripwire fired: this outbox is closed; start a new one once the incident is handled", outbox)
+	}
+	if was.Last == nil {
+		return nil
+	}
+	named := was.Last.Generation
+	again := "records were taken out of it, and the sentinel does not seal a generation a second time. Look at what changed; what runs here next starts an outbox of its own"
+	if len(chain) == 0 {
+		return fmt.Errorf("sentinel: its last heartbeat names generation %d, and %s holds no generation: %s", named, outbox, again)
+	}
+	if newest := chain[len(chain)-1].Generation; newest < named {
+		return fmt.Errorf("sentinel: its last heartbeat names generation %d, and %s holds generations up to %d: %s", named, outbox, newest, again)
+	}
+	for _, rec := range chain {
+		if rec.Generation == named && (rec.BundleSHA256 != was.Last.BundleSHA256 || !rec.SealedAt.Equal(was.Last.SealedAt)) {
+			return fmt.Errorf("sentinel: its last heartbeat names generation %d as the bundle %.12s, and the record of that generation in %s names %.12s: the sentinel does not seal a generation a second time, and does not go on from another record than its own", named, was.Last.BundleSHA256, outbox, rec.BundleSHA256)
+		}
+	}
+	return nil
 }
 
 // Arming is the digest of the arming record the sentinel stands on: what
@@ -275,6 +338,13 @@ func (s *Sentinel) maybeSeal() {
 		s.seenFP, s.seenSince = fp, now
 	}
 	if fp == s.sealedFP || now.Sub(s.seenSince) < s.cfg.Settle {
+		return
+	}
+	if s.seq == 0 {
+		// No heartbeat of this sentinel is in its outbox yet; the first is
+		// written at the end of this tick. Nothing is sealed before it: an
+		// outbox that holds a generation holds a heartbeat, which is what
+		// a start is held to (New).
 		return
 	}
 	if s.awaitsWords() || s.awaitsAsking() {

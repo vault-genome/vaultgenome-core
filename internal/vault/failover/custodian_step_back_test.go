@@ -120,8 +120,11 @@ func TestCustodians_UnderAQuarantineTheNewestGenerationOlderThanItIsRestored(t *
 // one more generation after the sentinel's last word and put it into the
 // standby's copy of the outbox: the record, the shares and the bundle. It
 // is sealed by a run of a sentinel under that key in a copy of the outbox
-// without the sentinel's report of the compromise — an outbox that holds
-// one is closed to a sentinel — and with no chip to report on its record.
+// without the sentinel's report of the compromise, and with a heartbeat
+// under that key that says `watching` in the place of the one that says a
+// tripwire fired — an outbox that holds the report, or whose last
+// heartbeat says so, is closed to a sentinel — and with no chip to report
+// on its record.
 func (q *quorum) forged(content string, generations int) sentinel.SealRecord {
 	q.t.Helper()
 	standby, chip := q.outbox, q.chip
@@ -136,6 +139,17 @@ func (q *quorum) forged(content string, generations int) sentinel.SealRecord {
 		must(q.t, err)
 		must(q.t, os.WriteFile(filepath.Join(work, e.Name()), raw, 0o644))
 	}
+	h, _, err := sentinel.ReadHeartbeat(work, q.sentinelKey.Public())
+	must(q.t, err)
+	if h.Status != sentinel.StatusCompromised {
+		q.t.Fatalf("the sentinel's last heartbeat says %q", h.Status)
+	}
+	h.Status, h.Attestation, h.Signature = sentinel.StatusWatching, nil, nil
+	h, err = sentinel.SignHeartbeat(h, q.sentinelKey)
+	must(q.t, err)
+	said, err := json.Marshal(h)
+	must(q.t, err)
+	must(q.t, os.WriteFile(filepath.Join(work, sentinel.HeartbeatFile), said, 0o644))
 	writeModel(q.t, q.state, content, 1.5, -2)
 	must(q.t, os.WriteFile(q.canary, []byte("no process reads this"), 0o600))
 	q.outbox, q.chip = work, nil

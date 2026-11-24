@@ -1149,7 +1149,10 @@ published work this record names where it uses it.
    other.
 
    A sentinel that is started again does not go back to the policy's own
-   set by itself: it deals to the set the lineage in its outbox shows.
+   set by itself: it deals to the set the lineage in its outbox shows,
+   and where that lineage is gone, or does not show the re-dealing its
+   own last heartbeat and its newest record name under this policy, it
+   does not start (ADR 0043, decision 6).
    Its heartbeat names the lineage it deals by — the re-dealing it ends
    in (`in_force`) and the digest of its bytes (`lineage_sha256`) —, and
    the sentinel knows the lineage it held by that. The lineage of its

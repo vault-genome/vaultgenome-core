@@ -1,6 +1,6 @@
 # ADR 0043 — The sentinel's arming is on the record: what its tripwires were armed with is written once, a start holds them to it, and the operator's policy names it
 
-- **Status:** Proposed (2026-11-19) — decided and in the tree: the arming record, the start that holds the tripwires to it, `acpctl sentinel arm` and `rearm`, the heartbeat and the compromise report that name the arming, the policy that pins it, and the watch, the custodian's keeper and the custodian's failover that count nothing said on another. Its runs on real chips are in the kit `scripts/hardware-test/authority-quorum` and go on record with ADR 0042's
+- **Status:** Proposed (2026-11-19) — decided and in the tree: the arming record, the start that holds the tripwires to it, `acpctl sentinel arm` and `rearm`, the heartbeat and the compromise report that name the arming, the policy that pins it, and the watch, the custodian's keeper and the custodian's failover that count nothing said on another; and, since 2026-11-24, the start that is held to the sentinel's last word (decision 6). Its runs on real chips are in the kit `scripts/hardware-test/authority-quorum` and go on record with ADR 0042's
 - **Date:** 2026-11-19
 - **Deciders:** Serhii Nikolaichuk, Rodion Sorokin
 - **Extends:** ADR 0012 (the sentinel and the failover policy), ADR 0017 (the chip's word over every record; nothing past the sentinel's last word), ADR 0041 (a standby goes on by itself), ADR 0042 (the authority is a set of custodians)
@@ -116,6 +116,42 @@ live without one has to restart its sentinel by itself, and safely.
    own sentinel (ADR 0041) is armed on the standby after the restore;
    decisions 1 to 4 hold for it, and the policy names no arming for it.
 
+6. **A start is held to the sentinel's last word.** A sentinel that is
+   started again takes nothing that is gone from its outbox, and no
+   older file put in the place of a later one, for the state. It holds
+   what it finds to what it said there last under its own signature —
+   its newest heartbeat, and the record of its newest generation — and
+   does not start
+
+   - where that heartbeat says that a tripwire fired, with the compromise
+     report or without it: the outbox is closed;
+   - where the generation that heartbeat names is not in the outbox as
+     the record it names. With its newest records gone the sentinel
+     would seal the next state under a number it has used: a second
+     record of one generation under its signature. A chain that is ahead
+     of the heartbeat — the sentinel stopped between a seal and the
+     heartbeat that names it — is no loss, and it goes on from it;
+   - where the lineage in the outbox does not show the re-dealing the
+     heartbeat names, or the one its newest record names, under the
+     policy it runs under: with none there, or an earlier one in its
+     place, it would deal to a set of custodians it has left, the
+     machine that was replaced among them (ADR 0042, decision 9);
+   - where the arming record is neither the one the heartbeat names nor
+     one that names it as the arming it replaces, and is older than that
+     heartbeat: an arming the operator replaced, put back;
+   - where the outbox holds generations of the sentinel and no heartbeat
+     of its own, or a heartbeat that is another's. Its last word is gone
+     there, and nobody counts a heartbeat whose number starts over. So
+     that this says what it says, nothing is sealed before the
+     sentinel's first heartbeat is in its outbox: an outbox that holds a
+     generation holds a heartbeat.
+
+   As first built a start took what it found: a closed outbox whose
+   report was removed opened again, generations were sealed a second
+   time, and a sentinel whose lineage was removed went back to the
+   custodians the policy names. A sentinel that does not start is
+   silent, and silence is a trigger, as under decision 3.
+
 The seal record does not name the arming. A generation counts by the
 sentinel's last word, and that word does.
 
@@ -165,6 +201,17 @@ and reports the records already carry.
   sentinel, `rearm`, sign a policy that names the new arming, start. The
   policy's `stopped_grace_seconds` bounds how long that may take before
   the authority fails over. That is the control, not a side effect.
+- **The whole outbox put back as it was.** Decision 6 holds a start to
+  the sentinel's last word in its outbox. Whoever puts the whole outbox
+  back as it was at an earlier moment — heartbeat, records, lineage and
+  arming together — has put that word back too, and the sentinel starts:
+  nothing in the outbox says otherwise. Its heartbeats then go on from a
+  number its readers have counted past, and a reader counts no heartbeat
+  whose number does not rise: to the authority and to every custodian
+  the sentinel is silent from its last word on, and what it seals
+  afterwards comes after that word (ADR 0017). Against that stands each
+  reader's own record of the last heartbeat it counted (below), and not
+  the outbox.
 - **The watch's memory.** An authority counts silence from the last word
   it saw count. When that word was in its memory alone, one that was
   started again while the outbox held only a word that does not count —
@@ -208,4 +255,7 @@ start does), `wires.go` (`Armed`, `Adopt`), `watch.go`, `records.go`;
 `internal/vault/failover/arming_test.go`, `cmd/acpctl/sentinel_arming_test.go`,
 and on the release binaries `TestLiveCustody_ATripwireChangedWhileTheSentinelWasDown`
 and `TestLiveFailover_AttestedPrimary` (the shipped sentinel does not
-start in a copy of the primary's outbox without its tripwires).
+start in a copy of the primary's outbox whose last heartbeat closed it,
+nor without its tripwires). Decision 6: `watch.go` (`New`, `heldToLast`,
+the first heartbeat before the first seal), `custody.go`
+(`notAnEarlierSet`); tests in `internal/genome/sentinel/start_held_test.go`.

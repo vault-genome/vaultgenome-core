@@ -565,10 +565,16 @@ func TestLiveFailover_AttestedPrimary(t *testing.T) {
 	rogueWatch := []string{"sentinel", "watch", "--content-dir", r.state, "--outbox", rogueOutbox,
 		"--escrow-to", r.escrowPEM, "--key", r.seed, "--interval", "200ms", "--settle", "0s",
 		"--tee", "simulated", "--tee-seed", rogueTEE, "--workload-descriptor", "the-thief's-machine"}
-	// The sentinel as shipped does not start there: the outbox holds what
-	// the primary's tripwires were armed with, and a start does not change
-	// that (ADR 0043). The thief has the seed, and writes an arming of no
-	// tripwires under it — that much the seed gives.
+	// The sentinel as shipped does not start there. Its own last heartbeat
+	// says that a tripwire fired, and that closes the outbox with the
+	// report or without it; and the outbox holds what the primary's
+	// tripwires were armed with, which a start does not change (ADR 0043).
+	// The thief has the seed, and writes under it a heartbeat that says
+	// `watching` and an arming of no tripwires — that much the seed gives.
+	if out, err := exec.Command(bins.acpctl, rogueWatch...).CombinedOutput(); err == nil || !strings.Contains(string(out), "its last heartbeat says that a tripwire fired") {
+		t.Fatalf("a sentinel started in a copy of the primary's outbox, whose last heartbeat closed it: %v\n%s", err, out)
+	}
+	forgeHeartbeat(t, rogueOutbox, r.seed)
 	if out, err := exec.Command(bins.acpctl, rogueWatch...).CombinedOutput(); err == nil || !strings.Contains(string(out), "was armed with the path tripwire") {
 		t.Fatalf("a sentinel started in a copy of the primary's outbox, without its tripwires: %v\n%s", err, out)
 	}
@@ -914,6 +920,38 @@ func forgeArming(t *testing.T, outbox, seedPath string) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(outbox, sentinel.ArmingFile), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// forgeHeartbeat puts into outbox, in the place of the sentinel's last
+// heartbeat, that heartbeat saying `watching`: under the sentinel's seed,
+// with the number it had and no chip's report. It is what whoever holds
+// the seed can write over the word that closed the outbox.
+func forgeHeartbeat(t *testing.T, outbox, seedPath string) {
+	t.Helper()
+	seed, err := os.ReadFile(seedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := crypto.SigningKeyFromSeed(crypto.SuiteEd25519, seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer key.Zeroize()
+	h, _, err := sentinel.ReadHeartbeat(outbox, key.Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.Status, h.Attestation, h.Signature = sentinel.StatusWatching, nil, nil
+	if h, err = sentinel.SignHeartbeat(h, key); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outbox, sentinel.HeartbeatFile), raw, 0o644); err != nil {
 		t.Fatal(err)
 	}
 }
