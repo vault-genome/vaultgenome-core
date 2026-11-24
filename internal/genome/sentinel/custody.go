@@ -127,6 +127,19 @@ type CustodianConfig struct {
 
 const defaultAskTimeout = 10 * time.Second
 
+// How long a custodian's next fault waits once the state was sealed anew
+// for a fault of its own: a minute after the first, twice as long after
+// each one that follows, a day at the most; and after two days with no
+// state sealed anew for it, it is as a custodian that never had a fault. A
+// fault is said in a word, and a word costs its custodian nothing: without
+// the wait one custodian that says "I hold it" and "I could not take it"
+// in turn has the sentinel seal the whole state again at every second
+// asking, until the outbox is full.
+const (
+	MinResealWait = time.Minute
+	MaxResealWait = 24 * time.Hour
+)
+
 // maxDealtKept bounds the generations whose dealing the sentinel keeps in
 // mind to read the custodians' words by: far more than a word may name.
 const maxDealtKept = 4 * MaxWordHeld
@@ -223,6 +236,37 @@ type custodyState struct {
 	// fault of its own: until it holds that generation or a later one, a
 	// further fault of that custodian seals nothing.
 	resealed []*uint64
+	// anewAt is when the state was last sealed anew for a fault of each
+	// custodian, and anewWait how long its next fault waits from then
+	// (MinResealWait, MaxResealWait); waitSaid, that the log has said that
+	// it waits. They are of this run of the sentinel: started again, it
+	// answers each custodian's next fault at once.
+	anewAt   []time.Time
+	anewWait []time.Duration
+	waitSaid []bool
+}
+
+// waits is how long the next fault of custodian i still waits at now. The
+// caller holds the lock.
+func (st *custodyState) waits(i int, now time.Time) time.Duration {
+	if st.anewAt[i].IsZero() {
+		return 0
+	}
+	since := now.Sub(st.anewAt[i])
+	if since >= 2*MaxResealWait {
+		st.anewAt[i], st.anewWait[i] = time.Time{}, 0
+		return 0
+	}
+	return max(0, st.anewWait[i]-since)
+}
+
+// sealedAnewFor notes that the state was sealed anew at now, as generation
+// g, for a fault of custodian i: its next fault waits, and twice as long
+// as the one before. The caller holds the lock.
+func (st *custodyState) sealedAnewFor(i int, g uint64, now time.Time) {
+	st.resealed[i] = &g
+	st.anewAt[i], st.waitSaid[i] = now, false
+	st.anewWait[i] = min(max(2*st.anewWait[i], MinResealWait), MaxResealWait)
 }
 
 // loadCustody reads back what the outbox holds of the custodians: the
@@ -235,7 +279,9 @@ type custodyState struct {
 // to the policy's own on its own.
 func (s *Sentinel) loadCustody(chain []SealRecord) error {
 	c := s.cfg.Custody
-	st := &custodyState{set: c.Custodians, refused: map[string]string{}, words: make([]heldWord, len(c.Custodians)), dealt: map[uint64]dealing{}, resealed: make([]*uint64, len(c.Custodians))}
+	n := len(c.Custodians)
+	st := &custodyState{set: c.Custodians, refused: map[string]string{}, words: make([]heldWord, n), dealt: map[uint64]dealing{}, resealed: make([]*uint64, n),
+		anewAt: make([]time.Time, n), anewWait: make([]time.Duration, n), waitSaid: make([]bool, n)}
 	raw, err := readLineage(s.cfg.Outbox, LineageFile(c.PolicySerial))
 	switch {
 	case errors.Is(err, ErrAbsent):
@@ -508,6 +554,7 @@ func (s *Sentinel) inForceNow(in InForce) {
 	for i, m := range in.Custodians {
 		if st.set[i].Custodian != m.Custodian {
 			st.words[i], st.resealed[i] = heldWord{}, nil
+			st.anewAt[i], st.anewWait[i], st.waitSaid[i] = time.Time{}, 0, false
 			changed = append(changed, i)
 		}
 	}
@@ -654,9 +701,12 @@ func (st *custodyState) heldBy(i int) (uint64, bool) {
 
 // faultedOnNewest returns the custodians whose word reports that they
 // could not take their share of the newest generation, and for whose
-// fault the state is to be sealed anew: those not already answered with a
-// generation they have yet to hold.
-func (s *Sentinel) faultedOnNewest() []int {
+// fault the state is to be sealed anew at now: those not already answered
+// with a generation they have yet to hold, and not within the wait that
+// follows a state sealed anew for a fault of their own (MinResealWait). A
+// fault that waits is said in the log, once for a wait; the heartbeat
+// names it all the while.
+func (s *Sentinel) faultedOnNewest(now time.Time) []int {
 	st := s.custody
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -668,9 +718,18 @@ func (s *Sentinel) faultedOnNewest() []int {
 		if !w.ok || st.resealed[i] != nil {
 			continue
 		}
-		if _, ok := w.word.FaultOn(s.last.Generation, s.last.KeyID); ok {
-			faulted = append(faulted, i)
+		if _, ok := w.word.FaultOn(s.last.Generation, s.last.KeyID); !ok {
+			continue
 		}
+		if wait := st.waits(i, now); wait > 0 {
+			if !st.waitSaid[i] {
+				st.waitSaid[i] = true
+				s.log.Warn("a custodian's fault waits: the state was sealed anew for a fault of its own not long ago, and is not sealed again for it yet",
+					slog.Int("custodian", i+1), slog.Uint64("generation", s.last.Generation), slog.String("for", wait.Round(time.Second).String()))
+			}
+			continue
+		}
+		faulted = append(faulted, i)
 	}
 	return faulted
 }
@@ -680,12 +739,15 @@ func (s *Sentinel) faultedOnNewest() []int {
 // key of that generation is erased and its share cannot be dealt again,
 // so the next generation, of the same state, carries a new one. It does
 // so once for a fault; a state that is changing is sealed by maybeSeal,
-// and that generation serves as well.
+// and that generation serves as well. And it does so no more often for
+// one custodian than its faults are far apart (faultedOnNewest): the
+// first is answered at once.
 func (s *Sentinel) maybeReseal() {
 	if s.cfg.Custody == nil || s.last == nil || s.last.Custody == nil {
 		return
 	}
-	faulted := s.faultedOnNewest()
+	at := s.now()
+	faulted := s.faultedOnNewest(at)
 	if len(faulted) == 0 {
 		return
 	}
@@ -702,8 +764,7 @@ func (s *Sentinel) maybeReseal() {
 	st := s.custody
 	st.mu.Lock()
 	for _, i := range faulted {
-		g := now
-		st.resealed[i] = &g
+		st.sealedAnewFor(i, now, at)
 	}
 	st.mu.Unlock()
 	s.log.Warn("a custodian could not take its share: the state is sealed anew", slog.Uint64("faulted_generation", was), slog.Uint64("generation", now), slog.Any("custodians", indices(faulted)))

@@ -750,7 +750,13 @@ releases its own share, and the standby assembles the key inside its TEE.
   reports. A custodian that could not take its share (`CUSTODY_FAULT` on
   its log) has the sentinel seal the state anew, once, as the next
   generation under a new key: the key of the one it could not take is
-  erased by then. So has a custodian that is started again without a key
+  erased by then. A custodian whose faults keep coming is answered less
+  and less often — a minute after the first, twice as long after each,
+  a day at the most — and the sentinel's log says `a custodian's fault
+  waits` (`WARN`) once for each wait, with the custodian and how long;
+  the heartbeat names the fault all the while. Look at that custodian:
+  one that says in turn that it holds its share and that it could not
+  take it is not doing what a custodian does. So has a custodian that is started again without a key
   it took a share with: when the key's file is gone from its
   `share_keys_dir` and its log holds no destruction of that key, it logs
   `this custodian can give a share it held no more` (`ERROR`), records

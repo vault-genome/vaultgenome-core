@@ -2736,6 +2736,24 @@ given release can still open.
 
 ### Fixed
 
+- **A custodian cannot keep the primary sealing** (ADR 0042, decision 4;
+  `internal/genome/sentinel`). A custodian that could not take its
+  share has the sentinel seal the state anew, and a second fault of its
+  own sealed nothing until it had held a generation again. But what a
+  custodian holds is what its word says, and a word costs it nothing:
+  one that said a fault, then that it held the generation sealed anew
+  for it, then a fault on that one, had the sentinel seal the whole
+  state again at every second asking — six times in thirty-six seconds
+  in the test that shows it — until the outbox was full. Named by an
+  independent reading. Once the state was sealed anew for a fault of
+  its own, a custodian's next fault now waits: a minute from then,
+  twice as long after each one that follows, a day at the most
+  (`MinResealWait`, `MaxResealWait`); after two days with none it
+  starts over. Its first fault is answered at once, as before, and
+  another custodian's fault is its own first. The heartbeat names a
+  fault while it waits, and the log says once for each wait that it
+  does.
+
 - **A word is held to its chip outside the lock of the heartbeat** (ADR
   0042, decision 4; `internal/genome/sentinel`). A sentinel took a
   custodian's word under the lock that its heartbeat and every seal

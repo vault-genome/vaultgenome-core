@@ -351,13 +351,16 @@ func TestAFaultIsAnsweredWithTheStateSealedAnewOnce(t *testing.T) {
 	gen2 := chain[2]
 
 	// Custodian two holds the newest generation now: its account is clear
-	// again, and a fault of its own on a later generation is answered.
+	// again, and a fault of its own on a later generation is answered —
+	// once the wait that follows a state sealed anew for it has passed
+	// (TestACustodianDoesNotKeepThePrimarySealing).
 	r.say(c2, s.ID(), holds(gen2), nil)
 	s.AskCustodians(context.Background())
 	r.tickFor(s, 2*time.Second)
 	if generations() != 3 {
 		t.Fatalf("holding a generation sealed the state: %d generations", generations())
 	}
+	r.clock.advance(MinResealWait)
 	gen3 := r.sealNext(s, "weights v3")
 	r.say(c2, s.ID(), holds(gen2), []ShareFault{{Generation: gen3.Generation, KeyID: gen3.KeyID, Reason: "the envelope does not open"}})
 	s.AskCustodians(context.Background())

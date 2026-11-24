@@ -191,8 +191,16 @@ published work this record names where it uses it.
    by then and cannot deal it again: it seals the state anew, as the next
    generation under a new key. It does so once for a fault. A custodian
    whose share of that next generation fails too causes no further
-   sealing until it has held a generation again, so that a faulty
-   custodian cannot keep the primary sealing.
+   sealing until it has held a generation again. And once the state was
+   sealed anew for a fault of its own, a custodian's next fault waits: a
+   minute from then, twice as long after each one that follows, a day at
+   the most; after two days with none it is as a custodian that never
+   had one. A word costs its custodian nothing, and "I hold it" followed
+   by "I could not take it" would otherwise have the sentinel seal the
+   whole state again at every second asking: a faulty custodian cannot
+   keep the primary sealing. The heartbeat names the fault while it
+   waits. The wait is of one run of the sentinel, which answers each
+   custodian's next fault at once after it is started again.
 
    So with a share a custodian took and can give no more. A custodian
    reads its keys when it starts. One that is started again without the
