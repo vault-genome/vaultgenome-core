@@ -43,6 +43,14 @@ live without one has to restart its sentinel by itself, and safely.
    signature and, when the sentinel attests, its chip's report. With a
    chip, a sentinel is armed under the chip's report or not at all.
 
+   The digest of a path is of what the path is: its type; its mode —
+   the permission bits with the setuid, setgid and sticky bits —; the
+   user and the group it belongs to; of a file its size and its content,
+   of a symlink its target, and of a directory every entry beneath it. A
+   binary made setuid, or a credential given to another user, is no
+   longer what was armed, with every byte as it was. As first built the
+   digest took the nine permission bits alone.
+
    The arming is named by its digest: the SHA-256 of the record's
    canonical form without signature and without the report. The moment
    is part of it: an arming made again is another arming, whatever the

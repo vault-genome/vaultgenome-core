@@ -92,9 +92,15 @@ func (w *PathWire) Check() *Trip {
 	return nil
 }
 
-// pathDigest hashes what a path is: for a file its mode and content, for a
-// symlink its target, for a directory every entry beneath it (relative
-// path, type, mode, size and content digest), sorted.
+// pathDigest hashes what a path is: for a file its mode, its owner, its
+// size and its content; for a symlink its owner and its target; for a
+// directory every entry beneath it (relative path, type, mode, owner, and
+// of a file its size and the digest of its content), sorted. The mode is
+// the permission bits with the setuid, setgid and sticky bits (modeBits),
+// the owner the user and the group, by their numbers: what a file may do
+// as another user, and who may change it, is part of what it is. What a
+// file-integrity checker sees beyond that — extended attributes — is a
+// probe's to watch (ProbeWire).
 func pathDigest(path string) (string, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
@@ -139,15 +145,43 @@ func pathDigest(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
+// modeBits are the permission bits of a mode with its setuid, setgid and
+// sticky bits, numbered as chmod(2) numbers them. A binary that was made
+// setuid is another binary to whoever runs it, with every byte and every
+// permission bit as it was.
+func modeBits(mode fs.FileMode) uint32 {
+	bits := uint32(mode.Perm())
+	if mode&fs.ModeSetuid != 0 {
+		bits |= 0o4000
+	}
+	if mode&fs.ModeSetgid != 0 {
+		bits |= 0o2000
+	}
+	if mode&fs.ModeSticky != 0 {
+		bits |= 0o1000
+	}
+	return bits
+}
+
+// ownerOf is who a path belongs to: its user and its group, by their
+// numbers (wires_owner_unix.go). A system that does not say is one a path
+// wire cannot be armed on: on Windows, where acpctl runs as the operator's
+// tool and no sentinel watches, none is (wires_owner_other.go).
+var ownerOf = systemOwner
+
 func entryLine(path, rel string, info fs.FileInfo) (string, error) {
 	mode := info.Mode()
+	uid, gid, err := ownerOf(info)
+	if err != nil {
+		return "", err
+	}
 	switch {
 	case mode&fs.ModeSymlink != 0:
 		target, err := os.Readlink(path)
 		if err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("%s\x00link\x00%s\n", rel, target), nil
+		return fmt.Sprintf("%s\x00link\x00%d:%d\x00%s\n", rel, uid, gid, target), nil
 	case mode.IsRegular():
 		f, err := os.Open(path)
 		if err != nil {
@@ -159,9 +193,9 @@ func entryLine(path, rel string, info fs.FileInfo) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("%s\x00file\x00%o\x00%d\x00%x\n", rel, mode.Perm(), n, h.Sum(nil)), nil
+		return fmt.Sprintf("%s\x00file\x00%o\x00%d:%d\x00%d\x00%x\n", rel, modeBits(mode), uid, gid, n, h.Sum(nil)), nil
 	default:
-		return fmt.Sprintf("%s\x00%s\x00%o\n", rel, mode.Type(), mode.Perm()), nil
+		return fmt.Sprintf("%s\x00%s\x00%o\x00%d:%d\n", rel, mode.Type(), modeBits(mode), uid, gid), nil
 	}
 }
 

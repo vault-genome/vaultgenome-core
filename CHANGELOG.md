@@ -2736,6 +2736,17 @@ given release can still open.
 
 ### Fixed
 
+- **A path tripwire sees the whole mode and the owner** (ADR 0043,
+  decision 1; `internal/genome/sentinel`). The digest a path tripwire
+  is armed with took a path's nine permission bits, and neither the
+  setuid, setgid and sticky bits nor who the path belongs to: a watched
+  binary made setuid, or a watched credential given to another user,
+  fired nothing. Noted by an independent reading; shown by a test that
+  fails without the change. The digest now takes the mode with those
+  three bits and the user and group of every entry. An arming record
+  comes with this release, so no arming made before has to be made
+  again for it.
+
 - **A lineage that could not be judged is asked for again** (ADR 0042,
   decision 9; `internal/genome/sentinel`). The sentinel asked a
   custodian for the lineage of its set once for each word, whatever

@@ -329,6 +329,20 @@ func TestProbeWire(t *testing.T) {
 	mustNot(t, (&ProbeWire{}).Arm(), "an empty probe")
 }
 
+// special sets one of the setuid, setgid and sticky bits on a path, with
+// its permission bits as they are, and holds that the system kept it.
+func special(t *testing.T, path string, bit os.FileMode) {
+	t.Helper()
+	info, err := os.Stat(path)
+	must(t, err)
+	must(t, os.Chmod(path, info.Mode().Perm()|bit))
+	after, err := os.Stat(path)
+	must(t, err)
+	if after.Mode()&bit == 0 || after.Mode().Perm() != info.Mode().Perm() {
+		t.Fatalf("%s is %v after the bit %v was set on %v", path, after.Mode(), bit, info.Mode())
+	}
+}
+
 func TestPathWireSeesEveryChange(t *testing.T) {
 	cases := map[string]func(t *testing.T, dir string){
 		"content":  func(t *testing.T, dir string) { write(t, filepath.Join(dir, "a"), "changed") },
@@ -341,6 +355,10 @@ func TestPathWireSeesEveryChange(t *testing.T) {
 		},
 		"dir mode": func(t *testing.T, dir string) { must(t, os.Chmod(filepath.Join(dir, "sub"), 0o700)) },
 		"whole":    func(t *testing.T, dir string) { must(t, os.RemoveAll(dir)) },
+		// A file made setuid, and a directory made sticky, with every
+		// permission bit and every byte as it was.
+		"setuid":     func(t *testing.T, dir string) { special(t, filepath.Join(dir, "a"), os.ModeSetuid) },
+		"sticky dir": func(t *testing.T, dir string) { special(t, filepath.Join(dir, "sub"), os.ModeSticky) },
 	}
 	for name, change := range cases {
 		t.Run(name, func(t *testing.T) {
