@@ -442,9 +442,12 @@ published work this record names where it uses it.
    first, with the refusals that stood when the key was assembled —
    custodian, decision, request, refusal, reason
    (`custody.stepped_back`). A custodian that confirms the receipt holds
-   that account to what it knows. By its policy: each such generation
-   is refused by as many custodians as send a standby back, each a
-   custodian the policy names, under its index and its signing key. By
+   that account to what it knows. By its policy and its set: each such
+   generation is refused by as many custodians as send a standby back,
+   each a machine of the set in force for the custodian — the policy's
+   own, or the one a re-dealing left (decision 8) —, in its place and
+   under its signing key. The standby counts so: it hears the set in
+   force, and a machine that was replaced has no word there. By
    its own record: a refusal named as its own is one its log holds —
    that refusal, of that generation, in that handshake, given to the
    TEE that signed the receipt — under a decision about this alarm, as

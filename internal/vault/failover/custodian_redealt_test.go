@@ -24,6 +24,7 @@ import (
 type fakeHeld struct {
 	readOn  error
 	sets    map[string]heldSet // by the re-dealing that left each; "" the policy's
+	inForce []Custodian        // the set in force for the machine now
 	made    []keyshare.Share
 	of      []keyshare.Commitments
 	shut    error // why a share it holds by a re-dealing did not open
@@ -48,6 +49,11 @@ func (f *fakeHeld) SetIn(by string) ([]Custodian, CustodianVerifiers, bool) {
 	f.unread = f.unread || f.read == 0
 	s, ok := f.sets[by]
 	return s.custodians, s.verifiers, ok
+}
+
+func (f *fakeHeld) InForce() []Custodian {
+	f.unread = f.unread || f.read == 0
+	return f.inForce
 }
 
 func (f *fakeHeld) Redealt(string) (Made, error) {

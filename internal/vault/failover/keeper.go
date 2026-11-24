@@ -2937,6 +2937,17 @@ func (k *Keeper) ReadOn(events []audit_event.AuditEvent) error {
 	return k.inheritNow()
 }
 
+// InForce is the set of custodians in force for this machine, as its log
+// has it: the set the last re-dealing that stands for it left, each machine
+// in its place, or the policy's own while none stands. It is what a
+// failover holds the standby's account of who refused a generation to
+// (Executor.steppedBack).
+func (k *Keeper) InForce() []Custodian {
+	k.setsMu.RLock()
+	defer k.setsMu.RUnlock()
+	return slices.Clone(k.sets[len(k.sets)-1].custodians)
+}
+
 // SetIn is the set of custodians of this machine's lineage that a
 // re-dealing left in force, by the re-dealing's ID — the policy's own for
 // none —, with the verifiers of its machines' TEEs: what a failover holds a

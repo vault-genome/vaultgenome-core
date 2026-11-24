@@ -398,8 +398,8 @@ func TestCustodians_WhatAReceiptsAccountOfAStepBackIsHeldTo(t *testing.T) {
 		want string
 	}{
 		"on one refusal":                     {edited(func(b []receipt.SteppedBack) { b[0].Refusals = b[0].Refusals[1:] }), "on 1 refusals; under the policy's custody of 2 of 3 it takes 2 to send the standby back"},
-		"by a custodian the policy has not":  {edited(func(b []receipt.SteppedBack) { b[0].Refusals[1].Index = 9 }), "a refusal under index 9, and the policy names no custodian of that index"},
-		"under another custodian's index":    {edited(func(b []receipt.SteppedBack) { b[0].Refusals[1].Index = 2 }), `a refusal under index 2 by "custodian-3"; the policy's custodian 2 signs under "custodian-2"`},
+		"by a custodian the policy has not":  {edited(func(b []receipt.SteppedBack) { b[0].Refusals[1].Index = 9 }), "a refusal under index 9, and the set in force for this custodian has no place of that index"},
+		"under another custodian's index":    {edited(func(b []receipt.SteppedBack) { b[0].Refusals[1].Index = 2 }), `a refusal under index 2 by "custodian-3"; the machine in place 2 of the set in force for this custodian signs under "custodian-2"`},
 		"a refusal of its own it never gave": {edited(func(b []receipt.SteppedBack) { b[0].Refusals[0].RefusalID = "made-up" }), "its audit log records no such refusal of key " + gen1.KeyID},
 		"its refusal, of another generation": {edited(func(b []receipt.SteppedBack) { b[0].KeyID = strings.Replace(b[0].KeyID, "-g1-", "-g7-", 1) }), "its audit log records no such refusal of key"},
 		"its refusal, in another handshake":  {edited(func(b []receipt.SteppedBack) { b[0].Refusals[0].RequestID = "another-request" }), "its audit log records no such refusal"},

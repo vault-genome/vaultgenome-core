@@ -2736,6 +2736,20 @@ given release can still open.
 
 ### Fixed
 
+- **A step back after a replacement is confirmed** (ADR 0042, decisions
+  6 and 8; `internal/vault/failover`). A custodian that confirms a
+  restore holds the receipt's account of the generations the standby
+  stepped back from to what it knows: who refused each. It held the
+  refusers to the policy's own custodians, and the standby counts the
+  refusals of the set in force — after a replacement, of the machine of
+  the reserve in the lost custodian's place. So after any replacement no
+  custodian confirmed a restore that had stepped back: under a
+  quarantine, or with a share that did not open, the failover was never
+  completed. Found by an independent reading, shown by a test that fails
+  without the change. The refusers are now held to the set in force for
+  the custodian, as its own log has it when it confirms. Tests: package
+  tests; 7 breaks, each caught by a test.
+
 - **A closed chain ends at the generation the standby went on from**
   (ADR 0042, decision 11; `internal/vault/failover`). A
   custodian's keeper of the primary's chain, closed by the failover,

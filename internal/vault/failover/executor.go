@@ -120,7 +120,7 @@ type Config struct {
 }
 
 // Holder is what a custodian holds between failovers, as its keeper knows
-// it (Keeper.ReadOn, Keeper.SetIn, Keeper.Redealt).
+// it (Keeper.ReadOn, Keeper.SetIn, Keeper.InForce, Keeper.Redealt).
 type Holder interface {
 	// ReadOn takes in what this custodian's log, as given, holds beyond
 	// what was read of it — a set a re-dealing left in force for this
@@ -132,6 +132,10 @@ type Holder interface {
 	// re-dealing left in force, the policy's for none, with the verifiers of
 	// its machines' TEEs; false when this machine does not know it.
 	SetIn(redealing string) ([]Custodian, CustodianVerifiers, bool)
+	// InForce is the set of custodians in force for this machine: the one
+	// the last re-dealing that stands for it left, each machine in its
+	// place, or the policy's own while none stands.
+	InForce() []Custodian
 	// Redealt are this custodian's checked shares of a generation that
 	// re-dealings made, and why one of them could not be opened.
 	Redealt(keyID string) (Made, error)

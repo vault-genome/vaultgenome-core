@@ -849,15 +849,18 @@ func (e *Executor) oneAlarm(open OpenDecision, events []audit_event.AuditEvent, 
 
 // steppedBack holds what the standby's receipt says of the generations it
 // stepped back from (ADR 0042, decision 6) to what this custodian knows
-// (kms.ConfirmRequest). By its policy: every such generation is refused
-// by as many custodians as send a standby back — so many that fewer than
-// the threshold are left to release it — and each of them is a custodian
-// the policy names, under the index and the signing key it gives it. By
-// its own record: a refusal the receipt names as this custodian's is one
-// its log holds — that refusal, of that generation, given in that
-// handshake to the TEE that signed the receipt — under a decision that is
-// this failover's: the open one, or an earlier one of its own about the
-// same alarm.
+// (kms.ConfirmRequest). By its policy and its set: every such generation
+// is refused by as many custodians as send a standby back — so many that
+// fewer than the threshold are left to release it — and each of them is a
+// machine of the set in force for this custodian, in the place and under
+// the signing key that set gives it (inForceNow): the policy's own set, or
+// the one a re-dealing left (decision 8). The standby counts so: it hears
+// the set in force, and a machine a re-dealing replaced has no word there
+// any more. By its own record: a refusal the receipt names as this
+// custodian's is one its log holds — that refusal, of that generation,
+// given in that handshake to the TEE that signed the receipt — under a
+// decision that is this failover's: the open one, or an earlier one of its
+// own about the same alarm.
 func (e *Executor) steppedBack(open OpenDecision, events []audit_event.AuditEvent, measurement []byte) func([]receipt.SteppedBack) error {
 	p := e.cfg.Policy
 	return func(back []receipt.SteppedBack) error {
@@ -865,8 +868,12 @@ func (e *Executor) steppedBack(open OpenDecision, events []audit_event.AuditEven
 		if err != nil {
 			return err
 		}
+		set, err := e.inForceNow()
+		if err != nil {
+			return err
+		}
 		named := map[uint32]string{}
-		for _, m := range p.Custody.Custodians {
+		for _, m := range set {
 			named[m.Index] = m.SigningKeyID
 		}
 		need := len(p.Custody.Custodians) - p.Custody.Threshold + 1
@@ -878,9 +885,9 @@ func (e *Executor) steppedBack(open OpenDecision, events []audit_event.AuditEven
 			for _, f := range sb.Refusals {
 				switch kid, ok := named[f.Index]; {
 				case !ok:
-					return fmt.Errorf("generation %d: a refusal under index %d, and the policy names no custodian of that index", sb.Generation, f.Index)
+					return fmt.Errorf("generation %d: a refusal under index %d, and the set in force for this custodian has no place of that index", sb.Generation, f.Index)
 				case kid != f.Custodian:
-					return fmt.Errorf("generation %d: a refusal under index %d by %q; the policy's custodian %d signs under %q", sb.Generation, f.Index, f.Custodian, f.Index, kid)
+					return fmt.Errorf("generation %d: a refusal under index %d by %q; the machine in place %d of the set in force for this custodian signs under %q", sb.Generation, f.Index, f.Custodian, f.Index, kid)
 				case f.Index != e.me.Index:
 					continue // another custodian's: the standby's TEE signs for what it counted
 				}
@@ -1206,6 +1213,21 @@ func (e *Executor) setIn(by string) ([]Custodian, CustodianVerifiers, bool) {
 		return e.cfg.Policy.Custody.Custodians, e.cfg.Custodian.Verifiers, true
 	}
 	return nil, nil, false
+}
+
+// inForceNow is the set of custodians in force for this custodian, as its
+// log has it now: the machines of the set the last re-dealing that stands
+// for it left, each in its place, as its keeper knows them once it has read
+// the log on (Holder.InForce); under a policy with no reserve, the policy's
+// own.
+func (e *Executor) inForceNow() ([]Custodian, error) {
+	if e.cfg.Held == nil {
+		return e.cfg.Policy.Custody.Custodians, nil
+	}
+	if err := e.cfg.Held.ReadOn(e.cfg.Events()); err != nil {
+		return nil, fmt.Errorf("failover: the set in force for this custodian, as its log has it now: %w", err)
+	}
+	return e.cfg.Held.InForce(), nil
 }
 
 // setsNow is setIn once this custodian's keeper has read its log as it is
