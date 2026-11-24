@@ -195,8 +195,9 @@ jobs:
         run: make verify-reproducible
 
   # 04 to 07: the tests, a runner for each way they run. 45 min: the package
-  # of the release binaries is given 35 (Makefile, INTEGRATION_TIMEOUT),
-  # after what checks out, sets up Go and builds.
+  # of the release binaries is given 35 (Makefile, INTEGRATION_TIMEOUT) and
+  # a package of the unit tests 25 (UNIT_TIMEOUT), after what checks out,
+  # sets up Go and builds.
   tests:
     name: ${{ matrix.check }}
     runs-on: ubuntu-latest

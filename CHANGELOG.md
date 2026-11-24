@@ -2653,6 +2653,16 @@ given release can still open.
 
 ### Changed
 
+- **A package of the unit tests is given 25 minutes** (`Makefile`,
+  `.github/workflows/vault-gate.yml`). `make test`, `make test-race`,
+  `make test-fips140-only` and `make coverage` gave `go test` no time, so
+  a package ran under go test's own ten minutes. The largest,
+  `internal/vault/failover`, takes 283 s on four cores, the size of a CI
+  runner, and 362 s under the race detector: past half of the ten
+  minutes, on a machine faster than a runner. `UNIT_TIMEOUT` gives a
+  package 25 minutes, under the 45 of the job that runs each of those
+  targets, so that a test that hangs ends with go test's stacks of every
+  goroutine, and not with the job cut off.
 - **The gate runs its tests in parallel jobs** (`.github/workflows/vault-gate.yml`,
   `docs/doctrine/ci-security-policy.md` §1). The gate was one job of 30
   minutes, and the tests ran in it four times over — unit, the race

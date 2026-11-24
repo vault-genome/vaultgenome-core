@@ -153,13 +153,25 @@ lint:
 
 # --- tests --------------------------------------------------------------------
 
+# A package of the unit tests runs under go test's own ten minutes when it
+# is given no other time, and the largest has grown towards that: on four
+# cores of an AMD EPYC 9R14 (taskset and GOMAXPROCS=4: the size of a GitHub
+# runner, ubuntu-latest) internal/vault/failover takes 283 s, 362 s under
+# the race detector and 290 s under fips140=only (24.11.2026, at f54a0d94)
+# — past half of the ten minutes under the race detector, on a machine
+# faster than a runner. 25 min for a package: under the 45 min of the CI
+# job that runs each of these targets (vault-gate.yml, tests), so that a
+# test that hangs ends with go test's stacks of every goroutine, not with
+# the job cut off; measure again when a package grows past half of it.
+UNIT_TIMEOUT ?= 25m
+
 .PHONY: test
 test:
-	$(GO) test -count=1 $(PKG)
+	$(GO) test -count=1 -timeout=$(UNIT_TIMEOUT) $(PKG)
 
 .PHONY: test-race
 test-race:
-	$(GO) test -count=1 -race $(PKG)
+	$(GO) test -count=1 -timeout=$(UNIT_TIMEOUT) -race $(PKG)
 
 # The assessment of ADR 0030: the unit tests on the certified Go
 # Cryptographic Module (GOFIPS140=v1.0.0, CMVP #5247) with enforcement on
@@ -168,7 +180,7 @@ test-race:
 # only approved services.
 .PHONY: test-fips140-only
 test-fips140-only:
-	GOFIPS140=v1.0.0 GODEBUG=fips140=only $(GO) test -count=1 $(PKG)
+	GOFIPS140=v1.0.0 GODEBUG=fips140=only $(GO) test -count=1 -timeout=$(UNIT_TIMEOUT) $(PKG)
 
 # The package of the release binaries runs as long as what it waits for —
 # heartbeats, a custodian held lost after 20 s, decisions and their lives,
@@ -197,7 +209,7 @@ test-doctrine:
 # when any test in the module executes it (policy: ci-security-policy.md §8).
 .PHONY: coverage
 coverage:
-	$(GO) test -count=1 -coverpkg=./... -coverprofile=coverage.out $(PKG)
+	$(GO) test -count=1 -timeout=$(UNIT_TIMEOUT) -coverpkg=./... -coverprofile=coverage.out $(PKG)
 
 # --- benchmarks ---------------------------------------------------------------
 
