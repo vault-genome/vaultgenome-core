@@ -525,6 +525,25 @@ releases its own share, and the standby assembles the key inside its TEE.
   learns the set from a custodian's word, takes the lineage that shows
   it, and deals the next generation to it.
 
+  **One custodian at a time, until the replacement is whole.** From a
+  loss until every member of the new set holds its share of every
+  generation the replacement deals anew — the newest too, which the
+  sentinel may have sealed to the set as it was after the loss, and which
+  the replacement deals in its later rounds —, both custodians that stay
+  must work (ADR 0042, "One custodian at a time"). The replacement is
+  whole once the words of the three name its sharing of the newest
+  generation; until then, of a generation the machine that came in holds
+  nothing of, the two old shares are all there is. A second loss inside
+  that window is two at once, beyond 2 of 3: the standby cannot assemble
+  such a generation, and it does not step back from it on the one
+  refusal of the machine that came in — n − k + 1 refusals send it back,
+  two of three, so that no one custodian can have an older state
+  restored in place of a newer one. It waits for the release of the
+  custodian it no longer hears: start that custodian again on its disk,
+  and the failover goes on with it, as with any custodian started again
+  in the middle of a failover. A larger set — more custodians, the same
+  formats — is what survives two at once.
+
   **The operator removes a custodian that answers.** A custodian an
   attacker holds whole answers as it always did, and its silence never
   comes. One that answers and takes no part in a replacement — it does
