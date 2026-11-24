@@ -40,8 +40,9 @@
 #           arming the policy names comes back
 #   follows the primary lost and no custodian with it. One custodian has
 #           lost the key its share of the newest generation was dealt to:
-#           it decides, finds its share dealt to a key it has no record
-#           of, says so and releases nothing. Another has that share
+#           started again, it finds its share dealt to a key it has no
+#           record of and puts that on its record, once; it decides, says
+#           so to the standby and releases nothing. Another has that share
 #           spoiled in its copy of the outbox: the file is another than
 #           the one the record of the sentinel names by its digest, so it
 #           finds no fault, takes the file the record names from the
@@ -1079,15 +1080,16 @@ def of(kind):
     return [(n, e.get("payload") or {}) for n, e in enumerate(es) if e.get("kind") == kind]
 decided, faults, denied, closed, chain = of("FAILOVER_DECIDED"), of("CUSTODY_FAULT"), of("KEY_RELEASE_DENIED"), of("FAILOVER_NOT_COMPLETED"), of("CHAIN_CONTINUED")
 fault2 = [(n, p) for n, p in faults if p.get("generation") == LAST and p.get("key_id") == g2.get("key_id")]
-say(len(decided) == 1 and len(fault2) == 1 and fault2[0][0] > decided[0][0]
-    and "share %d of %s is dealt to the key %s, which this custodian has no record of" % (F, g2.get("key_id"), tag2) in fault2[0][1].get("reason", ""),
-    "custodian %d decided by itself, as the others did; it found that its share of generation %d is dealt to a key it has no record of, and put that on its record" % (F, LAST),
-    "the log of custodian %d does not hold one decision and, after it, the fault of its share of generation %d" % (F, LAST))
+lines = text(c + "failover.log").splitlines()
+say(len(decided) == 1 and len(fault2) == 1 and fault2[0][0] < decided[0][0]
+    and "share %d of %s is dealt to the key %s, which this custodian has no record of" % (F, g2.get("key_id"), tag2) in fault2[0][1].get("reason", "")
+    and len(said(lines, "this custodian can give a share it held no more")) == 1,
+    "custodian %d, started again, found at its first pass that its share of generation %d is dealt to a key it has no record of, said so, and put that on its record: once, before it decided anything, and not a second time when it opened the envelope at the failover; it decided by itself, as the others did" % (F, LAST),
+    "the log of custodian %d does not hold one fault of its share of generation %d, found before its one decision" % (F, LAST))
 say(len(denied) == 1 and len(decided) == 1 and denied[0][1].get("decision_id") == decided[0][1].get("decision_id") and denied[0][1].get("stage") == "custody" and denied[0][0] > (fault2[0][0] if fault2 else 10 ** 9)
     and "KEY_RELEASE_AUTHORIZED" not in k and "CROSS_CLOUD_RESTORE_COMPLETED" not in k,
     "it released nothing: one release denied on its log, under that decision, and none authorized; it confirmed no restore",
     "the log of custodian %d holds a release, or a restore confirmed, or no release denied under its decision" % F)
-lines = text(c + "failover.log").splitlines()
 say(len(said(lines, "share does not check")) >= 1 and len(said(lines, "no share released: this custodian refused the generation, and told the standby")) >= 1,
     "its log says so, in words: its share does not check; it refused the generation, and told the standby",
     "the log of custodian %d does not say that its share does not check and that it told the standby" % F)

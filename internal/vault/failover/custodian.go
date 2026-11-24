@@ -1251,20 +1251,48 @@ func shareMaterial(keyID string, share keyshare.Share, of keyshare.Commitments) 
 	}
 }
 
-// fault puts a share that does not check on this custodian's record.
+// fault puts a share that does not check on this custodian's record —
+// once: a fault its log holds of that share for the same reason, which
+// its keeper found at a pass (Keeper.Tend), is the one found here, and is
+// not recorded a second time. It is said in the log either way.
 func (e *Executor) fault(rec sentinel.SealRecord, reason error) {
 	_, sid := e.cfg.Policy.Sentinel()
-	raw, err := json.Marshal(custodyFaultPayload{
+	fault := custodyFaultPayload{
 		PolicySerial: e.cfg.Policy.Serial, Sentinel: sid, Index: e.me.Index, Generation: rec.Generation, KeyID: ids.KeyID(rec.KeyID),
 		Sharing: rec.Custody.Commitments.ID(), Reason: reason.Error(), FoundAt: e.cfg.Clock.Now().UTC(),
-	})
-	if err == nil {
-		_, err = e.cfg.Audit.Emit(audit_event.KindCustodyFault, raw, "", "", "")
 	}
-	if err != nil {
-		e.log.Error("a custody fault could not be recorded", slog.String("err", err.Error()))
+	if !e.faultOnRecord(fault) {
+		raw, err := json.Marshal(fault)
+		if err == nil {
+			_, err = e.cfg.Audit.Emit(audit_event.KindCustodyFault, raw, "", "", "")
+		}
+		if err != nil {
+			e.log.Error("a custody fault could not be recorded", slog.String("err", err.Error()))
+		}
 	}
 	e.log.Error("this custodian's share does not check", slog.Uint64("generation", rec.Generation), slog.String("reason", reason.Error()))
+}
+
+// faultOnRecord says whether this custodian's log holds that fault, as its
+// keeper holds one fault of a generation to another (Keeper.faulted): of
+// the same sentinel's dealing of the same genome key, for the same reason —
+// as far as a word carries a reason, which is how far a keeper records
+// one. A fault of another key, of another sentinel's chain or for another
+// reason is another fault, and is recorded.
+func (e *Executor) faultOnRecord(fault custodyFaultPayload) bool {
+	for _, ev := range e.cfg.Events() {
+		if ev.Kind != audit_event.KindCustodyFault {
+			continue
+		}
+		var p custodyFaultPayload
+		if err := json.Unmarshal(ev.Payload, &p); err != nil {
+			continue
+		}
+		if p.Sentinel == fault.Sentinel && p.KeyID == fault.KeyID && bounded(p.Reason) == bounded(fault.Reason) {
+			return true
+		}
+	}
+	return false
 }
 
 // catchUp returns the verified chain of this custodian's copy of the

@@ -750,7 +750,14 @@ releases its own share, and the standby assembles the key inside its TEE.
   reports. A custodian that could not take its share (`CUSTODY_FAULT` on
   its log) has the sentinel seal the state anew, once, as the next
   generation under a new key: the key of the one it could not take is
-  erased by then. A shares file in a custodian's copy that is not the
+  erased by then. So has a custodian that is started again without a key
+  it took a share with: when the key's file is gone from its
+  `share_keys_dir` and its log holds no destruction of that key, it logs
+  `this custodian can give a share it held no more` (`ERROR`), records
+  the `CUSTODY_FAULT` once, and holds its share of the state sealed anew
+  under a key it has. Look at the custodian's disk: a key's file leaves
+  that directory only by a destruction, which leaves a record in its
+  place. A shares file in a custodian's copy that is not the
   file the sentinel's record names is no such fault: the record names
   its shares file by digest, and what carries a copy can damage it. The
   custodian's log says `this custodian could not hold its share to the

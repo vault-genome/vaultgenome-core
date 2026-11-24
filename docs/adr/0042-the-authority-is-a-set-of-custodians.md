@@ -187,6 +187,18 @@ published work this record names where it uses it.
    sealing until it has held a generation again, so that a faulty
    custodian cannot keep the primary sealing.
 
+   So with a share a custodian took and can give no more. A custodian
+   reads its keys when it starts. One that is started again without the
+   key it took a share with — the key's file is gone from its keys, and
+   its log holds no destruction of it — records the fault of that share,
+   and its word reports the fault in the place of the holding: the
+   sentinel seals the state anew for it as for a share it could not
+   take. Without that its word said only that it held nothing of the
+   generation, and the generation stood on one custodian fewer with
+   nothing on any log. A fault is on a custodian's log once: what its
+   keeper recorded at a pass is not recorded again when the custodian
+   finds it opening the envelope at a failover.
+
    A fault is what a custodian finds against what it was dealt: a shares
    file of its copy that is not what the record says, a dealing that is
    not what the set the record names is, an envelope dealt to a key it

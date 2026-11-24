@@ -2813,3 +2813,159 @@ func TestLiveCustody_ACustodianThatGoesSilentIsHeldLostByTheOthers(t *testing.T)
 		}
 	}
 }
+
+// A custodian whose disk loses the file of the key its share of the newest
+// generation was dealt to can give that share no more — and nothing of
+// that is seen while it runs: it read its keys when it started. Started
+// again, it finds it by itself and says so: a fault on its log, once, and
+// in its word. The primary's sentinel seals the state anew on that word,
+// and the custodian holds its share of it under a key it has. The newest
+// generation stands on three custodians again, and nobody was asked.
+// Before this was built the custodian's word said no more than that it
+// held nothing of the generation, the sentinel sealed nothing, and the
+// generation stood on two custodians with nothing on any log.
+func TestLiveCustody_AKeyGoneFromACustodiansKeysIsSealedAnewFor(t *testing.T) {
+	r := newCustodyRig(t, "30s")
+	reports := make([]string, 3)
+	procs := make([]*proc, 3)
+	for i := range procs {
+		reports[i] = filepath.Join(t.TempDir(), fmt.Sprintf("report-%d.json", i+1))
+		procs[i] = r.failover(t, i+1, reports[i], "")
+	}
+	primary := r.sentinel(t)
+	for g, weights := range []string{"", "lora weights, epoch 2"} {
+		if weights != "" {
+			if err := os.WriteFile(filepath.Join(r.state, "adapter", "adapter_model.safetensors"), []byte(weights), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		waitFor(t, 20*time.Second, fmt.Sprintf("generation %d", g), func() bool { return r.records(t) >= g+1 })
+		r.waitHeld(t, uint64(g), 1, 2, 3)
+	}
+	c := r.custodians[1]
+	dealt := r.dealtTo(t, 1, 2)
+	if !dealt.word || dealt.tag == c.escrowTag {
+		t.Fatalf("custodian 2's share of generation 1 was dealt to %+v; its escrow key of the policy is %s", dealt, c.escrowTag)
+	}
+
+	// Custodian two is stopped, the file of that key goes from its keys —
+	// no record of the key destroyed takes its place —, and it is started
+	// again.
+	if _, killed := procs[1].stop(); killed {
+		t.Fatal("sagvd failover (custodian 2) ignored SIGTERM")
+	}
+	if code := exitCode(procs[1]); code != 0 {
+		t.Fatalf("custodian 2 exited %d on SIGTERM, want 0\n%s", code, procs[1].log.String())
+	}
+	files, err := filepath.Glob(filepath.Join(c.keysDir, "key-*.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone := 0
+	for _, f := range files {
+		var k struct {
+			EscrowKey string `json:"escrow_key"`
+			Sealed    []byte `json:"sealed"`
+		}
+		raw, err := os.ReadFile(f)
+		if err != nil || json.Unmarshal(raw, &k) != nil {
+			t.Fatalf("%s: %v", f, err)
+		}
+		if k.EscrowKey == dealt.tag && len(k.Sealed) > 0 {
+			if err := os.Remove(f); err != nil {
+				t.Fatal(err)
+			}
+			gone++
+		}
+	}
+	if gone != 1 {
+		t.Fatalf("%d files of custodian 2's keys hold the key %s sealed, want 1: %v", gone, dealt.tag, c.keys(t))
+	}
+	procs[1] = r.failover(t, 2, reports[1], "")
+
+	// The same state, sealed anew as generation 2, and held by all three.
+	waitFor(t, 30*time.Second, "the state sealed anew for custodian 2", func() bool { return r.records(t) >= 3 })
+	r.waitHeld(t, 2, 1, 2, 3)
+	if n := r.records(t); n != 3 {
+		t.Fatalf("the sentinel sealed %d generations, want 3: one fault, sealed anew for once\n%s", n, primary.log.String())
+	}
+	record := func(g int) (rec struct {
+		KeyID         string `json:"key_id"`
+		PayloadSHA256 string `json:"payload_sha256"`
+	}) {
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join(r.outbox, fmt.Sprintf("gen-%06d.seal.json", g)))
+		if err != nil || json.Unmarshal(raw, &rec) != nil {
+			t.Fatalf("the record of generation %d: %v", g, err)
+		}
+		return rec
+	}
+	if was, anew := record(1), record(2); anew.PayloadSHA256 != was.PayloadSHA256 || anew.KeyID == was.KeyID {
+		t.Fatalf("generation 2 is not the state of generation 1 under a new key: %+v, then %+v", was, anew)
+	}
+	if to := r.dealtTo(t, 2, 2); !to.word || to.tag == dealt.tag || to.tag == c.escrowTag {
+		t.Fatalf("custodian 2's share of generation 2 was dealt to %+v; the key that is gone is %s", to, dealt.tag)
+	}
+	if !strings.Contains(primary.log.String(), "a custodian could not take its share: the state is sealed anew") {
+		t.Fatalf("the sentinel does not say why it sealed anew\n%s", primary.log.String())
+	}
+	h, _ := r.heartbeat(t)
+	if h.Custody == nil || len(h.Custody.Holders) != 3 {
+		t.Fatalf("the heartbeat %+v", h)
+	}
+	for i, holder := range h.Custody.Holders {
+		if holder.Held == nil || *holder.Held != 2 {
+			t.Fatalf("the heartbeat's word of custodian %d: %+v", i+1, holder)
+		}
+	}
+
+	// On custodian two's own record: the fault of generation 1, once, for
+	// the key that is gone; and its share of generation 2 held.
+	var faults []struct {
+		Generation uint64 `json:"generation"`
+		Reason     string `json:"reason"`
+	}
+	held := 0
+	for _, e := range c.auditEvents(t) {
+		switch e.Kind {
+		case "CUSTODY_FAULT":
+			var p struct {
+				Generation uint64 `json:"generation"`
+				Reason     string `json:"reason"`
+			}
+			if err := json.Unmarshal(e.Payload, &p); err != nil {
+				t.Fatal(err)
+			}
+			faults = append(faults, p)
+		case "KEY_SHARE_HELD":
+			held++
+		}
+	}
+	if len(faults) != 1 || faults[0].Generation != 1 || !strings.Contains(faults[0].Reason, "is dealt to the key "+dealt.tag+", which this custodian has no record of") {
+		t.Fatalf("the faults on custodian 2's log: %+v", faults)
+	}
+	if held != 3 {
+		t.Fatalf("custodian 2's log has it take %d shares, want 3: of generations 0 and 1, and of the state sealed anew", held)
+	}
+	if !strings.Contains(procs[1].log.String(), "this custodian can give a share it held no more") {
+		t.Fatalf("custodian 2 does not say that it can give a share it held no more\n%s", procs[1].log.String())
+	}
+	// The two others found nothing, and nothing more is sealed.
+	for _, i := range []int{0, 2} {
+		if kinds := r.custodians[i].kindsOn(t); kinds["CUSTODY_FAULT"] != 0 {
+			t.Fatalf("custodian %d's log: %v", i+1, kinds)
+		}
+	}
+	time.Sleep(3 * time.Second)
+	if n := r.records(t); n != 3 {
+		t.Fatalf("the sentinel sealed %d generations after the fault was answered, want 3", n)
+	}
+	for i, p := range procs {
+		if took, killed := p.stop(); killed {
+			t.Fatalf("sagvd failover (custodian %d) ignored SIGTERM for %s", i+1, took)
+		}
+		if ok, _ := r.custodians[i].auditVerify(t); !ok {
+			t.Fatalf("custodian %d's audit log does not verify", i+1)
+		}
+	}
+}

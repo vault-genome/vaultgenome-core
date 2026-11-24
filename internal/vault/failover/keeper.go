@@ -869,6 +869,11 @@ func (k *Keeper) readBack(e audit_event.AuditEvent) error {
 		if p.Sentinel == k.sid {
 			k.faulted[string(p.KeyID)] = p.Reason
 			k.first(string(p.KeyID), p.FoundAt)
+			// A fault found of a share after it was taken ends the holding, as
+			// a share taken ends the fault before it: the custodian can give
+			// that share no more — the key it took it with is gone (Tend), or
+			// its envelope did not open at a failover (Executor.fault).
+			delete(k.held, string(p.KeyID))
 		}
 	case audit_event.KindChainContinued:
 		// The chain this sentinel seals was continued after a failover: it
@@ -1215,19 +1220,33 @@ func (k *Keeper) Tend(ctx context.Context) error {
 		if rec.Generation < from {
 			continue
 		}
-		if _, ok := k.held[rec.KeyID]; ok {
-			continue
-		}
 		if _, ok := k.redealt[rec.KeyID]; ok {
 			// In force by a re-dealing: this custodian's share of the generation
 			// is the one the re-dealing made, and the sentinel's record deals it
 			// nothing more to take.
 			continue
 		}
-		if k.others[rec.KeyID] {
-			continue
+		var (
+			tag string
+			err error
+		)
+		if h, ok := k.held[rec.KeyID]; ok {
+			if _, has := k.cfg.Keys.Lookup(h.tag); has {
+				continue
+			}
+			// The key it took this share with is gone from its keys, and no
+			// record of the key destroyed stands in its place: its log would
+			// hold that destruction, and would not hold the share. It can give
+			// the share no more. That is found as it is of a share dealt to a
+			// key it never had — a fault, on its log and in its word in the
+			// place of the holding, on which the sentinel seals the state anew.
+			err = noRecordOf(k.me.Index, rec.KeyID, h.tag)
+		} else {
+			if k.others[rec.KeyID] {
+				continue
+			}
+			tag, err = k.take(rec)
 		}
-		tag, err := k.take(rec)
 		now := k.now() // once the share is taken and checked, or found at fault
 		switch {
 		case errors.Is(err, errNotYet):
@@ -1276,7 +1295,14 @@ func (k *Keeper) Tend(ctx context.Context) error {
 				then: func() error {
 					k.chainOf(rec.KeyID, k.sid)
 					k.faulted[rec.KeyID] = reason
+					// A fault found of a share it had taken ends the holding.
+					_, had := k.held[rec.KeyID]
+					delete(k.held, rec.KeyID)
 					k.first(rec.KeyID, now)
+					if had {
+						k.log.Error("this custodian can give a share it held no more", slog.Uint64("generation", rec.Generation), slog.String("reason", reason))
+						return nil
+					}
 					k.log.Error("this custodian could not take its share", slog.Uint64("generation", rec.Generation), slog.String("reason", reason))
 					return nil
 				},
@@ -1915,7 +1941,7 @@ func openShare(keys *sharekeys.Store, doc escrow.Shares, index uint32) (keyshare
 	case errors.Is(err, sharekeys.ErrDestroyed):
 		return keyshare.Share{}, found{fmt.Errorf("share %d of %s is dealt to a key this custodian has destroyed: %w", index, doc.KeyID, err)}
 	case errors.Is(err, sharekeys.ErrNotHeld):
-		return keyshare.Share{}, found{fmt.Errorf("share %d of %s is dealt to the key %s, which this custodian has no record of: not a key of its own, or one it destroyed long ago", index, doc.KeyID, tag)}
+		return keyshare.Share{}, noRecordOf(index, doc.KeyID, tag)
 	case err != nil:
 		return keyshare.Share{}, err
 	}
@@ -1925,6 +1951,14 @@ func openShare(keys *sharekeys.Store, doc escrow.Shares, index uint32) (keyshare
 		return keyshare.Share{}, found{err}
 	}
 	return sh, nil
+}
+
+// noRecordOf is what is found of a share dealt to a key the custodian's
+// store has no record of, held or destroyed: at the taking, at a failover,
+// and of a share on its log as held when the key's file is gone from its
+// keys (Tend). One wording, so that what is found twice is one fault.
+func noRecordOf(index uint32, keyID, tag string) error {
+	return found{fmt.Errorf("share %d of %s is dealt to the key %s, which this custodian has no record of: not a key of its own, one it destroyed long ago, or one that is gone from its keys", index, keyID, tag)}
 }
 
 // dealtTo is the tag of the key a record deals this custodian's share to,

@@ -443,9 +443,12 @@ All three see the silence and decide. R1 releases its share. **R3 takes
 the shares file its record names from the standby**, puts it in the place
 of the one in its copy, says so in its log with both digests, and releases
 its share: no fault is on its record. The standby assembles the key and
-restores generation 2, and each of the two confirms it. R2 finds that its
-share is dealt to a key it has no record of, puts that on its record,
-tells the standby that it does not vouch, and releases nothing: it cannot
+restores generation 2, and each of the two confirms it. R2 has found, at
+its first pass after it was started again, that its share is dealt to a
+key it has no record of, and put that on its record — with the primary
+there still, its word would have had the sentinel seal the state anew for
+it. It finds the same when it opens the envelope, records it no second
+time, tells the standby that it does not vouch, and releases nothing: it cannot
 confirm a restore, since a confirmation is the standby's receipt held to a
 release of one's own. Before step 9e it stayed there — its decision ran
 out, it saw the silence and decided again, every fifteen minutes — and

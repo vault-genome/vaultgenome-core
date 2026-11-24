@@ -2736,6 +2736,27 @@ given release can still open.
 
 ### Fixed
 
+- **A share whose key is gone is a fault** (ADR 0042, decision 4;
+  `internal/vault/failover`, the `authority-quorum` kit). A custodian
+  reads its keys when it starts. One started again without the key it
+  had taken a share with — the key's file gone from its keys, and no
+  destruction of it on its log — dropped the generation from its word
+  and reported nothing: the sentinel sealed nothing anew, and the newest
+  generation stood on two custodians of three with nothing on any log to
+  say so. Found by reading; shown by a test that fails without the
+  change. The custodian's keeper now finds at its pass that the share
+  is one it can give no more, records the fault once (`CUSTODY_FAULT`;
+  `this custodian can give a share it held no more`, `ERROR`) and says
+  it in its word in the place of the holding; the sentinel seals the
+  state anew on that word, as it does for a share a custodian could not
+  take, and the custodian holds its share of it under a key it has. Of
+  a closed chain no fault is recorded, as of any finding there; the log
+  says it. And a fault is on a custodian's log once: one its keeper
+  recorded at a pass is not recorded again when the custodian finds it
+  opening the envelope at a failover. The kit's `follows` run shows
+  both on R2: the fault at its start, before its decision, and no
+  second record of it at the failover.
+
 - **A seal record names its shares file by digest** (ADR 0042, decision
   1; `internal/genome/sentinel`, `internal/vault/failover`, the
   `authority-quorum` kit). A sentinel's record of a generation named the

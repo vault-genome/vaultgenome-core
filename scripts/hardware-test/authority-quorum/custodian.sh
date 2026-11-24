@@ -72,9 +72,13 @@
 # generation 2 was dealt to once it is told (handoff/before-the-loss): its
 # sagvd failover is stopped and the key's file is moved out of its keys —
 # as a disk that lost a file leaves it —, and sagvd failover is started
-# again once the primary is lost. It decides as the others do, finds that its
-# share is dealt to a key it has no record of, says so on its record and
-# to the standby, and releases nothing; it tells the run so
+# again once the primary is lost. Started while the primary lived, it
+# would find at its first pass that its share is dealt to a key it has no
+# record of and say so in its word, and the sentinel would seal the state
+# anew for it. Started after, it finds the same and puts it on its record,
+# with no sentinel left to answer. It decides as the others do, finds the
+# same again when it opens the envelope — one fault, on its record once —,
+# says so to the standby, and releases nothing; it tells the run so
 # (progress/custodian-N-refused), and training on the standby waits for
 # that word (standby.sh). The two others give the key. It
 # then follows them: by the record with which the standby's sentinel
@@ -582,8 +586,8 @@ for _ in $(seq 1 36000); do
     # this machine: its file is moved out of the directory of its keys, as
     # a disk that lost a file leaves it. sagvd failover reads its keys when
     # it starts, so it is stopped first; it is started again once the
-    # primary is lost: what has become of its share it finds at the
-    # failover.
+    # primary is lost: started before, its word would have the sentinel
+    # seal the state anew for it, and it would follow nobody.
     TAG="$(json "$COPY/gen-000002.seal.json" "d['custody']['custodians'][$VG_INDEX - 1]['escrow_key']" 2>/dev/null)"
     ls "$VG_H/share-keys" > "$OUT/share-keys-before.txt" 2>&1
     FILE="$(python3 - "$VG_H/share-keys" "$TAG" <<'PY'
