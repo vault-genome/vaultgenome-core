@@ -2841,17 +2841,24 @@ func (k *Keeper) Held() ([]string, error) {
 }
 
 // ReadOn takes into what the keeper knows every event of this custodian's
-// log, as given, that it has not read yet, and the lineage this machine
-// keeps as shown to it when that has changed: what a failover holds this
-// custodian's generations to is what its log says when it asks (SetIn,
-// Redealt), not what the keeper's last pass read. A re-dealing that came to
-// stand for this machine since that pass, or put new shares in force for
-// it, counts. The caller does not have it run while a pass does.
+// log, as given, that it has not read yet, the lineage this machine keeps
+// as shown to it when that has changed, and what its policy has come to
+// inherit (inheritNow): what a failover holds this custodian's generations
+// to is what its log says when it asks (SetIn, Redealt), not what the
+// keeper's last pass read. A re-dealing that came to stand for this machine
+// since that pass, or put new shares in force for it, counts — and so does
+// one of the policy before that came to stand for it only under this
+// policy: a keeper that takes no pass, as the one a failover holds this
+// custodian's generations by takes none, learns of it here or nowhere. The
+// caller does not have it run while a pass does.
 func (k *Keeper) ReadOn(events []audit_event.AuditEvent) error {
 	if err := k.readOn(events, nil); err != nil {
 		return err
 	}
-	return k.readShown()
+	if err := k.readShown(); err != nil {
+		return err
+	}
+	return k.inheritNow()
 }
 
 // SetIn is the set of custodians of this machine's lineage that a

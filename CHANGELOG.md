@@ -2736,6 +2736,21 @@ given release can still open.
 
 ### Fixed
 
+- **The failover's keeper takes what its policy came to inherit** (ADR
+  0042, decision 8, under the operator's next policy;
+  `internal/vault/failover`). A replacement the policy before had not
+  finished is this policy's own once it stands for the machine under
+  this policy. The keeper that tends a custodian's shares asks at each
+  pass whether it does; the keeper a failover holds the custodian's
+  generations by takes no pass, and never asked. When the replacement
+  came to stand after the custodian was started, a failover found no
+  share it had made, and the custodian refused its generations under its
+  signature — with no restart since, every custodian of the set. Found
+  by an independent reading, shown by a test that fails without the
+  change. That keeper now asks what the policy inherits each time it
+  reads the log on. Tests: package tests; 2 breaks, each caught by a
+  test.
+
 - **A key that opens shares of two chains goes only when every one of
   them may, and nothing is destroyed on a log read short** (ADR 0042,
   decisions 9 and 11; `internal/vault/failover`, `cmd/sagvd`). A
