@@ -245,7 +245,7 @@ func openingOf[K sharer](keepers []K) ([]statement.Holding, error) {
 	if err != nil {
 		return nil, err
 	}
-	return failover.OpeningOf(held)
+	return failover.OpeningOf(held), nil
 }
 
 // shareOf is this machine's share of a generation in one of its sharings,

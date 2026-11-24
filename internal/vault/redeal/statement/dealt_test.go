@@ -200,6 +200,45 @@ func (x *replacement) check(place uint32) Check {
 // that it put the new shares in force. Any two of the new set then give
 // each generation's key, and a share of the sharing replaced gives nothing
 // with a new one.
+// twinOf is another genome key of the generation number of keyID — as the
+// generation of another chain is, after a failover —, whose ID comes after
+// keyID's in the order of IDs.
+func twinOf(t *testing.T, keyID string) string {
+	t.Helper()
+	n, ok := bundle.GenerationOf(keyID)
+	require.True(t, ok)
+	for {
+		dek := make([]byte, 32)
+		_, err := rand.Read(dek)
+		require.NoError(t, err)
+		payload := sha256.Sum256(dek)
+		if twin := bundle.NewKeyID("sha256:"+hex.EncodeToString(payload[:]), n, dek); twin > keyID {
+			return twin
+		}
+	}
+}
+
+// The order in which the statements of a re-dealing name generations: by
+// the number, the older first, and two of one number by the key's ID. A
+// key is before none and after none but itself.
+func TestOrder_IsByTheNumberAndThenByTheKey(t *testing.T) {
+	x := newReplacement(t)
+	four, five := x.kids[0], x.kids[1]
+	too := twinOf(t, five)
+	// A key of a later generation whose ID sorts first as text.
+	ten := bundle.NewKeyID("sha256:"+strings.Repeat("00", 32), 10, make([]byte, 32))
+	require.Less(t, ten, bundle.NewKeyID("sha256:"+strings.Repeat("00", 32), 9, make([]byte, 32)), "as text, generation 10 is before generation 9")
+	inOrder := []string{four, five, too, bundle.NewKeyID("sha256:"+strings.Repeat("00", 32), 9, make([]byte, 32)), ten}
+	for i, a := range inOrder {
+		for j, b := range inOrder {
+			got := Order(a, b)
+			require.Equal(t, i < j, got < 0, "%s before %s", a, b)
+			require.Equal(t, i == j, got == 0, "%s and %s", a, b)
+			require.Equal(t, i > j, got > 0, "%s after %s", a, b)
+		}
+	}
+}
+
 func TestRedealing_FromTheDealingsToInForce(t *testing.T) {
 	x := newReplacement(t)
 	raws, own := map[uint32][]byte{}, map[uint32][]keyshare.SubShare{}
@@ -401,6 +440,18 @@ func TestDealing_WhatIsNotADealing(t *testing.T) {
 	require.Equal(t, 1, bytes.Count(withChain, []byte(`"sentinel"`)))
 	require.Zero(t, bytes.Count(good, []byte(`"sentinel"`)))
 
+	// Two generations of one number — of two chains, after a failover — are
+	// dealt in one dealing, the one whose key's ID comes first before the
+	// other.
+	twins := clone()
+	twins = append(twins, twins[1])
+	twins[2].KeyID = twinOf(t, x.kids[1])
+	ofTwins, err := two.Deal(x.r, x.offers(2), twins, at)
+	require.NoError(t, err)
+	d, err = ParseDealing(ofTwins, x.dealing(2))
+	require.NoError(t, err)
+	require.Equal(t, []string{x.kids[0], x.kids[1], twins[2].KeyID}, []string{d.Generations[0].KeyID, d.Generations[1].KeyID, d.Generations[2].KeyID})
+
 	many := make([]GenerationDealing, MaxGenerations+1)
 	next := x.r
 	next.Rank, next.To = 2, []Seat{{1, "reserve-2"}, {2, "custodian-2"}, {3, "custodian-3"}}
@@ -475,11 +526,14 @@ func TestDealing_WhatIsNotADealing(t *testing.T) {
 		"of a generation twice": {func() ([]byte, error) {
 			g := clone()
 			return two.Deal(x.r, x.offers(2), []GenerationDealing{g[0], g[0]}, at)
-		}, "in order, oldest first, each once"},
+		}, "in order — oldest first, and two of one number by their keys —, each once"},
 		"of the generations newest first": {func() ([]byte, error) {
 			g := clone()
 			return two.Deal(x.r, x.offers(2), []GenerationDealing{g[1], g[0]}, at)
-		}, "in order, oldest first, each once"},
+		}, "in order — oldest first, and two of one number by their keys —, each once"},
+		"of two generations of one number, the later key first": {func() ([]byte, error) {
+			return two.Deal(x.r, x.offers(2), []GenerationDealing{twins[0], twins[2], twins[1]}, at)
+		}, "in order — oldest first, and two of one number by their keys —, each once"},
 		"with no commitments": {func() ([]byte, error) {
 			g := clone()
 			g[0].Fresh = nil
@@ -807,6 +861,17 @@ func TestAcceptance_WhatIsNotAnAcceptance(t *testing.T) {
 	a, err := ParseAcceptance(good, check)
 	require.NoError(t, err)
 
+	// Two generations of one number — of two chains, after a failover — are
+	// accepted in one acceptance, the one whose key's ID comes first before
+	// the other.
+	twin := AcceptedGeneration{KeyID: twinOf(t, x.kids[1]), Sharing: x.old[1].ID(), Commitments: cm}
+	ofTwins, err := one.Accept(x.r, refs, []AcceptedGeneration{gens[0], gens[1], twin}, at)
+	require.NoError(t, err)
+	both, err := ParseAcceptance(ofTwins, check)
+	require.NoError(t, err)
+	require.Equal(t, []string{x.kids[0], x.kids[1], twin.KeyID}, []string{both.Generations[0].KeyID, both.Generations[1].KeyID, both.Generations[2].KeyID})
+	require.NotEqual(t, a.Says(), both.Says())
+
 	// Two members that accept the same say the same; a member that joined
 	// from another dealing, or came to other commitments, says another
 	// thing.
@@ -854,7 +919,13 @@ func TestAcceptance_WhatIsNotAnAcceptance(t *testing.T) {
 		"of what is no genome key": {func() ([]byte, error) {
 			return one.Accept(x.r, refs, []AcceptedGeneration{{KeyID: "a key", Sharing: x.old[0].ID(), Commitments: cm}}, at)
 		}, `an acceptance of "a key" names no genome key`},
-		"of the generations newest first": {func() ([]byte, error) { return one.Accept(x.r, refs, []AcceptedGeneration{gens[1], gens[0]}, at) }, "in order, oldest first, each once"},
+		"of the generations newest first": {func() ([]byte, error) { return one.Accept(x.r, refs, []AcceptedGeneration{gens[1], gens[0]}, at) }, "in order — oldest first, and two of one number by their keys —, each once"},
+		"of two generations of one number, the later key first": {func() ([]byte, error) {
+			return one.Accept(x.r, refs, []AcceptedGeneration{gens[0], twin, gens[1]}, at)
+		}, "in order — oldest first, and two of one number by their keys —, each once"},
+		"of a generation twice": {func() ([]byte, error) {
+			return one.Accept(x.r, refs, []AcceptedGeneration{gens[0], gens[1], gens[1]}, at)
+		}, "in order — oldest first, and two of one number by their keys —, each once"},
 		"of commitments that are none": {func() ([]byte, error) {
 			return one.Accept(x.r, refs, []AcceptedGeneration{{KeyID: x.kids[0], Sharing: x.old[0].ID(), Commitments: keyshare.Commitments{[]byte("no point")}}}, at)
 		}, "the new commitments of " + x.kids[0]},
@@ -1167,6 +1238,19 @@ func TestDealing_AnOpeningSaysWhatItsDealerHolds(t *testing.T) {
 	_, err = two.maker().Open(x.r, x.offers(2), wide, at)
 	require.NoError(t, err)
 
+	// Two generations of one number — of two chains, after a failover —, each
+	// held by a sharing a re-dealing made: the opening names both, the one
+	// whose key's ID comes first before the other.
+	too := Holding{KeyID: twinOf(t, x.kids[1]), Sharing: made, Commitments: foreign}
+	paired := []Holding{holds[0], holds[1], holds[2], too}
+	ofTwins, err := two.maker().Open(x.r, x.offers(2), paired, at)
+	require.NoError(t, err)
+	named, err := ParseDealing(ofTwins, x.dealing(2))
+	require.NoError(t, err)
+	require.Equal(t, paired, named.Holds)
+	require.Equal(t, paired[3:], named.Held(too.KeyID))
+	require.Equal(t, paired[2:3], named.Held(x.kids[1]))
+
 	// What no opening says: a Maker makes none of these, and one that its
 	// dealer signed all the same shows the dealer wrong by itself.
 	head := Head{Schema: DealingSchema, PolicySerial: serial, PolicySHA256: x.policy, From: two.id, SigningKey: KeyDigest(two.key.Public()), Place: 2, At: at}
@@ -1179,19 +1263,20 @@ func TestDealing_AnOpeningSaysWhatItsDealerHolds(t *testing.T) {
 		holds []Holding
 		says  string
 	}{
-		"the newest generation first":                {[]Holding{holds[2], holds[0]}, "are in order, oldest first, the sharings of each together"},
-		"the sharings of a generation apart":         {[]Holding{holds[0], holds[2], holds[1]}, "are in order, oldest first, the sharings of each together"},
-		"a sharing of a generation twice":            {[]Holding{holds[0], holds[0]}, once},
-		"a sharing twice, with another between":      {[]Holding{holds[0], holds[1], holds[0]}, once},
-		"more sharings of a generation than may be":  {append(slices.Clone(full), Holding{KeyID: x.kids[0], Sharing: one.ID(), Commitments: one}), once},
-		"what is no genome key":                      {[]Holding{{KeyID: "a-key", Sharing: made, Commitments: foreign}}, "which is no genome key, or names no sharing of it"},
-		"what is no sharing":                         {[]Holding{{KeyID: x.kids[0], Sharing: "the sentinel's", Commitments: foreign}}, "which is no genome key, or names no sharing of it"},
-		"a sharing with no commitments":              {[]Holding{{KeyID: x.kids[0], Sharing: made}}, "names the sharing " + made[:12] + " of " + x.kids[0] + ", and what it carries with it are not the commitments of that sharing"},
-		"a sharing with those of another":            {[]Holding{{KeyID: x.kids[0], Sharing: made, Commitments: x.old[1]}}, "are not the commitments of that sharing"},
-		"a sharing with one commitment of its two":   {[]Holding{{KeyID: x.kids[0], Sharing: foreign[:1].ID(), Commitments: foreign[:1]}}, "are not the commitments of that sharing"},
-		"commitments that are no points":             {[]Holding{{KeyID: x.kids[0], Sharing: junk.ID(), Commitments: junk}}, "are not the commitments of that sharing"},
-		"more generations than a re-dealing deals":   {many, "names more generations its dealer holds than 64"},
-		"the second sharing of a generation unsound": {[]Holding{holds[0], {KeyID: x.kids[0], Sharing: later.ID(), Commitments: x.old[1]}}, "are not the commitments of that sharing"},
+		"the newest generation first":                        {[]Holding{holds[2], holds[0]}, "are in order — oldest first, and two of one number by their keys —, the sharings of each together"},
+		"two generations of one number, the later key first": {[]Holding{holds[0], too, holds[2]}, "are in order — oldest first, and two of one number by their keys —, the sharings of each together"},
+		"the sharings of a generation apart":                 {[]Holding{holds[0], holds[2], holds[1]}, "are in order — oldest first, and two of one number by their keys —, the sharings of each together"},
+		"a sharing of a generation twice":                    {[]Holding{holds[0], holds[0]}, once},
+		"a sharing twice, with another between":              {[]Holding{holds[0], holds[1], holds[0]}, once},
+		"more sharings of a generation than may be":          {append(slices.Clone(full), Holding{KeyID: x.kids[0], Sharing: one.ID(), Commitments: one}), once},
+		"what is no genome key":                              {[]Holding{{KeyID: "a-key", Sharing: made, Commitments: foreign}}, "which is no genome key, or names no sharing of it"},
+		"what is no sharing":                                 {[]Holding{{KeyID: x.kids[0], Sharing: "the sentinel's", Commitments: foreign}}, "which is no genome key, or names no sharing of it"},
+		"a sharing with no commitments":                      {[]Holding{{KeyID: x.kids[0], Sharing: made}}, "names the sharing " + made[:12] + " of " + x.kids[0] + ", and what it carries with it are not the commitments of that sharing"},
+		"a sharing with those of another":                    {[]Holding{{KeyID: x.kids[0], Sharing: made, Commitments: x.old[1]}}, "are not the commitments of that sharing"},
+		"a sharing with one commitment of its two":           {[]Holding{{KeyID: x.kids[0], Sharing: foreign[:1].ID(), Commitments: foreign[:1]}}, "are not the commitments of that sharing"},
+		"commitments that are no points":                     {[]Holding{{KeyID: x.kids[0], Sharing: junk.ID(), Commitments: junk}}, "are not the commitments of that sharing"},
+		"more generations than a re-dealing deals":           {many, "names more generations its dealer holds than 64"},
+		"the second sharing of a generation unsound":         {[]Holding{holds[0], {KeyID: x.kids[0], Sharing: later.ID(), Commitments: x.old[1]}}, "are not the commitments of that sharing"},
 	} {
 		_, err := two.maker().Open(x.r, x.offers(2), c.holds, at)
 		require.ErrorContains(t, err, c.says, name)

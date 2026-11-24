@@ -4,7 +4,6 @@
 package replace
 
 import (
-	"cmp"
 	"fmt"
 	"slices"
 	"time"
@@ -32,7 +31,8 @@ type Waiting struct {
 	// has not seen, its own among them while it has not signed it.
 	Openings, Agreements []uint32
 	// Generations are those of the genome keys given that the re-dealing
-	// deals anew and has not put in force for this machine, oldest first.
+	// deals anew and has not put in force for this machine, in the order a
+	// statement names generations (statement.Order).
 	Generations []Awaited
 }
 
@@ -126,6 +126,6 @@ func (m Member) Waiting(keyIDs []string) (Waiting, error) {
 		}
 		w.Generations = append(w.Generations, a)
 	}
-	slices.SortFunc(w.Generations, func(a, b Awaited) int { return cmp.Compare(a.Generation, b.Generation) })
+	slices.SortFunc(w.Generations, func(a, b Awaited) int { return statement.Order(a.KeyID, b.KeyID) })
 	return w, nil
 }

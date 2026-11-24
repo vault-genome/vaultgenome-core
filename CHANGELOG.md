@@ -2736,6 +2736,29 @@ given release can still open.
 
 ### Fixed
 
+- **Two generations of one number are both dealt anew** (ADR 0042,
+  decisions 8 and 11; `internal/vault/redeal/statement`,
+  `internal/vault/redeal/replace`, `internal/vault/failover`). When the
+  standby restored a generation older than the newest the custodians
+  hold — it was behind, or the policy's quarantine set the newest aside
+  —, the set holds two genome keys of one generation number: the
+  primary's, of the chain now closed, and the standby's, of the chain it
+  continues. A dealing, an opening and an acceptance each held their
+  generations to rising numbers, each number once: a dealer with two
+  such keys made no dealing, a machine that held both by re-dealings made
+  no opening, and the replacement of a custodian lost after such a
+  failover never began — the lost machine's share went on opening every
+  generation with another. Found by four independent readings, shown by
+  a test. The statements of a re-dealing now name generations in one
+  order — by the number, the older first, and two of one number by the
+  key's ID (`statement.Order`) —, each key once; a dealer deals in that
+  order, a machine's opening names both keys, and what waits is said in
+  it. Tests: package tests; on the release binaries, a failover that
+  stepped back under a quarantine and the replacement after it, which
+  puts the primary's two generations and the standby's first — of one
+  number with the primary's second — in force for all three machines
+  (without the change it never does); 14 breaks, each caught by a test.
+
 - **The count of a chain is of that chain's generations** (ADR 0042,
   decisions 9 and 11; `internal/vault/failover`,
   `internal/vault/redeal/replace`, `internal/vault/redeal/statement`,

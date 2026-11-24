@@ -57,8 +57,9 @@ type HeldGeneration struct {
 // decision 8), and its opening names them as one machine's: each keeper
 // holds what its policy takes of the machine's log, and only the keeper of
 // a generation's chain holds the record of what the sentinel dealt of it.
-// The generations are in order, oldest first — by their numbers, as the
-// opening's reader orders them (statement) —, and of each the sharings any
+// The generations are in the order an opening's reader holds them to
+// (statement.Order) — oldest first by their numbers, and two genome keys of
+// one number by the keys' IDs —, and of each the sharings any
 // keeper holds a checked share of, each once, the oldest first: what the
 // sentinel dealt, then by where their re-dealings stand (HeldSharing).
 //
@@ -92,9 +93,7 @@ func MergeHeld(of ...[]HeldGeneration) ([]HeldGeneration, error) {
 			}
 		}
 	}
-	keys := slices.SortedFunc(maps.Keys(byKey), func(a, b string) int {
-		return cmp.Or(cmp.Compare(byKey[a].Generation, byKey[b].Generation), cmp.Compare(a, b))
-	})
+	keys := slices.SortedFunc(maps.Keys(byKey), statement.Order)
 	out := make([]HeldGeneration, 0, len(keys))
 	for _, key := range keys {
 		m := byKey[key]
@@ -112,24 +111,16 @@ func MergeHeld(of ...[]HeldGeneration) ([]HeldGeneration, error) {
 // among them when it holds that too —, in order, the newest
 // statement.MaxHeld of them. A generation it holds by what the sentinel
 // dealt and by nothing else is not named: that sharing is one for every
-// reader. held is in the order MergeHeld gives.
-//
-// An opening names one genome key of each generation (statement): two keys
-// of one generation, each held by a sharing a re-dealing made, are an error
-// that names both — the machine cannot say what it holds in an opening.
-func OpeningOf(held []HeldGeneration) ([]statement.Holding, error) {
-	var (
-		out  []statement.Holding
-		last *HeldGeneration
-	)
-	for i, g := range held {
+// reader. held is in the order MergeHeld gives, which is the order an
+// opening names generations in (statement.Order): by their numbers, and
+// two genome keys of one number — the generations of two chains, after a
+// failover — by the keys' IDs, each named as any other is.
+func OpeningOf(held []HeldGeneration) []statement.Holding {
+	var out []statement.Holding
+	for _, g := range held {
 		if !slices.ContainsFunc(g.Sharings, func(s HeldSharing) bool { return s.Redealing != "" }) {
 			continue
 		}
-		if last != nil && last.Generation == g.Generation {
-			return nil, fmt.Errorf("failover: this machine holds two genome keys of generation %d by sharings re-dealings made, %s and %s: an opening names one key of a generation", g.Generation, last.KeyID, g.KeyID)
-		}
-		last = &held[i]
 		of := g.Sharings
 		if len(of) > statement.MaxHeld {
 			of = of[len(of)-statement.MaxHeld:]
@@ -138,5 +129,5 @@ func OpeningOf(held []HeldGeneration) ([]statement.Holding, error) {
 			out = append(out, s.Holding)
 		}
 	}
-	return out, nil
+	return out
 }

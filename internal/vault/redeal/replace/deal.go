@@ -243,9 +243,7 @@ func (m Member) dealt() (*mine, []mine, error) {
 		rest = append(rest, x)
 	}
 	sort.Slice(rest, func(a, b int) bool {
-		na, _ := bundle.GenerationOf(rest[a].d.Generations[0].KeyID)
-		nb, _ := bundle.GenerationOf(rest[b].d.Generations[0].KeyID)
-		return na < nb
+		return statement.Order(rest[a].d.Generations[0].KeyID, rest[b].d.Generations[0].KeyID) < 0
 	})
 	return opening, rest, nil
 }
@@ -428,19 +426,15 @@ func (m Member) Deal(bids []Bid, keyIDs []string) ([][]byte, error) {
 	if m.Held == nil || m.Sharing == nil || m.Rand == nil {
 		return nil, errors.New("replace: a machine that deals has its shares, the record of their sharings and a source of what a dealing draws")
 	}
-	// The keys named, each once, oldest first; and of those the ones not
-	// dealt here before.
-	type named struct {
-		n     uint64
-		keyID string
-	}
-	var todo []named
+	// The keys named, each once, in the order a statement names generations
+	// (statement.Order): oldest first, and two of one number by their keys.
+	// Of those, the ones not dealt here before.
+	var todo []string
 	for _, keyID := range keyIDs {
-		n, ok := bundle.GenerationOf(keyID)
-		if !ok {
+		if _, ok := bundle.GenerationOf(keyID); !ok {
 			return nil, fmt.Errorf("replace: %q names no genome key", keyID)
 		}
-		if h.Seen[rank].Dealt[keyID] || slices.ContainsFunc(todo, func(t named) bool { return t.keyID == keyID }) {
+		if h.Seen[rank].Dealt[keyID] || slices.Contains(todo, keyID) {
 			continue
 		}
 		// A generation the sentinel dealt to the set this re-dealing leaves,
@@ -449,9 +443,9 @@ func (m Member) Deal(bids []Bid, keyIDs []string) ([][]byte, error) {
 		if s, held := m.Sharing(keyID); held && s.dealtTo(m.Redealing) {
 			continue
 		}
-		todo = append(todo, named{n, keyID})
+		todo = append(todo, keyID)
 	}
-	sort.Slice(todo, func(a, b int) bool { return todo[a].n < todo[b].n })
+	slices.SortFunc(todo, statement.Order)
 	// With nothing left to deal no offer is asked for: a custodian that was
 	// started again after it dealt holds none, and needs none.
 	if len(todo) == 0 {
@@ -474,54 +468,54 @@ func (m Member) Deal(bids []Bid, keyIDs []string) ([][]byte, error) {
 	// What cannot be dealt now is said, generation by generation, and the
 	// rest is dealt all the same.
 	var later []error
-	for _, t := range todo {
+	for _, keyID := range todo {
 		// What its opening names nothing of it holds by the sentinel's
 		// sharing, whatever the other dealers hold; what it names is dealt
 		// anew from the newest sharing they all hold a share of.
 		var old keyshare.Commitments
-		if len(opening.d.Held(t.keyID)) == 0 {
-			old, err = m.sealed(t.keyID)
+		if len(opening.d.Held(keyID)) == 0 {
+			old, err = m.sealed(keyID)
 		} else {
-			old, err = m.base(openings, t.keyID)
+			old, err = m.base(openings, keyID)
 		}
 		if err != nil {
 			later = append(later, err)
 			continue
 		}
-		share, err := m.Held(t.keyID, old.ID())
+		share, err := m.Held(keyID, old.ID())
 		if err != nil {
-			later = append(later, fmt.Errorf("replace: this machine's share of %s in the sharing %.12s: %w", t.keyID, old.ID(), err))
+			later = append(later, fmt.Errorf("replace: this machine's share of %s in the sharing %.12s: %w", keyID, old.ID(), err))
 			continue
 		}
 		if share.Index != m.Place {
-			later = append(later, fmt.Errorf("replace: the share of %s is of place %d, and this machine's place is %d", t.keyID, share.Index, m.Place))
+			later = append(later, fmt.Errorf("replace: the share of %s is of place %d, and this machine's place is %d", keyID, share.Index, m.Place))
 			continue
 		}
 		// What it is given as its share of that sharing is held to the
 		// sharing before anything of it is dealt.
 		if err := old.Check(share); err != nil {
-			later = append(later, fmt.Errorf("replace: what this machine keeps as its share of %s in the sharing %.12s: %w", t.keyID, old.ID(), err))
+			later = append(later, fmt.Errorf("replace: what this machine keeps as its share of %s in the sharing %.12s: %w", keyID, old.ID(), err))
 			continue
 		}
 		// It holds the share of the sharing being replaced: the rules are
 		// asked whether it may deal it here.
-		h.Old[t.keyID] = true
-		if err := h.MayDeal(rank, t.keyID); err != nil {
+		h.Old[keyID] = true
+		if err := h.MayDeal(rank, keyID); err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrElsewhere, err)
 		}
 		subs, dealing, err := keyshare.Deal(share, old, m.Threshold, members, m.Rand)
 		if err != nil {
-			return nil, fmt.Errorf("replace: deal the share of %s: %w", t.keyID, err)
+			return nil, fmt.Errorf("replace: deal the share of %s: %w", keyID, err)
 		}
-		g := statement.GenerationDealing{KeyID: t.keyID, Sentinel: m.chain(t.keyID), Sharing: old.ID(), Fresh: dealing.Fresh}
+		g := statement.GenerationDealing{KeyID: keyID, Sentinel: m.chain(keyID), Sharing: old.ID(), Fresh: dealing.Fresh}
 		for _, ss := range subs {
 			if ss.Index == m.Place {
 				own = append(own, ss)
 				continue
 			}
-			env, err := escrow.SealSubShare(ss, keys[ss.Index], escrow.SubShareContext{Redealing: id, KeyID: t.keyID, Sharing: g.Sharing, Dealer: m.Place, Member: ss.Index, Dealing: dealing.ID()})
+			env, err := escrow.SealSubShare(ss, keys[ss.Index], escrow.SubShareContext{Redealing: id, KeyID: keyID, Sharing: g.Sharing, Dealer: m.Place, Member: ss.Index, Dealing: dealing.ID()})
 			if err != nil {
-				return nil, fmt.Errorf("replace: the sub-share of %s for the member in place %d: %w", t.keyID, ss.Index, err)
+				return nil, fmt.Errorf("replace: the sub-share of %s for the member in place %d: %w", keyID, ss.Index, err)
 			}
 			g.SubShares = append(g.SubShares, env)
 		}

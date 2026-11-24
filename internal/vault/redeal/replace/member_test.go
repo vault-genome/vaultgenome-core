@@ -1324,7 +1324,7 @@ func TestOpenings_WhatIsKeptAndIsNoOpeningOfThatDealer(t *testing.T) {
 		m["holds"] = []any{map[string]any{"key_id": x.kids[1], "sharing": named["sharing"], "commitments": named["commitments"]}, named}
 	})
 	_, err := statement.ReadDealing(disordered)
-	require.ErrorContains(t, err, "are in order, oldest first, the sharings of each together")
+	require.ErrorContains(t, err, "are in order — oldest first, and two of one number by their keys —, the sharings of each together")
 	// An opening of custodian 3 in the re-dealing to the next machine of the
 	// reserve.
 	y := *x

@@ -97,8 +97,7 @@ func TestMergeHeld_IsWhatTheMachineHoldsInOneOrder(t *testing.T) {
 			t.Fatalf("generation %d: %+v; %+v was to be", want[i].Generation, held[i], want[i])
 		}
 	}
-	said, err := OpeningOf(held)
-	must(t, err)
+	said := OpeningOf(held)
 	if got, want := names(said), [][2]string{named(sealed1), named(joined1), named(older2), named(made2)}; !slices.Equal(got, want) {
 		t.Fatalf("the opening names %v; %v was to be", got, want)
 	}
@@ -114,19 +113,23 @@ func TestMergeHeld_IsWhatTheMachineHoldsInOneOrder(t *testing.T) {
 	}
 	held, err = MergeHeld([]HeldGeneration{of(g1, 1, more[0], more[1], more[2])}, []HeldGeneration{of(g1, 1, more[3], more[4])})
 	must(t, err)
-	said, err = OpeningOf(held)
-	must(t, err)
+	said = OpeningOf(held)
 	if got, want := names(said), [][2]string{named(more[1]), named(more[2]), named(more[3]), named(more[4])}; !slices.Equal(got, want) {
 		t.Fatalf("of five sharings the opening names %v; %v was to be", got, want)
 	}
 }
 
-// What a machine cannot say exactly it does not name (MergeHeld,
-// OpeningOf): two sharings of the sentinel's for one key, one sharing at two
-// places in what the machine holds, one key at two generations, and two
-// keys of one generation each held by a sharing a re-dealing made. Each is
-// an error that names the generation. A second key of a generation held by
-// the sentinel's sharing alone is not named, and is no error.
+// What a machine cannot say exactly it does not name (MergeHeld): two
+// sharings of the sentinel's for one key, one sharing at two places in what
+// the machine holds, and one key at two generations. Each is an error that
+// names the generation.
+//
+// Two genome keys of one generation number are no such thing: after a
+// failover a machine holds generations of two chains, and the standby's
+// begins at a number the primary's may have reached (ADR 0042, decision
+// 11). Its opening names both, each as any other generation is, in the
+// order of their keys' IDs (statement.Order); a second key held by the
+// sentinel's sharing alone is not named, as no such generation is.
 func TestMergeHeld_WhatTheMachineCannotSayExactlyIsAnError(t *testing.T) {
 	r := heldRig{t}
 	g1 := r.key(1, 1)
@@ -150,16 +153,29 @@ func TestMergeHeld_WhatTheMachineCannotSayExactlyIsAnError(t *testing.T) {
 	}
 
 	twin := r.key(1, 99)
-	held, err := MergeHeld([]HeldGeneration{of(g1, 1, made)}, []HeldGeneration{of(twin, 1, r.sharing(twin, redealing, 2, 12))})
-	must(t, err)
-	if _, err := OpeningOf(held); err == nil || !strings.Contains(err.Error(), "two genome keys of generation 1") || !strings.Contains(err.Error(), g1) || !strings.Contains(err.Error(), twin) {
-		t.Fatalf("two keys of one generation, each held by what a re-dealing made: %v", err)
+	twinMade := r.sharing(twin, redealing, 2, 12)
+	want := [][2]string{named(made), named(twinMade)}
+	if statement.Order(g1, twin) > 0 {
+		want = [][2]string{named(twinMade), named(made)}
 	}
-	held, err = MergeHeld([]HeldGeneration{of(g1, 1, made)}, []HeldGeneration{of(twin, 1, r.sharing(twin, "", 0, 0))})
+	// Whichever keeper gives which, and in whichever order.
+	for _, of := range [][][]HeldGeneration{
+		{{of(g1, 1, made)}, {of(twin, 1, twinMade)}},
+		{{of(twin, 1, twinMade)}, {of(g1, 1, made)}},
+		{{of(twin, 1, twinMade), of(g1, 1, made)}},
+	} {
+		held, err := MergeHeld(of...)
+		must(t, err)
+		if len(held) != 2 || statement.Order(held[0].KeyID, held[1].KeyID) >= 0 {
+			t.Fatalf("two keys of one generation as the machine holds them: %+v", held)
+		}
+		if got := names(OpeningOf(held)); !slices.Equal(got, want) {
+			t.Fatalf("two keys of one generation, each held by what a re-dealing made: the opening names %v; %v was to be", got, want)
+		}
+	}
+	held, err := MergeHeld([]HeldGeneration{of(g1, 1, made)}, []HeldGeneration{of(twin, 1, r.sharing(twin, "", 0, 0))})
 	must(t, err)
-	said, err := OpeningOf(held)
-	must(t, err)
-	if got, want := names(said), [][2]string{named(made)}; !slices.Equal(got, want) {
+	if got, want := names(OpeningOf(held)), [][2]string{named(made)}; !slices.Equal(got, want) {
 		t.Fatalf("a second key of generation 1, held by the sentinel's sharing alone: the opening names %v", got)
 	}
 }

@@ -4,6 +4,7 @@
 package statement
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -225,6 +226,23 @@ func (r Redealing) asks(serial uint64, digest string, place uint32, asker, asked
 	return fmt.Errorf("statement: %s is no other member of the set that re-dealing deals to", asked)
 }
 
+// Order is the order in which the statements of a re-dealing name
+// generations, by their genome keys, and every machine deals them: by the
+// generation's number, the older first, and two of one number by the key's
+// ID. A number is a generation's in its own chain, and after a failover a
+// set holds generations of two — the standby's chain begins at the number
+// after the one restored, which the primary's may have reached (ADR 0042,
+// decision 11) —, so a number does not name a generation: its key does.
+// It returns a negative number when a comes before b, zero when they are
+// one key, and a positive number when a comes after b. What is no genome
+// key's ID is ordered as of generation 0: a statement's form refuses it
+// before it is ordered.
+func Order(a, b string) int {
+	na, _ := bundle.GenerationOf(a)
+	nb, _ := bundle.GenerationOf(b)
+	return cmp.Or(cmp.Compare(na, nb), cmp.Compare(a, b))
+}
+
 // GenerationDealing is a dealer's dealing of its share of one
 // generation's key.
 type GenerationDealing struct {
@@ -272,7 +290,7 @@ type Dealing struct {
 	// Holds are, in the dealing by which a dealer opens the re-dealing —
 	// the one that deals no generation —, the sharings it holds a checked
 	// share of, for every generation of which it holds a share of a
-	// sharing that a re-dealing made: the generations oldest first, and
+	// sharing that a re-dealing made: the generations in order (Order), and
 	// under each its sharings in the dealer's order, the newest last, each
 	// with its commitments. A share that a machine has joined and checked
 	// is its share of that sharing whether the sharing has come in force
@@ -284,7 +302,7 @@ type Dealing struct {
 	// it does not name: that sharing is one for every reader.
 	Holds []Holding `json:"holds,omitempty"`
 	// Generations are the generations whose shares the dealer deals anew
-	// in this statement, oldest first. There may be none.
+	// in this statement, in order (Order). There may be none.
 	Generations []GenerationDealing `json:"generations"`
 	Seal
 }
@@ -308,16 +326,15 @@ func (d *Dealing) form() error {
 	case len(d.Holds) > 0 && len(d.Generations) > 0:
 		return errors.New("statement: a dealing that deals a generation says nothing of what its dealer holds: its opening does")
 	}
-	// The generations in order, oldest first, and under each the sharings
-	// its dealer holds a share of: each once, and no more than may be.
+	// The generations in order (Order), and under each the sharings its
+	// dealer holds a share of: each once, and no more than may be.
 	var (
-		key    string
-		number uint64
-		named  int
-		of     []string
+		key   string
+		named int
+		of    []string
 	)
 	for _, h := range d.Holds {
-		n, ok := bundle.GenerationOf(h.KeyID)
+		_, ok := bundle.GenerationOf(h.KeyID)
 		switch {
 		case !ok || !hexDigestRE.MatchString(h.Sharing):
 			return fmt.Errorf("statement: an opening names %q as held, which is no genome key, or names no sharing of it", h.KeyID)
@@ -325,13 +342,13 @@ func (d *Dealing) form() error {
 			return fmt.Errorf("statement: an opening names the sharing %.12s of %s, and what it carries with it are not the commitments of that sharing", h.Sharing, h.KeyID)
 		}
 		if h.KeyID != key {
-			if named > 0 && n <= number {
-				return errors.New("statement: the generations an opening names as held are in order, oldest first, the sharings of each together")
+			if named > 0 && Order(key, h.KeyID) >= 0 {
+				return errors.New("statement: the generations an opening names as held are in order — oldest first, and two of one number by their keys —, the sharings of each together")
 			}
 			if named++; named > MaxGenerations {
 				return fmt.Errorf("statement: an opening that names more generations its dealer holds than %d", MaxGenerations)
 			}
-			key, number, of = h.KeyID, n, nil
+			key, of = h.KeyID, nil
 		}
 		if slices.Contains(of, h.Sharing) || len(of) == MaxHeld {
 			return fmt.Errorf("statement: an opening names each sharing of %s that its dealer holds a share of once, and at most %d of them", h.KeyID, MaxHeld)
@@ -361,22 +378,22 @@ func (d *Dealing) form() error {
 		key, _ := o.Key() // the offer's form has held it
 		keys[i] = escrow.KeyTag(key)
 	}
-	last, seen := uint64(0), false
+	last, seen := "", false
 	for _, g := range d.Generations {
-		n, ok := bundle.GenerationOf(g.KeyID)
+		_, ok := bundle.GenerationOf(g.KeyID)
 		switch {
 		case !ok || !hexDigestRE.MatchString(g.Sharing):
 			return fmt.Errorf("statement: a dealing of %q names no genome key, or no sharing of it", g.KeyID)
 		case g.Sentinel != "" && !sentinel.IsKeyID(g.Sentinel):
 			return fmt.Errorf("statement: the dealing of %s names its chain by what is no sentinel's ID", g.KeyID)
-		case seen && n <= last:
-			return errors.New("statement: the generations of a dealing are in order, oldest first, each once")
+		case seen && Order(last, g.KeyID) >= 0:
+			return errors.New("statement: the generations of a dealing are in order — oldest first, and two of one number by their keys —, each once")
 		case len(g.Fresh) < keyshare.MinThreshold-1:
 			return fmt.Errorf("statement: the dealing of %s carries no commitments", g.KeyID)
 		case len(g.SubShares) != len(members):
 			return fmt.Errorf("statement: the dealing of %s carries %d sub-shares; one for each of the %d other members", g.KeyID, len(g.SubShares), len(members))
 		}
-		last, seen = n, true
+		last, seen = g.KeyID, true
 		for i, ss := range g.SubShares {
 			if ss.Member != members[i].Place || ss.Key != keys[i] {
 				return fmt.Errorf("statement: sub-share %d of %s is not for the member in place %d, to the key of its offer", i+1, g.KeyID, members[i].Place)
@@ -693,7 +710,7 @@ type Acceptance struct {
 	// Dealings are the dealings the shares were joined from: one of each
 	// dealer, in the order of their places.
 	Dealings []DealingRef `json:"dealings"`
-	// Generations are the generations every dealer dealt, oldest first.
+	// Generations are the generations every dealer dealt, in order (Order).
 	Generations []AcceptedGeneration `json:"generations"`
 	Seal
 }
@@ -717,19 +734,19 @@ func (a *Acceptance) form() error {
 			return errors.New("statement: the dealings of an acceptance are named by dealer and digest, in the order of the dealers' places")
 		}
 	}
-	last, seen := uint64(0), false
+	last, seen := "", false
 	for _, g := range a.Generations {
-		n, ok := bundle.GenerationOf(g.KeyID)
+		_, ok := bundle.GenerationOf(g.KeyID)
 		switch {
 		case !ok || !hexDigestRE.MatchString(g.Sharing):
 			return fmt.Errorf("statement: an acceptance of %q names no genome key, or no sharing of it", g.KeyID)
-		case seen && n <= last:
-			return errors.New("statement: the generations of an acceptance are in order, oldest first, each once")
+		case seen && Order(last, g.KeyID) >= 0:
+			return errors.New("statement: the generations of an acceptance are in order — oldest first, and two of one number by their keys —, each once")
 		}
 		if err := g.Commitments.Validate(); err != nil {
 			return fmt.Errorf("statement: the new commitments of %s: %w", g.KeyID, err)
 		}
-		last, seen = n, true
+		last, seen = g.KeyID, true
 	}
 	return nil
 }

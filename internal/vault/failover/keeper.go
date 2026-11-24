@@ -2579,7 +2579,7 @@ func (k *Keeper) Holdings() ([]statement.Holding, error) {
 	if err != nil {
 		return nil, err
 	}
-	return OpeningOf(merged)
+	return OpeningOf(merged), nil
 }
 
 // ShareOf gives this custodian's share of a generation in one of the

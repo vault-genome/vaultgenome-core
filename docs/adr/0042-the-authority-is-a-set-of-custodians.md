@@ -1467,6 +1467,17 @@ published work this record names where it uses it.
     the failover. And a sentinel's record names the key of its own
     generation; one that names the key of another is no record.
 
+    For the same reason a re-dealing names a generation by its genome
+    key, and never by its number alone. When the standby restored a
+    generation older than the newest the custodians hold — it was
+    behind, or the policy's quarantine set the newest aside — the set
+    holds two keys of one number: the primary's, of the chain now
+    closed, and the standby's, of the chain it continues. The statements
+    of a re-dealing name generations in one order — by the number, the
+    older first, and two of one number by the key's ID —, each key
+    once; both are dealt anew, accepted and put in force as any two
+    generations are, and the lost machine's share opens neither.
+
     Under the operator's next policy the chain before is tended on from
     the custodian's own copy of it. Every keeper of a chain keeps that
     copy, in `crosscloud.custody.keys_dir/chains`: the record and the
