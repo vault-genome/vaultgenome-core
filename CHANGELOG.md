@@ -2736,6 +2736,18 @@ given release can still open.
 
 ### Fixed
 
+- **A lineage that could not be judged is asked for again** (ADR 0042,
+  decision 9; `internal/genome/sentinel`). The sentinel asked a
+  custodian for the lineage of its set once for each word, whatever
+  became of the answer. When a chip's maker did not answer while the
+  lineage was held to the policy, or the outbox could not be written,
+  nothing was judged and nothing asked again: the sentinel went on
+  dealing to the set it had left, the machine that was replaced among
+  it, until a custodian said another word. Named by an independent
+  reading; shown by a test that fails without the change. Such an
+  answer is now asked for again a minute later; a lineage refused for
+  what it is, is asked for once for a word, as before.
+
 - **The heartbeat names its policy by its digest too** (ADR 0042,
   decision 9; `internal/genome/sentinel`, `internal/vault/failover`).
   The decision has the heartbeat name the operator's policy as the

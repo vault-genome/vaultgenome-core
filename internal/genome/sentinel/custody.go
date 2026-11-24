@@ -216,10 +216,21 @@ type heldWord struct {
 	// logged when it changes.
 	refused string
 	// lineageGiven says that the custodian gave a lineage when it was asked
-	// for one under this word: it is not asked again until it says another
-	// word (learn).
+	// for one under this word, and that the lineage was judged: taken, or
+	// refused for what asking again cannot change. It is not asked again
+	// until it says another word (learn). lineageAgain is the moment before
+	// which it is not asked again after an answer that could not be judged.
 	lineageGiven bool
+	lineageAgain time.Time
 }
+
+// LineageAgainAfter is how long a custodian is not asked for its lineage
+// again after one it gave could not be judged: a chip's maker did not
+// answer while it was held to the policy, or the outbox could not be
+// written. Such an answer says nothing of the lineage, and the same one is
+// asked for again; the wait keeps a lineage of sixteen megabytes from being
+// fetched and held at every round while the maker is silent.
+const LineageAgainAfter = time.Minute
 
 // dealing is one generation dealt under custody, as words name it.
 type dealing struct {
@@ -572,8 +583,10 @@ func (s *Sentinel) take(i int, m CustodianConfig, raw []byte, err error) {
 // that is behind — its word names a re-dealing of the lineage held, or
 // none — is asked nothing; nor is one that gave a lineage under the word
 // the sentinel holds of it, until it says another: what it gives is
-// fetched once for a word, however large and however often the sentinel
-// asks. One that did not answer is asked again at the next round.
+// fetched and judged once for a word, however large and however often the
+// sentinel asks. One that did not answer is asked again at the next round;
+// one whose lineage could not be judged — a chip's maker was silent, or
+// the outbox could not be written — after LineageAgainAfter.
 //
 // It runs inside an asking (AskCustodians): the words it reads and the
 // lineage it holds are not changed by anything else while it runs.
@@ -586,10 +599,11 @@ func (s *Sentinel) learn(ctx context.Context, timeout time.Duration) {
 		place               int
 		custodian, endpoint string
 	}
+	now := s.now()
 	st.mu.Lock()
 	var ask []unknown
 	for i, w := range st.words {
-		if w.ok && !w.lineageGiven && w.word.InForce != "" && !slices.Contains(st.lineage, w.word.InForce) {
+		if w.ok && !w.lineageGiven && !now.Before(w.lineageAgain) && w.word.InForce != "" && !slices.Contains(st.lineage, w.word.InForce) {
 			ask = append(ask, unknown{place: i, custodian: st.set[i].Custodian, endpoint: st.set[i].Endpoint})
 		}
 	}
@@ -602,11 +616,7 @@ func (s *Sentinel) learn(ctx context.Context, timeout time.Duration) {
 		if ctx.Err() != nil {
 			return
 		}
-		if err == nil {
-			st.mu.Lock()
-			st.words[u.place].lineageGiven = true
-			st.mu.Unlock()
-		}
+		answered := err == nil
 		var in InForce
 		if err == nil && len(raw) > MaxLineageBytes {
 			err = fmt.Errorf("sentinel: a lineage of %d bytes; one is at most %d", len(raw), MaxLineageBytes)
@@ -621,8 +631,23 @@ func (s *Sentinel) learn(ctx context.Context, timeout time.Duration) {
 		case len(in.Redealings) <= len(held) || !slices.Equal(in.Redealings[:len(held)], held):
 			err = errors.New("sentinel: it does not carry further the lineage of the set this sentinel deals to")
 		}
+		// What a custodian gave is judged once for a word: taken, or
+		// refused for good. An answer that could not be judged — a chip's
+		// maker did not answer while it was held, or it holds and the outbox
+		// could not keep it — is asked for again, and not at once.
+		unjudged := errors.Is(err, tee.ErrUnreachable)
 		if err == nil {
 			err = writeAtomic(s.cfg.Outbox, LineageFile(c.PolicySerial), raw, false)
+			unjudged = err != nil
+		}
+		if answered {
+			st.mu.Lock()
+			if unjudged {
+				st.words[u.place].lineageAgain = s.now().Add(LineageAgainAfter)
+			} else {
+				st.words[u.place].lineageGiven = true
+			}
+			st.mu.Unlock()
 		}
 		if err != nil {
 			st.mu.Lock()

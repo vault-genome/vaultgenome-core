@@ -1146,7 +1146,13 @@ published work this record names where it uses it.
    sentinel's own dealings alone: a share a re-dealing made is none the
    sentinel dealt. A custodian that gave a lineage is not asked for one
    again until it says another word, and two askings run one after the
-   other.
+   other. That holds for a lineage that was judged: taken, or refused
+   for what it is. One that could not be judged — a chip's maker did not
+   answer while it was held to the policy, or it holds and the outbox
+   could not be written — is asked for again a minute later: the
+   custodian's word stays what it is until the sentinel deals to the
+   set it names, so a lineage asked for once and never again left the
+   sentinel dealing to the set it had left for as long as that took.
 
    A sentinel that is started again does not go back to the policy's own
    set by itself: it deals to the set the lineage in its outbox shows,
