@@ -668,7 +668,23 @@ published work this record names where it uses it.
    custodian in a re-dealing, whichever of that custodian's questions it
    answers, and keeps it until the re-dealing is over for it: a
    custodian that comes to hold a generation later deals it by the same
-   key.
+   key. It is over for the member when no share it made there is kept
+   and nothing it is to keep can come to it there any more: another
+   re-dealing of the same set has come to stand for it, which leaves
+   this one standing for it never, whether it made a share here or not;
+   a re-dealing of a later set has, and it made a share here; or every
+   generation that the set this one dealt anew held — dealt to it, or
+   dealt anew to it — is past what the member keeps. While no
+   re-dealing stands for it, one whose shares the count took may stand
+   for it yet, and is over by the count alone. The member then destroys
+   every key it offered there, each on its log first
+   (`KEY_SHARES_REDEALT`, act `spent`: joined, where an acceptance of
+   its own there joins that dealer's dealing; over, where none does),
+   and with the keys go the sub-shares sealed to them in the dealings
+   it keeps, from which a share of its own there could be made — one it
+   destroyed, or one it never made. A dealing that comes there after it
+   takes nothing of, and nobody is shown wrong by it. As first built
+   the keys stayed for good.
 
    *Re-dealing.* For every generation they hold shares of, the custodians
    of the old set that stay — k of them at the least — each deal their own
@@ -1944,6 +1960,19 @@ Where it does not rest on a standard, said plainly:
 
 ## What it assumes, and its limits
 
+- **A re-dealing's oldest generations, while it lasts.** A member keeps
+  the one key it offered a dealer for as long as the re-dealing lasts
+  for it (decision 8, *Who comes in*), and the dealings sealed to it. So
+  while one share it made there is kept, the share of a generation of
+  that re-dealing which it destroyed as past its count could be made
+  again from the key and the dealing: whoever holds k such members holds
+  that generation as long as the re-dealing lasts — no later than its
+  newest generation is past the count. So too a re-dealing that stands
+  for the member never, while one may: no record tells one that is
+  given up from one under way. A key for each dealing would leave no
+  generation dealt later a key to be dealt by (question 25); dropping
+  the dealings would leave the members that read them from each other
+  without them. Which to take is for the review of the protocol.
 - **One custodian at a time.** With k of n, fewer than k custodians of one
   sharing may be compromised, and a re-dealing needs every custodian of
   the old set that stays, k at the least, and every member of the new

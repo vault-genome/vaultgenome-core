@@ -11,6 +11,7 @@ import (
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/kept"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/replace"
 )
 
 // KeptShares is a custodian's store of re-dealings
@@ -88,6 +89,18 @@ func (k *keptShares) Kept() ([]KeptShare, error) {
 		}
 	}
 	return out, nil
+}
+
+func (k *keptShares) SpendOver(redealing string, index uint32, at time.Time, journal replace.Journal) error {
+	o, err := k.of(redealing)
+	if err != nil || o == nil {
+		return err
+	}
+	_, gone, err := replace.Gone(o)
+	if err != nil || !gone {
+		return err
+	}
+	return replace.SpendOffered(o, journal, index, at)
 }
 
 func (k *keptShares) Destroy(redealing, keyID string, at time.Time) error {

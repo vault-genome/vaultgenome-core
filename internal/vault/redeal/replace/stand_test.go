@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/kept"
@@ -360,6 +361,13 @@ func TestStand_OneReDealingOfASet(t *testing.T) {
 	require.Equal(t, []audit_event.Kind{audit_event.KindCustodySetChanged, audit_event.KindCustodySetChanged, audit_event.KindKeyShareDestroyed}, kinds)
 	_, _, err = p[2].member().Kept.Share(x.kids[0])
 	require.ErrorIs(t, err, kept.ErrShareDestroyed)
+	// Its share of the earlier re-dealing's second generation is kept
+	// there: that re-dealing is not over for it, and the key it offered a
+	// dealer there still opens (SpendOffered).
+	offered, err := p[2].member().Kept.Offer(3, kms.PolicyForThisProcess().Writes())
+	require.NoError(t, err)
+	_, err = p[2].member().Kept.Offered(3, escrow.KeyTag(offered))
+	require.NoError(t, err, "the key offered in a re-dealing a share is kept of went")
 	_, _, err = q[2].member().Kept.Share(x.kids[0])
 	require.NoError(t, err, "its share in the re-dealing that stands is as it was")
 	_, _, err = p[2].member().Kept.Share(x.kids[1])
@@ -547,7 +555,14 @@ func TestStand_ARestartFallsBetween(t *testing.T) {
 	require.ErrorIs(t, err, kept.ErrShareDestroyed)
 	// What else a log holds is not those records: a record of another kind
 	// with the same payload, and what is no payload.
-	mine := q[2].log[len(q[2].log)-3:]
+	// The keys custodian 2 offered in the earlier re-dealing went with its
+	// one share there (SpendOffered): those records follow these, and are
+	// not taken again.
+	end := len(q[2].log)
+	for end > 0 && q[2].log[end-1].Kind != audit_event.KindKeyShareDestroyed {
+		end--
+	}
+	mine := q[2].log[end-3 : end]
 	q[2].log = append(q[2].log[:before:before],
 		entry{Kind: audit_event.KindKeySharesRedealt, Payload: mine[0].Payload}, entry{Kind: audit_event.KindCustodyFault, Payload: mine[2].Payload},
 		entry{Kind: audit_event.KindCustodySetChanged, Payload: []byte("no payload")}, entry{Kind: audit_event.KindKeyShareDestroyed, Payload: []byte("no payload")})

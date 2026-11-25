@@ -19,6 +19,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/kept"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
 )
@@ -284,6 +285,10 @@ func TestTurn_TenCustodiansAreLostOneAfterAnotherAndEachIsReplaced(t *testing.T)
 				for _, s := range old {
 					require.False(t, s.DestroyedAt.IsZero(), "replacement %d, machine %d: its share of %s in a replacement before", n, place, s.KeyID)
 				}
+				// And so are the keys it offered there (SpendOffered).
+				live, err := earlier[i].LiveOffers()
+				require.NoError(t, err)
+				require.Empty(t, live, "replacement %d, machine %d: the keys it offered in a replacement before", n, place)
 				// Those of the replacement before this one, by this one.
 				if i != len(earlier)-1 {
 					continue
@@ -747,6 +752,18 @@ func TestStand_WhatItKeepsOfTheGenerationInTheReDealingsBeforeIsDestroyed(t *tes
 	q[3].earlier = append(q[3].earlier, apart)
 	other := q[3].member().Earlier[1]
 	require.NoError(t, other.PutShare(x.kids[0], x.shares[0][3], x.old[0]))
+	_, err := other.Offer(1, kms.PolicyForThisProcess().Writes())
+	require.NoError(t, err)
+	// And of a third, a key it offered a dealer there and no share: that
+	// one may stand for it yet and deal it what it is to keep, and is over
+	// for it by the count (failover.Keeper).
+	waiting := x.r
+	waiting.Rank = 8
+	waiting.To = []statement.Seat{{Place: 1, ID: "reserve-8"}, {Place: 2, ID: "custodian-2"}, {Place: 3, ID: "custodian-3"}}
+	require.NoError(t, waiting.Validate())
+	q[3].earlier = append(q[3].earlier, waiting)
+	asked, err := q[3].member().Earlier[2].Offer(1, kms.PolicyForThisProcess().Writes())
+	require.NoError(t, err)
 
 	// The second replacement, as far as the certificates. The custodians
 	// that deal hold both generations by the sharings the first made: each
@@ -796,7 +813,7 @@ func TestStand_WhatItKeepsOfTheGenerationInTheReDealingsBeforeIsDestroyed(t *tes
 
 	// The log takes no record of a destruction: nothing is destroyed.
 	q[3].refuses = audit_event.KindKeyShareDestroyed
-	_, err := q[3].member().Stand()
+	_, err = q[3].member().Stand()
 	require.ErrorContains(t, err, "the audit log does not take the record")
 	held, err := q[3].member().Earlier[0].Shares()
 	require.NoError(t, err)
@@ -853,6 +870,16 @@ func TestStand_WhatItKeepsOfTheGenerationInTheReDealingsBeforeIsDestroyed(t *tes
 		DestroyedAt: apartGone[0].DestroyedAt}, apartGone[0])
 	_, _, err = other.Share(x.kids[0])
 	require.ErrorIs(t, err, kept.ErrShareDestroyed)
+	// The keys it offered in the re-dealings before whose every share it
+	// made is gone go with them (SpendOffered); the one it made no share
+	// in keeps its key.
+	for _, o := range q[3].member().Earlier[:2] {
+		live, err := o.LiveOffers()
+		require.NoError(t, err)
+		require.Empty(t, live, "keys offered in %.12s", o.Redealing().ID())
+	}
+	_, err = q[3].member().Earlier[2].Offered(1, escrow.KeyTag(asked))
+	require.NoError(t, err, "the key offered in a re-dealing before this one that it made no share in")
 	// The machine that came in by this replacement held nothing before.
 	_, err = q[2].member().Stand()
 	require.NoError(t, err)

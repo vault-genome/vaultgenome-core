@@ -79,13 +79,14 @@ const (
 
 // Why an offered key was destroyed.
 const (
-	// WhyJoined: what was dealt to it is joined into shares that are kept,
-	// and the dealer deals by it no more.
+	// WhyJoined: what was dealt to it is joined into shares of this
+	// machine's, and the dealer deals by it no more.
 	WhyJoined = "joined"
 	// WhyGivenUp: it was given up in an accusation.
 	WhyGivenUp = "given up"
-	// WhyOver: the re-dealing is over for this machine with nothing dealt
-	// to the key.
+	// WhyOver: the re-dealing is over for this machine, and nothing dealt
+	// to the key is joined into a share of its own — none came, or none
+	// was joined before another re-dealing of the set stood for it.
 	WhyOver = "over"
 )
 
@@ -445,6 +446,42 @@ func checkPlace(what string, place uint32) error {
 }
 
 func offerFile(dealer uint32) string { return fmt.Sprintf("offer-%03d.json", dealer) }
+
+var offerFileRE = regexp.MustCompile(`^offer-([0-9]{3})\.json$`)
+
+// LiveOffer is a key this machine still holds offered to a dealer.
+type LiveOffer struct {
+	Dealer uint32
+	Tag    string
+}
+
+// LiveOffers are the keys this machine still holds offered to the dealers
+// of this re-dealing, in the order of their places.
+func (k *Redealing) LiveOffers() ([]LiveOffer, error) {
+	k.s.mu.Lock()
+	defer k.s.mu.Unlock()
+	entries, err := os.ReadDir(k.dir)
+	if err != nil {
+		return nil, fmt.Errorf("kept: %w", err)
+	}
+	var out []LiveOffer
+	for _, e := range entries {
+		m := offerFileRE.FindStringSubmatch(e.Name())
+		if m == nil {
+			continue
+		}
+		dealer, _ := strconv.ParseUint(m[1], 10, 32)
+		tag, err := liveTag(filepath.Join(k.dir, e.Name()))
+		if err != nil {
+			return nil, fmt.Errorf("kept: %w", err)
+		}
+		if tag != "" {
+			out = append(out, LiveOffer{Dealer: uint32(dealer), Tag: tag})
+		}
+	}
+	return out, nil
+}
+
 func spentFile(dealer uint32, tag string) string {
 	return fmt.Sprintf("offer-%03d-%s.spent.json", dealer, tag)
 }

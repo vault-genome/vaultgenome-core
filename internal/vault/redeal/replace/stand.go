@@ -583,7 +583,45 @@ func (m Member) settle() ([][]byte, error) {
 			out = append(out, record.Raw)
 		}
 	}
+	// Once this re-dealing stands for the machine, a re-dealing before it
+	// whose every share is gone for it — each generation of it in force
+	// here, or past the count — is over for it, and nothing more is dealt
+	// to it there that it is to keep: whatever its dealers come to hold of
+	// the set it dealt from is held by the members of this one, and dealt
+	// here. And so is another re-dealing of the set whose every share is
+	// gone for it, or that it made none in: that one stands for it no more
+	// (ErrElsewhere). The keys it offered the dealers there go. While no
+	// re-dealing of the set stands for it — there is no record that this
+	// one does —, none is over for it here: one whose shares the count took
+	// may stand for it yet. And one before it made no share in may stand
+	// for it yet: that one is over by the count alone (failover.Keeper).
+	if len(out) == 0 {
+		return out, nil
+	}
+	for _, o := range m.Earlier {
+		if err := m.spendOver(o, true); err != nil {
+			return nil, err
+		}
+	}
+	for r := 0; r < len(parts); r++ {
+		if r != rank {
+			if err := m.spendOver(parts[r].kept, false); err != nil {
+				return nil, err
+			}
+		}
+	}
 	return out, nil
+}
+
+// spendOver spends the keys this machine offered in a re-dealing other than
+// this one, once that is over for it (settle): every share it made there
+// gone, and — of one before this one (before) — one made.
+func (m Member) spendOver(o *kept.Redealing, before bool) error {
+	made, gone, err := Gone(o)
+	if err != nil || !gone || (before && !made) {
+		return err
+	}
+	return SpendOffered(o, m.Journal, m.Place, m.Clock.Now())
 }
 
 // stood puts this machine's record that it put a certificate in force on

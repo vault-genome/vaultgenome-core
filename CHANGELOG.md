@@ -2736,6 +2736,31 @@ given release can still open.
 
 ### Fixed
 
+- **The keys a member offered in a re-dealing go when it is over for it**
+  (ADR 0042, decision 8; `internal/vault/redeal`,
+  `internal/vault/failover`). A member keeps the one key it offered each
+  dealer of a re-dealing, by which the dealer deals it every generation,
+  until the re-dealing is over for it; and it never was: a key was
+  destroyed only when given up in an accusation. With the key and the
+  dealings it keeps, a share the member had destroyed — of a sharing a
+  later re-dealing replaced, or past its count — could be made again.
+  Named by three independent readings (24.11); shown by a test that
+  fails without the change. A re-dealing is over for a member when no
+  share it made there is kept and nothing it is to keep can come to it
+  there: another re-dealing of the set has come to stand for it, whether
+  it made a share in this one or not; a re-dealing of a later set has,
+  and it made a share here; or every generation the set this one dealt
+  anew held is past what it keeps. While no re-dealing stands for it,
+  none is over for it but by the count. The member then destroys every
+  key it offered there, each on its log first (`KEY_SHARES_REDEALT`, act
+  `spent`, why `joined` or `over` by whether an acceptance of its own
+  joins that dealer's dealing), once; a dealing that comes there later it
+  takes nothing of, and nobody is shown wrong. While a share of it is
+  kept the key stays, and so the oldest generations of a re-dealing could
+  be made again until it is over, and of one that may stand for the
+  member yet: a limit of one key a dealer, recorded for the review of the
+  protocol.
+
 - **The chains a machine takes from the dealers of a re-dealing are asked
   for within the time for an answer** (ADR 0042, decision 11;
   `internal/vault/failover`, `cmd/sagvd`). A machine that takes part in a

@@ -915,9 +915,11 @@ func TestReplacing_AWordNamesOnlyAReDealingItsMakerCanShow(t *testing.T) {
 // custodians carry the second through, and it stands. What custodian one
 // dealt in the first reaches custodian two late. It names the sharing that
 // both re-dealings replace — the sentinel's — and custodian two, for which
-// the second has put another sharing in force, takes it as what it is and
-// holds nothing against anybody. Neither takes any further part in the
-// first: another re-dealing of the set stands for them.
+// the second has put another sharing in force, holds nothing against
+// anybody for it; and it takes nothing of it: the first is over for it,
+// and the key it offered custodian one there is gone (replace.SpendOffered).
+// Neither takes any further part in the first: another re-dealing of the
+// set stands for them.
 func TestReplacing_ALateDealingOfAnotherReDealingOfTheSetIsNobodysFault(t *testing.T) {
 	x := newReplacingRig(t, 2)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
@@ -971,8 +973,11 @@ func TestReplacing_ALateDealingOfAnotherReDealingOfTheSetIsNobodysFault(t *testi
 	}
 	late, err := two.rs.c.member(first, nil)
 	must(t, err)
-	if said, err := late.Kept.Said(kept.Dealing); err != nil || len(said) == 0 {
-		t.Fatalf("custodian two keeps %d dealings of the first re-dealing (%v): what custodian one dealt there was not taken", len(said), err)
+	if said, err := late.Kept.Said(kept.Dealing); err != nil || len(said) != 0 {
+		t.Fatalf("custodian two keeps %d dealings of the first re-dealing (%v), over for it", len(said), err)
+	}
+	if spent, err := late.Kept.Spent(1); err != nil || len(spent) != 1 || spent[0].Why != kept.WhyOver {
+		t.Fatalf("the key custodian two offered custodian one in the first re-dealing: %+v (%v)", spent, err)
 	}
 	if turned = x.round(one, first); !turned.Elsewhere || kindsOf(one.c)[audit_event.KindCustodyFault] != 0 {
 		t.Fatalf("custodian one in the first re-dealing, after the second stood: elsewhere %v, its log %v", turned.Elsewhere, kindsOf(one.c))

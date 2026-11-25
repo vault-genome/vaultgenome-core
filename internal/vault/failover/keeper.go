@@ -272,6 +272,12 @@ type RedealtShares interface {
 	// destroyed: those by which it holds a generation, and those it made
 	// in a re-dealing that never put them in force for it.
 	Kept() ([]KeptShare, error)
+	// SpendOver destroys the keys the custodian offered the dealers of the
+	// re-dealing named when no share it made there is kept — every one
+	// destroyed, or none made (replace.Gone, replace.SpendOffered) —, each
+	// on the log by journal first; index is the custodian's place. That
+	// the re-dealing is over by the count is the keeper's to judge.
+	SpendOver(redealing string, index uint32, at time.Time, journal replace.Journal) error
 }
 
 // KeptShare is a share a custodian keeps of a re-dealing: the re-dealing,
@@ -1362,6 +1368,9 @@ func (k *Keeper) Tend(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if err := k.spendOver(trusted, from); err != nil {
+		return err
+	}
 	if !recorded {
 		// The standby's word these rested on was asked for nothing: it is
 		// asked again at the next pass, not after the time between two
@@ -1374,6 +1383,48 @@ func (k *Keeper) Tend(ctx context.Context) error {
 		return nil
 	}
 	return k.acts(func() error { return k.say(trusted, from) })
+}
+
+// spendOver has the keys this custodian offered the dealers of a re-dealing
+// destroyed once the re-dealing is over for it by the policy's count (ADR
+// 0042, decision 8, *Who comes in*): no share it made there is kept, and
+// every generation of its chain the set that re-dealing dealt anew held is
+// past what it keeps (from) — nothing a dealer of it comes to hold later
+// is a generation kept here, to be dealt to it there. That set held every
+// generation dealt to a set before the one the re-dealing left: dealt to
+// it, or dealt anew to it. A re-dealing whose shares a later one of the
+// set put out of force is over for it at once (replace.Member's
+// settling). The keys of a re-dealing not in force for it are left to
+// that.
+func (k *Keeper) spendOver(trusted []sentinel.SealRecord, from uint64) error {
+	if k.cfg.Redealt == nil {
+		return nil
+	}
+	k.setsMu.Lock()
+	sets := slices.Clone(k.sets)
+	k.setsMu.Unlock()
+	for i := 1; i < len(sets); i++ {
+		// The sets that came in force by this re-dealing and after it: what
+		// was dealt to those, it does not deal.
+		after := map[string]bool{}
+		for _, s := range sets[i:] {
+			after[s.by] = true
+		}
+		kept := false
+		for _, rec := range trusted {
+			if rec.Custody != nil && !after[rec.Custody.InForce] && rec.Generation >= from {
+				kept = true
+				break
+			}
+		}
+		if kept {
+			continue
+		}
+		if err := k.cfg.Redealt.SpendOver(sets[i].by, k.me.Index, k.now(), k.cfg.Journal); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // acts runs what changes this custodian's log, its keys or its word:
