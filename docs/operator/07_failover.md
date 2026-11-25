@@ -229,7 +229,14 @@ acpctl sentinel watch --content-dir /var/lib/model/genome \
 - **Exit codes.** 3 means a tripwire fired: the outbox is closed and holds
   `compromise.json`. 0 means it was stopped by SIGINT/SIGTERM, and its last
   heartbeat says `stopped`, so there is no failover. 1 means an error — among
-  them a start that the arming record does not allow.
+  them a start that the arming record does not allow; another sentinel that
+  runs in the same outbox (`another sentinel runs in <outbox>`: one at a
+  time, and one started while the last is still stopping waits ten seconds
+  for it); and a file the sentinel did not write where its next record goes
+  (`… stands in <outbox>, where this sentinel writes the record of
+  generation N`). In the last case it has written nothing over the file and
+  is silent from its last heartbeat: look at what changed, and start what
+  runs there next in an outbox of its own.
 
 ## 4. The failover policy
 

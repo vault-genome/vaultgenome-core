@@ -166,6 +166,20 @@ live without one has to restart its sentinel by itself, and safely.
      sentinel's first heartbeat is in its outbox: an outbox that holds a
      generation holds a heartbeat.
 
+   A sentinel that runs holds itself to the same. Before it writes
+   anything of the next generation it looks at the name that
+   generation's record goes under. Its own record of that generation,
+   after the one it goes on from, with the genome whole, is a seal whose
+   record stood though writing it said an error — the record renamed
+   into place, the directory not synced —: it is the generation sealed,
+   and nothing of it is written again, for what it names is what the
+   custodians may have copied. Anything else there is no record of its
+   chain, and the sentinel stops: it writes nothing over it, nothing of
+   the generation and no more heartbeats. And one sentinel runs in an
+   outbox at a time: a run takes its outbox by a lock the system keeps
+   and lets go when the process ends, however it ends; a second is
+   refused after waiting ten seconds for the first.
+
    As first built a start took what it found: a closed outbox whose
    report was removed opened again, generations were sealed a second
    time, and a sentinel whose lineage was removed went back to the

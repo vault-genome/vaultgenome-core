@@ -113,6 +113,10 @@ type Sentinel struct {
 	// saidAwaiting: that the first generation waits for the custodians'
 	// words has been said.
 	saidAwaiting bool
+	// stopped is why the sentinel writes nothing more in its outbox: a
+	// file it did not write stands where its next record goes (stood). It
+	// is said once, and the run ends on it.
+	stopped error
 }
 
 // New checks cfg and reads the outbox: a sentinel resumes the chain it
@@ -280,6 +284,14 @@ func (s *Sentinel) ID() string { return s.id }
 // compromised). It returns an error only when it cannot write to the
 // outbox; a seal that fails is logged and tried again.
 func (s *Sentinel) Run(ctx context.Context) (Result, error) {
+	// One sentinel runs in an outbox at a time: two would write over each
+	// other's records and heartbeats. One started while the one before it
+	// is still writing its last heartbeat waits for it a while.
+	release, err := lockOutbox(s.cfg.Outbox, outboxLockWait)
+	if err != nil {
+		return Result{}, err
+	}
+	defer release()
 	s.log.Info("sentinel started", slog.String("outbox", s.cfg.Outbox), slog.Int("wires", len(s.cfg.Wires)), slog.String("arming", s.arming))
 	if s.cfg.Custody != nil {
 		// The custodians are asked beside the ticks, so that one that is
@@ -324,6 +336,11 @@ func (s *Sentinel) tick() (Result, bool, error) {
 	}
 	s.maybeSeal()
 	s.maybeReseal()
+	if s.stopped != nil {
+		// No heartbeat after it: to whoever counts them the sentinel is
+		// silent from its last word, as one that does not start is.
+		return Result{}, false, s.stopped
+	}
 	return Result{}, false, s.heartbeat(StatusWatching)
 }
 
@@ -390,6 +407,9 @@ func (s *Sentinel) seal(fp string, anew bool) error {
 		h.ParentGeneration = s.parent.Header.Generation
 	}
 	gen := h.Generation
+	if done, err := s.stood(gen); err != nil || done {
+		return err
+	}
 	h.SealedAt = s.now()
 	staged := filepath.Join(s.cfg.Outbox, "."+BundleName(gen)+".partial")
 	out, err := bundle.SealFile(staged, h, src.Capture())
@@ -476,6 +496,60 @@ func (s *Sentinel) seal(fp string, anew bool) error {
 		slog.Int64("bundle_bytes", rec.BundleBytes),
 		slog.String("payload_sha256", rec.PayloadSHA256))
 	return nil
+}
+
+// stood looks at the name the record of generation gen is written under
+// before anything of that generation is. Nothing there: the sentinel seals
+// it. This sentinel's own record of that generation, after the one it goes
+// on from, with its genome whole in the outbox: a seal of its own whose
+// record stood though writing it said an error — the record renamed into
+// place, the directory not synced —; it is the generation sealed, and
+// nothing of it is written again: its bundle and its key's file are what
+// the record names, and what whoever copies the outbox may have taken.
+// Anything else there is no record of this sentinel's chain: it does not
+// write over it, and does not add to an outbox that holds it, as it does
+// not start in one (New). It stops (Sentinel.stopped), and the run ends.
+func (s *Sentinel) stood(gen uint64) (bool, error) {
+	name := RecordName(gen)
+	raw, err := readRecord(s.cfg.Outbox, name)
+	if errors.Is(err, ErrAbsent) {
+		return false, nil
+	}
+	parent := ""
+	switch {
+	case s.last != nil:
+		parent = s.last.BundleSHA256
+	case s.parent != nil:
+		parent = s.parent.SHA256
+	}
+	var rec SealRecord
+	if err == nil {
+		rec, err = ParseRecord(raw, s.cfg.Key.Public())
+	}
+	switch {
+	case err != nil:
+	case rec.Generation != gen:
+		err = fmt.Errorf("it is the record of generation %d", rec.Generation)
+	case rec.ParentBundleSHA256 != parent:
+		err = errors.New("it does not follow the generation the sentinel goes on from")
+	case rec.Custody != nil:
+		_, _, err = CheckGenomeShares(s.cfg.Outbox, rec)
+	default:
+		_, _, err = CheckGenome(s.cfg.Outbox, rec)
+	}
+	if err != nil {
+		s.stopped = fmt.Errorf("sentinel: %s stands in %s, where this sentinel writes the record of generation %d, and is not that record of its own (%v): it writes nothing over it and nothing more in this outbox. Look at what changed; what runs here next starts an outbox of its own", name, s.cfg.Outbox, gen, err)
+		s.log.Error("the sentinel stops: a file it did not write stands where its next record goes", slog.String("file", name), slog.String("err", err.Error()))
+		return true, s.stopped
+	}
+	s.last, s.parent = &rec, nil
+	s.sealed++
+	if rec.Custody != nil {
+		s.dealtUnder(rec)
+	}
+	s.log.Warn("a seal whose record stood though its writing said an error is taken as sealed; nothing of it is written again",
+		slog.Uint64("generation", gen), slog.String("bundle_sha256", rec.BundleSHA256))
+	return true, nil
 }
 
 func (s *Sentinel) lastLink() *Link {

@@ -312,13 +312,21 @@ func TestUnreadableStateIsNotSealed(t *testing.T) {
 }
 
 // A record that appears in the outbox behind the sentinel's back is never
-// overwritten: the seal fails and the stranger stays as it was.
+// overwritten: the sentinel stops at the seal, and the stranger stays as it
+// was (TestAFileWhereTheNextRecordGoesStopsTheSentinel).
 func TestSealNeverOverwritesARecord(t *testing.T) {
 	r := newRig(t)
 	s := r.sentinel()
 	stranger := filepath.Join(r.outbox, RecordName(0))
 	write(t, stranger, "stranger")
-	r.tickFor(s, 5*time.Second)
+	var stopped error
+	for i := 0; i < 5 && stopped == nil; i++ {
+		_, _, stopped = s.tick()
+		r.clock.advance(time.Second)
+	}
+	if stopped == nil {
+		t.Fatal("the sentinel went on with a stranger where its first record goes")
+	}
 	if got, _ := os.ReadFile(stranger); string(got) != "stranger" {
 		t.Fatalf("the stranger was overwritten: %q", got)
 	}

@@ -2736,6 +2736,24 @@ given release can still open.
 
 ### Fixed
 
+- **A sentinel writes nothing over what stands where its next record
+  goes, and runs alone in its outbox** (ADR 0043, decision 6;
+  `internal/genome/sentinel`). A seal whose record was renamed into
+  place and whose directory could not be synced said an error; the
+  next attempt wrote another bundle and another key's file of that
+  generation over those the record named, and then could not write its
+  record: the newest genome no longer checked out, and the sentinel did
+  not start again. A file of another hand at the name of the next record
+  had every seal fail while the heartbeats went on — an authority saw a
+  primary alive that sealed nothing more. And nothing kept a second
+  sentinel out of an outbox. Named by an independent reading; shown by
+  three tests that fail without the change. A seal now looks at its
+  record's name first: its own record of that generation, following the
+  one it goes on from with the genome whole, is taken as sealed and
+  nothing of it is written again; anything else stops the sentinel, with
+  no more heartbeats. A run takes its outbox by a lock (`flock`) for as
+  long as it runs.
+
 - **The record of a generation has one name** (`internal/genome/sentinel`,
   `internal/vault/failover`). A file named for a generation's record in
   another spelling of its number — `gen-0000001.seal.json` beside
