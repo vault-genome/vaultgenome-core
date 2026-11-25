@@ -288,6 +288,18 @@ func (c *Custody) Retain() int {
 	return c.RetainGenerations
 }
 
+// Retention is the policy's rule of what a custodian keeps and names of a
+// sentinel's chain, and of what a failover under its quarantine may
+// restore (sentinel.Retention): its retain_generations, under custodians,
+// and its quarantine.
+func (p Policy) Retention() sentinel.Retention {
+	r := sentinel.Retention{Quarantine: time.Duration(p.QuarantineSeconds) * time.Second}
+	if p.Custody != nil {
+		r.Retain = p.Custody.Retain()
+	}
+	return r
+}
+
 // Custodian is one custodian, or one machine of the reserve, as the
 // policy names it.
 type Custodian struct {

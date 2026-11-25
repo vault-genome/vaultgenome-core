@@ -156,6 +156,11 @@ func TestKeeper_AShareKeptOfARedealingIsKeptForTheQuarantine(t *testing.T) {
 	// Generation 0, and a re-dealing that puts it in force. An hour later, by
 	// the custodian's clock, generation 1, and the same.
 	gen0 := q.next(only, 1, "weights v1")
+	// Generation 1 is sealed two minutes after generation 0 by the
+	// primary's clock: in a later segment of a quarantine of an hour (a
+	// segment is its 58th part; sentinel.Retention), so that generation 0
+	// is not the anchor a custodian keeps under the quarantine.
+	leap.Store(int64(2 * time.Minute))
 	pass()
 	q.inForceAt(c1, 1, aRedealing, gen0.Generation, gen0.KeyID, gen0.Custody.Commitments.ID(), kept, own.Now().UTC())
 	// And a share of that generation it only keeps, of another re-dealing:

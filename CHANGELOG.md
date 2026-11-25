@@ -2736,6 +2736,27 @@ given release can still open.
 
 ### Fixed
 
+- **A custodian names what a failover under a quarantine restores, and
+  never more than a word names** (ADR 0042, decision 9;
+  `internal/vault/failover`, `cmd/sagvd`). A custodian that held more
+  than 64 generations — while the standby is behind or silent nothing is
+  destroyed — named the newest 64 in its word, leaving out the one a
+  failover under the quarantine restores; and a re-dealing dealt all it
+  held, so that the opening of the next re-dealing named more than 64,
+  which every reader refuses, and that replacement stood for nobody.
+  Found while the
+  quarantine's count was checked; shown by a test that fails without
+  the change. A custodian now keeps everything from the anchor on — the
+  first of the run, sealed one after another within one segment of time
+  (the quarantine's 62 − 2 × `retain_generations`-th part, rounded up),
+  that the newest generation older than the quarantine is in —, and
+  when it holds more than a word names it names the generations of one
+  rule, never more than 64 while the sentinel's clock runs on: the
+  newest, the standby's window, and under the quarantine the anchor and
+  the first of every later run (of every run, while nothing is older
+  than the quarantine) — every generation a failover may come to
+  restore. Two chains after a failover fit one opening.
+
 - **A sentinel writes nothing over what stands where its next record
   goes, and runs alone in its outbox** (ADR 0043, decision 6;
   `internal/genome/sentinel`). A seal whose record was renamed into

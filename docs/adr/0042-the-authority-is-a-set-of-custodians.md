@@ -1293,9 +1293,49 @@ published work this record names where it uses it.
    generations the custodian trusts, and by their numbers where its copy
    of the outbox does not reach that far back. And the policy may
    distrust what was sealed within its quarantine before the trigger, so
-   nothing sealed since the newest generation older than that quarantine
-   at the sentinel's last word is destroyed either. The rest a custodian destroys, and it
-   records `KEY_SHARE_DESTROYED` before it does.
+   nothing sealed since the anchor is destroyed either: the first of the
+   run — what the sentinel sealed one generation after another within
+   one segment of time (below) — that the newest generation older than
+   that quarantine at the sentinel's last word is in. The rest a
+   custodian destroys, and it records
+   `KEY_SHARE_DESTROYED` before it does.
+
+   A quarantine is a span of time, and what the protocol carries is a
+   count of generations: a word names at most 64, and so does an opening
+   of a re-dealing. So under a quarantine time is cut into segments of
+   one width, counted from the Unix epoch and the same for every reader:
+   the quarantine over 62 − 2 × `retain_generations`, rounded up to the
+   nanosecond. A run is what the sentinel seals one generation after
+   another within one segment, and its first stands for it: a failover
+   under the quarantine restores the anchor (decision 6), and so goes
+   back from the newest generation older than the quarantine by less
+   than a segment. A custodian keeps everything from the anchor on, so
+   that a standby whose copy knows an earlier last word of the sentinel
+   than the custodian's — and so an earlier cutoff, within the run —
+   finds what it names kept. The anchor moves on with the cutoff and
+   never back, whatever the sentinel's clock did between two seals: the
+   newest sealed by the cutoff only moves on, and so does the first of
+   its run. A custodian that holds more generations than a word names —
+   while the standby is behind or silent nothing is destroyed — names in
+   its word, in what a re-dealing deals of it and in an opening the
+   generations of one rule: the newest `retain_generations`; the
+   generation the standby last said it holds whole and the
+   `retain_generations` − 1 before it; and under the quarantine the
+   anchor and the first of every later run — of every run, while nothing
+   is sealed by the cutoff yet. That is every generation a failover
+   under the quarantine may restore at that cutoff or a later one: a
+   machine a re-dealing brings in holds what a later failover restores.
+   The window from the cutoff to the sentinel's last word touches no
+   more segments than their count and one, so while the sentinel's clock
+   runs on that is never more than a word names; were it set back, or to
+   date records past its last word, the runs latest in time are left
+   out. A custodian with two chains after a failover names all of the
+   one its sentinel deals on and, of the closed one, the newest that
+   fit. As first built a word
+   named the newest 64 it held, which left out the generation a failover
+   under the quarantine restores; and a re-dealing dealt all it held, so
+   that an opening of the next named more than 64, which every reader
+   refuses.
 
    What it destroys is the private key the envelope was dealt to. The
    envelope is in every copy of the outbox and cannot be called back, so

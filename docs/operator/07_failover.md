@@ -646,7 +646,14 @@ releases its own share, and the standby assembles the key inside its TEE.
   choose: the generation the standby holds whole, the
   `--retain-generations` − 1 before it (two generations in all unless
   the policy says otherwise) and every later one; and whatever the
-  policy's `--quarantine` could have a failover go back to. The keys of
+  policy's `--quarantine` could have a failover go back to — from the
+  first of the run the newest generation older than the quarantine is
+  in: what the sentinel sealed one after another within one segment of
+  time (the quarantine's 62 − 2 × `--retain-generations`-th part, about
+  25 minutes of a day with the default). A custodian that holds more
+  than 64 generations — while the standby is behind or silent it
+  destroys nothing — names in its word and its re-dealings at most 64,
+  by one rule (ADR 0042, decision 9). The keys of
   older shares it destroys, and records `KEY_SHARE_DESTROYED` before it
   does: from then on nothing on that host opens those envelopes.
 

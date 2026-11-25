@@ -6,6 +6,7 @@ package main
 import (
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -62,4 +63,53 @@ func TestCustodianHost_AnOpeningNamesWhatTheKeepersHoldTogether(t *testing.T) {
 	cannot := errors.New("the store of re-dealings is not read")
 	_, err = openingOf([]sharer{standby, sharings{err: cannot}})
 	require.ErrorIs(t, err, cannot)
+}
+
+// What two keepers hold together after a failover can be more than one
+// opening names (statement.MaxGenerations), though each names no more than
+// a word does: the opening, and what a round deals, name every generation
+// of the first keeper — the chain the sentinel deals on — and of the next
+// the newest that fit. A generation both hold costs no room. An opening of
+// more was refused by every reader, and the re-dealing stood for nobody.
+func TestCustodianHost_WhatTwoKeepersHoldFitsOneOpening(t *testing.T) {
+	redealing := strings.Repeat("ab", 32)
+	of := func(from, n int) (sharings, []string) {
+		var out sharings
+		var ids []string
+		for g := from; g < from+n; g++ {
+			dek := make([]byte, 32)
+			_, err := rand.Read(dek)
+			require.NoError(t, err)
+			_, cm, err := keyshare.Split(dek, 2, 3, rand.Reader)
+			require.NoError(t, err)
+			keyID := fmt.Sprintf("genome-%012d-g%d-%012d", g, g, g)
+			out.held = append(out.held, failover.HeldGeneration{KeyID: keyID, Generation: uint64(g), Sharings: []failover.HeldSharing{
+				{Holding: statement.Holding{KeyID: keyID, Sharing: cm.ID(), Commitments: cm}, Redealing: redealing, Serial: 4, Stood: 12}}})
+			ids = append(ids, keyID)
+		}
+		return out, ids
+	}
+	standby, standbyIDs := of(100, 40)
+	closed, closedIDs := of(0, 50)
+	// The closed keeper holds two of the standby's too.
+	closed.held = append(closed.held, standby.held[:2]...)
+	closedIDs = append(closedIDs, standbyIDs[:2]...)
+	said, err := openingOf([]sharer{standby, closed})
+	require.NoError(t, err)
+	named := map[string]bool{}
+	for _, h := range said {
+		named[h.KeyID] = true
+	}
+	require.Len(t, named, statement.MaxGenerations)
+	for _, id := range standbyIDs {
+		require.True(t, named[id], "the first keeper's %s", id)
+	}
+	for i, id := range closedIDs[:50] {
+		require.Equal(t, i >= 50-(statement.MaxGenerations-40), named[id], "the closed keeper's %s", id)
+	}
+	dealt := heldOf([][]string{standbyIDs, closedIDs})
+	require.Len(t, dealt, statement.MaxGenerations)
+	for _, id := range dealt {
+		require.True(t, named[id], "a round deals %s, which the opening does not name", id)
+	}
 }

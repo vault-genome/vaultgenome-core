@@ -582,6 +582,11 @@ func TestKeeper_ACopyThatLostTheGenerationAFailoverWouldChooseKeepsItsKey(t *tes
 	pass()
 	q.sentinel(context.Background())
 	gen0 := q.next(only, 1, "weights v1")
+	// Generation 1 is sealed two minutes after generation 0 by the
+	// primary's clock: in a later segment of a quarantine of an hour (a
+	// segment is its 58th part; sentinel.Retention), so that generation 0
+	// is not the anchor a custodian keeps under the quarantine.
+	leap.Store(int64(2 * time.Minute))
 	pass()
 	gen1 := q.next(only, 2, "weights v2")
 	pass()

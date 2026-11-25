@@ -432,11 +432,18 @@ func (s standing) after(o standing) bool { return s.compare(o) > 0 }
 
 // Keeper is a custodian between failovers.
 type Keeper struct {
-	cfg KeeperConfig
-	me  Custodian
-	sid string
-	pub crypto.SuitePublicKey
-	log *slog.Logger
+	// lastWordAt is when the sentinel said its last word, as this
+	// custodian's copy of the outbox held it at the last pass, and wholeSaid
+	// the generation the standby last said it holds whole: what the
+	// generations it names are counted by when it holds more than a word
+	// names (named).
+	lastWordAt time.Time
+	wholeSaid  *uint64
+	cfg        KeeperConfig
+	me         Custodian
+	sid        string
+	pub        crypto.SuitePublicKey
+	log        *slog.Logger
 	// digest is the policy's, in hex: computed once, the policy being the
 	// keeper's for its life.
 	digest string
@@ -1202,6 +1209,7 @@ func (k *Keeper) Tend(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	k.lastWordAt = at
 	from := k.keepFrom(trusted, at)
 	var entries []entry
 	// unsure are the generations of this pass whose share this custodian
@@ -1453,6 +1461,10 @@ func (k *Keeper) due(ctx context.Context, trusted []sentinel.SealRecord, from ui
 	word := k.askStandby(ctx, trusted, now)
 	if word == nil {
 		return nil, nil
+	}
+	if w := word.holding.Whole; w != nil {
+		g := w.Generation
+		k.wholeSaid = &g
 	}
 	p := k.cfg.Policy
 	bound := keptFrom(trusted, word, p.Custody.Retain())
@@ -1767,6 +1779,13 @@ func (k *Keeper) keepFrom(trusted []sentinel.SealRecord, at time.Time) uint64 {
 		from = trusted[n].Generation
 	}
 	cutoff := at.Add(-time.Duration(p.QuarantineSeconds) * time.Second)
+	// Under a quarantine, from the anchor on: the first of the generations
+	// sealed, up to the newest by the cutoff, in that one's segment of time
+	// (sentinel.Retention.Anchor). A standby that knows an earlier last word
+	// of the sentinel names a generation of that segment, and finds it kept.
+	if anchor, ok := k.retention().Anchor(trusted, cutoff); ok {
+		return min(from, anchor)
+	}
 	choosable := uint64(0)
 	for _, rec := range trusted {
 		if !rec.SealedAt.After(cutoff) {
@@ -1774,6 +1793,35 @@ func (k *Keeper) keepFrom(trusted []sentinel.SealRecord, at time.Time) uint64 {
 		}
 	}
 	return min(from, choosable)
+}
+
+// retention is the policy's rule of what a custodian keeps and names.
+func (k *Keeper) retention() sentinel.Retention { return k.cfg.Policy.Retention() }
+
+// named are the generations of the chain this custodian names — in its
+// word, in what a re-dealing deals of it and in an opening — when it holds
+// more than a word names: as many as a word names, by the policy's rule
+// (sentinel.Retention.Named), counted from the sentinel's records and its
+// last word as the last pass read them, and the standby's last answer. Nil
+// when it holds no more than that, or has made no pass yet: then it names
+// what it holds. A word that named the newest of them alone, as it did,
+// left out the generation a failover under a quarantine restores; and a
+// re-dealing that dealt all it held left the next an opening of more than
+// a reader takes.
+func (k *Keeper) named(held int) map[uint64]bool {
+	if held <= sentinel.MaxWordHeld || len(k.sc.trusted) == 0 {
+		return nil
+	}
+	r := k.retention()
+	var whole uint64
+	if k.wholeSaid != nil {
+		whole = *k.wholeSaid
+	}
+	out := map[uint64]bool{}
+	for _, g := range r.Named(k.sc.trusted, k.lastWordAt.Add(-r.Quarantine), whole, k.wholeSaid != nil) {
+		out[g] = true
+	}
+	return out
 }
 
 // errNotYet says that a generation's shares have not reached this
@@ -2597,6 +2645,9 @@ func (k *Keeper) say(trusted []sentinel.SealRecord, from uint64) error {
 			w.Faults = append(w.Faults, sentinel.ShareFault{Generation: rec.Generation, KeyID: rec.KeyID, Reason: reason})
 		}
 	}
+	if named := k.named(len(w.Held)); named != nil {
+		w.Held = slices.DeleteFunc(w.Held, func(h sentinel.HeldShare) bool { return !named[h.Generation] })
+	}
 	w.Held = w.Held[max(0, len(w.Held)-sentinel.MaxWordHeld):]
 	w.Faults = w.Faults[max(0, len(w.Faults)-sentinel.MaxWordFaults):]
 	// What the word says, without its number and its time: said again
@@ -2859,6 +2910,9 @@ func (k *Keeper) Sharings() ([]HeldGeneration, error) {
 			out = append(out, g)
 		}
 	}
+	if named := k.named(len(out)); named != nil {
+		out = slices.DeleteFunc(out, func(g HeldGeneration) bool { return !named[g.Generation] })
+	}
 	return out, nil
 }
 
@@ -2955,6 +3009,12 @@ func (k *Keeper) Held() ([]string, error) {
 		if len(k.checked(keyID, kept)) > 0 {
 			out = append(out, keyID)
 		}
+	}
+	if named := k.named(len(out)); named != nil {
+		out = slices.DeleteFunc(out, func(keyID string) bool {
+			n, _ := bundle.GenerationOf(keyID)
+			return !named[n]
+		})
 	}
 	return out, nil
 }

@@ -238,21 +238,40 @@ func (t *tending) changed() {
 
 // held is what a round deals: the genome keys every keeper of the tending
 // holds, each once — the keeper of the standby's chain's, then the closed
-// chain's.
+// chain's —, as many as one opening names (statement.MaxGenerations): every
+// one of the first keeper, and of the next the newest that fit. A keeper
+// names no more than a word does (failover.Keeper.Held); two, after a
+// failover, can, and an opening of more is refused by every reader.
 func (t *tending) held() ([]string, error) {
-	var out []string
+	var lists [][]string
 	for _, k := range t.keepers() {
 		ids, err := k.Held()
 		if err != nil {
 			return nil, err
 		}
+		lists = append(lists, ids)
+	}
+	return heldOf(lists), nil
+}
+
+// heldOf is what a round deals of what the keepers hold, each list in the
+// order of its generations: every key once, all of the first list and of
+// each next the newest that fit in one opening (statement.MaxGenerations).
+func heldOf(lists [][]string) []string {
+	var out []string
+	room := statement.MaxGenerations
+	for _, ids := range lists {
+		var fresh []string
 		for _, id := range ids {
-			if !slices.Contains(out, id) {
-				out = append(out, id)
+			if !slices.Contains(out, id) && !slices.Contains(fresh, id) {
+				fresh = append(fresh, id)
 			}
 		}
+		fresh = fresh[max(0, len(fresh)-room):]
+		room -= len(fresh)
+		out = append(out, fresh...)
 	}
-	return out, nil
+	return out
 }
 
 // holdings is what this machine's opening names: what every keeper of the
@@ -274,12 +293,30 @@ type sharer interface {
 // holds.
 func openingOf[K sharer](keepers []K) ([]statement.Holding, error) {
 	var of [][]failover.HeldGeneration
+	// As many generations as one opening names, as a round deals them
+	// (heldOf): every one of the first keeper, and of the next the newest
+	// that fit. A generation a keeper before holds too costs no room: its
+	// sharings are merged into those of the one before.
+	room, taken := statement.MaxGenerations, map[string]bool{}
 	for _, k := range keepers {
 		held, err := k.Sharings()
 		if err != nil {
 			return nil, err
 		}
-		of = append(of, held)
+		var fresh, again []failover.HeldGeneration
+		for _, g := range held {
+			if taken[g.KeyID] {
+				again = append(again, g)
+			} else {
+				fresh = append(fresh, g)
+			}
+		}
+		fresh = fresh[max(0, len(fresh)-room):]
+		room -= len(fresh)
+		for _, g := range fresh {
+			taken[g.KeyID] = true
+		}
+		of = append(of, append(again, fresh...))
 	}
 	held, err := failover.MergeHeld(of...)
 	if err != nil {

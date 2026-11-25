@@ -476,6 +476,11 @@ func TestKeeper_APrimarysClockDestroysNothingEarly(t *testing.T) {
 	q.sentinel(context.Background())
 	only := []*Keeper{ks[0], nil, nil}
 	gen0 := q.next(only, 1, "weights v1")
+	// Generation 1 is sealed two minutes after generation 0 by the
+	// primary's clock: in a later segment of a quarantine of an hour (a
+	// segment is its 58th part; sentinel.Retention), so that generation 0
+	// is not the anchor a custodian keeps under the quarantine.
+	leap.Store(int64(2 * time.Minute))
 	tend(t, ks[0])
 	q.next(only, 2, "weights v2")
 	tend(t, ks[0])
@@ -511,6 +516,65 @@ func TestKeeper_APrimarysClockDestroysNothingEarly(t *testing.T) {
 	}
 	if w := wordOf(t, ks[0].Word()); !equalGenerations(heldGenerations(w), 1, 2, 3) {
 		t.Fatalf("after the destruction the word holds %v", heldGenerations(w))
+	}
+}
+
+// Under a quarantine a custodian keeps, beside the newest, everything from
+// the anchor on (sentinel.Retention.Anchor): of the generations sealed up
+// to the newest by the cutoff, the first sealed in that one's segment of
+// time.
+func TestKeeper_UnderAQuarantineTheAnchorIsKept(t *testing.T) {
+	q := newQuorum(t)
+	q.resign(func(p *Policy) { p.QuarantineSeconds = 3600 })
+	var err error
+	q.verifiers, err = q.pol.CustodianVerifiers(simulatedAnchor)
+	must(t, err)
+	// The primary's clock leaps two hours after generation 1.
+	var leap atomic.Int64
+	q.primaryClock = func() time.Time { return time.Now().Add(time.Duration(leap.Load())) }
+	own := shared_time.NewFakeClock(time.Now().UTC())
+	ks := q.keepers(own)
+	tend(t, ks[0])
+	q.sentinel(context.Background())
+	only := []*Keeper{ks[0], nil, nil}
+	gen0 := q.next(only, 1, "weights v1")
+	tend(t, ks[0])
+	q.next(only, 2, "weights v2")
+	tend(t, ks[0])
+	// Within the quarantine by everyone's clock: nothing is destroyed.
+	store := q.store(q.custodians[0])
+	if key, _ := store.Lookup(gen0.Custody.Custodians[0].EscrowKey); !key.Held() {
+		t.Fatal("a key was destroyed within the quarantine")
+	}
+	leap.Store(int64(2 * time.Hour))
+	q.next(only, 3, "weights v3")
+	tend(t, ks[0])
+	q.next(only, 4, "weights v4")
+	tend(t, ks[0])
+	// By the primary's records generations 0 and 1 are two hours old and
+	// two newer ones stand; by this custodian's clock they came just now.
+	if key, _ := store.Lookup(gen0.Custody.Custodians[0].EscrowKey); !key.Held() {
+		t.Fatal("the key of generation 0 was destroyed on the primary's word alone")
+	}
+	if n := kindsOf(q.custodians[0])[audit_event.KindKeyShareDestroyed]; n != 0 || !store.Standing().Held() {
+		t.Fatalf("%d destructions on record within the quarantine of this custodian's own clock", n)
+	}
+	// An hour of this custodian's own time later the keys the sentinel has
+	// moved on from go: the escrow key of the policy and the key of
+	// generation 0. Generation 1 is the newest older than the quarantine by
+	// the primary's records, and stays.
+	own.Step(time.Hour + time.Second)
+	tend(t, ks[0])
+	// Generations 0 and 1 are sealed in one segment of the quarantine:
+	// generation 0 is the anchor, the first of the generations sealed with
+	// the newest by the cutoff in its segment, and its key is kept — a
+	// standby that knows an earlier last word of the sentinel names it.
+	// The escrow key of the policy goes.
+	if key, _ := store.Lookup(gen0.Custody.Custodians[0].EscrowKey); !key.Held() {
+		t.Fatal("the key of the anchor was destroyed")
+	}
+	if n := kindsOf(q.custodians[0])[audit_event.KindKeyShareDestroyed]; n != 1 || store.Standing().Held() {
+		t.Fatalf("%d destructions on record, want the escrow key of the policy alone", n)
 	}
 }
 
