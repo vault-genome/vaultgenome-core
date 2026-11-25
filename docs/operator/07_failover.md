@@ -515,6 +515,8 @@ releases its own share, and the standby assembles the key inside its TEE.
   `--custodian-ca` serves — and the system's roots when it is absent. An
   answer is taken for the answering custodian's signature, its chip's
   report and the asker's number, not for the address it came from. A
+  custodian follows no redirect: give the policy the address a machine
+  answers at itself, and not one that sends the asker on. A
   custodian counts its own questions: when another has answered none of
   them for longer than the policy's `--lost-after` (five minutes unless
   the policy says otherwise), it records `CUSTODIAN_LOST`; when that one
@@ -767,7 +769,9 @@ releases its own share, and the standby assembles the key inside its TEE.
   the system the custodian runs, which the launch measurement does
   not (ADR 0037). `--custodian-ca` names the CA bundle
   of the custodians' endpoints when their certificates are not under the
-  system's roots. A custodian's share goes to the key its newest word
+  system's roots. The sentinel follows no redirect either: an endpoint
+  that answers with one has answered, and is asked again at the next
+  round. A custodian's share goes to the key its newest word
   names, and to its escrow key of the policy while the sentinel holds no
   word of it. `heartbeat.json` in the outbox names the policy the
   sentinel deals under (`custody.policy_serial`, `custody.policy_sha256`:

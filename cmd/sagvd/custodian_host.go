@@ -1198,7 +1198,10 @@ func peerClient(hc CustodianHostConfig) (*http.Client, error) {
 		}
 		transport.TLSClientConfig.RootCAs = pool
 	}
-	return &http.Client{Transport: transport}, nil
+	// No redirect is followed: a machine of the set answers at the endpoint
+	// the operator's policy names, and an answer that sends this custodian
+	// to another address is that answer, with its status.
+	return &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, nil
 }
 
 // keeperConfig is what every keeper of this host has: the policy, its

@@ -2736,6 +2736,16 @@ given release can still open.
 
 ### Fixed
 
+- **The sentinel and the custodians follow no redirect** (ADR 0042,
+  decisions 4 and 8; `cmd/acpctl`, `cmd/sagvd`). The client the sentinel
+  asks custodians with, and the client a custodian asks the machines of
+  its set with, followed redirects: an endpoint's server, or whoever
+  answered in its place, could have the primary or a custodian make
+  requests to an address of its choosing inside their networks. Named
+  by two independent readings; shown by two tests that fail without the
+  change. Both clients now take a redirect for the endpoint's answer,
+  with its status, and ask nothing of the address it names.
+
 - **On Linux a path tripwire sees a path's capabilities and its
   access-control lists** (ADR 0043, decision 1;
   `internal/genome/sentinel`). What a file may do as another user, and

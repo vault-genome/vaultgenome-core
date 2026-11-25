@@ -192,7 +192,10 @@ func (f *sentinelCustodyFlags) anchors() (func(tee.Provider) *tee.VerifierSpec, 
 }
 
 // client is the HTTP client the custodians are asked with: the system's
-// roots, or the bundle --custodian-ca names.
+// roots, or the bundle --custodian-ca names. It follows no redirect: a
+// custodian answers at the endpoint the operator's policy names, and an
+// answer that sends the sentinel to another address is that answer, with
+// its status, and no request to the other address.
 func (f *sentinelCustodyFlags) client() (*http.Client, error) {
 	transport := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13}, ResponseHeaderTimeout: 10 * time.Second}
 	if *f.ca != "" {
@@ -206,5 +209,5 @@ func (f *sentinelCustodyFlags) client() (*http.Client, error) {
 		}
 		transport.TLSClientConfig.RootCAs = pool
 	}
-	return &http.Client{Transport: transport}, nil
+	return &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, nil
 }
