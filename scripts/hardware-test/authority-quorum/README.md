@@ -461,7 +461,9 @@ the two** (ADR 0042, decision 11): it holds generation 3's record to the
 key and the chip the policy names for the standby's sentinel, its parent
 to generation 2 of the primary's chain, and the two words beside its
 shares to the policy — each under its custodian's key and chip, addressed
-to the standby's sentinel. It closes its own decision on its record,
+to the standby's sentinel, and naming generation 2, on its bundle, as the
+generation restored; `check.sh` holds both words to that. It closes its
+own decision on its record,
 records the chain once, with whose words it took it by, and gives the
 standby's sentinel its word.
 

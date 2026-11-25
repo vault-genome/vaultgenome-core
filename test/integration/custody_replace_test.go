@@ -16,6 +16,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 )
 
 // The replacement of a lost custodian on the release binaries (ADR 0042,
@@ -708,6 +710,11 @@ func madeWholeAfterTheFailover(t *testing.T, again bool) {
 		rep, ok := peekReport(filepath.Join(dir, "report-reserve-1.json"))
 		return ok && rep.Status == "followed" && rep.Continued != nil && rep.Continued.Generation == 2 && rep.Continued.ParentGeneration == 1
 	})
+	// Each word beside the shares of the standby's first generation names
+	// generation 1, on its bundle, as the one the chain goes on from.
+	if n := wordsNameTheRestore(t, r.goesOn.outbox, 2, 1, bundleOfRecord(t, r.outbox, 1)); n < 2 {
+		t.Fatalf("the words of %d machines beside the shares of the standby's first generation", n)
+	}
 	// Generation 2, dealt by the standby's sentinel before the replacement, is
 	// put in force by all three in one new sharing.
 	waitFor(t, 60*time.Second, "generation 2 in force in one new sharing for the three", func() bool {
@@ -1065,4 +1072,57 @@ func TestLiveCustody_AfterAReplacementTheMachineThatCameInReleasesAndTheSetIsMad
 			t.Fatalf("%s's audit log does not verify", c.kid)
 		}
 	}
+}
+
+// wordsNameTheRestore holds every word beside the shares of generation g in
+// the standby's outbox to naming the generation its chain goes on from —
+// restored, on that bundle (sentinel.Word.Restored) —, and returns how many
+// words stand there.
+func wordsNameTheRestore(t *testing.T, outbox string, g, restored uint64, bundleSHA256 string) int {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(outbox, sentinel.SharesName(g)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Shares []struct {
+			Index uint32          `json:"index"`
+			Word  json.RawMessage `json:"word"`
+		} `json:"shares"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, s := range doc.Shares {
+		if len(s.Word) == 0 || string(s.Word) == "null" {
+			continue
+		}
+		var w sentinel.Word
+		if err := json.Unmarshal(s.Word, &w); err != nil {
+			t.Fatal(err)
+		}
+		if w.Restored == nil || w.Restored.Generation != restored || w.Restored.BundleSHA256 != bundleSHA256 {
+			t.Fatalf("the word beside share %d of generation %d names %+v as the generation restored; the chain goes on from generation %d, bundle %s", s.Index, g, w.Restored, restored, bundleSHA256)
+		}
+		n++
+	}
+	return n
+}
+
+// bundleOfRecord is the SHA-256 of the bundle the record of generation g in
+// outbox names.
+func bundleOfRecord(t *testing.T, outbox string, g uint64) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(outbox, sentinel.RecordName(g)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rec struct {
+		BundleSHA256 string `json:"bundle_sha256"`
+	}
+	if err := json.Unmarshal(raw, &rec); err != nil || rec.BundleSHA256 == "" {
+		t.Fatalf("the record of generation %d: %v", g, err)
+	}
+	return rec.BundleSHA256
 }

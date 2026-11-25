@@ -223,6 +223,11 @@ func TestCustodians_OneThatReleasedNothingFollowsTheOthers(t *testing.T) {
 	// there at all — and nothing is recorded.
 	doc, err := sentinel.CheckShares(side.outbox, rec)
 	must(t, err)
+	// The words beside its shares name generation 1 as the one restored.
+	gen1 := &sentinel.RestoredGeneration{Generation: 1, BundleSHA256: chain[1].BundleSHA256}
+	if by, err := q.pol.wordsBeside(q.pol.Custody.Custodians, rec.Custody, doc, standbyID, q.verifiers, &sentinel.RestoredGeneration{Generation: 0, BundleSHA256: chain[0].BundleSHA256}); err != nil || len(by) != 0 {
+		t.Fatalf("words that name generation 1 as restored, counted for a record that goes on from generation 0: %d (%v)", len(by), err)
+	}
 	// The words count under this policy and no other, and to the standby's
 	// sentinel and no other.
 	next := resigned(func(p *Policy) { p.Serial++ })
@@ -231,7 +236,7 @@ func TestCustodians_OneThatReleasedNothingFollowsTheOthers(t *testing.T) {
 	if under, err := ReadProgress(next, events); err != nil || under.Spent() || under.Followed != nil || under.Continued != nil {
 		t.Fatalf("under the operator's next policy its log says %+v (%v)", under, err)
 	}
-	if by, err := next.wordsBeside(next.Custody.Custodians, rec.Custody, doc, standbyID, q.verifiers); err != nil || len(by) != 0 {
+	if by, err := next.wordsBeside(next.Custody.Custodians, rec.Custody, doc, standbyID, q.verifiers, gen1); err != nil || len(by) != 0 {
 		t.Fatalf("under the operator's next policy the words of this one count as %d (%v)", len(by), err)
 	}
 	if err := next.custodyMatches(rec.Custody, doc, standbyID, q.verifiers); err != nil {
@@ -241,7 +246,7 @@ func TestCustodians_OneThatReleasedNothingFollowsTheOthers(t *testing.T) {
 		!strings.Contains(rejected.Reason, "the words of 0 machine(s) of the set it was dealt to") {
 		t.Fatalf("under the next policy: %+v, %+v, %v", f, rejected, err)
 	}
-	if by, err := q.pol.wordsBeside(q.pol.Custody.Custodians, rec.Custody, doc, primaryID, q.verifiers); err != nil || len(by) != 0 {
+	if by, err := q.pol.wordsBeside(q.pol.Custody.Custodians, rec.Custody, doc, primaryID, q.verifiers, gen1); err != nil || len(by) != 0 {
 		t.Fatalf("words to the standby's sentinel counted as words to the primary's: %d (%v)", len(by), err)
 	}
 	// A word whose custodian's chip could not be asked about is not counted
@@ -251,7 +256,7 @@ func TestCustodians_OneThatReleasedNothingFollowsTheOthers(t *testing.T) {
 		deaf[i] = v
 	}
 	deaf[1] = unreachable{}
-	if by, err := q.pol.wordsBeside(q.pol.Custody.Custodians, rec.Custody, doc, standbyID, deaf); err == nil || !errors.Is(err, tee.ErrUnreachable) || by != nil {
+	if by, err := q.pol.wordsBeside(q.pol.Custody.Custodians, rec.Custody, doc, standbyID, deaf, gen1); err == nil || !errors.Is(err, tee.ErrUnreachable) || by != nil {
 		t.Fatalf("a word whose report could not be verified: %+v, %v", by, err)
 	}
 	if f, rejected, err := FindFollowing(c2.outbox, side.outbox, q.pol, OwnSet(q.pol, deaf), none, side.verifier); err == nil || !errors.Is(err, tee.ErrUnreachable) || f != nil || rejected != nil {
@@ -261,7 +266,7 @@ func TestCustodians_OneThatReleasedNothingFollowsTheOthers(t *testing.T) {
 	one1 := doc
 	one1.Shares = append([]escrow.SealedShare{}, doc.Shares...)
 	one1.Shares[0].Word = nil
-	by, err := q.pol.wordsBeside(q.pol.Custody.Custodians, rec.Custody, one1, standbyID, q.verifiers)
+	by, err := q.pol.wordsBeside(q.pol.Custody.Custodians, rec.Custody, one1, standbyID, q.verifiers, gen1)
 	if err != nil || len(by) != 1 || by[0].Index != 3 {
 		t.Fatalf("with one word taken away: %+v (%v)", by, err)
 	}
@@ -307,7 +312,7 @@ func TestCustodians_OneThatReleasedNothingFollowsTheOthers(t *testing.T) {
 	elsewhere := *rec.Custody
 	elsewhere.Custodians = append(elsewhere.Custodians[:0:0], rec.Custody.Custodians...)
 	elsewhere.Custodians[0].EscrowKey = rec.Custody.Custodians[2].EscrowKey
-	if by, err := q.pol.wordsBeside(q.pol.Custody.Custodians, &elsewhere, doc, standbyID, q.verifiers); err != nil || len(by) != 1 || by[0].Index != 3 {
+	if by, err := q.pol.wordsBeside(q.pol.Custody.Custodians, &elsewhere, doc, standbyID, q.verifiers, gen1); err != nil || len(by) != 1 || by[0].Index != 3 {
 		t.Fatalf("a word that offers another key than the share went to: %+v (%v)", by, err)
 	}
 	// The parent is a generation of the primary's chain as this custodian
@@ -521,7 +526,8 @@ func TestCustodians_ADealingThatIsNotThePolicysIsNotFollowed(t *testing.T) {
 	}
 	doc, err := sentinel.CheckShares(side.outbox, rec)
 	must(t, err)
-	if by, err := q.pol.wordsBeside(q.pol.Custody.Custodians, rec.Custody, doc, standbyID, q.verifiers); err != nil || len(by) != 2 {
+	gen1 := &sentinel.RestoredGeneration{Generation: 1, BundleSHA256: chain[1].BundleSHA256}
+	if by, err := q.pol.wordsBeside(q.pol.Custody.Custodians, rec.Custody, doc, standbyID, q.verifiers, gen1); err != nil || len(by) != 2 {
 		t.Fatalf("the words of the two beside their shares: %+v (%v)", by, err)
 	}
 	var none tee.Verifier

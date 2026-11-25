@@ -588,7 +588,7 @@ func (h *custodianHost) placeKept() (uint32, error) {
 // of the reserve that a re-dealing brought into a place is that custodian,
 // in that place: the place is the one the re-dealing it keeps gave it.
 func startAfterFailover(cfg Config, clock shared_time.Clock, mat *materials, pol failover.Policy, custodianKeys failover.CustodianKeys, ofReserve bool,
-	outbox string, primary tee.Verifier, askStandbyEvery time.Duration, standbyOutbox string, standbySentinel tee.Verifier, logger *slog.Logger) (*custodianHost, error) {
+	outbox string, primary tee.Verifier, askStandbyEvery time.Duration, standbyOutbox string, standbySentinel tee.Verifier, restored failover.Released, logger *slog.Logger) (*custodianHost, error) {
 	h, err := newCustodianHost(cfg, clock, mat, pol, custodianKeys, logger)
 	if err != nil {
 		return nil, err
@@ -608,7 +608,7 @@ func startAfterFailover(cfg Config, clock shared_time.Clock, mat *materials, pol
 	if err := h.redeal(); err != nil {
 		return nil, err
 	}
-	if err := h.tendStandby(standbyOutbox, standbySentinel); err != nil {
+	if err := h.tendStandby(standbyOutbox, standbySentinel, restored); err != nil {
 		return nil, err
 	}
 	if err := h.listen(); err != nil {
@@ -1728,9 +1728,11 @@ func (h *custodianHost) lineage() ([]byte, error) {
 
 // tendStandby makes this host the keeper of the chain the standby
 // continues, once the standby's restore is confirmed: standbyOutbox is its
-// copy of the standby's own outbox, and standbySentinel verifies the
-// standby chip's reports on the records of the standby's sentinel. From
-// then on the custodian answers that sentinel. It destroys no key on the
+// copy of the standby's own outbox, standbySentinel verifies the standby
+// chip's reports on the records of the standby's sentinel, and restored is
+// the generation that chain goes on from — the restore this custodian
+// confirmed, or the parent of the record it follows —, which its words to
+// that sentinel name. From then on the custodian answers that sentinel. It destroys no key on the
 // policy's count; the key of a share a re-dealing replaced it destroys,
 // and nothing while the operator's stop list, read anew each time, stops
 // everything.
@@ -1742,9 +1744,10 @@ func (h *custodianHost) lineage() ([]byte, error) {
 // once the new shares are in force the lost machine's share of them opens
 // nothing (decision 8). A host that never tended the primary's chain holds
 // nothing of it.
-func (h *custodianHost) tendStandby(standbyOutbox string, standbySentinel tee.Verifier) error {
+func (h *custodianHost) tendStandby(standbyOutbox string, standbySentinel tee.Verifier, restored failover.Released) error {
 	kc := h.keeperConfig()
 	kc.Continued, kc.Outbox, kc.Primary = true, standbyOutbox, standbySentinel
+	kc.Restored = &sentinel.RestoredGeneration{Generation: restored.Generation, BundleSHA256: restored.BundleSHA256}
 	h.mu.Lock()
 	pc, tended := h.primary, h.tendsPrimary
 	h.mu.Unlock()

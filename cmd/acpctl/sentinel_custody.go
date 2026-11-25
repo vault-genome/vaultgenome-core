@@ -155,6 +155,9 @@ func (f *sentinelCustodyFlags) custody(key *crypto.SigningKey, attestorKind tee.
 		// generation sealed here waits for the words of as many custodians
 		// as give a key back.
 		custody.WordsBeforeFirstSeal = pol.Custody.Threshold
+		// And every word it takes names, as the generation restored, the
+		// one its chain goes on from (ADR 0042, decision 11).
+		custody.Continues = true
 	}
 	return custody, pol, standby, nil
 }

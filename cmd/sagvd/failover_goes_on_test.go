@@ -494,10 +494,10 @@ func TestFailoverCmd_ACustodianGoesOnAfterTheFailover(t *testing.T) {
 		// A machine the policy names in its reserve has its place by a
 		// re-dealing: started after a failover with none that asked it in, it
 		// is no custodian of any place.
-		_, err = startAfterFailover(f.cfg, clock, mat, pol, keys, true, f.outbox, primary, time.Second, standbyOutbox, standby, logger)
+		_, err = startAfterFailover(f.cfg, clock, mat, pol, keys, true, f.outbox, primary, time.Second, standbyOutbox, standby, failover.Released{Generation: released.Generation, BundleSHA256: released.BundleSHA256}, logger)
 		require.ErrorContains(t, err, "it keeps no re-dealing that brought it into a custodian's place")
 
-		host, err := startAfterFailover(f.cfg, clock, mat, pol, keys, false, f.outbox, primary, time.Second, standbyOutbox, standby, logger)
+		host, err := startAfterFailover(f.cfg, clock, mat, pol, keys, false, f.outbox, primary, time.Second, standbyOutbox, standby, failover.Released{Generation: released.Generation, BundleSHA256: released.BundleSHA256}, logger)
 		require.NoError(t, err)
 		tending := host.tendingNow()
 		require.NotNil(t, tending, "the host tends the standby's chain before it listens")
@@ -527,7 +527,7 @@ func TestFailoverCmd_ACustodianGoesOnAfterTheFailover(t *testing.T) {
 		cfg.CrossCloud.Custody.RedealingsDir = filepath.Join(f.dir, "re-dealings")
 		keys, err = openCustodianKeys(cfg, mat, withReserve)
 		require.NoError(t, err)
-		member, err := startAfterFailover(cfg, clock, mat, withReserve, keys, false, f.outbox, primary, time.Second, standbyOutbox, standby, logger)
+		member, err := startAfterFailover(cfg, clock, mat, withReserve, keys, false, f.outbox, primary, time.Second, standbyOutbox, standby, failover.Released{Generation: released.Generation, BundleSHA256: released.BundleSHA256}, logger)
 		require.NoError(t, err)
 		defer member.Close()
 		require.NotNil(t, member.replacing, "a custodian started after its failover takes its part in the re-dealings of its set")

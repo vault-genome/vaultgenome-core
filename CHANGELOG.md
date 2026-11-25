@@ -2736,6 +2736,25 @@ given release can still open.
 
 ### Fixed
 
+- **A custodian's word to the standby's sentinel names the restore it
+  confirmed** (ADR 0042, decision 11 and question 21;
+  `internal/genome/sentinel`, `internal/vault/failover`, `cmd/sagvd`,
+  `cmd/acpctl`). A custodian that released nothing follows the standby's
+  chain by the words beside the shares of its first record, and a word
+  did not say which restore its custodian confirmed: a standby that is
+  the attacker's altogether — its sentinel's key and its chip — could
+  seal a chain that goes on from another generation of the primary's
+  chain than the one the custodians released, and the follower went by
+  it. Found while the pre-release readings were checked (question 21);
+  shown by a test that fails without the change. A word to the standby's
+  sentinel now names the generation that sentinel's chain goes on from
+  (`restored`: its number and its bundle's SHA-256, under the
+  custodian's signature) — the restore the custodian confirmed, or the
+  parent of the record it followed; the standby's sentinel takes no word
+  that names another than its own parent; and a follower counts only the
+  words that name the record's parent. The field comes with this branch:
+  no release has written a word to a standby's sentinel without it.
+
 - **Under a quarantine `retain_generations` is at most 30**
   (`internal/vault/failover`). Under a quarantine a custodian names the
   newest `retain_generations`, the standby's window of as many, and the

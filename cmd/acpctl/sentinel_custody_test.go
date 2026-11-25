@@ -43,6 +43,9 @@ type wordCustodian struct {
 	mu   sync.Mutex
 	word []byte
 	seq  uint64
+	// restored, when set, is what its words name as the generation the
+	// standby's chain goes on from (sentinel.Word.Restored).
+	restored *sentinel.RestoredGeneration
 }
 
 func (c *wordCustodian) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -69,7 +72,7 @@ func (c *wordCustodian) say(pol failover.Policy, sid string, held []sentinel.Hel
 	w := sentinel.Word{
 		PolicySerial: pol.Serial, PolicySHA256: hex.EncodeToString(pol.Digest()), Sentinel: sid,
 		Custodian: fmt.Sprintf("custodian-%d", c.index), SigningKey: sentinel.SigningKeyDigest(c.signing.Public()), Index: c.index,
-		Seq: c.seq, At: time.Now().UTC(), Held: held, NextKeyPEM: string(pemBytes),
+		Seq: c.seq, At: time.Now().UTC(), Held: held, Restored: c.restored, NextKeyPEM: string(pemBytes),
 	}
 	w, err = sentinel.AttestWord(w, c.chip, tee.ProviderSimulated)
 	require.NoError(c.t, err)
@@ -584,7 +587,16 @@ func TestSentinel_WatchAsTheStandbysOwnSentinel(t *testing.T) {
 	// No word: it is alive, and seals nothing.
 	time.Sleep(200 * time.Millisecond)
 	require.Zero(t, sealed(), "a generation sealed with no custodian's word in hand")
-	// One word of the two it needs.
+	// A word that names another generation restored than the one its chain
+	// goes on from it does not take (ADR 0042, decision 11).
+	custodians[0].restored = &sentinel.RestoredGeneration{Generation: parent.Header.Generation + 1, BundleSHA256: parent.SHA256}
+	custodians[0].say(pol, sid, nil)
+	time.Sleep(300 * time.Millisecond)
+	require.False(t, has(sentinel.WordFile(1))(), "a word that names another generation restored was taken")
+	// One word of the two it needs, naming the bundle it was restored from.
+	for _, c := range custodians {
+		c.restored = &sentinel.RestoredGeneration{Generation: parent.Header.Generation, BundleSHA256: parent.SHA256}
+	}
 	offered1 := custodians[0].say(pol, sid, nil)
 	require.Eventually(t, has(sentinel.WordFile(1)), 10*time.Second, 5*time.Millisecond)
 	time.Sleep(200 * time.Millisecond)

@@ -1020,7 +1020,11 @@ it does under one authority (§2, §6), and the custodians go on with it:
   record it holds itself, and holds the words that stand beside the
   record's shares: of as many custodians as the policy's threshold,
   each under this policy, under its custodian's signing key and chip,
-  addressed to the standby's sentinel. Then its log says `this custodian
+  addressed to the standby's sentinel, and naming the record's parent as
+  the generation restored. Every word to the standby's sentinel names
+  that generation (`restored`), and the standby's sentinel takes no word
+  that names another: a record whose parent is not what the words beside
+  it name is set aside, and the log says so. Then its log says `this custodian
   released nothing of the generation restored, and follows the others`,
   with the custodians whose words it went by; a decision of its own
   that was open is closed (`FAILOVER_NOT_COMPLETED`), `CHAIN_CONTINUED`

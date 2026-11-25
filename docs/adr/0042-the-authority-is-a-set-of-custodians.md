@@ -1782,9 +1782,18 @@ published work this record names where it uses it.
     machines than the threshold, each the word of the machine in that
     place of the set the record was dealt to — its signing key, its chip
     — given under this policy and no other, addressed to the standby's
-    sentinel, and offering the key the record deals that machine's share
-    to. So a machine that came into the set by a replacement before the
-    failover, and released its share in it, counts for a follower as the
+    sentinel, naming the record's parent as the generation restored, and
+    offering the key the record deals that machine's share to. A word to
+    the standby's sentinel names the generation that sentinel's chain
+    goes on from (`restored`: its number and its bundle's SHA-256, under
+    the custodian's signature): one that confirmed the restore names the
+    one it released, and one that follows names the parent of the record
+    it followed; and that sentinel takes no word that names another than
+    its own parent. So a record that goes on from another generation of
+    the primary's chain than the one the custodians confirmed has no
+    words beside it that a follower counts. And a machine that came into
+    the set by a replacement before the failover, and released its share
+    in it, counts for a follower as the
     custodian it replaced would have. Then it
     records the chain, once, with the custodians whose words it went by
     in place of a decision of its own (`CHAIN_CONTINUED` with
@@ -1979,15 +1988,15 @@ Where it does not rest on a standard, said plainly:
   after its own word: its share of the standby's first generation went
   to its escrow key of the policy, which it may have destroyed, and
   that one generation rests on the shares of the others. What it goes
-  by is the standby's record and the custodians' words, and a word does
-  not say which restore its custodian confirmed. A standby whose chip
-  and sentinel key are both the attacker's can therefore show it a
-  record of its own making, on another generation of the primary's
-  chain than the one restored. Such a standby holds what was restored
-  there in any case, and it does not lead the custodian before k
-  custodians of the policy have each addressed it a word, which each
-  does only after a restore it confirmed. The custodian's record says
-  why it released nothing, and whose words it went by.
+  by is the standby's record and the custodians' words, each naming the
+  restore its custodian confirmed: a standby whose chip and sentinel key
+  are both the attacker's can show it a record of its own making, and
+  still not one on another generation of the primary's chain than the
+  one k custodians confirmed. Such a standby holds what was restored
+  there in any case. As first built a word did not say which restore
+  its custodian confirmed, and such a record was followed. The
+  custodian's record says why it released nothing, and whose words it
+  went by.
 - **The reserve.** Losses one after another are survived for as long as
   the policy's reserve lasts; when it is used up the operator signs a
   policy with more.
@@ -2388,10 +2397,10 @@ released by two signatures, the restore EXACT — needs nothing else.
     follows the others (decision 11): what it holds the record and the
     words to; that a word counts only under the policy in force and to
     the standby's sentinel; that it follows also while it still sees the
-    primary; and the bound — a word does not say which restore its
-    custodian confirmed, so a standby that is the attacker's altogether
-    names the parent. A field of the word for the restore confirmed
-    would close that, and changes what a custodian signs.
+    primary; and that a word to that sentinel names the restore its
+    custodian confirmed (`restored`), which the record's parent is held
+    to — as first built it did not, and a standby that is the attacker's
+    altogether named the parent.
 22. How a custodian comes to hold another lost (decision 8, *Lost*): the
     silence counted over its own questions, begun again after a pause of
     its own and at an answer it could not check because a chip's maker

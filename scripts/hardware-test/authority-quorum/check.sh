@@ -1165,6 +1165,12 @@ words = {s.get("index"): s.get("word") for s in s3}
 say(len(s3) == 3 and all(words.get(i) for i in gave) and not words.get(F),
     "beside the shares of generation %d, the first the sentinel of the standby sealed, stand the words of custodians %s and no word of custodian %d" % (NEXT, names, F),
     "the shares of generation %d do not carry the words of custodians %s alone" % (NEXT, names))
+# Each of those words names, as the generation restored, the one the chain
+# goes on from: generation LAST, on its bundle (sentinel.Word.Restored).
+named = [(words.get(i) or {}).get("restored") or {} for i in gave]
+say(bool(g2.get("bundle_sha256")) and len(named) == len(gave) and all(r.get("generation") == LAST and r.get("bundle_sha256") == g2.get("bundle_sha256") for r in named),
+    "each of those words names generation %d, on its bundle, as the generation the chain of the standby goes on from" % LAST,
+    "the words beside the shares of generation %d do not each name generation %d, on its bundle, as the one restored" % (NEXT, LAST))
 by = (chain[0][1].get("followed_by") or []) if len(chain) == 1 else []
 def as_they_stand(p):  # the words beside the shares of a shares file, each as its bytes stand there, by the index of its share
     t, out, at, dec = text(p), {}, 0, json.JSONDecoder()

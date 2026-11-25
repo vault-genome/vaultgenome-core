@@ -231,7 +231,7 @@ func runFailoverCmd(ctx context.Context, args []string) (int, error) {
 			// it was: it tends the standby's chain, keeps the primary's
 			// closed beside it, and takes its part in the re-dealings of its
 			// set (startAfterFailover).
-			host, err := startAfterFailover(cfg, clock, mat, pol, *custodianKeys, inReserve, outbox, primary, askStandbyEvery, standbyOutbox, standbySentinel, logger)
+			host, err := startAfterFailover(cfg, clock, mat, pol, *custodianKeys, inReserve, outbox, primary, askStandbyEvery, standbyOutbox, standbySentinel, *progress.Released, logger)
 			if err != nil {
 				return failoverExitFailed, err
 			}
@@ -676,7 +676,7 @@ func (r *failoverRun) goOn(ctx context.Context, out failoverOutput, released fai
 		// failover this run carried out, and again over those a host
 		// started after the failover was made with (startAfterFailover) —
 		// no pass was taken between the two.
-		if err := r.host.tendStandby(r.standbyOutbox, r.standbySentinel); err != nil {
+		if err := r.host.tendStandby(r.standbyOutbox, r.standbySentinel, released); err != nil {
 			return failoverExitFailed, err
 		}
 		stop := r.host.tendBeside(ctx, r.poll, r.logger)

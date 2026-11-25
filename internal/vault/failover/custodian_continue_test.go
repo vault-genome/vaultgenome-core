@@ -58,6 +58,9 @@ func (q *quorum) goesOn(side *standbySide, restored, parentBundle string, words 
 	custody, err := q.pol.SentinelCustody(q.machineVerifiers())
 	must(q.t, err)
 	custody.Ask, custody.AskEvery, custody.Lineage = words, 5*time.Millisecond, q.lineageOf()
+	// The standby's sentinel goes on after the failover: it takes the words
+	// that name the generation it goes on from (acpctl does the same).
+	custody.Continues = true
 	for _, e := range edit {
 		e(custody)
 	}
@@ -120,6 +123,11 @@ func (q *quorum) continuing(i int, side *standbySide) *Keeper {
 	q.t.Helper()
 	cfg := q.keeperConfig(i, shared_time.NewSystemClock())
 	cfg.Continued, cfg.Outbox, cfg.Primary = true, side.outbox, side.verifier
+	// What it goes on from is what its log has it release — or follow —,
+	// as sagvd gives it (custodianHost.tendStandby).
+	if pr, err := ReadProgress(q.pol, q.custodians[i-1].audit.Events()); err == nil && pr.Released != nil {
+		cfg.Restored = &sentinel.RestoredGeneration{Generation: pr.Released.Generation, BundleSHA256: pr.Released.BundleSHA256}
+	}
 	// No standby is asked after a failover: nothing goes on the policy's
 	// count. The custodian's stop list is read as before a failover: the key
 	// of a share a re-dealing replaced goes only while it does not stop
@@ -549,6 +557,14 @@ func TestKeeper_OfAStandbysChainRefusals(t *testing.T) {
 	if _, err := NewKeeper(cfg); err == nil || !strings.Contains(err.Error(), "count only with the report of the standby's") {
 		t.Fatalf("no verifier for the standby's chip: %v", err)
 	}
+	// It names in every word the generation the standby's chain goes on
+	// from: without it, no keeper.
+	cfg = q.keeperConfig(1, shared_time.NewSystemClock())
+	cfg.Continued, cfg.Outbox, cfg.Primary = true, side.outbox, side.verifier
+	if _, err := NewKeeper(cfg); err == nil || !strings.Contains(err.Error(), "Restored required") {
+		t.Fatalf("no generation restored: %v", err)
+	}
+	cfg.Restored = &sentinel.RestoredGeneration{Generation: 0, BundleSHA256: strings.Repeat("ab", 32)}
 	// A record of the standby's sentinel that its chip did not vouch for at
 	// the pinned measurement is no generation to hold: nothing is taken.
 	stranger, err := tee.NewSimulated([]byte("another-image"), bytes.Repeat([]byte{0x31}, 32))

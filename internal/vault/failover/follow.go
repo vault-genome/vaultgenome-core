@@ -175,12 +175,14 @@ func FindFollowing(primaryOutbox, standbyOutbox string, p Policy, sets SetResolv
 			setAside(err.Error())
 			continue
 		}
-		by, err := p.wordsBeside(set, rec.Custody, doc, sid, verifiers)
+		// The words that count are those that name, as the generation
+		// restored, the one this record goes on from.
+		by, err := p.wordsBeside(set, rec.Custody, doc, sid, verifiers, &sentinel.RestoredGeneration{Generation: parent.Generation, BundleSHA256: parent.BundleSHA256})
 		if err != nil {
 			return nil, nil, fmt.Errorf("generation %d of the standby's chain: %w", generation, err)
 		}
 		if len(by) < p.Custody.Threshold {
-			setAside(fmt.Sprintf("the words of %d machine(s) of the set it was dealt to, addressed to the standby's sentinel, stand beside its shares; the policy's threshold is %d", len(by), p.Custody.Threshold))
+			setAside(fmt.Sprintf("the words of %d machine(s) of the set it was dealt to, addressed to the standby's sentinel and naming generation %d as the one restored, stand beside its shares; the policy's threshold is %d", len(by), parent.Generation, p.Custody.Threshold))
 			continue
 		}
 		sum := sha256.Sum256(raw)
@@ -196,11 +198,12 @@ func FindFollowing(primaryOutbox, standbyOutbox string, p Policy, sets SetResolv
 // wordsBeside returns the machines of the set a dealing was dealt to whose
 // words stand beside its shares and count for a follower: the word of the
 // machine in that place of the set, given under this policy and no earlier
-// one, addressed to the sentinel sentinelID, and offering the key the
-// share is encapsulated to. A share with no word beside it, and a word that
+// one, addressed to the sentinel sentinelID, naming restored as the
+// generation restored when it is given, and offering the key the share is
+// encapsulated to. A share with no word beside it, and a word that
 // is not all of that, count for nothing. An error is a word that could not
 // be held to its machine's chip: the maker of the chip did not answer.
-func (p Policy) wordsBeside(set []Custodian, c *sentinel.Custody, doc escrow.Shares, sentinelID string, verifiers CustodianVerifiers) ([]FollowedWord, error) {
+func (p Policy) wordsBeside(set []Custodian, c *sentinel.Custody, doc escrow.Shares, sentinelID string, verifiers CustodianVerifiers, restored *sentinel.RestoredGeneration) ([]FollowedWord, error) {
 	var by []FollowedWord
 	for i, m := range set {
 		if i >= len(doc.Shares) || i >= len(c.Custodians) || len(doc.Shares[i].Word) == 0 {
@@ -210,6 +213,7 @@ func (p Policy) wordsBeside(set []Custodian, c *sentinel.Custody, doc escrow.Sha
 		if err != nil {
 			return nil, err
 		}
+		check.Restored = restored
 		_, next, err := sentinel.ParseWord(doc.Shares[i].Word, check)
 		switch {
 		case errors.Is(err, tee.ErrUnreachable):

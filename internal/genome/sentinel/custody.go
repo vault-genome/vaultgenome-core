@@ -98,6 +98,14 @@ type CustodyConfig struct {
 	// destroyed them, and a generation dealt to those keys would be one
 	// nobody can open.
 	WordsBeforeFirstSeal int
+	// Continues says that this sentinel goes on with the chain after a
+	// failover — the standby's own (ADR 0042, decision 11) —: a custodian's
+	// word it takes names, as the generation restored (Word.Restored), the
+	// one its chain goes on from — the bundle the state was restored from
+	// (Config.Parent), as its first record names it. The words beside the
+	// shares of its first generation are then words a custodian that
+	// released nothing can follow by.
+	Continues bool
 	// Lineage asks a custodian how its set in force came to be, and SetOf
 	// holds what it gives to the operator's policy: the set of custodians
 	// the lineage shows in force, and its re-dealings, or why it shows none.
@@ -200,7 +208,7 @@ func (s *Sentinel) check(i int, m CustodianConfig) WordCheck {
 	return WordCheck{
 		PolicySerial: c.PolicySerial, PolicySHA256: c.PolicySHA256, Sentinel: s.id,
 		Custodian: m.Custodian, Index: uint32(i + 1), Key: m.Key, Suite: m.Standing.Suite(),
-		Verifier: m.Verifier, Measurements: m.Measurements,
+		Verifier: m.Verifier, Measurements: m.Measurements, Restored: s.restored,
 	}
 }
 

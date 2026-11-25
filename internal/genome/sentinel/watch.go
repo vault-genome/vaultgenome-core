@@ -92,10 +92,14 @@ type Sentinel struct {
 	id  string
 	log *slog.Logger
 
-	started   time.Time
-	seq       uint64
-	last      *SealRecord
-	parent    *bundle.Identity
+	started time.Time
+	seq     uint64
+	last    *SealRecord
+	parent  *bundle.Identity
+	// restored is, for a sentinel that goes on after a failover
+	// (CustodyConfig.Continues), the generation its chain goes on from: the
+	// words it takes name it.
+	restored  *RestoredGeneration
 	sealedFP  string // fingerprint of the state last sealed (or found already sealed)
 	seenFP    string // fingerprint seen at the last tick
 	seenSince time.Time
@@ -198,6 +202,18 @@ func New(cfg Config) (*Sentinel, error) {
 		}
 	}
 	s.parent = cfg.Parent
+	if c := cfg.Custody; c != nil && c.Continues {
+		// What its chain goes on from: the bundle it is given on an empty
+		// outbox, or what its own first record names as its parent.
+		switch {
+		case s.parent != nil:
+			s.restored = &RestoredGeneration{Generation: s.parent.Header.Generation, BundleSHA256: s.parent.SHA256}
+		case len(chain) > 0 && chain[0].Generation > 0:
+			s.restored = &RestoredGeneration{Generation: chain[0].Generation - 1, BundleSHA256: chain[0].ParentBundleSHA256}
+		default:
+			return nil, errors.New("sentinel: a sentinel that goes on after a failover goes on from a generation restored: on an empty outbox it is given the bundle (Parent), and its own first record names it")
+		}
+	}
 	// The sentinel's last heartbeat in this outbox, under its own key: its
 	// number, which rises across restarts, the words and the lineage it
 	// names, and what the sentinel said of its outbox last. A start is held

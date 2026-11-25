@@ -211,6 +211,14 @@ type KeeperConfig struct {
 	// does (replaced): that rests on no standby's word. Its first word to
 	// the standby's sentinel offers a key no word offered before.
 	Continued bool
+	// Restored is, for the keeper of the chain the standby continues, the
+	// generation of the primary's chain that chain goes on from, as this
+	// custodian holds it: the restore it confirmed, or the parent of the
+	// record it followed. Every word it gives the standby's sentinel names
+	// it (sentinel.Word.Restored): a custodian that released nothing
+	// follows by such words, and that sentinel takes no other. Required with
+	// Continued.
+	Restored *sentinel.RestoredGeneration
 	// Closed makes this the keeper of the primary's chain once this policy's
 	// failover is carried out and its restore confirmed, or followed: the
 	// chain is closed there — what the primary's sentinel deals after the
@@ -607,6 +615,8 @@ func NewKeeper(cfg KeeperConfig) (*Keeper, error) {
 		return nil, fmt.Errorf("failover: policy serial %d names no standby sentinel: there is no chain of the standby's for a custodian to tend", cfg.Policy.Serial)
 	case cfg.Continued && cfg.Primary == nil:
 		return nil, fmt.Errorf("failover: the records of the standby's sentinel count only with the report of the standby's %s TEE, and no verifier for it was given", cfg.Policy.Standby.Kind)
+	case cfg.Continued && cfg.Restored == nil:
+		return nil, errors.New("failover: the keeper of the chain the standby continues names, in every word to the standby's sentinel, the generation that chain goes on from: Restored required")
 	case !cfg.Continued && cfg.Policy.PinsPrimary() && cfg.Primary == nil:
 		return nil, fmt.Errorf("failover: the policy pins the primary's %s TEE, and no verifier for it was given", cfg.Policy.Primary.Kind)
 	}
@@ -2631,7 +2641,7 @@ func (k *Keeper) say(trusted []sentinel.SealRecord, from uint64) error {
 	w := sentinel.Word{
 		PolicySerial: k.cfg.Policy.Serial, PolicySHA256: k.digest, Sentinel: k.sid,
 		Custodian: k.me.SigningKeyID, SigningKey: sentinel.SigningKeyDigest(k.cfg.SigningKey), Index: k.me.Index,
-		InForce: inForce, NextKeyPEM: string(pemBytes),
+		InForce: inForce, Restored: k.cfg.Restored, NextKeyPEM: string(pemBytes),
 	}
 	for _, rec := range trusted {
 		// What it holds is what it can give still: where the share is kept

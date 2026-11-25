@@ -72,6 +72,15 @@ type Word struct {
 	// set came to be, once for each word, and deals to that set once it has
 	// held what it is given to the policy.
 	InForce string `json:"in_force,omitempty"`
+	// Restored is, in a word to the sentinel the standby goes on with after
+	// a failover (ADR 0042, decision 11), the generation of the primary's
+	// chain that sentinel's chain goes on from, as this custodian holds it:
+	// the restore it confirmed, or the parent of the record it followed. A
+	// custodian that released nothing follows a record on the words of as
+	// many custodians as the policy's threshold that name its parent here,
+	// and that sentinel takes no word that names another. None in a word to
+	// the primary's sentinel.
+	Restored *RestoredGeneration `json:"restored,omitempty"`
 	// Seq rises with every word of a custodian. The sentinel keeps the
 	// word with the highest: an older word put back changes nothing.
 	Seq uint64    `json:"seq"`
@@ -94,6 +103,14 @@ type Word struct {
 	// absent for ed25519, the suite id otherwise.
 	Alg       crypto.SignatureSuite `json:"alg,omitempty"`
 	Signature []byte                `json:"signature,omitempty"`
+}
+
+// RestoredGeneration is a generation of the primary's chain a failover
+// restored, by its number and the SHA-256 of its bundle, as the record that
+// goes on from it names its parent.
+type RestoredGeneration struct {
+	Generation   uint64 `json:"generation"`
+	BundleSHA256 string `json:"bundle_sha256"`
 }
 
 // HeldShare is one generation whose share a custodian holds.
@@ -190,6 +207,8 @@ func (w Word) form() error {
 		return fmt.Errorf("sentinel: a word of custodian index %d; an index is 1 to %d", w.Index, keyshare.MaxShares)
 	case w.InForce != "" && !hexDigestRE.MatchString(w.InForce):
 		return errors.New("sentinel: a word names the re-dealing its custodian's set in force came by, by its ID")
+	case w.Restored != nil && !hexDigestRE.MatchString(w.Restored.BundleSHA256):
+		return errors.New("sentinel: a word names the generation restored by its number and the SHA-256 of its bundle")
 	case w.Seq == 0 || w.At.IsZero():
 		return errors.New("sentinel: a word's seq and at required")
 	case len(w.Held) > MaxWordHeld || len(w.Faults) > MaxWordFaults:
@@ -292,6 +311,12 @@ type WordCheck struct {
 	// Measurements (hex) are those the policy pins for it.
 	Verifier     tee.Verifier
 	Measurements []string
+	// Restored, for the sentinel the standby goes on with, is the
+	// generation of the primary's chain its chain goes on from: a word that
+	// does not name it as restored (Word.Restored) is not taken. Nil for
+	// the primary's sentinel, and for whoever reads a word beside a share
+	// to find whose key it went to.
+	Restored *RestoredGeneration
 	// Taken is the digest of a word this sentinel took before, as its own
 	// last heartbeat names it under the sentinel's signature (Holder,
 	// WordDigest); none for a word that comes from a custodian. A word that
@@ -340,6 +365,9 @@ func ParseWord(raw []byte, c WordCheck) (Word, escrow.PublicKey, error) {
 		return Word{}, escrow.PublicKey{}, fmt.Errorf("sentinel: the word is custodian %d's (%s); it was asked of custodian %d (%s)", w.Index, w.Custodian, c.Index, c.Custodian)
 	case w.SigningKey != SigningKeyDigest(c.Key):
 		return Word{}, escrow.PublicKey{}, fmt.Errorf("sentinel: the word names the signing key %s; the policy's custodian %d signs under %s", shortDigest(w.SigningKey), c.Index, shortDigest(SigningKeyDigest(c.Key)))
+	case c.Restored != nil && (w.Restored == nil || *w.Restored != *c.Restored):
+		return Word{}, escrow.PublicKey{}, fmt.Errorf("sentinel: custodian %d's word names %s as the generation restored; the chain of %s goes on from generation %d, bundle %s",
+			c.Index, restoredOf(w.Restored), c.Sentinel, c.Restored.Generation, shortDigest(c.Restored.BundleSHA256))
 	}
 	msg, err := crypto.CanonicalJSON(w.unsigned())
 	if err != nil {
@@ -361,6 +389,14 @@ func ParseWord(raw []byte, c WordCheck) (Word, escrow.PublicKey, error) {
 		return Word{}, escrow.PublicKey{}, fmt.Errorf("sentinel: custodian %d's word offers a key under KEM suite %q; its escrow key in the policy is under %q", c.Index, next.Suite(), c.Suite)
 	}
 	return w, next, nil
+}
+
+// restoredOf says which generation a word names as restored.
+func restoredOf(r *RestoredGeneration) string {
+	if r == nil {
+		return "none"
+	}
+	return fmt.Sprintf("generation %d, bundle %s", r.Generation, shortDigest(r.BundleSHA256))
 }
 
 // EncodeWord is the word as it is served and kept.
