@@ -80,14 +80,25 @@ type HTTPTransportConfig struct {
 	RequestTimeout time.Duration
 }
 
-// NewHTTPTransport constructs a ready-to-use HTTPTransport.
+// maxResponseBytes is the most of an answer the transport reads: the
+// ceiling the destination puts on what it is sent (4 MiB), and more than
+// any answer it gives — a receipt naming every refusal it may carries less
+// than one. An answer past it is no answer.
+const maxResponseBytes = 4 << 20
+
+// NewHTTPTransport constructs a ready-to-use HTTPTransport. It uses a copy
+// of the client it is given — the client itself is not changed — that
+// follows no redirect: the destination is the endpoint the policy names,
+// and an answer that sends the custodian elsewhere is an answer, not a
+// place to go (http.ErrUseLastResponse).
 func NewHTTPTransport(cfg HTTPTransportConfig) *HTTPTransport {
-	c := cfg.HTTPClient
-	if c == nil {
-		c = http.DefaultClient
+	c := http.Client{}
+	if cfg.HTTPClient != nil {
+		c = *cfg.HTTPClient
 	}
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &HTTPTransport{
-		httpClient:  c,
+		httpClient:  &c,
 		bearerToken: cfg.BearerToken,
 		timeout:     cfg.RequestTimeout,
 	}
@@ -354,12 +365,19 @@ func (t *HTTPTransport) do(ctx context.Context, method, url string, body []byte)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil {
 		return nil, shared_errors.Operational(
 			shared_errors.CodeResourceExhausted,
 			"kms.HTTPTransport: read response body failed",
 			err,
+		)
+	}
+	if len(respBody) > maxResponseBytes {
+		return nil, shared_errors.Operational(
+			shared_errors.CodeResourceExhausted,
+			fmt.Sprintf("kms.HTTPTransport: %s %s answered more than %d bytes: no answer is that long", method, url, maxResponseBytes),
+			nil,
 		)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {

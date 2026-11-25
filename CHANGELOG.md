@@ -2736,6 +2736,16 @@ given release can still open.
 
 ### Fixed
 
+- **The custodian's transport reads an answer within a bound, and
+  follows no redirect** (ADR 0042, decision 6; `internal/vault/kms`). It
+  read whatever the standby's endpoint answered, without bound, and
+  followed a redirect wherever it sent the custodian. Named by a reading
+  (A8-5, 24.11, with A4-7); shown by tests that fail without the change.
+  An answer of more than 4 MiB — the most the standby takes of what it is
+  sent, and more than any answer it gives — is now no answer, and the
+  custodian asks again; the transport uses a copy of the client it is
+  given that follows no redirect, and the client itself is not changed.
+
 - **A share whose decision closed is not chosen to assemble a key**
   (ADR 0042, decision 6; `internal/bootstrap/crosscloud`). The standby
   chose the shares to combine, and only then erased those whose
