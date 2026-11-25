@@ -629,9 +629,14 @@ func (r *Receiver) HandleKeyReleaseToken(token krt.KeyReleaseToken) (int, error)
 // register hands key to the registrar once per kid; the same key under
 // the same kid again is accepted without registering it twice.
 func (r *Receiver) register(kid ids.KeyID, key []byte) error {
-	digest := sha256OfBytes(key)
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.registerLocked(kid, key)
+}
+
+// registerLocked is register with the lock held.
+func (r *Receiver) registerLocked(kid ids.KeyID, key []byte) error {
+	digest := sha256OfBytes(key)
 	if prev, ok := r.delivered[kid]; ok && subtle.ConstantTimeCompare(prev[:], digest[:]) == 1 {
 		return nil
 	}

@@ -463,7 +463,12 @@ published work this record names where it uses it.
    release by its token, one token to a release, and the standby takes
    only what its receipt can name — else the key would be given and the
    receipt not signed. A key that is assembled stays: the
-   standby restores it however long that takes.
+   standby restores it however long that takes. It keeps the name, also
+   when it was assembled while the standby read its chain to name a key
+   and found a newer generation held whole: nothing of it is dropped for
+   that one, and there is one key, one restore. The shares are combined
+   and the key registered as one step, with nothing in between that a
+   handshake or a refusal could see.
 
    Under a policy with a quarantine the standby names, of what it holds
    whole, the newest generation a failover may restore that was sealed

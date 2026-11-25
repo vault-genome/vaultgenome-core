@@ -583,9 +583,17 @@ func (r *Receiver) name() (ids.KeyID, error) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	// The chain was read with the lock let go: a key assembled meanwhile
+	// keeps the name, as a key assembled does, and nothing of it is dropped
+	// for another generation the chain showed (finding A8-3).
+	for _, other := range r.assembling {
+		if r.assemblies[other].done != nil {
+			return other, nil
+		}
+	}
 	if kid != r.named {
-		// Nothing is assembled yet, so everything held is of a key named
-		// before this one.
+		// Nothing is assembled, so everything held is of a key named before
+		// this one.
 		for _, other := range r.assembling {
 			r.assemblies[other].dropAll()
 			delete(r.assemblies, other)
@@ -771,9 +779,9 @@ func (r *Receiver) HandleKeyReleaseRefusal(ref rr.ReleaseRefusal) (RefusalOutcom
 	}}
 	out := RefusalOutcome{Counted: len(live)}
 	a := r.assemblies[ref.KeyID]
-	if a != nil && (a.done != nil || a.combining) {
-		// The key is assembled, or is being: it came of shares that were
-		// released, and a refusal that comes after them undoes none.
+	if a != nil && a.done != nil {
+		// The key is assembled: it came of shares that were released, and a
+		// refusal that comes after them undoes none.
 		return out, nil
 	}
 	// A custodian has one word on a generation: its shares of this one, if
@@ -835,8 +843,6 @@ type assembly struct {
 	failed map[string]string
 	// refused are the shares that did not pass, with who signed them.
 	refused []receipt.RefusedShare
-	// combining: shares enough of one sharing are being combined.
-	combining bool
 	// done is set once the key was assembled and registered: the sharing
 	// and the releases that gave it.
 	done *receipt.Custody
@@ -899,7 +905,7 @@ func (r *Receiver) keptUntil(token krt.KeyReleaseToken, pk *pendingKey) time.Tim
 // brings its share, or its refusal, again.
 func (r *Receiver) expireLocked(now time.Time) {
 	for _, a := range r.assemblies {
-		if a.done != nil || a.combining {
+		if a.done != nil {
 			continue
 		}
 		for index, of := range a.held {
@@ -1226,10 +1232,10 @@ func (r *Receiver) refuse(kid ids.KeyID, custodian uint32, token krt.KeyReleaseT
 // shares are dropped; the others stay. It reports whether the key was
 // assembled by this call.
 func (r *Receiver) assemble(kid ids.KeyID) bool {
+	r.mu.Lock()
 	for {
-		r.mu.Lock()
 		a := r.assemblies[kid]
-		if a == nil || a.done != nil || a.combining {
+		if a == nil || a.done != nil {
 			r.mu.Unlock()
 			return false
 		}
@@ -1260,29 +1266,27 @@ func (r *Receiver) assemble(kid ids.KeyID) bool {
 			r.mu.Unlock()
 			return false
 		}
-		a.combining = true
+		// The shares are combined, and the key registered, under the lock:
+		// there is no moment at which the key is being assembled and a
+		// handshake names another, a refusal steps back from it, or a share
+		// it is assembled from is erased (finding A8-3). Combining is a few
+		// operations of a field; registering, the keystore's own.
 		cm := used[0].cm
 		raws := make([][]byte, len(used))
 		for i, h := range used {
 			raws[i] = append([]byte(nil), h.raw...)
 		}
-		r.mu.Unlock()
-
 		key, err := combine(kid, raws, cm)
 		for _, raw := range raws {
 			zeroize(raw)
 		}
 		if err == nil {
-			err = r.register(kid, key)
+			err = r.registerLocked(kid, key)
 			zeroize(key)
 		}
-
-		r.mu.Lock()
-		a.combining = false
 		if err != nil {
 			a.failed[sharing] = oneLine(err.Error())
 			a.dropSharing(sharing)
-			r.mu.Unlock()
 			continue // another sharing may have shares enough
 		}
 		done := &receipt.Custody{Scheme: keyshare.Scheme, Threshold: r.custody.Threshold, Sharing: sharing}

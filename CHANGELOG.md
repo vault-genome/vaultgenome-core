@@ -2736,6 +2736,21 @@ given release can still open.
 
 ### Fixed
 
+- **A key the standby assembled keeps the name** (ADR 0042, decision 6;
+  `internal/bootstrap/crosscloud`). The standby read its chain for the
+  key to name with its lock let go, and when the chain came back with
+  another key, dropped everything held of the key named before — without
+  looking again whether that key had been assembled meanwhile, or was
+  being combined. A key assembled then was dropped, the next handshakes
+  named the newer generation, and a second key was assembled and
+  restored too: two trees, two receipts, the command after a restore run
+  twice. It happened with nobody faulty whenever a newer generation came
+  to be held whole during an assembly. Named by a reading (A8-3, 24.11);
+  shown by a test that fails without the change. A key assembled keeps
+  the name however it comes to be, and the shares are now combined and
+  the key registered as one step under the lock, so that no moment of
+  "being combined" is left for a handshake or a refusal to meet.
+
 - **One signer keeps no other from a handshake with the standby, and a
   request is answered once** (ADR 0042, decision 6;
   `internal/bootstrap/crosscloud`). The standby kept every signer's
