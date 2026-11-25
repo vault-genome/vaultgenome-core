@@ -195,7 +195,13 @@ func TestLiveDaemons_JobRoundTripOverMTLS(t *testing.T) {
 
 	// Every decision is on the record, in order, correlated to the
 	// request, and the log verifies under the audit key the vault
-	// publishes.
+	// publishes. The worker dials again a moment after its job
+	// (idle_between_jobs_ms): the vault is stopped once that session is
+	// open — an idle session adds nothing to the record —, not in the
+	// middle of its handshake, which would leave one cut short there.
+	waitFor(t, 20*time.Second, "the worker's next session, after its job", func() bool {
+		return v.counter(t, `sagvd_sessions_opened_total`) >= 2
+	})
 	kinds, events := v.auditLogAfterStop(t)
 	want := append(append([]string{}, flowKinds...), "VALIDATION_COMPLETED", "RELEASE_DECIDED")
 	if strings.Join(kinds, ",") != strings.Join(want, ",") {
