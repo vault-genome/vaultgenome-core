@@ -299,7 +299,7 @@ func TestHTTPHandshake_StructuralRefusalIs400(t *testing.T) {
 // handshake table surfaces as a 503 with the operational envelope.
 func TestHTTPHandshake_OperationalRefusalIs503(t *testing.T) {
 	t.Parallel()
-	f := newHTTPFixtureWithRegistrar(t, keys.NewInMemoryStore(shared_time.NewFakeClock(stdtime.Now())), func(c *crosscloud.Config) { c.MaxPending = 1 })
+	f := newHTTPFixtureWithRegistrar(t, keys.NewInMemoryStore(shared_time.NewFakeClock(stdtime.Now())), func(c *crosscloud.Config) { c.MaxAnswered = 1 })
 	handshakeRaw(t, f)
 
 	nonce := make([]byte, tee.NonceMinBytes)

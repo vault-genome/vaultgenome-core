@@ -2736,6 +2736,25 @@ given release can still open.
 
 ### Fixed
 
+- **One signer keeps no other from a handshake with the standby, and a
+  request is answered once** (ADR 0042, decision 6;
+  `internal/bootstrap/crosscloud`). The standby kept every signer's
+  handshakes outstanding in one table of 64, for five minutes each: one
+  signer — faulty, or whose key was another's — filled it, and every
+  other custodian was told that 64 were waiting: no token, no refusal,
+  no failover while it went on. And a request was remembered only while
+  its handshake was outstanding, held to no time: a captured request,
+  sent again after its handshake was used, was answered again, as often
+  as it came. Named by a reading (A8-2, 24.11); shown by tests that fail
+  without the change. Each signer now has a part of the table of its own
+  (`MaxPending`, 64), past which its own oldest handshake gives way to
+  its newest; a request answered before is refused; one made, by its
+  signer's clock, further than the life of a handshake from the
+  standby's is not answered (an operational refusal: the signer asks
+  again); and what is remembered of each signer's requests, twice that
+  life, is bounded (`MaxAnswered`, 1024). A handshake the standby could
+  not answer — its TEE did not quote — burns no request ID, as before.
+
 - **The standby takes only what its receipt can name** (ADR 0042,
   decision 6; `internal/bootstrap/crosscloud`,
   `internal/contracts/release_refusal`). A custodian could give the

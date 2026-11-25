@@ -74,10 +74,17 @@ const (
 	// its token before it is destroyed. A restore dispatches the token
 	// right after verifying the handshake, so minutes are generous.
 	DefaultPendingTTL = 5 * time.Minute
-	// DefaultMaxPending caps outstanding handshakes. Handshakes are signed
-	// by the source authority, so the cap bounds memory against a replay
-	// flood of captured requests rather than against strangers.
+	// DefaultMaxPending caps the handshakes one signer has outstanding:
+	// past it, a new one of that signer's takes the place of its oldest.
+	// Each signer has a part of the table of its own, so that one signer —
+	// faulty, or whose key is another's — keeps no other from a handshake;
+	// the table is bounded by the signers the destination knows.
 	DefaultMaxPending = 64
+	// DefaultMaxAnswered caps the requests of one signer this destination
+	// remembers having answered, over twice PendingTTL: past it, no more of
+	// that signer's are answered until the oldest are forgotten. A
+	// custodian asks at most once a second, 600 times in ten minutes.
+	DefaultMaxAnswered = 1024
 )
 
 // Config bundles the Receiver's dependencies.
@@ -101,10 +108,14 @@ type Config struct {
 	// keystore for subsequent disclosure-message processing. Required.
 	Registrar KeyRegistrar
 
-	// PendingTTL and MaxPending bound the outstanding-handshake table;
-	// zero selects DefaultPendingTTL / DefaultMaxPending.
-	PendingTTL time.Duration
-	MaxPending int
+	// PendingTTL and MaxPending bound the outstanding-handshake table —
+	// MaxPending of each signer's —, and MaxAnswered what is remembered of
+	// the requests answered; zero selects DefaultPendingTTL,
+	// DefaultMaxPending, DefaultMaxAnswered. A request is answered within
+	// PendingTTL of when its signer says it was made, and once.
+	PendingTTL  time.Duration
+	MaxPending  int
+	MaxAnswered int
 
 	// Clock drives key expiry; nil selects the system clock.
 	Clock shared_time.Clock
@@ -156,15 +167,16 @@ type Delivery struct {
 // therefore stay confidential even if a later handshake's key, or the
 // host after the restore, is compromised.
 type Receiver struct {
-	sourceKeys keys.Resolver
-	localTEE   tee.Producer
-	kind       tee.Provider
-	registrar  KeyRegistrar
-	clock      shared_time.Clock
-	ttl        time.Duration
-	maxPending int
-	onDelivery func(Delivery)
-	suites     kms.SuitePolicy
+	sourceKeys  keys.Resolver
+	localTEE    tee.Producer
+	kind        tee.Provider
+	registrar   KeyRegistrar
+	clock       shared_time.Clock
+	ttl         time.Duration
+	maxPending  int
+	maxAnswered int
+	onDelivery  func(Delivery)
+	suites      kms.SuitePolicy
 
 	// localMeasurement is cached at construction; the local TEE's
 	// measurement does not change for the life of the daemon
@@ -174,6 +186,12 @@ type Receiver struct {
 
 	mu      sync.Mutex
 	pending map[ids.RequestID]*pendingKey
+	// answered are the requests this destination answered, by their
+	// signers, each with the moment it was answered: remembered for twice
+	// PendingTTL, after which a request made before is not answered for
+	// being too old. seq orders the handshakes outstanding.
+	answered map[ids.KeyID]map[ids.RequestID]time.Time
+	seq      uint64
 
 	// delivered remembers, per kid, the SHA-256 of the key this
 	// receiver registered, so a retried delivery of the same key (its
@@ -241,6 +259,9 @@ type pendingKey struct {
 	// keySHA256 is the SHA-256 of the public half: what a custodian's
 	// refusal given in this handshake names (ADR 0042, decision 6).
 	keySHA256 [32]byte
+	// seq is the handshake's place among those answered here: the
+	// signer's oldest outstanding one is the first to give way.
+	seq uint64
 }
 
 // NewReceiver validates the Config and returns a ready-to-use
@@ -261,8 +282,8 @@ func NewReceiver(cfg Config) (*Receiver, error) {
 	if _, err := tee.ParseProvider(string(cfg.Kind)); err != nil {
 		return nil, err
 	}
-	if cfg.PendingTTL < 0 || cfg.MaxPending < 0 {
-		return nil, shared_errors.Structural(shared_errors.CodeFieldValueInvalid, "crosscloud.NewReceiver: PendingTTL and MaxPending must not be negative", nil)
+	if cfg.PendingTTL < 0 || cfg.MaxPending < 0 || cfg.MaxAnswered < 0 {
+		return nil, shared_errors.Structural(shared_errors.CodeFieldValueInvalid, "crosscloud.NewReceiver: PendingTTL, MaxPending and MaxAnswered must not be negative", nil)
 	}
 	suites := cfg.Suites
 	if suites.IsZero() {
@@ -280,10 +301,12 @@ func NewReceiver(cfg Config) (*Receiver, error) {
 		clock:            cfg.Clock,
 		ttl:              cfg.PendingTTL,
 		maxPending:       cfg.MaxPending,
+		maxAnswered:      cfg.MaxAnswered,
 		onDelivery:       cfg.OnDelivery,
 		suites:           suites,
 		localMeasurement: cfg.LocalTEE.Measurement(),
 		pending:          make(map[ids.RequestID]*pendingKey),
+		answered:         make(map[ids.KeyID]map[ids.RequestID]time.Time),
 		delivered:        make(map[ids.KeyID][32]byte),
 		custody:          custody,
 		assemblies:       make(map[ids.KeyID]*assembly),
@@ -298,6 +321,9 @@ func NewReceiver(cfg Config) (*Receiver, error) {
 	}
 	if r.maxPending == 0 {
 		r.maxPending = DefaultMaxPending
+	}
+	if r.maxAnswered == 0 {
+		r.maxAnswered = DefaultMaxAnswered
 	}
 	if custody != nil {
 		r.inForce = maps.Clone(custody.Custodians)
@@ -353,6 +379,19 @@ func (r *Receiver) HandleHandshakeRequest(
 			shared_errors.CodeSignatureInvalid,
 			"crosscloud.HandleHandshakeRequest: source authority signature invalid",
 			err,
+		)
+	}
+	// A request is answered within the life of a handshake of when its
+	// signer says it was made, and once (remember): a request answered
+	// before, sent again, is no new one. The signer's clock bounds that
+	// alone; how long what it releases is kept is counted by this
+	// destination's clock (custody.go).
+	if apart := r.clock.Now().Sub(req.InitiatedAt); apart > r.ttl || apart < -r.ttl {
+		return HandshakeResponse{}, shared_errors.Operational(
+			shared_errors.CodeSessionExpired,
+			fmt.Sprintf("crosscloud.HandleHandshakeRequest: request %q was made at %s by its signer's clock, %s from this destination's: a request is answered within %s of when it was made",
+				req.RequestID, req.InitiatedAt.UTC().Format(time.RFC3339), apart.Round(time.Second), r.ttl),
+			nil,
 		)
 	}
 
@@ -621,13 +660,26 @@ func (r *Receiver) Outstanding() int {
 	return len(r.pending)
 }
 
-// remember records a handshake's key. A request ID that is already
-// outstanding is refused, not replaced: replacing it would let a
-// replayed handshake invalidate the key the source is about to wrap to.
+// remember records a handshake's key. A request answered before is
+// refused, not answered again: answering it again would let a replayed
+// handshake take a place in the table, or invalidate the key the source
+// is about to wrap to. Each signer has MaxPending places: past them, its
+// own oldest outstanding handshake gives way, and no other signer's.
 func (r *Receiver) remember(id ids.RequestID, decision ids.DecisionID, signer, assembling ids.KeyID, suite kms.Suite, priv, pub []byte) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	now := r.clock.Now()
 	r.purgeExpiredLocked()
+	r.forgetAnsweredLocked(now)
+	seen := r.answered[signer]
+	if _, again := seen[id]; again {
+		zeroize(priv)
+		return shared_errors.Integrity(
+			shared_errors.CodeAttestationDenied,
+			fmt.Sprintf("crosscloud.HandleHandshakeRequest: request %q was answered here before: a request is answered once (replay?)", id),
+			nil,
+		)
+	}
 	if _, dup := r.pending[id]; dup {
 		zeroize(priv)
 		return shared_errors.Integrity(
@@ -636,15 +688,36 @@ func (r *Receiver) remember(id ids.RequestID, decision ids.DecisionID, signer, a
 			nil,
 		)
 	}
-	if len(r.pending) >= r.maxPending {
+	if len(seen) >= r.maxAnswered {
 		zeroize(priv)
 		return shared_errors.Operational(
 			shared_errors.CodeResourceExhausted,
-			fmt.Sprintf("crosscloud.HandleHandshakeRequest: %d handshakes already outstanding", len(r.pending)),
+			fmt.Sprintf("crosscloud.HandleHandshakeRequest: %d requests signed under %q answered here in the last %s: no more are answered until the oldest are", len(seen), signer, 2*r.ttl),
 			nil,
 		)
 	}
-	now := r.clock.Now()
+	var (
+		mine   int
+		oldest ids.RequestID
+	)
+	for other, pk := range r.pending {
+		if pk.signer != signer {
+			continue
+		}
+		if mine++; oldest == "" || pk.seq < r.pending[oldest].seq {
+			oldest = other
+		}
+	}
+	if mine >= r.maxPending {
+		zeroize(r.pending[oldest].priv)
+		delete(r.pending, oldest)
+	}
+	if seen == nil {
+		seen = map[ids.RequestID]time.Time{}
+		r.answered[signer] = seen
+	}
+	seen[id] = now
+	r.seq++
 	r.pending[id] = &pendingKey{
 		priv:       priv,
 		suite:      suite,
@@ -654,8 +727,24 @@ func (r *Receiver) remember(id ids.RequestID, decision ids.DecisionID, signer, a
 		answered:   now,
 		expires:    now.Add(r.ttl),
 		keySHA256:  sha256OfBytes(pub),
+		seq:        r.seq,
 	}
 	return nil
+}
+
+// forgetAnsweredLocked forgets the requests answered more than twice
+// PendingTTL ago: one made before that is too old to be answered.
+func (r *Receiver) forgetAnsweredLocked(now time.Time) {
+	for signer, seen := range r.answered {
+		for id, at := range seen {
+			if now.Sub(at) > 2*r.ttl {
+				delete(seen, id)
+			}
+		}
+		if len(seen) == 0 {
+			delete(r.answered, signer)
+		}
+	}
 }
 
 // take removes and returns the key for id. It is gone afterwards even if
@@ -691,12 +780,15 @@ func (r *Receiver) take(id ids.RequestID, signer ids.KeyID, where, what string) 
 	return pk, nil
 }
 
+// forget drops the key of a handshake that was not answered after all:
+// the request was not answered, and is answered when it comes again.
 func (r *Receiver) forget(id ids.RequestID) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if pk, ok := r.pending[id]; ok {
 		zeroize(pk.priv)
 		delete(r.pending, id)
+		delete(r.answered[pk.signer], id)
 	}
 }
 

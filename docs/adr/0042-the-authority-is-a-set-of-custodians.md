@@ -427,6 +427,19 @@ published work this record names where it uses it.
    it back to an older generation (`formal/README.md`, part four: the
    models of the last word).
 
+   The standby answers a handshake once, and each signer's in a part of
+   its table of its own. A request it answered before, sent again, is
+   refused; one its signer says was made further from the standby's
+   clock than the life of a handshake (five minutes) is not answered,
+   and the signer asks again, made anew. The signer's clock bounds that
+   alone: how long a share is kept is counted by the standby's (below).
+   It remembers what it answered for twice that life, of each signer no
+   more than a bound, past which that signer's next requests wait. And
+   each signer has a number of handshakes outstanding there, past which
+   its own oldest gives way to its newest: one signer — faulty, or whose
+   key is another's — keeps no other from a handshake, and the table is
+   bounded by the signers the policy names.
+
    A share has the life of the decision it was released under. The
    custodian's token says for how many more milliseconds its decision
    stays open, counted down when the token was made (`decision_open_ms`,

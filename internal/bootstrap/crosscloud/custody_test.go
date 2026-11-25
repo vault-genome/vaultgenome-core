@@ -492,7 +492,7 @@ func (c *faulty) handshake(t *testing.T) (ids.RequestID, ids.DecisionID, Handsha
 		SchemaVersion: cchr.SchemaVersionCurrent, RequestID: requestID, DecisionID: decisionID,
 		DestinationTEEKind: tee.ProviderSimulated, DestinationEndpoint: "https://standby.test",
 		HandshakeNonce: mustRandomBytes(t, tee.NonceMinBytes), KEMSuites: kms.PolicyForThisProcess().SuiteIDs(),
-		InitiatedAt: stdtime.Date(2026, 11, 18, 12, 0, 0, 0, stdtime.UTC), SigningKeyID: c.signer(),
+		InitiatedAt: c.f.clock.Now(), SigningKeyID: c.signer(),
 		Signature: []byte{0}, AuditEventID: "evt-handshake",
 	}
 	require.NoError(t, req.SignWith(c.f.source))
