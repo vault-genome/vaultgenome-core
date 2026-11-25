@@ -1763,7 +1763,16 @@ published work this record names where it uses it.
     key, no newer than its last heartbeat, attested as the policy the
     chain was dealt under has it. A dealer that does not give the chain
     holds the re-dealing of its generations back, as a dealer that does
-    not deal does.
+    not deal does. Every dealer is asked at once, and waited for no
+    longer than the policy's time for an answer, all its questions
+    together, as a round waits on its members: one that answers slowly,
+    or not at all, costs the round that time and keeps nothing of the
+    others from coming. What did not come is asked for at the next
+    round, and only what is not here yet: the policies, which are few,
+    the records the copy does not hold, and the heartbeat. As first built
+    the dealers were asked one after another, with no deadline, between
+    the keeper's passes, and a dealer that answered nothing held them up
+    for good.
 
     A custodian that released nothing of the generation restored follows
     the others. Its share did not open, or it refused the generation and

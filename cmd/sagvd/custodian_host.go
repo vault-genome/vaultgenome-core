@@ -1565,10 +1565,12 @@ func (h *custodianHost) recordsSealed(keyID string) (replace.Sealed, bool) {
 // set a chain before it was dealt to, and has no other way to the records
 // a dealing of their generations is held to (replace.Member). Each file is
 // held, as it is taken, to the operator's key or to the key of the
-// sentinel the policy names (failover.ChainCopy.AdoptPolicy, AdoptRecord,
-// AdoptHeartbeat): who gives it does not matter. A dealer that does not
-// answer is asked again at the next round; once every dealer answered, the
-// re-dealing is not asked of again.
+// sentinel the policy names (failover.ChainCopy.TakeFrom): who gives it
+// does not matter. Every dealer is asked at once, and waited for no longer
+// than the policy's time for an answer (Custody.AnswerWait); a dealer that
+// did not give all by then is asked again at the next round, for what is
+// still not here. Once every dealer gave all, the re-dealing is not asked
+// of again.
 func (h *custodianHost) chainsFrom(ctx context.Context, r statement.Redealing) error {
 	h.mu.Lock()
 	done := h.fetched[r.ID()]
@@ -1587,107 +1589,31 @@ func (h *custodianHost) chainsFrom(ctx context.Context, r statement.Redealing) e
 	_, primary := h.pol.Sentinel()
 	_, continues, _ := h.pol.StandbySentinel()
 	me := string(h.mat.AuthoritySigningKeyID)
-	var unanswered []error
-	took := false
+	var dealers []failover.Custodian
 	for _, d := range r.Dealers() {
-		if d.ID == me {
-			continue
-		}
-		from := members[d.Place-1]
-		list, err := h.giver.Chains(ctx, from)
-		if err != nil {
-			unanswered = append(unanswered, err)
-			continue
-		}
-		for _, ch := range list {
-			if ch.Sentinel == primary || ch.Sentinel == continues {
-				continue
-			}
-			got, err := h.takeChain(ctx, from, ch, operator)
-			took = took || got
-			if err != nil {
-				unanswered = append(unanswered, err)
-			}
+		if d.ID != me {
+			dealers = append(dealers, members[d.Place-1])
 		}
 	}
+	took, err := h.chains.TakeFrom(ctx, h.giver, dealers, failover.ChainsTake{
+		Operator: operator, OperatorKID: h.cfg.CrossCloud.OperatorStop.KeyID, Before: h.pol.Serial,
+		// This policy's own chains are not taken: the primary's and the
+		// standby's this machine tends itself.
+		Skip: func(sid string) bool { return sid == primary || sid == continues },
+		Wait: h.pol.Custody.AnswerWait(), Say: h.sayOnce,
+	})
 	if took {
 		if err := h.refreshRecords(); err != nil {
 			return err
 		}
 	}
-	if len(unanswered) > 0 {
-		return fmt.Errorf("failover: the copies of the chains the dealers of the re-dealing %.12s keep: %w", r.ID(), errors.Join(unanswered...))
+	if err != nil {
+		return fmt.Errorf("failover: the copies of the chains the dealers of the re-dealing %.12s keep: %w", r.ID(), err)
 	}
 	h.mu.Lock()
 	h.fetched[r.ID()] = true
 	h.mu.Unlock()
 	return nil
-}
-
-// takeChain takes into this machine's copy what a dealer gives of one
-// chain: its policies first — of those, the ones the operator signed of a
-// serial before this policy's that name that chain's sentinel as the
-// primary's; a policy of another serial or sentinel is one the dealer
-// tended that chain beside, and is none of this —, then, under the newest
-// of them, its records and its heartbeat, each held to the key of the
-// sentinel that policy names. It says whether it took a policy. What the
-// dealer did not give is said; what it gave and does not hold is said
-// once, and not asked for again: the dealer gave it as it holds it.
-func (h *custodianHost) takeChain(ctx context.Context, from failover.Custodian, ch failover.ChainFiles, operator crypto.SuitePublicKey) (bool, error) {
-	kid := h.cfg.CrossCloud.OperatorStop.KeyID
-	var (
-		before *failover.Policy
-		errs   []error
-	)
-	for _, name := range ch.Files {
-		if !strings.HasPrefix(name, "policy-") {
-			continue
-		}
-		raw, err := h.giver.ChainFile(ctx, from, ch.Sentinel, name)
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		p, err := failover.Parse(raw, operator, kid)
-		if err != nil {
-			h.sayOnce("chain "+ch.Sentinel+" "+name, "a file given of a chain before this policy is not taken", err.Error())
-			continue
-		}
-		if _, sid := p.Sentinel(); p.Serial >= h.pol.Serial || sid != ch.Sentinel {
-			continue
-		}
-		if p, err = h.chains.AdoptPolicy(ch.Sentinel, raw, operator, kid, h.pol.Serial); err != nil {
-			h.sayOnce("chain "+ch.Sentinel+" "+name, "a file given of a chain before this policy is not taken", err.Error())
-			continue
-		}
-		if before == nil || p.Serial > before.Serial {
-			before = &p
-		}
-	}
-	if before == nil {
-		return false, errors.Join(errs...)
-	}
-	pub, _ := before.Sentinel()
-	for _, name := range ch.Files {
-		var take func(raw []byte) error
-		switch {
-		case strings.HasPrefix(name, "gen-"):
-			take = func(raw []byte) error { return h.chains.AdoptRecord(ch.Sentinel, name, raw, pub) }
-		case name == sentinel.HeartbeatFile:
-			take = func(raw []byte) error { return h.chains.AdoptHeartbeat(ch.Sentinel, raw, pub) }
-		default:
-			continue
-		}
-		raw, err := h.giver.ChainFile(ctx, from, ch.Sentinel, name)
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		if err := take(raw); err != nil {
-			h.sayOnce("chain "+ch.Sentinel+" "+name, "a file given of a chain before this policy is not taken", err.Error())
-		}
-	}
-	return true, errors.Join(errs...)
 }
 
 // holding is what this custodian holds between failovers, for a failover to

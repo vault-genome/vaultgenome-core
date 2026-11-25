@@ -1234,7 +1234,10 @@ or by the sentinel — not the shares files. A machine of the next
 policy's reserve that comes in by a replacement was in no set the chain
 before was dealt to: it takes that chain from the custodians that deal
 to it, each file held to your key or to the sentinel's, and needs
-nothing from you for it.
+nothing from you for it. It asks them all at once and waits for each no
+longer than the policy's time for an answer (a sixth of
+`--lost-after`); what one did not give comes at the next round, which
+asks only for what is still missing.
 
 Training goes on there from the restored genome (ADR 0040), on the
 destination's runtime and base:

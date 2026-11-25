@@ -2736,6 +2736,24 @@ given release can still open.
 
 ### Fixed
 
+- **The chains a machine takes from the dealers of a re-dealing are asked
+  for within the time for an answer** (ADR 0042, decision 11;
+  `internal/vault/failover`, `cmd/sagvd`). A machine that takes part in a
+  re-dealing takes, from its dealers, the copies of the chains before its
+  policy that it holds what it is dealt of to. The dealers were asked one
+  after another, with no deadline, on the goroutine that has the
+  custodian's keeper pass: a dealer that took the connection and answered
+  nothing held every pass up for good, and a machine of the reserve
+  started again did not come in while it did. Named by two independent readings
+  (24.11); shown by a test that fails without the change. The copy now
+  takes them itself (`ChainCopy.TakeFrom`): every dealer at once, each
+  waited for no longer than the policy's time for an answer, all its
+  questions together, as a round of a re-dealing waits on its members;
+  one whose time ran out is asked nothing more; and what did not come is
+  asked for at the next round, and only what is still missing — the
+  policies, the records the copy does not hold, and the heartbeat —, so
+  that a chain of thousands of records comes in a few rounds.
+
 - **A custodian's word to the standby's sentinel names the restore it
   confirmed** (ADR 0042, decision 11 and question 21;
   `internal/genome/sentinel`, `internal/vault/failover`, `cmd/sagvd`,
