@@ -2736,6 +2736,17 @@ given release can still open.
 
 ### Fixed
 
+- **A share whose decision closed is not chosen to assemble a key**
+  (ADR 0042, decision 6; `internal/bootstrap/crosscloud`). The standby
+  chose the shares to combine, and only then erased those whose
+  custodians' decisions were closed: a share chosen and erased in that
+  moment was combined as zeros, the combination failed, its sharing was
+  put on record as failed for the life of the assembly, and the honest
+  shares of it were refused. A custodian could bring it about by the
+  life it said was left of its decision. Named by a reading (A8-4,
+  24.11); shown by a test that fails without the change. What is
+  expired now goes before the shares are chosen.
+
 - **A key the standby assembled keeps the name** (ADR 0042, decision 6;
   `internal/bootstrap/crosscloud`). The standby read its chain for the
   key to name with its lock let go, and when the chain came back with

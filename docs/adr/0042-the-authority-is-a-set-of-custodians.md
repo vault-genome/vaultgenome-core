@@ -468,7 +468,9 @@ published work this record names where it uses it.
    and found a newer generation held whole: nothing of it is dropped for
    that one, and there is one key, one restore. The shares are combined
    and the key registered as one step, with nothing in between that a
-   handshake or a refusal could see.
+   handshake or a refusal could see; and a share whose custodian's
+   decision is closed is erased before the shares are chosen, never
+   after.
 
    Under a policy with a quarantine the standby names, of what it holds
    whole, the newest generation a failover may restore that was sealed

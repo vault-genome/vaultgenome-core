@@ -1239,6 +1239,11 @@ func (r *Receiver) assemble(kid ids.KeyID) bool {
 			r.mu.Unlock()
 			return false
 		}
+		// What is expired goes before the shares are chosen: a share whose
+		// custodian's decision is closed is no share to combine, and one
+		// erased after it was chosen would put its sharing on record as
+		// failed, and the honest shares of it refused (finding A8-4).
+		r.expireLocked(r.clock.Now().UTC())
 		sharing, used := a.ready(r.custody.Threshold)
 		if used == nil {
 			r.mu.Unlock()
@@ -1254,7 +1259,6 @@ func (r *Receiver) assemble(kid ids.KeyID) bool {
 		// name given up, as at a step back: the next handshake names what
 		// is to be assembled now, and the custodians, who see that nothing
 		// is named, come again.
-		r.expireLocked(r.clock.Now().UTC())
 		over, stands := r.stillSteppedBackLocked(kid)
 		if !stands {
 			a.dropAll()
