@@ -2736,6 +2736,16 @@ given release can still open.
 
 ### Fixed
 
+- **Under a quarantine `retain_generations` is at most 30**
+  (`internal/vault/failover`). Under a quarantine a custodian names the
+  newest `retain_generations`, the standby's window of as many, and the
+  first of a run for every segment the quarantine's window touches:
+  62 − 2 × `retain_generations` segments and two more, of the 64
+  generations a word names. With more than 30 no segment would be left.
+  A policy
+  with a quarantine and a larger `retain_generations` is refused at
+  signing and at reading.
+
 - **Under a quarantine a failover restores the generation the
   quarantine names, however many were sealed within it** (ADR 0042,
   decision 6; `internal/bootstrap/restorer`, `cmd/acp-bootstrap`). The

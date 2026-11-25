@@ -203,6 +203,23 @@ func TestPolicyGivesTheSentinelItsCustodians(t *testing.T) {
 			t.Fatalf("retain_generations %d: %v", n, err)
 		}
 	}
+	// Under a quarantine a word has room for the segments of the
+	// quarantine beside two retains: retain_generations is at most 30.
+	for n, ok := range map[int]bool{MaxRetainUnderQuarantine: true, MaxRetainUnderQuarantine + 1: false, MaxRetainGenerations: false} {
+		under := v3Policy(t, sentinelKey)
+		under.Custody.RetainGenerations, under.QuarantineSeconds = n, 3600
+		_, err := Sign(under, key)
+		if ok != (err == nil) || (!ok && !strings.Contains(err.Error(), "with a quarantine")) {
+			t.Fatalf("retain_generations %d under a quarantine: %v", n, err)
+		}
+		under.QuarantineSeconds = 0
+		if _, err := Sign(under, key); err != nil {
+			t.Fatalf("retain_generations %d without a quarantine: %v", n, err)
+		}
+	}
+	if MaxRetainUnderQuarantine != 30 {
+		t.Fatalf("retain under a quarantine is bounded at %d", MaxRetainUnderQuarantine)
+	}
 
 	// decision_seconds: how long a custodian's decision is open (decision
 	// 5), said or not, and held to its bounds. A policy that does not say

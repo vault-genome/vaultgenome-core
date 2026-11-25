@@ -231,6 +231,11 @@ type Custody struct {
 const (
 	DefaultRetainGenerations = 2
 	MaxRetainGenerations     = sentinel.MaxWordHeld / 2
+	// MaxRetainUnderQuarantine bounds retain_generations under a quarantine:
+	// of a word's room, two retains and two segments of the quarantine at
+	// the least, and the two runs more its window touches
+	// (sentinel.Retention).
+	MaxRetainUnderQuarantine = (sentinel.MaxWordHeld - 4) / 2
 )
 
 // DefaultDecisionLife is how long a custodian's decision is open when the
@@ -365,6 +370,13 @@ func (p Policy) validate() error {
 		return fmt.Errorf("failover: require_gate %q (want %s, %s or none)", p.RequireGate, receipt.GateEquivalent, receipt.GateExact)
 	case p.SigningKeyID == "":
 		return errors.New("failover: signing_key_id required")
+	case p.Custody != nil && p.QuarantineSeconds > 0 && p.Custody.Retain() > MaxRetainUnderQuarantine:
+		// What a custodian names under a quarantine is the newest retain,
+		// the standby's window of retain, and the first of a run for every
+		// segment the quarantine's window touches, and the anchor's
+		// (sentinel.Retention): with more than this, no segment has room in
+		// a word.
+		return fmt.Errorf("failover: retain_generations %d with a quarantine: a custodian keeps the shares of 1 to %d generations under a quarantine, so that its word has room for the generations the quarantine is counted by", p.Custody.Retain(), MaxRetainUnderQuarantine)
 	}
 	sentinelSuite, err := crypto.RecordSuite(p.SentinelAlg)
 	if err != nil {

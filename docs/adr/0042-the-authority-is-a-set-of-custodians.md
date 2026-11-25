@@ -1356,7 +1356,8 @@ published work this record names where it uses it.
    named the newest 64 it held, which left out the generation a failover
    under the quarantine restores; and a re-dealing dealt all it held, so
    that an opening of the next named more than 64, which every reader
-   refuses.
+   refuses. Under a quarantine `retain_generations` is at most 30, so
+   that segments have room in a word.
 
    What it destroys is the private key the envelope was dealt to. The
    envelope is in every copy of the outbox and cannot be called back, so

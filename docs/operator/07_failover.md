@@ -653,7 +653,8 @@ releases its own share, and the standby assembles the key inside its TEE.
   25 minutes of a day with the default). A custodian that holds more
   than 64 generations — while the standby is behind or silent it
   destroys nothing — names in its word and its re-dealings at most 64,
-  by one rule (ADR 0042, decision 9). The keys of
+  by one rule (ADR 0042, decision 9). Under a
+  quarantine `--retain-generations` is at most 30. The keys of
   older shares it destroys, and records `KEY_SHARE_DESTROYED` before it
   does: from then on nothing on that host opens those envelopes.
 
