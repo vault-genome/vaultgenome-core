@@ -141,6 +141,17 @@ func (h *hop) sealed(t *testing.T, content string) uint64 {
 		g, ok = newestIn(t, h.primaryOutbox)
 		return ok && g > before
 	})
+	if g > 0 && payloadOf(t, h.primaryOutbox, g) == payloadOf(t, h.primaryOutbox, g-1) {
+		t.Fatalf("generation %d under policy %d is the state of generation %d, not what training wrote", g, h.serial, g-1)
+	}
+	h.heldBySet(t, g)
+	return g
+}
+
+// heldBySet waits for the custodians in force to hold generation g in one
+// sharing.
+func (h *hop) heldBySet(t *testing.T, g uint64) {
+	t.Helper()
 	waitFor(t, 60*time.Second, fmt.Sprintf("the custodians in force to hold generation %d", g), func() bool {
 		dealt := ""
 		for _, c := range h.set {
@@ -153,7 +164,6 @@ func (h *hop) sealed(t *testing.T, content string) uint64 {
 		}
 		return true
 	})
-	return g
 }
 
 // lose loses the primary and the custodian in place at once. The two that
@@ -223,7 +233,8 @@ func (h *hop) failsOver(t *testing.T, lost *custodianHost) uint64 {
 // one lost and for the next machine of the reserve to come into its place:
 // the replacement stands for the three, the machine that came in follows the
 // chain the standby continues, and the standby's sentinel deals to the set
-// the replacement left. It returns that set's re-dealing.
+// the replacement left and seals the state anew for it (ADR 0042, decision
+// 8), which the three hold. It returns that set's re-dealing.
 func (h *hop) madeWhole(t *testing.T, place int) string {
 	t.Helper()
 	was := ""
@@ -255,6 +266,7 @@ func (h *hop) madeWhole(t *testing.T, place int) string {
 		hb, ok := heartbeatIn(t, h.standby.outbox)
 		return ok && hb.Custody != nil && hb.Custody.InForce == inForce
 	})
+	h.heldBySet(t, sealedAnewIn(t, h.standby.outbox, inForce))
 	return inForce
 }
 

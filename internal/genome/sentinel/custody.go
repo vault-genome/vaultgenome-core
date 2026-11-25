@@ -273,6 +273,11 @@ type custodyState struct {
 	// sentinel started: each was asked once, answered or not. A sentinel
 	// that continues a chain seals nothing before that (awaitsAsking).
 	asked bool
+	// unasked says that a machine came into the set in force (inForceNow)
+	// and the set has not been asked since; unaskedSaid, that the log has
+	// said what waits for it. The state is not sealed anew for the set
+	// before (maybeResealForTheSet).
+	unasked, unaskedSaid bool
 	// resealed is, for each custodian, the generation sealed anew for a
 	// fault of its own: until it holds that generation or a later one, a
 	// further fault of that custodian seals nothing.
@@ -504,7 +509,7 @@ func (s *Sentinel) AskCustodians(ctx context.Context) {
 		s.take(i, m, raw, err)
 	}
 	s.custody.mu.Lock()
-	s.custody.asked = true
+	s.custody.asked, s.custody.unasked = true, false
 	s.custody.mu.Unlock()
 	s.learn(ctx, timeout)
 }
@@ -687,6 +692,9 @@ func (s *Sentinel) inForceNow(in InForce, lineage string) {
 		}
 	}
 	st.set, st.lineage, st.lineageSum = in.Custodians, in.Redealings, lineage
+	if len(changed) > 0 {
+		st.unasked, st.unaskedSaid = true, false
+	}
 	s.log.Info("the sentinel deals to the set of custodians a lineage shows in force",
 		slog.Int("redealings", len(in.Redealings)), slog.String("by", st.by()), slog.Any("places_changed", indices(changed)))
 }
@@ -925,6 +933,86 @@ func (s *Sentinel) maybeReseal() {
 	}
 	st.mu.Unlock()
 	s.log.Warn("a custodian could not take its share: the state is sealed anew", slog.Uint64("faulted_generation", was), slog.Uint64("generation", now), slog.Any("custodians", indices(faulted)))
+}
+
+// maybeResealForTheSet seals the state anew for the set the sentinel deals
+// to, once that is another set than its newest generation was dealt to —
+// the set a re-dealing left (inForceNow), or, under the operator's next
+// policy, a set whose machines are not, place by place, those the record
+// names (ADR 0042, decision 4) — and the state has not changed since: a
+// state that changed is sealed by maybeSeal, to the set in force.
+// The newest generation, dealt to the set before, may be held by fewer
+// machines of one sharing than the threshold now — one still being dealt
+// anew when a dealer of it was lost — and the state it holds would wait for
+// the next change to be dealt to the set in force (finding A3-4). Sealed
+// anew, it is held by that set, the machine that came in among them. Once
+// for a set: the generation it seals is dealt to the set in force.
+//
+// It waits until the set has been asked once since a machine came into it
+// (unasked), answered or not, as a sentinel started again does before it
+// seals (awaitsAsking): the share of a machine that answered goes to the
+// key its word offers, not to its escrow key in the policy, which a word
+// is there to move the shares off. The state the set before holds waits
+// no more than an asking for that. Started again, it seals nothing anew
+// before its first asking either: the state it finds is taken for the one
+// it last sealed only at the seal that asking lets through (awaitsAsking,
+// maybeSeal), as for a fault (maybeReseal).
+func (s *Sentinel) maybeResealForTheSet() {
+	if s.cfg.Custody == nil || s.last == nil || s.last.Custody == nil {
+		return
+	}
+	st := s.custody
+	st.mu.Lock()
+	by, set, unasked, said := st.by(), st.set, st.unasked, st.unaskedSaid
+	if unasked {
+		st.unaskedSaid = true
+	}
+	st.mu.Unlock()
+	if c, last := s.cfg.Custody, s.last.Custody; last.PolicySerial == c.PolicySerial && last.PolicySHA256 == c.PolicySHA256 {
+		// Under the policy it was dealt under a record names its set by the
+		// re-dealing that set came by.
+		if last.InForce == by {
+			return
+		}
+	} else if namesTheMachinesOf(last, set) {
+		// A record of the policy before names a set of that policy; one with
+		// the machines of the set in force in their places holds the state
+		// for it.
+		return
+	}
+	fp, err := s.cfg.Source.Fingerprint()
+	if err != nil || fp != s.sealedFP {
+		return
+	}
+	if unasked {
+		if !said {
+			s.log.Info("the state waits to be sealed anew for the set the sentinel deals to now: a machine came into it, and the sentinel asks that set once first, so that the share of a machine that answers goes to the key its word offers",
+				slog.Uint64("dealt_to_the_set_before", s.last.Generation), slog.String("by", by))
+		}
+		return
+	}
+	was := s.last.Generation
+	if err := s.seal(fp, true); err != nil {
+		s.log.Warn("sealing anew for the set a re-dealing left failed; will try again", slog.String("err", err.Error()))
+		return
+	}
+	s.log.Info("the state is sealed anew for the set the sentinel deals to now", slog.Uint64("dealt_to_the_set_before", was),
+		slog.Uint64("generation", s.last.Generation), slog.String("by", by))
+}
+
+// namesTheMachinesOf says whether the set a record's shares were dealt to
+// has, place by place, the machines of set, by their signing key IDs. A
+// record names its custodians in the order of their places (validate).
+func namesTheMachinesOf(c *Custody, set []CustodianConfig) bool {
+	if len(c.Custodians) != len(set) {
+		return false
+	}
+	for i, m := range c.Custodians {
+		if m.Custodian != set[i].Custodian {
+			return false
+		}
+	}
+	return true
 }
 
 func indices(zeroBased []int) []int {

@@ -395,6 +395,32 @@ func (x *replacingRig) inForceAt(r statement.Redealing) sentinel.Heartbeat {
 	return sentinel.Heartbeat{}
 }
 
+// sealedAnewFor waits for the sentinel to seal the state anew for the set a
+// re-dealing left, as it does once it deals to that set with the state
+// unchanged (ADR 0042, decision 8; finding A3-4): the newest generation of
+// its chain is the state of the one before it, dealt to that set, and its
+// heartbeat names it. It returns that generation.
+func (q *quorum) sealedAnewFor(r statement.Redealing) sentinel.SealRecord {
+	q.t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		chain, _, err := sentinel.ReadChain(q.outbox, q.sentinelKey.Public())
+		must(q.t, err)
+		n := len(chain)
+		if n < 2 || chain[n-1].Custody == nil || chain[n-1].Custody.InForce != r.ID() {
+			continue
+		}
+		if h, _, err := sentinel.ReadHeartbeat(q.outbox, q.sentinelKey.Public()); err != nil || h.Last == nil || h.Last.Generation != chain[n-1].Generation {
+			continue
+		}
+		if chain[n-1].PayloadSHA256 != chain[n-2].PayloadSHA256 {
+			q.t.Fatalf("generation %d, the first dealt to the set the re-dealing %.12s left, is not the state of generation %d sealed anew", chain[n-1].Generation, r.ID(), chain[n-2].Generation)
+		}
+		return chain[n-1]
+	}
+	q.t.Fatalf("the state was not sealed anew for the set the re-dealing %.12s left", r.ID())
+	return sentinel.SealRecord{}
+}
+
 // dealtTo holds a generation to the set it was dealt to, place by place,
 // and every machine of that set to its share of it: taken, held, and no
 // fault on its log.
@@ -417,10 +443,11 @@ func (x *replacingRig) dealtTo(rec sentinel.SealRecord, set []*replacer) {
 // The sentinel deals to the set the machines left. After a replacement the
 // words of the custodians name the re-dealing; the sentinel asks one of
 // them how its set came to be, holds the lineage to the policy, keeps it in
-// its outbox, and deals the next generation to the set in force: each
-// member takes its share, the machine that came in among them, and nobody
-// records a fault. After a second replacement it follows again. Started
-// again, it deals to the set it keeps.
+// its outbox, seals the state anew for the set in force and deals the next
+// generation to it: each member takes its share of both, the machine that
+// came in among them, and nobody records a fault. After a second
+// replacement it follows again. Started again, it deals to the set it
+// keeps.
 func TestReplacing_TheSentinelDealsToTheSetTheMachinesLeft(t *testing.T) {
 	x := newReplacingRig(t, 2)
 	x.lineages = lineagesAt(x.carrier)
@@ -453,45 +480,49 @@ func TestReplacing_TheSentinelDealsToTheSetTheMachinesLeft(t *testing.T) {
 		t.Fatalf("the lineage the sentinel keeps: %d re-dealings, the set %+v", len(l.Steps), set)
 	}
 	set := []*replacer{one, two, in1}
-	gen1 := x.next([]*Keeper{one.keeper, two.keeper, in1.keeper}, 2, "weights v2")
+	gen1 := x.sealedAnewFor(r1)
 	x.dealtTo(gen1, set)
+	gen2 := x.next([]*Keeper{one.keeper, two.keeper, in1.keeper}, 3, "weights v2")
+	x.dealtTo(gen2, set)
 
 	// Custodian one is lost, and the second machine of the reserve takes its
-	// place: the sentinel follows.
+	// place: the sentinel follows. The generations in count are 1 and 2.
 	delete(x.carrier, one.named.Endpoint)
 	r2, err := x.pol.Replacement(r1.To, 1, 2)
 	must(t, err)
 	in2 := x.wire(x.reserve[1], 1, nil)
-	x.replaced(r2, []*replacer{two, in1, in2}, gen0.KeyID, gen1.KeyID)
+	x.replaced(r2, []*replacer{two, in1, in2}, gen1.KeyID, gen2.KeyID)
 	tend(t, two.keeper, in1.keeper, in2.keeper)
 	h = x.inForceAt(r2)
 	if h.Custody.Holders[0].Custodian != "reserve-2" || h.Custody.Holders[2].Custodian != "reserve-1" {
 		t.Fatalf("the heartbeat after the second replacement: %+v", h.Custody.Holders)
 	}
 	set = []*replacer{in2, two, in1}
-	gen2 := x.next([]*Keeper{in2.keeper, two.keeper, in1.keeper}, 3, "weights v3")
-	x.dealtTo(gen2, set)
+	x.dealtTo(x.sealedAnewFor(r2), set)
+	gen4 := x.next([]*Keeper{in2.keeper, two.keeper, in1.keeper}, 5, "weights v3")
+	x.dealtTo(gen4, set)
 
-	// Started again, the sentinel deals to the set it keeps.
+	// Started again, the sentinel deals to the set it keeps: the newest
+	// generation was dealt to it, and nothing is sealed anew.
 	stop()
 	<-results
 	results = x.sentinel(context.Background())
-	gen3 := x.next([]*Keeper{in2.keeper, two.keeper, in1.keeper}, 4, "weights v4")
-	x.dealtTo(gen3, set)
+	gen5 := x.next([]*Keeper{in2.keeper, two.keeper, in1.keeper}, 6, "weights v4")
+	x.dealtTo(gen5, set)
 	if h := x.heartbeatNow(); h.Custody.InForce != r2.ID() {
 		t.Fatalf("started again, the heartbeat names the set by %q", h.Custody.InForce)
 	}
-	// Any two shares of generation 3 give its key, the one in place one the
+	// Any two shares of generation 5 give its key, the one in place one the
 	// second machine of the reserve's.
 	shares := make([]keyshare.Share, 3)
 	var cm keyshare.Commitments
 	for i, m := range set {
-		shares[i], cm, err = m.keeper.Share(gen3.KeyID)
+		shares[i], cm, err = m.keeper.Share(gen5.KeyID)
 		must(t, err)
 	}
 	for _, pair := range [][2]int{{0, 1}, {0, 2}, {1, 2}} {
 		if _, err := keyshare.Combine([]keyshare.Share{shares[pair[0]], shares[pair[1]]}, cm); err != nil {
-			t.Fatalf("generation 3: the shares of places %d and %d: %v", pair[0]+1, pair[1]+1, err)
+			t.Fatalf("generation 5: the shares of places %d and %d: %v", pair[0]+1, pair[1]+1, err)
 		}
 	}
 	_ = results
@@ -548,14 +579,15 @@ func TestKeeper_AMachineThatComesInLaterHoldsDealingsToTheSetsItWasShown(t *test
 	whole, err := two.rs.Lineage()
 	must(t, err)
 
-	// The sentinel, started again with that lineage in its outbox, deals the
-	// next generation to the set the replacement left — the machine that came
-	// in, in place three —, and its record names that replacement.
+	// The sentinel, started again with that lineage in its outbox, seals the
+	// state anew for the set the replacement left (ADR 0042, decision 8) —
+	// the machine that came in, in place three —, and its record names that
+	// replacement.
 	stop()
 	<-results
 	must(t, os.WriteFile(filepath.Join(x.outbox, sentinel.LineageFile(x.pol.Serial)), whole, 0o600))
 	results = x.sentinel(context.Background())
-	gen1 := x.next([]*Keeper{one.keeper, two.keeper, in1.keeper}, 2, "weights v2")
+	gen1 := x.sealedAnewFor(r1)
 	if gen1.Custody.InForce != r1.ID() {
 		t.Fatalf("generation 1 names the set of %q", gen1.Custody.InForce)
 	}

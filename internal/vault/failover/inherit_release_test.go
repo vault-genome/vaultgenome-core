@@ -27,8 +27,10 @@ import (
 // own set (ADR 0042, decisions 4 and 8): custodian three is lost and
 // replaced by the first machine of the reserve, and the replacement deals
 // generations 0 and 1 anew and puts them in force; then the primary is lost
-// to an intruder before anything more is sealed, and the operator signs the
-// next policy — its custodians the set the replacement left, no reserve.
+// to an intruder before the sentinel learned the set the replacement left —
+// once it deals to that set it seals the state anew for it (ADR 0042,
+// decision 8) —, and the operator signs the next policy — its custodians
+// the set the replacement left, no reserve.
 // The sentinel's dealing of generation 1 went in place three to custodian
 // three, which the next policy does not name: nothing of that dealing is
 // released under the next policy. What the replacement made of the
@@ -50,7 +52,6 @@ import (
 // before gets no word.
 func TestCustodians_UnderTheNextPolicyAGenerationOfThePolicyBeforeIsReleasedByWhatTheReplacementMade(t *testing.T) {
 	x := newReplacingRig(t, 1)
-	x.lineages = lineagesAt(x.carrier)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
 	ks := []*Keeper{one.keeper, two.keeper, three.keeper}
 	tend(t, ks...)
@@ -78,7 +79,6 @@ func TestCustodians_UnderTheNextPolicyAGenerationOfThePolicyBeforeIsReleasedByWh
 	two.c.stop = revocation.List{Serial: 2, StopAll: true, Reason: "an intrusion is being looked into"}
 	x.replaced(r1, []*replacer{one, two, in1}, gen0.KeyID, gen1.KeyID)
 	tend(t, one.keeper, two.keeper, in1.keeper)
-	x.inForceAt(r1)
 	two.c.stop = revocation.List{Serial: 3}
 	set := []*replacer{one, two, in1}
 	made, err := two.keeper.Redealt(gen1.KeyID)

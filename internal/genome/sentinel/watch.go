@@ -352,6 +352,7 @@ func (s *Sentinel) tick() (Result, bool, error) {
 	}
 	s.maybeSeal()
 	s.maybeReseal()
+	s.maybeResealForTheSet()
 	if s.stopped != nil {
 		// No heartbeat after it: to whoever counts them the sentinel is
 		// silent from its last word, as one that does not start is.

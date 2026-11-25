@@ -1349,7 +1349,30 @@ published work this record names where it uses it.
    hold the dealing to: it records nothing of it, says so once, and
    holds it to that set once it knows it. The sentinel can know a set
    before a member does: it moves to the set a re-dealing left once as
-   many members as the threshold say the re-dealing stands for them. So
+   many members as the threshold say the re-dealing stands for them. And
+   it seals the state anew for that set, though the state has not
+   changed: a generation dealt to the set before may be held, once the
+   set changed, by fewer machines of one sharing than the threshold — one
+   still being dealt anew when a dealer of it was lost leaves each of its
+   sharings with too few, and no re-dealing can deal it anew from any —,
+   and the state it holds would wait for its next change to be dealt to
+   the set in force. Sealed anew, the newest state is the set's own, the
+   machine that came in among its holders. It seals it once the set has
+   been asked once since the machine came in, answered or not — as a
+   sentinel started again asks its custodians before it seals —, so that
+   the share of a machine that answers goes to the key its word offers
+   and not to its escrow key in the policy; a state that changed is
+   sealed when it settles, to the set in force, and nothing is sealed
+   anew for it. Under the operator's next policy a record of the policy
+   before names a set of that policy (decision 4): when the next policy's
+   set has other machines in its places than the newest record names, the
+   sentinel seals the state anew for it likewise, after its first asking,
+   and when it has those machines it holds the state already, and nothing
+   is sealed anew. So the newest generation is always dealt to the
+   machines of the set in force, in their places, and under the policy
+   it was dealt under by the re-dealing that set came by. Each seal anew
+   costs one generation of the state as it was, which counts in
+   `retain_generations` as any generation does. So
    does the machine that was replaced, should it still run: the sets
    after it are none it knows. A fault is what a custodian finds against
    the set the record names.

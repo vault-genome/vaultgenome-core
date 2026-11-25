@@ -21,19 +21,24 @@ import (
 // B's first generation; with no person the first machine of the reserve
 // comes into place 1, the generations the two hold — A's two and B's first
 // — are dealt anew, and the keys of their old shares are gone on the
-// replacement. Then the operator signs the next policy: B as the primary, a
-// new standby C. Each machine of the set counts what it keeps by its copy
-// of B's outbox, which begins at B's first generation: of a key neither
-// that copy, nor the machine's log, nor its own copy of A's chain says
-// anything of — the key custodians 2 and 3 offered A's sentinel last, which
-// it never dealt to — the last generation it may open is the one before
-// the copy begins. While C holds B's first generation whole, each
-// machine destroys the share it keeps of generation 0 and keeps that of
-// generation 1, and every such key: the policy keeps the generation the
-// standby holds and the one before it. Once B has sealed under the next
-// policy and C holds that generation whole, the share of generation 1 goes
-// too, and with it every such key — custodians 2 and 3 have one at least —,
-// each on C's word.
+// replacement; B's sentinel seals the state anew for the set the
+// replacement left, as generation 3 (decision 8). Then the operator signs
+// the next policy: B as the primary, a new standby C — the set the
+// replacement left as its custodians, which hold that generation already,
+// so that nothing is sealed anew under it. Each machine of the set counts
+// what it keeps by its copy of B's outbox, which begins at B's first
+// generation: of a key neither that copy, nor the machine's log, nor its
+// own copy of A's chain says anything of — the key custodians 2 and 3
+// offered A's sentinel last, which it never dealt to — the last
+// generation it may open is the one before the copy begins. The policy
+// keeps the generation the standby holds whole and the one before it:
+// once C holds generation 3 whole, each machine destroys the shares it
+// keeps of A's generations 0 and 1, and every such key — custodians 2
+// and 3 have one at least —, each on C's word of generation 3 (the share
+// of generation 0 on its word of B's first, should C have said that it
+// held that one whole before). Once B has sealed under the next policy and
+// C holds that generation whole, the share of B's first generation goes
+// too, on that word.
 func TestLiveCustody_UnderTheNextPolicyWhatOpensTheChainBeforeGoesByTheCount(t *testing.T) {
 	r := newCustodyRigWith(t, "5s", custodyRigOptions{goesOn: true, reserve: 1, lostAfter: "20s"})
 	h := r.firstHop(t)
@@ -43,15 +48,16 @@ func TestLiveCustody_UnderTheNextPolicyWhatOpensTheChainBeforeGoesByTheCount(t *
 	}
 	h.madeWhole(t, 1)
 	came := h.set[0]
-	// B's outbox holds its first generation, and that alone: the one after
-	// the generation it restored.
+	// B's outbox holds its first generation — the one after the generation it
+	// restored — and the state of it sealed anew for the set the replacement
+	// left.
 	m, err := filepath.Glob(filepath.Join(h.standby.outbox, "gen-*.seal.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	first, _ := newestIn(t, h.standby.outbox)
-	if len(m) != 1 || first != 2 {
-		t.Fatalf("B's outbox holds %d generations, the newest %d; want generation 2 alone", len(m), first)
+	const first, anew = uint64(2), uint64(3)
+	if newest, _ := newestIn(t, h.standby.outbox); len(m) != 2 || newest != anew {
+		t.Fatalf("B's outbox holds %d generations, the newest %d; want generations %d and %d", len(m), newest, first, anew)
 	}
 	// The replacement is in force for the two that stayed, and the keys of
 	// their old shares of the three generations are gone on it, before the
@@ -73,43 +79,42 @@ func TestLiveCustody_UnderTheNextPolicyWhatOpensTheChainBeforeGoesByTheCount(t *
 
 	h2 := h.next(t, r, 't')
 	for _, c := range h2.set {
-		var out counted
-		waitFor(t, 60*time.Second, fmt.Sprintf("%s to destroy by the count, under policy %d, the share it keeps of generation 0", c.kid, h2.serial), func() bool {
-			out = countedOut(t, c, h2.serial)
-			_, ok := out.shares[0]
-			return ok
-		})
-		if len(out.shares) != 1 || out.shares[0] != first || len(out.keys) != 0 {
-			t.Fatalf("%s destroyed by the count under policy %d, while the standby holds generation %d whole: the shares of generations %v, keys %v; want the share of generation 0 alone, on that word",
-				c.kid, h2.serial, first, out.shares, out.keys)
-		}
-	}
-
-	g := h2.sealed(t, "lora weights, trained by B under the next policy")
-	for _, c := range h2.set {
 		atLeast := 1
 		if c == came {
 			atLeast = 0 // it came in after A's chain was dealt: no word of its went to A's sentinel
 		}
 		var out counted
-		waitFor(t, 60*time.Second, fmt.Sprintf("%s to destroy by the count, under policy %d, what opens generation 1", c.kid, h2.serial), func() bool {
+		waitFor(t, 60*time.Second, fmt.Sprintf("%s to destroy by the count, under policy %d, what opens A's generations", c.kid, h2.serial), func() bool {
 			out = countedOut(t, c, h2.serial)
 			_, ok := out.shares[1]
 			return ok && len(out.keys) >= atLeast
 		})
-		if len(out.shares) != 2 || out.shares[0] != first || out.shares[1] != g {
-			t.Fatalf("%s destroyed by the count under policy %d the shares of generations %v, want 0 on the standby's word of generation %d and 1 on that of %d", c.kid, h2.serial, out.shares, first, g)
+		if len(out.shares) != 2 || out.shares[1] != anew || (out.shares[0] != first && out.shares[0] != anew) {
+			t.Fatalf("%s destroyed by the count under policy %d the shares of generations %v, want 0 and 1, that of 1 on the standby's word of generation %d", c.kid, h2.serial, out.shares, anew)
 		}
 		took := keysOfShares(t, c)
 		for tag, k := range out.keys {
-			if len(k.generations) != 0 || k.standby != g {
-				t.Fatalf("%s destroyed by the count under policy %d key %s, known to open %v, on the standby's word of generation %d; want a key known to open none, on that of %d", c.kid, h2.serial, tag, k.generations, k.standby, g)
+			if len(k.generations) != 0 || k.standby != anew {
+				t.Fatalf("%s destroyed by the count under policy %d key %s, known to open %v, on the standby's word of generation %d; want a key known to open none, on that of %d", c.kid, h2.serial, tag, k.generations, k.standby, anew)
 			}
 			for gen, used := range took {
 				if used == tag {
 					t.Fatalf("%s destroyed by the count under policy %d key %s, which its log has its share of generation %d dealt to", c.kid, h2.serial, tag, gen)
 				}
 			}
+		}
+	}
+
+	g := h2.sealed(t, "lora weights, trained by B under the next policy")
+	for _, c := range h2.set {
+		var out counted
+		waitFor(t, 60*time.Second, fmt.Sprintf("%s to destroy by the count, under policy %d, the share it keeps of generation %d", c.kid, h2.serial, first), func() bool {
+			out = countedOut(t, c, h2.serial)
+			_, ok := out.shares[first]
+			return ok
+		})
+		if len(out.shares) != 3 || out.shares[first] != g {
+			t.Fatalf("%s destroyed by the count under policy %d the shares of generations %v, want that of %d on the standby's word of generation %d", c.kid, h2.serial, out.shares, first, g)
 		}
 	}
 }

@@ -334,18 +334,48 @@ func followed(t *testing.T, f *failoverFixture, outbox string, r statement.Redea
 }
 
 // sealedTo has the sentinel seal generation g of what is written, and holds
-// it to the set a re-dealing left: the record names that set, every machine
-// of it holds the generation by the sentinel's sharing, and still does
-// seconds on, while the rounds go on.
+// it to the set a re-dealing left (stays).
 func sealedTo(t *testing.T, f *failoverFixture, state, outbox string, g uint64, weights string, r statement.Redealing, addrs []string) sentinel.SealRecord {
 	t.Helper()
 	require.NoError(t, os.WriteFile(filepath.Join(state, "adapter.safetensors"), []byte(weights), 0o644))
+	rec := recordAt(t, f, outbox, g)
+	if g > 0 {
+		require.NotEqual(t, recordAt(t, f, outbox, g-1).PayloadSHA256, rec.PayloadSHA256, "generation %d is the state of generation %d, not what was written", g, g-1)
+	}
+	stays(t, rec, r, addrs)
+	return rec
+}
+
+// sealedAnewTo waits for the sentinel to seal the state of generation was
+// anew, as generation g, for the set a re-dealing left — as it does once it
+// deals to that set with the state unchanged (ADR 0042, decision 8) —, and
+// holds it to that set (stays).
+func sealedAnewTo(t *testing.T, f *failoverFixture, outbox string, g uint64, was sentinel.SealRecord, r statement.Redealing, addrs []string) sentinel.SealRecord {
+	t.Helper()
+	rec := recordAt(t, f, outbox, g)
+	require.Equal(t, was.PayloadSHA256, rec.PayloadSHA256, "generation %d, the first dealt to the set the re-dealing left, is not the state of generation %d sealed anew", g, was.Generation)
+	stays(t, rec, r, addrs)
+	return rec
+}
+
+// recordAt waits for the sentinel's record of generation g.
+func recordAt(t *testing.T, f *failoverFixture, outbox string, g uint64) sentinel.SealRecord {
+	t.Helper()
 	var rec sentinel.SealRecord
 	require.Eventually(t, func() bool {
 		var err error
 		rec, _, err = sentinel.ReadRecord(outbox, g, f.sentinel.Public())
 		return err == nil
 	}, 60*time.Second, 50*time.Millisecond, "the sentinel never sealed generation %d", g)
+	return rec
+}
+
+// stays holds a generation to the set a re-dealing left: its record names
+// that set, every machine of it holds the generation by the sentinel's
+// sharing, and still does seconds on, while the rounds go on.
+func stays(t *testing.T, rec sentinel.SealRecord, r statement.Redealing, addrs []string) {
+	t.Helper()
+	g := rec.Generation
 	require.NotNil(t, rec.Custody)
 	require.Equal(t, r.ID(), rec.Custody.InForce, "the sentinel dealt generation %d to another set than the one the re-dealing left", g)
 	heldAt(t, addrs, rec, fmt.Sprintf("a machine of the set the re-dealing left never held generation %d by the sentinel's sharing", g))
@@ -356,7 +386,6 @@ func sealedTo(t *testing.T, f *failoverFixture, state, outbox string, g uint64, 
 			require.Equal(t, rec.Custody.Commitments.ID(), holds(w, g), "the custodian at %s holds generation %d by another sharing than the sentinel dealt: a re-dealing dealt it anew", addr, g)
 		}
 	}
-	return rec
 }
 
 // lineageAt holds the lineage the machine at each address gives to the
@@ -509,12 +538,14 @@ func TestFailoverCmd_TheHostsReplaceALostCustodianByThemselves(t *testing.T) {
 	// The sentinel learns the set from a custodian's word, takes the lineage,
 	// and says in its heartbeat that it deals to the set the replacement
 	// left. (A generation sealed before that goes to the set as it was, and
-	// the replacement deals it anew: the protocol has that too.) The next
-	// generation goes to that set: the machine that came in, in place 3,
-	// holds it by the sentinel's sharing as the two that stay do, and so it
-	// stays while the rounds of the replacement go on.
+	// the replacement deals it anew: the protocol has that too.) It seals the
+	// state anew for that set, and the next generation goes there too: the
+	// machine that came in, in place 3, holds each by the sentinel's sharing
+	// as the two that stay do, and so it stays while the rounds of the
+	// replacement go on.
 	followed(t, fs[0], outbox, r)
-	sealedTo(t, fs[0], state, outbox, 1, "weights v2", r, set)
+	sealedAnewTo(t, fs[0], outbox, 1, gen0, r, set)
+	sealedTo(t, fs[0], state, outbox, 2, "weights v2", r, set)
 
 	// The custodians hear the set in force: the machine that came in asks
 	// the two that stay whether they are there, and they ask it.
@@ -755,16 +786,18 @@ func TestFailoverCmd_AMachineOfTheReserveBeforeItComesIn(t *testing.T) {
 // `sagvd failover` hosts — three custodians and two machines of the
 // reserve — and the primary's sentinel. Custodian 3 is lost and replaced by
 // the first machine of the reserve; the sentinel comes to deal to that set,
-// and deals it generation 1. Then custodian 1 is lost: custodian 2 and the
-// machine that came in — the two of the set in force that remain — hold it
-// lost, decide with each other that it is, and open its replacement by the
-// second machine of the reserve, to place 1. That machine is asked for a
-// key before it was shown how its set came to be: it asks the custodian
-// whose question it was for the lineage, holds it to the policy, and comes
-// in. The replacement stands for the three, generations 0 and 1 in force
-// in the sharings it made; each gives the lineage of the two replacements;
-// the sentinel comes to deal to the set the second left, and generation 2
-// goes there and stays by the sentinel's sharing. Then the primary is lost
+// seals the state anew for it as generation 1, and deals it generation 2.
+// Then custodian 1 is lost: custodian 2 and the machine that came in — the
+// two of the set in force that remain — hold it lost, decide with each
+// other that it is, and open its replacement by the second machine of the
+// reserve, to place 1. That machine is asked for a key before it was shown
+// how its set came to be: it asks the custodian whose question it was for
+// the lineage, holds it to the policy, and comes in. The replacement
+// stands for the three, generations 1 and 2 — those in count — in force in
+// the sharings it made; each gives the lineage of the two replacements;
+// the sentinel comes to deal to the set the second left, seals the state
+// anew for it as generation 3, and generation 4 goes there; each stays by
+// the sentinel's sharing. Then the primary is lost
 // to an intruder: the three of the set in force each decide by themselves
 // and come to the standby — the machines that came in as custodians in the
 // places they took — and each carries in its handshake, under its own key,
@@ -806,15 +839,18 @@ func TestFailoverCmd_TheHostsReplaceASecondLostCustodian(t *testing.T) {
 	heldAt(t, addrs[:3], gen0, "the three custodians never held generation 0")
 
 	// Custodian 3 is lost, and the first machine of the reserve comes into
-	// place 3; the sentinel follows, and deals generation 1 to that set.
+	// place 3; the sentinel follows, seals the state anew for that set, as
+	// generation 1, and deals generation 2 to it.
 	stops[2]()
 	r1, err := pol.Replacement(pol.Set(), 3, 1)
 	require.NoError(t, err)
 	first := []string{addrs[0], addrs[1], addrs[3]}
-	sharings := replacedAt(t, first, r1, map[uint64]string{0: gen0.Custody.Commitments.ID()})
+	replacedAt(t, first, r1, map[uint64]string{0: gen0.Custody.Commitments.ID()})
 	followed(t, fs[0], outbox, r1)
-	gen1 := sealedTo(t, fs[0], state, outbox, 1, "weights v2", r1, first)
-	sharings[1] = gen1.Custody.Commitments.ID()
+	gen1 := sealedAnewTo(t, fs[0], outbox, 1, gen0, r1, first)
+	gen2 := sealedTo(t, fs[0], state, outbox, 2, "weights v2", r1, first)
+	// The generations in count when the next replacement opens.
+	sharings := map[uint64]string{1: gen1.Custody.Commitments.ID(), 2: gen2.Custody.Commitments.ID()}
 
 	// Custodian 1 is lost: custodian 2 and the machine that came in decide
 	// that it is, and the second machine of the reserve comes into place 1.
@@ -825,7 +861,8 @@ func TestFailoverCmd_TheHostsReplaceASecondLostCustodian(t *testing.T) {
 	replacedAt(t, second, r2, sharings)
 	lineageAt(t, second, r1, r2)
 	followed(t, fs[0], outbox, r2)
-	sealedTo(t, fs[0], state, outbox, 2, "weights v3", r2, second)
+	sealedAnewTo(t, fs[0], outbox, 3, gen2, r2, second)
+	sealedTo(t, fs[0], state, outbox, 4, "weights v3", r2, second)
 
 	// The primary is lost to an intruder. Each of the three of the set in
 	// force — custodian 2, and the first and second machines of the reserve

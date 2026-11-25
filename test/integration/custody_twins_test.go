@@ -58,7 +58,8 @@ func replacedOf(t *testing.T, c *custodianHost) []string {
 // anew, and each of the three machines puts all three in force, each of its
 // chain; each of the two that stayed destroys the keys of its old shares of
 // all three. The standby's sentinel deals to the set the replacement left,
-// and its next generation is held by all three. Every log verifies.
+// seals the state anew for it, and its next generation goes there too:
+// each is held by all three. Every log verifies.
 func TestLiveCustody_AfterAFailoverToAnOlderGenerationTheSetIsMadeWholeAgain(t *testing.T) {
 	r := newCustodyRigWith(t, "5s", custodyRigOptions{goesOn: true, reserve: 1, lostAfter: "20s", quarantine: "10s"})
 	own := r.goesOn
@@ -238,35 +239,9 @@ func TestLiveCustody_AfterAFailoverToAnOlderGenerationTheSetIsMadeWholeAgain(t *
 		})
 	}
 
-	// The standby's sentinel deals to the set the replacement left, and its
-	// next generation is held by all three.
-	waitFor(t, 60*time.Second, "the standby's sentinel to deal to the set the replacement left", func() bool {
-		h, ok := heartbeatIn(t, own.outbox)
-		return ok && h.Custody != nil && h.Custody.InForce == inForce
-	})
-	before, _ := newestIn(t, own.outbox)
-	tree := filepath.Join(r.restored, first[0].Genome.KeyID, "adapter", "adapter_model.safetensors")
-	if err := os.WriteFile(tree, []byte("lora weights, epoch 4, trained on the standby"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	var g uint64
-	waitFor(t, 30*time.Second, "the standby's sentinel to seal a generation after the replacement", func() bool {
-		var ok bool
-		g, ok = newestIn(t, own.outbox)
-		return ok && g > before
-	})
-	waitFor(t, 60*time.Second, fmt.Sprintf("the three to hold generation %d by the standby's sentinel's sharing", g), func() bool {
-		dealt := ""
-		for _, c := range set {
-			w, ok := wordOf(c)
-			s := w.heldBy(g)
-			if !ok || s == "" || (dealt != "" && s != dealt) {
-				return false
-			}
-			dealt = s
-		}
-		return true
-	})
+	// The standby's sentinel deals to the set the replacement left and seals
+	// the state anew for it, and its next generation goes there too.
+	dealtToTheSetAfterTheReplacement(t, own.outbox, filepath.Join(r.restored, first[0].Genome.KeyID, "adapter", "adapter_model.safetensors"), inForce, set)
 
 	for _, p := range []*proc{procs[1], procs[2], spareRun} {
 		if _, killed := p.stop(); killed {

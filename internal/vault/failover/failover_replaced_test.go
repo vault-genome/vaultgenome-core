@@ -116,14 +116,14 @@ func (x *replacingRig) restoredBy(reports []Report, errs []error, rec sentinel.S
 
 // The plan's step 11 to its end: a failover after a replacement. Custodian
 // three is lost, and the first machine of the reserve takes its place by
-// the machines' own rounds; the sentinel deals the next generation to the
-// set they left. Then the primary is lost to an intruder, and custodian one
-// with it. Custodian two and the machine that came in each decide by
-// themselves and release their shares — the machine that came in, in the
-// place it took —; the standby, which hears the set the lineage in its copy
-// of the outbox shows, assembles the key from the two, restores the
-// generation and gates it; each confirms its own release. Nothing is a
-// fault, and no machine of the set held the key.
+// the machines' own rounds; the sentinel seals the state anew for the set
+// they left and deals the next generation to it. Then the primary is lost
+// to an intruder, and custodian one with it. Custodian two and the machine
+// that came in each decide by themselves and release their shares — the
+// machine that came in, in the place it took —; the standby, which hears
+// the set the lineage in its copy of the outbox shows, assembles the key
+// from the two, restores the generation and gates it; each confirms its
+// own release. Nothing is a fault, and no machine of the set held the key.
 func TestCustodians_FailOverAfterAReplacement(t *testing.T) {
 	x := newReplacingRig(t, 1)
 	x.lineages = lineagesAt(x.carrier)
@@ -142,18 +142,19 @@ func TestCustodians_FailOverAfterAReplacement(t *testing.T) {
 	tend(t, one.keeper, two.keeper, in1.keeper)
 	x.inForceAt(r1)
 	set := []*replacer{one, two, in1}
-	gen1 := x.next([]*Keeper{one.keeper, two.keeper, in1.keeper}, 2, "weights v2")
-	x.dealtTo(gen1, set)
-	if gen1.Custody.InForce != r1.ID() {
-		t.Fatalf("generation %d's record names the set by %q", gen1.Generation, gen1.Custody.InForce)
+	x.dealtTo(x.sealedAnewFor(r1), set)
+	gen2 := x.next([]*Keeper{one.keeper, two.keeper, in1.keeper}, 3, "weights v2")
+	x.dealtTo(gen2, set)
+	if gen2.Custody.InForce != r1.ID() {
+		t.Fatalf("generation %d's record names the set by %q", gen2.Generation, gen2.Custody.InForce)
 	}
 	// Of a generation the sentinel dealt to the set, no re-dealing made the
 	// machine that came in anything.
-	if made, err := in1.keeper.Redealt(gen1.KeyID); err != nil || len(made.Shares) != 0 || made.Unopened != nil {
-		t.Fatalf("what re-dealings made the machine that came in of generation %d: %+v, %v", gen1.Generation, made, err)
+	if made, err := in1.keeper.Redealt(gen2.KeyID); err != nil || len(made.Shares) != 0 || made.Unopened != nil {
+		t.Fatalf("what re-dealings made the machine that came in of generation %d: %+v, %v", gen2.Generation, made, err)
 	}
 
-	x.compromise(results, gen1)
+	x.compromise(results, gen2)
 
 	// Under a policy that names no reserve, a custodian knows no set but the
 	// policy's own: the record of a set a replacement left is none it can
@@ -171,13 +172,13 @@ func TestCustodians_FailOverAfterAReplacement(t *testing.T) {
 	if tr == nil {
 		t.Fatal("no trigger under the policy that names no reserve")
 	}
-	if _, err := lone.vouchKey(context.Background(), *tr, ids.KeyID(gen1.KeyID)); err == nil || finding(err) || !strings.Contains(err.Error(), "which this machine does not know yet") {
+	if _, err := lone.vouchKey(context.Background(), *tr, ids.KeyID(gen2.KeyID)); err == nil || finding(err) || !strings.Contains(err.Error(), "which this machine does not know yet") {
 		t.Fatalf("the record of a set a replacement left, under a policy that names no reserve: %v", err)
 	}
 
 	reports, errs := x.failOver(two, in1)
-	x.restoredBy(reports, errs, gen1, gen1.Custody.Commitments.ID(), two, in1)
-	if got := x.restored(gen1.KeyID); got != "weights v2" {
+	x.restoredBy(reports, errs, gen2, gen2.Custody.Commitments.ID(), two, in1)
+	if got := x.restored(gen2.KeyID); got != "weights v2" {
 		t.Fatalf("the standby restored %q", got)
 	}
 }
@@ -207,11 +208,12 @@ func TestCustodians_FailOverAfterAReplacementTheStandbysCopyDoesNotShow(t *testi
 	x.replaced(r1, []*replacer{one, two, in1}, gen0.KeyID)
 	tend(t, one.keeper, two.keeper, in1.keeper)
 	x.inForceAt(r1)
-	gen1 := x.next([]*Keeper{one.keeper, two.keeper, in1.keeper}, 2, "weights v2")
-	x.dealtTo(gen1, []*replacer{one, two, in1})
-	x.compromise(results, gen1)
+	x.dealtTo(x.sealedAnewFor(r1), []*replacer{one, two, in1})
+	gen2 := x.next([]*Keeper{one.keeper, two.keeper, in1.keeper}, 3, "weights v2")
+	x.dealtTo(gen2, []*replacer{one, two, in1})
+	x.compromise(results, gen2)
 
-	// The copy the standby reads holds the record of generation 1, and not
+	// The copy the standby reads holds the record of generation 2, and not
 	// the lineage of the set it was dealt to.
 	must(t, os.Remove(filepath.Join(x.outbox, sentinel.LineageFile(x.pol.Serial))))
 	if view, _ := x.receiver.CustodyView(); view.InForce != "" || len(view.Custodians) != 3 || view.Custodians[2].SigningKeyID != string(three.c.kid) {
@@ -219,8 +221,8 @@ func TestCustodians_FailOverAfterAReplacementTheStandbysCopyDoesNotShow(t *testi
 	}
 
 	reports, errs := x.failOver(two, in1)
-	x.restoredBy(reports, errs, gen1, gen1.Custody.Commitments.ID(), two, in1)
-	if got := x.restored(gen1.KeyID); got != "weights v2" {
+	x.restoredBy(reports, errs, gen2, gen2.Custody.Commitments.ID(), two, in1)
+	if got := x.restored(gen2.KeyID); got != "weights v2" {
 		t.Fatalf("the standby restored %q", got)
 	}
 	view, _ := x.receiver.CustodyView()
@@ -238,19 +240,20 @@ func TestCustodians_FailOverAfterAReplacementTheStandbysCopyDoesNotShow(t *testi
 
 // A generation dealt to the policy's set before a replacement is held after
 // it by the re-dealing. The primary is lost right after custodian three was
-// replaced, and custodian one with it: the last generation is one the
-// sentinel dealt to the set as it was. The machine that came in has no
-// share of that record — the share of its place went to the machine it
-// replaced — and holds the generation by the re-dealing; custodian two
-// holds it by the new sharing too. Each releases its share of the new
-// sharing, and the standby assembles the key from those: the share of the
-// custodian that was lost, which the old sharing would want, is not needed.
+// replaced, and custodian one with it, before the sentinel learned the set
+// the replacement left — once it deals to that set it seals the state anew
+// for it (ADR 0042, decision 8) —: the last generation is one the sentinel
+// dealt to the set as it was. The machine that came in has no share of that
+// record — the share of its place went to the machine it replaced — and
+// holds the generation by the re-dealing; custodian two holds it by the new
+// sharing too. Each releases its share of the new sharing, and the standby
+// assembles the key from those: the share of the custodian that was lost,
+// which the old sharing would want, is not needed.
 //
 // Custodian two's keeper last read its log before the replacement: what the
 // failover holds the generation to is what the log says when it asks.
 func TestCustodians_FailOverToAGenerationAReplacementDealtAnew(t *testing.T) {
 	x := newReplacingRig(t, 1)
-	x.lineages = lineagesAt(x.carrier)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
 	ks := []*Keeper{one.keeper, two.keeper, three.keeper}
 	tend(t, ks...)
@@ -265,7 +268,6 @@ func TestCustodians_FailOverToAGenerationAReplacementDealtAnew(t *testing.T) {
 	in1 := x.wire(x.reserve[0], 3, nil)
 	x.replaced(r1, []*replacer{one, two, in1}, gen0.KeyID)
 	tend(t, one.keeper, two.keeper, in1.keeper)
-	x.inForceAt(r1)
 	_, anew, err := two.keeper.Share(gen0.KeyID)
 	must(t, err)
 	if anew.ID() == gen0.Custody.Commitments.ID() {

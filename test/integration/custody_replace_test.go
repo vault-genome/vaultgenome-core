@@ -301,6 +301,25 @@ func recordInForce(t *testing.T, outbox string, generation uint64) string {
 	return rec.Custody.InForce
 }
 
+// sealedAnewIn waits for a sentinel that came to deal to the set a
+// re-dealing left to seal the state anew for it, as it does with the state
+// unchanged (ADR 0042, decision 8): the newest record in its outbox is
+// dealt to that set, of the state of the one before. It returns that
+// generation.
+func sealedAnewIn(t *testing.T, outbox, inForce string) uint64 {
+	t.Helper()
+	var g uint64
+	waitFor(t, 30*time.Second, "the state sealed anew for the set the re-dealing left", func() bool {
+		var ok bool
+		g, ok = newestIn(t, outbox)
+		return ok && g > 0 && recordInForce(t, outbox, g) == inForce
+	})
+	if now, was := payloadOf(t, outbox, g), payloadOf(t, outbox, g-1); now != was {
+		t.Fatalf("generation %d, the first dealt to the set the re-dealing left, is not the state of generation %d sealed anew", g, g-1)
+	}
+	return g
+}
+
 // startMachine starts `sagvd failover` on a machine of the policy — a
 // custodian or a machine of its reserve — as failover does on a
 // custodian: with the standby's own outbox when the standby goes on by
@@ -327,15 +346,16 @@ func (r *custodyRig) startMachine(t *testing.T, c *custodianHost, report string)
 // and the keys the sentinel dealt custodians 2 and 3 their shares of it to
 // are destroyed. Each of the three logs the replacement from the policy's
 // set to the set it left, and gives that lineage. The sentinel deals to
-// that set, and keeps the lineage beside its records. Generation 1 goes to
-// it: the machine that came in holds its share as the two that stayed do,
-// by the sentinel's sharing, and goes on holding it so. With generation 2
-// the machines of that set ask the standby which generation it holds
-// whole, as a custodian does before it destroys a key; the standby, which
-// follows the lineage its copy of the outbox keeps whenever a custodian
-// comes to it, hears that set. On the logs, which all verify: the two that
-// stayed held custodian 1 lost on its silence and ended that as replaced;
-// the machine that came in held nobody lost.
+// that set, keeps the lineage beside its records, and seals the state anew
+// for it: generation 1, the state of generation 0, goes to it — the machine
+// that came in holds its share as the two that stayed do, by the
+// sentinel's sharing, and goes on holding it so. With generation 2, of a
+// state changed, the machines of that set ask the standby which generation
+// it holds whole, as a custodian does before it destroys a key; the
+// standby, which follows the lineage its copy of the outbox keeps whenever
+// a custodian comes to it, hears that set. On the logs, which all verify:
+// the two that stayed held custodian 1 lost on its silence and ended that
+// as replaced; the machine that came in held nobody lost.
 func TestLiveCustody_ALostCustodianIsReplacedByTheOthers(t *testing.T) {
 	r := newCustodyRigWith(t, "300s", custodyRigOptions{reserve: 1, lostAfter: "20s"})
 	dir := t.TempDir()
@@ -443,14 +463,11 @@ func TestLiveCustody_ALostCustodianIsReplacedByTheOthers(t *testing.T) {
 		t.Fatalf("the lineage beside the sentinel's records: %v", err)
 	}
 
-	// Generation 1 goes to that set, by the sentinel's sharing, and is held
-	// so by each of the three while their rounds go on.
-	if err := os.WriteFile(filepath.Join(r.state, "adapter", "adapter_model.safetensors"), []byte("lora weights, epoch 2"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, 20*time.Second, "generation 1", func() bool { return r.records(t) >= 2 })
-	if got := recordInForce(t, r.outbox, 1); got != inForce {
-		t.Fatalf("generation 1's record names the set of %q, want %q", got, inForce)
+	// The state is sealed anew for that set: generation 1 goes to it, by the
+	// sentinel's sharing, and is held so by each of the three while their
+	// rounds go on.
+	if g := sealedAnewIn(t, r.outbox, inForce); g != 1 {
+		t.Fatalf("the state was sealed anew for the set the replacement left as generation %d, want 1", g)
 	}
 	var dealt1 string
 	held1 := func() bool {
@@ -484,10 +501,11 @@ func TestLiveCustody_ALostCustodianIsReplacedByTheOthers(t *testing.T) {
 		t.Fatalf("%d words were read in four seconds of the three's rounds, too few to say how they hold generation 1", reads)
 	}
 
-	// Generation 2: the machines of the set ask the standby which generation
-	// it holds whole, and the standby, following the lineage its copy of the
-	// outbox keeps, hears the set the replacement left.
-	if err := os.WriteFile(filepath.Join(r.state, "adapter", "adapter_model.safetensors"), []byte("lora weights, epoch 3"), 0o644); err != nil {
+	// Generation 2, of a state changed: the machines of the set ask the
+	// standby which generation it holds whole, and the standby, following the
+	// lineage its copy of the outbox keeps, hears the set the replacement
+	// left.
+	if err := os.WriteFile(filepath.Join(r.state, "adapter", "adapter_model.safetensors"), []byte("lora weights, epoch 2"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, 20*time.Second, "generation 2", func() bool { return r.records(t) >= 3 })
@@ -568,10 +586,11 @@ func newestIn(t *testing.T, outbox string) (uint64, bool) {
 // by all three, with the primary's generations the two that stayed keep.
 // Each of the two destroys the keys of its old shares of all three
 // generations: the lost machine's share of them opens nothing with another.
-// The standby's sentinel deals to the set the replacement
-// left, and its next generation is held by all three, the machine that
-// came in among them. Every log verifies; the two that stayed held
-// custodian 1 lost and ended that as replaced; each host stops on SIGTERM.
+// The standby's sentinel deals to the set the replacement left, seals the
+// state anew for it, and its next generation goes there too: each is held
+// by all three, the machine that came in among them. Every log verifies;
+// the two that stayed held custodian 1 lost and ended that as replaced;
+// each host stops on SIGTERM.
 func TestLiveCustody_AfterTheFailoverTheSetIsMadeWholeAgain(t *testing.T) {
 	madeWholeAfterTheFailover(t, false)
 }
@@ -818,39 +837,9 @@ func madeWholeAfterTheFailover(t *testing.T, again bool) {
 		})
 	}
 
-	// The standby's sentinel deals to the set the replacement left, and its
-	// next generation is held by all three, the machine that came in among
-	// them.
-	waitFor(t, 60*time.Second, "the standby's sentinel to deal to the set the replacement left", func() bool {
-		h, ok := heartbeatIn(t, own.outbox)
-		return ok && h.Custody != nil && h.Custody.InForce == inForce
-	})
-	before, _ := newestIn(t, own.outbox)
-	tree := filepath.Join(r.restored, first[0].Genome.KeyID, "adapter", "adapter_model.safetensors")
-	if err := os.WriteFile(tree, []byte("lora weights, epoch 4, trained on the standby"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	var g uint64
-	waitFor(t, 30*time.Second, "the standby's sentinel to seal a generation after the replacement", func() bool {
-		var ok bool
-		g, ok = newestIn(t, own.outbox)
-		return ok && g > before
-	})
-	if got := recordInForce(t, own.outbox, g); got != inForce {
-		t.Fatalf("generation %d's record names the set of %q, want %q", g, got, inForce)
-	}
-	waitFor(t, 60*time.Second, fmt.Sprintf("the three to hold generation %d by the standby's sentinel's sharing", g), func() bool {
-		dealt := ""
-		for _, c := range set {
-			w, ok := wordOf(c)
-			s := w.heldBy(g)
-			if !ok || s == "" || (dealt != "" && s != dealt) {
-				return false
-			}
-			dealt = s
-		}
-		return true
-	})
+	// The standby's sentinel deals to the set the replacement left and seals
+	// the state anew for it, and its next generation goes there too.
+	dealtToTheSetAfterTheReplacement(t, own.outbox, filepath.Join(r.restored, first[0].Genome.KeyID, "adapter", "adapter_model.safetensors"), inForce, set)
 
 	// The hosts stop on SIGTERM, and their logs say what each held of the
 	// others; every log verifies.
@@ -879,6 +868,53 @@ func madeWholeAfterTheFailover(t *testing.T, again bool) {
 			t.Fatalf("%s's audit log does not verify", c.kid)
 		}
 	}
+}
+
+// dealtToTheSetAfterTheReplacement holds the standby's sentinel, once a
+// replacement stood, to the set it left: the sentinel comes to deal to
+// that set and seals the state anew for it (ADR 0042, decision 8), and its
+// next generation, of what training writes to tree, goes there too — each
+// held by every machine of the set, the machine that came in among them,
+// by the standby's sentinel's sharing.
+func dealtToTheSetAfterTheReplacement(t *testing.T, outbox, tree, inForce string, set []*custodianHost) {
+	t.Helper()
+	waitFor(t, 60*time.Second, "the standby's sentinel to deal to the set the replacement left", func() bool {
+		h, ok := heartbeatIn(t, outbox)
+		return ok && h.Custody != nil && h.Custody.InForce == inForce
+	})
+	held := func(g uint64) {
+		t.Helper()
+		waitFor(t, 60*time.Second, fmt.Sprintf("the three to hold generation %d by the standby's sentinel's sharing", g), func() bool {
+			dealt := ""
+			for _, c := range set {
+				w, ok := wordOf(c)
+				s := w.heldBy(g)
+				if !ok || s == "" || (dealt != "" && s != dealt) {
+					return false
+				}
+				dealt = s
+			}
+			return true
+		})
+	}
+	anew := sealedAnewIn(t, outbox, inForce)
+	held(anew)
+	if err := os.WriteFile(tree, []byte("lora weights, epoch 4, trained on the standby"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var g uint64
+	waitFor(t, 30*time.Second, "the standby's sentinel to seal what training wrote after the replacement", func() bool {
+		var ok bool
+		g, ok = newestIn(t, outbox)
+		return ok && g > anew
+	})
+	if got := recordInForce(t, outbox, g); got != inForce {
+		t.Fatalf("generation %d's record names the set of %q, want %q", g, got, inForce)
+	}
+	if payloadOf(t, outbox, g) == payloadOf(t, outbox, anew) {
+		t.Fatalf("generation %d is the state of generation %d, not what training wrote", g, anew)
+	}
+	held(g)
 }
 
 // followedBy is whom a machine's log says it followed the others by: the
@@ -911,12 +947,13 @@ func followedBy(t *testing.T, c *custodianHost) []seat {
 // A second loss after a replacement, under the same policy (stage 1, step
 // 12: the replacement, and a second loss after it). Custodian 1 is lost
 // while the primary lives, and the first machine of the reserve comes into
-// place 1; generation 1 is dealt to the set that left. Then the primary and
-// custodian 2 are lost at once. The machine that came in and custodian 3
-// each decide on the primary's silence and release their shares of
-// generation 1; the standby restores it, EXACT, and goes on by itself, its
-// own sentinel dealing to the set in force; and each of the two records the
-// chain the standby continues, held to that set and not to the policy's.
+// place 1; the sentinel seals the state anew for the set that left, as
+// generation 1 (ADR 0042, decision 8). Then the primary and custodian 2 are
+// lost at once. The machine that came in and custodian 3 each decide on the
+// primary's silence and release their shares of generation 1; the standby
+// restores it, EXACT, and goes on by itself, its own sentinel dealing to
+// the set in force; and each of the two records the chain the standby
+// continues, held to that set and not to the policy's.
 // With no person the two hold custodian 2 lost, and the second machine of
 // the reserve comes into place 2: it follows the chain by the words beside
 // the first record's shares — the machine in place 1 of the set that record
@@ -971,13 +1008,10 @@ func TestLiveCustody_AfterAReplacementTheMachineThatCameInReleasesAndTheSetIsMad
 		return ok && h.Custody != nil && h.Custody.InForce == inForce
 	})
 
-	// Generation 1 goes to that set, and the three hold it.
-	if err := os.WriteFile(filepath.Join(r.state, "adapter", "adapter_model.safetensors"), []byte("lora weights, epoch 2"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, 20*time.Second, "generation 1", func() bool { return r.records(t) >= 2 })
-	if got := recordInForce(t, r.outbox, 1); got != inForce {
-		t.Fatalf("generation 1's record names the set of %q, want %q", got, inForce)
+	// The state is sealed anew for that set as generation 1, and the three
+	// hold it.
+	if g := sealedAnewIn(t, r.outbox, inForce); g != 1 {
+		t.Fatalf("the state was sealed anew for the set the replacement left as generation %d, want 1", g)
 	}
 	waitFor(t, 30*time.Second, "the three to hold generation 1", func() bool {
 		dealt := ""

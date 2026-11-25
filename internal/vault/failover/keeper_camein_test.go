@@ -150,7 +150,8 @@ func TestKeeper_OfTheMachineThatCameIn(t *testing.T) {
 	// place three. It is started again with the lineage of that set in its
 	// outbox, held to the policy as the test has it — the re-dealing stood on
 	// records the test wrote, which no lineage carries —, and it names the
-	// re-dealing in every record it makes.
+	// re-dealing in every record it makes. The first is the state sealed
+	// anew for that set (ADR 0042, decision 8): generation 2.
 	stop()
 	<-results
 	members, err := q.pol.InForce(r.To)
@@ -182,7 +183,7 @@ func TestKeeper_OfTheMachineThatCameIn(t *testing.T) {
 		return k
 	}
 	k1, k2 := stayed(1), stayed(2)
-	gen1 := q.next([]*Keeper{k1, k2, nil}, 3, "weights v3")
+	gen1 := q.sealedAnewFor(r)
 	if gen1.Custody.Custodians[2].EscrowKey == escrow.KeyTag(q.custodians[2].escrow.PublicKey()) || gen1.Custody.InForce != r.ID() {
 		t.Fatalf("generation 1 went to the escrow key of the custodian that was replaced, or names the set of %q", gen1.Custody.InForce)
 	}

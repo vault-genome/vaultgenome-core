@@ -2736,6 +2736,30 @@ given release can still open.
 
 ### Fixed
 
+- **The sentinel seals the state anew for the set a re-dealing left, and
+  for a set of other machines the operator's next policy names** (ADR
+  0042, decisions 4 and 8; `internal/genome/sentinel`). When a re-dealing
+  came to stand, the sentinel dealt to the set it left from its next seal
+  on, and sealed nothing until the state changed. A generation dealt to
+  the set before could then be held by fewer machines of one sharing
+  than the threshold: one still being dealt anew in a re-dealing when a
+  dealer of it was lost has, in the next re-dealing, no sharing every
+  dealer holds, and is dealt anew nowhere. Until the state changed, a
+  failover restored the generation before it. Started under the
+  operator's next policy that names another machine in a place, the
+  sentinel likewise left the newest generation with the machines of the
+  policy before, which the custodians do not release it for, until the
+  state changed. Named by a reading (A3-4, 24.11); shown by tests that
+  fail without the change. The sentinel now seals the state anew for the
+  set in force once its newest generation was dealt to another set —
+  under the policy in force, by another re-dealing; under the policy
+  before, to other machines in its places —: after it has asked the set
+  once since a machine came in, answered or not, so that a machine that
+  answers has its share on the key its word offers; once for a set; a
+  state that changed is sealed when it settles, to the set in force. It
+  costs one generation of the state as it was for each replacement, and
+  for each next policy of other machines.
+
 - **A custodian believes a restore failed on the standby's TEE's word
   alone** (ADR 0042, decision 6; `internal/genome/receipt`,
   `internal/bootstrap/restorer`, `internal/vault/kms`). A custodian took

@@ -54,24 +54,27 @@ func TestCustodians_FailOverThatStepsBackAfterAReplacement(t *testing.T) {
 	x.inForceAt(r1)
 	set := []*replacer{one, two, in1}
 	after := []*Keeper{one.keeper, two.keeper, in1.keeper}
-	gen1 := x.next(after, 2, "weights v2")
-	x.dealtTo(gen1, set)
-	// Generation 1 is sealed well before the quarantine; generation 2 within
-	// it.
-	time.Sleep(1500 * time.Millisecond)
-	gen2 := x.next(after, 3, "weights v3")
+	x.dealtTo(x.sealedAnewFor(r1), set)
+	gen2 := x.next(after, 3, "weights v2")
 	x.dealtTo(gen2, set)
-	x.compromise(results, gen2)
+	// Generation 2 is sealed well before the quarantine, and is the first of
+	// its run: it waited for the state to settle after generation 1 was
+	// sealed anew for the set, longer than a segment of the quarantine is
+	// wide. Generation 3 is sealed within the quarantine.
+	time.Sleep(1500 * time.Millisecond)
+	gen3 := x.next(after, 4, "weights v3")
+	x.dealtTo(gen3, set)
+	x.compromise(results, gen3)
 
 	reports, errs := x.failOver(two, in1)
 	for n, m := range []*replacer{two, in1} {
 		must(t, errs[n])
 		rep := reports[n]
-		if rep.Status != StatusRestored || rep.Genome == nil || rep.Genome.KeyID != gen1.KeyID || rep.Custody == nil || rep.Custody.ShareUsed == nil || !*rep.Custody.ShareUsed {
+		if rep.Status != StatusRestored || rep.Genome == nil || rep.Genome.KeyID != gen2.KeyID || rep.Custody == nil || rep.Custody.ShareUsed == nil || !*rep.Custody.ShareUsed {
 			t.Fatalf("%s: %+v, genome %+v, custody %+v", m.c.kid, rep, rep.Genome, rep.Custody)
 		}
 		back := rep.Custody.SteppedBack
-		if len(back) != 1 || back[0].KeyID != gen2.KeyID || back[0].Generation != gen2.Generation || len(back[0].Refusals) != 2 {
+		if len(back) != 1 || back[0].KeyID != gen3.KeyID || back[0].Generation != gen3.Generation || len(back[0].Refusals) != 2 {
 			t.Fatalf("%s: what the standby stepped back from, by the receipt: %+v", m.c.kid, back)
 		}
 		for i, by := range []*replacer{two, in1} {
@@ -80,11 +83,11 @@ func TestCustodians_FailOverThatStepsBackAfterAReplacement(t *testing.T) {
 				t.Fatalf("%s: refusal %d by the receipt: %+v; the machine in place %d of the set in force is %s", m.c.kid, i, f, by.keeper.Index(), by.c.kid)
 			}
 		}
-		if len(rep.Custody.Released) != 1 || string(rep.Custody.Released[0]) != gen1.KeyID {
+		if len(rep.Custody.Released) != 1 || string(rep.Custody.Released[0]) != gen2.KeyID {
 			t.Fatalf("%s released %v", m.c.kid, rep.Custody.Released)
 		}
 	}
-	if got := x.restored(gen1.KeyID); got != "weights v2" {
+	if got := x.restored(gen2.KeyID); got != "weights v2" {
 		t.Fatalf("the standby restored %q", got)
 	}
 }

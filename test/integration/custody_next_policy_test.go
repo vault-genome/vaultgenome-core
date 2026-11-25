@@ -27,17 +27,20 @@ import (
 // once; custodians 2 and 3 give the key to the standby B, which restores it,
 // EXACT, and goes on, its sentinel sealing B's first generation to the
 // policy's set; with no person the first machine of the reserve comes into
-// place 1, and the operator signs the next policy as soon as the replacement
-// stands for the three — before the two that stayed have put its new shares
-// in force, as it comes on these machines. Under the next policy the three
-// hold B's first generation by one sharing, the replacement's; and each of
-// the two that stayed destroys the key of the share B's sentinel dealt it of
-// that generation, on the replacement: the share custodian 1 had of that
-// sharing opens nothing again with either's. So it is of A's two
-// generations: generation 1's key goes on the replacement; generation 0,
-// which the next policy no longer keeps, goes whole by the count — the key
-// of A's share and the shares the replacement made of it —, though its
-// shares came in force by the replacement never, and the replacement's
+// place 1, B's sentinel seals the state anew for the set the replacement
+// left (decision 8), and the operator signs the next policy as soon as the
+// three hold that — before the two that stayed may have put the
+// replacement's new shares in force, as it comes on these machines. Under
+// the next policy the three hold B's first generation by one sharing, the
+// replacement's; and each of the two that stayed destroys the key of the
+// share B's sentinel dealt it of that generation, on the replacement: the
+// share custodian 1 had of that sharing opens nothing again with either's.
+// So it is of A's two generations, which the next policy no longer keeps
+// — C holds B's first generation sealed anew whole, and the policy keeps
+// it and the one before it —: the key of A's share of each goes, on the
+// replacement or by the count, whichever comes first, and the shares the
+// replacement made of them go by the count at every machine, though they
+// may have come in force by the replacement never; the replacement's
 // other generations come in force all the same.
 func TestLiveCustody_UnderTheNextPolicyAReplacementLeftUnfinishedIsFinished(t *testing.T) {
 	r := newCustodyRigWith(t, "5s", custodyRigOptions{goesOn: true, reserve: 1, lostAfter: "20s"})
@@ -47,9 +50,12 @@ func TestLiveCustody_UnderTheNextPolicyAReplacementLeftUnfinishedIsFinished(t *t
 		t.Fatalf("the standby restored generation %d at the first loss, want 1", g)
 	}
 	h.madeWhole(t, 1)
-	first, ok := newestIn(t, h.standby.outbox)
-	if !ok || first != 2 {
-		t.Fatalf("B's outbox: newest generation %d (%v), want its first, 2", first, ok)
+	// B's first generation is the one after the generation restored; the
+	// newest in its outbox, its state sealed anew for the set the
+	// replacement left.
+	const first = uint64(2)
+	if newest, ok := newestIn(t, h.standby.outbox); !ok || newest != first+1 {
+		t.Fatalf("B's outbox: newest generation %d (%v), want %d, its first sealed anew for the set the replacement left", newest, ok, first+1)
 	}
 	// The key B's sentinel dealt each custodian that stayed its share of that
 	// generation to.
@@ -89,36 +95,35 @@ func TestLiveCustody_UnderTheNextPolicyAReplacementLeftUnfinishedIsFinished(t *t
 		})
 	}
 
-	// What opens A's two generations goes as well. Generation 0 the next
-	// policy no longer keeps — C holds generation 2 whole, and the policy
-	// keeps two —: the key of the share A's sentinel dealt each custodian that
-	// stayed goes by the count, on C's word, generation 0 named, as the share
-	// the replacement made of it goes at every machine; generation 1's goes on
-	// the replacement. By the count goes no key that opens a generation the
-	// policy keeps, nor a share of one.
-	for _, c := range h2.set[1:] {
+	// What opens A's two generations goes as well: the next policy keeps
+	// neither — C holds generation 3 whole, and the policy keeps it and the
+	// one before it —. The key of the share A's sentinel dealt each custodian
+	// that stayed goes, of each, on the replacement or by the count,
+	// whichever comes first, and the shares the replacement made of them go
+	// by the count at every machine. By the count goes no key that opens a
+	// generation the policy keeps, nor a share of one.
+	gone := func(c *custodianHost, keys map[uint64]string, g uint64) bool {
+		k, byCount := countedOut(t, c, h2.serial).keys[keys[g]]
+		return (byCount && slices.Contains(k.generations, g)) || slices.Contains(replacedKeys(t, c)[keys[g]], g)
+	}
+	for _, c := range h2.set {
 		keys := keysOfShares(t, c)
 		waitFor(t, 60*time.Second, fmt.Sprintf("%s to destroy what opens A's generations 0 and 1", c.kid), func() bool {
-			out := countedOut(t, c, h2.serial)
-			k0, byCount := out.keys[keys[0]]
-			_, share0 := out.shares[0]
-			return byCount && slices.Equal(k0.generations, []uint64{0}) && share0 && slices.Contains(replacedKeys(t, c)[keys[1]], 1)
+			shares := countedOut(t, c, h2.serial).shares
+			_, share0 := shares[0]
+			_, share1 := shares[1]
+			return share0 && share1 && (c == h2.set[0] || gone(c, keys, 0) && gone(c, keys, 1))
 		})
 	}
-	in := h2.set[0]
-	waitFor(t, 60*time.Second, fmt.Sprintf("%s, which came in, to destroy by the count the share of generation 0 the replacement made it", in.kid), func() bool {
-		_, share0 := countedOut(t, in, h2.serial).shares[0]
-		return share0
-	})
 	for _, c := range h2.set {
 		out := countedOut(t, c, h2.serial)
 		for tag, k := range out.keys {
-			if len(k.generations) > 0 && !slices.Equal(k.generations, []uint64{0}) {
+			if slices.ContainsFunc(k.generations, func(g uint64) bool { return g >= first }) {
 				t.Fatalf("%s destroyed by the count under policy %d the key %s of generations %v, which the policy keeps", c.kid, h2.serial, tag, k.generations)
 			}
 		}
 		for g := range out.shares {
-			if g != 0 {
+			if g >= first {
 				t.Fatalf("%s destroyed by the count under policy %d its share of generation %d, which the policy keeps", c.kid, h2.serial, g)
 			}
 		}
@@ -139,10 +144,13 @@ func TestLiveCustody_UnderTheNextPolicyAReplacementLeftUnfinishedIsFinished(t *t
 // was dealt to, takes that chain from them, as they give it. What opens every
 // generation goes at the two that stayed: generation 0, which the next policy
 // no longer keeps once C holds B's first generation whole, by the count, on C's
-// word; the others on the replacement. So the share custodian 1 had of any
-// generation opens nothing with theirs. Then B and custodian 2 are lost at
-// once: the machine that came in and custodian 3 give the key to C, which
-// restores it, EXACT.
+// word; generation 1, which it no longer keeps once B's sentinel has sealed the
+// state anew for the set the replacement left (ADR 0042, decision 8) and C
+// holds that whole, on the replacement or by the count, whichever comes first;
+// B's first on the replacement. So the share custodian 1 had of any generation
+// opens nothing with theirs. Then B and custodian 2 are lost at once: the
+// machine that came in and custodian 3 give the key to C, which restores it,
+// EXACT.
 func TestLiveCustody_UnderTheNextPolicyAReplacementDealsTheChainBefore(t *testing.T) {
 	r := newCustodyRigWith(t, "5s", custodyRigOptions{goesOn: true, reserve: 1, lostAfter: "20s"})
 	h := r.firstHop(t)
@@ -223,9 +231,11 @@ func TestLiveCustody_UnderTheNextPolicyAReplacementDealsTheChainBefore(t *testin
 	for _, c := range h2.set[1:] {
 		waitFor(t, 90*time.Second, fmt.Sprintf("%s to destroy what opens generations 0, 1 and %d", c.kid, first), func() bool {
 			counted, replaced := countedOut(t, c, h2.serial), replacedKeys(t, c)
-			k0, byCount := counted.keys[keys[c.kid][0]]
-			gone0 := (byCount && slices.Equal(k0.generations, []uint64{0})) || slices.Contains(replaced[keys[c.kid][0]], 0)
-			return gone0 && slices.Contains(replaced[keys[c.kid][1]], 1) && slices.Contains(replaced[keys[c.kid][first]], first)
+			gone := func(g uint64) bool {
+				k, byCount := counted.keys[keys[c.kid][g]]
+				return (byCount && slices.Contains(k.generations, g)) || slices.Contains(replaced[keys[c.kid][g]], g)
+			}
+			return gone(0) && gone(1) && slices.Contains(replaced[keys[c.kid][first]], first)
 		})
 	}
 
