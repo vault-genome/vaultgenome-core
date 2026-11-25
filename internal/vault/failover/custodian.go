@@ -148,32 +148,55 @@ func (p Policy) dealtToBut(set []Custodian, but []int, c *sentinel.Custody, doc 
 		return found{fmt.Errorf("dealt %d of %d; the policy's custody is %d of %d", c.Threshold, len(c.Custodians), pc.Threshold, len(set))}
 	}
 	for i, m := range set {
-		tag := c.Custodians[i].EscrowKey
-		switch {
-		case c.Custodians[i].Index != m.Index:
-			return found{fmt.Errorf("share %d stands in the place of the policy's custodian %d", c.Custodians[i].Index, m.Index)}
-		case slices.Contains(but, i), tag == m.escrowTag():
+		if slices.Contains(but, i) {
+			// Held to no machine of set, it stands in its place all the same.
+			if c.Custodians[i].Index != m.Index {
+				return found{fmt.Errorf("share %d stands in the place of the policy's custodian %d", c.Custodians[i].Index, m.Index)}
+			}
 			continue
-		case len(doc.Shares[i].Word) == 0:
-			return found{fmt.Errorf("share %d is encapsulated to the key %s; the policy's custodian %d has the escrow key %s, and no word of it offers another", m.Index, tag, m.Index, m.escrowTag())}
 		}
-		check, err := p.WordCheck(m, sentinelID, verifiers)
-		if err != nil {
+		if err := p.dealtToPlace(set, i, c, doc, sentinelID, verifiers); err != nil {
 			return err
 		}
-		check.Earlier = true
-		_, next, err := sentinel.ParseWord(doc.Shares[i].Word, check)
-		switch {
-		case errors.Is(err, tee.ErrUnreachable):
-			// The maker of that custodian's chip did not answer: the word
-			// was neither found its custodian's nor found another's.
-			return fmt.Errorf("share %d is encapsulated to the key %s, and the word beside it could not be held to custodian %d's chip: %w", m.Index, tag, m.Index, err)
-		case err != nil:
-			return found{fmt.Errorf("share %d is encapsulated to the key %s, and the word beside it is not custodian %d's: %w", m.Index, tag, m.Index, err)}
-		}
-		if offered := escrow.KeyTag(next); offered != tag {
-			return found{fmt.Errorf("share %d is encapsulated to the key %s; the word beside it offers %s", m.Index, tag, offered)}
-		}
+	}
+	return nil
+}
+
+// dealtToPlace holds what a record dealt in one place of set — set[i] —
+// to the machine the set has there: the share stands in that place, and
+// is encapsulated to that machine's escrow key, or to the key the word
+// beside it offers, under that machine's signature and its chip's report.
+func (p Policy) dealtToPlace(set []Custodian, i int, c *sentinel.Custody, doc escrow.Shares, sentinelID string, verifiers CustodianVerifiers) error {
+	m := set[i]
+	switch {
+	case i >= len(c.Custodians):
+		return found{fmt.Errorf("it deals no share in place %d, the policy's custodian %d's: it names %d places", i+1, m.Index, len(c.Custodians))}
+	case c.Custodians[i].Index != m.Index:
+		return found{fmt.Errorf("share %d stands in the place of the policy's custodian %d", c.Custodians[i].Index, m.Index)}
+	}
+	tag := c.Custodians[i].EscrowKey
+	switch {
+	case tag == m.escrowTag():
+		return nil
+	case len(doc.Shares[i].Word) == 0:
+		return found{fmt.Errorf("share %d is encapsulated to the key %s; the policy's custodian %d has the escrow key %s, and no word of it offers another", m.Index, tag, m.Index, m.escrowTag())}
+	}
+	check, err := p.WordCheck(m, sentinelID, verifiers)
+	if err != nil {
+		return err
+	}
+	check.Earlier = true
+	_, next, err := sentinel.ParseWord(doc.Shares[i].Word, check)
+	switch {
+	case errors.Is(err, tee.ErrUnreachable):
+		// The maker of that custodian's chip did not answer: the word was
+		// neither found its custodian's nor found another's.
+		return fmt.Errorf("share %d is encapsulated to the key %s, and the word beside it could not be held to custodian %d's chip: %w", m.Index, tag, m.Index, err)
+	case err != nil:
+		return found{fmt.Errorf("share %d is encapsulated to the key %s, and the word beside it is not custodian %d's: %w", m.Index, tag, m.Index, err)}
+	}
+	if offered := escrow.KeyTag(next); offered != tag {
+		return found{fmt.Errorf("share %d is encapsulated to the key %s; the word beside it offers %s", m.Index, tag, offered)}
 	}
 	return nil
 }
@@ -1112,15 +1135,34 @@ func (e *Executor) shares(rec sentinel.SealRecord, doc escrow.Shares) ([]kms.Key
 	// another machine than this policy's in a place: there what the
 	// sentinel dealt is none of this set's, and the generation is this
 	// custodian's only by what a re-dealing made it (below). In every other
-	// place, and of any other record, a dealing that does not hold is
-	// refused here, as it always was.
+	// place, and of any other record of this policy or one before it, a
+	// dealing that does not hold is refused here, as it always was.
+	//
+	// Dealt under a policy after this one, which this custodian does not
+	// hold yet — the operator's next policy reaches the custodians one
+	// after another, and the sentinel may hold it first —: of the set that
+	// policy names, this custodian knows its own place alone, and holds the
+	// dealing to that. The others are their own custodians' to hold to it,
+	// and its threshold and number of places are the standby's to count
+	// by. A custodian that refused the generation for a place its policy
+	// does not know would have the standby step back from what as many as
+	// the threshold hold; one that said nothing of it would leave the
+	// standby nothing to step back by, as a sentinel that put a later
+	// serial on a record might want. Its own place not its own, it refuses.
 	c := rec.Custody
 	var moved []int
-	if c.PolicySerial < p.Serial && c.InForce == "" {
-		moved = movedIn(set, c)
-	}
-	if err := p.dealtToBut(set, moved, c, doc, sid, verifiers); err != nil {
-		return nil, fmt.Errorf("generation %d: %w", rec.Generation, err)
+	switch {
+	case c.PolicySerial > p.Serial:
+		if err := p.dealtToPlace(set, int(e.me.Index)-1, c, doc, sid, verifiers); err != nil {
+			return nil, fmt.Errorf("generation %d, dealt under policy serial %d, after this custodian's %d: %w", rec.Generation, c.PolicySerial, p.Serial, err)
+		}
+	default:
+		if c.PolicySerial < p.Serial && c.InForce == "" {
+			moved = movedIn(set, c)
+		}
+		if err := p.dealtToBut(set, moved, c, doc, sid, verifiers); err != nil {
+			return nil, fmt.Errorf("generation %d: %w", rec.Generation, err)
+		}
 	}
 	var made Made
 	if e.cfg.Held != nil {

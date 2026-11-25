@@ -485,6 +485,21 @@ published work this record names where it uses it.
    in a new handshake; what it could not find out it does not refuse
    (above).
 
+   Of a generation the sentinel dealt under a policy after the
+   custodian's own — the operator's next policy reaches the custodians
+   one after another, and the sentinel may hold it first — the
+   custodian knows what its policy says of one place: its own. It holds
+   the dealing to that, and gives its share when its place is dealt to
+   a key of its own; the other places are their custodians' to hold to
+   the policy, and the threshold and the number of places the
+   standby's to count by. Its own place not its own, or none, it
+   refuses, naming the later policy. So a custodian under the policy
+   before neither refuses a generation for a machine the next policy put
+   in another place — enough such refusals would send the standby back
+   from what as many as the threshold hold — nor says nothing of it,
+   which would leave the standby nothing to step back by when a
+   sentinel put a later serial on a record it should not have.
+
    The standby holds a refusal to what it is before it counts it: the
    signature of a custodian the policy names, under that custodian's
    index; its own measurement; a handshake it answered and that nothing

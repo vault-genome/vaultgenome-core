@@ -2736,6 +2736,23 @@ given release can still open.
 
 ### Fixed
 
+- **A custodian under the policy before holds a generation of the next
+  policy to its own place** (ADR 0042, decision 6;
+  `internal/vault/failover`). The operator's next policy reaches the
+  custodians one after another, and the sentinel may hold it first. A
+  custodian still under the policy before held a generation the sentinel
+  dealt under the next one to its own policy's set, every place of it:
+  where the next policy put another machine, it refused the generation
+  under its signature, though its own share was dealt to it, and enough
+  such refusals sent the standby back from generations as many as the
+  threshold held, to the last one dealt under the policy before. Named by
+  a reading (A6-4, 24.11); shown by a test that fails without the change.
+  It now holds such a generation to its own place alone: it gives its
+  share when that place is dealt to a key of its own, and refuses,
+  naming the later policy, when it is not or the record has no such
+  place. It does not say nothing of it: that would leave the standby
+  nothing to step back by when a sentinel put a later serial on a record.
+
 - **The keys a member offered in a re-dealing go when it is over for it**
   (ADR 0042, decision 8; `internal/vault/redeal`,
   `internal/vault/failover`). A member keeps the one key it offered each

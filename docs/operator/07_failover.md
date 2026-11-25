@@ -1128,7 +1128,13 @@ Six things about a custodian's keys are the operator's to decide:
   whatever policy that one is under, and says in its log when one
   answers under another policy than its own. What it holds lost it says
   only to a custodian under the same policy, so custodians under two
-  policies decide nothing together until they are under one.
+  policies decide nothing together until they are under one. A failover
+  in the middle of the change restores what the custodians hold: a
+  custodian still under the policy before holds a generation the
+  sentinel dealt under the next one to its own place, gives its share
+  when that place is dealt to it, and refuses it only when it is not
+  (its log names the later policy) — not for a machine the next policy
+  put in another place.
 - **A custodian whose measurement changes is a lost custodian.** Its
   keys were sealed at the measurement before and do not open at another
   — its image was changed, or the cloud changed the firmware under it —

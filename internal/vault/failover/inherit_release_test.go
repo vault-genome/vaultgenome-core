@@ -219,7 +219,10 @@ func TestCustodians_UnderTheNextPolicyAGenerationOfThePolicyBeforeIsReleasedByWh
 	// one whose dealing does not hold there is refused, as it always was,
 	// though custodian two holds what the replacement made — so with the
 	// share of custodian one's place to a key that is none of custodian
-	// one's, and with a threshold the next policy does not have.
+	// one's, with a threshold the next policy does not have, and with
+	// another share standing in the place where the next policy names
+	// another machine: held to no machine there, the share stands in its
+	// place all the same.
 	for what, c := range map[string]struct {
 		edit func(*sentinel.Custody)
 		says string
@@ -229,6 +232,10 @@ func TestCustodians_UnderTheNextPolicyAGenerationOfThePolicyBeforeIsReleasedByWh
 			c.Custodians[0].EscrowKey = "another key"
 		}, "share 1 is encapsulated to the key another key"},
 		"another threshold": {func(c *sentinel.Custody) { c.Threshold = 3 }, "dealt 3 of 3; the policy's custody is 2 of 3"},
+		"another share standing in the place where the next policy names another machine": {func(c *sentinel.Custody) {
+			c.Custodians = slices.Clone(c.Custodians)
+			c.Custodians[2].Index = 4
+		}, "share 4 stands in the place of the policy's custodian 3"},
 	} {
 		rec := gen1
 		cu := *gen1.Custody
