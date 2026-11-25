@@ -32,7 +32,8 @@ type Rejected struct {
 // sentinel key and returns the chain they form, oldest first: from the
 // lowest generation present, each next generation names the one before as
 // its parent. The chain ends at the first gap or break; records after it,
-// and records that do not verify, are returned as rejected. Records say
+// records that do not verify, and files under another name than a
+// generation's record has (RecordName), are returned as rejected. Records say
 // what the bundles hash to, but ReadChain does not open the bundles —
 // CheckGenome does, for the genome actually chosen.
 func ReadChain(dir string, pub crypto.SuitePublicKey) ([]SealRecord, []Rejected, error) {
@@ -52,6 +53,13 @@ func ReadChain(dir string, pub crypto.SuitePublicKey) ([]SealRecord, []Rejected,
 		gen, err := strconv.ParseUint(m[1], 10, 64)
 		if err != nil {
 			rejected = append(rejected, Rejected{e.Name(), "generation out of range"})
+			continue
+		}
+		// The record of a generation has one name. A file that says the
+		// same number in another spelling is another file of that
+		// generation, and two of one generation would end the chain there.
+		if e.Name() != RecordName(gen) {
+			rejected = append(rejected, Rejected{e.Name(), fmt.Sprintf("is not the name of the record of generation %d: that is %s", gen, RecordName(gen))})
 			continue
 		}
 		raw, err := readBounded(filepath.Join(dir, e.Name()), maxRecordBytes)

@@ -2736,6 +2736,17 @@ given release can still open.
 
 ### Fixed
 
+- **The record of a generation has one name** (`internal/genome/sentinel`,
+  `internal/vault/failover`). A file named for a generation's record in
+  another spelling of its number — `gen-0000001.seal.json` beside
+  `gen-000001.seal.json` — was read as a second record of that
+  generation, and the chain ended there for whoever read it: one file
+  put into a copy of an outbox cut every later generation off, and a
+  custodian's copy of a chain took a record under any such name.
+  Named by an independent reading; shown by a test that fails without
+  the change. A reader now sets such a file aside as no record of the
+  chain, and a copy takes a record under its one name only.
+
 - **The sentinel and the custodians follow no redirect** (ADR 0042,
   decisions 4 and 8; `cmd/acpctl`, `cmd/sagvd`). The client the sentinel
   asks custodians with, and the client a custodian asks the machines of

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -192,6 +193,20 @@ func TestChainCopy_TakesWhatIsGivenOnlyAsItHolds(t *testing.T) {
 	}
 	if err := taker.AdoptRecord(sid, name0, file(name1), pub); err == nil || !strings.Contains(err.Error(), "the record of generation 1") {
 		t.Fatalf("the record of generation 1 was taken as generation 0's: %v", err)
+	}
+	// The record of a generation has one name. The same number in another
+	// spelling names no seal record, and nothing is kept under it: a second
+	// file of one generation would end the chain there for whoever reads
+	// the copy.
+	held, err := taker.Outbox(sid)
+	must(t, err)
+	for _, odd := range []string{fmt.Sprintf("gen-%07d.seal.json", gens[0].Generation), fmt.Sprintf("gen-%020d.seal.json", gens[0].Generation)} {
+		if err := taker.AdoptRecord(sid, odd, file(name0), pub); err == nil || !strings.Contains(err.Error(), "names no seal record") {
+			t.Fatalf("the record of generation %d was taken under the name %s: %v", gens[0].Generation, odd, err)
+		}
+		if _, err := os.Stat(filepath.Join(held, odd)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("%s is kept in the copy: %v", odd, err)
+		}
 	}
 	for _, name := range []string{name0, name1} {
 		must(t, taker.AdoptRecord(sid, name, file(name), pub))

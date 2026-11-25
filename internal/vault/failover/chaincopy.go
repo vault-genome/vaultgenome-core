@@ -402,7 +402,10 @@ func (c *ChainCopy) AdoptRecord(sentinelID, name string, raw []byte, pub crypto.
 		return fmt.Errorf("failover: %q names no seal record", name)
 	}
 	n, err := strconv.ParseUint(m[1], 10, 64)
-	if err != nil {
+	if err != nil || name != sentinel.RecordName(n) {
+		// The record of a generation has one name: the same number in
+		// another spelling would be a second file of that generation in
+		// the copy, and whoever reads the chain there would find it ended.
 		return fmt.Errorf("failover: %q names no seal record", name)
 	}
 	rec, err := sentinel.ParseRecord(raw, pub)
