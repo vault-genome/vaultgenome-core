@@ -471,6 +471,7 @@ type craft struct {
 	aad      func([]byte) []byte
 	wholeKey bool             // a token of a whole key in place of a share
 	open     stdtime.Duration // what the token says is left of its decision; ten minutes unless set
+	tokenID  ids.DecisionID   // the token's ID; one of the custodian's own unless set
 }
 
 func (c *faulty) signer() ids.KeyID {
@@ -504,6 +505,9 @@ func (c *faulty) handshake(t *testing.T) (ids.RequestID, ids.DecisionID, Handsha
 func (c *faulty) token(t *testing.T, requestID ids.RequestID, decisionID ids.DecisionID, resp HandshakeResponse, cr craft, more ...craft) krt.KeyReleaseToken {
 	t.Helper()
 	tokenID := ids.DecisionID(fmt.Sprintf("faulty-%d-tok-%d", c.index, c.n))
+	if cr.tokenID != "" {
+		tokenID = cr.tokenID
+	}
 	schema := krt.SchemaVersionShares
 	if cr.wholeKey {
 		schema = krt.SchemaVersionCurrent

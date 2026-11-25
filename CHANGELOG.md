@@ -2736,6 +2736,23 @@ given release can still open.
 
 ### Fixed
 
+- **The standby takes only what its receipt can name** (ADR 0042,
+  decision 6; `internal/bootstrap/crosscloud`,
+  `internal/contracts/release_refusal`). A custodian could give the
+  standby a token under the ID of another custodian's release of the
+  key, a refusal under the ID of another's refusal of the generation, or
+  a refusal whose reason was spaces alone, which the standby made empty:
+  each was taken, and the receipt — one token to a release, one ID to a
+  refusal, a reason that says something — could not be signed. The key
+  was assembled and the state restored, the restore then failed, and the
+  key, assembled, took no more shares and stepped back from nothing: one
+  custodian stopped the failover, again after a restart. Named by a
+  reading (A8-1, 24.11); shown by tests that fail without the change.
+  Such a token is now taken for nothing and on record against its
+  custodian, such a refusal is not counted, and a reason of spaces alone
+  is no refusal (`release_refusal`). Nothing a custodian gives can keep
+  the receipt from being signed.
+
 - **A custodian under the policy before holds a generation of the next
   policy to its own place** (ADR 0042, decision 6;
   `internal/vault/failover`). The operator's next policy reaches the

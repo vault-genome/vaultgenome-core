@@ -266,6 +266,8 @@ func TestStepBack_WhatARefusalIsHeldTo(t *testing.T) {
 	}{
 		"not well formed": {one, func(r *rr.ReleaseRefusal) { r.Reason = "one\ntwo" }, nil,
 			"reason: one line", shared_errors.CategoryStructural, false},
+		"of a reason that says nothing": {one, func(r *rr.ReleaseRefusal) { r.Reason = "   " }, nil,
+			"of more than spaces", shared_errors.CategoryStructural, false},
 		"another schema version": {one, func(r *rr.ReleaseRefusal) { r.SchemaVersion = rr.SchemaVersionMax + 1 }, nil,
 			"schema_version", shared_errors.CategoryStructural, false},
 		"changed after it was signed": {one, nil, func(r *rr.ReleaseRefusal) { r.Reason = "another reason" },

@@ -611,6 +611,27 @@ func (r *Receiver) words(assembling ids.KeyID) ([]kms.OutboxWord, error) {
 	return words, nil
 }
 
+// tokenOfAnotherLocked is the index of another custodian than the one
+// given whose release of the key, held here, is under the token ID given;
+// zero when there is none.
+func (r *Receiver) tokenOfAnotherLocked(kid ids.KeyID, custodian uint32, tokenID string) uint32 {
+	a := r.assemblies[kid]
+	if a == nil {
+		return 0
+	}
+	for index, of := range a.held {
+		if index == custodian {
+			continue
+		}
+		for _, h := range of {
+			if h.release.TokenID == tokenID {
+				return index
+			}
+		}
+	}
+	return 0
+}
+
 // countedRefusal is a custodian's refusal of a generation that stands
 // here: as a receipt names it, and until when.
 type countedRefusal struct {
@@ -728,6 +749,14 @@ func (r *Receiver) HandleKeyReleaseRefusal(ref rr.ReleaseRefusal) (RefusalOutcom
 				where, now.Sub(pk.answered).Round(time.Millisecond), time.Duration(ref.DecisionOpenMillis)*time.Millisecond), nil)
 	}
 	live := r.refusals[ref.KeyID]
+	for other, c := range live {
+		if other != custodian && c.rec.RefusalID == string(ref.RefusalID) {
+			// The receipt names each refusal of a generation by its ID, one
+			// to a refusal (receipt.Validate).
+			return RefusalOutcome{}, shared_errors.Integrity(shared_errors.CodeAttestationDenied,
+				fmt.Sprintf("%s: the refusal's ID %q is that of custodian %d's refusal of the key", where, ref.RefusalID, other), nil)
+		}
+	}
 	if _, has := live[custodian]; !has && r.refusedKeysLocked(custodian) >= r.custody.MaxKeys {
 		return RefusalOutcome{}, shared_errors.Integrity(shared_errors.CodeAttestationDenied,
 			fmt.Sprintf("%s: custodian %d has refusals of %d generations here already; no more are counted from it", where, custodian, r.custody.MaxKeys), nil)
@@ -973,7 +1002,13 @@ func (r *Receiver) takeShares(token krt.KeyReleaseToken, pk *pendingKey, custodi
 	// (key_release_token's Validate).
 	bringing := map[ids.KeyID][]string{}
 	for i, e := range entries {
-		if reason := r.placeableLocked(e, custodian, bringing[e.keyID]); reason != "" {
+		reason := r.placeableLocked(e, custodian, bringing[e.keyID])
+		if other := r.tokenOfAnotherLocked(e.keyID, custodian, release.TokenID); reason == "" && other != 0 {
+			// The receipt names each release by its token, one token to a
+			// release (receipt.Validate).
+			reason = fmt.Sprintf("the token's ID %q is that of custodian %d's release of the key", release.TokenID, other)
+		}
+		if reason != "" {
 			r.mu.Unlock()
 			r.refuse(e.keyID, custodian, token, reason)
 			return 0, shared_errors.Integrity(shared_errors.CodeAttestationDenied,

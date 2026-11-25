@@ -41,8 +41,10 @@ func (r ReleaseRefusal) Validate() error {
 		return missing("key_id")
 	case r.Index < 1 || r.Index > 255:
 		return invalid(fmt.Sprintf("index %d: a custodian's index is 1 to 255", r.Index))
-	case r.Reason == "" || len(r.Reason) > MaxReason || strings.ContainsAny(r.Reason, "\r\n"):
-		return invalid(fmt.Sprintf("reason: one line, 1 to %d bytes", MaxReason))
+	case strings.TrimSpace(r.Reason) == "" || len(r.Reason) > MaxReason || strings.ContainsAny(r.Reason, "\r\n"):
+		// A receipt names a refusal by its reason, one line that says
+		// something (receipt.Reason): one of spaces alone says nothing.
+		return invalid(fmt.Sprintf("reason: one line, 1 to %d bytes, of more than spaces", MaxReason))
 	case r.DecisionOpenMillis < 1 || r.DecisionOpenMillis > MaxDecisionOpenMillis:
 		return invalid(fmt.Sprintf("decision_open_ms must be 1 to %d — for how many more milliseconds the decision the refusal is made under stays open; got %d", MaxDecisionOpenMillis, r.DecisionOpenMillis))
 	case r.RefusedAt.IsZero():

@@ -444,7 +444,12 @@ published work this record names where it uses it.
    comes under; one that comes after the key was assembled is checked
    and not needed; and a token that arrives when, by the standby's
    count, its decision is closed brings nothing, with nothing held
-   against the custodian for it. A key that is assembled stays: the
+   against the custodian for it. A token under the ID of another
+   custodian's release of the key held there is taken for none of it,
+   and is on record against its custodian: the receipt names each
+   release by its token, one token to a release, and the standby takes
+   only what its receipt can name — else the key would be given and the
+   receipt not signed. A key that is assembled stays: the
    standby restores it however long that takes.
 
    Under a policy with a quarantine the standby names, of what it holds
@@ -503,8 +508,11 @@ published work this record names where it uses it.
    The standby holds a refusal to what it is before it counts it: the
    signature of a custodian the policy names, under that custodian's
    index; its own measurement; a handshake it answered and that nothing
-   has used — the request, the decision and the key it made for it; and
-   the key it named in that handshake. The handshake is used up by the
+   has used — the request, the decision and the key it made for it; the
+   key it named in that handshake; a reason that says something, more
+   than spaces; and an ID that no other custodian's refusal of that
+   generation counted there has, as the receipt names each refusal of a
+   generation stepped back from by its ID. The handshake is used up by the
    refusal given in it, as by a token: one custodian's refusal, sent
    again or sent in another's handshake, is not two. It counts refusals
    as it keeps shares: one for a custodian, for the life of a decision —

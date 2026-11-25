@@ -142,6 +142,7 @@ func TestReleaseRefusal_Validate_Refusals(t *testing.T) {
 		"a reason of two lines":                      {func(r *ReleaseRefusal) { r.Reason = "one\ntwo" }, shared_errors.CodeFieldValueInvalid},
 		"a reason with a carriage return":            {func(r *ReleaseRefusal) { r.Reason = "one\rtwo" }, shared_errors.CodeFieldValueInvalid},
 		"a reason too long":                          {func(r *ReleaseRefusal) { r.Reason = strings.Repeat("r", MaxReason+1) }, shared_errors.CodeFieldValueInvalid},
+		"a reason of spaces alone":                   {func(r *ReleaseRefusal) { r.Reason = " \t " }, shared_errors.CodeFieldValueInvalid},
 		"a decision with nothing left":               {func(r *ReleaseRefusal) { r.DecisionOpenMillis = 0 }, shared_errors.CodeFieldValueInvalid},
 		"a decision left open for longer than a day": {func(r *ReleaseRefusal) { r.DecisionOpenMillis = MaxDecisionOpenMillis + 1 }, shared_errors.CodeFieldValueInvalid},
 		"a negative life":                            {func(r *ReleaseRefusal) { r.DecisionOpenMillis = -1 }, shared_errors.CodeFieldValueInvalid},
