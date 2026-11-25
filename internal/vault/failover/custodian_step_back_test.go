@@ -95,13 +95,14 @@ func (q *quorum) steppedBackFrom(reports []Report, which []int, newest, restored
 }
 
 // Under a policy with a quarantine the custodians vouch for nothing
-// sealed within it before the trigger. The newest generation the standby
-// holds whole is then one they do not release a share of. Each says so to
-// the standby, under its signature; on the refusals of two the standby
-// steps back, and the failover restores the newest generation older than
-// the quarantine, as it does under one authority (ADR 0012). The receipt
-// and each custodian's record say what was stepped back from, who refused
-// it and why.
+// sealed within it before the trigger. A standby that counts no cutoff —
+// its copy of the outbox holds no word of the sentinel's — names the
+// newest generation it holds whole, one they do not release a share of.
+// Each says so to the standby, under its signature; on the refusals of two
+// the standby steps back, and the failover restores the newest generation
+// older than the quarantine, as it does under one authority (ADR 0012).
+// The receipt and each custodian's record say what was stepped back from,
+// who refused it and why.
 func TestCustodians_UnderAQuarantineTheNewestGenerationOlderThanItIsRestored(t *testing.T) {
 	q, gen0, gen1 := quarantined(t)
 	reports, errs := q.run(1, 3)
@@ -211,11 +212,15 @@ func TestCustodians_AGenerationSealedAfterTheSentinelsLastWordDoesNotHoldTheFail
 	}
 }
 
-// quarantined is the drill of the quarantine, up to the trigger: two
-// generations, the newer sealed within the policy's quarantine.
+// quarantined is the drill of a refusal and a step back under the
+// quarantine, up to the trigger: two generations, the newer sealed within
+// the policy's quarantine, and a standby that counts no cutoff, so that it
+// names the newer, which the custodians refuse. A standby that counts the
+// cutoff names the older at once (TestCustodians_UnderAQuarantineMore…).
 func quarantined(t *testing.T) (q *quorum, gen0, gen1 sentinel.SealRecord) {
 	t.Helper()
 	q = newQuorum(t, 1.5, -2)
+	q.standbyNoCutoff.Store(true)
 	q.resign(func(p *Policy) { p.QuarantineSeconds = 1 })
 	var err error
 	q.verifiers, err = q.pol.CustodianVerifiers(simulatedAnchor)

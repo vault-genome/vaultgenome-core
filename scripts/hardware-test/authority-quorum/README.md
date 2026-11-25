@@ -16,7 +16,7 @@ same scripts on a workstation.
 bash scripts/hardware-test/authority-quorum/dry-run.sh                 # no cloud: the five machines as processes of this one
 bash scripts/hardware-test/authority-quorum/dry-run.sh alone           # … one custodian alone, and then two
 bash scripts/hardware-test/authority-quorum/dry-run.sh behind          # … a standby that is behind
-bash scripts/hardware-test/authority-quorum/dry-run.sh quarantine      # … a quarantine: the standby steps back
+bash scripts/hardware-test/authority-quorum/dry-run.sh quarantine      # … a quarantine: the generation before it comes back
 bash scripts/hardware-test/authority-quorum/dry-run.sh restart         # … the sentinel killed, its tripwire touched, started again
 bash scripts/hardware-test/authority-quorum/dry-run.sh rearmed         # … the tripwire armed again without a policy
 bash scripts/hardware-test/authority-quorum/dry-run.sh word            # … two custodians behind the sentinel's last word, the path closed for it
@@ -287,7 +287,7 @@ from the standby, holds it to its own chain, and releases its share with
 R3; **generation 0 comes back**. The record goes to
 `evidence/behind/<stamp>/`.
 
-### `quarantine`: the newest generation is refused, and the standby steps back
+### `quarantine`: the standby names the generation before the quarantine
 
 `run.sh <project> quarantine` signs a policy that distrusts what was sealed
 in the four minutes before the trigger (`--quarantine`; twenty seconds in
@@ -300,22 +300,21 @@ have shown nothing. The primary does not hold generation 2 to the recipe
 in this mode: there is no time for it, and generation 2 is not what comes
 back.
 
-The standby holds generation 2 whole and names it. R2 and R3 each hold it
-to their own checks and find it sealed after the cutoff. Each tells the
-standby so — a refusal under its signing key, given in its own handshake,
-and on its own audit log first (`KEY_RELEASE_DENIED`, with the refusal's
-ID). On the second refusal as many custodians as the threshold can no
-longer release generation 2: the standby erases what it held of it and,
-at its next handshake, names generation 1. R2 and R3 come again, are told
-that name, vouch for it and release; **generation 1 comes back** under its
-gate (ADR 0042, decision 6).
-
-What was left out is on every record: the standby's receipt names
-generation 2 as stepped back from, with the two refusals
-(`custody.stepped_back`); each custodian's report says the same, and its
-audit log holds its own refusal under the ID the receipt names, then its
-release of generation 1, then the restore it confirmed — one decision.
-The key of generation 2 never comes to be on the standby. The record goes
+The standby holds generation 2 whole, and names generation 1: of what a
+failover may restore, the newest it holds whole that was sealed before the
+quarantine at the sentinel's last word in its copy of the outbox — the
+first of the run that generation is in, what the sentinel sealed one after
+another within one segment of time (ADR 0042, decisions 6 and 9).
+Generation 1 is trained minutes after generation 0, and so is the first of
+its run; `check.sh` holds the record to that too, as it holds it to the
+timing. R2 and R3 hold it to their own checks, vouch for it
+and release; **generation 1 comes back** under its gate. Nothing is
+refused: no `KEY_RELEASE_DENIED` on any log, no generation stepped back
+from in the receipt or a report. As first built the standby named
+generation 2, both custodians refused it and the standby stepped back — and
+with more generations within the quarantine than a receipt names, it
+restored nothing. The key of generation 2 never comes to be on the standby.
+The record goes
 to `evidence/quarantine/<stamp>/`.
 
 ### `restart`: the sentinel is killed, its tripwire touched, and it is started again

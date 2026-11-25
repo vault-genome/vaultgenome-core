@@ -15,8 +15,10 @@ import (
 // 8). Custodian three is lost, and the first machine of the reserve takes
 // its place; the sentinel deals the generations after that to the set the
 // replacement left. Under the policy's quarantine the newest of them was
-// sealed too late to be vouched for. The primary is lost to an intruder, and
-// custodian one with it. Custodian two and the machine that came in each
+// sealed too late to be vouched for, and the standby counts no cutoff — its
+// copy of the outbox holds no word of the sentinel's —: it names that one.
+// The primary is lost to an intruder, and custodian one with it. Custodian
+// two and the machine that came in each
 // refuse the newest generation; on the refusals of the two — one of them the
 // machine in place 3 of the set in force, which the policy names in its
 // reserve and not among its custodians — the standby steps back and names
@@ -25,6 +27,7 @@ import (
 // force, as the standby counted it, and not to the policy's own.
 func TestCustodians_FailOverThatStepsBackAfterAReplacement(t *testing.T) {
 	x := newReplacingRig(t, 1)
+	x.standbyNoCutoff.Store(true)
 	x.resign(func(p *Policy) { p.QuarantineSeconds = 1 })
 	var err error
 	x.verifiers, err = x.pol.CustodianVerifiers(simulatedAnchor)

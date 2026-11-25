@@ -938,10 +938,17 @@ key, given in its own handshake, with the reason, and on its own log first
 refused a generation that `--threshold` of them can no longer release it —
 two of three — the standby erases what it holds of that generation and
 names the newest it holds whole before it. The custodians come again, and
-those that vouch for that one release. So under a quarantine the newest
-generation older than it is restored, as under one authority (§5, above);
-and a generation sealed under a stolen sentinel key after the sentinel's
-last word does not hold the failover up.
+those that vouch for that one release. Under a quarantine the standby
+names the first of the run the newest generation it holds whole older than
+the quarantine at the sentinel's last word in its copy of the outbox is in
+— less than a segment of time older than what one authority restores (§5,
+above) — or, when it is behind, the generation it holds whole: what every
+custodian keeps, and a machine that came in by a replacement holds. It does
+not step back through the quarantine,
+however many generations were sealed within it; it steps back from what a
+custodian refuses for another reason, or when its copy knows a later last
+word than a custodian's. A generation sealed under a stolen sentinel key
+after the sentinel's last word does not hold the failover up.
 
 What was stepped back from is not in the restore, and every party says so:
 

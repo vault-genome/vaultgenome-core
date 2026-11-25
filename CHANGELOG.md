@@ -2736,6 +2736,25 @@ given release can still open.
 
 ### Fixed
 
+- **Under a quarantine a failover restores the generation the
+  quarantine names, however many were sealed within it** (ADR 0042,
+  decision 6; `internal/bootstrap/restorer`, `cmd/acp-bootstrap`). The
+  custodians refuse every generation sealed within the quarantine, and
+  the standby named them one by one, the newest first: with more than
+  eight within it — whoever can change the state the primary watches
+  has it seal as many, without its key — it stepped back no further and
+  nothing was restored. Found while the quarantine's count was checked;
+  shown by a test that fails without the change. The standby now names,
+  of what a failover may restore — the first of every run, the newest,
+  its own window —, the newest it holds whole that was sealed by the
+  cutoff (its copy's last word of the sentinel, less the quarantine):
+  the anchor, less than a segment of time older than what one authority
+  restores, which every custodian keeps and a machine a re-dealing
+  brought in holds; or its own window when it is behind. It steps back
+  for the other refusals as before. The kit's `quarantine` mode shows
+  it so, and so does a burst of more generations than a word names,
+  then a replacement, then a failover, on the release binaries.
+
 - **A custodian names what a failover under a quarantine restores, and
   never more than a word names** (ADR 0042, decision 9;
   `internal/vault/failover`, `cmd/sagvd`). A custodian that held more

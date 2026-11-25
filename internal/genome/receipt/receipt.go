@@ -124,7 +124,8 @@ type Custody struct {
 	// generation it held whole, newer than the one restored, that so many
 	// custodians refused that as many as the threshold could no longer
 	// release it. Absent when it stepped back from none: the generation
-	// restored is then the newest it held whole.
+	// restored is then the newest it held whole, or under the policy's
+	// quarantine the newest it held whole that was sealed by the cutoff.
 	SteppedBack []SteppedBack `json:"stepped_back,omitempty"`
 }
 

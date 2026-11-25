@@ -88,6 +88,19 @@ type Config struct {
 	// Rescan: zero selects DefaultRescan.
 	Rescan time.Duration
 
+	// Retention is the operator's policy's rule (failover.Policy.Retention),
+	// under a policy that names custodians: under its quarantine the
+	// generation this destination assembles, and names to every custodian,
+	// is one a failover may restore (sentinel.Retention.Choosable) sealed
+	// no later than the cutoff — the sentinel's last word in its copy of
+	// the outbox, less the quarantine (ADR 0042, decision 6). The
+	// custodians refuse every generation sealed after the cutoff; a
+	// destination that named those one by one stepped back from more than
+	// a receipt can name, and restored nothing. And the newest sealed by
+	// the cutoff may be one a machine a re-dealing brought in does not
+	// hold. Nil, or one with no quarantine: none.
+	Retention func() sentinel.Retention
+
 	// MaxBundleBytes bounds a bundle received over the API (POST
 	// /v1/genome/bundles); zero selects DefaultMaxBundleBytes.
 	MaxBundleBytes int64
@@ -516,7 +529,7 @@ func (r *Restorer) scan() map[string]string {
 // the policy pins is for each custodian to hold it to, as it holds every
 // generation it releases a share of.
 func (r *Restorer) Whole(sentinelKey crypto.SuitePublicKey) (sentinel.WholeGeneration, bool, error) {
-	whole, ok, _, err := r.whole(sentinelKey, nil)
+	whole, ok, _, err := r.whole(sentinelKey, nil, false)
 	return whole, ok, err
 }
 
@@ -525,13 +538,20 @@ func (r *Restorer) Whole(sentinelKey crypto.SuitePublicKey) (sentinel.WholeGener
 // generation that is held whole, the newest first, and one it sets aside
 // is not the answer — the newest held whole before it is. It also says
 // how many were stepped over. A nil setAside sets none aside.
-func (r *Restorer) whole(sentinelKey crypto.SuitePublicKey, setAside func(ids.KeyID) bool) (sentinel.WholeGeneration, bool, int, error) {
+func (r *Restorer) whole(sentinelKey crypto.SuitePublicKey, setAside func(ids.KeyID) bool, assembling bool) (sentinel.WholeGeneration, bool, int, error) {
 	over := 0
 	chain, _, err := sentinel.ReadChain(r.cfg.BundleDir, sentinelKey)
 	if err != nil {
 		return sentinel.WholeGeneration{}, false, over, fmt.Errorf("restorer: %w", err)
 	}
 	held := r.scan()
+	// What it assembles under a quarantine is a generation a failover may
+	// restore, sealed by the cutoff; what it holds whole, which a custodian
+	// destroys keys by and counts the standby's window from, is the newest
+	// it holds.
+	cutoff, quarantined := r.cutoff(sentinelKey)
+	quarantined = quarantined && assembling
+	var choosable map[uint64]bool
 	// What this walk finds of the shares files, the newest generation
 	// first: said when it ends.
 	var shares []sharesFound
@@ -561,6 +581,12 @@ func (r *Restorer) whole(sentinelKey crypto.SuitePublicKey, setAside func(ids.Ke
 			}
 			continue
 		}
+		if quarantined && choosable == nil {
+			choosable = r.retention().Choosable(chain, rec.Generation, true)
+		}
+		if quarantined && (rec.SealedAt.After(cutoff) || !choosable[rec.Generation]) {
+			continue
+		}
 		if setAside != nil && setAside(ids.KeyID(rec.KeyID)) {
 			over++
 			continue
@@ -568,6 +594,42 @@ func (r *Restorer) whole(sentinelKey crypto.SuitePublicKey, setAside func(ids.Ke
 		return sentinel.WholeGeneration{Generation: rec.Generation, KeyID: rec.KeyID, BundleSHA256: rec.BundleSHA256}, true, over, nil
 	}
 	return sentinel.WholeGeneration{}, false, over, nil
+}
+
+// cutoff is the quarantine's cutoff as this destination's copy of the
+// outbox has it: the sentinel's last word there — the later of its
+// heartbeat and its report of a compromise, each under the sentinel's key —,
+// less the quarantine. False with no quarantine, or no word of the
+// sentinel's here: what it holds whole is then named as it is, and a
+// custodian refuses what is within the quarantine as before.
+func (r *Restorer) cutoff(sentinelKey crypto.SuitePublicKey) (time.Time, bool) {
+	quarantine := r.retention().Quarantine
+	if quarantine <= 0 {
+		return time.Time{}, false
+	}
+	var at time.Time
+	if raw, err := sentinel.ReadPublicFile(r.cfg.BundleDir, sentinel.HeartbeatFile); err == nil {
+		if h, err := sentinel.ParseHeartbeat(raw, sentinelKey); err == nil {
+			at = h.At
+		}
+	}
+	if raw, err := sentinel.ReadPublicFile(r.cfg.BundleDir, sentinel.CompromiseFile); err == nil {
+		if c, err := sentinel.ParseCompromise(raw, sentinelKey); err == nil && c.DetectedAt.After(at) {
+			at = c.DetectedAt
+		}
+	}
+	if at.IsZero() {
+		return time.Time{}, false
+	}
+	return at.Add(-quarantine), true
+}
+
+// retention is the operator's policy's rule, or none.
+func (r *Restorer) retention() sentinel.Retention {
+	if r.cfg.Retention == nil {
+		return sentinel.Retention{}
+	}
+	return r.cfg.Retention()
 }
 
 // Assembling returns the key of the newest generation this destination
@@ -579,7 +641,7 @@ func (r *Restorer) whole(sentinelKey crypto.SuitePublicKey, setAside func(ids.Ke
 // newest first, and nil sets none aside. An error when no generation is
 // left to name.
 func (r *Restorer) Assembling(sentinelKey crypto.SuitePublicKey, setAside func(ids.KeyID) bool) (ids.KeyID, error) {
-	whole, ok, over, err := r.whole(sentinelKey, setAside)
+	whole, ok, over, err := r.whole(sentinelKey, setAside, true)
 	switch {
 	case err != nil:
 		return "", err

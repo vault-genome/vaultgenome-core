@@ -22,9 +22,10 @@
 #           the standby holds was destroyed, and that generation comes back
 #   quarantine  a policy that distrusts what was sealed shortly before the
 #           trigger, and a primary lost while its newest generation is that
-#           young: the two custodians each refuse it, under their
-#           signatures; the standby steps back; the generation before
-#           comes back, and every record says what was left out
+#           young: the standby names the generation before it, sealed
+#           before the quarantine and the first of its run in a segment of
+#           time, and it comes back; nothing is refused, and nothing
+#           stepped back from
 #   restart the sentinel killed, its tripwire touched and the model
 #           changed while it was down, and the sentinel started again: it
 #           holds the tripwire to what it was armed with, reports, and
@@ -449,7 +450,7 @@ else
     elif [ "$GOES" = True ]; then
       said "$i" 'k[-7:-2] == ["FAILOVER_DECIDED", "CROSS_CLOUD_HANDSHAKE_INITIATED", "CROSS_CLOUD_ATTESTATION_VERIFIED", "KEY_RELEASE_AUTHORIZED", "CROSS_CLOUD_RESTORE_COMPLETED"] and sorted(k[-2:]) == ["CHAIN_CONTINUED", "KEY_SHARE_HELD"]' \
         && ok "on the log of custodian $i: its decision, the chip of the standby verified, its release, the restore confirmed; and after them the chain the standby continues and one share of it, and nothing else" || bad "the log of custodian $i is not: its decision, its release, the confirmation, then the chain continued and a share held"
-    elif [ "$MODE" != quarantine ] && [ "$MODE" != rearmed ] && [ "$MODE" != word ]; then   # what its log holds where the standby stepped back, or where it was kept from the sentinel's word, is looked at below
+    elif [ "$MODE" != rearmed ] && [ "$MODE" != word ]; then   # what its log holds where the standby stepped back, or where it was kept from the sentinel's word, is looked at below
       said "$i" 'k[-5:] == ["FAILOVER_DECIDED", "CROSS_CLOUD_HANDSHAKE_INITIATED", "CROSS_CLOUD_ATTESTATION_VERIFIED", "KEY_RELEASE_AUTHORIZED", "CROSS_CLOUD_RESTORE_COMPLETED"]' \
         && ok "the log of custodian $i ends with its decision, the chip of the standby verified, its release, and the restore confirmed" || bad "the log of custodian $i does not end with its decision, its release and the confirmation"
     fi
@@ -497,23 +498,11 @@ def ts(s):  # the seconds of an RFC 3339 time in UTC, with its fraction
     return calendar.timegm(time.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S")) + float(m.group(2) or 0)
 HS, AV = "CROSS_CLOUD_HANDSHAKE_INITIATED", "CROSS_CLOUD_ATTESTATION_VERIFIED"
 names = ", ".join(map(str, left))
-q = load("operator/failover.json").get("quarantine_seconds", 0)
 # g1 is the generation that came back, g2 the one refused.
 g1, g2 = load("primary/generation-%d.seal.json" % RESTORED), load("primary/generation-%d.seal.json" % REFUSED)
-if MODE == "quarantine":
-    say(q > 0, "the policy distrusts what was sealed in the %d s before the trigger" % q, "the policy sets no quarantine")
 given = {}  # custodian -> the IDs of the refusals on its log
 for i in left:
     rep = load("custodian-%d/report.json" % i)
-    if MODE == "quarantine":
-        try:
-            at = ts(rep["trigger"]["at"])
-            before2, before1 = at - ts(g2["sealed_at"]), at - ts(g1["sealed_at"])
-            timing = before2 < q <= before1
-        except Exception:
-            timing, before2, before1 = False, 0, 0
-        say(timing, "by the last heartbeat custodian %d saw, generation %d was sealed %.0f s before it — within the quarantine — and generation %d %.0f s before it, outside" % (i, REFUSED, before2, RESTORED, before1),
-            "by the last heartbeat custodian %d saw, generation %d is not within the quarantine with generation %d outside it" % (i, REFUSED, RESTORED))
     try:
         events = [json.loads(l) for l in open(os.path.join(E, "custodian-%d/audit-events.jsonl" % i)) if l.strip()]
     except Exception:
@@ -567,8 +556,71 @@ PY
   [ -n "$VERDICTS" ] || bad "the checks of the step back could not be made"
 }
 if [ "$MODE" = quarantine ]; then
-  log "== a quarantine: the newest generation refused by the two custodians, the standby stepped back, the one before restored"
-  stepped_back 2 1 "after the cutoff"
+  log "== a quarantine: the standby named the first of the run of the newest generation sealed before it, and nothing was refused or stepped back from"
+  VERDICTS="$(python3 - "$EVIDENCE" "$LEFT" <<'PY'
+import calendar, json, os, re, sys, time
+E, left = sys.argv[1], [int(x) for x in sys.argv[2].split()]
+def load(p):
+    try:
+        return json.load(open(os.path.join(E, p)))
+    except Exception:
+        return {}
+def say(good, yes, no):
+    print(("ok|" + yes) if good else ("bad|" + no))
+def ts(s):  # the seconds of an RFC 3339 time in UTC, with its fraction
+    m = re.match(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?Z$", s)
+    return calendar.timegm(time.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S")) + float(m.group(2) or 0)
+pol = load("operator/failover.json")
+q = pol.get("quarantine_seconds", 0)
+say(q > 0, "the policy distrusts what was sealed in the %d s before the trigger" % q, "the policy sets no quarantine")
+g0, g1, g2 = load("primary/generation-0.seal.json"), load("primary/generation-1.seal.json"), load("primary/generation-2.seal.json")
+# Generation 1 is the first of its run, as the policy rule counts runs
+# (sentinel.Retention): generation 0 sealed in another segment of time,
+# the quarantine over 62 - 2 x retain_generations, rounded up to the
+# nanosecond, counted from the Unix epoch. Were both in one segment, the
+# standby would rightly name generation 0, and the run would show nothing.
+def ns(s):  # the nanoseconds of an RFC 3339 time in UTC
+    m = re.match(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?Z$", s)
+    frac = ((m.group(2) or ".")[1:] + "000000000")[:9]
+    return calendar.timegm(time.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S")) * 10**9 + int(frac)
+try:
+    retain = (pol.get("custody") or {}).get("retain_generations") or 2
+    width = max(-(-q * 10**9 // max(62 - 2 * retain, 1)), 1)
+    apart = ns(g0["sealed_at"]) // width != ns(g1["sealed_at"]) // width
+    gap = (ns(g1["sealed_at"]) - ns(g0["sealed_at"])) / 1e9
+except Exception:
+    apart, gap, width = False, 0, 0
+say(apart, "generation 1 is the first of its run: generation 0 was sealed %.1f s before it, in another segment of time (%.3f s each)" % (gap, width / 1e9),
+    "generation 0 and generation 1 are in one segment of time, or their records do not say: the run shows nothing of generation 1")
+for i in left:
+    rep = load("custodian-%d/report.json" % i)
+    try:
+        at = ts(rep["trigger"]["at"])
+        before2, before1 = at - ts(g2["sealed_at"]), at - ts(g1["sealed_at"])
+        timing = before2 < q <= before1
+    except Exception:
+        timing, before2, before1 = False, 0, 0
+    say(timing, "by the last word of the sentinel custodian %d saw, generation 2 was sealed %.0f s before it — within the quarantine — and generation 1 %.0f s before it, outside" % (i, before2, before1),
+        "by the last word custodian %d saw, generation 2 is not within the quarantine with generation 1 outside it" % i)
+    try:
+        events = [json.loads(l) for l in open(os.path.join(E, "custodian-%d/audit-events.jsonl" % i)) if l.strip()]
+    except Exception:
+        events = []
+    denied = [e for e in events if e.get("kind") == "KEY_RELEASE_DENIED"]
+    back = (rep.get("custody") or {}).get("stepped_back") or []
+    say(not denied and not back and (rep.get("genome") or {}).get("generation") == 1,
+        "custodian %d refused nothing and stepped back from nothing: the standby named generation 1 at once" % i,
+        "custodian %d refused %d time(s), or stepped back from %s, or released another generation than 1" % (i, len(denied), [b.get("generation") for b in back]))
+rec = load("standby/receipt.json")
+say(rec.get("generation") == 1 and not (rec.get("custody") or {}).get("stepped_back"),
+    "the receipt names generation 1, and no generation stepped back from: generation 2, within the quarantine, was never named",
+    "the receipt names a generation stepped back from, or another than 1")
+PY
+)"
+  while IFS='|' read -r VERDICT WHAT; do
+    case "$VERDICT" in ok) ok "$WHAT" ;; bad) bad "$WHAT" ;; esac
+  done <<< "$VERDICTS"
+  [ -n "$VERDICTS" ] || bad "the checks of the quarantine could not be made"
 fi
 if [ "$MODE" = word ]; then
   log "== the sentinel's last word: two custodians a generation behind it, the path to the standby closed for it for a time; nothing refused, and generation 2 restored"

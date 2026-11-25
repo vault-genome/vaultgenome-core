@@ -76,6 +76,10 @@ type quorum struct {
 	beat time.Duration
 	// verifiers verify the reports of the custodians' chips on their words.
 	verifiers CustodianVerifiers
+	// standbyNoCutoff has the standby count no cutoff of the policy's
+	// quarantine, as one whose copy of the outbox holds no word of the
+	// sentinel's does: it names the newest generation it holds whole.
+	standbyNoCutoff atomic.Bool
 	// chip, when set before the sentinel starts, is the primary's TEE:
 	// every record carries its report.
 	chip *tee.Simulated
@@ -376,6 +380,14 @@ func newQuorum(t *testing.T, gateVals ...float32) *quorum {
 	}
 	rest, err := restorer.New(restorer.Config{BundleDir: q.outbox, RestoreDir: q.restores, Keys: keystore, Erase: keystore.EraseSealing,
 		TEE: q.standby, Kind: tee.ProviderSimulated, Clock: q.clock, Rescan: 20 * time.Millisecond, Gate: gate, Logger: slog.New(slog.DiscardHandler),
+		// The rule of the policy the rig stands under now: a test signs it
+		// anew after the rig is made.
+		Retention: func() sentinel.Retention {
+			if q.standbyNoCutoff.Load() {
+				return sentinel.Retention{}
+			}
+			return q.pol.Retention()
+		},
 		RefusedShares: func(kid ids.KeyID) []receipt.RefusedShare { return q.taking.Load().Refused(kid) }})
 	must(t, err)
 	q.rest, q.holder, q.keystore = rest, &holder{q: q}, keystore

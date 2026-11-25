@@ -42,12 +42,13 @@ func replacedOf(t *testing.T, c *custodianHost) []string {
 	return out
 }
 
-// A failover that stepped back, and the set made whole after it, on the
-// release binaries (ADR 0042, decisions 6, 8 and 11). Under a policy with a
-// quarantine the newest generation, 1, was sealed too late for the
-// custodians to vouch for. The primary and custodian 1 are lost at once.
-// Custodians 2 and 3 each refuse generation 1; the standby steps back,
-// restores generation 0, EXACT, and goes on by itself: the first generation
+// A failover that restored a generation older than the newest, and the
+// set made whole after it, on the release binaries (ADR 0042, decisions 6,
+// 8 and 11). Under a policy with a quarantine the newest generation, 1,
+// was sealed within it, too late for the custodians to vouch for. The
+// primary and custodian 1 are lost at once. The standby names generation
+// 0, sealed before the quarantine; custodians 2 and 3 give it, and the
+// standby restores it, EXACT, and goes on by itself: the first generation
 // its own sentinel deals is 1 too, of the chain it continues. So the two
 // that stay hold three generations — the primary's 0 and 1, and the
 // standby's 1: two genome keys of one number.
@@ -58,7 +59,7 @@ func replacedOf(t *testing.T, c *custodianHost) []string {
 // chain; each of the two that stayed destroys the keys of its old shares of
 // all three. The standby's sentinel deals to the set the replacement left,
 // and its next generation is held by all three. Every log verifies.
-func TestLiveCustody_AfterAFailoverThatSteppedBackTheSetIsMadeWholeAgain(t *testing.T) {
+func TestLiveCustody_AfterAFailoverToAnOlderGenerationTheSetIsMadeWholeAgain(t *testing.T) {
 	r := newCustodyRigWith(t, "5s", custodyRigOptions{goesOn: true, reserve: 1, lostAfter: "20s", quarantine: "10s"})
 	own := r.goesOn
 	dir := t.TempDir()
@@ -89,9 +90,9 @@ func TestLiveCustody_AfterAFailoverThatSteppedBackTheSetIsMadeWholeAgain(t *test
 	primary.kill()
 	procs[0].kill()
 
-	// Custodians 2 and 3 each decide on the primary's silence and refuse
-	// generation 1; the standby steps back, restores generation 0, EXACT, and
-	// goes on: the chain it continues begins at generation 1.
+	// Custodians 2 and 3 each decide on the primary's silence and give
+	// generation 0, which the standby names; it restores it, EXACT, and goes
+	// on: the chain it continues begins at generation 1.
 	var first [2]failoverReport
 	for n, i := range []int{2, 3} {
 		p := procs[i-1]
@@ -110,8 +111,8 @@ func TestLiveCustody_AfterAFailoverThatSteppedBackTheSetIsMadeWholeAgain(t *test
 			rep.Continued.Generation != 1 || rep.Continued.ParentGeneration != 0 {
 			t.Fatalf("%s: report %+v", p.name, rep)
 		}
-		if log := p.log.String(); !strings.Contains(log, "this custodian refused the generation, and told the standby") {
-			t.Fatalf("%s does not say that it refused generation 1:\n%s", p.name, log)
+		if log := p.log.String(); strings.Contains(log, "this custodian refused the generation") {
+			t.Fatalf("%s refused a generation the standby named:\n%s", p.name, log)
 		}
 	}
 	// The standby's sentinel deals its first generation, 1, by the words of

@@ -262,15 +262,19 @@ func newDaemon(cfg Config, logger *slog.Logger) (*daemon, error) {
 	)
 	if cfg.Genome.Enabled() {
 		rest, err = restorer.New(restorer.Config{
-			BundleDir:      cfg.Genome.BundleDir,
-			RestoreDir:     cfg.Genome.RestoreDir,
-			Keys:           keystore,
-			Erase:          keystore.EraseSealing,
-			TEE:            producer,
-			Kind:           kind,
-			Logger:         logger,
-			Clock:          clock,
-			Rescan:         time.Duration(cfg.Genome.RescanSeconds) * time.Second,
+			BundleDir:  cfg.Genome.BundleDir,
+			RestoreDir: cfg.Genome.RestoreDir,
+			Keys:       keystore,
+			Erase:      keystore.EraseSealing,
+			TEE:        producer,
+			Kind:       kind,
+			Logger:     logger,
+			Clock:      clock,
+			Rescan:     time.Duration(cfg.Genome.RescanSeconds) * time.Second,
+			// Under custodians: the generation named and assembled under a
+			// quarantine is one a failover may restore, sealed by its cutoff
+			// (decision 6).
+			Retention:      func() sentinel.Retention { return policy.Retention() },
 			MaxBundleBytes: cfg.Genome.MaxBundleBytes,
 			Gate:           gateConfig(cfg.Genome.Gate),
 			AfterRestore:   afterRestoreConfig(cfg.Genome.AfterRestore),

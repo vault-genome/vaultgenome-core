@@ -447,6 +447,27 @@ published work this record names where it uses it.
    against the custodian for it. A key that is assembled stays: the
    standby restores it however long that takes.
 
+   Under a policy with a quarantine the standby names, of what it holds
+   whole, the newest generation a failover may restore that was sealed
+   no later than the cutoff — the sentinel's last word in its copy of
+   the outbox, the later of its heartbeat and its report of a
+   compromise, less the quarantine. A failover may restore the first of
+   every run, the newest `retain_generations` and the standby's own
+   window (decision 9): so it restores the anchor — the first of the run
+   the newest generation sealed by the cutoff is in, less than a segment
+   of time older than what a failover under one authority chooses (ADR
+   0012) —, or, when the standby is behind, one of its window. Every
+   custodian keeps and names these, and a machine a re-dealing brought
+   in holds them; the newest generation sealed by the cutoff may be none
+   of them. The custodians
+   refuse every generation sealed after the cutoff; a standby that named
+   those, the newest first, stepped back from one at a time, and with
+   more of them than a receipt names stepped back no further and
+   restored nothing — whoever can change the state the primary watches
+   had it seal as many, without its key. What it says it holds whole, by
+   which a custodian destroys keys (decision 9), is the newest it holds
+   whole still.
+
    The standby steps back. A custodian that has found the generation
    the standby names wanting — sealed within the policy's quarantine, or
    after the sentinel's last word as the custodian knows it, or past the
@@ -1927,7 +1948,10 @@ Where it does not rest on a standard, said plainly:
   bounded twice: by the policy's bound on the age of the state
   (`max_rpo_seconds`, when the policy sets one), which every honest
   custodian holds a generation to, and by the eight generations a
-  standby steps back from at most.
+  standby steps back from at most. A quarantine is not stepped back
+  through: under one the standby names a generation by the cutoff, less
+  than a segment of time older than the newest sealed by it (decision
+  6).
 - **A word of the sentinel that is kept from the custodians and from
   the standby.** A custodian vouches for nothing sealed after the
   sentinel's last word, and takes that word from its own copy of the
