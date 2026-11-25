@@ -142,8 +142,11 @@ acpctl sentinel watch --content-dir /var/lib/model/genome \
 
   A path wire fires on any change of what the path is: its type, its
   permissions with the setuid, setgid and sticky bits, its owner and
-  group, a file's content, a symlink's target, and for a directory
-  everything beneath it. Probes can be any command that exits 0 while the
+  group, on Linux its capabilities and its access-control lists (what
+  `getcap` and `getfacl` show), a file's content, a symlink's target, and
+  for a directory everything beneath it. It does not read other extended
+  attributes — a SELinux label, an application's own —: give those to a
+  probe where they matter. Probes can be any command that exits 0 while the
   machine is sound. Every wire must pass when the sentinel is armed, or it
   is not armed.
 - **The arming.** The tripwires are armed once

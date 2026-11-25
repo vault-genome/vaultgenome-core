@@ -98,9 +98,12 @@ func (w *PathWire) Check() *Trip {
 // of a file its size and the digest of its content), sorted. The mode is
 // the permission bits with the setuid, setgid and sticky bits (modeBits),
 // the owner the user and the group, by their numbers: what a file may do
-// as another user, and who may change it, is part of what it is. What a
-// file-integrity checker sees beyond that — extended attributes — is a
-// probe's to watch (ProbeWire).
+// as another user, and who may change it, is part of what it is. On Linux
+// that is said by two kinds of extended attribute as well — a file's
+// capabilities and its access-control lists —, and a file and a directory
+// are hashed with them (attrsOf). What a file-integrity checker sees
+// beyond that — a label, an application's own attribute — is a probe's to
+// watch (ProbeWire).
 func pathDigest(path string) (string, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
@@ -183,6 +186,10 @@ func entryLine(path, rel string, info fs.FileInfo) (string, error) {
 		}
 		return fmt.Sprintf("%s\x00link\x00%d:%d\x00%s\n", rel, uid, gid, target), nil
 	case mode.IsRegular():
+		attrs, err := attrsOf(path)
+		if err != nil {
+			return "", err
+		}
 		f, err := os.Open(path)
 		if err != nil {
 			return "", err
@@ -193,9 +200,13 @@ func entryLine(path, rel string, info fs.FileInfo) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("%s\x00file\x00%o\x00%d:%d\x00%d\x00%x\n", rel, modeBits(mode), uid, gid, n, h.Sum(nil)), nil
+		return fmt.Sprintf("%s\x00file\x00%o\x00%d:%d\x00%s\x00%d\x00%x\n", rel, modeBits(mode), uid, gid, attrs, n, h.Sum(nil)), nil
 	default:
-		return fmt.Sprintf("%s\x00%s\x00%o\x00%d:%d\n", rel, mode.Type(), modeBits(mode), uid, gid), nil
+		attrs, err := attrsOf(path)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("%s\x00%s\x00%o\x00%d:%d\x00%s\n", rel, mode.Type(), modeBits(mode), uid, gid, attrs), nil
 	}
 }
 

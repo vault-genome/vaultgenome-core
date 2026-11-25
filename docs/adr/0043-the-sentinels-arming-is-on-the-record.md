@@ -51,6 +51,18 @@ live without one has to restart its sentinel by itself, and safely.
    longer what was armed, with every byte as it was. As first built the
    digest took the nine permission bits alone.
 
+   On Linux, where a sentinel runs, a file and a directory are hashed
+   with two kinds of extended attribute as well: a file's capabilities
+   (`security.capability`) and its access-control lists
+   (`system.posix_acl_access`, `system.posix_acl_default`). They say the
+   same two things by other means — a capability on a binary is a setuid
+   bit under another name, and an access-control list gives a path to a
+   user its mode does not name. No attribute is read through a symlink,
+   and a path whose attributes cannot be read is one a wire is not armed
+   on. Other attributes — a security label, a digest the system keeps
+   for itself, an application's own — are not in the digest: a probe
+   watches those where they matter.
+
    The arming is named by its digest: the SHA-256 of the record's
    canonical form without signature and without the report. The moment
    is part of it: an arming made again is another arming, whatever the

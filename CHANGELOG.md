@@ -2736,6 +2736,18 @@ given release can still open.
 
 ### Fixed
 
+- **On Linux a path tripwire sees a path's capabilities and its
+  access-control lists** (ADR 0043, decision 1;
+  `internal/genome/sentinel`). What a file may do as another user, and
+  who may change it, is said on Linux by extended attributes as well as
+  by its mode and its owner: `setcap` on a watched binary and `setfacl`
+  on a watched credential changed neither, and fired nothing. Found
+  while the mode was put right. A file and a directory are now hashed
+  with `security.capability`, `system.posix_acl_access` and
+  `system.posix_acl_default`; no attribute is read through a symlink;
+  a path whose attributes cannot be read is not armed. Other attributes
+  are a probe's to watch.
+
 - **A path tripwire sees the whole mode and the owner** (ADR 0043,
   decision 1; `internal/genome/sentinel`). The digest a path tripwire
   is armed with took a path's nine permission bits, and neither the
