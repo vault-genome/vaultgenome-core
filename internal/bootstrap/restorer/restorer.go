@@ -209,6 +209,10 @@ type Record struct {
 type entry struct {
 	rec    Record
 	signed *receipt.Signed
+	// failed is the TEE's word that the restore failed, when it failed and
+	// the TEE signed it (receipt.SignFailure): what a source believes the
+	// failure on.
+	failed *receipt.SignedFailure
 }
 
 // indexed caches one bundle file's key ID, keyed by its size and mtime,
@@ -807,6 +811,21 @@ func (r *Restorer) restoreOne(kid, path string) {
 		r.update(kid, func(rec *Record) {
 			rec.State, rec.FinishedAt, rec.Error = StateFailed, &finished, err.Error()
 		})
+		// The failure under the TEE's signature: what a source believes a
+		// restore failed on, and nothing else this destination answers. One
+		// the TEE does not sign leaves the sources asking until their
+		// decisions close (receipt.Failure).
+		failed, serr := receipt.SignFailure(receipt.Failure{
+			Schema: receipt.FailureSchema, KeyID: kid, DestinationKind: string(r.cfg.Kind),
+			DestinationMeasurement: hex.EncodeToString(r.cfg.TEE.Measurement()), Reason: receipt.FailureReason(err.Error()), FailedAt: finished,
+		}, r.cfg.TEE)
+		if serr != nil {
+			r.log.Error("the TEE did not sign that the restore failed: the sources are told nothing they can believe", slog.String("key_id", kid), slog.String("err", serr.Error()))
+		} else {
+			r.mu.Lock()
+			r.entries[kid].failed = &failed
+			r.mu.Unlock()
+		}
 		r.log.Error("genome restore failed", slog.String("key_id", kid), slog.String("err", err.Error()))
 		return
 	}
@@ -1035,4 +1054,15 @@ func (r *Restorer) Receipt(kid string) (receipt.Signed, Record, bool) {
 		return receipt.Signed{}, e.rec, true
 	}
 	return *e.signed, e.rec, true
+}
+
+// Failure returns the TEE's word that the restore of kid failed, when it
+// failed and the TEE signed that.
+func (r *Restorer) Failure(kid string) (receipt.SignedFailure, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if e, ok := r.entries[kid]; ok && e.failed != nil {
+		return *e.failed, true
+	}
+	return receipt.SignedFailure{}, false
 }

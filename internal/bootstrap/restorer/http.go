@@ -109,9 +109,11 @@ func (r *Restorer) Routes(bearerToken string) map[string]http.HandlerFunc {
 				writeNoReceipt(w, http.StatusNotFound, shared_errors.CategoryOperational, receipt.CodeKeyNotReleased,
 					"no key "+kid+" was released to this destination", nil)
 			case signed.Receipt == nil && rec.State == StateFailed:
-				// Final: asking again will not bring a receipt.
-				writeNoReceipt(w, http.StatusUnprocessableEntity, shared_errors.CategoryIntegrity, receipt.CodeRestoreFailed,
-					"restore failed: "+rec.Error, &rec)
+				// Final: asking again will not bring a receipt. A source believes
+				// that on the TEE's word beside it, and on nothing else.
+				failed, _ := r.Failure(kid)
+				writeNoReceiptWith(w, http.StatusUnprocessableEntity, shared_errors.CategoryIntegrity, receipt.CodeRestoreFailed,
+					"restore failed: "+rec.Error, &rec, &failed)
 			case signed.Receipt == nil:
 				writeNoReceipt(w, http.StatusConflict, shared_errors.CategoryOperational, receipt.CodeRestoreInProgress,
 					"restore not complete", &rec)
@@ -185,9 +187,18 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 // the HTTP status alone suggests. The restore's record, when there is
 // one, goes beside it.
 func writeNoReceipt(w http.ResponseWriter, status int, category shared_errors.Category, code, message string, rec *Record) {
+	writeNoReceiptWith(w, status, category, code, message, rec, nil)
+}
+
+// writeNoReceiptWith is writeNoReceipt with the TEE's word that the restore
+// failed beside the answer, when there is one.
+func writeNoReceiptWith(w http.ResponseWriter, status int, category shared_errors.Category, code, message string, rec *Record, failed *receipt.SignedFailure) {
 	body := map[string]any{"error": map[string]string{"category": category.String(), "code": code, "message": message}}
 	if rec != nil {
 		body["restore"] = rec
+	}
+	if failed != nil && len(failed.Failure) > 0 {
+		body["failure"] = failed
 	}
 	writeJSON(w, status, body)
 }

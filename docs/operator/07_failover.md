@@ -415,9 +415,11 @@ here. It is required with such a policy and refused without one.
   declined, with the reason in the report and on the log — a trigger before
   the failover, or one on the standby after it (`standby_trigger`). 1:
   failed, for example an operator stop refused the release, or the standby
-  did not restore. A standby that says its restore failed is believed at
-  once: the run does not wait out `-confirm-wait` for a receipt that will
-  not come.
+  did not restore. A standby whose TEE signs that its restore failed is
+  believed at once: the run does not wait out `-confirm-wait` for a receipt
+  that will not come. An answer it gives with nothing its TEE signed — a
+  status, an error it names — is no word on the restore: the run asks again
+  until `-confirm-wait` runs out, and reports that answer as the last.
 
 Run it as a service that restarts on failure. A restart re-reads the policy and
 the audit log, so a spent policy never runs twice. A failover that was decided

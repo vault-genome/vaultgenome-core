@@ -295,6 +295,15 @@ func TestRestorer_FailsClosed(t *testing.T) {
 	require.Equal(t, "restore failed: "+rec.Error, why.Error.Message)
 	require.NotNil(t, why.Restore)
 	require.Equal(t, StateFailed, why.Restore.State)
+	// And beside it the TEE's word that the restore failed, which is what a
+	// source believes it on (finding A8-5): it verifies under this
+	// destination's TEE, and names the key and the reason.
+	require.NotNil(t, why.Failure, "no word of the TEE's on the failure")
+	failed, m, err := receipt.VerifyFailure(*why.Failure, tee.NewSimulatedVerifier(f.tee.PublicKey(), f.tee.Measurement()))
+	require.NoError(t, err)
+	require.Equal(t, f.tee.Measurement(), m)
+	require.Equal(t, kid, failed.KeyID)
+	require.Equal(t, receipt.FailureReason(rec.Error), failed.Reason)
 
 	// The operator replaces the bundle and the source releases again.
 	require.NoError(t, os.WriteFile(filepath.Join(f.bundles, "g.genome"), blob, 0o644))
@@ -313,7 +322,8 @@ type noReceipt struct {
 		Code     string `json:"code"`
 		Message  string `json:"message"`
 	} `json:"error"`
-	Restore *Record `json:"restore"`
+	Restore *Record                `json:"restore"`
+	Failure *receipt.SignedFailure `json:"failure"`
 }
 
 func noReceiptOf(t *testing.T, body []byte) noReceipt {

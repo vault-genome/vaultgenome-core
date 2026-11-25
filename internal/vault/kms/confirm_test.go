@@ -231,6 +231,9 @@ func TestHTTPTransport_FetchRestoreReceipt(t *testing.T) {
 		DecisionID: "d", RequestID: "r", TokenID: "t", DestinationKind: tee.ProviderSimulated,
 		DestinationMeasurement: f.destMeasure,
 	}, "genome-x"), f.destProducer)
+	failure, err := receipt.SignFailure(receipt.Failure{Schema: receipt.FailureSchema, KeyID: "failed-and-signed", DestinationKind: string(tee.ProviderSimulated),
+		DestinationMeasurement: hex.EncodeToString(f.destMeasure), Reason: "restorer: the gate backend could not run: exit status 1", FailedAt: stdtime.Date(2026, 11, 25, 10, 0, 0, 0, stdtime.UTC)}, f.destProducer)
+	require.NoError(t, err)
 	var gotAuth, gotKey string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotAuth, gotKey = r.Header.Get("Authorization"), r.URL.Query().Get("key_id")
@@ -245,6 +248,9 @@ func TestHTTPTransport_FetchRestoreReceipt(t *testing.T) {
 		case "failed":
 			w.WriteHeader(http.StatusUnprocessableEntity)
 			_, _ = w.Write([]byte(`{"error":{"category":"integrity","code":"restore_failed","message":"restore failed: restorer: the gate backend could not run: exit status 1"},"restore":{"state":"failed"}}`))
+		case "failed-and-signed":
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"category": "integrity", "code": "restore_failed", "message": "restore failed: restorer: the gate backend could not run: exit status 1"}, "failure": failure})
 		case "busy-as-earlier-releases-said-it":
 			w.WriteHeader(http.StatusConflict)
 			_, _ = w.Write([]byte(`{"error":"restore not complete"}`))
@@ -267,24 +273,34 @@ func TestHTTPTransport_FetchRestoreReceipt(t *testing.T) {
 	require.True(t, shared_errors.Is(err, shared_errors.CategoryOperational), "a restore in progress is retried: %v", err)
 	require.Equal(t, receipt.CodeRestoreInProgress, shared_errors.CodeOf(err))
 
-	// A restore that failed is final, and is reported as what it is: the
-	// destination's own code and reason, not a guess from the status.
+	// A restore that failed, said with nothing the destination's TEE
+	// signed, is no word on the restore (finding A8-5): retried, and
+	// reported as what the destination said — its own code and reason.
 	_, err = tr.FetchRestoreReceipt(context.Background(), srv.URL, "failed")
-	require.True(t, shared_errors.Is(err, shared_errors.CategoryIntegrity), "a failed restore is not retried: %v", err)
-	require.Equal(t, receipt.CodeRestoreFailed, shared_errors.CodeOf(err))
+	require.True(t, shared_errors.Is(err, shared_errors.CategoryOperational), "an unsigned word ends the run: %v", err)
+	require.Contains(t, err.Error(), "integrity[restore_failed]")
 	require.Contains(t, err.Error(), "restore failed: restorer: the gate backend could not run")
 	require.NotContains(t, err.Error(), shared_errors.CodeSignatureInvalid)
+	require.False(t, errors.As(err, new(*RestoreFailed)))
+	// Said beside the TEE's word on it, it comes to the caller to verify
+	// (ConfirmRestore): until then it is no word either.
+	_, err = tr.FetchRestoreReceipt(context.Background(), srv.URL, "failed-and-signed")
+	require.True(t, shared_errors.Is(err, shared_errors.CategoryOperational), "%v", err)
+	var failed *RestoreFailed
+	require.True(t, errors.As(err, &failed))
+	require.Equal(t, failure, failed.Signed)
+	require.Contains(t, failed.Error(), "integrity[restore_failed]")
 
 	// A destination of an earlier release answers without the envelope:
 	// it is classified by its status alone, as before.
 	_, err = tr.FetchRestoreReceipt(context.Background(), srv.URL, "busy-as-earlier-releases-said-it")
 	require.True(t, shared_errors.Is(err, shared_errors.CategoryOperational), "%v", err)
 	_, err = tr.FetchRestoreReceipt(context.Background(), srv.URL, "failed-as-earlier-releases-said-it")
-	require.True(t, shared_errors.Is(err, shared_errors.CategoryIntegrity), "%v", err)
-	require.Equal(t, shared_errors.CodeSignatureInvalid, shared_errors.CodeOf(err))
+	require.True(t, shared_errors.Is(err, shared_errors.CategoryOperational), "%v", err)
+	require.Contains(t, err.Error(), "returned HTTP 422")
 
 	_, err = tr.FetchRestoreReceipt(context.Background(), srv.URL, "empty")
-	require.True(t, shared_errors.Is(err, shared_errors.CategoryStructural))
+	require.True(t, shared_errors.Is(err, shared_errors.CategoryOperational), "an answer that is no receipt ends the run: %v", err)
 
 	_, err = tr.FetchRestoreReceipt(context.Background(), "http://127.0.0.1:1", "genome-x")
 	require.Error(t, err)

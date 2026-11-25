@@ -180,27 +180,65 @@ func (t *HTTPTransport) SendKeyReleaseRefusal(ctx context.Context, endpoint stri
 // restore of the genome keyed kid: GET
 // <endpoint>/v1/genome/receipt?key_id=<kid>. A restore that has not
 // finished answers 409, returned as an Operational error to retry
-// (receipt.CodeRestoreInProgress). One that failed answers 422, returned
-// as an Integrity error under receipt.CodeRestoreFailed, with the
-// destination's reason in its message: final, no receipt will come. A
-// destination of a release that answered without the classified envelope
-// is classified by its status alone (classifyHTTPError).
+// (receipt.CodeRestoreInProgress). One that failed answers 422 under
+// receipt.CodeRestoreFailed, with the destination's reason and, beside it,
+// its TEE's word that the restore failed: returned as an Operational error
+// that carries that word as a *RestoreFailed, final once ConfirmRestore
+// verifies it. A destination of a release that answered without the
+// classified envelope is classified by its status alone
+// (classifyHTTPError), and that is no word either.
+//
+// What is final comes under the destination's TEE: the receipt, or its
+// signed word that the restore failed (receipt.SignedFailure), which the
+// error carries as a *RestoreFailed for the caller to verify
+// (ConfirmRestore). Anything else the destination answers in place of a
+// receipt — whatever its status, whatever category it names — is no word
+// on the restore, and Operational: the source asks again, and its run does
+// not end on an answer nobody signed.
 func (t *HTTPTransport) FetchRestoreReceipt(ctx context.Context, endpoint string, kid ids.KeyID) (receipt.Signed, error) {
 	u := joinEndpoint(endpoint, "/v1/genome/receipt") + "?key_id=" + url.QueryEscape(string(kid))
-	body, err := t.do(ctx, http.MethodGet, u, nil)
+	status, body, err := t.exchange(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return receipt.Signed{}, err
 	}
-	var s receipt.Signed
-	if err := json.Unmarshal(body, &s); err != nil || len(s.Receipt) == 0 || len(s.Evidence) == 0 {
-		return receipt.Signed{}, shared_errors.Structural(
-			shared_errors.CodeFieldValueInvalid,
-			"kms.HTTPTransport.FetchRestoreReceipt: the destination's answer is not a signed receipt",
-			err,
-		)
+	if status >= 200 && status < 300 {
+		var s receipt.Signed
+		if err := json.Unmarshal(body, &s); err != nil || len(s.Receipt) == 0 || len(s.Evidence) == 0 {
+			return receipt.Signed{}, shared_errors.Operational(
+				shared_errors.CodeResourceExhausted,
+				"kms.HTTPTransport.FetchRestoreReceipt: the destination's answer is not a signed receipt",
+				err,
+			)
+		}
+		return s, nil
 	}
-	return s, nil
+	said := classifyHTTPError(status, body, u)
+	var signed struct {
+		Failure *receipt.SignedFailure `json:"failure"`
+	}
+	if status == http.StatusUnprocessableEntity && json.Unmarshal(body, &signed) == nil && signed.Failure != nil {
+		return receipt.Signed{}, shared_errors.Operational(shared_errors.CodeResourceExhausted,
+			"kms.HTTPTransport.FetchRestoreReceipt: the destination says its restore failed; that is its word once its TEE's signature beside it verifies",
+			&RestoreFailed{Signed: *signed.Failure, Said: said})
+	}
+	if shared_errors.Is(said, shared_errors.CategoryOperational) {
+		return receipt.Signed{}, said
+	}
+	return receipt.Signed{}, shared_errors.Operational(shared_errors.CodeResourceExhausted,
+		"kms.HTTPTransport.FetchRestoreReceipt: the destination answered no receipt, and nothing its TEE signed", said)
 }
+
+// RestoreFailed is a destination's answer that its restore failed, with
+// what it gave beside it as its TEE's word on that: final once that word
+// verifies (ConfirmRestore), and no word before.
+type RestoreFailed struct {
+	Signed receipt.SignedFailure
+	// Said is the destination's answer, classified by what it says of
+	// itself — unsigned.
+	Said error
+}
+
+func (e *RestoreFailed) Error() string { return e.Said.Error() }
 
 // FetchOutboxFile fetches one of the sentinel's records or shares files
 // that the destination holds in its copy of the primary's outbox: GET
@@ -330,6 +368,20 @@ func (t *HTTPTransport) postJSON(ctx context.Context, url string, body []byte) (
 }
 
 func (t *HTTPTransport) do(ctx context.Context, method, url string, body []byte) ([]byte, error) {
+	status, respBody, err := t.exchange(ctx, method, url, body)
+	if err != nil {
+		return nil, err
+	}
+	if status < 200 || status >= 300 {
+		return nil, classifyHTTPError(status, respBody, url)
+	}
+	return respBody, nil
+}
+
+// exchange is one request and its answer: the status and the body, read
+// within maxResponseBytes. An error is the request's own — it could not be
+// made, or no answer came —, never what the destination answered.
+func (t *HTTPTransport) exchange(ctx context.Context, method, url string, body []byte) (int, []byte, error) {
 	if t.timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, t.timeout)
@@ -341,7 +393,7 @@ func (t *HTTPTransport) do(ctx context.Context, method, url string, body []byte)
 	}
 	httpReq, err := http.NewRequestWithContext(ctx, method, url, reqBody)
 	if err != nil {
-		return nil, shared_errors.Structural(
+		return 0, nil, shared_errors.Structural(
 			shared_errors.CodeFieldValueInvalid,
 			"kms.HTTPTransport: build request failed",
 			err,
@@ -357,7 +409,7 @@ func (t *HTTPTransport) do(ctx context.Context, method, url string, body []byte)
 
 	resp, err := t.httpClient.Do(httpReq)
 	if err != nil {
-		return nil, shared_errors.Operational(
+		return 0, nil, shared_errors.Operational(
 			shared_errors.CodeResourceExhausted,
 			fmt.Sprintf("kms.HTTPTransport: %s %s failed", method, url),
 			err,
@@ -367,23 +419,20 @@ func (t *HTTPTransport) do(ctx context.Context, method, url string, body []byte)
 
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil {
-		return nil, shared_errors.Operational(
+		return 0, nil, shared_errors.Operational(
 			shared_errors.CodeResourceExhausted,
 			"kms.HTTPTransport: read response body failed",
 			err,
 		)
 	}
 	if len(respBody) > maxResponseBytes {
-		return nil, shared_errors.Operational(
+		return 0, nil, shared_errors.Operational(
 			shared_errors.CodeResourceExhausted,
 			fmt.Sprintf("kms.HTTPTransport: %s %s answered more than %d bytes: no answer is that long", method, url, maxResponseBytes),
 			nil,
 		)
 	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, classifyHTTPError(resp.StatusCode, respBody, url)
-	}
-	return respBody, nil
+	return resp.StatusCode, respBody, nil
 }
 
 // httpHandshakeResponse is the wire shape the destination's HTTP

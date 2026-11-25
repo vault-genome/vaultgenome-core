@@ -472,6 +472,18 @@ published work this record names where it uses it.
    decision is closed is erased before the shares are chosen, never
    after.
 
+   What is final for a custodian comes under the standby's TEE: its
+   receipt, or its TEE's word that the restore failed (the bundle did not
+   open, a gate the policy requires could not be run), signed as a
+   receipt is under a challenge of its own, which the custodian verifies
+   as it verifies a receipt — under the standby's TEE family, by the
+   measurement the key was released to, of the key it asked of. Anything
+   else the standby answers in place of a receipt is no word on the
+   restore, whatever its status or the category it names: the custodian
+   asks again until its decision closes, and its run does not end on an
+   answer nobody signed. The custodian reads an answer up to 4 MiB, the
+   most the standby takes of what it is sent, and follows no redirect.
+
    Under a policy with a quarantine the standby names, of what it holds
    whole, the newest generation a failover may restore that was sealed
    no later than the cutoff — the sentinel's last word in its copy of

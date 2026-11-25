@@ -200,7 +200,8 @@ const (
 	CodeRestoreInProgress = "restore_in_progress"
 	// CodeRestoreFailed: the restore failed — the bundle did not open, or
 	// a required gate could not be run. Integrity, and final: no receipt
-	// will come for this release.
+	// will come for this release. A source believes it on the destination's
+	// TEE's word beside it (Failure), and on nothing else.
 	CodeRestoreFailed = "restore_failed"
 	// CodeKeyNotReleased: no release of that key has reached this
 	// destination. Operational: a source that has only just released it
@@ -391,12 +392,16 @@ func (c *Custody) validate() []error {
 // MaxRefusedReason bytes, cut between two characters and never inside
 // one — a character cut in two would be written out as another, longer
 // one, and the receipt would no longer be the one that was signed for.
-func Reason(s string) string {
+func Reason(s string) string { return fitReason(s, MaxRefusedReason) }
+
+// fitReason is s on one line — every run of white space one space — of at
+// most limit bytes, cut between two characters.
+func fitReason(s string, limit int) string {
 	s = strings.Join(strings.Fields(s), " ")
-	if len(s) <= MaxRefusedReason {
+	if len(s) <= limit {
 		return s
 	}
-	cut := MaxRefusedReason
+	cut := limit
 	for cut > 0 && !utf8.RuneStart(s[cut]) {
 		cut--
 	}

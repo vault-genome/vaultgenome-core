@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -25,6 +26,32 @@ import (
 // HTTPTransport implements it.
 type ReceiptFetcher interface {
 	FetchRestoreReceipt(ctx context.Context, endpoint string, kid ids.KeyID) (receipt.Signed, error)
+}
+
+// failedOrNot is what an answer of the destination in place of a receipt
+// comes to: final — the restore failed — when it carries the TEE's word on
+// that, which verifies under the destination's TEE family, is signed by
+// the measurement the key was released to and names the key asked of;
+// and otherwise what it was, an Operational error the source meets by
+// asking again until its decision closes.
+func (c *Coordinator) failedOrNot(err error, verifier tee.Verifier, rel AuthorizedRelease, req ConfirmRequest) error {
+	var failed *RestoreFailed
+	if !errors.As(err, &failed) {
+		return err
+	}
+	f, m, verr := receipt.VerifyFailure(failed.Signed, verifier)
+	switch {
+	case verr != nil:
+		return shared_errors.Operational(shared_errors.CodeResourceExhausted,
+			fmt.Sprintf("kms.ConfirmRestore: the destination says its restore failed, and its TEE's word on that does not verify (%v): no word", verr), err)
+	case !bytes.Equal(m, rel.DestinationMeasurement):
+		return shared_errors.Operational(shared_errors.CodeResourceExhausted,
+			fmt.Sprintf("kms.ConfirmRestore: the failure beside the destination's answer is signed by TEE measurement %x, and the key was released to %x: no word", []byte(m), rel.DestinationMeasurement), err)
+	case f.KeyID != string(req.KeyID):
+		return shared_errors.Operational(shared_errors.CodeResourceExhausted,
+			fmt.Sprintf("kms.ConfirmRestore: the failure beside the destination's answer is of key %q, not %q: no word", f.KeyID, req.KeyID), err)
+	}
+	return shared_errors.Integrity(receipt.CodeRestoreFailed, "kms.ConfirmRestore: under the destination's TEE: restore failed: "+f.Reason, nil)
 }
 
 // AuthorizedRelease is what the audit log recorded when a key release was
@@ -286,7 +313,7 @@ func (c *Coordinator) ConfirmRestore(ctx context.Context, req ConfirmRequest) (C
 
 	signed, err := c.receipts.FetchRestoreReceipt(ctx, req.DestinationEndpoint, req.KeyID)
 	if err != nil {
-		return ConfirmResult{}, err
+		return ConfirmResult{}, c.failedOrNot(err, verifier, rel, req)
 	}
 	rc, measurement, err := receipt.Verify(signed, verifier)
 	if err != nil {

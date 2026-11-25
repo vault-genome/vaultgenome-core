@@ -2736,6 +2736,24 @@ given release can still open.
 
 ### Fixed
 
+- **A custodian believes a restore failed on the standby's TEE's word
+  alone** (ADR 0042, decision 6; `internal/genome/receipt`,
+  `internal/bootstrap/restorer`, `internal/vault/kms`). A custodian took
+  the category of what the standby answered in place of a receipt from
+  the answer itself, which nobody signed: one 422, 403 or 400 for the
+  receipt — from a node on the way with no mutual TLS, or a host of the
+  standby — ended the custodian's run and its process, and a failover
+  that was decided and did not complete spends its policy. Named by a
+  reading (A8-5, 24.11); shown by a test that fails without the change.
+  The standby now signs under its TEE that a restore failed — a
+  `vault-genome/restore-failure/v1` statement, under a challenge of its
+  own so that it is never taken for a receipt — and gives it beside its
+  422. A custodian believes the failure at once when that word verifies
+  under the standby's TEE, by the measurement the key was released to, of
+  the key it asked of; anything else the standby answers without a
+  receipt is no word, an operational error, and the custodian asks again
+  until its decision closes.
+
 - **The custodian's transport reads an answer within a bound, and
   follows no redirect** (ADR 0042, decision 6; `internal/vault/kms`). It
   read whatever the standby's endpoint answered, without bound, and
