@@ -840,25 +840,39 @@ published work this record names where it uses it.
    statements for every other member of the new set, as it keeps them
    and after each is on its log — its dealings, its acceptances, its
    records that something is in force, its accusations each with the
-   dealing accused — and has them again after its next turn. The order
+   dealing accused —, and with them the dealings of the other dealers
+   it keeps, taken or kept apart, and has them again after its next
+   turn. A dealer that gives one member one dealing and another a second
+   — two openings, or two dealings of one generation — is so shown wrong
+   by every member: each comes to hold both under the dealer's
+   signature, and a custodian opens a re-dealing once and deals its
+   share of a generation once; nobody need take another member's word
+   for it. The order
    in which they arrive, how often, and what is lost on the way change
    nothing but the time it takes; a key is asked for and offered apart,
    and is asked for again by a custodian that was started again. They
    are fetched by what a machine's parcel holds: its contents name each
    statement by kind, digest and length, and are no longer than the
-   statements one machine of the re-dealing makes can take — a dealer
-   opens once and deals each generation once, a member accepts and
-   records each set of dealings once, and accuses, of each other member,
-   no more dealings than that member deals. Whoever fetches asks for the
+   statements one machine of the re-dealing makes, and the dealings it
+   keeps of the others, can take — a dealer opens once and deals each
+   generation once, a member accepts and records each set of dealings
+   once, and accuses, of each other member, no more dealings than that
+   member deals; of each dealer a machine keeps no more dealings, taken
+   and apart, than a dealer makes. Whoever fetches asks for the
    statements it does not keep, each by its digest, and reads no more of
    one than its contents name, within what a statement of its kind may
-   be. Nothing comes off the wire past what the protocol bounds, and
-   what a machine has taken is not fetched again. What a machine keeps
-   is bounded as what it fetches is: of one machine, of one kind, it
-   keeps no more statements than a machine makes of that kind in one
-   re-dealing — the numbers a parcel's contents are held to —, however
-   many parcels it is given. Each is kept under its maker's signature,
-   so only that machine fills its own count. One that makes more — a
+   be. Of the dealings of other dealers it fetches no more bytes of one
+   parcel at a time than one dealing may be: a dealing is what shows a
+   dealer wrong, what it keeps of them as any dealer's it does not fetch
+   again, and a machine that names what nobody dealt costs a round no
+   more than that. Nothing comes off the wire past what the protocol
+   bounds, and what a machine has taken is not fetched again. What a
+   machine keeps is bounded as what it fetches is: of one machine, of
+   one kind, it keeps no more statements than a machine makes of that
+   kind in one re-dealing — the numbers a parcel's contents are held to
+   —, however many parcels it is given. Each is kept under its maker's
+   signature, so only that machine fills its own count. One that makes
+   more — a
    dealer that deals a generation again and again, each dealing a new
    statement that shows it wrong — is shown wrong by the first, and what
    it sends past the count is neither kept nor put on the log. Nor does a machine

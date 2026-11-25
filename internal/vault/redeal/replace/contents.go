@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/vault-genome/vaultgenome-core/internal/shared/safejson"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/kept"
@@ -59,7 +60,34 @@ func MaxContentsBytes(r statement.Redealing) int {
 // maxItems is the most statements one machine's parcel of the re-dealing
 // holds.
 func maxItems(r statement.Redealing) int {
-	return MaxDealings + MaxAcceptances + MaxInForce + maxAccusations(r)
+	return MaxDealings + MaxAcceptances + MaxInForce + maxAccusations(r) + maxTaken(r)
+}
+
+// MaxTakenBytes is the most bytes of the dealings of other dealers a
+// machine fetches of one parcel at a time (Member.Missing): what one
+// dealing may be (kept.Refused.Limit).
+const MaxTakenBytes = statement.MaxDealingBytes
+
+// KindTaken is the kind, in a parcel's contents, of a dealing of another
+// dealer that the parcel's maker keeps (Parcel.Taken). No machine keeps a
+// statement as of this kind: whoever fetches one keeps it as its dealer's,
+// taken or apart (Member.Dealt).
+const KindTaken kept.Kind = "taken"
+
+// maxTaken is the most dealings of other dealers one machine's parcel of
+// the re-dealing holds: of each dealer, as many as a machine keeps of one,
+// taken and apart.
+func maxTaken(r statement.Redealing) int {
+	return len(r.Dealers()) * (kept.Dealing.Most(len(r.To)) + kept.Refused.Most(len(r.To)))
+}
+
+// limit is the most bytes a statement of an item's kind is: a dealing of
+// another dealer is a dealing.
+func limit(kind kept.Kind) int {
+	if kind == KindTaken {
+		return kept.Refused.Limit()
+	}
+	return kind.Limit()
 }
 
 func maxAccusations(r statement.Redealing) int {
@@ -68,7 +96,8 @@ func maxAccusations(r statement.Redealing) int {
 
 // Item is one statement of a parcel: its kind, as a machine keeps a
 // statement of that kind — kept.Dealing for the parcel's maker's dealings,
-// kept.Acceptance, kept.InForce, kept.Accusation —, its digest
+// kept.Acceptance, kept.InForce, kept.Accusation —, or KindTaken for a
+// dealing of another dealer that the maker keeps, its digest
 // (statement.Digest) and its length. An accusation names the dealing it
 // accuses (Of, OfBytes): the parcel holds that dealing with it.
 type Item struct {
@@ -81,7 +110,7 @@ type Item struct {
 
 // Contents is what a parcel holds, item by item, in its order: the
 // dealings, the acceptances, the records that something is in force, the
-// accusations.
+// accusations, the dealings of the others.
 type Contents struct {
 	Schema    string              `json:"schema"`
 	Redealing statement.Redealing `json:"redealing"`
@@ -103,14 +132,17 @@ func (p Parcel) Contents() Contents {
 		c.Items = append(c.Items, Item{Kind: kept.Accusation, Digest: statement.Digest(ch.Accusation), Bytes: len(ch.Accusation),
 			Of: statement.Digest(ch.Dealing), OfBytes: len(ch.Dealing)})
 	}
+	for _, raw := range p.Taken {
+		c.Items = append(c.Items, Item{Kind: KindTaken, Digest: statement.Digest(raw), Bytes: len(raw)})
+	}
 	return c
 }
 
 // Statement is the statement of the parcel of that digest: one of its
-// dealings, acceptances, records or accusations, or a dealing an accusation
-// accuses. False when it holds none.
+// dealings, acceptances, records or accusations, a dealing an accusation
+// accuses, or a dealing of another dealer. False when it holds none.
 func (p Parcel) Statement(digest string) ([]byte, bool) {
-	for _, raws := range [][][]byte{p.Dealings, p.Acceptances, p.InForce} {
+	for _, raws := range [][][]byte{p.Dealings, p.Acceptances, p.InForce, p.Taken} {
 		for _, raw := range raws {
 			if statement.Digest(raw) == digest {
 				return raw, true
@@ -152,7 +184,7 @@ func ParseContents(raw []byte, r statement.Redealing) (Contents, error) {
 	case c.Redealing.ID() != r.ID():
 		return Contents{}, errors.New("replace: the contents are of another re-dealing's parcel than this one")
 	}
-	bound := map[kept.Kind]int{kept.Dealing: MaxDealings, kept.Acceptance: MaxAcceptances, kept.InForce: MaxInForce, kept.Accusation: maxAccusations(r)}
+	bound := map[kept.Kind]int{kept.Dealing: MaxDealings, kept.Acceptance: MaxAcceptances, kept.InForce: MaxInForce, kept.Accusation: maxAccusations(r), KindTaken: maxTaken(r)}
 	counted := map[kept.Kind]int{}
 	named := map[string]bool{}
 	for i, it := range c.Items {
@@ -181,8 +213,8 @@ func (it Item) check() error {
 	switch {
 	case !statement.IsDigest(it.Digest):
 		return errors.New("the digest is none")
-	case it.Bytes < 1 || it.Bytes > it.Kind.Limit():
-		return fmt.Errorf("a statement of kind %q of %d bytes; one is 1 to %d", it.Kind, it.Bytes, it.Kind.Limit())
+	case it.Bytes < 1 || it.Bytes > limit(it.Kind):
+		return fmt.Errorf("a statement of kind %q of %d bytes; one is 1 to %d", it.Kind, it.Bytes, limit(it.Kind))
 	case it.Kind != kept.Accusation && (it.Of != "" || it.OfBytes != 0):
 		return fmt.Errorf("a statement of kind %q names a dealing it accuses", it.Kind)
 	case it.Kind == kept.Accusation && !statement.IsDigest(it.Of):
@@ -220,6 +252,13 @@ func admit(raw []byte, digest string, n int) error {
 // A dealing of that machine is kept as one taken or as one refused, and an
 // acceptance, a record that something is in force and an accusation as what
 // each is. An accusation it keeps it has judged with the dealing accused.
+//
+// Of the dealings of other dealers the contents name, those this machine
+// keeps as any dealer's are not fetched, and of the rest no more bytes a
+// fetch than one dealing may be (MaxTakenBytes), in the order named: what
+// shows a dealer wrong is one dealing, and a maker that names what nobody
+// dealt costs a round no more than that. What is left comes at a later
+// fetch.
 func (m Member) Missing(from uint32, c Contents) ([]Item, error) {
 	said := map[kept.Kind][]kept.Statement{}
 	for _, kind := range []kept.Kind{kept.Dealing, kept.Refused, kept.Acceptance, kept.InForce, kept.Accusation} {
@@ -229,11 +268,28 @@ func (m Member) Missing(from uint32, c Contents) ([]Item, error) {
 		}
 		said[kind] = s
 	}
+	// A dealing of another dealer than the maker of the contents is held
+	// when this machine keeps it as that dealer's, taken or apart, or as its
+	// own.
+	dealings := map[string]bool{}
+	for _, s := range append(slices.Clone(said[kept.Dealing]), said[kept.Refused]...) {
+		dealings[s.Digest] = true
+	}
 	var out []Item
+	others := 0
 	for _, it := range c.Items {
 		held := has(said[it.Kind], from, it.Digest)
-		if it.Kind == kept.Dealing {
+		switch it.Kind {
+		case kept.Dealing:
 			held = held || has(said[kept.Refused], from, it.Digest)
+		case KindTaken:
+			held = dealings[it.Digest]
+			if !held && others+it.Bytes > MaxTakenBytes {
+				continue
+			}
+			if !held {
+				others += it.Bytes
+			}
 		}
 		if !held {
 			out = append(out, it)
@@ -277,6 +333,8 @@ func (c Contents) Fetch(items []Item, fetch func(digest string, n int) ([]byte, 
 			if dealing := get("the dealing accused", it.Of, it.OfBytes, it.AdmitAccused); dealing != nil {
 				p.Charges = append(p.Charges, Charge{Accusation: raw, Dealing: dealing})
 			}
+		case KindTaken:
+			p.Taken = append(p.Taken, raw)
 		}
 	}
 	return p, not

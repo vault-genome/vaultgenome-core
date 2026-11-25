@@ -2736,6 +2736,25 @@ given release can still open.
 
 ### Fixed
 
+- **A dealer that tells two members different things is shown wrong**
+  (ADR 0042, decision 8; `internal/vault/redeal/replace`). A dealer that
+  gave one member one dealing and another a second — two openings, or two
+  dealings of one generation — was never shown wrong: a machine's parcel
+  carried its own statements alone, no member held both, the members'
+  acceptances said different things and the re-dealing did not stand, and
+  what waited named an honest member, not the dealer. A dealer shown wrong
+  by two dealings that reached one member was shown wrong there alone.
+  Named by a reading (A3-7, 24.11); shown by tests that fail without the
+  change. A parcel now carries the dealings of the other dealers its
+  machine keeps, taken or kept apart, each taken as its dealer's: every
+  member comes to hold both dealings under the dealer's signature and names
+  the dealer at fault by them, as a custodian opens a re-dealing once and
+  deals its share of a generation once. The contents of a parcel name
+  them as a kind of their own, as many as a machine keeps of each dealer;
+  what a machine keeps of them is not fetched again, and of the rest no
+  more bytes of one parcel at a time than one dealing may be, so that a
+  machine that names what nobody dealt costs a round no more than that.
+
 - **The sentinel seals the state anew for the set a re-dealing left, and
   for a set of other machines the operator's next policy names** (ADR
   0042, decisions 4 and 8; `internal/genome/sentinel`). When a re-dealing

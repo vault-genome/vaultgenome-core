@@ -39,6 +39,9 @@ type wire struct {
 	// gone are the machines that are lost: one takes no turn, answers no
 	// question and is given nothing.
 	gone map[uint32]bool
+	// alter, when not nil, has its way with a parcel on its way from one
+	// machine to another: a machine that tells the others different things.
+	alter func(from, to uint32, parcel *Parcel)
 }
 
 func (x *rig) wire(p map[uint32]*party, seed int64, lost, forgets int) *wire {
@@ -95,6 +98,9 @@ func (w *wire) turn(place uint32) Turned {
 		if to := uint32(to + 1); to != place && !w.gone[to] && w.arrives() {
 			var parcel Parcel
 			require.NoError(t, json.Unmarshal(raw, &parcel))
+			if w.alter != nil {
+				w.alter(place, to, &parcel)
+			}
 			w.p[to].member().Take(parcel)
 		}
 	}

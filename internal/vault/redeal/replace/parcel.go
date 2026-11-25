@@ -18,9 +18,14 @@ import (
 // A machine gives every other member of the new set its own statements of
 // the re-dealing, as it keeps them: its dealings, its acceptances, its
 // records that something is in force, and its accusations, each with the
-// dealing it accuses. Every statement is under its maker's signature and
-// its TEE's report, so a parcel is held to nothing by itself: what it
-// carries is taken one by one, as its maker's or not at all. The order in
+// dealing it accuses. With them it gives the dealings of the other dealers
+// that it keeps, taken or kept apart: a dealer that gives one member one
+// dealing and another a second — two openings, or two dealings of one
+// generation — is shown wrong by whoever holds both (statement.Twice), and
+// so every member comes to hold both (finding A3-7). Every statement is
+// under its maker's signature and its TEE's report, so a parcel is held to
+// nothing by itself: what it carries is taken one by one, as its maker's
+// or not at all. The order in
 // which parcels come, how often one comes and whether one is lost change
 // nothing but the time it takes.
 //
@@ -47,11 +52,14 @@ type Parcel struct {
 	Redealing statement.Redealing `json:"redealing"`
 	// Dealings are its dealings, the opening first; Acceptances its
 	// acceptances; InForce its records that the re-dealing stands, and that
-	// generations are in force; Charges its accusations.
+	// generations are in force; Charges its accusations; Taken the dealings
+	// of the other dealers it keeps, taken or kept apart, each as it keeps
+	// it.
 	Dealings    [][]byte `json:"dealings,omitempty"`
 	Acceptances [][]byte `json:"acceptances,omitempty"`
 	InForce     [][]byte `json:"in_force,omitempty"`
 	Charges     []Charge `json:"charges,omitempty"`
+	Taken       [][]byte `json:"taken,omitempty"`
 }
 
 // Turned is what a turn came to.
@@ -166,12 +174,38 @@ func (m Member) give() (Parcel, error) {
 			}
 		}
 	}
+	if p.Taken, err = m.taken(); err != nil {
+		return Parcel{}, err
+	}
 	return p, nil
 }
 
+// taken are the dealings of the other dealers this machine keeps, those it
+// took and then those it keeps apart, as it keeps them (Parcel.Taken). A
+// dealing is kept as one of the two, and never both (Dealt, judge).
+func (m Member) taken() ([][]byte, error) {
+	var out [][]byte
+	for _, kind := range []kept.Kind{kept.Dealing, kept.Refused} {
+		said, err := m.Kept.Said(kind)
+		if err != nil {
+			return nil, err
+		}
+		for _, s := range said {
+			if s.Place != m.Place {
+				out = append(out, s.Raw)
+			}
+		}
+	}
+	return out, nil
+}
+
 // Take takes a parcel as it came: each statement in it as its maker's, or
-// not at all — a dealing (Dealt), an accusation with its dealing (Accused),
-// an acceptance (Accepted), a record that something is in force (InForce).
+// not at all — a dealing (Dealt), of the parcel's maker or of another
+// dealer, an accusation with its dealing (Accused), an acceptance
+// (Accepted), a record that something is in force (InForce). Of the
+// dealings of others the parcel carries, one of this machine's own place
+// is one it made and keeps, and is passed over; one it did not make is
+// said.
 // It returns what was not taken, each said; the rest of the parcel is
 // taken all the same. What this machine comes to of a dealing — that it
 // took it, that it accuses, that the dealing shows its dealer wrong — it
@@ -187,6 +221,21 @@ func (m Member) Take(p Parcel) []error {
 	for i, raw := range p.Dealings {
 		if _, err := m.Dealt(raw); err != nil {
 			not = append(not, fmt.Errorf("dealing %d of the parcel: %w", i+1, err))
+		}
+	}
+	own, err := m.Kept.Said(kept.Dealing)
+	if err != nil {
+		return append(not, err)
+	}
+	for i, raw := range p.Taken {
+		if place, err := dealer(raw); err == nil && place == m.Place {
+			if !has(own, m.Place, statement.Digest(raw)) {
+				not = append(not, fmt.Errorf("dealing %d of another dealer in the parcel: one of this machine's place that it did not make", i+1))
+			}
+			continue
+		}
+		if _, err := m.Dealt(raw); err != nil {
+			not = append(not, fmt.Errorf("dealing %d of another dealer in the parcel: %w", i+1, err))
 		}
 	}
 	for i, c := range p.Charges {

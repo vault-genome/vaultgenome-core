@@ -4,6 +4,7 @@
 package replace
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -62,7 +63,8 @@ func onTheWire(t *testing.T, p Parcel) Contents {
 
 // A parcel is fetched by its contents, statement by statement, and what is
 // fetched is the parcel: every statement of it, by kind, digest and length,
-// an accusation with the dealing it accuses. Taking what was fetched takes
+// an accusation with the dealing it accuses, and the dealings of the other
+// dealer that the parcel's maker took. Taking what was fetched takes
 // what taking the parcel takes; and once taken, nothing of the parcel is
 // missing, and nothing is fetched again.
 func TestContents_AParcelIsFetchedByItsContents(t *testing.T) {
@@ -76,11 +78,18 @@ func TestContents_AParcelIsFetchedByItsContents(t *testing.T) {
 	}
 	last := w.round()
 	// The parcel of a custodian that stays: its opening and its dealing, its
-	// acceptances, its records that they are in force.
+	// acceptances, its records that they are in force; and the opening and
+	// the dealing of the other custodian that stays, which it took.
 	parcel := last[2].Parcel
 	require.Len(t, parcel.Dealings, 2)
 	require.Len(t, parcel.Acceptances, 2)
 	require.Len(t, parcel.InForce, 2)
+	require.Len(t, parcel.Taken, 2)
+	for _, raw := range parcel.Taken {
+		d, err := statement.ReadDealing(raw)
+		require.NoError(t, err)
+		require.Equal(t, uint32(3), d.Place, "a dealing of the other custodian that stays")
+	}
 	c := onTheWire(t, parcel)
 	require.Equal(t, parcel.Redealing.ID(), c.Redealing.ID())
 	kinds := map[kept.Kind]int{}
@@ -90,7 +99,7 @@ func TestContents_AParcelIsFetchedByItsContents(t *testing.T) {
 		require.True(t, ok, "the statement %.12s", it.Digest)
 		require.NoError(t, it.Admit(raw))
 	}
-	require.Equal(t, map[kept.Kind]int{kept.Dealing: 2, kept.Acceptance: 2, kept.InForce: 2}, kinds)
+	require.Equal(t, map[kept.Kind]int{kept.Dealing: 2, kept.Acceptance: 2, kept.InForce: 2, KindTaken: 2}, kinds)
 
 	// A machine that came in fresh, of the same rig, keeps none of it.
 	fresh := x.parties()
@@ -103,6 +112,7 @@ func TestContents_AParcelIsFetchedByItsContents(t *testing.T) {
 	require.Equal(t, parcel.Dealings, fetched.Dealings)
 	require.Equal(t, parcel.Acceptances, fetched.Acceptances)
 	require.Equal(t, parcel.InForce, fetched.InForce)
+	require.Equal(t, parcel.Taken, fetched.Taken)
 	require.Equal(t, ParcelSchema, fetched.Schema)
 	require.Equal(t, parcel.Redealing.ID(), fetched.Redealing.ID())
 	for digest, n := range f.asked {
@@ -237,7 +247,8 @@ func TestContents_WhatComesIsHeldToItsItem(t *testing.T) {
 // past it: under their schema, of the re-dealing, each item of a kind a
 // parcel holds, by a digest, of a length its kind allows, an accusation
 // with the dealing it accuses, nothing named twice, and no more of a kind
-// than one machine's parcel of the re-dealing holds.
+// than one machine's parcel of the re-dealing holds — of the dealings of
+// other dealers, as many as a machine keeps of each dealer.
 func TestContents_WhatIsNotRead(t *testing.T) {
 	x := newRig(t)
 	p := x.parties()
@@ -271,19 +282,24 @@ func TestContents_WhatIsNotRead(t *testing.T) {
 		want string
 	}{
 		"longer than the contents of a parcel of the re-dealing": {append(encoded, []byte(strings.Repeat(" ", MaxContentsBytes(x.r)))...), "those of a parcel of this re-dealing are at most"},
-		"something after them":                 {append(append([]byte{}, encoded...), []byte("{}")...), "trailing data"},
-		"a brace after them":                   {append(append([]byte{}, encoded...), '}'), "trailing data"},
-		"a bracket after them":                 {append(append([]byte{}, encoded...), ']'), "trailing data"},
-		"a field they have none of":            {[]byte(strings.Replace(string(encoded), `"items"`, `"extra":1,"items"`, 1)), "unknown field"},
-		"another schema":                       {edit(func(c *Contents) { c.Schema = "vault-genome/custody-parcel-contents/v0" }), "contents of schema"},
-		"another re-dealing's":                 {edit(func(c *Contents) { c.Redealing = y.r }), "of another re-dealing's parcel than this one"},
-		"a kind a parcel holds none of":        {edit(func(c *Contents) { c.Items[0].Kind = kept.Refused }), `a statement of kind "refused"; a parcel holds none`},
-		"more dealings than a parcel holds":    {edit(func(c *Contents) { c.Items = items(kept.Dealing, MaxDealings+1) }), `more statements of kind "dealing" than 65`},
-		"more acceptances than a parcel holds": {edit(func(c *Contents) { c.Items = items(kept.Acceptance, MaxAcceptances+1) }), `more statements of kind "acceptance" than 65`},
-		"more records than a parcel holds":     {edit(func(c *Contents) { c.Items = items(kept.InForce, MaxInForce+1) }), `more statements of kind "in-force" than 65`},
-		"more accusations than a parcel holds": {edit(func(c *Contents) { c.Items = items(kept.Accusation, (len(x.r.To)-1)*MaxAccusationsOf+1) }), `more statements of kind "accusation" than 130`},
-		"a digest that is none":                {edit(func(c *Contents) { c.Items[0].Digest = "abc" }), "the digest is none"},
-		"a statement of no bytes":              {edit(func(c *Contents) { c.Items[0].Bytes = 0 }), `a statement of kind "dealing" of 0 bytes`},
+		"something after them":                        {append(append([]byte{}, encoded...), []byte("{}")...), "trailing data"},
+		"a brace after them":                          {append(append([]byte{}, encoded...), '}'), "trailing data"},
+		"a bracket after them":                        {append(append([]byte{}, encoded...), ']'), "trailing data"},
+		"a field they have none of":                   {[]byte(strings.Replace(string(encoded), `"items"`, `"extra":1,"items"`, 1)), "unknown field"},
+		"another schema":                              {edit(func(c *Contents) { c.Schema = "vault-genome/custody-parcel-contents/v0" }), "contents of schema"},
+		"another re-dealing's":                        {edit(func(c *Contents) { c.Redealing = y.r }), "of another re-dealing's parcel than this one"},
+		"a kind a parcel holds none of":               {edit(func(c *Contents) { c.Items[0].Kind = kept.Refused }), `a statement of kind "refused"; a parcel holds none`},
+		"more dealings than a parcel holds":           {edit(func(c *Contents) { c.Items = items(kept.Dealing, MaxDealings+1) }), `more statements of kind "dealing" than 65`},
+		"more acceptances than a parcel holds":        {edit(func(c *Contents) { c.Items = items(kept.Acceptance, MaxAcceptances+1) }), `more statements of kind "acceptance" than 65`},
+		"more records than a parcel holds":            {edit(func(c *Contents) { c.Items = items(kept.InForce, MaxInForce+1) }), `more statements of kind "in-force" than 65`},
+		"more accusations than a parcel holds":        {edit(func(c *Contents) { c.Items = items(kept.Accusation, (len(x.r.To)-1)*MaxAccusationsOf+1) }), `more statements of kind "accusation" than 130`},
+		"more dealings of others than a parcel holds": {edit(func(c *Contents) { c.Items = items(KindTaken, len(x.r.Dealers())*2*MaxDealings+1) }), `more statements of kind "taken" than 260`},
+		"a dealing of another longer than one is": {edit(func(c *Contents) {
+			c.Items = []Item{{Kind: KindTaken, Digest: digest(1), Bytes: statement.MaxDealingBytes + 1}}
+		}), `a statement of kind "taken" of 4194305 bytes; one is 1 to 4194304`},
+		"a dealing of another that accuses": {edit(func(c *Contents) { c.Items = []Item{{Kind: KindTaken, Digest: digest(1), Bytes: 100, Of: digest(9)}} }), `a statement of kind "taken" names a dealing it accuses`},
+		"a digest that is none":             {edit(func(c *Contents) { c.Items[0].Digest = "abc" }), "the digest is none"},
+		"a statement of no bytes":           {edit(func(c *Contents) { c.Items[0].Bytes = 0 }), `a statement of kind "dealing" of 0 bytes`},
 		"a record longer than one is": {edit(func(c *Contents) {
 			c.Items = []Item{{Kind: kept.InForce, Digest: digest(1), Bytes: statement.MaxBytes + 1}}
 		}), `a statement of kind "in-force" of 65537 bytes; one is 1 to 65536`},
@@ -306,8 +322,73 @@ func TestContents_WhatIsNotRead(t *testing.T) {
 			}
 		}
 		c.Items = append(c.Items, items(kept.Accusation, (len(x.r.To)-1)*MaxAccusationsOf)...)
+		for _, it := range items(KindTaken, len(x.r.Dealers())*2*MaxDealings) {
+			it.Digest = statement.Digest([]byte("taken" + it.Digest))
+			c.Items = append(c.Items, it)
+		}
 	})
 	require.LessOrEqual(t, len(full), MaxContentsBytes(x.r))
 	_, err = ParseContents(full, x.r)
 	require.NoError(t, err)
+	// And so are they with every item as long as an item is let be
+	// (maxItemBytes): what the contents of a parcel may take is the head and
+	// that much for each statement a parcel holds, of every kind.
+	var most Contents
+	require.NoError(t, json.Unmarshal(full, &most))
+	head, err := json.Marshal(struct {
+		Schema    string              `json:"schema"`
+		Redealing statement.Redealing `json:"redealing"`
+	}{most.Schema, most.Redealing})
+	require.NoError(t, err)
+	var b bytes.Buffer
+	b.Write(head[:len(head)-1])
+	b.WriteString(`,"items":[`)
+	require.LessOrEqual(t, b.Len(), maxHeadBytes)
+	for i, it := range most.Items {
+		raw, err := json.Marshal(it)
+		require.NoError(t, err)
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		// Spaces before the closing brace: one item and its comma, as long as
+		// an item is let be.
+		b.Write(raw[:len(raw)-1])
+		b.Write(bytes.Repeat([]byte(" "), maxItemBytes-1-len(raw)))
+		b.WriteByte('}')
+	}
+	b.WriteString("]}")
+	require.LessOrEqual(t, b.Len(), MaxContentsBytes(x.r))
+	_, err = ParseContents(b.Bytes(), x.r)
+	require.NoError(t, err)
+}
+
+// Of the dealings of other dealers a parcel's contents name, a machine
+// fetches no more bytes at a time than one dealing may be, in the order
+// named, those it keeps as any dealer's passed over and costing nothing: a
+// maker that names what nobody dealt costs a round no more than that, and
+// what is left comes at a later fetch. Statements of the other kinds are
+// not counted against it.
+func TestContents_TheDealingsOfOthersAreFetchedADealingsWorthAtATime(t *testing.T) {
+	x := newRig(t)
+	p := x.parties()
+	out, err := p[2].member().Turn(p[2].bids(p), x.kids)
+	require.NoError(t, err)
+	require.Empty(t, p[1].member().Take(out.Parcel))
+	keeps := statement.Digest(out.Parcel.Dealings[0])
+	digest := func(i int) string { return statement.Digest([]byte(fmt.Sprintf("dealing %d", i))) }
+	c := Contents{Schema: ContentsSchema, Redealing: x.r, Items: []Item{
+		{Kind: KindTaken, Digest: keeps, Bytes: MaxTakenBytes},
+		{Kind: KindTaken, Digest: digest(1), Bytes: MaxTakenBytes - 10},
+		{Kind: KindTaken, Digest: digest(2), Bytes: 11},
+		{Kind: KindTaken, Digest: digest(3), Bytes: 10},
+		{Kind: kept.Acceptance, Digest: digest(4), Bytes: MaxTakenBytes},
+	}}
+	missing, err := p[1].member().Missing(3, c)
+	require.NoError(t, err)
+	require.Equal(t, []Item{c.Items[1], c.Items[3], c.Items[4]}, missing)
+	// Once the first is kept, what was left comes.
+	c.Items = c.Items[2:]
+	missing, err = p[1].member().Missing(3, c)
+	require.NoError(t, err)
+	require.Equal(t, c.Items, missing)
 }
