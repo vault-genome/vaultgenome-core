@@ -1611,6 +1611,11 @@ func (e *Executor) adopt(name string, raw []byte, valid func(have []byte) bool) 
 // custodian and the standby can keep the word from it, and can so delay a
 // failover; it cannot turn one back to an older generation. A standby that
 // names no later word changes nothing.
+//
+// A later heartbeat that says the sentinel was stopped by its operator is
+// a word that there is no failover, and stands the custodian down as its
+// own watch would (standsDown; finding A6-6) — unless a report of a
+// compromise is the last word beside it.
 func (e *Executor) lastWord(ctx context.Context, t Trigger, named []kms.OutboxWord) (*sentinel.Link, time.Time, error) {
 	p := e.cfg.Policy
 	pub, _ := p.Sentinel()
@@ -1632,6 +1637,10 @@ func (e *Executor) lastWord(ctx context.Context, t Trigger, named []kms.OutboxWo
 	// The heartbeat first and the report of a compromise after it, in
 	// whatever order the standby named them: a report is the sentinel's
 	// last word whatever heartbeat stands beside it.
+	var (
+		later    *sentinel.Heartbeat // a later heartbeat that counts
+		reported bool                // a later report of a compromise that counts
+	)
 	for _, name := range []string{sentinel.HeartbeatFile, sentinel.CompromiseFile} {
 		for _, w := range named {
 			if w.Name != name {
@@ -1647,13 +1656,14 @@ func (e *Executor) lastWord(ctx context.Context, t Trigger, named []kms.OutboxWo
 				rec     attestedRecord
 				arming  string
 				earlier bool
+				heard   sentinel.Heartbeat
 			)
 			if name == sentinel.HeartbeatFile {
 				h, err := sentinel.ParseHeartbeat(raw, pub)
 				if err != nil {
 					continue
 				}
-				said, when, rec, arming = h.Last, h.At, h, h.Arming
+				said, when, rec, arming, heard = h.Last, h.At, h, h.Arming, h
 				earlier = t.Heartbeat != nil && h.Seq <= t.Heartbeat.Seq
 			} else {
 				c, err := sentinel.ParseCompromise(raw, pub)
@@ -1669,12 +1679,56 @@ func (e *Executor) lastWord(ctx context.Context, t Trigger, named []kms.OutboxWo
 			if err != nil {
 				return nil, time.Time{}, fmt.Errorf("the standby holds a word of the sentinel's (%s, sha256 %s), and the report of the primary's chip on it could not be verified: %w", w.Name, w.SHA256, err)
 			}
-			if ok {
-				last, at = said, when
+			switch {
+			case ok && name == sentinel.HeartbeatFile:
+				last, at, later = said, when, &heard
+			case ok:
+				last, at, reported = said, when, true
 			}
 		}
 	}
+	switch {
+	case reported:
+		e.stoppedFrom = time.Time{}
+	case later != nil:
+		if err := e.standsDown(t, *later); err != nil {
+			return nil, time.Time{}, err
+		}
+	}
 	return last, at, nil
+}
+
+// standsDown says whether a later heartbeat the standby names, h, stands
+// this custodian down: one that says the sentinel was stopped by its
+// operator is a word that there is no failover, and the custodian stands
+// down on it as its own watch would (Watcher: finding A6-6). Under a
+// policy whose stopped_grace_seconds is 0, for as long as the standby
+// names it; under a grace, until the grace has passed since this executor
+// first learned of the stop — one run of stopped words, which a later
+// word that is not stopped ends —, and then the stop is overdue and the
+// word is the last. A custodian whose own trigger is the stop overdue has
+// counted the grace already. Standing down is an error and no finding:
+// nothing is refused, and the custodian comes again.
+func (e *Executor) standsDown(t Trigger, h sentinel.Heartbeat) error {
+	if h.Status != sentinel.StatusStopped {
+		e.stoppedFrom = time.Time{}
+		return nil
+	}
+	if t.Kind == TriggerStoppedOverdue {
+		return nil
+	}
+	grace := time.Duration(e.cfg.Policy.Triggers.StoppedGraceSeconds) * time.Second
+	if grace <= 0 {
+		return fmt.Errorf("the sentinel's last word, as the standby names it (heartbeat %d), is that it was stopped by its operator, and the policy honours a stop for as long as it stands: this custodian stands down, as its own watch would", h.Seq)
+	}
+	now := e.cfg.Clock.Now()
+	if e.stoppedFrom.IsZero() {
+		e.stoppedFrom = now
+	}
+	if left := grace - now.Sub(e.stoppedFrom); left > 0 {
+		return fmt.Errorf("the sentinel's last word, as the standby names it (heartbeat %d), is that it was stopped by its operator: this custodian is standing down for %s more, as its own watch would", h.Seq, left.Round(time.Second))
+	}
+	return nil
 }
 
 // genomeOf is the report of a generation this custodian vouched for.

@@ -429,7 +429,14 @@ published work this record names where it uses it.
    arming the policy names, under the primary's chip when the policy pins
    it. A word that passes, and is later than its own, is the sentinel's
    last word. One that does not pass does not count, as it would not in
-   the custodian's own copy. And a word the standby named that the
+   the custodian's own copy. A later heartbeat that says the sentinel was
+   stopped by its operator is a word that there is no failover: the
+   custodian stands down on it as its own watch would — under
+   `stopped_grace_seconds` 0 for as long as the standby names it, under a
+   grace until the grace has passed since the custodian first learned of
+   the stop, and then the stop is overdue — unless a report of a
+   compromise is the last word beside it; standing down is no word on the
+   generation, and refuses nothing. And a word the standby named that the
    custodian could not have — the file did not come, what came is
    another, the maker of the primary's chip did not answer for the
    report on it — is what it could not find out: the custodian does not

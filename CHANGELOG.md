@@ -2738,6 +2738,19 @@ given release can still open.
 
 ### Fixed
 
+- **A later word that says the sentinel was stopped stands a custodian
+  down** (`internal/vault/failover`). A custodian whose copy of the outbox
+  was behind took a later heartbeat the standby named for the generation
+  and the time it gave, whatever it said: one that said the sentinel was
+  stopped by its operator — a word that there is no failover — and the
+  custodian went on with the failover its own watch would not have
+  started. Named by a reading (A6-6, 24.11); shown by a test that fails
+  without the change. Such a word stands the custodian down as its own
+  watch would — under `stopped_grace_seconds` 0 for as long as it is
+  named, under a grace until the grace has passed since the custodian
+  first learned of it —, unless a report of a compromise is the last word
+  beside it.
+
 - **A signed policy and a stop list read the same to every reader**
   (`internal/vault/failover`, `internal/vault/revocation`,
   `internal/shared/safejson`). Both were taken with anything after the

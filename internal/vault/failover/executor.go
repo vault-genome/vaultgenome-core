@@ -153,6 +153,11 @@ type Executor struct {
 	// notFollowed is why this custodian last could not find out whether
 	// there is a chain for it to follow: said in the log once (follow.go).
 	notFollowed string
+	// stoppedFrom is when this custodian first learned, from a heartbeat
+	// the standby named, that the sentinel was stopped by its operator, in
+	// the run of stopped words that stands now; zero when none stands
+	// (standsDown).
+	stoppedFrom time.Time
 }
 
 // New checks the policy is well formed, not spent and not older than one
