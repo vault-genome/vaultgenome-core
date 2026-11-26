@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -387,8 +388,24 @@ func WriteLineage(dir string, policySerial uint64, raw []byte) error {
 	return writeAtomic(dir, LineageFile(policySerial), raw, false)
 }
 
+// readBounded reads one file of an outbox: the file at that name now —
+// a link there is not followed, and a FIFO or a device put there does not
+// hold the reader (openToRead) —, held on the file opened itself to what
+// such a file must be: a regular file, within its bound, read through that
+// bound and not grown past it. Nothing is looked at by its name and then
+// opened by it again, so nothing can be put in its place between the two
+// (finding A8-8); and a file its writer renamed into place as it was read
+// is read whole, the old or the new, as writeAtomic promises.
 func readBounded(path string, limit int64) ([]byte, error) {
-	info, err := os.Lstat(path)
+	f, err := openToRead(path)
+	if err != nil {
+		if isLink(err) {
+			return nil, fmt.Errorf("sentinel: %s is not a regular file", filepath.Base(path))
+		}
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
 	if err != nil {
 		return nil, err
 	}
@@ -398,8 +415,23 @@ func readBounded(path string, limit int64) ([]byte, error) {
 	if info.Size() > limit {
 		return nil, fmt.Errorf("sentinel: %s is %d bytes, over %d", filepath.Base(path), info.Size(), limit)
 	}
-	return os.ReadFile(path)
+	if beforeRead != nil {
+		beforeRead(path)
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(raw)) > limit {
+		return nil, fmt.Errorf("sentinel: %s grew over %d bytes as it was read", filepath.Base(path), limit)
+	}
+	return raw, nil
 }
+
+// beforeRead, when a test sets it, runs between readBounded's checks of the
+// file it opened and its read: what it does to the file is what a reader
+// meets.
+var beforeRead func(path string)
 
 // writeAtomic replaces dir/name with data: written to a hidden file beside
 // it, synced, renamed into place, and the directory synced, so a reader

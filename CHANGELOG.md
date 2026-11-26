@@ -2736,6 +2736,19 @@ given release can still open.
 
 ### Fixed
 
+- **A file of the outbox is read as the file at its name**
+  (`internal/genome/sentinel`). A reader of an outbox looked at a file —
+  a regular file, within its bound — and then read it by its name: a link
+  put in its place between the two was followed, and the outbox route of
+  a destination served what it pointed to, unverified — any file of the
+  host the process may read. Named by a reading (A8-8, 24.11); shown by a
+  test that fails without the change. The file at the name is opened as
+  it is there — a link is not followed (`O_NOFOLLOW`; on Windows the
+  reparse point itself), a FIFO does not hold the reader (`O_NONBLOCK`) —
+  and every check is made on the file opened: a regular file, within its
+  bound, read through it and not grown past it. A file its writer renamed
+  into place as it was read is read whole, the old or the new.
+
 - **A file in its place with its directory unsynced is in its place**
   (`internal/genome/sharekeys`). When a key's file had gone into its
   place and the directory could not be synced after it, the key was not
