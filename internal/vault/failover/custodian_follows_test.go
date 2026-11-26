@@ -161,7 +161,7 @@ func TestCustodians_OneThatReleasedNothingFollowsTheOthers(t *testing.T) {
 		cr.ParentBundleSHA256 != chain[1].BundleSHA256 || cr.Sentinel != standbyID || len(cr.FollowedBy) != 2 || cr.FollowedBy[0].Index != 1 || cr.FollowedBy[1].Index != 3 {
 		t.Fatalf("custodian two's report %+v, continued %+v", r.rep, cr)
 	}
-	kinds := c2.audit.kinds()
+	kinds := c2.audit.actKinds()
 	if n := len(kinds); n < 7 || kinds[0] != audit_event.KindFailoverDecided || kinds[n-2] != audit_event.KindFailoverNotCompleted || kinds[n-1] != audit_event.KindChainContinued ||
 		kindsOf(c2)[audit_event.KindFailoverDecided] != 1 || kindsOf(c2)[audit_event.KindCustodyFault] != 1 || kindsOf(c2)[audit_event.KindKeyReleaseAuthorized] != 0 {
 		t.Fatalf("custodian two's audit log %v: its decision, its fault and its refusal, the decision closed, and the chain it follows", kinds)

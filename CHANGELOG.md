@@ -2549,12 +2549,14 @@ given release can still open.
   as before: every receipt recorded on hardware reads and is written
   again to the bytes its chip signed.
 
-- **Audit schema v11:** eight kinds added, a custodian's log
+- **Audit schema v11:** nine kinds added, a custodian's log and a host's
+  start under a policy
   ([ADR 0042](docs/adr/0042-the-authority-is-a-set-of-custodians.md)):
   `KEY_SHARE_HELD`, `KEY_SHARE_DESTROYED`, `CUSTODY_FAULT`,
   `CUSTODIAN_LOST`, `CUSTODIAN_HEARD`, `KEY_SHARES_REDEALT`,
-  `CUSTODY_SET_CHANGED` and `FAILOVER_NOT_COMPLETED`. No field changed. A v10 reader refuses a v11
-  event; a v11 reader verifies every earlier event as it did.
+  `CUSTODY_SET_CHANGED`, `FAILOVER_NOT_COMPLETED` and `POLICY_IN_FORCE`.
+  No field changed. A v10 reader refuses a v11 event; a v11 reader
+  verifies every earlier event as it did.
 
 - **A failover policy can name the standby's own sentinel, and the
   authority then records the chain the standby continues**
@@ -2735,6 +2737,17 @@ given release can still open.
   (vault-genome/proof-clock run 42046284880).
 
 ### Fixed
+
+- **An older signed policy file does not take a host back**
+  (`internal/vault/failover`). A host refused a policy of a lower serial
+  than one on its log only where it had decided a failover under the
+  higher: a host that had run under a newer policy — held shares,
+  destroyed keys, or only watched — and was started again with an older
+  signed file ran the older one, its set, its standby and its pins. Named
+  by a reading (A6-8, 24.11); shown by tests that fail without the
+  change. A host now records its start under a policy the first time
+  (`POLICY_IN_FORCE`), and refuses a lower serial than any record of its
+  own shows it ran under.
 
 - **A record of the sentinel's key alone does not go into a custodian's
   copy** (`internal/vault/failover`). Under a policy that pins the

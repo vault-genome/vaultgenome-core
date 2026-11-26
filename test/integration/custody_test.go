@@ -1043,8 +1043,9 @@ var failoverKinds = []string{"FAILOVER_DECIDED", "CROSS_CLOUD_HANDSHAKE_INITIATE
 
 // record reads the custodian's audit log, verified end to end: how many
 // shares it recorded as held and how many keys as destroyed while it kept
-// them, the kinds of what came after — what a failover left — and how
-// many events there are in all.
+// them — its start under the policy, recorded once, among them —, the
+// kinds of what came after — what a failover left — and how many events
+// there are in all.
 func (c *custodianHost) record(t *testing.T) (held, destroyed int, after []string, total int) {
 	t.Helper()
 	ok, count := c.auditVerify(t)
@@ -1052,14 +1053,20 @@ func (c *custodianHost) record(t *testing.T) (held, destroyed int, after []strin
 	if !ok || len(events) != count {
 		t.Fatalf("%s: audit log ok=%v, verify counted %d events, query listed %d", c.kid, ok, count, len(events))
 	}
-	kept := 0
-	for kept < len(events) && (events[kept].Kind == "KEY_SHARE_HELD" || events[kept].Kind == "KEY_SHARE_DESTROYED") {
-		if events[kept].Kind == "KEY_SHARE_HELD" {
+	kept, started := 0, 0
+	for kept < len(events) && (events[kept].Kind == "KEY_SHARE_HELD" || events[kept].Kind == "KEY_SHARE_DESTROYED" || events[kept].Kind == "POLICY_IN_FORCE") {
+		switch events[kept].Kind {
+		case "KEY_SHARE_HELD":
 			held++
-		} else {
+		case "KEY_SHARE_DESTROYED":
 			destroyed++
+		default:
+			started++
 		}
 		kept++
+	}
+	if started != 1 {
+		t.Fatalf("%s: its record holds its start under the policy %d times before its failover; it was started under one policy", c.kid, started)
 	}
 	for _, e := range events[kept:] {
 		after = append(after, e.Kind)

@@ -223,7 +223,7 @@ func TestChooseSetsAsideWhatItCannotRestore(t *testing.T) {
 	if rep.Status != StatusDeclined || rep.Genome != nil || len(rep.SetAside) != 1 || rep.Decision.DecisionID != "" {
 		t.Fatalf("report %+v", rep)
 	}
-	if got := d.audit.kinds(); len(got) != 1 || got[0] != audit_event.KindFailoverDecided {
+	if got := d.audit.actKinds(); len(got) != 1 || got[0] != audit_event.KindFailoverDecided {
 		t.Fatalf("audit %v", got)
 	}
 }
@@ -240,7 +240,7 @@ func TestRunReturnsWhenTheContextEnds(t *testing.T) {
 	if !errors.Is(err, context.Canceled) || rep.Status != "" || rep.Trigger != nil {
 		t.Fatalf("report %+v, err %v", rep, err)
 	}
-	if n := len(d.audit.Events()); n != 0 {
+	if n := len(d.audit.acts()); n != 0 {
 		t.Fatalf("%d audit events for no trigger", n)
 	}
 }
@@ -289,7 +289,7 @@ func TestFailoverStopsWhenTheDecisionCannotBeRecorded(t *testing.T) {
 		if rep.Decision != nil || rep.Release != nil {
 			t.Fatalf("%s: a decision or release in a report that never got on the record: %+v", name, rep)
 		}
-		if n := len(d.audit.Events()); n != 0 {
+		if n := len(d.audit.acts()); n != 0 {
 			t.Fatalf("%s: %d audit events", name, n)
 		}
 	}
@@ -434,7 +434,7 @@ func TestFailoverFailsOnWhatFollowsTheRelease(t *testing.T) {
 			}
 			want := []audit_event.Kind{audit_event.KindFailoverDecided, audit_event.KindCrossCloudHandshakeInitiated,
 				audit_event.KindCrossCloudAttestationVerified, audit_event.KindKeyReleaseAuthorized}
-			got := d.audit.kinds()
+			got := d.audit.actKinds()
 			if len(got) < len(want) || strings.Join(kindNames(got[:len(want)]), ",") != strings.Join(kindNames(want), ",") {
 				t.Fatalf("audit %v", got)
 			}

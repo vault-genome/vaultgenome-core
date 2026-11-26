@@ -173,7 +173,9 @@ signed with Ed25519 by the operator key, and has these fields:
 
 **One policy serial performs at most one failover.** Moving again, including back,
 needs a new policy with a higher serial. A declined trigger does not spend a
-policy. An older serial than one already applied is refused.
+policy. An older serial than one already applied is refused: one the host
+was started under (`POLICY_IN_FORCE`, recorded at the first start under a
+policy) or acted under, by any record of its own that names it.
 
 ### Where the genome is
 

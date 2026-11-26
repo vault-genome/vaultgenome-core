@@ -754,7 +754,7 @@ func TestCustodians_TwoOfThreeFailOverWithACustodianLost(t *testing.T) {
 	for _, i := range []int{1, 3} {
 		want := []audit_event.Kind{audit_event.KindFailoverDecided, audit_event.KindCrossCloudHandshakeInitiated,
 			audit_event.KindCrossCloudAttestationVerified, audit_event.KindKeyReleaseAuthorized, audit_event.KindCrossCloudRestoreCompleted}
-		if got := q.custodians[i-1].audit.kinds(); fmt.Sprint(got) != fmt.Sprint(want) {
+		if got := q.custodians[i-1].audit.actKinds(); fmt.Sprint(got) != fmt.Sprint(want) {
 			t.Fatalf("custodian %d's audit log %v", i, got)
 		}
 		for _, e := range q.custodians[i-1].audit.Events() {
@@ -820,12 +820,12 @@ func TestCustodians_OneAloneGivesNoKeyAndIsStillACustodian(t *testing.T) {
 
 	first := alone(2)
 	c2 := q.custodians[1]
-	got := c2.audit.kinds()
+	got := c2.audit.actKinds()
 	if got[0] != audit_event.KindFailoverDecided || got[len(got)-2] != audit_event.KindKeyReleaseAuthorized || got[len(got)-1] != audit_event.KindFailoverNotCompleted {
 		t.Fatalf("audit %v", got)
 	}
 	var closed notCompletedPayload
-	must(t, json.Unmarshal(c2.audit.Events()[len(got)-1].Payload, &closed))
+	must(t, json.Unmarshal(c2.audit.acts()[len(got)-1].Payload, &closed))
 	if closed.DecisionID != first.Decision.DecisionID || closed.Index != 2 || closed.PolicySerial != q.pol.Serial || closed.ClosedAt.Sub(closed.DecidedAt) < q.life() ||
 		!strings.Contains(closed.Reason, "no confirmed restore within 15m0s") {
 		t.Fatalf("the record that closes the decision: %+v", closed)
@@ -1175,7 +1175,7 @@ func TestCustodians_AShareThatDoesNotCheckIsReportedAndTheOthersGiveTheKey(t *te
 	if errs[1] != nil || reports[1].Status != StatusNotCompleted || !strings.Contains(reports[1].Error, "does not vouch for key "+chain[1].KeyID) || len(reports[1].Custody.Released) != 0 {
 		t.Fatalf("the custodian with the spoiled share: %+v, %v", reports[1], errs[1])
 	}
-	kinds := q.custodians[1].audit.kinds()
+	kinds := q.custodians[1].audit.actKinds()
 	if fmt.Sprint(kinds) != fmt.Sprint([]audit_event.Kind{audit_event.KindFailoverDecided, audit_event.KindCrossCloudHandshakeInitiated,
 		audit_event.KindCrossCloudAttestationVerified, audit_event.KindCustodyFault, audit_event.KindKeyReleaseDenied, audit_event.KindFailoverNotCompleted}) {
 		t.Fatalf("its audit log %v: one handshake, the fault, the refusal — it does not come again for the same key — and the decision closed", kinds)
@@ -1261,8 +1261,8 @@ func TestCustodians_WhoMayCarryOutACustodyPolicy(t *testing.T) {
 		t.Fatalf("custodian two under a policy that names the standby's sentinel is wired as %+v", ex.me)
 	}
 	for _, c := range q.custodians {
-		if n := len(c.audit.Events()); n != 0 {
-			t.Fatalf("%d audit events: wiring an executor recorded something", n)
+		if n := len(c.audit.acts()); n != 0 {
+			t.Fatalf("%d audit events: wiring an executor recorded something but its start under the policy", n)
 		}
 	}
 }

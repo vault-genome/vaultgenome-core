@@ -54,6 +54,7 @@ var validKinds = map[Kind]struct{}{
 	KindCustodianHeard:       {},
 	KindKeySharesRedealt:     {},
 	KindCustodySetChanged:    {},
+	KindPolicyInForce:        {},
 }
 
 // Validate runs static consistency checks. Chain continuity (PrevHash

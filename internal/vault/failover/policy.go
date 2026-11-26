@@ -828,7 +828,8 @@ func (p Policy) ActiveAt(t time.Time) error {
 }
 
 // CheckNotSpent refuses a policy that already carried out a failover, and
-// one older than a policy already applied, per the verified audit log.
+// one older than a policy the host already ran under (notRolledBack), per
+// the verified audit log.
 func CheckNotSpent(p Policy, events []audit_event.AuditEvent) error {
 	if p.Custody != nil {
 		// For a custodian the policy is spent by a restore it confirmed: a
@@ -842,7 +843,6 @@ func CheckNotSpent(p Policy, events []audit_event.AuditEvent) error {
 		}
 		return nil
 	}
-	var highest uint64
 	for _, e := range events {
 		if e.Kind != audit_event.KindFailoverDecided {
 			continue
@@ -854,13 +854,9 @@ func CheckNotSpent(p Policy, events []audit_event.AuditEvent) error {
 		if json.Unmarshal(e.Payload, &d) != nil {
 			return fmt.Errorf("failover: audit event %s does not decode", e.EventID)
 		}
-		highest = max(highest, d.PolicySerial)
 		if d.PolicySerial == p.Serial && d.Decision == DecisionFailover {
 			return fmt.Errorf("failover: policy serial %d already carried out a failover (audit event %s); moving again needs a new policy", p.Serial, e.EventID)
 		}
 	}
-	if p.Serial < highest {
-		return fmt.Errorf("failover: policy serial %d is older than serial %d already applied in the audit log (rollback refused)", p.Serial, highest)
-	}
-	return nil
+	return notRolledBack(p, events)
 }

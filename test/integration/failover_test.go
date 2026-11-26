@@ -447,9 +447,10 @@ func TestLiveFailover_CompromiseToStandby(t *testing.T) {
 	if err != nil || string(restored) != "lora weights, epoch 2" {
 		t.Fatalf("the standby restored %q (%v)", restored, err)
 	}
-	// On record: the decision, the release (3 events), the confirmation.
-	if ok, events, _ := r.x.auditVerify(t); !ok || events != 5 || rep.AuditChainLength != 5 {
-		t.Fatalf("audit log: ok=%v events=%d report=%d, want 5", ok, events, rep.AuditChainLength)
+	// On record: the start under the policy, the decision, the release (3
+	// events), the confirmation.
+	if ok, events, _ := r.x.auditVerify(t); !ok || events != 6 || rep.AuditChainLength != 6 {
+		t.Fatalf("audit log: ok=%v events=%d report=%d, want 6", ok, events, rep.AuditChainLength)
 	}
 	t.Logf("failover: detect %.2fs, failover %.2fs, RTO %.2fs, RPO %.2fs", rep.Timing.DetectSeconds, rep.Timing.FailoverSeconds, rep.Timing.RTOSeconds, rep.Timing.RPOSeconds)
 
@@ -513,8 +514,8 @@ func TestLiveFailover_AttestedPrimary(t *testing.T) {
 	if rep.Trigger.PrimaryMeasurementHex == "" {
 		t.Fatalf("the trigger names no primary measurement: %+v", rep.Trigger)
 	}
-	if ok, events, _ := r.x.auditVerify(t); !ok || events != 5 {
-		t.Fatalf("audit log: ok=%v events=%d", ok, events)
+	if ok, events, _ := r.x.auditVerify(t); !ok || events != 6 {
+		t.Fatalf("audit log: ok=%v events=%d, want 6 (the start under the policy and the failover's five)", ok, events)
 	}
 
 	// The seed stolen, the chip not. The thief copies the outbox to a
@@ -610,8 +611,8 @@ func TestLiveFailover_AttestedPrimary(t *testing.T) {
 	if !pastTheWord || !strings.Contains(rep2.Decision.Reason, "no genome in the verified chain") {
 		t.Fatalf("set aside %+v; declined for %q", rep2.SetAside, rep2.Decision.Reason)
 	}
-	if ok, events, _ := r.x.auditVerify(t); !ok || events != 6 {
-		t.Fatalf("audit log after the decline: ok=%v events=%d, want 6 (one more FAILOVER_DECIDED)", ok, events)
+	if ok, events, _ := r.x.auditVerify(t); !ok || events != 8 {
+		t.Fatalf("audit log after the decline: ok=%v events=%d, want 8 (the start under the second policy, and one more FAILOVER_DECIDED)", ok, events)
 	}
 }
 
@@ -692,9 +693,10 @@ func TestLiveFailover_TheStandbyGoesOn(t *testing.T) {
 	if !strings.Contains(r.x.dest.log.String(), "after-restore command done") {
 		t.Fatalf("the destination did not say its command was done\n%s", r.x.dest.log.String())
 	}
-	// On record: the failover's five events, then the chain it continues.
-	if ok, events, _ := r.x.auditVerify(t); !ok || events != 6 || rep.AuditChainLength != 6 {
-		t.Fatalf("audit log: ok=%v events=%d report=%d, want 6", ok, events, rep.AuditChainLength)
+	// On record: the start under the policy, the failover's five events,
+	// then the chain it continues.
+	if ok, events, _ := r.x.auditVerify(t); !ok || events != 7 || rep.AuditChainLength != 7 {
+		t.Fatalf("audit log: ok=%v events=%d report=%d, want 7", ok, events, rep.AuditChainLength)
 	}
 	// The two outboxes are one chain: generations 0 and 1 sealed on the
 	// primary, 2 on the standby, each naming the one before.
@@ -751,10 +753,11 @@ func TestLiveFailover_TheStandbyGoesOn(t *testing.T) {
 	}
 	// The release and its confirmation are on the same log, after the
 	// chain: the handshake, the attestation verified, the release
-	// authorized, the restore completed.
+	// authorized, the restore completed — eleven records with the start
+	// under the policy, which the restarts below do not record again.
 	ok, onLog, _ := r.x.auditVerify(t)
-	if !ok || onLog != 10 {
-		t.Fatalf("audit log after the release: ok=%v events=%d, want 10", ok, onLog)
+	if !ok || onLog != 11 {
+		t.Fatalf("audit log after the release: ok=%v events=%d, want 11", ok, onLog)
 	}
 
 	// The authority is still there, watching the standby. It is restarted:
@@ -874,10 +877,10 @@ func TestLiveFailover_AStandbyWhoseGateCannotRunStartsNothing(t *testing.T) {
 	if left, err := os.ReadDir(r.restored); err != nil || len(left) != 0 {
 		t.Fatalf("the standby's restore directory holds %d entries after a failed restore (%v)", len(left), err)
 	}
-	// On record: the failover decided and the key released; no restore
-	// confirmed, no chain continued.
-	if ok, events, _ := r.x.auditVerify(t); !ok || events != 4 {
-		t.Fatalf("audit log: ok=%v events=%d, want 4", ok, events)
+	// On record: the start under the policy, the failover decided and the
+	// key released; no restore confirmed, no chain continued.
+	if ok, events, _ := r.x.auditVerify(t); !ok || events != 5 {
+		t.Fatalf("audit log: ok=%v events=%d, want 5", ok, events)
 	}
 }
 

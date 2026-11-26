@@ -2437,8 +2437,15 @@ Where it does not rest on a standard, said plainly:
 - The audit schema gains kinds and moves on: `KEY_SHARE_HELD`,
   `CUSTODIAN_LOST`, `CUSTODIAN_HEARD`, `CUSTODY_SET_CHANGED`,
   `KEY_SHARES_REDEALT`,
-  `KEY_SHARE_DESTROYED`, `CUSTODY_FAULT`; a share's release is a
-  `KEY_RELEASE_AUTHORIZED` with the share's purpose.
+  `KEY_SHARE_DESTROYED`, `CUSTODY_FAULT`, `FAILOVER_NOT_COMPLETED`,
+  `POLICY_IN_FORCE`; a share's release is a `KEY_RELEASE_AUTHORIZED` with
+  the share's purpose. A host records its start under a policy
+  (`POLICY_IN_FORCE`) the first time, and refuses one of a lower serial
+  than any record of its own shows it ran under — a start, a decision of
+  either kind, a decision closed, a share held, a key destroyed, a fault
+  found, a chain taken: an older signed policy file put back on a host
+  does not take the place of the newer, quiet as the host may have been
+  under it.
 - Field arithmetic on secret values has to run in constant time, which
   `math/big` does not. `internal/genome/keyshare` has its own, and it is
   small: every product in the scheme has one public factor — an index, a

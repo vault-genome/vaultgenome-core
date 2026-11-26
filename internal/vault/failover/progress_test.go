@@ -58,7 +58,7 @@ func TestTheAuthorityGoesOnFromItsLog(t *testing.T) {
 	if _, err := d.turnExecutor(pol, side, side.outbox, nil).DeclineStandbyTrigger(Trigger{Kind: TriggerHeartbeatTimeout, At: time.Now()}); err == nil || !strings.Contains(err.Error(), "only after a failover") {
 		t.Fatalf("a trigger on the standby before the failover: %v", err)
 	}
-	if n := len(d.audit.Events()); n != 0 {
+	if n := len(d.audit.acts()); n != 0 {
 		t.Fatalf("%d audit events before the failover", n)
 	}
 
@@ -123,8 +123,8 @@ func TestTheAuthorityGoesOnFromItsLog(t *testing.T) {
 		lost.Trigger == nil || lost.Trigger.Kind != TriggerCompromise || len(lost.Trigger.Tripped) != 1 || lost.Trigger.Tripped[0].Target != canary {
 		t.Fatalf("declined %+v, trigger %+v", lost.Decision, lost.Trigger)
 	}
-	events := d.audit.Events()
-	if kinds := d.audit.kinds(); len(kinds) != 7 || kinds[5] != audit_event.KindChainContinued || kinds[6] != audit_event.KindFailoverDecided {
+	events := d.audit.acts()
+	if kinds := d.audit.actKinds(); len(kinds) != 7 || kinds[5] != audit_event.KindChainContinued || kinds[6] != audit_event.KindFailoverDecided {
 		t.Fatalf("audit %v", kinds)
 	}
 	var p decidedPayload
@@ -136,8 +136,8 @@ func TestTheAuthorityGoesOnFromItsLog(t *testing.T) {
 	}
 	again, err := resumed.DeclineStandbyTrigger(*tr)
 	must(t, err)
-	if again.Decision.AuditID != lost.Decision.AuditID || len(d.audit.Events()) != 7 {
-		t.Fatalf("declined twice: %s then %s, %d events", lost.Decision.AuditID, again.Decision.AuditID, len(d.audit.Events()))
+	if again.Decision.AuditID != lost.Decision.AuditID || len(d.audit.acts()) != 7 {
+		t.Fatalf("declined twice: %s then %s, %d events", lost.Decision.AuditID, again.Decision.AuditID, len(d.audit.acts()))
 	}
 	// The log reads as it did: one failover, restored, continued.
 	if _, pr, err := Resume(config()); err != nil || pr.Continued == nil || pr.Released == nil {
@@ -265,8 +265,14 @@ func TestResumeNeedsAConfirmedFailoverToGoOnFrom(t *testing.T) {
 		}
 	}
 
-	if e, pr, err := Resume(config(v2, decided(v2), restored)); err != nil || e == nil || pr.Released == nil {
+	resumed := config(v2, decided(v2), restored)
+	if e, pr, err := Resume(resumed); err != nil || e == nil || pr.Released == nil {
 		t.Fatalf("a confirmed failover under a v2 policy: %+v %v", pr, err)
+	}
+	// The start under the policy is on the record, as New puts it there
+	// (finding A6-8).
+	if got := resumed.Events(); len(got) != 3 || got[2].Kind != audit_event.KindPolicyInForce {
+		t.Fatalf("the log after the start: %v", got)
 	}
 	unwired := config(v2, decided(v2), restored)
 	unwired.StandbyOutbox = ""
@@ -286,6 +292,7 @@ func TestResumeNeedsAConfirmedFailoverToGoOnFrom(t *testing.T) {
 		"no verifier for the standby's TEE":      {noVerifier, "the standby's outbox and a verifier for its TEE are required"},
 		"incomplete wiring":                      {noClock, "required"},
 		"a log that does not agree":              {config(v2, decided(v2), eventOf(t, 2, audit_event.KindCrossCloudRestoreCompleted, map[string]any{"decision_id": "dec-9", "generation": 5})), "confirms the restore of generation 5"},
+		"a host that ran under a later policy":   {config(v2, decided(v2), restored, eventOf(t, 3, audit_event.KindPolicyInForce, map[string]any{"policy_serial": v2.Serial + 1})), "rollback refused"},
 	} {
 		if e, _, err := Resume(tc.cfg); e != nil || err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: executor %v, %v, want %q", name, e, err, tc.want)

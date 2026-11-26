@@ -219,7 +219,9 @@ func TestFailoverCmd_GoesOnAfterTheFailover(t *testing.T) {
 	require.Equal(t, hex.EncodeToString(chip.Measurement()), out.Continued.MeasurementHex)
 	require.NotNil(t, out.Continued.SealedAfterRestoreSeconds)
 	require.Nil(t, out.StandbyTrigger)
-	require.Equal(t, 3, out.AuditChainLength)
+	// The earlier run's two records, its start under the policy when it was
+	// started again (the earlier run wrote none), and the chain continued.
+	require.Equal(t, 4, out.AuditChainLength)
 
 	// The standby is intruded on. Started once more, the authority finds
 	// the chain on record, sees the standby's report and declines: this
@@ -239,7 +241,9 @@ func TestFailoverCmd_GoesOnAfterTheFailover(t *testing.T) {
 	require.Equal(t, hex.EncodeToString(chip.Measurement()), out.StandbyTrigger.Trigger.PrimaryMeasurementHex)
 	require.Equal(t, failover.DecisionDeclined, out.StandbyTrigger.Decision.Decision)
 	require.Contains(t, out.StandbyTrigger.Decision.Reason, "names nowhere further to go")
-	require.Equal(t, 4, out.AuditChainLength)
+	// The four of the run before, and the declined trigger; no second
+	// start under the policy.
+	require.Equal(t, 5, out.AuditChainLength)
 	declined := out.StandbyTrigger.Decision.AuditID
 
 	// And once more: the same trigger is on record already, and is not
@@ -247,7 +251,7 @@ func TestFailoverCmd_GoesOnAfterTheFailover(t *testing.T) {
 	code, out = run("")
 	require.Equal(t, failoverExitDeclined, code)
 	require.Equal(t, declined, out.StandbyTrigger.Decision.AuditID)
-	require.Equal(t, 4, out.AuditChainLength)
+	require.Equal(t, 5, out.AuditChainLength, "neither the trigger nor the start under the policy is recorded twice")
 
 	xcc, err := LoadCrossCloudMaterials(f.cfg, shared_time.NewSystemClock())
 	require.NoError(t, err)
@@ -256,7 +260,8 @@ func TestFailoverCmd_GoesOnAfterTheFailover(t *testing.T) {
 	for _, e := range xcc.AuditChain.Events() {
 		kinds = append(kinds, string(e.Kind))
 	}
-	require.Equal(t, []string{"FAILOVER_DECIDED", "CROSS_CLOUD_RESTORE_COMPLETED", "CHAIN_CONTINUED", "FAILOVER_DECIDED"}, kinds)
+	require.Equal(t, []string{"FAILOVER_DECIDED", "CROSS_CLOUD_RESTORE_COMPLETED", "POLICY_IN_FORCE", "CHAIN_CONTINUED", "FAILOVER_DECIDED"}, kinds,
+		"the earlier run's two records, its start under the policy when it was started again, the chain, the trigger declined")
 }
 
 // wordsAt asks one custodian for its word where a test has it answer, and
@@ -466,11 +471,13 @@ func TestFailoverCmd_ACustodianGoesOnAfterTheFailover(t *testing.T) {
 		return kinds
 	}
 	kinds := kindsOnTheLog()
-	// The decision that ran out, and the record that closed it when the
+	// The decision that ran out — on the log from before the custodian's
+	// start was recorded —; its start under the policy, once, though it
+	// was started again; the record that closed the decision when the
 	// custodian was back; the share of the primary's generation, taken
 	// while it watched again; its next decision, and the restore.
-	require.Equal(t, []string{"FAILOVER_DECIDED", "FAILOVER_NOT_COMPLETED", "KEY_SHARE_HELD", "FAILOVER_DECIDED", "CROSS_CLOUD_RESTORE_COMPLETED"}, kinds[:5])
-	require.ElementsMatch(t, []string{"CHAIN_CONTINUED", "KEY_SHARE_HELD"}, kinds[5:], "the chain recorded once, the share of the standby's generation held, nothing destroyed")
+	require.Equal(t, []string{"FAILOVER_DECIDED", "POLICY_IN_FORCE", "FAILOVER_NOT_COMPLETED", "KEY_SHARE_HELD", "FAILOVER_DECIDED", "CROSS_CLOUD_RESTORE_COMPLETED"}, kinds[:6])
+	require.ElementsMatch(t, []string{"CHAIN_CONTINUED", "KEY_SHARE_HELD"}, kinds[6:], "the chain recorded once, the share of the standby's generation held, nothing destroyed")
 
 	// Started after its failover, the host is the custodian it was (ADR
 	// 0042, decision 11): beside the keeper of the standby's chain it has
@@ -554,8 +561,8 @@ func TestFailoverCmd_ACustodianGoesOnAfterTheFailover(t *testing.T) {
 	require.Equal(t, failover.DecisionDeclined, out.StandbyTrigger.Decision.Decision)
 	require.Contains(t, out.StandbyTrigger.Decision.Reason, "names nowhere further to go")
 	kinds = kindsOnTheLog()
-	require.Len(t, kinds, 8)
-	require.Equal(t, "FAILOVER_DECIDED", kinds[7])
+	require.Len(t, kinds, 9, "the eight of before, the start under the policy among them, and the trigger declined")
+	require.Equal(t, "FAILOVER_DECIDED", kinds[8])
 }
 
 // A report found where this run writes is kept only when it is this
@@ -743,14 +750,14 @@ func TestFailoverCmd_ACustodianStartedAgainGoesOnWithItsOpenDecision(t *testing.
 	require.Contains(t, out.Error, "the next start goes on with it")
 	require.EqualValues(t, "dec-open", out.Decision.DecisionID)
 	require.True(t, out.Custody.TakenUp)
-	require.Equal(t, []string{"FAILOVER_DECIDED"}, kinds(), "the decision is open still")
+	require.Equal(t, []string{"FAILOVER_DECIDED", "POLICY_IN_FORCE"}, kinds(), "the decision is open still; the start under the policy, of which the log held none, is on it now")
 
 	// Started again, it goes on with the same decision; its life runs out,
 	// it is closed on the record, and the custodian is on its post again.
 	stop = start()
 	ask(t, http.DefaultClient, "http://"+addr)
 	got := kinds()
-	require.Equal(t, []string{"FAILOVER_DECIDED", "FAILOVER_NOT_COMPLETED"}, got[:2])
+	require.Equal(t, []string{"FAILOVER_DECIDED", "POLICY_IN_FORCE", "FAILOVER_NOT_COMPLETED"}, got[:3], "its start under the policy is not recorded twice")
 	require.Contains(t, got, "KEY_SHARE_HELD", "back on its post, it took the share the sentinel dealt it")
 	res = stop()
 	require.NoError(t, res.err)

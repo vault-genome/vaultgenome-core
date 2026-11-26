@@ -135,7 +135,7 @@ func TestAuditEvent_AllKindsAreValidated(t *testing.T) {
 		KindChainContinued,
 		// A custodian's log (SchemaVersion 11). See ADR 0042.
 		KindKeyShareHeld, KindKeyShareDestroyed, KindCustodyFault, KindFailoverNotCompleted,
-		KindCustodianLost, KindCustodianHeard, KindKeySharesRedealt, KindCustodySetChanged,
+		KindCustodianLost, KindCustodianHeard, KindKeySharesRedealt, KindCustodySetChanged, KindPolicyInForce,
 	}
 	require.Len(t, all, len(validKinds), "every kind the validator knows is in this list")
 	for _, k := range all {

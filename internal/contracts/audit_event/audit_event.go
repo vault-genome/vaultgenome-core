@@ -327,6 +327,12 @@ const (
 	// acceptances of every member for them. Appended before a share of a
 	// sharing they replace, or of another re-dealing, is destroyed.
 	KindCustodySetChanged Kind = "CUSTODY_SET_CHANGED"
+	// KindPolicyInForce: this host was started under the failover policy
+	// the record names — by serial and digest —, the first time its log
+	// names that policy so. A start under a policy of a lower serial than
+	// one its log shows it ran under is refused: an older signed policy
+	// file put back does not take the place of a newer one.
+	KindPolicyInForce Kind = "POLICY_IN_FORCE"
 )
 
 // AuditEvent is one record in the hash-chained audit log.

@@ -73,6 +73,96 @@ type notCompletedPayload struct {
 	ClosedAt     time.Time      `json:"closed_at"`
 }
 
+// policyInForcePayload is the JSON payload of a KindPolicyInForce audit
+// event: the host was started under the policy it names.
+type policyInForcePayload struct {
+	PolicySerial uint64    `json:"policy_serial"`
+	PolicySHA256 []byte    `json:"policy_sha256"`
+	Since        time.Time `json:"since"`
+}
+
+// ranUnder are the kinds of record that name the policy their host ran
+// under when it wrote them, or one before it — the keeper of a closed
+// chain names that chain's policy, a re-dealing the host inherited names
+// its own —, and never a later one: the host's starts under a policy, what
+// it decided, closed, held, destroyed and found, and the chain it took for
+// the one that goes on. A re-dealing of a later policy is refused before
+// anything of it is written (replacing.go). The hearing's records are not
+// among them: one can carry the serial of an operator's list.
+var ranUnder = map[audit_event.Kind]bool{
+	audit_event.KindPolicyInForce: true, audit_event.KindFailoverDecided: true, audit_event.KindFailoverNotCompleted: true,
+	audit_event.KindKeyShareHeld: true, audit_event.KindKeyShareDestroyed: true, audit_event.KindCustodyFault: true,
+	audit_event.KindChainContinued: true,
+}
+
+// notRolledBack refuses p where the host's log shows it ran under a policy
+// of a higher serial (ranUnder): a newer serial retires the older ones,
+// and an older signed policy file put back on the host does not take the
+// place of the newer (finding A6-8). The refusal names the record.
+func notRolledBack(p Policy, events []audit_event.AuditEvent) error {
+	var (
+		highest uint64
+		by      ids.AuditEventID
+	)
+	for _, e := range events {
+		if !ranUnder[e.Kind] {
+			continue
+		}
+		var s struct {
+			PolicySerial uint64 `json:"policy_serial"`
+		}
+		if json.Unmarshal(e.Payload, &s) != nil {
+			return fmt.Errorf("failover: audit event %s does not decode", e.EventID)
+		}
+		if s.PolicySerial > highest {
+			highest, by = s.PolicySerial, e.EventID
+		}
+	}
+	if p.Serial < highest {
+		return fmt.Errorf("failover: policy serial %d is older than serial %d already applied in the audit log (audit event %s, %s; rollback refused)", p.Serial, highest, by, kindOf(events, by))
+	}
+	return nil
+}
+
+// kindOf is the kind of the record id names.
+func kindOf(events []audit_event.AuditEvent, id ids.AuditEventID) audit_event.Kind {
+	for _, e := range events {
+		if e.EventID == id {
+			return e.Kind
+		}
+	}
+	return ""
+}
+
+// inForce records that this host was started under its policy, the first
+// time its log names that policy so (KindPolicyInForce): a start under an
+// older one is refused by that record from then on (notRolledBack), even
+// on a log the host wrote nothing else to under this policy.
+func (e *Executor) inForce() error {
+	p := e.cfg.Policy
+	digest := p.Digest()
+	for _, ev := range e.cfg.Events() {
+		if ev.Kind != audit_event.KindPolicyInForce {
+			continue
+		}
+		var was policyInForcePayload
+		if json.Unmarshal(ev.Payload, &was) != nil {
+			return fmt.Errorf("failover: audit event %s does not decode", ev.EventID)
+		}
+		if was.PolicySerial == p.Serial && bytes.Equal(was.PolicySHA256, digest) {
+			return nil
+		}
+	}
+	raw, err := json.Marshal(policyInForcePayload{PolicySerial: p.Serial, PolicySHA256: digest, Since: e.cfg.Clock.Now().UTC()})
+	if err == nil {
+		_, err = e.cfg.Audit.Emit(audit_event.KindPolicyInForce, raw, "", "", "")
+	}
+	if err != nil {
+		return fmt.Errorf("failover: the start under policy serial %d could not be recorded: %w", p.Serial, err)
+	}
+	return nil
+}
+
 // Spent reports whether the policy carried out its failover. For the one
 // release authority that is its decision: the whole key goes with it. For
 // a custodian it is a restore it confirmed, and nothing less: a decision
@@ -86,17 +176,20 @@ func (pr Progress) Spent() bool { return !pr.DecisionID.IsZero() || pr.Followed 
 
 // ReadProgress reads, from a verified audit log, how far p's failover
 // went: decided, restored and confirmed, continued. It refuses a log that
-// holds a failover under another policy of p's serial, or a policy of a
-// higher serial than p — as CheckNotSpent does — and one whose records of
-// the failover do not agree with each other.
+// shows the host ran under a policy of a higher serial than p
+// (notRolledBack), one that holds a failover under another policy of p's
+// serial — as CheckNotSpent does —, and one whose records of the failover
+// do not agree with each other.
 func ReadProgress(p Policy, events []audit_event.AuditEvent) (Progress, error) {
+	if err := notRolledBack(p, events); err != nil {
+		return Progress{}, err
+	}
 	if p.Custody != nil {
 		return readCustodianProgress(p, events)
 	}
 	var (
 		pr      Progress
 		decided decidedPayload
-		highest uint64
 	)
 	for _, e := range events {
 		if e.Kind != audit_event.KindFailoverDecided {
@@ -106,7 +199,6 @@ func ReadProgress(p Policy, events []audit_event.AuditEvent) (Progress, error) {
 		if json.Unmarshal(e.Payload, &d) != nil {
 			return Progress{}, fmt.Errorf("failover: audit event %s does not decode", e.EventID)
 		}
-		highest = max(highest, d.PolicySerial)
 		if d.PolicySerial != p.Serial || d.Decision != DecisionFailover {
 			continue
 		}
@@ -121,9 +213,6 @@ func ReadProgress(p Policy, events []audit_event.AuditEvent) (Progress, error) {
 		pr.DecisionID, decided = d.DecisionID, d
 	}
 	if !pr.Spent() {
-		if p.Serial < highest {
-			return Progress{}, fmt.Errorf("failover: policy serial %d is older than serial %d already applied in the audit log (rollback refused)", p.Serial, highest)
-		}
 		return pr, nil
 	}
 	for _, e := range events {
@@ -181,7 +270,6 @@ func readCustodianProgress(p Policy, events []audit_event.AuditEvent) (Progress,
 		decisions []decision
 		closed    = map[ids.DecisionID]bool{}
 		restored  = map[ids.DecisionID]restore{}
-		highest   uint64
 	)
 	for _, e := range events {
 		switch e.Kind {
@@ -190,7 +278,6 @@ func readCustodianProgress(p Policy, events []audit_event.AuditEvent) (Progress,
 			if json.Unmarshal(e.Payload, &d) != nil {
 				return Progress{}, fmt.Errorf("failover: audit event %s does not decode", e.EventID)
 			}
-			highest = max(highest, d.PolicySerial)
 			if d.PolicySerial != p.Serial || d.Decision != DecisionFailover {
 				continue
 			}
@@ -259,15 +346,11 @@ func readCustodianProgress(p Policy, events []audit_event.AuditEvent) (Progress,
 		pr.Released = &Released{Generation: followed.ParentGeneration, BundleSHA256: followed.ParentBundleSHA256}
 		return pr, nil
 	}
-	if pr.Spent() {
-		// The failover was carried out: nothing of it is left open.
-		pr.Open = nil
-	} else if p.Serial < highest {
-		return Progress{}, fmt.Errorf("failover: policy serial %d is older than serial %d already applied in the audit log (rollback refused)", p.Serial, highest)
-	}
 	if !pr.Spent() {
 		return pr, nil
 	}
+	// The failover was carried out: nothing of it is left open.
+	pr.Open = nil
 	was, auditID, err := continuedOnRecord(events, pr.DecisionID)
 	if err != nil {
 		return Progress{}, err
@@ -333,10 +416,12 @@ func decisionOnRecord(p Policy, events []audit_event.AuditEvent, id ids.Decision
 // Resume builds the executor of a policy that already carried out its
 // failover and names the standby's sentinel. What is left for it is the
 // standby's chain and the watch on the standby: Failover refuses, as the
-// policy is spent. It returns how far the log shows the failover went. A
-// policy that has not failed over is New's to arm; one whose restore was
-// never confirmed, or that names no standby sentinel, has nothing left to
-// do, and moving again takes a new policy.
+// policy is spent. It returns how far the log shows the failover went,
+// and records the host's start under the policy the first time, as New
+// does (inForce). A policy that has not failed over is New's to arm; one
+// whose restore was never confirmed, or that names no standby sentinel,
+// has nothing left to do, and moving again takes a new policy; one older
+// than a policy the host ran under is refused (notRolledBack).
 func Resume(cfg Config) (*Executor, Progress, error) {
 	e, err := wire(cfg)
 	if err != nil {
@@ -359,6 +444,9 @@ func Resume(cfg Config) (*Executor, Progress, error) {
 		return nil, Progress{}, fmt.Errorf("failover: policy serial %d already carried out a failover (decision %s), and the standby's restore was never confirmed; moving again needs a new policy", p.Serial, pr.DecisionID)
 	case cfg.StandbyOutbox == "" || cfg.StandbySentinel == nil:
 		return nil, Progress{}, errors.New("failover: the standby's outbox and a verifier for its TEE are required to go on after the failover")
+	}
+	if err := e.inForce(); err != nil {
+		return nil, Progress{}, err
 	}
 	return e, pr, nil
 }

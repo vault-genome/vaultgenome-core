@@ -76,7 +76,7 @@ func TestOneAuthorityReleasesNoKeyHeldInShares(t *testing.T) {
 	if len(rep.SetAside) != 1 || !strings.Contains(rep.SetAside[0].Reason, reason) {
 		t.Fatalf("the report's set aside %+v", rep.SetAside)
 	}
-	if got := d.audit.kinds(); len(got) != 1 || got[0] != audit_event.KindFailoverDecided {
+	if got := d.audit.actKinds(); len(got) != 1 || got[0] != audit_event.KindFailoverDecided {
 		t.Fatalf("audit %v", got)
 	}
 	if entries, err := os.ReadDir(d.restores); err != nil || len(entries) != 0 {

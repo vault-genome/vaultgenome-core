@@ -473,7 +473,7 @@ func TestCustodians_HowARunEndsOtherwise(t *testing.T) {
 	if rep, err = ex.Failover(ctx, trigger); err == nil || rep.Status != StatusFailed || !strings.Contains(rep.Error, "audit log refused the record") {
 		t.Fatalf("a decision that cannot be recorded: %+v, %v", rep, err)
 	}
-	if n := len(q.custodians[1].audit.Events()); n != 0 {
+	if n := len(q.custodians[1].audit.acts()); n != 0 {
 		t.Fatalf("custodian two recorded %d events", n)
 	}
 

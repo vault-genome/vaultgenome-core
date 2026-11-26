@@ -1287,7 +1287,10 @@ incident review. `acpctl genome chain --dir` walks it offline.
   comes again`, with the reason), and it goes on once a valid list is
   in place. Write the list under another name and rename it into place.
 - A newer policy serial retires older ones: the executor refuses a serial below
-  the highest on record.
+  the highest on record — the highest it was started under
+  (`POLICY_IN_FORCE`, written at the first start under each policy) or
+  acted under. Putting an older signed policy file back on a host does not
+  bring that policy back: issue a new one with a higher serial.
 - Let the policy expire (`not_after`), or stop `sagvd failover`.
 
 ## 8. The drill

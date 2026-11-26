@@ -155,15 +155,19 @@ type Executor struct {
 	notFollowed string
 }
 
-// New checks the policy is well formed and not spent. Whether it still
-// stands is decided when a trigger fires, and a policy that has expired by
-// then is declined on the record.
+// New checks the policy is well formed, not spent and not older than one
+// the host already ran under, and records the host's start under it the
+// first time (inForce). Whether it still stands is decided when a trigger
+// fires, and a policy that has expired by then is declined on the record.
 func New(cfg Config) (*Executor, error) {
 	e, err := wire(cfg)
 	if err != nil {
 		return nil, err
 	}
 	if err := CheckNotSpent(cfg.Policy, cfg.Events()); err != nil {
+		return nil, err
+	}
+	if err := e.inForce(); err != nil {
 		return nil, err
 	}
 	return e, nil
