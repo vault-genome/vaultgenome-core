@@ -9,12 +9,12 @@ import (
 	"encoding/hex"
 	"log/slog"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/bootstrap/crosscloud"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 )
 
@@ -177,7 +177,9 @@ func TestCustodians_TheNextPolicyInheritsAReplacement(t *testing.T) {
 // replacement left; the standby, under the next policy, assembles the key
 // from the two, restores the generation and gates it; each confirms its
 // own release. Under the next policy and given nothing it inherits, a
-// custodian holds no record that names the replacement.
+// custodian knows no set the replacement left, and holds the record that
+// names it in its own place (finding N7): custodian two releases its share
+// of generation 2 all the same.
 func TestCustodians_FailOverUnderTheNextPolicyAfterAReplacement(t *testing.T) {
 	x := newReplacingRig(t, 1)
 	x.lineages = lineagesAt(x.carrier)
@@ -254,8 +256,8 @@ func TestCustodians_FailOverUnderTheNextPolicyAfterAReplacement(t *testing.T) {
 	}
 	bare, err := New(x.configOf(two.c, func(cfg *Config) { cfg.Held = under(two, nil) }))
 	must(t, err)
-	if _, err := bare.vouchKey(context.Background(), *tr, ids.KeyID(gen2.KeyID)); err == nil || !strings.Contains(err.Error(), "which this machine does not know yet") {
-		t.Fatalf("the record of a set a replacement left, under the next policy, to a custodian given nothing it inherits: %v", err)
+	if v, err := bare.vouchKey(context.Background(), *tr, ids.KeyID(gen2.KeyID)); err != nil || len(v.shares) != 1 || keyshare.Commitments(v.shares[0].Share.Commitments).ID() != gen2.Custody.Commitments.ID() || v.shares[0].Share.Index != 2 {
+		t.Fatalf("the record of a set a replacement left, under the next policy, to a custodian given nothing it inherits: %+v, %v", v.shares, err)
 	}
 
 	reports, errs := make([]Report, 2), make([]error, 2)
@@ -280,5 +282,108 @@ func TestCustodians_FailOverUnderTheNextPolicyAfterAReplacement(t *testing.T) {
 		if rep.PolicySerial != next.Serial {
 			t.Fatalf("a failover under policy serial %d; the next policy is %d", rep.PolicySerial, next.Serial)
 		}
+	}
+}
+
+// The operator's next policy names the set a replacement left and pins
+// another measurement for custodian one, under its key: it inherits nothing
+// of the replacement, for what custodian one accepted in it was attested at
+// the measurement before (decision 8). The sentinel seals nothing anew for
+// that — the next policy names the machines its newest record names (ADR
+// 0042, decision 9) —, and no custodian of the next policy knows the set the
+// replacement left: each holds the newest record in its own place (finding
+// N7). Custodian two and the machine that came in release their shares of
+// generation 2, which the sentinel dealt them, and the standby assembles
+// the key from the two, restores the generation and gates it. Were the
+// record no word to them, the failover would wait on it for good.
+func TestCustodians_UnderANextPolicyThatPinsAnotherMeasurementTheNewestGenerationIsReleased(t *testing.T) {
+	x := newReplacingRig(t, 1)
+	x.lineages = lineagesAt(x.carrier)
+	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
+	ks := []*Keeper{one.keeper, two.keeper, three.keeper}
+	tend(t, ks...)
+	results := x.sentinel(context.Background())
+	gen0 := x.next(ks, 1, "weights v1")
+	tend(t, ks...)
+	delete(x.carrier, three.named.Endpoint)
+	r1, err := x.pol.Replacement(x.pol.Set(), 3, 1)
+	must(t, err)
+	in1 := x.wire(x.reserve[0], 3, nil)
+	x.replaced(r1, []*replacer{one, two, in1}, gen0.KeyID)
+	tend(t, one.keeper, two.keeper, in1.keeper)
+	x.inForceAt(r1)
+	set := []*replacer{one, two, in1}
+	x.dealtTo(x.sealedAnewFor(r1), set)
+	gen2 := x.next([]*Keeper{one.keeper, two.keeper, in1.keeper}, 3, "weights v2")
+	x.dealtTo(gen2, set)
+	if gen2.Custody.InForce != r1.ID() {
+		t.Fatalf("generation %d's record names the set by %q", gen2.Generation, gen2.Custody.InForce)
+	}
+	x.compromise(results, gen2)
+
+	// The next policy: the set the replacement left, no reserve, and another
+	// measurement for custodian one.
+	next := x.pol
+	next.Schema, next.Signature, next.Serial = "", nil, x.pol.Serial+1
+	custody := *x.pol.Custody
+	comes := custody.Reserve[0]
+	comes.Index = 3
+	moved := custody.Custodians[0]
+	moved.Measurements = []string{hex.EncodeToString(bytes.Repeat([]byte{0x5a}, 32))}
+	custody.Custodians, custody.Reserve = []Custodian{moved, custody.Custodians[1], comes}, nil
+	next.Custody = &custody
+	next, err = Sign(next, x.operator)
+	must(t, err)
+	machines, err := next.MachineVerifiers(simulatedAnchor)
+	must(t, err)
+	verifiers, err := next.CustodianVerifiers(simulatedAnchor)
+	must(t, err)
+	for _, m := range set {
+		got, err := InheritedRedealings(next, machines, m.store, string(m.c.kid), nil)
+		must(t, err)
+		if len(got) != 0 {
+			t.Fatalf("%s inherits %v under a policy that pins another measurement for custodian one", m.c.kid, got)
+		}
+	}
+	x.pol, x.verifiers, x.machines = next, verifiers, machines
+
+	resolver, indices := custodianKeys{}, map[ids.KeyID]uint32{}
+	for _, m := range set {
+		place := uint32(0)
+		for _, c := range next.Custody.Custodians {
+			if c.SigningKeyID == string(m.c.kid) {
+				place = c.Index
+			}
+		}
+		resolver[m.c.kid], indices[m.c.kid] = m.c.vk, place
+	}
+	x.serve(resolver, &crosscloud.Custody{Threshold: next.Custody.Threshold, Custodians: indices})
+	under := func(m *replacer) *Keeper {
+		t.Helper()
+		cfg := x.keeperConfigOf(m.c, x.clock)
+		cfg.Machines, cfg.Redealt, cfg.Shown = x.machines, KeptShares(m.store), m.store.Lineage
+		cfg.Shows = func() string { return "" }
+		k, err := NewKeeper(cfg)
+		must(t, err)
+		return k
+	}
+
+	reports, errs := make([]Report, 2), make([]error, 2)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var wg sync.WaitGroup
+	for n, m := range []*replacer{two, in1} {
+		ex, err := New(x.configOf(m.c, func(cfg *Config) { cfg.Held = under(m) }))
+		must(t, err)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			reports[n], errs[n] = ex.Run(ctx)
+		}()
+	}
+	wg.Wait()
+	x.restoredBy(reports, errs, gen2, gen2.Custody.Commitments.ID(), two, in1)
+	if got := x.restored(gen2.KeyID); got != "weights v2" {
+		t.Fatalf("the standby restored %q", got)
 	}
 }

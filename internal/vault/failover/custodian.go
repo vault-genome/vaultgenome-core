@@ -1085,8 +1085,16 @@ func (e *Executor) hold(ctx context.Context, t Trigger, named kms.Named) (vouche
 // The record is held to the set it names (sentinel.Custody.InForce): the
 // policy's own, or a set a re-dealing left in force, as this machine's log
 // and the lineage it was shown say now (Holder.ReadOn). A set this machine
-// does not know is no finding: it has no word on the generation yet, and
-// comes again. An envelope that does not open is a fault, put on the record
+// does not know — no re-dealing it knows, or was shown, left it in force —
+// it holds in its own place, as a record of a policy after its own (below):
+// the dealing to it there, its place its own in the set in force for it
+// (Holder.InForce). The others are their own custodians' to hold, and the
+// threshold is the standby's to count. Were such a record no word, every
+// custodian would say none of a generation whose record names a set no
+// re-dealing left — a sentinel that put one there, by the hand of whoever
+// holds its key —, or one of a policy before that this policy does not
+// inherit (decision 8), and the standby would have nothing to step back by
+// (finding N7). An envelope that does not open is a fault, put on the record
 // (fault), and refuses the generation when nothing else of it is held; an
 // envelope whose key went as a re-dealing's shares came in force is none:
 // what the custodian holds of the generation is what re-dealings made. A
@@ -1127,9 +1135,6 @@ func (e *Executor) shares(rec sentinel.SealRecord, doc escrow.Shares) ([]kms.Key
 		}
 	}
 	set, verifiers, known := e.setIn(rec.Custody.InForce)
-	if !known {
-		return nil, fmt.Errorf("generation %d is dealt to the set the re-dealing %.12s left in force, which this machine does not know yet", rec.Generation, rec.Custody.InForce)
-	}
 	_, sid := p.Sentinel()
 	// Dealt under a policy before this one to its own set, which names
 	// another machine than this policy's in a place: there what the
@@ -1152,6 +1157,14 @@ func (e *Executor) shares(rec sentinel.SealRecord, doc escrow.Shares) ([]kms.Key
 	c := rec.Custody
 	var moved []int
 	switch {
+	case !known:
+		set, verifiers = e.inForceWith()
+		if i := int(e.me.Index) - 1; i >= len(set) || set[i].SigningKeyID != e.me.SigningKeyID {
+			return nil, fmt.Errorf("generation %d is dealt to the set the re-dealing %.12s left in force, which this machine does not know, and the set in force for it does not have it in its place %d", rec.Generation, c.InForce, e.me.Index)
+		}
+		if err := p.dealtToPlace(set, int(e.me.Index)-1, c, doc, sid, verifiers); err != nil {
+			return nil, fmt.Errorf("generation %d, dealt to the set the re-dealing %.12s left in force, which this machine does not know: %w", rec.Generation, c.InForce, err)
+		}
 	case c.PolicySerial > p.Serial:
 		if err := p.dealtToPlace(set, int(e.me.Index)-1, c, doc, sid, verifiers); err != nil {
 			return nil, fmt.Errorf("generation %d, dealt under policy serial %d, after this custodian's %d: %w", rec.Generation, c.PolicySerial, p.Serial, err)
@@ -1269,7 +1282,19 @@ func (e *Executor) inForceNow() ([]Custodian, error) {
 	if err := e.cfg.Held.ReadOn(e.cfg.Events()); err != nil {
 		return nil, fmt.Errorf("failover: the set in force for this custodian, as its log has it now: %w", err)
 	}
-	return e.cfg.Held.InForce(), nil
+	set, _ := e.cfg.Held.InForce()
+	return set, nil
+}
+
+// inForceWith is the set of custodians in force for this custodian with the
+// verifiers of its machines' TEEs, as its keeper knows them once it has
+// read the log on (Holder.InForce); under a policy with no reserve, the
+// policy's own.
+func (e *Executor) inForceWith() ([]Custodian, CustodianVerifiers) {
+	if e.cfg.Held == nil {
+		return e.cfg.Policy.Custody.Custodians, e.cfg.Custodian.Verifiers
+	}
+	return e.cfg.Held.InForce()
 }
 
 // setsNow is setIn once this custodian's keeper has read its log as it is

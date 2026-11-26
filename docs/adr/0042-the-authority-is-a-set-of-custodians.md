@@ -1174,9 +1174,12 @@ published work this record names where it uses it.
    and the shares it made are its members' under the next policy. A next
    policy that names another machine in a place, or another key for the
    one there, or pins another measurement for it, inherits nothing of
-   what the machine there before accepted: those generations are not
-   released under it, and the sentinel seals anew for the set it names.
-   Of a lineage of more than one step under the policy before, the next
+   what the machine there before accepted: what that re-dealing dealt
+   anew is no share under it. Where the set it names has other machines
+   in its places than the newest record names, the sentinel seals anew
+   for it; where it has those machines, each releases in its own place
+   what the sentinel dealt it (decision 9). Of a lineage of more than one
+   step under the policy before, the next
    inherits the step whose set it names. A generation whose record names
    a set before that step — the policy before's own, or one an earlier
    step left — is held under the next policy by no set: nothing of the
@@ -1386,7 +1389,14 @@ published work this record names where it uses it.
    set has other machines in its places than the newest record names, the
    sentinel seals the state anew for it likewise, after its first asking,
    and when it has those machines it holds the state already, and nothing
-   is sealed anew. So the newest generation is always dealt to the
+   is sealed anew. So it is when the next policy pins another measurement
+   for a machine there under the same key, and inherits nothing the
+   machine accepted at the one before (decision 8): a custodian of the
+   next policy knows no set that re-dealing left, and in a failover holds
+   the record in its own place (below); the machine opens its share where
+   its TEE opens at the new measurement what it sealed at the one before,
+   and where it does not, it is a lost custodian, and is replaced as one
+   (*What a silence is*). So the newest generation is always dealt to the
    machines of the set in force, in their places, and under the policy
    it was dealt under by the re-dealing that set came by. Each seal anew
    costs one generation of the state as it was, which counts in
@@ -1405,8 +1415,17 @@ published work this record names where it uses it.
    the newest. A machine of the reserve releases in the place it took.
    An envelope whose key went when a re-dealing's shares came in force is
    no fault; what the custodian releases of that generation is what the
-   re-dealings made. A set it does not know yet is no word on the
-   generation. A custodian that holds no share of the generation at all
+   re-dealings made. A record dealt to a set it does not know — no
+   re-dealing it knows, or was shown, left it in force — it holds in its
+   own place in the set in force for it, as it holds a record of a policy
+   after its own: the dealing to it there, its place its own. The others
+   are their own custodians' to hold, and the threshold is the standby's
+   to count. Were such a record no word, a sentinel that names a set no
+   re-dealing left — by the hand of whoever holds its key — would have
+   every custodian say nothing of the generation, and the standby nothing
+   to step back by; so would a re-dealing of the policy before that the
+   next policy does not inherit. A custodian that holds no share of the
+   generation at all
    says so, under its signature, and the standby counts it: while as many
    custodians as the threshold hold a share of one sharing, no more than
    those beyond the threshold can say it, so it never keeps a generation
@@ -2142,7 +2161,10 @@ Where it does not rest on a standard, said plainly:
 - **The primary's word.** A compromised primary can seal what it likes
   and deal shares of a key that opens nothing; that was so before (ADR
   0012, ADR 0017) and the standby's check of the key's tag and its gate
-  are what catch it.
+  are what catch it. A record that names a set no re-dealing left comes
+  to the same: each custodian holds it in its own place (decision 9), and
+  either refuses it there or releases its share of whatever key the
+  primary dealt.
 - **What a silence is.** A custodian counts the questions it asked
   itself, and holds another lost on a run of them unanswered that spans
   more than `lost_seconds`; what it could not ask, and what it could not

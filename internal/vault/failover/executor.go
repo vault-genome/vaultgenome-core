@@ -134,8 +134,9 @@ type Holder interface {
 	SetIn(redealing string) ([]Custodian, CustodianVerifiers, bool)
 	// InForce is the set of custodians in force for this machine: the one
 	// the last re-dealing that stands for it left, each machine in its
-	// place, or the policy's own while none stands.
-	InForce() []Custodian
+	// place, or the policy's own while none stands; with the verifiers of
+	// its machines' TEEs.
+	InForce() ([]Custodian, CustodianVerifiers)
 	// Redealt are this custodian's checked shares of a generation that
 	// re-dealings made, and why one of them could not be opened.
 	Redealt(keyID string) (Made, error)

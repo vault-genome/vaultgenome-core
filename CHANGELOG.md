@@ -2736,6 +2736,23 @@ given release can still open.
 
 ### Fixed
 
+- **A record dealt to a set a custodian does not know is held in its own
+  place** (ADR 0042, decisions 8 and 9; `internal/vault/failover`). A
+  custodian said nothing in a failover of a generation whose record named
+  a set no re-dealing it knew left in force, and came again. Two records
+  are such for every custodian, and for good: one that names a set no
+  re-dealing left — a sentinel's, by the hand of whoever holds its key —,
+  and the newest under the operator's next policy when that policy pins
+  another measurement for a machine of the set under the same key and so
+  inherits nothing of the re-dealing (the sentinel seals nothing anew
+  for that: the machines are the same). Nobody refused, and the standby
+  had nothing to step back by: the failover waited on that generation.
+  Named by a reading (N7, 24.11); shown by tests that fail without the
+  change. Such a record is now held in the custodian's own place in the
+  set in force for it, as a record of a policy after its own is: the
+  dealing to it there, its place its own, and it releases its share; its
+  place another's, or the share not what the record says, it refuses.
+
 - **A lineage is asked for again only when the outbox could not keep
   it** (ADR 0042, decision 9; `internal/genome/sentinel`,
   `docs/operator/07_failover.md`). The sentinel asked a custodian for

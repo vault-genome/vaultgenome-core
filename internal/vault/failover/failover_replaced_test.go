@@ -156,9 +156,10 @@ func TestCustodians_FailOverAfterAReplacement(t *testing.T) {
 
 	x.compromise(results, gen2)
 
-	// Under a policy that names no reserve, a custodian knows no set but the
-	// policy's own: the record of a set a replacement left is none it can
-	// hold a dealing to, and no word of its.
+	// Under a policy that names no reserve — the same serial under another
+	// digest —, a custodian knows no set but the policy's own: the record of
+	// a set a replacement left it holds in its own place (finding N7), and
+	// the word beside its share there is of the other policy: it refuses.
 	plain := x.pol
 	plain.Schema, plain.Signature = "", nil
 	custody := *plain.Custody
@@ -172,7 +173,7 @@ func TestCustodians_FailOverAfterAReplacement(t *testing.T) {
 	if tr == nil {
 		t.Fatal("no trigger under the policy that names no reserve")
 	}
-	if _, err := lone.vouchKey(context.Background(), *tr, ids.KeyID(gen2.KeyID)); err == nil || finding(err) || !strings.Contains(err.Error(), "which this machine does not know yet") {
+	if _, err := lone.vouchKey(context.Background(), *tr, ids.KeyID(gen2.KeyID)); !finding(err) || !strings.Contains(err.Error(), "which this machine does not know: share 2 is encapsulated to the key") || !strings.Contains(err.Error(), "the word beside it is not custodian 2's") {
 		t.Fatalf("the record of a set a replacement left, under a policy that names no reserve: %v", err)
 	}
 

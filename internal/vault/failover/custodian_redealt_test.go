@@ -25,10 +25,12 @@ type fakeHeld struct {
 	readOn  error
 	sets    map[string]heldSet // by the re-dealing that left each; "" the policy's
 	inForce []Custodian        // the set in force for the machine now
-	made    []keyshare.Share
-	of      []keyshare.Commitments
-	shut    error // why a share it holds by a re-dealing did not open
-	redealt error
+	// inForceVerifiers verify the TEEs of the machines of inForce.
+	inForceVerifiers CustodianVerifiers
+	made             []keyshare.Share
+	of               []keyshare.Commitments
+	shut             error // why a share it holds by a re-dealing did not open
+	redealt          error
 	// read is how often the log was read on, and given how many events the
 	// last time; unread says a set or a share was asked for before it was.
 	read, given int
@@ -51,9 +53,9 @@ func (f *fakeHeld) SetIn(by string) ([]Custodian, CustodianVerifiers, bool) {
 	return s.custodians, s.verifiers, ok
 }
 
-func (f *fakeHeld) InForce() []Custodian {
+func (f *fakeHeld) InForce() ([]Custodian, CustodianVerifiers) {
 	f.unread = f.unread || f.read == 0
-	return f.inForce
+	return f.inForce, f.inForceVerifiers
 }
 
 func (f *fakeHeld) Redealt(string) (Made, error) {
@@ -65,10 +67,13 @@ func (f *fakeHeld) Redealt(string) (Made, error) {
 // reserve: every share of it it holds — the sentinel's, in its own place in
 // the set the record names, and what re-dealings made it —, held to the set
 // the record names as its log says now. A machine of the reserve releases
-// in the place it took. A set it does not know, a log it could not read on
-// and shares it could not list are no word on the generation; holding none
-// of it is one; and an envelope whose key went as a re-dealing's shares
-// came in force is no fault.
+// in the place it took. A record dealt to a set it does not know it holds
+// in its own place in the set in force for it (finding N7): its place its
+// own, it releases what was dealt it there, and its place another's, it
+// refuses. A log it could not read on, shares it could not list, and a set
+// in force for it that has another machine in its place are no word on the
+// generation; holding none of it is one; and an envelope whose key went as
+// a re-dealing's shares came in force is no fault.
 func TestCustodians_WhatACustodianReleasesOfAGenerationAfterAReDealing(t *testing.T) {
 	q := newQuorum(t)
 	q.withReserve(1)
@@ -170,15 +175,36 @@ func TestCustodians_WhatACustodianReleasesOfAGenerationAfterAReDealing(t *testin
 		t.Fatalf("the machine in place three recorded %d faults", n)
 	}
 
-	// What is no word on the generation: the custodian comes again.
+	// A record dealt to a set the custodian does not know — the record's
+	// set is the policy's, and this one knows only another — is held in its
+	// own place in the set in force for it. Its place its own, it releases
+	// the sentinel's share; the machine of the reserve in place one, which
+	// the record deals to custodian one, refuses.
 	unknown := heldSet{}
+	knows := func(in heldSet) *fakeHeld {
+		return &fakeHeld{sets: map[string]heldSet{"x": unknown}, inForce: in.custodians, inForceVerifiers: in.verifiers}
+	}
+	v, err = ex(q.custodians[0], knows(policy), 0).vouchKey(ctx, *tr, kid)
+	must(t, err)
+	if !slices.Equal(sharings(v), []string{rec.Custody.Commitments.ID()}) || v.shares[0].Share.Index != 1 {
+		t.Fatalf("a record dealt to a set custodian one does not know, its place its own: %v released", sharings(v))
+	}
+	first := heldSet{custodians: slices.Clone(policy.custodians)}
+	first.custodians[0] = q.pol.Custody.Reserve[0]
+	first.custodians[0].Index = 1
+	first.verifiers = q.machineVerifiers().In(first.custodians)
+	if _, err := ex(spare, knows(first), 1).vouchKey(ctx, *tr, kid); !finding(err) || !strings.Contains(err.Error(), "which this machine does not know: share 1 is encapsulated to the key") {
+		t.Errorf("a record dealt to a set the machine of the reserve does not know, its place another's: %v", err)
+	}
+
+	// What is no word on the generation: the custodian comes again.
 	for name, tc := range map[string]struct {
 		held *fakeHeld
 		want string
 	}{
-		"a set this machine does not know": {&fakeHeld{sets: map[string]heldSet{"x": unknown}}, "which this machine does not know yet"},
-		"a log it could not read on":       {&fakeHeld{readOn: errors.New("the log ends early")}, "what this custodian holds, as its log has it now: the log ends early"},
-		"shares it could not list":         {&fakeHeld{sets: map[string]heldSet{"": policy}, redealt: errors.New("the store says nothing")}, "the shares re-dealings made this custodian: the store says nothing"},
+		"a set in force with another machine in its place": {knows(first), "the set in force for it does not have it in its place 1"},
+		"a log it could not read on":                       {&fakeHeld{readOn: errors.New("the log ends early")}, "what this custodian holds, as its log has it now: the log ends early"},
+		"shares it could not list":                         {&fakeHeld{sets: map[string]heldSet{"": policy}, redealt: errors.New("the store says nothing")}, "the shares re-dealings made this custodian: the store says nothing"},
 	} {
 		if _, err := ex(q.custodians[0], tc.held, 0).vouchKey(ctx, *tr, kid); err == nil || finding(err) || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v (found: %v)", name, err, finding(err))
