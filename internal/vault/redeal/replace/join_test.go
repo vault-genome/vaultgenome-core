@@ -560,6 +560,59 @@ func TestJoin_ARestartFallsBetween(t *testing.T) {
 	require.Equal(t, got, again)
 }
 
+// A member that kept its shares of a set of dealings and stopped before it
+// accepted it, and whose share of one of its generations was destroyed
+// since — the generation in force by another re-dealing, or no longer
+// kept —, accepts that set no more, joins nothing more of it, and accepts
+// the sets after it: one set is no stop for the others (finding A3-10).
+func TestJoin_ASetWhoseShareIsDestroyedKeepsNoOtherFromBeingAccepted(t *testing.T) {
+	x := newRig(t)
+	p := x.parties()
+	// Two sets: custodian 2 deals generation 0 and generation 1 in a dealing
+	// each; custodian 3 deals both in one dealing.
+	a1, a2, b := p[2].deal(p, 0), p[2].deal(p, 1), p[3].deal(p, 0, 1)
+	p[1].takes(a1, a2, b)
+
+	// The key does not sign: the share of the generation of the set taken
+	// first — the sets are taken in the order of the dealings' digests — is
+	// kept, and the set is not accepted.
+	p[1].mute = true
+	_, err := p[1].member().Join()
+	require.ErrorContains(t, err, "the key does not sign")
+	require.Empty(t, p[1].said(kept.Acceptance))
+	held := p[1].held()
+	require.Len(t, held, 1)
+	first, other, otherDealing := held[0].KeyID, x.kids[1], a2
+	if first == x.kids[1] {
+		other, otherDealing = x.kids[0], a1
+	}
+	// Its share of that generation is destroyed.
+	require.NoError(t, p[1].member().Kept.DestroyShare(first, start))
+
+	p[1].mute = false
+	x.clock.Step(time.Minute)
+	got, err := p[1].member().Join()
+	require.NoError(t, err, "a set whose share is destroyed stopped the other sets")
+	require.Len(t, got, 1)
+	a, err := statement.ParseAcceptance(got[0], statement.RedealingCheck{Check: x.check(1), Redealing: x.r})
+	require.NoError(t, err)
+	require.Equal(t, refs(map[uint32][]byte{2: otherDealing, 3: b}), a.Dealings)
+	require.Len(t, a.Generations, 1)
+	require.Equal(t, other, a.Generations[0].KeyID)
+	// Nothing more of the first set is joined or kept.
+	shares, err := p[1].member().Kept.Shares()
+	require.NoError(t, err)
+	require.Len(t, shares, 2)
+	for _, s := range shares {
+		if s.KeyID == first {
+			require.False(t, s.DestroyedAt.IsZero(), "the share destroyed was joined again")
+		}
+	}
+	again, err := p[1].member().Join()
+	require.NoError(t, err)
+	require.Equal(t, got, again)
+}
+
 // A dealer with many generations deals them in several dealings, and each
 // dealer as it holds them. What a member accepts is one dealing of each
 // dealer and the generations they have in common, and it accepts as often

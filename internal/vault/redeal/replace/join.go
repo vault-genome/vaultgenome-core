@@ -229,12 +229,14 @@ type accepted struct {
 //
 // Join done again does nothing twice: a share that is kept is kept as it
 // is, a set of dealings is accepted once, and its acceptance is on the log
-// once. With a fault on this machine's record of the re-dealing it does
-// nothing, and says ErrStopped; with another re-dealing of the set standing
-// for it, ErrElsewhere. Any other error says that something could
-// not be done here and now — a generation this machine has no record of
-// yet, a key it no longer holds —, and nobody is shown wrong by it: what a
-// dealing shows of its dealer it showed when it came (Dealt).
+// once. A set with a generation whose share this machine has destroyed in
+// this re-dealing since it joined it is accepted no more, and keeps no
+// other from being accepted. With a fault on this machine's record of the
+// re-dealing it does nothing, and says ErrStopped; with another re-dealing
+// of the set standing for it, ErrElsewhere. Any other error says that
+// something could not be done here and now — a generation this machine has
+// no record of yet, a key it no longer holds —, and nobody is shown wrong
+// by it: what a dealing shows of its dealer it showed when it came (Dealt).
 func (m Member) Join() ([][]byte, error) {
 	if err := m.stopped(); err != nil {
 		return nil, err
@@ -251,9 +253,23 @@ func (m Member) Join() ([][]byte, error) {
 		return nil, err
 	}
 	have := parts[rank].own
+	destroyed, err := m.destroyedShares()
+	if err != nil {
+		return nil, err
+	}
 	for _, j := range joints {
 		refs := j.refs()
 		if slices.ContainsFunc(have, func(h accepted) bool { return slices.Equal(h.a.Dealings, refs) }) {
+			continue
+		}
+		// A set of dealings with a generation whose share of this re-dealing
+		// this machine has destroyed since it joined it — the generation in
+		// force by another re-dealing, or no longer kept — is accepted no
+		// more: the acceptances of a certificate all say the same, and this
+		// machine's can say nothing of that share. Nothing more of it is
+		// joined, and it keeps no other set from being accepted (finding
+		// A3-10). Its destruction is on the log, with why.
+		if slices.ContainsFunc(j.keyIDs, func(keyID string) bool { return destroyed[keyID] }) {
 			continue
 		}
 		if err := m.accept(j); err != nil {
@@ -292,6 +308,22 @@ func (m Member) Join() ([][]byte, error) {
 			if err := m.Kept.DropOwn(t.digest); err != nil {
 				return nil, err
 			}
+		}
+	}
+	return out, nil
+}
+
+// destroyedShares are the genome keys whose share of this re-dealing this
+// machine has destroyed.
+func (m Member) destroyedShares() (map[string]bool, error) {
+	held, err := m.Kept.Shares()
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, s := range held {
+		if !s.DestroyedAt.IsZero() {
+			out[s.KeyID] = true
 		}
 	}
 	return out, nil

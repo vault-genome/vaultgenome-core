@@ -2738,6 +2738,22 @@ given release can still open.
 
 ### Fixed
 
+- **A set of dealings whose share a member destroyed keeps no other from
+  being accepted** (`internal/vault/redeal/replace`). A member joins and
+  keeps its share of each generation of a set of dealings, and then
+  accepts the set. One that stopped between the two — or whose chip did
+  not sign the acceptance — held the shares and no acceptance, and when its
+  share of one of those generations was destroyed since, on purpose — the
+  generation in force by another re-dealing, or no longer kept —, every
+  Join after came to that set first, could not keep the share again, and
+  stopped there: no other set of the re-dealing was accepted by it, ever.
+  An acceptance that left the generation out would say another thing than
+  the others' and stand no certificate, so the set is dead for that
+  member. Now a set with a generation whose share the member has destroyed
+  in that re-dealing is accepted no more, nothing more of it is joined, and
+  the other sets are accepted as before. Finding A3-10 of the pre-release
+  reading.
+
 - **A trigger is not held behind the custodians' rounds, and no round
   records after it** (`cmd/sagvd`, `internal/vault/redeal/hearing`). When
   a custodian's watch saw the primary fail, it waited for the rounds of
