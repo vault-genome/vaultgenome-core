@@ -809,12 +809,8 @@ func (h *custodianHost) redeal() error {
 			}
 			return ""
 		},
-		// What a round puts on the log it puts there when nothing else has
-		// the log: a failover holds it for as long as it is carried out.
-		Journal: func(act func([]audit_event.AuditEvent, func(audit_event.Kind, []byte) error) error) error {
-			return h.whenTheFloorIsFree(func() error { return kc.Journal(act) })
-		},
-		Clock: h.clock,
+		Journal: h.redealJournal(kc.Journal),
+		Clock:   h.clock,
 	})
 	if err != nil {
 		return err
@@ -847,6 +843,11 @@ func (h *custodianHost) rounds(ctx context.Context, t *tending) error {
 	rs := h.replacing
 	if rs == nil {
 		return nil
+	}
+	// The tending has ended — on a trigger, or the watch was stopped —: no
+	// round begins (finding A9-4).
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	stopped, why, err := h.stopsAll()
 	switch {
@@ -1082,6 +1083,31 @@ func (h *custodianHost) whenTheFloorIsFree(act func() error) error {
 	}
 	defer h.floor.Unlock()
 	return act()
+}
+
+// journal is how a custodian's log is written: the act is given the
+// events on it, and what adds one.
+type (
+	journalAct = func([]audit_event.AuditEvent, func(audit_event.Kind, []byte) error) error
+	journal    = func(act journalAct) error
+)
+
+// redealJournal is the re-dealings' Journal. What a round puts on the log
+// it puts there when nothing else has the log (whenTheFloorIsFree): a
+// failover holds it for as long as it is carried out. And nothing once the
+// custodian has left the tending its rounds are taken in: from a trigger
+// on, no round opens, deals, puts in force or destroys anything until the
+// custodian tends again (finding A9-4). Whether it has left is read under
+// the floor, as the keeper's acts read it (tending.acts).
+func (h *custodianHost) redealJournal(write journal) journal {
+	return func(act journalAct) error {
+		return h.whenTheFloorIsFree(func() error {
+			if t := h.tendingNow(); t != nil && t.left {
+				return errLeft
+			}
+			return write(act)
+		})
+	}
 }
 
 // setInForce is the set of custodians in force for this machine: the last
@@ -1930,7 +1956,9 @@ func (h *custodianHost) Close() {
 // it was stopped, the tending is over: a question to the standby is
 // dropped, an act under way is let finish, a pass still waiting for
 // something changes nothing when it comes, and the watch returns once the
-// pass and the rounds under way are over (tendBeside). Nothing of the
+// pass and the rounds under way are over (tendBeside): a round begins
+// nothing after the end and records nothing, and a decision in it does not
+// wait for the hearing's round of questions (finding A9-4). Nothing of the
 // tending runs after it: what a pass or a round signs with, the command
 // lets go of when the watch has returned.
 func (h *custodianHost) watch(ctx context.Context, w *failover.Watcher, poll time.Duration, logger *slog.Logger) (*failover.Trigger, error) {

@@ -373,8 +373,9 @@ type Hearing struct {
 	byID  map[string]Member
 
 	// round is held by a round of questions and by a decision: one at a
-	// time. It guards went and listSaid.
-	round sync.Mutex
+	// time, and one that waits for it goes when its ctx ends (lockRound). It
+	// guards went and listSaid.
+	round chan struct{}
 	// went is the operator's stop list this custodian went by last — its
 	// serial and digest, from its log when it starts —: one older is not
 	// taken, nor another of that serial. listSaid is what the log was last
@@ -441,7 +442,8 @@ func New(cfg Config) (*Hearing, error) {
 			return b, err
 		}
 	}
-	h := &Hearing{cfg: cfg, peers: map[uint32]*peer{}, byID: map[string]Member{}, answered: map[paced]time.Time{}, numbers: map[numbered]time.Time{}}
+	h := &Hearing{cfg: cfg, peers: map[uint32]*peer{}, byID: map[string]Member{}, answered: map[paced]time.Time{}, numbers: map[numbered]time.Time{},
+		round: make(chan struct{}, 1)}
 	found := false
 	places, names := map[uint32]bool{}, map[string]bool{}
 	for _, m := range cfg.Members {
@@ -545,8 +547,8 @@ func (h *Hearing) wentBy(ref *removalRef) {
 // (Config.Before), whose rounds have ended: no pass of it runs while what
 // it knew is taken over, and none is to run after.
 func (h *Hearing) takeOver(b *Hearing) {
-	b.round.Lock()
-	defer b.round.Unlock()
+	b.round <- struct{}{}
+	defer b.unlockRound()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	// What it owed the log first, in its order; then the ends of the
@@ -703,8 +705,10 @@ func (h *Hearing) here(ctx context.Context, to Member) result {
 // again at the next round, and nothing is said of a holding that is not on
 // the log.
 func (h *Hearing) Pass(ctx context.Context) error {
-	h.round.Lock()
-	defer h.round.Unlock()
+	if err := h.lockRound(ctx); err != nil {
+		return err
+	}
+	defer h.unlockRound()
 	results := make([]result, len(h.order))
 	var wg sync.WaitGroup
 	for i, place := range h.order {
@@ -1144,8 +1148,10 @@ type Decision struct {
 // among them, the error wraps ErrUndecided and says what each of the
 // others answered, or why it was not asked.
 func (h *Hearing) Decide(ctx context.Context, subject uint32) (Decision, error) {
-	h.round.Lock()
-	defer h.round.Unlock()
+	if err := h.lockRound(ctx); err != nil {
+		return Decision{}, err
+	}
+	defer h.unlockRound()
 	lost, ok := h.peers[subject]
 	if !ok {
 		return Decision{}, fmt.Errorf("hearing: no other custodian of the set is in place %d", subject)
@@ -1203,6 +1209,24 @@ func (h *Hearing) Decide(ctx context.Context, subject uint32) (Decision, error) 
 	}
 	return d, nil
 }
+
+// lockRound takes the round: it waits for the round of questions or the
+// decision under way, and no longer than ctx lasts. A decision taken on a
+// trigger is not held behind a round of questions that waits for its
+// answers (finding A9-4).
+func (h *Hearing) lockRound(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case h.round <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (h *Hearing) unlockRound() { <-h.round }
 
 // Run asks at this custodian's pace until ctx ends. What a round could not
 // record is said once and tried again at the next.

@@ -2738,6 +2738,21 @@ given release can still open.
 
 ### Fixed
 
+- **A trigger is not held behind the custodians' rounds, and no round
+  records after it** (`cmd/sagvd`, `internal/vault/redeal/hearing`). When
+  a custodian's watch saw the primary fail, it waited for the rounds of
+  its re-dealings under way, and a decision in them waited for the
+  hearing's round of questions to end — up to the time an answer is
+  waited for, a sixth of the policy's lost-after, whatever the trigger
+  said: the failover began that much later. And the rounds went on after
+  the tending had ended: what a round recorded — an opening, a dealing,
+  a record that a sharing is in force, a destruction — went on the log
+  though the custodian had left the shares it tends. Now the rounds begin
+  nothing once the tending has ended, a round records nothing once the
+  custodian has left the tending it was taken in (as the keeper's acts),
+  and a decision waits for a round of questions no longer than its own
+  context lasts. Finding A9-4 of the pre-release reading.
+
 - **A destruction that stops on the way is finished at the next start, and
   is a destruction from its record on** (`internal/genome/sharekeys`,
   `internal/vault/redeal/kept`, `cmd/sagvd`). A destroyed secret's file was

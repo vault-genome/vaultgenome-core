@@ -178,6 +178,51 @@ func TestFailoverCmd_ACustodianAskedIntoAReplacementItDidNotDecideDealsNothing(t
 	}
 }
 
+// Once the tending has ended — on a trigger, or because the watch was
+// stopped —, the rounds begin nothing: no stop list is read, no re-dealing
+// touched (finding A9-4). The host's re-dealings are none: a touch panics.
+func TestCustodianHost_RoundsBeginNothingOnceTheTendingHasEnded(t *testing.T) {
+	read := false
+	h := &custodianHost{replacing: &failover.Replacements{}, said: map[string]string{}, logger: slog.New(slog.DiscardHandler),
+		stopsAll: func() (bool, string, error) { read = true; return false, "", nil }}
+	ended, end := context.WithCancel(context.Background())
+	end()
+	err := func() (err error) {
+		defer func() {
+			if p := recover(); p != nil {
+				err = fmt.Errorf("the rounds went on: %v", p)
+			}
+		}()
+		return h.rounds(ended, nil)
+	}()
+	require.ErrorIs(t, err, context.Canceled)
+	require.False(t, read, "the rounds read the stop list after the tending had ended")
+}
+
+// What a round records it records while the custodian tends: once it has
+// left the tending — on a trigger —, the re-dealings' journal records
+// nothing, and says why; a tending after it records again (finding A9-4).
+func TestCustodianHost_ARoundRecordsNothingOnceTheTendingIsLeft(t *testing.T) {
+	h := &custodianHost{}
+	first := &tending{host: h}
+	h.current = first
+	recorded := 0
+	write := h.redealJournal(func(journalAct) error {
+		recorded++
+		return nil
+	})
+	require.NoError(t, write(nil))
+	require.Equal(t, 1, recorded)
+	first.leave()
+	require.ErrorIs(t, write(nil), errLeft)
+	require.Equal(t, 1, recorded, "a round recorded after the custodian had left the tending")
+	h.mu.Lock()
+	h.current = &tending{host: h}
+	h.mu.Unlock()
+	require.NoError(t, write(nil))
+	require.Equal(t, 2, recorded)
+}
+
 // The rounds go on only on a stop list that was read and stops nothing: one
 // that could not be read is no leave to go on — it stops them, and says
 // why —, and the operator's stop stops them. Either way nothing of a
