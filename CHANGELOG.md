@@ -2738,6 +2738,20 @@ given release can still open.
 
 ### Fixed
 
+- **The stolen-seed leg of the GCP failover kit shows what it says**
+  (`scripts/hardware-test/gcp-failover`). Since the sentinel's arming is
+  on the record (ADR 0043), the thief's sentinel did not start on the copy
+  of the primary's outbox — the primary's last heartbeat says compromised,
+  and its arming names tripwires the thief does not have —, so nothing of
+  the thief's was written, and the leg was declined on the primary's
+  silence alone. Now the thief does what a thief holding the seed can:
+  arms a sentinel of their own on the standby's chip, puts that arming
+  record in the place of the primary's, and signs the next heartbeat on it
+  (`thief/`, built with the kit, in no release); the sentinel's program
+  then goes on with the stolen chain. The leg's hard checks are that the
+  thief's arming, heartbeat and generation 2 were written, and that the
+  executor refused them by the chip. Finding N6.
+
 - **A fault the log did not take is put there at the next turn**
   (`internal/vault/redeal/replace`, `internal/vault/redeal/kept`). A
   member that found a dealing showing its dealer wrong kept the dealing
