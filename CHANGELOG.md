@@ -2738,6 +2738,20 @@ given release can still open.
 
 ### Fixed
 
+- **A question of the hearing is answered once, and in its round**
+  (`internal/vault/redeal/hearing`). The custodian asked took a question
+  under its asker's signature whatever its date, and as often as it came:
+  whoever once recorded a question of one custodian's to another could
+  present it again from anywhere, and each time it was charged to the
+  asker's pace — whose own question of the round was then refused, and
+  the custodian asked counted silent to it, and in time held lost. Named
+  by a reading (A4-6, 24.11); shown by a test that fails without the
+  change. A question dated more than a round from the clock of the
+  custodian asked is not taken, nor one of a number it answered, and
+  neither is charged to the pace. A refusal over HTTP stays silence: it is
+  signed by nobody, and taken for a sign of life it would let whoever
+  stands between keep a machine that is gone from being held lost.
+
 - **A later word that says the sentinel was stopped stands a custodian
   down** (`internal/vault/failover`). A custodian whose copy of the outbox
   was behind took a later heartbeat the standby named for the generation

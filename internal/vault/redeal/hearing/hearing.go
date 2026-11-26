@@ -352,6 +352,12 @@ type paced struct {
 	subject uint32
 }
 
+// numbered is a question this custodian answered: its asker's, by its
+// number.
+type numbered struct {
+	asker, number string
+}
+
 // Hearing is one custodian's hearing of the others.
 type Hearing struct {
 	cfg   Config
@@ -375,11 +381,14 @@ type Hearing struct {
 	// told of the list: each thing once.
 	went     removalRef
 	listSaid string
-	// mu guards what the peers hold beside m, the ends owed to the log and
-	// the pace of the answers.
+	// mu guards what the peers hold beside m, the ends owed to the log,
+	// the pace of the answers and the questions answered.
 	mu       sync.Mutex
 	ends     []ending
 	answered map[paced]time.Time
+	// numbers are the questions answered within two rounds, by when: a
+	// question is answered once (Answer).
+	numbers map[numbered]time.Time
 }
 
 // AnswerWait is how long a custodian waits for another's answer when its
@@ -432,7 +441,7 @@ func New(cfg Config) (*Hearing, error) {
 			return b, err
 		}
 	}
-	h := &Hearing{cfg: cfg, peers: map[uint32]*peer{}, byID: map[string]Member{}, answered: map[paced]time.Time{}}
+	h := &Hearing{cfg: cfg, peers: map[uint32]*peer{}, byID: map[string]Member{}, answered: map[paced]time.Time{}, numbers: map[numbered]time.Time{}}
 	found := false
 	places, names := map[uint32]bool{}, map[string]bool{}
 	for _, m := range cfg.Members {
@@ -673,6 +682,14 @@ func (h *Hearing) here(ctx context.Context, to Member) result {
 	case errors.Is(err, errNotAsked), errors.Is(err, tee.ErrUnreachable):
 		return result{at: x.at, how: unasked, why: bounded(err.Error())}
 	default:
+		// No signed answer is silence, and so is a refusal over HTTP — 403,
+		// 404, 429, 500: it is signed by nobody, and whoever stands between
+		// this custodian and the other could give one for a machine that
+		// is gone and keep it from being held lost; taken as silence it
+		// gives them nothing they lack, for they can drop the answer. A
+		// question of this custodian's is not refused for another's replay
+		// of it: the machine asked takes a question once, and in its round
+		// (Answer; finding A4-6).
 		return result{at: x.at, how: silent, why: bounded(err.Error())}
 	}
 }
@@ -1017,6 +1034,13 @@ func (h *Hearing) Lost() []Holding {
 // signing key and the report of its TEE, to the asker and the asker's
 // number, and one asker's questions of one kind are answered no more often
 // than the pace.
+//
+// A question is answered once, and in its round (finding A4-6): one dated
+// more than a round (Every) from this custodian's clock, either way, is not
+// taken, nor one of a number this custodian answered within two rounds —
+// whoever recorded it presents it again. Neither is charged to the asker's
+// pace: a question recorded once does not keep the asker's own of the
+// round unanswered, and this custodian silent to it.
 func (h *Hearing) Answer(raw []byte) ([]byte, error) {
 	peeked, err := statement.PeekQuestion(raw)
 	if err != nil {
@@ -1051,7 +1075,21 @@ func (h *Hearing) Answer(raw []byte) ([]byte, error) {
 		return nil, fmt.Errorf("%w: a question about %q", ErrNotServed, q.About)
 	}
 	now := h.cfg.Clock.Now()
+	if d := now.Sub(q.At); d > h.cfg.Every || d < -h.cfg.Every {
+		return nil, fmt.Errorf("%w: the question is dated %s, %s from this custodian's clock; it takes a question of the round it is in, within %s of it",
+			ErrNotTaken, q.At.UTC().Format(time.RFC3339Nano), d.Round(time.Millisecond), h.cfg.Every)
+	}
+	asked := numbered{asker: asker.ID, number: string(q.Number)}
 	h.mu.Lock()
+	for n, at := range h.numbers {
+		if now.Sub(at) > 2*h.cfg.Every {
+			delete(h.numbers, n)
+		}
+	}
+	if _, ok := h.numbers[asked]; ok {
+		h.mu.Unlock()
+		return nil, fmt.Errorf("%w: custodian %d's question of that number was answered already; a question is answered once", ErrNotTaken, asker.Place)
+	}
 	if subject != nil && !subject.lost {
 		h.mu.Unlock()
 		return nil, fmt.Errorf("%w: the custodian in place %d", ErrNotLost, q.Subject)
@@ -1061,7 +1099,7 @@ func (h *Hearing) Answer(raw []byte) ([]byte, error) {
 		h.mu.Unlock()
 		return nil, fmt.Errorf("%w: custodian %d was answered %s ago, and is answered once in %s", ErrTooSoon, asker.Place, now.Sub(last).Round(time.Millisecond), h.cfg.AnswerEvery)
 	}
-	h.answered[pace] = now
+	h.answered[pace], h.numbers[asked] = now, now
 	h.mu.Unlock()
 	// Dated when it is given: a report of the TEE can take long.
 	if subject != nil {

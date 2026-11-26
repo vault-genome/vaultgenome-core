@@ -195,6 +195,9 @@ type set struct {
 	// lists are the operator's stop lists as each custodian reads them, by
 	// place: a custodian started before it has one reads none.
 	lists map[uint32]*operatorList
+	// asked counts the questions asks makes, so that each has a number of
+	// its own, as an asker's has.
+	asked int
 }
 
 // newSet is a set of n custodians under one policy, with the threshold
@@ -350,8 +353,9 @@ func (s *set) renewal(q *statement.Question) {
 func (s *set) asks(from, to uint32, about string, subject uint32, change func(q *statement.Question)) []byte {
 	s.t.Helper()
 	a, b := s.machines[from], s.machines[to]
+	s.asked++
 	number := make([]byte, statement.NumberSize)
-	copy(number, fmt.Sprintf("%d-%d-%s-%d-%d", from, to, about, subject, s.clock.Now().UnixNano()))
+	copy(number, fmt.Sprintf("%d-%d-%s-%d-%d", from, to, about, subject, s.asked))
 	q := statement.Question{
 		PolicySerial: serial, PolicySHA256: policy, From: a.id, SigningKey: statement.KeyDigest(a.key.Public()), Place: a.place,
 		To: b.id, About: about, Subject: subject, Number: number, At: s.clock.Now().UTC(),

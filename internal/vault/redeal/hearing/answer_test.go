@@ -314,3 +314,34 @@ func TestDecide_WhatIsNotDecided(t *testing.T) {
 	_, err = two.Decide(ctx, 1)
 	require.ErrorIs(t, err, context.Canceled)
 }
+
+// A question is answered once, and in its round (finding A4-6): one the
+// custodian answered already — whoever recorded it presents it again — is
+// not taken, and one dated more than a round from the custodian's clock,
+// either way, is not taken; neither is charged to the asker's pace, so that
+// a question recorded once does not keep the asker's own unanswered, and
+// the custodian asked silent to it.
+func TestAnswer_AQuestionIsTakenOnceAndInItsRound(t *testing.T) {
+	s := newSet(t, 4, 3).startAll()
+	one := s.machines[1].h
+	every := one.cfg.Every
+	recorded := s.asks(2, 1, statement.AboutHere, 0, nil)
+	_, err := one.Answer(recorded)
+	require.NoError(t, err)
+
+	s.clock.Step(2 * one.cfg.AnswerEvery)
+	_, err = one.Answer(recorded)
+	require.ErrorIs(t, err, ErrNotTaken)
+	require.ErrorContains(t, err, "answered already")
+	_, err = one.Answer(s.asks(2, 1, statement.AboutHere, 0, nil))
+	require.NoError(t, err, "the asker's own question, after a replay of its last")
+
+	s.clock.Step(2 * one.cfg.AnswerEvery)
+	for name, at := range map[string]time.Time{"two rounds ago": s.clock.Now().Add(-2 * every), "two rounds ahead": s.clock.Now().Add(2 * every)} {
+		_, err := one.Answer(s.asks(2, 1, statement.AboutHere, 0, func(q *statement.Question) { q.At = at.UTC() }))
+		require.ErrorIs(t, err, ErrNotTaken, name)
+		require.ErrorContains(t, err, "takes a question of the round it is in", name)
+	}
+	_, err = one.Answer(s.asks(2, 1, statement.AboutHere, 0, func(q *statement.Question) { q.At = s.clock.Now().Add(-every / 2).UTC() }))
+	require.NoError(t, err, "a question of this round, its pace not charged by the two before it")
+}

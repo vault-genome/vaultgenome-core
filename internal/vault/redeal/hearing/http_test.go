@@ -79,10 +79,11 @@ func TestHTTP_ARefusalSaysWhy(t *testing.T) {
 		require.NoError(t, err)
 		return resp.StatusCode, string(said), resp.Header
 	}
-	status, said, header := post(s.asks(2, 1, statement.AboutHere, 0, nil))
+	asked := s.asks(2, 1, statement.AboutHere, 0, nil)
+	status, said, header := post(asked)
 	require.Equal(t, http.StatusOK, status)
 	require.Equal(t, "application/json", header.Get("Content-Type"))
-	_, err := statement.ParseHere([]byte(said), s.heldTo(2, 1, s.asks(2, 1, statement.AboutHere, 0, nil)))
+	_, err := statement.ParseHere([]byte(said), s.heldTo(2, 1, asked))
 	require.NoError(t, err)
 
 	status, said, _ = post(s.asks(2, 1, statement.AboutHere, 0, nil))

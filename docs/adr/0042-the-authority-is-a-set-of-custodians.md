@@ -657,7 +657,15 @@ published work this record names where it uses it.
    begins again. So it does at an answer whose report could not be
    checked because the maker of the chip was not reached — that is
    neither an answer nor a silence, or one outage of a chip maker would
-   have every custodian hold every other lost. The holding is on the
+   have every custodian hold every other lost. A refusal over HTTP is
+   silence: it is signed by nobody, and whoever stands between two
+   custodians could give one for a machine that is gone and keep it from
+   being held lost; taken as silence it gives them nothing they lack, for
+   they can drop the answer. And a question is answered once, and in its
+   round: one dated more than a round from the clock of the custodian
+   asked is not taken, nor one of a number it answered — whoever recorded
+   a question cannot present it again to spend its asker's pace, and so
+   have the asker's own question of the round refused. The holding is on the
    custodian's log before it says so to anyone, and so is its end: the
    other answered again; the custodian was started again and counts from
    its start; or a re-dealing replaced the other. A holding does not
