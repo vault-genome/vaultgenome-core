@@ -10,12 +10,14 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
 	"strings"
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
+	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 )
 
 // Routes returns the Restorer's endpoints, for the daemon's API listener
@@ -136,11 +138,28 @@ func (r *Restorer) receiveBundle(w http.ResponseWriter, req *http.Request) {
 		writeError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("a bundle of %d bytes exceeds the %d this destination takes", req.ContentLength, max))
 		return
 	}
-	r.uploadMu.Lock()
-	stored, err := bundle.Store(r.cfg.BundleDir, req.Body, max)
-	r.uploadMu.Unlock()
+	// The body is read before anything is ordered, within the time the
+	// server gives its answer — an upload past it gets none —, so an upload
+	// that comes slowly holds no other: only the look for another bundle of
+	// the key and the rename are taken one at a time (finding A8-6). The
+	// deadline is by the system's clock, as the runtime holds a connection
+	// to it.
+	if err := http.NewResponseController(w).SetReadDeadline(shared_time.NewSystemClock().Now().Add(r.cfg.BodyReadTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		writeError(w, http.StatusInternalServerError, "cannot bound the time the bundle may take")
+		return
+	}
+	staged, err := bundle.Stage(r.cfg.BundleDir, req.Body, max)
+	var stored bundle.Stored
+	if err == nil {
+		r.uploadMu.Lock()
+		stored, err = staged.Commit()
+		r.uploadMu.Unlock()
+	}
 	var taken *bundle.KeyTakenError
 	switch {
+	case errors.Is(err, os.ErrDeadlineExceeded):
+		writeError(w, http.StatusRequestTimeout, fmt.Sprintf("the bundle did not come within %s", r.cfg.BodyReadTimeout))
+		return
 	case errors.Is(err, bundle.ErrStoreTooLarge):
 		writeError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("the bundle exceeds the %d bytes this destination takes", max))
 		return

@@ -4,11 +4,12 @@
 package key_release_token
 
 import (
-	"bytes"
+	"crypto/sha256"
+	"encoding/binary"
 	"fmt"
-	"slices"
 
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 )
 
 // Validate runs static consistency checks. Invariants enforced here:
@@ -88,9 +89,11 @@ func (t KeyReleaseToken) Validate() error {
 		)
 	}
 	shares := t.SchemaVersion == SchemaVersionShares
-	// The sharings of each key the token carries a share of, by their
-	// commitments.
-	seen := make(map[string][][][]byte, len(t.Wrapped))
+	// The sharings of each key the token carries a share of, by the digest
+	// of their commitments: a second share of one is found in one look,
+	// however many shares the token carries — this runs before the
+	// signature is checked (finding A8-6).
+	seen := make(map[string]map[[sha256.Size]byte]bool, len(t.Wrapped))
 	for i, w := range t.Wrapped {
 		if w.KeyID.IsZero() {
 			return shared_errors.Structural(
@@ -103,14 +106,18 @@ func (t KeyReleaseToken) Validate() error {
 			return err
 		}
 		if shares {
-			if slices.ContainsFunc(seen[string(w.KeyID)], func(cm [][]byte) bool { return slices.EqualFunc(cm, w.Share.Commitments, bytes.Equal) }) {
+			sharing := commitmentsDigest(w.Share.Commitments)
+			if seen[string(w.KeyID)][sharing] {
 				return shared_errors.Structural(
 					shared_errors.CodeCrossFieldInconsistent,
 					fmt.Sprintf("key_release_token: wrapped[%d] is a second share of one sharing of key %q; a token carries a custodian's share of each sharing of a key once", i, w.KeyID),
 					nil,
 				)
 			}
-			seen[string(w.KeyID)] = append(seen[string(w.KeyID)], w.Share.Commitments)
+			if seen[string(w.KeyID)] == nil {
+				seen[string(w.KeyID)] = map[[sha256.Size]byte]bool{}
+			}
+			seen[string(w.KeyID)][sharing] = true
 		}
 		if t.SchemaVersion >= 2 && w.Suite == "" {
 			return shared_errors.Structural(
@@ -190,6 +197,21 @@ func (t KeyReleaseToken) Validate() error {
 			nil,
 		)
 	}
+	// What names the token and what it is of comes off the wire: each is
+	// held to what an ID is before anything of it is kept or logged
+	// (finding A8-6).
+	named := []struct{ name, v string }{
+		{"token_id", string(t.TokenID)}, {"decision_id", string(t.DecisionID)}, {"request_id", string(t.RequestID)},
+		{"signing_key_id", string(t.SigningKeyID)}, {"audit_event_id", string(t.AuditEventID)},
+	}
+	for i, w := range t.Wrapped {
+		named = append(named, struct{ name, v string }{fmt.Sprintf("wrapped[%d].key_id", i), string(w.KeyID)})
+	}
+	for _, id := range named {
+		if err := ids.CheckWire(id.v); err != nil {
+			return shared_errors.Structural(shared_errors.CodeFieldValueInvalid, fmt.Sprintf("key_release_token: %s: %v", id.name, err), nil)
+		}
+	}
 	return nil
 }
 
@@ -267,4 +289,19 @@ func (w WrappedKey) validateShare(i int, shares bool) error {
 // (ADR 0007): a measurement is never truncated to fit.
 func ValidMeasurementLen(n int) bool {
 	return n == 32 || n == 48 || n == 64
+}
+
+// commitmentsDigest names a sharing by its commitments: each one's length,
+// then its bytes, so that no two lists of commitments name one sharing.
+func commitmentsDigest(commitments [][]byte) [sha256.Size]byte {
+	h := sha256.New()
+	var n [4]byte
+	for _, c := range commitments {
+		binary.BigEndian.PutUint32(n[:], uint32(len(c)))
+		h.Write(n[:])
+		h.Write(c)
+	}
+	var out [sha256.Size]byte
+	h.Sum(out[:0])
+	return out
 }

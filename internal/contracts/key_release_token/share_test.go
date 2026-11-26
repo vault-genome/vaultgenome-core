@@ -6,9 +6,11 @@ package key_release_token
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
@@ -35,6 +37,56 @@ func shareFixture() KeyReleaseToken {
 		},
 	}}
 	return tok
+}
+
+// A second share of one sharing of a key is found in one look, however
+// many shares a token carries: Validate runs before the signature is
+// checked, and a token of N shares of one key costs it N looks, not N²
+// comparisons of their commitments (finding A8-6). 100 000 shares of one
+// key, each of a sharing of its own, validate in well under the time the
+// comparisons would take; one more, of a sharing among them, is found.
+func TestKeyReleaseToken_ManySharesOfOneKeyCostOneLookEach(t *testing.T) {
+	tok := shareFixture()
+	first := tok.Wrapped[0]
+	const n = 100_000
+	tok.Wrapped = make([]WrappedKey, 0, n+1)
+	for i := range n {
+		w := first
+		share := *first.Share
+		c := bytes.Repeat([]byte{0x02}, 49)
+		binary.BigEndian.PutUint32(c[1:], uint32(i))
+		share.Commitments = [][]byte{c, first.Share.Commitments[1]}
+		w.Share = &share
+		tok.Wrapped = append(tok.Wrapped, w)
+	}
+	start := time.Now()
+	require.NoError(t, tok.Validate())
+	took := time.Since(start)
+	require.Less(t, took, 5*time.Second, "%d shares of one key took %s to validate", n, took)
+	second := tok.Wrapped[n/2]
+	share := *second.Share
+	share.Index = 3
+	second.Share = &share
+	tok.Wrapped = append(tok.Wrapped, second)
+	require.ErrorContains(t, tok.Validate(), "is a second share of one sharing of key")
+}
+
+// Two sharings of one key whose commitments run into the same bytes, split
+// in other places, are two sharings: each commitment is named with its
+// length (finding A8-6).
+func TestKeyReleaseToken_SharingsAreNamedByEachCommitment(t *testing.T) {
+	tok := shareFixture()
+	first := tok.Wrapped[0]
+	run := bytes.Repeat([]byte{0x02}, 98)
+	for _, split := range []int{49, 48} {
+		w := first
+		share := *first.Share
+		share.Commitments = [][]byte{run[:split], run[split:]}
+		w.Share = &share
+		tok.Wrapped = append(tok.Wrapped, w)
+	}
+	tok.Wrapped = tok.Wrapped[1:]
+	require.NoError(t, tok.Validate(), "two sharings taken for one")
 }
 
 // A token of whole keys is what it was before a token could carry shares:

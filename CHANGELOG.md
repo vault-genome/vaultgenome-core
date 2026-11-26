@@ -2738,6 +2738,28 @@ given release can still open.
 
 ### Fixed
 
+- **What a peer sends a destination is bounded before it is checked: in
+  time, in work, and in its names** (`internal/contracts`,
+  `internal/bootstrap`, `internal/genome/bundle`, `internal/shared/ids`,
+  `cmd/acp-bootstrap`). A token's check for a second share of one sharing
+  compared each share's commitments with every earlier one's, before its
+  signature was checked: a token of N shares of one key cost N² — 100 000
+  of them took nine seconds. Of the bodies a destination reads only a
+  handshake's had a deadline: a token, a refusal or a holding that
+  trickled held its reader for as long as it liked, and a bundle's upload
+  took the upload lock first and then read its body, so one slow upload
+  held every other — the bundle a restore waited for among them. And the
+  IDs a peer names — of a handshake, a token, a refusal — were kept,
+  logged and recorded of any length and with any characters. Now a second
+  share of one sharing is found in one look (each sharing named by its
+  commitments, each with its length); every body is read within the time
+  the server gives its answer, an upload's before anything is ordered —
+  only the look for another bundle of the key and the rename are under
+  the lock (`bundle.Stage` and `Commit`); and an ID off the wire is 1 to
+  256 bytes of UTF-8 with no control character (`ids.CheckWire`), or the
+  document is refused. Finding A8-6 of the pre-release reading, parts
+  (a) to (c).
+
 - **A round holds no more than one statement's worth of each member
   before it checks a signature** (`internal/vault/redeal/replace`). A
   custodian's round asks every other member at once and fetches, of each,

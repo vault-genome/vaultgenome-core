@@ -276,8 +276,11 @@ func newDaemon(cfg Config, logger *slog.Logger) (*daemon, error) {
 			// (decision 6).
 			Retention:      func() sentinel.Retention { return policy.Retention() },
 			MaxBundleBytes: cfg.Genome.MaxBundleBytes,
-			Gate:           gateConfig(cfg.Genome.Gate),
-			AfterRestore:   afterRestoreConfig(cfg.Genome.AfterRestore),
+			// A bundle comes within the time the server gives its answer, as
+			// a handshake's body does, or it is not waited for.
+			BodyReadTimeout: cfg.HTTP.WriteTimeout(),
+			Gate:            gateConfig(cfg.Genome.Gate),
+			AfterRestore:    afterRestoreConfig(cfg.Genome.AfterRestore),
 			// The receipt of a key that came in shares names the shares
 			// refused for it, as the receiver knows them when it is signed.
 			RefusedShares: func(kid ids.KeyID) []receipt.RefusedShare { return receiver.Refused(kid) },

@@ -63,6 +63,12 @@ const DefaultMaxBundleBytes int64 = 1 << 30
 // a key that arrived before its bundle did.
 const DefaultRescan = 5 * time.Second
 
+// DefaultBodyReadTimeout bounds how long a bundle received over the API
+// may take to arrive when the configuration sets no bound: the default
+// time the destination's server gives its answer, past which an upload
+// gets none.
+const DefaultBodyReadTimeout = 30 * time.Second
+
 // receiptSuffix names a restore's signed receipt beside its tree.
 const receiptSuffix = ".receipt.json"
 
@@ -104,6 +110,11 @@ type Config struct {
 	// MaxBundleBytes bounds a bundle received over the API (POST
 	// /v1/genome/bundles); zero selects DefaultMaxBundleBytes.
 	MaxBundleBytes int64
+
+	// BodyReadTimeout bounds how long a bundle received over the API may
+	// take to arrive: the time the server gives its answer, as for a
+	// handshake. Zero selects DefaultBodyReadTimeout.
+	BodyReadTimeout time.Duration
 
 	// Gate, when set, runs the equivalence gate on every restored model
 	// before the receipt is signed, and puts its verdict in the receipt.
@@ -293,6 +304,12 @@ func New(cfg Config) (*Restorer, error) {
 	}
 	if cfg.MaxBundleBytes == 0 {
 		cfg.MaxBundleBytes = DefaultMaxBundleBytes
+	}
+	switch {
+	case cfg.BodyReadTimeout < 0:
+		return nil, errors.New("restorer: BodyReadTimeout must not be negative")
+	case cfg.BodyReadTimeout == 0:
+		cfg.BodyReadTimeout = DefaultBodyReadTimeout
 	}
 	if cfg.Rescan <= 0 {
 		cfg.Rescan = DefaultRescan

@@ -64,3 +64,41 @@ func TestStore(t *testing.T) {
 	names, _ := filepath.Glob(filepath.Join(dir, "*.genome"))
 	require.Len(t, names, 1, "only the stored bundle")
 }
+
+// Two bundles of one key staged at once — read as they come, one after
+// the other or together — are decided by their Commits, one at a time:
+// the first stores, the second is refused for the key, and nothing of
+// either is left staged (finding A8-6: the reading orders nothing).
+func TestStage_ReadsWithoutOrderAndCommitDecides(t *testing.T) {
+	dir := t.TempDir()
+	blob, _, err := SealBytes(Header{ContentKind: ContentDir, ContentRef: "stage-test"}, []byte("a sealed payload"))
+	require.NoError(t, err)
+	other := append(append([]byte(nil), blob...), 0)
+	first, err := Stage(dir, bytes.NewReader(blob), 1<<20)
+	require.NoError(t, err)
+	second, err := Stage(dir, bytes.NewReader(other), 1<<20)
+	require.NoError(t, err)
+	names, _ := filepath.Glob(filepath.Join(dir, ".upload-*"))
+	require.Len(t, names, 2, "both staged")
+	names, _ = filepath.Glob(filepath.Join(dir, "*.genome"))
+	require.Empty(t, names, "nothing stored before a Commit")
+
+	got, err := first.Commit()
+	require.NoError(t, err)
+	require.False(t, got.AlreadyHere)
+	_, err = second.Commit()
+	require.ErrorIs(t, err, ErrStoreKeyTaken)
+	names, _ = filepath.Glob(filepath.Join(dir, ".upload-*"))
+	require.Empty(t, names, "nothing is left staged")
+	names, _ = filepath.Glob(filepath.Join(dir, "*.genome"))
+	require.Equal(t, []string{got.Path}, names)
+
+	// The same bytes staged again are already here, and leave nothing.
+	again, err := Stage(dir, bytes.NewReader(blob), 1<<20)
+	require.NoError(t, err)
+	stored, err := again.Commit()
+	require.NoError(t, err)
+	require.True(t, stored.AlreadyHere)
+	names, _ = filepath.Glob(filepath.Join(dir, ".upload-*"))
+	require.Empty(t, names)
+}

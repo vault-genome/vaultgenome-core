@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
 
@@ -182,6 +183,17 @@ func (r CrossCloudHandshakeRequest) Validate() error {
 			"cross_cloud_handshake_request: audit_event_id required (un-evidenced handshakes are invalid)",
 			nil,
 		)
+	}
+	// What names the handshake and what it is of comes off the wire: each
+	// is held to what an ID is before anything of it is kept or logged — a
+	// destination keeps a handshake by its request ID (finding A8-6).
+	for _, id := range []struct{ name, v string }{
+		{"request_id", string(r.RequestID)}, {"decision_id", string(r.DecisionID)},
+		{"signing_key_id", string(r.SigningKeyID)}, {"audit_event_id", string(r.AuditEventID)},
+	} {
+		if err := ids.CheckWire(id.v); err != nil {
+			return shared_errors.Structural(shared_errors.CodeFieldValueInvalid, fmt.Sprintf("cross_cloud_handshake_request: %s: %v", id.name, err), nil)
+		}
 	}
 	return nil
 }

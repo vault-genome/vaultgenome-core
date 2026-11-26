@@ -905,9 +905,10 @@ releases its own share, and the standby assembles the key inside its TEE.
   be taken, but after a restart the standby would hear the set it shows
   until the next handshake brings the later lineage again.
 
-  A handshake's body must arrive within `http.write_timeout_seconds` (the
-  time the standby gives its answer, 30 s by default), or the standby
-  stops reading it and answers `read body failed`. A handshake of more than
+  A handshake's body — and a token's, a refusal's, a holding's — must
+  arrive within `http.write_timeout_seconds` (the time the standby gives
+  its answer, 30 s by default), or the standby stops reading it and
+  answers `read body failed`. A handshake of more than
   4 MiB — one that carries a long lineage — is read two at a time: a third
   is answered `503` with `Retry-After: 1` and `come again`, and the
   custodian comes again by itself.

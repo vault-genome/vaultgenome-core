@@ -218,11 +218,14 @@ Exposure rules are enforced at startup; a config that breaks one does not start:
   waits for it (`rescan_seconds`, default 5). Where nobody else can write into
   `bundle_dir` — inside a Nitro enclave, which has no disk of its own — the
   source posts the sealed bundle to `POST /v1/genome/bundles` over the same
-  authenticated API (ADR 0036): at most `max_bundle_bytes` (default 1 GiB; a
-  large bundle also needs `http.write_timeout_seconds` long enough), refused
-  unless its header is a v3 bundle's, stored as `<sha256>.genome` by a rename,
-  and refused if another bundle for the same key is already there; the same
-  bytes again are answered as already there. The bundle is ciphertext without
+  authenticated API (ADR 0036): at most `max_bundle_bytes` (default 1 GiB),
+  arriving within `http.write_timeout_seconds` (a large bundle needs it long
+  enough; one that has not come by then is answered `408` and not waited
+  for), refused unless its header is a v3 bundle's, stored as
+  `<sha256>.genome` by a rename, and refused if another bundle for the same
+  key is already there; the same bytes again are answered as already there.
+  A bundle's body is read before anything is ordered: an upload that comes
+  slowly holds no other. The bundle is ciphertext without
   its key, and the receipt names its digest, which the source checks.
 - `http.listen_vsock_port` (instead of `listen_address`) serves the API on an
   AF_VSOCK port — the only channel into a Nitro enclave, which has no network

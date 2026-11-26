@@ -68,7 +68,7 @@ type HTTPHandler struct {
 	receiver    *Receiver
 	bearerToken string
 	log         *slog.Logger
-	// bodyRead bounds how long a handshake's body may take to arrive, and
+	// bodyRead bounds how long a request's body may take to arrive, and
 	// large holds the places of the handshakes of a body past maxBody
 	// being read (readHandshakeBody).
 	bodyRead time.Duration
@@ -80,15 +80,16 @@ type HTTPHandlerConfig struct {
 	Receiver    *Receiver
 	BearerToken string
 	Logger      *slog.Logger
-	// BodyReadTimeout bounds how long a handshake's body may take to
-	// arrive: the time the server gives a response, after which no answer
-	// can be written (http.write_timeout_seconds in acp-bootstrap).
-	// Defaults to DefaultBodyReadTimeout.
+	// BodyReadTimeout bounds how long a request's body — a handshake's, a
+	// token's, a refusal's, a holding's — may take to arrive: the time the
+	// server gives a response, after which no answer can be written
+	// (http.write_timeout_seconds in acp-bootstrap). Defaults to
+	// DefaultBodyReadTimeout.
 	BodyReadTimeout time.Duration
 }
 
-// DefaultBodyReadTimeout is how long a handshake's body may take to
-// arrive when nothing else is said: the time acp-bootstrap's server gives
+// DefaultBodyReadTimeout is how long a request's body may take to arrive
+// when nothing else is said: the time acp-bootstrap's server gives
 // a response by default.
 const DefaultBodyReadTimeout = 30 * time.Second
 
@@ -160,7 +161,7 @@ func (h *HTTPHandler) HandleHolding(w http.ResponseWriter, r *http.Request) {
 		))
 		return
 	}
-	body, err := readBody(r)
+	body, err := h.readBody(w, r)
 	if err != nil {
 		writeClassifiedError(w, http.StatusBadRequest, err)
 		return
@@ -295,7 +296,7 @@ func (h *HTTPHandler) HandleToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	body, err := readBody(r)
+	body, err := h.readBody(w, r)
 	if err != nil {
 		writeClassifiedError(w, http.StatusBadRequest, err)
 		return
@@ -345,7 +346,7 @@ func (h *HTTPHandler) HandleRefusal(w http.ResponseWriter, r *http.Request) {
 		))
 		return
 	}
-	body, err := readBody(r)
+	body, err := h.readBody(w, r)
 	if err != nil {
 		writeClassifiedError(w, http.StatusBadRequest, err)
 		return
@@ -403,7 +404,15 @@ const (
 	maxHandshakeBody = maxBody + 4*((cchr.MaxCustodyLineageBytes+2)/3)
 )
 
-func readBody(r *http.Request) ([]byte, error) { return readBodyUpTo(r, maxBody) }
+// readBody reads a request's body within the time the server gives its
+// answer, as a handshake's (readHandshakeBody), and up to maxBody: a body
+// that trickles holds a reader no longer than that (finding A8-6).
+func (h *HTTPHandler) readBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
+	if err := http.NewResponseController(w).SetReadDeadline(shared_time.NewSystemClock().Now().Add(h.bodyRead)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		return nil, readFailed(err)
+	}
+	return readBodyUpTo(r, maxBody)
+}
 
 // readBodyUpTo reads a request body of at most limit bytes.
 func readBodyUpTo(r *http.Request, limit int) ([]byte, error) {
