@@ -108,6 +108,19 @@
 # In every mode, what this custodian kept of the sentinels it watched — the
 # last heartbeat of each that it counted — leaves with its record.
 #
+# vg-mode=replace (ADR 0042, decision 8; part two of the kit): the run of
+# the acceptance, under a policy that names a reserve of one machine —
+# machine SPARE (lib.sh), which runs this script as the custodians do: its
+# keys made on its own chip, handed to the operator, `sagvd failover` under
+# the policy. Every machine keeps the re-dealings of its set. Custodian 1 is
+# lost with the primary; once the two that stay hold it lost, the
+# replacement they open by themselves brings machine SPARE into its place.
+# Machine SPARE answers for no word until a re-dealing stands for it: it
+# says that it is armed as a machine of the reserve, and then that it came
+# in. Each machine of the set the replacement leaves says when the
+# re-dealing stood for it, and when it holds a share of what the standby's
+# sentinel dealt to that set.
+#
 # vg-mode=alone (ADR 0042, decision 5): custodian 1 is lost with the
 # primary. Custodian 2 is away — its sagvd failover is stopped before the
 # loss (handoff/away), and leaves with 0. Custodian 3, alone, decides and
@@ -272,7 +285,7 @@ if [ "$VG_WHERE" = cloud ]; then
   WORD_URL="https://$VG_ADDR:$WORD_PORT"
 fi
 DKIND=$(json "$VG_H/destination.json" 'd["tee_provider"]')
-export DEST DMEAS DKIND WORD_PORT
+export DEST DMEAS DKIND WORD_PORT VG_MODE
 # The registry this configuration names, until the operator has said the
 # anchors of every family: the standby's entry alone.
 anchors_file "$VG_H/anchors.json" "$VG_H/destination.json"
@@ -286,6 +299,10 @@ cloud = os.environ["VG_WHERE"] == "cloud"
 json.dump({"version": "quorum-policy-v1", "allowed": {os.environ["DKIND"]: [DMEAS]}}, open(H + "/allow.json", "w"))
 c = json.load(open(H + "/sagvd-base.json"))
 custody = {"keys_dir": H + "/share-keys", "listen_address": ("0.0.0.0:" if cloud else "127.0.0.1:") + os.environ["WORD_PORT"]}
+if os.environ.get("VG_MODE") == "replace":
+    # Under a policy that names a reserve every machine keeps the
+    # re-dealings of its set: what it says and is dealt in them.
+    custody["redealings_dir"] = H + "/re-dealings"
 if cloud:
     custody["tls"] = {"enabled": True, "server_cert": H + "/word.crt", "server_key": H + "/word.key"}
     # The other custodians answer under certificates of their own: this
@@ -358,19 +375,30 @@ start_failover() {
 }
 start_failover
 
-step "wait until this custodian answers for its word"
 # Asked on this machine itself, and held to the certificate for the address
 # the others reach it at: a machine's own external address does not have
 # to lead back to it, and from outside it is open to the sentinels alone.
 WORD_CA=(); [ "$VG_WHERE" != cloud ] || WORD_CA=(--cacert "$VG_H/word.crt" --connect-to "$VG_ADDR:$WORD_PORT:127.0.0.1:$WORD_PORT")
-n=0; until curl -sf ${WORD_CA[@]+"${WORD_CA[@]}"} -o "$VG_H/word.json" "$WORD_URL/v1/custody/word"; do
-  n=$((n + 1)); [ "$n" -lt 300 ] || { echo "this custodian never answered for its word"; tail -5 "$VG_H/failover.log"; false; }
-  kill -0 "$FAILOVER" 2>/dev/null || { echo "sagvd failover ended before it answered"; tail -5 "$VG_H/failover.log"; false; }
-  sleep "$CYCLE"
-done
-cp "$VG_H/word.json" "$OUT/word-first.json"
-note "first word: seq=$(json "$OUT/word-first.json" 'd["seq"]') held=$(json "$OUT/word-first.json" 'len(d.get("held") or [])') attested by $(json "$OUT/word-first.json" 'd["attestation"]["kind"]')"
-put_str "progress/$LEG-answers" "$WORD_URL"
+if is_spare "$VG_INDEX"; then
+  step "wait until this machine is armed as the policy's reserve: it answers for no word until a re-dealing brings it in"
+  n=0; until grep '"msg":"failover armed"' "$VG_H/failover.log" 2>/dev/null | grep -q 'of the reserve'; do
+    n=$((n + 1)); [ "$n" -lt 300 ] || { echo "this machine was never armed as one of the reserve"; tail -5 "$VG_H/failover.log"; false; }
+    kill -0 "$FAILOVER" 2>/dev/null || { echo "sagvd failover ended before it was armed"; tail -5 "$VG_H/failover.log"; false; }
+    sleep "$CYCLE"
+  done
+  note "armed at $(date -u +%H:%M:%SZ): $(grep -m1 '"msg":"failover armed"' "$VG_H/failover.log" | sed -n 's/.*"as":"\([^"]*\)".*/\1/p')"
+  put_str "progress/$LEG-armed" "a machine of the reserve"
+else
+  step "wait until this custodian answers for its word"
+  n=0; until curl -sf ${WORD_CA[@]+"${WORD_CA[@]}"} -o "$VG_H/word.json" "$WORD_URL/v1/custody/word"; do
+    n=$((n + 1)); [ "$n" -lt 300 ] || { echo "this custodian never answered for its word"; tail -5 "$VG_H/failover.log"; false; }
+    kill -0 "$FAILOVER" 2>/dev/null || { echo "sagvd failover ended before it answered"; tail -5 "$VG_H/failover.log"; false; }
+    sleep "$CYCLE"
+  done
+  cp "$VG_H/word.json" "$OUT/word-first.json"
+  note "first word: seq=$(json "$OUT/word-first.json" 'd["seq"]') held=$(json "$OUT/word-first.json" 'len(d.get("held") or [])') attested by $(json "$OUT/word-first.json" 'd["attestation"]["kind"]')"
+  put_str "progress/$LEG-answers" "$WORD_URL"
+fi
 
 # What this custodian has on its record so far, for whoever runs the kit:
 # shares held, keys destroyed, the newest generation of its copy, and which
@@ -383,13 +411,33 @@ events = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
 kinds = [e["kind"] for e in events]
 gens = sorted(int(m.group(1)) for m in (re.match(r"gen-(\d+)\.seal\.json$", n) for n in os.listdir(sys.argv[2])) if m)
 lost = []
+# A re-dealing that stood for this machine (CUSTODY_SET_CHANGED naming no
+# generation), the records that put generations in force by one and the
+# generations they name, the shares this machine took after the first
+# stood — what a sentinel dealt to the set it left —, and the generations of
+# the keys it destroyed as replaced: what opened its old shares.
+stood = in_force = held_after = 0
+gens_in_force, gens_replaced = set(), set()
 for e in events:
-    subject = (e.get("payload") or {}).get("subject")
+    payload = e.get("payload") or {}
+    subject = payload.get("subject")
     if e["kind"] == "CUSTODIAN_LOST" and subject not in lost:
         lost.append(subject)
     elif e["kind"] == "CUSTODIAN_HEARD" and subject in lost:
         lost.remove(subject)
-print("held=%d destroyed=%d faults=%d continued=%d records=%s holds_lost=%s" % (kinds.count("KEY_SHARE_HELD"), kinds.count("KEY_SHARE_DESTROYED"), kinds.count("CUSTODY_FAULT"), kinds.count("CHAIN_CONTINUED"), ",".join(map(str, gens)), ",".join(map(str, sorted(lost))) or "none"))
+    elif e["kind"] == "CUSTODY_SET_CHANGED":
+        if payload.get("generations"):
+            in_force += 1
+            gens_in_force |= {g.get("generation") for g in payload["generations"]}
+        else:
+            stood += 1
+    elif e["kind"] == "KEY_SHARE_HELD" and stood:
+        held_after += 1
+    elif e["kind"] == "KEY_SHARE_DESTROYED" and payload.get("replaced"):
+        gens_replaced |= set(payload.get("generations") or [])
+def names(s):
+    return ",".join(map(str, sorted(s))) or "none"
+print("held=%d destroyed=%d faults=%d continued=%d records=%s holds_lost=%s stood=%d in_force=%d held_after=%d gens_in_force=%s gens_replaced=%s" % (kinds.count("KEY_SHARE_HELD"), kinds.count("KEY_SHARE_DESTROYED"), kinds.count("CUSTODY_FAULT"), kinds.count("CHAIN_CONTINUED"), ",".join(map(str, gens)), ",".join(map(str, sorted(lost))) or "none", stood, in_force, held_after, names(gens_in_force), names(gens_replaced)))
 PY
   put "$VG_H/progress.txt" "progress/$LEG.txt" 2>/dev/null || true
 }
@@ -410,6 +458,26 @@ HEARS=no; HOLDS=no
 # The run of the sentinel armed again: whether this custodian has been
 # killed and started again.
 AGAIN=no
+# The run where the set is made whole again: whether machine SPARE has come
+# in, and whether this machine has said that a re-dealing stood for it, and
+# that all of the replacement is on its log.
+CAME_IN=no; STOOD=no; WHOLE=no
+# whole: by this machine's own log, all of the replacement is done here — a
+# re-dealing stood for it, generations are in force by it, it holds a share
+# of what was dealt to the set it left, and, on a machine that held shares
+# before, every generation in force by the re-dealing has the key of its
+# old share destroyed as replaced.
+whole() {
+  python3 - "$VG_H/progress.txt" "$1" <<'PY'
+import re, sys
+line, spare = open(sys.argv[1]).read(), sys.argv[2] == "yes"
+f = dict(re.findall(r"(\w+)=(\S+)", line))
+gens = lambda k: set() if f.get(k, "none") == "none" else set(f[k].split(","))
+ok = int(f.get("stood", 0)) >= 1 and int(f.get("in_force", 0)) >= 1 and int(f.get("held_after", 0)) >= 1 and bool(gens("gens_in_force"))
+ok = ok and (spare or gens("gens_in_force") <= gens("gens_replaced"))
+sys.exit(0 if ok else 1)
+PY
+}
 # The run where a custodian follows the others: whether this custodian has
 # done what it does before the loss — its key gone, or its share spoiled in
 # its copy —; and how many shares a custodian holds once it has gone on —
@@ -491,6 +559,26 @@ for _ in $(seq 1 36000); do
   fi
   kill -0 "$FAILOVER" 2>/dev/null || break
   progress
+  if is_spare "$VG_INDEX" && [ "$CAME_IN" = no ] && [ "$(said_in_log '"msg":"a re-dealing stands for this machine of the reserve: it is a custodian"')" -ge 1 ]; then
+    # A re-dealing brought it in: it is a custodian in the place the
+    # re-dealing gave it, and answers for its word.
+    if curl -sf ${WORD_CA[@]+"${WORD_CA[@]}"} -o "$VG_H/word.json" "$WORD_URL/v1/custody/word"; then
+      CAME_IN=yes
+      cp "$VG_H/word.json" "$OUT/word-came-in.json"
+      note "came in at $(date -u +%H:%M:%SZ): $(grep -m1 '"msg":"a re-dealing stands for this machine of the reserve: it is a custodian"' "$VG_H/failover.log" | sed -n 's/.*"place":\([0-9]*\).*"redealing":"\([0-9a-f]\{12\}\).*/place \1, re-dealing \2/p'); its word: index $(json "$OUT/word-came-in.json" 'd.get("index")') in force $(json "$OUT/word-came-in.json" '(d.get("in_force") or "")[:12]') held $(json "$OUT/word-came-in.json" 'len(d.get("held") or [])')"
+      put_str "progress/$LEG-came-in" "$(json "$OUT/word-came-in.json" 'd.get("index")')"
+    fi
+  fi
+  if [ "$VG_MODE" = replace ] && [ "$STOOD" = no ] && grep -q ' stood=[1-9]' "$VG_H/progress.txt" 2>/dev/null; then
+    STOOD=yes
+    note "a re-dealing stood for this machine at $(date -u +%H:%M:%SZ), by its own log: $(cat "$VG_H/progress.txt")"
+    put_str "progress/$LEG-stood" "$(date -u +%H:%M:%SZ)"
+  fi
+  if [ "$VG_MODE" = replace ] && [ "$STOOD" = yes ] && [ "$WHOLE" = no ] && whole "$(is_spare "$VG_INDEX" && echo yes || echo no)"; then
+    WHOLE=yes
+    note "all of the replacement is on this machine's log at $(date -u +%H:%M:%SZ): $(cat "$VG_H/progress.txt")"
+    put_str "progress/$LEG-whole" "$(date -u +%H:%M:%SZ)"
+  fi
   if [ "$HEARS" = no ] && [ "$(said_in_log '"msg":"this custodian hears a custodian"')" -ge 2 ]; then
     # Each of the two others has answered a question of this custodian's:
     # under its own key, under its chip's report, to this one's number.

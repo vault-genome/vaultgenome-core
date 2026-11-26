@@ -228,6 +228,22 @@ if [ "$GOES_ON" = yes ]; then
   [ "$VG_WHERE" != cloud ] || await handoff/operator/word-cas.pem "$VG_H/word-cas.pem" 60
   python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))["genome"]["after_restore"], indent=1))' "$VG_H/dest.json" > "$OUT/after-restore-config.json"
 fi
+if [ "$VG_MODE" = replace ]; then
+  # A policy that names a reserve has its set change without a new policy:
+  # this destination follows the set in force by the lineage, every
+  # machine's chip held to the policy as the custodians hold one another's —
+  # by the registry they verify one another's with (ADR 0042, decision 9).
+  python3 - "$VG_H/dest.json" "$VG_H/verifiers.json" "$VG_TEE" <<'PY'
+import json, sys
+path, verifiers, tee = sys.argv[1], sys.argv[2], sys.argv[3]
+c = json.load(open(path))
+c["custody"]["custodian_verifiers"] = verifiers
+if tee == "simulated":
+    c["custody"]["insecure_simulated_custodians"] = True
+json.dump(c, open(path, "w"), indent=2)
+PY
+  note "the policy names a reserve: the destination follows the set in force by its lineage, the machines' chips held by $(basename "$VG_H/verifiers.json")"
+fi
 if [ "$VG_MODE" = follows ]; then
   # Training here waits for custodian KEYLESS (go-on.sh). The chain that
   # custodian follows begins with what training makes, and in this run it
@@ -490,6 +506,21 @@ sys.exit(0 if len(hs) == 3 and left and all(h.get("held") is not None and h["hel
 
   step "wait to be told that the run is over"
   await handoff/wrap-up "$VG_H/wrap-up" 3600 || true
+  if [ "$VG_MODE" = replace ]; then
+    # What this machine's sentinel did once the set was made whole again:
+    # the lineage it keeps beside its records, the newest generation it
+    # sealed and that generation's shares, and its last heartbeat — the set
+    # it deals to, by what the custodians' words gave it.
+    ls "$OUTBOX_B" > "$OUT/outbox-b-end.txt"
+    cp "$OUTBOX_B/heartbeat.json" "$OUT/heartbeat-b-end.json" 2>/dev/null || true
+    for f in "$OUTBOX_B"/custody-lineage-*.json; do [ ! -f "$f" ] || cp "$f" "$OUT/$(basename "$f")"; done
+    LATEST="$(ls "$OUTBOX_B" | sed -n 's/^gen-\([0-9]*\)\.seal\.json$/\1/p' | sort | tail -1)"
+    if [ -n "$LATEST" ]; then
+      cp "$OUTBOX_B/gen-$LATEST.seal.json" "$OUT/generation-latest.seal.json"
+      cp "$OUTBOX_B/gen-$LATEST.genome.shares" "$OUT/generation-latest.shares.json" 2>/dev/null || true
+    fi
+    note "at the end: the newest generation sealed here is $((10#${LATEST:-0})), dealt under the set $(json "$OUT/generation-latest.seal.json" '(d["custody"].get("in_force") or "the policy")[:12]' 2>/dev/null); the lineage beside the records: $(cd "$OUTBOX_B" && ls custody-lineage-*.json 2>/dev/null | tr '\n' ' ')"
+  fi
   kill "$PUSH" 2>/dev/null || true
 fi
 cp "$VG_H/acp-bootstrap.log" "$OUT/acp-bootstrap.log" 2>/dev/null || true

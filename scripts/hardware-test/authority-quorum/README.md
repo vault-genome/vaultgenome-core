@@ -21,6 +21,7 @@ bash scripts/hardware-test/authority-quorum/dry-run.sh restart         # … the
 bash scripts/hardware-test/authority-quorum/dry-run.sh rearmed         # … the tripwire armed again without a policy
 bash scripts/hardware-test/authority-quorum/dry-run.sh word            # … two custodians behind the sentinel's last word, the path closed for it
 bash scripts/hardware-test/authority-quorum/dry-run.sh follows         # … a custodian that lost the key of its share follows the two that gave the key
+bash scripts/hardware-test/authority-quorum/dry-run.sh replace         # part two, its first act: the two that stay bring the machine of the reserve in, with no person
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project>       # five SEV-SNP machines: the acceptance
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> alone
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> behind
@@ -39,9 +40,12 @@ bash scripts/hardware-test/authority-quorum/check.sh <evidence directory>   # ho
 (the authority is a set of custodians), decisions 4, 5, 6, 7, 9, 10 and 11;
 [ADR 0043](../../../docs/adr/0043-the-sentinels-arming-is-on-the-record.md)
 (the sentinel's arming is on the record); operator
-runbook [07](../../../docs/operator/07_failover.md), sections 3 and 5. This is part
-one of the kit: the release by two custodians. The replacement of a lost
-custodian is part two, and is not here.
+runbook [07](../../../docs/operator/07_failover.md), sections 3 and 5. Part one of
+the kit is the release by two custodians. Part two is the set made whole
+again with no person: the replacement of a lost custodian by the machine
+of the policy's reserve (ADR 0042, decision 8). Its first act is the mode
+`replace`, below, run on a workstation (`dry-run.sh replace`); `run.sh`
+boots no machine of the reserve yet.
 
 ## The five machines
 
@@ -237,8 +241,9 @@ workstation.
     restore is confirmed, each of the two records `CUSTODIAN_LOST` by
     itself — two minutes of its own questions without an answer — and
     the run waits for both records. Two such holdings are the decision
-    that R1 is lost; what follows from it is part two of the kit. When
-    the run is over each is stopped, and leaves with 0.
+    that R1 is lost; what follows from it is part two of the kit (the
+    mode `replace`, below). When the run is over each is stopped, and
+    leaves with 0.
 
 Reports come back to `evidence/<stamp>/`; [`check.sh`](check.sh) holds them
 to the list above and `run.sh` prints `RESULT: PASS` or `FAIL`. The
@@ -476,6 +481,53 @@ generation 4: the set is whole again, with no person and no new machine.
 and holds it to the hour NIST SP 800-152 (PF 10.1) asks for. The record
 goes to `evidence/follows/<stamp>/`.
 
+### `replace`: the set made whole again, with no person (part two, its first act)
+
+The acceptance, under a policy that names a **reserve** of one machine
+(ADR 0042, decision 8): R4, provisioned as a custodian is — its keys made
+on its own chip, handed to the operator, named in the policy with
+`--reserve` in a place of its own — and run as one: `sagvd failover` under
+the policy, armed as the machine of the reserve, answering for no word
+until a re-dealing brings it in. Every machine of the policy keeps the
+re-dealings of its set (`crosscloud.custody.redealings_dir`), and the
+standby follows the set in force by the lineage, every machine's chip held
+to the policy as the custodians hold one another's
+(`custody.custodian_verifiers`).
+
+The primary and R1 are lost at once, and the failover is the acceptance's:
+R2 and R3 each decide and release, the standby restores generation 2,
+EXACT, goes on, and seals generation 3. Then, with no person:
+
+1. R2 and R3 each hold R1 lost on its silence — longer than the policy's
+   `lost_seconds` — and the replacement they open by themselves asks R4
+   into place 1, its chip verified by both.
+2. R2 and R3 each deal their share of every generation they hold — the
+   primary's two the policy keeps, and the standby's first — anew, in an
+   envelope to a key R4, R2 and R3 each offered for it. All three accept
+   the openings and the dealings: the **re-dealing stands** for each of
+   them, and the generations are in force in one new sharing each, the
+   same for the three. No key is assembled anywhere.
+3. R2 and R3 destroy the keys of their old shares of those generations,
+   each record naming the re-dealing in force: R1's share opens nothing
+   with another. Each ends its holding of R1 as `replaced`.
+4. R4 follows the chain the standby continues, by the words of the two
+   that stayed. The standby's sentinel deals to the set the re-dealing
+   left: it keeps the lineage beside its records, seals the state anew as
+   generation 4 for that set, and R4, R2 and R3 each hold their share of
+   it.
+
+`check.sh` holds the record to each of these: the reserve in the policy;
+R4 armed as it, answering for no word before the re-dealing, in place 1
+after it; on each of the three logs one re-dealing standing, from the
+policy's set to the set with R4 in place 1, on the same two acceptances;
+the generations the two that stayed held in force by all three, each in
+one new sharing; the old keys destroyed as replaced; the key released at
+the failover alone and restored once; R4 following the chain, its log
+verified; the standby's sentinel dealing to the new set, and the three
+holding generation 4 by one sharing. It reads the times off the record:
+from R1's loss to its holding lost by each of the two, to the re-dealing
+standing for all three, to all of it on every log.
+
 ## `dry-run.sh`: the same scripts without a cloud
 
 `dry-run.sh` runs `primary.sh`, `custodian.sh` three times, `standby.sh` and
@@ -576,10 +628,11 @@ answers, token IDs and public halves only.
   again, and a report of a compromise as the later word, are on the
   package tests (`TestWords_TheSentinelsWordsThisCopyHolds`,
   `TestCustodians_WhichWordOfTheSentinelsIsItsLast`).
-- **A lost custodian replaced.** After this run the set is two custodians,
-  each of which has recorded that it holds the third lost. The
+- **A lost custodian replaced.** After a run of part one the set is two
+  custodians, each of which has recorded that it holds the third lost. The
   replacement — the two that are left bringing a machine of the reserve
-  in, without a person — is part two of the kit. In the runs where the
+  in, without a person — is part two of the kit: its first act is the mode
+  `replace`, on a workstation so far. In the runs where the
   standby does not go on, a custodian's command ends with the restore,
   before the two minutes are over: its log then holds no record of the
   loss. And a custodian that this run keeps away, or kills and starts

@@ -103,15 +103,25 @@ policy)
     fi
   fi
   : > "$OP/word-cas.pem"
+  MACHINES=("$IN/custodian-1" "$IN/custodian-2" "$IN/custodian-3")
   for i in 1 2 3; do
     args+=(--custodian "identity=$IN/custodian-$i/identity.json,endpoint=$(cat "$IN/custodian-$i/endpoint"),place=$(cat "$IN/custodian-$i/place")")
     [ ! -s "$IN/custodian-$i/word.crt" ] || cat "$IN/custodian-$i/word.crt" >> "$OP/word-cas.pem"
+  done
+  # The policy's reserve, where the run has one (vg-mode=replace): the
+  # machine that takes the place of a custodian that is lost, named as a
+  # custodian is, and held to its chip as one is.
+  for d in "$IN"/reserve-*; do
+    [ -d "$d" ] || continue
+    args+=(--reserve "identity=$d/identity.json,endpoint=$(cat "$d/endpoint"),place=$(cat "$d/place")")
+    [ ! -s "$d/word.crt" ] || cat "$d/word.crt" >> "$OP/word-cas.pem"
+    MACHINES+=("$d")
   done
   [ -s "$OP/word-cas.pem" ] || rm -f "$OP/word-cas.pem"
   [ -z "$LIFE" ] || args+=(--decision-life "$LIFE")
   [ -z "$QUARANTINE" ] || args+=(--quarantine "$QUARANTINE")
   [ -z "$LOST_AFTER" ] || args+=(--lost-after "$LOST_AFTER")
-  anchors_file "$OP/anchors.json" "$IN/standby/destination.json" "$IN/custodian-1" "$IN/custodian-2" "$IN/custodian-3"
+  anchors_file "$OP/anchors.json" "$IN/standby/destination.json" "${MACHINES[@]}"
   "$ACPCTL" "${args[@]}" --out "$OP/failover.json" > "$OP/failover-issue.txt"
   "$ACPCTL" failover verify --in "$OP/failover.json" --pubkey "$OP/operator.pem" --kid operator-1 > "$OP/failover-verify.txt"
   ;;

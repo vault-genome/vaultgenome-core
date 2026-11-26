@@ -25,6 +25,22 @@ given release can still open.
 
 ### Added
 
+- **Part two of the custody kit begins: the set made whole again, with no
+  person** (`scripts/hardware-test/authority-quorum`, mode `replace`; ADR
+  0042, decision 8). Part one of the kit was the release by two
+  custodians; the replacement of a lost custodian was not in it. Now the
+  acceptance runs under a policy that names a reserve of one machine, R4,
+  provisioned and run as a custodian is: once the two that stay hold the
+  custodian lost with the primary lost, the replacement they open by
+  themselves brings R4 into its place, every generation they hold is put
+  in force in one new sharing by all three, the keys of the old shares
+  are destroyed, and no key is assembled anywhere; the standby's sentinel
+  then deals to the set the re-dealing left. `check.sh` holds the record
+  to each of these, part one's checks to the log before the re-dealing,
+  and reads the times off the record. On a workstation so far
+  (`dry-run.sh replace`, in one cloud and in three); `run.sh` boots no
+  machine of the reserve yet.
+
 - **Ten losses in a row on the release binaries** (ADR 0042, step 12;
   `test/integration`). The primary and a custodian are lost at once ten
   times over, the place lost going round, so that from the fourth loss on

@@ -70,8 +70,18 @@ is_away() { case " $AWAY " in *" $1 "*) return 0 ;; esac; return 1; }
 # In the acceptance the standby goes on by itself after the restore (ADR
 # 0042, decision 11): its own sentinel, named in the policy, and training
 # from the restored generation to this step. So it does in the run where a
-# custodian follows the others.
-GOES_ON=no; case "${VG_MODE:-quorum}" in quorum|follows) GOES_ON=yes ;; esac
+# custodian follows the others, and in the run where the set is made whole
+# again.
+GOES_ON=no; case "${VG_MODE:-quorum}" in quorum|follows|replace) GOES_ON=yes ;; esac
+# The run where the set is made whole again (vg-mode=replace; ADR 0042,
+# decision 8; part two of the kit): the policy names a reserve of one
+# machine, SPARE — provisioned as a custodian is, on a chip of its own, and
+# run as one under the policy — which takes the place of the custodian lost
+# with the primary once the two that stay hold that one lost, without a
+# person. Every machine of the policy keeps the re-dealings of its set.
+SPARE=4
+# is_spare <index>: whether that machine is the policy's reserve.
+is_spare() { [ "${VG_MODE:-quorum}" = replace ] && [ "$1" = "$SPARE" ]; }
 STEPS_3=320
 # The run where a custodian follows the others (vg-mode=follows; ADR 0042,
 # decision 11, step 9e): no custodian is lost with the primary. Custodian

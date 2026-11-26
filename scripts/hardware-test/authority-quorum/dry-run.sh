@@ -44,6 +44,14 @@
 #                         time: neither refuses, and once it is carried generation 2
 #                         comes back
 #
+#   dry-run.sh replace    part two of the kit, its first act: the acceptance under a
+#                         policy that names a reserve of one machine. Once the two
+#                         custodians that stay hold the one lost with the primary
+#                         lost, the replacement they open by themselves brings the
+#                         machine of the reserve into its place; the standby's
+#                         sentinel deals to the set it leaves, and all three hold
+#                         what it deals
+#
 #   dry-run.sh <mode> three-clouds
 #                         the layout of run.sh's three clouds, as far as a
 #                         workstation has it: custodians 2 and 3 each on a store
@@ -67,7 +75,7 @@
 #               shows the same order
 set -euo pipefail
 MODE="${1:-quorum}"
-case "$MODE" in quorum|alone|behind|quarantine|restart|rearmed|word|follows|preflight) ;; *) echo "mode must be quorum, alone, behind, quarantine, restart, rearmed, word, follows or preflight; got $MODE"; exit 2 ;; esac
+case "$MODE" in quorum|alone|behind|quarantine|restart|rearmed|word|follows|replace|preflight) ;; *) echo "mode must be quorum, alone, behind, quarantine, restart, rearmed, word, follows, replace or preflight; got $MODE"; exit 2 ;; esac
 LAYOUT="${2:-one-cloud}"
 case "$LAYOUT" in one-cloud|three-clouds) ;; *) echo "the layout is one-cloud or three-clouds; got $LAYOUT"; exit 2 ;; esac
 [ "$MODE" != preflight ] || [ "$LAYOUT" = three-clouds ] || { echo "the preflight is of the layout of three clouds: dry-run.sh preflight three-clouds"; exit 2; }
@@ -194,6 +202,9 @@ LOST_WITH=1; LEFT="2 3"
 KEYLESS=2
 MENDED=3
 [ "$MODE" != follows ] || { LOST_WITH=""; LEFT="1 2 3"; }
+# The machine of the reserve (lib.sh, SPARE), in the run where the set is
+# made whole again: a fourth machine of the custodians' kind.
+SPARE=4; SPARES=""; [ "$MODE" != replace ] || SPARES="$SPARE"
 # How long a custodian's decision is open (run.sh): thirty seconds here in
 # the run with one custodian alone, the policy's own fifteen minutes else.
 LIFE=""; [ "$MODE" != alone ] || LIFE=30s
@@ -256,6 +267,7 @@ for i in 1 2 3; do
   OWN=(); case " $AFAR " in *" $i "*) OWN=("VG_SHARE=$W/store-$i") ;; esac
   start "custodian-$i" custodian.sh "VG_INDEX=$i" "VG_PORTS=$(port) $(port) $(port) $(port)" ${OWN[@]+"${OWN[@]}"}
 done
+for i in $SPARES; do start "custodian-$i" custodian.sh "VG_INDEX=$i" "VG_PORTS=$(port) $(port) $(port) $(port)"; done
 start standby standby.sh "VG_PORTS=$(port) $(port) $(port)"
 start primary primary.sh
 if [ -n "$AFAR" ]; then
@@ -270,11 +282,19 @@ for i in 1 2 3; do
   cp "$SHARE/handoff/custodian-$i/identity.json" "$SHARE/handoff/custodian-$i/endpoint" "$OP/in/custodian-$i/"
   echo "site-$i" > "$OP/in/custodian-$i/place"
 done
+for i in $SPARES; do
+  # The machine of the reserve: named in the policy as a custodian is, in
+  # its own place, and taken in the place of a custodian that is lost.
+  wait_obj "handoff/custodian-$i/endpoint" 60 "machine $i's identity"
+  mkdir -p "$OP/in/reserve-1"
+  cp "$SHARE/handoff/custodian-$i/identity.json" "$SHARE/handoff/custodian-$i/endpoint" "$OP/in/reserve-1/"
+  echo "site-$i" > "$OP/in/reserve-1/place"
+done
 wait_obj handoff/standby/destination.json 60 "the standby's identity"
 wait_obj handoff/primary/sentinel-identity.json 60 "the primary's sentinel"
 mkdir -p "$OP/in/standby" "$OP/in/primary"
 cp "$SHARE/handoff/standby/destination.json" "$OP/in/standby/"
-if [ "$MODE" = quorum ] || [ "$MODE" = follows ]; then
+if [ "$MODE" = quorum ] || [ "$MODE" = follows ] || [ "$MODE" = replace ]; then
   # The standby's own sentinel, which the policy names: it goes on by itself.
   wait_obj handoff/standby/sentinel-identity.json 30 "the standby's own sentinel"
   cp "$SHARE/handoff/standby/sentinel.pem" "$SHARE/handoff/standby/sentinel-identity.json" "$OP/in/standby/"
@@ -292,6 +312,7 @@ for i in 1 2 3; do wait_obj "progress/custodian-$i-answers" 60 "custodian $i to 
 # Each custodian asks the two others, and takes their answers (run.sh).
 for i in 1 2 3; do wait_obj "progress/custodian-$i-hears" 60 "custodian $i to hear the two other custodians"; done
 log "   the three custodians hear each other"
+for i in $SPARES; do wait_obj "progress/custodian-$i-armed" 60 "machine $i to be armed as the policy's reserve"; log "   machine $i is armed as the policy's reserve"; done
 say handoff/proceed-0 go
 wait_obj progress/primary-generation-0 90 "generation 0 sealed and held"
 say handoff/proceed-1 go
@@ -387,7 +408,7 @@ fi
 for i in $LOST_WITH; do wait_obj "out/custodian-$i/LOST" 30 "custodian $i's record"; done
 
 log "== 7. what the custodians that are left do, each by itself"
-if [ "$MODE" = quorum ] || [ "$MODE" = follows ]; then
+if [ "$MODE" = quorum ] || [ "$MODE" = follows ] || [ "$MODE" = replace ]; then
   if [ "$MODE" = follows ]; then
     log "   custodians 1 and $MENDED give the key — $MENDED once it has taken the shares its record names from the standby; custodian $KEYLESS, whose share is dealt to a key it no longer has, releases nothing — and follows them once the standby has gone on: each records the chain, and holds its share of the state the standby's sentinel then seals anew"
   else
@@ -402,8 +423,16 @@ if [ "$MODE" = quorum ] || [ "$MODE" = follows ]; then
     for i in $LEFT; do wait_obj "progress/custodian-$i-holds-lost" 120 "custodian $i to record that it holds custodian(s) $LOST_WITH lost"; done
     log "   custodians $LEFT each hold custodian(s) $LOST_WITH lost, by their own logs"
   fi
+  if [ "$MODE" = replace ]; then
+    log "   with no person: the two that stay replace custodian $LOST_WITH — machine $SPARE of the reserve comes into its place, and the shares are dealt anew"
+    for i in $SPARES; do wait_obj "progress/custodian-$i-came-in" 240 "machine $i of the reserve to come into the set"; done
+    for i in $SPARES $LEFT; do wait_obj "progress/custodian-$i-stood" 120 "the re-dealing to stand for machine $i"; done
+    log "   the re-dealing stood for machines $SPARES $LEFT: machine $SPARE is a custodian in place $(cat "$SHARE/progress/custodian-$SPARE-came-in" 2>/dev/null)"
+    for i in $SPARES $LEFT; do wait_obj "progress/custodian-$i-whole" 180 "all of the replacement on machine $i's log: generations in force, a share held of what the standby's sentinel deals to the set the re-dealing left, and the keys of the old shares destroyed"; done
+    for i in $SPARES $LEFT; do log "   machine $i: $(cat "$SHARE/progress/custodian-$i.txt" 2>/dev/null)"; done
+  fi
   say handoff/wrap-up now
-  for i in $LEFT; do wait_obj "out/custodian-$i/DONE" 60 "custodian $i to finish"; done
+  for i in $LEFT $SPARES; do wait_obj "out/custodian-$i/DONE" 60 "custodian $i to finish"; done
 elif [ "$MODE" = alone ]; then
   log "   act one: custodian 3 alone. It decides and releases its share; its decision runs out its life ($LIFE), and it is a custodian still"
   wait_obj progress/custodian-3-act-one 120 "custodian 3's decision to run out"
@@ -435,7 +464,9 @@ else
   say handoff/wrap-up now
 fi
 wait_obj out/standby/DONE 60 "the standby to finish"
-LEGS="primary custodian-1 custodian-2 custodian-3 standby"
+LEGS="primary custodian-1 custodian-2 custodian-3"
+for i in $SPARES; do LEGS="$LEGS custodian-$i"; done
+LEGS="$LEGS standby"
 if [ -n "$AFAR" ]; then
   say handoff/postman-stop now
   wait_obj out/postman/DONE 30 "the postman to finish"
@@ -444,7 +475,7 @@ fi
 
 log "== 8. the record"
 { echo primary=DONE
-  for i in 1 2 3; do
+  for i in 1 2 3 $SPARES; do
     if has "out/custodian-$i/DONE"; then echo "custodian-$i=DONE"; elif has "out/custodian-$i/LOST"; then echo "custodian-$i=LOST"; else echo "custodian-$i=NONE"; fi
   done
   echo standby=DONE
