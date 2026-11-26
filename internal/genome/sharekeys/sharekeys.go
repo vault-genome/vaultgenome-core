@@ -154,6 +154,10 @@ type Store struct {
 
 	mu   sync.Mutex
 	keys []Key // in the order of Seq
+	// unsynced is the number of the last key whose file this process put in
+	// its place and could not sync the directory after (Make): it is none
+	// of the keys, and the next is numbered after it.
+	unsynced uint64
 	// keep is how many records of destroyed keys are kept beside the
 	// standing key's: MaxDestroyedKept.
 	keep int
@@ -394,10 +398,17 @@ func (s *Store) Make(suite kms.Suite) (Key, error) {
 		return Key{}, fmt.Errorf("sharekeys: the sealed key does not open on this host: %w", err)
 	}
 	opened.Clear()
-	k := Key{Seq: s.keys[len(s.keys)-1].Seq + 1, Tag: escrow.KeyTag(priv.PublicKey()), Public: priv.PublicKey()}
+	k := Key{Seq: max(s.keys[len(s.keys)-1].Seq, s.unsynced) + 1, Tag: escrow.KeyTag(priv.PublicKey()), Public: priv.PublicKey()}
 	raw, err := sealed.Marshal()
 	if err == nil {
 		err = writeFile(s.dir, keyFile(k.Seq), raw, true)
+	}
+	if errors.As(err, new(unsynced)) {
+		// The key's file is in its place, and may not outlive a crash: the
+		// key is given to nobody, and the next is numbered after it — not
+		// refused for a file that is there (finding A1-6). A restart finds
+		// it among the keys.
+		s.unsynced = k.Seq
 	}
 	if err != nil {
 		return Key{}, fmt.Errorf("sharekeys: %w", err)
@@ -492,15 +503,19 @@ func (s *Store) Destroy(tag string, at time.Time) error {
 		base += ".destroyed"
 		finish = func() error { return s.replaceStanding(s.standing + ".destroyed") }
 	}
-	if err := writeFile(dir, base, record, false); err != nil {
-		return fmt.Errorf("sharekeys: destroy key %d: %w", k.Seq, err)
+	written := writeFile(dir, base, record, false)
+	if written != nil && !errors.As(written, new(unsynced)) {
+		return fmt.Errorf("sharekeys: destroy key %d: %w", k.Seq, written)
 	}
 	// The record is written: the key is destroyed from here on, and gives
 	// nothing, whatever becomes of its file — as a restart finds it, and as
 	// the custodian's log has it (finding A1-4).
 	s.keys[i].DestroyedAt = at.UTC()
 	if err := finish(); err != nil {
-		return fmt.Errorf("sharekeys: destroy key %d: its record is written and the key gives nothing; its file is not gone yet, and the next start finishes that: %w", k.Seq, err)
+		return fmt.Errorf("sharekeys: destroy key %d: its record is written and the key gives nothing; the wipe of its file did not finish, and the next start finishes it: %w", k.Seq, err)
+	}
+	if written != nil {
+		return fmt.Errorf("sharekeys: destroy key %d: the key gives nothing; its record: %w", k.Seq, written)
 	}
 	return nil
 }
@@ -613,8 +628,22 @@ func writeFile(dir, name string, data []byte, exclusive bool) error {
 		_ = os.Remove(tmp)
 		return err
 	}
-	return syncDir(dir)
+	if err := syncDir(dir); err != nil {
+		return unsynced{err}
+	}
+	return nil
 }
+
+// unsynced says that a file is in its place and its directory could not be
+// synced after it: the file is there for this process, and a crash may
+// lose it. What the file is — a key made, a destruction recorded — is so
+// from then on (finding A1-6).
+type unsynced struct{ err error }
+
+func (u unsynced) Error() string {
+	return "the file is in place, and its directory could not be synced: " + u.err.Error()
+}
+func (u unsynced) Unwrap() error { return u.err }
 
 // WriteFile and Wipe are how this store writes a file and destroys one,
 // for the stores a custodian keeps beside its keys — its other secrets

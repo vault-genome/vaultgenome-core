@@ -629,6 +629,49 @@ func TestStoreSaysWhatItCouldNotWrite(t *testing.T) {
 	must(t, os.Chmod(other.dir, 0o700))
 }
 
+// A file in its place, and its directory not synced after it — the
+// directory can be written to and not opened —: the key made is given to
+// nobody, for its file may not outlive a crash, and the next is made all the
+// same, numbered after it, where it was refused for a file that is there
+// until a restart (finding A1-6). A restart finds both. A destruction whose
+// record is in its place so is a destruction: the key gives nothing.
+func TestAFileInItsPlaceTheDirectoryNotSynced(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root opens a directory the mode says no one may")
+	}
+	at := time.Date(2026, 11, 18, 19, 0, 0, 0, time.UTC)
+	h := newHost(t)
+	s := h.open()
+	must(t, os.Chmod(h.dir, 0o300))
+	_, err := s.Make(h.suite)
+	must(t, os.Chmod(h.dir, 0o700))
+	refused(t, err, "its directory could not be synced")
+	if keys := s.Keys(); len(keys) != 1 {
+		t.Fatalf("a key whose directory was not synced after its file is among the keys: %+v", keys)
+	}
+	k2, err := s.Make(h.suite)
+	must(t, err)
+	if k2.Seq != 2 {
+		t.Fatalf("the key made after it is numbered %d", k2.Seq)
+	}
+	h.opens(s, k2)
+	again := h.open()
+	if keys := again.Keys(); len(keys) != 3 || keys[1].Seq != 1 || keys[2].Seq != 2 {
+		t.Fatalf("after a restart: %+v", keys)
+	}
+
+	must(t, os.Chmod(h.dir, 0o300))
+	err = again.Destroy(k2.Tag, at)
+	must(t, os.Chmod(h.dir, 0o700))
+	refused(t, err, "destroy key 2")
+	if _, err := again.Private(k2.Tag); !errors.Is(err, ErrDestroyed) {
+		t.Fatalf("key 2, the record of its destruction in its place unsynced: %v", err)
+	}
+	if _, err := h.open().Private(k2.Tag); !errors.Is(err, ErrDestroyed) {
+		t.Fatalf("key 2 after a restart: %v", err)
+	}
+}
+
 // What stands in a file's way.
 func TestStoreFilesInTheWay(t *testing.T) {
 	h := newHost(t)

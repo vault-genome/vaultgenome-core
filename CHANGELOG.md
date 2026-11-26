@@ -2736,6 +2736,16 @@ given release can still open.
 
 ### Fixed
 
+- **A file in its place with its directory unsynced is in its place**
+  (`internal/genome/sharekeys`). When a key's file had gone into its
+  place and the directory could not be synced after it, the key was not
+  among the store's, and every key made after it was refused — its file
+  "already exists" — until a restart; a record of a destruction in its
+  place so left the key held. Named by a reading (A1-6, 24.11); shown by
+  a test that fails without the change. Such a key is given to nobody —
+  its file may not outlive a crash — and the next is numbered after it;
+  such a record is a destruction.
+
 - **A key is destroyed once the record of its destruction is written**
   (`internal/genome/sharekeys`, `internal/vault/failover`). When the
   record was written and the key's file could not then be wiped, the
