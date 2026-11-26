@@ -2736,6 +2736,16 @@ given release can still open.
 
 ### Fixed
 
+- **The lineage a custodian gives is read with its rounds free**
+  (`internal/vault/failover`). A custodian gives the lineage of its set to
+  whoever asks (`GET /v1/custody/lineage`), and read it from its store —
+  every re-dealing that stands for it, with its records, up to sixteen
+  megabytes — under the lock every round of a re-dealing and the keeper's
+  pass take: whoever asked often enough held the re-dealings back. Named
+  by a reading (A4-8, 24.11); shown by a test that fails without the
+  change. What the lineage is made of is taken under that lock, and the
+  store, which has a lock of its own, is read with it free.
+
 - **The word beside a share is held to what its report claims, not to
   the report again** (ADR 0042, "What a later reader cannot check";
   `internal/genome/sentinel`, `internal/vault/failover`). A custodian held

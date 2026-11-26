@@ -1000,13 +1000,29 @@ func (rs *Replacements) Learn(ctx context.Context, carrier Carrier) error {
 // maker's signature and its TEE's report, and whoever is given it holds it
 // to the policy (replace.Named).
 func (rs *Replacements) Lineage() ([]byte, error) {
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
-	steps, err := rs.steps()
+	shown, standing := rs.lineageNow()
+	if lineageRead != nil {
+		lineageRead(rs)
+	}
+	steps, err := rs.c.steps(shown, standing)
 	if err != nil {
 		return nil, err
 	}
 	return json.Marshal(replace.Lineage{Schema: replace.LineageSchema, Steps: rs.showable(steps)})
+}
+
+// lineageRead, when a test sets it, runs as Lineage reads the store: it
+// sees what a round sees then.
+var lineageRead func(rs *Replacements)
+
+// lineageNow is what of the lineage this machine shows rs.mu guards: what it
+// was shown, and the re-dealings that stand for it, as they are now.
+func (rs *Replacements) lineageNow() (replace.Lineage, []statement.Redealing) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	shown := rs.shown
+	shown.Steps = slices.Clone(rs.shown.Steps)
+	return shown, slices.Clone(rs.standing)
 }
 
 // Waiting is what of a re-dealing this machine takes part in keeps the
@@ -1036,9 +1052,7 @@ func (rs *Replacements) Waiting(r statement.Redealing, keyIDs []string) (replace
 // stands for the custodian (KeeperConfig.Shows): a word names no set its
 // maker cannot show, and says another when it can show more.
 func (rs *Replacements) Shows() string {
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
-	steps, err := rs.steps()
+	steps, err := rs.c.steps(rs.lineageNow())
 	if err != nil {
 		return ""
 	}
@@ -1070,22 +1084,26 @@ func (rs *Replacements) showable(steps []replace.Step) []replace.Step {
 
 // steps are the steps of the lineage this machine gives: what it was
 // shown when it came into a set, and each re-dealing that stands for it,
-// with the records of it that it keeps. The caller holds rs.mu.
-func (rs *Replacements) steps() ([]replace.Step, error) {
+// with the records of it that it keeps — as the caller took them under the
+// rounds' lock (lineageNow). They are read from the store, which holds a
+// lock of its own, with the rounds' lock free: anybody may ask for the
+// lineage, and a round, or the keeper's pass, does not wait for whoever
+// does (finding A4-8).
+func (c Replacing) steps(shown replace.Lineage, standing []statement.Redealing) ([]replace.Step, error) {
 	// What it was shown ends in the set that the first re-dealing which
 	// stands for it deals anew, or the two are no one lineage.
-	if len(rs.standing) > 0 {
-		end := rs.c.Policy.Set()
-		if n := len(rs.shown.Steps); n > 0 {
-			end = rs.shown.Steps[n-1].Redealing.To
+	if len(standing) > 0 {
+		end := c.Policy.Set()
+		if n := len(shown.Steps); n > 0 {
+			end = shown.Steps[n-1].Redealing.To
 		}
-		if !slices.Equal(end, rs.standing[0].From) {
+		if !slices.Equal(end, standing[0].From) {
 			return nil, errors.New("failover: what this machine was shown of its set's lineage does not end in the set it came into")
 		}
 	}
-	steps := append([]replace.Step{}, rs.shown.Steps...)
-	for i, r := range rs.standing {
-		m, err := rs.c.member(r, rs.standing[:i])
+	steps := append([]replace.Step{}, shown.Steps...)
+	for i, r := range standing {
+		m, err := c.member(r, standing[:i])
 		if err != nil {
 			return nil, err
 		}
