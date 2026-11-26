@@ -2736,6 +2736,19 @@ given release can still open.
 
 ### Fixed
 
+- **A record of the sentinel's key alone does not go into a custodian's
+  copy** (`internal/vault/failover`). Under a policy that pins the
+  primary's chip, a custodian whose copy of the outbox was behind took
+  the records it lacked from the standby under the sentinel's key alone:
+  a record made by whoever holds the key outside the primary went into
+  the copy and stayed, and the sentinel's record of that generation,
+  when it came, did not take its place. Named by a reading (A6-7, 24.11);
+  shown by tests that fail without the change. A record from the standby
+  now goes into the copy only under the chip and only after every one
+  before it on the way, with its shares; the custodian vouches only for
+  a generation whose record its copy holds, and has no word on one
+  reached past a record that did not go in. Every refusal is as it was.
+
 - **A key no longer held is offered to nobody** (`internal/vault/failover`).
   A custodian's word offers the newest key of its store for its next
   share, and did not ask whether that key was still held: a newest key

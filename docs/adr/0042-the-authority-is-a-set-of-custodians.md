@@ -392,7 +392,19 @@ published work this record names where it uses it.
    given the records it lacks by the standby (`GET /v1/genome/outbox`), and
    a file of its copy that does not verify gives way to the standby's that
    does: records and envelopes authenticate themselves, and each record
-   is held to the one beside it in the custodian's own chain. A custodian needs no bundle: the
+   is held to the one beside it in the custodian's own chain. Where the
+   policy pins the primary's chip, a record goes into the custodian's copy
+   only under that chip, at a measurement the policy pins, and only when
+   every one the standby gave before it on that way went in; the shares go
+   in with their record. One under the sentinel's key alone — whoever holds
+   the key outside the primary can make one — does not stand in the copy in
+   the place of the sentinel's: of the generation named, the checks hold it
+   as they hold any record, and refuse it; on a generation reached past it
+   the custodian has no word, for a link that is not the sentinel's says
+   nothing of the generation following its chain, and it vouches only for a
+   generation its copy holds. Where the copy holds another file in the place
+   of a record it takes, one under the key alone gives way to the standby's
+   under the chip. A custodian needs no bundle: the
    record, signed and quoted, says which bundle the key opens. A
    custodian may so release its shares of more than one generation under
    one decision, to that standby and to no one else, and the restore is

@@ -1010,7 +1010,7 @@ func (e *Executor) hold(ctx context.Context, t Trigger, named kms.Named) (vouche
 	if !ok {
 		return vouched{}, found{fmt.Errorf("%q is not a genome key's ID", kid)}
 	}
-	chain, err := e.catchUp(ctx, generation)
+	chain, inCopy, err := e.catchUp(ctx, generation)
 	if err != nil {
 		return vouched{}, err
 	}
@@ -1064,6 +1064,17 @@ func (e *Executor) hold(ctx context.Context, t Trigger, named kms.Named) (vouche
 		if err != nil {
 			return vouched{}, found{err}
 		}
+	}
+	if !inCopy {
+		// The generation passes the checks, and its record did not go into
+		// this custodian's copy: it, or one the standby gave before it on
+		// the way, is not under the primary's chip, or could not be held
+		// to it then. A link that is not the sentinel's says nothing of the
+		// generation following this custodian's chain, and the custodian
+		// vouches only for a generation its copy holds — the one it reads
+		// again when it is started again (onRecord). It comes again
+		// (finding A6-7).
+		return vouched{}, fmt.Errorf("generation %d passes its checks, and its record, as the standby gave it, did not go into this custodian's copy of the outbox: it, or one before it on the way, is not under the primary's chip as the policy pins it, or could not be held to it", generation)
 	}
 	doc, err := sentinel.CheckShares(e.cfg.Outbox, rec)
 	if err != nil {
@@ -1377,17 +1388,50 @@ func (e *Executor) faultOnRecord(fault custodyFaultPayload) bool {
 // all of it afterwards. A file of the copy that does not verify — it
 // never was the sentinel's — gives way to the standby's that does.
 //
+// What goes into the copy is the sentinel's by all the policy holds a
+// record to (take): where the policy pins the primary's chip, a record
+// goes in only under it, at a measurement the policy pins, and only when
+// every record the standby gave before it on that way went in, so that
+// the copy is one chain at every moment; the shares go in with their
+// record. A record under the sentinel's key alone — whoever holds the key
+// outside the primary can make one — does not stand in the copy in the
+// place of the sentinel's (finding A6-7). One that does not go in is held
+// to the checks of the handshake as any record is: the generation's own,
+// not under the chip, is refused as it was. inCopy says whether the
+// generation's record is in the copy; vouch vouches only for one that is.
+//
 // One thing here is a finding (found): a record that is the sentinel's,
 // of the generation asked for, and not of the chain this custodian holds.
 // The rest is what could not be had: the way to the standby's copy is not
 // attested, and bytes that came by it and are not the sentinel's say
 // nothing of the generation.
-func (e *Executor) catchUp(ctx context.Context, generation uint64) ([]sentinel.SealRecord, error) {
+func (e *Executor) catchUp(ctx context.Context, generation uint64) (chain []sentinel.SealRecord, inCopy bool, err error) {
 	p := e.cfg.Policy
 	pub, _ := p.Sentinel()
-	chain, _, err := sentinel.ReadChain(e.cfg.Outbox, pub)
+	chain, _, err = sentinel.ReadChain(e.cfg.Outbox, pub)
 	if err != nil {
-		return nil, err
+		return nil, false, err
+	}
+	// take puts a record the standby gave, held as a link of the chain,
+	// into the copy, and says whether it went in.
+	taking := true
+	inCopy = true
+	take := func(raw []byte, r sentinel.SealRecord) (bool, error) {
+		if !taking {
+			return false, nil
+		}
+		if held, err := e.underTheChip(r); !held {
+			taking = false
+			if err != nil {
+				e.log.Warn("a seal record the standby gave could not be held to the primary's chip; it does not go into this custodian's copy of the outbox",
+					slog.Uint64("generation", r.Generation), slog.String("err", err.Error()))
+			} else {
+				e.log.Warn("a seal record the standby gave is not under the primary's chip; it does not go into this custodian's copy of the outbox",
+					slog.Uint64("generation", r.Generation))
+			}
+			return false, nil
+		}
+		return true, e.adopt(sentinel.RecordName(r.Generation), raw, e.recordOf(pub, r.Generation))
 	}
 	// A copy that has lost its oldest records begins after the generation
 	// the standby names. The records before its first come newest first,
@@ -1396,9 +1440,10 @@ func (e *Executor) catchUp(ctx context.Context, generation uint64) ([]sentinel.S
 		g := chain[0].Generation - 1
 		raw, err := e.cfg.Standby.FetchOutboxFile(ctx, p.Standby.Endpoint, sentinel.RecordName(g))
 		if err != nil {
-			return nil, fmt.Errorf("this custodian's copy of the outbox begins after generation %d, and the standby gave no record of generation %d: %w", generation, g, err)
+			return nil, false, fmt.Errorf("this custodian's copy of the outbox begins after generation %d, and the standby gave no record of generation %d: %w", generation, g, err)
 		}
 		r, err := sentinel.ParseRecord(raw, pub)
+		taken := false
 		switch {
 		case err != nil:
 		case r.Generation != g:
@@ -1406,13 +1451,16 @@ func (e *Executor) catchUp(ctx context.Context, generation uint64) ([]sentinel.S
 		case chain[0].ParentBundleSHA256 != r.BundleSHA256:
 			err = found{fmt.Errorf("generation %d of this custodian's chain does not name it as its parent", chain[0].Generation)}
 		default:
-			err = e.adopt(sentinel.RecordName(g), raw, recordOf(pub, g))
+			taken, err = take(raw, r)
 		}
 		if err != nil {
-			return nil, fmt.Errorf("the standby's record of generation %d: %w", g, err)
+			return nil, false, fmt.Errorf("the standby's record of generation %d: %w", g, err)
 		}
 		chain = append([]sentinel.SealRecord{r}, chain...)
-		e.log.Info("this custodian's copy of the outbox had lost its oldest records; a seal record came from the standby", slog.Uint64("generation", g))
+		inCopy = taken
+		if taken {
+			e.log.Info("this custodian's copy of the outbox had lost its oldest records; a seal record came from the standby", slog.Uint64("generation", g))
+		}
 	}
 	next := uint64(0)
 	if len(chain) > 0 {
@@ -1427,9 +1475,10 @@ func (e *Executor) catchUp(ctx context.Context, generation uint64) ([]sentinel.S
 	for g := next; g <= generation; g++ {
 		raw, err := e.cfg.Standby.FetchOutboxFile(ctx, p.Standby.Endpoint, sentinel.RecordName(g))
 		if err != nil {
-			return nil, fmt.Errorf("this custodian's copy of the outbox ends before generation %d, and the standby gave no record of generation %d: %w", generation, g, err)
+			return nil, false, fmt.Errorf("this custodian's copy of the outbox ends before generation %d, and the standby gave no record of generation %d: %w", generation, g, err)
 		}
 		r, err := sentinel.ParseRecord(raw, pub)
+		taken := false
 		switch {
 		case err != nil:
 		case r.Generation != g:
@@ -1437,16 +1486,18 @@ func (e *Executor) catchUp(ctx context.Context, generation uint64) ([]sentinel.S
 		case len(chain) > 0 && r.ParentBundleSHA256 != chain[len(chain)-1].BundleSHA256:
 			err = found{fmt.Errorf("it does not follow generation %d of this custodian's chain", chain[len(chain)-1].Generation)}
 		default:
-			err = e.adopt(sentinel.RecordName(g), raw, recordOf(pub, g))
+			taken, err = take(raw, r)
 		}
 		if err != nil {
-			return nil, fmt.Errorf("the standby's record of generation %d: %w", g, err)
+			return nil, false, fmt.Errorf("the standby's record of generation %d: %w", g, err)
 		}
-		rec, chain = r, append(chain, r)
-		e.log.Info("this custodian's copy of the outbox was behind; a seal record came from the standby", slog.Uint64("generation", g))
+		rec, chain, inCopy = r, append(chain, r), taken
+		if taken {
+			e.log.Info("this custodian's copy of the outbox was behind; a seal record came from the standby", slog.Uint64("generation", g))
+		}
 	}
 	if rec.Custody == nil {
-		return chain, nil // vouch says what is wrong with it
+		return chain, inCopy, nil // vouch says what is wrong with it
 	}
 	sharesOf := func(have []byte) bool {
 		_, err := sentinel.CheckSharesBytes(rec, have)
@@ -1459,33 +1510,61 @@ func (e *Executor) catchUp(ctx context.Context, generation uint64) ([]sentinel.S
 	// for a copy that is behind, and put in its place.
 	have, haveErr := sentinel.ReadPublicFile(e.cfg.Outbox, sentinel.SharesName(generation))
 	if haveErr == nil && sharesOf(have) {
-		return chain, nil
+		return chain, inCopy, nil
 	}
 	raw, err := e.cfg.Standby.FetchOutboxFile(ctx, p.Standby.Endpoint, sentinel.SharesName(generation))
 	if err == nil {
 		_, err = sentinel.CheckSharesBytes(rec, raw)
 	}
-	if err == nil {
+	if err == nil && inCopy {
 		err = e.adopt(sentinel.SharesName(generation), raw, sharesOf)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("the standby's shares of generation %d: %w", generation, err)
+		return nil, false, fmt.Errorf("the standby's shares of generation %d: %w", generation, err)
 	}
-	if haveErr == nil {
+	switch {
+	case !inCopy:
+	case haveErr == nil:
 		e.log.Warn("this custodian's copy of the outbox held another shares file than the one its record names; the one it names came from the standby",
 			slog.Uint64("generation", generation), slog.String("held_sha256", sentinel.SharesDigest(have)), slog.String("named_sha256", rec.Custody.SharesSHA256))
-		return chain, nil
+	default:
+		e.log.Info("this custodian's copy of the outbox was behind; the shares came from the standby", slog.Uint64("generation", generation))
 	}
-	e.log.Info("this custodian's copy of the outbox was behind; the shares came from the standby", slog.Uint64("generation", generation))
-	return chain, nil
+	return chain, inCopy, nil
+}
+
+// underTheChip says whether a record or a word of the sentinel's is under
+// the primary's chip at a measurement the policy pins: so it is of every
+// one under a policy that pins no chip. An error, and false, when the
+// chip's maker did not answer: that is not found out.
+func (e *Executor) underTheChip(rec attestedRecord) (bool, error) {
+	p := e.cfg.Policy
+	if !p.PinsPrimary() {
+		return true, nil
+	}
+	m, err := rec.Attested(e.cfg.Primary)
+	switch {
+	case errors.Is(err, tee.ErrUnreachable):
+		return false, err
+	case err != nil:
+		return false, nil
+	}
+	return p.PrimaryAllows(m), nil
 }
 
 // recordOf says whether a file is the sentinel's seal record of that
-// generation: under its key, and of that number.
-func recordOf(pub crypto.SuitePublicKey, generation uint64) func([]byte) bool {
+// generation: under its key, of that number and under the primary's chip
+// as the policy pins it (underTheChip). One the chip's maker did not
+// answer for may be the sentinel's, and is counted so: what may be the
+// sentinel's is not put out.
+func (e *Executor) recordOf(pub crypto.SuitePublicKey, generation uint64) func([]byte) bool {
 	return func(have []byte) bool {
 		r, err := sentinel.ParseRecord(have, pub)
-		return err == nil && r.Generation == generation
+		if err != nil || r.Generation != generation {
+			return false
+		}
+		held, err := e.underTheChip(r)
+		return held || err != nil
 	}
 }
 
@@ -1548,17 +1627,7 @@ func (e *Executor) lastWord(ctx context.Context, t Trigger, named []kms.OutboxWo
 		if p.CountsArming(arming) != nil {
 			return false, nil
 		}
-		if !p.PinsPrimary() {
-			return true, nil
-		}
-		m, err := rec.Attested(e.cfg.Primary)
-		switch {
-		case errors.Is(err, tee.ErrUnreachable):
-			return false, err
-		case err != nil:
-			return false, nil
-		}
-		return p.PrimaryAllows(m), nil
+		return e.underTheChip(rec)
 	}
 	// The heartbeat first and the report of a compromise after it, in
 	// whatever order the standby named them: a report is the sentinel's

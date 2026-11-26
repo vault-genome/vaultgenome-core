@@ -208,7 +208,185 @@ func TestCustodians_AGenerationSealedAfterTheSentinelsLastWordDoesNotHoldTheFail
 			if got := q.restored(chain[1].KeyID); got != "weights v2" {
 				t.Fatalf("restored %q", got)
 			}
+			// The forged record, and the shares it names, went into no
+			// custodian's copy where the policy pins the primary's chip:
+			// it is under the sentinel's key alone, which whoever holds the
+			// key outside the primary can put it under (finding A6-7).
+			// Under a policy of the key alone it is the sentinel's by all
+			// the policy holds a record to, and it went in.
+			for _, i := range []int{1, 3} {
+				for _, name := range []string{sentinel.RecordName(planted.Generation), planted.Custody.Shares} {
+					_, err := os.Stat(filepath.Join(q.custodians[i-1].outbox, name))
+					if taken := err == nil; taken == pinned {
+						t.Fatalf("custodian %d's copy holds %s: %v", i, name, taken)
+					}
+				}
+			}
 		})
+	}
+}
+
+// A record under the sentinel's key alone, in a custodian's copy where the
+// policy pins the primary's chip, is not the sentinel's: whoever holds the
+// key outside the primary can make it. It does not keep the sentinel's
+// record out of the copy: the standby's, under the chip, takes its place,
+// and the custodian vouches for the generation (finding A6-7).
+func TestCustodians_ARecordOfTheKeyAloneGivesWayToTheStandbysUnderTheChip(t *testing.T) {
+	q := newQuorum(t)
+	var err error
+	q.chip, err = tee.NewSimulated([]byte("primary-v1"), bytes.Repeat([]byte{6}, 32))
+	must(t, err)
+	q.resign(func(p *Policy) {
+		p.Primary = &Primary{Kind: string(tee.ProviderSimulated), Measurements: []string{hex.EncodeToString(q.chip.Measurement())}, AttestorPublicKey: q.chip.PublicKey()}
+	})
+	chain := q.compromised()
+	tr := NewWatcher(q.pol, q.outbox, time.Now, tee.NewSimulatedVerifier(q.chip.PublicKey(), q.chip.Measurement())).Observe()
+	if tr == nil {
+		t.Fatal("no trigger")
+	}
+	// Custodian one's copy holds generation 0 as the sentinel wrote it, and
+	// in the place of generation 1's record one under the sentinel's key
+	// alone, which follows nothing of the chain.
+	mine := copyRecords(t, q.outbox)
+	forged := chain[1]
+	forged.Attestation, forged.Signature, forged.ParentBundleSHA256 = nil, nil, strings.Repeat("ab", 32)
+	forged, err = sentinel.SignRecord(forged, q.sentinelKey)
+	must(t, err)
+	raw, err := json.Marshal(forged)
+	must(t, err)
+	must(t, os.WriteFile(filepath.Join(mine, sentinel.RecordName(1)), raw, 0o644))
+	q.custodians[0].outbox = mine
+	ex, err := q.executor(1)
+	must(t, err)
+	if _, err := ex.vouchKey(context.Background(), *tr, ids.KeyID(chain[1].KeyID)); err != nil {
+		t.Fatalf("a record of the key alone kept the sentinel's out of the copy: %v", err)
+	}
+	if !bytes.Equal(read(t, filepath.Join(mine, sentinel.RecordName(1))), read(t, filepath.Join(q.outbox, sentinel.RecordName(1)))) {
+		t.Fatal("the copy does not hold the sentinel's record of generation 1")
+	}
+}
+
+// silentWhereItFails is the primary's verifier whose chip maker does not
+// answer for a report it would not pass: a reader cannot tell such a
+// report from one of the chip's.
+type silentWhereItFails struct{ tee.Verifier }
+
+func (s silentWhereItFails) Verify(e tee.Evidence, n tee.Nonce) (tee.Measurement, error) {
+	m, err := s.Verifier.Verify(e, n)
+	if err != nil {
+		return unreachable{}.Verify(e, n)
+	}
+	return m, nil
+}
+
+func (s silentWhereItFails) Unwrap() tee.Verifier { return s.Verifier }
+
+// A record of the custodian's copy whose chip's maker does not answer may
+// be the sentinel's, and is not put out for the standby's: the custodian
+// has no word on the generation, and comes again (finding A6-7).
+func TestCustodians_ARecordTheChipsMakerDoesNotAnswerForStaysInTheCopy(t *testing.T) {
+	q := newQuorum(t)
+	var err error
+	q.chip, err = tee.NewSimulated([]byte("primary-v1"), bytes.Repeat([]byte{6}, 32))
+	must(t, err)
+	q.resign(func(p *Policy) {
+		p.Primary = &Primary{Kind: string(tee.ProviderSimulated), Measurements: []string{hex.EncodeToString(q.chip.Measurement())}, AttestorPublicKey: q.chip.PublicKey()}
+	})
+	chain := q.compromised()
+	verifier := tee.NewSimulatedVerifier(q.chip.PublicKey(), q.chip.Measurement())
+	tr := NewWatcher(q.pol, q.outbox, time.Now, verifier).Observe()
+	if tr == nil {
+		t.Fatal("no trigger")
+	}
+	// In the place of generation 1's record, one under the sentinel's key
+	// that carries a report of the chip on another record, and follows
+	// nothing of the chain.
+	mine := copyRecords(t, q.outbox)
+	other := chain[1]
+	other.Signature, other.ParentBundleSHA256 = nil, strings.Repeat("ab", 32)
+	other, err = sentinel.SignRecord(other, q.sentinelKey)
+	must(t, err)
+	held, err := json.Marshal(other)
+	must(t, err)
+	must(t, os.WriteFile(filepath.Join(mine, sentinel.RecordName(1)), held, 0o644))
+	q.custodians[0].outbox = mine
+	ex, err := q.executorWith(1, func(c *Config) { c.Primary = silentWhereItFails{verifier} })
+	must(t, err)
+	_, err = ex.vouchKey(context.Background(), *tr, ids.KeyID(chain[1].KeyID))
+	if err == nil || finding(err) || !strings.Contains(err.Error(), "already holds another") {
+		t.Fatalf("a record the chip's maker does not answer for: %v", err)
+	}
+	if !bytes.Equal(read(t, filepath.Join(mine, sentinel.RecordName(1))), held) {
+		t.Fatal("a record that may be the sentinel's was put out of the copy")
+	}
+}
+
+// A custodian whose copy has lost its oldest records takes the ones it
+// lacks from the standby newest first, and the copy is one chain at every
+// moment: a record under the sentinel's key alone, where the policy pins
+// the primary's chip, does not go into it, nor does any the standby gives
+// after it on that way. The generation the standby names, under the chip
+// and reached past such a record, passes its checks; the custodian has no
+// word on it — a link that is not the sentinel's says nothing of the
+// generation following its chain, and it vouches only for a generation
+// its copy holds — and it comes again (finding A6-7).
+func TestCustodians_NothingGoesIntoTheCopyPastARecordOfTheKeyAlone(t *testing.T) {
+	q := newQuorum(t, 1.5, -2)
+	var err error
+	q.chip, err = tee.NewSimulated([]byte("primary-v1"), bytes.Repeat([]byte{6}, 32))
+	must(t, err)
+	q.resign(func(p *Policy) {
+		p.Primary = &Primary{Kind: string(tee.ProviderSimulated), Measurements: []string{hex.EncodeToString(q.chip.Measurement())}, AttestorPublicKey: q.chip.PublicKey()}
+	})
+	results := q.sentinel(context.Background())
+	q.waitChain(1)
+	writeModel(t, q.state, "weights v2", 1.5, -2)
+	q.waitChain(2)
+	writeModel(t, q.state, "weights v3", 1.5, -2)
+	chain := q.waitChain(3)
+	must(t, os.WriteFile(q.canary, []byte("read by an intruder"), 0o600))
+	if res := <-results; res.Outcome != sentinel.OutcomeCompromised || res.Last == nil || res.Last.Generation != 2 {
+		t.Fatalf("sentinel %+v", res)
+	}
+	tr := NewWatcher(q.pol, q.outbox, time.Now, tee.NewSimulatedVerifier(q.chip.PublicKey(), q.chip.Measurement())).Observe()
+	if tr == nil {
+		t.Fatal("no trigger")
+	}
+	// Custodian one's copy has lost the records of generations 0 and 1; it
+	// holds generation 0's shares still. In the standby's, generation 1's
+	// record is one under the sentinel's key alone, of the same bundle and
+	// parent.
+	mine := copyRecords(t, q.outbox)
+	for _, g := range []int{0, 1} {
+		must(t, os.Remove(filepath.Join(mine, sentinel.RecordName(uint64(g)))))
+	}
+	keyAlone := chain[1]
+	keyAlone.Attestation, keyAlone.Signature = nil, nil
+	keyAlone, err = sentinel.SignRecord(keyAlone, q.sentinelKey)
+	must(t, err)
+	raw, err := json.Marshal(keyAlone)
+	must(t, err)
+	must(t, os.WriteFile(filepath.Join(q.outbox, sentinel.RecordName(1)), raw, 0o644))
+	q.custodians[0].outbox = mine
+	ex, err := q.executor(1)
+	must(t, err)
+	_, err = ex.vouchKey(context.Background(), *tr, ids.KeyID(chain[0].KeyID))
+	if err == nil || finding(err) || !strings.Contains(err.Error(), "generation 0 passes its checks, and its record, as the standby gave it, did not go into this custodian's copy of the outbox") {
+		t.Fatalf("generation 0, reached past a record of the key alone: %v", err)
+	}
+	held, _, err := sentinel.ReadChain(mine, q.sentinelKey.Public())
+	must(t, err)
+	var gens []uint64
+	for _, r := range held {
+		gens = append(gens, r.Generation)
+	}
+	if len(gens) != 1 || gens[0] != 2 {
+		t.Fatalf("the copy's chain is of generations %v", gens)
+	}
+	for _, name := range []string{sentinel.RecordName(0), sentinel.RecordName(1)} {
+		if _, err := os.Stat(filepath.Join(mine, name)); err == nil {
+			t.Fatalf("%s went into the copy", name)
+		}
 	}
 }
 
