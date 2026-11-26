@@ -2736,6 +2736,30 @@ given release can still open.
 
 ### Fixed
 
+- **A lineage is held to the signatures of its statements, not to their
+  reports again** (ADR 0042, "What a later reader cannot check";
+  `internal/vault/redeal/replace`, `internal/vault/redeal/statement`).
+  Every read of a lineage held each acceptance and each record that a
+  re-dealing stands to the report of its machine's TEE again, against its
+  chip maker's certificates as they are at the moment of the read: an
+  SEV-SNP report is held to the certificate of its chip's key in that
+  certificate's validity then, to the TCB the verifier accepts then, and,
+  where the certificate is not at hand, to an answer of AMD's service. An
+  outage of that service, a certificate past its validity, or a floor
+  raised since, and a lineage that held is refused: the machine that came
+  in by a second replacement could not hold the lineage of the first, the
+  standby could not hold the lineage a handshake carries, a sentinel could
+  not learn its set, and a machine that came in could not be started
+  again. Named by a reading (A4-5,
+  24.11); shown by a test that fails without the change. A lineage, read
+  as a record, now holds each statement to the policy, the machine the
+  policy names in its place and that machine's signature, which covers the
+  report; the report is to be there, and is not checked again. What a
+  re-dealing under way takes is checked in full, as before. What the
+  operator's next policy inherits is held as it was, until its rule of
+  measurements is held to what each machine attested under its own
+  signature (next).
+
 - **A dealer that tells two members different things is shown wrong**
   (ADR 0042, decision 8; `internal/vault/redeal/replace`). A dealer that
   gave one member one dealing and another a second — two openings, or two

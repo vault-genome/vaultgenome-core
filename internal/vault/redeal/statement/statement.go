@@ -198,6 +198,14 @@ type Check struct {
 	// (hex) are those the policy pins for it.
 	Verifier     tee.Verifier
 	Measurements []string
+	// Later says that the statement is read long after it was made — in a
+	// lineage, as a record —: it is held to the policy, its machine and
+	// that machine's signature, which covers the report of its TEE, and the
+	// report is to be there; but the report is not checked again. It was
+	// checked by the machines that took the statement when it was made, and
+	// against its chip maker's certificates as they were then, some of
+	// which live for hours (ADR 0042, "What a later reader cannot check").
+	Later bool
 }
 
 // A statement goes over the wire, and is kept, in one form: its canonical
@@ -313,6 +321,9 @@ func made(s said, c Check) error {
 	att := s.seal().Attestation
 	if att == nil {
 		return ErrUnattested
+	}
+	if c.Later {
+		return nil
 	}
 	if c.Verifier == nil {
 		return errors.New("statement: no verifier for the report of the machine's TEE")

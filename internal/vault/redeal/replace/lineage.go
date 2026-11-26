@@ -107,8 +107,10 @@ type Named struct {
 
 // certificate holds the acceptances given to the certificate of a
 // re-dealing: one of every member of the new set, each that member's under
-// its signature and its TEE's report, all saying the same.
-func (n Named) certificate(r statement.Redealing, raws [][]byte) ([]statement.Acceptance, error) {
+// its signature and its TEE's report, all saying the same. A later reader
+// holds each to its signature, and not to its report again
+// (statement.Check.Later).
+func (n Named) certificate(r statement.Redealing, raws [][]byte, later bool) ([]statement.Acceptance, error) {
 	if len(raws) != len(r.To) {
 		return nil, fmt.Errorf("replace: %d acceptances; a certificate is the acceptances of all %d members of the new set", len(raws), len(r.To))
 	}
@@ -122,6 +124,7 @@ func (n Named) certificate(r statement.Redealing, raws [][]byte) ([]statement.Ac
 		if !known {
 			return nil, fmt.Errorf("replace: the policy names no machine %s for the place %d", seat.ID, seat.Place)
 		}
+		check.Later = later
 		a, err := statement.ParseAcceptance(raws[i], statement.RedealingCheck{Check: check, Redealing: r})
 		if err != nil {
 			return nil, fmt.Errorf("replace: the acceptance of the member in place %d: %w", seat.Place, err)
@@ -200,7 +203,10 @@ func (n Named) walk(l Lineage, held bool) ([]statement.Seat, uint32, error) {
 			return nil, 0, fmt.Errorf("replace: re-dealing %d of the lineage: %w", i+1, err)
 		}
 		if held {
-			acceptances, err := n.certificate(s.Redealing, s.Acceptances)
+			// A lineage is a record, read long after the statements it stands
+			// on were made: each is held to its maker's signature, and not to
+			// the report of its TEE again (finding A4-5).
+			acceptances, err := n.certificate(s.Redealing, s.Acceptances, true)
 			if err != nil {
 				return nil, 0, fmt.Errorf("replace: re-dealing %d of the lineage: %w", i+1, err)
 			}
@@ -209,7 +215,7 @@ func (n Named) walk(l Lineage, held bool) ([]statement.Seat, uint32, error) {
 			if len(acceptances[0].Generations) != 0 {
 				return nil, 0, fmt.Errorf("replace: re-dealing %d of the lineage: the acceptances are of generations, and not of the openings by which a re-dealing stands", i+1)
 			}
-			if err := n.stands(s.Redealing, acceptances[0].Says(), s.Stands); err != nil {
+			if err := n.stands(s.Redealing, acceptances[0].Says(), s.Stands, true); err != nil {
 				return nil, 0, fmt.Errorf("replace: re-dealing %d of the lineage: %w", i+1, err)
 			}
 		}
@@ -257,7 +263,7 @@ func (n Named) Inherited(s Step) error {
 		c.PolicySerial, c.PolicySHA256 = r.PolicySerial, r.PolicySHA256
 		return c, ok
 	}
-	acceptances, err := before.certificate(r, s.Acceptances)
+	acceptances, err := before.certificate(r, s.Acceptances, false)
 	if err != nil {
 		return err
 	}
@@ -266,14 +272,15 @@ func (n Named) Inherited(s Step) error {
 	if len(acceptances[0].Generations) != 0 {
 		return errors.New("replace: the acceptances are of generations, and not of the openings by which a re-dealing stands")
 	}
-	return before.stands(r, acceptances[0].Says(), s.Stands)
+	return before.stands(r, acceptances[0].Says(), s.Stands, false)
 }
 
 // stands holds the records given that a re-dealing stands: each a member of
 // the new set's own record that it put the certificate of the openings in
-// force, under its signature and its TEE's report. As many members as the
-// policy's threshold say so, or the re-dealing is no step.
-func (n Named) stands(r statement.Redealing, says string, raws [][]byte) error {
+// force, under its signature and its TEE's report — a later reader's, under
+// its signature (statement.Check.Later). As many members as the policy's
+// threshold say so, or the re-dealing is no step.
+func (n Named) stands(r statement.Redealing, says string, raws [][]byte, later bool) error {
 	stood := map[uint32]bool{}
 	for _, raw := range raws {
 		at, err := place("a record that the re-dealing stands", raw, statement.MaxBytes)
@@ -286,6 +293,7 @@ func (n Named) stands(r statement.Redealing, says string, raws [][]byte) error {
 		// The machine in that place is one the policy names: the certificate
 		// of the openings has an acceptance of it.
 		check, _ := n.Machine(r.To[at-1].ID, at)
+		check.Later = later
 		f, err := statement.ParseInForce(raw, statement.RedealingCheck{Check: check, Redealing: r})
 		if err != nil {
 			return fmt.Errorf("replace: the record of the member in place %d that the re-dealing stands: %w", at, err)
@@ -315,7 +323,7 @@ func (n Named) Sharing(l Lineage, step int, raws [][]byte, keyID string, old key
 	if step < 1 || step > len(l.Steps) {
 		return nil, fmt.Errorf("replace: the lineage has no re-dealing %d", step)
 	}
-	acceptances, err := n.certificate(l.Steps[step-1].Redealing, raws)
+	acceptances, err := n.certificate(l.Steps[step-1].Redealing, raws, true)
 	if err != nil {
 		return nil, err
 	}

@@ -7,14 +7,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"maps"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
-	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/replace"
 )
 
@@ -95,10 +93,13 @@ func TestPolicy_TheSentinelHoldsALineageToThePolicy(t *testing.T) {
 
 // A sentinel that is started again reads the lineage its own last heartbeat
 // names for the set it shows (sentinel.CustodyConfig.SetTaken), and asks no
-// chip's maker. With the maker of every machine's chip silent the lineage
-// cannot be held as one that is given — SetOf gives no set of it —, and read
-// again it shows the set it showed when it was held: each machine as the
-// policy names it in its place, and the re-dealings in their order. Its
+// chip's maker. Nor does it when it is given a lineage (SetOf): a lineage
+// is a record, and its statements are held to their makers' signatures and
+// not to their reports again (ADR 0042, "What a later reader cannot check";
+// finding A4-5). With the maker of every machine's chip silent the lineage
+// given is held all the same, and read again it shows the set it showed
+// when it was held: each machine as the policy names it in its place, and
+// the re-dealings in their order. Its
 // statements are held to nothing then, so one whose acceptances and records
 // are gone shows that set too: it is the sentinel's own record of the
 // lineage that says it held them. What shows no set by its re-dealings —
@@ -133,8 +134,9 @@ func TestPolicy_TheSentinelReadsAgainTheLineageItHeld(t *testing.T) {
 	}
 	silent, err := x.pol.SentinelCustody(deaf)
 	must(t, err)
-	if in, err := silent.SetOf(whole); err == nil || !errors.Is(err, tee.ErrUnreachable) {
-		t.Fatalf("a lineage held while no chip's maker answers: %+v, %v", in, err)
+	given, err := silent.SetOf(whole)
+	if err != nil {
+		t.Fatalf("a lineage given while no chip's maker answers: %v", err)
 	}
 	same := func(name string, in sentinel.InForce) {
 		t.Helper()
@@ -152,6 +154,7 @@ func TestPolicy_TheSentinelReadsAgainTheLineageItHeld(t *testing.T) {
 			t.Fatalf("%s: place 3 is %s, and not the first machine of the reserve", name, in.Custodians[2].Custodian)
 		}
 	}
+	same("given while no chip's maker answers", given)
 	taken, err := silent.SetTaken(whole)
 	must(t, err)
 	same("read again while no chip's maker answers", taken)

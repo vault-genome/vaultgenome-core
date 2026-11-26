@@ -1253,9 +1253,8 @@ published work this record names where it uses it.
    sentinel dealt. A custodian that gave a lineage is not asked for one
    again until it says another word, and two askings run one after the
    other. That holds for a lineage that was judged: taken, or refused
-   for what it is. One that could not be judged — a chip's maker did not
-   answer while it was held to the policy, or it holds and the outbox
-   could not be written — is asked for again a minute later: the
+   for what it is. One that could not be judged — it holds and the
+   outbox could not be written — is asked for again a minute later: the
    custodian's word stays what it is until the sentinel deals to the
    set it names, so a lineage asked for once and never again left the
    sentinel dealing to the set it had left for as long as that took.
@@ -1279,14 +1278,16 @@ published work this record names where it uses it.
    silence for the loss of the primary. Any other lineage found in the
    outbox — one put there by another hand, or one the sentinel took and
    had named in no heartbeat when it stopped — is held to the policy as
-   one a custodian gives, with every machine's TEE verified, and a
-   sentinel that cannot hold it does not start.
+   one a custodian gives, each statement to its maker's signature (*What
+   a later reader cannot check*), and a sentinel that cannot hold it does
+   not start.
 
    The standby hears the set in force too. The operator copies the whole
    outbox to where the custodians and the standby read it, the lineage
    the sentinel keeps with it; the standby holds the lineage its copy
-   keeps to the policy as the sentinel does, every machine's TEE verified
-   with the same registry the custodians verify one another with — a
+   keeps to the policy as the sentinel does, each statement to its
+   maker's signature, every machine named by the same registry the
+   custodians verify one another with — a
    policy that names a reserve has `acp-bootstrap` given that registry
    (`custody.custodian_verifiers`), or it does not start —, and takes it
    only when it carries the lineage held further. From then on it takes
@@ -1308,7 +1309,8 @@ published work this record names where it uses it.
    reads what a single authority sends as it did; schema 3 is the
    request that carries one. The standby reads it only once the signature
    verifies, the signer a machine the policy names: a signature is cheap,
-   and a lineage is held to every member's chip. It holds the lineage to
+   and a lineage is held to the signature of every member whose statement
+   it carries. It holds the lineage to
    the policy as it holds its copy's; one that carries the lineage held
    further it keeps in its copy before it hears the set it shows, so that
    a restart hears that set still, and the machine that came in is heard
@@ -2162,7 +2164,17 @@ Where it does not rest on a standard, said plainly:
   check, and some of those live for hours. So a statement is taken by
   the machines of a policy when it is made, and what they record of it
   is their own, on their own logs: whoever reads the record long after
-  verifies the signatures and the logs, and not the reports again. For
+  verifies the signatures and the logs, and not the reports again. So
+  does whoever holds a lineage to the policy — a custodian it is shown
+  to, the standby a handshake carries it to, a sentinel that learns its
+  set, a machine that came in and is started again —: each statement of
+  it is held to the policy, to the machine the policy names in its place
+  and to that machine's signature, which covers the report of its TEE,
+  and the report is to be there; the report is not checked again. An
+  SEV-SNP report is held to the certificate of its chip's key in that
+  certificate's validity at the moment of the check, to the TCB the
+  verifier accepts at that moment, and, where the certificate is not at
+  hand, to an answer of AMD's service. For
   the same reason a reader of a dealing holds the offers it carries to
   the signatures of their members and not to their reports — the dealer
   checked each when it took the offer —, and nothing that one reader
