@@ -138,7 +138,9 @@ func (s SealedSubShare) Open(key *PrivateKey, c SubShareContext) (keyshare.SubSh
 	case kms.Suite(s.Suite) != suite:
 		return keyshare.SubShare{}, fmt.Errorf("escrow: the sub-share is under KEM suite %q; one sealed to the key it is opened with is under %q", s.Suite, suite)
 	}
-	pt, err := suite.Unwrap(kms.PurposeEscrowSubShare, s.Ciphertext, key.Bytes(), c.aad())
+	raw := key.Bytes()
+	pt, err := suite.Unwrap(kms.PurposeEscrowSubShare, s.Ciphertext, raw, c.aad())
+	clear(raw)
 	if err != nil {
 		return keyshare.SubShare{}, fmt.Errorf("escrow: open the sub-share of dealer %d for member %d: %w", c.Dealer, c.Member, err)
 	}

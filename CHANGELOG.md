@@ -2738,6 +2738,16 @@ given release can still open.
 
 ### Fixed
 
+- **The shares a sentinel deals, and the copies of a private key a KEM is
+  given, are cleared once used** (`internal/genome/escrow`). The shares
+  of a key that `SealSharesTo` splits stayed in memory after each was in
+  its envelope, and every copy of a private key lent to an unwrap or a
+  seal (`PrivateKey.Bytes`) stayed after the call. Now the shares are
+  wiped when the shares document is made, and each copy is cleared when
+  the call it was lent to returns. What is cleared is memory: no test
+  tells it, and the tests show that nothing else changed. Finding A1-3
+  of the pre-release reading.
+
 - **The second reader of key shares holds the form too**
   (`tools/keyshare`, `internal/genome/keyshare`, `internal/genome/escrow`).
   It dealt the vectors' sharings again and agreed on the arithmetic, and

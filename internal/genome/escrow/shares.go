@@ -149,6 +149,13 @@ func SealSharesTo(dek []byte, keyID string, threshold int, to []Recipient, rnd i
 	if err != nil {
 		return Shares{}, fmt.Errorf("escrow: seal shares: %w", err)
 	}
+	// Each share is in its envelope once this returns, and nowhere else in
+	// this process (finding A1-3).
+	defer func() {
+		for i := range shares {
+			shares[i].Wipe()
+		}
+	}()
 	doc := Shares{
 		Schema: SharesSchema, KeyID: keyID, Scheme: keyshare.Scheme, Threshold: threshold,
 		Sharing: cm.ID(), Commitments: cm, Shares: make([]SealedShare, len(shares)),
@@ -238,7 +245,9 @@ func (d Shares) Open(key *PrivateKey) (keyshare.Share, error) {
 		if !suite.SameFamily(key.Suite()) {
 			return keyshare.Share{}, fmt.Errorf("escrow: share %d of %s is under KEM suite %q, this custodian's escrow key is under %q", s.Index, d.KeyID, s.Suite, key.Suite())
 		}
-		pt, err := suite.Unwrap(kms.PurposeEscrowShare, s.Ciphertext, key.Bytes(), sharesAAD(d.KeyID, d.Sharing, s.Index, d.Threshold, len(d.Shares)))
+		raw := key.Bytes()
+		pt, err := suite.Unwrap(kms.PurposeEscrowShare, s.Ciphertext, raw, sharesAAD(d.KeyID, d.Sharing, s.Index, d.Threshold, len(d.Shares)))
+		clear(raw)
 		if err != nil {
 			return keyshare.Share{}, fmt.Errorf("escrow: open share %d of %s: %w", s.Index, d.KeyID, err)
 		}
