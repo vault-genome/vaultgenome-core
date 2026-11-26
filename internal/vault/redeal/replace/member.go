@@ -331,8 +331,9 @@ func dealer(raw []byte) (uint32, error) {
 // A dealing that comes again comes to what it came to before, and to
 // nothing more: a dealing this machine took is taken, whatever came after
 // it; one it accused gives the accusation it keeps; one that showed a
-// fault shows the fault that is on the log. What a dealing came to lies
-// with it where it is kept, and is not asked of the dealing again.
+// fault shows the fault that is on the log — or that is kept until it is
+// (kept.Fault), and is put there then. What a dealing came to lies with it
+// where it is kept, and is not asked of the dealing again.
 func (m Member) Dealt(raw []byte) (Outcome, error) {
 	place, err := dealer(raw)
 	if err != nil {
@@ -362,14 +363,15 @@ func (m Member) Dealt(raw []byte) (Outcome, error) {
 		if before, known, err := m.before(out); err != nil || known {
 			return before, err
 		}
-		// Kept as what shows a fault, and a restart fell before the fault
-		// was on the log: it is found again below, and put there.
+		// Kept as the dealing another member accused (Accused), and
+		// nothing of this machine's own of it is kept or on the log: it is
+		// checked below as any dealing that comes.
 	}
 	d, err := statement.ParseDealing(raw, statement.DealingCheck{Check: check, Redealing: m.Redealing, Threshold: m.Threshold, Members: m.seated})
 	switch {
 	case errors.Is(err, statement.ErrDealerFault):
 		out.Fault = err
-		return out, m.fault(out, raw, nil)
+		return m.fault(out, raw)
 	case err != nil:
 		return Outcome{}, err
 	}
@@ -393,7 +395,7 @@ func (m Member) Dealt(raw []byte) (Outcome, error) {
 		}
 		if errors.Is(err, statement.ErrDealerFault) {
 			out.Fault, out.With = err, s.Digest
-			return out, m.fault(out, raw, nil)
+			return m.fault(out, raw)
 		}
 	}
 	// A generation the sentinel dealt to the set this re-dealing leaves, as
@@ -404,7 +406,7 @@ func (m Member) Dealt(raw []byte) (Outcome, error) {
 		for _, g := range d.Generations {
 			if s, held := m.Sharing(g.KeyID); held && s.dealtTo(m.Redealing) {
 				out.Fault = fmt.Errorf("replace: %s deals %s anew in a re-dealing to the set the sentinel dealt it to, which holds it already", m.Redealing.To[place-1].ID, g.KeyID)
-				return out, m.fault(out, raw, nil)
+				return m.fault(out, raw)
 			}
 		}
 	}
@@ -438,7 +440,7 @@ func (m Member) Dealt(raw []byte) (Outcome, error) {
 			// It is the dealer's opening that the dealing is held to, with
 			// the sentinel's record.
 			out.Fault, out.With = wrong, openings[place].digest
-			return out, m.fault(out, raw, nil)
+			return m.fault(out, raw)
 		}
 		sharings[i] = cm
 	}
@@ -454,7 +456,7 @@ func (m Member) Dealt(raw []byte) (Outcome, error) {
 				err = dealt.Check(sharings[i], ss)
 			}
 			if err != nil {
-				return m.accuse(out, raw, tag, key, fmt.Errorf("the sub-share of %s: %w", g.KeyID, err))
+				return m.accuse(out, raw, key, fmt.Errorf("the sub-share of %s: %w", g.KeyID, err))
 			}
 		}
 	}
@@ -476,10 +478,33 @@ func has(said []kept.Statement, place uint32, digest string) bool {
 }
 
 // before says what a dealing that this machine did not take came to when
-// it came before: the accusation this machine keeps of it, or the fault
-// that is on the log. Neither: a restart fell between the keeping and the
-// record.
+// it came before: what it keeps of the fault the dealing showed, which is
+// then finished (finish); the accusation it keeps of it; or the fault that
+// is on the log. None of them: the dealing is kept as one another member
+// accused (Accused).
 func (m Member) before(out Outcome) (Outcome, bool, error) {
+	faults, err := m.Kept.Faults()
+	if err != nil {
+		return Outcome{}, false, err
+	}
+	for _, f := range faults {
+		if f.Dealer != out.Dealer || f.Dealing != out.Digest {
+			continue
+		}
+		if err := m.finish(f); err != nil {
+			return Outcome{}, false, err
+		}
+		if len(f.Accusation) > 0 {
+			out.Accusation = f.Accusation
+			return out, true, nil
+		}
+		var p FaultPayload
+		if err := json.Unmarshal(f.Record, &p); err != nil {
+			return Outcome{}, false, fmt.Errorf("replace: the fault this machine keeps of a dealing: %w", err)
+		}
+		out.Fault, out.With = errors.New(p.Reason), p.With
+		return out, true, nil
+	}
 	accusations, err := m.Kept.Said(kept.Accusation)
 	if err != nil {
 		return Outcome{}, false, err
@@ -504,42 +529,69 @@ func (m Member) before(out Outcome) (Outcome, bool, error) {
 	return out, known, err
 }
 
-// accuse makes this machine's accusation of the dealer, keeps the dealing
-// and the accusation, puts the fault on the log, and destroys the key it
-// gave up — in that order. An accusation that is kept is one whose key is
-// given up: when a restart falls between, Resume finds the accusation with
-// its key still held, and finishes.
-func (m Member) accuse(out Outcome, raw []byte, tag string, key *escrow.PrivateKey, why error) (Outcome, error) {
-	now := m.Clock.Now()
-	accusation, err := m.Maker.Accuse(m.Redealing, out.Dealer, out.Digest, key, now)
+// accuse makes this machine's accusation of the dealer and keeps it with
+// what was found (pend), keeps the dealing as refused, and then does what
+// follows (finish): the accusation kept, the fault on the log, the key it
+// gave up destroyed — in that order. A restart, or a log that does not
+// take the record, leaves the fault kept with the dealing, and Resume
+// finishes.
+func (m Member) accuse(out Outcome, raw []byte, key *escrow.PrivateKey, why error) (Outcome, error) {
+	accusation, err := m.Maker.Accuse(m.Redealing, out.Dealer, out.Digest, key, m.Clock.Now())
+	if err != nil {
+		return Outcome{}, err
+	}
+	out.Fault = why
+	f, err := m.pend(out, accusation)
 	if err != nil {
 		return Outcome{}, err
 	}
 	if _, err := m.Kept.Put(kept.Refused, out.Dealer, raw); err != nil {
 		return Outcome{}, err
 	}
-	if _, err := m.Kept.Put(kept.Accusation, m.Place, accusation); err != nil {
+	if err := m.finish(f); err != nil {
 		return Outcome{}, err
 	}
-	out.Accusation, out.Fault = accusation, why
-	if err := m.fault(out, nil, accusation); err != nil {
-		return Outcome{}, err
-	}
-	if err := m.Kept.Spend(out.Dealer, tag, kept.WhyGivenUp, now); err != nil {
-		return Outcome{}, err
-	}
-	out.Fault = nil
+	out.Accusation, out.Fault = accusation, nil
 	return out, nil
 }
 
-// Resume finishes what a restart interrupted, and returns this machine's
-// accusations as it keeps them: the caller sends each again, which changes
-// nothing for a member that has it. An accusation whose key this machine
-// still holds was kept and the restart fell before the key was destroyed:
-// the fault is put on the log, if it is not there, and the key is
-// destroyed. The accusations of the other members are not read here:
-// what a restart interrupted of those is finished by Judge (judge.go).
+// Resume finishes what a restart, or a log that did not take a record,
+// left undone, and returns this machine's accusations as it keeps them:
+// the caller sends each again, which changes nothing for a member that has
+// it. What this machine found of a dealing is kept before anything else of
+// it (kept.Fault), and taken off once all that follows it is done (finish):
+// each it keeps whose dealing is kept is finished — the accusation kept,
+// the fault on the log, the key given up destroyed —, and one whose dealing
+// is not kept is taken off: the stop fell before anything else of it was
+// kept, nothing of it left the machine, and the dealing is checked anew
+// when it comes again (finding A2-5). What it keeps as its own accusation
+// and is none stops it. The accusations of the other members are not read
+// here: what a restart interrupted of those is finished by Judge
+// (judge.go).
 func (m Member) Resume() ([][]byte, error) {
+	faults, err := m.Kept.Faults()
+	if err != nil {
+		return nil, err
+	}
+	// The dealings kept as refused — of each dealer as many as 65, of
+	// 4 MiB each — are read only when a fault is kept.
+	var refused []kept.Statement
+	if len(faults) > 0 {
+		if refused, err = m.Kept.Said(kept.Refused); err != nil {
+			return nil, err
+		}
+	}
+	for _, f := range faults {
+		if !has(refused, f.Dealer, f.Dealing) {
+			if err := m.Kept.DropFault(f.Dealer, f.Dealing); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if err := m.finish(f); err != nil {
+			return nil, err
+		}
+	}
 	said, err := m.Kept.Said(kept.Accusation)
 	if err != nil {
 		return nil, err
@@ -549,36 +601,31 @@ func (m Member) Resume() ([][]byte, error) {
 		if s.Place != m.Place {
 			continue
 		}
-		var a statement.Accusation
-		if err := json.Unmarshal(s.Raw, &a); err != nil {
-			return nil, fmt.Errorf("replace: an accusation this machine keeps as its own: %w", err)
-		}
-		given, err := escrow.ParsePrivate(a.Key)
+		a, _, err := givenUp(s.Raw)
 		if err != nil {
-			return nil, fmt.Errorf("replace: an accusation this machine keeps as its own: %w", err)
+			return nil, err
 		}
-		tag := escrow.KeyTag(given.PublicKey())
-		given.Clear()
 		if !seat(m.Redealing, a.Dealer) {
 			return nil, fmt.Errorf("replace: an accusation this machine keeps as its own is of place %d", a.Dealer)
-		}
-		held, err := m.Kept.Offered(a.Dealer, tag)
-		switch {
-		case err == nil:
-			held.Clear()
-			o := Outcome{Dealer: a.Dealer, Digest: a.Dealing, Fault: errors.New("a sub-share did not open or did not check; found before this machine was started again")}
-			if err := m.fault(o, nil, s.Raw); err != nil {
-				return nil, err
-			}
-			if err := m.Kept.Spend(a.Dealer, tag, kept.WhyGivenUp, m.Clock.Now()); err != nil {
-				return nil, err
-			}
-		case !errors.Is(err, kept.ErrSpent) && !errors.Is(err, kept.ErrNotOffered):
-			return nil, err
 		}
 		out = append(out, s.Raw)
 	}
 	return out, nil
+}
+
+// givenUp reads an accusation of this machine's own, with the tag of the
+// key it gives up.
+func givenUp(raw []byte) (statement.Accusation, string, error) {
+	var a statement.Accusation
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return statement.Accusation{}, "", fmt.Errorf("replace: an accusation this machine keeps as its own: %w", err)
+	}
+	given, err := escrow.ParsePrivate(a.Key)
+	if err != nil {
+		return statement.Accusation{}, "", fmt.Errorf("replace: an accusation this machine keeps as its own: %w", err)
+	}
+	defer given.Clear()
+	return a, escrow.KeyTag(given.PublicKey()), nil
 }
 
 // seat says whether a place is one of the re-dealing's new set.
@@ -586,16 +633,31 @@ func seat(r statement.Redealing, place uint32) bool {
 	return place >= 1 && int(place) <= len(r.To)
 }
 
-// fault keeps the dealing that shows its dealer wrong, when it is given,
-// and puts the fault on the log — once: a dealing is one dealer's, in one
-// re-dealing, and what this machine found of it is on its log already
-// when the dealing comes again.
-func (m Member) fault(out Outcome, dealing, accusation []byte) error {
-	if dealing != nil {
-		if _, err := m.Kept.Put(kept.Refused, out.Dealer, dealing); err != nil {
-			return err
-		}
+// fault keeps what a dealing shows of its dealer (pend), then the dealing
+// as refused, and then does what follows (finish) — in that order: a
+// restart, or a log that does not take the record, leaves the fault kept
+// with the dealing, and the machine's next turn puts it on the log
+// (Resume). It is on the log once: a dealing is one dealer's, in one
+// re-dealing, and what this machine found of it is on its log already when
+// the dealing comes again.
+func (m Member) fault(out Outcome, dealing []byte) (Outcome, error) {
+	f, err := m.pend(out, nil)
+	if err != nil {
+		return Outcome{}, err
 	}
+	if _, err := m.Kept.Put(kept.Refused, out.Dealer, dealing); err != nil {
+		return Outcome{}, err
+	}
+	if err := m.finish(f); err != nil {
+		return Outcome{}, err
+	}
+	return out, nil
+}
+
+// pend keeps what this machine found of a dealing before anything else of
+// it (kept.Fault): the record by which the fault is on the log, and the
+// accusation, when the machine makes one.
+func (m Member) pend(out Outcome, accusation []byte) (kept.Fault, error) {
 	p := FaultPayload{PolicySerial: m.Redealing.PolicySerial, PolicySHA256: m.Redealing.PolicySHA256, Index: m.Place, Redealing: m.Redealing.ID(),
 		Wrong: out.Dealer, WrongMachine: m.Redealing.To[out.Dealer-1].ID, AsDealer: true, Dealing: out.Digest, With: out.With, Reason: out.Fault.Error(), FoundAt: m.Clock.Now().UTC()}
 	if accusation != nil {
@@ -603,18 +665,52 @@ func (m Member) fault(out Outcome, dealing, accusation []byte) error {
 	}
 	payload, err := json.Marshal(p)
 	if err != nil {
-		return err
+		return kept.Fault{}, err
 	}
-	return m.Journal(func(events []audit_event.AuditEvent, emit func(audit_event.Kind, []byte) error) error {
+	f := kept.Fault{Dealer: out.Dealer, Dealing: out.Digest, Record: payload, Accusation: accusation}
+	if err := m.Kept.PutFault(f); err != nil {
+		return kept.Fault{}, err
+	}
+	return f, nil
+}
+
+// finish does what follows a fault kept with its dealing: the accusation
+// kept, when the machine makes one; the fault on the log, unless the record
+// of that finding is there — of that dealing, by that accusation or by
+// none: a verdict on another member's accusation of the dealing is another
+// record (judge.go); the key the accusation gives up destroyed; and the
+// fault taken off — in that order, each changing nothing when it was done
+// before.
+func (m Member) finish(f kept.Fault) error {
+	accused := ""
+	if len(f.Accusation) > 0 {
+		accused = statement.Digest(f.Accusation)
+		if _, err := m.Kept.Put(kept.Accusation, m.Place, f.Accusation); err != nil {
+			return err
+		}
+	}
+	err := m.Journal(func(events []audit_event.AuditEvent, emit func(audit_event.Kind, []byte) error) error {
 		for _, e := range events {
 			var have FaultPayload
-			if e.Kind != audit_event.KindCustodyFault || json.Unmarshal(e.Payload, &have) != nil {
-				continue
-			}
-			if have.Dealing == p.Dealing {
+			if e.Kind == audit_event.KindCustodyFault && json.Unmarshal(e.Payload, &have) == nil && have.Dealing == f.Dealing && have.Accusation == accused {
 				return nil
 			}
 		}
-		return emit(audit_event.KindCustodyFault, payload)
+		return emit(audit_event.KindCustodyFault, f.Record)
 	})
+	if err != nil {
+		return err
+	}
+	if len(f.Accusation) > 0 {
+		_, tag, err := givenUp(f.Accusation)
+		if err != nil {
+			return err
+		}
+		// A key destroyed so long ago that its record is no longer kept is
+		// one this machine offered no more (kept.MaxSpentKept).
+		if err := m.Kept.Spend(f.Dealer, tag, kept.WhyGivenUp, m.Clock.Now()); err != nil && !errors.Is(err, kept.ErrNotOffered) {
+			return err
+		}
+	}
+	return m.Kept.DropFault(f.Dealer, f.Dealing)
 }

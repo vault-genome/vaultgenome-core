@@ -1141,7 +1141,12 @@ published work this record names where it uses it.
    each share that was dealt —, and fewer than k of them say nothing of a
    share that was dealt. Whoever is shown wrong is named in the record of
    every custodian, nothing of that re-dealing is put in force, and the
-   old shares stay (Herzberg et al. 1995, §3.4).
+   old shares stay (Herzberg et al. 1995, §3.4). A member keeps what it
+   finds of a dealing before anything else of it, and until the rest is
+   done — the dealing kept, the accusation kept, the fault on its log,
+   the key given up destroyed —: what a restart, or a log that did not
+   take the record, left undone is done at its next turn, and a dealing
+   is kept as showing a fault only with what was found of it.
 
    *What it gives.* The key is assembled nowhere. A share of the old
    sharing combines with no share of the new one (Wong, Wang and Wing

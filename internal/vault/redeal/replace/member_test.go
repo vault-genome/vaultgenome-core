@@ -561,7 +561,8 @@ func TestMember_AccusesTheDealerOfWhatDoesNotCheck(t *testing.T) {
 
 // A restart between the accusation and the destruction of the key: the
 // accusation is kept, and what follows it is finished when the machine
-// starts again.
+// starts again — the fault as it was found, when it was found (finding
+// A2-5).
 func TestMember_FinishesAnAccusationARestartInterrupted(t *testing.T) {
 	x := newRig(t)
 	m := x.member()
@@ -592,16 +593,311 @@ func TestMember_FinishesAnAccusationARestartInterrupted(t *testing.T) {
 	require.ErrorIs(t, err, kept.ErrSpent)
 	faults := x.faults()
 	require.Len(t, faults, 1)
-	require.Contains(t, faults[0].Reason, "found before this machine was started again")
+	require.Contains(t, faults[0].Reason, "the sub-share of "+x.kids[1]+":")
 	faults[0].Reason = ""
 	require.Equal(t, FaultPayload{PolicySerial: serial, PolicySHA256: x.policy, Index: 1, Redealing: x.r.ID(), Wrong: 2, WrongMachine: "custodian-2", AsDealer: true,
-		Dealing: statement.Digest(dealing), Accusation: statement.Digest(accusations[0].Raw), FoundAt: start.Add(time.Hour)}, faults[0])
+		Dealing: statement.Digest(dealing), Accusation: statement.Digest(accusations[0].Raw), FoundAt: start}, faults[0])
 	_, err = m.Resume()
 	require.NoError(t, err)
 	require.Len(t, x.log, 1)
 	v, err := statement.Dispute{Redealing: x.r, Threshold: 2, Machine: x.seats, Sharing: func(keyID, _ string) (keyshare.Commitments, bool) { return x.sharing(keyID) }}.Judge(dealing, accusations[0].Raw)
 	require.NoError(t, err)
 	require.True(t, v.Dealer)
+}
+
+// A fault the log did not take is put there at the machine's next turn.
+// What the machine found of a dealing is kept before anything else of it,
+// and the dealing, kept as refused, is not fetched again: before, nothing
+// put the fault on the log ever after (finding A2-5). It is put there as
+// it was found, when it was found, and once — whether the next turn comes
+// first or the dealing comes again first.
+func TestMember_PutsOnTheLogAFaultTheLogDidNotTake(t *testing.T) {
+	for name, next := range map[string]func(t *testing.T, m Member, dealing []byte){
+		"the next turn first": func(t *testing.T, m Member, _ []byte) {
+			_, err := m.Resume()
+			require.NoError(t, err)
+		},
+		"the dealing first": func(t *testing.T, m Member, dealing []byte) {
+			out, err := m.Dealt(dealing)
+			require.NoError(t, err)
+			require.False(t, out.Taken())
+			require.Nil(t, out.Accusation)
+			require.ErrorContains(t, out.Fault, "a sharing of threshold 3 takes 2")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			x := newRig(t)
+			m := x.member()
+			offer, key := x.offerOf(m, 2)
+			good := x.deals(2, offer, key, nil)
+			m.Threshold = 3
+			x.broken = true
+			_, err := m.Dealt(good)
+			require.ErrorContains(t, err, "the audit log does not take the record")
+			require.Empty(t, x.log)
+			require.Len(t, x.kept(m, kept.Refused), 1)
+			// Kept as refused, the dealing is not fetched again.
+			missing, err := m.Missing(2, Contents{Schema: ContentsSchema, Redealing: x.r, Items: []Item{{Kind: kept.Dealing, Digest: statement.Digest(good), Bytes: len(good)}}})
+			require.NoError(t, err)
+			require.Empty(t, missing)
+
+			// An hour later, started again, with a log that takes the record.
+			x.broken = false
+			x.clock.Step(time.Hour)
+			m = x.member()
+			m.Threshold = 3
+			next(t, m, good)
+			faults := x.faults()
+			require.Len(t, faults, 1)
+			require.Contains(t, faults[0].Reason, "a sharing of threshold 3 takes 2")
+			faults[0].Reason = ""
+			require.Equal(t, FaultPayload{PolicySerial: serial, PolicySHA256: x.policy, Index: 1, Redealing: x.r.ID(), Wrong: 2, WrongMachine: "custodian-2", AsDealer: true,
+				Dealing: statement.Digest(good), FoundAt: start}, faults[0], "as it was found, when it was found")
+			pending, err := m.Kept.Faults()
+			require.NoError(t, err)
+			require.Empty(t, pending)
+			// Once, whatever comes after.
+			_, err = m.Resume()
+			require.NoError(t, err)
+			out, err := m.Dealt(good)
+			require.NoError(t, err)
+			require.ErrorContains(t, out.Fault, "a sharing of threshold 3 takes 2")
+			require.Len(t, x.log, 1)
+			_, err = m.Kept.Offered(2, escrow.KeyTag(key))
+			require.NoError(t, err, "no key is given up for it")
+		})
+	}
+}
+
+// A stop that falls after the dealing is kept as refused and before the
+// accusation is: the machine keeps the accusation it made, puts the fault
+// on the log as it was found, destroys the key the accusation gives up and
+// sends the accusation — at its next turn, or when the dealing comes again
+// first, which comes to that accusation. Before, the accusation was never
+// kept nor sent, the key never given up, and the fault never on the log
+// (finding A2-5).
+func TestMember_FinishesAnAccusationStoppedBeforeItWasKept(t *testing.T) {
+	// What accuse leaves when the stop falls there: what it found, with the
+	// accusation it made, and then the dealing.
+	stopped := func(t *testing.T, x *rig, m Member, dealing []byte, given *escrow.PrivateKey) ([]byte, []byte) {
+		digest := statement.Digest(dealing)
+		accusation, err := m.Maker.Accuse(x.r, 2, digest, given, start)
+		require.NoError(t, err)
+		record, err := json.Marshal(FaultPayload{PolicySerial: serial, PolicySHA256: x.policy, Index: 1, Redealing: x.r.ID(), Wrong: 2, WrongMachine: "custodian-2", AsDealer: true,
+			Dealing: digest, Accusation: statement.Digest(accusation), Reason: "the sub-share of " + x.kids[1] + ": it does not open", FoundAt: start})
+		require.NoError(t, err)
+		require.NoError(t, m.Kept.PutFault(kept.Fault{Dealer: 2, Dealing: digest, Record: record, Accusation: accusation}))
+		_, err = m.Kept.Put(kept.Refused, 2, dealing)
+		require.NoError(t, err)
+		require.Empty(t, x.kept(m, kept.Accusation))
+		return accusation, record
+	}
+	spoilt := func(gens []statement.GenerationDealing, _ func(int, keyshare.Dealing) escrow.SubShareContext) {
+		gens[1].SubShares[0].Ciphertext = bytes.Clone(gens[1].SubShares[1].Ciphertext)
+	}
+	for name, first := range map[string]func(t *testing.T, m Member, dealing, accusation []byte){
+		"the next turn first": func(t *testing.T, m Member, _, accusation []byte) {
+			sent, err := m.Resume()
+			require.NoError(t, err)
+			require.Equal(t, [][]byte{accusation}, sent, "the accusation is sent")
+		},
+		"the dealing first": func(t *testing.T, m Member, dealing, accusation []byte) {
+			out, err := m.Dealt(dealing)
+			require.NoError(t, err)
+			require.Equal(t, accusation, out.Accusation, "the dealing comes to the accusation that was made")
+			require.NoError(t, out.Fault)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			x := newRig(t)
+			m := x.member()
+			offer, key := x.offerOf(m, 2)
+			dealing := x.deals(2, offer, key, spoilt)
+			held, err := m.Kept.Offered(2, escrow.KeyTag(key))
+			require.NoError(t, err)
+			accusation, record := stopped(t, x, m, dealing, held)
+			held.Clear()
+
+			x.clock.Step(time.Hour)
+			m = x.member()
+			first(t, m, dealing, accusation)
+			accusations := x.kept(m, kept.Accusation)
+			require.Len(t, accusations, 1, "the accusation it made is kept")
+			require.Equal(t, accusation, accusations[0].Raw)
+			require.Len(t, x.log, 1)
+			require.Equal(t, audit_event.KindCustodyFault, x.log[0].Kind)
+			require.Equal(t, record, x.log[0].Payload, "the fault as it was found")
+			_, err = m.Kept.Offered(2, escrow.KeyTag(key))
+			require.ErrorIs(t, err, kept.ErrSpent, "the key it gave up is destroyed")
+			pending, err := m.Kept.Faults()
+			require.NoError(t, err)
+			require.Empty(t, pending)
+			// Once, whatever comes after.
+			sent, err := m.Resume()
+			require.NoError(t, err)
+			require.Equal(t, [][]byte{accusation}, sent)
+			out, err := m.Dealt(dealing)
+			require.NoError(t, err)
+			require.Equal(t, accusation, out.Accusation)
+			require.Len(t, x.log, 1)
+		})
+	}
+
+	// An accusation that gives up a key this machine holds no more and has
+	// no record of — destroyed so long ago that the record is no longer
+	// kept: what follows it is finished all the same.
+	t.Run("a key destroyed long ago", func(t *testing.T) {
+		x := newRig(t)
+		m := x.member()
+		offer, key := x.offerOf(m, 2)
+		dealing := x.deals(2, offer, key, spoilt)
+		y := *x
+		y.dir = filepath.Join(t.TempDir(), "long-ago")
+		ym := y.member()
+		gone, err := escrow.GenerateKey(x.suite)
+		require.NoError(t, err)
+		accusation, record := stopped(t, &y, ym, dealing, gone)
+		sent, err := y.member().Resume()
+		require.NoError(t, err)
+		require.Equal(t, [][]byte{accusation}, sent)
+		require.Len(t, y.log, 1)
+		require.Equal(t, record, y.log[0].Payload)
+		pending, err := ym.Kept.Faults()
+		require.NoError(t, err)
+		require.Empty(t, pending)
+	})
+}
+
+// What a machine found of a dealing is on its log as the record of that
+// finding — of that dealing, by that accusation or by none —, and a
+// verdict on another member's accusation of the same dealing is another
+// record. A machine that kept its accusation with the dealing, stopped,
+// and judged another member's accusation of that dealing before its next
+// turn, the verdict naming that member wrong, puts its own record beside
+// the verdict: its log names the dealer its finding shows wrong (finding
+// A2-5).
+func TestMember_PutsItsOwnFindingBesideAVerdictOnTheSameDealing(t *testing.T) {
+	x := newRig(t)
+	m := x.member()
+	offer, key := x.offerOf(m, 2)
+	dealing := x.deals(2, offer, key, func(gens []statement.GenerationDealing, _ func(int, keyshare.Dealing) escrow.SubShareContext) {
+		gens[1].SubShares[0].Ciphertext = bytes.Clone(gens[1].SubShares[1].Ciphertext)
+	})
+	digest := statement.Digest(dealing)
+	held, err := m.Kept.Offered(2, escrow.KeyTag(key))
+	require.NoError(t, err)
+	accusation, err := m.Maker.Accuse(x.r, 2, digest, held, start)
+	held.Clear()
+	require.NoError(t, err)
+	record, err := json.Marshal(FaultPayload{PolicySerial: serial, PolicySHA256: x.policy, Index: 1, Redealing: x.r.ID(), Wrong: 2, WrongMachine: "custodian-2", AsDealer: true,
+		Dealing: digest, Accusation: statement.Digest(accusation), Reason: "the sub-share of " + x.kids[1] + ": it does not open", FoundAt: start})
+	require.NoError(t, err)
+	require.NoError(t, m.Kept.PutFault(kept.Fault{Dealer: 2, Dealing: digest, Record: record, Accusation: accusation}))
+	_, err = m.Kept.Put(kept.Refused, 2, dealing)
+	require.NoError(t, err)
+	// The verdict on another member's accusation of the dealing, as Judge
+	// puts it on the log: that member is wrong.
+	verdict, err := json.Marshal(FaultPayload{PolicySerial: serial, PolicySHA256: x.policy, Index: 1, Redealing: x.r.ID(), Wrong: 3, WrongMachine: "custodian-3",
+		Dealing: digest, Accusation: statement.Digest([]byte("the accusation of custodian-3")), Reason: "the sub-share of custodian-3 checks", FoundAt: start})
+	require.NoError(t, err)
+	x.log = append(x.log, entry{Kind: audit_event.KindCustodyFault, Payload: verdict})
+
+	x.clock.Step(time.Minute)
+	m = x.member()
+	sent, err := m.Resume()
+	require.NoError(t, err)
+	require.Equal(t, [][]byte{accusation}, sent)
+	require.Len(t, x.log, 2, "its own record beside the verdict")
+	require.Equal(t, verdict, x.log[0].Payload)
+	require.Equal(t, record, x.log[1].Payload)
+	// Once.
+	_, err = m.Resume()
+	require.NoError(t, err)
+	out, err := m.Dealt(dealing)
+	require.NoError(t, err)
+	require.Equal(t, accusation, out.Accusation)
+	require.Len(t, x.log, 2)
+}
+
+// A stop that falls after what was found is kept and before the dealing
+// is: nothing else of it was kept, and nothing of it left the machine. The
+// next turn takes it off and puts nothing on the log, and the dealing,
+// when it comes again, is checked anew — as it is when it comes before
+// that turn: what follows is what is found then (finding A2-5).
+func TestMember_TakesOffAFaultWhoseDealingIsNotKept(t *testing.T) {
+	for name, first := range map[string]bool{"the next turn first": true, "the dealing first": false} {
+		t.Run(name, func(t *testing.T) {
+			x := newRig(t)
+			m := x.member()
+			offer, key := x.offerOf(m, 2)
+			good := x.deals(2, offer, key, nil)
+			digest := statement.Digest(good)
+			stale, err := json.Marshal(FaultPayload{PolicySerial: serial, PolicySHA256: x.policy, Index: 1, Redealing: x.r.ID(), Wrong: 2, WrongMachine: "custodian-2", AsDealer: true,
+				Dealing: digest, Reason: "what was found before the stop", FoundAt: start})
+			require.NoError(t, err)
+			require.NoError(t, m.Kept.PutFault(kept.Fault{Dealer: 2, Dealing: digest, Record: stale}))
+			x.clock.Step(time.Hour)
+			m = x.member()
+			m.Threshold = 3
+			if first {
+				_, err := m.Resume()
+				require.NoError(t, err)
+				require.Empty(t, x.log)
+				pending, err := m.Kept.Faults()
+				require.NoError(t, err)
+				require.Empty(t, pending)
+			}
+			out, err := m.Dealt(good)
+			require.NoError(t, err)
+			require.ErrorContains(t, out.Fault, "a sharing of threshold 3 takes 2")
+			faults := x.faults()
+			require.Len(t, faults, 1)
+			require.Equal(t, out.Fault.Error(), faults[0].Reason)
+			require.Equal(t, start.Add(time.Hour), faults[0].FoundAt)
+			pending, err := m.Kept.Faults()
+			require.NoError(t, err)
+			require.Empty(t, pending)
+		})
+	}
+}
+
+// Nothing that shows a fault is kept without what was found of it: a
+// machine that cannot keep that keeps nothing of the dealing, accuses
+// nobody, and puts nothing on the log; the dealing is checked anew when it
+// comes again (finding A2-5).
+func TestMember_KeepsNothingOfADealingBeforeWhatWasFound(t *testing.T) {
+	for name, c := range map[string]struct {
+		spoil     func(gens []statement.GenerationDealing, _ func(int, keyshare.Dealing) escrow.SubShareContext)
+		threshold int
+	}{
+		"a dealing that shows its dealer wrong by itself": {nil, 3},
+		"a dealing whose sub-share does not open": {func(gens []statement.GenerationDealing, _ func(int, keyshare.Dealing) escrow.SubShareContext) {
+			gens[1].SubShares[0].Ciphertext = bytes.Clone(gens[1].SubShares[1].Ciphertext)
+		}, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			x := newRig(t)
+			m := x.member()
+			offer, key := x.offerOf(m, 2)
+			dealing := x.deals(2, offer, key, c.spoil)
+			// As many faults kept of the dealer as it may have dealings kept
+			// as refused, of dealings that are not kept.
+			for n := range kept.Refused.Most(len(x.r.To)) {
+				digest := statement.Digest(fmt.Appendf(nil, "a dealing %d", n))
+				record, err := json.Marshal(FaultPayload{Dealing: digest, Reason: "found before"})
+				require.NoError(t, err)
+				require.NoError(t, m.Kept.PutFault(kept.Fault{Dealer: 2, Dealing: digest, Record: record}))
+			}
+			m.Threshold = c.threshold
+			_, err := m.Dealt(dealing)
+			require.ErrorIs(t, err, kept.ErrMost)
+			require.Empty(t, x.kept(m, kept.Refused))
+			require.Empty(t, x.kept(m, kept.Accusation))
+			require.Empty(t, x.log)
+			_, err = m.Kept.Offered(2, escrow.KeyTag(key))
+			require.NoError(t, err, "no key is given up")
+		})
+	}
 }
 
 // A dealing that shows its dealer wrong by itself: it is kept as what shows

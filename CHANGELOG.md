@@ -2738,6 +2738,27 @@ given release can still open.
 
 ### Fixed
 
+- **A fault the log did not take is put there at the next turn**
+  (`internal/vault/redeal/replace`, `internal/vault/redeal/kept`). A
+  member that found a dealing showing its dealer wrong kept the dealing
+  as refused and then put the fault on its log; one that accused kept
+  the dealing, then the accusation, then the record, and then destroyed
+  the key it gave up. When the log did not take the record, or a stop
+  fell between, the dealing stayed kept, and a dealing kept as refused
+  is not fetched again: the fault was never on the log; a stop before
+  the accusation was kept left it never kept nor sent, and the key never
+  destroyed. Now what the member found is kept first — the record, and
+  the accusation when it makes one —, then the dealing, then the rest,
+  and it is taken off once all of it is done. The next turn, or the
+  dealing that comes again, finishes what was left: the fault as it was
+  found, when it was found, once. What was found of a dealing not kept
+  yet is taken off, and the dealing is checked anew when it comes. And
+  a fault is on the log as the record of that finding: a verdict on
+  another member's accusation of the same dealing, naming that member
+  wrong, no longer stands in the place of the member's own record, which
+  names the dealer. Finding A2-5 of the pre-release reading (A3-9 the
+  same).
+
 - **The shares a sentinel deals, and the copies of a private key a KEM is
   given, are cleared once used** (`internal/genome/escrow`). The shares
   of a key that `SealSharesTo` splits stayed in memory after each was in

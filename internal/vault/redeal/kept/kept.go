@@ -79,6 +79,9 @@ const (
 	// GoneSchema the record it leaves when it is destroyed.
 	ShareSchema = "vault-genome/kept-share/v1"
 	GoneSchema  = "vault-genome/destroyed-kept-share/v1"
+	// FaultSchema names the file of a fault this machine found of a
+	// dealing, kept until all that follows it is done (Fault).
+	FaultSchema = "vault-genome/pending-fault/v1"
 )
 
 // Why an offered key was destroyed.
@@ -112,6 +115,7 @@ var (
 	ownRE    = regexp.MustCompile(`^own-([0-9a-f]{64})\.json$`)
 	shareRE  = regexp.MustCompile(`^share-([0-9]{20})-([0-9a-f]{16})\.json$`)
 	goneRE   = regexp.MustCompile(`^share-([0-9]{20})-([0-9a-f]{16})\.destroyed\.json$`)
+	faultRE  = regexp.MustCompile(`^fault-([0-9]{3})-([0-9a-f]{64})\.json$`)
 	whyKnown = map[string]bool{WhyJoined: true, WhyGivenUp: true, WhyOver: true}
 )
 
@@ -877,6 +881,152 @@ func (k *Redealing) said(kind Kind) ([]Statement, error) {
 	// A directory is read in the order of its names, and a statement's
 	// name is its kind, its maker's place and its digest.
 	return out, nil
+}
+
+// Fault is what this machine found of a dealing of the machine in a place,
+// kept before anything else of it and until all that follows it is done
+// (finding A2-5): the record by which the fault is on its log, and the
+// accusation it makes, when it makes one. The dealing is kept as refused
+// after it; then the accusation is kept, the record goes on the log and
+// the key the accusation gives up is destroyed. A restart, or a log that
+// does not take the record, leaves it here, and the machine finishes at its
+// next turn: nothing that shows a fault is kept without what was found.
+type Fault struct {
+	Dealer  uint32
+	Dealing string
+	// Record is the payload of the record, and Accusation the accusation:
+	// none when the dealing shows its dealer wrong by itself.
+	Record     []byte
+	Accusation []byte
+}
+
+// fault is the file of a Fault.
+type fault struct {
+	Schema     string `json:"schema"`
+	Redealing  string `json:"redealing"`
+	Dealer     uint32 `json:"dealer"`
+	Dealing    string `json:"dealing"`
+	Record     []byte `json:"record"`
+	Accusation []byte `json:"accusation,omitempty"`
+}
+
+func faultFile(dealer uint32, dealing string) string {
+	return fmt.Sprintf("fault-%03d-%s.json", dealer, dealing)
+}
+
+// maxFaultBytes is the most bytes the file of a Fault is read with: a
+// record and an accusation of a statement's worth each, in base64, with
+// what names them.
+const maxFaultBytes = 3*statement.MaxBytes + maxSmallBytes
+
+// checkFault holds a fault to what the store keeps of one.
+func checkFault(f Fault) error {
+	if err := checkPlace("a fault of the machine", f.Dealer); err != nil {
+		return err
+	}
+	switch {
+	case !idRE.MatchString(f.Dealing):
+		return fmt.Errorf("kept: %q names no dealing", f.Dealing)
+	case len(f.Record) == 0 || len(f.Record) > statement.MaxBytes:
+		return fmt.Errorf("kept: the record of a fault of %d bytes; one is 1 to %d", len(f.Record), statement.MaxBytes)
+	case len(f.Accusation) > Accusation.Limit():
+		return fmt.Errorf("kept: an accusation of %d bytes; one is at most %d", len(f.Accusation), Accusation.Limit())
+	}
+	return nil
+}
+
+// PutFault keeps what this machine found of a dealing, before anything
+// else of it. It takes the place of what is kept of the same dealing: that
+// is what a restart left before the dealing was kept — nothing of it left
+// the machine, and what is found now is what follows. Of one dealer no
+// more are kept than it may have dealings kept as refused (Kind.Most):
+// ErrMost past that.
+func (k *Redealing) PutFault(f Fault) error {
+	if err := checkFault(f); err != nil {
+		return err
+	}
+	body, err := json.MarshalIndent(fault{Schema: FaultSchema, Redealing: k.id, Dealer: f.Dealer, Dealing: f.Dealing, Record: f.Record, Accusation: f.Accusation}, "", "  ")
+	if err != nil {
+		return fmt.Errorf("kept: %w", err)
+	}
+	k.s.mu.Lock()
+	defer k.s.mu.Unlock()
+	name := faultFile(f.Dealer, f.Dealing)
+	_, err = os.Lstat(filepath.Join(k.dir, name))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		entries, err := os.ReadDir(k.dir)
+		if err != nil {
+			return fmt.Errorf("kept: %w", err)
+		}
+		n := 0
+		for _, e := range entries {
+			if m := faultRE.FindStringSubmatch(e.Name()); m != nil && m[1] == fmt.Sprintf("%03d", f.Dealer) {
+				n++
+			}
+		}
+		if most := Refused.Most(len(k.r.To)); n >= most {
+			return fmt.Errorf("%w: %d faults kept of the dealings of the machine in place %d", ErrMost, n, f.Dealer)
+		}
+	case err != nil:
+		return fmt.Errorf("kept: %w", err)
+	}
+	if err := sharekeys.WriteFile(k.dir, name, append(body, '\n'), false); err != nil {
+		return fmt.Errorf("kept: %w", err)
+	}
+	return nil
+}
+
+// Faults returns the faults kept, in the order of their dealers' places
+// and then of the dealings' digests. A file that is not what its name says
+// is an error.
+func (k *Redealing) Faults() ([]Fault, error) {
+	k.s.mu.Lock()
+	defer k.s.mu.Unlock()
+	entries, err := os.ReadDir(k.dir)
+	if err != nil {
+		return nil, fmt.Errorf("kept: %w", err)
+	}
+	var out []Fault
+	for _, e := range entries {
+		m := faultRE.FindStringSubmatch(e.Name())
+		if m == nil {
+			continue
+		}
+		raw, err := readBounded(filepath.Join(k.dir, e.Name()), maxFaultBytes)
+		if err != nil {
+			return nil, fmt.Errorf("kept: %w", err)
+		}
+		var f fault
+		if err := strict(raw, &f); err != nil {
+			return nil, fmt.Errorf("kept: %s: %w", e.Name(), err)
+		}
+		dealer, _ := strconv.ParseUint(m[1], 10, 32)
+		have := Fault{Dealer: f.Dealer, Dealing: f.Dealing, Record: f.Record, Accusation: f.Accusation}
+		if f.Schema != FaultSchema || f.Redealing != k.id || uint64(f.Dealer) != dealer || f.Dealing != m[2] || checkFault(have) != nil {
+			return nil, fmt.Errorf("kept: %s is not the fault its name says", e.Name())
+		}
+		out = append(out, have)
+	}
+	return out, nil
+}
+
+// DropFault takes off what is kept of a dealing's fault: all that follows
+// it is done, or nothing else of it was kept. One that is not kept is not
+// an error.
+func (k *Redealing) DropFault(dealer uint32, dealing string) error {
+	if err := checkPlace("a fault of the machine", dealer); err != nil {
+		return err
+	}
+	if !idRE.MatchString(dealing) {
+		return fmt.Errorf("kept: %q names no dealing", dealing)
+	}
+	k.s.mu.Lock()
+	defer k.s.mu.Unlock()
+	if err := sharekeys.Wipe(filepath.Join(k.dir, faultFile(dealer, dealing))); err != nil {
+		return fmt.Errorf("kept: %w", err)
+	}
+	return nil
 }
 
 // own is the file of the sub-shares a dealer dealt itself in one dealing.
