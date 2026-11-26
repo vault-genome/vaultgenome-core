@@ -422,6 +422,41 @@ func TestFailoverCmd_ACustodiansHostRefusals(t *testing.T) {
 	require.ErrorContains(t, start(), "another signing key")
 }
 
+// A custodian holds no copy of its escrow key's private half besides its
+// store: the store opens the key from its file when a share needs it, and
+// the copy LoadMaterials opened — the proof that the key opens on this
+// TEE — is cleared once the custodian's keys are open. So when the store
+// destroys the key, nothing of it is left in the process; the host keeps
+// the key's public half, which the policy names it by (finding A9-6).
+func TestCustodianKeys_HoldNoCopyOfTheEscrowKey(t *testing.T) {
+	f := newFailoverFixture(t)
+	policyPath := f.custodyPolicyWith(t, "failover-custody-mine.json", f.mine(t, 2))
+	f.asCustodianHost(t)
+	clock := shared_time.NewSystemClock()
+	pol := f.readPolicy(t, policyPath)
+	mat, err := LoadMaterials(f.cfg, clock)
+	require.NoError(t, err)
+	defer func() { mat.Store.Zeroize(); _ = mat.Close() }()
+	opened := mat.Escrow
+	require.NotNil(t, opened, "the key is opened at start: it opens on this TEE")
+	public := mat.EscrowPublic
+
+	keys, err := openCustodianKeys(f.cfg, mat, pol)
+	require.NoError(t, err)
+	require.True(t, mat.Escrow == nil, "a copy of the escrow key's private half beside the store")
+	require.True(t, bytes.Count(opened.Bytes(), []byte{0}) == len(opened.Bytes()), "the copy opened at start is not cleared")
+	require.True(t, mat.EscrowPublic.Equal(public))
+
+	standing := keys.Keys.Standing()
+	require.True(t, standing.Public.Equal(public))
+	priv, err := keys.Keys.Private(standing.Tag)
+	require.NoError(t, err, "the store opens the key while it holds it")
+	priv.Clear()
+	require.NoError(t, keys.Keys.Destroy(standing.Tag, clock.Now()))
+	_, err = keys.Keys.Private(standing.Tag)
+	require.ErrorIs(t, err, sharekeys.ErrDestroyed)
+}
+
 // What `sagvd failover` meets only on a host that is failing: a sealer
 // that cannot be built, an audit log that does not open when the keeper
 // reads it back, a listener that stops under the custodian.

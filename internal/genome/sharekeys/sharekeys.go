@@ -21,10 +21,16 @@
 // the configuration names it, and when it is destroyed that record takes
 // the file's place.
 //
-// Destruction is of a file: its bytes are overwritten and it is removed.
-// A copy of the disk taken before still holds it, and that copy opens on
-// the same chip at the same measurement; the directory is to be kept on
-// storage that is neither snapshotted nor backed up.
+// Destruction is of a file. The record of the destruction is written
+// first; then the file is moved out of its name, and only once that is on
+// the disk — and the record with it — are its bytes overwritten and the
+// file removed (Wipe). A machine that stops on the way leaves the file
+// whole under its name, or under the name it was moved to, and never
+// anything else under a name a store reads; the next open finishes it
+// (FinishWipes). A copy of the disk taken before still holds the file,
+// and that copy opens on the same chip at the same measurement; the
+// directory is to be kept on storage that is neither snapshotted nor
+// backed up.
 package sharekeys
 
 import (
@@ -207,12 +213,17 @@ func Open(dir string, sealing Sealing, standing string) (*Store, error) {
 				return nil, err
 			}
 			// The record is written before the key's file is removed: a
-			// file still there is a destruction to finish.
+			// file still there, under its name or moved out of it, is a
+			// destruction to finish.
 			if err := wipe(filepath.Join(dir, keyFile(k.Seq))); err != nil {
 				return nil, fmt.Errorf("sharekeys: finish the destruction of key %d: %w", k.Seq, err)
 			}
 			bySeq[k.Seq] = k
 		}
+	}
+	// And any other file moved out of its name to be destroyed.
+	if err := FinishWipes(dir); err != nil {
+		return nil, fmt.Errorf("sharekeys: %w", err)
 	}
 	for _, e := range entries {
 		name := e.Name()
@@ -251,20 +262,27 @@ func Open(dir string, sealing Sealing, standing string) (*Store, error) {
 }
 
 // readStanding reads key 0: the standing escrow key's file, or the record
-// that took its place. A destruction begun and not finished is finished.
+// that took its place. A destruction begun and not finished is finished:
+// the one whose record is beside the file, and a file moved out of the
+// standing key's name to be destroyed.
 func (s *Store) readStanding() (Key, error) {
 	pending := s.standing + ".destroyed"
-	if raw, err := readBounded(pending); err == nil {
+	raw, err := readBounded(pending)
+	switch {
+	case err == nil:
 		if _, _, err := ParseDestroyed(raw); err != nil {
 			return Key{}, fmt.Errorf("sharekeys: %s: %w", pending, err)
 		}
-		if err := s.replaceStanding(pending); err != nil {
-			return Key{}, fmt.Errorf("sharekeys: finish the destruction of the standing key: %w", err)
-		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
+		err = s.replaceStanding(pending)
+	case errors.Is(err, fs.ErrNotExist):
+		err = finishMoved(s.standing)
+	default:
 		return Key{}, fmt.Errorf("sharekeys: %w", err)
 	}
-	raw, err := readBounded(s.standing)
+	if err != nil {
+		return Key{}, fmt.Errorf("sharekeys: finish the destruction of the standing key: %w", err)
+	}
+	raw, err = readBounded(s.standing)
 	if err != nil {
 		return Key{}, fmt.Errorf("sharekeys: the standing escrow key: %w", err)
 	}
@@ -285,10 +303,14 @@ func (s *Store) readStanding() (Key, error) {
 	return Key{Tag: escrow.KeyTag(pub), Public: pub}, nil
 }
 
-// replaceStanding overwrites the standing key's file and puts the record
-// at pending in its place.
+// replaceStanding destroys the standing key's file and puts the record at
+// pending in its place: the file is wiped first — moved out of its name,
+// and overwritten and removed there —, then the record is renamed into its
+// place. Renamed over the file, the record would unlink the key's bytes
+// without a byte of them overwritten. A start in between finds the record
+// beside a name that holds nothing, and finishes.
 func (s *Store) replaceStanding(pending string) error {
-	err := overwrite(s.standing)
+	err := wipe(s.standing)
 	if err == nil {
 		err = os.Rename(pending, s.standing)
 	}
@@ -459,8 +481,9 @@ func (s *Store) Private(tag string) (*escrow.PrivateKey, error) {
 }
 
 // Destroy destroys the private half of the key a tag names: the record
-// of its public half is written first, then the key's file is
-// overwritten and removed. Destroying a key already destroyed changes
+// of its public half is written first, then the key's file is wiped —
+// moved out of its name, and overwritten and removed only once that, and
+// the record, are on the disk. Destroying a key already destroyed changes
 // nothing. The standing key's record takes the place of its file.
 func (s *Store) Destroy(tag string, at time.Time) error {
 	s.mu.Lock()
@@ -654,9 +677,128 @@ func WriteFile(dir, name string, data []byte, exclusive bool) error {
 	return writeFile(dir, name, data, exclusive)
 }
 
-// Wipe overwrites the file at path and removes it; a file that is not
-// there is not an error.
+// Wipe destroys the file at path as the store destroys its own (wipe); a
+// file that is not there is not an error. A store that wipes with it calls
+// FinishWipes on its directory when it opens.
 func Wipe(path string) error { return wipe(path) }
+
+// FinishWipes finishes every destruction in dir that stopped after its
+// file was moved out of its name (wipe): the file is overwritten and
+// removed, whatever it holds — it is on its way out, and no store reads
+// it.
+func FinishWipes(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if m := movedRE.FindStringSubmatch(e.Name()); m != nil {
+			if err := destroy(filepath.Join(dir, e.Name())); err != nil {
+				return fmt.Errorf("finish the destruction of %s: %w", m[1], err)
+			}
+		}
+	}
+	return nil
+}
+
+// movedSuffix ends the name a file has while it is destroyed: hidden,
+// beside the file, and matched by none of the names a store reads.
+const movedSuffix = ".wipe"
+
+var movedRE = regexp.MustCompile(`^\.(.+)\.wipe$`)
+
+func moved(path string) string {
+	dir, name := filepath.Split(path)
+	return filepath.Join(dir, "."+name+movedSuffix)
+}
+
+// wipeStep, when a test sets it, is called after each step of a
+// destruction with the file the step was of and the step: "moved",
+// "overwritten", "removed". An error it returns stops the destruction
+// there, as a machine that stops would: what is on the disk then is what
+// a restart meets.
+var wipeStep func(path, step string) error
+
+func stepped(path, step string) error {
+	if wipeStep == nil {
+		return nil
+	}
+	return wipeStep(path, step)
+}
+
+// wipe destroys the file at path. The file is moved out of its name
+// first, and the directory synced; only then are its bytes overwritten and
+// the file removed. So a file a store reads is never overwritten under its
+// name: a machine that stops on the way leaves it whole there, or out of
+// every name a store reads, and the next open finishes it (FinishWipes).
+// And nothing is overwritten before what was written before it — the
+// record of the destruction, in the same directory — is on the disk: when
+// the directory cannot be synced, the destruction stops with the file
+// whole under the name it was moved to. A file that is not there is not an
+// error — the destruction it belongs to got further than this — once its
+// directory is synced: what wipe says is done is on the disk.
+func wipe(path string) error {
+	// A destruction of a file of this name that stopped after the move is
+	// finished first: a file moved onto it would unlink it with none of its
+	// bytes overwritten.
+	if err := finishMoved(path); err != nil {
+		return err
+	}
+	info, err := os.Lstat(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return syncDir(filepath.Dir(path))
+	case err != nil:
+		return err
+	case !info.Mode().IsRegular():
+		return fmt.Errorf("%s is not a regular file", filepath.Base(path))
+	}
+	aside := moved(path)
+	if err := os.Rename(path, aside); err != nil {
+		return err
+	}
+	if err := syncDir(filepath.Dir(path)); err != nil {
+		return err
+	}
+	if err := stepped(path, "moved"); err != nil {
+		return err
+	}
+	return destroy(aside)
+}
+
+// finishMoved finishes the destruction of the file moved out of path's
+// name, when there is one.
+func finishMoved(path string) error {
+	aside := moved(path)
+	switch _, err := os.Lstat(aside); {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return err
+	}
+	return destroy(aside)
+}
+
+// destroy overwrites the file at path, removes it, and syncs its
+// directory.
+func destroy(path string) error {
+	err := overwrite(path)
+	if err == nil {
+		err = stepped(path, "overwritten")
+	}
+	if err == nil {
+		if err = os.Remove(path); errors.Is(err, fs.ErrNotExist) {
+			err = nil
+		}
+	}
+	if err == nil {
+		err = stepped(path, "removed")
+	}
+	if err == nil {
+		err = syncDir(filepath.Dir(path))
+	}
+	return err
+}
 
 // overwrite replaces the bytes of the file at path with zeros, in place,
 // and syncs it. A file that is not there is not an error: the
@@ -682,20 +824,6 @@ func overwrite(path string) error {
 	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
-	}
-	return err
-}
-
-// wipe overwrites the file at path and removes it.
-func wipe(path string) error {
-	err := overwrite(path)
-	if err == nil {
-		if err = os.Remove(path); errors.Is(err, fs.ErrNotExist) {
-			err = nil
-		}
-	}
-	if err == nil {
-		err = syncDir(filepath.Dir(path))
 	}
 	return err
 }

@@ -367,10 +367,25 @@ func TestOffer_ADestructionInterruptedIsFinished(t *testing.T) {
 	sealed, err := os.ReadFile(live)
 	require.NoError(t, err)
 	require.NoError(t, k.Spend(2, tag, WhyJoined, at))
-	// The record is written, and the file is still there.
+	// The record is written, and the file is still there: the key opens
+	// nothing and is no live offer — a record written is a destruction, as
+	// in sharekeys (finding A1-4) —; spending it again finishes the wipe,
+	// and its record says what it said.
 	require.NoError(t, os.WriteFile(live, sealed, 0o600))
 	_, err = k.Offered(2, tag)
-	require.NoError(t, err, "as an interrupted destruction leaves it")
+	require.ErrorIs(t, err, ErrSpent)
+	offers, err := k.LiveOffers()
+	require.NoError(t, err)
+	require.Empty(t, offers)
+	record, err := os.ReadFile(filepath.Join(k.dir, spentFile(2, tag)))
+	require.NoError(t, err)
+	require.NoError(t, k.Spend(2, tag, WhyOver, at.Add(time.Hour)))
+	require.NoFileExists(t, live)
+	again, err := os.ReadFile(filepath.Join(k.dir, spentFile(2, tag)))
+	require.NoError(t, err)
+	require.Equal(t, string(record), string(again))
+	// Put back once more: opening the re-dealing again finishes the wipe.
+	require.NoError(t, os.WriteFile(live, sealed, 0o600))
 	k = h.of(replaces(1))
 	_, err = k.Offered(2, tag)
 	require.ErrorIs(t, err, ErrSpent)
@@ -855,6 +870,24 @@ func TestShare_IsKeptCheckedAndDestroyedOnce(t *testing.T) {
 	held, err = k.Shares()
 	require.NoError(t, err)
 	require.Equal(t, []Held{{KeyID: g4.kid, Sharing: g4.old.ID(), Index: 2, DestroyedAt: at}, {KeyID: g5.kid, Sharing: g5.old.ID(), Index: 2}}, held)
+
+	// The record is written, and the file is still there: the share opens
+	// nothing — a record written is a destruction, as in sharekeys (finding
+	// A1-4) —, it is listed once, as destroyed, and destroying it again
+	// finishes the wipe and leaves its record as it was.
+	require.NoError(t, os.WriteFile(filepath.Join(k.dir, name4+".json"), body4, 0o600))
+	_, _, err = k.Share(g4.kid)
+	require.ErrorIs(t, err, ErrShareDestroyed)
+	held, err = k.Shares()
+	require.NoError(t, err)
+	require.Equal(t, []Held{{KeyID: g4.kid, Sharing: g4.old.ID(), Index: 2, DestroyedAt: at}, {KeyID: g5.kid, Sharing: g5.old.ID(), Index: 2}}, held)
+	record, err := os.ReadFile(filepath.Join(k.dir, name4+".destroyed.json"))
+	require.NoError(t, err)
+	require.NoError(t, k.DestroyShare(g4.kid, at.Add(2*time.Hour)))
+	require.NoFileExists(t, filepath.Join(k.dir, name4+".json"))
+	again, err := os.ReadFile(filepath.Join(k.dir, name4+".destroyed.json"))
+	require.NoError(t, err)
+	require.Equal(t, string(record), string(again))
 
 	// A destruction that a restart interrupted is finished: the record is
 	// written, and the file is still there.

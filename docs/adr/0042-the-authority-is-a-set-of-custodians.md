@@ -2347,7 +2347,13 @@ Where it does not rest on a standard, said plainly:
   generation, once every custodian that stays has destroyed that key;
   each says so on its log (`KEY_SHARE_DESTROYED` with `replaced`).
 - **Destruction is of a file.** A custodian destroys a key by overwriting
-  and removing the file that holds it, sealed to its chip. A copy of the
+  and removing the file that holds it, sealed to its chip: the record of
+  the key's public half is written first, then the file is moved out of
+  its name, and nothing of it is overwritten before that move — and the
+  record with it — is on the disk. A machine stopped on the way finds the
+  file whole under its name or under the one it was moved to, never half
+  destroyed where a key is read, and finishes the destruction when it
+  next starts; from its record on, the key opens nothing. A copy of the
   disk taken before — a snapshot, a backup — still holds that file, and
   it opens on the same chip at the same measurement. The directory of a
   custodian's keys is kept on storage that is neither snapshotted nor

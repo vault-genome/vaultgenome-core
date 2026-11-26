@@ -2738,6 +2738,32 @@ given release can still open.
 
 ### Fixed
 
+- **A destruction that stops on the way is finished at the next start, and
+  is a destruction from its record on** (`internal/genome/sharekeys`,
+  `internal/vault/redeal/kept`, `cmd/sagvd`). A destroyed secret's file was
+  overwritten with zeros under its own name and then removed. A machine
+  that stopped in between left zeros where a key's offer had been, and the
+  re-dealing it was in did not open at any start after: the store read the
+  file to tell it from the dealer's next key. The sub-shares a dealer
+  dealt itself were left as zeros the same way. And when the directory
+  could not be synced, the bytes of a key were overwritten before the
+  record of its destruction was known to be on the disk — a crash could
+  keep the zeros and lose the record. Now a destruction moves the file out
+  of its name first; only when that is on the disk — and the record with
+  it, in the same directory — is the file overwritten and removed, under
+  the name it was moved to. A file a store reads is never half destroyed,
+  and the next start finishes every destruction it finds moved. The
+  standing key is wiped before its record takes its place, so its bytes
+  are overwritten and not only unlinked. In the store of re-dealings a
+  record written is a destruction: the key or share it names opens nothing
+  and is listed once, as destroyed, whatever is left of its file; a second
+  destruction finishes the wipe and leaves the record as it was. And a
+  custodian's `sagvd failover` no longer holds a copy of its escrow key's
+  private half besides its store: the copy opened at start is cleared once
+  the custodian's keys are open, so nothing of the key is left in the
+  process after the store destroys it. Findings A9-6 and A2-6 of the
+  pre-release reading.
+
 - **A custodian says nothing to a destination its policy does not release
   to** (`internal/vault/kms`). A custodian held the generation a
   destination named to its checks, and on a finding signed its refusal —

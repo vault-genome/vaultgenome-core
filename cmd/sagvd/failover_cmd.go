@@ -140,9 +140,11 @@ func runFailoverCmd(ctx context.Context, args []string) (int, error) {
 	}
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	clock := shared_time.NewSystemClock()
-	// The authority's keys, the escrow key unsealed among them: held for
-	// the whole watch, so a key that will not open is known before a
-	// trigger, not at it.
+	// The authority's keys, the escrow key unsealed among them, so a key
+	// that will not open is known before a trigger, not at it. One release
+	// authority holds it for the whole watch; a custodian's store holds it
+	// from when the custodian's keys are open, and the copy opened here is
+	// cleared then (openCustodianKeys).
 	mat, err := LoadMaterials(cfg, clock)
 	if err != nil {
 		return failoverExitFailed, err

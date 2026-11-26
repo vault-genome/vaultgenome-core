@@ -523,17 +523,22 @@ func TestKeeper_FailuresLeaveNothingHalfDone(t *testing.T) {
 	}
 	entries, err := os.ReadDir(dir)
 	must(t, err)
-	var files []string
 	for _, e := range entries {
 		if strings.HasPrefix(e.Name(), "key-") && strings.HasSuffix(e.Name(), ".json") && !strings.Contains(e.Name(), "destroyed") {
-			files = append(files, filepath.Join(dir, e.Name()))
 			must(t, os.Chmod(filepath.Join(dir, e.Name()), 0o400))
 		}
 	}
 	k.nextAsk = time.Time{} // the standby may be asked in this pass
 	err = k.Tend(context.Background())
-	for _, f := range files {
-		must(t, os.Chmod(f, 0o600))
+	// Every file writable again: a key's file that could not be overwritten
+	// was moved out of its name before (finding A9-6), and is chmodded where
+	// it is.
+	entries, rerr := os.ReadDir(dir)
+	must(t, rerr)
+	for _, e := range entries {
+		if e.Type().IsRegular() {
+			must(t, os.Chmod(filepath.Join(dir, e.Name()), 0o600))
+		}
 	}
 	wantErr(t, "a key that cannot be destroyed", err, "destroy key")
 	if key, _ := store.Lookup(due.Tag); key.Held() {

@@ -581,11 +581,15 @@ func TestStoreSaysWhatItCouldNotWrite(t *testing.T) {
 	// The key's file read-only: the record is written, and the key is
 	// destroyed from then on — it gives nothing, as a restart finds it and
 	// as the custodian's log has it (finding A1-4) —; the file is not
-	// overwritten, and that is said. A restart finishes the destruction, and
-	// refuses for as long as the file cannot be destroyed.
+	// overwritten, and that is said. It was moved out of its name before
+	// (finding A9-6): the store reads nothing there. A restart finishes the
+	// destruction, and refuses for as long as the file cannot be destroyed.
 	keyPath := filepath.Join(h.dir, "key-000001.json")
 	must(t, os.Chmod(keyPath, 0o400))
 	refused(t, s.Destroy(k1.Tag, at), "destroy key 1: its record is written and the key gives nothing")
+	if _, err := os.Lstat(keyPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("key 1's file, not overwritten, under its name: %v", err)
+	}
 	if _, err := s.Private(k1.Tag); !errors.Is(err, ErrDestroyed) {
 		t.Fatalf("key 1, its record written and its file not gone: %v", err)
 	}
@@ -594,7 +598,7 @@ func TestStoreSaysWhatItCouldNotWrite(t *testing.T) {
 	}
 	_, err = Open(h.dir, h.sealing, h.standing)
 	refused(t, err, "finish the destruction of key 1")
-	must(t, os.Chmod(keyPath, 0o600))
+	must(t, os.Chmod(moved(keyPath), 0o600))
 	again := h.open()
 	if _, err := again.Private(k1.Tag); !errors.Is(err, ErrDestroyed) {
 		t.Fatalf("after the file could be destroyed: %v", err)
@@ -609,7 +613,7 @@ func TestStoreSaysWhatItCouldNotWrite(t *testing.T) {
 	}
 	_, err = Open(h.dir, h.sealing, h.standing)
 	refused(t, err, "finish the destruction of the standing key")
-	must(t, os.Chmod(h.standing, 0o600))
+	must(t, os.Chmod(moved(h.standing), 0o600))
 	if got := h.open().Standing(); got.Held() {
 		t.Fatal("the standing key is held after its destruction was finished")
 	}
@@ -696,11 +700,15 @@ func TestStoreFilesInTheWay(t *testing.T) {
 	refused(t, err, "not a regular file")
 	must(t, os.Remove(filepath.Join(h.dir, "key-000001.destroyed.json")))
 
-	// A record, and a directory where the key's file was.
+	// A record, and a directory where the key's file was: it stays where it
+	// is — what is no file is not moved to be destroyed.
 	must(t, s.Destroy(k1.Tag, at))
 	must(t, os.Mkdir(filepath.Join(h.dir, "key-000001.json"), 0o700))
 	_, err = Open(h.dir, h.sealing, h.standing)
-	refused(t, err, "finish the destruction of key 1")
+	refused(t, err, "finish the destruction of key 1: key-000001.json is not a regular file")
+	if info, err := os.Lstat(filepath.Join(h.dir, "key-000001.json")); err != nil || !info.IsDir() {
+		t.Fatalf("what is in a key's place and is no file was moved: %v", err)
+	}
 
 	// The helpers by themselves.
 	if err := overwrite(filepath.Join(h.standing, "under-a-file")); err == nil {

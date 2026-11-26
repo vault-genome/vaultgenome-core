@@ -1079,7 +1079,10 @@ Six things about a custodian's keys are the operator's to decide:
   destroyed key is overwritten and removed. A copy of the disk taken
   before still holds it, and it opens on the same chip at the same
   measurement. A custodian is not restored from a backup: one that is
-  lost is replaced.
+  lost is replaced. A key on its way out is moved to a hidden name beside
+  its file (`.<name>.wipe`) before it is overwritten; a custodian stopped
+  in the middle finishes it when it next starts. Leave such a file where
+  it is.
 - **Set a quarantine if what was sealed before an intrusion must stay
   recoverable after it.** With `--quarantine 0s` a custodian keeps what
   opens the newest `--retain-generations` generations and nothing older,

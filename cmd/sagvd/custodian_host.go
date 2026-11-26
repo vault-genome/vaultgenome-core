@@ -429,6 +429,13 @@ func (h *custodianHost) tendingNow() *tending {
 // the policy — key_escrow_path — as its first key, and what verifies the
 // reports of the custodians' chips, from this authority's verifier
 // registry.
+//
+// From then on the store holds the escrow key: it opens the key from its
+// file when a share needs it, and destroys it when the policy no longer
+// has the custodian keep the shares dealt to it. The copy LoadMaterials
+// opened — what proved, before anything was watched, that the key opens on
+// this TEE — is cleared, so that no copy of the key outlives its
+// destruction in this process (finding A9-6); mat keeps its public half.
 func openCustodianKeys(cfg Config, mat *materials, pol failover.Policy) (failover.CustodianKeys, error) {
 	h := cfg.CrossCloud.Custody
 	if h.KeysDir == "" || h.ListenAddress == "" {
@@ -449,6 +456,10 @@ func openCustodianKeys(cfg Config, mat *materials, pol failover.Policy) (failove
 	verifiers, err := pol.CustodianVerifiers(anchors)
 	if err != nil {
 		return failover.CustodianKeys{}, fmt.Errorf("%w (a custodian verifies the reports on the other custodians' words: this authority's verifier registry needs an entry of each custodian's TEE kind)", err)
+	}
+	if mat.Escrow != nil {
+		mat.Escrow.Clear()
+		mat.Escrow = nil
 	}
 	return failover.CustodianKeys{Keys: store, Verifiers: verifiers}, nil
 }
