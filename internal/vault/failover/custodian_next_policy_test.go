@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -58,25 +59,47 @@ func TestCustodians_UnderTheNextPolicyReleaseWhatWasDealtUnderTheOneBefore(t *te
 	if res := <-results; res.Outcome != sentinel.OutcomeCompromised {
 		t.Fatalf("sentinel %+v", res)
 	}
-	// Each share stands beside its custodian's word, and the word is held
-	// to that custodian's chip. A chip's maker that does not answer has
-	// said nothing of the word: custodian one, asked then, has found
-	// nothing of the generation.
+	// Each share stands beside its custodian's word, and the word — read
+	// long after the sentinel took it — is held to that custodian's
+	// signature and to what its chip's report claims, and not to the chip's
+	// maker again (finding N9): custodian one, asked while the maker of
+	// custodian two's chip does not answer, vouches all the same. A
+	// verifier of custodian two's chip that reads no claims has not checked
+	// its word, and custodian one has found nothing of the generation.
 	tr := NewWatcher(q.pol, q.outbox, time.Now, nil).Observe()
 	if tr == nil {
 		t.Fatal("no trigger")
 	}
-	deaf, err := q.executorWith(1, func(c *Config) {
-		vs := CustodianVerifiers{}
-		for i, v := range c.Custodian.Verifiers {
-			vs[i] = v
-		}
-		vs[2] = unreachable{}
-		c.Custodian = &CustodianKeys{Keys: c.Custodian.Keys, Verifiers: vs}
-	})
-	must(t, err)
-	if _, err := deaf.vouchKey(context.Background(), *tr, ids.KeyID(gen1.KeyID)); err == nil || !errors.Is(err, tee.ErrUnreachable) || finding(err) || !strings.Contains(err.Error(), "the word beside it could not be held to custodian 2's chip") {
-		t.Fatalf("a word whose chip's maker did not answer: %v (found: %v)", err, finding(err))
+	with := func(v func(tee.Verifier) tee.Verifier) *Executor {
+		t.Helper()
+		e, err := q.executorWith(1, func(c *Config) {
+			vs := CustodianVerifiers{}
+			for i, v := range c.Custodian.Verifiers {
+				vs[i] = v
+			}
+			vs[2] = v(vs[2])
+			c.Custodian = &CustodianKeys{Keys: c.Custodian.Keys, Verifiers: vs}
+		})
+		must(t, err)
+		return e
+	}
+	down := new(atomic.Bool)
+	down.Store(true)
+	silent := with(func(v tee.Verifier) tee.Verifier { return unanswering{Verifier: v, down: down} })
+	if v, err := silent.vouchKey(context.Background(), *tr, ids.KeyID(gen1.KeyID)); err != nil || len(v.shares) != 1 {
+		t.Fatalf("custodian one, while the maker of custodian two's chip does not answer: %+v, %v", v.shares, err)
+	}
+	// Nor is it held to the certificates of the moment it is read: the
+	// certificate of the chip's key past its validity, a TCB floor raised
+	// since — refused then, the word would have the standby step back from
+	// a generation the custodians hold.
+	moved := with(func(v tee.Verifier) tee.Verifier { return pastItsMoment{v} })
+	if v, err := moved.vouchKey(context.Background(), *tr, ids.KeyID(gen1.KeyID)); err != nil || len(v.shares) != 1 {
+		t.Fatalf("custodian one, once the certificates custodian two's word was checked against are gone: %+v, %v", v.shares, err)
+	}
+	blind := with(func(tee.Verifier) tee.Verifier { return unreachable{} })
+	if _, err := blind.vouchKey(context.Background(), *tr, ids.KeyID(gen1.KeyID)); err == nil || !errors.Is(err, tee.ErrUnreachable) || finding(err) || !strings.Contains(err.Error(), "the word beside it could not be held to custodian 2's chip") {
+		t.Fatalf("a word whose report no verifier here reads: %v (found: %v)", err, finding(err))
 	}
 	reports, errs := q.run(1, 3)
 	for i, err := range errs {
@@ -88,6 +111,18 @@ func TestCustodians_UnderTheNextPolicyReleaseWhatWasDealtUnderTheOneBefore(t *te
 		t.Fatalf("restored %q", got)
 	}
 }
+
+// pastItsMoment is the verifier of a chip once the moment its reports were
+// checked has passed: the certificate of the chip's key past its validity,
+// a TCB floor raised since. It refuses every report; what a report claims
+// it reads as the verifier under it does (tee.ClaimerOf).
+type pastItsMoment struct{ tee.Verifier }
+
+func (pastItsMoment) Verify(tee.Evidence, tee.Nonce) (tee.Measurement, error) {
+	return nil, errors.New("the certificate of the chip's key is past its validity")
+}
+
+func (p pastItsMoment) Unwrap() tee.Verifier { return p.Verifier }
 
 // The next policy names another machine in a custodian's place: what the
 // sentinel dealt under the policy before went, in that place, to a key

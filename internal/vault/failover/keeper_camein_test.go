@@ -40,7 +40,8 @@ func (q *quorum) stood(c *custodian, index uint32, r statement.Redealing) {
 	must(q.t, err)
 }
 
-// counting is a verifier that counts its checks.
+// counting is a verifier that counts its checks: of a report, and of what
+// a report claims (tee.Claimer).
 type counting struct {
 	tee.Verifier
 	n *atomic.Int64
@@ -49,6 +50,11 @@ type counting struct {
 func (c counting) Verify(evidence tee.Evidence, nonce tee.Nonce) (tee.Measurement, error) {
 	c.n.Add(1)
 	return c.Verifier.Verify(evidence, nonce)
+}
+
+func (c counting) Claimed(evidence tee.Evidence, nonce tee.Nonce) (tee.Measurement, error) {
+	c.n.Add(1)
+	return tee.ClaimerOf(c.Verifier).Claimed(evidence, nonce)
 }
 
 // The machine that came in is a custodian in the place it took. Its keeper

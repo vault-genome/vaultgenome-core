@@ -623,9 +623,9 @@ func TestKeeper_ACopyThatLostTheGenerationAFailoverWouldChooseKeepsItsKey(t *tes
 	}
 }
 
-// stepping is a verifier whose check takes time by a custodian's clock: a
-// chip's certificate fetched from its maker, say. checked is that clock
-// when its last check ended.
+// stepping is a verifier whose check takes time by a custodian's clock: of
+// a report — a chip's certificate fetched from its maker, say —, or of what
+// a report claims. checked is that clock when its last check ended.
 type stepping struct {
 	tee.Verifier
 	clock   *shared_time.FakeClock
@@ -637,6 +637,12 @@ func (s stepping) Verify(evidence tee.Evidence, nonce tee.Nonce) (tee.Measuremen
 	s.clock.Step(s.takes)
 	*s.checked = s.clock.Now().UTC()
 	return s.Verifier.Verify(evidence, nonce)
+}
+
+func (s stepping) Claimed(evidence tee.Evidence, nonce tee.Nonce) (tee.Measurement, error) {
+	s.clock.Step(s.takes)
+	*s.checked = s.clock.Now().UTC()
+	return tee.ClaimerOf(s.Verifier).Claimed(evidence, nonce)
 }
 
 // What a custodian records it dates when it records it: a share once it is

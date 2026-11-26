@@ -637,6 +637,34 @@ func verifyAttestation(v attestable, verifier tee.Verifier) (tee.Measurement, er
 	return m, nil
 }
 
+// claimedAttestation is what the record's report claims of its TEE — the
+// measurement it names, over the record —, read with nothing that turns on
+// the moment of the read (tee.Claimer): the report is not checked against
+// its chip maker's certificates again. A verifier that reads no claims has
+// not checked it (tee.ErrUnreachable).
+func claimedAttestation(v attestable, verifier tee.Verifier) (tee.Measurement, error) {
+	att := v.attestation()
+	if att == nil {
+		return nil, ErrUnattested
+	}
+	if verifier == nil {
+		return nil, errors.New("sentinel: no verifier for the record's attestation")
+	}
+	claimer := tee.ClaimerOf(verifier)
+	if claimer == nil {
+		return nil, fmt.Errorf("sentinel: what the record's %s report claims is read by no verifier here: %w", att.Kind, tee.ErrUnreachable)
+	}
+	nonce, err := attestationNonce(v)
+	if err != nil {
+		return nil, err
+	}
+	m, err := claimer.Claimed(att.Evidence, nonce)
+	if err != nil {
+		return nil, fmt.Errorf("sentinel: the record's %s report claims nothing of it: %w", att.Kind, err)
+	}
+	return m, nil
+}
+
 // AttestRecord, AttestHeartbeat and AttestCompromise attach the primary
 // TEE's report over the record; sign it afterwards, so the signature
 // covers the report.

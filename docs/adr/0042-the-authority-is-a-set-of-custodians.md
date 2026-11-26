@@ -163,8 +163,9 @@ published work this record names where it uses it.
    holds a dealing to the policy in force — a custodian that takes its
    share, one that vouches for a generation before it releases — holds
    the word beside each share to the custodian that policy names in that
-   place: its signing key, the report of its TEE at a measurement that
-   policy pins, the sentinel whose record it stands beside. The serial
+   place: its signing key, what the report of its TEE claims — a
+   measurement that policy pins (*What a later reader cannot check*) —,
+   the sentinel whose record it stands beside. The serial
    the word was given under may be the policy's or one before it; a word
    under the policy's own serial is under that policy, and none is taken
    under a later one. A policy that puts another machine in a custodian's
@@ -2191,18 +2192,23 @@ Where it does not rest on a standard, said plainly:
   verifies the signatures and the logs, and not the reports again. So
   does whoever holds a lineage to the policy — a custodian it is shown
   to, the standby a handshake carries it to, a sentinel that learns its
-  set, a machine that came in and is started again —, and so does the
+  set, a machine that came in and is started again —; so does the
   operator's next policy, which inherits what a re-dealing under the one
-  before made (decision 8): each statement is held to the policy it was
-  made under, to the machine the reader's policy names in its place, to
-  that machine's signature, which covers the report of its TEE, and to
-  what that report claims — the measurement it names, over that
-  statement, is one the reader's policy pins for the machine; on Azure
-  the vTPM's quote by the key the report names binds the statement —;
-  the report is not checked against its chip maker again. What a report claims holds as far as its maker's
+  before made (decision 8); and so does a custodian that holds the word
+  beside a share, which says whose key the share went to — in a failover
+  above all, which may come long after the sentinel took the word. Each
+  statement, and each word, is held to the policy it was made under, to
+  the machine the reader's policy names in its place, to that machine's
+  signature, which covers the report of its TEE, and to what that report
+  claims — the measurement it names, over that statement or word, is one
+  the reader's policy pins for the machine; on Azure the vTPM's quote by
+  the key the report names binds it —; the report is not checked against
+  its chip maker again, and one no verifier here reads claims of has not
+  been checked. What a report claims holds as far as its maker's
   signature does: a step of a lineage read so, or a re-dealing a next
   policy inherits, is made up by nobody who does not hold the signing
-  key of every member of its new set. An
+  key of every member of its new set, and a word by nobody who does not
+  hold its custodian's. An
   SEV-SNP report is held to the certificate of its chip's key in that
   certificate's validity at the moment of the check, to the TCB the
   verifier accepts at that moment, and, where the certificate is not at

@@ -317,6 +317,14 @@ type WordCheck struct {
 	// the primary's sentinel, and for whoever reads a word beside a share
 	// to find whose key it went to.
 	Restored *RestoredGeneration
+	// Later says that the word is read long after it was taken, beside a
+	// share already dealt (ADR 0042, "What a later reader cannot check"):
+	// its report is held to what it claims — the measurement it names, over
+	// the word, is one of Measurements (tee.Claimer) —, and not to its chip
+	// maker's certificates again. The sentinel that took the word checked
+	// it in full then, against the certificates of that moment, some of
+	// which live for hours.
+	Later bool
 	// Taken is the digest of a word this sentinel took before, as its own
 	// last heartbeat names it under the sentinel's signature (Holder,
 	// WordDigest); none for a word that comes from a custodian. A word that
@@ -377,7 +385,11 @@ func ParseWord(raw []byte, c WordCheck) (Word, escrow.PublicKey, error) {
 		return Word{}, escrow.PublicKey{}, fmt.Errorf("sentinel: the word's signature does not verify under custodian %d's key: %w", c.Index, err)
 	}
 	if c.Taken == "" || c.Taken != WordDigest(raw) {
-		m, err := verifyAttestation(w, c.Verifier)
+		verified := verifyAttestation
+		if c.Later {
+			verified = claimedAttestation
+		}
+		m, err := verified(w, c.Verifier)
 		if err != nil {
 			return Word{}, escrow.PublicKey{}, fmt.Errorf("sentinel: custodian %d's word: %w", c.Index, err)
 		}

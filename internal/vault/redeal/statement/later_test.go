@@ -76,7 +76,7 @@ func TestCheck_ALaterReaderHoldsTheReportToWhatItClaims(t *testing.T) {
 		"a report held to another attestor": {raw, later(func(c *AnswerCheck) {
 			c.Verifier = deafened{tee.NewSimulatedVerifier(stranger.chip.PublicKey(), r.answerer.chip.Measurement())}
 		}), "claims nothing of this statement"},
-		"a verifier that reads no claims": {raw, later(func(c *AnswerCheck) { c.Verifier = deaf{} }), "is read by no verifier here"},
+		"a verifier that reads no claims": {raw, later(func(c *AnswerCheck) { c.Verifier = deaf{} }), "a later reader holds the report to that: " + tee.ErrUnreachable.Error()},
 		"no verifier":                     {raw, later(func(c *AnswerCheck) { c.Verifier = nil }), "no verifier for the report"},
 		"no report": {again(t, raw, r.answerer.key, func(m map[string]any) { delete(m, "attestation") }), later(nil),
 			"carries no report"},

@@ -166,6 +166,9 @@ func (p Policy) dealtToBut(set []Custodian, but []int, c *sentinel.Custody, doc 
 // to the machine the set has there: the share stands in that place, and
 // is encapsulated to that machine's escrow key, or to the key the word
 // beside it offers, under that machine's signature and its chip's report.
+// The word is read long after the sentinel took it, and its report is held
+// to what it claims, not to its chip maker again (sentinel.WordCheck.Later;
+// finding N9).
 func (p Policy) dealtToPlace(set []Custodian, i int, c *sentinel.Custody, doc escrow.Shares, sentinelID string, verifiers CustodianVerifiers) error {
 	m := set[i]
 	switch {
@@ -185,12 +188,12 @@ func (p Policy) dealtToPlace(set []Custodian, i int, c *sentinel.Custody, doc es
 	if err != nil {
 		return err
 	}
-	check.Earlier = true
+	check.Earlier, check.Later = true, true
 	_, next, err := sentinel.ParseWord(doc.Shares[i].Word, check)
 	switch {
 	case errors.Is(err, tee.ErrUnreachable):
-		// The maker of that custodian's chip did not answer: the word was
-		// neither found its custodian's nor found another's.
+		// No verifier here reads what the report of the word claims: the
+		// word was neither found its custodian's nor found another's.
 		return fmt.Errorf("share %d is encapsulated to the key %s, and the word beside it could not be held to custodian %d's chip: %w", m.Index, tag, m.Index, err)
 	case err != nil:
 		return found{fmt.Errorf("share %d is encapsulated to the key %s, and the word beside it is not custodian %d's: %w", m.Index, tag, m.Index, err)}

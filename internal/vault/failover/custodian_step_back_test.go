@@ -451,13 +451,17 @@ func TestCustodians_WhatAReceiptsAccountOfAStepBackIsHeldTo(t *testing.T) {
 	}
 }
 
-// busyVerifier refuses every report with a refusal of the operational
-// class: a verifier that says "not now", and does not say that its chip's
-// maker could not be reached.
+// busyVerifier refuses every report, and what every report claims, with a
+// refusal of the operational class: a verifier that says "not now", and
+// does not say that its chip's maker could not be reached.
 type busyVerifier struct{}
 
 func (busyVerifier) Verify(tee.Evidence, tee.Nonce) (tee.Measurement, error) {
 	return nil, shared_errors.Operational(shared_errors.CodeResourceExhausted, "the verifier is busy", nil)
+}
+
+func (busyVerifier) Claimed(tee.Evidence, tee.Nonce) (tee.Measurement, error) {
+	return busyVerifier{}.Verify(nil, nil)
 }
 
 // A custodian's word on a generation is its word whatever it rests on.

@@ -2736,6 +2736,25 @@ given release can still open.
 
 ### Fixed
 
+- **The word beside a share is held to what its report claims, not to
+  the report again** (ADR 0042, "What a later reader cannot check";
+  `internal/genome/sentinel`, `internal/vault/failover`). A custodian held
+  the word beside each share — whose key the share went to — to the
+  report of its custodian's TEE again, against its chip maker's
+  certificates as they are at the moment of the read: in a failover, as
+  it followed the standby, as it took its share. A failover may come long
+  after the sentinel took the word: with AMD's service silent the
+  custodian said nothing of the generation and the failover waited, and
+  with a certificate past its validity or a TCB floor raised since it
+  refused a generation the custodians hold, and the standby stepped back
+  from it. Named by a reading (N9, 26.11); shown by tests that fail
+  without the change. The word is now held to its custodian's signature
+  and to what its report claims — the measurement it names, over the
+  word, one the policy pins (`sentinel.WordCheck.Later`, `tee.Claimer`)
+  —; a verifier that reads no claims has not checked it
+  (`tee.ErrUnreachable`), and neither has a later reader of a statement
+  whose verifier reads none.
+
 - **A record dealt to a set a custodian does not know is held in its own
   place** (ADR 0042, decisions 8 and 9; `internal/vault/failover`). A
   custodian said nothing in a failover of a generation whose record named

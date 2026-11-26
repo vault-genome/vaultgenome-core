@@ -97,8 +97,9 @@ func TestKeeper_WhatItCouldNotFindOutIsNoFault(t *testing.T) {
 	q.next(nil, 1, "weights v1")
 	tend(t, ks...)
 
-	// Custodian one's keeper holds custodian two's word to a chip whose maker
-	// may not answer.
+	// Custodian one's keeper holds custodian two's word beside its share to
+	// what the word's report claims, and not to its chip's maker again
+	// (finding N9): a maker that does not answer keeps nothing from it.
 	c1 := q.custodians[0]
 	var said bytes.Buffer
 	var down atomic.Bool
@@ -136,15 +137,10 @@ func TestKeeper_WhatItCouldNotFindOutIsNoFault(t *testing.T) {
 	}
 	down.Store(true)
 	tend(t, k1)
-	tend(t, k1)
-	if holds(gen1) || saidOf("could not hold its share to the record") != 1 || saidOf(tee.ErrUnreachable.Error()) != 1 {
+	if !holds(gen1) || saidOf("could not hold its share to the record") != 0 {
 		t.Fatalf("custodian one, the maker of custodian two's chip not answering: holds generation 1 %v, said:\n%s", holds(gen1), said.String())
 	}
 	down.Store(false)
-	tend(t, k1)
-	if !holds(gen1) {
-		t.Fatal("custodian one does not hold generation 1 once the maker answers")
-	}
 
 	// A shares file of its copy that it cannot read.
 	gen2 := q.next(ks, 3, "weights v3")

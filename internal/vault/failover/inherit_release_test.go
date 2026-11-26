@@ -174,8 +174,9 @@ func TestCustodians_UnderTheNextPolicyAGenerationOfThePolicyBeforeIsReleasedByWh
 		t.Fatalf("the key of custodian two's envelope of generation 1 went: the test is of one it holds still (%v)", err)
 	}
 
-	// A word that cannot be held to its custodian's chip now says nothing
-	// of the generation: nothing is released, and nothing is found.
+	// A word whose report no verifier here reads — what it claims, it is
+	// held to (finding N9) — says nothing of the generation: nothing is
+	// released, and nothing is found.
 	deafTo = 1
 	deaf, err := New(x.configOf(two.c, func(cfg *Config) { cfg.Held = under(two, inherited[two]) }))
 	must(t, err)

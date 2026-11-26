@@ -337,7 +337,7 @@ func made(s said, c Check) error {
 	if c.Later {
 		claimer := tee.ClaimerOf(c.Verifier)
 		if claimer == nil {
-			return fmt.Errorf("statement: what the %s report of %s claims is read by no verifier here, and a later reader holds the report to that", att.Kind, c.From)
+			return fmt.Errorf("statement: what the %s report of %s claims is read by no verifier here, and a later reader holds the report to that: %w", att.Kind, c.From, tee.ErrUnreachable)
 		}
 		if m, err = claimer.Claimed(att.Evidence, tee.Nonce(bare)); err != nil {
 			return fmt.Errorf("statement: the %s report of %s claims nothing of this statement: %w", att.Kind, c.From, err)
