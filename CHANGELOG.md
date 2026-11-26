@@ -2738,6 +2738,20 @@ given release can still open.
 
 ### Fixed
 
+- **A handshake's key is erased when its life ends, and a share's values
+  once a key is combined** (`internal/bootstrap/crosscloud`,
+  `internal/genome/keyshare`). A destination erased the key of a handshake
+  past its life only at the next handshake, or when it was counted: with
+  none to come, it stayed — and a token taken on its way, with that key,
+  would open the genome's key. The shares a destination combined a key
+  from kept their values after the combining. Named by a reading (A8-10,
+  24.11); the first shown by a test that fails without the change. A
+  handshake's key is now erased at the end of its life whatever comes,
+  and `keyshare.Share.Wipe` erases the values of the shares once the key
+  is combined. The key a failed restore leaves in the keystore stays, as
+  before, so that a later release can try again: that is a question of
+  design, put for review.
+
 - **A question of the hearing is answered once, and in its round**
   (`internal/vault/redeal/hearing`). The custodian asked took a question
   under its asker's signature whatever its date, and as often as it came:

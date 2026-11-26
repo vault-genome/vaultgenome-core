@@ -1355,6 +1355,13 @@ func (a *assembly) ready(threshold int) (string, []*heldShare) {
 // the tag in its ID: a key that is not the one kid names is not a key.
 func combine(kid ids.KeyID, raws [][]byte, cm keyshare.Commitments) ([]byte, error) {
 	shares := make([]keyshare.Share, len(raws))
+	// The shares' values are erased once the key is given back (or not):
+	// they are held no longer than the combining (finding A8-10).
+	defer func() {
+		for i := range shares {
+			shares[i].Wipe()
+		}
+	}()
 	for i, raw := range raws {
 		sh, err := keyshare.ParseShare(raw)
 		if err != nil {

@@ -734,6 +734,15 @@ func (r *Receiver) remember(id ids.RequestID, decision ids.DecisionID, signer, a
 		keySHA256:  sha256OfBytes(pub),
 		seq:        r.seq,
 	}
+	// The key is erased when its life ends, whether anything comes for it
+	// or not (finding A8-10): a token taken on its way and the key left in
+	// memory would open the genome's key, and with no other handshake the
+	// purge at the next would not come.
+	time.AfterFunc(r.ttl, func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.purgeExpiredLocked()
+	})
 	return nil
 }
 

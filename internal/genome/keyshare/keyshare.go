@@ -79,6 +79,11 @@ type Share struct {
 	s, t  elem
 }
 
+// Wipe erases the share's two values: whoever combined a key from shares
+// holds them no longer than the combining (finding A8-10). The index, which
+// is no secret, stays.
+func (sh *Share) Wipe() { sh.s, sh.t = elem{}, elem{} }
+
 // Bytes encodes the share: the index, big-endian, then the two values.
 // The encoding is as secret as the share.
 func (sh Share) Bytes() []byte {
