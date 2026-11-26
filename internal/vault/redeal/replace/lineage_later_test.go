@@ -17,12 +17,16 @@ import (
 // gone is the verifier of a TEE's reports once the moment a report was
 // made has passed — its chip maker's service does not answer, the
 // certificate of the chip's key is past its validity, the TCB the verifier
-// accepts has risen —: it refuses every report.
-type gone struct{}
+// accepts has risen —: it refuses every report. What a report claims is
+// read as the verifier it was reads it (tee.ClaimerOf): that turns on
+// nothing of the moment.
+type gone struct{ was tee.Verifier }
 
 func (gone) Verify(tee.Evidence, tee.Nonce) (tee.Measurement, error) {
 	return nil, errors.New("the certificates of the report's moment are gone")
 }
+
+func (g gone) Unwrap() tee.Verifier { return g.was }
 
 // later is the rig's policy as a reader holds it long after the statements
 // of a lineage were made: its verifiers refuse every report.
@@ -31,7 +35,7 @@ func (x *rig) later(reserve []string) Named {
 	now := n.Machine
 	n.Machine = func(id string, place uint32) (statement.Check, bool) {
 		c, ok := now(id, place)
-		c.Verifier = gone{}
+		c.Verifier = gone{c.Verifier}
 		return c, ok
 	}
 	return n

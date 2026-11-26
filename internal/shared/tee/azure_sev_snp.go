@@ -215,6 +215,26 @@ func (v *AzureSEVSNPVerifier) VerifyEvidence(ev Evidence, nonce Nonce) (*AzureSE
 		PCRSelections: quote.PCRSelections, PCRDigest: quote.PCRDigest}, nil
 }
 
+// Claimed implements Claimer: the launch measurement of the chip's report
+// inside the HCL report, over this nonce — the vTPM's quote by the key that
+// report names binds it —; the VCEK, its chain, the TCB and the boot are
+// not checked.
+func (v *AzureSEVSNPVerifier) Claimed(ev Evidence, nonce Nonce) (Measurement, error) {
+	family := string(ProviderAzureSEVSNP)
+	var env azureSEVSNPEvidence
+	if err := json.Unmarshal(ev, &env); err != nil || env.Schema != AzureSEVSNPEvidenceSchema {
+		return nil, shared_errors.Integrity(shared_errors.CodeSignatureInvalid, family+": evidence is not a "+AzureSEVSNPEvidenceSchema+" envelope", err)
+	}
+	h, err := parseHCLReport(env.HCLReport)
+	if err != nil {
+		return nil, shared_errors.Integrity(shared_errors.CodeSignatureInvalid, family+": HCL report", err)
+	}
+	if _, err := h.quoteOver(family, env.QuoteMessage, env.QuoteSignature, nonce); err != nil {
+		return nil, err
+	}
+	return append(Measurement(nil), h.SNP.Measurement[:]...), nil
+}
+
 // azureSEVSNPCapability: the vTPM and tpm2-tools. The HCL report itself is
 // read when the producer opens.
 func azureSEVSNPCapability() (bool, string) {
@@ -231,4 +251,5 @@ func azureSEVSNPCapability() (bool, string) {
 var (
 	_ Producer = (*AzureSEVSNPProducer)(nil)
 	_ Verifier = (*AzureSEVSNPVerifier)(nil)
+	_ Claimer  = (*AzureSEVSNPVerifier)(nil)
 )

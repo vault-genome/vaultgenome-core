@@ -97,6 +97,27 @@ func (a AnyVerifier) VerifyDetailed(ev tee.Evidence, nonce tee.Nonce) (tee.Measu
 	return nil, nil, last
 }
 
+// Claimed implements tee.Claimer: what the report claims, as the first of
+// its verifiers that reads it does.
+func (a AnyVerifier) Claimed(ev tee.Evidence, nonce tee.Nonce) (tee.Measurement, error) {
+	var last error
+	for _, v := range a {
+		c := tee.ClaimerOf(v)
+		if c == nil {
+			continue
+		}
+		m, err := c.Claimed(ev, nonce)
+		if err == nil {
+			return m, nil
+		}
+		last = err
+	}
+	if last == nil {
+		last = errors.New("failover: none of the verifiers reads what a report claims")
+	}
+	return nil, last
+}
+
 // CustodianVerifiers are the verifiers of the custodians' TEEs, by index:
 // what a custodian's word is verified with.
 type CustodianVerifiers map[uint32]tee.Verifier

@@ -108,8 +108,8 @@ type Named struct {
 // certificate holds the acceptances given to the certificate of a
 // re-dealing: one of every member of the new set, each that member's under
 // its signature and its TEE's report, all saying the same. A later reader
-// holds each to its signature, and not to its report again
-// (statement.Check.Later).
+// holds each to its signature and to what its report claims, and not to
+// the report's chip maker again (statement.Check.Later).
 func (n Named) certificate(r statement.Redealing, raws [][]byte, later bool) ([]statement.Acceptance, error) {
 	if len(raws) != len(r.To) {
 		return nil, fmt.Errorf("replace: %d acceptances; a certificate is the acceptances of all %d members of the new set", len(raws), len(r.To))
@@ -204,8 +204,9 @@ func (n Named) walk(l Lineage, held bool) ([]statement.Seat, uint32, error) {
 		}
 		if held {
 			// A lineage is a record, read long after the statements it stands
-			// on were made: each is held to its maker's signature, and not to
-			// the report of its TEE again (finding A4-5).
+			// on were made: each is held to its maker's signature and to what
+			// its report claims, and not to the report's chip maker again
+			// (finding A4-5).
 			acceptances, err := n.certificate(s.Redealing, s.Acceptances, true)
 			if err != nil {
 				return nil, 0, fmt.Errorf("replace: re-dealing %d of the lineage: %w", i+1, err)
@@ -236,12 +237,14 @@ func (n Named) walk(l Lineage, held bool) ([]statement.Seat, uint32, error) {
 // every member of that set and on the records of as many of them as this
 // policy's threshold that it stands for them. Each statement is held, as the
 // statement it is — made under the policy before —, to the machine this
-// policy names in that place: its signing key, what verifies its TEE's
-// report, the measurements this policy pins for it. What such a re-dealing
-// made is this policy's own set's; it is no step of this policy's lineage,
-// which begins with that set. A policy that names another machine in a
-// place, or pins another measurement for the one there, inherits nothing of
-// what the machine there before accepted.
+// policy names in that place: its signing key, and the measurements this
+// policy pins for it, which the report under its signature is to claim. It
+// is read long after it was made, and its report is not checked against its
+// chip maker's certificates again (statement.Check.Later; finding A4-5).
+// What such a re-dealing made is this policy's own set's; it is no step of
+// this policy's lineage, which begins with that set. A policy that names
+// another machine in a place, or pins another measurement for the one there,
+// inherits nothing of what the machine there before accepted.
 func (n Named) Inherited(s Step) error {
 	r := s.Redealing
 	if err := r.Validate(); err != nil {
@@ -263,7 +266,7 @@ func (n Named) Inherited(s Step) error {
 		c.PolicySerial, c.PolicySHA256 = r.PolicySerial, r.PolicySHA256
 		return c, ok
 	}
-	acceptances, err := before.certificate(r, s.Acceptances, false)
+	acceptances, err := before.certificate(r, s.Acceptances, true)
 	if err != nil {
 		return err
 	}
@@ -272,14 +275,14 @@ func (n Named) Inherited(s Step) error {
 	if len(acceptances[0].Generations) != 0 {
 		return errors.New("replace: the acceptances are of generations, and not of the openings by which a re-dealing stands")
 	}
-	return before.stands(r, acceptances[0].Says(), s.Stands, false)
+	return before.stands(r, acceptances[0].Says(), s.Stands, true)
 }
 
 // stands holds the records given that a re-dealing stands: each a member of
 // the new set's own record that it put the certificate of the openings in
 // force, under its signature and its TEE's report — a later reader's, under
-// its signature (statement.Check.Later). As many members as the policy's
-// threshold say so, or the re-dealing is no step.
+// its signature and what its report claims (statement.Check.Later). As many
+// members as the policy's threshold say so, or the re-dealing is no step.
 func (n Named) stands(r statement.Redealing, says string, raws [][]byte, later bool) error {
 	stood := map[uint32]bool{}
 	for _, raw := range raws {

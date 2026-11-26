@@ -42,6 +42,10 @@ func (u unanswering) Verify(e tee.Evidence, n tee.Nonce) (tee.Measurement, error
 	return u.Verifier.Verify(e, n)
 }
 
+// Unwrap has what a report claims be read as the verifier under it reads
+// it (tee.ClaimerOf): no chip's maker is asked for that.
+func (u unanswering) Unwrap() tee.Verifier { return u.Verifier }
+
 // unreadable has a file be one its owner cannot read, until back gives it
 // its mode again; the test's end gives it back as well.
 func unreadable(t *testing.T, path string) (back func()) {

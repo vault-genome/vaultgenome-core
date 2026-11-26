@@ -199,12 +199,15 @@ type Check struct {
 	Verifier     tee.Verifier
 	Measurements []string
 	// Later says that the statement is read long after it was made — in a
-	// lineage, as a record —: it is held to the policy, its machine and
-	// that machine's signature, which covers the report of its TEE, and the
-	// report is to be there; but the report is not checked again. It was
-	// checked by the machines that took the statement when it was made, and
-	// against its chip maker's certificates as they were then, some of
-	// which live for hours (ADR 0042, "What a later reader cannot check").
+	// lineage, as a record, or by the operator's next policy —: it is held
+	// to the policy, its machine and that machine's signature, which covers
+	// the report of its TEE, and to what that report claims — the
+	// measurement it names, over this statement, is one of Measurements
+	// (tee.Claimer) —; but the report is not checked again against its chip
+	// maker's certificates. It was checked by the machines that took the
+	// statement when it was made, against the certificates as they were
+	// then, some of which live for hours (ADR 0042, "What a later reader
+	// cannot check").
 	Later bool
 }
 
@@ -304,7 +307,8 @@ func held(s said, c Check) error {
 
 // made holds a decoded statement to its maker and to nothing of what it
 // says: the policy, the machine the policy names, that machine's
-// signature, and its TEE's report at a measurement the policy pins. A
+// signature, and its TEE's report at a measurement the policy pins — for a
+// later reader, the measurement the report claims (Check.Later). A
 // statement that passes is that machine's, whatever its form.
 func made(s said, c Check) error {
 	h := s.head()
@@ -322,9 +326,6 @@ func made(s said, c Check) error {
 	if att == nil {
 		return ErrUnattested
 	}
-	if c.Later {
-		return nil
-	}
 	if c.Verifier == nil {
 		return errors.New("statement: no verifier for the report of the machine's TEE")
 	}
@@ -332,8 +333,16 @@ func made(s said, c Check) error {
 	if err != nil {
 		return err
 	}
-	m, err := c.Verifier.Verify(att.Evidence, tee.Nonce(bare))
-	if err != nil {
+	var m tee.Measurement
+	if c.Later {
+		claimer := tee.ClaimerOf(c.Verifier)
+		if claimer == nil {
+			return fmt.Errorf("statement: what the %s report of %s claims is read by no verifier here, and a later reader holds the report to that", att.Kind, c.From)
+		}
+		if m, err = claimer.Claimed(att.Evidence, tee.Nonce(bare)); err != nil {
+			return fmt.Errorf("statement: the %s report of %s claims nothing of this statement: %w", att.Kind, c.From, err)
+		}
+	} else if m, err = c.Verifier.Verify(att.Evidence, tee.Nonce(bare)); err != nil {
 		return fmt.Errorf("statement: the %s report of %s does not verify: %w", att.Kind, c.From, err)
 	}
 	if !slices.Contains(c.Measurements, hex.EncodeToString(m)) {

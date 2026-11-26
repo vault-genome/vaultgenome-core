@@ -493,6 +493,27 @@ func (v *GCPSEVVerifier) afterSignature(report *sevSNPReport, nonce Nonce, famil
 	return reported, snpDetail, nil
 }
 
+// claimedSEV is what an SEV-SNP report says of its machine (Claimer): its
+// launch measurement, the report over the nonce the first half of its
+// REPORT_DATA binds; its signature, its chip's key and its TCB are not
+// checked. family prefixes every refusal.
+func claimedSEV(report *sevSNPReport, nonce Nonce, family string) (Measurement, error) {
+	if !nonceMatchesReportDataSEV(report.ReportData, nonce) {
+		return nil, shared_errors.Integrity(shared_errors.CodeSignatureInvalid, family+": REPORT_DATA does not bind challenger nonce (replay?)", nil)
+	}
+	return append(Measurement(nil), report.Measurement[:]...), nil
+}
+
+// Claimed implements Claimer: the report's launch measurement, over this
+// nonce.
+func (v *GCPSEVVerifier) Claimed(ev Evidence, nonce Nonce) (Measurement, error) {
+	report, err := parseSEVSNPReport(ev)
+	if err != nil {
+		return nil, shared_errors.Integrity(shared_errors.CodeSignatureInvalid, "gcp-sev: parse report", err)
+	}
+	return claimedSEV(report, nonce, "gcp-sev")
+}
+
 // Verify implements Verifier.
 func (v *GCPSEVVerifier) Verify(ev Evidence, nonce Nonce) (Measurement, error) {
 	m, _, err := v.verify(ev, nonce)
@@ -713,5 +734,6 @@ func zeroize(b []byte) {
 var (
 	_ Producer = (*GCPSEVProducer)(nil)
 	_ Verifier = (*GCPSEVVerifier)(nil)
+	_ Claimer  = (*GCPSEVVerifier)(nil)
 	_ Sealer   = (*GCPSEVSealer)(nil)
 )

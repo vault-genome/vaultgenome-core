@@ -2736,6 +2736,30 @@ given release can still open.
 
 ### Fixed
 
+- **What the operator's next policy inherits is held to what each report
+  claims, not to the report again** (ADR 0042, decision 8 and "What a
+  later reader cannot check"; `internal/shared/tee`,
+  `internal/vault/redeal/statement`, `internal/vault/redeal/replace`,
+  `internal/vault/failover`). The next policy held each statement of a
+  re-dealing it inherits — made under the policy before, long before —
+  to the report of its machine's TEE again, against its chip maker's
+  certificates as they are at the moment of the read: an outage of AMD's
+  service, a certificate past its validity or a floor raised since, and
+  the next policy inherited nothing of the re-dealing, and released
+  nothing of the generations it dealt anew. Named by a reading (A4-5,
+  24.11); shown by a test that fails without the change. A verifier now
+  reads what a report claims of its machine with nothing that turns on
+  the moment of the read (`tee.Claimer`): its launch measurement, and
+  that it is over the statement — by the first half of REPORT_DATA for
+  gcp-sev-snp, gcp-sev-snp-vtpm and aws-sev-snp, by the vTPM's quote
+  under the key the report names for azure-sev-snp, and by the
+  attestor's signature, which the policy pins, for the simulated TEE. A
+  later reader holds the measurement claimed to those the policy pins for
+  the machine (`statement.Check.Later`), and the next policy reads what
+  it inherits so: one that pins another measurement there inherits
+  nothing, as before. A lineage, read as a record, holds each statement
+  to what its report claims as well.
+
 - **A lineage is held to the signatures of its statements, not to their
   reports again** (ADR 0042, "What a later reader cannot check";
   `internal/vault/redeal/replace`, `internal/vault/redeal/statement`).
@@ -2758,7 +2782,7 @@ given release can still open.
   re-dealing under way takes is checked in full, as before. What the
   operator's next policy inherits is held as it was, until its rule of
   measurements is held to what each machine attested under its own
-  signature (next).
+  signature (the entry above).
 
 - **A dealer that tells two members different things is shown wrong**
   (ADR 0042, decision 8; `internal/vault/redeal/replace`). A dealer that

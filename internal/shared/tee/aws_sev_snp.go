@@ -504,6 +504,21 @@ func NewAWSSEVSNPVerifier(pub crypto.PublicKey, expected Measurement, cfg AWSSEV
 	return &AWSSEVSNPVerifier{chip: chip, cfg: cfg, csps: csps}, nil
 }
 
+// Claimed implements Claimer: the launch measurement of the report the
+// envelope carries, over this nonce; the VLEK and its chain are not
+// checked.
+func (v *AWSSEVSNPVerifier) Claimed(ev Evidence, nonce Nonce) (Measurement, error) {
+	var env awsSEVSNPEvidence
+	if err := json.Unmarshal(ev, &env); err != nil || env.Schema != AWSSEVSNPEvidenceSchema {
+		return nil, shared_errors.Integrity(shared_errors.CodeSignatureInvalid, "aws-sev-snp: evidence is not a "+AWSSEVSNPEvidenceSchema+" envelope", err)
+	}
+	report, err := parseSEVSNPReport(env.Report)
+	if err != nil {
+		return nil, shared_errors.Integrity(shared_errors.CodeSignatureInvalid, "aws-sev-snp: parse report", err)
+	}
+	return claimedSEV(report, nonce, "aws-sev-snp")
+}
+
 // Verify implements Verifier.
 func (v *AWSSEVSNPVerifier) Verify(ev Evidence, nonce Nonce) (Measurement, error) {
 	verdict, err := v.VerifyEvidence(ev, nonce)
@@ -612,5 +627,6 @@ var (
 	_ Producer         = (*AWSSEVSNPProducer)(nil)
 	_ Verifier         = (*AWSSEVSNPVerifier)(nil)
 	_ DetailedVerifier = (*AWSSEVSNPVerifier)(nil)
+	_ Claimer          = (*AWSSEVSNPVerifier)(nil)
 	_                  = bytes.Equal
 )

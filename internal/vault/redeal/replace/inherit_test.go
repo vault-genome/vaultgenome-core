@@ -27,7 +27,11 @@ import (
 // next policy's custodians; nor of one that stands on fewer acceptances
 // than every member's, or on the records of fewer members than the next
 // policy's threshold, or on acceptances of generations in place of those
-// of its openings.
+// of its openings. The next policy reads the step long after it was made:
+// one to which no report verifies any more inherits it all the same, each
+// statement held to its maker's signature and to the measurement its
+// report claims, which is one the next policy pins (statement.Check.Later;
+// finding A4-5).
 func TestLineage_WhatTheNextPolicyInherits(t *testing.T) {
 	defer noPanic(t)
 	x := newRig(t)
@@ -57,6 +61,17 @@ func TestLineage_WhatTheNextPolicyInherits(t *testing.T) {
 		return n
 	}
 	require.NoError(t, next(nil).Inherited(step), "the next policy names the set the re-dealing left")
+	// Every machine's verifier refuses every report: the certificates of the
+	// moment the statements were made are gone.
+	deafened := func(n *Named) {
+		inner := n.Machine
+		n.Machine = func(id string, place uint32) (statement.Check, bool) {
+			c, ok := inner(id, place)
+			c.Verifier = gone{c.Verifier}
+			return c, ok
+		}
+	}
+	require.NoError(t, next(deafened).Inherited(step), "the next policy reads the step when no report verifies any more")
 
 	// The machine in place one, as the next policy holds it.
 	one := x.r.To[0].ID
@@ -95,7 +110,13 @@ func TestLineage_WhatTheNextPolicyInherits(t *testing.T) {
 			"the acceptance of the member in place 1"},
 		"another measurement pinned for the machine in place one": {next(machine(func(c *statement.Check) {
 			c.Measurements = []string{hex.EncodeToString(bytes.Repeat([]byte{0x5a}, 32))}
-		})), step, "the acceptance of the member in place 1"},
+		})), step, "which the policy does not pin for it"},
+		"another measurement pinned, when no report verifies any more": {next(func(n *Named) {
+			deafened(n)
+			machine(func(c *statement.Check) {
+				c.Measurements = []string{hex.EncodeToString(bytes.Repeat([]byte{0x5a}, 32))}
+			})(n)
+		}), step, "which the policy does not pin for it"},
 		"another chip for the machine in place one": {next(machine(func(c *statement.Check) {
 			chip, err := tee.NewSimulated([]byte("custodian-v1"), bytes.Repeat([]byte{0x77}, 32))
 			require.NoError(t, err)

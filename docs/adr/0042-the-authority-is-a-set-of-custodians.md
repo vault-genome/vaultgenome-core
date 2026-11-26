@@ -1165,11 +1165,13 @@ published work this record names where it uses it.
    re-dealing stands to the next policy's machines: the acceptances of
    its openings by every member, and the records of as many members as
    the next policy's threshold that it stands for them, each held, as
-   the statement it is — made under the policy before —, to the signing
-   key and the chip the next policy names in that place. Such a
-   re-dealing is no step of the next policy's lineage: the set it left
-   is that policy's own, a record that names it is held to that set, and
-   the shares it made are its members' under the next policy. A next
+   the statement it is — made under the policy before, and read long
+   after —, to the signing key the next policy names in that place and
+   to the measurement the report under that signature claims, which is
+   one the next policy pins there (*What a later reader cannot check*).
+   Such a re-dealing is no step of the next policy's lineage: the set it
+   left is that policy's own, a record that names it is held to that set,
+   and the shares it made are its members' under the next policy. A next
    policy that names another machine in a place, or another key for the
    one there, or pins another measurement for it, inherits nothing of
    what the machine there before accepted: those generations are not
@@ -1278,16 +1280,16 @@ published work this record names where it uses it.
    silence for the loss of the primary. Any other lineage found in the
    outbox — one put there by another hand, or one the sentinel took and
    had named in no heartbeat when it stopped — is held to the policy as
-   one a custodian gives, each statement to its maker's signature (*What
-   a later reader cannot check*), and a sentinel that cannot hold it does
-   not start.
+   one a custodian gives, each statement to its maker's signature and
+   to what its report claims (*What a later reader cannot check*), and a
+   sentinel that cannot hold it does not start.
 
    The standby hears the set in force too. The operator copies the whole
    outbox to where the custodians and the standby read it, the lineage
    the sentinel keeps with it; the standby holds the lineage its copy
    keeps to the policy as the sentinel does, each statement to its
-   maker's signature, every machine named by the same registry the
-   custodians verify one another with — a
+   maker's signature and to what its report claims, every machine named
+   by the same registry the custodians verify one another with — a
    policy that names a reserve has `acp-bootstrap` given that registry
    (`custody.custodian_verifiers`), or it does not start —, and takes it
    only when it carries the lineage held further. From then on it takes
@@ -2167,10 +2169,18 @@ Where it does not rest on a standard, said plainly:
   verifies the signatures and the logs, and not the reports again. So
   does whoever holds a lineage to the policy — a custodian it is shown
   to, the standby a handshake carries it to, a sentinel that learns its
-  set, a machine that came in and is started again —: each statement of
-  it is held to the policy, to the machine the policy names in its place
-  and to that machine's signature, which covers the report of its TEE,
-  and the report is to be there; the report is not checked again. An
+  set, a machine that came in and is started again —, and so does the
+  operator's next policy, which inherits what a re-dealing under the one
+  before made (decision 8): each statement is held to the policy it was
+  made under, to the machine the reader's policy names in its place, to
+  that machine's signature, which covers the report of its TEE, and to
+  what that report claims — the measurement it names, over that
+  statement, is one the reader's policy pins for the machine; on Azure
+  the vTPM's quote by the key the report names binds the statement —;
+  the report is not checked against its chip maker again. What a report claims holds as far as its maker's
+  signature does: a step of a lineage read so, or a re-dealing a next
+  policy inherits, is made up by nobody who does not hold the signing
+  key of every member of its new set. An
   SEV-SNP report is held to the certificate of its chip's key in that
   certificate's validity at the moment of the check, to the TCB the
   verifier accepts at that moment, and, where the certificate is not at

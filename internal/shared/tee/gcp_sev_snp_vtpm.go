@@ -205,6 +205,22 @@ func NewGCPSEVVTPMVerifier(pub crypto.PublicKey, expected Measurement, cfg GCPSE
 	return &GCPSEVVTPMVerifier{chip: chip, cfg: cfg, roots: roots, projects: projects}, nil
 }
 
+// Claimed implements Claimer: the launch measurement of the chip's report
+// the envelope carries, over this nonce, which the first half of its
+// REPORT_DATA binds; the chain, the vTPM's quote and the boot are not
+// checked.
+func (v *GCPSEVVTPMVerifier) Claimed(ev Evidence, nonce Nonce) (Measurement, error) {
+	var env gcpSEVVTPMEvidence
+	if err := json.Unmarshal(ev, &env); err != nil || env.Schema != GCPSEVVTPMEvidenceSchema {
+		return nil, shared_errors.Integrity(shared_errors.CodeSignatureInvalid, "gcp-sev-snp-vtpm: evidence is not a "+GCPSEVVTPMEvidenceSchema+" envelope", err)
+	}
+	report, err := parseSEVSNPReport(env.Report)
+	if err != nil {
+		return nil, shared_errors.Integrity(shared_errors.CodeSignatureInvalid, "gcp-sev-snp-vtpm: parse report", err)
+	}
+	return claimedSEV(report, nonce, "gcp-sev-snp-vtpm")
+}
+
 // Verify implements Verifier.
 func (v *GCPSEVVTPMVerifier) Verify(ev Evidence, nonce Nonce) (Measurement, error) {
 	verdict, err := v.VerifyEvidence(ev, nonce)
@@ -324,4 +340,5 @@ func gcpSEVVTPMCapability() (bool, string) {
 var (
 	_ Producer = (*GCPSEVVTPMProducer)(nil)
 	_ Verifier = (*GCPSEVVTPMVerifier)(nil)
+	_ Claimer  = (*GCPSEVVTPMVerifier)(nil)
 )

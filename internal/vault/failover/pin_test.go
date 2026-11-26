@@ -53,6 +53,38 @@ func TestPinnedVerifier(t *testing.T) {
 		t.Fatalf("no verifier at all: %v", err)
 	}
 
+	// What a report claims, as a later reader reads it (tee.Claimer): the
+	// measurement it names, pinned or not — whoever reads the claim holds it
+	// to the pins —, under the attestor the policy pins. A verifier that
+	// reads no claims is passed over, and one that refuses gives way to the
+	// next.
+	claimer := tee.ClaimerOf(v)
+	if claimer == nil {
+		t.Fatal("the pinned verifier of a simulated TEE reads no claims")
+	}
+	if c, err := claimer.Claimed(ev, nonce); err != nil || !c.Equal(chip.Measurement()) {
+		t.Fatalf("claimed %x: %v", c, err)
+	}
+	if c, err := claimer.Claimed(ev2, nonce); err != nil || !c.Equal(other.Measurement()) {
+		t.Fatalf("the same attestor at a measurement the policy does not pin: claimed %x: %v", c, err)
+	}
+	stranger, err := tee.NewSimulated([]byte("custodian-image"), bytes.Repeat([]byte{0x32}, 32))
+	must(t, err)
+	byStranger, err := stranger.Quote(nonce)
+	must(t, err)
+	if c, err := claimer.Claimed(byStranger, nonce); err == nil {
+		t.Fatalf("a report of another attestor than the policy pins claimed %x", c)
+	}
+	past := AnyVerifier{unreachable{}, tee.NewSimulatedVerifier(stranger.PublicKey(), chip.Measurement()), tee.NewSimulatedVerifier(chip.PublicKey(), chip.Measurement())}
+	if c, err := past.Claimed(ev, nonce); err != nil || !c.Equal(chip.Measurement()) {
+		t.Fatalf("past a verifier that reads no claims and one that refuses: claimed %x: %v", c, err)
+	}
+	for name, a := range map[string]AnyVerifier{"no verifier": nil, "none that reads claims": {unreachable{}}} {
+		if _, err := a.Claimed(ev, nonce); err == nil || !strings.Contains(err.Error(), "none of the verifiers reads what a report claims") {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+
 	for name, tc := range map[string]struct {
 		kind         string
 		measurements []string

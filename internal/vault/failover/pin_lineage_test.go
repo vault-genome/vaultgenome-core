@@ -10,6 +10,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
@@ -128,9 +129,11 @@ func TestPolicy_TheSentinelReadsAgainTheLineageItHeld(t *testing.T) {
 	must(t, err)
 
 	// No chip's maker answers.
+	down := new(atomic.Bool)
+	down.Store(true)
 	deaf := MachineVerifiers{}
-	for id := range x.machines {
-		deaf[id] = unreachable{}
+	for id, v := range x.machines {
+		deaf[id] = unanswering{Verifier: v, down: down}
 	}
 	silent, err := x.pol.SentinelCustody(deaf)
 	must(t, err)
