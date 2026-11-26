@@ -893,8 +893,14 @@ published work this record names where it uses it.
    parcel at a time than one dealing may be: a dealing is what shows a
    dealer wrong, what it keeps of them as any dealer's it does not fetch
    again, and a machine that names what nobody dealt costs a round no
-   more than that. Nothing comes off the wire past what the protocol
-   bounds, and what a machine has taken is not fetched again. What a
+   more than that. And of all one parcel holds that it does not keep, a
+   fetch brings the first statement and no more in all than the largest
+   statement may be — an accusation with the dealing it accuses —: a
+   round holds what it fetches of every member until all have answered,
+   and checks a signature only then, so whoever answers for a parcel
+   costs it no more than that; the rest comes at the rounds after.
+   Nothing comes off the wire past what the protocol bounds, and what a
+   machine has taken is not fetched again. What a
    machine keeps is bounded as what it fetches is: of one machine, of
    one kind, it keeps no more statements than a machine makes of that
    kind in one re-dealing — the numbers a parcel's contents are held to

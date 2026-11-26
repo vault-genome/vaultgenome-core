@@ -68,6 +68,15 @@ func maxItems(r statement.Redealing) int {
 // dealing may be (kept.Refused.Limit).
 const MaxTakenBytes = statement.MaxDealingBytes
 
+// MaxFetchBytes is the most bytes of one parcel's statements a machine
+// fetches at a time beyond the first it does not keep (Member.Missing):
+// what the largest item may be — an accusation with the dealing it
+// accuses. A round holds what it fetches of every member until all have
+// answered, and only then checks a signature: so it holds no more than one
+// item's worth of each (finding A4-10). What is left comes at the fetches
+// after, and every fetch brings at least the first.
+const MaxFetchBytes = statement.MaxBytes + statement.MaxDealingBytes
+
 // KindTaken is the kind, in a parcel's contents, of a dealing of another
 // dealer that the parcel's maker keeps (Parcel.Taken). No machine keeps a
 // statement as of this kind: whoever fetches one keeps it as its dealer's,
@@ -257,8 +266,11 @@ func admit(raw []byte, digest string, n int) error {
 // keeps as any dealer's are not fetched, and of the rest no more bytes a
 // fetch than one dealing may be (MaxTakenBytes), in the order named: what
 // shows a dealer wrong is one dealing, and a maker that names what nobody
-// dealt costs a round no more than that. What is left comes at a later
-// fetch.
+// dealt costs a round no more than that. And of all it is missing, of
+// every kind, a fetch brings the first and no more bytes beyond it than
+// MaxFetchBytes, in the order named: whoever answers for the parcel costs
+// a round no more than that before the signatures are checked. What is
+// left comes at a later fetch.
 func (m Member) Missing(from uint32, c Contents) ([]Item, error) {
 	said := map[kept.Kind][]kept.Statement{}
 	for _, kind := range []kept.Kind{kept.Dealing, kept.Refused, kept.Acceptance, kept.InForce, kept.Accusation} {
@@ -276,7 +288,7 @@ func (m Member) Missing(from uint32, c Contents) ([]Item, error) {
 		dealings[s.Digest] = true
 	}
 	var out []Item
-	others := 0
+	others, fetched := 0, 0
 	for _, it := range c.Items {
 		held := has(said[it.Kind], from, it.Digest)
 		switch it.Kind {
@@ -287,13 +299,19 @@ func (m Member) Missing(from uint32, c Contents) ([]Item, error) {
 			if !held && others+it.Bytes > MaxTakenBytes {
 				continue
 			}
-			if !held {
-				others += it.Bytes
-			}
 		}
-		if !held {
-			out = append(out, it)
+		if held {
+			continue
 		}
+		size := it.Bytes + it.OfBytes
+		if len(out) > 0 && fetched+size > MaxFetchBytes {
+			continue
+		}
+		if it.Kind == KindTaken {
+			others += it.Bytes
+		}
+		fetched += size
+		out = append(out, it)
 	}
 	return out, nil
 }

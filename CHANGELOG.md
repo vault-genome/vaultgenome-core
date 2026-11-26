@@ -2738,6 +2738,22 @@ given release can still open.
 
 ### Fixed
 
+- **A round holds no more than one statement's worth of each member
+  before it checks a signature** (`internal/vault/redeal/replace`). A
+  custodian's round asks every other member at once and fetches, of each,
+  every statement of its parcel it does not keep, and checks a signature
+  only once all have answered. Only the dealings of other dealers were
+  bounded by bytes; of one member a round would fetch 65 dealings and 65
+  acceptances of up to 4 MiB, and every accusation with the dealing it
+  accuses — about a gibibyte of one member of a set of three, and as much
+  of each other, held unchecked, at every round, for whoever answered at
+  the member's address. Now a fetch of one parcel brings the first
+  statement missing and no more in all than the largest statement may be
+  (`MaxFetchBytes`: an accusation with the dealing it accuses); the rest
+  comes at the rounds after, as the dealings of other dealers did. ADR
+  0042, decision 8, says the bound. Finding A4-10 of the pre-release
+  reading.
+
 - **A set of dealings whose share a member destroyed keeps no other from
   being accepted** (`internal/vault/redeal/replace`). A member joins and
   keeps its share of each generation of a set of dealings, and then

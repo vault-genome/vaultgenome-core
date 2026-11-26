@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -367,7 +368,64 @@ func TestContents_WhatIsNotRead(t *testing.T) {
 // named, those it keeps as any dealer's passed over and costing nothing: a
 // maker that names what nobody dealt costs a round no more than that, and
 // what is left comes at a later fetch. Statements of the other kinds are
-// not counted against it.
+// not counted against it; everything a fetch brings is counted against
+// MaxFetchBytes, and an acceptance one dealing's worth long comes after
+// the dealings that came first (finding A4-10).
+// Of all a parcel's contents name that a machine does not keep, of every
+// kind, a fetch brings the first, and no more than MaxFetchBytes in all, in
+// the order named: a round holds what it fetches of every member until all
+// have answered, and checks no signature before, so whoever answers for a
+// parcel costs it no more than one item's worth (finding A4-10). The
+// fetches after bring the rest; each brings at least the first, the
+// largest item among them.
+func TestContents_AFetchBringsNoMoreThanOneItemsWorth(t *testing.T) {
+	x := newRig(t)
+	p := x.parties()
+	digest := func(i int) string { return statement.Digest([]byte(fmt.Sprintf("statement %d", i))) }
+	big := statement.MaxDealingBytes
+	c := Contents{Schema: ContentsSchema, Redealing: x.r, Items: []Item{
+		{Kind: kept.Dealing, Digest: digest(1), Bytes: big},
+		{Kind: kept.Acceptance, Digest: digest(2), Bytes: big},
+		{Kind: kept.Acceptance, Digest: digest(3), Bytes: big},
+		{Kind: kept.InForce, Digest: digest(4), Bytes: 100},
+		{Kind: kept.Accusation, Digest: digest(5), Bytes: statement.MaxBytes, Of: digest(6), OfBytes: big},
+	}}
+	size := func(items []Item) int {
+		n := 0
+		for _, it := range items {
+			n += it.Bytes + it.OfBytes
+		}
+		return n
+	}
+	missing, err := p[1].member().Missing(3, c)
+	require.NoError(t, err)
+	require.Equal(t, []Item{c.Items[0], c.Items[3]}, missing)
+	require.LessOrEqual(t, size(missing), MaxFetchBytes)
+	// What is left comes, a fetch at a time, the largest item too.
+	for _, want := range [][]Item{{c.Items[1]}, {c.Items[2]}, {c.Items[4]}} {
+		var left []Item
+		for _, it := range c.Items {
+			if !slices.Contains(missing, it) {
+				left = append(left, it)
+			}
+		}
+		c.Items = left
+		missing, err = p[1].member().Missing(3, c)
+		require.NoError(t, err)
+		require.Equal(t, want, missing)
+		require.LessOrEqual(t, size(missing), MaxFetchBytes)
+	}
+	// The first comes whatever its length: no fetch is empty while
+	// something is missing.
+	over := Contents{Schema: ContentsSchema, Redealing: x.r, Items: []Item{
+		{Kind: kept.Dealing, Digest: digest(7), Bytes: MaxFetchBytes + 1},
+		{Kind: kept.InForce, Digest: digest(8), Bytes: 1},
+	}}
+	missing, err = p[1].member().Missing(3, over)
+	require.NoError(t, err)
+	require.Equal(t, over.Items[:1], missing)
+}
+
 func TestContents_TheDealingsOfOthersAreFetchedADealingsWorthAtATime(t *testing.T) {
 	x := newRig(t)
 	p := x.parties()
@@ -385,7 +443,7 @@ func TestContents_TheDealingsOfOthersAreFetchedADealingsWorthAtATime(t *testing.
 	}}
 	missing, err := p[1].member().Missing(3, c)
 	require.NoError(t, err)
-	require.Equal(t, []Item{c.Items[1], c.Items[3], c.Items[4]}, missing)
+	require.Equal(t, []Item{c.Items[1], c.Items[3]}, missing)
 	// Once the first is kept, what was left comes.
 	c.Items = c.Items[2:]
 	missing, err = p[1].member().Missing(3, c)
