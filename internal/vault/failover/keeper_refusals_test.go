@@ -512,8 +512,10 @@ func TestKeeper_FailuresLeaveNothingHalfDone(t *testing.T) {
 	wantErr(t, "a directory of keys that cannot be written", err, "permission denied")
 
 	// A key that is due cannot be destroyed: its file will not be
-	// overwritten. The destruction is on the log, the key is still held —
-	// and the next pass finishes it without recording it again.
+	// overwritten. The destruction is on the log, and the key — the record
+	// of its destruction written — gives nothing from then on: the shares
+	// of its envelopes are held no more, and the custodian's word says so
+	// (finding A1-4). The next pass records nothing again.
 	store := q.store(c1)
 	due, ok := store.Lookup(gen0.Custody.Custodians[0].EscrowKey)
 	if !ok || !due.Held() {
@@ -534,8 +536,19 @@ func TestKeeper_FailuresLeaveNothingHalfDone(t *testing.T) {
 		must(t, os.Chmod(f, 0o600))
 	}
 	wantErr(t, "a key that cannot be destroyed", err, "destroy key")
+	if key, _ := store.Lookup(due.Tag); key.Held() {
+		t.Fatal("the key is held after the record of its destruction was written")
+	}
+	if _, held := k.held[gen0.KeyID]; held {
+		t.Fatal("the keeper holds generation 0 after the key of its envelope was destroyed")
+	}
 	destroyed := kindsOf(c1)[audit_event.KindKeyShareDestroyed]
 	must(t, k.Tend(context.Background()))
+	for _, h := range wordOf(t, k.Word()).Held {
+		if h.KeyID == gen0.KeyID {
+			t.Fatalf("the word holds generation 0 after the key of its envelope was destroyed: %+v", h)
+		}
+	}
 	if key, _ := store.Lookup(due.Tag); key.Held() {
 		t.Fatal("the key was not destroyed once its file could be overwritten")
 	}

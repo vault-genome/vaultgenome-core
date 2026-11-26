@@ -2612,13 +2612,17 @@ func (k *Keeper) whole(key sharekeys.Key, own map[ids.KeyID]uint64, trusted []se
 func (k *Keeper) destroy(tag string, keyIDs []ids.KeyID, at time.Time) error {
 	k.destroyed[tag] = true
 	delete(k.took, tag)
-	if err := k.cfg.Keys.Destroy(tag, at); err != nil {
-		return err
+	err := k.cfg.Keys.Destroy(tag, at)
+	// A key is destroyed once its record is written, whatever becomes of
+	// its file (sharekeys.Store.Destroy): the shares of its envelopes are
+	// held no more from then on, and this custodian's word says so (finding
+	// A1-4).
+	if key, ok := k.cfg.Keys.Lookup(tag); ok && !key.Held() {
+		for _, id := range keyIDs {
+			delete(k.held, string(id))
+		}
 	}
-	for _, id := range keyIDs {
-		delete(k.held, string(id))
-	}
-	return nil
+	return err
 }
 
 // destruction is the record of one key's destruction and the act that

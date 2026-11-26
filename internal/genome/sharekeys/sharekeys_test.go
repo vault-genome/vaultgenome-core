@@ -552,8 +552,8 @@ func (forgetfulSealer) Seal(p, _ []byte) ([]byte, error)      { return append([]
 func (forgetfulSealer) Unseal([]byte, []byte) ([]byte, error) { return nil, errors.New("forgot") }
 
 // A disk that will not be written to, or a file that will not be
-// overwritten: each failure is said, and a key is recorded as destroyed
-// only when its file is gone.
+// overwritten: each failure is said, and a key is destroyed once the record
+// of its destruction is written — before that, it is held.
 func TestStoreSaysWhatItCouldNotWrite(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root writes where the mode says no one may")
@@ -578,12 +578,20 @@ func TestStoreSaysWhatItCouldNotWrite(t *testing.T) {
 	h.opens(s, k1)
 	must(t, os.Chmod(h.dir, 0o700))
 
-	// The key's file read-only: the record is written, the file is not
-	// overwritten, and the destruction is refused; a restart refuses too,
-	// for as long as the file cannot be destroyed.
+	// The key's file read-only: the record is written, and the key is
+	// destroyed from then on — it gives nothing, as a restart finds it and
+	// as the custodian's log has it (finding A1-4) —; the file is not
+	// overwritten, and that is said. A restart finishes the destruction, and
+	// refuses for as long as the file cannot be destroyed.
 	keyPath := filepath.Join(h.dir, "key-000001.json")
 	must(t, os.Chmod(keyPath, 0o400))
-	refused(t, s.Destroy(k1.Tag, at), "destroy key 1")
+	refused(t, s.Destroy(k1.Tag, at), "destroy key 1: its record is written and the key gives nothing")
+	if _, err := s.Private(k1.Tag); !errors.Is(err, ErrDestroyed) {
+		t.Fatalf("key 1, its record written and its file not gone: %v", err)
+	}
+	if got, _ := s.Lookup(k1.Tag); got.Held() || !got.DestroyedAt.Equal(at) {
+		t.Fatalf("key 1, its record written and its file not gone: %+v", got)
+	}
 	_, err = Open(h.dir, h.sealing, h.standing)
 	refused(t, err, "finish the destruction of key 1")
 	must(t, os.Chmod(keyPath, 0o600))
@@ -595,7 +603,10 @@ func TestStoreSaysWhatItCouldNotWrite(t *testing.T) {
 	// The same for the standing key.
 	standing := again.Standing()
 	must(t, os.Chmod(h.standing, 0o400))
-	refused(t, again.Destroy(standing.Tag, at), "destroy key 0")
+	refused(t, again.Destroy(standing.Tag, at), "destroy key 0: its record is written and the key gives nothing")
+	if _, err := again.Private(standing.Tag); !errors.Is(err, ErrDestroyed) {
+		t.Fatalf("the standing key, its record written beside its file: %v", err)
+	}
 	_, err = Open(h.dir, h.sealing, h.standing)
 	refused(t, err, "finish the destruction of the standing key")
 	must(t, os.Chmod(h.standing, 0o600))

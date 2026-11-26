@@ -477,31 +477,31 @@ func (s *Store) Destroy(tag string, at time.Time) error {
 	i = slices.IndexFunc(s.keys, func(k Key) bool { return k.Tag == tag })
 	k := s.keys[i]
 	record, err := destroyedRecord(k, at)
-	if k.Seq == 0 {
-		// The record beside the file, the file overwritten, the record in
-		// its place: at every point a restart finds the public half.
-		dir, base := filepath.Split(s.standing)
-		if dir == "" {
-			dir = "."
-		}
-		if err == nil {
-			err = writeFile(dir, base+".destroyed", record, false)
-		}
-		if err == nil {
-			err = s.replaceStanding(s.standing + ".destroyed")
-		}
-	} else {
-		if err == nil {
-			err = writeFile(s.dir, destroyedFile(k.Seq), record, false)
-		}
-		if err == nil {
-			err = wipe(filepath.Join(s.dir, keyFile(k.Seq)))
-		}
-	}
 	if err != nil {
 		return fmt.Errorf("sharekeys: destroy key %d: %w", k.Seq, err)
 	}
+	// The record beside the file — the standing key's — or of its own, then
+	// the file gone: at every point a restart finds the public half, and a
+	// record that is written is a destruction to finish (Open).
+	dir, base, finish := s.dir, destroyedFile(k.Seq), func() error { return wipe(filepath.Join(s.dir, keyFile(k.Seq))) }
+	if k.Seq == 0 {
+		dir, base = filepath.Split(s.standing)
+		if dir == "" {
+			dir = "."
+		}
+		base += ".destroyed"
+		finish = func() error { return s.replaceStanding(s.standing + ".destroyed") }
+	}
+	if err := writeFile(dir, base, record, false); err != nil {
+		return fmt.Errorf("sharekeys: destroy key %d: %w", k.Seq, err)
+	}
+	// The record is written: the key is destroyed from here on, and gives
+	// nothing, whatever becomes of its file — as a restart finds it, and as
+	// the custodian's log has it (finding A1-4).
 	s.keys[i].DestroyedAt = at.UTC()
+	if err := finish(); err != nil {
+		return fmt.Errorf("sharekeys: destroy key %d: its record is written and the key gives nothing; its file is not gone yet, and the next start finishes that: %w", k.Seq, err)
+	}
 	return nil
 }
 

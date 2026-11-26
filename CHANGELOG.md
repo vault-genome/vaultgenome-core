@@ -2736,6 +2736,17 @@ given release can still open.
 
 ### Fixed
 
+- **A key is destroyed once the record of its destruction is written**
+  (`internal/genome/sharekeys`, `internal/vault/failover`). When the
+  record was written and the key's file could not then be wiped, the
+  key stayed held in the running process and still opened its shares,
+  and the keeper still held the generations it opens and named them in
+  its word — while the custodian's log had the destruction, and a
+  restart found the key destroyed. Named by a reading (A1-4, 24.11);
+  shown by tests that fail without the change. The key gives nothing
+  from the moment its record is written; what is left of its file is
+  said, and the next start wipes it, as it did.
+
 - **The lineage a custodian gives is read with its rounds free**
   (`internal/vault/failover`). A custodian gives the lineage of its set to
   whoever asks (`GET /v1/custody/lineage`), and read it from its store —
