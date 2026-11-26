@@ -103,6 +103,10 @@ func TestAssembling_TheNewestGenerationHeldWhole(t *testing.T) {
 	f := newFixture(t)
 	_, err := f.r.Assembling(crypto.SuitePublicKey{Suite: crypto.SuiteEd25519, Bytes: make([]byte, 32)}, nil)
 	require.ErrorContains(t, err, "holds no generation whole")
+	// Said to every custodian whose handshake finds nothing whole: the
+	// bundle directory is named as such, not where it is (finding A8-6).
+	require.ErrorContains(t, err, "the bundle directory holds no generation whole")
+	require.NotContains(t, err.Error(), f.bundles)
 
 	p := newPrimary(t, f.bundles)
 	chain := p.seal(1)
@@ -269,6 +273,8 @@ func TestAssembling_StepsOverWhatIsSetAside(t *testing.T) {
 
 	_, err = f.r.Assembling(p.key.Public(), aside(kid(1), kid(0)))
 	require.ErrorContains(t, err, "holds 2 generations whole, and this destination has stepped back from each")
+	require.ErrorContains(t, err, "the bundle directory holds 2 generations whole")
+	require.NotContains(t, err.Error(), f.bundles, "said to a custodian: no path of this machine")
 
 	whole, ok, err := f.r.Whole(p.key.Public())
 	require.NoError(t, err)

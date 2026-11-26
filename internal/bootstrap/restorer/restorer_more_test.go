@@ -211,6 +211,22 @@ func TestRestoreOne_FailsWhenTheBundleChangedSinceTheScan(t *testing.T) {
 			rec := f.record(kid)
 			require.Equal(t, StateFailed, rec.State)
 			require.Contains(t, rec.Error, tc.want)
+			// The error as the destination says it — in the record and in the
+			// failure its TEE signs for every source — names its directories
+			// by what they are (finding A8-6).
+			failed, ok := f.r.Failure(kid)
+			require.True(t, ok)
+			var reason struct {
+				Reason string `json:"reason"`
+			}
+			require.NoError(t, json.Unmarshal(failed.Failure, &reason))
+			for _, said := range []string{rec.Error, reason.Reason} {
+				require.NotContains(t, said, f.bundles)
+				require.NotContains(t, said, f.restores)
+			}
+			if tc.name == "bundle vanished" {
+				require.Contains(t, rec.Error, "the bundle directory/gone.genome")
+			}
 			require.Equal(t, tc.path, rec.Bundle)
 			require.NotNil(t, rec.StartedAt)
 			require.NotNil(t, rec.FinishedAt)

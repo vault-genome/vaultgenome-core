@@ -667,9 +667,9 @@ func (r *Restorer) Assembling(sentinelKey crypto.SuitePublicKey, setAside func(i
 	case err != nil:
 		return "", err
 	case !ok && over > 0:
-		return "", fmt.Errorf("restorer: %s holds %d generations whole, and this destination has stepped back from each: the custodians' refusals stand, and nothing it holds whole is older", r.cfg.BundleDir, over)
+		return "", fmt.Errorf("restorer: the bundle directory holds %d generations whole, and this destination has stepped back from each: the custodians' refusals stand, and nothing it holds whole is older", over)
 	case !ok:
-		return "", fmt.Errorf("restorer: %s holds no generation whole: a bundle with the digest its seal record names, that record under the policy's sentinel key, and its shares", r.cfg.BundleDir)
+		return "", errors.New("restorer: the bundle directory holds no generation whole: a bundle with the digest its seal record names, that record under the policy's sentinel key, and its shares")
 	}
 	return ids.KeyID(whole.KeyID), nil
 }
@@ -825,8 +825,9 @@ func (r *Restorer) restoreOne(kid, path string) {
 		if rmErr := r.clear(kid); rmErr != nil {
 			err = fmt.Errorf("%w; restorer: what the failed restore left could not be removed: %w", err, rmErr)
 		}
+		said := r.byRole(err.Error())
 		r.update(kid, func(rec *Record) {
-			rec.State, rec.FinishedAt, rec.Error = StateFailed, &finished, err.Error()
+			rec.State, rec.FinishedAt, rec.Error = StateFailed, &finished, said
 		})
 		// The failure under the TEE's signature: what a source believes a
 		// restore failed on, and nothing else this destination answers. One
@@ -834,7 +835,7 @@ func (r *Restorer) restoreOne(kid, path string) {
 		// decisions close (receipt.Failure).
 		failed, serr := receipt.SignFailure(receipt.Failure{
 			Schema: receipt.FailureSchema, KeyID: kid, DestinationKind: string(r.cfg.Kind),
-			DestinationMeasurement: hex.EncodeToString(r.cfg.TEE.Measurement()), Reason: receipt.FailureReason(err.Error()), FailedAt: finished,
+			DestinationMeasurement: hex.EncodeToString(r.cfg.TEE.Measurement()), Reason: receipt.FailureReason(said), FailedAt: finished,
 		}, r.cfg.TEE)
 		if serr != nil {
 			r.log.Error("the TEE did not sign that the restore failed: the sources are told nothing they can believe", slog.String("key_id", kid), slog.String("err", serr.Error()))
@@ -859,6 +860,24 @@ func (r *Restorer) restoreOne(kid, path string) {
 	if r.cfg.AfterRestore != nil && verdict != nil && verdict.Level != receipt.GateFail {
 		r.afterRestore(kid, target, path, h.Generation)
 	}
+}
+
+// byRole is an error as the destination says it on the wire — in a
+// restore's record and in the failure the TEE signs, which every source
+// believes —: its directories named by what they are, not where they are
+// on this machine (finding A8-6). Its log keeps the error as it was. The
+// longer directory is named first: one may hold the other.
+func (r *Restorer) byRole(msg string) string {
+	type dir struct{ path, role string }
+	dirs := []dir{{filepath.Clean(r.cfg.BundleDir), "the bundle directory"}, {filepath.Clean(r.cfg.RestoreDir), "the restore directory"}}
+	sort.Slice(dirs, func(i, j int) bool { return len(dirs[i].path) > len(dirs[j].path) })
+	var pairs []string
+	for _, d := range dirs {
+		if d.path != "." && d.path != "/" {
+			pairs = append(pairs, d.path, d.role)
+		}
+	}
+	return strings.NewReplacer(pairs...).Replace(msg)
 }
 
 // afterRestore runs the configured command once for a restore whose gate

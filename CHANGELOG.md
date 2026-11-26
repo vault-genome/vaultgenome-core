@@ -2738,6 +2738,17 @@ given release can still open.
 
 ### Fixed
 
+- **What a destination says on the wire names no path of its own**
+  (`internal/bootstrap/restorer`). A handshake that found nothing whole was
+  refused with the bundle directory's path, to every custodian that asked;
+  and a restore that failed — on a file, or on a bundle that came to carry
+  another key — had its error, the paths of the bundle directory and of
+  the restore directory in it, in the restore's record and in the failure
+  the TEE signs for every source. Now what the destination says names its
+  directories by what they are, the one inside the other too; its log
+  keeps the error as it was. Finding A8-6 of the
+  pre-release reading, part (d).
+
 - **What a peer sends a destination is bounded before it is checked: in
   time, in work, and in its names** (`internal/contracts`,
   `internal/bootstrap`, `internal/genome/bundle`, `internal/shared/ids`,
