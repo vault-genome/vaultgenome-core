@@ -5,18 +5,16 @@ package sentinel
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
 
 // A sentinel that deals to the set a lineage shows is started again while
-// the lineage cannot be held to the policy a second time: no chip's maker
-// answers, or a certificate has run out since the lineage was taken. It
-// starts all the same, and deals to that set. The lineage is in its outbox,
+// the lineage cannot be held to the policy a second time: the registry of
+// verifiers it is started with names none for the machine that came in,
+// say. It starts all the same, and deals to that set. The lineage is in its outbox,
 // and its own last heartbeat, under its own signature, names it by its
 // digest: the sentinel held it to the policy when it took it, and reads it
 // now for the set it shows. Before this was built it did not start in its
@@ -55,19 +53,19 @@ func TestStartedAgainTheSentinelDealsToTheSetOfTheLineageItTook(t *testing.T) {
 		t.Fatalf("the heartbeat names the lineage %q (%s); the outbox holds %q (%s)", h.InForce, h.LineageSHA256, kept, LineageDigest(kept))
 	}
 
-	// Started again while no chip's maker answers: a lineage cannot be held
-	// to the policy.
-	unanswered := func() Config {
+	// Started again with a registry that names no verifier for the machine
+	// that came in: a lineage cannot be held to the policy.
+	unheld := func() Config {
 		again := cfg
 		custody := *cfg.Custody
 		custody.SetOf = func([]byte) (InForce, error) {
-			return InForce{}, fmt.Errorf("the acceptance of the member in place 3: %w", tee.ErrUnreachable)
+			return InForce{}, errors.New("the acceptance of the member in place 3: the registry names no verifier for the machine there")
 		}
 		again.Custody = &custody
 		return again
 	}
 	r.book().words = map[string][]byte{}
-	again, err := New(unanswered())
+	again, err := New(unheld())
 	if err != nil {
 		t.Fatalf("the sentinel does not start again in its own outbox: %v", err)
 	}
@@ -84,14 +82,15 @@ func TestStartedAgainTheSentinelDealsToTheSetOfTheLineageItTook(t *testing.T) {
 	}
 
 	// Another lineage in the outbox than the one the heartbeat names is held
-	// to the policy as one a custodian gives: with no chip's maker answering
-	// it does not hold, and the sentinel does not go by it. The sentinel
-	// knows the lineage it held by its bytes: one of the same re-dealings in
-	// other bytes is another, as a longer one put in its place is.
+	// to the policy as one a custodian gives: with no verifier for the machine
+	// that came in it does not hold, and the sentinel does not go by it. The
+	// sentinel knows the lineage it held by its bytes: one of the same
+	// re-dealings in other bytes is another, as a longer one put in its place
+	// is.
 	for _, other := range []string{"one, in other bytes", "two"} {
 		write(t, filepath.Join(r.outbox, LineageFile(testPolicySerial)), other)
-		if _, err := New(unanswered()); err == nil || !strings.Contains(err.Error(), "does not hold") || !strings.Contains(err.Error(), "could not be reached") {
-			t.Fatalf("the lineage %q, which the heartbeat does not name, with no chip's maker to hold it to: %v", other, err)
+		if _, err := New(unheld()); err == nil || !strings.Contains(err.Error(), "does not hold") || !strings.Contains(err.Error(), "names no verifier") {
+			t.Fatalf("the lineage %q, which the heartbeat does not name, with no verifier to hold it to: %v", other, err)
 		}
 	}
 	// Held to the policy, it is taken as before.

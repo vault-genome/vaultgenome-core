@@ -9,21 +9,20 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
 
-// A lineage a custodian gave that could not be judged is asked for again.
-// While a chip's maker does not answer, a lineage cannot be held to the
-// policy: that says nothing of the lineage, and the custodian — whose word
-// stays the same until the sentinel deals to the set it names — was asked
-// for it once and never again, so the sentinel went on dealing to the set
-// it had left, the machine that was replaced among it, until a custodian
-// said another word. It is asked again now, a minute later and not at
-// every round; so is one that holds and that the outbox could not keep.
-// A lineage refused for what it is, is asked for once for a word, as
-// before.
+// A lineage a custodian gave that could not be judged is asked for again:
+// one that holds and that the outbox could not keep. The custodian's word
+// stays the same until the sentinel deals to the set it names, so a
+// lineage asked for once and never again left the sentinel dealing to the
+// set it had left, the machine that was replaced among it, until a
+// custodian said another word. It is asked again a minute later, and not
+// at every round. A lineage refused is refused for what it is, and asked
+// for once for a word, as before — whatever the refusal says: holding a
+// lineage asks no chip's maker (ADR 0042, "What a later reader cannot
+// check"), and a refusal that names one is the lineage's own all the same.
 func TestALineageThatCouldNotBeJudgedIsAskedForAgain(t *testing.T) {
 	r := newRig(t)
 	_, pubs := custodianKeys(t, 4)
@@ -31,11 +30,12 @@ func TestALineageThatCouldNotBeJudgedIsAskedForAgain(t *testing.T) {
 	reserve := r.custodian(4, pubs[3])
 	sets := map[string]InForce{"one": r.in([]string{firstRedealing}, c1, c2, reserve)}
 	cfg, lineages := r.told(2, pubs[:3], sets)
-	// The makers of the chips are silent until the test says otherwise.
-	silent := true
+	// The lineage is refused, the refusal naming a chip's maker that did not
+	// answer, until the test says otherwise.
+	refused := true
 	holds1 := cfg.Custody.SetOf
 	cfg.Custody.SetOf = func(raw []byte) (InForce, error) {
-		if silent {
+		if refused {
 			return InForce{}, fmt.Errorf("the acceptance of the member in place 3: %w", tee.ErrUnreachable)
 		}
 		return holds1(raw)
@@ -62,21 +62,17 @@ func TestALineageThatCouldNotBeJudgedIsAskedForAgain(t *testing.T) {
 	}
 
 	ask("under a new word", 1)
-	old("with the makers silent")
-	// Not at every round: the same answer would be fetched and held again.
+	old("with the lineage refused")
 	ask("at the next round", 0)
-	r.clock.advance(LineageAgainAfter - time.Second)
-	ask("a second short of the wait", 0)
-	// After the wait, and again after the next while the makers stay silent.
-	r.clock.advance(time.Second)
-	ask("after the wait", 1)
-	old("with the makers still silent")
-	ask("at the round after that", 0)
-	r.clock.advance(LineageAgainAfter)
-	silent = false
-	ask("after the wait, with the makers answering", 1)
+	r.clock.advance(2 * LineageAgainAfter)
+	ask("after the wait: the refusal is the lineage's own", 0)
+	old("with the lineage refused and not asked for again")
+	// Under its next word the custodian is asked again.
+	refused = false
+	r.sayAt(c1, 1, s.ID(), firstRedealing, holds(gen0))
+	ask("under the next word", 1)
 	if set := s.inForce(); set[2].Custodian != reserve.config().Custodian || s.custody.by() != firstRedealing {
-		t.Fatalf("with the makers answering the sentinel deals to %+v by %q", set, s.custody.by())
+		t.Fatalf("under the next word the sentinel deals to %+v by %q", set, s.custody.by())
 	}
 	// Taken, it is asked for no more.
 	r.clock.advance(LineageAgainAfter)

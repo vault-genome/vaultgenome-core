@@ -2736,6 +2736,20 @@ given release can still open.
 
 ### Fixed
 
+- **A lineage is asked for again only when the outbox could not keep
+  it** (ADR 0042, decision 9; `internal/genome/sentinel`,
+  `docs/operator/07_failover.md`). The sentinel asked a custodian for
+  its lineage again a minute later when the refusal said that a chip's
+  maker did not answer, and the operator's guide said so, and that a
+  lineage in the outbox the heartbeat does not name is held with every
+  machine's TEE verified. Holding a lineage asks no chip's maker: its
+  statements are held to their makers' signatures and to what their
+  reports claim (the two entries below), and that path of the sentinel
+  could not be taken. A lineage refused is refused for what it is, and
+  the custodian is asked again under its next word, as for any other
+  refusal; one that held and that the outbox could not keep is asked
+  for again a minute later, as before. The guide says what is held.
+
 - **What the operator's next policy inherits is held to what each report
   claims, not to the report again** (ADR 0042, decision 8 and "What a
   later reader cannot check"; `internal/shared/tee`,

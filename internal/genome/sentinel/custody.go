@@ -116,9 +116,9 @@ type CustodyConfig struct {
 	// unless it is the lineage its own last heartbeat names, by its digest:
 	// that one the sentinel held to the policy when it took it, and SetTaken
 	// reads the set it shows with no statement of it held to its maker a
-	// second time. A chip's maker that does not answer at a start, or a
-	// certificate that has run out since, then does not keep the sentinel
-	// from starting in its own outbox. Lineage, SetOf and SetTaken: all
+	// second time. Neither asks a chip's maker: a lineage is held to its
+	// statements' signatures and to what their reports claim (ADR 0042,
+	// "What a later reader cannot check"). Lineage, SetOf and SetTaken: all
 	// three, or none.
 	Lineage  LineageSource
 	SetOf    func(lineage []byte) (InForce, error)
@@ -233,11 +233,11 @@ type heldWord struct {
 }
 
 // LineageAgainAfter is how long a custodian is not asked for its lineage
-// again after one it gave could not be judged: a chip's maker did not
-// answer while it was held to the policy, or the outbox could not be
-// written. Such an answer says nothing of the lineage, and the same one is
-// asked for again; the wait keeps a lineage of sixteen megabytes from being
-// fetched and held at every round while the maker is silent.
+// again after one it gave could not be judged: it held, and the outbox
+// could not be written. Such an answer says nothing of the lineage, and the
+// same one is asked for again; the wait keeps a lineage of sixteen
+// megabytes from being fetched and held at every round while the outbox
+// cannot be written.
 const LineageAgainAfter = time.Minute
 
 // dealing is one generation dealt under custody, as words name it.
@@ -353,8 +353,8 @@ func (s *Sentinel) loadCustody(chain []SealRecord, was *Heartbeat) error {
 	default:
 		// The lineage its own last heartbeat names is the one the sentinel
 		// held to the policy when it took it: it is read for the set it
-		// shows, and held to no chip's maker a second time. Any other is
-		// held as one a custodian gives.
+		// shows, and none of its statements is held a second time. Any
+		// other is held as one a custodian gives.
 		sum, hold := LineageDigest(raw), c.SetOf
 		if was != nil && was.Custody != nil && was.Custody.LineageSHA256 == sum {
 			hold = c.SetTaken
@@ -598,8 +598,8 @@ func (s *Sentinel) take(i int, m CustodianConfig, raw []byte, err error) {
 // the sentinel holds of it, until it says another: what it gives is
 // fetched and judged once for a word, however large and however often the
 // sentinel asks. One that did not answer is asked again at the next round;
-// one whose lineage could not be judged — a chip's maker was silent, or
-// the outbox could not be written — after LineageAgainAfter.
+// one whose lineage could not be judged — it held, and the outbox could not
+// be written — after LineageAgainAfter.
 //
 // It runs inside an asking (AskCustodians): the words it reads and the
 // lineage it holds are not changed by anything else while it runs.
@@ -645,10 +645,11 @@ func (s *Sentinel) learn(ctx context.Context, timeout time.Duration) {
 			err = errors.New("sentinel: it does not carry further the lineage of the set this sentinel deals to")
 		}
 		// What a custodian gave is judged once for a word: taken, or
-		// refused for good. An answer that could not be judged — a chip's
-		// maker did not answer while it was held, or it holds and the outbox
-		// could not keep it — is asked for again, and not at once.
-		unjudged := errors.Is(err, tee.ErrUnreachable)
+		// refused for good. Holding it asks no chip's maker (ADR 0042, "What
+		// a later reader cannot check"), and every refusal is the lineage's
+		// own; an answer that holds and that the outbox could not keep was
+		// not judged, and is asked for again, and not at once.
+		unjudged := false
 		if err == nil {
 			err = writeAtomic(s.cfg.Outbox, LineageFile(c.PolicySerial), raw, false)
 			unjudged = err != nil

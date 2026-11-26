@@ -806,16 +806,17 @@ releases its own share, and the standby assembles the key inside its TEE.
   (`custody.in_force`), the lineage the sentinel deals by
   (`custody.lineage_sha256`: the bytes of `custody-lineage-<serial>.json`
   in the outbox). A sentinel that is started again reads that lineage
-  for its set without asking a chip's maker; a lineage in the outbox
-  that its last heartbeat does not name it holds to the policy again,
-  with every machine's TEE verified, and does not start when it cannot
-  (`the lineage of the custodians' set in <outbox> does not hold`). While
-  it runs, a lineage a custodian gives that it cannot take is said once
-  (`a custodian's lineage was not taken`, `WARN`, with the reason). When
-  the reason is a chip's maker that did not answer, or the outbox, the
-  sentinel asks for it again a minute later and goes on dealing to the
-  set it has until then; any other reason is the lineage's own, and that
-  custodian is asked again when it says another word. A custodian that could not take its share (`CUSTODY_FAULT` on
+  for its set as it took it; a lineage in the outbox that its last
+  heartbeat does not name it holds to the policy again — each statement
+  to its maker's signature and to what its report claims, which asks no
+  chip's maker — and does not start when it cannot (`the lineage of the
+  custodians' set in <outbox> does not hold`). While it runs, a lineage
+  a custodian gives that it cannot take is said once (`a custodian's
+  lineage was not taken`, `WARN`, with the reason). When the outbox
+  could not keep it, the sentinel asks for it again a minute later and
+  goes on dealing to the set it has until then; any other reason is the
+  lineage's own, and that custodian is asked again when it says another
+  word. A custodian that could not take its share (`CUSTODY_FAULT` on
   its log) has the sentinel seal the state anew, once, as the next
   generation under a new key: the key of the one it could not take is
   erased by then. A custodian whose faults keep coming is answered less
