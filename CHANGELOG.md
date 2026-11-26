@@ -2736,6 +2736,14 @@ given release can still open.
 
 ### Fixed
 
+- **A key no longer held is offered to nobody** (`internal/vault/failover`).
+  A custodian's word offers the newest key of its store for its next
+  share, and did not ask whether that key was still held: a newest key
+  destroyed — the record of its destruction written — was offered again,
+  and a share dealt to it would have opened nowhere. Named by a reading
+  (A5-6, 24.11); shown by a test that fails without the change. A key no
+  longer held is as one already used: the custodian makes a new one.
+
 - **A file of the outbox is read as the file at its name**
   (`internal/genome/sentinel`). A reader of an outbox looked at a file —
   a regular file, within its bound — and then read it by its name: a link

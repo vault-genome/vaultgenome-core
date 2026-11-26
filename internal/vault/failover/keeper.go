@@ -2658,7 +2658,10 @@ func (k *Keeper) destruction(o outlivedKey, word *standbyWord, at time.Time) ent
 func (k *Keeper) say(trusted []sentinel.SealRecord, from uint64) error {
 	keys := k.cfg.Keys.Keys()
 	next := keys[len(keys)-1]
-	used := next.Seq == 0
+	// A key no longer held — destroyed, its record written (sharekeys) — is
+	// offered to nobody: a share dealt to it would open nowhere (finding
+	// A5-6).
+	used := next.Seq == 0 || !next.Held()
 	for _, rec := range trusted {
 		tag, ok := k.dealtTo(rec)
 		used = used || (ok && tag == next.Tag)
