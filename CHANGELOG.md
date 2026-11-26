@@ -2738,6 +2738,20 @@ given release can still open.
 
 ### Fixed
 
+- **The second reader of key shares holds the form too**
+  (`tools/keyshare`, `internal/genome/keyshare`, `internal/genome/escrow`).
+  It dealt the vectors' sharings again and agreed on the arithmetic, and
+  read nothing of the form: not the bytes of a share or a sub-share, not a
+  dealing's ID, not the AAD a sub-share's envelope is bound under, and not
+  the bounds — a threshold of two at the least, at most 255 shares,
+  indices 1 to 255. The vectors now carry the bytes of every share and
+  sub-share and every dealing's ID, escrow writes down the AAD of four
+  envelopes' contexts, and the reader writes each again, parses it back,
+  refuses another length, an index out of bounds and a value at the
+  group's order, and holds every sharing to the bounds; the differential
+  test has it refuse each spoiled. Finding A1-9 of the pre-release
+  reading.
+
 - **What a destination says on the wire names no path of its own**
   (`internal/bootstrap/restorer`). A handshake that found nothing whole was
   refused with the bundle directory's path, to every custodian that asked;

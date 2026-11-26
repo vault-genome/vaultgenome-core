@@ -26,10 +26,14 @@ import (
 // below; a change in it is a change of the format or of the arithmetic.
 const vectorsFile = "testdata/vectors.json"
 
+// vectorShare is a share, or a sub-share, by its index and its two
+// values, and as its bytes are written (Share.Bytes, SubShare.Bytes): what
+// the second reader encodes again and parses back (finding A1-9).
 type vectorShare struct {
 	Index uint32 `json:"index"`
 	S     string `json:"s"`
 	T     string `json:"t"`
+	Bytes string `json:"bytes"`
 }
 
 type vectorCase struct {
@@ -52,6 +56,7 @@ type vectorDealing struct {
 	F      []string      `json:"f"`
 	G      []string      `json:"g"`
 	Fresh  []string      `json:"fresh"`
+	ID     string        `json:"id"`
 	Dealt  []vectorShare `json:"dealt"`
 }
 
@@ -127,7 +132,7 @@ func makeVectors(t *testing.T) vectorsDoc {
 			vc.Commitments = append(vc.Commitments, hex.EncodeToString(cm[j]))
 		}
 		for _, sh := range shares {
-			vc.Dealt = append(vc.Dealt, vectorShare{Index: sh.Index, S: hex.EncodeToString(f.encode(sh.s)), T: hex.EncodeToString(f.encode(sh.t))})
+			vc.Dealt = append(vc.Dealt, vectorShare{Index: sh.Index, S: hex.EncodeToString(f.encode(sh.s)), T: hex.EncodeToString(f.encode(sh.t)), Bytes: hex.EncodeToString(sh.Bytes())})
 		}
 		doc.Cases = append(doc.Cases, vc)
 		byName[c.name] = dealt{shares, cm}
@@ -170,8 +175,9 @@ func makeVectors(t *testing.T) vectorsDoc {
 			for _, e := range dealing.Fresh {
 				vd.Fresh = append(vd.Fresh, hex.EncodeToString(e))
 			}
+			vd.ID = dealing.ID()
 			for _, ss := range dealtSubs {
-				vd.Dealt = append(vd.Dealt, vectorShare{Index: ss.Index, S: hex.EncodeToString(f.encode(ss.s)), T: hex.EncodeToString(f.encode(ss.t))})
+				vd.Dealt = append(vd.Dealt, vectorShare{Index: ss.Index, S: hex.EncodeToString(f.encode(ss.s)), T: hex.EncodeToString(f.encode(ss.t)), Bytes: hex.EncodeToString(ss.Bytes())})
 				subs[ss.Index] = append(subs[ss.Index], ss)
 			}
 			vr.Dealings = append(vr.Dealings, vd)
@@ -187,7 +193,7 @@ func makeVectors(t *testing.T) vectorsDoc {
 			sh, joined, err := Join(base.cm, dealings, subs[j])
 			require.NoError(t, err)
 			require.Equal(t, cm, joined)
-			vr.Joined = append(vr.Joined, vectorShare{Index: sh.Index, S: hex.EncodeToString(f.encode(sh.s)), T: hex.EncodeToString(f.encode(sh.t))})
+			vr.Joined = append(vr.Joined, vectorShare{Index: sh.Index, S: hex.EncodeToString(f.encode(sh.s)), T: hex.EncodeToString(f.encode(sh.t)), Bytes: hex.EncodeToString(sh.Bytes())})
 		}
 		doc.Redealings = append(doc.Redealings, vr)
 	}
@@ -235,6 +241,7 @@ func TestVectors(t *testing.T) {
 			tt, err := hex.DecodeString(d.T)
 			require.NoError(t, err)
 			b := append(append([]byte{0, 0, 0, byte(d.Index)}, s...), tt...)
+			require.Equal(t, hex.EncodeToString(b), d.Bytes, "%s, index %d: the bytes of the share", c.Name, d.Index)
 			shares[i], err = ParseShare(b)
 			require.NoError(t, err)
 			require.NoError(t, cm.Check(shares[i]), "%s, index %d", c.Name, d.Index)
@@ -272,11 +279,13 @@ func TestVectors(t *testing.T) {
 		subs := map[uint32][]SubShare{}
 		for _, d := range r.Dealings {
 			dealing := Dealing{Dealer: d.Dealer, Fresh: points(d.Fresh)}
+			require.Equal(t, d.ID, dealing.ID(), "%s: the ID of the dealing of share %d", r.Name, d.Dealer)
 			require.Len(t, d.Dealt, len(r.Members), r.Name)
 			for i, v := range d.Dealt {
 				require.Equal(t, r.Members[i], v.Index, r.Name)
 				b := []byte{0, 0, 0, byte(d.Dealer), 0, 0, 0, byte(v.Index)}
 				b = append(append(b, points([]string{v.S})[0]...), points([]string{v.T})[0]...)
+				require.Equal(t, hex.EncodeToString(b), v.Bytes, "%s: the bytes of the sub-share of share %d for index %d", r.Name, d.Dealer, v.Index)
 				ss, err := ParseSubShare(b)
 				require.NoError(t, err)
 				require.NoError(t, dealing.Check(old, ss), "%s, the sub-share of share %d for index %d", r.Name, d.Dealer, v.Index)
@@ -297,6 +306,7 @@ func TestVectors(t *testing.T) {
 			require.Equal(t, r.Joined[i].Index, sh.Index, r.Name)
 			require.Equal(t, r.Joined[i].S, hex.EncodeToString(scalars.encode(sh.s)), "%s, index %d", r.Name, j)
 			require.Equal(t, r.Joined[i].T, hex.EncodeToString(scalars.encode(sh.t)), "%s, index %d", r.Name, j)
+			require.Equal(t, r.Joined[i].Bytes, hex.EncodeToString(sh.Bytes()), "%s, index %d", r.Name, j)
 			joined[i] = sh
 		}
 		subsets(len(joined), r.Threshold, func(s []int) {

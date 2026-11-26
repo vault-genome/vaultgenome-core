@@ -10,7 +10,8 @@ written out in the file, so that what the product's arithmetic is held to
 can be read. It does not run in constant time and is not for keys in use.
 
 ```bash
-python3 -I tools/keyshare/reader.py --vectors internal/genome/keyshare/testdata/vectors.json
+python3 -I tools/keyshare/reader.py --vectors internal/genome/keyshare/testdata/vectors.json \
+  --aad-vectors internal/genome/escrow/testdata/subshare_aad.json
 ```
 
 The vectors file holds sharings dealt from written-down coefficients. For
@@ -33,8 +34,23 @@ new shares the file says; gives the key back from every threshold-sized
 set of them; and requires every share of the old sharing to fail against
 the new commitments.
 
+It holds what it reads to the form too, not only to the arithmetic: a
+sharing of a threshold of two at the least, no more shares than 255 and
+no fewer than the threshold; the bytes of every share (its index in four
+bytes, then its two values in 48 each) and of every sub-share (the
+dealer's index first), which it writes again and parses back, refusing
+another length, an index of 0 or 256 and a value at the group's order;
+and the ID of every dealing (its dealer and its fresh commitments, each
+with its length). With `--aad-vectors` it computes again the AAD a
+sub-share's envelope is bound under — the re-dealing, the key, the
+sharing, the dealing, the dealer, the member — for each context
+`internal/genome/escrow` writes down.
+
 Exit 0 when all of it holds; 1 otherwise, naming the first difference.
 
 `internal/genome/keyshare/differential_test.go` (build tag
 `differential`) runs it on the vectors the package's own test writes and
-holds itself to, and the `differential` workflow runs that test.
+holds itself to, and on the AAD vectors escrow's test writes, and requires
+it to refuse each of them spoiled — a share's bytes, a dealing's ID, an
+AAD, a threshold of one, 256 shares — saying what; the `differential`
+workflow runs that test.

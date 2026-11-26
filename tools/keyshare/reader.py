@@ -153,6 +153,76 @@ H_DST = b"VAULT-GENOME-KEYSHARE-V01-with-P384_XMD:SHA-384_SSWU_RO_"
 H_LABEL = b"the second generator of the Pedersen commitments of shamir-pedersen-p384-v1"
 
 
+MIN_THRESHOLD, MAX_SHARES = 2, 255
+SCALAR_SIZE = 48
+SHARE_SIZE = 4 + 2 * SCALAR_SIZE        # the index, then the two values
+SUB_SHARE_SIZE = 8 + 2 * SCALAR_SIZE    # the dealer, the index, then the two values
+SUB_SHARE_AAD_LABEL = b"vault-genome key-sub-share v1\x00"
+
+
+def share_bytes(i, s, t):
+    """A share as it is written: its index in four bytes, big-endian, then its two values in 48 each."""
+    return i.to_bytes(4, "big") + s.to_bytes(SCALAR_SIZE, "big") + t.to_bytes(SCALAR_SIZE, "big")
+
+
+def sub_share_bytes(dealer, i, s, t):
+    """A sub-share as it is written: the dealer's index, then the share it is at the member's index."""
+    return dealer.to_bytes(4, "big") + share_bytes(i, s, t)
+
+
+def parse_share(b):
+    """The index and the two values of a share's bytes; None for what is no share: another length, an index
+    outside 1 to 255, a value not below the group's order."""
+    if len(b) != SHARE_SIZE:
+        return None
+    i = int.from_bytes(b[:4], "big")
+    s, t = int.from_bytes(b[4:4 + SCALAR_SIZE], "big"), int.from_bytes(b[4 + SCALAR_SIZE:], "big")
+    if not 1 <= i <= MAX_SHARES or s >= N or t >= N:
+        return None
+    return i, s, t
+
+
+def parse_sub_share(b):
+    """The dealer and the share of a sub-share's bytes; None for what is none, the dealer held as an index is."""
+    if len(b) != SUB_SHARE_SIZE:
+        return None
+    dealer = int.from_bytes(b[:4], "big")
+    share = parse_share(b[4:])
+    if not 1 <= dealer <= MAX_SHARES or share is None:
+        return None
+    return (dealer,) + share
+
+
+def spoilt_encodings(b, head):
+    """What a parser must refuse of a good encoding b whose first head bytes are indices: one byte short or
+    long, each index 0 and 256, and a value at the group's order."""
+    out = [b[:-1], b + b"\x00"]
+    for at in range(0, head, 4):
+        for idx in (0, MAX_SHARES + 1):
+            out.append(b[:at] + idx.to_bytes(4, "big") + b[at + 4:])
+    out.append(b[:head] + N.to_bytes(SCALAR_SIZE, "big") + b[head + SCALAR_SIZE:])
+    return out
+
+
+def dealing_id(dealer, fresh):
+    """A dealing's ID: its dealer and its fresh commitments, each with its length (keyshare.Dealing.ID)."""
+    h = hashlib.sha256(b"vault-genome key-dealing v1\x00" + SCHEME.encode() + b"\x00")
+    h.update(dealer.to_bytes(4, "big"))
+    h.update(len(fresh).to_bytes(4, "big"))
+    for e in fresh:
+        h.update(len(e).to_bytes(4, "big"))
+        h.update(e)
+    return h.hexdigest()
+
+
+def sub_share_aad(v):
+    """What a sub-share's envelope is bound under: the re-dealing, the key, the sharing, the dealing, then the
+    dealer and the member in four bytes each (escrow.SubShareContext)."""
+    return (SUB_SHARE_AAD_LABEL + v["redealing"].encode() + b"\x00" + v["key_id"].encode() + b"\x00"
+            + v["sharing"].encode() + b"\x00" + v["dealing"].encode() + b"\x00"
+            + v["dealer"].to_bytes(4, "big") + v["member"].to_bytes(4, "big"))
+
+
 def commit(s, t, H):
     return add(mul(s, G), mul(t, H))
 
@@ -198,6 +268,8 @@ def verify_case(case, H):
     key = int(case["key"], 16)
     f = [int(x, 16) for x in case["f"]]
     g = [int(x, 16) for x in case["g"]]
+    if not MIN_THRESHOLD <= k_thr <= n <= MAX_SHARES:
+        return f"{name}: {k_thr} of {n}: a threshold is {MIN_THRESHOLD} at the least, the shares no fewer and at most {MAX_SHARES}"
     if f[0] != key or len(f) != k_thr or len(g) != k_thr:
         return f"{name}: the coefficients do not fit the key and the threshold"
     shares, commitments = deal(f, g, n, H)
@@ -208,6 +280,12 @@ def verify_case(case, H):
     listed = [(s["index"], int(s["s"], 16), int(s["t"], 16)) for s in case["dealt"]]
     if shares != listed:
         return f"{name}: the shares differ"
+    for sh, v in zip(listed, case["dealt"]):
+        b = share_bytes(*sh)
+        if b.hex() != v["bytes"] or parse_share(b) != sh:
+            return f"{name}: the bytes of the share with index {sh[0]} differ"
+        if any(parse_share(bad) is not None for bad in spoilt_encodings(b, 4)):
+            return f"{name}: what is no share is read as the share with index {sh[0]}"
     read = [decompress(bytes.fromhex(e)) for e in case["commitments"]]
     for sh in listed:
         if not check(sh, read, H):
@@ -274,6 +352,8 @@ def verify_redealing(r, cases, H):
             return f"{name}: the dealing of share {i} has not the coefficients of the threshold {thr}"
         if [compress(commit(fj, gj, H)).hex() for fj, gj in zip(f[1:], g[1:])] != d["fresh"]:
             return f"{name}: the commitments of the dealing of share {i} differ"
+        if dealing_id(i, [bytes.fromhex(e) for e in d["fresh"]]) != d["id"]:
+            return f"{name}: the ID of the dealing of share {i} differs"
         # the commitment to the constant terms is not the dealer's to give: it is computed from the old sharing
         cm = [expected(old, i)] + [decompress(bytes.fromhex(e)) for e in d["fresh"]]
         if cm[0] != commit(f[0], g[0], H):
@@ -281,6 +361,12 @@ def verify_redealing(r, cases, H):
         listed = [(s["index"], int(s["s"], 16), int(s["t"], 16)) for s in d["dealt"]]
         if listed != [(j, ev(f, j), ev(g, j)) for j in members]:
             return f"{name}: the sub-shares of share {i} differ"
+        for (j, s, t), v in zip(listed, d["dealt"]):
+            b = sub_share_bytes(i, j, s, t)
+            if b.hex() != v["bytes"] or parse_sub_share(b) != (i, j, s, t):
+                return f"{name}: the bytes of the sub-share of share {i} for index {j} differ"
+            if any(parse_sub_share(bad) is not None for bad in spoilt_encodings(b, 8)):
+                return f"{name}: what is no sub-share is read as that of share {i} for index {j}"
         for j, s, t in listed:
             if not check((j, s, t), cm, H):
                 return f"{name}: the sub-share of share {i} for index {j} does not check"
@@ -304,6 +390,9 @@ def verify_redealing(r, cases, H):
               for j in members]
     if joined != [(s["index"], int(s["s"], 16), int(s["t"], 16)) for s in r["joined"]]:
         return f"{name}: the new shares differ"
+    for sh, v in zip(joined, r["joined"]):
+        if share_bytes(*sh).hex() != v["bytes"]:
+            return f"{name}: the bytes of the new share with index {sh[0]} differ"
     for sh in joined:
         if not check(sh, new, H):
             return f"{name}: the new share with index {sh[0]} does not check"
@@ -324,6 +413,7 @@ def verify_redealing(r, cases, H):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--vectors", required=True, help="the vectors file of internal/genome/keyshare")
+    ap.add_argument("--aad-vectors", help="the AAD vectors file of internal/genome/escrow (sub-share envelopes)")
     args = ap.parse_args()
     with open(args.vectors, encoding="utf-8") as fh:
         doc = json.load(fh)
@@ -348,8 +438,24 @@ def main():
         if err:
             print("FAIL:", err)
             return 1
+    aads = ""
+    if args.aad_vectors:
+        with open(args.aad_vectors, encoding="utf-8") as fh:
+            av = json.load(fh)
+        if av.get("label", "").encode() != SUB_SHARE_AAD_LABEL:
+            print(f"FAIL: the AAD vectors are under the label {av.get('label')!r}")
+            return 1
+        for n, v in enumerate(av["vectors"]):
+            if not (1 <= v["dealer"] <= MAX_SHARES and 1 <= v["member"] <= MAX_SHARES):
+                print(f"FAIL: AAD vector {n}: a dealer or a member outside 1 to {MAX_SHARES}")
+                return 1
+            if sub_share_aad(v).hex() != v["aad"]:
+                print(f"FAIL: AAD vector {n}: the AAD differs")
+                return 1
+        aads = f"; {len(av['vectors'])} sub-share AADs agree"
     print(f"OK: {len(doc['cases'])} cases and {len(doc['redealings'])} re-dealings; the second generator, "
-          "the commitments, the shares, the sub-shares and the keys agree")
+          "the commitments, the shares, the sub-shares and the keys agree, and the bytes of every share and "
+          f"sub-share and the ID of every dealing{aads}")
     return 0
 
 
