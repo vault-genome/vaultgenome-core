@@ -22,6 +22,7 @@ bash scripts/hardware-test/authority-quorum/dry-run.sh rearmed         # … the
 bash scripts/hardware-test/authority-quorum/dry-run.sh word            # … two custodians behind the sentinel's last word, the path closed for it
 bash scripts/hardware-test/authority-quorum/dry-run.sh follows         # … a custodian that lost the key of its share follows the two that gave the key
 bash scripts/hardware-test/authority-quorum/dry-run.sh replace         # part two: the set made whole with no person, the next policy, and a second loss
+bash scripts/hardware-test/authority-quorum/dry-run.sh replace-alone   # … what it refuses: one custodian alone brings no machine in and gives no key
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project>       # five SEV-SNP machines: the acceptance
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> alone
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> behind
@@ -45,8 +46,10 @@ the kit is the release by two custodians. Part two is the set made whole
 again with no person: the replacement of a lost custodian by the machine
 of the policy's reserve (ADR 0042, decision 8). Its first act is the mode
 `replace`, below — the set made whole, the operator's next policy, and a
-second loss —, run on a workstation (`dry-run.sh replace`); `run.sh`
-boots no machine of the reserve yet.
+second loss —; what it refuses, the mode `replace-alone` — one custodian
+alone brings no machine in and gives no key. Both run on a workstation
+(`dry-run.sh replace`, `dry-run.sh replace-alone`); `run.sh` boots no
+machine of the reserve yet.
 
 ## The five machines
 
@@ -548,14 +551,47 @@ par with one that stayed —, gated EXACT; the key given each time by two
 and nowhere else; two primaries and two custodians lost in one run; and
 the times of the second loss.
 
+### `replace-alone`: one custodian alone brings no machine in and gives no key (part two)
+
+What the replacement refuses, as the release binaries show it
+(`TestLiveCustody_OneCustodianAloneBringsNoMachineIn`, `test/integration`):
+the policy of `replace` — R4 its reserve, the same `lost_seconds` — with a
+life of its own for a decision, twenty seconds on a workstation, and no
+sentinel of the standby: nothing comes back for it to go on with. **The
+primary, R1 and R3 are lost at once.**
+
+1. R2 is left alone. It decides on the silence and releases its share:
+   the standby holds that share and no other, its key collecting — one
+   share is no key —, and restores nothing.
+2. R2's decision runs out its life with no restore confirmed, and its
+   report says so; the standby is done with the share. `sagvd failover`
+   runs on: R2 is a custodian still, and decides again while the primary
+   is silent.
+3. Between its decisions — a custodian takes no round of a re-dealing
+   while a decision of its own is open — R2 holds R1 and R3 lost on their
+   silence, and asks whether another custodian holds them so. None does:
+   its program says of each that it is held lost by this custodian and 0
+   of the others, and the threshold is 2. Neither is decided lost, and no
+   replacement is opened.
+4. R4 is armed as the machine of the reserve, and nothing asks it in: no
+   record on its log that a re-dealing stood for it or put shares in
+   force, no share, no re-dealing kept, no word answered.
+
+`check.sh` holds the record to each of these — the standby's view of the
+one share while R2's decision is open, and after it; R2's decisions, its
+holdings and its program's words; what R2 and R4 keep —, and part one's
+checks to the time before the loss.
+
 ## `dry-run.sh`: the same scripts without a cloud
 
-`dry-run.sh` runs `primary.sh`, `custodian.sh` three times, `standby.sh` and
-`operator.sh` — the scripts `run.sh` boots — as processes of one
-workstation, each in a directory of its own, with a simulated TEE, a
-directory where the run's bucket would be, and a tree of files where the
-model would be; then `check.sh` on the record they leave. All eight modes.
-It needs Go and Python 3. It says nothing about real chips, sealed keys,
+`dry-run.sh` runs the scripts `run.sh` boots — `primary.sh`; `custodian.sh`
+three times, four under a policy that names a reserve, for its machine;
+`standby.sh`, in `replace` for C as well; and `operator.sh` — as processes
+of one workstation, each in a directory of its own, with a simulated TEE,
+a directory where the run's bucket would be, and a tree of files where the
+model would be; then `check.sh` on the record they leave. Every mode: part
+one's eight, and part two's `replace` and `replace-alone`. It needs Go and
+Python 3. It says nothing about real chips, sealed keys,
 the model or real timings: a generation there is a small tree in a
 genome's shape, the gate's door answers each fixture with the reference
 the tree holds, and the training that goes on is a file written a moment
@@ -652,7 +688,8 @@ answers, token IDs and public halves only.
   custodians, each of which has recorded that it holds the third lost. The
   replacement — the two that are left bringing a machine of the reserve
   in, without a person — is part two of the kit: its first act is the mode
-  `replace`, on a workstation so far. In the runs where the
+  `replace`, and what it refuses the mode `replace-alone`, on a
+  workstation so far. In the runs where the
   standby does not go on, a custodian's command ends with the restore,
   before the two minutes are over: its log then holds no record of the
   loss. And a custodian that this run keeps away, or kills and starts

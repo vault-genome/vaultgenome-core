@@ -55,6 +55,30 @@
 #           the chain once. Its share of that generation went to a key it
 #           has destroyed: it says so, the standby's sentinel seals the
 #           state anew, and all three hold their shares of that
+#   word    two custodians away while generation 2 is sealed, back with
+#           copies that end at generation 1 and the sentinel's word that
+#           names it; the path to the standby does not carry the
+#           sentinel's later word for a time: neither refuses meanwhile,
+#           and once it is carried generation 2 comes back
+#   replace part two of the kit: the acceptance under a policy that names
+#           a reserve of one machine. The two custodians that stay hold the
+#           one lost with the primary lost, and the replacement they open
+#           by themselves brings the machine of the reserve into its place:
+#           the shares of every generation they hold dealt anew and put in
+#           force by all three, the keys of the old shares destroyed, no
+#           key assembled anywhere; the standby's sentinel deals to the set
+#           the re-dealing left. Then the operator's next policy — the
+#           standby that went on its primary, a new standby C, the set in
+#           force its custodians —; that primary and one custodian lost at
+#           once, and the machine that came in gives the key to C with the
+#           one that stayed
+#   replace-alone  what part two refuses: under that policy the primary
+#           and custodians 1 and 3 lost at once. Custodian 2 releases its
+#           share, which is no key, and the standby restores nothing; its
+#           decision runs out its life and it decides again, a custodian
+#           still. It holds 1 and 3 lost, finds neither decided lost — no
+#           other custodian holds them so —, and opens no replacement; the
+#           machine of the reserve has nothing of a re-dealing
 #   preflight  the layout of three clouds before anything else of a run
 #           stands: the three custodians alone, each as far as its keys on
 #           its own chip — the two outside the cloud of the run's store
@@ -149,6 +173,11 @@ LAST=2; [ "$MODE" != behind ] || LAST=0; [ "$MODE" != quarantine ] || LAST=1
 # In the acceptance the standby goes on by itself: the policy names its
 # sentinel, and the custodians that are left hold one share more each.
 GOES=False; case "$MODE" in quorum|follows|replace) GOES=True ;; esac
+# Under a policy that names a reserve of one machine (part two of the kit):
+# that machine, and whether the run ends with a restore — every run but the
+# one with one custodian left alone under the reserve does.
+SPARES=""; case "$MODE" in replace|replace-alone) SPARES=4 ;; esac
+RESTORES=yes; [ "$MODE" != replace-alone ] || RESTORES=no
 NEXT=$((LAST + 1))
 # What the custodians decide on: a heartbeat that stops — or, where the
 # sentinel alone is taken down, its report, or its word that it was
@@ -259,7 +288,7 @@ if [ "$MODE" = preflight ]; then
   if [ "$fail" = 0 ]; then log "RESULT: PASS ($MODE)"; exit 0; else log "RESULT: FAIL ($MODE)"; exit 1; fi
 fi
 
-for i in 1 2 3; do grep -E '^(first word|to be lost|sagvd failover|at the end|escrow key of the policy|report:|trimmed|away at|its copy of the outbox stops here|back at|the sentinel.s last word in this custodian|alone at|killed at|started again at|key gone at|spoiled at|refused at)' "$(C "$i")/steps.txt" 2>/dev/null | sed "s/^/   custodian $i  /" || true; done
+for i in 1 2 3 $SPARES; do grep -E '^(first word|armed at|to be lost|sagvd failover|at the end|escrow key of the policy|report:|trimmed|away at|its copy of the outbox stops here|back at|the sentinel.s last word in this custodian|alone at|killed at|started again at|key gone at|spoiled at|refused at|released at|found not decided lost at|decided again at|re-dealings kept)' "$(C "$i")/steps.txt" 2>/dev/null | sed "s/^/   custodian $i  /" || true; done
 grep -E '^(generation [0-9]|answer from|sentinel running|armed|sentinel killed|sentinel started again|sentinel stopped)' "$P/steps.txt" 2>/dev/null | sed 's/^/   primary      /' || true
 grep -E '^(restore|custody|receipt|restored|answer from|entries|behind|with one custodian|the path|with the path closed|the sentinel.s last word in this machine|training let go at)' "$B/steps.txt" 2>/dev/null | sed 's/^/   standby      /' || true
 
@@ -325,7 +354,12 @@ holds "$O/failover.json" 'len({c["place"] for c in d["custody"]["custodians"]}) 
   && ok "the three custodians stand in three places, each under a signing key of its own" || bad "the custodians do not stand in three places under three keys"
 says '[a["provider"] for a in load(f[1])["anchors"]][0] == load(f[0])["standby"]["kind"] and sorted(a["provider"] for a in load(f[1])["anchors"]) == sorted({load(f[0])["standby"]["kind"], load(f[0])["primary"]["kind"]} | {c["kind"] for c in load(f[0])["custody"]["custodians"]})' "$O/failover.json" "$O/anchors.json" \
   && ok "the operator said what verifies a report of each family of chip the policy names, and of no other: $(j "$O/anchors.json" '", ".join(a["provider"] for a in d["anchors"])')" || bad "the anchors of the operator are not those of the families the policy names"
-VERIFY="primary custodian-1 custodian-2 custodian-3"; [ "$GOES" != True ] || VERIFY="$VERIFY standby"
+VERIFY="primary custodian-1 custodian-2 custodian-3"
+# The standby verifies the custodians too where it goes on — its sentinel
+# their words — and where the policy names a reserve — its destination
+# their chips, as the set changes; and so does the machine of the reserve.
+{ [ "$GOES" != True ] && [ -z "$SPARES" ]; } || VERIFY="$VERIFY standby"
+for i in $SPARES; do VERIFY="$VERIFY custodian-$i"; done
 REGISTRIES=yes
 for m in $VERIFY; do
   says '[a["provider"] for a in load(f[0])["anchors"]] == [v["provider"] for v in load(f[1])["verifiers"]] and load(f[0]) == load(f[2])' "$O/anchors.json" "$EVIDENCE/$m/verifiers.json" "$EVIDENCE/$m/anchors.json" || REGISTRIES=no
@@ -406,7 +440,7 @@ for i in $LEFT; do
     && ok "custodian $i destroyed its escrow key of the policy, which no generation was dealt to; sagvd identity says so" || bad "custodian $i still holds its escrow key of the policy"
 done
 
-if [ "$MODE" = quorum ] || [ "$MODE" = quarantine ] || [ "$MODE" = follows ] || [ "$MODE" = replace ]; then
+if [ "$MODE" = quorum ] || [ "$MODE" = quarantine ] || [ "$MODE" = follows ] || [ "$MODE" = replace ] || [ "$MODE" = replace-alone ]; then
   for i in $LEFT; do
     said "$i" 'len(mine) == 2 and any(g["generations"] == [0] and g["standby"]["generation"] >= 1 for g in mine)' \
       && ok "custodian $i destroyed the key of generation 0 once the standby held a later generation whole, and no other" || bad "custodian $i did not destroy exactly the key of generation 0 beside its escrow key"
@@ -461,6 +495,105 @@ if [ "$MODE" = alone ]; then
         && ok "custodian $i: the gate the policy requires ($GATE) is on the restore it confirmed" || bad "custodian $i confirmed a restore without the gate $GATE"
     done
   fi
+elif [ "$MODE" = replace-alone ]; then
+  log "== one custodian left alone under a reserve: it gives no key, and brings no machine in"
+  A=2; R=4   # the custodian left alone, and the machine of the reserve
+  KID4="$(j "$(C "$R")/identity.json" 'd["authority_kid"]')"
+  [ -n "$KID4" ] && holds "$O/failover.json" 'len(d["custody"].get("reserve") or []) == 1 and d["custody"]["reserve"][0]["signing_key_id"] == "'"$KID4"'" and d["custody"]["reserve"][0]["place"] not in [c["place"] for c in d["custody"]["custodians"]] and d["custody"].get("decision_seconds", 0) > 0 and d["custody"].get("lost_seconds", 0) > 0' \
+    && grep -q "a reserve of 1" "$O/failover-verify.txt" 2>/dev/null \
+    && ok "the policy names a reserve of one machine, machine $R, in a place of its own; a decision of a custodian lives $(j "$O/failover.json" 'd["custody"]["decision_seconds"]') s, and a custodian is held lost after $(j "$O/failover.json" 'd["custody"]["lost_seconds"]') s without an answer" || bad "the policy does not name a reserve of one machine, machine $R, with a life for a decision and a time to hold a custodian lost"
+  [ "$(leg "custodian-$R")" = DONE ] && ok "machine $R, of the reserve, finished" || bad "machine $R, of the reserve, did not finish ($(leg "custodian-$R"))"
+  admitted "$(C "$R")" "$(j "$(C "$R")/identity.json" 'd["tee_provider"]')" \
+    && ok "machine $R held its own chip to the verifier of the release before anything was asked of it, and was admitted" || bad "machine $R was not admitted by the verifier of the release, by its own account"
+  holds "$(C "$A")/report-act-one.json" 'd["status"] == "not_completed" and "no confirmed restore within" in d["error"] and d["trigger"]["kind"] == "heartbeat-timeout" and d["decision"]["decision"] == "failover" and len(d["custody"]["released"]) == 1 and d["custody"].get("share_used") is None and d.get("restore") is None' \
+    && ok "custodian $A, alone, decided on the silence of the heartbeat and released its share; its decision ran out its life with no restore confirmed, and its report says so" || bad "the report of custodian $A after its first decision does not say: released, and not completed"
+  grep -q '^alone at .* sagvd failover running=yes$' "$(C "$A")/steps.txt" 2>/dev/null \
+    && ok "sagvd failover went on running there: custodian $A is a custodian still" || bad "sagvd failover of custodian $A ended with its decision"
+  holds "$B/released-custody-view.json" 'd["threshold"] == 2 and len(d["keys"]) == 1 and d["keys"][0]["state"] == "collecting" and [h["index"] for h in d["keys"][0].get("held") or []] == ['"$A"']' \
+    && holds "$B/released-restore-record.json" 'not any(r["state"] == "restored" for r in d.get("restores") or [])' \
+    && [ "$(cat "$B/released-restored-entries.txt" 2>/dev/null)" = 0 ] \
+    && ok "with that decision open the standby held the share of custodian $A and no other, its key collecting: one share is no key, and nothing was restored" || bad "with the share of custodian $A released the standby did not hold that share alone, or assembled or restored something"
+  holds "$B/act-one-custody-view.json" 'd["threshold"] == 2 and len(d["keys"]) == 1 and d["keys"][0]["state"] != "assembled" and not d["keys"][0].get("held")' \
+    && holds "$B/act-one-restore-record.json" 'not any(r["state"] == "restored" for r in d.get("restores") or [])' \
+    && [ "$(cat "$B/act-one-restored-entries.txt" 2>/dev/null)" = 0 ] && [ "$(cat "$B/act-one-receipt-status.txt" 2>/dev/null)" = 404 ] \
+    && ok "with that decision run out the standby held no share — it was done with the share of custodian $A when the decision closed —, had restored nothing, and had no receipt to give" || bad "with the decision of custodian $A run out the standby still held a share, or had restored something"
+  holds "$B/restore-record.json" 'not any(r["state"] == "restored" for r in d.get("restores") or [])' && [ "$(cat "$B/restored-entries.txt" 2>/dev/null)" = 0 ] \
+    && ok "nor had the standby restored anything when the run ended" || bad "the standby had restored something when the run ended"
+  said "$A" 'k.count("FAILOVER_DECIDED") >= 2 and k.count("FAILOVER_DECIDED") - 1 <= k.count("FAILOVER_NOT_COMPLETED") <= k.count("FAILOVER_DECIDED") and k.count("KEY_RELEASE_AUTHORIZED") >= 1 and "CROSS_CLOUD_RESTORE_COMPLETED" not in k' \
+    && grep -q '^decided again at ' "$(C "$A")/steps.txt" 2>/dev/null \
+    && ok "on the log of custodian $A: $(events "$A" 'k.count("FAILOVER_DECIDED")') decisions while the primary was silent, one of them after it found the two not decided lost; every one closed as not completed but one open when the run ended, and no restore" || bad "the log of custodian $A is not: a decision again after the first, each closed as not completed, and no restore"
+  # What custodian A holds of the others and what its program said of them,
+  # and what the machine of the reserve has. No apostrophe in the program
+  # below: it is read inside a command substitution, and bash 3.2 counts
+  # them there.
+  VERDICTS="$(python3 - "$EVIDENCE" "$LOST" "$A" "$R" <<'PY'
+import json, os, re, sys
+E, lost, A, R = sys.argv[1], [int(x) for x in sys.argv[2].split()], int(sys.argv[3]), int(sys.argv[4])
+def text(p):
+    try:
+        return open(os.path.join(E, p), "rb").read().decode("utf-8", "replace")
+    except Exception:
+        return ""
+def load(p):
+    try:
+        return json.loads(text(p))
+    except Exception:
+        return {}
+def events(i):
+    out = []
+    for l in text("custodian-%d/audit-events.jsonl" % i).splitlines():
+        try:
+            out.append(json.loads(l))
+        except ValueError:
+            pass
+    return out
+def kept(i):
+    p = "custodian-%d/re-dealings.txt" % i
+    return os.path.exists(os.path.join(E, p)), [l for l in text(p).splitlines() if l.strip()]
+def say(good, yes, no):
+    print(("ok|" + yes) if good else ("bad|" + no))
+names = " and ".join(map(str, lost))
+held = {}
+for e in events(A):
+    p = e.get("payload") or {}
+    if e.get("kind") == "CUSTODIAN_LOST":
+        held[p.get("subject")] = p
+    elif e.get("kind") == "CUSTODIAN_HEARD":
+        held.pop(p.get("subject"), None)
+say(bool(lost) and sorted(held) == sorted(lost) and all(held[x].get("ground") == "silence" for x in lost),
+    "custodian %d holds custodians %s lost at the end, by its own log: each on its silence, and neither holding ended" % (A, names),
+    "custodian %d does not hold custodians %s lost at the end on their silence (it holds %s)" % (A, names, sorted(held) or "none"))
+la = text("custodian-%d/failover.log" % A)
+found = sorted({x for l in la.splitlines() if "\"msg\":\"a custodian held lost is not decided lost yet\"" in l
+                for x in lost if ("the custodian in place %d is held lost by this custodian and 0 of the others, and the threshold is 2" % x) in l})
+say(bool(lost) and found == sorted(lost),
+    "its program found neither decided lost, and said why of each: held lost by this custodian and 0 of the others, and the threshold is 2",
+    "the program of custodian %d did not say of each of %s that it is not decided lost, held lost by it and 0 of the others under a threshold of 2 (it said so of %s)" % (A, names, found or "none"))
+say("opens its replacement" not in la and "the custodians decided a custodian lost" not in la and "has no replacement to open" not in la,
+    "custodian %d never said that the custodians decided a custodian lost, nor that it opens a replacement" % A,
+    "custodian %d said that the custodians decided a custodian lost, or that it opens a replacement, or that it has none to open" % A)
+there, ka = kept(A)
+kinds = [e.get("kind") for e in events(A)]
+say(there and not ka and "KEY_SHARES_REDEALT" not in kinds and "CUSTODY_SET_CHANGED" not in kinds,
+    "on the log of custodian %d no record of a re-dealing — none dealt, accepted or standing —, and it keeps none" % A,
+    "custodian %d has a re-dealing on its log or keeps one (%s), or its record does not say what it keeps" % (A, ", ".join(ka) or ("nothing said" if not there else "none kept")))
+s4, l4 = text("custodian-%d/steps.txt" % R), text("custodian-%d/failover.log" % R)
+say(bool(re.search(r"(?m)^armed at [0-9:]+Z: .* of the reserve", s4)) and "\"msg\":\"failover armed\"" in l4
+    and "a re-dealing stands for this machine of the reserve" not in l4 and "this machine of the reserve is asked into" not in l4
+    and "\"msg\":\"the custodian answers for its word\"" not in l4 and not re.search(r"(?m)^came in at ", s4),
+    "machine %d was armed as the reserve of the policy, and nothing asked it in: it never said that a re-dealing asked it into the set or stood for it, and answered for no word" % R,
+    "machine %d was not armed as the reserve, or was asked into the set, or answered for a word" % R)
+there4, k4 = kept(R)
+kinds4 = [e.get("kind") for e in events(R)]
+say(there4 and not k4 and not ({"KEY_SHARES_REDEALT", "CUSTODY_SET_CHANGED", "KEY_SHARE_HELD"} & set(kinds4)) and load("custodian-%d/audit-verify.json" % R).get("ok") is True,
+    "machine %d has nothing of a re-dealing: no record on its log that one stood for it or put shares in force, no share held, none kept; its audit log verifies offline" % R,
+    "machine %d has something of a re-dealing, or a share (%s), or its audit log does not verify" % (R, ", ".join(sorted({"KEY_SHARES_REDEALT", "CUSTODY_SET_CHANGED", "KEY_SHARE_HELD"} & set(kinds4))) or ", ".join(k4) or "nothing on record"))
+PY
+)"
+  while IFS='|' read -r VERDICT WHAT; do
+    case "$VERDICT" in ok) ok "$WHAT" ;; bad) bad "$WHAT" ;; esac
+  done <<< "$VERDICTS"
+  [ -n "$VERDICTS" ] || bad "the checks of custodian $A alone and of machine $R could not be made"
 else
   if [ "$SENTINEL_ONLY" = yes ]; then
     log "== the failover: the sentinel of the primary taken down and custodian(s) $LOST lost at that moment; two decisions, two shares, one key"
@@ -492,6 +625,7 @@ fi
 for i in $LOST; do
   said "$i" '"FAILOVER_DECIDED" not in k and "KEY_RELEASE_AUTHORIZED" not in k' && ok "custodian $i, lost with the primary, decided nothing and released nothing" || bad "custodian $i released something before it was lost"
 done
+if [ "$RESTORES" = yes ]; then
 holds "$B/restore-record.json" 'd["restores"][0]["state"] == "restored" and d["restores"][0]["key_id"] == "'"$KEY"'"' \
   && ok "the standby restored the generation the custodians released their shares of" || bad "the record of the standby shows no restore of $KEY"
 holds "$B/receipt.json" 'd["schema"] == "vault-genome/restore-receipt/v2" and d["generation"] == '"$LAST"' and d["custody"]["threshold"] == 2 and d["destination_measurement"] == "'"$BMEAS"'" and [r["index"] for r in d["custody"]["releases"]] == ['"$GAVE_LIST"']' \
@@ -500,6 +634,7 @@ holds "$B/custody-view.json" 'd["threshold"] == 2 and d["keys"][0]["state"] == "
   && ok "the standby says the key was assembled, and keeps no share" || bad "the view of the standby of the key is not: assembled, no share kept"
 [ -s "$P/generation-$LAST.sha256" ] && cmp -s "$P/generation-$LAST.sha256" "$B/restored.sha256" \
   && ok "what the standby restored is, file by file, what the primary sealed as generation $LAST ($(wc -l < "$B/restored.sha256" | tr -d ' ') file(s))" || bad "the restored files are not generation $LAST of the primary"
+fi
 # stepped_back <generation refused> <generation restored> <what a refusal says>:
 # the two custodians each refused the newest generation the standby held
 # whole, under their signatures; the standby stepped back; the one before

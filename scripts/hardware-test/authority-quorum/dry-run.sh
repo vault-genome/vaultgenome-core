@@ -51,6 +51,15 @@
 #                         machine of the reserve into its place; the standby's
 #                         sentinel deals to the set it leaves, and all three hold
 #                         what it deals
+#   dry-run.sh replace-alone
+#                         what part two refuses: one custodian alone brings no
+#                         machine in and gives no key. Under that policy the
+#                         primary and custodians 1 and 3 are lost at once;
+#                         custodian 2 releases its share, which is no key, and the
+#                         standby restores nothing; it holds 1 and 3 lost, finds
+#                         neither decided lost — no other custodian holds them so —
+#                         and opens no replacement; the machine of the reserve has
+#                         nothing of a re-dealing
 #
 #   dry-run.sh <mode> three-clouds
 #                         the layout of run.sh's three clouds, as far as a
@@ -75,7 +84,7 @@
 #               shows the same order
 set -euo pipefail
 MODE="${1:-quorum}"
-case "$MODE" in quorum|alone|behind|quarantine|restart|rearmed|word|follows|replace|preflight) ;; *) echo "mode must be quorum, alone, behind, quarantine, restart, rearmed, word, follows, replace or preflight; got $MODE"; exit 2 ;; esac
+case "$MODE" in quorum|alone|behind|quarantine|restart|rearmed|word|follows|replace|replace-alone|preflight) ;; *) echo "mode must be quorum, alone, behind, quarantine, restart, rearmed, word, follows, replace, replace-alone or preflight; got $MODE"; exit 2 ;; esac
 LAYOUT="${2:-one-cloud}"
 case "$LAYOUT" in one-cloud|three-clouds) ;; *) echo "the layout is one-cloud or three-clouds; got $LAYOUT"; exit 2 ;; esac
 [ "$MODE" != preflight ] || [ "$LAYOUT" = three-clouds ] || { echo "the preflight is of the layout of three clouds: dry-run.sh preflight three-clouds"; exit 2; }
@@ -202,12 +211,20 @@ LOST_WITH=1; LEFT="2 3"
 KEYLESS=2
 MENDED=3
 [ "$MODE" != follows ] || { LOST_WITH=""; LEFT="1 2 3"; }
-# The machine of the reserve (lib.sh, SPARE), in the run where the set is
-# made whole again: a fourth machine of the custodians' kind.
-SPARE=4; SPARES=""; [ "$MODE" != replace ] || SPARES="$SPARE"
+# In the run under a reserve with one custodian left the primary and
+# custodians 1 and 3 are lost at once, and custodian 2 — ALONE, as lib.sh
+# has it — is left alone.
+ALONE=2
+[ "$MODE" != replace-alone ] || { LOST_WITH="1 3"; LEFT="$ALONE"; }
+# The machine of the reserve (lib.sh, SPARE), under a policy that names
+# one: a fourth machine of the custodians' kind.
+SPARE=4; SPARES=""; case "$MODE" in replace|replace-alone) SPARES="$SPARE" ;; esac
 # How long a custodian's decision is open (run.sh): thirty seconds here in
-# the run with one custodian alone, the policy's own fifteen minutes else.
-LIFE=""; [ "$MODE" != alone ] || LIFE=30s
+# the run with one custodian alone, twenty in the run under a reserve with
+# one left — the custodian takes no round of a re-dealing while a decision
+# of its own is open, so that it asks whether the others hold the two lost
+# between its decisions —, the policy's own fifteen minutes else.
+LIFE=""; [ "$MODE" != alone ] || LIFE=30s; [ "$MODE" != replace-alone ] || LIFE=20s
 # The run of the quarantine (run.sh): twenty seconds here. Generation 1 is
 # older than that when the primary is lost, and generation 2 younger with
 # QMARGIN seconds to spare.
@@ -469,6 +486,19 @@ if [ "$MODE" = quorum ] || [ "$MODE" = follows ] || [ "$MODE" = replace ]; then
   else
     for i in $LEFT $SPARES; do wait_obj "out/custodian-$i/DONE" 60 "custodian $i to finish"; done
   fi
+elif [ "$MODE" = replace-alone ]; then
+  log "   custodian $ALONE alone: it decides and releases its share, which is no key; its decision runs out its life ($LIFE), and it is a custodian still"
+  wait_obj "progress/custodian-$ALONE-released" 120 "custodian $ALONE to release its share"
+  wait_obj progress/standby-released 30 "the standby to say what it holds of that share"
+  wait_obj "progress/custodian-$ALONE-act-one" 120 "custodian $ALONE's decision to run out"
+  wait_obj progress/standby-act-one 30 "the standby to say what it holds with that decision run out"
+  log "   between its decisions custodian $ALONE holds custodians $LOST_WITH lost, and finds neither decided lost: no other custodian holds them so"
+  wait_obj "progress/custodian-$ALONE-holds-lost" 120 "custodian $ALONE to hold custodians $LOST_WITH lost, by its own log"
+  wait_obj "progress/custodian-$ALONE-not-decided" 120 "custodian $ALONE to find custodians $LOST_WITH not decided lost"
+  wait_obj "progress/custodian-$ALONE-decided-again" 120 "custodian $ALONE to decide again while the primary is silent"
+  for i in $LEFT $SPARES; do log "   machine $i: $(cat "$SHARE/progress/custodian-$i.txt" 2>/dev/null)"; done
+  say handoff/wrap-up now
+  for i in $LEFT $SPARES; do wait_obj "out/custodian-$i/DONE" 60 "machine $i to finish"; done
 elif [ "$MODE" = alone ]; then
   log "   act one: custodian 3 alone. It decides and releases its share; its decision runs out its life ($LIFE), and it is a custodian still"
   wait_obj progress/custodian-3-act-one 120 "custodian 3's decision to run out"

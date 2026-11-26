@@ -130,6 +130,20 @@
 # named in handoff/lost-with-b are then lost at once (handoff/lose-now-2):
 # the two others each decide on B's silence and release their shares to C.
 #
+# vg-mode=replace-alone (ADR 0042, decision 8; part two of the kit): the
+# policy of that run, with machine SPARE in its reserve, and the primary
+# and custodians 1 and 3 lost at once. Custodian 2 — ALONE (lib.sh) — is
+# left alone. It decides on the silence and releases its share, which is no
+# key, and says so (progress/custodian-2-released); its decision runs out
+# the life the policy gives it, and it is a custodian still. Between its
+# decisions it holds 1 and 3 lost on their silence and asks whether
+# another custodian holds them so: none does, and its program says of each
+# that it is not decided lost (progress/custodian-2-not-decided); it opens
+# no replacement, and decides again while the primary is silent
+# (progress/custodian-2-decided-again). Machine SPARE is armed as the
+# reserve, and nothing brings it in. Each machine leaves, with its record,
+# the re-dealings it keeps: none.
+#
 # vg-mode=alone (ADR 0042, decision 5): custodian 1 is lost with the
 # primary. Custodian 2 is away — its sagvd failover is stopped before the
 # loss (handoff/away), and leaves with 0. Custodian 3, alone, decides and
@@ -294,7 +308,7 @@ if [ "$VG_WHERE" = cloud ]; then
   WORD_URL="https://$VG_ADDR:$WORD_PORT"
 fi
 DKIND=$(json "$VG_H/destination.json" 'd["tee_provider"]')
-export DEST DMEAS DKIND WORD_PORT VG_MODE
+export DEST DMEAS DKIND WORD_PORT VG_MODE RESERVE
 # The registry this configuration names, until the operator has said the
 # anchors of every family: the standby's entry alone.
 anchors_file "$VG_H/anchors.json" "$VG_H/destination.json"
@@ -308,7 +322,7 @@ cloud = os.environ["VG_WHERE"] == "cloud"
 json.dump({"version": "quorum-policy-v1", "allowed": {os.environ["DKIND"]: [DMEAS]}}, open(H + "/allow.json", "w"))
 c = json.load(open(H + "/sagvd-base.json"))
 custody = {"keys_dir": H + "/share-keys", "listen_address": ("0.0.0.0:" if cloud else "127.0.0.1:") + os.environ["WORD_PORT"]}
-if os.environ.get("VG_MODE") == "replace":
+if os.environ.get("RESERVE") == "yes":
     # Under a policy that names a reserve every machine keeps the
     # re-dealings of its set: what it says and is dealt in them.
     custody["redealings_dir"] = H + "/re-dealings"
@@ -532,6 +546,11 @@ UNREAD=0
 # of the act with one custodian is on its record, and where the killing
 # of the one that is alone stands.
 IS_AWAY=no; BACK=no; ACT_ONE=no; KILLING=no; DECISIONS=0; DECIDED_AT=0
+# The run under a reserve with one custodian left: whether the one alone
+# has said that its share went to the standby, that it found each of the
+# others it holds lost not decided lost, and that it decided again after
+# that — and the line of its log where the last of those findings stands.
+RELEASED=no; NOT_DECIDED=no; FOUND_AT=0; AGAIN_DECIDED=no
 said_in_log() { grep -c "$1" "$VG_H/failover.log" 2>/dev/null; }
 # in_the_middle: the last decision sagvd failover has taken is open, and
 # its share has gone out — by the order of what it said in its log.
@@ -706,7 +725,7 @@ for _ in $(seq 1 36000); do
     put_str "progress/$LEG-away" "away"
     continue
   fi
-  if [ "$VG_MODE" = alone ] && [ "$VG_INDEX" = "$KILLED" ]; then
+  if { [ "$VG_MODE" = alone ] || [ "$VG_MODE" = replace-alone ]; } && [ "$VG_INDEX" = "$ALONE" ]; then
     # How many decisions sagvd failover has taken so far. A decision is
     # dated here when this script first sees it, by this machine's clock:
     # no more than one look after it was taken.
@@ -721,7 +740,7 @@ for _ in $(seq 1 36000); do
       note "alone at $(date -u +%H:%M:%SZ): the report says $(json "$OUT/report-act-one.json" 'd["status"]'): $(json "$OUT/report-act-one.json" 'd["error"][:140]'); sagvd failover running=$RUNNING"
       put_str "progress/$LEG-act-one" "not_completed"
     fi
-    if [ "$ACT_ONE" = yes ] && [ "$KILLING" = no ] && get handoff/act-two "$VG_H/act-two"; then KILLING=wanted; fi
+    if [ "$VG_MODE" = alone ] && [ "$ACT_ONE" = yes ] && [ "$KILLING" = no ] && get handoff/act-two "$VG_H/act-two"; then KILLING=wanted; fi
     AGE=$(( $(date +%s) - DECIDED_AT ))
     if [ "$KILLING" = wanted ] && [ "$AGE" -le "$FRESH" ] && in_the_middle; then
       # In the middle of a failover: decided, the share gone out, nothing
@@ -734,6 +753,41 @@ for _ in $(seq 1 36000); do
       note "started again at $(date -u +%H:%M:%SZ)"
       put_str "progress/$LEG-killed" "killed and started again"
       continue
+    fi
+  fi
+  if [ "$VG_MODE" = replace-alone ] && [ "$VG_INDEX" = "$ALONE" ]; then
+    # Left alone: what its program says, said to whoever runs the kit — its
+    # record is its own while its decision is open. Its share released to
+    # the standby, at its first decision.
+    if [ "$RELEASED" = no ] && [ "$(said_in_log 'share released to the standby')" -ge 1 ]; then
+      RELEASED=yes
+      note "released at $(date -u +%H:%M:%SZ), by its own log: its share of generation $(json "$COPY/heartbeat.json" 'd["last"]["generation"]' 2>/dev/null), alone"
+      put_str "progress/$LEG-released" "$(date -u +%H:%M:%SZ)"
+    fi
+    # Each custodian lost with it found not decided lost: held lost by this
+    # one and none of the others, under a threshold of two.
+    if [ "$NOT_DECIDED" = no ] && read -r LOST_ONES < "$VG_H/lost-list" 2>/dev/null; then
+      ALL=yes; AT=0
+      for x in $LOST_ONES; do
+        L="$(grep -n '"msg":"a custodian held lost is not decided lost yet"' "$VG_H/failover.log" 2>/dev/null \
+          | grep "the custodian in place $x is held lost by this custodian and 0 of the others, and the threshold is 2" | head -1 | cut -d: -f1)"
+        if [ -z "$L" ]; then ALL=no; elif [ "$L" -gt "$AT" ]; then AT="$L"; fi
+      done
+      if [ "$ALL" = yes ]; then
+        NOT_DECIDED=yes; FOUND_AT="$AT"
+        note "found not decided lost at $(date -u +%H:%M:%SZ), by its own log: custodian(s) $LOST_ONES, each held lost by this custodian and 0 of the others, under a threshold of 2; it had decided $(head -n "$FOUND_AT" "$VG_H/failover.log" | grep -c '"msg":"failover decided"') time(s) by then"
+        put_str "progress/$LEG-not-decided" "$LOST_ONES"
+      fi
+    fi
+    # And it decided again after that, while the primary was silent: by the
+    # order of its log.
+    if [ "$NOT_DECIDED" = yes ] && [ "$AGAIN_DECIDED" = no ]; then
+      LATER="$(awk -v n="$FOUND_AT" 'NR > n && /"msg":"failover decided"/ { print NR; exit }' "$VG_H/failover.log" 2>/dev/null)"
+      if [ -n "$LATER" ]; then
+        AGAIN_DECIDED=yes
+        note "decided again at $(date -u +%H:%M:%SZ), by its own log: decision number $(head -n "$LATER" "$VG_H/failover.log" | grep -c '"msg":"failover decided"'), after what it found"
+        put_str "progress/$LEG-decided-again" "$(date -u +%H:%M:%SZ)"
+      fi
     fi
   fi
   if [ "$VG_MODE" = word ] && [ "$BACK" = yes ]; then
@@ -862,8 +916,9 @@ PY
     note "went on: $(cat "$VG_H/progress.txt")"
     put_str "progress/$LEG-continued" "the chain recorded, and a share of the standby's generation held"
   fi
-  if [ "$GOES_ON" = yes ] && [ "$STOPPED" = no ] && get handoff/wrap-up "$VG_H/wrap-up"; then
-    # The run is over: a custodian that goes on is stopped, and leaves with 0.
+  if [ "$RUNS_ON" = yes ] && [ "$STOPPED" = no ] && get handoff/wrap-up "$VG_H/wrap-up"; then
+    # The run is over: a custodian whose sagvd failover runs on is stopped,
+    # and leaves with 0.
     STOPPED=yes
     note "told that the run is over at $(date -u +%H:%M:%SZ): sagvd failover is stopped (SIGTERM)"
     kill -TERM "$FAILOVER" 2>/dev/null
@@ -923,6 +978,11 @@ if [ "$VG_MODE" = word ]; then
   note "the sentinel's last word in this custodian's own copy at the end: heartbeat $(json "$OUT/heartbeat-own.json" 'd["seq"]' 2>/dev/null), which names generation $(json "$OUT/heartbeat-own.json" 'd["last"]["generation"]' 2>/dev/null); the copy holds $(tr '\n' ' ' < "$OUT/copy.txt")"
 fi
 [ "$GOES_ON" = no ] || ls "$STANDBY_COPY" > "$OUT/standby-copy.txt" 2>&1 || true
+if [ "$RESERVE" = yes ]; then
+  # The re-dealings this machine keeps, by ID: a directory for each.
+  find "$VG_H/re-dealings" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sed 's|.*/||' | LC_ALL=C sort > "$OUT/re-dealings.txt" || true
+  note "re-dealings kept at the end: $(wc -l < "$OUT/re-dealings.txt" | tr -d ' ')"
+fi
 kept_out
 note "kept beside the audit log, the last heartbeat counted of each sentinel watched: $(kept_said)"
 certificates "$VG_H/vcek-cache" "$OUT/vcek-cache.txt"

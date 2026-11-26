@@ -120,9 +120,9 @@ policy)
     args+=(--custodian "identity=$IN/custodian-$i/identity.json,endpoint=$(cat "$IN/custodian-$i/endpoint"),place=$(cat "$IN/custodian-$i/place")")
     [ ! -s "$IN/custodian-$i/word.crt" ] || cat "$IN/custodian-$i/word.crt" >> "$OP/word-cas.pem"
   done
-  # The policy's reserve, where the run has one (vg-mode=replace): the
-  # machine that takes the place of a custodian that is lost, named as a
-  # custodian is, and held to its chip as one is.
+  # The policy's reserve, where the run has one (vg-mode=replace,
+  # replace-alone): the machine that takes the place of a custodian that is
+  # lost, named as a custodian is, and held to its chip as one is.
   for d in "$IN"/reserve-*; do
     [ -d "$d" ] || continue
     args+=(--reserve "identity=$d/identity.json,endpoint=$(cat "$d/endpoint"),place=$(cat "$d/place")")
@@ -163,6 +163,9 @@ next)
   MACHINES=()
   while read -r PLACE D; do
     [ -n "$D" ] || continue
+    # In the order of its places from 1, with none left out: the policy
+    # gives a custodian its index by where it stands in the list.
+    [ "$PLACE" = "$(( ${#MACHINES[@]} + 1 ))" ] || { echo "operator.sh next: the set in force names place $PLACE where place $(( ${#MACHINES[@]} + 1 )) comes" >&2; exit 2; }
     args+=(--custodian "identity=$IN/$D/identity.json,endpoint=$(cat "$IN/$D/endpoint"),place=$(cat "$IN/$D/place")")
     [ ! -s "$IN/$D/word.crt" ] || cat "$IN/$D/word.crt" >> "$OP/word-cas-2.pem"
     MACHINES+=("$IN/$D")

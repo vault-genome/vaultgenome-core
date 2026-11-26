@@ -59,6 +59,13 @@
 # share, no restore, no receipt. It looks at once, before that custodian
 # has seen the silence anew and decided again. Then a second custodian
 # comes back, and the restore is as in the acceptance.
+# vg-mode=replace-alone: the primary and custodians 1 and 3 are lost at
+# once, under a policy that names a reserve, and custodian 2 — ALONE
+# (lib.sh) — is left alone. When its share has gone out
+# (progress/custodian-2-released) this machine says what it holds: one key
+# collecting, that share and no other, nothing assembled. When its decision
+# has run out it says what it holds then, as in vg-mode=alone: no share, no
+# restore, no receipt.
 set -u
 if [ -z "${VG_WHERE:-}" ]; then
   attr() { curl -s -H "Metadata-Flavor: Google" "http://metadata.google.internal/computeMetadata/v1/instance/attributes/$1"; }
@@ -229,19 +236,22 @@ put "$VG_H/destination.json" "handoff/$LEG/destination.json"
 
 step "wait for the operator's policy, and start the destination under it"
 await "handoff/operator/$POLICY_OBJ" "$VG_H/failover.json" 3600 || { echo "no policy from the operator"; false; }
-if [ "$GOES_ON" = yes ]; then
-  # What this machine's sentinel will verify the custodians' words with,
-  # once it goes on: the registry they verify one another's with — the
-  # operator's anchors and the AMD chains they name — and the CA of their
-  # answers.
+if [ "$GOES_ON" = yes ] || [ "$RESERVE" = yes ]; then
+  # What this machine verifies the custodians with — its sentinel their
+  # words, once it goes on; its destination their chips, where the policy
+  # names a reserve and the set may change: the registry they verify one
+  # another's with, the operator's anchors and the AMD chains they name.
   await handoff/operator/anchors.json "$VG_H/anchors.json" 60 || { echo "no anchors from the operator"; false; }
   chains "$VG_H/anchors.json"
   verifiers_file "$VG_H/anchors.json" "$VG_H/verifiers.json"
   cp "$VG_H/anchors.json" "$OUT/anchors.json"; cp "$VG_H/verifiers.json" "$OUT/verifiers.json"
+fi
+if [ "$GOES_ON" = yes ]; then
+  # And the CA of the custodians' answers, which its sentinel asks.
   [ "$VG_WHERE" != cloud ] || await handoff/operator/word-cas.pem "$VG_H/word-cas.pem" 60
   python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))["genome"]["after_restore"], indent=1))' "$VG_H/dest.json" > "$OUT/after-restore-config.json"
 fi
-if [ "$VG_MODE" = replace ]; then
+if [ "$RESERVE" = yes ]; then
   # A policy that names a reserve has its set change without a new policy:
   # this destination follows the set in force by the lineage, every
   # machine's chip held to the policy as the custodians hold one another's —
@@ -313,7 +323,7 @@ except Exception:
 
 step "FROM HERE THIS SCRIPT STARTS NOTHING ON THIS MACHINE: it looks"
 step "wait for a restore — or to be told that the run is over"
-STATE=""; ACT_ONE=no; SNAPSHOT=no; OPENED=no
+STATE=""; ACT_ONE=no; SNAPSHOT=no; OPENED=no; HELD_ONE=no
 for _ in $(seq 1 36000); do
   api /v1/genome/restores > "$VG_H/restores.json" 2>/dev/null || true
   STATE=$(restore_field "$VG_H/restores.json" 'r["state"]')
@@ -338,7 +348,19 @@ print("assembling=%s refusals counted=%s keys=%s" % (v.get("assembling"), v.get(
     note "the path opened at $(cat "$OUT/path-opened-at.txt"): from here it carries the sentinel's words too"
     put_str progress/standby-opened "the path carries the sentinel's words"
   fi
-  if [ "$VG_MODE" = alone ] && [ "$ACT_ONE" = no ] && get "progress/custodian-$KILLED-act-one" "$VG_H/act-one-over"; then
+  if [ "$VG_MODE" = replace-alone ] && [ "$HELD_ONE" = no ] && get "progress/custodian-$ALONE-released" "$VG_H/released"; then
+    # The one custodian left has released its share: what this machine
+    # holds of it, with that decision open.
+    HELD_ONE=yes
+    api /v1/crosscloud/custody > "$OUT/released-custody-view.json" 2>/dev/null || true
+    api /v1/genome/restores > "$OUT/released-restore-record.json" 2>/dev/null || true
+    find "$RESTORED" -mindepth 1 2>/dev/null | wc -l | tr -d ' ' > "$OUT/released-restored-entries.txt"
+    note "with one custodian's share released at $(date -u +%H:%M:%SZ): $(python3 -c 'import json,sys
+v = json.load(open(sys.argv[1]))
+print("assembling=%s keys=%s" % (v.get("assembling"), [(k.get("key_id"), k.get("state"), [h.get("index") for h in k.get("held") or []]) for k in v.get("keys") or []]))' "$OUT/released-custody-view.json" 2>/dev/null); entries under the restore directory: $(cat "$OUT/released-restored-entries.txt")"
+    put_str progress/standby-released "one share held"
+  fi
+  if { [ "$VG_MODE" = alone ] || [ "$VG_MODE" = replace-alone ]; } && [ "$ACT_ONE" = no ] && get "progress/custodian-$ALONE-act-one" "$VG_H/act-one-over"; then
     # One custodian decided alone, and its decision has run out: what this
     # machine holds of it now, and what it has to show for it.
     ACT_ONE=yes

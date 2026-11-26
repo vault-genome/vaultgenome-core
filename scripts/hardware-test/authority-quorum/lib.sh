@@ -1,8 +1,9 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Shared by the authority-quorum kit's five machines — the primary, the
-# three custodians and the standby — in both places the kit runs them: on
+# Shared by the authority-quorum kit's machines — the primary, the three
+# custodians and the standby, and in part two the machine of the reserve
+# and the next standby — in both places the kit runs them: on
 # AMD SEV-SNP Confidential VMs (run.sh) and as plain processes of one
 # workstation with a simulated TEE (dry-run.sh). The scripts of the
 # machines are the same in both; what differs is said here, once. The
@@ -12,7 +13,7 @@
 #
 #   VG_WHERE   cloud | here
 #   VG_MODE    quorum | alone | behind | quarantine | restart | rearmed |
-#              word | follows
+#              word | follows | replace | replace-alone
 #   VG_H       the machine's own directory (/root in the cloud)
 #   VG_BIN     where sagvd, acp-compute, acp-bootstrap, acpctl and keygen
 #              are
@@ -57,6 +58,12 @@ if [ "${VG_WHERE:-cloud}" = cloud ]; then WORDS=100; HOLD=300; else WORDS=100; H
 # of its own no older than FRESH seconds, and started again.
 AWAY=2; KILLED=3
 if [ "${VG_WHERE:-cloud}" = cloud ]; then FRESH=60; else FRESH=6; fi
+# The custodian that is left alone: in that run the one that is killed; in
+# the run under a reserve where the primary and custodians 1 and 3 are lost
+# at once (vg-mode=replace-alone), custodian 2.
+ALONE=""
+[ "${VG_MODE:-quorum}" != alone ] || ALONE="$KILLED"
+[ "${VG_MODE:-quorum}" != replace-alone ] || ALONE=2
 # The run of the sentinel's last word (vg-mode=word; ADR 0042, decision
 # 6): the two custodians that are left are both away while generation 2 is
 # sealed — their sagvd failover stopped, and their copies of the outbox
@@ -73,15 +80,23 @@ is_away() { case " $AWAY " in *" $1 "*) return 0 ;; esac; return 1; }
 # custodian follows the others, and in the run where the set is made whole
 # again.
 GOES_ON=no; case "${VG_MODE:-quorum}" in quorum|follows|replace) GOES_ON=yes ;; esac
-# The run where the set is made whole again (vg-mode=replace; ADR 0042,
-# decision 8; part two of the kit): the policy names a reserve of one
-# machine, SPARE — provisioned as a custodian is, on a chip of its own, and
-# run as one under the policy — which takes the place of the custodian lost
-# with the primary once the two that stay hold that one lost, without a
-# person. Every machine of the policy keeps the re-dealings of its set.
+# The runs under a policy that names a reserve of one machine, SPARE (ADR
+# 0042, decision 8; part two of the kit) — provisioned as a custodian is,
+# on a chip of its own, and run as one under the policy. In the run where
+# the set is made whole again (vg-mode=replace) it takes the place of the
+# custodian lost with the primary once the two that stay hold that one
+# lost, without a person; in the run where one custodian is left alone
+# (vg-mode=replace-alone) nothing brings it in. Every machine of the policy
+# keeps the re-dealings of its set, and the standby's destination follows
+# the set in force by its lineage.
+RESERVE=no; case "${VG_MODE:-quorum}" in replace|replace-alone) RESERVE=yes ;; esac
 SPARE=4
 # is_spare <index>: whether that machine is the policy's reserve.
-is_spare() { [ "${VG_MODE:-quorum}" = replace ] && [ "$1" = "$SPARE" ]; }
+is_spare() { [ "$RESERVE" = yes ] && [ "$1" = "$SPARE" ]; }
+# Where a machine's sagvd failover does not end by itself at a restore it
+# confirmed — it goes on after it, or no restore comes for it —, the run's
+# end stops it (handoff/wrap-up).
+RUNS_ON=no; [ "$GOES_ON" = no ] && [ "$RESERVE" = no ] || RUNS_ON=yes
 STEPS_3=320
 # How far training goes on under the operator's next policy, on the standby
 # that went on and is its primary (vg-mode=replace).

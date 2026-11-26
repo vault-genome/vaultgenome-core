@@ -46,6 +46,19 @@ given release can still open.
   record. On a workstation so far (`dry-run.sh replace`, in one cloud and
   in three); `run.sh` boots no machine of the reserve yet.
 
+- **What part two refuses: one custodian alone brings no machine in and
+  gives no key** (`scripts/hardware-test/authority-quorum`, mode
+  `replace-alone`; ADR 0042, decisions 5 and 8). Under the policy of
+  `replace`, with a life of its own for a decision, the primary and two
+  custodians are lost at once. The one left releases its share: the
+  standby holds it alone, its key collecting, and restores nothing; the
+  decision runs out its life and the custodian decides again, a custodian
+  still. Between its decisions it holds the two lost and finds neither
+  decided lost — held lost by it and none of the others, under a
+  threshold of two —, and opens no replacement; the machine of the
+  reserve has nothing of a re-dealing. `check.sh` holds the record to
+  each of these. On a workstation so far (`dry-run.sh replace-alone`).
+
 - **Ten losses in a row on the release binaries** (ADR 0042, step 12;
   `test/integration`). The primary and a custodian are lost at once ten
   times over, the place lost going round, so that from the fourth loss on
