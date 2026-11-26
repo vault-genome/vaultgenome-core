@@ -43,6 +43,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/safejson"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 )
@@ -226,12 +227,20 @@ func Sign(l List, key *crypto.SigningKey) (List, error) {
 }
 
 // decode reads a list as it is written, field by field, and holds it to
-// the format. It checks no signature.
+// the format. It checks no signature. It is one document, with nothing
+// after it, and it reads the same to every reader (safejson.Exact; finding
+// A6-10).
 func decode(raw []byte) (List, error) {
 	var l List
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&l); err != nil {
+		return List{}, fmt.Errorf("revocation: decode: %w", err)
+	}
+	if !safejson.Ended(dec) {
+		return List{}, errors.New("revocation: decode: trailing data after the list")
+	}
+	if err := safejson.Exact(raw, l); err != nil {
 		return List{}, fmt.Errorf("revocation: decode: %w", err)
 	}
 	if err := l.validate(); err != nil {

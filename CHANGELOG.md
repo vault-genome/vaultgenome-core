@@ -2738,6 +2738,21 @@ given release can still open.
 
 ### Fixed
 
+- **A signed policy and a stop list read the same to every reader**
+  (`internal/vault/failover`, `internal/vault/revocation`,
+  `internal/shared/safejson`). Both were taken with anything after the
+  document, with a name given twice in one object — or twice but for its
+  case —, and with a name that matched a field only by folding its case:
+  the signature holds what the host read, and the file could show another
+  meaning to whoever inspected it with a reader that takes the first of two
+  names, or matches names exactly. And the four durations of a policy in
+  seconds were refused only when negative: past what `time.Duration` holds
+  they wrapped, and a quarantine of 10^10 seconds quarantined nothing.
+  Named by a reading (A6-10, 24.11); shown by tests that fail without the
+  change. Each document is now one, with nothing after it, and held by
+  `safejson.Exact` to reading the same to every reader; a duration is at
+  most what `time.Duration` holds.
+
 - **A receipt of a restore is held in every part a custodian records**
   (`internal/vault/kms`). A custodian whose share was not needed — the
   key came of a sharing it released none of — recorded the restore

@@ -63,6 +63,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"net/url"
 	"regexp"
 	"slices"
@@ -76,6 +77,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/exposure"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/safejson"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/hearing"
 )
@@ -348,7 +350,25 @@ type Triggers struct {
 	StoppedGraceSeconds int64 `json:"stopped_grace_seconds,omitempty"`
 }
 
+// maxDurationSeconds is the most seconds a duration of the policy is: as
+// many as time.Duration holds.
+const maxDurationSeconds = math.MaxInt64 / int64(time.Second)
+
 func (p Policy) validate() error {
+	// A duration is one time.Duration holds: more seconds wrap to a
+	// negative one, and a quarantine of 10^10 seconds would quarantine
+	// nothing (finding A6-10).
+	for _, d := range []struct {
+		name    string
+		seconds int64
+	}{
+		{"heartbeat_timeout_seconds", p.Triggers.HeartbeatTimeoutSeconds}, {"stopped_grace_seconds", p.Triggers.StoppedGraceSeconds},
+		{"quarantine_seconds", p.QuarantineSeconds}, {"max_rpo_seconds", p.MaxRPOSeconds},
+	} {
+		if d.seconds > maxDurationSeconds {
+			return fmt.Errorf("failover: %s %d: a duration is at most %d seconds, as long as time.Duration holds", d.name, d.seconds, maxDurationSeconds)
+		}
+	}
 	switch {
 	case p.Schema != Schema && p.Schema != SchemaV2 && p.Schema != SchemaV3 && p.Schema != SchemaV4:
 		return fmt.Errorf("failover: schema %q, want %q, %q, %q or %q", p.Schema, Schema, SchemaV2, SchemaV3, SchemaV4)
@@ -738,12 +758,21 @@ func Parse(raw []byte, pub crypto.SuitePublicKey, kid string) (Policy, error) {
 }
 
 // decode reads a policy that has no field this build does not know, and is
-// well formed. Its signature is not looked at.
+// well formed. Its signature is not looked at. It is one document, with
+// nothing after it, and it reads the same to every reader
+// (safejson.Exact): the signature holds what was read, and the file shows
+// that and nothing else to whoever inspects it (finding A6-10).
 func decode(raw []byte) (Policy, error) {
 	var p Policy
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&p); err != nil {
+		return Policy{}, fmt.Errorf("failover: decode: %w", err)
+	}
+	if !safejson.Ended(dec) {
+		return Policy{}, errors.New("failover: decode: trailing data after the policy")
+	}
+	if err := safejson.Exact(raw, p); err != nil {
 		return Policy{}, fmt.Errorf("failover: decode: %w", err)
 	}
 	if err := p.validate(); err != nil {
