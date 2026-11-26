@@ -2738,6 +2738,17 @@ given release can still open.
 
 ### Fixed
 
+- **A receipt of a restore is held in every part a custodian records**
+  (`internal/vault/kms`). A custodian whose share was not needed — the
+  key came of a sharing it released none of — recorded the restore
+  without holding what the receipt said of the generations the
+  destination stepped back from; and what generation the receipt said it
+  restored went on every custodian's record held to nothing. Named by a
+  reading (A6-9, 24.11); shown by tests that fail without the change.
+  The step back is held whatever sharing the key came of, before a share
+  is said not to have been needed, and the generation is the one the
+  genome key's ID names.
+
 - **An older signed policy file does not take a host back**
   (`internal/vault/failover`). A host refused a policy of a lower serial
   than one on its log only where it had decided a failover under the

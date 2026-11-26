@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
@@ -327,6 +328,13 @@ func (c *Coordinator) ConfirmRestore(ctx context.Context, req ConfirmRequest) (C
 		{"key_id", rc.KeyID, string(req.KeyID)},
 		{"destination_kind", rc.DestinationKind, string(rel.DestinationKind)},
 	}
+	// A genome key's ID names its generation (bundle.GenerationOf): a
+	// receipt of another generation is not the key's restore, and what it
+	// says was restored goes on this authority's record (finding A6-9). An
+	// ID that is no genome key's names no generation to hold it to.
+	if g, ok := bundle.GenerationOf(string(req.KeyID)); ok {
+		agree = append(agree, struct{ field, got, want string }{"generation", strconv.FormatUint(rc.Generation, 10), strconv.FormatUint(g, 10)})
+	}
 	var shareUsed *bool
 	// by is the release the restore is recorded as the confirmation of:
 	// the one the receipt names, when this authority's share gave the key.
@@ -428,7 +436,8 @@ func (c *Coordinator) ConfirmRestore(ctx context.Context, req ConfirmRequest) (C
 // authority's recorded release of its share. The sharing must be the one
 // the share was of: its scheme, its threshold and the ID of its
 // commitments. What it says of generations stepped back from is the
-// request's SteppedBack to hold. A release the receipt names under this authority's index,
+// request's SteppedBack to hold, of whatever sharing the key came of. A
+// release the receipt names under this authority's index,
 // or under its signing key, must be this authority's own in every part —
 // index, key, decision, request and token: the request's Release, or a
 // release its Own answers for, made to the TEE that signed the receipt
@@ -457,6 +466,20 @@ func (c *Coordinator) shareConfirmed(rc receipt.Receipt, measurement []byte, req
 				fmt.Sprintf("kms.ConfirmRestore: receipt custody %s %q, the recorded release says %q", m.field, m.got, m.want), nil)
 		}
 	}
+	// What the receipt says of the generations stepped back from is held
+	// whatever sharing the key came of, and before a share is said not to
+	// have been needed: a restore this authority records is one whose step
+	// back it holds (finding A6-9).
+	if len(cu.SteppedBack) > 0 {
+		if req.SteppedBack == nil {
+			return nil, shared_errors.Integrity(shared_errors.CodeAttestationDenied,
+				fmt.Sprintf("kms.ConfirmRestore: the receipt says the destination stepped back from %d generations to this one, and this confirmation was given nothing to hold that to", len(cu.SteppedBack)), nil)
+		}
+		if err := req.SteppedBack(cu.SteppedBack); err != nil {
+			return nil, shared_errors.Integrity(shared_errors.CodeAttestationDenied,
+				"kms.ConfirmRestore: what the receipt says of the generations the destination stepped back from", err)
+		}
+	}
 	// Every share of one release is of the custodian's place (a release is
 	// held to it: ofOneCustodian); whether one of them is of the sharing
 	// the key came of.
@@ -470,16 +493,6 @@ func (c *Coordinator) shareConfirmed(rc receipt.Receipt, measurement []byte, req
 			}
 		}
 		return nil, nil
-	}
-	if len(cu.SteppedBack) > 0 {
-		if req.SteppedBack == nil {
-			return nil, shared_errors.Integrity(shared_errors.CodeAttestationDenied,
-				fmt.Sprintf("kms.ConfirmRestore: the receipt says the destination stepped back from %d generations to this one, and this confirmation was given nothing to hold that to", len(cu.SteppedBack)), nil)
-		}
-		if err := req.SteppedBack(cu.SteppedBack); err != nil {
-			return nil, shared_errors.Integrity(shared_errors.CodeAttestationDenied,
-				"kms.ConfirmRestore: what the receipt says of the generations the destination stepped back from", err)
-		}
 	}
 	is := func(r receipt.Release, own AuthorizedRelease) bool {
 		return r.DecisionID == string(own.DecisionID) && r.RequestID == string(own.RequestID) && r.TokenID == string(own.TokenID)

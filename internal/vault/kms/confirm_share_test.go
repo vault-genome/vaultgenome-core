@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
@@ -53,6 +54,9 @@ func another(index uint32) receipt.Release {
 func receiptOfShares(rel AuthorizedRelease, d dealt, releases ...receipt.Release) receipt.Receipt {
 	r := receiptFor(rel, d.keyID)
 	r.Schema, r.DecisionID, r.RequestID, r.TokenID = receipt.SchemaV2, "", "", ""
+	if g, ok := bundle.GenerationOf(string(d.keyID)); ok {
+		r.Generation = g // what it restored is of the generation the key names
+	}
 	r.Custody = &receipt.Custody{Scheme: keyshare.Scheme, Threshold: d.cm.Threshold(), Sharing: d.cm.ID(), Releases: releases}
 	return r
 }
@@ -589,4 +593,62 @@ func TestConfirmRestore_OfOneOfTheSharingsACustodianReleased(t *testing.T) {
 	_, err = confirm(receiptOfShares(rel, third, another(1), own(f, rel, 2)))
 	require.ErrorContains(t, err, "this authority released no share of that sharing")
 	require.True(t, shared_errors.Is(err, shared_errors.CategoryIntegrity))
+}
+
+// What a receipt says of the generations its destination stepped back
+// from is held to what this authority knows whatever sharing the key came
+// of: a receipt of a sharing this custodian released none of — its share
+// was not needed, and the key came of others' — that names a step back is
+// refused when nothing was given to hold that to, and when what it says
+// does not hold; it is recorded only when it does (finding A6-9).
+func TestConfirmRestore_AStepBackIsHeldWhenTheShareWasNotNeeded(t *testing.T) {
+	t.Parallel()
+	f := makeFixture(t)
+	d := deal(t, "genome-aaaaaaaaaaaa-g1-bbbbbbbbbbbb")
+	rel := releasedShare(t, f, d, 2)
+	third := anotherSharing(t, d)
+	back := []receipt.SteppedBack{{KeyID: "genome-aaaaaaaaaaaa-g2-cccccccccccc", Generation: 2, Refusals: []receipt.Refusal{
+		{Index: 1, Custodian: "custodian-1", DecisionID: "dec-other-1", RequestID: "req-other-1a", RefusalID: "ref-1", Reason: "sealed after the cutoff"},
+		{Index: 2, Custodian: string(f.coord.signingKID), DecisionID: string(rel.DecisionID), RequestID: "xcc-req-0000", RefusalID: "ref-2", Reason: "sealed after the cutoff"},
+	}}}
+	for name, of := range map[string]dealt{"of the sharing it released": d, "of a sharing it released none of": third} {
+		rc := receiptOfShares(rel, of, another(1), another(3))
+		rc.Custody.SteppedBack = back
+		c := *f.coord
+		c.receipts = &fakeReceipts{signed: sign(t, rc, f.destProducer)}
+		req := ConfirmRequest{Release: rel, DestinationEndpoint: "https://dest", KeyID: d.keyID}
+		_, err := c.ConfirmRestore(context.Background(), req)
+		require.ErrorContains(t, err, "this confirmation was given nothing to hold that to", name)
+		req.SteppedBack = func([]receipt.SteppedBack) error {
+			return errors.New("this custodian's audit log records no refusal ref-2")
+		}
+		_, err = c.ConfirmRestore(context.Background(), req)
+		require.ErrorContains(t, err, "records no refusal ref-2", name)
+		req.SteppedBack = func([]receipt.SteppedBack) error { return nil }
+		res, err := c.ConfirmRestore(context.Background(), req)
+		require.NoError(t, err, name)
+		require.False(t, *res.ShareUsed, name)
+	}
+}
+
+// A genome key's ID names its generation: a receipt that says it restored
+// another generation for that key is not the key's restore, and is
+// refused (finding A6-9).
+func TestConfirmRestore_TheGenerationIsTheKeys(t *testing.T) {
+	t.Parallel()
+	f := makeFixture(t)
+	d := deal(t, "genome-aaaaaaaaaaaa-g1-bbbbbbbbbbbb")
+	rel := releasedShare(t, f, d, 2)
+	confirm := func(generation uint64) error {
+		rc := receiptOfShares(rel, d, another(1), own(f, rel, 2))
+		rc.Generation = generation
+		c := *f.coord
+		c.receipts = &fakeReceipts{signed: sign(t, rc, f.destProducer)}
+		_, err := c.ConfirmRestore(context.Background(), ConfirmRequest{Release: rel, DestinationEndpoint: "https://dest", KeyID: d.keyID})
+		return err
+	}
+	err := confirm(2)
+	require.ErrorContains(t, err, `receipt generation "2", the recorded release says "1"`)
+	require.True(t, shared_errors.Is(err, shared_errors.CategoryIntegrity), "%v", err)
+	require.NoError(t, confirm(1))
 }
