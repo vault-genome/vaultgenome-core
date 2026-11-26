@@ -16,6 +16,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	cchr "github.com/vault-genome/vaultgenome-core/internal/contracts/cross_cloud_handshake_request"
 	krt "github.com/vault-genome/vaultgenome-core/internal/contracts/key_release_token"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
@@ -595,6 +596,11 @@ func (c *Coordinator) CoordinateRestore(
 	// destination names words, and what it names has their form.
 	challenge := RecipientChallengeV2(suite, recipientPub, nonce)
 	switch err := checkOutboxWords(hsResp.Words); {
+	case !hsResp.Assembling.IsZero() && !bundle.IsKeyID(string(hsResp.Assembling)):
+		// What it names goes onto this authority's log with the attestation
+		// verified, and is held to its form first (finding A8-9).
+		return early, c.deny(req, requestID, denialAttestation, nil, shared_errors.Integrity(shared_errors.CodeAttestationDenied,
+			fmt.Sprintf("kms.CoordinateRestore: what the destination names as the key it is assembling (%d bytes) is no genome key's ID", len(hsResp.Assembling)), nil))
 	case err != nil:
 		return early, c.deny(req, requestID, denialAttestation, nil, shared_errors.Integrity(shared_errors.CodeAttestationDenied,
 			"kms.CoordinateRestore: the words of the sentinel's the destination named are not well formed", err))
@@ -654,6 +660,21 @@ func (c *Coordinator) CoordinateRestore(
 	// destination in the same handshake.
 	if req.Share != nil {
 		attested := CoordinationResult{HandshakeRequestID: requestID, HandshakeAuditID: hsAuditID, AttestationAuditID: avAuditID, DestinationMeasurement: measurementBytes}
+		// A custodian says nothing to a destination its policy does not
+		// release to — neither its share nor its refusal, which is a word
+		// of its own under its signature — and holds no generation to its
+		// checks for it (finding A8-9). The policy is asked of the key the
+		// destination names; what the share is of is asked again below.
+		if !hsResp.Assembling.IsZero() {
+			verdict, err := c.policy.AuthorizeKeyRelease(req.DestinationKind, measurementBytes, req.DecisionID, []ids.KeyID{hsResp.Assembling})
+			switch {
+			case err != nil:
+				return attested, err
+			case !verdict.Authorized:
+				return attested, c.deny(req, requestID, denialPolicy, measurementBytes, shared_errors.Authority(
+					shared_errors.CodeAttestationDenied, fmt.Sprintf("kms.CoordinateRestore: policy denied key release: %s", verdict.Reason), nil))
+			}
+		}
 		materials, err := c.shareOf(req, Named{KeyID: hsResp.Assembling, Words: hsResp.Words})
 		var found *NotVouched
 		switch {

@@ -2738,6 +2738,19 @@ given release can still open.
 
 ### Fixed
 
+- **A custodian says nothing to a destination its policy does not release
+  to** (`internal/vault/kms`). A custodian held the generation a
+  destination named to its checks, and on a finding signed its refusal —
+  its reason under its signature — and sent it, before its policy looked
+  at the destination: one that is not the policy's standby, or under the
+  operator's stop, was told. And what a destination named as the key it is
+  assembling went onto the custodian's log of any length. Named by a
+  reading (A8-9, 24.11); shown by tests that fail without the change. The
+  policy is asked first, of the key the destination names; a destination
+  it does not release to gets no share and no refusal, and nothing is held
+  to the checks for it. The key it names is a genome key's ID, or the
+  handshake is refused before anything of it is recorded.
+
 - **A handshake's key is erased when its life ends, and a share's values
   once a key is combined** (`internal/bootstrap/crosscloud`,
   `internal/genome/keyshare`). A destination erased the key of a handshake
