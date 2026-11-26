@@ -64,7 +64,7 @@ if [ -z "${VG_WHERE:-}" ]; then
   attr() { curl -s -H "Metadata-Flavor: Google" "http://metadata.google.internal/computeMetadata/v1/instance/attributes/$1"; }
   export VG_WHERE=cloud VG_H=/root VG_BIN=/usr/local/bin VG_TEE=gcp-sev-snp
   # shellcheck disable=SC2034  # BUCKET is read by common.sh's gcs_get and gcs_put
-  BUCKET=$(attr vg-bucket); VG_MODE=$(attr vg-mode)
+  BUCKET=$(attr vg-bucket); VG_MODE=$(attr vg-mode); VG_ROLE=$(attr vg-role)
   attr vg-common > /root/common.sh
   # shellcheck source=/dev/null
   . /root/common.sh
@@ -84,7 +84,13 @@ if [ -z "${VG_WHERE:-}" ]; then
 else
   LIB="$(cd "$(dirname "$0")" && pwd)/lib.sh"; GO_ON="$(cd "$(dirname "$0")" && pwd)/go-on.sh"; PATH_PY="$(cd "$(dirname "$0")" && pwd)/path.py"
 fi
-LEG=standby; OUT="$VG_H/out"; REPLICA="$VG_H/replica"; RESTORED="$VG_H/restored"
+# VG_ROLE=next (vg-mode=replace, part two of the kit): this machine is C,
+# the standby of the operator's next policy — it restores from the outbox
+# of the standby that went on and is that policy's primary, and goes on
+# with nothing. Otherwise it is the run's standby.
+ROLE="${VG_ROLE:-first}"; [ -n "$ROLE" ] || ROLE=first
+LEG=standby; [ "$ROLE" != next ] || LEG=standby-c
+OUT="$VG_H/out"; REPLICA="$VG_H/replica"; RESTORED="$VG_H/restored"
 # What this machine goes on with: the model's directory, its own outbox,
 # and where go-on.sh keeps its log.
 MODEL="$VG_H/model"; OUTBOX_B="$VG_H/outbox-b"; GO="$VG_H/go-on"
@@ -94,6 +100,12 @@ exec > >(tee -a "$VG_H/console.log") 2>&1
 . "$LIB"
 trap 'finish FAILED' ERR
 set -eE
+[ "$ROLE" != next ] || GOES_ON=no
+# The policy this machine is the standby of, and whose outbox it restores
+# from: the first and the primary's, or the next and the outbox of the
+# standby that went on.
+POLICY_OBJ=failover.json; FROM=outbox
+[ "$ROLE" != next ] || { POLICY_OBJ=failover-2.json; FROM=standby-outbox; }
 read -r API_PORT HEALTH_PORT INNER_PORT <<< "$VG_PORTS"
 # Where the destination itself listens: where the custodians reach it —
 # or, in the run of the sentinel's last word, on the loopback behind the
@@ -162,7 +174,7 @@ fi
 
 step "acp-bootstrap on this chip: the destination, under the operator's policy in place of one authority's key"
 TEE_JSON="$(tee_json acp-bootstrap-standby-v1)"
-export TEE_JSON REPLICA RESTORED GOES_ON GO_ON MODEL OUTBOX_B GO INTERVAL SETTLE STEPS_3
+export TEE_JSON REPLICA RESTORED GOES_ON GO_ON MODEL OUTBOX_B GO INTERVAL SETTLE STEPS_3 STEPS_NEXT
 python3 - <<'PY'
 import json, os
 H = os.environ["VG_H"]; cloud = os.environ["VG_WHERE"] == "cloud"; e = os.environ
@@ -185,6 +197,7 @@ if e["GOES_ON"] == "yes":
            "VG_OPERATOR_PUB=" + H + "/operator.pem", "VG_VERIFIERS=" + H + "/verifiers.json", "VG_SENTINEL_KEY=" + H + "/standby-sentinel.seed",
            "VG_TEE=" + e["VG_TEE"], "VG_CANARY=" + H + "/canary-b", "VG_RUN=" + e["GO"], "VG_INTERVAL=" + e["INTERVAL"], "VG_SETTLE=" + e["SETTLE"],
            "VG_ACPCTL=" + e["VG_BIN"] + "/acpctl", "PATH=" + e["PATH"]]
+    env += ["VG_STEPS_NEXT=" + e["STEPS_NEXT"]]
     if cloud:
         env += ["VG_WORD_CA=" + H + "/word-cas.pem", "VG_BASE=/opt/base", "VG_STEPS=" + e["STEPS_3"], "VG_ASK_EVERY=5s"]
     else:
@@ -212,10 +225,10 @@ out = {"endpoint": "https://%s:%s" % (sys.argv[2], sys.argv[3]), "measurement_he
 if d.get("attestor_public_key_pem"):
     out["attestor_public_key_pem"] = d["attestor_public_key_pem"]
 json.dump(out, open(sys.argv[4], "w"))' "$OUT/destination-identity.json" "$VG_ADDR" "$API_PORT" "$VG_H/destination.json"
-put "$VG_H/destination.json" handoff/standby/destination.json
+put "$VG_H/destination.json" "handoff/$LEG/destination.json"
 
 step "wait for the operator's policy, and start the destination under it"
-await handoff/operator/failover.json "$VG_H/failover.json" 3600 || { echo "no policy from the operator"; false; }
+await "handoff/operator/$POLICY_OBJ" "$VG_H/failover.json" 3600 || { echo "no policy from the operator"; false; }
 if [ "$GOES_ON" = yes ]; then
   # What this machine's sentinel will verify the custodians' words with,
   # once it goes on: the registry they verify one another's with — the
@@ -286,7 +299,7 @@ HELD_BACK=""
 [ "$VG_MODE" != behind ] || HELD_BACK='^gen-0*[1-9][0-9]*\.'
 [ -z "$HELD_BACK" ] || note "behind: nothing of a generation after 0 is let into this machine's copy"
 ( trap - ERR; set +e
-  while true; do pull_into outbox/outbox.tgz "$REPLICA" "$HELD_BACK"; sleep "$CYCLE"; done ) &
+  while true; do pull_into "$FROM/outbox.tgz" "$REPLICA" "$HELD_BACK"; sleep "$CYCLE"; done ) &
 PULL=$!
 
 api() { curl -sS --cacert "$VG_H/look/ca.crt" --cert "$VG_H/look/client.crt" --key "$VG_H/look/client.key" -H "Authorization: Bearer $(cat "$VG_H/look/xcc_token")" "https://localhost:$DEST_PORT$1"; }
@@ -384,6 +397,7 @@ else
   find "$RESTORED" -mindepth 1 2>/dev/null | wc -l | tr -d ' ' > "$OUT/restored-entries.txt" || echo 0 > "$OUT/restored-entries.txt"
   note "entries under the restore directory: $(cat "$OUT/restored-entries.txt")"
 fi
+[ "$ROLE" != next ] || put_str "progress/$LEG-restored" "${STATE:-none}"
 
 if [ "$STATE" = restored ] && [ "$GOES_ON" = yes ]; then
   step "this machine goes on by itself: acp-bootstrap ran go-on.sh once the gate had passed"
@@ -504,23 +518,70 @@ sys.exit(0 if len(hs) == 3 and left and all(h.get("held") is not None and h["hel
   fi
   put_str progress/standby-went-on "generation $FINAL sealed here and held by the custodians that are left"
 
-  step "wait to be told that the run is over"
-  await handoff/wrap-up "$VG_H/wrap-up" 3600 || true
   if [ "$VG_MODE" = replace ]; then
-    # What this machine's sentinel did once the set was made whole again:
-    # the lineage it keeps beside its records, the newest generation it
-    # sealed and that generation's shares, and its last heartbeat — the set
-    # it deals to, by what the custodians' words gave it.
+    # Part two of the kit, acts 6 and 7. The operator's next policy names
+    # this machine its primary, by its sentinel's key, chip and arming —
+    # the arming its sentinel stands on, which its heartbeat names.
+    put_str handoff/standby/sentinel-arming "$(json "$OUTBOX_B/heartbeat.json" 'd["arming"]')"
+    step "wait for the operator's next policy: this machine is its primary, a new standby is its standby, the set in force its custodians"
+    await handoff/operator/failover-2.json "$VG_H/failover-2.json" 3600 || { echo "no next policy from the operator"; false; }
+    await handoff/operator/anchors-2.json "$VG_H/anchors-2.json" 60 || { echo "no anchors of the next policy from the operator"; false; }
+    chains "$VG_H/anchors-2.json"
+    verifiers_file "$VG_H/anchors-2.json" "$VG_H/verifiers-2.json"
+    CA_2=""
+    if [ "$VG_WHERE" = cloud ]; then
+      await handoff/operator/word-cas-2.pem "$VG_H/word-cas-2.pem" 60 || { echo "no certificates of the set in force from the operator"; false; }
+      CA_2="$VG_H/word-cas-2.pem"
+    fi
+    cp "$VG_H/failover-2.json" "$OUT/failover-2.json"
+    BEFORE="$(json "$OUTBOX_B/heartbeat.json" 'd["last"]["generation"]')"
+    step "this machine's sentinel, stopped and started again under the next policy, and training once more"
+    /bin/bash "$GO_ON" next "$GO/go-on.env" "$VG_H/failover-2.json" "$VG_H/verifiers-2.json" "$CA_2" >> "$OUT/go-on-next.log" 2>&1
+    # held_next: the sentinel's heartbeat is under the next policy, names a
+    # generation after BEFORE, and says the three hold it.
+    held_next() {
+      python3 - "$OUTBOX_B/heartbeat.json" "$BEFORE" <<'PY'
+import json, sys
+h = json.load(open(sys.argv[1])); c = h.get("custody") or {}
+g = (h.get("last") or {}).get("generation", -1)
+hs = c.get("holders") or []
+sys.exit(0 if c.get("policy_serial") == 2 and g > int(sys.argv[2]) and len(hs) == 3 and all(x.get("held") == g for x in hs) else 1)
+PY
+    }
+    n=0; until held_next 2>/dev/null; do
+      n=$((n + 1)); [ "$n" -lt "$HOLD" ] || { echo "the set in force did not hold a generation sealed under the next policy: $(json "$OUTBOX_B/heartbeat.json" 'd.get("custody")' 2>/dev/null)"; false; }
+      sleep "$CYCLE"
+    done
+    SECOND="$(json "$OUTBOX_B/heartbeat.json" 'd["last"]["generation"]')"
+    cp "$OUTBOX_B/$(printf 'gen-%06d.seal.json' "$SECOND")" "$OUT/generation-next.seal.json"
+    cp "$OUTBOX_B/heartbeat.json" "$OUT/heartbeat-b-next.json"
+    note "under the next policy: generation $SECOND sealed here at $(json "$OUT/generation-next.seal.json" 'd["sealed_at"]'), its key dealt to the set in force, each of the three holding its share: $(json "$OUT/heartbeat-b-next.json" '[(h["index"], h.get("held")) for h in d["custody"]["holders"]]')"
+    put_str progress/standby-sealed-2 "$SECOND"
+
+    step "wait to be lost with a custodian of the set in force"
+    await handoff/lose-now-2 "$VG_H/lose-now-2" 3600 || { echo "the second loss was never called"; false; }
+    # What this machine's sentinel did: the lineage it keeps beside its
+    # records, the newest generation it sealed and its shares, its last
+    # heartbeat — and then it is lost, the way the primary was.
+    if [ "$VG_WHERE" = cloud ] && command -v systemctl >/dev/null 2>&1; then systemctl kill -s KILL vg-sentinel-next 2>/dev/null || true
+    else kill -KILL "$(cat "$GO/sentinel-next.pid" 2>/dev/null)" 2>/dev/null || true; fi
     ls "$OUTBOX_B" > "$OUT/outbox-b-end.txt"
     cp "$OUTBOX_B/heartbeat.json" "$OUT/heartbeat-b-end.json" 2>/dev/null || true
     for f in "$OUTBOX_B"/custody-lineage-*.json; do [ ! -f "$f" ] || cp "$f" "$OUT/$(basename "$f")"; done
-    LATEST="$(ls "$OUTBOX_B" | sed -n 's/^gen-\([0-9]*\)\.seal\.json$/\1/p' | sort | tail -1)"
-    if [ -n "$LATEST" ]; then
-      cp "$OUTBOX_B/gen-$LATEST.seal.json" "$OUT/generation-latest.seal.json"
-      cp "$OUTBOX_B/gen-$LATEST.genome.shares" "$OUT/generation-latest.shares.json" 2>/dev/null || true
-    fi
-    note "at the end: the newest generation sealed here is $((10#${LATEST:-0})), dealt under the set $(json "$OUT/generation-latest.seal.json" '(d["custody"].get("in_force") or "the policy")[:12]' 2>/dev/null); the lineage beside the records: $(cd "$OUTBOX_B" && ls custody-lineage-*.json 2>/dev/null | tr '\n' ' ')"
+    for g in $(ls "$OUTBOX_B" | sed -n 's/^gen-\([0-9]*\)\.seal\.json$/\1/p'); do cp "$OUTBOX_B/gen-$g.seal.json" "$OUT/generation-b-$((10#$g)).seal.json"; done
+    cp "$GO/go-on.log" "$OUT/go-on.log" 2>/dev/null || true
+    [ "$VG_WHERE" = cloud ] || cp "$GO/sentinel-next.log" "$OUT/standby-sentinel-next.log" 2>/dev/null || true
+    cp "$VG_H/acp-bootstrap.log" "$OUT/acp-bootstrap.log" 2>/dev/null || true
+    kill "$PUSH" 2>/dev/null || true
+    note "lost at $(date -u +%H:%M:%SZ), its sentinel killed (SIGKILL): this machine is lost with a custodian of the set in force; the newest generation in its outbox is $SECOND"
+    trap - ERR
+    finish LOST
+    await handoff/lost "$VG_H/lost" 900 || true
+    lost
   fi
+
+  step "wait to be told that the run is over"
+  await handoff/wrap-up "$VG_H/wrap-up" 3600 || true
   kill "$PUSH" 2>/dev/null || true
 fi
 cp "$VG_H/acp-bootstrap.log" "$OUT/acp-bootstrap.log" 2>/dev/null || true

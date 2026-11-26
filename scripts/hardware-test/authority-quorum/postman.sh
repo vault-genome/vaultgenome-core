@@ -133,7 +133,7 @@ PY
 # What custodian.sh reads of the store, by name. check.sh names the same,
 # in the same words, and holds a record to it: run.sh and dry-run.sh begin
 # no run on two lists that differ.
-READS='^(in/(sagvd|acp-compute|acpctl|keygen|amd-[a-z]+(-vlek)?-cert_chain\.pem)|handoff/[^/]+|handoff/operator/(operator\.pem|stop\.json|failover\.json|anchors\.json|word-cas\.pem)|handoff/operator/transport/(client\.crt|client\.key|ca\.crt|xcc_token)|handoff/standby/destination\.json|outbox/records\.tgz|standby-outbox/records\.tgz)$'
+READS='^(in/(sagvd|acp-compute|acpctl|keygen|amd-[a-z]+(-vlek)?-cert_chain\.pem)|handoff/[^/]+|handoff/operator/(operator\.pem|stop\.json|failover(-2)?\.json|anchors(-2)?\.json|word-cas(-2)?\.pem)|handoff/operator/transport/(client\.crt|client\.key|ca\.crt|xcc_token)|handoff/standby/destination\.json|outbox/records\.tgz|standby-outbox/records\.tgz)$'
 # sent <listing>: of a listing, what a custodian is sent — what
 # custodian.sh reads, by name — and nothing whose name begins with a dot.
 # A name is held to READS as check.sh holds it: by the same reader.

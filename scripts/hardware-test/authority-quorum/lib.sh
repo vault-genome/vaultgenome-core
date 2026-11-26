@@ -83,6 +83,9 @@ SPARE=4
 # is_spare <index>: whether that machine is the policy's reserve.
 is_spare() { [ "${VG_MODE:-quorum}" = replace ] && [ "$1" = "$SPARE" ]; }
 STEPS_3=320
+# How far training goes on under the operator's next policy, on the standby
+# that went on and is its primary (vg-mode=replace).
+STEPS_NEXT=360
 # The run where a custodian follows the others (vg-mode=follows; ADR 0042,
 # decision 11, step 9e): no custodian is lost with the primary. Custodian
 # KEYLESS has lost the key its share of the newest generation was dealt to

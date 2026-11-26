@@ -35,11 +35,16 @@ given release can still open.
   themselves brings R4 into its place, every generation they hold is put
   in force in one new sharing by all three, the keys of the old shares
   are destroyed, and no key is assembled anywhere; the standby's sentinel
-  then deals to the set the re-dealing left. `check.sh` holds the record
-  to each of these, part one's checks to the log before the re-dealing,
-  and reads the times off the record. On a workstation so far
-  (`dry-run.sh replace`, in one cloud and in three); `run.sh` boots no
-  machine of the reserve yet.
+  then deals to the set the re-dealing left. Then the operator signs the
+  next policy — the standby that went on its primary, a new standby C,
+  the set in force its custodians —, the three are started again under
+  it, the standby that went on seals under it, and it and one custodian
+  are lost at once: the machine that came in and the custodian that
+  stays give the key to C, on par, and C restores it, EXACT. `check.sh`
+  holds the record to each of these, part one's checks to the log before
+  the re-dealing and under the first policy, and reads the times off the
+  record. On a workstation so far (`dry-run.sh replace`, in one cloud and
+  in three); `run.sh` boots no machine of the reserve yet.
 
 - **Ten losses in a row on the release binaries** (ADR 0042, step 12;
   `test/integration`). The primary and a custodian are lost at once ten

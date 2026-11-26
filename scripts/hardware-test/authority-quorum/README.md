@@ -21,7 +21,7 @@ bash scripts/hardware-test/authority-quorum/dry-run.sh restart         # … the
 bash scripts/hardware-test/authority-quorum/dry-run.sh rearmed         # … the tripwire armed again without a policy
 bash scripts/hardware-test/authority-quorum/dry-run.sh word            # … two custodians behind the sentinel's last word, the path closed for it
 bash scripts/hardware-test/authority-quorum/dry-run.sh follows         # … a custodian that lost the key of its share follows the two that gave the key
-bash scripts/hardware-test/authority-quorum/dry-run.sh replace         # part two, its first act: the two that stay bring the machine of the reserve in, with no person
+bash scripts/hardware-test/authority-quorum/dry-run.sh replace         # part two: the set made whole with no person, the next policy, and a second loss
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project>       # five SEV-SNP machines: the acceptance
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> alone
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> behind
@@ -44,7 +44,8 @@ runbook [07](../../../docs/operator/07_failover.md), sections 3 and 5. Part one 
 the kit is the release by two custodians. Part two is the set made whole
 again with no person: the replacement of a lost custodian by the machine
 of the policy's reserve (ADR 0042, decision 8). Its first act is the mode
-`replace`, below, run on a workstation (`dry-run.sh replace`); `run.sh`
+`replace`, below — the set made whole, the operator's next policy, and a
+second loss —, run on a workstation (`dry-run.sh replace`); `run.sh`
 boots no machine of the reserve yet.
 
 ## The five machines
@@ -481,7 +482,7 @@ generation 4: the set is whole again, with no person and no new machine.
 and holds it to the hour NIST SP 800-152 (PF 10.1) asks for. The record
 goes to `evidence/follows/<stamp>/`.
 
-### `replace`: the set made whole again, with no person (part two, its first act)
+### `replace`: the set made whole again, with no person; then the next policy, and a second loss (part two)
 
 The acceptance, under a policy that names a **reserve** of one machine
 (ADR 0042, decision 8): R4, provisioned as a custodian is — its keys made
@@ -527,6 +528,25 @@ verified; the standby's sentinel dealing to the new set, and the three
 holding generation 4 by one sharing. It reads the times off the record:
 from R1's loss to its holding lost by each of the two, to the re-dealing
 standing for all three, to all of it on every log.
+
+Then the second loss (acts 6 and 7 of step 13's page). One policy gives one
+failover, and after it the operator signs the next (operator runbook 07,
+section 6): **the next policy**, serial 2 — B, which went on, its primary,
+by its sentinel's key, chip and arming; a new standby, C, its standby; the
+set in force, R4 in place 1, its custodians (`operator.sh next`). R4, R2
+and R3 stop `sagvd failover` and start it again under it: what they may
+release to is C, and the primary's outbox is their copy of B's. B's
+sentinel is started again under it, training goes on there once more, and
+B seals generation 5, dealt to the three. Then **B and R2 are lost at
+once**. R3 and R4 each decide on B's silence and release their shares of
+generation 5 to C; C assembles the key and restores it, EXACT. `check.sh`
+holds the record to each of these: the next policy as said; the three
+armed under it; generation 5 sealed under it and held by the three; B and
+R2 lost; R3 and R4 deciding on the silence and releasing; C's receipt
+naming the releases of places 1 and 3 — the machine that came in gives on
+par with one that stayed —, gated EXACT; the key given each time by two
+and nowhere else; two primaries and two custodians lost in one run; and
+the times of the second loss.
 
 ## `dry-run.sh`: the same scripts without a cloud
 

@@ -121,6 +121,15 @@
 # re-dealing stood for it, and when it holds a share of what the standby's
 # sentinel dealt to that set.
 #
+# Then (acts 6 and 7) the operator signs the next policy: the standby that
+# went on is its primary, a new standby C its standby, and the set in force
+# its custodians (handoff/operator/failover-2.json). This machine stops its
+# sagvd failover and starts it again under that policy — what it may release
+# to is C, the primary's outbox is its copy of the outbox of the standby that
+# went on, its keys and re-dealings are what they are. B and the custodian
+# named in handoff/lost-with-b are then lost at once (handoff/lose-now-2):
+# the two others each decide on B's silence and release their shares to C.
+#
 # vg-mode=alone (ADR 0042, decision 5): custodian 1 is lost with the
 # primary. Custodian 2 is away — its sagvd failover is stopped before the
 # loss (handoff/away), and leaves with 0. Custodian 3, alone, decides and
@@ -366,11 +375,14 @@ PULL=$!
 step "sagvd failover: a custodian between failovers, at one, and — where the standby goes on — after it"
 GOING_ON=(); [ "$GOES_ON" = no ] || GOING_ON=(-standby-outbox "$STANDBY_COPY")
 # How long it waits for a restore is the policy's to say: the life of its
-# decision. Started again, it writes on in the same log.
+# decision. Started again, it writes on in the same log. Under the
+# operator's next policy the same command runs with that policy's own
+# configuration, outbox and report (vg-mode=replace).
 : > "$VG_H/failover.log"
+CONFIG="$VG_H/sagvd.json"; POLICY="$VG_H/failover.json"; WATCHED="$COPY"; REPORT="$OUT/report.json"
 start_failover() {
-  "$VG_BIN/sagvd" failover -config "$VG_H/sagvd.json" -policy "$VG_H/failover.json" -outbox "$COPY" ${GOING_ON[@]+"${GOING_ON[@]}"} \
-    -poll "$POLL" -ask-standby-every "$ASK_STANDBY" -report "$OUT/report.json" >> "$VG_H/failover.log" 2>&1 &
+  "$VG_BIN/sagvd" failover -config "$CONFIG" -policy "$POLICY" -outbox "$WATCHED" ${GOING_ON[@]+"${GOING_ON[@]}"} \
+    -poll "$POLL" -ask-standby-every "$ASK_STANDBY" -report "$REPORT" >> "$VG_H/failover.log" 2>&1 &
   FAILOVER=$!
 }
 start_failover
@@ -462,6 +474,11 @@ AGAIN=no
 # in, and whether this machine has said that a re-dealing stood for it, and
 # that all of the replacement is on its log.
 CAME_IN=no; STOOD=no; WHOLE=no
+# And under the operator's next policy: whether this machine has started
+# again under it and has been armed by it, whether it is lost with the
+# standby that went on, and whether the restore it gave its share for is
+# confirmed.
+NEXT=no; ARMED_2=no; LOSE_2=no; RESTORED_2=no
 # whole: by this machine's own log, all of the replacement is done here — a
 # re-dealing stood for it, generations are in force by it, it holds a share
 # of what was dealt to the set it left, and, on a machine that held shares
@@ -526,6 +543,34 @@ in_the_middle() {
        END { exit !(decided && released && !closed) }' "$VG_H/failover.log" 2>/dev/null
 }
 is_lost_with_the_primary() { get handoff/lost-with-the-primary "$VG_H/lost-list" && grep -qw "$VG_INDEX" "$VG_H/lost-list"; }
+is_lost_with_b() { get handoff/lost-with-b "$VG_H/lost-list-2" && grep -qw "$VG_INDEX" "$VG_H/lost-list-2"; }
+# under_the_next: the configuration of this machine under the operator's
+# next policy — the same keys, store of shares and re-dealings; what it may
+# release to is that policy's standby, and its registry of verifiers is that
+# policy's anchors'.
+under_the_next() {
+  await handoff/operator/anchors-2.json "$VG_H/anchors-2.json" 60 || return 1
+  chains "$VG_H/anchors-2.json"
+  verifiers_file "$VG_H/anchors-2.json" "$VG_H/verifiers-2.json"
+  if [ "$VG_WHERE" = cloud ]; then await handoff/operator/word-cas-2.pem "$VG_H/word-cas-2.pem" 60 || return 1; fi
+  python3 - "$VG_H" "$VG_WHERE" <<'PY'
+import json, sys
+H, where = sys.argv[1], sys.argv[2]
+pol = json.load(open(H + "/failover-2.json"))
+json.dump({"version": "quorum-policy-v1", "allowed": {pol["standby"]["kind"]: pol["standby"]["measurements"]}}, open(H + "/allow-2.json", "w"))
+c = json.load(open(H + "/sagvd.json"))
+x = c["crosscloud"]
+x["policy_allow_list_path"] = H + "/allow-2.json"
+x["verifier_registry_path"] = H + "/verifiers-2.json"
+if where == "cloud":
+    x["custody"]["peer_ca"] = H + "/word-cas-2.pem"
+json.dump(c, open(H + "/sagvd-2.json", "w"), indent=2)
+PY
+  if [ "$VG_WHERE" = cloud ]; then
+    sagvd seal-keys -config "$VG_H/sagvd-2.json" > "$OUT/seal-keys-3.json" 2> "$OUT/seal-keys-3.err" || return 1
+  fi
+  cp "$VG_H/failover-2.json" "$OUT/failover-policy-2.json"; cp "$VG_H/allow-2.json" "$OUT/allow-2.json"; cp "$VG_H/verifiers-2.json" "$OUT/verifiers-2.json"
+}
 step "the custodian works until the failover is over — or until it is lost"
 # From here to the end of sagvd failover a command that fails is looked at
 # where it stands. The ERR trap is taken off with errexit — bash runs it
@@ -578,6 +623,50 @@ for _ in $(seq 1 36000); do
     WHOLE=yes
     note "all of the replacement is on this machine's log at $(date -u +%H:%M:%SZ): $(cat "$VG_H/progress.txt")"
     put_str "progress/$LEG-whole" "$(date -u +%H:%M:%SZ)"
+  fi
+  if [ "$VG_MODE" = replace ] && [ "$WHOLE" = yes ] && [ "$NEXT" = no ] && get handoff/operator/failover-2.json "$VG_H/failover-2.json"; then
+    # The operator's next policy: sagvd failover is stopped as an operator
+    # stops it, and started again under that policy.
+    NEXT=yes
+    under_the_next || { note "the configuration under the next policy could not be made"; finish FAILED; exit 1; }
+    kill -TERM "$FAILOVER" 2>/dev/null; wait "$FAILOVER"; FIRST_CODE=$?
+    CONFIG="$VG_H/sagvd-2.json"; POLICY="$VG_H/failover-2.json"; WATCHED="$STANDBY_COPY"; REPORT="$OUT/report-2.json"; GOING_ON=()
+    cp "$OUT/report.json" "$OUT/report-1.json" 2>/dev/null || true
+    start_failover
+    note "under the next policy at $(date -u +%H:%M:%SZ): sagvd failover under the first stopped (SIGTERM), exit=$FIRST_CODE, and started again under serial $(json "$VG_H/failover-2.json" 'd["serial"]'), the primary its sentinel $(json "$VG_H/failover-2.json" 'd["sentinel_public_key"][:16]'), its standby $(json "$VG_H/failover-2.json" 'd["standby"]["endpoint"]')"
+    continue
+  fi
+  if [ "$NEXT" = yes ] && [ "$ARMED_2" = no ] && grep '"msg":"failover armed"' "$VG_H/failover.log" 2>/dev/null | grep -q '"policy_serial":2'; then
+    ARMED_2=yes
+    note "armed under the next policy at $(date -u +%H:%M:%SZ): $(grep '"msg":"failover armed"' "$VG_H/failover.log" | grep '"policy_serial":2' | head -1 | sed -n 's/.*"as":"\([^"]*\)".*/\1/p')"
+    put_str "progress/$LEG-armed-2" "$(date -u +%H:%M:%SZ)"
+  fi
+  if [ "$NEXT" = yes ] && [ "$LOSE_2" = no ] && get handoff/lose-now-2 "$VG_H/lose-now-2" && is_lost_with_b; then
+    # Lost with the standby that went on: as the first loss, the command
+    # first, then the record, then the power.
+    LOSE_2=yes
+    kill -KILL "$FAILOVER" 2>/dev/null; wait "$FAILOVER" 2>/dev/null
+    note "sagvd failover killed (SIGKILL) at $(date -u +%H:%M:%SZ): this custodian is lost with the primary of the next policy"
+    progress
+    note "to be lost with the primary of the next policy: $(cat "$VG_H/progress.txt" 2>/dev/null)"
+    cp "$VG_H/failover.log" "$OUT/failover.log" 2>/dev/null
+    # What it holds when it is lost, as a custodian that finishes says it:
+    # its keys by name, its escrow key of the policy, its copies.
+    ls "$VG_H/share-keys" > "$OUT/share-keys.txt" 2>&1
+    "$VG_BIN/sagvd" identity -config "$CONFIG" > "$OUT/identity-after.json" 2> "$OUT/identity-after.err"
+    ls "$COPY" > "$OUT/copy.txt" 2>&1
+    ls "$STANDBY_COPY" > "$OUT/standby-copy.txt" 2>&1
+    kept_out
+    audit_out "$VG_H/xcc-audit.db" "$VG_H/audit.pem" "$KID-audit"
+    certificates "$VG_H/vcek-cache" "$OUT/vcek-cache.txt"
+    finish LOST
+    await handoff/lost "$VG_H/lost" 900 || true
+    lost
+  fi
+  if [ "$NEXT" = yes ] && [ "$RESTORED_2" = no ] && [ "$(json "$OUT/report-2.json" 'd["status"]' 2>/dev/null)" = restored ]; then
+    RESTORED_2=yes
+    note "the restore under the next policy confirmed at $(date -u +%H:%M:%SZ): generation $(json "$OUT/report-2.json" 'd["genome"]["generation"]'), its share used=$(json "$OUT/report-2.json" 'd["custody"].get("share_used")')"
+    put_str "progress/$LEG-restored-2" "$(json "$OUT/report-2.json" 'd["genome"]["generation"]')"
   fi
   if [ "$HEARS" = no ] && [ "$(said_in_log '"msg":"this custodian hears a custodian"')" -ge 2 ]; then
     # Each of the two others has answered a question of this custodian's:
@@ -809,6 +898,12 @@ wait "$FAILOVER"; FCODE=$?
 trap 'finish FAILED' ERR; set -e
 kill "$PULL" 2>/dev/null || true
 note "sagvd failover exit=$FCODE"
+if [ "$NEXT" = yes ] && [ "$RESTORED_2" = no ] && [ "$(json "$OUT/report-2.json" 'd["status"]' 2>/dev/null)" = restored ]; then
+  # Under the next policy sagvd failover ends with the restore: it may end
+  # before the loop above has looked at its report.
+  note "the restore under the next policy confirmed: generation $(json "$OUT/report-2.json" 'd["genome"]["generation"]'), its share used=$(json "$OUT/report-2.json" 'd["custody"].get("share_used")')"
+  put_str "progress/$LEG-restored-2" "$(json "$OUT/report-2.json" 'd["genome"]["generation"]')"
+fi
 cp "$VG_H/failover.log" "$OUT/failover.log" 2>/dev/null || true
 progress; note "at the end: $(cat "$VG_H/progress.txt" 2>/dev/null)"
 

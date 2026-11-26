@@ -19,7 +19,14 @@
 #      model, the next state is a file.
 #
 #   go-on.sh <restored tree> <bundle> <generation>   started by acp-bootstrap, once
-#   go-on.sh train <env file>                         the training it starts
+#   go-on.sh train <env file> [<steps>]               the training it starts; with
+#                                                     steps, training on to them
+#   go-on.sh next <env file> <policy> <registry> [<CA bundle>]
+#       the operator's next policy names this machine the primary (vg-mode
+#       replace, part two of the kit): its sentinel is stopped and started
+#       again under that policy — the same key, outbox, tripwire and chip,
+#       the custodians' words verified with the registry given — and
+#       training goes on once more, to STEPS_NEXT
 #
 # The services run under systemd where there is one (transient units
 # vg-sentinel and vg-train); elsewhere — the kit's dry run — as plain
@@ -58,7 +65,10 @@ set -euo pipefail
 
 if [ "${1:-}" = train ]; then
   # shellcheck source=/dev/null
-  . "${2:?usage: go-on.sh train <env file>}"
+  . "${2:?usage: go-on.sh train <env file> [<steps>]}"
+  # With steps given, training goes on to them, from the state the model
+  # holds now — the next policy's generation (go-on.sh next).
+  [ -z "${3:-}" ] || VG_STEPS="$3"
   # Held back by the run (VG_RUN/train-waits), training starts when the
   # run lets it go; how long it waited is left beside that file.
   if [ -e "$VG_RUN/train-waits" ]; then
@@ -77,10 +87,55 @@ if [ "${1:-}" = train ]; then
     rm -rf "$VG_MODEL.was"
   else
     sleep 1
-    echo "the weights trained on the standby" > "$VG_MODEL/adapter/adapter_model.safetensors.next"
+    echo "the weights trained on the standby${3:+, on to step $3}" > "$VG_MODEL/adapter/adapter_model.safetensors.next"
     mv "$VG_MODEL/adapter/adapter_model.safetensors.next" "$VG_MODEL/adapter/adapter_model.safetensors"
   fi
-  date -u +%Y-%m-%dT%H:%M:%SZ > "$VG_RUN/trained-at.txt"
+  date -u +%Y-%m-%dT%H:%M:%SZ > "$VG_RUN/trained-at${3:+-$3}.txt"
+  exit 0
+fi
+
+# start <name> <command...>: a service of this machine — under systemd
+# where there is one (transient units vg-<name>), else a plain background
+# process with its log and its process ID in VG_RUN.
+start() {
+  local name="$1"; shift
+  if [ "$VG_WHERE" = cloud ] && command -v systemd-run >/dev/null 2>&1; then
+    systemd-run --quiet --collect --unit "vg-$name" "$@"
+  else
+    env -i "PATH=$PATH" nohup "$@" > "$VG_RUN/$name.log" 2>&1 < /dev/null &
+    echo $! > "$VG_RUN/$name.pid"
+  fi
+  echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) started $name" >> "$VG_RUN/go-on.log"
+}
+# sentinel <name> <policy> <registry> [<CA bundle>]: this machine's sentinel
+# on the model's directory and its outbox, under a policy.
+sentinel() {
+  local name="$1" policy="$2" registry="$3" ca="${4:-}"
+  local tee_flags=(--tee "$VG_TEE") custodians=(--custodian-verifiers "$registry")
+  [ "$VG_TEE" != simulated ] || tee_flags+=(--tee-seed "${VG_TEE_SEED:?}" --workload-descriptor "${VG_TEE_DESCRIPTOR:?}")
+  if [ -n "$ca" ]; then custodians+=(--custodian-ca "$ca"); else custodians+=(--insecure-simulated-custodians); fi
+  shift 4 2>/dev/null || shift 3
+  start "$name" "$VG_ACPCTL" sentinel watch --content-dir "$VG_MODEL" --outbox "$VG_OUTBOX" \
+    --policy "$policy" --operator-pub "$VG_OPERATOR_PUB" --operator-kid operator-1 "${custodians[@]}" \
+    --key "$VG_SENTINEL_KEY" "${tee_flags[@]}" "$@" \
+    --tripwire "$VG_CANARY" --interval "${VG_INTERVAL:-3s}" --settle "${VG_SETTLE:-4s}" --ask-every "${VG_ASK_EVERY:-5s}"
+}
+
+if [ "${1:-}" = next ]; then
+  # shellcheck source=/dev/null
+  . "${2:?usage: go-on.sh next <env file> <policy> <registry> [<CA bundle>]}"
+  POLICY="${3:?the next policy}"; REGISTRY="${4:?the registry the words of the custodians are verified with}"; CA="${5:-}"
+  # The sentinel under the first policy stops as an operator stops it: its
+  # last word says so, and it is started again under the next.
+  if [ "$VG_WHERE" = cloud ] && command -v systemctl >/dev/null 2>&1; then
+    systemctl stop vg-sentinel 2>/dev/null || true
+  elif [ -s "$VG_RUN/sentinel.pid" ]; then
+    kill -TERM "$(cat "$VG_RUN/sentinel.pid")" 2>/dev/null || true
+    for _ in $(seq 1 100); do kill -0 "$(cat "$VG_RUN/sentinel.pid")" 2>/dev/null || break; sleep 0.1; done
+  fi
+  echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) the sentinel stopped: the next policy names this machine the primary" >> "$VG_RUN/go-on.log"
+  sentinel sentinel-next "$POLICY" "$REGISTRY" "$CA"
+  start train-next bash "$0" train "$2" "${VG_STEPS_NEXT:?how far training goes on under the next policy}"
   exit 0
 fi
 
@@ -104,33 +159,20 @@ if [ -e "$VG_MODEL" ]; then
   exit 1
 fi
 
-# start <name> <command...>
-start() {
-  local name="$1"; shift
-  if [ "$VG_WHERE" = cloud ] && command -v systemd-run >/dev/null 2>&1; then
-    systemd-run --quiet --collect --unit "vg-$name" "$@"
-  else
-    env -i "PATH=$PATH" nohup "$@" > "$VG_RUN/$name.log" 2>&1 < /dev/null &
-    echo $! > "$VG_RUN/$name.pid"
-  fi
-  say "started $name"
-}
-
 say "generation $GENERATION restored and its gate passed: going on from it, under the operator's policy"
 cp -a "$RESTORED" "$VG_MODEL"
 
-tee_flags=(--tee "$VG_TEE")
-if [ "$VG_TEE" = simulated ]; then
-  tee_flags+=(--tee-seed "${VG_TEE_SEED:?}" --workload-descriptor "${VG_TEE_DESCRIPTOR:?}")
-fi
-custodians=(--custodian-verifiers "$VG_VERIFIERS")
-if [ -n "${VG_WORD_CA:-}" ]; then custodians+=(--custodian-ca "$VG_WORD_CA"); else custodians+=(--insecure-simulated-custodians); fi
-start sentinel "$VG_ACPCTL" sentinel watch --content-dir "$VG_MODEL" --outbox "$VG_OUTBOX" \
-  --policy "$VG_POLICY" --operator-pub "$VG_OPERATOR_PUB" --operator-kid operator-1 "${custodians[@]}" \
-  --key "$VG_SENTINEL_KEY" "${tee_flags[@]}" --parent "$BUNDLE" \
-  --tripwire "$VG_CANARY" --interval "${VG_INTERVAL:-3s}" --settle "${VG_SETTLE:-4s}" --ask-every "${VG_ASK_EVERY:-5s}"
+sentinel sentinel "$VG_POLICY" "$VG_VERIFIERS" "${VG_WORD_CA:-}" --parent "$BUNDLE"
 
-for v in VG_WHERE VG_MODEL VG_RUN VG_PYTHON VG_WORKER; do printf 'export %s=%q\n' "$v" "${!v}"; done > "$VG_RUN/go-on.env"
+# What a later command of this script needs of this machine — training, and
+# the sentinel started again under the next policy — it reads from here.
+for v in VG_WHERE VG_MODEL VG_RUN VG_PYTHON VG_WORKER VG_OUTBOX VG_OPERATOR_PUB VG_SENTINEL_KEY VG_TEE VG_CANARY VG_INTERVAL VG_SETTLE VG_ASK_EVERY VG_ACPCTL; do
+  printf 'export %s=%q\n' "$v" "${!v:-}"
+done > "$VG_RUN/go-on.env"
+if [ "$VG_TEE" = simulated ]; then
+  for v in VG_TEE_SEED VG_TEE_DESCRIPTOR; do printf 'export %s=%q\n' "$v" "${!v}"; done >> "$VG_RUN/go-on.env"
+fi
+[ -z "${VG_STEPS_NEXT:-}" ] || printf 'export VG_STEPS_NEXT=%q\n' "$VG_STEPS_NEXT" >> "$VG_RUN/go-on.env"
 if [ "$VG_WHERE" = cloud ]; then
   : "${VG_BASE:?}" "${VG_STEPS:?}"
   for v in VG_BASE VG_STEPS; do printf 'export %s=%q\n' "$v" "${!v}"; done >> "$VG_RUN/go-on.env"

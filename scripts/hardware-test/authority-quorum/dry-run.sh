@@ -431,8 +431,44 @@ if [ "$MODE" = quorum ] || [ "$MODE" = follows ] || [ "$MODE" = replace ]; then
     for i in $SPARES $LEFT; do wait_obj "progress/custodian-$i-whole" 180 "all of the replacement on machine $i's log: generations in force, a share held of what the standby's sentinel deals to the set the re-dealing left, and the keys of the old shares destroyed"; done
     for i in $SPARES $LEFT; do log "   machine $i: $(cat "$SHARE/progress/custodian-$i.txt" 2>/dev/null)"; done
   fi
+  if [ "$MODE" = replace ]; then
+    log "== 7b. the operator's next policy: B, which went on, its primary; a new standby, C; the set in force its custodians"
+    start standby-c standby.sh VG_ROLE=next "VG_PORTS=$(port) $(port) $(port)"
+    wait_obj handoff/standby-c/destination.json 90 "the identity of the next standby, C"
+    wait_obj handoff/standby/sentinel-arming 60 "the arming B's sentinel stands on"
+    mkdir -p "$OP/in/standby-c" "$OP/in/next"
+    cp "$SHARE/handoff/standby-c/destination.json" "$OP/in/standby-c/"
+    cp "$SHARE/handoff/standby/sentinel-arming" "$OP/in/standby/sentinel-arming"
+    # The set in force, by place: machine SPARE in the place the re-dealing
+    # gave it, the two that stayed in theirs.
+    { echo "$(cat "$SHARE/progress/custodian-$SPARE-came-in") reserve-1"; for i in $LEFT; do echo "$i custodian-$i"; done; } > "$OP/in/next/set.txt"
+    bash "$HERE/operator.sh" next "$OP" "$BIN/acpctl" simulated EXACT 4s "$GRACE" "$LOST_AFTER"
+    put "$OP/anchors-2.json" handoff/operator/anchors-2.json
+    put "$OP/failover-2.json" handoff/operator/failover-2.json
+    cp "$OP/failover-2.json" "$OP/failover-2-verify.txt" "$OP/anchors-2.json" "$EVIDENCE/operator/"
+    for i in $SPARES $LEFT; do wait_obj "progress/custodian-$i-armed-2" 60 "machine $i to be armed under the next policy"; done
+    log "   machines $SPARES $LEFT are armed under the next policy; B's sentinel is started again under it, and training goes on there once more"
+    wait_obj progress/standby-sealed-2 180 "B to seal under the next policy, and the three to hold it"
+    log "   generation $(cat "$SHARE/progress/standby-sealed-2") sealed by B under the next policy, held by machines $SPARES $LEFT"
+    SECOND_LOST="${LEFT%% *}"; GIVE_2="$SPARES ${LEFT#* }"
+    log "== 7c. B and custodian $SECOND_LOST are lost at once"
+    say handoff/lost-with-b "$SECOND_LOST"
+    say handoff/lose-now-2 now
+    wait_obj out/standby/LOST 60 "B's record"
+    wait_obj "out/custodian-$SECOND_LOST/LOST" 60 "custodian $SECOND_LOST's record"
+    say handoff/lost now
+    log "== 7d. what machines $GIVE_2 do, each by itself: decide on B's silence, and give the key to C"
+    for i in $GIVE_2; do wait_obj "progress/custodian-$i-restored-2" 180 "machine $i to see the restore at C confirmed"; done
+    wait_obj progress/standby-c-restored 120 "C to say what it restored"
+    log "   C restored generation $(cat "$SHARE/progress/custodian-$SPARE-restored-2"): $(cat "$SHARE/progress/standby-c-restored")"
+  fi
   say handoff/wrap-up now
-  for i in $LEFT $SPARES; do wait_obj "out/custodian-$i/DONE" 60 "custodian $i to finish"; done
+  if [ "$MODE" = replace ]; then
+    for i in $GIVE_2; do wait_obj "out/custodian-$i/DONE" 60 "machine $i to finish"; done
+    wait_obj out/standby-c/DONE 60 "C to finish"
+  else
+    for i in $LEFT $SPARES; do wait_obj "out/custodian-$i/DONE" 60 "custodian $i to finish"; done
+  fi
 elif [ "$MODE" = alone ]; then
   log "   act one: custodian 3 alone. It decides and releases its share; its decision runs out its life ($LIFE), and it is a custodian still"
   wait_obj progress/custodian-3-act-one 120 "custodian 3's decision to run out"
@@ -463,10 +499,11 @@ else
   for i in $LEFT; do wait_obj "out/custodian-$i/DONE" 120 "custodian $i to finish"; done
   say handoff/wrap-up now
 fi
-wait_obj out/standby/DONE 60 "the standby to finish"
+[ "$MODE" = replace ] || wait_obj out/standby/DONE 60 "the standby to finish"
 LEGS="primary custodian-1 custodian-2 custodian-3"
 for i in $SPARES; do LEGS="$LEGS custodian-$i"; done
 LEGS="$LEGS standby"
+[ "$MODE" != replace ] || LEGS="$LEGS standby-c"
 if [ -n "$AFAR" ]; then
   say handoff/postman-stop now
   wait_obj out/postman/DONE 30 "the postman to finish"
@@ -478,7 +515,8 @@ log "== 8. the record"
   for i in 1 2 3 $SPARES; do
     if has "out/custodian-$i/DONE"; then echo "custodian-$i=DONE"; elif has "out/custodian-$i/LOST"; then echo "custodian-$i=LOST"; else echo "custodian-$i=NONE"; fi
   done
-  echo standby=DONE
+  if has out/standby/DONE; then echo standby=DONE; elif has out/standby/LOST; then echo standby=LOST; else echo standby=NONE; fi
+  [ "$MODE" != replace ] || echo "standby-c=$(has out/standby-c/DONE && echo DONE || echo NONE)"
   [ -z "$AFAR" ] || echo "postman=$(has out/postman/DONE && echo DONE || echo NONE)"; } > "$EVIDENCE/legs.txt"
 for leg in $LEGS; do
   mkdir -p "$EVIDENCE/$leg"

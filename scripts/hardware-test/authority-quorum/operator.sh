@@ -47,6 +47,18 @@
 #       the AMD product line of its chip, where the host chooses it; with
 #       VG_GCE_PROJECT set, a Compute Engine instance of a family with a
 #       vTPM is held to that project.
+#
+#   operator.sh next <dir> <acpctl> <tee kind> <gate> <silence> [<stopped grace> [<lost after>]]
+#       signs the next policy (vg-mode=replace, part two of the kit; operator
+#       runbook 07, section 6): one policy gives one failover, and after it
+#       the operator signs the next. Serial 2: the primary is the standby that
+#       went on — standby/sentinel.pem, sentinel-identity.json and
+#       sentinel-arming, the arming its sentinel stands on —; the standby is
+#       the next one, standby-c/destination.json; the custodians are the set
+#       in force, by place, as next/set.txt names them ("<place> <directory
+#       under in>"). A threshold of two; no standby sentinel. Writes
+#       <dir>/failover-2.json, failover-2-verify.txt, anchors-2.json and,
+#       where the machines handed over certificates, word-cas-2.pem.
 set -euo pipefail
 CMD="${1:?usage: operator.sh keys|policy <dir> ...}"
 OP="${2:?usage: operator.sh keys|policy <dir> ...}"
@@ -125,5 +137,42 @@ policy)
   "$ACPCTL" "${args[@]}" --out "$OP/failover.json" > "$OP/failover-issue.txt"
   "$ACPCTL" failover verify --in "$OP/failover.json" --pubkey "$OP/operator.pem" --kid operator-1 > "$OP/failover-verify.txt"
   ;;
-*) echo "operator.sh: keys or policy; got $CMD" >&2; exit 2 ;;
+next)
+  # (No apostrophe in these: bash 3.2 reads one inside a quoted expansion as a quote.)
+  KIND="${4:?the TEE kind of the machines}"
+  GATE="${5:?the gate verdict the receipt must carry}"
+  SILENCE="${6:?how long a silent heartbeat is a loss}"
+  GRACE="${7:-60s}"
+  LOST_AFTER="${8:-}"
+  IN="$OP/in"
+  ARMING="$(cat "$IN/standby/sentinel-arming")"
+  PMEAS="$(j "$IN/standby/sentinel-identity.json" 'd["measurement_hex"]')"
+  DEST="$(j "$IN/standby-c/destination.json" 'd["endpoint"]')"
+  DMEAS="$(j "$IN/standby-c/destination.json" 'd["measurement_hex"]')"
+  args=(failover issue --key "$OP/operator.seed" --kid operator-1 --serial 2
+    --sentinel-pub "$IN/standby/sentinel.pem" --sentinel-arming "$ARMING" --primary-kind "$KIND" --primary-measurement "$PMEAS"
+    --standby-kind "$KIND" --standby-endpoint "$DEST" --standby-measurement "$DMEAS"
+    --heartbeat-timeout "$SILENCE" --stopped-grace "$GRACE" --require-gate "$GATE"
+    --threshold 2 --retain-generations 2 --no-compromise-trigger
+    --reason "authority-quorum drill, the next policy: the standby that went on is the primary, a new standby, and the set in force; then it and one custodian are lost at once")
+  if [ "$KIND" = simulated ]; then
+    j "$IN/standby/sentinel-identity.json" 'd["attestor_public_key_pem"]' > "$OP/next-primary-attestor.pem"
+    args+=(--primary-attestor-pub "$OP/next-primary-attestor.pem")
+  fi
+  : > "$OP/word-cas-2.pem"
+  MACHINES=()
+  while read -r PLACE D; do
+    [ -n "$D" ] || continue
+    args+=(--custodian "identity=$IN/$D/identity.json,endpoint=$(cat "$IN/$D/endpoint"),place=$(cat "$IN/$D/place")")
+    [ ! -s "$IN/$D/word.crt" ] || cat "$IN/$D/word.crt" >> "$OP/word-cas-2.pem"
+    MACHINES+=("$IN/$D")
+  done < <(sort -n "$IN/next/set.txt")
+  [ "${#MACHINES[@]}" = 3 ] || { echo "operator.sh next: the set in force names ${#MACHINES[@]} machines, not three" >&2; exit 2; }
+  [ -s "$OP/word-cas-2.pem" ] || rm -f "$OP/word-cas-2.pem"
+  [ -z "$LOST_AFTER" ] || args+=(--lost-after "$LOST_AFTER")
+  anchors_file "$OP/anchors-2.json" "$IN/standby-c/destination.json" "${MACHINES[@]}"
+  "$ACPCTL" "${args[@]}" --out "$OP/failover-2.json" > "$OP/failover-2-issue.txt"
+  "$ACPCTL" failover verify --in "$OP/failover-2.json" --pubkey "$OP/operator.pem" --kid operator-1 > "$OP/failover-2-verify.txt"
+  ;;
+*) echo "operator.sh: keys, policy or next; got $CMD" >&2; exit 2 ;;
 esac
