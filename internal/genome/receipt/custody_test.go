@@ -248,12 +248,18 @@ func TestReason(t *testing.T) {
 }
 
 // Every receipt a chip signed on the hardware runs kept in this
-// repository is a v1 receipt, reads as one, and is written again to the
-// bytes the chip signed: what one authority's release is signed for has
-// not changed.
-func TestV1_RecordedReceiptsReadAndWriteToTheByte(t *testing.T) {
+// repository reads as the schema it names, and is written again to the
+// bytes the chip signed: what it is signed for has not changed. One
+// authority's release is a v1 receipt, with no custody; a key assembled
+// from shares a v2 one, with its custody — the receipts of the
+// authority-quorum kit's runs, which come into the tree with step 14 of
+// ADR 0042, and which a workstation holds there before they are
+// committed. As first written every receipt had to be a v1 one, and the
+// first record of part two on servers, in the tree uncommitted, failed
+// the test.
+func TestRecorded_ReceiptsReadAndWriteToTheByte(t *testing.T) {
 	root := "../../../scripts/hardware-test"
-	n := 0
+	v1, v2 := 0, 0
 	require.NoError(t, filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasPrefix(d.Name(), "receipt") || !strings.HasSuffix(d.Name(), ".json") {
 			return err
@@ -266,18 +272,26 @@ func TestV1_RecordedReceiptsReadAndWriteToTheByte(t *testing.T) {
 		}
 		rc, err := Parse(s.Receipt)
 		require.NoError(t, err, path)
-		require.Equal(t, Schema, rc.Schema, path)
-		require.Nil(t, rc.Custody, path)
+		switch rc.Schema {
+		case Schema:
+			require.Nil(t, rc.Custody, path)
+			v1++
+		case SchemaV2:
+			require.NotNil(t, rc.Custody, path)
+			v2++
+		default:
+			t.Fatalf("%s: a receipt of schema %q", path, rc.Schema)
+		}
 		again, err := rc.Marshal()
 		require.NoError(t, err, path)
 		require.Equal(t, string(s.Receipt), string(again), path)
-		n++
 		return nil
 	}))
-	if n == 0 {
+	if v1+v2 == 0 {
 		t.Skip("no hardware evidence present")
 	}
-	require.GreaterOrEqual(t, n, 38, "the receipts recorded up to 2026-11-18")
+	require.GreaterOrEqual(t, v1, 38, "the v1 receipts recorded up to 2026-11-18")
+	t.Logf("%d v1 receipts and %d v2 receipts read and written to the byte", v1, v2)
 }
 
 // A receipt names the releases that came late, under the destination's
