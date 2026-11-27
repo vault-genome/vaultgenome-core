@@ -94,7 +94,7 @@ func TestCustodians_OneThatReleasedNothingFollowsTheOthers(t *testing.T) {
 	c2 := q.custodians[1]
 	var none tee.Verifier // the drill's policy pins no chip of the primary's
 	find := func(p Policy, primaryOutbox, standbyOutbox string, standby tee.Verifier) (*Following, *sentinel.Rejected, error) {
-		return FindFollowing(primaryOutbox, standbyOutbox, p, OwnSet(p, q.verifiers), none, standby)
+		return FindFollowing(primaryOutbox, standbyOutbox, p, OwnSet(p, q.verifiers), nil, none, standby)
 	}
 	// resigned is the drill's policy with an edit, under the operator's key.
 	resigned := func(edit func(p *Policy)) Policy {
@@ -196,7 +196,7 @@ func TestCustodians_OneThatReleasedNothingFollowsTheOthers(t *testing.T) {
 	// the custodian's lineage holds that set: one that knows no such set yet
 	// has nothing to follow yet, and sets nothing aside.
 	unknown := func(string) ([]Custodian, CustodianVerifiers, bool) { return nil, nil, false }
-	if f, rejected, err := FindFollowing(c2.outbox, side.outbox, q.pol, unknown, none, side.verifier); err != nil || f != nil || rejected != nil {
+	if f, rejected, err := FindFollowing(c2.outbox, side.outbox, q.pol, unknown, nil, none, side.verifier); err != nil || f != nil || rejected != nil {
 		t.Fatalf("the set unknown: %+v, %+v, %v", f, rejected, err)
 	}
 	// What it is asked to follow is held to itself first: the record is the
@@ -259,7 +259,7 @@ func TestCustodians_OneThatReleasedNothingFollowsTheOthers(t *testing.T) {
 	if by, err := q.pol.wordsBeside(q.pol.Custody.Custodians, rec.Custody, doc, standbyID, deaf, gen1); err == nil || !errors.Is(err, tee.ErrUnreachable) || by != nil {
 		t.Fatalf("a word whose report could not be verified: %+v, %v", by, err)
 	}
-	if f, rejected, err := FindFollowing(c2.outbox, side.outbox, q.pol, OwnSet(q.pol, deaf), none, side.verifier); err == nil || !errors.Is(err, tee.ErrUnreachable) || f != nil || rejected != nil {
+	if f, rejected, err := FindFollowing(c2.outbox, side.outbox, q.pol, OwnSet(q.pol, deaf), nil, none, side.verifier); err == nil || !errors.Is(err, tee.ErrUnreachable) || f != nil || rejected != nil {
 		t.Fatalf("a record beside whose share a word could not be verified: %+v, %+v, %v", f, rejected, err)
 	}
 	// Fewer words than the threshold are no ground.
@@ -338,7 +338,7 @@ func TestCustodians_OneThatReleasedNothingFollowsTheOthers(t *testing.T) {
 	pinned := resigned(func(p *Policy) {
 		p.Primary = &Primary{Kind: string(tee.ProviderSimulated), Measurements: []string{hex.EncodeToString(side.chip.Measurement())}, AttestorPublicKey: side.chip.PublicKey()}
 	})
-	if f, rejected, err := FindFollowing(c2.outbox, side.outbox, pinned, OwnSet(pinned, q.verifiers), side.verifier, side.verifier); err != nil || f != nil || rejected == nil ||
+	if f, rejected, err := FindFollowing(c2.outbox, side.outbox, pinned, OwnSet(pinned, q.verifiers), nil, side.verifier, side.verifier); err != nil || f != nil || rejected == nil ||
 		!strings.Contains(rejected.Reason, "not under the chip the policy pins as the primary") {
 		t.Fatalf("a parent with no report of the primary's chip: %+v, %+v, %v", f, rejected, err)
 	}
@@ -359,16 +359,37 @@ func TestCustodians_OneThatReleasedNothingFollowsTheOthers(t *testing.T) {
 	raw1, err = json.Marshal(rec1)
 	must(t, err)
 	must(t, os.WriteFile(filepath.Join(attested, sentinel.RecordName(1)), raw1, 0o644))
-	if f, rejected, err := FindFollowing(attested, side.outbox, pinned, OwnSet(pinned, q.verifiers), tee.NewSimulatedVerifier(stranger.PublicKey(), stranger.Measurement()), side.verifier); err != nil || f != nil || rejected == nil ||
+	if f, rejected, err := FindFollowing(attested, side.outbox, pinned, OwnSet(pinned, q.verifiers), nil, tee.NewSimulatedVerifier(stranger.PublicKey(), stranger.Measurement()), side.verifier); err != nil || f != nil || rejected == nil ||
 		!strings.Contains(rejected.Reason, "not under the chip the policy pins as the primary") {
 		t.Fatalf("a parent under another chip than the policy pins: %+v, %+v, %v", f, rejected, err)
 	}
-	if f, rejected, err := FindFollowing(attested, side.outbox, pinned, OwnSet(pinned, q.verifiers), unreachable{}, side.verifier); err == nil || !errors.Is(err, tee.ErrUnreachable) || f != nil || rejected != nil {
+	if f, rejected, err := FindFollowing(attested, side.outbox, pinned, OwnSet(pinned, q.verifiers), nil, unreachable{}, side.verifier); err == nil || !errors.Is(err, tee.ErrUnreachable) || f != nil || rejected != nil {
 		t.Fatalf("a parent whose report could not be verified: %+v, %+v, %v", f, rejected, err)
 	}
-	if f, rejected, err := FindFollowing(attested, side.outbox, pinned, OwnSet(pinned, q.verifiers), side.verifier, side.verifier); err != nil || f != nil || rejected == nil ||
+	if f, rejected, err := FindFollowing(attested, side.outbox, pinned, OwnSet(pinned, q.verifiers), nil, side.verifier, side.verifier); err != nil || f != nil || rejected == nil ||
 		!strings.Contains(rejected.Reason, "the word beside it is not custodian 1's") {
 		t.Fatalf("a parent under the pinned chip, and words under another policy: %+v, %+v, %v", f, rejected, err)
+	}
+	// The chip's maker answers for the parent's report no more: the record
+	// continues nothing — unless the reader took its share of the
+	// generation by that very record, which its log names (finding N10):
+	// then the parent is held to that log and to what its report claims, as
+	// at a failover, and the record is held to what is left.
+	gone := stale{side.verifier}
+	if f, rejected, err := FindFollowing(attested, side.outbox, pinned, OwnSet(pinned, q.verifiers), nil, gone, side.verifier); err != nil || f != nil || rejected == nil ||
+		!strings.Contains(rejected.Reason, "not under the chip the policy pins as the primary") {
+		t.Fatalf("a parent whose report its chip's maker answers for no more: %+v, %+v, %v", f, rejected, err)
+	}
+	took := func(r sentinel.SealRecord) bool {
+		got, err := r.Digest()
+		must(t, err)
+		want, err := rec1.Digest()
+		must(t, err)
+		return got == want
+	}
+	if f, rejected, err := FindFollowing(attested, side.outbox, pinned, OwnSet(pinned, q.verifiers), took, gone, side.verifier); err != nil || f != nil || rejected == nil ||
+		!strings.Contains(rejected.Reason, "the word beside it is not custodian 1's") {
+		t.Fatalf("a parent the reader took its share by, its chip's maker answering for its report no more: %+v, %+v, %v", f, rejected, err)
 	}
 	// A copy of the primary's outbox that does not hold the generation the
 	// standby went on from: the record continues nothing this custodian holds.
@@ -531,7 +552,7 @@ func TestCustodians_ADealingThatIsNotThePolicysIsNotFollowed(t *testing.T) {
 		t.Fatalf("the words of the two beside their shares: %+v (%v)", by, err)
 	}
 	var none tee.Verifier
-	f, rejected, err := FindFollowing(q.custodians[1].outbox, side.outbox, q.pol, OwnSet(q.pol, q.verifiers), none, side.verifier)
+	f, rejected, err := FindFollowing(q.custodians[1].outbox, side.outbox, q.pol, OwnSet(q.pol, q.verifiers), nil, none, side.verifier)
 	if err != nil || f != nil || rejected == nil || !strings.Contains(rejected.Reason, "share 2 is encapsulated to the key") {
 		t.Fatalf("a dealing that is not the policy's: %+v, %+v, %v", f, rejected, err)
 	}

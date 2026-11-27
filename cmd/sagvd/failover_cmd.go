@@ -436,7 +436,7 @@ func (r *failoverRun) watchOrFollow(ctx context.Context, w *failover.Watcher) (*
 				return
 			case <-time.After(every):
 			}
-			if f, _, err := failover.FindFollowing(r.outbox, r.standbyOutbox, r.pol, r.host.setIn, r.primary, r.standbySentinel); err == nil && f != nil {
+			if f, _, err := failover.FindFollowing(r.outbox, r.standbyOutbox, r.pol, r.host.setIn, r.host.tookBy, r.primary, r.standbySentinel); err == nil && f != nil {
 				found.Store(true)
 				stop()
 				return

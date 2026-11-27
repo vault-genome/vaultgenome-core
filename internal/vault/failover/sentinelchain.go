@@ -36,6 +36,13 @@ type chainSource struct {
 	ended *sentinel.Link
 }
 
+// heldToAChip says whether a chain read from this source holds each
+// record's report to a chip as it is read (sentinelChain.read): the
+// standby's own sentinel's always, the primary's where the policy pins its
+// chip. What a keeper takes by a record held so it names on its log
+// (shareHeldPayload.RecordSHA256), and nothing else.
+func (s chainSource) heldToAChip() bool { return s.continued || s.policy.PinsPrimary() }
+
 // sentinelChain is what a copy of a sentinel's outbox holds as the
 // sentinel's under a policy (ADR 0042), as it was last read: the
 // generations under the sentinel's key, held in shares, no newer than its
@@ -79,14 +86,13 @@ type sentinelRead struct {
 func (c *sentinelChain) read(src chainSource) (sentinelRead, bool, error) {
 	p := src.policy
 	attested := func(rec attestedRecord) bool {
-		if src.continued {
-			m, err := rec.Attested(src.primary)
-			return err == nil && p.StandbySentinelAllows(m)
-		}
-		if !p.PinsPrimary() {
+		if !src.heldToAChip() {
 			return true
 		}
 		m, err := rec.Attested(src.primary)
+		if src.continued {
+			return err == nil && p.StandbySentinelAllows(m)
+		}
 		return err == nil && p.PrimaryAllows(m)
 	}
 	// The arming the policy names is the primary sentinel's: the standby's

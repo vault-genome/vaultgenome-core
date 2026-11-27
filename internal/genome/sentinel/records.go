@@ -272,6 +272,20 @@ type SealRecord struct {
 	Signature []byte                `json:"signature,omitempty"`
 }
 
+// Digest names the record and no other: the SHA-256, in hex, of its
+// canonical form whole — the sentinel's signature and the chip's report
+// with it. A record of the same key, sharing and generation that differs in
+// any byte has another. Whoever took the record so names it on its own log
+// (failover: KEY_SHARE_HELD, record_sha256).
+func (r SealRecord) Digest() (string, error) {
+	msg, err := crypto.CanonicalJSON(r)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(msg)
+	return hex.EncodeToString(sum[:]), nil
+}
+
 // Link returns the record's link.
 func (r SealRecord) Link() Link {
 	return Link{Generation: r.Generation, BundleSHA256: r.BundleSHA256, SealedAt: r.SealedAt}
@@ -694,6 +708,15 @@ func AttestCompromise(c Compromise, producer tee.Producer, kind tee.Provider) (C
 // record carries none.
 func (r SealRecord) Attested(verifier tee.Verifier) (tee.Measurement, error) {
 	return verifyAttestation(r, verifier)
+}
+
+// Claimed is what the record's report claims of its TEE — the measurement
+// it names, over the record —, read with nothing that turns on the moment
+// of the read (tee.Claimer; ADR 0042, "What a later reader cannot check"):
+// for whoever checked the report of these very bytes when it took the
+// record, and holds it so long after. It verifies nothing of the report.
+func (r SealRecord) Claimed(verifier tee.Verifier) (tee.Measurement, error) {
+	return claimedAttestation(r, verifier)
 }
 
 func (h Heartbeat) Attested(verifier tee.Verifier) (tee.Measurement, error) {

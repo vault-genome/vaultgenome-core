@@ -681,8 +681,17 @@ releases its own share, and the standby assembles the key inside its TEE.
   names it, and a machine of it that keeps silent is gone past.
 
   Between failovers the custodian takes each share the sentinel deals it,
-  holds it to the seal record, records `KEY_SHARE_HELD`, and says in its
-  word what it holds and which key its next share is to go to. It keeps
+  holds it to the seal record, records `KEY_SHARE_HELD` — naming the
+  record whole by its digest, `record_sha256`, where it held the record's
+  report to a chip as it read it: under a policy that pins the primary's
+  chip, and on the standby's chain —, and says in its word what it holds
+  and which key its next share is to go to. At a failover,
+  however long after, the record a share was taken by is held to that
+  line of the custodian's log and to the measurement the policy pins,
+  not to the chip's maker again: a certificate that ran out since, a TCB
+  raised since, or a maker that does not answer leaves it as it was. A
+  record the custodian did not take is held to its report as the
+  failover finds it. It keeps
   what opens its shares of every generation a failover could still
   choose: the generation the standby holds whole, the
   `--retain-generations` − 1 before it (two generations in all unless

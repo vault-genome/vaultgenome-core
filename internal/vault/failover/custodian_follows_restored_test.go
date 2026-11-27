@@ -58,7 +58,7 @@ func TestCustodians_AChainThatGoesOnFromAnotherGenerationThanTheWordsNameIsNotFo
 		t.Fatalf("the drill: the attacker's chain goes on from %s with %d words beside its shares", rec.ParentBundleSHA256, said)
 	}
 	var none tee.Verifier
-	f, rejected, err := FindFollowing(q.custodians[1].outbox, evil.outbox, q.pol, OwnSet(q.pol, q.verifiers), none, evil.verifier)
+	f, rejected, err := FindFollowing(q.custodians[1].outbox, evil.outbox, q.pol, OwnSet(q.pol, q.verifiers), nil, none, evil.verifier)
 	if err != nil || f != nil || rejected == nil || !strings.Contains(rejected.Reason, "naming generation 0 as the one restored") {
 		t.Fatalf("a chain that goes on from generation 0 on the words of the restore of generation 1: %+v, %+v, %v", f, rejected, err)
 	}

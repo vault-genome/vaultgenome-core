@@ -2801,6 +2801,25 @@ given release can still open.
 
 ### Fixed
 
+- **A generation sealed long before its failover is not lost to its
+  chip's maker** (`internal/vault/failover`, `internal/genome/sentinel`,
+  `cmd/sagvd`; ADR 0042, "What a later reader cannot check"). At a
+  failover a custodian checked the report of the primary's chip on the
+  record of the generation anew, against the maker's certificates as they
+  were then: a generation sealed weeks before — the state unchanged since
+  — met a certificate of the chip's key that had run out, or a TCB raised
+  since, and the true record was refused as found; a maker that did not
+  answer left the custodian with no word. The record cannot be read on
+  its claim alone: a thief of the sentinel's key could sign one, though
+  not the chip's report. Now the custodian names on `KEY_SHARE_HELD` the
+  record it took its share by (`record_sha256`: the record whole,
+  signature and report and all) where its keeper held the record's
+  report to the chip as it read it; at the failover that record is held
+  to that line of its log and to what its report claims — a measurement
+  the policy pins —, and any other record to its report as the failover
+  finds it. So is the record a custodian follows the standby's chain from
+  (`failover.FindFollowing`). Finding N10 of the pre-release reading.
+
 - **A machine of the reserve no longer holds a replacement back for
   good** (`internal/vault/redeal`, `internal/vault/redeal/replace`,
   `internal/vault/failover`, `cmd/sagvd`; ADR 0042, decision 8). A

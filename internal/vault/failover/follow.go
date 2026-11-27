@@ -92,7 +92,7 @@ type Following struct {
 // outbox holds no such record yet. An error is what could not be found
 // out — a file that could not be read, the maker of a chip that did not
 // answer — and is no word on any record: the custodian looks again.
-func FindFollowing(primaryOutbox, standbyOutbox string, p Policy, sets SetResolver, primary, standby tee.Verifier) (*Following, *sentinel.Rejected, error) {
+func FindFollowing(primaryOutbox, standbyOutbox string, p Policy, sets SetResolver, took func(sentinel.SealRecord) bool, primary, standby tee.Verifier) (*Following, *sentinel.Rejected, error) {
 	if p.Custody == nil {
 		return nil, nil, fmt.Errorf("failover: policy serial %d names no custodians", p.Serial)
 	}
@@ -129,8 +129,13 @@ func FindFollowing(primaryOutbox, standbyOutbox string, p Policy, sets SetResolv
 		}
 		if p.PinsPrimary() {
 			// The parent is the primary's as every generation a custodian
-			// vouches for is: under its chip.
-			m, err := parent.Attested(primary)
+			// vouches for is: under its chip — held to the reader's own log
+			// where it took its share by that record (took; Executor.hold).
+			read := parent.Attested
+			if took != nil && took(parent) {
+				read = parent.Claimed
+			}
+			m, err := read(primary)
 			switch {
 			case errors.Is(err, tee.ErrUnreachable):
 				return nil, nil, fmt.Errorf("generation %d of the primary's chain: the report of the primary's chip on its record could not be verified: %w", parent.Generation, err)
@@ -318,7 +323,7 @@ func (e *Executor) following() (*Following, *sentinel.Rejected, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return FindFollowing(e.cfg.Outbox, e.cfg.StandbyOutbox, e.cfg.Policy, sets, e.cfg.Primary, e.cfg.StandbySentinel)
+	return FindFollowing(e.cfg.Outbox, e.cfg.StandbyOutbox, e.cfg.Policy, sets, e.took, e.cfg.Primary, e.cfg.StandbySentinel)
 }
 
 // FollowIfCarriedOut is for a custodian that has decided nothing — it

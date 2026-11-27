@@ -1002,6 +1002,13 @@ func (e *Executor) vouch(ctx context.Context, t Trigger, named kms.Named) (vouch
 	return v, err
 }
 
+// took says whether this custodian took its share of a generation by this
+// very record, as its own log has it now (tookByLog): the record whose
+// report its keeper held to the chip as it read it.
+func (e *Executor) took(rec sentinel.SealRecord) bool {
+	return tookByLog(e.cfg.Events(), rec)
+}
+
 // hold is vouch's checks; what it finds is marked found.
 func (e *Executor) hold(ctx context.Context, t Trigger, named kms.Named) (vouched, error) {
 	p := e.cfg.Policy
@@ -1052,7 +1059,20 @@ func (e *Executor) hold(ctx context.Context, t Trigger, named kms.Named) (vouche
 		return vouched{}, found{fmt.Errorf("generation %d was sealed %s before the sentinel's last word; the policy allows at most %s", generation, at.Sub(rec.SealedAt).Round(time.Millisecond), limit)}
 	}
 	if p.PinsPrimary() {
-		m, err := rec.Attested(e.cfg.Primary)
+		// The record's report is held to the primary's chip as the failover
+		// finds it — unless this custodian took its share by this very
+		// record: its own log names it, and its keeper held the report to the
+		// chip then, live. Then it is held to that log, and to what the
+		// report claims — a measurement this policy pins —, and not to the
+		// chip's maker again: a generation sealed long before its failover is
+		// not lost to a certificate that has run out, a TCB raised since, or
+		// a maker that does not answer (ADR 0042, "What a later reader cannot
+		// check"; finding N10).
+		read := rec.Attested
+		if e.took(rec) {
+			read = rec.Claimed
+		}
+		m, err := read(e.cfg.Primary)
 		switch {
 		case errors.Is(err, tee.ErrUnreachable):
 			// The chip's maker did not answer: the record's report was

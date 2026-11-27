@@ -2283,7 +2283,13 @@ Where it does not rest on a standard, said plainly:
   operator's next policy, which inherits what a re-dealing under the one
   before made (decision 8); and so does a custodian that holds the word
   beside a share, which says whose key the share went to — in a failover
-  above all, which may come long after the sentinel took the word. Each
+  above all, which may come long after the sentinel took the word. So
+  does a custodian at a failover with the record of a generation it took
+  its share by: its keeper held the record's report to the chip as it
+  read it, and its log names that record by its digest (`record_sha256`
+  on `KEY_SHARE_HELD`, the record whole); a record it did not take, or
+  took before its log named records so, is held to its report as the
+  failover finds it, which is the limit (finding N10). Each
   statement, and each word, is held to the policy it was made under, to
   the machine the reader's policy names in its place, to that machine's
   signature, which covers the report of its TEE, and to what that report

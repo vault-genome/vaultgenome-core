@@ -295,8 +295,16 @@ type shareHeldPayload struct {
 	KeyID        ids.KeyID `json:"key_id"`
 	Sharing      string    `json:"sharing"`
 	// EscrowKey is the tag of this custodian's key the share was dealt to.
-	EscrowKey string    `json:"escrow_key"`
-	HeldAt    time.Time `json:"held_at"`
+	EscrowKey string `json:"escrow_key"`
+	// RecordSHA256 names the record the share was taken by, whole
+	// (sentinel.SealRecord.Digest): one of the keeper's chain, whose report
+	// the chain held to a chip then, live (chainSource.heldToAChip).
+	// Whoever reads that record of this custodian's long after holds it to
+	// this log, and not to its report again (TookBy). None where the chain
+	// holds no report to a chip, and on a record made before records were
+	// named so.
+	RecordSHA256 string    `json:"record_sha256,omitempty"`
+	HeldAt       time.Time `json:"held_at"`
 }
 
 // shareDestroyedPayload is the JSON payload of a KindKeyShareDestroyed
@@ -470,6 +478,11 @@ type Keeper struct {
 	// that the keeper was told of more (Changed).
 	held    map[string]heldShare
 	redealt map[string]redealtShare
+	// byRecord are the records this custodian took its shares by, by their
+	// digests (shareHeldPayload.RecordSHA256), as its log has them; under
+	// recordsMu, for TookBy is asked beside the passes.
+	recordsMu sync.Mutex
+	byRecord  map[string]bool
 	// chains is the chain each generation is of, by its genome key: the ID
 	// of the sentinel that sealed it, as this custodian's own log has it —
 	// on the record of the share it took of the generation or of the fault
@@ -666,7 +679,7 @@ func NewKeeper(cfg KeeperConfig) (*Keeper, error) {
 	k := &Keeper{
 		cfg: cfg, me: me, sid: sid, pub: pub, digest: hex.EncodeToString(cfg.Policy.Digest()), cameIn: ofReserve,
 		log:  cfg.Log.With(slog.Uint64("policy_serial", cfg.Policy.Serial), slog.Uint64("custodian", uint64(me.Index))),
-		held: map[string]heldShare{}, redealt: map[string]redealtShare{}, inherited: map[string]bool{}, notYet: map[string][]onLog{},
+		held: map[string]heldShare{}, redealt: map[string]redealtShare{}, byRecord: map[string]bool{}, inherited: map[string]bool{}, notYet: map[string][]onLog{},
 		chains: map[string]string{}, took: map[string]map[string]uint64{},
 		seen: map[string]time.Time{}, faulted: map[string]string{}, destroyed: map[string]bool{}, stood: map[string]standing{},
 		unkept: map[[2]string]time.Time{}, others: map[string]bool{}, unknown: map[string]bool{},
@@ -879,6 +892,7 @@ func (k *Keeper) readBack(e audit_event.AuditEvent) error {
 		k.tookWith(p.EscrowKey, string(p.KeyID), p.Generation)
 		if p.Sentinel == k.sid {
 			k.held[string(p.KeyID)] = heldShare{generation: p.Generation, sharing: p.Sharing, tag: p.EscrowKey}
+			k.tookBy(p.RecordSHA256)
 			k.first(string(p.KeyID), p.HeldAt)
 			// A share taken ends the fault recorded of that generation before.
 			delete(k.faulted, string(p.KeyID))
@@ -1333,13 +1347,24 @@ func (k *Keeper) Tend(ctx context.Context) error {
 			})
 		default:
 			sharing := rec.Custody.Commitments.ID()
+			// The record is named where the chain held its report to a chip
+			// as it read it; a record whose report nobody held so names
+			// nothing a later reader could go by (TookBy).
+			digest := ""
+			if k.source().heldToAChip() {
+				var err error
+				if digest, err = rec.Digest(); err != nil {
+					return fmt.Errorf("failover: generation %d: the digest of its record: %w", rec.Generation, err)
+				}
+			}
 			entries = append(entries, entry{
 				kind: audit_event.KindKeyShareHeld,
 				payload: shareHeldPayload{PolicySerial: k.cfg.Policy.Serial, Sentinel: k.sid, Index: k.me.Index, Generation: rec.Generation,
-					KeyID: ids.KeyID(rec.KeyID), Sharing: sharing, EscrowKey: tag, HeldAt: now},
+					KeyID: ids.KeyID(rec.KeyID), Sharing: sharing, EscrowKey: tag, RecordSHA256: digest, HeldAt: now},
 				then: func() error {
 					k.chainOf(rec.KeyID, k.sid)
 					k.tookWith(tag, rec.KeyID, rec.Generation)
+					k.tookBy(digest)
 					k.held[rec.KeyID] = heldShare{generation: rec.Generation, sharing: sharing, tag: tag}
 					k.first(rec.KeyID, now)
 					delete(k.faulted, rec.KeyID)
@@ -1751,7 +1776,7 @@ func (k *Keeper) Recorded() uint64 { return k.put }
 // seals.
 func (k *Keeper) trusted() ([]sentinel.SealRecord, time.Time, error) {
 	k.sentinelHolds = 0
-	r, ok, err := k.sc.read(chainSource{outbox: k.cfg.Outbox, pub: k.pub, policy: k.cfg.Policy, primary: k.cfg.Primary, continued: k.cfg.Continued, ended: k.ended})
+	r, ok, err := k.sc.read(k.source())
 	if err != nil || !ok {
 		return nil, time.Time{}, err
 	}
@@ -2755,6 +2780,62 @@ func (k *Keeper) say(trusted []sentinel.SealRecord, from uint64) error {
 	}
 	k.log.Info("this custodian's word", slog.Uint64("seq", w.Seq), slog.Int("held", len(w.Held)), slog.Int("faults", len(w.Faults)), slog.String("next_key", next.Tag))
 	return nil
+}
+
+// source is where this keeper reads its sentinel's chain from, and by what
+// rules (sentinelChain.read).
+func (k *Keeper) source() chainSource {
+	return chainSource{outbox: k.cfg.Outbox, pub: k.pub, policy: k.cfg.Policy, primary: k.cfg.Primary, continued: k.cfg.Continued, ended: k.ended}
+}
+
+// tookBy keeps the record this custodian took a share by, as its log
+// names it; nothing for a record its log does not name.
+func (k *Keeper) tookBy(digest string) {
+	if digest == "" {
+		return
+	}
+	k.recordsMu.Lock()
+	defer k.recordsMu.Unlock()
+	k.byRecord[digest] = true
+}
+
+// TookBy says whether this custodian took its share of the record's
+// generation by this very record — the record whole, by its digest
+// (sentinel.SealRecord.Digest) —, as its log has it at the keeper's last
+// pass: its report was held to the chip then, live (sentinelChain), and a
+// later reader holds it to this log — to the sentinel's signature and to
+// what the report claims —, not to the report again (ADR 0042, "What a
+// later reader cannot check"). A record of the log made before records
+// were named so names none, and so does a record of the same generation in
+// other bytes.
+func (k *Keeper) TookBy(rec sentinel.SealRecord) bool {
+	digest, err := rec.Digest()
+	if err != nil {
+		return false
+	}
+	k.recordsMu.Lock()
+	defer k.recordsMu.Unlock()
+	return k.byRecord[digest]
+}
+
+// tookByLog is TookBy as a log says it, for whoever reads the log itself
+// (Executor): a KEY_SHARE_HELD that names this record. The digest names
+// the record whole — its sentinel, generation and key with the rest.
+func tookByLog(events []audit_event.AuditEvent, rec sentinel.SealRecord) bool {
+	digest, err := rec.Digest()
+	if err != nil {
+		return false
+	}
+	for _, e := range events {
+		if e.Kind != audit_event.KindKeyShareHeld {
+			continue
+		}
+		var p shareHeldPayload
+		if json.Unmarshal(e.Payload, &p) == nil && p.RecordSHA256 == digest {
+			return true
+		}
+	}
+	return false
 }
 
 // holds says whether this custodian's log has it hold a share of the

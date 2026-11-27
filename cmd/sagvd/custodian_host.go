@@ -417,6 +417,16 @@ func (h *custodianHost) setIn(by string) ([]failover.Custodian, failover.Custodi
 	return failover.OwnSet(h.pol, h.keys.Verifiers)(by)
 }
 
+// tookBy says whether this custodian took its share of a generation by
+// this very record, as its keeper has read its log (failover.Keeper.
+// TookBy); nothing before a tending has begun.
+func (h *custodianHost) tookBy(rec sentinel.SealRecord) bool {
+	if t := h.tendingNow(); t != nil {
+		return t.keeper.TookBy(rec)
+	}
+	return false
+}
+
 // tendingNow is the tending whose word is answered with.
 func (h *custodianHost) tendingNow() *tending {
 	h.mu.Lock()
