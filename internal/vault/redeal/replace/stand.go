@@ -484,6 +484,15 @@ func (m Member) Stand() ([][]byte, error) {
 		return nil, fmt.Errorf("%w: %v", ErrElsewhere, err)
 	}
 	p := parts[rank]
+	// What it stands on of its own is on its log first: an acceptance kept
+	// while the log took no record of it — or before a restart — is recorded
+	// before any record that names it, and while the log takes none nothing
+	// stands.
+	for _, own := range p.own {
+		if err := m.record(own); err != nil {
+			return nil, err
+		}
+	}
 	if h.Stand(rank) == nil {
 		if err := m.force(p, p.agreed); err != nil {
 			return nil, err

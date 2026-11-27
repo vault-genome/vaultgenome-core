@@ -2801,6 +2801,15 @@ given release can still open.
 
 ### Fixed
 
+- **A re-dealing stands on what of the machine's own is on its log**
+  (`internal/vault/redeal/replace`). A member kept its acceptance while
+  its audit log took no record of it, and stood on it all the same: the
+  record that the re-dealing stands, or that a generation is in force
+  (`CUSTODY_SET_CHANGED`), went on the log before the
+  `KEY_SHARES_REDEALT` of the acceptance it names. Now the machine's own
+  acceptances go on its log first, as its parcel has them before it
+  gives them; while the log takes no record nothing stands.
+
 - **The stolen-seed leg of the GCP failover kit shows what it says**
   (`scripts/hardware-test/gcp-failover`). Since the sentinel's arming is
   on the record (ADR 0043), the thief's sentinel did not start on the copy

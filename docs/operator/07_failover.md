@@ -557,9 +557,11 @@ releases its own share, and the standby assembles the key inside its TEE.
   it is dealt into a share of its own and accepts it. On the acceptances
   of every member of the new set the replacement stands, the new shares
   are in force, and the shares they replace are destroyed
-  (`CUSTODY_SET_CHANGED`, then `KEY_SHARE_DESTROYED`). The sentinel
-  learns the set from a custodian's word, takes the lineage that shows
-  it, and deals the next generation to it.
+  (`CUSTODY_SET_CHANGED`, after the `KEY_SHARES_REDEALT` of each
+  acceptance of the custodian's own it names; then
+  `KEY_SHARE_DESTROYED`). The sentinel learns the set from a custodian's
+  word, takes the lineage that shows it, and deals the next generation
+  to it.
 
   **One custodian at a time, until the replacement is whole.** From a
   loss until every member of the new set holds its share of every
