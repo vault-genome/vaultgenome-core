@@ -128,7 +128,14 @@ published work this record names where it uses it.
    custodian the policy names, with the report at a measurement the
    policy pins for that custodian, under the policy the sentinel deals
    by, with a higher sequence number than the word it holds, and offering
-   a key of the suite of that custodian's escrow key in the policy. It
+   a key of the suite of that custodian's escrow key in the policy. A key
+   is named everywhere by its tag, 64 bits of its digest (`escrow_key`):
+   a word whose key has the tag of another custodian's key, which the
+   sentinel compares whole, would be taken, and every sealing to it
+   refused, for two shares to one tag are one custodian's. That takes a
+   second preimage of 64 bits against a key already named, and gives no
+   more than a custodian that withholds its word has; the length of the
+   tag is the format's (finding A1-10). It
    deals a custodian's share to the key of the newest word it holds of
    that custodian, and to the escrow key of the policy while it holds
    none: the first generations, and those of a custodian that has not
