@@ -250,6 +250,8 @@ func TestReleaseRefusal_JSON(t *testing.T) {
 
 	for name, payload := range map[string]string{
 		"something after it": string(raw) + " null",
+		"a brace after it":   string(raw) + "}",
+		"a bracket after it": string(raw) + "]",
 		"an unknown field":   `{"schema_version":1,"extra":true}`,
 		"not an object":      `"refusal"`,
 	} {
