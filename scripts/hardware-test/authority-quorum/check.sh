@@ -2046,9 +2046,33 @@ def nothing(l):
     return False
 left_ends = {ends.get(i) for i in left}
 given = [l for l in parcels if l.get("parcel_of") in left_ends]
-say(bool(given) and {l.get("parcel_of") for l in given} == left_ends and all(nothing(l) for l in given) and not any(l.get("status") == 200 and not nothing(l) for l in parcels),
-    "nothing of the re-dealing was given to machine X: custodians %s answered each of the %d parcels it asked them for with none, before their first round, or with one that names no statement, after it" % (", ".join(str(i) for i in left), len(given)),
-    "a custodian gave machine X something of the re-dealing, or did not answer it a parcel asked for")
+# What a custodian gives whoever asks for its parcel of a re-dealing is
+# what anybody may have: none, before its first round, or the list of the
+# statements it holds of it, each by kind, digest and length — each under
+# its maker’s signature, and a share dealt in one in an envelope to its
+# recipient’s key (failover.Replacements.Contents). Machine X asks
+# for it as the machine that comes in does. Until machine 4 has answered,
+# nothing of the re-dealing is made — the offers of machine X are refused
+# —, and the first answer of each custodian names nothing; once it has,
+# the list names what was made with it, as it does for anybody. That X
+# holds no share is what the refusals above hold.
+def listing(l):
+    if l.get("status") == 404:
+        return True
+    if l.get("status") != 200:
+        return False
+    try:
+        b = json.loads(l.get("body") or "")
+    except Exception:
+        return False
+    return b.get("schema") == "vault-genome/custody-parcel-contents/v1" and all(isinstance(it, dict) and set(it) <= {"kind", "digest", "bytes"} for it in b.get("items") or [])
+first = {}
+for l in given:
+    first.setdefault(l.get("parcel_of"), l)
+say(bool(given) and {l.get("parcel_of") for l in given} == left_ends and all(listing(l) for l in given) and all(nothing(l) for l in first.values())
+    and all(listing(l) for l in parcels if l.get("status") == 200),
+    "nothing of the re-dealing was given to machine X but what anybody may have: custodians %s answered each of the %d parcels it asked them for with none, or with the list of the statements they held of it, by kind and digest; the first answer of each named nothing, before machine 4 had answered" % (" and ".join(map(str, left)), len(given)),
+    "a custodian gave machine X more than anybody may have of its parcel, did not answer a parcel it asked for, or named something in its first answer, before machine 4 had answered")
 steps4 = text("custodian-%d/steps.txt" % SPARE)
 mx = re.search(r"(?m)^the path leads to machine X, at (\S+), from ", steps4)
 mi = re.search(r"(?m)^the path listens at \S+, and leads nowhere yet; this machine.s word is at (\S+)$", steps4)

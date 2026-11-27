@@ -671,8 +671,12 @@ A and R1 are lost at once; R2 and R3 give the key, the standby restores
 and goes on; R2 and R3 hold R1 lost and open its replacement to the
 reserve. Each asks X for a key and refuses what it answers, saying why in
 its log — the statement names the signing key of X, and the policy names
-R4 under another —; X asks each for its parcel and gets none, or one that
-names no statement; once the policy's time has passed each says that the
+R4 under another —; X asks each for its parcel and gets what anybody
+may have: none, or the list of the statements it holds, by kind and
+digest — each under its maker's signature, a share in one sealed to its
+recipient's key — and, until R4 answers, a list that names nothing:
+X's offers refused, nothing is made; once the policy's time has passed
+each says that the
 generations it holds have not come in force by the re-dealing, for the
 agreement of R4 that has not come. Then the path leads to R4, X is gone,
 and the replacement brings R4 in as in `replace` — after the standby
@@ -688,7 +692,8 @@ refusals: X under a key the policy names for no machine, on a
 chip of the reserve's family and — on a workstation — its measurement;
 asked for a key by both custodians, in the re-dealing that stood after it,
 for the reserve's place; each refusal in each log, with its reason;
-nothing of the re-dealing given to X; the warning of each, naming R4's
+nothing of the re-dealing given to X but what anybody may have, and
+nothing named before R4 answered; the warning of each, naming R4's
 agreement; the path carrying to X first and to R4 only after, none before;
 and the re-dealing standing for R4 after the path led to it, by R4's own
 clock.
