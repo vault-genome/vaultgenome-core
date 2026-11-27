@@ -148,10 +148,19 @@ gone = [x["payload"] for x in e if x["kind"] == "KEY_SHARE_DESTROYED"]
 # re-dealing — this machine opening one, dealing, accepting, or one standing
 # for it —, and the keys it destroyed that no re-dealing replaced; what the
 # replacement did is looked at by itself, further down. With no re-dealing
-# it is the whole log.
+# it is the whole log. A re-dealing may stand before the standby goes on —
+# on servers the standby trains for minutes —: part one then goes on to the
+# share this machine holds of the first generation the standby sealed
+# (argv 3, NEXT) and the chain it records as continued by it, in whichever
+# order the two came, with what the re-dealing recorded in between taken
+# out.
+redeal = lambda x: x["kind"] in ("KEY_SHARES_REDEALT", "CUSTODY_SET_CHANGED") or (x["kind"] == "KEY_SHARE_DESTROYED" and bool(x["payload"].get("replaced") or x["payload"].get("redealing")))
 cut = next((n for n, x in enumerate(e) if x["kind"] in ("KEY_SHARES_REDEALT", "CUSTODY_SET_CHANGED")), len(e))
-before = k[:cut]
-mine = [x["payload"] for x in e[:cut] if x["kind"] == "KEY_SHARE_DESTROYED" and not x["payload"].get("replaced")]
+nxt = int(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[3].isdigit() else -1
+end = max([n + 1 for n, x in enumerate(e) if n >= cut and x["kind"] in ("KEY_SHARE_HELD", "CHAIN_CONTINUED") and (x.get("payload") or {}).get("generation") == nxt] or [cut])
+part1 = [x for x in e[:end] if not redeal(x)]
+before = [x["kind"] for x in part1]
+mine = [x["payload"] for x in part1 if x["kind"] == "KEY_SHARE_DESTROYED"]
 # And the log under the first policy, before the first record of the
 # next policy of the operator (serial 2): with no next policy, the whole log.
 cut2 = next((n for n, x in enumerate(e) if (x.get("payload") or {}).get("policy_serial") == 2), len(e))
@@ -163,7 +172,7 @@ def of(kind):
 def t(s):  # RFC 3339 in UTC; the zeros a fraction ends with are not written
     assert s.endswith("Z") and s[19] in ".Z", s
     return (s[:19], int(s[20:-1].ljust(9, "0")) if s[19] == "." else 0)
-print(eval(sys.argv[2], {"k": k, "gone": gone, "of": of, "t": t, "before": before, "mine": mine, "first": first, "of_first": of_first}))' "$(C "$1")/audit-events.jsonl" "$2" 2>/dev/null; }
+print(eval(sys.argv[2], {"k": k, "gone": gone, "of": of, "t": t, "before": before, "mine": mine, "first": first, "of_first": of_first}))' "$(C "$1")/audit-events.jsonl" "$2" "${NEXT:-}" 2>/dev/null; }
 said() { [ "$(events "$1" "$2")" = True ]; }
 
 LOST="$(cat "$EVIDENCE/lost-with-the-primary.txt" 2>/dev/null)"
@@ -1204,13 +1213,64 @@ if [ "$GOES" = True ]; then
     && ok "its parent is the bundle of generation $LAST, which the custodians released their shares of" || bad "the parent of generation $NEXT is not the bundle the failover restored"
   DEALT=yes
   for i in $GAVE; do [ "$(j "$G" "d['custody']['custodians'][$((i - 1))]['escrow_key']")" != "$(j "$(C "$i")/identity.json" 'd["key_escrow_tag"]')" ] || DEALT=no; done
-  for i in $LOST $FOLLOWER; do [ "$(j "$G" "d['custody']['custodians'][$((i - 1))]['escrow_key']")" = "$(j "$(C "$i")/identity.json" 'd["key_escrow_tag"]')" ] || DEALT=no; done
+  # Of part two, a re-dealing may stand before the standby seals its first
+  # generation — on servers the standby trains for minutes —: its sentinel
+  # deals that one to the set in force, the place of the custodian lost to
+  # the machine of the reserve that came into it (ADR 0042, decision 8).
+  # The share of that place went to the key that machine took it with, by
+  # its own log.
+  FIRST_ANEW=no
+  [ -n "$SPARES" ] && [ -n "$(j "$G" 'd["custody"].get("in_force") or ""')" ] && FIRST_ANEW=yes
+  if [ "$FIRST_ANEW" = yes ]; then
+    for i in $LOST; do
+      K="$(j "$G" "d['custody']['custodians'][$((i - 1))]['escrow_key']")"
+      H="$(python3 -c 'import json, sys
+for l in open(sys.argv[1]):
+    try:
+        x = json.loads(l)
+    except ValueError:
+        continue
+    p = x.get("payload") or {}
+    if x.get("kind") == "KEY_SHARE_HELD" and p.get("generation") == int(sys.argv[2]) and p.get("index") == int(sys.argv[3]):
+        print(p.get("escrow_key", ""))' "$(C "$SPARES")/audit-events.jsonl" "$NEXT" "$i" 2>/dev/null | tail -1)"
+      [ -n "$K" ] && [ "$K" = "$H" ] || DEALT=no
+    done
+  else
+    for i in $LOST $FOLLOWER; do [ "$(j "$G" "d['custody']['custodians'][$((i - 1))]['escrow_key']")" = "$(j "$(C "$i")/identity.json" 'd["key_escrow_tag"]')" ] || DEALT=no; done
+  fi
+  # Which order a run of part two shows, its mode pins (standby.sh): in
+  # replace training is let go once machine SPARE has seen the restore of its
+  # own decision confirmed and the standby's sentinel deals to the set the
+  # re-dealing brought in force; in replace-stranger the path leads to the
+  # reserve only once the standby has gone on.
+  if [ "$MODE" = replace ]; then
+    [ "$FIRST_ANEW" = yes ] && [ -s "$B/training-let-go-at.txt" ] && [ -n "$(j "$B/heartbeat-b-let-go.json" 'd["custody"].get("in_force") or ""')" ] \
+      && [ "$(j "$B/heartbeat-b-let-go.json" 'd["custody"]["in_force"]')" = "$(j "$G" 'd["custody"]["in_force"]')" ] \
+      && ok "training on the standby was let go at $(cat "$B/training-let-go-at.txt"), once machine $SPARES had seen the restore of its own decision confirmed and its sentinel dealt to the set re-dealing $(j "$G" 'd["custody"]["in_force"][:12]') brought in force: generation $NEXT was sealed under it" \
+      || bad "the run of replace is to seal generation $NEXT under the re-dealing in force, training let go once machine $SPARES saw its restore confirmed: the record does not show that order"
+  elif [ "$MODE" = replace-stranger ]; then
+    [ "$FIRST_ANEW" = no ] && [ ! -e "$B/training-let-go-at.txt" ] \
+      && ok "generation $NEXT was sealed before the re-dealing stood, its shares dealt to the set the policy names: the path led to the reserve only once the standby had gone on" \
+      || bad "the run of replace-stranger is to seal generation $NEXT before the re-dealing stands: the record does not show that order"
+  fi
   if [ "$MODE" = follows ]; then
     [ "$DEALT" = yes ] && ok "its shares went to keys custodians $GAVE_LIST, which had confirmed the restore, named to the sentinel of the standby; the share of custodian $FOLLOWER, which had confirmed nothing, to its escrow key of the policy" || bad "the shares of generation $NEXT did not go to the keys of the words of custodians $GAVE_LIST and to the escrow key of the policy of custodian $FOLLOWER"
   else
-    [ "$DEALT" = yes ] && ok "its shares went to keys the custodians that are left named to the sentinel of the standby; the share of custodian(s) $LOST, lost, to the escrow key of the policy" || bad "the shares of generation $NEXT did not go to the keys of the words of the custodians that are left"
-    holds "$B/heartbeat-b.json" 'len(d["custody"]["holders"]) == 3 and all((h.get("held") == '"$NEXT"' and h.get("word", 0) > 0) if str(h["index"]) in "'"$LEFT"'".split() else (h.get("held") is None and not h.get("word")) for h in d["custody"]["holders"])' \
-      && ok "the heartbeat of the sentinel of the standby says custodians $LEFT_LIST hold their shares of generation $NEXT, and that it holds no word of custodian(s) $LOST" || bad "the heartbeat of the sentinel of the standby does not say the custodians that are left hold generation $NEXT"
+    if [ "$FIRST_ANEW" = yes ]; then
+      [ "$DEALT" = yes ] && ok "its shares went to keys the custodians that are left named to the sentinel of the standby; it was sealed under the re-dealing in force, which stood first: the share of place $LOST to the key machine $SPARES took it with, which came into that place" || bad "the shares of generation $NEXT did not go to the keys of the words of the custodians that are left, and of the machine that came into place $LOST"
+    else
+      [ "$DEALT" = yes ] && ok "its shares went to keys the custodians that are left named to the sentinel of the standby; the share of custodian(s) $LOST, lost, to the escrow key of the policy" || bad "the shares of generation $NEXT did not go to the keys of the words of the custodians that are left"
+    fi
+    if [ "$MODE" = replace ]; then
+      # Dealt to the set in force: the standby waits until the three hold it
+      # (standby.sh), machine SPARE under its own key in the place it came into.
+      KID4="$(j "$O/failover.json" 'd["custody"]["reserve"][0]["signing_key_id"]')"
+      holds "$B/heartbeat-b.json" 'len(d["custody"]["holders"]) == 3 and all(h.get("held") == '"$NEXT"' and h.get("word", 0) > 0 for h in d["custody"]["holders"]) and [h.get("custodian") for h in d["custody"]["holders"] if str(h["index"]) in "'"$LOST"'".split()] == ["'"$KID4"'"] * len("'"$LOST"'".split())' \
+        && ok "the heartbeat of the sentinel of the standby says the three of the set in force hold their shares of generation $NEXT, each under its word: custodians $LEFT_LIST, and machine $SPARES in place $LOST" || bad "the heartbeat of the sentinel of the standby does not say the three of the set in force hold generation $NEXT, machine $SPARES in place $LOST"
+    else
+      holds "$B/heartbeat-b.json" 'len(d["custody"]["holders"]) == 3 and all((h.get("held") == '"$NEXT"' and h.get("word", 0) > 0) if str(h["index"]) in "'"$LEFT"'".split() else (h.get("held") is None and not h.get("word")) for h in d["custody"]["holders"])' \
+        && ok "the heartbeat of the sentinel of the standby says custodians $LEFT_LIST hold their shares of generation $NEXT, and that it holds no word of custodian(s) $LOST" || bad "the heartbeat of the sentinel of the standby does not say the custodians that are left hold generation $NEXT"
+    fi
   fi
   [ -s "$B/generation-$NEXT.sha256" ] && ! cmp -s "$P/generation-$LAST.sha256" "$B/generation-$NEXT.sha256" \
     && ok "what was sealed as generation $NEXT is not what was restored: training went on there" || bad "generation $NEXT is the restored state over again"
@@ -1526,9 +1586,9 @@ if [ "$MODE" = replace ] || [ "$MODE" = replace-stranger ]; then
   # below: it is read inside a command substitution, and bash 3.2 counts
   # them there.
   log "== part two: the set made whole again, with no person"
-  VERDICTS="$(python3 - "$EVIDENCE" "$LEFT" "$LOST" "$LAST" "$NEXT" <<'PY'
+  VERDICTS="$(python3 - "$EVIDENCE" "$LEFT" "$LOST" "$LAST" "$NEXT" "$MODE" <<'PY'
 import calendar, json, os, re, sys, time
-E, left, lost, LAST, NEXT = sys.argv[1], [int(x) for x in sys.argv[2].split()], [int(x) for x in sys.argv[3].split()], int(sys.argv[4]), int(sys.argv[5])
+E, left, lost, LAST, NEXT, MODE = sys.argv[1], [int(x) for x in sys.argv[2].split()], [int(x) for x in sys.argv[3].split()], int(sys.argv[4]), int(sys.argv[5]), sys.argv[6]
 SPARE = 4
 def text(p):
     try:
@@ -1639,16 +1699,56 @@ def first_kinds(i):
     ev = said_of[i]["events"]
     cut2 = next((n for n, x in enumerate(ev) if (x.get("payload") or {}).get("policy_serial") == 2), len(ev))
     return [x.get("kind") for x in ev[:cut2]]
-nothing = all(first_kinds(i).count("KEY_RELEASE_AUTHORIZED") == 1 for i in left) and "KEY_RELEASE_AUTHORIZED" not in first_kinds(SPARE) and "FAILOVER_DECIDED" not in first_kinds(SPARE) \
-    and len(load("standby/restore-record.json").get("restores") or []) == 1
+# Which order a run of part two shows, its mode pins (standby.sh). In
+# replace machine 4 comes in while the primary is silent and no chain is
+# continued — training on the standby waits for it —, and decides on that
+# by itself (ADR 0042, decision 5: what spends the policy for a custodian is
+# a restore it confirmed). Its share is of the new sharing and gives the
+# standby nothing: the standby names it among the refused (finding A6-9),
+# and machine 4 confirms the restore by its own token there, its share not
+# used, every decision it took under the first policy so. In
+# replace-stranger the path leads to the reserve only once the standby has
+# gone on: machine 4 comes in to the chain continued, and decides nothing.
+def first_events(i):
+    ev = said_of[i]["events"]
+    cut2 = next((n for n, x in enumerate(ev) if (x.get("payload") or {}).get("policy_serial") == 2), len(ev))
+    return ev[:cut2]
+of4 = lambda kind: [x.get("payload") or {} for x in first_events(SPARE) if x.get("kind") == kind]
+decided4, released4, done4, open4 = of4("FAILOVER_DECIDED"), of4("KEY_RELEASE_AUTHORIZED"), of4("CROSS_CLOUD_RESTORE_COMPLETED"), of4("FAILOVER_NOT_COMPLETED")
+receipt_b = (load("standby/receipt-end.json") or load("standby/receipt.json")).get("custody") or {}
+refused_b = {(r.get("index"), r.get("token_id")) for r in receipt_b.get("refused") or []}
+used_b = sorted(r.get("index") for r in receipt_b.get("releases") or [])
+by_decision = {p.get("decision_id") for p in decided4}
+none_of_it = not decided4 and not released4 and not done4 and not open4
+its_own = bool(decided4) and bool(released4) and not open4 and by_decision == {p.get("decision_id") for p in done4} \
+    and all(p.get("decision_id") in by_decision for p in released4) \
+    and all(p.get("share_used") is False and (lp, p.get("token_id")) in refused_b for p in done4)
+pinned = its_own if MODE == "replace" else none_of_it
+nothing = all(first_kinds(i).count("KEY_RELEASE_AUTHORIZED") == 1 for i in left) and used_b == sorted(left) \
+    and len(load("standby/restore-record.json").get("restores") or []) == 1 and pinned
 say(nothing,
-    "no key was assembled for the replacement: under the first policy the two that stayed released their shares once each, at the failover; machine %d released nothing; the standby restored once" % SPARE,
-    "a key was released or restored under the first policy beside the one failover")
+    ("no key was assembled for the replacement: under the first policy the two that stayed released their shares once each, at the failover, and the standby restored once, by them; machine %d released nothing" % SPARE) if none_of_it else
+    ("no key was assembled for the replacement: under the first policy the two that stayed released their shares once each, at the failover, and the standby restored once, by them; machine %d, which came in while the primary was silent, decided by itself (%d decision(s), %d release(s)): its share, of the new sharing, gave nothing, the standby named it among the refused, and it confirmed the restore by its own token there" % (SPARE, len(decided4), len(released4))),
+    ("a key was released or restored under the first policy beside the one failover, or machine %d did not decide by itself while the primary was silent, or released a share there that the standby did not name among the refused, by a decision it did not confirm by it" % SPARE) if MODE == "replace" else
+    ("a key was released or restored under the first policy beside the one failover, or machine %d, which came in to the chain continued, decided or released something under the first policy" % SPARE))
+# And on its own log, with no clock between machines: in replace the
+# restore of its decision confirmed before the chain the standby continues.
+if MODE == "replace":
+    k4 = [x.get("kind") for x in first_events(SPARE)]
+    say("CROSS_CLOUD_RESTORE_COMPLETED" in k4 and "CHAIN_CONTINUED" in k4 and k4.index("CROSS_CLOUD_RESTORE_COMPLETED") < k4.index("CHAIN_CONTINUED"),
+        "on the log of machine %d the restore of its own decision is confirmed before the chain the standby continues: training on the standby waited for it" % SPARE,
+        "on the log of machine %d the chain the standby continues does not come after the restore of its own decision confirmed" % SPARE)
 rep = load("custodian-%d/report.json" % SPARE)
 bs = load("standby/standby-sentinel-identity.json").get("sentinel", "")
-say(rep.get("status") == "followed" and (rep.get("continued") or {}).get("generation") == NEXT and (rep.get("continued") or {}).get("sentinel") == bs and "CHAIN_CONTINUED" in kinds(SPARE)
+cu4 = rep.get("custody") or {}
+# In replace its report is of the restore it saw confirmed, its share of the
+# place it came into not used, and of the chain continued after; in
+# replace-stranger it came in to the chain continued, and followed.
+reported = (rep.get("status") == "restored" and cu4.get("share_used") is False and cu4.get("index") == lp) if MODE == "replace" else rep.get("status") == "followed"
+say(reported and (rep.get("continued") or {}).get("generation") == NEXT and (rep.get("continued") or {}).get("sentinel") == bs and "CHAIN_CONTINUED" in kinds(SPARE)
     and load("custodian-%d/audit-verify.json" % SPARE).get("ok") is True and "CUSTODY_FAULT" not in kinds(SPARE),
-    "machine %d follows the chain the standby continues from generation %d, by its own report and log; its audit log verifies, with no fault" % (SPARE, NEXT),
+    ("machine %d saw the restore of its own decision confirmed, its share of place %d not used, and follows the chain the standby continues from generation %d, by its own report and log; its audit log verifies, with no fault" % (SPARE, lp, NEXT)) if MODE == "replace" else
+    ("machine %d follows the chain the standby continues from generation %d, by its own report and log; its audit log verifies, with no fault" % (SPARE, NEXT)),
     "machine %d does not follow the chain the standby continues, or its log does not verify" % SPARE)
 
 # The generations B sealed, as its outbox held them when it was lost: the
@@ -1661,11 +1761,21 @@ for n in os.listdir(os.path.join(E, "standby")):
         sealed_b[int(m.group(1))] = load("standby/" + n)
 anew = [g for g in sorted(sealed_b) if ((sealed_b[g].get("custody") or {}).get("in_force") == redealing)]
 gl = anew[0] if anew else None
-said_anew = bool(anew) and gl == NEXT + 1 and sealed_b[gl].get("parent_bundle_sha256") == sealed_b.get(NEXT, {}).get("bundle_sha256") \
-    and [c.get("index") for c in (sealed_b[gl].get("custody") or {}).get("custodians") or []] == [1, 2, 3] and os.path.isfile(os.path.join(E, "standby/custody-lineage-1.json"))
-say(said_anew,
-    "the sentinel of the standby deals to the set the re-dealing left: it keeps the lineage beside its records, and sealed the state of generation %d anew for it, as generation %s" % (NEXT, gl),
-    "the sentinel of the standby does not deal to the set the re-dealing left: no generation sealed anew under the re-dealing in force, or no lineage beside its records")
+seats_ok = lambda g: [c.get("index") for c in (sealed_b[g].get("custody") or {}).get("custodians") or []] == [1, 2, 3]
+lineage_kept = os.path.isfile(os.path.join(E, "standby/custody-lineage-1.json"))
+# The re-dealing stood after the standby sealed its first generation (on a
+# workstation, where it goes on at once): the state of that one is sealed
+# anew for the set in force. Or before it (on servers, where it trains for
+# minutes): that first one is for the set in force already, and nothing is
+# sealed anew.
+if gl == NEXT:
+    said_anew = seats_ok(gl) and lineage_kept
+    yes = "the sentinel of the standby deals to the set the re-dealing left: it keeps the lineage beside its records, and sealed its first generation, %d, for the set in force, the re-dealing having stood before it sealed any" % NEXT
+else:
+    said_anew = bool(anew) and gl == NEXT + 1 and sealed_b[gl].get("parent_bundle_sha256") == sealed_b.get(NEXT, {}).get("bundle_sha256") and seats_ok(gl) and lineage_kept
+    yes = "the sentinel of the standby deals to the set the re-dealing left: it keeps the lineage beside its records, and sealed the state of generation %d anew for it, as generation %s" % (NEXT, gl)
+say(said_anew, yes,
+    "the sentinel of the standby does not deal to the set the re-dealing left: no generation sealed under the re-dealing in force — anew, or its first —, or no lineage beside its records")
 held_g = []
 for i in sorted(seats):
     held_g.append([(x["payload"].get("generation"), x["payload"].get("sentinel"), x["payload"].get("sharing")) for x in said_of[i]["events"] if x.get("kind") == "KEY_SHARE_HELD" and x["payload"].get("generation") == gl])
@@ -1776,10 +1886,27 @@ say(legs.get("standby-c") == "DONE" and rc.get("generation") == gen5 and rc.get(
     and ((rc.get("gate") or {}).get("level") == "EXACT") and len(load("standby-c/restore-record.json").get("restores") or []) == 1,
     "C restored generation %s as B sealed it, gated EXACT, its receipt naming the releases of places %s: the machine that came in gave its share on par with one that stayed" % (gen5, " and ".join(map(str, got))),
     "C did not restore generation %s from the releases of the machine that came in and the one that stayed, gated EXACT" % gen5)
-counts = {i: [x.get("kind") for x in events(i)].count("KEY_RELEASE_AUTHORIZED") for i in places}
-say(counts.get(SPARE) == 1 and all(counts.get(i) == 2 for i in left if i != second) and counts.get(second) == 1,
-    "the key was given each time by two and assembled nowhere else: once at the first failover by custodians %s, once at the second by machines %s" % (", ".join(map(str, left)), " and ".join(map(str, gives))),
-    "a share was released beside the two failovers, or one of them by fewer than two")
+# What each machine released under each policy: under the first, the two
+# that stayed once each, at the first failover, and machine 4 only under
+# decisions of its own, each confirmed by its own token among the refused
+# of the standby, its share not used (said of the first policy above);
+# under the next, machine 4 and the custodian that stayed once each, at the
+# second, and the custodian lost with B nothing.
+def cut2(i):
+    ev = events(i)
+    n = next((k for k, x in enumerate(ev) if (x.get("payload") or {}).get("policy_serial") == 2), len(ev))
+    return ev[:n], ev[n:]
+released = lambda ev: [x.get("payload") or {} for x in ev if x.get("kind") == "KEY_RELEASE_AUTHORIZED"]
+first4 = cut2(SPARE)[0]
+own4 = {(x.get("payload") or {}).get("decision_id") for x in first4 if x.get("kind") == "CROSS_CLOUD_RESTORE_COMPLETED" and (x.get("payload") or {}).get("share_used") is False}
+mine4 = released(first4)
+c1 = {i: len(released(cut2(i)[0])) for i in left}
+c2 = {i: len(released(cut2(i)[1])) for i in places}
+say(all(c1.get(i) == 1 for i in left) and bool(mine4) and all(p.get("decision_id") in own4 for p in mine4)
+    and c2.get(SPARE) == 1 and all(c2.get(i) == 1 for i in left if i != second) and c2.get(second) == 0,
+    "the key was given each time by two and assembled nowhere else: once at the first failover by custodians %s, once at the second by machines %s%s" % (", ".join(map(str, left)), " and ".join(map(str, gives)),
+        "; under the first policy machine %d released only under decisions of its own that it confirmed, its share not used (%d release(s))" % (SPARE, len(mine4))),
+    "a share was released beside the two failovers, or one of them by fewer than two, or machine %d released under the first policy otherwise than under decisions of its own that it confirmed" % SPARE)
 lost_all = [x for x in lost] + [second]
 say(len(lost_all) == 2 and legs.get("standby") == "LOST",
     "two primaries and two custodians lost in one run — the primary and custodian %d, then B and custodian %d —, and the key given back each time" % (lost[0] if lost else 0, second),

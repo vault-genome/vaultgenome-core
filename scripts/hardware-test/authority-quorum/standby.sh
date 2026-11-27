@@ -59,6 +59,20 @@
 # share, no restore, no receipt. It looks at once, before that custodian
 # has seen the silence anew and decided again. Then a second custodian
 # comes back, and the restore is as in the acceptance.
+# vg-mode=replace (ADR 0042, decisions 5 and 8; part two of the kit): this
+# machine goes on as in the acceptance, while the two custodians that stay
+# replace the one lost with the primary. Training here waits until machine
+# SPARE, come into the set, has decided by itself on the primary's silence
+# and seen the restore confirmed by the receipt that names its share
+# refused (progress/custodian-4-confirmed), and until this machine's
+# sentinel deals to the set the re-dealing brought in force: the first
+# generation it seals is dealt to that set. On servers the re-dealing
+# stands while training runs, and a machine that comes in while the chain
+# is not continued decides by itself; which of the two orders a run shows
+# is not left to the pace of its machines. The other order — the
+# re-dealing standing after the first generation is sealed — is that of
+# vg-mode=replace-stranger, whose path leads to the reserve only once this
+# machine has gone on.
 # vg-mode=replace-stranger: as in vg-mode=replace to the set made whole
 # again, a machine no policy names refused on the way; when the run is over
 # this machine says what its sentinel did after it, as in vg-mode=replace
@@ -272,6 +286,11 @@ json.dump(c, open(path, "w"), indent=2)
 PY
   note "the policy names a reserve: the destination follows the set in force by its lineage, the machines' chips held by $(basename "$VG_H/verifiers.json")"
 fi
+if [ "$VG_MODE" = replace ] && [ "$ROLE" = first ]; then
+  # Training here waits for machine SPARE and this machine's sentinel
+  # (go-on.sh; vg-mode=replace above).
+  mkdir -p "$GO"; : > "$GO/train-waits"
+fi
 if [ "$VG_MODE" = follows ]; then
   # Training here waits for custodian KEYLESS (go-on.sh). The chain that
   # custodian follows begins with what training makes, and in this run it
@@ -449,6 +468,19 @@ if [ "$STATE" = restored ] && [ "$GOES_ON" = yes ]; then
     date -u +%Y-%m-%dT%H:%M:%SZ > "$OUT/training-let-go-at.txt"
     note "training let go at $(cat "$OUT/training-let-go-at.txt"): custodian $KEYLESS $(cat "$VG_H/keyless-refused" 2>/dev/null)"
   fi
+  if [ "$VG_MODE" = replace ]; then
+    step "training waits until machine $SPARE, come into the set, has decided by itself and seen the restore confirmed, and this machine's sentinel deals to the set the re-dealing brought in force: only then is there a chain for machine $SPARE to follow"
+    await "progress/custodian-$SPARE-confirmed" "$VG_H/spare-confirmed" 900 || { echo "machine $SPARE has not said that it saw the restore confirmed: it did not come in, did not decide by itself, or the receipt did not name its share refused"; false; }
+    n=0; until [ -n "$(json "$OUTBOX_B/heartbeat.json" '(d.get("custody") or {}).get("in_force") or ""' 2>/dev/null)" ]; do
+      n=$((n + 1)); [ "$n" -lt "$HOLD" ] || { echo "this machine's sentinel deals to no set a re-dealing brought in force: $(json "$OUTBOX_B/heartbeat.json" 'd.get("custody")' 2>/dev/null)"; false; }
+      sleep "$CYCLE"
+    done
+    [ -e "$GO/train-waits" ] || { echo "what holds training back here was gone before the run let it go"; false; }
+    rm -f "$GO/train-waits"
+    date -u +%Y-%m-%dT%H:%M:%SZ > "$OUT/training-let-go-at.txt"
+    cp "$OUTBOX_B/heartbeat.json" "$OUT/heartbeat-b-let-go.json"
+    note "training let go at $(cat "$OUT/training-let-go-at.txt"): machine $SPARE saw the restore confirmed at $(cat "$VG_H/spare-confirmed" 2>/dev/null); this machine's sentinel deals to the set in force by re-dealing $(json "$OUT/heartbeat-b-let-go.json" 'd["custody"]["in_force"][:12]')"
+  fi
 
   NEXT=$(( $(json "$OUT/receipt.json" 'd["generation"]') + 1 ))
   RECORD="$(printf 'gen-%06d.seal.json' "$NEXT")"
@@ -460,8 +492,15 @@ if [ "$STATE" = restored ] && [ "$GOES_ON" = yes ]; then
   cp "$OUTBOX_B/$RECORD" "$OUT/generation-$NEXT.seal.json"
   note "generation $NEXT: sealed here, key $(json "$OUT/generation-$NEXT.seal.json" 'd["key_id"]'), parent bundle $(json "$OUT/generation-$NEXT.seal.json" 'd["parent_bundle_sha256"][:12]'), dealt $(json "$OUT/generation-$NEXT.seal.json" 'd["custody"]["threshold"]') of $(json "$OUT/generation-$NEXT.seal.json" 'len(d["custody"]["custodians"])'), attested by $(json "$OUT/generation-$NEXT.seal.json" 'd["attestation"]["kind"]')"
 
-  step "wait until the custodians that are left hold their shares of it"
-  get handoff/lost-with-the-primary "$VG_H/lost-list" || true
+  if [ "$VG_MODE" = replace ]; then
+    # Dealt to the set the re-dealing brought in force: machine SPARE holds
+    # the share of the place it came into, as the two that stay hold theirs.
+    step "wait until the three of the set in force hold their shares of it, machine $SPARE in the place it came into"
+    : > "$VG_H/lost-list"
+  else
+    step "wait until the custodians that are left hold their shares of it"
+    get handoff/lost-with-the-primary "$VG_H/lost-list" || true
+  fi
   # Where a custodian follows the others, it has no share of this
   # generation to hold: its share was dealt to its escrow key of the
   # policy, by no word of its own.
@@ -543,7 +582,7 @@ sys.exit(0 if len(hs) == 3 and left and all(h.get("held") is not None and h["hel
     cp "$GO/sentinel.log" "$OUT/standby-sentinel.log" 2>/dev/null || true
     ( cd "$MODEL" && find . -type f | LC_ALL=C sort | xargs shasum -a 256 ) > "$OUT/generation-$NEXT.sha256"
   fi
-  put_str progress/standby-went-on "generation $FINAL sealed here and held by the custodians that are left"
+  put_str progress/standby-went-on "generation $FINAL sealed here and held by $([ "$VG_MODE" = replace ] && echo "the three of the set in force" || echo "the custodians that are left")"
 
   # b_records: what this machine's sentinel did, from its outbox — the
   # lineage it keeps beside its records, the generations it sealed, its
@@ -596,6 +635,13 @@ PY
 
     step "wait to be lost with a custodian of the set in force"
     await handoff/lose-now-2 "$VG_H/lose-now-2" 3600 || { echo "the second loss was never called"; false; }
+    # The receipt of its restore as it stands now: signed again for each
+    # release and each share that came after the key was assembled (finding
+    # A6-9) — a custodian that came in by the re-dealing while the primary
+    # was silent, and decided on that, is named there.
+    api "/v1/genome/receipt?key_id=$KEY" > "$OUT/receipt-signed-end.json" 2>/dev/null || true
+    python3 -c 'import base64,json,sys; sys.stdout.write(base64.b64decode(json.load(open(sys.argv[1]))["receipt"]).decode())' "$OUT/receipt-signed-end.json" > "$OUT/receipt-end.json" 2>/dev/null || true
+    note "the receipt as it stands: releases=$(json "$OUT/receipt-end.json" '[r["index"] for r in d["custody"]["releases"]]') late=$(json "$OUT/receipt-end.json" '[r["index"] for r in d["custody"].get("late") or []]') refused=$(json "$OUT/receipt-end.json" '[r["index"] for r in d["custody"].get("refused") or []]')"
     # What this machine's sentinel did: the lineage it keeps beside its
     # records, the newest generation it sealed and its shares, its last
     # heartbeat — and then it is lost, the way the primary was.

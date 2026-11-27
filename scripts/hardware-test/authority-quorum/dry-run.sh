@@ -446,6 +446,14 @@ if [ "$MODE" = quorum ] || [ "$MODE" = follows ] || [ "$MODE" = replace ] || [ "
   else
     log "   and after the restore: the standby goes on by itself, and each custodian records the chain it continues"
   fi
+  if [ "$MODE" = replace ]; then
+    # Training on the standby waits for machine SPARE (standby.sh): the run
+    # shows the order of the servers, whatever the pace of its machines.
+    log "   training on the standby waits: the two that stay replace custodian $LOST_WITH, machine $SPARE comes into its place, decides by itself on the silence of the primary, and sees the restore confirmed by the receipt that names its share refused"
+    for i in $SPARES; do wait_obj "progress/custodian-$i-came-in" 240 "machine $i of the reserve to come into the set"; done
+    for i in $SPARES; do wait_obj "progress/custodian-$i-confirmed" 120 "machine $i to decide by itself and see the restore confirmed by the receipt that names its share refused"; done
+    log "   machine $SPARE came into the set and saw the restore confirmed: training on the standby is let go"
+  fi
   for i in $LEFT; do wait_obj "progress/custodian-$i-continued" 120 "custodian $i to record the chain the standby continues"; done
   wait_obj progress/standby-went-on 120 "the standby to have gone on"
   for i in $LEFT; do log "   custodian $i: $(cat "$SHARE/progress/custodian-$i.txt" 2>/dev/null)"; done

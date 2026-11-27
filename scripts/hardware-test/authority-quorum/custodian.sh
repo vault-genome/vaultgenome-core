@@ -119,7 +119,13 @@
 # says that it is armed as a machine of the reserve, and then that it came
 # in. Each machine of the set the replacement leaves says when the
 # re-dealing stood for it, and when it holds a share of what the standby's
-# sentinel dealt to that set.
+# sentinel dealt to that set. Machine SPARE comes in while the primary is
+# silent and no chain is continued — training on the standby waits for it
+# (standby.sh) —, and decides by itself under the first policy (ADR 0042,
+# decision 5): its share, of the sharing the re-dealing made, is refused by
+# the standby, which assembled the key before, and named in the receipt; it
+# says when it saw the restore confirmed by that receipt
+# (progress/custodian-4-confirmed).
 #
 # Then (acts 6 and 7) the operator signs the next policy: the standby that
 # went on is its primary, a new standby C its standby, and the set in force
@@ -513,9 +519,13 @@ for e in events:
         held_after += 1
     elif e["kind"] == "KEY_SHARE_DESTROYED" and payload.get("replaced"):
         gens_replaced |= set(payload.get("generations") or [])
+# The decisions this machine took under the first policy, and of them
+# those whose restore it confirmed (ADR 0042, decision 5).
+first = {(e.get("payload") or {}).get("decision_id") for e in events if e["kind"] == "FAILOVER_DECIDED" and (e.get("payload") or {}).get("policy_serial") == 1}
+confirmed = sum(1 for e in events if e["kind"] == "CROSS_CLOUD_RESTORE_COMPLETED" and (e.get("payload") or {}).get("decision_id") in first)
 def names(s):
     return ",".join(map(str, sorted(s))) or "none"
-print("held=%d destroyed=%d faults=%d continued=%d records=%s holds_lost=%s stood=%d in_force=%d held_after=%d gens_in_force=%s gens_replaced=%s" % (kinds.count("KEY_SHARE_HELD"), kinds.count("KEY_SHARE_DESTROYED"), kinds.count("CUSTODY_FAULT"), kinds.count("CHAIN_CONTINUED"), ",".join(map(str, gens)), ",".join(map(str, sorted(lost))) or "none", stood, in_force, held_after, names(gens_in_force), names(gens_replaced)))
+print("held=%d destroyed=%d faults=%d continued=%d records=%s holds_lost=%s stood=%d in_force=%d held_after=%d gens_in_force=%s gens_replaced=%s decided=%d confirmed=%d" % (kinds.count("KEY_SHARE_HELD"), kinds.count("KEY_SHARE_DESTROYED"), kinds.count("CUSTODY_FAULT"), kinds.count("CHAIN_CONTINUED"), ",".join(map(str, gens)), ",".join(map(str, sorted(lost))) or "none", stood, in_force, held_after, names(gens_in_force), names(gens_replaced), len(first), confirmed))
 PY
   put "$VG_H/progress.txt" "progress/$LEG.txt" 2>/dev/null || true
 }
@@ -543,8 +553,9 @@ HEARS=no; HOLDS=no
 AGAIN=no
 # The run where the set is made whole again: whether machine SPARE has come
 # in, and whether this machine has said that a re-dealing stood for it, and
-# that all of the replacement is on its log.
-CAME_IN=no; STOOD=no; WHOLE=no
+# that all of the replacement is on its log; and whether machine SPARE has
+# said that it saw the restore of its decision confirmed.
+CAME_IN=no; STOOD=no; WHOLE=no; CONFIRMED=no
 # And under the operator's next policy: whether this machine has started
 # again under it and has been armed by it, whether it is lost with the
 # standby that went on, and whether the restore it gave its share for is
@@ -727,6 +738,11 @@ for _ in $(seq 1 36000); do
     WHOLE=yes
     note "all of the replacement is on this machine's log at $(date -u +%H:%M:%SZ): $(cat "$VG_H/progress.txt")"
     put_str "progress/$LEG-whole" "$(date -u +%H:%M:%SZ)"
+  fi
+  if [ "$VG_MODE" = replace ] && is_spare "$VG_INDEX" && [ "$CONFIRMED" = no ] && grep -q ' confirmed=[1-9]' "$VG_H/progress.txt" 2>/dev/null; then
+    CONFIRMED=yes
+    note "decided by itself under the first policy, and saw the restore confirmed, at $(date -u +%H:%M:%SZ), by its own log: $(cat "$VG_H/progress.txt")"
+    put_str "progress/$LEG-confirmed" "$(date -u +%H:%M:%SZ)"
   fi
   if [ "$VG_MODE" = replace ] && [ "$WHOLE" = yes ] && [ "$NEXT" = no ] && get handoff/operator/failover-2.json "$VG_H/failover-2.json"; then
     # The operator's next policy: sagvd failover is stopped as an operator

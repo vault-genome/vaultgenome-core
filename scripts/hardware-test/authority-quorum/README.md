@@ -533,35 +533,56 @@ to the policy as the custodians hold one another's
 
 The primary and R1 are lost at once, and the failover is the acceptance's:
 R2 and R3 each decide and release, the standby restores generation 2,
-EXACT, goes on, and seals generation 3. Then, with no person:
+EXACT, and goes on, its training held back (below). Then, with no person:
 
 1. R2 and R3 each hold R1 lost on its silence — longer than the policy's
    `lost_seconds` — and the replacement they open by themselves asks R4
    into place 1, its chip verified by both.
 2. R2 and R3 each deal their share of every generation they hold — the
-   primary's two the policy keeps, and the standby's first — anew, in an
-   envelope to a key R4, R2 and R3 each offered for it. All three accept
-   the openings and the dealings: the **re-dealing stands** for each of
-   them, and the generations are in force in one new sharing each, the
-   same for the three. No key is assembled anywhere.
+   primary's two the policy keeps — anew, in an envelope to a key R4, R2
+   and R3 each offered for it. All three accept the openings and the
+   dealings: the **re-dealing stands** for each of them, and the
+   generations are in force in one new sharing each, the same for the
+   three. No key is assembled anywhere.
 3. R2 and R3 destroy the keys of their old shares of those generations,
    each record naming the re-dealing in force: R1's share opens nothing
    with another. Each ends its holding of R1 as `replaced`.
-4. R4 follows the chain the standby continues, by the words of the two
-   that stayed. The standby's sentinel deals to the set the re-dealing
-   left: it keeps the lineage beside its records, seals the state anew as
-   generation 4 for that set, and R4, R2 and R3 each hold their share of
-   it.
+4. R4 came in while the primary is silent and no chain is continued, and
+   decides by itself under the first policy (ADR 0042, decision 5). Its
+   share, of the new sharing, gives the standby nothing: the standby,
+   which assembled the key before, names it among the refused and signs
+   its receipt again (finding A6-9), and R4 confirms the restore by its
+   own token there, its share not used.
+5. Training on the standby is let go, and B seals generation 3, dealt to
+   the set the re-dealing left: its sentinel keeps the lineage beside its
+   records, and R4, R2 and R3 each hold their share of it. R4 follows the
+   chain the standby continues.
+
+**Which order the run shows is the run's, not the pace of its machines.**
+On servers B trains for minutes, and the re-dealing stands while it does;
+on a workstation B trains in a moment. So training on the standby waits
+(`go-on.sh`'s `VG_RUN/train-waits`, as in `follows`) until R4 says that it
+saw the restore of its own decision confirmed
+(`progress/custodian-4-confirmed`) and B's sentinel deals to the set in
+force (its heartbeat's `custody.in_force`; `standby.sh`). The other order —
+the re-dealing standing after B sealed its first generation, which is
+then dealt anew, and R4 coming in to a chain continued — is
+`replace-stranger`'s, whose path leads to the reserve only once the
+standby has gone on. On 2026-11-27 the first run of `replace` on servers,
+the order not yet held, showed this one by the pace of its machines.
 
 `check.sh` holds the record to each of these: the reserve in the policy;
 R4 armed as it, answering for no word before the re-dealing, in place 1
 after it; on each of the three logs one re-dealing standing, from the
 policy's set to the set with R4 in place 1, on the same two acceptances;
 the generations the two that stayed held in force by all three, each in
-one new sharing; the old keys destroyed as replaced; the key released at
-the failover alone and restored once; R4 following the chain, its log
-verified; the standby's sentinel dealing to the new set, and the three
-holding generation 4 by one sharing. It reads the times off the record:
+one new sharing; the old keys destroyed as replaced; under the first
+policy the key released by the two that stayed alone and restored once,
+and every decision of R4 confirmed by its own token among the refused, on
+its log before the chain continued; training let go after that, and
+generation 3 sealed under the re-dealing in force, the share of place 1
+to the key R4 came in with; R4 following the chain, its log verified; and
+the three holding generation 3 by one sharing. It reads the times off the record:
 from R1's loss to its holding lost by each of the two, to the re-dealing
 standing for all three, to all of it on every log.
 
@@ -573,11 +594,11 @@ set in force, R4 in place 1, its custodians (`operator.sh next`). R4, R2
 and R3 stop `sagvd failover` and start it again under it: what they may
 release to is C, and the primary's outbox is their copy of B's. B's
 sentinel is started again under it, training goes on there once more, and
-B seals generation 5, dealt to the three. Then **B and R2 are lost at
+B seals generation 4, dealt to the three. Then **B and R2 are lost at
 once**. R3 and R4 each decide on B's silence and release their shares of
-generation 5 to C; C assembles the key and restores it, EXACT. `check.sh`
+generation 4 to C; C assembles the key and restores it, EXACT. `check.sh`
 holds the record to each of these: the next policy as said; the three
-armed under it; generation 5 sealed under it and held by the three; B and
+armed under it; generation 4 sealed under it and held by the three; B and
 R2 lost; R3 and R4 deciding on the silence and releasing; C's receipt
 naming the releases of places 1 and 3 — the machine that came in gives on
 par with one that stayed —, gated EXACT; the key given each time by two
@@ -654,10 +675,16 @@ R4 under another —; X asks each for its parcel and gets none, or one that
 names no statement; once the policy's time has passed each says that the
 generations it holds have not come in force by the re-dealing, for the
 agreement of R4 that has not come. Then the path leads to R4, X is gone,
-and the replacement brings R4 in as in `replace`.
+and the replacement brings R4 in as in `replace` — after the standby
+sealed generation 3, so that this run shows the other order of part two:
+R2 and R3 deal the standby's first anew as well, R4 comes in to the chain
+continued and follows it, deciding nothing, and B's sentinel seals the
+state anew as generation 4 for the set the re-dealing left.
 
-`check.sh` holds the record to `replace`'s verdicts to the set made whole
-and to the refusals: X under a key the policy names for no machine, on a
+`check.sh` holds the record to `replace`'s verdicts to the set made whole,
+to the order of this run — generation 3 sealed before the re-dealing
+stood, and R4 deciding nothing under the first policy —, and to the
+refusals: X under a key the policy names for no machine, on a
 chip of the reserve's family and — on a workstation — its measurement;
 asked for a key by both custodians, in the re-dealing that stood after it,
 for the reserve's place; each refusal in each log, with its reason;
@@ -743,6 +770,13 @@ spoken.
 | `standby/generation-3.seal.json`, `generation-3.sha256`, `heartbeat-b.json`, `outbox-b.txt` | the generation sealed on the standby with its custody and its files; its sentinel's heartbeat — which custodians hold it; its own outbox |
 | `standby/continue.json`, `replay-3.json`, `answer-continued.json`, `trained-at.txt` | the training that went on there, held to the recipe, and the question answered from it |
 | `custodian-N/standby-copy.txt` | the acceptance: what the custodian's copy of the standby's outbox holds |
+| `standby/training-let-go-at.txt`, `train-waited.txt`, `heartbeat-b-let-go.json` | `follows` and `replace`: when the run let training on the standby go, and how long `go-on.sh` held it back; in `replace` the heartbeat of the standby's sentinel then, naming the re-dealing in force |
+| `standby/receipt-signed-end.json`, `receipt-end.json` | `replace`: the receipt of the first restore as it stands before B is lost — signed again for each release and each share refused after the key was assembled: R4's among the refused |
+| `standby/custody-lineage-N.json`, `generation-b-N.seal.json`, `outbox-b-end.txt`, `heartbeat-b-end.json` | part two: the lineage the standby's sentinel keeps beside its records, every generation it sealed, its outbox and its last heartbeat, at the end of the run or when B is lost |
+| `operator/failover-2.json`, `failover-2-verify.txt`, `anchors-2.json`; `standby/failover-2.json`, `go-on-next.log`, `generation-next.seal.json`, `heartbeat-b-next.json`, `standby-sentinel-next.log` | `replace`: the next policy, what it names and that it stands, its anchors; B's sentinel started again under it, the generation it sealed there, its heartbeat then and its log |
+| `custodian-N/word-came-in.json`, `re-dealings.txt` | part two: R4's word once a re-dealing brought it in; the re-dealings each machine keeps at the end, by ID |
+| `custodian-N/report-1.json`, `failover-policy-2.json`, `allow-2.json`, `verifiers-2.json`, `seal-keys-3.json`, `report-2.json` | `replace`: the report under the first policy, kept when `sagvd failover` is started again under the next; that policy as the machine took it, what it may release to, the verifiers it built, its keys; its report at the second loss |
+| `standby-c/` | `replace`: C, as the standby's record is in part one — what it restored at the second loss, its receipt, the question answered from it |
 | `*/steps.txt`, `*/console.log`, `*/system.txt`, `metadata.txt` | the script's own account; the machines, each by its own cloud's word |
 | `*/admission-provision.json`, `admission-vault.log`, `admission-worker.log` | the chip of each machine held to the release's verifier before anything was asked of it: what `acpctl provision` stood up for the question, and the two daemons' logs — the session `sagvd` opened, or its refusal |
 | `postman/steps.txt`, `to-custodian-N.txt`, `from-custodian-N.txt`, `postman.err` | three clouds: what the postman carried to each of the two custodians and back, by name, with how many versions of each; what did not go through at first |
