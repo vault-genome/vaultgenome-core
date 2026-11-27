@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -133,4 +134,81 @@ func TestRestorer_CustodyOfTheDeliveryAndTheRecordOfOneRelease(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, receipt.Schema, v1.Schema)
 	require.Nil(t, v1.Custody)
+}
+
+// A release of the key's sharing that came late is named in the receipt
+// (finding A6-9): those that came before it was signed in its signing,
+// which is then its only one; one that comes after has it signed again —
+// naming the late releases as they stand, and nothing else of it
+// changed —, kept on disk in the place of the one before, so that a
+// daemon started again serves it.
+func TestRestorer_SignsAgainForAReleaseThatCameLate(t *testing.T) {
+	f := newFixture(t)
+	var mu sync.Mutex
+	late := []receipt.Release{{Index: 2, Custodian: "custodian-2", DecisionID: "dec-2", RequestID: "req-2", TokenID: "tok-2"}}
+	lateNow := func(ids.KeyID) []receipt.Release {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]receipt.Release(nil), late...)
+	}
+	logged := &said{}
+	var err error
+	f.r, err = New(Config{
+		BundleDir: f.bundles, RestoreDir: f.restores,
+		Keys: f.keys, Erase: f.keys.EraseSealing, TEE: f.tee, Kind: tee.ProviderSimulated,
+		Rescan: 20 * time.Millisecond, Logger: slog.New(slog.NewTextHandler(logged, nil)),
+		LateReleases: lateNow,
+	})
+	require.NoError(t, err)
+	blob, dek, kid := f.seal(adapter)
+	require.NoError(t, os.MkdirAll(f.bundles, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(f.bundles, "gen-3.genome"), blob, 0o644))
+	require.NoError(t, f.keys.RegisterSealing(ids.KeyID(kid), dek))
+	f.r.LateCame(ids.KeyID(kid)) // before anything is signed: nothing to do
+	f.r.Delivered(crosscloud.Delivery{KeyIDs: []ids.KeyID{ids.KeyID(kid)}, At: time.Now().UTC(), Custody: assembledFrom()})
+	f.r.work(context.Background())
+	verifier := tee.NewSimulatedVerifier(f.tee.PublicKey(), f.tee.Measurement())
+	first, _, ok := f.r.Receipt(kid)
+	require.True(t, ok)
+	rc1, _, err := receipt.Verify(first, verifier)
+	require.NoError(t, err)
+	require.Equal(t, late, rc1.Custody.Late, "the late release that came before the signing")
+	require.Zero(t, logged.count("the receipt was signed again"), "a late release that came before the signing is in its signing: the receipt is signed once")
+
+	mu.Lock()
+	late = append(late, receipt.Release{Index: 4, Custodian: "custodian-4", DecisionID: "dec-4", RequestID: "req-4", TokenID: "tok-4"})
+	mu.Unlock()
+	f.r.LateCame(ids.KeyID(kid))
+	require.Equal(t, 1, logged.count("the receipt was signed again"), "a late release that came after the signing")
+	again, rec, ok := f.r.Receipt(kid)
+	require.True(t, ok)
+	rc2, _, err := receipt.Verify(again, verifier)
+	require.NoError(t, err)
+	require.Equal(t, lateNow(""), rc2.Custody.Late)
+	require.Equal(t, lateNow(""), rec.Custody.Late, "the record says what the receipt says")
+	rc1.Custody.Late = rc2.Custody.Late
+	require.Equal(t, rc1, rc2, "nothing else of the receipt changed")
+
+	s2, _, ok := f.open().Receipt(kid)
+	require.True(t, ok)
+	require.Equal(t, again, s2, "a daemon started again serves the receipt signed again")
+}
+
+// said is what a restorer logs, read while it runs.
+type said struct {
+	mu  sync.Mutex
+	buf strings.Builder
+}
+
+func (s *said) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.buf.Write(p)
+}
+
+// count is how many times msg was logged.
+func (s *said) count(msg string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return strings.Count(s.buf.String(), msg)
 }

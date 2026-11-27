@@ -160,7 +160,12 @@ func TestConfirmRestore_OfADestinationThatSteppedBack(t *testing.T) {
 // A key needs as many shares as its threshold. With three custodians
 // alive, one of them finds the key assembled from the other two: the
 // restore is the one it released its share for — the same chip, the same
-// sharing — and it records it, saying its share was not needed.
+// sharing, and its own release named as late, by its decision, request and
+// token, under the destination's signature — and it records it, saying
+// its share was not needed. A receipt that names none of its releases —
+// an earlier restore of the same key on the same chip is one —, or names
+// as late a release of its of another alarm, is no word on its alarm, and
+// nothing is recorded (finding A6-9).
 func TestConfirmRestore_OfAShareThatWasNotNeeded(t *testing.T) {
 	t.Parallel()
 	f := makeFixture(t)
@@ -168,9 +173,29 @@ func TestConfirmRestore_OfAShareThatWasNotNeeded(t *testing.T) {
 	rel := releasedShare(t, f, d, 2)
 	rc := receiptOfShares(rel, d, another(1), another(3))
 	rc.Custody.Refused = []receipt.RefusedShare{{Index: 4, Custodian: "custodian-4", TokenID: "tok-bad", Reason: "does not check"}}
-	f.coord.receipts = &fakeReceipts{signed: sign(t, rc, f.destProducer)}
+	req := ConfirmRequest{Release: rel, DestinationEndpoint: "https://dest", KeyID: d.keyID}
 
-	res, err := f.coord.ConfirmRestore(context.Background(), ConfirmRequest{Release: rel, DestinationEndpoint: "https://dest", KeyID: d.keyID})
+	f.coord.receipts = &fakeReceipts{signed: sign(t, rc, f.destProducer)}
+	logged := len(f.auditChain.events)
+	_, err := f.coord.ConfirmRestore(context.Background(), req)
+	require.True(t, shared_errors.Is(err, shared_errors.CategoryOperational), "a receipt that names none of the custodian's releases: %v", err)
+	require.ErrorContains(t, err, "no word on this authority's alarm yet")
+	require.Len(t, f.auditChain.events, logged, "nothing recorded of a receipt that names none of its releases")
+	// Nor is one that names as late a release of this custodian's of
+	// another alarm: the same share, under another decision, request and
+	// token.
+	earlier := own(f, rel, 2)
+	earlier.DecisionID, earlier.RequestID, earlier.TokenID = "dec-vault-earlier", "xcc-req-earlier", "xcc-dec-earlier"
+	rc.Custody.Late = []receipt.Release{earlier}
+	f.coord.receipts = &fakeReceipts{signed: sign(t, rc, f.destProducer)}
+	_, err = f.coord.ConfirmRestore(context.Background(), req)
+	require.True(t, shared_errors.Is(err, shared_errors.CategoryOperational), "a receipt that names another of the custodian's releases as late: %v", err)
+	require.ErrorContains(t, err, "no word on this authority's alarm yet")
+	require.Len(t, f.auditChain.events, logged, "nothing recorded of a receipt that names another of its releases as late")
+
+	rc.Custody.Late = []receipt.Release{own(f, rel, 2)}
+	f.coord.receipts = &fakeReceipts{signed: sign(t, rc, f.destProducer)}
+	res, err := f.coord.ConfirmRestore(context.Background(), req)
 	require.NoError(t, err)
 	require.NotNil(t, res.ShareUsed)
 	require.False(t, *res.ShareUsed)
@@ -278,7 +303,9 @@ func TestConfirmRestore_OfAnEarlierReleaseOfTheSameShare(t *testing.T) {
 	// A receipt that names the release being confirmed, or no release of
 	// this custodian's, asks nothing.
 	asked = nil
-	for _, rc := range []receipt.Receipt{receiptOfShares(latest, d, another(1), own(f, latest, 2)), receiptOfShares(latest, d, another(1), another(3))} {
+	late := receiptOfShares(latest, d, another(1), another(3))
+	late.Custody.Late = []receipt.Release{own(f, latest, 2)}
+	for _, rc := range []receipt.Receipt{receiptOfShares(latest, d, another(1), own(f, latest, 2)), late} {
 		f.coord.receipts = &fakeReceipts{signed: sign(t, rc, f.destProducer)}
 		res, err = f.coord.ConfirmRestore(context.Background(), req)
 		require.NoError(t, err)
@@ -559,8 +586,11 @@ func TestHTTPTransport_ReadsTheStandby(t *testing.T) {
 // confirms the restore whichever of the two the key came of, and holds the
 // receipt to its share of that sharing. A key that came of a sharing it
 // released no share of took none of its shares: confirmed, and not needed,
-// when the receipt names other custodians' releases only; refused when the
-// receipt names a release of its own of that sharing.
+// when the receipt names its share among those refused, by its token; no
+// word yet when the receipt names other custodians' releases only, or its
+// share refused under the token of another of its releases (finding
+// A6-9); refused when the receipt names a release of its own of that
+// sharing.
 func TestConfirmRestore_OfOneOfTheSharingsACustodianReleased(t *testing.T) {
 	t.Parallel()
 	f := makeFixture(t)
@@ -587,8 +617,17 @@ func TestConfirmRestore_OfOneOfTheSharingsACustodianReleased(t *testing.T) {
 		require.True(t, *res.ShareUsed, name)
 		require.Equal(t, rel.TokenID, res.By.TokenID, name)
 	}
-	res, err := confirm(receiptOfShares(rel, third, another(1), another(3)))
-	require.NoError(t, err, "a key of a sharing this custodian released none of, from the others' releases")
+	_, err = confirm(receiptOfShares(rel, third, another(1), another(3)))
+	require.True(t, shared_errors.Is(err, shared_errors.CategoryOperational), "a key of a sharing this custodian released none of, the receipt naming none of its releases: %v", err)
+	require.ErrorContains(t, err, "no word on this authority's alarm yet")
+	refused := receiptOfShares(rel, third, another(1), another(3))
+	refused.Custody.Refused = []receipt.RefusedShare{{Index: 2, Custodian: string(f.coord.signingKID), TokenID: "xcc-dec-earlier", Reason: "of another sharing"}}
+	_, err = confirm(refused)
+	require.True(t, shared_errors.Is(err, shared_errors.CategoryOperational), "its share among the refused under the token of another of its releases: %v", err)
+	require.ErrorContains(t, err, "no word on this authority's alarm yet")
+	refused.Custody.Refused[0].TokenID = string(rel.TokenID)
+	res, err := confirm(refused)
+	require.NoError(t, err, "a key of a sharing this custodian released none of, its share named among the refused")
 	require.False(t, *res.ShareUsed)
 	_, err = confirm(receiptOfShares(rel, third, another(1), own(f, rel, 2)))
 	require.ErrorContains(t, err, "this authority released no share of that sharing")
@@ -597,10 +636,12 @@ func TestConfirmRestore_OfOneOfTheSharingsACustodianReleased(t *testing.T) {
 
 // What a receipt says of the generations its destination stepped back
 // from is held to what this authority knows whatever sharing the key came
-// of: a receipt of a sharing this custodian released none of — its share
-// was not needed, and the key came of others' — that names a step back is
-// refused when nothing was given to hold that to, and when what it says
-// does not hold; it is recorded only when it does (finding A6-9).
+// of: a receipt in whose key this custodian's share was not needed — of
+// the sharing it released, naming its release as late, or of a sharing it
+// released none of, naming its share among the refused — that names a
+// step back is refused when nothing was given to hold that to, and when
+// what it says does not hold; it is recorded only when it does (finding
+// A6-9).
 func TestConfirmRestore_AStepBackIsHeldWhenTheShareWasNotNeeded(t *testing.T) {
 	t.Parallel()
 	f := makeFixture(t)
@@ -611,8 +652,19 @@ func TestConfirmRestore_AStepBackIsHeldWhenTheShareWasNotNeeded(t *testing.T) {
 		{Index: 1, Custodian: "custodian-1", DecisionID: "dec-other-1", RequestID: "req-other-1a", RefusalID: "ref-1", Reason: "sealed after the cutoff"},
 		{Index: 2, Custodian: string(f.coord.signingKID), DecisionID: string(rel.DecisionID), RequestID: "xcc-req-0000", RefusalID: "ref-2", Reason: "sealed after the cutoff"},
 	}}}
-	for name, of := range map[string]dealt{"of the sharing it released": d, "of a sharing it released none of": third} {
-		rc := receiptOfShares(rel, of, another(1), another(3))
+	refused := []receipt.RefusedShare{{Index: 2, Custodian: string(f.coord.signingKID), TokenID: string(rel.TokenID), Reason: "of another sharing"}}
+	for _, k := range []struct {
+		name    string
+		of      dealt
+		late    []receipt.Release
+		refused []receipt.RefusedShare
+	}{
+		{"of the sharing it released", d, []receipt.Release{own(f, rel, 2)}, nil},
+		{"of a sharing it released none of", third, nil, refused},
+	} {
+		name := k.name
+		rc := receiptOfShares(rel, k.of, another(1), another(3))
+		rc.Custody.Late, rc.Custody.Refused = k.late, k.refused
 		rc.Custody.SteppedBack = back
 		c := *f.coord
 		c.receipts = &fakeReceipts{signed: sign(t, rc, f.destProducer)}

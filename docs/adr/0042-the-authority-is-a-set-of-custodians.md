@@ -488,8 +488,15 @@ published work this record names where it uses it.
    by the same custodian takes the place of its earlier one — a
    custodian has one share of a key — with the life of the decision it
    comes under; one that comes after the key was assembled is checked
-   and not needed; and a token that arrives when, by the standby's
-   count, its decision is closed brings nothing, with nothing held
+   and not needed, and the receipt names it as late — the latest of its
+   custodian —, the standby signing the receipt again as one comes. A
+   custodian whose share was not needed confirms the restore by a
+   receipt that names its own release so, by its decision, request and
+   token, or among the shares refused by its token, and by no other: an
+   earlier receipt of the same key on the same chip names none of its
+   releases of this alarm (finding A6-9); and a token that arrives
+   when, by the standby's count, its decision is closed brings nothing,
+   with nothing held
    against the custodian for it. A token under the ID of another
    custodian's release of the key held there is taken for none of it,
    and is on record against its custodian: the receipt names each

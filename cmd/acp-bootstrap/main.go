@@ -284,6 +284,7 @@ func newDaemon(cfg Config, logger *slog.Logger) (*daemon, error) {
 			// The receipt of a key that came in shares names the shares
 			// refused for it, as the receiver knows them when it is signed.
 			RefusedShares: func(kid ids.KeyID) []receipt.RefusedShare { return receiver.Refused(kid) },
+			LateReleases:  func(kid ids.KeyID) []receipt.Release { return receiver.Late(kid) },
 		})
 		if err != nil {
 			return nil, fmt.Errorf("acp-bootstrap: genome: %w", err)
@@ -304,6 +305,7 @@ func newDaemon(cfg Config, logger *slog.Logger) (*daemon, error) {
 	}
 	if rest != nil {
 		rcfg.OnDelivery = rest.Delivered
+		rcfg.OnLate = rest.LateCame
 	}
 	if custody != nil {
 		// Which key this destination is assembling: the newest generation

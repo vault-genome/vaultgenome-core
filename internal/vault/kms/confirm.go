@@ -441,9 +441,15 @@ func (c *Coordinator) ConfirmRestore(ctx context.Context, req ConfirmRequest) (C
 // or under its signing key, must be this authority's own in every part —
 // index, key, decision, request and token: the request's Release, or a
 // release its Own answers for, made to the TEE that signed the receipt
-// and of the same share. It returns that release; nil for a receipt that
-// names other custodians' releases only, which is true as well and says
-// the share was not needed.
+// and of the same share. It returns that release; nil for a receipt in
+// whose key the share was not needed — which names the request's release
+// as late, by its decision, request and token (receipt.Custody.Late), or,
+// of a share of another sharing, among the shares refused by its token:
+// the receipt is bound to this authority's alarm by its own release, by
+// the destination's signature, and an earlier receipt of the same key on
+// the same TEE is not (finding A6-9). One that names none of this
+// authority's releases yet is no word: the destination signs its receipt
+// again as a late release comes, and the authority asks again.
 //
 // A custodian may have released a share of more than one sharing of the
 // key (ADR 0042, decision 8), and the key comes of one sharing. A receipt
@@ -492,6 +498,11 @@ func (c *Coordinator) shareConfirmed(rc receipt.Receipt, measurement []byte, req
 					fmt.Sprintf("kms.ConfirmRestore: receipt custody sharing %q names the release of share %d by custodian %q; the recorded release says this authority released no share of that sharing", cu.Sharing, r.Index, r.Custodian), nil)
 			}
 		}
+		if !slices.ContainsFunc(cu.Refused, func(f receipt.RefusedShare) bool {
+			return f.Index == index && f.Custodian == string(c.signingKID) && f.TokenID == string(rel.TokenID)
+		}) {
+			return nil, notNamedYet(rel, cu.Sharing)
+		}
 		return nil, nil
 	}
 	is := func(r receipt.Release, own AuthorizedRelease) bool {
@@ -532,5 +543,21 @@ func (c *Coordinator) shareConfirmed(rc receipt.Receipt, measurement []byte, req
 			fmt.Sprintf("kms.ConfirmRestore: the receipt names the release of share %d by custodian %q under decision %q, request %q and token %q; this authority, %q, released share %d under decision %q, request %q and token %q",
 				r.Index, r.Custodian, r.DecisionID, r.RequestID, r.TokenID, c.signingKID, index, rel.DecisionID, rel.RequestID, rel.TokenID), nil)
 	}
+	// The share was not needed: the receipt names the request's release as
+	// late, or it is no word yet.
+	if !slices.ContainsFunc(cu.Late, func(r receipt.Release) bool {
+		return r.Index == index && r.Custodian == string(c.signingKID) && is(r, rel)
+	}) {
+		return nil, notNamedYet(rel, cu.Sharing)
+	}
 	return nil, nil
+}
+
+// notNamedYet is the word on a receipt that names none of this authority's
+// releases, in whose key its share was not needed: none on the restore
+// yet. The destination names a release that came late when it signs its
+// receipt again; nothing is held against anybody for it.
+func notNamedYet(rel AuthorizedRelease, sharing string) error {
+	return shared_errors.Operational(shared_errors.CodeResourceExhausted,
+		fmt.Sprintf("kms.ConfirmRestore: the receipt, of sharing %q, names the release of decision %q, request %q and token %q neither among those its key came of nor among those that came late or were refused: it is no word on this authority's alarm yet", sharing, rel.DecisionID, rel.RequestID, rel.TokenID), nil)
 }

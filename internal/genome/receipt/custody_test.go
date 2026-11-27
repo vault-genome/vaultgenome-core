@@ -279,3 +279,41 @@ func TestV1_RecordedReceiptsReadAndWriteToTheByte(t *testing.T) {
 	}
 	require.GreaterOrEqual(t, n, 38, "the receipts recorded up to 2026-11-18")
 }
+
+// A receipt names the releases that came late, under the destination's
+// signature with the rest (finding A6-9): each of a custodian whose share
+// did not give the key, under a token of its own, in the order of their
+// indices. One of a custodian whose share gave the key is not late; nor
+// one under another release's token; nor one out of order, or with a part
+// of its name missing.
+func TestCustody_TheReleasesThatCameLate(t *testing.T) {
+	dest := simulated(t, 1)
+	want := fromShares(dest.Measurement())
+	want.Custody.Late = []Release{{Index: 2, Custodian: "custodian-two", DecisionID: "dec-2", RequestID: "req-2", TokenID: "tok-2"},
+		{Index: 4, Custodian: "custodian-four", DecisionID: "dec-4", RequestID: "req-4", TokenID: "tok-4"}}
+	signed, err := Sign(want, dest)
+	require.NoError(t, err)
+	got, _, err := Verify(signed, tee.NewSimulatedVerifier(dest.PublicKey(), dest.Measurement()))
+	require.NoError(t, err)
+	require.Equal(t, want, got)
+
+	for name, c := range map[string]struct {
+		edit func(c *Custody)
+		says string
+	}{
+		"of a custodian whose share gave the key": {func(c *Custody) {
+			c.Late[0] = Release{Index: 3, Custodian: "custodian-three", DecisionID: "dec-3b", RequestID: "req-3b", TokenID: "tok-3b"}
+		}, "late[0]: custodian 3's share gave the key"},
+		"under the token of a release that gave the key": {func(c *Custody) { c.Late[0].TokenID = "tok-1" }, `late[0]: token "tok-1" is another release's`},
+		"two under one token":                            {func(c *Custody) { c.Late[1].TokenID = "tok-2" }, `late[1]: token "tok-2" is another release's`},
+		"out of the order of their indices":              {func(c *Custody) { c.Late[0], c.Late[1] = c.Late[1], c.Late[0] }, "late[1]: index 2 after 4"},
+		"with no decision":                               {func(c *Custody) { c.Late[1].DecisionID = "" }, "late[1]: custodian, decision_id, request_id and token_id required"},
+		"of no index":                                    {func(c *Custody) { c.Late[0].Index = 0 }, "late[0]: index 0"},
+	} {
+		r := fromShares(dest.Measurement())
+		r.Custody.Late = append([]Release(nil), want.Custody.Late...)
+		c.edit(r.Custody)
+		err := r.Validate()
+		require.ErrorContains(t, err, c.says, name)
+	}
+}

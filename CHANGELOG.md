@@ -2824,6 +2824,23 @@ given release can still open.
 
 ### Fixed
 
+- **A custodian whose share was not needed confirms only a restore of its
+  own alarm** (`internal/genome/receipt`, `internal/bootstrap/crosscloud`,
+  `internal/bootstrap/restorer`, `internal/vault/kms`; ADR 0042,
+  decision 5). The receipt of a key assembled from other custodians'
+  shares named none of that custodian's releases, and it confirmed the
+  restore by any receipt of the key on the same chip: an earlier one of
+  the same generation, given again by whoever stands on the way to the
+  standby, passed. Now the standby names in the receipt the releases of
+  the key's sharing that came after it was assembled (`custody.late`:
+  the latest of each custodian whose share did not give the key), and
+  signs the receipt again as one comes; the custodian confirms by the
+  receipt that names its own release — among those that gave the key,
+  as late, or among the shares refused — by its decision, request and
+  token, and by no other; one that names none is no word yet, and it
+  asks again. Freshness is held by the standby's signature: no clock is
+  compared. Finding A6-9 of the pre-release reading.
+
 - **A shares file is read as long as a writer can make it**
   (`internal/genome/escrow`, `internal/genome/sentinel`,
   `internal/vault/kms`, `internal/vault/failover`; ADR 0042, decision 4).

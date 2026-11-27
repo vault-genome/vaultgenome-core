@@ -129,6 +129,13 @@ type Config struct {
 	// block: it runs on the request's goroutine. acp-bootstrap hands it
 	// to the genome restorer.
 	OnDelivery func(Delivery)
+	// OnLate, if set, is told of a key assembled here from custodians'
+	// shares for which a share of its sharing came after it was
+	// assembled: a late release (Late), which the key's receipt names
+	// (finding A6-9). It must not block: it runs on the request's
+	// goroutine. acp-bootstrap hands it to the genome restorer, which
+	// signs the receipt again.
+	OnLate func(ids.KeyID)
 
 	// Suites is this destination's cryptographic profile as a policy
 	// (ADR 0029): the KEM suites it generates a handshake key under,
@@ -180,6 +187,7 @@ type Receiver struct {
 	maxPending  int
 	maxAnswered int
 	onDelivery  func(Delivery)
+	onLate      func(ids.KeyID)
 	suites      kms.SuitePolicy
 
 	// localMeasurement is cached at construction; the local TEE's
@@ -307,6 +315,7 @@ func NewReceiver(cfg Config) (*Receiver, error) {
 		maxPending:       cfg.MaxPending,
 		maxAnswered:      cfg.MaxAnswered,
 		onDelivery:       cfg.OnDelivery,
+		onLate:           cfg.OnLate,
 		suites:           suites,
 		localMeasurement: cfg.LocalTEE.Measurement(),
 		pending:          make(map[ids.RequestID]*pendingKey),

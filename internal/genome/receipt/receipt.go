@@ -119,6 +119,16 @@ type Custody struct {
 	// (ADR 0042, decision 8). They gave nothing to the key; the custodian
 	// that signed each is named.
 	Refused []RefusedShare `json:"refused,omitempty"`
+	// Late are the releases that reached the destination for this key
+	// after it was assembled: of the sharing it was assembled from,
+	// checked, and not needed — the latest of each custodian, none of
+	// those whose shares gave the key, in the order of their indices. A
+	// custodian whose share was not needed holds the receipt to its own
+	// release here, by its decision, request and token: that binds the
+	// restore it confirms to its own alarm, by the destination's
+	// signature (finding A6-9). A destination signs its receipt again as
+	// a late release comes.
+	Late []Release `json:"late,omitempty"`
 	// SteppedBack are the generations the destination stepped back from on
 	// its way to this key (ADR 0042, decision 6), the newest first: each a
 	// generation it held whole, newer than the one restored, that so many
@@ -297,7 +307,9 @@ func (r Receipt) Validate() error {
 
 // validate holds a custody section to its form: a sharing by its scheme,
 // threshold and name; as many releases as the threshold, each by another
-// custodian under another token, in the order of their indices; no more
+// custodian under another token, in the order of their indices; the late
+// releases, each of another custodian than those and under another token,
+// in the order of their indices; no more
 // refused shares than a receipt may name; and the generations stepped
 // back from, the newest first, each with its refusals — one to a
 // custodian, in the order of their indices.
@@ -331,6 +343,27 @@ func (c *Custody) validate() []error {
 		}
 		if tokens[rel.TokenID] {
 			errs = append(errs, fmt.Errorf("custody: releases[%d]: token %q is another release's", i, rel.TokenID))
+		}
+		custodians[rel.Custodian], tokens[rel.TokenID] = true, true
+	}
+	gave := map[uint32]bool{}
+	for _, rel := range c.Releases {
+		gave[rel.Index] = true
+	}
+	for i, rel := range c.Late {
+		switch {
+		case rel.Index == 0 || rel.Index > 255:
+			errs = append(errs, fmt.Errorf("custody: late[%d]: index %d: a custodian's index is 1 to 255", i, rel.Index))
+		case i > 0 && rel.Index <= c.Late[i-1].Index:
+			errs = append(errs, fmt.Errorf("custody: late[%d]: index %d after %d: late releases stand in the order of their indices, one to an index", i, rel.Index, c.Late[i-1].Index))
+		case gave[rel.Index] || custodians[rel.Custodian]:
+			errs = append(errs, fmt.Errorf("custody: late[%d]: custodian %d's share gave the key: its release is not late", i, rel.Index))
+		}
+		if rel.Custodian == "" || rel.DecisionID == "" || rel.RequestID == "" || rel.TokenID == "" {
+			errs = append(errs, fmt.Errorf("custody: late[%d]: custodian, decision_id, request_id and token_id required", i))
+		}
+		if tokens[rel.TokenID] {
+			errs = append(errs, fmt.Errorf("custody: late[%d]: token %q is another release's", i, rel.TokenID))
 		}
 		custodians[rel.Custodian], tokens[rel.TokenID] = true, true
 	}

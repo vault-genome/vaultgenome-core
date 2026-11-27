@@ -38,6 +38,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -130,6 +131,14 @@ type Config struct {
 	// signed, and not only as they stood when the key was assembled.
 	// acp-bootstrap hands it the Receiver's.
 	RefusedShares func(kid ids.KeyID) []receipt.RefusedShare
+	// LateReleases, when set, tells which releases of the sharing a key
+	// came of reached this destination after the key was assembled, up to
+	// now: the receipt names them (receipt.Custody.Late), so that a
+	// custodian whose share was not needed holds the restore to its own
+	// release (finding A6-9). A late release that comes after the receipt
+	// is signed has it signed again (LateCame). acp-bootstrap hands it
+	// the Receiver's.
+	LateReleases func(kid ids.KeyID) []receipt.Release
 }
 
 // Placeholders of an after-restore command's arguments, beside
@@ -267,6 +276,9 @@ type Restorer struct {
 	// uploadMu orders bundles received over the API: the check that no
 	// other bundle carries the same key, and the rename that stores one.
 	uploadMu sync.Mutex
+	// resignMu orders the signings of a receipt again (LateCame): one
+	// after another, each from the receipt the one before kept.
+	resignMu sync.Mutex
 	// scanMu orders the readers of BundleDir's index: the restore loop
 	// and whoever asks what is held whole. It is not held while a bundle
 	// is read for its digest.
@@ -382,6 +394,58 @@ func (r *Restorer) clear(kid string) error {
 		return errTree
 	}
 	return errReceipt
+}
+
+// LateCame is told that a release of a key's sharing reached this
+// destination after the key was assembled (crosscloud.Config.OnLate). When
+// the key's receipt is signed already it is signed again, naming the late
+// releases as they stand now and the shares refused for the key up to now,
+// and nothing else of it changed; it is kept, on disk first, in the place
+// of the one before, which names fewer. Before the receipt is signed there
+// is nothing to do: its signing names them (sign). A receipt that cannot be
+// signed again stays as it was, and the next late release tries again.
+func (r *Restorer) LateCame(kid ids.KeyID) {
+	if r.cfg.LateReleases == nil {
+		return
+	}
+	r.resignMu.Lock()
+	defer r.resignMu.Unlock()
+	r.mu.Lock()
+	e := r.entries[string(kid)]
+	var signed *receipt.Signed
+	if e != nil {
+		signed = e.signed
+	}
+	r.mu.Unlock()
+	if signed == nil || signed.Receipt == nil {
+		return
+	}
+	rc, err := receipt.Parse(signed.Receipt)
+	if err != nil || rc.Custody == nil {
+		r.log.Error("a late release came for a key whose receipt is not one of shares", slog.String("key_id", string(kid)))
+		return
+	}
+	c := *rc.Custody
+	c.Late = r.cfg.LateReleases(kid)
+	if r.cfg.RefusedShares != nil {
+		c.Refused = r.cfg.RefusedShares(kid)
+	}
+	rc.Custody = &c
+	again, err := receipt.Sign(rc, r.cfg.TEE)
+	if err == nil {
+		err = receipt.Save(filepath.Join(r.cfg.RestoreDir, string(kid)+receiptSuffix), again)
+	}
+	if err != nil {
+		r.log.Error("the receipt could not be signed again with a late release", slog.String("key_id", string(kid)), slog.String("err", logSafe(err.Error())))
+		return
+	}
+	r.mu.Lock()
+	if e := r.entries[string(kid)]; e != nil {
+		e.signed = &again
+		e.rec.Custody = &c
+	}
+	r.mu.Unlock()
+	r.log.Info("the receipt was signed again: it names a late release", slog.String("key_id", string(kid)), slog.Int("late", len(c.Late)))
 }
 
 // loadReceipts reinstates completed restores from their receipts.
@@ -1047,6 +1111,9 @@ func (r *Restorer) sign(kid string, h bundle.Header, res restore.Result, bundleS
 		if r.cfg.RefusedShares != nil {
 			c.Refused = r.cfg.RefusedShares(ids.KeyID(kid))
 		}
+		if r.cfg.LateReleases != nil {
+			c.Late = r.cfg.LateReleases(ids.KeyID(kid))
+		}
 		custody = &c
 	}
 	signed, err := receipt.Sign(receipt.Receipt{
@@ -1086,6 +1153,12 @@ func (r *Restorer) sign(kid string, h bundle.Header, res restore.Result, bundleS
 	r.mu.Lock()
 	r.entries[kid].signed = &signed
 	r.mu.Unlock()
+	// A late release that came while the receipt was being signed is not in
+	// it, and LateCame found nothing signed to sign again: it is signed
+	// again now.
+	if custody != nil && r.cfg.LateReleases != nil && !slices.Equal(custody.Late, r.cfg.LateReleases(ids.KeyID(kid))) {
+		r.LateCame(ids.KeyID(kid))
+	}
 	if r.cfg.Erase != nil && r.cfg.Erase(ids.KeyID(kid)) {
 		r.log.Info("genome key erased after restore", slog.String("key_id", kid))
 	}

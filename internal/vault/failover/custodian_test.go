@@ -388,7 +388,10 @@ func newQuorum(t *testing.T, gateVals ...float32) *quorum {
 			}
 			return q.pol.Retention()
 		},
-		RefusedShares: func(kid ids.KeyID) []receipt.RefusedShare { return q.taking.Load().Refused(kid) }})
+		RefusedShares: func(kid ids.KeyID) []receipt.RefusedShare { return q.taking.Load().Refused(kid) },
+		// The releases that came after the key was assembled, named in the
+		// receipt as acp-bootstrap wires the standby (finding A6-9).
+		LateReleases: func(kid ids.KeyID) []receipt.Release { return q.taking.Load().Late(kid) }})
 	must(t, err)
 	q.rest, q.holder, q.keystore = rest, &holder{q: q}, keystore
 	q.serve(resolver, &crosscloud.Custody{Threshold: 2, Custodians: indices})
@@ -455,7 +458,7 @@ func (q *quorum) serve(resolver custodianKeys, custody *crosscloud.Custody) {
 	}
 	custody.Words = func() ([]kms.OutboxWord, error) { return q.rest.Words(sentinelPub) }
 	receiver, err := crosscloud.NewReceiver(crosscloud.Config{SourceAuthorityKeys: resolver, LocalTEE: q.standby, Kind: tee.ProviderSimulated,
-		Registrar: q.keystore, Clock: q.clock, OnDelivery: q.rest.Delivered, Custody: custody})
+		Registrar: q.keystore, Clock: q.clock, OnDelivery: q.rest.Delivered, OnLate: q.rest.LateCame, Custody: custody})
 	must(q.t, err)
 	handler, err := crosscloud.NewHTTPHandler(crosscloud.HTTPHandlerConfig{Receiver: receiver, BearerToken: "drill-token", Logger: slog.New(slog.DiscardHandler)})
 	must(q.t, err)
