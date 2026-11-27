@@ -851,11 +851,18 @@ answers, token IDs and public halves only.
   key is put on a custodian by whoever installs it.
 - **A custodian's console on Azure.** On a run that does not pass, `run.sh`
   keeps the serial console of every machine on Compute Engine and what
-  EC2 kept of R2's — with the number of the account taken out: the
-  machine's own agents print it there, and a record names no account
-  (`check.sh` holds every record to that: no AWS account number where a
-  message or an ARN gives one, no IAM unique ID — the account number is
-  read out of those — and no path of an Azure subscription). Azure keeps a console only
+  EC2 kept of R2's — with the number of the account taken out, and the
+  names of whoever runs the kit: the machine's own agents print them
+  there — the guest agent makes a user for each key `gcloud` put in the
+  project's metadata, under this workstation's user —, and a record names
+  no account. A console that names one still is not kept. `check.sh`
+  holds every record to that: no AWS account number where a message or
+  an ARN gives one, no IAM unique ID — the account number is read out of
+  those —, no path of an Azure subscription, and no name of whoever runs
+  the kit, by the names `run.sh` gives it (`VG_RUNNER_NAMES`: this
+  workstation's user, and its user under OS Login). A dry run gives none:
+  its machines are processes of the workstation, under its user, and its
+  record stays there. Azure keeps a console only
   with boot diagnostics, which the run does not set up: R3's trace is its
   own record, if it sent one.
 - **Transport of each machine's own.** The standby's TLS pair, the client

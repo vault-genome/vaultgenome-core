@@ -286,13 +286,32 @@ for i in $SPARES; do ALL+=("$(custodian "$i")"); LEGS="$LEGS custodian-$i"; done
 [ "$MODE" != replace ] || { ALL+=("$STANDBY_C"); LEGS="$LEGS standby-c"; }
 [ "$MODE" != replace-stranger ] || { ALL+=("$STRANGER"); LEGS="$LEGS stranger"; }
 
+# A record names no account of whoever runs the kit: this workstation's
+# user — gcloud puts its keys in the project's metadata under that name,
+# and a machine's guest agent then names it on its console, making the
+# user —, and the account's user under OS Login. RUNNER_NAMES are those;
+# what is kept of a console has them taken out (runner_out), and a console
+# that names one still is not kept (names_the_runner). check.sh holds the
+# whole record to them (VG_RUNNER_NAMES).
+RUNNER_NAMES="$(id -un)"
+OS_LOGIN="$(gcloud compute os-login describe-profile --format='value(posixAccounts[0].username)' 2>/dev/null || true)"
+[ -z "$OS_LOGIN" ] || RUNNER_NAMES="$RUNNER_NAMES $OS_LOGIN"
+runner_out() {
+  python3 -c 'import sys
+t = sys.stdin.read()
+for a in sys.argv[1:]:
+    t = t.replace(a, "(an account of whoever runs the kit)")
+sys.stdout.write(t)' $RUNNER_NAMES
+}
+names_the_runner() { local a; for a in $RUNNER_NAMES; do grep -qiF -- "$a" "$1" && return 0; done; return 1; }
+
 cleanup() {
   set +e
   if [ "$RESULT" != PASS ]; then  # a guest that did not finish: its console is the trace that is left
     for n in "${ALL[@]}"; do
       z="$(zone_of "$n")"; [ -n "$z" ] || continue
-      gcloud compute instances get-serial-port-output "$n" --project "$PROJECT" --zone "$z" > "$EVIDENCE/${n%-"$LOW"}-serial-console.txt" 2>/dev/null
-      [ -s "$EVIDENCE/${n%-"$LOW"}-serial-console.txt" ] || rm -f "$EVIDENCE/${n%-"$LOW"}-serial-console.txt"
+      gcloud compute instances get-serial-port-output "$n" --project "$PROJECT" --zone "$z" 2>/dev/null | runner_out > "$EVIDENCE/${n%-"$LOW"}-serial-console.txt"
+      { [ -s "$EVIDENCE/${n%-"$LOW"}-serial-console.txt" ] && ! names_the_runner "$EVIDENCE/${n%-"$LOW"}-serial-console.txt"; } || rm -f "$EVIDENCE/${n%-"$LOW"}-serial-console.txt"
     done
     [ "$LAYOUT" != three-clouds ] || afar_trace
     # And what a machine had sent of its record when the run ended.
@@ -548,7 +567,7 @@ if [ "$LAYOUT" = three-clouds ]; then
     { echo "custodian-1=$(custodian 1) cloud=gcp zone=$(zone_of "$(custodian 1)") machine=$MACHINE_R ip=$(ip_of "$(custodian 1)")"
       afar_machines
       echo "bucket=gs://$BUCKET location=$BUCKET_REGION (deleted with the run)"; } > "$EVIDENCE/machines.txt"
-    if bash "$HERE/check.sh" "$EVIDENCE" 2>&1 | tee -a "$RUNLOG"; then RESULT=PASS; fi
+    if VG_RUNNER_NAMES="$RUNNER_NAMES" bash "$HERE/check.sh" "$EVIDENCE" 2>&1 | tee -a "$RUNLOG"; then RESULT=PASS; fi
     log "== evidence: ${EVIDENCE#"$ROOT"/}"
     if [ "$RESULT" = PASS ]; then log "RESULT: PASS"; exit 0; else log "RESULT: FAIL"; exit 1; fi
   fi
@@ -952,7 +971,7 @@ for n in "$STANDBY" $(for i in $LEFT $SPARES; do custodian "$i"; done) "$STANDBY
 done
 [ "$LAYOUT" != three-clouds ] || afar_records
 # The checks are a script of their own: a record can be held to them again.
-if bash "$HERE/check.sh" "$EVIDENCE" 2>&1 | tee -a "$RUNLOG"; then RESULT=PASS; fi
+if VG_RUNNER_NAMES="$RUNNER_NAMES" bash "$HERE/check.sh" "$EVIDENCE" 2>&1 | tee -a "$RUNLOG"; then RESULT=PASS; fi
 
 log "== evidence: ${EVIDENCE#"$ROOT"/}"
 if [ "$RESULT" = PASS ]; then log "RESULT: PASS"; else log "RESULT: FAIL"; exit 1; fi

@@ -212,8 +212,8 @@ afar_trace() {
     *) return 0 ;;
   esac
   aws ec2 get-console-output --region "$AWS_REGION" --instance-id "$AWS_ID" --latest --query Output --output text 2>/dev/null \
-    | sed "s/$account/(the account's number)/g" > "$out" || true
-  [ -s "$out" ] || rm -f "$out"
+    | sed "s/$account/(the account's number)/g" | runner_out > "$out" || true
+  { [ -s "$out" ] && ! names_the_runner "$out"; } || rm -f "$out"
 }
 
 # afar_destroy <custodian index>: that custodian's machine outside Compute

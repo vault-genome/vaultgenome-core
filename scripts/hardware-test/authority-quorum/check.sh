@@ -239,6 +239,24 @@ names_an_account() {
   grep -rIlE '[Aa]ccount[^0-9]{0,24}[0-9]{12}([^0-9]|$)|arn:aws[a-z-]*:[a-z0-9-]*:[a-z0-9-]*:[0-9]{12}:|(^|[^A-Za-z0-9])(ABIA|ACCA|AGPA|AIDA|AIPA|AKIA|ANPA|ANVA|APKA|AROA|ASCA|ASIA)[A-Z0-9]{16,}([^A-Za-z0-9]|$)|/subscriptions/[0-9a-f]{8}-[0-9a-f]{4}-' "$EVIDENCE" 2>/dev/null \
     | sed "s|^$EVIDENCE/||" | head -3 | tr '\n' ' '
 }
+# runner_named: nor does a file of the record name an account of whoever
+# runs the kit, by the names run.sh gives the check (VG_RUNNER_NAMES):
+# this workstation's user — under whom gcloud puts keys in the project's
+# metadata, and whom a machine's guest agent then names on its console —
+# and its user under OS Login. A record held to the check with no names
+# given, as a dry run's, is not held to them, and the check says so: a dry
+# run's machines are processes of this workstation, under its user, and its
+# record stays on it. The verdict names files, never a name.
+runner_named() {
+  local a by=""
+  if [ -z "${VG_RUNNER_NAMES:-}" ]; then
+    log "   (no names of whoever runs the kit were given: the record is not held to them here; run.sh gives them)"
+    return 0
+  fi
+  for a in $VG_RUNNER_NAMES; do by="$by $(grep -rlIiF -- "$a" "$EVIDENCE" 2>/dev/null | sed "s|^$EVIDENCE/||" | head -3 | tr '\n' ' ')"; done
+  by="$(printf '%s' "$by" | tr -s ' ' | sed 's/^ //; s/ $//')"
+  [ -z "$by" ] && ok "no file of the record names an account of whoever runs the kit" || bad "a file of the record names an account of whoever runs the kit: $by"
+}
 
 if [ "$MODE" = preflight ]; then
   PM="$EVIDENCE/postman"
@@ -250,6 +268,7 @@ if [ "$MODE" = preflight ]; then
   [ "$LAYOUT" = three-clouds ] && ok "the record is of the layout of three clouds" || bad "a preflight is of the layout of three clouds; this record says $LAYOUT"
   NAMED="$(names_an_account)"
   [ -z "$NAMED" ] && ok "no file of the record names a cloud account" || bad "a file of the record names a cloud account: ${NAMED% }"
+  runner_named
   [ "$(leg postman)" = DONE ] && ok "the postman finished, and sent its record" || bad "the postman did not finish ($(leg postman))"
   for i in 1 2 3; do
     # The family the chip said it is of, where a chip said so: on a workstation none does.
@@ -353,6 +372,7 @@ admitted "$B" "$KIND" || NOT="$NOT, the standby"
 [ -z "$NOT" ] && ok "each machine of the policy — the primary, custodians 1, 2, 3$(for i in $SPARES; do printf ', machine %s of the reserve' "$i"; done) and the standby — held its own chip to the verifier of the release before anything was asked of it, and was admitted" || bad "by its own account not admitted by the verifier of the release: ${NOT#, }"
 NAMED="$(names_an_account)"
 [ -z "$NAMED" ] && ok "no file of the record names a cloud account" || bad "a file of the record names a cloud account: ${NAMED% }"
+runner_named
 holds "$O/failover.json" 'd["schema"] == "vault-genome/failover-policy/v4" and d["custody"]["threshold"] == 2 and len(d["custody"]["custodians"]) == 3 and d["triggers"]["compromise_report"] is '"$REPORTS"' and bool(d["primary"]["kind"]) and ("sentinel" in d["standby"]) is '"$GOES" \
   && grep -q "any 2 of 3 custodians" "$O/failover-verify.txt" 2>/dev/null && grep -q ": stands" "$O/failover-verify.txt" 2>/dev/null \
   && ok "the policy of the operator is v4: three custodians, a threshold of two, the chip of the primary pinned; it stands" || bad "the policy is not three custodians at a threshold of two"
