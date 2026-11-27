@@ -43,8 +43,8 @@ given release can still open.
   stays give the key to C, on par, and C restores it, EXACT. `check.sh`
   holds the record to each of these, part one's checks to the log before
   the re-dealing and under the first policy, and reads the times off the
-  record. On a workstation so far (`dry-run.sh replace`, in one cloud and
-  in three); `run.sh` boots no machine of the reserve yet.
+  record. On a workstation (`dry-run.sh replace`, in one cloud and in
+  three) and, by `run.sh`, on servers (below).
 
 - **What part two refuses: one custodian alone brings no machine in and
   gives no key** (`scripts/hardware-test/authority-quorum`, mode
@@ -57,7 +57,8 @@ given release can still open.
   decided lost — held lost by it and none of the others, under a
   threshold of two —, and opens no replacement; the machine of the
   reserve has nothing of a re-dealing. `check.sh` holds the record to
-  each of these. On a workstation so far (`dry-run.sh replace-alone`).
+  each of these. On a workstation (`dry-run.sh replace-alone`) and on
+  servers (`run.sh <project> replace-alone`).
 
 - **What part two refuses: a machine no policy names is not heard**
   (`scripts/hardware-test/authority-quorum`, mode `replace-stranger`;
@@ -73,7 +74,19 @@ given release can still open.
   re-dealing; each says the reserve's agreement has not come. Then the
   path leads to the reserve, and the replacement brings it in as in
   `replace`. `check.sh` holds the record to each of these. On a
-  workstation so far (`dry-run.sh replace-stranger`).
+  workstation (`dry-run.sh replace-stranger`) and on servers (`run.sh
+  <project> replace-stranger`).
+
+- **Part two on servers** (`scripts/hardware-test/authority-quorum/run.sh`).
+  `run.sh` runs `replace`, `replace-alone` and `replace-stranger`: the
+  machine of the reserve, R4, booted with the custodians in a region where
+  no custodian stands; the next standby, C, or machine X booted once the
+  primary is deleted — six machines at once at the most; the second loss
+  of B and a custodian, each seen dead in its cloud's API and deleted, on
+  the record. In three clouds (`replace`) R4 is on Compute Engine, asked
+  from outside as custodian 1 is, and the rules of the other two clouds
+  take its address. The two refusals run in the rehearsal's layout: what
+  they show is what the program refuses.
 
 - **Ten losses in a row on the release binaries** (ADR 0042, step 12;
   `test/integration`). The primary and a custodian are lost at once ten

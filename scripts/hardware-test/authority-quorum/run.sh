@@ -18,6 +18,17 @@
 #                                   (go-on.sh): its own sentinel deals what
 #                                   training makes there to the custodians.
 #
+# Part two of the kit (ADR 0042, decision 8) has three more:
+#
+#   R4  RESERVE     (custodian.sh)  the policy's machine of the reserve, in a
+#                                   region no custodian stands in; R2 and R3
+#                                   bring it into R1's place once they hold
+#                                   R1 lost, with no person.
+#   C   NEXT STANDBY (standby.sh)   replace: the standby of the operator's
+#                                   next policy, booted once A is deleted.
+#   X   STRANGER    (stranger.sh)   replace-stranger: a machine no policy
+#                                   names, booted once A is deleted.
+#
 # The operator — the key that signs the policy and the stop list — is here,
 # where this script runs, and on none of the five (operator.sh).
 #
@@ -43,7 +54,8 @@
 #   7. deletes the machines, the rule and the bucket — always, also on
 #      failure.
 #
-# Usage: run.sh <project> [quorum|alone|behind|quarantine|restart|rearmed|word|follows] [one-cloud|three-clouds]
+# Usage: run.sh <project> [quorum|alone|behind|quarantine|restart|rearmed|word|follows|replace] [one-cloud|three-clouds]
+#        run.sh <project> [replace-alone|replace-stranger]
 #        run.sh <project> preflight three-clouds
 #   quorum  the acceptance: A and R1 are lost, and B goes on by itself
 #   alone   A and R1 are lost, and R2 is away: R3 alone gives no key, its
@@ -86,6 +98,26 @@
 #           R2 and R3 refuse nothing and come again; once the word is
 #           carried they read it, and generation 2 comes back, with no
 #           step back
+#   replace part two: the acceptance under a policy that names a reserve
+#           of one machine, R4. Once R2 and R3 hold R1 lost, the
+#           replacement they open by themselves brings R4 into place 1:
+#           the shares dealt anew, no key assembled anywhere, B's sentinel
+#           dealing to the new set. Then the operator's next policy — B its
+#           primary, C its standby, the set in force its custodians —, B
+#           and R2 lost at once, and R3 and R4 give the key to C, EXACT
+#   replace-alone  what part two refuses: A, R1 and R3 are lost at once.
+#           R2 alone releases its share, which is no key; its decision runs
+#           out its life (five minutes here) and it decides again; it holds
+#           R1 and R3 lost, finds neither decided lost, and opens no
+#           replacement; R4 has nothing of a re-dealing. The rehearsal's
+#           layout alone
+#   replace-stranger  what part two refuses: machine X, with keys and a
+#           chip of its own, no policy naming it, stands where the policy
+#           says R4 answers — the run's path on R4 leads there to it —
+#           while R2 and R3 open the replacement: each refuses what it
+#           answers, saying why, and gives it nothing; then the path leads
+#           to R4, and the replacement brings it in. The rehearsal's layout
+#           alone
 # The layout, the third word:
 #   one-cloud     the five machines on Compute Engine, in four regions of
 #                 one project: the rehearsal
@@ -117,22 +149,45 @@
 # In three clouds R2 and R3 stand where clouds.sh says (VG_AWS_REGION,
 # VG_AZURE_LOCATION; us-east-2 and westeurope), and the postman in
 # VG_ZONES_P (europe-west3).
+#   VG_ZONES_R4  R4         us-east4, then us-central1; in three clouds
+#                           europe-west3 — a region no custodian stands in
+#   VG_ZONES_C   C          us-east1, then europe-west4 (A's, freed by the loss)
+#   VG_ZONES_X   X          europe-west4
 # Cost: two n2d-standard-8 and three n2d-standard-2 SEV-SNP VMs for about
 # an hour, 22 vCPUs in all and at most 10 N2D vCPUs in a region; in three
 # clouds one n2d-standard-2, one m6a.large, one Standard_DC4as_v5 and one
-# e2-small in place of the three (see README.md).
+# e2-small in place of the three (see README.md). Part two adds R4, an
+# n2d-standard-2, and, once A and R1 are deleted, C (n2d-standard-8) or X
+# (n2d-standard-2): six machines at once at the most, 24 vCPUs.
 set -euo pipefail
 
-PROJECT="${1:?usage: run.sh <project> [quorum|alone|behind|quarantine|restart|rearmed|word|follows|preflight] [one-cloud|three-clouds]}"
+PROJECT="${1:?usage: run.sh <project> [quorum|alone|behind|quarantine|restart|rearmed|word|follows|replace|replace-alone|replace-stranger|preflight] [one-cloud|three-clouds]}"
 MODE="${2:-quorum}"
-case "$MODE" in quorum|alone|behind|quarantine|restart|rearmed|word|follows|preflight) ;; *) echo "mode must be quorum, alone, behind, quarantine, restart, rearmed, word, follows or preflight; got $MODE"; exit 2 ;; esac
+case "$MODE" in quorum|alone|behind|quarantine|restart|rearmed|word|follows|replace|replace-alone|replace-stranger|preflight) ;; *) echo "mode must be quorum, alone, behind, quarantine, restart, rearmed, word, follows, replace, replace-alone, replace-stranger or preflight; got $MODE"; exit 2 ;; esac
 LAYOUT="${3:-one-cloud}"
 case "$LAYOUT" in one-cloud|three-clouds) ;; *) echo "the layout is one-cloud or three-clouds; got $LAYOUT"; exit 2 ;; esac
+# What part two refuses is the program's to show, and it runs where the
+# rehearsal does: three clouds are the acceptance's to show (replace).
+case "$MODE" in replace-alone|replace-stranger) [ "$LAYOUT" = one-cloud ] || { echo "$MODE runs in the rehearsal's layout: what it shows is what the program refuses; three clouds are replace's to show"; exit 2; } ;; esac
 [ "$MODE" != preflight ] || [ "$LAYOUT" = three-clouds ] || { echo "the preflight is of the layout of three clouds: run.sh <project> preflight three-clouds"; exit 2; }
 ZONES_A="${VG_ZONES_A:-europe-west4-a,europe-west4-b,europe-west4-c}"
 ZONES_B="${VG_ZONES_B:-us-central1-c,us-central1-a,us-central1-b,us-central1-f}"
 ZONES_R2="${VG_ZONES_R2:-europe-west3-a,europe-west3-b,europe-west3-c}"
 ZONES_R3="${VG_ZONES_R3:-asia-southeast1-a,asia-southeast1-b,asia-southeast1-c}"
+# Part two's machines. Google offers SEV-SNP in fewer regions than part two
+# has machines: each list tries a region of its own first, and ends with
+# one that keeps the policy's rule. The machine of the reserve never stands
+# where a custodian does — the policy counts the places of custodians and
+# reserve, and a standby's place is no custodian's: B's region is last for
+# it. C may stand in A's, freed by the loss. Where each stood is on the
+# record (machines.txt).
+if [ "$LAYOUT" = three-clouds ]; then
+  ZONES_R4="${VG_ZONES_R4:-europe-west3-a,europe-west3-b,europe-west3-c}"
+else
+  ZONES_R4="${VG_ZONES_R4:-us-east4-a,us-east4-b,us-east4-c,us-central1-a,us-central1-b,us-central1-f}"
+fi
+ZONES_C="${VG_ZONES_C:-us-east1-b,us-east1-c,us-east1-d,europe-west4-a,europe-west4-b,europe-west4-c}"
+ZONES_X="${VG_ZONES_X:-europe-west4-a,europe-west4-b,europe-west4-c}"
 MACHINE=n2d-standard-8
 MACHINE_R=n2d-standard-2
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -147,6 +202,7 @@ TC="$ROOT/scripts/hardware-test/training-continuity"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 LOW="$(echo "$STAMP" | tr '[:upper:]' '[:lower:]')"
 PRIMARY="vg-aq-primary-$LOW"; STANDBY="vg-aq-standby-$LOW"
+STANDBY_C="vg-aq-standby-c-$LOW"; STRANGER="vg-aq-stranger-$LOW"
 BUCKET="$PROJECT-vg-aq-$LOW"; RULE="vg-aq-$LOW"; TAG="vg-aq-$LOW"
 custodian() { echo "vg-aq-custodian-$1-$LOW"; }
 BUILD="$(mktemp -d)"; OP="$BUILD/operator"; mkdir -p "$OP/in"
@@ -167,11 +223,20 @@ LOST_WITH=1; LEFT="2 3"
 KEYLESS=2
 MENDED=3
 [ "$MODE" != follows ] || { LOST_WITH=""; LEFT="1 2 3"; }
+# In the run under a reserve with one custodian left the primary and
+# custodians 1 and 3 are lost at once, and custodian 2 — ALONE, as lib.sh
+# has it — is left alone.
+ALONE=2
+[ "$MODE" != replace-alone ] || { LOST_WITH="1 3"; LEFT="$ALONE"; }
+# The machine of the reserve (lib.sh, SPARE), under a policy that names one.
+SPARE=4; SPARES=""; case "$MODE" in replace|replace-alone|replace-stranger) SPARES="$SPARE" ;; esac
 # How long a custodian's decision is open: the policy's own fifteen minutes,
-# and in the run with one custodian alone five, so that one is seen to run
-# out — long enough for the second custodian to come back, see the silence
-# and release while the first one's share is at the standby.
-LIFE=""; [ "$MODE" != alone ] || LIFE=5m
+# and in the runs with one custodian alone five, so that one is seen to run
+# out — in the first long enough for the second custodian to come back, see
+# the silence and release while the first one's share is at the standby; in
+# the run under a reserve, with the question whether the others hold the
+# two lost asked between its decisions.
+LIFE=""; case "$MODE" in alone|replace-alone) LIFE=5m ;; esac
 # The run of the quarantine: the policy distrusts what was sealed this
 # long before the trigger. Generation 1 has to be older than that when the
 # primary is lost, and generation 2 younger, and the run sees to both: the
@@ -215,6 +280,11 @@ if [ "$LAYOUT" = three-clouds ]; then
   # In the preflight the custodians and the postman are all that stands.
   if [ "$MODE" = preflight ]; then ALL=("$(custodian 1)" "$POSTMAN"); LEGS="custodian-1 custodian-2 custodian-3 postman"; fi
 fi
+# Part two's machines, on Compute Engine in either layout: the machine of
+# the reserve, and the one booted once A is deleted — C, or X.
+for i in $SPARES; do ALL+=("$(custodian "$i")"); LEGS="$LEGS custodian-$i"; done
+[ "$MODE" != replace ] || { ALL+=("$STANDBY_C"); LEGS="$LEGS standby-c"; }
+[ "$MODE" != replace-stranger ] || { ALL+=("$STRANGER"); LEGS="$LEGS stranger"; }
 
 cleanup() {
   set +e
@@ -337,7 +407,12 @@ log "== 0. build (linux/amd64, and this machine's acpctl and keygen for the oper
   for b in sagvd acp-compute acp-bootstrap acpctl; do
     CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$BUILD/$b" "./cmd/$b"; done
   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$BUILD/keygen" ./cmd/acp-keygen
-  mkdir -p "$BUILD/host" && go build -trimpath -o "$BUILD/host/acpctl" ./cmd/acpctl && go build -trimpath -o "$BUILD/host/keygen" ./cmd/acp-keygen )
+  mkdir -p "$BUILD/host" && go build -trimpath -o "$BUILD/host/acpctl" ./cmd/acpctl && go build -trimpath -o "$BUILD/host/keygen" ./cmd/acp-keygen
+  # And machine X's program, in the run of a machine no policy names.
+  if [ "$MODE" = replace-stranger ]; then
+    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$BUILD/stranger" ./scripts/hardware-test/authority-quorum/stranger
+  fi )
+X_BIN=(); [ ! -f "$BUILD/stranger" ] || X_BIN=(stranger)
 cp "$CHAIN" "$BUILD/amd-milan-cert_chain.pem"
 CHAINS=(amd-milan-cert_chain.pem)
 if [ "$LAYOUT" = three-clouds ]; then
@@ -352,8 +427,8 @@ if [ "$LAYOUT" = three-clouds ]; then
   CHAINS+=(amd-milan-vlek-cert_chain.pem amd-genoa-cert_chain.pem amd-turin-cert_chain.pem)
 fi
 COPYFILE_DISABLE=1 tar --no-xattrs -czf "$BUILD/worker.tgz" -C "$ROOT/workers/genome" --exclude __pycache__ --exclude .pytest_cache vg_genome requirements.txt requirements-ci.lock requirements-cuda.lock requirements-torch-cpu.lock requirements-torch-cu126.lock examples
-( cd "$BUILD" && shasum -a 256 sagvd acp-compute acp-bootstrap acpctl keygen worker.tgz "${CHAINS[@]}" ) > "$EVIDENCE/binaries.sha256"
-( cd "$HERE" && shasum -a 256 run.sh clouds.sh check.sh lib.sh operator.sh primary.sh custodian.sh standby.sh go-on.sh postman.sh postbox.sh ../training-continuity/recipe.sh ../gcp-failover/common.sh ) > "$EVIDENCE/kit.sha256"
+( cd "$BUILD" && shasum -a 256 sagvd acp-compute acp-bootstrap acpctl keygen ${X_BIN[@]+"${X_BIN[@]}"} worker.tgz "${CHAINS[@]}" ) > "$EVIDENCE/binaries.sha256"
+( cd "$HERE" && shasum -a 256 run.sh clouds.sh check.sh lib.sh operator.sh primary.sh custodian.sh standby.sh go-on.sh postman.sh postbox.sh path.py relay.py stranger.sh ../training-continuity/recipe.sh ../gcp-failover/common.sh ) > "$EVIDENCE/kit.sha256"
 git -C "$ROOT" rev-parse HEAD > "$EVIDENCE/code-rev.txt"
 git -C "$ROOT" status --porcelain -- workers/genome cmd internal go.mod go.sum scripts/hardware-test/authority-quorum scripts/hardware-test/training-continuity/recipe.sh scripts/hardware-test/gcp-failover/common.sh \
   ':(exclude)scripts/hardware-test/authority-quorum/evidence' > "$EVIDENCE/code-dirty.txt"
@@ -376,10 +451,12 @@ boot() {
   [ "$tee" != gcp-sev-snp-vtpm ] || vtpm=(--shielded-vtpm --shielded-integrity-monitoring)
   # With custodians in other clouds the standby is reached from outside the
   # run's network: a tag of its own, for that one rule (clouds.sh).
-  if [ "$LAYOUT" = three-clouds ] && [ "$name" = "$STANDBY" ]; then tags="$TAG,$TAG-b"; fi
+  # C, the standby of the next policy, is reached as B is.
+  if [ "$LAYOUT" = three-clouds ] && { [ "$name" = "$STANDBY" ] || [ "$name" = "$STANDBY_C" ]; }; then tags="$TAG,$TAG-b"; fi
   # And the custodian on Compute Engine is asked by the two custodians in
-  # the other clouds, as it asks them: a tag of its own for that rule.
-  if [ "$LAYOUT" = three-clouds ] && [ "$name" = "$(custodian 1)" ]; then tags="$TAG,$TAG-r"; fi
+  # the other clouds, as it asks them: a tag of its own for that rule. So is
+  # the machine of the reserve, once it is a custodian.
+  if [ "$LAYOUT" = three-clouds ] && { [ "$name" = "$(custodian 1)" ] || [ "$name" = "$(custodian 4)" ]; }; then tags="$TAG,$TAG-r"; fi
   for round in $(seq 1 10); do
     again=0
     for z in "$@"; do
@@ -387,8 +464,8 @@ boot() {
           --machine-type "$type" --min-cpu-platform "AMD Milan" \
           --confidential-compute-type SEV_SNP --maintenance-policy TERMINATE \
           --image-family ubuntu-2404-lts-amd64 --image-project ubuntu-os-cloud --boot-disk-size 40GB \
-          --tags "$tags" --scopes storage-rw --metadata "vg-bucket=$BUCKET,vg-mode=$MODE,vg-index=$index,vg-tee=$tee,vg-layout=$LAYOUT" \
-          --metadata-from-file "vg-common=$FAILOVER/common.sh,vg-recipe=$TC/recipe.sh,vg-lib=$HERE/lib.sh,vg-go-on=$HERE/go-on.sh,vg-path=$HERE/path.py,startup-script=$script" \
+          --tags "$tags" --scopes storage-rw --metadata "vg-bucket=$BUCKET,vg-mode=$MODE,vg-index=$index,vg-tee=$tee,vg-layout=$LAYOUT,vg-role=${BOOT_ROLE:-first}" \
+          --metadata-from-file "vg-common=$FAILOVER/common.sh,vg-recipe=$TC/recipe.sh,vg-lib=$HERE/lib.sh,vg-go-on=$HERE/go-on.sh,vg-path=$HERE/path.py,vg-relay=$HERE/relay.py,startup-script=$script" \
           ${vtpm[@]+"${vtpm[@]}"} >/dev/null 2>"$BUILD/boot.err"; then
         echo "$z" > "$BUILD/zone.$name"; log "   $name in $z (round $round)"; return 0
       fi
@@ -417,6 +494,7 @@ FIRST_ZONE_A="${ZONES_A%%,*}"; BUCKET_REGION="${FIRST_ZONE_A%-*}"
 gcloud storage buckets create "gs://$BUCKET" --project "$PROJECT" --location "$BUCKET_REGION" --uniform-bucket-level-access >/dev/null
 gcloud storage cp "$BUILD/sagvd" "$BUILD/acp-compute" "$BUILD/acp-bootstrap" "$BUILD/acpctl" "$BUILD/keygen" \
   "${CHAINS[@]/#/$BUILD/}" "$BUILD/worker.tgz" "gs://$BUCKET/in/" --project "$PROJECT" >/dev/null
+[ ! -f "$BUILD/stranger" ] || put "$BUILD/stranger" in/stranger
 for f in operator.pem stop.json; do put "$OP/$f" "handoff/operator/$f"; done
 for f in server.crt server.key ca.crt xcc_token client.crt client.key; do put "$OP/transport/$f" "handoff/operator/transport/$f"; done
 echo "$LOST_WITH" > "$BUILD/lost-with"; put "$BUILD/lost-with" handoff/lost-with-the-primary
@@ -439,13 +517,17 @@ if [ "$LAYOUT" = three-clouds ]; then
   log "   and custodian 1 on Compute Engine (SEV-SNP), where the primary will be, on the family with a vTPM"
   # shellcheck disable=SC2086  # the zone list is split into words on purpose
   boot "$(custodian 1)" "$MACHINE_R" "$HERE/custodian.sh" 1 gcp-sev-snp-vtpm ${ZONES_A//,/ }
+  # And the machine of the reserve, on Compute Engine in a region where no
+  # custodian stands (part two).
+  # shellcheck disable=SC2086  # the zone list is split into words on purpose
+  for i in $SPARES; do boot "$(custodian "$i")" "$MACHINE_R" "$HERE/custodian.sh" "$i" gcp-sev-snp ${ZONES_R4//,/ }; done
   wait_obj progress/postman-carries 25 "the postman to reach the two custodians and start custodian.sh on each"
   # The hosts are the clouds' choice. Nothing else is booted until the
   # release's verifier has admitted the chip of each custodian: one it
   # refuses ends the run here, with its reason, while three small machines
   # and the postman stand and no large one.
   log "   each custodian holds its chip to the verifier of the release (up to 15 min)"
-  for i in 1 2 3; do
+  for i in 1 2 3 $SPARES; do
     wait_obj "progress/custodian-$i-admitted" 15 "the chip of custodian $i to be admitted by the verifier of the release"
     # What the custodian said of it, on this record as well: a run that
     # ends here on another custodian's host has this one's word all the same.
@@ -480,6 +562,7 @@ if [ "$LAYOUT" = three-clouds ]; then
   { echo "primary=$PRIMARY zone=$(zone_of "$PRIMARY") machine=$MACHINE ip=$(ip_of "$PRIMARY") external=$(ext_ip "$PRIMARY")"
     echo "standby=$STANDBY zone=$(zone_of "$STANDBY") machine=$MACHINE ip=$(ip_of "$STANDBY") external=$(ext_ip "$STANDBY")"
     echo "custodian-1=$(custodian 1) cloud=gcp zone=$(zone_of "$(custodian 1)") machine=$MACHINE_R ip=$(ip_of "$(custodian 1)") external=$(ext_ip "$(custodian 1)")"
+    for i in $SPARES; do echo "custodian-$i=$(custodian "$i") cloud=gcp zone=$(zone_of "$(custodian "$i")") machine=$MACHINE_R ip=$(ip_of "$(custodian "$i")") external=$(ext_ip "$(custodian "$i")") (the reserve)"; done
     afar_machines
     echo "bucket=gs://$BUCKET location=$BUCKET_REGION (deleted with the run)"
     echo "firewall=$RULE tcp:8443,tcp:8444 among the machines tagged $TAG (deleted with the run)"
@@ -492,12 +575,13 @@ else
   boot "$(custodian 1)" "$MACHINE_R" "$HERE/custodian.sh" 1 gcp-sev-snp ${ZONES_A//,/ }
   boot "$(custodian 2)" "$MACHINE_R" "$HERE/custodian.sh" 2 gcp-sev-snp ${ZONES_R2//,/ }
   boot "$(custodian 3)" "$MACHINE_R" "$HERE/custodian.sh" 3 gcp-sev-snp ${ZONES_R3//,/ }
+  for i in $SPARES; do boot "$(custodian "$i")" "$MACHINE_R" "$HERE/custodian.sh" "$i" gcp-sev-snp ${ZONES_R4//,/ }; done
   boot "$STANDBY" "$MACHINE" "$HERE/standby.sh" "" gcp-sev-snp ${ZONES_B//,/ }
   boot "$PRIMARY" "$MACHINE" "$HERE/primary.sh" "" gcp-sev-snp ${ZONES_A//,/ }
   }
   { echo "primary=$PRIMARY zone=$(zone_of "$PRIMARY") machine=$MACHINE ip=$(ip_of "$PRIMARY")"
     echo "standby=$STANDBY zone=$(zone_of "$STANDBY") machine=$MACHINE ip=$(ip_of "$STANDBY")"
-    for i in 1 2 3; do echo "custodian-$i=$(custodian "$i") zone=$(zone_of "$(custodian "$i")") machine=$MACHINE_R ip=$(ip_of "$(custodian "$i")")"; done
+    for i in 1 2 3 $SPARES; do echo "custodian-$i=$(custodian "$i") zone=$(zone_of "$(custodian "$i")") machine=$MACHINE_R ip=$(ip_of "$(custodian "$i")")"; done
     echo "bucket=gs://$BUCKET location=$BUCKET_REGION (deleted with the run)"
     echo "firewall=$RULE tcp:8443,tcp:8444 among the machines tagged $TAG (deleted with the run)"; } > "$EVIDENCE/machines.txt"
 fi
@@ -512,6 +596,7 @@ place_of() {
       1) z="$(zone_of "$(custodian 1)")"; echo "gcp:${z%-*}" ;;
       2) echo "aws:$AWS_REGION" ;;
       3) echo "azure:$AZ_LOCATION" ;;
+      *) z="$(zone_of "$(custodian "$1")")"; echo "gcp:${z%-*}" ;;
     esac
   else
     z="$(zone_of "$(custodian "$1")")"; echo "${z%-*}"
@@ -523,11 +608,19 @@ for i in 1 2 3; do
   for f in identity.json endpoint word.crt product; do fetch "handoff/custodian-$i/$f" "$OP/in/custodian-$i/$f"; done
   place_of "$i" > "$OP/in/custodian-$i/place"
 done
+for i in $SPARES; do
+  # The machine of the reserve: named in the policy as a custodian is, in
+  # its own place, and taken in the place of a custodian that is lost.
+  wait_obj "handoff/custodian-$i/endpoint" 40 "machine $i's identity"
+  mkdir -p "$OP/in/reserve-1"
+  for f in identity.json endpoint word.crt product; do fetch "handoff/custodian-$i/$f" "$OP/in/reserve-1/$f"; done
+  place_of "$i" > "$OP/in/reserve-1/place"
+done
 wait_obj handoff/standby/destination.json 40 "the standby's identity"
 wait_obj handoff/primary/sentinel-identity.json 40 "the primary's sentinel"
 mkdir -p "$OP/in/standby" "$OP/in/primary"
 fetch handoff/standby/destination.json "$OP/in/standby/destination.json"
-if [ "$MODE" = quorum ] || [ "$MODE" = follows ]; then
+if [ "$MODE" = quorum ] || [ "$MODE" = follows ] || [ "$MODE" = replace ] || [ "$MODE" = replace-stranger ]; then
   # The standby's own sentinel, which the policy names: it goes on by itself.
   wait_obj handoff/standby/sentinel-identity.json 5 "the standby's own sentinel"
   fetch handoff/standby/sentinel.pem "$OP/in/standby/sentinel.pem"; fetch handoff/standby/sentinel-identity.json "$OP/in/standby/sentinel-identity.json"
@@ -552,6 +645,7 @@ for i in 1 2 3; do wait_obj "progress/custodian-$i-answers" 20 "custodian $i to 
 # sealed, and nobody is lost, before all three have said so.
 for i in 1 2 3; do wait_obj "progress/custodian-$i-hears" 10 "custodian $i to hear the two other custodians"; done
 log "   the three custodians hear each other: each has had, of each of the two others, an answer under that custodian's key and its chip"
+for i in $SPARES; do wait_obj "progress/custodian-$i-armed" 20 "machine $i to be armed as the policy's reserve"; log "   machine $i is armed as the policy's reserve"; done
 say handoff/proceed-0 go
 wait_obj progress/primary-generation-0 40 "generation 0 sealed and held"
 say handoff/proceed-1 go
@@ -643,15 +737,11 @@ if [ "$MODE" = rearmed ]; then
   for i in $LEFT; do wait_obj "progress/custodian-$i-started-again" 5 "custodian $i to be killed and started again"; done
 fi
 for i in $LOST_WITH; do wait_obj "out/custodian-$i/LOST" 10 "custodian $i's record"; done
-{
-  for _ in $(seq 1 30); do fetch handoff/lost "$BUILD/lost-at.txt" && break; sleep 2; done
-  if [ "$SENTINEL_ONLY" = yes ]; then
-    echo "the primary's sentinel was taken down at (the primary's clock)=$(cat "$BUILD/lost-at.txt" 2>/dev/null); the primary's power did not go: the machine is deleted now that its record is in"
-  else
-    echo "the power went at (the primary's clock, written just before sysrq o)=$(cat "$BUILD/lost-at.txt" 2>/dev/null)"
-  fi
-  # shellcheck disable=SC2046  # the names are split into words on purpose
-  for n in "$PRIMARY" $(for i in $LOST_WITH; do custodian "$i"; done); do
+# destroy <machine>...: each machine seen dead in Google's API — a primary
+# whose sentinel alone was taken down, running — and deleted, on the record.
+destroy() {
+  local n z ST
+  for n in "$@"; do
     z="$(zone_of "$n")"
     echo "machine=$n zone=$z project=$PROJECT"
     for _ in $(seq 1 60); do
@@ -669,10 +759,36 @@ for i in $LOST_WITH; do wait_obj "out/custodian-$i/LOST" 10 "custodian $i's reco
     gcloud compute instances delete "$n" --project "$PROJECT" --zone "$z" --quiet 2>&1 | sed 's/^/  /'
     echo "$(now) after delete: $(gcloud compute instances describe "$n" --project "$PROJECT" --zone "$z" --format='value(status)' 2>&1 | tr '\n' ' ')"
   done
+}
+{
+  for _ in $(seq 1 30); do fetch handoff/lost "$BUILD/lost-at.txt" && break; sleep 2; done
+  if [ "$SENTINEL_ONLY" = yes ]; then
+    echo "the primary's sentinel was taken down at (the primary's clock)=$(cat "$BUILD/lost-at.txt" 2>/dev/null); the primary's power did not go: the machine is deleted now that its record is in"
+  else
+    echo "the power went at (the primary's clock, written just before sysrq o)=$(cat "$BUILD/lost-at.txt" 2>/dev/null)"
+  fi
+  # shellcheck disable=SC2046  # the names are split into words on purpose
+  destroy "$PRIMARY" $(for i in $LOST_WITH; do custodian "$i"; done)
 } > "$EVIDENCE/operator-destroy.txt" 2>&1 || true
+# Part two: what is booted once A is deleted — six machines at once at the
+# most, as the project's quota has it.
+if [ "$MODE" = replace ]; then
+  log "   the standby of the next policy, C, is booted now that A is gone (it installs the model's runtime first)"
+  BOOT_ROLE=next
+  # shellcheck disable=SC2086  # the zone list is split into words on purpose
+  boot "$STANDBY_C" "$MACHINE" "$HERE/standby.sh" "" gcp-sev-snp ${ZONES_C//,/ }
+  BOOT_ROLE=""
+  echo "standby-c=$STANDBY_C zone=$(zone_of "$STANDBY_C") machine=$MACHINE ip=$(ip_of "$STANDBY_C") external=$(ext_ip "$STANDBY_C") (booted once A was deleted)" >> "$EVIDENCE/machines.txt"
+fi
+if [ "$MODE" = replace-stranger ]; then
+  log "   machine X, which no policy names, is booted now that A is gone"
+  # shellcheck disable=SC2086  # the zone list is split into words on purpose
+  boot "$STRANGER" "$MACHINE_R" "$HERE/stranger.sh" "" gcp-sev-snp ${ZONES_X//,/ }
+  echo "stranger=$STRANGER zone=$(zone_of "$STRANGER") machine=$MACHINE_R ip=$(ip_of "$STRANGER") external=$(ext_ip "$STRANGER") (booted once A was deleted; no policy names it)" >> "$EVIDENCE/machines.txt"
+fi
 
 log "== 8. what the custodians that are left do, each by itself (up to 30 min)"
-if [ "$MODE" = quorum ] || [ "$MODE" = follows ]; then
+if [ "$MODE" = quorum ] || [ "$MODE" = follows ] || [ "$MODE" = replace ] || [ "$MODE" = replace-stranger ]; then
   if [ "$MODE" = follows ]; then
     log "   custodians 1 and $MENDED give the key — $MENDED once it has taken the shares its record names from the standby; custodian $KEYLESS, whose share is dealt to a key it no longer has, releases nothing — and follows them once the standby has gone on: each records the chain, and holds its share of the state the standby's sentinel then seals anew (up to 60 min)"
   else
@@ -689,8 +805,82 @@ if [ "$MODE" = quorum ] || [ "$MODE" = follows ]; then
     for i in $LEFT; do wait_obj "progress/custodian-$i-holds-lost" 15 "custodian $i to record that it holds custodian(s) $LOST_WITH lost"; done
     log "   custodians $LEFT each hold custodian(s) $LOST_WITH lost, by their own logs (the policy: after $LOST_AFTER without an answer)"
   fi
+  if [ "$MODE" = replace-stranger ]; then
+    log "   machine X stands where the policy says machine $SPARE of the reserve answers: the run's path there leads to it"
+    for i in $LEFT; do wait_obj "progress/custodian-$i-refused-stranger" 20 "custodian $i to refuse what machine X answers for the reserve"; done
+    for i in $LEFT; do wait_obj "progress/custodian-$i-held-back" 15 "custodian $i to say that the agreement of the reserve has not come"; done
+    wait_obj progress/stranger-asked 10 "machine X to be asked for a key by each custodian left, and answered a parcel by each"
+    log "   custodians $LEFT each refused what machine X answered, and say why; the path leads to machine $SPARE again, and machine X is gone"
+    say handoff/path-to-the-reserve now
+    wait_obj "progress/custodian-$SPARE-path-to-itself" 5 "the path to lead to machine $SPARE"
+    say handoff/stranger-gone now
+    wait_obj out/stranger/DONE 5 "machine X's record"
+  fi
+  if [ "$MODE" = replace ] || [ "$MODE" = replace-stranger ]; then
+    log "   with no person: the two that stay replace custodian $LOST_WITH — machine $SPARE of the reserve comes into its place, and the shares are dealt anew (up to 30 min)"
+    for i in $SPARES; do wait_obj "progress/custodian-$i-came-in" 30 "machine $i of the reserve to come into the set"; done
+    for i in $SPARES $LEFT; do wait_obj "progress/custodian-$i-stood" 15 "the re-dealing to stand for machine $i"; done
+    for i in $SPARES $LEFT; do wait_obj "progress/custodian-$i-whole" 30 "all of the replacement on machine $i's log: generations in force, a share held of what the standby's sentinel deals to the set the re-dealing left, and the keys of the old shares destroyed"; done
+    for i in $SPARES $LEFT; do log "   machine $i: $(said "$i")"; done
+  fi
+  if [ "$MODE" = replace ]; then
+    log "== 8b. the operator's next policy: B, which went on, its primary; the new standby, C; the set in force its custodians"
+    wait_obj handoff/standby-c/destination.json 60 "the identity of the next standby, C"
+    wait_obj handoff/standby/sentinel-arming 10 "the arming B's sentinel stands on"
+    mkdir -p "$OP/in/standby-c" "$OP/in/next"
+    fetch handoff/standby-c/destination.json "$OP/in/standby-c/destination.json"
+    fetch handoff/standby/sentinel-arming "$OP/in/standby/sentinel-arming"
+    fetch "progress/custodian-$SPARE-came-in" "$BUILD/came-in"
+    # The set in force, by place: the machine of the reserve in the place the
+    # re-dealing gave it, the two that stayed in theirs.
+    { echo "$(cat "$BUILD/came-in") reserve-1"; for i in $LEFT; do echo "$i custodian-$i"; done; } > "$OP/in/next/set.txt"
+    bash "$HERE/operator.sh" next "$OP" "$BUILD/host/acpctl" gcp-sev-snp EXACT 30s "$GRACE" "$LOST_AFTER"
+    [ ! -s "$OP/word-cas-2.pem" ] || put "$OP/word-cas-2.pem" handoff/operator/word-cas-2.pem
+    # The anchors first: a machine that has the policy finds them there.
+    put "$OP/anchors-2.json" handoff/operator/anchors-2.json
+    put "$OP/failover-2.json" handoff/operator/failover-2.json
+    cp "$OP/failover-2.json" "$OP/failover-2-verify.txt" "$OP/anchors-2.json" "$EVIDENCE/operator/"
+    for i in $SPARES $LEFT; do wait_obj "progress/custodian-$i-armed-2" 15 "machine $i to be armed under the next policy"; done
+    log "   machines $SPARES $LEFT are armed under the next policy; B's sentinel is started again under it, and training goes on there once more (up to 40 min)"
+    wait_obj progress/standby-sealed-2 40 "B to seal under the next policy, and the three to hold it"
+    SECOND_LOST="${LEFT%% *}"; GIVE_2="$SPARES ${LEFT#* }"
+    log "== 8c. B and custodian $SECOND_LOST are lost at once; seen dead in Google's API, then deleted, on the record"
+    echo "$SECOND_LOST" > "$BUILD/lost-with-b"; put "$BUILD/lost-with-b" handoff/lost-with-b
+    say handoff/lose-now-2 now
+    wait_obj out/standby/LOST 15 "B's record"
+    wait_obj "out/custodian-$SECOND_LOST/LOST" 15 "custodian $SECOND_LOST's record"
+    # On Compute Engine both are deleted as A and R1 were; a custodian in
+    # another cloud, by that cloud's own API (clouds.sh, afar_destroy).
+    if [ -n "$(zone_of "$(custodian "$SECOND_LOST")")" ]; then
+      destroy "$STANDBY" "$(custodian "$SECOND_LOST")" > "$EVIDENCE/operator-destroy-2.txt" 2>&1 || true
+    else
+      { destroy "$STANDBY"; afar_destroy "$SECOND_LOST"; } > "$EVIDENCE/operator-destroy-2.txt" 2>&1 || true
+    fi
+    log "== 8d. what machines $GIVE_2 do, each by itself: decide on B's silence, and give the key to C (up to 40 min)"
+    for i in $GIVE_2; do wait_obj "progress/custodian-$i-restored-2" 40 "machine $i to see the restore at C confirmed"; done
+    wait_obj progress/standby-c-restored 20 "C to say what it restored"
+    log "   C restored: $(gcloud storage cat "gs://$BUCKET/progress/standby-c-restored" --project "$PROJECT" 2>/dev/null)"
+  fi
   say handoff/wrap-up now
-  for i in $LEFT; do wait_obj "out/custodian-$i/DONE" 10 "custodian $i to finish"; done
+  if [ "$MODE" = replace ]; then
+    for i in $GIVE_2; do wait_obj "out/custodian-$i/DONE" 10 "machine $i to finish"; done
+    wait_obj out/standby-c/DONE 20 "C to finish"
+  else
+    for i in $LEFT $SPARES; do wait_obj "out/custodian-$i/DONE" 10 "custodian $i to finish"; done
+  fi
+elif [ "$MODE" = replace-alone ]; then
+  log "   custodian $ALONE alone: it decides and releases its share, which is no key; its decision runs out its life ($LIFE), and it is a custodian still (up to 15 min)"
+  wait_obj "progress/custodian-$ALONE-released" 10 "custodian $ALONE to release its share"
+  wait_obj progress/standby-released 5 "the standby to say what it holds of that share"
+  wait_obj "progress/custodian-$ALONE-act-one" 15 "custodian $ALONE's decision to run out"
+  wait_obj progress/standby-act-one 5 "the standby to say what it holds with that decision run out"
+  log "   between its decisions custodian $ALONE holds custodians $LOST_WITH lost, and finds neither decided lost: no other custodian holds them so"
+  wait_obj "progress/custodian-$ALONE-holds-lost" 15 "custodian $ALONE to hold custodians $LOST_WITH lost, by its own log"
+  wait_obj "progress/custodian-$ALONE-not-decided" 15 "custodian $ALONE to find custodians $LOST_WITH not decided lost"
+  wait_obj "progress/custodian-$ALONE-decided-again" 15 "custodian $ALONE to decide again while the primary is silent"
+  for i in $LEFT $SPARES; do log "   machine $i: $(said "$i")"; done
+  say handoff/wrap-up now
+  for i in $LEFT $SPARES; do wait_obj "out/custodian-$i/DONE" 10 "machine $i to finish"; done
 elif [ "$MODE" = alone ]; then
   log "   act one: custodian 3 alone. It decides and releases its share; its decision runs out its life ($LIFE), and it is a custodian still (up to 15 min)"
   wait_obj progress/custodian-3-act-one 15 "custodian 3's decision to run out"
@@ -723,7 +913,7 @@ else
   for i in $LEFT; do wait_obj "out/custodian-$i/DONE" 30 "custodian $i to finish"; done
   say handoff/wrap-up now
 fi
-wait_obj out/standby/DONE 20 "the standby to finish"
+[ "$MODE" = replace ] || wait_obj out/standby/DONE 20 "the standby to finish"
 
 log "== 9. the record"
 if [ "$LAYOUT" = three-clouds ]; then
@@ -733,15 +923,17 @@ if [ "$LAYOUT" = three-clouds ]; then
   wait_obj out/postman/DONE 5 "the postman to finish" || log "   the postman did not finish: its record is not in this one"
 fi
 { echo "primary=$(has out/primary/DONE && echo DONE || echo NONE)"
-  for i in 1 2 3; do
+  for i in 1 2 3 $SPARES; do
     if has "out/custodian-$i/DONE"; then echo "custodian-$i=DONE"; elif has "out/custodian-$i/LOST"; then echo "custodian-$i=LOST"; else echo "custodian-$i=NONE"; fi
   done
-  echo "standby=$(has out/standby/DONE && echo DONE || echo NONE)"
+  if has out/standby/DONE; then echo standby=DONE; elif has out/standby/LOST; then echo standby=LOST; else echo standby=NONE; fi
+  [ "$MODE" != replace ] || echo "standby-c=$(has out/standby-c/DONE && echo DONE || echo NONE)"
+  [ "$MODE" != replace-stranger ] || echo "stranger=$(has out/stranger/DONE && echo DONE || echo NONE)"
   [ "$LAYOUT" != three-clouds ] || echo "postman=$(has out/postman/DONE && echo DONE || echo NONE)"; } > "$EVIDENCE/legs.txt"
 for leg in $LEGS; do collect "$leg"; done
 # shellcheck disable=SC2046  # the names are split into words on purpose
-for n in "$STANDBY" $(for i in $LEFT; do custodian "$i"; done); do
-  z="$(zone_of "$n")"; [ -n "$z" ] || continue   # a custodian in another cloud: its cloud's own record, below
+for n in "$STANDBY" $(for i in $LEFT $SPARES; do custodian "$i"; done) "$STANDBY_C" "$STRANGER"; do
+  z="$(zone_of "$n")"; [ -n "$z" ] || continue   # a custodian in another cloud, or a machine this run did not boot
   gcloud compute instances describe "$n" --project "$PROJECT" --zone "$z" \
     --format='yaml(name,zone.basename(),machineType.basename(),cpuPlatform,confidentialInstanceConfig,shieldedInstanceConfig,status,creationTimestamp)' > "$EVIDENCE/${n%-"$LOW"}-instance.txt" 2>&1 || true
 done

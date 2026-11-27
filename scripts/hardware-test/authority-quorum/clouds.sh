@@ -35,10 +35,13 @@
 #   R2, R3 port 8444   from the primary's and the standby's addresses: a
 #                      sentinel asks a custodian for its word there; and
 #                      from the addresses of the two other custodians: the
-#                      custodians ask each other whether they are there
-#   R1 port 8444       from the same addresses — the policy names for it
+#                      custodians ask each other whether they are there —
+#                      and, in part two, from the machine of the reserve's,
+#                      which comes in among them
+#   R1, R4 port 8444   from the same addresses — the policy names for each
 #                      the one address all of them reach
-#   the standby 8443   from the addresses of the three custodians
+#   the standby 8443   from the addresses of the three custodians and the
+#                      reserve; so the next standby, C, in part two
 #
 # shellcheck shell=bash
 # shellcheck disable=SC2034  # the names below are read by run.sh
@@ -153,18 +156,24 @@ afar_ssh() {
 # custodians reach the standby. A custodian is reached at the address the
 # policy names for it, the same from everywhere.
 afar_words() {
-  local a b r1
+  local a b r1 r4="" s ranges
   a="$(ext_ip "$PRIMARY")"; b="$(ext_ip "$STANDBY")"; r1="$(ext_ip "$(custodian 1)")"
+  # The machine of the reserve, where the policy names one (part two).
+  for s in ${SPARES:-}; do r4="$(ext_ip "$(custodian "$s")")"; done
+  ranges="{CidrIp=$a/32},{CidrIp=$b/32},{CidrIp=$r1/32},{CidrIp=$R3_IP/32}"
+  [ -z "$r4" ] || ranges="$ranges,{CidrIp=$r4/32}"
   aws ec2 authorize-security-group-ingress --region "$AWS_REGION" --group-id "$AWS_SG" \
-    --ip-permissions "IpProtocol=tcp,FromPort=8444,ToPort=8444,IpRanges=[{CidrIp=$a/32},{CidrIp=$b/32},{CidrIp=$r1/32},{CidrIp=$R3_IP/32}]" >/dev/null
+    --ip-permissions "IpProtocol=tcp,FromPort=8444,ToPort=8444,IpRanges=[$ranges]" >/dev/null
+  local from_az=("$a/32" "$b/32" "$r1/32" "$R2_IP/32"); [ -z "$r4" ] || from_az+=("$r4/32")
   az network nsg rule create -g "$AZ_RG" --nsg-name "$(nsg)" -n custodian-word --priority 1010 --direction Inbound --access Allow --protocol Tcp \
-    --source-address-prefixes "$a/32" "$b/32" "$r1/32" "$R2_IP/32" --destination-port-ranges 8444 -o none
+    --source-address-prefixes "${from_az[@]}" --destination-port-ranges 8444 -o none
   gcloud compute firewall-rules create "$RULE-in" --project "$PROJECT" --network default --direction INGRESS --action allow \
-    --rules tcp:8443 --source-ranges "$r1/32,$R2_IP/32,$R3_IP/32" --target-tags "$TAG-b" >/dev/null
+    --rules tcp:8443 --source-ranges "$r1/32,$R2_IP/32,$R3_IP/32${r4:+,$r4/32}" --target-tags "$TAG-b" >/dev/null
   CREATED_RULE_IN=1
   gcloud compute firewall-rules create "$RULE-r" --project "$PROJECT" --network default --direction INGRESS --action allow \
     --rules tcp:8444 --source-ranges "$a/32,$b/32,$R2_IP/32,$R3_IP/32" --target-tags "$TAG-r" >/dev/null
   CREATED_RULE_R=1
+  [ -z "$r4" ] || log "   the machine of the reserve ($r4) among them: R2 and R3 take it on 8444, the standbys on 8443, and it is asked on 8444 as custodian 1 is (rule $RULE-r)"
   log "   port 8444 of each custodian: from the primary ($a), the standby ($b) and the two other custodians ($r1, $R2_IP, $R3_IP; rule $RULE-r for $(custodian 1)); port 8443 of the standby: from the three custodians (rule $RULE-in)"
 }
 
@@ -205,6 +214,43 @@ afar_trace() {
   aws ec2 get-console-output --region "$AWS_REGION" --instance-id "$AWS_ID" --latest --query Output --output text 2>/dev/null \
     | sed "s/$account/(the account's number)/g" > "$out" || true
   [ -s "$out" ] || rm -f "$out"
+}
+
+# afar_destroy <custodian index>: that custodian's machine outside Compute
+# Engine, lost at the second loss of part two (it powers itself off as a
+# lost machine does: lib.sh, lost): seen stopped in its cloud's API, and
+# deleted, on the record — as run.sh's destroy does on Compute Engine. What
+# a cloud's command line says when it fails is not put in the record: an
+# error of the AWS one can name the account; it goes to the run's own
+# folder.
+afar_destroy() {
+  local st
+  case "$1" in
+    2)
+      echo "machine=$(custodian 2) cloud=aws region=$AWS_REGION instance=$AWS_ID"
+      for _ in $(seq 1 60); do
+        st="$(aws ec2 describe-instances --region "$AWS_REGION" --instance-ids "$AWS_ID" --query 'Reservations[0].Instances[0].State.Name' --output text 2>>"$BUILD/afar-destroy.err" | head -1)"
+        echo "$(now) state=${st:-not read}"
+        case "$st" in stopped|terminated) break ;; esac
+        sleep 2
+      done
+      echo "$(now) terminate: the instance and its volume"
+      aws ec2 terminate-instances --region "$AWS_REGION" --instance-ids "$AWS_ID" --query 'TerminatingInstances[0].CurrentState.Name' --output text 2>>"$BUILD/afar-destroy.err" | sed 's/^/  /'
+      aws ec2 wait instance-terminated --region "$AWS_REGION" --instance-ids "$AWS_ID" 2>>"$BUILD/afar-destroy.err"
+      echo "$(now) after terminate: $(aws ec2 describe-instances --region "$AWS_REGION" --instance-ids "$AWS_ID" --query 'Reservations[0].Instances[0].State.Name' --output text 2>>"$BUILD/afar-destroy.err" | head -1)" ;;
+    3)
+      echo "machine=$(custodian 3) cloud=azure location=$AZ_LOCATION resource-group=$AZ_RG"
+      for _ in $(seq 1 60); do
+        st="$(az vm get-instance-view -g "$AZ_RG" -n "$(custodian 3)" --query "instanceView.statuses[?starts_with(code, 'PowerState/')].code | [0]" -o tsv 2>>"$BUILD/afar-destroy.err" | head -1)"
+        echo "$(now) state=${st:-not read}"
+        case "$st" in PowerState/stopped|PowerState/deallocated) break ;; esac
+        sleep 2
+      done
+      echo "$(now) delete: the virtual machine"
+      az vm delete -g "$AZ_RG" -n "$(custodian 3)" --yes -o none 2>>"$BUILD/afar-destroy.err"
+      echo "$(now) after delete: $(az vm show -g "$AZ_RG" -n "$(custodian 3)" --query provisioningState -o tsv 2>/dev/null || echo gone)" ;;
+    *) echo "afar_destroy: custodian $1 stands on Compute Engine" ;;
+  esac
 }
 
 # afar_down: everything of the run outside Compute Engine's own cleanup —

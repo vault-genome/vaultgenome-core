@@ -32,6 +32,10 @@ bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> restart
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> rearmed
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> word
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> follows
+bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> replace           # part two: R4 comes in with no person; C after the second loss
+bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> replace-alone     # … what it refuses, in the rehearsal's layout
+bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> replace-stranger  # … with machine X, in the rehearsal's layout
+bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> replace three-clouds
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> quorum three-clouds   # the custodians in three clouds, on three families of chip
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> preflight three-clouds # … first: the three custodians and the postman alone
 bash scripts/hardware-test/authority-quorum/dry-run.sh quorum three-clouds             # … as far as a workstation has it
@@ -50,8 +54,10 @@ of the policy's reserve (ADR 0042, decision 8). Its first act is the mode
 second loss —; what it refuses, the modes `replace-alone` — one custodian
 alone brings no machine in and gives no key — and `replace-stranger` — a
 machine no policy names is not heard. All three run on a workstation
-(`dry-run.sh replace`, `replace-alone`, `replace-stranger`); `run.sh` boots
-no machine of the reserve yet.
+(`dry-run.sh replace`, `replace-alone`, `replace-stranger`) and on servers:
+`run.sh` boots the machine of the reserve with the custodians, and the next
+standby or machine X once the primary is deleted (below, "Part two on
+servers"); the two refusals in the rehearsal's layout alone.
 
 ## The five machines
 
@@ -71,6 +77,31 @@ The recipe is the training-continuity kit's
 ([`recipe.sh`](../training-continuity/recipe.sh)): Qwen2.5-0.5B-Instruct at a
 pinned revision, LoRA rank 8, 8 threads, float32 on the CPU, on the
 hash-pinned runtime. What the five scripts share is in [`lib.sh`](lib.sh).
+
+### Part two on servers
+
+Part two adds three machines, each an SEV-SNP Confidential VM on Compute
+Engine that attests with its own chip:
+
+| | Script | What it holds |
+|---|---|---|
+| **R4**, the machine of the reserve | [`custodian.sh`](custodian.sh) | `sagvd failover` under the policy, armed as the reserve — booted with the custodians, in a region where no custodian stands |
+| **C**, the next standby (`replace`) | [`standby.sh`](standby.sh), `vg-role=next` | the destination of the operator's next policy, restoring from B's outbox — booted once A is deleted |
+| **X**, machine X (`replace-stranger`) | [`stranger.sh`](stranger.sh) | the kit's program `stranger/`, which no policy names — booted once A is deleted |
+
+At most six machines stand at once, as a project with a quota of 32 vCPUs
+in all and 16 N2D vCPUs in a region has room for. Google offers SEV-SNP in
+fewer regions than part two has machines, so each machine's list of zones
+(`VG_ZONES_R4`, `VG_ZONES_C`, `VG_ZONES_X`) tries a region of its own
+first and ends with one that keeps the policy's rule: R4 never where a
+custodian stands — the policy counts the places of custodians and reserve,
+and a standby's place is no custodian's —, C in A's region, freed by the
+loss. Where each stood is on the record (`machines.txt`). In three clouds
+R4 stands in a Google region with no custodian (`europe-west3`: R1 is in
+`europe-west4`), is asked from outside as R1 is, and R2's and R3's rules
+take its address; C is reached as B is. The second loss of `replace` is of
+B and R2: on Compute Engine both are seen dead and deleted as A and R1
+were; in three clouds R2 by EC2's own API (`operator-destroy-2.txt`).
 
 ### In three clouds
 
@@ -743,7 +774,7 @@ answers, token IDs and public halves only.
   replacement — the two that are left bringing a machine of the reserve
   in, without a person — is part two of the kit: its first act is the mode
   `replace`, and what it refuses the modes `replace-alone` and
-  `replace-stranger`, on a workstation so far. In the runs where the
+  `replace-stranger`. In the runs where the
   standby does not go on, a custodian's command ends with the restore,
   before the two minutes are over: its log then holds no record of the
   loss. And a custodian that this run keeps away, or kills and starts
@@ -868,6 +899,12 @@ else, and two vCPUs carry it. Where a project's quota is 32 vCPUs across
 regions and 16 N2D vCPUs in a region, the run leaves room for another
 small machine there. By list prices it is a few dollars a run: an
 estimate from the machines' hours and the traffic, not a bill.
+
+Part two: R4, one `n2d-standard-2` more from the start; in `replace` C,
+an `n2d-standard-8`, once A and R1 are deleted, and in `replace-stranger` X,
+an `n2d-standard-2` — 24 vCPUs at the most, for two hours or so in
+`replace` (the next standby installs the model's runtime, and B trains once
+more under the next policy) and about one in each refusal.
 
 In three clouds: the two `n2d-standard-8`, one `n2d-standard-2` and one
 `e2-small` on Compute Engine, one `m6a.large` on EC2 and one

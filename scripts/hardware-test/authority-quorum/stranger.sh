@@ -40,7 +40,10 @@ if [ -z "${VG_WHERE:-}" ]; then
   attr vg-lib > /root/lib.sh; LIB=/root/lib.sh
   VG_ADDR=$(md network-interfaces/0/ip)
   [ "$(attr vg-layout)" != three-clouds ] || VG_ADDR=$(md network-interfaces/0/access-configs/0/external-ip)
-  VG_PORTS="9443"
+  # The port a custodian's word is answered at: the one the run's rule
+  # opens among its machines, which the path on the machine of the reserve
+  # carries to.
+  VG_PORTS="8444"
 else
   LIB="$(cd "$(dirname "$0")" && pwd)/lib.sh"
 fi

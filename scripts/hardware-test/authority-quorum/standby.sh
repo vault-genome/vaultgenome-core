@@ -603,7 +603,10 @@ PY
     else kill -KILL "$(cat "$GO/sentinel-next.pid" 2>/dev/null)" 2>/dev/null || true; fi
     b_records
     cp "$GO/go-on.log" "$OUT/go-on.log" 2>/dev/null || true
-    [ "$VG_WHERE" = cloud ] || cp "$GO/sentinel-next.log" "$OUT/standby-sentinel-next.log" 2>/dev/null || true
+    # The log of its sentinel under the next policy: its unit's journal on a
+    # server, its file here.
+    if [ "$VG_WHERE" = cloud ]; then journalctl -u vg-sentinel-next --no-pager > "$OUT/standby-sentinel-next.log" 2>&1 || true
+    else cp "$GO/sentinel-next.log" "$OUT/standby-sentinel-next.log" 2>/dev/null || true; fi
     cp "$VG_H/acp-bootstrap.log" "$OUT/acp-bootstrap.log" 2>/dev/null || true
     kill "$PUSH" 2>/dev/null || true
     note "lost at $(date -u +%H:%M:%SZ), its sentinel killed (SIGKILL): this machine is lost with a custodian of the set in force; the newest generation in its outbox is $SECOND"
