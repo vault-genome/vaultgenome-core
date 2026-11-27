@@ -23,6 +23,7 @@ bash scripts/hardware-test/authority-quorum/dry-run.sh word            # … two
 bash scripts/hardware-test/authority-quorum/dry-run.sh follows         # … a custodian that lost the key of its share follows the two that gave the key
 bash scripts/hardware-test/authority-quorum/dry-run.sh replace         # part two: the set made whole with no person, the next policy, and a second loss
 bash scripts/hardware-test/authority-quorum/dry-run.sh replace-alone   # … what it refuses: one custodian alone brings no machine in and gives no key
+bash scripts/hardware-test/authority-quorum/dry-run.sh replace-stranger # … and a machine no policy names is not heard
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project>       # five SEV-SNP machines: the acceptance
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> alone
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> behind
@@ -46,10 +47,11 @@ the kit is the release by two custodians. Part two is the set made whole
 again with no person: the replacement of a lost custodian by the machine
 of the policy's reserve (ADR 0042, decision 8). Its first act is the mode
 `replace`, below — the set made whole, the operator's next policy, and a
-second loss —; what it refuses, the mode `replace-alone` — one custodian
-alone brings no machine in and gives no key. Both run on a workstation
-(`dry-run.sh replace`, `dry-run.sh replace-alone`); `run.sh` boots no
-machine of the reserve yet.
+second loss —; what it refuses, the modes `replace-alone` — one custodian
+alone brings no machine in and gives no key — and `replace-stranger` — a
+machine no policy names is not heard. All three run on a workstation
+(`dry-run.sh replace`, `replace-alone`, `replace-stranger`); `run.sh` boots
+no machine of the reserve yet.
 
 ## The five machines
 
@@ -582,6 +584,57 @@ one share while R2's decision is open, and after it; R2's decisions, its
 holdings and its program's words; what R2 and R4 keep —, and part one's
 checks to the time before the loss.
 
+### `replace-stranger`: a machine no policy names is not heard (part two)
+
+What the replacement refuses, as the release binaries show it
+(`TestLiveCustody_AMachineNoPolicyNamesIsNotHeard`, `test/integration`):
+the acceptance of `replace` to the set made whole, with **machine X** — a
+seventh machine, with keys and a chip of its own, on the custodians'
+image, which no policy names — where the policy says R4 answers.
+
+- **X** runs the kit's own program, `stranger/` (`stranger.sh`): a
+  signing key it makes when it starts, and its chip. Asked for a key in a
+  re-dealing, it offers one under its own signature and its chip's
+  report, in the place the re-dealing seats the comer in; and it asks
+  each custodian for its parcel of that re-dealing, as the machine that
+  comes in does. No program of the product does either. It writes what it
+  is, what it was asked and what each custodian answered it.
+- **Where it stands.** The custodians ask the reserve at the address the
+  policy names for it and nowhere else. On R4 the kit puts the run's path
+  there (`relay.py`, as `path.py` stands before the standby in `word`):
+  whoever holds the network to R4. R4's own `sagvd failover` listens on
+  the loopback, armed as the reserve from the start, and the path leads
+  to X — until the run says otherwise, and then to R4.
+- **What X holds.** Off the loopback it answers under the certificate and
+  key R4 answers its word under: what whoever took the files off R4's
+  disk holds. The custodians verify the endpoint they ask under the
+  certificates the operator gathered, so an X without them would be
+  refused before its program is heard (told by no verdict of this kit);
+  with them it is heard, and refused by what the design rests on — the
+  transport is believed for nothing, every statement is its maker's by its
+  signature and its chip's report. What X cannot hold is R4's signing key,
+  sealed to R4's chip, or R4's chip.
+
+A and R1 are lost at once; R2 and R3 give the key, the standby restores
+and goes on; R2 and R3 hold R1 lost and open its replacement to the
+reserve. Each asks X for a key and refuses what it answers, saying why in
+its log — the statement names the signing key of X, and the policy names
+R4 under another —; X asks each for its parcel and gets none, or one that
+names no statement; once the policy's time has passed each says that the
+generations it holds have not come in force by the re-dealing, for the
+agreement of R4 that has not come. Then the path leads to R4, X is gone,
+and the replacement brings R4 in as in `replace`.
+
+`check.sh` holds the record to `replace`'s verdicts to the set made whole
+and to the refusals: X under a key the policy names for no machine, on a
+chip of the reserve's family and — on a workstation — its measurement;
+asked for a key by both custodians, in the re-dealing that stood after it,
+for the reserve's place; each refusal in each log, with its reason;
+nothing of the re-dealing given to X; the warning of each, naming R4's
+agreement; the path carrying to X first and to R4 only after, none before;
+and the re-dealing standing for R4 after the path led to it, by R4's own
+clock.
+
 ## `dry-run.sh`: the same scripts without a cloud
 
 `dry-run.sh` runs the scripts `run.sh` boots — `primary.sh`; `custodian.sh`
@@ -590,8 +643,9 @@ three times, four under a policy that names a reserve, for its machine;
 of one workstation, each in a directory of its own, with a simulated TEE,
 a directory where the run's bucket would be, and a tree of files where the
 model would be; then `check.sh` on the record they leave. Every mode: part
-one's eight, and part two's `replace` and `replace-alone`. It needs Go and
-Python 3. It says nothing about real chips, sealed keys,
+one's eight, and part two's `replace`, `replace-alone` and
+`replace-stranger` — in that one with machine X as a process of its own. It
+needs Go and Python 3. It says nothing about real chips, sealed keys,
 the model or real timings: a generation there is a small tree in a
 genome's shape, the gate's door answers each fixture with the reference
 the tree holds, and the training that goes on is a file written a moment
@@ -688,8 +742,8 @@ answers, token IDs and public halves only.
   custodians, each of which has recorded that it holds the third lost. The
   replacement — the two that are left bringing a machine of the reserve
   in, without a person — is part two of the kit: its first act is the mode
-  `replace`, and what it refuses the mode `replace-alone`, on a
-  workstation so far. In the runs where the
+  `replace`, and what it refuses the modes `replace-alone` and
+  `replace-stranger`, on a workstation so far. In the runs where the
   standby does not go on, a custodian's command ends with the restore,
   before the two minutes are over: its log then holds no record of the
   loss. And a custodian that this run keeps away, or kills and starts

@@ -59,6 +59,22 @@ given release can still open.
   reserve has nothing of a re-dealing. `check.sh` holds the record to
   each of these. On a workstation so far (`dry-run.sh replace-alone`).
 
+- **What part two refuses: a machine no policy names is not heard**
+  (`scripts/hardware-test/authority-quorum`, mode `replace-stranger`;
+  ADR 0042, decision 8). Machine X — a seventh machine with keys and a
+  chip of its own, which no policy names, running the kit's program
+  `stranger/` — stands where the policy says the machine of the reserve
+  answers, the run's path to that machine (`relay.py`) leading there to
+  it, while the two custodians that stay open the replacement. Off the
+  loopback it holds the certificate and key the reserve answers under,
+  as whoever took them off its disk would; not its signing key, nor its
+  chip. Each custodian asks X for a key and refuses what it answers,
+  saying why; X asks each for its parcel and gets nothing of the
+  re-dealing; each says the reserve's agreement has not come. Then the
+  path leads to the reserve, and the replacement brings it in as in
+  `replace`. `check.sh` holds the record to each of these. On a
+  workstation so far (`dry-run.sh replace-stranger`).
+
 - **Ten losses in a row on the release binaries** (ADR 0042, step 12;
   `test/integration`). The primary and a custodian are lost at once ten
   times over, the place lost going round, so that from the fourth loss on

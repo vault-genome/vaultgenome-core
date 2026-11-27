@@ -51,6 +51,15 @@
 #                         machine of the reserve into its place; the standby's
 #                         sentinel deals to the set it leaves, and all three hold
 #                         what it deals
+#   dry-run.sh replace-stranger
+#                         what part two refuses: a machine no policy names is
+#                         not heard. Machine X, with keys and a chip of its own,
+#                         stands where the policy says the machine of the reserve
+#                         answers — the run's path there leads to it — while the
+#                         two custodians that stay open the replacement: each
+#                         refuses what it answers, saying why, and gives it
+#                         nothing; then the path leads to the machine of the
+#                         reserve, and the replacement brings it in
 #   dry-run.sh replace-alone
 #                         what part two refuses: one custodian alone brings no
 #                         machine in and gives no key. Under that policy the
@@ -84,7 +93,7 @@
 #               shows the same order
 set -euo pipefail
 MODE="${1:-quorum}"
-case "$MODE" in quorum|alone|behind|quarantine|restart|rearmed|word|follows|replace|replace-alone|preflight) ;; *) echo "mode must be quorum, alone, behind, quarantine, restart, rearmed, word, follows, replace, replace-alone or preflight; got $MODE"; exit 2 ;; esac
+case "$MODE" in quorum|alone|behind|quarantine|restart|rearmed|word|follows|replace|replace-alone|replace-stranger|preflight) ;; *) echo "mode must be quorum, alone, behind, quarantine, restart, rearmed, word, follows, replace, replace-alone, replace-stranger or preflight; got $MODE"; exit 2 ;; esac
 LAYOUT="${2:-one-cloud}"
 case "$LAYOUT" in one-cloud|three-clouds) ;; *) echo "the layout is one-cloud or three-clouds; got $LAYOUT"; exit 2 ;; esac
 [ "$MODE" != preflight ] || [ "$LAYOUT" = three-clouds ] || { echo "the preflight is of the layout of three clouds: dry-run.sh preflight three-clouds"; exit 2; }
@@ -196,6 +205,8 @@ progress() { sed -n "s/.*$2=\([0-9]*\).*/\1/p" "$SHARE/progress/custodian-$1.txt
 
 log "== 0. build sagvd, acp-compute, acp-bootstrap, acpctl and keygen for this machine — mode: $MODE, layout: $LAYOUT"
 ( cd "$ROOT" && for b in sagvd acp-compute acp-bootstrap acpctl; do go build -o "$BIN/$b" "./cmd/$b"; done && go build -o "$BIN/keygen" ./cmd/acp-keygen )
+# And machine X's program, in the run of a machine no policy names.
+[ "$MODE" != replace-stranger ] || ( cd "$ROOT" && go build -o "$BIN/stranger" ./scripts/hardware-test/authority-quorum/stranger )
 echo "$MODE" > "$EVIDENCE/mode.txt"
 echo "$LAYOUT" > "$EVIDENCE/layout.txt"
 git -C "$ROOT" rev-parse HEAD > "$EVIDENCE/code-rev.txt" 2>/dev/null || true
@@ -218,7 +229,7 @@ ALONE=2
 [ "$MODE" != replace-alone ] || { LOST_WITH="1 3"; LEFT="$ALONE"; }
 # The machine of the reserve (lib.sh, SPARE), under a policy that names
 # one: a fourth machine of the custodians' kind.
-SPARE=4; SPARES=""; case "$MODE" in replace|replace-alone) SPARES="$SPARE" ;; esac
+SPARE=4; SPARES=""; case "$MODE" in replace|replace-alone|replace-stranger) SPARES="$SPARE" ;; esac
 # How long a custodian's decision is open (run.sh): thirty seconds here in
 # the run with one custodian alone, twenty in the run under a reserve with
 # one left — the custodian takes no round of a re-dealing while a decision
@@ -284,7 +295,11 @@ for i in 1 2 3; do
   OWN=(); case " $AFAR " in *" $i "*) OWN=("VG_SHARE=$W/store-$i") ;; esac
   start "custodian-$i" custodian.sh "VG_INDEX=$i" "VG_PORTS=$(port) $(port) $(port) $(port)" ${OWN[@]+"${OWN[@]}"}
 done
-for i in $SPARES; do start "custodian-$i" custodian.sh "VG_INDEX=$i" "VG_PORTS=$(port) $(port) $(port) $(port)"; done
+# The machine of the reserve has a fifth port: its word's own, on the
+# loopback, where the run's path stands in front of it (replace-stranger).
+for i in $SPARES; do start "custodian-$i" custodian.sh "VG_INDEX=$i" "VG_PORTS=$(port) $(port) $(port) $(port) $(port)"; done
+# Machine X, which no policy names (stranger.sh).
+[ "$MODE" != replace-stranger ] || start stranger stranger.sh "VG_PORTS=$(port)"
 start standby standby.sh "VG_PORTS=$(port) $(port) $(port)"
 start primary primary.sh
 if [ -n "$AFAR" ]; then
@@ -311,7 +326,7 @@ wait_obj handoff/standby/destination.json 60 "the standby's identity"
 wait_obj handoff/primary/sentinel-identity.json 60 "the primary's sentinel"
 mkdir -p "$OP/in/standby" "$OP/in/primary"
 cp "$SHARE/handoff/standby/destination.json" "$OP/in/standby/"
-if [ "$MODE" = quorum ] || [ "$MODE" = follows ] || [ "$MODE" = replace ]; then
+if [ "$MODE" = quorum ] || [ "$MODE" = follows ] || [ "$MODE" = replace ] || [ "$MODE" = replace-stranger ]; then
   # The standby's own sentinel, which the policy names: it goes on by itself.
   wait_obj handoff/standby/sentinel-identity.json 30 "the standby's own sentinel"
   cp "$SHARE/handoff/standby/sentinel.pem" "$SHARE/handoff/standby/sentinel-identity.json" "$OP/in/standby/"
@@ -425,7 +440,7 @@ fi
 for i in $LOST_WITH; do wait_obj "out/custodian-$i/LOST" 30 "custodian $i's record"; done
 
 log "== 7. what the custodians that are left do, each by itself"
-if [ "$MODE" = quorum ] || [ "$MODE" = follows ] || [ "$MODE" = replace ]; then
+if [ "$MODE" = quorum ] || [ "$MODE" = follows ] || [ "$MODE" = replace ] || [ "$MODE" = replace-stranger ]; then
   if [ "$MODE" = follows ]; then
     log "   custodians 1 and $MENDED give the key — $MENDED once it has taken the shares its record names from the standby; custodian $KEYLESS, whose share is dealt to a key it no longer has, releases nothing — and follows them once the standby has gone on: each records the chain, and holds its share of the state the standby's sentinel then seals anew"
   else
@@ -440,7 +455,18 @@ if [ "$MODE" = quorum ] || [ "$MODE" = follows ] || [ "$MODE" = replace ]; then
     for i in $LEFT; do wait_obj "progress/custodian-$i-holds-lost" 120 "custodian $i to record that it holds custodian(s) $LOST_WITH lost"; done
     log "   custodians $LEFT each hold custodian(s) $LOST_WITH lost, by their own logs"
   fi
-  if [ "$MODE" = replace ]; then
+  if [ "$MODE" = replace-stranger ]; then
+    log "   machine X stands where the policy says machine $SPARE of the reserve answers: the run's path there leads to it"
+    for i in $LEFT; do wait_obj "progress/custodian-$i-refused-stranger" 120 "custodian $i to refuse what machine X answers for the reserve"; done
+    for i in $LEFT; do wait_obj "progress/custodian-$i-held-back" 120 "custodian $i to say that the agreement of the reserve has not come"; done
+    wait_obj progress/stranger-asked 60 "machine X to be asked for a key by each custodian left, and answered a parcel by each"
+    log "   custodians $LEFT each refused what machine X answered, and say why; the path leads to machine $SPARE again, and machine X is gone"
+    say handoff/path-to-the-reserve now
+    wait_obj "progress/custodian-$SPARE-path-to-itself" 30 "the path to lead to machine $SPARE"
+    say handoff/stranger-gone now
+    wait_obj out/stranger/DONE 30 "machine X's record"
+  fi
+  if [ "$MODE" = replace ] || [ "$MODE" = replace-stranger ]; then
     log "   with no person: the two that stay replace custodian $LOST_WITH — machine $SPARE of the reserve comes into its place, and the shares are dealt anew"
     for i in $SPARES; do wait_obj "progress/custodian-$i-came-in" 240 "machine $i of the reserve to come into the set"; done
     for i in $SPARES $LEFT; do wait_obj "progress/custodian-$i-stood" 120 "the re-dealing to stand for machine $i"; done
@@ -534,6 +560,7 @@ LEGS="primary custodian-1 custodian-2 custodian-3"
 for i in $SPARES; do LEGS="$LEGS custodian-$i"; done
 LEGS="$LEGS standby"
 [ "$MODE" != replace ] || LEGS="$LEGS standby-c"
+[ "$MODE" != replace-stranger ] || LEGS="$LEGS stranger"
 if [ -n "$AFAR" ]; then
   say handoff/postman-stop now
   wait_obj out/postman/DONE 30 "the postman to finish"
@@ -547,6 +574,7 @@ log "== 8. the record"
   done
   if has out/standby/DONE; then echo standby=DONE; elif has out/standby/LOST; then echo standby=LOST; else echo standby=NONE; fi
   [ "$MODE" != replace ] || echo "standby-c=$(has out/standby-c/DONE && echo DONE || echo NONE)"
+  [ "$MODE" != replace-stranger ] || echo "stranger=$(has out/stranger/DONE && echo DONE || echo NONE)"
   [ -z "$AFAR" ] || echo "postman=$(has out/postman/DONE && echo DONE || echo NONE)"; } > "$EVIDENCE/legs.txt"
 for leg in $LEGS; do
   mkdir -p "$EVIDENCE/$leg"

@@ -13,7 +13,8 @@
 #
 #   VG_WHERE   cloud | here
 #   VG_MODE    quorum | alone | behind | quarantine | restart | rearmed |
-#              word | follows | replace | replace-alone
+#              word | follows | replace | replace-alone |
+#              replace-stranger
 #   VG_H       the machine's own directory (/root in the cloud)
 #   VG_BIN     where sagvd, acp-compute, acp-bootstrap, acpctl and keygen
 #              are
@@ -79,17 +80,24 @@ is_away() { case " $AWAY " in *" $1 "*) return 0 ;; esac; return 1; }
 # from the restored generation to this step. So it does in the run where a
 # custodian follows the others, and in the run where the set is made whole
 # again.
-GOES_ON=no; case "${VG_MODE:-quorum}" in quorum|follows|replace) GOES_ON=yes ;; esac
+GOES_ON=no; case "${VG_MODE:-quorum}" in quorum|follows|replace|replace-stranger) GOES_ON=yes ;; esac
 # The runs under a policy that names a reserve of one machine, SPARE (ADR
 # 0042, decision 8; part two of the kit) — provisioned as a custodian is,
 # on a chip of its own, and run as one under the policy. In the run where
 # the set is made whole again (vg-mode=replace) it takes the place of the
 # custodian lost with the primary once the two that stay hold that one
 # lost, without a person; in the run where one custodian is left alone
-# (vg-mode=replace-alone) nothing brings it in. Every machine of the policy
-# keeps the re-dealings of its set, and the standby's destination follows
-# the set in force by its lineage.
-RESERVE=no; case "${VG_MODE:-quorum}" in replace|replace-alone) RESERVE=yes ;; esac
+# (vg-mode=replace-alone) nothing brings it in; in the run of a machine no
+# policy names (vg-mode=replace-stranger) machine X (stranger.sh) stands
+# where the policy says it answers, until the run takes X away, and it then
+# comes in as in the first. Every machine of the policy keeps the
+# re-dealings of its set, and the standby's destination follows the set in
+# force by its lineage.
+RESERVE=no; case "${VG_MODE:-quorum}" in replace|replace-alone|replace-stranger) RESERVE=yes ;; esac
+# The runs where the set is made whole again: the replacement brings the
+# machine of the reserve in — in the second, once the machine no policy
+# names has been refused in its place.
+REPLACES=no; case "${VG_MODE:-quorum}" in replace|replace-stranger) REPLACES=yes ;; esac
 SPARE=4
 # is_spare <index>: whether that machine is the policy's reserve.
 is_spare() { [ "$RESERVE" = yes ] && [ "$1" = "$SPARE" ]; }
@@ -129,6 +137,11 @@ ANSWER_TOKENS=16
 json() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(eval(sys.argv[2], {"d": d}))' "$1" "$2"; }
 
 step() { echo "== $(date -u +%H:%M:%S) $*"; echo "== $(date -u +%H:%M:%S) $*" >> "$OUT/steps.txt"; }
+# count <text> <file>: how many lines of the file hold the text, 0 when none
+# or no file. Not grep -c: a grep that finds nothing fails, and a command
+# that fails in a command substitution runs the ERR trap of a script under
+# errtrace (set -E) — in a line that only says something.
+count() { [ -f "$2" ] || { echo 0; return 0; }; awk -v s="$1" 'index($0, s) { n++ } END { print n + 0 }' "$2"; }
 note() { echo "$*" >> "$OUT/steps.txt"; }
 
 # --- the run's store: its private bucket, or the directory that stands for it

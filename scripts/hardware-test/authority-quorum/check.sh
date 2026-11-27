@@ -79,6 +79,14 @@
 #           still. It holds 1 and 3 lost, finds neither decided lost — no
 #           other custodian holds them so —, and opens no replacement; the
 #           machine of the reserve has nothing of a re-dealing
+#   replace-stranger  what part two refuses: a machine no policy names is
+#           not heard. Machine X, with keys and a chip of its own, stands
+#           where the policy says the machine of the reserve answers while
+#           the two that stay open the replacement: each refuses what it
+#           answers, saying why, and gives it nothing of the re-dealing.
+#           The path then leads to the machine of the reserve, which was
+#           reached by nobody before, and the replacement brings it in as
+#           in replace
 #   preflight  the layout of three clouds before anything else of a run
 #           stands: the three custodians alone, each as far as its keys on
 #           its own chip — the two outside the cloud of the run's store
@@ -172,11 +180,11 @@ BMEAS="$(j "$B/destination-identity.json" 'd["measurement_hex"]')"
 LAST=2; [ "$MODE" != behind ] || LAST=0; [ "$MODE" != quarantine ] || LAST=1
 # In the acceptance the standby goes on by itself: the policy names its
 # sentinel, and the custodians that are left hold one share more each.
-GOES=False; case "$MODE" in quorum|follows|replace) GOES=True ;; esac
+GOES=False; case "$MODE" in quorum|follows|replace|replace-stranger) GOES=True ;; esac
 # Under a policy that names a reserve of one machine (part two of the kit):
 # that machine, and whether the run ends with a restore — every run but the
 # one with one custodian left alone under the reserve does.
-SPARES=""; case "$MODE" in replace|replace-alone) SPARES=4 ;; esac
+SPARES=""; case "$MODE" in replace|replace-alone|replace-stranger) SPARES=4 ;; esac
 RESTORES=yes; [ "$MODE" != replace-alone ] || RESTORES=no
 NEXT=$((LAST + 1))
 # What the custodians decide on: a heartbeat that stops — or, where the
@@ -331,9 +339,9 @@ else
 fi
 NOT=""
 admitted "$P" "$(j "$O/failover.json" 'd["primary"]["kind"]')" || NOT="$NOT, the primary"
-for i in 1 2 3; do admitted "$(C "$i")" "$(j "$(C "$i")/identity.json" 'd["tee_provider"]')" || NOT="$NOT, custodian $i"; done
+for i in 1 2 3 $SPARES; do admitted "$(C "$i")" "$(j "$(C "$i")/identity.json" 'd["tee_provider"]')" || NOT="$NOT, custodian $i"; done
 admitted "$B" "$KIND" || NOT="$NOT, the standby"
-[ -z "$NOT" ] && ok "each of the five machines held its own chip to the verifier of the release before anything was asked of it, and was admitted" || bad "by its own account not admitted by the verifier of the release: ${NOT#, }"
+[ -z "$NOT" ] && ok "each machine of the policy — the primary, custodians 1, 2, 3$(for i in $SPARES; do printf ', machine %s of the reserve' "$i"; done) and the standby — held its own chip to the verifier of the release before anything was asked of it, and was admitted" || bad "by its own account not admitted by the verifier of the release: ${NOT#, }"
 NAMED="$(names_an_account)"
 [ -z "$NAMED" ] && ok "no file of the record names a cloud account" || bad "a file of the record names a cloud account: ${NAMED% }"
 holds "$O/failover.json" 'd["schema"] == "vault-genome/failover-policy/v4" and d["custody"]["threshold"] == 2 and len(d["custody"]["custodians"]) == 3 and d["triggers"]["compromise_report"] is '"$REPORTS"' and bool(d["primary"]["kind"]) and ("sentinel" in d["standby"]) is '"$GOES" \
@@ -440,7 +448,7 @@ for i in $LEFT; do
     && ok "custodian $i destroyed its escrow key of the policy, which no generation was dealt to; sagvd identity says so" || bad "custodian $i still holds its escrow key of the policy"
 done
 
-if [ "$MODE" = quorum ] || [ "$MODE" = quarantine ] || [ "$MODE" = follows ] || [ "$MODE" = replace ] || [ "$MODE" = replace-alone ]; then
+if [ "$MODE" = quorum ] || [ "$MODE" = quarantine ] || [ "$MODE" = follows ] || [ "$MODE" = replace ] || [ "$MODE" = replace-alone ] || [ "$MODE" = replace-stranger ]; then
   for i in $LEFT; do
     said "$i" 'len(mine) == 2 and any(g["generations"] == [0] and g["standby"]["generation"] >= 1 for g in mine)' \
       && ok "custodian $i destroyed the key of generation 0 once the standby held a later generation whole, and no other" || bad "custodian $i did not destroy exactly the key of generation 0 beside its escrow key"
@@ -503,8 +511,6 @@ elif [ "$MODE" = replace-alone ]; then
     && grep -q "a reserve of 1" "$O/failover-verify.txt" 2>/dev/null \
     && ok "the policy names a reserve of one machine, machine $R, in a place of its own; a decision of a custodian lives $(j "$O/failover.json" 'd["custody"]["decision_seconds"]') s, and a custodian is held lost after $(j "$O/failover.json" 'd["custody"]["lost_seconds"]') s without an answer" || bad "the policy does not name a reserve of one machine, machine $R, with a life for a decision and a time to hold a custodian lost"
   [ "$(leg "custodian-$R")" = DONE ] && ok "machine $R, of the reserve, finished" || bad "machine $R, of the reserve, did not finish ($(leg "custodian-$R"))"
-  admitted "$(C "$R")" "$(j "$(C "$R")/identity.json" 'd["tee_provider"]')" \
-    && ok "machine $R held its own chip to the verifier of the release before anything was asked of it, and was admitted" || bad "machine $R was not admitted by the verifier of the release, by its own account"
   holds "$(C "$A")/report-act-one.json" 'd["status"] == "not_completed" and "no confirmed restore within" in d["error"] and d["trigger"]["kind"] == "heartbeat-timeout" and d["decision"]["decision"] == "failover" and len(d["custody"]["released"]) == 1 and d["custody"].get("share_used") is None and d.get("restore") is None' \
     && ok "custodian $A, alone, decided on the silence of the heartbeat and released its share; its decision ran out its life with no restore confirmed, and its report says so" || bad "the report of custodian $A after its first decision does not say: released, and not completed"
   grep -q '^alone at .* sagvd failover running=yes$' "$(C "$A")/steps.txt" 2>/dev/null \
@@ -1001,7 +1007,7 @@ for i in left:
         say(bool(sid) and bool(arming) and hb.get("sentinel") == sid and hb.get("arming") == arming,
             "custodian %d kept the last heartbeat of the sentinel that it counted: heartbeat %s, on the arming the policy names" % (i, hb.get("seq")),
             "custodian %d kept no heartbeat of the sentinel on the arming the policy names" % i)
-    if MODE in ("quorum", "follows", "replace"):
+    if MODE in ("quorum", "follows", "replace", "replace-stranger"):
         # After the failover it watches the sentinel of the standby, and keeps
         # the last word of that one the same way, beside the first.
         bsid = load("standby/standby-sentinel-identity.json").get("sentinel", "")
@@ -1101,7 +1107,7 @@ named = dict((m.get("index"), m.get("signing_key_id")) for m in (pol.get("custod
 away = {"alone": [2], "word": [2, 3], "follows": [2]}.get(MODE, [])
 again = {"alone": [2, 3], "word": [2, 3], "rearmed": left, "follows": [2]}.get(MODE, [])
 down = set(lost) | set(away) | set(again)
-goes = MODE in ("quorum", "follows", "replace")
+goes = MODE in ("quorum", "follows", "replace", "replace-stranger")
 for i in (1, 2, 3):
     c = "custodian-%d/" % i
     others = [n for n in (1, 2, 3) if n != i]
@@ -1145,7 +1151,7 @@ for i in (1, 2, 3):
                 wrong.append("the end of a holding of custodian %s that was not there" % subject)
             ground = p.get("ground")
             if ground not in ("answered", "restarted", "replaced") or (ground == "restarted" and i not in again) or (ground == "answered" and subject in lost) \
-                    or (ground == "replaced" and (MODE != "replace" or subject not in lost)):
+                    or (ground == "replaced" and (MODE not in ("replace", "replace-stranger") or subject not in lost)):
                 wrong.append("the holding of custodian %s ended as %s, which this run does not have" % (subject, ground))
             held.pop(subject, None)
             said.append("held it lost no longer (%s)" % ground)
@@ -1159,7 +1165,7 @@ for i in (1, 2, 3):
         cut2 = next((n for n, x in enumerate(events) if (x.get("payload") or {}).get("policy_serial") == 2), len(events))
         confirmed = max([n for n, k in enumerate(kinds[:cut2]) if k == "CROSS_CLOUD_RESTORE_COMPLETED"], default=-1)
         noted = bool(re.search(r"(?m)^holds custodian\(s\) %s lost at " % " ".join(map(str, lost)), steps))
-        if MODE == "replace":
+        if MODE in ("replace", "replace-stranger"):
             # Held lost after the failover, and the holding ended once, as
             # replaced: the machine of the reserve stands in that place.
             losts = dict((p.get("subject"), n) for n, kind, p in hearing if kind == "CUSTODIAN_LOST")
@@ -1179,7 +1185,7 @@ while IFS='|' read -r VERDICT WHAT; do
   case "$VERDICT" in ok) ok "$WHAT" ;; bad) bad "$WHAT" ;; esac
 done <<< "$VERDICTS"
 [ -n "$VERDICTS" ] || bad "the checks of what the custodians heard of each other could not be made"
-if [ "$KIND" != simulated ] && { [ "$MODE" = quorum ] || [ "$MODE" = word ] || [ "$MODE" = follows ] || [ "$MODE" = replace ]; }; then
+if [ "$KIND" != simulated ] && { [ "$MODE" = quorum ] || [ "$MODE" = word ] || [ "$MODE" = follows ] || [ "$MODE" = replace ] || [ "$MODE" = replace-stranger ]; }; then
   holds "$P/replay-2.json" 'd.get("exact") is True and d.get("losses_equal") is True and d.get("max_abs_diff") == 0' \
     && ok "on the primary, replay held generation 2 to the whole recipe: exact" || bad "the replay of generation 2 on the primary is not exact"
   [ -n "$(j "$P/answer.json" 'd["token_ids"]')" ] && [ "$(j "$P/answer.json" 'd["token_ids"]')" = "$(j "$B/answer-restored.json" 'd["token_ids"]')" ] \
@@ -1212,7 +1218,7 @@ if [ "$GOES" = True ]; then
     holds "$(C "$i")/report.json" 'd["continued"]["generation"] == '"$NEXT"' and d["continued"]["parent_generation"] == '"$LAST"' and d["continued"]["parent_bundle_sha256"] == d["genome"]["bundle_sha256"] and d["continued"]["bundle_sha256"] == "'"$(j "$G" 'd["bundle_sha256"]')"'" and d["continued"]["sentinel"] == "'"$(j "$G" 'd["sentinel"]')"'"' \
       && said "$i" 'k.count("CHAIN_CONTINUED") == 1' \
       && ok "custodian $i recorded, by itself and once, generation $NEXT as the one that continues the chain from the bundle it released its share of" || bad "custodian $i did not record generation $NEXT as the chain continued"
-    if [ "$MODE" = replace ]; then
+    if [ "$MODE" = replace ] || [ "$MODE" = replace-stranger ]; then
       said "$i" 'all(p.get("replaced") for p in of_first("KEY_SHARE_DESTROYED")[first[:first.index("FAILOVER_DECIDED")].count("KEY_SHARE_DESTROYED"):])' \
         && ok "custodian $i destroyed no key after the failover, under the first policy, but as replaced: each such record names the re-dealing whose shares are in force in its place" || bad "custodian $i destroyed a key after the failover that no re-dealing replaced"
     else
@@ -1509,7 +1515,7 @@ if t:
 PY
 }
 
-if [ "$MODE" = replace ]; then
+if [ "$MODE" = replace ] || [ "$MODE" = replace-stranger ]; then
   # Part two of the kit, its first act (ADR 0042, decision 8): the two
   # custodians that stay hold the one lost with the primary lost, and the
   # replacement they open by themselves brings the machine of the policy's
@@ -1685,6 +1691,8 @@ PY
   done <<< "$VERDICTS"
   [ -n "$VERDICTS" ] || bad "the checks of the set made whole again could not be made"
 
+fi
+if [ "$MODE" = replace ]; then
   # Acts 6 and 7: the operator signs the next policy — B, which went on, its
   # primary; C its standby; the set in force its custodians —, B seals under
   # it, and B and custodian 2 are lost at once; custodian 3 and the machine
@@ -1787,6 +1795,129 @@ PY
     case "$VERDICT" in ok) ok "$WHAT" ;; bad) bad "$WHAT" ;; esac
   done <<< "$VERDICTS"
   [ -n "$VERDICTS" ] || bad "the checks of the next policy and the second loss could not be made"
+fi
+
+if [ "$MODE" = replace-stranger ]; then
+  # What part two refuses (ADR 0042, decision 8): a machine no policy names
+  # is not heard. Machine X stood where the policy says the machine of the
+  # reserve answers, the run's path leading there to it, while the two that
+  # stay opened the replacement. No apostrophe in the program below: it is
+  # read inside a command substitution, and bash 3.2 counts them there.
+  log "== part two: a machine no policy names is not heard"
+  [ "$(leg stranger)" = DONE ] && ok "machine X finished, and its record left" || bad "machine X did not finish ($(leg stranger))"
+  VERDICTS="$(python3 - "$EVIDENCE" "$LEFT" "$LOST" <<'PY'
+import base64, calendar, hashlib, json, os, re, sys, time
+E, left, lost = sys.argv[1], [int(x) for x in sys.argv[2].split()], [int(x) for x in sys.argv[3].split()]
+SPARE = 4
+AP = chr(39)
+def text(p):
+    try:
+        return open(os.path.join(E, p), "rb").read().decode("utf-8", "replace")
+    except Exception:
+        return ""
+def load(p):
+    try:
+        return json.loads(text(p))
+    except Exception:
+        return {}
+def lines(p):
+    out = []
+    for l in text(p).splitlines():
+        try:
+            out.append(json.loads(l))
+        except ValueError:
+            pass
+    return out
+def say(good, yes, no):
+    print(("ok|" + yes) if good else ("bad|" + no))
+def ts(s):  # RFC 3339, in UTC or at an offset: a log of the program on a workstation is in its local time
+    m = re.match(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?(Z|[+-]\d\d:\d\d)$", s or "")
+    if not m:
+        return 0.0
+    t = calendar.timegm(time.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S")) + float(m.group(2) or 0)
+    if m.group(3) != "Z":
+        t -= (1 if m.group(3)[0] == "+" else -1) * (int(m.group(3)[1:3]) * 3600 + int(m.group(3)[4:6]) * 60)
+    return t
+def digest(entry):
+    try:
+        return hashlib.sha256(base64.b64decode(entry.get("signing_public_key") or "")).hexdigest()
+    except Exception:
+        return ""
+custody = load("operator/failover.json").get("custody") or {}
+res = (custody.get("reserve") or [{}])[0]
+kid4, d4 = res.get("signing_key_id", ""), digest(res)
+named = {digest(c) for c in custody.get("custodians") or []} | {d4}
+rec = lines("stranger/stranger.jsonl")
+me = rec[0] if rec else {}
+dx = me.get("stranger", "")
+lp = lost[0] if lost else 0
+say(bool(dx) and bool(d4) and dx not in named and me.get("kind") == res.get("kind"),
+    "machine X signs under a key of its own, %s, which the policy names for no machine, on a chip of the family the policy pins for the reserve (%s); the reserve, %s, signs under %s" % (dx[:12], me.get("kind"), kid4, d4[:12]),
+    "machine X does not sign under a key of its own that the policy names for no machine, or its chip is not of the family of the reserve")
+if me.get("measurement"):
+    say(me["measurement"] in (res.get("measurements") or []),
+        "its chip measures what the policy pins for the reserve: the custodians image, %s" % me["measurement"][:12],
+        "the chip of machine X does not measure what the policy pins for the reserve")
+in_force = load("custodian-%d/word-came-in.json" % SPARE).get("in_force", "")
+answered = [l for l in rec if l.get("asked") == "offer" and l.get("answered")]
+by = {l.get("from") for l in answered}
+want = {"custodian-%d" % i for i in left}
+say(bool(answered) and want <= by and {l.get("redealing") for l in answered} == {in_force} and all(l.get("place") == lp for l in answered),
+    "machine X was asked for a key by custodians %s in the re-dealing %s, the one that stood after it was gone, for place %d, the one that re-dealing seats the reserve in; it offered one each time (%d offers)" % (", ".join(str(i) for i in left), in_force[:12], lp, len(answered)),
+    "machine X was not asked for a key by each custodian left in the re-dealing that stood, for the place of the reserve (asked by %s)" % (", ".join(sorted(x for x in by if x)) or "none"))
+for i in left:
+    flog = text("custodian-%d/failover.log" % i).splitlines()
+    named_x = "the offer of %s: statement: the statement names the signing key %s" % (kid4, dx[:12])
+    why = "the policy" + AP + "s %s signs under %s" % (kid4, d4[:12])
+    refusals = [l for l in flog if "\"msg\":\"a round in a re-dealing left something for the next\"" in l and named_x in l]
+    say(bool(dx) and bool(refusals) and all(why in l for l in refusals),
+        "custodian %d refused what machine X answered for %s, and its log says why: the statement names the signing key %s, and the policy names %s under %s" % (i, kid4, dx[:12], kid4, d4[:12]),
+        "the log of custodian %d does not say that it refused what was answered for %s under the key of machine X, with the reason" % (i, kid4))
+    waits = [l for l in flog if "\"level\":\"WARN\"" in l and "have not come in force for it by a re-dealing it takes part in" in l]
+    say(any(("\"no_agreement_from\":[\"%s in place %d\"" % (kid4, lp)) in l for l in waits),
+        "custodian %d said, once the time of the policy had passed, that the generations it holds have not come in force by the re-dealing, for the agreement of %s in place %d that had not come" % (i, kid4, lp),
+        "custodian %d did not say that the agreement of %s in place %d held the re-dealing back" % (i, kid4, lp))
+ends = {c.get("index"): c.get("endpoint") for c in custody.get("custodians") or []}
+parcels = [l for l in rec if "parcel_of" in l]
+def nothing(l):
+    if l.get("status") == 404:
+        return True
+    if l.get("status") == 200:
+        try:
+            return json.loads(l.get("body") or "").get("items") == []
+        except Exception:
+            return False
+    return False
+left_ends = {ends.get(i) for i in left}
+given = [l for l in parcels if l.get("parcel_of") in left_ends]
+say(bool(given) and {l.get("parcel_of") for l in given} == left_ends and all(nothing(l) for l in given) and not any(l.get("status") == 200 and not nothing(l) for l in parcels),
+    "nothing of the re-dealing was given to machine X: custodians %s answered each of the %d parcels it asked them for with none, before their first round, or with one that names no statement, after it" % (", ".join(str(i) for i in left), len(given)),
+    "a custodian gave machine X something of the re-dealing, or did not answer it a parcel asked for")
+steps4 = text("custodian-%d/steps.txt" % SPARE)
+mx = re.search(r"(?m)^the path leads to machine X, at (\S+), from ", steps4)
+mi = re.search(r"(?m)^the path listens at \S+, and leads nowhere yet; this machine.s word is at (\S+)$", steps4)
+x_at, inner = (mx.group(1) if mx else ""), (mi.group(1) if mi else "")
+carried = [l for l in lines("custodian-%d/path.jsonl" % SPARE) if l.get("carried")]
+to_x = [n for n, l in enumerate(carried) if l.get("to") == x_at]
+to_self = [n for n, l in enumerate(carried) if l.get("to") == inner]
+say(bool(x_at) and bool(inner) and bool(to_x) and bool(to_self) and max(to_x) < min(to_self) and all(l.get("to") in (x_at, inner) for l in carried),
+    "the path to machine %d carried %d connection(s) to machine X while X stood in its place, and %d to machine %d after it, none before: machine %d was reached by nobody until X was gone" % (SPARE, len(to_x), len(to_self), SPARE, SPARE),
+    "the path to machine %d did not lead to machine X first and to machine %d only after it" % (SPARE, SPARE))
+stood = [l for l in text("custodian-%d/failover.log" % SPARE).splitlines() if "a re-dealing stands for this machine of the reserve: it is a custodian" in l]
+try:
+    stood_at = ts(json.loads(stood[0]).get("time", "")) if stood else 0.0
+except ValueError:
+    stood_at = 0.0
+switched = ts(carried[min(to_self)].get("at")) if to_self else 0.0
+say(stood_at > 0 and switched > 0 and stood_at >= switched,
+    "the re-dealing stood for machine %d after the path led to it, by its own clock: %.1f s after" % (SPARE, stood_at - switched),
+    "the re-dealing did not stand for machine %d after the path led to it, by its own clock" % SPARE)
+PY
+)"
+  while IFS='|' read -r VERDICT WHAT; do
+    case "$VERDICT" in ok) ok "$WHAT" ;; bad) bad "$WHAT" ;; esac
+  done <<< "$VERDICTS"
+  [ -n "$VERDICTS" ] || bad "the checks of the machine no policy names could not be made"
 fi
 
 if [ "$fail" = 0 ]; then log "RESULT: PASS ($MODE)"; else log "RESULT: FAIL ($MODE)"; exit 1; fi

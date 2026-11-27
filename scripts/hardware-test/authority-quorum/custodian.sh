@@ -144,6 +144,24 @@
 # reserve, and nothing brings it in. Each machine leaves, with its record,
 # the re-dealings it keeps: none.
 #
+# vg-mode=replace-stranger (ADR 0042, decision 8; part two of the kit):
+# the acceptance's first acts, with machine X (stranger.sh) — a machine no
+# policy names, with keys and a chip of its own — where the policy says
+# machine SPARE answers. Machine SPARE answers its word behind the run's
+# path (relay.py): its sagvd failover listens on the loopback, at a port of
+# its own, and the path, where the policy says it answers, leads to X once
+# X has said where it is (handoff/stranger-endpoint), and to this machine
+# again when the run says so (handoff/path-to-the-reserve). On servers this
+# machine leaves where X can take it the key of the certificate it answers
+# its word under — what whoever took the files off its disk holds; not its
+# signing key, sealed to its chip, nor its chip. The two that stay hold the
+# custodian lost with the primary lost and open its replacement to the
+# reserve: each refuses what X answers, says so in its log, and says that
+# the generations it holds have not come in force by the re-dealing for the
+# agreement of the reserve that has not come
+# (progress/custodian-N-refused-stranger, progress/custodian-N-held-back).
+# Once the path leads to machine SPARE again, the replacement brings it in.
+#
 # vg-mode=alone (ADR 0042, decision 5): custodian 1 is lost with the
 # primary. Custodian 2 is away — its sagvd failover is stopped before the
 # loss (handoff/away), and leaves with 0. Custodian 3, alone, decides and
@@ -172,9 +190,13 @@ if [ -z "${VG_WHERE:-}" ]; then
   # run's network as well — the custodians ask each other — and the policy
   # names one address for it: the one all of them reach.
   [ "$(attr vg-layout)" != three-clouds ] || VG_ADDR=$(md network-interfaces/0/access-configs/0/external-ip)
-  VG_PORTS="9443 9080 9081 8444"
+  # The fifth port is the word's own, on the loopback, where the run's path
+  # stands where the policy says this machine answers (vg-mode=replace-stranger).
+  VG_PORTS="9443 9080 9081 8444 8445"
+  RELAY=/root/relay.py
+  [ "$VG_MODE" != replace-stranger ] || attr vg-relay > "$RELAY"
 else
-  LIB="$(cd "$(dirname "$0")" && pwd)/lib.sh"
+  LIB="$(cd "$(dirname "$0")" && pwd)/lib.sh"; RELAY="$(cd "$(dirname "$0")" && pwd)/relay.py"
 fi
 LEG="custodian-$VG_INDEX"; OUT="$VG_H/out"; COPY="$VG_H/copy"; STANDBY_COPY="$VG_H/standby-copy"; S="$VG_H/secrets"
 mkdir -p "$OUT" "$COPY" "$STANDBY_COPY" "$VG_H/vcek-cache" "$VG_H/transport"; cd "$VG_H"
@@ -183,8 +205,17 @@ exec > >(tee -a "$VG_H/console.log") 2>&1
 . "$LIB"
 trap 'finish FAILED' ERR
 set -eE
-read -r VAULT_PORT API_PORT HEALTH_PORT WORD_PORT <<< "$VG_PORTS"
+read -r VAULT_PORT API_PORT HEALTH_PORT WORD_PORT INNER_PORT <<< "$VG_PORTS"
 KID="custodian-$VG_INDEX"
+# In the run of a machine no policy names, the machine of the reserve
+# answers its word behind the run's path: its sagvd failover on the
+# loopback, at the fifth port, and the path where the policy says it
+# answers.
+PATHED=no
+if [ "$VG_MODE" = replace-stranger ] && is_spare "$VG_INDEX"; then
+  PATHED=yes
+  [ -n "${INNER_PORT:-}" ] || { echo "the machine of the reserve behind the run's path needs a fifth port, for its word on the loopback"; false; }
+fi
 
 step "inputs (mode: $VG_MODE, custodian $VG_INDEX, chip family: $VG_TEE)"
 # Where this machine's store of the run is: the run's bucket, or a
@@ -308,7 +339,7 @@ if [ "$VG_WHERE" = cloud ]; then
   WORD_URL="https://$VG_ADDR:$WORD_PORT"
 fi
 DKIND=$(json "$VG_H/destination.json" 'd["tee_provider"]')
-export DEST DMEAS DKIND WORD_PORT VG_MODE RESERVE
+export DEST DMEAS DKIND WORD_PORT VG_MODE RESERVE PATHED INNER_PORT
 # The registry this configuration names, until the operator has said the
 # anchors of every family: the standby's entry alone.
 anchors_file "$VG_H/anchors.json" "$VG_H/destination.json"
@@ -322,6 +353,9 @@ cloud = os.environ["VG_WHERE"] == "cloud"
 json.dump({"version": "quorum-policy-v1", "allowed": {os.environ["DKIND"]: [DMEAS]}}, open(H + "/allow.json", "w"))
 c = json.load(open(H + "/sagvd-base.json"))
 custody = {"keys_dir": H + "/share-keys", "listen_address": ("0.0.0.0:" if cloud else "127.0.0.1:") + os.environ["WORD_PORT"]}
+if os.environ.get("PATHED") == "yes":
+    # Behind the run's path: on the loopback alone.
+    custody["listen_address"] = "127.0.0.1:" + os.environ["INNER_PORT"]
 if os.environ.get("RESERVE") == "yes":
     # Under a policy that names a reserve every machine keeps the
     # re-dealings of its set: what it says and is dealt in them.
@@ -358,10 +392,28 @@ if [ "$VG_WHERE" = cloud ]; then
   put "$OUT/product.txt" "handoff/$LEG/product"
 fi
 put_str "handoff/$LEG/endpoint" "$WORD_URL"
+RELAY_PID=""
+if [ "$PATHED" = yes ]; then
+  step "the run's path, where the policy says this machine answers: it leads where the run says, and at the end to this machine's own word"
+  if [ "$VG_WHERE" = cloud ]; then
+    # What whoever took the files off this machine's disk holds: the key of
+    # the certificate it answers its word under. Not its signing key, which
+    # is sealed to its chip, nor its chip.
+    put "$VG_H/word.key" handoff/stranger/taken-word.key
+  fi
+  PATH_HOST=127.0.0.1; [ "$VG_WHERE" != cloud ] || PATH_HOST=0.0.0.0
+  : > "$VG_H/path-to"
+  python3 "$RELAY" "$PATH_HOST:$WORD_PORT" "$VG_H/path-to" "$OUT/path.jsonl" > "$VG_H/relay.log" 2>&1 &
+  RELAY_PID=$!
+  note "the path listens at $PATH_HOST:$WORD_PORT, and leads nowhere yet; this machine's word is at 127.0.0.1:$INNER_PORT"
+fi
 
 step "wait for the operator's policy, and for the anchors of every family of chip it names"
 await handoff/operator/failover.json "$VG_H/failover.json" 3600 || { echo "no policy from the operator"; false; }
 cp "$VG_H/failover.json" "$OUT/failover-policy.json"
+# The machine of the policy's reserve, by its signing key ID, where it names one.
+RESERVE_KID=""
+[ "$RESERVE" = no ] || RESERVE_KID="$(json "$VG_H/failover.json" '((d["custody"].get("reserve") or [{}])[0]).get("signing_key_id", "")')"
 # The registry of verifiers, now whole: the standby, the primary, and the
 # other custodians' words — each on its own family.
 await handoff/operator/anchors.json "$VG_H/anchors.json" 60 || { echo "no anchors from the operator"; false; }
@@ -477,6 +529,11 @@ holds_lost() {
 }
 
 LOSE=no; TRIMMED=no; CONTINUED=no; STOPPED=no
+# The run of a machine no policy names: where the path leads, on the
+# machine of the reserve; and whether one of the two that stay has refused
+# what was answered for the reserve, and has said that the reserve holds the
+# replacement back.
+PATH_TO_X=no; PATH_TO_SELF=no; REFUSED_X=no; HELD_BACK=no
 # What this custodian hears of the others (ADR 0042, decision 8): whether
 # it has said that it hears the two of them, and whether its own log says
 # that it holds lost the custodian that was lost with the primary.
@@ -633,12 +690,40 @@ for _ in $(seq 1 36000); do
       put_str "progress/$LEG-came-in" "$(json "$OUT/word-came-in.json" 'd.get("index")')"
     fi
   fi
-  if [ "$VG_MODE" = replace ] && [ "$STOOD" = no ] && grep -q ' stood=[1-9]' "$VG_H/progress.txt" 2>/dev/null; then
+  if [ "$PATHED" = yes ] && [ "$PATH_TO_X" = no ] && get handoff/stranger-endpoint "$VG_H/stranger-endpoint"; then
+    # Machine X has said where it is: the path leads there.
+    PATH_TO_X=yes
+    cp "$VG_H/stranger-endpoint" "$VG_H/path-to.part" && mv "$VG_H/path-to.part" "$VG_H/path-to"
+    note "the path leads to machine X, at $(cat "$VG_H/path-to"), from $(date -u +%H:%M:%SZ)"
+  fi
+  if [ "$PATHED" = yes ] && [ "$PATH_TO_SELF" = no ] && get handoff/path-to-the-reserve "$VG_H/path-to-the-reserve"; then
+    PATH_TO_SELF=yes
+    echo "127.0.0.1:$INNER_PORT" > "$VG_H/path-to.part" && mv "$VG_H/path-to.part" "$VG_H/path-to"
+    note "the path leads to this machine's own word from $(date -u +%H:%M:%SZ)"
+    put_str "progress/$LEG-path-to-itself" "$(date -u +%H:%M:%SZ)"
+  fi
+  if [ "$VG_MODE" = replace-stranger ] && ! is_spare "$VG_INDEX" && [ -n "$RESERVE_KID" ]; then
+    # What its program says of what was answered for the reserve: said to
+    # whoever runs the kit by the record, not by the clock.
+    if [ "$REFUSED_X" = no ] && grep '"msg":"a round in a re-dealing left something for the next"' "$VG_H/failover.log" 2>/dev/null \
+        | grep -F "the offer of $RESERVE_KID: statement: the statement names the signing key" | grep -qF "the policy's $RESERVE_KID signs under"; then
+      REFUSED_X=yes
+      note "refused what was answered for $RESERVE_KID at $(date -u +%H:%M:%SZ), by its own log: $(grep '"msg":"a round in a re-dealing left something for the next"' "$VG_H/failover.log" | grep -F "the offer of $RESERVE_KID: statement: the statement names the signing key" | head -1 | grep -oE "the offer of $RESERVE_KID: statement: the statement names the signing key [0-9a-f]+…; the policy.s $RESERVE_KID signs under [0-9a-f]+…")"
+      put_str "progress/$LEG-refused-stranger" "$(date -u +%H:%M:%SZ)"
+    fi
+    if [ "$HELD_BACK" = no ] && grep '"level":"WARN"' "$VG_H/failover.log" 2>/dev/null | grep -F 'have not come in force for it by a re-dealing it takes part in' \
+        | grep -qF "\"no_agreement_from\":[\"$RESERVE_KID in place "; then
+      HELD_BACK=yes
+      note "said at $(date -u +%H:%M:%SZ), by its own log, that the generations it holds have not come in force by the re-dealing: no agreement from $RESERVE_KID"
+      put_str "progress/$LEG-held-back" "$(date -u +%H:%M:%SZ)"
+    fi
+  fi
+  if [ "$REPLACES" = yes ] && [ "$STOOD" = no ] && grep -q ' stood=[1-9]' "$VG_H/progress.txt" 2>/dev/null; then
     STOOD=yes
     note "a re-dealing stood for this machine at $(date -u +%H:%M:%SZ), by its own log: $(cat "$VG_H/progress.txt")"
     put_str "progress/$LEG-stood" "$(date -u +%H:%M:%SZ)"
   fi
-  if [ "$VG_MODE" = replace ] && [ "$STOOD" = yes ] && [ "$WHOLE" = no ] && whole "$(is_spare "$VG_INDEX" && echo yes || echo no)"; then
+  if [ "$REPLACES" = yes ] && [ "$STOOD" = yes ] && [ "$WHOLE" = no ] && whole "$(is_spare "$VG_INDEX" && echo yes || echo no)"; then
     WHOLE=yes
     note "all of the replacement is on this machine's log at $(date -u +%H:%M:%SZ): $(cat "$VG_H/progress.txt")"
     put_str "progress/$LEG-whole" "$(date -u +%H:%M:%SZ)"
@@ -952,6 +1037,11 @@ done
 wait "$FAILOVER"; FCODE=$?
 trap 'finish FAILED' ERR; set -e
 kill "$PULL" 2>/dev/null || true
+if [ -n "$RELAY_PID" ]; then
+  kill "$RELAY_PID" 2>/dev/null || true
+  cp "$VG_H/relay.log" "$OUT/relay.log" 2>/dev/null || true
+  note "the path stopped at $(date -u +%H:%M:%SZ): $(count '"carried": true' "$OUT/path.jsonl") connection(s) carried, $(count '"carried": false' "$OUT/path.jsonl") not"
+fi
 note "sagvd failover exit=$FCODE"
 if [ "$NEXT" = yes ] && [ "$RESTORED_2" = no ] && [ "$(json "$OUT/report-2.json" 'd["status"]' 2>/dev/null)" = restored ]; then
   # Under the next policy sagvd failover ends with the restore: it may end

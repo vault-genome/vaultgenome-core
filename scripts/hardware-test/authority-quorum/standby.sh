@@ -59,6 +59,11 @@
 # share, no restore, no receipt. It looks at once, before that custodian
 # has seen the silence anew and decided again. Then a second custodian
 # comes back, and the restore is as in the acceptance.
+# vg-mode=replace-stranger: as in vg-mode=replace to the set made whole
+# again, a machine no policy names refused on the way; when the run is over
+# this machine says what its sentinel did after it, as in vg-mode=replace
+# when it is lost: the lineage beside its records, and every generation it
+# sealed.
 # vg-mode=replace-alone: the primary and custodians 1 and 3 are lost at
 # once, under a policy that names a reserve, and custodian 2 — ALONE
 # (lib.sh) — is left alone. When its share has gone out
@@ -338,7 +343,7 @@ for _ in $(seq 1 36000); do
     cp "$VG_H/path.jsonl" "$OUT/path-while-closed.jsonl"
     note "with the path closed for the sentinel's words at $(date -u +%H:%M:%SZ): $(python3 -c 'import json,sys
 v = json.load(open(sys.argv[1]))
-print("assembling=%s refusals counted=%s keys=%s" % (v.get("assembling"), v.get("refused") or {}, [(k.get("key_id"), k.get("state"), len(k.get("held") or [])) for k in v.get("keys") or []]))' "$OUT/closed-custody-view.json" 2>/dev/null); entries under the restore directory: $(cat "$OUT/closed-restored-entries.txt"); words the path kept so far: $(grep -c '"carried": false' "$OUT/path-while-closed.jsonl")"
+print("assembling=%s refusals counted=%s keys=%s" % (v.get("assembling"), v.get("refused") or {}, [(k.get("key_id"), k.get("state"), len(k.get("held") or [])) for k in v.get("keys") or []]))' "$OUT/closed-custody-view.json" 2>/dev/null); entries under the restore directory: $(cat "$OUT/closed-restored-entries.txt"); words the path kept so far: $(count '"carried": false' "$OUT/path-while-closed.jsonl")"
     put_str progress/standby-snapshot "what the standby holds with the path closed"
   fi
   if [ "$VG_MODE" = word ] && [ "$SNAPSHOT" = yes ] && [ "$OPENED" = no ] && get handoff/open "$VG_H/open"; then
@@ -388,7 +393,7 @@ if [ "$VG_MODE" = word ]; then
   cp "$REPLICA/heartbeat.json" "$OUT/replica-heartbeat.json" 2>/dev/null || true
   cp "$VG_H/path.jsonl" "$OUT/path.jsonl" 2>/dev/null || true
   note "the sentinel's last word in this machine's copy: heartbeat $(json "$OUT/replica-heartbeat.json" 'd["seq"]' 2>/dev/null), which names generation $(json "$OUT/replica-heartbeat.json" 'd["last"]["generation"]' 2>/dev/null), sha256 $(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$OUT/replica-heartbeat.json" 2>/dev/null)"
-  note "the path: $(grep -c '"a_word_by_digest": true' "$OUT/path.jsonl" 2>/dev/null) words asked for by digest, $(grep -c '"carried": false' "$OUT/path.jsonl" 2>/dev/null) kept, $(grep -c '"carried": true' "$OUT/path.jsonl" 2>/dev/null) requests carried in all"
+  note "the path: $(count '"a_word_by_digest": true' "$OUT/path.jsonl") words asked for by digest, $(count '"carried": false' "$OUT/path.jsonl") kept, $(count '"carried": true' "$OUT/path.jsonl") requests carried in all"
 fi
 api /v1/genome/restores > "$OUT/restore-record.json" 2>/dev/null || true
 api /v1/crosscloud/custody > "$OUT/custody-view.json" 2>/dev/null || true
@@ -540,6 +545,15 @@ sys.exit(0 if len(hs) == 3 and left and all(h.get("held") is not None and h["hel
   fi
   put_str progress/standby-went-on "generation $FINAL sealed here and held by the custodians that are left"
 
+  # b_records: what this machine's sentinel did, from its outbox — the
+  # lineage it keeps beside its records, the generations it sealed, its
+  # last heartbeat.
+  b_records() {
+    ls "$OUTBOX_B" > "$OUT/outbox-b-end.txt"
+    cp "$OUTBOX_B/heartbeat.json" "$OUT/heartbeat-b-end.json" 2>/dev/null || true
+    for f in "$OUTBOX_B"/custody-lineage-*.json; do [ ! -f "$f" ] || cp "$f" "$OUT/$(basename "$f")"; done
+    for g in $(ls "$OUTBOX_B" | sed -n 's/^gen-\([0-9]*\)\.seal\.json$/\1/p'); do cp "$OUTBOX_B/gen-$g.seal.json" "$OUT/generation-b-$((10#$g)).seal.json"; done
+  }
   if [ "$VG_MODE" = replace ]; then
     # Part two of the kit, acts 6 and 7. The operator's next policy names
     # this machine its primary, by its sentinel's key, chip and arming —
@@ -587,10 +601,7 @@ PY
     # heartbeat — and then it is lost, the way the primary was.
     if [ "$VG_WHERE" = cloud ] && command -v systemctl >/dev/null 2>&1; then systemctl kill -s KILL vg-sentinel-next 2>/dev/null || true
     else kill -KILL "$(cat "$GO/sentinel-next.pid" 2>/dev/null)" 2>/dev/null || true; fi
-    ls "$OUTBOX_B" > "$OUT/outbox-b-end.txt"
-    cp "$OUTBOX_B/heartbeat.json" "$OUT/heartbeat-b-end.json" 2>/dev/null || true
-    for f in "$OUTBOX_B"/custody-lineage-*.json; do [ ! -f "$f" ] || cp "$f" "$OUT/$(basename "$f")"; done
-    for g in $(ls "$OUTBOX_B" | sed -n 's/^gen-\([0-9]*\)\.seal\.json$/\1/p'); do cp "$OUTBOX_B/gen-$g.seal.json" "$OUT/generation-b-$((10#$g)).seal.json"; done
+    b_records
     cp "$GO/go-on.log" "$OUT/go-on.log" 2>/dev/null || true
     [ "$VG_WHERE" = cloud ] || cp "$GO/sentinel-next.log" "$OUT/standby-sentinel-next.log" 2>/dev/null || true
     cp "$VG_H/acp-bootstrap.log" "$OUT/acp-bootstrap.log" 2>/dev/null || true
@@ -604,6 +615,12 @@ PY
 
   step "wait to be told that the run is over"
   await handoff/wrap-up "$VG_H/wrap-up" 3600 || true
+  if [ "$REPLACES" = yes ]; then
+    # The set was made whole again: what this machine's sentinel did after
+    # it, as the run where it is lost says it.
+    b_records
+    note "at the end: generations sealed here $(ls "$OUTBOX_B" | sed -n 's/^gen-0*\([0-9][0-9]*\)\.seal\.json$/\1/p' | tr '\n' ' '); the lineage beside them: $(ls "$OUTBOX_B" | sed -n '/^custody-lineage-/p' | wc -l | tr -d ' ') record(s)"
+  fi
   kill "$PUSH" 2>/dev/null || true
 fi
 cp "$VG_H/acp-bootstrap.log" "$OUT/acp-bootstrap.log" 2>/dev/null || true
