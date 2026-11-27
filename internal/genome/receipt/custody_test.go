@@ -5,6 +5,7 @@ package receipt
 
 import (
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -68,7 +69,7 @@ func TestCustody_RefusesWhatIsNotOneOrTheOther(t *testing.T) {
 	refused := func(n int) []RefusedShare {
 		out := make([]RefusedShare, n)
 		for i := range out {
-			out[i] = RefusedShare{Index: 2, Custodian: "custodian-two", TokenID: "tok", Reason: "does not check"}
+			out[i] = RefusedShare{Index: uint32(i + 1), Custodian: fmt.Sprintf("custodian-%d", i+1), TokenID: fmt.Sprintf("tok-%d", i+1), Reason: "does not check"}
 		}
 		return out
 	}
@@ -97,7 +98,9 @@ func TestCustody_RefusesWhatIsNotOneOrTheOther(t *testing.T) {
 		"a release without its token":   {v2(func(r *Receipt) { r.Custody.Releases[0].TokenID = "" }), "releases[0]: custodian, decision_id, request_id and token_id required"},
 		"a release without a decision":  {v2(func(r *Receipt) { r.Custody.Releases[1].DecisionID = "" }), "releases[1]: custodian, decision_id, request_id and token_id required"},
 		"a release without a custodian": {v2(func(r *Receipt) { r.Custody.Releases[1].Custodian = "" }), "releases[1]: custodian, decision_id, request_id and token_id required"},
-		"too many refused":              {v2(func(r *Receipt) { r.Custody.Refused = refused(MaxRefused + 1) }), "9 refused shares; a receipt names at most 8"},
+		"too many refused":              {v2(func(r *Receipt) { r.Custody.Refused = refused(MaxRefused + 1) }), "256 refused shares; a receipt names at most 255"},
+		"a custodian refused twice":     {v2(func(r *Receipt) { r.Custody.Refused = refused(2); r.Custody.Refused[1].Index = 1 }), "refused[1]: the refused shares name each custodian once, in the order of their indices"},
+		"refused out of order":          {v2(func(r *Receipt) { r.Custody.Refused = refused(2); r.Custody.Refused[0].Index = 3 }), "refused[1]: the refused shares name each custodian once, in the order of their indices"},
 		"refused without a custodian":   {v2(func(r *Receipt) { r.Custody.Refused = refused(1); r.Custody.Refused[0].Custodian = "" }), "refused[0]: index, custodian and token_id required"},
 		"refused without a reason":      {v2(func(r *Receipt) { r.Custody.Refused = refused(1); r.Custody.Refused[0].Reason = "" }), "refused[0]: a reason of one line"},
 		"a reason too long":             {v2(func(r *Receipt) { r.Custody.Refused = refused(1); r.Custody.Refused[0].Reason = long }), "refused[0]: a reason of one line"},

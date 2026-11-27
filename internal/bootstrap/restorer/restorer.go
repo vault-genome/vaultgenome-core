@@ -396,16 +396,20 @@ func (r *Restorer) clear(kid string) error {
 	return errReceipt
 }
 
-// LateCame is told that a release of a key's sharing reached this
-// destination after the key was assembled (crosscloud.Config.OnLate). When
+// LateCame is told that a release of a key's sharing, or a share refused,
+// reached this destination after the key was assembled
+// (crosscloud.Config.OnLate). When
 // the key's receipt is signed already it is signed again, naming the late
 // releases as they stand now and the shares refused for the key up to now,
 // and nothing else of it changed; it is kept, on disk first, in the place
 // of the one before, which names fewer. Before the receipt is signed there
 // is nothing to do: its signing names them (sign). A receipt that cannot be
 // signed again stays as it was, and the next late release tries again.
+// Each of the two is named as it is told (LateReleases, RefusedShares):
+// a restorer told only of the shares refused signs again for them all the
+// same.
 func (r *Restorer) LateCame(kid ids.KeyID) {
-	if r.cfg.LateReleases == nil {
+	if r.cfg.LateReleases == nil && r.cfg.RefusedShares == nil {
 		return
 	}
 	r.resignMu.Lock()
@@ -426,7 +430,9 @@ func (r *Restorer) LateCame(kid ids.KeyID) {
 		return
 	}
 	c := *rc.Custody
-	c.Late = r.cfg.LateReleases(kid)
+	if r.cfg.LateReleases != nil {
+		c.Late = r.cfg.LateReleases(kid)
+	}
 	if r.cfg.RefusedShares != nil {
 		c.Refused = r.cfg.RefusedShares(kid)
 	}
@@ -436,7 +442,7 @@ func (r *Restorer) LateCame(kid ids.KeyID) {
 		err = receipt.Save(filepath.Join(r.cfg.RestoreDir, string(kid)+receiptSuffix), again)
 	}
 	if err != nil {
-		r.log.Error("the receipt could not be signed again with a late release", slog.String("key_id", string(kid)), slog.String("err", logSafe(err.Error())))
+		r.log.Error("the receipt could not be signed again with what came after the key was assembled", slog.String("key_id", string(kid)), slog.String("err", logSafe(err.Error())))
 		return
 	}
 	r.mu.Lock()
@@ -445,7 +451,7 @@ func (r *Restorer) LateCame(kid ids.KeyID) {
 		e.rec.Custody = &c
 	}
 	r.mu.Unlock()
-	r.log.Info("the receipt was signed again: it names a late release", slog.String("key_id", string(kid)), slog.Int("late", len(c.Late)))
+	r.log.Info("the receipt was signed again: it names what came after the key was assembled", slog.String("key_id", string(kid)), slog.Int("late", len(c.Late)), slog.Int("refused", len(c.Refused)))
 }
 
 // loadReceipts reinstates completed restores from their receipts.

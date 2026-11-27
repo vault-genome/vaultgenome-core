@@ -891,19 +891,34 @@ func TestCustody_ChecksBehindChecks(t *testing.T) {
 	require.Equal(t, "one line", oneLine(" one\n  line "))
 }
 
-// A receipt names at most so many refused shares; the record stops there.
+// The record names the latest refusal of each custodian, in the order of
+// their indices: a custodian that sends a share that does not check again
+// and again is named once, by its latest token, and grows the record by
+// nothing more; another beside it is named too (receipt.MaxRefused).
 func TestCustody_BoundsTheRefusedSharesOnRecord(t *testing.T) {
 	t.Parallel()
 	f := makeCustodyFixture(t)
 	g := dealGenomeKey(t, 3)
-	bad := g.shares[1].Bytes()
-	bad[10] ^= 1
-	two := &faulty{f: f, index: 2}
-	for i := 0; i < receipt.MaxRefused+3; i++ {
-		_, err := two.send(t, craft{g: g, plain: bad})
-		require.Error(t, err)
+	spoil := func(index int) []byte {
+		bad := g.shares[index].Bytes()
+		bad[10] ^= 1
+		return bad
 	}
-	require.Len(t, f.receiver.Refused(g.kid), receipt.MaxRefused)
+	three := &faulty{f: f, index: 3}
+	_, err := three.send(t, craft{g: g, plain: spoil(2)})
+	require.Error(t, err)
+	two := &faulty{f: f, index: 2}
+	var last string
+	for i := 0; i < 11; i++ {
+		_, err := two.send(t, craft{g: g, plain: spoil(1)})
+		require.Error(t, err)
+		refused := f.receiver.Refused(g.kid)
+		require.Len(t, refused, 2, "send %d", i)
+		require.NotEqual(t, last, refused[0].TokenID, "the latest token of custodian 2, send %d", i)
+		last = refused[0].TokenID
+	}
+	refused := f.receiver.Refused(g.kid)
+	require.Equal(t, []uint32{2, 3}, []uint32{refused[0].Index, refused[1].Index}, "in the order of their indices")
 }
 
 // Three custodians releasing at once: the key is assembled once, from two

@@ -45,10 +45,13 @@ const (
 )
 
 // MaxRefused bounds the refused shares a receipt names, and
-// MaxRefusedReason the length of each reason: what a faulty custodian
-// sends does not grow a receipt without bound.
+// MaxRefusedReason the length of each reason: a receipt names the latest
+// refusal of each custodian and no more, so what a faulty custodian sends
+// grows it by one share at the most; and a policy names at most 255
+// custodians (keyshare.MaxShares). Every custodian whose share was refused
+// so finds its own token there.
 const (
-	MaxRefused       = 8
+	MaxRefused       = 255
 	MaxRefusedReason = 256
 )
 
@@ -116,8 +119,11 @@ type Custody struct {
 	// a custodian's signature and were not taken into it: they failed their
 	// check, or they are of another sharing than the one the key was
 	// assembled from — a custodian may hold a share of more than one
-	// (ADR 0042, decision 8). They gave nothing to the key; the custodian
-	// that signed each is named.
+	// (ADR 0042, decision 8) —, before the key was assembled or after it.
+	// They gave nothing to the key; the custodian that signed each is
+	// named: the latest refusal of each custodian, in the order of their
+	// indices. A destination signs its receipt again as one comes after
+	// the key was assembled, as for a late release.
 	Refused []RefusedShare `json:"refused,omitempty"`
 	// Late are the releases that reached the destination for this key
 	// after it was assembled: of the sharing it was assembled from,
@@ -373,6 +379,9 @@ func (c *Custody) validate() []error {
 	for i, ref := range c.Refused {
 		if ref.Index == 0 || ref.Index > 255 || ref.Custodian == "" || ref.TokenID == "" {
 			errs = append(errs, fmt.Errorf("custody: refused[%d]: index, custodian and token_id required", i))
+		}
+		if i > 0 && ref.Index <= c.Refused[i-1].Index {
+			errs = append(errs, fmt.Errorf("custody: refused[%d]: the refused shares name each custodian once, in the order of their indices", i))
 		}
 		if ref.Reason == "" || len(ref.Reason) > MaxRefusedReason || strings.ContainsAny(ref.Reason, "\r\n") {
 			errs = append(errs, fmt.Errorf("custody: refused[%d]: a reason of one line, at most %d bytes", i, MaxRefusedReason))

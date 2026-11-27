@@ -5,6 +5,7 @@ package crosscloud
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/binary"
@@ -846,7 +847,9 @@ type assembly struct {
 	held map[uint32]map[string]*heldShare
 	// failed names the sharings whose shares gave no key, and why.
 	failed map[string]string
-	// refused are the shares that did not pass, with who signed them.
+	// refused are the shares that did not pass, with who signed them: the
+	// latest of each custodian, in the order of their indices, before the
+	// key was assembled and after it (refuseLocked).
 	refused []receipt.RefusedShare
 	// done is set once the key was assembled and registered: the sharing
 	// and the releases that gave it; until is when the last of their
@@ -1257,24 +1260,48 @@ func (r *Receiver) assemblyLocked(kid ids.KeyID) *assembly {
 
 // refuse puts a share that did not pass on record, with the custodian
 // that signed its token: on the key's assembly, where the receipt and the
-// custody view read it. A custodian that already has as many keys here as
-// it may is not given another record.
+// custody view read it — before the key was assembled, and after it, when
+// the receipt is signed again with it. A custodian that already has as
+// many keys here as it may is not given another record.
 func (r *Receiver) refuse(kid ids.KeyID, custodian uint32, token krt.KeyReleaseToken, reason string) {
 	if !bundle.IsKeyID(string(kid)) {
 		return
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if a, known := r.assemblies[kid]; (!known || !a.touchedBy(custodian)) && r.keysOfLocked(custodian) >= r.custody.MaxKeys {
+		r.mu.Unlock()
 		return
 	}
 	a := r.assemblyLocked(kid)
-	if len(a.refused) >= receipt.MaxRefused {
-		return
-	}
-	a.refused = append(a.refused, receipt.RefusedShare{
+	a.refuseLocked(receipt.RefusedShare{
 		Index: custodian, Custodian: string(token.SigningKeyID), TokenID: string(token.TokenID), Reason: oneLine(reason),
 	})
+	assembled := a.done != nil
+	r.mu.Unlock()
+	// After the key was assembled its receipt is signed already: it is
+	// signed again, naming the refusal, as for a late release. A custodian
+	// whose share of another sharing comes after the key was assembled
+	// confirms the restore by its own token among the refused (finding
+	// A6-9); unnamed there it would have no word, and come again until its
+	// decision closed.
+	if assembled && r.onLate != nil {
+		r.onLate(kid)
+	}
+}
+
+// refuseLocked puts a refusal on the assembly's record: the latest of each
+// custodian takes the place of its earlier one, as a late release does —
+// so that its custodian finds its own token there, and what one custodian
+// sends again and again grows the record by nothing —, in the order of
+// the custodians' indices. A receipt names them so (receipt.MaxRefused).
+func (a *assembly) refuseLocked(ref receipt.RefusedShare) {
+	at := slices.IndexFunc(a.refused, func(r receipt.RefusedShare) bool { return r.Index == ref.Index })
+	if at >= 0 {
+		a.refused[at] = ref
+		return
+	}
+	a.refused = append(a.refused, ref)
+	slices.SortFunc(a.refused, func(x, y receipt.RefusedShare) int { return cmp.Compare(x.Index, y.Index) })
 }
 
 // assemble combines the shares held for kid when as many as the threshold
@@ -1354,8 +1381,8 @@ func (r *Receiver) assemble(kid ids.KeyID) bool {
 		for _, index := range sortedIndices(a.held) {
 			for _, other := range sortedSharings(a.held[index]) {
 				h := a.held[index][other]
-				if h.sharing != sharing && len(a.refused) < receipt.MaxRefused {
-					a.refused = append(a.refused, receipt.RefusedShare{
+				if h.sharing != sharing {
+					a.refuseLocked(receipt.RefusedShare{
 						Index: index, Custodian: h.release.Custodian, TokenID: h.release.TokenID,
 						Reason: fmt.Sprintf("is of sharing %s; the key was assembled from sharing %s", short(h.sharing), short(sharing)),
 					})

@@ -130,11 +130,12 @@ type Config struct {
 	// to the genome restorer.
 	OnDelivery func(Delivery)
 	// OnLate, if set, is told of a key assembled here from custodians'
-	// shares for which a share of its sharing came after it was
-	// assembled: a late release (Late), which the key's receipt names
-	// (finding A6-9). It must not block: it runs on the request's
-	// goroutine. acp-bootstrap hands it to the genome restorer, which
-	// signs the receipt again.
+	// shares for which a share came after it was assembled: a late
+	// release of its sharing (Late), or a share refused (Refused) — of
+	// another sharing, or one that did not check —, each of which the
+	// key's receipt names (finding A6-9). It must not block: it runs on
+	// the request's goroutine. acp-bootstrap hands it to the genome
+	// restorer, which signs the receipt again.
 	OnLate func(ids.KeyID)
 
 	// Suites is this destination's cryptographic profile as a policy

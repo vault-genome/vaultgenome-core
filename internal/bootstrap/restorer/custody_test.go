@@ -194,6 +194,62 @@ func TestRestorer_SignsAgainForAReleaseThatCameLate(t *testing.T) {
 	require.Equal(t, again, s2, "a daemon started again serves the receipt signed again")
 }
 
+// A share refused after the receipt was signed has it signed again, naming
+// the refused shares as they stand, and nothing else of it changed
+// (finding A6-9, as for a late release): a custodian whose share of another
+// sharing came then confirms the restore by its own token there. As first
+// built the restorer signed again only where it was told of late releases,
+// so that one told of the shares refused alone left the receipt as it was.
+func TestRestorer_SignsAgainForAShareRefusedAfterTheSigning(t *testing.T) {
+	f := newFixture(t)
+	var mu sync.Mutex
+	var refused []receipt.RefusedShare
+	refusedNow := func(ids.KeyID) []receipt.RefusedShare {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]receipt.RefusedShare(nil), refused...)
+	}
+	logged := &said{}
+	var err error
+	f.r, err = New(Config{
+		BundleDir: f.bundles, RestoreDir: f.restores,
+		Keys: f.keys, Erase: f.keys.EraseSealing, TEE: f.tee, Kind: tee.ProviderSimulated,
+		Rescan: 20 * time.Millisecond, Logger: slog.New(slog.NewTextHandler(logged, nil)),
+		RefusedShares: refusedNow,
+	})
+	require.NoError(t, err)
+	blob, dek, kid := f.seal(adapter)
+	require.NoError(t, os.MkdirAll(f.bundles, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(f.bundles, "gen-3.genome"), blob, 0o644))
+	require.NoError(t, f.keys.RegisterSealing(ids.KeyID(kid), dek))
+	f.r.Delivered(crosscloud.Delivery{KeyIDs: []ids.KeyID{ids.KeyID(kid)}, At: time.Now().UTC(), Custody: assembledFrom()})
+	f.r.work(context.Background())
+	verifier := tee.NewSimulatedVerifier(f.tee.PublicKey(), f.tee.Measurement())
+	first, _, ok := f.r.Receipt(kid)
+	require.True(t, ok)
+	rc1, _, err := receipt.Verify(first, verifier)
+	require.NoError(t, err)
+	require.Empty(t, rc1.Custody.Refused)
+
+	mu.Lock()
+	refused = []receipt.RefusedShare{{Index: 1, Custodian: "custodian-4", TokenID: "tok-4", Reason: "is of sharing 1a2b3c4d5e6f; the key was assembled from sharing 6f5e4d3c2b1a"}}
+	mu.Unlock()
+	f.r.LateCame(ids.KeyID(kid))
+	require.Equal(t, 1, logged.count("the receipt was signed again"), "a share refused after the signing")
+	again, rec, ok := f.r.Receipt(kid)
+	require.True(t, ok)
+	rc2, _, err := receipt.Verify(again, verifier)
+	require.NoError(t, err)
+	require.Equal(t, refusedNow(""), rc2.Custody.Refused, "the share refused after the signing is named")
+	require.Equal(t, refusedNow(""), rec.Custody.Refused, "the record says what the receipt says")
+	rc1.Custody.Refused = rc2.Custody.Refused
+	require.Equal(t, rc1, rc2, "nothing else of the receipt changed")
+
+	s2, _, ok := f.open().Receipt(kid)
+	require.True(t, ok)
+	require.Equal(t, again, s2, "a daemon started again serves the receipt signed again")
+}
+
 // said is what a restorer logs, read while it runs.
 type said struct {
 	mu  sync.Mutex
