@@ -67,7 +67,11 @@ func (r *Restorer) Routes(bearerToken string) map[string]http.HandlerFunc {
 	return map[string]http.HandlerFunc{
 		"/v1/genome/bundles": guardMethod(http.MethodPost, r.receiveBundle),
 		"/v1/genome/restores": guard(func(w http.ResponseWriter, _ *http.Request) {
-			writeJSON(w, http.StatusOK, map[string]any{"restores": r.Records()})
+			recs := r.Records()
+			for i := range recs {
+				recs[i] = recs[i].onTheWire()
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"restores": recs})
 		}),
 		"/v1/genome/outbox": guard(func(w http.ResponseWriter, req *http.Request) {
 			name := req.URL.Query().Get("name")
@@ -106,6 +110,7 @@ func (r *Restorer) Routes(bearerToken string) map[string]http.HandlerFunc {
 				return
 			}
 			signed, rec, ok := r.Receipt(kid)
+			rec = rec.onTheWire()
 			switch {
 			case !ok:
 				writeNoReceipt(w, http.StatusNotFound, shared_errors.CategoryOperational, receipt.CodeKeyNotReleased,

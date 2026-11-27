@@ -540,7 +540,10 @@ is refused.
 ## Confirming the restore
 
 The destination restores on its own. Its account is on its API (same TLS and
-token as the key release):
+token as the key release). It names no path of the destination's host: a
+bundle by its file name and digest, the restored tree by the key it was
+restored with, an error by the directory it is in; the paths are in the
+destination's log.
 
 ```bash
 curl --cert client.crt --key client.key --cacert ca.crt -H "Authorization: Bearer $TOKEN" \

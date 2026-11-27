@@ -880,6 +880,38 @@ func (r *Restorer) byRole(msg string) string {
 	return strings.NewReplacer(pairs...).Replace(msg)
 }
 
+// onTheWire is the record as this destination gives it to whoever asks
+// (Routes: the account of its restores, and the record beside a receipt
+// there is none of): it names no path of this host's. The bundle is named
+// by its file name, beside its digest and the key; the restored tree by
+// the restore — its directory's name under the restore directory —; what
+// the after-restore command came to by how it ended, for its words carry
+// the paths it was given and its own. The record, and the log, keep them:
+// they are the host's.
+func (rec Record) onTheWire() Record {
+	if rec.Bundle != "" {
+		rec.Bundle = filepath.Base(rec.Bundle)
+	}
+	if rec.Result != nil {
+		res := *rec.Result
+		res.Target = filepath.Base(res.Target)
+		rec.Result = &res
+	}
+	if a := rec.AfterRestore; a != nil && a.Error != "" {
+		said := *a
+		switch {
+		case strings.HasPrefix(a.Error, "ran out of time after "):
+			said.Error, _, _ = strings.Cut(a.Error, ":")
+		case a.ExitCode < 0:
+			said.Error = "the command did not start, or was ended by a signal"
+		default:
+			said.Error = fmt.Sprintf("the command exited with code %d", a.ExitCode)
+		}
+		rec.AfterRestore = &said
+	}
+	return rec
+}
+
 // afterRestore runs the configured command once for a restore whose gate
 // passed and keeps what it did on the restore's record. The restore is
 // signed for and stays restored whatever the command does.

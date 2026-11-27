@@ -109,9 +109,10 @@ under `restore_dir`, and the daemon removes at its start a tree whose
 restore it did not live to end: there is nothing to start from by hand
 either. The command moves no key. A daemon that restarts does not run it
 again. What it did is on `GET /v1/genome/restores` (`after_restore`: exit
-status, seconds, `left_running`). Start the services through your service
-manager, or send their output elsewhere: the command is not waited for
-past its own end.
+status, seconds, `left_running`, and how it ended — its own words, which
+carry the paths it was given, are in the daemon's log). Start the
+services through your service manager, or send their output elsewhere:
+the command is not waited for past its own end.
 
 ## 3. The primary's sentinel
 

@@ -2718,6 +2718,19 @@ given release can still open.
 
 ### Changed
 
+- **A destination's account of its restores names no path of its host**
+  (`internal/bootstrap/restorer`; `GET /v1/genome/restores`, and the
+  record beside a receipt there is none of). It named the bundle's path
+  (`bundle`) and the restored tree's (`result.target`), and what the
+  after-restore command said, with the paths it was given and its own —
+  behind the token both sides of a release hold, and read by every
+  custodian that asks for a receipt. Now the bundle is named by its file
+  name, beside its digest and its key; the tree by the restore (its
+  directory's name under `restore_dir`); the command by how it ended
+  (did not start or ended by a signal, its exit code, out of time). The
+  record the destination keeps, and its log, keep the paths and the
+  command's words. Finding A8-6 of the pre-release reading.
+
 - **The gate builds the tools the release ships for every platform**
   (`.github/workflows/vault-gate.yml`, `Makefile`,
   `docs/doctrine/ci-security-policy.md` §1). The gate built the binaries

@@ -399,6 +399,15 @@ func TestRestorer_HTTP(t *testing.T) {
 	require.NoError(t, json.Unmarshal(body, &list))
 	require.Len(t, list.Restores, 1)
 	require.Equal(t, StateRestored, list.Restores[0].State)
+	// The account names no path of this host's: the bundle by its file name,
+	// the restored tree by the restore; the record keeps the paths.
+	require.NotContains(t, string(body), f.bundles)
+	require.NotContains(t, string(body), f.restores)
+	held := f.record(kid)
+	require.Equal(t, filepath.Base(held.Bundle), list.Restores[0].Bundle)
+	require.Equal(t, filepath.Dir(held.Bundle), filepath.Clean(f.bundles), "the record keeps the bundle's path")
+	require.Equal(t, kid, list.Restores[0].Result.Target)
+	require.Equal(t, filepath.Join(f.restores, kid), held.Result.Target, "the record keeps the tree's path")
 
 	resp, err := http.Post(srv.URL+"/v1/genome/restores", "application/json", nil)
 	require.NoError(t, err)
