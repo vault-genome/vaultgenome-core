@@ -2718,6 +2718,16 @@ given release can still open.
 
 ### Changed
 
+- **The gate builds the tools the release ships for every platform**
+  (`.github/workflows/vault-gate.yml`, `Makefile`,
+  `docs/doctrine/ci-security-policy.md` §1). The gate built the binaries
+  for Linux on amd64, and the FIPS build; `acpctl`, `acp-keygen` and
+  `vgconsole` for macOS, Windows and Linux on arm64 were built at the
+  release alone: a change that did not build `acpctl` for Windows passed
+  the gate, and only the release would have found it (finding N8 of the
+  pre-release reading). The build step runs `make build-cross` too, and
+  so does `make vault-gate`.
+
 - **A package of the unit tests is given 25 minutes** (`Makefile`,
   `.github/workflows/vault-gate.yml`). `make test`, `make test-race`,
   `make test-fips140-only` and `make coverage` gave `go test` no time, so

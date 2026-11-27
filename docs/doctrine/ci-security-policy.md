@@ -13,7 +13,9 @@ renumber with care.
 
 Every push and pull request to `main` runs `.github/workflows/vault-gate.yml`,
 a 19-step gate; a merge is allowed only when all of it is green: format, vet,
-build, unit tests, race detector, integration tests, coverage (§8), lint
+build (every binary, the FIPS build, and the tools the release ships for every
+platform it ships them on: `make build-cross`), unit tests, race detector,
+integration tests, coverage (§8), lint
 (golangci-lint), terminology (§4), govulncheck (§5), osv-scanner (§5), gitleaks
 (§10), SBOM (§6), license headers (§7), the Developer Certificate of Origin
 sign-off on every commit under review (`scripts/dco_check.sh`,

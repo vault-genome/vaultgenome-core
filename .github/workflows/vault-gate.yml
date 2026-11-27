@@ -70,10 +70,15 @@ jobs:
       - name: vet
         run: make vet
 
-      # 03 build — the default build and the FIPS build (ADR 0030): a
-      # binary that does not build on the certified module fails here.
+      # 03 build — the default build, the FIPS build (ADR 0030), and the
+      # tools the release ships for every platform it ships them on
+      # (build-cross: acpctl, acp-keygen and vgconsole for Linux, macOS
+      # and Windows): a binary that does not build on the certified
+      # module, or a tool that does not build for a platform the release
+      # names, fails here and not at the release (finding N8: a change
+      # that did not build acpctl for Windows passed the gate).
       - name: build
-        run: make build build-fips
+        run: make build build-fips build-cross
 
       # 08 lint
       - name: golangci-lint
