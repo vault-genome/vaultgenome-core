@@ -133,6 +133,7 @@ func handshakeRaw(t *testing.T, f *httpFixture) []byte {
 type errRegistrar struct{ err error }
 
 func (r errRegistrar) RegisterSealing(ids.KeyID, []byte) error { return r.err }
+func (errRegistrar) EraseSealing(ids.KeyID) bool               { return false }
 
 // errReader fails on the first read, standing in for a client that
 // drops the connection mid-body.

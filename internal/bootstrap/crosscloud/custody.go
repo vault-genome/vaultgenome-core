@@ -148,7 +148,12 @@ type Custody struct {
 	// this destination's answer to the token's handshake, and for no
 	// longer than ShareLife whatever the token says. So a key is assembled
 	// only from shares whose decisions are open at one moment, and
-	// decisions made at different times do not add up. Zero selects
+	// decisions made at different times do not add up. A key assembled is
+	// kept while one of those decisions is open — the standby restores it,
+	// and tries again a restore that failed, while one of them can still
+	// take the receipt —; when the last of them closes it is erased, and so
+	// is what was assembled of it: a later release, under decisions open
+	// then, assembles it anew (finding A8-10). Zero selects
 	// DefaultShareLife.
 	ShareLife time.Duration
 
@@ -844,8 +849,11 @@ type assembly struct {
 	// refused are the shares that did not pass, with who signed them.
 	refused []receipt.RefusedShare
 	// done is set once the key was assembled and registered: the sharing
-	// and the releases that gave it.
-	done *receipt.Custody
+	// and the releases that gave it; until is when the last of their
+	// decisions closes, and the key is erased with the assembly
+	// (forgetLocked).
+	done  *receipt.Custody
+	until time.Time
 }
 
 // dropOf erases every share the custodian has here.
@@ -904,8 +912,11 @@ func (r *Receiver) keptUntil(token krt.KeyReleaseToken, pk *pendingKey) time.Tim
 // more a refusal whose decision is: a later decision of that custodian's
 // brings its share, or its refusal, again.
 func (r *Receiver) expireLocked(now time.Time) {
-	for _, a := range r.assemblies {
+	for kid, a := range r.assemblies {
 		if a.done != nil {
+			if !now.Before(a.until) {
+				r.forgetLocked(kid)
+			}
 			continue
 		}
 		for index, of := range a.held {
@@ -929,6 +940,26 @@ func (r *Receiver) expireLocked(now time.Time) {
 		if len(live) == 0 {
 			delete(r.refusals, kid)
 		}
+	}
+}
+
+// forgetLocked erases a key assembled here once the last of the decisions
+// it was released under is closed — a restore after that is one no
+// custodian takes the receipt of —, and what was assembled of it: the key
+// leaves the keystore (whether a restore erased it already or not), this
+// destination no longer holds it delivered, and the name goes with the
+// assembly; a later release, under decisions open then, assembles it anew.
+// The caller holds the lock.
+func (r *Receiver) forgetLocked(kid ids.KeyID) {
+	r.registrar.EraseSealing(kid)
+	delete(r.delivered, kid)
+	if a := r.assemblies[kid]; a != nil {
+		a.dropAll()
+	}
+	delete(r.assemblies, kid)
+	r.assembling = slices.DeleteFunc(r.assembling, func(k ids.KeyID) bool { return k == kid })
+	if r.named == kid {
+		r.named, r.back = "", nil
 	}
 }
 
@@ -1316,7 +1347,22 @@ func (r *Receiver) assemble(kid ids.KeyID) bool {
 		// with the refusals that stood as its shares were combined.
 		done.SteppedBack = over
 		a.done = done
-		delivery := Delivery{KeyIDs: []ids.KeyID{kid}, At: r.clock.Now().UTC(), Custody: cloneCustody(done)}
+		// The key is kept while one of the decisions its shares came under
+		// is open, and erased when the last closes, whether anything comes
+		// for it or not.
+		a.until = used[0].until
+		for _, h := range used[1:] {
+			if h.until.After(a.until) {
+				a.until = h.until
+			}
+		}
+		now := r.clock.Now().UTC()
+		time.AfterFunc(max(0, a.until.Sub(now)), func() {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			r.expireLocked(r.clock.Now().UTC())
+		})
+		delivery := Delivery{KeyIDs: []ids.KeyID{kid}, At: now, Custody: cloneCustody(done)}
 		r.mu.Unlock()
 
 		if r.onDelivery != nil {

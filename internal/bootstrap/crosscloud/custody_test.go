@@ -42,11 +42,28 @@ type custodyFixture struct {
 	coords     map[uint32]*kms.Coordinator
 }
 
-// recordingRegistrar keeps what was registered, beside the keystore.
+// recordingRegistrar keeps what was registered, beside the keystore, and
+// what was erased.
 type recordingRegistrar struct {
-	mu    sync.Mutex
-	inner KeyRegistrar
-	keys  map[ids.KeyID][]byte
+	mu     sync.Mutex
+	inner  KeyRegistrar
+	keys   map[ids.KeyID][]byte
+	erased []ids.KeyID
+}
+
+func (r *recordingRegistrar) EraseSealing(kid ids.KeyID) bool {
+	held := r.inner.EraseSealing(kid)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.keys, kid)
+	r.erased = append(r.erased, kid)
+	return held
+}
+
+func (r *recordingRegistrar) erasures() []ids.KeyID {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]ids.KeyID(nil), r.erased...)
 }
 
 func (r *recordingRegistrar) RegisterSealing(kid ids.KeyID, material []byte) error {

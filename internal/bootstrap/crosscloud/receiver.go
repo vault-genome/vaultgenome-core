@@ -61,11 +61,15 @@ type HandshakeResponse struct {
 
 // KeyRegistrar is the destination-side keystore abstraction used to
 // register unwrapped DEKs. The MVP implementation is
-// keys.InMemoryStore (its RegisterSealing(kid, material) method
-// matches this interface). Production deployments wrap a
+// keys.InMemoryStore (its RegisterSealing and EraseSealing methods
+// match this interface). Production deployments wrap a
 // hardware-backed keystore (HSM, TEE-bound storage).
 type KeyRegistrar interface {
 	RegisterSealing(kid ids.KeyID, material []byte) error
+	// EraseSealing wipes and forgets a key it registered, and says
+	// whether it held it: a key assembled here from custodians' shares,
+	// once the decisions it was released under are closed (Custody).
+	EraseSealing(kid ids.KeyID) bool
 }
 
 // Defaults for the outstanding-handshake table.

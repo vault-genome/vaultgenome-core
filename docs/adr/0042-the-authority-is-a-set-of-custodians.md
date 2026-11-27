@@ -482,8 +482,13 @@ published work this record names where it uses it.
    and is on record against its custodian: the receipt names each
    release by its token, one token to a release, and the standby takes
    only what its receipt can name — else the key would be given and the
-   receipt not signed. A key that is assembled stays: the
-   standby restores it however long that takes. It keeps the name, also
+   receipt not signed. A key that is assembled stays while one of the
+   decisions it was released under is open: the standby restores it,
+   and tries again a restore that failed, while one of them can still
+   take the receipt. When the last of them closes the key is erased with
+   what was assembled of it — a restore after that is one no custodian
+   takes the receipt of —, and a later release, under decisions open
+   then, assembles it anew (finding A8-10). It keeps the name, also
    when it was assembled while the standby read its chain to name a key
    and found a newer generation held whole: nothing of it is dropped for
    that one, and there is one key, one restore. The shares are combined

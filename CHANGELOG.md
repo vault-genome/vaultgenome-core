@@ -2801,6 +2801,20 @@ given release can still open.
 
 ### Fixed
 
+- **A key a destination assembled from custodians' shares goes when the
+  decisions it was released under are closed** (`internal/bootstrap/
+  crosscloud`; ADR 0042, decision 5). A restore that failed left the key
+  assembled in the destination's keystore, so a later release could try
+  again; under custodians a later release found the key assembled and
+  did not assemble it again, and the key stayed for good. Now it stays
+  while one of the decisions its shares came under is open — the
+  standby restores it, and tries a restore that failed again, while one
+  of them can still take the receipt — and is erased, with what was
+  assembled of it, when the last closes, whether anything comes for it
+  or not; a later release, under decisions open then, assembles it anew.
+  `crosscloud.KeyRegistrar` gains `EraseSealing`, which
+  `keys.InMemoryStore` has. Finding A8-10 of the pre-release reading.
+
 - **A generation sealed long before its failover is not lost to its
   chip's maker** (`internal/vault/failover`, `internal/genome/sentinel`,
   `cmd/sagvd`; ADR 0042, "What a later reader cannot check"). At a
