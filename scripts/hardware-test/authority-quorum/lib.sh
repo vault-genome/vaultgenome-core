@@ -42,9 +42,9 @@
 # (ADR 0042, decision 5; run.sh, dry-run.sh): the machines are told
 # nothing of it.
 if [ "${VG_WHERE:-cloud}" = cloud ]; then
-  INTERVAL=3s; SETTLE=4s; POLL=1s; ASK_STANDBY=10s; SILENCE=30s; CYCLE=3
+  INTERVAL=3s; SETTLE=4s; POLL=1s; ASK_STANDBY=10s; SILENCE=30s; CYCLE=3; SO_FAR_EVERY=60
 else
-  INTERVAL=200ms; SETTLE=300ms; POLL=200ms; ASK_STANDBY=1500ms; SILENCE=4s; CYCLE=0.3
+  INTERVAL=200ms; SETTLE=300ms; POLL=200ms; ASK_STANDBY=1500ms; SILENCE=4s; CYCLE=0.3; SO_FAR_EVERY=5
 fi
 # How long a sentinel is given to take the word of every custodian it is
 # to deal to, and how long the custodians are given to hold a generation
@@ -179,9 +179,35 @@ await() { # await <object> <file> <seconds>: the object, once it is there
 
 # finish <DONE|FAILED|LOST>: the machine's record leaves, then its marker.
 finish() {
+  [ -z "${SO_FAR:-}" ] || kill "$SO_FAR" 2>/dev/null || true
   cp "$VG_H/console.log" "$OUT/console.log" 2>/dev/null || true
   tar -C "$OUT" -czf "$VG_H/out.tgz" . 2>/dev/null && put "$VG_H/out.tgz" "out/$LEG.tgz" 2>/dev/null || true
   put_str "out/$LEG/$1" "$1 at $(date -u +%Y-%m-%dT%H:%M:%SZ)" 2>/dev/null || true
+}
+
+# so_far: the machine's record as it stands, every minute, beside the one
+# it sends once it is done (finish): its own account so far, and the last
+# 4 MB of each live log under its home — of the daemons and the commands it
+# runs. Every SO_FAR_EVERY seconds: a minute on servers, five on a
+# workstation, where a dry run holds every machine to having put it. A
+# run that ends before the machine is done keeps that instead
+# (run.sh, cleanup: <leg>-so-far/), so that a run that did not pass says
+# what a machine still at work did, and why it waited: on 2026-11-27 a
+# run of step 13 that stopped deleted custodian 2 with all it had not
+# sent. Started in the background once the machine's record has a folder.
+so_far() {
+  local stage f
+  [ -n "${VG_H:-}" ] && [ -n "${OUT:-}" ] && [ -n "${LEG:-}" ] || return 0
+  stage="$VG_H/.so-far"
+  while :; do
+    sleep "${SO_FAR_EVERY:-60}"
+    rm -rf "$stage" && mkdir -p "$stage/live" || continue
+    cp -R "$OUT"/. "$stage/" 2>/dev/null || true
+    for f in "$VG_H"/*.log ${GO:+"$GO"/*.log}; do
+      [ ! -f "$f" ] || tail -c 4000000 "$f" > "$stage/live/$(basename "$f")" 2>/dev/null || true
+    done
+    tar -C "$stage" -czf "$VG_H/.so-far.tgz" . 2>/dev/null && put "$VG_H/.so-far.tgz" "out/$LEG-so-far.tgz" 2>/dev/null || true
+  done
 }
 
 # --- a word the sentinel does not take

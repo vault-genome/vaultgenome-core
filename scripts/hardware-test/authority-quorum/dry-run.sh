@@ -589,5 +589,17 @@ for leg in $LEGS; do
   [ ! -f "$SHARE/out/$leg.tgz" ] || tar -C "$EVIDENCE/$leg" -xzf "$SHARE/out/$leg.tgz"
 done
 echo "$LOST_WITH" > "$EVIDENCE/lost-with-the-primary.txt"
-if bash "$HERE/check.sh" "$EVIDENCE" && ended; then RESULT=PASS; fi
+# Every machine put its record as it stood, beside the one it sent once
+# done (lib.sh, so_far): its own account and its live logs, what a run on
+# servers keeps of a machine still at work when it stops. A custodian in
+# another store's is carried by the postman as the rest of its record.
+SO_FAR=yes
+for leg in $LEGS; do
+  f="$SHARE/out/$leg-so-far.tgz"
+  if [ ! -f "$f" ] || ! tar -tzf "$f" 2>/dev/null | grep -qx './steps.txt' || ! tar -tzf "$f" 2>/dev/null | grep -q '^\./live/.*\.log$'; then
+    log "   FAIL  $leg put no record as it stood, with its own account and its live logs ($leg-so-far.tgz)"; SO_FAR=no
+  fi
+done
+[ "$SO_FAR" = no ] || log "   every machine of the run put its record as it stood, with its own account and its live logs"
+if bash "$HERE/check.sh" "$EVIDENCE" && ended && [ "$SO_FAR" = yes ]; then RESULT=PASS; fi
 if [ "$RESULT" = PASS ]; then echo "DRY RUN ($MODE): PASS"; else echo "DRY RUN ($MODE): FAIL"; exit 1; fi

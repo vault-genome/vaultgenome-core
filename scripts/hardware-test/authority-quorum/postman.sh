@@ -74,6 +74,10 @@ mkdir -p "$OUT" "$M/down"; cd "$VG_H" || exit 1
 exec > >(tee -a "$VG_H/console.log") 2>&1
 # shellcheck source=lib.sh
 . "$KIT/lib.sh"
+# Its record as it stands, beside the one it sends when it is done
+# (lib.sh, so_far): started before the trap below, so that nothing of it
+# is ever said as the machine's own failure.
+so_far & SO_FAR=$!
 export COPYFILE_DISABLE=1
 if [ "$VG_WHERE" = cloud ]; then PACE=1; else PACE=0.2; fi
 SSH=(-i /root/postman.key -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/root/known_hosts

@@ -209,6 +209,10 @@ mkdir -p "$OUT" "$COPY" "$STANDBY_COPY" "$VG_H/vcek-cache" "$VG_H/transport"; cd
 exec > >(tee -a "$VG_H/console.log") 2>&1
 # shellcheck source=lib.sh
 . "$LIB"
+# Its record as it stands, beside the one it sends when it is done
+# (lib.sh, so_far): started before the trap below, so that nothing of it
+# is ever said as the machine's own failure.
+so_far & SO_FAR=$!
 trap 'finish FAILED' ERR
 set -eE
 read -r VAULT_PORT API_PORT HEALTH_PORT WORD_PORT INNER_PORT <<< "$VG_PORTS"

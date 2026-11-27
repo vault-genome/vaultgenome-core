@@ -314,9 +314,12 @@ cleanup() {
       { [ -s "$EVIDENCE/${n%-"$LOW"}-serial-console.txt" ] && ! names_the_runner "$EVIDENCE/${n%-"$LOW"}-serial-console.txt"; } || rm -f "$EVIDENCE/${n%-"$LOW"}-serial-console.txt"
     done
     [ "$LAYOUT" != three-clouds ] || afar_trace
-    # And what a machine had sent of its record when the run ended.
+    # And what a machine had sent of its record when the run ended; of one
+    # still at work, its record as it stood at its last minute (lib.sh,
+    # so_far).
     for leg in $LEGS; do
       [ -d "$EVIDENCE/$leg" ] || ! has "out/$leg.tgz" || collect "$leg"
+      if [ ! -d "$EVIDENCE/$leg" ] && has "out/$leg-so-far.tgz"; then collect "$leg-so-far"; fi
     done
   fi
   if [ "$LAYOUT" = three-clouds ]; then

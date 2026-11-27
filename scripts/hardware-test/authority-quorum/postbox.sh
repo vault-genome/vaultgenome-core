@@ -60,8 +60,11 @@ def under(rel):
             names.append(os.path.relpath(os.path.join(d, f), store))
 under("handoff/custodian-" + i)
 under("out/custodian-" + i)
-if os.path.isfile(os.path.join(store, "out/custodian-%s.tgz" % i)):
-    names.append("out/custodian-%s.tgz" % i)
+for name in ("out/custodian-%s.tgz" % i, "out/custodian-%s-so-far.tgz" % i):
+    # its record once it is done, and its record as it stands meanwhile
+    # (lib.sh, so_far)
+    if os.path.isfile(os.path.join(store, name)):
+        names.append(name)
 if os.path.isdir(os.path.join(store, "progress")):
     for f in os.listdir(os.path.join(store, "progress")):
         if f == "custodian-" + i or f.startswith("custodian-%s." % i) or f.startswith("custodian-%s-" % i):
