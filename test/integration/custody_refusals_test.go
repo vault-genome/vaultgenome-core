@@ -87,10 +87,18 @@ func TestLiveCustody_OneCustodianAloneBringsNoMachineIn(t *testing.T) {
 	waitFor(t, 20*time.Second, "generation 0", func() bool { return r.records(t) >= 1 })
 	r.waitHeld(t, 0, 1, 2, 3)
 
-	// The primary and custodians 1 and 3 are lost at once.
+	// The primary and custodians 1 and 3 are lost at once — gone as servers
+	// go: their addresses take a question and answer nothing, and each
+	// question to them costs its whole wait. A process that dies on a
+	// workstation leaves a refusal there instead, which answers at once:
+	// as first written this test lost them so, and showed nothing of a
+	// custodian whose decisions follow one another while a round of its
+	// waits for answers that do not come (on servers, step 13 of ADR 0042).
 	primary.kill()
 	procs[0].kill()
 	procs[2].kill()
+	goneAt(t, r.custodians[0].listen)
+	goneAt(t, r.custodians[2].listen)
 	two := procs[1]
 
 	waitFor(t, 30*time.Second, "custodian 2's share at the standby, and no other", func() bool {
@@ -328,6 +336,46 @@ func startMachineX(t *testing.T, at string, suite kms.Suite, custodians []string
 	go func() { _ = x.srv.Serve(ln) }()
 	t.Cleanup(x.stop)
 	return x
+}
+
+// goneAt holds the address of a machine that is gone, as a server's is
+// once it is deleted: what is sent there waits, and nothing answers — not
+// even the refusal a process that died leaves on a workstation, which
+// answers at once. Until the test ends.
+func goneAt(t *testing.T, at string) {
+	t.Helper()
+	var ln net.Listener
+	var err error
+	for range 50 { // the port of the process that died may take a moment to be free
+		if ln, err = net.Listen("tcp", at); err == nil {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var held []net.Conn
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			held = append(held, c)
+			mu.Unlock()
+		}
+	}()
+	t.Cleanup(func() {
+		_ = ln.Close()
+		mu.Lock()
+		defer mu.Unlock()
+		for _, c := range held {
+			_ = c.Close()
+		}
+	})
 }
 
 // stop takes machine X away from the address: nothing answers there.

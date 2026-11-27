@@ -236,6 +236,30 @@ func (t *tending) changed() {
 	}
 }
 
+// between is what a custodian does between two decisions of its own, once
+// one has run out its life with no restore confirmed and before it watches
+// again (ADR 0042, decisions 5 and 8): its hearing takes a round in full
+// and puts on the log what it heard — the failover has let the log go —,
+// and the keeper it tends with takes a pass and its rounds, the decision on
+// each custodian it holds lost among them. Each round waits as long as its
+// own answers take, and no trigger cuts it short: a trigger that stands
+// still is a new decision, on what the custodian knows then. As first built
+// it watched again at once: on servers a trigger that still stood began
+// the next decision within a poll, while a question to a machine that is
+// gone waits a sixth of the policy's time to hold a custodian lost for its
+// answer, and between its decisions what the custodian heard of the others
+// came on no log, nor was any custodian it held lost decided.
+func (h *custodianHost) between(ctx context.Context) error {
+	var errs []error
+	if hh := h.hearingNow(); hh != nil {
+		errs = append(errs, hh.Pass(ctx))
+	}
+	if t := h.tendingNow(); t != nil {
+		errs = append(errs, t.tend(ctx), h.rounds(ctx, t))
+	}
+	return errors.Join(errs...)
+}
+
 // recordedBeside tells the keepers of the tending, when there is one, that
 // the run put something on the custodian's log beside them (tending.changed;
 // failoverRun.onTheHostsLog). It takes no floor: the run calls it once it
