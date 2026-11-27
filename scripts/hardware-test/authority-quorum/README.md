@@ -680,7 +680,12 @@ needs Go and Python 3. It says nothing about real chips, sealed keys,
 the model or real timings: a generation there is a small tree in a
 genome's shape, the gate's door answers each fixture with the reference
 the tree holds, and the training that goes on is a file written a moment
-later. Its policy's times are a tenth of `run.sh`'s and less: a heartbeat
+later. Nor does it run `run.sh` itself: what that does on the clouds —
+it boots each machine, records where it stood, sees it dead and deletes
+it — a run on servers alone shows, and `shellcheck` holds its form. On
+2026-11-27 the first run of `replace` on servers found a call of
+`ext_ip`, a function of the three clouds' alone, in the rehearsal's
+layout. Its policy's times are a tenth of `run.sh`'s and less: a heartbeat
 is lost after four seconds, and a custodian holds another lost after
 twelve.
 

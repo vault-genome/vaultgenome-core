@@ -778,13 +778,18 @@ if [ "$MODE" = replace ]; then
   # shellcheck disable=SC2086  # the zone list is split into words on purpose
   boot "$STANDBY_C" "$MACHINE" "$HERE/standby.sh" "" gcp-sev-snp ${ZONES_C//,/ }
   BOOT_ROLE=""
-  echo "standby-c=$STANDBY_C zone=$(zone_of "$STANDBY_C") machine=$MACHINE ip=$(ip_of "$STANDBY_C") external=$(ext_ip "$STANDBY_C") (booted once A was deleted)" >> "$EVIDENCE/machines.txt"
+  # Its address from outside where the layout reaches machines from outside,
+  # as B's (three clouds: clouds.sh, ext_ip); in one cloud none is recorded,
+  # as of every other machine.
+  outside=""; [ "$LAYOUT" != three-clouds ] || outside=" external=$(ext_ip "$STANDBY_C")"
+  echo "standby-c=$STANDBY_C zone=$(zone_of "$STANDBY_C") machine=$MACHINE ip=$(ip_of "$STANDBY_C")$outside (booted once A was deleted)" >> "$EVIDENCE/machines.txt"
 fi
 if [ "$MODE" = replace-stranger ]; then
   log "   machine X, which no policy names, is booted now that A is gone"
   # shellcheck disable=SC2086  # the zone list is split into words on purpose
   boot "$STRANGER" "$MACHINE_R" "$HERE/stranger.sh" "" gcp-sev-snp ${ZONES_X//,/ }
-  echo "stranger=$STRANGER zone=$(zone_of "$STRANGER") machine=$MACHINE_R ip=$(ip_of "$STRANGER") external=$(ext_ip "$STRANGER") (booted once A was deleted; no policy names it)" >> "$EVIDENCE/machines.txt"
+  # In one cloud, as replace-stranger always is: no address from outside.
+  echo "stranger=$STRANGER zone=$(zone_of "$STRANGER") machine=$MACHINE_R ip=$(ip_of "$STRANGER") (booted once A was deleted; no policy names it)" >> "$EVIDENCE/machines.txt"
 fi
 
 log "== 8. what the custodians that are left do, each by itself (up to 30 min)"
