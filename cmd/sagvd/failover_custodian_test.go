@@ -1209,6 +1209,55 @@ func TestCustodianHost_TheWatchReturnsOnceTheTendingIsOver(t *testing.T) {
 	}
 }
 
+// What the run puts on the custodian's log — its failover, and what it
+// records once that is carried out, the chain the standby continues among
+// it — the host's keepers are told of, as of what one of them records, and
+// read before their next pass (failoverRun.onTheHostsLog): the keeper of
+// the primary's chain closed by the failover learns from that log alone
+// that the chain ended, and only then destroys the key of a share a
+// re-dealing replaced. As first built they were not told: a custodian that
+// took its share of the standby's first generation before it recorded the
+// chain kept that key until something else came on its log — in the dry
+// run of part two of the authority-quorum kit, never.
+func TestCustodianHost_TheKeepersReadOnWhatTheRunRecords(t *testing.T) {
+	f := newFailoverFixture(t)
+	f.asCustodianHost(t)
+	pol := f.readPolicy(t, f.custodyPolicyWith(t, "failover-custody-told.json", f.mine(t, 2)))
+	clock := shared_time.NewSystemClock()
+	mat, err := LoadMaterials(f.cfg, clock)
+	require.NoError(t, err)
+	defer func() { mat.Store.Zeroize(); _ = mat.Close() }()
+	keys, err := openCustodianKeys(f.cfg, mat, pol)
+	require.NoError(t, err)
+	logger := slog.New(slog.DiscardHandler)
+	host, err := newCustodianHost(f.cfg, clock, mat, pol, keys, logger)
+	require.NoError(t, err)
+	require.NoError(t, host.tendPrimary(f.outbox, nil, time.Second))
+	tt := host.tendingNow()
+	require.NotNil(t, tt)
+	unread := func() []bool {
+		var out []bool
+		for _, k := range tt.keepers() {
+			out = append(out, k.Unread())
+		}
+		return out
+	}
+	require.NoError(t, tt.tend(t.Context()))
+	require.Equal(t, []bool{false}, unread(), "a keeper that has passed has read the log")
+
+	run := &failoverRun{cfg: f.cfg, pol: pol, clock: clock, mat: mat, logger: logger, outbox: f.outbox, poll: 20 * time.Millisecond,
+		custodianKeys: &keys, host: host, lastWord: lastWordDir(f.cfg)}
+	_, err = run.carryOut(func(*failover.Executor) error {
+		require.Equal(t, []bool{false}, unread(), "the keepers are told once the run has let the floor go")
+		return nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, []bool{true}, unread(), "what the run put on the log, the keepers are to read")
+	require.NoError(t, tt.tend(t.Context()))
+	require.Equal(t, []bool{false}, unread(), "and at their next pass they read it")
+	require.NoError(t, host.whenTheFloorIsFree(func() error { return nil }), "the floor is free once the run is done")
+}
+
 // What the host says of a re-dealing that keeps generations it holds from
 // coming in force for it (waited): nothing before the policy's time since
 // this run took its first round in it, nor while nothing waits; then each

@@ -236,6 +236,16 @@ func (t *tending) changed() {
 	}
 }
 
+// recordedBeside tells the keepers of the tending, when there is one, that
+// the run put something on the custodian's log beside them (tending.changed;
+// failoverRun.onTheHostsLog). It takes no floor: the run calls it once it
+// has let the floor go.
+func (h *custodianHost) recordedBeside() {
+	if t := h.tendingNow(); t != nil {
+		t.changed()
+	}
+}
+
 // held is what a round deals: the genome keys every keeper of the tending
 // holds, each once — the keeper of the standby's chain's, then the closed
 // chain's —, as many as one opening names (statement.MaxGenerations): every

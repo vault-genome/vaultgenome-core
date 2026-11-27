@@ -626,11 +626,7 @@ func (r *failoverRun) stopList() (trust.StopListSource, error) {
 // log go, and does not wait at the file for it
 // (custodianHost.whenTheFloorIsFree).
 func (r *failoverRun) carryOut(act func(*failover.Executor) error) (failoverOutput, error) {
-	if r.host != nil {
-		r.host.floor.Lock()
-		defer r.host.floor.Unlock()
-	}
-	return r.onTheLog(false, act)
+	return r.onTheHostsLog(false, act)
 }
 
 // afterTheFailover is onTheLog for what a run records once its failover is
@@ -639,11 +635,28 @@ func (r *failoverRun) carryOut(act func(*failover.Executor) error) (failoverOutp
 // the keeper of the standby's chain records a share or the run records
 // the chain.
 func (r *failoverRun) afterTheFailover(act func(*failover.Executor) error) (failoverOutput, error) {
-	if r.host != nil {
-		r.host.floor.Lock()
-		defer r.host.floor.Unlock()
+	return r.onTheHostsLog(true, act)
+}
+
+// onTheHostsLog is onTheLog under the floor of the custodian's host, when
+// there is one (carryOut, afterTheFailover). Once the floor is free again
+// the host's keepers are told that the run put something on the
+// custodian's log beside them, as they are of what one of them records
+// (custodianHost.recordedBeside): the keeper of the primary's chain closed
+// by the failover reads there the chain the standby continues, which ends
+// that chain, and only then destroys the key of a share a re-dealing
+// replaced. As first built they were not told: a custodian that took its
+// share of the standby's first generation before it recorded the chain
+// kept that key until something else came on its log — in the dry run of
+// part two of the authority-quorum kit, never.
+func (r *failoverRun) onTheHostsLog(resumed bool, act func(*failover.Executor) error) (failoverOutput, error) {
+	if r.host == nil {
+		return r.onTheLog(resumed, act)
 	}
-	return r.onTheLog(true, act)
+	defer r.host.recordedBeside()
+	r.host.floor.Lock()
+	defer r.host.floor.Unlock()
+	return r.onTheLog(resumed, act)
 }
 
 // goOn is what is left after a confirmed restore under a policy that

@@ -789,13 +789,22 @@ func (k *Keeper) readOn(events []audit_event.AuditEvent, _ func(audit_event.Kind
 }
 
 // Changed tells the keeper that something was put on this custodian's log
-// beside it — a re-dealing put new shares in force for the custodian, or
+// beside it — a re-dealing put new shares in force for the custodian,
 // another keeper of the custodian took a share, found a fault or destroyed
-// a key. The keeper reads the log on before its next pass does anything
-// else. Until then it goes by what it had read: it holds what it held, and
-// nothing it does on that is wrong, only late — but for a destruction,
-// which it records on no log read short (recordDestructions).
+// a key, or the custodian's failover recorded what it did, the chain the
+// standby continues among it. The keeper reads the log on before its next
+// pass does anything else. Until then it goes by what it had read: it holds
+// what it held, and nothing it does on that is wrong, only late — but for a
+// destruction, which it records on no log read short (recordDestructions).
+// The keeper of a chain a failover closed learns that the chain ended from
+// that log alone, and destroys the key of a share a re-dealing replaced
+// only then.
 func (k *Keeper) Changed() { k.changed.Store(true) }
+
+// Unread says whether something was put on this custodian's log beside the
+// keeper since it last read the log (Changed): it reads the log on before
+// its next pass does anything else.
+func (k *Keeper) Unread() bool { return k.changed.Load() }
 
 // inheritNow asks which re-dealings of a policy before this one this policy
 // inherits now (KeeperConfig.Inherits), while this custodian's log has a
