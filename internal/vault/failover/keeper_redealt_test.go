@@ -47,6 +47,8 @@ func (r redealt) Destroy(redealing, keyID string, _ time.Time) error {
 // SpendOver: this store keeps no offered keys.
 func (redealt) SpendOver(string, uint32, time.Time, replace.Journal) error { return nil }
 
+func (redealt) SpendGone(string, uint32, time.Time, replace.Journal) error { return nil }
+
 func (r redealt) Kept() ([]KeptShare, error) {
 	var out []KeptShare
 	for of, s := range r {
@@ -71,6 +73,8 @@ func (f sharesAs) Kept() ([]KeptShare, error) { return nil, nil }
 
 // SpendOver: nothing is destroyed here.
 func (f sharesAs) SpendOver(string, uint32, time.Time, replace.Journal) error { return nil }
+
+func (f sharesAs) SpendGone(string, uint32, time.Time, replace.Journal) error { return nil }
 
 // keeperOf is custodian i's keeper as it is started on its log now, with
 // the way to what the custodian keeps of re-dealings; the sentinel asks it

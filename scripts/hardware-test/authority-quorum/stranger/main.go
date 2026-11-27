@@ -140,10 +140,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready fun
 }
 
 // stranger is machine X: its keys, its chip, and the custodians it asks.
+// It offers a key for each envelope as the machine that comes in does —
+// for each asker and each generation, and for each asker's opening —,
+// made under suite when first asked for.
 type stranger struct {
 	signing  *crypto.SigningKey
 	digest   string
-	offered  *escrow.PrivateKey
+	suite    kms.Suite
+	offered  map[offeredFor]*escrow.PrivateKey
 	producer tee.Producer
 	kind     tee.Provider
 	client   *http.Client
@@ -165,10 +169,13 @@ func newStranger(kind, seedPath, descriptor string, suite kms.Suite, custodians 
 	if err != nil {
 		return nil, err
 	}
-	offered, err := escrow.GenerateKey(suite)
+	// A key is made under the suite before anything is heard: a suite this
+	// process cannot make keys under stops it here.
+	probe, err := escrow.GenerateKey(suite)
 	if err != nil {
 		return nil, fmt.Errorf("--suite %s: %w", suite, err)
 	}
+	probe.Clear()
 	transport := &http.Transport{}
 	if caPath != "" {
 		pem, err := os.ReadFile(caPath)
@@ -185,7 +192,7 @@ func newStranger(kind, seedPath, descriptor string, suite kms.Suite, custodians 
 	if err != nil {
 		return nil, err
 	}
-	x := &stranger{signing: signing, digest: statement.KeyDigest(signing.Public()), offered: offered, producer: p, kind: provider,
+	x := &stranger{signing: signing, digest: statement.KeyDigest(signing.Public()), suite: suite, offered: map[offeredFor]*escrow.PrivateKey{}, producer: p, kind: provider,
 		client: &http.Client{Timeout: 5 * time.Second, Transport: transport}, asks: custodians, every: every, out: out, lastAsk: map[string]time.Time{}}
 	me := map[string]any{"stranger": x.digest, "public_key": hex.EncodeToString(signing.Public().Bytes), "suite": string(signing.Public().Suite),
 		"kind": string(provider), "custodians": custodians}
@@ -248,12 +255,18 @@ func (x *stranger) offer(w http.ResponseWriter, req *http.Request) {
 			err = errors.New("the re-dealing seats no machine that comes in")
 		}
 	}
-	var answer []byte
+	var (
+		answer []byte
+		key    *escrow.PrivateKey
+	)
+	if err == nil {
+		key, err = x.keyFor(q.From, q.KeyID)
+	}
 	if err == nil {
 		maker := statement.Maker{Place: seat.Place, Key: x.signing.Public(), Sign: x.signing.Sign, Producer: x.producer, Kind: x.kind}
-		answer, err = maker.AnswerOffer(q, x.offered.PublicKey(), time.Now().UTC())
+		answer, err = maker.AnswerOffer(q, key.PublicKey(), time.Now().UTC())
 	}
-	asked := map[string]any{"asked": "offer", "from": q.From, "to": q.To, "answered": err == nil}
+	asked := map[string]any{"asked": "offer", "from": q.From, "to": q.To, "key_id": q.KeyID, "answered": err == nil}
 	if q.Redealing != nil {
 		asked["redealing"] = q.Redealing.ID()
 		asked["place"] = seat.Place
@@ -267,6 +280,27 @@ func (x *stranger) offer(w http.ResponseWriter, req *http.Request) {
 	x.note(asked)
 	_, _ = w.Write(answer)
 	x.parcels(q.Redealing.ID())
+}
+
+// offeredFor names a key the stranger offers: to the asker, for the
+// generation of keyID or, for none, for its opening.
+type offeredFor struct{ asker, keyID string }
+
+// keyFor is the key the stranger offers the asker for the generation of
+// keyID — for none, for its opening —, made when first asked for.
+func (x *stranger) keyFor(asker, keyID string) (*escrow.PrivateKey, error) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	at := offeredFor{asker, keyID}
+	if k, ok := x.offered[at]; ok {
+		return k, nil
+	}
+	k, err := escrow.GenerateKey(x.suite)
+	if err != nil {
+		return nil, err
+	}
+	x.offered[at] = k
+	return k, nil
 }
 
 // parcels asks each custodian, at the most once in a while for one

@@ -379,7 +379,7 @@ func TestLineage_ARenewalLeavesTheSetAndRenewsTheSharings(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, x.r.From, set, "the set is the one it was")
 	for place := uint32(1); place <= 3; place++ {
-		require.Len(t, p[place].dealer(), 2, "custodian %d opened, and dealt", place)
+		p[place].dealtOnce(x.kids)
 	}
 	renewed := make([]keyshare.Commitments, len(x.kids))
 	for g, keyID := range x.kids {

@@ -20,6 +20,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
@@ -109,10 +110,19 @@ func (x *strangerRig) end(t *testing.T) {
 // ask is the question custodian 2 asks for a key in the re-dealing.
 func (x *strangerRig) ask(t *testing.T, about string) (statement.Question, []byte) {
 	t.Helper()
+	return x.askFor(t, about, "", 7)
+}
+
+// askFor is custodian two's question about what, for the key of the
+// envelope of keyID — none: its opening — when it is for an offer, under a
+// number of n's.
+func (x *strangerRig) askFor(t *testing.T, about, keyID string, n byte) (statement.Question, []byte) {
+	t.Helper()
 	q := statement.Question{PolicySerial: 1, PolicySHA256: policySHA, From: "custodian-2", SigningKey: statement.KeyDigest(x.asker.Public()),
-		Place: 2, To: "reserve-1", About: about, Number: bytes.Repeat([]byte{7}, statement.NumberSize), At: time.Now().UTC()}
+		Place: 2, To: "reserve-1", About: about, Number: bytes.Repeat([]byte{n}, statement.NumberSize), At: time.Now().UTC()}
 	if about == statement.AboutOffer {
 		q.Redealing = &x.redealing
+		q.KeyID = keyID
 	}
 	q, err := statement.SignQuestion(q, x.asker.Public(), x.asker.Sign)
 	require.NoError(t, err)
@@ -207,6 +217,51 @@ func TestTheStrangerOffersUnderItsOwnKeyAndAsksForParcels(t *testing.T) {
 	defer x.mu.Unlock()
 	require.Equal(t, []string{x.redealing.ID()}, x.parcel)
 	require.Equal(t, true, lines[len(lines)-1]["stopped"])
+}
+
+// Machine X offers a key for each envelope, as the machine that comes in
+// does (finding A1-5): asked twice for the key of custodian two's opening
+// and once for that of a generation, it offers one key for the opening,
+// the same both times, and another for the generation, each offer naming
+// the key ID it was asked for; its record names the key ID of each
+// question.
+func TestTheStrangerOffersAKeyForEachEnvelope(t *testing.T) {
+	x := newStrangerRig(t)
+	const generation = "genome-0123456789ab-g4-ba9876543210"
+	var offers [][]byte
+	var questions []statement.Question
+	for i, keyID := range []string{"", generation, ""} {
+		q, raw := x.askFor(t, statement.AboutOffer, keyID, byte(10+i))
+		code, offer := x.post(t, raw)
+		require.Equal(t, http.StatusOK, code, string(offer))
+		offers, questions = append(offers, offer), append(questions, q)
+	}
+	x.end(t)
+	lines := x.lines(t)
+	me := lines[0]
+	pub, err := hex.DecodeString(me["public_key"].(string))
+	require.NoError(t, err)
+	key := crypto.SuitePublicKey{Suite: crypto.SignatureSuite(me["suite"].(string)), Bytes: pub}
+	chip, err := tee.NewSimulated([]byte("sagvd-custodian-v1"), x.seed)
+	require.NoError(t, err)
+	var keys []escrow.PublicKey
+	for i, offer := range offers {
+		check := statement.AnswerCheck{Question: questions[i], Check: statement.Check{PolicySerial: 1, PolicySHA256: policySHA, From: "reserve-1", Place: 1, Key: key,
+			Verifier: tee.NewSimulatedVerifier(chip.PublicKey(), chip.Measurement()), Measurements: []string{hex.EncodeToString(chip.Measurement())}}}
+		o, offered, err := statement.ParseOffer(offer, check, suite)
+		require.NoError(t, err, "offer %d", i)
+		require.Equal(t, questions[i].KeyID, o.KeyID, "offer %d", i)
+		keys = append(keys, offered)
+	}
+	require.True(t, keys[0].Equal(keys[2]), "the key of the opening, asked for again")
+	require.False(t, keys[0].Equal(keys[1]), "the key of a generation is not the opening's")
+	var named []string
+	for _, l := range lines[1:] {
+		if l["asked"] == "offer" {
+			named = append(named, l["key_id"].(string))
+		}
+	}
+	require.Equal(t, []string{"", generation, ""}, named)
 }
 
 // What is no question for a key in a re-dealing machine X answers with

@@ -123,7 +123,7 @@ func TestReplacing_WhatAMachineTakesItsRoundsIn(t *testing.T) {
 	must(t, err)
 	asker, err := three.rs.c.member(elsewhere, nil)
 	must(t, err)
-	question, err := asker.Ask(2, bytes.Repeat([]byte{5}, statement.NumberSize))
+	question, err := asker.Ask(2, "", bytes.Repeat([]byte{5}, statement.NumberSize))
 	must(t, err)
 	_, askedErr := two.rs.Asked(question)
 	kept, err := two.store.Redealings()
@@ -144,7 +144,7 @@ func TestReplacing_WhatAMachineTakesItsRoundsIn(t *testing.T) {
 	in2 := x.wire(x.reserve[1], 1, nil)
 	asker, err = two.rs.c.member(r2, nil)
 	must(t, err)
-	question, err = asker.Ask(1, bytes.Repeat([]byte{6}, statement.NumberSize))
+	question, err = asker.Ask(1, "", bytes.Repeat([]byte{6}, statement.NumberSize))
 	must(t, err)
 	if _, err := in2.rs.Asked(question); !errors.Is(err, ErrNotShown) {
 		t.Fatalf("the machine that comes in, asked before it was shown its set: %v", err)
@@ -153,7 +153,7 @@ func TestReplacing_WhatAMachineTakesItsRoundsIn(t *testing.T) {
 		t.Fatalf("not shown its set, the machine that comes in takes its rounds in %v", got)
 	}
 	must(t, in2.rs.Learn(context.Background(), x.carrier))
-	question, err = asker.Ask(1, bytes.Repeat([]byte{7}, statement.NumberSize))
+	question, err = asker.Ask(1, "", bytes.Repeat([]byte{7}, statement.NumberSize))
 	must(t, err)
 	if _, err := in2.rs.Asked(question); err != nil {
 		t.Fatalf("the machine that comes in, shown its set, asked again: %v", err)

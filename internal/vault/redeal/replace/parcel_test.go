@@ -25,12 +25,13 @@ import (
 )
 
 // wire is the three machines of a re-dealing and what passes between them:
-// the offers a custodian that stays holds of the others, which are in its
-// memory and no more, and the parcels, of which some are lost on the way.
+// the offers a custodian that stays holds of the others — by member and by
+// what each is for, its opening or a generation —, which are in its memory
+// and no more, and the parcels, of which some are lost on the way.
 type wire struct {
 	x    *rig
 	p    map[uint32]*party
-	bids map[uint32]map[uint32]Bid
+	bids map[uint32]map[bidOf]Bid
 	rnd  *mrand.Rand
 	// lost is how many of a hundred questions and parcels do not arrive, and
 	// forgets how many of a hundred turns find the custodian started again:
@@ -44,10 +45,17 @@ type wire struct {
 	alter func(from, to uint32, parcel *Parcel)
 }
 
+// bidOf names an offer a dealer holds: of the member in a place, for the
+// generation of keyID or, for none, for its opening.
+type bidOf struct {
+	place uint32
+	keyID string
+}
+
 func (x *rig) wire(p map[uint32]*party, seed int64, lost, forgets int) *wire {
-	w := &wire{x: x, p: p, bids: map[uint32]map[uint32]Bid{}, rnd: mrand.New(mrand.NewSource(seed)), lost: lost, forgets: forgets}
+	w := &wire{x: x, p: p, bids: map[uint32]map[bidOf]Bid{}, rnd: mrand.New(mrand.NewSource(seed)), lost: lost, forgets: forgets}
 	for _, dealer := range x.r.Dealers() {
-		w.bids[dealer.Place] = map[uint32]Bid{}
+		w.bids[dealer.Place] = map[bidOf]Bid{}
 	}
 	return w
 }
@@ -55,8 +63,10 @@ func (x *rig) wire(p map[uint32]*party, seed int64, lost, forgets int) *wire {
 func (w *wire) arrives() bool { return w.rnd.Intn(100) >= w.lost }
 
 // turn is one machine's turn: a custodian that stays asks the members it
-// holds no offer of, the machine does what it can, and gives its parcel to
-// each of the others. It returns what the turn came to.
+// holds no offer of for each key it still wants (Wants) — of its opening,
+// and of each generation it still deals —, the machine does what it can,
+// and gives its parcel to each of the others. It returns what the turn
+// came to.
 func (w *wire) turn(place uint32) Turned {
 	t := w.x.t
 	t.Helper()
@@ -65,25 +75,28 @@ func (w *wire) turn(place uint32) Turned {
 		if w.rnd.Intn(100) < w.forgets {
 			clear(held)
 		}
+		// A machine that asks nothing more is not asked for it.
+		wants, _ := w.p[place].member().Wants(w.x.kids)
 		for to := uint32(1); to <= 3; to++ {
-			if _, has := held[to]; to == place || has || w.gone[to] || !w.arrives() {
-				continue
+			for _, keyID := range wants {
+				if _, has := held[bidOf{to, keyID}]; to == place || has || w.gone[to] || !w.arrives() {
+					continue
+				}
+				question, err := w.p[place].member().Ask(to, keyID, w.x.number())
+				if err != nil {
+					continue
+				}
+				d, m := w.x.machines[place], w.x.machines[to]
+				q, err := statement.ParseQuestion(question, statement.QuestionCheck{PolicySerial: serial, PolicySHA256: w.x.policy, To: m.id, From: d.id, Place: place, Key: d.key.Public()})
+				require.NoError(t, err)
+				offer, err := w.p[to].member().Offer(q)
+				if err != nil || !w.arrives() {
+					continue
+				}
+				b, err := w.p[place].member().Bid(question, offer)
+				require.NoError(t, err)
+				held[bidOf{to, keyID}] = b
 			}
-			// A machine that asks nothing more is not asked for it.
-			question, err := w.p[place].member().Ask(to, w.x.number())
-			if err != nil {
-				continue
-			}
-			d, m := w.x.machines[place], w.x.machines[to]
-			q, err := statement.ParseQuestion(question, statement.QuestionCheck{PolicySerial: serial, PolicySHA256: w.x.policy, To: m.id, From: d.id, Place: place, Key: d.key.Public()})
-			require.NoError(t, err)
-			offer, err := w.p[to].member().Offer(q)
-			if err != nil || !w.arrives() {
-				continue
-			}
-			b, err := w.p[place].member().Bid(question, offer)
-			require.NoError(t, err)
-			held[to] = b
 		}
 		for _, b := range held {
 			bids = append(bids, b)
@@ -345,11 +358,13 @@ func TestTurn_TenCustodiansAreLostOneAfterAnotherAndEachIsReplaced(t *testing.T)
 // as the one before it was. After the last, any two shares of the set in
 // force give every key.
 func TestTurn_ACustodianIsLostAsSoonAsEveryMemberHoldsItsShare(t *testing.T) {
-	// Under the race detector, which finds nothing in one goroutine, three.
+	// Ten replacements. Under the race detector, which finds nothing in one
+	// goroutine, as few as show the case the rule is there for — a
+	// custodian lost with a sharing in force for some and not for all —,
+	// and three at the least: with a key for each envelope (finding A1-5)
+	// generations come in force sooner after they are held, and the case
+	// comes later in the run than the third.
 	steps := 10
-	if raceDetector {
-		steps = 3
-	}
 	x := newRig(t)
 	p := x.parties()
 	// The replacements before the one that runs, the newest last: of each
@@ -391,7 +406,7 @@ func TestTurn_ACustodianIsLostAsSoonAsEveryMemberHoldsItsShare(t *testing.T) {
 			apart++
 		}
 		x.unblamed(p)
-		if n == steps {
+		if n == steps || (raceDetector && n >= 3 && apart > 0) {
 			// The last replacement is carried to its end: every generation in
 			// force for every machine.
 			for rounds := 0; !w.done(); rounds++ {
@@ -430,11 +445,131 @@ func TestTurn_ACustodianIsLostAsSoonAsEveryMemberHoldsItsShare(t *testing.T) {
 	x.unblamed(p)
 }
 
+// inOrder is the keys named in the order a statement names generations
+// (statement.Order).
+func inOrder(keyIDs []string) []string {
+	out := slices.Clone(keyIDs)
+	slices.SortFunc(out, statement.Order)
+	return out
+}
+
+// dealtOnce holds what the machine's log says it dealt: it opened the
+// re-dealing once, and dealt each generation named once — in as many
+// dealings as the offers of the generations' keys came in, for each
+// generation waits for the offers of its own key (finding A1-5). It
+// returns how many dealings it made, its opening among them.
+func (p *party) dealtOnce(keyIDs []string) int {
+	t := p.x.t
+	t.Helper()
+	opened, dealt := 0, []string{}
+	records := p.dealer()
+	for _, d := range records {
+		if d.Act == ActOpened {
+			opened++
+			require.Empty(t, d.Generations, "machine %d: its opening deals no generation", p.place)
+			continue
+		}
+		require.NotEmpty(t, d.Generations, "machine %d: a dealing that is not its opening deals a generation", p.place)
+		for _, g := range d.Generations {
+			dealt = append(dealt, g.KeyID)
+		}
+	}
+	require.Equal(t, 1, opened, "machine %d opened the re-dealing once", p.place)
+	require.Equal(t, inOrder(keyIDs), inOrder(dealt), "machine %d dealt each generation once", p.place)
+	return len(records)
+}
+
+// once holds what a machine keeps and records of a re-dealing that has
+// stood for it, with nothing lost on the way any more: each thing once. Of
+// every dealer named, one opening and dealings that deal each generation
+// once; of every member, the acceptance of the openings, acceptances that
+// accept each generation once, and a record in force of each acceptance it
+// signed; and on the machine's own log what it dealt, what it accepted and
+// what it put in force, each once, and nothing else. How many dealings and
+// acceptances that is, is the wire's doing: a dealer's generations come in
+// as many dealings as the offers of their keys came in (finding A1-5), and
+// a member accepts each set of dealings that deal a generation (join.go).
+// It returns how many dealings the machine made and how many acceptances
+// it signed.
+func (p *party) once(dealers []uint32, keyIDs []string) (dealt, signed int) {
+	t := p.x.t
+	t.Helper()
+	want := inOrder(keyIDs)
+	opened, generations := map[uint32]int{}, map[uint32][]string{}
+	for _, s := range p.said(kept.Dealing) {
+		d, err := statement.ReadDealing(s.Raw)
+		require.NoError(t, err)
+		if len(d.Generations) == 0 {
+			opened[d.Place]++
+		}
+		for _, g := range d.Generations {
+			generations[d.Place] = append(generations[d.Place], g.KeyID)
+		}
+	}
+	require.Len(t, opened, len(dealers), "machine %d: the openings of the dealers, and of no one else", p.place)
+	require.Len(t, generations, len(dealers), "machine %d: the dealings of the dealers, and of no one else", p.place)
+	for _, dealer := range dealers {
+		require.Equal(t, 1, opened[dealer], "machine %d: the opening of dealer %d, once", p.place, dealer)
+		require.Equal(t, want, inOrder(generations[dealer]), "machine %d: each generation of dealer %d, once", p.place, dealer)
+	}
+	accepted, inForce := map[uint32][]statement.Acceptance{}, map[uint32]int{}
+	for _, s := range p.said(kept.Acceptance) {
+		var a statement.Acceptance
+		require.NoError(t, json.Unmarshal(s.Raw, &a))
+		accepted[s.Place] = append(accepted[s.Place], a)
+	}
+	for _, s := range p.said(kept.InForce) {
+		inForce[s.Place]++
+	}
+	require.Len(t, accepted, len(p.x.r.To), "machine %d: the acceptances of every member, and of no one else", p.place)
+	require.Len(t, inForce, len(p.x.r.To), "machine %d: the records in force of every member, and of no one else", p.place)
+	for _, seat := range p.x.r.To {
+		openings, of := 0, []string{}
+		for _, a := range accepted[seat.Place] {
+			if len(a.Generations) == 0 {
+				openings++
+			}
+			for _, g := range a.Generations {
+				of = append(of, g.KeyID)
+			}
+		}
+		require.Equal(t, 1, openings, "machine %d: member %d accepted the openings once", p.place, seat.Place)
+		require.Equal(t, want, inOrder(of), "machine %d: member %d accepted each generation once", p.place, seat.Place)
+		require.Equal(t, len(accepted[seat.Place]), inForce[seat.Place], "machine %d: of member %d, a record in force of each acceptance it signed", p.place, seat.Place)
+	}
+	// On its own log: what it dealt, what it accepted, what it put in force,
+	// each once — and nothing else.
+	if slices.Contains(dealers, p.place) {
+		dealt = p.dealtOnce(keyIDs)
+	} else {
+		require.Empty(t, p.dealer(), "machine %d deals nothing", p.place)
+	}
+	signed = len(accepted[p.place])
+	redealt := p.redealt()
+	require.Len(t, redealt, signed, "machine %d: a record of each acceptance it signed", p.place)
+	openings, of := 0, []string{}
+	for _, r := range redealt {
+		if len(r.Generations) == 0 {
+			openings++
+		}
+		for _, g := range r.Generations {
+			of = append(of, g.KeyID)
+		}
+	}
+	require.Equal(t, 1, openings, "machine %d: on its log, the openings accepted once", p.place)
+	require.Equal(t, want, inOrder(of), "machine %d: on its log, each generation accepted once", p.place)
+	require.Len(t, p.stood(), signed, "machine %d: on its log, each acceptance it signed in force once", p.place)
+	require.Len(t, p.log, dealt+2*signed, "machine %d: on its log, nothing else", p.place)
+	return dealt, signed
+}
+
 // The three machines of a replacement give each other parcels, in whatever
 // order, with questions and parcels lost on the way and custodians that
 // forget the offers they held: the re-dealing comes to stand for all
 // three, every generation comes in force, any two of the new shares give
-// each key, and nothing was signed, recorded or dealt twice on the way.
+// each key, and nothing was signed, recorded or dealt twice on the way —
+// in however many dealings a custodian's generations came, as the offers
+// of their keys came.
 func TestTurn_TheMachinesGiveEachOtherParcelsUntilTheReDealingStands(t *testing.T) {
 	// Under the race detector, which slows this eight times and finds
 	// nothing in one goroutine, two of the twelve are run.
@@ -442,6 +577,10 @@ func TestTurn_TheMachinesGiveEachOtherParcelsUntilTheReDealingStands(t *testing.
 	if raceDetector {
 		seeds = 2
 	}
+	// How many custodians, over the seeds, dealt their generations in more
+	// dealings than one: some must, for each generation waits for the offers
+	// of its own key (finding A1-5).
+	split := 0
 	for seed := int64(1); seed <= seeds; seed++ {
 		t.Run(fmt.Sprintf("seed %d", seed), func(t *testing.T) {
 			x := newRig(t)
@@ -465,40 +604,38 @@ func TestTurn_TheMachinesGiveEachOtherParcelsUntilTheReDealingStands(t *testing.
 				before[place] = len(p[place].log)
 			}
 			last := w.round()
+			var dealers []uint32
+			for _, seat := range x.r.Dealers() {
+				dealers = append(dealers, seat.Place)
+			}
 			for place := uint32(1); place <= 3; place++ {
 				require.Len(t, p[place].log, before[place], "machine %d", place)
-				require.Len(t, p[place].said(kept.Dealing), 4, "machine %d: the opening and one dealing of each custodian that stays", place)
-				require.Len(t, p[place].said(kept.Acceptance), 6, "machine %d", place)
-				require.Len(t, p[place].said(kept.InForce), 6, "machine %d", place)
+				dealt, signed := p[place].once(dealers, x.kids)
+				if dealt > 2 {
+					split++
+				}
 				require.Empty(t, last[place].Later, "machine %d", place)
 				parcel := last[place].Parcel
 				require.Equal(t, ParcelSchema, parcel.Schema)
 				require.Equal(t, x.r.ID(), parcel.Redealing.ID())
-				require.Len(t, parcel.Acceptances, 2, "of the openings, and of the generations")
-				require.Len(t, parcel.InForce, 2)
+				require.Len(t, parcel.Acceptances, signed, "of the openings, and of the generations")
+				require.Len(t, parcel.InForce, signed)
 				require.Empty(t, parcel.Charges)
-				dealt := 0
-				if place != 1 {
-					dealt = 2
-				}
-				require.Len(t, parcel.Dealings, dealt, "the opening and one dealing of a custodian that stays; none of the machine that came in")
-				// On its log: what it dealt, what it accepted, what it put in
-				// force, each once — and nothing else.
-				require.Len(t, p[place].dealer(), dealt)
-				require.Len(t, p[place].redealt(), 2)
-				require.Len(t, p[place].stood(), 2)
-				require.Len(t, p[place].log, dealt+4)
+				require.Len(t, parcel.Dealings, dealt, "the dealings of a custodian that stays, its opening among them; none of the machine that came in")
 				require.Len(t, p[place].held(), 2)
 			}
-			generations := accepted1(t, last[1].Parcel.Acceptances[1])
-			if len(generations.Generations) == 0 {
-				generations = accepted1(t, last[1].Parcel.Acceptances[0])
+			commitments := map[string]keyshare.Commitments{}
+			for _, raw := range last[1].Parcel.Acceptances {
+				for _, g := range accepted1(t, raw).Generations {
+					commitments[g.KeyID] = g.Commitments
+				}
 			}
-			for g := range x.kids {
-				x.gives(p, g, generations.Generations[g].Commitments)
+			for g, keyID := range x.kids {
+				x.gives(p, g, commitments[keyID])
 			}
 		})
 	}
+	require.Positive(t, split, "no custodian dealt its generations in more dealings than one: the test shows nothing of it")
 }
 
 // A sub-share that does not open reaches every machine by the parcels: the
@@ -512,7 +649,7 @@ func TestTurn_AFaultReachesEveryMachine(t *testing.T) {
 	// in a sub-share that does not open.
 	_, err := p[2].member().Open(p[2].bids(p))
 	require.NoError(t, err)
-	p[2].spoil = func(gens []statement.GenerationDealing, _ map[uint32]escrow.PublicKey) {
+	p[2].spoil = func(gens []statement.GenerationDealing) {
 		gens[0].SubShares[0].Ciphertext[0] ^= 1
 	}
 	p[2].deal(p, 0, 1)
@@ -542,7 +679,7 @@ func TestTurn_EachAccusationGoesWithItsDealing(t *testing.T) {
 	p := x.parties()
 	dealings := map[string]bool{}
 	for _, dealer := range []uint32{2, 3} {
-		p[dealer].spoil = func(gens []statement.GenerationDealing, _ map[uint32]escrow.PublicKey) {
+		p[dealer].spoil = func(gens []statement.GenerationDealing) {
 			gens[0].SubShares[0].Ciphertext[0] ^= 1
 		}
 		raw := p[dealer].deal(p, 0, 1)
@@ -778,7 +915,7 @@ func TestStand_WhatItKeepsOfTheGenerationInTheReDealingsBeforeIsDestroyed(t *tes
 	q[3].earlier = append(q[3].earlier, apart)
 	other := q[3].member().Earlier[1]
 	require.NoError(t, other.PutShare(x.kids[0], x.shares[0][3], x.old[0]))
-	_, err := other.Offer(1, kms.PolicyForThisProcess().Writes())
+	_, err := other.Offer(1, "", kms.PolicyForThisProcess().Writes())
 	require.NoError(t, err)
 	// And of a third, a key it offered a dealer there and no share: that
 	// one may stand for it yet and deal it what it is to keep, and is over
@@ -788,7 +925,7 @@ func TestStand_WhatItKeepsOfTheGenerationInTheReDealingsBeforeIsDestroyed(t *tes
 	waiting.To = []statement.Seat{{Place: 1, ID: "reserve-8"}, {Place: 2, ID: "custodian-2"}, {Place: 3, ID: "custodian-3"}}
 	require.NoError(t, waiting.Validate())
 	q[3].earlier = append(q[3].earlier, waiting)
-	asked, err := q[3].member().Earlier[2].Offer(1, kms.PolicyForThisProcess().Writes())
+	asked, err := q[3].member().Earlier[2].Offer(1, "", kms.PolicyForThisProcess().Writes())
 	require.NoError(t, err)
 
 	// The second replacement, as far as the certificates. The custodians
@@ -904,7 +1041,7 @@ func TestStand_WhatItKeepsOfTheGenerationInTheReDealingsBeforeIsDestroyed(t *tes
 		require.NoError(t, err)
 		require.Empty(t, live, "keys offered in %.12s", o.Redealing().ID())
 	}
-	_, err = q[3].member().Earlier[2].Offered(1, escrow.KeyTag(asked))
+	_, err = q[3].member().Earlier[2].Offered(1, "", escrow.KeyTag(asked))
 	require.NoError(t, err, "the key offered in a re-dealing before this one that it made no share in")
 	// The machine that came in by this replacement held nothing before.
 	_, err = q[2].member().Stand()

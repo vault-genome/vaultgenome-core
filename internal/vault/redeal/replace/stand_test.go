@@ -385,12 +385,28 @@ func TestStand_OneReDealingOfASet(t *testing.T) {
 	_, _, err = p[2].member().Kept.Share(x.kids[0])
 	require.ErrorIs(t, err, kept.ErrShareDestroyed)
 	// Its share of the earlier re-dealing's second generation is kept
-	// there: that re-dealing is not over for it, and the key it offered a
-	// dealer there still opens (SpendOffered).
-	offered, err := p[2].member().Kept.Offer(3, kms.PolicyForThisProcess().Writes())
-	require.NoError(t, err)
-	_, err = p[2].member().Kept.Offered(3, escrow.KeyTag(offered))
-	require.NoError(t, err, "the key offered in a re-dealing a share is kept of went")
+	// there: that re-dealing is not over for it, and the keys it offered a
+	// dealer there for its opening and for that generation still open
+	// (SpendOffered). The key it offered there for the generation in force
+	// in the later goes with its share, on the log once, as joined
+	// (SpendGeneration).
+	for _, keyID := range []string{"", x.kids[1]} {
+		offered, err := p[2].member().Kept.Offer(3, keyID, kms.PolicyForThisProcess().Writes())
+		require.NoError(t, err, "the key for %q", keyID)
+		_, err = p[2].member().Kept.Offered(3, keyID, escrow.KeyTag(offered))
+		require.NoError(t, err, "the key offered in a re-dealing a share is kept of, for %q", keyID)
+	}
+	_, err = p[2].member().Kept.Offer(3, x.kids[0], kms.PolicyForThisProcess().Writes())
+	require.ErrorIs(t, err, kept.ErrSpent, "the key of the generation whose share went")
+	var spent []SpentPayload
+	for _, e := range q[2].log {
+		var s SpentPayload
+		if e.Kind == audit_event.KindKeySharesRedealt && json.Unmarshal(e.Payload, &s) == nil && s.Act == ActSpent {
+			spent = append(spent, s)
+		}
+	}
+	require.Len(t, spent, 1)
+	require.Equal(t, [4]any{x.r.ID(), uint32(3), x.kids[0], kept.WhyJoined}, [4]any{spent[0].Redealing, spent[0].Dealer, spent[0].KeyID, spent[0].Why})
 	_, _, err = q[2].member().Kept.Share(x.kids[0])
 	require.NoError(t, err, "its share in the re-dealing that stands is as it was")
 	_, _, err = p[2].member().Kept.Share(x.kids[1])
@@ -399,7 +415,7 @@ func TestStand_OneReDealingOfASet(t *testing.T) {
 	again, err := q[2].member().Stand()
 	require.NoError(t, err)
 	require.Equal(t, got, again)
-	require.Len(t, q[2].log, len(kinds)+4, "two acceptances in each re-dealing, and nothing more")
+	require.Len(t, q[2].log, len(kinds)+4+len(spent), "two acceptances in each re-dealing, the key that went, and nothing more")
 
 	// From then on it takes part in no other re-dealing of the set: it
 	// offers no key in one, joins nothing, and has none stand.
@@ -407,10 +423,10 @@ func TestStand_OneReDealingOfASet(t *testing.T) {
 	require.ErrorIs(t, err, ErrElsewhere)
 	_, err = p[2].member().Stand()
 	require.ErrorIs(t, err, ErrElsewhere)
-	_, err = p[2].member().Offer(x.asks(3, 2, x.r))
+	_, err = p[2].member().Offer(x.asks(3, 2, x.r, ""))
 	require.ErrorIs(t, err, ErrElsewhere)
 	// In the one that stands it goes on.
-	_, err = q[2].member().Offer(y.asks(3, 2, y.r))
+	_, err = q[2].member().Offer(y.asks(3, 2, y.r, ""))
 	require.NoError(t, err)
 	_, err = q[2].member().Join()
 	require.NoError(t, err)
@@ -514,7 +530,7 @@ func TestStand_BehindADealerOfTheLaterReDealing(t *testing.T) {
 	require.Len(t, got, 2)
 	// And custodian 3 takes part in the later one no more: it offers no key
 	// there, so that nobody deals to it, and the later one stands for nobody.
-	_, err = q[3].member().Offer(y.asks(2, 3, y.r))
+	_, err = q[3].member().Offer(y.asks(2, 3, y.r, ""))
 	require.ErrorIs(t, err, ErrElsewhere)
 }
 
@@ -705,7 +721,7 @@ func TestStand_TheReDealingsOfOneSet(t *testing.T) {
 	acts := func(m Member) []error {
 		_, stand := m.Stand()
 		_, join := m.Join()
-		_, offer := m.Offer(x.asks(3, 2, x.r))
+		_, offer := m.Offer(x.asks(3, 2, x.r, ""))
 		return []error{stand, join, offer}
 	}
 	other := x.r

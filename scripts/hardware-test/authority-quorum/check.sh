@@ -1865,6 +1865,15 @@ want = {"custodian-%d" % i for i in left}
 say(bool(answered) and want <= by and {l.get("redealing") for l in answered} == {in_force} and all(l.get("place") == lp for l in answered),
     "machine X was asked for a key by custodians %s in the re-dealing %s, the one that stood after it was gone, for place %d, the one that re-dealing seats the reserve in; it offered one each time (%d offers)" % (", ".join(str(i) for i in left), in_force[:12], lp, len(answered)),
     "machine X was not asked for a key by each custodian left in the re-dealing that stood, for the place of the reserve (asked by %s)" % (", ".join(sorted(x for x in by if x)) or "none"))
+# A key for each envelope (finding A1-5): each custodian left asked for one
+# for its opening, which names no key ID, and for each generation it deals,
+# by the key ID of its genome key; the two deal the same generations.
+envelopes = {c: {l.get("key_id") or "" for l in answered if l.get("from") == c} for c in want}
+generations = {c: sorted((k for k in e if re.match(r"^genome-[0-9a-f]{12}-g[0-9]+-[0-9a-f]{12}$", k)), key=lambda k: (int(k.split("-")[2][1:]), k)) for c, e in envelopes.items()}
+each = list(generations.values())
+say(bool(want) and all("" in e for e in envelopes.values()) and all(each) and all(g == each[0] for g in each) and all(e == set(generations[c]) | {""} for c, e in envelopes.items()),
+    "each custodian left asked machine X for a key for each envelope, and was offered one for each: for its opening, and for each generation it deals, by its key ID (%s)" % ", ".join(each[0] if each else []),
+    "a custodian left did not ask machine X for a key for its opening and for each generation it deals, by key ID: %s" % {c: sorted(e) for c, e in envelopes.items()})
 for i in left:
     flog = text("custodian-%d/failover.log" % i).splitlines()
     named_x = "the offer of %s: statement: the statement names the signing key %s" % (kid4, dx[:12])

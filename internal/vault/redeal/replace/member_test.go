@@ -92,9 +92,13 @@ type rig struct {
 	// broken makes the audit log refuse what is appended to it.
 	broken bool
 	// offered are the keys the two custodians that stay made for each
-	// other, by member and dealer.
-	offered map[[2]uint32]*escrow.PrivateKey
-	n       byte
+	// other, by member, dealer and what each is for — the opening, or a
+	// generation —, made when first asked for.
+	offered map[offeredAt]*escrow.PrivateKey
+	// parts are the parties of the rig (parties), by place, when a test has
+	// them: each offers its keys as it keeps them.
+	parts map[uint32]*party
+	n     byte
 	// only are the generations a dealer deals, by their order; all of them
 	// when it is nil.
 	only []int
@@ -103,7 +107,7 @@ type rig struct {
 func newRig(t *testing.T) *rig {
 	t.Helper()
 	x := &rig{t: t, policy: strings.Repeat("ab", 32), machines: map[uint32]*machine{}, suite: kms.PolicyForThisProcess().Writes(),
-		clock: shared_time.NewFakeClock(start), dir: filepath.Join(t.TempDir(), "re-dealings"), offered: map[[2]uint32]*escrow.PrivateKey{},
+		clock: shared_time.NewFakeClock(start), dir: filepath.Join(t.TempDir(), "re-dealings"), offered: map[offeredAt]*escrow.PrivateKey{},
 		sealed: map[string]keyshare.Commitments{}, given: map[string]map[string]keyshare.Share{}, made: map[string]bool{}}
 	x.machines[1] = newMachine(t, "reserve-1", 1)
 	x.machines[2] = newMachine(t, "custodian-2", 2)
@@ -127,12 +131,28 @@ func newRig(t *testing.T) *rig {
 		x.given[x.kids[len(x.kids)-1]] = map[string]keyshare.Share{"custodian-1": shares[0], "custodian-2": shares[1], "custodian-3": shares[2]}
 		x.shares = append(x.shares, map[uint32]keyshare.Share{1: shares[0], 2: shares[1], 3: shares[2]})
 	}
-	for _, pair := range [][2]uint32{{3, 2}, {2, 3}} {
-		key, err := escrow.GenerateKey(x.suite)
-		require.NoError(t, err)
-		x.offered[pair] = key
-	}
 	return x
+}
+
+// offeredAt names a key a member offers a dealer: for the generation of
+// keyID, or, for none, for its opening.
+type offeredAt struct {
+	member, dealer uint32
+	keyID          string
+}
+
+// key is the key one of the two custodians that stay offers the other for
+// the generation of keyID (none: its opening), made when first asked for.
+func (x *rig) key(member, dealer uint32, keyID string) *escrow.PrivateKey {
+	x.t.Helper()
+	at := offeredAt{member, dealer, keyID}
+	if k, ok := x.offered[at]; ok {
+		return k
+	}
+	k, err := escrow.GenerateKey(x.suite)
+	require.NoError(x.t, err)
+	x.offered[at] = k
+	return k
 }
 
 func (x *rig) check(place uint32) statement.Check {
@@ -228,7 +248,39 @@ func (x *rig) opens(dealing []byte, holds ...statement.Holding) []byte {
 	x.t.Helper()
 	d, err := statement.ReadDealing(dealing)
 	require.NoError(x.t, err)
-	raw, err := x.machines[d.Place].maker().Open(x.r, d.Offers, holds, start)
+	var offers [][]byte
+	for _, s := range x.r.To {
+		if s.Place != d.Place {
+			offers = append(offers, x.openingOffer(d.Place, s.Place))
+		}
+	}
+	raw, err := x.machines[d.Place].maker().Open(x.r, offers, holds, start)
+	require.NoError(x.t, err)
+	return raw
+}
+
+// openingOffer is the offer the member in a place makes the dealer for its
+// opening: by the party of the rig's in that place, as it keeps it, or by
+// the machine under test in place 1; by the rig's key for that member
+// otherwise.
+func (x *rig) openingOffer(dealer, place uint32) []byte {
+	x.t.Helper()
+	q := x.asks(dealer, place, x.r, "")
+	var by *Member
+	switch p, ok := x.parts[place]; {
+	case ok:
+		m := p.member()
+		by = &m
+	case x.parts == nil && place == 1:
+		m := x.member()
+		by = &m
+	}
+	if by != nil {
+		raw, err := by.Offer(q)
+		require.NoError(x.t, err)
+		return raw
+	}
+	raw, err := x.machines[place].maker().AnswerOffer(q, x.key(place, dealer, "").PublicKey(), start)
 	require.NoError(x.t, err)
 	return raw
 }
@@ -277,12 +329,12 @@ func (x *rig) member() Member {
 
 // asks is the question of a dealer to a member for an offer in a
 // re-dealing, with a number of its own, as the member takes it.
-func (x *rig) asks(dealer, member uint32, in statement.Redealing) statement.Question {
+func (x *rig) asks(dealer, member uint32, in statement.Redealing, keyID string) statement.Question {
 	x.t.Helper()
 	d, m := x.machines[dealer], x.machines[member]
 	x.n++
 	q, err := statement.SignQuestion(statement.Question{PolicySerial: serial, PolicySHA256: x.policy, From: d.id, SigningKey: statement.KeyDigest(d.key.Public()), Place: dealer,
-		To: m.id, About: statement.AboutOffer, Redealing: &in, Number: bytes.Repeat([]byte{x.n}, statement.NumberSize), At: start}, d.key.Public(), d.key.Sign)
+		To: m.id, About: statement.AboutOffer, Redealing: &in, KeyID: keyID, Number: bytes.Repeat([]byte{x.n}, statement.NumberSize), At: start}, d.key.Public(), d.key.Sign)
 	require.NoError(x.t, err)
 	raw, err := statement.EncodeQuestion(q)
 	require.NoError(x.t, err)
@@ -291,27 +343,44 @@ func (x *rig) asks(dealer, member uint32, in statement.Redealing) statement.Ques
 	return taken
 }
 
-// offerOf is the machine under test's offer to a dealer, as the dealer
-// takes it, with the key it names.
-func (x *rig) offerOf(m Member, dealer uint32) ([]byte, escrow.PublicKey) {
-	x.t.Helper()
-	q := x.asks(dealer, 1, x.r)
-	raw, err := m.Offer(q)
-	require.NoError(x.t, err)
-	_, key, err := statement.ParseOffer(raw, statement.AnswerCheck{Check: x.check(1), Question: q}, x.suite)
-	require.NoError(x.t, err)
-	return raw, key
+// ours are the offers the machine under test made a dealer — for its
+// opening and for each of the rig's generations —, as the dealer took
+// them, by the key ID each is for (none: the opening), with the key each
+// names.
+type ours struct {
+	raw map[string][]byte
+	key map[string]escrow.PublicKey
 }
 
-// deals is the dealing of a dealer by the offer the machine under test
-// gave it and the offer of the other custodian that stays, after spoil has
-// had its way with what is dealt.
-func (x *rig) deals(dealer uint32, mine []byte, to escrow.PublicKey, spoil func(gens []statement.GenerationDealing, where func(g int, d keyshare.Dealing) escrow.SubShareContext)) []byte {
+// offerOf is the machine under test's offers to a dealer, as the dealer
+// takes them: one for its opening, and one for each of the rig's
+// generations — a key for each envelope.
+func (x *rig) offerOf(m Member, dealer uint32) ours {
+	x.t.Helper()
+	o := ours{raw: map[string][]byte{}, key: map[string]escrow.PublicKey{}}
+	for _, keyID := range append([]string{""}, x.kids...) {
+		q := x.asks(dealer, 1, x.r, keyID)
+		raw, err := m.Offer(q)
+		require.NoError(x.t, err)
+		_, key, err := statement.ParseOffer(raw, statement.AnswerCheck{Check: x.check(1), Question: q}, x.suite)
+		require.NoError(x.t, err)
+		o.raw[keyID], o.key[keyID] = raw, key
+	}
+	return o
+}
+
+// deals is the dealing of a dealer by the offers the machine under test
+// gave it and those of the other custodian that stays, for each generation
+// it deals, after spoil has had its way with what is dealt.
+func (x *rig) deals(dealer uint32, mine ours, spoil func(gens []statement.GenerationDealing, where func(g int, d keyshare.Dealing) escrow.SubShareContext)) []byte {
 	x.t.Helper()
 	other := uint32(5) - dealer
-	q := x.asks(dealer, other, x.r)
-	theirs, err := x.machines[other].maker().AnswerOffer(q, x.offered[[2]uint32{other, dealer}].PublicKey(), start)
-	require.NoError(x.t, err)
+	theirs := func(keyID string) []byte {
+		q := x.asks(dealer, other, x.r, keyID)
+		raw, err := x.machines[other].maker().AnswerOffer(q, x.key(other, dealer, keyID).PublicKey(), start)
+		require.NoError(x.t, err)
+		return raw
+	}
 	where := func(member uint32) func(g int, d keyshare.Dealing) escrow.SubShareContext {
 		return func(g int, d keyshare.Dealing) escrow.SubShareContext {
 			return escrow.SubShareContext{Redealing: x.r.ID(), KeyID: x.kids[g], Sharing: x.old[g].ID(), Dealer: dealer, Member: member, Dealing: d.ID()}
@@ -324,14 +393,14 @@ func (x *rig) deals(dealer uint32, mine []byte, to escrow.PublicKey, spoil func(
 		}
 		subs, dealing, err := keyshare.Deal(x.shares[g][dealer], x.old[g], 2, []uint32{1, 2, 3}, rand.Reader)
 		require.NoError(x.t, err)
-		gd := statement.GenerationDealing{KeyID: x.kids[g], Sharing: x.old[g].ID(), Fresh: dealing.Fresh}
+		gd := statement.GenerationDealing{KeyID: x.kids[g], Sharing: x.old[g].ID(), Fresh: dealing.Fresh, Offers: [][]byte{mine.raw[x.kids[g]], theirs(x.kids[g])}}
 		for _, ss := range subs {
-			key := to
+			key := mine.key[x.kids[g]]
 			switch ss.Index {
 			case dealer:
 				continue
 			case other:
-				key = x.offered[[2]uint32{other, dealer}].PublicKey()
+				key = x.key(other, dealer, x.kids[g]).PublicKey()
 			}
 			env, err := escrow.SealSubShare(ss, key, where(ss.Index)(g, dealing))
 			require.NoError(x.t, err)
@@ -342,8 +411,7 @@ func (x *rig) deals(dealer uint32, mine []byte, to escrow.PublicKey, spoil func(
 	if spoil != nil {
 		spoil(gens, where(1))
 	}
-	offers := [][]byte{mine, theirs}
-	raw, err := x.machines[dealer].maker().Deal(x.r, offers, gens, start)
+	raw, err := x.machines[dealer].maker().Deal(x.r, gens, start)
 	require.NoError(x.t, err)
 	return raw
 }
@@ -385,20 +453,27 @@ func (x *rig) faults() []FaultPayload {
 }
 
 // A member is asked for a key by each dealer, and takes what each deals it:
-// the envelope opens with the key it offered and every sub-share checks.
-// The key is the same until what was dealt to it is joined, a restart or
-// not, and nothing of a dealing that is right is on the log.
+// the envelope of each generation opens with the key it offered that
+// dealer for that generation, and every sub-share checks. A key is for
+// one dealer and one generation (finding A1-5), the same until what was
+// dealt by it is joined, a restart or not; and nothing of a dealing that is
+// right is on the log.
 func TestMember_TakesWhatItIsDealt(t *testing.T) {
 	x := newRig(t)
 	m := x.member()
-	keys, dealings := map[uint32]escrow.PublicKey{}, map[uint32][]byte{}
+	offers, dealings := map[uint32]ours{}, map[uint32][]byte{}
 	for _, dealer := range []uint32{2, 3} {
-		offer, key := x.offerOf(m, dealer)
-		again, same := x.offerOf(m, dealer)
-		require.True(t, same.Equal(key), "one key for a dealer, whichever of its questions is answered")
-		require.NotEqual(t, offer, again)
-		keys[dealer] = key
-		dealing := x.deals(dealer, offer, key, nil)
+		offer := x.offerOf(m, dealer)
+		again := x.offerOf(m, dealer)
+		for keyID, key := range offer.key {
+			require.True(t, again.key[keyID].Equal(key), "one key for a dealer and a generation, whichever of its questions is answered")
+			require.NotEqual(t, offer.raw[keyID], again.raw[keyID])
+			for other, otherKey := range offer.key {
+				require.True(t, other == keyID || !otherKey.Equal(key), "a key is for one generation")
+			}
+		}
+		offers[dealer] = offer
+		dealing := x.deals(dealer, offer, nil)
 		dealings[dealer] = dealing
 		// The machine is started again between the offer and the dealing.
 		m = x.member()
@@ -410,11 +485,15 @@ func TestMember_TakesWhatItIsDealt(t *testing.T) {
 		require.NoError(t, err, "the same dealing, as it comes again")
 		require.True(t, out.Taken())
 	}
-	require.False(t, keys[2].Equal(keys[3]))
-	// What custodian 3 dealt is joined, and the key that opened it is
+	for _, keyID := range x.kids {
+		require.False(t, offers[2].key[keyID].Equal(offers[3].key[keyID]), "a key is for one dealer")
+	}
+	// What custodian 3 dealt is joined, and the keys that opened it are
 	// destroyed: the dealing, as it comes again, is the one that was taken —
 	// what it came to lies with it, and is not asked of it again.
-	require.NoError(t, m.Kept.Spend(3, escrow.KeyTag(keys[3]), kept.WhyJoined, x.clock.Now()))
+	for _, keyID := range x.kids {
+		require.NoError(t, m.Kept.Spend(3, escrow.KeyTag(offers[3].key[keyID]), kept.WhyJoined, x.clock.Now()))
+	}
 	m = x.member()
 	again3, err := m.Dealt(dealings[3])
 	require.NoError(t, err)
@@ -425,8 +504,10 @@ func TestMember_TakesWhatItIsDealt(t *testing.T) {
 	require.Empty(t, x.kept(m, kept.Refused))
 	require.Empty(t, x.log)
 	require.Empty(t, x.kept(m, kept.Accusation))
-	_, err = m.Kept.Offered(2, escrow.KeyTag(keys[2]))
-	require.NoError(t, err, "the key is held until what was dealt to it is joined")
+	for _, keyID := range x.kids {
+		_, err = m.Kept.Offered(2, keyID, escrow.KeyTag(offers[2].key[keyID]))
+		require.NoError(t, err, "the key is held until what was dealt by it is joined")
+	}
 	none, err := m.Resume()
 	require.NoError(t, err)
 	require.Empty(t, none)
@@ -434,11 +515,11 @@ func TestMember_TakesWhatItIsDealt(t *testing.T) {
 	// An offer is made only to a question for one in this re-dealing.
 	next := x.r
 	next.Rank, next.To = 2, []statement.Seat{{Place: 1, ID: "reserve-2"}, {Place: 2, ID: "custodian-2"}, {Place: 3, ID: "custodian-3"}}
-	here := x.asks(2, 1, x.r)
+	here := x.asks(2, 1, x.r, "")
 	here.About, here.Redealing = statement.AboutHere, nil
-	odd := x.asks(2, 1, x.r)
+	odd := x.asks(2, 1, x.r, "")
 	odd.About = statement.AboutHere
-	for name, q := range map[string]statement.Question{"for another re-dealing": x.asks(2, 3, next), "whether it is there": here, "whether it is there, and of this re-dealing": odd} {
+	for name, q := range map[string]statement.Question{"for another re-dealing": x.asks(2, 3, next, ""), "whether it is there": here, "whether it is there, and of this re-dealing": odd} {
 		_, err := m.Offer(q)
 		require.ErrorContains(t, err, "the question asks for no offer in this re-dealing", name)
 	}
@@ -446,20 +527,22 @@ func TestMember_TakesWhatItIsDealt(t *testing.T) {
 	// key in the policy.
 	keyless := x.member()
 	keyless.Suite = "no-such-suite"
-	_, err = keyless.Offer(x.asks(2, 1, x.r))
-	require.ErrorContains(t, err, "the key offered dealer 2 is under KEM suite")
+	_, err = keyless.Offer(x.asks(2, 1, x.r, ""))
+	require.ErrorContains(t, err, "the key offered dealer 2 for its opening is under KEM suite")
 	lost := *x
 	lost.dir = filepath.Join(t.TempDir(), "nothing-kept")
 	keyless = lost.member()
 	keyless.Suite = "no-such-suite"
-	_, err = keyless.Offer(x.asks(3, 1, x.r))
+	_, err = keyless.Offer(x.asks(3, 1, x.r, x.kids[0]))
 	require.ErrorContains(t, err, "make a key to offer")
 }
 
 // A sub-share that does not open, or does not check: the member accuses
-// its dealer and gives up the key it offered it. The dealing and the
-// accusation are kept, the fault is on the log, the key is destroyed —
-// and whoever reads the two finds the dealer wrong.
+// its dealer and gives up the key it offered it for that generation —
+// that key alone (finding A1-5). The dealing and the accusation are kept,
+// the fault is on the log, the key is destroyed — and whoever reads the
+// two finds the dealer wrong. The dealer's other generation, dealt by the
+// key offered for it, is taken.
 func TestMember_AccusesTheDealerOfWhatDoesNotCheck(t *testing.T) {
 	for name, c := range map[string]struct {
 		spoil  func(x *rig, to escrow.PublicKey) func([]statement.GenerationDealing, func(int, keyshare.Dealing) escrow.SubShareContext)
@@ -483,11 +566,12 @@ func TestMember_AccusesTheDealerOfWhatDoesNotCheck(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			x := newRig(t)
 			m := x.member()
-			offer, key := x.offerOf(m, 2)
-			tag := escrow.KeyTag(key)
+			offer := x.offerOf(m, 2)
+			kid := x.kids[1]
+			tag := escrow.KeyTag(offer.key[kid])
 			// The dealer deals the later of its two generations first.
 			x.only = []int{1}
-			dealing := x.deals(2, offer, key, c.spoil(x, key))
+			dealing := x.deals(2, offer, c.spoil(x, offer.key[kid]))
 			x.clock.Step(time.Minute)
 			out, err := m.Dealt(dealing)
 			require.NoError(t, err)
@@ -503,12 +587,13 @@ func TestMember_AccusesTheDealerOfWhatDoesNotCheck(t *testing.T) {
 			require.Len(t, accusations, 1)
 			require.Equal(t, out.Accusation, accusations[0].Raw)
 			require.EqualValues(t, 1, accusations[0].Place)
-			_, err = m.Kept.Offered(2, tag)
+			_, err = m.Kept.Offered(2, kid, tag)
 			require.ErrorIs(t, err, kept.ErrSpent)
 			spent, err := m.Kept.Spent(2)
 			require.NoError(t, err)
 			require.Len(t, spent, 1)
 			require.Equal(t, kept.WhyGivenUp, spent[0].Why)
+			require.Equal(t, kid, spent[0].KeyID)
 			faults := x.faults()
 			require.Len(t, faults, 1)
 			require.Contains(t, faults[0].Reason, c.reason)
@@ -525,36 +610,38 @@ func TestMember_AccusesTheDealerOfWhatDoesNotCheck(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, statement.Verdict{Place: 2, ID: "custodian-2", Dealer: true, Reason: v.Reason}, v)
 
-			// The key it gave up is offered no more, and what is dealt by the
-			// offer of it again — the dealer's other generation — is nothing
-			// this machine takes.
+			// The key it gave up is offered no more, and no other for its
+			// envelope: an envelope has one key. The keys of the dealer's
+			// opening and of its other generation, which the accusation did
+			// not give up, are the ones it offered, and what the dealer deals
+			// by them — rightly — is taken.
 			m = x.member()
-			_, next := x.offerOf(m, 2)
-			require.False(t, next.Equal(key))
+			_, err = m.Offer(x.asks(2, 1, x.r, kid))
+			require.ErrorIs(t, err, kept.ErrSpent, "the key given up is offered no more, and none other for its envelope")
+			for _, keyID := range []string{"", x.kids[0]} {
+				q := x.asks(2, 1, x.r, keyID)
+				raw, err := m.Offer(q)
+				require.NoError(t, err)
+				_, key, err := statement.ParseOffer(raw, statement.AnswerCheck{Check: x.check(1), Question: q}, x.suite)
+				require.NoError(t, err)
+				require.True(t, key.Equal(offer.key[keyID]), "the key of another envelope stays what it was: %q", keyID)
+			}
 			x.only = []int{0}
-			_, err = m.Dealt(x.deals(2, offer, key, nil))
-			require.ErrorIs(t, err, ErrNotMine)
-			require.ErrorIs(t, err, kept.ErrSpent)
+			took, err := m.Dealt(x.deals(2, offer, nil))
+			require.NoError(t, err)
+			require.True(t, took.Taken(), "the dealer's other generation, dealt by the key offered for it")
 			// The dealing it accused comes again: it comes to the same
 			// accusation, and to nothing more.
 			same, err := m.Dealt(dealing)
 			require.NoError(t, err)
 			require.Equal(t, out, same)
 			require.Len(t, x.kept(m, kept.Accusation), 1)
-			// The dealer deals its other generation by the new offer, and
-			// rightly: that dealing is taken. What another member accuses
-			// the accused dealing of is that member's, and not this
-			// machine's accusation.
-			offer2, _ := x.offerOf(m, 2)
-			right := x.deals(2, offer2, next, nil)
-			took, err := m.Dealt(right)
-			require.NoError(t, err)
-			require.True(t, took.Taken())
-			// And the generation it was accused of, dealt again: a custodian
-			// deals a generation once, and the second dealing of it shows the
-			// dealer wrong with the first, right as it may be in itself.
+			// And the generation it was accused of, dealt again by the offers
+			// it was dealt by: a custodian deals a generation once, and the
+			// second dealing of it shows the dealer wrong with the first,
+			// right as it may be in itself.
 			x.only = []int{1}
-			dup := x.deals(2, offer2, next, nil)
+			dup := x.deals(2, offer, nil)
 			twice, err := m.Dealt(dup)
 			require.NoError(t, err)
 			require.ErrorIs(t, twice.Fault, statement.ErrDealerFault)
@@ -588,8 +675,8 @@ func TestMember_AccusesTheDealerOfWhatDoesNotCheck(t *testing.T) {
 func TestMember_FinishesAnAccusationARestartInterrupted(t *testing.T) {
 	x := newRig(t)
 	m := x.member()
-	offer, key := x.offerOf(m, 2)
-	dealing := x.deals(2, offer, key, func(gens []statement.GenerationDealing, _ func(int, keyshare.Dealing) escrow.SubShareContext) {
+	offer := x.offerOf(m, 2)
+	dealing := x.deals(2, offer, func(gens []statement.GenerationDealing, _ func(int, keyshare.Dealing) escrow.SubShareContext) {
 		gens[1].SubShares[0].Ciphertext = bytes.Clone(gens[1].SubShares[1].Ciphertext)
 	})
 	// The log does not take the record: the act stops there, with the
@@ -599,7 +686,7 @@ func TestMember_FinishesAnAccusationARestartInterrupted(t *testing.T) {
 	require.ErrorContains(t, err, "the audit log does not take the record")
 	accusations := x.kept(m, kept.Accusation)
 	require.Len(t, accusations, 1)
-	_, err = m.Kept.Offered(2, escrow.KeyTag(key))
+	_, err = m.Kept.Offered(2, x.kids[1], escrow.KeyTag(offer.key[x.kids[1]]))
 	require.NoError(t, err)
 	require.Empty(t, x.log)
 	_, err = m.Resume()
@@ -611,7 +698,7 @@ func TestMember_FinishesAnAccusationARestartInterrupted(t *testing.T) {
 	sent, err := m.Resume()
 	require.NoError(t, err)
 	require.Equal(t, [][]byte{accusations[0].Raw}, sent)
-	_, err = m.Kept.Offered(2, escrow.KeyTag(key))
+	_, err = m.Kept.Offered(2, x.kids[1], escrow.KeyTag(offer.key[x.kids[1]]))
 	require.ErrorIs(t, err, kept.ErrSpent)
 	faults := x.faults()
 	require.Len(t, faults, 1)
@@ -650,8 +737,8 @@ func TestMember_PutsOnTheLogAFaultTheLogDidNotTake(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			x := newRig(t)
 			m := x.member()
-			offer, key := x.offerOf(m, 2)
-			good := x.deals(2, offer, key, nil)
+			offer := x.offerOf(m, 2)
+			good := x.deals(2, offer, nil)
 			m.Threshold = 3
 			x.broken = true
 			_, err := m.Dealt(good)
@@ -685,8 +772,10 @@ func TestMember_PutsOnTheLogAFaultTheLogDidNotTake(t *testing.T) {
 			require.NoError(t, err)
 			require.ErrorContains(t, out.Fault, "a sharing of threshold 3 takes 2")
 			require.Len(t, x.log, 1)
-			_, err = m.Kept.Offered(2, escrow.KeyTag(key))
-			require.NoError(t, err, "no key is given up for it")
+			for _, keyID := range x.kids {
+				_, err = m.Kept.Offered(2, keyID, escrow.KeyTag(offer.key[keyID]))
+				require.NoError(t, err, "no key is given up for it")
+			}
 		})
 	}
 }
@@ -703,7 +792,7 @@ func TestMember_FinishesAnAccusationStoppedBeforeItWasKept(t *testing.T) {
 	// accusation it made, and then the dealing.
 	stopped := func(t *testing.T, x *rig, m Member, dealing []byte, given *escrow.PrivateKey) ([]byte, []byte) {
 		digest := statement.Digest(dealing)
-		accusation, err := m.Maker.Accuse(x.r, 2, digest, given, start)
+		accusation, err := m.Maker.Accuse(x.r, 2, digest, x.kids[1], given, start)
 		require.NoError(t, err)
 		record, err := json.Marshal(FaultPayload{PolicySerial: serial, PolicySHA256: x.policy, Index: 1, Redealing: x.r.ID(), Wrong: 2, WrongMachine: "custodian-2", AsDealer: true,
 			Dealing: digest, Accusation: statement.Digest(accusation), Reason: "the sub-share of " + x.kids[1] + ": it does not open", FoundAt: start})
@@ -733,9 +822,9 @@ func TestMember_FinishesAnAccusationStoppedBeforeItWasKept(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			x := newRig(t)
 			m := x.member()
-			offer, key := x.offerOf(m, 2)
-			dealing := x.deals(2, offer, key, spoilt)
-			held, err := m.Kept.Offered(2, escrow.KeyTag(key))
+			offer := x.offerOf(m, 2)
+			dealing := x.deals(2, offer, spoilt)
+			held, err := m.Kept.Offered(2, x.kids[1], escrow.KeyTag(offer.key[x.kids[1]]))
 			require.NoError(t, err)
 			accusation, record := stopped(t, x, m, dealing, held)
 			held.Clear()
@@ -749,7 +838,7 @@ func TestMember_FinishesAnAccusationStoppedBeforeItWasKept(t *testing.T) {
 			require.Len(t, x.log, 1)
 			require.Equal(t, audit_event.KindCustodyFault, x.log[0].Kind)
 			require.Equal(t, record, x.log[0].Payload, "the fault as it was found")
-			_, err = m.Kept.Offered(2, escrow.KeyTag(key))
+			_, err = m.Kept.Offered(2, x.kids[1], escrow.KeyTag(offer.key[x.kids[1]]))
 			require.ErrorIs(t, err, kept.ErrSpent, "the key it gave up is destroyed")
 			pending, err := m.Kept.Faults()
 			require.NoError(t, err)
@@ -771,8 +860,8 @@ func TestMember_FinishesAnAccusationStoppedBeforeItWasKept(t *testing.T) {
 	t.Run("a key destroyed long ago", func(t *testing.T) {
 		x := newRig(t)
 		m := x.member()
-		offer, key := x.offerOf(m, 2)
-		dealing := x.deals(2, offer, key, spoilt)
+		offer := x.offerOf(m, 2)
+		dealing := x.deals(2, offer, spoilt)
 		y := *x
 		y.dir = filepath.Join(t.TempDir(), "long-ago")
 		ym := y.member()
@@ -801,14 +890,14 @@ func TestMember_FinishesAnAccusationStoppedBeforeItWasKept(t *testing.T) {
 func TestMember_PutsItsOwnFindingBesideAVerdictOnTheSameDealing(t *testing.T) {
 	x := newRig(t)
 	m := x.member()
-	offer, key := x.offerOf(m, 2)
-	dealing := x.deals(2, offer, key, func(gens []statement.GenerationDealing, _ func(int, keyshare.Dealing) escrow.SubShareContext) {
+	offer := x.offerOf(m, 2)
+	dealing := x.deals(2, offer, func(gens []statement.GenerationDealing, _ func(int, keyshare.Dealing) escrow.SubShareContext) {
 		gens[1].SubShares[0].Ciphertext = bytes.Clone(gens[1].SubShares[1].Ciphertext)
 	})
 	digest := statement.Digest(dealing)
-	held, err := m.Kept.Offered(2, escrow.KeyTag(key))
+	held, err := m.Kept.Offered(2, x.kids[1], escrow.KeyTag(offer.key[x.kids[1]]))
 	require.NoError(t, err)
-	accusation, err := m.Maker.Accuse(x.r, 2, digest, held, start)
+	accusation, err := m.Maker.Accuse(x.r, 2, digest, x.kids[1], held, start)
 	held.Clear()
 	require.NoError(t, err)
 	record, err := json.Marshal(FaultPayload{PolicySerial: serial, PolicySHA256: x.policy, Index: 1, Redealing: x.r.ID(), Wrong: 2, WrongMachine: "custodian-2", AsDealer: true,
@@ -851,8 +940,8 @@ func TestMember_TakesOffAFaultWhoseDealingIsNotKept(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			x := newRig(t)
 			m := x.member()
-			offer, key := x.offerOf(m, 2)
-			good := x.deals(2, offer, key, nil)
+			offer := x.offerOf(m, 2)
+			good := x.deals(2, offer, nil)
 			digest := statement.Digest(good)
 			stale, err := json.Marshal(FaultPayload{PolicySerial: serial, PolicySHA256: x.policy, Index: 1, Redealing: x.r.ID(), Wrong: 2, WrongMachine: "custodian-2", AsDealer: true,
 				Dealing: digest, Reason: "what was found before the stop", FoundAt: start})
@@ -900,8 +989,8 @@ func TestMember_KeepsNothingOfADealingBeforeWhatWasFound(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			x := newRig(t)
 			m := x.member()
-			offer, key := x.offerOf(m, 2)
-			dealing := x.deals(2, offer, key, c.spoil)
+			offer := x.offerOf(m, 2)
+			dealing := x.deals(2, offer, c.spoil)
 			// As many faults kept of the dealer as it may have dealings kept
 			// as refused, of dealings that are not kept.
 			for n := range kept.Refused.Most(len(x.r.To)) {
@@ -916,7 +1005,7 @@ func TestMember_KeepsNothingOfADealingBeforeWhatWasFound(t *testing.T) {
 			require.Empty(t, x.kept(m, kept.Refused))
 			require.Empty(t, x.kept(m, kept.Accusation))
 			require.Empty(t, x.log)
-			_, err = m.Kept.Offered(2, escrow.KeyTag(key))
+			_, err = m.Kept.Offered(2, x.kids[1], escrow.KeyTag(offer.key[x.kids[1]]))
 			require.NoError(t, err, "no key is given up")
 		})
 	}
@@ -927,20 +1016,13 @@ func TestMember_KeepsNothingOfADealingBeforeWhatWasFound(t *testing.T) {
 func TestMember_RecordsADealingThatShowsItsDealerWrong(t *testing.T) {
 	x := newRig(t)
 	m := x.member()
-	offer, key := x.offerOf(m, 2)
-	good := x.deals(2, offer, key, nil)
-	// The dealer carries, for the other custodian, an offer that custodian
-	// did not sign.
+	offer := x.offerOf(m, 2)
+	good := x.deals(2, offer, nil)
+	// The dealer carries in its opening, for the other custodian, an offer
+	// that custodian did not sign.
 	forged := func() []byte {
-		var d map[string]any
-		require.NoError(t, json.Unmarshal(good, &d))
-		offers := d["offers"].([]any)
-		theirs, err := json.Marshal(offers[1])
-		require.NoError(t, err)
-		var raw []byte
-		require.NoError(t, json.Unmarshal(theirs, &raw))
-		changed := resigned(t, raw, x.machines[2].key, func(map[string]any) {})
-		empty, err := x.machines[2].maker().Deal(x.r, [][]byte{offer, changed}, nil, start)
+		changed := resigned(t, x.openingOffer(2, 3), x.machines[2].key, func(map[string]any) {})
+		empty, err := x.machines[2].maker().Open(x.r, [][]byte{offer.raw[""], changed}, nil, start)
 		require.NoError(t, err)
 		return empty
 	}()
@@ -985,7 +1067,7 @@ func TestMember_RecordsADealingThatShowsItsDealerWrong(t *testing.T) {
 		require.Empty(t, x.kept(m, kept.Dealing), name)
 		require.True(t, found, name)
 		require.Empty(t, x.kept(m, kept.Accusation), name)
-		_, err = m.Kept.Offered(2, escrow.KeyTag(key))
+		_, err = m.Kept.Offered(2, x.kids[1], escrow.KeyTag(offer.key[x.kids[1]]))
 		require.NoError(t, err, name)
 		// A record of another kind that names the dealing comes after the
 		// fault too: what the dealing came to is the fault, whichever record
@@ -1037,8 +1119,8 @@ func TestMember_RecordsADealingThatShowsItsDealerWrong(t *testing.T) {
 	y.dir = filepath.Join(t.TempDir(), "another")
 	x = &y
 	m = x.member()
-	offer, key = x.offerOf(m, 2)
-	good = x.deals(2, offer, key, nil)
+	offer = x.offerOf(m, 2)
+	good = x.deals(2, offer, nil)
 	x.log, x.broken = nil, true
 	bad := x.member()
 	bad.Threshold = 3
@@ -1058,11 +1140,11 @@ func TestMember_RecordsADealingThatShowsItsDealerWrong(t *testing.T) {
 func TestMember_RecordsAGenerationDealtTwice(t *testing.T) {
 	x := newRig(t)
 	m := x.member()
-	offer, key := x.offerOf(m, 2)
+	offer := x.offerOf(m, 2)
 	var first, second []byte
 	for g, raw := range []*[]byte{&first, &second} {
 		x.only = []int{g}
-		*raw = x.deals(2, offer, key, nil)
+		*raw = x.deals(2, offer, nil)
 		out, err := m.Dealt(*raw)
 		require.NoError(t, err)
 		require.True(t, out.Taken(), "a dealing of another generation, by the same offer")
@@ -1075,7 +1157,7 @@ func TestMember_RecordsAGenerationDealtTwice(t *testing.T) {
 	require.NoError(t, err)
 
 	x.only = []int{1}
-	anew := x.deals(2, offer, key, nil)
+	anew := x.deals(2, offer, nil)
 	x.clock.Step(time.Minute)
 	out, err := m.Dealt(anew)
 	require.NoError(t, err)
@@ -1092,7 +1174,7 @@ func TestMember_RecordsAGenerationDealtTwice(t *testing.T) {
 	refused := x.kept(m, kept.Refused)
 	require.Len(t, refused, 1, "the second dealing of the generation is kept, apart")
 	require.Equal(t, statement.Digest(anew), refused[0].Digest)
-	_, err = m.Kept.Offered(2, escrow.KeyTag(key))
+	_, err = m.Kept.Offered(2, x.kids[1], escrow.KeyTag(offer.key[x.kids[1]]))
 	require.NoError(t, err, "no key is given up for it")
 	// Whoever reads the two finds the same.
 	check := statement.DealingCheck{Check: x.check(2), Redealing: x.r, Threshold: 2, Members: m.seated}
@@ -1115,8 +1197,8 @@ func TestMember_RecordsAGenerationDealtTwice(t *testing.T) {
 	// The other dealer deals the same generations, as it must: that is no
 	// second dealing of anybody's.
 	x.only = nil
-	offer3, key3 := x.offerOf(m, 3)
-	out, err = m.Dealt(x.deals(3, offer3, key3, nil))
+	offer3 := x.offerOf(m, 3)
+	out, err = m.Dealt(x.deals(3, offer3, nil))
 	require.NoError(t, err)
 	require.True(t, out.Taken())
 	require.Len(t, x.faults(), 1)
@@ -1129,13 +1211,13 @@ func TestMember_RecordsAGenerationDealtTwice(t *testing.T) {
 func TestMember_WhatItTakesNothingOf(t *testing.T) {
 	x := newRig(t)
 	m := x.member()
-	offer, key := x.offerOf(m, 2)
-	good := x.deals(2, offer, key, nil)
+	offer := x.offerOf(m, 2)
+	good := x.deals(2, offer, nil)
 	// An offer of this machine's signing key that this machine's store has
 	// no key of: made where what it keeps is another directory.
 	elsewhere := *x
 	elsewhere.dir = filepath.Join(t.TempDir(), "elsewhere")
-	strange, strangeKey := elsewhere.offerOf(elsewhere.member(), 2)
+	strange := elsewhere.offerOf(elsewhere.member(), 2)
 	next := x.r
 	next.Rank, next.To = 2, []statement.Seat{{Place: 1, ID: "reserve-2"}, {Place: 2, ID: "custodian-2"}, {Place: 3, ID: "custodian-3"}}
 	for name, c := range map[string]struct {
@@ -1144,7 +1226,7 @@ func TestMember_WhatItTakesNothingOf(t *testing.T) {
 		is      error
 		says    string
 	}{
-		"dealt by an offer whose key it does not hold": {x.deals(2, strange, strangeKey, nil), nil, ErrNotMine, "this machine offered no such key"},
+		"dealt by an offer whose key it does not hold": {x.deals(2, strange, nil), nil, ErrNotMine, "this machine offered no such key"},
 		"of a generation it has no record of yet": {good, func(m *Member) {
 			m.Sharing = sealedOf(func(keyID string) (keyshare.Commitments, bool) {
 				cm, ok := x.sharing(keyID)
@@ -1187,13 +1269,13 @@ func TestMember_WhatItTakesNothingOf(t *testing.T) {
 		require.Empty(t, x.kept(m, kept.Refused), name)
 		require.Empty(t, x.kept(m, kept.Accusation), name)
 		require.Empty(t, x.log, name)
-		_, err = m.Kept.Offered(2, escrow.KeyTag(key))
+		_, err = m.Kept.Offered(2, x.kids[1], escrow.KeyTag(offer.key[x.kids[1]]))
 		require.NoError(t, err, name)
 	}
 	// A sub-share does not open, and the accusation cannot be made — the
 	// key does not sign: nothing is kept, nothing is on the log, and the key
 	// offered is not given up.
-	spoiled := x.deals(2, offer, key, func(gens []statement.GenerationDealing, _ func(int, keyshare.Dealing) escrow.SubShareContext) {
+	spoiled := x.deals(2, offer, func(gens []statement.GenerationDealing, _ func(int, keyshare.Dealing) escrow.SubShareContext) {
 		gens[0].SubShares[0].Ciphertext = bytes.Clone(gens[0].SubShares[1].Ciphertext)
 	})
 	mute := x.member()
@@ -1204,7 +1286,7 @@ func TestMember_WhatItTakesNothingOf(t *testing.T) {
 	require.Empty(t, x.kept(mute, kept.Refused))
 	require.Empty(t, x.kept(mute, kept.Accusation))
 	require.Empty(t, x.log)
-	_, err = mute.Kept.Offered(2, escrow.KeyTag(key))
+	_, err = mute.Kept.Offered(2, x.kids[0], escrow.KeyTag(offer.key[x.kids[0]]))
 	require.NoError(t, err)
 
 	// What lies in the place of the key it offered and is no key: the
@@ -1212,10 +1294,10 @@ func TestMember_WhatItTakesNothingOf(t *testing.T) {
 	broken := *x
 	broken.dir = filepath.Join(t.TempDir(), "broken")
 	bm := broken.member()
-	theirOffer, theirKey := broken.offerOf(bm, 2)
-	require.NoError(t, os.WriteFile(filepath.Join(broken.dir, x.r.ID(), "offer-002.json"), []byte("{}"), 0o600))
-	_, err = bm.Dealt(broken.deals(2, theirOffer, theirKey, nil))
-	require.ErrorContains(t, err, "offer-002.json")
+	theirOffer := broken.offerOf(bm, 2)
+	require.NoError(t, os.WriteFile(filepath.Join(broken.dir, x.r.ID(), "offer-002-"+x.kids[0]+".json"), []byte("{}"), 0o600))
+	_, err = bm.Dealt(broken.deals(2, theirOffer, nil))
+	require.ErrorContains(t, err, "offer-002-"+x.kids[0]+".json")
 	require.NotErrorIs(t, err, ErrNotMine)
 
 	// The maker of the dealer's chip does not answer: the dealing could not
@@ -1287,10 +1369,10 @@ func TestMember_ADealingIsHeldToItsDealersOpening(t *testing.T) {
 	fresh := func(t *testing.T) (*rig, Member, []byte, []byte) {
 		x := newRig(t)
 		m := x.member()
-		offer, key := x.offerOf(m, 2)
-		two := x.deals(2, offer, key, nil)
-		offer, key = x.offerOf(m, 3)
-		three := x.deals(3, offer, key, nil)
+		offer := x.offerOf(m, 2)
+		two := x.deals(2, offer, nil)
+		offer = x.offerOf(m, 3)
+		three := x.deals(3, offer, nil)
 		return x, m, two, three
 	}
 	foreign := another(t)
@@ -1419,10 +1501,10 @@ func TestMember_ADealingIsHeldToItsDealersOpening(t *testing.T) {
 		shares, cm := x.redealt(0)
 		x.old[0], x.shares[0], x.made[x.kids[0]] = cm, shares, true
 		m := x.member()
-		offer, key := x.offerOf(m, 2)
-		two := x.deals(2, offer, key, nil)
-		offer, key = x.offerOf(m, 3)
-		three := x.deals(3, offer, key, nil)
+		offer := x.offerOf(m, 2)
+		two := x.deals(2, offer, nil)
+		offer = x.offerOf(m, 3)
+		three := x.deals(3, offer, nil)
 		return x, m, two, three, holding(x.kids[0], cm)
 	}
 	t.Run("a dealing of a sharing a re-dealing made is taken by the opening of its dealer", func(t *testing.T) {
@@ -1483,8 +1565,8 @@ func TestMember_ADealingIsHeldToItsDealersOpening(t *testing.T) {
 		require.NoError(t, err)
 		x.old[0], x.shares[0] = alien, map[uint32]keyshare.Share{1: shares[0], 2: shares[1], 3: shares[2]}
 		m := x.member()
-		offer, key := x.offerOf(m, 2)
-		two := x.deals(2, offer, key, nil)
+		offer := x.offerOf(m, 2)
+		two := x.deals(2, offer, nil)
 		opening := x.opens(two, holding(x.kids[0], alien))
 		// The opening by itself is taken: what it names is held to the
 		// sentinel's record when something is dealt of it.
@@ -1496,14 +1578,14 @@ func TestMember_ADealingIsHeldToItsDealersOpening(t *testing.T) {
 		m := x.member()
 		// Custodian three deals both generations from what the sentinel
 		// dealt, and names nothing.
-		offer, key := x.offerOf(m, 3)
-		three := x.deals(3, offer, key, nil)
+		offer := x.offerOf(m, 3)
+		three := x.deals(3, offer, nil)
 		// Custodian two holds the first generation by a sharing a re-dealing
 		// made as well, says so, and deals that.
 		shares, cm := x.redealt(0)
 		x.old[0], x.shares[0] = cm, shares
-		offer, key = x.offerOf(m, 2)
-		two := x.deals(2, offer, key, nil)
+		offer = x.offerOf(m, 2)
+		two := x.deals(2, offer, nil)
 		taken(t, m, x.opens(two, holding(x.kids[0], x.sealed[x.kids[0]]), holding(x.kids[0], cm)))
 		taken(t, m, x.opens(three))
 		taken(t, m, two)
@@ -1579,8 +1661,8 @@ func TestBase_TheNewestSharingThatEveryDealerHoldsAShareOf(t *testing.T) {
 		keyID := x.kids[0]
 		of := []keyshare.Commitments{x.sealed[keyID], another(t), another(t)}
 		for _, dealer := range []uint32{2, 3} {
-			offer, key := x.offerOf(m, dealer)
-			dealing := x.deals(dealer, offer, key, nil)
+			offer := x.offerOf(m, dealer)
+			dealing := x.deals(dealer, offer, nil)
 			var holds []statement.Holding
 			for _, i := range map[uint32]names{2: c.two, 3: c.three}[dealer] {
 				holds = append(holds, holding(keyID, of[i]))
@@ -1628,13 +1710,13 @@ func TestBase_TheNewestSharingThatEveryDealerHoldsAShareOf(t *testing.T) {
 func TestOpenings_WhatIsKeptAndIsNoOpeningOfThatDealer(t *testing.T) {
 	x := newRig(t)
 	m := x.member()
-	offer, key := x.offerOf(m, 2)
-	two := x.deals(2, offer, key, nil)
+	offer := x.offerOf(m, 2)
+	two := x.deals(2, offer, nil)
 	// Custodian 3 deals the second generation, by the sentinel's sharing,
 	// and holds the first by a sharing that a re-dealing made.
-	offer, key = x.offerOf(m, 3)
+	offer = x.offerOf(m, 3)
 	x.only = []int{1}
-	three := x.deals(3, offer, key, nil)
+	three := x.deals(3, offer, nil)
 	x.only = nil
 	holds := holding(x.kids[0], another(t))
 	// An opening of custodian 3 that names what it holds newest first: it
@@ -1654,8 +1736,8 @@ func TestOpenings_WhatIsKeptAndIsNoOpeningOfThatDealer(t *testing.T) {
 	require.NoError(t, y.r.Validate())
 	y.dir = filepath.Join(t.TempDir(), "elsewhere")
 	other := y.member()
-	offer, key = y.offerOf(other, 3)
-	elsewhere := y.opens(y.deals(3, offer, key, nil), holds)
+	offer = y.offerOf(other, 3)
+	elsewhere := y.opens(y.deals(3, offer, nil), holds)
 
 	for name, raw := range map[string][]byte{
 		"what does not read":                              []byte("an opening"),

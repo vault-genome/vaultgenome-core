@@ -113,7 +113,7 @@ func TestHTTPCarrier_TheMachinesReplaceACustodianOverHTTP(t *testing.T) {
 	in2 := x.wire(x.reserve[1], 1, nil)
 	asker, err := two.rs.c.member(r2, nil)
 	must(t, err)
-	question, err := asker.Ask(1, bytes.Repeat([]byte{9}, statement.NumberSize))
+	question, err := asker.Ask(1, "", bytes.Repeat([]byte{9}, statement.NumberSize))
 	must(t, err)
 	_, err = HTTPCarrier{Client: &http.Client{Transport: served(t, in2)}}.Ask(context.Background(), in2.named, question)
 	if err == nil || !strings.Contains(err.Error(), "answered HTTP 409") || !strings.Contains(err.Error(), "does not know the set that re-dealing deals anew") {
@@ -160,7 +160,7 @@ func TestHTTPCarrier_WhatIsRefusedAndWhatIsNotRead(t *testing.T) {
 	contents := parcel + "?redealing=" + r.ID()
 	member, err := one.rs.c.member(r, nil)
 	must(t, err)
-	question, err := member.Ask(3, bytes.Repeat([]byte{7}, statement.NumberSize))
+	question, err := member.Ask(3, "", bytes.Repeat([]byte{7}, statement.NumberSize))
 	must(t, err)
 	// Two more questions custodian three asks, each of the replacement of
 	// custodian two: by the same machine of the reserve, which takes part in
@@ -174,7 +174,7 @@ func TestHTTPCarrier_WhatIsRefusedAndWhatIsNotRead(t *testing.T) {
 		must(t, err)
 		asker, err := three.rs.c.member(of, nil)
 		must(t, err)
-		q, err := asker.Ask(place, bytes.Repeat([]byte{n}, statement.NumberSize))
+		q, err := asker.Ask(place, "", bytes.Repeat([]byte{n}, statement.NumberSize))
 		must(t, err)
 		return q
 	}

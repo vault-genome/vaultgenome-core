@@ -264,13 +264,29 @@ func TestQuestion_ItsForm(t *testing.T) {
 		"by a machine of no place there":    {func(q *Question) { q.Place = 9 }, "custodian-2 in place 9 does not deal"},
 		"of the custodian that is lost":     {func(q *Question) { q.To = "custodian-1" }, "custodian-1 is no other member of the set that re-dealing deals to"},
 		"of itself":                         {func(q *Question) { q.To = q.From }, "custodian-2 is no other member"},
-		"there, and in a re-dealing":        {func(q *Question) { q.About = AboutHere }, "is about no custodian and no re-dealing"},
+		"there, and in a re-dealing":        {func(q *Question) { q.About = AboutHere }, "is about no custodian, no re-dealing and no generation"},
+		// A key is asked for one generation's envelope (finding A1-5): a
+		// question names it by its genome key ID, and a question whether a
+		// machine is there, or a custodian lost, names none.
+		"for what is no genome key": {func(q *Question) { q.KeyID = "a key" }, `a key is offered for the generation of a genome key, and "a key" is none`},
+		"there, and of a generation": {func(q *Question) {
+			q.About, q.Redealing, q.KeyID = AboutHere, nil, "genome-aaaaaaaaaaaa-g4-bbbbbbbbbbbb"
+		}, "is about no custodian, no re-dealing and no generation"},
+		"lost, and of a generation": {func(q *Question) {
+			q.About, q.Subject, q.Redealing, q.KeyID = AboutLost, 1, nil, "genome-aaaaaaaaaaaa-g4-bbbbbbbbbbbb"
+		}, "names no re-dealing and no generation"},
 	} {
 		q := offer()
 		c.change(&q)
 		_, err := SignQuestion(q, r.asker.key.Public(), r.asker.key.Sign)
 		require.ErrorContains(t, err, c.says, name)
 	}
+	// A question for the key of one generation, and one for the key of the
+	// opening, which names none.
+	q = offer()
+	q.KeyID = "genome-aaaaaaaaaaaa-g4-bbbbbbbbbbbb"
+	_, err = SignQuestion(q, r.asker.key.Public(), r.asker.key.Sign)
+	require.NoError(t, err)
 }
 
 // refusals holds an answer that parses to everything a reader holds it to:

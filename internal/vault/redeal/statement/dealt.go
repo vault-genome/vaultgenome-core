@@ -267,9 +267,16 @@ type GenerationDealing struct {
 	// Fresh are the dealer's commitments to its fresh dealing
 	// (keyshare.Dealing).
 	Fresh [][]byte `json:"fresh"`
+	// Offers are the offers this generation's sub-shares are sealed to,
+	// each as it came: one of each other member of the new set in the
+	// order of their places, made in this re-dealing to this dealer for
+	// this generation's key ID. A key is offered for one envelope (finding
+	// A1-5): an accusation, which gives a key up, opens that envelope and
+	// no other.
+	Offers [][]byte `json:"offers"`
 	// SubShares are the envelopes, one for each other member of the new
 	// set in the order of their places, each to the key of that member's
-	// offer.
+	// offer of this generation.
 	SubShares []escrow.SealedSubShare `json:"sub_shares"`
 }
 
@@ -289,10 +296,13 @@ type Holding struct {
 type Dealing struct {
 	Head
 	Redealing Redealing `json:"redealing"`
-	// Offers are the offers the sub-shares are dealt by, each as it came:
-	// one of each other member of the new set in the order of their
-	// places, made in this re-dealing to this dealer.
-	Offers [][]byte `json:"offers"`
+	// Offers are, of the dealing by which a dealer opens the re-dealing,
+	// the offers of its opening, each as it came: one of each other member
+	// of the new set in the order of their places, made in this re-dealing
+	// to this dealer for no generation. They bind the opening to each
+	// member's answer; nothing is sealed to them. A dealing of generations
+	// carries none: each generation carries its own (GenerationDealing).
+	Offers [][]byte `json:"offers,omitempty"`
 	// Holds are, in the dealing by which a dealer opens the re-dealing —
 	// the one that deals no generation —, the sharings it holds a checked
 	// share of, for every generation of which it holds a share of a
@@ -362,28 +372,17 @@ func (d *Dealing) form() error {
 		of = append(of, h.Sharing)
 	}
 	members := d.Redealing.others(d.Place)
-	if len(d.Offers) != len(members) {
-		return fmt.Errorf("statement: a dealing carries %d offers; one of each of the %d other members of the new set", len(d.Offers), len(members))
-	}
-	id, keys := d.Redealing.ID(), make([]string, len(members))
-	for i, raw := range d.Offers {
-		o, err := peekOffer(raw)
-		if err != nil {
-			return fmt.Errorf("statement: offer %d of the dealing: %w", i+1, err)
+	switch {
+	case len(d.Generations) == 0:
+		if _, err := d.offerTags(d.Offers, members, ""); err != nil {
+			return err
 		}
-		switch {
-		case o.Place != members[i].Place || o.From != members[i].ID:
-			return fmt.Errorf("statement: the dealing's offers are not one of each other member of the new set in the order of their places (at %d)", i+1)
-		case o.PolicySerial != d.PolicySerial || o.PolicySHA256 != d.PolicySHA256 || o.Redealing != id:
-			return fmt.Errorf("statement: offer %d of the dealing is made in another re-dealing than the dealing's", i+1)
-		case o.Asked.To != d.From:
-			return fmt.Errorf("statement: offer %d of the dealing is to %s, and not to its dealer", i+1, o.Asked.To)
-		case o.Attestation == nil:
-			return fmt.Errorf("statement: offer %d of the dealing: %w", i+1, ErrUnattested)
-		}
-		key, _ := o.Key() // the offer's form has held it
-		keys[i] = escrow.KeyTag(key)
+	case len(d.Offers) > 0:
+		return errors.New("statement: a dealing of generations carries the offers of each generation with it, and none besides")
 	}
+	// A key of one member seals one envelope of the dealing: under one
+	// key, a key given up would open two.
+	sealed := map[string]bool{}
 	last, seen := "", false
 	for _, g := range d.Generations {
 		_, ok := bundle.GenerationOf(g.KeyID)
@@ -400,13 +399,58 @@ func (d *Dealing) form() error {
 			return fmt.Errorf("statement: the dealing of %s carries %d sub-shares; one for each of the %d other members", g.KeyID, len(g.SubShares), len(members))
 		}
 		last, seen = g.KeyID, true
+		keys, err := d.offerTags(g.Offers, members, g.KeyID)
+		if err != nil {
+			return err
+		}
 		for i, ss := range g.SubShares {
 			if ss.Member != members[i].Place || ss.Key != keys[i] {
-				return fmt.Errorf("statement: sub-share %d of %s is not for the member in place %d, to the key of its offer", i+1, g.KeyID, members[i].Place)
+				return fmt.Errorf("statement: sub-share %d of %s is not for the member in place %d, to the key of its offer of %s", i+1, g.KeyID, members[i].Place, g.KeyID)
 			}
+			if sealed[keys[i]] {
+				return fmt.Errorf("statement: the member in place %d offered one key for two generations of the dealing (%s is the second): a key seals one envelope", members[i].Place, g.KeyID)
+			}
+			sealed[keys[i]] = true
 		}
 	}
 	return nil
+}
+
+// offerTags holds the offers an opening or a generation of a dealing
+// carries to what they are: one of each other member of the new set in the
+// order of their places, made in this re-dealing to this dealer, attested,
+// and for keyID — the generation's, or none of an opening —; and returns
+// the tags of their keys.
+func (d *Dealing) offerTags(offers [][]byte, members []Seat, keyID string) ([]string, error) {
+	what := "the opening"
+	if keyID != "" {
+		what = "the dealing of " + keyID
+	}
+	if len(offers) != len(members) {
+		return nil, fmt.Errorf("statement: %s carries %d offers; one of each of the %d other members of the new set", what, len(offers), len(members))
+	}
+	id, keys := d.Redealing.ID(), make([]string, len(members))
+	for i, raw := range offers {
+		o, err := peekOffer(raw)
+		if err != nil {
+			return nil, fmt.Errorf("statement: offer %d of %s: %w", i+1, what, err)
+		}
+		switch {
+		case o.Place != members[i].Place || o.From != members[i].ID:
+			return nil, fmt.Errorf("statement: the offers of %s are not one of each other member of the new set in the order of their places (at %d)", what, i+1)
+		case o.PolicySerial != d.PolicySerial || o.PolicySHA256 != d.PolicySHA256 || o.Redealing != id:
+			return nil, fmt.Errorf("statement: offer %d of %s is made in another re-dealing than the dealing's", i+1, what)
+		case o.Asked.To != d.From:
+			return nil, fmt.Errorf("statement: offer %d of %s is to %s, and not to its dealer", i+1, what, o.Asked.To)
+		case o.KeyID != keyID:
+			return nil, fmt.Errorf("statement: offer %d of %s is for the key of another generation (%q)", i+1, what, o.KeyID)
+		case o.Attestation == nil:
+			return nil, fmt.Errorf("statement: offer %d of %s: %w", i+1, what, ErrUnattested)
+		}
+		key, _ := o.Key() // the offer's form has held it
+		keys[i] = escrow.KeyTag(key)
+	}
+	return keys, nil
 }
 
 // say fills in what every statement of a re-dealing takes from the
@@ -434,19 +478,20 @@ func (m Maker) say(s said, schema string, r Redealing, dealer bool, at time.Time
 	return sign(s, m.Key, m.Sign)
 }
 
-// Deal makes this machine's dealing in a re-dealing: the offers it deals
-// by, as they came, and for each generation its commitments and the
-// sub-shares in their envelopes. The caller took each offer as an answer
-// to a question of its own (ParseOffer), dealt each share (keyshare.Deal),
-// sealed each sub-share to the key of that member's offer
-// (escrow.SealSubShare), and keeps the dealing where a restart finds it
-// before it leaves: a second dealing of a generation in one re-dealing is
-// this machine's fault on the record.
-func (m Maker) Deal(r Redealing, offers [][]byte, generations []GenerationDealing, at time.Time) ([]byte, error) {
+// Deal makes this machine's dealing in a re-dealing: for each generation
+// its commitments, the offers of that generation it deals by, as they
+// came, and the sub-shares in their envelopes. The caller took each offer
+// as an answer to a question of its own for that generation
+// (ParseOffer), dealt each share (keyshare.Deal), sealed each sub-share to
+// the key of that member's offer of that generation (escrow.SealSubShare),
+// and keeps the dealing where a restart finds it before it leaves: a
+// second dealing of a generation in one re-dealing is this machine's
+// fault on the record.
+func (m Maker) Deal(r Redealing, generations []GenerationDealing, at time.Time) ([]byte, error) {
 	if generations == nil {
 		generations = []GenerationDealing{}
 	}
-	d := &Dealing{Redealing: r, Offers: offers, Generations: generations}
+	d := &Dealing{Redealing: r, Generations: generations}
 	if err := m.say(d, DealingSchema, r, true, at); err != nil {
 		return nil, err
 	}
@@ -454,7 +499,8 @@ func (m Maker) Deal(r Redealing, offers [][]byte, generations []GenerationDealin
 }
 
 // Open makes the dealing by which this machine opens a re-dealing: the
-// offers it deals by, no generation, and the sharings it holds a checked
+// offers of its opening (for no generation), no generation, and the
+// sharings it holds a checked
 // share of at this moment (Dealing.Holds), each with its commitments. It
 // opens a re-dealing once: a second opening under its signature is its
 // fault on the record, and so is a dealing of a generation its opening
@@ -562,13 +608,22 @@ func ParseDealing(raw []byte, c DealingCheck) (Dealing, error) {
 			return Dealing{}, dealerFault(fmt.Errorf("statement: the dealing of %s by %s carries %d commitments; a sharing of threshold %d takes %d", g.KeyID, c.From, len(g.Fresh), c.Threshold, c.Threshold-1))
 		}
 	}
-	for i, s := range others {
-		o, _ := peekOffer(d.Offers[i]) // the dealing's form has held it
-		if err := signed(&o, s.ID, members[i].Key); err != nil {
-			return Dealing{}, dealerFault(fmt.Errorf("statement: the offer of %s that the dealing carries: %w", s.ID, err))
+	carried := [][][]byte{d.Offers}
+	if len(d.Generations) > 0 {
+		carried = carried[:0]
+		for _, g := range d.Generations {
+			carried = append(carried, g.Offers)
 		}
-		if key, _ := o.Key(); !key.Suite().SameFamily(members[i].Suite) {
-			return Dealing{}, dealerFault(fmt.Errorf("statement: the offer of %s that the dealing carries is of a key under KEM suite %q; its escrow key in the policy is under %q", s.ID, key.Suite(), members[i].Suite))
+	}
+	for _, offers := range carried {
+		for i, s := range others {
+			o, _ := peekOffer(offers[i]) // the dealing's form has held it
+			if err := signed(&o, s.ID, members[i].Key); err != nil {
+				return Dealing{}, dealerFault(fmt.Errorf("statement: the offer of %s that the dealing carries: %w", s.ID, err))
+			}
+			if key, _ := o.Key(); !key.Suite().SameFamily(members[i].Suite) {
+				return Dealing{}, dealerFault(fmt.Errorf("statement: the offer of %s that the dealing carries is of a key under KEM suite %q; its escrow key in the policy is under %q", s.ID, key.Suite(), members[i].Suite))
+			}
 		}
 	}
 	return d, nil
@@ -672,13 +727,23 @@ func (c DealingCheck) Twice(a, b []byte) error {
 }
 
 // Offer returns the offer the dealing carries of the member in a place,
-// with its key.
-func (d Dealing) Offer(place uint32) (Offer, escrow.PublicKey, bool) {
+// with its key: of the generation of keyID, or, for none, of the opening.
+func (d Dealing) Offer(place uint32, keyID string) (Offer, escrow.PublicKey, bool) {
+	offers := d.Offers
+	if keyID != "" {
+		offers = nil
+		for _, g := range d.Generations {
+			if g.KeyID == keyID {
+				offers = g.Offers
+				break
+			}
+		}
+	}
 	for i, s := range d.Redealing.others(d.Place) {
-		if s.Place != place || i >= len(d.Offers) {
+		if s.Place != place || i >= len(offers) {
 			continue
 		}
-		o, err := peekOffer(d.Offers[i])
+		o, err := peekOffer(offers[i])
 		if err != nil {
 			return Offer{}, escrow.PublicKey{}, false
 		}

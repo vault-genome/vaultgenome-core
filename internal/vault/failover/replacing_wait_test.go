@@ -172,14 +172,26 @@ func TestReplacing_ARoundWaitsForAMemberNoLongerThanThePolicysTimeForAnAnswer(t 
 	}
 
 	// The machine of the reserve answers each thing it is asked nine
-	// tenths of the time for an answer late: its offer comes, and the rest
-	// waits no longer than the time for an answer from the start.
+	// tenths of the time for an answer late. It is asked for a key for each
+	// envelope (finding A1-5), one after the other: the first, of the
+	// opening, comes, and the rest waits no longer than the time for an
+	// answer from the start — the key of the generation and the parcel are
+	// said, and come with the rounds after.
 	turned, took = timed(one, stalls{at: at(in), slow: wait * 9 / 10})
 	if took > wait*3/2 {
 		t.Fatalf("a round with a member that answers each thing late took %s; the time for an answer is %s", took, wait)
 	}
-	if said := of(turned, string(in.c.kid)); strings.Contains(said, "for a key") || !strings.Contains(said, context.DeadlineExceeded.Error()) {
+	if said := of(turned, string(in.c.kid)); strings.Count(said, "for a key: "+context.DeadlineExceeded.Error()) != 1 || !strings.Contains(said, "for its parcel: "+context.DeadlineExceeded.Error()) || strings.Contains(said, "the offer of") {
 		t.Fatalf("of the machine of the reserve, which answered late, the round says %q", said)
+	}
+	// What came is not asked for again: the round after asks it for the key
+	// of the generation alone, which comes; then the parcel is left.
+	turned, took = timed(one, stalls{at: at(in), slow: wait * 9 / 10})
+	if took > wait*3/2 {
+		t.Fatalf("a round with a member that answers each thing late took %s; the time for an answer is %s", took, wait)
+	}
+	if said := of(turned, string(in.c.kid)); strings.Contains(said, "for a key") || !strings.Contains(said, "for its parcel: "+context.DeadlineExceeded.Error()) {
+		t.Fatalf("of the machine of the reserve, asked for the key it had not given, the round says %q", said)
 	}
 
 	// What did not come comes with the rounds that follow: the replacement
@@ -196,7 +208,7 @@ func TestReplacing_ARoundWaitsForAMemberNoLongerThanThePolicysTimeForAnAnswer(t 
 	in2 := x.wire(x.reserve[1], 1, nil)
 	asker, err := two.rs.c.member(r2, nil)
 	must(t, err)
-	question, err := asker.Ask(1, bytes.Repeat([]byte{8}, statement.NumberSize))
+	question, err := asker.Ask(1, "", bytes.Repeat([]byte{8}, statement.NumberSize))
 	must(t, err)
 	if _, err := in2.rs.Asked(question); !errors.Is(err, ErrNotShown) {
 		t.Fatalf("the machine that comes in, asked before it was shown its set: %v", err)

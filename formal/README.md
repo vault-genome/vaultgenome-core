@@ -1126,7 +1126,9 @@ which give nothing. And a custodian that puts its share in force as soon as it h
 (last row) destroys the old one while the others may hold nothing.
 
 An accusation costs nothing (sixth row): the sub-share it shows to everybody is one of a
-dealing.
+dealing, and one says nothing. A second of the same dealing — a member's own, read by whoever
+holds that member — is not in this model: at a threshold of two the two give the dealer's
+share (ADR 0042, the limit "What an accusation shows"; question 29 of its review).
 
 ### A sub-share that does not check
 

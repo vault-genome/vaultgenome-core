@@ -60,9 +60,8 @@ type party struct {
 	// set as the rig has it. The commitments are the rig's.
 	sharing func(keyID string) (keyshare.Commitments, bool)
 	dealtTo map[string]Sealed
-	// spoil has its way with what the machine deals, before it signs: keys
-	// are the keys the other members offered it, by place.
-	spoil func(gens []statement.GenerationDealing, keys map[uint32]escrow.PublicKey)
+	// spoil has its way with what the machine deals, before it signs.
+	spoil func(gens []statement.GenerationDealing)
 	// holds stands in the place of the shares the machine holds: what it
 	// deals as a dealer, by the genome key and the sharing dealt anew.
 	holds func(keyID, sharing string) (keyshare.Share, error)
@@ -106,7 +105,8 @@ func (x *rig) party(place uint32) *party {
 }
 
 func (x *rig) parties() map[uint32]*party {
-	return map[uint32]*party{1: x.party(1), 2: x.party(2), 3: x.party(3)}
+	x.parts = map[uint32]*party{1: x.party(1), 2: x.party(2), 3: x.party(3)}
+	return x.parts
 }
 
 // member is the machine as it is when it starts: what it keeps is read from
@@ -223,30 +223,37 @@ func (p *party) member() Member {
 
 // deal has the custodian in this place deal the generations given, by their
 // order in the rig, to the other members — each by the key it offers this
-// dealer — and keep the dealing as a dealer does: with the sub-shares it
-// dealt itself.
+// dealer for that generation — and keep the dealing as a dealer does: with
+// the sub-shares it dealt itself. Of no generation given, it is the
+// dealer's opening.
 func (p *party) deal(others map[uint32]*party, only ...int) []byte {
 	x := p.x
 	x.t.Helper()
-	var offers [][]byte
-	keys := map[uint32]escrow.PublicKey{}
-	for place := uint32(1); place <= 3; place++ {
-		if place == p.place {
-			continue
+	// The offers of each other member for the generation of keyID, each the
+	// answer to a question of the dealer's own, with the key of each.
+	offersFor := func(keyID string) ([][]byte, map[uint32]escrow.PublicKey) {
+		var offers [][]byte
+		keys := map[uint32]escrow.PublicKey{}
+		for place := uint32(1); place <= 3; place++ {
+			if place == p.place {
+				continue
+			}
+			q := x.asks(p.place, place, x.r, keyID)
+			raw, err := others[place].member().Offer(q)
+			require.NoError(x.t, err)
+			_, key, err := statement.ParseOffer(raw, statement.AnswerCheck{Check: x.check(place), Question: q}, x.suite)
+			require.NoError(x.t, err)
+			offers, keys[place] = append(offers, raw), key
 		}
-		q := x.asks(p.place, place, x.r)
-		raw, err := others[place].member().Offer(q)
-		require.NoError(x.t, err)
-		_, key, err := statement.ParseOffer(raw, statement.AnswerCheck{Check: x.check(place), Question: q}, x.suite)
-		require.NoError(x.t, err)
-		offers, keys[place] = append(offers, raw), key
+		return offers, keys
 	}
 	var gens []statement.GenerationDealing
 	own := map[string]keyshare.SubShare{}
 	for _, g := range only {
+		offers, keys := offersFor(x.kids[g])
 		subs, dealing, err := keyshare.Deal(x.shares[g][p.place], x.old[g], 2, []uint32{1, 2, 3}, rand.Reader)
 		require.NoError(x.t, err)
-		gd := statement.GenerationDealing{KeyID: x.kids[g], Sharing: x.old[g].ID(), Fresh: dealing.Fresh}
+		gd := statement.GenerationDealing{KeyID: x.kids[g], Sharing: x.old[g].ID(), Fresh: dealing.Fresh, Offers: offers}
 		for _, ss := range subs {
 			if ss.Index == p.place {
 				own[x.kids[g]] = ss
@@ -259,9 +266,20 @@ func (p *party) deal(others map[uint32]*party, only ...int) []byte {
 		gens = append(gens, gd)
 	}
 	if p.spoil != nil {
-		p.spoil(gens, keys)
+		p.spoil(gens)
 	}
-	raw, err := x.machines[p.place].maker().Deal(x.r, offers, gens, x.clock.Now())
+	// Of no generation, it is the dealer's opening, by the offers of each
+	// member for it.
+	var (
+		raw []byte
+		err error
+	)
+	if len(gens) == 0 {
+		offers, _ := offersFor("")
+		raw, err = x.machines[p.place].maker().Open(x.r, offers, nil, x.clock.Now())
+	} else {
+		raw, err = x.machines[p.place].maker().Deal(x.r, gens, x.clock.Now())
+	}
 	require.NoError(x.t, err)
 	_, err = p.member().Kept.Deal(raw, own)
 	require.NoError(x.t, err)
@@ -447,11 +465,13 @@ func TestJoin_TheMembersJoinAndAccept(t *testing.T) {
 	for _, dealer := range []uint32{2, 3} {
 		d, err := statement.ReadDealing(dealt[dealer])
 		require.NoError(t, err)
-		_, offered, ok := d.Offer(1)
-		require.True(t, ok)
-		key, err := p[1].member().Kept.Offered(dealer, escrow.KeyTag(offered))
-		require.NoError(t, err)
-		key.Clear()
+		for _, g := range d.Generations {
+			_, offered, ok := d.Offer(1, g.KeyID)
+			require.True(t, ok)
+			key, err := p[1].member().Kept.Offered(dealer, g.KeyID, escrow.KeyTag(offered))
+			require.NoError(t, err)
+			key.Clear()
+		}
 		spent, err := p[1].member().Kept.Spent(dealer)
 		require.NoError(t, err)
 		require.Empty(t, spent)
@@ -792,7 +812,7 @@ func TestJoin_NoGenerationToDeal(t *testing.T) {
 func TestJoin_AcceptsNothingAfterAFault(t *testing.T) {
 	for name, fault := range map[string]func(t *testing.T, x *rig, p map[uint32]*party){
 		"a sub-share of a later dealing that does not open, and its accusation": func(t *testing.T, x *rig, p map[uint32]*party) {
-			p[2].spoil = func(gens []statement.GenerationDealing, _ map[uint32]escrow.PublicKey) {
+			p[2].spoil = func(gens []statement.GenerationDealing) {
 				gens[0].SubShares[0].Ciphertext = bytes.Clone(gens[0].SubShares[1].Ciphertext)
 			}
 			out, err := p[1].member().Dealt(p[2].deal(p, 1))
@@ -843,10 +863,12 @@ func TestJoin_WhatItCannotJoinNow(t *testing.T) {
 		p     map[uint32]*party
 		dealt map[uint32][]byte
 	}
+	// tag is the tag of the key the machine under test offered a dealer for
+	// the first generation its dealing deals.
 	tag := func(t *testing.T, w world, dealer uint32) string {
 		d, err := statement.ReadDealing(w.dealt[dealer])
 		require.NoError(t, err)
-		_, offered, ok := d.Offer(1)
+		_, offered, ok := d.Offer(1, d.Generations[0].KeyID)
 		require.True(t, ok)
 		return escrow.KeyTag(offered)
 	}
@@ -996,15 +1018,20 @@ func TestJoin_JoinsOnlyFromWhatItTook(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEqual(t, x.r.ID(), foreign.Redealing.ID())
 
-	// And custodian 2's dealing here with the offers it is dealt by taken
-	// out: of that place, in this re-dealing, and not in the form of one.
+	// And custodian 2's dealing here with the offers its first generation is
+	// dealt by taken out: of that place, in this re-dealing, and not in the
+	// form of one.
 	var formless map[string]any
 	require.NoError(t, json.Unmarshal(dealt[2], &formless))
-	formless["offers"] = []any{}
+	generations, ok := formless["generations"].([]any)
+	require.True(t, ok)
+	first, ok := generations[0].(map[string]any)
+	require.True(t, ok)
+	first["offers"] = []any{}
 	offerless, err := json.Marshal(formless)
 	require.NoError(t, err)
 	_, err = statement.ReadDealing(offerless)
-	require.ErrorContains(t, err, "a dealing carries 0 offers")
+	require.ErrorContains(t, err, "the dealing of "+x.kids[0]+" carries 0 offers")
 
 	for name, lies := range map[string]struct {
 		place uint32
@@ -1041,20 +1068,23 @@ func TestJoin_JoinsOnlyFromWhatItTook(t *testing.T) {
 // nothing — and shows nobody wrong, for the machine did not take it.
 func TestJoin_HoldsWhatItJoinsToItsDealing(t *testing.T) {
 	for name, c := range map[string]struct {
-		spoil func(x *rig) func([]statement.GenerationDealing, map[uint32]escrow.PublicKey)
+		spoil func(x *rig) func([]statement.GenerationDealing)
 		says  string
 		bad   bool
 	}{
-		"an envelope that does not open": {func(*rig) func([]statement.GenerationDealing, map[uint32]escrow.PublicKey) {
-			return func(gens []statement.GenerationDealing, _ map[uint32]escrow.PublicKey) {
+		"an envelope that does not open": {func(*rig) func([]statement.GenerationDealing) {
+			return func(gens []statement.GenerationDealing) {
 				gens[0].SubShares[0].Ciphertext = bytes.Clone(gens[0].SubShares[1].Ciphertext)
 			}
 		}, "a sub-share this machine took", false},
-		"a sub-share of another dealing of the dealer's share": {func(x *rig) func([]statement.GenerationDealing, map[uint32]escrow.PublicKey) {
-			return func(gens []statement.GenerationDealing, keys map[uint32]escrow.PublicKey) {
+		"a sub-share of another dealing of the dealer's share": {func(x *rig) func([]statement.GenerationDealing) {
+			return func(gens []statement.GenerationDealing) {
+				// To the key member 1 offered dealer 2 for that generation.
+				to, err := x.parts[1].member().Kept.Offer(2, x.kids[0], x.suite)
+				require.NoError(x.t, err)
 				subs, _, err := keyshare.Deal(x.shares[0][2], x.old[0], 2, []uint32{1, 2, 3}, rand.Reader)
 				require.NoError(x.t, err)
-				env, err := escrow.SealSubShare(subs[0], keys[1], escrow.SubShareContext{Redealing: x.r.ID(), KeyID: x.kids[0], Sharing: x.old[0].ID(), Dealer: 2, Member: 1,
+				env, err := escrow.SealSubShare(subs[0], to, escrow.SubShareContext{Redealing: x.r.ID(), KeyID: x.kids[0], Sharing: x.old[0].ID(), Dealer: 2, Member: 1,
 					Dealing: keyshare.Dealing{Dealer: 2, Fresh: gens[0].Fresh}.ID()})
 				require.NoError(x.t, err)
 				gens[0].SubShares[0] = env

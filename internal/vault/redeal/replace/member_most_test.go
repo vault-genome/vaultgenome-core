@@ -26,8 +26,8 @@ import (
 func TestMember_KeepsOfADealerNoMoreThanADealerMakes(t *testing.T) {
 	x := newRig(t)
 	m := x.member()
-	offer, to := x.offerOf(m, 2)
-	two := x.deals(2, offer, to, nil)
+	offer := x.offerOf(m, 2)
+	two := x.deals(2, offer, nil)
 	for _, raw := range [][]byte{x.opens(two), two} {
 		out, err := m.Dealt(raw)
 		require.NoError(t, err)
@@ -36,7 +36,7 @@ func TestMember_KeepsOfADealerNoMoreThanADealerMakes(t *testing.T) {
 	require.Equal(t, kept.Refused.Most(len(x.r.To)), MaxDealings)
 	var past [][]byte
 	for n := 1; n <= MaxDealings+3; n++ {
-		again := x.deals(2, offer, to, nil)
+		again := x.deals(2, offer, nil)
 		out, err := m.Dealt(again)
 		if n <= MaxDealings {
 			require.NoError(t, err, "dealing %d", n)
@@ -70,8 +70,8 @@ func TestMember_KeepsOfADealerNoMoreThanADealerMakes(t *testing.T) {
 	// What it took of the dealer stays, and the other dealer's dealings
 	// are taken.
 	require.Len(t, x.kept(m, kept.Dealing), 2)
-	offer3, to3 := x.offerOf(m, 3)
-	three := x.deals(3, offer3, to3, nil)
+	offer3 := x.offerOf(m, 3)
+	three := x.deals(3, offer3, nil)
 	for _, raw := range [][]byte{x.opens(three), three} {
 		out, err := m.Dealt(raw)
 		require.NoError(t, err)
@@ -87,15 +87,15 @@ func TestMember_StoppedReadsOneStatement(t *testing.T) {
 	x := newRig(t)
 	m := x.member()
 	require.NoError(t, m.stopped())
-	offer, to := x.offerOf(m, 2)
-	two := x.deals(2, offer, to, nil)
+	offer := x.offerOf(m, 2)
+	two := x.deals(2, offer, nil)
 	for _, raw := range [][]byte{x.opens(two), two} {
 		_, err := m.Dealt(raw)
 		require.NoError(t, err)
 	}
 	require.NoError(t, m.stopped(), "with dealings taken and none refused")
 	for range 2 {
-		out, err := m.Dealt(x.deals(2, offer, to, nil))
+		out, err := m.Dealt(x.deals(2, offer, nil))
 		require.NoError(t, err)
 		require.ErrorIs(t, out.Fault, statement.ErrDealerFault)
 	}

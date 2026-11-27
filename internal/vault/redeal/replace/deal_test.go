@@ -22,7 +22,6 @@ import (
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
-	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/kept"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
@@ -35,12 +34,12 @@ func (x *rig) number() []byte {
 }
 
 // asked has the custodian in this place ask the member in another for a
-// key, and that member answer: the question as it went, and the offer as it
-// came.
-func (p *party) asked(others map[uint32]*party, place uint32) (question, offer []byte) {
+// key for the generation of keyID — for none, for its opening —, and that
+// member answer: the question as it went, and the offer as it came.
+func (p *party) asked(others map[uint32]*party, place uint32, keyID string) (question, offer []byte) {
 	x := p.x
 	x.t.Helper()
-	question, err := p.member().Ask(place, x.number())
+	question, err := p.member().Ask(place, keyID, x.number())
 	require.NoError(x.t, err)
 	d, m := x.machines[p.place], x.machines[place]
 	q, err := statement.ParseQuestion(question, statement.QuestionCheck{PolicySerial: serial, PolicySHA256: x.policy, To: m.id, From: d.id, Place: p.place, Key: d.key.Public()})
@@ -51,19 +50,30 @@ func (p *party) asked(others map[uint32]*party, place uint32) (question, offer [
 }
 
 // bids are the offers of every other member as the custodian in this place
-// took them, each the answer to a question of its own.
+// took them — for its opening, and for each of the rig's generations: a key
+// for each envelope —, each the answer to a question of its own.
 func (p *party) bids(others map[uint32]*party) []Bid {
 	p.x.t.Helper()
+	return p.bidsFor(others, append([]string{""}, p.x.kids...)...)
+}
+
+// bidsFor are the offers of every other member for the generations of
+// keyIDs — none: the opening — as the custodian in this place took them.
+func (p *party) bidsFor(others map[uint32]*party, keyIDs ...string) []Bid {
+	p.x.t.Helper()
 	var out []Bid
-	for place := uint32(1); place <= 3; place++ {
-		if place == p.place {
-			continue
+	for _, keyID := range keyIDs {
+		for place := uint32(1); place <= 3; place++ {
+			if place == p.place {
+				continue
+			}
+			question, offer := p.asked(others, place, keyID)
+			b, err := p.member().Bid(question, offer)
+			require.NoError(p.x.t, err)
+			require.Equal(p.x.t, place, b.Place())
+			require.Equal(p.x.t, keyID, b.KeyID())
+			out = append(out, b)
 		}
-		question, offer := p.asked(others, place)
-		b, err := p.member().Bid(question, offer)
-		require.NoError(p.x.t, err)
-		require.Equal(p.x.t, place, b.Place())
-		out = append(out, b)
 	}
 	return out
 }
@@ -279,13 +289,20 @@ func TestDeal_TheCustodiansThatStayReplaceTheOneThatIsLost(t *testing.T) {
 	require.Empty(t, nothing)
 }
 
-// A custodian with more generations than a dealing names deals them in
-// several, the oldest first; the members take each, and every generation
-// comes in force.
-func TestDeal_ManyGenerationsAreDealtInSeveralDealings(t *testing.T) {
+// A custodian deals as many generations as a re-dealing deals anew
+// (statement.MaxGenerations), named in whatever order: the oldest first, in
+// as few dealings as hold them — one here —; the members take it, and every
+// generation comes in force. A member holds a key for each envelope of the
+// dealer's — its opening and each of those generations, kept.MaxOffersOf —,
+// and makes none for one more (finding A1-5): what a dealer asks for past
+// what a re-dealing deals is not what the protocol has in that place. A
+// dealing is split by its bytes beside its generations (TestPlan), and a
+// dealer's generations come in more dealings than one as the offers of
+// their keys come (TestTurn_TheMachinesGiveEachOtherParcelsUntilTheReDealingStands).
+func TestDeal_TheMostGenerationsARedealingDealsAnew(t *testing.T) {
 	x := newRig(t)
-	x.more(statement.MaxGenerations + 4)
-	require.Len(t, x.kids, statement.MaxGenerations+6)
+	x.more(statement.MaxGenerations - 2)
+	require.Len(t, x.kids, statement.MaxGenerations)
 	p := x.parties()
 	for _, dealer := range []uint32{2, 3} {
 		bids := p[dealer].bids(p)
@@ -298,34 +315,46 @@ func TestDeal_ManyGenerationsAreDealtInSeveralDealings(t *testing.T) {
 		}
 		got, err := p[dealer].member().Deal(bids, named)
 		require.NoError(t, err)
-		require.Len(t, got, 2)
-		first, err := statement.ReadDealing(got[0])
+		require.Len(t, got, 1)
+		d, err := statement.ReadDealing(got[0])
 		require.NoError(t, err)
-		second, err := statement.ReadDealing(got[1])
-		require.NoError(t, err)
-		require.Len(t, first.Generations, statement.MaxGenerations)
-		require.Len(t, second.Generations, 6)
-		require.Equal(t, x.kids[0], first.Generations[0].KeyID)
-		require.Equal(t, x.kids[statement.MaxGenerations], second.Generations[0].KeyID)
-		require.Len(t, p[dealer].dealer(), 3, "the opening and two dealings")
+		require.Len(t, d.Generations, statement.MaxGenerations)
+		require.Equal(t, x.kids[0], d.Generations[0].KeyID)
+		require.Equal(t, x.kids[len(x.kids)-1], d.Generations[len(x.kids)-1].KeyID)
+		require.Len(t, p[dealer].dealer(), 2, "the opening and the dealing")
 		all, err := p[dealer].member().Dealings()
 		require.NoError(t, err)
-		require.Len(t, all, 3)
-		require.Equal(t, got, all[1:], "in the order of their generations")
+		require.Len(t, all, 2)
+		require.Equal(t, got, all[1:])
 		for place := uint32(1); place <= 3; place++ {
-			if place != dealer {
-				p[place].takes(all...)
+			if place == dealer {
+				continue
 			}
+			p[place].takes(all...)
+			live, err := p[place].member().Kept.LiveOffers()
+			require.NoError(t, err)
+			held := 0
+			for _, l := range live {
+				if l.Dealer == dealer {
+					held++
+				}
+			}
+			require.Equal(t, kept.MaxOffersOf, held, "member %d holds a key for each envelope of dealer %d", place, dealer)
+			// One generation more is past what a re-dealing deals: no key is
+			// made for it.
+			past := bundle.NewKeyID("sha256:"+strings.Repeat("ab", 32), uint64(4+len(x.kids)), make([]byte, 32))
+			_, err = p[place].member().Offer(x.asks(dealer, place, x.r, past))
+			require.ErrorContains(t, err, "none is made for "+past, "member %d", place)
 		}
 	}
 	accepted := x.accepts(p)
 	x.hears(p, accepted)
 	sharings := map[string]keyshare.Commitments{}
 	for place := uint32(1); place <= 3; place++ {
-		require.Len(t, accepted[place], 3, "of the openings, and of each of the two sets of dealings")
+		require.Len(t, accepted[place], 2, "of the openings, and of the dealings")
 		records, err := p[place].member().Stand()
 		require.NoError(t, err)
-		require.Len(t, records, 3)
+		require.Len(t, records, 2)
 		require.Len(t, p[place].held(), len(x.kids))
 	}
 	for _, raw := range accepted[1] {
@@ -334,15 +363,15 @@ func TestDeal_ManyGenerationsAreDealtInSeveralDealings(t *testing.T) {
 		}
 	}
 	require.Len(t, sharings, len(x.kids))
-	for _, g := range []int{0, statement.MaxGenerations - 1, statement.MaxGenerations, len(x.kids) - 1} {
+	for _, g := range []int{0, statement.MaxGenerations / 2, len(x.kids) - 1} {
 		x.gives(p, g, sharings[x.kids[g]])
 	}
 }
 
 // A dealing has room for so many generations and so many bytes of them,
-// beside what every dealing of its dealer carries — which the opening
-// shows. The generations keep their order, and one that fits no dealing is
-// said so.
+// beside what every dealing of its dealer carries (besides). Each
+// generation counts as what it carries, its offers among it. The
+// generations keep their order, and one that fits no dealing is said so.
 func TestPlan_ADealingHasRoomForSoMuch(t *testing.T) {
 	gen := func(bytes int) statement.GenerationDealing {
 		return statement.GenerationDealing{KeyID: "k", Sharing: "s", Fresh: [][]byte{make([]byte, bytes)}}
@@ -359,32 +388,32 @@ func TestPlan_ADealingHasRoomForSoMuch(t *testing.T) {
 		}
 		return out
 	}
-	opening := make([]byte, 100<<10)
-	room := statement.MaxDealingBytes - len(opening) - roomLeft
+	beside := 100 << 10
+	room := statement.MaxDealingBytes - beside - roomLeft
 	small, big := gen(64), gen(1<<20)
 	// As many of the big ones as the room takes whole.
 	fit := room / size(big)
 	require.Greater(t, fit, 1)
 	require.Less(t, fit, statement.MaxGenerations)
 
-	got, err := plan(nil, opening)
+	got, err := plan(nil, beside)
 	require.NoError(t, err)
 	require.Empty(t, got, "nothing to deal, and no dealing")
 
-	got, err = plan(of(statement.MaxGenerations, small), opening)
+	got, err = plan(of(statement.MaxGenerations, small), beside)
 	require.NoError(t, err)
 	require.Equal(t, [][2]int{{0, statement.MaxGenerations}}, got)
 
-	got, err = plan(of(2*statement.MaxGenerations+1, small), opening)
+	got, err = plan(of(2*statement.MaxGenerations+1, small), beside)
 	require.NoError(t, err)
 	require.Equal(t, [][2]int{{0, statement.MaxGenerations}, {statement.MaxGenerations, 2 * statement.MaxGenerations}, {2 * statement.MaxGenerations, 2*statement.MaxGenerations + 1}}, got)
 
-	got, err = plan(of(2*fit+1, big), opening)
+	got, err = plan(of(2*fit+1, big), beside)
 	require.NoError(t, err)
 	require.Equal(t, [][2]int{{0, fit}, {fit, 2 * fit}, {2 * fit, 2*fit + 1}}, got)
 
-	// A larger opening leaves less room.
-	got, err = plan(of(fit, big), make([]byte, len(opening)+size(big)))
+	// More beside the generations leaves less room.
+	got, err = plan(of(fit, big), beside+size(big))
 	require.NoError(t, err)
 	require.Equal(t, [][2]int{{0, fit - 1}, {fit - 1, fit}}, got)
 
@@ -396,26 +425,27 @@ func TestPlan_ADealingHasRoomForSoMuch(t *testing.T) {
 		exact.KeyID += "k"
 	}
 	require.Equal(t, room, size(exact))
-	got, err = plan([]statement.GenerationDealing{small, exact, small}, opening)
+	got, err = plan([]statement.GenerationDealing{small, exact, small}, beside)
 	require.NoError(t, err)
 	require.Equal(t, [][2]int{{0, 1}, {1, 2}, {2, 3}}, got)
 	exact.KeyID += "k"
-	_, err = plan([]statement.GenerationDealing{small, exact}, opening)
+	_, err = plan([]statement.GenerationDealing{small, exact}, beside)
 	require.ErrorContains(t, err, "has room for")
 }
 
 // Who deals, and when. The machine that comes in holds no share and deals
 // nothing. A custodian asks the other members and no one else; it deals
-// only in a re-dealing it has opened, by an offer of every other member, a
-// share that is its own, of a key it has the record of. Of what it cannot
-// do nothing is kept, and nothing is on the log.
+// only in a re-dealing it has opened, each generation by an offer of every
+// other member for that generation, a share that is its own, of a key it
+// has the record of. Of what it cannot do nothing is kept, and nothing is
+// on the log.
 func TestDeal_WhoDealsAndWhen(t *testing.T) {
 	x := newRig(t)
 	p := x.parties()
 
 	// The machine that comes in.
 	in := p[1].member()
-	_, err := in.Ask(2, x.number())
+	_, err := in.Ask(2, "", x.number())
 	require.ErrorContains(t, err, "does not deal in this re-dealing")
 	_, err = in.Bid(nil, nil)
 	require.ErrorContains(t, err, "does not deal in this re-dealing")
@@ -427,10 +457,10 @@ func TestDeal_WhoDealsAndWhen(t *testing.T) {
 	// Whom it asks.
 	for _, to := range []uint32{0, 2, 4} {
 		var err error
-		require.NotPanics(t, func() { _, err = p[2].member().Ask(to, x.number()) }, "place %d", to)
+		require.NotPanics(t, func() { _, err = p[2].member().Ask(to, "", x.number()) }, "place %d", to)
 		require.ErrorContains(t, err, "no other member of this re-dealing's new set", "place %d", to)
 	}
-	_, err = p[2].member().Ask(1, []byte("short"))
+	_, err = p[2].member().Ask(1, "", []byte("short"))
 	require.Error(t, err, "a number of the size a question's number has")
 
 	// Before it has opened.
@@ -447,8 +477,48 @@ func TestDeal_WhoDealsAndWhen(t *testing.T) {
 	require.Empty(t, p[2].log)
 	_, err = p[2].member().Open(bids)
 	require.NoError(t, err)
-	_, err = p[2].member().Deal(bids[1:], x.kids)
-	require.ErrorContains(t, err, "no offer of the member in place 1")
+	// Each generation is dealt by the offers of its own key, one of each
+	// other member (finding A1-5): with none of the member in place 1 for
+	// any generation nothing is dealt, and each generation says so.
+	without := func(place uint32, keyIDs ...string) []Bid {
+		var out []Bid
+		for _, b := range bids {
+			if b.Place() != place || !slices.Contains(keyIDs, b.KeyID()) {
+				out = append(out, b)
+			}
+		}
+		return out
+	}
+	unoffered := p[2].copy()
+	_, err = unoffered.member().Deal(without(1, x.kids...), x.kids)
+	for _, keyID := range x.kids {
+		require.ErrorContains(t, err, "no offer of the member in place 1 for "+keyID)
+	}
+	require.Len(t, unoffered.said(kept.Dealing), 1, "the opening, and nothing more")
+	// The offers of one generation that have not come hold back that
+	// generation alone: the other is dealt, by the offers of its own key
+	// and with them.
+	halfway := p[2].copy()
+	dealtNow, err := halfway.member().Deal(without(1, x.kids[1]), x.kids)
+	require.ErrorContains(t, err, "no offer of the member in place 1 for "+x.kids[1])
+	require.NotContains(t, err.Error(), x.kids[0])
+	require.Len(t, dealtNow, 1)
+	early, err := statement.ReadDealing(dealtNow[0])
+	require.NoError(t, err)
+	require.Len(t, early.Generations, 1)
+	require.Equal(t, x.kids[0], early.Generations[0].KeyID)
+	carried := early.Generations[0].Offers
+	require.Len(t, carried, 2, "one of each other member")
+	for _, b := range bids {
+		has := slices.ContainsFunc(carried, func(raw []byte) bool { return bytes.Equal(raw, b.raw) })
+		require.Equal(t, b.KeyID() == x.kids[0], has, "the offer of place %d for %q", b.Place(), b.KeyID())
+		if b.KeyID() == x.kids[0] {
+			o, _, ok := early.Offer(b.Place(), x.kids[0])
+			require.True(t, ok, "the offer of place %d for %s", b.Place(), x.kids[0])
+			require.Equal(t, x.kids[0], o.KeyID)
+		}
+	}
+	require.Len(t, halfway.said(kept.Dealing), 2, "the opening, and the dealing of the generation of which every offer came")
 
 	// What it deals.
 	cannot := func(want string, change func(*party), keyIDs ...string) {
@@ -627,6 +697,47 @@ func TestDeal_WhoDealsAndWhen(t *testing.T) {
 	require.Len(t, got, 1)
 }
 
+// What a dealer still asks each other member for (Wants): the key of its
+// opening while it has not opened, and a key for each generation it still
+// deals, oldest first — one for each envelope (finding A1-5) —; none for
+// what it dealt, nor for a generation the sentinel dealt to the set this
+// re-dealing leaves, as that set. The machine that comes in asks for
+// nothing, and a name that is no genome key's is said.
+func TestWants_AKeyForEachEnvelopeStillToDeal(t *testing.T) {
+	x := newRig(t)
+	p := x.parties()
+	newestFirst := []string{x.kids[1], x.kids[0]}
+	wants, err := p[2].member().Wants(newestFirst)
+	require.NoError(t, err)
+	require.Equal(t, []string{"", x.kids[0], x.kids[1]}, wants)
+	bids := p[2].bids(p)
+	_, err = p[2].member().Open(bids)
+	require.NoError(t, err)
+	wants, err = p[2].member().Wants(newestFirst)
+	require.NoError(t, err)
+	require.Equal(t, x.kids, wants, "opened: a key for each generation")
+	left := p[2].copy()
+	left.dealtTo = map[string]Sealed{x.kids[1]: {To: x.r.To, InForce: x.r.ID(), PolicySerial: x.r.PolicySerial}}
+	wants, err = left.member().Wants(x.kids)
+	require.NoError(t, err)
+	require.Equal(t, x.kids[:1], wants, "of a generation the set holds already, no key")
+	dealt, err := p[2].member().Deal(bids, x.kids[:1])
+	require.NoError(t, err)
+	require.Len(t, dealt, 1)
+	wants, err = p[2].member().Wants(x.kids)
+	require.NoError(t, err)
+	require.Equal(t, x.kids[1:], wants, "the generation dealt asks no key more")
+	_, err = p[2].member().Deal(bids, x.kids)
+	require.NoError(t, err)
+	wants, err = p[2].member().Wants(x.kids)
+	require.NoError(t, err)
+	require.Empty(t, wants)
+	_, err = p[3].member().Wants([]string{x.kids[0], "no genome key"})
+	require.ErrorContains(t, err, `"no genome key" names no genome key`)
+	_, err = p[1].member().Wants(x.kids)
+	require.ErrorContains(t, err, "does not deal in this re-dealing")
+}
+
 // An offer is the answer to a question this machine signed: of the member
 // that question was to, to that number, in this re-dealing. The answer to
 // another question — of this machine's own, earlier; of another custodian;
@@ -635,14 +746,14 @@ func TestDeal_WhoDealsAndWhen(t *testing.T) {
 func TestBid_AnOfferAnswersAQuestionOfThisMachinesOwn(t *testing.T) {
 	x := newRig(t)
 	p := x.parties()
-	question, offer := p[2].asked(p, 1)
+	question, offer := p[2].asked(p, 1, "")
 	b, err := p[2].member().Bid(question, offer)
 	require.NoError(t, err)
 	require.Equal(t, uint32(1), b.Place())
 
 	// Asked again: the member answers with the key it holds for this dealer,
 	// and each answer is to its own question only.
-	later, again := p[2].asked(p, 1)
+	later, again := p[2].asked(p, 1, "")
 	require.False(t, bytes.Equal(question, later))
 	_, err = p[2].member().Bid(later, again)
 	require.NoError(t, err)
@@ -652,12 +763,12 @@ func TestBid_AnOfferAnswersAQuestionOfThisMachinesOwn(t *testing.T) {
 	require.ErrorContains(t, err, "number")
 
 	// The offer of another member than the one asked.
-	_, other := p[2].asked(p, 3)
+	_, other := p[2].asked(p, 3, "")
 	_, err = p[2].member().Bid(question, other)
 	require.Error(t, err)
 
 	// A question of another custodian, with the answer to it.
-	theirs, toThem := p[3].asked(p, 1)
+	theirs, toThem := p[3].asked(p, 1, "")
 	_, err = p[2].member().Bid(theirs, toThem)
 	require.ErrorContains(t, err, "the question is of custodian-3 in place 3")
 
@@ -690,7 +801,7 @@ func TestBid_AnOfferAnswersAQuestionOfThisMachinesOwn(t *testing.T) {
 
 	// A question, and its answer, in another re-dealing of the set.
 	y, q := x.second(p)
-	elsewhere, there := q[2].asked(q, 1)
+	elsewhere, there := q[2].asked(q, 1, "")
 	_, err = q[2].member().Bid(elsewhere, there)
 	require.NoError(t, err)
 	_, err = p[2].member().Bid(elsewhere, there)
@@ -704,16 +815,34 @@ func TestBid_AnOfferAnswersAQuestionOfThisMachinesOwn(t *testing.T) {
 	require.ErrorContains(t, err, "knows no other member")
 
 	// Of two offers of one member the later counts.
-	q3, o3 := p[2].asked(p, 3)
+	q3, o3 := p[2].asked(p, 3, "")
 	b3, err := p[2].member().Bid(q3, o3)
 	require.NoError(t, err)
 	b1, err := p[2].member().Bid(later, again)
 	require.NoError(t, err)
-	opening, err := p[2].member().Open([]Bid{b, b3, b1})
+	// An offer for a generation is a bid for that generation alone: it is
+	// not one for the opening (finding A1-5).
+	qg, og := p[2].asked(p, 1, x.kids[0])
+	bg, err := p[2].member().Bid(qg, og)
+	require.NoError(t, err)
+	require.Equal(t, x.kids[0], bg.KeyID())
+	opening, err := p[2].member().Open([]Bid{b, b3, b1, bg})
 	require.NoError(t, err)
 	dealing, err := statement.ReadDealing(opening)
 	require.NoError(t, err)
 	require.Equal(t, [][]byte{again, o3}, dealing.Offers)
+
+	// The member's offer to the number of the question, for the key of
+	// another generation than the one it asked for.
+	asked, err := statement.ParseQuestion(qg, statement.QuestionCheck{PolicySerial: serial, PolicySHA256: x.policy, To: m.id, From: d.id, Place: 2, Key: d.key.Public()})
+	require.NoError(t, err)
+	asked.KeyID = x.kids[1]
+	key, err := p[1].member().Kept.Offer(2, x.kids[1], p[1].member().Suite)
+	require.NoError(t, err)
+	misdirected, err := x.machines[1].maker().AnswerOffer(asked, key, start)
+	require.NoError(t, err)
+	_, err = p[2].member().Bid(qg, misdirected)
+	require.ErrorContains(t, err, "is for the key of another generation")
 }
 
 // A dealer with a fault on its record of the re-dealing asks nothing, opens
@@ -727,7 +856,7 @@ func TestDeal_AFaultOrAnotherReDealingStopsTheDealer(t *testing.T) {
 		_, err := p[2].member().Open(bids)
 		require.NoError(t, err)
 		// The other custodian deals it a sub-share that does not open.
-		p[3].spoil = func(gens []statement.GenerationDealing, _ map[uint32]escrow.PublicKey) {
+		p[3].spoil = func(gens []statement.GenerationDealing) {
 			gens[0].SubShares[1].Ciphertext[0] ^= 1
 		}
 		out, err := p[2].member().Dealt(p[3].deal(p, 0))
@@ -735,7 +864,7 @@ func TestDeal_AFaultOrAnotherReDealingStopsTheDealer(t *testing.T) {
 		require.NotNil(t, out.Accusation)
 		logged := len(p[2].log)
 
-		_, err = p[2].member().Ask(1, x.number())
+		_, err = p[2].member().Ask(1, "", x.number())
 		require.ErrorIs(t, err, ErrStopped)
 		_, err = p[2].member().Open(bids)
 		require.ErrorIs(t, err, ErrStopped)
@@ -758,7 +887,7 @@ func TestDeal_AFaultOrAnotherReDealingStopsTheDealer(t *testing.T) {
 		require.NoError(t, err)
 		// The second comes to stand for it.
 		y.replaced(q)
-		_, err = p[2].member().Ask(1, x.number())
+		_, err = p[2].member().Ask(1, "", x.number())
 		require.ErrorIs(t, err, ErrElsewhere)
 		_, err = p[2].member().Deal(bids, x.kids)
 		require.ErrorIs(t, err, ErrElsewhere)
@@ -880,7 +1009,7 @@ func TestDeal_TheKeyDoesNotSignOrTheStoreTakesNothing(t *testing.T) {
 	deal := func() error { _, err := p[2].member().Deal(bids, x.kids); return err }
 
 	p[2].mute = true
-	_, err := p[2].member().Ask(1, x.number())
+	_, err := p[2].member().Ask(1, "", x.number())
 	require.ErrorContains(t, err, "the key does not sign")
 	refused(open, "the key does not sign", 0, 0)
 	p[2].mute = false
@@ -919,7 +1048,7 @@ func TestDeal_TheReDealingsOfOneSet(t *testing.T) {
 	for _, place := range []uint32{2, 3} {
 		q := p[place].copy()
 		q.knows = []statement.Redealing{other}
-		_, err := q.member().Ask(1, x.number())
+		_, err := q.member().Ask(1, "", x.number())
 		require.ErrorContains(t, err, "is of another set than this one")
 		_, err = q.member().Open(bids[place])
 		require.ErrorContains(t, err, "is of another set than this one")
@@ -929,7 +1058,7 @@ func TestDeal_TheReDealingsOfOneSet(t *testing.T) {
 
 		q = p[place].copy()
 		q.knows = []statement.Redealing{twin}
-		_, err = q.member().Ask(1, x.number())
+		_, err = q.member().Ask(1, "", x.number())
 		require.NoError(t, err, "a question beside another re-dealing of the set to the same machine")
 		_, err = q.member().Open(bids[place])
 		require.NoError(t, err, "an opening beside another re-dealing of the set to the same machine")

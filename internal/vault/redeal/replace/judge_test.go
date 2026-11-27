@@ -40,7 +40,7 @@ func (p *party) faults() []FaultPayload {
 // it: the dealing, and the accusation.
 func (x *rig) spoiled(p map[uint32]*party, members ...uint32) (dealing, accusation []byte) {
 	x.t.Helper()
-	p[2].spoil = func(gens []statement.GenerationDealing, _ map[uint32]escrow.PublicKey) {
+	p[2].spoil = func(gens []statement.GenerationDealing) {
 		for i, s := range gens[0].SubShares {
 			for _, member := range members {
 				if s.Member == member {
@@ -66,7 +66,7 @@ func (p *party) stopped() {
 	_, err = p.member().Stand()
 	require.ErrorIs(p.x.t, err, ErrStopped)
 	if p.place != 1 {
-		_, err = p.member().Ask(1, p.x.number())
+		_, err = p.member().Ask(1, "", p.x.number())
 		require.ErrorIs(p.x.t, err, ErrStopped)
 		_, err = p.member().Open(nil)
 		require.ErrorIs(p.x.t, err, ErrStopped)
@@ -123,9 +123,10 @@ func TestAccused_EveryMemberNamesTheDealerThatIsWrong(t *testing.T) {
 	}
 }
 
-// A member that accuses a dealing in which everything it was dealt opens
-// and checks is the one named: by every other member, on the key it gave
-// up itself. The re-dealing is over for them all the same.
+// A member that accuses the sub-share of a generation it was dealt in a
+// dealing, and that sub-share opens and checks, is the one named: by every
+// other member, on the key of that generation's envelope it gave up
+// itself. The re-dealing is over for them all the same.
 func TestAccused_AnAccuserThatIsWrongIsNamed(t *testing.T) {
 	x := newRig(t)
 	p := x.parties()
@@ -134,11 +135,11 @@ func TestAccused_AnAccuserThatIsWrongIsNamed(t *testing.T) {
 	p[3].takes(dealing)
 	d, err := statement.ReadDealing(dealing)
 	require.NoError(t, err)
-	_, offered, ok := d.Offer(1)
+	_, offered, ok := d.Offer(1, x.kids[0])
 	require.True(t, ok)
-	key, err := p[1].member().Kept.Offered(2, escrow.KeyTag(offered))
+	key, err := p[1].member().Kept.Offered(2, x.kids[0], escrow.KeyTag(offered))
 	require.NoError(t, err)
-	accusation, err := x.machines[1].maker().Accuse(x.r, 2, statement.Digest(dealing), key, x.clock.Now())
+	accusation, err := x.machines[1].maker().Accuse(x.r, 2, statement.Digest(dealing), x.kids[0], key, x.clock.Now())
 	require.NoError(t, err)
 
 	// A custodian 3 whose log takes no record at first: the accusation is
@@ -163,7 +164,7 @@ func TestAccused_AnAccuserThatIsWrongIsNamed(t *testing.T) {
 		at := x.clock.Now()
 		v, err := p[place].member().Accused(dealing, accusation)
 		require.NoError(t, err)
-		require.Equal(t, statement.Verdict{Place: 1, ID: "reserve-1", Reason: "every sub-share it was dealt in that dealing opens and checks"}, v)
+		require.Equal(t, statement.Verdict{Place: 1, ID: "reserve-1", Reason: "the sub-share of " + x.kids[0] + " it was dealt in that dealing opens and checks"}, v)
 		require.Equal(t, []FaultPayload{{PolicySerial: serial, PolicySHA256: x.policy, Index: place, Redealing: x.r.ID(), Wrong: 1, WrongMachine: "reserve-1",
 			Dealing: statement.Digest(dealing), Accusation: statement.Digest(accusation), Reason: v.Reason, FoundAt: at}}, p[place].faults())
 		require.Len(t, p[place].said(kept.Accusation), 1)
@@ -181,7 +182,7 @@ func TestAccused_WhatShowsNothing(t *testing.T) {
 	other := p[3].deal(p, 0)
 	fresh, err := escrow.GenerateKey(x.suite)
 	require.NoError(t, err)
-	anotherKey, err := x.machines[1].maker().Accuse(x.r, 2, statement.Digest(dealing), fresh, x.clock.Now())
+	anotherKey, err := x.machines[1].maker().Accuse(x.r, 2, statement.Digest(dealing), x.kids[0], fresh, x.clock.Now())
 	require.NoError(t, err)
 	unsigned := func(raw []byte) []byte {
 		var s map[string]any
@@ -194,7 +195,7 @@ func TestAccused_WhatShowsNothing(t *testing.T) {
 	// A dealing under no signature of its dealer's, and an accusation that
 	// names it.
 	forged := unsigned(dealing)
-	ofForged, err := x.machines[1].maker().Accuse(x.r, 2, statement.Digest(forged), fresh, x.clock.Now())
+	ofForged, err := x.machines[1].maker().Accuse(x.r, 2, statement.Digest(forged), x.kids[0], fresh, x.clock.Now())
 	require.NoError(t, err)
 	for name, c := range map[string]struct {
 		dealing, accusation []byte
@@ -234,7 +235,7 @@ func TestAccused_WhatShowsNothing(t *testing.T) {
 	// Custodian 3 goes on: nothing stops it.
 	_, err = p[3].member().Join()
 	require.NoError(t, err)
-	_, err = p[3].member().Ask(1, x.number())
+	_, err = p[3].member().Ask(1, "", x.number())
 	require.NoError(t, err)
 }
 
@@ -428,7 +429,7 @@ func TestAccused_OverASharingThatAReDealingMade(t *testing.T) {
 	p := x.parties()
 	// Custodian 2 deals the machine that comes in a sub-share of the first
 	// generation that does not open.
-	p[2].spoil = func(gens []statement.GenerationDealing, _ map[uint32]escrow.PublicKey) {
+	p[2].spoil = func(gens []statement.GenerationDealing) {
 		for i, s := range gens[0].SubShares {
 			if s.Member == 1 {
 				gens[0].SubShares[i].Ciphertext[0] ^= 1

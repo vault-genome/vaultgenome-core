@@ -113,3 +113,11 @@ func (k *keptShares) Destroy(redealing, keyID string, at time.Time) error {
 	}
 	return nil
 }
+
+func (k *keptShares) SpendGone(redealing string, index uint32, at time.Time, journal replace.Journal) error {
+	o, err := k.of(redealing)
+	if err != nil || o == nil {
+		return err
+	}
+	return replace.SpendGone(o, journal, index, at)
+}

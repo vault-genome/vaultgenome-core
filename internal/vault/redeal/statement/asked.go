@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
@@ -60,6 +61,13 @@ type Question struct {
 	About     string     `json:"about"`
 	Subject   uint32     `json:"subject,omitempty"`
 	Redealing *Redealing `json:"redealing,omitempty"`
+	// KeyID is, of a question for an offer, the genome key ID of the
+	// generation the key is asked for: a key is offered for one
+	// generation's envelope, so that an accusation, which gives a key up,
+	// opens that envelope and no other (finding A1-5). The question for
+	// the key of a dealer's opening, which nothing is sealed to, names
+	// none.
+	KeyID string `json:"key_id,omitempty"`
 	// Number is the asker's, new for every question.
 	Number []byte                `json:"number"`
 	At     time.Time             `json:"at"`
@@ -81,19 +89,22 @@ func (q Question) form() error {
 	}
 	switch q.About {
 	case AboutHere:
-		if q.Subject != 0 || q.Redealing != nil {
-			return errors.New("statement: a question whether a machine is there is about no custodian and no re-dealing")
+		if q.Subject != 0 || q.Redealing != nil || q.KeyID != "" {
+			return errors.New("statement: a question whether a machine is there is about no custodian, no re-dealing and no generation")
 		}
 	case AboutLost:
 		if q.Subject < 1 || q.Subject > keyshare.MaxShares {
 			return fmt.Errorf("statement: a question about the custodian in place %d; a place is 1 to %d", q.Subject, keyshare.MaxShares)
 		}
-		if q.Redealing != nil {
-			return errors.New("statement: a question whether a custodian is lost names no re-dealing")
+		if q.Redealing != nil || q.KeyID != "" {
+			return errors.New("statement: a question whether a custodian is lost names no re-dealing and no generation")
 		}
 	case AboutOffer:
 		if q.Subject != 0 || q.Redealing == nil {
 			return errors.New("statement: a question for an offer names the re-dealing the offer is for, and no custodian")
+		}
+		if err := offeredFor(q.KeyID); err != nil {
+			return err
 		}
 		return q.Redealing.asks(q.PolicySerial, q.PolicySHA256, q.Place, q.From, q.To)
 	default:
@@ -279,17 +290,24 @@ func (l *Lost) form() error {
 
 // Offer is the answer of a member of a new set to a custodian that will
 // deal to it: a key, made on the answering machine for that custodian's
-// sub-shares in one re-dealing. Its place is the one it takes, when it
-// comes in from the reserve, or holds. An offer made in one re-dealing is
-// no offer in another: not in that of the next machine of the reserve, and
-// not in a later one of the same place.
+// sub-share of one generation in one re-dealing, or for its opening, which
+// seals nothing. Its place is the one it takes, when it comes in from the
+// reserve, or holds. An offer made in one re-dealing is no offer in
+// another: not in that of the next machine of the reserve, and not in a
+// later one of the same place; and an offer for one generation is no
+// offer for another.
 type Offer struct {
 	Head
 	Asked
 	// Redealing is the ID of the re-dealing the key is offered in.
 	Redealing string `json:"redealing"`
-	// KeyPEM is the public key the asker's sub-shares are to be
-	// encapsulated to, under its KEM suite.
+	// KeyID is the genome key ID of the generation the key is offered for,
+	// as the question named it: the asker's sub-share of that generation
+	// is sealed to it, and nothing else is. An offer for the asker's
+	// opening, which seals nothing, names none.
+	KeyID string `json:"key_id,omitempty"`
+	// KeyPEM is the public key the asker's sub-share is to be encapsulated
+	// to, under its KEM suite.
 	KeyPEM string `json:"key_pem"`
 	Seal
 }
@@ -306,8 +324,23 @@ func (o *Offer) form() error {
 	if !hexDigestRE.MatchString(o.Redealing) {
 		return errors.New("statement: an offer names the re-dealing it is made in by a digest")
 	}
+	if err := offeredFor(o.KeyID); err != nil {
+		return err
+	}
 	_, err := o.Key()
 	return err
+}
+
+// offeredFor holds what a question for an offer, and the offer, name of
+// the generation the key is for: a genome key ID, or none for an opening.
+func offeredFor(keyID string) error {
+	if keyID == "" {
+		return nil
+	}
+	if _, ok := bundle.GenerationOf(keyID); !ok {
+		return fmt.Errorf("statement: a key is offered for the generation of a genome key, and %q is none", keyID)
+	}
+	return nil
 }
 
 // Key is the key the offer names.
@@ -372,10 +405,11 @@ func (m Maker) AnswerLost(q Question, subjectKey string, at time.Time) ([]byte, 
 }
 
 // AnswerOffer answers a question the caller has parsed with a key for the
-// asker's sub-shares. The caller made the key on this machine for this
-// asker and this re-dealing, in which it has the seat the question gives
-// it, and keeps the private half where a restart finds it before the
-// answer leaves.
+// asker's sub-share of the generation the question names, or for its
+// opening. The caller made the key on this machine for this asker, this
+// re-dealing, in which it has the seat the question gives it, and that
+// generation, and keeps the private half where a restart finds it before
+// the answer leaves.
 func (m Maker) AnswerOffer(q Question, key escrow.PublicKey, at time.Time) ([]byte, error) {
 	if q.About != AboutOffer || q.Redealing == nil {
 		return nil, fmt.Errorf("statement: the question is about %q, and no question for an offer in a re-dealing", q.About)
@@ -387,7 +421,7 @@ func (m Maker) AnswerOffer(q Question, key escrow.PublicKey, at time.Time) ([]by
 	if err != nil {
 		return nil, fmt.Errorf("statement: the key to offer: %w", err)
 	}
-	o := &Offer{Head: Head{Place: m.Place}, Redealing: q.Redealing.ID(), KeyPEM: string(pemBytes)}
+	o := &Offer{Head: Head{Place: m.Place}, Redealing: q.Redealing.ID(), KeyID: q.KeyID, KeyPEM: string(pemBytes)}
 	if err := answer(o, &o.Asked, q, OfferSchema, m.Key, m.Sign, m.Producer, m.Kind, at); err != nil {
 		return nil, err
 	}
@@ -458,6 +492,9 @@ func ParseOffer(raw []byte, c AnswerCheck, suite kms.Suite) (Offer, escrow.Publi
 	}
 	if o.Redealing != c.Question.Redealing.ID() {
 		return Offer{}, escrow.PublicKey{}, fmt.Errorf("statement: the offer of %s is made in another re-dealing than the one it was asked for", c.From)
+	}
+	if o.KeyID != c.Question.KeyID {
+		return Offer{}, escrow.PublicKey{}, fmt.Errorf("statement: the offer of %s is for the key of another generation (%q) than the one it was asked for (%q)", c.From, o.KeyID, c.Question.KeyID)
 	}
 	key, _ := o.Key() // the offer's form has held it
 	if !key.Suite().SameFamily(suite) {

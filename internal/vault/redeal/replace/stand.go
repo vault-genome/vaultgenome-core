@@ -768,7 +768,9 @@ func goneBefore(replaced string) func(sharing string) string {
 // gone destroys this machine's shares of a generation in another re-dealing
 // that it keeps, the generation being in force in this one — each share
 // for the reason why gives of its sharing, the destruction on the log
-// first, once.
+// first, once —, and with them the keys it offered for that generation
+// there, whether it made a share there or not: the generation comes to it
+// there no more (SpendGeneration).
 func (m Member) gone(o *kept.Redealing, g statement.AcceptedGeneration, why func(sharing string) string) error {
 	held, err := o.Shares()
 	if err != nil {
@@ -807,5 +809,5 @@ func (m Member) gone(o *kept.Redealing, g statement.AcceptedGeneration, why func
 			return err
 		}
 	}
-	return nil
+	return SpendGeneration(o, m.Journal, m.Place, g.KeyID, m.Clock.Now())
 }

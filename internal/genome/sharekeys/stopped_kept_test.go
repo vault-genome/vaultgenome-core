@@ -166,14 +166,14 @@ func left(t *testing.T, dir string, secret []byte) []string {
 	return out
 }
 
-// What a machine destroys of a re-dealing — a key it offered, the
-// sub-shares it dealt itself, a share of a new sharing — and was stopped
-// at any step of destroying: started again, it opens the re-dealing, and
-// what was destroyed is destroyed — none of it opens, none of it is left in
-// any file (finding A2-6: a destruction stopped between the overwrite and
-// the unlink left a file of zeros under the key's name, and the re-dealing
-// did not open at any start after). The steps are those a destruction that
-// is not stopped takes.
+// What a machine destroys of a re-dealing — a key it offered, for an
+// opening or for a generation, the sub-shares it dealt itself, a share of
+// a new sharing — and was stopped at any step of destroying: started
+// again, it opens the re-dealing, and what was destroyed is destroyed —
+// none of it opens, none of it is left in any file (finding A2-6: a
+// destruction stopped between the overwrite and the unlink left a file of
+// zeros under the key's name, and the re-dealing did not open at any start
+// after). The steps are those a destruction that is not stopped takes.
 func TestKept_ADestructionStoppedAtAnyStepIsFinished(t *testing.T) {
 	at := time.Date(2026, 11, 20, 18, 0, 0, 0, time.UTC)
 	suite := kms.PolicyForThisProcess().Writes()
@@ -186,14 +186,33 @@ func TestKept_ADestructionStoppedAtAnyStepIsFinished(t *testing.T) {
 		gone    func(*kept.Redealing) error
 	}
 	for name, setUp := range map[string]func(m *machine, k *kept.Redealing) destruction{
-		"a key offered a dealer": func(m *machine, k *kept.Redealing) destruction {
-			pub, err := k.Offer(2, suite)
+		"a key offered a dealer for its opening": func(m *machine, k *kept.Redealing) destruction {
+			pub, err := k.Offer(2, "", suite)
 			m.must(err)
 			tag := escrow.KeyTag(pub)
 			return destruction{"offer-002.json",
 				func(k *kept.Redealing) error { return k.Spend(2, tag, kept.WhyJoined, at) },
 				func(k *kept.Redealing) error {
-					if _, err := k.Offered(2, tag); !errors.Is(err, kept.ErrSpent) {
+					if _, err := k.Offered(2, "", tag); !errors.Is(err, kept.ErrSpent) {
+						return fmt.Errorf("the key is not said spent: %v", err)
+					}
+					if offers, err := k.LiveOffers(); err != nil || len(offers) > 0 {
+						return fmt.Errorf("the live offers: %+v, %v", offers, err)
+					}
+					return nil
+				}}
+		},
+		// A key for each envelope (finding A1-5): a generation's key has a
+		// file of its own.
+		"a key offered a dealer for a generation": func(m *machine, k *kept.Redealing) destruction {
+			g := newGeneration(t, 6)
+			pub, err := k.Offer(2, g.kid, suite)
+			m.must(err)
+			tag := escrow.KeyTag(pub)
+			return destruction{"offer-002-" + g.kid + ".json",
+				func(k *kept.Redealing) error { return k.Spend(2, tag, kept.WhyJoined, at) },
+				func(k *kept.Redealing) error {
+					if _, err := k.Offered(2, g.kid, tag); !errors.Is(err, kept.ErrSpent) {
 						return fmt.Errorf("the key is not said spent: %v", err)
 					}
 					if offers, err := k.LiveOffers(); err != nil || len(offers) > 0 {

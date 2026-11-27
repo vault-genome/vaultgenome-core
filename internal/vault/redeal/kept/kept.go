@@ -9,8 +9,10 @@
 // are in one.
 //
 // The keys the machine offered. A member makes a key for each dealer's
-// sub-shares and keeps the private half sealed to its TEE — one key for a
-// dealer at a time — for as long as that dealer may deal by it: until the
+// sub-share of each generation, and one for the dealer's opening, which
+// seals nothing — one key for an envelope (finding A1-5): an accusation,
+// which gives a key up, opens one envelope —, and keeps the private half
+// sealed to its TEE for as long as that dealer may deal by it: until the
 // re-dealing is over for this machine, or the key is given up in an
 // accusation. Then the key is destroyed, and a record of its public half
 // stays.
@@ -86,8 +88,10 @@ const (
 
 // Why an offered key was destroyed.
 const (
-	// WhyJoined: what was dealt to it is joined into shares of this
-	// machine's, and the dealer deals by it no more.
+	// WhyJoined: the dealing that carries its offer is joined by an
+	// acceptance of this machine's — the sub-share of its generation into
+	// the machine's share of it; an opening, which seals nothing, into the
+	// acceptance of the openings —, and the dealer deals by it no more.
 	WhyJoined = "joined"
 	// WhyGivenUp: it was given up in an accusation.
 	WhyGivenUp = "given up"
@@ -97,10 +101,20 @@ const (
 	WhyOver = "over"
 )
 
+// MaxOffersOf bounds the keys this machine holds offered to one dealer in
+// one re-dealing: one for each envelope that dealer deals it there — its
+// opening, and each generation it deals, of statement.MaxGenerations at
+// the most (MaxDealingsOf). A key is made for each envelope a dealer asks
+// one for (finding A1-5), and none past what a dealer deals by: a dealer
+// that asks for more is not what the protocol has in that place, and has
+// a member make and keep no key for it.
+const MaxOffersOf = 1 + statement.MaxGenerations
+
 // MaxSpentKept bounds the records of destroyed offer keys kept for one
-// dealer in one re-dealing. A record holds nothing secret; the machine's
-// audit log has every destruction for good.
-const MaxSpentKept = 64
+// dealer in one re-dealing: the keys of every generation that dealer may
+// deal, and of its opening, twice over. A record holds nothing secret; the
+// machine's audit log has every destruction for good.
+const MaxSpentKept = 2 * MaxOffersOf
 
 const (
 	redealingFile = "redealing.json"
@@ -123,7 +137,8 @@ var (
 var (
 	// ErrNotOffered: this machine offered that dealer no such key in this
 	// re-dealing — or one it destroyed so long ago that the record is no
-	// longer kept (MaxSpentKept). ErrSpent: it did, and has destroyed it.
+	// longer kept (MaxSpentKept). ErrSpent: it did, and has destroyed it;
+	// and of an envelope whose key it destroyed, it makes no other.
 	ErrNotOffered = errors.New("kept: this machine offered no such key")
 	ErrSpent      = errors.New("kept: this machine destroyed the key it offered")
 	// ErrDealtBefore: a dealing of this machine's place in this re-dealing
@@ -401,12 +416,12 @@ func (k *Redealing) finish() error {
 		switch {
 		case spentRE.MatchString(name):
 			m := spentRE.FindStringSubmatch(name)
-			live := filepath.Join(k.dir, "offer-"+m[1]+".json")
-			tag, err := liveTag(live)
+			dealer, _ := strconv.ParseUint(m[1], 10, 32)
+			live, _, err := k.liveFile(uint32(dealer), m[2])
 			if err != nil {
 				return err
 			}
-			if tag == m[2] {
+			if live != "" {
 				if err := sharekeys.Wipe(live); err != nil {
 					return fmt.Errorf("finish the destruction of the key offered dealer %s: %w", m[1], err)
 				}
@@ -455,13 +470,78 @@ func checkPlace(what string, place uint32) error {
 	return nil
 }
 
-func offerFile(dealer uint32) string { return fmt.Sprintf("offer-%03d.json", dealer) }
+// offerFile is the file of the key offered the dealer in a place for the
+// generation of keyID, or, for none, for its opening.
+func offerFile(dealer uint32, keyID string) string {
+	if keyID == "" {
+		return fmt.Sprintf("offer-%03d.json", dealer)
+	}
+	return fmt.Sprintf("offer-%03d-%s.json", dealer, keyID)
+}
 
-var offerFileRE = regexp.MustCompile(`^offer-([0-9]{3})\.json$`)
+var offerFileRE = regexp.MustCompile(`^offer-([0-9]{3})(?:-(genome-[0-9a-f]{12}-g[0-9]+-[0-9a-f]{12}))?\.json$`)
 
-// LiveOffer is a key this machine still holds offered to a dealer.
+// checkKeyID holds what a key is offered for: the generation of a genome
+// key's ID, or none — the opening.
+func checkKeyID(keyID string) error {
+	if keyID != "" && !bundle.IsKeyID(keyID) {
+		return fmt.Errorf("kept: a key is offered for the generation of a genome key, or for an opening; %q is neither", keyID)
+	}
+	return nil
+}
+
+// envelopeOf names what a key is offered for: the generation of keyID, or
+// a dealer's opening.
+func envelopeOf(keyID string) string {
+	if keyID == "" {
+		return "its opening"
+	}
+	return keyID
+}
+
+// offeredFor names a key offered the dealer in a place: for the generation
+// of keyID, or for its opening.
+func offeredFor(dealer uint32, keyID string) string {
+	if keyID == "" {
+		return fmt.Sprintf("the key offered dealer %d for its opening", dealer)
+	}
+	return fmt.Sprintf("the key offered dealer %d for %s", dealer, keyID)
+}
+
+// liveFile is the file of a key this machine holds offered the dealer in a
+// place whose tag is tag, and the key ID it is for; none when it holds no
+// such key.
+func (k *Redealing) liveFile(dealer uint32, tag string) (string, string, error) {
+	entries, err := os.ReadDir(k.dir)
+	if err != nil {
+		return "", "", err
+	}
+	// Every file of the dealer's keys is read, the one of the tag or not: a
+	// file that is not a key's stops the machine whatever the order of the
+	// names, and it does not go on as if it held nothing there.
+	var path, keyID string
+	for _, e := range entries {
+		m := offerFileRE.FindStringSubmatch(e.Name())
+		if m == nil || m[1] != fmt.Sprintf("%03d", dealer) {
+			continue
+		}
+		at := filepath.Join(k.dir, e.Name())
+		live, err := liveTag(at)
+		if err != nil {
+			return "", "", err
+		}
+		if live == tag {
+			path, keyID = at, m[2]
+		}
+	}
+	return path, keyID, nil
+}
+
+// LiveOffer is a key this machine still holds offered to a dealer: for the
+// generation of KeyID, or, for none, for its opening.
 type LiveOffer struct {
 	Dealer uint32
+	KeyID  string
 	Tag    string
 }
 
@@ -470,6 +550,10 @@ type LiveOffer struct {
 func (k *Redealing) LiveOffers() ([]LiveOffer, error) {
 	k.s.mu.Lock()
 	defer k.s.mu.Unlock()
+	return k.liveOffers()
+}
+
+func (k *Redealing) liveOffers() ([]LiveOffer, error) {
 	entries, err := os.ReadDir(k.dir)
 	if err != nil {
 		return nil, fmt.Errorf("kept: %w", err)
@@ -492,7 +576,7 @@ func (k *Redealing) LiveOffers() ([]LiveOffer, error) {
 		case err != nil:
 			return nil, fmt.Errorf("kept: %w", err)
 		case !spent:
-			out = append(out, LiveOffer{Dealer: uint32(dealer), Tag: tag})
+			out = append(out, LiveOffer{Dealer: uint32(dealer), KeyID: m[2], Tag: tag})
 		}
 	}
 	return out, nil
@@ -521,34 +605,65 @@ func exists(path string) (bool, error) {
 }
 
 // Offer returns the public half of the key this machine offers the dealer
-// in a place for its sub-shares in this re-dealing: the one it holds, or,
-// when it holds none, one it makes now under suite, seals to its TEE,
-// proves to open here, and writes before it returns. The caller names it
-// in its offer.
-func (k *Redealing) Offer(dealer uint32, suite kms.Suite) (escrow.PublicKey, error) {
+// in a place for its sub-share of the generation of keyID in this
+// re-dealing — for none, for its opening: the one it holds, or, when it
+// holds none, one it makes now under suite, seals to its TEE, proves to
+// open here, and writes before it returns. The caller names it in its
+// offer. A key is for one envelope: one generation's key is never
+// another's, and an envelope has one key — of one whose key it destroyed
+// it makes none again, and says ErrSpent, for as long as the record of
+// the destruction is kept (MaxSpentKept). With MaxOffersOf keys held for
+// the dealer already, it makes none.
+func (k *Redealing) Offer(dealer uint32, keyID string, suite kms.Suite) (escrow.PublicKey, error) {
 	if err := checkPlace("a dealer", dealer); err != nil {
+		return escrow.PublicKey{}, err
+	}
+	if err := checkKeyID(keyID); err != nil {
 		return escrow.PublicKey{}, err
 	}
 	k.s.mu.Lock()
 	defer k.s.mu.Unlock()
-	path := filepath.Join(k.dir, offerFile(dealer))
+	what := offeredFor(dealer, keyID)
+	path := filepath.Join(k.dir, offerFile(dealer, keyID))
 	raw, err := readBounded(path, maxSmallBytes)
 	if err == nil {
 		sealed, err := escrow.ParseSealed(raw)
 		if err != nil {
-			return escrow.PublicKey{}, fmt.Errorf("kept: the key offered dealer %d: %w", dealer, err)
+			return escrow.PublicKey{}, fmt.Errorf("kept: %s: %w", what, err)
 		}
 		pub, err := sealed.PublicKey()
 		if err != nil {
-			return escrow.PublicKey{}, fmt.Errorf("kept: the key offered dealer %d: %w", dealer, err)
+			return escrow.PublicKey{}, fmt.Errorf("kept: %s: %w", what, err)
 		}
 		if !pub.Suite().SameFamily(suite) {
-			return escrow.PublicKey{}, fmt.Errorf("kept: the key offered dealer %d is under KEM suite %q; one under %q is asked for", dealer, pub.Suite(), suite)
+			return escrow.PublicKey{}, fmt.Errorf("kept: %s is under KEM suite %q; one under %q is asked for", what, pub.Suite(), suite)
 		}
 		return pub, nil
 	}
 	if !errors.Is(err, fs.ErrNotExist) {
 		return escrow.PublicKey{}, fmt.Errorf("kept: %w", err)
+	}
+	spent, err := k.spent(dealer)
+	if err != nil {
+		return escrow.PublicKey{}, fmt.Errorf("kept: %w", err)
+	}
+	for _, s := range spent {
+		if s.KeyID == keyID {
+			return escrow.PublicKey{}, fmt.Errorf("%w: %s was %s, and an envelope has one key", ErrSpent, what, s.Key)
+		}
+	}
+	live, err := k.liveOffers()
+	if err != nil {
+		return escrow.PublicKey{}, err
+	}
+	held := 0
+	for _, l := range live {
+		if l.Dealer == dealer {
+			held++
+		}
+	}
+	if held >= MaxOffersOf {
+		return escrow.PublicKey{}, fmt.Errorf("kept: %d keys are held offered dealer %d here, one for each envelope a dealer deals by in one re-dealing — its opening, and %d generations at the most —: none is made for %s", held, dealer, statement.MaxGenerations, envelopeOf(keyID))
 	}
 	priv, err := escrow.GenerateKey(suite)
 	if err != nil {
@@ -566,7 +681,7 @@ func (k *Redealing) Offer(dealer uint32, suite kms.Suite) (escrow.PublicKey, err
 	opened.Clear()
 	body, err := sealed.Marshal()
 	if err == nil {
-		err = sharekeys.WriteFile(k.dir, offerFile(dealer), body, true)
+		err = sharekeys.WriteFile(k.dir, offerFile(dealer, keyID), body, true)
 	}
 	if err != nil {
 		return escrow.PublicKey{}, fmt.Errorf("kept: %w", err)
@@ -575,22 +690,26 @@ func (k *Redealing) Offer(dealer uint32, suite kms.Suite) (escrow.PublicKey, err
 }
 
 // Offered opens the private half of the key this machine offered the
-// dealer in a place, which tag names. The caller clears it when it is
-// done. ErrSpent for a key it destroyed; ErrNotOffered for one it never
-// offered that dealer here.
-func (k *Redealing) Offered(dealer uint32, tag string) (*escrow.PrivateKey, error) {
+// dealer in a place for the generation of keyID — for none, for its
+// opening —, which tag names. The caller clears it when it is done.
+// ErrSpent for a key it destroyed; ErrNotOffered for one it never offered
+// that dealer here for that generation.
+func (k *Redealing) Offered(dealer uint32, keyID, tag string) (*escrow.PrivateKey, error) {
 	k.s.mu.Lock()
 	defer k.s.mu.Unlock()
-	return k.offered(dealer, tag)
+	return k.offered(dealer, keyID, tag)
 }
 
-func (k *Redealing) offered(dealer uint32, tag string) (*escrow.PrivateKey, error) {
-	// The tag comes out of a dealing: it is a key's tag, or it names nothing
-	// here.
+func (k *Redealing) offered(dealer uint32, keyID, tag string) (*escrow.PrivateKey, error) {
+	// The tag and the key ID come out of a dealing: a key's tag and a
+	// genome key's ID, or they name nothing here.
 	if !tagRE.MatchString(tag) {
 		return nil, fmt.Errorf("%w: %q is no key's tag", ErrNotOffered, tag)
 	}
-	path := filepath.Join(k.dir, offerFile(dealer))
+	if err := checkKeyID(keyID); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrNotOffered, err)
+	}
+	path := filepath.Join(k.dir, offerFile(dealer, keyID))
 	live, err := liveTag(path)
 	if err != nil {
 		return nil, fmt.Errorf("kept: %w", err)
@@ -601,9 +720,9 @@ func (k *Redealing) offered(dealer uint32, tag string) (*escrow.PrivateKey, erro
 		return nil, fmt.Errorf("kept: %w", err)
 	case spent:
 		// Its record is written: whatever is left of its file opens nothing.
-		return nil, fmt.Errorf("%w: %s, offered dealer %d", ErrSpent, tag, dealer)
+		return nil, fmt.Errorf("%w: %s, %s", ErrSpent, tag, offeredFor(dealer, keyID))
 	case live != tag:
-		return nil, fmt.Errorf("%w: %s, to dealer %d", ErrNotOffered, tag, dealer)
+		return nil, fmt.Errorf("%w: %s, as %s", ErrNotOffered, tag, offeredFor(dealer, keyID))
 	}
 	raw, err := readBounded(path, maxSmallBytes)
 	var sealed escrow.SealedKey
@@ -615,7 +734,7 @@ func (k *Redealing) offered(dealer uint32, tag string) (*escrow.PrivateKey, erro
 		priv, err = sealed.Open(k.s.sealing.Sealer, k.s.sealing.Provider, k.s.sealing.Measurement)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("kept: the key offered dealer %d (%s): %w", dealer, tag, err)
+		return nil, fmt.Errorf("kept: %s (%s): %w", offeredFor(dealer, keyID), tag, err)
 	}
 	// What opened is the private half of the public key the file carries
 	// (escrow.SealedKey.Open), and that key's tag is the one asked for.
@@ -628,6 +747,7 @@ type Spent struct {
 	Schema       string    `json:"schema"`
 	Redealing    string    `json:"redealing"`
 	Dealer       uint32    `json:"dealer"`
+	KeyID        string    `json:"key_id,omitempty"`
 	Key          string    `json:"key"`
 	Suite        string    `json:"suite"`
 	PublicKeyPEM string    `json:"public_key_pem"`
@@ -635,11 +755,12 @@ type Spent struct {
 	At           time.Time `json:"at"`
 }
 
-// Spend destroys the key this machine offered the dealer in a place: the
-// record of its public half is written first, then the key's file is
-// wiped (sharekeys.Wipe). Spending a key already spent changes nothing of
-// its record, and finishes the wipe of its file when that was stopped.
-// The next Offer to that dealer makes a new key.
+// Spend destroys the key this machine offered the dealer in a place that
+// tag names, whatever generation it is for: the record of its public half
+// is written first, then the key's file is wiped (sharekeys.Wipe).
+// Spending a key already spent changes nothing of its record, and
+// finishes the wipe of its file when that was stopped. No other key is
+// offered that dealer for that envelope after it (Offer).
 func (k *Redealing) Spend(dealer uint32, tag, why string, at time.Time) error {
 	switch {
 	case !whyKnown[why]:
@@ -651,8 +772,7 @@ func (k *Redealing) Spend(dealer uint32, tag, why string, at time.Time) error {
 	}
 	k.s.mu.Lock()
 	defer k.s.mu.Unlock()
-	path := filepath.Join(k.dir, offerFile(dealer))
-	live, err := liveTag(path)
+	path, keyID, err := k.liveFile(dealer, tag)
 	if err != nil {
 		return fmt.Errorf("kept: %w", err)
 	}
@@ -660,16 +780,16 @@ func (k *Redealing) Spend(dealer uint32, tag, why string, at time.Time) error {
 	switch {
 	case err != nil:
 		return fmt.Errorf("kept: %w", err)
-	case spent && live == tag:
+	case spent && path != "":
 		// Spent, and its file still there: the wipe is finished, and the
 		// record says what it said.
 		if err := sharekeys.Wipe(path); err != nil {
-			return fmt.Errorf("kept: finish the destruction of the key offered dealer %d: %w", dealer, err)
+			return fmt.Errorf("kept: finish the destruction of %s: %w", offeredFor(dealer, keyID), err)
 		}
 		return nil
 	case spent:
 		return nil
-	case live != tag:
+	case path == "":
 		return fmt.Errorf("%w: %s, to dealer %d", ErrNotOffered, tag, dealer)
 	}
 	raw, err := readBounded(path, maxSmallBytes)
@@ -679,7 +799,7 @@ func (k *Redealing) Spend(dealer uint32, tag, why string, at time.Time) error {
 	}
 	var record []byte
 	if err == nil {
-		record, err = json.MarshalIndent(Spent{Schema: SpentSchema, Redealing: k.id, Dealer: dealer, Key: tag,
+		record, err = json.MarshalIndent(Spent{Schema: SpentSchema, Redealing: k.id, Dealer: dealer, KeyID: keyID, Key: tag,
 			Suite: sealed.Suite, PublicKeyPEM: sealed.PublicKeyPEM, Why: why, At: at.UTC()}, "", "  ")
 	}
 	if err == nil {
@@ -692,7 +812,7 @@ func (k *Redealing) Spend(dealer uint32, tag, why string, at time.Time) error {
 		err = sharekeys.Wipe(path)
 	}
 	if err != nil {
-		return fmt.Errorf("kept: destroy the key offered dealer %d: %w", dealer, err)
+		return fmt.Errorf("kept: destroy %s: %w", offeredFor(dealer, keyID), err)
 	}
 	return nil
 }
@@ -743,7 +863,7 @@ func (k *Redealing) spent(dealer uint32) ([]Spent, error) {
 		if err := strict(raw, &s); err != nil {
 			return nil, fmt.Errorf("%s: %w", e.Name(), err)
 		}
-		if s.Schema != SpentSchema || s.Redealing != k.id || s.Dealer != dealer || s.Key != m[2] || s.At.IsZero() {
+		if s.Schema != SpentSchema || s.Redealing != k.id || s.Dealer != dealer || s.Key != m[2] || s.At.IsZero() || checkKeyID(s.KeyID) != nil {
 			return nil, fmt.Errorf("%s is not the record of that key's destruction", e.Name())
 		}
 		out = append(out, s)

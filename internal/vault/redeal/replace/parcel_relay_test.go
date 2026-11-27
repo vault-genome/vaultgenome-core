@@ -47,7 +47,7 @@ func TestTurn_ADealerThatTellsTwoMembersDifferentThingsIsShownWrong(t *testing.T
 						if opening {
 							anew[was], err = x.machines[2].maker().Open(x.r, d.Offers, d.Holds, d.At.Add(time.Second))
 						} else {
-							anew[was], err = x.machines[2].maker().Deal(x.r, d.Offers, d.Generations, d.At.Add(time.Second))
+							anew[was], err = x.machines[2].maker().Deal(x.r, d.Generations, d.At.Add(time.Second))
 						}
 						require.NoError(t, err)
 					}

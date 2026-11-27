@@ -49,8 +49,8 @@ func TestMember_ADealingTakenComesAgainOtherwise(t *testing.T) {
 	require.NoError(t, err)
 	x.machines[2].key = key
 	m := x.member()
-	offer, to := x.offerOf(m, 2)
-	two := x.deals(2, offer, to, nil)
+	offer := x.offerOf(m, 2)
+	two := x.deals(2, offer, nil)
 	for _, raw := range [][]byte{x.opens(two), two} {
 		out, err := m.Dealt(raw)
 		require.NoError(t, err)
@@ -110,8 +110,8 @@ func TestMember_ADealingComesFirstUnderASignatureMadeOver(t *testing.T) {
 	require.NoError(t, err)
 	x.machines[2].key = key
 	m := x.member()
-	offer, to := x.offerOf(m, 2)
-	two := x.deals(2, offer, to, nil)
+	offer := x.offerOf(m, 2)
+	two := x.deals(2, offer, nil)
 	opening := x.opens(two)
 	for _, raw := range [][]byte{madeOver(t, opening), opening, madeOver(t, two), two} {
 		out, err := m.Dealt(raw)

@@ -2824,6 +2824,47 @@ given release can still open.
 
 ### Fixed
 
+- **An accusation gives up the key of one envelope, and the keys of a
+  generation go with its share** (`internal/vault/redeal/statement`,
+  `internal/vault/redeal/kept`, `internal/vault/redeal/replace`,
+  `internal/vault/failover`, `scripts/hardware-test/authority-quorum`;
+  ADR 0042, decision 8). A member offered a dealer one key for a whole
+  re-dealing, and the dealer sealed every generation's sub-share to it. An
+  accusation, which gives that key up, opened the accuser's sub-share of
+  every generation the dealer dealt it: at a threshold of two, a member
+  that held its own sub-share of the same dealing and an old share of its
+  own held two old shares — the key of the sharing in force — on one
+  custodian compromised and one machine at fault. And the key stayed as
+  long as the re-dealing lasted for the member, so the share of a
+  generation it destroyed as past its count could be made again from the
+  key and the dealing kept. Now a dealer asks each member for a key for
+  each envelope — its opening, which seals nothing, and each generation it
+  deals, which the question names by its genome key's ID
+  (`custody-question/v1`, `custody-offer/v1`: `key_id`) —, seals each
+  generation's sub-share to that generation's key, and carries the offers
+  of each generation with it (`custody-dealing/v1`:
+  `generations[].offers`; the top-level `offers` are the opening's); a
+  generation is dealt as soon as the offers of its keys are all there. An
+  accusation names the generation (`custody-accusation/v1`: `key_id`) and
+  gives up that one key; the judgment opens that one envelope, and names
+  the accuser of a generation the dealing does not deal. A member makes
+  one key for an envelope and none again once it is destroyed, and for one
+  dealer no more than its opening and `statement.MaxGenerations`
+  generations (`kept.MaxOffersOf`): with a key for each key ID named, a
+  compromised custodian could otherwise have a member make and keep keys
+  without end. The keys of a generation go once its share made there is
+  destroyed, or the generation is in force for the member by another
+  re-dealing (`replace.SpendGeneration`, `replace.SpendGone`,
+  `failover.RedealtShares.SpendGone`), and the record of a key destroyed
+  names the envelope, its reason the envelope's (`KEY_SHARES_REDEALT`, act
+  `spent`: `key_id`). A round whose keys it cannot tell now says so and
+  takes its turn; a file of a dealer's keys that is not one stops the
+  machine whatever the order of the names. What an accusation still shows
+  is the accuser's sub-share of one generation, a point of the dealer's
+  share of it: the limit "What an accusation shows", and the review's
+  question 29. The statements are not released, and change in place.
+  Finding A1-5 of the pre-release reading.
+
 - **A custodian whose share was not needed confirms only a restore of its
   own alarm** (`internal/genome/receipt`, `internal/bootstrap/crosscloud`,
   `internal/bootstrap/restorer`, `internal/vault/kms`; ADR 0042,

@@ -40,11 +40,12 @@ type replacement struct {
 	deks   [][]byte
 	old    []keyshare.Commitments
 	shares []map[uint32]keyshare.Share
-	// offered are the keys each member made for each dealer's sub-shares,
-	// by member and dealer, and raws the offers of them as the dealers took
-	// them.
-	offered map[[2]uint32]*escrow.PrivateKey
-	raws    map[[2]uint32][]byte
+	// offered are the keys each member made for each dealer, by member,
+	// dealer and the generation's key ID — none for the dealer's opening —,
+	// made when first asked for; and raws the offers of them as the dealers
+	// took them.
+	offered map[offeredAt]*escrow.PrivateKey
+	raws    map[offeredAt][]byte
 	suite   kms.Suite
 	n       byte
 }
@@ -60,7 +61,7 @@ func newReplacement(t *testing.T) *replacement {
 // key offered, under one KEM suite.
 func newReplacementUnder(t *testing.T, suite kms.Suite) *replacement {
 	t.Helper()
-	x := &replacement{suite: suite, t: t, policy: strings.Repeat("ab", 32), members: map[uint32]*machine{}, offered: map[[2]uint32]*escrow.PrivateKey{}, raws: map[[2]uint32][]byte{}}
+	x := &replacement{suite: suite, t: t, policy: strings.Repeat("ab", 32), members: map[uint32]*machine{}, offered: map[offeredAt]*escrow.PrivateKey{}, raws: map[offeredAt][]byte{}}
 	x.lost = newMachine(t, "custodian-1", 1, "custodian-v1")
 	x.members[1] = newMachine(t, "reserve-1", 1, "custodian-v1")
 	x.members[2] = newMachine(t, "custodian-2", 2, "custodian-v1")
@@ -80,36 +81,49 @@ func newReplacementUnder(t *testing.T, suite kms.Suite) *replacement {
 		x.kids, x.deks, x.old = append(x.kids, kid), append(x.deks, dek), append(x.old, cm)
 		x.shares = append(x.shares, map[uint32]keyshare.Share{1: shares[0], 2: shares[1], 3: shares[2]})
 	}
-	for _, member := range []uint32{1, 2, 3} {
-		for _, dealer := range []uint32{2, 3} {
-			if member == dealer {
-				continue
-			}
-			key, err := escrow.GenerateKey(suite)
-			require.NoError(t, err)
-			x.offered[[2]uint32{member, dealer}] = key
-		}
-	}
 	return x
 }
 
+// offeredAt names a key a member offers a dealer: for the generation of
+// keyID, or, for none, for the dealer's opening.
+type offeredAt struct {
+	member, dealer uint32
+	keyID          string
+}
+
+// key is the key the member offers the dealer for the generation of keyID
+// (none: its opening), made when first asked for.
+func (x *replacement) key(member, dealer uint32, keyID string) *escrow.PrivateKey {
+	x.t.Helper()
+	at := offeredAt{member, dealer, keyID}
+	if k, ok := x.offered[at]; ok {
+		return k
+	}
+	k, err := escrow.GenerateKey(x.suite)
+	require.NoError(x.t, err)
+	x.offered[at] = k
+	return k
+}
+
 // asks is the question of the dealer in a place to a member for an offer
-// in a re-dealing, with a number of its own.
-func (x *replacement) asks(dealer, member uint32, in Redealing) Question {
+// in a re-dealing, for the generation of keyID (none: its opening), with a
+// number of its own.
+func (x *replacement) asks(dealer, member uint32, in Redealing, keyID string) Question {
 	x.t.Helper()
 	d, m := x.members[dealer], x.members[member]
 	x.n++
 	q, err := SignQuestion(Question{PolicySerial: serial, PolicySHA256: x.policy, From: d.id, SigningKey: KeyDigest(d.key.Public()), Place: dealer,
-		To: m.id, About: AboutOffer, Redealing: &in, Number: bytes.Repeat([]byte{x.n}, NumberSize), At: at}, d.key.Public(), d.key.Sign)
+		To: m.id, About: AboutOffer, Redealing: &in, KeyID: keyID, Number: bytes.Repeat([]byte{x.n}, NumberSize), At: at}, d.key.Public(), d.key.Sign)
 	require.NoError(x.t, err)
 	return q
 }
 
-// offerOf is a member's offer of a key to the dealer in a re-dealing, as
-// the dealer takes it: an answer to a question of its own.
-func (x *replacement) offerOf(member, dealer uint32, in Redealing, key escrow.PublicKey) []byte {
+// offerOf is a member's offer of a key to the dealer in a re-dealing, for
+// the generation of keyID (none: its opening), as the dealer takes it: an
+// answer to a question of its own.
+func (x *replacement) offerOf(member, dealer uint32, in Redealing, keyID string, key escrow.PublicKey) []byte {
 	x.t.Helper()
-	q := x.asks(dealer, member, in)
+	q := x.asks(dealer, member, in, keyID)
 	raw, err := x.members[member].maker().AnswerOffer(q, key, at)
 	require.NoError(x.t, err)
 	_, got, err := ParseOffer(raw, AnswerCheck{Check: x.check(member), Question: q}, x.suite)
@@ -119,24 +133,40 @@ func (x *replacement) offerOf(member, dealer uint32, in Redealing, key escrow.Pu
 }
 
 // offer is the member's offer to the dealer of the key the rig has it make
-// for that dealer's sub-shares in the rig's re-dealing: made once.
+// for that dealer's opening in the rig's re-dealing: made once.
 func (x *replacement) offer(member, dealer uint32) []byte {
 	x.t.Helper()
-	at := [2]uint32{member, dealer}
+	return x.offerFor(member, dealer, "")
+}
+
+// offerFor is the member's offer to the dealer of the key the rig has it
+// make for the generation of keyID (none: the opening) in the rig's
+// re-dealing: made once.
+func (x *replacement) offerFor(member, dealer uint32, keyID string) []byte {
+	x.t.Helper()
+	at := offeredAt{member, dealer, keyID}
 	if _, ok := x.raws[at]; !ok {
-		x.raws[at] = x.offerOf(member, dealer, x.r, x.offered[at].PublicKey())
+		x.raws[at] = x.offerOf(member, dealer, x.r, keyID, x.key(member, dealer, keyID).PublicKey())
 	}
 	return x.raws[at]
 }
 
-// offers are the offers the dealer deals by: of each other member, in the
+// offers are the offers the dealer opens by: of each other member, in the
 // order of their places.
 func (x *replacement) offers(dealer uint32) [][]byte {
+	x.t.Helper()
+	return x.offersOf(dealer, "")
+}
+
+// offersOf are the offers of the generation of keyID (none: the opening)
+// that the dealer deals by: of each other member, in the order of their
+// places.
+func (x *replacement) offersOf(dealer uint32, keyID string) [][]byte {
 	x.t.Helper()
 	var out [][]byte
 	for _, member := range []uint32{1, 2, 3} {
 		if member != dealer {
-			out = append(out, x.offer(member, dealer))
+			out = append(out, x.offerFor(member, dealer, keyID))
 		}
 	}
 	return out
@@ -170,19 +200,33 @@ func (x *replacement) dealt(dealer uint32) ([]GenerationDealing, []keyshare.SubS
 	for g := range x.kids {
 		subs, dealing, err := keyshare.Deal(x.shares[g][dealer], x.old[g], 2, []uint32{1, 2, 3}, rand.Reader)
 		require.NoError(x.t, err)
-		gd := GenerationDealing{KeyID: x.kids[g], Sharing: x.old[g].ID(), Fresh: dealing.Fresh}
+		gd := GenerationDealing{KeyID: x.kids[g], Sharing: x.old[g].ID(), Fresh: dealing.Fresh, Offers: x.offersOf(dealer, x.kids[g])}
 		for _, ss := range subs {
 			if ss.Index == dealer {
 				own = append(own, ss)
 				continue
 			}
-			env, err := escrow.SealSubShare(ss, x.offered[[2]uint32{ss.Index, dealer}].PublicKey(), x.where(g, dealer, ss.Index, dealing))
+			env, err := escrow.SealSubShare(ss, x.key(ss.Index, dealer, x.kids[g]).PublicKey(), x.where(g, dealer, ss.Index, dealing))
 			require.NoError(x.t, err)
 			gd.SubShares = append(gd.SubShares, env)
 		}
 		out = append(out, gd)
 	}
 	return out, own
+}
+
+// retarget has a generation of the dealer's dealing named under another key
+// ID dealt by the offers of that key ID: its offers those of the members
+// for it, and its envelopes said to be to their keys. What is sealed in
+// them stays as it was: a reader of the dealing's form holds the envelopes
+// to the offers' keys by their tags, and opens none.
+func (x *replacement) retarget(g *GenerationDealing, dealer uint32) {
+	x.t.Helper()
+	g.Offers = x.offersOf(dealer, g.KeyID)
+	g.SubShares = append([]escrow.SealedSubShare(nil), g.SubShares...)
+	for i := range g.SubShares {
+		g.SubShares[i].Key = escrow.KeyTag(x.key(g.SubShares[i].Member, dealer, g.KeyID).PublicKey())
+	}
 }
 
 // check is what a reader holds a statement of the member in that place to.
@@ -245,7 +289,7 @@ func TestRedealing_FromTheDealingsToInForce(t *testing.T) {
 	read := map[uint32]Dealing{}
 	for _, dealer := range []uint32{2, 3} {
 		gens, kept := x.dealt(dealer)
-		raw, err := x.members[dealer].maker().Deal(x.r, x.offers(dealer), gens, at)
+		raw, err := x.members[dealer].maker().Deal(x.r, gens, at)
 		require.NoError(t, err)
 		d, err := ParseDealing(raw, x.dealing(dealer))
 		require.NoError(t, err)
@@ -253,16 +297,22 @@ func TestRedealing_FromTheDealingsToInForce(t *testing.T) {
 		require.Equal(t, x.members[dealer].id, d.From)
 		require.Equal(t, x.r.ID(), d.Redealing.ID())
 		require.Len(t, d.Generations, 2)
-		// A member finds in the dealing the offer its sub-shares were dealt
-		// by: its own, as it gave it. The dealer has none of its own there.
+		// A member finds in the dealing the offer each of its sub-shares was
+		// dealt by — one for each generation, its own, as it gave it — and
+		// none of an opening. The dealer has none of its own there.
 		for _, member := range []uint32{1, 2, 3} {
-			o, key, ok := d.Offer(member)
-			require.Equal(t, member != dealer, ok)
-			if ok {
-				require.Equal(t, x.members[member].id, o.From)
-				require.True(t, key.Equal(x.offered[[2]uint32{member, dealer}].PublicKey()))
-				require.Equal(t, x.offer(member, dealer), d.Offers[map[bool]int{true: 0, false: 1}[member == x.r.others(dealer)[0].Place]])
+			for g, kid := range x.kids {
+				o, key, ok := d.Offer(member, kid)
+				require.Equal(t, member != dealer, ok)
+				if ok {
+					require.Equal(t, x.members[member].id, o.From)
+					require.Equal(t, kid, o.KeyID)
+					require.True(t, key.Equal(x.key(member, dealer, kid).PublicKey()))
+					require.Equal(t, x.offerFor(member, dealer, kid), d.Generations[g].Offers[map[bool]int{true: 0, false: 1}[member == x.r.others(dealer)[0].Place]])
+				}
 			}
+			_, _, ok := d.Offer(member, "")
+			require.False(t, ok, "a dealing of generations carries no offer of an opening")
 		}
 		raws[dealer], own[dealer], read[dealer] = raw, kept, d
 	}
@@ -287,7 +337,7 @@ func TestRedealing_FromTheDealingsToInForce(t *testing.T) {
 					if env.Member != member {
 						continue
 					}
-					ss, err := env.Open(x.offered[[2]uint32{member, dealer}], x.where(g, dealer, member, dealing))
+					ss, err := env.Open(x.key(member, dealer, x.kids[g]), x.where(g, dealer, member, dealing))
 					require.NoError(t, err)
 					require.NoError(t, dealing.Check(x.old[g], ss))
 					subs = append(subs, ss)
@@ -412,11 +462,11 @@ func TestDealing_WhatIsNotADealing(t *testing.T) {
 	x := newReplacement(t)
 	gens, _ := x.dealt(2)
 	two := x.members[2].maker()
-	good, err := two.Deal(x.r, x.offers(2), gens, at)
+	good, err := two.Deal(x.r, gens, at)
 	require.NoError(t, err)
 	// A dealer with no share to deal yet deals no generation, and comes in
 	// all the same.
-	empty, err := two.Deal(x.r, x.offers(2), nil, at)
+	empty, err := two.Open(x.r, x.offers(2), nil, at)
 	require.NoError(t, err)
 	d, err := ParseDealing(empty, x.dealing(2))
 	require.NoError(t, err)
@@ -436,7 +486,7 @@ func TestDealing_WhatIsNotADealing(t *testing.T) {
 	// carries no such member.
 	chained := clone()
 	chained[0].Sentinel = "sentinel-00000000000000aa"
-	withChain, err := two.Deal(x.r, x.offers(2), chained, at)
+	withChain, err := two.Deal(x.r, chained, at)
 	require.NoError(t, err)
 	d, err = ParseDealing(withChain, x.dealing(2))
 	require.NoError(t, err)
@@ -450,7 +500,8 @@ func TestDealing_WhatIsNotADealing(t *testing.T) {
 	twins := clone()
 	twins = append(twins, twins[1])
 	twins[2].KeyID = twinOf(t, x.kids[1])
-	ofTwins, err := two.Deal(x.r, x.offers(2), twins, at)
+	x.retarget(&twins[2], 2)
+	ofTwins, err := two.Deal(x.r, twins, at)
 	require.NoError(t, err)
 	d, err = ParseDealing(ofTwins, x.dealing(2))
 	require.NoError(t, err)
@@ -459,18 +510,20 @@ func TestDealing_WhatIsNotADealing(t *testing.T) {
 	many := make([]GenerationDealing, MaxGenerations+1)
 	next := x.r
 	next.Rank, next.To = 2, []Seat{{1, "reserve-2"}, {2, "custodian-2"}, {3, "custodian-3"}}
-	// What the machine that comes in could give the dealer in place of the
-	// offer the rig has it make: an offer of another key of its own, one it
-	// made under another policy, and one its chip did not report on.
+	// What the machine that comes in could give the dealer in place of its
+	// offer for the first generation that the rig has it make: an offer of
+	// another key of its own, one it made under another policy, and one
+	// its chip did not report on.
+	kid := x.kids[0]
 	second, err := escrow.GenerateKey(x.suite)
 	require.NoError(t, err)
-	another := x.offerOf(1, 2, x.r, second.PublicKey())
+	another := x.offerOf(1, 2, x.r, kid, second.PublicKey())
 	one := x.members[1]
-	pemBytes, err := escrow.PublicPEM(x.offered[[2]uint32{1, 2}].PublicKey())
+	pemBytes, err := escrow.PublicPEM(x.key(1, 2, kid).PublicKey())
 	require.NoError(t, err)
 	mine := func(serial uint64) *Offer {
 		return &Offer{Head: Head{Schema: OfferSchema, PolicySerial: serial, PolicySHA256: x.policy, From: one.id, SigningKey: KeyDigest(one.key.Public()), Place: 1, At: at},
-			Asked: Asked{To: "custodian-2", Number: bytes.Repeat([]byte{0x77}, NumberSize)}, Redealing: x.r.ID(), KeyPEM: string(pemBytes)}
+			Asked: Asked{To: "custodian-2", Number: bytes.Repeat([]byte{0x77}, NumberSize)}, Redealing: x.r.ID(), KeyID: kid, KeyPEM: string(pemBytes)}
 	}
 	elsewhere, err := handmade(t, mine(serial+1), one)
 	require.NoError(t, err)
@@ -478,85 +531,113 @@ func TestDealing_WhatIsNotADealing(t *testing.T) {
 	require.NoError(t, sign(unreported, one.key.Public(), one.key.Sign))
 	bare, err := encode(unreported)
 	require.NoError(t, err)
-	with := func(first []byte) [][]byte { return [][]byte{first, x.offer(3, 2)} }
+	// offered is the dealing with the offers of its first generation
+	// changed, and with the dealing with the first of them changed.
+	offered := func(offers [][]byte) []GenerationDealing {
+		g := clone()
+		g[0].Offers = offers
+		return g
+	}
+	with := func(first []byte) []GenerationDealing { return offered([][]byte{first, x.offerFor(3, 2, kid)}) }
+	of0 := "the dealing of " + kid
+	twoMachine := x.members[2]
 	for name, c := range map[string]struct {
 		make func() ([]byte, error)
 		says string
 	}{
-		"by the machine that comes in": {func() ([]byte, error) { return x.members[1].maker().Deal(x.r, x.offers(2), gens, at) }, "custodian-1 in place 1 does not deal in this re-dealing"},
+		"by the machine that comes in": {func() ([]byte, error) { return x.members[1].maker().Deal(x.r, gens, at) }, "custodian-1 in place 1 does not deal in this re-dealing"},
 		"by a machine of no seat": {func() ([]byte, error) {
 			m := two
 			m.Place = 4
-			return m.Deal(x.r, x.offers(2), gens, at)
+			return m.Deal(x.r, gens, at)
 		}, "no seat 4 in this re-dealing"},
 		"of a re-dealing that is none": {func() ([]byte, error) {
 			r := x.r
 			r.Rank = 0
-			return two.Deal(r, x.offers(2), gens, at)
+			return two.Deal(r, gens, at)
 		}, "a renewal deals to the set that holds the shares"},
-		"with an offer too few":  {func() ([]byte, error) { return two.Deal(x.r, x.offers(2)[:1], gens, at) }, "a dealing carries 1 offers; one of each of the 2 other members"},
-		"with an offer too many": {func() ([]byte, error) { return two.Deal(x.r, append(x.offers(2), x.offer(1, 3)), gens, at) }, "a dealing carries 3 offers"},
+		"with an offer too few": {func() ([]byte, error) { return two.Deal(x.r, offered(x.offersOf(2, kid)[:1]), at) }, of0 + " carries 1 offers; one of each of the 2 other members"},
+		"with an offer too many": {func() ([]byte, error) {
+			return two.Deal(x.r, offered(append(x.offersOf(2, kid), x.offerFor(1, 3, kid))), at)
+		}, of0 + " carries 3 offers"},
 		"with the offers out of order": {func() ([]byte, error) {
-			o := x.offers(2)
-			return two.Deal(x.r, [][]byte{o[1], o[0]}, gens, at)
-		}, "not one of each other member of the new set in the order of their places (at 1)"},
-		"with what is no offer":            {func() ([]byte, error) { return two.Deal(x.r, with([]byte("{}")), gens, at) }, "offer 1 of the dealing: statement: not in the form a statement is written in"},
-		"with what is no statement":        {func() ([]byte, error) { return two.Deal(x.r, with([]byte("an offer")), gens, at) }, "offer 1 of the dealing: statement: decode"},
-		"with an offer larger than one is": {func() ([]byte, error) { return two.Deal(x.r, with(bytes.Repeat([]byte(" "), MaxBytes+1)), gens, at) }, "offer 1 of the dealing: statement: 65537 bytes"},
+			o := x.offersOf(2, kid)
+			return two.Deal(x.r, offered([][]byte{o[1], o[0]}), at)
+		}, "the offers of " + of0 + " are not one of each other member of the new set in the order of their places (at 1)"},
+		"with what is no offer":            {func() ([]byte, error) { return two.Deal(x.r, with([]byte("{}")), at) }, "offer 1 of " + of0 + ": statement: not in the form a statement is written in"},
+		"with what is no statement":        {func() ([]byte, error) { return two.Deal(x.r, with([]byte("an offer")), at) }, "offer 1 of " + of0 + ": statement: decode"},
+		"with an offer larger than one is": {func() ([]byte, error) { return two.Deal(x.r, with(bytes.Repeat([]byte(" "), MaxBytes+1)), at) }, "offer 1 of " + of0 + ": statement: 65537 bytes"},
 		"with an offer made in the next re-dealing": {func() ([]byte, error) {
-			return two.Deal(x.r, [][]byte{x.offer(1, 2), x.offerOf(3, 2, next, x.offered[[2]uint32{3, 2}].PublicKey())}, gens, at)
-		}, "offer 2 of the dealing is made in another re-dealing than the dealing's"},
-		"with an offer made under another policy":  {func() ([]byte, error) { return two.Deal(x.r, with(elsewhere), gens, at) }, "offer 1 of the dealing is made in another re-dealing than the dealing's"},
-		"with an offer made to the other dealer":   {func() ([]byte, error) { return two.Deal(x.r, with(x.offer(1, 3)), gens, at) }, "offer 1 of the dealing is to custodian-3, and not to its dealer"},
-		"with an offer its chip did not report on": {func() ([]byte, error) { return two.Deal(x.r, with(bare), gens, at) }, "offer 1 of the dealing: statement: the statement carries no report"},
-		"by another offer of a member than the one its envelopes are to": {func() ([]byte, error) { return two.Deal(x.r, with(another), gens, at) },
-			"sub-share 1 of " + x.kids[0] + " is not for the member in place 1, to the key of its offer"},
-		"of more generations than a dealing holds": {func() ([]byte, error) { return two.Deal(x.r, x.offers(2), many, at) }, "a dealing of 65 generations; at most 64"},
+			return two.Deal(x.r, offered([][]byte{x.offerFor(1, 2, kid), x.offerOf(3, 2, next, kid, x.key(3, 2, kid).PublicKey())}), at)
+		}, "offer 2 of " + of0 + " is made in another re-dealing than the dealing's"},
+		"with an offer made under another policy":  {func() ([]byte, error) { return two.Deal(x.r, with(elsewhere), at) }, "offer 1 of " + of0 + " is made in another re-dealing than the dealing's"},
+		"with an offer made to the other dealer":   {func() ([]byte, error) { return two.Deal(x.r, with(x.offerFor(1, 3, kid)), at) }, "offer 1 of " + of0 + " is to custodian-3, and not to its dealer"},
+		"with an offer its chip did not report on": {func() ([]byte, error) { return two.Deal(x.r, with(bare), at) }, "offer 1 of " + of0 + ": statement: the statement carries no report"},
+		"by another offer of a member than the one its envelopes are to": {func() ([]byte, error) { return two.Deal(x.r, with(another), at) },
+			"sub-share 1 of " + kid + " is not for the member in place 1, to the key of its offer of " + kid},
+		// A key is offered for one generation's envelope (finding A1-5).
+		"with the offers of another generation": {func() ([]byte, error) { return two.Deal(x.r, offered(x.offersOf(2, x.kids[1])), at) },
+			"offer 1 of " + of0 + " is for the key of another generation (\"" + x.kids[1] + "\")"},
+		"with an offer of the opening": {func() ([]byte, error) { return two.Deal(x.r, with(x.offer(1, 2)), at) },
+			"offer 1 of " + of0 + " is for the key of another generation (\"\")"},
+		"with one key of a member for two generations": {func() ([]byte, error) {
+			g := clone()
+			g[1].Offers = [][]byte{x.offerOf(1, 2, x.r, x.kids[1], x.key(1, 2, kid).PublicKey()), g[1].Offers[1]}
+			g[1].SubShares[0].Key = escrow.KeyTag(x.key(1, 2, kid).PublicKey())
+			return two.Deal(x.r, g, at)
+		}, "the member in place 1 offered one key for two generations of the dealing (" + x.kids[1] + " is the second): a key seals one envelope"},
+		"with the opening's offers besides": {func() ([]byte, error) {
+			h := Head{Schema: DealingSchema, PolicySerial: serial, PolicySHA256: x.policy, From: twoMachine.id, SigningKey: KeyDigest(twoMachine.key.Public()), Place: 2, At: at}
+			return handmade(t, &Dealing{Head: h, Redealing: x.r, Offers: x.offers(2), Generations: clone()}, twoMachine)
+		}, "a dealing of generations carries the offers of each generation with it, and none besides"},
+		"an opening by the offers of a generation": {func() ([]byte, error) { return two.Open(x.r, x.offersOf(2, kid), nil, at) },
+			"offer 1 of the opening is for the key of another generation (\"" + kid + "\")"},
+		"of more generations than a dealing holds": {func() ([]byte, error) { return two.Deal(x.r, many, at) }, "a dealing of 65 generations; at most 64"},
 		"of what is no genome key": {func() ([]byte, error) {
 			g := clone()
 			g[0].KeyID = "a key"
-			return two.Deal(x.r, x.offers(2), g, at)
+			return two.Deal(x.r, g, at)
 		}, `a dealing of "a key" names no genome key`},
 		"of a sharing named by no digest": {func() ([]byte, error) {
 			g := clone()
 			g[1].Sharing = "the old one"
-			return two.Deal(x.r, x.offers(2), g, at)
+			return two.Deal(x.r, g, at)
 		}, "names no genome key, or no sharing of it"},
 		"of a chain named by what is no sentinel's ID": {func() ([]byte, error) {
 			g := clone()
 			g[1].Sentinel = "the primary's"
-			return two.Deal(x.r, x.offers(2), g, at)
+			return two.Deal(x.r, g, at)
 		}, "the dealing of " + x.kids[1] + " names its chain by what is no sentinel's ID"},
 		"of a generation twice": {func() ([]byte, error) {
 			g := clone()
-			return two.Deal(x.r, x.offers(2), []GenerationDealing{g[0], g[0]}, at)
+			return two.Deal(x.r, []GenerationDealing{g[0], g[0]}, at)
 		}, "in order — oldest first, and two of one number by their keys —, each once"},
 		"of the generations newest first": {func() ([]byte, error) {
 			g := clone()
-			return two.Deal(x.r, x.offers(2), []GenerationDealing{g[1], g[0]}, at)
+			return two.Deal(x.r, []GenerationDealing{g[1], g[0]}, at)
 		}, "in order — oldest first, and two of one number by their keys —, each once"},
 		"of two generations of one number, the later key first": {func() ([]byte, error) {
-			return two.Deal(x.r, x.offers(2), []GenerationDealing{twins[0], twins[2], twins[1]}, at)
+			return two.Deal(x.r, []GenerationDealing{twins[0], twins[2], twins[1]}, at)
 		}, "in order — oldest first, and two of one number by their keys —, each once"},
 		"with no commitments": {func() ([]byte, error) {
 			g := clone()
 			g[0].Fresh = nil
-			return two.Deal(x.r, x.offers(2), g, at)
+			return two.Deal(x.r, g, at)
 		}, "carries no commitments"},
 		"with a sub-share too few": {func() ([]byte, error) {
 			g := clone()
 			g[0].SubShares = g[0].SubShares[:1]
-			return two.Deal(x.r, x.offers(2), g, at)
+			return two.Deal(x.r, g, at)
 		}, "carries 1 sub-shares; one for each of the 2 other members"},
 		"with the sub-shares out of order": {func() ([]byte, error) {
 			g := clone()
 			g[0].SubShares[0], g[0].SubShares[1] = g[0].SubShares[1], g[0].SubShares[0]
-			return two.Deal(x.r, x.offers(2), g, at)
+			return two.Deal(x.r, g, at)
 		}, "sub-share 1 of " + x.kids[0] + " is not for the member in place 1"},
 		"with a sub-share to another key than the offer's": {func() ([]byte, error) {
 			g := clone()
 			g[1].SubShares[1].Key = strings.Repeat("0", 16)
-			return two.Deal(x.r, x.offers(2), g, at)
+			return two.Deal(x.r, g, at)
 		}, "sub-share 2 of " + x.kids[1] + " is not for the member in place 3, to the key of its offer"},
 	} {
 		var (
@@ -669,7 +750,7 @@ func TestDealing_ThatShowsItsDealerWrong(t *testing.T) {
 	x := newReplacement(t)
 	gens, _ := x.dealt(2)
 	two := x.members[2]
-	good, err := two.maker().Deal(x.r, x.offers(2), gens, at)
+	good, err := two.maker().Deal(x.r, gens, at)
 	require.NoError(t, err)
 	_, err = ParseDealing(good, x.dealing(2))
 	require.NoError(t, err)
@@ -685,10 +766,18 @@ func TestDealing_ThatShowsItsDealerWrong(t *testing.T) {
 	stray := newMachine(t, "reserve-1", 1, "custodian-v1")
 	misnamed := again(t, x.offer(1, 2), stray.key, func(m map[string]any) { m["signing_key"] = KeyDigest(stray.key.Public()) })
 	deal := func(first []byte) []byte {
-		raw, err := two.maker().Deal(x.r, [][]byte{first, x.offer(3, 2)}, nil, at)
+		raw, err := two.maker().Open(x.r, [][]byte{first, x.offer(3, 2)}, nil, at)
 		require.NoError(t, err, "a Maker holds a dealing to its form, and takes the caller's word that it took each offer")
 		return raw
 	}
+	// to is the rig's generations with the first offer of the first changed.
+	to := func(first []byte) []GenerationDealing {
+		out := append([]GenerationDealing(nil), gens...)
+		out[0].Offers = [][]byte{first, gens[0].Offers[1]}
+		return out
+	}
+	none := append([]GenerationDealing(nil), gens...)
+	none[0].Offers = nil
 	head := Head{Schema: DealingSchema, PolicySerial: serial, PolicySHA256: x.policy, From: two.id, SigningKey: KeyDigest(two.key.Public()), Place: 2, At: at}
 	next := x.r
 	next.Rank, next.To = 2, []Seat{{1, "reserve-2"}, {2, "custodian-2"}, {3, "custodian-3"}}
@@ -718,12 +807,13 @@ func TestDealing_ThatShowsItsDealerWrong(t *testing.T) {
 		}, "the offer of custodian-3 that the dealing carries is of a key under KEM suite"},
 		"commitments of another threshold than the policy's": {good, func(c *DealingCheck) { c.Threshold = 3 }, "carries 1 commitments; a sharing of threshold 3 takes 2"},
 		"what is no offer, where one of a member belongs": {unruly(t, &Dealing{Head: head, Redealing: x.r, Offers: [][]byte{[]byte("{}"), x.offer(3, 2)}, Generations: []GenerationDealing{}}, two), nil,
-			"offer 1 of the dealing: statement: not in the form a statement is written in"},
-		"an offer made in another re-dealing": {unruly(t, &Dealing{Head: head, Redealing: x.r, Offers: [][]byte{x.offer(1, 2), x.offerOf(3, 2, next, x.offered[[2]uint32{3, 2}].PublicKey())}, Generations: []GenerationDealing{}}, two), nil,
-			"offer 2 of the dealing is made in another re-dealing than the dealing's"},
-		"envelopes to another key than the offer it carries": {unruly(t, &Dealing{Head: head, Redealing: x.r, Offers: [][]byte{x.offerOf(1, 2, x.r, thief.PublicKey()), x.offer(3, 2)}, Generations: gens}, two), nil,
-			"sub-share 1 of " + x.kids[0] + " is not for the member in place 1, to the key of its offer"},
-		"no offers at all": {unruly(t, &Dealing{Head: head, Redealing: x.r, Generations: []GenerationDealing{}}, two), nil, "a dealing carries 0 offers"},
+			"offer 1 of the opening: statement: not in the form a statement is written in"},
+		"an offer made in another re-dealing": {unruly(t, &Dealing{Head: head, Redealing: x.r, Offers: [][]byte{x.offer(1, 2), x.offerOf(3, 2, next, "", x.key(3, 2, "").PublicKey())}, Generations: []GenerationDealing{}}, two), nil,
+			"offer 2 of the opening is made in another re-dealing than the dealing's"},
+		"envelopes to another key than the offer it carries": {unruly(t, &Dealing{Head: head, Redealing: x.r, Generations: to(x.offerOf(1, 2, x.r, x.kids[0], thief.PublicKey()))}, two), nil,
+			"sub-share 1 of " + x.kids[0] + " is not for the member in place 1, to the key of its offer of " + x.kids[0]},
+		"no offers at all":            {unruly(t, &Dealing{Head: head, Redealing: x.r, Generations: []GenerationDealing{}}, two), nil, "the opening carries 0 offers"},
+		"a generation with no offers": {unruly(t, &Dealing{Head: head, Redealing: x.r, Generations: none}, two), nil, "the dealing of " + x.kids[0] + " carries 0 offers"},
 	} {
 		check := x.dealing(2)
 		if c.change != nil {
@@ -734,10 +824,12 @@ func TestDealing_ThatShowsItsDealerWrong(t *testing.T) {
 		require.ErrorIs(t, err, ErrDealerFault, name)
 	}
 	// A dealing that was not read as one gives no offer.
-	_, _, ok := (Dealing{Head: head, Redealing: x.r}).Offer(1)
+	_, _, ok := (Dealing{Head: head, Redealing: x.r}).Offer(1, "")
 	require.False(t, ok)
-	_, _, ok = (Dealing{Head: head, Redealing: x.r, Offers: [][]byte{[]byte("{}"), x.offer(3, 2)}}).Offer(1)
+	_, _, ok = (Dealing{Head: head, Redealing: x.r, Offers: [][]byte{[]byte("{}"), x.offer(3, 2)}}).Offer(1, "")
 	require.False(t, ok)
+	_, _, ok = (Dealing{Head: head, Redealing: x.r, Generations: gens}).Offer(1, x.kids[0]+"-not")
+	require.False(t, ok, "no offer of a generation the dealing does not deal")
 	// What is not the dealer's shows nothing of it, whatever its form: the
 	// same dealing under the hand of another machine.
 	_, err = ParseDealing(unruly(t, &Dealing{Head: head, Redealing: x.r, Generations: []GenerationDealing{}}, x.members[3]), x.dealing(2))
@@ -756,11 +848,18 @@ func TestDealing_TwiceIsTheDealersFault(t *testing.T) {
 	anew, _ := x.dealt(2)
 	two := x.members[2].maker()
 	deal := func(gens []GenerationDealing, at time.Time) []byte {
-		raw, err := two.Deal(x.r, x.offers(2), gens, at)
+		raw, err := two.Deal(x.r, gens, at)
 		require.NoError(t, err)
 		return raw
 	}
-	both, older, newer, none := deal(gens, at), deal(gens[:1], at), deal(anew[1:], at), deal(nil, at)
+	// A dealing that deals no generation is an opening that names nothing
+	// held.
+	open := func(at time.Time) []byte {
+		raw, err := two.Open(x.r, x.offers(2), nil, at)
+		require.NoError(t, err)
+		return raw
+	}
+	both, older, newer, none := deal(gens, at), deal(gens[:1], at), deal(anew[1:], at), open(at)
 	check := x.dealing(2)
 	for name, c := range map[string]struct {
 		a, b []byte
@@ -770,7 +869,7 @@ func TestDealing_TwiceIsTheDealersFault(t *testing.T) {
 		"the same, the other way round":                                {newer, both, "custodian-2 deals its share of " + x.kids[1] + " in two dealings of one re-dealing"},
 		"a generation dealt alone, and with another":                   {older, both, "custodian-2 deals its share of " + x.kids[0] + " in two dealings of one re-dealing"},
 		"the same generations in a dealing made at another moment":     {both, deal(gens, at.Add(time.Second)), "custodian-2 deals its share of " + x.kids[0]},
-		"no generation, said twice":                                    {none, deal(nil, at.Add(time.Second)), "custodian-2 says in two dealings of one re-dealing that it deals no generation"},
+		"no generation, said twice":                                    {none, open(at.Add(time.Second)), "custodian-2 says in two dealings of one re-dealing that it deals no generation"},
 	} {
 		err := check.Twice(c.a, c.b)
 		require.ErrorContains(t, err, c.says, name)
@@ -787,7 +886,7 @@ func TestDealing_TwiceIsTheDealersFault(t *testing.T) {
 	// What is not that dealer's shows nothing of it, with whatever it is
 	// paired; and the dealings of two dealers are no pair.
 	gens3, _ := x.dealt(3)
-	other, err := x.members[3].maker().Deal(x.r, x.offers(3), gens3, at)
+	other, err := x.members[3].maker().Deal(x.r, gens3, at)
 	require.NoError(t, err)
 	forged := again(t, newer, x.members[3].key, func(map[string]any) {})
 	for name, pair := range map[string][2][]byte{"the dealing of another dealer": {both, other}, "the same, the other way round": {other, newer}, "what is no dealing": {both, []byte("{")},
@@ -824,7 +923,7 @@ func TestDealing_TwiceIsTheDealersFault(t *testing.T) {
 	unformed := unruly(t, &Dealing{Head: Head{Schema: DealingSchema, PolicySerial: serial, PolicySHA256: x.policy, From: "custodian-2", SigningKey: KeyDigest(x.members[2].key.Public()), Place: 2, At: at},
 		Redealing: x.r, Generations: []GenerationDealing{}}, x.members[2])
 	_, err = ReadDealing(unformed)
-	require.ErrorContains(t, err, "a dealing carries 0 offers")
+	require.ErrorContains(t, err, "the opening carries 0 offers")
 }
 
 // x25519PEM is a public key of the X25519 family as a file holds it (RFC
@@ -1311,7 +1410,7 @@ func TestDealing_AnOpeningSaysWhatItsDealerHolds(t *testing.T) {
 	// generation by the sharing the rig split it into: the first is none of
 	// the sharings the opening names for it, the second is the one named.
 	dealt := func(m *machine, place uint32, gens []GenerationDealing) Dealing {
-		raw, err := m.maker().Deal(x.r, x.offers(place), gens, at)
+		raw, err := m.maker().Deal(x.r, gens, at)
 		require.NoError(t, err)
 		d, err := ParseDealing(raw, x.dealing(place))
 		require.NoError(t, err)

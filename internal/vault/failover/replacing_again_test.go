@@ -135,7 +135,7 @@ func TestReplacing_ASecondCustodianIsLostAndReplaced(t *testing.T) {
 	// question of custodian two for a key, under another signature.
 	dealer, err := two.rs.c.member(r2, nil)
 	must(t, err)
-	question, err := dealer.Ask(1, bytes.Repeat([]byte{9}, statement.NumberSize))
+	question, err := dealer.Ask(1, "", bytes.Repeat([]byte{9}, statement.NumberSize))
 	must(t, err)
 	var forged map[string]any
 	must(t, json.Unmarshal(question, &forged))
@@ -1011,7 +1011,7 @@ func TestReplacing_WhatASetIsKnownBy(t *testing.T) {
 	member, err := asker.rs.c.member(of, nil)
 	must(t, err)
 	number := bytes.Repeat([]byte{7}, statement.NumberSize)
-	question, err := member.Ask(2, number)
+	question, err := member.Ask(2, "", number)
 	must(t, err)
 	if _, err := two.rs.Asked(question); !errors.Is(err, ErrNotShown) {
 		t.Fatalf("a custodian asked for a key in a re-dealing of a set it does not know: %v", err)

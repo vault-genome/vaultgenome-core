@@ -16,15 +16,18 @@
 // stays — is asked for a key by each dealer, and is dealt to. Of a dealing
 // it comes to one of four things, and to no fifth:
 //
-//   - It takes it: the dealing is its dealer's, the envelope for this
-//     machine opens with the key it offered, and every sub-share checks
-//     against the dealer's commitments and the sharing the machine holds
-//     for that generation. The dealing is kept, and the offered key stays:
-//     the dealer may deal other generations by an offer that names it.
+//   - It takes it: the dealing is its dealer's, the envelope of each
+//     generation for this machine opens with the key it offered that
+//     dealer for that generation, and every sub-share checks against the
+//     dealer's commitments and the sharing the machine holds for that
+//     generation. The dealing is kept, and the offered keys stay until the
+//     machine joins: it opens its envelopes again then.
 //   - It accuses: an envelope does not open, or a sub-share does not
-//     check. It gives up the key it offered that dealer, and whoever reads
-//     the dealing and the accusation finds who is wrong
-//     (statement.Dispute). The dealing is kept apart from those it took.
+//     check. It gives up the key it offered that dealer for that
+//     generation — one key, which opens that envelope and no other
+//     (finding A1-5) —, and whoever reads the dealing and the accusation
+//     finds who is wrong (statement.Dispute). The dealing is kept apart
+//     from those it took.
 //   - It records that the dealing shows its dealer wrong: by itself
 //     (statement.ErrDealerFault); together with another dealing of that
 //     dealer which this machine keeps — a custodian deals its share of a
@@ -270,8 +273,9 @@ func (m Member) seated(place uint32) (statement.Seated, bool) {
 
 // Offer answers a dealer's question for a key, which the caller has taken
 // as that dealer's (statement.ParseQuestion): with the key this machine
-// holds for that dealer in this re-dealing, made now when it holds none.
-// The key is sealed and kept before the answer exists. A machine for which
+// holds for that dealer in this re-dealing for the generation the question
+// names — or for the dealer's opening —, made now when it holds none. The
+// key is sealed and kept before the answer exists. A machine for which
 // another re-dealing of the set stands offers none.
 func (m Member) Offer(q statement.Question) ([]byte, error) {
 	if q.About != statement.AboutOffer || q.Redealing == nil || q.Redealing.ID() != m.Redealing.ID() {
@@ -280,7 +284,7 @@ func (m Member) Offer(q statement.Question) ([]byte, error) {
 	if err := m.elsewhere(); err != nil {
 		return nil, err
 	}
-	key, err := m.Kept.Offer(q.Place, m.Suite)
+	key, err := m.Kept.Offer(q.Place, q.KeyID, m.Suite)
 	if err != nil {
 		return nil, err
 	}
@@ -410,16 +414,34 @@ func (m Member) Dealt(raw []byte) (Outcome, error) {
 			}
 		}
 	}
-	_, offered, _ := d.Offer(m.Place)
-	tag := escrow.KeyTag(offered)
-	key, err := m.Kept.Offered(place, tag)
-	switch {
-	case errors.Is(err, kept.ErrNotOffered) || errors.Is(err, kept.ErrSpent):
-		return Outcome{}, fmt.Errorf("%w: %w", ErrNotMine, err)
-	case err != nil:
-		return Outcome{}, err
+	// The keys it offered the dealer — one for each generation the dealing
+	// deals, or the one of its opening —, each held before anything is
+	// opened: a dealing by a key this machine never offered that dealer
+	// for that generation, or destroyed, is not its own.
+	keyIDs := []string{""}
+	if len(d.Generations) > 0 {
+		keyIDs = keyIDs[:0]
+		for _, g := range d.Generations {
+			keyIDs = append(keyIDs, g.KeyID)
+		}
 	}
-	defer key.Clear()
+	keys := map[string]*escrow.PrivateKey{}
+	defer func() {
+		for _, k := range keys {
+			k.Clear()
+		}
+	}()
+	for _, keyID := range keyIDs {
+		_, offered, _ := d.Offer(m.Place, keyID)
+		key, err := m.Kept.Offered(place, keyID, escrow.KeyTag(offered))
+		switch {
+		case errors.Is(err, kept.ErrNotOffered) || errors.Is(err, kept.ErrSpent):
+			return Outcome{}, fmt.Errorf("%w: %w", ErrNotMine, err)
+		case err != nil:
+			return Outcome{}, err
+		}
+		keys[keyID] = key
+	}
 	// The sharing each generation is dealt anew from, before anything is
 	// opened: one this machine has no record of is none it can check. Of a
 	// generation its opening names, the dealer deals one of the sharings
@@ -451,12 +473,12 @@ func (m Member) Dealt(raw []byte) (Outcome, error) {
 			if env.Member != m.Place {
 				continue
 			}
-			ss, err := env.Open(key, where)
+			ss, err := env.Open(keys[g.KeyID], where)
 			if err == nil {
 				err = dealt.Check(sharings[i], ss)
 			}
 			if err != nil {
-				return m.accuse(out, raw, key, fmt.Errorf("the sub-share of %s: %w", g.KeyID, err))
+				return m.accuse(out, raw, g.KeyID, keys[g.KeyID], fmt.Errorf("the sub-share of %s: %w", g.KeyID, err))
 			}
 		}
 	}
@@ -529,14 +551,14 @@ func (m Member) before(out Outcome) (Outcome, bool, error) {
 	return out, known, err
 }
 
-// accuse makes this machine's accusation of the dealer and keeps it with
-// what was found (pend), keeps the dealing as refused, and then does what
-// follows (finish): the accusation kept, the fault on the log, the key it
-// gave up destroyed — in that order. A restart, or a log that does not
-// take the record, leaves the fault kept with the dealing, and Resume
-// finishes.
-func (m Member) accuse(out Outcome, raw []byte, key *escrow.PrivateKey, why error) (Outcome, error) {
-	accusation, err := m.Maker.Accuse(m.Redealing, out.Dealer, out.Digest, key, m.Clock.Now())
+// accuse makes this machine's accusation of the dealer, of the generation
+// of keyID with the key it offered for it, and keeps it with what was
+// found (pend), keeps the dealing as refused, and then does what follows
+// (finish): the accusation kept, the fault on the log, the key it gave up
+// destroyed — in that order. A restart, or a log that does not take the
+// record, leaves the fault kept with the dealing, and Resume finishes.
+func (m Member) accuse(out Outcome, raw []byte, keyID string, key *escrow.PrivateKey, why error) (Outcome, error) {
+	accusation, err := m.Maker.Accuse(m.Redealing, out.Dealer, out.Digest, keyID, key, m.Clock.Now())
 	if err != nil {
 		return Outcome{}, err
 	}

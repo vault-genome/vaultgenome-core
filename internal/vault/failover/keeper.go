@@ -266,7 +266,8 @@ type RedealtShares interface {
 	// Destroy destroys that share. The caller has put the destruction on
 	// the custodian's log, and at is when that record says. A share that
 	// is destroyed already, or that was never kept there, is nothing to
-	// destroy, and no error.
+	// destroy, and no error. The keys of its generation there go after it,
+	// outside the log (SpendGone).
 	Destroy(redealing, keyID string, at time.Time) error
 	// Kept lists the shares the custodian keeps of re-dealings and has not
 	// destroyed: those by which it holds a generation, and those it made
@@ -278,6 +279,12 @@ type RedealtShares interface {
 	// on the log by journal first; index is the custodian's place. That
 	// the re-dealing is over by the count is the keeper's to judge.
 	SpendOver(redealing string, index uint32, at time.Time, journal replace.Journal) error
+	// SpendGone destroys the keys the custodian offered in the re-dealing
+	// named for each generation whose share it made there is destroyed,
+	// each on the log by journal first (replace.SpendGone): what they were
+	// offered for is gone, and with them gone the dealings kept there make
+	// that share again nowhere. Asked outside the log, as SpendOver is.
+	SpendGone(redealing string, index uint32, at time.Time, journal replace.Journal) error
 }
 
 // KeptShare is a share a custodian keeps of a re-dealing: the re-dealing,
@@ -539,6 +546,11 @@ type Keeper struct {
 	// and not known to be carried out, by re-dealing and genome key, with
 	// the time on the record.
 	unkept map[[2]string]time.Time
+	// spendIn are the re-dealings in which this run destroyed a share of
+	// the custodian's — or carried out such a destruction its log has
+	// (unfinished) —, whose keys of the generations gone are still to go
+	// (spendGone).
+	spendIn map[string]bool
 	// shown are the sets of the lineage this machine was shown, oldest
 	// first: between the policy's and the one it came into, which it was no
 	// member of (KeeperConfig.Shown). shownSum is the digest of what they
@@ -682,7 +694,7 @@ func NewKeeper(cfg KeeperConfig) (*Keeper, error) {
 		held: map[string]heldShare{}, redealt: map[string]redealtShare{}, byRecord: map[string]bool{}, inherited: map[string]bool{}, notYet: map[string][]onLog{},
 		chains: map[string]string{}, took: map[string]map[string]uint64{},
 		seen: map[string]time.Time{}, faulted: map[string]string{}, destroyed: map[string]bool{}, stood: map[string]standing{},
-		unkept: map[[2]string]time.Time{}, others: map[string]bool{}, unknown: map[string]bool{},
+		unkept: map[[2]string]time.Time{}, spendIn: map[string]bool{}, others: map[string]bool{}, unknown: map[string]bool{},
 		sets: []inForce{{custodians: cfg.Policy.Custody.Custodians}},
 	}
 	for _, id := range cfg.Inherited {
@@ -1393,6 +1405,9 @@ func (k *Keeper) Tend(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if err := k.spendGone(); err != nil {
+		return err
+	}
 	if err := k.spendOver(trusted, from); err != nil {
 		return err
 	}
@@ -1408,6 +1423,26 @@ func (k *Keeper) Tend(ctx context.Context) error {
 		return nil
 	}
 	return k.acts(func() error { return k.say(trusted, from) })
+}
+
+// spendGone has the keys this custodian offered in a re-dealing for a
+// generation destroyed once its share of that generation made there is
+// gone (RedealtShares.SpendGone): in each re-dealing in which this run
+// destroyed a share — a share past the policy's count, or a destruction on
+// its log carried out after a restart (unfinished), so that what a restart
+// fell between is finished. It is done outside the log, after the
+// destructions are carried out.
+func (k *Keeper) spendGone() error {
+	if k.cfg.Redealt == nil {
+		return nil
+	}
+	for _, r := range slices.Sorted(maps.Keys(k.spendIn)) {
+		if err := k.cfg.Redealt.SpendGone(r, k.me.Index, k.now(), k.cfg.Journal); err != nil {
+			return err
+		}
+		delete(k.spendIn, r)
+	}
+	return nil
 }
 
 // spendOver has the keys this custodian offered the dealers of a re-dealing
@@ -1503,6 +1538,7 @@ func (k *Keeper) unfinished(now time.Time) []entry {
 				return err
 			}
 			delete(k.unkept, of)
+			k.spendIn[of[0]] = true
 			k.log.Info("this custodian carried out a destruction on its record", slog.String("redealing", of[0]), slog.String("key_id", of[1]))
 			return nil
 		}})
@@ -2334,6 +2370,7 @@ func (k *Keeper) unkeeping(o outlivedShare, word *standbyWord, at time.Time) ent
 				return err
 			}
 			delete(k.unkept, of)
+			k.spendIn[o.redealing] = true
 			k.log.Info("this custodian destroyed a share it kept of a re-dealing", slog.Uint64("generation", o.generation), slog.String("redealing", o.redealing))
 			return nil
 		},

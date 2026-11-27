@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -154,7 +155,7 @@ func TestStore_WritesOnlyWhatOpensHere(t *testing.T) {
 	h := newHost(t)
 	h.sealing.Sealer = oneWay{h.sealing.Sealer}
 	k := h.of(replaces(1))
-	_, err := k.Offer(2, h.suite)
+	_, err := k.Offer(2, "", h.suite)
 	require.ErrorContains(t, err, "the sealed key does not open on this host")
 	require.Equal(t, []string{redealingFile}, names(t, k.dir))
 	g := newGeneration(t, 4)
@@ -268,34 +269,35 @@ func TestStore_WhatItDoesNotOpen(t *testing.T) {
 	require.ErrorContains(t, err, "is open to other users (mode 0750)")
 }
 
-// A member has one key for a dealer at a time. It is made when the dealer
-// first asks, sealed before it is named, and the same until it is
-// destroyed; after that the next is another.
-func TestOffer_OneKeyForADealerAtATime(t *testing.T) {
+// A member has one key for an envelope of a dealer — here, of its opening.
+// It is made when the dealer first asks, sealed before it is named, and
+// the same until it is destroyed; after that the envelope has none, and
+// the dealer's other envelopes, and the other dealers', are as they were.
+func TestOffer_OneKeyForAnEnvelope(t *testing.T) {
 	h := newHost(t)
 	k := h.of(replaces(1))
-	two, err := k.Offer(2, h.suite)
+	two, err := k.Offer(2, "", h.suite)
 	require.NoError(t, err)
-	again, err := k.Offer(2, h.suite)
+	again, err := k.Offer(2, "", h.suite)
 	require.NoError(t, err)
 	require.True(t, again.Equal(two))
-	three, err := k.Offer(3, h.suite)
+	three, err := k.Offer(3, "", h.suite)
 	require.NoError(t, err)
 	require.False(t, three.Equal(two), "a key is for one dealer")
-	elsewhere, err := h.of(replaces(2)).Offer(2, h.suite)
+	elsewhere, err := h.of(replaces(2)).Offer(2, "", h.suite)
 	require.NoError(t, err)
 	require.False(t, elsewhere.Equal(two), "and for one re-dealing")
 
 	tag := escrow.KeyTag(two)
-	priv, err := k.Offered(2, tag)
+	priv, err := k.Offered(2, "", tag)
 	require.NoError(t, err)
 	require.True(t, priv.PublicKey().Equal(two))
 	// The machine is started again: the key is the one it named.
 	k = h.of(replaces(1))
-	restarted, err := k.Offer(2, h.suite)
+	restarted, err := k.Offer(2, "", h.suite)
 	require.NoError(t, err)
 	require.True(t, restarted.Equal(two))
-	priv2, err := k.Offered(2, tag)
+	priv2, err := k.Offered(2, "", tag)
 	require.NoError(t, err)
 	require.True(t, priv2.Equal(priv))
 
@@ -310,26 +312,26 @@ func TestOffer_OneKeyForADealerAtATime(t *testing.T) {
 		"a dealer it offered nothing":        {4, tag},
 		"the key of another re-dealing here": {2, escrow.KeyTag(elsewhere)},
 	} {
-		_, err := k.Offered(c.dealer, c.tag)
+		_, err := k.Offered(c.dealer, "", c.tag)
 		require.ErrorIs(t, err, ErrNotOffered, name)
 		require.ErrorIs(t, k.Spend(c.dealer, c.tag, WhyJoined, at), ErrNotOffered, name)
 	}
-	_, err = k.Offer(0, h.suite)
+	_, err = k.Offer(0, "", h.suite)
 	require.ErrorContains(t, err, "a dealer in place 0")
-	_, err = k.Offer(256, h.suite)
+	_, err = k.Offer(256, "", h.suite)
 	require.ErrorContains(t, err, "a dealer in place 256")
 	other := kms.SuiteHPKEP384
 	if h.suite.SameFamily(other) {
 		other = kms.SuiteHPKEMLKEM768
 	}
-	_, err = k.Offer(2, other)
-	require.ErrorContains(t, err, "the key offered dealer 2 is under KEM suite")
-	_, err = k.Offer(4, "no-such-suite")
+	_, err = k.Offer(2, "", other)
+	require.ErrorContains(t, err, "the key offered dealer 2 for its opening is under KEM suite")
+	_, err = k.Offer(4, "", "no-such-suite")
 	require.ErrorContains(t, err, "make a key to offer")
 
 	// Sealed to this machine: the same files open on no other.
 	moved := &host{t: t, dir: h.dir, sealing: chip(t, "another-image"), suite: h.suite}
-	_, err = moved.of(replaces(1)).Offered(2, tag)
+	_, err = moved.of(replaces(1)).Offered(2, "", tag)
 	require.ErrorContains(t, err, "the key offered dealer 2")
 	require.NotErrorIs(t, err, ErrNotOffered)
 
@@ -338,7 +340,7 @@ func TestOffer_OneKeyForADealerAtATime(t *testing.T) {
 	require.ErrorContains(t, k.Spend(2, tag, "lost", at), `a key is destroyed because it is "joined", "given up" or "over"`)
 	require.ErrorContains(t, k.Spend(2, tag, WhyJoined, time.Time{}), "a destruction says when")
 	require.NoError(t, k.Spend(2, tag, WhyGivenUp, at))
-	_, err = k.Offered(2, tag)
+	_, err = k.Offered(2, "", tag)
 	require.ErrorIs(t, err, ErrSpent)
 	require.NoError(t, k.Spend(2, tag, WhyGivenUp, at.Add(time.Hour)), "a key is destroyed once")
 	spent, err := k.Spent(2)
@@ -347,11 +349,149 @@ func TestOffer_OneKeyForADealerAtATime(t *testing.T) {
 	pemBytes, err := escrow.PublicPEM(two)
 	require.NoError(t, err)
 	require.Equal(t, Spent{Schema: SpentSchema, Redealing: replaces(1).ID(), Dealer: 2, Key: tag, Suite: string(two.Suite()), PublicKeyPEM: string(pemBytes), Why: WhyGivenUp, At: at}, spent[0])
-	next, err := k.Offer(2, h.suite)
-	require.NoError(t, err)
-	require.False(t, next.Equal(two), "a key given up is offered no more")
-	_, err = k.Offered(3, escrow.KeyTag(three))
+	_, err = k.Offer(2, "", h.suite)
+	require.ErrorIs(t, err, ErrSpent, "a key given up is offered no more, and none other for its envelope")
+	g := newGeneration(t, 4)
+	ofG, err := k.Offer(2, g.kid, h.suite)
+	require.NoError(t, err, "another envelope of the same dealer")
+	require.False(t, ofG.Equal(two))
+	_, err = k.Offered(3, "", escrow.KeyTag(three))
 	require.NoError(t, err, "the key of another dealer is as it was")
+}
+
+// A member makes a key for each envelope a dealer asks one for, and none
+// past what one dealer deals by in one re-dealing (MaxOffersOf): its
+// opening, and statement.MaxGenerations generations. Past that it makes
+// none, for whatever key ID; a key it holds it still gives; another dealer
+// is not held back by it; and a key destroyed leaves room for one. Without
+// the bound a dealer could have a member make and keep a key for each key
+// ID it named, without end.
+func TestOffer_NoMoreKeysThanADealerDealsBy(t *testing.T) {
+	h := newHost(t)
+	k := h.of(replaces(1))
+	kid := func(n int) string { return fmt.Sprintf("genome-%012x-g%d-%012x", n+1, n, n+1) }
+	opening, err := k.Offer(2, "", h.suite)
+	require.NoError(t, err)
+	var last escrow.PublicKey
+	for n := range statement.MaxGenerations {
+		last, err = k.Offer(2, kid(n), h.suite)
+		require.NoError(t, err, "generation %d", n)
+	}
+	live, err := k.LiveOffers()
+	require.NoError(t, err)
+	require.Len(t, live, MaxOffersOf)
+	past := kid(statement.MaxGenerations)
+	_, err = k.Offer(2, past, h.suite)
+	require.ErrorContains(t, err, fmt.Sprintf("kept: %d keys are held offered dealer 2 here", MaxOffersOf))
+	require.ErrorContains(t, err, "none is made for "+past)
+	// A key it holds it still gives, of a generation and of the opening.
+	again, err := k.Offer(2, kid(statement.MaxGenerations-1), h.suite)
+	require.NoError(t, err)
+	require.True(t, again.Equal(last))
+	again, err = k.Offer(2, "", h.suite)
+	require.NoError(t, err)
+	require.True(t, again.Equal(opening))
+	// Another dealer is asked as before.
+	_, err = k.Offer(3, past, h.suite)
+	require.NoError(t, err)
+	live, err = k.LiveOffers()
+	require.NoError(t, err)
+	require.Len(t, live, MaxOffersOf+1)
+	// A key destroyed leaves room for one of another envelope, and for no
+	// more; its own envelope has none again.
+	require.NoError(t, k.Spend(2, escrow.KeyTag(last), WhyGivenUp, at))
+	_, err = k.Offer(2, kid(statement.MaxGenerations-1), h.suite)
+	require.ErrorIs(t, err, ErrSpent)
+	_, err = k.Offer(2, past, h.suite)
+	require.NoError(t, err)
+	_, err = k.Offer(2, kid(statement.MaxGenerations+1), h.suite)
+	require.ErrorContains(t, err, "none is made for "+kid(statement.MaxGenerations+1))
+	// Started again, it holds what it held.
+	k = h.of(replaces(1))
+	live, err = k.LiveOffers()
+	require.NoError(t, err)
+	require.Len(t, live, MaxOffersOf+1)
+}
+
+// A member offers a dealer a key for each generation the dealer deals it,
+// and one for the dealer's opening (finding A1-5): one key for one
+// envelope. Each is made when it is first asked for and is the same until
+// it is destroyed; the key of one generation opens nothing as another's;
+// the keys held are listed by what they are for; a destruction names the
+// generation and touches no other key; and a key is offered for a genome
+// key's generation or for an opening, nothing else.
+func TestOffer_AKeyForEachGeneration(t *testing.T) {
+	h := newHost(t)
+	k := h.of(replaces(1))
+	a, b := newGeneration(t, 4), newGeneration(t, 5)
+	opening, err := k.Offer(2, "", h.suite)
+	require.NoError(t, err)
+	ofA, err := k.Offer(2, a.kid, h.suite)
+	require.NoError(t, err)
+	ofB, err := k.Offer(2, b.kid, h.suite)
+	require.NoError(t, err)
+	require.False(t, ofA.Equal(opening), "a generation's key is not the opening's")
+	require.False(t, ofA.Equal(ofB), "a key is for one generation")
+	again, err := k.Offer(2, a.kid, h.suite)
+	require.NoError(t, err)
+	require.True(t, again.Equal(ofA))
+	otherDealer, err := k.Offer(3, a.kid, h.suite)
+	require.NoError(t, err)
+	require.False(t, otherDealer.Equal(ofA), "and for one dealer")
+
+	priv, err := k.Offered(2, a.kid, escrow.KeyTag(ofA))
+	require.NoError(t, err)
+	require.True(t, priv.PublicKey().Equal(ofA))
+	priv.Clear()
+	for name, c := range map[string]struct {
+		keyID, tag string
+	}{
+		"the key of one generation as another's":   {b.kid, escrow.KeyTag(ofA)},
+		"the key of a generation as the opening's": {"", escrow.KeyTag(ofA)},
+		"the opening's key as a generation's":      {a.kid, escrow.KeyTag(opening)},
+	} {
+		_, err := k.Offered(2, c.keyID, c.tag)
+		require.ErrorIs(t, err, ErrNotOffered, name)
+	}
+	_, err = k.Offered(2, "a key", escrow.KeyTag(ofA))
+	require.ErrorIs(t, err, ErrNotOffered)
+	_, err = k.Offer(2, "a key", h.suite)
+	require.ErrorContains(t, err, `a key is offered for the generation of a genome key, or for an opening; "a key" is neither`)
+
+	live, err := k.LiveOffers()
+	require.NoError(t, err)
+	require.ElementsMatch(t, []LiveOffer{{2, "", escrow.KeyTag(opening)}, {2, a.kid, escrow.KeyTag(ofA)}, {2, b.kid, escrow.KeyTag(ofB)}, {3, a.kid, escrow.KeyTag(otherDealer)}}, live)
+	// Given up, the key of one generation goes, its record names the
+	// generation, and the dealer's other keys stay.
+	require.NoError(t, k.Spend(2, escrow.KeyTag(ofA), WhyGivenUp, at))
+	_, err = k.Offered(2, a.kid, escrow.KeyTag(ofA))
+	require.ErrorIs(t, err, ErrSpent)
+	spent, err := k.Spent(2)
+	require.NoError(t, err)
+	require.Len(t, spent, 1)
+	require.Equal(t, a.kid, spent[0].KeyID)
+	for keyID, pub := range map[string]escrow.PublicKey{"": opening, b.kid: ofB} {
+		priv, err := k.Offered(2, keyID, escrow.KeyTag(pub))
+		require.NoError(t, err, "the key for %q", keyID)
+		priv.Clear()
+	}
+	// An envelope has one key: of one whose key is destroyed, none is made
+	// again — the dealer asks for it again, and is answered that the key
+	// is destroyed; another dealer's envelope of that generation is its own.
+	_, err = k.Offer(2, a.kid, h.suite)
+	require.ErrorIs(t, err, ErrSpent)
+	require.ErrorContains(t, err, "the key offered dealer 2 for "+a.kid+" was "+escrow.KeyTag(ofA)+", and an envelope has one key")
+	theirs, err := k.Offer(3, a.kid, h.suite)
+	require.NoError(t, err)
+	require.True(t, theirs.Equal(otherDealer))
+	// Started again, the machine holds the same keys, and makes none for the
+	// envelope whose key it destroyed.
+	k = h.of(replaces(1))
+	live, err = k.LiveOffers()
+	require.NoError(t, err)
+	require.ElementsMatch(t, []LiveOffer{{2, "", escrow.KeyTag(opening)}, {2, b.kid, escrow.KeyTag(ofB)}, {3, a.kid, escrow.KeyTag(otherDealer)}}, live)
+	_, err = k.Offer(2, a.kid, h.suite)
+	require.ErrorIs(t, err, ErrSpent)
 }
 
 // A destruction that a restart interrupted is finished when the
@@ -360,10 +500,10 @@ func TestOffer_OneKeyForADealerAtATime(t *testing.T) {
 func TestOffer_ADestructionInterruptedIsFinished(t *testing.T) {
 	h := newHost(t)
 	k := h.of(replaces(1))
-	pub, err := k.Offer(2, h.suite)
+	pub, err := k.Offer(2, "", h.suite)
 	require.NoError(t, err)
 	tag := escrow.KeyTag(pub)
-	live := filepath.Join(k.dir, offerFile(2))
+	live := filepath.Join(k.dir, offerFile(2, ""))
 	sealed, err := os.ReadFile(live)
 	require.NoError(t, err)
 	require.NoError(t, k.Spend(2, tag, WhyJoined, at))
@@ -372,7 +512,7 @@ func TestOffer_ADestructionInterruptedIsFinished(t *testing.T) {
 	// in sharekeys (finding A1-4) —; spending it again finishes the wipe,
 	// and its record says what it said.
 	require.NoError(t, os.WriteFile(live, sealed, 0o600))
-	_, err = k.Offered(2, tag)
+	_, err = k.Offered(2, "", tag)
 	require.ErrorIs(t, err, ErrSpent)
 	offers, err := k.LiveOffers()
 	require.NoError(t, err)
@@ -387,47 +527,53 @@ func TestOffer_ADestructionInterruptedIsFinished(t *testing.T) {
 	// Put back once more: opening the re-dealing again finishes the wipe.
 	require.NoError(t, os.WriteFile(live, sealed, 0o600))
 	k = h.of(replaces(1))
-	_, err = k.Offered(2, tag)
+	_, err = k.Offered(2, "", tag)
 	require.ErrorIs(t, err, ErrSpent)
 	require.NoFileExists(t, live)
-	// A later key of the same dealer is not touched by an old record.
-	next, err := k.Offer(2, h.suite)
+	// A later key of the same dealer, of another envelope, is not touched
+	// by an old record; the envelope of the old one has none again.
+	_, err = k.Offer(2, "", h.suite)
+	require.ErrorIs(t, err, ErrSpent)
+	g := newGeneration(t, 4)
+	next, err := k.Offer(2, g.kid, h.suite)
 	require.NoError(t, err)
 	k = h.of(replaces(1))
-	_, err = k.Offered(2, escrow.KeyTag(next))
+	_, err = k.Offered(2, g.kid, escrow.KeyTag(next))
 	require.NoError(t, err)
 
 	// What is in the place of a key's file and is none stops the machine
 	// there: it does not go on as if it held nothing.
 	require.NoError(t, os.WriteFile(live, []byte("{}"), 0o600))
 	_, err = h.open().Of(replaces(1))
-	require.ErrorContains(t, err, offerFile(2))
-	_, err = k.Offer(2, h.suite)
+	require.ErrorContains(t, err, offerFile(2, ""))
+	_, err = k.Offer(2, "", h.suite)
 	require.ErrorContains(t, err, "the key offered dealer 2")
-	_, err = k.Offered(2, escrow.KeyTag(next))
-	require.ErrorContains(t, err, offerFile(2))
-	require.ErrorContains(t, k.Spend(2, escrow.KeyTag(next), WhyOver, at), offerFile(2))
+	_, err = k.Offered(2, "", tag)
+	require.ErrorContains(t, err, offerFile(2, ""))
+	require.ErrorContains(t, k.Spend(2, escrow.KeyTag(next), WhyOver, at), offerFile(2, ""))
 	// A sealed key whose name is not its key's; and a directory where the
 	// file should be.
 	require.NoError(t, os.WriteFile(live, []byte(strings.Replace(string(sealed), `"escrow_key": "`+tag, `"escrow_key": "`+strings.Repeat("0", 16), 1)), 0o600))
-	_, err = k.Offer(2, h.suite)
+	_, err = k.Offer(2, "", h.suite)
 	require.ErrorContains(t, err, "the key offered dealer 2")
-	_, err = k.Offered(2, strings.Repeat("0", 16))
-	require.ErrorContains(t, err, offerFile(2))
+	_, err = k.Offered(2, "", strings.Repeat("0", 16))
+	require.ErrorContains(t, err, offerFile(2, ""))
 	require.NoError(t, os.Remove(live))
 	require.NoError(t, os.Mkdir(live, 0o700))
-	_, err = k.Offer(2, h.suite)
+	_, err = k.Offer(2, "", h.suite)
 	require.ErrorContains(t, err, "is not a regular file")
-	_, err = k.Offered(2, tag)
+	_, err = k.Offered(2, "", tag)
 	require.ErrorContains(t, err, "is not a regular file")
 }
 
 func TestOffer_TheRecordsOfSpentKeysAreBounded(t *testing.T) {
 	h := newHost(t)
 	k := h.of(replaces(1))
+	// Each of another envelope: an envelope has one key.
+	kid := func(n int) string { return fmt.Sprintf("genome-%012x-g%d-%012x", n+1, n, n+1) }
 	var first string
 	for i := 0; i < MaxSpentKept+2; i++ {
-		pub, err := k.Offer(2, h.suite)
+		pub, err := k.Offer(2, kid(i), h.suite)
 		require.NoError(t, err)
 		if i == 0 {
 			first = escrow.KeyTag(pub)
@@ -438,8 +584,10 @@ func TestOffer_TheRecordsOfSpentKeysAreBounded(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, spent, MaxSpentKept)
 	require.Equal(t, at.Add(2*time.Second), spent[0].At, "the oldest are the ones forgotten")
-	_, err = k.Offered(2, first)
+	_, err = k.Offered(2, kid(0), first)
 	require.ErrorIs(t, err, ErrNotOffered, "a record no longer kept names nothing")
+	_, err = k.Offer(2, kid(2), h.suite)
+	require.ErrorIs(t, err, ErrSpent, "an envelope whose record is kept has no key again")
 	// A record that is not what its name says.
 	path := filepath.Join(k.dir, spentFile(2, spent[0].Key))
 	require.NoError(t, os.WriteFile(path, []byte(`{"schema":"`+SpentSchema+`"}`), 0o600))

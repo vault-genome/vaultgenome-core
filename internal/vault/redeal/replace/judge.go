@@ -18,7 +18,8 @@ import (
 // custodian (ADR 0042, decision 8, "A sub-share that does not check").
 //
 // A member that is dealt a sub-share which does not open, or does not
-// check, accuses the dealer and gives up the key it offered (member.go).
+// check, accuses the dealer and gives up the key it offered for that
+// generation, which opens that envelope alone (member.go).
 // Every other member of the new set — the dealer accused among them —
 // takes the accusation with the dealing it is of, and judges by the two
 // statements alone (statement.Dispute): the dealer is wrong, or the

@@ -765,22 +765,35 @@ published work this record names where it uses it.
    custodian that asks with an offer: the re-dealing the offer is made
    in — the policy, the set whose shares are dealt anew and the set they
    are dealt to, where it has the place it takes —, the custodian the
-   offer is for and that custodian's number, and a key it
-   made on its own machine for that custodian's sub-shares, under the
-   signing key the policy names for it and the report of its TEE at a
-   measurement the policy pins for it. A custodian deals to it only by
-   such an offer, and only to that key. It takes an offer as the answer
+   offer is for and that custodian's number, the envelope the key is
+   for — the custodian's sub-share of the generation the question names
+   by its genome key's ID, or, of none, the custodian's opening, which
+   seals nothing —, and a key it made on its own machine for that one
+   envelope, under the signing key the policy names for it and the
+   report of its TEE at a measurement the policy pins for it. A
+   custodian deals a generation to it only by such an offer for that
+   generation, and only to that key. It takes an offer as the answer
    to a question it signed itself — the question is held to its own key,
    and the offer to that question's number —, so that an offer made to
    another custodian, or to no question at all, is none to it. An offer
    made in one re-dealing
    is none in another: not in that of the next machine of the reserve,
    and not in a later one of the same place. The custodians that stay
-   offer each other keys the same way. A member holds one such key for a
-   custodian in a re-dealing, whichever of that custodian's questions it
-   answers, and keeps it until the re-dealing is over for it: a
-   custodian that comes to hold a generation later deals it by the same
-   key. It is over for the member when no share it made there is kept
+   offer each other keys the same way. A member holds one such key for
+   each envelope a custodian asks it for in a re-dealing — the opening,
+   and each generation the custodian deals —, the same each time the
+   custodian asks for that envelope, and none past what one dealer deals
+   by: its opening and 64 generations (`statement.MaxGenerations`); its
+   key destroyed, an envelope has none again. As first built a member
+   held one key for a custodian through a re-dealing, and an accusation,
+   which gives the key up, opened the accuser's sub-share of every
+   generation that custodian dealt it (finding A1-5). The keys of a
+   generation go once that generation can come to the member there no
+   more: its share made there destroyed — past its count, or the
+   generation in force for it by another re-dealing of the set or a
+   later one —, or, of one it made no share of there, the generation in
+   force for it elsewhere; each on its log first. Every key goes once
+   the re-dealing is over for it. It is over for the member when no share it made there is kept
    and nothing it is to keep can come to it there any more: another
    re-dealing of the same set has come to stand for it, which leaves
    this one standing for it never, whether it made a share here or not;
@@ -790,8 +803,11 @@ published work this record names where it uses it.
    re-dealing stands for it, one whose shares the count took may stand
    for it yet, and is over by the count alone. The member then destroys
    every key it offered there, each on its log first
-   (`KEY_SHARES_REDEALT`, act `spent`: joined, where an acceptance of
-   its own there joins that dealer's dealing; over, where none does),
+   (`KEY_SHARES_REDEALT`, act `spent`, naming the dealer and the
+   envelope: joined, where an acceptance of its own there joins the
+   dealing that carries the key's offer — the openings, for the key of
+   an opening; the dealer's dealing of the generation, for the key of a
+   generation —; over, where none does),
    and with the keys go the sub-shares sealed to them in the dealings
    it keeps, from which a share of its own there could be made — one it
    destroyed, or one it never made. A dealing that comes there after it
@@ -802,14 +818,16 @@ published work this record names where it uses it.
    of the old set that stay — k of them at the least — each deal their own
    share to the members of the new set, by two fresh polynomials of the
    new threshold whose values at zero are the two halves of that share,
-   each sub-share in an envelope to the key its recipient offered for it,
-   with commitments to the fresh coefficients, in one signed message that
-   carries those offers as they came (Desmedt and Jajodia 1997, §4). A
+   each sub-share in an envelope to the key its recipient offered for
+   that envelope alone, with commitments to the fresh coefficients, in
+   one signed message that carries with each generation the offers of
+   its keys as they came (Desmedt and Jajodia 1997, §4). A
    custodian that deals opens the re-dealing with such a message that
    deals no generation and names the generations it holds by sharings
-   that re-dealings made, each with that sharing (below), and then deals
-   its generations in as many messages as that takes, each generation in
-   one of them.
+   that re-dealings made, each with that sharing (below), and the offers
+   of the opening's keys; and then deals its generations in as many
+   messages as that takes, each generation in one of them, as soon as
+   the offers of its keys are all there.
    Whoever reads the message holds each envelope to a key its recipient
    signed for, and a message with an offer nobody made shows by itself
    who made it. A custodian deals its share of a generation
@@ -1200,20 +1218,27 @@ published work this record names where it uses it.
 
    *A sub-share that does not check.* A member that is dealt a sub-share
    which does not open, or does not check, accuses the dealer and shows
-   what it was dealt: it names the dealing and gives up, under its
-   signing key and the report of its TEE, the key it
-   offered for that dealer's sub-shares. Whoever reads the dealing — the
-   offer is in it — and the accusation opens the envelope and checks the
+   what it was dealt: it names the dealing and the generation, and
+   gives up, under its signing key and the report of its TEE, the key it
+   offered for that one envelope. Whoever reads the dealing — the offer
+   is in it — and the accusation opens that envelope and checks the
    sub-share as the member did: one that checks names the accuser, and
    one that does not, or an envelope that does not open, names the
    dealer; so does a dealing that shows its dealer wrong by itself. Nothing
    waits for an answer of the party accused. An accusation that gives up
-   another key than that of the accuser's offer shows nothing, and names
-   nobody; nor is anybody named on a sharing that whoever judges does not
-   hold the commitments of. What is shown is the accuser's own
-   sub-share of each generation that dealer dealt it by that key — one of
-   each share that was dealt —, and fewer than k of them say nothing of a
-   share that was dealt. Whoever is shown wrong is named in the record of
+   another key than that of the accuser's offer for that generation
+   shows nothing, and names nobody; nor is anybody named on a sharing
+   that whoever judges does not hold the commitments of. One that names a
+   generation the dealing does not deal names the accuser: it accuses
+   what it was never dealt. What is shown is the accuser's own sub-share
+   of that one generation — one point of the dealer's share of it —,
+   and fewer than k points say nothing of the share that was dealt;
+   nothing of another generation of that dealer is shown. A point more is
+   another member's own sub-share of that generation: where the envelope
+   was right — the dealer's commitments were wrong, or the accuser's own
+   check was — a member that reads the accusation holds two points,
+   which give the dealer's share at a threshold of two (limit "What an
+   accusation shows"). Whoever is shown wrong is named in the record of
    every custodian, nothing of that re-dealing is put in force, and the
    old shares stay (Herzberg et al. 1995, §3.4). A member keeps what it
    finds of a dealing before anything else of it, and until the rest is
@@ -2188,19 +2213,41 @@ Where it does not rest on a standard, said plainly:
 
 ## What it assumes, and its limits
 
-- **A re-dealing's oldest generations, while it lasts.** A member keeps
-  the one key it offered a dealer for as long as the re-dealing lasts
-  for it (decision 8, *Who comes in*), and the dealings sealed to it. So
-  while one share it made there is kept, the share of a generation of
-  that re-dealing which it destroyed as past its count could be made
-  again from the key and the dealing: whoever holds k such members holds
-  that generation as long as the re-dealing lasts — no later than its
-  newest generation is past the count. So too a re-dealing that stands
-  for the member never, while one may: no record tells one that is
-  given up from one under way. A key for each dealing would leave no
-  generation dealt later a key to be dealt by (question 25); dropping
-  the dealings would leave the members that read them from each other
-  without them. Which to take is for the review of the protocol.
+- **A re-dealing's oldest generations, while it lasts — closed by a key
+  for each envelope.** A member keeps the dealings of a re-dealing for as
+  long as the re-dealing lasts for it (decision 8, *Who comes in*). As
+  first built it kept one key a dealer as long, for the generations
+  dealt later by it; so while one share it made there was kept, the
+  share of a generation which it destroyed as past its count could be
+  made again from the key and the dealing, and whoever held k such
+  members held that generation. With a key for each envelope the keys of
+  a generation go with what they were offered for — its share made
+  there destroyed, past the count or by the generation in force
+  elsewhere, or the generation in force for it elsewhere —, each on the
+  log first: the dealings kept make that share again nowhere
+  (`replace.SpendGeneration`). What stays openable while a re-dealing
+  lasts is what the member was dealt there of a generation it holds no
+  share of yet and that may come in force there: what it is to join.
+- **What an accusation shows.** An accusation gives up the key of one
+  envelope (decision 8, *A sub-share that does not check*), and whoever
+  reads it reads the accuser's sub-share of that generation: one point of
+  the dealer's share of it. Where the envelope was right and the
+  accusation came of a fault — the dealer's commitments wrong, the
+  accuser's check wrong —, a member that holds its own sub-share of that
+  generation holds a second point; at a threshold of two the two give
+  the dealer's share, and a custodian that stays holds its own beside
+  it: two shares of the sharing in force. So one custodian compromised
+  and one machine at fault give that one generation's key — in a
+  renewal, where nothing is lost and one compromise is what the
+  threshold bears; in a replacement, inside the time in which both
+  custodians that remain must work correctly already ("One custodian at
+  a time"). As first built, every generation the dealer dealt the
+  accuser. The models show one sub-share given nothing, and leave the
+  second out (`formal/README.md`, part eight). A judgment
+  inside the members' TEEs, with the key given up to them alone, or a
+  proof that the sub-share does not check made without showing it,
+  would show no point; which, if either, is for the review of the
+  protocol (question 29).
 - **One custodian at a time.** With k of n, fewer than k custodians of one
   sharing may be compromised, and a re-dealing needs every custodian of
   the old set that stays, k at the least, and every member of the new
@@ -2728,24 +2775,29 @@ released by two signatures, the restore EXACT — needs nothing else.
 24. The judgment of a dispute (decision 8, *A sub-share that does not
     check*): the dealer is named on an envelope that does not open, or a
     sub-share that does not check, under the key of the accuser's offer
-    in the dealing; the accuser when all it was dealt opens and checks;
-    nobody on another key, or on a sharing whoever judges does not hold.
+    for that generation in the dealing; the accuser when its sub-share of
+    that generation opens and checks, or the dealing deals no such
+    generation; nobody on another key, or on a sharing whoever judges
+    does not hold.
     And that the key decides nothing by being given: under ML-KEM the
     second half of a private key's seed is not in its public half, so a
     member can give up another key that names the same public half — it
     opens what the offered key opens, the half that differs being read
     only when what was encapsulated is not well formed.
-25. That a member holds one key for a dealer through a re-dealing, and
-    not one for each dealing (decision 8, *Who comes in*): a dealer deals
-    generations it comes to hold later by the same key, and a member
-    that had destroyed the key when it joined the first could never be
-    dealt them. An accusation then opens every envelope that dealer
-    sealed to the key — the accuser's own sub-share of every generation,
-    in every dealing: values the dealer made and knows, one of each
-    share dealt. And that an acceptance is of one dealing of each dealer
-    and the generations they all deal (*When the new shares stand*), so
-    that a re-dealing of many generations has a certificate for each
-    such set of dealings.
+25. That a member holds a key for each envelope of a dealer in a
+    re-dealing — its opening, which seals nothing, and each generation it
+    deals, asked for by the generation's key ID —, one for each, the
+    opening and `statement.MaxGenerations` generations at the most, and
+    none again for an envelope whose key it destroyed (decision 8, *Who
+    comes in*; finding A1-5): so that an accusation, which gives a key
+    up, opens one envelope — the accuser's sub-share of one generation —,
+    and the keys of a generation go with its share. As first built a
+    member held one key for a dealer through a re-dealing, and an
+    accusation opened every envelope that dealer sealed to it. And that
+    an acceptance is of one dealing of each dealer and the generations
+    they all deal (*When the new shares stand*), so that a re-dealing of
+    many generations — a dealer deals each as soon as the offers of its
+    keys are there — has a certificate for each such set of dealings.
 26. That a re-dealing is of the set first (decision 8, *More than one
     re-dealing of a set*): every dealer opens it with a message that
     deals no generation, it stands for a member on the acceptances of
@@ -2802,6 +2854,18 @@ released by two signatures, the restore EXACT — needs nothing else.
     attacker's), the package tests of the list and of the hearing, each
     rule with a break that a test catches, and the hosts replacing a
     custodian the operator removed while it answers.
+29. What an accusation shows (decision 8, *A sub-share that does not
+    check*; the limit "What an accusation shows"): the accuser's
+    sub-share of one generation, a point of the dealer's share of it.
+    Where the envelope was right and the accusation came of a fault, a
+    member that holds its own point of that dealing holds, at a
+    threshold of two, the dealer's share, and as a custodian that stays
+    its own beside it. Whether that stays as it is, the damage one
+    generation and the path one custodian compromised with one machine
+    at fault; or the accusation is judged inside the members' TEEs, the
+    key given up sealed to them alone; or the accuser proves that its
+    sub-share does not check without showing it — of which ML-KEM's
+    decapsulation gives no ready form.
 
 ## References
 

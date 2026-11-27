@@ -41,9 +41,8 @@ import (
 // re-dealing stands (stand.go), whether the set holds a share yet or not.
 //
 // An acceptance binds nobody, and nothing is destroyed for it: the share of
-// the sharing replaced stays where it is, and so does the key this machine
-// offered each dealer, by which a later dealing of that dealer may still
-// be dealt.
+// the sharing replaced stays where it is, and so do the keys this machine
+// offered each dealer — one for each generation, and one for its opening.
 
 // ErrStopped says that a fault is on this machine's record of the
 // re-dealing — a dealing it did not take, or an accusation — and that it
@@ -344,14 +343,23 @@ func (m Member) accept(j joint) error {
 		return err
 	}
 	id := m.Redealing.ID()
-	keys := make([]*escrow.PrivateKey, len(j.dealings))
+	// The keys this machine offered each dealer of the joint, for each of
+	// its generations — or, of a joint of openings, which deals none, the
+	// key of each opening —, every one held before anything is joined.
+	type offeredAt struct {
+		dealing int
+		keyID   string
+	}
+	keys := map[offeredAt]*escrow.PrivateKey{}
 	defer func() {
 		for _, key := range keys {
-			if key != nil {
-				key.Clear()
-			}
+			key.Clear()
 		}
 	}()
+	keyIDs := j.keyIDs
+	if len(keyIDs) == 0 {
+		keyIDs = []string{""}
+	}
 	own := make([]map[string]keyshare.SubShare, len(j.dealings))
 	for i, t := range j.dealings {
 		var err error
@@ -361,9 +369,13 @@ func (m Member) accept(j joint) error {
 			}
 			continue
 		}
-		_, offered, _ := t.d.Offer(m.Place)
-		if keys[i], err = m.Kept.Offered(t.d.Place, escrow.KeyTag(offered)); err != nil {
-			return err
+		for _, keyID := range keyIDs {
+			_, offered, _ := t.d.Offer(m.Place, keyID)
+			key, err := m.Kept.Offered(t.d.Place, keyID, escrow.KeyTag(offered))
+			if err != nil {
+				return err
+			}
+			keys[offeredAt{i, keyID}] = key
 		}
 	}
 	generations := make([]statement.AcceptedGeneration, 0, len(j.keyIDs))
@@ -396,7 +408,7 @@ func (m Member) accept(j joint) error {
 				if env.Member != m.Place {
 					continue
 				}
-				ss, err := env.Open(keys[i], where)
+				ss, err := env.Open(keys[offeredAt{i, keyID}], where)
 				if err != nil {
 					return fmt.Errorf("replace: a sub-share this machine took: %w", err)
 				}

@@ -15,7 +15,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/kept"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
 )
@@ -140,7 +139,7 @@ func TestContents_AnAccusationIsFetchedWithItsDealing(t *testing.T) {
 	p := x.parties()
 	dealings := map[string][]byte{}
 	for _, dealer := range []uint32{2, 3} {
-		p[dealer].spoil = func(gens []statement.GenerationDealing, _ map[uint32]escrow.PublicKey) {
+		p[dealer].spoil = func(gens []statement.GenerationDealing) {
 			gens[0].SubShares[0].Ciphertext[0] ^= 1
 		}
 		raw := p[dealer].deal(p, 0, 1)
