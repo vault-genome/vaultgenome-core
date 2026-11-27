@@ -5,14 +5,19 @@ package escrow
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"math"
+	"strings"
+	"sync"
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/safejson"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 )
@@ -268,7 +273,103 @@ func (d Shares) Open(key *PrivateKey) (keyshare.Share, error) {
 }
 
 // Marshal encodes the document.
-func (d Shares) Marshal() ([]byte, error) { return json.MarshalIndent(d, "", "  ") }
+func (d Shares) Marshal() ([]byte, error) {
+	raw, err := d.compact()
+	if err != nil {
+		return nil, err
+	}
+	if limit := MaxSharesBytes(len(d.Shares)) - 1; len(raw) > limit {
+		return nil, fmt.Errorf("escrow: the shares of %s are %d bytes; a document of %d shares is at most %d", d.KeyID, len(raw), len(d.Shares), limit)
+	}
+	return raw, nil
+}
+
+// compact is the document as Marshal writes it: compact, and with nothing
+// escaped that JSON lets stand, so that a word is in it as it came and no
+// longer. Indented, the words would be indented too, and a shares file
+// would be as long as their structure makes it; and json.Marshal writes
+// each <, > and & of a word in six bytes. Either way what a shares file
+// can be would turn on more than the bounds the policy is held to.
+func (d Shares) compact() ([]byte, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(d); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
+}
+
+// MaxSharesBytes is the most bytes a shares document of n shares is, as
+// Marshal writes it and with the newline the sentinel ends its file with
+// (finding A1-7): every field at the most it can be under the bounds the
+// operator's policy is held to — n shares, at most keyshare.MaxShares, and
+// as many commitments; the longest key ID a genome key has; each share's
+// envelope under the longest encapsulation of every suite there is,
+// read-only ones too, for an older file is read as well; the longest suite
+// name, and an index of three digits; each word at MaxWordBytes. The
+// writer writes no longer a file (Marshal), and every reader and route of
+// a shares file takes one as long.
+func MaxSharesBytes(n int) int {
+	n = max(1, min(n, keyshare.MaxShares))
+	return bounds.headOf(n) + n*bounds.entryOf() + (n - 1) + 1
+}
+
+// sharesBounds keeps what MaxSharesBytes is made of: the longest entry of
+// a share, measured once, and the longest head of a document of n shares —
+// the document but its shares — for each n asked.
+type sharesBounds struct {
+	once  sync.Once
+	entry int
+	mu    sync.Mutex
+	head  map[int]int
+}
+
+var bounds = &sharesBounds{head: map[int]int{}}
+
+// entryOf is the length of the longest entry of a share in a document.
+func (b *sharesBounds) entryOf() int {
+	b.once.Do(func() {
+		longest, encap := "", 0
+		for _, s := range kms.AllSuites() {
+			if len(s) > len(longest) {
+				longest = string(s)
+			}
+			encap = max(encap, s.EncapsulationSize())
+		}
+		word := bytes.Repeat([]byte{'a'}, MaxWordBytes)
+		word[0], word[len(word)-1] = '"', '"'
+		entry, err := json.Marshal(SealedShare{Index: keyshare.MaxShares, Custodian: strings.Repeat("f", 2*keyTagBytes), Suite: longest,
+			Ciphertext: make([]byte, encap+crypto.GCMNonceSize+keyshare.ShareSize+crypto.GCMTagSize), Word: word})
+		if err != nil {
+			panic(fmt.Sprintf("escrow: the longest entry of a share does not encode: %v", err))
+		}
+		b.entry = len(entry)
+	})
+	return b.entry
+}
+
+// headOf is the length of the longest document of n shares with its
+// shares left out: the longest genome key ID, a threshold of n, and n
+// commitments.
+func (b *sharesBounds) headOf(n int) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if head, ok := b.head[n]; ok {
+		return head
+	}
+	cm := make(keyshare.Commitments, n)
+	for i := range cm {
+		cm[i] = make([]byte, keyshare.PointSize)
+	}
+	head, err := Shares{Schema: SharesSchema, KeyID: fmt.Sprintf("genome-%012x-g%d-%012x", 0, uint64(math.MaxUint64), 0), Scheme: keyshare.Scheme,
+		Threshold: n, Sharing: strings.Repeat("f", 2*sha256.Size), Commitments: cm, Shares: []SealedShare{}}.compact()
+	if err != nil {
+		panic(fmt.Sprintf("escrow: the longest head of a shares document does not encode: %v", err))
+	}
+	b.head[n] = len(head)
+	return len(head)
+}
 
 // ParseShares decodes a shares document, refusing unknown fields and a
 // document that does not hold to its form.

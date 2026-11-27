@@ -2824,6 +2824,26 @@ given release can still open.
 
 ### Fixed
 
+- **A shares file is read as long as a writer can make it**
+  (`internal/genome/escrow`, `internal/genome/sentinel`,
+  `internal/vault/kms`, `internal/vault/failover`; ADR 0042, decision 4).
+  A policy may name 255 custodians, each word beside a share 64 KiB; the
+  sentinel wrote a shares file with no bound, every reader read one of at
+  most 1 MiB, and a custodian took one from the standby within the 4 MiB
+  of any answer: with sixteen custodians whose words are at the bound,
+  or about a hundred with words of the usual size, nobody could read the
+  generation its writer wrote. And the file was indented, which indented
+  the words too, and wrote each `<`, `>` and `&` of a word in six bytes:
+  how long it was turned on more than its bounds. Now the document is
+  written compact, with each word as it came, and
+  `escrow.MaxSharesBytes(n)` is the most a document of n shares can be,
+  each field at the most the policy's bounds let it be; the writer
+  writes nothing longer, and the outbox's readers, the routes that give
+  its files and the transport that takes them from the standby hold a
+  shares file to it — to the record's custodians where the record is at
+  hand. A record is held to 1 MiB, as before. Finding A1-7 of the
+  pre-release reading.
+
 - **A key a destination assembled from custodians' shares goes when the
   decisions it was released under are closed** (`internal/bootstrap/
   crosscloud`; ADR 0042, decision 5). A restore that failed left the key

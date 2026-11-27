@@ -606,11 +606,11 @@ type strewn struct {
 	left atomic.Int64 // how many more times the file comes spoiled
 }
 
-func (f *strewn) FetchOutboxFile(ctx context.Context, endpoint, name string) ([]byte, error) {
+func (f *strewn) FetchOutboxFile(ctx context.Context, endpoint, name string, limit int64) ([]byte, error) {
 	if name == f.file && f.left.Add(-1) >= 0 {
 		return []byte(`{"schema":"vault-genome/seal-record/v2","generation":1}`), nil
 	}
-	return f.StandbyReader.FetchOutboxFile(ctx, endpoint, name)
+	return f.StandbyReader.FetchOutboxFile(ctx, endpoint, name, limit)
 }
 
 // silentMaker verifies as the verifier it wraps does, and for the first

@@ -60,8 +60,10 @@ type StandbyReader interface {
 	// whose answer is.
 	FetchAssembling(ctx context.Context, endpoint string) (kms.Assembling, error)
 	// FetchOutboxFile returns one of the sentinel's records or shares
-	// files the standby holds, as it stands there.
-	FetchOutboxFile(ctx context.Context, endpoint, name string) ([]byte, error)
+	// files the standby holds, as it stands there, read within limit: the
+	// most such a file can be (sentinel.MaxPublicFileBytes, and for a
+	// shares file whose record is at hand sentinel.MaxSharesFileBytes).
+	FetchOutboxFile(ctx context.Context, endpoint, name string, limit int64) ([]byte, error)
 	// FetchOutboxWord returns a word of the sentinel's that the standby
 	// named in a handshake under its chip's quote: the file of that name
 	// and that digest, or an error — what came was not that file, or
@@ -1458,7 +1460,7 @@ func (e *Executor) catchUp(ctx context.Context, generation uint64) (chain []sent
 	// so that the copy is one chain at every moment.
 	for len(chain) > 0 && generation < chain[0].Generation {
 		g := chain[0].Generation - 1
-		raw, err := e.cfg.Standby.FetchOutboxFile(ctx, p.Standby.Endpoint, sentinel.RecordName(g))
+		raw, err := e.cfg.Standby.FetchOutboxFile(ctx, p.Standby.Endpoint, sentinel.RecordName(g), sentinel.MaxPublicFileBytes(sentinel.RecordName(g)))
 		if err != nil {
 			return nil, false, fmt.Errorf("this custodian's copy of the outbox begins after generation %d, and the standby gave no record of generation %d: %w", generation, g, err)
 		}
@@ -1493,7 +1495,7 @@ func (e *Executor) catchUp(ctx context.Context, generation uint64) (chain []sent
 		}
 	}
 	for g := next; g <= generation; g++ {
-		raw, err := e.cfg.Standby.FetchOutboxFile(ctx, p.Standby.Endpoint, sentinel.RecordName(g))
+		raw, err := e.cfg.Standby.FetchOutboxFile(ctx, p.Standby.Endpoint, sentinel.RecordName(g), sentinel.MaxPublicFileBytes(sentinel.RecordName(g)))
 		if err != nil {
 			return nil, false, fmt.Errorf("this custodian's copy of the outbox ends before generation %d, and the standby gave no record of generation %d: %w", generation, g, err)
 		}
@@ -1532,7 +1534,7 @@ func (e *Executor) catchUp(ctx context.Context, generation uint64) (chain []sent
 	if haveErr == nil && sharesOf(have) {
 		return chain, inCopy, nil
 	}
-	raw, err := e.cfg.Standby.FetchOutboxFile(ctx, p.Standby.Endpoint, sentinel.SharesName(generation))
+	raw, err := e.cfg.Standby.FetchOutboxFile(ctx, p.Standby.Endpoint, sentinel.SharesName(generation), sentinel.MaxSharesFileBytes(rec.Custody))
 	if err == nil {
 		_, err = sentinel.CheckSharesBytes(rec, raw)
 	}

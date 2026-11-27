@@ -140,8 +140,11 @@ func (k *PrivateKey) Clear() {
 // bytes — for an X25519 key, the tag earlier releases gave it.
 func KeyTag(pub PublicKey) string {
 	sum := sha256.Sum256(pub.raw)
-	return hex.EncodeToString(sum[:8])
+	return hex.EncodeToString(sum[:keyTagBytes])
 }
+
+// keyTagBytes is how much of a key's digest its tag is.
+const keyTagBytes = 8
 
 // PublicPEM encodes a public key for a file sealers and operators pass
 // around: PKIX "PUBLIC KEY" for X25519 and P-384, which every tool

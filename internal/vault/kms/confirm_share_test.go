@@ -512,10 +512,10 @@ func TestHTTPTransport_ReadsTheStandby(t *testing.T) {
 	_, err = tr.FetchAssembling(ctx, srv.URL)
 	require.ErrorContains(t, err, "does not decode")
 
-	raw, err := tr.FetchOutboxFile(ctx, srv.URL, "gen-000001.seal.json")
+	raw, err := tr.FetchOutboxFile(ctx, srv.URL, "gen-000001.seal.json", 1<<20)
 	require.NoError(t, err)
 	require.Equal(t, "the record, as it stands", string(raw))
-	_, err = tr.FetchOutboxFile(ctx, srv.URL, "gen-000009.seal.json")
+	_, err = tr.FetchOutboxFile(ctx, srv.URL, "gen-000009.seal.json", 1<<20)
 	require.True(t, shared_errors.Is(err, shared_errors.CategoryOperational), "a record the standby does not hold: %v", err)
 
 	// A word of the sentinel's the standby named in a handshake is asked
@@ -548,7 +548,7 @@ func TestHTTPTransport_ReadsTheStandby(t *testing.T) {
 	require.True(t, shared_errors.Is(err, shared_errors.CategoryAuthority))
 	_, err = stranger.FetchAssembling(ctx, srv.URL)
 	require.True(t, shared_errors.Is(err, shared_errors.CategoryAuthority))
-	_, err = stranger.FetchOutboxFile(ctx, srv.URL, "gen-000001.seal.json")
+	_, err = stranger.FetchOutboxFile(ctx, srv.URL, "gen-000001.seal.json", 1<<20)
 	require.True(t, shared_errors.Is(err, shared_errors.CategoryAuthority))
 	_, err = stranger.FetchOutboxWord(ctx, srv.URL, named)
 	require.True(t, shared_errors.Is(err, shared_errors.CategoryAuthority))

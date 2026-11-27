@@ -14,14 +14,38 @@ import (
 	"regexp"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 )
 
-// maxRecordBytes bounds what the reader accepts as one record file.
+// maxRecordBytes bounds what the reader accepts as one record file: a seal
+// record, the heartbeat, the compromise report.
 const maxRecordBytes = 1 << 20
+
+// MaxPublicFileBytes bounds one of the outbox's records or shares files by
+// what it is (finding A1-7): a shares file by the most a shares document
+// can be under the bounds the operator's policy is held to — of as many
+// custodians as a policy may name (escrow.MaxSharesBytes,
+// keyshare.MaxShares) —, any other file by what a record may be. A reader
+// that holds the record of a shares file holds it to that record's
+// custodians (MaxSharesFileBytes).
+func MaxPublicFileBytes(name string) int64 {
+	if strings.HasSuffix(name, ".genome.shares") {
+		return int64(escrow.MaxSharesBytes(keyshare.MaxShares))
+	}
+	return maxRecordBytes
+}
+
+// MaxSharesFileBytes is the most the shares file a record names can be: a
+// document of as many shares as the record names custodians, under the
+// bounds of escrow.MaxSharesBytes.
+func MaxSharesFileBytes(c *Custody) int64 {
+	return int64(escrow.MaxSharesBytes(len(c.Custodians)))
+}
 
 // Rejected is an outbox record the reader set aside, and why.
 type Rejected struct {
@@ -179,7 +203,7 @@ func CheckShares(dir string, rec SealRecord) (escrow.Shares, error) {
 	if c == nil {
 		return escrow.Shares{}, fmt.Errorf("sentinel: generation %d's key is escrowed to one authority, not held in shares", rec.Generation)
 	}
-	raw, err := readBounded(filepath.Join(dir, c.Shares), maxRecordBytes)
+	raw, err := readBounded(filepath.Join(dir, c.Shares), MaxSharesFileBytes(c))
 	if err != nil {
 		return escrow.Shares{}, err
 	}
@@ -256,8 +280,8 @@ func AdoptPublicFile(dir, name string, raw []byte) error {
 	if !IsPublicFile(name) {
 		return fmt.Errorf("sentinel: %q is not a record or a shares file of an outbox", name)
 	}
-	if len(raw) == 0 || len(raw) > maxRecordBytes {
-		return fmt.Errorf("sentinel: %s is %d bytes; a record is 1 to %d", name, len(raw), maxRecordBytes)
+	if limit := MaxPublicFileBytes(name); len(raw) == 0 || int64(len(raw)) > limit {
+		return fmt.Errorf("sentinel: %s is %d bytes; such a file is 1 to %d", name, len(raw), limit)
 	}
 	have, err := readRecord(dir, name)
 	switch {
@@ -279,8 +303,8 @@ func ReplacePublicFile(dir, name string, raw []byte) error {
 	if !IsPublicFile(name) {
 		return fmt.Errorf("sentinel: %q is not a record or a shares file of an outbox", name)
 	}
-	if len(raw) == 0 || len(raw) > maxRecordBytes {
-		return fmt.Errorf("sentinel: %s is %d bytes; a record is 1 to %d", name, len(raw), maxRecordBytes)
+	if limit := MaxPublicFileBytes(name); len(raw) == 0 || int64(len(raw)) > limit {
+		return fmt.Errorf("sentinel: %s is %d bytes; such a file is 1 to %d", name, len(raw), limit)
 	}
 	return writeAtomic(dir, name, raw, false)
 }
@@ -345,7 +369,7 @@ func ReadCompromise(dir string, pub crypto.SuitePublicKey) (Compromise, []byte, 
 }
 
 func readRecord(dir, name string) ([]byte, error) {
-	raw, err := readBounded(filepath.Join(dir, name), maxRecordBytes)
+	raw, err := readBounded(filepath.Join(dir, name), MaxPublicFileBytes(name))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, ErrAbsent
 	}

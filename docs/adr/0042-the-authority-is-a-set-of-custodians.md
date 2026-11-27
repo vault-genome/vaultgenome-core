@@ -105,7 +105,13 @@ published work this record names where it uses it.
    each custodian, its index and its share encapsulated to a key of that
    custodian's under that key's suite (ADR 0029, ADR 0030), bound to the
    key ID, the digest of the commitments, the index, the threshold and
-   the number of shares.
+   the number of shares. The document is written compact, each word
+   beside a share as it came, and is at most what the bounds the policy is
+   held to make it — as many shares as custodians, each envelope under the
+   longest encapsulation of a suite, each word at its own bound
+   (`escrow.MaxSharesBytes`): the writer writes no longer a file, and
+   every reader and route of a shares file takes one as long (finding
+   A1-7).
 
    A custodian that receives its envelope opens it, checks the share
    against the seal record, records `KEY_SHARE_HELD`, and answers the

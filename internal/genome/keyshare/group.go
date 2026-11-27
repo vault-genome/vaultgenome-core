@@ -19,9 +19,9 @@ import (
 // is multiplied in constant time; coordinates come back as big integers.
 var curve = elliptic.P384()
 
-// pointSize is the length of a point's compressed encoding (SEC 1,
+// PointSize is the length of a point's compressed encoding (SEC 1,
 // Version 2.0, §2.3.3).
-const pointSize = 49
+const PointSize = 49
 
 // point is a point of the group in affine coordinates; (0, 0) stands for
 // the point at infinity, as in crypto/elliptic.
@@ -64,7 +64,7 @@ func (p point) encode() ([]byte, error) {
 // read: the standard library's decoder refuses a coordinate that is not
 // reduced, and the point at infinity has none.
 func parsePoint(b []byte) (point, error) {
-	if len(b) != pointSize {
+	if len(b) != PointSize {
 		return point{}, errors.New("keyshare: a commitment is a compressed point of P-384, 49 bytes")
 	}
 	x, y := elliptic.UnmarshalCompressed(curve, b)

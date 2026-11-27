@@ -83,7 +83,9 @@ type HTTPTransportConfig struct {
 // maxResponseBytes is the most of an answer the transport reads: the
 // ceiling the destination puts on what it is sent (4 MiB), and more than
 // any answer it gives — a receipt naming every refusal it may carries less
-// than one. An answer past it is no answer.
+// than one. An answer past it is no answer. A file of the outbox is read
+// within the bound its caller gives (FetchOutboxFile): a shares file may be
+// longer.
 const maxResponseBytes = 4 << 20
 
 // NewHTTPTransport constructs a ready-to-use HTTPTransport. It uses a copy
@@ -197,7 +199,7 @@ func (t *HTTPTransport) SendKeyReleaseRefusal(ctx context.Context, endpoint stri
 // not end on an answer nobody signed.
 func (t *HTTPTransport) FetchRestoreReceipt(ctx context.Context, endpoint string, kid ids.KeyID) (receipt.Signed, error) {
 	u := joinEndpoint(endpoint, "/v1/genome/receipt") + "?key_id=" + url.QueryEscape(string(kid))
-	status, body, err := t.exchange(ctx, http.MethodGet, u, nil)
+	status, body, err := t.exchange(ctx, http.MethodGet, u, nil, maxResponseBytes)
 	if err != nil {
 		return receipt.Signed{}, err
 	}
@@ -244,10 +246,13 @@ func (e *RestoreFailed) Error() string { return e.Said.Error() }
 // that the destination holds in its copy of the primary's outbox: GET
 // <endpoint>/v1/genome/outbox?name=<name> (ADR 0042, decision 6). The
 // bytes come as they stand there, unverified: they authenticate
-// themselves, and the caller holds them to that. A destination that holds
-// no such file answers 404, returned as an Operational error.
-func (t *HTTPTransport) FetchOutboxFile(ctx context.Context, endpoint, name string) ([]byte, error) {
-	return t.do(ctx, http.MethodGet, joinEndpoint(endpoint, "/v1/genome/outbox")+"?name="+url.QueryEscape(name), nil)
+// themselves, and the caller holds them to that. They are read within
+// limit, the most such a file can be — the caller knows what it asks for:
+// a record, or a shares file of as many shares as its record names
+// custodians (finding A1-7); an answer past it is no answer. A destination
+// that holds no such file answers 404, returned as an Operational error.
+func (t *HTTPTransport) FetchOutboxFile(ctx context.Context, endpoint, name string, limit int64) ([]byte, error) {
+	return t.doWithin(ctx, http.MethodGet, joinEndpoint(endpoint, "/v1/genome/outbox")+"?name="+url.QueryEscape(name), nil, limit)
 }
 
 // FetchOutboxWord fetches a word of the sentinel's that the destination
@@ -368,7 +373,12 @@ func (t *HTTPTransport) postJSON(ctx context.Context, url string, body []byte) (
 }
 
 func (t *HTTPTransport) do(ctx context.Context, method, url string, body []byte) ([]byte, error) {
-	status, respBody, err := t.exchange(ctx, method, url, body)
+	return t.doWithin(ctx, method, url, body, maxResponseBytes)
+}
+
+// doWithin is do with an answer read within limit bytes.
+func (t *HTTPTransport) doWithin(ctx context.Context, method, url string, body []byte, limit int64) ([]byte, error) {
+	status, respBody, err := t.exchange(ctx, method, url, body, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -379,9 +389,9 @@ func (t *HTTPTransport) do(ctx context.Context, method, url string, body []byte)
 }
 
 // exchange is one request and its answer: the status and the body, read
-// within maxResponseBytes. An error is the request's own — it could not be
+// within limit bytes. An error is the request's own — it could not be
 // made, or no answer came —, never what the destination answered.
-func (t *HTTPTransport) exchange(ctx context.Context, method, url string, body []byte) (int, []byte, error) {
+func (t *HTTPTransport) exchange(ctx context.Context, method, url string, body []byte, limit int64) (int, []byte, error) {
 	if t.timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, t.timeout)
@@ -417,7 +427,7 @@ func (t *HTTPTransport) exchange(ctx context.Context, method, url string, body [
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
 		return 0, nil, shared_errors.Operational(
 			shared_errors.CodeResourceExhausted,
@@ -425,10 +435,10 @@ func (t *HTTPTransport) exchange(ctx context.Context, method, url string, body [
 			err,
 		)
 	}
-	if len(respBody) > maxResponseBytes {
+	if int64(len(respBody)) > limit {
 		return 0, nil, shared_errors.Operational(
 			shared_errors.CodeResourceExhausted,
-			fmt.Sprintf("kms.HTTPTransport: %s %s answered more than %d bytes: no answer is that long", method, url, maxResponseBytes),
+			fmt.Sprintf("kms.HTTPTransport: %s %s answered more than %d bytes: no answer is that long", method, url, limit),
 			nil,
 		)
 	}

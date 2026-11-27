@@ -207,11 +207,11 @@ func TestCommitments_Refusals(t *testing.T) {
 	}
 	require.ErrorContains(t, tooMany.Validate(), "256 commitments")
 
-	short := Commitments{cm[0], cm[1][:pointSize-1]}
+	short := Commitments{cm[0], cm[1][:PointSize-1]}
 	require.ErrorContains(t, short.Check(shares[0]), "49 bytes")
 
 	off := append([]byte{}, cm[1]...)
-	off[pointSize-1] ^= 1
+	off[PointSize-1] ^= 1
 	offCurve := Commitments{cm[0], off}
 	err = offCurve.Check(shares[0])
 	if err == nil || errors.As(err, new(*BadShareError)) {
@@ -222,10 +222,10 @@ func TestCommitments_Refusals(t *testing.T) {
 		require.ErrorContains(t, err, "commitment 1")
 	}
 
-	uncompressed := append([]byte{4}, make([]byte, pointSize-1)...)
+	uncompressed := append([]byte{4}, make([]byte, PointSize-1)...)
 	require.ErrorContains(t, Commitments{cm[0], uncompressed}.Check(shares[0]), "not a point of P-384")
 	require.ErrorContains(t, Commitments{cm[0], uncompressed}.Validate(), "commitment 1")
-	infinity := make([]byte, pointSize)
+	infinity := make([]byte, PointSize)
 	require.ErrorContains(t, Commitments{cm[0], infinity}.Check(shares[0]), "not a point of P-384")
 	require.ErrorContains(t, Commitments{infinity, cm[1]}.Validate(), "commitment 0")
 	require.ErrorContains(t, short.Validate(), "49 bytes")
@@ -334,6 +334,6 @@ func TestDeal_RefusesACommitmentAtInfinity(t *testing.T) {
 // package loads: bytes that are not hex or not a point stop it.
 func TestConstants_AreCheckedAtLoad(t *testing.T) {
 	require.Panics(t, func() { mustHex("zz") })
-	require.Panics(t, func() { mustPoint(make([]byte, pointSize)) })
+	require.Panics(t, func() { mustPoint(make([]byte, PointSize)) })
 	require.Panics(t, func() { mustPoint([]byte{2, 1}) })
 }

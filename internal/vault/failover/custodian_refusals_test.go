@@ -39,7 +39,7 @@ func (f *fakeStandby) FetchAssembling(context.Context, string) (kms.Assembling, 
 	return kms.Assembling{KeyID: f.assembling}, nil
 }
 
-func (f *fakeStandby) FetchOutboxFile(_ context.Context, _, name string) ([]byte, error) {
+func (f *fakeStandby) FetchOutboxFile(_ context.Context, _, name string, _ int64) ([]byte, error) {
 	if raw, ok := f.files[name]; ok {
 		return raw, nil
 	}

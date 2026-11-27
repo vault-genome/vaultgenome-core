@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
 )
 
 // A custodian decides on the records and its share, without the bundle:
@@ -157,11 +158,17 @@ func TestCheckSharesBytes(t *testing.T) {
 	if _, err := CheckSharesBytes(chain[1], []byte("{")); !errors.Is(err, ErrOtherShares) {
 		t.Fatalf("bytes that are no shares: %v", err)
 	}
-	// The file as the sentinel wrote it, and no byte more or less.
+	// The file as the sentinel wrote it, and no byte more or less: not the
+	// same document written out otherwise, indented.
+	var otherwise bytes.Buffer
+	must(t, json.Indent(&otherwise, raw1, "", "  "))
+	if bytes.Equal(otherwise.Bytes(), raw1) {
+		t.Fatal("the shares file indented is the file as it was written")
+	}
 	for name, other := range map[string][]byte{
 		"a byte more":           append(bytes.Clone(raw1), '\n'),
 		"a byte less":           raw1[:len(raw1)-1],
-		"written out otherwise": bytes.ReplaceAll(raw1, []byte(`": `), []byte(`":`)),
+		"written out otherwise": otherwise.Bytes(),
 	} {
 		if _, err := CheckSharesBytes(chain[1], other); !errors.Is(err, ErrOtherShares) {
 			t.Fatalf("the shares with %s: %v", name, err)
@@ -264,5 +271,33 @@ func TestCheckSharesBytes_AnEnvelopeTheSentinelDidNotMake(t *testing.T) {
 	}
 	if _, err := CheckSharesBytes(chain[0], raw); err != nil {
 		t.Fatalf("the file as the sentinel wrote it: %v", err)
+	}
+}
+
+// A shares file is held to what a shares document can be, not to what a
+// record can be (finding A1-7): one over a record's bound is taken into a
+// copy and read from it, one over its own bound is not; a record over a
+// record's bound is not either.
+func TestPublicFiles_AreHeldToTheBoundOfWhatTheyAre(t *testing.T) {
+	dir := t.TempDir()
+	long := bytes.Repeat([]byte{'s'}, maxRecordBytes+1)
+	must(t, AdoptPublicFile(dir, SharesName(1), long))
+	got, err := ReadPublicFile(dir, SharesName(1))
+	must(t, err)
+	if !bytes.Equal(got, long) {
+		t.Fatal("the shares file read is not the one taken")
+	}
+	if err := AdoptPublicFile(dir, RecordName(1), long); err == nil || !strings.Contains(err.Error(), "such a file is 1 to") {
+		t.Fatalf("a record over a record's bound: %v", err)
+	}
+	over := make([]byte, MaxPublicFileBytes(SharesName(2))+1)
+	if err := AdoptPublicFile(dir, SharesName(2), over); err == nil || !strings.Contains(err.Error(), "such a file is 1 to") {
+		t.Fatalf("a shares file over its bound: %v", err)
+	}
+	if err := ReplacePublicFile(dir, SharesName(2), over); err == nil {
+		t.Fatal("a shares file over its bound put in place")
+	}
+	if MaxPublicFileBytes(SharesName(1)) != int64(escrow.MaxSharesBytes(keyshare.MaxShares)) || MaxPublicFileBytes(RecordName(1)) != maxRecordBytes {
+		t.Fatal("the bounds of the outbox's files are not what they are")
 	}
 }

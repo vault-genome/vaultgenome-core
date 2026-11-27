@@ -285,8 +285,8 @@ func TestRedeal_WhatIsRefused(t *testing.T) {
 		"dealings of two thresholds":          {d2, d3of3},
 		"a dealing with no commitment":        {d2, {Dealer: 3}},
 		"a dealer with the index zero":        {d2, {Dealer: 0, Fresh: d3.Fresh}},
-		"a commitment that is not a point":    {d2, {Dealer: 3, Fresh: [][]byte{make([]byte, pointSize)}}},
-		"a commitment of the wrong length":    {d2, {Dealer: 3, Fresh: [][]byte{d3.Fresh[0][:pointSize-1]}}},
+		"a commitment that is not a point":    {d2, {Dealer: 3, Fresh: [][]byte{make([]byte, PointSize)}}},
+		"a commitment of the wrong length":    {d2, {Dealer: 3, Fresh: [][]byte{d3.Fresh[0][:PointSize-1]}}},
 		"a dealer with an index above bounds": {d2, {Dealer: MaxShares + 1, Fresh: d3.Fresh}},
 	} {
 		_, err = Redealt(old, ds)
