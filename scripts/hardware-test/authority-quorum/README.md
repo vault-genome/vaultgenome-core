@@ -707,7 +707,13 @@ needs Go and Python 3. It says nothing about real chips, sealed keys,
 the model or real timings: a generation there is a small tree in a
 genome's shape, the gate's door answers each fixture with the reference
 the tree holds, and the training that goes on is a file written a moment
-later. Nor does it run `run.sh` itself: what that does on the clouds —
+later. A machine that is lost there goes as a server goes once its
+power does: its addresses take a question and answer nothing, and each
+question to it costs its whole wait (`lib.sh`, `gone_here`) — not the
+refusal a process that dies leaves, which answers at once. On
+2026-11-27 `replace-alone` passed here while on servers it stopped: a
+custodian whose decisions followed one another cut its rounds short
+while they waited for answers that did not come. Nor does it run `run.sh` itself: what that does on the clouds —
 it boots each machine, records where it stood, sees it dead and deletes
 it — a run on servers alone shows, and `shellcheck` holds its form. On
 2026-11-27 the first run of `replace` on servers found a call of

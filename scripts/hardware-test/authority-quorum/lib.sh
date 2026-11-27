@@ -631,8 +631,43 @@ lost() {
   else
     # shellcheck disable=SC2046  # the process IDs are split into words on purpose
     kill -9 $(jobs -p) 2>/dev/null || true
+    gone_here
     exit 0
   fi
+}
+
+# gone_here: on a workstation, a machine that is lost goes as a server
+# does once its power goes: its addresses take a question and answer
+# nothing, and each question to it costs its whole wait. A process that
+# dies leaves a refusal there instead, which answers at once; a dry run
+# that lost its machines so showed nothing of a custodian whose rounds wait
+# for answers that do not come (step 13 of ADR 0042, on servers). Its
+# ports (VG_PORTS) are held so, by a listener of the machine's own process
+# group, until the run ends it with the group.
+gone_here() {
+  [ -n "${VG_PORTS:-}" ] || return 0
+  # shellcheck disable=SC2086  # the ports are split into words on purpose
+  python3 -c 'import socket, sys, threading, time
+def hold(port):
+    s = socket.socket()
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    for _ in range(200):
+        try:
+            s.bind(("127.0.0.1", port))
+            break
+        except OSError:
+            time.sleep(0.05)
+    else:
+        return
+    s.listen(64)
+    held = []
+    while True:
+        conn, _ = s.accept()
+        held.append(conn)
+for p in sys.argv[1:]:
+    threading.Thread(target=hold, args=(int(p),), daemon=True).start()
+while True:
+    time.sleep(3600)' $VG_PORTS < /dev/null > /dev/null 2>&1 &
 }
 
 # audit_out <audit db> <audit public key PEM> <audit kid>: the machine's
