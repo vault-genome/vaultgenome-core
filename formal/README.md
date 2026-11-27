@@ -1039,7 +1039,13 @@ that dealer's fault on the record. That of several re-dealings of a set at most 
 stand, and that no key is lost on the way — the machine that was to come in never answers and
 the next of the reserve is taken; a renewal is under way when a custodian is lost — is the rule
 of putting in force (decision 8, *More than one re-dealing of a set*). It is not modelled
-here: `internal/vault/redeal` holds it and walks every order of acts.
+here: `internal/vault/redeal` holds it and walks every order of acts — fourteen scenarios,
+among them two replacements that name different custodians lost, a machine of the reserve
+into two places, and four custodians with two places, under the rule of one side (decision 8,
+*Of re-dealings that replace different machines*); the walk holds that no two re-dealings can
+each be shown to stand, and reaches the limit of the rules — no replacement stands where the
+custodians that stay chose two sides; nothing is destroyed — and finds it to be all there is
+past what can finish.
 
 One generation, too. The models put a generation in force on its own certificate
 (`InForce(i, g, cm, n)`). The code deals the generations a dealer holds in one dealing, whose

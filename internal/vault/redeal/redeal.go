@@ -50,6 +50,18 @@
 //   - It accepts a generation of a re-dealing — signs that it holds its
 //     share of the new sharing, checked — whenever it does. An acceptance
 //     binds nobody.
+//   - Of the re-dealings of the set that leave different holders out —
+//     the replacements of different machines — it accepts the openings of
+//     those that leave one holder out, and of no other, for good. An
+//     acceptance it gave it does not take back: whoever holds it may stand
+//     on it. A record of another machine's that it gave one up frees
+//     nothing: from a loose machine it may be a lie.
+//   - One it can accept the openings of no more it does not open, and one
+//     it opened before holds nothing back: it stands for nobody, as it
+//     stands only on the acceptances of all its members.
+//   - The machine that comes in accepts the openings after every holder
+//     that deals: of two re-dealings that would bring it into two places
+//     the holders choose, and it follows them.
 //   - A re-dealing comes to stand for it when it holds the acceptances of
 //     the openings by all members of the new set, its own among them, and
 //     none stands for it yet — unless it has opened a later re-dealing.
@@ -71,6 +83,25 @@
 // opens it after. So the later one stands for nobody, and nothing of it is
 // put in force.
 //
+// Why of two re-dealings that leave different holders out at most one
+// comes to stand: each stands only on the acceptances of its openings by
+// every member of its new set; the holders that stay in both are members of
+// both, and one of them that keeps the rules accepts the openings of one
+// side only. Where fewer machines are astray than the threshold, there is
+// such a holder. So a machine may know, and take part in, more than one of
+// them — one that a single holder began for reasons of its own among them —
+// and its acceptance goes to the side whose openings all come.
+//
+// What the rules do not give: where the holders that stay in two such
+// re-dealings have each accepted the openings of another side — each of
+// three named lost by the two others, or two holders of four that stay in
+// both and chose two sides —, none of them comes to stand. That is the
+// limit the walk finds and says (explore_test.go): nothing is destroyed,
+// as a share is destroyed only once a re-dealing stands, and the set opens
+// every generation by its old sharing; the operator's next policy carries
+// it on. A given acceptance cannot be taken back safely, and no machine
+// can tell one that is lost from one that will answer later.
+//
 // Why no key is lost: a share of a sharing being replaced is destroyed
 // only when the generation is put in force, on the acceptances of all
 // members of the one re-dealing that stands for the machine — each of
@@ -78,23 +109,37 @@
 package redeal
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 )
+
+// ErrOtherSide says that the holder has accepted the openings of a
+// re-dealing that leaves out another holder than this one does: it takes
+// no part in this one (the rule of one side).
+var ErrOtherSide = errors.New("redeal: the holder accepted the openings of a re-dealing that leaves another holder out")
 
 // ID names a machine: a holder of the sharings, or a machine of the
 // reserve.
 type ID string
 
-// Attempt is one re-dealing of the sharings of a set. Rank orders the
-// re-dealings of one set: a renewal by the same holders comes before any
-// replacement, and a replacement by an earlier machine of the operator's
-// reserve before one by a later machine. Dealers are the holders that deal
-// in it — every holder that stays — and Members the new set.
+// Attempt is one re-dealing of the sharings of a set. Rank names it among
+// the re-dealings of that set a holder knows, and Order is its place in
+// their order: a renewal by the same holders comes before any replacement,
+// and a replacement by an earlier machine of the operator's reserve before
+// one by a later machine. Two replacements by one machine of the reserve —
+// it would come into one place of the set, or into another — have one
+// place in that order, and neither is before the other. Dealers are the
+// holders that deal in it — every holder that stays — and Members the new
+// set.
 type Attempt struct {
 	Rank    int
+	Order   int
 	Dealers []ID
 	Members []ID
+	// Leaves is the holder the re-dealing leaves out of the new set: none,
+	// for a renewal.
+	Leaves ID
 }
 
 func has(ids []ID, id ID) bool {
@@ -158,8 +203,9 @@ func NewHolder(me ID, old []string, attempts ...Attempt) (*Holder, error) {
 	return h, nil
 }
 
-// Add makes a re-dealing known to the holder. A second re-dealing of the
-// same rank is refused: a rank names one new set.
+// Add makes a re-dealing known to the holder. A second re-dealing under
+// the same rank is refused: a rank names one re-dealing. Two of them may
+// have one place in the order (Attempt.Order).
 func (h *Holder) Add(a Attempt) error {
 	if _, ok := h.Attempts[a.Rank]; ok {
 		return fmt.Errorf("redeal: a second re-dealing of rank %d", a.Rank)
@@ -225,6 +271,9 @@ func (h *Holder) MayOpen(rank int) error {
 		return fmt.Errorf("redeal: %s does not deal in the re-dealing of rank %d", h.Me, rank)
 	case p.Opened:
 		return fmt.Errorf("redeal: %s has opened the re-dealing of rank %d: a re-dealing is opened once", h.Me, rank)
+	}
+	if err := h.barred(rank, a); err != nil {
+		return err
 	}
 	return h.elsewhere(rank)
 }
@@ -340,15 +389,63 @@ func (h *Holder) Accepted(rank int, generation string, by ID) error {
 	return nil
 }
 
-// MayAgree says whether the holder may sign its acceptance of the openings
-// of the re-dealing of this rank — the caller holds the opening of every
-// one of its dealers: it is a member of the new set, and no other
-// re-dealing stands for it.
-func (h *Holder) MayAgree(rank int) error {
-	if _, _, err := h.member(rank); err != nil {
+// MayTakePart says whether the holder takes part in the re-dealing of this
+// rank: it is a member of the new set, no other re-dealing stands for it,
+// and the re-dealing does not leave out another holder than one whose
+// openings it has accepted. What a member does in a re-dealing — offer a
+// key, take its shares, accept, have it stand — it does while it takes
+// part.
+func (h *Holder) MayTakePart(rank int) error {
+	a, _, err := h.member(rank)
+	if err != nil {
+		return err
+	}
+	// Of the re-dealings that leave different holders out it accepts the
+	// openings of one side: each stands on the acceptances of all its
+	// members, and this machine's go to one side only.
+	if err := h.barred(rank, a); err != nil {
 		return err
 	}
 	return h.elsewhere(rank)
+}
+
+// MayAgree says whether the holder may sign its acceptance of the openings
+// of the re-dealing of this rank — the caller holds the opening of every
+// one of its dealers: it takes part (MayTakePart), and, when it is the
+// machine that comes in, every holder that deals in it has accepted them
+// first. Of two re-dealings that would bring it into two places it follows
+// the holders, and does not choose between them.
+func (h *Holder) MayAgree(rank int) error {
+	if err := h.MayTakePart(rank); err != nil {
+		return err
+	}
+	a := h.Attempts[rank]
+	if !has(a.Dealers, h.Me) {
+		for _, d := range a.Dealers {
+			if !h.Seen[rank].Agreed[d] {
+				return fmt.Errorf("redeal: %s comes in by the re-dealing of rank %d, and accepts its openings after every holder that deals in it: %s has not", h.Me, rank, d)
+			}
+		}
+	}
+	return nil
+}
+
+// barred refuses the holder a part in a re-dealing that leaves out another
+// holder than one whose openings it has accepted. Of the re-dealings of a
+// set that leave different holders out, a machine accepts the openings of
+// those that leave one out: each stands on the acceptances of all its
+// members, and this machine's go to one side only. From then on it has no
+// acceptance for the others, which so stand for nobody.
+func (h *Holder) barred(rank int, a Attempt) error {
+	if a.Leaves == "" {
+		return nil
+	}
+	for r, p := range h.Seen {
+		if o := h.Attempts[r]; r != rank && p.Agreed[h.Me] && o.Leaves != "" && o.Leaves != a.Leaves {
+			return fmt.Errorf("%w: %s has accepted the openings of the re-dealing of rank %d, which leaves %s out, and this one leaves %s out: it accepts the openings of those that leave one holder out", ErrOtherSide, h.Me, r, o.Leaves, a.Leaves)
+		}
+	}
+	return nil
 }
 
 // Agree records the holder's own acceptance of the openings.
@@ -383,11 +480,15 @@ func (h *Holder) Stood(rank int, by ID) error {
 	return nil
 }
 
-// later returns the ranks above rank that the holder has opened, in order.
+// later returns the ranks of the re-dealings after this one in the order
+// that the holder has opened, in the order of their ranks. One that has
+// this one's place in the order is not after it.
 func (h *Holder) later(rank int) []int {
 	var out []int
 	for r, p := range h.Seen {
-		if r > rank && p.Opened {
+		// One it can accept the openings of no more stands for nobody, and
+		// holds nothing back.
+		if h.Attempts[r].Order > h.Attempts[rank].Order && p.Opened && h.barred(r, h.Attempts[r]) == nil {
 			out = append(out, r)
 		}
 	}

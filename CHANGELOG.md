@@ -2801,6 +2801,32 @@ given release can still open.
 
 ### Fixed
 
+- **A machine of the reserve no longer holds a replacement back for
+  good** (`internal/vault/redeal`, `internal/vault/redeal/replace`,
+  `internal/vault/failover`, `cmd/sagvd`; ADR 0042, decision 8). A
+  machine bound a rank of the reserve to the first re-dealing of it that
+  it knew: a machine of the reserve that was dead, re-dealings one
+  custodian began alone, or a loss after a replacement that never stood
+  kept every later replacement out. Now a machine knows and takes part
+  in more than one re-dealing of a rank, by these rules, walked over
+  every order of acts: of the re-dealings that leave different
+  custodians out, a custodian accepts the openings of those that leave
+  one custodian out, and of no other, for good — one it can accept no
+  more it does not open, and one it opened holds nothing back —; the
+  machine that comes in accepts the openings after every custodian that
+  deals, and so follows them where two re-dealings would bring it into
+  two places. A custodian says once, at `INFO`, of a re-dealing of the
+  other side that it takes no part in it. Where the custodians that stay
+  chose two sides, none stands and nothing is destroyed: the set opens
+  its generations by its old sharing, and the operator's next policy
+  carries it on (the limit the walk reaches). A machine of the reserve
+  that has kept silent to a custodian that stays for longer than
+  `lost_after` — no offer, no contents of a parcel — is gone past: the
+  custodian says so, naming it, and opens the replacement into the same
+  place by the machine after it. A live test runs it on the release
+  binaries with the first machine of the reserve never started. Finding
+  A4-1 of the pre-release reading.
+
 - **A re-dealing stands on what of the machine's own is on its log**
   (`internal/vault/redeal/replace`). A member kept its acceptance while
   its audit log took no record of it, and stood on it all the same: the

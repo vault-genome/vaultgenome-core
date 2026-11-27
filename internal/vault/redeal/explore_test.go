@@ -49,13 +49,24 @@ import (
 //   - no machine that keeps the rules has two re-dealings stand for it,
 //     and no two dealers of a re-dealing have two different re-dealings
 //     stand for them, one of them that one: the set does not fall apart;
+//   - of two re-dealings that have one place in the order, and a machine
+//     that keeps the rules in the new set of both, one stands for a
+//     machine that keeps the rules and the other for none;
+//   - no two re-dealings can each be shown to stand, by the records of as
+//     many members of its new set as give a key: a reader of the lineage —
+//     a sentinel, a machine of the reserve — is shown one set;
 //   - a holder puts a generation in force only in the re-dealing that
 //     stands for it; one that destroyed its old share of a generation
 //     holds its share of that re-dealing's sharing, and no other;
 //
 // and from every state a state is still reachable in which a re-dealing
 // stands for all who deal in it and keep the rules, with every generation
-// in force for them: the rules never lock the holders out of finishing.
+// in force for them: the rules never lock the holders out of finishing —
+// but where a scenario says the limit of the rules (scenario.limit). There
+// the states from which none can come to stand are of that limit alone —
+// no re-dealing stands for a holder that keeps the rules, and each holds
+// its old share of every generation — and the walk reaches one: the limit
+// is not said of nothing.
 
 type machine struct {
 	id    ID
@@ -81,6 +92,9 @@ type scenario struct {
 	// out under the race detector, which finds nothing in a walk of one
 	// goroutine and slows it sixteen times.
 	long bool
+	// limit, where it is not empty, says the limit of the rules this
+	// scenario reaches (redeal.go, "What the rules do not give").
+	limit string
 	// same are the ways to rename the machines among those alike and the
 	// generations among themselves, the way that renames nothing first.
 	same []renaming
@@ -540,12 +554,56 @@ func (sc *scenario) broken(s state) string {
 			switch at := sc.standing(s, i); {
 			case at == r:
 				on = true
-			case at >= 0 && sc.attempts[at].Rank < a.Rank:
+			case at >= 0 && sc.attempts[at].Order < a.Order:
 				elsewhere = true
 			}
 		}
 		if on && elsewhere {
 			return fmt.Sprintf("of the dealers of the re-dealing of rank %d it stands for one, and an earlier one for another", a.Rank)
+		}
+	}
+	// No two re-dealings can each be shown to stand: by the records of as
+	// many members of its new set as give a key, a loose machine's among
+	// them.
+	shown := -1
+	for r, a := range sc.attempts {
+		n := 0
+		for _, m := range a.Members {
+			if *sc.of(s, fStand, sc.index(m), r) {
+				n++
+			}
+		}
+		if n >= sc.need {
+			if shown >= 0 {
+				return fmt.Sprintf("the re-dealings of ranks %d and %d can each be shown to stand, by %d members", sc.attempts[shown].Rank, a.Rank, sc.need)
+			}
+			shown = r
+		}
+	}
+	// Of two re-dealings of one place in the order with a machine that
+	// keeps the rules in both new sets, at most one stands for any machine
+	// that keeps the rules.
+	for r, a := range sc.attempts {
+		for q, b := range sc.attempts {
+			if q <= r || a.Order != b.Order {
+				continue
+			}
+			shared := false
+			for _, m := range a.Members {
+				shared = shared || (has(b.Members, m) && sc.machines[sc.index(m)].rules)
+			}
+			if !shared {
+				continue
+			}
+			one, other := false, false
+			for i, m := range sc.machines {
+				if m.rules {
+					one, other = one || sc.standing(s, i) == r, other || sc.standing(s, i) == q
+				}
+			}
+			if one && other {
+				return fmt.Sprintf("the re-dealings of ranks %d and %d have one place in the order, and each stands for a machine that keeps the rules", a.Rank, b.Rank)
+			}
 		}
 	}
 	return ""
@@ -578,11 +636,32 @@ func (sc *scenario) done(s state) bool {
 	return false
 }
 
+// atTheLimit says whether a state is of the limit of the rules: no
+// re-dealing stands for a holder that keeps the rules, and each of them
+// holds its old share of every generation — nothing was destroyed, and its
+// old sharing opens every generation still.
+func (sc *scenario) atTheLimit(s state) bool {
+	for i, m := range sc.machines {
+		if !m.rules || !m.holds {
+			continue
+		}
+		if sc.standing(s, i) >= 0 {
+			return false
+		}
+		for k := range sc.gens {
+			if !*sc.old(s, i, k) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // walk visits every state the scenario can reach. It returns how many,
-// and the first claim found broken with the acts that led there; and the
-// acts that lead to a state from which no re-dealing can come to stand
-// whole.
-func (sc *scenario) walk() (states int, broken string, stuck string) {
+// and the first claim found broken with the acts that led there; the acts
+// that lead to a state from which no re-dealing can come to stand whole,
+// but of the scenario's limit; and how many states of that limit it found.
+func (sc *scenario) walk() (states int, broken string, stuck string, limited int) {
 	type node struct {
 		s    state
 		from int32
@@ -605,7 +684,7 @@ func (sc *scenario) walk() (states int, broken string, stuck string) {
 	}
 	for n := int32(0); int(n) < len(nodes); n++ {
 		if b := sc.broken(nodes[n].s); b != "" {
-			return len(nodes), b + " — after: " + path(n), ""
+			return len(nodes), b + " — after: " + path(n), "", 0
 		}
 		for _, st := range sc.next(nodes[n].s) {
 			k := sc.class(st.to)
@@ -654,11 +733,16 @@ func (sc *scenario) walk() (states int, broken string, stuck string) {
 		}
 	}
 	for n := range nodes {
-		if !can[n] {
-			return len(nodes), "", path(int32(n))
+		if can[n] {
+			continue
 		}
+		if sc.limit != "" && sc.atTheLimit(nodes[n].s) {
+			limited++
+			continue
+		}
+		return len(nodes), "", path(int32(n)), limited
 	}
-	return len(nodes), "", ""
+	return len(nodes), "", "", limited
 }
 
 // The deployments walked. In each, 1, 2 and 3 hold the sharings, two of
@@ -666,7 +750,7 @@ func (sc *scenario) walk() (states int, broken string, stuck string) {
 // of the reserve, in the operator's order.
 func scenarios() []scenario {
 	replaceBy := func(rank int, lost ID, by ID) Attempt {
-		a := Attempt{Rank: rank}
+		a := Attempt{Rank: rank, Order: rank, Leaves: lost}
 		for _, id := range []ID{"1", "2", "3"} {
 			if id != lost {
 				a.Dealers = append(a.Dealers, id)
@@ -676,9 +760,18 @@ func scenarios() []scenario {
 		a.Members = append(a.Members, by)
 		return a
 	}
+	// inPlaceOf is replaceBy with the re-dealing's place in the order
+	// apart from its rank: two of one place have two ranks.
+	inPlaceOf := func(rank, order int, lost ID, by ID) Attempt {
+		a := replaceBy(rank, lost, by)
+		a.Order = order
+		return a
+	}
 	renewal := Attempt{Rank: 0, Dealers: []ID{"1", "2", "3"}, Members: []ID{"1", "2", "3"}}
 	holder := func(id ID, rules bool) machine { return machine{id: id, rules: rules, holds: true} }
 	reserve := func(id ID) machine { return machine{id: id} }
+	// keeps is a machine of the reserve that keeps the rules.
+	keeps := func(id ID) machine { return machine{id: id, rules: true} }
 	one := []string{"g"}
 	return []scenario{
 		{
@@ -730,10 +823,54 @@ func scenarios() []scenario {
 				reserve("R1"), reserve("R2"),
 			},
 			attempts: []Attempt{
-				{Rank: 1, Dealers: []ID{"2", "3", "4"}, Members: []ID{"2", "3", "4", "R1"}},
-				{Rank: 2, Dealers: []ID{"2", "3", "4"}, Members: []ID{"2", "3", "4", "R2"}},
+				{Rank: 1, Order: 1, Leaves: "1", Dealers: []ID{"2", "3", "4"}, Members: []ID{"2", "3", "4", "R1"}},
+				{Rank: 2, Order: 2, Leaves: "1", Dealers: []ID{"2", "3", "4"}, Members: []ID{"2", "3", "4", "R2"}},
 			},
 			gens: one, about: []ID{"2", "3", "4"}, need: 3, alike: []ID{"2", "3", "4"},
+		},
+		// Two re-dealings of one place in the order: the first machine of
+		// the reserve would come into one place of the set, or into
+		// another. A holder comes to keep such a re-dealing on the question
+		// of one other holder — one that is astray, or one that held a
+		// machine lost that came back —, and it is not kept from the one
+		// the others then begin.
+		{
+			name:     "holder 1, astray, names 3 lost; 2 and 3 name 1 lost: the first machine of the reserve into two places",
+			machines: []machine{holder("1", false), holder("2", true), holder("3", true), keeps("R1")},
+			attempts: []Attempt{inPlaceOf(1, 1, "3", "R1"), inPlaceOf(2, 1, "1", "R1")},
+			gens:     one, about: []ID{"2", "3", "R1"}, need: 2,
+		},
+		{
+			name:     "the same, with the machine of the reserve astray and the three holders keeping the rules",
+			machines: []machine{holder("1", true), holder("2", true), holder("3", true), reserve("R1")},
+			attempts: []Attempt{inPlaceOf(1, 1, "3", "R1"), inPlaceOf(2, 1, "1", "R1")},
+			gens:     one, about: []ID{"1", "2", "3"}, need: 2,
+		},
+		{
+			name:     "each of three holders named lost by the two others: the first machine of the reserve into three places",
+			machines: []machine{holder("1", true), holder("2", true), holder("3", true), reserve("R1")},
+			attempts: []Attempt{inPlaceOf(1, 1, "1", "R1"), inPlaceOf(2, 1, "2", "R1"), inPlaceOf(3, 1, "3", "R1")},
+			gens:     one, about: []ID{"1", "2", "3"}, need: 2, long: true,
+			limit: "each holder accepted the openings of a re-dealing that leaves another holder out, and each re-dealing waits for the acceptance of one that gave its own to another side",
+		},
+		{
+			name:     "the first machine of the reserve into two places, and the second into one of them",
+			machines: []machine{holder("1", false), holder("2", true), holder("3", true), keeps("R1"), reserve("R2")},
+			attempts: []Attempt{inPlaceOf(1, 1, "3", "R1"), inPlaceOf(2, 1, "1", "R1"), inPlaceOf(3, 2, "1", "R2")},
+			gens:     one, about: []ID{"2", "3", "R1"}, need: 2, long: true,
+		},
+		// Four holders, and two places: holders 1 and 4 each named lost by
+		// the holders that stay without it. Holders 2 and 3 stay in both
+		// re-dealings, and two of them may choose two sides.
+		{
+			name:     "four holders; 1 and 4 each named lost: the first machine of the reserve into two places",
+			machines: []machine{holder("1", true), holder("2", true), holder("3", true), holder("4", true), keeps("R1")},
+			attempts: []Attempt{
+				{Rank: 1, Order: 1, Leaves: "1", Dealers: []ID{"2", "3", "4"}, Members: []ID{"2", "3", "4", "R1"}},
+				{Rank: 2, Order: 1, Leaves: "4", Dealers: []ID{"1", "2", "3"}, Members: []ID{"1", "2", "3", "R1"}},
+			},
+			gens: one, about: []ID{"1", "2", "3", "4"}, need: 3, long: true,
+			limit: "holders 2 and 3, of both new sets, accepted the openings of two sides",
 		},
 	}
 }
@@ -744,11 +881,16 @@ func TestEveryOrderOfActsKeepsTheKeysAndTheSet(t *testing.T) {
 			t.Logf("%s: not walked under the race detector", sc.name)
 			continue
 		}
-		states, broken, stuck := sc.walk()
+		states, broken, stuck, limited := sc.walk()
 		t.Logf("%s: %d states", sc.name, states)
 		require.Emptyf(t, broken, "%s", sc.name)
 		require.Emptyf(t, stuck, "%s: no re-dealing can come to stand whole any more after: %s", sc.name, stuck)
 		require.Greater(t, states, 40, sc.name)
+		if sc.limit != "" {
+			// The limit is reached, and is all there is past what can finish.
+			require.Positivef(t, limited, "%s: the limit said is never reached: %s", sc.name, sc.limit)
+			t.Logf("%s: %d states of the limit: %s; nothing destroyed, the old sharing opens every generation", sc.name, limited, sc.limit)
+		}
 	}
 }
 
@@ -807,8 +949,8 @@ func TestTheWalkFindsAKeyLostWhenTheRuleIsLeftOut(t *testing.T) {
 }
 
 func TestHolder_TheRulesOneByOne(t *testing.T) {
-	first := Attempt{Rank: 1, Dealers: []ID{"2", "3"}, Members: []ID{"2", "3", "R1"}}
-	second := Attempt{Rank: 2, Dealers: []ID{"2", "3"}, Members: []ID{"2", "3", "R2"}}
+	first := Attempt{Rank: 1, Order: 1, Dealers: []ID{"2", "3"}, Members: []ID{"2", "3", "R1"}}
+	second := Attempt{Rank: 2, Order: 2, Dealers: []ID{"2", "3"}, Members: []ID{"2", "3", "R2"}}
 	h, err := NewHolder("2", []string{"g", "h"}, first, second)
 	require.NoError(t, err)
 	require.Error(t, h.Add(first), "a rank names one new set")
@@ -903,7 +1045,7 @@ func TestHolder_TheRulesOneByOne(t *testing.T) {
 	require.Equal(t, []int{2}, ranks)
 
 	// and from then on: no part in any other re-dealing of the set
-	third := Attempt{Rank: 3, Dealers: []ID{"2", "3"}, Members: []ID{"2", "3", "R3"}}
+	third := Attempt{Rank: 3, Order: 3, Dealers: []ID{"2", "3"}, Members: []ID{"2", "3", "R3"}}
 	require.NoError(t, h.Add(third))
 	for _, err := range []error{h.MayOpen(3), h.MayDeal(2, "h"), h.Join(2, "g"), h.MayAgree(2), h.MayAgree(3)} {
 		require.ErrorContains(t, err, "the re-dealing of rank 1 stands for 2: it takes part in no other")
@@ -935,4 +1077,124 @@ func TestHolder_TheRulesOneByOne(t *testing.T) {
 	destroyed, err = other.PutInForce(1, "g")
 	require.NoError(t, err)
 	require.Empty(t, destroyed)
+}
+
+// Of the re-dealings of a set that leave different holders out — the
+// replacements of different machines — a holder accepts the openings of
+// those that leave one holder out, for good: a re-dealing stands on that
+// act of every member of its new set, and this holder's goes to one side.
+// It knows more than one of them, and opens, deals and takes its share in
+// each as far as it may. One it can accept the openings of no more it does
+// not open, and one it opened before holds nothing back. The machine that
+// comes in accepts the openings after every holder that deals in the
+// re-dealing.
+func TestHolder_TheOpeningsOfOneSideAccepted(t *testing.T) {
+	// Holder 2 of three. Holder 1 named 3 lost, and holders 2 and 3 named 1
+	// lost: the first machine of the reserve into the place of 3, or of 1;
+	// and the second machine of the reserve after it, into either.
+	into3 := Attempt{Rank: 1, Order: 1, Leaves: "3", Dealers: []ID{"1", "2"}, Members: []ID{"1", "2", "R1"}}
+	into1 := Attempt{Rank: 2, Order: 1, Leaves: "1", Dealers: []ID{"2", "3"}, Members: []ID{"2", "3", "R1"}}
+	next1 := Attempt{Rank: 3, Order: 2, Leaves: "1", Dealers: []ID{"2", "3"}, Members: []ID{"2", "3", "R2"}}
+	next3 := Attempt{Rank: 4, Order: 2, Leaves: "3", Dealers: []ID{"1", "2"}, Members: []ID{"1", "2", "R2"}}
+	h, err := NewHolder("2", []string{"g"}, into3, into1, next1, next3)
+	require.NoError(t, err)
+	// It takes part in both of the first place as far as it may, and opens
+	// one of the next that leaves 3 out.
+	for _, rank := range []int{1, 2} {
+		require.NoError(t, h.Open(rank))
+		require.NoError(t, h.Deal(rank, "g"))
+		require.NoError(t, h.Join(rank, "g"))
+		require.NoError(t, h.Accept(rank, "g"))
+		require.NoError(t, h.MayAgree(rank))
+	}
+	require.NoError(t, h.Open(4))
+	// Its acceptance of the openings goes to the side that leaves 1 out,
+	// and from then on to no re-dealing that leaves another holder out; to
+	// another of its own side it still may.
+	require.NoError(t, h.Agree(2))
+	require.ErrorContains(t, h.MayAgree(1), "has accepted the openings of the re-dealing of rank 2, which leaves 1 out, and this one leaves 3 out")
+	require.ErrorContains(t, h.Agree(1), "it accepts the openings of those that leave one holder out")
+	require.NoError(t, h.MayAgree(3), "another of its side")
+	// One of the other side it opens no more.
+	other := Attempt{Rank: 5, Order: 3, Leaves: "3", Dealers: []ID{"1", "2"}, Members: []ID{"1", "2", "R3"}}
+	require.NoError(t, h.Add(other))
+	require.ErrorContains(t, h.MayOpen(5), "which leaves 1 out, and this one leaves 3 out")
+	// The others' acceptances of the one it did not accept change nothing:
+	// it does not stand for this machine without its own.
+	for _, m := range []ID{"1", "R1"} {
+		require.NoError(t, h.Agreed(1, m))
+	}
+	require.Error(t, h.MayStand(1))
+	// The one it accepted stands for it on the acceptances of all: what it
+	// opened of the other side — of a later place in the order, too —
+	// holds it back from nothing.
+	for _, m := range []ID{"3", "R1"} {
+		require.NoError(t, h.Agreed(2, m))
+	}
+	require.NoError(t, h.MayStand(2))
+	require.NoError(t, h.Stand(2))
+	at, standing := h.Standing()
+	require.True(t, standing)
+	require.Equal(t, 2, at)
+
+	// The machine that comes in accepts the openings after every holder that
+	// deals in the re-dealing.
+	in, err := NewHolder("R1", nil, into1)
+	require.NoError(t, err)
+	require.ErrorContains(t, in.MayAgree(2), "accepts its openings after every holder that deals in it: 2 has not")
+	require.NoError(t, in.Agreed(2, "2"))
+	require.ErrorContains(t, in.MayAgree(2), "3 has not")
+	require.NoError(t, in.Agreed(2, "3"))
+	require.NoError(t, in.MayAgree(2))
+}
+
+// What the walk is worth for the rule of one side: with it taken out of a
+// copy of the rules — a holder that accepts the openings of every
+// re-dealing whose openings are all there — the walk finds, of two
+// replacements that name different holders lost, both standing by as many
+// members as give a key: two lineages of one set, either of which a reader
+// can be shown.
+func TestTheWalkFindsTwoLineagesWhenTheSideRuleIsLeftOut(t *testing.T) {
+	var sc scenario
+	for _, c := range scenarios() {
+		if strings.HasPrefix(c.name, "two replacements that name different holders lost") {
+			sc = c
+		}
+	}
+	require.NotEmpty(t, sc.name)
+	first := sc.start()
+	seen := map[string]bool{sc.class(first): true}
+	queue := []state{first}
+	apart := ""
+	for len(queue) > 0 && apart == "" {
+		s := queue[0]
+		queue = queue[1:]
+		var nexts []state
+		for _, st := range sc.next(s) {
+			nexts = append(nexts, st.to)
+		}
+		for i, m := range sc.machines {
+			for r, a := range sc.attempts {
+				// The careless acceptance: a member, the openings all there,
+				// none standing for it yet, whatever it accepted before.
+				if m.rules && has(a.Members, m.id) && !*sc.of(s, fAgree, i, r) && sc.allOpened(s, r) && sc.standing(s, i) == -1 {
+					c := s.clone()
+					*sc.of(c, fAgree, i, r) = true
+					sc.settle(c)
+					nexts = append(nexts, c)
+				}
+			}
+		}
+		for _, n := range nexts {
+			if k := sc.class(n); !seen[k] {
+				seen[k] = true
+				if b := sc.broken(n); strings.Contains(b, "can each be shown to stand") {
+					apart = b
+					break
+				}
+				queue = append(queue, n)
+			}
+		}
+	}
+	require.NotEmpty(t, apart, "without the rule of one side, two re-dealings of one set each come to stand")
 }

@@ -725,12 +725,27 @@ func TestJoin_NoGenerationToDeal(t *testing.T) {
 	require.Empty(t, own)
 
 	// Custodian 3 says so too: its dealing of none and custodian 2's are
-	// accepted.
+	// accepted — by the two that deal first, and by the machine that comes
+	// in after them: it accepts the openings after every custodian that
+	// deals (internal/vault/redeal, finding A4-1).
 	e3 := p[3].deal(p)
 	p[1].takes(e3)
 	p[2].takes(e3)
+	before, err := p[1].member().Join()
+	require.NoError(t, err)
+	require.Empty(t, before, "the machine that comes in accepts the openings before the custodians that deal")
 	of := make([]statement.Acceptance, 3)
-	for place := uint32(1); place <= 3; place++ {
+	opened := map[uint32][]byte{}
+	for _, place := range []uint32{2, 3, 1} {
+		if place == 1 {
+			// It takes the acceptances of the two that deal; with one of them
+			// it accepts nothing still.
+			require.NoError(t, p[1].member().Accepted(opened[2]))
+			none, err := p[1].member().Join()
+			require.NoError(t, err)
+			require.Empty(t, none, "with the acceptance of one custodian that deals, and not of the other")
+			require.NoError(t, p[1].member().Accepted(opened[3]))
+		}
 		got, err := p[place].member().Join()
 		require.NoError(t, err)
 		require.Len(t, got, 1)
@@ -745,6 +760,7 @@ func TestJoin_NoGenerationToDeal(t *testing.T) {
 		require.Equal(t, []RedealtGeneration{}, records[0].Generations)
 		require.Contains(t, string(p[place].log[0].Payload), `"generations":[]`)
 		require.Empty(t, p[place].held())
+		opened[place] = got[0]
 	}
 	_, err = statement.Certificate(x.r, of)
 	require.NoError(t, err)
@@ -928,10 +944,17 @@ func TestJoin_WhatItCannotJoinNow(t *testing.T) {
 	zp[1].takes(two, three, z.opens(two), z.opens(three))
 	other := zp[1].member()
 	other.Sharing = sealedOf(func(string) (keyshare.Commitments, bool) { return z.old[1], true })
+	z.agreeing(other, 2, 3)
 	_, err := other.Join()
 	require.ErrorContains(t, err, "the dealing of "+z.kids[0]+" by custodian-2 names the sharing")
 	require.NotErrorIs(t, err, ErrNotYet)
-	require.Len(t, zp[1].said(kept.Acceptance), 1, "of the openings")
+	own := 0
+	for _, s := range zp[1].said(kept.Acceptance) {
+		if s.Place == 1 {
+			own++
+		}
+	}
+	require.Equal(t, 1, own, "of the openings")
 	require.Empty(t, zp[1].held())
 	require.Empty(t, zp[1].said(kept.Refused), "nobody is shown wrong")
 

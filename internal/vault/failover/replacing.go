@@ -15,6 +15,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
@@ -223,9 +224,10 @@ func (c Replacing) member(r statement.Redealing, earlier []statement.Redealing) 
 		if o.PolicySerial != r.PolicySerial || o.PolicySHA256 != r.PolicySHA256 || !slices.Equal(o.From, r.From) || o.ID() == id {
 			continue
 		}
-		if o.Rank == r.Rank {
-			return replace.Member{}, fmt.Errorf("%w: this machine takes part in another re-dealing of the set to the machine at rank %d of the reserve, and that machine comes into one place", ErrNoMember, r.Rank)
-		}
+		// Another re-dealing of the set to the same machine of the reserve, into
+		// another place, is of the set's as any other: of those that leave
+		// different holders out this machine accepts the openings of one side
+		// (internal/vault/redeal, the rule of one side).
 		others = append(others, o)
 	}
 	own, err := c.Store.Of(r)
@@ -340,6 +342,14 @@ type replacement struct {
 	// it holds, as they go to whoever asks; given is nil before the first.
 	given    *replace.Parcel
 	contents []byte
+	// began is when this machine took its first turn in the re-dealing, and
+	// answered when the machine that comes in last answered it — its offer,
+	// or the contents of its parcel —, by this machine's clock; zero while
+	// it has not. A custodian that stays goes on to the next machine of the
+	// reserve, into the same place, once the one this re-dealing brings in
+	// has kept silent longer than the policy's time to hold a custodian lost
+	// (Next).
+	began, answered time.Time
 }
 
 // NewReplacements wires a machine into the re-dealings of its policy's
@@ -597,18 +607,68 @@ func (rs *Replacements) the(r statement.Redealing) (*replacement, replace.Member
 // same one. The policy says whether there is such a machine
 // (Policy.Replacement); and when the set in force has another machine in
 // that place, there is none: the machine held lost was replaced already.
-func (rs *Replacements) Next(place uint32, id string) (statement.Redealing, error) {
+//
+// A machine of the reserve that keeps silent is gone past: once the one a
+// replacement this machine takes its turns in brings in has not answered it
+// for longer than the policy's time to hold a custodian lost — since its
+// last answer, or since the first turn when none came —, the next is the
+// replacement into the same place by the machine at the rank after it; and
+// what Next went past it returns, in the order of the ranks, with the
+// error too when none is after them. Of two such re-dealings one comes to
+// stand (internal/vault/redeal, the rule of the order): the first, should
+// its machine answer again, only behind a dealer of the second that it
+// stands for.
+func (rs *Replacements) Next(place uint32, id string) (statement.Redealing, []Silence, error) {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
 	last := rs.known[len(rs.known)-1]
 	r, err := rs.c.Policy.Replacement(last.set, place, last.rank+1)
 	if err != nil {
-		return statement.Redealing{}, err
+		return statement.Redealing{}, nil, err
 	}
 	if at := last.set[place-1].ID; at != id {
-		return statement.Redealing{}, fmt.Errorf("failover: place %d of the set in force for this machine is %s's, not %s's: the machine held lost was replaced already", place, at, id)
+		return statement.Redealing{}, nil, fmt.Errorf("failover: place %d of the set in force for this machine is %s's, not %s's: the machine held lost was replaced already", place, at, id)
 	}
-	return r, nil
+	var past []Silence
+	for {
+		x, ok := rs.of[r.ID()]
+		if !ok {
+			return r, past, nil
+		}
+		since, silent := rs.silent(x)
+		if !silent {
+			return r, past, nil
+		}
+		past = append(past, Silence{Redealing: r, Since: since})
+		if r, err = rs.c.Policy.Replacement(last.set, place, r.Rank+1); err != nil {
+			return statement.Redealing{}, past, fmt.Errorf("failover: the machine at rank %d of the reserve has kept silent to this machine longer than the policy's time to hold a custodian lost, and none is after it: %w", past[len(past)-1].Redealing.Rank, err)
+		}
+	}
+}
+
+// Silence is a replacement whose machine of the reserve has kept silent to
+// this machine, which takes its turns in it, for longer than the policy's
+// time to hold a custodian lost, since Since: its last answer — its offer,
+// or the contents of its parcel —, or this machine's first turn in the
+// replacement when none came (Next).
+type Silence struct {
+	Redealing statement.Redealing
+	Since     time.Time
+}
+
+// silent says whether the machine a replacement brings in has kept silent
+// so, and since when; never for one this machine has taken no turn in. It
+// is asked of the replacements Next goes through: of a place of the set
+// this machine holds, by a machine of the reserve.
+func (rs *Replacements) silent(x *replacement) (time.Time, bool) {
+	if x.began.IsZero() {
+		return time.Time{}, false
+	}
+	since := x.began
+	if x.answered.After(since) {
+		since = x.answered
+	}
+	return since, rs.c.Clock.Now().Sub(since) > rs.c.Policy.Custody.LostAfter()
 }
 
 // Opened says whether this machine has opened the re-dealing: its opening
@@ -832,7 +892,7 @@ func (rs *Replacements) asks(r statement.Redealing) (map[uint32][]byte, []Custod
 			return nil, nil, err
 		}
 		question, err := m.Ask(to.Index, number)
-		if errors.Is(err, replace.ErrStopped) || errors.Is(err, replace.ErrElsewhere) {
+		if errors.Is(err, replace.ErrStopped) || errors.Is(err, replace.ErrElsewhere) || errors.Is(err, replace.ErrOtherSide) {
 			// The turn says so: no key is asked for.
 			continue
 		}
@@ -854,7 +914,15 @@ func (rs *Replacements) turn(r statement.Redealing, brought []heard, keyIDs []st
 	if err != nil {
 		return replace.Turned{}, err
 	}
+	now := rs.c.Clock.Now()
+	if x.began.IsZero() {
+		x.began = now
+	}
+	come, comes := r.Comes()
 	for _, h := range brought {
+		if comes && h.from.Index == come.Place && (h.offer != nil || h.came) {
+			x.answered = now
+		}
 		if h.question != nil {
 			bid, err := m.Bid(h.question, h.offer)
 			if err != nil {

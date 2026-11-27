@@ -729,7 +729,11 @@ published work this record names where it uses it.
    the generation it has not seen, by name and place. Nothing is said
    before that time: a re-dealing every member takes part in comes in
    force within seconds, and a member that does not answer is held lost
-   in that time. What the operator does then is the removal above.
+   in that time. What the operator does then is the removal above — but
+   where a custodian that stays had accepted the openings of the
+   re-dealing held back, a replacement of another custodian is of another
+   side, which that custodian takes no part in (below): then the
+   operator's next policy.
 
    *Who comes in.* The next machine of the policy's reserve, in the
    operator's order; the custodians choose nothing. It answers a
@@ -861,6 +865,51 @@ published work this record names where it uses it.
    generation they put in force is in that one. No rule asks for a
    record to be absent, so the order in which records arrive makes no
    custodian break one.
+
+   *Of re-dealings that replace different machines.* Two re-dealings of a
+   set may leave different custodians out: the replacements of two
+   machines held lost — a custodian astray names one and the others
+   another, or two losses overlap. The order does not keep them apart:
+   each could come to stand for one of the custodians, and a reader be
+   shown two lineages of one set. So of the re-dealings that leave
+   different custodians out a custodian accepts the openings of those
+   that leave one custodian out, and of no other, for good. An acceptance
+   it gave it does not take back — whoever holds it may stand on it —,
+   and a record that another machine gave one up frees nothing: from a
+   loose machine it may be a lie. One whose openings it can accept no
+   more it does not open, and one it opened before holds nothing back: it
+   stands for nobody, as it stands only on the acceptances of all its
+   members. The machine that comes in accepts the openings after every
+   custodian that deals: of two re-dealings that would bring it into two
+   places the custodians choose, and it follows them. A machine knows,
+   and takes part in, more than one re-dealing of a rank of the reserve —
+   one that a custodian began alone among them —, and only its own
+   decision opens one (finding A4-1).
+
+   The machines of the reserve are gone through in the operator's order:
+   once the machine a replacement brings in has kept silent to a
+   custodian that stays for longer than `lost_after` — since its last
+   answer, its offer or the contents of its parcel, or since the
+   custodian's first round in it when none came; a machine that answers
+   only that it has nothing yet is silent —, the next replacement it
+   opens is into the same place by the machine after it, and it says
+   so. Of two such re-dealings one comes to stand, by the order. Past
+   the last machine of the reserve there is none: the operator's next
+   policy brings one in.
+
+   *What the rules do not give.* Where the custodians that stay in two
+   such re-dealings have accepted the openings of different sides — each
+   of three named lost by the two others, or two custodians of four that
+   stay in both and chose two sides —, none of them comes to stand.
+   Nothing is destroyed: a share is destroyed only once a re-dealing
+   stands, so the set opens every generation by its old sharing, and a
+   failover gives the key as before. The set is not made whole by itself
+   then; the operator's next policy carries it on (below). Each custodian
+   says in its log that it takes no part in the re-dealing of the other
+   side. A given acceptance cannot be taken back safely, and no machine
+   can tell one that is lost from one that will answer later. The walk of
+   the rules (`internal/vault/redeal`, `explore_test.go`) reaches this
+   limit, and finds it to be all there is past what can finish.
 
    *How the statements travel.* Every statement of a re-dealing is under
    its maker's signature and the report of its TEE, and is taken as its

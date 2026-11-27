@@ -898,13 +898,16 @@ func TestDeal_TheKeyDoesNotSignOrTheStoreTakesNothing(t *testing.T) {
 }
 
 // The rules a dealer is held to are of the set: with a re-dealing of
-// another set among those it keeps, or two of one rank, it asks nothing,
-// opens nothing and deals nothing.
+// another set among those it keeps, it asks nothing, opens nothing and
+// deals nothing. Another re-dealing of the set, to the same machine of the
+// reserve into another place, holds it to nothing while it has accepted
+// the openings of neither: of the two it accepts the openings of one side
+// (internal/vault/redeal, the rule of one side).
 func TestDeal_TheReDealingsOfOneSet(t *testing.T) {
 	x := newRig(t)
 	p := x.parties()
-	bids := p[2].bids(p)
-	_, err := p[3].member().Open(p[3].bids(p))
+	bids := map[uint32][]Bid{2: p[2].bids(p), 3: p[3].bids(p)}
+	_, err := p[3].member().Open(bids[3])
 	require.NoError(t, err)
 	other := x.r
 	other.From = []statement.Seat{{Place: 1, ID: "custodian-9"}, {Place: 2, ID: "custodian-2"}, {Place: 3, ID: "custodian-3"}}
@@ -912,22 +915,27 @@ func TestDeal_TheReDealingsOfOneSet(t *testing.T) {
 	twin := x.r
 	twin.To = []statement.Seat{{Place: 1, ID: "custodian-1"}, {Place: 2, ID: "custodian-2"}, {Place: 3, ID: "reserve-1"}}
 	require.NoError(t, twin.Validate())
-	for want, known := range map[string]statement.Redealing{
-		"is of another set than this one":          other,
-		"two re-dealings of rank 1 under policy 7": twin,
-	} {
-		// One that has not opened, and one that has.
-		for _, place := range []uint32{2, 3} {
-			q := p[place].copy()
-			q.knows = []statement.Redealing{known}
-			_, err := q.member().Ask(1, x.number())
-			require.ErrorContains(t, err, want)
-			_, err = q.member().Open(bids)
-			require.ErrorContains(t, err, want)
-			_, err = q.member().Deal(bids, x.kids)
-			require.ErrorContains(t, err, want)
-			require.Empty(t, q.log)
-		}
+	// One that has not opened, and one that has.
+	for _, place := range []uint32{2, 3} {
+		q := p[place].copy()
+		q.knows = []statement.Redealing{other}
+		_, err := q.member().Ask(1, x.number())
+		require.ErrorContains(t, err, "is of another set than this one")
+		_, err = q.member().Open(bids[place])
+		require.ErrorContains(t, err, "is of another set than this one")
+		_, err = q.member().Deal(bids[place], x.kids)
+		require.ErrorContains(t, err, "is of another set than this one")
+		require.Empty(t, q.log)
+
+		q = p[place].copy()
+		q.knows = []statement.Redealing{twin}
+		_, err = q.member().Ask(1, x.number())
+		require.NoError(t, err, "a question beside another re-dealing of the set to the same machine")
+		_, err = q.member().Open(bids[place])
+		require.NoError(t, err, "an opening beside another re-dealing of the set to the same machine")
+		_, err = q.member().Deal(bids[place], x.kids)
+		require.NoError(t, err, "a dealing beside another re-dealing of the set to the same machine")
+		require.NotEmpty(t, q.said(kept.Dealing))
 	}
 }
 
@@ -972,8 +980,22 @@ func (x *rig) apart(p map[uint32]*party, skip func(dealer, member uint32, g int)
 			}
 		}
 	}
+	// The holders that deal join first; the machine that comes in accepts
+	// the openings once it has taken their acceptances of them
+	// (internal/vault/redeal: it accepts last).
 	accepted, agreed := map[uint32]map[string][]byte{}, map[uint32][]byte{}
+	order := slices.Clone(dealers)
 	for place := uint32(1); place <= 3; place++ {
+		if !slices.Contains(dealers, place) {
+			order = append(order, place)
+		}
+	}
+	for _, place := range order {
+		if !slices.Contains(dealers, place) {
+			for _, dealer := range dealers {
+				require.NoError(t, p[place].member().Accepted(agreed[dealer]))
+			}
+		}
 		got, err := p[place].member().Join()
 		require.NoError(t, err)
 		accepted[place] = map[string][]byte{}
@@ -1214,8 +1236,26 @@ func (x *rig) phased(p map[uint32]*party, between func(phase int)) {
 	}
 	everyone(func(from, to uint32) { p[to].takes(dealt[from]...) })
 	between(onceDealt)
+	// The dealers join first; the machine that comes in accepts the openings
+	// once it has taken their acceptances of them (internal/vault/redeal: it
+	// accepts last).
 	accepted := map[uint32][][]byte{}
+	order := slices.Clone(dealers)
 	for place := uint32(1); place <= 3; place++ {
+		if !slices.Contains(dealers, place) {
+			order = append(order, place)
+		}
+	}
+	for _, place := range order {
+		if !slices.Contains(dealers, place) {
+			for _, dealer := range dealers {
+				for _, raw := range accepted[dealer] {
+					if len(accepted1(t, raw).Generations) == 0 {
+						require.NoError(t, p[place].member().Accepted(raw))
+					}
+				}
+			}
+		}
 		got, err := p[place].member().Join()
 		require.NoError(t, err)
 		accepted[place] = got

@@ -233,6 +233,28 @@ func (x *rig) opens(dealing []byte, holds ...statement.Holding) []byte {
 	return raw
 }
 
+// agreeing gives the machine under test the acceptances of the openings it
+// holds by each dealer given, as that dealer signs one: the machine that
+// comes in accepts the openings after every holder that deals has
+// (internal/vault/redeal).
+func (x *rig) agreeing(m Member, dealers ...uint32) {
+	x.t.Helper()
+	joints, err := m.joints()
+	require.NoError(x.t, err)
+	for _, j := range joints {
+		if len(j.keyIDs) != 0 {
+			continue
+		}
+		for _, d := range dealers {
+			raw, err := x.machines[d].maker().Accept(x.r, j.refs(), nil, start)
+			require.NoError(x.t, err)
+			require.NoError(x.t, m.Accepted(raw))
+		}
+		return
+	}
+	x.t.Fatal("the machine holds no openings of every dealer")
+}
+
 // member is the machine under test as it is when it starts: what it keeps
 // is read from its directory.
 func (x *rig) member() Member {
@@ -1435,6 +1457,7 @@ func TestMember_ADealingIsHeldToItsDealersOpening(t *testing.T) {
 		require.Len(t, x.kept(m, kept.Dealing), 4)
 		// Both generations are joined: the first from the sharing the
 		// openings carry, the second from the sentinel's.
+		x.agreeing(m, 2, 3)
 		accepted, err := m.Join()
 		require.NoError(t, err)
 		require.Len(t, accepted, 2, "the openings, and the two generations of the one dealing of each dealer")
@@ -1485,6 +1508,7 @@ func TestMember_ADealingIsHeldToItsDealersOpening(t *testing.T) {
 		taken(t, m, x.opens(three))
 		taken(t, m, two)
 		taken(t, m, three)
+		x.agreeing(m, 2, 3)
 		for range 2 {
 			accepted, err := m.Join()
 			require.NoError(t, err)

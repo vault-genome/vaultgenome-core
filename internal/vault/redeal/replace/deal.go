@@ -305,7 +305,7 @@ func (m Member) Open(bids []Bid) ([]byte, error) {
 		return opening.raw, m.recordDealt(*opening)
 	}
 	if err := h.MayOpen(rank); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrElsewhere, err)
+		return nil, refused(err)
 	}
 	offers, _, err := m.offers(bids)
 	if err != nil {
@@ -501,7 +501,7 @@ func (m Member) Deal(bids []Bid, keyIDs []string) ([][]byte, error) {
 		// asked whether it may deal it here.
 		h.Old[keyID] = true
 		if err := h.MayDeal(rank, keyID); err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrElsewhere, err)
+			return nil, refused(err)
 		}
 		subs, dealing, err := keyshare.Deal(share, old, m.Threshold, members, m.Rand)
 		if err != nil {

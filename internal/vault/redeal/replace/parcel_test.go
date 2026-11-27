@@ -662,15 +662,35 @@ func TestTake_EachStatementAsItsMakersOrNotAtAll(t *testing.T) {
 func TestTurn_GivesNothingThatIsNotOnTheLog(t *testing.T) {
 	x := newRig(t)
 	p := x.parties()
+	// The two that deal turn, take each other's parcels and turn again,
+	// accepting; the machine that comes in takes what they give then: it
+	// accepts the openings after them (internal/vault/redeal).
+	bids, given := map[uint32][]Bid{2: p[2].bids(p), 3: p[3].bids(p)}, map[uint32]Parcel{}
 	for _, dealer := range []uint32{2, 3} {
-		out, err := p[dealer].member().Turn(p[dealer].bids(p), x.kids)
+		out, err := p[dealer].member().Turn(bids[dealer], x.kids)
+		require.NoError(t, err)
+		given[dealer] = out.Parcel
+	}
+	require.Empty(t, p[2].member().Take(given[3]))
+	require.Empty(t, p[3].member().Take(given[2]))
+	for _, dealer := range []uint32{2, 3} {
+		out, err := p[dealer].member().Turn(bids[dealer], x.kids)
 		require.NoError(t, err)
 		require.Empty(t, p[1].member().Take(out.Parcel))
+	}
+	own := func() int {
+		n := 0
+		for _, s := range p[1].said(kept.Acceptance) {
+			if s.Place == 1 {
+				n++
+			}
+		}
+		return n
 	}
 	p[1].refuses = audit_event.KindKeySharesRedealt
 	_, err := p[1].member().Turn(nil, x.kids)
 	require.ErrorContains(t, err, "the audit log does not take the record")
-	require.Len(t, p[1].said(kept.Acceptance), 2, "kept: of the openings, and of the generations")
+	require.Equal(t, 2, own(), "kept: of the openings, and of the generations")
 	require.Empty(t, p[1].log)
 	p[1].refuses = ""
 	out, err := p[1].member().Turn(nil, x.kids)

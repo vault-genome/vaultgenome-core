@@ -126,8 +126,9 @@ func TestHTTPCarrier_TheMachinesReplaceACustodianOverHTTP(t *testing.T) {
 // a re-dealing or a statement named by no digest, a parcel or a statement
 // it has none of, a question longer than a statement, one it does not take,
 // one of a re-dealing it takes no part in, and one of a set it does not
-// know yet. And what the carrier does not read: an answer past the length
-// it was given, and a refusal past its bound.
+// know yet; and that it answers a question of another re-dealing of the
+// set to it, into another place. And what the carrier does not read: an
+// answer past the length it was given, and a refusal past its bound.
 func TestHTTPCarrier_WhatIsRefusedAndWhatIsNotRead(t *testing.T) {
 	x := newReplacingRig(t, 2)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
@@ -161,18 +162,25 @@ func TestHTTPCarrier_WhatIsRefusedAndWhatIsNotRead(t *testing.T) {
 	must(t, err)
 	question, err := member.Ask(3, bytes.Repeat([]byte{7}, statement.NumberSize))
 	must(t, err)
-	elsewhere, err := x.pol.Replacement(x.pol.Set(), 2, 1)
-	must(t, err)
-	rival, err := func() ([]byte, error) {
-		asker, err := three.rs.c.member(elsewhere, nil)
-		if err != nil {
-			return nil, err
-		}
-		return asker.Ask(2, bytes.Repeat([]byte{8}, statement.NumberSize))
-	}()
-	must(t, err)
+	// Two more questions custodian three asks, each of the replacement of
+	// custodian two: by the same machine of the reserve, which takes part in
+	// it as well (ADR 0042, decision 8: of the re-dealings that leave
+	// different holders out, a holder accepts the openings of one side, and
+	// the machine that comes in follows); and by the machine after it in the
+	// reserve, whose new set it is no member of.
+	ask := func(place, rank uint32, n byte) []byte {
+		t.Helper()
+		of, err := x.pol.Replacement(x.pol.Set(), place, rank)
+		must(t, err)
+		asker, err := three.rs.c.member(of, nil)
+		must(t, err)
+		q, err := asker.Ask(place, bytes.Repeat([]byte{n}, statement.NumberSize))
+		must(t, err)
+		return q
+	}
+	another, notIn := ask(2, 1, 8), ask(2, 2, 9)
 	// The machine of the reserve keeps the replacement to place three once
-	// it has answered its asker; the rival to place two it takes no part in.
+	// it has answered its asker.
 	if code, said := status(http.MethodPost, at(in), offer, question); code != http.StatusOK {
 		t.Fatalf("a question for a key: HTTP %d %s", code, said)
 	}
@@ -185,14 +193,15 @@ func TestHTTPCarrier_WhatIsRefusedAndWhatIsNotRead(t *testing.T) {
 		code               int
 		says               string
 	}{
-		"the contents asked for by a post":               {http.MethodPost, at(one), contents, nil, http.StatusMethodNotAllowed, ""},
-		"the contents of a re-dealing of no digest":      {http.MethodGet, at(one), parcel + "?redealing=nine", nil, http.StatusBadRequest, "redealing names no digest"},
-		"the contents of a parcel it has none of":        {http.MethodGet, at(in), contents, nil, http.StatusNotFound, "has no parcel of that re-dealing"},
-		"a statement of no digest":                       {http.MethodGet, at(one), statementOf + "?redealing=" + r.ID() + "&digest=nine", nil, http.StatusBadRequest, "digest names no digest"},
-		"a statement its parcel holds none of":           {http.MethodGet, at(one), statementOf + "?redealing=" + r.ID() + "&digest=" + digest, nil, http.StatusNotFound, "holds no statement of that digest"},
-		"a question longer than a statement":             {http.MethodPost, at(in), offer, bytes.Repeat([]byte{' '}, statement.MaxBytes+1), http.StatusRequestEntityTooLarge, "a question is at most"},
-		"what is no question":                            {http.MethodPost, at(in), offer, []byte("{"), http.StatusForbidden, ""},
-		"a question of a re-dealing it takes no part in": {http.MethodPost, at(in), offer, rival, http.StatusNotFound, "another re-dealing of the set to the machine at rank 1 of the reserve"},
+		"the contents asked for by a post":                  {http.MethodPost, at(one), contents, nil, http.StatusMethodNotAllowed, ""},
+		"the contents of a re-dealing of no digest":         {http.MethodGet, at(one), parcel + "?redealing=nine", nil, http.StatusBadRequest, "redealing names no digest"},
+		"the contents of a parcel it has none of":           {http.MethodGet, at(in), contents, nil, http.StatusNotFound, "has no parcel of that re-dealing"},
+		"a statement of no digest":                          {http.MethodGet, at(one), statementOf + "?redealing=" + r.ID() + "&digest=nine", nil, http.StatusBadRequest, "digest names no digest"},
+		"a statement its parcel holds none of":              {http.MethodGet, at(one), statementOf + "?redealing=" + r.ID() + "&digest=" + digest, nil, http.StatusNotFound, "holds no statement of that digest"},
+		"a question longer than a statement":                {http.MethodPost, at(in), offer, bytes.Repeat([]byte{' '}, statement.MaxBytes+1), http.StatusRequestEntityTooLarge, "a question is at most"},
+		"what is no question":                               {http.MethodPost, at(in), offer, []byte("{"), http.StatusForbidden, ""},
+		"a question of a re-dealing it takes no part in":    {http.MethodPost, at(in), offer, notIn, http.StatusNotFound, "the set it deals to has no reserve-1"},
+		"a question of another re-dealing of the set to it": {http.MethodPost, at(in), offer, another, http.StatusOK, `"schema":"vault-genome/custody-offer/v1"`},
 	} {
 		code, said := status(c.method, c.base, c.path, c.body)
 		if code != c.code || !strings.Contains(said, c.says) {

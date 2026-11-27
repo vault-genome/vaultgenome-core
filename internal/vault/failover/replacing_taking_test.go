@@ -59,14 +59,14 @@ func TestReplacing_WhatAMachineTakesItsRoundsIn(t *testing.T) {
 	r1, err := x.pol.Replacement(x.pol.Set(), 3, 1)
 	must(t, err)
 	for _, m := range []*replacer{one, two} {
-		if next, err := m.rs.Next(3, "custodian-3"); err != nil || next.ID() != r1.ID() {
+		if next, _, err := m.rs.Next(3, "custodian-3"); err != nil || next.ID() != r1.ID() {
 			t.Fatalf("the replacement %s comes to of custodian three: %v", m.c.kid, err)
 		}
 	}
-	if _, err := one.rs.Next(4, "custodian-3"); err == nil {
+	if _, _, err := one.rs.Next(4, "custodian-3"); err == nil {
 		t.Fatal("a replacement of a place the set has not")
 	}
-	if _, err := one.rs.Next(3, "custodian-2"); err == nil || !strings.Contains(err.Error(), "place 3 of the set in force for this machine is custodian-3's, not custodian-2's") {
+	if _, _, err := one.rs.Next(3, "custodian-2"); err == nil || !strings.Contains(err.Error(), "place 3 of the set in force for this machine is custodian-3's, not custodian-2's") {
 		t.Fatalf("a replacement of a machine in a place that is another's: %v", err)
 	}
 	in1 := x.wire(x.reserve[0], 3, nil)
@@ -106,12 +106,12 @@ func TestReplacing_WhatAMachineTakesItsRoundsIn(t *testing.T) {
 	// machine of the reserve.
 	r2, err := x.pol.Replacement(r1.To, 1, 2)
 	must(t, err)
-	if next, err := two.rs.Next(1, "custodian-1"); err != nil || next.ID() != r2.ID() {
+	if next, _, err := two.rs.Next(1, "custodian-1"); err != nil || next.ID() != r2.ID() {
 		t.Fatalf("the replacement custodian two comes to of custodian one, after the first replacement: %v", err)
 	}
 	// Custodian three, held lost still by whoever has not heard the set it
 	// is in, was replaced already: there is no replacement of it.
-	if _, err := two.rs.Next(3, "custodian-3"); err == nil || !strings.Contains(err.Error(), "the machine held lost was replaced already") {
+	if _, _, err := two.rs.Next(3, "custodian-3"); err == nil || !strings.Contains(err.Error(), "the machine held lost was replaced already") {
 		t.Fatalf("a replacement of the machine the first replacement replaced: %v", err)
 	}
 

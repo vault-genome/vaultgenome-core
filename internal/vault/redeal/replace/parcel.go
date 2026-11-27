@@ -70,8 +70,12 @@ type Turned struct {
 	// Stopped says that a fault is on this machine's record of the
 	// re-dealing: it accepts nothing more of it, deals nothing more in it
 	// and puts nothing more of it in force. Elsewhere says that another
-	// re-dealing of the set stands for it.
-	Stopped, Elsewhere bool
+	// re-dealing of the set stands for it. OtherSide says that it accepted
+	// the openings of a re-dealing of the set that leaves another holder
+	// out, and so takes no part in this one, which stands for nobody; Side
+	// says it as the rules do.
+	Stopped, Elsewhere, OtherSide bool
+	Side                          string
 	// Later is what could not be done now and may be done at a later turn,
 	// each said: an offer that is still missing, a key the machine has no
 	// record of yet, a TEE's report that could not be checked.
@@ -87,6 +91,8 @@ func (t *Turned) later(what string, err error) {
 		t.Stopped = true
 	case errors.Is(err, ErrElsewhere):
 		t.Elsewhere = true
+	case errors.Is(err, ErrOtherSide):
+		t.OtherSide, t.Side = true, err.Error()
 	default:
 		t.Later = append(t.Later, fmt.Errorf("%s: %w", what, err))
 	}

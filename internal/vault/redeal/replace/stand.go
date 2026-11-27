@@ -41,6 +41,22 @@ import (
 // machine: it takes part in no other.
 var ErrElsewhere = errors.New("replace: another re-dealing of the set stands for this machine")
 
+// ErrOtherSide says that this machine has accepted the openings of a
+// re-dealing of the set that leaves out another holder than this one does:
+// it takes no part in this one, which so stands for nobody
+// (internal/vault/redeal, the rule of one side).
+var ErrOtherSide = errors.New("replace: this machine accepted the openings of a re-dealing of the set that leaves another holder out")
+
+// refused says what the rules refused this machine: ErrOtherSide when the
+// re-dealing leaves out another holder than one whose openings it has
+// accepted, ErrElsewhere when another re-dealing stands for it.
+func refused(err error) error {
+	if errors.Is(err, redeal.ErrOtherSide) {
+		return fmt.Errorf("%w: %v", ErrOtherSide, err)
+	}
+	return fmt.Errorf("%w: %v", ErrElsewhere, err)
+}
+
 // StoodPayload is the JSON payload of a KindCustodySetChanged audit event:
 // that a re-dealing stands for this machine — when it names no generation
 // —, or that this machine has put the new shares of the generations named
@@ -144,11 +160,18 @@ func sameSet(a, b []statement.Seat) bool {
 }
 
 // read reads what this machine keeps of one re-dealing of the set into a
-// part, and into the Holder under the rank given.
-func (m Member) read(k *kept.Redealing, rank int, h *redeal.Holder) (*part, error) {
+// part, and into the Holder under the rank and the place in the order
+// given.
+func (m Member) read(k *kept.Redealing, rank, order int, h *redeal.Holder) (*part, error) {
 	r := k.Redealing()
 	p := &part{kept: k, r: r, says: map[string]string{}, said: map[uint32]map[string]heard{}, forced: map[uint32]map[string]told{}}
-	if err := h.Add(redeal.Attempt{Rank: rank, Dealers: ids(r.Dealers()), Members: ids(r.To)}); err != nil {
+	a := redeal.Attempt{Rank: rank, Order: order, Dealers: ids(r.Dealers()), Members: ids(r.To)}
+	// Its side: the holder it leaves out of the new set — the machine in the
+	// place that changes; none, of a renewal.
+	if come, ok := r.Comes(); ok {
+		a.Leaves = redeal.ID(r.From[come.Place-1].ID)
+	}
+	if err := h.Add(a); err != nil {
 		return nil, err
 	}
 	me, place := m.me(), uint32(0)
@@ -224,6 +247,21 @@ func (m Member) read(k *kept.Redealing, rank int, h *redeal.Holder) (*part, erro
 			p.says[g.KeyID] = a.Says()
 		}
 	}
+	// The machine that comes in accepts the openings after every holder that
+	// deals (internal/vault/redeal): until it has, it counts the acceptance
+	// of a holder that deals by what its own would say — of the opening of
+	// each of them, as it holds them.
+	if k == m.Kept && p.agreed == "" && !slices.ContainsFunc(r.Dealers(), func(s statement.Seat) bool { return s.ID == me }) {
+		if would, ok := m.wouldAgree(); ok {
+			for _, d := range r.Dealers() {
+				if _, ok := p.said[d.Place][would]; ok {
+					if err := h.Agreed(rank, redeal.ID(d.ID)); err != nil {
+						return nil, err
+					}
+				}
+			}
+		}
+	}
 	for _, seat := range r.To {
 		if _, ok := p.said[seat.Place][p.agreed]; ok {
 			if err := h.Agreed(rank, redeal.ID(seat.ID)); err != nil {
@@ -291,18 +329,22 @@ func (m Member) family() (*redeal.Holder, map[int]*part, int, error) {
 	if err != nil {
 		return nil, nil, 0, err
 	}
-	parts, mine := map[int]*part{}, -1
+	parts, mine, order := map[int]*part{}, -1, 0
 	for rank, k := range all {
 		r := k.Redealing()
 		if !sameSet(r.From, m.Redealing.From) {
 			return nil, nil, 0, fmt.Errorf("replace: the re-dealing %.12s is of another set than this one", r.ID())
 		}
+		// Its place in the order of the set's re-dealings: by its policy, and
+		// by the machine of the reserve it goes to. Two that go to one machine
+		// of the reserve — into one place of the set, or into another — have
+		// one place in that order (redeal.Attempt.Order).
 		if rank > 0 {
-			if before := all[rank-1].Redealing(); before.PolicySerial == r.PolicySerial && before.Rank == r.Rank {
-				return nil, nil, 0, fmt.Errorf("replace: this machine keeps two re-dealings of rank %d under policy %d: a rank names one new set", r.Rank, r.PolicySerial)
+			if before := all[rank-1].Redealing(); before.PolicySerial != r.PolicySerial || before.Rank != r.Rank {
+				order++
 			}
 		}
-		p, err := m.read(k, rank, h)
+		p, err := m.read(k, rank, order, h)
 		if err != nil {
 			return nil, nil, 0, err
 		}
@@ -314,15 +356,32 @@ func (m Member) family() (*redeal.Holder, map[int]*part, int, error) {
 	return h, parts, mine, nil
 }
 
+// wouldAgree is what this machine's acceptance of the openings would say —
+// of the opening of every dealer, as it holds them —; false while it does
+// not hold the opening of each.
+func (m Member) wouldAgree() (string, bool) {
+	joints, err := m.joints()
+	if err != nil {
+		return "", false
+	}
+	for _, j := range joints {
+		if len(j.keyIDs) == 0 {
+			return statement.Acceptance{Redealing: m.Redealing.ID(), Dealings: j.refs()}.Says(), true
+		}
+	}
+	return "", false
+}
+
 // elsewhere says ErrElsewhere when another re-dealing of the set stands for
-// this machine.
+// this machine, and ErrOtherSide when it accepted the openings of one that
+// leaves another holder out: in either it takes no part in this one.
 func (m Member) elsewhere() error {
 	h, _, rank, err := m.family()
 	if err != nil {
 		return err
 	}
-	if err := h.MayAgree(rank); err != nil {
-		return fmt.Errorf("%w: %v", ErrElsewhere, err)
+	if err := h.MayTakePart(rank); err != nil {
+		return refused(err)
 	}
 	return nil
 }
@@ -480,8 +539,8 @@ func (m Member) Stand() ([][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := h.MayAgree(rank); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrElsewhere, err)
+	if err := h.MayTakePart(rank); err != nil {
+		return nil, refused(err)
 	}
 	p := parts[rank]
 	// What it stands on of its own is on its log first: an acceptance kept

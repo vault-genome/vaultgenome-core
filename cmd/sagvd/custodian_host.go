@@ -875,7 +875,10 @@ func (h *custodianHost) rounds(ctx context.Context, t *tending) error {
 		held = hh.Lost()
 	}
 	for _, lost := range held {
-		r, err := rs.Next(lost.Place, lost.ID)
+		r, past, err := rs.Next(lost.Place, lost.ID)
+		for _, s := range past {
+			h.saySilent(s)
+		}
 		if err != nil {
 			h.sayOnce(fmt.Sprintf("next %d", lost.Place), "a custodian held lost has no replacement to open", err.Error())
 			continue
@@ -932,13 +935,41 @@ func (h *custodianHost) round(ctx context.Context, t *tending, r statement.Redea
 		h.inForce[r.ID()] = n
 		t.changed()
 	}
+	h.sayRound(r, turned)
+	h.sayWaiting(r, held)
+	return nil
+}
+
+// sayRound says once what a round in a re-dealing came to that is for the
+// operator to know: what it left for the next round; and that it is of the
+// other side. A re-dealing of the set that leaves out another holder than
+// one whose openings this machine accepted it takes no part in, and that
+// re-dealing stands for nobody (internal/vault/redeal, the rule of one
+// side). Where the holders that stay chose two sides, none stands: the set
+// opens its generations by its old sharing, and the operator's next policy
+// carries it on (ADR 0042, decision 8).
+func (h *custodianHost) sayRound(r statement.Redealing, turned replace.Turned) {
 	later := make([]string, len(turned.Later))
 	for i, err := range turned.Later {
 		later[i] = err.Error()
 	}
 	h.sayOnce("round "+r.ID(), "a round in a re-dealing left something for the next", strings.Join(later, "; "))
-	h.sayWaiting(r, held)
-	return nil
+	if turned.OtherSide {
+		h.sayOnce("side "+r.ID(), "this custodian accepted the openings of a re-dealing of the set that leaves another custodian out, and takes no part in this one", fmt.Sprintf("the re-dealing %.12s: %s", r.ID(), turned.Side))
+	}
+}
+
+// saySilent says once that the machine of the reserve a replacement brings
+// in has kept silent to this custodian, which stays, for longer than the
+// policy's time to hold a custodian lost, and since when: it is gone past,
+// and the replacement into the same place is the one by the machine after
+// it in the reserve (failover.Replacements.Next). Should it answer again
+// and keep silent anew, that is said again.
+func (h *custodianHost) saySilent(s failover.Silence) {
+	r := s.Redealing
+	come, _ := r.Comes()
+	h.sayOnce("silent "+r.ID(), "the machine of the reserve a replacement brings in has kept silent to this custodian longer than the policy's time to hold a custodian lost, and is gone past",
+		fmt.Sprintf("%s, by the re-dealing %.12s to the machine at rank %d of the reserve, into place %d: silent since %s", come.ID, r.ID(), r.Rank, come.Place, s.Since.UTC().Format(time.RFC3339)))
 }
 
 // sayWaiting says, once for each change, what of a re-dealing this machine

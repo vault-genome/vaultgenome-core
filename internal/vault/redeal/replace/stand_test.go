@@ -6,6 +6,7 @@ package replace
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -62,12 +63,30 @@ func (x *rig) opened(p map[uint32]*party, gens ...int) {
 	}
 }
 
-// accepts has every member join and accept; it returns each member's
-// acceptances: that of the openings first.
+// accepts has every member join and accept — the holders that deal first,
+// and the machine that comes in once it has taken their acceptances of the
+// openings: it accepts the openings after every holder that deals has
+// (internal/vault/redeal) —; it returns each member's acceptances: that of
+// the openings first.
 func (x *rig) accepts(p map[uint32]*party) map[uint32][][]byte {
 	x.t.Helper()
-	out := map[uint32][][]byte{}
+	come, comes := p[1].member().Redealing.Comes()
+	var order []uint32
 	for place := uint32(1); place <= 3; place++ {
+		if !comes || place != come.Place {
+			order = append(order, place)
+		}
+	}
+	if comes {
+		order = append(order, come.Place)
+	}
+	out := map[uint32][][]byte{}
+	for _, place := range order {
+		if comes && place == come.Place {
+			for _, raws := range out {
+				require.NoError(x.t, p[place].member().Accepted(raws[0]))
+			}
+		}
 		got, err := p[place].member().Join()
 		require.NoError(x.t, err)
 		for _, set := range []bool{true, false} {
@@ -146,17 +165,19 @@ func TestStand_TheReDealingStandsAndItsGenerationsComeInForce(t *testing.T) {
 	for place := uint32(1); place <= 3; place++ {
 		require.Len(t, accepted[place], 2)
 	}
-	// On its own acceptances alone nothing stands; nor with those of one
-	// other member.
-	for _, from := range []uint32{0, 2} {
+	// On its own acceptances alone nothing stands for a custodian that
+	// deals; nor with those of one other member. (The machine that comes in
+	// accepts the openings once it has the acceptances of the two that
+	// deal: internal/vault/redeal.)
+	for _, from := range []uint32{0, 3} {
 		for _, raw := range accepted[from] {
-			require.NoError(t, p[1].member().Accepted(raw))
+			require.NoError(t, p[2].member().Accepted(raw))
 		}
-		none, err := p[1].member().Stand()
+		none, err := p[2].member().Stand()
 		require.NoError(t, err)
 		require.Empty(t, none)
-		require.Empty(t, p[1].said(kept.InForce))
-		require.Empty(t, p[1].stood())
+		require.Empty(t, p[2].said(kept.InForce))
+		require.Empty(t, p[2].stood())
 	}
 	x.hears(p, accepted)
 	refs := func(i int) []statement.AcceptanceRef {
@@ -243,8 +264,10 @@ func TestStand_WhatIsNoCertificate(t *testing.T) {
 	p := x.parties()
 	x.opened(p, 0, 1)
 	accepted := x.accepts(p)
-	for _, raw := range accepted[2] {
-		require.NoError(t, p[1].member().Accepted(raw))
+	// Custodian 2, which deals, takes the acceptances of the machine that
+	// comes in.
+	for _, raw := range accepted[1] {
+		require.NoError(t, p[2].member().Accepted(raw))
 	}
 	// Custodian 3 accepts other dealings than this machine joined from: its
 	// acceptance is its own, and it is taken — and it is no part of a
@@ -254,34 +277,34 @@ func TestStand_WhatIsNoCertificate(t *testing.T) {
 	other[0].SHA256 = x.policy
 	odd, err := x.machines[3].maker().Accept(x.r, other, nil, start)
 	require.NoError(t, err)
-	require.NoError(t, p[1].member().Accepted(odd))
-	none, err := p[1].member().Stand()
+	require.NoError(t, p[2].member().Accepted(odd))
+	none, err := p[2].member().Stand()
 	require.NoError(t, err)
 	require.Empty(t, none)
-	require.Empty(t, p[1].stood())
+	require.Empty(t, p[2].stood())
 
 	// Its acceptance of the openings: the re-dealing stands, and that is all.
-	require.NoError(t, p[1].member().Accepted(accepted[3][0]))
-	got, err := p[1].member().Stand()
+	require.NoError(t, p[2].member().Accepted(accepted[3][0]))
+	got, err := p[2].member().Stand()
 	require.NoError(t, err)
 	require.Len(t, got, 1)
-	stood := p[1].stood()
+	stood := p[2].stood()
 	require.Len(t, stood, 1)
 	require.Empty(t, stood[0].Generations)
 	require.Equal(t, x.r.To, stood[0].To)
 	// And its acceptance of the generations: they come in force.
-	require.NoError(t, p[1].member().Accepted(accepted[3][1]))
-	got, err = p[1].member().Stand()
+	require.NoError(t, p[2].member().Accepted(accepted[3][1]))
+	got, err = p[2].member().Stand()
 	require.NoError(t, err)
 	require.Len(t, got, 2)
-	stood = p[1].stood()
+	stood = p[2].stood()
 	require.Len(t, stood, 2)
 	require.Len(t, stood[1].Generations, 2)
 
 	// With a fault on its record of the re-dealing a machine has nothing
-	// stand: not what it could have, and not again what it has.
-	for _, q := range []*party{p[1], p[2]} {
-		if q == p[2] {
+	// stand: not again what it has, and not what it could have.
+	for _, q := range []*party{p[2], p[1]} {
+		if q == p[1] {
 			x.hears(p, accepted)
 		}
 		_, err := q.member().Kept.Put(kept.Accusation, 3, []byte("the accusation of custodian 3, as this machine took it"))
@@ -599,6 +622,10 @@ func TestMember_TakesTheStatementsOfTheOthers(t *testing.T) {
 		kept.InForce:    {records[0], Member.InForce, "a record that the re-dealing is in force", statement.MaxBytes},
 	} {
 		fresh := p[1].copy()
+		// What the machine that comes in keeps of the others before: the
+		// acceptances of the openings by the two that deal, which it took
+		// before it accepted them itself.
+		before := p[1].said(kind)
 		for name, bad := range map[string]struct {
 			raw    []byte
 			member func(m *Member)
@@ -633,22 +660,21 @@ func TestMember_TakesTheStatementsOfTheOthers(t *testing.T) {
 				bad.member(&m)
 			}
 			require.ErrorContains(t, c.take(m, bad.raw), bad.says, "%s %s", kind, name)
-			for _, s := range p[1].said(kind) {
-				require.EqualValues(t, 1, s.Place, "%s %s: nothing of another member is kept", kind, name)
-			}
+			require.Equal(t, before, p[1].said(kind), "%s %s: nothing more of another member is kept", kind, name)
 		}
 		// As it came it is taken, and kept once. One that is kept is not held
 		// to its chip's report again: the maker of the chip may not answer
 		// then, and what was taken is not lost for that.
 		require.NoError(t, c.take(p[1].member(), c.raw), kind)
-		others := 0
+		require.NoError(t, c.take(p[1].member(), c.raw), kind)
+		once := 0
 		for _, s := range p[1].said(kind) {
-			if s.Place == 2 {
-				others++
-				require.Equal(t, c.raw, s.Raw, kind)
+			if s.Place == 2 && bytes.Equal(s.Raw, c.raw) {
+				once++
 			}
 		}
-		require.Equal(t, 1, others, kind)
+		require.Equal(t, 1, once, kind)
+		require.Len(t, p[1].said(kind), len(before)+1, kind)
 		deaf := p[1].member()
 		deaf.Machines = func(place uint32) (statement.Check, kms.Suite, bool) {
 			check, s, ok := x.seats(place)
@@ -668,10 +694,11 @@ func TestMember_TakesTheStatementsOfTheOthers(t *testing.T) {
 }
 
 // The rules are of the re-dealings of one set. What a machine keeps of a
-// re-dealing of another set is not theirs to read, and of two re-dealings
-// of one rank it takes part in neither: a rank names one new set. The
-// re-dealings are in the order of their policies and, under one policy, of
-// their ranks.
+// re-dealing of another set is not theirs to read; two re-dealings of one
+// rank — one machine of the reserve, into two places — are both of the
+// set, and of those that leave different holders out a holder accepts the
+// openings of one side (internal/vault/redeal). The re-dealings are in the
+// order of their policies and, under one policy, of their ranks.
 func TestStand_TheReDealingsOfOneSet(t *testing.T) {
 	x := newRig(t)
 	p := x.parties()
@@ -695,16 +722,24 @@ func TestStand_TheReDealingsOfOneSet(t *testing.T) {
 	for _, err := range acts(p[2].member()) {
 		require.ErrorContains(t, err, "is of another set than this one")
 	}
+	require.Empty(t, p[2].log)
 	// The first machine of the reserve in the place of custodian 3, and not
-	// of custodian 1: the same rank, another new set.
+	// of custodian 1: the same rank, another new set. It holds custodian 2
+	// to nothing while custodian 2 has accepted the openings of neither (the
+	// rule of one side): what it does beside it is what it does without it.
 	twin := x.r
 	twin.To = []statement.Seat{{Place: 1, ID: "custodian-1"}, {Place: 2, ID: "custodian-2"}, {Place: 3, ID: "reserve-1"}}
 	require.NoError(t, twin.Validate())
-	p[2].knows = []statement.Redealing{twin}
-	for _, err := range acts(p[2].member()) {
-		require.ErrorContains(t, err, "two re-dealings of rank 1 under policy 7")
+	alone, beside := p[2].copy(), p[2].copy()
+	alone.knows, beside.knows = nil, []statement.Redealing{twin}
+	said := func(errs []error) []string {
+		out := make([]string, len(errs))
+		for i, err := range errs {
+			out[i] = fmt.Sprint(err)
+		}
+		return out
 	}
-	require.Empty(t, p[2].log)
+	require.Equal(t, said(acts(alone.member())), said(acts(beside.member())), "what custodian 2 does beside another re-dealing of the set to the same machine")
 
 	// The order: the re-dealing to the second machine under this policy, and
 	// the one to the first machine under the operator's next.
@@ -746,43 +781,45 @@ func TestStand_WhatLiesAmongTheStatementsOfTheOthers(t *testing.T) {
 	p := x.parties()
 	x.opened(p, 0)
 	accepted := x.accepts(p)
-	for _, raw := range accepted[2] {
-		require.NoError(t, p[1].member().Accepted(raw))
+	// Custodian 2, which deals, takes the acceptances of the machine that
+	// comes in.
+	for _, raw := range accepted[1] {
+		require.NoError(t, p[2].member().Accepted(raw))
 	}
 	for kind, raw := range map[kept.Kind]string{kept.Acceptance: "what is no acceptance", kept.InForce: "what is no record"} {
-		_, err := p[1].member().Kept.Put(kind, 3, []byte(raw))
+		_, err := p[2].member().Kept.Put(kind, 3, []byte(raw))
 		require.NoError(t, err)
 	}
-	elsewhere, err := json.Marshal(statement.InForce{Head: statement.Head{Place: 2}, Redealing: x.policy, Says: accepted1(t, accepted[1][0]).Says()})
+	elsewhere, err := json.Marshal(statement.InForce{Head: statement.Head{Place: 1}, Redealing: x.policy, Says: accepted1(t, accepted[2][0]).Says()})
 	require.NoError(t, err)
-	_, err = p[1].member().Kept.Put(kept.InForce, 3, elsewhere)
+	_, err = p[2].member().Kept.Put(kept.InForce, 3, elsewhere)
 	require.NoError(t, err)
-	// Custodian 2's acceptance under custodian 3's place is not custodian
-	// 3's; and a record that says what this machine's acceptance says, of a
-	// place past the set, is nobody's.
-	_, err = p[1].member().Kept.Put(kept.Acceptance, 3, accepted[2][0])
+	// The acceptance of the machine that comes in under custodian 3's place
+	// is not custodian 3's; and a record that says what this machine's
+	// acceptance says, of a place past the set, is nobody's.
+	_, err = p[2].member().Kept.Put(kept.Acceptance, 3, accepted[1][0])
 	require.NoError(t, err)
-	past, err := json.Marshal(statement.InForce{Head: statement.Head{Place: 4}, Redealing: x.r.ID(), Says: accepted1(t, accepted[1][0]).Says()})
+	past, err := json.Marshal(statement.InForce{Head: statement.Head{Place: 4}, Redealing: x.r.ID(), Says: accepted1(t, accepted[2][0]).Says()})
 	require.NoError(t, err)
-	_, err = p[1].member().Kept.Put(kept.InForce, 4, past)
+	_, err = p[2].member().Kept.Put(kept.InForce, 4, past)
 	require.NoError(t, err)
-	none, err := p[1].member().Stand()
+	none, err := p[2].member().Stand()
 	require.NoError(t, err)
 	require.Empty(t, none)
 
-	forged := accepted1(t, accepted[1][0])
+	forged := accepted1(t, accepted[2][0])
 	forged.Place, forged.From = 3, "custodian-9"
 	raw, err := json.Marshal(forged)
 	require.NoError(t, err)
-	_, err = p[1].member().Kept.Put(kept.Acceptance, 3, raw)
+	_, err = p[2].member().Kept.Put(kept.Acceptance, 3, raw)
 	require.NoError(t, err)
-	got, err := p[1].member().Stand()
+	got, err := p[2].member().Stand()
 	require.ErrorContains(t, err, "acceptance 3 is not that of the member in place 3")
 	require.Nil(t, got)
-	for _, s := range p[1].said(kept.InForce) {
-		require.NotEqualValues(t, 1, s.Place, "it has signed no record of its own")
+	for _, s := range p[2].said(kept.InForce) {
+		require.NotEqualValues(t, 2, s.Place, "it has signed no record of its own")
 	}
-	require.Empty(t, p[1].stood())
+	require.Empty(t, p[2].stood())
 }
 
 // Nothing in the directory is taken on its word, of this re-dealing or of

@@ -245,8 +245,8 @@ func (m Member) Join() ([][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := h.MayAgree(rank); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrElsewhere, err)
+	if err := h.MayTakePart(rank); err != nil {
+		return nil, refused(err)
 	}
 	joints, err := m.joints()
 	if err != nil {
@@ -270,6 +270,12 @@ func (m Member) Join() ([][]byte, error) {
 		// joined, and it keeps no other set from being accepted (finding
 		// A3-10). Its destruction is on the log, with why.
 		if slices.ContainsFunc(j.keyIDs, func(keyID string) bool { return destroyed[keyID] }) {
+			continue
+		}
+		// The openings it accepts as the rules let it: the machine that comes
+		// in after every holder that deals has (internal/vault/redeal). Until
+		// then there is nothing new to accept.
+		if len(j.keyIDs) == 0 && h.MayAgree(rank) != nil {
 			continue
 		}
 		if err := m.accept(j); err != nil {

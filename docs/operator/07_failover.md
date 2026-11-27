@@ -624,6 +624,42 @@ releases its own share, and the standby assembles the key inside its TEE.
   takes a higher serial. Under the operator's next policy, a removal of
   the policy before removes nobody.
 
+  **When two replacements name different custodians lost.** A custodian
+  astray, or two losses that overlap, can open the replacements of two
+  different custodians. Each custodian accepts the openings of the
+  replacements that leave one custodian out, and of no other: of a
+  replacement of the other side it says once, at `INFO`, "this custodian
+  accepted the openings of a re-dealing of the set that leaves another
+  custodian out, and takes no part in this one", naming it. Where the
+  custodians that stay accepted the openings of different sides — each
+  of three named lost by the two others, or two custodians of four that
+  stay in both and chose two sides —, no replacement comes to stand.
+  Nothing is destroyed: the set opens every generation by its old
+  sharing, and a failover gives the key as before; but the set is not
+  made whole by itself, and the `WARN` above names the agreements that
+  have not come. Sign the operator's next policy with the set you want
+  (§6): a removal by the stop list does not help here, because a
+  custodian that accepted the openings of one side takes no part in a
+  replacement of the other (ADR 0042, decision 8, "What the rules do not
+  give").
+
+  **A machine of the reserve that does not answer is gone past.** Once
+  the machine a replacement brings in has kept silent to a custodian
+  that stays for longer than `lost_after` — since its last answer, its
+  offer or the contents of its parcel, or since the custodian's first
+  round in the replacement when none came; a machine that answers only
+  that it has nothing yet is silent —, the custodian says once, at
+  `INFO`, "the machine of the reserve a replacement brings in has kept
+  silent to this custodian longer than the policy's time to hold a
+  custodian lost, and is gone past", naming the machine, the re-dealing,
+  its rank and place, and since when; and it opens the replacement into
+  the same place by the next machine of the reserve — its "opens its
+  replacement" line names that rank. Of the two, one comes to stand.
+  Past the last machine of the reserve there is none to open: the
+  custodian says "a custodian held lost has no replacement to open", and
+  why; provision a machine and sign the operator's next policy with it
+  (§6).
+
   **A machine of the reserve runs `sagvd failover` too**, under the same
   policy and stop list, on a config of its own made as a custodian's:
   `key_escrow_path` is the escrow key the policy names for it, its
@@ -639,9 +675,10 @@ releases its own share, and the standby assembles the key inside its TEE.
   from where it keeps the replacement —, and takes its rounds. Once the
   replacement stands for it, it is a custodian of the set: it tends its
   shares, hears the others and is heard by them, and watches the primary
-  as the others do. A machine of the reserve comes into one place; the
-  reserve is taken in the order the policy names it, a machine for each
-  replacement.
+  as the others do. A machine of the reserve comes into one place — a
+  replacement may ask it into another as well, and it follows the side
+  the custodians accept —; the reserve is taken in the order the policy
+  names it, and a machine of it that keeps silent is gone past.
 
   Between failovers the custodian takes each share the sentinel deals it,
   holds it to the seal record, records `KEY_SHARE_HELD`, and says in its

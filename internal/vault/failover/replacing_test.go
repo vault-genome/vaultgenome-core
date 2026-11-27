@@ -1010,10 +1010,11 @@ func anotherDigest(d string) string {
 // What a machine takes no part in, and what it does not answer: a
 // re-dealing under another policy, a renewal, one of a set that an earlier
 // re-dealing left, one the policy does not let the set make, one that deals
-// to a set this machine is not of, a second one to the machine at one rank;
-// a question that names no re-dealing, one that is not its asker's; a
-// parcel that is none, and one that would begin something. Of none of them
-// does it keep anything. And what Replacements is not made of.
+// to a set this machine is not of; a question that names no re-dealing, one
+// that is not its asker's; a parcel that is none, and one that would begin
+// something. Of none of them does it keep anything. A second re-dealing to
+// the machine at one rank, into another place, it takes part in. And what
+// Replacements is not made of.
 func TestReplacing_WhatAMachineTakesNoPartIn(t *testing.T) {
 	x := newReplacingRig(t, 2)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
@@ -1162,35 +1163,34 @@ func TestReplacing_WhatAMachineTakesNoPartIn(t *testing.T) {
 		t.Fatalf("the machine that comes in keeps %d re-dealings after a question that is its asker's", keeps(in))
 	}
 
-	// A rank of the reserve names one machine, and it comes into one place.
-	// The first machine of the reserve keeps the re-dealing that has it take
-	// place three; the one that would have it take place two — custodian
-	// three asks it for a key in that one, and the question is custodian
-	// three's — it takes no part in, by question or by a round of its own.
+	// A rank of the reserve names one machine, and two re-dealings of the set
+	// may ask it into two places (ADR 0042, decision 8). The first machine of
+	// the reserve keeps the re-dealing that has it take place three, and
+	// takes part as well in the one that would have it take place two —
+	// custodian three asks it for a key in that one, and the question is
+	// custodian three's —: of the two it accepts the openings of the one the
+	// holders that deal in it have accepted (internal/vault/redeal, the rule
+	// of one side).
 	elsewhere, err := x.pol.Replacement(x.pol.Set(), 2, 1)
 	must(t, err)
 	asker, err := three.rs.c.member(elsewhere, nil)
 	must(t, err)
-	rival, err := asker.Ask(2, number)
+	another, err := asker.Ask(2, number)
 	must(t, err)
-	_, err = in.rs.Asked(rival)
-	if !errors.Is(err, ErrNoMember) || !strings.Contains(err.Error(), "another re-dealing of the set to the machine at rank 1 of the reserve") {
+	if _, err := in.rs.Asked(another); err != nil {
 		t.Fatalf("a question for a key in a second re-dealing to the machine at one rank: %v", err)
 	}
-	if _, err := in.rs.Round(context.Background(), elsewhere, x.carrier, nil); !errors.Is(err, ErrNoMember) {
-		t.Fatalf("a round in a second re-dealing to the machine at one rank: %v", err)
-	}
-	if keeps(in) != 1 || len(in.rs.Known()) != 1 {
+	if keeps(in) != 2 || len(in.rs.Known()) != 2 {
 		t.Fatalf("the first machine of the reserve keeps %d re-dealings and knows of %d", keeps(in), len(in.rs.Known()))
 	}
 
-	// It has answered a question and taken no round: it has no parcel yet.
-	// Started again, it knows of no re-dealing and keeps this one.
+	// It has answered its questions and taken no round: it has no parcel
+	// yet. Started again, it knows of no re-dealing and keeps both.
 	if err := parcelOf(in, r.ID()); !errors.Is(err, ErrNoParcel) {
 		t.Fatalf("the parcel of a machine that has taken no round: %v", err)
 	}
 	again := x.wire(in.c, 3, in)
-	if len(again.rs.Known()) != 0 || keeps(again) != 1 {
+	if len(again.rs.Known()) != 0 || keeps(again) != 2 {
 		t.Fatalf("a machine that was started again knows of %d re-dealings and keeps %d", len(again.rs.Known()), keeps(again))
 	}
 
