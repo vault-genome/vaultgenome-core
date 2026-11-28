@@ -555,6 +555,10 @@ if [ "$LAYOUT" = three-clouds ]; then
     # ends here on another custodian's host has this one's word all the same.
     if fetch "progress/custodian-$i-admitted" "$BUILD/admitted-$i"; then log "   custodian $i: $(cut -c1-300 "$BUILD/admitted-$i")"; fi
   done
+  # What EC2 and Azure say of the two custodians' machines, while they
+  # stand: a custodian lost later in the run is no longer what its cloud
+  # says of it at the end (clouds.sh, afar_records).
+  afar_records
   if [ "$MODE" = preflight ]; then
     log "== 4. the preflight: each of the three custodians makes its keys on its own chip, and its part is over (up to 20 min)"
     for i in 1 2 3; do wait_obj "out/custodian-$i/DONE" 20 "custodian $i to make its keys on its chip"; done
@@ -566,7 +570,6 @@ if [ "$LAYOUT" = three-clouds ]; then
     for leg in $LEGS; do collect "$leg"; done
     gcloud compute instances describe "$(custodian 1)" --project "$PROJECT" --zone "$(zone_of "$(custodian 1)")" \
       --format='yaml(name,zone.basename(),machineType.basename(),cpuPlatform,confidentialInstanceConfig,shieldedInstanceConfig,status,creationTimestamp)' > "$EVIDENCE/custodian-1-instance.txt" 2>&1 || true
-    afar_records
     { echo "custodian-1=$(custodian 1) cloud=gcp zone=$(zone_of "$(custodian 1)") machine=$MACHINE_R ip=$(ip_of "$(custodian 1)")"
       afar_machines
       echo "bucket=gs://$BUCKET location=$BUCKET_REGION (deleted with the run)"; } > "$EVIDENCE/machines.txt"
@@ -974,7 +977,7 @@ for n in "$STANDBY" $(for i in $LEFT $SPARES; do custodian "$i"; done) "$STANDBY
   gcloud compute instances describe "$n" --project "$PROJECT" --zone "$z" \
     --format='yaml(name,zone.basename(),machineType.basename(),cpuPlatform,confidentialInstanceConfig,shieldedInstanceConfig,status,creationTimestamp)' > "$EVIDENCE/${n%-"$LOW"}-instance.txt" 2>&1 || true
 done
-[ "$LAYOUT" != three-clouds ] || afar_records
+[ "$LAYOUT" != three-clouds ] || afar_records -end
 # The checks are a script of their own: a record can be held to them again.
 if VG_RUNNER_NAMES="$RUNNER_NAMES" bash "$HERE/check.sh" "$EVIDENCE" 2>&1 | tee -a "$RUNLOG"; then RESULT=PASS; fi
 

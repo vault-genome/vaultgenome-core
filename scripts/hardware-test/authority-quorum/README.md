@@ -816,7 +816,7 @@ spoken.
 | `*/steps.txt`, `*/console.log`, `*/system.txt`, `metadata.txt` | the script's own account; the machines, each by its own cloud's word |
 | `*/admission-provision.json`, `admission-vault.log`, `admission-worker.log` | the chip of each machine held to the release's verifier before anything was asked of it: what `acpctl provision` stood up for the question, and the two daemons' logs — the session `sagvd` opened, or its refusal |
 | `postman/steps.txt`, `to-custodian-N.txt`, `from-custodian-N.txt`, `postman.err` | three clouds: what the postman carried to each of the two custodians and back, by name, with how many versions of each; what did not go through at first |
-| `custodian-2-instance.txt`, `custodian-3-instance.txt` | three clouds: what EC2 and Azure say of the custodian's machine — its type, where it stands, SEV-SNP enabled, a Confidential VM with its vTPM. Nothing that names an account |
+| `custodian-2-instance.txt`, `custodian-3-instance.txt`; `…-instance-end.txt` | three clouds: what EC2 and Azure say of the custodian's machine — its type, where it stands, SEV-SNP enabled, a Confidential VM with its vTPM —, taken once the three custodians are admitted, while it stands; and again at the end of the run, when a custodian lost in part two's second loss is terminated (on 2026-11-28 the first run to lose R2 so took its record at the end only, and the check read "terminated" for "running"). Nothing that names an account |
 | `sha256sums.txt` | every file of the record |
 
 No adapter, optimizer state, share or key is in the record: digests,

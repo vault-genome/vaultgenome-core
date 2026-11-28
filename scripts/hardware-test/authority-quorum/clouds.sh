@@ -190,15 +190,20 @@ afar_machines() {
   echo "aws: instance $AWS_ID and security group $AWS_SG (deleted with the run); azure: resource group $AZ_RG (deleted with the run)"
 }
 
-# afar_records: what each cloud says of the custodian's machine that
-# stands in it — nothing that names the account.
+# afar_records [<suffix>]: what each cloud says of the custodian's machine
+# that stands in it — nothing that names the account. Taken once the three
+# custodians are admitted, while each machine stands (custodian-N-
+# instance.txt, what the checks read), and again at the end of the run
+# (custodian-N-instance-end.txt), when one may have been lost: a machine
+# lost in part two's second loss is terminated by then, and EC2 says so.
 afar_records() {
+  local sfx="${1:-}"
   aws ec2 describe-instances --region "$AWS_REGION" --instance-ids "$AWS_ID" \
     --query 'Reservations[0].Instances[0].{type:InstanceType,zone:Placement.AvailabilityZone,ami:ImageId,sevsnp:CpuOptions.AmdSevSnp,boot:CurrentInstanceBootMode,state:State.Name,launched:LaunchTime}' \
-    --output json > "$EVIDENCE/custodian-2-instance.txt" 2>&1 || true
+    --output json > "$EVIDENCE/custodian-2-instance$sfx.txt" 2>&1 || true
   az vm show -g "$AZ_RG" -n "$(custodian 3)" -d \
     --query '{name:name,location:location,size:hardwareProfile.vmSize,securityType:securityProfile.securityType,secureBoot:securityProfile.uefiSettings.secureBootEnabled,vtpm:securityProfile.uefiSettings.vTpmEnabled,osDiskEncryption:storageProfile.osDisk.managedDisk.securityProfile.securityEncryptionType,image:storageProfile.imageReference.{publisher:publisher,offer:offer,sku:sku,version:exactVersion},state:powerState,created:timeCreated}' \
-    -o json > "$EVIDENCE/custodian-3-instance.txt" 2>&1 || true
+    -o json > "$EVIDENCE/custodian-3-instance$sfx.txt" 2>&1 || true
 }
 
 # afar_trace: on a run that did not pass, what EC2 kept of custodian 2's
