@@ -56,6 +56,11 @@ AZ_LOCATION="${VG_AZURE_LOCATION:-westeurope}"
 # Standard_DC2as_v5, in two regions, each stood on a host under that
 # floor, and the two of this size did not.
 AZ_SIZE="${VG_AZURE_SIZE:-Standard_DC4as_v5}"
+# The zone, where one is named: the hosts of one zone of a region can meet
+# that floor while another's do not — in westeurope on 2026-11-28 the
+# hosts of zone 1 ran the SNP firmware 0x1C, those of zones 2 and 3 0x17 —,
+# and where none is named Azure chooses the zone as well.
+AZ_ZONE="${VG_AZURE_ZONE:-}"
 AZ_IMAGE="${VG_AZURE_IMAGE:-Canonical:ubuntu-24_04-lts:cvm:latest}"
 AZ_ADMIN=vg
 ZONES_P="${VG_ZONES_P:-europe-west3-a,europe-west3-b,europe-west3-c}"
@@ -106,13 +111,13 @@ aws_up() {
 azure_up() {
   az group create -n "$AZ_RG" -l "$AZ_LOCATION" --tags app=vaultgenome purpose=authority-quorum-kit -o none
   CREATED_AZ=1
-  R3_IP="$(az vm create -g "$AZ_RG" -n "$(custodian 3)" -l "$AZ_LOCATION" --image "$AZ_IMAGE" --size "$AZ_SIZE" \
+  R3_IP="$(az vm create -g "$AZ_RG" -n "$(custodian 3)" -l "$AZ_LOCATION" ${AZ_ZONE:+--zone "$AZ_ZONE"} --image "$AZ_IMAGE" --size "$AZ_SIZE" \
     --security-type ConfidentialVM --os-disk-security-encryption-type DiskWithVMGuestState \
     --enable-secure-boot true --enable-vtpm true \
     --public-ip-sku Standard --admin-username "$AZ_ADMIN" --ssh-key-values "@$BUILD/postman-key.pub" \
     --custom-data "$BUILD/user-data-3" --nsg-rule NONE \
     --query publicIpAddress -o tsv)"
-  log "   $(custodian 3): $AZ_SIZE, a Confidential VM, in $AZ_LOCATION (resource group $AZ_RG), at $R3_IP"
+  log "   $(custodian 3): $AZ_SIZE, a Confidential VM, in $AZ_LOCATION${AZ_ZONE:+ zone $AZ_ZONE} (resource group $AZ_RG), at $R3_IP"
 }
 
 # nsg: the network security group Azure made for custodian 3's machine
@@ -180,7 +185,7 @@ afar_words() {
 # afar_machines: the lines of machines.txt for what stands outside Compute Engine's SEV-SNP machines
 afar_machines() {
   echo "custodian-2=$(custodian 2) cloud=aws region=$AWS_REGION machine=$AWS_TYPE ip=$R2_IP"
-  echo "custodian-3=$(custodian 3) cloud=azure location=$AZ_LOCATION machine=$AZ_SIZE ip=$R3_IP resource-group=$AZ_RG"
+  echo "custodian-3=$(custodian 3) cloud=azure location=$AZ_LOCATION zone=${AZ_ZONE:-chosen-by-azure} machine=$AZ_SIZE ip=$R3_IP resource-group=$AZ_RG"
   echo "postman=$POSTMAN zone=$(zone_of "$POSTMAN") machine=e2-small ip=$(ext_ip "$POSTMAN")"
   echo "aws: instance $AWS_ID and security group $AWS_SG (deleted with the run); azure: resource group $AZ_RG (deleted with the run)"
 }

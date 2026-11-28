@@ -989,4 +989,8 @@ admission, the run ends within minutes with the verifier's reason, and
 the next run is placed anew. The Azure machine's size (`VG_AZURE_SIZE`)
 is the one the deploy kit's records were made on; on 2026-11-20 four
 machines of the size below it, in two regions, each stood on a host under
-that floor.
+that floor. The zones of one region can differ as well: on 2026-11-28 two
+runs in westeurope were refused so, and one machine of this size in each
+of its zones showed why — the hosts of zone 1 ran the SNP firmware 0x1C,
+those of zones 2 and 3 0x17, under the floor of 0x1B —; `VG_AZURE_ZONE`
+names the zone, where Azure otherwise chooses it.
