@@ -4,6 +4,8 @@
 # test/corpus/sev-snp: the verdict, nineteen fields, and every single-byte mutant. Not part
 # of vault-gate: `make differential` on a developer's machine runs the Google leg alone
 # (snpguest is Linux x86-64), this workflow runs both on every push and pull request.
+# Two more second readers run here beside it: the auditor's own verifier of the audit log
+# (tools/auditor) and the reader of key shares (tools/keyshare, ADR 0042).
 name: differential
 
 on:
@@ -53,6 +55,8 @@ jobs:
         run: |
           VG_AUDITOR_RECORD="$RUNNER_TEMP/auditor-ci.json" \
           go test -tags differential ./internal/audit/chain/ -run TestDifferential_Auditor -count=1 -v 2>&1 | grep -v '^=== RUN'
+      - name: The second reader of key shares against internal/genome/keyshare (ADR 0042)
+        run: go test -tags differential ./internal/genome/keyshare/ -run TestDifferential_SecondReader -count=1 -v
       - name: Keep the run
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

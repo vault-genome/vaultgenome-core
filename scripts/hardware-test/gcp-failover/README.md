@@ -67,6 +67,23 @@ operator runbook [07](../../../docs/operator/07_failover.md).
    one — `acpctl sentinel identity --key` refuses it (exit 2). The thief
    who takes the file the sentinel runs from takes nothing.
 
+   Since [ADR 0043](../../../docs/adr/0043-the-sentinels-arming-is-on-the-record.md)
+   the sentinel's program starts on no outbox its last heartbeat closed —
+   the primary's last says `compromised` — and holds its tripwires to the
+   arming record the outbox holds; run as before, the rogue wrote nothing,
+   and the leg passed on the primary's silence alone (finding N6). The
+   thief now does what a thief holding the seed can: arms a sentinel of
+   their own on the standby's chip (`acpctl sentinel arm`, the stolen seed,
+   a tripwire of their own), puts that arming record in the place of the
+   primary's, and signs the next heartbeat on it, watching, under the
+   standby's report (`thief/`, built with the kit; nothing of it is in a
+   release). The sentinel's program then goes on with the stolen chain:
+   generation 2 of the thief's state, and heartbeats. Each of these is a
+   hard check of the leg — the thief's arming in the outbox, its
+   heartbeat, its generation 2 — and so is the refusal by the chip
+   (`MEASUREMENT … not in acceptable set` in the executor's log or
+   report): what the thief could not write.
+
 ## Results — run `20260916T021933Z`
 
 The same drill, with the escrow key sealed to the authority's chip

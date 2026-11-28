@@ -38,6 +38,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -48,6 +49,8 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/restore"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
@@ -60,6 +63,12 @@ const DefaultMaxBundleBytes int64 = 1 << 30
 // DefaultRescan is how often the Restorer looks again for the bundle of
 // a key that arrived before its bundle did.
 const DefaultRescan = 5 * time.Second
+
+// DefaultBodyReadTimeout bounds how long a bundle received over the API
+// may take to arrive when the configuration sets no bound: the default
+// time the destination's server gives its answer, past which an upload
+// gets none.
+const DefaultBodyReadTimeout = 30 * time.Second
 
 // receiptSuffix names a restore's signed receipt beside its tree.
 const receiptSuffix = ".receipt.json"
@@ -86,9 +95,27 @@ type Config struct {
 	// Rescan: zero selects DefaultRescan.
 	Rescan time.Duration
 
+	// Retention is the operator's policy's rule (failover.Policy.Retention),
+	// under a policy that names custodians: under its quarantine the
+	// generation this destination assembles, and names to every custodian,
+	// is one a failover may restore (sentinel.Retention.Choosable) sealed
+	// no later than the cutoff — the sentinel's last word in its copy of
+	// the outbox, less the quarantine (ADR 0042, decision 6). The
+	// custodians refuse every generation sealed after the cutoff; a
+	// destination that named those one by one stepped back from more than
+	// a receipt can name, and restored nothing. And the newest sealed by
+	// the cutoff may be one a machine a re-dealing brought in does not
+	// hold. Nil, or one with no quarantine: none.
+	Retention func() sentinel.Retention
+
 	// MaxBundleBytes bounds a bundle received over the API (POST
 	// /v1/genome/bundles); zero selects DefaultMaxBundleBytes.
 	MaxBundleBytes int64
+
+	// BodyReadTimeout bounds how long a bundle received over the API may
+	// take to arrive: the time the server gives its answer, as for a
+	// handshake. Zero selects DefaultBodyReadTimeout.
+	BodyReadTimeout time.Duration
 
 	// Gate, when set, runs the equivalence gate on every restored model
 	// before the receipt is signed, and puts its verdict in the receipt.
@@ -97,6 +124,21 @@ type Config struct {
 	// AfterRestore, when set, is the one command run after a restore whose
 	// gate passed (ADR 0041). It needs a required Gate.
 	AfterRestore *AfterRestoreConfig
+
+	// RefusedShares, when set, tells which shares were refused for a key
+	// that came here in custodians' shares (ADR 0042), up to now: the
+	// receipt of such a key's restore names them as they stand when it is
+	// signed, and not only as they stood when the key was assembled.
+	// acp-bootstrap hands it the Receiver's.
+	RefusedShares func(kid ids.KeyID) []receipt.RefusedShare
+	// LateReleases, when set, tells which releases of the sharing a key
+	// came of reached this destination after the key was assembled, up to
+	// now: the receipt names them (receipt.Custody.Late), so that a
+	// custodian whose share was not needed holds the restore to its own
+	// release (finding A6-9). A late release that comes after the receipt
+	// is signed has it signed again (LateCame). acp-bootstrap hands it
+	// the Receiver's.
+	LateReleases func(kid ids.KeyID) []receipt.Release
 }
 
 // Placeholders of an after-restore command's arguments, beside
@@ -161,10 +203,14 @@ const (
 
 // Record is the public account of one released key's restore.
 type Record struct {
-	KeyID         string          `json:"key_id"`
-	DecisionID    string          `json:"decision_id"`
-	RequestID     string          `json:"request_id"`
-	TokenID       string          `json:"token_id"`
+	KeyID string `json:"key_id"`
+	// The one release the key came in; absent for a key assembled here
+	// from custodians' shares, whose releases Custody names (ADR 0042).
+	DecisionID string           `json:"decision_id,omitempty"`
+	RequestID  string           `json:"request_id,omitempty"`
+	TokenID    string           `json:"token_id,omitempty"`
+	Custody    *receipt.Custody `json:"custody,omitempty"`
+
 	State         State           `json:"state"`
 	KeyReceivedAt time.Time       `json:"key_received_at"`
 	Bundle        string          `json:"bundle,omitempty"`
@@ -183,13 +229,36 @@ type Record struct {
 type entry struct {
 	rec    Record
 	signed *receipt.Signed
+	// failed is the TEE's word that the restore failed, when it failed and
+	// the TEE signed it (receipt.SignFailure): what a source believes the
+	// failure on.
+	failed *receipt.SignedFailure
 }
 
-// indexed caches one bundle file's key ID, keyed by its size and mtime.
+// indexed caches one bundle file's key ID, keyed by its size and mtime,
+// and its digest once it was read for one.
 type indexed struct {
 	size  int64
 	mtime time.Time
 	kid   string // "" when the file is not a readable v3 bundle
+	// sum is the file's SHA-256 (hex), read once for a file of this size
+	// and time; summed says that it was.
+	sum    string
+	summed bool
+	// seen: the file, as it is now, was held to a seal record before; a
+	// file that is not the bundle its record names is said once.
+	seen bool
+	// reading is the reading of the file, as it is now, for its digest,
+	// while one is under way: whoever asks meanwhile waits for it and
+	// reads nothing again.
+	reading *reading
+}
+
+// reading is one reading of a bundle file for its digest.
+type reading struct {
+	done chan struct{}
+	sum  string
+	err  error
 }
 
 // Restorer restores released genomes. Construct with New; run Run in a
@@ -207,6 +276,26 @@ type Restorer struct {
 	// uploadMu orders bundles received over the API: the check that no
 	// other bundle carries the same key, and the rename that stores one.
 	uploadMu sync.Mutex
+	// resignMu orders the signings of a receipt again (LateCame): one
+	// after another, each from the receipt the one before kept.
+	resignMu sync.Mutex
+	// scanMu orders the readers of BundleDir's index: the restore loop
+	// and whoever asks what is held whole. It is not held while a bundle
+	// is read for its digest.
+	scanMu sync.Mutex
+	// identify reads a bundle file whole (bundle.Identify), and reads
+	// counts the readings.
+	identify func(path string) (bundle.Identity, error)
+	reads    int
+
+	// said is what this destination has read of the sentinel's words and
+	// named to the custodians (words.go).
+	said words
+
+	// sharesSaid is, for each generation whose shares file here was last
+	// found to be another than its record names, what was said of it
+	// (saysOfShares); under scanMu.
+	sharesSaid map[uint64]string
 }
 
 // New validates cfg, creates the directories, loads the receipts of
@@ -227,6 +316,12 @@ func New(cfg Config) (*Restorer, error) {
 	}
 	if cfg.MaxBundleBytes == 0 {
 		cfg.MaxBundleBytes = DefaultMaxBundleBytes
+	}
+	switch {
+	case cfg.BodyReadTimeout < 0:
+		return nil, errors.New("restorer: BodyReadTimeout must not be negative")
+	case cfg.BodyReadTimeout == 0:
+		cfg.BodyReadTimeout = DefaultBodyReadTimeout
 	}
 	if cfg.Rescan <= 0 {
 		cfg.Rescan = DefaultRescan
@@ -251,11 +346,13 @@ func New(cfg Config) (*Restorer, error) {
 		}
 	}
 	r := &Restorer{
-		cfg:     cfg,
-		log:     log,
-		entries: map[string]*entry{},
-		index:   map[string]indexed{},
-		wake:    make(chan struct{}, 1),
+		cfg:        cfg,
+		log:        log,
+		entries:    map[string]*entry{},
+		index:      map[string]indexed{},
+		identify:   bundle.Identify,
+		sharesSaid: map[uint64]string{},
+		wake:       make(chan struct{}, 1),
 	}
 	if err := r.loadReceipts(); err != nil {
 		return nil, err
@@ -299,6 +396,64 @@ func (r *Restorer) clear(kid string) error {
 	return errReceipt
 }
 
+// LateCame is told that a release of a key's sharing, or a share refused,
+// reached this destination after the key was assembled
+// (crosscloud.Config.OnLate). When
+// the key's receipt is signed already it is signed again, naming the late
+// releases as they stand now and the shares refused for the key up to now,
+// and nothing else of it changed; it is kept, on disk first, in the place
+// of the one before, which names fewer. Before the receipt is signed there
+// is nothing to do: its signing names them (sign). A receipt that cannot be
+// signed again stays as it was, and the next late release tries again.
+// Each of the two is named as it is told (LateReleases, RefusedShares):
+// a restorer told only of the shares refused signs again for them all the
+// same.
+func (r *Restorer) LateCame(kid ids.KeyID) {
+	if r.cfg.LateReleases == nil && r.cfg.RefusedShares == nil {
+		return
+	}
+	r.resignMu.Lock()
+	defer r.resignMu.Unlock()
+	r.mu.Lock()
+	e := r.entries[string(kid)]
+	var signed *receipt.Signed
+	if e != nil {
+		signed = e.signed
+	}
+	r.mu.Unlock()
+	if signed == nil || signed.Receipt == nil {
+		return
+	}
+	rc, err := receipt.Parse(signed.Receipt)
+	if err != nil || rc.Custody == nil {
+		r.log.Error("a late release came for a key whose receipt is not one of shares", slog.String("key_id", string(kid)))
+		return
+	}
+	c := *rc.Custody
+	if r.cfg.LateReleases != nil {
+		c.Late = r.cfg.LateReleases(kid)
+	}
+	if r.cfg.RefusedShares != nil {
+		c.Refused = r.cfg.RefusedShares(kid)
+	}
+	rc.Custody = &c
+	again, err := receipt.Sign(rc, r.cfg.TEE)
+	if err == nil {
+		err = receipt.Save(filepath.Join(r.cfg.RestoreDir, string(kid)+receiptSuffix), again)
+	}
+	if err != nil {
+		r.log.Error("the receipt could not be signed again with what came after the key was assembled", slog.String("key_id", string(kid)), slog.String("err", logSafe(err.Error())))
+		return
+	}
+	r.mu.Lock()
+	if e := r.entries[string(kid)]; e != nil {
+		e.signed = &again
+		e.rec.Custody = &c
+	}
+	r.mu.Unlock()
+	r.log.Info("the receipt was signed again: it names what came after the key was assembled", slog.String("key_id", string(kid)), slog.Int("late", len(c.Late)), slog.Int("refused", len(c.Refused)))
+}
+
 // loadReceipts reinstates completed restores from their receipts.
 func (r *Restorer) loadReceipts() error {
 	names, err := filepath.Glob(filepath.Join(r.cfg.RestoreDir, "*"+receiptSuffix))
@@ -318,7 +473,7 @@ func (r *Restorer) loadReceipts() error {
 		}
 		r.entries[rc.KeyID] = &entry{
 			rec: Record{
-				KeyID: rc.KeyID, DecisionID: rc.DecisionID, RequestID: rc.RequestID, TokenID: rc.TokenID,
+				KeyID: rc.KeyID, DecisionID: rc.DecisionID, RequestID: rc.RequestID, TokenID: rc.TokenID, Custody: rc.Custody,
 				State: state, KeyReceivedAt: rc.KeyReceivedAt, BundleSHA256: rc.BundleSHA256,
 				FinishedAt: &restoredAt, Gate: rc.Gate,
 				Result: &restore.Result{
@@ -349,9 +504,14 @@ func (r *Restorer) Delivered(d crosscloud.Delivery) {
 			r.order = append(r.order, kid)
 		}
 		r.entries[kid] = &entry{rec: Record{
-			KeyID: kid, DecisionID: string(d.DecisionID), RequestID: string(d.RequestID), TokenID: string(d.TokenID),
+			KeyID: kid, DecisionID: string(d.DecisionID), RequestID: string(d.RequestID), TokenID: string(d.TokenID), Custody: d.Custody,
 			State: StateWaiting, KeyReceivedAt: d.At,
 		}}
+		if c := d.Custody; c != nil {
+			r.log.Info("genome key assembled here from custodians' shares; restore queued", slog.String("key_id", kid),
+				slog.String("sharing", c.Sharing), slog.Int("releases", len(c.Releases)), slog.Int("refused", len(c.Refused)))
+			continue
+		}
 		r.log.Info("genome key released here; restore queued", slog.String("key_id", kid), slog.String("decision_id", string(d.DecisionID)))
 	}
 	r.mu.Unlock()
@@ -409,6 +569,8 @@ func (r *Restorer) waiting() []string {
 // scan maps key IDs to the bundle files in BundleDir that carry them,
 // reading only the header of files it has not seen unchanged before.
 func (r *Restorer) scan() map[string]string {
+	r.scanMu.Lock()
+	defer r.scanMu.Unlock()
 	names, err := filepath.Glob(filepath.Join(r.cfg.BundleDir, "*.genome"))
 	if err != nil {
 		r.log.Warn("genome bundle scan failed", slog.String("err", err.Error()))
@@ -433,6 +595,266 @@ func (r *Restorer) scan() map[string]string {
 		}
 	}
 	return found
+}
+
+// Whole returns the newest generation this destination holds whole (ADR
+// 0042, decisions 6 and 9): of the chain of seal records in BundleDir
+// that verify under sentinelKey — the key the operator's policy names —
+// the newest whose key custodians hold in shares, whose shares file stands
+// beside it and is the sharing the record commits to, and whose bundle is
+// here with the digest the record names. BundleDir is then a copy of the
+// primary's outbox, records and shares files with the bundles. A bundle
+// that is here in part, or damaged, is not the generation's bundle: the
+// generation before it is the newest held whole. False when none is.
+//
+// It is what a destination under custody tells every custodian it is
+// assembling, and what it answers a custodian that asks what it holds: a
+// custodian destroys what opens its shares of earlier generations on that
+// answer, so the bundle is read, and not only found. A file is read once
+// for as long as its size and time stay what they were, and only when it
+// is as long as its record says: a bundle that is still arriving is not
+// read at every question.
+//
+// The record's signature keeps a stray or a stale file from being named.
+// Whether the record carries the primary chip's report at the measurement
+// the policy pins is for each custodian to hold it to, as it holds every
+// generation it releases a share of.
+func (r *Restorer) Whole(sentinelKey crypto.SuitePublicKey) (sentinel.WholeGeneration, bool, error) {
+	whole, ok, _, err := r.whole(sentinelKey, nil, false)
+	return whole, ok, err
+}
+
+// whole is Whole with the generations a destination has stepped back from
+// (ADR 0042, decision 6) stepped over: setAside is asked of each
+// generation that is held whole, the newest first, and one it sets aside
+// is not the answer — the newest held whole before it is. It also says
+// how many were stepped over. A nil setAside sets none aside.
+func (r *Restorer) whole(sentinelKey crypto.SuitePublicKey, setAside func(ids.KeyID) bool, assembling bool) (sentinel.WholeGeneration, bool, int, error) {
+	over := 0
+	chain, _, err := sentinel.ReadChain(r.cfg.BundleDir, sentinelKey)
+	if err != nil {
+		return sentinel.WholeGeneration{}, false, over, fmt.Errorf("restorer: %w", err)
+	}
+	held := r.scan()
+	// What it assembles under a quarantine is a generation a failover may
+	// restore, sealed by the cutoff; what it holds whole, which a custodian
+	// destroys keys by and counts the standby's window from, is the newest
+	// it holds.
+	cutoff, quarantined := r.cutoff(sentinelKey)
+	quarantined = quarantined && assembling
+	var choosable map[uint64]bool
+	// What this walk finds of the shares files, the newest generation
+	// first: said when it ends.
+	var shares []sharesFound
+	defer func() { r.saysOfShares(chain, shares) }()
+	for i := len(chain) - 1; i >= 0; i-- {
+		rec := chain[i]
+		if rec.Custody == nil {
+			continue
+		}
+		_, err := sentinel.CheckShares(r.cfg.BundleDir, rec)
+		shares = append(shares, sharesFound{generation: rec.Generation, err: err})
+		if err != nil {
+			continue
+		}
+		path, ok := held[rec.KeyID]
+		if !ok {
+			continue
+		}
+		if sum, first, err := r.digest(path, rec.BundleBytes); err != nil || sum != rec.BundleSHA256 {
+			if first {
+				why := fmt.Sprintf("its digest is %s; the seal record of generation %d names %s", sum, rec.Generation, rec.BundleSHA256)
+				if err != nil {
+					why = err.Error()
+				}
+				r.log.Warn("a bundle here is not the one its generation's record names; the generation is not held whole",
+					slog.String("bundle", filepath.Base(path)), slog.String("key_id", rec.KeyID), slog.String("why", why))
+			}
+			continue
+		}
+		if quarantined && choosable == nil {
+			choosable = r.retention().Choosable(chain, rec.Generation, true)
+		}
+		if quarantined && (rec.SealedAt.After(cutoff) || !choosable[rec.Generation]) {
+			continue
+		}
+		if setAside != nil && setAside(ids.KeyID(rec.KeyID)) {
+			over++
+			continue
+		}
+		return sentinel.WholeGeneration{Generation: rec.Generation, KeyID: rec.KeyID, BundleSHA256: rec.BundleSHA256}, true, over, nil
+	}
+	return sentinel.WholeGeneration{}, false, over, nil
+}
+
+// cutoff is the quarantine's cutoff as this destination's copy of the
+// outbox has it: the sentinel's last word there — the later of its
+// heartbeat and its report of a compromise, each under the sentinel's key —,
+// less the quarantine. False with no quarantine, or no word of the
+// sentinel's here: what it holds whole is then named as it is, and a
+// custodian refuses what is within the quarantine as before.
+func (r *Restorer) cutoff(sentinelKey crypto.SuitePublicKey) (time.Time, bool) {
+	quarantine := r.retention().Quarantine
+	if quarantine <= 0 {
+		return time.Time{}, false
+	}
+	var at time.Time
+	if raw, err := sentinel.ReadPublicFile(r.cfg.BundleDir, sentinel.HeartbeatFile); err == nil {
+		if h, err := sentinel.ParseHeartbeat(raw, sentinelKey); err == nil {
+			at = h.At
+		}
+	}
+	if raw, err := sentinel.ReadPublicFile(r.cfg.BundleDir, sentinel.CompromiseFile); err == nil {
+		if c, err := sentinel.ParseCompromise(raw, sentinelKey); err == nil && c.DetectedAt.After(at) {
+			at = c.DetectedAt
+		}
+	}
+	if at.IsZero() {
+		return time.Time{}, false
+	}
+	return at.Add(-quarantine), true
+}
+
+// retention is the operator's policy's rule, or none.
+func (r *Restorer) retention() sentinel.Retention {
+	if r.cfg.Retention == nil {
+		return sentinel.Retention{}
+	}
+	return r.cfg.Retention()
+}
+
+// Assembling returns the key of the newest generation this destination
+// holds whole (Whole) and has not stepped back from: what it tells every
+// custodian, under its TEE's quote, that it is assembling. setAside says
+// which generations it has stepped back from — those so many custodians
+// have refused that as many as the threshold can no longer release them
+// (ADR 0042, decision 6); it is asked only of generations held whole, the
+// newest first, and nil sets none aside. An error when no generation is
+// left to name.
+func (r *Restorer) Assembling(sentinelKey crypto.SuitePublicKey, setAside func(ids.KeyID) bool) (ids.KeyID, error) {
+	whole, ok, over, err := r.whole(sentinelKey, setAside, true)
+	switch {
+	case err != nil:
+		return "", err
+	case !ok && over > 0:
+		return "", fmt.Errorf("restorer: the bundle directory holds %d generations whole, and this destination has stepped back from each: the custodians' refusals stand, and nothing it holds whole is older", over)
+	case !ok:
+		return "", errors.New("restorer: the bundle directory holds no generation whole: a bundle with the digest its seal record names, that record under the policy's sentinel key, and its shares")
+	}
+	return ids.KeyID(whole.KeyID), nil
+}
+
+// sharesFound is what one walk found of a generation's shares file: nil
+// when it is what the generation's record names.
+type sharesFound struct {
+	generation uint64
+	err        error
+}
+
+// saysOfShares says why a shares file here is not what its generation's
+// record names — another file under that name, which whoever can write
+// here can put there; one that does not parse, or is not of the sharing
+// the record commits to —: the generation is not held whole for it, the
+// one before it is named in its place, and whoever runs this destination
+// reads here why. It is said once for as long as the file stays what it
+// is. A file that is not here yet is on its way, and nothing is said of
+// it. What was said of a generation the chain no longer holds is
+// forgotten.
+func (r *Restorer) saysOfShares(chain []sentinel.SealRecord, found []sharesFound) {
+	var say []sharesFound
+	r.scanMu.Lock()
+	if len(chain) > 0 {
+		for g := range r.sharesSaid {
+			if g < chain[0].Generation {
+				delete(r.sharesSaid, g)
+			}
+		}
+	}
+	for _, f := range found {
+		if f.err == nil || errors.Is(f.err, os.ErrNotExist) {
+			delete(r.sharesSaid, f.generation)
+			continue
+		}
+		if why := f.err.Error(); r.sharesSaid[f.generation] != why {
+			r.sharesSaid[f.generation] = why
+			say = append(say, f)
+		}
+	}
+	r.scanMu.Unlock()
+	for _, f := range say {
+		r.log.Warn("the shares file here is not what its generation's record names; the generation is not held whole",
+			slog.Uint64("generation", f.generation), slog.String("why", f.err.Error()))
+	}
+}
+
+// digest returns the SHA-256 (hex) of the bundle file at path, which a
+// seal record says is size bytes, and whether this is the first time the
+// file, as it is now, is asked for. A file of another size is not that
+// bundle — it is here in part, or it is another file — and is not read.
+// The file is read once for as long as its size and time stay what they
+// were when the reading began: a file that changes while it is read has
+// another size or time afterwards, and is read again. The reading is done
+// outside the scan's lock, so the restore loop goes on meanwhile; whoever
+// asks for the same file while it is read waits for that reading.
+func (r *Restorer) digest(path string, size int64) (sum string, first bool, err error) {
+	r.scanMu.Lock()
+	before, err := os.Stat(path)
+	if err != nil {
+		r.scanMu.Unlock()
+		return "", true, err
+	}
+	c, known := r.index[path]
+	if !known || c.size != before.Size() || !c.mtime.Equal(before.ModTime()) {
+		c = indexed{size: before.Size(), mtime: before.ModTime(), kid: headerKeyID(path)}
+	}
+	first, c.seen = !c.seen, true
+	switch {
+	case c.size != size:
+		r.index[path] = c
+		r.scanMu.Unlock()
+		return "", first, fmt.Errorf("it is %d bytes; the seal record names %d", c.size, size)
+	case c.summed:
+		r.index[path] = c
+		r.scanMu.Unlock()
+		return c.sum, first, nil
+	}
+	rd := c.reading
+	mine := rd == nil
+	if mine {
+		rd = &reading{done: make(chan struct{})}
+		c.reading = rd
+		r.reads++
+	}
+	r.index[path] = c
+	r.scanMu.Unlock()
+	if !mine {
+		<-rd.done
+		return rd.sum, first, rd.err
+	}
+	// Whatever becomes of the reading, those who wait for it are let go
+	// and the file is free to be read again.
+	rd.err = errors.New("the reading of the bundle did not finish")
+	defer func() {
+		r.scanMu.Lock()
+		// The digest is kept for the file as it was when the reading
+		// began; a file the scan has found changed since has an entry of
+		// its own.
+		if cur, ok := r.index[path]; ok && cur.reading == rd {
+			cur.reading = nil
+			if rd.err == nil {
+				cur.sum, cur.summed = rd.sum, true
+			}
+			r.index[path] = cur
+		}
+		r.scanMu.Unlock()
+		close(rd.done)
+	}()
+	id, err := r.identify(path)
+	if err == nil && id.Size != size {
+		err = fmt.Errorf("it was %d bytes when it was read; the seal record names %d", id.Size, size)
+	}
+	rd.sum, rd.err = id.SHA256, err
+	return rd.sum, first, rd.err
 }
 
 func headerKeyID(path string) string {
@@ -473,9 +895,25 @@ func (r *Restorer) restoreOne(kid, path string) {
 		if rmErr := r.clear(kid); rmErr != nil {
 			err = fmt.Errorf("%w; restorer: what the failed restore left could not be removed: %w", err, rmErr)
 		}
+		said := r.byRole(err.Error())
 		r.update(kid, func(rec *Record) {
-			rec.State, rec.FinishedAt, rec.Error = StateFailed, &finished, err.Error()
+			rec.State, rec.FinishedAt, rec.Error = StateFailed, &finished, said
 		})
+		// The failure under the TEE's signature: what a source believes a
+		// restore failed on, and nothing else this destination answers. One
+		// the TEE does not sign leaves the sources asking until their
+		// decisions close (receipt.Failure).
+		failed, serr := receipt.SignFailure(receipt.Failure{
+			Schema: receipt.FailureSchema, KeyID: kid, DestinationKind: string(r.cfg.Kind),
+			DestinationMeasurement: hex.EncodeToString(r.cfg.TEE.Measurement()), Reason: receipt.FailureReason(said), FailedAt: finished,
+		}, r.cfg.TEE)
+		if serr != nil {
+			r.log.Error("the TEE did not sign that the restore failed: the sources are told nothing they can believe", slog.String("key_id", kid), slog.String("err", serr.Error()))
+		} else {
+			r.mu.Lock()
+			r.entries[kid].failed = &failed
+			r.mu.Unlock()
+		}
 		r.log.Error("genome restore failed", slog.String("key_id", kid), slog.String("err", err.Error()))
 		return
 	}
@@ -492,6 +930,56 @@ func (r *Restorer) restoreOne(kid, path string) {
 	if r.cfg.AfterRestore != nil && verdict != nil && verdict.Level != receipt.GateFail {
 		r.afterRestore(kid, target, path, h.Generation)
 	}
+}
+
+// byRole is an error as the destination says it on the wire — in a
+// restore's record and in the failure the TEE signs, which every source
+// believes —: its directories named by what they are, not where they are
+// on this machine (finding A8-6). Its log keeps the error as it was. The
+// longer directory is named first: one may hold the other.
+func (r *Restorer) byRole(msg string) string {
+	type dir struct{ path, role string }
+	dirs := []dir{{filepath.Clean(r.cfg.BundleDir), "the bundle directory"}, {filepath.Clean(r.cfg.RestoreDir), "the restore directory"}}
+	sort.Slice(dirs, func(i, j int) bool { return len(dirs[i].path) > len(dirs[j].path) })
+	var pairs []string
+	for _, d := range dirs {
+		if d.path != "." && d.path != "/" {
+			pairs = append(pairs, d.path, d.role)
+		}
+	}
+	return strings.NewReplacer(pairs...).Replace(msg)
+}
+
+// onTheWire is the record as this destination gives it to whoever asks
+// (Routes: the account of its restores, and the record beside a receipt
+// there is none of): it names no path of this host's. The bundle is named
+// by its file name, beside its digest and the key; the restored tree by
+// the restore — its directory's name under the restore directory —; what
+// the after-restore command came to by how it ended, for its words carry
+// the paths it was given and its own. The record, and the log, keep them:
+// they are the host's.
+func (rec Record) onTheWire() Record {
+	if rec.Bundle != "" {
+		rec.Bundle = filepath.Base(rec.Bundle)
+	}
+	if rec.Result != nil {
+		res := *rec.Result
+		res.Target = filepath.Base(res.Target)
+		rec.Result = &res
+	}
+	if a := rec.AfterRestore; a != nil && a.Error != "" {
+		said := *a
+		switch {
+		case strings.HasPrefix(a.Error, "ran out of time after "):
+			said.Error, _, _ = strings.Cut(a.Error, ":")
+		case a.ExitCode < 0:
+			said.Error = "the command did not start, or was ended by a signal"
+		default:
+			said.Error = fmt.Sprintf("the command exited with code %d", a.ExitCode)
+		}
+		rec.AfterRestore = &said
+	}
+	return rec
 }
 
 // afterRestore runs the configured command once for a restore whose gate
@@ -619,12 +1107,28 @@ func (r *Restorer) sign(kid string, h bundle.Header, res restore.Result, bundleS
 	r.mu.Lock()
 	rec := r.entries[kid].rec
 	r.mu.Unlock()
+	// One release is signed for as v1, as before; a key assembled from
+	// shares as v2, which names every release that gave it and the shares
+	// refused for it up to this moment.
+	schema, custody := receipt.Schema, rec.Custody
+	if custody != nil {
+		schema = receipt.SchemaV2
+		c := *custody
+		if r.cfg.RefusedShares != nil {
+			c.Refused = r.cfg.RefusedShares(ids.KeyID(kid))
+		}
+		if r.cfg.LateReleases != nil {
+			c.Late = r.cfg.LateReleases(ids.KeyID(kid))
+		}
+		custody = &c
+	}
 	signed, err := receipt.Sign(receipt.Receipt{
-		Schema:                 receipt.Schema,
+		Schema:                 schema,
 		KeyID:                  kid,
 		DecisionID:             rec.DecisionID,
 		RequestID:              rec.RequestID,
 		TokenID:                rec.TokenID,
+		Custody:                custody,
 		DestinationKind:        string(r.cfg.Kind),
 		DestinationMeasurement: hex.EncodeToString(r.cfg.TEE.Measurement()),
 		BundleSHA256:           bundleSHA,
@@ -650,11 +1154,17 @@ func (r *Restorer) sign(kid string, h bundle.Header, res restore.Result, bundleS
 		state = StateGateFailed
 	}
 	r.update(kid, func(rec *Record) {
-		rec.State, rec.FinishedAt, rec.BundleSHA256, rec.Result, rec.Gate = state, &finished, bundleSHA, &res, verdict
+		rec.State, rec.FinishedAt, rec.BundleSHA256, rec.Result, rec.Gate, rec.Custody = state, &finished, bundleSHA, &res, verdict, custody
 	})
 	r.mu.Lock()
 	r.entries[kid].signed = &signed
 	r.mu.Unlock()
+	// A late release that came while the receipt was being signed is not in
+	// it, and LateCame found nothing signed to sign again: it is signed
+	// again now.
+	if custody != nil && r.cfg.LateReleases != nil && !slices.Equal(custody.Late, r.cfg.LateReleases(ids.KeyID(kid))) {
+		r.LateCame(ids.KeyID(kid))
+	}
 	if r.cfg.Erase != nil && r.cfg.Erase(ids.KeyID(kid)) {
 		r.log.Info("genome key erased after restore", slog.String("key_id", kid))
 	}
@@ -691,4 +1201,15 @@ func (r *Restorer) Receipt(kid string) (receipt.Signed, Record, bool) {
 		return receipt.Signed{}, e.rec, true
 	}
 	return *e.signed, e.rec, true
+}
+
+// Failure returns the TEE's word that the restore of kid failed, when it
+// failed and the TEE signed that.
+func (r *Restorer) Failure(kid string) (receipt.SignedFailure, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if e, ok := r.entries[kid]; ok && e.failed != nil {
+		return *e.failed, true
+	}
+	return receipt.SignedFailure{}, false
 }

@@ -69,6 +69,46 @@ func TestSealerKindForProvider(t *testing.T) {
 	}
 }
 
+// A sealed file is one machine's where the sealer is the chip's own key
+// or the instance's TPM, and the fleet's on EC2 under a VLEK and in a
+// Nitro enclave; a family without a sealer has no answer.
+func TestSealsToOneMachine(t *testing.T) {
+	for p, want := range map[Provider]bool{
+		ProviderSimulated:     true,
+		ProviderGCPSEVSNP:     true,
+		ProviderGCPSEVSNPVTPM: true,
+		ProviderGCPTDX:        true,
+		ProviderAzureCGPU:     true,
+		ProviderAzureSEVSNP:   true,
+		ProviderAWSSEVSNP:     false,
+		ProviderAWSNitro:      false,
+	} {
+		got, err := SealsToOneMachine(p)
+		if err != nil || got != want {
+			t.Errorf("%s: %v, %v; want %v", p, got, err, want)
+		}
+		// every family that has a sealer has an answer here
+		if _, err := SealerKindForProvider(p, SealerModeAuto); err != nil {
+			t.Errorf("%s: %v", p, err)
+		}
+	}
+	for _, p := range []Provider{ProviderAzureSGX, ProviderIntelSGXDCAP, ProviderAuto, "abacus"} {
+		if _, err := SealsToOneMachine(p); err == nil || !strings.Contains(err.Error(), "no sealer in this build") {
+			t.Errorf("%s: %v", p, err)
+		}
+	}
+	// Every family of this build that has a sealer says what it binds to,
+	// and none that has no sealer does: a family added to one list and not
+	// to the other fails here.
+	for _, p := range AllProviders() {
+		_, sealErr := SealerKindForProvider(p, SealerModeAuto)
+		_, bindErr := SealsToOneMachine(p)
+		if (sealErr == nil) != (bindErr == nil) {
+			t.Errorf("%s: its sealer: %v; what it binds to: %v", p, sealErr, bindErr)
+		}
+	}
+}
+
 func TestSealerFor_ModeSelectsTheSealer(t *testing.T) {
 	sim, err := NewSimulated([]byte("sealer-test"), bytes.Repeat([]byte{7}, 32))
 	if err != nil {

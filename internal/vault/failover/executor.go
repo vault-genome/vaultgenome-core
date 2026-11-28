@@ -36,6 +36,15 @@ const (
 	StatusRestored = "restored" // the standby restored the genome and the receipt was confirmed
 	StatusDeclined = "declined" // the policy did not allow a failover for this trigger
 	StatusFailed   = "failed"   // a failover was decided and did not complete
+	// StatusNotCompleted: a custodian's decision ran out its life with no
+	// restore confirmed. It is closed on that custodian's record, and the
+	// custodian watches again (ADR 0042, decision 5).
+	StatusNotCompleted = "not_completed"
+	// StatusFollowed: a custodian that released nothing of the generation
+	// restored took the standby's chain for the one that goes on, by the
+	// words of as many custodians as the policy's threshold (ADR 0042,
+	// decision 11; follow.go). It decides nothing more under this policy.
+	StatusFollowed = "followed"
 )
 
 // Config wires an executor.
@@ -63,27 +72,107 @@ type Config struct {
 	IDs    kms.IDGenerator
 	Clock  shared_time.Clock
 	// Poll is how often the outbox is read; ConfirmWait bounds how long the
-	// standby may take to restore and gate once its key is released.
+	// standby may take to restore and gate once its key is released. A
+	// custodian waits for as long as its decision is open, which the
+	// policy says (ADR 0042, decision 5): ConfirmWait is the one release
+	// authority's.
 	Poll        time.Duration
 	ConfirmWait time.Duration
 	Log         *slog.Logger
+	// LastWord is the directory, of this authority's own and beside its
+	// audit log, in which Run's watch keeps the last heartbeat it counted,
+	// and from which an authority started again takes it up
+	// (Watcher.Keep). Empty: the watch keeps none, and an authority
+	// started again waits for a first heartbeat.
+	LastWord string
+	// Standby reads, from a standby under custody, which key it is
+	// assembling and the records this custodian's copy of the outbox
+	// lacks (ADR 0042, decision 6). Required under a policy that names
+	// custodians; unused otherwise.
+	Standby StandbyReader
+	// Custodian, under a policy that names custodians, is this
+	// custodian's keys — in Escrow's place: a custodian has a key for each
+	// share, the escrow key of the policy the first of them — and what
+	// verifies the custodians' words.
+	Custodian *CustodianKeys
+	// Held, under a policy that names a reserve, is what this custodian
+	// holds between failovers, as its keeper knows it (the Keeper of the
+	// same host): the sets of custodians its lineage shows, by the
+	// re-dealings that left them, and the shares re-dealings made it holds
+	// checked (ADR 0042, decisions 8 and 9). A generation's record is held
+	// to the set it names, and every checked share of the generation is
+	// released. The host has no pass of the keeper run while the executor
+	// asks. Required under such a policy.
+	Held Holder
+	// Lineage, under a policy that names a reserve, is how this custodian's
+	// set in force came to be, as it gives it to whoever asks
+	// (Replacements.Lineage): it carries it in each handshake with the
+	// standby once a re-dealing made that set (ADR 0042, decision 9), for
+	// the standby's copy of the outbox may not show the set — after the
+	// primary is lost the copying stops — and a custodian that came in by
+	// the re-dealing would not be heard. What cannot be read is said, and
+	// the handshake goes without it. Required under such a policy.
+	Lineage func() ([]byte, error)
+	// Place is the place of a machine of the policy's reserve: the one a
+	// re-dealing that stands for it gave it. Zero for a custodian of the
+	// policy, which has its own.
+	Place uint32
 }
 
-// Executor carries out one failover policy.
+// Holder is what a custodian holds between failovers, as its keeper knows
+// it (Keeper.ReadOn, Keeper.SetIn, Keeper.InForce, Keeper.Redealt).
+type Holder interface {
+	// ReadOn takes in what this custodian's log, as given, holds beyond
+	// what was read of it — a set a re-dealing left in force for this
+	// machine, the generations it put in force —, and the lineage this
+	// machine keeps as shown to it: what SetIn and Redealt say after it is
+	// what they say now.
+	ReadOn(events []audit_event.AuditEvent) error
+	// SetIn is the set of custodians of this machine's lineage that the
+	// re-dealing left in force, the policy's for none, with the verifiers of
+	// its machines' TEEs; false when this machine does not know it.
+	SetIn(redealing string) ([]Custodian, CustodianVerifiers, bool)
+	// InForce is the set of custodians in force for this machine: the one
+	// the last re-dealing that stands for it left, each machine in its
+	// place, or the policy's own while none stands; with the verifiers of
+	// its machines' TEEs.
+	InForce() ([]Custodian, CustodianVerifiers)
+	// Redealt are this custodian's checked shares of a generation that
+	// re-dealings made, and why one of them could not be opened.
+	Redealt(keyID string) (Made, error)
+}
+
+// Executor carries out one failover policy: as the one release authority
+// it names, or, under a policy that names custodians, as one of them.
 type Executor struct {
 	cfg Config
 	log *slog.Logger
+	// me is this authority's place among the policy's custodians; nil
+	// under a policy of one authority.
+	me *Custodian
+	// notFollowed is why this custodian last could not find out whether
+	// there is a chain for it to follow: said in the log once (follow.go).
+	notFollowed string
+	// stoppedFrom is when this custodian first learned, from a heartbeat
+	// the standby named, that the sentinel was stopped by its operator, in
+	// the run of stopped words that stands now; zero when none stands
+	// (standsDown).
+	stoppedFrom time.Time
 }
 
-// New checks the policy is well formed and not spent. Whether it still
-// stands is decided when a trigger fires, and a policy that has expired by
-// then is declined on the record.
+// New checks the policy is well formed, not spent and not older than one
+// the host already ran under, and records the host's start under it the
+// first time (inForce). Whether it still stands is decided when a trigger
+// fires, and a policy that has expired by then is declined on the record.
 func New(cfg Config) (*Executor, error) {
 	e, err := wire(cfg)
 	if err != nil {
 		return nil, err
 	}
 	if err := CheckNotSpent(cfg.Policy, cfg.Events()); err != nil {
+		return nil, err
+	}
+	if err := e.inForce(); err != nil {
 		return nil, err
 	}
 	return e, nil
@@ -93,13 +182,58 @@ func New(cfg Config) (*Executor, error) {
 // spent is New's and Resume's to say.
 func wire(cfg Config) (*Executor, error) {
 	switch {
-	case cfg.Outbox == "" || cfg.Escrow == nil || cfg.Coordinator == nil || cfg.Audit == nil || cfg.Events == nil || cfg.IDs == nil || cfg.Clock == nil:
-		return nil, errors.New("failover: outbox, escrow key, coordinator, audit log, ID generator and clock required")
-	case cfg.Poll <= 0 || cfg.ConfirmWait <= 0:
+	case cfg.Outbox == "" || cfg.Coordinator == nil || cfg.Audit == nil || cfg.Events == nil || cfg.IDs == nil || cfg.Clock == nil:
+		return nil, errors.New("failover: outbox, coordinator, audit log, ID generator and clock required")
+	case cfg.Poll <= 0 || (cfg.Policy.Custody == nil && cfg.ConfirmWait <= 0):
 		return nil, errors.New("failover: poll and confirm wait must be positive")
 	}
 	if err := cfg.Policy.validate(); err != nil {
 		return nil, err
+	}
+	var identity escrow.PublicKey
+	switch {
+	case cfg.Policy.Custody == nil && cfg.Escrow == nil:
+		return nil, errors.New("failover: the release authority's escrow key required")
+	case cfg.Policy.Custody == nil:
+		identity = cfg.Escrow.PublicKey()
+	case cfg.Custodian == nil || cfg.Custodian.Keys == nil:
+		return nil, errors.New("failover: under a policy that names custodians this custodian's keys are required: a key for each share, its escrow key in the policy the first")
+	default:
+		identity = cfg.Custodian.Keys.Standing().Public
+	}
+	me, err := cfg.Policy.CustodianFor(identity, cfg.Coordinator.SigningKeyID())
+	if c := cfg.Policy.Custody; c != nil {
+		// A machine of the reserve is a custodian in the place a re-dealing
+		// gave it.
+		spare, reserve := cfg.Policy.reserveOf(identity, cfg.Coordinator.SigningKeyID())
+		switch {
+		case err != nil && !reserve:
+		case err != nil && (cfg.Place < 1 || int(cfg.Place) > len(c.Custodians)):
+			err = fmt.Errorf("failover: policy serial %d names %s in its reserve: it releases in the place it takes, one of %d, and was given the place %d", cfg.Policy.Serial, spare.SigningKeyID, len(c.Custodians), cfg.Place)
+		case err != nil:
+			spare.Index = cfg.Place
+			me, err = &spare, nil
+		case cfg.Place != 0 && cfg.Place != me.Index:
+			err = fmt.Errorf("failover: policy serial %d names %s as custodian %d, and it was given the place %d", cfg.Policy.Serial, me.SigningKeyID, me.Index, cfg.Place)
+		}
+		switch {
+		case err != nil || len(c.Reserve) == 0:
+		case cfg.Held == nil:
+			err = fmt.Errorf("failover: policy serial %d names a reserve: a custodian holds a generation's record to the set it names, and releases every share of it it holds, as its keeper knows them — what it holds is required", cfg.Policy.Serial)
+		case cfg.Lineage == nil:
+			err = fmt.Errorf("failover: policy serial %d names a reserve: a custodian shows the standby how its set in force came to be — its lineage is required", cfg.Policy.Serial)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	if me != nil && cfg.Standby == nil {
+		return nil, errors.New("failover: under a policy that names custodians the standby is read as well as released to: what it is assembling, and the records a custodian's copy lacks")
+	}
+	if me != nil {
+		if err := cfg.Policy.checkWordVerifiers(cfg.Custodian.Verifiers); err != nil {
+			return nil, err
+		}
 	}
 	if cfg.Policy.PinsPrimary() && cfg.Primary == nil {
 		return nil, fmt.Errorf("failover: the policy pins the primary's %s TEE, and no verifier for it was given", cfg.Policy.Primary.Kind)
@@ -111,15 +245,28 @@ func wire(cfg Config) (*Executor, error) {
 	return &Executor{
 		cfg: cfg,
 		log: cfg.Log.With(slog.Uint64("policy_serial", cfg.Policy.Serial), slog.String("sentinel", sid)),
+		me:  me,
 	}, nil
 }
 
 // Run watches until a trigger fires, then acts on it. It returns when the
 // failover completed, was declined or failed — or, with ctx's error, when
-// ctx ends first. A release authority that should not hold its audit log
-// open while it waits watches with a Watcher and calls Failover itself.
+// ctx ends first. A custodian with a decision open on its log goes on with
+// that decision first (TakeUp), and watches when it has come to nothing; a
+// decision of its own that then runs out is its report, as it is
+// Failover's. A release authority that should not hold its audit log open
+// while it waits watches with a Watcher and calls Failover itself.
 func (e *Executor) Run(ctx context.Context) (Report, error) {
-	t, err := NewWatcher(e.cfg.Policy, e.cfg.Outbox, e.cfg.Clock.Now, e.cfg.Primary).Watch(ctx, e.cfg.Poll, e.log)
+	w := NewWatcher(e.cfg.Policy, e.cfg.Outbox, e.cfg.Clock.Now, e.cfg.Primary)
+	if e.cfg.LastWord != "" {
+		if err := w.Keep(e.cfg.LastWord, e.log); err != nil {
+			return Report{}, err
+		}
+	}
+	if rep, open, err := e.TakeUp(ctx, w.Observe); open && (err != nil || rep.Status != StatusNotCompleted) {
+		return rep, err
+	}
+	t, err := w.Watch(ctx, e.cfg.Poll, e.log)
 	if err != nil {
 		return Report{}, err
 	}
@@ -154,7 +301,13 @@ type decidedPayload struct {
 
 // Failover acts on a trigger: choose the genome, record the decision,
 // release its escrowed key to the standby, confirm the standby's receipt.
+//
+// Under a policy that names custodians it is custodianFailover: this
+// custodian's share of the key the standby is assembling, and no key.
 func (e *Executor) Failover(ctx context.Context, t Trigger) (Report, error) {
+	if e.me != nil {
+		return e.custodianFailover(ctx, t)
+	}
 	p := e.cfg.Policy
 	_, sid := p.Sentinel()
 	evidence := sha256.Sum256(t.Evidence)
@@ -308,8 +461,11 @@ type Report struct {
 	// the failover, declined on the record (ADR 0041).
 	Continued      *ContinuationReport   `json:"continued,omitempty"`
 	StandbyTrigger *StandbyTriggerReport `json:"standby_trigger,omitempty"`
-	SetAside       []sentinel.Rejected   `json:"set_aside,omitempty"`
-	Ignored        []string              `json:"ignored,omitempty"`
+	// Custody is this authority's part when it is one of the policy's
+	// custodians (ADR 0042): its share, and the releases the key came from.
+	Custody  *CustodyReport      `json:"custody,omitempty"`
+	SetAside []sentinel.Rejected `json:"set_aside,omitempty"`
+	Ignored  []string            `json:"ignored,omitempty"`
 }
 
 // TriggerReport describes the trigger.
@@ -318,7 +474,13 @@ type TriggerReport struct {
 	At              time.Time   `json:"at"`
 	ObservedAt      time.Time   `json:"observed_at"`
 	AliveObservedAt *time.Time  `json:"alive_observed_at,omitempty"`
-	EvidenceSHA256  string      `json:"evidence_sha256"`
+	// Kept says that the heartbeat the trigger stands on is one this
+	// authority counted before it was started again, and took up from its
+	// own record: in this run it saw no heartbeat rise, AliveObservedAt
+	// is absent, and the time to detect is counted from the heartbeat's
+	// own time.
+	Kept           bool   `json:"kept,omitempty"`
+	EvidenceSHA256 string `json:"evidence_sha256"`
 	// PrimaryMeasurementHex is what the record's TEE report attests, when
 	// the policy pins the primary.
 	PrimaryMeasurementHex string          `json:"primary_measurement_hex,omitempty"`
@@ -378,6 +540,9 @@ type RestoreReport struct {
 type Timing struct {
 	// RPOSeconds: the trigger less the chosen genome's seal time, both by
 	// the primary's clock — the state the restored genome does not hold.
+	// For a custodian the trigger's word is the sentinel's last as it knew
+	// it when it vouched: a later word the standby named, when its own
+	// copy of the outbox was behind (ADR 0042, decision 6).
 	RPOSeconds float64 `json:"rpo_seconds"`
 	// DetectSeconds: for a lost heartbeat, from the last heartbeat seen to
 	// the trigger, by the release authority's clock (the timeout, plus up
@@ -406,6 +571,7 @@ func newReport(p Policy, sid string, t Trigger, evidence []byte, ignored []strin
 			Kind:           t.Kind,
 			At:             t.At,
 			ObservedAt:     t.ObservedAt,
+			Kept:           t.Kept,
 			EvidenceSHA256: hex.EncodeToString(evidence),
 			ReportedLast:   t.reportedLast(),
 		},

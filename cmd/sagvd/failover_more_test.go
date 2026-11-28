@@ -128,7 +128,7 @@ func TestFailoverCmd_DeclinesWhenTheOutboxHoldsNoGenome(t *testing.T) {
 	require.NotNil(t, out.Decision)
 	require.Equal(t, failover.DecisionDeclined, out.Decision.Decision)
 	require.Contains(t, out.Decision.Reason, "holds no genome")
-	require.Equal(t, 1, out.AuditChainLength, "the declined decision is the one record")
+	require.Equal(t, 2, out.AuditChainLength, "the start under the policy and the declined decision are the records")
 	require.Len(t, out.AuditTip, 64)
 	require.Equal(t, uint64(1), out.StopSerial)
 	written, err := os.ReadFile(reportPath)
@@ -138,8 +138,9 @@ func TestFailoverCmd_DeclinesWhenTheOutboxHoldsNoGenome(t *testing.T) {
 	xcc, err := LoadCrossCloudMaterials(f.cfg, shared_time.NewSystemClock())
 	require.NoError(t, err)
 	defer func() { _ = xcc.Close() }()
-	require.Len(t, xcc.AuditChain.Events(), 1)
-	require.Equal(t, "FAILOVER_DECIDED", string(xcc.AuditChain.Events()[0].Kind))
+	require.Len(t, xcc.AuditChain.Events(), 2)
+	require.Equal(t, "POLICY_IN_FORCE", string(xcc.AuditChain.Events()[0].Kind), "the start under the policy")
+	require.Equal(t, "FAILOVER_DECIDED", string(xcc.AuditChain.Events()[1].Kind))
 
 	// A decision taken but a report that cannot be written is a failure
 	// the exit code reports, after the decision went on the record.

@@ -51,14 +51,26 @@ import (
 )
 
 const (
-	// SchemaVersionMin stays 1; Max and Current are 2 since ADR 0029: a
+	// SchemaVersionMin stays 1; Current is 2 since ADR 0029: a
 	// schema-2 token names the KEM suite of every wrapped key
 	// (WrappedKey.Suite), a schema-1 token names none and its keys are
 	// under the ECIES of ADR 0009. Safe additions bump Max (not Min);
 	// reordering or reinterpretation bumps Min and Current together.
+	//
+	// Max is 3 since ADR 0042: a schema-3 token is a token of shares
+	// (SchemaVersionShares). A token of whole keys is still written as
+	// schema 2, to the byte, so a destination that has not moved reads
+	// what a single release authority sends as it did.
 	SchemaVersionMin     uint16 = 1
-	SchemaVersionMax     uint16 = 2
+	SchemaVersionMax     uint16 = 3
 	SchemaVersionCurrent uint16 = 2
+
+	// SchemaVersionShares is the schema of a token whose wrapped
+	// entries are shares of keys and not keys (ADR 0042): every entry
+	// has PurposeSealingShare and says, in WrappedKey.Share, which share
+	// of which sharing it holds. A token holds keys or shares, never
+	// both.
+	SchemaVersionShares uint16 = 3
 
 	// PurposeSealing is the keys.Purpose value (3) reserved for
 	// AES-256-GCM sealing keys. A WrappedKey delivered via Phase 4
@@ -67,6 +79,20 @@ const (
 	// without importing /internal/vault/keys, keeping the contract
 	// layer self-contained.
 	PurposeSealing uint8 = 3
+
+	// MaxDecisionOpenMillis bounds what a token of shares may say is left
+	// of its custodian's decision (DecisionOpenMillis): a day, the most a
+	// failover policy lets a decision live.
+	MaxDecisionOpenMillis int64 = 24 * 60 * 60 * 1000
+
+	// PurposeSealingShare marks a wrapped entry that is one share of a
+	// sealing key (ADR 0042): what is wrapped is not the key KeyID names
+	// but a custodian's share of it. A share is never registered as a
+	// key. The destination combines as many shares of one sharing as
+	// its threshold, each from a different custodian, and only what
+	// they give is the key. The value is one no keys.Purpose has, so
+	// that a share is never taken for a key of the keystore.
+	PurposeSealingShare uint8 = 5
 )
 
 // KeyReleaseToken is the source-authority artifact that authorises
@@ -117,6 +143,17 @@ type KeyReleaseToken struct {
 	// policy.
 	AuthorizedAt time.Time `json:"authorized_at"`
 
+	// DecisionOpenMillis, in a token of shares (schema 3), is how many
+	// more milliseconds the custodian's decision this share is released
+	// under stays open, counted down when the token was made (ADR 0042,
+	// decision 5). The destination keeps the share no longer than that,
+	// counted by its own clock from its answer to the token's handshake —
+	// which it gave before the token was made — so the share is gone there
+	// by the time the decision is closed. A custodian releases no share
+	// under a decision that has no whole millisecond left. Absent in a
+	// token of keys.
+	DecisionOpenMillis int64 `json:"decision_open_ms,omitempty"`
+
 	SigningKeyID ids.KeyID `json:"signing_key_id"`
 	// Alg is the signature suite the signature was made under (ADR
 	// 0031): absent for ed25519, the suite id otherwise.
@@ -159,6 +196,29 @@ type WrappedKey struct {
 	// AAD is the additional-authenticated-data binding the wrap to
 	// the token. Canonical form: SHA-256(TokenID || DestinationMeasurement || KeyID).
 	// The destination's Sealer.Unseal MUST be invoked with the
-	// identical AAD; mismatch causes Integrity failure.
+	// identical AAD; mismatch causes Integrity failure. For a share
+	// the canonical form binds the share's place in its sharing as
+	// well (kms.ShareWrapAAD).
 	AAD []byte `json:"aad"`
+
+	// Share says which share the ciphertext holds: present exactly
+	// when Purpose is PurposeSealingShare (schema 3).
+	Share *Share `json:"share,omitempty"`
+}
+
+// Share places a wrapped share in its sharing (ADR 0042): the scheme,
+// the share's index, and the commitments every share of that sharing is
+// checked against. The custodian that signs the token took the
+// commitments from the seal record of the generation — signed by the
+// sentinel and quoted by the primary's chip — and held its own share to
+// them before releasing it. The contract holds the section to its form;
+// what the scheme's arithmetic says of it is the destination's to check.
+type Share struct {
+	// Scheme names the sharing (keyshare.Scheme); opaque here.
+	Scheme string `json:"scheme"`
+	// Index is the share's index in the sharing, from 1.
+	Index uint32 `json:"index"`
+	// Commitments are the sharing's commitments, the constant terms
+	// first: as many as the shares that give the key back.
+	Commitments [][]byte `json:"commitments"`
 }

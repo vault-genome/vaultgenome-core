@@ -32,6 +32,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/vault-genome/vaultgenome-core/test/porttest"
 )
 
 const (
@@ -193,7 +195,13 @@ func TestLiveDaemons_JobRoundTripOverMTLS(t *testing.T) {
 
 	// Every decision is on the record, in order, correlated to the
 	// request, and the log verifies under the audit key the vault
-	// publishes.
+	// publishes. The worker dials again a moment after its job
+	// (idle_between_jobs_ms): the vault is stopped once that session is
+	// open — an idle session adds nothing to the record —, not in the
+	// middle of its handshake, which would leave one cut short there.
+	waitFor(t, 20*time.Second, "the worker's next session, after its job", func() bool {
+		return v.counter(t, `sagvd_sessions_opened_total`) >= 2
+	})
 	kinds, events := v.auditLogAfterStop(t)
 	want := append(append([]string{}, flowKinds...), "VALIDATION_COMPLETED", "RELEASE_DECIDED")
 	if strings.Join(kinds, ",") != strings.Join(want, ",") {
@@ -1249,6 +1257,26 @@ func (p *proc) kill() {
 	<-p.exited
 }
 
+// hold stops the process where it stands (SIGSTOP), and returns the hand
+// that lets it go on (SIGCONT). What a test looks at meanwhile is not
+// changed by this process: it does not run. It is held when hold returns,
+// and a test that ends with it held lets it go first, so that it can
+// answer when it is asked to stop.
+func (p *proc) hold(t *testing.T) (goOn func()) {
+	t.Helper()
+	if err := p.cmd.Process.Signal(syscall.SIGSTOP); err != nil {
+		t.Fatalf("hold %s: %v", p.name, err)
+	}
+	var once sync.Once
+	goOn = func() { once.Do(func() { _ = p.cmd.Process.Signal(syscall.SIGCONT) }) }
+	t.Cleanup(goOn)
+	waitFor(t, 10*time.Second, p.name+" to stand still", func() bool {
+		state, err := exec.Command("ps", "-o", "state=", "-p", strconv.Itoa(p.cmd.Process.Pid)).Output()
+		return err == nil && strings.HasPrefix(strings.TrimSpace(string(state)), "T")
+	})
+	return goOn
+}
+
 // stop sends SIGTERM (the daemons' graceful-shutdown path) and escalates
 // to SIGKILL after 10 s. It reports how long the process took to exit and
 // whether it had to be killed.
@@ -1303,20 +1331,17 @@ func waitFor(t *testing.T, timeout time.Duration, what string, cond func() bool)
 	}
 }
 
-// loopback reserves a free 127.0.0.1 port and returns host:port.
+// loopback is the address of a loopback port this test binary holds, as
+// host:port: no other test takes it while the binary lives (porttest).
 func loopback(t *testing.T) string {
 	t.Helper()
-	return fmt.Sprintf("127.0.0.1:%d", freePort(t))
+	return porttest.Addr(t)
 }
 
+// freePort is a port this test binary holds (porttest).
 func freePort(t *testing.T) int {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = l.Close() }()
-	return l.Addr().(*net.TCPAddr).Port
+	return porttest.Port(t)
 }
 
 func writeJSON(t *testing.T, name string, v any) string {

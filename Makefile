@@ -133,9 +133,14 @@ clean-bin:
 fmt:
 	$(GO) fmt $(PKG)
 
+# fmt-check lists on stderr the files gofmt would change, and fails; a file
+# gofmt cannot read fails it too. The list is not teed to /dev/stderr: where
+# stderr is a file, Linux opens that file anew and cuts it
+# (make fmt-check 2>>log).
 .PHONY: fmt-check
 fmt-check:
-	@test -z "$$(gofmt -l . | tee /dev/stderr)" || { echo "gofmt: files are not formatted"; exit 1; }
+	@files="$$(gofmt -l .)" || { echo "gofmt: a file could not be read"; exit 1; }; \
+	test -z "$$files" || { printf '%s\n' "$$files" >&2; echo "gofmt: files are not formatted"; exit 1; }
 
 .PHONY: vet
 vet:
@@ -148,13 +153,25 @@ lint:
 
 # --- tests --------------------------------------------------------------------
 
+# A package of the unit tests runs under go test's own ten minutes when it
+# is given no other time, and the largest has grown towards that: on four
+# cores of an AMD EPYC 9R14 (taskset and GOMAXPROCS=4: the size of a GitHub
+# runner, ubuntu-latest) internal/vault/failover takes 283 s, 362 s under
+# the race detector and 290 s under fips140=only (24.11.2026, at f54a0d94)
+# — past half of the ten minutes under the race detector, on a machine
+# faster than a runner. 25 min for a package: under the 45 min of the CI
+# job that runs each of these targets (vault-gate.yml, tests), so that a
+# test that hangs ends with go test's stacks of every goroutine, not with
+# the job cut off; measure again when a package grows past half of it.
+UNIT_TIMEOUT ?= 25m
+
 .PHONY: test
 test:
-	$(GO) test -count=1 $(PKG)
+	$(GO) test -count=1 -timeout=$(UNIT_TIMEOUT) $(PKG)
 
 .PHONY: test-race
 test-race:
-	$(GO) test -count=1 -race $(PKG)
+	$(GO) test -count=1 -timeout=$(UNIT_TIMEOUT) -race $(PKG)
 
 # The assessment of ADR 0030: the unit tests on the certified Go
 # Cryptographic Module (GOFIPS140=v1.0.0, CMVP #5247) with enforcement on
@@ -163,11 +180,26 @@ test-race:
 # only approved services.
 .PHONY: test-fips140-only
 test-fips140-only:
-	GOFIPS140=v1.0.0 GODEBUG=fips140=only $(GO) test -count=1 $(PKG)
+	GOFIPS140=v1.0.0 GODEBUG=fips140=only $(GO) test -count=1 -timeout=$(UNIT_TIMEOUT) $(PKG)
+
+# The package of the release binaries runs as long as what it waits for —
+# heartbeats, a custodian held lost after 20 s, decisions and their lives,
+# rounds of re-dealings, policy after policy —, not as long as its CPU:
+# with ten losses in a row (step 12 of the plan's stage 1), 866 s on four
+# cores of an AMD EPYC 9R14 (taskset and GOMAXPROCS=4: the size of a GitHub
+# runner, ubuntu-latest), 853 s on an Apple M-series machine and 847 to
+# 856 s on eight cores (23.11.2026, at 492d2443 to 2d3d1059); before them
+# 475, 469 and 369 s (at c85090e1). That had grown past half of the 25 min
+# it was given. 35 min: more than twice the package, under the 45 min of
+# the CI job that runs it (vault-gate.yml, tests) — with what checks out,
+# sets up and builds before it —, so that a test that hangs ends with go
+# test's stacks of every goroutine, not with the job cut off; measure again
+# when the package grows past half of it.
+INTEGRATION_TIMEOUT ?= 35m
 
 .PHONY: test-integration
 test-integration:
-	$(GO) test -count=1 -tags=integration ./test/integration/...
+	$(GO) test -count=1 -timeout=$(INTEGRATION_TIMEOUT) -tags=integration ./test/integration/...
 
 .PHONY: test-doctrine
 test-doctrine:
@@ -177,7 +209,7 @@ test-doctrine:
 # when any test in the module executes it (policy: ci-security-policy.md §8).
 .PHONY: coverage
 coverage:
-	$(GO) test -count=1 -coverpkg=./... -coverprofile=coverage.out $(PKG)
+	$(GO) test -count=1 -timeout=$(UNIT_TIMEOUT) -coverpkg=./... -coverprofile=coverage.out $(PKG)
 
 # --- benchmarks ---------------------------------------------------------------
 
@@ -283,14 +315,16 @@ terminology:
 check-records:
 	bash scripts/check-records.sh
 
-# The formal models (ADR 0032): the models are what formal/gen.py writes, and ProVerif 2.05
-# gives the recorded verdicts. ProVerif 2.05 on PATH or in PROVERIF (built from
+# The formal models (ADR 0032): the models are what formal/gen.py writes, the tables of
+# formal/README.md are the recorded run's, and ProVerif 2.05 gives the recorded verdicts.
+# ProVerif 2.05 on PATH or in PROVERIF (built from
 # https://proverif.inria.fr/proverif2.05.tar.gz with ./build -nointeract); not part of
 # vault-gate, so that the gate needs no ProVerif on a developer's machine.
 PROVERIF ?= proverif
 .PHONY: formal-check formal
 formal-check:
 	cd formal && python3 gen.py && git diff --exit-code -- '*.pv'
+	python3 formal/check_readme.py
 	python3 formal/check_results.py --proverif $(PROVERIF)
 
 formal:
@@ -303,6 +337,7 @@ formal:
 differential:
 	$(GO) test -tags differential ./internal/shared/tee/ -run TestDifferential -count=1 -v
 	$(GO) test -tags differential ./internal/audit/chain/ -run TestDifferential_Auditor -count=1 -v
+	$(GO) test -tags differential ./internal/genome/keyshare/ -run TestDifferential_SecondReader -count=1 -v
 
 .PHONY: cli-reference
 cli-reference:
@@ -444,7 +479,7 @@ demo-logs:
 # --- aggregate gates ----------------------------------------------------------
 
 .PHONY: vault-gate
-vault-gate: fmt-check vet build test test-race test-fips140-only test-doctrine lint terminology license-headers dco vuln secrets coverage-thresholds dep-allowlist dep-depth
+vault-gate: fmt-check vet build build-cross test test-race test-fips140-only test-doctrine lint terminology license-headers dco vuln secrets coverage-thresholds dep-allowlist dep-depth
 	@echo "vault-gate: PASS"
 
 # --- housekeeping -------------------------------------------------------------

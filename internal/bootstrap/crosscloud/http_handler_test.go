@@ -66,6 +66,7 @@ func newHTTPFixture(t *testing.T, bearer string) *httpFixture {
 		LocalTEE:            destProducer,
 		Kind:                tee.ProviderSimulated,
 		Registrar:           destKeystore,
+		Clock:               clock,
 	})
 	require.NoError(t, err)
 

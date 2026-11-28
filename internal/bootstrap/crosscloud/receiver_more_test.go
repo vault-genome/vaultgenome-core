@@ -78,8 +78,8 @@ func TestHandleKeyReleaseToken_OnDeliveryIsToldAboutAcceptedTokens(t *testing.T)
 	requireIntegrity(t, err)
 	require.Empty(t, deliveries, "a refused token is not a delivery")
 
-	pub = f.handshake(t, "xcc-req-test-1")
-	tok := f.signedToken(t, tokenSpec{recipientPub: pub, keys: map[ids.KeyID][]byte{
+	pub = f.handshake(t, "xcc-req-test-2")
+	tok := f.signedToken(t, tokenSpec{requestID: "xcc-req-test-2", recipientPub: pub, keys: map[ids.KeyID][]byte{
 		ids.KeyID("dek-1"): mustRandomBytes(t, 32),
 		ids.KeyID("dek-2"): mustRandomBytes(t, 32),
 	}})

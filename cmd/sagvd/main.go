@@ -17,7 +17,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
 	"github.com/vault-genome/vaultgenome-core/internal/observability/health"
 	"github.com/vault-genome/vaultgenome-core/internal/observability/metrics"
 	"github.com/vault-genome/vaultgenome-core/internal/observability/teemetrics"
@@ -187,15 +186,7 @@ func runDaemon(args []string) error {
 	if mat.Provider == tee.ProviderSimulated {
 		logger.Warn("SIMULATED TEE: no hardware isolation — this vault's Return Path Evidence is signed by a key read from a file; development and tests only")
 	}
-	if mat.Escrow != nil {
-		logger.Info("sagvd escrow key identity",
-			"escrow_key", escrow.KeyTag(mat.Escrow.PublicKey()),
-			"storage", mat.EscrowSource,
-		)
-		if mat.EscrowSource == escrowSourcePlaintext {
-			logger.Warn("PLAINTEXT ESCROW KEY: key_escrow_path holds the escrow private key in the clear; accepted under the simulated TEE only — on hardware, seal it with `sagvd escrow-provision` (ADR 0016)")
-		}
-	}
+	logEscrowKey(logger, mat)
 	for _, w := range mat.WorkerEntries {
 		logger.Info("sagvd accepted worker signing identity",
 			"kid", w.KeyID,
@@ -254,7 +245,7 @@ func runDaemon(args []string) error {
 		logger.Warn("sagvd runs without a Return Path audit log: trust decisions are not on record (set audit.log_path)")
 	}
 
-	genomes := newGenomeJobs(cfg, clock, mat.Escrow)
+	genomes := newGenomeJobs(cfg, clock, mat.Escrow, mat.EscrowSource == escrowSourceDestroyed)
 
 	// The authority that drives the nine stages for every gate job
 	// (ADR 0015): its decisions go to the Return Path audit log, its
@@ -418,7 +409,7 @@ func printUsage() {
 	fmt.Println("        -destination-endpoint URL {-key-file KID:PATH | -key-escrow ENVELOPE}... [-session-id ID] [-manifest-id ID]")
 	fmt.Println("  sagvd crosscloud-confirm -config PATH -decision-id ID -destination-endpoint URL \\")
 	fmt.Println("        {-bundle PATH | -key-id KID} [-require-gate EQUIVALENT|EXACT] [-wait DURATION]")
-	fmt.Println("  sagvd failover -config PATH -policy POLICY.json -outbox DIR [-standby-outbox DIR] [-poll 2s] [-confirm-wait 15m] [-report PATH]")
+	fmt.Println("  sagvd failover -config PATH -policy POLICY.json -outbox DIR [-standby-outbox DIR] [-poll 2s] [-confirm-wait 15m] [-ask-standby-every 30s] [-report PATH]")
 	fmt.Println("  sagvd escrow-provision -config PATH -out SEALED -pub PUBLIC.pem [-recovery-to RECOVERY.pem -recovery-out ENVELOPE] [-stdin]")
 	fmt.Println("  sagvd seal-keys -config PATH")
 	fmt.Println("  sagvd version")

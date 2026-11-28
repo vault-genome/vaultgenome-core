@@ -1,6 +1,7 @@
 # ADR 0010: Operator Stop and Recorded Refusals
 
-**Status:** Accepted — implemented (2026-09-14)
+**Status:** Accepted — implemented (2026-09-14); amended by ADR 0042 (2026-11-22)
+**Amended by:** ADR 0042, decision 8 — the list also removes custodians from the set of a failover policy: `removed_custodians`, each naming the policy (its serial and digest), a place in its set and the signing key ID of the machine there, in a list of schema `vault-genome/revocation/v2`. A list that removes no custodian is of schema `vault-genome/revocation/v1`, as below, byte for byte.
 **Date:** 2026-09-14
 **Authors:** Serhii Nikolaichuk (CEO), Rodion Sorokin (CTO)
 **Builds on:** ADR 0006 (cross-cloud key release), ADR 0009 (per-handshake key delivery)

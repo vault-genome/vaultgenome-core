@@ -298,11 +298,13 @@ func TestConsoleStop(t *testing.T) {
 	f := newConsoleFixture(t)
 	owner := f.join(t, "Serhii", console.RoleOwner)
 
-	status, raw := owner.do(t, http.MethodPut, "/v1/console/stop", owner.signStop(t, 1, false))
+	first := owner.signStop(t, 1, false)
+	status, raw := owner.do(t, http.MethodPut, "/v1/console/stop", first)
 	require.Equal(t, http.StatusOK, status, string(raw))
 	st := f.check(t, owner)
 	require.Equal(t, uint64(1), st.Stop.Serial)
 	require.False(t, st.Stop.StopAll)
+	require.Equal(t, first, st.Stop.List, "the list in force, byte for byte, for the holder to carry what it revokes and removes")
 
 	status, raw = owner.do(t, http.MethodPut, "/v1/console/stop", owner.signStop(t, 2, true))
 	require.Equal(t, http.StatusOK, status, string(raw))
@@ -322,14 +324,48 @@ func TestConsoleStop(t *testing.T) {
 	status, _ = owner.do(t, http.MethodPut, "/v1/console/stop", []byte("not a list"))
 	require.Equal(t, http.StatusForbidden, status)
 
-	status, raw = owner.do(t, http.MethodPut, "/v1/console/stop", owner.signStop(t, 3, false))
+	third := owner.signStop(t, 3, false)
+	status, raw = owner.do(t, http.MethodPut, "/v1/console/stop", third)
 	require.Equal(t, http.StatusOK, status, string(raw))
 	require.False(t, f.check(t, owner).Stop.StopAll)
+
+	// The list in force cannot be read: nothing is taken over it — a list
+	// taken so could be older than one its readers went by —, and the state
+	// names the serial on the record. Gone, it is no first list either: the
+	// record names one. A server started again reads that serial back.
+	require.NoError(t, os.WriteFile(f.stop.ListPath, []byte("not a list"), 0o644))
+	st = f.check(t, owner)
+	require.Equal(t, uint64(3), st.Stop.Serial)
+	require.NotEmpty(t, st.Stop.Error)
+	require.Empty(t, st.Stop.List)
+	status, raw = owner.do(t, http.MethodPut, "/v1/console/stop", owner.signStop(t, 4, true))
+	require.Equal(t, http.StatusConflict, status)
+	require.Equal(t, "list_unreadable", errCode(t, raw))
+	require.NoError(t, os.Remove(f.stop.ListPath))
+	status, raw = owner.do(t, http.MethodPut, "/v1/console/stop", owner.signStop(t, 4, true))
+	require.Equal(t, http.StatusConflict, status)
+	require.Equal(t, "list_unreadable", errCode(t, raw), "a list gone that the record names is not none")
+	cfg := DefaultConfig()
+	cfg.Console, cfg.OperatorStop, cfg.Genome.BundleDir = ConsoleConfig{ListenAddress: "127.0.0.1:0", Dir: f.dir}, f.stop, f.fx.dir
+	again, err := newConsoleServer(cfg, &materials{Producer: f.chip, Provider: tee.ProviderSimulated, tee: cfg.TEE}, f.fx.server, f.fx.queue, f.fx.audit,
+		shared_time.NewSystemClock(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	require.NoError(t, err)
+	require.Equal(t, uint64(3), again.stopState().Serial, "started again, the server reads the serial back from the record")
+	// Restored, the list is taken again, and the next one with it.
+	require.NoError(t, os.WriteFile(f.stop.ListPath, third, 0o644))
+	status, raw = owner.do(t, http.MethodPut, "/v1/console/stop", owner.signStop(t, 4, false))
+	require.Equal(t, http.StatusOK, status, string(raw))
+	// A list older than the record's, put back in its place, does not make
+	// an older next list newer: the record's serial counts.
+	require.NoError(t, os.WriteFile(f.stop.ListPath, third, 0o644))
+	status, raw = owner.do(t, http.MethodPut, "/v1/console/stop", owner.signStop(t, 4, false))
+	require.Equal(t, http.StatusConflict, status)
+	require.Equal(t, "list_old", errCode(t, raw))
 
 	acts := f.actions()
 	require.Equal(t, 1, acts[console.ActionStopReady])
 	require.Equal(t, 1, acts[console.ActionStopSet])
-	require.Equal(t, 1, acts[console.ActionStopLifted])
+	require.Equal(t, 2, acts[console.ActionStopLifted])
 }
 
 // A role is enforced by the listener, not by the page.

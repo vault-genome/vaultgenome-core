@@ -15,6 +15,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 )
 
 // The Continuity Drill, live and local (ADR 0012): the primary's sentinel
@@ -31,6 +34,11 @@ type failoverReport struct {
 	Status  string `json:"status"`
 	Error   string `json:"error"`
 	Resumed bool   `json:"resumed"`
+	// Custody is a custodian's part: the keys it released its share of, the
+	// last the one the standby assembled.
+	Custody *struct {
+		Released []string `json:"released"`
+	} `json:"custody"`
 	Trigger struct {
 		Kind    string `json:"kind"`
 		Tripped []struct {
@@ -439,9 +447,10 @@ func TestLiveFailover_CompromiseToStandby(t *testing.T) {
 	if err != nil || string(restored) != "lora weights, epoch 2" {
 		t.Fatalf("the standby restored %q (%v)", restored, err)
 	}
-	// On record: the decision, the release (3 events), the confirmation.
-	if ok, events, _ := r.x.auditVerify(t); !ok || events != 5 || rep.AuditChainLength != 5 {
-		t.Fatalf("audit log: ok=%v events=%d report=%d, want 5", ok, events, rep.AuditChainLength)
+	// On record: the start under the policy, the decision, the release (3
+	// events), the confirmation.
+	if ok, events, _ := r.x.auditVerify(t); !ok || events != 6 || rep.AuditChainLength != 6 {
+		t.Fatalf("audit log: ok=%v events=%d report=%d, want 6", ok, events, rep.AuditChainLength)
 	}
 	t.Logf("failover: detect %.2fs, failover %.2fs, RTO %.2fs, RPO %.2fs", rep.Timing.DetectSeconds, rep.Timing.FailoverSeconds, rep.Timing.RTOSeconds, rep.Timing.RPOSeconds)
 
@@ -505,8 +514,8 @@ func TestLiveFailover_AttestedPrimary(t *testing.T) {
 	if rep.Trigger.PrimaryMeasurementHex == "" {
 		t.Fatalf("the trigger names no primary measurement: %+v", rep.Trigger)
 	}
-	if ok, events, _ := r.x.auditVerify(t); !ok || events != 5 {
-		t.Fatalf("audit log: ok=%v events=%d", ok, events)
+	if ok, events, _ := r.x.auditVerify(t); !ok || events != 6 {
+		t.Fatalf("audit log: ok=%v events=%d, want 6 (the start under the policy and the failover's five)", ok, events)
 	}
 
 	// The seed stolen, the chip not. The thief copies the outbox to a
@@ -554,9 +563,24 @@ func TestLiveFailover_AttestedPrimary(t *testing.T) {
 	}
 	rogueTEE := filepath.Join(t.TempDir(), "rogue-tee.seed")
 	writeSecret(t, rogueTEE, []byte(strings.Repeat("r", 32)))
-	rogue := startProc(t, "rogue sentinel", bins.acpctl, "sentinel", "watch", "--content-dir", r.state, "--outbox", rogueOutbox,
+	rogueWatch := []string{"sentinel", "watch", "--content-dir", r.state, "--outbox", rogueOutbox,
 		"--escrow-to", r.escrowPEM, "--key", r.seed, "--interval", "200ms", "--settle", "0s",
-		"--tee", "simulated", "--tee-seed", rogueTEE, "--workload-descriptor", "the-thief's-machine")
+		"--tee", "simulated", "--tee-seed", rogueTEE, "--workload-descriptor", "the-thief's-machine"}
+	// The sentinel as shipped does not start there. Its own last heartbeat
+	// says that a tripwire fired, and that closes the outbox with the
+	// report or without it; and the outbox holds what the primary's
+	// tripwires were armed with, which a start does not change (ADR 0043).
+	// The thief has the seed, and writes under it a heartbeat that says
+	// `watching` and an arming of no tripwires — that much the seed gives.
+	if out, err := exec.Command(bins.acpctl, rogueWatch...).CombinedOutput(); err == nil || !strings.Contains(string(out), "its last heartbeat says that a tripwire fired") {
+		t.Fatalf("a sentinel started in a copy of the primary's outbox, whose last heartbeat closed it: %v\n%s", err, out)
+	}
+	forgeHeartbeat(t, rogueOutbox, r.seed)
+	if out, err := exec.Command(bins.acpctl, rogueWatch...).CombinedOutput(); err == nil || !strings.Contains(string(out), "was armed with the path tripwire") {
+		t.Fatalf("a sentinel started in a copy of the primary's outbox, without its tripwires: %v\n%s", err, out)
+	}
+	forgeArming(t, rogueOutbox, r.seed)
+	rogue := startProc(t, "rogue sentinel", bins.acpctl, rogueWatch...)
 	waitFor(t, 20*time.Second, "the rogue's generation 2", func() bool { _, err := os.Stat(filepath.Join(rogueOutbox, "gen-000002.seal.json")); return err == nil })
 	rep2 := readReport(t, second, report2)
 	_ = rogue.cmd.Process.Kill()
@@ -587,8 +611,8 @@ func TestLiveFailover_AttestedPrimary(t *testing.T) {
 	if !pastTheWord || !strings.Contains(rep2.Decision.Reason, "no genome in the verified chain") {
 		t.Fatalf("set aside %+v; declined for %q", rep2.SetAside, rep2.Decision.Reason)
 	}
-	if ok, events, _ := r.x.auditVerify(t); !ok || events != 6 {
-		t.Fatalf("audit log after the decline: ok=%v events=%d, want 6 (one more FAILOVER_DECIDED)", ok, events)
+	if ok, events, _ := r.x.auditVerify(t); !ok || events != 8 {
+		t.Fatalf("audit log after the decline: ok=%v events=%d, want 8 (the start under the second policy, and one more FAILOVER_DECIDED)", ok, events)
 	}
 }
 
@@ -669,9 +693,10 @@ func TestLiveFailover_TheStandbyGoesOn(t *testing.T) {
 	if !strings.Contains(r.x.dest.log.String(), "after-restore command done") {
 		t.Fatalf("the destination did not say its command was done\n%s", r.x.dest.log.String())
 	}
-	// On record: the failover's five events, then the chain it continues.
-	if ok, events, _ := r.x.auditVerify(t); !ok || events != 6 || rep.AuditChainLength != 6 {
-		t.Fatalf("audit log: ok=%v events=%d report=%d, want 6", ok, events, rep.AuditChainLength)
+	// On record: the start under the policy, the failover's five events,
+	// then the chain it continues.
+	if ok, events, _ := r.x.auditVerify(t); !ok || events != 7 || rep.AuditChainLength != 7 {
+		t.Fatalf("audit log: ok=%v events=%d report=%d, want 7", ok, events, rep.AuditChainLength)
 	}
 	// The two outboxes are one chain: generations 0 and 1 sealed on the
 	// primary, 2 on the standby, each naming the one before.
@@ -728,10 +753,11 @@ func TestLiveFailover_TheStandbyGoesOn(t *testing.T) {
 	}
 	// The release and its confirmation are on the same log, after the
 	// chain: the handshake, the attestation verified, the release
-	// authorized, the restore completed.
+	// authorized, the restore completed — eleven records with the start
+	// under the policy, which the restarts below do not record again.
 	ok, onLog, _ := r.x.auditVerify(t)
-	if !ok || onLog != 10 {
-		t.Fatalf("audit log after the release: ok=%v events=%d, want 10", ok, onLog)
+	if !ok || onLog != 11 {
+		t.Fatalf("audit log after the release: ok=%v events=%d, want 11", ok, onLog)
 	}
 
 	// The authority is still there, watching the standby. It is restarted:
@@ -851,10 +877,10 @@ func TestLiveFailover_AStandbyWhoseGateCannotRunStartsNothing(t *testing.T) {
 	if left, err := os.ReadDir(r.restored); err != nil || len(left) != 0 {
 		t.Fatalf("the standby's restore directory holds %d entries after a failed restore (%v)", len(left), err)
 	}
-	// On record: the failover decided and the key released; no restore
-	// confirmed, no chain continued.
-	if ok, events, _ := r.x.auditVerify(t); !ok || events != 4 {
-		t.Fatalf("audit log: ok=%v events=%d, want 4", ok, events)
+	// On record: the start under the policy, the failover decided and the
+	// key released; no restore confirmed, no chain continued.
+	if ok, events, _ := r.x.auditVerify(t); !ok || events != 5 {
+		t.Fatalf("audit log: ok=%v events=%d, want 5", ok, events)
 	}
 }
 
@@ -872,6 +898,65 @@ func sentinelPubOf(t *testing.T, seed string) string {
 	p := filepath.Join(t.TempDir(), "sentinel.pem")
 	writeSecret(t, p, []byte(id.PEM))
 	return p
+}
+
+// forgeArming puts into outbox an arming record of no tripwires, signed
+// with the sentinel's seed: what whoever holds the seed can write in the
+// place of the record the sentinel made.
+func forgeArming(t *testing.T, outbox, seedPath string) {
+	t.Helper()
+	seed, err := os.ReadFile(seedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := crypto.SigningKeyFromSeed(crypto.SuiteEd25519, seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer key.Zeroize()
+	a, err := sentinel.SignArming(sentinel.Arming{Sentinel: sentinel.KeyID(key.Public()), ArmedAt: time.Now().UTC(), Wires: []sentinel.ArmedWire{}}, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outbox, sentinel.ArmingFile), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// forgeHeartbeat puts into outbox, in the place of the sentinel's last
+// heartbeat, that heartbeat saying `watching`: under the sentinel's seed,
+// with the number it had and no chip's report. It is what whoever holds
+// the seed can write over the word that closed the outbox.
+func forgeHeartbeat(t *testing.T, outbox, seedPath string) {
+	t.Helper()
+	seed, err := os.ReadFile(seedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := crypto.SigningKeyFromSeed(crypto.SuiteEd25519, seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer key.Zeroize()
+	h, _, err := sentinel.ReadHeartbeat(outbox, key.Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.Status, h.Attestation, h.Signature = sentinel.StatusWatching, nil, nil
+	if h, err = sentinel.SignHeartbeat(h, key); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outbox, sentinel.HeartbeatFile), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // copyDir copies the regular files of src into dst.

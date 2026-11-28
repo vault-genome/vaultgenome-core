@@ -4,12 +4,10 @@
 package main
 
 import (
-	"crypto/ed25519"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"net/http"
@@ -19,7 +17,6 @@ import (
 
 	"github.com/vault-genome/vaultgenome-core/internal/audit/chain"
 	"github.com/vault-genome/vaultgenome-core/internal/audit/store"
-	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
@@ -104,81 +101,29 @@ func (m *crossCloudMaterials) Close() error {
 // loadOperatorStop reads the operator's stop list and verifies it under
 // the pinned operator key.
 func loadOperatorStop(cfg OperatorStopConfig, pol kms.SignaturePolicy) (revocation.List, error) {
+	list, _, err := readOperatorStop(cfg, pol)
+	return list, err
+}
+
+// readOperatorStop is loadOperatorStop that gives the list's bytes too, as
+// they were read and verified.
+func readOperatorStop(cfg OperatorStopConfig, pol kms.SignaturePolicy) (revocation.List, []byte, error) {
 	pub, err := loadSigningPublicKey(cfg.PublicKeyPath)
 	if err != nil {
-		return revocation.List{}, fmt.Errorf("public_key_path %q: %w", cfg.PublicKeyPath, err)
+		return revocation.List{}, nil, fmt.Errorf("public_key_path %q: %w", cfg.PublicKeyPath, err)
 	}
 	if err := pol.CheckAcceptedKey("operator key "+cfg.KeyID, pub.Suite); err != nil {
-		return revocation.List{}, fmt.Errorf("public_key_path %q: %w", cfg.PublicKeyPath, err)
+		return revocation.List{}, nil, fmt.Errorf("public_key_path %q: %w", cfg.PublicKeyPath, err)
 	}
 	raw, err := os.ReadFile(cfg.ListPath)
 	if err != nil {
-		return revocation.List{}, fmt.Errorf("list_path: %w (without a valid list nothing is released)", err)
+		return revocation.List{}, nil, fmt.Errorf("list_path: %w (without a valid list nothing is released)", err)
 	}
-	return revocation.Parse(raw, pub, cfg.KeyID)
-}
-
-// verifierRegistryFile is the on-disk JSON schema for
-// CrossCloud.VerifierRegistryPath.
-type verifierRegistryFile struct {
-	Verifiers []verifierEntry `json:"verifiers"`
-}
-
-type verifierEntry struct {
-	Provider               string `json:"provider"`
-	ExpectedMeasurementHex string `json:"expected_measurement_hex"`
-
-	// AttestorPubKeyPath is the simulated backend's attestation key
-	// (raw 32 bytes or PEM, as `acp-bootstrap identity` prints it).
-	AttestorPubKeyPath string `json:"attestor_pubkey_path,omitempty"`
-
-	// SEV-SNP (provider "gcp-sev-snp"): the AMD ASK+ARK certificate
-	// chain the VCEK must chain to (PEM, as AMD KDS serves it at
-	// /vcek/v1/<product>/cert_chain; `acpctl tee fetch-amd-chain`), whose
-	// root must be one the binary pins (ADR 0024); an optional KDS mirror;
-	// and the minimum REPORTED_TCB to accept.
-	AMDCertChainPath string `json:"amd_cert_chain_path,omitempty"`
-	AMDKDSURL        string `json:"amd_kds_url,omitempty"`
-	MinReportedTCB   uint64 `json:"min_reported_tcb,omitempty"`
-	// SEVSNP holds the destination's report to the attack record (ADR 0033).
-	SEVSNP *tee.SEVSNPPolicyConfig `json:"sev_snp,omitempty"`
-	// VCEKCacheDir keeps fetched VCEK certificates between runs so each
-	// chip's certificate is asked of AMD KDS once (KDS rate-limits).
-	VCEKCacheDir string `json:"vcek_cache_dir,omitempty"`
-	// CSPIDs (provider "aws-sev-snp") are the providers whose VLEK may sign
-	// the destination's report, as the VLEK's CSP_ID spells them; empty
-	// accepts any VLEK that chains to AMD's root. amd_cert_chain_path is
-	// then the ASVK+ARK chain (ADR 0038).
-	CSPIDs []string `json:"csp_ids,omitempty"`
-
-	// TDX (provider "gcp-tdx"): the Intel PCS base URL (a mirror, a
-	// PCCS), the directory the TCB info and QE identity documents are
-	// kept in between runs, and the Intel TCB statuses accepted (default
-	// UpToDate only).
-	PCSURL                string   `json:"pcs_url,omitempty"`
-	PCSCacheDir           string   `json:"pcs_cache_dir,omitempty"`
-	AcceptableTCBStatuses []string `json:"acceptable_tcb_statuses,omitempty"`
-	// NRASJWKSURL, NRASCacheDir and GPUPolicy configure an azure-cgpu
-	// verifier, with the AMD fields above (the Genoa chain). PCRDigests are
-	// the boots an azure-cgpu, azure-sev-snp or gcp-sev-snp-vtpm destination
-	// may run, required for each (ADR 0037).
-	NRASJWKSURL  string           `json:"nras_jwks_url,omitempty"`
-	NRASCacheDir string           `json:"nras_cache_dir,omitempty"`
-	GPUPolicy    *GPUPolicyConfig `json:"gpu_policy,omitempty"`
-	PCRDigests   []string         `json:"pcr_digests,omitempty"`
-
-	// gcp-sev-snp-vtpm (ADR 0037), with the AMD fields above: the boots the
-	// destination may run, required (pcr_digests); the selection its quote
-	// covers (default sha256:0-9); the Compute Engine projects it may be an
-	// instance of; roots added to Google's pinned EK/AK root.
-	PCRSelection     string   `json:"pcr_selection,omitempty"`
-	GCEProjectIDs    []string `json:"gce_project_ids,omitempty"`
-	GCEEKAKRootsPath string   `json:"gce_ek_ak_roots_path,omitempty"`
-
-	// Nitro (provider "aws-nitro", ADR 0036): expected_measurement_hex is
-	// the image's PCR0; this pins PCRs beyond it and bounds the document's
-	// timestamp. The AWS Nitro Enclaves root is the binary's own.
-	Nitro *tee.AWSNitroPolicyConfig `json:"nitro,omitempty"`
+	list, err := revocation.Parse(raw, pub, cfg.KeyID)
+	if err != nil {
+		return revocation.List{}, nil, err
+	}
+	return list, raw, nil
 }
 
 // allowListFile is the on-disk JSON schema for
@@ -194,7 +139,7 @@ type allowListFile struct {
 //
 // File formats (all JSON):
 //
-//   - VerifierRegistryPath: see verifierRegistryFile schema.
+//   - VerifierRegistryPath: see tee.RegistryFile schema.
 //     Each entry's attestor_pubkey is loaded as either:
 //
 //   - a raw 32-byte file (Ed25519 public key), or
@@ -314,195 +259,18 @@ func loadVerifierRegistry(path string, allowSimulated bool) (*tee.Registry, erro
 // loadVerifierSpecs reads the registry file into the specs the registry
 // is built from: the anchors of each TEE kind (the AMD chain, the KDS
 // mirror, the VCEK cache; a simulated attestor's key), which the failover
-// executor also borrows to verify a pinned primary of the same kind.
+// executor also borrows to verify a pinned primary of the same kind. The
+// file is read by tee.LoadRegistrySpecs, as the sentinel reads it; what
+// allows a simulated entry here is said here.
 func loadVerifierSpecs(path string, allowSimulated bool) ([]tee.RegistrySpec, error) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("sagvd: read verifier_registry_path %q: %w", path, err)
-	}
-	var file verifierRegistryFile
-	dec := json.NewDecoder(strings.NewReader(string(raw)))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&file); err != nil {
-		return nil, fmt.Errorf("sagvd: decode verifier_registry_path %q: %w", path, err)
-	}
-	if len(file.Verifiers) == 0 {
-		return nil, fmt.Errorf("sagvd: verifier_registry_path %q: at least one verifier entry required", path)
-	}
-	specs := make([]tee.RegistrySpec, 0, len(file.Verifiers))
-	for i, e := range file.Verifiers {
-		provider, err := tee.ParseProvider(e.Provider)
-		if err != nil {
-			return nil, fmt.Errorf("sagvd: verifier_registry[%d].provider %q invalid: %w", i, e.Provider, err)
-		}
-		measurementBytes, err := hex.DecodeString(e.ExpectedMeasurementHex)
-		if err != nil {
-			return nil, fmt.Errorf("sagvd: verifier_registry[%d].expected_measurement_hex: %w", i, err)
-		}
-		measurement, err := tee.MeasurementFromBytes(measurementBytes)
-		if err != nil {
-			return nil, fmt.Errorf("sagvd: verifier_registry[%d].expected_measurement_hex must be a 32-, 48- or 64-byte measurement: %w", i, err)
-		}
-		snpPol, err := e.SEVSNP.Policy()
-		if err != nil {
-			return nil, fmt.Errorf("sagvd: verifier_registry[%d].%w", i, err)
-		}
-		spec := tee.VerifierSpec{Provider: provider, ExpectedMeasurement: measurement}
-		if e.Nitro != nil && provider != tee.ProviderAWSNitro {
-			return nil, fmt.Errorf("sagvd: verifier_registry[%d].nitro applies to aws-nitro only, not %s", i, provider)
-		}
-		switch provider {
-		case tee.ProviderSimulated:
-			if !allowSimulated {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d]: a simulated destination has no hardware isolation; set crosscloud.insecure_simulated_destinations=true to release keys to one, for development and tests only", i)
-			}
-			pub, err := loadAttestorPubKey(e.AttestorPubKeyPath)
-			if err != nil {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d].attestor_pubkey_path %q: %w", i, e.AttestorPubKeyPath, err)
-			}
-			spec.AttestorPubKey = pub
-		case tee.ProviderGCPSEVSNP:
-			if e.AMDCertChainPath == "" {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d]: gcp-sev-snp requires amd_cert_chain_path (the AMD ASK+ARK chain the VCEK must chain to)", i)
-			}
-			chain, err := os.ReadFile(e.AMDCertChainPath)
-			if err != nil {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d].amd_cert_chain_path: %w", i, err)
-			}
-			spec.GCPSEV = tee.GCPSEVVerifierConfig{
-				AMDRootPEM:     chain,
-				AMDKDSURL:      e.AMDKDSURL,
-				MinReportedTCB: e.MinReportedTCB, SEVSNP: snpPol,
-				VCEKCacheDir: e.VCEKCacheDir,
-			}
-		case tee.ProviderAWSSEVSNP:
-			if e.AMDCertChainPath == "" {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d]: aws-sev-snp requires amd_cert_chain_path (the AMD ASVK+ARK chain a VLEK must chain to: acpctl tee fetch-amd-chain --signer vlek)", i)
-			}
-			if e.VCEKCacheDir != "" || e.AMDKDSURL != "" {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d]: vcek_cache_dir and amd_kds_url do not apply to aws-sev-snp (no VCEK under a VLEK)", i)
-			}
-			chain, err := os.ReadFile(e.AMDCertChainPath)
-			if err != nil {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d].amd_cert_chain_path: %w", i, err)
-			}
-			spec.AWSSEVSNP = tee.AWSSEVSNPVerifierConfig{SEV: tee.GCPSEVVerifierConfig{AMDRootPEM: chain, MinReportedTCB: e.MinReportedTCB, SEVSNP: snpPol}, CSPIDs: e.CSPIDs}
-		case tee.ProviderGCPSEVSNPVTPM:
-			if e.AMDCertChainPath == "" {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d]: gcp-sev-snp-vtpm requires amd_cert_chain_path (the AMD ASK+ARK chain the VCEK must chain to)", i)
-			}
-			if len(e.PCRDigests) == 0 {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d]: gcp-sev-snp-vtpm requires pcr_digests, the boots the destination may run: its launch measurement is Google's firmware and says nothing of the kernel (ADR 0037)", i)
-			}
-			chain, err := os.ReadFile(e.AMDCertChainPath)
-			if err != nil {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d].amd_cert_chain_path: %w", i, err)
-			}
-			digests, err := pcrDigests(e.PCRDigests)
-			if err != nil {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d].%w", i, err)
-			}
-			var roots []byte
-			if e.GCEEKAKRootsPath != "" {
-				if roots, err = os.ReadFile(e.GCEEKAKRootsPath); err != nil {
-					return nil, fmt.Errorf("sagvd: verifier_registry[%d].gce_ek_ak_roots_path: %w", i, err)
-				}
-			}
-			spec.GCPSEVVTPM = tee.GCPSEVVTPMVerifierConfig{
-				SEV:                  tee.GCPSEVVerifierConfig{AMDRootPEM: chain, AMDKDSURL: e.AMDKDSURL, MinReportedTCB: e.MinReportedTCB, SEVSNP: snpPol, VCEKCacheDir: e.VCEKCacheDir},
-				PCRs:                 e.PCRSelection,
-				AcceptablePCRDigests: digests,
-				ProjectIDs:           e.GCEProjectIDs,
-				ExtraRootsPEM:        roots,
-			}
-		case tee.ProviderGCPTDX:
-			spec.GCPTDX = tee.GCPTDXVerifierConfig{PCSURL: e.PCSURL, PCSCacheDir: e.PCSCacheDir, AcceptableTCBStatuses: e.AcceptableTCBStatuses}
-		case tee.ProviderAzureSEVSNP:
-			if e.AMDCertChainPath == "" {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d]: azure-sev-snp requires amd_cert_chain_path (the AMD ASK+ARK chain of the chip's product, Milan or Genoa as the report says)", i)
-			}
-			chain, err := os.ReadFile(e.AMDCertChainPath)
-			if err != nil {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d].amd_cert_chain_path: %w", i, err)
-			}
-			if len(e.PCRDigests) == 0 {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d]: azure-sev-snp requires pcr_digests, the boots the destination may run: its launch measurement is Azure's paravisor and firmware and says nothing of the OS (ADR 0037)", i)
-			}
-			digests, err := pcrDigests(e.PCRDigests)
-			if err != nil {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d].%w", i, err)
-			}
-			spec.AzureSEVSNP = tee.AzureSEVSNPVerifierConfig{AMDRootPEM: chain, AMDKDSURL: e.AMDKDSURL, VCEKCacheDir: e.VCEKCacheDir, MinReportedTCB: e.MinReportedTCB, SEVSNP: snpPol, AcceptablePCRDigests: digests}
-		case tee.ProviderAzureCGPU:
-			if e.AMDCertChainPath == "" {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d]: azure-cgpu requires amd_cert_chain_path (the AMD ASK+ARK chain of the chip's product, Genoa for NCC H100 v5)", i)
-			}
-			chain, err := os.ReadFile(e.AMDCertChainPath)
-			if err != nil {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d].amd_cert_chain_path: %w", i, err)
-			}
-			if len(e.PCRDigests) == 0 {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d]: azure-cgpu requires pcr_digests, the boots the destination may run, OS and driver: its launch measurement is Azure's paravisor and firmware and says nothing of the OS (ADR 0037)", i)
-			}
-			digests, err := pcrDigests(e.PCRDigests)
-			if err != nil {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d].%w", i, err)
-			}
-			spec.AzureCGPU = tee.AzureCGPUVerifierConfig{AMDRootPEM: chain, AMDKDSURL: e.AMDKDSURL, VCEKCacheDir: e.VCEKCacheDir, MinReportedTCB: e.MinReportedTCB, SEVSNP: snpPol,
-				NRASJWKSURL: e.NRASJWKSURL, NRASCacheDir: e.NRASCacheDir, GPU: e.GPUPolicy.policy(), AcceptablePCRDigests: digests}
-			if err := e.GPUPolicy.validate(); err != nil {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d].%w", i, err)
-			}
-			if err := e.GPUPolicy.apply(&spec.AzureCGPU); err != nil {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d].%w", i, err)
-			}
-		case tee.ProviderAWSNitro:
-			if len(measurementBytes) != 48 {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d]: aws-nitro's expected_measurement_hex is the image's PCR0, a SHA-384 of 48 bytes (got %d)", i, len(measurementBytes))
-			}
-			nitro, err := e.Nitro.VerifierConfig()
-			if err != nil {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d].%w", i, err)
-			}
-			spec.AWSNitro = nitro
-		default:
-			// Fail closed: a family whose verifier this build cannot run
-			// end to end must not be trusted with key releases.
-			return nil, fmt.Errorf("sagvd: verifier_registry[%d].provider %q: no verifier this build can run end to end (supported: simulated, gcp-sev-snp, gcp-sev-snp-vtpm, gcp-tdx, azure-cgpu, azure-sev-snp, aws-nitro)", i, provider)
-		}
-		specs = append(specs, tee.RegistrySpec{Provider: provider, Spec: spec})
+	specs, err := tee.LoadRegistrySpecs(path, allowSimulated)
+	switch {
+	case errors.Is(err, tee.ErrSimulatedEntry):
+		return nil, fmt.Errorf("sagvd: %w: set crosscloud.insecure_simulated_destinations=true to release keys to one, for development and tests only", err)
+	case err != nil:
+		return nil, fmt.Errorf("sagvd: %w", err)
 	}
 	return specs, nil
-}
-
-// loadAttestorPubKey reads a public key from disk, accepting either a
-// raw 32-byte Ed25519 key or a PEM-encoded SubjectPublicKeyInfo.
-func loadAttestorPubKey(path string) (crypto.PublicKey, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	// PEM-encoded SubjectPublicKeyInfo path.
-	if strings.Contains(string(data), "-----BEGIN") {
-		block, _ := pem.Decode(data)
-		if block == nil {
-			return nil, errors.New("attestor_pubkey: invalid PEM")
-		}
-		key, err := x509.ParsePKIXPublicKey(block.Bytes)
-		if err != nil {
-			return nil, fmt.Errorf("attestor_pubkey: parse PKIX: %w", err)
-		}
-		ed, ok := key.(ed25519.PublicKey)
-		if !ok {
-			return nil, fmt.Errorf("attestor_pubkey: PEM key is %T, want ed25519.PublicKey", key)
-		}
-		return crypto.PublicKey(ed), nil
-	}
-	// Raw 32-byte path.
-	if len(data) != crypto.Ed25519PublicKeySize {
-		return nil, fmt.Errorf("attestor_pubkey: file %d bytes, want %d (raw Ed25519) or PEM-encoded", len(data), crypto.Ed25519PublicKeySize)
-	}
-	return crypto.PublicKey(data), nil
 }
 
 // loadAllowListPolicy parses the JSON allow-list file and constructs

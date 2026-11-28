@@ -129,6 +129,14 @@ func TestLiveDaemons_DelegatedVerifierAppraisesBothPeers(t *testing.T) {
 	if n := ver.double.Requests(); n < 6 {
 		t.Fatalf("the Verifier served %d requests; two sessions (newSession, evidence, delete) were expected", n)
 	}
+	// The worker dials again a moment after its job (idle_between_jobs_ms):
+	// stopped in the middle of that handshake, it would leave a handshake
+	// cut short on the record — no appraisal, and no refusal of one. It is
+	// stopped once its next session is open: an idle session adds nothing
+	// to the record.
+	waitFor(t, 20*time.Second, "the worker's next session, after its job", func() bool {
+		return v.counter(t, `sagvd_sessions_opened_total`) >= 2
+	})
 	if took, killed := w.stop(); killed {
 		t.Fatalf("worker had to be killed after %s", took)
 	}

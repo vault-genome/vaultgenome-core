@@ -8,6 +8,7 @@ import (
 	"crypto/ed25519"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/pem"
 	"errors"
 	"flag"
@@ -19,12 +20,15 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/bootstrap/crosscloud"
 	"github.com/vault-genome/vaultgenome-core/internal/bootstrap/restorer"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/awskms"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
@@ -32,6 +36,7 @@ import (
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/vsock"
 	"github.com/vault-genome/vaultgenome-core/internal/validation/equivalence"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 )
@@ -98,7 +103,8 @@ USAGE
     attestation public key. It opens no listener.
 
 CONFIG FORMAT
-    JSON file with sections: http, tee, source_authority, genome, health, log.
+    JSON file with sections: http, tee, source_authority or custody, genome,
+    health, log.
     See cmd/acp-bootstrap/config.go for the full schema.
 
 ENDPOINTS
@@ -111,6 +117,21 @@ ENDPOINTS
     GET  /v1/genome/receipt?key_id=ID
                                   — a completed restore's receipt, signed
                                     with this TEE's Evidence
+    GET  /v1/crosscloud/custody   — (custody section) the custodians, where
+                                    each key taken in shares stands, and
+                                    the generations custodians refused
+    POST /v1/crosscloud/refusal   — (custody section) count a custodian's
+                                    signed refusal of the generation named
+                                    in its handshake
+    POST /v1/crosscloud/holding   — (custody section) answer a custodian's
+                                    signed question with the newest
+                                    generation held whole, under this
+                                    TEE's report
+    GET  /v1/genome/outbox?name=FILE[&sha256=DIGEST]
+                                  — (genome section) one of the sentinel's
+                                    records or shares files held here; with
+                                    a digest, the word of the sentinel's
+                                    that this destination named under it
 
 REFERENCES
     ADR 0006 — Cross-Cloud KMS-Mediated Restore
@@ -213,7 +234,17 @@ func newDaemon(cfg Config, logger *slog.Logger) (*daemon, error) {
 	if err != nil {
 		return nil, fmt.Errorf("acp-bootstrap: crypto: %w", err)
 	}
-	sourceResolver, err := loadSourceAuthorityResolver(cfg.SourceAuthority, sigPol, clock)
+	// One authority's key, or the custodians of the operator's policy.
+	var (
+		sourceResolver keys.Resolver
+		custody        *crosscloud.Custody
+		policy         failover.Policy
+	)
+	if cfg.Custody.Enabled() {
+		policy, sourceResolver, custody, err = loadCustody(cfg.Custody, sigPol, kind, producer.Measurement(), clock)
+	} else {
+		sourceResolver, err = loadSourceAuthorityResolver(cfg.SourceAuthority, sigPol, clock)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -225,21 +256,35 @@ func newDaemon(cfg Config, logger *slog.Logger) (*daemon, error) {
 
 	// With genome restore configured, a released genome key brings its
 	// bundle up here, opened with the key where it lies (ADR 0011).
-	var rest *restorer.Restorer
+	var (
+		rest     *restorer.Restorer
+		receiver *crosscloud.Receiver
+	)
 	if cfg.Genome.Enabled() {
 		rest, err = restorer.New(restorer.Config{
-			BundleDir:      cfg.Genome.BundleDir,
-			RestoreDir:     cfg.Genome.RestoreDir,
-			Keys:           keystore,
-			Erase:          keystore.EraseSealing,
-			TEE:            producer,
-			Kind:           kind,
-			Logger:         logger,
-			Clock:          clock,
-			Rescan:         time.Duration(cfg.Genome.RescanSeconds) * time.Second,
+			BundleDir:  cfg.Genome.BundleDir,
+			RestoreDir: cfg.Genome.RestoreDir,
+			Keys:       keystore,
+			Erase:      keystore.EraseSealing,
+			TEE:        producer,
+			Kind:       kind,
+			Logger:     logger,
+			Clock:      clock,
+			Rescan:     time.Duration(cfg.Genome.RescanSeconds) * time.Second,
+			// Under custodians: the generation named and assembled under a
+			// quarantine is one a failover may restore, sealed by its cutoff
+			// (decision 6).
+			Retention:      func() sentinel.Retention { return policy.Retention() },
 			MaxBundleBytes: cfg.Genome.MaxBundleBytes,
-			Gate:           gateConfig(cfg.Genome.Gate),
-			AfterRestore:   afterRestoreConfig(cfg.Genome.AfterRestore),
+			// A bundle comes within the time the server gives its answer, as
+			// a handshake's body does, or it is not waited for.
+			BodyReadTimeout: cfg.HTTP.WriteTimeout(),
+			Gate:            gateConfig(cfg.Genome.Gate),
+			AfterRestore:    afterRestoreConfig(cfg.Genome.AfterRestore),
+			// The receipt of a key that came in shares names the shares
+			// refused for it, as the receiver knows them when it is signed.
+			RefusedShares: func(kid ids.KeyID) []receipt.RefusedShare { return receiver.Refused(kid) },
+			LateReleases:  func(kid ids.KeyID) []receipt.Release { return receiver.Late(kid) },
 		})
 		if err != nil {
 			return nil, fmt.Errorf("acp-bootstrap: genome: %w", err)
@@ -256,11 +301,39 @@ func newDaemon(cfg Config, logger *slog.Logger) (*daemon, error) {
 		Registrar:           keystore,
 		Clock:               clock,
 		Suites:              suites,
+		Custody:             custody,
 	}
 	if rest != nil {
 		rcfg.OnDelivery = rest.Delivered
+		rcfg.OnLate = rest.LateCame
 	}
-	receiver, err := crosscloud.NewReceiver(rcfg)
+	if custody != nil {
+		// Which key this destination is assembling: the newest generation
+		// its copy of the outbox holds whole, under the policy's sentinel
+		// key (decision 6).
+		sentinelKey, sentinelID := policy.Sentinel()
+		custody.Assembling = func(setAside func(ids.KeyID) bool) (ids.KeyID, error) { return rest.Assembling(sentinelKey, setAside) }
+		// And which words of the sentinel's its copy holds: named in every
+		// handshake under the same quote, so that a custodian whose own
+		// copy is behind the sentinel's last word takes it from here, and
+		// refuses nothing for want of reading it (decision 6).
+		custody.Words = func() ([]kms.OutboxWord, error) { return rest.Words(sentinelKey) }
+		// And what it answers a custodian that asks what it holds whole,
+		// before that custodian destroys a key (decision 9): the same
+		// generation, under the policy it stands under.
+		custody.Whole = func() (sentinel.WholeGeneration, bool, error) { return rest.Whole(sentinelKey) }
+		custody.PolicySerial, custody.PolicySHA256, custody.Sentinel = policy.Serial, hex.EncodeToString(policy.Digest()), sentinelID
+		// And which set of custodians is in force, under a policy whose set
+		// can change: the lineage the sentinel keeps beside its records, as
+		// this copy of the outbox holds it, and the lineage a custodian
+		// carries in its handshake, kept there before its set is heard
+		// (decision 9).
+		if custody.SetOf != nil {
+			custody.Lineage = func() ([]byte, error) { return rest.Lineage(policy.Serial) }
+			custody.KeepLineage = func(raw []byte) error { return rest.KeepLineage(policy.Serial, raw) }
+		}
+	}
+	receiver, err = crosscloud.NewReceiver(rcfg)
 	if err != nil {
 		return nil, err
 	}
@@ -268,6 +341,9 @@ func newDaemon(cfg Config, logger *slog.Logger) (*daemon, error) {
 		Receiver:    receiver,
 		BearerToken: cfg.HTTP.BearerToken,
 		Logger:      logger,
+		// A handshake's body comes within the time the server gives its
+		// answer, or it is not waited for.
+		BodyReadTimeout: cfg.HTTP.WriteTimeout(),
 	})
 	if err != nil {
 		return nil, err
@@ -311,6 +387,7 @@ func newDaemon(cfg Config, logger *slog.Logger) (*daemon, error) {
 		"tee_provider", string(kind),
 		"measurement_hex", fmt.Sprintf("%x", producer.Measurement()),
 		"source_authority_kid", cfg.SourceAuthority.KeyID,
+		"custody", custodyWord(policy),
 		"crypto_profile", string(receiver.Suites().Profile()),
 		"kem_suites", receiver.Suites().SuiteIDs(),
 		"genome_restore", rest != nil,
@@ -441,6 +518,127 @@ func buildTEEProducer(cfg TEEConfig) (tee.Producer, error) {
 	default:
 		return nil, fmt.Errorf("acp-bootstrap: tee.provider %q is not available in this build (supported: %v)", cfg.Provider, supportedProviders)
 	}
+}
+
+// custodyWord says, for the log, whom this destination takes a genome
+// key from.
+func custodyWord(p failover.Policy) string {
+	if p.Custody == nil {
+		return "none: one authority releases whole keys"
+	}
+	return fmt.Sprintf("%d of %d custodians, failover policy serial %d", p.Custody.Threshold, len(p.Custody.Custodians), p.Serial)
+}
+
+// custodianKeys resolves the signing keys of the policy's custodians: the
+// only keys a destination under custody takes a handshake or a token
+// under.
+type custodianKeys map[ids.KeyID]keys.VerifyingKey
+
+func (c custodianKeys) Resolve(kid ids.KeyID, want keys.Purpose) (keys.VerifyingKey, error) {
+	vk, ok := c[kid]
+	if !ok {
+		return keys.VerifyingKey{}, fmt.Errorf("acp-bootstrap: kid %q is not a custodian's in the failover policy", kid)
+	}
+	if want != vk.Purpose {
+		return keys.VerifyingKey{}, fmt.Errorf("acp-bootstrap: kid %q registered for purpose %d, requested %d", kid, vk.Purpose, want)
+	}
+	return vk, nil
+}
+
+// loadCustody reads the operator's failover policy under the operator's
+// key and takes from it what a destination under custody is given: the
+// custodians' signing keys, their shares' indices and the threshold. The
+// policy must name custodians, and this destination — its TEE family and
+// its measurement — as its standby: a destination does not take shares
+// under a policy that sends them elsewhere.
+func loadCustody(cfg CustodyConfig, sigPol kms.SignaturePolicy, kind tee.Provider, measurement tee.Measurement, clock shared_time.Clock) (failover.Policy, keys.Resolver, *crosscloud.Custody, error) {
+	fail := func(err error) (failover.Policy, keys.Resolver, *crosscloud.Custody, error) {
+		return failover.Policy{}, nil, nil, err
+	}
+	data, err := os.ReadFile(cfg.OperatorPublicKeyPath)
+	if err != nil {
+		return fail(fmt.Errorf("acp-bootstrap: custody.operator_public_key_path: %w", err))
+	}
+	operator, err := crypto.ParsePublicKeyFile(data)
+	if err != nil {
+		return fail(fmt.Errorf("acp-bootstrap: custody.operator_public_key_path %q: %w", cfg.OperatorPublicKeyPath, err))
+	}
+	if err := sigPol.CheckAcceptedKey("operator key "+cfg.OperatorKeyID, operator.Suite); err != nil {
+		return fail(fmt.Errorf("acp-bootstrap: custody.operator_public_key_path: %w", err))
+	}
+	raw, err := os.ReadFile(cfg.PolicyPath)
+	if err != nil {
+		return fail(fmt.Errorf("acp-bootstrap: custody.policy_path: %w", err))
+	}
+	p, err := failover.Parse(raw, operator, cfg.OperatorKeyID)
+	if err != nil {
+		return fail(fmt.Errorf("acp-bootstrap: custody.policy_path: %w", err))
+	}
+	switch {
+	case p.Custody == nil:
+		return fail(fmt.Errorf("acp-bootstrap: custody.policy_path: policy serial %d names no custodians; a destination of one authority is configured with source_authority", p.Serial))
+	case !p.Allows(kind, measurement):
+		return fail(fmt.Errorf("acp-bootstrap: custody.policy_path: policy serial %d names as its standby a %s at %v; this destination is a %s at %x", p.Serial, p.Standby.Kind, p.Standby.Measurements, kind, []byte(measurement)))
+	}
+	sentinelKey, sid := p.Sentinel()
+	if err := sigPol.CheckAcceptedKey("the policy's sentinel key "+sid, sentinelKey.Suite); err != nil {
+		return fail(fmt.Errorf("acp-bootstrap: custody.policy_path: %w", err))
+	}
+	resolver := custodianKeys{}
+	// A share is kept for as long as the policy has a custodian's decision
+	// live (ADR 0042, decisions 5 and 6).
+	custody := &crosscloud.Custody{Threshold: p.Custody.Threshold, Custodians: map[ids.KeyID]uint32{}, ShareLife: p.Custody.DecisionLife()}
+	// The custodians, and the machines of the reserve: a machine of the
+	// reserve signs here once a replacement has brought it into the set in
+	// force (decision 9).
+	for i, m := range append(slices.Clone(p.Custody.Custodians), p.Custody.Reserve...) {
+		pub := m.SigningKey()
+		what := fmt.Sprintf("custodian %d's signing key %s", m.Index, m.SigningKeyID)
+		if i >= len(p.Custody.Custodians) {
+			what = fmt.Sprintf("the signing key %s of the machine of the reserve at rank %d", m.SigningKeyID, i-len(p.Custody.Custodians)+1)
+		}
+		if err := sigPol.CheckAcceptedKey(what, pub.Suite); err != nil {
+			return fail(fmt.Errorf("acp-bootstrap: custody.policy_path: %w", err))
+		}
+		kid := ids.KeyID(m.SigningKeyID)
+		resolver[kid] = keys.VerifyingKey{KeyID: kid, Purpose: keys.PurposeSigningAuthority, Suite: pub.Suite, PublicKey: pub.Bytes, CreatedAt: clock.Now().UTC().Unix()}
+		if i < len(p.Custody.Custodians) {
+			custody.Custodians[kid] = m.Index
+		}
+	}
+	if len(p.Custody.Reserve) == 0 {
+		return p, resolver, custody, nil
+	}
+	// The set in force changes without a new policy: this destination holds
+	// the lineage that shows it to the policy as the sentinel does, every
+	// machine's TEE verified as the custodians verify one another's.
+	anchors, err := cfg.anchors()
+	if err != nil {
+		return fail(fmt.Errorf("acp-bootstrap: %w", err))
+	}
+	machines, err := p.MachineVerifiers(anchors)
+	if err != nil {
+		return fail(fmt.Errorf("acp-bootstrap: custody.custodian_verifiers: policy serial %d names a reserve, and the set in force is held to it with every machine's TEE verified: %w (an entry for each kind of TEE among the custodians and the machines of the reserve; a simulated one's only with custody.insecure_simulated_custodians)", p.Serial, err))
+	}
+	custody.SetOf = func(raw []byte) (crosscloud.InForce, error) {
+		members, redealings, err := p.HoldLineage(machines, raw)
+		if err != nil {
+			return crosscloud.InForce{}, err
+		}
+		return inForceOf(members, redealings), nil
+	}
+	return p, resolver, custody, nil
+}
+
+// inForceOf is a set of custodians a lineage showed, as the receiver hears
+// it: the signing key ID of the machine in each place, with that place, and
+// the lineage's re-dealings.
+func inForceOf(members []failover.Custodian, redealings []string) crosscloud.InForce {
+	in := crosscloud.InForce{Custodians: make(map[ids.KeyID]uint32, len(members)), Redealings: redealings}
+	for _, m := range members {
+		in.Custodians[ids.KeyID(m.SigningKeyID)] = m.Index
+	}
+	return in
 }
 
 // pubkeyResolver is a verify-only keys.Resolver wrapping a single

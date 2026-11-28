@@ -271,6 +271,21 @@ func classifyIO(err error, step string) error {
 	if shared_errors.CategoryOf(err) != shared_errors.CategoryUnknown {
 		return err
 	}
+	if e := Interrupted(err, step); e != nil {
+		return e
+	}
+	return shared_errors.Operational(CodeTransportFailure,
+		"returnpath/transport: the connection failed during the handshake ("+step+")", err)
+}
+
+// Interrupted returns the classified error of a handshake that ended
+// before anything was decided about the peer — its deadline passed
+// (CodeDeadlineExceeded), or the peer closed or lost its connection
+// (CodePeerDisconnected) — and nil for any other error. It is what
+// classifyIO goes by, and what the authority goes by for the TLS
+// handshake that comes before this one: a hang-up there is no more a
+// refusal than a hang-up here.
+func Interrupted(err error, step string) error {
 	var ne net.Error
 	if errors.As(err, &ne) && ne.Timeout() {
 		return shared_errors.Operational(CodeDeadlineExceeded,
@@ -280,8 +295,7 @@ func classifyIO(err error, step string) error {
 		return shared_errors.Operational(CodePeerDisconnected,
 			"returnpath/transport: the peer closed the connection during the handshake ("+step+")", err)
 	}
-	return shared_errors.Operational(CodeTransportFailure,
-		"returnpath/transport: the connection failed during the handshake ("+step+")", err)
+	return nil
 }
 
 // peerGone reports whether err is the peer's connection closed or lost:

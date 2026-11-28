@@ -7,11 +7,13 @@ import (
 	"bytes"
 	"crypto/subtle"
 	"fmt"
+	"maps"
 	"sync"
 	"time"
 
 	cchr "github.com/vault-genome/vaultgenome-core/internal/contracts/cross_cloud_handshake_request"
 	krt "github.com/vault-genome/vaultgenome-core/internal/contracts/key_release_token"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
@@ -37,15 +39,37 @@ type HandshakeResponse struct {
 	// from the source's list: the first of the source's preferences its
 	// own policy accepts.
 	RecipientKeySuite string
+	// Assembling is the ID of the key this destination is assembling from
+	// custodians' shares (ADR 0042, decision 6), when it is such a
+	// destination and names one. Evidence was then quoted over
+	// kms.RecipientChallengeV3, which commits to the name as well.
+	Assembling ids.KeyID
+	// Words are the words of the sentinel's that this destination's copy
+	// of the outbox holds, when it names a key: kms.RecipientChallengeV3
+	// commits to them too, so that a custodian whose own copy is behind
+	// takes the word this destination's TEE named, and no other.
+	Words []kms.OutboxWord
+
+	// LineageTaken and LineageRefused say what came of the lineage the
+	// request carried (cchr.CrossCloudHandshakeRequest.CustodyLineage):
+	// taken — this destination hears the set it shows from now on —, or
+	// not taken, and why. For the destination's own log; neither goes on
+	// the wire.
+	LineageTaken   bool
+	LineageRefused string
 }
 
 // KeyRegistrar is the destination-side keystore abstraction used to
 // register unwrapped DEKs. The MVP implementation is
-// keys.InMemoryStore (its RegisterSealing(kid, material) method
-// matches this interface). Production deployments wrap a
+// keys.InMemoryStore (its RegisterSealing and EraseSealing methods
+// match this interface). Production deployments wrap a
 // hardware-backed keystore (HSM, TEE-bound storage).
 type KeyRegistrar interface {
 	RegisterSealing(kid ids.KeyID, material []byte) error
+	// EraseSealing wipes and forgets a key it registered, and says
+	// whether it held it: a key assembled here from custodians' shares,
+	// once the decisions it was released under are closed (Custody).
+	EraseSealing(kid ids.KeyID) bool
 }
 
 // Defaults for the outstanding-handshake table.
@@ -54,10 +78,17 @@ const (
 	// its token before it is destroyed. A restore dispatches the token
 	// right after verifying the handshake, so minutes are generous.
 	DefaultPendingTTL = 5 * time.Minute
-	// DefaultMaxPending caps outstanding handshakes. Handshakes are signed
-	// by the source authority, so the cap bounds memory against a replay
-	// flood of captured requests rather than against strangers.
+	// DefaultMaxPending caps the handshakes one signer has outstanding:
+	// past it, a new one of that signer's takes the place of its oldest.
+	// Each signer has a part of the table of its own, so that one signer —
+	// faulty, or whose key is another's — keeps no other from a handshake;
+	// the table is bounded by the signers the destination knows.
 	DefaultMaxPending = 64
+	// DefaultMaxAnswered caps the requests of one signer this destination
+	// remembers having answered, over twice PendingTTL: past it, no more of
+	// that signer's are answered until the oldest are forgotten. A
+	// custodian asks at most once a second, 600 times in ten minutes.
+	DefaultMaxAnswered = 1024
 )
 
 // Config bundles the Receiver's dependencies.
@@ -81,10 +112,14 @@ type Config struct {
 	// keystore for subsequent disclosure-message processing. Required.
 	Registrar KeyRegistrar
 
-	// PendingTTL and MaxPending bound the outstanding-handshake table;
-	// zero selects DefaultPendingTTL / DefaultMaxPending.
-	PendingTTL time.Duration
-	MaxPending int
+	// PendingTTL and MaxPending bound the outstanding-handshake table —
+	// MaxPending of each signer's —, and MaxAnswered what is remembered of
+	// the requests answered; zero selects DefaultPendingTTL,
+	// DefaultMaxPending, DefaultMaxAnswered. A request is answered within
+	// PendingTTL of when its signer says it was made, and once.
+	PendingTTL  time.Duration
+	MaxPending  int
+	MaxAnswered int
 
 	// Clock drives key expiry; nil selects the system clock.
 	Clock shared_time.Clock
@@ -94,21 +129,44 @@ type Config struct {
 	// block: it runs on the request's goroutine. acp-bootstrap hands it
 	// to the genome restorer.
 	OnDelivery func(Delivery)
+	// OnLate, if set, is told of a key assembled here from custodians'
+	// shares for which a share came after it was assembled: a late
+	// release of its sharing (Late), or a share refused (Refused) — of
+	// another sharing, or one that did not check —, each of which the
+	// key's receipt names (finding A6-9). It must not block: it runs on
+	// the request's goroutine. acp-bootstrap hands it to the genome
+	// restorer, which signs the receipt again.
+	OnLate func(ids.KeyID)
 
 	// Suites is this destination's cryptographic profile as a policy
 	// (ADR 0029): the KEM suites it generates a handshake key under,
 	// chosen in the source's order of preference from what the source
 	// offers. Zero selects the general profile.
 	Suites kms.SuitePolicy
+
+	// Custody, when set, makes this a destination that takes a genome key
+	// only in custodians' shares and assembles it itself (ADR 0042,
+	// decision 6): SourceAuthorityKeys then resolves the custodians'
+	// signing keys, and a token of whole keys is refused. Nil: one
+	// authority releases whole keys, as before, and a token of shares is
+	// refused.
+	Custody *Custody
 }
 
-// Delivery describes a key-release token the Receiver accepted.
+// Delivery describes a key the Receiver registered: the key-release token
+// it came in, or, for a key assembled here from custodians' shares, the
+// releases that gave it.
 type Delivery struct {
 	DecisionID ids.DecisionID
 	RequestID  ids.RequestID
 	TokenID    ids.DecisionID
 	KeyIDs     []ids.KeyID
 	At         time.Time
+	// Custody is set for a key assembled from shares (ADR 0042): the
+	// sharing, the releases whose shares gave the key, and the shares
+	// refused for it until then. DecisionID, RequestID and TokenID are
+	// then empty: there is no one release.
+	Custody *receipt.Custody
 }
 
 // Receiver handles cross-cloud handshake requests and key-release
@@ -121,15 +179,17 @@ type Delivery struct {
 // therefore stay confidential even if a later handshake's key, or the
 // host after the restore, is compromised.
 type Receiver struct {
-	sourceKeys keys.Resolver
-	localTEE   tee.Producer
-	kind       tee.Provider
-	registrar  KeyRegistrar
-	clock      shared_time.Clock
-	ttl        time.Duration
-	maxPending int
-	onDelivery func(Delivery)
-	suites     kms.SuitePolicy
+	sourceKeys  keys.Resolver
+	localTEE    tee.Producer
+	kind        tee.Provider
+	registrar   KeyRegistrar
+	clock       shared_time.Clock
+	ttl         time.Duration
+	maxPending  int
+	maxAnswered int
+	onDelivery  func(Delivery)
+	onLate      func(ids.KeyID)
+	suites      kms.SuitePolicy
 
 	// localMeasurement is cached at construction; the local TEE's
 	// measurement does not change for the life of the daemon
@@ -139,12 +199,57 @@ type Receiver struct {
 
 	mu      sync.Mutex
 	pending map[ids.RequestID]*pendingKey
+	// answered are the requests this destination answered, by their
+	// signers, each with the moment it was answered: remembered for twice
+	// PendingTTL, after which a request made before is not answered for
+	// being too old. seq orders the handshakes outstanding.
+	answered map[ids.KeyID]map[ids.RequestID]time.Time
+	seq      uint64
 
 	// delivered remembers, per kid, the SHA-256 of the key this
 	// receiver registered, so a retried delivery of the same key (its
 	// first answer lost) succeeds instead of tripping the keystore's
 	// duplicate check. A different key under that kid still fails.
 	delivered map[ids.KeyID][32]byte
+
+	// custody is the set of custodians this destination takes shares
+	// from; nil when one authority releases whole keys. assemblies are
+	// the keys on their way in shares, and assembling their order of
+	// arrival (custody.go).
+	custody    *Custody
+	assemblies map[ids.KeyID]*assembly
+	assembling []ids.KeyID
+	// named is the key this destination last said it is assembling; empty
+	// before it has named one, and from the moment it steps back from the
+	// one it named until its next handshake.
+	named ids.KeyID
+	// refusals are the custodians' refusals of generations this
+	// destination named, by key and by the custodian's index, each until
+	// the decision it was given under is closed; back the generations it
+	// stepped back from when it last named a key (custody.go).
+	refusals map[ids.KeyID]map[uint32]*countedRefusal
+	back     []receipt.SteppedBack
+	// heldAsked is when each custodian was last answered what this
+	// destination holds whole, by its signing key ID.
+	heldAsked map[string]time.Time
+	// inForce is the set of custodians this destination hears, by the
+	// signing key ID of the machine in each place: the policy's, until a
+	// lineage its copy of the outbox keeps shows another (Custody.Lineage,
+	// follow). lineage are the IDs of that lineage's re-dealings and
+	// lineageSum the digest of what it was read from; lineageRefused is why
+	// the last lineage read was not taken. keptHeld is the digest of the
+	// last lineage the copy kept that held to the policy and did not carry
+	// the lineage held further (follow); carried is, for each machine that
+	// carried a lineage in its handshake, the digest of the last it carried
+	// that had nothing to take (bring). followMu has one following run at a
+	// time (custody.go).
+	inForce        map[ids.KeyID]uint32
+	lineage        []string
+	lineageSum     [32]byte
+	lineageRefused string
+	keptHeld       [32]byte
+	carried        map[ids.KeyID][32]byte
+	followMu       sync.Mutex
 }
 
 // pendingKey is one handshake's recipient key, waiting for its token.
@@ -152,7 +257,24 @@ type pendingKey struct {
 	priv       []byte
 	suite      kms.Suite
 	decisionID ids.DecisionID
-	expires    time.Time
+	// signer is the key the handshake was signed under: its token comes
+	// under the same key or does not use the handshake up.
+	signer ids.KeyID
+	// assembling is the key this destination named in its answer to the
+	// handshake, when it names one (ADR 0042): the token's shares are of
+	// that key.
+	assembling ids.KeyID
+	// answered is when the handshake was taken, just before its answer
+	// was given: a share that comes under it is kept from then, for what
+	// its token says is left of the custodian's decision (custody.go).
+	answered time.Time
+	expires  time.Time
+	// keySHA256 is the SHA-256 of the public half: what a custodian's
+	// refusal given in this handshake names (ADR 0042, decision 6).
+	keySHA256 [32]byte
+	// seq is the handshake's place among those answered here: the
+	// signer's oldest outstanding one is the first to give way.
+	seq uint64
 }
 
 // NewReceiver validates the Config and returns a ready-to-use
@@ -173,12 +295,16 @@ func NewReceiver(cfg Config) (*Receiver, error) {
 	if _, err := tee.ParseProvider(string(cfg.Kind)); err != nil {
 		return nil, err
 	}
-	if cfg.PendingTTL < 0 || cfg.MaxPending < 0 {
-		return nil, shared_errors.Structural(shared_errors.CodeFieldValueInvalid, "crosscloud.NewReceiver: PendingTTL and MaxPending must not be negative", nil)
+	if cfg.PendingTTL < 0 || cfg.MaxPending < 0 || cfg.MaxAnswered < 0 {
+		return nil, shared_errors.Structural(shared_errors.CodeFieldValueInvalid, "crosscloud.NewReceiver: PendingTTL, MaxPending and MaxAnswered must not be negative", nil)
 	}
 	suites := cfg.Suites
 	if suites.IsZero() {
 		suites = kms.DefaultSuitePolicy()
+	}
+	custody, err := cfg.Custody.checked()
+	if err != nil {
+		return nil, err
 	}
 	r := &Receiver{
 		sourceKeys:       cfg.SourceAuthorityKeys,
@@ -188,11 +314,18 @@ func NewReceiver(cfg Config) (*Receiver, error) {
 		clock:            cfg.Clock,
 		ttl:              cfg.PendingTTL,
 		maxPending:       cfg.MaxPending,
+		maxAnswered:      cfg.MaxAnswered,
 		onDelivery:       cfg.OnDelivery,
+		onLate:           cfg.OnLate,
 		suites:           suites,
 		localMeasurement: cfg.LocalTEE.Measurement(),
 		pending:          make(map[ids.RequestID]*pendingKey),
+		answered:         make(map[ids.KeyID]map[ids.RequestID]time.Time),
 		delivered:        make(map[ids.KeyID][32]byte),
+		custody:          custody,
+		assemblies:       make(map[ids.KeyID]*assembly),
+		heldAsked:        make(map[string]time.Time),
+		refusals:         make(map[ids.KeyID]map[uint32]*countedRefusal),
 	}
 	if r.clock == nil {
 		r.clock = shared_time.NewSystemClock()
@@ -202,6 +335,12 @@ func NewReceiver(cfg Config) (*Receiver, error) {
 	}
 	if r.maxPending == 0 {
 		r.maxPending = DefaultMaxPending
+	}
+	if r.maxAnswered == 0 {
+		r.maxAnswered = DefaultMaxAnswered
+	}
+	if custody != nil {
+		r.inForce = maps.Clone(custody.Custodians)
 	}
 	return r, nil
 }
@@ -218,13 +357,19 @@ func NewReceiver(cfg Config) (*Receiver, error) {
 //  3. Source signature verified against the source authority's
 //     pre-loaded public key. Nothing below runs for an unsigned or
 //     forged request.
-//  4. The KEM suite is chosen: the first of the source's KEMSuites this
+//  4. A destination under custody takes the lineage the request
+//     carries, when it carries one (ADR 0042, decision 9; Receiver.bring),
+//     and then holds the signer to the set in force: a custodian that came
+//     in by a re-dealing is heard in the handshake that shows how. A
+//     destination that follows no set in force refuses a request that
+//     carries a lineage.
+//  5. The KEM suite is chosen: the first of the source's KEMSuites this
 //     destination's policy accepts (ADR 0029). A request naming none,
 //     or none this policy accepts, is refused.
-//  5. A new key pair under that suite is generated and recorded against
+//  6. A new key pair under that suite is generated and recorded against
 //     the request ID; a request ID already outstanding is a replay and
 //     is refused rather than allowed to replace the key.
-//  6. Local Evidence is quoted over kms.RecipientChallengeV2(suite, pub,
+//  7. Local Evidence is quoted over kms.RecipientChallengeV2(suite, pub,
 //     nonce).
 //
 // The returned HandshakeResponse carries the Evidence, the public key,
@@ -250,6 +395,41 @@ func (r *Receiver) HandleHandshakeRequest(
 			err,
 		)
 	}
+	// A request is answered within the life of a handshake of when its
+	// signer says it was made, and once (remember): a request answered
+	// before, sent again, is no new one. The signer's clock bounds that
+	// alone; how long what it releases is kept is counted by this
+	// destination's clock (custody.go).
+	if apart := r.clock.Now().Sub(req.InitiatedAt); apart > r.ttl || apart < -r.ttl {
+		return HandshakeResponse{}, shared_errors.Operational(
+			shared_errors.CodeSessionExpired,
+			fmt.Sprintf("crosscloud.HandleHandshakeRequest: request %q was made at %s by its signer's clock, %s from this destination's: a request is answered within %s of when it was made",
+				req.RequestID, req.InitiatedAt.UTC().Format(time.RFC3339), apart.Round(time.Second), r.ttl),
+			nil,
+		)
+	}
+
+	var (
+		taken   bool
+		refused error
+	)
+	if len(req.CustodyLineage) != 0 {
+		if r.custody == nil || r.custody.Lineage == nil {
+			return HandshakeResponse{}, shared_errors.Structural(
+				shared_errors.CodeCrossFieldInconsistent,
+				"crosscloud.HandleHandshakeRequest: the request carries the lineage of a set of custodians, and this destination follows no set in force: the policy it was given names no reserve",
+				nil,
+			)
+		}
+		taken, refused = r.bring(req.SigningKeyID, req.CustodyLineage)
+	}
+	if _, err := r.custodianOf(req.SigningKeyID, "crosscloud.HandleHandshakeRequest"); err != nil {
+		if refused != nil {
+			err = shared_errors.Authority(shared_errors.CodeAttestationDenied,
+				fmt.Sprintf("%s; the lineage the request carries was not taken: %s", err.Error(), oneLine(refused.Error())), nil)
+		}
+		return HandshakeResponse{}, err
+	}
 
 	if len(req.KEMSuites) == 0 {
 		return HandshakeResponse{}, shared_errors.Structural(
@@ -270,11 +450,28 @@ func (r *Receiver) HandleHandshakeRequest(
 	if err != nil {
 		return HandshakeResponse{}, err
 	}
-	if err := r.remember(req.RequestID, req.DecisionID, suite, priv); err != nil {
+	// A destination under custody says which key it is assembling and
+	// which words of the sentinel's it holds, and its TEE commits to both
+	// with the handshake key.
+	assembling, err := r.name()
+	if err != nil {
+		zeroize(priv)
+		return HandshakeResponse{}, err
+	}
+	words, err := r.words(assembling)
+	if err != nil {
+		zeroize(priv)
+		return HandshakeResponse{}, err
+	}
+	if err := r.remember(req.RequestID, req.DecisionID, req.SigningKeyID, assembling, suite, priv, pub); err != nil {
 		return HandshakeResponse{}, err
 	}
 
-	evidence, err := r.localTEE.Quote(kms.RecipientChallengeV2(suite, pub, req.HandshakeNonce))
+	challenge := kms.RecipientChallengeV2(suite, pub, req.HandshakeNonce)
+	if !assembling.IsZero() {
+		challenge = kms.RecipientChallengeV3(suite, pub, req.HandshakeNonce, assembling, words)
+	}
+	evidence, err := r.localTEE.Quote(challenge)
 	if err != nil {
 		r.forget(req.RequestID)
 		return HandshakeResponse{}, shared_errors.Operational(
@@ -285,12 +482,19 @@ func (r *Receiver) HandleHandshakeRequest(
 	}
 	measurementCopy := make([]byte, len(r.localMeasurement))
 	copy(measurementCopy, r.localMeasurement[:])
-	return HandshakeResponse{
+	resp := HandshakeResponse{
 		Evidence:           evidence,
 		MeasurementHint:    measurementCopy,
 		RecipientPublicKey: pub,
 		RecipientKeySuite:  string(suite),
-	}, nil
+		Assembling:         assembling,
+		Words:              words,
+		LineageTaken:       taken,
+	}
+	if refused != nil {
+		resp.LineageRefused = oneLine(refused.Error())
+	}
+	return resp, nil
 }
 
 // Suites returns the policy this destination chooses suites under.
@@ -309,7 +513,9 @@ func (r *Receiver) Suites() kms.SuitePolicy { return r.suites }
 //     (the policy gate: the source released to this workload).
 //  4. The recipient key of the handshake named by token.RequestID is
 //     taken out of the table (single use, whatever happens next); the
-//     token's DecisionID must match that handshake's.
+//     token must be signed under the key the handshake was signed under —
+//     another signer's token does not use the handshake up — and its
+//     DecisionID must match that handshake's.
 //  5. For each WrappedKey:
 //     a. Purpose must equal krt.PurposeSealing.
 //     b. AAD must equal the canonical SHA-256(TokenID ||
@@ -323,6 +529,12 @@ func (r *Receiver) Suites() kms.SuitePolicy { return r.suites }
 // benign — the source-side coordinator will re-issue or surface to
 // the operator). The handshake key is destroyed either way, so a
 // retry needs a new handshake.
+//
+// A destination under custody (Config.Custody) takes a token of shares
+// instead, by the first four steps and then takeShares (custody.go); the
+// number returned is of the keys that token's shares completed. Each kind
+// of destination refuses the other's token before the handshake is used
+// up.
 func (r *Receiver) HandleKeyReleaseToken(token krt.KeyReleaseToken) (int, error) {
 	if err := token.Validate(); err != nil {
 		return 0, err
@@ -342,7 +554,27 @@ func (r *Receiver) HandleKeyReleaseToken(token krt.KeyReleaseToken) (int, error)
 		)
 	}
 
-	pk, err := r.take(token.RequestID)
+	custodian, err := r.custodianOf(token.SigningKeyID, "crosscloud.HandleKeyReleaseToken")
+	if err != nil {
+		return 0, err
+	}
+	ofShares := len(token.Wrapped) > 0 && token.Wrapped[0].Share != nil
+	switch {
+	case r.custody != nil && !ofShares:
+		return 0, shared_errors.Authority(
+			shared_errors.CodeAttestationDenied,
+			"crosscloud.HandleKeyReleaseToken: this destination takes a genome key only in custodians' shares (ADR 0042); the token carries a key",
+			nil,
+		)
+	case r.custody == nil && ofShares:
+		return 0, shared_errors.Authority(
+			shared_errors.CodeAttestationDenied,
+			"crosscloud.HandleKeyReleaseToken: this destination takes whole keys from one authority; the token carries a custodian's share (ADR 0042)",
+			nil,
+		)
+	}
+
+	pk, err := r.take(token.RequestID, token.SigningKeyID, "crosscloud.HandleKeyReleaseToken", "token")
 	if err != nil {
 		return 0, err
 	}
@@ -353,6 +585,9 @@ func (r *Receiver) HandleKeyReleaseToken(token krt.KeyReleaseToken) (int, error)
 			fmt.Sprintf("crosscloud.HandleKeyReleaseToken: token decision %q does not match the handshake's decision %q", token.DecisionID, pk.decisionID),
 			nil,
 		)
+	}
+	if r.custody != nil {
+		return r.takeShares(token, pk, custodian)
 	}
 
 	registered := 0
@@ -408,9 +643,14 @@ func (r *Receiver) HandleKeyReleaseToken(token krt.KeyReleaseToken) (int, error)
 // register hands key to the registrar once per kid; the same key under
 // the same kid again is accepted without registering it twice.
 func (r *Receiver) register(kid ids.KeyID, key []byte) error {
-	digest := sha256OfBytes(key)
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.registerLocked(kid, key)
+}
+
+// registerLocked is register with the lock held.
+func (r *Receiver) registerLocked(kid ids.KeyID, key []byte) error {
+	digest := sha256OfBytes(key)
 	if prev, ok := r.delivered[kid]; ok && subtle.ConstantTimeCompare(prev[:], digest[:]) == 1 {
 		return nil
 	}
@@ -439,13 +679,26 @@ func (r *Receiver) Outstanding() int {
 	return len(r.pending)
 }
 
-// remember records a handshake's key. A request ID that is already
-// outstanding is refused, not replaced: replacing it would let a
-// replayed handshake invalidate the key the source is about to wrap to.
-func (r *Receiver) remember(id ids.RequestID, decision ids.DecisionID, suite kms.Suite, priv []byte) error {
+// remember records a handshake's key. A request answered before is
+// refused, not answered again: answering it again would let a replayed
+// handshake take a place in the table, or invalidate the key the source
+// is about to wrap to. Each signer has MaxPending places: past them, its
+// own oldest outstanding handshake gives way, and no other signer's.
+func (r *Receiver) remember(id ids.RequestID, decision ids.DecisionID, signer, assembling ids.KeyID, suite kms.Suite, priv, pub []byte) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	now := r.clock.Now()
 	r.purgeExpiredLocked()
+	r.forgetAnsweredLocked(now)
+	seen := r.answered[signer]
+	if _, again := seen[id]; again {
+		zeroize(priv)
+		return shared_errors.Integrity(
+			shared_errors.CodeAttestationDenied,
+			fmt.Sprintf("crosscloud.HandleHandshakeRequest: request %q was answered here before: a request is answered once (replay?)", id),
+			nil,
+		)
+	}
 	if _, dup := r.pending[id]; dup {
 		zeroize(priv)
 		return shared_errors.Integrity(
@@ -454,29 +707,92 @@ func (r *Receiver) remember(id ids.RequestID, decision ids.DecisionID, suite kms
 			nil,
 		)
 	}
-	if len(r.pending) >= r.maxPending {
+	if len(seen) >= r.maxAnswered {
 		zeroize(priv)
 		return shared_errors.Operational(
 			shared_errors.CodeResourceExhausted,
-			fmt.Sprintf("crosscloud.HandleHandshakeRequest: %d handshakes already outstanding", len(r.pending)),
+			fmt.Sprintf("crosscloud.HandleHandshakeRequest: %d requests signed under %q answered here in the last %s: no more are answered until the oldest are", len(seen), signer, 2*r.ttl),
 			nil,
 		)
 	}
+	var (
+		mine   int
+		oldest ids.RequestID
+	)
+	for other, pk := range r.pending {
+		if pk.signer != signer {
+			continue
+		}
+		if mine++; oldest == "" || pk.seq < r.pending[oldest].seq {
+			oldest = other
+		}
+	}
+	if mine >= r.maxPending {
+		zeroize(r.pending[oldest].priv)
+		delete(r.pending, oldest)
+	}
+	if seen == nil {
+		seen = map[ids.RequestID]time.Time{}
+		r.answered[signer] = seen
+	}
+	seen[id] = now
+	r.seq++
 	r.pending[id] = &pendingKey{
 		priv:       priv,
 		suite:      suite,
 		decisionID: decision,
-		expires:    r.clock.Now().Add(r.ttl),
+		signer:     signer,
+		assembling: assembling,
+		answered:   now,
+		expires:    now.Add(r.ttl),
+		keySHA256:  sha256OfBytes(pub),
+		seq:        r.seq,
 	}
+	// The key is erased when its life ends, whether anything comes for it
+	// or not (finding A8-10): a token taken on its way and the key left in
+	// memory would open the genome's key, and with no other handshake the
+	// purge at the next would not come.
+	time.AfterFunc(r.ttl, func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.purgeExpiredLocked()
+	})
 	return nil
 }
 
+// forgetAnsweredLocked forgets the requests answered more than twice
+// PendingTTL ago: one made before that is too old to be answered.
+func (r *Receiver) forgetAnsweredLocked(now time.Time) {
+	for signer, seen := range r.answered {
+		for id, at := range seen {
+			if now.Sub(at) > 2*r.ttl {
+				delete(seen, id)
+			}
+		}
+		if len(seen) == 0 {
+			delete(r.answered, signer)
+		}
+	}
+}
+
 // take removes and returns the key for id. It is gone afterwards even if
-// the caller then fails: a handshake key opens at most one token.
-func (r *Receiver) take(id ids.RequestID) (*pendingKey, error) {
+// the caller then fails: a handshake is answered once — its key opens at
+// most one token, or a custodian's refusal is given in it and no token
+// comes. A token or a refusal under another key than the handshake's is
+// refused first and takes nothing: one custodian's word does not use up
+// another's handshake. where and what name the caller and what came, for
+// the refusal's text.
+func (r *Receiver) take(id ids.RequestID, signer ids.KeyID, where, what string) (*pendingKey, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	pk, ok := r.pending[id]
+	if ok && pk.signer != signer {
+		return nil, shared_errors.Integrity(
+			shared_errors.CodeAttestationDenied,
+			fmt.Sprintf("%s: the %s is signed under key %q; the handshake of request %q was signed under %q", where, what, signer, id, pk.signer),
+			nil,
+		)
+	}
 	delete(r.pending, id)
 	if ok && !r.clock.Now().Before(pk.expires) {
 		zeroize(pk.priv)
@@ -485,19 +801,22 @@ func (r *Receiver) take(id ids.RequestID) (*pendingKey, error) {
 	if !ok {
 		return nil, shared_errors.Integrity(
 			shared_errors.CodeAttestationDenied,
-			fmt.Sprintf("crosscloud.HandleKeyReleaseToken: no outstanding handshake for request %q (expired, already used, or never issued)", id),
+			fmt.Sprintf("%s: no outstanding handshake for request %q (expired, already used, or never issued)", where, id),
 			nil,
 		)
 	}
 	return pk, nil
 }
 
+// forget drops the key of a handshake that was not answered after all:
+// the request was not answered, and is answered when it comes again.
 func (r *Receiver) forget(id ids.RequestID) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if pk, ok := r.pending[id]; ok {
 		zeroize(pk.priv)
 		delete(r.pending, id)
+		delete(r.answered[pk.signer], id)
 	}
 }
 

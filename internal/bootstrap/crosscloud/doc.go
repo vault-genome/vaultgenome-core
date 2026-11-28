@@ -39,6 +39,25 @@
 //     keys.InMemoryStore.RegisterSealing). Holding the token and
 //     the measurement is worthless without that private key.
 //
+// # A destination under custody (ADR 0042)
+//
+// With Config.Custody the Receiver takes a genome key only in shares.
+// Each custodian the operator's policy names releases its own share by
+// the release above, under its own signing key and its own handshake;
+// the key comes to be here, inside the TEE the shares were released to,
+// when shares from as many custodians as the threshold have checked
+// (custody.go). Such a destination refuses a token of a whole key, and a
+// destination of one authority refuses a token of shares.
+//
+// It names, in its answer to every handshake and under its TEE's quote,
+// the key it is assembling: that of the newest generation it holds whole.
+// A custodian that found that generation wanting gives, in place of a
+// token, a refusal under its signing key (POST /v1/crosscloud/refusal,
+// HandleKeyReleaseRefusal). When so many custodians' refusals of the
+// generation stand at once that as many as the threshold can no longer
+// release it, the destination steps back and names the generation before
+// (ADR 0042, decision 6).
+//
 // # No new audit kinds
 //
 // Per ADR 0006 explicitly: the cross-cloud handshake adds NO new

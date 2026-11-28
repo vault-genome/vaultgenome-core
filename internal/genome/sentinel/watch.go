@@ -5,8 +5,10 @@ package sentinel
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -37,8 +39,16 @@ type Config struct {
 	Outbox string
 	// Escrow is the release authority's escrow public key, under its KEM
 	// suite (ADR 0029): every genome's key is encapsulated to it and
-	// nothing else keeps it.
+	// nothing else keeps it. Either Escrow or Custody is set.
 	Escrow escrow.PublicKey
+	// Custody, in Escrow's place, names the custodians of the keys as the
+	// operator's policy names them (ADR 0042): every genome's key is
+	// split into shares, one encapsulated to a key of each custodian's —
+	// the key its newest word offers, or its escrow key in the policy
+	// while the sentinel holds no word of it — and nothing keeps the key.
+	Custody *CustodyConfig
+	// Rand is the source of a sharing's randomness; crypto/rand when nil.
+	Rand io.Reader
 	// Key signs every record.
 	Key *crypto.SigningKey
 	// Attestor, when set, is the primary's TEE: every record also carries
@@ -82,29 +92,74 @@ type Sentinel struct {
 	id  string
 	log *slog.Logger
 
-	started   time.Time
-	seq       uint64
-	last      *SealRecord
-	parent    *bundle.Identity
+	started time.Time
+	seq     uint64
+	last    *SealRecord
+	parent  *bundle.Identity
+	// restored is, for a sentinel that goes on after a failover
+	// (CustodyConfig.Continues), the generation its chain goes on from: the
+	// words it takes name it.
+	restored  *RestoredGeneration
 	sealedFP  string // fingerprint of the state last sealed (or found already sealed)
 	seenFP    string // fingerprint seen at the last tick
 	seenSince time.Time
 	sealed    int
+	// arming is the digest of the arming record the sentinel stands on.
+	arming string
+	// custody is what the sentinel knows of its custodians; nil when the
+	// keys go to one release authority.
+	custody *custodyState
+	// continues: that the sentinel was started in an outbox that holds
+	// generations of its own — it continues a chain —, and saidAsking: that
+	// it has said that it asks its custodians before it seals (awaitsAsking).
+	continues  bool
+	saidAsking bool
+	// saidAwaiting: that the first generation waits for the custodians'
+	// words has been said.
+	saidAwaiting bool
+	// stopped is why the sentinel writes nothing more in its outbox: a
+	// file it did not write stands where its next record goes (stood). It
+	// is said once, and the run ends on it.
+	stopped error
 }
 
-// New checks cfg, arms every wire and reads the outbox: a sentinel resumes
-// the chain it finds there, and refuses an outbox a compromise report
-// closed or whose newest genome does not check out.
+// New checks cfg and reads the outbox: a sentinel resumes the chain it
+// finds there, and refuses an outbox a compromise report closed or whose
+// newest genome does not check out. Its tripwires it arms once: in an
+// outbox it has not run in, on what it finds, and it puts that on record
+// (the arming record); started again, it holds them to that record and
+// not to what is there now, so that what was changed while it was down
+// fires at its first tick (ADR 0043). It does not start in an outbox it
+// has run in whose arming record is gone, or with other tripwires than
+// those of the record.
+//
+// A start is held to the sentinel's own last word in the outbox — its
+// newest heartbeat and its newest record, under its signature — and takes
+// nothing that is gone since for the state (ADR 0043, decision 6): not a
+// closed outbox whose report is gone, not a chain behind the generation
+// the heartbeat names, not a lineage that shows an earlier set, not an
+// arming the operator replaced, and not an outbox whose heartbeat is gone
+// or another's.
 func New(cfg Config) (*Sentinel, error) {
 	switch {
-	case cfg.Source == nil || cfg.Outbox == "" || cfg.Escrow.IsZero() || cfg.Key == nil || !cfg.Key.Suite().Valid():
-		return nil, errors.New("sentinel: source, outbox, escrow key and sentinel key required")
+	case cfg.Source == nil || cfg.Outbox == "" || cfg.Key == nil || !cfg.Key.Suite().Valid():
+		return nil, errors.New("sentinel: source, outbox and sentinel key required")
+	case cfg.Escrow.IsZero() == (cfg.Custody == nil):
+		return nil, errors.New("sentinel: either the release authority's escrow key or the custodians of the keys, and not both")
 	case cfg.Interval <= 0:
 		return nil, errors.New("sentinel: interval must be positive")
 	case cfg.Settle < 0:
 		return nil, errors.New("sentinel: settle must not be negative")
 	case (cfg.Attestor == nil) != (cfg.AttestorKind == ""):
 		return nil, errors.New("sentinel: attestor and attestor kind go together")
+	}
+	if cfg.Custody != nil {
+		if err := cfg.Custody.validate(); err != nil {
+			return nil, err
+		}
+	}
+	if cfg.Rand == nil {
+		cfg.Rand = rand.Reader
 	}
 	if cfg.Clock == nil {
 		cfg.Clock = time.Now
@@ -130,7 +185,15 @@ func New(cfg Config) (*Sentinel, error) {
 	}
 	if n := len(chain); n > 0 {
 		last := chain[n-1]
-		if _, _, err := CheckGenome(cfg.Outbox, last); err != nil {
+		// A chain may pass from one authority's escrow to custody and
+		// back: the newest genome is held to what its own record says.
+		var err error
+		if last.Custody != nil {
+			_, _, err = CheckGenomeShares(cfg.Outbox, last)
+		} else {
+			_, _, err = CheckGenome(cfg.Outbox, last)
+		}
+		if err != nil {
 			return nil, fmt.Errorf("sentinel: the newest genome in %s does not check out: %w", cfg.Outbox, err)
 		}
 		s.last = &last
@@ -139,16 +202,96 @@ func New(cfg Config) (*Sentinel, error) {
 		}
 	}
 	s.parent = cfg.Parent
-	if h, _, err := ReadHeartbeat(cfg.Outbox, pub); err == nil {
-		s.seq = h.Seq // heartbeats keep rising across restarts
+	if c := cfg.Custody; c != nil && c.Continues {
+		// What its chain goes on from: the bundle it is given on an empty
+		// outbox, or what its own first record names as its parent.
+		switch {
+		case s.parent != nil:
+			s.restored = &RestoredGeneration{Generation: s.parent.Header.Generation, BundleSHA256: s.parent.SHA256}
+		case len(chain) > 0 && chain[0].Generation > 0:
+			s.restored = &RestoredGeneration{Generation: chain[0].Generation - 1, BundleSHA256: chain[0].ParentBundleSHA256}
+		default:
+			return nil, errors.New("sentinel: a sentinel that goes on after a failover goes on from a generation restored: on an empty outbox it is given the bundle (Parent), and its own first record names it")
+		}
 	}
-	for _, w := range cfg.Wires {
-		if err := w.Arm(); err != nil {
+	// The sentinel's last heartbeat in this outbox, under its own key: its
+	// number, which rises across restarts, the words and the lineage it
+	// names, and what the sentinel said of its outbox last. A start is held
+	// to it. An outbox that holds generations of the sentinel holds its
+	// heartbeat — nothing is sealed before the first one (maybeSeal) —, so
+	// one whose heartbeat is gone has lost the sentinel's last word, and
+	// one whose heartbeat is another's is not this sentinel's to write in.
+	var was *Heartbeat
+	switch h, _, err := ReadHeartbeat(cfg.Outbox, pub); {
+	case err == nil:
+		s.seq, was = h.Seq, &h
+	case !errors.Is(err, ErrAbsent):
+		return nil, fmt.Errorf("sentinel: %s holds a heartbeat that is not this sentinel's (%w): it does not start where it cannot read its own last word, and writes no heartbeat over another's", cfg.Outbox, err)
+	case len(chain) > 0:
+		return nil, fmt.Errorf("sentinel: %s holds generations of this sentinel and no heartbeat of its own: what it said there last is gone, and nobody counts a heartbeat whose number starts over. Look at what changed; what runs here next starts an outbox of its own", cfg.Outbox)
+	}
+	if was != nil {
+		if err := heldToLast(cfg.Outbox, *was, chain); err != nil {
 			return nil, err
 		}
 	}
+	if cfg.Custody != nil {
+		s.continues = len(chain) > 0
+		if err := s.loadCustody(chain, was); err != nil {
+			return nil, err
+		}
+	}
+	arming, err := cfg.armer().arm()
+	if err != nil {
+		return nil, err
+	}
+	// The arming is replaced by the operator's rearm alone, and the one a
+	// rearm replaced is not stood on again: an arming that is neither the
+	// one the last heartbeat names nor one that replaces it, and that is
+	// older than that heartbeat, was put back.
+	if was != nil && was.Arming != "" && arming.Digest() != was.Arming && arming.Replaces != was.Arming && arming.ArmedAt.Before(was.At) {
+		return nil, fmt.Errorf("sentinel: the arming record in %s (armed %s) is older than its last heartbeat, which names another (%.12s, at %s): an arming the operator replaced is not stood on again. Look at what changed; then `acpctl sentinel rearm`, and a policy that names the new arming",
+			cfg.Outbox, arming.ArmedAt.Format(time.RFC3339), was.Arming, was.At.Format(time.RFC3339))
+	}
+	s.arming = arming.Digest()
 	return s, nil
 }
+
+// heldToLast holds an outbox to the last heartbeat its sentinel wrote
+// there, under its own signature: a file that is gone from the outbox
+// since is not taken for the state. A heartbeat that says a tripwire fired
+// closes the outbox as the compromise report does. And the generation the
+// heartbeat names is in the outbox, as the record it names: with the newest
+// records gone the sentinel would seal the next state under a number it has
+// used — a second record of that generation under its signature. A chain
+// that is ahead of the heartbeat is no loss: the sentinel stopped between a
+// seal and the heartbeat that names it.
+func heldToLast(outbox string, was Heartbeat, chain []SealRecord) error {
+	if was.Status == StatusCompromised {
+		return fmt.Errorf("sentinel: %s holds no compromise report, and its last heartbeat says that a tripwire fired: this outbox is closed; start a new one once the incident is handled", outbox)
+	}
+	if was.Last == nil {
+		return nil
+	}
+	named := was.Last.Generation
+	again := "records were taken out of it, and the sentinel does not seal a generation a second time. Look at what changed; what runs here next starts an outbox of its own"
+	if len(chain) == 0 {
+		return fmt.Errorf("sentinel: its last heartbeat names generation %d, and %s holds no generation: %s", named, outbox, again)
+	}
+	if newest := chain[len(chain)-1].Generation; newest < named {
+		return fmt.Errorf("sentinel: its last heartbeat names generation %d, and %s holds generations up to %d: %s", named, outbox, newest, again)
+	}
+	for _, rec := range chain {
+		if rec.Generation == named && (rec.BundleSHA256 != was.Last.BundleSHA256 || !rec.SealedAt.Equal(was.Last.SealedAt)) {
+			return fmt.Errorf("sentinel: its last heartbeat names generation %d as the bundle %.12s, and the record of that generation in %s names %.12s: the sentinel does not seal a generation a second time, and does not go on from another record than its own", named, was.Last.BundleSHA256, outbox, rec.BundleSHA256)
+		}
+	}
+	return nil
+}
+
+// Arming is the digest of the arming record the sentinel stands on: what
+// the operator's policy names for its heartbeats to count.
+func (s *Sentinel) Arming() string { return s.arming }
 
 // ID is the sentinel's key ID.
 func (s *Sentinel) ID() string { return s.id }
@@ -157,7 +300,24 @@ func (s *Sentinel) ID() string { return s.id }
 // compromised). It returns an error only when it cannot write to the
 // outbox; a seal that fails is logged and tried again.
 func (s *Sentinel) Run(ctx context.Context) (Result, error) {
-	s.log.Info("sentinel started", slog.String("outbox", s.cfg.Outbox), slog.Int("wires", len(s.cfg.Wires)))
+	// One sentinel runs in an outbox at a time: two would write over each
+	// other's records and heartbeats. One started while the one before it
+	// is still writing its last heartbeat waits for it a while.
+	release, err := lockOutbox(s.cfg.Outbox, outboxLockWait)
+	if err != nil {
+		return Result{}, err
+	}
+	defer release()
+	s.log.Info("sentinel started", slog.String("outbox", s.cfg.Outbox), slog.Int("wires", len(s.cfg.Wires)), slog.String("arming", s.arming))
+	if s.cfg.Custody != nil {
+		// The custodians are asked beside the ticks, so that one that is
+		// slow to answer delays no seal and no heartbeat; and no longer
+		// than the run, so that nothing is written once it has ended.
+		actx, stop := context.WithCancel(ctx)
+		asked := make(chan struct{})
+		go func() { defer close(asked); s.askLoop(actx) }()
+		defer func() { stop(); <-asked }()
+	}
 	ticker := time.NewTicker(s.cfg.Interval)
 	defer ticker.Stop()
 	for {
@@ -191,6 +351,13 @@ func (s *Sentinel) tick() (Result, bool, error) {
 		return Result{Outcome: OutcomeCompromised, Generations: s.sealed, Last: s.lastLink(), Compromise: &c}, true, err
 	}
 	s.maybeSeal()
+	s.maybeReseal()
+	s.maybeResealForTheSet()
+	if s.stopped != nil {
+		// No heartbeat after it: to whoever counts them the sentinel is
+		// silent from its last word, as one that does not start is.
+		return Result{}, false, s.stopped
+	}
 	return Result{}, false, s.heartbeat(StatusWatching)
 }
 
@@ -207,7 +374,17 @@ func (s *Sentinel) maybeSeal() {
 	if fp == s.sealedFP || now.Sub(s.seenSince) < s.cfg.Settle {
 		return
 	}
-	if err := s.seal(fp); err != nil {
+	if s.seq == 0 {
+		// No heartbeat of this sentinel is in its outbox yet; the first is
+		// written at the end of this tick. Nothing is sealed before it: an
+		// outbox that holds a generation holds a heartbeat, which is what
+		// a start is held to (New).
+		return
+	}
+	if s.awaitsWords() || s.awaitsAsking() {
+		return
+	}
+	if err := s.seal(fp, false); err != nil {
 		// Most often the state changed while it was read: wait for it to
 		// settle again.
 		s.seenSince = now
@@ -216,19 +393,21 @@ func (s *Sentinel) maybeSeal() {
 }
 
 // seal describes the state and, if it is not what was last sealed, seals
-// it as the next generation: bundle, then escrow envelope, then — the
-// commit point — the signed record.
-func (s *Sentinel) seal(fp string) error {
+// it as the next generation: bundle, then the key's escrow envelope or,
+// under custody, its shares, then — the commit point — the signed record.
+// With anew, the state is sealed though it is what was last sealed: a
+// generation of the same content under a new key (maybeReseal).
+func (s *Sentinel) seal(fp string, anew bool) error {
 	src := s.cfg.Source
 	h, err := bundle.Describe(src.Kind(), src.Ref(), src.Capture())
 	if err != nil {
 		return err
 	}
-	if s.last != nil && s.last.PayloadSHA256 == h.PayloadSHA256 {
+	if !anew && s.last != nil && s.last.PayloadSHA256 == h.PayloadSHA256 {
 		s.sealedFP = fp // the same content as the newest genome
 		return nil
 	}
-	if s.last == nil && s.parent != nil && s.parent.Header.PayloadSHA256 == h.PayloadSHA256 {
+	if !anew && s.last == nil && s.parent != nil && s.parent.Header.PayloadSHA256 == h.PayloadSHA256 {
 		s.sealedFP = fp // the state as it was restored: the parent holds it
 		return nil
 	}
@@ -245,26 +424,13 @@ func (s *Sentinel) seal(fp string) error {
 		h.ParentGeneration = s.parent.Header.Generation
 	}
 	gen := h.Generation
+	if done, err := s.stood(gen); err != nil || done {
+		return err
+	}
 	h.SealedAt = s.now()
 	staged := filepath.Join(s.cfg.Outbox, "."+BundleName(gen)+".partial")
 	out, err := bundle.SealFile(staged, h, src.Capture())
 	if err != nil {
-		return err
-	}
-	env, err := escrow.Seal(out.DEK, out.Header.KeyID, s.cfg.Escrow)
-	clear(out.DEK)
-	var envRaw []byte
-	if err == nil {
-		envRaw, err = env.Marshal()
-	}
-	if err == nil {
-		err = writeAtomic(s.cfg.Outbox, EscrowName(gen), append(envRaw, '\n'), false)
-	}
-	if err == nil {
-		err = os.Rename(staged, filepath.Join(s.cfg.Outbox, BundleName(gen)))
-	}
-	if err != nil {
-		_ = os.Remove(staged)
 		return err
 	}
 	rec := SealRecord{
@@ -274,18 +440,53 @@ func (s *Sentinel) seal(fp string) error {
 		BundleSHA256:       out.SHA256,
 		BundleBytes:        out.Size,
 		KeyID:              out.Header.KeyID,
-		Escrow:             EscrowName(gen),
-		EscrowKey:          env.EscrowKey,
 		PayloadSHA256:      out.Header.PayloadSHA256,
 		ParentBundleSHA256: out.Header.ParentBundleSHA256,
 		SealedAt:           out.Header.SealedAt,
+	}
+	// keyFile is where the key went: the escrow envelope, or the shares.
+	var keyFile string
+	var keyRaw []byte
+	if c := s.cfg.Custody; c != nil {
+		var doc escrow.Shares
+		to, machines, by := s.recipients()
+		doc, err = escrow.SealSharesTo(out.DEK, out.Header.KeyID, c.Threshold, to, s.cfg.Rand)
+		if err == nil {
+			keyRaw, err = doc.Marshal()
+		}
+		keyFile = SharesName(gen)
+		if err == nil {
+			// The file as it is written, which the record names by its digest.
+			keyRaw = append(keyRaw, '\n')
+			rec.Custody = CustodyOf(doc, keyFile, keyRaw, by, machines, c.PolicySerial, c.PolicySHA256)
+		}
+	} else {
+		var env escrow.Envelope
+		env, err = escrow.Seal(out.DEK, out.Header.KeyID, s.cfg.Escrow)
+		if err == nil {
+			keyRaw, err = env.Marshal()
+		}
+		keyRaw = append(keyRaw, '\n')
+		keyFile = EscrowName(gen)
+		rec.Escrow, rec.EscrowKey = keyFile, env.EscrowKey
+	}
+	clear(out.DEK)
+	if err == nil {
+		err = writeAtomic(s.cfg.Outbox, keyFile, keyRaw, false)
+	}
+	if err == nil {
+		err = os.Rename(staged, filepath.Join(s.cfg.Outbox, BundleName(gen)))
+	}
+	if err != nil {
+		_ = os.Remove(staged)
+		return err
 	}
 	if s.cfg.Attestor != nil {
 		// The chip's word over the record, before the key's: a seal the
 		// chip will not vouch for is not committed.
 		if rec, err = AttestRecord(rec, s.cfg.Attestor, s.cfg.AttestorKind); err != nil {
 			_ = os.Remove(filepath.Join(s.cfg.Outbox, BundleName(gen)))
-			_ = os.Remove(filepath.Join(s.cfg.Outbox, EscrowName(gen)))
+			_ = os.Remove(filepath.Join(s.cfg.Outbox, keyFile))
 			return err
 		}
 	}
@@ -302,6 +503,9 @@ func (s *Sentinel) seal(fp string) error {
 	}
 	s.last, s.parent, s.sealedFP = &rec, nil, fp
 	s.sealed++
+	if rec.Custody != nil {
+		s.dealtUnder(rec)
+	}
 	s.log.Info("genome sealed",
 		slog.Uint64("generation", gen),
 		slog.String("key_id", rec.KeyID),
@@ -309,6 +513,60 @@ func (s *Sentinel) seal(fp string) error {
 		slog.Int64("bundle_bytes", rec.BundleBytes),
 		slog.String("payload_sha256", rec.PayloadSHA256))
 	return nil
+}
+
+// stood looks at the name the record of generation gen is written under
+// before anything of that generation is. Nothing there: the sentinel seals
+// it. This sentinel's own record of that generation, after the one it goes
+// on from, with its genome whole in the outbox: a seal of its own whose
+// record stood though writing it said an error — the record renamed into
+// place, the directory not synced —; it is the generation sealed, and
+// nothing of it is written again: its bundle and its key's file are what
+// the record names, and what whoever copies the outbox may have taken.
+// Anything else there is no record of this sentinel's chain: it does not
+// write over it, and does not add to an outbox that holds it, as it does
+// not start in one (New). It stops (Sentinel.stopped), and the run ends.
+func (s *Sentinel) stood(gen uint64) (bool, error) {
+	name := RecordName(gen)
+	raw, err := readRecord(s.cfg.Outbox, name)
+	if errors.Is(err, ErrAbsent) {
+		return false, nil
+	}
+	parent := ""
+	switch {
+	case s.last != nil:
+		parent = s.last.BundleSHA256
+	case s.parent != nil:
+		parent = s.parent.SHA256
+	}
+	var rec SealRecord
+	if err == nil {
+		rec, err = ParseRecord(raw, s.cfg.Key.Public())
+	}
+	switch {
+	case err != nil:
+	case rec.Generation != gen:
+		err = fmt.Errorf("it is the record of generation %d", rec.Generation)
+	case rec.ParentBundleSHA256 != parent:
+		err = errors.New("it does not follow the generation the sentinel goes on from")
+	case rec.Custody != nil:
+		_, _, err = CheckGenomeShares(s.cfg.Outbox, rec)
+	default:
+		_, _, err = CheckGenome(s.cfg.Outbox, rec)
+	}
+	if err != nil {
+		s.stopped = fmt.Errorf("sentinel: %s stands in %s, where this sentinel writes the record of generation %d, and is not that record of its own (%v): it writes nothing over it and nothing more in this outbox. Look at what changed; what runs here next starts an outbox of its own", name, s.cfg.Outbox, gen, err)
+		s.log.Error("the sentinel stops: a file it did not write stands where its next record goes", slog.String("file", name), slog.String("err", err.Error()))
+		return true, s.stopped
+	}
+	s.last, s.parent = &rec, nil
+	s.sealed++
+	if rec.Custody != nil {
+		s.dealtUnder(rec)
+	}
+	s.log.Warn("a seal whose record stood though its writing said an error is taken as sealed; nothing of it is written again",
+		slog.Uint64("generation", gen), slog.String("bundle_sha256", rec.BundleSHA256))
+	return true, nil
 }
 
 func (s *Sentinel) lastLink() *Link {
@@ -332,6 +590,10 @@ func (s *Sentinel) heartbeat(status string) error {
 		Status:    status,
 		Last:      s.lastLink(),
 		Wires:     len(s.cfg.Wires),
+		Arming:    s.arming,
+	}
+	if s.cfg.Custody != nil {
+		h.Custody = s.holders()
 	}
 	if s.cfg.Attestor != nil {
 		var err error
@@ -363,6 +625,7 @@ func (s *Sentinel) compromised(trips []Trip) (Compromise, error) {
 		DetectedAt: s.now(),
 		Tripped:    trips,
 		Last:       s.lastLink(),
+		Arming:     s.arming,
 	}
 	if s.cfg.Attestor != nil {
 		// The report is written even if the chip will not vouch for it:

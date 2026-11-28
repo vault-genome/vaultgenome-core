@@ -314,6 +314,17 @@ const (
 // kdsSleep is time.Sleep; tests replace it to avoid real waits.
 var kdsSleep = time.Sleep
 
+// ErrUnreachable marks a verification that could not be carried out
+// because a service the verifier needs did not answer: AMD KDS gave no
+// certificate — no connection, an error of its own, or still limited or
+// unavailable after every attempt. The Evidence was then neither found
+// good nor found bad. A verifier still refuses, in the class it always
+// did; whoever acts on "this Evidence does not verify" as a finding — a
+// custodian that refuses a generation for it (ADR 0042, decision 6) —
+// tells the two apart with errors.Is. An answer that there is no such
+// certificate is AMD's word on the chip, and is not marked.
+var ErrUnreachable = errors.New("a service the verifier needs could not be reached")
+
 func httpGet(u string) ([]byte, error) {
 	client := &http.Client{Timeout: 40 * time.Second}
 	var status int
@@ -325,13 +336,16 @@ func httpGet(u string) ([]byte, error) {
 		req.Header.Set("User-Agent", "vault-genome (+https://github.com/vault-genome/vaultgenome-core)")
 		resp, err := client.Do(req)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: %w", ErrUnreachable, err)
 		}
 		status = resp.StatusCode
 		if status == http.StatusOK {
 			body, err := io.ReadAll(resp.Body)
 			_ = resp.Body.Close()
-			return body, err
+			if err != nil {
+				return nil, fmt.Errorf("%w: %w", ErrUnreachable, err)
+			}
+			return body, nil
 		}
 		retryAfter := resp.Header.Get("Retry-After")
 		_ = resp.Body.Close()
@@ -340,7 +354,12 @@ func httpGet(u string) ([]byte, error) {
 		}
 		kdsSleep(kdsBackoff(attempt, retryAfter))
 	}
-	return nil, fmt.Errorf("AMD KDS returned HTTP %d for %s", status, u)
+	err := fmt.Errorf("AMD KDS returned HTTP %d for %s", status, u)
+	if status == http.StatusTooManyRequests || status >= http.StatusInternalServerError {
+		// It did not say: limited, unavailable, or failing by itself.
+		return nil, fmt.Errorf("%w: %w", ErrUnreachable, err)
+	}
+	return nil, err
 }
 
 // kdsBackoff honours a Retry-After in seconds, else doubles from two

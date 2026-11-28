@@ -40,15 +40,15 @@ func TestLoadEscrowKey_SealedShapes(t *testing.T) {
 	notSealed := filepath.Join(dir, "other.sealed")
 	require.NoError(t, os.WriteFile(notSealed, []byte(`{"schema":"something-else"}`), 0o600))
 
-	got, source, err := loadEscrowKey(good, host)
+	got, _, source, err := loadEscrowKey(good, host)
 	require.NoError(t, err)
 	require.Equal(t, "sealed:simulated", source)
 	require.Equal(t, priv.Bytes(), got.Bytes())
 
-	_, _, err = loadEscrowKey(notSealed, host)
+	_, _, _, err = loadEscrowKey(notSealed, host)
 	require.ErrorContains(t, err, "sealed key schema")
 	noSealer := &materials{Provider: tee.ProviderSimulated}
-	_, _, err = loadEscrowKey(good, noSealer)
+	_, _, _, err = loadEscrowKey(good, noSealer)
 	require.ErrorContains(t, err, "has no sealer")
 }
 

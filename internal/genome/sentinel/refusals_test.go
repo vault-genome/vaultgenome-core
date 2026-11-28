@@ -317,13 +317,21 @@ func TestUnreadableStateIsNotSealed(t *testing.T) {
 }
 
 // A record that appears in the outbox behind the sentinel's back is never
-// overwritten: the seal fails and the stranger stays as it was.
+// overwritten: the sentinel stops at the seal, and the stranger stays as it
+// was (TestAFileWhereTheNextRecordGoesStopsTheSentinel).
 func TestSealNeverOverwritesARecord(t *testing.T) {
 	r := newRig(t)
 	s := r.sentinel()
 	stranger := filepath.Join(r.outbox, RecordName(0))
 	write(t, stranger, "stranger")
-	r.tickFor(s, 5*time.Second)
+	var stopped error
+	for i := 0; i < 5 && stopped == nil; i++ {
+		_, _, stopped = s.tick()
+		r.clock.advance(time.Second)
+	}
+	if stopped == nil {
+		t.Fatal("the sentinel went on with a stranger where its first record goes")
+	}
 	if got, _ := os.ReadFile(stranger); string(got) != "stranger" {
 		t.Fatalf("the stranger was overwritten: %q", got)
 	}
@@ -389,9 +397,14 @@ func TestCompromiseIsReportedWhenTheChipIsOffline(t *testing.T) {
 	r := newRig(t)
 	watched := filepath.Join(r.state, "genome.json")
 	cfg := r.config(&PathWire{Path: watched})
-	cfg.Attestor, cfg.AttestorKind = offlineChip{}, tee.ProviderSimulated
+	primary, _ := simulatedPrimary(t, "primary-v1")
+	chip := &flakyProducer{Simulated: primary}
+	cfg.Attestor, cfg.AttestorKind = chip, tee.ProviderSimulated
 	s, err := New(cfg)
 	must(t, err)
+	// The chip answered when the sentinel was armed; it is offline when
+	// the wire fires.
+	chip.broken = true
 	write(t, watched, `{"step":2}`)
 	res, done, err := s.tick()
 	must(t, err)

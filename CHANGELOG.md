@@ -59,6 +59,2602 @@ given release can still open.
 
 ### Added
 
+- **Part two of the custody kit begins: the set made whole again, with no
+  person** (`scripts/hardware-test/authority-quorum`, mode `replace`; ADR
+  0042, decision 8). Part one of the kit was the release by two
+  custodians; the replacement of a lost custodian was not in it. Now the
+  acceptance runs under a policy that names a reserve of one machine, R4,
+  provisioned and run as a custodian is: once the two that stay hold the
+  custodian lost with the primary lost, the replacement they open by
+  themselves brings R4 into its place, every generation they hold is put
+  in force in one new sharing by all three, the keys of the old shares
+  are destroyed, and no key is assembled anywhere; the standby's sentinel
+  then deals to the set the re-dealing left. Then the operator signs the
+  next policy — the standby that went on its primary, a new standby C,
+  the set in force its custodians —, the three are started again under
+  it, the standby that went on seals under it, and it and one custodian
+  are lost at once: the machine that came in and the custodian that
+  stays give the key to C, on par, and C restores it, EXACT. `check.sh`
+  holds the record to each of these, part one's checks to the log before
+  the re-dealing and under the first policy, and reads the times off the
+  record. On a workstation (`dry-run.sh replace`, in one cloud and in
+  three) and, by `run.sh`, on servers (below).
+
+- **What part two refuses: one custodian alone brings no machine in and
+  gives no key** (`scripts/hardware-test/authority-quorum`, mode
+  `replace-alone`; ADR 0042, decisions 5 and 8). Under the policy of
+  `replace`, with a life of its own for a decision, the primary and two
+  custodians are lost at once. The one left releases its share: the
+  standby holds it alone, its key collecting, and restores nothing; the
+  decision runs out its life and the custodian decides again, a custodian
+  still. Between its decisions it holds the two lost and finds neither
+  decided lost — held lost by it and none of the others, under a
+  threshold of two —, and opens no replacement; the machine of the
+  reserve has nothing of a re-dealing. `check.sh` holds the record to
+  each of these. On a workstation (`dry-run.sh replace-alone`) and on
+  servers (`run.sh <project> replace-alone`).
+
+- **What part two refuses: a machine no policy names is not heard**
+  (`scripts/hardware-test/authority-quorum`, mode `replace-stranger`;
+  ADR 0042, decision 8). Machine X — a seventh machine with keys and a
+  chip of its own, which no policy names, running the kit's program
+  `stranger/` — stands where the policy says the machine of the reserve
+  answers, the run's path to that machine (`relay.py`) leading there to
+  it, while the two custodians that stay open the replacement. Off the
+  loopback it holds the certificate and key the reserve answers under,
+  as whoever took them off its disk would; not its signing key, nor its
+  chip. Each custodian asks X for a key and refuses what it answers,
+  saying why; X asks each for its parcel and gets nothing of the
+  re-dealing; each says the reserve's agreement has not come. Then the
+  path leads to the reserve, and the replacement brings it in as in
+  `replace`. `check.sh` holds the record to each of these. On a
+  workstation (`dry-run.sh replace-stranger`) and on servers (`run.sh
+  <project> replace-stranger`).
+
+- **Part two on servers** (`scripts/hardware-test/authority-quorum/run.sh`).
+  `run.sh` runs `replace`, `replace-alone` and `replace-stranger`: the
+  machine of the reserve, R4, booted with the custodians in a region where
+  no custodian stands; the next standby, C, or machine X booted once the
+  primary is deleted — six machines at once at the most; the second loss
+  of B and a custodian, each seen dead in its cloud's API and deleted, on
+  the record. In three clouds (`replace`) R4 is on Compute Engine, asked
+  from outside as custodian 1 is, and the rules of the other two clouds
+  take its address. The two refusals run in the rehearsal's layout: what
+  they show is what the program refuses.
+
+- **Ten losses in a row on the release binaries** (ADR 0042, step 12;
+  `test/integration`). The primary and a custodian are lost at once ten
+  times over, the place lost going round, so that from the fourth loss on
+  every custodian lost came in by a replacement: each time the two that
+  stay give the key to the standby, EXACT, replace the lost one with the
+  next machine of the reserve, and the operator signs the next policy
+  once the three hold the newest generation by one sharing. At the end
+  the primary alone is lost, and each of the three in force — machines
+  that came in by replacements — gives its share, EXACT. About 250 s on
+  the release binaries; 2 breaks of the repeat, each caught by the test.
+
+- **A replacement held back is said** (ADR 0042, decision 8;
+  `internal/vault/redeal/replace`, `internal/vault/failover`,
+  `cmd/sagvd`). A member that answers and takes no part in a replacement
+  holds it back, and until it comes in force each custodian holds its
+  share of the generations it deals anew by the sharing it replaces,
+  which the share of the machine replaced opens with it. Once the
+  policy's `lost_after` has passed since its first round in a
+  replacement, each machine says, at `WARN` and once for each change,
+  which generations it holds are not in force for it by it and what holds
+  each back — the machines whose opening, whose acceptance of the
+  openings, whose dealing or whose acceptance of the generation it has
+  not seen, by name and place —, so that the operator removes such a
+  machine with its stop list. Tests: package tests; on the release
+  binaries the two custodians that stay say it of machine X, which
+  answers in the place of the reserve; 15 breaks, each caught by a test.
+
+- **A custodian gives its copy of the chains it tends** (ADR 0042,
+  decision 11; `internal/vault/failover`, `cmd/sagvd`). On its listener:
+  `GET /v1/custody/chains` names each chain it keeps a copy of, by its
+  sentinel, and the files of it given — the operator's policies, the
+  sentinel's records and its latest heartbeat, each of which
+  authenticates itself; not the shares files, each sealed to its
+  custodians —, and `GET /v1/custody/chain?sentinel=SENTINEL&name=FILE`
+  gives one as the copy holds it (400 for a name that is none of those,
+  404 for a file the copy holds none of). A machine that comes into its
+  place under a later policy takes from them the chains before it, of
+  whose sets it was in none.
+
+- **The replacement on the release binaries: the second loss under the
+  next policy, and what is refused** (ADR 0042, step 12;
+  `test/integration`). After a replacement and the operator's next
+  policy, the primary and a custodian are lost at once, and the key goes
+  to the next standby, EXACT: with the machine that came in releasing on
+  par with a custodian that stayed, when the primary has sealed under the
+  next policy, and of the generation sealed under the policy before,
+  which the next one inherits, when it has not (`custody_hops_test.go`).
+  Refused, each on the custodians' own record: one custodian alone
+  brings no machine of the reserve in; a machine no policy names, one on
+  a chip not its own, and one on another image than the policy pins are
+  not heard (`custody_refusals_test.go`). `make test-integration` gives
+  the package 25 minutes (`INTEGRATION_TIMEOUT`): it took 475 s on four
+  cores, the size of a CI runner.
+
+- **A kit for the release by two custodians, and its dry run**
+  ([ADR 0042](docs/adr/0042-the-authority-is-a-set-of-custodians.md),
+  step 9; `scripts/hardware-test/authority-quorum`). Five machines — the
+  primary, three custodians and the standby — and three runs: the
+  primary and a custodian lost at once, two custodians each deciding and
+  each releasing a share, the restore under its gate; one custodian
+  alone, which gives no key; and a standby two generations behind with
+  a custodian whose copy of the outbox has lost its oldest record, where
+  nothing that opens what the standby holds is destroyed and that
+  generation comes back. In the first of the three the standby then goes
+  on by itself (decision 11): its own sentinel, named in the policy,
+  deals what training makes there to the same custodians, and each
+  custodian records the chain it continues and holds its share.
+  `dry-run.sh` runs the machines' own scripts as processes of one
+  workstation, with a simulated TEE, and holds the record to the kit's
+  checks. `run.sh <project> <mode> three-clouds` puts the custodians in
+  three clouds, on three families of chip — Compute Engine with its vTPM,
+  EC2 and Azure — with a plain machine, the postman, carrying the run's
+  store to the two that cannot read its bucket; the operator says, in one
+  document beside the policy, what verifies a report of each family of
+  chip the policy names, and every machine that verifies builds its
+  registry of verifiers from it. `run.sh <project> preflight
+  three-clouds` brings up the three custodians and the postman alone,
+  each custodian as far as its keys on its own chip. Every machine of the
+  kit first holds its own chip to the release's verifier — `acpctl
+  provision`, the release's two daemons, one session — so a host whose
+  chip firmware is below AMD's floor (ADR 0033) ends a run within
+  minutes, with the verifier's reason, before the two large machines are
+  booted. `run.sh <project> word` is the run of the sentinel's last word
+  (decision 6): two custodians away while the newest generation is
+  sealed, back with copies of the outbox that end a generation earlier,
+  and between them and the standby a process with the transport's key
+  (`path.py`) that carries everything but the sentinel's word the standby
+  names — neither custodian refuses, each comes again, and once the word
+  is carried the newest generation comes back, with no step back.
+  The records of its runs on real chips come with step 14.
+- **The release of a genome key by two of three custodians, modelled
+  before it is built**
+  ([ADR 0042](docs/adr/0042-the-authority-is-a-set-of-custodians.md),
+  step 2): eight ProVerif models and eighty recorded verdicts beside the
+  twenty-three models of ADR 0032 (`formal/README.md`, part four; the
+  recorded run was then of thirty-one models and 265 verdicts). With one
+  custodian's keys in the attacker's hands the genome key stays secret
+  and no key is opened without the decision of an honest custodian; with
+  two, the threshold, the key is the attacker's; the whole key escrowed
+  to each custodian — the alternative the ADR refuses — is lost to one;
+  the operator's stop holds a release once it has reached two of the
+  three.
+- **The word of a custodian, modelled before it is built** (ADR 0042,
+  step 6, decisions 4 and 9): eight more models and forty verdicts
+  (`formal/README.md`, part five; the recorded run is now of thirty-nine
+  models and 305 verdicts). A custodian names, in a word it signs and
+  its chip quotes, the key its next share goes to, and destroys a key
+  when the policy no longer has it keep the shares dealt to it. Taken
+  whole later, it gives the share whose key it still holds and none
+  whose key it has destroyed; the escrow key of the policy has to go the
+  same way, or the first generations stay open. The signature and the
+  chip's report each hold when the other is broken. The first draft
+  failed one query — a word of another machine of the same image, signed
+  again under a stolen key, was taken — and the word names its signing
+  key since.
+- **A custodian holds its shares, says so, and destroys the keys it no
+  longer needs**
+  ([ADR 0042](docs/adr/0042-the-authority-is-a-set-of-custodians.md),
+  step 6, decisions 4, 9 and 10). The sentinel deals under the
+  operator's policy — `acpctl sentinel watch --policy FILE --operator-pub
+  KEY --operator-kid ID` in place of `--custodian-key` and `--threshold`
+  there — and asks each custodian, at the endpoint the policy gives, for
+  its word (`vault-genome/custody-word/v1`): the shares it holds, those
+  it could not take, and the key its next share is to go to, under the
+  custodian's signature and its chip's report. It verifies that report
+  with the custodians' own verifier registry (`--custodian-verifiers`,
+  the file their `crosscloud.verifier_registry_path` names; one reader
+  for both, `tee.LoadRegistrySpecs`), so a word the sentinel takes is
+  one the custodians take. A custodian stands on `gcp-sev-snp`,
+  `gcp-sev-snp-vtpm`, `aws-sev-snp` or `azure-sev-snp`: the
+  policy pins its launch measurement, and the registry's entry
+  of its kind gives what else that family's verifier asks for
+  (`tee.VerifierSpec.Pinned`). Each share is dealt to
+  the key of its custodian's newest word, and to the custodian's escrow
+  key of the policy while the sentinel holds none; the word stands
+  beside the share. The heartbeat (`vault-genome/heartbeat/v2`) names
+  what each custodian holds, and a custodian that could not take a share
+  has the state sealed anew, once. `sagvd failover` on a custodian's
+  host, with the new `crosscloud.custody` section (`keys_dir`,
+  `listen_address`, `tls`), takes its shares between failovers
+  (`KEY_SHARE_HELD`), answers the sentinel (`GET /v1/custody/word`), and
+  destroys a key (`KEY_SHARE_DESTROYED`) when four things hold: the
+  generations it may open are past the policy's `retain_generations`
+  (`acpctl failover issue --retain-generations`, two by default) and its
+  quarantine by the sentinel's records; the sentinel has dealt to a
+  later key; a generation that followed has been on the custodian's
+  own log for the quarantine, by its own clock; and the standby has
+  said, under its chip's report, that it holds a late enough generation
+  whole. For that the custodian asks the standby (`POST
+  /v1/crosscloud/holding`, no more often than `-ask-standby-every`), and
+  a standby that is behind, or silent, destroys nothing: no key goes
+  without its word. Each record is dated when it is made — a share's
+  once it is checked, a destruction's once that word is in hand, the
+  standby's answer once it has read what it holds. The custodian's
+  watch waits on none of this: it looks for the primary's failure at
+  every `-poll` whatever the tending of its shares is waiting for, and
+  once it has seen it the tending begins nothing more; nor does its
+  decision wait for whoever is connected to its listener. What a key may
+  open is not read from the custodian's copy of the outbox alone — its
+  own log says which shares it holds under which key — so a copy that
+  has lost its oldest records destroys nothing, and while a copy shows
+  no generation older than the quarantine every key is kept. No key is
+  destroyed while the operator's
+  stop stands. The custodian's escrow key
+  of the policy is destroyed with the others; `sagvd identity` then
+  prints `"key_escrow_storage": "destroyed"`. Seen on the release
+  binaries: three generations, a key for each share, the key of the
+  first destroyed on the record and on the disk; a standby two
+  generations behind when the primary is lost, restored from the one
+  generation it holds; and the same standby caught up, after which the
+  key goes. **The directory of a custodian's keys must not be
+  snapshotted or backed up:** a destroyed key is overwritten and
+  removed, and a copy taken before still holds it.
+- **A destination under custody holds a generation whole only with its
+  bundle's digest** (ADR 0042, decisions 6 and 9;
+  `internal/bootstrap/restorer`). Until now the bundle's header was
+  enough; now the bundle is read once and held to the digest its seal
+  record names, so a bundle that arrived in part, or damaged, is not
+  named to the custodians, and the generation before it is. A bundle is
+  read only when it is as long as its record says — one still arriving
+  is not read at every question — once however many ask at a time, and
+  not under the lock the restore loop takes.
+- **A failover policy's threshold is more than half its custodians** (ADR
+  0042, decision 7): 2 of 3, 3 of 4, 3 of 5 — and not 2 of 4, which
+  `acpctl failover issue` now refuses, as does every reader of a policy.
+  Custodians decide by themselves, each on what it sees. With a threshold
+  of half or less, two sets of them that share no custodian could each
+  give a key: one set moves the genome to the standby and goes on with
+  it there, while another, which still sees the primary, goes on with the
+  primary — two chains, each with custodians enough. Two sets of k among
+  n share a member exactly when 2k is more than n. Found while the life
+  of a decision was built; no policy of a release named custodians.
+- **The standby steps back from a generation the custodians refuse**
+  (ADR 0042, decision 6; step 9c). Under custodians the standby named the
+  newest generation it held whole and nothing else. When the custodians
+  did not vouch for that one, nothing was restored, though an older
+  generation they would have released was there: under any policy with a
+  quarantine, where the newest generation is sealed within it by design;
+  and when a generation sealed under a stolen sentinel key after the
+  sentinel's last word reached the standby's copy of the outbox. One
+  authority chooses the newest generation that passes; custodians now do
+  too:
+  - A custodian that found the generation named wanting tells the
+    standby so: a refusal (the contract `release_refusal`, schema version
+    1) under its signing key, given in its own handshake — it names the request, the
+    key the standby made for it, the generation, the reason and how long
+    its decision stays open — and on its own log first
+    (`KEY_RELEASE_DENIED` with a `refusal_id`). `POST
+    /v1/crosscloud/refusal` on the standby.
+  - The standby counts a refusal as it keeps a share: one for a
+    custodian, for the life of that custodian's decision; a custodian has
+    one word on a generation, a share or a refusal. On the refusals of
+    n − k + 1 custodians — two of three — it erases what it holds of that
+    generation and names the newest it holds whole before it. One
+    custodian sends it nowhere. The key of the generation it stepped
+    back to is assembled only while those refusals stand; it steps back
+    from eight generations at most.
+  - The receipt names every generation stepped back from, with the
+    refusals (`custody.stepped_back`; a receipt of a standby that stepped
+    back from nothing is to the byte what it was). A custodian that
+    confirms it holds that account to its policy and to its own record,
+    and its report says what was left out of the restore.
+  - `GET /v1/crosscloud/custody` shows the refusals that stand and what
+    was stepped back from. A custodian whose refusal a restarted standby
+    no longer counts gives it again.
+  - A reason in a receipt is cut between two characters. Until now one
+    longer than a receipt carries could be cut inside a character, and
+    the receipt was then refused when it was read back.
+
+  Seen on the release binaries (`test/integration`): under a quarantine
+  two custodians refuse the newest generation and the standby restores
+  the one before. Found by reading the code of step 9a; no release named
+  custodians.
+- **The sentinel's arming is on the record**
+  ([ADR 0043](docs/adr/0043-the-sentinels-arming-is-on-the-record.md)).
+  The sentinel armed its tripwires at every start, on what it found. One
+  that was down — a crash, a reboot, a hand that stopped it — came back
+  blind to what was changed meanwhile: the canary that was rewritten and
+  the binary that was replaced became the new baseline, no wire fired,
+  and the heartbeat went on. Found by reading the code, and shown by a
+  test before the change: the changed state was sealed as the next
+  generation.
+  - The tripwires are armed once. What they were armed with is written
+    to the outbox (`arming.json`, `vault-genome/sentinel-arming/v1`):
+    every wire, and for a path the digest it had, under the sentinel's
+    key and, with `--tee`, its chip's report. `acpctl sentinel arm` does
+    it before the watch, and prints the record's digest; a watch started
+    in an outbox that was never armed does the same.
+  - A start holds the wires to that record. What was changed while the
+    sentinel was down fires at its first tick: a compromise report that
+    names the wire, and nothing sealed after it. A probe that no longer
+    passes is a trip then too, not a start that fails. Run the watch as
+    a service that restarts by itself.
+  - A start changes nothing of it: the sentinel does not start with
+    other wires than those of the record, or in an outbox it has run in
+    whose record is gone or does not verify. `acpctl sentinel rearm`
+    replaces the record — the operator's act, with the sentinel stopped;
+    the record replaced is kept, and the new one names it. `watch` has
+    no flag for it.
+  - Every heartbeat (`vault-genome/heartbeat/v3`) and compromise report
+    (`vault-genome/compromise/v2`) names the arming the sentinel stands
+    on. A policy may pin it: `acpctl failover issue --sentinel-arming`,
+    `vault-genome/failover-policy/v4`. The authority's watch, a
+    custodian's keeper and a custodian's failover then count a word of
+    the sentinel only on that arming. Tripwires armed anew without a new
+    policy are a sentinel gone silent after its last word on the arming
+    the operator signed for; what it seals afterwards is set aside, and
+    under custodians the standby steps back from it. `acpctl failover
+    verify` prints the pin.
+  - The kit `scripts/hardware-test/authority-quorum` arms the tripwire
+    before the policy is signed in every mode, and has two modes more in
+    which the primary is not lost and its sentinel is taken down:
+    `restart` — killed, its canary written over while it is down, and
+    started again: it reports, seals nothing, and the custodians fail
+    over on its report — and `rearmed` — stopped, and its tripwire armed
+    again with no policy: what it seals from then on the custodians
+    refuse, the standby steps back, and the generation before comes
+    back.
+
+  A sentinel of this build writes heartbeats and compromise reports that
+  an authority of an earlier release does not read: upgrade the
+  authority and the custodians before the primary. An outbox of an
+  earlier release holds no arming record, and the sentinel of this build
+  does not start in it: stop the sentinel, install this build, `acpctl
+  sentinel rearm`, name the digest in the next policy, start. A policy without the
+  pin is the v1, v2 or v3 it was, to the byte. An authority of an
+  earlier release refuses a v4 policy. Not closed here, and said in the
+  ADR: an authority that is started when the outbox holds only a word
+  that does not count has seen no heartbeat, and waits for a first one.
+- **A custodian that releases nothing, and has no word on the generation,
+  says in its log what it waits for.** What it could not find out — the
+  standby not reached, a record or the sentinel's word the standby named
+  not had, the maker of a chip not answering — it put on its audit record
+  (`KEY_RELEASE_DENIED`) and came again, up to every thirty seconds, and
+  its log said nothing meanwhile: whoever ran it saw a decision, and then
+  silence. Each such attempt is now a line of its log, with the reason:
+  `no share released, and no word on the generation: this custodian comes
+  again`. Found by the first run of the built programs with the path to
+  the standby closed for the sentinel's words.
+- **A custodian whose copy of the outbox is behind the sentinel's last
+  word takes that word as the standby names it, under the standby's
+  chip** (ADR 0042, decision 6; step 9d). A custodian vouches for
+  nothing sealed after the sentinel's last word. It asked the standby
+  for a later word by a way no chip vouches for, and took no answer for
+  no word: two custodians whose copies were behind, with their reading
+  of the word at the standby cut for a moment — or by whoever stood
+  between them — refused the newest generation, and the standby stepped
+  back to an older one. Now the standby's answer to a handshake names,
+  under its chip's quote, the words of the sentinel's that its copy
+  holds (`RecipientChallengeV3` commits to them; `GET
+  /v1/genome/outbox?name=FILE&sha256=DIGEST` gives the file named), and
+  the custodian takes the word named and no other. A word it could not
+  read — or whose report the chip's maker did not answer for — is no
+  finding: nothing is refused, and it comes again. A word that does not
+  pass the custodian's own checks does not count, as before. The answer
+  to a handshake of an earlier build of this release line carries no
+  words, and a custodian of this build does not take it: custodians and
+  the standby move together. What is left is said in the ADR: a word
+  kept from the standby as well is one nobody can go by.
+- **A custodian's report counts what the restored state does not hold
+  from the sentinel's last word as that custodian knew it.** Its
+  `timing.rpo_seconds` was counted from the word its own trigger fired
+  on. A custodian whose copy of the outbox was behind, and that went by
+  the later word the standby named (decision 6), restored a generation
+  sealed after its own word, and reported a negative number: −297 s in
+  the first run of that case on real machines. It is counted from the
+  word the custodian vouched by.
+- **A custodian that released nothing of the generation restored follows
+  the others** (ADR 0042, decision 11; step 9e). A custodian went on
+  with the standby's chain only from a restore it had confirmed, and
+  only one that released a share confirms. One whose share did not
+  open, or that refused the generation the others released, stayed
+  with a primary that was gone: its decision ran out, it decided
+  again, and the chain that went on had two custodians of three. Now
+  it looks, in its copy of the standby's outbox, for the record that
+  continues the chain — under the standby sentinel's key and chip, on
+  a generation of the primary's chain whose record it holds itself —
+  with the words of as many custodians as the threshold beside its
+  shares: each under this policy, under its custodian's signing key
+  and chip, addressed to the standby's sentinel, which a custodian
+  does only after a restore it confirmed. Then it records the chain
+  once, with whose words it went by (`CHAIN_CONTINUED` with
+  `followed_by`), closes a decision of its own that was open, and
+  reports `"status": "followed"`; it decides nothing more under
+  that policy, answers the standby's sentinel for its word, and holds
+  a share from the next generation sealed. It follows also while it
+  still sees the primary. What is left is said in the ADR: its share
+  of the standby's first generation was dealt before its word, and a
+  standby that is the attacker's altogether names the parent.
+- **A run of the kit where a custodian follows the others**
+  (`scripts/hardware-test/authority-quorum`, mode `follows`; ADR 0042,
+  decision 11, step 9e). The primary is lost alone, and all three
+  custodians are left; the share of one of them, of the newest
+  generation, was spoiled in its copy of the outbox. It decides, finds
+  that its share does not open, says so on its record and to the standby,
+  and releases nothing. The two others give the key, and the standby
+  goes on. The third follows them — by the record with which the
+  standby's sentinel continues the chain and their two words beside its
+  shares — closes its own decision on its record, and records the chain
+  once. Its share of that generation went to a key it had destroyed; it
+  says so in its word, the standby's sentinel seals the same state anew,
+  and all three hold their shares of that: the set is whole again with
+  no person and no new machine, and `check.sh` holds the time that took,
+  by the record, to the hour of NIST SP 800-152 (PF 10.1). The dry run
+  passes in both layouts; the record was spoiled in sixty ways, and each
+  is caught.
+- **The kit loses its custodian before the primary does its part**
+  (`scripts/hardware-test/authority-quorum`). The custodian that is lost
+  with the primary was told so at the moment the primary was, and went
+  when its machine's power did, a few seconds later. In the run where
+  the primary's sentinel is killed and started again, the sentinel's
+  report is out within those seconds, and a custodian acts on a report
+  at once. On real servers on 20 November the custodian that was to be
+  lost was still running when the report came: it decided and released
+  its share, as a custodian should, and the record held three releases
+  where the run is of two (51 checks held, 3 did not). The product was
+  right; the run did not order its own events. Now that custodian's
+  `sagvd failover` is killed first and its record leaves, the primary
+  waits for that record before its own part, in every run, and two new
+  checks hold the order to the primary's own record. Where the
+  primary's power goes, thirty seconds of silence stood between the
+  loss and any decision, and what those runs show is unchanged.
+- **The kit's run of the sentinel armed again kills the custodians and
+  starts them again** (`scripts/hardware-test/authority-quorum`, mode
+  `rearmed`; ADR 0042, step 9g). While the sentinel speaks on, on the
+  arming no policy names, the two custodians that are left each get
+  SIGKILL — once the heartbeat in their copy of the outbox is one on that
+  arming, and before they have seen a trigger — and are started again.
+  Each goes on from the sentinel's `stopped`, which it kept beside its
+  audit log, gives the policy's grace again from its own start, and
+  decides; the rest of the run is as it was. `check.sh` holds the record
+  to it: what the custodian had kept when it was killed, what its log says
+  it took up, that it never waited for a first heartbeat, that its
+  trigger stands on a heartbeat it kept, and that the trigger came no
+  sooner than the grace after its start. In every mode a custodian's
+  record now holds what it kept (`last-word/`), and `check.sh` holds it
+  to the heartbeat its trigger stands on; in `word` the two custodians
+  that come back are held to the heartbeat they kept when they went away.
+  With the line that keeps the heartbeat taken out of `sagvd failover`,
+  the mode's dry run ends in a timeout: the custodians started again wait
+  for a first heartbeat.
+- **A release authority started again goes on from the sentinel's last
+  word that it counted** (ADR 0012; ADR 0042, decision 5, step 9g; closes
+  the limit "The watch's memory" of ADR 0043). An authority — the one
+  release authority, or a custodian — decides by silence, counted from the
+  last heartbeat it counted, and held that heartbeat in memory alone.
+  Started again while its copy of the outbox held something that does not
+  count — a word on an arming no policy names, a word of another chip, a
+  file spoiled by whoever can write to the copy — it waited for a first
+  heartbeat without a term: two custodians of three started again at such
+  a moment, and no failover came. And an older heartbeat of the
+  sentinel's, put back into the copy, was that first heartbeat: the
+  generation it named was the newest those custodians vouched for.
+  `sagvd failover` now writes each heartbeat it counts, as the sentinel
+  signed it, beside its audit log
+  (`<crosscloud.audit_log_path>.last-word/<the sentinel's key ID>/heartbeat.json`),
+  for the primary's sentinel and, after a failover, the standby's. Started
+  again, it holds the heartbeat kept to the policy as it holds any — the
+  sentinel's key, the arming, the chip — counts the silence and the grace
+  of a `stopped` from its start, and counts nothing with a lower sequence
+  number. One that does not count under the policy is not taken, and the
+  log and the report say why. The report's `trigger.kept` says that the
+  trigger stands on a heartbeat taken up from the record;
+  `detect_seconds` is then counted from the heartbeat's own time. A
+  heartbeat that cannot be written is counted all the same, and said in
+  the log; a record that cannot be read is an error at the start. Three
+  tests on the release binaries, each failing before the change; every
+  rule of the code has a break that a test catches. No model is touched:
+  the watch and its clock are outside the symbolic model.
+- **The operator removes a custodian that answers, modelled before it is
+  built** (ADR 0042, decision 8; step 11): seven more models and
+  forty-nine verdicts (`formal/README.md`, part eight, the `remove-`
+  family; the recorded run is now of 119 models and 782 verdicts, the 112
+  before it with the same verdicts). A custodian an attacker holds whole
+  answers as it always did, so silence never takes it out of the set; the
+  operator's signature does. A removal, in the operator's stop list,
+  names a policy, a place and the signing key of the machine there, and
+  nothing else; a custodian holds that machine lost only on a removal
+  under the operator's key, of its own policy, of the machine its set has
+  in that place, and the replacement goes on from there as after a
+  silence. With custodian one the attacker's whole, and custodian three
+  too, a custodian deals only on the operator's removal; a removal of the
+  same machine under the policy before, or of another machine of its
+  place, removes nothing. Take a removal under whatever key comes with
+  it, whatever policy it names, or whatever machine it names in that
+  place, and the attacker removes whom it likes, the removal under the
+  policy before takes the machine out of the next, and the removal of the
+  machine replaced takes out the one that came in. The front of
+  `formal/README.md` counts the recorded run again: it had been left at
+  the run before the models of the next policy.
+- **The operator's stop list removes custodians** (ADR 0042, decision 8;
+  ADR 0010; step 11; `internal/vault/revocation`). A list may remove
+  custodians from the set of a failover policy: each removal names the
+  policy — its serial and digest —, a place in its set and the signing
+  key ID of the machine there, and nothing else. A list that removes
+  custodians is of schema `vault-genome/revocation/v2`; one that removes
+  none is of `vault-genome/revocation/v1`, byte for byte as before, and
+  each of the lists the kits recorded is read and written back to the
+  bytes it has. A reader refuses removals in a list of version 1, a list
+  of version 2 that removes nobody, a removal with no policy serial, a
+  policy digest that is not 64 lowercase hex digits, a place outside 1 to
+  255, a signing key ID empty or longer than 128 bytes, one machine of a
+  policy removed twice, more removals than a set has places, and
+  removals out of their one order, which the operator's signing gives
+  them. A list's digest is of the list as signed, its signature with it.
+  Tests: a list of version 1 against a vector taken from the code before
+  the change, the fifteen lists the kits recorded, each refusal by name;
+  24 breaks, each caught by a test.
+- **A custodian holds lost a custodian that the operator's stop list
+  removes** (ADR 0042, decision 8; step 11;
+  `internal/vault/redeal/hearing`). A custodian an attacker holds whole
+  answers as it always did, and its silence never comes. A custodian that
+  reads the operator's removal of a member of its set — under its own
+  policy, the machine in that place by its signing key ID — records that
+  it holds that machine lost on it (`CUSTODIAN_LOST`, ground `operator`,
+  the list named by serial and digest and none of the fields of silence;
+  a holding on silence is recorded as before), and the decision goes on
+  as after a silence. Such a holding is not ended by an answer, and it
+  outlives a restart: it is read back from the log, and goes on with the
+  list read at the next round. It ends when a newer list no longer
+  removes the machine (`CUSTODIAN_HEARD`, ground `withdrawn`, naming that
+  list) or when a re-dealing replaced the machine. A list older than the
+  one a custodian went by, or another list of that serial, is not taken,
+  after a restart too, nor is a list that cannot be read: what is held
+  stays as it is, and the log says why once. A custodian the operator
+  removed is not asked in a decision about another, and nothing it says
+  counts in one. A custodian held lost on its silence when the removal
+  comes is held so until it answers, and on the removal from that round;
+  a removal and a silence at one round make one holding. The description
+  of `CUSTODIAN_HEARD` names every ground of an end. Tests: twelve cases,
+  by name, and the package under the race detector and `fips140=only`;
+  24 breaks, each caught by a test.
+- **The hosts replace a custodian the operator removes, while it
+  answers** (ADR 0042, decision 8; step 11; `cmd/sagvd`). A custodian's
+  host hands its hearing the operator's stop list, read and verified
+  under the pinned operator key at every round, as the list's serial,
+  digest and removals; a list it cannot read is an error, on which the
+  hearing keeps what it holds. In the drill, four hosts — three
+  custodians and a machine of the reserve — and the primary's sentinel:
+  custodian 3 goes on answering, the operator's next list removes it,
+  and custodians 1 and 2 hold it lost on the removal and never on its
+  silence, decide that it is lost, and replace it by the machine of the
+  reserve, generation 0 held by the set the replacement left. ADR 0042
+  says it in decision 8 (*Removed by the operator*), and asks it of the
+  review. Tests: the host's reading of the list, and the drill; 6
+  breaks, each caught by a test.
+- **The operator signs the removal of a custodian** (ADR 0042, decision
+  8; step 11; `cmd/acpctl`, `docs/operator/07_failover.md`). `acpctl stop
+  issue --policy <failover policy> --policy-pubkey --policy-kid
+  --remove-custodian <place>:<signing key ID>` puts in the stop list the
+  removal of a custodian of the policy, which it reads verified under the
+  operator key given: named by the policy's serial and digest, a place of
+  its set, and the machine there — a custodian the policy names in that
+  place, or a machine of its reserve, which a replacement may have
+  brought into any place. A place outside the set, a custodian named in
+  another place, a machine the policy does not name, a policy that does
+  not verify, and the flags of a removal given apart are refused, and no
+  list is written. `acpctl stop verify` prints every removal and the
+  list's digest, by which a custodian's record names it. The operator's
+  guide says how to remove a custodian that answers, and that a list is
+  the whole of what the operator stops, revokes and removes: a newer list
+  that leaves a removal out withdraws it. Tests: the removal of a
+  custodian and of a machine of the reserve, each refusal by name; 10
+  breaks, each caught by a test.
+- **The console's stop keeps what the list in force revokes and
+  removes** (ADR 0010; ADR 0042, decision 8; `cmd/vgconsole`,
+  `cmd/sagvd`, `internal/console`). Setting or lifting the stop, the
+  holder's application signed a list of the stop and the reason alone:
+  the destinations the list in force revoked were dropped, and so would
+  be its removals of custodians — and a removal a list leaves out is
+  withdrawn. The server now gives the list in force byte for byte with
+  its state (`StopState.List`); the application holds it to the holder's
+  own key and to the serial the server names, and carries what it revokes
+  and removes into the next list. A server that has a list in force and
+  does not give it, or gives one the holder did not sign, gets nothing
+  signed. Before the first list there is nothing to carry, as before.
+  The console's drill checks that a viewer's own computer signs nothing,
+  and sends a list in a viewer's hands to the server itself, which
+  refuses it for the viewer's role. Tests: the next list, case by case;
+  the server's state; the page against the daemon; 7 breaks, each caught
+  by a test.
+- **A re-dealing under the operator's next policy, modelled before it is
+  built** (ADR 0042, decisions 4 and 8; step 11): three more models and
+  nine verdicts (`formal/README.md`, part eight; the recorded run is now
+  of 112 models and 733 verdicts, the 109 before it with the same
+  verdicts). After a failover the operator signs the next policy, and
+  what a re-dealing made under the policy before — the shares of each
+  generation it dealt anew — is what a failover under the next must be
+  able to release. A custodian holds such a sharing to the policy in
+  force by its certificate: the acceptance of every member of the set the
+  re-dealing left, each held to the machine the policy in force names in
+  that place, its signing key and its chip, and not to the serial it was
+  given under. With that set named by the next policy, the sharing is
+  taken; with another machine in a place, nothing the first machine
+  accepted is; take an acceptance under the key it names itself, and a
+  machine of the same image, or the one replaced, makes a sharing look
+  the set's.
+- **What a re-dealing made outlives its policy for the operator's next**
+  (ADR 0042, decisions 4 and 8; step 11; `internal/vault/redeal/replace`,
+  `internal/vault/failover`, `cmd/sagvd`). Under the operator's next
+  policy a custodian's keeper read no record of a re-dealing made under
+  the policy before, so a failover under it could neither hold a
+  generation dealt to the set that re-dealing left nor release the shares
+  it made. The next policy now inherits a re-dealing that stood under
+  the one before when the set it left is the next policy's custodians,
+  each in its place, and the re-dealing stands to the next policy's
+  machines — each acceptance and record held to the signing key and the
+  chip the next policy names there (`replace.Named.Inherited`). A
+  custodian's host finds what it inherits when it starts
+  (`failover.InheritedRedealings`), and its keeper takes those records as
+  of its policy's own set: the set they left is that set, and their
+  shares are its shares. Under a policy that names no reserve the host
+  opens where it keeps the re-dealings all the same, when it is set, and
+  takes part in no re-dealing. A next policy that names another machine
+  in a place, another key, or another measurement inherits nothing. Of a
+  lineage of more than one step under the policy before, the step whose
+  set the next policy names is inherited; a generation whose record names
+  a set before it is not released under the next policy. Tests: what the
+  next policy inherits, case by case (`internal/vault/redeal/replace`);
+  a keeper under the next policy after a replacement holds the set it
+  left and gives the shares it made, and not without it, and not under
+  another machine or measurement (`internal/vault/failover`); in a
+  failover under the next policy after a replacement, two of the set the
+  replacement left release their shares of the generation the sentinel
+  dealt to it, and the standby under the next policy assembles the key
+  and restores it, where a custodian given nothing it inherits holds no
+  record that names the replacement (`internal/vault/failover`); in the
+  drill of the hosts' second replacement, each machine of the set in
+  force, its host made under the next policy on what it keeps, inherits
+  the second replacement and not the first, and takes part in no
+  re-dealing (`cmd/sagvd`). 17 breaks, each caught by a test.
+- **The standby bounds a handshake's body in time, and how many long ones
+  it reads at once** (ADR 0042, decision 9; step 11;
+  `internal/bootstrap/crosscloud`, `cmd/acp-bootstrap`). A handshake's
+  body may carry a lineage of up to 16 MiB, and the standby's server
+  bounded neither how long a body took to arrive nor how many it read at
+  once: a machine the policy names, lost and maybe in other hands, could
+  hold its memory with bodies that came slowly or many at once. Now a
+  handshake's body is read within the time the server gives its answer
+  (`http.write_timeout_seconds`, 30 s by default), and no more than two of
+  more than 4 MiB at once; a third is answered `503` with `Retry-After`,
+  as one to come again, before more of it is read, and the custodian comes
+  again by itself. A handshake answered after its body's time is out keeps
+  its request's context, and its connection serves the next request.
+  Tests on the handler and on `acp-bootstrap` with a body that never comes,
+  with the places taken, and with an answer slower than the body's time.
+  8 breaks, each caught by a test.
+- **A custodian carries the lineage of its set in its handshake with the
+  standby** (ADR 0042, decision 9; step 11; `internal/bootstrap/crosscloud`,
+  `internal/vault/kms`, `internal/vault/failover`, `cmd/sagvd`,
+  `cmd/acp-bootstrap`). After the primary is lost the copying of its outbox
+  stops, and the standby's copy could hold the record of a generation dealt
+  to the set a replacement left while it did not hold that set's lineage:
+  the standby heard the set before, refused the machine that came in, and
+  the key of that generation could not be assembled. A custodian whose set
+  a re-dealing made now carries its lineage in each handshake, under its
+  signature (`custody_lineage`), as an endpoint in TLS conveys its
+  certificate chain to the peer (RFC 9846, Section 4.5.1). A handshake
+  request that carries a lineage is of schema 3; one that carries none —
+  a single authority's, a custodian's of the policy's own set — is written
+  as schema 2, to the byte, so a standby that has not moved reads it as it
+  did. The standby reads the lineage once the signature verifies — the
+  signer a machine the policy names —, holds it to the policy as it holds
+  its copy's, keeps it in its copy before it hears the set it shows
+  (`custody-lineage-<serial>.json`, so that a restart hears the set still)
+  and hears the machine that came in in that same handshake; one that shows
+  the set heard has nothing to take, and one that does not hold is logged
+  and named in `lineage_refused`. A standby that follows no set in force
+  refuses a handshake that carries a lineage; `acp-bootstrap` gives it a
+  way to keep one with the way to read one. What the standby knows of a
+  lineage — the lineage it holds, the last bytes each machine carried that
+  had nothing to take, the last its copy kept that held and did not carry
+  it further — it does not hold to the policy again, and no handshake,
+  token or question waits for a following under way because of it: a
+  machine the policy names, which may be lost and in other hands, can
+  neither have the standby verify the same lineage over and over nor hold
+  the custodians up while it has another verified. Other bytes of the
+  lineage held, kept in the copy — the sentinel's over a custodian's —,
+  are no fault. The handshake body is read up
+  to what a lineage of the bound takes (16 MiB, the bound of a lineage
+  everywhere). Under a policy that names a reserve `sagvd failover` gives
+  its executor the lineage its machine gives; a host whose policy names
+  none gives none, and its custodian says nothing of it. The runbook says
+  to copy the outbox without deleting at the destination and without
+  putting an older file over a newer one. Tests: a failover after a
+  replacement with the standby's copy short of the lineage — the key is
+  assembled by the machine that came in and custodian two, and the copy
+  keeps the lineage again; in the drill of the hosts' second replacement,
+  once the primary is lost each of the three machines of the set in force
+  comes to the standby with a request of schema 3 that carries, under its
+  own key, the lineage of both replacements; a request without a lineage
+  signs the bytes it signed before; while a following holds a lineage to
+  the policy, a custodian that carries what the standby knows releases
+  its share without waiting, and bytes known are held once. 38 breaks,
+  each caught by a test.
+- **A machine gives the part of its lineage it can show** (ADR 0042,
+  decision 9; step 11; `internal/vault/failover`). A machine put each
+  re-dealing that stands for it in the lineage it gives as soon as the
+  re-dealing stood on its own record; whoever is given a lineage takes a
+  step only with the records of as many members of the new set as the
+  threshold, and takes none of the lineage for a step short of them. So
+  while a second replacement stood for a machine on its own record
+  alone, its lineage was refused, the first replacement's step with it:
+  a sentinel that asked it then was refused the set the first left — and
+  the standby, which reads the lineage the sentinel keeps, with it —,
+  and a sentinel asks a custodian again only for another word. Now a
+  machine gives its lineage up to the last step it can show, the step
+  `Replacements.Shows` names for its word. Tests: while the second
+  replacement stands for a machine on its own record alone, the machine
+  gives the lineage of the first, which shows the set the first left, and
+  `Shows` names the first; once the second stands for all, each gives
+  both, and `Shows` names the second; the first machine for which a first
+  replacement stands gives a lineage that shows the policy's set. Three
+  breaks are caught.
+- **Every point of failure of a machine of three, in a replacement** (ADR
+  0042, decision 8; step 11; `internal/vault/failover`). A test carries
+  out the first replacement of a set of three, from the policy's own set,
+  and the second, from the set the first left — whose machine that comes
+  in asks how that set came to be —, each by the machines' own rounds,
+  one machine at a time. At every point of it, before the first round and
+  after each until the last, one of the three fails: it is started again
+  from what it keeps, or it is cut off, reaching nobody and reached by
+  nobody, for two rounds of each of the others, and comes back. Whatever
+  the replacement, the machine, the point and the failure — 174 cases —,
+  the replacement comes to stand for all three as it does with no
+  failure: one new sharing, any two of its shares give the key and the
+  lost machine's share goes with none, each machine keeps the shares of
+  this re-dealing alone, the custodians that stay destroy the key of their
+  old share's envelope, the lineage each gives holds to the policy, and no
+  log records a fault. Under the race detector the point halfway is run,
+  for each machine and each failure. Two breaks are caught; one of them —
+  a keeper started again that reads only what is logged after its start —
+  by this test and by no other test of the replacement.
+- **The hosts replace a second lost custodian by themselves** (ADR 0042,
+  decision 8; step 11; `cmd/sagvd`). A drill of five `sagvd failover`
+  hosts and the primary's sentinel: custodian 3 is lost and replaced by
+  the first machine of the reserve, and the sentinel deals generation 1
+  to that set; then custodian 1 is lost, custodian 2 and the machine that
+  came in decide that it is, and the second machine of the reserve comes
+  into place 1, shown first how its set came to be. Generations 0 and 1
+  are in force in the sharings the second replacement made, each machine
+  gives the lineage of the two replacements, and generation 2 goes to the
+  set the second left and stays by the sentinel's sharing. On the logs
+  each holding of a custodian lost ends as replaced, and nobody else is
+  held lost. The drills hold a custodian lost after 20 s, much longer
+  than a replacement takes to stand for every member, as the protocol
+  takes `lost_seconds` to be; the runbook says so to the operator. Two
+  rules that only a second loss reaches have each a break the drill
+  catches.
+- **A custodian's watch returns once the tending beside it is over**
+  (step 11; `cmd/sagvd`). The tending of a custodian's shares — its
+  keeper's passes and, since the replacements, its rounds, its decisions
+  and its dealings — goes on beside its watch, in a goroutine of its own.
+  The watch stopped it and returned without waiting, the command then let
+  go of its keys, and a pass or a round under way could still sign with
+  them: the race detector found a decision's question signed while the
+  command zeroed the signing key. Now the watch returns once the pass and
+  the rounds under way are over, as the tending after a failover already
+  did. Test: the rounds wait on the stop list until they are let go, and
+  the watch, stopped meanwhile, does not return before. Two breaks, each
+  caught; the test the race detector failed on passes four times under
+  it.
+- **A custodian hears the set in force for it** (ADR 0042, decision 8;
+  step 11; `cmd/sagvd`, `internal/vault/failover`). After a replacement
+  the custodians still heard the custodians the policy names, and the
+  machine that came in heard nobody: the replaced machine was asked for
+  ever, the new one never, and a second loss could not be decided. Now a
+  custodian's host hears the set in force for it — the last of its
+  keeper's lineage —, every member verified as the policy names it; when
+  a replacement has changed the set, the hearing of the set before is
+  stopped and one of the new set goes on from it: the machine that came
+  in is asked and answered, the one it replaced is not, and that one's
+  holding ends as replaced. A machine of the reserve hears the set once
+  the replacement stands for it. `Policy.Hearing` takes the set. Tests:
+  in the drill of four hosts, the machine that came in and the two that
+  stay ask each other whether they are there, and on their logs the two
+  that stay held custodian 3 lost and ended that as replaced, and nobody
+  else was held lost. Six rules of the code have each a break that the
+  drill catches.
+- **A custodian's hearing of a new set goes on from the hearing before
+  it** (ADR 0042, decision 8; step 11; `internal/vault/redeal/hearing`).
+  A hearing is of one set, and stays so; a custodian whose set a
+  re-dealing changed is to hear the new one. Now a hearing can be made of
+  the new set from the one before it in the same run (`Config.Before`):
+  of each member that stays, in its place and by its signing key ID, what
+  the hearing before knew goes on — when it last answered, the count of
+  its silence, its holding of it lost —; the holding of a machine that is
+  no member any more ends on the log as `replaced`; what the hearing
+  before owed the log is owed here, and the log is not read again. A
+  hearing under another policy, or another custodian's, is not gone on
+  from. Test: of four, 1 and 3 held lost and 4 silent for less; 1 answers
+  while the log is not free; the set changes, 3 replaced, and the new
+  hearing records the end it was owed and 3's as replaced, and holds 4
+  lost at the round the hearing before would have, its silence counted
+  from then. Eight rules of the code have each a break that the test
+  catches.
+- **The machines of a re-dealing wait for each other no longer than the
+  policy's time for an answer** (ADR 0042, decision 8; step 11;
+  `internal/vault/failover`). A round asked the other members one after
+  another and waited for each as long as the carrier let it, and the
+  host's carrier set no bound: a member that took a question and never
+  answered could hold the round — and the host's tending with it, which
+  takes the rounds after each pass — for good. Now a round asks every
+  member at once and waits for each, for all it asks of it together, no
+  longer than a custodian's hearing waits for an answer: a sixth of the
+  policy's `lost_seconds` (`hearing.AnswerWait`, `Custody.AnswerWait`); a
+  machine asked into a set it was not shown waits for its lineage as
+  long. What did not come comes with the next round. Tests: two members
+  that do not answer cost a round that time once; one that does not
+  answer keeps nothing of the other back; one that answers each thing
+  late costs no more; the lineage asked of a member that does not answer.
+  Five rules of the code have each a break that a test catches.
+- **The hosts replace a lost custodian by themselves, a machine of the
+  reserve among them** (ADR 0042, decision 8; step 11; `cmd/sagvd`).
+  `sagvd failover` refused a machine the policy names in its reserve. Now
+  it arms it as one: until a replacement asks it in it holds nothing, has
+  no word, hears no custodian and watches no primary, and answers the
+  custodians that deal at the endpoint the policy gives it; asked in, it
+  keeps shares in the place the replacement gives it — read again from
+  where it keeps the replacement when it is started again — and takes its
+  rounds; once the replacement stands for it, it is a custodian of the
+  set. Stopped before that, it ends as a stopped custodian does. The
+  runbook (`docs/operator/07_failover.md`) says that the custodians
+  replace a lost one themselves, and how a machine of the reserve is
+  configured and run. Tests: four hosts and the primary's sentinel over
+  HTTP — custodian three stops, the two that stay decide it is lost, each
+  only until it has opened its replacement, the machine of the reserve
+  comes into place three, generation 0 is held by all three in the new
+  sharing, the sentinel comes to deal to the set the replacement left, and
+  generation 1 is held by all three by the sentinel's sharing and stays
+  so; and a machine of the reserve before it comes in, asked in, stopped
+  and started again. Twelve rules have each a break that a test catches;
+  a failover after a replacement, in which the machine that came in
+  releases in its place, waits for the built programs (step 12).
+- **A custodian's word names only a re-dealing it can show** (ADR 0042,
+  decision 9; step 11; `internal/vault/failover`). A custodian's word
+  named the re-dealing its set came by as soon as the re-dealing stood for
+  it on its own log; but whoever asks how its set came to be takes a step
+  of the lineage only with the records of as many members as the
+  threshold, and the sentinel asks a custodian once for each word. Two
+  custodians for which the replacement stood at one moment, each with its
+  own record alone, could each be asked once and refused, and nothing
+  after a replacement changes their words: in a drill of four hosts the
+  sentinel still dealt to the set as it was a minute after the replacement
+  stood. Now the word names the last re-dealing that stands for the
+  custodian whose step it can show (`Replacements.Shows`), and changes
+  when it can show more; what a newcomer was shown of the sets before it
+  is none of its own. A keeper of re-dealings starts only with that given.
+  Tests: the first machine for which a replacement stands names the
+  policy's set, and its lineage shows that set, until it keeps another's
+  record; the newcomer shown its set names nothing; a keeper told it can
+  show what stands for none names none. Four rules of the code have each a
+  break that a test catches.
+- **A re-dealing deals nothing of a generation the sentinel dealt to the
+  set it deals to** (ADR 0042, decision 8; step 11;
+  `internal/vault/redeal/replace`, `internal/vault/failover`). The rounds
+  of a re-dealing go on after it stands, and they dealt anew a generation
+  the sentinel had dealt to the set the re-dealing left — which every
+  member held by the sentinel's sharing already —, put another sharing in
+  its place and destroyed the one the record names. Now the sentinel's
+  record decides (`in_force`): a dealer leaves such a generation out and
+  asks no key for it, and a member dealt it finds the dealer wrong, by the
+  dealing and the record alone. Tests: two generations the sentinel deals
+  to the set a replacement left, each taken first by another machine while
+  the rounds go on, with nothing re-dealt, destroyed or held against
+  anyone (it failed before the change); the dealer's and the member's
+  acts. Four rules of the code have each a break that a test catches.
+- **A custodian takes its rounds in the re-dealings of its set by itself**
+  (ADR 0042, decision 8; step 11; `cmd/sagvd`). After each pass of its
+  keeper — never beside one — and while the operator's stop does not
+  stand (a stop list that cannot be read stops them too), the custodian
+  opens the replacement of a custodian it holds lost once as many
+  custodians as the threshold have decided with it that it is
+  (`hearing.Decide`): by the next machine of the reserve, of the machine
+  in that place of the set in force. It takes its rounds in each
+  re-dealing it takes part in: one it opened, or, as the machine that
+  comes in, one it was asked into; asked a key in a replacement it did not
+  decide on, it answers and deals nothing. A round's records go on the
+  log when nothing else has it, and the keeper is told what a round put
+  in force. Tests: a custodian that holds custodian three lost with
+  custodian one opens its replacement and asks custodian one and the
+  machine of the reserve for a key; alone, under the stop, or asked into
+  a replacement it did not decide on, it asks nobody. Seven rules of the
+  code have each a break that a test catches.
+- **What a machine takes its rounds in, and what it opens** (ADR 0042,
+  decision 8; step 11; `internal/vault/failover`). `Replacements.Next`
+  is the replacement of the machine held lost in a place of the set in
+  force by the next machine of the reserve — every custodian that stays
+  comes to the same one; none when that machine was replaced already —;
+  `Opened` says whether this machine has opened a re-dealing
+  (its opening is kept; asking keeps nothing); `Taking` are the
+  re-dealings it takes its rounds in: of this policy, the newest of each
+  line, none behind a re-dealing that stands for it. Tests: through two
+  replacements, a rival re-dealing of the policy's set, a machine not
+  shown its set, and the next policy. Nine rules of the code have each a
+  break that a test catches.
+- **A custodian under a policy that names a reserve takes part in the
+  re-dealings of its set** (ADR 0042, decision 8; step 11; `cmd/sagvd`).
+  Its host answered nothing of a re-dealing. Now it keeps them in
+  `crosscloud.custody.redealings_dir` (required under such a policy;
+  sealed to the TEE, and off snapshots and backups as `keys_dir`),
+  verifies every machine the policy names, and answers at its listener
+  the other machines — a question for a key, what its parcel holds and a
+  statement of it — and the sentinel, how its set came to be. Its rounds
+  are the next commit. Tests: it answers custodian one's question for a
+  key with its offer and keeps the re-dealing, gives the lineage of the
+  policy's own set, and without the directory does not start. Eight rules
+  of the code have each a break that a test catches.
+- **The machines of a re-dealing carry their statements over HTTP**
+  (ADR 0042, decision 8; step 11; `internal/vault/failover`). They gave
+  each other what they have from hand to hand, in tests. Now
+  `HTTPCarrier` carries a question for a key (`OfferPath`), what a parcel
+  holds and a statement of it (`ContentsPath`, `StatementPath`) and the
+  lineage of a set (`sentinel.LineagePath`) to the endpoint the
+  operator's policy gives for each machine, and reads no answer past what
+  the protocol lets it take; a machine answers there
+  (`Replacements.ServeOffer`, `ServeContents`, `ServeStatement`,
+  `ServeLineage`), each only to its own method, with a question it does
+  not take 403, one of a re-dealing it takes no part in 404, and one of a
+  set it does not know yet 409. Tests: a lost custodian replaced by the
+  machines' rounds over HTTP, each at its own server; what each handler
+  refuses; what the carrier does not read. Eighteen rules of the code
+  have each a break that a test catches.
+- **A round fetches a member's parcel by its contents** (ADR 0042,
+  decision 8; step 11; `internal/vault/failover`). A machine's round in a
+  re-dealing fetched each other member's whole parcel, every round
+  (`Carrier.Parcel`). Now it fetches the contents of the parcel, read as
+  the protocol bounds them, and then only the statements it does not
+  keep, each by its digest and held to the contents (`Carrier.Contents`,
+  `Carrier.Statement`; `Replacements.Contents`, `Replacements.Statement`,
+  `ErrNoStatement`); a carrier reads no more than the length it is given.
+  What did not come or did not hold is said, and comes again with the
+  next round. Tests: the rig's carrier from hand to hand holds what it
+  carries to the protocol's bounds, so every replacement test carries
+  lawful parcels within them; a round once a replacement stands fetches
+  the contents and no statement; what is given for contents and is none,
+  or for a statement and is another, is said. Twelve rules of the code
+  have each a break that a test catches.
+- **The contents of a parcel, by which it is fetched** (ADR 0042,
+  decision 8; step 11; `internal/vault/redeal/replace`). A machine's
+  parcel of a re-dealing — its dealings, acceptances, records that
+  something is in force, and accusations, each with the dealing it
+  accuses — had no bound on what it weighs, and a carrier over a network
+  could only cut off a lawful parcel or read whatever another machine
+  sends. Now a parcel has contents (`Contents`): each statement by kind,
+  digest and length. They are read as the protocol bounds them
+  (`ParseContents`): of the re-dealing, each item of a kind a parcel
+  holds, of a length its kind allows, nothing named twice, and no more
+  of a kind than one machine's parcel holds — a dealer opens once and
+  deals each generation once, a member accepts and records each set once,
+  and accuses, of each other member, no more dealings than that member
+  deals —, at most `MaxContentsBytes` of the re-dealing. A member fetches
+  the statements it does not keep (`Member.Missing`), each by its digest
+  and held to its item (`Item.Admit`), and takes them as a parcel
+  (`Contents.Fetch`). Twenty-eight rules of the code have each a break
+  that a test catches.
+- **`sagvd failover` gives a custodian's failover what the custodian
+  holds** (ADR 0042, decision 9; step 11; `cmd/sagvd`). Under a policy
+  that names a reserve the failover's executor is given what the
+  custodian holds between failovers; `sagvd` gave it nothing, and a
+  custodian under such a policy did not start. Now the run builds, each
+  time it opens the audit log, a keeper of the primary's chain of its own
+  — as the host's keeper that tends the shares was last made, on the
+  host's keys — and gives it to the executor, which has it read the
+  run's log on before each thing it asks. The keeper that tends the
+  shares is not touched: a pass of it may still be on its way when the
+  watch ends. Test: a custodian that sees the primary fail while the
+  standby keeps it waiting, under a policy that names a reserve, decides
+  and goes to the standby. Four rules of the code have each a break that
+  a test catches.
+- **A failover after a replacement** (ADR 0042, decision 9; step 11;
+  `internal/vault/failover`). A custodian's failover held every
+  generation to the policy's own set and released the one share the
+  sentinel dealt it: after a replacement the record of a generation names
+  the set the replacement left, and the key of the envelope of a
+  generation dealt anew is destroyed — the failover would have found a
+  fault and refused where the custodian holds the generation. Now the
+  executor is given what the custodian holds between failovers, as its
+  keeper knows it (`Config.Held`, required under a policy that names a
+  reserve: `Keeper.ReadOn`, `SetIn`, `Redealt`), and a machine of the
+  reserve its place (`Config.Place`). The record is held to the set it
+  names, as the custodian's log has it when the standby asks — the keeper
+  reads on first: a keeper behind its log would have the custodian say
+  it holds no share of what a re-dealing made it —; every share of the
+  generation the custodian holds checked is released, the sentinel's in
+  its own place and each a re-dealing made, the newest four; an envelope
+  whose key went as a re-dealing's shares came in force is no fault; a
+  set it does not know is no word; and holding no share of the
+  generation is a word the standby counts, which can never keep a
+  generation from being restored and lets the standby step back from one
+  that can no longer be. Tests: a custodian that stayed and the machine
+  that came in fail over after a replacement, and the standby restores
+  from their shares — a generation dealt to the set the replacement left,
+  and one dealt before it and dealt anew, the custodian's keeper last
+  read before the replacement —; each rule of the release; the wiring.
+  Thirty-four rules of the code have each a break that a test catches.
+- **A custodian's release carries a share of each sharing of the key
+  named** (ADR 0042, decisions 6 and 8; step 11; `internal/vault/kms`). The
+  release side took one share of a key from a custodian, and refused a
+  second as "a custodian has one". During a re-dealing a custodian holds a
+  checked share of more than one sharing of a generation, and the standby
+  takes one of each. Now `CoordinationRequest.Share` gives the custodian's
+  shares of the key the destination named — one of each sharing, no more
+  than `MaxSharesOfAKey` (four, as the standby takes) — and the token
+  carries each; at least one, each of the key named, all of one place (a
+  custodian's shares are at its place in each sharing) and of a sharing
+  once, on both ways a release names its shares. A restore is confirmed
+  by the receipt of whichever sharing the key came of: held to the
+  custodian's share of that sharing when it released one, and — when it
+  released none of it — confirmed as not needed while the receipt names
+  no release of its own, refused when it does. Thirteen rules of the code
+  have each a break that a test catches.
+- **The standby hears the set of custodians in force** (ADR 0042, decision
+  9; step 11; `internal/bootstrap/crosscloud`, `acp-bootstrap`,
+  `internal/vault/failover`). After a custodian was replaced the standby
+  took shares, refusals and questions from the custodians the policy names
+  still: the machine that came in was nobody there, and the machine that
+  was replaced — lost, and maybe in other hands — could still refuse a
+  generation and, with one more machine, send the standby back. Now the
+  standby reads the lineage its copy of the outbox keeps beside the
+  sentinel's records (the operator copies the whole outbox), holds it to
+  the policy as the sentinel does (`Policy.HoldLineage`, shared by both),
+  takes it only when it carries the lineage held further, and hears the
+  machines of the set it shows, place by place: what the machine before
+  released or refused in a place whose machine changed is dropped, and a
+  lineage that is not taken changes nothing and is named in the custody
+  view (`lineage_refused`, beside `in_force`). Under a policy that names a
+  reserve, `acp-bootstrap` takes the signatures of the machines of the
+  reserve and is given the registry their TEEs and the custodians' are
+  verified with (`custody.custodian_verifiers`,
+  `custody.insecure_simulated_custodians` for tests); without it, it does
+  not start. Thirty-one rules of the code have each a break that a test
+  catches.
+- **The standby takes from a custodian a share of each sharing of a key**
+  (ADR 0042, decisions 6 and 8; step 11; `internal/bootstrap/crosscloud`,
+  `internal/contracts/key_release_token`). During a re-dealing a custodian
+  holds a share of the old sharing of a generation and of the new, and in
+  a failover then, its share of one sharing may be the one that gives the
+  key with the others' while the other gives nothing. The standby held one
+  share of a key for each custodian — a later release took the place of
+  the earlier whatever its sharing —, and a token of shares could carry
+  one share of a key. Now the standby holds, from each custodian, one
+  share of each sharing of a key, no more than a re-dealing's opening may
+  name (`MaxSharingsPerCustodian`, four, as `statement.MaxHeld`); a later
+  release of a sharing takes the place of the custodian's earlier one of
+  that sharing, and a share of a further sharing is refused; a key is
+  assembled from as many shares of one sharing, each from another
+  custodian, as the threshold, whichever sharing that is, and the
+  custodian's shares of the others are named in the receipt as not taken
+  into the key. A token of shares may carry a share of each sharing of a
+  key, and is no token when it carries one sharing twice. A custodian's
+  refusal of a generation takes the place of every share of it it
+  released. Fourteen rules of the code have each a break that a test
+  catches.
+- **A custodian records a fault only on what it found** (ADR 0042,
+  decision 4; step 11; `internal/vault/failover`). A keeper recorded
+  `CUSTODY_FAULT` on any error of its check of a share: the maker of
+  another custodian's chip that did not answer for the word beside that
+  custodian's share, a shares file of its copy or a key of its own that it
+  could not read — none of which says anything of what it was dealt —,
+  and its word reported it, and a fault on the newest generation has the
+  sentinel seal the state anew. In a failover, a key of its own it could
+  not read had it refuse the generation under its signature and record a
+  fault. Now what a custodian finds against what it was dealt is marked
+  as found — a shares file that is not what the record says, a dealing
+  that is not what the set the record names is, an envelope dealt to a key
+  it destroyed or never had, a share that does not open or does not check
+  — and is a fault, as before; what it could not find out records
+  nothing, is said in its own log, whole, when the reason changes, and is
+  held again at its next pass; in a failover it is no word on the
+  generation, and the custodian comes again. Twelve rules of the code
+  have each a break that a test catches.
+- **A keeper holds a dealing to the set its record names, and a set it
+  does not know yet is no fault** (ADR 0042, decision 9; step 11;
+  `internal/vault/failover`). A keeper held a dealing of the sentinel's
+  to every set it knew of and took one that matched none for a fault: it
+  recorded `CUSTODY_FAULT` and its word said so. But the sentinel can know
+  a set before a member does — it moves to the set a re-dealing left once
+  as many members as the threshold say the re-dealing stands for them —,
+  and a machine that comes in by the second re-dealing of a set sees
+  generations dealt to the set the first left before it is shown how its
+  set came to be. Each recorded a fault that was none, the record stayed
+  on its log, and a fault on the newest generation has the sentinel seal
+  the state anew. Now a keeper holds the dealing to the set the record
+  names (`custody.in_force`) and to no other: the policy's, or the one
+  the named re-dealing left, as its own log or the lineage its machine was
+  shown has it. A dealing that is not what that set is, is a fault; one
+  in which another machine has this machine's place is nobody's; one to a
+  set the machine does not know yet records nothing, is said once for that
+  re-dealing, and is held to the set once the machine knows it. So for the
+  machine that was replaced, should it still run. Ten rules of the
+  code have each a break that a test catches.
+- **The sentinel deals to the set of custodians in force** (ADR 0042,
+  decision 9; step 11; `internal/genome/sentinel`,
+  `internal/vault/failover`, `acpctl`). After a custodian was replaced
+  the sentinel dealt every generation to the set the operator's policy
+  names still: the share of the lost custodian's place went to that
+  custodian, and the machine that came in got none. Now a word that names
+  a re-dealing the sentinel does not know has it ask that custodian how
+  its set came to be (`GET <endpoint>/v1/custody/lineage`). It holds the
+  lineage it is given to the policy as anybody does
+  (`Policy.SentinelCustody` gives it the way, `CustodyConfig.SetOf`),
+  takes it only when it carries the lineage it deals by further, keeps it
+  in its outbox before anything else
+  (`custody-lineage-<policy serial>.json`), and from then on asks the
+  machines of the set it shows for their words and deals to them. A
+  machine that came into a place starts over: its shares go to its escrow
+  key in the policy until it gives its word, and neither the word nor the
+  faults of the custodian before it count for it. Started again, the
+  sentinel holds the lineage it keeps to the policy again; one that does
+  not hold stops it from starting, and it does not go back to the
+  policy's own set by itself. The record of every generation names the
+  set its shares were dealt to, by the re-dealing that set came by
+  (`custody.in_force`), under the sentinel's signature and its chip's
+  report with the rest of the record; so does the heartbeat. A custodian
+  that gave a lineage is not asked for one again until it says another
+  word, however often the sentinel asks; two askings run one after the
+  other. The sentinel `acpctl` starts verifies the TEEs of the machines
+  of the reserve with those of the custodians. Thirty-eight rules of the
+  code have each a break that a test catches.
+- **A machine that comes into a set a re-dealing left knows the sets it
+  was shown** (ADR 0042, decision 9; step 11; `internal/vault/failover`).
+  A keeper held a dealing of the sentinel's to the sets of its machine's
+  own log: the policy's, and those the re-dealings that stand for it left.
+  A machine that came in by the second re-dealing of a set, or a later
+  one, was no member of the re-dealings before: a dealing to a set one of
+  them left had the share of its place go to the machine it replaces —
+  nobody's fault, and nothing for it to take —, and its keeper took it
+  for a share it could not take, and its word said so. Now a keeper reads
+  the lineage its machine was shown when it came in, as it keeps it
+  (`KeeperConfig.Shown`, `kept.Store.Lineage`), whenever that changes,
+  holds it to the policy as anybody does, and to the set the first
+  re-dealing on its own log deals anew; and holds a dealing to the sets
+  it shows as it holds one to the policy's. A lineage that does not hold,
+  that ends in another set, that was kept and is no longer, or that
+  cannot be read, is said. Nine rules of the code have each a break that
+  a test catches.
+- **A custodian's word names its set in force** (ADR 0042, decision 9;
+  step 11; `internal/genome/sentinel`, `internal/vault/failover`). The
+  sentinel is to deal to the set of custodians in force, and a custodian's
+  word said nothing of which set that is for it. Now it names the
+  re-dealing by which the set in force for it came to be, as its own log
+  has it, and none while the set is the policy's (`Word.InForce`): under
+  the custodian's signature and its chip's report with the rest of the
+  word, and what is no re-dealing's ID is no word. A keeper names the last
+  re-dealing that stands for its machine. Nothing reads it yet: the
+  sentinel's part is the step after next. Three rules of the code have
+  each a break that a test catches.
+- **Ten custodians lost one after another, by the machines; and every
+  moment at which the certificate of the replacement before may come**
+  (ADR 0042, decision 8; step 11; `internal/vault/failover`,
+  `internal/vault/redeal/replace`). Tests, and no change to what a
+  machine does. By the machines themselves, each with its keeper and its
+  store: ten custodians are lost one after another and each is replaced
+  by the two that remain and the next machine of the reserve — once each
+  when the replacement before has put every generation in force, and
+  once as soon as every member holds its share of the new sharing, in
+  an order of rounds the test draws, the two that remain going on with
+  the replacement before while the next one runs. After the third loss
+  no custodian of the policy is left, and each machine that comes in is
+  shown the set by one that was shown the beginning of its lineage in
+  its turn. After the tenth, any two shares give the keys the sentinel
+  sealed, each machine gives the ten re-dealings and they hold to the
+  policy, and nobody has recorded a fault. By the acts of the members:
+  the certificate of a generation, of the first replacement, reaches
+  each of the two custodians that remain at one of six moments of the
+  second — before it opens, once opened, once dealt, once accepted, once
+  in force, never —, thirty-six orders, and each comes to the same: the
+  generation is dealt anew from the sharing both hold a share of, is in
+  force for all three machines by the second replacement, and the first
+  puts nothing in force after that.
+- **A second custodian that is lost is replaced by the machines, as the
+  first was** (ADR 0042, decisions 8 and 9; step 11;
+  `internal/vault/failover`). A machine took part in re-dealings of the
+  policy's own custodians and of no other set: under one policy a second
+  custodian that was lost stayed lost. Now a machine takes part in a
+  re-dealing of any set it knows to have been in force — the policy's
+  own, a set that a re-dealing which stands for it left, by its own
+  log, or a set it was shown the lineage of — at a later rank of the
+  reserve than the replacement that made that set
+  (`Replacements.Refresh`, `ErrNotShown`). A custodian that stays knows
+  its set by its log. The machine that comes in was no part of the
+  re-dealings that made the set: asked for a key, it answers nothing,
+  and asks the custodian whose question it was — one under the key the
+  policy names for that custodian, and no other — how the set came to
+  be (`Replacements.Learn`, `Carrier.Lineage`). It holds the lineage it
+  is given to the policy, holds the set it ends in to the set it is
+  asked into, keeps it where a restart finds it, and answers from then
+  on. Every machine gives the lineage of its set to whoever asks: what
+  it was shown of the re-dealings before it came in, and the
+  re-dealings that stand for it as it keeps them
+  (`Replacements.Lineage`). The acts of a machine are given by its
+  keeper every sharing it holds a checked share of and its share of the
+  one dealt anew (`Replacing.Holds`, `Replacing.Share` by the sharing),
+  and what it keeps of the re-dealings of its lineage before this one,
+  so that a generation in force in the second replacement has what was
+  kept of it in the first destroyed. Tests: a second custodian lost and
+  replaced by the two that remain — one of them the machine that came
+  in for the first — and the next machine of the reserve, with the same
+  keys before and after, the lineage of two re-dealings held to the
+  policy, and the machine that came in started again; what is given
+  for a lineage and is none; a question that is nobody's; a re-dealing
+  back in the order of the reserve; a custodian that stays asked into a
+  set it does not know. Thirty rules of the code have each a break
+  that a test catches, three of them rules that were there, in the code
+  as it reads now.
+- **A keeper names every sharing its custodian holds a checked share
+  of** (ADR 0042, decision 8; step 11; `internal/vault/failover`). A
+  keeper named what a re-dealing had put in force for its custodian, one
+  sharing of a generation. An opening now says every sharing its dealer
+  holds a checked share of, and the keeper gives that
+  (`Keeper.Holdings`, in the place of `Keeper.Redealt`): for each
+  generation of which the custodian holds a share of a sharing that a
+  re-dealing made, the sharing in force for it — what the sentinel
+  dealt, until a re-dealing put the generation in force; what that
+  re-dealing made, from then on — and after it the sharings the
+  custodian joined a share of, and keeps, in the re-dealings that stand
+  for it after that one, in the order of its lineage, whatever order
+  its store lists them in. Each is named with the commitments its share
+  is kept with, the newest `MaxHeld` of a generation. A generation held
+  by the sentinel's sharing alone is not named; nor is what the
+  custodian keeps of a re-dealing that does not stand for it, what it
+  keeps of a re-dealing before the one by which it holds the
+  generation, or a sharing whose share does not open or is of another
+  sharing than the one named. And the keeper gives the custodian's
+  share of any of them, or of the sentinel's sharing, by the sharing
+  (`Keeper.ShareOf`). The generations a custodian deals when its set is
+  dealt anew are all those it holds a checked share of, the ones it has
+  only joined among them (`Keeper.Held`). A store of re-dealings that
+  cannot say what it keeps is said, and nothing is named: an opening
+  that named less than its dealer holds would have a generation dealt
+  anew from an older sharing. Nothing gives this to the acts of a
+  member yet. Twenty-one rules of the code have each a break that a
+  test catches.
+- **A re-dealing deals a generation anew from the newest sharing every
+  dealer holds a share of** (ADR 0042, decision 8; step 11;
+  `internal/vault/redeal/statement`, `internal/vault/redeal/replace`).
+  An opening named one sharing of a generation, the one in force for its
+  dealer, and a generation was dealt anew when every dealer named the
+  same. A sharing comes in force for one custodian before another. A
+  custodian lost when every member had signed for its share of a new
+  sharing, with the certificate at one of the two that remained and not
+  yet at the other, left the two naming different sharings: the
+  generation was not dealt anew, and after the replacement two machines
+  of three held it. The loss of either would have lost it. A share that
+  a machine has joined and checked is its share whether the sharing is
+  in force for it or not — in force says that the shares it replaces
+  may go, and no more. So an opening now names every sharing its dealer
+  holds a checked share of, each with its commitments (`Dealing.Holds`,
+  `Dealing.Held`; at most `MaxHeld` of a generation), and a generation
+  is dealt anew from the newest that every dealer names, the order
+  being that of the dealer in the lowest place (`Member.Holds`, and
+  `Member.Held` by the sharing). A dealer deals its share of that
+  sharing, in force for it or not. A member takes a dealing by the
+  opening of its own dealer, and holds the first commitment of the
+  sharing dealt anew to the sentinel's record; a generation is joined
+  when every dealer dealt it from one sharing, and what two dealers
+  deal from different sharings is joined into nothing, keeps nothing
+  else from being joined, and shows nobody wrong. A dealer is on the
+  record as wrong when its dealing names a sharing that is none of
+  those its opening names, and when it deals a sharing its opening
+  names that is of another key than the sentinel sealed. Dealers that
+  hold no sharing of a generation in common deal nothing of it: that is
+  two custodians lost within one replacement. The limit "One custodian
+  at a time" of ADR 0042 says what the code needs: both that remain
+  work correctly until every member holds its share, not until a
+  certificate has reached anyone. Tests: a custodian lost with the
+  certificate at each of the two that remain, at neither, and at
+  nobody; dealers with no sharing in common; ten custodians lost one
+  after another, each as soon as every member holds its share, the
+  machines of the replacements before still giving each other what
+  they hold. Forty-one rules of the code have each a break that a test
+  catches, among them the rule as it was. No machine takes part in a
+  re-dealing of a set that an earlier one left yet.
+- **An opening carries the commitments of each sharing it names** (ADR
+  0042, decision 8; step 11; `internal/vault/redeal/statement`,
+  `internal/vault/redeal/replace`, `internal/vault/failover`). An
+  opening named the sharing a re-dealing made by its ID, and a member
+  that was no part of that re-dealing — the machine that comes in — had
+  to be shown the commitments some other way before it could take a
+  share dealt anew from it. Now the opening gives them (`Holding`
+  carries `Commitments`): the ID is a digest of the commitments, an
+  opening whose two do not agree is none, and one its dealer signed all
+  the same shows the dealer wrong by itself. A member holds what it is
+  dealt of such a sharing to what the openings carry, and so does
+  whoever judges an accusation over it; a machine is shown nothing
+  beside the openings (`Member.Made` and `Keeper.Made` are gone). A
+  keeper names what it holds by re-dealings with the commitments kept
+  with its share, and does not name a generation whose share is not
+  where it keeps the re-dealing (`Keeper.Redealt`). The rule for what a
+  re-dealing deals anew is what it was. No statement of this kind has
+  left a machine yet. Thirteen rules of the code have each a break that
+  a test catches: ten that are new, and three that were there, in the
+  code as it reads now.
+- **The store of re-dealings keeps the lineage a machine was shown**
+  (ADR 0042, decision 9; step 11; `internal/vault/redeal/kept`). A
+  machine that comes into a set is shown how that set came to be, and is
+  asked for it in its turn — by the sentinel, by the standby, by the next
+  machine that comes in. When the custodians that were there from the
+  first are gone, nobody else has the beginning of it. `Store.PutLineage`
+  keeps what the machine was shown, as it came, in place of the one kept
+  before, where a restart finds it; `Store.Lineage` gives it back, or
+  none. A lineage is of 1 to `MaxLineageBytes` bytes, and what the store
+  cannot read of it is said and is not "none". Nothing shows a machine a
+  lineage yet. Seven rules of the code have each a break that a test
+  catches.
+- **A round does not hold the machine while it waits for another**
+  (ADR 0042, decision 8; step 11; `internal/vault/failover`). A round
+  of a machine in a re-dealing made its questions, asked each member
+  for a key and for its parcel, took what came and took its turn — with
+  the machine held from the first to the last. A machine that is held
+  answers nobody: two machines whose rounds fell at one moment would
+  each have waited for the other's answer for as long as the carrier
+  let them, and done so again at their next rounds. Now a round makes
+  what it asks, asks with the machine free for what reaches it — a
+  question for a key, a request for its parcel —, and takes what came
+  and its turn when the asking is over. No program ran rounds over a
+  network yet. Each question has a number drawn for it, a source that
+  gives nothing is said, and what is given for an offer and is none is
+  said and opens nothing. Twenty-three rules of the round have each a
+  break that a test catches, the fourteen that were there in the code
+  as it reads now.
+- **A keeper counts every share it keeps of a re-dealing, and says what
+  it holds by re-dealings** (ADR 0042, decisions 8 and 9; step 11;
+  `internal/vault/failover`). The policy's count of generations was held
+  over the shares by which a custodian holds a generation. A share it
+  made in a re-dealing that never put it in force — the re-dealing did
+  not come to stand, or a later one overtook the generation — lay where
+  the re-dealing is kept for good: it opens the generation as much as
+  the other does, with enough of its kind, and nothing had it destroyed.
+  The keeper now lists what its custodian keeps of re-dealings
+  (`RedealtShares.Kept`, `KeptShare`) and destroys each such share by
+  the conditions of the others — the generation past what the policy
+  keeps, a later one held for the quarantine, the standby's word, the
+  operator's stop —, under the generation its genome key names, with
+  the same record. A destruction of the keeper's own that is on the log
+  and was not carried out is carried out at its next pass, of whichever
+  share it is; what a re-dealing records of another share is that
+  re-dealing's to finish. A store that cannot say what it keeps fails
+  the pass, and destroys nothing. And a keeper gives what a re-dealing
+  of its set needs of it: the generations it holds by sharings that
+  re-dealings made, oldest first (`Keeper.Redealt`, what its opening
+  says), the commitments of such a sharing by its ID (`Keeper.Made`),
+  and the sets of its lineage with the re-dealings that stand for it
+  (`Keeper.Lineage`). Thirty-two rules of the code have each a break
+  that a test catches: eighteen that are new, and fourteen of the
+  keeper's that were there, in the code as it reads now.
+- **What a re-dealing deals anew is one thing for every member** (ADR
+  0042, decision 8; step 11; `internal/vault/redeal/replace`). A member
+  records a dealer wrong whose dealing names another sharing than the
+  one dealt anew, and went by the one sharing it was given for a
+  generation. That is right while every sharing is the sentinel's. A
+  sharing that a re-dealing made comes in force for one custodian
+  before another, and a second re-dealing begun in between would have a
+  member hold an honest dealer's share to a sharing the dealer did not
+  hold yet, or no longer. Now the acts of a member go by what the
+  openings say (`Member.Holds`, `Member.Made`): a re-dealing deals anew,
+  by the sentinel's sharing, every generation that its dealer's opening
+  does not name, and by a sharing that a re-dealing made, every
+  generation that the opening of every dealer names by it. A dealer
+  deals the second kind once it holds the other dealers' openings, and
+  deals generation by generation: what cannot be dealt now is said, and
+  the rest is dealt all the same. A generation the dealers do not hold
+  alike is not dealt anew (`ErrNotHere`); it stays with those who hold
+  it, and nobody is at fault. A dealer is recorded wrong for the sharing
+  its dealing names only where every reader finds the same: against its
+  own opening, whichever of the two came first, or — where the opening
+  does not name the generation — against the sentinel's record, and the
+  record of the fault names the opening. Until a dealer's opening is
+  here, a dealing of it that names anything but the sentinel's sharing
+  is not taken and shows nothing. An accusation over a share of a
+  sharing that a re-dealing made is judged by that sharing. And when a
+  generation comes in force, a member destroys what it keeps of it in
+  the re-dealings before: its share of the sharing replaced, and now
+  also a share it made there that never came in force — which an
+  earlier re-dealing could otherwise have put in force after a later
+  one. Ten custodians lost one after another are replaced this way, each
+  opening naming what the replacement before made. Twenty-seven rules of
+  the code have each a break that a test catches.
+- **An opening says what its dealer holds** (ADR 0042, decision 8;
+  step 11; `internal/vault/redeal/statement`). The dealing by which a
+  custodian opens a re-dealing — the one that deals no generation — can
+  now name the generations its dealer holds by sharings that
+  re-dealings made, each by its genome key and the ID of that sharing
+  (`Dealing.Holds`, `Maker.Open`): once each, oldest first, as many as
+  a re-dealing deals, under the dealer's signature and its TEE's report
+  with the rest. Only an opening says it. A dealing of a generation is
+  held to the opening of its dealer (`Opened`): of a generation the
+  opening names, it deals the sharing named, or the two statements
+  together show the dealer wrong, whoever reads them. This is what a
+  re-dealing of a set that an earlier one left will go by — the sharing
+  such a one replaces is not the same for every member at every moment,
+  and so is said before anything is dealt. Nothing reads it yet, and an
+  opening that names nothing has the form it had. Fourteen rules of the
+  code have each a break that a test catches.
+- **A machine carries a replacement out by its own rounds** (ADR 0042,
+  decision 8; step 11; `internal/vault/failover`). What one machine
+  does in a re-dealing was acts of a package, given their parts by the
+  tests. `Replacing` now gives a machine those parts from what it has:
+  the policy (the re-dealing is one the policy lets its own custodians
+  make — the machine the reserve has at that rank, into one place —, to
+  a set the machine is of; nothing takes part in a renewal), the signing
+  key and the chip the policy names for each member, its own store of
+  re-dealings (the other re-dealings of the same set, at most one of
+  which stands), and its keeper (`Keeper.Share`, and `Keeper.Sealed` in
+  place of `Keeper.Sharing`). `Replacements` carries a re-dealing out
+  round by round over a `Carrier`: a custodian that deals asks each
+  member for a key, once; the machine fetches every other member's
+  parcel and takes it, each statement as its maker's or not at all; and
+  it takes its turn. Its own parcel is there for whoever asks. A member
+  that does not answer delays a replacement and loses nothing of it,
+  and a machine started again in the middle goes on with what it keeps.
+  In the tests three machines replace a lost custodian this way, from
+  hand to hand: the new shares give the key the old ones gave, the
+  share of the lost custodian fits none of them, the keys of the
+  replaced shares' envelopes are destroyed, a generation the sentinel
+  deals to the old set afterwards is dealt anew, and the lineage any
+  member gives shows the new set to whoever holds the policy. Three
+  things hold for whatever reaches a machine. Nothing is kept on what
+  is under no signature: a machine comes to keep a re-dealing by its
+  own first round or by the question of a custodian that deals in it,
+  held to that custodian's key first, and nothing that arrives waits to
+  be looked at later. A rank of the reserve names one machine, which
+  comes into one place: a machine takes part in one re-dealing of the
+  set to it. And a statement that says of itself that it is of a place
+  the set has not is nobody's, and brings nothing down. A re-dealing of
+  a set that an earlier one left is not carried out yet: a member
+  records a dealer wrong whose dealing names another sharing than the
+  one replaced, and of such a set that sharing is not the same for
+  every member at every moment — the custodians that deal are to say
+  what they hold, in their openings, before anything is dealt. Until
+  then a second custodian lost under one policy is not replaced.
+  Fifty-seven rules of the code have each a break that a test catches.
+- **The machine that came in has a keeper, and a keeper gives its share
+  of the sharing in force** (ADR 0042, decisions 8 and 9; step 11;
+  `internal/vault/failover`). A keeper was of a custodian the policy
+  names, and held every dealing of the sentinel's to the policy's
+  custodians. A machine of the reserve now has one in the place it
+  takes (`KeeperConfig.Place`), and a keeper holds a dealing to the
+  sets of its machine's lineage — the policy's, and the set each
+  re-dealing that stands for it left in force, read from its own log —
+  the newest first, each machine to the signing key and the chip the
+  policy names for it (`KeeperConfig.Machines`). The machine that came
+  in takes what is dealt to its own keys; a generation dealt to the set
+  as it was before, with the share of its place at a key of the machine
+  it replaced, it neither takes nor reports — that is found once, and
+  not checked again at every pass. A custodian with a re-dealing on its
+  log and no verifier for a machine of the new set is not started. And
+  a keeper gives what its custodian deals when the set is dealt anew:
+  its share of a generation in the sharing in force, with the
+  commitments of that sharing (`Keeper.Share`) — the share a re-dealing
+  made, or the sentinel's, opened from its envelope and held to the
+  seal record —, and the generations it holds (`Keeper.Held`).
+  Twenty-seven rules of the code have each a break that a test
+  catches.
+- **The policy's side of a set in force, and a keeper's way to its
+  custodian's store of re-dealings** (ADR 0042, decisions 8 and 9; step
+  11; `internal/vault/failover`). A lineage is held to the operator's
+  policy, and the policy now gives what it is held to: the set it
+  names (`Policy.Set`); its custodians, its reserve in the operator's
+  order, its threshold, and what the statements of each machine are
+  held to in whatever place a set gives it — that machine's own signing
+  key and its own chip (`Policy.Named`, with `Policy.MachineVerifiers`
+  for the custodians and the reserve alike); the custodians of a set as
+  the policy names each machine (`Policy.InForce`); and the re-dealing
+  it lets a set make — the machine the reserve has at a rank into one
+  place (`Policy.Replacement`). A machine the policy does not name is
+  held to nothing, whatever verifier is given under its name. `KeptShares` is
+  the keeper's `RedealtShares` over the store of re-dealings: the share
+  of a genome key in the re-dealing with that ID, opened with its
+  commitments, or destroyed there once; a share that is destroyed
+  already or was never kept is nothing to destroy, and what the store
+  refuses is not passed over. Thirty-three rules of the code have each
+  a break that a test catches. Nothing calls these yet.
+- **The policy's count of generations is of the shares re-dealings
+  made too** (ADR 0042, decision 9; step 11; `internal/vault/failover`).
+  After a re-dealing, what opens a generation is the share the
+  re-dealing made, where the custodian keeps the re-dealing; nothing
+  destroyed it, so custodians taken whole long after a replacement
+  would have given every generation that was in force at it. A
+  custodian now destroys such a share as it destroys a key: when its
+  generation is past what the sentinel's records and the policy's
+  quarantine have it keep, it has itself held a later generation for
+  the quarantine — taken, or put in force by a re-dealing —, the
+  standby holds whole a generation late enough, and no stop of the
+  operator's stands. `KEY_SHARE_DESTROYED` is on the log first, and
+  names the re-dealing, the sharing and the standby's word; a
+  destruction on the record that was not carried out is carried out at
+  the next pass. The custodian's way to what it keeps of re-dealings is
+  one interface (`RedealtShares`: open a share, destroy one), in place
+  of the function of the entry below. Twenty-nine rules of the code
+  have each a break that a test catches.
+- **The key of an envelope whose shares a re-dealing replaced is
+  destroyed** (ADR 0042, decisions 8, 9 and 10; step 11;
+  `internal/vault/failover`). A re-dealing ends with the old shares
+  destroyed: until then the share of the machine that was lost can
+  still be put together with them. Of a share the sentinel dealt, what
+  there is to destroy is the key of its envelope, and a custodian's key
+  went by the policy's count of generations, its quarantine and the
+  standby's word alone. Now a key that opens nothing but shares of
+  sharings a re-dealing replaced goes for that, without the standby's
+  word: every generation it opens is held still, by the re-dealing. It
+  goes when the custodian's copy of the outbox shows everything the
+  sentinel dealt to the key — where that began, and that it is over: a
+  later generation went to a later key, or the sentinel's heartbeat
+  names a word of the custodian's that offers a later key, with the
+  chain held up to the heartbeat's last link —, when every generation
+  among that is in force by a re-dealing on the custodian's own log
+  with the share it made where the custodian keeps it, and when the
+  operator's stop does not stop everything. It does not go at the
+  moment the new share comes in force: a sentinel that still held the
+  word that offered the key would deal the next generation to it, and
+  the custodians that stay would have destroyed their keys at one
+  moment. Nor does it wait for the next generation to be sealed: the
+  heartbeat is read for the word the sentinel holds. The record
+  (`KEY_SHARE_DESTROYED`) names, for each generation, the re-dealing
+  and the new sharing (`replaced`) in place of a standby's word. A copy
+  that records were taken out of destroys nothing, and a keeper of the
+  chain a standby continues destroys no key, as before; the decision's
+  limits say what a silent sentinel and a failover leave. What a keeper
+  puts on its custodian's log it has read, when nothing was put there
+  beside it. Thirty-nine rules of the code have each a break that a
+  test catches.
+- **A custodian's keeper reads the records of a re-dealing, and its word
+  names the sharing in force** (ADR 0042, decisions 4, 8 and 9; step 11;
+  `internal/vault/failover`). A custodian between failovers says to the
+  sentinel which generations it holds, each by its key and its sharing.
+  Once a re-dealing has put new shares of a generation in force for it —
+  the `CUSTODY_SET_CHANGED` record on its own log, under this policy and
+  of its own place — the keeper holds, of that generation, its share of
+  the new sharing, where the custodian keeps the re-dealing
+  (`KeeperConfig.Redealt`), and the word names that sharing. It names
+  the generation only while the share is there, of that sharing: one
+  that cannot be opened, another sharing kept in its place, or a
+  custodian with no way to what it keeps is not a share held — and a
+  fault recorded of the sentinel's dealing of that generation is not
+  said of it either. What a re-dealing put in force is held apart from
+  what the sentinel dealt: the destruction of a key of the custodian's
+  store takes the share of the envelope and leaves the share of the
+  re-dealing; a keeper of the chain a standby continues still offers a
+  key no word offered before; and a generation in force by a re-dealing
+  is not taken from the sentinel's record — so the machine that came
+  in, to whose place the record deals a share at a key of the machine
+  it replaced, records no fault there. A keeper that is running is told
+  that something was put on the custodian's log beside it
+  (`Keeper.Changed`) and reads the log on before its next pass, by its
+  host's leave; until then it goes by what it had read. A share
+  destroyed where a re-dealing is kept (`KEY_SHARE_DESTROYED` that
+  names a re-dealing) is not read as a key of the custodian's store
+  destroyed. Twenty-four rules of the code have each a break that a
+  test catches. The sentinel does not read a word's new sharing as held
+  yet: that, and a release after a replacement, are the next parts of
+  this step.
+- **The lineage of a set in force** (ADR 0042, decision 9; step 11;
+  `internal/vault/redeal/replace`). When a custodian is replaced nobody
+  signs a new policy: what says that the set changed is the re-dealing
+  that stands. A `Lineage` is the re-dealings that have come to stand
+  since the policy, each with the acceptances of its openings by every
+  member of its new set and with the records, by as many of those
+  members as the policy's threshold, that it stands for them
+  (`Member.Standing` gives a machine's step of it, with its own record
+  and those of the other members that it keeps). The acceptances alone
+  show nothing: an acceptance binds nobody, a custodian that stays
+  accepts the openings of every re-dealing of its set, and at most one
+  of them comes to stand — so two re-dealings of one set, to the first
+  machine of the reserve and to the second, would each have passed for
+  the one that stands. `Named.Set` holds a lineage to the policy as whoever was no part
+  of its re-dealings does — the standby that is given a share, the
+  sentinel that deals the next generation, a custodian that was no
+  member — and returns the set it ends in: each re-dealing is under this
+  policy and of the set the one before it left, changes one place and no
+  more, brings in the machine the policy's reserve has at its rank, the
+  reserve gone through in the operator's order, and stands on the
+  acceptances of every member, each under the key and the TEE the
+  policy names for that machine. `Named.Sharing` holds the certificate
+  of a generation's new sharing (`Member.Certificate`) to the lineage
+  and to the sharing in force before it: the new one is of the same
+  key, or it is none. A renewal — every custodian deals, the set stays —
+  is a step that changes no place and takes no machine of the reserve;
+  it runs in the tests by the acts that run a replacement, and any two
+  of the renewed shares give each key. Forty-three rules of the code
+  have each a break that a test catches. Nothing calls these acts yet.
+- **The share a replacement replaces is destroyed when its generation is
+  in force, and one replacement follows another** (ADR 0042, decision 8,
+  *More than one re-dealing of a set* and *What it gives*; step 11;
+  `internal/vault/redeal/replace`). A custodian that stayed through a
+  replacement holds its share of the new sharing where it keeps that
+  re-dealing. When a later replacement of the set puts the generation in
+  force, that share — of the sharing replaced, and of no other — is
+  destroyed: the destruction is on the audit log first
+  (`KEY_SHARE_DESTROYED`: the re-dealing whose share it was, and the one
+  in which the generation is in force), once, and is finished after a
+  restart that fell between. A share the sentinel dealt lies in an
+  envelope to a key of the custodian's and goes with that key, by the
+  custodian's keeper, as before. In the tests ten custodians are lost
+  one after another — whichever place they held, the machines that came
+  in before among them — and each is replaced by the next machine of the
+  reserve, while the sentinel seals new generations for the set in
+  force. After each replacement any two shares of the set in force give
+  every key, and what a custodian that stayed held of the sharing
+  replaced is destroyed where it was kept; after the last no machine of
+  the first set is a custodian, and nothing the first set held is a
+  share of anything in force. Eight rules of the code have each a break
+  that a test catches. Nothing calls these acts yet.
+- **What the machines of a re-dealing give each other, and a machine's
+  turn** (ADR 0042, decision 8, *How the statements travel*; step 11;
+  `internal/vault/redeal/replace`). A `Parcel` is one machine's own
+  statements of a re-dealing as it keeps them: its dealings, its
+  acceptances, its records that something is in force, and its
+  accusations, each with the dealing accused. It carries nothing that
+  is not on its machine's log. `Take` takes a parcel statement by
+  statement, each as its maker's or not at all, says what it did not
+  take, and takes the rest all the same. `Turn` is everything a machine
+  does in a re-dealing without being asked: it finishes what a restart
+  cut off, opens and deals when it is a custodian that stays, joins and
+  accepts, has the re-dealing stand and puts its generations in force —
+  each as far as the rules and what it has heard let it —, makes up its
+  parcel, and says whether a fault is on its record or another
+  re-dealing stands for it, and what could not be done yet. In the
+  tests the three machines of a replacement give each other parcels
+  under twelve schedules drawn at random — two in five questions and
+  parcels lost, a custodian started again with no offer in its memory
+  one turn in five, the turns in any order — and under each the
+  re-dealing comes to stand for all three, every generation comes in
+  force, any two of the new shares give each key, and every record is
+  on its log once. Two things came with it. A machine with a fault on
+  its record finishes what it put in force before the fault: its
+  record, and the shares destroyed for it. And a custodian with nothing
+  left to deal is asked for no offers. Thirty-one rules of the code have each
+  a break that a test catches. Nothing calls these acts yet.
+- **Every member names whoever an accusation shows wrong** (ADR 0042,
+  decision 8, *A sub-share that does not check*; step 11;
+  `internal/vault/redeal/replace`). A member that is dealt a sub-share
+  which does not open or does not check accuses its dealer and gives up
+  the key it offered; that was in the tree. `Accused` is what every
+  other member does with that accusation and the dealing it is of — the
+  dealer accused among them: it judges by the two statements alone
+  (`statement.Dispute`), each taken as its maker's, and comes to the
+  dealer, to the member that accused, or to nothing. Nothing is shown,
+  and nothing taken, by an accusation of another dealing, by one that
+  gives up another key than that of the accuser's offer, on a sharing
+  this machine has no record of, or by a statement that is not its
+  maker's. What is shown is kept — the accusation, and the dealing
+  unless the machine took or made it — and then on the audit log
+  (`CUSTODY_FAULT`: who is wrong, as the dealer or as the member that
+  accused, the dealing, the accusation, and why). From the keeping on
+  the machine accepts nothing of the re-dealing, deals nothing in it
+  and has nothing of it stand, whichever of the two is wrong. An
+  accusation that comes again comes to the verdict on the log, and is
+  not judged a second time; each accusation has its own verdict there,
+  and a verdict of another re-dealing is none of this one's. `Judge`
+  finishes what a restart cut off between the keeping and the record;
+  a machine's own accusations stay `Resume`'s. Thirty rules of the code
+  have each a break that a test catches. Nothing calls these acts yet.
+- **A custodian that stays deals: it asks, opens the re-dealing and
+  deals its shares** (ADR 0042, decision 8, *Who comes in* and
+  *Re-dealing*; step 11; `internal/vault/redeal/replace`). `Ask` makes
+  the custodian's question to another member of the new set for a key,
+  under its signing key and with a number of its own. `Bid` takes the
+  answer: the question is held to this machine's own key first, and the
+  offer to that question — the member asked, under its signature and
+  its TEE's report, to that number, in this re-dealing, of a key of the
+  family of its escrow key in the policy. An offer made to another
+  custodian, in another re-dealing or to no question is none. `Open`
+  makes the dealing that deals no generation, once: opened before, it
+  gives the opening the machine keeps. `Deal` deals the machine's share
+  of each genome key named that it has not dealt in this re-dealing —
+  the share is its host's to give, the commitments are those of the
+  sentinel's record and of nothing else —, to every member of the new
+  set and to itself, each of the others' sub-shares in an envelope to
+  the key of that member's offer; oldest first, each key once, in as
+  many dealings as it takes: a dealing names at most 64 generations and
+  is of at most 4 MiB with what every dealing of its dealer carries.
+  Each dealing is kept with the sub-shares the machine dealt itself,
+  then on the audit log (`KEY_SHARES_REDEALT`, act `opened` or `dealt`:
+  the dealing, and each generation with the sharing replaced and the ID
+  of the fresh dealing), and only then has the caller it to send;
+  `Dealings` gives all of them again, and finishes the record of one
+  that a restart cut off from it. The rules for more than one
+  re-dealing of a set are asked before each act: with a fault on its
+  record a machine asks nothing, opens nothing and deals nothing
+  (`ErrStopped`), nor does one for which another re-dealing stands
+  (`ErrElsewhere`), and it deals only in a re-dealing it has opened
+  (`ErrUnopened`). The whole replacement runs in the tests by the acts
+  of the three machines alone, seventy generations in two dealings
+  among them. Fifty-one rules of the code have each a break that a test
+  catches. Nothing calls these acts yet.
+- **A dry run of the authority-quorum kit ends its machines whole, and
+  leaves nothing running**
+  (`scripts/hardware-test/authority-quorum/dry-run.sh`). A machine of
+  the dry run starts loops of its own and ends them at its own end; a
+  dry run that was over before that — it did not pass, or was
+  interrupted — killed the machine and not its loops, which ran on for
+  good on a directory that was gone: thirty-two of them were found on
+  the workstation these runs are made on, the oldest two days old. Each
+  machine now leads a process group of its own, and the run ends the
+  group; a group is a machine of the run only while a process of this
+  kit or of this run is in it; a run that is killed outright is cleaned
+  up after by a guard it started; and a run that leaves a process
+  running has not passed. Shown by a dry run sent SIGTERM while its
+  machines work, one sent SIGKILL and one left to end: 8 processes left
+  of 26, 28 of 28 and none before; none, none and none now. `run.sh` and
+  the machines' scripts are as they were.
+- **A re-dealing comes to stand for a member, and its generations come
+  in force** (ADR 0042, decision 8, *When the new shares stand* and
+  *More than one re-dealing of a set*; step 11;
+  `internal/vault/redeal/replace`). A member takes the acceptances of
+  the others, and their records that something is in force, each as its
+  member's — under its signature and its TEE's report, of this
+  re-dealing — and keeps them; one it keeps is not held to its chip's
+  report a second time. `Stand` then does what the rules for more than
+  one re-dealing let the machine do. The re-dealing comes to stand for
+  it on the acceptances of the dealers' openings by every member of the
+  new set, when none of the set stands for it yet, and behind another
+  dealer when it has opened a later one. Once it stands, every
+  generation the machine holds the acceptances of every member for is
+  put in force. Of each the machine signs a record that names the
+  acceptances it went by; the certificate is held once more as whoever
+  reads the record will hold it, so that an acceptance which lies under
+  a member's place and is another machine's makes none. The record is
+  kept, then on the audit log (`CUSTODY_SET_CHANGED`: the re-dealing,
+  the set that held the shares and the set in force, the certificate,
+  and the generations with the sharing replaced and the new one), and
+  only then are the machine's shares of that generation in the other
+  re-dealings of the set destroyed — each destruction on the log first
+  (`KEY_SHARE_DESTROYED`). Done again, after a restart at any of these,
+  nothing is signed, recorded or destroyed twice, and what was begun is
+  finished. What a machine has done in the re-dealings of a set is read
+  from where it is kept each time, into the rules of
+  `internal/vault/redeal`; a machine for which a re-dealing stands
+  offers no key in another, joins nothing of it and has it not stand
+  (`ErrElsewhere`), and one with a fault on its record has nothing
+  stand (`ErrStopped`). A re-dealing of another set among those of this
+  one, and two re-dealings of one rank, stop the machine. The share of
+  the sharing a generation replaces is not destroyed here: it lies
+  under a key that may open other generations, and goes with that key,
+  by the custodian's keeper, when every generation the key opens is in
+  force or past what the policy keeps — the record on the log is what
+  the keeper goes by. Seventy-seven rules of this, forty-nine of the joining and
+  fifty-five of a member's other acts have each a break that a test catches.
+  Nothing calls these acts yet.
+- **The kit's check names the custodians' certificates among what the
+  postman carries** (`scripts/hardware-test/authority-quorum`). In three
+  clouds the custodians answer each other under certificates of their
+  own, and the operator hands each the certificates of the others
+  (`word-cas.pem`); the postman carried the file to the two custodians
+  outside the run's cloud, as it must, and the check that holds a record
+  to what `custodian.sh` reads of the store did not name it. The
+  acceptance on real machines in three clouds said so: 95 checks of 97,
+  the two that failed being that one for each custodian — the custodians
+  had heard each other across the three clouds, and the standby had
+  restored. A dry run has no such certificates and could not show it.
+  The check names the file now. The list is in `postman.sh` and in
+  `check.sh` in the same words, read by the same reader, and `run.sh`
+  and `dry-run.sh` begin no run on two lists that differ.
+- **The rules for more than one re-dealing are of the set, and hold for
+  every generation** (ADR 0042, decision 8, *More than one re-dealing of
+  a set*; step 11; `internal/vault/redeal`). The rules were of one
+  sharing: a holder puts a re-dealing in force unless it has dealt in a
+  later one. A set holds a sharing for each generation, and a dealer
+  deals its generations in several dealings. Held to each generation
+  apart, the rules would let one generation come to stand in the
+  re-dealing to the first machine of the reserve and another in that to
+  the second: custodians of no one set. And a re-dealing in which one
+  dealer holds a generation that another never received would have no
+  acceptance at all, and never end. So a re-dealing is of the set
+  first. Every dealer opens it with a dealing that deals no generation,
+  and it stands for a member on the acceptances of those openings by all
+  members of the new set — the same when the set holds no share yet.
+  The rules between re-dealings are kept there: a machine for which one
+  stands takes part in no other, and one that has opened a later
+  re-dealing has an earlier one stand only behind another dealer of the
+  later one. A generation is put in force only in the re-dealing that
+  stands, on the acceptances of all members for it; its old share and
+  its shares in other re-dealings are destroyed then and not before. The
+  walk over every order of acts holds that in eight deployments — of one
+  generation, of two dealt apart, of a set with no share yet; with a
+  renewal under way, two replacements that name different holders lost,
+  three machines of the reserve, three of four —: of every generation
+  the custodians that work hold k shares of one sharing; no machine has
+  two re-dealings stand for it, and no two dealers of a re-dealing stand
+  in two; a generation is in force only where the re-dealing stands; and
+  from every state a re-dealing can still come to stand whole. What a
+  loose machine may sign is taken as signed when it may be, and of the
+  states that differ only in which of two like machines or generations
+  is which, one is walked: 45 to 165,111 states a deployment. Thirty-seven
+  rules have each a break that the walk or the test of the rules
+  catches. Found before the code that puts a re-dealing in force was
+  written: nothing in the tree used the rules yet.
+- **A member joins what it was dealt, and accepts** (ADR 0042, decision
+  8, *When the new shares stand*; step 11;
+  `internal/vault/redeal/replace`). For every generation that each
+  dealer of the re-dealing has dealt, in a dealing the machine took, a
+  member joins the sub-shares — a dealer its own among them, from where
+  it kept it — into its share of the new sharing, keeps the share sealed
+  to its TEE, and signs its acceptance of the dealings the shares are
+  joined from: one of each dealer, and the generations they all deal. A
+  dealer with many generations deals them in several dealings, so a
+  member accepts as often as there is such a set; when every dealer says
+  that it deals no generation, those dealings are accepted too, and the
+  acceptance names none. The share is kept before the acceptance is
+  made, the acceptance before it is on the audit log
+  (`KEY_SHARES_REDEALT`: the acceptance, what it says, the dealings, and
+  for each generation the sharing replaced and the new one), and it is
+  on the log before the caller has it to send; done again, after a
+  restart at any of these, the same acceptance is found and nothing is
+  joined, signed or recorded twice. What a dealer dealt itself is wiped
+  when every generation of that dealing is in a share that is kept and
+  accepted. The key a member offered a dealer is not destroyed when a
+  dealing by it is joined: a dealer deals generations it comes to hold
+  later by an offer that names the same key, and a member that had
+  destroyed it could never be dealt them — the key is held until the
+  re-dealing is over for the machine, or given up in an accusation
+  (review question 25). With a
+  fault on its record of the re-dealing — a dealing it did not take, or
+  an accusation — a machine accepts nothing of it. Which kept dealing
+  counts as taken is now held to the place it is kept under as well as
+  to its digest. A test has the three members of a replacement join and
+  accept: their acceptances are the certificate, any two of the new
+  shares give the key that was shared, and a share of the sharing
+  replaced gives nothing with a new one. Fifty-three rules have each a
+  break that a test catches. Nothing is put in force yet, and nothing
+  calls these acts.
+- **A generation dealt twice shows its dealer wrong** (ADR 0042,
+  decision 8; step 11; `internal/vault/redeal/statement`,
+  `internal/vault/redeal/kept`, `internal/vault/redeal/replace`). A
+  custodian deals its share of a generation once in a re-dealing; a
+  dealer with more generations than one dealing holds deals them in
+  several, each generation in one. Two dealings of one dealer that both
+  deal a generation — or both say that it deals none — show the dealer
+  wrong together, whichever of them a member took (`statement.Twice`;
+  `DealingCheck.Twice` for whoever reads the two as they came). A member
+  holds every dealing that comes to those of the same dealer it keeps,
+  and records the second with the first it names; what it took before is
+  as it was. For that, what a dealing came to lies with it where it is
+  kept: the dealings a machine took, and those it keeps as what shows a
+  fault or as what it accused, are kept apart (`kept.Refused`). A
+  dealing that was taken is taken when it comes again, whatever came
+  after it, and is read again without being verified again
+  (`statement.ReadDealing`): a report of a TEE is checked against its
+  chip maker's certificates as they are at that moment. A fault that is
+  on the log and whose dealing the machine no longer keeps is not put
+  there twice. Seventy-six rules of a re-dealing's statements,
+  seventy-four of the store and fifty-five of a member's acts have each
+  a break that a test catches.
+- **A member of a re-dealing: the key it offers, and what it does with
+  a dealing** (ADR 0042, decision 8; step 11;
+  `internal/vault/redeal/replace`). The first acts of a machine in a
+  replacement, on what it keeps where a restart finds it. Asked by a
+  dealer for a key, it answers with the one it holds for that dealer in
+  this re-dealing, sealed and kept before the answer exists. Of a
+  dealing it comes to one of four things, and to no fifth. It takes it:
+  the dealing is its dealer's, the envelope opens with the key the
+  machine offered, every sub-share checks against the dealer's
+  commitments and the sharing the machine holds for that generation
+  under the sentinel's record; the dealing is kept. It accuses: an
+  envelope does not open or a sub-share does not check; the dealing and
+  the accusation are kept, the fault is on the audit log
+  (`CUSTODY_FAULT`), and the key it gave up is destroyed — in that
+  order, and a restart between is finished when the machine starts
+  again. It records that the dealing shows its dealer wrong by itself,
+  or names another sharing of a generation than the sentinel's record
+  has; the dealing is kept as what shows it, and no key is given up. Or
+  it takes nothing and says why, with nobody shown wrong: the dealing is
+  not its dealer's or could not be checked here and now, it is dealt by
+  an offer whose key the machine does not hold, or it names a
+  generation the machine has no record of yet. A dealing that comes
+  again comes to what it came to before, and to nothing more: a fault is
+  on the log once, an accusation is made once, and a dealing whose
+  sub-shares are joined is the one that was taken. A test has whoever
+  reads the dealing and the accusation find the dealer wrong: the
+  member's word is not what it rests on. Forty-six rules have each a
+  break that a test catches. Nothing calls these acts yet.
+- **What a machine keeps of a re-dealing, where a restart finds it**
+  (ADR 0042, decision 8; step 11; `internal/vault/redeal/kept`). A
+  directory of the machine alone, with one in it for each re-dealing,
+  named by the re-dealing's ID. The keys it offered: one for a dealer at
+  a time, made when the dealer first asks, sealed to the machine's TEE
+  and seen to open there before it is named; destroyed — the record of
+  its public half first, then the file — when the re-dealing is over
+  for the machine or it is given up in an accusation, and the next is
+  another key. What was said, as it came: the dealings, the acceptances, the
+  records in force, the accusations, each under its maker's place and
+  its digest; nothing is taken on the word of a file's name. And what is
+  secret and the machine's own: the sub-shares it dealt itself, sealed
+  at their dealing, and its shares of the new sharings, sealed at their
+  key and their sharing — a share only when it checks against the
+  commitments it lies with, when it is kept and again when it is read.
+  The store holds the rule that a custodian deals its share of a
+  generation once in a re-dealing: a dealing of its own that names a
+  generation an earlier one named is refused, and so is a second dealing
+  of no generation. A destruction that a restart interrupted is finished
+  when the re-dealing is opened again, and the sub-shares of a dealing
+  whose statement was never written are wiped: that dealing never left.
+  Seventy-three rules of the store have each a break that a test
+  catches. Nothing uses the store yet.
+- **A sub-share that does not check: the accusation, and who it shows
+  wrong** (ADR 0042, decision 8; step 11;
+  `internal/vault/redeal/statement`). A member that is dealt a sub-share
+  which does not open, or does not check, says so in one statement
+  (`vault-genome/custody-accusation/v1`): the dealing, by its digest,
+  and the private half of the key of its offer in that dealing, given
+  up, under its signing key and its chip's report. Whoever holds the
+  dealing and the accusation judges from the two as they came
+  (`Dispute.Judge`): it takes each as its maker's, opens with that key
+  the envelope the dealing carries for the accuser in every generation,
+  and holds each sub-share to the dealer's commitments and to the
+  sharing the dealing replaces. An envelope that does not open, a
+  sub-share that does not check, and a dealing that shows its dealer
+  wrong by itself name the dealer; when everything opens and checks, the
+  accuser. Nobody is named when a statement is not its maker's or cannot
+  be checked here and now, when the accusation is of another dealing or
+  gives up another key than that of the accuser's offer, or when whoever
+  judges does not hold the commitments of a sharing the dealing
+  replaces. The key decides nothing by being given: under ML-KEM a
+  member can give up a key that names its offer's public half and is
+  another key — the second half of the seed is not in the public half —,
+  and it opens what the offered key opens; a test says so. Thirty rules
+  of the accusation and of the judgment have each a break that a test
+  catches. The models of part eight (`accuse-*`) name the accuser when
+  the sub-share checks, the dealer when it does not or the envelope does
+  not open, and nobody otherwise; the code does the same, and adds the
+  dealing that is wrong by itself. Nothing sends, records or acts on a
+  verdict yet.
+- **What one process cannot check, it holds against nobody** (ADR 0042,
+  decision 8; step 11; `internal/genome/escrow`,
+  `internal/vault/redeal/statement`). Whether a sub-share's envelope
+  opens, and whether a dealing shows its dealer wrong, is the same
+  wherever it is found. An envelope is under the suite this build writes
+  for the family of its key, and under no earlier one of that family: an
+  envelope under the suite of an earlier release opens in one process
+  and not in another under fips140=only, and a member that said, truly,
+  that it does not open would have been shown wrong by whoever opened it
+  again. And a reader of a dealing first finds that its own process can
+  hold an offer of every member to what the policy names for it — verify
+  under that signature suite, read a key of that KEM family — and
+  refuses the dealing otherwise, saying nothing of the dealer: under
+  fips140=only a process reads no key of the X25519 families, and to it
+  an offer of one is no offer, where every other reader finds the
+  dealing right. The tests run in both modes. Nineteen rules of the
+  envelope and sixty-five of a re-dealing's statements have each a break
+  that a test catches — one of them only under fips140=only, where it is
+  run.
+- **An offer is made in one re-dealing, and a dealing carries the
+  offers it is dealt by** (ADR 0042, decision 8; step 11;
+  `internal/vault/redeal/statement`). A question for an offer names the
+  re-dealing the offer is for — the policy, the set whose shares are
+  dealt anew and the set they are dealt to — and is signed only by a
+  custodian that deals in it, to another member of its new set; the
+  offer names that re-dealing, and a machine offers a key only in the
+  seat the re-dealing gives it. Until now both named the place of the
+  custodian replaced, which the next machine of the reserve fills as
+  the first would have: an offer made in one re-dealing could be dealt
+  by in another. A dealing carries the offers as they came, where it
+  named them by digest, and whoever reads it holds each to its form, to
+  the re-dealing and the dealer it is made for, and to its member's
+  signature under the key the policy names, and every envelope to the
+  key of its member's offer. The reports of the TEEs over the offers
+  are not checked again by a reader: the dealer checked each when it
+  took the offer, and a report is checked against its chip maker's
+  certificates as they are at that moment. A dealing that is its
+  dealer's — under its signature and its chip's report — and that no
+  dealer which keeps to the rules makes is told apart from one refused
+  for another reason (`ErrDealerFault`): the dealing itself, as it
+  came, shows its dealer wrong to every reader under the same policy,
+  whenever it is read. With the offers named by digest, a member dealt
+  to by an offer that is not its own could have said so and shown
+  nothing. Thirty-five checks of the question and the answers, and
+  sixty-one rules of a re-dealing's statements, have each a break that
+  a test catches. Nothing sends or stores these yet.
+- **What the members of a re-dealing say of it: the dealing, the
+  acceptance, the record that it is in force** (ADR 0042, decision 8;
+  step 11; `internal/vault/redeal/statement`). A re-dealing has a name:
+  the policy, the set whose shares are dealt anew and the set they are
+  dealt to — the same set for a renewal, the set with one seat changed,
+  by the machine of the reserve at its rank, for a replacement. A dealer
+  says its dealing in one statement (`vault-genome/custody-dealing/v1`):
+  the offers it deals by, one of each other member, and for every
+  generation its commitments and each sub-share in its envelope, to the
+  key of that member's offer. A member says that it holds its share of
+  every new sharing, checked (`custody-acceptance/v1`), naming the
+  dealings by digest and the new commitments; it binds nobody. The
+  acceptances of all the members, saying the same, are the certificate;
+  and a member that puts the new shares in force records it
+  (`custody-in-force/v1`), naming that certificate. Each is under its
+  machine's signing key and its chip's report, as an answer is; a
+  statement of the custodian that is lost, made in the name of the
+  machine in its place, is not that machine's. The test says a
+  re-dealing from its dealings to the record that it is in force, and
+  any two of the new set then give each generation's key. Forty-five
+  rules of the code have each a break that a test catches. Nothing
+  sends or stores these yet.
+- **A sub-share travels in an envelope of its own** (ADR 0042, decision
+  8; step 11; `internal/genome/escrow`). When the holders of a sharing
+  deal it anew, each dealer sends every other member of the new set a
+  sub-share of its own share, encapsulated to a key that member made for
+  that dealer's sub-shares and offered it (`escrow-sub-share`, a purpose
+  of its own: a share sealed as a share opens nothing here). The
+  envelope is bound to where it belongs — the re-dealing, the
+  generation, the sharing being replaced, the dealer, the member and the
+  dealer's dealing, which now has a name (`keyshare.Dealing.ID`) — and
+  an envelope moved to any other of these does not open. What opens is
+  held to its place: a sub-share of another dealer or for another member
+  inside it is the dealer's fault, found by the member. On every KEM
+  suite: two dealers' sub-shares, through envelopes, give each member of
+  the new set its share, and any two of them the key. Sixteen rules of
+  the code have each a break that a test catches. Nothing deals yet.
+- **The kit `scripts/hardware-test/authority-quorum`: its custodians hear
+  each other, and its checks know what a loss adds to a custodian's
+  log.** The operator's policy says how long a custodian goes unheard
+  before the others hold it lost: two minutes on real machines, twelve
+  seconds in the dry run. Each custodian is given the certificates the
+  custodians answer under (`crosscloud.custody.peer_ca`); in three clouds
+  the policy names, for the custodian on Compute Engine, the one address
+  the custodians in the other clouds reach too, and port 8444 of each
+  custodian is open to the two others. Nothing is sealed, and nobody is
+  lost, before each of the three has said that it hears the two others;
+  and in the acceptance the run waits until each of the two custodians
+  that are left has recorded, by itself, that it holds lost the one that
+  went with the primary. `check.sh` leaves `CUSTODIAN_LOST` and
+  `CUSTODIAN_HEARD` out of what it holds to an order — when a loss is
+  recorded is another custodian's silence to say — and holds every
+  custodian's log to this: it heard both the others; it held lost nobody
+  that was there all along; every holding is its own, under the policy,
+  on questions unanswered for longer than the policy says, and ended
+  once at the most; no custodian lost for good answered again; and, in
+  the acceptance, the loss was recorded after the restore was confirmed.
+  Seventeen dry runs pass; every check of the new section has a
+  spoiling of a kept record that it catches. Not yet on real chips.
+- **`sagvd failover` as a custodian hears the other custodians, and
+  answers them** (ADR 0042, decision 8; step 11). At the listener where
+  it answers a sentinel for its word, a custodian now answers the other
+  custodians of its policy too (`POST /v1/custody/question`), and it
+  asks each of them, at the endpoint the policy gives, whether it is
+  there: from the moment it listens, through a failover, and after one.
+  `crosscloud.custody.peer_ca` names the CA bundle their endpoints are
+  verified under; the system's roots when it is absent. A custodian that
+  has had no answer of another for longer than the policy's
+  `--lost-after` records `CUSTODIAN_LOST`, and `CUSTODIAN_HEARD` when
+  that one answers again or when the command is started again. The pace
+  of the questions and of the answers is the policy's, with no setting
+  of its own: every custodian of a policy asks and answers at one. A
+  failover now holds the custodian's audit log as one thing among the
+  things that change it, for as long as it is carried out; what the
+  custodian hears of the others meanwhile is recorded when the failover
+  has let the log go, and is not kept waiting at the file. On the
+  release binaries: three custodians hear each other for twice the
+  policy's time and hold nobody lost; one is killed, and the two others
+  record that they hold it lost; it is started again, and both record
+  that they hear it (`test/integration`). Nothing follows from a loss
+  yet: the replacement is the rest of step 11.
+- **The custodians of a policy hear each other, and as many of them as
+  the threshold decide that one is lost** (ADR 0042, decision 8; step
+  11; `internal/vault/redeal/hearing`). Each custodian asks every other
+  whether it is there, with a number of its own, and takes for an answer
+  only that custodian's: its signing key, the report of its TEE at a
+  pinned measurement, that number. It counts its own questions. A silence
+  begins at the first one unanswered, and is a loss at one, still
+  unanswered, asked longer after it than `lost_seconds`; a pause of the
+  custodian's own of more than half that time begins the count again,
+  and so does an answer it could not check because the maker of a chip
+  was not reached — or one outage there would have every custodian hold
+  every other lost. A holding is on the custodian's audit log
+  (`CUSTODIAN_LOST`) before it says so to anyone, and so is its end
+  (`CUSTODIAN_HEARD`, a kind added to audit schema v11): the other
+  answered again, or the custodian was started again and counts from its
+  start. One holding starts nothing. The decision is as many holdings as
+  the threshold, the custodian's own among them, on the others'
+  statements to numbers it made for that decision, and on none kept from
+  before. Custodians under the operator's next policy and under the one
+  before it go on hearing each other while the policy reaches them one
+  after another, and decide nothing together until they are under one.
+  A custodian answers a custodian of its set and no other, at a pace.
+  The five models of a custodian's hearing hold an answer to what the
+  code holds it to — the machine and the number, whatever policy it
+  names — and their verdicts are the ones they were
+  (`formal/results/proverif-20261120T150510Z.txt`: 109 models, 724
+  verdicts, each as recorded before). Sixty-four rules of the code have
+  each a break that a test catches.
+- **A failover policy says how long a custodian goes unheard before the
+  others hold it lost** (ADR 0042, decisions 7 and 8; step 11):
+  `custody.lost_seconds`, set by `acpctl failover issue --lost-after`,
+  five minutes when the policy does not say, a day at the most. Shorter,
+  and a break in the network between two custodians is taken for a loss;
+  longer, and the set stands a custodian short for that much longer.
+  `acpctl failover verify` prints it. A policy that does not say is the
+  policy it was, to the byte. Nothing counts by it yet.
+- **What the machines of a policy say to each other when a custodian is
+  replaced: a question, and three answers** (ADR 0042, decision 8; step
+  11; `internal/vault/redeal/statement`). A machine asks another under
+  its signing key, with a number of its own
+  (`vault-genome/custody-question/v1`), and the machine asked answers a
+  machine of its policy and no other: that it is there
+  (`custody-here/v1`), that it holds a custodian lost
+  (`custody-lost/v1`), or with a key it made for the asker's sub-shares
+  (`custody-offer/v1`). An answer is taken only under the signing key the
+  policy names for that machine, under the report of its TEE at a
+  measurement the policy pins, and to the asker's own number: the three
+  things the models of part eight hold an answer to. An answer names the
+  key it is signed under, so that one made by another machine of the
+  same image and signed again under a stolen key is not that machine's.
+  A report that could not be checked, because the chip's maker did not
+  answer, is told apart from one that does not check. Twenty-four checks
+  of the code have each a break that a test catches. Nothing sends or
+  serves these yet.
+- **The rule for more than one re-dealing, walked over every order of
+  acts** (ADR 0042, decision 8; step 11; `internal/vault/redeal`). What
+  a set holds may be dealt anew more than once before any re-dealing
+  stands — to the next machine of the reserve when the first does not
+  answer, or as a renewal while a custodian is being lost — and
+  custodians that destroyed their old shares for two different
+  re-dealings would leave a key with nobody. The package holds the
+  rules as code with no input or output in it, and a test walks every
+  order in which the machines can act, with the machines of the reserve
+  and a custodian held lost doing whatever they like. The rules as they
+  stand, and what the walk holds them to, are in the entry "The rules
+  for more than one re-dealing are of the set" above: they were written
+  for one sharing first, and are of the set and its generations now.
+  Decision 8 says the rule, and no longer has the machine that
+  comes in accept first: nothing rests on that order. The models of the
+  shares are written without it and give the verdicts they gave
+  (`formal/README.md`, part eight): the recorded run
+  (`formal/results/proverif-20261120T133517Z.txt`) has the 724 verdicts
+  of the run before it, line for line.
+- **A sharing of a genome key can be dealt anew by its holders**
+  (ADR 0042, decision 8; step 11, the arithmetic;
+  `internal/genome/keyshare`). `Deal` deals a holder's own share to the
+  members of a new set, by two fresh polynomials whose constant terms
+  are the two halves of that share. `Dealing.Check` holds a sub-share to
+  the dealer's commitments and to the commitment the old sharing has for
+  the dealer's share, which is computed and not taken from the dealer.
+  `Redealt` computes the commitments of the new sharing from the
+  dealings and holds their first to the old first, and `Join` gives a
+  member its new share. The key is assembled nowhere. Tests: every k of
+  the new set give the key, whichever holder is lost, for 2 of 3, 3 of 4
+  and 3 of 5; a share of the old sharing is refused by the new
+  commitments, and a new one by the old; and, by exhaustion on small
+  fields, what an adversary of ADR 0042 holds — the lost share with a
+  new share, with all a newcomer was dealt, with a sub-share shown in an
+  accusation — leaves every key equally likely. Fourteen rules of the
+  code have each a break that a test catches. The vectors file holds six
+  re-dealings beside its six sharings, and the second reader
+  (`tools/keyshare/reader.py`) deals them again and agrees. Nothing
+  calls these functions yet: the replacement itself is the next changes.
+- **The tables of the formal models' README are held to the recorded
+  run** (`formal/check_readme.py`, in `make formal-check` and the
+  `formal` workflow): every row that names a model, cell by cell, against
+  the tool's verdicts for that model, in order. A cell that says another
+  verdict, a row too many or too few, a model without a row: each fails
+  the check. The 109 rows of today's tables are the run's.
+- **A lost custodian replaced by the rest, modelled before it is built**
+  (ADR 0042, decision 8; step 10): twenty-eight models and 178 verdicts
+  (`formal/README.md`, part eight), in four families. A custodian hears
+  another on an answer to a number of its own, under that custodian's
+  signing key and its chip's report, so that one which is gone is not
+  heard again by what it said before. A custodian deals nothing on what
+  it holds alone, or on another's statement alone, and deals only to the
+  machine the operator's policy names as the next of its reserve, to a
+  key that machine made on its chip. The shares made anew: with the lost
+  machine's share in the attacker's hands from the start, and a custodian
+  taken whole after the replacement, the key stays secret; what the
+  standby assembles in the middle of a replacement is the key of the
+  generation; and a custodian destroys its old share only when all three
+  hold their shares of one new sharing. And a sub-share that does not
+  check: the member shows what it was dealt, and whoever reads the record
+  names the one that is wrong.
+  Three things the models settled, and decision 8 now says. A custodian
+  gives the standby every share it has checked, and not only the one it
+  has in force: with the other rule a failover in the middle of a
+  replacement waits for the acceptances to reach a second member. The
+  machine that comes in accepts first, and an acceptance names the
+  dealings and the new commitments: without them a dealer in the
+  attacker's hands has two custodians destroy their old shares for two
+  sharings that give nothing. And in a dispute the accuser shows the key
+  it offered: the naming waits for no answer of the party accused.
+  Each check has a model without it, and each falls. The tool does not
+  count how often a process that runs once takes a step, so that a
+  custodian accepts one re-dealing of a sharing is told to it, and is
+  the code's to show (step 11). The recorded run
+  (`formal/results/proverif-20261120T114847Z.txt`) is of 109 models and
+  724 verdicts; the 546 of the eighty-one models before are in it line
+  for line. The code is steps 11 to 13.
+- **A custodian that released nothing follows the others, modelled
+  before it is built** (ADR 0042, decision 11; step 9e): nine models,
+  seventy-two verdicts (`formal/README.md`, part seven, continued). A
+  custodian went on with the standby's chain only from a restore it had
+  confirmed, and only one that released a share confirms: a custodian
+  whose share did not open, or that refused what the two others
+  released, stayed with a primary that was gone, and the chain that went
+  on had two custodians of three. In the models it holds the record that
+  continues the chain as the two did, holds its parent to a generation
+  of the primary's chain whose record it holds, and holds the words of
+  two custodians of the policy that stand beside the record's shares,
+  each addressed to the standby's sentinel — which a custodian gives
+  only after a restore it confirmed. With the standby as the policy pins
+  it, the follower follows the generation the standby's sentinel sealed
+  on the bundle those two confirmed the restore of, and nothing else. A
+  standby that is the attacker's altogether can show it another record,
+  and is the bound: it leads the follower nowhere before two custodians
+  of the policy have each confirmed a restore. Each check has a model
+  without it — no word asked, a word to any sentinel, the parent not
+  held, one word in place of two — and each falls. The recorded run
+  (`formal/results/proverif-20261120T061122Z.txt`) is of eighty-one
+  models and 546 verdicts; the 474 of the seventy-two models before are
+  in it line for line. The code is the next change.
+- **The sentinel's last word, as the standby names it, modelled before
+  it is built** (ADR 0042, decision 6; step 9d): six more models and
+  thirty-six verdicts (`formal/README.md`, part four; the recorded run
+  of 2026-11-20 04:44Z is of seventy-two models and 474 verdicts). A
+  custodian does not vouch for what was sealed after the sentinel's last
+  word, and its own copy of the outbox may be behind that word. While
+  the standby names the later word under its chip's quote and the
+  custodian takes that word and no other, nobody who stands between
+  them turns a failover back to an older generation; under the rule
+  before, by which a later word was asked by a way no chip vouches for,
+  an attacker with no key does. A word that reached neither the
+  custodians nor the standby is the bound, and is said. A named word
+  that is not under the sentinel's key is not taken: taken on the
+  standby's chip alone, a leaked chip key would open what was sealed
+  after the sentinel's last word.
+- **The life of a custodian's decision, and the standby that steps back,
+  modelled before they are built** (ADR 0042, decisions 5 and 6; steps 9b
+  and 9c): seven more models and forty-one verdicts (`formal/README.md`,
+  part four; the recorded run is now of sixty-six models and 438 verdicts).
+  A key is assembled only from the decisions of custodians that are open
+  at one time; a share the standby kept from an earlier decision, and a
+  share released late under an old one, each give a key that two
+  custodians never decided on together. The standby steps back from a
+  generation only on the refusals of two custodians, each bound to its own
+  handshake: one custodian in the attacker's hands cannot send it back to
+  an older generation, where one refusal that is enough, or a refusal bound
+  to no handshake, can. The last of these models is a smaller one than its
+  base — the whole does not finish in the tool — and says so.
+- **A custodian's decision has a life, and no decision takes a custodian
+  out of service** (ADR 0042, decisions 5 and 6). Until now a custodian
+  that had decided was spent for its policy whatever came of the decision.
+  One that saw a failure alone, or whose process was restarted in the
+  seconds between its decision and the standby's receipt, refused to
+  start again until the operator signed a new policy. And a share
+  released under a decision that came to nothing waited at the standby
+  without end: two custodians who each lost sight of the primary once,
+  days apart, gave the key. Now the policy says how long a decision is
+  open (`acpctl failover issue --decision-life`, `custody.decision_seconds`;
+  fifteen minutes unless it says otherwise), and:
+  - A custodian carries its decision out for that long. One that is
+    started again goes on with the decision its own log holds: it
+    confirms the standby's receipt by the release that log records, and
+    releases its share again only on a failure it sees then. Stopped
+    while its decision is open, `sagvd failover` exits 0 with
+    `"status": "stopped"`.
+  - A decision that runs out with no restore confirmed is closed on the
+    record (`FAILOVER_NOT_COMPLETED`; `"status": "not_completed"` in the
+    report). The command does not end: the custodian tends its shares
+    and watches again, and a failure it still sees is a new decision.
+    What spends the policy for a custodian is a restore it confirmed.
+  - The standby keeps a share only while its decision is open. A token
+    of shares says how much of the decision is left (`decision_open_ms`,
+    under the custodian's signature), and the standby counts that from
+    its own answer to the handshake, by its own clock, for no longer
+    than the policy's life. A key is assembled only while the decisions
+    of as many custodians as give it are open at once. A later release
+    of the same custodian takes the place of its earlier one.
+  - A receipt may name an earlier release of the same custodian: it
+    released again after a restart, or the standby had the key and took
+    longer to restore than a decision lives. It is confirmed by that
+    release when both decisions are about one alarm, by the sentinel's
+    own clock, and recorded under the decision that is open. A restore
+    the standby made on an earlier alarm is refused, and moving to that
+    standby takes a new policy.
+  - A standby that was started again is brought the share anew, at a
+    pace that doubles: what says the share is not there is not attested.
+    One that was killed in the middle of a restore names no key when it
+    is back, and the custodians whose shares gave the key have all
+    released: each sees that nothing is named, comes again, and answers
+    for whichever key the standby then names. Until now they waited out
+    the rest of the decision.
+  - What a custodian could not check it has not refused. Bytes that
+    came by the way to the standby's copy of the outbox and are not the
+    sentinel's, a file that could not be read, the maker of a chip that
+    did not answer: the custodian has found nothing of the generation,
+    releases nothing, records that and why, and comes again, each time
+    after twice the wait. Until now any such failure but an unreachable
+    standby was taken for the custodian's word on the generation, and
+    it did not come again while the standby named that generation. A
+    verifier marks an AMD KDS that gave no answer (`tee.ErrUnreachable`)
+    apart from one that answered that there is no such certificate; its
+    refusal is of the class it was.
+  - `sagvd failover` as a custodian takes no `-confirm-wait`, and says
+    so: how long it waits is the policy's.
+
+  Seen on the release binaries (`test/integration`): one custodian alone,
+  whose decision runs out, and then two; a custodian killed between its
+  decision and the receipt and started again; the standby killed in the
+  middle of a restore and started again. Found by reading the code of
+  steps 9a and 9b; no release carried the defects.
+- **What was sealed under one policy is released under the operator's
+  next** (ADR 0042, decision 4). Until now a custodian held the word
+  beside a share to the policy it was itself running under, so once the
+  operator signed a policy with a higher serial, no generation whose
+  shares had gone to the keys of words could be released: a failover under
+  the new policy, before the sentinel had sealed anything under it,
+  restored nothing. A custodian now holds such a word to the custodian the
+  policy in force names in that place — its signing key, its TEE at a
+  pinned measurement, the sentinel — under whichever earlier policy the
+  word was given (`sentinel.WordCheck.Earlier`). A sentinel that asks a
+  custodian takes a word under its own policy only, as before. A policy
+  that names another machine in a custodian's place does not inherit the
+  first machine's words: that machine reports the shares it cannot take,
+  and the sentinel seals the state anew for the new set — one generation,
+  and no person. Three more models, written before the change
+  (`formal/README.md`, part five; the recorded run is now of fifty-nine
+  models and 397 verdicts). Found by a test of a failover under the next
+  policy; no release carried the defect.
+- **A standby goes on by itself under custodians** (ADR 0042, decision 11
+  and step 9a; ADR 0041). A policy may now name custodians and the
+  standby's own sentinel together (`acpctl failover issue --custodian …
+  --standby-sentinel-pub …`); until now a custodian refused such a policy.
+  After a restore the standby's `after_restore` starts that sentinel under
+  the same policy — `acpctl sentinel watch --policy … --tee … --parent
+  {bundle}` — and it deals every new key to the policy's custodians. It
+  starts only on the standby's TEE at a measurement the policy pins for
+  it, on an outbox that holds none of its generations only with
+  `--parent`, and seals no generation before it holds the words of as many
+  custodians as give a key back: by then the custodians have left the
+  escrow keys of the policy. Each custodian (`sagvd failover
+  -standby-outbox DIR`) goes on after the restore it confirmed. By itself,
+  on its own log, it records `CHAIN_CONTINUED` for the generation after
+  the one restored: the record under the standby sentinel's key, with the
+  standby chip's report, naming the restored bundle as its parent, and
+  dealt to the policy's custodians. It takes its share of every generation
+  the standby seals, answers the standby's sentinel for its word, and
+  watches the standby as it watched the primary; a trigger there is
+  declined on the record (exit code 3). After a failover a custodian
+  destroys no key of the standby's chain: no standby is left whose word a
+  destruction could rest on, until the next policy names one. A custodian
+  started again after the confirmed restore takes all of this up from its
+  own log. Seen on the release binaries (`test/integration`), with the
+  chain moved a second time under the operator's next policy.
+- **The chain a standby continues under custodians, modelled before it
+  is built** (ADR 0042, step 9a; ADR 0041): eleven more models and
+  fifty-five verdicts (`formal/README.md`, part seven; the recorded run
+  was then of fifty-six models and 385 verdicts). After a failover the
+  standby's own sentinel deals each new key to the custodians, and each
+  custodian records the generation that continues the chain. That record
+  is the standby sentinel's on two things together — the signature under
+  the key the policy names for it, and the standby chip's report over
+  the record — and its parent ties it to the failover the custodian
+  carried out. A primary in an attacker's hands continues nothing, also
+  when the standby is a machine of its own image. The models show each
+  of the three checks to be needed; the code is the entry above.
+- **The word of the standby, modelled before it is built** (ADR 0042,
+  step 6, decision 9): six more models and twenty-five verdicts
+  (`formal/README.md`, part six; the recorded run was then of forty-five
+  models and 330 verdicts). A custodian destroys the key a share was
+  dealt to only when the standby holds a later generation whole; it asks
+  the standby under its own signature and with a number of its own, and
+  the standby's chip quotes over the answer. Which program answered, and
+  that it answered this question and not an earlier one, rest on the
+  report and the number, and hold with the endpoint's certificate in an
+  attacker's hands. Which machine answered rests on that certificate
+  alone: a machine of the standby's image answers truly for its own
+  disk. The ADR says so as a limit.
+
+- **A genome key can be dealt to custodians in shares**
+  ([ADR 0042](docs/adr/0042-the-authority-is-a-set-of-custodians.md),
+  steps 3 and 4). `acpctl genome seal` takes `--custodian-key KEY.pem`,
+  once for each custodian, and `--threshold K` in place of `--escrow-to`
+  (a sentinel deals by the operator's policy: `acpctl sentinel watch
+  --policy`, below): the key is split so that any K of the
+  custodians give it back and fewer learn nothing of it (Shamir's scheme
+  over the scalars of P-384 with Pedersen's commitments,
+  `internal/genome/keyshare`), and one share is encapsulated to each
+  custodian's escrow key. Beside the bundle stands `<bundle>.shares`
+  (`vault-genome/key-shares/v1`) in place of the one escrow envelope, and
+  the sentinel's record of such a generation is
+  `vault-genome/seal-record/v2`: it carries the commitments every share
+  is checked against and names the custodians, under the sentinel's
+  signature and the chip's report. Without the flags everything is
+  written as it was, to the byte, and a chain may pass from one to the
+  other. **Not for use yet:** no release authority releases a share
+  until the steps of ADR 0042 that follow; a one-authority
+  `sagvd failover` sets such a generation aside and says why.
+
+- **A failover policy can name custodians, their threshold and their
+  reserve**
+  ([ADR 0042](docs/adr/0042-the-authority-is-a-set-of-custodians.md),
+  step 5): `acpctl failover issue --custodian
+  identity=FILE,endpoint=URL,place=NAME` (once for each, in the order of
+  their shares' indices), `--threshold K` and `--reserve …` (in the order
+  the machines are taken) sign a `vault-genome/failover-policy/v3`. Each
+  machine is read from the file `sagvd identity` printed on it — its
+  signing key, its escrow key, its TEE and measurement — so no key is
+  copied by hand; `acpctl failover verify` prints the set. The policy is
+  refused when it is signed, and again when it is read, if two machines
+  share a signing key, an escrow key or an address; if as many machines
+  as the threshold stand in one place; or if as many as the threshold are
+  of a family whose sealed keys open on more than one machine
+  (`aws-sev-snp`, `aws-nitro`) — the reserve counted with the custodians
+  in both, so that every set a replacement can make keeps the rules; or
+  if it names a reserve for exactly as many custodians as the threshold.
+  A policy without custodians is the v1 or v2 it was, to the byte.
+  `sagvd failover` refuses a v3 policy at start, before it unseals a key:
+  the custodians' own command is the next step.
+
+- **Key release token schema 3: a token of shares**
+  ([ADR 0042](docs/adr/0042-the-authority-is-a-set-of-custodians.md),
+  step 6). A wrapped entry may be one custodian's share of a genome key
+  in place of the key: its purpose says so, and a `share` section names
+  the scheme, the share's index and the commitments every share of that
+  sharing is checked against, all under the custodian's signature. A
+  token holds keys or shares, never both. A token of whole keys is still
+  schema 2 and the same bytes as before; a destination of an earlier
+  release refuses a schema-3 token.
+
+- **A release authority can release its share of a genome key, and
+  confirm the restore the share was for**
+  ([ADR 0042](docs/adr/0042-the-authority-is-a-set-of-custodians.md),
+  step 6; `internal/vault/kms`). The release is the attested release as
+  it is — the same handshake, the same verification of the destination's
+  Evidence, the same release policy and stop list, the same three audit
+  events — and what travels is a schema-3 token: the share encapsulated
+  under a label of its own (`xcc-share`) and bound to the token, the
+  destination's measurement, the key, the scheme, the share's index and
+  the ID of the sharing's commitments. A share that does not check
+  against the commitments it travels with is not released.
+  `KEY_RELEASE_AUTHORIZED` then also says which share of which sharing
+  it was. The restore is confirmed by a v2 receipt: the sharing must be
+  the one the share was of, and a release the receipt names under this
+  authority's index or key must be its own in every part. A key needs
+  only as many shares as its threshold, so a receipt that names other
+  custodians' releases confirms the restore too, and the record says the
+  share was not needed (`share_used`). A release of a whole key, and its
+  confirmation, are what they were. **No command releases a share yet.**
+
+- **A destination can take a genome key in custodians' shares and
+  assemble it itself**
+  ([ADR 0042](docs/adr/0042-the-authority-is-a-set-of-custodians.md),
+  step 7; `internal/bootstrap/crosscloud`). Given the custodians of the
+  operator's policy — each one's signing key, its index, the threshold —
+  the receiver takes a share only under the signature of one of them,
+  under that custodian's own handshake and with that custodian's index;
+  opens it only as a share, bound to its token, this TEE, its key, its
+  index and the sharing it names; and holds it to the commitments its
+  token names. Shares count together only when their tokens name the same
+  commitments. With shares from as many custodians as the threshold it
+  combines the key, holds it to the sharing's first commitment and to the
+  tag in the key's own ID, registers it, and names the releases it used.
+  One custodian's share gives nothing, a second share from the same
+  custodian is refused, and a share that fails its check is put on record
+  with the custodian that signed it while the others still give the key.
+  A sharing whose shares check and give another key than the ID names is
+  put on record as one that gives no key. `GET /v1/crosscloud/custody`
+  shows where each key stands: the shares held, the releases it was
+  assembled from, the shares refused; nothing in it is secret. Such a
+  destination takes no whole key, and a destination of one authority no
+  share; a token under another key than its handshake's no longer uses
+  the handshake up. The restore of a key assembled so is signed for with
+  receipt v2, which names the releases and the shares refused up to the
+  moment of signing, and `GET /v1/genome/restores` shows the same.
+  **`acp-bootstrap` is not given a policy yet.**
+
+- **A release authority can be one of a policy's custodians**
+  ([ADR 0042](docs/adr/0042-the-authority-is-a-set-of-custodians.md),
+  decisions 5 and 6; `internal/vault/failover`). Under a policy that names
+  custodians the executor finds its own place among them by its escrow
+  key, and is refused when it is none of them or signs under another's
+  key. It watches the primary and decides as one authority does — the
+  trigger, the policy's window, the operator's stop — and records
+  `FAILOVER_DECIDED` before anything moves. What it then releases is its
+  share of the key the standby says, under its chip's quote, that it is
+  assembling, after that generation has passed the custodian's own
+  checks: the seal record in the verified chain of its copy of the
+  outbox, no newer than the sentinel's last word, sealed before the
+  cutoff and within the policy's bound, under the primary's chip when the
+  policy pins it, dealt to the policy's custodians, and its own share
+  valid. A copy that is behind, or that has lost its oldest records,
+  takes the seal records and the shares it lacks from the standby, and a
+  later word of the sentinel if the standby holds one, each held to the
+  sentinel's key and to the custodian's own chain first; a file of the
+  copy that does not verify gives way to the standby's that does; no
+  bundle travels to a custodian. A share that does not check is not released and is put on
+  the custodian's record (`CUSTODY_FAULT`). The custodian then confirms
+  the standby's receipt against its own release, and its report says
+  which releases the key was assembled from and whether its share was
+  one of them. One policy serial performs one failover for a custodian as
+  for one authority. Proven in one process: the primary and a custodian
+  lost, the two that remain give the key and the standby restores the
+  last generation sealed before the intrusion, EXACT; one custodian alone
+  gives nothing; with three alive one share is not needed; a copy a
+  generation behind catches up; the operator's stop at two of three stops
+  the release.
+
+- **`sagvd failover` runs as one of a policy's custodians, and
+  `acp-bootstrap` takes the policy in place of one authority's key**
+  ([ADR 0042](docs/adr/0042-the-authority-is-a-set-of-custodians.md);
+  `docs/operator/07_failover.md`, "Under a policy that names
+  custodians"). The same command, under a `failover-policy/v3`: it finds
+  its place among the custodians by its escrow key and refuses to start
+  when it is none of them, or when that custodian signs under another
+  key. `acp-bootstrap` gains a `custody` section — `policy_path`,
+  `operator_kid`, `operator_public_key_path` — in place of
+  `source_authority`: it starts only under a policy the operator signed
+  that names custodians and names this destination, by TEE family and
+  measurement, as its standby; the operator's, the sentinel's and every
+  custodian's key is held to the cryptographic profile first. It needs
+  the `genome` section, whose `bundle_dir` is then a copy of the whole
+  outbox. Not yet: a policy that names custodians and the standby's own
+  sentinel together is refused at start.
+
+  On the release binaries (`test/integration/custody_test.go`, ADR 0042,
+  step 8): a sentinel dealing to three custodians, three `sagvd` each
+  with keys of its own, and an `acp-bootstrap` under the policy. The
+  primary and one custodian lost: the two that remain give the key, the
+  standby restores the generation sealed before the intrusion, gates it
+  EXACT and signs a v2 receipt that names both releases; each custodian's
+  own audit log verifies with five events; the custodian thought lost,
+  coming later, finds the restore done and its share not needed. One
+  custodian alone gives nothing however often it releases, and the
+  standby names the share it refused. A custodian whose own share is
+  spoiled puts the fault on its record and releases nothing, and the
+  other two restore.
+
+- **Which generation: the destination says which key it is assembling,
+  under its chip's quote, and a custodian releases its share of that
+  key**
+  ([ADR 0042](docs/adr/0042-the-authority-is-a-set-of-custodians.md),
+  decision 6; `internal/vault/kms`, `internal/bootstrap/crosscloud`).
+  Custodians and the standby each hold a copy of the primary's outbox,
+  and the copies can differ by a generation when the primary is lost. So
+  that two custodians do not release shares of two keys, the destination
+  names the key in its answer to every handshake, and its TEE quotes over
+  a challenge that commits to the name with the handshake key
+  (`RecipientChallengeV3`); a name changed in transit does not verify.
+  The custodian is asked for its share of that key only after the
+  Evidence has verified, and releases it or records why it releases none
+  (`KEY_RELEASE_DENIED`, stage `custody`). The destination takes shares
+  of the key it named in that token's handshake and of no other. When a
+  newer generation comes to be held whole before the key is assembled,
+  it names that one from then on and drops what it held of the older
+  key, so that a share sent long before cannot hold a restore to an old
+  generation; once a key is assembled the name stays with it. The key
+  named is that of the newest generation the destination holds whole:
+  the bundle, the seal record under the policy's sentinel key, and the
+  shares the record commits to (`restorer.Assembling`). A custodian whose
+  own copy of the outbox is behind is given the records and the shares
+  files the destination holds, as they stand, by
+  `GET /v1/genome/outbox?name=FILE`; they authenticate themselves, and no
+  bundle is served. A custodian needs no bundle (`sentinel.CheckShares`).
+
+- **Restore receipt v2: a receipt that names the releases a key was
+  assembled from**
+  ([ADR 0042](docs/adr/0042-the-authority-is-a-set-of-custodians.md),
+  step 7). A destination that assembled a genome key from custodians'
+  shares signs for the restore as `vault-genome/restore-receipt/v2`: in
+  place of the one decision, request and token it names, under `custody`,
+  the sharing — scheme, threshold and the ID of its commitments — and
+  every release whose share gave the key, by the custodian's index and
+  signing key ID and that custodian's own decision, request and token;
+  and any share that reached it for that key and failed its check, with
+  the custodian that signed it. The chip signs the list with the rest. A
+  restore from one authority's release is signed for as v1, to the byte
+  as before: every receipt recorded on hardware reads and is written
+  again to the bytes its chip signed.
+
+- **Audit schema v11:** nine kinds added, a custodian's log and a host's
+  start under a policy
+  ([ADR 0042](docs/adr/0042-the-authority-is-a-set-of-custodians.md)):
+  `KEY_SHARE_HELD`, `KEY_SHARE_DESTROYED`, `CUSTODY_FAULT`,
+  `CUSTODIAN_LOST`, `CUSTODIAN_HEARD`, `KEY_SHARES_REDEALT`,
+  `CUSTODY_SET_CHANGED`, `FAILOVER_NOT_COMPLETED` and `POLICY_IN_FORCE`.
+  No field changed. A v10 reader refuses a v11 event; a v11 reader
+  verifies every earlier event as it did.
+
 - **A failover policy can name the standby's own sentinel, and the
   authority then records the chain the standby continues**
   ([ADR 0041](docs/adr/0041-a-standby-goes-on-by-itself.md), decision 4):
@@ -156,6 +2752,86 @@ given release can still open.
 
 ### Changed
 
+- **A destination's account of its restores names no path of its host**
+  (`internal/bootstrap/restorer`; `GET /v1/genome/restores`, and the
+  record beside a receipt there is none of). It named the bundle's path
+  (`bundle`) and the restored tree's (`result.target`), and what the
+  after-restore command said, with the paths it was given and its own —
+  behind the token both sides of a release hold, and read by every
+  custodian that asks for a receipt. Now the bundle is named by its file
+  name, beside its digest and its key; the tree by the restore (its
+  directory's name under `restore_dir`); the command by how it ended
+  (did not start or ended by a signal, its exit code, out of time). The
+  record the destination keeps, and its log, keep the paths and the
+  command's words. Finding A8-6 of the pre-release reading.
+
+- **The gate builds the tools the release ships for every platform**
+  (`.github/workflows/vault-gate.yml`, `Makefile`,
+  `docs/doctrine/ci-security-policy.md` §1). The gate built the binaries
+  for Linux on amd64, and the FIPS build; `acpctl`, `acp-keygen` and
+  `vgconsole` for macOS, Windows and Linux on arm64 were built at the
+  release alone: a change that did not build `acpctl` for Windows passed
+  the gate, and only the release would have found it (finding N8 of the
+  pre-release reading). The build step runs `make build-cross` too, and
+  so does `make vault-gate`.
+
+- **A package of the unit tests is given 25 minutes** (`Makefile`,
+  `.github/workflows/vault-gate.yml`). `make test`, `make test-race`,
+  `make test-fips140-only` and `make coverage` gave `go test` no time, so
+  a package ran under go test's own ten minutes. The largest,
+  `internal/vault/failover`, takes 283 s on four cores, the size of a CI
+  runner, and 362 s under the race detector: past half of the ten
+  minutes, on a machine faster than a runner. `UNIT_TIMEOUT` gives a
+  package 25 minutes, under the 45 of the job that runs each of those
+  targets, so that a test that hangs ends with go test's stacks of every
+  goroutine, and not with the job cut off.
+- **The gate runs its tests in parallel jobs** (`.github/workflows/vault-gate.yml`,
+  `docs/doctrine/ci-security-policy.md` §1). The gate was one job of 30
+  minutes, and the tests ran in it four times over — unit, the race
+  detector, `fips140=only`, coverage —, each the whole suite; with the
+  tests of the replacement of a custodian they came, on four cores of
+  Linux, to about 34 minutes. The checks that read the tree and build it
+  are one job now, and each way the tests run a job of its own; the job
+  named `vault-gate`, the check main requires, joins them: it runs
+  whatever they came to, and is green only when every one is, so a job
+  that fails, or never runs, is no green gate. Every step is the step it
+  was, under the same pins.
+- **An X25519 key of low order is found by its encoding, not by a
+  probe** (`internal/vault/kms`). `ValidateRecipientPublicKey` held an
+  X25519 key to a probe: it made a key of its own and an exchange with
+  the one given, and took an all-zero secret for a point of low order —
+  two multiplications on the curve and a draw of randomness for each key
+  held. Every machine of a re-dealing holds the keys of the offers it
+  reads on each of its rounds, and on Linux a third of the time of the
+  failover package's tests went there. Now the key's u-coordinate, its
+  top bit cleared as RFC 7748 decodes it, is compared in constant time
+  with the seven encodings of the points of order dividing 8 on the
+  curve and its twist (libsodium's list): what is refused is what was
+  refused before, and nothing else. A test holds the check to X25519
+  itself on each of the seven, with and without the top bit, on the
+  values about p = 2^255−19, on small values, on random bytes and on keys
+  made on the curve; four breaks are caught.
+- **A hang-up at the TLS handshake is on the record as a hang-up**
+  (`cmd/sagvd`, `internal/compute/returnpath/transport`). Since 0.9.0
+  the Return Path handshake tells a peer that closed or lost its
+  connection (`peer_disconnected`) and a deadline that passed
+  (`deadline_exceeded`) from a refusal, on the authority's audit as in
+  its log. The TLS handshake before it did not: whatever ended it went
+  on the record as `tls_handshake_failed` under category `authority` —
+  a probe of the port, and a worker stopped in the middle of its dial,
+  read as refusals by the authority. They are classified now as the
+  Return Path handshake classifies them (`transport.Interrupted`), on
+  the `TRUST_EVALUATED` record of phase `tls` and in the log line, which
+  names the code. What the TLS layer says of the peer — no certificate,
+  one that does not verify, a peer that does not speak TLS 1.3 — is
+  `tls_handshake_failed` and `authority`, as it was, and
+  `sagvd_handshake_failures_total{phase="tls"}` counts all of them, as
+  it did. Whoever counted `tls_handshake_failed` records as refusals
+  counted hang-ups among them, and no longer does
+  (`docs/operator/triage_table.md`). An integration test found it: it
+  holds every refusal on the record to carry the delegated Verifier's
+  word, lets hang-ups pass, and under load a worker's hang-up fell in
+  the TLS handshake.
 - `genome.json` gains the `training` section and a genome directory gains
   `state/` (twice the adapter's size, sealed with it). The schema stays
   `vault-genome/lora-genome/v1`: the section is an addition, the gate reads
@@ -181,6 +2857,1507 @@ given release can still open.
   (vault-genome/proof-clock run 42046284880).
 
 ### Fixed
+
+- **An accusation gives up the key of one envelope, and the keys of a
+  generation go with its share** (`internal/vault/redeal/statement`,
+  `internal/vault/redeal/kept`, `internal/vault/redeal/replace`,
+  `internal/vault/failover`, `scripts/hardware-test/authority-quorum`;
+  ADR 0042, decision 8). A member offered a dealer one key for a whole
+  re-dealing, and the dealer sealed every generation's sub-share to it. An
+  accusation, which gives that key up, opened the accuser's sub-share of
+  every generation the dealer dealt it: at a threshold of two, a member
+  that held its own sub-share of the same dealing and an old share of its
+  own held two old shares — the key of the sharing in force — on one
+  custodian compromised and one machine at fault. And the key stayed as
+  long as the re-dealing lasted for the member, so the share of a
+  generation it destroyed as past its count could be made again from the
+  key and the dealing kept. Now a dealer asks each member for a key for
+  each envelope — its opening, which seals nothing, and each generation it
+  deals, which the question names by its genome key's ID
+  (`custody-question/v1`, `custody-offer/v1`: `key_id`) —, seals each
+  generation's sub-share to that generation's key, and carries the offers
+  of each generation with it (`custody-dealing/v1`:
+  `generations[].offers`; the top-level `offers` are the opening's); a
+  generation is dealt as soon as the offers of its keys are all there. An
+  accusation names the generation (`custody-accusation/v1`: `key_id`) and
+  gives up that one key; the judgment opens that one envelope, and names
+  the accuser of a generation the dealing does not deal. A member makes
+  one key for an envelope and none again once it is destroyed, and for one
+  dealer no more than its opening and `statement.MaxGenerations`
+  generations (`kept.MaxOffersOf`): with a key for each key ID named, a
+  compromised custodian could otherwise have a member make and keep keys
+  without end. The keys of a generation go once its share made there is
+  destroyed, or the generation is in force for the member by another
+  re-dealing (`replace.SpendGeneration`, `replace.SpendGone`,
+  `failover.RedealtShares.SpendGone`), and the record of a key destroyed
+  names the envelope, its reason the envelope's (`KEY_SHARES_REDEALT`, act
+  `spent`: `key_id`). A round whose keys it cannot tell now says so and
+  takes its turn; a file of a dealer's keys that is not one stops the
+  machine whatever the order of the names. What an accusation still shows
+  is the accuser's sub-share of one generation, a point of the dealer's
+  share of it: the limit "What an accusation shows", and the review's
+  question 29. The statements are not released, and change in place.
+  Finding A1-5 of the pre-release reading.
+
+- **A custodian whose share was not needed confirms only a restore of its
+  own alarm** (`internal/genome/receipt`, `internal/bootstrap/crosscloud`,
+  `internal/bootstrap/restorer`, `internal/vault/kms`; ADR 0042,
+  decision 5). The receipt of a key assembled from other custodians'
+  shares named none of that custodian's releases, and it confirmed the
+  restore by any receipt of the key on the same chip: an earlier one of
+  the same generation, given again by whoever stands on the way to the
+  standby, passed. Now the standby names in the receipt the releases of
+  the key's sharing that came after it was assembled (`custody.late`:
+  the latest of each custodian whose share did not give the key), and
+  signs the receipt again as one comes; the custodian confirms by the
+  receipt that names its own release — among those that gave the key,
+  as late, or among the shares refused — by its decision, request and
+  token, and by no other; one that names none is no word yet, and it
+  asks again. Freshness is held by the standby's signature: no clock is
+  compared. Finding A6-9 of the pre-release reading.
+
+- **A shares file is read as long as a writer can make it**
+  (`internal/genome/escrow`, `internal/genome/sentinel`,
+  `internal/vault/kms`, `internal/vault/failover`; ADR 0042, decision 4).
+  A policy may name 255 custodians, each word beside a share 64 KiB; the
+  sentinel wrote a shares file with no bound, every reader read one of at
+  most 1 MiB, and a custodian took one from the standby within the 4 MiB
+  of any answer: with sixteen custodians whose words are at the bound,
+  or about a hundred with words of the usual size, nobody could read the
+  generation its writer wrote. And the file was indented, which indented
+  the words too, and wrote each `<`, `>` and `&` of a word in six bytes:
+  how long it was turned on more than its bounds. Now the document is
+  written compact, with each word as it came, and
+  `escrow.MaxSharesBytes(n)` is the most a document of n shares can be,
+  each field at the most the policy's bounds let it be; the writer
+  writes nothing longer, and the outbox's readers, the routes that give
+  its files and the transport that takes them from the standby hold a
+  shares file to it — to the record's custodians where the record is at
+  hand. A record is held to 1 MiB, as before. Finding A1-7 of the
+  pre-release reading.
+
+- **A key a destination assembled from custodians' shares goes when the
+  decisions it was released under are closed** (`internal/bootstrap/
+  crosscloud`; ADR 0042, decision 5). A restore that failed left the key
+  assembled in the destination's keystore, so a later release could try
+  again; under custodians a later release found the key assembled and
+  did not assemble it again, and the key stayed for good. Now it stays
+  while one of the decisions its shares came under is open — the
+  standby restores it, and tries a restore that failed again, while one
+  of them can still take the receipt — and is erased, with what was
+  assembled of it, when the last closes, whether anything comes for it
+  or not; a later release, under decisions open then, assembles it anew.
+  `crosscloud.KeyRegistrar` gains `EraseSealing`, which
+  `keys.InMemoryStore` has. Finding A8-10 of the pre-release reading.
+
+- **A generation sealed long before its failover is not lost to its
+  chip's maker** (`internal/vault/failover`, `internal/genome/sentinel`,
+  `cmd/sagvd`; ADR 0042, "What a later reader cannot check"). At a
+  failover a custodian checked the report of the primary's chip on the
+  record of the generation anew, against the maker's certificates as they
+  were then: a generation sealed weeks before — the state unchanged since
+  — met a certificate of the chip's key that had run out, or a TCB raised
+  since, and the true record was refused as found; a maker that did not
+  answer left the custodian with no word. The record cannot be read on
+  its claim alone: a thief of the sentinel's key could sign one, though
+  not the chip's report. Now the custodian names on `KEY_SHARE_HELD` the
+  record it took its share by (`record_sha256`: the record whole,
+  signature and report and all) where its keeper held the record's
+  report to the chip as it read it; at the failover that record is held
+  to that line of its log and to what its report claims — a measurement
+  the policy pins —, and any other record to its report as the failover
+  finds it. So is the record a custodian follows the standby's chain from
+  (`failover.FindFollowing`). Finding N10 of the pre-release reading.
+
+- **A machine of the reserve no longer holds a replacement back for
+  good** (`internal/vault/redeal`, `internal/vault/redeal/replace`,
+  `internal/vault/failover`, `cmd/sagvd`; ADR 0042, decision 8). A
+  machine bound a rank of the reserve to the first re-dealing of it that
+  it knew: a machine of the reserve that was dead, re-dealings one
+  custodian began alone, or a loss after a replacement that never stood
+  kept every later replacement out. Now a machine knows and takes part
+  in more than one re-dealing of a rank, by these rules, walked over
+  every order of acts: of the re-dealings that leave different
+  custodians out, a custodian accepts the openings of those that leave
+  one custodian out, and of no other, for good — one it can accept no
+  more it does not open, and one it opened holds nothing back —; the
+  machine that comes in accepts the openings after every custodian that
+  deals, and so follows them where two re-dealings would bring it into
+  two places. A custodian says once, at `INFO`, of a re-dealing of the
+  other side that it takes no part in it. Where the custodians that stay
+  chose two sides, none stands and nothing is destroyed: the set opens
+  its generations by its old sharing, and the operator's next policy
+  carries it on (the limit the walk reaches). A machine of the reserve
+  that has kept silent to a custodian that stays for longer than
+  `lost_after` — no offer, no contents of a parcel — is gone past: the
+  custodian says so, naming it, and opens the replacement into the same
+  place by the machine after it. A live test runs it on the release
+  binaries with the first machine of the reserve never started. Finding
+  A4-1 of the pre-release reading.
+
+- **A re-dealing stands on what of the machine's own is on its log**
+  (`internal/vault/redeal/replace`). A member kept its acceptance while
+  its audit log took no record of it, and stood on it all the same: the
+  record that the re-dealing stands, or that a generation is in force
+  (`CUSTODY_SET_CHANGED`), went on the log before the
+  `KEY_SHARES_REDEALT` of the acceptance it names. Now the machine's own
+  acceptances go on its log first, as its parcel has them before it
+  gives them; while the log takes no record nothing stands.
+
+- **The stolen-seed leg of the GCP failover kit shows what it says**
+  (`scripts/hardware-test/gcp-failover`). Since the sentinel's arming is
+  on the record (ADR 0043), the thief's sentinel did not start on the copy
+  of the primary's outbox — the primary's last heartbeat says compromised,
+  and its arming names tripwires the thief does not have —, so nothing of
+  the thief's was written, and the leg was declined on the primary's
+  silence alone. Now the thief does what a thief holding the seed can:
+  arms a sentinel of their own on the standby's chip, puts that arming
+  record in the place of the primary's, and signs the next heartbeat on it
+  (`thief/`, built with the kit, in no release); the sentinel's program
+  then goes on with the stolen chain. The leg's hard checks are that the
+  thief's arming, heartbeat and generation 2 were written, and that the
+  executor refused them by the chip. Finding N6.
+
+- **A fault the log did not take is put there at the next turn**
+  (`internal/vault/redeal/replace`, `internal/vault/redeal/kept`). A
+  member that found a dealing showing its dealer wrong kept the dealing
+  as refused and then put the fault on its log; one that accused kept
+  the dealing, then the accusation, then the record, and then destroyed
+  the key it gave up. When the log did not take the record, or a stop
+  fell between, the dealing stayed kept, and a dealing kept as refused
+  is not fetched again: the fault was never on the log; a stop before
+  the accusation was kept left it never kept nor sent, and the key never
+  destroyed. Now what the member found is kept first — the record, and
+  the accusation when it makes one —, then the dealing, then the rest,
+  and it is taken off once all of it is done. The next turn, or the
+  dealing that comes again, finishes what was left: the fault as it was
+  found, when it was found, once. What was found of a dealing not kept
+  yet is taken off, and the dealing is checked anew when it comes. And
+  a fault is on the log as the record of that finding: a verdict on
+  another member's accusation of the same dealing, naming that member
+  wrong, no longer stands in the place of the member's own record, which
+  names the dealer. Finding A2-5 of the pre-release reading (A3-9 the
+  same).
+
+- **The shares a sentinel deals, and the copies of a private key a KEM is
+  given, are cleared once used** (`internal/genome/escrow`). The shares
+  of a key that `SealSharesTo` splits stayed in memory after each was in
+  its envelope, and every copy of a private key lent to an unwrap or a
+  seal (`PrivateKey.Bytes`) stayed after the call. Now the shares are
+  wiped when the shares document is made, and each copy is cleared when
+  the call it was lent to returns. What is cleared is memory: no test
+  tells it, and the tests show that nothing else changed. Finding A1-3
+  of the pre-release reading.
+
+- **The second reader of key shares holds the form too**
+  (`tools/keyshare`, `internal/genome/keyshare`, `internal/genome/escrow`).
+  It dealt the vectors' sharings again and agreed on the arithmetic, and
+  read nothing of the form: not the bytes of a share or a sub-share, not a
+  dealing's ID, not the AAD a sub-share's envelope is bound under, and not
+  the bounds — a threshold of two at the least, at most 255 shares,
+  indices 1 to 255. The vectors now carry the bytes of every share and
+  sub-share and every dealing's ID, escrow writes down the AAD of four
+  envelopes' contexts, and the reader writes each again, parses it back,
+  refuses another length, an index out of bounds and a value at the
+  group's order, and holds every sharing to the bounds; the differential
+  test has it refuse each spoiled. Finding A1-9 of the pre-release
+  reading.
+
+- **What a destination says on the wire names no path of its own**
+  (`internal/bootstrap/restorer`). A handshake that found nothing whole was
+  refused with the bundle directory's path, to every custodian that asked;
+  and a restore that failed — on a file, or on a bundle that came to carry
+  another key — had its error, the paths of the bundle directory and of
+  the restore directory in it, in the restore's record and in the failure
+  the TEE signs for every source. Now what the destination says names its
+  directories by what they are, the one inside the other too; its log
+  keeps the error as it was. Finding A8-6 of the
+  pre-release reading, part (d).
+
+- **What a peer sends a destination is bounded before it is checked: in
+  time, in work, and in its names** (`internal/contracts`,
+  `internal/bootstrap`, `internal/genome/bundle`, `internal/shared/ids`,
+  `cmd/acp-bootstrap`). A token's check for a second share of one sharing
+  compared each share's commitments with every earlier one's, before its
+  signature was checked: a token of N shares of one key cost N² — 100 000
+  of them took nine seconds. Of the bodies a destination reads only a
+  handshake's had a deadline: a token, a refusal or a holding that
+  trickled held its reader for as long as it liked, and a bundle's upload
+  took the upload lock first and then read its body, so one slow upload
+  held every other — the bundle a restore waited for among them. And the
+  IDs a peer names — of a handshake, a token, a refusal — were kept,
+  logged and recorded of any length and with any characters. Now a second
+  share of one sharing is found in one look (each sharing named by its
+  commitments, each with its length); every body is read within the time
+  the server gives its answer, an upload's before anything is ordered —
+  only the look for another bundle of the key and the rename are under
+  the lock (`bundle.Stage` and `Commit`); and an ID off the wire is 1 to
+  256 bytes of UTF-8 with no control character (`ids.CheckWire`), or the
+  document is refused. Finding A8-6 of the pre-release reading, parts
+  (a) to (c).
+
+- **A round holds no more than one statement's worth of each member
+  before it checks a signature** (`internal/vault/redeal/replace`). A
+  custodian's round asks every other member at once and fetches, of each,
+  every statement of its parcel it does not keep, and checks a signature
+  only once all have answered. Only the dealings of other dealers were
+  bounded by bytes; of one member a round would fetch 65 dealings and 65
+  acceptances of up to 4 MiB, and every accusation with the dealing it
+  accuses — about a gibibyte of one member of a set of three, and as much
+  of each other, held unchecked, at every round, for whoever answered at
+  the member's address. Now a fetch of one parcel brings the first
+  statement missing and no more in all than the largest statement may be
+  (`MaxFetchBytes`: an accusation with the dealing it accuses); the rest
+  comes at the rounds after, as the dealings of other dealers did. ADR
+  0042, decision 8, says the bound. Finding A4-10 of the pre-release
+  reading.
+
+- **A set of dealings whose share a member destroyed keeps no other from
+  being accepted** (`internal/vault/redeal/replace`). A member joins and
+  keeps its share of each generation of a set of dealings, and then
+  accepts the set. One that stopped between the two — or whose chip did
+  not sign the acceptance — held the shares and no acceptance, and when its
+  share of one of those generations was destroyed since, on purpose — the
+  generation in force by another re-dealing, or no longer kept —, every
+  Join after came to that set first, could not keep the share again, and
+  stopped there: no other set of the re-dealing was accepted by it, ever.
+  An acceptance that left the generation out would say another thing than
+  the others' and stand no certificate, so the set is dead for that
+  member. Now a set with a generation whose share the member has destroyed
+  in that re-dealing is accepted no more, nothing more of it is joined, and
+  the other sets are accepted as before. Finding A3-10 of the pre-release
+  reading.
+
+- **A trigger is not held behind the custodians' rounds, and no round
+  records after it** (`cmd/sagvd`, `internal/vault/redeal/hearing`). When
+  a custodian's watch saw the primary fail, it waited for the rounds of
+  its re-dealings under way, and a decision in them waited for the
+  hearing's round of questions to end — up to the time an answer is
+  waited for, a sixth of the policy's lost-after, whatever the trigger
+  said: the failover began that much later. And the rounds went on after
+  the tending had ended: what a round recorded — an opening, a dealing,
+  a record that a sharing is in force, a destruction — went on the log
+  though the custodian had left the shares it tends. Now the rounds begin
+  nothing once the tending has ended, a round records nothing once the
+  custodian has left the tending it was taken in (as the keeper's acts),
+  and a decision waits for a round of questions no longer than its own
+  context lasts. Finding A9-4 of the pre-release reading.
+
+- **A destruction that stops on the way is finished at the next start, and
+  is a destruction from its record on** (`internal/genome/sharekeys`,
+  `internal/vault/redeal/kept`, `cmd/sagvd`). A destroyed secret's file was
+  overwritten with zeros under its own name and then removed. A machine
+  that stopped in between left zeros where a key's offer had been, and the
+  re-dealing it was in did not open at any start after: the store read the
+  file to tell it from the dealer's next key. The sub-shares a dealer
+  dealt itself were left as zeros the same way. And when the directory
+  could not be synced, the bytes of a key were overwritten before the
+  record of its destruction was known to be on the disk — a crash could
+  keep the zeros and lose the record. Now a destruction moves the file out
+  of its name first; only when that is on the disk — and the record with
+  it, in the same directory — is the file overwritten and removed, under
+  the name it was moved to. A file a store reads is never half destroyed,
+  and the next start finishes every destruction it finds moved. The
+  standing key is wiped before its record takes its place, so its bytes
+  are overwritten and not only unlinked. In the store of re-dealings a
+  record written is a destruction: the key or share it names opens nothing
+  and is listed once, as destroyed, whatever is left of its file; a second
+  destruction finishes the wipe and leaves the record as it was. And a
+  custodian's `sagvd failover` no longer holds a copy of its escrow key's
+  private half besides its store: the copy opened at start is cleared once
+  the custodian's keys are open, so nothing of the key is left in the
+  process after the store destroys it. Findings A9-6 and A2-6 of the
+  pre-release reading.
+
+- **A custodian says nothing to a destination its policy does not release
+  to** (`internal/vault/kms`). A custodian held the generation a
+  destination named to its checks, and on a finding signed its refusal —
+  its reason under its signature — and sent it, before its policy looked
+  at the destination: one that is not the policy's standby, or under the
+  operator's stop, was told. And what a destination named as the key it is
+  assembling went onto the custodian's log of any length. Named by a
+  reading (A8-9, 24.11); shown by tests that fail without the change. The
+  policy is asked first, of the key the destination names; a destination
+  it does not release to gets no share and no refusal, and nothing is held
+  to the checks for it. The key it names is a genome key's ID, or the
+  handshake is refused before anything of it is recorded.
+
+- **A handshake's key is erased when its life ends, and a share's values
+  once a key is combined** (`internal/bootstrap/crosscloud`,
+  `internal/genome/keyshare`). A destination erased the key of a handshake
+  past its life only at the next handshake, or when it was counted: with
+  none to come, it stayed — and a token taken on its way, with that key,
+  would open the genome's key. The shares a destination combined a key
+  from kept their values after the combining. Named by a reading (A8-10,
+  24.11); the first shown by a test that fails without the change. A
+  handshake's key is now erased at the end of its life whatever comes,
+  and `keyshare.Share.Wipe` erases the values of the shares once the key
+  is combined. The key a failed restore leaves in the keystore stays, as
+  before, so that a later release can try again: that is a question of
+  design, put for review.
+
+- **A question of the hearing is answered once, and in its round**
+  (`internal/vault/redeal/hearing`). The custodian asked took a question
+  under its asker's signature whatever its date, and as often as it came:
+  whoever once recorded a question of one custodian's to another could
+  present it again from anywhere, and each time it was charged to the
+  asker's pace — whose own question of the round was then refused, and
+  the custodian asked counted silent to it, and in time held lost. Named
+  by a reading (A4-6, 24.11); shown by a test that fails without the
+  change. A question dated more than a round from the clock of the
+  custodian asked is not taken, nor one of a number it answered, and
+  neither is charged to the pace. A refusal over HTTP stays silence: it is
+  signed by nobody, and taken for a sign of life it would let whoever
+  stands between keep a machine that is gone from being held lost.
+
+- **A later word that says the sentinel was stopped stands a custodian
+  down** (`internal/vault/failover`). A custodian whose copy of the outbox
+  was behind took a later heartbeat the standby named for the generation
+  and the time it gave, whatever it said: one that said the sentinel was
+  stopped by its operator — a word that there is no failover — and the
+  custodian went on with the failover its own watch would not have
+  started. Named by a reading (A6-6, 24.11); shown by a test that fails
+  without the change. Such a word stands the custodian down as its own
+  watch would — under `stopped_grace_seconds` 0 for as long as it is
+  named, under a grace until the grace has passed since the custodian
+  first learned of it —, unless a report of a compromise is the last word
+  beside it.
+
+- **A signed policy and a stop list read the same to every reader**
+  (`internal/vault/failover`, `internal/vault/revocation`,
+  `internal/shared/safejson`). Both were taken with anything after the
+  document, with a name given twice in one object — or twice but for its
+  case —, and with a name that matched a field only by folding its case:
+  the signature holds what the host read, and the file could show another
+  meaning to whoever inspected it with a reader that takes the first of two
+  names, or matches names exactly. And the four durations of a policy in
+  seconds were refused only when negative: past what `time.Duration` holds
+  they wrapped, and a quarantine of 10^10 seconds quarantined nothing.
+  Named by a reading (A6-10, 24.11); shown by tests that fail without the
+  change. Each document is now one, with nothing after it, and held by
+  `safejson.Exact` to reading the same to every reader; a duration is at
+  most what `time.Duration` holds.
+
+- **A receipt of a restore is held in every part a custodian records**
+  (`internal/vault/kms`). A custodian whose share was not needed — the
+  key came of a sharing it released none of — recorded the restore
+  without holding what the receipt said of the generations the
+  destination stepped back from; and what generation the receipt said it
+  restored went on every custodian's record held to nothing. Named by a
+  reading (A6-9, 24.11); shown by tests that fail without the change.
+  The step back is held whatever sharing the key came of, before a share
+  is said not to have been needed, and the generation is the one the
+  genome key's ID names.
+
+- **An older signed policy file does not take a host back**
+  (`internal/vault/failover`). A host refused a policy of a lower serial
+  than one on its log only where it had decided a failover under the
+  higher: a host that had run under a newer policy — held shares,
+  destroyed keys, or only watched — and was started again with an older
+  signed file ran the older one, its set, its standby and its pins. Named
+  by a reading (A6-8, 24.11); shown by tests that fail without the
+  change. A host now records its start under a policy the first time
+  (`POLICY_IN_FORCE`), and refuses a lower serial than any record of its
+  own shows it ran under.
+
+- **A record of the sentinel's key alone does not go into a custodian's
+  copy** (`internal/vault/failover`). Under a policy that pins the
+  primary's chip, a custodian whose copy of the outbox was behind took
+  the records it lacked from the standby under the sentinel's key alone:
+  a record made by whoever holds the key outside the primary went into
+  the copy and stayed, and the sentinel's record of that generation,
+  when it came, did not take its place. Named by a reading (A6-7, 24.11);
+  shown by tests that fail without the change. A record from the standby
+  now goes into the copy only under the chip and only after every one
+  before it on the way, with its shares; the custodian vouches only for
+  a generation whose record its copy holds, and has no word on one
+  reached past a record that did not go in. Every refusal is as it was.
+
+- **A key no longer held is offered to nobody** (`internal/vault/failover`).
+  A custodian's word offers the newest key of its store for its next
+  share, and did not ask whether that key was still held: a newest key
+  destroyed — the record of its destruction written — was offered again,
+  and a share dealt to it would have opened nowhere. Named by a reading
+  (A5-6, 24.11); shown by a test that fails without the change. A key no
+  longer held is as one already used: the custodian makes a new one.
+
+- **A file of the outbox is read as the file at its name**
+  (`internal/genome/sentinel`). A reader of an outbox looked at a file —
+  a regular file, within its bound — and then read it by its name: a link
+  put in its place between the two was followed, and the outbox route of
+  a destination served what it pointed to, unverified — any file of the
+  host the process may read. Named by a reading (A8-8, 24.11); shown by a
+  test that fails without the change. The file at the name is opened as
+  it is there — a link is not followed (`O_NOFOLLOW`; on Windows the
+  reparse point itself), a FIFO does not hold the reader (`O_NONBLOCK`) —
+  and every check is made on the file opened: a regular file, within its
+  bound, read through it and not grown past it. A file its writer renamed
+  into place as it was read is read whole, the old or the new.
+
+- **A file in its place with its directory unsynced is in its place**
+  (`internal/genome/sharekeys`). When a key's file had gone into its
+  place and the directory could not be synced after it, the key was not
+  among the store's, and every key made after it was refused — its file
+  "already exists" — until a restart; a record of a destruction in its
+  place so left the key held. Named by a reading (A1-6, 24.11); shown by
+  a test that fails without the change. Such a key is given to nobody —
+  its file may not outlive a crash — and the next is numbered after it;
+  such a record is a destruction.
+
+- **A key is destroyed once the record of its destruction is written**
+  (`internal/genome/sharekeys`, `internal/vault/failover`). When the
+  record was written and the key's file could not then be wiped, the
+  key stayed held in the running process and still opened its shares,
+  and the keeper still held the generations it opens and named them in
+  its word — while the custodian's log had the destruction, and a
+  restart found the key destroyed. Named by a reading (A1-4, 24.11);
+  shown by tests that fail without the change. The key gives nothing
+  from the moment its record is written; what is left of its file is
+  said, and the next start wipes it, as it did.
+
+- **The lineage a custodian gives is read with its rounds free**
+  (`internal/vault/failover`). A custodian gives the lineage of its set to
+  whoever asks (`GET /v1/custody/lineage`), and read it from its store —
+  every re-dealing that stands for it, with its records, up to sixteen
+  megabytes — under the lock every round of a re-dealing and the keeper's
+  pass take: whoever asked often enough held the re-dealings back. Named
+  by a reading (A4-8, 24.11); shown by a test that fails without the
+  change. What the lineage is made of is taken under that lock, and the
+  store, which has a lock of its own, is read with it free.
+
+- **The word beside a share is held to what its report claims, not to
+  the report again** (ADR 0042, "What a later reader cannot check";
+  `internal/genome/sentinel`, `internal/vault/failover`). A custodian held
+  the word beside each share — whose key the share went to — to the
+  report of its custodian's TEE again, against its chip maker's
+  certificates as they are at the moment of the read: in a failover, as
+  it followed the standby, as it took its share. A failover may come long
+  after the sentinel took the word: with AMD's service silent the
+  custodian said nothing of the generation and the failover waited, and
+  with a certificate past its validity or a TCB floor raised since it
+  refused a generation the custodians hold, and the standby stepped back
+  from it. Named by a reading (N9, 26.11); shown by tests that fail
+  without the change. The word is now held to its custodian's signature
+  and to what its report claims — the measurement it names, over the
+  word, one the policy pins (`sentinel.WordCheck.Later`, `tee.Claimer`)
+  —; a verifier that reads no claims has not checked it
+  (`tee.ErrUnreachable`), and neither has a later reader of a statement
+  whose verifier reads none.
+
+- **A record dealt to a set a custodian does not know is held in its own
+  place** (ADR 0042, decisions 8 and 9; `internal/vault/failover`). A
+  custodian said nothing in a failover of a generation whose record named
+  a set no re-dealing it knew left in force, and came again. Two records
+  are such for every custodian, and for good: one that names a set no
+  re-dealing left — a sentinel's, by the hand of whoever holds its key —,
+  and the newest under the operator's next policy when that policy pins
+  another measurement for a machine of the set under the same key and so
+  inherits nothing of the re-dealing (the sentinel seals nothing anew
+  for that: the machines are the same). Nobody refused, and the standby
+  had nothing to step back by: the failover waited on that generation.
+  Named by a reading (N7, 24.11); shown by tests that fail without the
+  change. Such a record is now held in the custodian's own place in the
+  set in force for it, as a record of a policy after its own is: the
+  dealing to it there, its place its own, and it releases its share; its
+  place another's, or the share not what the record says, it refuses.
+
+- **A lineage is asked for again only when the outbox could not keep
+  it** (ADR 0042, decision 9; `internal/genome/sentinel`,
+  `docs/operator/07_failover.md`). The sentinel asked a custodian for
+  its lineage again a minute later when the refusal said that a chip's
+  maker did not answer, and the operator's guide said so, and that a
+  lineage in the outbox the heartbeat does not name is held with every
+  machine's TEE verified. Holding a lineage asks no chip's maker: its
+  statements are held to their makers' signatures and to what their
+  reports claim (the two entries below), and that path of the sentinel
+  could not be taken. A lineage refused is refused for what it is, and
+  the custodian is asked again under its next word, as for any other
+  refusal; one that held and that the outbox could not keep is asked
+  for again a minute later, as before. The guide says what is held.
+
+- **What the operator's next policy inherits is held to what each report
+  claims, not to the report again** (ADR 0042, decision 8 and "What a
+  later reader cannot check"; `internal/shared/tee`,
+  `internal/vault/redeal/statement`, `internal/vault/redeal/replace`,
+  `internal/vault/failover`). The next policy held each statement of a
+  re-dealing it inherits — made under the policy before, long before —
+  to the report of its machine's TEE again, against its chip maker's
+  certificates as they are at the moment of the read: an outage of AMD's
+  service, a certificate past its validity or a floor raised since, and
+  the next policy inherited nothing of the re-dealing, and released
+  nothing of the generations it dealt anew. Named by a reading (A4-5,
+  24.11); shown by a test that fails without the change. A verifier now
+  reads what a report claims of its machine with nothing that turns on
+  the moment of the read (`tee.Claimer`): its launch measurement, and
+  that it is over the statement — by the first half of REPORT_DATA for
+  gcp-sev-snp, gcp-sev-snp-vtpm and aws-sev-snp, by the vTPM's quote
+  under the key the report names for azure-sev-snp, and by the
+  attestor's signature, which the policy pins, for the simulated TEE. A
+  later reader holds the measurement claimed to those the policy pins for
+  the machine (`statement.Check.Later`), and the next policy reads what
+  it inherits so: one that pins another measurement there inherits
+  nothing, as before. A lineage, read as a record, holds each statement
+  to what its report claims as well.
+
+- **A lineage is held to the signatures of its statements, not to their
+  reports again** (ADR 0042, "What a later reader cannot check";
+  `internal/vault/redeal/replace`, `internal/vault/redeal/statement`).
+  Every read of a lineage held each acceptance and each record that a
+  re-dealing stands to the report of its machine's TEE again, against its
+  chip maker's certificates as they are at the moment of the read: an
+  SEV-SNP report is held to the certificate of its chip's key in that
+  certificate's validity then, to the TCB the verifier accepts then, and,
+  where the certificate is not at hand, to an answer of AMD's service. An
+  outage of that service, a certificate past its validity, or a floor
+  raised since, and a lineage that held is refused: the machine that came
+  in by a second replacement could not hold the lineage of the first, the
+  standby could not hold the lineage a handshake carries, a sentinel could
+  not learn its set, and a machine that came in could not be started
+  again. Named by a reading (A4-5,
+  24.11); shown by a test that fails without the change. A lineage, read
+  as a record, now holds each statement to the policy, the machine the
+  policy names in its place and that machine's signature, which covers the
+  report; the report is to be there, and is not checked again. What a
+  re-dealing under way takes is checked in full, as before. What the
+  operator's next policy inherits is held as it was, until its rule of
+  measurements is held to what each machine attested under its own
+  signature (the entry above).
+
+- **A dealer that tells two members different things is shown wrong**
+  (ADR 0042, decision 8; `internal/vault/redeal/replace`). A dealer that
+  gave one member one dealing and another a second — two openings, or two
+  dealings of one generation — was never shown wrong: a machine's parcel
+  carried its own statements alone, no member held both, the members'
+  acceptances said different things and the re-dealing did not stand, and
+  what waited named an honest member, not the dealer. A dealer shown wrong
+  by two dealings that reached one member was shown wrong there alone.
+  Named by a reading (A3-7, 24.11); shown by tests that fail without the
+  change. A parcel now carries the dealings of the other dealers its
+  machine keeps, taken or kept apart, each taken as its dealer's: every
+  member comes to hold both dealings under the dealer's signature and names
+  the dealer at fault by them, as a custodian opens a re-dealing once and
+  deals its share of a generation once. The contents of a parcel name
+  them as a kind of their own, as many as a machine keeps of each dealer;
+  what a machine keeps of them is not fetched again, and of the rest no
+  more bytes of one parcel at a time than one dealing may be, so that a
+  machine that names what nobody dealt costs a round no more than that.
+
+- **The sentinel seals the state anew for the set a re-dealing left, and
+  for a set of other machines the operator's next policy names** (ADR
+  0042, decisions 4 and 8; `internal/genome/sentinel`). When a re-dealing
+  came to stand, the sentinel dealt to the set it left from its next seal
+  on, and sealed nothing until the state changed. A generation dealt to
+  the set before could then be held by fewer machines of one sharing
+  than the threshold: one still being dealt anew in a re-dealing when a
+  dealer of it was lost has, in the next re-dealing, no sharing every
+  dealer holds, and is dealt anew nowhere. Until the state changed, a
+  failover restored the generation before it. Started under the
+  operator's next policy that names another machine in a place, the
+  sentinel likewise left the newest generation with the machines of the
+  policy before, which the custodians do not release it for, until the
+  state changed. Named by a reading (A3-4, 24.11); shown by tests that
+  fail without the change. The sentinel now seals the state anew for the
+  set in force once its newest generation was dealt to another set —
+  under the policy in force, by another re-dealing; under the policy
+  before, to other machines in its places —: after it has asked the set
+  once since a machine came in, answered or not, so that a machine that
+  answers has its share on the key its word offers; once for a set; a
+  state that changed is sealed when it settles, to the set in force. It
+  costs one generation of the state as it was for each replacement, and
+  for each next policy of other machines.
+
+- **A custodian believes a restore failed on the standby's TEE's word
+  alone** (ADR 0042, decision 6; `internal/genome/receipt`,
+  `internal/bootstrap/restorer`, `internal/vault/kms`). A custodian took
+  the category of what the standby answered in place of a receipt from
+  the answer itself, which nobody signed: one 422, 403 or 400 for the
+  receipt — from a node on the way with no mutual TLS, or a host of the
+  standby — ended the custodian's run and its process, and a failover
+  that was decided and did not complete spends its policy. Named by a
+  reading (A8-5, 24.11); shown by a test that fails without the change.
+  The standby now signs under its TEE that a restore failed — a
+  `vault-genome/restore-failure/v1` statement, under a challenge of its
+  own so that it is never taken for a receipt — and gives it beside its
+  422. A custodian believes the failure at once when that word verifies
+  under the standby's TEE, by the measurement the key was released to, of
+  the key it asked of; anything else the standby answers without a
+  receipt is no word, an operational error, and the custodian asks again
+  until its decision closes.
+
+- **The custodian's transport reads an answer within a bound, and
+  follows no redirect** (ADR 0042, decision 6; `internal/vault/kms`). It
+  read whatever the standby's endpoint answered, without bound, and
+  followed a redirect wherever it sent the custodian. Named by a reading
+  (A8-5, 24.11, with A4-7); shown by tests that fail without the change.
+  An answer of more than 4 MiB — the most the standby takes of what it is
+  sent, and more than any answer it gives — is now no answer, and the
+  custodian asks again; the transport uses a copy of the client it is
+  given that follows no redirect, and the client itself is not changed.
+
+- **A share whose decision closed is not chosen to assemble a key**
+  (ADR 0042, decision 6; `internal/bootstrap/crosscloud`). The standby
+  chose the shares to combine, and only then erased those whose
+  custodians' decisions were closed: a share chosen and erased in that
+  moment was combined as zeros, the combination failed, its sharing was
+  put on record as failed for the life of the assembly, and the honest
+  shares of it were refused. A custodian could bring it about by the
+  life it said was left of its decision. Named by a reading (A8-4,
+  24.11); shown by a test that fails without the change. What is
+  expired now goes before the shares are chosen.
+
+- **A key the standby assembled keeps the name** (ADR 0042, decision 6;
+  `internal/bootstrap/crosscloud`). The standby read its chain for the
+  key to name with its lock let go, and when the chain came back with
+  another key, dropped everything held of the key named before — without
+  looking again whether that key had been assembled meanwhile, or was
+  being combined. A key assembled then was dropped, the next handshakes
+  named the newer generation, and a second key was assembled and
+  restored too: two trees, two receipts, the command after a restore run
+  twice. It happened with nobody faulty whenever a newer generation came
+  to be held whole during an assembly. Named by a reading (A8-3, 24.11);
+  shown by a test that fails without the change. A key assembled keeps
+  the name however it comes to be, and the shares are now combined and
+  the key registered as one step under the lock, so that no moment of
+  "being combined" is left for a handshake or a refusal to meet.
+
+- **One signer keeps no other from a handshake with the standby, and a
+  request is answered once** (ADR 0042, decision 6;
+  `internal/bootstrap/crosscloud`). The standby kept every signer's
+  handshakes outstanding in one table of 64, for five minutes each: one
+  signer — faulty, or whose key was another's — filled it, and every
+  other custodian was told that 64 were waiting: no token, no refusal,
+  no failover while it went on. And a request was remembered only while
+  its handshake was outstanding, held to no time: a captured request,
+  sent again after its handshake was used, was answered again, as often
+  as it came. Named by a reading (A8-2, 24.11); shown by tests that fail
+  without the change. Each signer now has a part of the table of its own
+  (`MaxPending`, 64), past which its own oldest handshake gives way to
+  its newest; a request answered before is refused; one made, by its
+  signer's clock, further than the life of a handshake from the
+  standby's is not answered (an operational refusal: the signer asks
+  again); and what is remembered of each signer's requests, twice that
+  life, is bounded (`MaxAnswered`, 1024). A handshake the standby could
+  not answer — its TEE did not quote — burns no request ID, as before.
+
+- **The standby takes only what its receipt can name** (ADR 0042,
+  decision 6; `internal/bootstrap/crosscloud`,
+  `internal/contracts/release_refusal`). A custodian could give the
+  standby a token under the ID of another custodian's release of the
+  key, a refusal under the ID of another's refusal of the generation, or
+  a refusal whose reason was spaces alone, which the standby made empty:
+  each was taken, and the receipt — one token to a release, one ID to a
+  refusal, a reason that says something — could not be signed. The key
+  was assembled and the state restored, the restore then failed, and the
+  key, assembled, took no more shares and stepped back from nothing: one
+  custodian stopped the failover, again after a restart. Named by a
+  reading (A8-1, 24.11); shown by tests that fail without the change.
+  Such a token is now taken for nothing and on record against its
+  custodian, such a refusal is not counted, and a reason of spaces alone
+  is no refusal (`release_refusal`). Nothing a custodian gives can keep
+  the receipt from being signed.
+
+- **A custodian under the policy before holds a generation of the next
+  policy to its own place** (ADR 0042, decision 6;
+  `internal/vault/failover`). The operator's next policy reaches the
+  custodians one after another, and the sentinel may hold it first. A
+  custodian still under the policy before held a generation the sentinel
+  dealt under the next one to its own policy's set, every place of it:
+  where the next policy put another machine, it refused the generation
+  under its signature, though its own share was dealt to it, and enough
+  such refusals sent the standby back from generations as many as the
+  threshold held, to the last one dealt under the policy before. Named by
+  a reading (A6-4, 24.11); shown by a test that fails without the change.
+  It now holds such a generation to its own place alone: it gives its
+  share when that place is dealt to a key of its own, and refuses,
+  naming the later policy, when it is not or the record has no such
+  place. It does not say nothing of it: that would leave the standby
+  nothing to step back by when a sentinel put a later serial on a record.
+
+- **The keys a member offered in a re-dealing go when it is over for it**
+  (ADR 0042, decision 8; `internal/vault/redeal`,
+  `internal/vault/failover`). A member keeps the one key it offered each
+  dealer of a re-dealing, by which the dealer deals it every generation,
+  until the re-dealing is over for it; and it never was: a key was
+  destroyed only when given up in an accusation. With the key and the
+  dealings it keeps, a share the member had destroyed — of a sharing a
+  later re-dealing replaced, or past its count — could be made again.
+  Named by three independent readings (24.11); shown by a test that
+  fails without the change. A re-dealing is over for a member when no
+  share it made there is kept and nothing it is to keep can come to it
+  there: another re-dealing of the set has come to stand for it, whether
+  it made a share in this one or not; a re-dealing of a later set has,
+  and it made a share here; or every generation the set this one dealt
+  anew held is past what it keeps. While no re-dealing stands for it,
+  none is over for it but by the count. The member then destroys every
+  key it offered there, each on its log first (`KEY_SHARES_REDEALT`, act
+  `spent`, why `joined` or `over` by whether an acceptance of its own
+  joins that dealer's dealing), once; a dealing that comes there later it
+  takes nothing of, and nobody is shown wrong. While a share of it is
+  kept the key stays, and so the oldest generations of a re-dealing could
+  be made again until it is over, and of one that may stand for the
+  member yet: a limit of one key a dealer, recorded for the review of the
+  protocol.
+
+- **The chains a machine takes from the dealers of a re-dealing are asked
+  for within the time for an answer** (ADR 0042, decision 11;
+  `internal/vault/failover`, `cmd/sagvd`). A machine that takes part in a
+  re-dealing takes, from its dealers, the copies of the chains before its
+  policy that it holds what it is dealt of to. The dealers were asked one
+  after another, with no deadline, on the goroutine that has the
+  custodian's keeper pass: a dealer that took the connection and answered
+  nothing held every pass up for good, and a machine of the reserve
+  started again did not come in while it did. Named by two independent readings
+  (24.11); shown by a test that fails without the change. The copy now
+  takes them itself (`ChainCopy.TakeFrom`): every dealer at once, each
+  waited for no longer than the policy's time for an answer, all its
+  questions together, as a round of a re-dealing waits on its members;
+  one whose time ran out is asked nothing more; and what did not come is
+  asked for at the next round, and only what is still missing — the
+  policies, the records the copy does not hold, and the heartbeat —, so
+  that a chain of thousands of records comes in a few rounds.
+
+- **A custodian's word to the standby's sentinel names the restore it
+  confirmed** (ADR 0042, decision 11 and question 21;
+  `internal/genome/sentinel`, `internal/vault/failover`, `cmd/sagvd`,
+  `cmd/acpctl`). A custodian that released nothing follows the standby's
+  chain by the words beside the shares of its first record, and a word
+  did not say which restore its custodian confirmed: a standby that is
+  the attacker's altogether — its sentinel's key and its chip — could
+  seal a chain that goes on from another generation of the primary's
+  chain than the one the custodians released, and the follower went by
+  it. Found while the pre-release readings were checked (question 21);
+  shown by a test that fails without the change. A word to the standby's
+  sentinel now names the generation that sentinel's chain goes on from
+  (`restored`: its number and its bundle's SHA-256, under the
+  custodian's signature) — the restore the custodian confirmed, or the
+  parent of the record it followed; the standby's sentinel takes no word
+  that names another than its own parent; and a follower counts only the
+  words that name the record's parent. The field comes with this branch:
+  no release has written a word to a standby's sentinel without it.
+
+- **Under a quarantine `retain_generations` is at most 30**
+  (`internal/vault/failover`). Under a quarantine a custodian names the
+  newest `retain_generations`, the standby's window of as many, and the
+  first of a run for every segment the quarantine's window touches:
+  62 − 2 × `retain_generations` segments and two more, of the 64
+  generations a word names. With more than 30 no segment would be left.
+  A policy
+  with a quarantine and a larger `retain_generations` is refused at
+  signing and at reading.
+
+- **Under a quarantine a failover restores the generation the
+  quarantine names, however many were sealed within it** (ADR 0042,
+  decision 6; `internal/bootstrap/restorer`, `cmd/acp-bootstrap`). The
+  custodians refuse every generation sealed within the quarantine, and
+  the standby named them one by one, the newest first: with more than
+  eight within it — whoever can change the state the primary watches
+  has it seal as many, without its key — it stepped back no further and
+  nothing was restored. Found while the quarantine's count was checked;
+  shown by a test that fails without the change. The standby now names,
+  of what a failover may restore — the first of every run, the newest,
+  its own window —, the newest it holds whole that was sealed by the
+  cutoff (its copy's last word of the sentinel, less the quarantine):
+  the anchor, less than a segment of time older than what one authority
+  restores, which every custodian keeps and a machine a re-dealing
+  brought in holds; or its own window when it is behind. It steps back
+  for the other refusals as before. The kit's `quarantine` mode shows
+  it so, and so does a burst of more generations than a word names,
+  then a replacement, then a failover, on the release binaries.
+
+- **A custodian names what a failover under a quarantine restores, and
+  never more than a word names** (ADR 0042, decision 9;
+  `internal/vault/failover`, `cmd/sagvd`). A custodian that held more
+  than 64 generations — while the standby is behind or silent nothing is
+  destroyed — named the newest 64 in its word, leaving out the one a
+  failover under the quarantine restores; and a re-dealing dealt all it
+  held, so that the opening of the next re-dealing named more than 64,
+  which every reader refuses, and that replacement stood for nobody.
+  Found while the
+  quarantine's count was checked; shown by a test that fails without
+  the change. A custodian now keeps everything from the anchor on — the
+  first of the run, sealed one after another within one segment of time
+  (the quarantine's 62 − 2 × `retain_generations`-th part, rounded up),
+  that the newest generation older than the quarantine is in —, and
+  when it holds more than a word names it names the generations of one
+  rule, never more than 64 while the sentinel's clock runs on: the
+  newest, the standby's window, and under the quarantine the anchor and
+  the first of every later run (of every run, while nothing is older
+  than the quarantine) — every generation a failover may come to
+  restore. Two chains after a failover fit one opening.
+
+- **A sentinel writes nothing over what stands where its next record
+  goes, and runs alone in its outbox** (ADR 0043, decision 6;
+  `internal/genome/sentinel`). A seal whose record was renamed into
+  place and whose directory could not be synced said an error; the
+  next attempt wrote another bundle and another key's file of that
+  generation over those the record named, and then could not write its
+  record: the newest genome no longer checked out, and the sentinel did
+  not start again. A file of another hand at the name of the next record
+  had every seal fail while the heartbeats went on — an authority saw a
+  primary alive that sealed nothing more. And nothing kept a second
+  sentinel out of an outbox. Named by an independent reading; shown by
+  three tests that fail without the change. A seal now looks at its
+  record's name first: its own record of that generation, following the
+  one it goes on from with the genome whole, is taken as sealed and
+  nothing of it is written again; anything else stops the sentinel, with
+  no more heartbeats. A run takes its outbox by a lock (`flock`) for as
+  long as it runs.
+
+- **The record of a generation has one name** (`internal/genome/sentinel`,
+  `internal/vault/failover`). A file named for a generation's record in
+  another spelling of its number — `gen-0000001.seal.json` beside
+  `gen-000001.seal.json` — was read as a second record of that
+  generation, and the chain ended there for whoever read it: one file
+  put into a copy of an outbox cut every later generation off, and a
+  custodian's copy of a chain took a record under any such name.
+  Named by an independent reading; shown by a test that fails without
+  the change. A reader now sets such a file aside as no record of the
+  chain, and a copy takes a record under its one name only.
+
+- **The sentinel and the custodians follow no redirect** (ADR 0042,
+  decisions 4 and 8; `cmd/acpctl`, `cmd/sagvd`). The client the sentinel
+  asks custodians with, and the client a custodian asks the machines of
+  its set with, followed redirects: an endpoint's server, or whoever
+  answered in its place, could have the primary or a custodian make
+  requests to an address of its choosing inside their networks. Named
+  by two independent readings; shown by two tests that fail without the
+  change. Both clients now take a redirect for the endpoint's answer,
+  with its status, and ask nothing of the address it names.
+
+- **On Linux a path tripwire sees a path's capabilities and its
+  access-control lists** (ADR 0043, decision 1;
+  `internal/genome/sentinel`). What a file may do as another user, and
+  who may change it, is said on Linux by extended attributes as well as
+  by its mode and its owner: `setcap` on a watched binary and `setfacl`
+  on a watched credential changed neither, and fired nothing. Found
+  while the mode was put right. A file and a directory are now hashed
+  with `security.capability`, `system.posix_acl_access` and
+  `system.posix_acl_default`; no attribute is read through a symlink;
+  a path whose attributes cannot be read is not armed. Other attributes
+  are a probe's to watch.
+
+- **A path tripwire sees the whole mode and the owner** (ADR 0043,
+  decision 1; `internal/genome/sentinel`). The digest a path tripwire
+  is armed with took a path's nine permission bits, and neither the
+  setuid, setgid and sticky bits nor who the path belongs to: a watched
+  binary made setuid, or a watched credential given to another user,
+  fired nothing. Noted by an independent reading; shown by a test that
+  fails without the change. The digest now takes the mode with those
+  three bits and the user and group of every entry. An arming record
+  comes with this release, so no arming made before has to be made
+  again for it.
+
+- **A lineage that could not be judged is asked for again** (ADR 0042,
+  decision 9; `internal/genome/sentinel`). The sentinel asked a
+  custodian for the lineage of its set once for each word, whatever
+  became of the answer. When a chip's maker did not answer while the
+  lineage was held to the policy, or the outbox could not be written,
+  nothing was judged and nothing asked again: the sentinel went on
+  dealing to the set it had left, the machine that was replaced among
+  it, until a custodian said another word. Named by an independent
+  reading; shown by a test that fails without the change. Such an
+  answer is now asked for again a minute later; a lineage refused for
+  what it is, is asked for once for a word, as before.
+
+- **The heartbeat names its policy by its digest too** (ADR 0042,
+  decision 9; `internal/genome/sentinel`, `internal/vault/failover`).
+  The decision has the heartbeat name the operator's policy as the
+  record of every generation does, by serial and digest; it named the
+  serial alone, and its readers held it by that. The custody section
+  now carries `policy_sha256` beside `policy_serial`, a heartbeat
+  without it is none, and a custodian's keeper and the sentinel's own
+  start hold a heartbeat to their policy by the digest: nothing said
+  under another policy of the same serial counts. Noted by an
+  independent reading.
+
+- **A start is held to the sentinel's last word** (ADR 0043, decision
+  6; `internal/genome/sentinel`). A sentinel that was started again took
+  what it found in its outbox for the state. With the compromise report
+  removed a closed outbox opened again; with its newest records removed
+  it sealed the next state under a number it had used; with its lineage
+  removed it went back to the custodians the policy names, the machine
+  that was replaced among them; an arming the operator had replaced was
+  stood on again when it was put back. Named by an independent reading;
+  shown by six tests that fail without the change. A start now holds
+  the outbox to the sentinel's own newest heartbeat and newest record,
+  under its signature, and does not start where the outbox is behind
+  them — nor where it holds generations and no heartbeat of the
+  sentinel's own, or another's heartbeat. Nothing is sealed before the
+  first heartbeat is in the outbox. Each refusal says what was found
+  and what to do. The whole outbox put back as it was earlier is not
+  seen from the outbox; its readers see it: they count no heartbeat
+  whose number does not rise.
+
+- **A sentinel started again deals to the set of the lineage it took**
+  (ADR 0042, decision 9; `internal/genome/sentinel`,
+  `internal/vault/redeal/replace`, `internal/vault/failover`). Once a
+  custodian was replaced, a sentinel held the lineage in its outbox to
+  the policy again at every start, with every machine's TEE verified,
+  and did not start when it could not. A chip's maker that did not
+  answer at that moment, or a certificate that had run out since the
+  lineage was taken, made a restart of the primary its loss: no
+  heartbeat, and the custodians failed over on the silence. Named by an
+  independent reading; shown by a test that fails without the change.
+  The heartbeat now names the lineage the sentinel deals by, by the
+  digest of its bytes (`custody.lineage_sha256`, with `in_force`: both
+  or neither). A sentinel that is started again reads the lineage its
+  own last heartbeat names for the set it shows — each re-dealing under
+  the policy, of the set the one before it left, the reserve in its
+  order (`replace.Named.Shown`, `failover.Policy.ShownLineage`) — and
+  holds no statement of it to its maker a second time. Any other
+  lineage found in the outbox is held as one a custodian gives, and a
+  sentinel that cannot hold it does not start, as before.
+
+- **A sentinel started again deals to the keys of the words it took**
+  (ADR 0042, decision 4; `internal/genome/sentinel`). At a start a
+  sentinel held every word of its outbox to its custodian's chip again.
+  When the chip's maker did not answer at that moment the word was
+  dropped, and the next generation's share went to the custodian's
+  escrow key of the policy — which custodians destroy once their shares
+  have moved off it: with every maker silent, a generation nobody could
+  open. And the first seal after a start could come before the first
+  asking, by whatever the outbox happened to hold. Named by an
+  independent reading; shown by two tests that fail without the change.
+  The heartbeat now names each word the sentinel holds by the digest of
+  its bytes beside its number (`custody.holders[].word_sha256`). A
+  sentinel that is started again holds the word its own last heartbeat
+  names as it was taken — to its custodian's signature and the policy,
+  and not to the chip's maker a second time —, and any other word of the
+  outbox to all a word is held to. And one that continues a chain seals
+  nothing, a state sealed anew for a fault among it, until its first
+  asking of the custodians has ended: a word said while it was down is
+  taken before a share is dealt.
+
+- **A key a suite accepts is one it wraps to** (ADR 0030; ADR 0042,
+  decision 4; `internal/vault/kms`). The hybrid of ML-KEM-768 and X25519
+  (`hpke-xwing`) carries an X25519 point in the last 32 bytes of its
+  public key. A point of low order there fails every encapsulation, as
+  in a bare X25519 key — and `ValidateRecipientPublicKey` refused it for
+  the bare key only. Whoever takes a key from another party holds it to
+  that check once and wraps to it later: under a policy with keys of
+  that suite, a custodian's word that offered such a key was taken, and
+  the sentinel sealed nothing from then on, since every generation's
+  key is dealt to every custodian. One custodian, with one word, stopped
+  the primary sealing. Named as plausible by an independent reading;
+  shown by tests that fail without the change, in `kms` and at the
+  sentinel. The check now refuses a hybrid key whose X25519 point is of
+  low order, and a test holds every suite to the rule that a key it
+  accepts is one it wraps to.
+
+- **A custodian cannot keep the primary sealing** (ADR 0042, decision 4;
+  `internal/genome/sentinel`). A custodian that could not take its
+  share has the sentinel seal the state anew, and a second fault of its
+  own sealed nothing until it had held a generation again. But what a
+  custodian holds is what its word says, and a word costs it nothing:
+  one that said a fault, then that it held the generation sealed anew
+  for it, then a fault on that one, had the sentinel seal the whole
+  state again at every second asking — six times in thirty-six seconds
+  in the test that shows it — until the outbox was full. Named by an
+  independent reading. Once the state was sealed anew for a fault of
+  its own, a custodian's next fault now waits: a minute from then,
+  twice as long after each one that follows, a day at the most
+  (`MinResealWait`, `MaxResealWait`); after two days with none it
+  starts over. Its first fault is answered at once, as before, and
+  another custodian's fault is its own first. The heartbeat names a
+  fault while it waits, and the log says once for each wait that it
+  does.
+
+- **A word is held to its chip outside the lock of the heartbeat** (ADR
+  0042, decision 4; `internal/genome/sentinel`). A sentinel took a
+  custodian's word under the lock that its heartbeat and every seal
+  take to read what it holds of the custodians, and held the lock while
+  the word was held to its chip: for as long as the chip's maker took
+  to answer, forty seconds a try for a certificate it had not fetched
+  yet. Whoever held one custodian's signing key could name such a chip;
+  the heartbeat then stood still, and the other custodians took the
+  silence for the loss of the primary. Named by an independent reading;
+  shown by a test that fails without the change. The signature and the
+  report are now verified under no lock, and the word goes into the
+  outbox and into what the sentinel holds once they are; only an asking
+  changes what is held, and askings run one after the other.
+
+- **A machine keeps of another no more than a machine makes** (ADR
+  0042, decision 8; `internal/vault/redeal/kept`,
+  `internal/vault/redeal/replace`). A parcel of a re-dealing was held to
+  as many statements of each kind as one machine makes there; what a
+  machine kept across parcels was held to nothing. A dealer with its key
+  that dealt a generation again and again had every member keep each
+  dealing — up to four mebibytes — as what shows it wrong, with a fault
+  on its log for each, for as long as it went on; a dealer and an
+  accuser together did the same with accusations; and a member read
+  every one of them again at each of its acts. Named by two independent
+  readings; shown by a test that fails without the change. The store now
+  keeps of one machine, of one kind, as many statements as a machine
+  makes of that kind in one re-dealing — the numbers a parcel is held
+  to, now in one place for both (`kept.Kind.Most`) — and no more
+  (`kept.ErrMost`): what comes past that is not kept, not judged and not
+  put on the log, and its sender is told which bound it met. A
+  statement is kept under its maker's signature, so only that machine
+  fills its count. And a member that has a fault on its record of a
+  re-dealing reads one of the statements that show it to say that it
+  accepts nothing more, not all of them.
+
+- **A share whose key is gone is a fault** (ADR 0042, decision 4;
+  `internal/vault/failover`, the `authority-quorum` kit). A custodian
+  reads its keys when it starts. One started again without the key it
+  had taken a share with — the key's file gone from its keys, and no
+  destruction of it on its log — dropped the generation from its word
+  and reported nothing: the sentinel sealed nothing anew, and the newest
+  generation stood on two custodians of three with nothing on any log to
+  say so. Found by reading; shown by a test that fails without the
+  change. The custodian's keeper now finds at its pass that the share
+  is one it can give no more, records the fault once (`CUSTODY_FAULT`;
+  `this custodian can give a share it held no more`, `ERROR`) and says
+  it in its word in the place of the holding; the sentinel seals the
+  state anew on that word, as it does for a share a custodian could not
+  take, and the custodian holds its share of it under a key it has. Of
+  a closed chain no fault is recorded, as of any finding there; the log
+  says it. And a fault is on a custodian's log once: one its keeper
+  recorded at a pass is not recorded again when the custodian finds it
+  opening the envelope at a failover. The kit's `follows` run shows
+  both on R2: the fault at its start, before its decision, and no
+  second record of it at the failover.
+
+- **A seal record names its shares file by digest** (ADR 0042, decision
+  1; `internal/genome/sentinel`, `internal/vault/failover`, the
+  `authority-quorum` kit). A sentinel's record of a generation named the
+  file of its shares by name, and a holder of a copy held the file to
+  what both say: the key, the commitments, the custodians and their
+  keys. The envelopes were under nothing: whoever carries a custodian's
+  copy of the outbox could put another envelope in the place of one, to
+  the same key, and the custodian then found that its share does not
+  open — a fault on its record against a sentinel that had dealt
+  rightly, and in its word, on which the sentinel sealed the state anew.
+  Found by two independent readings, shown by a test that fails without
+  the change. The record now names the file by its SHA-256, under the
+  sentinel's signature and its chip's report. A file that is another is
+  not read, and is no dealing of the sentinel's: a custodian's keeper
+  finds no fault by it, says once that it could not hold its share to
+  the record (`WARN`, with both digests), and takes the share once its
+  copy holds the file as the sentinel wrote it; at a failover a
+  custodian whose copy holds another file takes the one the record names
+  from the standby, says so, and gives its share. What is wrong in the
+  file the record does name is the sentinel's, and found as before. A
+  standby whose copy holds another file under that name does not hold
+  the generation whole and names the one before it, as before for a file
+  that did not parse; it now says why (`the shares file here is not what
+  its generation's record names`, `WARN`, once for as long as the file
+  stays what it is). The kit's `follows` run is built on that: R2
+  follows the others because the key of its share is gone from its keys,
+  and R3, whose share is spoiled in its copy, mends the copy from the
+  standby and gives the key. R2 is started again once the primary is
+  lost and decides a little after the two others, so the run orders one
+  thing: training on the standby waits for R2's word that it decided by
+  itself and was refused, and R2 has an open decision when there is a
+  chain for it to follow. No release has written a custody section
+  without the digest.
+
+- **The end of a document is its end** (`internal/shared/safejson`,
+  `internal/genome/sentinel`, `internal/genome/escrow`,
+  `internal/vault/redeal`). The readers of a sentinel's records and of
+  the words and answers of its layer, of a shares file, of the contents
+  of a parcel and of what a machine keeps of a re-dealing held a
+  document to its end by asking the decoder whether there was more — and
+  a decoder says there is no more before a `}` or a `]`. A record with
+  one of them after it was read as the record alone. Each now takes only
+  the end of what it was given for the end (`safejson.Ended`). Found by
+  an independent reading. Tests: package tests at each reader; 6 breaks,
+  each caught by a test.
+
+- **A lineage with a list longer than one's is not decoded** (ADR 0042,
+  decisions 8 and 9; `internal/vault/redeal/replace`,
+  `internal/vault/failover`). A lineage — how the set in force came to
+  be — is given by one machine to another, and may be of sixteen
+  megabytes. Its four readers decoded it as it came and found afterwards
+  that it held more re-dealings than a lineage may: one of that length
+  made of re-dealings that say nothing had its reader lay out three and
+  a half gigabytes first, for whoever sent it, with nothing in it
+  signed. A lineage is now decoded in one place (`replace.ParseLineage`),
+  and what came with a list of more than 255 — its re-dealings, the
+  custodians of a set, the acceptances and the records beside a
+  re-dealing — is not decoded. Tests: package tests, a case at each of
+  the four readers; 6 breaks, each caught by a test.
+
+- **A statement of a re-dealing is written in one form and named by what
+  was signed** (ADR 0042, decision 8; `internal/vault/redeal/statement`,
+  `internal/shared/safejson`). A statement was signed over its canonical
+  form and written, and read, in another: any bytes that decoded to the
+  same were taken. It was named by the digest of its bytes, and the rule
+  that a custodian deals its share of a generation once went by that
+  name. So whoever carried a dealing could make a second one of it with
+  no key of anyone's — a line feed after it, or, under ECDSA P-384, the
+  same dealing under the other signature that verifies —, and a member
+  given both recorded its honest dealer as wrong; members that had each
+  taken another of the two named different dealings in what they
+  accepted, and the re-dealing never stood. Found by three independent
+  readings, shown by tests that fail without the change. A statement is
+  now written in one form, the canonical form its signature is over, and
+  what is written otherwise is no statement; it is named by what its
+  maker signed, so that the same words under another signature are the
+  same statement, wherever it is kept, accepted or accused. And what
+  came is held to how long a list of a statement may be — 256 things —
+  before it is decoded: a "dealing" of the greatest length made of lists
+  of nothing cost whoever was sent it two seconds and two to three
+  gigabytes, under nobody's signature, to find that it was none. No
+  release writes or reads a statement of a re-dealing yet. Tests:
+  package tests; 14 breaks, each caught by a test.
+
+- **A stop reaches a release in progress** (ADR 0042, decision 10;
+  `internal/vault/revocation`, `cmd/sagvd`). `sagvd failover` read the
+  operator's stop list when it opened its log for a failover, and went
+  by that list for as long as the log stayed open: the life of a
+  custodian's decision, fifteen minutes as the policy has it by default.
+  A stop the operator issued in that time did not stop the custodian's
+  next release, though the decision record and the operator's guide say
+  it does. And a custodian's keepers and the rounds of its re-dealings
+  each read the list for themselves, with no memory of the newest one:
+  an earlier list put back was taken by them, and a stop of
+  destructions lifted by it. Found by an independent reading, shown by
+  a test on the release binaries that fails without the change. The gate of a failover now reads the list
+  anew before every release (`revocation.NewLiveGate`); a list that
+  cannot be read, or is older than one already gone by, releases
+  nothing, and the custodian comes again. A custodian's host has one
+  reader of the list for everything it does by it, which remembers the
+  newest serial it has given out. Tests: package tests; on the release
+  binaries, three custodians whose decisions are open while the standby
+  is down each refuse their next release under a stop issued in the
+  meantime, on the record under that list's serial, and nothing reaches
+  the standby; 13 breaks, each caught by a test, one of them on the
+  release binaries.
+
+- **A step back after a replacement is confirmed** (ADR 0042, decisions
+  6 and 8; `internal/vault/failover`). A custodian that confirms a
+  restore holds the receipt's account of the generations the standby
+  stepped back from to what it knows: who refused each. It held the
+  refusers to the policy's own custodians, and the standby counts the
+  refusals of the set in force — after a replacement, of the machine of
+  the reserve in the lost custodian's place. So after any replacement no
+  custodian confirmed a restore that had stepped back: under a
+  quarantine, or with a share that did not open, the failover was never
+  completed. Found by an independent reading, shown by a test that fails
+  without the change. The refusers are now held to the set in force for
+  the custodian, as its own log has it when it confirms. Tests: package
+  tests; 7 breaks, each caught by a test.
+
+- **A closed chain ends at the generation the standby went on from**
+  (ADR 0042, decision 11; `internal/vault/failover`). A
+  custodian's keeper of the primary's chain, closed by the failover,
+  took nothing more of it and held what the sentinel dealt to every key
+  for over. But a custodian may release its share of the newest
+  generation from a record that reached it by the standby, its keeper
+  never having taken it: the primary sealed it and was lost. That
+  generation — the one restored — was then held by no keeper, so no
+  replacement dealt it anew, and the lost machine's share of it went on
+  opening it with another's; and a key that opened it together with an
+  older generation was destroyed once a re-dealing had replaced the
+  older share, by a copy that did not show the newer one. Found by an
+  independent reading, shown by tests that fail without the change. The
+  chain's end is now on the custodian's own log: its record of the
+  continuation names the generation the standby went on from. Up to it
+  the copy's records are the sentinel's, whatever heartbeat the copy
+  holds, and a share of them that reaches the custodian late is taken;
+  nothing sealed after it is. And what the sentinel dealt to a key is
+  over only by a copy that reaches that generation. The same holds of a
+  chain before the policy in force that the failover of its own policy
+  closed. Tests: package tests; on the release binaries, two custodians
+  whose copies were behind at the failover each take the share of the
+  generation restored once the continuation is on record; 17 breaks,
+  each caught by a test.
+
+- **A custodian started again after its failover is the custodian it
+  was** (ADR 0042, decisions 8 and 11; `cmd/sagvd`). `sagvd failover`
+  on a custodian whose log has the failover carried out came up with the
+  standby's chain alone: no keeper of the primary's chain, closed — so
+  what it held of that chain no replacement dealt anew, and nothing
+  counted or destroyed its keys —; no part in the re-dealings of its
+  set, and no answer to the machines that asked it; a hearing of the
+  policy's own set, whatever set was in force; and for a machine of the
+  reserve that had come into a place, no place. A restart after a
+  failover — a reboot, an upgrade — left the set unable to replace a
+  lost custodian with two that stay. Found by an independent reading,
+  shown by a test on the release binaries that fails without the change.
+  Such a host is now made as it was made before the failover, but for
+  the primary's chain, which it keeps closed without a pass of an open
+  keeper; then the keeper of the standby's chain, the re-dealings, the
+  listener and the hearing of the set in force. Tests: on the release
+  binaries, a custodian stopped and started after the failover deals in
+  the replacement that follows, puts the generations of both chains in
+  force and destroys the keys of its old shares of all of them.
+
+- **The failover's keeper takes what its policy came to inherit** (ADR
+  0042, decision 8, under the operator's next policy;
+  `internal/vault/failover`). A replacement the policy before had not
+  finished is this policy's own once it stands for the machine under
+  this policy. The keeper that tends a custodian's shares asks at each
+  pass whether it does; the keeper a failover holds the custodian's
+  generations by takes no pass, and never asked. When the replacement
+  came to stand after the custodian was started, a failover found no
+  share it had made, and the custodian refused its generations under its
+  signature — with no restart since, every custodian of the set. Found
+  by an independent reading, shown by a test that fails without the
+  change. That keeper now asks what the policy inherits each time it
+  reads the log on. Tests: package tests; 2 breaks, each caught by a
+  test.
+
+- **A key that opens shares of two chains goes only when every one of
+  them may, and nothing is destroyed on a log read short** (ADR 0042,
+  decisions 9 and 11; `internal/vault/failover`, `cmd/sagvd`). A
+  custodian's escrow key of the policy takes a share from every sentinel
+  that holds no word of the custodian yet: the primary's first
+  generation, and after a failover the standby's, for a custodian that
+  had not answered its sentinel. Each keeper judged a key by its own
+  chain alone. The keeper of the closed chain destroyed that key on the
+  policy's count, or once a re-dealing had replaced the primary's share
+  under it, and the custodian's share of the first generation of the
+  chain the standby continues went with it: that generation then rested
+  on the custodians whose word the standby's sentinel had held, as few
+  as the threshold. Found by an independent reading, shown by four tests
+  that fail without the change. A keeper now goes by what the
+  custodian's own log has it take with each key, of whichever chain. A
+  key that took a share of the chain the standby continues goes on no
+  count of the closed chain. A key of more than one chain goes as
+  replaced only when every share under it is in force by a re-dealing,
+  by the keeper of the chain the custodian tends; the record
+  (`KEY_SHARE_DESTROYED`) names every generation the key opened, each by
+  its key — two of one number, of two chains, in the order the
+  statements of a re-dealing name them. And a destruction is recorded
+  only on a log read to its end: the log is every keeper's of the
+  custodian, so the keeper that is to destroy looks, with the log open,
+  whether another has put something there since it last read it — when
+  one has, it reads the log on, destroys nothing, and decides again at
+  its next pass; the custodian tells its keepers when one of them put
+  something on the log. Tests: package tests; on the release binaries,
+  every machine of every custody test is held, when the test ends, to
+  the rule that the record of a key's destruction names every share its
+  log has it take with that key, and that rule to a log that breaks it;
+  27 breaks, each caught by a test.
+
+- **Two generations of one number are both dealt anew** (ADR 0042,
+  decisions 8 and 11; `internal/vault/redeal/statement`,
+  `internal/vault/redeal/replace`, `internal/vault/failover`). When the
+  standby restored a generation older than the newest the custodians
+  hold — it was behind, or the policy's quarantine set the newest aside
+  —, the set holds two genome keys of one generation number: the
+  primary's, of the chain now closed, and the standby's, of the chain it
+  continues. A dealing, an opening and an acceptance each held their
+  generations to rising numbers, each number once: a dealer with two
+  such keys made no dealing, a machine that held both by re-dealings made
+  no opening, and the replacement of a custodian lost after such a
+  failover never began — the lost machine's share went on opening every
+  generation with another. Found by four independent readings, shown by
+  a test. The statements of a re-dealing now name generations in one
+  order — by the number, the older first, and two of one number by the
+  key's ID (`statement.Order`) —, each key once; a dealer deals in that
+  order, a machine's opening names both keys, and what waits is said in
+  it. Tests: package tests; on the release binaries, a failover that
+  stepped back under a quarantine and the replacement after it, which
+  puts the primary's two generations and the standby's first — of one
+  number with the primary's second — in force for all three machines
+  (without the change it never does); 14 breaks, each caught by a test.
+
+- **The count of a chain is of that chain's generations** (ADR 0042,
+  decisions 9 and 11; `internal/vault/failover`,
+  `internal/vault/redeal/replace`, `internal/vault/redeal/statement`,
+  `internal/genome/sentinel`, `cmd/sagvd`). After a failover a custodian
+  tends two chains: the primary's, closed, and the one the standby
+  continues from the generation after the one restored — a number the
+  primary's chain may have reached. One re-dealing deals the generations
+  of both, and the keeper of the closed chain counted every share a
+  re-dealing made by the number in its key's ID: on the standby's word
+  that it holds a later generation of the primary's whole it destroyed
+  the share of a generation of the standby's chain with a lower number,
+  at every custodian — the shares of the chain in use. Found by an
+  independent reading of the keeper, shown by a test. Which chain a
+  generation is of is now on each machine's own log, by the ID of the
+  sentinel that sealed it: the record of a share taken names the
+  sentinel already; a dealer names the chain of each generation in its
+  dealing (`generations[].sentinel`, under its signature); and a
+  machine's records of a re-dealing name it for each generation
+  (`generations[].sentinel` of `KEY_SHARES_REDEALT` and
+  `CUSTODY_SET_CHANGED`) — by its own log, or, of a generation it comes
+  to hold by the re-dealing, the chain every dealing its share is joined
+  from names. A keeper counts a share when its custodian's log has the
+  generation of its chain or of a chain before its policy; one of the
+  chain the standby continues is kept until the operator's next policy
+  names a standby, and one the log gives no chain, or two, stays. A
+  sentinel's record that names the key of another generation than its
+  own is refused. Tests: package tests; on the release binaries, after
+  the failover each machine's records of the replacement name the
+  primary's chain and the standby's; 39 breaks, each caught by a test.
+
+- **A custodian's copy of the chains gives nothing by a link out of it**
+  (ADR 0042, decision 11; `internal/vault/failover`,
+  `internal/bootstrap/restorer`, `internal/bootstrap/crosscloud`,
+  `cmd/sagvd`). `GET /v1/custody/chain?sentinel=SENTINEL&name=FILE` read
+  a file of the copy by its path, so a file there that was a link out of
+  the copy's directory was followed, and what it pointed at was given.
+  The two names
+  are held to their forms as before, and the file is now opened under the
+  copy's directory and under the chain's inside it (`os.Root`): no link
+  leads out. Three log lines carried what another machine or a request
+  gave as it came — a standby's refusal as a custodian logs it, why a
+  machine of the reserve has not come in, a name asked of a standby's
+  outbox —, and now keep it on one line. The read deadline of a handshake
+  is set from the system's clock through the one place the code reads
+  that clock. Found by the code scanning a pull request runs (CodeQL, and
+  the project's Semgrep rules), run here against `main` before the branch
+  is sent; the Semgrep rule that keeps raw writes out of `internal/` now
+  names the package of a custodian's keys, as the doctrine test already
+  did. Tests: package tests; 3 breaks, each caught by a test.
+
+- **A machine's opening is what all its keepers hold, in one order**
+  (ADR 0042, decision 8; `internal/vault/failover`, `cmd/sagvd`). A
+  machine after a failover, and under a policy after the one a chain was
+  dealt under, has more than one keeper, and its opening of a re-dealing
+  was one keeper's list after another's: at the third of ten losses in a
+  row on the release binaries the machine in place 1 named generations
+  2, 3 and 2 again, made no opening, and the replacement never stood.
+  Each keeper now orders what its machine holds of a generation by where
+  each re-dealing stands for the machine — the serial of the policy it
+  was made under, then the place of its record on the machine's log —,
+  one order for every keeper; the machine names what they hold together,
+  the sentinel's sharing first. The keeper of a chain before the policy
+  in force no longer names a sharing a later policy's re-dealing replaced
+  as joined since, and the keeper of the policy in force names what a
+  re-dealing it inherits made and has not put in force. Tests: package
+  tests; 17 breaks, each caught by a test.
+
+- **Under the next policy, what a replacement made of a generation of
+  the policy before is released** (ADR 0042, decision 8;
+  `internal/vault/failover`). A generation the sentinel sealed under the
+  policy before, to that policy's own set, went in the place replaced to
+  the machine that was lost; under the next policy, which names the set
+  the replacement left, no custodian released it, though the replacement
+  had dealt it anew: at the second of ten losses in a row on the release
+  binaries the key was not given. The record is still held to the set of
+  the policy in force — of a policy that names another machine by itself
+  nothing of the old is released —, place by place: where the record
+  names another machine than that set has there, what was dealt there is
+  none of the set's, and in every other place a dealing that does not
+  hold is refused, as any record's is. A custodian that holds a share of
+  the generation that a re-dealing its policy counts made it releases
+  that, and nothing of the sentinel's dealing. Tests: package tests; 8
+  breaks, and 6 more of the place-by-place check, each caught by a test.
+
+- **A re-dealing holds a generation to the set the sentinel's record
+  names, machine by machine** (ADR 0042, decision 8;
+  `internal/genome/sentinel`, `internal/vault/redeal/replace`,
+  `internal/vault/failover`). A re-dealing deals nothing anew of a
+  generation the sentinel dealt to the set it deals to, and knew that set
+  by the ID of the re-dealing the record names: under the operator's next
+  policy the sentinel deals to the set a re-dealing of the policy before
+  left as the policy's own, naming none, and the members of that
+  re-dealing dealt such a generation anew and waited on a dealer lost
+  since. Each custodian of a record now names the machine the set has in
+  its place, by its signing key ID (`custody.custodians[].custodian`,
+  under the sentinel's signature; a record without it is refused), and a
+  re-dealing holds a generation to those machines and to how the record
+  names their set: by that re-dealing, under its policy, or as the own
+  set of a policy after it. A record of those machines made before the
+  re-dealing is dealt anew: a re-dealing may have put another sharing in
+  force for them since. Tests: package tests; 10 breaks, and 11 more of
+  the re-dealing and the policy, each caught by a test.
+
+- **A record of the policy before is held to that policy's set, and
+  costs no generation** (ADR 0042, decisions 4, 8 and 9;
+  `internal/genome/sentinel`, `internal/vault/failover`). The sentinel's
+  record named the set its shares were dealt to and not the policy it
+  dealt them under, and a custodian under the operator's next policy held
+  a record of the policy before to the set of its own: a machine a
+  replacement of the policy before had brought into a place found the
+  share of that place, dealt to the machine it replaced, at fault, said
+  so, and the sentinel sealed the same state anew — a generation that
+  took the place of an older one in what the policy keeps, so that the
+  older one, the last distinct state before, went by the count. Each
+  record now names the operator's policy it was dealt under, by serial
+  and digest (`custody.policy_serial`, `custody.policy_sha256`, under the
+  sentinel's signature; a record without them is refused); a custodian
+  holds a record of a policy before its own by its own place alone — its
+  share, at a key of its own, opened and checked —, the share of a
+  machine it replaced as nothing of its own and no fault when a
+  re-dealing brought it into the place, and a fault, as before, when the
+  operator's policy alone named it there; a record of a later policy it
+  holds to no set yet. Tests: package tests, with the order the gate ran
+  into; 8 breaks, each caught by a test.
+
+- **The operator's next policy finishes a replacement it finds under
+  way, and nothing of it gives a generation again** (ADR 0042, decisions
+  8, 9 and 11; `internal/vault/redeal/replace`, `internal/vault/failover`,
+  `cmd/sagvd`). The operator signed the next policy right after a
+  replacement stood, before the two custodians that stayed put its new
+  shares in force; under it no machine went on with the replacement, and
+  the share of the machine that was lost gave the chain's generations
+  again with either custodian's. Three things stood in the way, each
+  closed. A machine went on only with re-dealings of its own policy: it
+  now goes on with one of the policy before that left the next policy's
+  own set, when it took part in it. No keeper under the next policy knew
+  the chain before, whose generations the replacement deals anew: each
+  custodian now keeps its own copy of every chain it tends
+  (`crosscloud.custody.keys_dir/chains` — records and shares held again
+  where they are read as they are copied, the heartbeat forward only,
+  the policies it tended them under) and tends a chain before closed
+  from it. And the policy's count, back under the next policy, took the
+  replacement's share of a generation that policy no longer keeps before
+  its certificate came, so that certificate — of that generation and of
+  the others dealt with it — came in force never: a generation now comes
+  in force on its own certificate, as the ADR and the models have it,
+  and the count takes the key of the old share of such a generation with
+  its new ones, knowing from the copy of the chain before what the key
+  opens. A replacement under the next policy deals the chain before anew
+  with that policy's own, and the keys of its old shares go: the machine
+  that comes in — in no set the chain before was dealt to — takes that
+  chain from its dealers' copies, each file held to the operator's key or
+  the sentinel's, and holds what it is dealt of it to those records; the
+  keeper of the chain before takes what a re-dealing under a later policy
+  put in force for its machine. The count of a chain before is the next
+  policy's, on its standby's word, by the keeper of that policy's chain —
+  after its failover, by the keeper of that chain closed —: the keeper of
+  the chain before counts nothing and is given no standby, and the
+  standby of the policy before is asked nothing of it. Tests: package
+  tests; on the release binaries the next policy signed before the
+  replacement's shares were in force for the two that stayed, and after;
+  and the primary lost alone, the next policy signed, a custodian lost
+  under it and replaced by a machine of its reserve, and the key then
+  given to the next standby, EXACT; 67 breaks, each caught by a test.
+
+- **After a failover the lost custodian's share opens nothing, of either
+  chain** (ADR 0042, decisions 8, 9 and 11; `internal/vault/failover`,
+  `cmd/sagvd`). A replacement opened after a failover dealt the
+  standby's generations alone, and nothing destroyed the keys of the
+  old shares: the keeper of the standby's chain destroyed no key at all,
+  and the keeper of the primary's chain was let go, with the generations
+  of that chain the custodian keeps by the policy's count. So the share
+  of the machine that was lost could still be put together with an old
+  share of a custodian that stayed. The keeper of the standby's chain
+  now destroys the key of a share a re-dealing replaced, as every
+  keeper does — on no standby's word, under the operator's stop —, and
+  finds where what its sentinel dealt to a key began by the custodian's
+  own record of the chain it continues; it still destroys nothing on
+  the policy's count. The keeper of the primary's chain is kept, closed
+  (`KeeperConfig.Closed`): it takes nothing and says nothing, destroys
+  by the rules it had, and its generations are dealt anew with the
+  standby's. Tests: package tests of both keepers; on the release
+  binaries, the plan's acceptance with the set made whole after it,
+  every old key of the two that stayed destroyed; 24 breaks, each caught
+  by a test.
+
+- **The console takes no stop list over one it cannot read** (ADR 0010;
+  `cmd/sagvd`, `cmd/vgconsole`). When the list in force could not be read
+  — a file spoiled, or gone —, the console's server took it for no list:
+  its state named serial 0, it took a new list of any serial, and the
+  holder's computer signed serial 1. A list so taken is older than one its
+  readers went by, and they refuse it as a rollback: the stop the person
+  saw set was not in force anywhere, and the list left out what the one
+  before revoked and removed. The server now keeps the highest serial of
+  a list it put in force — read back from its audit log when it starts,
+  and from each list since —, names it in its state when the list cannot
+  be read, and takes no list over one it cannot read, nor over one gone
+  that its record names (`list_unreadable`); a next list is held to that
+  serial as well, so that an older list put back in place does not make
+  an older next one newer. The holder's computer says the list cannot be
+  read, that nothing is released while it cannot, and how to go on, and
+  signs nothing. Tests: the server's stop, spoiled, gone, started again
+  and put back; the next list; 8 breaks, each caught by a test.
 
 - **The auditor's verifier gives no tip for a log of no event, as
   `acpctl audit verify` gives none** (ADR 0034, part three: the tool is

@@ -1,5 +1,6 @@
-# The formal models (ADR 0032): the models are what formal/gen.py writes, and ProVerif 2.05 on
-# them gives the recorded verdicts, query by query. ProVerif is built from the official tarball,
+# The formal models (ADR 0032): the models are what formal/gen.py writes, the tables of
+# formal/README.md are the recorded run's, and ProVerif 2.05 on the models gives the recorded
+# verdicts, query by query. ProVerif is built from the official tarball,
 # pinned by digest, without its GTK front end; one apt package suffices. The job does not run in
 # vault-gate so that `make vault-gate` needs no ProVerif on a developer's machine; the check is
 # `make formal-check` here and this workflow on every push.
@@ -28,6 +29,8 @@ jobs:
           echo "$PWD/proverif2.05" >> "$GITHUB_PATH"
       - name: The models are what gen.py writes
         run: cd formal && python3 gen.py && git diff --exit-code -- .
+      - name: The README's tables are the recorded run's
+        run: python3 formal/check_readme.py
       - name: ProVerif gives the recorded verdicts
         run: python3 formal/check_results.py --out proverif-ci.txt
       - name: Keep the run

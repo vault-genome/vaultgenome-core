@@ -13,7 +13,9 @@ renumber with care.
 
 Every push and pull request to `main` runs `.github/workflows/vault-gate.yml`,
 a 19-step gate; a merge is allowed only when all of it is green: format, vet,
-build, unit tests, race detector, integration tests, coverage (§8), lint
+build (every binary, the FIPS build, and the tools the release ships for every
+platform it ships them on: `make build-cross`), unit tests, race detector,
+integration tests, coverage (§8), lint
 (golangci-lint), terminology (§4), govulncheck (§5), osv-scanner (§5), gitleaks
 (§10), SBOM (§6), license headers (§7), the Developer Certificate of Origin
 sign-off on every commit under review (`scripts/dco_check.sh`,
@@ -22,6 +24,13 @@ depth (§3.2), and reproducible build (§9). `make vault-gate` runs 15 of them
 locally; integration tests, the SBOM and the reproducible build have their
 own targets (`make test-integration`, `make sbom`, `make verify-reproducible`),
 and osv-scanner runs only in CI.
+
+The steps run in parallel jobs: one for everything that reads the tree and
+builds it, and one for each way the tests run — unit, the race detector,
+`fips140=only`, integration, coverage —, since each of those runs the whole
+suite. The job named `vault-gate`, the status check main requires, joins
+them: it runs whatever the others came to, and is green only when every one
+of them is, so a job that fails, or never runs, is no green gate.
 
 ## 2. Toolchain
 

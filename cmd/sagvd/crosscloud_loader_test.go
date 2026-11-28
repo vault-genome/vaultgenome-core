@@ -129,6 +129,10 @@ func TestLoadVerifierRegistry_RefusesSimulatedUnlessAcknowledged(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "insecure_simulated_destinations") {
 		t.Fatalf("simulated entry without the acknowledgement: err = %v", err)
 	}
+	// The file is read by the reader the sentinel reads it with; sagvd
+	// puts its name before the entry and says what allows one here.
+	require.ErrorIs(t, err, tee.ErrSimulatedEntry)
+	require.True(t, strings.HasPrefix(err.Error(), "sagvd: verifier_registry[0]: "), err.Error())
 	if _, err := loadVerifierRegistry(regPath, true); err != nil {
 		t.Fatalf("simulated entry with the acknowledgement: %v", err)
 	}
@@ -352,28 +356,6 @@ func TestLoadVerifierRegistry_UnknownJSONFieldRejected(t *testing.T) {
 	_, err := loadVerifierRegistry(regPath, true)
 	if err == nil || !strings.Contains(err.Error(), "mystery_field") {
 		t.Fatalf("loadVerifierRegistry(unknown field): err = %v", err)
-	}
-}
-
-// --- loadAttestorPubKey -------------------------------------------
-
-func TestLoadAttestorPubKey_RawWrongSize(t *testing.T) {
-	dir := t.TempDir()
-	pubPath := writeFile(t, dir, "shortkey.pub", []byte{1, 2, 3})
-	_, err := loadAttestorPubKey(pubPath)
-	if err == nil || !strings.Contains(err.Error(), "want 32") {
-		t.Fatalf("loadAttestorPubKey(short raw): err = %v", err)
-	}
-}
-
-func TestLoadAttestorPubKey_PEMNonEd25519Rejected(t *testing.T) {
-	dir := t.TempDir()
-	// A valid-looking PEM block but with bogus DER inside.
-	bogus := []byte("-----BEGIN PUBLIC KEY-----\nMTIz\n-----END PUBLIC KEY-----\n")
-	pubPath := writeFile(t, dir, "bogus.pem", bogus)
-	_, err := loadAttestorPubKey(pubPath)
-	if err == nil {
-		t.Fatal("loadAttestorPubKey(bogus PEM): want error")
 	}
 }
 

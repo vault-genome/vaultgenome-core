@@ -6,6 +6,7 @@ package failover
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
@@ -231,8 +233,8 @@ func TestTheStandbyContinuesTheChain(t *testing.T) {
 
 	// On the record: the failover's five events, then the chain it continues
 	// — under the failover's decision ID, the policy, and the record itself.
-	events := d.audit.Events()
-	if kinds := d.audit.kinds(); len(kinds) != 6 || kinds[4] != audit_event.KindCrossCloudRestoreCompleted || kinds[5] != audit_event.KindChainContinued {
+	events := d.audit.acts()
+	if kinds := d.audit.actKinds(); len(kinds) != 6 || kinds[4] != audit_event.KindCrossCloudRestoreCompleted || kinds[5] != audit_event.KindChainContinued {
 		t.Fatalf("audit %v", kinds)
 	}
 	var p continuedPayload
@@ -249,8 +251,8 @@ func TestTheStandbyContinuesTheChain(t *testing.T) {
 	// Asked again, the authority records nothing twice.
 	again, err := ex.Continue(ctx, released)
 	must(t, err)
-	if again.AuditID != got.AuditID || again.BundleSHA256 != got.BundleSHA256 || len(d.audit.Events()) != 6 {
-		t.Fatalf("asked again: %+v, %d events", again, len(d.audit.Events()))
+	if again.AuditID != got.AuditID || again.BundleSHA256 != got.BundleSHA256 || len(d.audit.acts()) != 6 {
+		t.Fatalf("asked again: %+v, %d events", again, len(d.audit.acts()))
 	}
 
 	// One serial, one failover, as before: the standby is not moved from
@@ -330,6 +332,16 @@ func TestWhatDoesNotContinueTheChain(t *testing.T) {
 			must(t, os.Remove(filepath.Join(dir, second.Escrow)))
 		}, want: "no such file"},
 		"its key escrowed elsewhere": {tag: "another-authority", want: "its key is escrowed to"},
+		"its key in shares with custodians": {scene: func(dir string) {
+			_, cm, err := keyshare.Split(bytes.Repeat([]byte{7}, keyshare.KeySize), 2, 3, rand.Reader)
+			must(t, err)
+			rewrite(dir, func(r *sentinel.SealRecord) {
+				r.Escrow, r.EscrowKey = "", ""
+				r.Custody = &sentinel.Custody{Scheme: keyshare.Scheme, Threshold: 2, Commitments: cm, Shares: sentinel.SharesName(2), SharesSHA256: strings.Repeat("5c", 32),
+					Custodians:   []sentinel.Custodian{{Index: 1, EscrowKey: "a", Custodian: "custodian-1"}, {Index: 2, EscrowKey: "b", Custodian: "custodian-2"}, {Index: 3, EscrowKey: "c", Custodian: "custodian-3"}},
+					PolicySerial: 7, PolicySHA256: strings.Repeat("ab", 32)}
+			}, side.key, side.chip)
+		}, want: "held in shares by custodians: generation 2, 2 of 3"},
 		"only the generation after it": {scene: func(dir string) {
 			must(t, os.Remove(filepath.Join(dir, sentinel.RecordName(2))))
 		}},
@@ -367,7 +379,7 @@ func TestWhatDoesNotContinueTheChain(t *testing.T) {
 	if _, _, err := FindContinuation(side.outbox, d.policy(), released, escrowTag(d), side.verifier); err == nil || !strings.Contains(err.Error(), "names no standby sentinel") {
 		t.Fatalf("under a v1 policy: %v", err)
 	}
-	if n := len(d.audit.Events()); n != 5 {
+	if n := len(d.audit.acts()); n != 5 {
 		t.Fatalf("%d audit events: looking recorded something", n)
 	}
 
@@ -377,8 +389,8 @@ func TestWhatDoesNotContinueTheChain(t *testing.T) {
 	must(t, err)
 	same, err := ex.RecordContinuation(*sealed, released)
 	must(t, err)
-	if same.AuditID != first.AuditID || len(d.audit.Events()) != 6 {
-		t.Fatalf("recorded twice: %s then %s, %d events", first.AuditID, same.AuditID, len(d.audit.Events()))
+	if same.AuditID != first.AuditID || len(d.audit.acts()) != 6 {
+		t.Fatalf("recorded twice: %s then %s, %d events", first.AuditID, same.AuditID, len(d.audit.acts()))
 	}
 	changed := *sealed
 	changed.Record.BundleSHA256 = strings.Repeat("1", 64)
@@ -394,7 +406,7 @@ func TestWhatDoesNotContinueTheChain(t *testing.T) {
 	if _, err := ex.RecordContinuation(*sealed, Released{DecisionID: "dec-none", Generation: 1, BundleSHA256: released.BundleSHA256}); err == nil || !strings.Contains(err.Error(), "holds no confirmed restore of generation 1 under decision dec-none") {
 		t.Fatalf("recorded under a failover the log does not hold: %v", err)
 	}
-	if n := len(d.audit.Events()); n != 6 {
+	if n := len(d.audit.acts()); n != 6 {
 		t.Fatalf("%d audit events after the refusals", n)
 	}
 }
@@ -516,7 +528,7 @@ func TestContinueNeedsAFailoverToGoOnFrom(t *testing.T) {
 	if _, err := ex.Continue(ctx, released); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("waiting on an empty outbox: %v", err)
 	}
-	if n := len(d.audit.Events()); n != 0 {
+	if n := len(d.audit.acts()); n != 0 {
 		t.Fatalf("%d audit events for nothing", n)
 	}
 }

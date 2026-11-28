@@ -223,7 +223,7 @@ func TestChooseSetsAsideWhatItCannotRestore(t *testing.T) {
 	if rep.Status != StatusDeclined || rep.Genome != nil || len(rep.SetAside) != 1 || rep.Decision.DecisionID != "" {
 		t.Fatalf("report %+v", rep)
 	}
-	if got := d.audit.kinds(); len(got) != 1 || got[0] != audit_event.KindFailoverDecided {
+	if got := d.audit.actKinds(); len(got) != 1 || got[0] != audit_event.KindFailoverDecided {
 		t.Fatalf("audit %v", got)
 	}
 }
@@ -240,7 +240,7 @@ func TestRunReturnsWhenTheContextEnds(t *testing.T) {
 	if !errors.Is(err, context.Canceled) || rep.Status != "" || rep.Trigger != nil {
 		t.Fatalf("report %+v, err %v", rep, err)
 	}
-	if n := len(d.audit.Events()); n != 0 {
+	if n := len(d.audit.acts()); n != 0 {
 		t.Fatalf("%d audit events for no trigger", n)
 	}
 }
@@ -289,7 +289,7 @@ func TestFailoverStopsWhenTheDecisionCannotBeRecorded(t *testing.T) {
 		if rep.Decision != nil || rep.Release != nil {
 			t.Fatalf("%s: a decision or release in a report that never got on the record: %+v", name, rep)
 		}
-		if n := len(d.audit.Events()); n != 0 {
+		if n := len(d.audit.acts()); n != 0 {
 			t.Fatalf("%s: %d audit events", name, n)
 		}
 	}
@@ -305,13 +305,27 @@ func TestFailoverStopsWhenTheDecisionCannotBeRecorded(t *testing.T) {
 type stuckReceipts struct {
 	cancel context.CancelFunc
 	err    error
-	asked  int
+	// failedUnder, when set, is the destination's TEE, which signs that the
+	// restore failed: the answer a destination gives beside its 422
+	// (kms.RestoreFailed).
+	failedUnder *tee.Simulated
+	asked       int
 }
 
-func (s *stuckReceipts) FetchRestoreReceipt(context.Context, string, ids.KeyID) (receipt.Signed, error) {
+func (s *stuckReceipts) FetchRestoreReceipt(_ context.Context, _ string, kid ids.KeyID) (receipt.Signed, error) {
 	s.asked++
 	if s.cancel != nil {
 		s.cancel()
+	}
+	if s.failedUnder != nil {
+		failed, err := receipt.SignFailure(receipt.Failure{Schema: receipt.FailureSchema, KeyID: string(kid), DestinationKind: string(tee.ProviderSimulated),
+			DestinationMeasurement: hex.EncodeToString(s.failedUnder.Measurement()), Reason: "restorer: the gate backend could not run",
+			FailedAt: time.Now().UTC()}, s.failedUnder)
+		if err != nil {
+			return receipt.Signed{}, err
+		}
+		return receipt.Signed{}, shared_errors.Operational(shared_errors.CodeResourceExhausted, "the destination says its restore failed",
+			&kms.RestoreFailed{Signed: failed, Said: shared_errors.Integrity(receipt.CodeRestoreFailed, "restore failed: restorer: the gate backend could not run", nil)})
 	}
 	if s.err != nil {
 		return receipt.Signed{}, s.err
@@ -340,10 +354,11 @@ func (d *drill) withReceipts(r kms.ReceiptFetcher) {
 
 // Once the key is released, the failover stands or falls on the standby's
 // receipt: a receipt that never comes within the confirm wait, a standby
-// that says its restore failed (asked once: the answer is final), a
-// context that ends while waiting, a log that lost the release, and a
-// receipt without the gate verdict the policy requires each fail the run
-// after the release is on the record.
+// whose TEE signs that its restore failed (asked once: the answer is
+// final), one that says so with nothing its TEE signed (asked until the
+// confirm wait ends: no word), a context that ends while waiting, a log
+// that lost the release, and a receipt without the gate verdict the policy
+// requires each fail the run after the release is on the record.
 func TestFailoverFailsOnWhatFollowsTheRelease(t *testing.T) {
 	for name, tc := range map[string]struct {
 		arrange func(t *testing.T, d *drill, cfg *Config) (context.Context, *stuckReceipts)
@@ -359,14 +374,24 @@ func TestFailoverFailsOnWhatFollowsTheRelease(t *testing.T) {
 			},
 			want: "restore not complete", asked: func(n int) bool { return n >= 1 },
 		},
-		"the standby's restore failed": {
+		"the standby's restore failed, under its TEE": {
 			arrange: func(t *testing.T, d *drill, cfg *Config) (context.Context, *stuckReceipts) {
-				stuck := &stuckReceipts{err: shared_errors.Integrity(receipt.CodeRestoreFailed, "restore failed: restorer: the gate backend could not run", nil)}
+				stuck := &stuckReceipts{failedUnder: d.standby}
 				d.withReceipts(stuck)
 				cfg.Coordinator, cfg.ConfirmWait = d.coord, time.Minute
 				return context.Background(), stuck
 			},
-			want: "integrity[restore_failed]: restore failed: restorer: the gate backend could not run", asked: func(n int) bool { return n == 1 },
+			want: "integrity[restore_failed]: kms.ConfirmRestore: under the destination's TEE: restore failed: restorer: the gate backend could not run", asked: func(n int) bool { return n == 1 },
+		},
+		"the standby says its restore failed, unsigned": {
+			arrange: func(t *testing.T, d *drill, cfg *Config) (context.Context, *stuckReceipts) {
+				stuck := &stuckReceipts{err: shared_errors.Operational(shared_errors.CodeResourceExhausted, "the destination answered no receipt, and nothing its TEE signed",
+					shared_errors.Integrity(receipt.CodeRestoreFailed, "restore failed: restorer: the gate backend could not run", nil))}
+				d.withReceipts(stuck)
+				cfg.Coordinator, cfg.ConfirmWait = d.coord, 200*time.Millisecond
+				return context.Background(), stuck
+			},
+			want: "restore failed: restorer: the gate backend could not run", asked: func(n int) bool { return n >= 2 },
 		},
 		"context ends while waiting": {
 			arrange: func(t *testing.T, d *drill, cfg *Config) (context.Context, *stuckReceipts) {
@@ -409,7 +434,7 @@ func TestFailoverFailsOnWhatFollowsTheRelease(t *testing.T) {
 			}
 			want := []audit_event.Kind{audit_event.KindFailoverDecided, audit_event.KindCrossCloudHandshakeInitiated,
 				audit_event.KindCrossCloudAttestationVerified, audit_event.KindKeyReleaseAuthorized}
-			got := d.audit.kinds()
+			got := d.audit.actKinds()
 			if len(got) < len(want) || strings.Join(kindNames(got[:len(want)]), ",") != strings.Join(kindNames(want), ",") {
 				t.Fatalf("audit %v", got)
 			}

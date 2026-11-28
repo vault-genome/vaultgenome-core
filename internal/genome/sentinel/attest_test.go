@@ -141,6 +141,67 @@ func TestAttestedRecordsBindTheChipToTheContent(t *testing.T) {
 	}
 }
 
+// A record's digest names the record whole: the same record read again has
+// it, and a record that differs in any byte — its content, its report, its
+// signature — has another. What a record's report claims is read with
+// nothing that turns on the moment (tee.Claimer): the measurement it names,
+// over the record, under the attestor's key; not over a record whose
+// content changed, nor under another attestor's.
+func TestSealRecord_ItsDigestAndWhatItsReportClaims(t *testing.T) {
+	key, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+	must(t, err)
+	now := time.Date(2026, 11, 27, 0, 0, 0, 0, time.UTC)
+	primary, verifier := simulatedPrimary(t, "primary-v1")
+	rec := SealRecord{Sentinel: KeyID(key.Public()), Generation: 0, Bundle: BundleName(0), Escrow: EscrowName(0), BundleSHA256: strings.Repeat("a", 64), BundleBytes: 1,
+		KeyID: "genome-aaaaaaaaaaaa-g0-bbbbbbbbbbbb", EscrowKey: "k", PayloadSHA256: "sha256:" + strings.Repeat("a", 64), SealedAt: now}
+	rec, err = AttestRecord(rec, primary, tee.ProviderSimulated)
+	must(t, err)
+	rec, err = SignRecord(rec, key)
+	must(t, err)
+	raw, err := encode(rec)
+	must(t, err)
+	again, err := ParseRecord(raw, key.Public())
+	must(t, err)
+	d, err := rec.Digest()
+	must(t, err)
+	if d2, err := again.Digest(); err != nil || d2 != d || len(d) != 64 {
+		t.Fatalf("the record read again: %q, %v; it was %q", d2, err, d)
+	}
+	changed := func(edit func(r *SealRecord)) SealRecord {
+		r := rec
+		a := *rec.Attestation
+		a.Evidence = bytes.Clone(a.Evidence)
+		r.Attestation, r.Signature = &a, bytes.Clone(rec.Signature)
+		edit(&r)
+		return r
+	}
+	for name, r := range map[string]SealRecord{
+		"its content": changed(func(r *SealRecord) { r.SealedAt = r.SealedAt.Add(time.Nanosecond) }),
+		"its report":  changed(func(r *SealRecord) { r.Attestation.Evidence[len(r.Attestation.Evidence)-1] ^= 1 }),
+		"a signature": changed(func(r *SealRecord) { r.Signature[0] ^= 1 }),
+	} {
+		if other, err := r.Digest(); err != nil || other == d {
+			t.Errorf("a record that differs in %s: digest %q, %v", name, other, err)
+		}
+	}
+
+	if m, err := rec.Claimed(verifier); err != nil || !m.Equal(primary.Measurement()) {
+		t.Fatalf("what the report claims: %x, %v", m, err)
+	}
+	if _, err := changed(func(r *SealRecord) { r.BundleSHA256 = strings.Repeat("b", 64) }).Claimed(verifier); err == nil {
+		t.Fatal("the report claims a record whose content changed")
+	}
+	// The same measurement, under another key.
+	chip, err := tee.NewSimulated([]byte("primary-v1"), bytes.Repeat([]byte{0x22}, 32))
+	must(t, err)
+	if !chip.Measurement().Equal(primary.Measurement()) || bytes.Equal(chip.PublicKey(), primary.PublicKey()) {
+		t.Fatal("the other attestor differs in more than its key")
+	}
+	if _, err := rec.Claimed(tee.NewSimulatedVerifier(chip.PublicKey(), chip.Measurement())); err == nil {
+		t.Fatal("the report claims under another attestor's key")
+	}
+}
+
 // flakyProducer fails every Quote while broken.
 type flakyProducer struct {
 	*tee.Simulated

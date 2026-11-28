@@ -18,8 +18,9 @@
 //     every hash and signature from the first event and checks each
 //     archive against the record that closed it.
 //   - genome seal|open|verify|inspect|chain|lineage|gate: seal a model or a
-//     directory into a bundle (its key to --key-out, or escrowed with
-//     --escrow-to), restore it all or nothing, check it.
+//     directory into a bundle (its key to --key-out, escrowed with
+//     --escrow-to, or split into shares among custodians with --custodian-key
+//     and --threshold, ADR 0042), restore it all or nothing, check it.
 //   - stop keygen|issue|verify: the operator's signed stop list (ADR 0010).
 //   - escrow keygen|recovery-keygen|recover: the operator's side of escrow
 //     custody (ADR 0016); every key is under a KEM suite, --suite (ADR
@@ -29,14 +30,22 @@
 //     recovery-keygen makes, and recover opens that envelope off the host
 //     for `sagvd escrow-provision -stdin` on a new one.
 //   - sentinel keygen|identity|seal-key|watch: on the primary, keep a running model's
-//     state sealed generation by generation, attest every record with the
+//     state sealed generation by generation — each key to the release
+//     authority (--escrow-to) or in shares to the custodians the operator's
+//     policy names (--policy, ADR 0042), each share to the key its
+//     custodian named in its word — attest every record with the
 //     primary's TEE (--tee, ADR 0017), report when a tripwire fires
 //     (ADR 0012); identity prints what the operator pins.
 //   - console invite: a pass, the single-use file a person opens in vgconsole
 //     (ADR 0039)
 //   - failover issue|verify: the operator's signed failover policy — the
 //     sentinel's key, the primary's TEE, the one standby, the triggers, the
-//     grace on `stopped`, the quarantine, the required gate.
+//     grace on `stopped`, the quarantine, the required gate; and, in place
+//     of the one release authority, the custodians, their threshold, their
+//     reserve, how many generations' shares each keeps, how long a
+//     decision of theirs is open and how long one of them goes unheard
+//     before the others hold it lost (--custodian, --threshold, --reserve,
+//     --retain-generations, --decision-life, --lost-after, ADR 0042).
 //   - recover: unseal a VG-VAULT-01 envelope with the TEE backend it names.
 //   - tee prefetch / cache-status: a host that will have no route to the
 //     vendors fills its peer verifier's caches while it has one (the VCEK

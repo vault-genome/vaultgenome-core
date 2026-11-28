@@ -73,6 +73,10 @@ type rig struct {
 	pub    crypto.SuitePublicKey
 	escrow *escrow.PrivateKey
 	clock  *clock
+	// custodians and words are the rig's custodians and what they answer
+	// when asked for their words (custody_rig_test.go).
+	custodians map[int]*testCustodian
+	words      *wordBook
 }
 
 func newRig(t *testing.T) *rig {
@@ -325,6 +329,20 @@ func TestProbeWire(t *testing.T) {
 	mustNot(t, (&ProbeWire{}).Arm(), "an empty probe")
 }
 
+// special sets one of the setuid, setgid and sticky bits on a path, with
+// its permission bits as they are, and holds that the system kept it.
+func special(t *testing.T, path string, bit os.FileMode) {
+	t.Helper()
+	info, err := os.Stat(path)
+	must(t, err)
+	must(t, os.Chmod(path, info.Mode().Perm()|bit))
+	after, err := os.Stat(path)
+	must(t, err)
+	if after.Mode()&bit == 0 || after.Mode().Perm() != info.Mode().Perm() {
+		t.Fatalf("%s is %v after the bit %v was set on %v", path, after.Mode(), bit, info.Mode())
+	}
+}
+
 func TestPathWireSeesEveryChange(t *testing.T) {
 	cases := map[string]func(t *testing.T, dir string){
 		"content":  func(t *testing.T, dir string) { write(t, filepath.Join(dir, "a"), "changed") },
@@ -337,6 +355,10 @@ func TestPathWireSeesEveryChange(t *testing.T) {
 		},
 		"dir mode": func(t *testing.T, dir string) { must(t, os.Chmod(filepath.Join(dir, "sub"), 0o700)) },
 		"whole":    func(t *testing.T, dir string) { must(t, os.RemoveAll(dir)) },
+		// A file made setuid, and a directory made sticky, with every
+		// permission bit and every byte as it was.
+		"setuid":     func(t *testing.T, dir string) { special(t, filepath.Join(dir, "a"), os.ModeSetuid) },
+		"sticky dir": func(t *testing.T, dir string) { special(t, filepath.Join(dir, "sub"), os.ModeSticky) },
 	}
 	for name, change := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -667,6 +689,53 @@ func TestRecordsVerifyOnlyAsSigned(t *testing.T) {
 	// A record naming another sentinel is not signed with this key.
 	if _, err := SignHeartbeat(Heartbeat{Sentinel: KeyID(otherPub), Seq: 1, At: now, StartedAt: now, Status: StatusWatching}, key); err == nil {
 		t.Error("signed a heartbeat for another sentinel")
+	}
+}
+
+// A record names the key of its own generation. A genome key's ID carries
+// the number of its generation (bundle.NewKeyID), and whoever counts
+// generations by their keys counts on the two being one: a record that
+// names the key of another generation is not signed, and one that is
+// signed all the same is no record to whoever reads it.
+func TestSealRecord_NamesTheKeyOfItsOwnGeneration(t *testing.T) {
+	key, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+	must(t, err)
+	pub := key.Public()
+	now := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
+	rec := SealRecord{Sentinel: KeyID(pub), Generation: 0, Bundle: BundleName(0), Escrow: EscrowName(0), BundleSHA256: strings.Repeat("a", 64), BundleBytes: 1,
+		KeyID: "genome-aaaaaaaaaaaa-g0-bbbbbbbbbbbb", EscrowKey: "k", PayloadSHA256: "sha256:" + strings.Repeat("a", 64), SealedAt: now}
+	signed, err := SignRecord(rec, key)
+	must(t, err)
+	raw, err := encode(signed)
+	must(t, err)
+	if _, err := ParseRecord(raw, pub); err != nil {
+		t.Fatalf("a record of generation 0 that names the key of generation 0: %v", err)
+	}
+	const says = "generation 0 names the key \"genome-aaaaaaaaaaaa-g1-bbbbbbbbbbbb\", which is the key of another generation"
+	other := rec
+	other.KeyID = "genome-aaaaaaaaaaaa-g1-bbbbbbbbbbbb"
+	if _, err := SignRecord(other, key); err == nil || !strings.Contains(err.Error(), says) {
+		t.Fatalf("a record of generation 0 that names the key of generation 1 was signed: %v", err)
+	}
+	// Whoever has the sentinel's key signs what they like: the reader holds
+	// the record to the rule.
+	other = signed
+	other.KeyID = "genome-aaaaaaaaaaaa-g1-bbbbbbbbbbbb"
+	msg, err := crypto.CanonicalJSON(other.unsigned())
+	must(t, err)
+	other.Signature, err = key.Sign(msg)
+	must(t, err)
+	raw, err = encode(other)
+	must(t, err)
+	if _, err := ParseRecord(raw, pub); err == nil || !strings.Contains(err.Error(), says) {
+		t.Fatalf("a signed record of generation 0 that names the key of generation 1 was read: %v", err)
+	}
+	// What names a sentinel's chain has the form of a sentinel key's ID.
+	for id, is := range map[string]bool{KeyID(pub): true, "sentinel-0123456789abcdef": true, "": false, "sentinel-": false,
+		"sentinel-0123456789ABCDEF": false, "sentinel-0123456789abcdef0": false, "custodian-1": false, " sentinel-0123456789abcdef": false} {
+		if IsKeyID(id) != is {
+			t.Errorf("IsKeyID(%q) = %v", id, !is)
+		}
 	}
 }
 

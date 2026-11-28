@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
-	"io"
 	"log/slog"
 	"net"
 	"os"
@@ -57,6 +56,8 @@ type daemonFixture struct {
 
 	// stop cancels the daemon's context: the test's hand on shutdown.
 	stop context.CancelFunc
+	// logs is what the daemon logged.
+	logs *syncBuffer
 }
 
 func newDaemonFixture(t *testing.T, mutate func(*Config)) *daemonFixture {
@@ -105,7 +106,7 @@ func newDaemonFixture(t *testing.T, mutate func(*Config)) *daemonFixture {
 		mutate(&f.cfg)
 	}
 	f.sealed = sealTestGenome(t, f.dir, genomeOptions{})
-	f.genomes = newGenomeJobs(f.cfg, clock, nil)
+	f.genomes = newGenomeJobs(f.cfg, clock, nil, false)
 	f.audit, _ = newTestAuditWith(t, f.registry)
 	f.authority, err = orchestration.NewAuthority(orchestration.AuthorityOptions{
 		Clock: clock, Signer: store, Sealer: store, Resolver: store, AuthorityKeyID: authKID, RecipientKeyID: sealKID,
@@ -116,7 +117,8 @@ func newDaemonFixture(t *testing.T, mutate func(*Config)) *daemonFixture {
 	require.NoError(t, err)
 	f.queue = NewJobQueue(clock, f.cfg.Runtime.QueuePoll())
 
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	f.logs = &syncBuffer{}
+	logger := slog.New(slog.NewTextHandler(f.logs, nil))
 	f.daemon, err = NewDaemon(f.cfg, f.mat, f.queue, f.genomes, f.audit, clock, logger, f.registry)
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())

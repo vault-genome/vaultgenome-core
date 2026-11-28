@@ -26,6 +26,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -137,23 +138,52 @@ func writeLog(t *testing.T, dir string, suite crypto.SignatureSuite, n int) (db,
 // mutate copies src to dst and flips one byte at offset from the nth
 // occurrence of needle — inside an event's stored JSON, so that the file
 // stays a bbolt file and the event stays JSON.
+// mutate writes into dst the log of src with one byte flipped, offset
+// bytes into an occurrence of needle: the nth, or the first after it whose
+// flip changes what the log holds. A bbolt file that a daemon wrote for a
+// while keeps copies of values on its free pages, which no reader reads: a
+// flip that lands on one leaves the log as it was, and makes no mutant (on
+// 2026-11-28 a custodian's log of the authority-quorum kit held 9
+// occurrences of "prev_hash" for 5 events, and the third was such a copy).
+// A needle no occurrence of which changes the log fails the test.
 func mutate(t *testing.T, src, dst string, needle []byte, nth, offset int) {
 	t.Helper()
 	b, err := os.ReadFile(src)
 	require.NoError(t, err)
-	at := -1
-	for i := 0; i <= nth; i++ {
-		at = bytes.Index(b[at+1:], needle) + at + 1
-		require.GreaterOrEqual(t, at, 0, "needle %q #%d", needle, nth)
+	before, err := logEvents(src)
+	require.NoError(t, err)
+	for at, seen := bytes.Index(b, needle), 0; at >= 0; seen++ {
+		if seen >= nth {
+			i := at + offset
+			require.Less(t, i, len(b), "needle %q #%d", needle, seen)
+			m := append([]byte(nil), b...)
+			if m[i] == 'A' {
+				m[i] = 'B'
+			} else {
+				m[i] = 'A'
+			}
+			require.NoError(t, os.WriteFile(dst, m, 0o644))
+			if after, err := logEvents(dst); err != nil || !reflect.DeepEqual(before, after) {
+				return
+			}
+		}
+		next := bytes.Index(b[at+1:], needle)
+		if next < 0 {
+			break
+		}
+		at += next + 1
 	}
-	m := append([]byte(nil), b...)
-	i := at + offset
-	if m[i] == 'A' {
-		m[i] = 'B'
-	} else {
-		m[i] = 'A'
+	t.Fatalf("%s: no occurrence of %q from #%d on changes what the log holds", src, needle, nth)
+}
+
+// logEvents is what the log at path holds, as the store reads it.
+func logEvents(path string) ([]audit_event.AuditEvent, error) {
+	bs, err := store.OpenReadOnly(path)
+	if err != nil {
+		return nil, err
 	}
-	require.NoError(t, os.WriteFile(dst, m, 0o644))
+	defer func() { _ = bs.Close() }()
+	return bs.Load()
 }
 
 // auditKeyNames are the names the hardware kits keep an authority's audit

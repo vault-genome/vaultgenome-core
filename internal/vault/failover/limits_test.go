@@ -330,6 +330,7 @@ func TestChainIsTrustedOnlyToTheSentinelsLastWord(t *testing.T) {
 	// The thief, with the seed, appends generation 2 after the report.
 	rec := chain[1]
 	rec.Generation, rec.Bundle, rec.Escrow, rec.ParentBundleSHA256 = 2, sentinel.BundleName(2), sentinel.EscrowName(2), chain[1].BundleSHA256
+	rec.KeyID = strings.Replace(rec.KeyID, "-g1-", "-g2-", 1) // a key's ID names its generation
 	rec.Signature = nil
 	rec, err = sentinel.SignRecord(rec, d.sentinelKey)
 	must(t, err)

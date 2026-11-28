@@ -4,6 +4,8 @@
 package tee
 
 import (
+	"bytes"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -57,6 +59,62 @@ func TestHTTPGet_WaitsOutKDSRateLimiting(t *testing.T) {
 	_, err = httpGet(missing.URL)
 	require.ErrorContains(t, err, "HTTP 404")
 	require.Empty(t, waits)
+}
+
+// A certificate that could not be fetched because AMD KDS did not answer —
+// no connection, an error of its own, or still limited or unavailable
+// after every attempt — is not a certificate AMD says there is none of.
+// The first is marked ErrUnreachable, down to the verifier's refusal: the
+// Evidence was neither found good nor found bad, and whoever acts on "does
+// not verify" tells the two apart.
+func TestHTTPGet_MarksWhatCouldNotBeReached(t *testing.T) {
+	withRealSEVParse(t) // serialises with tests that swap package vars
+	origSleep := kdsSleep
+	kdsSleep = func(time.Duration) {}
+	t.Cleanup(func() { kdsSleep = origSleep })
+
+	answers := func(status int) string {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }))
+		t.Cleanup(srv.Close)
+		return srv.URL
+	}
+	gone := httptest.NewServer(http.NotFoundHandler())
+	closed := gone.URL
+	gone.Close()
+	for name, tc := range map[string]struct {
+		url         string
+		unreachable bool
+	}{
+		"nothing listens":                     {closed, true},
+		"limited after every attempt":         {answers(http.StatusTooManyRequests), true},
+		"unavailable after every attempt":     {answers(http.StatusServiceUnavailable), true},
+		"an error of the service's own":       {answers(http.StatusInternalServerError), true},
+		"a gateway that reached nothing":      {answers(http.StatusBadGateway), true},
+		"no such certificate":                 {answers(http.StatusNotFound), false},
+		"a request the service does not take": {answers(http.StatusBadRequest), false},
+	} {
+		_, err := httpGet(tc.url)
+		require.Error(t, err, name)
+		require.Equal(t, tc.unreachable, errors.Is(err, ErrUnreachable), "%s: %v", name, err)
+	}
+
+	// Through a verifier: the refusal is of the class it was, and carries
+	// the mark when the service did not answer, and not when it answered
+	// that there is no such certificate.
+	fetch := amdKDSGetVCEK
+	t.Cleanup(func() { amdKDSGetVCEK = fetch })
+	nonce := Nonce("a thirty-two byte challenger nonce!")
+	measurement := bytes.Repeat([]byte{0xA5}, 48)
+	v, err := NewGCPSEVVerifier(nil, Measurement(measurement), GCPSEVVerifierConfig{})
+	require.NoError(t, err)
+	amdKDSGetVCEK = func(string, [64]byte, uint64) ([]byte, error) { return httpGet(closed) }
+	_, err = v.Verify(sevReport(nonce, measurement), nonce)
+	requireIntegrityErr(t, err, "fetch VCEK")
+	require.ErrorIs(t, err, ErrUnreachable)
+	amdKDSGetVCEK = func(string, [64]byte, uint64) ([]byte, error) { return httpGet(answers(http.StatusNotFound)) }
+	_, err = v.Verify(sevReport(nonce, measurement), nonce)
+	requireIntegrityErr(t, err, "fetch VCEK")
+	require.NotErrorIs(t, err, ErrUnreachable)
 }
 
 func TestKDSBackoff(t *testing.T) {

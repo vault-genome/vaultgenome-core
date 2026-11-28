@@ -266,20 +266,9 @@ func (c *azureSNPChecker) check(hclRaw, quoteMsg, quoteSig []byte, nonce Nonce) 
 	}
 
 	// The vTPM: the attestation key the chip named signs the challenge.
-	ak, err := h.attestationKey()
+	quote, err := h.quoteOver(c.family, quoteMsg, quoteSig, nonce)
 	if err != nil {
-		return nil, "", nil, nil, integrity(shared_errors.CodeSignatureInvalid, err.Error(), err)
-	}
-	quote, err := parseTPMQuote(quoteMsg)
-	if err != nil {
-		return nil, "", nil, nil, integrity(shared_errors.CodeSignatureInvalid, "TPM quote: "+err.Error(), err)
-	}
-	if err := verifyTPMQuoteSignature(ak, quoteMsg, quoteSig); err != nil {
-		return nil, "", nil, nil, integrity(shared_errors.CodeSignatureInvalid, "TPM quote: "+err.Error(), err)
-	}
-	challenge := tpmQuoteExtraDataFor(nonce)
-	if !bytes.Equal(quote.ExtraData, challenge[:]) {
-		return nil, "", nil, nil, integrity(shared_errors.CodeSignatureInvalid, "TPM quote does not bind challenger nonce (replay?)", nil)
+		return nil, "", nil, nil, err
 	}
 	pinned := false
 	for _, d := range c.pcrDigests {
@@ -292,6 +281,33 @@ func (c *azureSNPChecker) check(hclRaw, quoteMsg, quoteSig []byte, nonce Nonce) 
 		return nil, "", nil, nil, integrity(shared_errors.CodeAttestationDenied, fmt.Sprintf("PCR digest %x is not in the acceptable set: the boot measured into the vTPM is not one the policy names", quote.PCRDigest), nil)
 	}
 	return h, product, quote, snpDetail, nil
+}
+
+// quoteOver holds the vTPM's quote to the chip's report and to nonce, and
+// returns it: signed by the attestation key the HCL report names — the key
+// the chip's REPORT_DATA vouches for (parseHCLReport) —, over the
+// challenge for nonce in its extraData. Nothing here asks the chip's maker
+// or turns on the moment of the check. family prefixes every refusal.
+func (h *hclReport) quoteOver(family string, quoteMsg, quoteSig []byte, nonce Nonce) (*tpmQuote, error) {
+	integrity := func(msg string, err error) error {
+		return shared_errors.Integrity(shared_errors.CodeSignatureInvalid, family+": "+msg, err)
+	}
+	ak, err := h.attestationKey()
+	if err != nil {
+		return nil, integrity("the attestation key", err)
+	}
+	quote, err := parseTPMQuote(quoteMsg)
+	if err != nil {
+		return nil, integrity("TPM quote", err)
+	}
+	if err := verifyTPMQuoteSignature(ak, quoteMsg, quoteSig); err != nil {
+		return nil, integrity("TPM quote", err)
+	}
+	challenge := tpmQuoteExtraDataFor(nonce)
+	if !bytes.Equal(quote.ExtraData, challenge[:]) {
+		return nil, integrity("TPM quote does not bind challenger nonce (replay?)", nil)
+	}
+	return quote, nil
 }
 
 // fetchVCEK is the GCP verifier's cache, per product.

@@ -4,9 +4,12 @@
 package key_release_token
 
 import (
+	"crypto/sha256"
+	"encoding/binary"
 	"fmt"
 
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 )
 
 // Validate runs static consistency checks. Invariants enforced here:
@@ -19,10 +22,20 @@ import (
 //   - Wrapped is non-empty (no token releases zero keys).
 //   - Each WrappedKey:
 //   - KeyID non-zero
-//   - Purpose == PurposeSealing (Phase 4 admits only sealing)
+//   - Purpose == PurposeSealing in schemas 1 and 2; in schema 3
+//     (ADR 0042) PurposeSealingShare, with the Share section: a scheme,
+//     an index from 1 and at least two commitments. A token holds keys
+//     or shares, never both, and no two shares of one sharing of a key:
+//     a custodian may hold a share of more than one sharing of a key — a
+//     re-dealing's, beside the one before it (ADR 0042, decision 8) — and
+//     carries each once.
 //   - Suite non-empty from schema 2, empty in schema 1 (ADR 0029)
 //   - Ciphertext non-empty
 //   - AAD non-empty (binds wrap to token)
+//   - DecisionOpenMillis is 1 to MaxDecisionOpenMillis in schema 3 — a
+//     share is released under a custodian's open decision, and says for
+//     how many more milliseconds it stays open — and absent in a token of
+//     keys.
 //   - PolicyVersion is non-empty (audit payload requires it).
 //   - AuthorizedAt is non-zero.
 //   - Signature is non-empty (sign-before-send required).
@@ -75,6 +88,12 @@ func (t KeyReleaseToken) Validate() error {
 			nil,
 		)
 	}
+	shares := t.SchemaVersion == SchemaVersionShares
+	// The sharings of each key the token carries a share of, by the digest
+	// of their commitments: a second share of one is found in one look,
+	// however many shares the token carries — this runs before the
+	// signature is checked (finding A8-6).
+	seen := make(map[string]map[[sha256.Size]byte]bool, len(t.Wrapped))
 	for i, w := range t.Wrapped {
 		if w.KeyID.IsZero() {
 			return shared_errors.Structural(
@@ -83,12 +102,22 @@ func (t KeyReleaseToken) Validate() error {
 				nil,
 			)
 		}
-		if w.Purpose != PurposeSealing {
-			return shared_errors.Structural(
-				shared_errors.CodeFieldValueInvalid,
-				fmt.Sprintf("key_release_token: wrapped[%d].purpose must be %d (sealing); got %d", i, PurposeSealing, w.Purpose),
-				nil,
-			)
+		if err := w.validateShare(i, shares); err != nil {
+			return err
+		}
+		if shares {
+			sharing := commitmentsDigest(w.Share.Commitments)
+			if seen[string(w.KeyID)][sharing] {
+				return shared_errors.Structural(
+					shared_errors.CodeCrossFieldInconsistent,
+					fmt.Sprintf("key_release_token: wrapped[%d] is a second share of one sharing of key %q; a token carries a custodian's share of each sharing of a key once", i, w.KeyID),
+					nil,
+				)
+			}
+			if seen[string(w.KeyID)] == nil {
+				seen[string(w.KeyID)] = map[[sha256.Size]byte]bool{}
+			}
+			seen[string(w.KeyID)][sharing] = true
 		}
 		if t.SchemaVersion >= 2 && w.Suite == "" {
 			return shared_errors.Structural(
@@ -118,6 +147,20 @@ func (t KeyReleaseToken) Validate() error {
 				nil,
 			)
 		}
+	}
+	switch {
+	case shares && (t.DecisionOpenMillis < 1 || t.DecisionOpenMillis > MaxDecisionOpenMillis):
+		return shared_errors.Structural(
+			shared_errors.CodeFieldValueInvalid,
+			fmt.Sprintf("key_release_token: decision_open_ms must be 1 to %d in a token of shares — for how many more milliseconds the decision the shares are released under stays open; got %d", MaxDecisionOpenMillis, t.DecisionOpenMillis),
+			nil,
+		)
+	case !shares && t.DecisionOpenMillis != 0:
+		return shared_errors.Structural(
+			shared_errors.CodeCrossFieldInconsistent,
+			fmt.Sprintf("key_release_token: decision_open_ms is a schema-%d field; a token of keys has none", SchemaVersionShares),
+			nil,
+		)
 	}
 	if t.PolicyVersion == "" {
 		return shared_errors.Structural(
@@ -154,6 +197,88 @@ func (t KeyReleaseToken) Validate() error {
 			nil,
 		)
 	}
+	// What names the token and what it is of comes off the wire: each is
+	// held to what an ID is before anything of it is kept or logged
+	// (finding A8-6).
+	named := []struct{ name, v string }{
+		{"token_id", string(t.TokenID)}, {"decision_id", string(t.DecisionID)}, {"request_id", string(t.RequestID)},
+		{"signing_key_id", string(t.SigningKeyID)}, {"audit_event_id", string(t.AuditEventID)},
+	}
+	for i, w := range t.Wrapped {
+		named = append(named, struct{ name, v string }{fmt.Sprintf("wrapped[%d].key_id", i), string(w.KeyID)})
+	}
+	for _, id := range named {
+		if err := ids.CheckWire(id.v); err != nil {
+			return shared_errors.Structural(shared_errors.CodeFieldValueInvalid, fmt.Sprintf("key_release_token: %s: %v", id.name, err), nil)
+		}
+	}
+	return nil
+}
+
+// validateShare holds a wrapped entry to what its token is: a key in
+// schemas 1 and 2, with no share section; a share in schema 3, with
+// one in its form.
+func (w WrappedKey) validateShare(i int, shares bool) error {
+	if !shares {
+		if w.Purpose != PurposeSealing {
+			return shared_errors.Structural(
+				shared_errors.CodeFieldValueInvalid,
+				fmt.Sprintf("key_release_token: wrapped[%d].purpose must be %d (sealing); got %d", i, PurposeSealing, w.Purpose),
+				nil,
+			)
+		}
+		if w.Share != nil {
+			return shared_errors.Structural(
+				shared_errors.CodeCrossFieldInconsistent,
+				fmt.Sprintf("key_release_token: wrapped[%d].share is a schema-%d section; a token of keys has none", i, SchemaVersionShares),
+				nil,
+			)
+		}
+		return nil
+	}
+	if w.Purpose != PurposeSealingShare {
+		return shared_errors.Structural(
+			shared_errors.CodeFieldValueInvalid,
+			fmt.Sprintf("key_release_token: wrapped[%d].purpose must be %d (a share of a sealing key) in a schema-%d token; got %d", i, PurposeSealingShare, SchemaVersionShares, w.Purpose),
+			nil,
+		)
+	}
+	s := w.Share
+	switch {
+	case s == nil:
+		return shared_errors.Structural(
+			shared_errors.CodeRequiredFieldMissing,
+			fmt.Sprintf("key_release_token: wrapped[%d].share required: which share of which sharing the entry holds", i),
+			nil,
+		)
+	case s.Scheme == "":
+		return shared_errors.Structural(
+			shared_errors.CodeRequiredFieldMissing,
+			fmt.Sprintf("key_release_token: wrapped[%d].share.scheme required", i),
+			nil,
+		)
+	case s.Index == 0:
+		return shared_errors.Structural(
+			shared_errors.CodeFieldValueInvalid,
+			fmt.Sprintf("key_release_token: wrapped[%d].share.index is from 1", i),
+			nil,
+		)
+	case len(s.Commitments) < 2:
+		return shared_errors.Structural(
+			shared_errors.CodeFieldValueInvalid,
+			fmt.Sprintf("key_release_token: wrapped[%d].share.commitments: a sharing has at least two; got %d", i, len(s.Commitments)),
+			nil,
+		)
+	}
+	for j, c := range s.Commitments {
+		if len(c) == 0 {
+			return shared_errors.Structural(
+				shared_errors.CodeRequiredFieldMissing,
+				fmt.Sprintf("key_release_token: wrapped[%d].share.commitments[%d] is empty", i, j),
+				nil,
+			)
+		}
+	}
 	return nil
 }
 
@@ -164,4 +289,19 @@ func (t KeyReleaseToken) Validate() error {
 // (ADR 0007): a measurement is never truncated to fit.
 func ValidMeasurementLen(n int) bool {
 	return n == 32 || n == 48 || n == 64
+}
+
+// commitmentsDigest names a sharing by its commitments: each one's length,
+// then its bytes, so that no two lists of commitments name one sharing.
+func commitmentsDigest(commitments [][]byte) [sha256.Size]byte {
+	h := sha256.New()
+	var n [4]byte
+	for _, c := range commitments {
+		binary.BigEndian.PutUint32(n[:], uint32(len(c)))
+		h.Write(n[:])
+		h.Write(c)
+	}
+	var out [sha256.Size]byte
+	h.Sum(out[:0])
+	return out
 }

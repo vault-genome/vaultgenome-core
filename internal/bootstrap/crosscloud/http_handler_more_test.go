@@ -17,6 +17,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/vault-genome/vaultgenome-core/internal/bootstrap/crosscloud"
+	cchr "github.com/vault-genome/vaultgenome-core/internal/contracts/cross_cloud_handshake_request"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
@@ -132,6 +133,7 @@ func handshakeRaw(t *testing.T, f *httpFixture) []byte {
 type errRegistrar struct{ err error }
 
 func (r errRegistrar) RegisterSealing(ids.KeyID, []byte) error { return r.err }
+func (errRegistrar) EraseSealing(ids.KeyID) bool               { return false }
 
 // errReader fails on the first read, standing in for a client that
 // drops the connection mid-body.
@@ -220,9 +222,9 @@ func TestHTTPHandshake_InvalidJSONEnvelope(t *testing.T) {
 	require.Contains(t, env.Error.Message, "invalid JSON body")
 }
 
-// TestHTTP_BodyReadFailure proves both routes report a body that
-// cannot be read as an operational refusal, without touching the
-// receiver.
+// TestHTTP_BodyReadFailure proves both routes that take a body report
+// one that cannot be read as an operational refusal, without touching
+// the receiver.
 func TestHTTP_BodyReadFailure(t *testing.T) {
 	t.Parallel()
 	f := newHTTPFixture(t, "")
@@ -236,7 +238,9 @@ func TestHTTP_BodyReadFailure(t *testing.T) {
 	handler, err := crosscloud.NewHTTPHandler(crosscloud.HTTPHandlerConfig{Receiver: receiver})
 	require.NoError(t, err)
 
-	for path, h := range handler.Routes() {
+	for _, path := range []string{"/v1/crosscloud/handshake", "/v1/crosscloud/token"} {
+		h := handler.Routes()[path]
+		require.NotNil(t, h, path)
 		t.Run(path, func(t *testing.T) {
 			t.Parallel()
 			req := httptest.NewRequest(http.MethodPost, path, errReader{})
@@ -253,18 +257,24 @@ func TestHTTP_BodyReadFailure(t *testing.T) {
 	}
 }
 
-// TestHTTP_BodyTooLarge proves a body over the 4 MiB ceiling is refused
-// as structural before it is parsed.
+// TestHTTP_BodyTooLarge proves a body over its route's ceiling is refused
+// as structural before it is parsed: 4 MiB for a token, and for a
+// handshake what one that carries a lineage of the bound takes.
 func TestHTTP_BodyTooLarge(t *testing.T) {
 	t.Parallel()
 	f := newHTTPFixture(t, "")
 	const maxBody = 4 * 1024 * 1024
-	huge := bytes.Repeat([]byte("x"), maxBody+1)
-	status, env := postRaw(t, f, "/v1/crosscloud/handshake", bytes.NewReader(huge), nil)
-	require.Equal(t, http.StatusBadRequest, status)
-	require.Equal(t, "structural", env.Error.Category)
-	require.Equal(t, shared_errors.CodeFieldValueInvalid, env.Error.Code)
-	require.Contains(t, env.Error.Message, "request body too large")
+	// A handshake's body takes, besides the rest, a lineage of the bound in
+	// base64.
+	const maxHandshakeBody = maxBody + 4*((cchr.MaxCustodyLineageBytes+2)/3)
+	for route, size := range map[string]int{"/v1/crosscloud/token": maxBody + 1, "/v1/crosscloud/handshake": maxHandshakeBody + 1} {
+		huge := bytes.Repeat([]byte("x"), size)
+		status, env := postRaw(t, f, route, bytes.NewReader(huge), nil)
+		require.Equal(t, http.StatusBadRequest, status, route)
+		require.Equal(t, "structural", env.Error.Category, route)
+		require.Equal(t, shared_errors.CodeFieldValueInvalid, env.Error.Code, route)
+		require.Contains(t, env.Error.Message, "request body too large", route)
+	}
 }
 
 // TestHTTPHandshake_StructuralRefusalIs400 proves a well-formed request
@@ -290,7 +300,7 @@ func TestHTTPHandshake_StructuralRefusalIs400(t *testing.T) {
 // handshake table surfaces as a 503 with the operational envelope.
 func TestHTTPHandshake_OperationalRefusalIs503(t *testing.T) {
 	t.Parallel()
-	f := newHTTPFixtureWithRegistrar(t, keys.NewInMemoryStore(shared_time.NewFakeClock(stdtime.Now())), func(c *crosscloud.Config) { c.MaxPending = 1 })
+	f := newHTTPFixtureWithRegistrar(t, keys.NewInMemoryStore(shared_time.NewFakeClock(stdtime.Now())), func(c *crosscloud.Config) { c.MaxAnswered = 1 })
 	handshakeRaw(t, f)
 
 	nonce := make([]byte, tee.NonceMinBytes)

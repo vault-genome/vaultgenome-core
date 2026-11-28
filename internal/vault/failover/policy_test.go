@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"encoding/json"
+	"runtime/debug"
 	"strings"
 	"testing"
 	"time"
@@ -205,4 +206,33 @@ func must(t *testing.T, err error) {
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+// noPanic, deferred first in a test, has a panic of the code under test
+// fail that test by its own verdict: what the code is given at an edge —
+// what it refuses, or too little to go on — it says, and does not fall
+// over on. The tests after it run on.
+func noPanic(t *testing.T) {
+	if r := recover(); r != nil {
+		t.Helper()
+		t.Fatalf("a panic in the place of what the code says: %v\n%s", r, debug.Stack())
+	}
+}
+
+// steady runs what the code is given at an edge — what it refuses, or
+// too little to go on — and gives what it says: a panic in its place
+// fails the test. What the code does not take it says, and does not fall
+// over on.
+func steady(t *testing.T, what string, f func() error) error {
+	t.Helper()
+	var err error
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				t.Fatalf("%s: a panic in the place of what the code says: %v", what, r)
+			}
+		}()
+		err = f()
+	}()
+	return err
 }

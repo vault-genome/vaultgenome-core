@@ -218,11 +218,14 @@ Exposure rules are enforced at startup; a config that breaks one does not start:
   waits for it (`rescan_seconds`, default 5). Where nobody else can write into
   `bundle_dir` — inside a Nitro enclave, which has no disk of its own — the
   source posts the sealed bundle to `POST /v1/genome/bundles` over the same
-  authenticated API (ADR 0036): at most `max_bundle_bytes` (default 1 GiB; a
-  large bundle also needs `http.write_timeout_seconds` long enough), refused
-  unless its header is a v3 bundle's, stored as `<sha256>.genome` by a rename,
-  and refused if another bundle for the same key is already there; the same
-  bytes again are answered as already there. The bundle is ciphertext without
+  authenticated API (ADR 0036): at most `max_bundle_bytes` (default 1 GiB),
+  arriving within `http.write_timeout_seconds` (a large bundle needs it long
+  enough; one that has not come by then is answered `408` and not waited
+  for), refused unless its header is a v3 bundle's, stored as
+  `<sha256>.genome` by a rename, and refused if another bundle for the same
+  key is already there; the same bytes again are answered as already there.
+  A bundle's body is read before anything is ordered: an upload that comes
+  slowly holds no other. The bundle is ciphertext without
   its key, and the receipt names its digest, which the source checks.
 - `http.listen_vsock_port` (instead of `listen_address`) serves the API on an
   AF_VSOCK port — the only channel into a Nitro enclave, which has no network
@@ -361,6 +364,10 @@ config:
 `key_escrow_path` is needed only to release escrowed genome keys (`-key-escrow`);
 it names the sealed key `sagvd escrow-provision` wrote (see [Sealing a
 genome](#sealing-a-genome) above).
+A release host that is a custodian of a failover policy has one section
+more, `crosscloud.custody`: the directory of the keys its shares are dealt
+to and the address it answers the sentinel at
+([07, "Under a policy that names custodians"](07_failover.md#under-a-policy-that-names-custodians)).
 To release to a simulated destination in development, add
 `"insecure_simulated_destinations": true`; without it a simulated entry in the
 verifier registry is refused.
@@ -533,7 +540,10 @@ is refused.
 ## Confirming the restore
 
 The destination restores on its own. Its account is on its API (same TLS and
-token as the key release):
+token as the key release). It names no path of the destination's host: a
+bundle by its file name and digest, the restored tree by the key it was
+restored with, an error by the directory it is in; the paths are in the
+destination's log.
 
 ```bash
 curl --cert client.crt --key client.key --cacert ca.crt -H "Authorization: Bearer $TOKEN" \

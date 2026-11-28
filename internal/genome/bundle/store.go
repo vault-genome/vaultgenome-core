@@ -54,14 +54,36 @@ type Stored struct {
 // so no reader ever sees a half-written bundle. A second bundle for a key
 // that already has one is refused: one key, one bundle, so a receipt's
 // digest names the only candidate. The same bytes again are AlreadyHere.
-// Callers serialise Store per directory.
+// Store is Stage and then Commit; callers serialise the Commits of one
+// directory, and Stage needs no such order.
 func Store(dir string, r io.Reader, max int64) (Stored, error) {
+	staged, err := Stage(dir, r, max)
+	if err != nil {
+		return Stored{}, err
+	}
+	return staged.Commit()
+}
+
+// Staged is a bundle read and staged beside the bundles of a directory,
+// its header a v3 bundle's: what Commit stores, or removes.
+type Staged struct {
+	dir, path string
+	out       Stored
+}
+
+// Stage reads a sealed bundle from r, at most max bytes, into a file
+// beside the bundles of dir that a scan for *.genome ignores, and holds
+// its header to a v3 bundle's. Reading it takes as long as r takes; it
+// orders nothing and needs no lock, so one upload that comes slowly keeps
+// no other from being stored (finding A8-6). What fails leaves nothing
+// staged.
+func Stage(dir string, r io.Reader, max int64) (Staged, error) {
 	if max <= 0 {
-		return Stored{}, fmt.Errorf("bundle: store bound %d must be positive", max)
+		return Staged{}, fmt.Errorf("bundle: store bound %d must be positive", max)
 	}
 	tmp, err := os.CreateTemp(dir, ".upload-*")
 	if err != nil {
-		return Stored{}, fmt.Errorf("bundle: stage: %w", err)
+		return Staged{}, fmt.Errorf("bundle: stage: %w", err)
 	}
 	staged, kept := tmp.Name(), false
 	defer func() {
@@ -79,35 +101,52 @@ func Store(dir string, r io.Reader, max int64) (Stored, error) {
 	}
 	switch {
 	case err != nil:
-		return Stored{}, fmt.Errorf("bundle: receive: %w", err)
+		return Staged{}, fmt.Errorf("bundle: receive: %w", err)
 	case n > max:
-		return Stored{}, fmt.Errorf("%w: more than %d bytes", ErrStoreTooLarge, max)
+		return Staged{}, fmt.Errorf("%w: more than %d bytes", ErrStoreTooLarge, max)
 	case n == 0:
-		return Stored{}, ErrStoreEmpty
+		return Staged{}, ErrStoreEmpty
 	}
 	kid := storedKeyID(staged)
 	if kid == "" {
-		return Stored{}, ErrStoreNotBundle
+		return Staged{}, ErrStoreNotBundle
 	}
 	out := Stored{KeyID: kid, SHA256: hex.EncodeToString(h.Sum(nil)), Bytes: n}
 	out.Path = filepath.Join(dir, out.SHA256+".genome")
+	kept = true
+	return Staged{dir: dir, path: staged, out: out}, nil
+}
+
+// Commit stores what was staged as <sha256>.genome: once for its bytes —
+// the same bytes again are AlreadyHere —, and refused while another bundle
+// of its key is stored. Callers serialise the Commits of one directory:
+// the look for another bundle of the key and the rename are one step. The
+// staged file is gone after Commit, stored or not.
+func (s Staged) Commit() (Stored, error) {
+	stored := false
+	defer func() {
+		if !stored {
+			_ = os.Remove(s.path)
+		}
+	}()
+	out := s.out
 	if _, err := os.Stat(out.Path); err == nil {
 		out.AlreadyHere = true
 		return out, nil
 	}
-	others, err := filepath.Glob(filepath.Join(dir, "*.genome"))
+	others, err := filepath.Glob(filepath.Join(s.dir, "*.genome"))
 	if err != nil {
-		return Stored{}, fmt.Errorf("bundle: list %s: %w", dir, err)
+		return Stored{}, fmt.Errorf("bundle: list %s: %w", s.dir, err)
 	}
 	for _, other := range others {
-		if storedKeyID(other) == kid {
-			return Stored{}, &KeyTakenError{KeyID: kid, Existing: filepath.Base(other)}
+		if storedKeyID(other) == out.KeyID {
+			return Stored{}, &KeyTakenError{KeyID: out.KeyID, Existing: filepath.Base(other)}
 		}
 	}
-	if err := os.Rename(staged, out.Path); err != nil {
+	if err := os.Rename(s.path, out.Path); err != nil {
 		return Stored{}, fmt.Errorf("bundle: store: %w", err)
 	}
-	kept = true
+	stored = true
 	return out, nil
 }
 

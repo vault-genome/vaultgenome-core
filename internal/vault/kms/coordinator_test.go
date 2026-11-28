@@ -17,6 +17,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	cchr "github.com/vault-genome/vaultgenome-core/internal/contracts/cross_cloud_handshake_request"
 	krt "github.com/vault-genome/vaultgenome-core/internal/contracts/key_release_token"
+	rr "github.com/vault-genome/vaultgenome-core/internal/contracts/release_refusal"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
@@ -94,12 +95,37 @@ type producerBackedTransport struct {
 	quoteBareNonce bool        // destination quotes over the bare nonce, not the challenge
 	substituteKey  []byte      // a man in the middle replaces the presented key
 	chosenKey      []byte      // the destination itself presents (and quotes over) this key
+	assembling     ids.KeyID   // the destination says it is assembling this key, and quotes over the name (ADR 0042)
+	renameTo       ids.KeyID   // a man in the middle replaces the name the destination quoted over
+	// words are the words of the sentinel's the destination says it holds,
+	// and quotes over with the name (ADR 0042, decision 6); rewordTo, when
+	// set, is what a man in the middle puts in their place.
+	words    []OutboxWord
+	rewordTo *[]OutboxWord
 
 	recipientPriv  []byte // private half of the key the destination generated
 	recipientPub   []byte // the key the destination presented
 	recipientSuite Suite  // the suite the destination generated the key under
 	sentTokens     []krt.KeyReleaseToken
 	sentHandshakes []cchr.CrossCloudHandshakeRequest
+
+	// What the destination was given in place of a token (ADR 0042,
+	// decision 6): a custodian's refusal. refusalErr has it not take one;
+	// onRefusal is called as one arrives.
+	sentRefusals []rr.ReleaseRefusal
+	refusalErr   error
+	onRefusal    func()
+}
+
+func (t *producerBackedTransport) SendKeyReleaseRefusal(_ context.Context, _ string, refusal rr.ReleaseRefusal) error {
+	if t.onRefusal != nil {
+		t.onRefusal()
+	}
+	if t.refusalErr != nil {
+		return t.refusalErr
+	}
+	t.sentRefusals = append(t.sentRefusals, refusal)
+	return nil
 }
 
 func (t *producerBackedTransport) SendHandshakeRequest(
@@ -131,6 +157,9 @@ func (t *producerBackedTransport) SendHandshakeRequest(
 		t.recipientPriv, t.recipientPub = nil, t.chosenKey
 	}
 	challenge := RecipientChallengeV2(suite, t.recipientPub, req.HandshakeNonce)
+	if t.assembling != "" {
+		challenge = RecipientChallengeV3(suite, t.recipientPub, req.HandshakeNonce, t.assembling, t.words)
+	}
 	if t.quoteBareNonce {
 		challenge = req.HandshakeNonce
 	}
@@ -139,7 +168,13 @@ func (t *producerBackedTransport) SendHandshakeRequest(
 		return HandshakeResponse{}, err
 	}
 	m := t.producer.Measurement()
-	resp := HandshakeResponse{Evidence: evidence, MeasurementHint: m[:], RecipientPublicKey: t.recipientPub, RecipientKeySuite: string(suite)}
+	resp := HandshakeResponse{Evidence: evidence, MeasurementHint: m[:], RecipientPublicKey: t.recipientPub, RecipientKeySuite: string(suite), Assembling: t.assembling, Words: t.words}
+	if t.renameTo != "" {
+		resp.Assembling = t.renameTo
+	}
+	if t.rewordTo != nil {
+		resp.Words = *t.rewordTo
+	}
 	switch {
 	case t.withholdKey:
 		resp.RecipientPublicKey = nil

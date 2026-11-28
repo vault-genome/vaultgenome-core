@@ -351,13 +351,15 @@ func (d *Daemon) serveOne(parent context.Context, raw net.Conn) {
 				d.log.Debug("sagvd TLS handshake cut short by shutdown", "remote_addr", raw.RemoteAddr().String())
 				return
 			}
+			refusal := tlsRefusal(err)
 			d.metrics.handshakeFailure.Inc(
 				metrics.Label{Name: "phase", Value: "tls"},
 			)
 			d.log.Warn("sagvd TLS handshake failed",
 				"remote_addr", raw.RemoteAddr().String(),
+				"code", shared_errors.CodeOf(refusal),
 				"err", err)
-			d.recordRefusal("tls", raw.RemoteAddr().String(), shared_errors.Authority("tls_handshake_failed", "TLS handshake failed", err))
+			d.recordRefusal("tls", raw.RemoteAddr().String(), refusal)
 			return
 		}
 		cancel()
@@ -680,6 +682,20 @@ func (d *Daemon) abortJob(job Job, stage string, err error, sess *server.Session
 		"code", shared_errors.CodeOf(err),
 		"err", err,
 	)
+}
+
+// tlsRefusal is what goes on the record for a TLS handshake that did not
+// complete. A peer that closed or lost its connection, and a handshake
+// that ran out of its time, are told from a refusal as the Return Path
+// handshake tells them (transport.Interrupted): nothing was decided about
+// the peer, and the record says so by its code and category. Anything
+// else — no certificate, one that does not verify, a peer that does not
+// speak TLS 1.3 — is the refusal it was.
+func tlsRefusal(err error) error {
+	if e := transport.Interrupted(err, "tls"); e != nil {
+		return e
+	}
+	return shared_errors.Authority("tls_handshake_failed", "TLS handshake failed", err)
 }
 
 // recordRefusal puts a refused peer on record. A log that cannot take

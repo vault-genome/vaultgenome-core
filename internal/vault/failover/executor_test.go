@@ -148,6 +148,29 @@ func (m *memAudit) kinds() []audit_event.Kind {
 	return out
 }
 
+// acts are the events of the log but the host's starts under a policy
+// (KindPolicyInForce): what the host did. A log on which an executor was
+// built holds that start before anything else (inForce, finding A6-8);
+// TestAStartUnderAPolicyIsOnTheRecord holds it to that.
+func (m *memAudit) acts() []audit_event.AuditEvent {
+	var out []audit_event.AuditEvent
+	for _, e := range m.Events() {
+		if e.Kind != audit_event.KindPolicyInForce {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// actKinds are the kinds of the log's acts.
+func (m *memAudit) actKinds() []audit_event.Kind {
+	var out []audit_event.Kind
+	for _, e := range m.acts() {
+		out = append(out, e.Kind)
+	}
+	return out
+}
+
 type seqIDs struct{ n atomic.Int64 }
 
 func (s *seqIDs) NewRequestID() (ids.RequestID, error) {
@@ -291,11 +314,21 @@ func (d *drill) runSentinel(ctx context.Context) <-chan sentinel.Result {
 }
 
 func (d *drill) runSentinelOn(ctx context.Context, src sentinel.Source) <-chan sentinel.Result {
+	return d.runSentinelAs(ctx, src, nil)
+}
+
+// runSentinelAs is runSentinelOn with the sentinel's configuration edited
+// first: where its keys go, for one.
+func (d *drill) runSentinelAs(ctx context.Context, src sentinel.Source, edit func(*sentinel.Config)) <-chan sentinel.Result {
 	d.t.Helper()
-	s, err := sentinel.New(sentinel.Config{
+	cfg := sentinel.Config{
 		Source: src, Outbox: d.outbox, Escrow: d.escrow.PublicKey(), Key: d.sentinelKey,
 		Wires: []sentinel.Wire{&sentinel.PathWire{Path: d.canary}}, Interval: 20 * time.Millisecond, Settle: 40 * time.Millisecond,
-	})
+	}
+	if edit != nil {
+		edit(&cfg)
+	}
+	s, err := sentinel.New(cfg)
 	must(d.t, err)
 	// The sentinel stops, at the latest, when the test does — and the test
 	// waits for it, so it never outlives the test that started it.
@@ -409,7 +442,7 @@ func TestFailoverOnCompromise(t *testing.T) {
 	// the decision ID it names, then the confirmed restore.
 	want := []audit_event.Kind{audit_event.KindFailoverDecided, audit_event.KindCrossCloudHandshakeInitiated,
 		audit_event.KindCrossCloudAttestationVerified, audit_event.KindKeyReleaseAuthorized, audit_event.KindCrossCloudRestoreCompleted}
-	if got := d.audit.kinds(); fmt.Sprint(got) != fmt.Sprint(want) {
+	if got := d.audit.actKinds(); fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("audit %v, want %v", got, want)
 	}
 	p := decidedPayloadOf(t, d.audit.Events())
@@ -538,7 +571,7 @@ func TestFailoverDeclinedPastTheRPOBound(t *testing.T) {
 	if rep.Status != StatusDeclined || !strings.Contains(rep.Decision.Reason, "at most 1s") {
 		t.Fatalf("report %+v", rep)
 	}
-	if got := d.audit.kinds(); len(got) != 1 || got[0] != audit_event.KindFailoverDecided {
+	if got := d.audit.actKinds(); len(got) != 1 || got[0] != audit_event.KindFailoverDecided {
 		t.Fatalf("audit %v", got)
 	}
 	if dp := decidedPayloadOf(t, d.audit.Events()); dp.Decision != DecisionDeclined || dp.DecisionID != "" {
@@ -568,7 +601,7 @@ func TestOperatorStopHaltsAFailover(t *testing.T) {
 	if err == nil || rep.Status != StatusFailed || !strings.Contains(rep.Error, "operator stop") {
 		t.Fatalf("report %+v, err %v", rep, err)
 	}
-	got := d.audit.kinds()
+	got := d.audit.actKinds()
 	if got[0] != audit_event.KindFailoverDecided || got[len(got)-1] != audit_event.KindKeyReleaseDenied {
 		t.Fatalf("audit %v", got)
 	}
@@ -612,7 +645,7 @@ func TestExpiredPolicyDeclines(t *testing.T) {
 	if rep.Status != StatusDeclined || !strings.Contains(rep.Decision.Reason, "expired") {
 		t.Fatalf("report %+v", rep)
 	}
-	if got := d.audit.kinds(); len(got) != 1 || got[0] != audit_event.KindFailoverDecided {
+	if got := d.audit.actKinds(); len(got) != 1 || got[0] != audit_event.KindFailoverDecided {
 		t.Fatalf("audit %v", got)
 	}
 	if _, err := New(Config{Policy: d.policy()}); err == nil {

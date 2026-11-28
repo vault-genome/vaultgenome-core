@@ -717,10 +717,20 @@ var forbiddenWriteSelectors = map[string]struct{}{
 //     identifiers and TEE Evidence — that carry no genome material.
 //   - the sentinel's outbox (genome/sentinel, ADR 0012): escrow envelopes —
 //     a genome key encapsulated to the release authority, ciphertext to
-//     everyone else — and signed seal records, heartbeats and compromise
-//     reports, which are public statements of digests, generations and
-//     times. The genomes it seals are written by genome/bundle, sealed; its
-//     io.Copy feeds tripwire hashes. It never materialises an opened genome.
+//     everyone else — or, under custody (ADR 0042), the shares of that key,
+//     each encapsulated to its custodian; signed seal records, heartbeats
+//     and compromise reports, which are public statements of digests,
+//     generations and times; and the custodians' words, public statements
+//     the custodians signed. The genomes it seals are written by
+//     genome/bundle, sealed; its io.Copy feeds tripwire hashes. It never
+//     materialises an opened genome.
+//   - a custodian's keys (genome/sharekeys, ADR 0042, decisions 4 and 9):
+//     each private key sealed to the custodian's TEE before it is written —
+//     ciphertext to everyone but that chip at that measurement — the record
+//     of its public half that a destroyed key leaves, and the number of the
+//     custodian's last word. It writes no share and no genome material: a
+//     share is opened in memory and never stored. Its os.OpenFile calls
+//     also overwrite a key's file with zeros when the key is destroyed.
 //
 // Anything outside these prefixes must route writes through the sealer
 // in /internal/vault/disclosure or through one of the allowlisted
@@ -729,13 +739,14 @@ var allowedWriteSinkPrefixes = []string{
 	"internal/vault/storage/",
 	"internal/audit/store/",
 	"internal/shared/tee/",
-	"internal/contentdir/",      // client-side restore: directory-tree materialisation
-	"internal/ollama/",          // client-side restore: OLLAMA_MODELS materialisation
-	"internal/shared/safetar/",  // extraction step of the restore packages
-	"internal/genome/bundle/",   // sealed ciphertext only
-	"internal/genome/restore/",  // materialisation of an authenticated, opened genome
-	"internal/genome/receipt/",  // restore receipts: public, no genome material
-	"internal/genome/sentinel/", // outbox: escrow envelopes (ciphertext) and signed records
+	"internal/contentdir/",       // client-side restore: directory-tree materialisation
+	"internal/ollama/",           // client-side restore: OLLAMA_MODELS materialisation
+	"internal/shared/safetar/",   // extraction step of the restore packages
+	"internal/genome/bundle/",    // sealed ciphertext only
+	"internal/genome/restore/",   // materialisation of an authenticated, opened genome
+	"internal/genome/receipt/",   // restore receipts: public, no genome material
+	"internal/genome/sentinel/",  // outbox: escrow envelopes (ciphertext) and signed records
+	"internal/genome/sharekeys/", // a custodian's keys, sealed to its TEE; no share, no genome material
 }
 
 // safetarImporters are the only packages permitted to import
@@ -885,6 +896,56 @@ func TestInvariant_07_SafetarOnlyServesRestore(t *testing.T) {
 	}
 	if len(offenders) > 0 {
 		t.Errorf("internal/shared/safetar imported outside %v: %v", safetarImporters, offenders)
+	}
+}
+
+// TestInvariant_07_ProductCodeImportsNoTestPackage keeps the packages
+// under test/ out of the product. They are the tests' own — what one of
+// them writes, as test/porttest writes its lock files, is no write of the
+// product's, and invariant 07 reads internal/ alone —, so no file outside
+// test/ but a test file imports one of them: a binary that linked one would
+// write where nothing holds it to the doctrine.
+func TestInvariant_07_ProductCodeImportsNoTestPackage(t *testing.T) {
+	t.Parallel()
+	root := locateModuleRoot(t)
+	const testPrefix = "github.com/vault-genome/vaultgenome-core/test/"
+
+	var offenders []string
+	walkErr := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if d.IsDir() {
+			switch {
+			case d.Name() == "vendor", d.Name() == ".git", d.Name() == "node_modules", rel == "test":
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
+		if err != nil {
+			return err
+		}
+		for _, imp := range f.Imports {
+			if p, err := strconv.Unquote(imp.Path.Value); err == nil && strings.HasPrefix(p, testPrefix) {
+				offenders = append(offenders, rel+" imports "+p)
+			}
+		}
+		return nil
+	})
+	if walkErr != nil {
+		t.Fatalf("walking module: %v", walkErr)
+	}
+	if len(offenders) > 0 {
+		t.Errorf("a package of the tests imported by the product: %v", offenders)
 	}
 }
 

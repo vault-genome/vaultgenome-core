@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -18,6 +17,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/vault-genome/vaultgenome-core/test/porttest"
 )
 
 func TestRunDaemon_RefusesWhatItCannotStartFrom(t *testing.T) {
@@ -39,10 +40,7 @@ func TestRunDaemon_ServesHealthAndStopsOnSIGTERM(t *testing.T) {
 	m := newTLSMaterial(t, f.dir)
 	f.cfg.Vault.Address = hangUpTLSVault(t, m)
 	f.cfg.Vault.TLS = TLSConfig{Enabled: true, ClientCert: m.clientCert, ClientKey: m.clientKey, CABundle: m.caPEM, ServerName: "127.0.0.1"}
-	probe, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	healthAddr := probe.Addr().String()
-	require.NoError(t, probe.Close())
+	healthAddr := porttest.Addr(t)
 	f.cfg.Health.ListenAddress = healthAddr
 	f.cfg.Log = LogConfig{Level: "error", Format: "text"}
 	require.NoError(t, f.cfg.Validate())

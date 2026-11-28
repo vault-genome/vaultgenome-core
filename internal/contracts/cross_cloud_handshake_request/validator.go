@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
 
@@ -21,8 +22,12 @@ import (
 //     (factory.go AllProviders set).
 //   - DestinationEndpoint is non-empty.
 //   - HandshakeNonce is at least HandshakeNonceMinBytes.
-//   - KEMSuites: schema 2 names at least one suite, none empty, none
+//   - KEMSuites: from schema 2 at least one suite, none empty, none
 //     twice; schema 1 names none (ADR 0029).
+//   - CustodyLineage: a schema-3 request carries one, of at most
+//     MaxCustodyLineageBytes, and a request of an earlier schema none
+//     (SchemaVersionLineage, ADR 0042, decision 9). What it holds is the
+//     destination's to judge, once the signature verifies.
 //   - SourceMeasurement, when present, is 32, 48 or 64 bytes.
 //     SourceEvidence may be empty (mutual attestation is optional).
 //   - InitiatedAt is non-zero.
@@ -118,6 +123,26 @@ func (r CrossCloudHandshakeRequest) Validate() error {
 			nil,
 		)
 	}
+	switch lineage := r.SchemaVersion == SchemaVersionLineage; {
+	case !lineage && len(r.CustodyLineage) != 0:
+		return shared_errors.Structural(
+			shared_errors.CodeCrossFieldInconsistent,
+			fmt.Sprintf("cross_cloud_handshake_request: custody_lineage is a schema-%d field; a schema-%d request carries no lineage", SchemaVersionLineage, r.SchemaVersion),
+			nil,
+		)
+	case lineage && len(r.CustodyLineage) == 0:
+		return shared_errors.Structural(
+			shared_errors.CodeRequiredFieldMissing,
+			fmt.Sprintf("cross_cloud_handshake_request: custody_lineage required in a schema-%d request; a request that carries none is of schema %d", SchemaVersionLineage, SchemaVersionCurrent),
+			nil,
+		)
+	case len(r.CustodyLineage) > MaxCustodyLineageBytes:
+		return shared_errors.Structural(
+			shared_errors.CodeFieldValueInvalid,
+			fmt.Sprintf("cross_cloud_handshake_request: custody_lineage of %d bytes; one is at most %d", len(r.CustodyLineage), MaxCustodyLineageBytes),
+			nil,
+		)
+	}
 	// SourceEvidence is optional (mutual attestation may be off). When
 	// SourceMeasurement is provided it must be a whole measurement of a
 	// supported length; partial measurements are rejected to prevent
@@ -158,6 +183,17 @@ func (r CrossCloudHandshakeRequest) Validate() error {
 			"cross_cloud_handshake_request: audit_event_id required (un-evidenced handshakes are invalid)",
 			nil,
 		)
+	}
+	// What names the handshake and what it is of comes off the wire: each
+	// is held to what an ID is before anything of it is kept or logged — a
+	// destination keeps a handshake by its request ID (finding A8-6).
+	for _, id := range []struct{ name, v string }{
+		{"request_id", string(r.RequestID)}, {"decision_id", string(r.DecisionID)},
+		{"signing_key_id", string(r.SigningKeyID)}, {"audit_event_id", string(r.AuditEventID)},
+	} {
+		if err := ids.CheckWire(id.v); err != nil {
+			return shared_errors.Structural(shared_errors.CodeFieldValueInvalid, fmt.Sprintf("cross_cloud_handshake_request: %s: %v", id.name, err), nil)
+		}
 	}
 	return nil
 }

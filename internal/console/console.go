@@ -303,7 +303,12 @@ type StopState struct {
 	StopAll            bool      `json:"stop_all"`
 	Reason             string    `json:"reason,omitempty"`
 	IssuedAt           time.Time `json:"issued_at,omitempty"`
-	Error              string    `json:"error,omitempty"`
+	// List is the list in force, byte for byte as the server read it. The
+	// holder's application holds it to its own key and carries what it
+	// revokes and removes into the next list it signs: a list leaves out
+	// nothing the holder did not ask it to.
+	List  []byte `json:"list,omitempty"`
+	Error string `json:"error,omitempty"`
 }
 
 // CheckRequest is the person's challenge.

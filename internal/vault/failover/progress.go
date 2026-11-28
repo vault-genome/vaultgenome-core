@@ -34,21 +34,162 @@ type Progress struct {
 	Released *Released
 	// Continued is the chain the standby continued, once it is on record.
 	Continued *ContinuationReport
+	// Followed are the custodians whose words a custodian went by when it
+	// took the standby's chain for the one that goes on without a restore
+	// of its own (ADR 0042, decision 11; follow.go); nil otherwise. Released
+	// is then the generation of the primary's chain the standby went on
+	// from, under no decision of this custodian's, and Continued the
+	// record it follows.
+	Followed []FollowedWord
+	// Open is a custodian's decision under this policy that is on its log
+	// with neither a confirmed restore nor the record that it was not
+	// completed (ADR 0042, decision 5); nil when there is none, and always
+	// for the one release authority.
+	Open *OpenDecision
 }
 
-// Spent reports whether the policy carried out its failover.
-func (pr Progress) Spent() bool { return !pr.DecisionID.IsZero() }
+// OpenDecision is a custodian's decision that is still to be carried out
+// or closed: a custodian that is started again takes it up from here.
+type OpenDecision struct {
+	DecisionID ids.DecisionID
+	DecidedAt  time.Time
+	// TriggerAt is when the sentinel said the word the decision was taken
+	// on — its last heartbeat, or its compromise report — by the
+	// sentinel's own clock.
+	TriggerAt time.Time
+	AuditID   ids.AuditEventID
+}
+
+// notCompletedPayload is the JSON payload of a KindFailoverNotCompleted
+// audit event: a custodian's decision that ran out its life with no
+// restore confirmed.
+type notCompletedPayload struct {
+	DecisionID   ids.DecisionID `json:"decision_id"`
+	PolicySerial uint64         `json:"policy_serial"`
+	PolicySHA256 []byte         `json:"policy_sha256"`
+	Index        uint32         `json:"index"`
+	Reason       string         `json:"reason"`
+	DecidedAt    time.Time      `json:"decided_at"`
+	ClosedAt     time.Time      `json:"closed_at"`
+}
+
+// policyInForcePayload is the JSON payload of a KindPolicyInForce audit
+// event: the host was started under the policy it names.
+type policyInForcePayload struct {
+	PolicySerial uint64    `json:"policy_serial"`
+	PolicySHA256 []byte    `json:"policy_sha256"`
+	Since        time.Time `json:"since"`
+}
+
+// ranUnder are the kinds of record that name the policy their host ran
+// under when it wrote them, or one before it — the keeper of a closed
+// chain names that chain's policy, a re-dealing the host inherited names
+// its own —, and never a later one: the host's starts under a policy, what
+// it decided, closed, held, destroyed and found, and the chain it took for
+// the one that goes on. A re-dealing of a later policy is refused before
+// anything of it is written (replacing.go). The hearing's records are not
+// among them: one can carry the serial of an operator's list.
+var ranUnder = map[audit_event.Kind]bool{
+	audit_event.KindPolicyInForce: true, audit_event.KindFailoverDecided: true, audit_event.KindFailoverNotCompleted: true,
+	audit_event.KindKeyShareHeld: true, audit_event.KindKeyShareDestroyed: true, audit_event.KindCustodyFault: true,
+	audit_event.KindChainContinued: true,
+}
+
+// notRolledBack refuses p where the host's log shows it ran under a policy
+// of a higher serial (ranUnder): a newer serial retires the older ones,
+// and an older signed policy file put back on the host does not take the
+// place of the newer (finding A6-8). The refusal names the record.
+func notRolledBack(p Policy, events []audit_event.AuditEvent) error {
+	var (
+		highest uint64
+		by      ids.AuditEventID
+	)
+	for _, e := range events {
+		if !ranUnder[e.Kind] {
+			continue
+		}
+		var s struct {
+			PolicySerial uint64 `json:"policy_serial"`
+		}
+		if json.Unmarshal(e.Payload, &s) != nil {
+			return fmt.Errorf("failover: audit event %s does not decode", e.EventID)
+		}
+		if s.PolicySerial > highest {
+			highest, by = s.PolicySerial, e.EventID
+		}
+	}
+	if p.Serial < highest {
+		return fmt.Errorf("failover: policy serial %d is older than serial %d already applied in the audit log (audit event %s, %s; rollback refused)", p.Serial, highest, by, kindOf(events, by))
+	}
+	return nil
+}
+
+// kindOf is the kind of the record id names.
+func kindOf(events []audit_event.AuditEvent, id ids.AuditEventID) audit_event.Kind {
+	for _, e := range events {
+		if e.EventID == id {
+			return e.Kind
+		}
+	}
+	return ""
+}
+
+// inForce records that this host was started under its policy, the first
+// time its log names that policy so (KindPolicyInForce): a start under an
+// older one is refused by that record from then on (notRolledBack), even
+// on a log the host wrote nothing else to under this policy.
+func (e *Executor) inForce() error {
+	p := e.cfg.Policy
+	digest := p.Digest()
+	for _, ev := range e.cfg.Events() {
+		if ev.Kind != audit_event.KindPolicyInForce {
+			continue
+		}
+		var was policyInForcePayload
+		if json.Unmarshal(ev.Payload, &was) != nil {
+			return fmt.Errorf("failover: audit event %s does not decode", ev.EventID)
+		}
+		if was.PolicySerial == p.Serial && bytes.Equal(was.PolicySHA256, digest) {
+			return nil
+		}
+	}
+	raw, err := json.Marshal(policyInForcePayload{PolicySerial: p.Serial, PolicySHA256: digest, Since: e.cfg.Clock.Now().UTC()})
+	if err == nil {
+		_, err = e.cfg.Audit.Emit(audit_event.KindPolicyInForce, raw, "", "", "")
+	}
+	if err != nil {
+		return fmt.Errorf("failover: the start under policy serial %d could not be recorded: %w", p.Serial, err)
+	}
+	return nil
+}
+
+// Spent reports whether the policy carried out its failover. For the one
+// release authority that is its decision: the whole key goes with it. For
+// a custodian it is a restore it confirmed, and nothing less: a decision
+// that came to nothing is closed on its record, and the custodian watches
+// again.
+//
+// A custodian that follows the others (Followed) has carried nothing out,
+// and the policy is spent for it all the same: the failover was carried
+// out by as many custodians as give a key, and it decides nothing more.
+func (pr Progress) Spent() bool { return !pr.DecisionID.IsZero() || pr.Followed != nil }
 
 // ReadProgress reads, from a verified audit log, how far p's failover
 // went: decided, restored and confirmed, continued. It refuses a log that
-// holds a failover under another policy of p's serial, or a policy of a
-// higher serial than p — as CheckNotSpent does — and one whose records of
-// the failover do not agree with each other.
+// shows the host ran under a policy of a higher serial than p
+// (notRolledBack), one that holds a failover under another policy of p's
+// serial — as CheckNotSpent does —, and one whose records of the failover
+// do not agree with each other.
 func ReadProgress(p Policy, events []audit_event.AuditEvent) (Progress, error) {
+	if err := notRolledBack(p, events); err != nil {
+		return Progress{}, err
+	}
+	if p.Custody != nil {
+		return readCustodianProgress(p, events)
+	}
 	var (
 		pr      Progress
 		decided decidedPayload
-		highest uint64
 	)
 	for _, e := range events {
 		if e.Kind != audit_event.KindFailoverDecided {
@@ -58,7 +199,6 @@ func ReadProgress(p Policy, events []audit_event.AuditEvent) (Progress, error) {
 		if json.Unmarshal(e.Payload, &d) != nil {
 			return Progress{}, fmt.Errorf("failover: audit event %s does not decode", e.EventID)
 		}
-		highest = max(highest, d.PolicySerial)
 		if d.PolicySerial != p.Serial || d.Decision != DecisionFailover {
 			continue
 		}
@@ -73,9 +213,6 @@ func ReadProgress(p Policy, events []audit_event.AuditEvent) (Progress, error) {
 		pr.DecisionID, decided = d.DecisionID, d
 	}
 	if !pr.Spent() {
-		if p.Serial < highest {
-			return Progress{}, fmt.Errorf("failover: policy serial %d is older than serial %d already applied in the audit log (rollback refused)", p.Serial, highest)
-		}
 		return pr, nil
 	}
 	for _, e := range events {
@@ -114,13 +251,177 @@ func ReadProgress(p Policy, events []audit_event.AuditEvent) (Progress, error) {
 	return pr, nil
 }
 
+// readCustodianProgress is ReadProgress for a custodian's log (ADR 0042,
+// decision 5). A custodian may have decided more than once under one
+// policy: a decision that ran out its life with no restore confirmed is
+// closed by a record of its own, and the custodian watches again. What
+// spends the policy is a restore the custodian confirmed. At most one
+// decision is open: on the log with neither.
+func readCustodianProgress(p Policy, events []audit_event.AuditEvent) (Progress, error) {
+	type decision struct {
+		d       decidedPayload
+		auditID ids.AuditEventID
+	}
+	type restore struct {
+		rel     Released
+		auditID ids.AuditEventID
+	}
+	var (
+		decisions []decision
+		closed    = map[ids.DecisionID]bool{}
+		restored  = map[ids.DecisionID]restore{}
+	)
+	for _, e := range events {
+		switch e.Kind {
+		case audit_event.KindFailoverDecided:
+			var d decidedPayload
+			if json.Unmarshal(e.Payload, &d) != nil {
+				return Progress{}, fmt.Errorf("failover: audit event %s does not decode", e.EventID)
+			}
+			if d.PolicySerial != p.Serial || d.Decision != DecisionFailover {
+				continue
+			}
+			switch {
+			case !bytes.Equal(d.PolicySHA256, p.Digest()):
+				return Progress{}, fmt.Errorf("failover: policy serial %d already carried out a failover (audit event %s) as another policy than this one; moving again needs a new policy", p.Serial, e.EventID)
+			case d.DecisionID.IsZero():
+				return Progress{}, fmt.Errorf("failover: audit event %s records a failover without its decision ID", e.EventID)
+			}
+			decisions = append(decisions, decision{d, e.EventID})
+		case audit_event.KindFailoverNotCompleted:
+			var c notCompletedPayload
+			if json.Unmarshal(e.Payload, &c) != nil {
+				return Progress{}, fmt.Errorf("failover: audit event %s does not decode", e.EventID)
+			}
+			if c.PolicySerial == p.Serial {
+				closed[c.DecisionID] = true
+			}
+		case audit_event.KindCrossCloudRestoreCompleted:
+			var c struct {
+				DecisionID   ids.DecisionID `json:"decision_id"`
+				BundleSHA256 string         `json:"bundle_sha256"`
+				Generation   uint64         `json:"generation"`
+				RestoredAt   time.Time      `json:"restored_at"`
+			}
+			if json.Unmarshal(e.Payload, &c) != nil {
+				return Progress{}, fmt.Errorf("failover: audit event %s does not decode", e.EventID)
+			}
+			// A custodian's decision names no generation — the standby names
+			// the key it assembles, and the custodian vouches for it after —
+			// so what was restored is what the restore's own record says: once.
+			if was, ok := restored[c.DecisionID]; ok && (was.rel.Generation != c.Generation || was.rel.BundleSHA256 != c.BundleSHA256) {
+				return Progress{}, fmt.Errorf("failover: audit event %s confirms the restore of generation %d (%s) under decision %s, which the log already holds as the restore of generation %d (%s)",
+					e.EventID, c.Generation, c.BundleSHA256, c.DecisionID, was.rel.Generation, was.rel.BundleSHA256)
+			}
+			restored[c.DecisionID] = restore{Released{DecisionID: c.DecisionID, Generation: c.Generation, BundleSHA256: c.BundleSHA256, RestoredAt: c.RestoredAt}, e.EventID}
+		}
+	}
+	var pr Progress
+	for _, dec := range decisions {
+		id := dec.d.DecisionID
+		switch r, done := restored[id]; {
+		case done && !pr.DecisionID.IsZero() && pr.DecisionID != id:
+			return Progress{}, fmt.Errorf("failover: the audit log holds two failovers carried out under policy serial %d (%s and %s)", p.Serial, pr.DecisionID, id)
+		case done:
+			rel := r.rel
+			pr.DecisionID, pr.Released = id, &rel
+		case closed[id]:
+		case pr.Open != nil:
+			return Progress{}, fmt.Errorf("failover: the audit log holds two open decisions under policy serial %d (%s and %s): one of them was to be closed before the other was taken", p.Serial, pr.Open.DecisionID, id)
+		default:
+			pr.Open = &OpenDecision{DecisionID: id, DecidedAt: dec.d.DecidedAt, TriggerAt: dec.d.TriggerAt, AuditID: dec.auditID}
+		}
+	}
+	followed, followedID, err := followedOnRecord(p, events)
+	switch {
+	case err != nil:
+		return Progress{}, err
+	case followed != nil && pr.Spent():
+		return Progress{}, fmt.Errorf("failover: audit event %s records that this custodian follows the others under policy serial %d, and the log holds a restore it confirmed itself (decision %s)", followedID, p.Serial, pr.DecisionID)
+	case followed != nil:
+		// It follows the chain the others moved to: nothing of its own is
+		// open, and what the standby went on from is what that record names.
+		r := followed.report(followedID, time.Time{})
+		pr.Open, pr.Followed, pr.Continued = nil, followed.FollowedBy, &r
+		pr.Released = &Released{Generation: followed.ParentGeneration, BundleSHA256: followed.ParentBundleSHA256}
+		return pr, nil
+	}
+	if !pr.Spent() {
+		return pr, nil
+	}
+	// The failover was carried out: nothing of it is left open.
+	pr.Open = nil
+	was, auditID, err := continuedOnRecord(events, pr.DecisionID)
+	if err != nil {
+		return Progress{}, err
+	}
+	if was != nil {
+		if was.ParentBundleSHA256 != pr.Released.BundleSHA256 {
+			return Progress{}, fmt.Errorf("failover: audit event %s records a chain continued from a restore that is not on record", auditID)
+		}
+		r := was.report(auditID, pr.Released.RestoredAt)
+		pr.Continued = &r
+	}
+	return pr, nil
+}
+
+// followedOnRecord returns the record that this custodian follows the
+// others under policy p — the chain continued, with the custodians whose
+// words it went by — if its log holds one. Two that name different
+// generations are an error: a custodian follows once.
+func followedOnRecord(p Policy, events []audit_event.AuditEvent) (*continuedPayload, ids.AuditEventID, error) {
+	var (
+		found   *continuedPayload
+		auditID ids.AuditEventID
+	)
+	for _, e := range events {
+		if e.Kind != audit_event.KindChainContinued {
+			continue
+		}
+		var c continuedPayload
+		if err := json.Unmarshal(e.Payload, &c); err != nil {
+			return nil, "", fmt.Errorf("failover: audit event %s does not decode", e.EventID)
+		}
+		if len(c.FollowedBy) == 0 || c.PolicySerial != p.Serial || !bytes.Equal(c.PolicySHA256, p.Digest()) {
+			continue
+		}
+		if found != nil && (found.BundleSHA256 != c.BundleSHA256 || found.Generation != c.Generation) {
+			return nil, "", fmt.Errorf("failover: the audit log holds two records that this custodian follows the others under policy serial %d (audit events %s and %s), of different generations", p.Serial, auditID, e.EventID)
+		}
+		if found == nil {
+			found, auditID = &c, e.EventID
+		}
+	}
+	return found, auditID, nil
+}
+
+// decisionOnRecord returns the decision to fail over with that ID, as
+// this log records it under policy p; ok is false when it records none.
+func decisionOnRecord(p Policy, events []audit_event.AuditEvent, id ids.DecisionID) (d decidedPayload, ok bool, err error) {
+	for _, e := range events {
+		if e.Kind != audit_event.KindFailoverDecided {
+			continue
+		}
+		var was decidedPayload
+		if json.Unmarshal(e.Payload, &was) != nil {
+			return decidedPayload{}, false, fmt.Errorf("failover: audit event %s does not decode", e.EventID)
+		}
+		if was.DecisionID == id && was.Decision == DecisionFailover && was.PolicySerial == p.Serial && bytes.Equal(was.PolicySHA256, p.Digest()) {
+			return was, true, nil
+		}
+	}
+	return decidedPayload{}, false, nil
+}
+
 // Resume builds the executor of a policy that already carried out its
 // failover and names the standby's sentinel. What is left for it is the
 // standby's chain and the watch on the standby: Failover refuses, as the
-// policy is spent. It returns how far the log shows the failover went. A
-// policy that has not failed over is New's to arm; one whose restore was
-// never confirmed, or that names no standby sentinel, has nothing left to
-// do, and moving again takes a new policy.
+// policy is spent. It returns how far the log shows the failover went,
+// and records the host's start under the policy the first time, as New
+// does (inForce). A policy that has not failed over is New's to arm; one
+// whose restore was never confirmed, or that names no standby sentinel,
+// has nothing left to do, and moving again takes a new policy; one older
+// than a policy the host ran under is refused (notRolledBack).
 func Resume(cfg Config) (*Executor, Progress, error) {
 	e, err := wire(cfg)
 	if err != nil {
@@ -144,19 +445,24 @@ func Resume(cfg Config) (*Executor, Progress, error) {
 	case cfg.StandbyOutbox == "" || cfg.StandbySentinel == nil:
 		return nil, Progress{}, errors.New("failover: the standby's outbox and a verifier for its TEE are required to go on after the failover")
 	}
+	if err := e.inForce(); err != nil {
+		return nil, Progress{}, err
+	}
 	return e, pr, nil
 }
 
 // standbyView is the policy as the authority watches the standby under it
 // once the failover is done: the standby's sentinel where the primary's
-// was — its key, its TEE pinned — and the same triggers.
+// was — its key, its TEE pinned — and the same triggers. The arming the
+// policy names is the primary sentinel's; the standby's sentinel is armed
+// on the standby after the restore, and the policy names none for it.
 func (p Policy) standbyView() (Policy, error) {
 	s := p.Standby.Sentinel
 	if s == nil {
 		return Policy{}, errors.New("failover: the policy names no standby sentinel")
 	}
 	v := p
-	v.SentinelPublicKey, v.SentinelAlg = s.PublicKey, s.Alg
+	v.SentinelPublicKey, v.SentinelAlg, v.SentinelArming = s.PublicKey, s.Alg, ""
 	v.Primary = &Primary{Kind: p.Standby.Kind, Measurements: s.Measurements, AttestorPublicKey: s.AttestorPublicKey}
 	return v, nil
 }

@@ -6,16 +6,20 @@ package kms
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
 	cchr "github.com/vault-genome/vaultgenome-core/internal/contracts/cross_cloud_handshake_request"
 	krt "github.com/vault-genome/vaultgenome-core/internal/contracts/key_release_token"
+	rr "github.com/vault-genome/vaultgenome-core/internal/contracts/release_refusal"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
@@ -27,11 +31,12 @@ import (
 //
 // # Endpoints
 //
-// HTTPTransport posts to two paths under the supplied destination
+// HTTPTransport posts to these paths under the supplied destination
 // endpoint base URL:
 //
 //	POST <endpoint>/v1/crosscloud/handshake
 //	POST <endpoint>/v1/crosscloud/token
+//	POST <endpoint>/v1/crosscloud/refusal
 //
 // The destination's HTTP handler is implemented by
 // /internal/bootstrap/crosscloud.HTTPHandler — the symmetric peer
@@ -75,14 +80,27 @@ type HTTPTransportConfig struct {
 	RequestTimeout time.Duration
 }
 
-// NewHTTPTransport constructs a ready-to-use HTTPTransport.
+// maxResponseBytes is the most of an answer the transport reads: the
+// ceiling the destination puts on what it is sent (4 MiB), and more than
+// any answer it gives — a receipt naming every refusal it may carries less
+// than one. An answer past it is no answer. A file of the outbox is read
+// within the bound its caller gives (FetchOutboxFile): a shares file may be
+// longer.
+const maxResponseBytes = 4 << 20
+
+// NewHTTPTransport constructs a ready-to-use HTTPTransport. It uses a copy
+// of the client it is given — the client itself is not changed — that
+// follows no redirect: the destination is the endpoint the policy names,
+// and an answer that sends the custodian elsewhere is an answer, not a
+// place to go (http.ErrUseLastResponse).
 func NewHTTPTransport(cfg HTTPTransportConfig) *HTTPTransport {
-	c := cfg.HTTPClient
-	if c == nil {
-		c = http.DefaultClient
+	c := http.Client{}
+	if cfg.HTTPClient != nil {
+		c = *cfg.HTTPClient
 	}
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &HTTPTransport{
-		httpClient:  c,
+		httpClient:  &c,
 		bearerToken: cfg.BearerToken,
 		timeout:     cfg.RequestTimeout,
 	}
@@ -149,30 +167,204 @@ func (t *HTTPTransport) SendKeyReleaseToken(
 	return err
 }
 
+// SendKeyReleaseRefusal dispatches a custodian's signed refusal to
+// <endpoint>/v1/crosscloud/refusal.
+func (t *HTTPTransport) SendKeyReleaseRefusal(ctx context.Context, endpoint string, refusal rr.ReleaseRefusal) error {
+	body, err := json.Marshal(refusal)
+	if err != nil {
+		return shared_errors.Structural(shared_errors.CodeFieldValueInvalid, "kms.HTTPTransport.SendKeyReleaseRefusal: marshal refusal failed", err)
+	}
+	_, err = t.postJSON(ctx, joinEndpoint(endpoint, "/v1/crosscloud/refusal"), body)
+	return err
+}
+
 // FetchRestoreReceipt fetches the destination's signed receipt for the
 // restore of the genome keyed kid: GET
 // <endpoint>/v1/genome/receipt?key_id=<kid>. A restore that has not
 // finished answers 409, returned as an Operational error to retry
-// (receipt.CodeRestoreInProgress). One that failed answers 422, returned
-// as an Integrity error under receipt.CodeRestoreFailed, with the
-// destination's reason in its message: final, no receipt will come. A
-// destination of a release that answered without the classified envelope
-// is classified by its status alone (classifyHTTPError).
+// (receipt.CodeRestoreInProgress). One that failed answers 422 under
+// receipt.CodeRestoreFailed, with the destination's reason and, beside it,
+// its TEE's word that the restore failed: returned as an Operational error
+// that carries that word as a *RestoreFailed, final once ConfirmRestore
+// verifies it. A destination of a release that answered without the
+// classified envelope is classified by its status alone
+// (classifyHTTPError), and that is no word either.
+//
+// What is final comes under the destination's TEE: the receipt, or its
+// signed word that the restore failed (receipt.SignedFailure), which the
+// error carries as a *RestoreFailed for the caller to verify
+// (ConfirmRestore). Anything else the destination answers in place of a
+// receipt — whatever its status, whatever category it names — is no word
+// on the restore, and Operational: the source asks again, and its run does
+// not end on an answer nobody signed.
 func (t *HTTPTransport) FetchRestoreReceipt(ctx context.Context, endpoint string, kid ids.KeyID) (receipt.Signed, error) {
 	u := joinEndpoint(endpoint, "/v1/genome/receipt") + "?key_id=" + url.QueryEscape(string(kid))
-	body, err := t.do(ctx, http.MethodGet, u, nil)
+	status, body, err := t.exchange(ctx, http.MethodGet, u, nil, maxResponseBytes)
 	if err != nil {
 		return receipt.Signed{}, err
 	}
-	var s receipt.Signed
-	if err := json.Unmarshal(body, &s); err != nil || len(s.Receipt) == 0 || len(s.Evidence) == 0 {
-		return receipt.Signed{}, shared_errors.Structural(
-			shared_errors.CodeFieldValueInvalid,
-			"kms.HTTPTransport.FetchRestoreReceipt: the destination's answer is not a signed receipt",
-			err,
-		)
+	if status >= 200 && status < 300 {
+		var s receipt.Signed
+		if err := json.Unmarshal(body, &s); err != nil || len(s.Receipt) == 0 || len(s.Evidence) == 0 {
+			return receipt.Signed{}, shared_errors.Operational(
+				shared_errors.CodeResourceExhausted,
+				"kms.HTTPTransport.FetchRestoreReceipt: the destination's answer is not a signed receipt",
+				err,
+			)
+		}
+		return s, nil
 	}
-	return s, nil
+	said := classifyHTTPError(status, body, u)
+	var signed struct {
+		Failure *receipt.SignedFailure `json:"failure"`
+	}
+	if status == http.StatusUnprocessableEntity && json.Unmarshal(body, &signed) == nil && signed.Failure != nil {
+		return receipt.Signed{}, shared_errors.Operational(shared_errors.CodeResourceExhausted,
+			"kms.HTTPTransport.FetchRestoreReceipt: the destination says its restore failed; that is its word once its TEE's signature beside it verifies",
+			&RestoreFailed{Signed: *signed.Failure, Said: said})
+	}
+	if shared_errors.Is(said, shared_errors.CategoryOperational) {
+		return receipt.Signed{}, said
+	}
+	return receipt.Signed{}, shared_errors.Operational(shared_errors.CodeResourceExhausted,
+		"kms.HTTPTransport.FetchRestoreReceipt: the destination answered no receipt, and nothing its TEE signed", said)
+}
+
+// RestoreFailed is a destination's answer that its restore failed, with
+// what it gave beside it as its TEE's word on that: final once that word
+// verifies (ConfirmRestore), and no word before.
+type RestoreFailed struct {
+	Signed receipt.SignedFailure
+	// Said is the destination's answer, classified by what it says of
+	// itself — unsigned.
+	Said error
+}
+
+func (e *RestoreFailed) Error() string { return e.Said.Error() }
+
+// FetchOutboxFile fetches one of the sentinel's records or shares files
+// that the destination holds in its copy of the primary's outbox: GET
+// <endpoint>/v1/genome/outbox?name=<name> (ADR 0042, decision 6). The
+// bytes come as they stand there, unverified: they authenticate
+// themselves, and the caller holds them to that. They are read within
+// limit, the most such a file can be — the caller knows what it asks for:
+// a record, or a shares file of as many shares as its record names
+// custodians (finding A1-7); an answer past it is no answer. A destination
+// that holds no such file answers 404, returned as an Operational error.
+func (t *HTTPTransport) FetchOutboxFile(ctx context.Context, endpoint, name string, limit int64) ([]byte, error) {
+	return t.doWithin(ctx, http.MethodGet, joinEndpoint(endpoint, "/v1/genome/outbox")+"?name="+url.QueryEscape(name), nil, limit)
+}
+
+// FetchOutboxWord fetches a word of the sentinel's that the destination
+// named in a handshake, under its Evidence (HandshakeResponse.Words): GET
+// <endpoint>/v1/genome/outbox?name=<name>&sha256=<digest> (ADR 0042,
+// decision 6). The destination gives the file of that digest for as long
+// as it keeps it, also when its copy has moved on to a later word. What
+// comes is returned only when its SHA-256 is the digest named: bytes of
+// another digest are not that word, whatever they are, and the error is
+// Operational — the word could not be had, which says nothing of it.
+func (t *HTTPTransport) FetchOutboxWord(ctx context.Context, endpoint string, word OutboxWord) ([]byte, error) {
+	raw, err := t.do(ctx, http.MethodGet, joinEndpoint(endpoint, "/v1/genome/outbox")+"?name="+url.QueryEscape(word.Name)+"&sha256="+url.QueryEscape(word.SHA256), nil)
+	if err != nil {
+		return nil, err
+	}
+	if sum := sha256.Sum256(raw); hex.EncodeToString(sum[:]) != word.SHA256 {
+		return nil, shared_errors.Operational(shared_errors.CodeResourceExhausted,
+			fmt.Sprintf("kms.HTTPTransport.FetchOutboxWord: what the destination gave for %s has the digest %s; the word it named has %s", word.Name, hex.EncodeToString(sum[:]), word.SHA256), nil)
+	}
+	return raw, nil
+}
+
+// Assembling is what a destination that takes a genome key in custodians'
+// shares last said of the key it is assembling. It is not attested: it
+// tells a custodian that is waiting whether to come again with a
+// handshake, whose answer is.
+type Assembling struct {
+	// KeyID is the key; empty when the destination has named none yet.
+	KeyID ids.KeyID
+	// Assembled: the destination has the key already, from as many shares
+	// as give it.
+	Assembled bool
+	// Held are the indices of the custodians whose share of the key the
+	// destination holds while it waits for the others.
+	Held []uint32
+	// Refused are, for each key the destination counts refusals of, the
+	// indices of the custodians whose refusal of it stands there.
+	Refused map[ids.KeyID][]uint32
+}
+
+// CountsRefusal reports whether the destination says the refusal of key
+// kid by the custodian with that index stands with it. A custodian whose
+// refusal does not — the destination was started again — gives it again.
+func (a Assembling) CountsRefusal(kid ids.KeyID, index uint32) bool {
+	return slices.Contains(a.Refused[kid], index)
+}
+
+// Lacks reports whether the destination says it is still collecting the
+// key's shares and holds none of the custodian with that index: the
+// custodian's share never came, or the destination has let it go — it was
+// started again, or the decision the share came under was closed.
+func (a Assembling) Lacks(index uint32) bool {
+	return a.KeyID != "" && !a.Assembled && !slices.Contains(a.Held, index)
+}
+
+// FetchAssembling asks a destination that takes a genome key in
+// custodians' shares which key it last said it is assembling, and whose
+// shares of it it holds: GET <endpoint>/v1/crosscloud/custody.
+func (t *HTTPTransport) FetchAssembling(ctx context.Context, endpoint string) (Assembling, error) {
+	body, err := t.do(ctx, http.MethodGet, joinEndpoint(endpoint, "/v1/crosscloud/custody"), nil)
+	if err != nil {
+		return Assembling{}, err
+	}
+	var view struct {
+		Assembling ids.KeyID `json:"assembling"`
+		Keys       []struct {
+			KeyID ids.KeyID `json:"key_id"`
+			State string    `json:"state"`
+			Held  []struct {
+				Index uint32 `json:"index"`
+			} `json:"held"`
+		} `json:"keys"`
+		Refused []struct {
+			KeyID    ids.KeyID `json:"key_id"`
+			Refusals []struct {
+				Index uint32 `json:"index"`
+			} `json:"refusals"`
+		} `json:"refused"`
+	}
+	if err := json.Unmarshal(body, &view); err != nil {
+		return Assembling{}, shared_errors.Structural(shared_errors.CodeFieldValueInvalid,
+			"kms.HTTPTransport.FetchAssembling: the destination's answer does not decode", err)
+	}
+	out := Assembling{KeyID: view.Assembling}
+	for _, r := range view.Refused {
+		if out.Refused == nil {
+			out.Refused = map[ids.KeyID][]uint32{}
+		}
+		for _, f := range r.Refusals {
+			out.Refused[r.KeyID] = append(out.Refused[r.KeyID], f.Index)
+		}
+	}
+	for _, k := range view.Keys {
+		if k.KeyID != view.Assembling || view.Assembling == "" {
+			continue
+		}
+		out.Assembled = k.State == "assembled"
+		for _, h := range k.Held {
+			out.Held = append(out.Held, h.Index)
+		}
+	}
+	return out, nil
+}
+
+// FetchHolding sends a custodian's signed question — which is the newest
+// generation you hold whole? — to a destination under custody and
+// returns its answer as it came: POST <endpoint>/v1/crosscloud/holding
+// (ADR 0042, decision 9). Neither is read here. The answer carries the
+// report of the destination's TEE over the question's number, and the
+// custodian that asked holds it to that (sentinel.ParseHolding).
+func (t *HTTPTransport) FetchHolding(ctx context.Context, endpoint string, query []byte) ([]byte, error) {
+	return t.postJSON(ctx, joinEndpoint(endpoint, "/v1/crosscloud/holding"), query)
 }
 
 // postJSON is the shared POST + classified-error helper.
@@ -181,6 +373,25 @@ func (t *HTTPTransport) postJSON(ctx context.Context, url string, body []byte) (
 }
 
 func (t *HTTPTransport) do(ctx context.Context, method, url string, body []byte) ([]byte, error) {
+	return t.doWithin(ctx, method, url, body, maxResponseBytes)
+}
+
+// doWithin is do with an answer read within limit bytes.
+func (t *HTTPTransport) doWithin(ctx context.Context, method, url string, body []byte, limit int64) ([]byte, error) {
+	status, respBody, err := t.exchange(ctx, method, url, body, limit)
+	if err != nil {
+		return nil, err
+	}
+	if status < 200 || status >= 300 {
+		return nil, classifyHTTPError(status, respBody, url)
+	}
+	return respBody, nil
+}
+
+// exchange is one request and its answer: the status and the body, read
+// within limit bytes. An error is the request's own — it could not be
+// made, or no answer came —, never what the destination answered.
+func (t *HTTPTransport) exchange(ctx context.Context, method, url string, body []byte, limit int64) (int, []byte, error) {
 	if t.timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, t.timeout)
@@ -192,7 +403,7 @@ func (t *HTTPTransport) do(ctx context.Context, method, url string, body []byte)
 	}
 	httpReq, err := http.NewRequestWithContext(ctx, method, url, reqBody)
 	if err != nil {
-		return nil, shared_errors.Structural(
+		return 0, nil, shared_errors.Structural(
 			shared_errors.CodeFieldValueInvalid,
 			"kms.HTTPTransport: build request failed",
 			err,
@@ -208,7 +419,7 @@ func (t *HTTPTransport) do(ctx context.Context, method, url string, body []byte)
 
 	resp, err := t.httpClient.Do(httpReq)
 	if err != nil {
-		return nil, shared_errors.Operational(
+		return 0, nil, shared_errors.Operational(
 			shared_errors.CodeResourceExhausted,
 			fmt.Sprintf("kms.HTTPTransport: %s %s failed", method, url),
 			err,
@@ -216,28 +427,34 @@ func (t *HTTPTransport) do(ctx context.Context, method, url string, body []byte)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return nil, shared_errors.Operational(
+		return 0, nil, shared_errors.Operational(
 			shared_errors.CodeResourceExhausted,
 			"kms.HTTPTransport: read response body failed",
 			err,
 		)
 	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, classifyHTTPError(resp.StatusCode, respBody, url)
+	if int64(len(respBody)) > limit {
+		return 0, nil, shared_errors.Operational(
+			shared_errors.CodeResourceExhausted,
+			fmt.Sprintf("kms.HTTPTransport: %s %s answered more than %d bytes: no answer is that long", method, url, limit),
+			nil,
+		)
 	}
-	return respBody, nil
+	return resp.StatusCode, respBody, nil
 }
 
 // httpHandshakeResponse is the wire shape the destination's HTTP
 // handler returns for /v1/crosscloud/handshake. Carries the same
 // fields as kms.HandshakeResponse, JSON-encoded.
 type httpHandshakeResponse struct {
-	Evidence           []byte `json:"evidence"`
-	MeasurementHint    []byte `json:"measurement_hint,omitempty"`
-	RecipientPublicKey []byte `json:"recipient_public_key,omitempty"`
-	RecipientKeySuite  string `json:"recipient_key_suite,omitempty"`
+	Evidence           []byte       `json:"evidence"`
+	MeasurementHint    []byte       `json:"measurement_hint,omitempty"`
+	RecipientPublicKey []byte       `json:"recipient_public_key,omitempty"`
+	RecipientKeySuite  string       `json:"recipient_key_suite,omitempty"`
+	Assembling         ids.KeyID    `json:"assembling,omitempty"`
+	Words              []OutboxWord `json:"words,omitempty"`
 }
 
 // classifyHTTPError maps a non-2xx HTTP response into the project's

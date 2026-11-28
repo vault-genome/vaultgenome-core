@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -148,6 +149,75 @@ func TestUpload_Refusals(t *testing.T) {
 			require.Empty(t, names, "nothing refused is stored")
 		})
 	}
+}
+
+// An upload that comes slowly holds no other: its body is read before
+// anything is ordered, and only the look for another bundle of the key and
+// the rename are taken one at a time. And it is cut once the time the
+// server gives its answer has passed (finding A8-6).
+func TestUpload_ASlowUploadHoldsNoOther(t *testing.T) {
+	f := newFixture(t)
+	f.r.cfg.BodyReadTimeout = 2 * time.Second
+	mux := http.NewServeMux()
+	for p, h := range f.r.Routes("") {
+		mux.HandleFunc(p, h)
+	}
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	post := func(body io.Reader, length int64) (int, error) {
+		req, err := http.NewRequest(http.MethodPost, srv.URL+"/v1/genome/bundles", body)
+		if err != nil {
+			return 0, err
+		}
+		req.ContentLength = length
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return 0, err
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode, nil
+	}
+	blob, _, _ := f.seal(adapter)
+	// The first upload sends the head of a bundle, and then nothing more.
+	coming, sending := io.Pipe()
+	t.Cleanup(func() { _ = sending.Close() })
+	first := make(chan int, 1)
+	go func() {
+		code, err := post(coming, -1)
+		if err != nil {
+			code = -1
+		}
+		first <- code
+	}()
+	_, err := sending.Write(blob[:64])
+	require.NoError(t, err)
+	// The second, whole, is stored while the first is still coming.
+	other, _, kid := f.seal(map[string]string{"other.txt": "another genome"})
+	second := make(chan int, 1)
+	go func() {
+		code, err := post(bytes.NewReader(other), int64(len(other)))
+		if err != nil {
+			code = -1
+		}
+		second <- code
+	}()
+	select {
+	case code := <-second:
+		require.Equal(t, http.StatusCreated, code)
+	case <-time.After(1500 * time.Millisecond):
+		t.Fatal("an upload waited for another that was still coming")
+	}
+	sum := sha256.Sum256(other)
+	require.FileExists(t, filepath.Join(f.bundles, hex.EncodeToString(sum[:])+".genome"), kid)
+	// The first is cut once its time has passed: answered that it did not
+	// come in time, or its connection dropped.
+	select {
+	case code := <-first:
+		require.True(t, code == http.StatusRequestTimeout || code == -1, "the slow upload came to %d", code)
+	case <-time.After(10 * time.Second):
+		t.Fatal("an upload that stopped coming was not cut")
+	}
+	require.Empty(t, staged(t, f.bundles), "nothing is left half-written")
 }
 
 func TestNew_RefusesANegativeBundleBound(t *testing.T) {

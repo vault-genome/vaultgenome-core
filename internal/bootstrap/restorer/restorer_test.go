@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -44,6 +45,33 @@ type fixture struct {
 	keys     *keys.InMemoryStore
 	tee      *tee.Simulated
 	r        *Restorer
+	// logs is what the restorer logged.
+	logs *logBuffer
+}
+
+// logBuffer keeps what a restorer logs, for a test that reads it while
+// the restorer runs.
+type logBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *logBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *logBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func (b *logBuffer) Reset() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.buf.Reset()
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -57,6 +85,7 @@ func newFixture(t *testing.T) *fixture {
 		restores: filepath.Join(root, "restored"),
 		keys:     keys.NewInMemoryStore(shared_time.NewSystemClock()),
 		tee:      dest,
+		logs:     &logBuffer{},
 	}
 	f.r = f.open()
 	return f
@@ -68,7 +97,7 @@ func (f *fixture) open() *Restorer {
 		BundleDir: f.bundles, RestoreDir: f.restores,
 		Keys: f.keys, Erase: f.keys.EraseSealing, TEE: f.tee, Kind: tee.ProviderSimulated,
 		Rescan: 20 * time.Millisecond,
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Logger: slog.New(slog.NewTextHandler(f.logs, nil)),
 	})
 	require.NoError(f.t, err)
 	return r
@@ -266,6 +295,15 @@ func TestRestorer_FailsClosed(t *testing.T) {
 	require.Equal(t, "restore failed: "+rec.Error, why.Error.Message)
 	require.NotNil(t, why.Restore)
 	require.Equal(t, StateFailed, why.Restore.State)
+	// And beside it the TEE's word that the restore failed, which is what a
+	// source believes it on (finding A8-5): it verifies under this
+	// destination's TEE, and names the key and the reason.
+	require.NotNil(t, why.Failure, "no word of the TEE's on the failure")
+	failed, m, err := receipt.VerifyFailure(*why.Failure, tee.NewSimulatedVerifier(f.tee.PublicKey(), f.tee.Measurement()))
+	require.NoError(t, err)
+	require.Equal(t, f.tee.Measurement(), m)
+	require.Equal(t, kid, failed.KeyID)
+	require.Equal(t, receipt.FailureReason(rec.Error), failed.Reason)
 
 	// The operator replaces the bundle and the source releases again.
 	require.NoError(t, os.WriteFile(filepath.Join(f.bundles, "g.genome"), blob, 0o644))
@@ -284,7 +322,8 @@ type noReceipt struct {
 		Code     string `json:"code"`
 		Message  string `json:"message"`
 	} `json:"error"`
-	Restore *Record `json:"restore"`
+	Restore *Record                `json:"restore"`
+	Failure *receipt.SignedFailure `json:"failure"`
 }
 
 func noReceiptOf(t *testing.T, body []byte) noReceipt {
@@ -360,6 +399,15 @@ func TestRestorer_HTTP(t *testing.T) {
 	require.NoError(t, json.Unmarshal(body, &list))
 	require.Len(t, list.Restores, 1)
 	require.Equal(t, StateRestored, list.Restores[0].State)
+	// The account names no path of this host's: the bundle by its file name,
+	// the restored tree by the restore; the record keeps the paths.
+	require.NotContains(t, string(body), f.bundles)
+	require.NotContains(t, string(body), f.restores)
+	held := f.record(kid)
+	require.Equal(t, filepath.Base(held.Bundle), list.Restores[0].Bundle)
+	require.Equal(t, filepath.Dir(held.Bundle), filepath.Clean(f.bundles), "the record keeps the bundle's path")
+	require.Equal(t, kid, list.Restores[0].Result.Target)
+	require.Equal(t, filepath.Join(f.restores, kid), held.Result.Target, "the record keeps the tree's path")
 
 	resp, err := http.Post(srv.URL+"/v1/genome/restores", "application/json", nil)
 	require.NoError(t, err)

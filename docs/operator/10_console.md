@@ -52,7 +52,7 @@ says in one line whether all is well and what was checked. The buttons:
 | - | - | - |
 | Check now | everyone | A random question to the chip; the answer is verified on their computer. Also every minute while the page is open. |
 | Check the model comes back | `operator`, `owner` | A gate job on the newest sealed genome, under their name. The bank's running model is not touched. |
-| Emergency stop / Lift the stop | the holder | A stop list signed on their computer. Every gate job and key release is refused until it is lifted; the bank's running model is not switched off. |
+| Emergency stop / Lift the stop | the holder | A stop list signed on their computer. Every gate job and key release is refused until it is lifted; the bank's running model is not switched off. The new list keeps what the list in force revokes and removes, once the computer has held that list to the holder's key; a list it cannot hold so, it signs nothing over. |
 | Move to another server | the holder | Below. |
 | Invite a person / Close access | `owner` | A pass as a file; a person off the list at once. |
 
@@ -90,4 +90,4 @@ server running: the second server has proved the model and nothing else changed.
 | The journal is damaged | A record failed its signature or its link. | `acpctl audit verify` on the stopped daemon's file, and the incident process. |
 | The new server did not prove itself | The first server refused it: another firmware than the pass pins, or not that chip. Nothing was sent. | As above, for the second server. |
 | The new server did not let this one in | The first server cannot reach the second's console port, or the code expired. | The firewall between the two. Press it again. |
-| The emergency stop cannot be read | The list or its key is unreadable; nothing is released while this lasts (ADR 0010). | Restore the file from the record; only the holder can sign a new one. |
+| The emergency stop cannot be read | The list or its key is unreadable; nothing is released while this lasts (ADR 0010). | Restore the file; or sign the next list with `acpctl stop issue`, its number above the one the server names, naming again what the list revoked and removed. The console signs nothing over a list it cannot read. |

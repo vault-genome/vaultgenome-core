@@ -18,7 +18,7 @@ Usage:
         -destination-endpoint URL {-key-file KID:PATH | -key-escrow ENVELOPE}... [-session-id ID] [-manifest-id ID]
   sagvd crosscloud-confirm -config PATH -decision-id ID -destination-endpoint URL \
         {-bundle PATH | -key-id KID} [-require-gate EQUIVALENT|EXACT] [-wait DURATION]
-  sagvd failover -config PATH -policy POLICY.json -outbox DIR [-standby-outbox DIR] [-poll 2s] [-confirm-wait 15m] [-report PATH]
+  sagvd failover -config PATH -policy POLICY.json -outbox DIR [-standby-outbox DIR] [-poll 2s] [-confirm-wait 15m] [-ask-standby-every 30s] [-report PATH]
   sagvd escrow-provision -config PATH -out SEALED -pub PUBLIC.pem [-recovery-to RECOVERY.pem -recovery-out ENVELOPE] [-stdin]
   sagvd seal-keys -config PATH
   sagvd version
@@ -133,7 +133,8 @@ USAGE
     attestation public key. It opens no listener.
 
 CONFIG FORMAT
-    JSON file with sections: http, tee, source_authority, genome, health, log.
+    JSON file with sections: http, tee, source_authority or custody, genome,
+    health, log.
     See cmd/acp-bootstrap/config.go for the full schema.
 
 ENDPOINTS
@@ -146,6 +147,21 @@ ENDPOINTS
     GET  /v1/genome/receipt?key_id=ID
                                   — a completed restore's receipt, signed
                                     with this TEE's Evidence
+    GET  /v1/crosscloud/custody   — (custody section) the custodians, where
+                                    each key taken in shares stands, and
+                                    the generations custodians refused
+    POST /v1/crosscloud/refusal   — (custody section) count a custodian's
+                                    signed refusal of the generation named
+                                    in its handshake
+    POST /v1/crosscloud/holding   — (custody section) answer a custodian's
+                                    signed question with the newest
+                                    generation held whole, under this
+                                    TEE's report
+    GET  /v1/genome/outbox?name=FILE[&sha256=DIGEST]
+                                  — (genome section) one of the sentinel's
+                                    records or shares files held here; with
+                                    a digest, the word of the sentinel's
+                                    that this destination named under it
 
 REFERENCES
     ADR 0006 — Cross-Cloud KMS-Mediated Restore

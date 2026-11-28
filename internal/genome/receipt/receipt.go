@@ -3,8 +3,9 @@
 
 // Package receipt is a destination's attested word that it restored a
 // genome: which genome (bundle, payload and restored-tree digests), under
-// which key release (decision, request, token, key), and how long it
-// took.
+// which key release (decision, request, token, key) — or, when the key
+// came in custodians' shares, under which releases of which sharing (ADR
+// 0042) — and how long it took.
 //
 // The destination's TEE quotes over Challenge(receipt bytes), so the
 // receipt is signed by the same hardware whose Evidence won the key
@@ -26,14 +27,39 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/vault-genome/vaultgenome-core/internal/shared/safejson"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
 
-// Schema names this receipt format.
-const Schema = "vault-genome/restore-receipt/v1"
+// The receipt formats. A restore whose key one authority released is
+// signed for as v1, to the byte as before ADR 0042. A restore whose key
+// the destination assembled from custodians' shares is signed for as v2:
+// in place of the one release it names every release whose share gave the
+// key.
+const (
+	Schema   = "vault-genome/restore-receipt/v1"
+	SchemaV2 = "vault-genome/restore-receipt/v2"
+)
+
+// MaxRefused bounds the refused shares a receipt names, and
+// MaxRefusedReason the length of each reason: a receipt names the latest
+// refusal of each custodian and no more, so what a faulty custodian sends
+// grows it by one share at the most; and a policy names at most 255
+// custodians (keyshare.MaxShares). Every custodian whose share was refused
+// so finds its own token there.
+const (
+	MaxRefused       = 255
+	MaxRefusedReason = 256
+)
+
+// MaxSteppedBack bounds the generations a receipt says its destination
+// stepped back from. A destination steps back from no more than a receipt
+// can name: every step is on the record, or it is not taken.
+const MaxSteppedBack = 8
 
 const challengeLabel = "vault-genome restore-receipt v1"
 
@@ -41,11 +67,17 @@ const challengeLabel = "vault-genome restore-receipt v1"
 type Receipt struct {
 	Schema string `json:"schema"`
 
-	// The key release this restore used.
+	// The key release this restore used. A v2 receipt has no one release:
+	// the three IDs are absent and Custody names the releases.
 	KeyID      string `json:"key_id"`
-	DecisionID string `json:"decision_id"`
-	RequestID  string `json:"request_id"`
-	TokenID    string `json:"token_id"`
+	DecisionID string `json:"decision_id,omitempty"`
+	RequestID  string `json:"request_id,omitempty"`
+	TokenID    string `json:"token_id,omitempty"`
+
+	// Custody is how a v2 receipt's key came here: the sharing it was
+	// assembled from and the custodians' releases that gave it (ADR 0042,
+	// decision 6). Absent in a v1 receipt.
+	Custody *Custody `json:"custody,omitempty"`
 
 	// The destination that restored it: its TEE family and measurement
 	// (hex). The Evidence over this receipt must verify to the same
@@ -72,6 +104,89 @@ type Receipt struct {
 	// the destination ran it: its sealed fixtures recomputed on this
 	// hardware and held to their references.
 	Gate *Gate `json:"gate,omitempty"`
+}
+
+// Custody says how a key that came in shares was assembled.
+type Custody struct {
+	// Scheme and Threshold are the sharing's; Sharing is its name: the ID
+	// of its commitments, the hex of a SHA-256.
+	Scheme    string `json:"scheme"`
+	Threshold int    `json:"threshold"`
+	Sharing   string `json:"sharing"`
+	// Releases are the releases whose shares gave the key: as many as the
+	// threshold, each by another custodian, in the order of their indices.
+	Releases []Release `json:"releases"`
+	// Refused are shares that reached the destination for this key under
+	// a custodian's signature and were not taken into it: they failed their
+	// check, or they are of another sharing than the one the key was
+	// assembled from — a custodian may hold a share of more than one
+	// (ADR 0042, decision 8) —, before the key was assembled or after it.
+	// They gave nothing to the key; the custodian that signed each is
+	// named: the latest refusal of each custodian, in the order of their
+	// indices. A destination signs its receipt again as one comes after
+	// the key was assembled, as for a late release.
+	Refused []RefusedShare `json:"refused,omitempty"`
+	// Late are the releases that reached the destination for this key
+	// after it was assembled: of the sharing it was assembled from,
+	// checked, and not needed — the latest of each custodian, none of
+	// those whose shares gave the key, in the order of their indices. A
+	// custodian whose share was not needed holds the receipt to its own
+	// release here, by its decision, request and token: that binds the
+	// restore it confirms to its own alarm, by the destination's
+	// signature (finding A6-9). A destination signs its receipt again as
+	// a late release comes.
+	Late []Release `json:"late,omitempty"`
+	// SteppedBack are the generations the destination stepped back from on
+	// its way to this key (ADR 0042, decision 6), the newest first: each a
+	// generation it held whole, newer than the one restored, that so many
+	// custodians refused that as many as the threshold could no longer
+	// release it. Absent when it stepped back from none: the generation
+	// restored is then the newest it held whole, or under the policy's
+	// quarantine the newest it held whole that was sealed by the cutoff.
+	SteppedBack []SteppedBack `json:"stepped_back,omitempty"`
+}
+
+// SteppedBack is one generation a destination stepped back from, with the
+// custodians' refusals it counted: as they stood when it last named the
+// key it then assembled.
+type SteppedBack struct {
+	KeyID      string `json:"key_id"`
+	Generation uint64 `json:"generation"`
+	// Refusals stand in the order of the custodians' indices, one to a
+	// custodian.
+	Refusals []Refusal `json:"refusals"`
+}
+
+// Refusal is one custodian's refusal of a generation, as the destination
+// counted it: the custodian by its index and its signing key ID, the
+// decision and the request of the handshake the refusal was given in, the
+// refusal's own ID, and the reason the custodian gave.
+type Refusal struct {
+	Index      uint32 `json:"index"`
+	Custodian  string `json:"custodian"`
+	DecisionID string `json:"decision_id"`
+	RequestID  string `json:"request_id"`
+	RefusalID  string `json:"refusal_id"`
+	Reason     string `json:"reason"`
+}
+
+// Release is one custodian's release of its share, as the destination
+// took it: the custodian by its index and its signing key ID, and the
+// decision, request and token of that custodian's own release.
+type Release struct {
+	Index      uint32 `json:"index"`
+	Custodian  string `json:"custodian"`
+	DecisionID string `json:"decision_id"`
+	RequestID  string `json:"request_id"`
+	TokenID    string `json:"token_id"`
+}
+
+// RefusedShare is a share the destination did not take, and why.
+type RefusedShare struct {
+	Index     uint32 `json:"index"`
+	Custodian string `json:"custodian"`
+	TokenID   string `json:"token_id"`
+	Reason    string `json:"reason"`
 }
 
 // Gate is a restored model's gate verdict.
@@ -102,7 +217,8 @@ const (
 	CodeRestoreInProgress = "restore_in_progress"
 	// CodeRestoreFailed: the restore failed — the bundle did not open, or
 	// a required gate could not be run. Integrity, and final: no receipt
-	// will come for this release.
+	// will come for this release. A source believes it on the destination's
+	// TEE's word beside it (Failure), and on nothing else.
 	CodeRestoreFailed = "restore_failed"
 	// CodeKeyNotReleased: no release of that key has reached this
 	// destination. Operational: a source that has only just released it
@@ -129,18 +245,37 @@ var (
 	hex64RE       = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	payloadRE     = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 	measurementRE = regexp.MustCompile(`^([0-9a-f]{64}|[0-9a-f]{96}|[0-9a-f]{128})$`)
+	schemeRE      = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 )
 
 // Validate checks the receipt is complete and well-formed.
 func (r Receipt) Validate() error {
 	var errs []error
-	if r.Schema != Schema {
-		errs = append(errs, fmt.Errorf("schema %q, want %q", r.Schema, Schema))
+	required := map[string]string{"key_id": r.KeyID, "destination_kind": r.DestinationKind, "content_kind": r.ContentKind}
+	switch r.Schema {
+	case Schema:
+		required["decision_id"], required["request_id"], required["token_id"] = r.DecisionID, r.RequestID, r.TokenID
+		if r.Custody != nil {
+			errs = append(errs, fmt.Errorf("custody is a section of %s; a %s receipt names one release", SchemaV2, Schema))
+		}
+	case SchemaV2:
+		if r.DecisionID != "" || r.RequestID != "" || r.TokenID != "" {
+			errs = append(errs, fmt.Errorf("a %s receipt names its releases under custody, and no decision_id, request_id or token_id beside them", SchemaV2))
+		}
+		if r.Custody == nil {
+			errs = append(errs, errors.New("custody required: the releases the key was assembled from"))
+		} else {
+			errs = append(errs, r.Custody.validate()...)
+			for i, sb := range r.Custody.SteppedBack {
+				if sb.KeyID == r.KeyID || sb.Generation <= r.Generation {
+					errs = append(errs, fmt.Errorf("custody: stepped_back[%d]: generation %d (key %q) is not newer than generation %d, which was restored: a destination steps back from a newer generation to an older", i, sb.Generation, sb.KeyID, r.Generation))
+				}
+			}
+		}
+	default:
+		errs = append(errs, fmt.Errorf("schema %q, want %q or %q", r.Schema, Schema, SchemaV2))
 	}
-	for name, v := range map[string]string{
-		"key_id": r.KeyID, "decision_id": r.DecisionID, "request_id": r.RequestID,
-		"token_id": r.TokenID, "destination_kind": r.DestinationKind, "content_kind": r.ContentKind,
-	} {
+	for name, v := range required {
 		if v == "" {
 			errs = append(errs, fmt.Errorf("%s required", name))
 		}
@@ -175,6 +310,145 @@ func (r Receipt) Validate() error {
 		return fmt.Errorf("receipt: %w", err)
 	}
 	return nil
+}
+
+// validate holds a custody section to its form: a sharing by its scheme,
+// threshold and name; as many releases as the threshold, each by another
+// custodian under another token, in the order of their indices; the late
+// releases, each of another custodian than those and under another token,
+// in the order of their indices; no more
+// refused shares than a receipt may name; and the generations stepped
+// back from, the newest first, each with its refusals — one to a
+// custodian, in the order of their indices.
+func (c *Custody) validate() []error {
+	var errs []error
+	if !schemeRE.MatchString(c.Scheme) {
+		errs = append(errs, fmt.Errorf("custody: scheme %q", c.Scheme))
+	}
+	if c.Threshold < 2 || c.Threshold > 255 {
+		errs = append(errs, fmt.Errorf("custody: threshold %d: a key in shares needs 2 to 255 of them", c.Threshold))
+	}
+	if !hex64RE.MatchString(c.Sharing) {
+		errs = append(errs, errors.New("custody: sharing must be 64 hex"))
+	}
+	if len(c.Releases) != c.Threshold {
+		errs = append(errs, fmt.Errorf("custody: %d releases under a threshold of %d: a key is assembled from exactly as many shares as its threshold", len(c.Releases), c.Threshold))
+	}
+	custodians, tokens := map[string]bool{}, map[string]bool{}
+	for i, rel := range c.Releases {
+		switch {
+		case rel.Index == 0 || rel.Index > 255:
+			errs = append(errs, fmt.Errorf("custody: releases[%d]: index %d: a custodian's index is 1 to 255", i, rel.Index))
+		case i > 0 && rel.Index <= c.Releases[i-1].Index:
+			errs = append(errs, fmt.Errorf("custody: releases[%d]: index %d after %d: releases stand in the order of their indices, one to an index", i, rel.Index, c.Releases[i-1].Index))
+		}
+		if rel.Custodian == "" || rel.DecisionID == "" || rel.RequestID == "" || rel.TokenID == "" {
+			errs = append(errs, fmt.Errorf("custody: releases[%d]: custodian, decision_id, request_id and token_id required", i))
+		}
+		if custodians[rel.Custodian] {
+			errs = append(errs, fmt.Errorf("custody: releases[%d]: custodian %q released a share already: a key needs as many custodians as its threshold", i, rel.Custodian))
+		}
+		if tokens[rel.TokenID] {
+			errs = append(errs, fmt.Errorf("custody: releases[%d]: token %q is another release's", i, rel.TokenID))
+		}
+		custodians[rel.Custodian], tokens[rel.TokenID] = true, true
+	}
+	gave := map[uint32]bool{}
+	for _, rel := range c.Releases {
+		gave[rel.Index] = true
+	}
+	for i, rel := range c.Late {
+		switch {
+		case rel.Index == 0 || rel.Index > 255:
+			errs = append(errs, fmt.Errorf("custody: late[%d]: index %d: a custodian's index is 1 to 255", i, rel.Index))
+		case i > 0 && rel.Index <= c.Late[i-1].Index:
+			errs = append(errs, fmt.Errorf("custody: late[%d]: index %d after %d: late releases stand in the order of their indices, one to an index", i, rel.Index, c.Late[i-1].Index))
+		case gave[rel.Index] || custodians[rel.Custodian]:
+			errs = append(errs, fmt.Errorf("custody: late[%d]: custodian %d's share gave the key: its release is not late", i, rel.Index))
+		}
+		if rel.Custodian == "" || rel.DecisionID == "" || rel.RequestID == "" || rel.TokenID == "" {
+			errs = append(errs, fmt.Errorf("custody: late[%d]: custodian, decision_id, request_id and token_id required", i))
+		}
+		if tokens[rel.TokenID] {
+			errs = append(errs, fmt.Errorf("custody: late[%d]: token %q is another release's", i, rel.TokenID))
+		}
+		custodians[rel.Custodian], tokens[rel.TokenID] = true, true
+	}
+	if len(c.Refused) > MaxRefused {
+		errs = append(errs, fmt.Errorf("custody: %d refused shares; a receipt names at most %d", len(c.Refused), MaxRefused))
+	}
+	for i, ref := range c.Refused {
+		if ref.Index == 0 || ref.Index > 255 || ref.Custodian == "" || ref.TokenID == "" {
+			errs = append(errs, fmt.Errorf("custody: refused[%d]: index, custodian and token_id required", i))
+		}
+		if i > 0 && ref.Index <= c.Refused[i-1].Index {
+			errs = append(errs, fmt.Errorf("custody: refused[%d]: the refused shares name each custodian once, in the order of their indices", i))
+		}
+		if ref.Reason == "" || len(ref.Reason) > MaxRefusedReason || strings.ContainsAny(ref.Reason, "\r\n") {
+			errs = append(errs, fmt.Errorf("custody: refused[%d]: a reason of one line, at most %d bytes", i, MaxRefusedReason))
+		}
+	}
+	if len(c.SteppedBack) > MaxSteppedBack {
+		errs = append(errs, fmt.Errorf("custody: stepped back from %d generations; a receipt names at most %d", len(c.SteppedBack), MaxSteppedBack))
+	}
+	keys := map[string]bool{}
+	for i, sb := range c.SteppedBack {
+		switch {
+		case sb.KeyID == "":
+			errs = append(errs, fmt.Errorf("custody: stepped_back[%d]: key_id required", i))
+		case keys[sb.KeyID]:
+			errs = append(errs, fmt.Errorf("custody: stepped_back[%d]: key %q is named already", i, sb.KeyID))
+		case i > 0 && sb.Generation >= c.SteppedBack[i-1].Generation:
+			errs = append(errs, fmt.Errorf("custody: stepped_back[%d]: generation %d after %d: the generations stepped back from stand the newest first", i, sb.Generation, c.SteppedBack[i-1].Generation))
+		}
+		keys[sb.KeyID] = true
+		if len(sb.Refusals) == 0 || len(sb.Refusals) > 255 {
+			errs = append(errs, fmt.Errorf("custody: stepped_back[%d]: %d refusals: a generation is stepped back from on the refusals of custodians, one to a custodian", i, len(sb.Refusals)))
+		}
+		who, ids := map[string]bool{}, map[string]bool{}
+		for j, f := range sb.Refusals {
+			switch {
+			case f.Index == 0 || f.Index > 255:
+				errs = append(errs, fmt.Errorf("custody: stepped_back[%d].refusals[%d]: index %d: a custodian's index is 1 to 255", i, j, f.Index))
+			case j > 0 && f.Index <= sb.Refusals[j-1].Index:
+				errs = append(errs, fmt.Errorf("custody: stepped_back[%d].refusals[%d]: index %d after %d: refusals stand in the order of their indices, one to an index", i, j, f.Index, sb.Refusals[j-1].Index))
+			}
+			if f.Custodian == "" || f.DecisionID == "" || f.RequestID == "" || f.RefusalID == "" {
+				errs = append(errs, fmt.Errorf("custody: stepped_back[%d].refusals[%d]: custodian, decision_id, request_id and refusal_id required", i, j))
+			}
+			if who[f.Custodian] {
+				errs = append(errs, fmt.Errorf("custody: stepped_back[%d].refusals[%d]: custodian %q is counted already: a refusal is one custodian's", i, j, f.Custodian))
+			}
+			if ids[f.RefusalID] {
+				errs = append(errs, fmt.Errorf("custody: stepped_back[%d].refusals[%d]: refusal %q is another custodian's", i, j, f.RefusalID))
+			}
+			who[f.Custodian], ids[f.RefusalID] = true, true
+			if f.Reason == "" || len(f.Reason) > MaxRefusedReason || strings.ContainsAny(f.Reason, "\r\n") {
+				errs = append(errs, fmt.Errorf("custody: stepped_back[%d].refusals[%d]: a reason of one line, at most %d bytes", i, j, MaxRefusedReason))
+			}
+		}
+	}
+	return errs
+}
+
+// Reason fits a reason to what a receipt may carry: one line, of at most
+// MaxRefusedReason bytes, cut between two characters and never inside
+// one — a character cut in two would be written out as another, longer
+// one, and the receipt would no longer be the one that was signed for.
+func Reason(s string) string { return fitReason(s, MaxRefusedReason) }
+
+// fitReason is s on one line — every run of white space one space — of at
+// most limit bytes, cut between two characters.
+func fitReason(s string, limit int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) <= limit {
+		return s
+	}
+	cut := limit
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return strings.TrimRight(s[:cut], " ")
 }
 
 // Marshal validates r and encodes it. These bytes are what the

@@ -164,23 +164,27 @@ type genomeJobs struct {
 	cfg GenomeConfig
 	// escrow is the authority's escrow private key, held in memory (it
 	// was unsealed from the TEE at start, ADR 0016); nil when none.
-	escrow     *escrow.PrivateKey
-	maxPayload uint64
-	clock      shared_time.Clock
+	escrow *escrow.PrivateKey
+	// escrowDestroyed: the authority had an escrow key and, as a
+	// custodian, destroyed it (ADR 0042, decision 9).
+	escrowDestroyed bool
+	maxPayload      uint64
+	clock           shared_time.Clock
 }
 
 // newGenomeJobs wires an opener; nil when gate jobs are not configured.
 // escrowKey opens <bundle>.escrow envelopes; nil when the authority has
-// no escrow key.
-func newGenomeJobs(cfg Config, clock shared_time.Clock, escrowKey *escrow.PrivateKey) *genomeJobs {
+// no escrow key, or — escrowDestroyed — had one and destroyed it.
+func newGenomeJobs(cfg Config, clock shared_time.Clock, escrowKey *escrow.PrivateKey, escrowDestroyed bool) *genomeJobs {
 	if !cfg.Genome.Enabled() {
 		return nil
 	}
 	return &genomeJobs{
-		cfg:        cfg.Genome,
-		escrow:     escrowKey,
-		maxPayload: cfg.Runtime.MaxPayloadBytes,
-		clock:      clock,
+		cfg:             cfg.Genome,
+		escrow:          escrowKey,
+		escrowDestroyed: escrowDestroyed,
+		maxPayload:      cfg.Runtime.MaxPayloadBytes,
+		clock:           clock,
 	}
 }
 
@@ -420,8 +424,11 @@ func (g *genomeJobs) openKey(root *os.Root, ref genomeRef, bundleName, keyID str
 		return dek, "key_file", nil
 	}
 	if g.escrow == nil {
-		return nil, "", shared_errors.Structural(CodeGenomeNotFound,
-			"no key_file named and no escrow key configured (genome.key_escrow_path)", nil)
+		why := "no escrow key configured (genome.key_escrow_path)"
+		if g.escrowDestroyed {
+			why = "this authority's escrow key is destroyed: it was a custodian's, and no envelope sealed to it opens (ADR 0042, decision 9)"
+		}
+		return nil, "", shared_errors.Structural(CodeGenomeNotFound, "no key_file named and "+why, nil)
 	}
 	raw, _, err := readInRoot(root, bundleName+".escrow", maxEnvelopeBytes)
 	if err != nil {

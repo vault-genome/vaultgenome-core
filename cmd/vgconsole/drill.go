@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/console"
@@ -250,8 +251,17 @@ func (d *drill) run(passRaw, secondRaw []byte, work string) {
 	_, err = viewerSrv.restoreCheck(ctx, "")
 	d.refusal("the viewer cannot start a restore", err, "role_refused")
 	if vres != nil {
+		// The viewer's own computer signs nothing over a list it did not
+		// sign; and a list in the viewer's hands, sent all the same, is
+		// refused by the server for the viewer's role.
 		err = viewer.setStop(ctx, viewerSrv, vres.State.Stop, true, "not mine")
-		d.refusal("the viewer cannot press stop", err, "role_refused")
+		d.record("the viewer's computer signs no stop over a list it did not sign", err != nil && strings.Contains(err.Error(), "not one this person signed"), fmt.Sprint(err), time.Time{})
+		if key, kerr := crypto.LoadSigningKey(crypto.SuiteEd25519, viewer.seed); kerr == nil {
+			mine, _ := revocation.Sign(revocation.List{Serial: vres.State.Stop.Serial + 1, IssuedAt: time.Now().UTC().Truncate(time.Second), StopAll: true, Reason: "not mine", SigningKeyID: vres.State.Stop.KeyID}, key)
+			key.Zeroize()
+			rawMine, _ := json.Marshal(mine)
+			d.refusal("the viewer cannot press stop", viewerSrv.call(ctx, http.MethodPut, "/v1/console/stop", rawMine, nil), "role_refused")
+		}
 	}
 
 	// A restore while nothing is stopped.
