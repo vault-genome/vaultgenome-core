@@ -1952,6 +1952,13 @@ if [ "$MODE" = replace-stranger ]; then
   # read inside a command substitution, and bash 3.2 counts them there.
   log "== part two: a machine no policy names is not heard"
   [ "$(leg stranger)" = DONE ] && ok "machine X finished, and its record left" || bad "machine X did not finish ($(leg stranger))"
+  # What whoever takes the files off the disk of machine 4 holds of the key
+  # of the certificate it answers its word under: that key sealed to its
+  # chip (seal-keys, on the custodian's configuration), of no use to answer
+  # under. Machine X was given the key as it was made, before it was sealed.
+  holds "$(C 4)/seal-keys-2.json" 'bool(d.get("sealer")) and any(e["name"] == "crosscloud.custody.tls.server_key" and e["path"].endswith("/word.key") for e in d.get("sealed", []) + d.get("already_sealed", []))' \
+    && ok "on the disk of machine 4 the key of the certificate it answers its word under is sealed to its chip ($(j "$(C 4)/seal-keys-2.json" 'd["sealer"]')): whoever takes its files holds no key to answer under; machine X was given that key as it was made, before it was sealed" \
+    || bad "the key of the certificate machine 4 answers its word under is not sealed on its disk, or its record does not say so"
   VERDICTS="$(python3 - "$EVIDENCE" "$LEFT" "$LOST" <<'PY'
 import base64, calendar, hashlib, json, os, re, sys, time
 E, left, lost = sys.argv[1], [int(x) for x in sys.argv[2].split()], [int(x) for x in sys.argv[3].split()]

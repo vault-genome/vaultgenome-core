@@ -311,7 +311,8 @@ log "== 3. the operator signs the policy from what the machines hand over: three
 for i in 1 2 3; do
   wait_obj "handoff/custodian-$i/endpoint" 60 "custodian $i's identity"
   mkdir -p "$OP/in/custodian-$i"
-  cp "$SHARE/handoff/custodian-$i/identity.json" "$SHARE/handoff/custodian-$i/endpoint" "$OP/in/custodian-$i/"
+  # And the certificate it answers its word under, as run.sh takes it.
+  cp "$SHARE/handoff/custodian-$i/identity.json" "$SHARE/handoff/custodian-$i/endpoint" "$SHARE/handoff/custodian-$i/word.crt" "$OP/in/custodian-$i/"
   echo "site-$i" > "$OP/in/custodian-$i/place"
 done
 for i in $SPARES; do
@@ -319,7 +320,7 @@ for i in $SPARES; do
   # its own place, and taken in the place of a custodian that is lost.
   wait_obj "handoff/custodian-$i/endpoint" 60 "machine $i's identity"
   mkdir -p "$OP/in/reserve-1"
-  cp "$SHARE/handoff/custodian-$i/identity.json" "$SHARE/handoff/custodian-$i/endpoint" "$OP/in/reserve-1/"
+  cp "$SHARE/handoff/custodian-$i/identity.json" "$SHARE/handoff/custodian-$i/endpoint" "$SHARE/handoff/custodian-$i/word.crt" "$OP/in/reserve-1/"
   echo "site-$i" > "$OP/in/reserve-1/place"
 done
 wait_obj handoff/standby/destination.json 60 "the standby's identity"
@@ -334,6 +335,9 @@ fi
 wait_obj handoff/primary/sentinel-arm.json 30 "the arming of the primary's sentinel"
 cp "$SHARE/handoff/primary/sentinel.pem" "$SHARE/handoff/primary/sentinel-identity.json" "$SHARE/handoff/primary/sentinel-arm.json" "$OP/in/primary/"
 bash "$HERE/operator.sh" policy "$OP" "$BIN/acpctl" simulated EXACT 4s "$LIFE" "$QUARANTINE" "$TRIGGER" "$GRACE" "$LOST_AFTER"
+# The certificates the custodians answer under, which every machine that
+# asks one verifies its endpoint with (run.sh puts them alike).
+put "$OP/word-cas.pem" handoff/operator/word-cas.pem
 # The anchors first: a machine that has the policy finds them there.
 put "$OP/anchors.json" handoff/operator/anchors.json
 put "$OP/failover.json" handoff/operator/failover.json
@@ -494,6 +498,7 @@ if [ "$MODE" = quorum ] || [ "$MODE" = follows ] || [ "$MODE" = replace ] || [ "
     # gave it, the two that stayed in theirs.
     { echo "$(cat "$SHARE/progress/custodian-$SPARE-came-in") reserve-1"; for i in $LEFT; do echo "$i custodian-$i"; done; } > "$OP/in/next/set.txt"
     bash "$HERE/operator.sh" next "$OP" "$BIN/acpctl" simulated EXACT 4s "$GRACE" "$LOST_AFTER"
+    [ ! -s "$OP/word-cas-2.pem" ] || put "$OP/word-cas-2.pem" handoff/operator/word-cas-2.pem
     put "$OP/anchors-2.json" handoff/operator/anchors-2.json
     put "$OP/failover-2.json" handoff/operator/failover-2.json
     cp "$OP/failover-2.json" "$OP/failover-2-verify.txt" "$OP/anchors-2.json" "$EVIDENCE/operator/"

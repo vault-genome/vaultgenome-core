@@ -49,8 +49,8 @@
 #   VG_OUTBOX        the standby sentinel's outbox
 #   VG_POLICY        the operator's policy; VG_OPERATOR_PUB its key
 #   VG_VERIFIERS     the registry the custodians' words are verified with
-#   VG_WORD_CA       the CA bundle of the custodians' answers; without it
-#                    their chips are simulated ones (the dry run)
+#   VG_WORD_CA       the CA bundle of the custodians' answers (their
+#                    words are answered under TLS, on a workstation too)
 #   VG_SENTINEL_KEY  the standby sentinel's key file
 #   VG_TEE           gcp-sev-snp, or simulated with VG_TEE_SEED and
 #                    VG_TEE_DESCRIPTOR
@@ -107,13 +107,17 @@ start() {
   fi
   echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) started $name" >> "$VG_RUN/go-on.log"
 }
-# sentinel <name> <policy> <registry> [<CA bundle>]: this machine's sentinel
+# sentinel <name> <policy> <registry> <CA bundle>: this machine's sentinel
 # on the model's directory and its outbox, under a policy.
 sentinel() {
   local name="$1" policy="$2" registry="$3" ca="${4:-}"
   local tee_flags=(--tee "$VG_TEE") custodians=(--custodian-verifiers "$registry")
   [ "$VG_TEE" != simulated ] || tee_flags+=(--tee-seed "${VG_TEE_SEED:?}" --workload-descriptor "${VG_TEE_DESCRIPTOR:?}")
-  if [ -n "$ca" ]; then custodians+=(--custodian-ca "$ca"); else custodians+=(--insecure-simulated-custodians); fi
+  # The custodians' certificates always; a custodian whose chip is
+  # simulated taken only where this machine's is too (a workstation).
+  [ -n "$ca" ] || { echo "sentinel $name: no bundle of the certificates the custodians answer under" >&2; return 1; }
+  custodians+=(--custodian-ca "$ca")
+  [ "$VG_TEE" != simulated ] || custodians+=(--insecure-simulated-custodians)
   shift 4 2>/dev/null || shift 3
   start "$name" "$VG_ACPCTL" sentinel watch --content-dir "$VG_MODEL" --outbox "$VG_OUTBOX" \
     --policy "$policy" --operator-pub "$VG_OPERATOR_PUB" --operator-kid operator-1 "${custodians[@]}" \

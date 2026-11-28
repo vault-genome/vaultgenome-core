@@ -657,15 +657,20 @@ image, which no policy names — where the policy says R4 answers.
   whoever holds the network to R4. R4's own `sagvd failover` listens on
   the loopback, armed as the reserve from the start, and the path leads
   to X — until the run says otherwise, and then to R4.
-- **What X holds.** Off the loopback it answers under the certificate and
-  key R4 answers its word under: what whoever took the files off R4's
-  disk holds. The custodians verify the endpoint they ask under the
-  certificates the operator gathered, so an X without them would be
-  refused before its program is heard (told by no verdict of this kit);
-  with them it is heard, and refused by what the design rests on — the
-  transport is believed for nothing, every statement is its maker's by its
-  signature and its chip's report. What X cannot hold is R4's signing key,
-  sealed to R4's chip, or R4's chip.
+- **What X holds.** It answers under the certificate R4 answers its word
+  under, with that certificate's key as R4 made it, before `seal-keys`
+  sealed it to R4's chip — more than whoever takes the files off R4's disk
+  holds: there the key is sealed to the chip, of no use to answer under,
+  and a verdict says so from R4's own `seal-keys-2.json`. The custodians
+  verify the endpoint they ask under the certificates the operator
+  gathered, so an X without that key would be refused before its program
+  is heard (told by no verdict of this kit); with it it is heard, and
+  refused by what the design rests on — the transport is believed for
+  nothing, every statement is its maker's by its signature and its chip's
+  report. What X cannot hold is R4's signing key, sealed to R4's chip, or
+  R4's chip. On 2026-11-27 the first run of this on servers stopped at
+  X's start: the kit gave it the key off R4's disk, which the product had
+  sealed — the kit had said it was not, and its dry run sealed no key.
 
 A and R1 are lost at once; R2 and R3 give the key, the standby restores
 and goes on; R2 and R3 hold R1 lost and open its replacement to the
@@ -708,11 +713,16 @@ a directory where the run's bucket would be, and a tree of files where the
 model would be; then `check.sh` on the record they leave. Every mode: part
 one's eight, and part two's `replace`, `replace-alone` and
 `replace-stranger` — in that one with machine X as a process of its own. It
-needs Go and Python 3. It says nothing about real chips, sealed keys,
-the model or real timings: a generation there is a small tree in a
-genome's shape, the gate's door answers each fixture with the reference
-the tree holds, and the training that goes on is a file written a moment
-later. A machine that is lost there goes as a server goes once its
+needs Go and Python 3. It says nothing about real chips, the model or
+real timings: a generation there is a small tree in a genome's shape, the
+gate's door answers each fixture with the reference the tree holds, and
+the training that goes on is a file written a moment later. What the
+servers do with keys and words it does as they do: every key file is
+sealed by `sagvd seal-keys` where a server seals it — there to the
+simulated chip, under a key derived from its measurement —, and each
+machine's word is answered under TLS, under a certificate of its own for
+its address, which the operator gathers and every custodian, sentinel and
+machine X verifies or answers under. A machine that is lost there goes as a server goes once its
 power does: its addresses take a question and answer nothing, and each
 question to it costs its whole wait (`lib.sh`, `gone_here`) — not the
 refusal a process that dies leaves, which answers at once. On

@@ -187,11 +187,12 @@ await handoff/operator/anchors.json "$VG_H/anchors.json" 60 || { echo "no anchor
 chains "$VG_H/anchors.json"
 verifiers_file "$VG_H/anchors.json" "$VG_H/verifiers.json"
 cp "$VG_H/anchors.json" "$OUT/anchors.json"; cp "$VG_H/verifiers.json" "$OUT/verifiers.json"
-CUSTODIANS=(--custodian-verifiers "$VG_H/verifiers.json" --insecure-simulated-custodians)
-if [ "$VG_WHERE" = cloud ]; then
-  await handoff/operator/word-cas.pem "$VG_H/word-cas.pem" 60
-  CUSTODIANS=(--custodian-verifiers "$VG_H/verifiers.json" --custodian-ca /root/word-cas.pem)
-fi
+# The custodians answer under certificates of their own, which the
+# operator gathered; a custodian whose chip is simulated (a workstation's)
+# is taken only so.
+await handoff/operator/word-cas.pem "$VG_H/word-cas.pem" 60 || { echo "no certificates of the custodians from the operator"; false; }
+CUSTODIANS=(--custodian-verifiers "$VG_H/verifiers.json" --custodian-ca "$VG_H/word-cas.pem")
+[ "$VG_TEE" != simulated ] || CUSTODIANS+=(--insecure-simulated-custodians)
 
 step "wait until the three custodians answer for their words: the first generation's shares go to keys they name"
 await handoff/proceed-0 "$VG_H/proceed-0" 3600 || { echo "not told that the custodians answer"; false; }

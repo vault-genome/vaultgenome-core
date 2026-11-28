@@ -302,9 +302,12 @@ c = {"vault": {"listen_address": "127.0.0.1:" + os.environ["VAULT_PORT"],
      "health": {"listen_address": "127.0.0.1:" + os.environ["HEALTH_PORT"]}, "log": {"level": "info", "format": "json"}}
 json.dump(c, open(H + "/sagvd-base.json", "w"), indent=2)
 PY
+# The keys on this machine's disk sealed to its chip, as a release's
+# operator seals them: on a workstation to the simulated one, under a key
+# derived from its measurement.
+"$VG_BIN/sagvd" seal-keys -config "$VG_H/sagvd-base.json" > "$OUT/seal-keys.json" 2> "$OUT/seal-keys.err"
+note "seal-keys exit=$? sealed=$(python3 -c 'import json,sys;print(",".join(e["name"] for e in json.load(open(sys.argv[1]))["sealed"]))' "$OUT/seal-keys.json" 2>/dev/null)"
 if [ "$VG_WHERE" = cloud ]; then
-  sagvd seal-keys -config "$VG_H/sagvd-base.json" > "$OUT/seal-keys.json" 2> "$OUT/seal-keys.err"
-  note "seal-keys exit=$? sealed=$(python3 -c 'import json,sys;print(",".join(e["name"] for e in json.load(open(sys.argv[1]))["sealed"]))' "$OUT/seal-keys.json" 2>/dev/null)"
   sagvd identity -config "$VG_H/sagvd-base.json" > "$VG_H/identity-0.json" 2> "$OUT/identity-0.err"
   python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); open(sys.argv[2],"wb").write(bytes.fromhex(d["tee_measurement_hex"]))' "$VG_H/identity-0.json" "$VG_H/peer.meas"
 fi
@@ -339,14 +342,20 @@ DEST=$(json "$VG_H/destination.json" 'd["endpoint"]'); DMEAS=$(json "$VG_H/desti
 note "standby endpoint=$DEST measurement=$DMEAS"
 
 step "the custodian's configuration: a key for each share, an answer for the sentinel, the standby pinned, the operator's stop"
-WORD_URL="http://$VG_ADDR:$WORD_PORT"
-if [ "$VG_WHERE" = cloud ]; then
-  # Off the loopback the word is answered under TLS: a certificate of this
-  # machine's own, for its address, which the sentinel is given.
-  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 7 -subj "/CN=$KID" \
-    -addext "subjectAltName=IP:$VG_ADDR" -keyout "$VG_H/word.key" -out "$VG_H/word.crt" 2> "$OUT/word-cert.err"
-  chmod 600 "$VG_H/word.key"
-  WORD_URL="https://$VG_ADDR:$WORD_PORT"
+# The word is answered under TLS, on a workstation as on servers: a
+# certificate of this machine's own, for its address, which the operator
+# gathers for the sentinels and the other custodians. Its key is sealed to
+# this chip with the others of this configuration (seal-keys, below).
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 7 -subj "/CN=$KID" \
+  -addext "subjectAltName=IP:$VG_ADDR" -keyout "$VG_H/word.key" -out "$VG_H/word.crt" 2> "$OUT/word-cert.err"
+chmod 600 "$VG_H/word.key"
+WORD_URL="https://$VG_ADDR:$WORD_PORT"
+if [ "$PATHED" = yes ]; then
+  # What machine X is given: this key as it was made, before seal-keys
+  # seals it — more than whoever takes the files off this machine's disk
+  # holds, the key sealed to this chip. Not this machine's signing key, nor
+  # its chip.
+  put "$VG_H/word.key" handoff/stranger/taken-word.key
 fi
 DKIND=$(json "$VG_H/destination.json" 'd["tee_provider"]')
 export DEST DMEAS DKIND WORD_PORT VG_MODE RESERVE PATHED INNER_PORT
@@ -370,11 +379,10 @@ if os.environ.get("RESERVE") == "yes":
     # Under a policy that names a reserve every machine keeps the
     # re-dealings of its set: what it says and is dealt in them.
     custody["redealings_dir"] = H + "/re-dealings"
-if cloud:
-    custody["tls"] = {"enabled": True, "server_cert": H + "/word.crt", "server_key": H + "/word.key"}
-    # The other custodians answer under certificates of their own: this
-    # one verifies their endpoints under what the operator gathered.
-    custody["peer_ca"] = H + "/word-cas.pem"
+custody["tls"] = {"enabled": True, "server_cert": H + "/word.crt", "server_key": H + "/word.key"}
+# The other custodians answer under certificates of their own: this one
+# verifies their endpoints under what the operator gathered.
+custody["peer_ca"] = H + "/word-cas.pem"
 c["crosscloud"] = {"enabled": True, "policy_version": "quorum-policy-v1", "audit_log_path": H + "/xcc-audit.db",
     "operator_stop": {"kid": "operator-1", "public_key_path": H + "/operator.pem", "list_path": H + "/stop.json"},
     "key_escrow_path": H + "/escrow.sealed", "custody": custody,
@@ -386,10 +394,8 @@ if TEE == "simulated":
     c["crosscloud"]["insecure_simulated_destinations"] = True
 json.dump(c, open(H + "/sagvd.json", "w"), indent=2)
 PY
-if [ "$VG_WHERE" = cloud ]; then
-  sagvd seal-keys -config "$VG_H/sagvd.json" > "$OUT/seal-keys-2.json" 2> "$OUT/seal-keys-2.err"
-  note "seal-keys (custodian's configuration) exit=$?"
-fi
+"$VG_BIN/sagvd" seal-keys -config "$VG_H/sagvd.json" > "$OUT/seal-keys-2.json" 2> "$OUT/seal-keys-2.err"
+note "seal-keys (custodian's configuration) exit=$?"
 cp "$VG_H/allow.json" "$OUT/allow.json"
 "$VG_BIN/sagvd" identity -config "$VG_H/sagvd.json" > "$OUT/identity.json" 2> "$OUT/identity.err"
 note "custodian $VG_INDEX: kid=$(json "$OUT/identity.json" 'd["authority_kid"]') escrow key=$(json "$OUT/identity.json" 'd["key_escrow_tag"]') storage=$(json "$OUT/identity.json" 'd.get("key_escrow_storage")') measurement=$(json "$OUT/identity.json" 'd["tee_measurement_hex"]') word at $WORD_URL"
@@ -397,20 +403,12 @@ python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["audit_public_key
 
 step "hand the operator what the policy names this custodian by: its identity, and where it answers the sentinel"
 put "$OUT/identity.json" "handoff/$LEG/identity.json"
-if [ "$VG_WHERE" = cloud ]; then
-  put "$VG_H/word.crt" "handoff/$LEG/word.crt"
-  put "$OUT/product.txt" "handoff/$LEG/product"
-fi
+put "$VG_H/word.crt" "handoff/$LEG/word.crt"
+[ "$VG_WHERE" != cloud ] || put "$OUT/product.txt" "handoff/$LEG/product"
 put_str "handoff/$LEG/endpoint" "$WORD_URL"
 RELAY_PID=""
 if [ "$PATHED" = yes ]; then
   step "the run's path, where the policy says this machine answers: it leads where the run says, and at the end to this machine's own word"
-  if [ "$VG_WHERE" = cloud ]; then
-    # What whoever took the files off this machine's disk holds: the key of
-    # the certificate it answers its word under. Not its signing key, which
-    # is sealed to its chip, nor its chip.
-    put "$VG_H/word.key" handoff/stranger/taken-word.key
-  fi
   PATH_HOST=127.0.0.1; [ "$VG_WHERE" != cloud ] || PATH_HOST=0.0.0.0
   : > "$VG_H/path-to"
   python3 "$RELAY" "$PATH_HOST:$WORD_PORT" "$VG_H/path-to" "$OUT/path.jsonl" > "$VG_H/relay.log" 2>&1 &
@@ -430,12 +428,10 @@ await handoff/operator/anchors.json "$VG_H/anchors.json" 60 || { echo "no anchor
 chains "$VG_H/anchors.json"
 verifiers_file "$VG_H/anchors.json" "$VG_H/verifiers.json"
 cp "$VG_H/anchors.json" "$OUT/anchors.json"; cp "$VG_H/verifiers.json" "$OUT/verifiers.json"
-if [ "$VG_WHERE" = cloud ]; then
-  # And the certificates the custodians answer under, each its own: what
-  # this one verifies the endpoints of the others with when it asks them.
-  await handoff/operator/word-cas.pem "$VG_H/word-cas.pem" 60 || { echo "no certificates of the custodians from the operator"; false; }
-  cp "$VG_H/word-cas.pem" "$OUT/word-cas.pem"
-fi
+# And the certificates the custodians answer under, each its own: what
+# this one verifies the endpoints of the others with when it asks them.
+await handoff/operator/word-cas.pem "$VG_H/word-cas.pem" 60 || { echo "no certificates of the custodians from the operator"; false; }
+cp "$VG_H/word-cas.pem" "$OUT/word-cas.pem"
 
 step "this custodian's copy of the outbox: records and shares, and no bundle"
 # Where the standby goes on, its own outbox comes the same way, once
@@ -466,7 +462,7 @@ start_failover
 # Asked on this machine itself, and held to the certificate for the address
 # the others reach it at: a machine's own external address does not have
 # to lead back to it, and from outside it is open to the sentinels alone.
-WORD_CA=(); [ "$VG_WHERE" != cloud ] || WORD_CA=(--cacert "$VG_H/word.crt" --connect-to "$VG_ADDR:$WORD_PORT:127.0.0.1:$WORD_PORT")
+WORD_CA=(--cacert "$VG_H/word.crt" --connect-to "$VG_ADDR:$WORD_PORT:127.0.0.1:$WORD_PORT")
 if is_spare "$VG_INDEX"; then
   step "wait until this machine is armed as the policy's reserve: it answers for no word until a re-dealing brings it in"
   n=0; until grep '"msg":"failover armed"' "$VG_H/failover.log" 2>/dev/null | grep -q 'of the reserve'; do
@@ -643,7 +639,7 @@ under_the_next() {
   await handoff/operator/anchors-2.json "$VG_H/anchors-2.json" 60 || return 1
   chains "$VG_H/anchors-2.json"
   verifiers_file "$VG_H/anchors-2.json" "$VG_H/verifiers-2.json"
-  if [ "$VG_WHERE" = cloud ]; then await handoff/operator/word-cas-2.pem "$VG_H/word-cas-2.pem" 60 || return 1; fi
+  await handoff/operator/word-cas-2.pem "$VG_H/word-cas-2.pem" 60 || return 1
   python3 - "$VG_H" "$VG_WHERE" <<'PY'
 import json, sys
 H, where = sys.argv[1], sys.argv[2]
@@ -653,13 +649,10 @@ c = json.load(open(H + "/sagvd.json"))
 x = c["crosscloud"]
 x["policy_allow_list_path"] = H + "/allow-2.json"
 x["verifier_registry_path"] = H + "/verifiers-2.json"
-if where == "cloud":
-    x["custody"]["peer_ca"] = H + "/word-cas-2.pem"
+x["custody"]["peer_ca"] = H + "/word-cas-2.pem"
 json.dump(c, open(H + "/sagvd-2.json", "w"), indent=2)
 PY
-  if [ "$VG_WHERE" = cloud ]; then
-    sagvd seal-keys -config "$VG_H/sagvd-2.json" > "$OUT/seal-keys-3.json" 2> "$OUT/seal-keys-3.err" || return 1
-  fi
+  "$VG_BIN/sagvd" seal-keys -config "$VG_H/sagvd-2.json" > "$OUT/seal-keys-3.json" 2> "$OUT/seal-keys-3.err" || return 1
   cp "$VG_H/failover-2.json" "$OUT/failover-policy-2.json"; cp "$VG_H/allow-2.json" "$OUT/allow-2.json"; cp "$VG_H/verifiers-2.json" "$OUT/verifiers-2.json"
 }
 step "the custodian works until the failover is over — or until it is lost"

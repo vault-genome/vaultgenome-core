@@ -15,13 +15,14 @@
 # It runs the kit's program of machine X (stranger/): asked for a key in a
 # re-dealing, it offers one under its own signature and its chip's report;
 # and it asks each custodian the policy names for its parcel of that
-# re-dealing, as the machine that comes in does. Off the loopback it
-# answers under the certificate and key the machine of the reserve answers
-# its word under — what whoever took the files off that machine's disk
-# holds (handoff/stranger/taken-word.key) —, so that the custodians reach
-# its program: they verify the endpoint they ask under the certificates
-# the operator gathered. What it cannot hold is that machine's signing
-# key, sealed to its chip, or its chip.
+# re-dealing, as the machine that comes in does. It answers under the
+# certificate the machine of the reserve answers its word under, with that
+# certificate's key as the machine made it, before it sealed it to its chip
+# (handoff/stranger/taken-word.key): more than whoever takes the files off
+# that machine's disk holds — the key sealed to its chip —, so that the
+# custodians reach its program; they verify the endpoint they ask under the
+# certificates the operator gathered. What it cannot hold is that
+# machine's signing key, sealed to its chip, or its chip.
 #
 # It stops when the run says it is gone (handoff/stranger-gone), and its
 # record leaves: what it is, every question it was asked and what it
@@ -83,17 +84,15 @@ SUITE="$(json "$VG_H/reserve-identity.json" 'd["key_escrow_suite"]')"
 ASK=()
 for e in $(json "$VG_H/failover.json" '" ".join(c["endpoint"] for c in d["custody"]["custodians"])'); do ASK+=(--custodian "$e"); done
 note "the policy names custodians at: $(json "$VG_H/failover.json" '", ".join(c["endpoint"] for c in d["custody"]["custodians"])'); its reserve at $(json "$VG_H/failover.json" '", ".join(c["endpoint"] for c in d["custody"].get("reserve") or [])'); the suite of that machine's escrow key: $SUITE"
-TLS=(); LISTEN="127.0.0.1:$PORT"
-if [ "$VG_WHERE" = cloud ]; then
-  # What the custodians verify the endpoint they ask under, and what was
-  # taken off the disk of the machine of the reserve.
-  await "handoff/custodian-$SPARE/word.crt" "$VG_H/word.crt" 600 || { echo "no certificate of the machine of the reserve"; false; }
-  await handoff/stranger/taken-word.key "$VG_H/word.key" 600 || { echo "nothing taken off the machine of the reserve"; false; }
-  chmod 600 "$VG_H/word.key"
-  await handoff/operator/word-cas.pem "$VG_H/word-cas.pem" 600 || { echo "no certificates of the custodians from the operator"; false; }
-  TLS=(--tls-cert "$VG_H/word.crt" --tls-key "$VG_H/word.key" --ca "$VG_H/word-cas.pem")
-  LISTEN="0.0.0.0:$PORT"
-fi
+# What the custodians verify the endpoint they ask under — the certificate
+# of the machine of the reserve —, and its key as that machine made it,
+# before it sealed it to its chip: on a workstation as on servers.
+await "handoff/custodian-$SPARE/word.crt" "$VG_H/word.crt" 600 || { echo "no certificate of the machine of the reserve"; false; }
+await handoff/stranger/taken-word.key "$VG_H/word.key" 600 || { echo "no key of the certificate of the machine of the reserve"; false; }
+chmod 600 "$VG_H/word.key"
+await handoff/operator/word-cas.pem "$VG_H/word-cas.pem" 600 || { echo "no certificates of the custodians from the operator"; false; }
+TLS=(--tls-cert "$VG_H/word.crt" --tls-key "$VG_H/word.key" --ca "$VG_H/word-cas.pem")
+LISTEN="127.0.0.1:$PORT"; [ "$VG_WHERE" != cloud ] || LISTEN="0.0.0.0:$PORT"
 
 step "machine X answers where the run's path leads, and asks the custodians"
 "$VG_BIN/stranger" --listen "$LISTEN" --suite "$SUITE" --record "$OUT/stranger.jsonl" "${CHIP[@]}" ${TLS[@]+"${TLS[@]}"} "${ASK[@]}" \

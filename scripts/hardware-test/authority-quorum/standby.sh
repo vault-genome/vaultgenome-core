@@ -228,8 +228,9 @@ if e["GOES_ON"] == "yes":
            "VG_TEE=" + e["VG_TEE"], "VG_CANARY=" + H + "/canary-b", "VG_RUN=" + e["GO"], "VG_INTERVAL=" + e["INTERVAL"], "VG_SETTLE=" + e["SETTLE"],
            "VG_ACPCTL=" + e["VG_BIN"] + "/acpctl", "PATH=" + e["PATH"]]
     env += ["VG_STEPS_NEXT=" + e["STEPS_NEXT"]]
+    env += ["VG_WORD_CA=" + H + "/word-cas.pem"]
     if cloud:
-        env += ["VG_WORD_CA=" + H + "/word-cas.pem", "VG_BASE=/opt/base", "VG_STEPS=" + e["STEPS_3"], "VG_ASK_EVERY=5s"]
+        env += ["VG_BASE=/opt/base", "VG_STEPS=" + e["STEPS_3"], "VG_ASK_EVERY=5s"]
     else:
         env += ["VG_TEE_SEED=" + H + "/tee.seed", "VG_TEE_DESCRIPTOR=standby-sentinel-v1", "VG_ASK_EVERY=300ms"]
     genome["after_restore"] = {"command": ["/bin/bash", e["GO_ON"], "{genome}", "{bundle}", "{generation}"], "env": env, "timeout_seconds": 300 if cloud else 60}
@@ -271,7 +272,7 @@ if [ "$GOES_ON" = yes ] || [ "$RESERVE" = yes ]; then
 fi
 if [ "$GOES_ON" = yes ]; then
   # And the CA of the custodians' answers, which its sentinel asks.
-  [ "$VG_WHERE" != cloud ] || await handoff/operator/word-cas.pem "$VG_H/word-cas.pem" 60
+  await handoff/operator/word-cas.pem "$VG_H/word-cas.pem" 60 || { echo "no certificates of the custodians from the operator"; false; }
   python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))["genome"]["after_restore"], indent=1))' "$VG_H/dest.json" > "$OUT/after-restore-config.json"
 fi
 if [ "$RESERVE" = yes ]; then
@@ -607,11 +608,8 @@ sys.exit(0 if len(hs) == 3 and left and all(h.get("held") is not None and h["hel
     await handoff/operator/anchors-2.json "$VG_H/anchors-2.json" 60 || { echo "no anchors of the next policy from the operator"; false; }
     chains "$VG_H/anchors-2.json"
     verifiers_file "$VG_H/anchors-2.json" "$VG_H/verifiers-2.json"
-    CA_2=""
-    if [ "$VG_WHERE" = cloud ]; then
-      await handoff/operator/word-cas-2.pem "$VG_H/word-cas-2.pem" 60 || { echo "no certificates of the set in force from the operator"; false; }
-      CA_2="$VG_H/word-cas-2.pem"
-    fi
+    await handoff/operator/word-cas-2.pem "$VG_H/word-cas-2.pem" 60 || { echo "no certificates of the set in force from the operator"; false; }
+    CA_2="$VG_H/word-cas-2.pem"
     cp "$VG_H/failover-2.json" "$OUT/failover-2.json"
     BEFORE="$(json "$OUTBOX_B/heartbeat.json" 'd["last"]["generation"]')"
     step "this machine's sentinel, stopped and started again under the next policy, and training once more"
