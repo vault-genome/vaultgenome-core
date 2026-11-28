@@ -633,12 +633,22 @@ is_lost_with_the_primary() { get handoff/lost-with-the-primary "$VG_H/lost-list"
 is_lost_with_b() { get handoff/lost-with-b "$VG_H/lost-list-2" && grep -qw "$VG_INDEX" "$VG_H/lost-list-2"; }
 # under_the_next: the configuration of this machine under the operator's
 # next policy — the same keys, store of shares and re-dealings; what it may
-# release to is that policy's standby, and its registry of verifiers is that
-# policy's anchors'.
+# release to is that policy's standby, and its registry of verifiers holds
+# an entry of each kind of TEE that policy pins or the policy before did:
+# under the next one this custodian tends the chain it tended under that
+# one, closed, held to that policy's pins (ADR 0042, decision 11), so that
+# a kind only the policy before pins is one it verifies still. One entry of
+# a kind — a registry takes no two —: the next policy's, and of a kind it
+# pins no more, the policy before's.
 under_the_next() {
   await handoff/operator/anchors-2.json "$VG_H/anchors-2.json" 60 || return 1
   chains "$VG_H/anchors-2.json"
-  verifiers_file "$VG_H/anchors-2.json" "$VG_H/verifiers-2.json"
+  python3 -c 'import json, sys
+before, nxt = json.load(open(sys.argv[1])), json.load(open(sys.argv[2]))
+kinds = {a["provider"] for a in nxt["anchors"]}
+both = dict(nxt, anchors=nxt["anchors"] + [a for a in before["anchors"] if a["provider"] not in kinds])
+json.dump(both, open(sys.argv[3], "w"), indent=2)' "$VG_H/anchors.json" "$VG_H/anchors-2.json" "$VG_H/anchors-1-2.json" || return 1
+  verifiers_file "$VG_H/anchors-1-2.json" "$VG_H/verifiers-2.json"
   await handoff/operator/word-cas-2.pem "$VG_H/word-cas-2.pem" 60 || return 1
   python3 - "$VG_H" "$VG_WHERE" <<'PY'
 import json, sys

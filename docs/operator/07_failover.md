@@ -512,7 +512,9 @@ releases its own share, and the standby assembles the key inside its TEE.
   and keeps nothing of the others from coming in it, and what did not
   come comes with the next round. The registry of verifiers
   (`crosscloud.verifier_registry_path`) needs an entry of each kind of
-  TEE among the custodians and the reserve.
+  TEE among the custodians and the reserve of every policy whose chain
+  the custodian tends: under the next policy, those of the policy before
+  as well (§6).
 
   **The custodians hear each other** (ADR 0042, decision 8). At the same
   listener a custodian answers the other custodians of the set in force
@@ -1281,7 +1283,13 @@ that set. Each custodian keeps its own copy of every chain
 it tends, in `keys_dir/chains`: the records and shares of each
 generation as it read them, the sentinel's latest heartbeat, and each
 policy it tended the chain under. Under the next policy it tends the
-chain before from that copy, closed: a replacement deals that chain's
+chain before from that copy, closed, held to the policy it was tended
+under: give each custodian's verifier registry an entry of each kind of
+TEE that policy pins too, where the next pins it no more — the family
+of a custodian the replacement took the place of. A custodian whose
+registry has none does not start under the next policy, and says which
+("the policy pins a … custodian …, and nothing was given to verify a …
+report with"). A replacement deals that chain's
 generations anew with the rest, the keys of their old shares go once the
 new shares are in force, and what opens a generation the next policy no
 longer keeps goes by that policy's count, on its standby's word — the
