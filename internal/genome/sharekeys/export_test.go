@@ -4,7 +4,7 @@
 package sharekeys
 
 // SetWipeStep is wipeStep for the tests of the stores that destroy their
-// files through Wipe: it is called after each step of every destruction
+// files through WipeIn: it is called after each step of every destruction
 // until the test ends.
 func SetWipeStep(t interface{ Cleanup(func()) }, step func(path, step string) error) {
 	wipeStep = step

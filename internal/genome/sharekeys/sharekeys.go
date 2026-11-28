@@ -24,7 +24,7 @@
 // Destruction is of a file. The record of the destruction is written
 // first; then the file is moved out of its name, and only once that is on
 // the disk — and the record with it — are its bytes overwritten and the
-// file removed (Wipe). A machine that stops on the way leaves the file
+// file removed (WipeIn). A machine that stops on the way leaves the file
 // whole under its name, or under the name it was moved to, and never
 // anything else under a name a store reads; the next open finishes it
 // (FinishWipes). A copy of the disk taken before still holds the file,
@@ -45,6 +45,7 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -624,8 +625,16 @@ func readBounded(path string) ([]byte, error) {
 
 // writeFile writes dir/name, mode 0600: to a hidden file beside it,
 // synced, renamed into place, and the directory synced. With exclusive,
-// an existing dir/name is an error instead.
+// an existing dir/name is an error instead. A name that is not the plain
+// name of a file in dir — ".", one that filepath.IsLocal refuses (empty,
+// "..", absolute), or one holding a "/" or a "\" — is refused before the
+// disk is touched: what a store names some of its files by came from
+// elsewhere (a key ID, a tag, a digest, the name the configuration gives
+// a file).
 func writeFile(dir, name string, data []byte, exclusive bool) error {
+	if name == "." || !filepath.IsLocal(name) || strings.ContainsAny(name, `/\`) {
+		return notAName(name)
+	}
 	final := filepath.Join(dir, name)
 	if exclusive {
 		if _, err := os.Lstat(final); err == nil {
@@ -668,19 +677,34 @@ func (u unsynced) Error() string {
 }
 func (u unsynced) Unwrap() error { return u.err }
 
-// WriteFile and Wipe are how this store writes a file and destroys one,
+// WriteFile and WipeIn are how this store writes a file and destroys one,
 // for the stores a custodian keeps beside its keys — its other secrets
 // (internal/vault/redeal/kept), and the operator's policies its copy of the
 // chains it tends keeps (internal/vault/failover's ChainCopy) —: one way
-// of doing either, in one place.
+// of doing either, in one place. Each takes the store's folder and a
+// file's name, and refuses a name that is not the plain name of a file in
+// it (writeFile).
 func WriteFile(dir, name string, data []byte, exclusive bool) error {
 	return writeFile(dir, name, data, exclusive)
 }
 
-// Wipe destroys the file at path as the store destroys its own (wipe); a
-// file that is not there is not an error. A store that wipes with it calls
-// FinishWipes on its directory when it opens.
-func Wipe(path string) error { return wipe(path) }
+// WipeIn destroys dir/name as the store destroys its own files (wipe); a
+// file that is not there is not an error, and a name that is not the plain
+// name of a file in dir is refused before the disk is touched, as by
+// WriteFile. A store that wipes with it calls FinishWipes on its directory
+// when it opens.
+func WipeIn(dir, name string) error {
+	if name == "." || !filepath.IsLocal(name) || strings.ContainsAny(name, `/\`) {
+		return notAName(name)
+	}
+	return wipe(filepath.Join(dir, name))
+}
+
+// notAName is the error of a name that is not the plain name of a file
+// in its folder.
+func notAName(name string) error {
+	return fmt.Errorf("sharekeys: %q is not the name of a file in its folder", name)
+}
 
 // FinishWipes finishes every destruction in dir that stopped after its
 // file was moved out of its name (wipe): the file is overwritten and

@@ -34,7 +34,7 @@
 // whose statement was never written — is finished or undone when the
 // re-dealing is opened again.
 //
-// Destruction is of a file, as in sharekeys (Wipe): the record of the
+// Destruction is of a file, as in sharekeys (WipeIn): the record of the
 // destruction is written first, then the file is moved out of its name,
 // and overwritten and removed there. A record written is a destruction:
 // what it names opens nothing from then on, whatever is left of its file,
@@ -278,7 +278,7 @@ func (s *Store) Redealings() ([]statement.Redealing, error) {
 		if !e.IsDir() || !idRE.MatchString(e.Name()) {
 			continue
 		}
-		raw, err := readBounded(filepath.Join(s.dir, e.Name(), redealingFile), maxSmallBytes)
+		raw, err := readIn(filepath.Join(s.dir, e.Name()), redealingFile, maxSmallBytes)
 		if errors.Is(err, fs.ErrNotExist) {
 			// Its directory was made and nothing was written in it.
 			continue
@@ -337,7 +337,7 @@ func (s *Store) PutLineage(raw []byte) error {
 func (s *Store) Lineage() ([]byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	raw, err := readBounded(filepath.Join(s.dir, lineageFile), MaxLineageBytes)
+	raw, err := readIn(s.dir, lineageFile, MaxLineageBytes)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -372,7 +372,7 @@ func (s *Store) Of(r statement.Redealing) (*Redealing, error) {
 	if err := private(k.dir); err != nil {
 		return nil, err
 	}
-	have, err := readBounded(filepath.Join(k.dir, redealingFile), maxSmallBytes)
+	have, err := readIn(k.dir, redealingFile, maxSmallBytes)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		err = sharekeys.WriteFile(k.dir, redealingFile, body, true)
@@ -422,18 +422,18 @@ func (k *Redealing) finish() error {
 				return err
 			}
 			if live != "" {
-				if err := sharekeys.Wipe(live); err != nil {
+				if err := sharekeys.WipeIn(k.dir, live); err != nil {
 					return fmt.Errorf("finish the destruction of the key offered dealer %s: %w", m[1], err)
 				}
 			}
 		case goneRE.MatchString(name):
 			m := goneRE.FindStringSubmatch(name)
-			if err := sharekeys.Wipe(filepath.Join(k.dir, "share-"+m[1]+"-"+m[2]+".json")); err != nil {
+			if err := sharekeys.WipeIn(k.dir, "share-"+m[1]+"-"+m[2]+".json"); err != nil {
 				return fmt.Errorf("finish the destruction of a share: %w", err)
 			}
 		case ownRE.MatchString(name):
 			if m := ownRE.FindStringSubmatch(name); !dealt[m[1]] {
-				if err := sharekeys.Wipe(filepath.Join(k.dir, name)); err != nil {
+				if err := sharekeys.WipeIn(k.dir, name); err != nil {
 					return fmt.Errorf("undo a dealing that never left: %w", err)
 				}
 			}
@@ -444,8 +444,8 @@ func (k *Redealing) finish() error {
 
 // liveTag is the tag of the key in an offered key's file; empty when there
 // is no file.
-func liveTag(path string) (string, error) {
-	raw, err := readBounded(path, maxSmallBytes)
+func liveTag(dir, name string) (string, error) {
+	raw, err := readIn(dir, name, maxSmallBytes)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", nil
 	}
@@ -454,11 +454,11 @@ func liveTag(path string) (string, error) {
 	}
 	sealed, err := escrow.ParseSealed(raw)
 	if err != nil {
-		return "", fmt.Errorf("%s: %w", filepath.Base(path), err)
+		return "", fmt.Errorf("%s: %w", name, err)
 	}
 	pub, err := sealed.PublicKey()
 	if err != nil {
-		return "", fmt.Errorf("%s: %w", filepath.Base(path), err)
+		return "", fmt.Errorf("%s: %w", name, err)
 	}
 	return escrow.KeyTag(pub), nil
 }
@@ -508,9 +508,9 @@ func offeredFor(dealer uint32, keyID string) string {
 	return fmt.Sprintf("the key offered dealer %d for %s", dealer, keyID)
 }
 
-// liveFile is the file of a key this machine holds offered the dealer in a
-// place whose tag is tag, and the key ID it is for; none when it holds no
-// such key.
+// liveFile is the name of the file of a key this machine holds offered
+// the dealer in a place whose tag is tag, and the key ID it is for; none
+// when it holds no such key.
 func (k *Redealing) liveFile(dealer uint32, tag string) (string, string, error) {
 	entries, err := os.ReadDir(k.dir)
 	if err != nil {
@@ -519,22 +519,21 @@ func (k *Redealing) liveFile(dealer uint32, tag string) (string, string, error) 
 	// Every file of the dealer's keys is read, the one of the tag or not: a
 	// file that is not a key's stops the machine whatever the order of the
 	// names, and it does not go on as if it held nothing there.
-	var path, keyID string
+	var name, keyID string
 	for _, e := range entries {
 		m := offerFileRE.FindStringSubmatch(e.Name())
 		if m == nil || m[1] != fmt.Sprintf("%03d", dealer) {
 			continue
 		}
-		at := filepath.Join(k.dir, e.Name())
-		live, err := liveTag(at)
+		live, err := liveTag(k.dir, e.Name())
 		if err != nil {
 			return "", "", err
 		}
 		if live == tag {
-			path, keyID = at, m[2]
+			name, keyID = e.Name(), m[2]
 		}
 	}
-	return path, keyID, nil
+	return name, keyID, nil
 }
 
 // LiveOffer is a key this machine still holds offered to a dealer: for the
@@ -565,7 +564,7 @@ func (k *Redealing) liveOffers() ([]LiveOffer, error) {
 			continue
 		}
 		dealer, _ := strconv.ParseUint(m[1], 10, 32)
-		tag, err := liveTag(filepath.Join(k.dir, e.Name()))
+		tag, err := liveTag(k.dir, e.Name())
 		if err != nil {
 			return nil, fmt.Errorf("kept: %w", err)
 		}
@@ -590,11 +589,16 @@ func spentFile(dealer uint32, tag string) string {
 // names, offered the dealer, is written: the key is destroyed from then
 // on, its file wiped or not (as in sharekeys, finding A1-4).
 func (k *Redealing) isSpent(dealer uint32, tag string) (bool, error) {
-	return exists(filepath.Join(k.dir, spentFile(dealer, tag)))
+	return existsIn(k.dir, spentFile(dealer, tag))
 }
 
-func exists(path string) (bool, error) {
-	switch _, err := os.Lstat(path); {
+// existsIn says whether dir/name is there, for a plain name only, as
+// readIn.
+func existsIn(dir, name string) (bool, error) {
+	if name == "." || !filepath.IsLocal(name) || strings.ContainsAny(name, `/\`) {
+		return false, notAName(name)
+	}
+	switch _, err := os.Lstat(filepath.Join(dir, name)); {
 	case err == nil:
 		return true, nil
 	case errors.Is(err, fs.ErrNotExist):
@@ -624,8 +628,8 @@ func (k *Redealing) Offer(dealer uint32, keyID string, suite kms.Suite) (escrow.
 	k.s.mu.Lock()
 	defer k.s.mu.Unlock()
 	what := offeredFor(dealer, keyID)
-	path := filepath.Join(k.dir, offerFile(dealer, keyID))
-	raw, err := readBounded(path, maxSmallBytes)
+	name := offerFile(dealer, keyID)
+	raw, err := readIn(k.dir, name, maxSmallBytes)
 	if err == nil {
 		sealed, err := escrow.ParseSealed(raw)
 		if err != nil {
@@ -709,8 +713,8 @@ func (k *Redealing) offered(dealer uint32, keyID, tag string) (*escrow.PrivateKe
 	if err := checkKeyID(keyID); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrNotOffered, err)
 	}
-	path := filepath.Join(k.dir, offerFile(dealer, keyID))
-	live, err := liveTag(path)
+	name := offerFile(dealer, keyID)
+	live, err := liveTag(k.dir, name)
 	if err != nil {
 		return nil, fmt.Errorf("kept: %w", err)
 	}
@@ -724,7 +728,7 @@ func (k *Redealing) offered(dealer uint32, keyID, tag string) (*escrow.PrivateKe
 	case live != tag:
 		return nil, fmt.Errorf("%w: %s, as %s", ErrNotOffered, tag, offeredFor(dealer, keyID))
 	}
-	raw, err := readBounded(path, maxSmallBytes)
+	raw, err := readIn(k.dir, name, maxSmallBytes)
 	var sealed escrow.SealedKey
 	if err == nil {
 		sealed, err = escrow.ParseSealed(raw)
@@ -757,7 +761,7 @@ type Spent struct {
 
 // Spend destroys the key this machine offered the dealer in a place that
 // tag names, whatever generation it is for: the record of its public half
-// is written first, then the key's file is wiped (sharekeys.Wipe).
+// is written first, then the key's file is wiped (sharekeys.WipeIn).
 // Spending a key already spent changes nothing of its record, and
 // finishes the wipe of its file when that was stopped. No other key is
 // offered that dealer for that envelope after it (Offer).
@@ -772,7 +776,7 @@ func (k *Redealing) Spend(dealer uint32, tag, why string, at time.Time) error {
 	}
 	k.s.mu.Lock()
 	defer k.s.mu.Unlock()
-	path, keyID, err := k.liveFile(dealer, tag)
+	name, keyID, err := k.liveFile(dealer, tag)
 	if err != nil {
 		return fmt.Errorf("kept: %w", err)
 	}
@@ -780,19 +784,19 @@ func (k *Redealing) Spend(dealer uint32, tag, why string, at time.Time) error {
 	switch {
 	case err != nil:
 		return fmt.Errorf("kept: %w", err)
-	case spent && path != "":
+	case spent && name != "":
 		// Spent, and its file still there: the wipe is finished, and the
 		// record says what it said.
-		if err := sharekeys.Wipe(path); err != nil {
+		if err := sharekeys.WipeIn(k.dir, name); err != nil {
 			return fmt.Errorf("kept: finish the destruction of %s: %w", offeredFor(dealer, keyID), err)
 		}
 		return nil
 	case spent:
 		return nil
-	case path == "":
+	case name == "":
 		return fmt.Errorf("%w: %s, to dealer %d", ErrNotOffered, tag, dealer)
 	}
-	raw, err := readBounded(path, maxSmallBytes)
+	raw, err := readIn(k.dir, name, maxSmallBytes)
 	var sealed escrow.SealedKey
 	if err == nil {
 		sealed, err = escrow.ParseSealed(raw)
@@ -809,7 +813,7 @@ func (k *Redealing) Spend(dealer uint32, tag, why string, at time.Time) error {
 		err = sharekeys.WriteFile(k.dir, spentFile(dealer, tag), append(record, '\n'), false)
 	}
 	if err == nil {
-		err = sharekeys.Wipe(path)
+		err = sharekeys.WipeIn(k.dir, name)
 	}
 	if err != nil {
 		return fmt.Errorf("kept: destroy %s: %w", offeredFor(dealer, keyID), err)
@@ -825,7 +829,7 @@ func (k *Redealing) forget(dealer uint32) error {
 		return err
 	}
 	for i := 0; i < len(spent)+1-MaxSpentKept; i++ {
-		if err := os.Remove(filepath.Join(k.dir, spentFile(dealer, spent[i].Key))); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := removeIn(k.dir, spentFile(dealer, spent[i].Key)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 	}
@@ -855,7 +859,7 @@ func (k *Redealing) spent(dealer uint32) ([]Spent, error) {
 		if m == nil || m[1] != fmt.Sprintf("%03d", dealer) {
 			continue
 		}
-		raw, err := readBounded(filepath.Join(k.dir, e.Name()), maxSmallBytes)
+		raw, err := readIn(k.dir, e.Name(), maxSmallBytes)
 		if err != nil {
 			return nil, err
 		}
@@ -899,7 +903,7 @@ func (k *Redealing) put(kind Kind, place uint32, raw []byte) (string, error) {
 	}
 	digest := statement.Digest(raw)
 	name := saidFile(kind, place, digest)
-	if _, err := os.Lstat(filepath.Join(k.dir, name)); err == nil {
+	if _, err := lstatIn(k.dir, name); err == nil {
 		return digest, nil
 	}
 	have, err := k.count(kind, place)
@@ -951,7 +955,7 @@ func (k *Redealing) Any(kind Kind) (bool, error) {
 		if m == nil || Kind(m[1]) != kind {
 			continue
 		}
-		raw, err := readBounded(filepath.Join(k.dir, e.Name()), kind.Limit())
+		raw, err := readIn(k.dir, e.Name(), kind.Limit())
 		if err != nil {
 			return false, fmt.Errorf("kept: %w", err)
 		}
@@ -988,7 +992,7 @@ func (k *Redealing) said(kind Kind) ([]Statement, error) {
 		if m == nil || Kind(m[1]) != kind {
 			continue
 		}
-		raw, err := readBounded(filepath.Join(k.dir, e.Name()), kind.Limit())
+		raw, err := readIn(k.dir, e.Name(), kind.Limit())
 		if err != nil {
 			return nil, err
 		}
@@ -1072,7 +1076,7 @@ func (k *Redealing) PutFault(f Fault) error {
 	k.s.mu.Lock()
 	defer k.s.mu.Unlock()
 	name := faultFile(f.Dealer, f.Dealing)
-	_, err = os.Lstat(filepath.Join(k.dir, name))
+	_, err = lstatIn(k.dir, name)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		entries, err := os.ReadDir(k.dir)
@@ -1113,7 +1117,7 @@ func (k *Redealing) Faults() ([]Fault, error) {
 		if m == nil {
 			continue
 		}
-		raw, err := readBounded(filepath.Join(k.dir, e.Name()), maxFaultBytes)
+		raw, err := readIn(k.dir, e.Name(), maxFaultBytes)
 		if err != nil {
 			return nil, fmt.Errorf("kept: %w", err)
 		}
@@ -1143,7 +1147,7 @@ func (k *Redealing) DropFault(dealer uint32, dealing string) error {
 	}
 	k.s.mu.Lock()
 	defer k.s.mu.Unlock()
-	if err := sharekeys.Wipe(filepath.Join(k.dir, faultFile(dealer, dealing))); err != nil {
+	if err := sharekeys.WipeIn(k.dir, faultFile(dealer, dealing)); err != nil {
 		return fmt.Errorf("kept: %w", err)
 	}
 	return nil
@@ -1286,7 +1290,7 @@ func (k *Redealing) Own(digest string) (map[string]keyshare.SubShare, error) {
 	}
 	k.s.mu.Lock()
 	defer k.s.mu.Unlock()
-	raw, err := readBounded(filepath.Join(k.dir, "own-"+digest+".json"), statement.MaxDealingBytes)
+	raw, err := readIn(k.dir, "own-"+digest+".json", statement.MaxDealingBytes)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("%w: no sub-shares of this machine's own for the dealing %s", ErrNoShare, digest[:12])
 	}
@@ -1330,7 +1334,7 @@ func (k *Redealing) DropOwn(digest string) error {
 	}
 	k.s.mu.Lock()
 	defer k.s.mu.Unlock()
-	if err := sharekeys.Wipe(filepath.Join(k.dir, "own-"+digest+".json")); err != nil {
+	if err := sharekeys.WipeIn(k.dir, "own-"+digest+".json"); err != nil {
 		return fmt.Errorf("kept: %w", err)
 	}
 	return nil
@@ -1421,13 +1425,13 @@ func (k *Redealing) PutShare(keyID string, sh keyshare.Share, cm keyshare.Commit
 func (k *Redealing) readShare(keyID, name string) (share, error) {
 	// A share whose record of destruction is written is destroyed, whatever
 	// is left of its file.
-	switch gone, err := exists(filepath.Join(k.dir, name+".destroyed.json")); {
+	switch gone, err := existsIn(k.dir, name+".destroyed.json"); {
 	case err != nil:
 		return share{}, fmt.Errorf("kept: %w", err)
 	case gone:
 		return share{}, fmt.Errorf("%w: %s", ErrShareDestroyed, keyID)
 	}
-	raw, err := readBounded(filepath.Join(k.dir, name+".json"), maxSmallBytes)
+	raw, err := readIn(k.dir, name+".json", maxSmallBytes)
 	if errors.Is(err, fs.ErrNotExist) {
 		return share{}, fmt.Errorf("%w: %s", ErrNoShare, keyID)
 	}
@@ -1505,7 +1509,7 @@ func (k *Redealing) Shares() ([]Held, error) {
 			// Destroyed: its record says so, and what is left of its file is
 			// wiped when the re-dealing is opened again.
 		case goneRE.MatchString(e.Name()):
-			raw, err := readBounded(filepath.Join(k.dir, e.Name()), maxSmallBytes)
+			raw, err := readIn(k.dir, e.Name(), maxSmallBytes)
 			var g Gone
 			if err == nil {
 				err = strict(raw, &g)
@@ -1518,7 +1522,7 @@ func (k *Redealing) Shares() ([]Held, error) {
 			}
 			out = append(out, Held{KeyID: g.KeyID, Sharing: g.Sharing, Index: g.Index, DestroyedAt: g.DestroyedAt})
 		case shareRE.MatchString(e.Name()):
-			raw, err := readBounded(filepath.Join(k.dir, e.Name()), maxSmallBytes)
+			raw, err := readIn(k.dir, e.Name(), maxSmallBytes)
 			var f share
 			if err == nil {
 				err = strict(raw, &f)
@@ -1537,7 +1541,7 @@ func (k *Redealing) Shares() ([]Held, error) {
 
 // DestroyShare destroys this machine's share of the new sharing of a
 // genome key in this re-dealing: the record is written first, then the
-// file is wiped (sharekeys.Wipe). Destroying a share already destroyed
+// file is wiped (sharekeys.WipeIn). Destroying a share already destroyed
 // changes nothing of its record, and finishes the wipe of its file when
 // that was stopped. The caller has put the destruction on its audit log.
 func (k *Redealing) DestroyShare(keyID string, at time.Time) error {
@@ -1552,7 +1556,7 @@ func (k *Redealing) DestroyShare(keyID string, at time.Time) error {
 	defer k.s.mu.Unlock()
 	f, err := k.readShare(keyID, name)
 	if errors.Is(err, ErrShareDestroyed) {
-		if err := sharekeys.Wipe(filepath.Join(k.dir, name+".json")); err != nil {
+		if err := sharekeys.WipeIn(k.dir, name+".json"); err != nil {
 			return fmt.Errorf("kept: finish the destruction of the share of %s: %w", keyID, err)
 		}
 		return nil
@@ -1565,7 +1569,7 @@ func (k *Redealing) DestroyShare(keyID string, at time.Time) error {
 		err = sharekeys.WriteFile(k.dir, name+".destroyed.json", append(record, '\n'), false)
 	}
 	if err == nil {
-		err = sharekeys.Wipe(filepath.Join(k.dir, name+".json"))
+		err = sharekeys.WipeIn(k.dir, name+".json")
 	}
 	if err != nil {
 		return fmt.Errorf("kept: destroy the share of %s: %w", keyID, err)
@@ -1585,7 +1589,44 @@ func strict(raw []byte, v any) error {
 	return nil
 }
 
-func readBounded(path string, limit int) ([]byte, error) {
+// The files of a re-dealing are named by this package, and some of their
+// names are made of what came from elsewhere — a dealer's place, a key ID,
+// a tag, a digest. Each function here that touches the disk takes the
+// store's folder and a file's name, and refuses a name that is not the
+// plain name of a file in it — ".", one that filepath.IsLocal refuses
+// (empty, "..", absolute), or one holding a "/" or a "\" — before the
+// disk is touched (sharekeys.WriteFile and WipeIn alike): what a caller
+// did not check stays in its folder all the same.
+
+// notAName is the error of a name that is not the plain name of a file in
+// its folder.
+func notAName(name string) error {
+	return fmt.Errorf("kept: %q is not the name of a file in its folder", name)
+}
+
+// lstatIn is os.Lstat of dir/name, for a plain name only.
+func lstatIn(dir, name string) (fs.FileInfo, error) {
+	if name == "." || !filepath.IsLocal(name) || strings.ContainsAny(name, `/\`) {
+		return nil, notAName(name)
+	}
+	return os.Lstat(filepath.Join(dir, name))
+}
+
+// removeIn is os.Remove of dir/name, for a plain name only.
+func removeIn(dir, name string) error {
+	if name == "." || !filepath.IsLocal(name) || strings.ContainsAny(name, `/\`) {
+		return notAName(name)
+	}
+	return os.Remove(filepath.Join(dir, name))
+}
+
+// readIn reads dir/name, a regular file of limit bytes at the most, for
+// a plain name only.
+func readIn(dir, name string, limit int) ([]byte, error) {
+	if name == "." || !filepath.IsLocal(name) || strings.ContainsAny(name, `/\`) {
+		return nil, notAName(name)
+	}
+	path := filepath.Join(dir, name)
 	info, err := os.Lstat(path)
 	if err != nil {
 		return nil, err
