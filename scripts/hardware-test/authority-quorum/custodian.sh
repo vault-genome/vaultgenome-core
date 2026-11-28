@@ -700,8 +700,13 @@ for _ in $(seq 1 36000); do
   progress
   if is_spare "$VG_INDEX" && [ "$CAME_IN" = no ] && [ "$(said_in_log '"msg":"a re-dealing stands for this machine of the reserve: it is a custodian"')" -ge 1 ]; then
     # A re-dealing brought it in: it is a custodian in the place the
-    # re-dealing gave it, and answers for its word.
-    if curl -sf ${WORD_CA[@]+"${WORD_CA[@]}"} -o "$VG_H/word.json" "$WORD_URL/v1/custody/word"; then
+    # re-dealing gave it, and answers for its word. Its word is taken once
+    # it names the re-dealing in force: between the re-dealing standing
+    # for it and its generations coming in force by it, its word names its
+    # place alone, and a word taken there says less than the record is to
+    # (on 2026-11-28 one dry run in eight took it there).
+    if curl -sf ${WORD_CA[@]+"${WORD_CA[@]}"} -o "$VG_H/word.json" "$WORD_URL/v1/custody/word" \
+        && [ -n "$(json "$VG_H/word.json" 'd.get("in_force") or ""')" ]; then
       CAME_IN=yes
       cp "$VG_H/word.json" "$OUT/word-came-in.json"
       note "came in at $(date -u +%H:%M:%SZ): $(grep -m1 '"msg":"a re-dealing stands for this machine of the reserve: it is a custodian"' "$VG_H/failover.log" | sed -n 's/.*"place":\([0-9]*\).*"redealing":"\([0-9a-f]\{12\}\).*/place \1, re-dealing \2/p'); its word: index $(json "$OUT/word-came-in.json" 'd.get("index")') in force $(json "$OUT/word-came-in.json" '(d.get("in_force") or "")[:12]') held $(json "$OUT/word-came-in.json" 'len(d.get("held") or [])')"
