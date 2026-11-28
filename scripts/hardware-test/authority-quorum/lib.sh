@@ -650,14 +650,27 @@ machine_txt() {
 
 # lost: this machine is gone, now. In the cloud the power goes through the
 # kernel's sysrq trigger — no shutdown, no signal to anything on it; on a
-# workstation every process of the machine is killed.
+# workstation every process of the machine is killed. A machine whose store
+# the postman carries (VG_CARRIED) goes only once the run has its record:
+# its record is in its own directory when finish returns, and the postman
+# takes it from there on its next round — a power that goes first takes the
+# record with it (on 2026-11-28 custodian 2, on EC2, went thirteen seconds
+# after the word and its record never left). The run says it has the record
+# (handoff/record-taken-<leg>), or ten minutes pass. On a workstation its
+# store then goes with it, out of the postman's reach, as a server's disk
+# goes with its power.
 lost() {
+  if [ "${VG_CARRIED:-}" = yes ]; then
+    await "handoff/record-taken-$LEG" "$VG_H/record-taken" 600 || true
+  fi
   if [ "$VG_WHERE" = cloud ]; then
     sync; echo o > /proc/sysrq-trigger; sleep 60
   else
     # shellcheck disable=SC2046  # the process IDs are split into words on purpose
     kill -9 $(jobs -p) 2>/dev/null || true
     gone_here
+    # shellcheck disable=SC2153  # VG_SHARE is the machine's own, from its environment
+    if [ "${VG_CARRIED:-}" = yes ]; then mv "$VG_SHARE" "$VG_SHARE.gone"; fi
     exit 0
   fi
 }

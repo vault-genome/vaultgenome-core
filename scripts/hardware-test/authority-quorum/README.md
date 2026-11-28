@@ -163,6 +163,20 @@ the two machines. The workstation speaks to them through their clouds'
 APIs alone: the primary's heartbeat is on that path, and it does not go
 through the network the kit is run from.
 
+A custodian whose store the postman carries (`VG_CARRIED`) is lost only
+once the run has its record: its record is in its own directory when it
+has written it, and the postman takes it from there on its next round —
+a power that goes first takes the record with it. So the machine waits
+for the run's word that the record is in the run's store
+(`handoff/record-taken-<leg>`, ten minutes at the most), and then its
+power goes. On 2026-11-28 the first run in three clouds to lose R2 in
+part two's second loss stopped on it: R2 went thirteen seconds after
+the word, its record never left. In the first loss it had worked by
+time alone, the custodians lost with the primary waiting for the
+primary's word. In a dry run such a custodian's store goes with it, out
+of the postman's reach, as a server's disk goes with its power: there
+that run stops so too without the wait.
+
 The ssh between the postman and a custodian is under keys made for the
 run: the postman's own, and a host key each of the two machines is created
 with (cloud-config), so that the postman takes no host key on first sight.

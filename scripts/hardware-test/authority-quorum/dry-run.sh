@@ -277,7 +277,7 @@ if [ "$MODE" = preflight ]; then
   # custodian makes its keys, and its part is over.
   log "== 2. the preflight: the three custodians — $AFAR each on a store of its own — and the postman"
   start custodian-1 custodian.sh VG_INDEX=1 "VG_PORTS=$(port) $(port) $(port) $(port)"
-  for i in $AFAR; do start "custodian-$i" custodian.sh "VG_INDEX=$i" "VG_PORTS=$(port) $(port) $(port) $(port)" "VG_SHARE=$W/store-$i"; done
+  for i in $AFAR; do start "custodian-$i" custodian.sh "VG_INDEX=$i" "VG_PORTS=$(port) $(port) $(port) $(port)" "VG_SHARE=$W/store-$i" VG_CARRIED=yes; done
   start postman postman.sh "VG_REMOTES=$(for i in $AFAR; do echo "$i local $W/store-$i"; done)"
   for i in 1 $AFAR; do wait_obj "out/custodian-$i/DONE" 60 "custodian $i to make its keys"; done
   say handoff/postman-stop now
@@ -292,7 +292,7 @@ if [ "$MODE" = preflight ]; then
   if [ "$RESULT" = PASS ]; then echo "DRY RUN ($MODE): PASS"; exit 0; else echo "DRY RUN ($MODE): FAIL"; exit 1; fi
 fi
 for i in 1 2 3; do
-  OWN=(); case " $AFAR " in *" $i "*) OWN=("VG_SHARE=$W/store-$i") ;; esac
+  OWN=(); case " $AFAR " in *" $i "*) OWN=("VG_SHARE=$W/store-$i" VG_CARRIED=yes) ;; esac
   start "custodian-$i" custodian.sh "VG_INDEX=$i" "VG_PORTS=$(port) $(port) $(port) $(port)" ${OWN[@]+"${OWN[@]}"}
 done
 # The machine of the reserve has a fifth port: its word's own, on the
@@ -441,7 +441,8 @@ if [ "$MODE" = rearmed ]; then
   say handoff/start-again now
   for i in $LEFT; do wait_obj "progress/custodian-$i-started-again" 30 "custodian $i to be killed and started again"; done
 fi
-for i in $LOST_WITH; do wait_obj "out/custodian-$i/LOST" 30 "custodian $i's record"; done
+# As run.sh: each lost machine's record is in the store, and the run says so.
+for i in $LOST_WITH; do wait_obj "out/custodian-$i/LOST" 30 "custodian $i's record"; say "handoff/record-taken-custodian-$i" now; done
 
 log "== 7. what the custodians that are left do, each by itself"
 if [ "$MODE" = quorum ] || [ "$MODE" = follows ] || [ "$MODE" = replace ] || [ "$MODE" = replace-stranger ]; then
@@ -510,8 +511,8 @@ if [ "$MODE" = quorum ] || [ "$MODE" = follows ] || [ "$MODE" = replace ] || [ "
     log "== 7c. B and custodian $SECOND_LOST are lost at once"
     say handoff/lost-with-b "$SECOND_LOST"
     say handoff/lose-now-2 now
-    wait_obj out/standby/LOST 60 "B's record"
-    wait_obj "out/custodian-$SECOND_LOST/LOST" 60 "custodian $SECOND_LOST's record"
+    wait_obj out/standby/LOST 60 "B's record"; say handoff/record-taken-standby now
+    wait_obj "out/custodian-$SECOND_LOST/LOST" 60 "custodian $SECOND_LOST's record"; say "handoff/record-taken-custodian-$SECOND_LOST" now
     say handoff/lost now
     log "== 7d. what machines $GIVE_2 do, each by itself: decide on B's silence, and give the key to C"
     for i in $GIVE_2; do wait_obj "progress/custodian-$i-restored-2" 180 "machine $i to see the restore at C confirmed"; done

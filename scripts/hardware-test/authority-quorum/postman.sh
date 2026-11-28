@@ -223,7 +223,7 @@ start_custodian() {
   tar -C "$KIT" -cf - custodian.sh lib.sh postbox.sh | ssh "${SSH[@]}" "$to" 'sudo mkdir -p /root/kit /root/share && sudo tar -C /root/kit -xf -' || return 1
   # shellcheck disable=SC2029  # what the machine is, is this side's to say
   ssh "${SSH[@]}" "$to" "sudo systemd-run --quiet --collect --unit vg-custodian \
-    --setenv=HOME=/root --setenv=VG_WHERE=cloud --setenv=VG_STORE=directory --setenv=VG_SHARE=/root/share --setenv=VG_H=/root --setenv=VG_BIN=/usr/local/bin \
+    --setenv=HOME=/root --setenv=VG_WHERE=cloud --setenv=VG_STORE=directory --setenv=VG_SHARE=/root/share --setenv=VG_CARRIED=yes --setenv=VG_H=/root --setenv=VG_BIN=/usr/local/bin \
     --setenv=VG_CLOUD=$3 --setenv=VG_TEE=$4 --setenv=VG_MODE=$VG_MODE --setenv=VG_INDEX=$i --setenv=VG_ADDR=$addr '--setenv=VG_PORTS=9443 9080 9081 8444' \
     /bin/bash /root/kit/custodian.sh" < /dev/null || return 1
   note "custodian $i: custodian.sh started there ($3, $4), its store a directory of its own"

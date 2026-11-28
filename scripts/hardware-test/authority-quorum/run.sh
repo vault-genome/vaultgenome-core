@@ -758,7 +758,9 @@ if [ "$MODE" = rearmed ]; then
   say handoff/start-again now
   for i in $LEFT; do wait_obj "progress/custodian-$i-started-again" 5 "custodian $i to be killed and started again"; done
 fi
-for i in $LOST_WITH; do wait_obj "out/custodian-$i/LOST" 10 "custodian $i's record"; done
+# Each lost machine's record is in the store: the run says it has it, and
+# a machine whose store the postman carries lets its power go (lib.sh, lost).
+for i in $LOST_WITH; do wait_obj "out/custodian-$i/LOST" 10 "custodian $i's record"; say "handoff/record-taken-custodian-$i" now; done
 # destroy <machine>...: each machine seen dead in Google's API — a primary
 # whose sentinel alone was taken down, running — and deleted, on the record.
 destroy() {
@@ -882,8 +884,8 @@ if [ "$MODE" = quorum ] || [ "$MODE" = follows ] || [ "$MODE" = replace ] || [ "
     log "== 8c. B and custodian $SECOND_LOST are lost at once; seen dead in Google's API, then deleted, on the record"
     echo "$SECOND_LOST" > "$BUILD/lost-with-b"; put "$BUILD/lost-with-b" handoff/lost-with-b
     say handoff/lose-now-2 now
-    wait_obj out/standby/LOST 15 "B's record"
-    wait_obj "out/custodian-$SECOND_LOST/LOST" 15 "custodian $SECOND_LOST's record"
+    wait_obj out/standby/LOST 15 "B's record"; say handoff/record-taken-standby now
+    wait_obj "out/custodian-$SECOND_LOST/LOST" 15 "custodian $SECOND_LOST's record"; say "handoff/record-taken-custodian-$SECOND_LOST" now
     # On Compute Engine both are deleted as A and R1 were; a custodian in
     # another cloud, by that cloud's own API (clouds.sh, afar_destroy).
     if [ -n "$(zone_of "$(custodian "$SECOND_LOST")")" ]; then
