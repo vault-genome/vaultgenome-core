@@ -11,6 +11,47 @@ given release can still open.
 
 ## [Unreleased]
 
+## [0.15.0] — 2026-11-29
+
+The release in which no one machine holds what opens a genome, and a model
+goes on after its machine is lost. The key of each generation is dealt in
+shares to custodians, a threshold of which — more than half of them — give
+it back to the standby the policy pins; a lost custodian is replaced by
+those that stay and a machine of the reserve, with no person; and the
+sentinel's arming is on the record and named by the policy (ADR 0042, ADR
+0043; C63: three custodians in three clouds — Compute Engine, EC2, Azure
+—, the primary and a custodian lost at once, twice in a row, the key given
+back each time, EXACT). A genome carries the state training stood in, and
+training goes on from it on the standby to the recipe's own bits (ADR
+0040, C61); a standby goes on by itself after a gated restore — it trains,
+seals under its own sentinel and answers — and the authority records the
+chain it continues (ADR 0041, C62). The console puts the stop and the move
+in a person's hands, the chip verified on their own computer (ADR 0039,
+C60). Security: every integer of the canonical form is written whole, a
+document ends where it ends, Go 1.27.4.
+
+Compatibility. The bundle format (v4) and the genome's schema
+(`lora-genome/v1`) are unchanged; a genome that carries the state of
+training (`genome.json`'s `training` section) is read by an earlier
+release as before, and only this one continues it. The audit schema is
+v11: v9 (`CONSOLE_ACTION`), v10 (`CHAIN_CONTINUED`) and v11 (nine kinds of
+a custodian's log and a host's start under a policy) add kinds and change
+no field — a reader of this release verifies every earlier event, and one
+of an earlier release refuses the new kinds. The failover policy is v4 at
+most: v2 names the standby's sentinel, v3 custodians, a threshold and a
+reserve, v4 the sentinel's arming; a policy without those sections is the
+v1 it was, to the byte, and an authority of an earlier release refuses v2
+to v4. Under custodians a token of shares is key release token schema 3
+and the receipt of an assembled key `restore-receipt/v2`; a single
+authority's tokens and receipts are the same bytes as before. **A sentinel
+of this build names its arming in every heartbeat (`heartbeat/v3`) and
+compromise report (`compromise/v2`), which an authority of an earlier
+release does not read: upgrade the authority and the custodians before the
+primary. An outbox of an earlier release holds no arming record, and the
+sentinel of this build does not start in it: stop it, install this build,
+`acpctl sentinel rearm`, name the digest in the next policy, start**
+(`08_upgrading.md`).
+
 ### Security
 
 - Go 1.27.4. GO-2026-6859 (CVE-2026-97054): an HTTP/1 server that bounds
@@ -229,7 +270,7 @@ given release can still open.
   (`path.py`) that carries everything but the sentinel's word the standby
   names — neither custodian refuses, each comes again, and once the word
   is carried the newest generation comes back, with no step back.
-  The records of its runs on real chips come with step 14.
+  The records of its runs on real chips are C63's (step 14).
 - **The release of a genome key by two of three custodians, modelled
   before it is built**
   ([ADR 0042](docs/adr/0042-the-authority-is-a-set-of-custodians.md),
@@ -2479,9 +2520,8 @@ given release can still open.
   is checked against and names the custodians, under the sentinel's
   signature and the chip's report. Without the flags everything is
   written as it was, to the byte, and a chain may pass from one to the
-  other. **Not for use yet:** no release authority releases a share
-  until the steps of ADR 0042 that follow; a one-authority
-  `sagvd failover` sets such a generation aside and says why.
+  other. A one-authority `sagvd failover` sets such a generation aside
+  and says why; custodians release its shares (below).
 
 - **A failover policy can name custodians, their threshold and their
   reserve**
@@ -2501,8 +2541,8 @@ given release can still open.
   in both, so that every set a replacement can make keeps the rules; or
   if it names a reserve for exactly as many custodians as the threshold.
   A policy without custodians is the v1 or v2 it was, to the byte.
-  `sagvd failover` refuses a v3 policy at start, before it unseals a key:
-  the custodians' own command is the next step.
+  Under a v3 policy `sagvd failover` runs as one of its custodians, and
+  does not start without `crosscloud.custody` (below).
 
 - **Key release token schema 3: a token of shares**
   ([ADR 0042](docs/adr/0042-the-authority-is-a-set-of-custodians.md),
@@ -2875,6 +2915,16 @@ given release can still open.
   (vault-genome/proof-clock run 42046284880).
 
 ### Fixed
+
+- **The Azure and AWS buttons' templates carry the guests' backoff**
+  (`deploy/azure/azuredeploy.json`, `deploy/aws/template.json`). The
+  change of 2026-11-05 by which each download waits out GitHub's release
+  storage (under Changed, "The button's downloads wait out GitHub's
+  release storage") changed `guest.sh` on both clouds, and the templates
+  that embed it — what *Deploy to Azure* and *Launch Stack* run — were not
+  written again: they still tried four times in seven seconds.
+  `make-template.sh` writes them from the guests as they are, and
+  `--check` holds them to it.
 
 - **An accusation gives up the key of one envelope, and the keys of a
   generation go with its share** (`internal/vault/redeal/statement`,
