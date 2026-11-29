@@ -91,6 +91,13 @@ type quorum struct {
 	// refusalsLost is how many more of the custodians' refusals do not
 	// reach the standby: it answers 503 to each, and counts nothing.
 	refusalsLost atomic.Int64
+	// holdView, once set, has the standby hold a custodian's look at what
+	// it is assembling until the drill's clock has been moved on, and say
+	// on viewHeld that it holds one: the end of a decision then falls
+	// between the custodian's look at its decision and its word to the
+	// standby.
+	holdView atomic.Bool
+	viewHeld chan struct{}
 	// wordsClosed, when not zero, is the HTTP status the standby answers
 	// whoever asks it for a word of the sentinel's — the heartbeat or the
 	// report of a compromise in its copy of the outbox — and for nothing
@@ -227,11 +234,7 @@ func (q *quorum) until(what string, come func() bool) {
 	for deadline := time.Now().Add(30 * time.Second); !come(); time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			for i, c := range q.custodians {
-				log := c.log.String()
-				if len(log) > 4096 {
-					log = "…" + log[len(log)-4096:]
-				}
-				q.t.Logf("custodian %d's log, to its end:\n%s", i+1, log)
+				q.t.Logf("custodian %d's log, to its end:\n%s", i+1, logEnd(c.log.String()))
 			}
 			if entries, err := os.ReadDir(q.restores); err == nil {
 				var names []string
@@ -241,6 +244,95 @@ func (q *quorum) until(what string, come func() bool) {
 				q.t.Logf("what the standby restored: %v", names)
 			}
 			q.t.Fatalf("%s did not come", what)
+		}
+	}
+}
+
+// logEnd is the end of a custodian's log, as a failure tells it.
+func logEnd(log string) string {
+	if len(log) > 4096 {
+		return "…" + log[len(log)-4096:]
+	}
+	return log
+}
+
+// kindsIn are the kinds of the events, in their order.
+func kindsIn(events []audit_event.AuditEvent) []audit_event.Kind {
+	out := make([]audit_event.Kind, 0, len(events))
+	for _, e := range events {
+		out = append(out, e.Kind)
+	}
+	return out
+}
+
+// overtaken is what a custodian did while its decision was open: its acts
+// less the come-agains the decision's end overtook. A drill passes a
+// decision's life at once, and a custodian may then be between its look at
+// the decision and its word to the standby. It sees the standby forget the
+// key at the decision's end — the standby does, once the last decision the
+// key came under is closed — and comes again, as a custodian that sees no
+// key named does; the coordinator refuses it under a decision that has run
+// out. Such a come-again is a handshake, its attestation and a denial that
+// names no refusal and says the decision has run out: nothing is released
+// or refused under it. Only those that stand just before the decision's
+// close are taken out; one anywhere else stays, and fails the test that
+// holds the acts. On GitHub's runner a come-again of the custodian whose
+// share did not check stood there.
+func overtaken(t *testing.T, acts []audit_event.AuditEvent) []audit_event.AuditEvent {
+	t.Helper()
+	n := len(acts)
+	if n == 0 || acts[n-1].Kind != audit_event.KindFailoverNotCompleted {
+		return acts
+	}
+	end := n - 1
+	for end >= 3 && acts[end-3].Kind == audit_event.KindCrossCloudHandshakeInitiated &&
+		acts[end-2].Kind == audit_event.KindCrossCloudAttestationVerified &&
+		acts[end-1].Kind == audit_event.KindKeyReleaseDenied && ranOut(t, acts[end-1]) {
+		end -= 3
+	}
+	return append(slices.Clone(acts[:end]), acts[n-1])
+}
+
+// ranOut says whether a denial is the coordinator's under a decision that
+// has run out: it names no refusal, and says that the decision has run out.
+func ranOut(t *testing.T, e audit_event.AuditEvent) bool {
+	t.Helper()
+	var d struct {
+		Reason    string `json:"reason"`
+		RefusalID string `json:"refusal_id"`
+	}
+	must(t, json.Unmarshal(e.Payload, &d))
+	return d.RefusalID == "" && strings.Contains(d.Reason, "has run out")
+}
+
+// overtaken takes out a come-again the decision's end overtook — a
+// handshake, its attestation and a denial under a decision that has run
+// out, of a refusal or of a release — only where it stands: just before
+// the close. A refusal that was counted, or a come-again anywhere else,
+// stays.
+func TestOvertaken_TakesOutOnlyWhatADecisionsEndOvertook(t *testing.T) {
+	ev := func(kind audit_event.Kind, payload string) audit_event.AuditEvent {
+		return audit_event.AuditEvent{Kind: kind, Payload: []byte(payload)}
+	}
+	decided, hs, av := ev(audit_event.KindFailoverDecided, "{}"), ev(audit_event.KindCrossCloudHandshakeInitiated, "{}"), ev(audit_event.KindCrossCloudAttestationVerified, "{}")
+	fault, closed := ev(audit_event.KindCustodyFault, "{}"), ev(audit_event.KindFailoverNotCompleted, "{}")
+	refused := ev(audit_event.KindKeyReleaseDenied, `{"reason":"custodian does not vouch for key k","refusal_id":"custodian-2-dec-2"}`)
+	outRefusal := ev(audit_event.KindKeyReleaseDenied, `{"reason":"operational[resource_exhausted]: kms.CoordinateRestore: the decision has run out: key \"k\" is neither released nor refused under it"}`)
+	outRelease := ev(audit_event.KindKeyReleaseDenied, `{"reason":"operational[resource_exhausted]: kms.CoordinateRestore: the decision this share would be released under has run out: no share is released under it"}`)
+	open := []audit_event.AuditEvent{decided, hs, av, fault, refused}
+	with := func(tail ...audit_event.AuditEvent) []audit_event.AuditEvent {
+		return append(slices.Clone(open), tail...)
+	}
+	for name, c := range map[string]struct{ acts, want []audit_event.AuditEvent }{
+		"nothing overtaken":                        {with(closed), with(closed)},
+		"a refusal's come-again overtaken":         {with(hs, av, outRefusal, closed), with(closed)},
+		"a release's come-again, twice":            {with(hs, av, outRelease, hs, av, outRelease, closed), with(closed)},
+		"a come-again refused and counted":         {with(hs, av, refused, closed), with(hs, av, refused, closed)},
+		"overtaken, and not just before the close": {with(hs, av, outRefusal, fault, closed), with(hs, av, outRefusal, fault, closed)},
+		"no close": {with(hs, av, outRefusal), with(hs, av, outRefusal)},
+	} {
+		if got := overtaken(t, c.acts); fmt.Sprint(kindsIn(got)) != fmt.Sprint(kindsIn(c.want)) {
+			t.Errorf("%s: %v, want %v", name, kindsIn(got), kindsIn(c.want))
 		}
 	}
 }
@@ -334,7 +426,7 @@ func (c custodianKeys) Resolve(kid ids.KeyID, want keys.Purpose) (keys.Verifying
 
 func newQuorum(t *testing.T, gateVals ...float32) *quorum {
 	t.Helper()
-	q := &quorum{t: t, state: t.TempDir(), outbox: filepath.Join(t.TempDir(), "outbox"), restores: t.TempDir(), clock: &drillClock{}}
+	q := &quorum{t: t, state: t.TempDir(), outbox: filepath.Join(t.TempDir(), "outbox"), restores: t.TempDir(), clock: &drillClock{}, viewHeld: make(chan struct{}, 1)}
 	must(t, os.MkdirAll(q.outbox, 0o755))
 	writeModel(t, q.state, "weights v1", 1.5, -2)
 	q.canary = filepath.Join(t.TempDir(), "canary")
@@ -414,6 +506,15 @@ func newQuorum(t *testing.T, gateVals ...float32) *quorum {
 		if r.Method == http.MethodPost && r.URL.Path == "/v1/crosscloud/token" {
 			q.tookToken(w, r)
 			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/v1/crosscloud/custody") && q.holdView.Load() && q.clock.ahead.Load() == 0 {
+			select {
+			case q.viewHeld <- struct{}{}:
+			default:
+			}
+			for held := time.Now(); q.clock.ahead.Load() == 0 && time.Since(held) < 30*time.Second; {
+				time.Sleep(time.Millisecond)
+			}
 		}
 		q.routes.Load().ServeHTTP(w, r)
 	}))
@@ -823,12 +924,13 @@ func TestCustodians_OneAloneGivesNoKeyAndIsStillACustodian(t *testing.T) {
 
 	first := alone(2)
 	c2 := q.custodians[1]
-	got := c2.audit.actKinds()
+	acts := overtaken(t, c2.audit.acts())
+	got := kindsIn(acts)
 	if got[0] != audit_event.KindFailoverDecided || got[len(got)-2] != audit_event.KindKeyReleaseAuthorized || got[len(got)-1] != audit_event.KindFailoverNotCompleted {
-		t.Fatalf("audit %v", got)
+		t.Fatalf("audit %v", c2.audit.actKinds())
 	}
 	var closed notCompletedPayload
-	must(t, json.Unmarshal(c2.audit.acts()[len(got)-1].Payload, &closed))
+	must(t, json.Unmarshal(acts[len(acts)-1].Payload, &closed))
 	if closed.DecisionID != first.Decision.DecisionID || closed.Index != 2 || closed.PolicySerial != q.pol.Serial || closed.ClosedAt.Sub(closed.DecidedAt) < q.life() ||
 		!strings.Contains(closed.Reason, "no confirmed restore within 15m0s") {
 		t.Fatalf("the record that closes the decision: %+v", closed)
@@ -1107,6 +1209,48 @@ func TestCustodians_TheOperatorsStopAtTwoOfThreeStopsTheRelease(t *testing.T) {
 	}
 }
 
+// A custodian that refused the generation, and that the end of its
+// decision overtakes between its look at the decision and its word to the
+// standby, comes again — it sees the standby forget the key at the
+// decision's end — and the coordinator refuses it under a decision that has
+// run out: it releases nothing and refuses nothing, and the standby is
+// told nothing. What the custodian did while its decision was open is what
+// it does when nothing overtakes it. The standby holds the custodian's
+// look until the drill has passed the decision's life, so that the end
+// falls there every time; on GitHub's runner it fell there by itself.
+func TestCustodians_AComeAgainTheDecisionsEndOvertakesIsRefusedAsRunOut(t *testing.T) {
+	q := newQuorum(t, 1.5, -2)
+	chain := q.compromised()
+	q.spoiledCopy(2, 1)
+	reports, errs := q.runThen(func() {
+		q.until("the restore by the two whose shares check", func() bool {
+			return q.did(1, audit_event.KindCrossCloudRestoreCompleted) && q.did(3, audit_event.KindCrossCloudRestoreCompleted) && q.counts(chain[1].KeyID, 2)
+		})
+		q.holdView.Store(true)
+		<-q.viewHeld
+		q.pass(q.life())
+	}, 1, 2, 3)
+	if errs[1] != nil || reports[1].Status != StatusNotCompleted || len(reports[1].Custody.Released) != 0 {
+		t.Fatalf("the custodian with the spoiled share: %+v, %v", reports[1], errs[1])
+	}
+	acts := q.custodians[1].audit.acts()
+	kinds := kindsIn(acts)
+	n := len(kinds)
+	if n < 4 || fmt.Sprint(kinds[n-4:]) != fmt.Sprint([]audit_event.Kind{audit_event.KindCrossCloudHandshakeInitiated,
+		audit_event.KindCrossCloudAttestationVerified, audit_event.KindKeyReleaseDenied, audit_event.KindFailoverNotCompleted}) || !ranOut(t, acts[n-2]) {
+		t.Fatalf("its audit log %v: a come-again refused under a decision that has run out, and the close; its log, to its end:\n%s", kinds, logEnd(q.custodians[1].log.String()))
+	}
+	if got := kindsIn(overtaken(t, acts)); fmt.Sprint(got) != fmt.Sprint([]audit_event.Kind{audit_event.KindFailoverDecided, audit_event.KindCrossCloudHandshakeInitiated,
+		audit_event.KindCrossCloudAttestationVerified, audit_event.KindCustodyFault, audit_event.KindKeyReleaseDenied, audit_event.KindFailoverNotCompleted}) {
+		t.Fatalf("what it did while its decision was open: %v", got)
+	}
+	refused, err := kms.RecordedRefusals(q.custodians[1].audit.Events())
+	must(t, err)
+	if len(refused) != 1 || string(refused[0].KeyID) != chain[1].KeyID {
+		t.Fatalf("custodian two's refusals on its record: %+v; the come-again refused nothing", refused)
+	}
+}
+
 // A custodian whose copy of the outbox holds another shares file than the
 // one the sentinel's record names — its own envelope put out by another's,
 // which whoever carries the copy can do — finds nothing against the
@@ -1178,10 +1322,11 @@ func TestCustodians_AShareThatDoesNotCheckIsReportedAndTheOthersGiveTheKey(t *te
 	if errs[1] != nil || reports[1].Status != StatusNotCompleted || !strings.Contains(reports[1].Error, "does not vouch for key "+chain[1].KeyID) || len(reports[1].Custody.Released) != 0 {
 		t.Fatalf("the custodian with the spoiled share: %+v, %v", reports[1], errs[1])
 	}
-	kinds := q.custodians[1].audit.actKinds()
+	kinds := kindsIn(overtaken(t, q.custodians[1].audit.acts()))
 	if fmt.Sprint(kinds) != fmt.Sprint([]audit_event.Kind{audit_event.KindFailoverDecided, audit_event.KindCrossCloudHandshakeInitiated,
 		audit_event.KindCrossCloudAttestationVerified, audit_event.KindCustodyFault, audit_event.KindKeyReleaseDenied, audit_event.KindFailoverNotCompleted}) {
-		t.Fatalf("its audit log %v: one handshake, the fault, the refusal — it does not come again for the same key — and the decision closed", kinds)
+		t.Fatalf("its audit log %v: one handshake, the fault, the refusal — it does not come again for the same key while its decision is open — and the decision closed; its log, to its end:\n%s",
+			q.custodians[1].audit.actKinds(), logEnd(q.custodians[1].log.String()))
 	}
 	var fault custodyFaultPayload
 	for _, e := range q.custodians[1].audit.Events() {
