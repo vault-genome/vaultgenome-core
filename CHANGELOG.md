@@ -2874,6 +2874,16 @@ given release can still open.
   the proof clock lost the day's proof on AMD SEV-SNP before any VM existed
   (vault-genome/proof-clock run 42046284880).
 
+- **The tests of a replacement give it the time the protocol takes**
+  (`cmd/sagvd`). Three tests hold that nobody is held lost but the
+  machine that is, on the premise the protocol takes `lost_seconds` on:
+  much longer than a replacement takes to stand for every member of the
+  new set. Under the race detector on GitHub's runner a replacement stood
+  for its members 36.2 s apart, past the tests' 20 s, and one of them
+  failed; under the race detector they give 90 s now, and the wait for a
+  replacement to stand is `lost_seconds` and two minutes. No assertion
+  changed.
+
 ### Fixed
 
 - **An accusation gives up the key of one envelope, and the keys of a

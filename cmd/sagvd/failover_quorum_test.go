@@ -192,6 +192,26 @@ func (s *statusOf) WriteHeader(status int) {
 
 func (s *statusOf) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 
+// replacementLostSeconds is how long a custodian goes unanswered before
+// the others hold it lost, in the tests of a replacement. The protocol
+// takes it to be much longer than a replacement takes to stand for every
+// member of the new set (ADR 0042, "What a silence is"): while it stands
+// for some and not yet for others, those still behind refuse the machine
+// that came in, and it counts that as their silence — and these tests hold
+// that nobody is held lost but the machine that is. Under the race
+// detector a replacement stands slower: on GitHub's runner the second
+// replacement of TestFailoverCmd_TheHostsReplaceASecondLostCustodian
+// stood for its three members 36.2 s apart (run 46267906806,
+// 2026-11-29), past the 20 s these tests gave it, and the machine that came
+// in held the last of them lost until the replacement stood for it too.
+// Under the race detector it is 90 s, two and a half times that.
+func replacementLostSeconds() int64 {
+	if raceDetector {
+		return 90
+	}
+	return 20
+}
+
 // heardOf is what a host's audit log holds of its hearing of the others,
 // once the host is stopped: each holding of a custodian lost and each end
 // of one, by kind, the custodian and the ground.
@@ -303,6 +323,9 @@ func heldAt(t *testing.T, addrs []string, rec sentinel.SealRecord, msg string) {
 func replacedAt(t *testing.T, addrs []string, r statement.Redealing, before map[uint64]string) map[uint64]string {
 	t.Helper()
 	var anew map[uint64]string
+	// The loss is held first — a custodian is held lost after the policy's
+	// time (replacementLostSeconds) —, then the re-dealing stands for every
+	// member: the wait is the one, and two minutes more.
 	require.Eventually(t, func() bool {
 		anew = map[uint64]string{}
 		for _, addr := range addrs {
@@ -319,7 +342,7 @@ func replacedAt(t *testing.T, addrs []string, r statement.Redealing, before map[
 			}
 		}
 		return true
-	}, 120*time.Second, 100*time.Millisecond, "the re-dealing %.12s never stood for the machines at %v, with every generation in force in a sharing it made", r.ID(), addrs)
+	}, time.Duration(replacementLostSeconds())*time.Second+120*time.Second, 100*time.Millisecond, "the re-dealing %.12s never stood for the machines at %v, with every generation in force in a sharing it made", r.ID(), addrs)
 	return anew
 }
 
@@ -490,10 +513,8 @@ func TestFailoverCmd_TheHostsReplaceALostCustodianByThemselves(t *testing.T) {
 		c.Reserve = []failover.Custodian{spare}
 		// A custodian is held lost after much longer than a replacement takes
 		// to stand for every member of the new set, as the protocol takes it to
-		// be: while it stands for some and not yet for others, those still
-		// behind refuse the machine that came in, and it counts that as their
-		// silence.
-		c.LostSeconds = 20
+		// be (replacementLostSeconds).
+		c.LostSeconds = replacementLostSeconds()
 	})
 	pol := fs[0].readPolicy(t, policy)
 	outbox := fs[0].outbox
@@ -611,7 +632,7 @@ func TestFailoverCmd_TheHostsReplaceACustodianTheOperatorRemoves(t *testing.T) {
 		}
 		spare.Endpoint = "http://" + addrs[3]
 		c.Reserve = []failover.Custodian{spare}
-		c.LostSeconds = 20
+		c.LostSeconds = replacementLostSeconds()
 	})
 	pol := fs[0].readPolicy(t, policy)
 	outbox := fs[0].outbox
@@ -824,10 +845,8 @@ func TestFailoverCmd_TheHostsReplaceASecondLostCustodian(t *testing.T) {
 		c.Reserve = spares
 		// A custodian is held lost after much longer than a replacement takes
 		// to stand for every member of the new set, as the protocol takes it to
-		// be: while it stands for some and not yet for others, those still
-		// behind refuse the machine that came in, and it counts that as their
-		// silence.
-		c.LostSeconds = 20
+		// be (replacementLostSeconds).
+		c.LostSeconds = replacementLostSeconds()
 	})
 	pol := fs[0].readPolicy(t, policy)
 	outbox := fs[0].outbox
