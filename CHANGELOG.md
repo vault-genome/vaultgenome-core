@@ -2810,6 +2810,21 @@ sentinel of this build does not start in it: stop it, install this build,
 
 ### Changed
 
+- **The gate holds the deploy buttons' templates to their guests**
+  (`make deploy-templates`, step 14b of `vault-gate.yml`).
+  `deploy/azure/azuredeploy.json` and `deploy/aws/template.json` embed
+  `guest.sh`, and each `make-template.sh --check` says when one is stale;
+  only the kits ran it, and from 2026-11-05 until these release notes both
+  buttons ran the guest of before that day's change (under Fixed). A pull
+  request that changes a guest without its template now fails the gate,
+  which names the template and the command that writes it. The AWS
+  template is GNU gzip's stream of its guest, the gzip of the gate's
+  runner: `deploy/aws/make-template.sh` refuses another — Apple's writes
+  another stream for the same bytes, which the check would call stale.
+  `docs/operator/01_preflight.md` lists `make vault-gate`'s targets as the
+  Makefile has them, and with `05_release_procedure.md` counts the gate's
+  steps by the CI policy's §1.
+
 - **A destination's account of its restores names no path of its host**
   (`internal/bootstrap/restorer`; `GET /v1/genome/restores`, and the
   record beside a receipt there is none of). It named the bundle's path

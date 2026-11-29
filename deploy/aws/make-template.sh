@@ -8,13 +8,20 @@
 # cloud-init uncompresses gzip). The template is committed; this script
 # keeps it equal to guest.sh: `make-template.sh` rewrites it,
 # `make-template.sh --check` fails when the committed one is stale (the
-# kit runs the check).
+# gate runs the check, `make deploy-templates`, and so does the kit). It
+# needs GNU gzip (below).
 #
 # Usage: make-template.sh [--check] [OUT]      (default OUT: template.json beside this script)
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 CHECK=0; [ "${1:-}" = "--check" ] && { CHECK=1; shift; }
 OUT="${1:-$HERE/template.json}"
+# The user data is gzip's stream of the guest, and gzips differ in it:
+# Apple's writes another stream than GNU gzip for the same bytes (11041
+# bytes against 11000 for the guest of 2026-11-05). The template is GNU
+# gzip's, the gzip of the gate's runner, so that the gate's --check and a
+# workstation write the same file; another gzip is refused, not used.
+gzip --version 2>/dev/null | head -1 | grep -q '^gzip [0-9]' || { echo "make-template.sh needs GNU gzip, which the gate writes the template with (Apple's writes another stream for the same bytes): brew install gzip, and put it first on PATH" >&2; exit 1; }
 GZ_BYTES="$(gzip -9nc < "$HERE/guest.sh" | wc -c | tr -d ' ')"
 [ "$GZ_BYTES" -le 16384 ] || { echo "guest.sh is too large for user data (${GZ_BYTES} bytes gzipped; the limit is 16 KB)" >&2; exit 1; }
 USER_DATA="$(gzip -9nc < "$HERE/guest.sh" | base64 | tr -d '\n')"

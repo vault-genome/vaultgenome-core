@@ -28,8 +28,10 @@ attestation), invariant #11 "supply chain attested".
 Before any release step runs, the following must already be true:
 
 1. The vault-gate workflow is green on the exact commit you intend to tag.
-   CI runs all 18 checks on every push to `main`; `make vault-gate` runs 14 of
-   them locally (see §2).
+   CI runs the whole gate on every push to `main`
+   (`docs/doctrine/ci-security-policy.md` §1); `make vault-gate` runs all of
+   it locally but the integration tests, osv-scanner, the SBOM and the
+   reproducible build (see §2).
 2. The release notes draft names every doctrine change, every invariant
    change, and every dependency change since the prior tag.
 3. You hold a key that can sign the tag (`git tag -s`), and its public half is
