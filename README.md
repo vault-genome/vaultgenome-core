@@ -269,8 +269,8 @@ summary is [`docs/STATUS.md`](docs/STATUS.md). In short:
 | - | - |
 | [`VERIFIABLE-CLAIMS.md`](VERIFIABLE-CLAIMS.md) | Every claim, its evidence and its reproduction command; what we do not claim |
 | [`docs/CONTINUITY-DRILL.md`](docs/CONTINUITY-DRILL.md) | The failover drills, narrated, with their numbers |
-| [`docs/adr/`](docs/adr/README.md) | Twenty-three architecture decision records, from the frozen TEE interface (0001) to the sealed key files (0023) |
-| [`docs/operator/`](docs/operator/00_overview.md) | The operator guides 00–09 — from the overview to the first deployment measured against the reference — and the real-TEE runbooks |
+| [`docs/adr/`](docs/adr/README.md) | The architecture decision records, from the frozen TEE interface (0001) on; the index gives each one's status |
+| [`docs/operator/`](docs/operator/00_overview.md) | The operator guides, from the overview (00) on — the first deployment measured against the reference and the console among them — and the real-TEE runbooks |
 | [`docs/security/`](docs/security/threat_model.md) | The threat model and the supply chain |
 | [`docs/doctrine/`](docs/doctrine/terminology.md) | The canonical vocabulary (enforced by CI) and the CI security policy |
 | [`docs/testing/`](docs/testing/cross-hardware-determinism.md) | Cross-hardware determinism and mutation testing |
@@ -283,11 +283,11 @@ summary is [`docs/STATUS.md`](docs/STATUS.md). In short:
 ## Development
 
 ```bash
-make build              # sagvd, acp-compute, acp-bootstrap, acpctl, acp-demo
+make build              # every binary the Makefile names, into ./bin
 make test               # unit tests
 make test-race          # with the race detector
 make test-doctrine      # the eleven doctrinal invariants
-make vault-gate         # 14 of the 18 CI checks, locally
+make vault-gate         # the CI gate's steps that run locally (ci-security-policy.md §1)
 make test-integration && make sbom && make verify-reproducible   # three more; osv-scanner runs only in CI
 ```
 
