@@ -11,7 +11,7 @@ a laptop with `aws` signed in, the same template with the record brought
 back to you:
 
 ```bash
-deploy/aws/deploy.sh                                      # the latest release; --tag v0.14.0 for one
+deploy/aws/deploy.sh                                      # the latest release; --tag v0.15.0 for one
 deploy/aws/deploy.sh --region eu-west-1 --type c6a.xlarge
 deploy/aws/destroy.sh --region eu-west-1                  # the stack: the instance, its disk, the key pair, the security group
 ```
