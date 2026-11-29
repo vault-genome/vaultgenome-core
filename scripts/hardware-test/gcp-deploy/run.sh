@@ -107,6 +107,10 @@ log "second job: $(cat "$EVIDENCE/after-reboot/submit.txt" | tail -1); the chain
 for f in "$EVIDENCE/deploy.out" "$EVIDENCE/refused-host.out"; do
   if [ -f "$f" ]; then LC_ALL=C sed -i.tmp -e "s|$ROOT/||g" "$f"; rm -f "$f.tmp"; fi
 done
+# The record names no account of whoever ran the kit (redact-record.py;
+# scripts/check-records.sh holds the tree to that): the guest agent names on
+# the serial console the user gcloud makes for the kit's ssh. Before the sums.
+( cd "$EVIDENCE" && find . -type f -print0 | xargs -0 python3 "$HERE/../redact-record.py" ) 2>/dev/null
 ( cd "$EVIDENCE" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256 > "$WORK/sha256sums.txt" ) && mv "$WORK/sha256sums.txt" "$EVIDENCE/sha256sums.txt"
 FINAL="$HERE/evidence/$STAMP"; mkdir -p "$HERE/evidence"
 mv "$EVIDENCE" "$FINAL"; EVIDENCE="$FINAL"; PUBLISHED=1
