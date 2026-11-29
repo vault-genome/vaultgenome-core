@@ -158,21 +158,16 @@ fi
 
 say "== 5. waiting for the guest's record (up to 30 minutes)"
 IP="${IP:-$(az vm list-ip-addresses -g "$RG" -n "$NAME" --query '[0].virtualMachine.network.publicIpAddresses[0].ipAddress' -o tsv 2>/dev/null || true)}"
-# The serial log comes back from az as a Python bytes literal (b'...');
-# decoded here into the text the guest wrote.
+# The serial log is the blob boot diagnostics keeps: fetched as bytes by
+# the address az gives, and decoded with what does not decode replaced.
+# az's get-boot-log decodes the log whole and stops on a character the
+# console split between two writers — on 0.15.0's first run on Azure a
+# byte 0xe2 at 166271, and no record was read for thirty minutes.
 bootlog() {
-  az vm boot-diagnostics get-boot-log -g "$RG" -n "$NAME" -o json 2>/dev/null | python3 -c '
-import ast, json, sys
-try:
-    s = json.load(sys.stdin)
-except Exception:
-    s = ""
-if isinstance(s, str) and s[:2] in ("b\x27", "b\""):
-    try:
-        s = ast.literal_eval(s).decode("utf-8", "replace")
-    except Exception:
-        pass
-sys.stdout.write(s if isinstance(s, str) else "")' 2>/dev/null || true
+  local uri
+  uri="$(az vm boot-diagnostics get-boot-log-uris -g "$RG" -n "$NAME" --query serialConsoleLogBlobUri -o tsv 2>/dev/null || true)"
+  case "$uri" in https://*) ;; *) return 0 ;; esac
+  curl -fsS --max-time 60 "$uri" 2>/dev/null | python3 -c 'import sys; sys.stdout.write(sys.stdin.buffer.read().decode("utf-8", "replace"))' 2>/dev/null || true
 }
 SERIAL="$WORK/serial.txt"; RESULT=""
 for _ in $(seq 1 120); do
