@@ -123,18 +123,19 @@ once after provisioning ([ADR 0023](docs/adr/0023-the-daemons-key-files-sealed-t
 A release carries the five binaries for Linux x86-64 — `sagvd`,
 `acp-compute`, `acpctl`, `acp-bootstrap`, `acp-keygen` — and their `-fips`
 variants on the certified Go Cryptographic Module v1.0.0 (ADR 0030); the
-two tools a person runs on their own machine, `acpctl` and `acp-keygen`,
-for the other platforms as well; the worker package; and a signed list of
-every artifact's SHA-256, `checksums-<tag>.txt`.
+tools a person runs on their own machine — `acpctl`, `acp-keygen` and,
+from 0.15.0, the console `vgconsole` — for the other platforms as well;
+the worker package; and a signed list of every artifact's SHA-256,
+`checksums-<tag>.txt`.
 
 | Your machine | Files |
 | - | - |
-| Linux x86-64 — a server; the daemons too | `acpctl`, `acp-keygen`, `sagvd`, `acp-compute`, `acp-bootstrap`; `<name>-fips` on the certified module |
-| Linux arm64 | `acpctl-linux-arm64`, `acp-keygen-linux-arm64` |
-| macOS, Apple silicon | `acpctl-darwin-arm64`, `acp-keygen-darwin-arm64` |
-| macOS, Intel | `acpctl-darwin-amd64`, `acp-keygen-darwin-amd64` |
-| Windows x64 | `acpctl-windows-amd64.exe`, `acp-keygen-windows-amd64.exe` |
-| Windows Arm | `acpctl-windows-arm64.exe`, `acp-keygen-windows-arm64.exe` |
+| Linux x86-64 — a server; the daemons too | `acpctl`, `acp-keygen`, `vgconsole-linux-amd64`, `sagvd`, `acp-compute`, `acp-bootstrap`; `<name>-fips` on the certified module |
+| Linux arm64 | `acpctl-linux-arm64`, `acp-keygen-linux-arm64`, `vgconsole-linux-arm64` |
+| macOS, Apple silicon | `acpctl-darwin-arm64`, `acp-keygen-darwin-arm64`, `vgconsole-darwin-arm64` |
+| macOS, Intel | `acpctl-darwin-amd64`, `acp-keygen-darwin-amd64`, `vgconsole-darwin-amd64` |
+| Windows x64 | `acpctl-windows-amd64.exe`, `acp-keygen-windows-amd64.exe`, `vgconsole-windows-amd64.exe` |
+| Windows Arm | `acpctl-windows-arm64.exe`, `acp-keygen-windows-arm64.exe`, `vgconsole-windows-arm64.exe` |
 
 The daemons are Linux x86-64 only: they attest with hardware the other
 platforms do not have

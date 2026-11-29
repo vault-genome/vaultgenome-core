@@ -18,10 +18,12 @@ infrastructure or signing keys are trusted parties.
 ## What ships with every release
 
 For each binary — the five for Linux x86-64 (`sagvd`, `acp-compute`,
-`acpctl`, `acp-bootstrap`, `acp-keygen`), their `-fips` variants, and
-`acpctl` and `acp-keygen` for `linux-arm64`, `darwin-amd64`,
-`darwin-arm64`, `windows-amd64` and `windows-arm64` (`<tool>-<os>-<arch>`,
-`.exe` on Windows):
+`acpctl`, `acp-bootstrap`, `acp-keygen`), their `-fips` variants, and the
+tools for the other platforms the Makefile names (`make -s
+cross-binaries`: `acpctl` and `acp-keygen` for `linux-arm64`,
+`darwin-amd64`, `darwin-arm64`, `windows-amd64` and `windows-arm64`, and
+from 0.15.0 `vgconsole` for those and `linux-amd64`;
+`<tool>-<os>-<arch>`, `.exe` on Windows):
 
 | Asset                         | Format       | Source           | Verification path |
 |-------------------------------|--------------|------------------|--------------------|
@@ -67,8 +69,10 @@ built twice from the hash-pinned tools of `python/requirements-build.lock`
 and compared, the sdist repacked like the worker package so that its bytes
 reproduce; signed, SBOMed and in the provenance like a binary) and the
 signed checksums list: 188 build assets and four images, 197 assets in all
-(97 before 0.12.0, 55 before 0.8.0). The daemons stay Linux x86-64: they
-attest with hardware the other platforms do not have.
+(97 before 0.12.0, 55 before 0.8.0). From 0.15.0 the console, `vgconsole`,
+is among those tools, for the same five platforms and Linux x86-64: 236
+build assets, 245 in all. The daemons stay Linux x86-64: they attest with
+hardware the other platforms do not have.
 
 PyPI serves those same two files: the `pypi` job publishes them, on a
 final tag, under the release workflow's own identity — trusted
