@@ -66,14 +66,17 @@ func (x *replacingRig) failOver(ms ...*replacer) ([]Report, []error) {
 }
 
 // compromise has an intruder touch the canary: the sentinel's last word
-// names the generation sealed last, and the state is the intruder's.
-func (x *replacingRig) compromise(results <-chan sentinel.Result, last sentinel.SealRecord) {
+// names the generation sealed last, and the state is the intruder's. It
+// returns when the sentinel saw the intruder: the time of its last word.
+func (x *replacingRig) compromise(results <-chan sentinel.Result, last sentinel.SealRecord) time.Time {
 	x.t.Helper()
 	must(x.t, os.WriteFile(x.canary, []byte("read by an intruder"), 0o600))
-	if res := <-results; res.Outcome != sentinel.OutcomeCompromised || res.Last == nil || res.Last.Generation != last.Generation {
+	res := <-results
+	if res.Outcome != sentinel.OutcomeCompromised || res.Last == nil || res.Last.Generation != last.Generation || res.Compromise == nil {
 		x.t.Fatalf("sentinel %+v", res)
 	}
 	writeModel(x.t, x.state, "weights planted by the intruder", 9, 9)
+	return res.Compromise.DetectedAt
 }
 
 // restoredBy holds each report to a restore of rec by the machines named,

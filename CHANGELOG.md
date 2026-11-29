@@ -2939,6 +2939,29 @@ sentinel of this build does not start in it: stop it, install this build,
   replacement to stand is `lost_seconds` and two minutes. No assertion
   changed.
 
+- **A custodian's tests hold what it did while its decision was open**
+  (`internal/vault/failover`). A drill passes a decision's life at once,
+  and a custodian may then be between its look at the decision and its
+  word to the standby: it sees the standby forget the key at the
+  decision's end and comes again, and the coordinator refuses it under a
+  decision that has run out, releasing and refusing nothing. Two tests
+  held the custodian's log to its exact end and could fail on such a
+  come-again; one did on GitHub's runner. They hold what it did while its
+  decision was open now — a come-again just before the close, refused as
+  run out, is taken out of the log they read, and one anywhere else still
+  fails them —, and a new test makes the come-again happen every time and
+  holds the coordinator's refusal of it.
+
+- **The drill of a step back gives its quarantine room under the race
+  detector** (`internal/vault/failover`). It held generation 3 within a
+  quarantine of a second: dealt to the set, and the intruder seen, within
+  it. Under the race detector on GitHub's runner that took longer;
+  generation 3 fell before the cutoff and was restored. Under the race
+  detector the quarantine is five seconds now, generation 2 is sealed a
+  segment of the quarantine after the generation before it, and the drill
+  holds its premise — generation 2 by the cutoff, generation 3 after it —
+  and names the times when it does not hold.
+
 ### Fixed
 
 - **The Azure and AWS buttons' templates carry the guests' backoff**
