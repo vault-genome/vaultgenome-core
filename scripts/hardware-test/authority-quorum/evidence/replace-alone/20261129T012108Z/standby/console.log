@@ -1,0 +1,29 @@
+== 01:24:41 inputs (mode: replace-alone)
+== 01:24:52 python runtime (CPU) and base model: the gate and the answer run the model here
+
+Running kernel seems to be up-to-date.
+
+Restarting services...
+ systemctl restart polkit.service
+
+Service restarts being deferred:
+ /etc/needrestart/restart.d/dbus.service
+ systemctl restart networkd-dispatcher.service
+
+No containers need to be restarted.
+
+No user sessions are running outdated binaries.
+
+No VM guests are running outdated hypervisor (qemu) binaries on this host.
+Fetching 10 files:   0%|          | 0/10 [00:00<?, ?it/s]Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+Fetching 10 files:  10%|█         | 1/10 [00:00<00:00,  9.67it/s]Fetching 10 files:  50%|█████     | 5/10 [00:00<00:00, 19.91it/s]Fetching 10 files: 100%|██████████| 10/10 [00:10<00:00,  1.20s/it]Fetching 10 files: 100%|██████████| 10/10 [00:10<00:00,  1.00s/it]
+== 01:26:23 configfs-tsm (the chip's reports)
+== 01:26:23 this chip, held to the verifier of the release before anything is asked of it
+== 01:26:25 wait for the operator: its key, and this destination's TLS material and token
+== 01:26:31 acp-bootstrap on this chip: the destination, under the operator's policy in place of one authority's key
+== 01:26:32 wait for the operator's policy, and start the destination under it
+== 01:28:23 replicate: the primary's whole outbox comes into this machine's bundle directory
+== 01:28:23 FROM HERE THIS SCRIPT STARTS NOTHING ON THIS MACHINE: it looks
+== 01:28:23 wait for a restore — or to be told that the run is over
+== 01:51:57 what this machine holds, and what it says of the keys it takes in shares
+== 01:51:57 nothing was restored: what is left under the restore directory

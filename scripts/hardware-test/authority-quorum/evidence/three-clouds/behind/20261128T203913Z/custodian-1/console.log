@@ -1,0 +1,13 @@
+== 20:42:53 inputs (mode: behind, custodian 1, chip family: gcp-sev-snp-vtpm)
+== 20:42:54 this machine's own keys (keygen): nothing of them leaves it but public halves
+== 20:42:54 the chip's reports (gcp-sev-snp-vtpm), and the AMD chain of this chip's product
+== 20:43:10 this chip, held to the verifier of the release before anything is asked of it
+== 20:43:12 sagvd on this chip: its identity; its escrow key of the policy made here and sealed to it
+== 20:43:22 wait for the operator's key and stop list, the way to the standby, and the standby itself
+== 20:46:53 the custodian's configuration: a key for each share, an answer for the sentinel, the standby pinned, the operator's stop
+== 20:47:01 hand the operator what the policy names this custodian by: its identity, and where it answers the sentinel
+== 20:47:01 wait for the operator's policy, and for the anchors of every family of chip it names
+== 20:48:24 this custodian's copy of the outbox: records and shares, and no bundle
+== 20:48:24 sagvd failover: a custodian between failovers, at one, and — where the standby goes on — after it
+== 20:48:24 wait until this custodian answers for its word
+== 20:48:36 the custodian works until the failover is over — or until it is lost

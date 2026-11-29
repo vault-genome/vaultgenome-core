@@ -1,0 +1,3 @@
+instance=vg-aq-standby-20261129t023549z
+zone=us-central1-c
+machine=n2d-standard-8

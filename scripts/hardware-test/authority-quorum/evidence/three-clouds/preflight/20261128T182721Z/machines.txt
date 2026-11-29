@@ -1,0 +1,6 @@
+custodian-1=vg-aq-custodian-1-20261128t182721z cloud=gcp zone=europe-west4-a machine=n2d-standard-2 ip=10.164.0.21
+custodian-2=vg-aq-custodian-2-20261128t182721z cloud=aws region=us-east-2 machine=m6a.large ip=3.14.80.251
+custodian-3=vg-aq-custodian-3-20261128t182721z cloud=azure location=westeurope zone=1 machine=Standard_DC4as_v5 ip=20.50.192.63 resource-group=vg-aq-20261128t182721z
+postman=vg-aq-postman-20261128t182721z zone=europe-west3-a machine=e2-small ip=34.89.193.48
+aws: instance i-02b8c8fb71ef1ba1d and security group sg-0d6df567b59aafa90 (deleted with the run); azure: resource group vg-aq-20261128t182721z (deleted with the run)
+bucket=gs://rats-probe-vg-aq-20261128t182721z location=europe-west4 (deleted with the run)

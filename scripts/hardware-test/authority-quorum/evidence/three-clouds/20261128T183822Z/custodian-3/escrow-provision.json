@@ -1,0 +1,10 @@
+{
+  "escrow_key": "2f2f4bf2dbc09938",
+  "suite": "hpke-x25519-v2",
+  "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VuAyEAly2KUXyNfghbxtJFATJL4TPja+7qMBT7KARSP39gXhk=\n-----END PUBLIC KEY-----\n",
+  "tee": "azure-sev-snp",
+  "measurement_hex": "6587d41e46995d71808f7d92d859e0ed093bea3c55a342c866a20cd1a213ae4e20241bdbc44d5255222da65cce1c7f48",
+  "source": "generated",
+  "sealed_path": "/root/escrow.sealed",
+  "public_path": "/root/escrow.pem"
+}

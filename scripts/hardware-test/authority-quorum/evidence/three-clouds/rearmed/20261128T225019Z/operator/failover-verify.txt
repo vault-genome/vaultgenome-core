@@ -1,0 +1,13 @@
+valid failover policy, serial 1, issued 2026-11-28T22:59:00Z, until 2026-12-28T22:59:00Z: stands
+  primary sentinel: sentinel-58f1ceba1bf053f4
+  sentinel arming:  a2db791b7e2db6a53508085901f710aea26b5d2f37fae057629bc28efb898e35 (a heartbeat or a compromise report counts only on it)
+  primary TEE:      gcp-sev-snp, measurements 220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a (every record must carry its report)
+  standby:          gcp-sev-snp https://34.9.249.26:8443, measurements 220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a
+  standby sentinel: not named
+  custody:          any 2 of 3 custodians release a genome key; a reserve of 0; each keeps its shares of the 2 newest generations; a decision is open for 15m0s; a custodian not heard for 2m0s is held lost (ADR 0042)
+    custodian 1:    custodian-1 (ed25519), escrow key fdafd04f7d60295c (hpke-x25519-v2), gcp-sev-snp-vtpm, measurements f67900851e25a378f04b4d4b5f1ea4410c11deb74e97ddcc7e3363a33f6e1dbb7880d304005387bc98e9cbdceec4ea28, place gcp:europe-west4, https://34.141.166.61:8444
+    custodian 2:    custodian-2 (ed25519), escrow key 467b24c0de80ae8b (hpke-x25519-v2), aws-sev-snp, measurements 7a89cceaaba0bbdddc4f775acca3ef15d1f9bf8abccdc6115cfad7fb8eae113df3ee0bb50efa34db9c53ae065b1dc766, place aws:us-east-2, https://3.144.176.184:8444
+    custodian 3:    custodian-3 (ed25519), escrow key fe63a72f2f515107 (hpke-x25519-v2), azure-sev-snp, measurements 6587d41e46995d71808f7d92d859e0ed093bea3c55a342c866a20cd1a213ae4e20241bdbc44d5255222da65cce1c7f48, place azure:westeurope, https://172.211.241.66:8444
+  triggers:         no heartbeat for 30s, stopped and not back within 180s
+  required gate:    EXACT; quarantine 0s; max RPO 0s (0: no bound)
+  reason:           authority-quorum drill: the primary and one custodian are lost at once; two custodians each decide and each release a share, and the standby assembles the key

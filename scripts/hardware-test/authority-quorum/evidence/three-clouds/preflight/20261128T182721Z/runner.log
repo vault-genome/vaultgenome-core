@@ -1,0 +1,71 @@
+18:27:22 == 0. build (linux/amd64, and this machine's acpctl and keygen for the operator) from 6717f57012e8 and pack workers/genome — mode: preflight
+18:27:25 == 1. the operator: its key, a stop list that stops nothing, the deployment's transport material; gs://rats-probe-vg-aq-20261128t182721z (private; deleted with the run)
+18:28:07 == 3. the machines, in three clouds. First the two custodians that stand outside Compute Engine — R2 on EC2, R3 on Azure — and the postman, which starts them
+18:28:26    vg-aq-custodian-2-20261128t182721z: m6a.large with AmdSevSnp enabled in us-east-2 (i-02b8c8fb71ef1ba1d), at 3.14.80.251
+18:29:39    vg-aq-custodian-3-20261128t182721z: Standard_DC4as_v5, a Confidential VM, in westeurope zone 1 (resource group vg-aq-20261128t182721z), at 20.50.192.63
+18:29:51    vg-aq-postman-20261128t182721z in europe-west3-a (e2-small, no chip: it holds no key)
+18:29:56    ssh to vg-aq-custodian-2-20261128t182721z and vg-aq-custodian-3-20261128t182721z: from the postman at 34.89.193.48, and from nowhere else
+18:29:56    and custodian 1 on Compute Engine (SEV-SNP), where the primary will be, on the family with a vTPM
+18:30:08    vg-aq-custodian-1-20261128t182721z in europe-west4-a (round 1)
+18:30:41    each custodian holds its chip to the verifier of the release (up to 15 min)
+18:31:50    custodian 1: admitted: the verifier of the release took this chip's report, as gcp-sev-snp — application/vnd.veraison.tsm-report+json, measurement f67900851e25a378f04b4d4b5f1ea4410c11deb74e97ddcc7e3363a33f6e1dbb7880d304005387bc98e9cbdceec4ea28, handshake 509 ms
+18:31:55    custodian 2: admitted: the verifier of the release took this chip's report, as aws-sev-snp — application/vnd.vault-genome.aws-sev-snp-evidence, measurement 7a89cceaaba0bbdddc4f775acca3ef15d1f9bf8abccdc6115cfad7fb8eae113df3ee0bb50efa34db9c53ae065b1dc766, handshake 37 ms
+18:31:59    custodian 3: admitted: the verifier of the release took this chip's report, as azure-sev-snp — application/vnd.vault-genome.azure-sev-snp-evidence, measurement 6587d41e46995d71808f7d92d859e0ed093bea3c55a342c866a20cd1a213ae4e20241bdbc44d5255222da65cce1c7f48, handshake 563 ms
+18:32:01 == 4. the preflight: each of the three custodians makes its keys on its own chip, and its part is over (up to 20 min)
+18:32:03 == 5. the record
+   postman      custodian 2: aws, aws-sev-snp
+   postman      custodian 3: azure, azure-sev-snp
+   postman      custodian 2: reached over ssh after 0 s, under the host key it was created with
+   postman      custodian 2: custodian.sh started there (aws, aws-sev-snp), its store a directory of its own
+   postman      custodian 3: reached over ssh after 0 s, under the host key it was created with
+   postman      custodian 3: custodian.sh started there (azure, azure-sev-snp), its store a directory of its own
+   postman      custodian 2: 16 objects in 16 versions to it; 3 files in 3 versions from it
+   postman      custodian 3: 16 objects in 16 versions to it; 3 files in 3 versions from it
+   postman      rounds=44; steps that did not go through and were taken again the next round: 0
+   custodian 1  chip: family=gcp-sev-snp-vtpm product=milan chain=amd-milan-cert_chain.pem
+   custodian 1  seal-keys exit=0 sealed=keys.authority_signing.seed_path,keys.session_sealing.material_path,keys.audit_signing.seed_path,vault.tls.server_key,http_api.bearer_token_file
+   custodian 1  escrow-provision exit=0 escrow_key=a621b9504091edb5 sealed to gcp-sev-snp-vtpm
+   custodian 2  chip: family=aws-sev-snp product=milan chain=amd-milan-vlek-cert_chain.pem
+   custodian 2  seal-keys exit=0 sealed=keys.authority_signing.seed_path,keys.session_sealing.material_path,keys.audit_signing.seed_path,vault.tls.server_key,http_api.bearer_token_file
+   custodian 2  escrow-provision exit=0 escrow_key=d6aa2ab53050f5a0 sealed to aws-sev-snp
+   custodian 3  chip: family=azure-sev-snp product=genoa chain=amd-genoa-cert_chain.pem
+   custodian 3  seal-keys exit=0 sealed=keys.authority_signing.seed_path,keys.session_sealing.material_path,keys.audit_signing.seed_path,vault.tls.server_key,http_api.bearer_token_file
+   custodian 3  escrow-provision exit=0 escrow_key=258e6cd94d101847 sealed to azure-sev-snp
+18:32:41 == the preflight of three clouds: the three custodians, each as far as its own keys on its own chip
+18:32:41    ok    the record is of the layout of three clouds
+18:32:41    ok    no file of the record names a cloud account
+18:32:41    ok    no file of the record names an account of whoever runs the kit
+18:32:41    ok    the postman finished, and sent its record
+18:32:41    ok    the chip of custodian 1 was admitted by the verifier of the release before anything was asked of it: as gcp-sev-snp — application/vnd.veraison.tsm-report+json, measurement f67900851e25a378f04b4d4b5f1ea4410c11deb74e97ddcc7e3363a33f6e1dbb7880d30400538
+18:32:41    ok    the chip of custodian 2 was admitted by the verifier of the release before anything was asked of it: as aws-sev-snp — application/vnd.vault-genome.aws-sev-snp-evidence, measurement 7a89cceaaba0bbdddc4f775acca3ef15d1f9bf8abccdc6115cfad7fb8eae113df3ee
+18:32:41    ok    the chip of custodian 3 was admitted by the verifier of the release before anything was asked of it: as azure-sev-snp — application/vnd.vault-genome.azure-sev-snp-evidence, measurement 6587d41e46995d71808f7d92d859e0ed093bea3c55a342c866a20cd1a213ae4e
+18:32:41    ok    custodian 1 was started, and finished its part
+18:32:41    ok    custodian 1 made its escrow key of the policy on itself, sealed to its chip (gcp-sev-snp-vtpm)
+18:32:41    ok    custodian 2 was reached and started, and finished its part
+18:32:41    ok    custodian 2 stood on a store of its own, not on the store of the run
+18:32:41    ok    what the postman carried to custodian 2 is what custodian.sh reads of the store and nothing else (16 names), and it carried its record back
+18:32:41    ok    custodian 2 made its escrow key of the policy on itself, sealed to its chip (aws-sev-snp)
+18:32:41    ok    custodian 3 was reached and started, and finished its part
+18:32:41    ok    custodian 3 stood on a store of its own, not on the store of the run
+18:32:41    ok    what the postman carried to custodian 3 is what custodian.sh reads of the store and nothing else (16 names), and it carried its record back
+18:32:41    ok    custodian 3 made its escrow key of the policy on itself, sealed to its chip (azure-sev-snp)
+18:32:41    ok    custodian 1, on Compute Engine (europe-west4-a), on the store of the run: sagvd attests as gcp-sev-snp-vtpm — the chip and the boot its vTPM measured — and seals with sev-snp-derived-key+tpm2
+18:32:41    ok    the record Compute Engine holds of custodian 1: n2d-standard-2 in europe-west4-a, SEV-SNP, with its vTPM
+18:32:41    ok    custodian 1 sealed its key files to its chip: keys.authority_signing.seed_path,keys.session_sealing.material_path,keys.audit_signing.seed_path,vault.tls.server_key,http_api.bearer_token_file
+18:32:41    ok    custodian 1, asked again: the key files sealed to its chip open, and the chip says the same of itself
+18:32:41    ok    custodian 2, asked again: the key files sealed to its chip open, and the chip says the same of itself
+18:32:41    ok    custodian 3, asked again: the key files sealed to its chip open, and the chip says the same of itself
+18:32:41    ok    custodian 2, on EC2 (us-east-2c): sagvd attests as aws-sev-snp — the chip under the VLEK of CN=cc-us-east-2.amazonaws.com — and seals with the derived key of the firmware
+18:32:41    ok    custodian 3, on Azure (westeurope): sagvd attests as azure-sev-snp — the chip (genoa) and the boot its vTPM measured — and seals to the vTPM
+18:32:41    ok    the boot custodian 3 quotes is the boot without PCR 10, which Azure's image extends as files are read: the digest pinned for it holds while the machine runs
+18:32:41    ok    the programs custodian 2 runs came to it through the postman
+18:32:41    ok    custodian 2 sealed its key files to its chip: keys.authority_signing.seed_path,keys.session_sealing.material_path,keys.audit_signing.seed_path,vault.tls.server_key,http_api.bearer_token_file
+18:32:41    ok    the programs custodian 3 runs came to it through the postman
+18:32:41    ok    custodian 3 sealed its key files to its chip: keys.authority_signing.seed_path,keys.session_sealing.material_path,keys.audit_signing.seed_path,vault.tls.server_key,http_api.bearer_token_file
+18:32:41    ok    the record EC2 holds of custodian 2: m6a.large in us-east-2c, AMD SEV-SNP enabled
+18:32:41    ok    the record Azure holds of custodian 3: Standard_DC4as_v5 in westeurope, a Confidential VM with its vTPM
+18:32:41 RESULT: PASS (preflight)
+18:32:41 == evidence: scripts/hardware-test/authority-quorum/evidence/three-clouds/preflight/20261128T182721Z
+18:32:41 RESULT: PASS
+18:32:41 cleanup: deleting the machines on Compute Engine, the rules and gs://rats-probe-vg-aq-20261128t182721z; in AWS the instance and its security group; in Azure the resource group vg-aq-20261128t182721z
+instances of this run left on Compute Engine after cleanup: none; firewall rules: none; outside Compute Engine's machines (the EC2 instance and its security group, the Azure resource group, the two rules more): none at 2026-11-28T18:38:22Z

@@ -1,0 +1,1 @@
+heartbeat 119: watching, on the arming 2d5b1f8169378b4c721bf173b2a1a613120c4d072b22e9ef34cb230ee2f7755e, under this chip (gcp-sev-snp), over the primary's heartbeat 118: compromised, on the arming 274b562a563b5de26f2855fe59f31b569b111f1b6dd0191095af10a684039418

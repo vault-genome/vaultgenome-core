@@ -1,0 +1,21 @@
+{"time":"2026-11-29T01:28:21.718392856Z","level":"INFO","msg":"failover escrow key","escrow_key":"08d0c27450399670","storage":"sealed:gcp-sev-snp"}
+{"time":"2026-11-29T01:28:21.751521627Z","level":"INFO","msg":"failover armed","policy_serial":1,"sentinel":"sentinel-9d3c98e6b7192c64","primary_tee":"gcp-sev-snp 220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a","stopped_grace_seconds":60,"as":"custodian 1 of 3, any 2 of whom give a key: it holds one share of each","standby":"gcp-sev-snp https://10.128.15.213:8443","standby_sentinel":"none: the run ends with the restore","outbox":"/root/copy"}
+{"time":"2026-11-29T01:28:21.824236947Z","level":"INFO","msg":"the custodian answers for its word","address":"[::]:8444","path":"/v1/custody/word"}
+{"time":"2026-11-29T01:28:21.824432457Z","level":"INFO","msg":"this authority has kept no heartbeat of the sentinel yet","watching":"the primary","place":"/root/xcc-audit.db.last-word/sentinel-9d3c98e6b7192c64"}
+{"time":"2026-11-29T01:28:21.824478787Z","level":"INFO","msg":"failover watch","state":"waiting for the primary's first heartbeat"}
+{"time":"2026-11-29T01:28:21.843656172Z","level":"INFO","msg":"this custodian's word","policy_serial":1,"custodian":1,"seq":1,"held":0,"faults":0,"next_key":"7261530b2b728e44"}
+{"time":"2026-11-29T01:28:22.36408301Z","level":"INFO","msg":"this custodian hears a custodian","policy_serial":1,"custodian":1,"of":2}
+{"time":"2026-11-29T01:28:22.36411851Z","level":"WARN","msg":"a custodian did not answer; it is held lost when it has not answered for longer than the policy says","policy_serial":1,"custodian":1,"of":3,"lost_after":"2m0s","reason":"hearing: ask https://10.148.15.192:8444/v1/custody/question: Post \"https://10.148.15.192:8444/v1/custody/question\": dial tcp 10.148.15.192:8444: connect: connection refused"}
+{"time":"2026-11-29T01:28:43.421023197Z","level":"INFO","msg":"this custodian hears a custodian","policy_serial":1,"custodian":1,"of":3}
+{"time":"2026-11-29T01:30:14.332865891Z","level":"INFO","msg":"failover watch","state":"watching"}
+{"time":"2026-11-29T01:30:20.407674602Z","level":"INFO","msg":"this custodian holds its share","policy_serial":1,"custodian":1,"generation":0,"key_id":"genome-7b152632d771-g0-cc542009cad4"}
+{"time":"2026-11-29T01:30:20.887487915Z","level":"INFO","msg":"no key is destroyed yet","policy_serial":1,"custodian":1,"reason":"the standby holds no generation whole"}
+{"time":"2026-11-29T01:30:20.90620948Z","level":"INFO","msg":"this custodian's word","policy_serial":1,"custodian":1,"seq":2,"held":1,"faults":0,"next_key":"49c89bef660a52ba"}
+{"time":"2026-11-29T01:30:31.120359717Z","level":"INFO","msg":"this custodian destroyed a key","policy_serial":1,"custodian":1,"escrow_key":"08d0c27450399670","generations":[]}
+{"time":"2026-11-29T01:35:40.786516517Z","level":"INFO","msg":"this custodian holds its share","policy_serial":1,"custodian":1,"generation":1,"key_id":"genome-317ce04e203a-g1-e2ec89b31a5c"}
+{"time":"2026-11-29T01:35:40.803717952Z","level":"INFO","msg":"this custodian's word","policy_serial":1,"custodian":1,"seq":3,"held":2,"faults":0,"next_key":"a686565eaaa8b552"}
+{"time":"2026-11-29T01:40:48.455207056Z","level":"INFO","msg":"this custodian holds its share","policy_serial":1,"custodian":1,"generation":2,"key_id":"genome-8912be707303-g2-20fe82779fa9"}
+{"time":"2026-11-29T01:40:48.805089739Z","level":"INFO","msg":"no key is destroyed yet","policy_serial":1,"custodian":1,"reason":"the standby holds generation 1 whole: what opens it and the 1 before it is kept"}
+{"time":"2026-11-29T01:40:48.823162324Z","level":"INFO","msg":"this custodian's word","policy_serial":1,"custodian":1,"seq":4,"held":3,"faults":0,"next_key":"b88b0ed282862d91"}
+{"time":"2026-11-29T01:40:59.036260398Z","level":"INFO","msg":"this custodian destroyed a key","policy_serial":1,"custodian":1,"escrow_key":"7261530b2b728e44","generations":[0]}
+{"time":"2026-11-29T01:40:59.046853745Z","level":"INFO","msg":"this custodian's word","policy_serial":1,"custodian":1,"seq":5,"held":2,"faults":0,"next_key":"b88b0ed282862d91"}

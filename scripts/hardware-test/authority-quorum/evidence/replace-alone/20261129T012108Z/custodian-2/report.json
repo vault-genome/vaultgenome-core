@@ -1,0 +1,57 @@
+{
+  "status": "stopped",
+  "error": "stopped while this custodian's decision is open: the next start goes on with it",
+  "policy_serial": 1,
+  "policy_sha256": "008f7cc7be58e0e64f578b2341c232df1a692908d73d30cf30a73f7aa0e82a02",
+  "sentinel": "sentinel-9d3c98e6b7192c64",
+  "trigger": {
+    "kind": "heartbeat-timeout",
+    "at": "2026-11-29T01:43:54.318140782Z",
+    "observed_at": "2026-11-29T01:51:36.876127641Z",
+    "kept": true,
+    "evidence_sha256": "76ad9e2bc47eef9411e6b6325eefe3fdc227a92e724a586f8f3341846f55ab0f",
+    "primary_measurement_hex": "220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a",
+    "reported_last": {
+      "generation": 2,
+      "bundle_sha256": "efab325812803501afb24b8411bf5b06c2989b9e5acc40ec08c464bd64cfa25c",
+      "sealed_at": "2026-11-29T01:40:42.328008439Z"
+    }
+  },
+  "decision": {
+    "decision": "failover",
+    "reason": "heartbeat-timeout under failover policy serial 1: release custodian 2's share of the generation the standby assembles",
+    "decision_id": "xcc-dec-09d1e335bc6fc14aebc96aa33f01e9ac",
+    "audit_id": "xcc-evt-000000000000000e",
+    "decided_at": "2026-11-29T01:51:36.906706139Z"
+  },
+  "genome": {
+    "generation": 2,
+    "bundle": "gen-000002.genome",
+    "bundle_sha256": "efab325812803501afb24b8411bf5b06c2989b9e5acc40ec08c464bd64cfa25c",
+    "bundle_bytes": 6606741,
+    "key_id": "genome-8912be707303-g2-20fe82779fa9",
+    "payload_sha256": "sha256:8912be707303fa3b5dae689dcb14a584a2bd60387cfd0df20d2c4cda27f4a58c",
+    "tree_sha256": "",
+    "sealed_at": "2026-11-29T01:40:42.328008439Z"
+  },
+  "release": {
+    "request_id": "xcc-req-06fcd85cb805f46ddee4e25942003f73",
+    "token_id": "xcc-dec-ee6a3987666f1692dea43a58aead4555",
+    "destination_kind": "gcp-sev-snp",
+    "destination_measurement_hex": "220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a",
+    "policy_version": "quorum-policy-v1;failover=1;revocation=1",
+    "authorized_at": "2026-11-29T01:51:37.424373703Z",
+    "audit_id": "xcc-evt-0000000000000011"
+  },
+  "custody": {
+    "index": 2,
+    "threshold": 2,
+    "custodians": 3,
+    "released": [
+      "genome-8912be707303-g2-20fe82779fa9"
+    ]
+  },
+  "audit_chain_length": 17,
+  "audit_tip": "3e1b5eae2645326353ed0a8414bfbe9342a9125da7811e3e88d7b61d7b5c26a2",
+  "operator_stop_serial": 1
+}

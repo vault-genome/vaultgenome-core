@@ -1,0 +1,105 @@
+{
+  "status": "restored",
+  "policy_serial": 1,
+  "policy_sha256": "c142411dc2f4e08be9f3aec39ebb7730acefd857bb1d64ba23901fedaceb9b25",
+  "sentinel": "sentinel-33a879fa186b5f84",
+  "trigger": {
+    "kind": "heartbeat-timeout",
+    "at": "2026-11-28T23:43:35.532573514Z",
+    "observed_at": "2026-11-28T23:53:13.627444704Z",
+    "kept": true,
+    "evidence_sha256": "3d6553753c17cc809d7d8a0b2aec7e0c498987c34f15cd1b012df4339dbef553",
+    "primary_measurement_hex": "220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a",
+    "reported_last": {
+      "generation": 1,
+      "bundle_sha256": "bed26398937215c92e51f13cb2de6de1ea7c8db7f2d8e997f0afc440caaf1cc3",
+      "sealed_at": "2026-11-28T23:43:05.54134086Z"
+    }
+  },
+  "decision": {
+    "decision": "failover",
+    "reason": "heartbeat-timeout under failover policy serial 1: release custodian 3's share of the generation the standby assembles",
+    "decision_id": "xcc-dec-6886ab79e51c7055c81a4a7ee2462aac",
+    "audit_id": "xcc-evt-0000000000000005",
+    "decided_at": "2026-11-28T23:53:13.78070815Z"
+  },
+  "genome": {
+    "generation": 2,
+    "bundle": "gen-000002.genome",
+    "bundle_sha256": "f5abd5681146f128b74faddd80ce2be28577d32637f5f3d9d5d24df68da409e7",
+    "bundle_bytes": 6606741,
+    "key_id": "genome-249dd8425489-g2-1fed47aaf339",
+    "payload_sha256": "sha256:249dd8425489630a93ec1f79a1e887a334358c0962e794f52f83595a32644ceb",
+    "tree_sha256": "",
+    "sealed_at": "2026-11-28T23:48:41.541245197Z"
+  },
+  "release": {
+    "request_id": "xcc-req-e6c44b30819ce7a2cc0173bfcadc6f4e",
+    "token_id": "xcc-dec-d31a07cc4039d273f5ee906f7edcd28a",
+    "destination_kind": "gcp-sev-snp",
+    "destination_measurement_hex": "220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a",
+    "policy_version": "quorum-policy-v1;failover=1;revocation=1",
+    "authorized_at": "2026-11-28T23:55:18.514035498Z",
+    "audit_id": "xcc-evt-000000000000001d"
+  },
+  "restore": {
+    "key_received_at": "2026-11-28T23:55:44.710521318Z",
+    "restored_at": "2026-11-28T23:55:44.757924444Z",
+    "restore_seconds": 0.047097376,
+    "files": 8,
+    "bytes": 6597613,
+    "tree_sha256": "2cfdf936b92f6b1da5b2b64e930833090a60955ed79cddbd2c2b73750add4446",
+    "gate": {
+      "level": "EXACT",
+      "door": "pinned replay",
+      "fixtures": 16,
+      "max_abs_err": 0,
+      "max_rel_err": 0,
+      "atol": 0.01,
+      "rtol": 0.001,
+      "backend_seconds": 11.351892118
+    },
+    "required_gate": "EXACT",
+    "receipt_sha256": "387e2af021c02bef4b0b3ec4e1fb05734ffca7c7254e6d29d62a96beaf686298",
+    "confirmed_at": "2026-11-28T23:55:57.039407871Z",
+    "audit_id": "xcc-evt-000000000000001e"
+  },
+  "timing": {
+    "rpo_seconds": 185.99085916,
+    "detect_seconds": 578.09487119,
+    "release_seconds": 124.886590794,
+    "restore_seconds": 0.047097376,
+    "gate_seconds": 11.351892118,
+    "failover_seconds": 163.411963167,
+    "rto_seconds": 741.5068343570001
+  },
+  "custody": {
+    "index": 3,
+    "threshold": 2,
+    "custodians": 3,
+    "released": [
+      "genome-249dd8425489-g2-1fed47aaf339"
+    ],
+    "share_used": true,
+    "sharing": "99b4515c9675b3d99873ad5d026a166267b4f114cdafd2e890b5e7c625252f70",
+    "releases": [
+      {
+        "index": 2,
+        "custodian": "custodian-2",
+        "decision_id": "xcc-dec-a798ed46d7b8c179689836a1a366f056",
+        "request_id": "xcc-req-35480359ed4209fc55e7801105bf6e7a",
+        "token_id": "xcc-dec-e09f3a4dfa625467af8b3b934596e74a"
+      },
+      {
+        "index": 3,
+        "custodian": "custodian-3",
+        "decision_id": "xcc-dec-6886ab79e51c7055c81a4a7ee2462aac",
+        "request_id": "xcc-req-e6c44b30819ce7a2cc0173bfcadc6f4e",
+        "token_id": "xcc-dec-d31a07cc4039d273f5ee906f7edcd28a"
+      }
+    ]
+  },
+  "audit_chain_length": 30,
+  "audit_tip": "c91851afcc4ac262e4ae59092d303f683217103708d61205415018b834896332",
+  "operator_stop_serial": 1
+}

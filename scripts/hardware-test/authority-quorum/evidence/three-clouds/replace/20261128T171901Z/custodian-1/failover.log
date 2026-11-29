@@ -1,0 +1,19 @@
+{"time":"2026-11-28T17:29:24.832577164Z","level":"INFO","msg":"failover escrow key","escrow_key":"fa3b771d983c4c02","storage":"sealed:gcp-sev-snp-vtpm"}
+{"time":"2026-11-28T17:29:26.868439458Z","level":"INFO","msg":"failover armed","policy_serial":1,"sentinel":"sentinel-0ab1df2d2dcb9737","primary_tee":"gcp-sev-snp 220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a","stopped_grace_seconds":60,"as":"custodian 1 of 3, any 2 of whom give a key: it holds one share of each","standby":"gcp-sev-snp https://35.254.233.167:8443","standby_sentinel":"sentinel-327479d58ffd093d","outbox":"/root/copy"}
+{"time":"2026-11-28T17:29:32.793673618Z","level":"INFO","msg":"the custodian answers for its word","address":"[::]:8444","path":"/v1/custody/word"}
+{"time":"2026-11-28T17:29:32.794037308Z","level":"INFO","msg":"this authority has kept no heartbeat of the sentinel yet","watching":"the primary","place":"/root/xcc-audit.db.last-word/sentinel-0ab1df2d2dcb9737"}
+{"time":"2026-11-28T17:29:32.794091038Z","level":"INFO","msg":"failover watch","state":"waiting for the primary's first heartbeat"}
+{"time":"2026-11-28T17:29:33.369256445Z","level":"INFO","msg":"this custodian hears a custodian","policy_serial":1,"custodian":1,"of":2}
+{"time":"2026-11-28T17:29:33.369327725Z","level":"INFO","msg":"this custodian hears a custodian","policy_serial":1,"custodian":1,"of":3}
+{"time":"2026-11-28T17:29:33.576649696Z","level":"INFO","msg":"this custodian's word","policy_serial":1,"custodian":1,"seq":1,"held":0,"faults":0,"next_key":"87c3e5bfe999d2b1"}
+{"time":"2026-11-28T17:31:14.184269454Z","level":"INFO","msg":"failover watch","state":"watching"}
+{"time":"2026-11-28T17:31:25.595744276Z","level":"INFO","msg":"this custodian holds its share","policy_serial":1,"custodian":1,"generation":0,"key_id":"genome-54fc2aad2a01-g0-08f9ad3cea37"}
+{"time":"2026-11-28T17:31:28.277180495Z","level":"INFO","msg":"this custodian destroyed a key","policy_serial":1,"custodian":1,"escrow_key":"fa3b771d983c4c02","generations":[]}
+{"time":"2026-11-28T17:31:29.095523998Z","level":"INFO","msg":"this custodian's word","policy_serial":1,"custodian":1,"seq":2,"held":1,"faults":0,"next_key":"e285e62a54c776ef"}
+{"time":"2026-11-28T17:36:27.278379235Z","level":"INFO","msg":"this custodian holds its share","policy_serial":1,"custodian":1,"generation":1,"key_id":"genome-fae91cb066b3-g1-95d7e60d869d"}
+{"time":"2026-11-28T17:36:28.150626894Z","level":"INFO","msg":"this custodian's word","policy_serial":1,"custodian":1,"seq":3,"held":2,"faults":0,"next_key":"c9051b98d0d191fe"}
+{"time":"2026-11-28T17:41:29.379604231Z","level":"INFO","msg":"this custodian holds its share","policy_serial":1,"custodian":1,"generation":2,"key_id":"genome-2f7e8340e292-g2-b709e3411b23"}
+{"time":"2026-11-28T17:41:29.711120355Z","level":"INFO","msg":"no key is destroyed yet","policy_serial":1,"custodian":1,"reason":"the standby holds generation 1 whole: what opens it and the 1 before it is kept"}
+{"time":"2026-11-28T17:41:30.472979331Z","level":"INFO","msg":"this custodian's word","policy_serial":1,"custodian":1,"seq":4,"held":3,"faults":0,"next_key":"d66086a693843c14"}
+{"time":"2026-11-28T17:41:41.541336876Z","level":"INFO","msg":"this custodian destroyed a key","policy_serial":1,"custodian":1,"escrow_key":"87c3e5bfe999d2b1","generations":[0]}
+{"time":"2026-11-28T17:41:41.703024685Z","level":"INFO","msg":"this custodian's word","policy_serial":1,"custodian":1,"seq":5,"held":2,"faults":0,"next_key":"d66086a693843c14"}

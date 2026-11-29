@@ -1,0 +1,36 @@
+== 18:44:29 inputs (mode: quorum)
+== 18:44:41 python runtime (CPU) and base model: the gate and the answer run the model here
+== 18:46:10 configfs-tsm (the chip's reports)
+== 18:46:10 this chip, held to the verifier of the release before anything is asked of it
+admitted: the verifier of the release took this chip's report, as gcp-sev-snp — application/vnd.veraison.tsm-report+json, measurement 220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a, handshake 235 ms
+== 18:46:12 this machine's own sentinel: its key and this chip's identity; the operator names both in the policy
+standby sentinel=sentinel-3270f86080613c7a measurement=220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a
+standby sentinel seal-key exit=0 sealed=True
+== 18:46:14 wait for the operator: its key, and this destination's TLS material and token
+== 18:46:19 acp-bootstrap on this chip: the destination, under the operator's policy in place of one authority's key
+acp-bootstrap seal-keys exit=0 sealed=http.tls.server_key,http.bearer_token_file
+standby measurement=220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a endpoint=https://34.9.249.26:8443
+== 18:46:21 wait for the operator's policy, and start the destination under it
+== 18:48:10 replicate: the primary's whole outbox comes into this machine's bundle directory
+== 18:48:10 FROM HERE THIS SCRIPT STARTS NOTHING ON THIS MACHINE: it looks
+== 18:48:10 wait for a restore — or to be told that the run is over
+restore: state=restored
+== 19:04:11 what this machine holds, and what it says of the keys it takes in shares
+custody: threshold=2 assembling=genome-79c56a8eff19-g2-9961f3a004c1 keys=[('genome-79c56a8eff19-g2-9961f3a004c1', 'assembled', 0)]
+== 19:04:11 the restore's receipt: signed in this TEE, it names the two releases the key was assembled from
+receipt: schema=vault-genome/restore-receipt/v2 releases=[2, 3] gate=EXACT
+restored: key=genome-79c56a8eff19-g2-9961f3a004c1 generation=2 files=8 restore_seconds=0.048764944
+== 19:04:11 what was restored, file by file
+== 19:04:11 the model answers the question from the restored genome
+answer from the restored genome: step=240 adapter=sha256:0041a292bac3ed92eda9a6a6ff600d7ab52ee9c3537eda5f696961c1e98b44bd text=' The drill site is called Harbor Lantern.'
+== 19:04:31 this machine goes on by itself: acp-bootstrap ran go-on.sh once the gate had passed
+after_restore: exit=0 seconds=0.053260914
+== 19:04:31 wait for generation 3: what training made here, sealed by this machine's own sentinel and dealt to the custodians
+generation 3: sealed here, key genome-a38fa2b81cc0-g3-f3aaba3485ca, parent bundle 00cf6b4788b6, dealt 2 of 3, attested by gcp-sev-snp
+== 19:08:59 wait until the custodians that are left hold their shares of it
+went on: 2026-11-28T19:04:09Z this machine goes on: its sentinel and its training are started; trained at 2026-11-28T19:08:51Z; the heartbeat of this machine's sentinel: [(1, None, None), (2, 6, 3), (3, 7, 3)]
+== 19:09:15 what training made here, held to the whole recipe on this chip: replay from the first step
+generation 3: replay exact=True losses_equal=True
+== 19:12:08 the model answers the question from what training made here
+answer from the continued genome: step=320 adapter=sha256:52c3f24ab7dd6155526efbfd655fd58d8d3a0c354bdd4400e3a79839b540f164 text=' The drill site is called Harbor Lantern.'
+== 19:12:18 wait to be told that the run is over

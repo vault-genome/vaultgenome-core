@@ -1,0 +1,12 @@
+confidentialInstanceConfig:
+  confidentialInstanceType: SEV_SNP
+cpuPlatform: AMD Milan
+creationTimestamp: '2026-11-28T14:22:23.213-08:00'
+machineType: n2d-standard-8
+name: vg-aq-standby-20261128t221804z
+shieldedInstanceConfig:
+  enableIntegrityMonitoring: true
+  enableSecureBoot: false
+  enableVtpm: true
+status: RUNNING
+zone: us-central1-c

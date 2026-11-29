@@ -1,0 +1,3 @@
+instance=vg-aq-postman-20261128t191933z
+zone=europe-west3-a
+machine=e2-small

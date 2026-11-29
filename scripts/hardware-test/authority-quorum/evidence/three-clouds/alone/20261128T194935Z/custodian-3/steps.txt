@@ -1,0 +1,35 @@
+== 19:52:25 inputs (mode: alone, custodian 3, chip family: azure-sev-snp)
+store: directory
+== 19:52:37 this machine's own keys (keygen): nothing of them leaves it but public halves
+== 19:52:37 the chip's reports (azure-sev-snp), and the AMD chain of this chip's product
+chip: family=azure-sev-snp product=genoa chain=amd-genoa-cert_chain.pem
+== 19:52:59 this chip, held to the verifier of the release before anything is asked of it
+admitted: the verifier of the release took this chip's report, as azure-sev-snp — application/vnd.vault-genome.azure-sev-snp-evidence, measurement 6587d41e46995d71808f7d92d859e0ed093bea3c55a342c866a20cd1a213ae4e20241bdbc44d5255222da65cce1c7f48, handshake 598 ms
+== 19:53:02 sagvd on this chip: its identity; its escrow key of the policy made here and sealed to it
+seal-keys exit=0 sealed=keys.authority_signing.seed_path,keys.session_sealing.material_path,keys.audit_signing.seed_path,vault.tls.server_key,http_api.bearer_token_file
+escrow-provision exit=0 escrow_key=c51f552868736bb3 sealed to azure-sev-snp
+== 19:53:04 wait for the operator's key and stop list, the way to the standby, and the standby itself
+standby endpoint=https://136.113.210.152:8443 measurement=220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a
+== 19:57:09 the custodian's configuration: a key for each share, an answer for the sentinel, the standby pinned, the operator's stop
+seal-keys (custodian's configuration) exit=0
+custodian 3: kid=custodian-3 escrow key=c51f552868736bb3 storage=sealed:azure-sev-snp measurement=6587d41e46995d71808f7d92d859e0ed093bea3c55a342c866a20cd1a213ae4e20241bdbc44d5255222da65cce1c7f48 word at https://98.71.128.170:8444
+== 19:57:10 hand the operator what the policy names this custodian by: its identity, and where it answers the sentinel
+== 19:57:10 wait for the operator's policy, and for the anchors of every family of chip it names
+== 19:58:31 this custodian's copy of the outbox: records and shares, and no bundle
+== 19:58:31 sagvd failover: a custodian between failovers, at one, and — where the standby goes on — after it
+== 19:58:31 wait until this custodian answers for its word
+first word: seq=1 held=0 attested by azure-sev-snp
+== 19:58:34 the custodian works until the failover is over — or until it is lost
+heard the two other custodians by 19:58:54Z: custodian 1 custodian 2 
+alone at 20:20:00Z: the report says not_completed: failover: custodian 3: no confirmed restore within 5m0s of the decision: operational[key_not_released]: kms.HTTPTransport: destination https; sagvd failover running=yes
+holds custodian(s) 1 lost at 20:20:13Z, by its own log: held=3 destroyed=2 faults=0 continued=0 records=0,1,2 holds_lost=1,2 stood=0 in_force=0 held_after=0 gens_in_force=none gens_replaced=none decided=1 confirmed=0
+killed at 20:21:10Z: sagvd failover (SIGKILL) 0 s after its decision number 2, its share at the standby and no receipt yet
+started again at 20:21:13Z
+sagvd failover exit=0
+at the end: held=3 destroyed=2 faults=0 continued=0 records=0,1,2 holds_lost=1,2 stood=0 in_force=0 held_after=0 gens_in_force=none gens_replaced=none decided=2 confirmed=1
+== 20:22:11 what this custodian holds now: its keys by name, its escrow key of the policy, its copy of the outbox
+escrow key of the policy after the run: destroyed
+kept beside the audit log, the last heartbeat counted of each sentinel watched: sentinel-c6b905a69d0d6375 heartbeat 272 (watching)
+report: status=restored generation=2 share_used=True taken_up=True error=None
+== 20:22:11 audit log verify (offline, as an auditor would)
+audit: KEY_SHARE_HELD KEY_SHARE_DESTROYED KEY_SHARE_HELD KEY_SHARE_HELD KEY_SHARE_DESTROYED POLICY_IN_FORCE FAILOVER_DECIDED CROSS_CLOUD_HANDSHAKE_INITIATED CROSS_CLOUD_ATTESTATION_VERIFIED KEY_RELEASE_AUTHORIZED FAILOVER_NOT_COMPLETED CUSTODIAN_LOST CUSTODIAN_LOST FAILOVER_DECIDED CROSS_CLOUD_HANDSHAKE_INITIATED CROSS_CLOUD_ATTESTATION_VERIFIED KEY_RELEASE_AUTHORIZED CROSS_CLOUD_HANDSHAKE_INITIATED CROSS_CLOUD_ATTESTATION_VERIFIED KEY_RELEASE_AUTHORIZED CROSS_CLOUD_RESTORE_COMPLETED

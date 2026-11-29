@@ -2,7 +2,7 @@
 
 The authoritative maturity summary of this repository. Every statement
 below is backed by an evidence file and a reproduction command in
-[`VERIFIABLE-CLAIMS.md`](../VERIFIABLE-CLAIMS.md) (C1–C62); the open limits
+[`VERIFIABLE-CLAIMS.md`](../VERIFIABLE-CLAIMS.md) (C1–C63); the open limits
 are in [`KNOWN_ISSUES.md`](../KNOWN_ISSUES.md) and
 [what we do not claim](../VERIFIABLE-CLAIMS.md#what-we-do-not-claim); what
 is next is in [`ROADMAP.md`](../ROADMAP.md). Component-level design
@@ -58,6 +58,22 @@ Intel Xeon CPUs for the determinism measurements.
   from the sealed generation, token for token. A standby whose gate cannot
   be run starts nothing and keeps nothing. One hop: the next takes a new
   policy.
+- **The release authority is a set of custodians** — the key of each
+  generation is dealt in shares to three custodians, two of which give it
+  back to the standby the policy pins; a lost custodian is replaced by the
+  two that stay and a machine of the reserve, with no person, and the
+  operator's next policy carries the set on
+  ([ADR 0042](adr/0042-the-authority-is-a-set-of-custodians.md)); what the
+  sentinel's tripwires were armed with is on the record and named by the
+  policy ([ADR 0043](adr/0043-the-sentinels-arming-is-on-the-record.md)). On
+  hardware ([C63](../VERIFIABLE-CLAIMS.md#c63)), three custodians in three
+  clouds — Compute Engine, EC2, Azure: the primary and a custodian lost at
+  once, the key given back by the two that stay, EXACT, 41.8 s from the
+  sentinel's last word to the restore confirmed; the set made whole with no
+  person, the re-dealing standing for all three 173.5 s after the loss; and a
+  second loss in a row, the key given to the next standby by the machine that
+  came in and a custodian that stayed, gated EXACT. One custodian alone gives
+  nothing, and a machine no policy names is not heard.
 - **Byte-exact model continuity** — `acpctl genome seal / rewind / chain`:
   seal any model to a portable bundle whose key lives apart from it,
   restore it byte-exact on any server, and track versions with a validated
@@ -204,6 +220,10 @@ Intel Xeon CPUs for the determinism measurements.
   That the continued genome is the recipe to the bit is on the record for
   AMD Milan CPUs in two clouds, at 0.5B; another CPU family and a GPU have
   not been measured ([KNOWN_ISSUES](../KNOWN_ISSUES.md) 21).
+- Custodians survive losses one after another, while the policy's reserve
+  lasts, and two of three give a key back (C63): two lost at once leave one,
+  which gives none, and the next failover takes the operator's next policy
+  ([KNOWN_ISSUES](../KNOWN_ISSUES.md) 22).
 - The largest model measured is 32B, on one confidential GPU, on the pinned
   runtime; cross-device equivalence is measured at 0.5B and 7B; every
   failover number is at 0.5B.

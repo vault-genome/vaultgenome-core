@@ -368,6 +368,8 @@ A release host that is a custodian of a failover policy has one section
 more, `crosscloud.custody`: the directory of the keys its shares are dealt
 to and the address it answers the sentinel at
 ([07, "Under a policy that names custodians"](07_failover.md#under-a-policy-that-names-custodians)).
+On record ([C63](../../VERIFIABLE-CLAIMS.md#c63)) three such hosts, on Compute
+Engine, EC2 and Azure, gave a genome key back twice, two of them each time.
 To release to a simulated destination in development, add
 `"insecure_simulated_destinations": true`; without it a simulated entry in the
 verifier registry is refused.

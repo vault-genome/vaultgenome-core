@@ -1,0 +1,13 @@
+== 17:22:14 the custodians this postman carries for (mode: replace): 2 3 
+custodian 2: aws, aws-sev-snp
+custodian 3: azure, azure-sev-snp
+== 17:22:14 start each custodian: the kit's scripts onto its machine, and custodian.sh run there
+custodian 2: reached over ssh after 0 s, under the host key it was created with
+custodian 2: custodian.sh started there (aws, aws-sev-snp), its store a directory of its own
+custodian 3: reached over ssh after 0 s, under the host key it was created with
+custodian 3: custodian.sh started there (azure, azure-sev-snp), its store a directory of its own
+== 17:22:21 carry, both ways, until told to stop
+== 18:03:22 what was carried
+custodian 2: 34 objects in 404 versions to it; 16 files in 66 versions from it
+custodian 3: 36 objects in 406 versions to it; 17 files in 69 versions from it
+rounds=1032; steps that did not go through and were taken again the next round: 6

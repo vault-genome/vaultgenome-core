@@ -1,0 +1,8 @@
+primary=vg-aq-primary-20261129t012108z zone=europe-west4-a machine=n2d-standard-8 ip=10.164.0.51
+standby=vg-aq-standby-20261129t012108z zone=us-central1-c machine=n2d-standard-8 ip=10.128.15.213
+custodian-1=vg-aq-custodian-1-20261129t012108z zone=europe-west4-a machine=n2d-standard-2 ip=10.164.0.49
+custodian-2=vg-aq-custodian-2-20261129t012108z zone=europe-west3-a machine=n2d-standard-2 ip=10.156.0.34
+custodian-3=vg-aq-custodian-3-20261129t012108z zone=asia-southeast1-a machine=n2d-standard-2 ip=10.148.15.192
+custodian-4=vg-aq-custodian-4-20261129t012108z zone=us-central1-a machine=n2d-standard-2 ip=10.128.15.212
+bucket=gs://rats-probe-vg-aq-20261129t012108z location=europe-west4 (deleted with the run)
+firewall=vg-aq-20261129t012108z tcp:8443,tcp:8444 among the machines tagged vg-aq-20261129t012108z (deleted with the run)

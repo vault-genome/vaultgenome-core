@@ -1,0 +1,11 @@
+== 00:16:36 inputs (mode: follows, custodian 1, chip family: gcp-sev-snp-vtpm)
+store: bucket
+== 00:16:37 this machine's own keys (keygen): nothing of them leaves it but public halves
+== 00:16:37 the chip's reports (gcp-sev-snp-vtpm), and the AMD chain of this chip's product
+chip: family=gcp-sev-snp-vtpm product=milan chain=amd-milan-cert_chain.pem
+== 00:16:53 this chip, held to the verifier of the release before anything is asked of it
+admitted: the verifier of the release took this chip's report, as gcp-sev-snp — application/vnd.veraison.tsm-report+json, measurement f67900851e25a378f04b4d4b5f1ea4410c11deb74e97ddcc7e3363a33f6e1dbb7880d304005387bc98e9cbdceec4ea28, handshake 510 ms
+== 00:16:55 sagvd on this chip: its identity; its escrow key of the policy made here and sealed to it
+seal-keys exit=0 sealed=keys.authority_signing.seed_path,keys.session_sealing.material_path,keys.audit_signing.seed_path,vault.tls.server_key,http_api.bearer_token_file
+escrow-provision exit=0 escrow_key=6e5287a09ce1b235 sealed to gcp-sev-snp-vtpm
+== 00:17:05 wait for the operator's key and stop list, the way to the standby, and the standby itself

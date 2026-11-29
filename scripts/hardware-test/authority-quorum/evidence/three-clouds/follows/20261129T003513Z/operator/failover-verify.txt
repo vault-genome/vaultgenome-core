@@ -1,0 +1,13 @@
+valid failover policy, serial 1, issued 2026-11-29T00:44:42Z, until 2026-12-29T00:44:42Z: stands
+  primary sentinel: sentinel-3f2b18ff0f320d8c
+  sentinel arming:  6ccc13f4772c030f427afdee25c375926ae324547c450ee902181fa11bea621e (a heartbeat or a compromise report counts only on it)
+  primary TEE:      gcp-sev-snp, measurements 220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a (every record must carry its report)
+  standby:          gcp-sev-snp https://34.56.186.124:8443, measurements 220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a
+  standby sentinel: sentinel-7a35889283baeb20 (ed25519), measurements 220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a (every record must carry its report)
+  custody:          any 2 of 3 custodians release a genome key; a reserve of 0; each keeps its shares of the 2 newest generations; a decision is open for 15m0s; a custodian not heard for 2m0s is held lost (ADR 0042)
+    custodian 1:    custodian-1 (ed25519), escrow key 1e2be0902e3cb6c5 (hpke-x25519-v2), gcp-sev-snp-vtpm, measurements f67900851e25a378f04b4d4b5f1ea4410c11deb74e97ddcc7e3363a33f6e1dbb7880d304005387bc98e9cbdceec4ea28, place gcp:europe-west4, https://34.141.132.197:8444
+    custodian 2:    custodian-2 (ed25519), escrow key a5d9ccfea15909f0 (hpke-x25519-v2), aws-sev-snp, measurements 7a89cceaaba0bbdddc4f775acca3ef15d1f9bf8abccdc6115cfad7fb8eae113df3ee0bb50efa34db9c53ae065b1dc766, place aws:us-east-2, https://18.188.176.245:8444
+    custodian 3:    custodian-3 (ed25519), escrow key b44a954f9b241562 (hpke-x25519-v2), azure-sev-snp, measurements 6587d41e46995d71808f7d92d859e0ed093bea3c55a342c866a20cd1a213ae4e20241bdbc44d5255222da65cce1c7f48, place azure:westeurope, https://52.157.242.71:8444
+  triggers:         no heartbeat for 30s, stopped and not back within 60s
+  required gate:    EXACT; quarantine 0s; max RPO 0s (0: no bound)
+  reason:           authority-quorum drill: the primary and one custodian are lost at once; two custodians each decide and each release a share, and the standby assembles the key

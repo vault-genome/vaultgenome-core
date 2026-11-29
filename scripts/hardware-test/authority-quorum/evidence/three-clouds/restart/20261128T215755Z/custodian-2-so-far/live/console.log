@@ -1,0 +1,6 @@
+== 22:00:47 inputs (mode: restart, custodian 2, chip family: aws-sev-snp)
+== 22:01:00 this machine's own keys (keygen): nothing of them leaves it but public halves
+== 22:01:00 the chip's reports (aws-sev-snp), and the AMD chain of this chip's product
+== 22:01:00 this chip, held to the verifier of the release before anything is asked of it
+== 22:01:02 sagvd on this chip: its identity; its escrow key of the policy made here and sealed to it
+== 22:01:03 wait for the operator's key and stop list, the way to the standby, and the standby itself

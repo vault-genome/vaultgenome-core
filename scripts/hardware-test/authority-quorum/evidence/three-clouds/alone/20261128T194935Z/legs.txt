@@ -1,0 +1,6 @@
+primary=DONE
+custodian-1=LOST
+custodian-2=DONE
+custodian-3=DONE
+standby=DONE
+postman=DONE

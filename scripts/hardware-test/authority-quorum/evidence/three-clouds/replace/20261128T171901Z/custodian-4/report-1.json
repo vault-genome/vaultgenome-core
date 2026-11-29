@@ -1,0 +1,114 @@
+{
+  "status": "restored",
+  "policy_serial": 1,
+  "policy_sha256": "68f13a2563ce6516c0b8aa8d99a644c2ea21cc293725aac8082bffd8ed68b591",
+  "sentinel": "sentinel-0ab1df2d2dcb9737",
+  "trigger": {
+    "kind": "heartbeat-timeout",
+    "at": "2026-11-28T17:44:21.58211311Z",
+    "observed_at": "2026-11-28T17:47:48.210367355Z",
+    "alive_observed_at": "2026-11-28T17:47:18.172736592Z",
+    "evidence_sha256": "fcd6d2250e4461abf7d0546591a8a366357eebd6c854f92f693f3152bf59155a",
+    "primary_measurement_hex": "220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a",
+    "reported_last": {
+      "generation": 2,
+      "bundle_sha256": "d8706c0b74c97a8ead562bd1787409b4a2793574f953e60878f53311188f5d4a",
+      "sealed_at": "2026-11-28T17:41:24.59212793Z"
+    }
+  },
+  "decision": {
+    "decision": "failover",
+    "reason": "heartbeat-timeout under failover policy serial 1: release custodian 1's share of the generation the standby assembles",
+    "decision_id": "xcc-dec-2e292bc75cd3053d7f9b534e1df09f77",
+    "audit_id": "xcc-evt-0000000000000006",
+    "decided_at": "2026-11-28T17:47:48.250606555Z"
+  },
+  "genome": {
+    "generation": 2,
+    "bundle": "gen-000002.genome",
+    "bundle_sha256": "d8706c0b74c97a8ead562bd1787409b4a2793574f953e60878f53311188f5d4a",
+    "bundle_bytes": 6606740,
+    "key_id": "genome-2f7e8340e292-g2-b709e3411b23",
+    "payload_sha256": "sha256:2f7e8340e2922837bcfd05da50718d6ce1b115989c649af9ffcb7a42805d38e4",
+    "tree_sha256": "",
+    "sealed_at": "2026-11-28T17:41:24.59212793Z"
+  },
+  "release": {
+    "request_id": "xcc-req-97116f18b25928d3702ce19434d8d954",
+    "token_id": "xcc-dec-4f40db836e11344d5bdd4ec66c3fc91f",
+    "destination_kind": "gcp-sev-snp",
+    "destination_measurement_hex": "220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a",
+    "policy_version": "quorum-policy-v1;failover=1;revocation=1",
+    "authorized_at": "2026-11-28T17:47:49.105828448Z",
+    "audit_id": "xcc-evt-0000000000000009"
+  },
+  "restore": {
+    "key_received_at": "2026-11-28T17:45:01.070130511Z",
+    "restored_at": "2026-11-28T17:45:01.117855416Z",
+    "restore_seconds": 0.047453965,
+    "files": 8,
+    "bytes": 6597613,
+    "tree_sha256": "2ddf86d70e3eec7b55d2c01d3dd814b77cc142944a7e0266f8e6ce5bbf8177c6",
+    "gate": {
+      "level": "EXACT",
+      "door": "pinned replay",
+      "fixtures": 16,
+      "max_abs_err": 0,
+      "max_rel_err": 0,
+      "atol": 0.01,
+      "rtol": 0.001,
+      "backend_seconds": 10.724193345
+    },
+    "required_gate": "EXACT",
+    "receipt_sha256": "d5b6c80139304a949f737f16ff831d0cf84545dd81f7cb405003839c24f4b401",
+    "confirmed_at": "2026-11-28T17:47:49.353148289Z",
+    "audit_id": "xcc-evt-000000000000000a"
+  },
+  "continued": {
+    "sentinel": "sentinel-327479d58ffd093d",
+    "measurement_hex": "220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a",
+    "generation": 3,
+    "bundle_sha256": "324abff064e69bca299259da586ef17698210588f08ed58b7d369e16e4887838",
+    "key_id": "genome-a14c5706b444-g3-3af5981c1666",
+    "sealed_at": "2026-11-28T17:52:23.956417574Z",
+    "parent_generation": 2,
+    "parent_bundle_sha256": "d8706c0b74c97a8ead562bd1787409b4a2793574f953e60878f53311188f5d4a",
+    "sealed_after_restore_seconds": 442.838562158,
+    "recorded_at": "2026-11-28T17:52:30.202331434Z",
+    "audit_id": "xcc-evt-000000000000000b"
+  },
+  "custody": {
+    "index": 1,
+    "threshold": 2,
+    "custodians": 3,
+    "share_used": false,
+    "sharing": "1b5c1de33c1864465f70526818e3b8d7667ffe7ab8a9d4ec7e3c01325bf3a295",
+    "releases": [
+      {
+        "index": 2,
+        "custodian": "custodian-2",
+        "decision_id": "xcc-dec-4b872c990d54fa951301b70df3022ecb",
+        "request_id": "xcc-req-42722ff1ac2387db5e097b7e2889c9ba",
+        "token_id": "xcc-dec-ff6db5f61af097b0e6d00717c1956cc5"
+      },
+      {
+        "index": 3,
+        "custodian": "custodian-3",
+        "decision_id": "xcc-dec-450fecdb41c8cff398985fdd6b7fea5e",
+        "request_id": "xcc-req-b66859435559c47b4f4f084b52d46f9f",
+        "token_id": "xcc-dec-dab5dca3c7b682e92bc694bd42cf27a3"
+      }
+    ],
+    "refused": [
+      {
+        "index": 1,
+        "custodian": "custodian-4",
+        "token_id": "xcc-dec-4f40db836e11344d5bdd4ec66c3fc91f",
+        "reason": "is of sharing a7f9be043d41; the key was assembled from sharing 1b5c1de33c18"
+      }
+    ]
+  },
+  "audit_chain_length": 11,
+  "audit_tip": "0780ed5c9f19ec585faaa94d16a27f0053c1117fe0ac5b0f9888454b971a21b4",
+  "operator_stop_serial": 1
+}

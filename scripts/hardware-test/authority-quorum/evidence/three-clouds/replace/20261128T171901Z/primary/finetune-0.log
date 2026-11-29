@@ -1,0 +1,12 @@
+Loading weights:   0%|          | 0/290 [00:00<?, ?it/s]Loading weights:   0%|          | 1/290 [00:00<00:41,  6.97it/s]Loading weights:  22%|██▏       | 64/290 [00:00<00:00, 306.28it/s]Loading weights:  35%|███▍      | 101/290 [00:00<00:00, 325.95it/s]Loading weights:  47%|████▋     | 137/290 [00:00<00:00, 324.13it/s]Loading weights:  59%|█████▉    | 171/290 [00:00<00:00, 316.41it/s]Loading weights:  73%|███████▎  | 211/290 [00:00<00:00, 342.24it/s]Loading weights:  85%|████████▌ | 247/290 [00:00<00:00, 335.55it/s]Loading weights:  97%|█████████▋| 282/290 [00:00<00:00, 336.51it/s]Loading weights: 100%|██████████| 290/290 [00:00<00:00, 323.58it/s]
+step 1/80 loss 5.3251
+step 11/80 loss 4.9939
+step 21/80 loss 4.3948
+step 31/80 loss 0.1430
+step 41/80 loss 4.3180
+step 51/80 loss 3.1094
+step 61/80 loss 0.0328
+step 71/80 loss 1.8795
+step 80/80 loss 0.0030
+recording the integer door's references
+integer door: top-1 the same on 16/16 fixtures, max abs err 1.72

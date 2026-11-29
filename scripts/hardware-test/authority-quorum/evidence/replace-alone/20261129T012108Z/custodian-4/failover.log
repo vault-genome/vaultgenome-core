@@ -1,0 +1,8 @@
+{"time":"2026-11-29T01:28:22.550208855Z","level":"INFO","msg":"failover escrow key","escrow_key":"bf61fb3703bb36bb","storage":"sealed:gcp-sev-snp"}
+{"time":"2026-11-29T01:28:22.587105222Z","level":"INFO","msg":"failover armed","policy_serial":1,"sentinel":"sentinel-9d3c98e6b7192c64","primary_tee":"gcp-sev-snp 220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a","stopped_grace_seconds":60,"as":"custodian-4 of the reserve, which takes the place of a lost custodian when the custodians that stay replace it","standby":"gcp-sev-snp https://10.128.15.213:8443","standby_sentinel":"none: the run ends with the restore","outbox":"/root/copy"}
+{
+  "status": "stopped",
+  "policy_serial": 1,
+  "policy_sha256": "",
+  "sentinel": "sentinel-9d3c98e6b7192c64"
+}
