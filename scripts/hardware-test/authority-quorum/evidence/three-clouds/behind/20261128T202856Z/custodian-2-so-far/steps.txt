@@ -1,0 +1,11 @@
+== 20:31:53 inputs (mode: behind, custodian 2, chip family: aws-sev-snp)
+store: directory
+== 20:32:06 this machine's own keys (keygen): nothing of them leaves it but public halves
+== 20:32:06 the chip's reports (aws-sev-snp), and the AMD chain of this chip's product
+chip: family=aws-sev-snp product=milan chain=amd-milan-vlek-cert_chain.pem
+== 20:32:06 this chip, held to the verifier of the release before anything is asked of it
+admitted: the verifier of the release took this chip's report, as aws-sev-snp — application/vnd.vault-genome.aws-sev-snp-evidence, measurement 7a89cceaaba0bbdddc4f775acca3ef15d1f9bf8abccdc6115cfad7fb8eae113df3ee0bb50efa34db9c53ae065b1dc766, handshake 38 ms
+== 20:32:08 sagvd on this chip: its identity; its escrow key of the policy made here and sealed to it
+seal-keys exit=0 sealed=keys.authority_signing.seed_path,keys.session_sealing.material_path,keys.audit_signing.seed_path,vault.tls.server_key,http_api.bearer_token_file
+escrow-provision exit=0 escrow_key=6e1633941d8d054a sealed to aws-sev-snp
+== 20:32:08 wait for the operator's key and stop list, the way to the standby, and the standby itself

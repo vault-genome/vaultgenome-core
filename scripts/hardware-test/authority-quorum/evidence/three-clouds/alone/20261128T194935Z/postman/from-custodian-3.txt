@@ -1,0 +1,14 @@
+      1 handoff/custodian-3/endpoint
+      1 handoff/custodian-3/identity.json
+      1 handoff/custodian-3/product
+      1 handoff/custodian-3/word.crt
+     29 out/custodian-3-so-far.tgz
+      1 out/custodian-3.tgz
+      1 out/custodian-3/DONE
+      1 progress/custodian-3-act-one
+      1 progress/custodian-3-admitted
+      1 progress/custodian-3-answers
+      1 progress/custodian-3-hears
+      1 progress/custodian-3-holds-lost
+      1 progress/custodian-3-killed
+      9 progress/custodian-3.txt

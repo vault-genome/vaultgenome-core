@@ -1,0 +1,17 @@
+{
+  "created": "2026-11-28T22:51:39.7142925+00:00",
+  "image": {
+    "offer": "ubuntu-24_04-lts",
+    "publisher": "Canonical",
+    "sku": "cvm",
+    "version": "24.04.202611250"
+  },
+  "location": "westeurope",
+  "name": "vg-aq-custodian-3-20261128t225019z",
+  "osDiskEncryption": "DiskWithVMGuestState",
+  "secureBoot": true,
+  "securityType": "ConfidentialVM",
+  "size": "Standard_DC4as_v5",
+  "state": "VM running",
+  "vtpm": true
+}

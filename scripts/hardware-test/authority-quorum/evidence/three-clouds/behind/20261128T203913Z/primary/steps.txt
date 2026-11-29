@@ -1,0 +1,35 @@
+== 20:45:16 inputs (mode: behind)
+== 20:45:17 python runtime (CPU) and base model
+== 20:46:39 configfs-tsm (the sentinel attests with this chip)
+== 20:46:39 this chip, held to the verifier of the release before anything is asked of it
+admitted: the verifier of the release took this chip's report, as gcp-sev-snp — application/vnd.veraison.tsm-report+json, measurement 220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a, handshake 501 ms
+== 20:46:41 the sentinel's key and this chip's identity; the operator pins both
+primary measurement=220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a sentinel=sentinel-349a0ee0a167de0b
+== 20:46:41 arm the tripwire: what it was armed with goes on record under this chip's report, and the operator's policy names it (ADR 0043)
+armed: arming=66c2a8985326ce54d562a5414004cdd210f5ab95ab14c226f46ff8e4ce4634fe wires=['/root/canary']
+== 20:46:42 seal the sentinel's seed to this chip (ADR 0023)
+sentinel seal-key exit=0 tee=gcp-sev-snp sealed=True
+== 20:46:42 generation 0: the state the sentinel will find
+== 20:50:49 wait for the operator's policy, its key, and what the custodians' answers are verified under
+== 20:50:50 wait until the three custodians answer for their words: the first generation's shares go to keys they name
+== 20:50:50 start the sentinel under the policy: it stands on the arming the policy names, and deals every key to the three custodians
+== 20:50:50 wait until the sentinel holds the word of each of the three custodians
+the sentinel holds the word of each custodian: [(1, 1), (2, 1), (3, 1)]
+== 20:50:53 wait for generation 0 to be sealed, and for the three custodians to hold their shares of it
+generation 0: sealed, key genome-6c88dbe9b98c-g0-91098dc06104, dealt 2 of 3 to ['e53d10f51e14bf21', 'c5123e599600e192', '2194a15494c2aa69']; every custodian holds its share
+== 20:51:18 wait to be told to go on to generation 1
+== 20:51:27 generation 1
+== 20:55:57 wait for generation 1 to be sealed, and for the three custodians to hold their shares of it
+generation 1: sealed, key genome-fe3464655525-g1-e759697486cd, dealt 2 of 3 to ['b80964cd7fc1e1f2', 'a1ec782df1ef4c04', '573959d727e1ed0f']; every custodian holds its share
+== 20:56:21 wait to be told to go on to generation 2
+== 20:56:53 generation 2
+== 21:01:33 wait for generation 2 to be sealed, and for the three custodians to hold their shares of it
+generation 2: sealed, key genome-a07b0c0fa0f8-g2-9ae2f41d1a07, dealt 2 of 3 to ['448e14fa8275f9b2', 'd7732cd6985e8764', 'e9d745aac14915b5']; every custodian holds its share
+== 21:01:55 generation 2 held to the whole recipe: replay runs every step from the base, on this chip
+generation 2: replay exact=True losses_equal=True
+== 21:04:19 the model answers a question from generation 2: the answer the standby must give from what it restores
+answer from generation 2: step=240 adapter=sha256:0041a292bac3ed92eda9a6a6ff600d7ab52ee9c3537eda5f696961c1e98b44bd text=' The drill site is called Harbor Lantern.'
+== 21:04:29 wait to be lost
+custodian 1 is gone: its record is in at 21:06:15Z
+sentinel running when the power went: yes
+== 21:06:15 THE PRIMARY IS LOST: no tripwire, no report — its power goes

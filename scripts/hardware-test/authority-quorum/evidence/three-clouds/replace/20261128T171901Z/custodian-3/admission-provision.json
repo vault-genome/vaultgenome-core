@@ -1,0 +1,68 @@
+{
+  "schema": "vault-genome/acpctl-provision/v1",
+  "role": "both",
+  "phase": "complete",
+  "out": "/root/admission",
+  "provider": "azure-sev-snp",
+  "peer_provider": "azure-sev-snp",
+  "sealer": "auto",
+  "binaries": {
+    "acp-compute": "/usr/local/bin/acp-compute",
+    "keygen": "/usr/local/bin/keygen",
+    "sagvd": "/usr/local/bin/sagvd"
+  },
+  "secrets": "/root/admission/secrets",
+  "configs": {
+    "acp-compute": "/root/admission/acp-compute.json",
+    "sagvd": "/root/admission/sagvd.json"
+  },
+  "configs_sha256": {
+    "acp-compute": "7bae3ff76152db2bbeae7994932fd62f354b95f3f4978bf4947c2fa936051bc5",
+    "sagvd": "aace9b8faf9ffe33186f6d47296be35b8c804c9a59ddb163bc9aa1b1bd3a6e9d"
+  },
+  "pins": {
+    "vault": "/root/admission/pins/vault.measurement",
+    "worker": "/root/admission/pins/worker.measurement"
+  },
+  "amd_cert_chain": "/root/amd-genoa-cert_chain.pem",
+  "vault": {
+    "provider": "azure-sev-snp",
+    "measurement_hex": "6587d41e46995d71808f7d92d859e0ed093bea3c55a342c866a20cd1a213ae4e20241bdbc44d5255222da65cce1c7f48",
+    "sealer": "tpm2",
+    "vtpm_pcr_digest_hex": "e374346d9d494e084e7b7e5b39465f978b0b2dd77056dcb1bb6d5dcd2a80736c",
+    "vtpm_pcrs": "sha256:0,1,2,3,4,5,6,7,8,9,11,12,13,14",
+    "audit_kid": "sagvd-audit-demo",
+    "audit_public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAbjIFfbK18CAX/JyRZvknyyEF0Uxx/Xpw2mlf4Wsvrks=\n-----END PUBLIC KEY-----\n",
+    "authority_kid": "sagvd-authority-demo",
+    "authority_public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAGFIVGT2cPR9UpSoNNXrwbUCHn5zTIzAFx7sIACK8gq4=\n-----END PUBLIC KEY-----\n",
+    "identity_file": "/root/admission/sagvd-identity.json"
+  },
+  "worker": {
+    "provider": "azure-sev-snp",
+    "measurement_hex": "6587d41e46995d71808f7d92d859e0ed093bea3c55a342c866a20cd1a213ae4e20241bdbc44d5255222da65cce1c7f48",
+    "sealer": "tpm2",
+    "vtpm_pcr_digest_hex": "e374346d9d494e084e7b7e5b39465f978b0b2dd77056dcb1bb6d5dcd2a80736c",
+    "vtpm_pcrs": "sha256:0,1,2,3,4,5,6,7,8,9,11,12,13,14",
+    "identity_file": "/root/admission/acp-compute-identity.json"
+  },
+  "api_token_file": "/root/admission/operator/api_token",
+  "sealed": {
+    "acp-compute": [
+      "keys.worker_signing.seed_path",
+      "keys.session_sealing.material_path",
+      "vault.tls.client_key"
+    ],
+    "sagvd": [
+      "keys.authority_signing.seed_path",
+      "keys.session_sealing.material_path",
+      "keys.audit_signing.seed_path",
+      "vault.tls.server_key",
+      "http_api.bearer_token_file"
+    ]
+  },
+  "next": [
+    "/usr/local/bin/sagvd -config /root/admission/sagvd.json",
+    "/usr/local/bin/acp-compute -config /root/admission/acp-compute.json",
+    "acpctl genome seal --content-dir \u003cgenome\u003e --output /root/admission/genomes/gen-0.genome --key-out /root/admission/genomes/gen-0.key"
+  ]
+}

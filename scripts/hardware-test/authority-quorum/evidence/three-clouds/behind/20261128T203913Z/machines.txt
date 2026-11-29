@@ -1,0 +1,11 @@
+primary=vg-aq-primary-20261128t203913z zone=europe-west4-a machine=n2d-standard-8 ip=10.164.0.32 external=34.141.132.197
+standby=vg-aq-standby-20261128t203913z zone=us-central1-c machine=n2d-standard-8 ip=10.128.15.206 external=34.56.249.197
+custodian-1=vg-aq-custodian-1-20261128t203913z cloud=gcp zone=europe-west4-a machine=n2d-standard-2 ip=10.164.0.31 external=34.141.166.61
+custodian-2=vg-aq-custodian-2-20261128t203913z cloud=aws region=us-east-2 machine=m6a.large ip=18.222.140.221
+custodian-3=vg-aq-custodian-3-20261128t203913z cloud=azure location=westeurope zone=1 machine=Standard_DC4as_v5 ip=98.71.130.63 resource-group=vg-aq-20261128t203913z
+postman=vg-aq-postman-20261128t203913z zone=europe-west3-a machine=e2-small ip=34.159.107.24
+aws: instance i-0582329c61c70c810 and security group sg-04d4a76dffd2a07fa (deleted with the run); azure: resource group vg-aq-20261128t203913z (deleted with the run)
+bucket=gs://rats-probe-vg-aq-20261128t203913z location=europe-west4 (deleted with the run)
+firewall=vg-aq-20261128t203913z tcp:8443,tcp:8444 among the machines tagged vg-aq-20261128t203913z (deleted with the run)
+firewall=vg-aq-20261128t203913z-in tcp:8443 to the standby from the three custodians (deleted with the run)
+firewall=vg-aq-20261128t203913z-r tcp:8444 to custodian 1 from the primary, the standby and the two other custodians (deleted with the run)

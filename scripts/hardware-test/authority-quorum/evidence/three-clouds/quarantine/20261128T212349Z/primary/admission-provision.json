@@ -1,0 +1,64 @@
+{
+  "schema": "vault-genome/acpctl-provision/v1",
+  "role": "both",
+  "phase": "complete",
+  "out": "/root/admission",
+  "provider": "gcp-sev-snp",
+  "peer_provider": "gcp-sev-snp",
+  "sealer": "auto",
+  "binaries": {
+    "acp-compute": "/usr/local/bin/acp-compute",
+    "keygen": "/usr/local/bin/keygen",
+    "sagvd": "/usr/local/bin/sagvd"
+  },
+  "secrets": "/root/admission/secrets",
+  "configs": {
+    "acp-compute": "/root/admission/acp-compute.json",
+    "sagvd": "/root/admission/sagvd.json"
+  },
+  "configs_sha256": {
+    "acp-compute": "556a453177008dbfdd5a8ce1697f6e387fc3d5260079b35331b0ef6d515ef7f8",
+    "sagvd": "6370dd58a111a6404c2ba8563f0b2cfed776e56f29a9517aff3df3ebf50cf015"
+  },
+  "pins": {
+    "vault": "/root/admission/pins/vault.measurement",
+    "worker": "/root/admission/pins/worker.measurement"
+  },
+  "amd_cert_chain": "/root/amd-milan-cert_chain.pem",
+  "vault": {
+    "provider": "gcp-sev-snp",
+    "measurement_hex": "220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a",
+    "sealer": "sev-snp-derived-key",
+    "audit_kid": "sagvd-audit-demo",
+    "audit_public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAyOJ3B8YWGKqYJZk+TCWNG3M711m2VsBv/0DtaUZIBZ8=\n-----END PUBLIC KEY-----\n",
+    "authority_kid": "sagvd-authority-demo",
+    "authority_public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEALqJghzjFP/0H8Aen02njFYHO2ehQhMHZiUcmjNkNEL0=\n-----END PUBLIC KEY-----\n",
+    "identity_file": "/root/admission/sagvd-identity.json"
+  },
+  "worker": {
+    "provider": "gcp-sev-snp",
+    "measurement_hex": "220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a",
+    "sealer": "sev-snp-derived-key",
+    "identity_file": "/root/admission/acp-compute-identity.json"
+  },
+  "api_token_file": "/root/admission/operator/api_token",
+  "sealed": {
+    "acp-compute": [
+      "keys.worker_signing.seed_path",
+      "keys.session_sealing.material_path",
+      "vault.tls.client_key"
+    ],
+    "sagvd": [
+      "keys.authority_signing.seed_path",
+      "keys.session_sealing.material_path",
+      "keys.audit_signing.seed_path",
+      "vault.tls.server_key",
+      "http_api.bearer_token_file"
+    ]
+  },
+  "next": [
+    "/usr/local/bin/sagvd -config /root/admission/sagvd.json",
+    "/usr/local/bin/acp-compute -config /root/admission/acp-compute.json",
+    "acpctl genome seal --content-dir \u003cgenome\u003e --output /root/admission/genomes/gen-0.genome --key-out /root/admission/genomes/gen-0.key"
+  ]
+}

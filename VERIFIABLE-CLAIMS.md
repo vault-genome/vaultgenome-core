@@ -9,7 +9,7 @@ it, or it is not a claim.** Numbers below are copied from committed evidence,
 not from memory. Every path is a file in this repository.
 
 Reading order for an evaluator in a hurry: [C1](#c1), [C6](#c6), [C8](#c8),
-[C11](#c11), [C12](#c12), [C13](#c13), [C14](#c14), [C15](#c15), [C16](#c16), [C17](#c17), [C18](#c18), [C19](#c19), [C20](#c20), [C21](#c21), [C22](#c22), [C23](#c23), [C24](#c24), [C25](#c25), [C26](#c26), [C27](#c27), [C28](#c28), [C29](#c29), [C30](#c30), [C31](#c31), [C32](#c32), [C33](#c33), [C34](#c34), [C35](#c35), [C36](#c36), [C37](#c37), [C38](#c38), [C39](#c39), [C40](#c40), [C41](#c41), [C42](#c42), [C43](#c43), [C44](#c44), [C45](#c45), [C46](#c46), [C47](#c47), [C48](#c48), [C49](#c49), [C50](#c50), [C51](#c51), [C52](#c52), [C53](#c53), [C54](#c54), [C55](#c55), [C56](#c56), [C57](#c57), [C58](#c58), [C59](#c59), [C60](#c60), [C61](#c61), [C62](#c62), then [What we do not claim](#what-we-do-not-claim) —
+[C11](#c11), [C12](#c12), [C13](#c13), [C14](#c14), [C15](#c15), [C16](#c16), [C17](#c17), [C18](#c18), [C19](#c19), [C20](#c20), [C21](#c21), [C22](#c22), [C23](#c23), [C24](#c24), [C25](#c25), [C26](#c26), [C27](#c27), [C28](#c28), [C29](#c29), [C30](#c30), [C31](#c31), [C32](#c32), [C33](#c33), [C34](#c34), [C35](#c35), [C36](#c36), [C37](#c37), [C38](#c38), [C39](#c39), [C40](#c40), [C41](#c41), [C42](#c42), [C43](#c43), [C44](#c44), [C45](#c45), [C46](#c46), [C47](#c47), [C48](#c48), [C49](#c49), [C50](#c50), [C51](#c51), [C52](#c52), [C53](#c53), [C54](#c54), [C55](#c55), [C56](#c56), [C57](#c57), [C58](#c58), [C59](#c59), [C60](#c60), [C61](#c61), [C62](#c62), [C63](#c63), then [What we do not claim](#what-we-do-not-claim) —
 that last section is the one we would want to read first if we were evaluating someone else.
 
 ---
@@ -4905,6 +4905,118 @@ directory>` holds a record to the checks again. Without hardware:
 `bash scripts/hardware-test/closed-turn/dry-run.sh`, and
 `go test -tags integration -run TestLiveFailover ./test/integration/`.
 
+### C63 — The release authority is a set of custodians: the primary and a custodian lost at once, the key given back by the two that stay; with no person the reserve comes in, and a second loss in a row is survived — three custodians in three clouds
+
+**Claim.** On 2026-11-28 `scripts/hardware-test/authority-quorum/run.sh <gcp-project> replace three-clouds`,
+from commit `6717f570` — the tree of main after #235 —, ran ADR 0042's acceptance on
+real machines and passed all its 125 checks:
+
+- **Three custodians in three clouds, each on its own chip.** Custodian 1 on Compute
+  Engine (`n2d-standard-2`, europe-west4-a, SEV-SNP with its vTPM), custodian 2 on EC2
+  (`m6a.large`, us-east-2, AMD SEV-SNP enabled), custodian 3 on Azure
+  (`Standard_DC4as_v5`, westeurope zone 1, a Confidential VM with its vTPM); the
+  reserve, machine 4, on Compute Engine in europe-west3-a. Each held its own chip to
+  the release's verifier before anything was asked of it, and was admitted — as
+  `gcp-sev-snp`, `aws-sev-snp`, `azure-sev-snp`. The operator's policy names the three
+  on three families of chip, a threshold of two, the primary's chip pinned, and the
+  anchors of each family, no other.
+- **Shares, never the key.** The primary (`n2d-standard-8`, europe-west4-a) sealed
+  generations 0, 1 and 2; each key was dealt 2 of 3, each share to a key its custodian
+  had named in a word signed under its chip's report — three generations, three keys a
+  custodian. No bundle travelled to a custodian; each holds records and shares.
+- **The primary and a custodian lost at once.** At 17:44:20Z the primary and custodian
+  1 were lost at the same moment — seen dead in Google's API, then deleted. Custodian 1
+  decided nothing and released nothing. Custodians 2 and 3 each decided by itself on
+  the silence of the heartbeat and released its share of generation 2: custodian 3 saw
+  the silence 30.0 s after the sentinel's last word, released 0.7 s later, and had the
+  restore confirmed 11.8 s after it saw it, 41.8 s in all. The standby, in us-central1-c,
+  assembled the key from the two releases, kept no share, and restored generation 2 —
+  file by file what the primary sealed — under the gate the policy requires, EXACT. Its
+  receipt (`vault-genome/restore-receipt/v2`, signed in its TEE) names the releases of
+  custodians 2 and 3. Asked the primary's question, the restored genome answers with the
+  primary's tokens.
+- **With no person, the set made whole.** By their own logs custodians 2 and 3 held
+  custodian 1 lost — 5 questions unanswered over 140 s, and 4 over 120 s; the policy
+  holds a custodian lost after 120 s. Machine 4 came into its place, and the shares of
+  generations 1 and 2 were dealt anew to the set with machine 4 in place 1, in two
+  phases, one new sharing for the three. From the loss to the holding 161.1 and 155.3
+  s; to the re-dealing standing for all three, 173.5 s; to all of it on every log, 491
+  s. The keys of the old shares were destroyed, each record naming the re-dealing in
+  force: the lost machine's share opens nothing with another. No key was assembled for
+  the replacement.
+- **The standby goes on.** Training on the standby was let go at 17:47:52Z, once
+  machine 4 had seen the restore of its own decision confirmed; its own sentinel sealed
+  generation 3 there, under the report of its chip, for the set in force — machines 2,
+  3 and 4 each hold a share of it. `replay` on the standby held generation 3 to the
+  whole recipe: exact; the model answers from step 320, after step 240 on the primary.
+- **A second loss in a row.** Under the operator's next policy — serial 2: B, which went
+  on, its primary; C its standby; the set in force its custodians — B sealed generation
+  4, and at 18:01:09Z B and custodian 2 were lost at once. Machines 4 and 3 each decided
+  by itself on B's silence and released its share of generation 4 to C; C restored it
+  as B sealed it, gated EXACT, its receipt naming the releases of places 1 and 3: the
+  machine that came in gave its share on par with one that stayed. Machine 4 saw the
+  silence 30.0 s after B's last word and released 0.1 s later; C's gate took 10.45 s;
+  what was lost was 33.0 s of training.
+- **The key, given back twice, by two each time.** Two primaries and two custodians
+  were lost in one run; the key was given each time by two custodians and assembled
+  nowhere but on the standby that restored.
+
+**One custodian alone gives nothing, and a machine no policy names is not heard.** At the
+same commit, the kit's runs that show what the program refuses:
+
+- `alone` (three clouds, 79 checks): custodian 2 away, custodian 3 decided alone on the
+  silence and released its share; its decision ran out its life (the policy's 300 s)
+  with no restore confirmed, and the standby, done with that share, held none, restored
+  nothing and had no receipt to give. Custodian 3 stayed a custodian; killed in the middle
+  of a failover and started again, it went on with the decision it found on its own log.
+  The key came when custodian 2 came back and gave the second share — EXACT, the receipt
+  naming custodians 2 and 3.
+- `replace-alone` (one cloud, 63 checks): with custodians 1 and 3 lost with the primary,
+  custodian 2 held both lost by its own log, and its program found neither decided lost —
+  held lost by this custodian and 0 of the others, and the threshold is 2. It opened no
+  re-dealing, the reserve was never asked in, and its one share, at the standby, was no
+  key: nothing was restored.
+- `replace-stranger` (one cloud, 112 checks): machine X stood where the reserve's path
+  led, on a chip of the family the policy pins for the reserve, holding the reserve's
+  key taken before it was sealed — and signing under a key the policy names for no
+  machine. Custodians 2 and 3 refused every answer it gave for the reserve and said why;
+  of the 312 parcels it asked for it was given nothing but what anybody may have. Once
+  the path led to machine 4, the re-dealing stood for it 26.3 s later.
+
+The kit runs what part two refuses in one cloud, the rehearsal's layout: what it shows is
+the program's refusal, and three clouds are `replace`'s to show.
+
+**What this does not show.** Losses one after another, not two at once: with two of
+three custodians lost together one is left, and one gives no key — losses in pairs, a
+cut network and a fleet filled up on the way are stage 5's. Between the two losses a
+person acted once: the operator signed the next policy, serial 2, naming B the primary
+and C its standby — one policy serial performs one failover (ADR 0012); the set was
+made whole with no person, the next standby was named by one. Three machines in three
+clouds stand for three places, not three organisations. In this record the machines are
+AMD Milan and, for custodian 3, Genoa; the model is the drill's, on the CPU. On Azure the cloud places
+the machine: a host whose chip firmware is under AMD's floor (a reported TCB of 0x17,
+the floor 0x1b) is refused by the release's verifier before anything is made, and the
+run is placed anew — 10 times in the runs at this commit, each refused record kept. If
+two custodians are lost one over the other while a replacement is half accepted, the
+set goes on by its old shares, a restore still works, and the operator's next policy
+makes it whole (ADR 0042, the reserve's rank: an accepted limit).
+
+**Evidence.** `scripts/hardware-test/authority-quorum/evidence/three-clouds/replace/20261128T171901Z`
+— `runner.log` (the 125 checks), the machines' records, the receipts, the custodians'
+audit logs, each verifying offline. At the same commit: the rehearsal in one cloud,
+`evidence/replace/20261129T023549Z` (111 checks); the refusals,
+`evidence/three-clouds/alone/20261128T194935Z` (79), `evidence/replace-alone/20261129T012108Z`
+(63), `evidence/replace-stranger/20261129T015539Z` (112); part one in three clouds
+(`evidence/three-clouds/`: the preflight 32, quorum 99, behind 76, quarantine 83,
+restart 78, rearmed 99, word 98, follows 125); the thief, N6,
+`scripts/hardware-test/gcp-failover/evidence/20261128T181026Z`. How to read them: the
+kit's README, and Drill X.
+
+**Reproduce.** `bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> replace three-clouds`
+— 51 minutes for this record, its cleanup included. It needs `aws` and `az` signed in
+beside `gcloud`, an EC2 region that offers SEV-SNP and DCasv5 quota on Azure; the
+machines and their cost are in the kit's README ("Cost").
+
 ## What we do not claim
 
 This section is load-bearing. We would rather lose a deal than win one on a
@@ -5008,6 +5120,13 @@ want the issue.
     libraries and the recipe's thread count; on another CPU family or a GPU it is the
     recipe within the difference of their kernels, which `replay` there reports and
     nothing bounds in advance. `KNOWN_ISSUES.md` 21 has the list.
+11. **We do not claim a release authority that survives any loss.** Two of three
+    custodians give a key back, and losses one after another are survived for as
+    long as the policy's reserve lasts, with no person ([C63](#c63)); two lost at
+    once leave one, and one gives no key. Between the two losses on the record the
+    operator signed the next policy once. Three custodians in three clouds are three
+    places, not three organisations, and all are AMD SEV-SNP. `KNOWN_ISSUES.md` 22
+    has the list.
 
 ## Evidence hygiene
 

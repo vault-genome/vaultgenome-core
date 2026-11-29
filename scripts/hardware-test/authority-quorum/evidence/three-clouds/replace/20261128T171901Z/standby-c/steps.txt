@@ -1,0 +1,23 @@
+== 17:47:01 inputs (mode: replace)
+== 17:47:02 python runtime (CPU) and base model: the gate and the answer run the model here
+== 17:48:21 configfs-tsm (the chip's reports)
+== 17:48:22 this chip, held to the verifier of the release before anything is asked of it
+admitted: the verifier of the release took this chip's report, as gcp-sev-snp — application/vnd.veraison.tsm-report+json, measurement 220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a, handshake 513 ms
+== 17:48:24 wait for the operator: its key, and this destination's TLS material and token
+== 17:48:25 acp-bootstrap on this chip: the destination, under the operator's policy in place of one authority's key
+acp-bootstrap seal-keys exit=0 sealed=http.tls.server_key,http.bearer_token_file
+standby measurement=220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a endpoint=https://34.141.166.61:8443
+== 17:48:25 wait for the operator's policy, and start the destination under it
+the policy names a reserve: the destination follows the set in force by its lineage, the machines' chips held by verifiers.json
+== 17:56:21 replicate: the primary's whole outbox comes into this machine's bundle directory
+== 17:56:21 FROM HERE THIS SCRIPT STARTS NOTHING ON THIS MACHINE: it looks
+== 17:56:21 wait for a restore — or to be told that the run is over
+restore: state=restored
+== 18:02:02 what this machine holds, and what it says of the keys it takes in shares
+custody: threshold=2 assembling=genome-227c22073667-g4-450b2cd26619 keys=[('genome-227c22073667-g4-450b2cd26619', 'assembled', 0)]
+== 18:02:02 the restore's receipt: signed in this TEE, it names the two releases the key was assembled from
+receipt: schema=vault-genome/restore-receipt/v2 releases=[1, 3] gate=EXACT
+restored: key=genome-227c22073667-g4-450b2cd26619 generation=4 files=8 restore_seconds=0.041407199
+== 18:02:02 what was restored, file by file
+== 18:02:02 the model answers the question from the restored genome
+answer from the restored genome: step=360 adapter=sha256:8fb32bc28de09ca9eca278b65c982003c1a1befdb2fb0a5dc4d8de8361cc3894 text=' The drill site is called Harbor Lantern.'

@@ -1388,8 +1388,12 @@ custodian records the chain by itself and is started again, and the chain
 moves a second time under the next policy — the generation sealed after
 the first failover released by the same two custodians before anything is
 sealed under the new policy. The kit for real chips is
-`scripts/hardware-test/authority-quorum`; its record comes with step 14 of
-ADR 0042.
+`scripts/hardware-test/authority-quorum`. On record
+([C63](../../VERIFIABLE-CLAIMS.md#c63), Drill X), three custodians in three
+clouds: the primary and a custodian lost at once, the key given back by the
+two that stay 41.8 s after the sentinel's last word, the set made whole with
+no person 173.5 s after the loss, and a second loss in a row survived under
+the operator's next policy, gated EXACT each time.
 
 ---
 
@@ -1401,4 +1405,4 @@ on hardware (C61). 2026-11-17 — the standby goes on by itself: `after_restore`
 its sentinel named in the policy, the authority's record of the chain and its
 watch on the standby (ADR 0041). 2026-11-18 — its record on hardware (C62).
 2026-11-19 — custodians in place of the one authority (ADR 0042): §4, §5, §6
-and the drill under them (§8)._
+and the drill under them (§8). 2026-11-28 — their record on hardware (C63)._

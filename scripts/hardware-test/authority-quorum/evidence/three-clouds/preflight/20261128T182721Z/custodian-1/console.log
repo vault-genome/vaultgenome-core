@@ -1,0 +1,6 @@
+== 18:31:18 inputs (mode: preflight, custodian 1, chip family: gcp-sev-snp-vtpm)
+== 18:31:19 this machine's own keys (keygen): nothing of them leaves it but public halves
+== 18:31:19 the chip's reports (gcp-sev-snp-vtpm), and the AMD chain of this chip's product
+== 18:31:35 this chip, held to the verifier of the release before anything is asked of it
+== 18:31:37 sagvd on this chip: its identity; its escrow key of the policy made here and sealed to it
+== 18:31:50 preflight: this custodian's part is over

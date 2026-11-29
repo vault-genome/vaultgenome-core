@@ -59,6 +59,24 @@ given release can still open.
 
 ### Added
 
+- **The custodians' record on hardware** (C63, Drill X; ADR 0042, step 14).
+  At the tree of #235, `scripts/hardware-test/authority-quorum` ran on real
+  chips. In three clouds — custodian 1 on Compute Engine, custodian 2 on
+  EC2, custodian 3 on Azure, the reserve on Compute Engine — the primary and
+  custodian 1 were lost at once and the key was given back by the two that
+  stay, 41.8 s from the sentinel's last word to the restore confirmed,
+  EXACT; the set was made whole with no person, the re-dealing standing for
+  all three 173.5 s after the loss; and a second loss in a row — the standby
+  that went on and custodian 2 — was survived under the operator's next
+  policy, the key given to the next standby by the machine that came in and
+  a custodian that stayed, EXACT: 125 checks of 125. Part one in three
+  clouds (the preflight and eight modes) and part two's refusals in one
+  cloud (one alone brings no machine in; a machine no policy names is not
+  heard) passed too, and the thief with the sentinel's seed (N6) was
+  refused by the chip. The records are in the tree, with those of the runs
+  Azure placed on a host under AMD's floor, refused before anything was
+  made. ADR 0042 and ADR 0043 are accepted.
+
 - **Part two of the custody kit begins: the set made whole again, with no
   person** (`scripts/hardware-test/authority-quorum`, mode `replace`; ADR
   0042, decision 8). Part one of the kit was the release by two

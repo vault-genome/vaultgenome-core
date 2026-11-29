@@ -1,0 +1,4 @@
+{"time":"2026-11-28T22:42:32.549064005Z","level":"INFO","msg":"sentinel attests every record with the primary's TEE","tee":"gcp-sev-snp","measurement_hex":"220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a"}
+{"time":"2026-11-28T22:42:32.549116115Z","level":"INFO","msg":"sentinel deals every genome key to custodians in shares","policy_serial":1,"threshold":2,"custodians":["custodian-1","custodian-2","custodian-3"]}
+{"time":"2026-11-28T22:42:32.549410135Z","level":"INFO","msg":"sentinel started","sentinel":"sentinel-5497d959b60f95ef","outbox":"/root/outbox","wires":1,"arming":"c0c3c3213b7a689fc7be0792b549fad78a8628cb63cd339c5d2022cb364a9572"}
+{"time":"2026-11-28T22:42:32.562347059Z","level":"ERROR","msg":"tripwire fired","sentinel":"sentinel-5497d959b60f95ef","wire":"path","target":"/root/canary","got":"e2d14ea7e8caef28ebc130a829f3ef7d0bde70e7a43b36812827b7e00b5994f5"}

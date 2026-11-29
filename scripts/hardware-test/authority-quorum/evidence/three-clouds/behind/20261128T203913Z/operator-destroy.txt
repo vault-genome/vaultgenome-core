@@ -1,0 +1,41 @@
+the power went at (the primary's clock, written just before sysrq o)=2026-11-28T21:06:15Z
+machine=vg-aq-primary-20261128t203913z zone=europe-west4-a project=rats-probe
+2026-11-28T21:06:43Z status=TERMINATED
+Google's record of the machine before it is deleted:
+  confidentialInstanceConfig:
+    confidentialInstanceType: SEV_SNP
+  cpuPlatform: Unknown CPU Platform
+  creationTimestamp: '2026-11-28T12:43:52.133-08:00'
+  lastStartTimestamp: '2026-11-28T12:44:01.851-08:00'
+  lastStopTimestamp: '2026-11-28T13:06:37.276-08:00'
+  machineType: n2d-standard-8
+  name: vg-aq-primary-20261128t203913z
+  shieldedInstanceConfig:
+    enableIntegrityMonitoring: true
+    enableSecureBoot: false
+    enableVtpm: true
+  status: TERMINATED
+  zone: europe-west4-a
+2026-11-28T21:06:45Z delete: the machine and its boot disk
+  Deleted [https://www.googleapis.com/compute/v1/projects/rats-probe/zones/europe-west4-a/instances/vg-aq-primary-20261128t203913z].
+2026-11-28T21:06:51Z after delete: ERROR: (gcloud.compute.instances.describe) Could not fetch resource:  - The resource 'projects/rats-probe/zones/europe-west4-a/instances/vg-aq-primary-20261128t203913z' was not found  
+machine=vg-aq-custodian-1-20261128t203913z zone=europe-west4-a project=rats-probe
+2026-11-28T21:06:54Z status=TERMINATED
+Google's record of the machine before it is deleted:
+  confidentialInstanceConfig:
+    confidentialInstanceType: SEV_SNP
+  cpuPlatform: Unknown CPU Platform
+  creationTimestamp: '2026-11-28T12:41:34.695-08:00'
+  lastStartTimestamp: '2026-11-28T12:41:42.145-08:00'
+  lastStopTimestamp: '2026-11-28T13:06:34.200-08:00'
+  machineType: n2d-standard-2
+  name: vg-aq-custodian-1-20261128t203913z
+  shieldedInstanceConfig:
+    enableIntegrityMonitoring: true
+    enableSecureBoot: false
+    enableVtpm: true
+  status: TERMINATED
+  zone: europe-west4-a
+2026-11-28T21:06:55Z delete: the machine and its boot disk
+  Deleted [https://www.googleapis.com/compute/v1/projects/rats-probe/zones/europe-west4-a/instances/vg-aq-custodian-1-20261128t203913z].
+2026-11-28T21:07:03Z after delete: ERROR: (gcloud.compute.instances.describe) Could not fetch resource:  - The resource 'projects/rats-probe/zones/europe-west4-a/instances/vg-aq-custodian-1-20261128t203913z' was not found  

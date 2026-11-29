@@ -1,0 +1,3 @@
+ERROR: (gcloud.compute.instances.describe) Could not fetch resource:
+ - The resource 'projects/rats-probe/zones/europe-west3-a/instances/vg-aq-custodian-2-20261129t023549z' was not found
+

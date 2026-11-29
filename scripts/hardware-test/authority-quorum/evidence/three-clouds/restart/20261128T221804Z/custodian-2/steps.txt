@@ -1,0 +1,31 @@
+== 22:20:47 inputs (mode: restart, custodian 2, chip family: aws-sev-snp)
+store: directory
+== 22:21:00 this machine's own keys (keygen): nothing of them leaves it but public halves
+== 22:21:00 the chip's reports (aws-sev-snp), and the AMD chain of this chip's product
+chip: family=aws-sev-snp product=milan chain=amd-milan-vlek-cert_chain.pem
+== 22:21:00 this chip, held to the verifier of the release before anything is asked of it
+admitted: the verifier of the release took this chip's report, as aws-sev-snp — application/vnd.vault-genome.aws-sev-snp-evidence, measurement 7a89cceaaba0bbdddc4f775acca3ef15d1f9bf8abccdc6115cfad7fb8eae113df3ee0bb50efa34db9c53ae065b1dc766, handshake 38 ms
+== 22:21:02 sagvd on this chip: its identity; its escrow key of the policy made here and sealed to it
+seal-keys exit=0 sealed=keys.authority_signing.seed_path,keys.session_sealing.material_path,keys.audit_signing.seed_path,vault.tls.server_key,http_api.bearer_token_file
+escrow-provision exit=0 escrow_key=6263bac484250a86 sealed to aws-sev-snp
+== 22:21:03 wait for the operator's key and stop list, the way to the standby, and the standby itself
+standby endpoint=https://34.59.231.74:8443 measurement=220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a
+== 22:25:40 the custodian's configuration: a key for each share, an answer for the sentinel, the standby pinned, the operator's stop
+seal-keys (custodian's configuration) exit=0
+custodian 2: kid=custodian-2 escrow key=6263bac484250a86 storage=sealed:aws-sev-snp measurement=7a89cceaaba0bbdddc4f775acca3ef15d1f9bf8abccdc6115cfad7fb8eae113df3ee0bb50efa34db9c53ae065b1dc766 word at https://18.225.107.178:8444
+== 22:25:41 hand the operator what the policy names this custodian by: its identity, and where it answers the sentinel
+== 22:25:41 wait for the operator's policy, and for the anchors of every family of chip it names
+== 22:27:07 this custodian's copy of the outbox: records and shares, and no bundle
+== 22:27:07 sagvd failover: a custodian between failovers, at one, and — where the standby goes on — after it
+== 22:27:07 wait until this custodian answers for its word
+first word: seq=1 held=0 attested by aws-sev-snp
+== 22:27:10 the custodian works until the failover is over — or until it is lost
+heard the two other custodians by 22:27:29Z: custodian 1 custodian 3 
+sagvd failover exit=0
+at the end: held=3 destroyed=2 faults=0 continued=0 records=0,1,2 holds_lost=none stood=0 in_force=0 held_after=0 gens_in_force=none gens_replaced=none decided=1 confirmed=1
+== 22:42:52 what this custodian holds now: its keys by name, its escrow key of the policy, its copy of the outbox
+escrow key of the policy after the run: destroyed
+kept beside the audit log, the last heartbeat counted of each sentinel watched: sentinel-5497d959b60f95ef heartbeat 263 (watching)
+report: status=restored generation=2 share_used=True taken_up=None error=None
+== 22:42:53 audit log verify (offline, as an auditor would)
+audit: KEY_SHARE_HELD KEY_SHARE_DESTROYED KEY_SHARE_HELD KEY_SHARE_HELD KEY_SHARE_DESTROYED POLICY_IN_FORCE FAILOVER_DECIDED CROSS_CLOUD_HANDSHAKE_INITIATED CROSS_CLOUD_ATTESTATION_VERIFIED KEY_RELEASE_AUTHORIZED CROSS_CLOUD_RESTORE_COMPLETED

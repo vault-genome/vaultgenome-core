@@ -723,3 +723,30 @@ addressed on the `honest-reference` branch (honesty pass → defect fixes
    standby of [C62](VERIFIABLE-CLAIMS.md#c62), started by the destination
    while the model answered); a CPU of another family and a GPU have not been
    measured, and bfloat16 is held by the tests' tiny model only.
+22. **The release authority is a set of custodians (ADR 0042): two of three give a key
+   back, and losses are survived one after another, for as long as the reserve
+   lasts.** With 2 of 3 one custodian may be lost or compromised; from a loss until
+   every member of the new set holds its share of the new sharing, both that remain
+   must work correctly. Two lost at once is beyond 2 of 3 — the one left gives no
+   key —: a larger set (the same formats, stage 5 of the plan) or a new policy signed
+   by the operator. When the policy's reserve is used up the operator signs a policy
+   with more. One policy serial still performs one failover (ADR 0012): the set is
+   made whole with no person, and the next failover takes the operator's next policy
+   — on the record ([C63](VERIFIABLE-CLAIMS.md#c63)) the operator signed it once,
+   between the two losses. A custodian the others cannot reach is held lost though
+   it lives, and a primary that k custodians cannot see is failed over though it
+   lives (C35); if the decisions of those k run out before the standby has restored
+   and the primary is then seen again, nobody confirms that restore, and moving on
+   takes a new policy. If two custodians are lost one over the other while a
+   replacement is half accepted, the set goes on by its old shares, a restore still
+   works, and the operator's next policy makes it whole (the reserve's rank, an
+   accepted limit). Custodians of one chip family share that family's flaws: the
+   policy can name custodians on AMD SEV-SNP and on Intel TDX (ADR 0022), and does
+   not require it; on the record all three are AMD SEV-SNP — Milan on Compute Engine
+   and EC2, Genoa on Azure. On Azure the cloud places the machine, and a host whose
+   chip firmware is under AMD's floor is refused by the release's verifier before
+   anything is made: the run is placed anew (10 times in the runs of the record). No
+   test shows the order of two replacements of one rank — the rule of one side
+   decides first —, and no exercise builds a custodian's log as its host wires it
+   when it follows the reserve after a restart. ADR 0042, "What it assumes, and its
+   limits", has the whole list.

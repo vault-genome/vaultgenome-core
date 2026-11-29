@@ -1,0 +1,6 @@
+== 00:16:36 inputs (mode: follows, custodian 1, chip family: gcp-sev-snp-vtpm)
+== 00:16:37 this machine's own keys (keygen): nothing of them leaves it but public halves
+== 00:16:37 the chip's reports (gcp-sev-snp-vtpm), and the AMD chain of this chip's product
+== 00:16:53 this chip, held to the verifier of the release before anything is asked of it
+== 00:16:55 sagvd on this chip: its identity; its escrow key of the policy made here and sealed to it
+== 00:17:05 wait for the operator's key and stop list, the way to the standby, and the standby itself

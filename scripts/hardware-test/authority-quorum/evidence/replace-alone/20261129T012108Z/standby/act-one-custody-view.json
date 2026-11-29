@@ -1,0 +1,1 @@
+{"threshold":2,"custodians":[{"index":1,"signing_key_id":"custodian-1"},{"index":2,"signing_key_id":"custodian-2"},{"index":3,"signing_key_id":"custodian-3"}],"assembling":"genome-8912be707303-g2-20fe82779fa9","keys":[{"key_id":"genome-8912be707303-g2-20fe82779fa9","state":"collecting"}]}

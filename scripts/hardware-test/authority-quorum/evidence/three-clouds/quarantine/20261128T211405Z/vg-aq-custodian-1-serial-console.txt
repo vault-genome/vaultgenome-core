@@ -1,0 +1,1576 @@
+[2J[01;01H[=3h[2J[01;01H[2J[01;01H[=3h[2J[01;01HBdsDxe: loading Boot0002 "Ubuntu" from PciRoot(0x0)/Pci(0x4,0x0)/NVMe(0x1,00-00-00-00-00-00-00-00)/HD(15,GPT,13F65A08-D477-487A-9529-A7EDF6F9134A,0x2800,0x35000)/\EFI\ubuntu\shimx64.efi
+BdsDxe: starting Boot0002 "Ubuntu" from PciRoot(0x0)/Pci(0x4,0x0)/NVMe(0x1,00-00-00-00-00-00-00-00)/HD(15,GPT,13F65A08-D477-487A-9529-A7EDF6F9134A,0x2800,0x35000)/\EFI\ubuntu\shimx64.efi
+
+UEFI: Attempting to start image.
+Description: Ubuntu
+FilePath: PciRoot(0x0)/Pci(0x4,0x0)/NVMe(0x1,00-00-00-00-00-00-00-00)/HD(15,GPT,13F65A08-D477-487A-9529-A7EDF6F9134A,0x2800,0x35000)/\EFI\ubuntu\shimx64.efi
+OptionNumber: 2.
+
+[H[J[1;1HGRUB_FORCE_PARTUUID set, attempting initrdless boot.
+[    0.000000] Linux version 7.0.0-1018-gcp (buildd@lcy02-amd64-113) (x86_64-linux-gnu-gcc-13 (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, GNU ld (GNU Binutils for Ubuntu) 2.42) #20~24.04.1-Ubuntu SMP PREEMPT Fri Nov 13 17:31:51 UTC 2026 (Ubuntu 7.0.0-1018.20~24.04.1-gcp 7.0.14)
+[    0.000000] Command line: BOOT_IMAGE=/vmlinuz-7.0.0-1018-gcp root=PARTUUID=e12c5594-9ce6-485a-bf3b-55033f7f3d2b ro console=ttyS0,115200 panic=-1
+[    0.000000] KERNEL supported cpus:
+[    0.000000]   Intel GenuineIntel
+[    0.000000]   AMD AuthenticAMD
+[    0.000000]   Hygon HygonGenuine
+[    0.000000]   Centaur CentaurHauls
+[    0.000000]   zhaoxin   Shanghai  
+[    0.000000] [Firmware Bug]: TSC doesn't count with P0 frequency!
+[    0.000000] BIOS-provided physical RAM map:
+[    0.000000] BIOS-e820: [mem 0x0000000000000000-0x000000000009ffff]  System RAM
+[    0.000000] BIOS-e820: [gap 0x00000000000a0000-0x00000000000fffff]
+[    0.000000] BIOS-e820: [mem 0x0000000000100000-0x000000000080cfff]  System RAM
+[    0.000000] BIOS-e820: [mem 0x000000000080d000-0x000000000080ffff]  device reserved
+[    0.000000] BIOS-e820: [mem 0x0000000000810000-0x00000000015fffff]  System RAM
+[    0.000000] BIOS-e820: [mem 0x0000000001600000-0x000000000161ffff]  device reserved
+[    0.000000] BIOS-e820: [mem 0x0000000001620000-0x00000000bd1fefff]  System RAM
+[    0.000000] BIOS-e820: [mem 0x00000000bd1ff000-0x00000000bd20bfff]  ACPI data
+[    0.000000] BIOS-e820: [mem 0x00000000bd20c000-0x00000000bf0ecfff]  System RAM
+[    0.000000] BIOS-e820: [mem 0x00000000bf0ed000-0x00000000bf36cfff]  device reserved
+[    0.000000] BIOS-e820: [mem 0x00000000bf36d000-0x00000000bf37efff]  ACPI data
+[    0.000000] BIOS-e820: [mem 0x00000000bf37f000-0x00000000bf3fefff]  ACPI NVS
+[    0.000000] BIOS-e820: [mem 0x00000000bf3ff000-0x00000000bfba5fff]  System RAM
+[    0.000000] BIOS-e820: [mem 0x00000000bfba6000-0x00000000bfba6fff]  device reserved
+[    0.000000] BIOS-e820: [mem 0x00000000bfba7000-0x00000000bffdafff]  System RAM
+[    0.000000] BIOS-e820: [mem 0x00000000bffdb000-0x00000000bfffffff]  device reserved
+[    0.000000] BIOS-e820: [gap 0x00000000c0000000-0x00000000ffffffff]
+[    0.000000] BIOS-e820: [mem 0x0000000100000000-0x000000023fffffff]  System RAM
+[    0.000000] NX (Execute Disable) protection: active
+[    0.000000] APIC: Static calls initialized
+[    0.000000] efi: EFI v2.7 by EDK II
+[    0.000000] efi: TPMFinalLog=0xbf3f7000 ACPI=0xbf37e000 ACPI 2.0=0xbf37e014 SMBIOS=0xbf1ca000 MEMATTR=0xbd20c018 MOKvar=0xbf1c8000 TPMEventLog=0xbd1ff018 Unaccepted=0xbf373018 
+[    0.000000] SMBIOS 2.4 present.
+[    0.000000] DMI: Google Google Compute Engine/Google Compute Engine, BIOS Google 11/06/2026
+[    0.000000] DMI: Memory slots populated: 1/1
+[    0.000000] secureboot: Secure boot disabled
+[    0.000000] Hypervisor detected: KVM
+[    0.000000] last_pfn = 0xbffdb max_arch_pfn = 0x400000000
+[    0.000000] kvm-clock: Using msrs 4b564d01 and 4b564d00
+[    0.000001] kvm-clock: using sched offset of 13531425536 cycles
+[    0.000003] clocksource: kvm-clock: mask: 0xffffffffffffffff max_cycles: 0x1cd42e4dffb, max_idle_ns: 881590591483 ns
+[    0.000007] tsc: Detected 2449.994 MHz processor
+[    0.000021] last_pfn = 0x240000 max_arch_pfn = 0x400000000
+[    0.000023] MTRR map: 1 entries (0 fixed + 1 variable; max 2), built from 1 variable MTRRs
+[    0.000024] MTRRs set to read-only
+[    0.000026] x86/PAT: Configuration [0-7]: WB  WC  UC- UC  WB  WP  UC- WT  
+[    0.000029] last_pfn = 0xbffdb max_arch_pfn = 0x400000000
+[    0.000039] software IO TLB: SWIOTLB bounce buffer size adjusted to 491MB
+[    0.000058] Using GB pages for direct mapping
+[    0.002905] secureboot: Secure boot disabled
+[    0.002908] ACPI: Early table checksum verification disabled
+[    0.002913] ACPI: RSDP 0x00000000BF37E014 000024 (v02 Google)
+[    0.002917] ACPI: XSDT 0x00000000BF37D0E8 00005C (v01 Google GOOGFACP 00000001      01000013)
+[    0.002924] ACPI: FACP 0x00000000BF378000 0000F4 (v02 Google GOOGFACP 00000001 GOOG 00000001)
+[    0.002929] ACPI: DSDT 0x00000000BF379000 001A93 (v01 Google GOOGDSDT 00000001 GOOG 00000001)
+[    0.002933] ACPI: FACS 0x00000000BF3F2000 000040
+[    0.002936] ACPI: SSDT 0x00000000BF37C000 000316 (v02 GOOGLE Tpm2Tabl 00001000 INTL 20260408)
+[    0.002938] ACPI: TPM2 0x00000000BF37B000 000034 (v04 GOOGLE          00000001 GOOG 00000001)
+[    0.002941] ACPI: SRAT 0x00000000BF377000 0000C8 (v03 Google GOOGSRAT 00000001 GOOG 00000001)
+[    0.002944] ACPI: APIC 0x00000000BF376000 000076 (v05 Google GOOGAPIC 00000001 GOOG 00000001)
+[    0.002946] ACPI: SSDT 0x00000000BF375000 000980 (v01 Google GOOGSSDT 00000001 GOOG 00000001)
+[    0.002949] ACPI: WAET 0x00000000BF374000 000028 (v01 Google GOOGWAET 00000001 GOOG 00000001)
+[    0.002950] ACPI: Reserving FACP table memory at [mem 0xbf378000-0xbf3780f3]
+[    0.002952] ACPI: Reserving DSDT table memory at [mem 0xbf379000-0xbf37aa92]
+[    0.002953] ACPI: Reserving FACS table memory at [mem 0xbf3f2000-0xbf3f203f]
+[    0.002953] ACPI: Reserving SSDT table memory at [mem 0xbf37c000-0xbf37c315]
+[    0.002954] ACPI: Reserving TPM2 table memory at [mem 0xbf37b000-0xbf37b033]
+[    0.002955] ACPI: Reserving SRAT table memory at [mem 0xbf377000-0xbf3770c7]
+[    0.002955] ACPI: Reserving APIC table memory at [mem 0xbf376000-0xbf376075]
+[    0.002956] ACPI: Reserving SSDT table memory at [mem 0xbf375000-0xbf37597f]
+[    0.002957] ACPI: Reserving WAET table memory at [mem 0xbf374000-0xbf374027]
+[    0.003046] ACPI: SRAT: Node 0 PXM 0 [mem 0x00000000-0x0009ffff]
+[    0.003048] ACPI: SRAT: Node 0 PXM 0 [mem 0x00100000-0xbfffffff]
+[    0.003049] ACPI: SRAT: Node 0 PXM 0 [mem 0x100000000-0x23fffffff]
+[    0.003053] NUMA: Node 0 [mem 0x00001000-0x0009ffff] + [mem 0x00100000-0xbfffffff] -> [mem 0x00001000-0xbfffffff]
+[    0.003055] NUMA: Node 0 [mem 0x00001000-0xbfffffff] + [mem 0x100000000-0x23fffffff] -> [mem 0x00001000-0x23fffffff]
+[    0.003066] NODE_DATA(0) allocated [mem 0x23ffd2280-0x23fffcfff]
+[    0.003662] ACPI: PM-Timer IO Port: 0xb008
+[    0.003674] ACPI: LAPIC_NMI (acpi_id[0xff] dfl dfl lint[0x1])
+[    0.003734] IOAPIC[0]: apic_id 0, version 17, address 0xfec00000, GSI 0-23
+[    0.003738] ACPI: INT_SRC_OVR (bus 0 bus_irq 5 global_irq 5 high level)
+[    0.003740] ACPI: INT_SRC_OVR (bus 0 bus_irq 9 global_irq 9 high level)
+[    0.003741] ACPI: INT_SRC_OVR (bus 0 bus_irq 10 global_irq 10 high level)
+[    0.003742] ACPI: INT_SRC_OVR (bus 0 bus_irq 11 global_irq 11 high level)
+[    0.003745] ACPI: Using ACPI (MADT) for SMP configuration information
+[    0.003749] CPU topo: Max. logical packages:   1
+[    0.003750] CPU topo: Max. logical nodes:      1
+[    0.003751] CPU topo: Num. nodes per package:  1
+[    0.003753] CPU topo: Max. logical dies:       1
+[    0.003753] CPU topo: Max. dies per package:   1
+[    0.003758] CPU topo: Max. threads per core:   2
+[    0.003758] CPU topo: Num. cores per package:     1
+[    0.003759] CPU topo: Num. threads per package:   2
+[    0.003759] CPU topo: Allowing 2 present CPUs plus 0 hotplug CPUs
+[    0.003777] PM: hibernation: Registered nosave memory: [mem 0x00000000-0x00000fff]
+[    0.003779] PM: hibernation: Registered nosave memory: [mem 0x000a0000-0x000fffff]
+[    0.003780] PM: hibernation: Registered nosave memory: [mem 0x0080d000-0x0080ffff]
+[    0.003781] PM: hibernation: Registered nosave memory: [mem 0x01600000-0x0161ffff]
+[    0.003782] PM: hibernation: Registered nosave memory: [mem 0xbd1ff000-0xbd20bfff]
+[    0.003784] PM: hibernation: Registered nosave memory: [mem 0xbf0ed000-0xbf3fefff]
+[    0.003785] PM: hibernation: Registered nosave memory: [mem 0xbfba6000-0xbfba6fff]
+[    0.003786] PM: hibernation: Registered nosave memory: [mem 0xbffdb000-0xffffffff]
+[    0.003787] [gap 0xc0000000-0xffffffff] available for PCI devices
+[    0.003789] Booting paravirtualized kernel on KVM
+[    0.003790] clocksource: refined-jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 1910969940391419 ns
+[    0.157621] Zone ranges:
+[    0.157623]   DMA      [mem 0x0000000000001000-0x0000000000ffffff]
+[    0.157626]   DMA32    [mem 0x0000000001000000-0x00000000ffffffff]
+[    0.157628]   Normal   [mem 0x0000000100000000-0x000000023fffffff]
+[    0.157630]   Device   empty
+[    0.157631] Movable zone start for each node
+[    0.157633] Early memory node ranges
+[    0.157633]   node   0: [mem 0x0000000000001000-0x000000000009ffff]
+[    0.157635]   node   0: [mem 0x0000000000100000-0x000000000080cfff]
+[    0.157636]   node   0: [mem 0x0000000000810000-0x00000000015fffff]
+[    0.157636]   node   0: [mem 0x0000000001620000-0x00000000bd1fefff]
+[    0.157638]   node   0: [mem 0x00000000bd20c000-0x00000000bf0ecfff]
+[    0.157638]   node   0: [mem 0x00000000bf373000-0x00000000bf373fff]
+[    0.157639]   node   0: [mem 0x00000000bf3ff000-0x00000000bfba5fff]
+[    0.157640]   node   0: [mem 0x00000000bfba7000-0x00000000bffdafff]
+[    0.157640]   node   0: [mem 0x0000000100000000-0x000000023fffffff]
+[    0.157642] Initmem setup node 0 [mem 0x0000000000001000-0x000000023fffffff]
+[    0.157650] On node 0, zone DMA: 1 pages in unavailable ranges
+[    0.157659] On node 0, zone DMA: 96 pages in unavailable ranges
+[    0.157668] On node 0, zone DMA: 3 pages in unavailable ranges
+[    0.160639] On node 0, zone DMA32: 32 pages in unavailable ranges
+[    0.160672] On node 0, zone DMA32: 13 pages in unavailable ranges
+[    0.160675] On node 0, zone DMA32: 646 pages in unavailable ranges
+[    0.160684] On node 0, zone DMA32: 139 pages in unavailable ranges
+[    0.160689] On node 0, zone DMA32: 1 pages in unavailable ranges
+[    0.165564] On node 0, zone Normal: 37 pages in unavailable ranges
+[    0.165579] setup_percpu: NR_CPUS:8192 nr_cpumask_bits:2 nr_cpu_ids:2 nr_node_ids:1
+[    0.168057] percpu: Embedded 85 pages/cpu s225280 r8192 d114688 u1048576
+[    0.168298] kvm-guest: PV spinlocks enabled
+[    0.168302] PV qspinlock hash table entries: 256 (order: 0, 4096 bytes, linear)
+[    0.168306] Kernel command line: BOOT_IMAGE=/vmlinuz-7.0.0-1018-gcp root=PARTUUID=e12c5594-9ce6-485a-bf3b-55033f7f3d2b ro console=ttyS0,115200 panic=-1
+[    0.168371] random: crng init done
+[    0.168372] printk: log buffer data + meta data: 262144 + 1114112 = 1376256 bytes
+[    0.178470] Dentry cache hash table entries: 1048576 (order: 11, 8388608 bytes, linear)
+[    0.183365] Inode-cache hash table entries: 524288 (order: 10, 4194304 bytes, linear)
+[    0.183627] software IO TLB: area num 2.
+[    0.183628] software IO TLB: SWIOTLB bounce buffer size roundup to 512MB
+[    0.248013] Fallback order for Node 0: 0 
+[    0.248022] Built 1 zonelists, mobility grouping on.  Total pages: 2096184
+[    0.248025] Policy zone: Normal
+[    0.248041] mem auto-init: stack:all(zero), heap alloc:on, heap free:off
+[    1.762747] SLUB: HWalign=64, Order=0-3, MinObjects=0, CPUs=2, Nodes=1
+[    1.857845] ftrace: allocating 64805 entries in 256 pages
+[    1.857849] ftrace: allocated 256 pages with 1 groups
+[    2.092132] rcu: Hierarchical RCU implementation.
+[    2.092136] rcu: 	RCU restricting CPUs from NR_CPUS=8192 to nr_cpu_ids=2.
+[    2.092138] 	Trampoline variant of Tasks RCU enabled.
+[    2.092138] 	Rude variant of Tasks RCU enabled.
+[    2.092139] 	Tracing variant of Tasks RCU enabled.
+[    2.092140] rcu: RCU calculated value of scheduler-enlistment delay is 100 jiffies.
+[    2.092141] rcu: Adjusting geometry for rcu_fanout_leaf=16, nr_cpu_ids=2
+[    2.106492] RCU Tasks: Setting shift to 1 and lim to 1 rcu_task_cb_adjust=1 rcu_task_cpu_ids=2.
+[    2.106495] RCU Tasks Rude: Setting shift to 1 and lim to 1 rcu_task_cb_adjust=1 rcu_task_cpu_ids=2.
+[    2.799779] NR_IRQS: 524544, nr_irqs: 440, preallocated irqs: 16
+[    2.906446] rcu: srcu_init: Setting srcu_struct sizes based on contention.
+[    2.906482] clocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 1911260446275000 ns
+[    2.967023] Console: colour dummy device 80x25
+[    2.967103] printk: console [ttyS0] enabled
+[    3.207872] ACPI: Core revision 20251212
+[    3.252167] APIC: Switch to symmetric I/O mode setup
+[    3.278490] ..TIMER: vector=0x30 apic1=0 pin1=0 apic2=-1 pin2=-1
+[    3.279650] clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x2350b307ff5, max_idle_ns: 440795280316 ns
+[    3.281976] Calibrating delay loop (skipped) preset value.. 4899.98 BogoMIPS (lpj=2449994)
+[    3.283068] x86/cpu: User Mode Instruction Prevention (UMIP) activated
+[    3.289532] Last level iTLB entries: 4KB 512, 2MB 512, 4MB 256
+[    3.289974] Last level dTLB entries: 4KB 2048, 2MB 2048, 4MB 1024, 1GB 0
+[    3.291027] mitigations: Enabled attack vectors: user_kernel, user_user, guest_host, guest_guest, SMT mitigations: auto
+[    3.291975] Speculative Store Bypass: Mitigation: Speculative Store Bypass disabled via prctl
+[    3.292974] Speculative Return Stack Overflow: IBPB-extending microcode not applied!
+[    3.293974] Speculative Return Stack Overflow: WARNING: See https://kernel.org/doc/html/latest/admin-guide/hw-vuln/srso.html for mitigation options.
+[    3.293975] Transient Scheduler Attacks: Mitigation: Clear CPU buffers
+[    3.295974] Spectre V2 : Mitigation: Retpolines
+[    3.296974] Spectre V2 : User space: Mitigation: STIBP via prctl
+[    3.297974] Speculative Return Stack Overflow: Vulnerable: Safe RET, no microcode
+[    3.298974] Spectre V1 : Mitigation: usercopy/swapgs barriers and __user pointer sanitization
+[    3.299974] Spectre V2 : Spectre v2 / SpectreRSB: Filling RSB on context switch and VMEXIT
+[    3.300973] Spectre V2 : Enabling Restricted Speculation for firmware calls
+[    3.301975] Spectre V2 : mitigation: Enabling conditional Indirect Branch Prediction Barrier
+[    3.302975] active return thunk: srso_alias_return_thunk
+[    3.303981] x86/fpu: Supporting XSAVE feature 0x001: 'x87 floating point registers'
+[    3.304974] x86/fpu: Supporting XSAVE feature 0x002: 'SSE registers'
+[    3.305974] x86/fpu: Supporting XSAVE feature 0x004: 'AVX registers'
+[    3.306974] x86/fpu: xstate_offset[2]:  576, xstate_sizes[2]:  256
+[    3.307974] x86/fpu: Enabled xstate features 0x7, context size is 832 bytes, using 'compacted' format.
+[    3.577632] Freeing SMP alternatives memory: 56K
+[    3.607083] Memory Encryption Features active: AMD SEV SEV-ES SEV-SNP
+[    3.607975] SEV: Status: SEV SEV-ES SEV-SNP 
+[    3.608975] pid_max: default: 32768 minimum: 301
+[    3.616072] landlock: Up and running.
+[    3.616974] Yama: becoming mindful.
+[    3.631054] AppArmor: AppArmor initialized
+[    3.631974] AppArmor: AppArmor secmark mediation reserved: ready to be enabled
+[    3.633263] LSM support for eBPF active
+[    3.643997] Mount-cache hash table entries: 16384 (order: 5, 131072 bytes, linear)
+[    3.645994] Mountpoint-cache hash table entries: 16384 (order: 5, 131072 bytes, linear)
+[    3.683985] VFS: Finished mounting rootfs on nullfs
+[    3.824894] smpboot: CPU0: AMD EPYC 7B13 (family: 0x19, model: 0x1, stepping: 0x0)
+[    3.824985] SEV: APIC: wakeup_secondary_cpu() replaced with wakeup_cpu_via_vmgexit()
+[    3.849014] Performance Events: PMU not available due to virtualization, using software events only.
+[    3.851010] signal: max sigframe size: 1776
+[    3.853990] rcu: Hierarchical SRCU implementation.
+[    3.854975] rcu: 	Max phase no-delay instances is 400.
+[    3.860008] Timer migration: 1 hierarchy levels; 8 children per group; 1 crossnode level
+[    3.890998] NMI watchdog: Perf NMI watchdog permanently disabled
+[    3.897006] smp: Bringing up secondary CPUs ...
+[    3.897980] smpboot: Parallel CPU startup disabled by the platform
+[    3.918988] smpboot: x86: Booting SMP configuration:
+[    3.919975] .... node  #0, CPUs:      #1
+[    3.924202] smp: Brought up 1 node, 2 CPUs
+[    3.925981] smpboot: Total of 2 processors activated (9799.97 BogoMIPS)
+[    3.935042] Memory: 5735600K/8384736K available (23521K kernel code, 4971K rwdata, 16560K rodata, 5468K init, 5664K bss, 2641496K reserved, 0K cma-reserved)
+[    4.061005] devtmpfs: initialized
+[    4.234992] x86/mm: Memory block size: 128MB
+[    4.700059] ACPI: PM: Registering ACPI NVS region [mem 0xbf37f000-0xbf3fefff] (524288 bytes)
+[    4.723982] posixtimers hash table entries: 1024 (order: 2, 16384 bytes, linear)
+[    4.735983] futex hash table entries: 512 (32768 bytes on 1 NUMA nodes, total 32 KiB, linear).
+[    4.813121] PM: RTC time: 21:16:41, date: 2026-11-28
+[    4.835986] NET: Registered PF_NETLINK/PF_ROUTE protocol family
+[    4.855983] DMA: preallocated 1024 KiB GFP_KERNEL pool for atomic allocations
+[    4.858981] DMA: preallocated 1024 KiB GFP_KERNEL|GFP_DMA pool for atomic allocations
+[    4.861990] DMA: preallocated 1024 KiB GFP_KERNEL|GFP_DMA32 pool for atomic allocations
+[    4.862993] audit: initializing netlink subsys (disabled)
+[    4.892990] audit: type=2000 audit(1795900599.406:1): state=initialized audit_enabled=0 res=1
+[    4.935249] thermal_sys: Registered thermal governor 'fair_share'
+[    4.935252] thermal_sys: Registered thermal governor 'bang_bang'
+[    4.941976] thermal_sys: Registered thermal governor 'step_wise'
+[    4.947975] thermal_sys: Registered thermal governor 'user_space'
+[    4.953979] thermal_sys: Registered thermal governor 'power_allocator'
+[    4.960982] cpuidle: using governor ladder
+[    4.970996] cpuidle: using governor menu
+[    4.976068] SEV: Using SNP CPUID table, 57 entries present.
+[    4.981976] SEV: SNP running at VMPL0.
+[    4.989375] efi: Freeing EFI boot services memory: 53256K
+[    4.994979] acpiphp: ACPI Hot Plug PCI Controller Driver version: 0.5
+[    5.002224] PCI: Using configuration type 1 for base access
+[    5.007975] PCI: Using configuration type 1 for extended access
+[    5.014116] kprobes: kprobe jump-optimization is enabled. All kprobes are optimized if possible.
+[    5.027006] HugeTLB: registered 1.00 GiB page size, pre-allocated 0 pages
+[    5.027009] HugeTLB: 16380 KiB vmemmap can be freed for a 1.00 GiB page
+[    5.027011] HugeTLB: registered 2.00 MiB page size, pre-allocated 0 pages
+[    5.027012] HugeTLB: 28 KiB vmemmap can be freed for a 2.00 MiB page
+[    5.061952] ACPI: Added _OSI(Module Device)
+[    5.061955] ACPI: Added _OSI(Processor Device)
+[    5.061957] ACPI: Added _OSI(Processor Aggregator Device)
+[    5.080581] ACPI: 3 ACPI AML tables successfully acquired and loaded
+[    5.089300] ACPI: \_SB_: platform _OSC: OS support mask [006e7eff]
+[    5.089745] ACPI: Interpreter enabled
+[    5.089779] ACPI: PM: (supports S0 S3 S4 S5)
+[    5.089781] ACPI: Using IOAPIC for interrupt routing
+[    5.089781] PCI: Using host bridge windows from ACPI; if necessary, use "pci=nocrs" and report a bug
+[    5.089781] PCI: Ignoring E820 reservations for host bridge windows
+[    5.089781] ACPI: Enabled 16 GPEs in block 00 to 0F
+[    5.090151] ACPI: PCI Root Bridge [PCI0] (domain 0000 [bus 00-ff])
+[    5.092204] PCI host bridge to bus 0000:00
+[    5.092212] pci_bus 0000:00: root bus resource [io  0x0000-0x0cf7 window]
+[    5.092217] pci_bus 0000:00: root bus resource [io  0x0d00-0xffff window]
+[    5.092220] pci_bus 0000:00: root bus resource [mem 0x000a0000-0x000bffff window]
+[    5.092223] pci_bus 0000:00: root bus resource [mem 0xc0000000-0xfebfefff window]
+[    5.092226] pci_bus 0000:00: root bus resource [bus 00-ff]
+[    5.092557] pci 0000:00:00.0: [8086:1237] type 00 class 0x060000 conventional PCI endpoint
+[    5.092557] pci 0000:00:01.0: [8086:7110] type 00 class 0x060100 conventional PCI endpoint
+[    5.092733] pci 0000:00:01.3: [8086:7113] type 00 class 0x068000 conventional PCI endpoint
+[    5.093151] pci 0000:00:01.3: quirk: [io  0xb000-0xb03f] claimed by PIIX4 ACPI
+[    5.093320] pci 0000:00:03.0: [1ae0:0042] type 00 class 0x020000 conventional PCI endpoint
+[    5.093320] pci 0000:00:03.0: BAR 0 [mem 0xc0202000-0xc0202fff]
+[    5.093320] pci 0000:00:03.0: BAR 1 [mem 0xc0200000-0xc020007f]
+[    5.093320] pci 0000:00:03.0: BAR 2 [mem 0xc0100000-0xc01fffff]
+[    5.093794] pci 0000:00:04.0: [1ae0:001f] type 00 class 0x010802 conventional PCI endpoint
+[    5.093794] pci 0000:00:04.0: BAR 0 [mem 0xc0000000-0xc0003fff 64bit]
+[    5.093794] pci 0000:00:04.0: BAR 4 [mem 0xc0201000-0xc020103f]
+[    5.095246] ACPI: PCI: Interrupt link LNKA configured for IRQ 10
+[    5.095246] ACPI: PCI: Interrupt link LNKB configured for IRQ 10
+[    5.095246] ACPI: PCI: Interrupt link LNKC configured for IRQ 11
+[    5.095246] ACPI: PCI: Interrupt link LNKD configured for IRQ 11
+[    5.095246] ACPI: PCI: Interrupt link LNKS configured for IRQ 9
+[    5.095902] iommu: Default domain type: Translated
+[    5.095906] iommu: DMA domain TLB invalidation policy: lazy mode
+[    5.097431] SCSI subsystem initialized
+[    5.097560] ACPI: bus type USB registered
+[    5.097593] usbcore: registered new interface driver usbfs
+[    5.097616] usbcore: registered new interface driver hub
+[    5.097628] usbcore: registered new device driver usb
+[    5.097671] pps_core: LinuxPPS API ver. 1 registered
+[    5.097673] pps_core: Software ver. 5.3.6 - Copyright 2005-2007 Rodolfo Giometti <giometti@linux.it>
+[    5.097679] PTP clock support registered
+[    5.097733] EDAC MC: Ver: 3.0.0
+[    5.183973] efivars: Registered efivars operations
+[    5.184503] NetLabel: Initializing
+[    5.184505] NetLabel:  domain hash size = 128
+[    5.184507] NetLabel:  protocols = UNLABELED CIPSOv4 CALIPSO
+[    5.184550] NetLabel:  unlabeled traffic allowed by default
+[    5.184670] mctp: management component transport protocol core
+[    5.184673] NET: Registered PF_MCTP protocol family
+[    5.184698] PCI: Using ACPI for IRQ routing
+[    5.184865] e820: register RAM buffer resource [mem 0x0080d000-0x008fffff]
+[    5.184869] e820: register RAM buffer resource [mem 0x01600000-0x03ffffff]
+[    5.184872] e820: register RAM buffer resource [mem 0xbd1ff000-0xbfffffff]
+[    5.184874] e820: register RAM buffer resource [mem 0xbf0ed000-0xbfffffff]
+[    5.184876] e820: register RAM buffer resource [mem 0xbfba6000-0xbfffffff]
+[    5.184878] e820: register RAM buffer resource [mem 0xbffdb000-0xbfffffff]
+[    5.184878] vgaarb: loaded
+[    5.187996] clocksource: Switched to clocksource kvm-clock
+[    5.188350] VFS: Disk quotas dquot_6.6.0
+[    5.188369] VFS: Dquot-cache hash table entries: 512 (order 0, 4096 bytes)
+[    5.209545] AppArmor: AppArmor Filesystem Enabled
+[    5.209581] pnp: PnP ACPI init
+[    5.210899] pnp: PnP ACPI: found 6 devices
+[    5.218638] clocksource: acpi_pm: mask: 0xffffff max_cycles: 0xffffff, max_idle_ns: 2085701024 ns
+[    5.218773] NET: Registered PF_INET protocol family
+[    5.218913] IP idents hash table entries: 131072 (order: 8, 1048576 bytes, linear)
+[    5.249138] tcp_listen_portaddr_hash hash table entries: 4096 (order: 4, 65536 bytes, linear)
+[    5.249162] Table-perturb hash table entries: 65536 (order: 6, 262144 bytes, linear)
+[    5.249195] TCP established hash table entries: 65536 (order: 7, 524288 bytes, linear)
+[    5.249435] TCP bind hash table entries: 65536 (order: 9, 2097152 bytes, linear)
+[    5.249606] TCP: Hash tables configured (established 65536 bind 65536)
+[    5.249702] MPTCP token hash table entries: 8192 (order: 6, 196608 bytes, linear)
+[    5.249753] UDP hash table entries: 4096 (order: 6, 262144 bytes, linear)
+[    5.249802] UDP-Lite hash table entries: 4096 (order: 6, 262144 bytes, linear)
+[    5.249907] NET: Registered PF_UNIX/PF_LOCAL protocol family
+[    5.249922] NET: Registered PF_XDP protocol family
+[    5.249938] pci_bus 0000:00: resource 4 [io  0x0000-0x0cf7 window]
+[    5.249943] pci_bus 0000:00: resource 5 [io  0x0d00-0xffff window]
+[    5.249946] pci_bus 0000:00: resource 6 [mem 0x000a0000-0x000bffff window]
+[    5.249949] pci_bus 0000:00: resource 7 [mem 0xc0000000-0xfebfefff window]
+[    5.250028] pci 0000:00:00.0: Limiting direct PCI/PCI transfers
+[    5.250117] PCI: CLS 0 bytes, default 64
+[    5.250218] PCI-DMA: Using software bounce buffering for IO (SWIOTLB)
+[    5.250220] software IO TLB: mapped [mem 0x000000009beff000-0x00000000bbeff000] (512MB)
+[    5.250313] SEV: SNP guest platform devices initialized.
+[    5.250328] clocksource: tsc: mask: 0xffffffffffffffff max_cycles: 0x2350b307ff5, max_idle_ns: 440795280316 ns
+[    5.251195] clocksource: Switched to clocksource tsc
+[    5.251996] Initialise system trusted keyrings
+[    5.252020] Key type blacklist registered
+[    5.254119] workingset: timestamp_bits=36 max_order=21 bucket_order=0
+[    5.254724] squashfs: version 4.0 (2009/01/31) Phillip Lougher
+[    5.254913] fuse: init (API version 7.45)
+[    5.337074] integrity: Platform Keyring initialized
+[    5.337082] integrity: Machine keyring initialized
+[    5.355948] Key type asymmetric registered
+[    5.355951] Asymmetric key parser 'x509' registered
+[    5.355989] Block layer SCSI generic (bsg) driver version 0.4 loaded (major 242)
+[    5.356073] io scheduler mq-deadline registered
+[    5.365676] ledtrig-cpu: registered to indicate activity on CPUs
+[    5.365990] input: Power Button as /devices/platform/LNXPWRBN:00/input/input0
+[    5.366068] ACPI: button: Power Button [PWRF]
+[    5.366138] input: Sleep Button as /devices/platform/LNXSLPBN:00/input/input1
+[    5.366202] ACPI: button: Sleep Button [SLPF]
+[    5.371912] Serial: 8250/16550 driver, 32 ports, IRQ sharing enabled
+[    5.405171] 00:02: ttyS0 at I/O 0x3f8 (irq = 4, base_baud = 115200) is a 16550A
+[    5.431849] 00:03: ttyS1 at I/O 0x2f8 (irq = 3, base_baud = 115200) is a 16550A
+[    5.455188] 00:04: ttyS2 at I/O 0x3e8 (irq = 6, base_baud = 115200) is a 16550A
+[    5.478281] 00:05: ttyS3 at I/O 0x2e8 (irq = 7, base_baud = 115200) is a 16550A
+[    5.483097] Linux agpgart interface v0.103
+[    5.491040] tpm_tis MSFT0101:00: 2.0 TPM (device-id 0x9009, rev-id 0)
+[    5.501294] loop: module loaded
+[    5.501547] Key type psk registered
+[    5.503155] ACPI: bus type drm_connector registered
+[    5.503214] nvme nvme0: pci function 0000:00:04.0
+[    5.507493] tun: Universal TUN/TAP device driver, 1.6
+[    5.507594] ACPI: \_SB_.LNKD: Enabled at IRQ 11
+[    5.508051] PPP generic driver version 2.4.2
+[    5.508425] i8042: PNP: PS/2 Controller [PNP0303:KBD,PNP0f13:MOU] at 0x60,0x64 irq 1,12
+[    5.508657] i8042: Warning: Keylock active
+[    5.510744] serio: i8042 KBD port at 0x60,0x64 irq 1
+[    5.510755] serio: i8042 AUX port at 0x60,0x64 irq 12
+[    5.510970] mousedev: PS/2 mouse device common for all mice
+[    5.511218] rtc_cmos PNP0B00:00: RTC can wake from S4
+[    5.512558] rtc_cmos PNP0B00:00: registered as rtc0
+[    5.512718] rtc_cmos PNP0B00:00: setting system clock to 2026-11-28T21:16:42 UTC (1795900602)
+[    5.512814] rtc_cmos PNP0B00:00: alarms up to one day, 114 bytes nvram
+[    5.512835] i2c_dev: i2c /dev entries driver
+[    5.512893] device-mapper: core: CONFIG_IMA_DISABLE_HTABLE is disabled. Duplicate IMA measurements will not be recorded in the IMA log.
+[    5.512908] device-mapper: uevent: version 1.0.3
+[    5.512991] device-mapper: ioctl: 4.50.0-ioctl (2025-04-28) initialised: dm-devel@lists.linux.dev
+[    5.512999] amd_pstate: the _CPC object is not present in SBIOS or ACPI disabled
+[    5.520260] sev-guest sev-guest: Initialized SEV guest driver (using VMPCK0 communication key)
+[    5.520329] drop_monitor: Initializing network drop monitor service
+[    5.521005] NET: Registered PF_INET6 protocol family
+[    5.522635] software IO TLB: Memory encryption is active and system is using DMA bounce buffers
+[    5.522881] Segment Routing with IPv6
+[    5.522896] In-situ OAM (IOAM) with IPv6
+[    5.522945] NET: Registered PF_PACKET protocol family
+[    5.523031] Key type dns_resolver registered
+[    5.525272] IPI shorthand broadcast: enabled
+[    5.529674] sched_clock: Marking stable (5157016653, 372492140)->(7282595495, -1753086702)
+[    5.537272] registered taskstats version 1
+[    5.548718] Loading compiled-in X.509 certificates
+[    5.549461] Loaded X.509 cert 'Build time autogenerated kernel key: 3b6b05fe0aac2832cea285e8824c0ab18a8c1165'
+[    5.550065] Loaded X.509 cert 'Canonical Ltd. Live Patch Signing 2025 Kmod: d541cef61dc7e793b7eb7e899970a2eef0b5dc8c'
+[    5.550780] Loaded X.509 cert 'Canonical Ltd. Live Patch Signing: 14df34d1a87cf37625abec039ef2bf521249b969'
+[    5.551464] Loaded X.509 cert 'Canonical Ltd. Kernel Module Signing 2025 Kmod: 4627603d2357a2a3f81006370894c221175893e9'
+[    5.552116] Loaded X.509 cert 'Canonical Ltd. Kernel Module Signing: 88f752e560a1e0737e31163a466ad7b70a850c19'
+[    5.552119] blacklist: Loading compiled-in revocation X.509 certificates
+[    5.552143] Loaded X.509 cert 'Canonical Ltd. Secure Boot Signing: 61482aa2830d0ab2ad5af10b7250da9033ddcef0'
+[    5.552163] Loaded X.509 cert 'Canonical Ltd. Secure Boot Signing (2017): 242ade75ac4a15e50d50c84b0d45ff3eae707a03'
+[    5.552181] Loaded X.509 cert 'Canonical Ltd. Secure Boot Signing (ESM 2018): 365188c1d374d6b07c3c8f240f8ef722433d6a8b'
+[    5.552198] Loaded X.509 cert 'Canonical Ltd. Secure Boot Signing (2019): c0746fd6c5da3ae827864651ad66ae47fe24b3e8'
+[    5.552222] Loaded X.509 cert 'Canonical Ltd. Secure Boot Signing (2021 v1): a8d54bbb3825cfb94fa13c9f8a594a195c107b8d'
+[    5.552241] Loaded X.509 cert 'Canonical Ltd. Secure Boot Signing (2021 v2): 4cf046892d6fd3c9a5b03f98d845f90851dc6a8c'
+[    5.552260] Loaded X.509 cert 'Canonical Ltd. Secure Boot Signing (2021 v3): 100437bb6de6e469b581e61cd66bce3ef4ed53af'
+[    5.552283] Loaded X.509 cert 'Canonical Ltd. Secure Boot Signing (Ubuntu Core 2019): c1d57b8f6b743f23ee41f4f7ee292f06eecadfb9'
+[    5.562395] Demotion targets for Node 0: null
+[    5.562593] Key type .fscrypt registered
+[    5.562595] Key type fscrypt-provisioning registered
+[    5.562705] Key type big_key registered
+[    5.562708] Key type trusted registered
+[    5.589949] nvme nvme0: 2/0/0 default/read/poll queues
+[    5.590222] Key type encrypted registered
+[    5.590226] AppArmor: AppArmor sha256 policy hashing enabled
+[    5.590234] Loading compiled-in module X.509 certificates
+[    5.590877] Loaded X.509 cert 'Build time autogenerated kernel key: 3b6b05fe0aac2832cea285e8824c0ab18a8c1165'
+[    5.590881] ima: Allocated hash algorithm: sha256
+[    5.622769] ima: No architecture policies found
+[    5.622810] evm: Initialising EVM extended attributes:
+[    5.622812] evm: security.selinux
+[    5.622813] evm: security.SMACK64
+[    5.622814] evm: security.SMACK64EXEC
+[    5.622815] evm: security.SMACK64TRANSMUTE
+[    5.622816] evm: security.SMACK64MMAP
+[    5.622817] evm: security.apparmor
+[    5.622818] evm: security.ima
+[    5.622819] evm: security.capability
+[    5.622820] evm: HMAC attrs: 0x1
+[    5.627180] GPT:Primary header thinks Alt. header is not at the end of the disk.
+[    5.627182] GPT:8388607 != 83886079
+[    5.627184] GPT:Alternate GPT header not at the end of the disk.
+[    5.627186] GPT:8388607 != 83886079
+[    5.627187] GPT: Use GNU Parted to correct GPT errors.
+[    5.627197]  nvme0n1: p1 p14 p15 p16
+[    5.834027] input: AT Translated Set 2 keyboard as /devices/platform/i8042/serio0/input/input2
+[    6.237422] integrity: Loading X.509 certificate: UEFI:db
+[    6.237457] integrity: Loaded X.509 cert 'Microsoft Corporation UEFI CA 2011: 13adbf4309bd82709c8cd54f316ed522988a1bd4'
+[    6.237459] integrity: Loading X.509 certificate: UEFI:db
+[    6.237477] integrity: Loaded X.509 cert 'Microsoft Windows Production PCA 2011: a92902398e16c49778cd90f99e4f9ae17c55af53'
+[    6.237478] integrity: Loading X.509 certificate: UEFI:db
+[    6.237492] integrity: Loaded X.509 cert 'Microsoft Corporation: Windows UEFI CA 2023: aefc5fbbbe055d8f8daa585473499417ab5a5272'
+[    6.237493] integrity: Loading X.509 certificate: UEFI:db
+[    6.237554] integrity: Loaded X.509 cert 'Microsoft UEFI CA 2023: 81aa6b3244c935bce0d6628af39827421e32497d'
+[    6.638425] PM:   Magic number: 2:86:299
+    6.638851] RAS: Correctable Errors collector initialized.
+[    6.639264] clk: Disabling unused clocks
+[    6.639268] PM: genpd: Disabling unused power domains
+[    6.644964] md: Waiting for all devices to be available before autodetect
+[    6.644967] md: If you don't use raid, use raid=noautodetect
+[    6.644969] md: Autodetecting RAID arrays.
+[    6.644971] md: autorun ...
+[    6.644972] md: ... autorun DONE.
+[    6.650409] EXT4-fs (nvme0n1p1): Supports (experimental) DIO atomic writes awu_min: 4096, awu_max: 4096
+[    6.655066] EXT4-fs (nvme0n1p1): mounted filesystem 8833a32e-0608-41ce-bc18-748c06786c5a ro with ordered data mode. Quota mode: none.
+[    6.655080] VFS: Mounted root (ext4 filesystem) readonly on device 259:1.
+[    6.658103] devtmpfs: mounted
+[    6.658644] VFS: Pivoted into new rootfs
+[    6.663836] Freeing unused decrypted memory: 2028K
+[    6.664825] Freeing unused kernel image (initmem) memory: 5468K
+[    6.664859] Write protecting the kernel read-only data: 43008k
+[    6.667295] Freeing unused kernel image (text/rodata gap) memory: 1052K
+[    6.668739] Freeing unused kernel image (rodata/data gap) memory: 1872K
+[    6.727897] x86/mm: Checked W+X mappings: passed, no W+X pages found.
+[    6.727905] Run /sbin/init as init process
+[    6.997322] systemd[1]: Inserted module 'autofs4'
+[   23.395325] systemd[1]: systemd 255.4-1ubuntu8.19 running in system mode (+PAM +AUDIT +SELINUX +APPARMOR +IMA +SMACK +SECCOMP +GCRYPT -GNUTLS +OPENSSL +ACL +BLKID +CURL +ELFUTILS +FIDO2 +IDN2 -IDN +IPTC +KMOD +LIBCRYPTSETUP +LIBFDISK +PCRE2 -PWQUALITY +P11KIT +QRENCODE +TPM2 +BZIP2 +LZ4 +XZ +ZLIB +ZSTD -BPF_FRAMEWORK -XKBCOMMON +UTMP +SYSVINIT default-hierarchy=unified)
+[   23.395333] systemd[1]: Detected virtualization google.
+[   23.395353] systemd[1]: Detected architecture x86-64.
+
+Welcome to [1mUbuntu 24.04.5 LTS[0m!
+
+[   23.403603] systemd[1]: No hostname configured, using default hostname.
+[   23.403688] systemd[1]: Hostname set to <localhost>.
+[   23.413473] systemd[1]: Initializing machine ID from random generator.
+[   23.413573] systemd[1]: Installed transient /etc/machine-id file.
+[   23.745963] systemd[1]: Queued start job for default target graphical.target.
+[   23.759453] systemd[1]: Created slice system-modprobe.slice - Slice /system/modprobe.
+[[0;32m  OK  [0m] Created slice [0;1;39msystem-modprobe.slice[0m - Slice /system/modprobe.
+[[0;32m  OK  [[   23.778628] systemd[1]: Created slice system-serial\x2dgetty.slice - Slice /system/serial-getty.
+0m] Created slice [0;1;39msystem-serial\x2dget…slice[0m - Slice /system/serial-getty.
+[[0;32m  OK  [[   23.797953] systemd[1]: Created slice system-systemd\x2dfsck.slice - Slice /system/systemd-fsck.
+0m] Created slice [0;1;39msystem-systemd\x2dfs…slice[0m - Slice /system/systemd-fsck.
+[[0;32m  OK  [[   23.816873] systemd[1]: Created slice user.slice - User and Session Slice.
+0m] Created slice [0;1;39muser.slice[0m - User and Session Slice.
+[[0;32m  OK  [[   23.832638] systemd[1]: Started systemd-ask-password-wall.path - Forward Password Requests to Wall Directory Watch.
+0m] Started [0;1;39msystemd-ask-password-wall.…[0md Requests to Wall Directory Watch.
+[[0;32m  OK  [[   23.853795] systemd[1]: Set up automount proc-sys-fs-binfmt_misc.automount - Arbitrary Executable File Formats File System Automount Point.
+0m] Set up automount [0;1;39mproc-sys-fs-binfm…[0mormats File System Automount Point.
+         Expecti[   23.876580] systemd[1]: Expecting device dev-disk-by\x2dlabel-BOOT.device - /dev/disk/by-label/BOOT...
+ng device [0;1;39mdev-disk-by\x2dla…device[0m - /dev/disk/by-label/BOOT...
+         Expecti[   23.896606] systemd[1]: Expecting device dev-disk-by\x2dlabel-UEFI.device - /dev/disk/by-label/UEFI...
+ng device [0;1;39mdev-disk-by\x2dla…device[0m - /dev/disk/by-label/UEFI...
+         Expecti[   23.916556] systemd[1]: Expecting device dev-ttyS0.device - /dev/ttyS0...
+ng device [0;1;39mdev-ttyS0.device[0m - /dev/ttyS0...
+[[0;32m  OK  [[   23.930595] systemd[1]: Reached target integritysetup.target - Local Integrity Protected Volumes.
+0m] Reached target [0;1;39mintegritysetup.targ…[0m Local Integrity Protected Volumes.
+[[0;32m  OK  [[   23.949604] systemd[1]: Reached target slices.target - Slice Units.
+0m] Reached target [0;1;39mslices.target[0m - Slice Units.
+[[0;32m  OK  [[   23.963589] systemd[1]: Reached target snapd.mounts-pre.target - Mounting snaps.
+0m] Reached target [0;1;39msnapd.mounts-pre.target[0m - Mounting snaps.
+[[0;32m  OK  [[   23.979565] systemd[1]: Reached target swap.target - Swaps.
+0m] Reached target [0;1;39mswap.target[0m - Swaps.
+[[0;32m  OK  [[   23.992581] systemd[1]: Reached target time-set.target - System Time Set.
+0m] Reached target [0;1;39mtime-set.target[0m - System Time Set.
+[[0;32m  OK  [[   24.008588] systemd[1]: Reached target veritysetup.target - Local Verity Protected Volumes.
+0m] Reached target [0;1;39mveritysetup.target[0m - Local Verity Protected Volumes.
+[[0;32m  OK  [[   24.027687] systemd[1]: Listening on dm-event.socket - Device-mapper event daemon FIFOs.
+0m] Listening on [0;1;39mdm-event.socket[0m - Device-mapper event daemon FIFOs.
+[[0;32m  OK  [[   24.045733] systemd[1]: Listening on lvm2-lvmpolld.socket - LVM2 poll daemon socket.
+0m] Listening on [0;1;39mlvm2-lvmpolld.socket[0m - LVM2 poll daemon socket.
+[[0;32m  OK  [[   24.062690] systemd[1]: Listening on multipathd.socket - multipathd control socket.
+0m] Listening on [0;1;39mmultipathd.socket[0m - multipathd control socket.
+[[0;32m  OK  [[   24.079708] systemd[1]: Listening on syslog.socket - Syslog Socket.
+0m] Listening on [0;1;39msyslog.socket[0m - Syslog Socket.
+[[0;32m  OK  [[   24.093672] systemd[1]: Listening on systemd-fsckd.socket - fsck to fsckd communication Socket.
+0m] Listening on [0;1;39msystemd-fsckd.socket[0m …fsck to fsckd communication Socket.
+[[0;32m  OK  [[   24.112629] systemd[1]: Listening on systemd-initctl.socket - initctl Compatibility Named Pipe.
+0m] Listening on [0;1;39msystemd-initctl.socke…[0m- initctl Compatibility Named Pipe.
+[[0;32m  OK  [[   24.131693] systemd[1]: Listening on systemd-journald-dev-log.socket - Journal Socket (/dev/log).
+0m] Listening on [0;1;39msystemd-journald-dev-…socket[0m - Journal Socket (/dev/log).
+[[0;32m  OK  [[   24.150722] systemd[1]: Listening on systemd-journald.socket - Journal Socket.
+0m] Listening on [0;1;39msystemd-journald.socket[0m - Journal Socket.
+[[0;32m  OK  [[   24.166754] systemd[1]: Listening on systemd-networkd.socket - Network Service Netlink Socket.
+0m] Listening on [0;1;39msystemd-networkd.socket[0m - Network Service Netlink Socket.
+[[0;32m  OK  [[   24.185596] systemd[1]: systemd-pcrextend.socket - TPM2 PCR Extension (Varlink) was skipped because of an unmet condition check (ConditionSecurity=measured-uki).
+0m] Listening on[   24.185786] systemd[1]: Listening on systemd-udevd-control.socket - udev Control Socket.
+ [0;1;39msystemd-udevd-control.socket[0m - udev Control Socket.
+[[0;32m  OK  [[   24.218683] systemd[1]: Listening on systemd-udevd-kernel.socket - udev Kernel Socket.
+0m] Listening on [0;1;39msystemd-udevd-kernel.socket[0m - udev Kernel Socket.
+         Mountin[   24.242667] systemd[1]: Mounting dev-hugepages.mount - Huge Pages File System...
+g [0;1;39mdev-hugepages.mount[0m - Huge Pages File System...
+         Mountin[   24.261163] systemd[1]: Mounting dev-mqueue.mount - POSIX Message Queue File System...
+g [0;1;39mdev-mqueue.mount[0m - POSIX Message Queue File System...
+         Mountin[   24.278624] systemd[1]: Mounting sys-kernel-debug.mount - Kernel Debug File System...
+g [0;1;39msys-kernel-debug.mount[0m - Kernel Debug File System...
+         Mounting [0;1;39msys-k[   24.298656] systemd[1]: Mounting sys-kernel-tracing.mount - Kernel Trace File System...
+ernel-tracing.mount[0m - Kernel Trace File System...
+         Startin[   24.320064] systemd[1]: Starting systemd-journald.service - Journal Service...
+g [0;1;39msystemd-journald.service[0m - Journal Service...
+         Startin[   24.338711] systemd[1]: Starting keyboard-setup.service - Set the console keyboard layout...
+g [0;1;39mkeyboard-setup.service[0m - Set the console keyboard layout...
+         Startin[   24.358672] systemd[1]: Starting kmod-static-nodes.service - Create List of Static Device Nodes...
+g [0;1;39mkmod-static-nodes.service[0m…eate List of Static Device Nodes...[   24.374743] systemd-journald[124]: Collecting audit messages is disabled.
+
+         Startin[   24.389679] systemd[1]: Starting lvm2-monitor.service - Monitoring of LVM2 mirrors, snapshots etc. using dmeventd or progress polling...
+g [0;1;39mlvm2-monitor.service[0m - Mo…ing dmeventd or progress polling...
+         Startin[   24.416658] systemd[1]: Starting modprobe@configfs.service - Load Kernel Module configfs...
+g [0;1;39mmodprobe@configfs.service[0m - Load Kernel Module configfs...
+         Startin[   24.441370] systemd[1]: Starting modprobe@dm_mod.service - Load Kernel Module dm_mod...
+g [0;1;39mmodprobe@dm_mod.service[0m - Load Kernel Module dm_mod...
+         Startin[   24.464747] systemd[1]: Starting modprobe@drm.service - Load Kernel Module drm...
+g [0;1;39mmodprobe@drm.service[0m - Load Kernel Module drm...
+         Startin[   24.486713] systemd[1]: Starting modprobe@efi_pstore.service - Load Kernel Module efi_pstore...
+g [0;1;39mmodprobe@efi_pstore.servi…[0m - Load Kernel Module[   24.502428] pstore: Using crash dump compression: deflate
+ efi_pstore...
+         Starting [0;1;39mmodprobe@fuse.service[0m - Load Kern[   24.914972] systemd[1]: Starting modprobe@fuse.service - Load Kernel Module fuse...
+el Module fuse...
+         Startin[   24.933308] systemd[1]: Starting modprobe@loop.service - Load Kernel Module loop...
+g [0;1;39mmodprobe@loop.service[0m - Load Kernel Module loop...
+         Startin[   24.957146] systemd[1]: Starting modprobe@nvme_fabrics.service - Load Kernel Module nvme_fabrics...
+g [0;1;39mmodprobe@nvme_fabrics.ser…[0m Load Kernel Module nvme_fabrics...
+[   24.976623] systemd[1]: netplan-ovs-cleanup.service - OpenVSwitch configuration for cleanup was skipped because of an unmet condition check (ConditionFileIsExecutable=/usr/bin/ovs-vsctl).
+         Startin[   25.000719] systemd[1]: Starting systemd-fsck-root.service - File System Check on Root Device...
+g [0;1;39msystemd-fsck-root.service[0m…File System Check on Root Device...
+         Startin[   25.024339] systemd[1]: Starting systemd-modules-load.service - Load Kernel Modules...
+g [0;1;39msystemd-modules-load.service[0m - Load Kernel Modules...
+[   25.041598] systemd[1]: systemd-pcrmachine.service - TPM2 PCR Machine ID Measurement was skipped because of an unmet condition check (ConditionSecurity=measured-uki).
+[   25.041712] systemd[1]: systemd-tpm2-setup-early.service - TPM2 SRK Setup (Early) was skipped because of an unmet condition check (ConditionSecurity=measured-uki).
+         Startin[   25.084711] systemd[1]: Starting systemd-udev-trigger.service - Coldplug All udev Devices...
+g [0;1;39msystemd-udev-trigger.service[0m - Coldplug All udev Devices...
+[[0;32m  OK  [[   25.103388] systemd[1]: Started systemd-journald.service - Journal Service.
+0m] Started [0;1;39msystemd-journald.service[0m - Journal Service.
+[[0;32m  OK  [0m] Mounted [0;1;39mdev-hugepages.mount[0m - Huge Pages File System.
+[[0;32m  OK  [0m] Mounted [0;1;39mdev-mqueue.mount[0m - POSIX Message Queue File System.
+[[0;32m  OK  [0m] Mounted [0;1;39msys-kernel-debug.mount[0m - Kernel Debug File System.
+[[0;32m  OK  [0m] Mounted [0;1;39msys-kernel-tracing.mount[0m - Kernel Trace File System.
+[[0;32m  OK  [0m] Finished [0;1;39mkeyboard-setup.service[0m - Set the console keyboard layout.
+[[0;32m  OK  [0m] Finished [0;1;39mkmod-static-nodes.service[0m…Create List of Static Device Nodes.
+[[0;32m  OK  [0m] Finished [0;1;39mmodprobe@configfs.service[0m - Load Kernel Module configfs.
+[[0;32m  OK  [0m] Finished [0;1;39mmodprobe@dm_mod.service[0m - Load Kernel Module dm_mod.
+[[0;32m  OK  [0m] Finished [0;1;39mmodprobe@drm.service[0m - Load Kernel Module drm.
+[[0;32m  OK  [0m] Finished [0;1;39mmodprobe@fuse.service[0m - Load Kernel Module fuse.
+[[0;32m  OK  [0m] Finished [0;1;39mmodprobe@loop.service[0m - Load Kernel Module loop.
+[[0;32m  OK  [0m] Finished [0;1;39mmodprobe@nvme_fabrics.ser…[0m - Load Kernel Module nvme_fabrics.
+         Mounting [0;1;39msys-fs-fuse-connections.mount[0m - FUSE Control File System...
+         Mounting [0;1;39msys-kernel-config.mount[0m - Kernel Configuration File System...
+[[0;32m  OK  [0m] Started [0;1;39msystemd-fsckd.service[0m - Fi…stem Check Daemon to report status.
+         Starting [0;1;39msystemd-tmpfiles-setup-de…[0m Device Nodes in /dev gracefully...
+[[0;32m  OK  [0m] Finished [0;1;39mlvm2-monitor.service[0m - Mo…using dmeventd or progress polling.
+[[0;32m  OK  [0m] Finished [0;1;39msystemd-modules-load.service[0m - Load Kernel Modules.
+[[0;32m  OK  [0m] Mounted [0;1;39msys-fs-fuse-connections.mount[0m - FUSE Control File System.
+[[0;32m  OK  [0m] Mounted [0;1;39msys-kernel-config.mount[0m - Kernel Configuration File System.
+         Starting [0;1;39msystemd-sysctl.service[0m - Apply Kernel Variables...
+[[0;32m  OK  [0m] Finished [0;1;39msystemd-udev-trigger.service[0m - Coldplug All udev Devices.
+[[0;32m  OK  [0m] Finished [0;1;39msystemd-fsck-root.service[0m - File System Check on Root Device.
+         Starting [0;1;39msystemd-remount-fs.servic…[0munt Root and Kernel File Systems...
+[   25.656469] EXT4-fs (nvme0n1p1): re-mounted 8833a32e-0608-41ce-bc18-748c06786c5a r/w.
+[[0;32m  OK  [0m] Finished [0;1;39msystemd-remount-fs.servic…[0mmount Root and Kernel File Systems.
+         Starting [0;1;39mmultipathd.service[0m - Devi…pper Multipath Device Controller...
+         Starting [0;1;39msystemd-journal-flush.ser…[0msh Journal to Persistent Storage...
+         Starting [0;1;39msystemd-random-seed.service[0m - Load/Save OS Random Seed...
+[   25.729034] systemd-journald[124]: Received client request to flush runtime journal.
+[[0;32m  OK  [0m] Finished [0;1;39msystemd-random-seed.service[0m - Load/Save OS Random Seed.
+[[0;32m  OK  [0m] Finished [0;1;39msystemd-journal-flush.ser…[0mlush Journal to Persistent Storage.
+[[0;32m  OK  [0m] Finished [0;1;39msystemd-sysctl.service[0m - Apply Kernel Variables.
+[[0;32m  OK  [0m] Finished [0;1;39msystemd-tmpfiles-setup-de…[0mic Device Nodes in /dev gracefully.
+         Starting [0;1;39msystemd-sysusers.service[0m - Create System Users...
+[[0;32m  OK  [0m] Started [0;1;39mmultipathd.service[0m - Devic…Mapper Multipath Device Controller.
+[[0;32m  OK  [0m] Finished [0;1;39msystemd-sysusers.service[0m - Create System Users.
+         Starting [0;1;39msystemd-tmpfiles-setup-de…[0meate Static Device Nodes in /dev...
+[[0;32m  OK  [0m] Finished [0;1;39msystemd-tmpfiles-setup-de…[0mCreate Static Device Nodes in /dev.
+         Starting [0;1;39msystemd-udevd.service[0m - R…ager for Device Events and Files...
+[[0;32m  OK  [0m] Started [0;1;39msystemd-udevd.service[0m - Ru…anager for Device Events and Files.
+[[0;32m  OK  [0m] Reached target [0;1;39mlocal-fs-pre.target[0m…Preparation for Local File Systems.
+         Mounting [0;1;39msnap-core24-2307.mount[0m - …t unit for core24, revision 2307...
+         Mounting [0;1;39msnap-google\x2dcloud\x2dc…[0mr google-cloud-cli, revision 525...
+         Mounting [0;1;39msnap-snapd-28332.mount[0m - …t unit for snapd, revision 28332...
+[[0;32m  OK  [0m] Started [0;1;39msystemd-ask-password-conso…[0mequests to Console Directory Watch.
+[[0;32m  OK  [0m] Reached target [0;1;39mcryptsetup.target[0m - Local Encrypted Volumes.
+[[0;32m  OK  [0m] Mounted [0;1;39msnap-core24-2307.mount[0m - Mount unit for core24, revision 2307.
+[[0;32m  OK  [0m] Found device [0;1;39mdev-ttyS0.device[0m - /dev/ttyS0.
+[[0;32m  OK  [0m] Mounted [0;1;39msnap-google\x2dcloud\x2dcl…[0mfor google-cloud-cli, revision 525.
+[[0;32m  OK  [0m] Mounted [0;1;39msnap-snapd-28332.mount[0m - Mount unit for snapd, revision 28332.
+[[0;32m  OK  [0m] Reached target [0;1;39msnapd.mounts.target[0m - Mounted snaps.
+[   27.930545] piix4_smbus 0000:00:01.3: SMBus base address uninitialized - upgrade BIOS or use force_addr=0xaddr
+[[0;32m  OK  [0m] Listening on [0;1;39msystemd-rfkill.socket[0m…ll Switch Status /dev/rfkill Watch.
+[[0;32m  OK  [0m] Finished [0;1;39mmodprobe@efi_pstore.service[0m - Load Kernel Module efi_pstore.
+[[0;32m  OK  [0m] Found device [0;1;39mdev-disk-by\x2dlabel-BOOT.device[0m - nvme_card-pd BOOT.
+[[0;32m  OK  [0m] Found device [0;1;39mdev-disk-by\x2dlabel-UEFI.device[0m - nvme_card-pd UEFI.
+         Starting [0;1;39msystemd-fsck@dev-disk-by\…[0mCheck on /dev/disk/by-label/BOOT...
+         Starting [0;1;39msystemd-fsck@dev-disk-by\…[0mCheck on /dev/disk/by-label/UEFI...
+Checking in progress on 1 disk (0.0% complete)[[0;32m  OK  [0m] Finished [0;1;39msystemd-fsck@dev-disk-by\…[0mm Check on /dev/disk/by-label/BOOT.
+         Mounting [0;1;39mboot.mount[0m - /boot...
+Checking in progress on 0 disks (100.0% complete)[[0;32m  OK  [0m] Mounted [0;1;39mboot.mount[0m - /boot.
+[[0;32m  OK  [0m] Finished [0;1;39msystemd-fsck@dev-disk-by\…[0mm Check on /dev/disk/by-label/UEFI.
+         Mounting [0;1;39mboot-efi.mount[0m - /boot/efi...
+[[0;32m  OK  [0m] Mounted [0;1;39mboot-efi.mount[0m - /boot/efi.
+[[0;32m  OK  [0m] Reached target [0;1;39mlocal-fs.target[0m - Local File Systems.
+[[0;32m  OK  [0m] Listening on [0;1;39msystemd-sysext.socket[0m…tension Image Management (Varlink).
+         Starting [0;1;39mapparmor.service[0m - Load AppArmor profiles...
+         Starting [0;1;39mconsole-setup.service[0m - Set console font and keymap...
+         Starting [0;1;39mfinalrd.service[0m - Create …time dir for shutdown pivot root...
+         Starting [0;1;39mldconfig.service[0m - Rebuild Dynamic Linker Cache...
+         Starting [0;1;39mplymouth-read-write.servi…[0mymouth To Write Out Runtime Data...
+         Starting [0;1;39msystemd-binfmt.service[0m - Set Up Additional Binary Formats...
+         Starting [0;1;39msystemd-tmpfiles-setup.se…[0me Volatile Files and Directories...
+         Starting [0;1;39mufw.service[0m - Uncomplicated firewall...
+[[0;32m  OK  [0m] Finished [0;1;39mconsole-setup.service[0m - Set console font and keymap.
+[[0;32m  OK  [0m] Finished [0;1;39mfinalrd.service[0m - Create …untime dir for shutdown pivot root.
+[[0;32m  OK  [0m] Finished [0;1;39mplymouth-read-write.servi…[0mPlymouth To Write Out Runtime Data.
+[[0;32m  OK  [0m] Finished [0;1;39mufw.service[0m - Uncomplicated firewall.
+[[0;32m  OK  [0m] Finished [0;1;39msystemd-tmpfiles-setup.se…[0mate Volatile Files and Directories.
+         Mounting [0;1;39mproc-sys-fs-binfmt_misc.m…[0mcutable File Formats File System...
+         Starting [0;1;39msystemd-journal-catalog-u…ervice[0m - Rebuild Journal Catalog...
+         Starting [0;1;39msystemd-machine-id-commit…[0mt a transient machine-id on disk...
+         Starting [0;1;39msystemd-resolved.service[0m - Network Name Resolution...
+         Starting [0;1;39msystemd-update-utmp.servi…[0mord System Boot/Shutdown in UTMP...
+         Starting [0;1;39mcloud-init-local.service[0m …-init: Local Stage (pre-network)...
+[[0;32m  OK  [0m] Mounted [0;1;39mproc-sys-fs-binfmt_misc.mo…[0mxecutable File Formats File System.
+[[0;32m  OK  [0m] Finished [0;1;39msystemd-binfmt.service[0m - Set Up Additional Binary Formats.
+[[0;32m  OK  [0m] Finished [0;1;39msystemd-update-utmp.servi…[0mecord System Boot/Shutdown in UTMP.
+[[0;32m  OK  [0m] Finished [0;1;39msystemd-journal-catalog-u….service[0m - Rebuild Journal Catalog.
+[[0;32m  OK  [0m] Finished [0;1;39msystemd-machine-id-commit…[0mmit a transient machine-id on disk.
+[[0;32m  OK  [0m] Started [0;1;39msystemd-resolved.service[0m - Network Name Resolution.
+[[0;32m  OK  [0m] Reached target [0;1;39mnss-lookup.target[0m - Host and Network Name Lookups.
+[[0;32m  OK  [0m] Finished [0;1;39mapparmor.service[0m - Load AppArmor profiles.
+         Starting [0;1;39msnapd.apparmor.service[0m - …iles managed internally by snapd...
+[[0;32m  OK  [0m] Finished [0;1;39mldconfig.service[0m - Rebuild Dynamic Linker Cache.
+         Starting [0;1;39msystemd-update-done.service[0m - Update is Completed...
+[[0;32m  OK  [0m] Finished [0;1;39msystemd-update-done.service[0m - Update is Completed.
+[[0;32m  OK  [0m] Finished [0;1;39msnapd.apparmor.service[0m - …ofiles managed internally by snapd.
+[   39.322880] cloud-init[527]: Cloud-init v. 26.2-0ubuntu1~24.04.2 running 'init-local' at Sat, 28 Nov 2026 21:17:16 +0000. Up 39.30 seconds.
+         Starting [0;1;39mmodprobe@dm_mod.service[0m - Load Kernel Module dm_mod...
+         Starting [0;1;39mmodprobe@efi_pstore.servi…[0m - Load Kernel Module efi_pstore...
+         Starting [0;1;39mmodprobe@loop.service[0m - Load Kernel Module loop...
+[[0;32m  OK  [0m] Finished [0;1;39mmodprobe@dm_mod.service[0m - Load Kernel Module dm_mod.
+[[0;32m  OK  [0m] Finished [0;1;39mmodprobe@efi_pstore.service[0m - Load Kernel Module efi_pstore.
+[[0;32m  OK  [0m] Finished [0;1;39mmodprobe@loop.service[0m - Load Kernel Module loop.
+         Starting [0;1;39mmodprobe@dm_mod.service[0m - Load Kernel Module dm_mod...
+         Starting [0;1;39mmodprobe@efi_pstore.servi…[0m - Load Kernel Module efi_pstore...
+         Starting [0;1;39mmodprobe@loop.service[0m - Load Kernel Module loop...
+[[0;32m  OK  [0m] Finished [0;1;39mmodprobe@dm_mod.service[0m - Load Kernel Module dm_mod.
+[[0;32m  OK  [0m] Finished [0;1;39mmodprobe@efi_pstore.service[0m - Load Kernel Module efi_pstore.
+[[0;32m  OK  [0m] Finished [0;1;39mmodprobe@loop.service[0m - Load Kernel Module loop.
+[[0;32m  OK  [0m] Finished [0;1;39mcloud-init-local.service[0m …ud-init: Local Stage (pre-network).
+[[0;32m  OK  [0m] Reached target [0;1;39mnetwork-pre.target[0m - Preparation for Network.
+         Starting [0;1;39msystemd-networkd.service[0m - Network Configuration...
+[[0;32m  OK  [0m] Started [0;1;39msystemd-networkd.service[0m - Network Configuration.
+[[0;32m  OK  [0m] Reached target [0;1;39mnetwork.target[0m - Network.
+         Starting [0;1;39msystemd-networkd-wait-onl…[0mait for Network to be Configured...
+[[0;32m  OK  [0m] Finished [0;1;39msystemd-networkd-wait-onl…[0m Wait for Network to be Configured.
+         Starting [0;1;39mcloud-init.service[0m - Cloud-init: Network Stage...
+[   44.373786] cloud-init[623]: Cloud-init v. 26.2-0ubuntu1~24.04.2 running 'init' at Sat, 28 Nov 2026 21:17:21 +0000. Up 44.35 seconds.
+[   44.387243] cloud-init[623]: ci-info: ++++++++++++++++++++++++++++++++++++++Net device info+++++++++++++++++++++++++++++++++++++++
+[   44.400119] cloud-init[623]: ci-info: +--------+------+---------------------------+-----------------+--------+-------------------+
+[   44.413165] cloud-init[623]: ci-info: | Device |  Up  |          Address          |       Mask      | Scope  |     Hw-Address    |
+[   44.426147] cloud-init[623]: ci-info: +--------+------+---------------------------+-----------------+--------+-------------------+
+[   44.439138] cloud-init[623]: ci-info: |  ens3  | True |        10.164.0.33        | 255.255.255.255 | global | 42:01:0a:a4:00:21 |
+[   44.452130] cloud-init[623]: ci-info: |  ens3  | True | fe80::4001:aff:fea4:21/64 |        .        |  link  | 42:01:0a:a4:00:21 |
+[   44.465159] cloud-init[623]: ci-info: |   lo   | True |         127.0.0.1         |    255.0.0.0    |  host  |         .         |
+[   44.478168] cloud-init[623]: ci-info: |   lo   | True |          ::1/128          |        .        |  host  |         .         |
+[   44.491137] cloud-init[623]: ci-info: +--------+------+---------------------------+-----------------+--------+-------------------+
+[   44.504091] cloud-init[623]: ci-info: +++++++++++++++++++++++++++++++Route IPv4 info++++++++++++++++++++++++++++++++
+[   44.516126] cloud-init[623]: ci-info: +-------+-----------------+------------+-----------------+-----------+-------+
+[   44.528171] cloud-init[623]: ci-info: | Route |   Destination   |  Gateway   |     Genmask     | Interface | Flags |
+[   44.540154] cloud-init[623]: ci-info: +-------+-----------------+------------+-----------------+-----------+-------+
+[   44.552166] cloud-init[623]: ci-info: |   0   |     0.0.0.0     | 10.164.0.1 |     0.0.0.0     |    ens3   |   UG  |
+[   44.564131] cloud-init[623]: ci-info: |   1   |    10.164.0.1   |  0.0.0.0   | 255.255.255.255 |    ens3   |   UH  |
+[   44.576110] cloud-init[623]: ci-info: |   2   | 169.254.169.254 | 10.164.0.1 | 255.255.255.255 |    ens3   |  UGH  |
+[   44.588108] cloud-init[623]: ci-info: +-------+-----------------+------------+-----------------+-----------+-------+
+[   44.600102] cloud-init[623]: ci-info: +++++++++++++++++++Route IPv6 info+++++++++++++++++++
+[   44.609074] cloud-init[623]: ci-info: +-------+-------------+---------+-----------+-------+
+[   44.618076] cloud-init[623]: ci-info: | Route | Destination | Gateway | Interface | Flags |
+[   44.627089] cloud-init[623]: ci-info: +-------+-------------+---------+-----------+-------+
+[   44.636082] cloud-init[623]: ci-info: |   0   |  fe80::/64  |    ::   |    ens3   |   U   |
+[   44.645073] cloud-init[623]: ci-info: |   2   |    local    |    ::   |    ens3   |   U   |
+[   44.654121] cloud-init[623]: ci-info: |   3   |  multicast  |    ::   |    ens3   |   U   |
+[   44.663091] cloud-init[623]: ci-info: +-------+-------------+---------+-----------+-------+
+[   47.038372] cloud-init[623]: Generating public/private rsa key pair.
+[   47.046166] cloud-init[623]: Your identification has been saved in /etc/ssh/ssh_host_rsa_key
+[   47.056164] cloud-init[623]: Your public key has been saved in /etc/ssh/ssh_host_rsa_key.pub
+[   47.066149] cloud-init[623]: The key fingerprint is:
+[   47.072144] cloud-init[623]: SHA256:bFlL+jgSyxHU+J0iZ0iVvCHME6E0Fw16OQuebktVqMk root@vg-aq-custodian-1-20261128t211405z
+[   47.084154] cloud-init[623]: The key's randomart image is:
+[   47.091181] cloud-init[623]: +---[RSA 3072]----+
+[[0;32m  OK  [0m] Finished [0;1;39mcloud-init.service[0m - Cloud-init: Network Stage.
+[   47.098144] cloud-init[623]: |    ooB@..       |
+[   47.112115] cloud-init[623]: |   . *Bo*        |
+[   47.118119] cloud-init[623]: |    +.*=.+o.     |
+[[0;32m  OK  [0m] Reached target [0;1;39mcloud-config.target[0m - Cloud-config availability.
+[   47.118338] cloud-init[623]: |   o *o**=o.     |
+[[0;32m  OK  [0m] Reached target [0;1;39mnetwork-online.target[0m - Network is Online.
+[   47.132333] cloud-init[623]: |    E =+S..      |
+[[0;32m  OK  [0m] Reached target [0;1;39msysinit.target[0m - System Initialization.
+[   47.146341] cloud-init[623]: |   . o = o       |
+[[0;32m  OK  [0m] Started [0;1;39mgce-workload-cert-refresh.…[0mWorkload Certificate refresh timer.
+[   47.165137] cloud-init[623]: |    + + o .      |
+[[0;32m  OK  [0m] Started [0;1;39mgoogle-oslogin-cache.timer[0m - NSS cache refresh timer.
+[   47.181121] cloud-init[623]: |   o . . .       |
+[[0;32m  OK  [0m] Started [0;1;39msystemd-tmpfiles-clean.tim…[0my Cleanup of Temporary Directories.
+[   47.195112] cloud-init[623]: |    .            |
+[[0;32m  OK  [0m] Started [0;1;39mupdate-notifier-download.t…[0mhat failed at package install time.
+[   47.211119] cloud-init[623]: +----[SHA256]-----+
+[[0;32m  OK  [0m] Reached target [0;1;39mpaths.target[0m - Path Units.
+[   47.211345] cloud-init[623]: Generating public/private ecdsa key pair.
+[[0;32m  OK  [0m] Listening on [0;1;39mcloud-init-hotplugd.s…t[0m - cloud-init hotplug hook socket.
+[   47.239121] cloud-init[623]: Your identification has been saved in /etc/ssh/ssh_host_ecdsa_key
+[[0;32m  OK  [0m] Listening on [0;1;39mdbus.socket[0m - D-Bus System Message Bus Socket.
+[   47.258118] cloud-init[623]: Your public key has been saved in /etc/ssh/ssh_host_ecdsa_key.pub
+[[0;32m  OK  [0m] Listening on [0;1;39miscsid.socket[0m - Open-iSCSI iscsid Socket.
+[   47.276114] cloud-init[623]: The key fingerprint is:
+         Starting [0;1;39mlxd-installer.socket[0m - He…er to install lxd snap on demand...
+[   47.290126] cloud-init[623]: SHA256:WG8X/qTpG05EE6Hvv3MxinA/5kB3mshkIMgkAVcphlo root@vg-aq-custodian-1-20261128t211405z
+         Starting [0;1;39msnapd.socket[0m - Socket activation for snappy daemon...
+[   47.310452] cloud-init[623]: The key's randomart image is:
+[   47.325194] cloud-init[623]: +---[ECDSA 256]---+
+[[0;32m  OK  [0m] Listening on [0;1;39mssh.socket[0m - OpenBSD Secure Shell server socket.
+[   47.331178] cloud-init[623]: | .o+oo.     o.   |
+[   47.345120] cloud-init[623]: | .Eo+..    . .   |
+[[0;32m  OK  [0m] Listening on [0;1;39muuidd.socket[0m - UUID daemon activation socket.
+[   47.345339] cloud-init[623]: |... .o .... +    |
+[[0;32m  OK  [0m] Finished [0;1;39mblk-availability.service[0m - Availability of block devices.
+[   47.365120] cloud-init[623]: |.      o...+ o   |
+[   47.379108] cloud-init[623]: |      . S o+=... |
+[   47.379213] cloud-init[623]: |         o==o=+o |
+[[0;32m  OK  [0m] Listening on [0;1;39mlxd-installer.socket[0m …lper to install lxd snap on demand.
+[   47.379333] cloud-init[623]: |          o+Ooo o|
+[[0;32m  OK  [0m] Listening on [0;1;39msnapd.socket[0m - Socket activation for snappy daemon.
+[   47.405136] cloud-init[623]: |           =.B. .|
+[[0;32m  OK  [0m] Reached target [0;1;39msockets.target[0m - Socket Units.
+[   47.419131] cloud-init[623]: |            *o++ |
+[[0;32m  OK  [0m] Reached target [0;1;39mbasic.target[0m - Basic System.
+[   47.432118] cloud-init[623]: +----[SHA256]-----+
+         Starting [0;1;39mchrony.service[0m - chrony, an NTP client/server...
+[   47.446333] cloud-init[623]: Generating public/private ed25519 key pair.
+         Starting [0;1;39mcloud-config.service[0m - Cloud-init: Config Stage...
+[   47.462153] cloud-init[623]: Your identification has been saved in /etc/ssh/ssh_host_ed25519_key
+[   47.479128] cloud-init[623]: Your public key has been saved in /etc/ssh/ssh_host_ed25519_key.pub
+         Starting [0;1;39mdbus.service[0m - D-Bus System Message Bus...
+[   47.489126] cloud-init[623]: The key fingerprint is:
+[   47.502208] cloud-init[623]: SHA256:fiHL+yRfzYGYl6jgMlAfZNP9RcEMowkz9qz3jFTTz5U root@vg-aq-custodian-1-20261128t211405z
+[   47.502522] cloud-init[623]: The key's randomart image is:
+[   47.502588] cloud-init[623]: +--[ED25519 256]--+
+[[0;32m  OK  [0m] Started [0;1;39mdmesg.service[0m - Save initial kernel messages after boot.
+[   47.519787] cloud-init[623]: |      +.=.  o=o. |
+[   47.541152] cloud-init[623]: |     o o.*.o o+ .|
+[   47.547308] cloud-init[623]: |    . .   =.o..E.|
+         Starting [0;1;39me2scrub_reap.service[0m - Re…ne ext4 Metadata Check Snapshots...
+[   47.562136] cloud-init[623]: |   . . . . =.+ o.|
+         Starting [0;1;39mgce-workload-cert-refresh…[0mGCE Workload Certificate refresh...
+[   47.568517] cloud-init[623]: |  .   o S B + . o|
+[   47.585132] cloud-init[623]: |   . . + * * o . |
+[   47.585379] cloud-init[623]: |    o . * + + o  |
+[[0;32m  OK  [0m] Started [0;1;39mgoogle-osconfig-agent.service[0m - Google OSConfig Agent.
+[   47.592356] cloud-init[623]: |     o   * .     |
+[   47.612182] cloud-init[623]: |        ..o      |
+[   47.618144] cloud-init[623]: +----[SHA256]-----+
+         Starting [0;1;39mgoogle-oslogin-cache.service[0m - NSS cache refresh...
+         Starting [0;1;39mgrub-common.service[0m - Record successful boot for GRUB...
+         Starting [0;1;39mnetworkd-dispatcher.servi…[0mcher daemon for systemd-networkd...
+         Starting [0;1;39mnvmf-autoconnect.service[0m …ystems automatically during boot...
+         Starting [0;1;39mpollinate.service[0m - Polli…e pseudo random number generator...
+         Starting [0;1;39mrsyslog.service[0m - System Logging Service...
+         Starting [0;1;39msecureboot-db.service[0m - Secure Boot updates for DB and DBX...
+[[0;32m  OK  [0m] Reached target [0;1;39mgetty-pre.target[0m - Preparation for Logins.
+         Starting [0;1;39msnapd.seeded.service[0m - Wait until snapd is fully seeded...
+         Starting [0;1;39msnapd.service[0m - Snap Daemon...
+         Starting [0;1;39msysstat.service[0m - Resets System Activity Logs...
+         Starting [0;1;39msystemd-logind.service[0m - User Login Management...
+[[0;32m  OK  [0m] Started [0;1;39mubuntu-advantage.service[0m - Ubuntu Pro Background Auto Attach.
+[[0;32m  OK  [0m] Started [0;1;39mdbus.service[0m - D-Bus System Message Bus.
+[[0;32m  OK  [0m] Finished [0;1;39me2scrub_reap.service[0m - Re…line ext4 Metadata Check Snapshots.
+[[0;32m  OK  [0m] Finished [0;1;39mgoogle-oslogin-cache.service[0m - NSS cache refresh.
+[[0;32m  OK  [0m] Finished [0;1;39mnvmf-autoconnect.service[0m …bsystems automatically during boot.
+[[0;32m  OK  [0m] Reached target [0;1;39mremote-fs-pre.targe…[0mreparation for Remote File Systems.
+[[0;32m  OK  [0m] Reached target [0;1;39mremote-fs.target[0m - Remote File Systems.
+         Starting [0;1;39mapport.service[0m - automatic crash report generation...
+[[0;32m  OK  [0m] Started [0;1;39mcron.service[0m - Regular background program processing daemon.
+         Starting [0;1;39msystemd-user-sessions.service[0m - Permit User Sessions...
+[   48.176956] cloud-init[833]: Cloud-init v. 26.2-0ubuntu1~24.04.2 running 'modules:config' at Sat, 28 Nov 2026 21:17:25 +0000. Up 48.13 seconds.
+[[0;32m  OK  [0m] Finished [0;1;39msysstat.service[0m - Resets System Activity Logs.
+[[0;32m  OK  [0m] Finished [0;1;39msystemd-user-sessions.service[0m - Permit User Sessions.
+         Starting [0;1;39mplymouth-quit-wait.servic…[0md until boot process finishes up...
+         Starting [0;1;39mplymouth-quit.service[0m - Terminate Plymouth Boot Screen...
+         Starting [0;1;39msystemd-hostnamed.service[0m - Hostname Service...
+[[0;32m  OK  [0m] Finished [0;1;39mplymouth-quit-wait.servic…[0mold until boot process finishes up.
+[[0;32m  OK  [0m] Finished [0;1;39mplymouth-quit.service[0m - Terminate Plymouth Boot Screen.
+[[0;32m  OK  [0m] Started [0;1;39mserial-getty@ttyS0.service[0m - Serial Getty on ttyS0.
+         Starting [0;1;39msetvtrgb.service[0m - Set console scheme...
+[[0;32m  OK  [0m] Started [0;1;39msystemd-logind.service[0m - User Login Management.
+[[0;32m  OK  [0m] Started [0;1;39munattended-upgrades.service[0m - Unattended Upgrades Shutdown.
+[[0;32m  OK  [0m] Finished [0;1;39msetvtrgb.service[0m - Set console scheme.
+[[0;32m  OK  [0m] Created slice [0;1;39msystem-getty.slice[0m - Slice /system/getty.
+[[0;32m  OK  [0m] Started [0;1;39mgetty@tty1.service[0m - Getty on tty1.
+[[0;32m  OK  [0m] Reached target [0;1;39mgetty.target[0m - Login Prompts.
+[[0;32m  OK  [0m] Finished [0;1;39mgrub-common.service[0m - Record successful boot for GRUB.
+[[0;32m  OK  [0m] Started [0;1;39msystemd-hostnamed.service[0m - Hostname Service.
+         Starting [0;1;39mgrub-initrd-fallback.service[0m - GRUB failed boot detection...
+         Starting [0;1;39mpolkit.service[0m - Authorization Manager...
+[[0;32m  OK  [0m] Finished [0;1;39mgrub-initrd-fallback.service[0m - GRUB failed boot detection.
+[[0;32m  OK  [0m] Started [0;1;39mchrony.service[0m - chrony, an NTP client/server.
+[[0;32m  OK  [0m] Reached target [0;1;39mtime-sync.target[0m - System Time Synchronized.
+[[0;32m  OK  [0m] Started [0;1;39mapt-daily.timer[0m - Daily apt download activities.
+[[0;32m  OK  [0m] Started [0;1;39mapt-daily-upgrade.timer[0m - …y apt upgrade and clean activities.
+[[0;32m  OK  [0m] Started [0;1;39mdpkg-db-backup.timer[0m - Daily dpkg database backup timer.
+[[0;32m  OK  [0m] Started [0;1;39me2scrub_all.timer[0m - Period…Metadata Check for All Filesystems.
+[[0;32m  OK  [0m] Started [0;1;39mfstrim.timer[0m - Discard unused filesystem blocks once a week.
+[[0;32m  OK  [0m] Started [0;1;39mlogrotate.timer[0m - Daily rotation of log files.
+[[0;32m  OK  [0m] Started [0;1;39mman-db.timer[0m - Daily man-db regeneration.
+[[0;32m  OK  [0m] Started [0;1;39mmotd-news.timer[0m - Message of the Day.
+[[0;32m  OK  [0m] Started [0;1;39msysstat-collect.timer[0m - Ru…y accounting tool every 10 minutes.
+[[0;32m  OK  [0m] Started [0;1;39msysstat-summary.timer[0m - Ge… of yesterday's process accounting.
+[[0;32m  OK  [0m] Started [0;1;39mupdate-notifier-motd.timer[0m… a new version of Ubuntu available.
+[[0;32m  OK  [0m] Reached target [0;1;39mtimers.target[0m - Timer Units.
+[[0;32m  OK  [0m] Started [0;1;39mrsyslog.service[0m - System Logging Service.
+2026-11-28T21:17:27.403025+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Mounted dev-hugepages.mount - Huge Pages File System.
+2026-11-28T21:17:27.408106+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Mounted dev-mqueue.mount - POSIX Message Queue File System.
+2026-11-28T21:17:27.408125+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Mounted sys-kernel-debug.mount - Kernel Debug File System.
+2026-11-28T21:17:27.408134+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Mounted sys-kernel-tracing.mount - Kernel Trace File System.
+2026-11-28T21:17:27.408142+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Finished keyboard-setup.service - Set the console keyboard layout.
+2026-11-28T21:17:27.408150+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Finished kmod-static-nodes.service - Create List of Static Device Nodes.
+2026-11-28T21:17:27.408158+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: modprobe@configfs.service: Deactivated successfully.
+2026-11-28T21:17:27.408166+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Finished modprobe@configfs.service - Load Kernel Module configfs.
+2026-11-28T21:17:27.408177+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: modprobe@dm_mod.service: Deactivated successfully.
+2026-11-28T21:17:27.408185+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Finished modprobe@dm_mod.service - Load Kernel Module dm_mod.
+2026-11-28T21:17:27.408193+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: modprobe@drm.service: Deactivated successfully.
+2026-11-28T21:17:27.408200+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Finished modprobe@drm.service - Load Kernel Module drm.
+2026-11-28T21:17:27.408208+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: modprobe@fuse.service: Deactivated successfully.
+2026-11-28T21:17:27.408215+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Finished modprobe@fuse.service - Load Kernel Module fuse.
+2026-11-28T21:17:27.408227+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: modprobe@loop.service: Deactivated successfully.
+2026-11-28T21:17:27.408234+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Finished modprobe@loop.service - Load Kernel Module loop.
+2026-11-28T21:17:27.408242+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: modprobe@nvme_fabrics.service: Deactivated successfully.
+2026-11-28T21:17:27.408249+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Finished modprobe@nvme_fabrics.service - Load Kernel Module nvme_fabrics.
+2026-11-28T21:17:27.408256+00:00 vg-aq-custodian-1-20261128t211405z systemd-modules-load[141]: Inserted module 'dm_multipath'
+2026-11-28T21:17:27.408266+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Mounting sys-fs-fuse-connections.mount - FUSE Control File System...
+2026-11-28T21:17:27.408274+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Mounting sys-kernel-config.mount - Kernel Configuration File System...
+2026-11-28T21:17:27.408286+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Started systemd-fsckd.service - File System Check Daemon to report status.
+2026-11-28T21:17:27.408293+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: systemd-repart.service - Repartition Root Disk was skipped because no trigger condition checks were met.
+2026-11-28T21:17:27.408301+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Starting systemd-tmpfiles-setup-dev-early.service - Create Static Device Nodes in /dev gracefully...
+2026-11-28T21:17:27.408308+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Finished lvm2-monitor.service - Monitoring of LVM2 mirrors, snapshots etc. using dmeventd or progress polling.
+2026-11-28T21:17:27.408317+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Finished systemd-modules-load.service - Load Kernel Modules.
+2026-11-28T21:17:27.408329+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Mounted sys-fs-fuse-connections.mount - FUSE Control File System.
+2026-11-28T21:17:27.408337+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Mounted sys-kernel-config.mount - Kernel Configuration File System.
+2026-11-28T21:17:27.408345+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Starting systemd-sysctl.service - Apply Kernel Variables...
+2026-11-28T21:17:27.408353+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Finished systemd-udev-trigger.service - Coldplug All udev Devices.
+2026-11-28T21:17:27.408360+00:00 vg-aq-custodian-1-20261128t211405z systemd-fsck[144]: cloudimg-rootfs: clean, 90375/393216 files, 626881/786171 blocks
+2026-11-28T21:17:27.408370+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Finished systemd-fsck-root.service - File System Check on Root Device.
+2026-11-28T21:17:27.408382+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Starting systemd-remount-fs.service - Remount Root and Kernel File Systems...
+2026-11-28T21:17:27.408392+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Finished systemd-remount-fs.service - Remount Root and Kernel File Systems.
+2026-11-28T21:17:27.408399+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Starting multipathd.service - Device-Mapper Multipath Device Controller...
+2026-11-28T21:17:27.408407+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: systemd-hwdb-update.service - Rebuild Hardware Database was skipped because no trigger condition checks were met.
+2026-11-28T21:17:27.408415+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Starting systemd-journal-flush.service - Flush Journal to Persistent Storage...
+2026-11-28T21:17:27.408426+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Starting systemd-random-seed.service - Load/Save OS Random Seed...
+2026-11-28T21:17:27.408434+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: systemd-tpm2-setup.service - TPM2 SRK Setup was skipped because of an unmet condition check (ConditionSecurity=measured-uki).
+2026-11-28T21:17:27.408441+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Finished systemd-random-seed.service - Load/Save OS Random Seed.
+2026-11-28T21:17:27.408449+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Finished systemd-journal-flush.service - Flush Journal to Persistent Storage.
+2026-11-28T21:17:27.408456+00:00 vg-aq-custodian-1-20261128t211405z multipathd[180]: multipathd v0.9.4: start up
+2026-11-28T21:17:27.408464+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Finished systemd-sysctl.service - Apply Kernel Variables.
+2026-11-28T21:17:27.408475+00:00 vg-aq-custodian-1-20261128t211405z multipathd[180]: reconfigure: setting up paths and maps
+2026-11-28T21:17:27.408483+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Finished systemd-tmpfiles-setup-dev-early.service - Create Static Device Nodes in /dev gracefully.
+2026-11-28T21:17:27.408490+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Starting systemd-sysusers.service - Create System Users...
+2026-11-28T21:17:27.408498+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Started multipathd.service - Device-Mapper Multipath Device Controller.
+2026-11-28T21:17:27.408505+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Finished systemd-sysusers.service - Create System Users.
+2026-11-28T21:17:27.408513+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Starting systemd-tmpfiles-setup-dev.service - Create Static Device Nodes in /dev...
+2026-11-28T21:17:27.408524+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Finished systemd-tmpfiles-setup-dev.service - Create Static Device Nodes in /dev.
+2026-11-28T21:17:27.408531+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Starting systemd-udevd.service - Rule-based Manager for Device Events and Files...
+2026-11-28T21:17:27.408539+00:00 vg-aq-custodian-1-20261128t211405z systemd-udevd[202]: Using default interface naming scheme 'v255'.
+2026-11-28T21:17:27.408547+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Started systemd-udevd.service - Rule-based Manager for Device Events and Files.
+2026-11-28T21:17:27.408555+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: nvmefc-boot-connections.service - Auto-connect to subsystems on FC-NVME devices found during boot was skipped because of an unmet condition check (ConditionPathExists=/sys/class/fc/fc_udev_device/nvme_discovery).
+2026-11-28T21:17:27.408567+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Reached target local-fs-pre.target - Preparation for Local File Systems.
+2026-11-28T21:17:27.408574+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Mounting snap-core24-2307.mount - Mount unit for core24, revision 2307...
+2026-11-28T21:17:27.408582+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Mounting snap-google\x2dcloud\x2dcli-525.mount - Mount unit for google-cloud-cli, revision 525...
+2026-11-28T21:17:27.408589+00:00 vg-aq-custodian-1-20261128t211405z multipath: nvme0n1: uid = nvme.1ae0-6e766d655f636172642d7064-6e766d655f636172642d7064-00000001 (sysfs)
+2026-11-28T21:17:27.408600+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Mounting snap-snapd-28332.mount - Mount unit for snapd, revision 28332...
+2026-11-28T21:17:27.408608+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: plymouth-start.service - Show Plymouth Boot Screen was skipped because of an unmet condition check (ConditionKernelCommandLine=splash).
+2026-11-28T21:17:27.408620+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Started systemd-ask-password-console.path - Dispatch Password Requests to Console Directory Watch.
+2026-11-28T21:17:27.408628+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: systemd-ask-password-plymouth.path - Forward Password Requests to Plymouth Directory Watch was skipped because of an unmet condition check (ConditionPathExists=/run/plymouth/pid).
+2026-11-28T21:17:27.408637+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Reached target cryptsetup.target - Local Encrypted Volumes.
+2026-11-28T21:17:27.408644+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Mounted snap-core24-2307.mount - Mount unit for core24, revision 2307.
+2026-11-28T21:17:27.408652+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Found device dev-ttyS0.device - /dev/ttyS0.
+2026-11-28T21:17:27.408669+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Mounted snap-google\x2dcloud\x2dcli-525.mount - Mount unit for google-cloud-cli, revision 525.
+2026-11-28T21:17:27.408676+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Mounted snap-snapd-28332.mount - Mount unit for snapd, revision 28332.
+2026-11-28T21:17:27.408684+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Reached target snapd.mounts.target - Mounted snaps.
+2026-11-28T21:17:27.408691+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Listening on systemd-rfkill.socket - Load/Save RF Kill Switch Status /dev/rfkill Watch.
+2026-11-28T21:17:27.408699+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: modprobe@efi_pstore.service: Deactivated successfully.
+2026-11-28T21:17:27.408706+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Finished modprobe@efi_pstore.service - Load Kernel Module efi_pstore.
+2026-11-28T21:17:27.408718+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: systemd-pstore.service - Platform Persistent Storage Archival was skipped because of an unmet condition check (ConditionDirectoryNotEmpty=/sys/fs/pstore).
+2026-11-28T21:17:27.408725+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Found device dev-disk-by\x2dlabel-BOOT.device - nvme_card-pd BOOT.
+2026-11-28T21:17:27.408732+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Found device dev-disk-by\x2dlabel-UEFI.device - nvme_card-pd UEFI.
+2026-11-28T21:17:27.408740+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Starting systemd-fsck@dev-disk-by\x2dlabel-BOOT.service - File System Check on /dev/disk/by-label/BOOT...
+2026-11-28T21:17:27.408748+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Starting systemd-fsck@dev-disk-by\x2dlabel-UEFI.service - File System Check on /dev/disk/by-label/UEFI...
+2026-11-28T21:17:27.408760+00:00 vg-aq-custodian-1-20261128t211405z systemd-fsck[329]: BOOT: clean, 600/58496 files, 30114/233728 blocks
+2026-11-28T21:17:27.408814+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Finished systemd-fsck@dev-disk-by\x2dlabel-BOOT.service - File System Check on /dev/disk/by-label/BOOT.
+2026-11-28T21:17:27.408822+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]:          Starting [0;1;39mgoogle-guest-agent.servic…[0moogle Compute Engine Guest Agent...
+Mounting boot.mount - /boot...
+2026-11-28T21:17:27.408830+00:00 vg-aq-custodian-1-20261128t211405z systemd-fsck[332]: fsck.fat 4.2 (2021-01-31)
+2026-11-28T21:17:27.408837+00:00 vg-aq-custodian-1-20261128t211405z systemd-fsck[332]: /dev/nvme0n1p15: 12 files, 12499/213663 clusters
+2026-11-28T21:17:27.408847+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Mounted boot.mount - /boot.
+2026-11-28T21:17:27.408854+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Finished systemd-fsck@dev-disk-by\x2dlabel-UEFI.service - File System Check on /dev/disk/by-label/UEFI.
+2026-11-28T21:17:27.408867+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Mounting boot-efi.mount - /boot/efi...
+2026-11-28T21:17:27.408875+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Mounted boot-efi.mount - /boot/efi.
+2026-11-28T21:17:27.408881+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Reached target local-fs.target - Local File Systems.
+2026-11-28T21:17:27.408890+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Listening on systemd-sysext.socket - System Extension Image Management (Varlink).
+2026-11-28T21:17:27.408897+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Starting apparmor.service - Load AppArmor profiles...
+2026-11-28T21:17:27.408905+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Starting console-setup.service - Set console font and keymap...
+2026-11-28T21:17:27.408917+00:00 vg-aq-custodian-1-20261128t211405z apparmor.systemd[365]: Restarting AppArmor
+2026-11-28T21:17:27.408925+00:00 vg-aq-custodian-1-20261128t211405z apparmor.systemd[365]: Reloading AppArmor profiles
+2026-11-28T21:17:27.408934+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Starting finalrd.service - Create final runtime dir for shutdown pivot root...
+2026-11-28T21:17:27.408942+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Starting ldconfig.service - Rebuild Dynamic Linker Cache...
+2026-11-28T21:17:27.408949+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Starting plymouth-read-write.service - Tell Plymouth To Write Out Runtime Data...
+2026-11-28T21:17:27.408956+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Starting systemd-binfmt.service - Set Up Additional Binary Formats...
+2026-11-28T21:17:27.408968+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Starting systemd-tmpfiles-setup.service - Create Volatile Files and Directories...
+2026-11-28T21:17:27.408975+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Starting ufw.service - Uncomplicated firewall...
+2026-11-28T21:17:27.408983+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Finished console-setup.service - Set console font and keymap.
+2026-11-28T21:17:27.408990+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Finished finalrd.service - Create final runtime dir for shutdown pivot root.
+2026-11-28T21:17:27.408998+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Finished plymouth-read-write.service - Tell Plymouth To Write Out Runtime Data.
+2026-11-28T21:17:27.409009+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Finished ufw.service - Uncomplicated firewall.
+2026-11-28T21:17:27.409017+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Finished systemd-tmpfiles-setup.service - Create Volatile Files and Directories.
+2026-11-28T21:17:27.409025+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: proc-sys-fs-binfmt_misc.automount: Got automount request for /proc/sys/fs/binfmt_misc, triggered by 384 (systemd-binfmt)
+2026-11-28T21:17:27.409032+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Mounting proc-sys-fs-binfmt_misc.mount - Arbitrary Executable File Formats File System...
+2026-11-28T21:17:27.409040+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: systemd-firstboot.service - First Boot Wizard was skipped because of an unmet condition check (ConditionFirstBoot=yes).
+2026-11-28T21:17:27.409048+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: first-boot-complete.target - First Boot Complete was skipped because of an unmet condition check (ConditionFirstBoot=yes).
+2026-11-28T21:17:27.409059+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Starting systemd-journal-catalog-update.service - Rebuild Journal Catalog...
+2026-11-28T21:17:27.409067+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Starting systemd-machine-id-commit.service - Commit a transient machine-id on disk...
+2026-11-28T21:17:27.409075+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Starting systemd-resolved.service - Network Name Resolution...
+2026-11-28T21:17:27.409082+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Starting systemd-update-utmp.service - Record System Boot/Shutdown in UTMP...
+2026-11-28T21:17:27.409090+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: vgauth.service - Authentication service for virtual machines hosted on VMware was skipped because of an unmet condition check (ConditionVirtualization=vmware).
+2026-11-28T21:17:27.409100+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: open-vm-tools.service - Service for virtual machines hosted on VMware was skipped because of an unmet condition check (ConditionVirtualization=vmware).
+2026-11-28T21:17:27.409109+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Starting cloud-init-local.service - Cloud-init: Local Stage (pre-network)...
+2026-11-28T21:17:27.409117+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Mounted proc-sys-fs-binfmt_misc.mount - Arbitrary Executable File Formats File System.
+2026-11-28T21:17:27.409124+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Finished systemd-binfmt.service - Set Up Additional Binary Formats.
+2026-11-28T21:17:27.409132+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Finished systemd-update-utmp.service - Record System Boot/Shutdown in UTMP.
+2026-11-28T21:17:27.409143+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Finished systemd-journal-catalog-update.service - Rebuild Journal Catalog.
+2026-11-28T21:17:27.409151+00:00 vg-aq-custodian-1-20261128t211405z systemd-resolved[441]: Positive Trust Anchors:
+2026-11-28T21:17:27.409158+00:00 vg-aq-custodian-1-20261128t211405z systemd-resolved[441]: . IN DS 20326 8 2 e06d44b80b8f1d39a95c0b0d7c65d08458e880409bbc683457104237c7f8ec8d
+2026-11-28T21:17:27.409167+00:00 vg-aq-custodian-1-20261128t211405z systemd-resolved[441]: . IN DS 38696 8 2 683d2d0acb8c9b712a1948b27f741219298d0a450d612c483af444a4c0fb2b16
+2026-11-28T21:17:27.409174+00:00 vg-aq-custodian-1-20261128t211405z systemd-resolved[441]: Negative trust anchors: home.arpa 10.in-addr.arpa 16.172.in-addr.arpa 17.172.in-addr.arpa 18.172.in-addr.arpa 19.172.in-addr.arpa 20.172.in-addr.arpa 21.172.in-addr.arpa 22.172.in-addr.arpa 23.172.in-addr.arpa 24.172.in-addr.arpa 25.172.in-addr.arpa 26.172.in-addr.arpa 27.172.in-addr.arpa 28.172.in-addr.arpa 29.172.in-addr.arpa 30.172.in-addr.arpa 31.172.in-addr.arpa 170.0.0.192.in-addr.arpa 171.0.0.192.in-addr.arpa 168.192.in-addr.arpa d.f.ip6.arpa ipv4only.arpa corp home internal intranet lan local private test
+2026-11-28T21:17:27.409186+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: etc-machine\x2did.mount: Deactivated successfully.
+2026-11-28T21:17:27.409194+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Finished systemd-machine-id-commit.service - Commit a transient machine-id on disk.
+2026-11-28T21:17:27.409201+00:00 vg-aq-custodian-1-20261128t211405z systemd-resolved[441]: Defaulting to hostname 'linux'.
+2026-11-28T21:17:27.409208+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Started systemd-resolved.service - Network Name Resolution.
+2026-11-28T21:17:27.409215+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Reached target nss-lookup.target - Host and Network Name Lookups.
+2026-11-28T21:17:27.409223+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Finished apparmor.service - Load AppArmor profiles.
+2026-11-28T21:17:27.409235+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Starting snapd.apparmor.service - Load AppArmor profiles managed internally by snapd...
+2026-11-28T21:17:27.409243+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Finished ldconfig.service - Rebuild Dynamic Linker Cache.
+2026-11-28T21:17:27.409250+00:00 vg-aq-custodian-1-20261128t2114[[0;32m  OK  [0m] Started [0;1;39mnetworkd-dispatcher.servic…[0matcher daemon for systemd-networkd.
+05z systemd[1]: Starting systemd-update-done.service - Update is Completed...
+2026-11-28T21:17:27.409257+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Finished systemd-update-done.service - Update is Completed.
+2026-11-28T21:17:27.409265+00:00 vg-aq-custodian-1-20261128t211405z snapd-apparmor[506]: main.go:145: Loading profiles [/var/lib/snapd/apparmor/profiles/snap-confine.snapd.28332 /var/lib/snapd/apparmor/profiles/snap-update-ns.google-cloud-cli /var/lib/snapd/apparmor/profiles/snap.google-cloud-cli.bq /var/lib/snapd/apparmor/profiles/snap.google-cloud-cli.docker-credential-gcloud /var/lib/snapd/apparmor/profiles/snap.google-cloud-cli.gcloud /var/lib/snapd/apparmor/profiles/snap.google-cloud-cli.gsutil /var/lib/snapd/apparmor/profiles/snap.google-cloud-cli.kubectl]
+2026-11-28T21:17:27.409275+00:00 vg-aq-custodian-1-20261128t211405z systemd[1]: Finished snapd.apparmor.service - Load AppArmor profiles managed internally by snapd.
+2026-11-28T21:17:27.409287+00:00 vg-aq-custodian-1-20261128t211405z cloud-init[527]: Cloud-init v. 26.2-0ubuntu1~24.04.2 running 'init-local' at Sat, 28 Nov 2026 21:17:16 +0000. Up 39.30 seconds.
+2026-11-28T21:17:27.409296+00:00 vg-aq-custodian-1-20261128t211405z dhcpcd[530]: dhcpcd-10.0.6 starting
+2026-11-28T21:17:27.409304+00:00 vg-aq-custodian-1-20261128t211405z dhcpcd[530]: chrooting as dhcpcd to /usr/lib/dhcpcd
+2026-11-28T21:17:27.409312+00:00 vg-aq-custodian-1-20261128t211405z dhcpcd[532]: spawned manager process on PID 532
+2026-11-28T21:17:27.409320+00:00 vg-aq-custodian-1-20261128t211405z dhcpcd[533]: spawned privileged proxy on PID 533
+2026-11-28T21:17:27.409328+00:00 vg-aq-custodian-1-20261128t211405z dhcpcd[533]: spawned controller proxy on PID 534
+2026-11-28T21:17:27.409339+00:00 vg-aq-custodian-1-20261128t211405z dhcpcd[533]: ens3: executing: /bin/true PREINIT
+2026-11-28T21:17:27.409347+00:00 vg-aq-custodian-1-20261128t211405z dhcpcd[533]: ens3: executing: /bin/true CARRIER
+2026-11-28T21:17:27.409354+00:00 vg-aq-custodian-1-20261128t211405z dhcpcd[533]: DUID 00:01:00:01:32:9e:01:5c:42:01:0a:a4:00:21
+2026-11-28T21:17:27.409362+00:00 vg-aq-custodian-1-20261128t211405z dhcpcd[533]: ens3: IAID 0a:a4:00:21
+2026-11-28T21:17:27.409369+00:00 vg-aq-custodian-1-20261128t211405z dhcpcd[533]: ens3: delaying IPv4 for 1.8 seconds
+2026-11-28T21:17:27.409376+00:00 vg-aq-custodian-1-20261128t211405z dhcpcd[533]: ens3: reading lease: /var/lib/dhcpcd/ens3.lease
+2026-11-28T21:17:27.409388+00:00 vg-aq-custodian-1-20261128t211405z dhcpcd[533]: ens3: soliciting a DHCP lease
+2026-11-28T21:17:27.409395+00:00 vg-aq-custodian-1-20261128t211405z dhcpcd[533]: ens3: sending DISCOVER (xid 0x828d729a), next in 4.1 seconds
+2026-11-28T21:17:27.409402+00:00 vg-aq-custodian-1-20261128t211405z dhcpcd[533]: ens3: spawned BPF BOOTP on PID 543
+2026-11-28T21:17:27.409574+00:00 vg-aq-custodian-1-20261128t211405z kernel: Linux version 7.0.0-1018-gcp (buildd@lcy02-amd64-113) (x86_64-linux-gnu-gcc-13 (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, GNU ld (GNU Binutils for Ubuntu) 2.42) #20~24.04.1-Ubuntu SMP PREEMPT Fri Nov 13 17:31:51 UTC 2026 (Ubuntu 7.0.0-1018.20~24.04.1-gcp 7.0.14)
+2026-11-28T21:17:27.409582+00:00 vg-aq-custodian-1-20261128t211405z kernel: Command line: BOOT_IMAGE=/vmlinuz-7.0.0-1018-gcp root=PARTUUID=e12c5594-9ce6-485a-bf3b-55033f7f3d2b ro console=ttyS0,115200 panic=-1
+2026-11-28T21:17:27.409583+00:00 vg-aq-custodian-1-20261128t211405z kernel: KERNEL supported cpus:
+2026-11-28T21:17:27.409583+00:00 vg-aq-custodian-1-20261128t211405z kernel:   Intel GenuineIntel
+2026-11-28T21:17:27.409584+00:00 vg-aq-custodian-1-20261128t211405z kernel:   AMD AuthenticAMD
+2026-11-28T21:17:27.409585+00:00 vg-aq-custodian-1-20261128t211405z kernel:   Hygon HygonGenuine
+2026-11-28T21:17:27.409585+00:00 vg-aq-custodian-1-20261128t211405z kernel:   Centaur CentaurHauls
+2026-11-28T21:17:27.409590+00:00 vg-aq-custodian-1-20261128t211405z kernel:   zhaoxin   Shanghai  
+2026-11-28T21:17:27.409591+00:00 vg-aq-custodian-1-20261128t211405z kernel: [Firmware Bug]: TSC doesn't count with P0 frequency!
+2026-11-28T21:17:27.409592+00:00 vg-aq-custodian-1-20261128t211405z kernel: BIOS-provided physical RAM map:
+2026-11-28T21:17:27.409592+00:00 vg-aq-custodian-1-20261128t211405z kernel: BIOS-e820: [mem 0x0000000000000000-0x000000000009ffff]  System RAM
+2026-11-28T21:17:27.409593+00:00 vg-aq-custodian-1-20261128t211405z kernel: BIOS-e820: [gap 0x00000000000a0000-0x00000000000fffff]
+2026-11-28T21:17:27.409593+00:00 vg-aq-custodian-1-20261128t211405z kernel: BIOS-e820: [mem 0x0000000000100000-0x000000000080cfff]  System RAM
+2026-11-28T21:17:27.409598+00:00 vg-aq-custodian-1-20261128t211405z kernel: BIOS-e820: [mem 0x000000000080d000-0x000000000080ffff]  device reserved
+2026-11-28T21:17:27.409599+00:00 vg-aq-custodian-1-20261128t211405z kernel: BIOS-e820: [mem 0x0000000000810000-0x00000000015fffff]  System RAM
+2026-11-28T21:17:27.409599+00:00 vg-aq-custodian-1-20261128t211405z kernel: BIOS-e820: [mem 0x0000000001600000-0x000000000161ffff]  device reserved
+2026-11-28T21:17:27.409600+00:00 vg-aq-custodian-1-20261128t211405z kernel: BIOS-e820: [mem 0x0000000001620000-0x00000000bd1fefff]  System RAM
+2026-11-28T21:17:27.409600+00:00 vg-aq-custodian-1-20261128t211405z kernel: BIOS-e820: [mem 0x00000000bd1ff000-0x00000000bd20bfff]  ACPI data
+2026-11-28T21:17:27.409605+00:00 vg-aq-custodian-1-20261128t211405z kernel: BIOS-e820: [mem 0x00000000bd20c000-0x00000000bf0ecfff]  System RAM
+2026-11-28T21:17:27.409605+00:00 vg-aq-custodian-1-20261128t211405z kernel: BIOS-e820: [mem 0x00000000bf0ed000-0x00000000bf36cfff]  device reserved
+2026-11-28T21:17:27.409606+00:00 vg-aq-custodian-1-20261128t211405z kernel: BIOS-e820: [mem 0x00000000bf36d000-0x00000000bf37efff]  ACPI data
+2026-11-28T21:17:27.409606+00:00 vg-aq-custodian-1-20261128t211405z kernel: BIOS-e820: [mem 0x00000000bf37f000-0x00000000bf3fefff]  ACPI NVS
+2026-11-28T21:17:27.409607+00:00 vg-aq-custodian-1-20261128t211405z kernel: BIOS-e820: [mem 0x00000000bf3ff000-0x00000000bfba5fff]  System RAM
+2026-11-28T21:17:27.409608+00:00 vg-aq-custodian-1-20261128t211405z kernel: BIOS-e820: [mem 0x00000000bfba6000-0x00000000bfba6fff]  device reserved
+2026-11-28T21:17:27.409612+00:00 vg-aq-custodian-1-20261128t211405z kernel: BIOS-e820: [mem 0x00000000bfba7000-0x00000000bffdafff]  System RAM
+2026-11-28T21:17:27.409612+00:00 vg-aq-custodian-1-20261128t211405z kernel: BIOS-e820: [mem 0x00000000bffdb000-0x00000000bfffffff]  device reserved
+2026-11-28T21:17:27.409613+00:00 vg-aq-custodian-1-20261128t211405z kernel: BIOS-e820: [gap 0x00000000c0000000-0x00000000ffffffff]
+2026-11-28T21:17:27.409614+00:00 vg-aq-custodian-1-20261128t211405z kernel: BIOS-e820: [mem 0x0000000100000000-0x000000023fffffff]  System RAM
+2026-11-28T21:17:27.409614+00:00 vg-aq-custodian-1-20261128t211405z kernel: NX (Execute Disable) protection: active
+2026-11-28T21:17:27.409615+00:00 vg-aq-custodian-1-20261128t211405z kernel: APIC: Static calls initialized
+2026-11-28T21:17:27.409619+00:00 vg-aq-custodian-1-20261128t211405z kernel: efi: EFI v2.7 by EDK II
+2026-11-28T21:17:27.409620+00:00 vg-aq-custodian-1-20261128t211405z kernel: efi: TPMFinalLog=0xbf3f7000 ACPI=0xbf37e000 ACPI 2.0=0xbf37e014 SMBIOS=0xbf1ca000 MEMATTR=0xbd20c018 MOKvar=0xbf1c8000 TPMEventLog=0xbd1ff018 Unaccepted=0xbf373018 
+2026-11-28T21:17:27.409621+00:00 vg-aq-custodian-1-20261128t211405z kernel: SMBIOS 2.4 present.
+2026-11-28T21:17:27.409621+00:00 vg-aq-custodian-1-20261128t211405z kernel: DMI: Google Google Compute Engine/Google Compute Engine, BIOS Google 11/06/2026
+2026-11-28T21:17:27.409622+00:00 vg-aq-custodian-1-20261128t211405z kernel: DMI: Memory slots populated: 1/1
+2026-11-28T21:17:27.409622+00:00 vg-aq-custodian-1-20261128t211405z kernel: secureboot: Secure boot disabled
+2026-11-28T21:17:27.409627+00:00 vg-aq-custodian-1-20261128t211405z kernel: Hypervisor detected: KVM
+2026-11-28T21:17:27.409628+00:00 vg-aq-custodian-1-20261128t211405z kernel: last_pfn = 0xbffdb max_arch_pfn = 0x400000000
+2026-11-28T21:17:27.409629+00:00 vg-aq-custodian-1-20261128t211405z kernel: kvm-clock: Using msrs 4b564d01 and 4b564d00
+2026-11-28T21:17:27.409629+00:00 vg-aq-custodian-1-20261128t211405z kerne[[0;32m  OK  [0m] Finished [0;1;39mgce-workload-cert-refresh…[0m- GCE Workload Certificate refresh.
+l: kvm-clock: using sched offset of 13531425536 cycles
+2026-11-28T21:17:27.409630+00:00 vg-aq-custodian-1-20261128t211405z kernel: clocksource: kvm-clock: mask: 0xffffffffffffffff max_cycles: 0x1cd42e4dffb, max_idle_ns: 881590591483 ns
+2026-11-28T21:17:27.409630+00:00 vg-aq-custodian-1-20261128t211405z kernel: tsc: Detected 2449.994 MHz processor
+2026-11-28T21:17:27.409635+00:00 vg-aq-custodian-1-20261128t211405z kernel: e820: update [mem 0x00000000-0x00000fff] System RAM ==> device reserved
+2026-11-28T21:17:27.409636+00:00 vg-aq-custodian-1-20261128t211405z kernel: e820: remove [mem 0x000a0000-0x000fffff] System RAM
+2026-11-28T21:17:27.409636+00:00 vg-aq-custodian-1-20261128t211405z kernel: last_pfn = 0x240000 max_arch_pfn = 0x400000000
+2026-11-28T21:17:27.409637+00:00 vg-aq-custodian-1-20261128t211405z kernel: MTRR map: 1 entries (0 fixed + 1 variable; max 2), built from 1 variable MTRRs
+2026-11-28T21:17:27.409638+00:00 vg-aq-custodian-1-20261128t211405z kernel: MTRRs set to read-only
+2026-11-28T21:17:27.409638+00:00 vg-aq-custodian-1-20261128t211405z kernel: x86/PAT: Configuration [0-7]: WB  WC  UC- UC  WB  WP  UC- WT  
+2026-11-28T21:17:27.409648+00:00 vg-aq-custodian-1-20261128t211405z kernel: last_pfn = 0xbffdb max_arch_pfn = 0x400000000
+2026-11-28T21:17:27.409649+00:00 vg-aq-custodian-1-20261128t211405z kernel: software IO TLB: SWIOTLB bounce buffer size adjusted to 491MB
+2026-11-28T21:17:27.409650+00:00 vg-aq-custodian-1-20261128t211405z kernel: Using GB pages for direct mapping
+2026-11-28T21:17:27.409650+00:00 vg-aq-custodian-1-20261128t211405z kernel: secureboot: Secure boot disabled
+2026-11-28T21:17:27.409651+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: Early table checksum verification disabled
+2026-11-28T21:17:27.409651+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: RSDP 0x00000000BF37E014 000024 (v02 Google)
+2026-11-28T21:17:27.409656+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: XSDT 0x00000000BF37D0E8 00005C (v01 Google GOOGFACP 00000001      01000013)
+2026-11-28T21:17:27.409657+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: FACP 0x00000000BF378000 0000F4 (v02 Google GOOGFACP 00000001 GOOG 00000001)
+2026-11-28T21:17:27.409657+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: DSDT 0x00000000BF379000 001A93 (v01 Google GOOGDSDT 00000001 GOOG 00000001)
+2026-11-28T21:17:27.409658+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: FACS 0x00000000BF3F2000 000040
+2026-11-28T21:17:27.409659+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: SSDT 0x00000000BF37C000 000316 (v02 GOOGLE Tpm2Tabl 00001000 INTL 20260408)
+2026-11-28T21:17:27.409659+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: TPM2 0x00000000BF37B000 000034 (v04 GOOGLE          00000001 GOOG 00000001)
+2026-11-28T21:17:27.409664+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: SRAT 0x00000000BF377000 0000C8 (v03 Google GOOGSRAT 00000001 GOOG 00000001)
+2026-11-28T21:17:27.409665+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: APIC 0x00000000BF376000 000076 (v05 Google GOOGAPIC 00000001 GOOG 00000001)
+2026-11-28T21:17:27.409665+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: SSDT 0x00000000BF375000 000980 (v01 Google GOOGSSDT 00000001 GOOG 00000001)
+2026-11-28T21:17:27.409666+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: WAET 0x00000000BF374000 000028 (v01 Google GOOGWAET 00000001 GOOG 00000001)
+2026-11-28T21:17:27.409667+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: Reserving FACP table memory at [mem 0xbf378000-0xbf3780f3]
+2026-11-28T21:17:27.409667+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: Reserving DSDT table memory at [mem 0xbf379000-0xbf37aa92]
+2026-11-28T21:17:27.409672+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: Reserving FACS table memory at [mem 0xbf3f2000-0xbf3f203f]
+2026-11-28T21:17:27.409673+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: Reserving SSDT table memory at [mem 0xbf37c000-0xbf37c315]
+2026-11-28T21:17:27.409674+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: Reserving TPM2 table memory at [mem 0xbf37b0[[0;32m  OK  [0m] Finished [0;1;39mpollinate.service[0m - Polli…the pseudo random number generator.
+[[0;32m  OK  [0m] Finished [0;1;39mapport.service[0m - automatic crash report generation.
+00-0xbf37b033]
+2026-11-28T21:17:27.409674+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: Reserving SRAT table memory at [mem 0xbf377000-0xbf3770c7]
+2026-11-28T21:17:27.409675+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: Reserving APIC table memory at [mem 0xbf376000-0xbf376075]
+2026-11-28T21:17:27.409675+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: Reserving SSDT table memory at [mem 0xbf375000-0xbf37597f]
+2026-11-28T21:17:27.409680+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: Reserving WAET table memory at [mem 0xbf374000-0xbf374027]
+2026-11-28T21:17:27.409681+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: SRAT: Node 0 PXM 0 [mem 0x00000000-0x0009ffff]
+2026-11-28T21:17:27.409681+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: SRAT: Node 0 PXM 0 [mem 0x00100000-0xbfffffff]
+2026-11-28T21:17:27.409682+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: SRAT: Node 0 PXM 0 [mem 0x100000000-0x23fffffff]
+2026-11-28T21:17:27.409683+00:00 vg-aq-custodian-1-20261128t211405z kernel: NUMA: Node 0 [mem 0x00001000-0x0009ffff] + [mem 0x00100000-0xbfffffff] -> [mem 0x00001000-0xbfffffff]
+2026-11-28T21:17:27.409688+00:00 vg-aq-custodian-1-20261128t211405z kernel: NUMA: Node 0 [mem 0x00001000-0xbfffffff] + [mem 0x100000000-0x23fffffff] -> [mem 0x00001000-0x23fffffff]
+2026-11-28T21:17:27.409688+00:00 vg-aq-custodian-1-20261128t211405z kernel: NODE_DATA(0) allocated [mem 0x23ffd2280-0x23fffcfff]
+2026-11-28T21:17:27.409689+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: PM-Timer IO Port: 0xb008
+2026-11-28T21:17:27.409690+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: LAPIC_NMI (acpi_id[0xff] dfl dfl lint[0x1])
+2026-11-28T21:17:27.409690+00:00 vg-aq-custodian-1-20261128t211405z kernel: IOAPIC[0]: apic_id 0, version 17, address 0xfec00000, GSI 0-23
+2026-11-28T21:17:27.409691+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: INT_SRC_OVR (bus 0 bus_irq 5 global_irq 5 high level)
+2026-11-28T21:17:27.409695+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: INT_SRC_OVR (bus 0 bus_irq 9 global_irq 9 high level)
+2026-11-28T21:17:27.409696+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: INT_SRC_OVR (bus 0 bus_irq 10 global_irq 10 high level)
+2026-11-28T21:17:27.409697+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: INT_SRC_OVR (bus 0 bus_irq 11 global_irq 11 high level)
+2026-11-28T21:17:27.409697+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: Using ACPI (MADT) for SMP configuration information
+2026-11-28T21:17:27.409698+00:00 vg-aq-custodian-1-20261128t211405z kernel: CPU topo: Max. logical packages:   1
+2026-11-28T21:17:27.409698+00:00 vg-aq-custodian-1-20261128t211405z kernel: CPU topo: Max. logical nodes:      1
+2026-11-28T21:17:27.409703+00:00 vg-aq-custodian-1-20261128t211405z kernel: CPU topo: Num. nodes per package:  1
+2026-11-28T21:17:27.409704+00:00 vg-aq-custodian-1-20261128t211405z kernel: CPU topo: Max. logical dies:       1
+2026-11-28T21:17:27.409704+00:00 vg-aq-custodian-1-20261128t211405z kernel: CPU topo: Max. dies per package:   1
+2026-11-28T21:17:27.409705+00:00 vg-aq-custodian-1-20261128t211405z kernel: CPU topo: Max. threads per core:   2
+2026-11-28T21:17:27.409705+00:00 vg-aq-custodian-1-20261128t211405z kernel: CPU topo: Num. cores per package:     1
+2026-11-28T21:17:27.409706+00:00 vg-aq-custodian-1-20261128t211405z kernel: CPU topo: Num. threads per package:   2
+2026-11-28T21:17:27.409711+00:00 vg-aq-custodian-1-20261128t211405z kernel: CPU topo: Allowing 2 present CPUs plus 0 hotplug CPUs
+2026-11-28T21:17:27.409712+00:00 vg-aq-custodian-1-20261128t211405z kernel: PM: hibernation: Registered nosave memory: [mem 0x00000000-0x00000fff]
+2026-11-28T21:17:27.409712+00:00 vg-aq-custodian-1-20261128t211405z kernel: PM: hibernation: Registered nosave memory: [mem 0x000a0000-0x000fffff]
+2026-11-28T21:17:27.409713+00:00 vg-aq-custodian-1-20261128t211405z kernel: PM: hibernation: Registered nosave memory: [mem 0x0080d000-0x0080ffff]
+2026-11-28T21:17:27.409714+00:00 vg-aq-custodian-1-20261128t211405z kernel: PM: hibernation: Registered nosave memory: [mem 0x01600000-0x0161ffff]
+2026-11-28T21:17:27.409714+00:00 vg-aq-custodian-1-20261128t211405z kernel: PM: hibernation: Registered nosave memory: [mem 0xbd1ff000-0xbd20bfff]
+2026-11-28T21:17:27.409719+00:00 vg-aq-custodian-1-20261128t211405z kernel: PM: hibernation: Registered nosave memory: [mem 0xbf0ed000-0xbf3fefff]
+2026-11-28T21:17:27.409719+00:00 vg-aq-custodian-1-20261128t211405z kernel: PM: hibernation: Registered nosave memory: [mem 0xbfba6000-0xbfba6fff]
+2026-11-28T21:17:27.409884+00:00 vg-aq-custodian-1-20261128t211405z kernel: PM: hibernation: Registered nosave memory: [mem 0xbffdb000-0xffffffff]
+2026-11-28T21:17:27.409885+00:00 vg-aq-custodian-1-20261128t211405z kernel: [gap 0xc0000000-0xffffffff] available for PCI devices
+2026-11-28T21:17:27.409886+00:00 vg-aq-custodian-1-20261128t211405z kernel: Booting paravirtualized kernel on KVM
+2026-11-28T21:17:27.409886+00:00 vg-aq-custodian-1-20261128t211405z kernel: clocksource: refined-jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 1910969940391419 ns
+2026-11-28T21:17:27.409893+00:00 vg-aq-custodian-1-20261128t211405z kernel: Zone ranges:
+[[0;32m  OK  [0m] Finished [0;1;39msecureboot-db.service[0m - Secure Boot updates for DB and DBX.
+2026-11-28T21:17:27.409893+00:00 vg-aq-custodian-1-20261128t211405z kernel:   DMA      [mem 0x0000000000001000-0x0000000000ffffff]
+2026-11-28T21:17:27.409894+00:00 vg-aq-custodian-1-20261128t211405z kernel:   DMA32    [mem 0x0000000001000000-0x00000000ffffffff]
+2026-11-28T21:17:27.409895+00:00 vg-aq-custodian-1-20261128t211405z kernel:   Normal   [mem 0x0000000100000000-0x000000023fffffff]
+2026-11-28T21:17:27.409895+00:00 vg-aq-custodian-1-20261128t211405z kernel:   Device   empty
+2026-11-28T21:17:27.409896+00:00 vg-aq-custodian-1-20261128t211405z kernel: Movable zone start for each node
+2026-11-28T21:17:27.410995+00:00 vg-aq-custodian-1-20261128t211405z kernel: Early memory node ranges
+2026-11-28T21:17:27.410996+00:00 vg-aq-custodian-1-20261128t211405z kernel:   node   0: [mem 0x0000000000001000-0x000000000009ffff]
+2026-11-28T21:17:27.410997+00:00 vg-aq-custodian-1-20261128t211405z kernel:   node   0: [mem 0x0000000000100000-0x000000000080cfff]
+2026-11-28T21:17:27.410998+00:00 vg-aq-custodian-1-20261128t211405z kernel:   node   0: [mem 0x0000000000810000-0x00000000015fffff]
+2026-11-28T21:17:27.410998+00:00 vg-aq-custodian-1-20261128t211405z kernel:   node   0: [mem 0x0000000001620000-0x00000000bd1fefff]
+2026-11-28T21:17:27.410999+00:00 vg-aq-custodian-1-20261128t211405z kernel:   node   0: [mem 0x00000000bd20c000-0x00000000bf0ecfff]
+2026-11-28T21:17:27.411003+00:00 vg-aq-custodian-1-20261128t211405z kernel:   node   0: [mem 0x00000000bf373000-0x00000000bf373fff]
+2026-11-28T21:17:27.411004+00:00 vg-aq-custodian-1-20261128t211405z kernel:   node   0: [mem 0x00000000bf3ff000-0x00000000bfba5fff]
+2026-11-28T21:17:27.411005+00:00 vg-aq-custodian-1-20261128t211405z kernel:   node   0: [mem 0x00000000bfba7000-0x00000000bffdafff]
+2026-11-28T21:17:27.411006+00:00 vg-aq-custodian-1-20261128t211405z kernel:   node   0: [mem 0x0000000100000000-0x000000023fffffff]
+2026-11-28T21:17:27.411006+00:00 vg-aq-custodian-1-20261128t211405z kernel: Initmem setup node 0 [mem 0x0000000000001000-0x000000023fffffff]
+2026-11-28T21:17:27.411007+00:00 vg-aq-custodian-1-20261128t211405z kernel: On node 0, zone DMA: 1 pages in unavailable ranges
+2026-11-28T21:17:27.411011+00:00 vg-aq-custodian-1-20261128t211405z kernel: On node 0, zone DMA: 96 pages in unavailable ranges
+2026-11-28T21:17:27.411012+00:00 vg-aq-custodian-1-20261128t211405z kernel: On node 0, zone DMA: 3 pages in unavailable ranges
+2026-11-28T21:17:27.411012+00:00 vg-aq-custodian-1-20261128t211405z kernel: On node 0, zone DMA32: 32 pages in unavailable ranges
+2026-11-28T21:17:27.411013+00:00 vg-aq-custodian-1-20261128t211405z kernel: On node 0, zone DMA32: 13 pages in unavailable ranges
+2026-11-28T21:17:27.411013+00:00 vg-aq-custodian-1-20261128t211405z kernel: On node 0, zone DMA32: 646 pages in unavailable ranges
+2026-11-28T21:17:27.411014+00:00 vg-aq-custodian-1-20261128t211405z kernel: On node 0, zone DMA32: 139 pages in unavailable ranges
+2026-11-28T21:17:27.411018+00:00 vg-aq-custodian-1-20261128t211405z kernel: On node 0, zone DMA32: 1 pages in unavailable ranges
+2026-11-28T21:17:27.411019+00:00 vg-aq-custodian-1-20261128t211405z kernel: On node 0, zone Normal: 37 pages in unavailable ranges
+2026-11-28T21:17:27.411020+00:00 vg-aq-custodian-1-20261128t211405z kernel: setup_percpu: NR_CPUS:8192 nr_cpumask_bits:2 nr_cpu_ids:2 nr_node_ids:1
+2026-11-28T21:17:27.411021+00:00 vg-aq-custodian-1-20261128t211405z kernel: percpu: Embedded 85 pages/cpu s225280 r8192 d114688 u1048576
+2026-11-28T21:17:27.411021+00:00 vg-aq-custodian-1-20261128t211405z kernel: pcpu-alloc: s225280 r8192 d114688 u1048576 alloc=1*2097152
+2026-11-28T21:17:27.411022+00:00 vg-aq-custodian-1-20261128t211405z kernel: pcpu-alloc: [0] 0 1 
+2026-11-28T21:17:27.411026+00:00 vg-aq-custodian-1-20261128t211405z kernel: kvm-guest: PV spinlocks enabled
+2026-11-28T21:17:27.411027+00:00 vg-aq-custodian-1-20261128t211405z kernel: PV qspinlock hash table entries: 256 (order: 0, 4096 bytes, linear)
+2026-11-28T21:17:27.411028+00:00 vg-aq-custodian-1-20261128t211405z kernel: Kernel command line: BOOT_IMAGE=/vmlinuz-7.0.0-1018-gcp root=PARTUUID=e12c5594-9ce6-485a-bf3b-55033f7f3d2b ro console=ttyS0,115200 panic=-1
+2026-11-28T21:17:27.411028+00:00 vg-aq-custodian-1-20261128t211405z kernel: random: crng init done
+2026-11-28T21:17:27.411029+00:00 vg-aq-custodian-1-20261128t211405z kernel: printk: log buffer data + meta data: 262144 + 1114112 = 1376256 bytes
+2026-11-28T21:17:27.411033+00:00 vg-aq-custodian-1-20261128t211405z kernel: Dentry cache hash table entries: 1048576 (order: 11, 8388608 bytes, linear)
+2026-11-28T21:17:27.411034+00:00 vg-aq-custodian-1-20261128t211405z kernel: Inode-cache hash table entries: 524288 (order: 10, 4194304 bytes, linear)
+2026-11-28T21:17:27.411034+00:00 vg-aq-custodian-1-20261128t211405z kernel: software IO TLB: area num 2.
+2026-11-28T21:17:27.411035+00:00 vg-aq-custodian-1-20261128t211405z kernel: software IO TLB: SWIOTLB bounce buffer size roundup to 512MB
+2026-11-28T21:17:27.411035+00:00 vg-aq-custodian-1-20261128t211405z kernel: Fallback order for Node 0: 0 
+2026-11-28T21:17:27.411036+00:00 vg-aq-custodian-1-20261128t211405z kernel: Built 1 zonelists, mobility grouping on.  Total pages: 2096184
+2026-11-28T21:17:27.411040+00:00 vg-aq-custodian-1-20261128t211405z kernel: Policy zone: Normal
+2026-11-28T21:17:27.411041+00:00 vg-aq-custodian-1-20261128t211405z kernel: mem auto-init: stack:all(zero), heap alloc:on, heap free:off
+2026-11-28T21:17:27.411042+00:00 vg-aq-custodian-1-20261128t211405z kernel: SLUB: HWalign=64, Order=0-3, MinObjects=0, CPUs=2, Nodes=1
+2026-11-28T21:17:27.411042+00:00 vg-aq-custodian-1-20261128t211405z kernel: ftrace: allocating 64805 entries in 256 pages
+2026-11-28T21:17:27.411043+00:00 vg-aq-custodian-1-20261128t211405z kernel: ftrace: allocated 256 pages with 1 groups
+2026-11-28T21:17:27.411043+00:00 vg-aq-custodian-1-20261128t211405z kernel: rcu: Hierarchical RCU implementation.
+2026-11-28T21:17:27.411047+00:00 vg-aq-custodian-1-20261128t211405z kernel: rcu: 	RCU restricting CPUs from NR_CPUS=8192 to nr_cpu_ids=2.
+2026-11-28T21:17:27.411048+00:00 vg-aq-custodian-1-20261128t211405z kernel: 	Trampoline variant of Tasks RCU enabled.
+2026-11-28T21:17:27.411049+00:00 vg-aq-custodian-1-20261128t211405z kernel: 	Rude variant of Tasks RCU enabled.
+2026-11-28T21:17:27.411050+00:00 vg-aq-custodian-1-20261128t211405z kernel: 	Tracing variant of Tasks RCU enabled.
+2026-11-28T21:17:27.411050+00:00 vg-aq-custodian-1-20261128t211405z kernel: rcu: RCU calculated value of scheduler-enlistment delay is 100 jiffies.
+2026-11-28T21:17:27.411051+00:00 vg-aq-custodian-1-20261128t211405z kernel: rcu: Adjusting geometry for rcu_fanout_leaf=16, nr_cpu_ids=2
+2026-11-28T21:17:27.411055+00:00 vg-aq-custodian-1-20261128t211405z kernel: RCU Tasks: Setting shift to 1 and lim to 1 rcu_task_cb_adjust=1 rcu_task_cpu_ids=2.
+2026-11-28T21:17:27.411056+00:00 vg-aq-custodian-1-20261128t211405z kernel: RCU Tasks Rude: Setting shift to 1 and lim to 1 rcu_task_cb_adjust=1 rcu_task_cpu_ids=2.
+2026-11-28T21:17:27.411057+00:00 vg-aq-custodian-1-20261128t211405z kernel: NR_IRQS: 524544, nr_irqs: 440, preallocated irqs: 16
+2026-11-28T21:17:27.411057+00:00 vg-aq-custodian-1-20261128t211405z kernel: rcu: srcu_init: Setting srcu_struct sizes based on contention.
+2026-11-28T21:17:27.411058+00:00 vg-aq-custodian-1-20261128t211405z kernel: clocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 1911260446275000 ns
+2026-11-28T21:17:27.411058+00:00 vg-aq-custodian-1-20261128t211405z kernel: Console: colour dummy device 80x25
+2026-11-28T21:17:27.411062+00:00 vg-aq-custodian-1-20261128t211405z kernel: printk: console [ttyS0] enabled
+2026-11-28T21:17:27.411064+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: Core revision 20251212
+2026-11-28T21:17:27.411064+00:00 vg-aq-custodian-1-20261128t211405z kernel: APIC: Switch to symmetric I/O mode setup
+2026-11-28T21:17:27.411065+00:00 vg-aq-custodian-1-20261128t211405z kernel: ..TIMER: vector=0x30 apic1=0 pin1=0 apic2=-1 pin2=-1
+2026-11-28T21:17:27.411065+00:00 vg-aq-custodian-1-20261128t211405z kernel: clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x2350b307ff5, max_idl[[0;32m  OK  [0m] Started [0;1;39mpolkit.service[0m - Authorization Manager.
+e_ns: 440795280316 ns
+2026-11-28T21:17:27.411066+00:00 vg-aq-custodian-1-20261128t211405z kernel: Calibrating delay loop (skipped) preset value.. 4899.98 BogoMIPS (lpj=2449994)
+2026-11-28T21:17:27.411070+00:00 vg-aq-custodian-1-20261128t211405z kernel: x86/cpu: User Mode Instruction Prevention (UMIP) activated
+2026-11-28T21:17:27.411071+00:00 vg-aq-custodian-1-20261128t211405z kernel: Last level iTLB entries: 4KB 512, 2MB 512, 4MB 256
+2026-11-28T21:17:27.411071+00:00 vg-aq-custodian-1-20261128t211405z kernel: Last level dTLB entries: 4KB 2048, 2MB 2048, 4MB 1024, 1GB 0
+2026-11-28T21:17:27.411072+00:00 vg-aq-custodian-1-20261128t211405z kernel: mitigations: Enabled attack vectors: user_kernel, user_user, guest_host, guest_guest, SMT mitigations: auto
+2026-11-28T21:17:27.411072+00:00 vg-aq-custodian-1-20261128t211405z kernel: Speculative Store Bypass: Mitigation: Speculative Store Bypass disabled via prctl
+2026-11-28T21:17:27.411073+00:00 vg-aq-custodian-1-20261128t211405z kernel: Speculative Return Stack Overflow: IBPB-extending microcode not applied!
+2026-11-28T21:17:27.411077+00:00 vg-aq-custodian-1-20261128t211405z kernel: Speculative Return Stack Overflow: WARNING: See https://kernel.org/doc/html/latest/admin-guide/hw-vuln/srso.html for mitigation options.
+2026-11-28T21:17:27.411078+00:00 vg-aq-custodian-1-20261128t211405z kernel: Transient Scheduler Attacks: Mitigation: Clear CPU buffers
+2026-11-28T21:17:27.411079+00:00 vg-aq-custodian-1-20261128t211405z kernel: Spectre V2 : Mitigation: Retpolines
+2026-11-28T21:17:27.411080+00:00 vg-aq-custodian-1-20261128t211405z kernel: Spectre V2 : User space: Mitigation: STIBP via prctl
+2026-11-28T21:17:27.411080+00:00 vg-aq-custodian-1-20261128t211405z kernel: Speculative Return Stack Overflow: Vulnerable: Safe RET, no microcode
+2026-11-28T21:17:27.411085+00:00 vg-aq-custodian-1-20261128t211405z kernel: Spectre /fpu: Enabled xstate features 0x7, context size is 832 bytes, using 'compacted' format.
+2026-11-28T21:17:27.411111+00:00 vg-aq-custodian-1-20261128t211405z kernel: Freeing SMP alternatives memory: 56K
+2026-11-28T21:17:27.411112+00:00 vg-aq-custodian-1-20261128t211405z kernel: Memory Encryption Features active: AMD SEV SEV-ES SEV-SNP
+2026-11-28T21:17:27.411121+00:20261128t211405z kernel: posixtimers hash table entries: 1024 (order: 2, 16384 bytes, linear)
+2026-11-28T21:17:27.411298+00:00 vg-aq-custodian-1-20261128t211405z kernel: futex hash table entries: 512 (32768 bytes on 1 NUMA nodes, total 32 KiB, linear).
+2026-11-28T21:17:27.411305+00:00 vg-aq-custodian-1-20261128t211405z kernel: PM: RTC time: 21:16:41, date: 2026-11-28
+2026-11-28T21:17:27.411306+00:00 vg-aq-custodian-1-20261128t211405z kernel: NET: Registered PF_NETLINK/PF_ROUTE protocol family
+2026-11-28T21:17:27.411307+00:00 vg-aq-custodian-1-20261128t211405z kernel: DMA: preallocated 1024 KiB GFP_KERNEL pool for atomic allocations
+2026-11-28T21:17:27.411307+00:00 vg-aq-custodian-1-20261128t211405z kernel: DMA: preallocated 1024 KiB GFP_KERNEL|GFP_DMA pool for atomic allocations
+2026-11-28T21:17:27.411308+00:00 vg-aq-custodian-1-20261128t211405z kernel: DMA: preallocated 1024 KiB GFP_KERNEL|GFP_DMA32 pool for atomic allocations
+2026-11-28T21:17:27.411308+00:00 vg-aq-custodian-1-20261128t211405z kernel: audit: initializing netlink subsys (disabled)
+2026-11-28T21:17:27.411317+00:00 vg-aq-custodian-1-20261128t211405z kernel: audit: type=2000 audit(1795900599.406:1): state=initialized audit_enabled=0 res=1
+2026-11-28T21:17:27.411317+00:00 vg-aq-custodian-1-20261128t211405z kernel: thermal_sys: Registered thermal governor 'fair_share'
+2026-11-28T21:17:27.411318+00:00 vg-aq-custodian-1-20261128t211405z kernel: thermal_sys: Registered thermal governor 'bang_bang'
+2026-11-28T21:17:27.411318+00:00 vg-aq-custodian-1-20261128t211405z kernel: thermal_sys: Registered thermal governor 'step_wise'
+2026-11-28T21:17:27.411319+00:00 vg-aq-custodian-1-20261128t211405z kernel: thermal_sys: Registered thermal governor 'user_space'
+2026-11-28T21:17:27.411319+00:00 vg-aq-custodian-1-20261128t211405z kernel: thermal_sys: Registered thermal governor 'power_allocator'
+2026-11-28T21:17:27.411327+00:00 vg-aq-custodian-1-20261128t211405z kernel: cpuidle: using governor ladder
+2026-11-28T21:17:27.411328+00:00 vg-aq-custodian-1-20261128t211405z kernel: cpuidle: using governor menu
+2026-11-28T21:17:27.411329+00:00 vg-aq-custodian-1-20261128t211405z kernel: SEV: Using SNP CPUID table, 57 entries present.
+2026-11-28T21:17:27.411330+00:00 vg-aq-custodian-1-20261128t211405z kernel: SEV: SNP running at VMPL0.
+2026-11-28T21:17:27.411330+00:00 vg-aq-custodian-1-20261128t211405z kernel: efi: Freeing EFI boot services memory: 53256K
+2026-11-28T21:17:27.411331+00:00 vg-aq-custodian-1-20261128t211405z kernel: acpiphp: ACPI Hot Plug PCI Controller Driver version: 0.5
+2026-11-28T21:17:27.411339+00:00 vg-aq-custodian-1-20261128t211405z kernel: PCI: Using configuration type 1 for base access
+2026-11-28T21:17:27.411339+00:00 vg-aq-custodian-1-20261128t211405z kernel: PCI: Using configuration type 1 for extended access
+2026-11-28T21:17:27.411340+00:00 vg-aq-custodian-1-20261128t211405z kernel: kprobes: kprobe jump-optimization is enabled. All kprobes are optimized if possible.
+2026-11-28T21:17:27.411341+00:00 vg-aq-custodian-1-20261128t211405z kernel: HugeTLB: registered 1.00 GiB page size, pre-allocated 0 pages
+2026-11-28T21:17:27.411341+00:00 vg-aq-custodian-1-20261128t211405z kernel: HugeTLB: 16380 KiB vmemmap can be freed for a 1.00 GiB page
+2026-11-28T21:17:27.411342+00:00 vg-aq-custodian-1-20261128t211405z kernel: HugeTLB: registered 2.00 MiB page size, pre-allocated 0 pages
+2026-11-28T21:17:27.411349+00:00 vg-aq-custodian-1-20261128t211405z kernel: HugeTLB: 28 KiB vmemmap can be freed for a 2.00 MiB page
+2026-11-28T21:17:27.411350+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: Added _OSI(Module Device)
+2026-11-28T21:17:27.411351+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: Added _OSI(Processor Device)
+2026-11-28T21:17:27.411352+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: Added _OSI(Processor Aggregator Device)
+2026-11-28T21:17:27.411352+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: 3 ACPI AML tables successfully acquired and loaded
+2026-11-28T21:17:27.411352+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: \_SB_: platform _OSC: OS support mask [006e7eff]
+2026-11-28T21:17:27.411361+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: Interpreter enabled
+2026-11-28T21:17:27.411362+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: PM: (supports S0 S3 S4 S5)
+2026-11-28T21:17:27.411362+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: Using IOAPIC for interrupt routing
+2026-11-28T21:17:27.411363+00:00 vg-aq-custodian-1-20261128t211405z kernel: PCI: Using host bridge windows from ACPI; if necessary, use "pci=nocrs" and report a bug
+2026-11-28T21:17:27.411363+00:00 vg-aq-custodian-1-20261128t211405z kernel: PCI: Ignoring E820 reservations for host bridge windows
+2026-11-28T21:17:27.411364+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: Enabled 16 GPEs in block 00 to 0F
+2026-11-28T21:17:27.411372+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: PCI Root Bridge [PCI0] (domain 0000 [bus 00-ff])
+2026-11-28T21:17:27.411373+00:00 vg-aq-custodian-1-20261128t211405z kernel: PCI host bridge to bus 0000:00
+2026-11-28T21:17:27.411374+00:00 vg-aq-custodian-1-20261128t211405z kernel: pci_bus 0000:00: root bus resource [io  0x0000-0x0cf7 window]
+2026-11-28T21:17:27.411374+00:00 vg-aq-custodian-1-20261128t211405z kernel: pci_bus 0000:00: root bus resource [io  0x0d00-0xffff window]
+2026-11-28T21:17:27.411375+00:00 vg-aq-custodian-1-20261128t211405z kernel: pci_bus 0000:00: root bus resource [mem 0x000a0000-0x000bffff window]
+2026-11-28T21:17:27.411383+00:00 vg-aq-custodian-1-20261128t211405z kernel: pci_bus 0000:00: root bus resource [mem 0xc0000000-0xfebfefff window]
+2026-11-28T21:17:27.411384+00:00 vg-aq-custodian-1-20261128t211405z kernel: pci_bus 0000:00: root bus resource [bus 00-ff]
+2026-11-28T21:17:27.411384+00:00 vg-aq-custodian-1-20261128t211405z kernel: pci 0000:00:00.0: [8086:1237] type 00 class 0x060000 conventional PCI endpoint
+2026-11-28T21:17:27.411385+00:00 vg-aq-custodian-1-20261128t211405z kernel: pci 0000:00:01.0: [8086:7110] type 00 class 0x060100 conventional PCI endpoint
+2026-11-28T21:17:27.411386+00:00 vg-aq-custodian-1-20261128t211405z kernel: pci 0000:00:01.3: [8086:7113] type 00 class 0x068000 conventional PCI endpoint
+2026-11-28T21:17:27.411386+00:00 vg-aq-custodian-1-20261128t211405z kernel: pci 0000:00:01.3: quirk: [io  0xb000-0xb03f] claimed by PIIX4 ACPI
+2026-11-28T21:17:27.411394+00:00 vg-aq-custodian-1-20261128t211405z kernel: pci 0000:00:03.0: [1ae0:0042] type 00 class 0x020000 conventional PCI endpoint
+2026-11-28T21:17:27.411395+00:00 vg-aq-custodian-1-20261128t211405z kernel: pci 0000:00:03.0: BAR 0 [mem 0xc0202000-0xc0202fff]
+2026-11-28T21:17:27.411396+00:00 vg-aq-custodian-1-20261128t211405z kernel: pci 0000:00:03.0: BAR 1 [mem 0xc0200000-0xc020007f]
+2026-11-28T21:17:27.411396+00:00 vg-aq-custodian-1-20261128t211405z kernel: pci 0000:00:03.0: BAR 2 [mem 0xc0100000-0xc01fffff]
+2026-11-28T21:17:27.411397+00:00 vg-aq-custodian-1-20261128t211405z kernel: pci 0000:00:04.0: [1ae0:001f] type 00 class 0x010802 conventional PCI endpoint
+2026-11-28T21:17:27.411398+00:00 vg-aq-custodian-1-20261128t211405z kernel: pci 0000:00:04.0: BAR 0 [mem 0xc0000000-0xc0003fff 64bit]
+2026-11-28T21:17:27.411405+00:00 vg-aq-custodian-1-20261128t211405z kernel: pci 0000:00:04.0: BAR 4 [mem 0xc0201000-0xc020103f]
+2026-11-28T21:17:27.411406+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: PCI: Interrupt link LNKA configured for IRQ 10
+2026-11-28T21:17:27.411407+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: PCI: Interrupt link LNKB configured for IRQ 10
+2026-11-28T21:17:27.411408+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: PCI: Interrupt link LNKC configured for IRQ 11
+2026-11-28T21:17:27.411408+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: PCI: Interrupt link LNKD configured for IRQ 11
+2026-11-28T21:17:27.411409+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: PCI: Interrupt link LNKS configured for IRQ 9
+2026-11-28T21:17:27.411417+00:00 vg-aq-custodian-1-20261128t211405z kernel: iommu: Default domain type: Translated
+2026-11-28T21:17:27.411418+00:00 vg-aq-custodian-1-20261128t211405z kernel: iommu: DMA domain TLB invalidation policy: lazy mode
+2026-11-28T21:17:27.411418+00:00 vg-aq-custodian-1-20261128t211405z kernel: SCSI subsystem initialized
+2026-11-28T21:17:27.411419+00:00 vg-aq-custodian-1-20261128t211405z kernel: libata version 3.00 loaded.
+2026-11-28T21:17:27.411419+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: bus type USB registered
+2026-11-28T21:17:27.411420+00:00 vg-aq-custodian-1-20261128t211405z kernel: usbcore: registered new interface driver usbfs
+2026-11-28T21:17:27.411428+00:00 vg-aq-custodian-1-20261128t211405z kernel: usbcore: registered new interface driver hub
+2026-11-28T21:17:27.411429+00:00 vg-aq-custodian-1-20261128t211405z kernel: usbcore: registered new device driver usb
+2026-11-28T21:17:27.411430+00:00 vg-aq-custodian-1-20261128t211405z kernel: pps_core: LinuxPPS API ver. 1 registered
+2026-11-28T21:17:27.411430+00:00 vg-aq-custodian-1-20261128t211405z kernel: pps_core: Software ver. 5.3.6 - Copyright 2005-2007 Rodolfo Giometti <giometti@linux.it>
+2026-11-28T21:17:27.411431+00:00 vg-aq-custodian-1-20261128t211405z kernel: PTP clock support registered
+2026-11-28T21:17:27.411431+00:00 vg-aq-custodian-1-20261128t211405z kernel: EDAC MC: Ver: 3.0.0
+2026-11-28T21:17:27.411439+00:00 vg-aq-custodian-1-20261128t211405z kernel: efivars: Registered efivars operations
+2026-11-28T21:17:27.411440+00:00 vg-aq-custodian-1-20261128t211405z kernel: NetLabel: Initializing
+2026-11-28T21:17:27.411441+00:00 vg-aq-custodian-1-20261128t211405z kernel: NetLabel:  domain hash size = 128
+2026-11-28T21:17:27.411442+00:00 vg-aq-custodian-1-20261128t211405z kernel: NetLabel:  protocols = UNLABELED CIPSOv4 CALIPSO
+2026-11-28T21:17:27.411442+00:00 vg-aq-custodian-1-20261128t211405z kernel: NetLabel:  unlabeled traffic allowed by default
+2026-11-28T21:17:27.411443+00:00 vg-aq-custodian-1-20261128t211405z kernel: mctp: management component transport protocol core
+2026-11-28T21:17:27.411450+00:00 vg-aq-custodian-1-20261128t211405z kernel: NET: Registered PF_MCTP protocol family
+2026-11-28T21:17:27.411451+00:00 vg-aq-custodian-1-20261128t211405z kernel: PCI: Using ACPI for IRQ routing
+2026-11-28T21:17:27.411452+00:00 vg-aq-custodian-1-20261128t211405z kernel: PCI: pci_cache_line_size set to 64 bytes
+2026-11-28T21:17:27.411452+00:00 vg-aq-custodian-1-20261128t211405z kernel: e820: register RAM buffer resource [mem 0x0080d000-0x008fffff]
+2026-11-28T21:17:27.411453+00:00 vg-aq-custodian-1-20261128t211405z kernel: e820: register RAM buffer resource [mem 0x01600000-0x03ffffff]
+2026-11-28T21:17:27.411454+00:00 vg-aq-custodian-1-20261128t211405z kernel: e820: register RAM buffer resource [mem 0xbd1ff000-0xbfffffff]
+2026-11-28T21:17:27.411461+00:00 vg-aq-custodian-1-20261128t211405z kernel: e820: register RAM buffer resource [mem 0xbf0ed000-0xbfffffff]
+2026-11-28T21:17:27.411462+00:00 vg-aq-custodian-1-20261128t211405z kernel: e820: register RAM buffer resource [mem 0xbfba6000-0xbfffffff]
+2026-11-28T21:17:27.411463+00:00 vg-aq-custodian-1-20261128t211405z kernel: e820: register RAM buffer resource [mem 0xbffdb000-0xbfffffff]
+2026-11-28T21:17:27.411464+00:00 vg-aq-custodian-1-20261128t211405z kernel: vgaarb: loaded
+2026-11-28T21:17:27.411464+00:00 vg-aq-custodian-1-20261128t211405z kernel: clocksource: Switched to clocksource kvm-clock
+2026-11-28T21:17:27.411465+00:00 vg-aq-custodian-1-20261128t211405z kernel: VFS: Disk quotas dquot_6.6.0
+2026-11-28T21:17:27.411473+00:00 vg-aq-custodian-1-20261128t211405z kernel: VFS: Dquot-cache hash table entries: 512 (order 0, 4096 bytes)
+2026-11-28T21:17:27.411474+00:00 vg-aq-custodian-1-20261128t211405z kernel: AppArmor: AppArmor Filesystem Enabled
+2026-11-28T21:17:27.411474+00:00 vg-aq-custodian-1-20261128t211405z kernel: pnp: PnP ACPI init
+2026-11-28T21:17:27.411475+00:00 vg-aq-custodian-1-20261128t211405z kernel: pnp: PnP ACPI: found 6 devices
+2026-11-28T21:17:27.411475+00:00 vg-aq-custodian-1-20261128t211405z kernel: clocksource: acpi_pm: mask: 0xffffff max_cycles: 0xffffff, max_idle_ns: 2085701024 ns
+2026-11-28T21:17:27.411476+00:00 vg-aq-custodian-1-20261128t211405z kernel: NET: Registered PF_INET protocol family
+2026-11-28T21:17:27.411484+00:00 vg-aq-custodian-1-20261128t211405z kernel: IP idents hash table entries: 131072 (order: 8, 1048576 bytes, linear)
+2026-11-28T21:17:27.411485+00:00 vg-aq-custodian-1-20261128t211405z kernel: tcp_listen_portaddr_hash hash table entries: 4096 (order: 4, 65536 bytes, linear)
+2026-11-28T21:17:27.411486+00:00 vg-aq-custodian-1-20261128t211405z kernel: Table-perturb hash table entries: 65536 (order: 6, 262144 bytes, linear)
+2026-11-28T21:17:27.411486+00:00 vg-aq-custodian-1-20261128t211405z kernel: TCP established hash table entries: 65536 (order: 7, 524288 bytes, linear)
+2026-11-28T21:17:27.415038+00:00 vg-aq-custodian-1-20261128t211405z kernel: TCP bind hash table entries: 65536 (order: 9, 2097152 bytes, linear)
+2026-11-28T21:17:27.415043+00:00 vg-aq-custodian-1-20261128t211405z kernel: TCP: Hash tables configured (established 65536 bind 65536)
+2026-11-28T21:17:27.415057+00:00 vg-aq-custodian-1-20261128t211405z kernel: MPTCP token hash table entries: 8192 (order: 6, 196608 bytes, linear)
+2026-11-28T21:17:27.415058+00:00 vg-aq-custodian-1-20261128t211405z kernel: UDP hash table entries: 4096 (order: 6, 262144 bytes, linear)
+2026-11-28T21:17:27.415058+00:00 vg-aq-custodian-1-20261128t211405z kernel: UDP-Lite hash table entries: 4096 (order: 6, 262144 bytes, linear)
+2026-11-28T21:17:27.415059+00:00 vg-aq-custodian-1-20261128t211405z kernel: NET: Registered PF_UNIX/PF_LOCAL protocol family
+2026-11-28T21:17:27.415060+00:00 vg-aq-custodian-1-20261128t211405z kernel: NET: Registered PF_XDP protocol family
+2026-11-28T21:17:27.415060+00:00 vg-aq-custodian-1-20261128t211405z kernel: pci_bus 0000:00: resource 4 [io  0x0000-0x0cf7 window]
+2026-11-28T21:17:27.415069+00:00 vg-aq-custodian-1-20261128t211405z kernel: pci_bus 0000:00: resource 5 [io  0x0d00-0xffff window]
+2026-11-28T21:17:27.415070+00:00 vg-aq-custodian-1-20261128t211405z kernel: pci_bus 0000:00: resource 6 [mem 0x000a0000-0x000bffff window]
+2026-11-28T21:17:27.415070+00:00 vg-aq-custodian-1-20261128t211405z kernel: pci_bus 0000:00: resource 7 [mem 0xc0000000-0xfebfefff window]
+2026-11-28T21:17:27.415071+00:00 vg-aq-custodian-1-20261128t211405z kernel: pci 0000:00:00.0: Limiting direct PCI/PCI transfers
+2026-11-28T21:17:27.415071+00:00 vg-aq-custodian-1-20261128t211405z kernel: PCI: CLS 0 bytes, default 64
+2026-11-28T21:17:27.415072+00:00 vg-aq-custodian-1-20261128t211405z kernel: PCI-DMA: Using software bounce buffering for IO (SWIOTLB)
+2026-11-28T21:17:27.415085+00:00 vg-aq-custodian-1-20261128t211405z kernel: software IO TLB: mapped [mem 0x000000009beff000-0x00000000bbeff000] (512MB)
+2026-11-28T21:17:27.415087+00:00 vg-aq-custodian-1-20261128t211405z kernel: SEV: SNP guest platform devices initialized.
+2026-11-28T21:17:27.415087+00:00 vg-aq-custodian-1-20261128t211405z kernel: clocksource: tsc: mask: 0xffffffffffffffff max_cycles: 0x2350b307ff5, max_idle_ns: 440795280316 ns
+2026-11-28T21:17:27.415088+00:00 vg-aq-custodian-1-20261128t211405z kernel: clocksource: Switched to clocksource tsc
+2026-11-28T21:17:27.415088+00:00 vg-aq-custodian-1-20261128t211405z kernel: Initialise system trusted keyrings
+2026-11-28T21:17:27.415089+00:00 vg-aq-custodian-1-20261128t211405z kernel: Key type blacklist registered
+2026-11-28T21:17:27.415097+00:00 vg-aq-custodian-1-20261128t211405z kernel: workingset: timestamp_bits=36 max_order=21 bucket_order=0
+2026-11-28T21:17:27.415098+00:00 vg-aq-custodian-1-20261128t211405z kernel: squashfs: version 4.0 (2009/01/31) Phillip Lougher
+2026-11-28T21:17:27.415099+00:00 vg-aq-custodian-1-20261128t211405z kernel: fuse: init (API version 7.45)
+2026-11-28T21:17:27.415099+00:00 vg-aq-custodian-1-20261128t211405z kernel: integrity: Platform Keyring initialized
+2026-11-28T21:17:27.415100+00:00 vg-aq-custodian-1-20261128t211405z kernel: integrity: Machine keyring initialized
+2026-11-28T21:17:27.415100+00:00 vg-aq-custodian-1-20261128t211405z kernel: Key type asymmetric registered
+2026-11-28T21:17:27.415108+00:00 vg-aq-custodian-1-20261128t211405z kernel: Asymmetric key parser 'x509' registered
+2026-11-28T21:17:27.415109+00:00 vg-aq-custodian-1-20261128t211405z kernel: Block layer SCSI generic (bsg) driver version 0.4 loaded (major 242)
+2026-11-28T21:17:27.415110+00:00 vg-aq-custodian-1-20261128t211405z kernel: io scheduler mq-deadline registered
+2026-11-28T21:17:27.415110+00:00 vg-aq-custodian-1-20261128t211405z kernel: ledtrig-cpu: registered to indicate activity on CPUs
+2026-11-28T21:17:27.415111+00:00 vg-aq-custodian-1-20261128t211405z kernel: input: Power Button as /devices/platform/LNXPWRBN:00/input/input0
+2026-11-28T21:17:27.415111+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: button: Power Button [PWRF]
+2026-11-28T21:17:27.415119+00:00 vg-aq-custodian-1-20261128t211405z kernel: input: Sleep Button as /devices/platform/LNXSLPBN:00/input/input1
+2026-11-28T21:17:27.415120+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: button: Sleep Button [SLPF]
+2026-11-28T21:17:27.415121+00:00 vg-aq-custodian-1-20261128t211405z kernel: Serial: 8250/16550 driver, 32 ports, IRQ sharing enabled
+2026-11-28T21:17:27.415121+00:00 vg-a
+Ubuntu 24.04.5 LTS vg-aq-custodian-1-20261128t211405z ttyS0
+
+vg-aq-custodian-1-20261128t211405z login: q-custodian-1-20261128t211405z kernel: 00:02: ttyS0 at I/O 0x3f8 (irq = 4, base_baud = 115200) is a 16550A
+2026-11-28T21:17:27.415122+00:00 vg-aq-custodian-1-20261128t211405z kernel: 00:03: ttyS1 at I/O 0x2f8 (irq = 3, base_baud = 115200) is a 16550A
+2026-11-28T21:17:27.415123+00:00 vg-aq-custodian-1-20261128t211405z kernel: 00:04: ttyS2 at I/O 0x3e8 (irq = 6, base_baud = 115200) is a 16550A
+2026-11-28T21:17:27.415131+00:00 vg-aq-custodian-1-20261128t211405z kernel: 00:05: ttyS3 at I/O 0x2e8 (irq = 7, base_baud = 115200) is a 16550A
+2026-11-28T21:17:27.415136+00:00 vg-aq-custodian-1-20261128t211405z kernel: Linux agpgart interface v0.103
+2026-11-28T21:17:27.415137+00:00 vg-aq-custodian-1-20261128t211405z kernel: tpm_tis MSFT0101:00: 2.0 TPM (device-id 0x9009, rev-id 0)
+2026-11-28T21:17:27.415137+00:00 vg-aq-custodian-1-20261128t211405z kernel: loop: module loaded
+2026-11-28T21:17:27.415138+00:00 vg-aq-custodian-1-20261128t211405z kernel: Key type psk registered
+2026-11-28T21:17:27.415139+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: bus type drm_connector registered
+2026-11-28T21:17:27.415147+00:00 vg-aq-custodian-1-20261128t211405z kernel: nvme nvme0: pci function 0000:00:04.0
+2026-11-28T21:17:27.415147+00:00 vg-aq-custodian-1-20261128t211405z kernel: tun: Universal TUN/TAP device driver, 1.6
+2026-11-28T21:17:27.415148+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: \_SB_.LNKD: Enabled at IRQ 11
+2026-11-28T21:17:27.415149+00:00 vg-aq-custodian-1-20261128t211405z kernel: PPP generic driver version 2.4.2
+2026-11-28T21:17:27.415149+00:00 vg-aq-custodian-1-20261128t211405z kernel: i8042: PNP: PS/2 Controller [PNP0303:KBD,PNP0f13:MOU] at 0x60,0x64 irq 1,12
+2026-11-28T21:17:27.415150+00:00 vg-aq-custodian-1-20261128t211405z kernel: i8042: Warning: Keylock active
+2026-11-28T21:17:27.415158+00:00 vg-aq-custodian-1-20261128t211405z kernel: serio: i8042 KBD port at 0x60,0x64 irq 1
+2026-11-28T21:17:27.415159+00:00 vg-aq-custodian-1-20261128t211405z kernel: serio: i8042 AUX port at 0x60,0x64 irq 12
+2026-11-28T21:17:27.415159+00:00 vg-aq-custodian-1-20261128t211405z kernel: mousedev: PS/2 mouse device common for all mice
+2026-11-28T21:17:27.415160+00:00 vg-aq-custodian-1-20261128t211405z kernel: rtc_cmos PNP0B00:00: RTC can wake from S4
+2026-11-28T21:17:27.415160+00:00 vg-aq-custodian-1-20261128t211405z kernel: rtc_cmos PNP0B00:00: registered as rtc0
+2026-11-28T21:17:27.415161+00:00 vg-aq-custodian-1-20261128t211405z kernel: rtc_cmos PNP0B00:00: setting system clock to 2026-11-28T21:16:42 UTC (1795900602)
+2026-11-28T21:17:27.415169+00:00 vg-aq-custodian-1-20261128t211405z kernel: rtc_cmos PNP0B00:00: alarms up to one day, 114 bytes nvram
+2026-11-28T21:17:27.415170+00:00 vg-aq-custodian-1-20261128t211405z kernel: i2c_dev: i2c /dev entries driver
+2026-11-28T21:17:27.415171+00:00 vg-aq-custodian-1-20261128t211405z kernel: device-mapper: core: CONFIG_IMA_DISABLE_HTABLE is disabled. Duplicate IMA measurements will not be recorded in the IMA log.
+2026-11-28T21:17:27.415171+00:00 vg-aq-custodian-1-20261128t211405z kernel: device-mapper: uevent: version 1.0.3
+2026-11-28T21:17:27.415172+00:00 vg-aq-custodian-1-20261128t211405z kernel: device-mapper: ioctl: 4.50.0-ioctl (2025-04-28) initialised: dm-devel@lists.linux.dev
+2026-11-28T21:17:27.415180+00:00 vg-aq-custodian-1-20261128t211405z kernel: amd_pstate: the _CPC object is not present in SBIOS or ACPI disabled
+2026-11-28T21:17:27.415181+00:00 vg-aq-custodian-1-20261128t211405z kernel: sev-guest sev-guest: Initialized SEV guest driver (using VMPCK0 communication key)
+2026-11-28T21:17:27.415181+00:00 vg-aq-custodian-1-20261128t211405z kernel: drop_monitor: Initializing network drop monitor service
+2026-11-28T21:17:27.415181+00:00 vg-aq-custodian-1-20261128t211405z kernel: NET: Registered PF_INET6 protocol family
+2026-11-28T21:17:27.415182+00:00 vg-aq-custodian-1-20261128t211405z kernel: software IO TLB: Memory encryption is active and system is using DMA bounce buffers
+2026-11-28T21:17:27.415183+00:00 vg-aq-custodian-1-20261128t211405z kernel: Segment Routing with IPv6
+2026-11-28T21:17:27.415191+00:00 vg-aq-custodian-1-20261128t211405z kernel: In-situ OAM (IOAM) with IPv6
+2026-11-28T21:17:27.415192+00:00 vg-aq-custodian-1-20261128t211405z kernel: NET: Registered PF_PACKET protocol family
+2026-11-28T21:17:27.415192+00:00 vg-aq-custodian-1-20261128t211405z kernel: Key type dns_resolver registered
+2026-11-28T21:17:27.415193+00:00 vg-aq-custodian-1-20261128t211405z kernel: IPI shorthand broadcast: enabled
+2026-11-28T21:17:27.415193+00:00 vg-aq-custodian-1-20261128t211405z kernel: sched_clock: Marking stable (5157016653, 372492140)->(7282595495, -1753086702)
+2026-11-28T21:17:27.415194+00:00 vg-aq-custodian-1-20261128t211405z kernel: registered taskstats version 1
+2026-11-28T21:17:27.415202+00:00 vg-aq-custodian-1-20261128t211405z kernel: Loading compiled-in X.509 certificates
+2026-11-28T21:17:27.415203+00:00 vg-aq-custodian-1-20261128t211405z kernel: Loaded X.509 cert 'Build time autogenerated kernel key: 3b6b05fe0aac2832cea285e8824c0ab18a8c1165'
+2026-11-28T21:17:27.415204+00:00 vg-aq-custodian-1-20261128t211405z kernel: Loaded X.509 cert 'Canonical Ltd. Live Patch Signing 2025 Kmod: d541cef61dc7e793b7eb7e899970a2eef0b5dc8c'
+2026-11-28T21:17:27.415204+00:00 vg-aq-custodian-1-20261128t211405z kernel: Loaded X.509 cert 'Canonical Ltd. Live Patch Signing: 14df34d1a87cf37625abec039ef2bf521249b969'
+2026-11-28T21:17:27.415205+00:00 vg-aq-custodian-1-20261128t211405z kernel: Loaded X.509 cert 'Canonical Ltd. Kernel Module Signing 2025 Kmod: 4627603d2357a2a3f81006370894c221175893e9'
+2026-11-28T21:17:27.415206+00:00 vg-aq-custodian-1-20261128t211405z kernel: Loaded X.509 cert 'Canonical Ltd. Kernel Module Signing: 88f752e560a1e0737e31163a466ad7b70a850c19'
+2026-11-28T21:17:27.415213+00:00 vg-aq-custodian-1-20261128t211405z kernel: blacklist: Loading compiled-in revocation X.509 certificates
+2026-11-28T21:17:27.415214+00:00 vg-aq-custodian-1-20261128t211405z kernel: Loaded X.509 cert 'Canonical Ltd. Secure Boot Signing: 61482aa2830d0ab2ad5af10b7250da9033ddcef0'
+2026-11-28T21:17:27.415215+00:00 vg-aq-custodian-1-20261128t211405z kernel: Loaded X.509 cert 'Canonical Ltd. Secure Boot Signing (2017): 242ade75ac4a15e50d50c84b0d45ff3eae707a03'
+2026-11-28T21:17:27.415216+00:00 vg-aq-custodian-1-20261128t211405z kernel: Loaded X.509 cert 'Canonical Ltd. Secure Boot Signing (ESM 2018): 365188c1d374d6b07c3c8f240f8ef722433d6a8b'
+2026-11-28T21:17:27.415216+00:00 vg-aq-custodian-1-20261128t211405z kernel: Loaded X.509 cert 'Canonical Ltd. Secure Boot Signing (2019): c0746fd6c5da3ae827864651ad66ae47fe24b3e8'
+2026-11-28T21:17:27.415224+00:00 vg-aq-custodian-1-20261128t211405z kernel: Loaded X.509 cert 'Canonical Ltd. Secure Boot Signing (2021 v1): a8d54bbb3825cfb94fa13c9f8a594a195c107b8d'
+2026-11-28T21:17:27.415225+00:00 vg-aq-custodian-1-20261128t211405z kernel: Loaded X.509 cert 'Canonical Ltd. Secure Boot Signing (2021 v2): 4cf046892d6fd3c9a5b03f98d845f90851dc6a8c'
+2026-11-28T21:17:27.415225+00:00 vg-aq-custodian-1-20261128t211405z kernel: Loaded X.509 cert 'Canonical Ltd. Secure Boot Signing (2021 v3): 100437bb6de6e469b581e61cd66bce3ef4ed53af'
+2026-11-28T21:17:27.415226+00:00 vg-aq-custodian-1-20261128t211405z kernel: Loaded X.509 cert 'Canonical Ltd. Secure Boot Signing (Ubuntu Core 2019): c1d57b8f6b743f23ee41f4f7ee292f06eecadfb9'
+2026-11-28T21:17:27.415227+00:00 vg-aq-custodian-1-20261128t211405z kernel: Demotion targets for Node 0: null
+2026-11-28T21:17:27.415234+00:00 vg-aq-custodian-1-20261128t211405z kernel: Key type .fscrypt registered
+2026-11-28T21:17:27.415235+00:00 vg-aq-custodian-1-20261128t211405z kernel: Key type fscrypt-provisioning registered
+2026-11-28T21:17:27.415236+00:00 vg-aq-custodian-1-20261128t211405z kernel: Key type big_key registered
+2026-11-28T21:17:27.415236+00:00 vg-aq-custodian-1-20261128t211405z kernel: Key type trusted registered
+2026-11-28T21:17:27.415237+00:00 vg-aq-custodian-1-20261128t211405z kernel: nvme nvme0: 2/0/0 default/read/poll queues
+2026-11-28T21:17:27.415237+00:00 vg-aq-custodian-1-20261128t211405z kernel: Key type encrypted registered
+2026-11-28T21:17:27.415245+00:00 vg-aq-custodian-1-20261128t211405z kernel: AppArmor: AppArmor sha256 policy hashing enabled
+2026-11-28T21:17:27.415246+00:00 vg-aq-custodian-1-20261128t211405z kernel: Loading compiled-in module X.509 certificates
+2026-11-28T21:17:27.415247+00:00 vg-aq-custodian-1-20261128t211405z kernel: Loaded X.509 cert 'Build time autogenerated kernel key: 3b6b05fe0aac2832cea285e8824c0ab18a8c1165'
+2026-11-28T21:17:27.415247+00:00 vg-aq-custodian-1-20261128t211405z kernel: ima: Allocated hash algorithm: sha256
+2026-11-28T21:17:27.415248+00:00 vg-aq-custodian-1-20261128t211405z kernel: ima: No architecture policies found
+2026-11-28T21:17:27.415249+00:00 vg-aq-custodian-1-20261128t211405z kernel: evm: Initialising EVM extended attributes:
+2026-11-28T21:17:27.415256+00:00 vg-aq-custodian-1-20261128t211405z kernel: evm: security.selinux
+2026-11-28T21:17:27.415258+00:00 vg-aq-custodian-1-20261128t211405z kernel: evm: security.SMACK64
+2026-11-28T21:17:27.415258+00:00 vg-aq-custodian-1-20261128t211405z kernel: evm: security.SMACK64EXEC
+2026-11-28T21:17:27.415259+00:00 vg-aq-custodian-1-20261128t211405z kernel: evm: security.SMACK64TRANSMUTE
+2026-11-28T21:17:27.415259+00:00 vg-aq-custodian-1-20261128t211405z kernel: evm: security.SMACK64MMAP
+2026-11-28T21:17:27.415260+00:00 vg-aq-custodian-1-20261128t211405z kernel: evm: security.apparmor
+2026-11-28T21:17:27.415268+00:00 vg-aq-custodian-1-20261128t211405z kernel: evm: security.ima
+2026-11-28T21:17:27.415268+00:00 vg-aq-custodian-1-20261128t211405z kernel: evm: security.capability
+2026-11-28T21:17:27.415269+00:00 vg-aq-custodian-1-20261128t211405z kernel: evm: HMAC attrs: 0x1
+2026-11-28T21:17:27.415270+00:00 vg-aq-custodian-1-20261128t211405z kernel: GPT:Primary header thinks Alt. header is not at the end of the disk.
+2026-11-28T21:17:27.415270+00:00 vg-aq-custodian-1-20261128t211405z kernel: GPT:8388607 != 83886079
+2026-11-28T21:17:27.415411+00:00 vg-aq-custodian-1-20261128t211405z kernel: GPT:Alternate GPT header not at the end of the disk.
+2026-11-28T21:17:27.415422+00:00 vg-aq-custodian-1-20261128t211405z kernel: GPT:8388607 != 83886079
+2026-11-28T21:17:27.415423+00:00 vg-aq-custodian-1-20261128t211405z kernel: GPT: Use GNU Parted to correct GPT errors.
+2026-11-28T21:17:27.415424+00:00 vg-aq-custodian-1-20261128t211405z kernel:  nvme0n1: p1 p14 p15 p16
+2026-11-28T21:17:27.415425+00:00 vg-aq-custodian-1-20261128t211405z kernel: input: AT Translated Set 2 keyboard as /devices/platform/i8042/serio0/input/input2
+2026-11-28T21:17:27.415425+00:00 vg-aq-custodian-1-20261128t211405z kernel: integrity: Loading X.509 certificate: UEFI:db
+2026-11-28T21:17:27.415426+00:00 vg-aq-custodian-1-20261128t211405z kernel: integrity: Loaded X.509 cert 'Microsoft Corporation UEFI CA 2011: 13adbf4309bd82709c8cd54f316ed522988a1bd4'
+2026-11-28T21:17:27.415434+00:00 vg-aq-custodian-1-20261128t211405z kernel: integrity: Loading X.509 certificate: UEFI:db
+2026-11-28T21:17:27.415435+00:00 vg-aq-custodian-1-20261128t211405z kernel: integrity: Loaded X.509 cert 'Microsoft Windows Production PCA 2011: a92902398e16c49778cd90f99e4f9ae17c55af53'
+2026-11-28T21:17:27.415436+00:00 vg-aq-custodian-1-20261128t211405z kernel: integrity: Loading X.509 certificate: UEFI:db
+2026-11-28T21:17:27.415436+00:00 vg-aq-custodian-1-20261128t211405z kernel: integrity: Loaded X.509 cert 'Microsoft Corporation: Windows UEFI CA 2023: aefc5fbbbe055d8f8daa585473499417ab5a5272'
+2026-11-28T21:17:27.415437+00:00 vg-aq-custodian-1-20261128t211405z kernel: integrity: Loading X.509 certificate: UEFI:db
+2026-11-28T21:17:27.415437+00:00 vg-aq-custodian-1-20261128t211405z kernel: integrity: Loaded X.509 cert 'Microsoft UEFI CA 2023: 81aa6b3244c935bce0d6628af39827421e32497d'
+2026-11-28T21:17:27.415445+00:00 vg-aq-custodian-1-20261128t211405z kernel: PM:   Magic number: 2:86:299
+2026-11-28T21:17:27.415446+00:00 vg-aq-custodian-1-20261128t211405z kernel: RAS: Correctable Errors collector initialized.
+2026-11-28T21:17:27.415446+00:00 vg-aq-custodian-1-20261128t211405z kernel: clk: Disabling unused clocks
+2026-11-28T21:17:27.415447+00:00 vg-aq-custodian-1-20261128t211405z kernel: PM: genpd: Disabling unused power domains
+2026-11-28T21:17:27.415447+00:00 vg-aq-custodian-1-20261128t211405z kernel: md: Waiting for all devices to be available before autodetect
+2026-11-28T21:17:27.415448+00:00 vg-aq-custodian-1-20261128t211405z kernel: md: If you don't use raid, use raid=noautodetect
+2026-11-28T21:17:27.415459+00:00 vg-aq-custodian-1-20261128t211405z kernel: md: Autodetecting RAID arrays.
+2026-11-28T21:17:27.415460+00:00 vg-aq-custodian-1-20261128t211405z kernel: md: autorun ...
+2026-11-28T21:17:27.415461+00:00 vg-aq-custodian-1-20261128t211405z kernel: md: ... autorun DONE.
+2026-11-28T21:17:27.415462+00:00 vg-aq-custodian-1-20261128t211405z kernel: EXT4-fs (nvme0n1p1): Supports (experimental) DIO atomic writes awu_min: 4096, awu_max: 4096
+2026-11-28T21:17:27.415462+00:00 vg-aq-custodian-1-20261128t211405z kernel: EXT4-fs (nvme0n1p1): mounted filesystem 8833a32e-0608-41ce-bc18-748c06786c5a ro with ordered data mode. Quota mode: none.
+2026-11-28T21:17:27.415470+00:00 vg-aq-custodian-1-20261128t211405z kernel: VFS: Mounted root (ext4 filesystem) readonly on device 259:1.
+2026-11-28T21:17:27.415471+00:00 vg-aq-custodian-1-20261128t211405z kernel: devtmpfs: mounted
+2026-11-28T21:17:27.415472+00:00 vg-aq-custodian-1-20261128t211405z kernel: VFS: Pivoted into new rootfs
+2026-11-28T21:17:27.415472+00:00 vg-aq-custodian-1-20261128t211405z kernel: Freeing unused decrypted memory: 2028K
+2026-11-28T21:17:27.415473+00:00 vg-aq-custodian-1-20261128t211405z kernel: Freeing unused kernel image (initmem) memory: 5468K
+2026-11-28T21:17:27.415473+00:00 vg-aq-custodian-1-20261128t211405z kernel: Write protecting the kernel read-only data: 43008k
+2026-11-28T21:17:27.415481+00:00 vg-aq-custodian-1-20261128t211405z kernel: Freeing unused kernel image (text/rodata gap) memory: 1052K
+2026-11-28T21:17:27.415482+00:00 vg-aq-custodian-1-20261128t211405z kernel: Freeing unused kernel image (rodata/data gap) memory: 1872K
+2026-11-28T21:17:27.415483+00:00 vg-aq-custodian-1-20261128t211405z kernel: x86/mm: Checked W+X mappings: passed, no W+X pages found.
+2026-11-28T21:17:27.415483+00:00 vg-aq-custodian-1-20261128t211405z kernel: Run /sbin/init as init process
+2026-11-28T21:17:27.415484+00:00 vg-aq-custodian-1-20261128t211405z kernel:   with arguments:
+2026-11-28T21:17:27.415484+00:00 vg-aq-custodian-1-20261128t211405z kernel:     /sbin/init
+2026-11-28T21:17:27.415492+00:00 vg-aq-custodian-1-20261128t211405z kernel:   with environment:
+2026-11-28T21:17:27.415493+00:00 vg-aq-custodian-1-20261128t211405z kernel:     HOME=/
+2026-11-28T21:17:27.415494+00:00 vg-aq-custodian-1-20261128t211405z kernel:     TERM=linux
+2026-11-28T21:17:27.415494+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Inserted module 'autofs4'
+2026-11-28T21:17:27.415495+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: systemd 255.4-1ubuntu8.19 running in system mode (+PAM +AUDIT +SELINUX +APPARMOR +IMA +SMACK +SECCOMP +GCRYPT -GNUTLS +OPENSSL +ACL +BLKID +CURL +ELFUTILS +FIDO2 +IDN2 -IDN +IPTC +KMOD +LIBCRYPTSETUP +LIBFDISK +PCRE2 -PWQUALITY +P11KIT +QRENCODE +TPM2 +BZIP2 +LZ4 +XZ +ZLIB +ZSTD -BPF_FRAMEWORK -XKBCOMMON +UTMP +SYSVINIT default-hierarchy=unified)
+2026-11-28T21:17:27.415496+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Detected virtualization google.
+2026-11-28T21:17:27.415504+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Detected architecture x86-64.
+2026-11-28T21:17:27.415505+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: No hostname configured, using default hostname.
+2026-11-28T21:17:27.415505+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Hostname set to <localhost>.
+2026-11-28T21:17:27.415506+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Initializing machine ID from random generator.
+2026-11-28T21:17:27.415506+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Installed transient /etc/machine-id file.
+2026-11-28T21:17:27.415507+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Queued start job for default target graphical.target.
+2026-11-28T21:17:27.415515+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Created slice system-modprobe.slice - Slice /system/modprobe.
+2026-11-28T21:17:27.415515+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Created slice system-serial\x2dgetty.slice - Slice /system/serial-getty.
+2026-11-28T21:17:27.415516+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Created slice system-systemd\x2dfsck.slice - Slice /system/systemd-fsck.
+2026-11-28T21:17:27.415517+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Created slice user.slice - User and Session Slice.
+2026-11-28T21:17:2[   56.440720] google_metadata_script_runner[1257]: Starting startup scripts (version 20250116.00-0ubuntu1~24.04.4).
+[   57.375420] google_metadata_script_runner[1257]: Found startup-script in metadata.
+[   57.375491] google_metadata_script_runner[1257]: startup-script: == 21:17:34 inputs (mode: quarantine, custodian 1, chip family: gcp-sev-snp-vtpm)
+[   57.375855] cloud-init[1300]: Cloud-init v. 26.2-0ubuntu1~24.04.2 running 'modules:final' at Sat, 28 Nov 2026 21:17:34 +0000. Up 56.72 seconds.
+ci-info: no authorized SSH keys fingerprints found for user ubuntu.
+7.415517+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Started systemd-ask-password-wall.path - Forward Password Requests to Wall Directory Watch.
+2026-11-28T21:17:27.415525+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Set up automount proc-sys-fs-binfmt_misc.automount - Arbitrary Executable File Formats File System Automount Point.
+2026-11-28T21:17:27.415527+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Expecting device dev-disk-by\x2dlabel-BOOT.device - /dev/disk/by-label/BOOT...
+2026-11-28T21:17:27.415527+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Expecting device dev-disk-by\x2dlabel-UEFI.device - /dev/disk/by-label/UEFI...
+2026-11-28T21:17:27.415527+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Expecting device dev-ttyS0.device - /dev/ttyS0...
+2026-11-28T21:17:27.415528+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Reached target integritysetup.target - Local Integrity Protected Volumes.
+2026-11-28T21:17:27.415529+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Reached target slices.target - Slice Units.
+2026-11-28T21:17:27.415537+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Reached target snapd.mounts-pre.target - Mounting snaps.
+2026-11-28T21:17:27.415538+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Reached target swap.target - Swaps.
+2026-11-28T21:17:27.415538+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Reached target time-set.target - System Time Set.
+2026-11-28T21:17:27.415539+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Reached target veritysetup.target - Local Verity Protected Volumes.
+2026-11-28T21:17:27.415539+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Listening on dm-event.socket - Device-mapper event daemon FIFOs.
+2026-11-28T21:17:27.415540+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Listening on lvm2-lvmpolld.socket - LVM2 poll daemon socket.
+2026-11-28T21:17:27.415548+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Listening on multipathd.socket - multipathd control socket.
+2026-11-28T21:17:27.415549+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Listening on syslog.socket - Syslog Socket.
+2026-11-28T21:17:27.415549+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Listening on systemd-fsckd.socket - fsck to fsckd communication Socket.
+2026-11-28T21:17:27.415550+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Listening on systemd-initctl.socket - initctl Compatibility Named Pipe.
+2026-11-28T21:17:27.415550+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Listening on systemd-journald-dev-log.socket - Journal Socket (/dev/log).
+2026-11-28T21:17:27.415551+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Listening on systemd-journald.socket - Journal Socket.
+2026-11-28T21:17:27.415559+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Listening on systemd-networkd.socket - Network Service Netlink Socket.
+2026-11-28T21:17:27.415560+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: systemd-pcrextend.socket - TPM2 PCR Extension (Varlink) was skipped because of an unmet condition check (ConditionSecurity=measured-uki).
+2026-11-28T21:17:27.415561+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Listening on systemd-udevd-control.socket - udev Control Socket.
+2026-11-28T21:17:27.415561+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Listening on systemd-udevd-kernel.socket - udev Kernel Socket.
+2026-11-28T21:17:27.415562+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Mounting dev-hugepages.mount - Huge Pages File System...
+2026-11-28T21:17:27.415562+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Mounting dev-mqueue.mount - POSIX Message Queue File System...
+2026-11-28T21:17:27.415575+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Mounting sys-kernel-debug.mount - Kernel Debug File System...
+2026-11-28T21:17:27.415576+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Mounting sys-kernel-tracing.mount - Kernel Trace File System...
+2026-11-28T21:17:27.415577+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Starting systemd-journald.service - Journal Service...
+2026-11-28T21:17:27.415577+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Starting keyboard-setup.service - Set the console keyboard layout...
+2026-11-28T21:17:27.415578+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Starting kmod-static-nodes.service - Create List of Static Device Nodes...
+2026-11-28T21:17:27.415586+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Starting lvm2-monitor.service - Monitoring of LVM2 mirrors, snapshots etc. using dmeventd or progress polling...
+2026-11-28T21:17:27.415587+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Starting modprobe@configfs.service - Load Kernel Module configfs...
+2026-11-28T21:17:27.415587+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Starting modprobe@dm_mod.service - Load Kernel Module dm_mod...
+2026-11-28T21:17:27.415588+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Starting modprobe@drm.service - Load Kernel Module drm...
+2026-11-28T21:17:27.415589+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Starting modprobe@efi_pstore.service - Load Kernel Module efi_pstore...
+2026-11-28T21:17:27.415597+00:00 vg-aq-custodian-1-20261128t211405z kernel: pstore: Using crash dump compression: deflate
+2026-11-28T21:17:27.415598+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Starting modprobe@fuse.service - Load Kernel Module fuse...
+2026-11-28T21:17:27.415598+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Starting modprobe@loop.service - Load Kernel Module loop...
+2026-11-28T21:17:27.415599+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Starting modprobe@nvme_fabrics.service - Load Kernel Module nvme_fabrics...
+2026-11-28T21:17:27.415600+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: netplan-ovs-cleanup.service - OpenVSwitch configuration for cleanup was skipped because of an unmet condition check (ConditionFileIsExecutable=/usr/bin/ovs-vsctl).
+2026-11-28T21:17:27.415661+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Starting systemd-fsck-root.service - File System Check on Root Device...
+2026-11-28T21:17:27.415669+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Starting systemd-modules-load.service - Load Kernel Modules...
+2026-11-28T21:17:27.415670+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: systemd-pcrmachine.service - TPM2 PCR Machine ID Measurement was skipped because of an unmet condition check (ConditionSecurity=measured-uki).
+2026-11-28T21:17:27.415671+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: systemd-tpm2-setup-early.service - TPM2 SRK Setup (Early) was skipped because of an unmet condition check (ConditionSecurity=measured-uki).
+2026-11-28T21:17:27.415671+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Starting systemd-udev-trigger.service - Coldplug All udev Devices...
+2026-11-28T21:17:27.415672+00:00 vg-aq-custodian-1-20261128t211405z kernel: systemd[1]: Started systemd-journald.service - Journal Service.
+2026-11-28T21:17:27.415676+00:00 vg-aq-custodian-1-20261128t211405z kernel: EXT4-fs (nvme0n1p1): re-mounted 8833a32e-0608-41ce-bc18-748c06786c5a r/w.
+2026-11-28T21:17:27.415682+00:00 vg-aq-custodian-1-20261128t211405z kernel: loop0: detected capacity change from 0 to 136888
+2026-11-28T21:17:27.415682+00:00 vg-aq-custodian-1-20261128t211405z kernel: loop1: detected capacity change from 0 to 66584
+2026-11-28T21:17:27.415683+00:00 vg-aq-custodian-1-20261128t211405z kernel: loop2: detected capacity change from 0 to 562496
+2026-11-28T21:17:27.415684+00:00 vg-aq-custodian-1-20261128t211405z kernel: piix4_smbus 0000:00:01.3: SMBus base address uninitialized - upgrade BIOS or use force_addr=0xaddr
+2026-11-28T21:17:27.415692+00:00 vg-aq-custodian-1-20261128t211405z kernel: ACPI: \_SB_.LNKC: Enabled at IRQ 10
+2026-11-28T2<14>Nov 28 21:17:34 cloud-init: #############################################################
+<14>Nov 28 21:17:34 cloud-init: -----BEGIN SSH HOST KEY FINGERPRINTS-----
+<14>Nov 28 21:17:34 cloud-init: 256 SHA256:WG8X/qTpG05EE6Hvv3MxinA/5kB3mshkIMgkAVcphlo root@vg-aq-custodian-1-20261128t211405z (ECDSA)
+<14>Nov 28 21:17:34 cloud-init: 256 SHA256:fiHL+yRfzYGYl6jgMlAfZNP9RcEMowkz9qz3jFTTz5U root@vg-aq-custodian-1-20261128t211405z (ED25519)
+<14>Nov 28 21:17:34 cloud-init: 3072 SHA256:bFlL+jgSyxHU+J0iZ0iVvCHME6E0Fw16OQuebktVqMk root@vg-aq-custodian-1-20261128t211405z (RSA)
+<14>Nov 28 21:17:34 cloud-init: -----END SSH HOST KEY FINGERPRINTS-----
+<14>Nov 28 21:17:34 cloud-init: #############################################################
+-----BEGIN SSH HOST KEY KEYS-----
+ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBAInBThWVANYXupboR7jT/bkd2NKn9dUZQXMrGmPMfrU3gMje7rHZ78lb7fgwx5o2RcYt0g1yvDLdX93OwYoAsI= root@vg-aq-custodian-1-20261128t211405z
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAII4nibk7RCtznTKzzr1QFXRy2ozLOz8AAWmIdks4Cpv+ root@vg-aq-custodian-1-20261128t211405z
+ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCx8snmI9nQy94/dci+ZNXjMPhh5Df34h/cypiLMFl91262aKdw7fWK1NpSRJ4Dow7Cz6HMKLvViSyHXd/ai+DwxFACWorNPPQT8+i723+Bqi8mPyWAafwXeFzcJSATSHQVbXPaJDBHraZFO9ZC6wTkgCT7HLorN4MzLJ+spXTTWs80pgrOS0hhWafdH8tE6PK0FXQmlVNxl1uAl3g71MfSFp9HTNtZ1Km+OieUaNkZsXBnvvyarQYhR2uFZrDoM94m0/645DG7bBRQfsRGzjPB/FfdIFloQQMBP9roMIoIzYqPy516E9SZ0XnuMpLKXiH+Z6EVMbwAynjpWedsiwGcMXq0dcEZzJlfcEaUocEnQp3/JPhUfx+lj+M5hPmwl2lk76mL8LLsLXjFff3rJRQe90745yUBAz9Q5JI8Vd8bvZctrqiHHuw+a5o8BVxyS3CECdK9/r2tPqOA9dbKSTzsj9BVBOZ8h5xr9D4PZVoex8tl5v98QyNm4LLsxDtYtus= root@vg-aq-custodian-1-20261128t211405z
+-----END SSH HOST KEY KEYS-----
+[   57.830933] google_metadata_script_runner[1257]: startup-script: == 21:17:35 this machine's own keys (keygen): nothing of them leaves it but public halves
+[   58.047227] google_metadata_script_runner[1257]: startup-script: == 21:17:35 the chip's reports (gcp-sev-snp-vtpm), and the AMD chain of this chip's product
+1:17:27.415693+00:00 vg-aq-custodian-1-20261128t211405z kernel: gve 0000:00:03.0: Driver is running with GQI QPL queue format.
+2026-11-28T21:17:27.415693+00:00 vg-aq-custodian-1-20261128t211405z kernel: gve 0000:00:03.0: MAC addr: 42:01:0a:a4:00:21
+2026-11-28T21:17:27.415694+00:00 vg-aq-custodian-1-20261128t211405z kernel: gve 0000:00:03.0: TX queues 2, RX queues 2
+2026-11-28T21:17:27.415694+00:00 vg-aq-custodian-1-20261128t211405z kernel: gve 0000:00:03.0: Max TX queues 2, Max RX queues 2
+2026-11-28T21:17:27.415695+00:00 vg-aq-custodian-1-20261128t211405z kernel: gve 0000:00:03.0: GVE version 1.0.0
+2026-11-28T21:17:27.415702+00:00 vg-aq-custodian-1-20261128t211405z kernel: gve 0000:00:03.0: GVE queue format 2
+2026-11-28T21:17:27.415704+00:00 vg-aq-custodian-1-20261128t211405z kernel: gve 0000:00:03.0 ens3: renamed from eth0
+2026-11-28T21:17:27.415704+00:00 vg-aq-custodian-1-20261128t211405z kernel: input: ImExPS/2 Generic Explorer Mouse as /devices/platform/i8042/serio1/input/input4
+2026-11-28T21:17:27.415705+00:00 vg-aq-custodian-1-20261128t211405z kernel: pstore: Registered efi_pstore as persistent store backend
+2026-11-28T21:17:27.415705+00:00 vg-aq-custodian-1-20261128t211405z kernel: nvme nvme0: using unchecked data buffer
+2026-11-28T21:17:27.415706+00:00 vg-aq-custodian-1-20261128t211405z kernel: EXT4-fs (nvme0n1p16): Supports (experimental) DIO atomic writes awu_min: 4096, awu_max: 4096
+2026-11-28T21:17:27.415714+00:00 vg-aq-custodian-1-20261128t211405z kernel: EXT4-fs (nvme0n1p16): mounted filesystem 74c67a12-987a-4086-b15d-18dfe3b9818b r/w with ordered data mode. Quota mode: none.
+2026-11-28T21:17:27.415715+00:00 vg-aq-custodian-1-20261128t211405z kernel: audit: type=1400 audit(1795900632.052:2): apparmor="STATUS" operation="profile_load" profile="unconfined" name="Discord" pid=381 comm="apparmor_parser"
+2026-11-28T21:17:27.415715+00:00 vg-aq-custodian-1-20261128t211405z kernel: audit: type=1400 audit(1795900632.052:3): apparmor="STATUS" operation="profile_load" profile="unconfined" name="1password" pid=380 comm="apparmor_parser"
+2026-11-28T21:17:27.415716+00:00 vg-aq-custodian-1-20261128t211405z kernel: audit: type=1400 audit(1795900632.055:4): apparmor="STATUS" operation="profile_load" profile="unconfined" name=4D6F6E676F444220436F6D70617373 pid=382 comm="apparmor_parser"
+2026-11-28T21:17:27.415717+00:00 vg-aq-custodian-1-20261128t211405z kernel: audit: type=1400 audit(1795900632.056:5): apparmor="STATUS" operation="profile_load" profile="unconfined" name="QtWebEngineProcess" pid=383 comm="apparmor_parser"
+2026-11-28T21:17:27.415725+00:00 vg-aq-custodian-1-20261128t211405z kernel: audit: type=1400 audit(1795900632.059:6): apparmor="STATUS" operation="profile_load" profile="unconfined" name="balena-etcher" pid=385 comm="apparmor_parser"
+2026-11-28T21:17:27.415726+00:00 vg-aq-custodian-1-20261128t211405z kernel: audit: type=1400 audit(1795900632.061:7): apparmor="STATUS" operation="profile_load" profile="unconfined" name="brave" pid=386 comm="apparmor_parser"
+2026-11-28T21:17:27.415726+00:00 vg-aq-custodian-1-20261128t211405z kernel: audit: type=1400 audit(1795900632.065:8): apparmor="STATUS" operation="profile_load" profile="unconfined" name="buildah" pid=387 comm="apparmor_parser"
+2026-11-28T21:17:27.415727+00:00 vg-aq-custodian-1-20261128t211405z kernel: audit: type=1400 audit(1795900632.066:9): apparmor="STATUS" operation="profile_load" profile="unconfined" name="cam" pid=388 comm="apparmor_parser"
+2026-11-28T21:17:27.415727+00:00 vg-aq-custodian-1-20261128t211405z kernel: audit: type=1400 audit(1795900632.068:10): apparmor="STATUS" operation="profile_load" profile="unconfined" name="ch-checkns" pid=389 comm="apparmor_parser"
+2026-11-28T21:17:27.415735+00:00 vg-aq-custodian-1-20261128t211405z kernel: audit: type=1400 audit(1795900632.070:11): apparmor="STATUS" operation="profile_load" profile="unconfined" name="ch-run" pid=390 comm="apparmor_parser"
+2026-11-28T21:17:27.415736+00:00 vg-aq-custodian-1-20261128t211405z kernel: gve 0000:00:03.0 ens3: Device link is up.
+2026-11-28T21:17:27.415737+00:00 vg-aq-custodian-1-20261128t211405z kernel: 8021q: 802.1Q VLAN Support v1.8
+2026-11-28T21:17:27.415737+00:00 vg-aq-custodian-1-20261128t211405z kernel: cfg80211: Loading compiled-in X.509 certificates for regulatory database
+2026-11-28T21:17:27.415738+00:00 vg-aq-custodian-1-20261128t211405z kernel: Loaded X.509 cert 'sforshee: 00b28ddf47aef9cea7'
+2026-11-28T21:17:27.415746+00:00 vg-aq-custodian-1-20261128t211405z kernel: Loaded X.509 cert 'wens: 61c038651aabdcf94bd0ac7ff06c7248db18c600'
+2026-11-28T21:17:27.415747+00:00 vg-aq-custodian-1-20261128t211405z kernel: faux_driver regulatory: Direct firmware load for regulatory.db failed with error -2
+2026-11-28T21:17:27.415748+00:00 vg-aq-custodian-1-20261128t211405z kernel: cfg80211: failed to load regulatory.db
+2026-11-28T21:17:27.415748+00:00 vg-aq-custodian-1-20261128t211405z kernel: gve 0000:00:03.0 ens3: Device link is up.
+2026-11-28T21:17:27.415749+00:00 vg-aq-custodian-1-20261128t211405z kernel: EXT4-fs (nvme0n1p1): resizing filesystem from 786171 to 10223355 blocks
+2026-11-28T21:17:27.415749+00:00 vg-aq-custodian-1-20261128t211405z kernel: EXT4-fs (nv

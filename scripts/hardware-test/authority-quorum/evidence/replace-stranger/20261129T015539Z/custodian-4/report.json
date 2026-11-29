@@ -1,0 +1,48 @@
+{
+  "status": "followed",
+  "policy_serial": 1,
+  "policy_sha256": "bfac977d0f4640d90eb3c2408b96f5d2479f69ce1360f45ca7c37dce20836ee7",
+  "sentinel": "sentinel-ae8bdf21e05eee1c",
+  "genome": {
+    "generation": 2,
+    "bundle": "",
+    "bundle_sha256": "02fd18d9aed23580e4f040155f060a2c4ac025ef095e7461419b964abd1d8eb8",
+    "bundle_bytes": 0,
+    "key_id": "",
+    "payload_sha256": "",
+    "tree_sha256": "",
+    "sealed_at": "0001-01-01T00:00:00Z"
+  },
+  "continued": {
+    "sentinel": "sentinel-f34f5c3beddb9af5",
+    "measurement_hex": "220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a",
+    "generation": 3,
+    "bundle_sha256": "a1230d2b7437a58ba96b43b69d8b49a584c53563f3bec3d146868d84747f8374",
+    "key_id": "genome-e5615c2b0b08-g3-7ef4cff002ee",
+    "sealed_at": "2026-11-29T02:24:10.416636888Z",
+    "parent_generation": 2,
+    "parent_bundle_sha256": "02fd18d9aed23580e4f040155f060a2c4ac025ef095e7461419b964abd1d8eb8",
+    "recorded_at": "2026-11-29T02:29:13.431871893Z",
+    "audit_id": "xcc-evt-0000000000000004",
+    "followed_by": [
+      {
+        "index": 2,
+        "custodian": "custodian-2",
+        "word_sha256": "DSvzjP6JomvUnXrkmepf6/kyoqbxL/0wmBQCf/JkVu0="
+      },
+      {
+        "index": 3,
+        "custodian": "custodian-3",
+        "word_sha256": "5atJzVFtB/pjeq5BOnBruZendz6uwpyiy26ZvVJqpQo="
+      }
+    ]
+  },
+  "custody": {
+    "index": 1,
+    "threshold": 2,
+    "custodians": 3
+  },
+  "audit_chain_length": 4,
+  "audit_tip": "d6e5b00fe57b4ef054db921fd87f8668c5e7173f5b60893afe9dc4fbcbf8c326",
+  "operator_stop_serial": 1
+}

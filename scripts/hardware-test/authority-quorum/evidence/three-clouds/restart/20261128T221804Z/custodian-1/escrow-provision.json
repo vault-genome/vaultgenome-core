@@ -1,0 +1,10 @@
+{
+  "escrow_key": "6b38adaeb89e499b",
+  "suite": "hpke-x25519-v2",
+  "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VuAyEAgneqrbLqWrBv7KpBW/QqYw4/64lYP52O85AbmhuNVlU=\n-----END PUBLIC KEY-----\n",
+  "tee": "gcp-sev-snp-vtpm",
+  "measurement_hex": "f67900851e25a378f04b4d4b5f1ea4410c11deb74e97ddcc7e3363a33f6e1dbb7880d304005387bc98e9cbdceec4ea28",
+  "source": "generated",
+  "sealed_path": "/root/escrow.sealed",
+  "public_path": "/root/escrow.pem"
+}

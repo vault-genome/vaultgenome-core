@@ -1,0 +1,9 @@
+crw-rw---- 1 tss root  10,   224 Nov 28 19:21 /dev/tpm0
+crw-rw---- 1 tss tss  252, 65536 Nov 28 19:21 /dev/tpmrm0
+0x1400001:
+  name: 000b952bb43b30b40dd3bef4843a33ee524f425f04341e8124929f0a0a71b4ed8a56
+  hash algorithm:
+    friendly: sha256
+ls: cannot access '/dev/sev-guest': No such file or directory
+/sys/kernel/config/tsm:
+report
