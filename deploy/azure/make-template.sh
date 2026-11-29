@@ -6,7 +6,8 @@
 # button and deploy.sh — with guest.sh embedded as the VM's cloud-init
 # custom data (base64). The template is committed; this script keeps it
 # equal to guest.sh: `make-template.sh` rewrites it, `make-template.sh
-# --check` fails when the committed one is stale (the kit runs the check).
+# --check` fails when the committed one is stale (the gate runs the check,
+# `make deploy-templates`, and so does the kit).
 #
 # Usage: make-template.sh [--check] [OUT]      (default OUT: azuredeploy.json beside this script)
 set -euo pipefail

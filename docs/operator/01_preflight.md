@@ -22,12 +22,14 @@ in the tests; where an item belongs to it, the section says so.
 | All binaries built | `make build`, then `ls bin/` | `sagvd`, `acp-compute`, `acpctl`, `acp-bootstrap`, `acp-demo` present |
 | SBOM generable | `make sbom` | Writes `dist/sbom.spdx.json` without error |
 
-`make vault-gate` runs 14 targets: `fmt-check`, `vet`, `build`, `test`,
-`test-race`, `test-doctrine`, `lint`, `terminology`, `license-headers`, `vuln`
-(govulncheck), `secrets` (gitleaks), `coverage-thresholds`, `dep-allowlist`,
-`dep-depth`. The CI workflow `.github/workflows/vault-gate.yml` runs 18 checks;
-the four the local target omits are integration tests, osv-scanner, SBOM and
-verify-reproducible. Three of them are the separate targets in the table;
+`make vault-gate` runs the targets the Makefile names for it: `fmt-check`,
+`vet`, `build`, `build-cross`, `test`, `test-race`, `test-fips140-only`,
+`test-doctrine`, `lint`, `terminology`, `license-headers`, `dco`,
+`deploy-templates`, `vuln` (govulncheck), `secrets` (gitleaks),
+`coverage-thresholds`, `dep-allowlist`, `dep-depth`. The CI workflow
+`.github/workflows/vault-gate.yml` runs the whole gate
+(`docs/doctrine/ci-security-policy.md` §1); the four steps the local target
+omits are integration tests, osv-scanner, SBOM and verify-reproducible. Three of them are the separate targets in the table;
 osv-scanner runs only in CI. `lint`, `vuln`, `secrets` and `sbom` need
 golangci-lint, govulncheck, gitleaks and syft installed.
 

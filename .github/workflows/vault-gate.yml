@@ -178,6 +178,14 @@ jobs:
           SQUASH: ${{ github.event_name == 'push' && '--accept-github-squash' || '' }}
         run: bash scripts/dco_check.sh $SQUASH "$BASE..$HEAD"
 
+      # 14b deploy templates — each button's template is what its
+      # make-template.sh writes from the guest it embeds: Deploy to Azure and
+      # Launch Stack run the template, not the guest.sh beside it, and from
+      # 2026-11-05 to the release notes of 0.15.0 both ran the guest of before
+      # that day's change (`make deploy-templates`).
+      - name: deploy templates
+        run: make deploy-templates
+
       # 15 doctrine tests
       - name: doctrine tests
         run: make test-doctrine

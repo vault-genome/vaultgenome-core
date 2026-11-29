@@ -347,6 +347,19 @@ cli-reference:
 license-headers:
 	bash scripts/license_header_check.sh
 
+# deploy-templates holds each button's template to the guest it embeds:
+# deploy/azure/azuredeploy.json and deploy/aws/template.json carry guest.sh,
+# and Deploy to Azure and Launch Stack run the template, not the guest.sh
+# beside it. Each make-template.sh --check writes the template again and
+# compares; a stale one is named with the command that writes it, and both
+# are checked before the target fails.
+.PHONY: deploy-templates
+deploy-templates:
+	@rc=0; \
+	bash deploy/azure/make-template.sh --check || rc=1; \
+	bash deploy/aws/make-template.sh --check || rc=1; \
+	exit $$rc
+
 # dco checks the commits under review (origin/main..HEAD by default) for the
 # Developer Certificate of Origin sign-off (CONTRIBUTING.md); CI passes the
 # pull request's or push's own range.
@@ -479,7 +492,7 @@ demo-logs:
 # --- aggregate gates ----------------------------------------------------------
 
 .PHONY: vault-gate
-vault-gate: fmt-check vet build build-cross test test-race test-fips140-only test-doctrine lint terminology license-headers dco vuln secrets coverage-thresholds dep-allowlist dep-depth
+vault-gate: fmt-check vet build build-cross test test-race test-fips140-only test-doctrine lint terminology license-headers dco deploy-templates vuln secrets coverage-thresholds dep-allowlist dep-depth
 	@echo "vault-gate: PASS"
 
 # --- housekeeping -------------------------------------------------------------
