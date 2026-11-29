@@ -2,9 +2,9 @@
 #
 # Triggered by a signed semver tag matching v*. Produces:
 #   - five binaries (sagvd, acp-compute, acpctl, acp-bootstrap, acp-keygen), built
-#     reproducibly, their -fips variants on the certified module, and acpctl
-#     and acp-keygen for macOS, Windows and Linux arm64 (the Makefile's
-#     build-cross),
+#     reproducibly, their -fips variants on the certified module, and the
+#     tools a person runs on their own machine — acpctl, acp-keygen and the
+#     console — for the other platforms (the Makefile's build-cross),
 #   - the worker package, the Python distribution (the wheel and the sdist
 #     of pyproject.toml, published to PyPI by the `pypi` job on a final tag)
 #     and a signed list of every artifact's SHA-256,
@@ -286,10 +286,10 @@ jobs:
         env:
           VERSION: ${{ github.ref_name }}
         run: |
-          # The subjects are the twenty binaries (five, their -fips variants
-          # and the ten for the other platforms), the worker package, the
-          # wheel, the sdist and the checksums list, by the names they are
-          # uploaded under.
+          # The subjects are the binaries (the five, their -fips variants
+          # and the tools for the other platforms the Makefile names), the
+          # worker package, the wheel, the sdist and the checksums list, by
+          # the names they are uploaded under.
           mkdir -p subjects
           for b in $RELEASE_BINARIES $RELEASE_BINARIES_FIPS $RELEASE_CROSS; do cp "bin/$b" subjects/; done
           cp "dist/genome-worker-${VERSION}.tar.gz" "dist/$PY_WHEEL" "dist/$PY_SDIST" "dist/checksums-${VERSION}.txt" subjects/
@@ -313,6 +313,35 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
+          # The assets, named from the lists the build used and never
+          # counted by hand — a count written here drifted when the
+          # Makefile's list grew (0.15.0-rc1): each artifact (the binaries
+          # of RELEASE_BINARIES, RELEASE_BINARIES_FIPS and RELEASE_CROSS,
+          # the worker package, the wheel, the sdist) with its SBOM, and for
+          # each of the two a signature, a certificate and a Sigstore
+          # bundle; the checksums list with its three.
+          assets=()
+          artifact() {  # the artifact's file, the name its SBOM is under
+            local name; name="$(basename "$1")"
+            assets+=("$1" "dist/$name.sig" "dist/$name.cert" "dist/$name.sigstore.json"
+                     "dist/$2.sbom.spdx.json" "dist/$2.sbom.sig" "dist/$2.sbom.cert" "dist/$2.sbom.sigstore.json")
+          }
+          artifacts=0
+          for b in $RELEASE_BINARIES $RELEASE_BINARIES_FIPS $RELEASE_CROSS; do
+            artifact "bin/$b" "$b"; artifacts=$((artifacts + 1))
+          done
+          artifact "dist/genome-worker-${TAG}.tar.gz" "genome-worker-${TAG}"
+          artifact "dist/$PY_WHEEL" "$PY_WHEEL"
+          artifact "dist/$PY_SDIST" "$PY_SDIST"
+          artifacts=$((artifacts + 3))
+          c="dist/checksums-${TAG}.txt"; assets+=("$c" "$c.sig" "$c.cert" "$c.sigstore.json")
+          missing=""; for f in "${assets[@]}"; do [ -f "$f" ] || missing="$missing $f"; done
+          [ -z "$missing" ] || { echo "named by the lists and not built:$missing"; exit 1; }
+          # Whatever the build signed or described is among them.
+          extra="$(comm -13 <(printf '%s\n' "${assets[@]}" | sort) \
+                            <(printf '%s\n' dist/*.sig dist/*.cert dist/*.sigstore.json dist/*.sbom.spdx.json | sort) | tr '\n' ' ')"
+          [ -z "$extra" ] || { echo "signed or described and not among the assets: $extra"; exit 1; }
+          echo "${#assets[@]} assets: $artifacts artifacts with eight files each, the checksums list with four"
           # The release page says which file is for which machine; the
           # CHANGELOG says what changed.
           cat > "$RUNNER_TEMP/notes.md" <<EOF
@@ -333,31 +362,31 @@ jobs:
 
           Check what you downloaded before you run it: \`sha256sum -c checksums-$TAG.txt\` against the signed list, and \`cosign verify-blob\` on any file — README, "Download and verify a release".
           EOF
+          # A rehearsal (vX.Y.Z-rcN; the release procedure, §4.1) is a
+          # pre-release, never the latest release — the one deploy/*/deploy.sh
+          # without --tag and the proof clock (vault-genome/proof-clock)
+          # deploy. A final tag's release is the latest: while the major
+          # version is 0 the latest release is the supported one, and
+          # nothing is backported (docs/operator/08_upgrading.md).
+          case "$TAG" in
+            *-*) mark=(--prerelease --latest=false) ;;
+            *) mark=(--latest) ;;
+          esac
           gh release view "$TAG" >/dev/null 2>&1 \
-            || gh release create "$TAG" --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" --draft=false
-          cross_files=""; for b in $RELEASE_CROSS; do cross_files="$cross_files bin/$b"; done
-          uploaded=0
-          # shellcheck disable=SC2086
-          for f in bin/sagvd bin/acp-compute bin/acpctl bin/acp-bootstrap bin/acp-keygen \
-                   bin/sagvd-fips bin/acp-compute-fips bin/acpctl-fips bin/acp-bootstrap-fips bin/acp-keygen-fips \
-                   $cross_files dist/genome-worker-*.tar.gz dist/vaultgenome-*.whl dist/vaultgenome-*.tar.gz dist/checksums-*.txt \
-                   dist/*.sbom.spdx.json dist/*.sig dist/*.cert dist/*.sigstore.json; do
-            [ -f "$f" ] || { echo "missing artifact: $f"; exit 1; }
+            || gh release create "$TAG" --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" --draft=false "${mark[@]}"
+          for f in "${assets[@]}"; do
             for attempt in 1 2 3; do
-              if gh release upload "$TAG" "$f" --clobber; then
-                uploaded=$((uploaded + 1)); break
-              fi
+              if gh release upload "$TAG" "$f" --clobber; then break; fi
               [ "$attempt" = 3 ] && { echo "failed to upload $f after 3 attempts"; exit 1; }
               echo "upload of $f failed, attempt $attempt; retrying"; sleep $((attempt * 5))
             done
           done
-          echo "uploaded $uploaded assets"
-          # 5 binaries, their 5 -fips variants, the 10 tools for the other
-          # platforms, the worker package, the wheel and the sdist = 23
-          # artifacts, each with an SBOM, and for each of those forty-six
-          # files a signature, a certificate and a Sigstore bundle: 184; the
-          # checksums list with its signature, certificate and bundle: 188 assets
-          [ "$uploaded" -eq 188 ] || { echo "expected 188 assets, uploaded $uploaded"; exit 1; }
+          # The release holds each of them under the name the kits and the
+          # deploy scripts download it by.
+          absent="$(comm -23 <(for f in "${assets[@]}"; do basename "$f"; done | sort) \
+                             <(gh release view "$TAG" --json assets --jq '.assets[].name' | sort) | tr '\n' ' ')"
+          [ -z "$absent" ] || { echo "uploaded and not on the release: $absent"; exit 1; }
+          echo "uploaded ${#assets[@]} assets"
 
   # PyPI: the wheel and the sdist the build job signed, published under the
   # release workflow's own identity — PyPI's trusted publishing accepts the

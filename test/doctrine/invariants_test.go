@@ -1443,6 +1443,41 @@ func TestInvariant_11_SupplyChainAttested(t *testing.T) {
 	// the source tree.
 	require.Containsf(t, content, "genome-worker-",
 		"release workflow must pack, sign and attest the worker package (workers/genome)")
+
+	// A rehearsal is never the release people deploy — a tag vX.Y.Z-rcN is
+	// published as a pre-release and not marked the latest release, which
+	// deploy/*/deploy.sh without --tag and the proof clock take; 0.13.0-rc1
+	// and 0.15.0-rc1 were the latest until a person changed it.
+	require.Containsf(t, content, "--prerelease --latest=false",
+		"release workflow must publish a rehearsal tag's release as a pre-release that is never the latest")
+}
+
+// TestInvariant_11b_EveryCrossBuildIsNamed holds the two tables that tell
+// a person which file of a release is for their machine — the release
+// notes release.yml writes, and the README's "Download and verify a
+// release" — to the files the release carries for the other platforms:
+// the Makefile's list, which release.yml builds, signs and uploads
+// (`make -s cross-binaries`). A tool or a platform added there and to
+// neither table would ship unnamed; the console's builds of 0.15.0 were in
+// the notes and not in the README.
+func TestInvariant_11b_EveryCrossBuildIsNamed(t *testing.T) {
+	t.Parallel()
+	root := locateModuleRoot(t)
+	out, err := exec.Command("make", "-s", "--no-print-directory", "-C", root, "cross-binaries").Output()
+	require.NoError(t, err, "make -s cross-binaries")
+	names := strings.Fields(string(out))
+	require.NotEmpty(t, names, "make -s cross-binaries names no file")
+	for _, doc := range []string{filepath.Join(".github", "workflows", "release.yml"), "README.md"} {
+		raw, err := os.ReadFile(filepath.Join(root, doc))
+		require.NoErrorf(t, err, "read %s", doc)
+		var unnamed []string
+		for _, name := range names {
+			if !strings.Contains(string(raw), name) {
+				unnamed = append(unnamed, name)
+			}
+		}
+		require.Emptyf(t, unnamed, "%s does not name these files the release carries for the other platforms", doc)
+	}
 }
 
 // parsePackageFiles parses every non-test .go file in pkgDir and returns

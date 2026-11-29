@@ -83,39 +83,53 @@ IDENTITY='^https://github\.com/vault-genome/vaultgenome-core/\.github/workflows/
 ISSUER='https://token.actions.githubusercontent.com'
 WORKER_PKG="genome-worker-$TAG.tar.gz"
 # The artifacts: five binaries, from 0.8.0 their -fips variants on the
-# certified module (ADR 0030), from 0.12.0 acpctl and acp-keygen for the
-# other platforms (<tool>-<os>-<arch>, .exe on Windows; the Makefile's
-# build-cross), and the worker package. Each has a signature, a certificate
-# and an SBOM signed the same way. From 0.12.0 a signed list of every
-# artifact's SHA-256, checksums-<tag>.txt, is beside them: verified like
-# the others, then checked against the downloaded files.
-FIPS_BINARIES=""; [ -f "$DL/sagvd-fips" ] && FIPS_BINARIES="sagvd-fips acp-compute-fips acpctl-fips acp-bootstrap-fips acp-keygen-fips"
-CROSS_BINARIES=""
-if [ -f "$DL/acpctl-darwin-arm64" ]; then
-  for t in acpctl acp-keygen; do for p in linux-arm64 darwin-amd64 darwin-arm64 windows-amd64 windows-arm64; do
-    case "$p" in windows-*) CROSS_BINARIES="$CROSS_BINARIES $t-$p.exe";; *) CROSS_BINARIES="$CROSS_BINARIES $t-$p";; esac
-  done; done
-fi
+# certified module (ADR 0030), and the worker package; from 0.12.0 the
+# tools for the other platforms (<tool>-<os>-<arch>, .exe on Windows; the
+# Makefile's build-cross) and the Python distribution, the wheel and the
+# sdist. Each has a signature, a certificate and an SBOM signed the same
+# way. From 0.12.0 a signed list of every artifact's SHA-256,
+# checksums-<tag>.txt, is beside them: it is verified first, and the
+# artifacts are the ones it names. The kit keeps no list of its own — the
+# one it kept, acpctl and acp-keygen for five platforms, did not know
+# 0.15.0's console —, and 2b holds the list's tools for the other
+# platforms to those the tag's Makefile builds.
+FIPS_BINARIES=""; CROSS_BINARIES=""; PY_DIST=""
 CHECKSUMS=""; [ -f "$DL/checksums-$TAG.txt" ] && CHECKSUMS="checksums-$TAG.txt"
-# The Python distribution (pyproject.toml), from 0.12.0: the wheel and the
-# sdist, named by the version in the wheel's file name; verified like the
-# binaries, rebuilt from the tag by the tag's own scripts/build_python_dist.sh.
-PY_DIST=""
-for w in "$DL"/vaultgenome-*-py3-none-any.whl; do [ -f "$w" ] && PY_DIST="$(basename "$w") $(basename "${w%-py3-none-any.whl}").tar.gz"; done
-N_ART=6; [ -n "$FIPS_BINARIES" ] && N_ART=11; [ -n "$CROSS_BINARIES" ] && N_ART=$((N_ART + 10)); [ -n "$PY_DIST" ] && N_ART=$((N_ART + 2))
+if [ -n "$CHECKSUMS" ]; then
+  out="$( ( cd "$DL" && retry cosign verify-blob --signature "$CHECKSUMS.sig" --certificate "$CHECKSUMS.cert" \
+      --certificate-identity-regexp "$IDENTITY" --certificate-oidc-issuer "$ISSUER" "$CHECKSUMS" ) 2>&1 )" || true
+  printf '%s\n' "$out" | rec cosign.txt | tail -1 | sed "s|^|  $CHECKSUMS: |"
+  case "$out" in *"Verified OK"*) ;; *) echo "ERROR: the signed checksums list did not verify; the kit takes nothing it names"; exit 1;; esac
+  ( cd "$DL" && retry slsa-verifier verify-artifact "$CHECKSUMS" --provenance-path multiple.intoto.jsonl \
+      --source-uri "github.com/$REPO" --source-tag "$TAG" ) 2>&1 | rec slsa.txt | tail -1 | sed "s|^|  $CHECKSUMS: |"
+  LISTED="$(awk '{ n = $2; sub(/^\*/, "", n); print n }' "$DL/$CHECKSUMS")"
+  N_ART=0; NAMED=" "
+  for n in $LISTED; do
+    N_ART=$((N_ART + 1)); NAMED="$NAMED$n "
+    case "$n" in
+      sagvd|acp-compute|acpctl|acp-bootstrap|acp-keygen|"$WORKER_PKG") ;;
+      vaultgenome-*-py3-none-any.whl|vaultgenome-*.tar.gz) PY_DIST="$PY_DIST $n" ;;
+      *-fips) FIPS_BINARIES="$FIPS_BINARIES $n" ;;
+      *-linux-*|*-darwin-*|*-windows-*) CROSS_BINARIES="$CROSS_BINARIES $n" ;;
+      *) echo "ERROR: the signed list names $n, an artifact this kit does not know"; exit 1 ;;
+    esac
+  done
+  for n in sagvd acp-compute acpctl acp-bootstrap acp-keygen "$WORKER_PKG"; do
+    case "$NAMED" in *" $n "*) ;; *) echo "ERROR: the signed list does not name $n"; exit 1;; esac
+  done
+  ( cd "$DL" && sha256sum -c --strict "$CHECKSUMS" ) 2>&1 | rec checksums.txt >/dev/null || true
+  echo "  $CHECKSUMS: $(grep -c ': OK$' "$EVIDENCE/verify/checksums.txt") of the $N_ART artifacts it names downloaded and matching"
+  test "$(grep -c ': OK$' "$EVIDENCE/verify/checksums.txt")" = "$N_ART" || { echo "ERROR: the signed checksums list does not match the downloaded files"; exit 1; }
+else
+  # Before 0.12.0 there is no list: the five, from 0.8.0 the -fips five
+  # by their presence, and the worker package.
+  [ -f "$DL/sagvd-fips" ] && FIPS_BINARIES="sagvd-fips acp-compute-fips acpctl-fips acp-bootstrap-fips acp-keygen-fips"
+  N_ART=6; [ -n "$FIPS_BINARIES" ] && N_ART=11
+fi
 # the signature pairs and the provenances to expect: two per artifact (the
 # file and its SBOM) and one per artifact; the checksums list adds one each
 N_SIG=$((N_ART * 2)); N_PROV=$N_ART
 [ -n "$CHECKSUMS" ] && { N_SIG=$((N_SIG + 1)); N_PROV=$((N_PROV + 1)); }
-if [ -n "$CHECKSUMS" ]; then
-  ( cd "$DL" && retry cosign verify-blob --signature "$CHECKSUMS.sig" --certificate "$CHECKSUMS.cert" \
-      --certificate-identity-regexp "$IDENTITY" --certificate-oidc-issuer "$ISSUER" "$CHECKSUMS" ) 2>&1 | rec cosign.txt | tail -1 | sed "s|^|  $CHECKSUMS: |"
-  ( cd "$DL" && retry slsa-verifier verify-artifact "$CHECKSUMS" --provenance-path multiple.intoto.jsonl \
-      --source-uri "github.com/$REPO" --source-tag "$TAG" ) 2>&1 | rec slsa.txt | tail -1 | sed "s|^|  $CHECKSUMS: |"
-  ( cd "$DL" && sha256sum -c --strict "$CHECKSUMS" ) 2>&1 | rec checksums.txt >/dev/null || true
-  echo "  $CHECKSUMS: $(grep -c ': OK$' "$EVIDENCE/verify/checksums.txt") of $N_ART downloaded files match the signed list"
-  test "$(grep -c ': OK$' "$EVIDENCE/verify/checksums.txt")" = "$N_ART" || { echo "ERROR: the signed checksums list does not match the downloaded files"; exit 1; }
-fi
 # shellcheck disable=SC2086
 for b in sagvd acp-compute acpctl acp-bootstrap acp-keygen $FIPS_BINARIES $CROSS_BINARIES $PY_DIST "$WORKER_PKG"; do
   sbom="$b.sbom.spdx.json"; sbomsig="$b.sbom.sig"; sbomcert="$b.sbom.cert"
@@ -132,8 +146,10 @@ done
 ( cd "$ROOT" && git fetch -q origin "refs/tags/$TAG:refs/tags/$TAG" 2>/dev/null || true
   git -c gpg.ssh.allowedSignersFile=.github/allowed_signers verify-tag "$TAG" ) 2>&1 | rec tag.txt | tail -2 | sed 's|^|  tag: |'
 { echo "release: $TAG"; echo "verified at: $(date -u +%Y-%m-%dT%H:%M:%SZ)"; echo "cosign: $(cosign version 2>&1 | grep GitVersion | awk '{print $2}')"; echo "slsa-verifier: $(slsa-verifier version 2>&1 | grep GitVersion | awk '{print $2}')"; } | rec tools.txt >/dev/null
-grep -c 'Verified OK' "$EVIDENCE/verify/cosign.txt" | sed 's/^/  cosign Verified OK: /'
-grep -c 'PASSED: SLSA verification passed' "$EVIDENCE/verify/slsa.txt" | sed 's/^/  slsa PASSED: /'
+# A count of none is said, and the test below names it: grep -c finds none
+# with status 1, which in a pipeline under pipefail stopped the run unsaid.
+echo "  cosign Verified OK: $(grep -c 'Verified OK' "$EVIDENCE/verify/cosign.txt" || true)"
+echo "  slsa PASSED: $(grep -c 'PASSED: SLSA verification passed' "$EVIDENCE/verify/slsa.txt" || true)"
 test "$(grep -c 'Verified OK' "$EVIDENCE/verify/cosign.txt")" = "$N_SIG" || { echo "ERROR: a signature did not verify"; exit 1; }
 # From 0.4.3 the release carries a Sigstore bundle beside each pair: the
 # same twelve files verified from their bundles with the Sigstore trust
@@ -160,7 +176,7 @@ if [ "$(ls "$DL"/*.sigstore.json 2>/dev/null | wc -l | tr -d ' ')" -ge 12 ]; the
           --certificate-identity-regexp "$IDENTITY" --certificate-oidc-issuer "$ISSUER" "$f" ) 2>&1 | rec cosign-bundle-nonet.txt | tail -1 | sed "s|^|  bundle, no route, $f: |"
     done
   done
-  grep -c 'Verified OK' "$EVIDENCE/verify/cosign-bundle-nonet.txt" | sed 's/^/  cosign bundle with --trusted-root Verified OK: /'
+  echo "  cosign bundle with --trusted-root Verified OK: $(grep -c 'Verified OK' "$EVIDENCE/verify/cosign-bundle-nonet.txt" || true)"
   test "$(grep -c 'Verified OK' "$EVIDENCE/verify/cosign-bundle-nonet.txt")" = "$N_SIG" || { echo "ERROR: a bundle did not verify with --trusted-root"; exit 1; }
 else
   echo "  no Sigstore bundles in this release (before 0.4.3): the pairs only"
@@ -194,7 +210,21 @@ done
 [ -z "$PY_DIST" ] || ( cd "$REBUILD" && scripts/build_python_dist.sh "$REBUILD/pydist" >/dev/null 2>&1 ) \
   || { echo "ERROR: the Python distribution did not rebuild from the tag (scripts/build_python_dist.sh)"; exit 1; }
 {
-  echo "rebuilt from tag $TAG at $(git -C "$REBUILD" rev-parse HEAD) with $(go version | awk '{print $3}'), $("$GTAR" --version | head -1), $("$GZIP_BIN" --version | head -1)${PY_DIST:+ and $(python3 --version 2>&1)} on $(uname -sm)"
+  # the Go named is the one the tag's go.mod selects, which built it — not
+  # the one of the folder the kit is run from
+  echo "rebuilt from tag $TAG at $(git -C "$REBUILD" rev-parse HEAD) with $(cd "$REBUILD" && go version | awk '{print $3}'), $("$GTAR" --version | head -1), $("$GZIP_BIN" --version | head -1)${PY_DIST:+ and $(python3 --version 2>&1)} on $(uname -sm)"
+  # The tools for the other platforms the signed list names are the ones
+  # the tag's Makefile builds: a tool or a platform the list left out would
+  # otherwise go unseen, as the kit takes the artifacts from the list.
+  if [ -n "$CHECKSUMS" ]; then
+    made="$(cd "$REBUILD" && make -s --no-print-directory cross-binaries)"
+    # shellcheck disable=SC2086 # the names, split on purpose
+    if [ "$(printf '%s\n' $made | sort)" = "$(printf '%s\n' $CROSS_BINARIES | sort)" ]; then
+      echo "the tools for the other platforms: the signed list names the $(set -- $made; echo $#) the tag's Makefile builds"
+    else
+      echo "MISMATCH the tools for the other platforms: the tag's Makefile builds [$made], the signed list names [$CROSS_BINARIES ]"
+    fi
+  fi
   # shellcheck disable=SC2086
   for b in sagvd acp-compute acpctl acp-bootstrap acp-keygen $FIPS_BINARIES $CROSS_BINARIES; do
     r=$(sha256sum "$REBUILD/bin/$b" | awk '{print $1}'); d=$(sha256sum "$DL/$b" | awk '{print $1}')

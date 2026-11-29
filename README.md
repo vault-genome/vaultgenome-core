@@ -123,18 +123,19 @@ once after provisioning ([ADR 0023](docs/adr/0023-the-daemons-key-files-sealed-t
 A release carries the five binaries for Linux x86-64 — `sagvd`,
 `acp-compute`, `acpctl`, `acp-bootstrap`, `acp-keygen` — and their `-fips`
 variants on the certified Go Cryptographic Module v1.0.0 (ADR 0030); the
-two tools a person runs on their own machine, `acpctl` and `acp-keygen`,
-for the other platforms as well; the worker package; and a signed list of
-every artifact's SHA-256, `checksums-<tag>.txt`.
+tools a person runs on their own machine — `acpctl`, `acp-keygen` and,
+from 0.15.0, the console `vgconsole` — for the other platforms as well;
+the worker package; and a signed list of every artifact's SHA-256,
+`checksums-<tag>.txt`.
 
 | Your machine | Files |
 | - | - |
-| Linux x86-64 — a server; the daemons too | `acpctl`, `acp-keygen`, `sagvd`, `acp-compute`, `acp-bootstrap`; `<name>-fips` on the certified module |
-| Linux arm64 | `acpctl-linux-arm64`, `acp-keygen-linux-arm64` |
-| macOS, Apple silicon | `acpctl-darwin-arm64`, `acp-keygen-darwin-arm64` |
-| macOS, Intel | `acpctl-darwin-amd64`, `acp-keygen-darwin-amd64` |
-| Windows x64 | `acpctl-windows-amd64.exe`, `acp-keygen-windows-amd64.exe` |
-| Windows Arm | `acpctl-windows-arm64.exe`, `acp-keygen-windows-arm64.exe` |
+| Linux x86-64 — a server; the daemons too | `acpctl`, `acp-keygen`, `vgconsole-linux-amd64`, `sagvd`, `acp-compute`, `acp-bootstrap`; `<name>-fips` on the certified module |
+| Linux arm64 | `acpctl-linux-arm64`, `acp-keygen-linux-arm64`, `vgconsole-linux-arm64` |
+| macOS, Apple silicon | `acpctl-darwin-arm64`, `acp-keygen-darwin-arm64`, `vgconsole-darwin-arm64` |
+| macOS, Intel | `acpctl-darwin-amd64`, `acp-keygen-darwin-amd64`, `vgconsole-darwin-amd64` |
+| Windows x64 | `acpctl-windows-amd64.exe`, `acp-keygen-windows-amd64.exe`, `vgconsole-windows-amd64.exe` |
+| Windows Arm | `acpctl-windows-arm64.exe`, `acp-keygen-windows-arm64.exe`, `vgconsole-windows-arm64.exe` |
 
 The daemons are Linux x86-64 only: they attest with hardware the other
 platforms do not have
@@ -268,8 +269,8 @@ summary is [`docs/STATUS.md`](docs/STATUS.md). In short:
 | - | - |
 | [`VERIFIABLE-CLAIMS.md`](VERIFIABLE-CLAIMS.md) | Every claim, its evidence and its reproduction command; what we do not claim |
 | [`docs/CONTINUITY-DRILL.md`](docs/CONTINUITY-DRILL.md) | The failover drills, narrated, with their numbers |
-| [`docs/adr/`](docs/adr/README.md) | Twenty-three architecture decision records, from the frozen TEE interface (0001) to the sealed key files (0023) |
-| [`docs/operator/`](docs/operator/00_overview.md) | The operator guides 00–09 — from the overview to the first deployment measured against the reference — and the real-TEE runbooks |
+| [`docs/adr/`](docs/adr/README.md) | The architecture decision records, from the frozen TEE interface (0001) on; the index gives each one's status |
+| [`docs/operator/`](docs/operator/00_overview.md) | The operator guides, from the overview (00) on — the first deployment measured against the reference and the console among them — and the real-TEE runbooks |
 | [`docs/security/`](docs/security/threat_model.md) | The threat model and the supply chain |
 | [`docs/doctrine/`](docs/doctrine/terminology.md) | The canonical vocabulary (enforced by CI) and the CI security policy |
 | [`docs/testing/`](docs/testing/cross-hardware-determinism.md) | Cross-hardware determinism and mutation testing |
@@ -282,11 +283,11 @@ summary is [`docs/STATUS.md`](docs/STATUS.md). In short:
 ## Development
 
 ```bash
-make build              # sagvd, acp-compute, acp-bootstrap, acpctl, acp-demo
+make build              # every binary the Makefile names, into ./bin
 make test               # unit tests
 make test-race          # with the race detector
 make test-doctrine      # the eleven doctrinal invariants
-make vault-gate         # 14 of the 18 CI checks, locally
+make vault-gate         # the CI gate's steps that run locally (ci-security-policy.md §1)
 make test-integration && make sbom && make verify-reproducible   # three more; osv-scanner runs only in CI
 ```
 

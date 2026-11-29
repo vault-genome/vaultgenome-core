@@ -2974,6 +2974,40 @@ sentinel of this build does not start in it: stop it, install this build,
   `make-template.sh` writes them from the guests as they are, and
   `--check` holds them to it.
 
+- **The release names its assets from the build's lists, and a rehearsal
+  is never the latest release** (`.github/workflows/release.yml`). The
+  rehearsal `v0.15.0-rc1` uploaded 236 assets where the workflow expected
+  188: the count was written in it, and the console's builds for six
+  platforms had joined the Makefile's list. The upload names each asset
+  from the lists the build used — each artifact with its SBOM, the
+  signature, certificate and bundle of each, the checksums list with its
+  three —, refuses an asset that was not built, or a file the build
+  signed or described that is not among them, before the release exists,
+  and holds the release to every name once they are uploaded. The
+  rehearsal's release was also GitHub's latest for five minutes — what
+  `deploy/*/deploy.sh` without `--tag` and the proof clock deploy;
+  0.13.0-rc1 had found it, and it was written down, not fixed. A
+  rehearsal's release is a pre-release and never the latest now, a final
+  tag's the latest. `TestInvariant_11` holds the workflow to the mark, and
+  `TestInvariant_11b_EveryCrossBuildIsNamed` holds the release notes and
+  the README to every file the Makefile builds for the other platforms —
+  the README did not name the console's.
+
+- **The release-deploy kit takes the artifacts from the signed list**
+  (`scripts/hardware-test/release-deploy`). It named `acpctl` and
+  `acp-keygen` for five platforms itself, and against 0.15.0's list of 29
+  artifacts it would have stopped on its own count and left the console's
+  builds unverified. From 0.12.0 it verifies the signed checksums list
+  first and takes the artifacts from it — a name it does not know stops
+  the run —, and holds the list's tools for the other platforms to those
+  the tag's Makefile builds (`make -s cross-binaries`). And a run in which
+  no signature, bundle or provenance verified stopped without saying why:
+  `grep -c` finds none with status 1, which under `pipefail` ended the run
+  at the line that reports the count. The count is said now, and the check
+  after it names the failure. The rebuild's record names the Go the tag's
+  `go.mod` selects, which rebuilt it, not the Go of the folder the kit is
+  run from.
+
 - **An accusation gives up the key of one envelope, and the keys of a
   generation go with its share** (`internal/vault/redeal/statement`,
   `internal/vault/redeal/kept`, `internal/vault/redeal/replace`,

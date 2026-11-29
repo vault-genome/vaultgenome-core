@@ -9,10 +9,13 @@ evidence (SBOM + SLSA provenance + signed tag + cosign signatures), as
 build-fips build-cross` and signs, SBOMs and publishes: the five
 operational binaries for Linux x86-64 — `sagvd`, `acp-compute`, `acpctl`,
 `acp-bootstrap`, `acp-keygen` — and their `-fips` variants on the
-certified module (ADR 0030); `acpctl` and `acp-keygen` for `linux-arm64`,
-`darwin-amd64`, `darwin-arm64`, `windows-amd64` and `windows-arm64`
-(`<tool>-<os>-<arch>`, `.exe` on Windows; the list lives in the Makefile,
-`make -s cross-binaries` prints it); the worker package; the Python
+certified module (ADR 0030); the tools a person runs on their own
+machine, for the other platforms — `acpctl` and `acp-keygen` for
+`linux-arm64`, `darwin-amd64`, `darwin-arm64`, `windows-amd64` and
+`windows-arm64`, and from 0.15.0 the console `vgconsole` for those and
+`linux-amd64` (`<tool>-<os>-<arch>`, `.exe` on Windows; the list lives in
+the Makefile, `make -s cross-binaries` prints it, and the workflow takes
+it from there); the worker package; the Python
 distribution of `pyproject.toml` — the wheel and the sdist, which the
 `pypi` job publishes to PyPI on a final tag; and `checksums-<tag>.txt`,
 every artifact's SHA-256, signed like the rest. `acp-demo`, which `make
@@ -97,9 +100,9 @@ The tag push runs `.github/workflows/release.yml`:
    an alias) from the same commit by the same reproducible build; the job
    refuses a `-fips` binary whose build settings do not name the module,
    and prints `sagvd-fips version` (`fips140=on module=v1.0.0`). The
-   cross builds are `acpctl` and `acp-keygen` for the five other
-   platforms, by the same flags; the job refuses one whose build settings
-   do not name the platform in its file name.
+   cross builds are the Makefile's list (`make -s cross-binaries`), by the
+   same flags; the job refuses one whose build settings do not name the
+   platform in its file name.
 4. Pack `workers/genome` as `genome-worker-<tag>.tar.gz` with GNU tar
    from the tagged commit's time (sorted names, numeric owner 0, `gzip
    -n`), twice, and compare; build the Python distribution twice from the
@@ -107,8 +110,8 @@ The tag push runs `.github/workflows/release.yml`:
    (`scripts/build_python_dist.sh`: the wheel, and the sdist repacked
    like the worker package) and compare, the `version` of
    `pyproject.toml` held to the tag; write `checksums-<tag>.txt`, the
-   SHA-256 of every binary (the twenty), of the package, of the wheel and
-   of the sdist in `sha256sum`'s format; `syft`: one SPDX-JSON SBOM per
+   SHA-256 of every binary, of the package, of the wheel and of the
+   sdist in `sha256sum`'s format; `syft`: one SPDX-JSON SBOM per
    published binary, `dist/<binary>.sbom.spdx.json`, and one each for the
    package, the wheel and the sdist.
 5. `cosign sign-blob` (keyless): a signature and certificate for each
@@ -118,13 +121,23 @@ The tag push runs `.github/workflows/release.yml`:
    (`.sigstore.json`, the new bundle format: the signature, the
    certificate and the Rekor entry in one file, for verification with a
    trusted-root file and no route).
-6. Upload the twenty binaries, the package, the wheel, the sdist, the
+6. Upload the binaries, the package, the wheel, the sdist, the
    checksums list, the SBOMs, signatures, certificates and bundles to the
-   GitHub Release: 188 assets (88 before 0.12.0, 48 before 0.8.0). The
-   release's notes say which file is for which machine.
+   GitHub Release, one at a time. The job names the assets from the lists
+   the build used — each artifact with its SBOM, and for each of the two a
+   signature, a certificate and a bundle; the checksums list with its
+   three: eight per artifact and four more, 236 for the 29 artifacts of
+   0.15.0 (188 for 0.12.0 to 0.14.0, 88 before 0.12.0, 48 before 0.8.0)
+   — and refuses, before the release exists, an asset that was not built
+   and a file the build signed or described that is not among them; once
+   they are uploaded, it holds the release to every name. A rehearsal's
+   release (`vX.Y.Z-rcN`) is a pre-release and never the latest release
+   — the one `deploy/*/deploy.sh` without `--tag` and the proof clock
+   deploy; a final tag's is the latest. The release's notes say which file
+   is for which machine.
 7. A second job runs the SLSA generic generator
    (`slsa-framework/slsa-github-generator`, `generator_generic_slsa3.yml`
-   v2.1.0) over the twenty binaries', the worker package's, the wheel's,
+   v2.1.0) over every binary's, the worker package's, the wheel's,
    the sdist's and the checksums list's SHA-256 and uploads the
    provenance to the release.
 8. The `images` job takes `bin/sagvd`, `bin/acp-compute` and their `-fips`
@@ -141,9 +154,9 @@ The tag push runs `.github/workflows/release.yml`:
    (`cosign sign`, keyless), attests an SPDX SBOM of each image to it
    (`cosign attest --type spdxjson`), and uploads `images-<tag>.txt` — the
    four images named by digest — with its signature, certificate and
-   bundle, and the four image SBOMs: 8 more assets, 197 in all (the build
-   job's 188, the provenance, these 8; 97 before 0.12.0, 55 before
-   0.8.0). The first push of
+   bundle, and the four image SBOMs: 8 more assets — with the build job's
+   and the provenance, 245 for 0.15.0 (197 for 0.12.0 to 0.14.0, 97
+   before 0.12.0, 55 before 0.8.0). The first push of
    an image creates its package *private* — the rehearsal `v0.6.1-rc2`
    found it on 2026-10-21 (an anonymous pull answers 403) — so an org
    owner makes `ghcr.io/vault-genome/sagvd`,
@@ -176,8 +189,10 @@ The tag push runs `.github/workflows/release.yml`:
 `TestInvariant_11_SupplyChainAttested` does not run in `release.yml`; it runs
 with the doctrine tests in vault-gate. It reads `release.yml` and fails if the
 workflow no longer names `syft` and `spdx-json`, `cosign` `sign-blob`, the
-SLSA generator, the `v*.*.*` trigger, `verify-tag`, the five binaries or the worker package — so
-a change that drops a pillar cannot merge. It does not run the workflow.
+SLSA generator, the `v*.*.*` trigger, `verify-tag`, the five binaries, the worker package or
+the rehearsal's pre-release mark — so a change that drops a pillar cannot merge — and
+`TestInvariant_11b_EveryCrossBuildIsNamed` holds the release notes and the README to every file
+`make -s cross-binaries` names. Neither runs the workflow.
 
 ---
 
@@ -329,6 +344,23 @@ first the AWS button deployed (`scripts/hardware-test/aws-deploy`, the
 record in the button's own change). The rehearsal found nothing new in
 the pipeline; its GitHub release is deleted once the kits have run, and
 the tag kept.
+The 0.15.0 pipeline — `release.yml` on Go 1.27.4, with the console's
+builds among the tools for the other platforms (4b6d2ca0) — was
+rehearsed as `v0.15.0-rc1` on 2026-11-29 (run 46283531532, 16:21–16:30Z):
+the build job built the binaries, the worker package and the Python
+distribution twice to byte-identical files and refused nothing, and its
+upload stopped the run: 236 assets uploaded where the job expected 188 —
+a count written in the workflow, which the console's builds for six
+platforms (48 assets) had not changed. The images, the provenances and
+the `pypi` job did not run. The release, created without the pre-release
+mark as 0.13.0-rc1's had been, was GitHub's latest for five minutes,
+until it was marked a pre-release and `v0.14.0` the latest again by hand
+(16:31–16:32Z, before the proof clock's next run). Both are fixed in the
+workflow: the assets are named from the build's lists, and a rehearsal's
+release is a pre-release, never the latest (§4, item 6). The
+`release-deploy` kit kept a list of the same kind — `acpctl` and
+`acp-keygen` for five platforms — and takes the artifacts from the signed
+checksums list now, held to what the tag's Makefile builds.
 
 ## 5. Post-release verification
 
@@ -347,9 +379,10 @@ Once the release workflow completes:
      sagvd
    ```
    `docs/security/supply_chain.md` explains what a successful check proves.
-   Then the bundle of each of the forty-six (the twenty binaries, the
-   package, the wheel, the sdist, their SBOMs; twenty-two before 0.12.0,
-   twelve before 0.8.0) and of the checksums list, with the Sigstore
+   Then the bundle of each artifact and each SBOM (58 for 0.15.0: the
+   binaries, the package, the wheel, the sdist and their SBOMs; forty-six
+   for 0.12.0 to 0.14.0, twenty-two before 0.12.0, twelve before 0.8.0)
+   and of the checksums list, with the Sigstore
    trust root as
    a file (`cosign initialize` fetches it into
    `~/.sigstore/root/tuf-repo-cdn.sigstore.dev/targets/trusted_root.json`),
@@ -363,11 +396,11 @@ Once the release workflow completes:
    ```
    — the check an air-gapped site runs (`runbooks/air_gap.md`). Not
    `--offline`: on cosign 2.6.5 it still updates TUF from the mirror.
-3. Check that the SLSA provenance attached to the release names each of
-   the twenty binaries', the worker package's, the wheel's, the sdist's
+3. Check that the SLSA provenance attached to the release names every
+   binary's, the worker package's, the wheel's, the sdist's
    and the checksums list's SHA-256 (for example with `slsa-verifier`).
 4. Rebuild from the tag with the Go the release was built with (1.27.3
-   for 0.6.1 to 0.14.0), from any host — the binaries are static
+   for 0.6.1 to 0.14.0, 1.27.4 from 0.15.0), from any host — the binaries are static
    (`CGO_ENABLED=0`) and carry the tag's VCS stamp, so the rebuild must
    come from a git checkout of the tag, not from an archive:
    ```
