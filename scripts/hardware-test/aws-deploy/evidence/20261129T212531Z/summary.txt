@@ -1,0 +1,11 @@
+release=v0.15.0
+platform=aws-sev-snp
+instance=i-0c6e39be9d017987c
+stack=vg-button-20261129t212531z
+region=us-east-2
+machine=m6a.xlarge
+stamp=20261129T212531Z
+events_after_first_job=16
+events_after_move_and_second_job=32
+deploy_seconds=290
+move_seconds=130

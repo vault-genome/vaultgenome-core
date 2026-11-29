@@ -361,6 +361,31 @@ release is a pre-release, never the latest (§4, item 6). The
 `release-deploy` kit kept a list of the same kind — `acpctl` and
 `acp-keygen` for five platforms — and takes the artifacts from the signed
 checksums list now, held to what the tag's Makefile builds.
+The pipeline was rehearsed again as `v0.15.0-rc2` on the merge commit of
+those fixes (`ec709364`) on 2026-11-29 (run 46303255481, 19:51–20:05Z):
+the build job uploaded 236 assets, the count it named from the lists (29
+artifacts with eight files each, the checksums list with four); the
+images, the generic and the four container provenances followed — 245
+assets; the `pypi` job was skipped, as a rehearsal's is; the release was
+a pre-release, and GitHub's latest stayed `v0.14.0` through the run, the
+upload of the generic provenance included. Verified like a release (§5)
+by the kits against the rehearsal: `release-deploy`
+(`scripts/hardware-test/release-deploy/evidence/20261129T205148Z/`) — the
+signed list verified first and its 29 artifacts taken from it, the
+fifty-nine signature pairs and the fifty-nine bundles (with
+`--trusted-root` and the network denied), thirty provenances and the
+tag; the twenty-nine rebuilt from the tag byte for byte on a Darwin arm64
+host, the console's six builds among them; the guest from release assets
+alone, the released daemons reporting `v0.15.0-rc2` at `ec709364`, the
+gate job EXACT, 17 events verified, 105.2 s on the guest — and
+`release-deploy-images`
+(`scripts/hardware-test/release-deploy-images/evidence/20261129T200946Z/`)
+— the four images publicly readable, each signature, SBOM attestation
+and container provenance verified, the binary inside each equal to its
+release asset, the two default images run on the guest, the gate job
+EXACT, 17 events verified, 168.4 s. The rehearsal found nothing new in
+the pipeline; its GitHub release and rc1's were deleted once the kits had
+run, and the tags kept.
 
 ## 5. Post-release verification
 

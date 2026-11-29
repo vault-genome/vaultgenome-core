@@ -1,0 +1,9 @@
+instance=i-0c6e39be9d017987c
+machine=m6a.xlarge
+location=us-east-2b
+region=us-east-2
+ami=ami-0b01ed713590ef077
+platform=aws-sev-snp
+release=v0.15.0
+sealer=auto
+captured=20261129T212533Z

@@ -268,3 +268,29 @@ two default images, `gate_level=EXACT` 6/6, both rogues refused, the
 audit log verified (17 events), 548.8 s — the slowest guest on the
 record, the time in the image pulls and the runtime install, not in
 the proof (the job came back in 6 s).
+
+`20261129T200946Z` is the run on the rehearsal `v0.15.0-rc2` (the assets
+named from the build's lists and a rehearsal's release a pre-release,
+#241; release procedure §4.1), 13 minutes after the rehearsal's release
+was published: PASS — the four images `sagvd@sha256:7cf3077a…`,
+`acp-compute@sha256:64c1edc5…`, `sagvd-fips@sha256:5b888cf1…` and
+`acp-compute-fips@sha256:c0de39d8…`, all publicly readable; each
+signature, SBOM attestation and container provenance verified; the
+binary inside each equal to its release asset (`cbb54dd4…`, `1a0ff9f1…`,
+`37d63185…`, `24248727…`); each loaded image's `RootFS.Layers` equal to
+the signed config's `diff_ids` (13 layers for the two `sagvd` images, 9
+for the two workers); on the guest, from the two default images,
+`gate_level=EXACT` 6/6, both rogues refused, the audit log verified (17
+events), 168.4 s.
+
+`20261129T220927Z` is the run on `v0.15.0`, 54 minutes after it was
+published: PASS — the four images `sagvd@sha256:18406234…`,
+`acp-compute@sha256:f33aa920…`, `sagvd-fips@sha256:07414944…` and
+`acp-compute-fips@sha256:d9aa7b50…`, all publicly readable; each
+signature, SBOM attestation and container provenance verified; the
+binary inside each equal to its release asset (`b18c58bd…`, `91a69111…`,
+`722075e1…`, `e1a1cb05…`); each loaded image's `RootFS.Layers` equal to
+the signed config's `diff_ids` (13 layers for the two `sagvd` images, 9
+for the two workers); on the guest, from the two default images,
+`gate_level=EXACT` 6/6, both rogues refused, the audit log verified (17
+events), 167.1 s.
