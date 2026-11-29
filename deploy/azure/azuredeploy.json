@@ -276,7 +276,7 @@
     },
     "bootLogCommand": {
       "type": "string",
-      "value": "[concat('az vm boot-diagnostics get-boot-log -g ', resourceGroup().name, ' -n ', parameters('vmName'), ' -o tsv')]"
+      "value": "[concat('az vm boot-diagnostics get-boot-log-uris -g ', resourceGroup().name, ' -n ', parameters('vmName'), ' --query serialConsoleLogBlobUri -o tsv | xargs curl -s')]"
     },
     "stamp": {
       "type": "string",

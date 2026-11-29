@@ -98,7 +98,7 @@ t = {
   "outputs": {
     "publicIp": {"type": "string", "value": "[reference(resourceId('Microsoft.Network/publicIPAddresses', variables('pipName'))).ipAddress]"},
     "sshCommand": {"type": "string", "value": "[concat('ssh ', parameters('adminUsername'), '@', reference(resourceId('Microsoft.Network/publicIPAddresses', variables('pipName'))).ipAddress)]"},
-    "bootLogCommand": {"type": "string", "value": "[concat('az vm boot-diagnostics get-boot-log -g ', resourceGroup().name, ' -n ', parameters('vmName'), ' -o tsv')]"},
+    "bootLogCommand": {"type": "string", "value": "[concat('az vm boot-diagnostics get-boot-log-uris -g ', resourceGroup().name, ' -n ', parameters('vmName'), ' --query serialConsoleLogBlobUri -o tsv | xargs curl -s')]"},
     "stamp": {"type": "string", "value": "[parameters('stamp')]"}
   }
 }

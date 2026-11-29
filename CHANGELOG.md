@@ -11,6 +11,20 @@ given release can still open.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The Azure deployment reads the guest's serial log as bytes**
+  (`deploy/azure/deploy.sh`, `deploy/azure/make-template.sh`,
+  `deploy/azure/azuredeploy.json`). `az vm boot-diagnostics get-boot-log`
+  decodes the log whole and stops on a character the console split
+  between two writers — the guest's and systemd's, each printing `—` or
+  `…` —, and `deploy.sh` read nothing after that: on 0.15.0's first run on
+  Azure a byte 0xe2 at 166271 left it without the guest's record for
+  thirty minutes, with the guest provisioned and running. `deploy.sh`
+  fetches the log by the address `get-boot-log-uris` gives and decodes it
+  with what does not decode replaced; the command the template's outputs
+  give a person reads it the same way.
+
 ## [0.15.0] — 2026-11-29
 
 The release in which no one machine holds what opens a genome, and a model
