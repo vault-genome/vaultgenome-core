@@ -3597,9 +3597,9 @@ live floors was not available to refuse.
 product's SEV-SNP parse, AMD-chain and signature checks and, on the same
 bytes, Google's `go-sev-guest` v0.15.0 (`tools/oracle`, a module of its
 own) and VirTEE's `snpguest` 0.10.0, on every genuine report on record
-(`test/corpus/sev-snp`: 78 reports on 2026-10-29 — 40 the kits kept, nine
-of them EC2 reports signed by a VLEK, 38 from the key-release receipts —
-28 distinct chips, Milan and Genoa, report versions 3 and 5, firmware from
+(`test/corpus/sev-snp`: 79 reports on 2026-11-29 — 40 the kits kept, nine
+of them EC2 reports signed by a VLEK, 39 from the key-release receipts —
+29 distinct chips, Milan and Genoa, report versions 3 and 5, firmware from
 SNP 0x17 to 0x1f, each with the key it verifies under and AMD's chain). Each report verifies under all three; nineteen fields are
 equal between the product and go-sev-guest (version, guest SVN, policy,
 PLATFORM_INFO, VMPL, signature algorithm, the current, reported, committed
