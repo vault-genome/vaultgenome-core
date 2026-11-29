@@ -2952,6 +2952,16 @@ sentinel of this build does not start in it: stop it, install this build,
   fails them —, and a new test makes the come-again happen every time and
   holds the coordinator's refusal of it.
 
+- **The drill of a step back gives its quarantine room under the race
+  detector** (`internal/vault/failover`). It held generation 3 within a
+  quarantine of a second: dealt to the set, and the intruder seen, within
+  it. Under the race detector on GitHub's runner that took longer;
+  generation 3 fell before the cutoff and was restored. Under the race
+  detector the quarantine is five seconds now, generation 2 is sealed a
+  segment of the quarantine after the generation before it, and the drill
+  holds its premise — generation 2 by the cutoff, generation 3 after it —
+  and names the times when it does not hold.
+
 ### Fixed
 
 - **The Azure and AWS buttons' templates carry the guests' backoff**
