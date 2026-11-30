@@ -11,6 +11,19 @@ given release can still open.
 
 ## [Unreleased]
 
+### Changed
+
+- **The tests of the keeper's count seal generation 0 on the custodians'
+  words** (`internal/vault/failover`). Their rig had the sentinel seal
+  generation 0 at once, and a sentinel deals a custodian's share to its
+  escrow key in the policy until it holds that custodian's word: whenever
+  it sealed before a word came in, the share of generation 0 went to that
+  escrow key, which the tests of the count hold apart from the keys of the
+  primary's generations. One failed so under the race detector on GitHub's
+  runner. The rig's sentinel seals generation 0 once it holds every
+  custodian's word (`CustodyConfig.WordsBeforeFirstSeal`) now. No
+  assertion changed.
+
 ### Fixed
 
 - **The Azure deployment reads the guest's serial log as bytes**

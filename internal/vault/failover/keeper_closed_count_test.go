@@ -36,6 +36,16 @@ type chainCount struct {
 func newChainCount(t *testing.T) *chainCount {
 	t.Helper()
 	c := &chainCount{replacing: newReplacing(t)}
+	// The sentinel seals generation 0 once it holds every custodian's word
+	// (CustodyConfig.WordsBeforeFirstSeal), so that each share of every
+	// generation goes to a key a custodian's word offered and none to an
+	// escrow key of the policy: the tests of the count hold the keys of the
+	// primary's generations apart from the escrow keys of the policy. Sealed
+	// at once, generation 0 went to an escrow key of the policy whenever the
+	// sentinel sealed it before that custodian's word came in — once on
+	// GitHub's runner under the race detector, once in 40 runs here with
+	// every core loaded.
+	c.dealing = func(cc *sentinel.CustodyConfig) { cc.WordsBeforeFirstSeal = len(cc.Custodians) }
 	c.holder.set(func(h *holder) { h.fail = errors.New("the standby is not reachable") })
 	results := c.sentinel(t.Context())
 	t.Cleanup(func() { _ = results })
