@@ -5001,6 +5001,7 @@ directory>` holds a record to the checks again. Without hardware:
 `bash scripts/hardware-test/closed-turn/dry-run.sh`, and
 `go test -tags integration -run TestLiveFailover ./test/integration/`.
 
+<a id="c63"></a>
 ### C63 — The release authority is a set of custodians: the primary and a custodian lost at once, the key given back by the two that stay; with no person the reserve comes in, and a second loss in a row is survived — three custodians in three clouds
 
 **Claim.** On 2026-11-28 `scripts/hardware-test/authority-quorum/run.sh <gcp-project> replace three-clouds`,

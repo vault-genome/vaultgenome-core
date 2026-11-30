@@ -25,6 +25,14 @@ given release can still open.
   with what does not decode replaced; the command the template's outputs
   give a person reads it the same way.
 
+- **C63 has its anchor** (`VERIFIABLE-CLAIMS.md`). The custodians' record
+  on hardware was the one claim with no `<a id>` above its heading, and the
+  seven links to it — from the README, `docs/STATUS.md`, `KNOWN_ISSUES.md`,
+  the operator's documents 06 and 07, and two in the register — opened the
+  register at its top. A test of the tree holds every claim to its anchor
+  now, and every link into the register to a place it has
+  (`test/doctrine/claims_test.go`).
+
 ## [0.15.0] — 2026-11-29
 
 The release in which no one machine holds what opens a genome, and a model
