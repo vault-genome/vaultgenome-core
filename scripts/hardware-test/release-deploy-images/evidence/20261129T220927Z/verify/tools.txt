@@ -1,0 +1,5 @@
+release: v0.15.0
+verified at: 2026-11-29T22:07:45Z
+cosign: v3.1.3
+slsa-verifier: 
+crane: github.com/google/go-containerregistry/cmd/crane@v0.20.3

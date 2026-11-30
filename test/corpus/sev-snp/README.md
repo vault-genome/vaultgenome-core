@@ -4,7 +4,7 @@ This directory is whole on its own: every genuine AMD SEV-SNP attestation
 report Vault Genome has on record, the VCEK each one verifies under, AMD's
 ASK+ARK chain for each product, what every verifier must read from each
 report, and the digests of all of it. A tarball of this directory is the
-corpus. On 2026-10-29: 78 reports from 28 distinct chips — nine of them EC2
+corpus. On 2026-11-29: 79 reports from 29 distinct chips — nine of them EC2
 reports signed by a VLEK, which name no chip (ADR 0038) — Milan and Genoa,
 report versions 3 and 5, firmware from SNP 0x17 to 0x1f.
 
@@ -124,6 +124,13 @@ must be refused. The product's own reading is the first user
   fields equal, no mutant verified by either.
 - `results/harness-oracle-20261029T220234Z.json` — the harness with the Google
   adapter on the 78: eleven fields each, eight of eight mutants refused on
+  each.
+- `results/differential-20261129T232440Z.json` — the corpus at 79 (the
+  receipt of the 0.15.0 record under fips added, a chip new on the record:
+  29), the Google reading alone: both verify every report, nineteen fields
+  equal, no mutant verified by either.
+- `results/harness-oracle-20261129T232440Z.json` — the harness with the Google
+  adapter on the 79: eleven fields each, eight of eight mutants refused on
   each.
 
 ## Licence

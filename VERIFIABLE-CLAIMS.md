@@ -2748,11 +2748,76 @@ stop and the TCB floor one above the chip refused, `acpctl audit verify`
 at exit 0 reporting `signature_suite` `ecdsa-p384-sha384` over 12 events
 — C42 and C43 on the released commit.
 
+`v0.15.0` (2026-11-29, published 21:15:07Z; the release of the set of
+custodians and the console, rehearsed as `v0.15.0-rc2` after `v0.15.0-rc1`
+stopped at its upload, §4.1 of the release procedure). The release itself,
+70 minutes after:
+[`scripts/hardware-test/release-deploy/evidence/20261129T222448Z/`](scripts/hardware-test/release-deploy/evidence/20261129T222448Z/)
+— `verify/assets.sha256` 245 assets; `verify/checksums.txt` the signed
+list verified first, its 29 artifacts taken from it, then `sha256sum -c`
+over the download: 29 of 29; `verify/cosign.txt` fifty-nine "Verified
+OK"; `verify/cosign-bundle-nonet.txt` the same fifty-nine from their
+bundles with `--trusted-root` and no route; `verify/slsa.txt` the thirty
+artifacts' provenance verified; `verify/tag.txt` the tag's signature under
+the pinned key; `verify/rebuild.txt` the list's sixteen tools for the
+other platforms, the sixteen the tag's Makefile builds, and the twenty-six
+binaries, the package, the wheel and the sdist rebuilt from the tag
+(commit `ec709364`, go1.27.4, GNU tar, GNU gzip and Python 3.12.2 on
+Darwin arm64) with the same sha256 as the released files
+(`sagvd` `b18c58bd…`, `sagvd-fips` `722075e1…`, `acp-compute` `91a69111…`, `acp-compute-fips` `e1a1cb05…`, `acpctl` `5c7c818f…`, `acpctl-fips` `5d2d9ac7…`, `acp-bootstrap` `215a5b93…`, `acp-bootstrap-fips` `e48495c4…`, `acp-keygen` `7f57b978…`, `acp-keygen-fips` `204a547f…`; `acpctl` for `linux-arm64` `9d795a91…`, `darwin-amd64` `d2f73028…`, `darwin-arm64` `78b24cf2…`, `windows-amd64` `ec534543…`, `windows-arm64` `d40223cf…`; `acp-keygen` for the same five `65c99eb5…`, `7edd0f62…`, `85397076…`, `854ce11f…`, `caa1cf44…`; `vgconsole` for the same five `00a768fb…`, `c958e9ad…`, `ee3af6ff…`, `2c2a5010…`, `11d2d150…` and for `linux-amd64` `ff2b0e96…`; the package `857ebca8…`, the wheel `9ba423bb…`, the sdist `372d14d6…`);
+`results/versions.txt` the released binaries reporting `v0.15.0` at the
+tag's commit; both daemons read `2279d213…de9f3b` from the chip and
+sealed their key files to it; the thief with the sealed files and the
+unpinned worker refused; `results/job.json` gate level EXACT, 6 of 6,
+`max_abs_err` 0; `results/audit-verify.json` `ok: true`, 17 events;
+107.2 s on the guest. The four container images, 54 minutes after:
+[`scripts/hardware-test/release-deploy-images/evidence/20261129T220927Z/`](scripts/hardware-test/release-deploy-images/evidence/20261129T220927Z/)
+— `sagvd@sha256:18406234…`, `acp-compute@sha256:f33aa920…`,
+`sagvd-fips@sha256:07414944…`, `acp-compute-fips@sha256:d9aa7b50…`, all
+four publicly readable; each verified by digest on the runner
+(signature, SBOM attestation, SLSA provenance, the binary inside equal
+to its release asset: `b18c58bd…`, `91a69111…`, `722075e1…`,
+`e1a1cb05…`); each loaded image's `RootFS.Layers` equal to the signed
+config's `diff_ids` (13 layers for the `sagvd` images, 9 for the
+workers); both daemons from their images, the key files sealed, both
+rogues refused, gate level EXACT, the audit log verified (17 events);
+167.1 s. And the buttons on the release (§5.9 of the procedure), within
+the hour: `scripts/hardware-test/gcp-deploy/evidence/20261129T212401Z/`
+on SEV-SNP — 224 s from the command to `PROVEN`, the reset and the
+services back in 90 s, a second job EXACT, one chain of 32 events — and
+`scripts/hardware-test/gcp-deploy/evidence/20261129T212431Z/` on TDX —
+281 s to `PROVEN` with the settled-boot reboot, back in 62 s after the
+reset, a second job EXACT, 32 events ([C55](#c55), [C56](#c56) on the
+release); `scripts/hardware-test/aws-deploy/evidence/20261129T212531Z/` on
+an EC2 instance under the provider's VLEK — 289 s to `PROVEN`, stopped
+and started onto another host and back in 93 s with the fleet's sealed
+key files opened, a second job EXACT, 32 events ([C59](#c59)); and, 92
+minutes after, `scripts/hardware-test/azure-deploy/evidence/20261129T224736Z/`
+on an Azure Confidential VM — a Genoa host (SNP 0x1c, microcode 0x58),
+322 s to `PROVEN`, back in 75 s after `az vm restart`, a second job
+EXACT, 33 events ([C57](#c57) on the release), read by the reader of
+`deploy/azure/deploy.sh` that takes the guest's serial log as bytes: the
+two runs before it read nothing of the log — `az`'s `get-boot-log`
+stopped on a character the console split —, and the guest of the second
+was refused by the release's verifier on a host under AMD's floor. And
+the released commit under `fips` with `VG_FIPS=1` and
+`VG_SIGSUITE=ecdsa-p384-sha384`, on the certified module with enforcement
+on, by the key-release kit 110 minutes after:
+[`scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/evidence/20261129T230453Z/`](scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/evidence/20261129T230453Z/)
+— `versions.txt`: `sagvd v0.15.0 (commit ec7093649209) fips140=only
+module=v1.0.0 enforced=true`, the same for `acp-bootstrap`; `build.txt`
+every binary `GOFIPS140=v1.0.0-c2097c7c` at that commit; a key released
+across clouds under `hpke-p384-v2` (the recipient key's sha256
+`db60159a…`), the restore confirmed, the unlisted guest, the operator
+stop and the TCB floor one above the chip refused, `acpctl audit verify`
+reporting `signature_suite` `ecdsa-p384-sha384` over 12 events — C42 and
+C43 on the released commit.
+
 **Reproduce:**
 
 ```bash
-scripts/hardware-test/release-deploy/run.sh <gcp-project> v0.14.0          # ~15 min, one n2d-standard-4, deletes it
-scripts/hardware-test/release-deploy-images/run.sh <gcp-project> v0.14.0   # the images; ~15 min, one n2d-standard-4, deletes it
+scripts/hardware-test/release-deploy/run.sh <gcp-project> v0.15.0          # ~15 min, one n2d-standard-4, deletes it
+scripts/hardware-test/release-deploy-images/run.sh <gcp-project> v0.15.0   # the images; ~15 min, one n2d-standard-4, deletes it
 ```
 
 ---
@@ -3532,9 +3597,9 @@ live floors was not available to refuse.
 product's SEV-SNP parse, AMD-chain and signature checks and, on the same
 bytes, Google's `go-sev-guest` v0.15.0 (`tools/oracle`, a module of its
 own) and VirTEE's `snpguest` 0.10.0, on every genuine report on record
-(`test/corpus/sev-snp`: 78 reports on 2026-10-29 — 40 the kits kept, nine
-of them EC2 reports signed by a VLEK, 38 from the key-release receipts —
-28 distinct chips, Milan and Genoa, report versions 3 and 5, firmware from
+(`test/corpus/sev-snp`: 79 reports on 2026-11-29 — 40 the kits kept, nine
+of them EC2 reports signed by a VLEK, 39 from the key-release receipts —
+29 distinct chips, Milan and Genoa, report versions 3 and 5, firmware from
 SNP 0x17 to 0x1f, each with the key it verifies under and AMD's chain). Each report verifies under all three; nineteen fields are
 equal between the product and go-sev-guest (version, guest SVN, policy,
 PLATFORM_INFO, VMPL, signature algorithm, the current, reported, committed
@@ -4124,7 +4189,14 @@ one chain. And on `v0.14.0`, 29 minutes after it was published
 264 s to `PROVEN`, the same chip and TCB (Milan, snp 0x1f, microcode
 0xe1), provision 10.5 s, the gate EXACT 6 of 6 in 5.2 s, sixteen events,
 the services back after the pause; after the reset, ssh and the session
-in 87 s, the second job EXACT, 32 events on one chain.
+in 87 s, the second job EXACT, 32 events on one chain. And on `v0.15.0`,
+nine minutes after it was published
+([`evidence/20261129T212401Z/`](scripts/hardware-test/gcp-deploy/evidence/20261129T212401Z/)):
+224 s to `PROVEN`, the same chip and TCB (Milan, snp 0x1f, microcode
+0xe1, firmware 1.58.3), provision 0.3 s, the gate EXACT 6 of 6 in 5.2 s,
+107.5 s on the guest to the sealed verdict, sixteen events; after the
+reset the services back in 90 s, the second job EXACT, 32 events on one
+chain.
 
 ---
 
@@ -4208,7 +4280,13 @@ provision 8.1 s, `sagvd` ready 3 s after its start, the session open 1 s
 after the worker's, the gate EXACT 6 of 6 in 4.2 s, 30.3 s from its first
 command to the sealed verdict), the reset and the services back in 57 s
 with the vTPM opening the key files again, a second job EXACT, one chain
-of 32 events.
+of 32 events. And on `v0.15.0`, ten minutes after it was published
+([`evidence/20261129T212431Z/`](scripts/hardware-test/gcp-deploy/evidence/20261129T212431Z/)):
+281 s to `PROVEN` with the settled-boot reboot (on the settled boot:
+provision 7.9 s, `sagvd` ready 3 s after its start, the session open 1 s
+after the worker's, the gate EXACT 6 of 6 in 4.2 s, 29.8 s from its first
+command to the sealed verdict), the reset and the services back in 62 s,
+a second job EXACT, one chain of 32 events.
 
 <a id="c57"></a>
 ### C57 — The same button deploys the signed release on a real Azure Confidential VM (AMD SEV-SNP under the paravisor): the boot pinned and the key files sealed under the vTPM's PCRs without IMA's PCR 10, a gate job EXACT, the audit log verified, 293 s from the command to `PROVEN`; after `az vm restart` the services come back on their own, the vTPM opens the files again, a second job gates EXACT and one chain of 32 events verifies — and the host Azure chose first, its chip firmware under AMD's floor, was refused
@@ -4315,7 +4393,17 @@ settled boot to the sealed verdict), both sides quoting and sealing under
 `sha256:0-9,11-14`, the boot `02be54f2…` pinned on both sides; after
 `az vm restart` the services back in 122 s with the key files opened
 again, a second job EXACT 6/6, one chain of 32 events; only PCR 10 moved
-across the restart.
+across the restart. And on `v0.15.0`, 92 minutes after it was published
+([`evidence/20261129T224736Z/`](scripts/hardware-test/azure-deploy/evidence/20261129T224736Z/)),
+on the third run: a Genoa host (SNP 0x1c, microcode 0x58, firmware
+1.58.2, above the floors) — `PROVEN` 322 s after the command (provision
+2.6 s, the gate EXACT 6 of 6 in 5.3 s); after `az vm restart` the services
+back in 75 s, a second job EXACT, one chain of 33 events (was 17). The two
+runs before it read nothing of the guest's serial log — `az`'s
+`get-boot-log` stopped on a character the console split, and
+`deploy/azure/deploy.sh` reads the log as bytes since —; the guest of the
+second was refused by the release's verifier on a host under AMD's floor,
+"REFUSED by the verifier, not by this deployment".
 
 ---
 
@@ -4540,13 +4628,21 @@ from `guest.sh` by `make-template.sh`), `deploy.sh`, `destroy.sh`,
 [`scripts/hardware-test/aws-deploy/`](scripts/hardware-test/aws-deploy/README.md),
 whose README carries the rehearsal `v0.14.0-rc1` the same evening
 (`evidence/20261029T201000Z/`: `PROVEN` 290 s after the command, back
-after the move in 87 s, the same checks green).
+after the move in 87 s, the same checks green). And on `v0.15.0`, ten
+minutes after it was published
+([`evidence/20261129T212531Z/`](scripts/hardware-test/aws-deploy/evidence/20261129T212531Z/)):
+the published template equal to the committed one; `PROVEN` 289 s after
+the command, 153.7 s on the guest; Milan 0x1f/0xe1, firmware 1.58.3,
+REPORT_ID `f300b2bb…`, the VLEK `65d5b55b…` valid to 2027-10-01; the gate
+EXACT 6 of 6 in 7.5 s; stopped and started onto another host, the
+services back in 93 s with the fleet's sealed key files opened, a second
+job EXACT, one chain of 32 events, a new REPORT_ID `38ceef93…`.
 
 **Reproduce:**
 
 ```bash
-scripts/hardware-test/aws-deploy/run.sh v0.14.0 us-east-2 m6a.xlarge --published vaultgenome-deploy   # ~8 min, one m6a.xlarge, deleted at the end
-deploy/aws/deploy.sh --tag v0.14.0                                                                      # the button itself: the instance stays
+scripts/hardware-test/aws-deploy/run.sh v0.15.0 us-east-2 m6a.xlarge --published vaultgenome-deploy   # ~8 min, one m6a.xlarge, deleted at the end
+deploy/aws/deploy.sh --tag v0.15.0                                                                      # the button itself: the instance stays
 ```
 
 **Scope.** One host with both daemons on it, as the reference deployment

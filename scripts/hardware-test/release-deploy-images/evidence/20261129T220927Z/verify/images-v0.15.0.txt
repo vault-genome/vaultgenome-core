@@ -1,0 +1,4 @@
+ghcr.io/vault-genome/sagvd@sha256:18406234ac223efd57da6cebd79f7bb15382cb9848b7b82d2807b0b0826e999b
+ghcr.io/vault-genome/acp-compute@sha256:f33aa920810862f552212c6d8574ad189a3ff64dffab6b67bf701d35037b9b4e
+ghcr.io/vault-genome/sagvd-fips@sha256:074149449d1c5a7be932e90d361a11f42b946ef41bfad3d66b8c1cd2fbe85c0f
+ghcr.io/vault-genome/acp-compute-fips@sha256:d9aa7b5072a3f22998ffeb3140f05f05a56c3f23457011534a66bc9087a492c9

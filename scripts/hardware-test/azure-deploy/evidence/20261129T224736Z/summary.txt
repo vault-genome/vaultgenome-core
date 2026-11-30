@@ -1,0 +1,10 @@
+release=v0.15.0
+platform=azure-sev-snp
+instance=vaultgenome
+resource_group=vg-button-20261129t224736z
+location=westeurope
+stamp=20261129T224736Z
+hosts_refused_by_the_verifier=0
+events_after_first_job=17
+events_after_restart_and_second_job=33
+deploy_seconds=322

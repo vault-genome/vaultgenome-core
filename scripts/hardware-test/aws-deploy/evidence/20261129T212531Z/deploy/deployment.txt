@@ -1,0 +1,12 @@
+region=us-east-2
+stack=vg-button-20261129t212531z
+instance=i-0c6e39be9d017987c
+zone=us-east-2b
+machine=m6a.xlarge
+platform=aws-sev-snp
+release=v0.15.0
+admin=ubuntu
+ip=3.12.104.210
+ssh_from=104.14.24.198/32
+started=20261129T212533Z
+guest_stamp=20261129T212533Z

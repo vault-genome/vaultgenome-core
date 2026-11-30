@@ -100,3 +100,18 @@ the session open 1 s after the worker's, EXACT in 4.2 s, 30.3 s from its
 first command to the sealed verdict), the reset and the services back in
 57 s with the vTPM opening the key files again, a second job EXACT, one
 chain of 32 events.
+On `v0.15.0`, both platforms again on 2026-11-29, nine and ten minutes
+after the release was published: `evidence/20261129T212401Z/` — SEV-SNP,
+`deploy.sh` 224 s to `PROVEN` (provision 0.3 s, `sagvd` ready 1 s after
+its start, the session open 0 s after the worker's, the gate job EXACT in
+5.2 s; 107.5 s on the guest), the reset and the services back in 90 s, a
+second job EXACT over ssh, one chain of 32 events; the chip Milan, TCB snp
+0x1f, microcode 0xe1, firmware 1.58.3, above the floors.
+`evidence/20261129T212431Z/` — TDX, `deploy.sh --platform tdx` 281 s to
+`PROVEN` with the settled-boot reboot (on the settled boot: provision
+7.9 s, `sagvd` ready 3 s after its start, the session open 1 s after the
+worker's, EXACT in 4.2 s, 29.8 s from its first command to the sealed
+verdict), the reset and the services back in 62 s, a second job EXACT,
+one chain of 32 events. The guest agent names, on the serial console, the
+user `gcloud` makes for the kit's ssh: the kit redacts its record before
+the sums since this release's run (`redact-record.py`).

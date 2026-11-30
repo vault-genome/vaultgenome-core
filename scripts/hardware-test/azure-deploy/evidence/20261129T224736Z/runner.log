@@ -1,0 +1,7 @@
+22:47:36 == 1. deploy.sh, as a person runs it (release v0.15.0, westeurope, resource group vg-button-20261129t224736z)
+22:52:58 deploy.sh took 322 s
+22:52:58 deployed v0.15.0 on vaultgenome (vg-button-20261129t224736z, westeurope, 51.124.25.167); 17 audit events after the first job
+22:52:58 == 2. a restart: the same VM, a fresh boot — the services come back on their own
+22:54:13 back after the restart in 75 s: 2 of 2 services active, the session opened on this boot
+22:54:13 == 3. a second gate job over ssh, and the chain verified across the restart
+22:54:36 second job: status=succeeded gate=EXACT rung=0 fixtures=6 n_exact=6 max_abs_err=0 signer=sagvd-authority-demo; the chain verifies, 33 events (was 17)

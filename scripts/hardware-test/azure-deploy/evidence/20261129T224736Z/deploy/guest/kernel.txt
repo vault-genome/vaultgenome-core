@@ -1,0 +1,1 @@
+Linux vaultgenome 7.0.0-1020-azure-fde #20~24.04.1-Ubuntu SMP PREEMPT Fri Nov 13 21:16:15 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux

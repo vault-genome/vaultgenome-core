@@ -1,0 +1,8 @@
+project=rats-probe
+instance=vg-button-20261129t212401z
+zone=us-central1-c
+machine=n2d-standard-4
+platform=sev-snp
+release=v0.15.0
+sealer=auto
+started=20261129T212402Z
