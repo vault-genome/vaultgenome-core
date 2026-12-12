@@ -56,6 +56,8 @@ ADRs interact with the test-enforced invariant system.
 | 0041 | [A standby goes on by itself: after a gated restore it trains, seals and answers, and the authority records the chain it continues](0041-a-standby-goes-on-by-itself.md) | Accepted | acp-bootstrap, sentinel, failover policy, audit, worker, answers |
 | 0042 | [The authority is a set of custodians: a genome key in shares, released by two of them, and a lost custodian replaced by the rest](0042-the-authority-is-a-set-of-custodians.md) | Accepted | authority, custody, escrow, failover policy, sentinel, audit, shares |
 | 0043 | [The sentinel's arming is on the record: what its tripwires were armed with is written once, a start holds them to it, and the operator's policy names it](0043-the-sentinels-arming-is-on-the-record.md) | Accepted | sentinel, tripwires, failover policy, heartbeat, authority, custody |
+| 0044 | [A fleet and a rule: the operator signs a list of servers and how to choose among them, the custodians choose, and the genome moves turn after turn with no new signature](0044-a-fleet-and-a-rule-the-ring.md) | Proposed | failover policy, fleet, custody, sentinel, acp-bootstrap, audit, console |
+| 0045 | [The operator's stop halts the ring, and a primary that cannot hear the custodians halts itself](0045-the-stop-halts-the-ring.md) | Proposed | operator stop, sentinel, custody, acp-bootstrap, worker, answers, console |
 
 ## Adding an ADR
 

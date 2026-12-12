@@ -1,0 +1,170 @@
+# ADR 0045 — The operator's stop halts the ring, and a primary that cannot hear the custodians halts itself
+
+- **Status:** Proposed (2026-12-12)
+- **Date:** 2026-12-12
+- **Deciders:** Serhii Nikolaichuk, Rodion Sorokin
+- **Extends:** ADR 0010 (the operator's stop), ADR 0012 (the sentinel), ADR 0039 (the console's emergency stop), ADR 0041 (a standby goes on by itself), ADR 0042 (custodians), ADR 0044 (a fleet and a rule)
+- **Supersedes, for a policy that names a fleet:** ADR 0041's "the stop list … does not stop a training process, a sentinel or `answer` that already run" and ADR 0039's "the stop does not switch off the bank's model"
+- **Amends:** the custodian's word (the stop list in force and the turn); the heartbeat (why a sentinel stopped); `acp-bootstrap`'s configuration (`genome.ring`); the failover policy v5 (`rule.lease_seconds`)
+
+## Context
+
+The stop list stops key releases and gate jobs (ADR 0010). Custodians read
+it: under it they re-deal nothing and destroy nothing (ADR 0042). The
+sentinel, the training process and the process that answers do not read
+it, and after a failover they are started by a command of the operator's
+(ADR 0041).
+
+Under a fleet (ADR 0044) the genome moves by itself. A stop that leaves
+the sentinel sealing and the model answering is then not a stop. And a
+primary that is alive but cut off from the custodians would go on
+answering while the ring moved on: two models at work, and the newer one
+the only one on the record.
+
+The plan's word for the stop is that it stops everything: keys, moves, the
+sentinel, the model.
+
+## Decision
+
+### 1. The hand: the product runs the model's processes
+
+On a fleet server `acp-bootstrap` runs three things under `genome.ring`:
+the server's sentinel, the training command and the answering command. The
+command lines are the operator's, as they are today.
+
+- After a restore whose gate passed it starts the sentinel first. It
+  starts training and answering only when the sentinel says it holds the
+  words of as many custodians as give a key back, each naming this
+  restore (ADR 0044, decision 5).
+- When the sentinel stops, exits or cannot be heard, it stops training and
+  answering: asked first, killed after a grace.
+- On the server the ring starts on it runs the same three from the model
+  as it was provisioned.
+
+`sagvd` still holds no model and takes no prompt.
+
+### 2. The word carries the stop and the turn
+
+A custodian's word to a sentinel carries, beside what it carries today:
+the stop list in force as the custodian holds it — the operator's signed
+document, whole — and the turn the custodian is in, with the index of
+that turn's primary.
+
+### 3. The stop
+
+The sentinel verifies every stop list it is given under the operator's
+key, the key its policy is signed with. It keeps the one of the highest
+serial and refuses a lower. The signature is the operator's: one
+custodian's word is enough to bring it, and no custodian can forge it.
+
+While the list in force stops everything, or revokes this server's
+measurement:
+
+- the sentinel seals the state as it is, once, if it changed since the
+  last generation; writes a heartbeat that says it is stopped and under
+  which serial; and seals nothing more;
+- the hand stops training and answering;
+- the custodians decide no move, release nothing, re-deal nothing and
+  destroy nothing, and record a trigger they see as not acted on, with the
+  stop's serial.
+
+The model is left in a state that is sealed and that a key release can
+bring back.
+
+### 4. Lifting it
+
+Under a list of a higher serial that stops nothing, the sentinel says it
+watches again and the hand starts training and answering from the last
+sealed state. The server and the turn are the same.
+
+### 5. The lease
+
+A sentinel goes on only while it holds, from as many custodians as give a
+key back, a word of its policy and its turn that it took no longer than
+`rule.lease_seconds` ago, by its own clock. With fewer it halts as under a
+stop: it seals the state, says it is stopped because the custodians are
+not heard, and the hand stops the model. When the words come again, naming
+it the primary of the turn the custodians are in, it goes on as after a
+lift.
+
+A policy is refused unless `lease_seconds` is shorter than the heartbeat
+timeout by a margin. A custodian decides a move only after the silence the
+policy names; by then a primary that was cut off has halted. The sentinel
+asks for words at least four times a lease.
+
+### 6. A turn that moved
+
+When as many custodians as give a key back name, in their words, a turn
+later than the sentinel's own, the server is no longer the primary. The
+same holds when another fleet server's statement shows such words given to
+it for a later turn, or for the same turn when its index is lower
+(ADR 0044, decision 5). The sentinel stops, the hand stops the model, and
+the server stands by as a fleet server: it takes copies and may be chosen
+again (ADR 0044, decision 6). One custodian's word does not do it, and
+neither does a statement that carries no such words.
+
+### 7. A stop in the middle of a move
+
+Under the stop a custodian releases no share and gives no word to a new
+sentinel. A destination that restored is not confirmed and does not go on;
+when its decision ends it destroys the key and what it restored. The
+decision is closed as not completed, the stop's serial in the record, and
+the turn is not spent. After the lift the trigger, if it still stands, is
+decided anew.
+
+### 8. What a person sees
+
+The console's emergency stop is the same list (ADR 0039). The page says
+what it stopped — releases, moves, the sentinel, the model — from the
+fleet servers' statements, each naming the stop its sentinel holds.
+
+## What it rests on
+
+- A person can interrupt the system through a stop that brings it to a
+  halt in a safe state: Regulation (EU) 2024/1689, Article 14(4)(e). The
+  safe state here is the last state sealed, with nothing lost.
+- A system that cannot go on fails in a known state: NIST SP 800-53
+  Rev. 5, SC-24. What brings it back is CP-10.
+- ADR 0010's rule for the list itself — signed, no rollback, fail closed
+  — unchanged.
+
+## What it assumes
+
+- A machine's clock runs at the rate of the others' to within the margin
+  between the lease and the timeout. No machine's time of day is trusted.
+- The hand and the sentinel are measured code on a proven chip.
+- The hand stops what it started. A process an operator starts beside it
+  is the operator's.
+
+## Consequences
+
+- A primary that cannot reach the custodians stops answering. The model
+  comes back where the custodians are heard: on the server the ring moves
+  to, or on the same one when the link returns.
+- `genome.after_restore` stays for a policy of schema v1–v4. Under a fleet
+  the hand takes its place.
+- ADR 0041's and ADR 0039's sentences on what the stop leaves running hold
+  for policies without a fleet; the operator's documents say which is
+  which.
+- The custodian's word and the heartbeat take a new schema; a sentinel of
+  an earlier release refuses them, as it refuses a v5 policy.
+
+## Alternatives considered
+
+- **The sentinel reads a stop file the operator copies to every server.**
+  Rejected: a cut link keeps the file from the one server that most needs
+  it, and nothing then halts the model.
+- **The stop keeps to keys and gate jobs, as today.** Rejected by the plan:
+  the stop stops everything.
+- **A lease from one custodian.** Rejected: one custodian could keep a
+  primary at work that the others have moved from.
+- **Kill the model at once, seal nothing.** Rejected: what trained since
+  the last generation would be lost; the halt is a sealed state.
+
+## Implementation
+
+After ADR 0044's steps for the policy, the turns and the choice: the hand
+in `acp-bootstrap`; the word's two fields; the sentinel's stop, lift,
+lease and turn; the custodians' record of a trigger under a stop; the
+kit's modes `stop`, `cut` and `lift`. The status becomes Accepted with the
+record on hardware.

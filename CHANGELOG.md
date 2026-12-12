@@ -11,6 +11,17 @@ given release can still open.
 
 ## [Unreleased]
 
+### Added
+
+- **A fleet and a rule; the stop halts the ring: two decisions, proposed**
+  (ADR 0044, ADR 0045; stage 4 of the plan). A policy of schema v5 names a
+  fleet of the operator's servers and a rule for choosing among them; the
+  custodians choose, each from what it verified itself, and the genome
+  moves turn after turn with no new signature, one server going on a turn.
+  The operator's stop reaches the sentinel and the model, and a primary
+  that cannot hear the custodians halts itself. The text only: no code
+  reads a fleet yet.
+
 ### Changed
 
 - **The tests of the keeper's count seal generation 0 on the custodians'

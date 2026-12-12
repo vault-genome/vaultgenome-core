@@ -1,0 +1,282 @@
+# ADR 0044 — A fleet and a rule: the operator signs a list of servers and how to choose among them, the custodians choose, and the genome moves turn after turn with no new signature
+
+- **Status:** Proposed (2026-12-12)
+- **Date:** 2026-12-12
+- **Deciders:** Serhii Nikolaichuk, Rodion Sorokin
+- **Extends:** ADR 0012 (the sentinel and the failover policy), ADR 0017 (the chip's word over every record), ADR 0039 (the console), ADR 0041 (a standby goes on by itself), ADR 0042 (the authority is a set of custodians), ADR 0043 (the sentinel's arming)
+- **Supersedes, for a policy that names a fleet:** ADR 0012's rule "one policy serial performs at most one failover" and its property "no autonomous hop"; ADR 0041's "a trigger on the standby after the failover is declined"; ADR 0042's rule that a custodian destroys old shares on the word of the one standby
+- **Amends:** the failover policy (`vault-genome/failover-policy/v5`: `fleet`); the sentinel's records, the heartbeat, the custodian's word, the restore receipt and the payloads of `FAILOVER_DECIDED`, `FAILOVER_NOT_COMPLETED` and `CHAIN_CONTINUED` (a `turn`); two new documents, the fleet server's statement (`vault-genome/fleet-statement/v1`) and the custodian's board (`vault-genome/fleet-board/v1`)
+
+## Context
+
+A failover policy names one standby, and one policy serial performs one
+failover (ADR 0012). ADR 0041 made the standby go on by itself after the
+move, and ADR 0042 took the key off any one machine: two of three
+custodians give it back, and a lost custodian is replaced by the rest.
+What a person still does between two losses is sign the next policy. Until
+that signature the model has nowhere further to go, and a second loss stops
+it.
+
+ADR 0012 refused "the executor fails over on any trigger, as often as
+needed": a standing capability to move keys is what an attacker would aim
+for. It gave two properties in its place. The model and the primary cannot
+choose the destination. Every move takes a signature made in advance.
+
+This decision keeps the first property whole and restates the second.
+Every place a genome can ever go is signed in advance, with what proves
+it. Which of those places is taken is decided by the custodians, each from
+what it verified itself. Each move has a number and is performed once.
+
+The pieces exist. The reserve of ADR 0042 is a signed list the protocol
+goes through with no person. A custodian decides by itself on the silence
+it sees. A destination says, under its chip, what it holds whole and what
+it is assembling. A decision has a life.
+
+## Decision
+
+### 1. The policy names a fleet
+
+A policy of schema v5 carries `fleet` where earlier schemas carry
+`standby`:
+
+- `servers`: three or more, at most 255. Each has an `index` (its place
+  in the operator's order, from 1), a `label`, a `place`, a `kind`, an
+  `endpoint`, `measurements`, a `pin` and a `sentinel`.
+  - The `pin` is what the family lets one pin beside the measurement: the
+    chip's identifier where the report names the chip, the provider's
+    identifier where it names none, and the firmware floor.
+  - The `sentinel` is the key, with its suite, measurements and arming,
+    of that server's own sentinel: made and sealed on that server before
+    the policy is signed, as a standby's is today.
+- `primary`: the index of the server the ring starts on.
+- `rule`: how to choose (decision 4) and the lease (ADR 0045).
+
+A v5 policy carries `custody`: the ring runs under custodians and under
+nothing else. Endpoints and keys are distinct across the fleet, the
+custodians and the reserve, and the fleet stands in two places or more.
+A policy of schema v1–v4 is what it was, to the byte, and one serial of it
+still performs one failover.
+
+### 2. A turn
+
+The ring's state is a turn, counted from 0, and the server that is the
+primary in it. In turn 0 it is `fleet.primary`. A move makes the next
+turn, with the destination as its primary. The sentinel key in force in a
+turn is its primary's.
+
+Every record carries the turn it belongs to: the sentinel's seal records
+and heartbeat, the custodian's word, a decision, a released share, the
+restore receipt, the continuation.
+
+**One turn performs at most one move.** A move is done when its restore
+is confirmed and the destination's sentinel has sealed under the words of
+as many custodians as give a key back. From then the turn is spent. A
+decision that ran out its life with no restore confirmed is closed as not
+completed, and the turn is still to be moved. A record of a lower serial,
+or of a lower turn under the same serial, than one a machine has acted
+under is refused.
+
+### 3. What a fleet server says of itself
+
+Asked with a fresh number, a fleet server answers with a statement, signed
+under its sentinel key and under its chip's report, bound to the asker and
+the number. It says:
+
+- the policy and the turn it knows, and the serial of the stop list its
+  sentinel holds;
+- the newest generation it holds whole: its number, its bundle's digest,
+  when it was sealed;
+- what the machine has: processors and their model, memory in all and
+  free, room where bundles are kept, accelerators;
+- what it is assembling, if a decision is open on it: the turn, the key,
+  and the custodians whose shares it holds; and whether it has given a
+  share up;
+- what it is: the primary, standing by, or halted; and, when it has gone
+  on, the custodians' words it went on with.
+
+### 4. The board
+
+Each custodian keeps a board: for every fleet server the last statement it
+verified, when, and how long the answer took.
+
+**Filters.** A server that fails one has the score 0, and the board names
+the filter:
+
+1. its statement verifies under the fleet entry — kind, measurement, pin,
+   firmware floor — to the custodian's own number, and is no older than
+   `fresh_seconds`;
+2. the newest generation it holds whole was sealed no more than
+   `lag_seconds` before the newest in the custodian's own copy of the
+   outbox;
+3. it has what `rule.resources` asks;
+4. its `place` is not the primary's;
+5. the stop list does not revoke it;
+6. it is not the primary of the turn, and its sentinel has not reported a
+   compromise under this serial.
+
+**The score** of a server that passes is 1 to 100, in whole numbers:
+freshness of its copy, the time its answer took, what it has above what
+is asked, and whether its processor is the one the newest generation was
+sealed on, each to the weight the rule gives it. The weights add to 100.
+
+**The order.** A custodian signs its board and gives it to the other
+custodians when asked. It ranks the fleet by the median of the scores in
+the boards it holds that are no older than `fresh_seconds`, its own among
+them; with two boards, by the lower score. Ties go to the lower index. One
+custodian that lies moves no median past what the others saw. The filters
+a custodian applies are its own, and no board speaks for them.
+
+### 5. Choosing at a trigger: one server goes on a turn
+
+A trigger is what it is today — a compromise report, a heartbeat that
+stopped, a stop past its grace — under the sentinel key of the turn's
+primary. On it a custodian, by itself:
+
+1. takes its order and asks each server, down the order, for a statement
+   now;
+2. chooses: among the servers that pass its own filters now, the one that
+   already holds another custodian's share of this turn, the lowest index
+   if there are two; if none does, the first in its order;
+3. writes `FAILOVER_DECIDED` — the turn, the server, its order with every
+   board's score, the facts each filter stood on — before anything is
+   released;
+4. releases its share to that server, as ADR 0042 has it.
+
+**A share released twice.** A custodian that released to one server and
+finds another, lower in index, assembling the same turn with another
+custodian's share, moves. It asks the first server to give the share up.
+That server gives up only a share it holds alone and has assembled nothing
+with; it destroys it and says so in its statement. On that statement, and
+on nothing else, the custodian releases to the other server and records
+it. Without it the custodian releases nothing more for the turn until its
+decision's life has run out, by which time the server has destroyed what
+it held (ADR 0042).
+
+**Going on.** A destination goes on — its sentinel seals, the model trains
+and answers — only on the words of as many custodians as give a key back,
+each naming the generation restored there and the new turn (ADR 0042,
+decision 11). A custodian gives such a word to one server a turn: the one
+whose restore it confirmed under its open decision. Two servers cannot both
+have the words of a majority. So one server goes on a turn, whatever
+reached the others; a server that restored and was not confirmed destroys
+the key and what it restored when its decision ends.
+
+**With a custodian that does not keep to this.** Of three custodians one
+may be the attacker's (ADR 0042). It can give its share and its word to
+two servers, and if the other two chose differently, each of those servers
+holds the words of two custodians. So a server's statement carries the
+words it went on with, and fleet servers take each other's statements as
+often as they take copies. A fleet server that takes the statement of
+another that went on, by the words of as many custodians as give a key
+back, in a later turn — or in the same turn at a lower index — halts: its
+sentinel stops, the model stops, and what it assembled is destroyed
+(ADR 0045, decision 6). Two servers are then at work in one turn only
+while they cannot hear each other and one custodian is the attacker's; and
+the two sets of words name that custodian twice, which is the record of
+its fault.
+
+### 6. After the move
+
+The destination's sentinel continues the chain from the generation
+restored and deals what it seals to the custodians. Each custodian records
+the continuation, takes up the next turn and watches the new primary's
+heartbeat; a trigger there is a trigger of that turn. A custodian that
+released nothing follows the others (ADR 0042) and takes up the turn too.
+
+The server that was the primary is lost or has halted (ADR 0045). When it
+answers again it is a fleet server standing by, and may be chosen in a
+later turn once it passes the filters.
+
+### 7. The product carries the copies
+
+Every fleet server serves the outbox files it holds — records, bundles,
+the custodians' shares — to the fleet servers and custodians of its
+policy. Every fleet server takes what it lacks from the primary of the
+turn, and from any fleet server when the primary does not answer.
+Custodians take records and shares, and no bundle.
+
+A file is kept only when the sentinel's record that names it verifies
+under the key of the primary of the turn it was sealed in, and its digest
+is the record's. Copying adds files and removes none.
+
+### 8. Destroying old shares
+
+A custodian destroys its shares of a generation only when a newer one is
+held whole, by statements it verified itself, on two fleet servers or
+more, in two places or more, the primary not counted. What it retains
+regardless is unchanged.
+
+### 9. The console
+
+The console shows the fleet from the custodians' boards: each server's
+score and the filter it failed, the primary, the first in the order and
+why, the last move and its reasons, the custodians heard. A fleet policy
+is signed on the person's computer, as the stop list is (ADR 0039).
+
+## What it rests on
+
+- Redundant capacity, a switch to it that keeps the function, and
+  restoration on systems segregated from the source: Regulation (EU)
+  2022/2554 (DORA), Articles 11(2)(a) and (c), 11(6), 12(3) and 12(4), as
+  `docs/compliance/banking.md` maps them.
+- A chip's answer to a fresh number: RFC 9334, section 10.2. The
+  custodian is the Verifier and the Relying Party of what it decides on.
+- A key in shares, under dual control, in independent places: NIST
+  SP 800-57 Part 1; SP 800-152, sections 6.7.4 and 6.7.5.
+- No standard gives a rule for choosing among attested destinations. The
+  rule here is held by the formal models of part `ring` and by the record
+  on hardware.
+
+## What it assumes
+
+- Of three custodians one may be lost or compromised at a time (ADR 0042).
+  With none compromised one server goes on a turn; with one compromised,
+  one server is at work a turn once the fleet servers hear each other
+  (decision 5).
+- A fleet server proven by its chip runs the code its measurement names.
+- A `place` is the operator's signed word. Where the chip's evidence names
+  a region, the pin holds the server to it.
+- Every server that passes a custodian's filters is the operator's own:
+  which of them is taken changes how fresh and how fast the model comes
+  back, and not who holds it.
+
+Two custodians lost at once, links cut between clouds, a fleet changed
+while the ring runs and larger models are stage 5 of the plan.
+
+## Consequences
+
+- ADR 0012's bound — "the number of hops a genome can make is bounded by
+  the number of policies the operator signs" — becomes, under v5: a genome
+  moves among the servers its operator signed, by the rule the operator
+  signed, while the policy is in force and no stop stands.
+- The places in the code that read the one `standby` read the destination
+  of the turn. `CheckNotSpent`, `Progress` and the rollback guard go by
+  serial and turn.
+- `KNOWN_ISSUES.md` 21 and 22, `docs/operator/07_failover.md` section 6
+  and `docs/operator/06_cross_cloud_restore.md` change with the record.
+- Every server of a fleet is provisioned before the operator signs: its
+  sentinel key sealed on it, its statement verifying.
+
+## Alternatives considered
+
+- **The primary's sentinel names the next server.** Rejected: the primary
+  is what is attacked, and ADR 0012 holds that it cannot choose.
+- **The operator's order alone, as the reserve is gone through.**
+  Rejected: a server high in the order with a stale copy, or under the
+  floor, would be tried first; and the plan asks for verified facts.
+- **The custodians agree on one destination in a round of their own
+  before any releases.** Rejected: more messages at the moment of a loss.
+  What must be one — the server that goes on — is one without it.
+- **A fleet under one authority.** Rejected: one machine that can be
+  destroyed.
+- **Each custodian by its own board alone.** Rejected: shares would part
+  more often, and one board is one view; the median stands against one
+  that lies.
+
+## Implementation
+
+In the order of the stage's page: the models of part `ring` before code;
+the policy; turns; the statement; the board; the choice; the copies; then
+ADR 0045's hand, stop and lease; the destroying rule; the kit
+`scripts/hardware-test/fleet-ring/`; the console's screen. The status
+becomes Accepted with the record on hardware.
