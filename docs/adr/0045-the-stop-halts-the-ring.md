@@ -5,7 +5,7 @@
 - **Deciders:** Serhii Nikolaichuk, Rodion Sorokin
 - **Extends:** ADR 0010 (the operator's stop), ADR 0012 (the sentinel), ADR 0039 (the console's emergency stop), ADR 0041 (a standby goes on by itself), ADR 0042 (custodians), ADR 0044 (a fleet and a rule)
 - **Supersedes, for a policy that names a fleet:** ADR 0041's "the stop list … does not stop a training process, a sentinel or `answer` that already run" and ADR 0039's "the stop does not switch off the bank's model"
-- **Amends:** the custodian's word (the stop list in force and the turn); the heartbeat (why a sentinel stopped); `acp-bootstrap`'s configuration (`genome.ring`); the failover policy v5 (`rule.lease_seconds`)
+- **Amends:** the custodian's word (the stop list in force, the turn and the heartbeat it answers); the heartbeat (a number of its own; why a sentinel stopped); `acp-bootstrap`'s configuration (`genome.ring`); the failover policy v5 (`rule.lease_seconds`)
 
 ## Context
 
@@ -43,12 +43,13 @@ command lines are the operator's, as they are today.
 
 `sagvd` still holds no model and takes no prompt.
 
-### 2. The word carries the stop and the turn
+### 2. The word carries the stop, the turn and the heartbeat it answers
 
 A custodian's word to a sentinel carries, beside what it carries today:
 the stop list in force as the custodian holds it — the operator's signed
-document, whole — and the turn the custodian is in, with the index of
-that turn's primary.
+document, whole — the turn the custodian is in, with the index of that
+turn's primary, and the number of the newest heartbeat it holds of that
+sentinel (decision 5).
 
 ### 3. The stop
 
@@ -79,18 +80,29 @@ sealed state. The server and the turn are the same.
 
 ### 5. The lease
 
+Every heartbeat of a sentinel carries a number drawn at random, which the
+sentinel has not used. A custodian's word names the number of the newest
+heartbeat it holds of the sentinel it is addressed to, and a custodian
+answers the heartbeats of the primary of the turn it is in and of no
+other server.
+
 A sentinel goes on only while it holds, from as many custodians as give a
-key back, a word of its policy and its turn that it took no longer than
-`rule.lease_seconds` ago, by its own clock. With fewer it halts as under a
-stop: it seals the state, says it is stopped because the custodians are
-not heard, and the hand stops the model. When the words come again, naming
-it the primary of the turn the custodians are in, it goes on as after a
-lift.
+key back, a word of its policy and its turn that names a heartbeat it
+wrote no longer than `rule.lease_seconds` ago, by its own clock. A word
+counts from the heartbeat it names and not from when it arrived: one that
+was kept back on the way, or given for an earlier heartbeat, extends
+nothing. With fewer it halts as under a stop: it seals the state, says it
+is stopped because the custodians are not heard, and the hand stops the
+model. When the words come again, naming it the primary of the turn the
+custodians are in, it goes on as after a lift.
 
 A policy is refused unless `lease_seconds` is shorter than the heartbeat
-timeout by a margin. A custodian decides a move only after the silence the
-policy names; by then a primary that was cut off has halted. The sentinel
-asks for words at least four times a lease.
+timeout by a margin. A custodian that takes no heartbeat of the primary
+has none to answer, so the silence the custodian counts and the lease the
+primary counts start at the same heartbeat: a custodian decides a move
+only after the silence the policy names, and by then the primary holds no
+word of that custodian that still counts. The sentinel writes a heartbeat
+at least four times a lease.
 
 ### 6. A turn that moved
 
@@ -102,6 +114,13 @@ it for a later turn, or for the same turn when its index is lower
 the server stands by as a fleet server: it takes copies and may be chosen
 again (ADR 0044, decision 6). One custodian's word does not do it, and
 neither does a statement that carries no such words.
+
+With one custodian the attacker's, a primary that one other custodian
+still hears holds its lease after the move, on that custodian's word and
+the attacker's, until the custodian or the server takes the statement of
+the server the ring moved to. That is the bound ADR 0044 states for two
+servers in one turn, and the fleet servers take each other's statements
+as often as they take copies.
 
 ### 7. A stop in the middle of a move
 
@@ -127,6 +146,9 @@ fleet servers' statements, each naming the stop its sentinel holds.
   Rev. 5, SC-24. What brings it back is CP-10.
 - ADR 0010's rule for the list itself — signed, no rollback, fail closed
   — unchanged.
+- What is fresh is what answers a number of one's own, counted by one's
+  own clock from the moment the number was given: RFC 9334, section 10.2.
+  The lease counts a word from the heartbeat it names.
 
 ## What it assumes
 
@@ -158,13 +180,17 @@ fleet servers' statements, each naming the stop its sentinel holds.
   the stop stops everything.
 - **A lease from one custodian.** Rejected: one custodian could keep a
   primary at work that the others have moved from.
+- **A word counted from when it arrived.** Rejected: a word kept back on
+  the way, or one given before the custodians moved, would keep at work a
+  primary they have moved from.
 - **Kill the model at once, seal nothing.** Rejected: what trained since
   the last generation would be lost; the halt is a sealed state.
 
 ## Implementation
 
 After ADR 0044's steps for the policy, the turns and the choice: the hand
-in `acp-bootstrap`; the word's two fields; the sentinel's stop, lift,
+in `acp-bootstrap`; the heartbeat's number and the word's three fields;
+the sentinel's stop, lift,
 lease and turn; the custodians' record of a trigger under a stop; the
 kit's modes `stop`, `cut` and `lift`. The status becomes Accepted with the
 record on hardware.

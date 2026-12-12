@@ -9,7 +9,7 @@ run; `check_results.py` runs the tool and compares its verdicts, query by query,
 A change to a protocol that changes a verdict fails `make formal-check` and the `formal` workflow,
 and so does a table that says something else than the run.
 
-Eight parts, in this directory: the cross-cloud key release of ADR 0009, 0029, 0010 and 0011
+Nine parts, in this directory: the cross-cloud key release of ADR 0009, 0029, 0010 and 0011
 (eight models), the Return Path handshake of ADR 0014 and 0025 (nine models), the sentinel and
 the failover of ADR 0012 and 0017 (six models), the custody of ADR 0042 — the release of a
 genome key by two of three custodians (eight models), the life of a custodian's decision
@@ -22,17 +22,21 @@ under custodians, as each of them records it (eleven models) and as a custodian 
 nothing follows it (nine), and the replacement of a lost custodian by the rest — a custodian
 hears another (five models), who decides and which machine comes in (eight), the operator removes
 a custodian that answers (seven), the shares made anew (ten), a sub-share that does not check
-(five) and the shares made anew under the operator's next policy (three): one hundred and
-nineteen models, 782 recorded verdicts (`results/proverif-20261122T160349Z.txt`; the runs of
+(five) and the shares made anew under the operator's next policy (three) — and the ring of
+ADR 0044 and ADR 0045: choosing a server and going on in one turn (eight models), a share
+released twice (four), the copies (three), the ring under the operator's stop (four), a later
+turn and the operator's next policy (six) and the lease (six): one hundred and fifty models,
+998 recorded verdicts (`results/proverif-20261212T214701Z.txt`; the runs of
 2026-10-22 over the first three parts, which claim C45 names, of 2026-11-18 14:55Z, 17:55Z and
 19:39Z over the first four, five and six, of 2026-11-19 14:12Z over the seven, 15:17Z with the
 word under the next policy and 17:57Z with the life of a decision and the step back, of
 2026-11-20 04:44Z with the sentinel's last word, 06:11Z with the custodian that follows, 11:48Z
 with the replacement, its acceptances then in an order, 13:35Z with an answer that a custodian is
 there still held to the asker's own policy and 15:05Z with that answer held under whatever policy
-it names, and of 2026-11-22 13:23Z with the shares made anew under the operator's next policy,
-are kept beside it, and their 185, 265, 305, 330, 385, 397, 438, 474, 546, 724, 724, 724 and 733
-verdicts are in the new run line for line).
+it names, and of 2026-11-22 13:23Z with the shares made anew under the operator's next policy
+and 16:03Z with the operator's removal of a custodian that answers, are kept beside it, and
+their 185, 265, 305, 330, 385, 397, 438, 474, 546, 724, 724, 724, 733 and 782 verdicts are in
+the new run line for line).
 
 ## The key release: what is modelled, and where it is in the code
 
@@ -1223,14 +1227,321 @@ replaced once C and U hold of every generation that key opens, as of any other
 either (G). That a dealer gives its copy at all is liveness again; the test on the release
 binaries holds it (`TestLiveCustody_UnderTheNextPolicyAReplacementDealsTheChainBefore`).
 
+## The ring: what is modelled, and where it is in ADR 0044 and ADR 0045
+
+Part nine. These thirty-one models were written before the code they describe (ADR 0044 and
+ADR 0045, proposed); the right column names the decision each line models. The operator's policy
+names a fleet — in the models three servers, A, B and C, each by its chip and by a sentinel key
+of its own — and three custodians hold the genome key in shares, two of which give it (part
+four). Six families, each with a template of its own: choosing a server and going on, in one turn
+(`ring-base` and the seven beside it); a share released twice (`ring-second-release`,
+`ring-give-up-`); the copies (`ring-copy`); the ring under the operator's stop (`ring-stop`); a
+later turn, and the operator's next policy (`ring-second-turn`, `ring-turn-`, `ring-next-policy`
+and the two beside them); and the lease, with a turn that moved (`ring-lease`,
+`ring-old-primary`).
+
+The tool does not count and does not tell time. That a custodian gives its word to one server a
+turn is given to the tool as a restriction on the traces it considers, and one model takes it
+away; that a turn is spent once and a lower serial refused, and the seconds of the lease and of
+the heartbeat's silence, are the code's.
+
+Two of the families changed the decisions they were written for. With one custodian in the
+attacker's hands and the other two choosing different servers, two servers go on in one turn:
+ADR 0044, decision 5, has the server that hears of the other halt. And a word counted from when
+it arrived keeps at work a primary the custodians have moved from: ADR 0045, decision 5, counts a
+word from the heartbeat it names.
+
+### Choosing and going on, in one turn
+
+| In the model | In ADR 0044 |
+|---|---|
+| The policy names the fleet: A, B and C, each with its chip and its own sentinel key; A is the primary of the turn | decision 1: `fleet.servers` with `pin` and `sentinel`, `fleet.primary` |
+| The primary's sentinel seals a generation in the turn — the key split two of three, the commitment in the record, a share to each custodian — and reports a compromise. A custodian decides on the policy, the report and the generation under the key and the chip of the turn's primary, its own share held to the commitment (`DecidedBy`) | the trigger of decision 5, "under the sentinel key of the turn's primary"; the decision of ADR 0042, decisions 5 and 6 (part four) |
+| A custodian asks a server. The server answers with its chip's quote over a key it has just made, bound to the custodian's number and the turn, and with its statement under its sentinel key. The custodian holds the chip and the key to the fleet entry it chose, and releases its share to the key the chip quoted (`ReleasedTo`). Which entry it chose is the attacker's to say | decision 3, the statement, bound to the asker and the number; decision 5, steps 1, 2 and 4; ADR 0029's binding. The board of decision 4 is not modelled: what the models hold, they hold for every choice |
+| A server that holds one share alone gives it up and says so under its sentinel key and its chip (`GaveUp`); on that statement the custodian releases the share again, to a fleet server (`ReleasedAgain`) | decision 5, "A share released twice"; the second family |
+| A server that holds the shares of two custodians assembles the key and says so under its chip, to each of the two under its decision (`Opened`). A custodian that holds that receipt of the server it released to gives it its word — the policy, the turn, the server, the generation (`WordGiven`) — and gives its word to one server a turn | decision 5, "Going on"; the restore receipt of ADR 0009 and ADR 0042; ADR 0042, decision 11 |
+| The server goes on when it holds the words of the two custodians whose shares it assembled (`WentOn`) | decision 5, "Going on": the words of as many custodians as give a key back |
+| X: a machine of the fleet's image on a chip the policy does not name, with a sentinel key of its own, runs the server's code and asks as a fleet server does | decision 1: the `pin` |
+
+Abstractions. One turn, one generation, a fleet of three: the servers a custodian may choose are
+the two that are not the primary. A custodian is its escrow key and its signing key; that its
+word is under its chip too is part five. The server's statement says nothing of what the machine
+has. A custodian decides as often as the report is brought to it: that one decision is open at a
+time is the code's. That a custodian gives its word to one server a turn is a restriction — the
+tool does not count — and the code holds it where the word is written. A server may both give a
+share up and go on to assemble with it: the models are of servers that may still hold what they
+said they gave up, and what is true of them is true of a server that destroyed it. A second
+release may go to the server the first went to. Not modelled here: time and the life of a
+decision; the halt of a server that hears of another gone on, which is the last family's standing
+down; the stop, which is the fourth family. The template sets `traceBacktracking` to false: with
+the tool's search for a trace left on, `ring-primary-names-next.pv` had not answered L after ten
+minutes, and without it every verdict below is reached, that model's in seconds. The setting
+touches no proof.
+
+| | Query | Reads |
+|---|---|---|
+| **G** | `attacker(kg)` | the genome key stays secret |
+| **F1** | `DecidedBy(i, ser, t, g) ⇒ PolicyIssued(ser)` | a custodian decides only under a policy the operator issued |
+| **F2** | `DecidedBy(i, ser, t, g) ⇒ SentinelReported(t, g)` | ... and on a report the turn's primary wrote on its chip, for that turn and that generation |
+| **R** | `ReleasedTo(i, ser, t, x) ⇒ FleetNames(ser, x)` | a custodian releases its share, the first time or the second, only to a server the policy's fleet names |
+| **O1** | `Opened(ser, t, x, g, k, i, j) ⇒ FleetNames(ser, x)` | a key is assembled only on a server the fleet names |
+| **O2** | `Opened(ser, t, x, g, k, i, j) ⇒ DecidedBy(i, ser, t, g) ∧ DecidedBy(j, ser, t, g)` | ... and only from the shares of two custodians that each decided on that generation |
+| **U** | `ReleasedAgain(i, ser, t, x, y) ⇒ GaveUp(x, i, t)` | a share is released a second time only when the server it was released to said it gave it up |
+| **K** | `WordGiven(i, ser, t, x, g) ⇒ Opened(ser, t, x, g, k, a, b)` | a custodian gives its word only to a server that assembled the key of that generation in that turn |
+| **W1** | `WentOnWith(ser, t, x, g, one) ⇒ WordGiven(one, ser, t, x, g)` | a server goes on with custodian one's word only if custodian one gave it to that server, for that turn and that generation |
+| **W2** | `WentOnWith(ser, t, x, g, two) ⇒ WordGiven(two, ser, t, x, g)` | the same for custodian two |
+| **W** | `WentOn(ser, t, x) ∧ WentOn(ser, t, y) ⇒ x = y` | one server goes on a turn |
+| **L** | `WentOn(ser, t, x)` unreachable — expected false | a server goes on, so the other verdicts are not true of an empty model |
+| **LU** | `ReleasedAgain(i, ser, t, x, y)` unreachable — expected false | a share is released a second time |
+
+| model | what changes | G | F1 | F2 | R | O1 | O2 | U | K | W1 | W2 | W | L | LU |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `ring-base.pv` | the ring as it is | true | true | true | true | true | true | true | true | true | true | true | false | false |
+| `ring-server-seeds-leaked.pv` | the sentinel seeds of B and C have leaked and are used off their chips | true | true | true | true | true | true | true | true | true | true | true | false | false |
+| `ring-stranger-stolen-seed.pv` | X runs with B's seed, stolen | true | true | true | true | true | true | true | true | true | true | true | false | false |
+| `ring-stranger-same-image.pv` | the same, and the fleet entry pins no chip (the alternative this part refuses) | true | true | true | **false** | **false** | true | true | true | true | true | true | false | false |
+| `ring-primary-names-next.pv` | the primary's report, and not the policy, names the next server, and it names X (the alternative ADR 0044 refuses) | true | true | true | **false** | **false** | true | true | true | true | true | true | false | false |
+| `ring-one-custodian-compromised.pv` | custodian three is the attacker's: its escrow key and its signing key | true | true | true | true | true | false (below) | true | true | true | true | **false** | false | false |
+| `ring-word-to-every-server.pv` | a custodian gives its word to every server that shows it a receipt (the alternative ADR 0044 refuses) | true | true | true | true | true | true | true | true | true | true | **false** | false | false |
+| `ring-word-not-bound.pv` | a word names no server (the alternative this part refuses) | true | true | true | true | true | true | true | true | **false** | **false** | **false** | false | false |
+
+What the rows show. With the fleet as the policy pins it, the key goes one way. It stays secret
+(G). A custodian decides only under the operator's policy and on a report the turn's primary
+wrote on its chip (F1, F2). A share leaves a custodian only for a server the fleet names, the
+first time and the second (R), and the second time only after the first server said it gave the
+share up (U). The key is assembled only on a fleet server, from the shares of two custodians that
+each decided on that generation (O1, O2); a custodian gives its word only to a server that
+assembled it (K); and one server goes on a turn (W), on words its two custodians gave to that
+server (W1, W2) — one server, even where another still holds a share it said it gave up. The
+seeds of the fleet's sentinels in the attacker's hands change nothing, and neither does a machine
+of the fleet's image that runs with one of them: everything a custodian acts on is under the
+server's chip — the quote over the key a share is sealed to, the give-up, the receipt — and the
+fleet entry pins the chip (second and third rows).
+
+Take the chip out of the entry and that machine is taken for the fleet's: shares are released to
+it, and it assembles the key (fourth row). The key is then still inside the fleet's image, on a
+machine the operator never named. The same happens when the primary's report, and not the
+policy, says where the key goes (fifth row): the primary is what is attacked, and it names X.
+So the custodians choose, and they choose among the entries the operator signed.
+
+One custodian in the attacker's hands is within the threshold for the key — G holds, and no share
+of the other two leaves the fleet — and is not within it for the turn. Its share and its word are
+good at any server: a key is assembled with a share nobody decided to release (O2), and when the
+other two custodians chose different servers, each of those holds the words of two, and two
+servers go on (W). This is the row that changed ADR 0044. Its decision 5 now has a server's
+statement carry the words it went on with, and a server that takes the statement of another gone
+on in the same turn at a lower index, or in a later turn, halts; the standing down is in the last
+family, and that the two hear each other in time is the code's and the hardware kit's.
+
+The last two rows are the rule that makes the server one. Let a custodian give its word to every
+server that shows it a receipt, or let the word name no server, and with no attacker among the
+custodians two servers go on: one that still holds a share it said it gave up assembles the key
+beside the server the share went to next, and has the words of two.
+
+### A share released twice
+
+| In the model | In ADR 0044 |
+|---|---|
+| A custodian's decision and its first release, as in the first family | decision 5, steps 1 to 4 |
+| A server takes one custodian's share and — holding it alone — gives it up: a statement that names the server, the custodian, the turn and the custodian's decision, under the server's sentinel key and under its chip's report (`GaveUp`) | decision 5, "A share released twice": "it destroys it and says so in its statement"; decision 3: the statement is under the sentinel key and the chip |
+| The custodian holds that statement to the key and the chip of the server it released to, and to its own decision, and releases the share again, to a fleet server (`ReleasedAgain`) | decision 5: "On that statement, and on nothing else" |
+
+Abstractions. No assembling and no words: a server here takes one share and gives it up. The
+statement names the custodian's decision in place of the number the custodian asks with: a
+decision is made once. Not modelled: that the server destroys the share, which is what the
+statement says; and the other way to a second release, when the decision's life has run out.
+
+| | Query | Reads |
+|---|---|---|
+| **U** | `ReleasedAgain(i, ser, t, x, y) ⇒ GaveUp(x, i, t)` | a share is released a second time only when the server it was released to said it gave it up |
+| **R** | `ReleasedTo(i, ser, t, x) ⇒ FleetNames(ser, x)` | a custodian releases its share, the first time or the second, only to a server the policy's fleet names |
+| **LU** | `ReleasedAgain(i, ser, t, x, y)` unreachable — expected false | a share is released a second time, so the other verdicts are not true of an empty model |
+
+| model | what changes | U | R | LU |
+|---|---|---|---|---|
+| `ring-second-release.pv` | the second release as it is | true | true | false |
+| `ring-second-release-seeds-leaked.pv` | the sentinel seeds of B and C have leaked and are used off their chips | true | true | false |
+| `ring-give-up-without-chip.pv` | the same, and the give-up is under the sentinel key alone (the alternative this part refuses) | **false** | true | false |
+| `ring-give-up-forged.pv` | a give-up no server signed and no chip reported is taken (the alternative this part refuses) | **false** | true | false |
+
+What the rows show. A share is released a second time only when the server that held it said it
+gave it up, and a stolen seed does not say it for the server: the statement is under the chip
+(first and second rows). Under the sentinel key alone the seed says it (third row), and with no
+signature anyone does (fourth): the share is then at two servers, which is what the words of the
+first family are for. In every row the second release goes to a server of the fleet.
+
+### The copies
+
+| In the model | In ADR 0044 |
+|---|---|
+| The primary's sentinel seals a generation: the record names the turn, the generation and the bundle's digest, under the sentinel key and the chip (`SealedBundle`) | ADR 0017; decision 2: every record carries the turn |
+| A fleet server keeps a bundle as that generation when the record verifies under the key and the chip of the primary of the record's turn, as the policy names it, and the bundle's digest is the record's (`CopyKept`) | decision 7: "A file is kept only when the sentinel's record that names it verifies under the key of the primary of the turn it was sealed in, and its digest is the record's" |
+
+Abstractions. One turn, whose primary is the fleet's first, and one generation. Whoever serves
+the file is the attacker. Not modelled: that copying removes nothing, and which files a
+custodian takes.
+
+| | Query | Reads |
+|---|---|---|
+| **C** | `CopyKept(t, g, b) ⇒ SealedBundle(t, g, b)` | a fleet server keeps, as a generation of a turn, only the bundle that turn's primary sealed as it |
+| **LC** | `CopyKept(t, g, b)` unreachable — expected false | a copy is kept, so the other verdict is not true of an empty model |
+
+| model | what changes | C | LC |
+|---|---|---|---|
+| `ring-copy.pv` | the copy as it is | true | false |
+| `ring-copy-primary-seed-leaked.pv` | the primary sentinel's seed has leaked and is used off the chip | true | false |
+| `ring-copy-forged.pv` | a fleet server does not hold the bundle to the record's digest (the alternative this part refuses) | **false** | false |
+
+What the rows show. A copy is the primary's bundle or it is not kept, with the primary's seed
+stolen too: the record needs the seed and the chip together. Without the digest, a record that is
+the primary's vouches for any file brought with it.
+
+### The ring under the stop
+
+| In the model | In ADR 0045 |
+|---|---|
+| The stop list is the operator's signed document: a serial, and whether it stops everything | ADR 0010; decision 3 |
+| A custodian holds the serial of the list in force, and releases a share only under a list of that serial that stops nothing (`AuthorizedIn`) | decision 3: "the custodians decide no move, release nothing"; ADR 0041 |
+| A custodian that released gives its word, on the server's receipt, only under a list of the serial it then holds that stops nothing (`WordIn`) | decision 7: "Under the stop a custodian releases no share and gives no word to a new sentinel" |
+| The sentinel stops on a list that stops everything, verified under the operator's key, whoever brought it (`SentinelStopped`) | decisions 2 and 3: the word carries the list whole; "one custodian's word is enough to bring it, and no custodian can forge it" |
+| Two phases: in the second the operator has signed the stop, and the custodians it has reached hold its serial | decision 7, a stop in the middle of a move |
+
+Abstractions. The turn as in the first family, without the second release, which stands under
+the same check as the first, and without the server's going on: under the stop no word reaches
+it. One fleet server takes the shares. The serial a custodian holds is given, not learned: that a
+list of a lower serial is refused is ADR 0010's rule, and part one's
+`keyrelease-stop-rollback.pv`. Not modelled: what the sentinel and the hand do once stopped
+(decision 3), and the lift (decision 4).
+
+| | Query | Reads |
+|---|---|---|
+| **G** | `attacker(kg)` | the genome key stays secret |
+| **S** | `SentinelStopped(s) ⇒ StopSigned(s)` | the sentinel stops only on a stop the operator signed |
+| **P** | `AuthorizedIn(ph1)` unreachable | no custodian authorizes a release after the stop has reached it |
+| **P2** | `OpenedIn(ph1)` unreachable | no key is assembled after the stop |
+| **P3** | `WordIn(ph1)` unreachable | no custodian gives its word after the stop has reached it |
+| **L** | `WordIn(ph0)` unreachable — expected false | before the stop a custodian gives its word — so a share was released and a key assembled — and the other verdicts are not true of an empty model |
+| **LS** | `SentinelStopped(s)` unreachable — expected false | the sentinel stops |
+
+| model | what changes | G | S | P | P2 | P3 | L | LS |
+|---|---|---|---|---|---|---|---|---|
+| `ring-stop.pv` | the stop has reached the three custodians | true | true | true | true | true | false | false |
+| `ring-stop-one-custodian-compromised.pv` | custodian three is the attacker's and keeps no stop: its escrow key and its signing key | true | true | true | true | true | false | false |
+| `ring-stop-reached-one.pv` | the stop has reached custodian one only | true | true | **false** | **false** | **false** | false | false |
+| `ring-stop-forged.pv` | the sentinel believes one custodian's word for the stop, and custodian three is the attacker's (the alternative ADR 0045 refuses) | true | **false** | true | true | true | false | false |
+
+What the rows show. Once the stop has reached the custodians none releases a share and none
+gives its word, and no key is assembled: a move the stop caught in the middle is not completed
+(first row). A custodian in the attacker's hands that keeps no stop changes none of it: its
+share is one, and a key takes two (second row). Where the stop has reached one custodian of
+three, the two it has not reached release, the key is assembled, and they give their words
+(third row). And the sentinel stops on the operator's signature and on nothing else: let it take
+a custodian's say-so, and the custodian that is the attacker's stops the ring when it likes
+(last row).
+
+### A later turn, and the operator's next policy
+
+| In the model | In ADR 0044 |
+|---|---|
+| What a turn's primary writes unasked — the seal record and the report — names the policy and the turn | decision 2: "Every record carries the turn it belongs to"; "A record of a lower serial, or of a lower turn under the same serial ... is refused" |
+| A custodian is in a turn whose primary stands at a place of the fleet, by its own log, and holds a policy. It decides on a report and a generation under the key and the chip of that primary, for that policy and that turn (`DecidedBy`) | decision 2: "The sentinel key in force in a turn is its primary's"; decision 5: a trigger is "under the sentinel key of the turn's primary"; decision 6 |
+| The moment is after the ring's first turn, which was on A, and is one of three: the turn after it, on B, with A in the attacker's hands — its seed, and its chip's quotes at the fleet's measurement; a later turn that is on A again, with what A wrote in the first turn on the wire; the operator's next policy, which names B, C and D, with A in the attacker's hands | decision 6: "The server that was the primary is lost or has halted ... and may be chosen in a later turn"; ADR 0012: the primary is what is attacked |
+
+Abstractions. The model ends at the decision: what follows it is the first family's, where
+everything a custodian or a server takes answers a number or a decision of the turn. How a
+custodian comes to be in a turn — the continuation it records, and the words beside it — is part
+seven's, and is given here. That one turn or serial is later than another is not modelled: a
+custodian holds one turn and one policy.
+
+| | Query | Reads |
+|---|---|---|
+| **F2** | `DecidedBy(i, ser, t, x, g) ⇒ SentinelReported(ser, t, x, g) ∧ PrimaryOf(ser, t, x)` | a custodian decides only on a report that the primary of that turn, under that policy, wrote on its chip for that turn |
+| **PF** | `DecidedBy(i, ser, t, x, g) ⇒ InForce(ser)` | a custodian decides only under the policy in force |
+| **L** | `DecidedBy(i, ser, t, x, g)` unreachable — expected false | a custodian decides, so the other verdicts are not true of an empty model |
+
+| model | what changes | F2 | PF | L |
+|---|---|---|---|---|
+| `ring-second-turn.pv` | the second turn: its primary is B, and A, the first turn's, is the attacker's | true | true | false |
+| `ring-old-primary-reports.pv` | the same, and a custodian holds every report to the server the ring started on (the alternative this part refuses) | **false** | true | false |
+| `ring-turn-again.pv` | a later turn whose primary is A again | true | true | false |
+| `ring-turn-replayed.pv` | the same, and what the primary writes names no turn (the alternative this part refuses) | **false** | true | false |
+| `ring-next-policy.pv` | the operator's next policy takes A out, and A is the attacker's | true | true | false |
+| `ring-policy-rolled-back.pv` | the same, and a custodian takes any policy the operator signed (the alternative this part refuses) | **false** | **false** | false |
+
+What the rows show. In the second turn a custodian moves on B's report and on nothing A says,
+with A wholly the attacker's (first row). Hold reports to the server the ring started on, and A
+triggers a move in a turn that is not its own (second row). When the ring comes round to A, what
+A wrote in its first turn is no report of the later one (third row) — unless what a primary
+writes names no turn (fourth). Under the operator's next policy, which takes A out, A's reports
+move nobody (fifth row); a custodian that takes any policy the operator ever signed is taken
+back to the one that names A (sixth).
+
+### The lease, and a turn that moved
+
+| In the model | In ADR 0045 |
+|---|---|
+| A sentinel at work writes a heartbeat that carries a number it has not used, under its key and its chip | decision 5: "Every heartbeat of a sentinel carries a number drawn at random, which the sentinel has not used" |
+| A custodian, in a turn whose primary stands at a place of the fleet by its own log, answers a heartbeat of that primary, for that turn, with a word: the policy, the turn, the primary, the heartbeat's number (`LeaseWord`) | decisions 2 and 5: a custodian "answers the heartbeats of the primary of the turn it is in and of no other server" |
+| The sentinel holds the lease on the words of two custodians that name its policy, its turn, itself and the number of a heartbeat of its own (`Extended`) | decision 5: "from as many custodians as give a key back, a word of its policy and its turn that names a heartbeat it wrote" |
+| Shown the words of two custodians that name a later turn, or its own turn and a server before it in the operator's order, the sentinel stands down (`StoodDown`) | decision 6; ADR 0044, decision 5, "With a custodian that does not keep to this" |
+| Two phases: in the first the custodians are in the ring's first turn, on A; in the second they have taken up the next, on B. A's sentinel still runs in the second, as a primary that was cut off would, and so does a sentinel on C, which is after B in the operator's order | decision 5: "by then the primary holds no word of that custodian that still counts" |
+
+Abstractions. Time is the phase: a heartbeat written after the custodians moved is a heartbeat of
+the second phase, and the seconds are the code's. A word is what it names here: the stop list it
+carries is the fourth family's, the generation restored the first's. The words that stand a
+sentinel down are shown to it by whoever holds them — a custodian, or the server they were given
+to, in its statement. Not modelled: what a server that stood down does next.
+
+| | Query | Reads |
+|---|---|---|
+| **E1** | `ExtendedWith(x, t, n, one) ⇒ LeaseWord(one, t, x, n)` | a sentinel counts custodian one's word for a heartbeat only if custodian one gave it, in that turn, to that server, for that heartbeat |
+| **E2** | `ExtendedWith(x, t, n, two) ⇒ LeaseWord(two, t, x, n)` | the same for custodian two |
+| **OP** | `Extended(A, zero, ph1)` unreachable | the first turn's primary holds no lease after the custodians took up the next turn |
+| **SD** | `StoodDown(x, t, tl, y) ⇒ LeaseWord(one, tl, y, n) ∨ LeaseWord(two, tl, y, n)` | a sentinel stands down only for a turn and a server that custodian one or custodian two named |
+| **L** | `Extended(A, zero, ph0)` unreachable — expected false | A's sentinel holds the lease in the first turn |
+| **LB** | `Extended(B, next, ph1)` unreachable — expected false | B's sentinel holds the lease in the next turn |
+| **LS** | `StoodDown(A, zero, next, B)` unreachable — expected false | A's sentinel stands down for B and the next turn |
+| **LC** | `StoodDown(C, next, next, B)` unreachable — expected false | C's sentinel stands down for B in the turn they share |
+
+| model | what changes | E1 | E2 | OP | SD | L | LB | LS | LC |
+|---|---|---|---|---|---|---|---|---|---|
+| `ring-lease.pv` | the lease as it is | true | true | true | true | false | false | false | false |
+| `ring-lease-one-custodian-compromised.pv` | custodian three is the attacker's, and custodians one and two hold different servers, B and C, for the next turn's primary | true | true | true | true | false | false | false | false |
+| `ring-lease-one-behind.pv` | custodian three is the attacker's, and custodian two has not heard that the turn moved | true | true | false (below) | true | false | false | false | false |
+| `ring-lease-one-word.pv` | as the second row, and one custodian's word is enough, for the lease and for standing down (the alternative ADR 0045 refuses) | true | true | **false** | **false** | false | false | false | false |
+| `ring-lease-replayed.pv` | a word names no heartbeat (the alternative ADR 0045 refuses) | **false** | **false** | **false** | true | false | false | false | false |
+| `ring-old-primary.pv` | a word says only that its custodian is there: it names no turn and no primary, and answers whichever fleet server asks (the alternative ADR 0045 refuses) | **false** | **false** | **false** | (vacuous) | false | false | true (below) | true (below) |
+
+What the rows show. A sentinel holds its lease on words the custodians gave it, in its turn, for
+a heartbeat of its own (E1, E2). Once the custodians have taken up the next turn the first
+turn's primary holds none: what they give now is addressed to B, and what they gave A answers
+heartbeats that are past (OP, first row). A sentinel stands down only for a turn and a server
+that custodian one or custodian two named (SD). With custodian three the attacker's and the
+other two holding different servers for the primary — the door of the first family — it is C,
+after B in the operator's order, that is shown the words given to B and stands down (LC, second
+row).
+
+The third row is the bound. A custodian that has not heard that the turn moved answers A still,
+and with the attacker's word that is two: A holds its lease until that custodian, or A, takes
+the words given to B, which stand A down (LS). ADR 0045 states it in decision 6, as ADR 0044
+states it for two servers in one turn.
+
+The last three rows are what a word must say, and how many must say it. If one word is enough,
+the attacker's custodian keeps A at work after the move, and stands a primary down when it
+likes. A word that names no heartbeat is counted again: words given before the move keep A at
+work after it. This is the row that changed ADR 0045, which had counted a word from when it
+arrived. And a word that says only that its custodian is there is given to A by custodians that
+have moved to B, while no word tells a sentinel that the turn moved: nothing stands it down (SD
+is of no event, and LS and LC are true).
+
 ## Reproduce
 
 ProVerif 2.05 on PATH, or `PROVERIF=/path/to/proverif` (built from
 `https://proverif.inria.fr/proverif2.05.tar.gz`, sha256
 `4871f53c32ab4a04669a060c4886ba5d9080496963fb980a9a62d2c429ceabc4`, with `./build -nointeract`,
 which needs only an OCaml compiler; on the machine of the recorded run the whole of it takes
-about eight minutes: the models of parts one to three under a minute, those of part four about
-six, and those of parts five to eight seconds):
+about eleven minutes: the models of parts one to three under a minute, those of part four about
+six, those of parts five to eight seconds, and those of part nine about three):
 
     make formal-check        # the models are what gen.py writes; the tables are the run's; the verdicts are the recorded ones
     make formal              # a new recorded run in formal/results/

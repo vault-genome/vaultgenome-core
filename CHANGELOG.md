@@ -21,6 +21,22 @@ given release can still open.
   The operator's stop reaches the sentinel and the model, and a primary
   that cannot hear the custodians halts itself. The text only: no code
   reads a fleet yet.
+- **The ring, modelled before it is built** (ADR 0044, ADR 0045;
+  `formal/README.md`, part nine): thirty-one models and 216 verdicts in
+  six families — choosing a server and going on in one turn, a share
+  released twice, the copies, the ring under the operator's stop, a later
+  turn and the operator's next policy, and the lease. The recorded run is
+  now of 150 models and 998 verdicts, the 119 before it with the same
+  verdicts. With the fleet as the policy pins it the key stays secret, a
+  share leaves a custodian only for a server the fleet names, and one
+  server goes on a turn; each protection is taken away in a model of its
+  own, and in each the tool finds the attack. The models changed ADR 0045:
+  its lease counted a custodian's word from when it arrived, and a word
+  kept back on the way, or given before the custodians moved, kept at
+  work a primary they had moved from. A heartbeat now carries a number, a
+  word names the heartbeat it answers, and the lease counts from that
+  heartbeat; the bound that remains with one custodian in the attacker's
+  hands is stated in decision 6.
 
 ### Changed
 
