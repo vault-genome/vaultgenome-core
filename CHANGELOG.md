@@ -78,6 +78,17 @@ given release can still open.
 
 ### Fixed
 
+- **`make build` rebuilds a binary whose source was edited** (`Makefile`).
+  The build rules named the directory `cmd/<name>` as their only
+  prerequisite. A directory changes when a file is added to it or taken
+  away, not when one is edited, and nothing of `internal/` was named at
+  all: after an edit in place `make build` answered "Nothing to be done"
+  and left the binary as it was, and `make cli-reference` wrote the
+  command-line reference from that binary. The three rules — the default
+  build, the FIPS build and the tools for other platforms — are forced
+  now, and `go build` decides what is out of date; an unchanged
+  `make build` takes two and a half seconds. No release was built from a
+  stale binary: the workflows start from a checkout with no `bin/`.
 - **The Azure deployment reads the guest's serial log as bytes**
   (`deploy/azure/deploy.sh`, `deploy/azure/make-template.sh`,
   `deploy/azure/azuredeploy.json`). `az vm boot-diagnostics get-boot-log`

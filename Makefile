@@ -53,16 +53,28 @@ build: $(BINARIES:%=bin/%)
 .PHONY: build-fips
 build-fips: $(BINARIES:%=bin/%-fips)
 
+# Every build rule below is forced. Make cannot tell when a Go binary is
+# out of date: its packages are spread over cmd/ and internal/, and the
+# directory a rule names changes only when a file is added to it or taken
+# away, not when one is edited. With cmd/<name> as the only prerequisite a
+# binary built once stayed as it was after such an edit, and what reads it
+# read the old code: the command-line reference (`make cli-reference`)
+# was written from a binary that no longer matched its source. `go build`
+# keeps its own account of what changed, so it is run every time and
+# decides.
+.PHONY: FORCE
+FORCE:
+
 # CGO_ENABLED=0: static binaries that run on any linux/amd64 without a
 # libc to match, and that anyone rebuilds byte for byte from any host with
 # the pinned Go (docs/operator/05_release_procedure.md §5). Nothing in the
 # tree imports "C"; the TEE drivers are reached through ioctls.
-bin/%: cmd/%
+bin/%: cmd/% FORCE
 	@mkdir -p bin
 	CGO_ENABLED=0 $(GO) build $(GOFLAGS_REPRO) -o $@ ./$<
 
 # The same, on the certified module (the shorter stem wins the pattern).
-bin/%-fips: cmd/%
+bin/%-fips: cmd/% FORCE
 	@mkdir -p bin
 	CGO_ENABLED=0 GOFIPS140=$(FIPS_MODULE) $(GO) build $(GOFLAGS_REPRO) -o $@ ./$<
 
@@ -85,7 +97,7 @@ build-cross: $(CROSS_BINARIES:%=bin/%)
 # One rule per tool and platform, so `make bin/acpctl-darwin-arm64` works
 # and the pattern rules above never see these stems.
 define cross_rule
-bin/$(call cross_name,$(1),$(2)): cmd/$(1)
+bin/$(call cross_name,$(1),$(2)): cmd/$(1) FORCE
 	@mkdir -p bin
 	CGO_ENABLED=0 GOOS=$(word 1,$(subst -, ,$(2))) GOARCH=$(word 2,$(subst -, ,$(2))) $$(GO) build $$(GOFLAGS_REPRO) -o $$@ ./$$<
 endef
