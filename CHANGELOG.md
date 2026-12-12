@@ -50,6 +50,14 @@ given release can still open.
   runner. The rig's sentinel seals generation 0 once it holds every
   custodian's word (`CustodyConfig.WordsBeforeFirstSeal`) now. No
   assertion changed.
+- **The tests of a key gone seal generation 0 on the custodians' words
+  too** (`internal/vault/failover`, `keeper_key_gone_test.go`). They take
+  away the key a custodian's share of generation 0 was dealt to, a key of
+  its word, and their rig had the same race as the tests of the count:
+  one of the three failed once in a run of the whole package beside the
+  other packages' tests, generation 0 having gone to an escrow key of the
+  policy. The rig's sentinel seals generation 0 once it holds every
+  custodian's word. No assertion changed.
 
 ### Fixed
 
