@@ -21,6 +21,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
+	"github.com/vault-genome/vaultgenome-core/test/fleettest"
 )
 
 type failoverFixture struct {
@@ -228,6 +229,24 @@ func TestFailoverCmd_WatchesUntilStopped(t *testing.T) {
 }
 
 // A policy that already carried out a failover does not arm again.
+// A policy with a fleet is a ring's (ADR 0044): the host that carries out
+// one failover to one standby refuses it before it watches anything.
+func TestFailoverCmd_RefusesAPolicyWithAFleet(t *testing.T) {
+	f := newFailoverFixture(t)
+	p := f.readPolicy(t, f.custodyPolicy(t))
+	p.Schema, p.Signature = "", nil
+	fleettest.Of(t, &p)
+	signed, err := failover.Sign(p, f.operator)
+	require.NoError(t, err)
+	require.Equal(t, failover.SchemaV5, signed.Schema)
+	raw, err := json.Marshal(signed)
+	require.NoError(t, err)
+	path := writeFile(t, f.dir, "failover-fleet.json", raw)
+	code, err := runFailoverCmd(context.Background(), []string{"-config", f.cfgPath, "-policy", path, "-outbox", f.outbox})
+	require.Equal(t, failoverExitFailed, code)
+	require.ErrorContains(t, err, "names a fleet of 3 servers")
+}
+
 func TestFailoverCmd_RefusesASpentPolicy(t *testing.T) {
 	f := newFailoverFixture(t)
 	path := f.policy(t, string(tee.ProviderSimulated), f.operator)

@@ -224,8 +224,8 @@ is signed on the person's computer, as the stop list is (ADR 0039).
 - A key in shares, under dual control, in independent places: NIST
   SP 800-57 Part 1; SP 800-152, sections 6.7.4 and 6.7.5.
 - No standard gives a rule for choosing among attested destinations. The
-  rule here is held by the formal models of part `ring` and by the record
-  on hardware.
+  rule here is held by the formal models of part nine
+  (`formal/README.md`) and by the record on hardware.
 
 ## What it assumes
 
@@ -234,6 +234,11 @@ is signed on the person's computer, as the stop list is (ADR 0039).
   one server is at work a turn once the fleet servers hear each other
   (decision 5).
 - A fleet server proven by its chip runs the code its measurement names.
+- A fleet entry is one machine's where the server's report names its
+  chip. On EC2 the report names none, and a file sealed there opens on any
+  guest of the same launch measurement and guest policy (ADR 0038): the
+  entry there names the provider and a floor under the firmware, and what
+  tells its server from another is the sentinel's key alone.
 - A `place` is the operator's signed word. Where the chip's evidence names
   a region, the pin holds the server to it.
 - Every server that passes a custodian's filters is the operator's own:

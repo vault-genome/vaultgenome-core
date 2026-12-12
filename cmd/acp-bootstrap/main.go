@@ -574,6 +574,11 @@ func loadCustody(cfg CustodyConfig, sigPol kms.SignaturePolicy, kind tee.Provide
 	if err != nil {
 		return fail(fmt.Errorf("acp-bootstrap: custody.policy_path: %w", err))
 	}
+	// A policy with a fleet is a ring's (ADR 0044). This destination takes
+	// the shares of the one failover to the standby a policy names.
+	if err := p.OneStandby(); err != nil {
+		return fail(fmt.Errorf("acp-bootstrap: custody.policy_path: %w", err))
+	}
 	switch {
 	case p.Custody == nil:
 		return fail(fmt.Errorf("acp-bootstrap: custody.policy_path: policy serial %d names no custodians; a destination of one authority is configured with source_authority", p.Serial))

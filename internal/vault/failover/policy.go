@@ -53,6 +53,14 @@
 // sentinel keeps of it. A heartbeat or a compromise report then counts
 // only on that arming, so a sentinel whose tripwires were armed anew
 // without the operator's signature is, to every authority, silent.
+//
+// A policy may name a fleet in place of the one standby (v5, ADR 0044):
+// the operator's servers a genome may go round, each with its place, its
+// pin and a sentinel key of its own, the server the ring starts on, and
+// the rule by which the custodians choose among them. It names custodians,
+// and neither a standby nor a sentinel beside the fleet's: the sentinel in
+// force in a turn is its primary's. One turn of it performs at most one
+// move, and it moves turn after turn with no new signature.
 package failover
 
 import (
@@ -93,12 +101,17 @@ import (
 // sentinel in sentinel_arming (ADR 0043), whatever else it names — the
 // standby's sentinel or not, custodians or not: a policy carries the field
 // exactly when it is v4, so one without it is the v1, v2 or v3 it was, to
-// the byte.
+// the byte. SchemaV5 is a policy that names a fleet in fleet (ADR 0044),
+// where the schemas before it name the one standby: it carries the fleet
+// and the custodians, and no standby, no sentinel and no primary beside
+// them. A policy carries the fleet exactly when it is v5, so one without it
+// is the v1, v2, v3 or v4 it was, to the byte.
 const (
 	Schema   = "vault-genome/failover-policy/v1"
 	SchemaV2 = "vault-genome/failover-policy/v2"
 	SchemaV3 = "vault-genome/failover-policy/v3"
 	SchemaV4 = "vault-genome/failover-policy/v4"
+	SchemaV5 = "vault-genome/failover-policy/v5"
 )
 
 // Policy is the operator's signed, standing instruction for one failover.
@@ -109,8 +122,9 @@ type Policy struct {
 	// NotAfter bounds how long the instruction stands.
 	NotAfter time.Time `json:"not_after"`
 	// SentinelPublicKey is the primary's sentinel key (Ed25519, 32 bytes):
-	// only records, heartbeats and reports it signed count.
-	SentinelPublicKey []byte `json:"sentinel_public_key"`
+	// only records, heartbeats and reports it signed count. A policy with
+	// a fleet has none: each server's sentinel is named in the fleet.
+	SentinelPublicKey []byte `json:"sentinel_public_key,omitempty"`
 	// SentinelAlg is the signature suite of the sentinel's key (ADR
 	// 0031): absent for ed25519, the suite id otherwise. The pinned key
 	// is read under it, never guessed from its length.
@@ -127,7 +141,12 @@ type Policy struct {
 	// one of these measurements, bound to the record's content. The
 	// sentinel's key alone is then not enough to keep the authority quiet.
 	Primary *Primary `json:"primary,omitempty"`
-	Standby Standby  `json:"standby"`
+	// Standby is the one destination a policy of schema v1 to v4 lets a
+	// genome go to; a policy with a fleet has none.
+	Standby Standby `json:"standby,omitzero"`
+	// Fleet, in a v5 policy, names the servers a genome may go round, in
+	// place of the one standby (ADR 0044).
+	Fleet *Fleet `json:"fleet,omitempty"`
 	// Custody, in a v3 policy, names the custodians that hold every genome
 	// key in shares, in place of one release authority (ADR 0042).
 	Custody  *Custody `json:"custody,omitempty"`
@@ -369,9 +388,12 @@ func (p Policy) validate() error {
 			return fmt.Errorf("failover: %s %d: a duration is at most %d seconds, as long as time.Duration holds", d.name, d.seconds, maxDurationSeconds)
 		}
 	}
+	if err := p.validateFleetSchema(); err != nil {
+		return err
+	}
 	switch {
-	case p.Schema != Schema && p.Schema != SchemaV2 && p.Schema != SchemaV3 && p.Schema != SchemaV4:
-		return fmt.Errorf("failover: schema %q, want %q, %q, %q or %q", p.Schema, Schema, SchemaV2, SchemaV3, SchemaV4)
+	case p.Schema != Schema && p.Schema != SchemaV2 && p.Schema != SchemaV3 && p.Schema != SchemaV4 && p.Schema != SchemaV5:
+		return fmt.Errorf("failover: schema %q, want %q, %q, %q, %q or %q", p.Schema, Schema, SchemaV2, SchemaV3, SchemaV4, SchemaV5)
 	case p.SentinelArming == "" && p.Schema == SchemaV4:
 		return fmt.Errorf("failover: schema %q names the arming of the sentinel in sentinel_arming; a policy without it is %q, %q or %q", SchemaV4, Schema, SchemaV2, SchemaV3)
 	case p.SentinelArming != "" && p.Schema != SchemaV4:
@@ -397,6 +419,19 @@ func (p Policy) validate() error {
 		// (sentinel.Retention): with more than this, no segment has room in
 		// a word.
 		return fmt.Errorf("failover: retain_generations %d with a quarantine: a custodian keeps the shares of 1 to %d generations under a quarantine, so that its word has room for the generations the quarantine is counted by", p.Custody.Retain(), MaxRetainUnderQuarantine)
+	}
+	if p.Fleet != nil {
+		// A policy with a fleet names no sentinel and no standby of its own:
+		// the fleet is held to what it must be, and the custodians against
+		// what its servers have of their own.
+		if _, err := crypto.RecordSuite(p.Alg); err != nil {
+			return fmt.Errorf("failover: alg: %w", err)
+		}
+		named, err := p.validateFleet()
+		if err != nil {
+			return err
+		}
+		return p.validateCustody(named)
 	}
 	sentinelSuite, err := crypto.RecordSuite(p.SentinelAlg)
 	if err != nil {
@@ -424,10 +459,33 @@ func (p Policy) validate() error {
 	if err := p.validateStandbySentinel(); err != nil {
 		return err
 	}
-	if err := p.validateCustody(standby); err != nil {
+	named := machines{
+		signing:   map[string]string{string(p.SentinelPublicKey): "the primary's sentinel"},
+		endpoints: map[string]string{standby: "the standby"},
+	}
+	if s := p.Standby.Sentinel; s != nil {
+		named.signing[string(s.PublicKey)] = "the standby's sentinel"
+	}
+	if err := p.validateCustody(named); err != nil {
 		return err
 	}
 	return p.Primary.validate()
+}
+
+// machines is what the machines a policy has named so far have of their
+// own — a signing key, an endpoint — each under the name of the machine
+// that has it: every machine a policy names has its own.
+type machines struct {
+	signing, endpoints map[string]string
+}
+
+// own takes key for who, and refuses a key another machine already has.
+func own(seen map[string]string, key, who, what string) error {
+	if other, ok := seen[key]; ok {
+		return fmt.Errorf("failover: %s has the %s of %s; every machine has its own", who, what, other)
+	}
+	seen[key] = who
+	return nil
 }
 
 // validateStandbySentinel holds the section to its schema — v2 has it, v1
@@ -471,16 +529,17 @@ var armingRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // threshold. The reserve counts with the custodians in the two last
 // rules, because any of its machines may come to stand beside any
 // custodian: the rules then hold for every set a replacement can make,
-// and a replacement never has to choose. standby is the machine the
-// standby's endpoint is reached at.
-func (p Policy) validateCustody(standby string) error {
+// and a replacement never has to choose. named is what the machines the
+// policy names beside the custodians have of their own: the standby and
+// the sentinels, or the servers of the fleet.
+func (p Policy) validateCustody(named machines) error {
 	c := p.Custody
 	switch {
 	case c == nil && p.Schema == SchemaV3:
 		return fmt.Errorf("failover: schema %q names the custodians in custody; a policy without them is %q or %q", SchemaV3, Schema, SchemaV2)
 	case c == nil:
 		return nil
-	case p.Schema != SchemaV3 && p.Schema != SchemaV4:
+	case p.Schema != SchemaV3 && p.Schema != SchemaV4 && p.Schema != SchemaV5:
 		return fmt.Errorf("failover: custody needs schema %q", SchemaV3)
 	case c.Threshold < keyshare.MinThreshold || c.Threshold > len(c.Custodians) || len(c.Custodians) > keyshare.MaxShares:
 		return fmt.Errorf("failover: custody of %d of %d: the threshold is at least %d and at most the number of custodians, and there are at most %d custodians",
@@ -508,22 +567,14 @@ func (p Policy) validateCustody(standby string) error {
 	}
 	var (
 		kids      = map[string]string{}
-		signing   = map[string]string{string(p.SentinelPublicKey): "the primary's sentinel"}
+		signing   = named.signing
 		escrows   = map[string]string{}
-		endpoints = map[string]string{standby: "the standby"}
+		endpoints = named.endpoints
 		places    = map[string]int{}
-		fleet     = map[string]int{}
+		// elsewhere counts, by family, the machines whose sealed keys open
+		// on more than the one machine.
+		elsewhere = map[string]int{}
 	)
-	if s := p.Standby.Sentinel; s != nil {
-		signing[string(s.PublicKey)] = "the standby's sentinel"
-	}
-	taken := func(seen map[string]string, key, who, what string) error {
-		if other, ok := seen[key]; ok {
-			return fmt.Errorf("failover: %s has the %s of %s; every machine has its own", who, what, other)
-		}
-		seen[key] = who
-		return nil
-	}
 	check := func(who string, m Custodian, index uint32) error {
 		if m.Index != index {
 			if index == 0 {
@@ -560,10 +611,10 @@ func (p Policy) validateCustody(standby string) error {
 			return fmt.Errorf("failover: %s: place %q: a place is named in lower-case letters, digits and . _ : / -, at most 128 of them", who, m.Place)
 		}
 		for _, err := range []error{
-			taken(kids, m.SigningKeyID, who, "signing key ID"),
-			taken(signing, string(m.SigningPublicKey), who, "signing key"),
-			taken(escrows, escrow.KeyTag(pub), who, "escrow key"),
-			taken(endpoints, host, who, "endpoint"),
+			own(kids, m.SigningKeyID, who, "signing key ID"),
+			own(signing, string(m.SigningPublicKey), who, "signing key"),
+			own(escrows, escrow.KeyTag(pub), who, "escrow key"),
+			own(endpoints, host, who, "endpoint"),
 		} {
 			if err != nil {
 				return err
@@ -571,7 +622,7 @@ func (p Policy) validateCustody(standby string) error {
 		}
 		places[m.Place]++
 		if !ownKey {
-			fleet[m.Kind]++
+			elsewhere[m.Kind]++
 		}
 		return nil
 	}
@@ -591,11 +642,11 @@ func (p Policy) validateCustody(standby string) error {
 		}
 	}
 	shared := 0
-	for _, n := range fleet {
+	for _, n := range elsewhere {
 		shared += n
 	}
 	if shared >= c.Threshold {
-		kinds := slices.Sorted(maps.Keys(fleet))
+		kinds := slices.Sorted(maps.Keys(elsewhere))
 		return fmt.Errorf("failover: %d of the custodians and their reserve are %s, whose sealed keys open on any machine of the same measurement: fewer than the threshold of %d may be", shared, strings.Join(kinds, " or "), c.Threshold)
 	}
 	return nil
@@ -703,9 +754,10 @@ func (p Policy) signedBytes() ([]byte, error) {
 }
 
 // Sign validates p and signs it with the operator key. Schema is filled in
-// when empty: v4 for a policy that names the arming of the sentinel;
-// otherwise v3 for one that names custodians, v2 for one that names the
-// standby's sentinel, and v1 for one that does neither.
+// when empty: v5 for a policy that names a fleet; otherwise v4 for one that
+// names the arming of the sentinel, v3 for one that names custodians, v2
+// for one that names the standby's sentinel, and v1 for one that does none
+// of these.
 func Sign(p Policy, key *crypto.SigningKey) (Policy, error) {
 	if key == nil {
 		return Policy{}, errors.New("failover: operator key required")
@@ -720,6 +772,9 @@ func Sign(p Policy, key *crypto.SigningKey) (Policy, error) {
 		}
 		if p.SentinelArming != "" {
 			p.Schema = SchemaV4
+		}
+		if p.Fleet != nil {
+			p.Schema = SchemaV5
 		}
 	}
 	p.Alg = crypto.RecordAlg(key.Suite())

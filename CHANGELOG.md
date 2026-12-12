@@ -37,6 +37,23 @@ given release can still open.
   word names the heartbeat it answers, and the lease counts from that
   heartbeat; the bound that remains with one custodian in the attacker's
   hands is stated in decision 6.
+- **A policy may name a fleet: schema v5** (ADR 0044, decision 1;
+  `internal/vault/failover`). `fleet` stands where `standby` stood: three
+  servers or more, in two places or more, each with a label, a place, its
+  TEE and measurements, the pin its family gives — the chip where the
+  report names one, the provider on EC2, a floor under the firmware — and
+  a sentinel key of its own; the server the ring starts on; and the rule:
+  how fresh a server's statement and its copy must be, what a server must
+  have, what the parts of a score count for, and the lease, shorter than
+  the heartbeat timeout by a third of it. A v5 policy names custodians,
+  and neither a standby nor a sentinel nor a primary beside the fleet.
+  `acpctl failover issue --fleet-server` signs one from the file each
+  server's `acpctl sentinel identity` printed, and `failover verify`
+  prints where the ring starts and what pins every server. A policy of
+  schema v1 to v4 is what it was, to the byte: four policies signed
+  before the change verify, and are written again as they were. Nothing
+  carries a fleet policy out yet: the failover host, the destination and
+  the sentinel under custodians refuse it by name.
 
 ### Changed
 

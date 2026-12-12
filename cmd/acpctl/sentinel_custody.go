@@ -86,6 +86,11 @@ func (f *sentinelCustodyFlags) custody(key *crypto.SigningKey, attestorKind tee.
 	if err != nil {
 		return fail(fmt.Errorf("--policy: %w", err))
 	}
+	// A policy with a fleet is a ring's (ADR 0044). This sentinel deals to
+	// the custodians of a policy with one primary and one standby.
+	if err := pol.OneStandby(); err != nil {
+		return fail(fmt.Errorf("--policy: %w", err))
+	}
 	if pol.Custody == nil {
 		return fail(fmt.Errorf("--policy: policy serial %d names no custodians: its genome keys go to one release authority (--escrow-to)", pol.Serial))
 	}

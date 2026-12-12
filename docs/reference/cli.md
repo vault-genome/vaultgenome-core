@@ -105,7 +105,7 @@ Commands:
   sentinel identity  Print the primary TEE's identity for the operator to pin
   sentinel seal-key  Seal the sentinel's seed file in place to the primary's TEE
   sentinel watch   Keep a running model's state sealed; report when a tripwire fires
-  failover issue   Sign the operator's failover policy: which standby, on which signs of failure
+  failover issue   Sign the operator's failover policy: which standby, or which fleet of servers, on which signs of failure
   failover verify  Check a failover policy against the operator public key
   console invite   Make a pass: the single-use file a person opens in their console (ADR 0039)
   tee fetch-amd-chain  Fetch an AMD product line's ASK+ARK chain (or, with --signer vlek, its ASVK+ARK chain) from AMD KDS, verified against the pinned roots, for amd_cert_chain_path

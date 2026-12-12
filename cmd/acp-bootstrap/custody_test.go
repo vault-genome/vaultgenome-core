@@ -26,6 +26,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
+	"github.com/vault-genome/vaultgenome-core/test/fleettest"
 )
 
 // underCustody is a destination given the operator's policy in place of
@@ -238,6 +239,10 @@ func TestNewDaemon_CustodyIsHeldToThePolicy(t *testing.T) {
 			c.Custody.PolicyPath = u.policy(t, "one.json", measurement, u.operator, func(p *failover.Policy) { p.Custody = nil })
 		}, "names no custodians; a destination of one authority is configured with source_authority"},
 		"a policy for another standby": {func(c *Config) { c.Custody.PolicyPath = u.policy(t, "elsewhere.json", other, u.operator, nil) }, "names as its standby a simulated at"},
+		// A ring's policy (ADR 0044) is not this destination's to take shares under.
+		"a policy with a fleet": {func(c *Config) {
+			c.Custody.PolicyPath = u.policy(t, "fleet.json", measurement, u.operator, func(p *failover.Policy) { fleettest.Of(t, p) })
+		}, "names a fleet of 3 servers"},
 		"no policy file":               {func(c *Config) { c.Custody.PolicyPath = filepath.Join(u.dir, "absent.json") }, "custody.policy_path"},
 		"no operator key":              {func(c *Config) { c.Custody.OperatorPublicKeyPath = filepath.Join(u.dir, "absent.pub") }, "custody.operator_public_key_path"},
 		"an operator key that is none": {func(c *Config) { c.Custody.OperatorPublicKeyPath = filepath.Join(u.dir, "garbage.pub") }, "custody.operator_public_key_path"},

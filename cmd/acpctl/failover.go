@@ -32,7 +32,7 @@ func failoverCmd(args []string, stdout, stderr io.Writer) int {
 		return failoverVerifyCmd(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		fmt.Fprintln(stdout, "failover subcommands:")
-		fmt.Fprintln(stdout, "  issue   sign a failover policy: the primary's sentinel, the standby, the triggers")
+		fmt.Fprintln(stdout, "  issue   sign a failover policy: the primary's sentinel and the standby, or a fleet, and the triggers")
 		fmt.Fprintln(stdout, "  verify  check a policy against the operator public key and print it")
 		return 0
 	default:
@@ -44,7 +44,7 @@ func failoverCmd(args []string, stdout, stderr io.Writer) int {
 func failoverIssueCmd(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("failover issue", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	var measurements, primaryMeasurements, standbySentinelMeasurements, custodians, reserve repeatedFlag
+	var measurements, primaryMeasurements, standbySentinelMeasurements, custodians, reserve, fleetServers repeatedFlag
 	var (
 		seedPath    = fs.String("key", "", "Operator key file (acpctl stop keygen) (required)")
 		suiteFlag   = addSuiteFlag(fs)
@@ -74,6 +74,17 @@ func failoverIssueCmd(args []string, stdout, stderr io.Writer) int {
 		life      = fs.Duration("decision-life", 0, "With --custodian: how long a custodian's decision is open, and so the longest a share it released waits at the standby for the others' (default 15m). A custodian whose decision ran out with no restore confirmed records that and watches again. Longer than the standby takes to restore and gate")
 		lost      = fs.Duration("lost-after", 0, "With --custodian: how long a custodian goes without an answer of another before it holds it lost, and the others can replace it from the reserve (default 5m). Shorter, and a break in the network between two custodians is taken for a loss; longer, and the set stands a custodian short for that much longer")
 	)
+	var rule fleetRule
+	fleetPrimary := fs.Uint("fleet-primary", 0, "With --fleet-server: the index of the server the ring starts on (default 1)")
+	fs.DurationVar(&rule.fresh, "fleet-fresh", 0, "With --fleet-server: how old a server's statement may be when a custodian chooses by it (default 1m)")
+	fs.DurationVar(&rule.lag, "fleet-lag", 0, "With --fleet-server: how far behind the newest generation a server's copy may be (default 2m)")
+	fs.DurationVar(&rule.lease, "fleet-lease", 0, "With --fleet-server: how long a custodian's word keeps a primary at work, counted from the heartbeat the word names (default 20s). Shorter than --heartbeat-timeout by a third of it, so that a primary the custodians do not hear has halted before they move")
+	fs.StringVar(&rule.weights, "fleet-weights", "", "With --fleet-server: what the parts of a server's score count for, of a hundred: copy,answer,headroom,processor (default 40,20,20,20)")
+	fs.Int64Var(&rule.minProcessors, "fleet-min-processors", 0, "With --fleet-server: the processors a server must have for the model")
+	fs.Int64Var(&rule.minMemory, "fleet-min-memory-bytes", 0, "With --fleet-server: the memory a server must have for the model, in bytes")
+	fs.Int64Var(&rule.minRoom, "fleet-min-bundle-room-bytes", 0, "With --fleet-server: the room a server must have where bundles are kept, in bytes")
+	fs.Int64Var(&rule.minAccelerators, "fleet-min-accelerators", 0, "With --fleet-server: the accelerators a server must have for the model")
+	fs.Var(&fleetServers, "fleet-server", "A server of a fleet, in place of the one standby (ADR 0044): identity=FILE,endpoint=URL,place=NAME,label=TEXT — the file `acpctl sentinel identity --key` printed on the server, where it is reached, the place it stands in and what a person calls it — and what the server's family pins beside the measurement: chip=HEX, the CHIP_ID of a server whose report names its chip, or csp=ID, the provider, on EC2 (repeatable). Optional: floor-fmc=, floor-bootloader=, floor-tee=, floor-snp=, floor-microcode= (the firmware the server must be at or above), measurement=HEX (another measurement the server may attest; repeatable), arming=DIGEST (what its sentinel's tripwires were armed with). Repeatable: three servers or more, in the operator's order from 1. The policy is then schema v5: it names custodians, and neither a standby nor a sentinel beside the fleet's")
 	fs.Var(&custodians, "custodian", "A custodian, in place of the one release authority (ADR 0042): identity=FILE,endpoint=URL,place=NAME — the file `sagvd identity` printed on its host, where it is reached, and the place it stands in (repeatable; in the order of their shares' indices from 1). The policy is then schema v3")
 	fs.Var(&reserve, "reserve", "A machine that takes the place of a lost custodian, written as --custodian is (repeatable; in the order they are taken)")
 	fs.Var(&measurements, "standby-measurement", "A measurement (hex) the standby must attest (repeatable; at least one)")
@@ -82,7 +93,20 @@ func failoverIssueCmd(args []string, stdout, stderr io.Writer) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if *seedPath == "" || *kid == "" || *serial == 0 || *sentinelPub == "" || *kind == "" || *endpoint == "" || len(measurements) == 0 || *out == "" {
+	fleet, err := fleetFromFlags(fleetServers, *fleetPrimary, rule)
+	if err != nil {
+		fmt.Fprintf(stderr, "acpctl failover issue: %v\n", err)
+		return 2
+	}
+	switch {
+	case fleet != nil && (*sentinelPub != "" || *arming != "" || *kind != "" || *endpoint != "" || len(measurements) != 0 || *standbySentinelPub != "" ||
+		len(standbySentinelMeasurements) != 0 || *standbySentinelAttestor != "" || *primaryKind != "" || len(primaryMeasurements) != 0 || *primaryPub != ""):
+		fmt.Fprintln(stderr, "acpctl failover issue: a policy with a fleet names no sentinel, no standby and no primary of its own (--sentinel-pub, --sentinel-arming, --standby-…, --primary-…): each server's sentinel, measurement and pin are in its --fleet-server")
+		return 2
+	case fleet != nil && (*seedPath == "" || *kid == "" || *serial == 0 || *out == ""):
+		fmt.Fprintln(stderr, "acpctl failover issue: with --fleet-server, --key, --kid, --serial and --out are required")
+		return 2
+	case fleet == nil && (*seedPath == "" || *kid == "" || *serial == 0 || *sentinelPub == "" || *kind == "" || *endpoint == "" || len(measurements) == 0 || *out == ""):
 		fmt.Fprintln(stderr, "acpctl failover issue: --key, --kid, --serial, --sentinel-pub, --standby-kind, --standby-endpoint, --standby-measurement and --out are required")
 		return 2
 	}
@@ -132,10 +156,13 @@ func failoverIssueCmd(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	defer key.Zeroize()
-	spub, err := readSigningPublicKey(*sentinelPub)
-	if err != nil {
-		fmt.Fprintf(stderr, "acpctl failover issue: --sentinel-pub: %v\n", err)
-		return 1
+	var spub crypto.SuitePublicKey
+	if fleet == nil {
+		spub, err = readSigningPublicKey(*sentinelPub)
+		if err != nil {
+			fmt.Fprintf(stderr, "acpctl failover issue: --sentinel-pub: %v\n", err)
+			return 1
+		}
 	}
 	var standbySentinel *failover.StandbySentinel
 	if *standbySentinelPub != "" {
@@ -161,15 +188,10 @@ func failoverIssueCmd(args []string, stdout, stderr io.Writer) int {
 	for i, m := range measurements {
 		measurements[i] = strings.ToLower(m)
 	}
-	p, err := failover.Sign(failover.Policy{
+	policy := failover.Policy{
 		Serial:            *serial,
 		IssuedAt:          now,
 		NotAfter:          now.Add(*validFor),
-		SentinelPublicKey: spub.Bytes,
-		SentinelAlg:       crypto.RecordAlg(spub.Suite),
-		SentinelArming:    strings.ToLower(*arming),
-		Primary:           primary,
-		Standby:           failover.Standby{Kind: *kind, Endpoint: *endpoint, Measurements: measurements, Sentinel: standbySentinel},
 		Custody:           custody,
 		Triggers:          failover.Triggers{CompromiseReport: !*noReport, HeartbeatTimeoutSeconds: int64(timeout.Seconds()), StoppedGraceSeconds: int64(stopGrace.Seconds())},
 		QuarantineSeconds: int64(quarantine.Seconds()),
@@ -177,7 +199,15 @@ func failoverIssueCmd(args []string, stdout, stderr io.Writer) int {
 		RequireGate:       *gate,
 		Reason:            *reason,
 		SigningKeyID:      *kid,
-	}, key)
+	}
+	if fleet != nil {
+		policy.Fleet = fleet
+	} else {
+		policy.SentinelPublicKey, policy.SentinelAlg, policy.SentinelArming = spub.Bytes, crypto.RecordAlg(spub.Suite), strings.ToLower(*arming)
+		policy.Primary = primary
+		policy.Standby = failover.Standby{Kind: *kind, Endpoint: *endpoint, Measurements: measurements, Sentinel: standbySentinel}
+	}
+	p, err := failover.Sign(policy, key)
 	if err != nil {
 		fmt.Fprintf(stderr, "acpctl failover issue: %v\n", err)
 		return 1
@@ -198,6 +228,11 @@ func failoverIssueCmd(args []string, stdout, stderr io.Writer) int {
 	if c := p.Custody; c != nil {
 		held = fmt.Sprintf(", its keys with %d custodians of whom any %d release one (a reserve of %d)", len(c.Custodians), c.Threshold, len(c.Reserve))
 	}
+	if start, ok := p.FleetServer(fleetStart(p)); ok {
+		fmt.Fprintf(stdout, "failover policy serial %d written to %s: a fleet of %d servers, the ring starting on server %d (%s)%s, until %s\n",
+			p.Serial, *out, len(p.Fleet.Servers), start.Index, start.Label, held, p.NotAfter.Format(time.RFC3339))
+		return 0
+	}
 	armed := ""
 	if p.PinsArming() {
 		armed = ", armed as " + p.SentinelArming[:16]
@@ -205,6 +240,15 @@ func failoverIssueCmd(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "failover policy serial %d written to %s: sentinel %s (%s%s) -> %s %s%s%s, until %s\n",
 		p.Serial, *out, sentinel.KeyID(spub), spub.Suite, armed, p.Standby.Kind, p.Standby.Endpoint, standbyOwn, held, p.NotAfter.Format(time.RFC3339))
 	return 0
+}
+
+// fleetStart is the index of the server a policy's ring starts on; 0 for
+// a policy with no fleet.
+func fleetStart(p failover.Policy) uint32 {
+	if p.Fleet == nil {
+		return 0
+	}
+	return p.Fleet.Primary
 }
 
 func failoverVerifyCmd(args []string, stdout, stderr io.Writer) int {
@@ -243,7 +287,18 @@ func failoverVerifyCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	standbySentinelPub, standbySentinelID, namesStandbySentinel := p.StandbySentinel()
 	if *jsonOut {
-		out := map[string]any{"policy": p, "sentinel": sid, "standing": standing}
+		out := map[string]any{"policy": p, "standing": standing}
+		if f := p.Fleet; f != nil {
+			// Each server's sentinel by its key's ID, in the fleet's order.
+			sentinels := make([]string, 0, len(f.Servers))
+			for _, s := range f.Servers {
+				_, id := s.SentinelKey()
+				sentinels = append(sentinels, id)
+			}
+			out["fleet_sentinels"] = sentinels
+		} else {
+			out["sentinel"] = sid
+		}
 		if namesStandbySentinel {
 			out["standby_sentinel"] = standbySentinelID
 		}
@@ -251,6 +306,19 @@ func failoverVerifyCmd(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	fmt.Fprintf(stdout, "valid failover policy, serial %d, issued %s, until %s: %s\n", p.Serial, p.IssuedAt.Format(time.RFC3339), p.NotAfter.Format(time.RFC3339), standing)
+	if f := p.Fleet; f != nil {
+		places := map[string]bool{}
+		for _, s := range f.Servers {
+			places[s.Place] = true
+		}
+		start, _ := p.FleetServer(f.Primary)
+		fmt.Fprintf(stdout, "  fleet:            %d servers in %d places; the ring starts on server %d (%s); the custodians choose each move, and one server goes on a turn (ADR 0044)\n", len(f.Servers), len(places), start.Index, start.Label)
+		for _, s := range f.Servers {
+			fmt.Fprintf(stdout, "    server %d:       %s\n", s.Index, describeFleetServer(s))
+		}
+		fmt.Fprintf(stdout, "  rule:             %s\n", describeRule(f.Rule))
+		return failoverVerifyRest(p, stdout)
+	}
 	fmt.Fprintf(stdout, "  primary sentinel: %s\n", sid)
 	if p.PinsArming() {
 		fmt.Fprintf(stdout, "  sentinel arming:  %s (a heartbeat or a compromise report counts only on it)\n", p.SentinelArming)
@@ -269,6 +337,12 @@ func failoverVerifyCmd(args []string, stdout, stderr io.Writer) int {
 	} else {
 		fmt.Fprintln(stdout, "  standby sentinel: not named")
 	}
+	return failoverVerifyRest(p, stdout)
+}
+
+// failoverVerifyRest prints what a policy says whether it names one standby
+// or a fleet: who holds the keys, the triggers, the gate.
+func failoverVerifyRest(p failover.Policy, stdout io.Writer) int {
 	if c := p.Custody; c != nil {
 		fmt.Fprintf(stdout, "  custody:          any %d of %d custodians release a genome key; a reserve of %d; each keeps its shares of the %d newest generations; a decision is open for %s; a custodian not heard for %s is held lost (ADR 0042)\n", c.Threshold, len(c.Custodians), len(c.Reserve), c.Retain(), c.DecisionLife(), c.LostAfter())
 		for _, m := range c.Custodians {

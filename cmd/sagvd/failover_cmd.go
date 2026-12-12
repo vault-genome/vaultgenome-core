@@ -786,6 +786,11 @@ func loadFailoverPolicy(op OperatorStopConfig, path string, sigPol kms.Signature
 	if err != nil {
 		return failover.Policy{}, err
 	}
+	// A policy with a fleet is a ring's (ADR 0044). What this host carries
+	// out is the one failover to the one standby a policy names.
+	if err := p.OneStandby(); err != nil {
+		return failover.Policy{}, err
+	}
 	// The sentinel's key the policy pins must be one this authority
 	// accepts: every record of the outbox is checked under it.
 	spub, sid := p.Sentinel()
