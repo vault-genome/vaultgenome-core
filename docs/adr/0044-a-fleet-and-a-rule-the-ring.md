@@ -5,7 +5,7 @@
 - **Deciders:** Serhii Nikolaichuk, Rodion Sorokin
 - **Extends:** ADR 0012 (the sentinel and the failover policy), ADR 0017 (the chip's word over every record), ADR 0039 (the console), ADR 0041 (a standby goes on by itself), ADR 0042 (the authority is a set of custodians), ADR 0043 (the sentinel's arming)
 - **Supersedes, for a policy that names a fleet:** ADR 0012's rule "one policy serial performs at most one failover" and its property "no autonomous hop"; ADR 0041's "a trigger on the standby after the failover is declined"; ADR 0042's rule that a custodian destroys old shares on the word of the one standby
-- **Amends:** the failover policy (`vault-genome/failover-policy/v5`: `fleet`); the sentinel's records, the heartbeat, the custodian's word, the restore receipt and the payloads of `FAILOVER_DECIDED`, `FAILOVER_NOT_COMPLETED` and `CHAIN_CONTINUED` (a `turn`); two new documents, the fleet server's statement (`vault-genome/fleet-statement/v1`) and the custodian's board (`vault-genome/fleet-board/v1`)
+- **Amends:** the failover policy (`vault-genome/failover-policy/v5`: `fleet`); the sentinel's seal record (`vault-genome/seal-record/v3`), heartbeat (`vault-genome/heartbeat/v4`) and compromise report (`vault-genome/compromise/v3`), the custodian's word (`vault-genome/custody-word/v2`), the restore receipt and the payloads of `FAILOVER_DECIDED`, `FAILOVER_NOT_COMPLETED` and `CHAIN_CONTINUED` (a `turn` in each); two new documents, the fleet server's statement (`vault-genome/fleet-statement/v1`) and the custodian's board (`vault-genome/fleet-board/v1`)
 
 ## Context
 
@@ -64,9 +64,22 @@ primary in it. In turn 0 it is `fleet.primary`. A move makes the next
 turn, with the destination as its primary. The sentinel key in force in a
 turn is its primary's.
 
-Every record carries the turn it belongs to: the sentinel's seal records
-and heartbeat, the custodian's word, a decision, a released share, the
-restore receipt, the continuation.
+Every record carries the turn it belongs to: the sentinel's seal records,
+its heartbeat and its compromise report, the custodian's word, a decision,
+a released share, the restore receipt, the continuation. A record that
+names a turn is of a schema that says so; a record under a policy without
+a fleet names none, and is what it was, to the byte.
+
+A server may be the primary of more than one turn, under one sentinel
+key. So a sentinel is started as the primary's of one turn and says that
+turn in everything it writes, and an outbox is of one turn: the sentinel
+of turn 0 begins the chain, and the sentinel of a later turn goes on from
+the generation restored on its server, in an outbox of its own — also
+when the ring comes back to a server it was on before. Its heartbeats are
+numbered from the start there, and whoever counts heartbeats counts those
+of its own turn. A custodian's word names the turn it is given in, and a
+sentinel takes a word of its turn only. Under the operator's next policy
+the ring begins again at turn 0, on the server the sentinel is on.
 
 **One turn performs at most one move.** A move is done when its restore
 is confirmed and the destination's sentinel has sealed under the words of

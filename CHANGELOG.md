@@ -54,6 +54,23 @@ given release can still open.
   before the change verify, and are written again as they were. Nothing
   carries a fleet policy out yet: the failover host, the destination and
   the sentinel under custodians refuse it by name.
+- **A record names its turn** (ADR 0044, decision 2;
+  `internal/genome/sentinel`). Under a policy that names a fleet a
+  sentinel is started as the primary's of one turn of the ring, and says
+  that turn in everything it writes: a seal record
+  (`vault-genome/seal-record/v3`) and a heartbeat
+  (`vault-genome/heartbeat/v4`) beside the policy their custodians are
+  under, a compromise report (`vault-genome/compromise/v3`) with that
+  policy. A custodian's word names the turn it is given in
+  (`vault-genome/custody-word/v2`), and a sentinel takes a word of its
+  own turn only. A server may be the primary of more than one turn, under
+  one sentinel key: an outbox is of one turn, the sentinel of a later
+  turn goes on from the generation restored on its server in an outbox of
+  its own, and under the operator's next policy the ring begins again at
+  turn 0. A record that names no turn is what it was, to the byte: the
+  records, heartbeats, report and words that a sentinel and its
+  custodians wrote before the change verify, and are written and signed
+  again as they were. No command starts a sentinel in a turn yet.
 
 ### Changed
 

@@ -21,8 +21,13 @@ import (
 
 // WordSchema names a custodian's word to the sentinel that deals to it
 // (ADR 0042, decisions 4 and 9): which shares it holds, which did not
-// check, and the key its next share is to be encapsulated to.
-const WordSchema = "vault-genome/custody-word/v1"
+// check, and the key its next share is to be encapsulated to. A word is v2
+// exactly when it names the turn of a fleet's ring it is given in (ADR
+// 0044, decision 2), and the v1 it always was otherwise.
+const (
+	WordSchema   = "vault-genome/custody-word/v1"
+	WordSchemaV2 = "vault-genome/custody-word/v2"
+)
 
 // Bounds of a word. A custodian holds the shares of the few generations
 // the policy has it keep; a word that lists more is not one.
@@ -52,6 +57,14 @@ type Word struct {
 	// sentinel deals by.
 	PolicySerial uint64 `json:"policy_serial"`
 	PolicySHA256 string `json:"policy_sha256"`
+	// Turn is, under a policy that names a fleet, the turn of the ring the
+	// custodian is in when it gives the word (ADR 0044, decisions 2 and 5):
+	// the sentinel it is given to is the primary's of that turn, and takes
+	// no word of another. A custodian takes up a turn once the move before
+	// it is done, so its word to the sentinel the genome went to names the
+	// new turn beside the generation restored there. None under a policy
+	// that names no fleet.
+	Turn *uint64 `json:"turn,omitempty"`
 	// Sentinel is the sentinel whose generations the word speaks of.
 	Sentinel string `json:"sentinel"`
 	// Custodian is the custodian's signing key ID and Index its place, as
@@ -193,10 +206,20 @@ func (w Word) check() (escrow.PublicKey, error) {
 	return next, w.Attestation.validate()
 }
 
+// schema is the schema a word has by whether it names a turn.
+func (w Word) schema() string {
+	if w.Turn != nil {
+		return WordSchemaV2
+	}
+	return WordSchema
+}
+
 func (w Word) form() error {
 	switch {
-	case w.Schema != WordSchema:
-		return fmt.Errorf("sentinel: schema %q, want %q", w.Schema, WordSchema)
+	case w.Schema != WordSchema && w.Schema != WordSchemaV2:
+		return fmt.Errorf("sentinel: schema %q, want %q or %q", w.Schema, WordSchema, WordSchemaV2)
+	case w.Schema != w.schema():
+		return fmt.Errorf("sentinel: the word is %q and says of its turn as %q does", w.Schema, w.schema())
 	case w.PolicySerial == 0 || !hexDigestRE.MatchString(w.PolicySHA256):
 		return errors.New("sentinel: a word names the policy it is under, by serial and digest")
 	case !sentinelIDRE.MatchString(w.Sentinel):
@@ -252,7 +275,7 @@ func (w Word) attestation() *Attestation { return w.Attestation }
 // AttestWord attaches the report of the custodian's TEE over the word;
 // sign it afterwards, so that the signature covers the report.
 func AttestWord(w Word, producer tee.Producer, kind tee.Provider) (Word, error) {
-	w.Schema = WordSchema
+	w.Schema = w.schema()
 	att, err := attest(w, producer, kind)
 	w.Attestation = att
 	return w, err
@@ -264,7 +287,7 @@ func SignWord(w Word, pub crypto.SuitePublicKey, sign func(msg []byte) ([]byte, 
 	if sign == nil {
 		return Word{}, errors.New("sentinel: a word is signed under its custodian's key")
 	}
-	w.Schema = WordSchema
+	w.Schema = w.schema()
 	w.Alg = crypto.RecordAlg(pub.Suite)
 	if err := w.validate(); err != nil {
 		return Word{}, err
@@ -287,14 +310,20 @@ func SignWord(w Word, pub crypto.SuitePublicKey, sign func(msg []byte) ([]byte, 
 type WordCheck struct {
 	PolicySerial uint64
 	PolicySHA256 string
+	// Turn is, under a policy that names a fleet, the turn the word must
+	// name (ADR 0044, decision 2): the turn of the sentinel that asks, or,
+	// for a word read beside a share already dealt, the turn the seal record
+	// of that share names. Nil under a policy that names no fleet, where a
+	// word that names a turn is not one.
+	Turn *uint64
 	// Earlier also accepts a word given under a policy before this one —
 	// a lower serial. It is for a word that stands beside a share already
 	// dealt: what such a word says is whose key the share went to, and
 	// that is held to the custodian this policy names — its signing key,
 	// its TEE — under whichever of the operator's policies the word was
-	// given. So what was dealt under one policy is still released under
-	// the next. A sentinel that asks a custodian takes a word under its
-	// own policy only.
+	// given, and in whichever turn of that policy's ring. So what was dealt
+	// under one policy is still released under the next. A sentinel that
+	// asks a custodian takes a word under its own policy only.
 	Earlier bool
 	// Sentinel is the ID of the sentinel that asks.
 	Sentinel string
@@ -365,6 +394,12 @@ func ParseWord(raw []byte, c WordCheck) (Word, escrow.PublicKey, error) {
 	case w.PolicySerial != c.PolicySerial || w.PolicySHA256 != c.PolicySHA256:
 		return Word{}, escrow.PublicKey{}, fmt.Errorf("sentinel: the word is under policy serial %d (%s); this sentinel deals under serial %d (%s)",
 			w.PolicySerial, shortDigest(w.PolicySHA256), c.PolicySerial, shortDigest(c.PolicySHA256))
+	case c.Turn == nil && w.Turn != nil:
+		return Word{}, escrow.PublicKey{}, fmt.Errorf("sentinel: the word is of turn %d; this sentinel deals under a policy that names no fleet", *w.Turn)
+	case c.Turn != nil && w.Turn == nil:
+		return Word{}, escrow.PublicKey{}, fmt.Errorf("sentinel: the word names no turn; this sentinel is the primary's of turn %d", *c.Turn)
+	case c.Turn != nil && *w.Turn != *c.Turn:
+		return Word{}, escrow.PublicKey{}, fmt.Errorf("sentinel: the word is of turn %d; this sentinel is the primary's of turn %d", *w.Turn, *c.Turn)
 	}
 	switch {
 	case w.Sentinel != c.Sentinel:

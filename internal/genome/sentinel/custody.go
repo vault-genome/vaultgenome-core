@@ -79,6 +79,14 @@ type CustodyConfig struct {
 	// sentinel deals by: a custodian's word is taken only under it.
 	PolicySerial uint64
 	PolicySHA256 string
+	// Turn is, under a policy that names a fleet, the turn of the ring this
+	// sentinel is the primary's of (ADR 0044, decision 2): every record it
+	// writes names it, and a custodian's word is taken only of it. The
+	// sentinel of turn 0 is where the ring begins; the sentinel of a later
+	// turn is on the server the move before it went to, and goes on from the
+	// generation restored there (Continues). Nil under a policy that names
+	// no fleet.
+	Turn *uint64
 	// Custodians are the custodians in the order of the indices their
 	// shares take from 1.
 	Custodians []CustodianConfig
@@ -175,6 +183,10 @@ func (c *CustodyConfig) validate() error {
 	switch {
 	case c.PolicySerial == 0 || !hexDigestRE.MatchString(c.PolicySHA256):
 		return errors.New("sentinel: the custodians are named by the operator's policy: its serial and its digest required")
+	case c.Turn != nil && *c.Turn > 0 && !c.Continues:
+		return fmt.Errorf("sentinel: the sentinel of a turn above 0 goes on from the generation the move before it restored (ADR 0044, decision 6): turn %d", *c.Turn)
+	case c.Turn != nil && *c.Turn == 0 && c.Continues:
+		return errors.New("sentinel: the sentinel of turn 0 is where the ring begins: it goes on from no generation restored (ADR 0044, decision 2)")
 	case c.Ask == nil:
 		return errors.New("sentinel: a way to ask the custodians for their words required")
 	case c.AskEvery < 0 || c.AskTimeout < 0:
@@ -201,12 +213,31 @@ func (c *CustodyConfig) validate() error {
 	return nil
 }
 
+// heldToTurn holds a start to the turn the outbox is of. Under one policy
+// an outbox holds the records of one turn of the ring: its sentinel is the
+// primary's of that turn until the genome moves on, and when the ring comes
+// back to the server — the same sentinel key, in a later turn — the
+// sentinel goes on from the generation restored there, in an outbox of its
+// own. So the records and the heartbeats of two turns never stand in one
+// chain under one key, and whoever reads the outbox counts each by the
+// turn it names. Under the operator's next policy the ring begins again at
+// turn 0 where the sentinel is, in the outbox it has. A sentinel that
+// names no turn is held the same way: it is not started as one in an
+// outbox whose records name a turn of the same policy, nor the other way.
+func (c *CustodyConfig) heldToTurn(outbox string, policySerial uint64, policySHA256 string, turn *uint64) error {
+	if policySerial != c.PolicySerial || policySHA256 != c.PolicySHA256 || sameTurn(turn, c.Turn) {
+		return nil
+	}
+	return fmt.Errorf("sentinel: %s holds this sentinel's records of %s under policy serial %d, and it is started as the primary's of %s: a turn of the ring has an outbox of its own, and the sentinel of a later turn goes on there from the generation restored (ADR 0044, decision 2)",
+		outbox, turnName(turn), c.PolicySerial, turnName(c.Turn))
+}
+
 // check is what the word of custodian m, in place i of the set (i from 0),
 // is held to.
 func (s *Sentinel) check(i int, m CustodianConfig) WordCheck {
 	c := s.cfg.Custody
 	return WordCheck{
-		PolicySerial: c.PolicySerial, PolicySHA256: c.PolicySHA256, Sentinel: s.id,
+		PolicySerial: c.PolicySerial, PolicySHA256: c.PolicySHA256, Turn: c.Turn, Sentinel: s.id,
 		Custodian: m.Custodian, Index: uint32(i + 1), Key: m.Key, Suite: m.Standing.Suite(),
 		Verifier: m.Verifier, Measurements: m.Measurements, Restored: s.restored,
 	}
@@ -835,6 +866,10 @@ func (s *Sentinel) holders() *HeartbeatCustody {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	out := &HeartbeatCustody{PolicySerial: c.PolicySerial, PolicySHA256: c.PolicySHA256, InForce: st.by(), LineageSHA256: st.lineageSum, Holders: make([]Holder, len(st.set))}
+	if c.Turn != nil {
+		turn := *c.Turn
+		out.Turn = &turn
+	}
 	for i, m := range st.set {
 		h := Holder{Index: uint32(i + 1), Custodian: m.Custodian}
 		if w := st.words[i]; w.ok {

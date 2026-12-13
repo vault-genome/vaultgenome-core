@@ -185,6 +185,11 @@ func New(cfg Config) (*Sentinel, error) {
 	}
 	if n := len(chain); n > 0 {
 		last := chain[n-1]
+		if c := cfg.Custody; c != nil && last.Custody != nil {
+			if err := c.heldToTurn(cfg.Outbox, last.Custody.PolicySerial, last.Custody.PolicySHA256, last.Custody.Turn); err != nil {
+				return nil, err
+			}
+		}
 		// A chain may pass from one authority's escrow to custody and
 		// back: the newest genome is held to what its own record says.
 		var err error
@@ -231,6 +236,11 @@ func New(cfg Config) (*Sentinel, error) {
 		return nil, fmt.Errorf("sentinel: %s holds generations of this sentinel and no heartbeat of its own: what it said there last is gone, and nobody counts a heartbeat whose number starts over. Look at what changed; what runs here next starts an outbox of its own", cfg.Outbox)
 	}
 	if was != nil {
+		if c := cfg.Custody; c != nil && was.Custody != nil {
+			if err := c.heldToTurn(cfg.Outbox, was.Custody.PolicySerial, was.Custody.PolicySHA256, was.Custody.Turn); err != nil {
+				return nil, err
+			}
+		}
 		if err := heldToLast(cfg.Outbox, *was, chain); err != nil {
 			return nil, err
 		}
@@ -458,7 +468,7 @@ func (s *Sentinel) seal(fp string, anew bool) error {
 		if err == nil {
 			// The file as it is written, which the record names by its digest.
 			keyRaw = append(keyRaw, '\n')
-			rec.Custody = CustodyOf(doc, keyFile, keyRaw, by, machines, c.PolicySerial, c.PolicySHA256)
+			rec.Custody = CustodyOf(doc, keyFile, keyRaw, by, machines, c.PolicySerial, c.PolicySHA256, c.Turn)
 		}
 	} else {
 		var env escrow.Envelope
@@ -626,6 +636,9 @@ func (s *Sentinel) compromised(trips []Trip) (Compromise, error) {
 		Tripped:    trips,
 		Last:       s.lastLink(),
 		Arming:     s.arming,
+	}
+	if cc := s.cfg.Custody; cc != nil {
+		c.Ring = ringTurn(cc.PolicySerial, cc.PolicySHA256, cc.Turn)
 	}
 	if s.cfg.Attestor != nil {
 		// The report is written even if the chip will not vouch for it:
