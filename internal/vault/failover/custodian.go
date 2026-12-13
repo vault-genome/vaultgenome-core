@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
@@ -351,17 +352,27 @@ func (e *Executor) custodianFailover(ctx context.Context, t Trigger) (Report, er
 		// Under a fleet the move goes to a server chosen now, at the trigger
 		// (ADR 0044, decision 5). No server to go to is no move: the trigger
 		// is declined on the record, and the turn is still to be moved.
-		chosen, err := e.cfg.Choose(ctx, t)
+		chosen, err := e.cfg.Chooser.Choose(ctx)
 		stoodOn = chosen.Record
 		if err == nil {
 			err = e.goesTo(chosen.Server)
 		}
 		if err != nil {
-			e.to, e.toMachine, e.cfg.StandbyOutbox, e.cfg.StandbySentinel = Destination{}, nil, "", nil
 			why = fmt.Sprintf("no server of the fleet for the move of turn %d to go to: %v", e.ring.Turn, err)
 		}
 	}
 	decidedAt := e.cfg.Clock.Now().UTC()
+	if b := pr.Bound; why == "" && b != nil && decidedAt.Before(b.Until) {
+		// A share released twice (ADR 0044, decision 5): a decision of this
+		// turn that was closed before its life ran out, on no statement of
+		// its server that it gave the share up, binds until then.
+		why = fmt.Sprintf("custodian %d's share released under decision %s may be held by fleet server %d until %s — that decision was closed before its life ran out, on no statement of the server that it gave the share up —: nothing more is released for the move of turn %d before then",
+			e.me.Index, b.DecisionID, b.Server, b.Until.UTC().Format(time.RFC3339), e.ring.Turn)
+	}
+	if e.ring != nil && why != "" {
+		// No move is decided, and the record names no server it goes to.
+		e.to, e.toMachine, e.cfg.StandbyOutbox, e.cfg.StandbySentinel = Destination{}, nil, "", nil
+	}
 	payload := decidedPayload{
 		Decision: DecisionFailover, PolicySerial: p.Serial, PolicySHA256: p.Digest(), Sentinel: sid,
 		Trigger: t.Kind, TriggerAt: t.At, EvidenceSHA256: evidence[:],
@@ -398,7 +409,8 @@ func (e *Executor) custodianFailover(ctx context.Context, t Trigger) (Report, er
 		return rep, nil
 	}
 	e.log.Warn("failover decided", slog.String("decision_id", string(payload.DecisionID)), slog.Uint64("custodian", uint64(e.me.Index)))
-	return e.carryOut(ctx, now, rep, OpenDecision{DecisionID: payload.DecisionID, DecidedAt: decidedAt, TriggerAt: t.At, AuditID: auditID, Server: e.to.Server})
+	return e.carryOut(ctx, now, rep, OpenDecision{DecisionID: payload.DecisionID, DecidedAt: decidedAt, TriggerAt: t.At, AuditID: auditID, Server: e.to.Server,
+		Trigger: payload.Trigger, EvidenceSHA256: payload.EvidenceSHA256, PrimaryMeasurementHex: payload.PrimaryMeasurementHex, ReportedLast: payload.ReportedLast})
 }
 
 // didNotGoOn is why a decision of a turn is closed whose restore was
@@ -481,6 +493,16 @@ func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Re
 	// A share the standby says it no longer holds is brought again, at a
 	// pace of its own: what says so is not attested.
 	bringAgain, notBefore := e.cfg.Poll, time.Time{}
+	// Beside this loop, which waits for no server but the one its decision
+	// went to, the custodian watches whether the turn comes together on
+	// another server (watchElsewhere): from when it sees the alarm, and no
+	// longer than this decision is carried out.
+	var elsewhere chan Chosen
+	var stays string // why the decision last stayed where it went, as the log has it
+	beside, stop := context.WithCancel(ctx)
+	var watching sync.WaitGroup
+	end := func() { stop(); watching.Wait() }
+	defer end()
 	for {
 		if !e.cfg.Clock.Now().Before(closes) {
 			return e.notCompleted(rep, open, last)
@@ -498,6 +520,13 @@ func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Re
 				seen := newReport(p, rep.Sentinel, *t, evidence[:], t.Ignored)
 				rep.Trigger, rep.Ignored = seen.Trigger, seen.Ignored
 			}
+		}
+
+		// As a share is released only on the alarm the custodian sees now,
+		// so its decision moves only on it.
+		if t != nil && e.ring != nil && elsewhere == nil {
+			elsewhere = make(chan Chosen, 1)
+			watching.Go(func() { e.watchElsewhere(beside, open.Server, elsewhere) })
 		}
 
 		// Release, when there is a reason to come to the standby: at the
@@ -630,17 +659,151 @@ func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Re
 			last = err
 		}
 
-		// The next look, and no later than the decision's end.
+		// The next look, and no later than the decision's end. A share
+		// released twice (ADR 0044, decision 5): when, meanwhile, the turn
+		// is seen to come together on another server, the server this
+		// decision went to is asked to give this custodian's share up. On
+		// its statement that it did, and on nothing else, the decision is
+		// closed and taken anew to that other server, and carried out from
+		// its beginning. Without the statement nothing more is released
+		// for the turn while this decision is open.
 		pause := wait
 		if left := closes.Sub(e.cfg.Clock.Now()); left < pause {
 			pause = max(left, time.Millisecond)
 		}
-		select {
-		case <-ctx.Done():
-			return rep.fail(ctx.Err()), ctx.Err()
-		case <-time.After(pause):
+		for next := time.After(pause); next != nil; {
+			select {
+			case <-ctx.Done():
+				return rep.fail(ctx.Err()), ctx.Err()
+			case <-next:
+				next = nil
+			case to := <-elsewhere:
+				said, err := e.givenUp(ctx, open, to.Server)
+				if err != nil {
+					if why := err.Error(); why != stays {
+						stays = why
+						e.log.Warn("the turn comes together on another server, and this custodian's decision stays where it went", slog.String("reason", why))
+					}
+					continue
+				}
+				moved, err := e.moveOn(&rep, open, to, said)
+				if err != nil {
+					return rep.fail(err), err
+				}
+				end() // the watch beside the decision that is closed
+				return e.carryOut(ctx, observe, rep, moved)
+			}
 		}
 	}
+}
+
+// watchElsewhere watches, for as long as ctx stands, whether the turn comes
+// together on another server than from, the one this custodian's open
+// decision went to (ADR 0044, decision 5; Chooser.Elsewhere), and says so
+// on found each time it sees it — a server lower in index, so that every
+// move goes down the fleet, and one the move of the turn may go to (endOf).
+// It looks once in the time a server answers one asker in. What it could
+// not find out it says in the log, once.
+func (e *Executor) watchElsewhere(ctx context.Context, from uint32, found chan<- Chosen) {
+	var said string
+	for {
+		to, there, err := e.cfg.Chooser.Elsewhere(ctx, from)
+		switch {
+		case err != nil || !there:
+		case to.Server >= from:
+			err = fmt.Errorf("failover: the turn is said to come together on fleet server %d, which is not lower in index than fleet server %d, where this custodian's decision went", to.Server, from)
+		default:
+			_, err = e.endOf(to.Server)
+		}
+		switch {
+		case ctx.Err() != nil:
+			return
+		case err != nil:
+			if why := err.Error(); why != said {
+				said = why
+				e.log.Warn("whether the turn comes together on another server could not be found out: this custodian looks again", slog.String("reason", why))
+			}
+		case there:
+			select {
+			case found <- to:
+			default: // the one before is still to be taken
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(sentinel.StatementEvery):
+		}
+	}
+}
+
+// givenUp asks the server this custodian's open decision went to to give
+// the custodian's share up, the turn coming together on another server
+// (ADR 0044, decision 5), and returns its statement that it did — which
+// only the statement says (Chooser.GiveUp, AskedStatement.GaveUp). A
+// server that assembled a key with the share, or holds another
+// custodian's beside it, does not say so: the share stays where it is.
+func (e *Executor) givenUp(ctx context.Context, open OpenDecision, elsewhere uint32) (AskedStatement, error) {
+	turn := e.ring.Turn
+	said, err := e.cfg.Chooser.GiveUp(ctx, open.Server, turn, open.DecisionID)
+	switch {
+	case err != nil:
+		return AskedStatement{}, fmt.Errorf("failover: fleet server %d was asked to give up custodian %d's share of turn %d under decision %s, the turn coming together on fleet server %d: %w",
+			open.Server, e.me.Index, turn, open.DecisionID, elsewhere, err)
+	case !said.GaveUp(e.me.Index, turn, open.DecisionID):
+		return AskedStatement{}, fmt.Errorf("failover: fleet server %d does not give up custodian %d's share of turn %d under decision %s, the turn coming together on fleet server %d: nothing more is released for the turn while this decision is open",
+			open.Server, e.me.Index, turn, open.DecisionID, elsewhere)
+	}
+	return said, nil
+}
+
+// moveOn moves this custodian's open decision to another server of the
+// turn (ADR 0044, decision 5): the decision is closed on the statement of
+// the server it went to that it gave the custodian's share up — the
+// statement goes on the record as it came —, and taken anew, on the same
+// trigger, to the server the turn comes together on, with what that
+// choice stood on. It returns the new decision, open. A fault after the
+// first decision is closed leaves the custodian with none: it decides
+// again on the alarm that stands.
+func (e *Executor) moveOn(rep *Report, open OpenDecision, to Chosen, said AskedStatement) (OpenDecision, error) {
+	p := e.cfg.Policy
+	from := open.Server
+	reason := fmt.Sprintf("the move of turn %d comes together on fleet server %d: fleet server %d gave up custodian %d's share under this decision, and the decision is taken anew",
+		e.ring.Turn, to.Server, from, e.me.Index)
+	if err := e.recordClosed(open, reason, &GaveUpStatement{Server: from, Statement: said.Raw}); err != nil {
+		return OpenDecision{}, err
+	}
+	if err := e.goesTo(to.Server); err != nil {
+		return OpenDecision{}, err
+	}
+	decidedAt := e.cfg.Clock.Now().UTC()
+	payload := decidedPayload{
+		Decision: DecisionFailover, PolicySerial: p.Serial, PolicySHA256: p.Digest(), Sentinel: e.from.ID,
+		Trigger: open.Trigger, TriggerAt: open.TriggerAt, EvidenceSHA256: open.EvidenceSHA256,
+		PrimaryMeasurementHex: open.PrimaryMeasurementHex, ReportedLast: open.ReportedLast,
+		StandbyKind: tee.Provider(e.to.Kind), StandbyEndpoint: e.to.Endpoint, DecidedAt: decidedAt,
+		Turn: e.turnOf(), Server: e.to.Server, MovedFrom: open.DecisionID, Chosen: to.Record,
+	}
+	var err error
+	if payload.DecisionID, err = e.cfg.IDs.NewDecisionID(); err != nil {
+		return OpenDecision{}, err
+	}
+	payload.Reason = fmt.Sprintf("%s under failover policy serial %d: custodian %d's share of the move of turn %d goes to fleet server %d, where the turn comes together; fleet server %d gave the share up under decision %s",
+		open.Trigger, p.Serial, e.me.Index, e.ring.Turn, to.Server, from, open.DecisionID)
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return OpenDecision{}, err
+	}
+	auditID, err := e.cfg.Audit.Emit(audit_event.KindFailoverDecided, raw, "", "", "")
+	if err != nil {
+		return OpenDecision{}, err
+	}
+	rep.Decision = &DecisionReport{Decision: payload.Decision, Reason: payload.Reason, DecisionID: payload.DecisionID, AuditID: auditID, DecidedAt: decidedAt}
+	rep.Release, rep.Genome, rep.Custody.Released = nil, nil, nil
+	e.log.Warn("the failover is decided anew within its turn: the turn comes together on another server", slog.String("decision_id", string(payload.DecisionID)),
+		slog.String("moved_from", string(open.DecisionID)), slog.Uint64("from_server", uint64(from)), slog.Uint64("to_server", uint64(to.Server)))
+	return OpenDecision{DecisionID: payload.DecisionID, DecidedAt: decidedAt, TriggerAt: open.TriggerAt, AuditID: auditID, Server: e.to.Server,
+		Trigger: open.Trigger, EvidenceSHA256: open.EvidenceSHA256, PrimaryMeasurementHex: open.PrimaryMeasurementHex, ReportedLast: open.ReportedLast}, nil
 }
 
 // notCompleted closes a decision that ran out its life with no restore
@@ -664,7 +827,7 @@ func (e *Executor) notCompleted(rep Report, open OpenDecision, last error) (Repo
 // own came to nothing (FAILOVER_NOT_COMPLETED): from then on it is open
 // no more, and the custodian is free to decide again.
 func (e *Executor) closeDecision(open OpenDecision, reason string) error {
-	if err := e.recordClosed(open, reason); err != nil {
+	if err := e.recordClosed(open, reason, nil); err != nil {
 		return err
 	}
 	e.log.Warn("the failover was not completed: the decision is closed, and this custodian watches again",
@@ -673,11 +836,13 @@ func (e *Executor) closeDecision(open OpenDecision, reason string) error {
 }
 
 // recordClosed is the record closeDecision makes, and nothing said in the
-// log: what the custodian does next is its caller's to say.
-func (e *Executor) recordClosed(open OpenDecision, reason string) error {
+// log: what the custodian does next is its caller's to say. gaveUp is the
+// statement of the server the decision went to that it gave this
+// custodian's share up, where the decision is closed on it (moveOn).
+func (e *Executor) recordClosed(open OpenDecision, reason string, gaveUp *GaveUpStatement) error {
 	p := e.cfg.Policy
 	raw, err := json.Marshal(notCompletedPayload{DecisionID: open.DecisionID, PolicySerial: p.Serial, PolicySHA256: p.Digest(), Index: e.me.Index,
-		Reason: reason, DecidedAt: open.DecidedAt, ClosedAt: e.cfg.Clock.Now().UTC(), Turn: e.turnOf()})
+		Reason: reason, DecidedAt: open.DecidedAt, ClosedAt: e.cfg.Clock.Now().UTC(), Turn: e.turnOf(), GaveUp: gaveUp})
 	if err == nil {
 		_, err = e.cfg.Audit.Emit(audit_event.KindFailoverNotCompleted, raw, "", "", "")
 	}

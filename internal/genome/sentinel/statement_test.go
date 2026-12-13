@@ -618,3 +618,42 @@ func TestStatementSaysWhatItsServerAssemblesAndGaveUp(t *testing.T) {
 		}
 	}
 }
+
+// A statement kept on a record of what was done on it is read again under
+// its sentinel's key alone: the report it carries was verified when it was
+// taken, and whoever reads the record holds the signature.
+func TestStatementIsReadAgainFromARecord(t *testing.T) {
+	r := newStatementRig(t)
+	s := r.statement(custodianTwo)
+	s.GaveUp = []GaveUp{{Custodian: 2, Turn: 3, DecisionID: "decision-7"}}
+	raw := r.said(s)
+	taken, _, err := ParseStatement(raw, r.answer)
+	must(t, err)
+	read, err := ReadStatement(raw, r.sentinel.Public())
+	must(t, err)
+	if !reflect.DeepEqual(read, taken) || len(read.GaveUp) != 1 || read.Attestation == nil {
+		t.Fatalf("the statement read from a record: %+v; as it was taken: %+v", read, taken)
+	}
+	other, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+	must(t, err)
+	var doc map[string]any
+	must(t, json.Unmarshal(raw, &doc))
+	doc["gave_up"] = []any{}
+	changed, err := json.Marshal(doc)
+	must(t, err)
+	for name, tc := range map[string]struct {
+		raw  []byte
+		key  crypto.SuitePublicKey
+		want string
+	}{
+		"under another sentinel's key": {raw, other.Public(), "the pinned sentinel is"},
+		"changed since it was signed":  {changed, r.sentinel.Public(), "signature does not verify"},
+		"what is no statement":         {[]byte("it gave the share up"), r.sentinel.Public(), "decode"},
+		"with more after it":           {append(append([]byte(nil), raw...), []byte("{}")...), r.sentinel.Public(), "trailing data"},
+		"too long":                     {append(append([]byte(nil), raw...), bytes.Repeat([]byte(" "), MaxStatementBytes)...), r.sentinel.Public(), "at most"},
+	} {
+		if got, err := ReadStatement(tc.raw, tc.key); err == nil || !strings.Contains(err.Error(), tc.want) || !reflect.DeepEqual(got, Statement{}) {
+			t.Errorf("%s: %v; want %q", name, err, tc.want)
+		}
+	}
+}

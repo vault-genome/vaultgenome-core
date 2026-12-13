@@ -135,13 +135,31 @@ type Config struct {
 	// server, and the receipt of its restore. No verifier is given ready
 	// made: a server is verified as the policy pins it, and no other way.
 	Anchors func(kind tee.Provider) *tee.VerifierSpec
-	// Choose, under a policy that names a fleet, chooses the server a move
-	// goes to when a trigger is decided on (ADR 0044, decision 5): a server
-	// of the fleet other than the primary of the turn, with what the choice
-	// stood on, which goes on the decision's record — also when no server
-	// could be chosen, and the decision is declined. A custodian's board
-	// chooses so (Board.Choose).
-	Choose func(ctx context.Context, t Trigger) (Chosen, error)
+	// Chooser, under a policy that names a fleet, chooses where the moves
+	// of this custodian's ring go (ADR 0044, decision 5). A custodian's
+	// board is one (Board).
+	Chooser Chooser
+}
+
+// Chooser chooses where the moves of a custodian's ring go (ADR 0044,
+// decision 5), by what the fleet's servers say of themselves.
+type Chooser interface {
+	// Choose chooses the server a move goes to when a trigger is decided
+	// on: a server of the fleet other than the primary of the turn, with
+	// what the choice stood on, which goes on the decision's record — also
+	// when no server could be chosen, and the decision is declined.
+	Choose(ctx context.Context) (Chosen, error)
+	// Elsewhere says whether the turn is coming together on another server
+	// than from, the one this custodian's open decision went to: a server
+	// lower in index that holds another custodian's share of the turn. It
+	// is asked beside the carrying out of the decision, which does not
+	// wait for it, and ends when ctx does.
+	Elsewhere(ctx context.Context, from uint32) (Chosen, bool, error)
+	// GiveUp asks the server a decision went to to give up this
+	// custodian's share of that turn under that decision, and returns its
+	// statement: whether it did is what the statement says
+	// (AskedStatement.GaveUp).
+	GiveUp(ctx context.Context, server uint32, turn uint64, decision ids.DecisionID) (AskedStatement, error)
 }
 
 // Holder is what a custodian holds between failovers, as its keeper knows
@@ -235,10 +253,10 @@ func wire(cfg Config) (*Executor, error) {
 	switch {
 	case fleet && (cfg.Outbox != "" || cfg.Primary != nil || cfg.StandbyOutbox != "" || cfg.StandbySentinel != nil):
 		return nil, errors.New("failover: under a policy that names a fleet the two ends of a move are fleet servers, and what this custodian holds of each comes by Fleet: Outbox, Primary, StandbyOutbox and StandbySentinel are not given")
-	case fleet && (cfg.Fleet == nil || cfg.Anchors == nil || cfg.Choose == nil):
-		return nil, errors.New("failover: under a policy that names a fleet what this custodian holds of each fleet server (Fleet), what it verifies a server's report with (Anchors) and the choice of the server a move goes to (Choose) are required")
-	case !fleet && (cfg.Fleet != nil || cfg.Anchors != nil || cfg.Choose != nil):
-		return nil, fmt.Errorf("failover: policy serial %d names no fleet: its move goes to the standby it names, and neither Fleet, Anchors nor Choose is given", cfg.Policy.Serial)
+	case fleet && (cfg.Fleet == nil || cfg.Anchors == nil || cfg.Chooser == nil):
+		return nil, errors.New("failover: under a policy that names a fleet what this custodian holds of each fleet server (Fleet), what it verifies a server's report with (Anchors) and what chooses the server a move goes to (Chooser) are required")
+	case !fleet && (cfg.Fleet != nil || cfg.Anchors != nil || cfg.Chooser != nil):
+		return nil, fmt.Errorf("failover: policy serial %d names no fleet: its move goes to the standby it names, and neither Fleet, Anchors nor Chooser is given", cfg.Policy.Serial)
 	case (!fleet && cfg.Outbox == "") || cfg.Coordinator == nil || cfg.Audit == nil || cfg.Events == nil || cfg.IDs == nil || cfg.Clock == nil:
 		return nil, errors.New("failover: outbox, coordinator, audit log, ID generator and clock required")
 	case cfg.Poll <= 0 || (cfg.Policy.Custody == nil && cfg.ConfirmWait <= 0):
@@ -369,16 +387,21 @@ func (e *Executor) progress() (Progress, error) {
 	return pr, err
 }
 
+// endOf is a fleet server as the end the move of this executor's turn may
+// go to: one of the fleet, and not the primary of the turn.
+func (e *Executor) endOf(server uint32) (Destination, error) {
+	if server == e.ring.Primary {
+		return Destination{}, fmt.Errorf("failover: the move of turn %d goes to fleet server %d, the primary of that turn", e.ring.Turn, server)
+	}
+	return e.cfg.Policy.destinationOf(server)
+}
+
 // goesTo makes a fleet server the end the move of this executor's turn goes
-// to: the server as the policy has it, its sentinel, and what this
+// to (endOf): the server as the policy has it, its sentinel, and what this
 // custodian holds of it in the turn after — its copy of the outbox the
 // server's sentinel goes on in, and what verifies the server's TEE there.
-// The server is one of the fleet, and not the primary of the turn.
 func (e *Executor) goesTo(server uint32) error {
-	if server == e.ring.Primary {
-		return fmt.Errorf("failover: the move of turn %d goes to fleet server %d, the primary of that turn", e.ring.Turn, server)
-	}
-	to, err := e.cfg.Policy.destinationOf(server)
+	to, err := e.endOf(server)
 	if err != nil {
 		return err
 	}
@@ -459,6 +482,11 @@ type decidedPayload struct {
 	// standby.
 	Turn   *uint64 `json:"turn,omitempty"`
 	Server uint32  `json:"server,omitempty"`
+	// MovedFrom is, in a decision that moves the custodian's share within
+	// the turn (ADR 0044, decision 5), the decision it was first released
+	// under: closed on the statement of the server it went to that it gave
+	// the share up.
+	MovedFrom ids.DecisionID `json:"moved_from,omitempty"`
 	// Chosen is what the choice of that server stood on (ADR 0044, decision
 	// 5): the custodian's order with every board's score, the facts each
 	// filter stood on for every server of the fleet, and the rule the

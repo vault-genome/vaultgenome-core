@@ -11,6 +11,7 @@ import (
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 )
 
 // Under a policy that names a fleet the genome moves turn after turn (ADR
@@ -94,7 +95,10 @@ func (p Policy) destinationOf(server uint32) (Destination, error) {
 // no turn, a continuation out of its turn or to a server the fleet does
 // not have, a decision of a turn the log has not reached, a decision of a
 // turn before that is neither closed nor that turn's move, two open
-// decisions in one turn.
+// decisions in one turn, and a decision of a turn taken while another of
+// that turn bound the custodian still: closed before its life ran out,
+// with a share released under it, on no statement of its server that it
+// gave the share up (boundUntil).
 func readRingProgress(p Policy, events []audit_event.AuditEvent) (Progress, error) {
 	type decision struct {
 		d       decidedPayload
@@ -111,7 +115,7 @@ func readRingProgress(p Policy, events []audit_event.AuditEvent) (Progress, erro
 	var (
 		decisions []decision
 		of        = map[ids.DecisionID]decidedPayload{}
-		closed    = map[ids.DecisionID]bool{}
+		closed    = map[ids.DecisionID]notCompletedPayload{}
 		restored  = map[ids.DecisionID]restore{}
 		continued []continuation
 		digest    = p.Digest()
@@ -147,7 +151,7 @@ func readRingProgress(p Policy, events []audit_event.AuditEvent) (Progress, erro
 				return Progress{}, fmt.Errorf("failover: audit event %s does not decode", e.EventID)
 			}
 			if c.PolicySerial == p.Serial {
-				closed[c.DecisionID] = true
+				closed[c.DecisionID] = c
 			}
 		case audit_event.KindCrossCloudRestoreCompleted:
 			var c struct {
@@ -218,24 +222,58 @@ func readRingProgress(p Policy, events []audit_event.AuditEvent) (Progress, erro
 		ring.Primary, ring.Turn = c.Server, ring.Turn+1
 	}
 
+	// The decisions a share was released under, by the releases on the log.
+	releases, err := kms.AuthorizedReleases(events)
+	if err != nil {
+		return Progress{}, err
+	}
+	released := map[ids.DecisionID]bool{}
+	for _, r := range releases {
+		released[r.DecisionID] = true
+	}
+
 	// What is left: the turn the custodian is in.
 	pr := Progress{Ring: &ring}
+	before := map[uint64]decidedPayload{} // the decision of a turn that came before the one at hand
 	for _, dec := range decisions {
 		id, turn := dec.d.DecisionID, *dec.d.Turn
+		// A decision of a turn that another of that turn came before (ADR
+		// 0044, decision 5): it was taken when the first bound the custodian
+		// no more — the first ran out its life, or was closed on its
+		// server's statement that it gave the share up.
+		if first, again := before[turn]; again {
+			if closing, was := closed[first.DecisionID]; was {
+				if until, why := p.boundUntil(first, closing, released[first.DecisionID]); dec.d.DecidedAt.Before(until) {
+					return Progress{}, fmt.Errorf("failover: audit event %s records decision %s of turn %d after another of that turn, and before the life of that one ran out: %w", dec.auditID, id, turn, why)
+				}
+			}
+		}
+		before[turn] = dec.d
+		_, done := closed[id]
 		switch {
 		case turn > ring.Turn:
 			return Progress{}, fmt.Errorf("failover: the audit log holds a decision of turn %d (%s, audit event %s); by the moves it records as done the ring is in turn %d", turn, id, dec.auditID, ring.Turn)
-		case moved[id], closed[id]:
+		case moved[id], done:
 			// The move of its turn, or a decision that came to nothing.
 		case turn < ring.Turn:
 			return Progress{}, fmt.Errorf("failover: the audit log holds decision %s of turn %d (audit event %s) neither closed nor carried out as that turn's move, and the ring is in turn %d", id, turn, dec.auditID, ring.Turn)
 		case pr.Open != nil:
 			return Progress{}, fmt.Errorf("failover: the audit log holds two open decisions in turn %d of policy serial %d (%s and %s): one of them was to be closed before the other was taken", turn, p.Serial, pr.Open.DecisionID, id)
 		default:
-			pr.Open = &OpenDecision{DecisionID: id, DecidedAt: dec.d.DecidedAt, TriggerAt: dec.d.TriggerAt, AuditID: dec.auditID, Server: dec.d.Server}
+			pr.Open = &OpenDecision{DecisionID: id, DecidedAt: dec.d.DecidedAt, TriggerAt: dec.d.TriggerAt, AuditID: dec.auditID, Server: dec.d.Server,
+				Trigger: dec.d.Trigger, EvidenceSHA256: dec.d.EvidenceSHA256, PrimaryMeasurementHex: dec.d.PrimaryMeasurementHex, ReportedLast: dec.d.ReportedLast}
 			if r, done := restored[id]; done {
 				rel := r.rel
 				pr.DecisionID, pr.Released = id, &rel
+			}
+		}
+	}
+	// A decision of the turn the ring is in that is closed, and binds the
+	// custodian still.
+	if last, taken := before[ring.Turn]; taken {
+		if closing, was := closed[last.DecisionID]; was {
+			if until, _ := p.boundUntil(last, closing, released[last.DecisionID]); !until.IsZero() {
+				pr.Bound = &BoundDecision{DecisionID: last.DecisionID, Server: last.Server, Until: until}
 			}
 		}
 	}

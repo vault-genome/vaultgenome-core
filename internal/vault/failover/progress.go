@@ -56,6 +56,24 @@ type Progress struct {
 	// confirmed, and Continued and Followed are never set: a continuation
 	// ends the turn (Ring.Moves). Nil under a policy that names one standby.
 	Ring *Ring
+	// Bound, under a policy that names a fleet, is the decision of the turn
+	// the ring is in that binds this custodian still, though it is closed
+	// (ADR 0044, decision 5): a share was released under it, it was closed
+	// before its life ran out, and on no statement of the server it went to
+	// that the server gave the share up. Until that life has run out the
+	// custodian decides nothing in the turn, and so releases nothing more
+	// for it. Nil when no decision binds so.
+	Bound *BoundDecision
+}
+
+// BoundDecision is a closed decision that binds its custodian still
+// (Progress.Bound): Server is the fleet server its share was released to,
+// and Until when its life runs out — by which time that server has
+// destroyed what it held.
+type BoundDecision struct {
+	DecisionID ids.DecisionID
+	Server     uint32
+	Until      time.Time
 }
 
 // OpenDecision is a custodian's decision that is still to be carried out
@@ -71,6 +89,15 @@ type OpenDecision struct {
 	// Server, under a policy that names a fleet, is the index of the fleet
 	// server the decision's move goes to.
 	Server uint32
+	// Trigger is the sign of failure the decision was taken on, and
+	// EvidenceSHA256 the digest of the sentinel's record it stood on;
+	// PrimaryMeasurementHex and ReportedLast, what that record said of the
+	// primary, where it said it. A decision that moves within its turn
+	// (ADR 0044, decision 5) is taken on the same trigger.
+	Trigger               TriggerKind
+	EvidenceSHA256        []byte
+	PrimaryMeasurementHex string
+	ReportedLast          *uint64
 }
 
 // notCompletedPayload is the JSON payload of a KindFailoverNotCompleted
@@ -87,6 +114,12 @@ type notCompletedPayload struct {
 	// Turn, under a policy that names a fleet, is the turn of the ring the
 	// decision was of (ADR 0044, decision 2): the turn is still to be moved.
 	Turn *uint64 `json:"turn,omitempty"`
+	// GaveUp, where the decision is closed because the server it went to
+	// gave this custodian's share up (ADR 0044, decision 5), is that
+	// server's statement as it came: on it, and on nothing else, the
+	// custodian decides again in the turn before the decision's life has
+	// run out.
+	GaveUp *GaveUpStatement `json:"gave_up,omitempty"`
 }
 
 // policyInForcePayload is the JSON payload of a KindPolicyInForce audit

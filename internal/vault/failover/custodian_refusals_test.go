@@ -459,6 +459,11 @@ func TestCustodians_HowARunEndsOtherwise(t *testing.T) {
 	if declined.Decision != DecisionDeclined || declined.PrimaryMeasurementHex == "" || declined.Generation != nil {
 		t.Fatalf("the decision on record %+v", declined)
 	}
+	// Under a policy that names one standby the record of a trigger
+	// declined names it, as every decision does: there is nowhere else.
+	if declined.StandbyEndpoint == "" || declined.StandbyKind == "" || declined.StandbyEndpoint != q.pol.Standby.Endpoint {
+		t.Fatalf("the standby in the record of the trigger declined: %q, %q", declined.StandbyKind, declined.StandbyEndpoint)
+	}
 
 	// Nothing to name the decision by, or a log that does not take it:
 	// nothing moves.

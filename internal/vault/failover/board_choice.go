@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 )
 
 // At a trigger a custodian chooses, by itself, the server the move of the
@@ -109,6 +110,8 @@ type ChosenServer struct {
 	Holds []uint32 `json:"holds,omitempty"`
 }
 
+var _ Chooser = (*Board)(nil)
+
 // ErrNoServerToChoose: at a trigger no server of the custodian's order
 // answered now and passed its filters. The decision is declined on the
 // record, with what was found, and the turn is still to be moved.
@@ -125,15 +128,51 @@ var ErrNoServerToChoose = errors.New("failover: no server of this custodian's or
 // the lowest index if there are two, and otherwise the first in the order.
 // The choice comes with its record, also when no server could be chosen
 // (ErrNoServerToChoose).
-func (b *Board) Choose(ctx context.Context) (Chosen, error) {
+func (b *Board) Choose(ctx context.Context) (Chosen, error) { return b.choose(ctx, 0) }
+
+// Elsewhere says whether the turn is coming together on another server
+// than from, the one this custodian's open decision went to (ADR 0044,
+// decision 5: a share released twice): a server of the custodian's order
+// lower in index than from, that answers now and passes the custodian's
+// filters now, and whose statement says it holds another custodian's
+// share of this turn — the lowest index of such. It comes with the record
+// of that choice, as Choose's does. Only the servers lower in index are
+// asked.
+func (b *Board) Elsewhere(ctx context.Context, from uint32) (Chosen, bool, error) {
+	chosen, err := b.choose(ctx, from)
+	switch {
+	case errors.Is(err, ErrNoServerToChoose):
+		return Chosen{}, false, nil
+	case err != nil:
+		return Chosen{}, false, err
+	}
+	return chosen, true, nil
+}
+
+// GiveUp asks the server this custodian's decision went to to give up the
+// share the custodian released to it in that turn under that decision, and
+// returns the server's statement (StatementAsk.GiveUp).
+func (b *Board) GiveUp(ctx context.Context, server uint32, turn uint64, decision ids.DecisionID) (AskedStatement, error) {
+	return b.cfg.Ask.GiveUp(ctx, server, turn, decision)
+}
+
+// choose is Choose among every server of the order, when below is 0; and
+// otherwise among the servers of the order lower in index than below, of
+// which only one that holds another custodian's share of the turn is
+// chosen (Elsewhere).
+func (b *Board) choose(ctx context.Context, below uint32) (Chosen, error) {
 	started := b.cfg.Ask.Clock.Now().UTC()
 	order, err := b.Order()
 	if err != nil {
 		return Chosen{}, err
 	}
+	among := func(server uint32) bool { return below == 0 || server < below }
 	within, done := context.WithTimeout(ctx, b.answer)
 	var asking sync.WaitGroup
 	for _, ranked := range order.Ranked {
+		if !among(ranked.Server) {
+			continue
+		}
 		asking.Add(1)
 		go func() {
 			defer asking.Done()
@@ -181,12 +220,16 @@ func (b *Board) Choose(ctx context.Context) (Chosen, error) {
 	for place, ranked := range order.Ranked {
 		s := &rec.Servers[slices.IndexFunc(rec.Servers, func(s ChosenServer) bool { return s.Server == ranked.Server })]
 		s.Place, s.Rank, s.Scores = place+1, ranked.Rank, ranked.Scores
-		if s.Now && s.Failed == "" {
+		if s.Now && s.Failed == "" && among(s.Server) {
 			candidates = append(candidates, s.Server)
 			if len(s.Holds) > 0 {
 				holding = append(holding, s.Server)
 			}
 		}
+	}
+	if below != 0 {
+		// Elsewhere: the first of the order is no reason to move.
+		candidates = nil
 	}
 	if rec.Server, rec.By = chosenAmong(candidates, holding); rec.Server == 0 {
 		return Chosen{Record: rec}, fmt.Errorf("%w: %d in its order, asked within %s", ErrNoServerToChoose, len(order.Ranked), b.answer)

@@ -48,7 +48,7 @@ type ring struct {
 	sites   []*ringSite
 	base    string
 	// goes is the fleet server the drill has every custodian choose for the
-	// move it decides on next (Config.Choose).
+	// move it decides on next (drillChooser).
 	goes atomic.Uint32
 	// registry, when set, is the verifier registry of every custodian's
 	// coordinator in place of one that verifies any chip of the fleet's: a
@@ -82,12 +82,25 @@ func newRing(t *testing.T) *ring {
 	return newRingOf(t, func(server uint32) string { return fmt.Sprintf("fleet-server-%d-v1", server) })
 }
 
+// newRingOfThree is newRing with a key that all three custodians' shares
+// give, and no two of them.
+func newRingOfThree(t *testing.T) *ring {
+	t.Helper()
+	return newRingWith(t, 3, func(server uint32) string { return fmt.Sprintf("fleet-server-%d-v1", server) })
+}
+
 // newRingOf is newRing with the image each server runs: with one image for
 // all, every server attests the same measurement, and what tells one from
 // another is its chip alone.
 func newRingOf(t *testing.T, image func(server uint32) string) *ring {
 	t.Helper()
-	r := &ring{quorum: newQuorum(t), base: t.TempDir()}
+	return newRingWith(t, 2, image)
+}
+
+// newRingWith is newRingOf with the number of shares that give the key.
+func newRingWith(t *testing.T, threshold int, image func(server uint32) string) *ring {
+	t.Helper()
+	r := &ring{quorum: newQuorumOf(t, threshold), base: t.TempDir()}
 	fleet := &Fleet{Primary: 1}
 	for i := uint32(1); i <= 3; i++ {
 		server := newRingServer(t, image(i), byte(0x10+i))
@@ -184,13 +197,28 @@ func (r *ring) executorConfig(i int) Config {
 			return r.outboxOf(server, turn)
 		},
 		Anchors: simulatedAnchor,
-		Choose: func(context.Context, Trigger) (Chosen, error) {
-			if to := r.goes.Load(); to != 0 {
-				return Chosen{Server: to}, nil
-			}
-			return Chosen{}, errors.New("the drill names no server")
-		},
+		Chooser: drillChooser{r},
 	}
+}
+
+// drillChooser chooses for a custodian of the drill the server the drill
+// names (ring.goes); it sees the turn come together nowhere else, and asks
+// no server to give a share up.
+type drillChooser struct{ r *ring }
+
+func (c drillChooser) Choose(context.Context) (Chosen, error) {
+	if to := c.r.goes.Load(); to != 0 {
+		return Chosen{Server: to}, nil
+	}
+	return Chosen{}, errors.New("the drill names no server")
+}
+
+func (drillChooser) Elsewhere(context.Context, uint32) (Chosen, bool, error) {
+	return Chosen{}, false, nil
+}
+
+func (drillChooser) GiveUp(context.Context, uint32, uint64, ids.DecisionID) (AskedStatement, error) {
+	return AskedStatement{}, errors.New("the drill asks no server to give a share up")
 }
 
 // receives has a fleet server take the move of a turn, as the daemon of a

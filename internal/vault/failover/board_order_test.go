@@ -68,7 +68,13 @@ type boardsDrill struct {
 
 func boardsAtWork(t *testing.T) *boardsDrill {
 	t.Helper()
-	d := &boardsDrill{ring: newRing(t), boards: map[int]*Board{}}
+	return boardsOf(t, newRing(t))
+}
+
+// boardsOf is boardsAtWork on a ring the test made.
+func boardsOf(t *testing.T, r *ring) *boardsDrill {
+	t.Helper()
+	d := &boardsDrill{ring: r, boards: map[int]*Board{}}
 	_, d.canary, d.results, d.gen0 = d.atWork()
 	d.machinesSaid()
 	for s := uint32(1); s <= 3; s++ {

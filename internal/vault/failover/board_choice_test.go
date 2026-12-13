@@ -335,7 +335,7 @@ func TestRing_TheMoveGoesWhereTheBoardChooses(t *testing.T) {
 	ctx := context.Background()
 	byBoard := func(i int, b *Board) Config {
 		cfg := d.executorConfig(i)
-		cfg.Choose = func(ctx context.Context, _ Trigger) (Chosen, error) { return b.Choose(ctx) }
+		cfg.Chooser = b
 		return cfg
 	}
 	decided := func(i int) decidedPayload {
@@ -453,4 +453,91 @@ func TestChoose_AQuestionOnItsWayIsWaitedFor(t *testing.T) {
 		t.Errorf("fleet server 2 was sent %d questions; the one on its way was its answer of now", n)
 	}
 	b.Wait()
+}
+
+// Whether the turn comes together elsewhere than on the server a
+// custodian's share went to: on a server of its order lower in index,
+// which answers now, passes its filters, and holds another custodian's
+// share of the turn. Only the servers lower in index are asked, and a
+// share higher up, or the custodian's own, is no reason to move.
+func TestChoose_WhetherTheTurnComesTogetherElsewhere(t *testing.T) {
+	d := boardsAtWork(t)
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	d.intruded()
+	sent := &questions{via: d.custodians[0].transport, sent: map[string]int{}}
+	one := d.board(1, sent)
+	d.pass(2 * time.Second)
+	asksServers(t, one)
+	held := func(server int) bool {
+		view, _ := d.sites[server-1].taking.Load().CustodyView()
+		for _, k := range view.Keys {
+			if len(k.Held) > 0 {
+				return true
+			}
+		}
+		return false
+	}
+	run := func(custodian int, to uint32) chan Report {
+		d.goes.Store(to)
+		ex, err := New(d.executorConfig(custodian))
+		must(t, err)
+		done := make(chan Report, 1)
+		go func() {
+			rep, _ := ex.Run(ctx)
+			done <- rep
+		}()
+		d.until("the custodian's share to be where it went", func() bool { return held(int(to)) })
+		return done
+	}
+
+	// Nobody holds a share: nowhere. Of the servers, only the one below is
+	// asked.
+	d.pass(2 * time.Second)
+	if c, there, err := one.Elsewhere(ctx, 3); err != nil || there || c.Server != 0 || c.Record != nil {
+		t.Fatalf("with no share anywhere: %+v, %v, %v", c, there, err)
+	}
+	if first, second, third := sent.to(d.ring, 1), sent.to(d.ring, 2), sent.to(d.ring, 3); first != 1 || second != 2 || third != 1 {
+		t.Errorf("the servers were sent %d, %d and %d questions; only the one below the third was to be asked", first, second, third)
+	}
+
+	// Custodian 2's share is on server 3: from there the turn comes
+	// together nowhere lower, and from server 2 neither.
+	second := run(2, 3)
+	for _, from := range []uint32{3, 2} {
+		d.pass(2 * time.Second)
+		if c, there, err := one.Elsewhere(ctx, from); err != nil || there {
+			t.Fatalf("from fleet server %d, with a share on server 3 alone: %+v, %v, %v", from, c, there, err)
+		}
+	}
+
+	// Custodian 3's share goes to server 2: from server 3 the turn comes
+	// together there.
+	third := run(3, 2)
+	d.pass(2 * time.Second)
+	c, there, err := one.Elsewhere(ctx, 3)
+	must(t, err)
+	if !there || c.Server != 2 || c.Record == nil || c.Record.Server != 2 || c.Record.By != ChosenHolds || !reflect.DeepEqual(placed(c.Record)[1], []int{2, 1, 1, 3}) {
+		t.Fatalf("from fleet server 3, with custodian 3's share on server 2: %+v, %v, %+v", c, there, c.Record)
+	}
+	// Custodian 3's own board sees its own share there: no other's.
+	d.pass(2 * time.Second)
+	if c, there, err := d.boards[3].Elsewhere(ctx, 3); err != nil || there {
+		t.Fatalf("the board of the custodian whose own share is on server 2: %+v, %v, %v", c, there, err)
+	}
+	// From server 2 itself there is nothing lower — also with server 3's
+	// statement of now in hand, which says it holds custodian 2's share.
+	d.pass(2 * time.Second)
+	must(t, one.Ask(ctx, 3))
+	if c, there, err := one.Elsewhere(ctx, 2); err != nil || there {
+		t.Fatalf("from fleet server 2: %+v, %v, %v", c, there, err)
+	}
+	// What cannot be counted is said, and is no answer.
+	d.emit(d.custodians[0], audit_event.KindPolicyInForce, map[string]any{"policy_serial": d.pol.Serial + 1})
+	if _, there, err := one.Elsewhere(ctx, 3); err == nil || there || !strings.Contains(err.Error(), "rollback refused") {
+		t.Errorf("a board whose log shows a later policy: %v, %v", there, err)
+	}
+	d.pass(d.life())
+	<-second
+	<-third
 }

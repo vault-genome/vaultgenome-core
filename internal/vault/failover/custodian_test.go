@@ -426,6 +426,13 @@ func (c custodianKeys) Resolve(kid ids.KeyID, want keys.Purpose) (keys.Verifying
 
 func newQuorum(t *testing.T, gateVals ...float32) *quorum {
 	t.Helper()
+	return newQuorumOf(t, 2, gateVals...)
+}
+
+// newQuorumOf is newQuorum with the number of shares, of the three
+// custodians', that give the key.
+func newQuorumOf(t *testing.T, threshold int, gateVals ...float32) *quorum {
+	t.Helper()
 	q := &quorum{t: t, state: t.TempDir(), outbox: filepath.Join(t.TempDir(), "outbox"), restores: t.TempDir(), clock: &drillClock{}, viewHeld: make(chan struct{}, 1)}
 	must(t, os.MkdirAll(q.outbox, 0o755))
 	writeModel(t, q.state, "weights v1", 1.5, -2)
@@ -440,7 +447,7 @@ func newQuorum(t *testing.T, gateVals ...float32) *quorum {
 
 	resolver := custodianKeys{}
 	indices := map[ids.KeyID]uint32{}
-	custody := &Custody{Threshold: 2}
+	custody := &Custody{Threshold: threshold}
 	for i := uint32(1); i <= 3; i++ {
 		c := &custodian{index: i, kid: ids.KeyID(fmt.Sprintf("custodian-%d", i)), signer: keys.NewInMemoryStore(clock), audit: &memAudit{}, outbox: q.outbox, stop: revocation.List{Serial: 1}}
 		c.escrow, err = escrow.GenerateKey(kms.PolicyForThisProcess().Writes())
@@ -486,7 +493,7 @@ func newQuorum(t *testing.T, gateVals ...float32) *quorum {
 		LateReleases: func(kid ids.KeyID) []receipt.Release { return q.taking.Load().Late(kid) }})
 	must(t, err)
 	q.rest, q.holder, q.keystore = rest, &holder{q: q}, keystore
-	q.serve(resolver, &crosscloud.Custody{Threshold: 2, Custodians: indices})
+	q.serve(resolver, &crosscloud.Custody{Threshold: threshold, Custodians: indices})
 	q.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if q.down.Load() || (q.noReceipt.Load() && strings.HasSuffix(r.URL.Path, "/receipt")) ||
 			(strings.HasSuffix(r.URL.Path, "/refusal") && q.refusalsLost.Add(-1) >= 0) {

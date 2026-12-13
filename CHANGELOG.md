@@ -141,7 +141,7 @@ given release can still open.
   executor is of the turn its custodian's log has the ring in, on that
   turn's primary: its copy of each fleet server's outbox in a turn comes
   by `Config.Fleet`, and the server a move goes to is chosen when a
-  trigger is decided on (`Config.Choose`). The decision names the turn
+  trigger is decided on (`Config.Chooser`). The decision names the turn
   and the server, and the share is released in the turn, under that
   decision and to that server alone: `NewRingGate` narrows a release to
   the decision open on the custodian's log in the turn the ring is in, so
@@ -359,13 +359,37 @@ given release can still open.
   is waited for. It chooses among the servers whose statement is of now
   and that pass the custodian's filters as they stand then: the one that
   already holds another custodian's share of this turn, the lowest index
-  of two, and otherwise the first in the order. `Config.Choose` returns
-  the choice with what it stood on, and `FAILOVER_DECIDED` keeps it
+  of two, and otherwise the first in the order. What chooses for an
+  executor (`Config.Chooser`; a custodian's board does) gives the choice
+  with what it stood on, and `FAILOVER_DECIDED` keeps it
   (`chosen`): the order with every board's score, each server's line and
   whose shares of the turn it holds, the newest generation, the other
   custodians' boards, the server and the rule it was chosen by. A
   trigger on which no server could be chosen is declined with the same
   record. No program is given a board yet.
+- **A custodian's decision moves within its turn on the first server's
+  statement, and on nothing else** (ADR 0044, decision 5, "a share
+  released twice"; `internal/vault/failover`, `ring_moves.go`). Beside
+  the carrying out of its decision a custodian watches whether the turn
+  comes together on another server (`Board.Elsewhere`): one of its order
+  lower in index than the one its decision went to, that answers now,
+  passes its filters and holds another custodian's share of the turn.
+  The carrying out waits for no server but its own. When the custodian
+  sees such a server it asks its own to give its share up
+  (`Board.GiveUp`); on that server's statement that it did, the decision
+  is closed with the statement as it came
+  (`FAILOVER_NOT_COMPLETED.gave_up`) and taken anew on the same trigger
+  to the other server (`FAILOVER_DECIDED.moved_from`, with what the
+  choice stood on). Without the statement the decision stays where it
+  went, and why is in the custodian's log once. The rule is held where
+  the ring is read from the custodian's log: a log on which a decision of
+  a turn was taken while another of that turn bound the custodian still —
+  closed before its life ran out, with a share released under it, on no
+  statement of its server under that server's sentinel key — is read by
+  neither the gate of the custodian's releases nor its executor. A
+  custodian that a closed decision binds so (`Progress.Bound`) declines
+  an alarm, on its record, until that life has run out. No program is
+  given a board yet.
 
 ### Changed
 

@@ -466,6 +466,25 @@ func SignStatement(s Statement, key *crypto.SigningKey) (Statement, error) {
 // EncodeStatement is the statement as it is sent and kept.
 func EncodeStatement(s Statement) ([]byte, error) { return encode(s) }
 
+// ReadStatement decodes a fleet server's statement as it was kept — on a
+// custodian's record of what it did on it — and accepts it when it is well
+// formed and signed under that sentinel key. The report it carries was
+// verified when the statement was taken (ParseStatement); whoever reads it
+// again from a record holds the signature, and no verifier of the chip.
+func ReadStatement(raw []byte, key crypto.SuitePublicKey) (Statement, error) {
+	if len(raw) > MaxStatementBytes {
+		return Statement{}, fmt.Errorf("sentinel: a statement of %d bytes; at most %d", len(raw), MaxStatementBytes)
+	}
+	var s Statement
+	if err := decode(raw, &s); err != nil {
+		return Statement{}, err
+	}
+	if err := verify(s, key); err != nil {
+		return Statement{}, err
+	}
+	return s, nil
+}
+
 // EvidenceSHA256 names the report a statement carries: the hex SHA-256 of
 // its evidence, as a record of what was done on the statement keeps it.
 func (s Statement) EvidenceSHA256() string {

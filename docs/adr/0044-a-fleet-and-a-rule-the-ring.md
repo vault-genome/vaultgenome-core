@@ -333,6 +333,27 @@ custodian releases nothing more for the turn until its decision's life
 has run out, by which time the server has destroyed what it held
 (ADR 0042).
 
+The custodian looks for such a server beside the carrying out of its
+decision, which waits for no server but its own: once in the time a
+server answers one asker in, among the servers of its order lower in
+index than the one its decision went to, by their statements of now and
+its own filters. It looks, and moves, only on the alarm it sees now, as
+it releases only on it. The move is on its record: the first decision is
+closed with the server's statement as it came, and a decision is taken
+anew on the same trigger, naming the decision it moved from and what the
+choice of the other server stood on. Every move goes down the fleet.
+
+The rule is held where the ring is read from the custodian's log, so
+that what releases by the log and what decides by it are both held to
+it. A decision of a turn taken while another of that turn bound the
+custodian still — closed before its life ran out, with a share released
+under it, on no statement of the server it went to — makes the log one
+that is not read: the statement is the server's own, under its sentinel
+key as the policy names it, under this policy, said to this custodian,
+and names that custodian's share of the turn under that decision. A
+custodian whom a closed decision binds so declines an alarm, on its
+record, until that life has run out.
+
 **Going on.** A destination goes on — its sentinel seals, the model trains
 and answers — only on the words of as many custodians as give a key back,
 each naming the generation restored there and the new turn (ADR 0042,
