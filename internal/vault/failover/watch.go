@@ -5,6 +5,8 @@ package failover
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -83,6 +85,14 @@ type Watcher struct {
 	pin      SentinelPin
 	verifier tee.Verifier
 	now      func() time.Time
+	// turn is, under a policy that names a fleet, the turn of the ring the
+	// watch is of (ADR 0044, decision 2): a heartbeat and a compromise
+	// report count only when they name it. before is what the sentinel may
+	// still name in turn 0 of a policy: the turn it was in under the policy
+	// before (CountsBefore). Both nil under a policy that names one standby,
+	// where a word counts whatever it names.
+	turn   *sentinel.RingTurn
+	before *said
 
 	hb    *sentinel.Heartbeat
 	hbRaw []byte
@@ -135,6 +145,134 @@ func NewWatcher(p Policy, outbox string, now func() time.Time, primary tee.Verif
 func newWatcher(p Policy, pin SentinelPin, subject, outbox string, now func() time.Time, verifier tee.Verifier) *Watcher {
 	return &Watcher{policy: p, outbox: outbox, pin: pin, verifier: verifier, now: now, seen: map[string]bool{}, subject: subject,
 		log: slog.New(slog.DiscardHandler)}
+}
+
+// NewRingWatcher watches, under a policy that names a fleet, the outbox of
+// the primary of the turn the ring is in (ADR 0044, decision 2): the
+// sentinel of that fleet server, as the policy pins it, its TEE's reports
+// verified by verifier. A heartbeat and a compromise report count only when
+// they name this policy and this turn.
+//
+// A server may be the primary of more than one turn, under one sentinel
+// key, and its sentinel numbers its heartbeats from the start in the
+// outbox of each. Counted by its key alone, a heartbeat of a turn before
+// would stand in the way of every one of this turn until their numbers
+// passed it — the watch would read silence, and move a genome from a server
+// that is at work —, and a word of a turn before that says the sentinel was
+// stopped by its operator would stand the watch down while the primary is
+// lost. So what the sentinel said in another turn is no word of this one:
+// it is noted, once, and the watch goes on from what it holds.
+func NewRingWatcher(p Policy, ring Ring, outbox string, now func() time.Time, verifier tee.Verifier) (*Watcher, error) {
+	if !p.NamesFleet() {
+		return nil, fmt.Errorf("failover: policy serial %d names no fleet: its primary is watched by NewWatcher", p.Serial)
+	}
+	pin, err := p.sentinelOf(ring.Primary)
+	if err != nil {
+		return nil, err
+	}
+	w := newWatcher(p, pin, "primary", outbox, now, verifier)
+	w.turn = &sentinel.RingTurn{PolicySerial: p.Serial, PolicySHA256: hex.EncodeToString(p.Digest()), Turn: ring.Turn}
+	return w, nil
+}
+
+// CountsBefore has a watch of turn 0 also count what the sentinel says under
+// the operator's policy before this one: of that serial and digest, and in
+// that turn of its ring — nil when the policy before named no fleet, and
+// its sentinel names no turn. Under the operator's next policy the ring
+// begins again at turn 0 where the sentinel is, and the custodians are
+// given the policy one after another, as the sentinel is: until the
+// sentinel is started under it, it speaks under the policy before, in the
+// turn it was in. A custodian knows that turn from its own log, and counts
+// that one: no other word of an earlier policy is a word of this watch.
+func (w *Watcher) CountsBefore(serial uint64, digest []byte, turn *uint64) error {
+	switch {
+	case w.turn == nil:
+		return errors.New("failover: a watch under a policy that names one standby counts a sentinel's word whatever policy it names")
+	case w.turn.Turn != 0:
+		return fmt.Errorf("failover: a sentinel speaks under the policy before only until it is started under this one, in turn 0; this watch is of turn %d", w.turn.Turn)
+	case serial == 0 || serial >= w.turn.PolicySerial || len(digest) != sha256.Size:
+		return fmt.Errorf("failover: the policy before policy serial %d is named by a lower serial and its digest", w.turn.PolicySerial)
+	}
+	b := said{named: true, serial: serial, digest: hex.EncodeToString(digest)}
+	if turn != nil {
+		t := *turn
+		b.turn = &t
+	}
+	w.before = &b
+	return nil
+}
+
+// said is what a word of the sentinel's — a heartbeat, a compromise report
+// — names itself under: the operator's policy, by serial and digest, and
+// the turn of its ring. named is false for a word that names no policy.
+type said struct {
+	named  bool
+	serial uint64
+	digest string
+	turn   *uint64
+}
+
+// saidBy is what a heartbeat names itself under: the policy its custodians
+// are under, and its turn.
+func saidBy(h sentinel.Heartbeat) said {
+	if h.Custody == nil {
+		return said{}
+	}
+	return said{named: true, serial: h.Custody.PolicySerial, digest: h.Custody.PolicySHA256, turn: h.Custody.Turn}
+}
+
+// saidIn is what a compromise report names itself under.
+func saidIn(c sentinel.Compromise) said {
+	if c.Ring == nil {
+		return said{}
+	}
+	turn := c.Ring.Turn
+	return said{named: true, serial: c.Ring.PolicySerial, digest: c.Ring.PolicySHA256, turn: &turn}
+}
+
+func (s said) String() string {
+	of := "no turn"
+	if s.turn != nil {
+		of = fmt.Sprintf("turn %d", *s.turn)
+	}
+	if !s.named {
+		return of + ", under no policy it names"
+	}
+	digest := s.digest
+	if len(digest) > 12 {
+		digest = digest[:12] + "…"
+	}
+	return fmt.Sprintf("%s under policy serial %d (%s)", of, s.serial, digest)
+}
+
+// is reports whether a word names itself under that policy and that turn.
+func (s said) is(serial uint64, digest string, turn uint64) bool {
+	return s.named && s.turn != nil && s.serial == serial && s.digest == digest && *s.turn == turn
+}
+
+// ofTheTurn says whether a word of the sentinel's counts by what it names
+// itself under: under a policy that names a fleet, this policy and the
+// turn the watch is of — or, in turn 0, what the sentinel named under the
+// policy before (CountsBefore). Under a policy that names one standby
+// every word counts, as it always did.
+func (w *Watcher) ofTheTurn(s said) error {
+	if w.turn == nil {
+		return nil
+	}
+	if s.is(w.turn.PolicySerial, w.turn.PolicySHA256, w.turn.Turn) {
+		return nil
+	}
+	if b := w.before; b != nil {
+		switch {
+		case b.turn != nil && s.is(b.serial, b.digest, *b.turn):
+			return nil
+		case b.turn == nil && s.turn == nil && (!s.named || (s.serial == b.serial && s.digest == b.digest)):
+			// The policy before named no fleet: its sentinel names no turn,
+			// and its report of a compromise names no policy.
+			return nil
+		}
+	}
+	return fmt.Errorf("it is of %s; this watch is of turn %d under policy serial %d", s, w.turn.Turn, w.turn.PolicySerial)
 }
 
 // keptHeartbeat is a heartbeat as it was read from where a watcher keeps
@@ -218,6 +356,13 @@ func (w *Watcher) Keep(dir string, log *slog.Logger) error {
 // of the heartbeat then, and it is asked again.
 func (w *Watcher) recall(now time.Time) bool {
 	k := w.unheld
+	// A heartbeat kept in another turn is no word of this one: the watch
+	// waits for a first heartbeat of its own turn.
+	if err := w.ofTheTurn(saidBy(k.h)); err != nil {
+		w.unheld, w.unheldErr = nil, nil
+		w.notTaken(err)
+		return true
+	}
 	m, err := w.attested(k.h, k.h.Arming)
 	switch {
 	case errors.Is(err, tee.ErrUnreachable):
@@ -350,6 +495,9 @@ func (w *Watcher) observe() *Trigger {
 		c, raw, err := sentinel.ReadCompromise(w.outbox, w.pin.Key)
 		var m tee.Measurement
 		if err == nil {
+			err = w.ofTheTurn(saidIn(c))
+		}
+		if err == nil {
 			m, err = w.attested(c, c.Arming)
 		}
 		switch {
@@ -369,7 +517,9 @@ func (w *Watcher) observe() *Trigger {
 	h, raw, err := sentinel.ReadHeartbeat(w.outbox, w.pin.Key)
 	var m tee.Measurement
 	if err == nil && (w.hb == nil || h.Seq > w.hb.Seq) {
-		m, err = w.attested(h, h.Arming)
+		if err = w.ofTheTurn(saidBy(h)); err == nil {
+			m, err = w.attested(h, h.Arming)
+		}
 	}
 	switch {
 	case err == nil && (w.hb == nil || h.Seq > w.hb.Seq):

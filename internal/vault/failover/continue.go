@@ -245,6 +245,14 @@ type continuedPayload struct {
 	// beside the record's shares it went by. Such a record has no
 	// DecisionID: the custodian carried no failover out.
 	FollowedBy []FollowedWord `json:"followed_by,omitempty"`
+	// Turn and Server, under a policy that names a fleet (ADR 0044,
+	// decision 2): the turn of the ring whose move the record completes, and
+	// the index of the fleet server the genome went to, whose sentinel
+	// Sentinel is. With this record the custodian is in the next turn, and
+	// that server is its primary. Absent under a policy that names one
+	// standby.
+	Turn   *uint64 `json:"turn,omitempty"`
+	Server uint32  `json:"server,omitempty"`
 }
 
 // ContinuationReport is the chain the standby continued, as recorded.

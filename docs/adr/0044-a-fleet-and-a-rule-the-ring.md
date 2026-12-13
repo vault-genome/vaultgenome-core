@@ -94,10 +94,29 @@ released in.
 **One turn performs at most one move.** A move is done when its restore
 is confirmed and the destination's sentinel has sealed under the words of
 as many custodians as give a key back. From then the turn is spent. A
-decision that ran out its life with no restore confirmed is closed as not
-completed, and the turn is still to be moved. A record of a lower serial,
-or of a lower turn under the same serial, than one a machine has acted
-under is refused.
+decision stays open until then, and takes no other beside it: one that
+ran out its life before the move was done — with no restore confirmed, or
+with a restore confirmed on a server that did not go on — is closed as
+not completed, and the turn is still to be moved. A record of a lower
+serial, or of a lower turn under the same serial, than one a machine has
+acted under is refused.
+
+A custodian reads the ring's state from its own log, and from nothing
+else. Each decision, each decision closed and each continuation it
+records names its turn; a decision names the server its move goes to, and
+a continuation the server the genome went to. The continuations on the
+log, in their order, are the moves of turn 0, 1, 2 and so on, each from
+the primary of its turn to another server of the fleet, and the turn the
+custodian is in is the one after the last. A log whose records do not
+hold together so is refused.
+
+A custodian watches the primary of the turn it is in, and counts what
+that server's sentinel says in that turn and nothing it said in another.
+In turn 0 of a policy it also counts what the sentinel says in the turn
+it was in under the policy before, as the custodian's own log has that
+turn: the sentinel speaks under the policy before until it is started
+under the new one, and the custodians are given the new policy one after
+another.
 
 ### 3. What a fleet server says of itself
 

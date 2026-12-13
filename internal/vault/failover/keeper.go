@@ -629,6 +629,12 @@ type Keeper struct {
 // NewKeeper checks the wiring, finds this custodian's place in the policy
 // and reads back from its audit log what it holds.
 func NewKeeper(cfg KeeperConfig) (*Keeper, error) {
+	// A keeper tends the chain of the primary a policy names, or of its
+	// standby. Under a policy that names a fleet the chain is a turn's
+	// (ADR 0044), and no keeper built here tends one yet.
+	if err := cfg.Policy.OneStandby(); err != nil {
+		return nil, err
+	}
 	pin, to := cfg.Policy.primarySentinel(), cfg.Policy.standby()
 	switch {
 	case cfg.Outbox == "" || cfg.Keys == nil || cfg.Sign == nil || cfg.Chip == nil || cfg.ChipKind == "" || cfg.Clock == nil || cfg.Journal == nil:

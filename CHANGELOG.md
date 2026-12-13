@@ -90,6 +90,28 @@ given release can still open.
   schema-3 token under its signature and on the wire are pinned, and
   every receipt recorded on servers reads and writes as it did. No
   destination is told that it is a server of a fleet yet.
+- **A custodian reads the ring from its own log, and watches the primary
+  of its turn** (ADR 0044, decision 2; `internal/vault/failover`,
+  `ring.go`). Under a policy that names a fleet a decision
+  (`FAILOVER_DECIDED`) names its turn and the fleet server its move goes
+  to, a decision closed (`FAILOVER_NOT_COMPLETED`) its turn, and a
+  continuation (`CHAIN_CONTINUED`) the turn it completes and the server
+  the genome went to. `ReadProgress` reads the ring from them: the
+  continuations in their order are the moves of turn 0, 1, 2 and so on,
+  the turn the custodian is in is the one after the last, and its primary
+  the server the last move went to — which may be one the ring was on
+  before. What is left is that turn: one decision open at the most, and
+  whether its restore is confirmed. A restore confirmed is not a move
+  done: a decision whose life ran out before the server went on is closed,
+  and the turn is still to be moved. A log that does not hold together is
+  refused, record by record. `NewRingWatcher` watches the primary of a
+  turn and counts what its sentinel says in that turn alone: a heartbeat
+  or a compromise report of a turn before, under the same key and with a
+  higher number, moves nothing, and a heartbeat kept from a turn before
+  is not taken up. In turn 0 it counts the sentinel's last turn under the
+  policy before as well (`Watcher.CountsBefore`). The records of a policy
+  that names one standby name no turn, and are written as they were. No
+  executor carries a fleet policy out yet.
 
 ### Changed
 

@@ -67,6 +67,9 @@ func (s SentinelPin) CountsArming(arming string) error {
 // TEE and the measurements a release goes to, where it is reached, and the
 // sentinel that goes on with the chain there.
 type Destination struct {
+	// Server is the index of the fleet's server the move goes to; 0 for the
+	// one standby of a policy that names no fleet.
+	Server   uint32
 	Kind     string
 	Endpoint string
 	// Measurements (hex) the destination's TEE must attest one of.

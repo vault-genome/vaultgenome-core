@@ -46,6 +46,16 @@ type Progress struct {
 	// completed (ADR 0042, decision 5); nil when there is none, and always
 	// for the one release authority.
 	Open *OpenDecision
+	// Ring, under a policy that names a fleet, is the state of the ring as
+	// the log holds it (ADR 0044, decision 2): the turn the custodian is in,
+	// the primary of that turn, and the moves that are done. Everything
+	// above is then of that turn, and of no turn before it: Open is the
+	// decision of the turn that is neither closed nor carried out as its
+	// move — it stays open until the server it moves to goes on, which is
+	// the next turn —, DecisionID and Released say that its restore is
+	// confirmed, and Continued and Followed are never set: a continuation
+	// ends the turn (Ring.Moves). Nil under a policy that names one standby.
+	Ring *Ring
 }
 
 // OpenDecision is a custodian's decision that is still to be carried out
@@ -58,6 +68,9 @@ type OpenDecision struct {
 	// sentinel's own clock.
 	TriggerAt time.Time
 	AuditID   ids.AuditEventID
+	// Server, under a policy that names a fleet, is the index of the fleet
+	// server the decision's move goes to.
+	Server uint32
 }
 
 // notCompletedPayload is the JSON payload of a KindFailoverNotCompleted
@@ -71,6 +84,9 @@ type notCompletedPayload struct {
 	Reason       string         `json:"reason"`
 	DecidedAt    time.Time      `json:"decided_at"`
 	ClosedAt     time.Time      `json:"closed_at"`
+	// Turn, under a policy that names a fleet, is the turn of the ring the
+	// decision was of (ADR 0044, decision 2): the turn is still to be moved.
+	Turn *uint64 `json:"turn,omitempty"`
 }
 
 // policyInForcePayload is the JSON payload of a KindPolicyInForce audit
@@ -183,6 +199,9 @@ func (pr Progress) Spent() bool { return !pr.DecisionID.IsZero() || pr.Followed 
 func ReadProgress(p Policy, events []audit_event.AuditEvent) (Progress, error) {
 	if err := notRolledBack(p, events); err != nil {
 		return Progress{}, err
+	}
+	if p.NamesFleet() {
+		return readRingProgress(p, events)
 	}
 	if p.Custody != nil {
 		return readCustodianProgress(p, events)

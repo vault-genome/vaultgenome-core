@@ -187,6 +187,12 @@ func New(cfg Config) (*Executor, error) {
 // wire checks an executor's wiring and policy; whether the policy is
 // spent is New's and Resume's to say.
 func wire(cfg Config) (*Executor, error) {
+	// The move this executor carries out is the one a policy names with its
+	// standby. A policy that names a fleet is carried out turn after turn,
+	// between two of its servers (ADR 0044), and by nothing built here yet.
+	if err := cfg.Policy.OneStandby(); err != nil {
+		return nil, err
+	}
 	switch {
 	case cfg.Outbox == "" || cfg.Coordinator == nil || cfg.Audit == nil || cfg.Events == nil || cfg.IDs == nil || cfg.Clock == nil:
 		return nil, errors.New("failover: outbox, coordinator, audit log, ID generator and clock required")
@@ -305,6 +311,13 @@ type decidedPayload struct {
 	StandbyKind           tee.Provider   `json:"standby_kind"`
 	StandbyEndpoint       string         `json:"standby_endpoint"`
 	DecidedAt             time.Time      `json:"decided_at"`
+	// Turn and Server, under a policy that names a fleet (ADR 0044,
+	// decision 2): the turn of the ring the decision is of, and the index of
+	// the fleet server its move goes to — whose TEE and address StandbyKind
+	// and StandbyEndpoint then are. Absent under a policy that names one
+	// standby.
+	Turn   *uint64 `json:"turn,omitempty"`
+	Server uint32  `json:"server,omitempty"`
 }
 
 // Failover acts on a trigger: choose the genome, record the decision,

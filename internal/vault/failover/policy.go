@@ -916,6 +916,9 @@ func CheckNotSpent(p Policy, events []audit_event.AuditEvent) error {
 		switch {
 		case err != nil:
 			return err
+		case pr.Ring != nil && pr.Spent():
+			return fmt.Errorf("failover: turn %d of policy serial %d already carried out its move (decision %s): its restore is confirmed, and what is left of the turn is the chain fleet server %d goes on with",
+				pr.Ring.Turn, p.Serial, pr.DecisionID, pr.Open.Server)
 		case pr.Spent():
 			return fmt.Errorf("failover: policy serial %d already carried out a failover (decision %s); moving again needs a new policy", p.Serial, pr.DecisionID)
 		}
