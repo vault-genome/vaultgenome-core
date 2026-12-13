@@ -219,6 +219,10 @@ type Receiver struct {
 	custody    *Custody
 	assemblies map[ids.KeyID]*assembly
 	assembling []ids.KeyID
+	// lastTurn is, at a server of a fleet, the latest turn of the ring a
+	// key was assembled here in since this daemon was started; nil while
+	// none was (custody.go).
+	lastTurn *uint64
 	// named is the key this destination last said it is assembling; empty
 	// before it has named one, and from the moment it steps back from the
 	// one it named until its next handshake.

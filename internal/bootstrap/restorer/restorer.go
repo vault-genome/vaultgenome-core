@@ -1109,10 +1109,10 @@ func (r *Restorer) sign(kid string, h bundle.Header, res restore.Result, bundleS
 	r.mu.Unlock()
 	// One release is signed for as v1, as before; a key assembled from
 	// shares as v2, which names every release that gave it and the shares
-	// refused for it up to this moment.
-	schema, custody := receipt.Schema, rec.Custody
+	// refused for it up to this moment — or as v3, when the shares were
+	// released in a turn of a fleet's ring, which names that turn too.
+	schema, custody := receipt.SchemaOf(rec.Custody), rec.Custody
 	if custody != nil {
-		schema = receipt.SchemaV2
 		c := *custody
 		if r.cfg.RefusedShares != nil {
 			c.Refused = r.cfg.RefusedShares(ids.KeyID(kid))

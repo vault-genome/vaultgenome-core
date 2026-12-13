@@ -5,7 +5,7 @@
 - **Deciders:** Serhii Nikolaichuk, Rodion Sorokin
 - **Extends:** ADR 0012 (the sentinel and the failover policy), ADR 0017 (the chip's word over every record), ADR 0039 (the console), ADR 0041 (a standby goes on by itself), ADR 0042 (the authority is a set of custodians), ADR 0043 (the sentinel's arming)
 - **Supersedes, for a policy that names a fleet:** ADR 0012's rule "one policy serial performs at most one failover" and its property "no autonomous hop"; ADR 0041's "a trigger on the standby after the failover is declined"; ADR 0042's rule that a custodian destroys old shares on the word of the one standby
-- **Amends:** the failover policy (`vault-genome/failover-policy/v5`: `fleet`); the sentinel's seal record (`vault-genome/seal-record/v3`), heartbeat (`vault-genome/heartbeat/v4`) and compromise report (`vault-genome/compromise/v3`), the custodian's word (`vault-genome/custody-word/v2`), the restore receipt and the payloads of `FAILOVER_DECIDED`, `FAILOVER_NOT_COMPLETED` and `CHAIN_CONTINUED` (a `turn` in each); two new documents, the fleet server's statement (`vault-genome/fleet-statement/v1`) and the custodian's board (`vault-genome/fleet-board/v1`)
+- **Amends:** the failover policy (`vault-genome/failover-policy/v5`: `fleet`); the sentinel's seal record (`vault-genome/seal-record/v3`), heartbeat (`vault-genome/heartbeat/v4`) and compromise report (`vault-genome/compromise/v3`), the custodian's word (`vault-genome/custody-word/v2`), the key-release token (`key_release_token` schema 4), the restore receipt (`vault-genome/restore-receipt/v3`) and the payloads of `FAILOVER_DECIDED`, `KEY_RELEASE_AUTHORIZED`, `FAILOVER_NOT_COMPLETED` and `CHAIN_CONTINUED` (a `turn` in each); two new documents, the fleet server's statement (`vault-genome/fleet-statement/v1`) and the custodian's board (`vault-genome/fleet-board/v1`)
 
 ## Context
 
@@ -80,6 +80,16 @@ numbered from the start there, and whoever counts heartbeats counts those
 of its own turn. A custodian's word names the turn it is given in, and a
 sentinel takes a word of its turn only. Under the operator's next policy
 the ring begins again at turn 0, on the server the sentinel is on.
+
+A share is released in a turn: its token names the policy and the turn
+under the custodian's signature, and the custodian's record of the
+release keeps both. A fleet server takes a share only under the policy it
+stands under. It assembles a key from shares of one turn — the latest
+that has as many as give the key back —, so what was released in one turn
+gives no key with what was released in another; it takes no share of a
+turn before one it assembled a key in; and the receipt it signs names the
+turn. A custodian confirms a restore only by a receipt of the turn it
+released in.
 
 **One turn performs at most one move.** A move is done when its restore
 is confirmed and the destination's sentinel has sealed under the words of

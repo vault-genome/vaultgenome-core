@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
@@ -138,6 +139,21 @@ type Custody struct {
 	PolicySerial uint64
 	PolicySHA256 string
 	Sentinel     string
+	// Ring says that the operator's policy this destination stands under
+	// names a fleet (ADR 0044): it is a server of that fleet, and a genome
+	// key comes to it as the move of a turn of the ring. Every share is
+	// then released in a turn, which its token names under the custodian's
+	// signature (krt.SchemaVersionRing), and is taken only under this
+	// policy — PolicySerial and PolicySHA256, the digest in hex. A key is
+	// assembled from shares of one turn; a share released in a turn before
+	// one a key was assembled here in is not taken; and the receipt names
+	// the turn. Without Ring a token that names a turn is refused.
+	//
+	// LastTurn, with Ring, is the latest turn a key was assembled here in
+	// before this daemon was started, as its own records keep it; false
+	// when they keep none. Nil: nothing is kept across a start.
+	Ring     bool
+	LastTurn func() (turn uint64, known bool)
 	// HoldingEvery is the least time between two answers to one
 	// custodian; zero selects DefaultHoldingEvery.
 	HoldingEvery time.Duration
@@ -217,12 +233,16 @@ func (c *Custody) checked() (*Custody, error) {
 		return bad("ShareLife must not be negative")
 	case c.Whole != nil && (c.PolicySerial == 0 || c.PolicySHA256 == "" || c.Sentinel == ""):
 		return bad("a destination that says what it holds whole says it under a policy: its serial, its digest and the sentinel it names")
+	case c.Ring && (c.PolicySerial == 0 || !isDigest(c.PolicySHA256)):
+		return bad("a server of a fleet takes shares in the turns of one policy's ring: the policy's serial and the 64 hex of its digest")
+	case !c.Ring && c.LastTurn != nil:
+		return bad("LastTurn is a fleet server's: a destination of a policy that names no fleet takes shares of no turn")
 	case (c.Lineage == nil) != (c.SetOf == nil) || (c.Lineage == nil) != (c.KeepLineage == nil):
 		return bad("a destination that follows the set in force reads a lineage, holds it to the policy and keeps one a custodian brings: all three, or none")
 	}
 	out := &Custody{Threshold: c.Threshold, Custodians: make(map[ids.KeyID]uint32, len(c.Custodians)), MaxKeys: c.MaxKeys, Assembling: c.Assembling, Words: c.Words,
 		Whole: c.Whole, PolicySerial: c.PolicySerial, PolicySHA256: c.PolicySHA256, Sentinel: c.Sentinel, HoldingEvery: c.HoldingEvery, ShareLife: c.ShareLife,
-		Lineage: c.Lineage, SetOf: c.SetOf, KeepLineage: c.KeepLineage}
+		Ring: c.Ring, LastTurn: c.LastTurn, Lineage: c.Lineage, SetOf: c.SetOf, KeepLineage: c.KeepLineage}
 	if out.MaxKeys == 0 {
 		out.MaxKeys = DefaultMaxKeysPerCustodian
 	}
@@ -245,6 +265,12 @@ func (c *Custody) checked() (*Custody, error) {
 		indices[index], out.Custodians[kid] = kid, index
 	}
 	return out, nil
+}
+
+// isDigest says whether s is a SHA-256 in hex, as a record names a policy.
+func isDigest(s string) bool {
+	raw, err := hex.DecodeString(s)
+	return err == nil && len(raw) == sha256.Size && s == hex.EncodeToString(raw)
 }
 
 // sendsBack is how many custodians' refusals of a generation make this
@@ -897,6 +923,10 @@ type heldShare struct {
 	cm      keyshare.Commitments
 	raw     []byte // the share's encoding; zeroed when it is needed no longer
 	release receipt.Release
+	// turn is, at a server of a fleet, the turn of the ring the share was
+	// released in, as its token names it; nil at a destination of a policy
+	// that names no fleet.
+	turn *uint64
 	// until is when the custodian's decision is closed, by this
 	// destination's count (keptUntil).
 	until time.Time
@@ -984,6 +1014,19 @@ type opened struct {
 // fails is put on record with the custodian that signed it. It returns
 // the number of keys the token's shares completed.
 func (r *Receiver) takeShares(token krt.KeyReleaseToken, pk *pendingKey, custodian uint32) (int, error) {
+	turn, err := r.turnOf(token)
+	if err != nil {
+		return 0, err
+	}
+	// What this destination's records keep of the turns it assembled a key
+	// in is read before its own lock is taken: the records have a lock of
+	// their own.
+	var kept *uint64
+	if turn != nil && r.custody.LastTurn != nil {
+		if last, known := r.custody.LastTurn(); known {
+			kept = &last
+		}
+	}
 	entries := make([]opened, 0, len(token.Wrapped))
 	defer func() {
 		for _, e := range entries {
@@ -1039,6 +1082,15 @@ func (r *Receiver) takeShares(token krt.KeyReleaseToken, pk *pendingKey, custodi
 			fmt.Sprintf("crosscloud.HandleKeyReleaseToken: the decision this token's shares were released under is closed by this destination's count (%s after its answer to the handshake; the token gave it %s more): the shares are not taken, and the custodian's next decision brings them again",
 				now.Sub(pk.answered).Round(time.Millisecond), time.Duration(token.DecisionOpenMillis)*time.Millisecond), nil)
 	}
+	// A share released in a turn of the ring is of the move of that turn
+	// (ADR 0044, decision 2): not taken in a turn before one a key was
+	// assembled here in, nor for a key assembled here in another turn. Its
+	// custodian is in a turn this destination is not in; nothing goes on
+	// record against it for that.
+	if reason := r.notOfThisTurnLocked(turn, kept, entries); reason != "" {
+		r.mu.Unlock()
+		return 0, shared_errors.Authority(shared_errors.CodeAttestationDenied, "crosscloud.HandleKeyReleaseToken: "+reason, nil)
+	}
 	// The sharings of each key this token brings, entry by entry: with what
 	// is held, no more sharings of a key than a custodian may have here. A
 	// token that carries a share of one sharing twice is no token
@@ -1089,7 +1141,7 @@ func (r *Receiver) takeShares(token krt.KeyReleaseToken, pk *pendingKey, custodi
 		if was, has := of[e.sharing]; has {
 			zeroize(was.raw)
 		}
-		of[e.sharing] = &heldShare{sharing: e.sharing, cm: e.cm, raw: append([]byte(nil), e.raw...), release: release, until: until}
+		of[e.sharing] = &heldShare{sharing: e.sharing, cm: e.cm, raw: append([]byte(nil), e.raw...), release: release, turn: turn, until: until}
 		// And one word on a generation: its share takes the place of a
 		// refusal of that generation it gave before.
 		if live := r.refusals[e.keyID]; live != nil {
@@ -1112,6 +1164,56 @@ func (r *Receiver) takeShares(token krt.KeyReleaseToken, pk *pendingKey, custodi
 		}
 	}
 	return completed, nil
+}
+
+// turnOf holds a token of shares to the ring this destination is of, and
+// returns the turn its shares were released in: under a policy that names
+// a fleet (Custody.Ring) the token names a turn of that policy's ring,
+// under the custodian's signature; under any other policy it names none,
+// and nil is returned.
+func (r *Receiver) turnOf(token krt.KeyReleaseToken) (*uint64, error) {
+	c, ring := r.custody, token.Ring
+	refused := func(why string) (*uint64, error) {
+		return nil, shared_errors.Authority(shared_errors.CodeAttestationDenied, "crosscloud.HandleKeyReleaseToken: "+why, nil)
+	}
+	switch {
+	case !c.Ring && ring == nil:
+		return nil, nil
+	case !c.Ring:
+		return refused(fmt.Sprintf("the token's shares were released in turn %d of a fleet's ring; the policy this destination stands under names no fleet (ADR 0044)", ring.Turn))
+	case ring == nil:
+		return refused("this destination is a server of a fleet, and takes a share released in a turn of its policy's ring (ADR 0044); the token names none")
+	case ring.PolicySerial != c.PolicySerial || hex.EncodeToString(ring.PolicySHA256) != c.PolicySHA256:
+		return refused(fmt.Sprintf("the token's shares were released under policy serial %d (%s); this destination stands under serial %d (%s)",
+			ring.PolicySerial, short(hex.EncodeToString(ring.PolicySHA256)), c.PolicySerial, short(c.PolicySHA256)))
+	}
+	turn := ring.Turn
+	return &turn, nil
+}
+
+// notOfThisTurnLocked says why shares released in turn are not taken here,
+// or nothing: a key was assembled here in a later turn — in this run
+// (r.lastTurn), or before it (kept, what the destination's records keep) —
+// or a key the token brings a share of was assembled here from the shares
+// of another turn. A turn that is none (a policy with no fleet) refuses
+// nothing. The caller holds the lock.
+func (r *Receiver) notOfThisTurnLocked(turn, kept *uint64, entries []opened) string {
+	if turn == nil {
+		return ""
+	}
+	last := r.lastTurn
+	if kept != nil && (last == nil || *kept > *last) {
+		last = kept
+	}
+	if last != nil && *turn < *last {
+		return fmt.Sprintf("the token's shares were released in turn %d; a key was assembled here in turn %d, and no share of a turn before it is taken (ADR 0044, decision 2)", *turn, *last)
+	}
+	for _, e := range entries {
+		if a := r.assemblies[e.keyID]; a != nil && a.done != nil && a.done.Ring != nil && a.done.Ring.Turn != *turn {
+			return fmt.Sprintf("a share of key %q released in turn %d; the key was assembled here from shares released in turn %d, and a share of another turn is no part of that restore", e.keyID, *turn, a.done.Ring.Turn)
+		}
+	}
+	return ""
 }
 
 // openShare opens one entry of a token of shares and holds it to what it
@@ -1376,6 +1478,16 @@ func (r *Receiver) assemble(kid ids.KeyID) bool {
 		for _, h := range used {
 			done.Releases = append(done.Releases, h.release)
 		}
+		// At a server of a fleet the shares are of one turn (ready): the
+		// receipt names it, and no share of a turn before it is taken here
+		// from now on.
+		if turn := used[0].turn; turn != nil {
+			done.Ring = &receipt.Ring{PolicySerial: r.custody.PolicySerial, PolicySHA256: r.custody.PolicySHA256, Turn: *turn}
+			if r.lastTurn == nil || *turn > *r.lastTurn {
+				last := *turn
+				r.lastTurn = &last
+			}
+		}
 		// What else is held gave nothing to the key: a share of the same
 		// sharing was not needed; one of another sharing is on record.
 		for _, index := range sortedIndices(a.held) {
@@ -1425,6 +1537,12 @@ func (r *Receiver) assemble(kid ids.KeyID) bool {
 // A custodian has one share of a sharing here, so the shares of a sharing
 // are as many as the custodians that released one. A sharing put on record
 // as failed is not looked at again.
+//
+// At a server of a fleet the shares that give a key are of one turn of the
+// ring (ADR 0044, decision 2) — one turn performs one move, and what was
+// released in one turn gives no key with what was released in another —:
+// the latest turn that has shares enough. A share of a turn before it
+// waits for nothing, and goes when its custodian's decision closes.
 func (a *assembly) ready(threshold int) (string, []*heldShare) {
 	bySharing := map[string][]*heldShare{}
 	for _, index := range sortedIndices(a.held) {
@@ -1437,12 +1555,52 @@ func (a *assembly) ready(threshold int) (string, []*heldShare) {
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	// The latest turn that has shares enough, of whichever sharing: a
+	// custodian may hold a share of more than one sharing of a key (ADR
+	// 0042, decision 8), and the sharings give the same key. Among sharings
+	// whose shares are of one turn — and where no share is of a turn — the
+	// first by name, as it was.
+	var (
+		sharing string
+		best    []*heldShare
+	)
 	for _, name := range names {
-		if _, bad := a.failed[name]; !bad && len(bySharing[name]) >= threshold {
-			return name, bySharing[name][:threshold]
+		if _, bad := a.failed[name]; bad {
+			continue
+		}
+		of := ofOneTurn(bySharing[name], threshold)
+		if of != nil && (best == nil || (of[0].turn != nil && best[0].turn != nil && *of[0].turn > *best[0].turn)) {
+			sharing, best = name, of
 		}
 	}
-	return "", nil
+	return sharing, best
+}
+
+// ofOneTurn returns, of the shares of one sharing in the order of their
+// custodians' indices, as many as threshold that were released in one turn
+// — the latest turn that has that many —, or nil. The shares of a
+// destination whose policy names no fleet are of no turn, all of them, and
+// count together as they did.
+func ofOneTurn(shares []*heldShare, threshold int) []*heldShare {
+	var none, best []*heldShare
+	byTurn := map[uint64][]*heldShare{}
+	for _, h := range shares {
+		if h.turn == nil {
+			none = append(none, h)
+			continue
+		}
+		byTurn[*h.turn] = append(byTurn[*h.turn], h)
+	}
+	if len(none) >= threshold {
+		return none[:threshold]
+	}
+	var latest uint64
+	for turn, of := range byTurn {
+		if len(of) >= threshold && (best == nil || turn > latest) {
+			best, latest = of[:threshold], turn
+		}
+	}
+	return best
 }
 
 // combine gives the key back from the shares' encodings and holds it to
@@ -1570,6 +1728,9 @@ type HeldView struct {
 	Custodian string `json:"custodian"`
 	Sharing   string `json:"sharing"`
 	TokenID   string `json:"token_id"`
+	// Turn is, at a server of a fleet, the turn of the ring the share was
+	// released in: a key is assembled from shares of one turn.
+	Turn *uint64 `json:"turn,omitempty"`
 	// KeptUntil is when the share is erased if the key is not assembled by
 	// then: when the decision it was released under is closed, by this
 	// destination's count.
@@ -1601,7 +1762,12 @@ func (r *Receiver) CustodyView() (view CustodyView, ok bool) {
 		for _, index := range sortedIndices(a.held) {
 			for _, sharing := range sortedSharings(a.held[index]) {
 				h := a.held[index][sharing]
-				v.Held = append(v.Held, HeldView{Index: index, Custodian: h.release.Custodian, Sharing: h.sharing, TokenID: h.release.TokenID, KeptUntil: h.until})
+				held := HeldView{Index: index, Custodian: h.release.Custodian, Sharing: h.sharing, TokenID: h.release.TokenID, KeptUntil: h.until}
+				if h.turn != nil {
+					turn := *h.turn
+					held.Turn = &turn
+				}
+				v.Held = append(v.Held, held)
 			}
 		}
 		if a.done != nil {
@@ -1633,6 +1799,10 @@ func (r *Receiver) CustodyView() (view CustodyView, ok bool) {
 
 func cloneCustody(c *receipt.Custody) *receipt.Custody {
 	out := *c
+	if c.Ring != nil {
+		ring := *c.Ring
+		out.Ring = &ring
+	}
 	out.Releases = append([]receipt.Release(nil), c.Releases...)
 	out.Refused = append([]receipt.RefusedShare(nil), c.Refused...)
 	out.SteppedBack = nil

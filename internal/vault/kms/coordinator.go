@@ -244,6 +244,16 @@ type CoordinationRequest struct {
 	// of the policy's own set, and with a release of keys.
 	Lineage []byte
 
+	// Ring, with a release of shares under a policy that names a fleet, is
+	// the turn of the ring this custodian releases in (ADR 0044, decision
+	// 2): the token names it under this authority's signature
+	// (krt.SchemaVersionRing), and so does the record of the release. The
+	// destination takes the shares only with shares of the same turn, and
+	// its receipt has to name that turn for the restore to be confirmed.
+	// Absent under a policy that names no fleet, and with a release of
+	// keys.
+	Ring *krt.Ring
+
 	// SessionID and ManifestID are propagated into audit events as
 	// correlators. Both may be zero if the cross-cloud operation
 	// is not bound to a specific Session / Manifest (rare in
@@ -410,6 +420,10 @@ type keyReleaseAuthorizedPayload struct {
 	// custodian's decision stayed open when the shares were released, as
 	// the token says it (ADR 0042, decision 5).
 	DecisionOpenMillis int64 `json:"decision_open_ms,omitempty"`
+	// Ring, with Shares released under a policy that names a fleet: the
+	// turn of the ring they were released in, as the token says it (ADR
+	// 0044, decision 2).
+	Ring *krt.Ring `json:"ring,omitempty"`
 }
 
 // ReleasedShare is one share a custodian released, as its audit log
@@ -803,6 +817,7 @@ func (c *Coordinator) CoordinateRestore(
 		PolicyReason:           verdict.Reason,
 		AuthorizedAt:           authorizedAt,
 		DecisionOpenMillis:     openFor,
+		Ring:                   ringOf(req.Ring),
 	})
 	if err != nil {
 		return CoordinationResult{HandshakeRequestID: requestID, HandshakeAuditID: hsAuditID, AttestationAuditID: avAuditID, DestinationMeasurement: measurementBytes},
@@ -823,7 +838,11 @@ func (c *Coordinator) CoordinateRestore(
 		return CoordinationResult{HandshakeRequestID: requestID, HandshakeAuditID: hsAuditID, AttestationAuditID: avAuditID, DestinationMeasurement: measurementBytes}, err
 	}
 
-	// 9. Build + sign + dispatch KeyReleaseToken.
+	// 9. Build + sign + dispatch KeyReleaseToken. Shares released in a
+	// turn of a fleet's ring go in a token that names the turn.
+	if req.Ring != nil {
+		schema = krt.SchemaVersionRing
+	}
 	token := krt.KeyReleaseToken{
 		SchemaVersion:          schema,
 		TokenID:                tokenID,
@@ -834,6 +853,7 @@ func (c *Coordinator) CoordinateRestore(
 		PolicyVersion:          c.policy.PolicyVersion(),
 		AuthorizedAt:           authorizedAt,
 		DecisionOpenMillis:     openFor,
+		Ring:                   ringOf(req.Ring),
 		SigningKeyID:           c.signingKID,
 		AuditEventID:           krAuditID,
 		Signature:              []byte{0x00},
@@ -908,6 +928,18 @@ func (c *Coordinator) validateRequest(req CoordinationRequest) error {
 		}
 		return nil
 	}
+	// The turn of a ring goes with a release of shares, and names the
+	// policy it is under in full.
+	ring := func(shares bool) error {
+		switch r := req.Ring; {
+		case r == nil:
+		case !shares:
+			return shared_errors.Structural(shared_errors.CodeCrossFieldInconsistent, "kms.CoordinateRestore: a turn of a ring is a custodian's, with a release of shares; a release of keys is one authority's, and is of no turn", nil)
+		case r.PolicySerial == 0 || len(r.PolicySHA256) != sha256.Size:
+			return shared_errors.Structural(shared_errors.CodeFieldValueInvalid, fmt.Sprintf("kms.CoordinateRestore: Ring names the policy its turn is under by a serial from 1 and the %d bytes of its digest", sha256.Size), nil)
+		}
+		return nil
+	}
 	if req.Share != nil {
 		if len(req.KeysToRelease) != 0 {
 			return shared_errors.Structural(shared_errors.CodeCrossFieldInconsistent, "kms.CoordinateRestore: a request names the keys to release or how a custodian's share is chosen, not both", nil)
@@ -916,6 +948,9 @@ func (c *Coordinator) validateRequest(req CoordinationRequest) error {
 			return err
 		}
 		if err := lineage(true); err != nil {
+			return err
+		}
+		if err := ring(true); err != nil {
 			return err
 		}
 		return c.validateSource(req)
@@ -955,7 +990,19 @@ func (c *Coordinator) validateRequest(req CoordinationRequest) error {
 	if err := lineage(shares); err != nil {
 		return err
 	}
+	if err := ring(shares); err != nil {
+		return err
+	}
 	return c.validateSource(req)
+}
+
+// ringOf is a copy of the turn a release is made in, for the token and
+// the record: nil for none.
+func ringOf(r *krt.Ring) *krt.Ring {
+	if r == nil {
+		return nil
+	}
+	return &krt.Ring{PolicySerial: r.PolicySerial, PolicySHA256: append([]byte(nil), r.PolicySHA256...), Turn: r.Turn}
 }
 
 // MaxSharesOfAKey bounds the shares of one key a custodian releases in one

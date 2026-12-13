@@ -71,6 +71,25 @@ given release can still open.
   records, heartbeats, report and words that a sentinel and its
   custodians wrote before the change verify, and are written and signed
   again as they were. No command starts a sentinel in a turn yet.
+- **A share is released in a turn, and the receipt names it** (ADR 0044,
+  decision 2; `internal/contracts/key_release_token`,
+  `internal/vault/kms`, `internal/bootstrap/crosscloud`,
+  `internal/genome/receipt`). A custodian under a policy that names a
+  fleet releases its share in a turn of the ring: the token is of
+  schema 4 and names the policy and the turn under the custodian's
+  signature, and the record of the release (`KEY_RELEASE_AUTHORIZED`)
+  keeps both. A server of a fleet takes such a share only under the
+  policy it stands under, assembles a key from shares of one turn — the
+  latest that has as many as give the key back — and takes no share of a
+  turn before one it assembled a key in; what it signs for the restore
+  (`vault-genome/restore-receipt/v3`) names the turn, and so does the
+  custodian's record of the restore. A custodian confirms a restore only
+  by a receipt of the turn it released in, whether its share gave the key
+  or came late. A token of shares and a receipt under a policy that
+  names no fleet are what they were, to the byte: the bytes of a
+  schema-3 token under its signature and on the wire are pinned, and
+  every receipt recorded on servers reads and writes as it did. No
+  destination is told that it is a server of a fleet yet.
 
 ### Changed
 

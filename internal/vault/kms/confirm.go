@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
+	krt "github.com/vault-genome/vaultgenome-core/internal/contracts/key_release_token"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
@@ -67,7 +69,11 @@ type AuthorizedRelease struct {
 	KeyIDs                 []ids.KeyID
 	// Shares, when what was released is a custodian's shares of those keys
 	// and not the keys (ADR 0042): which share of which sharing.
-	Shares        []ReleasedShare
+	Shares []ReleasedShare
+	// Ring, when the shares were released in a turn of a fleet's ring (ADR
+	// 0044, decision 2): that turn. The receipt of the restore has to name
+	// the same.
+	Ring          *krt.Ring
 	PolicyVersion string
 	AuthorizedAt  time.Time
 	AuditID       ids.AuditEventID
@@ -115,6 +121,7 @@ func AuthorizedReleases(events []audit_event.AuditEvent) ([]AuthorizedRelease, e
 			DestinationMeasurement: p.DestinationMeasurement,
 			KeyIDs:                 p.KeyIDs,
 			Shares:                 p.Shares,
+			Ring:                   p.Ring,
 			PolicyVersion:          p.PolicyVersion,
 			AuthorizedAt:           p.AuthorizedAt,
 			AuditID:                e.EventID,
@@ -472,6 +479,15 @@ func (c *Coordinator) shareConfirmed(rc receipt.Receipt, measurement []byte, req
 				fmt.Sprintf("kms.ConfirmRestore: receipt custody %s %q, the recorded release says %q", m.field, m.got, m.want), nil)
 		}
 	}
+	// The turn the receipt says the key's shares were released in is the
+	// turn this authority released in, or none when it released in none
+	// (ADR 0044, decision 2): held before a share is said not to have been
+	// needed, so that a restore of another turn is no word on this
+	// authority's decision either way.
+	if !sameRing(cu.Ring, rel.Ring) {
+		return nil, shared_errors.Integrity(shared_errors.CodeAttestationDenied,
+			fmt.Sprintf("kms.ConfirmRestore: the receipt says its key's shares were released in %s; the recorded release was made in %s", receiptRing(cu.Ring), releaseRing(rel.Ring)), nil)
+	}
 	// What the receipt says of the generations stepped back from is held
 	// whatever sharing the key came of, and before a share is said not to
 	// have been needed: a restore this authority records is one whose step
@@ -533,6 +549,9 @@ func (c *Coordinator) shareConfirmed(rc receipt.Receipt, measurement []byte, req
 				return nil, shared_errors.Integrity(shared_errors.CodeCrossFieldInconsistent,
 					fmt.Sprintf("kms.ConfirmRestore: the release answered for (decision %q, request %q, token %q) is not the release the receipt names (decision %q, request %q, token %q) of share %d of key %q of sharing %q",
 						own.DecisionID, own.RequestID, own.TokenID, r.DecisionID, r.RequestID, r.TokenID, index, req.KeyID, cu.Sharing), nil)
+			case !sameRing(cu.Ring, own.Ring):
+				return nil, shared_errors.Integrity(shared_errors.CodeAttestationDenied,
+					fmt.Sprintf("kms.ConfirmRestore: the receipt says its key's shares were released in %s; the release it names (token %q) was made in %s", receiptRing(cu.Ring), own.TokenID, releaseRing(own.Ring)), nil)
 			case own.DestinationKind != rel.DestinationKind || !bytes.Equal(own.DestinationMeasurement, measurement):
 				return nil, shared_errors.Integrity(shared_errors.CodeAttestationDenied,
 					fmt.Sprintf("kms.ConfirmRestore: the receipt is signed by TEE measurement %x; the release it names (token %q) was made to %s %x", measurement, own.TokenID, own.DestinationKind, own.DestinationMeasurement), nil)
@@ -551,6 +570,38 @@ func (c *Coordinator) shareConfirmed(rc receipt.Receipt, measurement []byte, req
 		return nil, notNamedYet(rel, cu.Sharing)
 	}
 	return nil, nil
+}
+
+// sameRing says whether the turn a receipt names is the turn a release was
+// made in: the same policy, by serial and digest, and the same turn — or
+// none on both sides.
+func sameRing(got *receipt.Ring, want *krt.Ring) bool {
+	if got == nil || want == nil {
+		return got == nil && want == nil
+	}
+	return got.PolicySerial == want.PolicySerial && got.PolicySHA256 == hex.EncodeToString(want.PolicySHA256) && got.Turn == want.Turn
+}
+
+// receiptRing and releaseRing name a turn as a refusal names it.
+func receiptRing(r *receipt.Ring) string {
+	if r == nil {
+		return "no turn of a ring"
+	}
+	return ringName(r.PolicySerial, r.PolicySHA256, r.Turn)
+}
+
+func releaseRing(r *krt.Ring) string {
+	if r == nil {
+		return "no turn of a ring"
+	}
+	return ringName(r.PolicySerial, hex.EncodeToString(r.PolicySHA256), r.Turn)
+}
+
+func ringName(serial uint64, digest string, turn uint64) string {
+	if len(digest) > 12 {
+		digest = digest[:12] + "…"
+	}
+	return fmt.Sprintf("turn %d under policy serial %d (%s)", turn, serial, digest)
 }
 
 // notNamedYet is the word on a receipt that names none of this authority's
