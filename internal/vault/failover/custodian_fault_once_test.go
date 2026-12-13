@@ -4,6 +4,7 @@
 package failover
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -73,6 +74,41 @@ func TestCustodians_AFaultItsKeeperFoundIsOnItsLogOnce(t *testing.T) {
 	after := faultsOn(t, c2)
 	if len(after) != 1 || after[0] != found[0] {
 		t.Fatalf("the faults on custodian two's log after the failover: %+v; before it: %+v", after, found)
+	}
+}
+
+// And the other way about: what a custodian found when it opened its
+// envelope at a failover — on its log with the reason whole —, its keeper
+// finds again at its next pass, and it is one fault: on the log once, and
+// in the custodian's word with a reason no longer than a word carries.
+func TestCustodians_AFaultFoundAtAFailoverIsOnItsLogOnce(t *testing.T) {
+	q := newQuorum(t, 1.5, -2)
+	chain := q.compromised()
+	q.spoiledCopy(2, 1)
+	c2 := q.custodians[1]
+	ex, err := q.executor(2)
+	must(t, err)
+	tr := NewWatcher(q.pol, c2.outbox, time.Now, nil).Observe()
+	if tr == nil {
+		t.Fatal("no trigger")
+	}
+	if _, err := ex.vouchKey(context.Background(), *tr, ids.KeyID(chain[1].KeyID)); err == nil || !finding(err) {
+		t.Fatalf("a share that does not open, at a failover: %v", err)
+	}
+	found := faultsOn(t, c2)
+	if len(found) != 1 || found[0].Generation != 1 || len(found[0].Reason) <= sentinel.MaxWordFaultReason {
+		t.Fatalf("the faults on custodian two's log after the failover found one, its reason whole: %+v", found)
+	}
+	// Its keeper's pass, started after that: the fault is the one on the
+	// log.
+	k := q.keeper(2, shared_time.NewSystemClock())
+	tend(t, k)
+	if after := faultsOn(t, c2); len(after) != 1 || after[0] != found[0] {
+		t.Fatalf("the faults on custodian two's log after its keeper's pass: %+v; before it: %+v", after, found)
+	}
+	w := wordOf(t, k.Word())
+	if len(w.Faults) != 1 || w.Faults[0].Generation != 1 || len(w.Faults[0].Reason) != sentinel.MaxWordFaultReason || !strings.HasPrefix(found[0].Reason, w.Faults[0].Reason) {
+		t.Fatalf("custodian two's word after its keeper's pass: %+v", w.Faults)
 	}
 }
 

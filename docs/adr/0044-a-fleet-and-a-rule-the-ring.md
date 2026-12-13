@@ -142,6 +142,26 @@ decision stands open. A keeper whose turn is over gives no word. The word
 of a turn offers a key the keeper of that turn made, so that no key of a
 custodian's is offered in two turns.
 
+A custodian carries out the move of the turn its log has the ring in, and
+no other. It releases its share under the decision that is open on its
+log in that turn, to the server that decision names: not to another
+server of the fleet, not under a decision that was closed, and not once
+the move of the turn is done. When the restore there is confirmed it
+waits for the server to go on, for as long as the decision lives. The
+move is done by the first record of the turn after in that server's
+outbox: under the server's sentinel key and its chip, naming this policy
+and that turn, its parent the generation released, its shares dealt to
+the set in force, and beside them the words of as many custodians as
+give a key back, each of that turn and naming the generation restored.
+On that record the custodian records the move as done. One that released
+nothing, or whose decision moved to another server, follows by the same
+record on whichever server of the fleet it stands, and its own decision
+is closed. What the server seals in another turn, in none, or under
+fewer words is no move, and nobody records or follows it. A server that
+restored and did not go on within the decision's life has not taken the
+turn: the decision is closed, the server is given no word more, and the
+custodian decides again on the alarm that stands.
+
 ### 3. What a fleet server says of itself
 
 Asked with a fresh number, a fleet server answers with a statement, signed

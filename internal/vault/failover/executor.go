@@ -117,6 +117,19 @@ type Config struct {
 	// re-dealing that stands for it gave it. Zero for a custodian of the
 	// policy, which has its own.
 	Place uint32
+	// Fleet, under a policy that names a fleet (ADR 0044, decision 2), gives
+	// what this custodian holds of a fleet server in a turn of the ring: its
+	// copy of the outbox the server's sentinel has in that turn, and what
+	// verifies the reports of the server's TEE on the records there. The
+	// move of a turn has two such ends: the primary's in the turn, and, in
+	// the turn after, the server's the move goes to. Outbox, Primary,
+	// StandbyOutbox and StandbySentinel are the ends of the one move of a
+	// policy that names one standby, and are not given beside Fleet.
+	Fleet func(server uint32, turn uint64) (outbox string, verifier tee.Verifier)
+	// Choose, under a policy that names a fleet, is the server a move goes
+	// to, chosen when a trigger is decided on (ADR 0044, decision 5): a
+	// server of the fleet other than the primary of the turn.
+	Choose func(ctx context.Context, t Trigger) (server uint32, err error)
 }
 
 // Holder is what a custodian holds between failovers, as its keeper knows
@@ -156,6 +169,11 @@ type Executor struct {
 	// the genome goes.
 	from SentinelPin
 	to   Destination
+	// ring is, under a policy that names a fleet, the turn this executor is
+	// of and its primary, as this custodian's log had the ring when the
+	// executor was wired: it carries out the move of that turn, from the
+	// primary (from) to the server a decision names (to, set by goesTo).
+	ring *Ring
 	// notFollowed is why this custodian last could not find out whether
 	// there is a chain for it to follow: said in the log once (follow.go).
 	notFollowed string
@@ -187,14 +205,20 @@ func New(cfg Config) (*Executor, error) {
 // wire checks an executor's wiring and policy; whether the policy is
 // spent is New's and Resume's to say.
 func wire(cfg Config) (*Executor, error) {
-	// The move this executor carries out is the one a policy names with its
-	// standby. A policy that names a fleet is carried out turn after turn,
-	// between two of its servers (ADR 0044), and by nothing built here yet.
-	if err := cfg.Policy.OneStandby(); err != nil {
-		return nil, err
-	}
+	// The move an executor carries out is the one a policy names with its
+	// standby, or — under a policy that names a fleet — the move of one turn
+	// of the ring, between two of its servers (ADR 0044): the two ends are
+	// then read from this custodian's log, and what it holds of each comes
+	// by Fleet.
+	fleet := cfg.Policy.NamesFleet()
 	switch {
-	case cfg.Outbox == "" || cfg.Coordinator == nil || cfg.Audit == nil || cfg.Events == nil || cfg.IDs == nil || cfg.Clock == nil:
+	case fleet && (cfg.Outbox != "" || cfg.Primary != nil || cfg.StandbyOutbox != "" || cfg.StandbySentinel != nil):
+		return nil, errors.New("failover: under a policy that names a fleet the two ends of a move are fleet servers, and what this custodian holds of each comes by Fleet: Outbox, Primary, StandbyOutbox and StandbySentinel are not given")
+	case fleet && (cfg.Fleet == nil || cfg.Choose == nil):
+		return nil, errors.New("failover: under a policy that names a fleet what this custodian holds of each fleet server (Fleet) and the choice of the server a move goes to (Choose) are required")
+	case !fleet && (cfg.Fleet != nil || cfg.Choose != nil):
+		return nil, fmt.Errorf("failover: policy serial %d names no fleet: its move goes to the standby it names, and neither Fleet nor Choose is given", cfg.Policy.Serial)
+	case (!fleet && cfg.Outbox == "") || cfg.Coordinator == nil || cfg.Audit == nil || cfg.Events == nil || cfg.IDs == nil || cfg.Clock == nil:
 		return nil, errors.New("failover: outbox, coordinator, audit log, ID generator and clock required")
 	case cfg.Poll <= 0 || (cfg.Policy.Custody == nil && cfg.ConfirmWait <= 0):
 		return nil, errors.New("failover: poll and confirm wait must be positive")
@@ -248,19 +272,102 @@ func wire(cfg Config) (*Executor, error) {
 		}
 	}
 	from, to := cfg.Policy.primarySentinel(), cfg.Policy.standby()
+	var ring *Ring
+	if fleet {
+		// The turn the ring is in, and its primary, as this custodian's own
+		// log has them: the executor is of that turn, and of no other.
+		pr, err := ReadProgress(cfg.Policy, cfg.Events())
+		if err != nil {
+			return nil, err
+		}
+		ring = &Ring{Turn: pr.Ring.Turn, Primary: pr.Ring.Primary}
+		if from, err = cfg.Policy.sentinelOf(ring.Primary); err != nil {
+			return nil, err
+		}
+		// What it holds of every server of the fleet: of the primary in this
+		// turn, and of each other server in the turn after — the move may go
+		// to any of them, and be followed to any.
+		for _, s := range cfg.Policy.Fleet.Servers {
+			turn := ring.Turn + 1
+			if s.Index == ring.Primary {
+				turn = ring.Turn
+			}
+			if outbox, verifier := cfg.Fleet(s.Index, turn); outbox == "" || verifier == nil {
+				return nil, fmt.Errorf("failover: this custodian was given no copy of the outbox fleet server %d has in turn %d, or no verifier for its TEE", s.Index, turn)
+			}
+		}
+		cfg.Outbox, cfg.Primary = cfg.Fleet(ring.Primary, ring.Turn)
+		to = Destination{}
+	}
 	if from.Pinned && cfg.Primary == nil {
 		return nil, fmt.Errorf("failover: the policy pins the primary's %s TEE, and no verifier for it was given", from.Kind)
 	}
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.DiscardHandler)
 	}
-	return &Executor{
+	e := &Executor{
 		cfg:  cfg,
 		log:  cfg.Log.With(slog.Uint64("policy_serial", cfg.Policy.Serial), slog.String("sentinel", from.ID)),
 		me:   me,
 		from: from,
 		to:   to,
-	}, nil
+		ring: ring,
+	}
+	if fleet {
+		e.log = e.log.With(slog.Uint64("turn", ring.Turn), slog.Uint64("primary", uint64(ring.Primary)))
+		// A decision that is open on the log has its move go to the server
+		// it names.
+		pr, err := e.progress()
+		if err != nil {
+			return nil, err
+		}
+		if pr.Open != nil {
+			if err := e.goesTo(pr.Open.Server); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return e, nil
+}
+
+// progress reads how far this custodian's log has the policy's move — and,
+// under a fleet, holds it to the turn this executor is of: the ring moves
+// on when the move of a turn is done, and an executor wired in a turn
+// carries out nothing of the next. Its host wires another from the log.
+func (e *Executor) progress() (Progress, error) {
+	pr, err := ReadProgress(e.cfg.Policy, e.cfg.Events())
+	if err == nil && e.ring != nil && pr.Ring.Turn != e.ring.Turn {
+		err = fmt.Errorf("failover: this custodian's log has the ring in turn %d of policy serial %d, and this executor is of turn %d: its move is done", pr.Ring.Turn, e.cfg.Policy.Serial, e.ring.Turn)
+	}
+	return pr, err
+}
+
+// goesTo makes a fleet server the end the move of this executor's turn goes
+// to: the server as the policy has it, its sentinel, and what this
+// custodian holds of it in the turn after — its copy of the outbox the
+// server's sentinel goes on in, and what verifies the server's TEE there.
+// The server is one of the fleet, and not the primary of the turn.
+func (e *Executor) goesTo(server uint32) error {
+	if server == e.ring.Primary {
+		return fmt.Errorf("failover: the move of turn %d goes to fleet server %d, the primary of that turn", e.ring.Turn, server)
+	}
+	to, err := e.cfg.Policy.destinationOf(server)
+	if err != nil {
+		return err
+	}
+	e.to = to
+	e.cfg.StandbyOutbox, e.cfg.StandbySentinel = e.cfg.Fleet(server, e.ring.Turn+1)
+	return nil
+}
+
+// turnOf is the turn every record this executor makes names: its own under
+// a policy that names a fleet, none otherwise.
+func (e *Executor) turnOf() *uint64 {
+	if e.ring == nil {
+		return nil
+	}
+	turn := e.ring.Turn
+	return &turn
 }
 
 // Run watches until a trigger fires, then acts on it. It returns when the
@@ -272,6 +379,13 @@ func wire(cfg Config) (*Executor, error) {
 // while it waits watches with a Watcher and calls Failover itself.
 func (e *Executor) Run(ctx context.Context) (Report, error) {
 	w := NewWatcher(e.cfg.Policy, e.cfg.Outbox, e.cfg.Clock.Now, e.cfg.Primary)
+	if e.ring != nil {
+		// The watch of a turn, on its primary (NewRingWatcher).
+		var err error
+		if w, err = NewRingWatcher(e.cfg.Policy, *e.ring, e.cfg.Outbox, e.cfg.Clock.Now, e.cfg.Primary); err != nil {
+			return Report{}, err
+		}
+	}
 	if e.cfg.LastWord != "" {
 		if err := w.Keep(e.cfg.LastWord, e.log); err != nil {
 			return Report{}, err

@@ -55,6 +55,9 @@ type Following struct {
 	// By are those custodians, in the order of their indices: no fewer
 	// than the policy's threshold.
 	By []FollowedWord
+	// Server is, under a policy that names a fleet, the fleet server whose
+	// sentinel sealed the record: where the genome went.
+	Server uint32
 }
 
 // FindFollowing looks, in a custodian's copy of the standby's outbox, for
@@ -100,13 +103,18 @@ func FindFollowing(primaryOutbox, standbyOutbox string, p Policy, sets SetResolv
 	if own == nil {
 		return nil, nil, errors.New("failover: the policy names no standby sentinel")
 	}
-	return findFollowing(primaryOutbox, standbyOutbox, p, p.primarySentinel(), *own, sets, took, primary, standby)
+	return findFollowing(primaryOutbox, standbyOutbox, p, p.primarySentinel(), *own, nil, sets, took, primary, standby)
 }
 
 // findFollowing is FindFollowing between the two ends of a move: from, the
 // sentinel whose chain the genome left, and own, the sentinel that goes on
 // with it where the genome went.
-func findFollowing(primaryOutbox, standbyOutbox string, p Policy, from, own SentinelPin, sets SetResolver, took func(sentinel.SealRecord) bool, primary, standby tee.Verifier) (*Following, *sentinel.Rejected, error) {
+//
+// Under a policy that names a fleet the move is the one of a turn of the
+// ring, into the turn in (ADR 0044, decision 2): the generation it goes on
+// from is one the primary sealed in the turn before in, the record is the
+// first of in and names it, and the words beside its shares are of in.
+func findFollowing(primaryOutbox, standbyOutbox string, p Policy, from, own SentinelPin, in *sentinel.RingTurn, sets SetResolver, took func(sentinel.SealRecord) bool, primary, standby tee.Verifier) (*Following, *sentinel.Rejected, error) {
 	sid := own.ID
 	chain, _, err := sentinel.ReadChain(primaryOutbox, from.Key)
 	if err != nil {
@@ -117,6 +125,13 @@ func findFollowing(primaryOutbox, standbyOutbox string, p Policy, from, own Sent
 	// restored, which is the newest its custodians vouched for.
 	for n := len(chain) - 1; n >= 0; n-- {
 		parent := chain[n]
+		if in != nil {
+			// What the primary's key sealed in another turn, or under another
+			// policy, is no generation of the turn this move leaves.
+			if named := parent.Turn(); named == nil || named.PolicySerial != in.PolicySerial || named.PolicySHA256 != in.PolicySHA256 || named.Turn+1 != in.Turn {
+				continue
+			}
+		}
 		generation := parent.Generation + 1
 		setAside := func(reason string) {
 			if rejected == nil {
@@ -165,6 +180,12 @@ func findFollowing(primaryOutbox, standbyOutbox string, p Policy, from, own Sent
 		if rec.Custody == nil {
 			setAside("its key is escrowed to one authority, not held in shares by the policy's custodians")
 			continue
+		}
+		if in != nil {
+			if err := sealedIn(rec, *in); err != nil {
+				setAside(err.Error())
+				continue
+			}
 		}
 		doc, err := sentinel.CheckShares(standbyOutbox, rec)
 		switch {
@@ -225,7 +246,9 @@ func (p Policy) wordsBeside(set []Custodian, c *sentinel.Custody, doc escrow.Sha
 		if err != nil {
 			return nil, err
 		}
-		check.Restored = restored
+		// A word beside a share is of the turn the share's record names, when
+		// it names one: the sentinel of a turn takes a word of its turn only.
+		check.Restored, check.Turn = restored, c.Turn
 		_, next, err := sentinel.ParseWord(doc.Shares[i].Word, check)
 		switch {
 		case errors.Is(err, tee.ErrUnreachable):
@@ -252,7 +275,19 @@ func (p Policy) wordsBeside(set []Custodian, c *sentinel.Custody, doc escrow.Sha
 // custodian confirmed itself — it has no need to follow.
 func (e *Executor) Follow(f Following) (ContinuationReport, error) {
 	p := e.cfg.Policy
-	own := e.to.Sentinel
+	own, kind := e.to.Sentinel, e.to.Kind
+	if e.ring != nil {
+		// Under a fleet the genome went where the record was sealed: any
+		// server of the fleet but the primary of this turn.
+		if f.Server == e.ring.Primary {
+			return ContinuationReport{}, fmt.Errorf("failover: the move of turn %d is followed to fleet server %d, the primary of that turn", e.ring.Turn, f.Server)
+		}
+		to, err := p.destinationOf(f.Server)
+		if err != nil {
+			return ContinuationReport{}, err
+		}
+		own, kind = to.Sentinel, to.Kind
+	}
 	switch {
 	case e.me == nil:
 		return ContinuationReport{}, errors.New("failover: only a custodian follows the others; the one release authority carries its failover out itself")
@@ -267,6 +302,21 @@ func (e *Executor) Follow(f Following) (ContinuationReport, error) {
 	switch {
 	case err != nil:
 		return ContinuationReport{}, err
+	case e.ring != nil && uint64(len(pr.Ring.Moves)) > e.ring.Turn:
+		// The move of this turn is on the log as done: the one followed, as
+		// it was recorded, or another.
+		was := pr.Ring.Moves[e.ring.Turn]
+		if was.To != f.Server || was.Continued.BundleSHA256 != f.Record.BundleSHA256 {
+			return ContinuationReport{}, fmt.Errorf("failover: audit event %s already records the move of turn %d as done with generation %d (bundle %s) on fleet server %d; fleet server %d now holds %s",
+				was.Continued.AuditID, e.ring.Turn, was.Continued.Generation, was.Continued.BundleSHA256, was.To, f.Server, f.Record.BundleSHA256)
+		}
+		return was.Continued, nil
+	case e.ring != nil && pr.Released != nil && pr.Open.Server == f.Server:
+		return ContinuationReport{}, fmt.Errorf("failover: this custodian confirmed the restore of generation %d on fleet server %d itself (decision %s): it goes on from that", pr.Released.Generation, f.Server, pr.DecisionID)
+	case e.ring != nil:
+		// A decision of this custodian's that moved elsewhere, or whose
+		// restore it did not confirm, is closed below: the genome went on
+		// where as many custodians as give a key back say it did.
 	case pr.Followed != nil:
 		if pr.Continued.BundleSHA256 != f.Record.BundleSHA256 {
 			return ContinuationReport{}, fmt.Errorf("failover: audit event %s already records generation %d as bundle %s; the standby's outbox now holds %s", pr.Continued.AuditID, pr.Continued.Generation, pr.Continued.BundleSHA256, f.Record.BundleSHA256)
@@ -278,6 +328,10 @@ func (e *Executor) Follow(f Following) (ContinuationReport, error) {
 	if pr.Open != nil {
 		reason := fmt.Sprintf("the standby restored generation %d and goes on, and this custodian confirmed no restore: the words of %d custodians of the policy stand beside the shares of generation %d",
 			f.Parent.Generation, len(f.By), f.Record.Generation)
+		if e.ring != nil {
+			reason = fmt.Sprintf("fleet server %d restored generation %d and goes on in turn %d, and this custodian's decision moved to fleet server %d: the words of %d custodians of the policy stand beside the shares of generation %d",
+				f.Server, f.Parent.Generation, e.ring.Turn+1, pr.Open.Server, len(f.By), f.Record.Generation)
+		}
 		if err := e.recordClosed(*pr.Open, reason); err != nil {
 			return ContinuationReport{}, err
 		}
@@ -288,7 +342,7 @@ func (e *Executor) Follow(f Following) (ContinuationReport, error) {
 		PolicySerial:       p.Serial,
 		PolicySHA256:       p.Digest(),
 		Sentinel:           own.ID,
-		StandbyKind:        tee.Provider(e.to.Kind),
+		StandbyKind:        tee.Provider(kind),
 		MeasurementHex:     hex.EncodeToString(f.Measurement),
 		Generation:         f.Record.Generation,
 		BundleSHA256:       f.Record.BundleSHA256,
@@ -299,6 +353,8 @@ func (e *Executor) Follow(f Following) (ContinuationReport, error) {
 		RecordSHA256:       f.RecordSHA256,
 		RecordedAt:         e.cfg.Clock.Now().UTC(),
 		FollowedBy:         f.By,
+		Turn:               e.turnOf(),
+		Server:             f.Server,
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
@@ -323,6 +379,9 @@ func (e *Executor) Follow(f Following) (ContinuationReport, error) {
 // this executor was given no copy of the standby's outbox. The record is
 // held to the set it names as this custodian's log has it now.
 func (e *Executor) following() (*Following, *sentinel.Rejected, error) {
+	if e.ring != nil {
+		return e.followingInTheFleet()
+	}
 	if e.me == nil || e.to.Sentinel == nil || e.cfg.StandbyOutbox == "" || e.cfg.StandbySentinel == nil {
 		return nil, nil, nil
 	}
@@ -330,7 +389,44 @@ func (e *Executor) following() (*Following, *sentinel.Rejected, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return findFollowing(e.cfg.Outbox, e.cfg.StandbyOutbox, e.cfg.Policy, e.from, *e.to.Sentinel, sets, e.took, e.cfg.Primary, e.cfg.StandbySentinel)
+	return findFollowing(e.cfg.Outbox, e.cfg.StandbyOutbox, e.cfg.Policy, e.from, *e.to.Sentinel, nil, sets, e.took, e.cfg.Primary, e.cfg.StandbySentinel)
+}
+
+// followingInTheFleet is following under a policy that names a fleet: the
+// move of this executor's turn may have gone to any server of the fleet but
+// the primary — each custodian chooses for itself —, and this custodian
+// looks, in its copy of the outbox each has in the turn after, for the
+// first record of that turn that it can follow. The first that can be
+// followed, in the order of the fleet, is the one; what was set aside on
+// the way is the first that was.
+func (e *Executor) followingInTheFleet() (*Following, *sentinel.Rejected, error) {
+	p := e.cfg.Policy
+	sets, err := e.setsNow()
+	if err != nil {
+		return nil, nil, err
+	}
+	var rejected *sentinel.Rejected
+	for _, s := range p.Fleet.Servers {
+		if s.Index == e.ring.Primary {
+			continue
+		}
+		outbox, verifier := e.cfg.Fleet(s.Index, e.ring.Turn+1)
+		own, err := p.sentinelOf(s.Index)
+		if err != nil {
+			return nil, nil, err
+		}
+		f, aside, err := findFollowing(e.cfg.Outbox, outbox, p, e.from, own, e.turnAfter(), sets, e.took, e.cfg.Primary, verifier)
+		switch {
+		case err != nil:
+			return nil, nil, fmt.Errorf("fleet server %d: %w", s.Index, err)
+		case f != nil:
+			f.Server = s.Index
+			return f, nil, nil
+		case rejected == nil:
+			rejected = aside
+		}
+	}
+	return nil, rejected, nil
 }
 
 // FollowIfCarriedOut is for a custodian that has decided nothing — it

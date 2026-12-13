@@ -1080,7 +1080,12 @@ func (k *Keeper) readBack(e audit_event.AuditEvent) error {
 		chain := chainName(p.Sentinel, ringTurnOf(p.PolicySerial, p.Turn))
 		k.chainOf(string(p.KeyID), chain)
 		if chain == k.chain {
-			k.faulted[string(p.KeyID)] = p.Reason
+			// The reason as a word carries it (bounded): a fault this
+			// custodian found at a failover is on its log with the reason
+			// whole (Executor.fault), and is the fault the keeper finds at
+			// its next pass — one fault, on the log once, and in the word
+			// with a reason the sentinel takes.
+			k.faulted[string(p.KeyID)] = bounded(p.Reason)
 			k.first(string(p.KeyID), p.FoundAt)
 			// A fault found of a share after it was taken ends the holding, as
 			// a share taken ends the fault before it: the custodian can give

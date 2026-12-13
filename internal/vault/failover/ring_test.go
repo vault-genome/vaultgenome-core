@@ -97,26 +97,6 @@ func TestPolicy_TheEndsOfAMoveAreFleetServers(t *testing.T) {
 	}
 }
 
-// No executor carries a policy that names a fleet out yet: an executor is
-// of the one move a policy names with its standby, and refuses a fleet's
-// by name, whatever else it was given.
-func TestFleetPolicy_IsCarriedOutByNoExecutorBuiltForOneStandby(t *testing.T) {
-	p, _ := ringPolicy(t)
-	const want = "names a fleet of 3 servers (ADR 0044): it is carried out as a ring, turn after turn"
-	if _, err := New(Config{Policy: p}); err == nil || !strings.Contains(err.Error(), want) {
-		t.Errorf("an executor under a fleet policy: %v", err)
-	}
-	if _, _, err := Resume(Config{Policy: p}); err == nil || !strings.Contains(err.Error(), want) {
-		t.Errorf("an executor that goes on under a fleet policy: %v", err)
-	}
-	// The release gate of a policy that names no standby lets nothing out.
-	verdict, err := NewGate(nil, p).AuthorizeKeyRelease(tee.ProviderSimulated, bytes.Repeat([]byte{0x5a}, 32), "d", nil)
-	must(t, err)
-	if verdict.Authorized {
-		t.Error("the gate of a fleet policy authorized a release")
-	}
-}
-
 // restoredOn is the record a custodian makes of a restore it confirmed, as
 // the progress of a failover reads it.
 type restoredOn struct {

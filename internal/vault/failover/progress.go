@@ -451,6 +451,9 @@ func Resume(cfg Config) (*Executor, Progress, error) {
 		if err := CheckNotSpent(p, cfg.Events()); err != nil {
 			return nil, Progress{}, err
 		}
+		if e.ring != nil {
+			return nil, Progress{}, fmt.Errorf("failover: turn %d of policy serial %d has no decision open: there is nothing to go on with", e.ring.Turn, p.Serial)
+		}
 		return nil, Progress{}, fmt.Errorf("failover: policy serial %d has not carried out a failover: there is nothing to go on with", p.Serial)
 	}
 	pr, err := ReadProgress(p, cfg.Events())
@@ -461,7 +464,7 @@ func Resume(cfg Config) (*Executor, Progress, error) {
 		return nil, Progress{}, fmt.Errorf("failover: policy serial %d has not carried out a failover: there is nothing to go on with", p.Serial)
 	case pr.Released == nil:
 		return nil, Progress{}, fmt.Errorf("failover: policy serial %d already carried out a failover (decision %s), and the standby's restore was never confirmed; moving again needs a new policy", p.Serial, pr.DecisionID)
-	case cfg.StandbyOutbox == "" || cfg.StandbySentinel == nil:
+	case e.cfg.StandbyOutbox == "" || e.cfg.StandbySentinel == nil:
 		return nil, Progress{}, errors.New("failover: the standby's outbox and a verifier for its TEE are required to go on after the failover")
 	}
 	if err := e.inForce(); err != nil {
@@ -500,6 +503,12 @@ type StandbyTriggerReport struct {
 // appended.
 func (e *Executor) DeclineStandbyTrigger(t Trigger) (StandbyTriggerReport, error) {
 	p := e.cfg.Policy
+	if e.ring != nil {
+		// Under a fleet the server a move went to is the primary of the next
+		// turn, and a trigger on it is decided on as every trigger is: the
+		// ring moves again (ADR 0044, decision 2).
+		return StandbyTriggerReport{}, fmt.Errorf("failover: policy serial %d names a fleet: a trigger on the primary of a turn is decided on, and none is declined for being after a move", p.Serial)
+	}
 	if e.to.Sentinel == nil {
 		return StandbyTriggerReport{}, errors.New("failover: the policy names no standby sentinel")
 	}

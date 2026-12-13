@@ -306,20 +306,30 @@ func (e *Executor) custodianFailover(ctx context.Context, t Trigger) (Report, er
 	rep := newReport(p, sid, t, evidence[:], t.Ignored)
 	rep.Custody = &CustodyReport{Index: e.me.Index, Threshold: p.Custody.Threshold, Custodians: len(p.Custody.Custodians)}
 	now := func() *Trigger { return &t }
-	pr, err := ReadProgress(p, e.cfg.Events())
+	pr, err := e.progress()
 	switch {
 	case err != nil:
 		return rep.fail(err), err
-	case pr.Followed != nil:
+	case e.ring == nil && pr.Followed != nil:
 		err := fmt.Errorf("failover: this custodian follows the standby's chain under policy serial %d (audit event %s); moving again needs a new policy", p.Serial, pr.Continued.AuditID)
 		return rep.fail(err), err
-	case pr.Spent():
+	case e.ring == nil && pr.Spent():
 		err := fmt.Errorf("failover: policy serial %d already carried out a failover (decision %s); moving again needs a new policy", p.Serial, pr.DecisionID)
+		return rep.fail(err), err
+	case e.ring != nil && pr.Spent() && e.cfg.Clock.Now().Before(e.closes(*pr.Open)):
+		// The restore of this turn's move is confirmed, and its decision is
+		// open: what is left is for the server it went to to go on (Continue),
+		// and nothing is decided beside it.
+		err := CheckNotSpent(p, e.cfg.Events())
 		return rep.fail(err), err
 	case pr.Open != nil && e.cfg.Clock.Now().Before(e.closes(*pr.Open)):
 		return e.carryOut(ctx, now, e.takenUp(rep, *pr.Open), *pr.Open)
 	case pr.Open != nil:
-		if err := e.closeDecision(*pr.Open, "its life ran out while this custodian was not carrying it out"); err != nil {
+		reason := "its life ran out while this custodian was not carrying it out"
+		if e.ring != nil && pr.Released != nil {
+			reason = e.didNotGoOn(*pr.Open, *pr.Released)
+		}
+		if err := e.closeDecision(*pr.Open, reason); err != nil {
 			return rep.fail(err), err
 		}
 	}
@@ -336,11 +346,25 @@ func (e *Executor) custodianFailover(ctx context.Context, t Trigger) (Report, er
 	if err := p.ActiveAt(e.cfg.Clock.Now()); err != nil {
 		why = err.Error()
 	}
+	if e.ring != nil && why == "" {
+		// Under a fleet the move goes to a server chosen now, at the trigger
+		// (ADR 0044, decision 5). No server to go to is no move: the trigger
+		// is declined on the record, and the turn is still to be moved.
+		server, err := e.cfg.Choose(ctx, t)
+		if err == nil {
+			err = e.goesTo(server)
+		}
+		if err != nil {
+			e.to, e.cfg.StandbyOutbox, e.cfg.StandbySentinel = Destination{}, "", nil
+			why = fmt.Sprintf("no server of the fleet for the move of turn %d to go to: %v", e.ring.Turn, err)
+		}
+	}
 	decidedAt := e.cfg.Clock.Now().UTC()
 	payload := decidedPayload{
 		Decision: DecisionFailover, PolicySerial: p.Serial, PolicySHA256: p.Digest(), Sentinel: sid,
 		Trigger: t.Kind, TriggerAt: t.At, EvidenceSHA256: evidence[:],
 		StandbyKind: tee.Provider(e.to.Kind), StandbyEndpoint: e.to.Endpoint, DecidedAt: decidedAt,
+		Turn: e.turnOf(), Server: e.to.Server,
 	}
 	if len(t.PrimaryMeasurement) > 0 {
 		payload.PrimaryMeasurementHex = hex.EncodeToString(t.PrimaryMeasurement)
@@ -372,7 +396,16 @@ func (e *Executor) custodianFailover(ctx context.Context, t Trigger) (Report, er
 		return rep, nil
 	}
 	e.log.Warn("failover decided", slog.String("decision_id", string(payload.DecisionID)), slog.Uint64("custodian", uint64(e.me.Index)))
-	return e.carryOut(ctx, now, rep, OpenDecision{DecisionID: payload.DecisionID, DecidedAt: decidedAt, TriggerAt: t.At, AuditID: auditID})
+	return e.carryOut(ctx, now, rep, OpenDecision{DecisionID: payload.DecisionID, DecidedAt: decidedAt, TriggerAt: t.At, AuditID: auditID, Server: e.to.Server})
+}
+
+// didNotGoOn is why a decision of a turn is closed whose restore was
+// confirmed: the move of a turn is done when the server it went to goes on,
+// and that server did not within the decision's life (ADR 0044, decision
+// 2). The turn is still to be moved.
+func (e *Executor) didNotGoOn(open OpenDecision, released Released) string {
+	return fmt.Sprintf("fleet server %d restored generation %d and its sentinel did not go on from it within %s of the decision: the move of turn %d is not done",
+		open.Server, released.Generation, e.cfg.Policy.Custody.DecisionLife(), e.ring.Turn)
 }
 
 // TakeUp carries out the decision that is open on this custodian's log,
@@ -392,12 +425,18 @@ func (e *Executor) TakeUp(ctx context.Context, observe func() *Trigger) (rep Rep
 	sid := e.from.ID
 	rep = Report{PolicySerial: p.Serial, PolicySHA256: hex.EncodeToString(p.Digest()), Sentinel: sid,
 		Custody: &CustodyReport{Index: e.me.Index, Threshold: p.Custody.Threshold, Custodians: len(p.Custody.Custodians)}}
-	pr, err := ReadProgress(p, e.cfg.Events())
+	pr, err := e.progress()
 	switch {
 	case err != nil:
 		return rep.fail(err), true, err
 	case pr.Open == nil:
 		return Report{}, false, nil
+	case e.ring != nil && pr.Released != nil:
+		// Its restore is confirmed: there is nothing of it left to carry out
+		// here, and what is left is for the server it went to to go on
+		// (Resume, Continue).
+		err := CheckNotSpent(p, e.cfg.Events())
+		return rep.fail(err), true, err
 	}
 	rep, err = e.carryOut(ctx, observe, e.takenUp(rep, *pr.Open), *pr.Open)
 	return rep, true, err
@@ -606,6 +645,9 @@ func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Re
 // confirmed, and reports so. The policy is not spent by it.
 func (e *Executor) notCompleted(rep Report, open OpenDecision, last error) (Report, error) {
 	reason := fmt.Sprintf("no confirmed restore within %s of the decision", e.cfg.Policy.Custody.DecisionLife())
+	if e.ring != nil {
+		reason = fmt.Sprintf("no confirmed restore on fleet server %d within %s of the decision: the move of turn %d is not done", open.Server, e.cfg.Policy.Custody.DecisionLife(), e.ring.Turn)
+	}
 	if last != nil {
 		reason += ": " + last.Error()
 	}
@@ -633,7 +675,7 @@ func (e *Executor) closeDecision(open OpenDecision, reason string) error {
 func (e *Executor) recordClosed(open OpenDecision, reason string) error {
 	p := e.cfg.Policy
 	raw, err := json.Marshal(notCompletedPayload{DecisionID: open.DecisionID, PolicySerial: p.Serial, PolicySHA256: p.Digest(), Index: e.me.Index,
-		Reason: reason, DecidedAt: open.DecidedAt, ClosedAt: e.cfg.Clock.Now().UTC()})
+		Reason: reason, DecidedAt: open.DecidedAt, ClosedAt: e.cfg.Clock.Now().UTC(), Turn: e.turnOf()})
 	if err == nil {
 		_, err = e.cfg.Audit.Emit(audit_event.KindFailoverNotCompleted, raw, "", "", "")
 	}
@@ -712,6 +754,7 @@ func (e *Executor) releaseShare(ctx context.Context, open OpenDecision, t Trigge
 		DecisionID:          open.DecisionID,
 		DestinationKind:     tee.Provider(e.to.Kind),
 		DestinationEndpoint: e.to.Endpoint,
+		Ring:                e.releasedIn(),
 		Lineage:             e.carried(),
 		Share: func(said kms.Named) ([]kms.KeyMaterial, error) {
 			named = said.KeyID
@@ -759,6 +802,17 @@ func (e *Executor) releaseShare(ctx context.Context, open OpenDecision, t Trigge
 	// on it, and another try.
 	return vouched{}, res, shared_errors.Operational(shared_errors.CodeResourceExhausted,
 		fmt.Sprintf("failover: custodian %d could not hold key %s, which the standby is assembling, to its checks", e.me.Index, named), reason)
+}
+
+// releasedIn is the turn a share is released in, under a policy that names
+// a fleet: the token names the policy and the turn under this custodian's
+// signature, and the server takes it by them (ADR 0044, decision 2). None
+// under a policy that names one standby.
+func (e *Executor) releasedIn() *krt.Ring {
+	if e.ring == nil {
+		return nil
+	}
+	return &krt.Ring{PolicySerial: e.cfg.Policy.Serial, PolicySHA256: e.cfg.Policy.Digest(), Turn: e.ring.Turn}
 }
 
 // confirmReleased asks the standby once for the receipt of each key this
@@ -1364,7 +1418,7 @@ func shareMaterial(keyID string, share keyshare.Share, of keyshare.Commitments) 
 // not recorded a second time. It is said in the log either way.
 func (e *Executor) fault(rec sentinel.SealRecord, reason error) {
 	fault := custodyFaultPayload{
-		PolicySerial: e.cfg.Policy.Serial, Sentinel: e.from.ID, Index: e.me.Index, Generation: rec.Generation, KeyID: ids.KeyID(rec.KeyID),
+		PolicySerial: e.cfg.Policy.Serial, Sentinel: e.from.ID, Turn: e.turnOf(), Index: e.me.Index, Generation: rec.Generation, KeyID: ids.KeyID(rec.KeyID),
 		Sharing: rec.Custody.Commitments.ID(), Reason: reason.Error(), FoundAt: e.cfg.Clock.Now().UTC(),
 	}
 	if !e.faultOnRecord(fault) {

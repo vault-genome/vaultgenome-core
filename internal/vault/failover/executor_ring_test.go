@@ -1,0 +1,1001 @@
+// Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package failover
+
+import (
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
+)
+
+// ringMove is one move of the drill's ring: the fleet server it goes to,
+// the custodians that release their shares for it, and those that released
+// nothing and follow.
+type ringMove struct {
+	to      uint32
+	release []int
+	follows []int
+	// startedAgain are those of release that had decided when they were
+	// stopped: the decision is on their log, and their executor takes it up.
+	startedAgain []int
+}
+
+// Three turns in a row, with no new signature (ADR 0044, decisions 2 and
+// 5): the genome moves from fleet server 1 to 2, from 2 to 3 and from 3
+// back to 1, each move on a compromise the primary's sentinel reports. In
+// each the custodians that are there decide for themselves, release their
+// shares in the turn to the server chosen, and confirm its restore; each
+// then gives that server's sentinel its word of the next turn, the
+// sentinel seals its first generation under those words, and each records
+// the move as done. A custodian that released nothing follows by the words
+// of the others, and one that was stopped after it decided takes its
+// decision up from its log. After every move every custodian's log has the ring one
+// turn on, on the server the genome went to; the chain of the turn before
+// is closed for its keepers; and the shares of the new turn are dealt to
+// the keys of the words of that turn. Turn 3 is on server 1 again: one
+// sentinel key, another chain.
+func TestRing_ThreeTurnsInARow(t *testing.T) {
+	r := newRing(t)
+	ctx := context.Background()
+	endpoint := func(i int) string { return r.pol.Custody.Custodians[i-1].Endpoint }
+	tendAll := func(ks map[int]*Keeper) {
+		t.Helper()
+		for i := 1; i <= 3; i++ {
+			tend(t, ks[i])
+		}
+	}
+
+	// Turn 0: the three custodians tend the chain of fleet server 1, and
+	// hold its generations 0 and 1.
+	words := &keeperWords{keepers: map[string]*Keeper{}}
+	ks := map[int]*Keeper{}
+	for i := 1; i <= 3; i++ {
+		ks[i] = r.turnKeeper(i, 0, 1)
+		words.answer(endpoint(i), ks[i])
+	}
+	tendAll(ks)
+	state := r.state
+	canary, results := r.primary(1, 0, state, "", words)
+	r.sealed(1, 0, 0)
+	tendAll(ks)
+	r.wordsTaken(1, 0, ks)
+	writeModel(t, state, "weights v2", 1.5, -2)
+	last := r.sealed(1, 0, 1)
+	tendAll(ks)
+
+	primary, turn := uint32(1), uint64(0)
+	for _, move := range []ringMove{
+		{to: 2, release: []int{1, 3}, follows: []int{2}},
+		{to: 3, release: []int{1, 2, 3}, startedAgain: []int{2}},
+		{to: 1, release: []int{2, 3}, follows: []int{1}},
+	} {
+		// An intruder reads the canary: the sentinel of the turn reports the
+		// compromise, in its turn, and stops. What it sealed last before that
+		// is what the custodians release.
+		must(t, os.WriteFile(canary, []byte("read by an intruder"), 0o600))
+		if res := <-results; res.Outcome != sentinel.OutcomeCompromised {
+			t.Fatalf("turn %d: the sentinel of fleet server %d ended %+v", turn, primary, res)
+		}
+		restores := r.receives(move.to, turn, primary)
+		r.goes.Store(move.to)
+		for _, i := range move.startedAgain {
+			r.decided(r.custodians[i-1], fmt.Sprintf("decided-before-it-was-stopped-%d", turn), turn, move.to)
+		}
+
+		// Each custodian that is there decides for itself, releases its share
+		// in this turn to the server chosen, and confirms the restore.
+		type ran struct {
+			i   int
+			rep Report
+			err error
+		}
+		exs, done := map[int]*Executor{}, make(chan ran, len(move.release))
+		for _, i := range move.release {
+			ex, err := New(r.executorConfig(i))
+			must(t, err)
+			exs[i] = ex
+			go func(i int) {
+				rep, err := ex.Run(ctx)
+				done <- ran{i, rep, err}
+			}(i)
+		}
+		released := map[int]Released{}
+		var genome *GenomeReport
+		for range move.release {
+			d := <-done
+			must(t, d.err)
+			if d.rep.Status != StatusRestored || d.rep.Genome == nil || d.rep.Genome.Generation != last.Generation || d.rep.Genome.BundleSHA256 != last.BundleSHA256 {
+				t.Fatalf("turn %d: custodian %d's move %+v, genome %+v; the generation to restore is %d", turn, d.i, d.rep, d.rep.Genome, last.Generation)
+			}
+			rel, err := ReleasedBy(d.rep)
+			must(t, err)
+			released[d.i], genome = rel, d.rep.Genome
+			if took := slices.Contains(move.startedAgain, d.i); d.rep.Custody.TakenUp != took || (took && !strings.HasPrefix(string(rel.DecisionID), "decided-before-it-was-stopped")) {
+				t.Fatalf("turn %d: custodian %d's move under decision %s, taken up: %v", turn, d.i, rel.DecisionID, d.rep.Custody.TakenUp)
+			}
+		}
+		for _, i := range move.release {
+			c := r.custodians[i-1]
+			// The decision names the turn and the server; the release was
+			// made in the turn.
+			pr, err := ReadProgress(r.pol, c.audit.Events())
+			must(t, err)
+			if pr.Ring.Turn != turn || pr.Open == nil || pr.Open.Server != move.to || pr.Released == nil || pr.Released.Generation != last.Generation {
+				t.Fatalf("turn %d: custodian %d's log after the restore: ring %+v, open %+v, released %+v", turn, i, pr.Ring, pr.Open, pr.Released)
+			}
+			all, err := kms.AuthorizedReleases(c.audit.Events())
+			must(t, err)
+			newest := all[0]
+			if newest.DecisionID != pr.Open.DecisionID || newest.Ring == nil || newest.Ring.Turn != turn || newest.Ring.PolicySerial != r.pol.Serial {
+				t.Fatalf("turn %d: custodian %d's record of its release: %+v, ring %+v", turn, i, newest, newest.Ring)
+			}
+		}
+
+		// Each gives the server its word of the next turn — a keeper of the
+		// turn after the one the ring is in, by its open decision and the
+		// restore it confirmed —, and the server's sentinel goes on from the
+		// generation restored, under those words.
+		next := map[int]*Keeper{}
+		words = &keeperWords{keepers: map[string]*Keeper{}}
+		for _, i := range move.release {
+			next[i] = r.turnKeeper(i, turn+1, move.to)
+			tend(t, next[i])
+			words.answer(endpoint(i), next[i])
+		}
+		restored := filepath.Join(restores, genome.KeyID)
+		canary, results = r.primary(move.to, turn+1, restored, filepath.Join(r.outboxOf(primary, turn), genome.Bundle), words)
+		r.wordsTaken(move.to, turn+1, next)
+		writeModel(t, restored, fmt.Sprintf("weights trained on fleet server %d in turn %d", move.to, turn+1), 1.5, -2)
+		first := r.sealed(move.to, turn+1, last.Generation+1)
+		if first.Custody == nil || first.Custody.Turn == nil || *first.Custody.Turn != turn+1 || first.ParentBundleSHA256 != last.BundleSHA256 || first.Sentinel != r.servers[move.to-1].id() {
+			t.Fatalf("turn %d: the first generation of the turn after: %+v, custody %+v", turn, first, first.Custody)
+		}
+
+		// The move is done: each custodian that released records it, and one
+		// that released nothing follows by the words of the others. The last
+		// of them was stopped after the restore: started again, it goes on
+		// with the turn from its log.
+		for n, i := range move.release {
+			if n == len(move.release)-1 {
+				on, pr, err := Resume(r.executorConfig(i))
+				must(t, err)
+				if pr.Released == nil || pr.Released.DecisionID != released[i].DecisionID || pr.Released.Generation != released[i].Generation ||
+					pr.Released.BundleSHA256 != released[i].BundleSHA256 || on.to.Server != move.to {
+					t.Fatalf("turn %d: custodian %d, started again, goes on from %+v to %+v; it released %+v", turn, i, pr.Released, on.to, released[i])
+				}
+				exs[i] = on
+			}
+			cr, err := exs[i].Continue(ctx, released[i])
+			must(t, err)
+			if cr.Generation != first.Generation || cr.BundleSHA256 != first.BundleSHA256 || cr.ParentGeneration != last.Generation || cr.Sentinel != first.Sentinel || len(cr.FollowedBy) != 0 {
+				t.Fatalf("turn %d: custodian %d recorded the move as %+v", turn, i, cr)
+			}
+			// Its executor is of the turn that is over: it decides nothing more.
+			if _, err := exs[i].Failover(ctx, Trigger{Kind: TriggerCompromise}); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("this executor is of turn %d: its move is done", turn)) {
+				t.Fatalf("turn %d: custodian %d's executor after its move was done: %v", turn, i, err)
+			}
+		}
+		for _, i := range move.follows {
+			ex, err := New(r.executorConfig(i))
+			must(t, err)
+			rep, ok, err := ex.FollowIfCarriedOut()
+			must(t, err)
+			if !ok || rep.Status != StatusFollowed || rep.Continued == nil || rep.Continued.Generation != first.Generation || len(rep.Continued.FollowedBy) < r.pol.Custody.Threshold {
+				t.Fatalf("turn %d: custodian %d follows %+v, continued %+v", turn, i, rep, rep.Continued)
+			}
+			events := r.custodians[i-1].audit.Events()
+			var followed continuedPayload
+			must(t, json.Unmarshal(events[len(events)-1].Payload, &followed))
+			if followed.StandbyKind != tee.ProviderSimulated || followed.Server != move.to || followed.Turn == nil || *followed.Turn != turn {
+				t.Fatalf("turn %d: custodian %d's record of the move it followed: %+v", turn, i, followed)
+			}
+		}
+		for i := 1; i <= 3; i++ {
+			pr, err := ReadProgress(r.pol, r.custodians[i-1].audit.Events())
+			must(t, err)
+			ring := pr.Ring
+			if ring.Turn != turn+1 || ring.Primary != move.to || uint64(len(ring.Moves)) != turn+1 || pr.Open != nil {
+				t.Fatalf("turn %d: custodian %d's log after the move: ring %+v, open %+v", turn, i, ring, pr.Open)
+			}
+			if m := ring.Moves[turn]; m.Turn != turn || m.From != primary || m.To != move.to || m.Continued.Generation != first.Generation {
+				t.Fatalf("turn %d: custodian %d's log has the move as %+v", turn, i, m)
+			}
+		}
+
+		// The keepers go to the next turn: the one of the turn before is over,
+		// and its chain is tended closed; every custodian tends the chain of
+		// the new turn, the one that followed with a first word of its own.
+		for i := 1; i <= 3; i++ {
+			ks[i].Changed()
+			if err := ks[i].Tend(ctx); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("the chain of turn %d is tended closed", turn)) {
+				t.Fatalf("turn %d: custodian %d's keeper of the turn, its move done: %v", turn, i, err)
+			}
+			closed := r.turnKeeperConfig(i, turn, primary)
+			closed.Closed = true
+			kc, err := NewKeeper(closed)
+			must(t, err)
+			tend(t, kc)
+			if next[i] == nil {
+				next[i] = r.turnKeeper(i, turn+1, move.to)
+				words.answer(endpoint(i), next[i])
+			} else {
+				next[i].Changed()
+			}
+			tend(t, next[i])
+		}
+		ks = next
+		// The new turn's sentinel deals on, to the keys of the words of that
+		// turn, and every custodian takes its share.
+		r.wordsTaken(move.to, turn+1, ks)
+		writeModel(t, restored, fmt.Sprintf("more weights trained on fleet server %d in turn %d", move.to, turn+1), 1.5, -2)
+		last = r.sealed(move.to, turn+1, first.Generation+1)
+		for i, m := range last.Custody.Custodians {
+			if m.EscrowKey == r.pol.Custody.Custodians[i].escrowTag() {
+				t.Fatalf("turn %d: generation %d deals custodian %d's share to its escrow key of the policy, and not to the key of its word", turn+1, last.Generation, i+1)
+			}
+		}
+		tendAll(ks)
+		for i := 1; i <= 3; i++ {
+			held := heldOn(t, r.custodians[i-1])
+			if h := held[len(held)-1]; h.Generation != last.Generation || h.Turn == nil || *h.Turn != turn+1 || h.Sentinel != last.Sentinel {
+				t.Fatalf("turn %d: the share custodian %d took last: %+v", turn+1, i, h)
+			}
+		}
+		primary, turn = move.to, turn+1
+	}
+
+	// The ring is back on fleet server 1, in turn 3: the sentinel key of turn
+	// 0, and another chain on every custodian's log.
+	if primary != 1 || turn != 3 || last.Sentinel != r.servers[0].id() {
+		t.Fatalf("the ring ended in turn %d on fleet server %d, its last generation sealed by %s", turn, primary, last.Sentinel)
+	}
+	for i := 1; i <= 3; i++ {
+		chains := map[string]bool{}
+		for _, h := range heldOn(t, r.custodians[i-1]) {
+			if h.Sentinel == r.servers[0].id() {
+				chains[fmt.Sprintf("turn %d", *h.Turn)] = true
+			}
+		}
+		if len(chains) != 2 || !chains["turn 0"] || !chains["turn 3"] {
+			t.Fatalf("custodian %d holds shares of fleet server 1's sentinel in %v, want turn 0 and turn 3", i, chains)
+		}
+	}
+}
+
+// An executor under a policy that names a fleet is of one turn of the ring:
+// the turn its custodian's own log has, on that turn's primary, with what
+// the custodian holds of each fleet server given by Fleet and the server a
+// move goes to chosen at the trigger. A decision that is open on the log
+// has its move go to the server it names. A turn whose restore is
+// confirmed is gone on with, not decided on again; and once the move is
+// done the executor is over, and the next is of the next turn.
+func TestRingExecutor_IsOfTheTurnOnItsCustodiansLog(t *testing.T) {
+	r := newRing(t)
+	c := r.custodians[0]
+	ctx := context.Background()
+	with := func(edit func(*Config)) Config {
+		cfg := r.executorConfig(1)
+		if edit != nil {
+			edit(&cfg)
+		}
+		return cfg
+	}
+	refused := func(what string, cfg Config, want string) {
+		t.Helper()
+		if _, err := New(cfg); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	made := func(what string) *Executor {
+		t.Helper()
+		ex, err := New(with(nil))
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		return ex
+	}
+
+	// The two ends of a move are fleet servers, and come by Fleet.
+	const byFleet = "Outbox, Primary, StandbyOutbox and StandbySentinel are not given"
+	refused("an outbox", with(func(cfg *Config) { cfg.Outbox = t.TempDir() }), byFleet)
+	refused("a verifier for the primary", with(func(cfg *Config) { cfg.Primary = r.servers[0].verifier() }), byFleet)
+	refused("a standby's outbox", with(func(cfg *Config) { cfg.StandbyOutbox = t.TempDir() }), byFleet)
+	refused("a verifier for a standby", with(func(cfg *Config) { cfg.StandbySentinel = r.servers[1].verifier() }), byFleet)
+	const needed = "(Fleet) and the choice of the server a move goes to (Choose) are required"
+	refused("nothing of the fleet's servers", with(func(cfg *Config) { cfg.Fleet = nil }), needed)
+	refused("no choice", with(func(cfg *Config) { cfg.Choose = nil }), needed)
+	refused("no copy of the primary's outbox", with(func(cfg *Config) {
+		cfg.Fleet = func(uint32, uint64) (string, tee.Verifier) { return "", nil }
+	}), "was given no copy of the outbox fleet server 1 has in turn 0, or no verifier for its TEE")
+	q := newQuorum(t)
+	for what, edit := range map[string]func(*Config){
+		"what it holds of fleet servers": func(cfg *Config) { cfg.Fleet = r.executorConfig(1).Fleet },
+		"a choice":                       func(cfg *Config) { cfg.Choose = r.executorConfig(1).Choose },
+	} {
+		if _, err := New(q.config(1, edit)); err == nil || !strings.Contains(err.Error(), "names no fleet: its move goes to the standby it names, and neither Fleet nor Choose is given") {
+			t.Errorf("an executor under one standby given %s: %v", what, err)
+		}
+	}
+
+	// On a log that holds no move the executor is of turn 0, on the fleet's
+	// primary, and its move goes nowhere yet.
+	ex := made("turn 0")
+	if ex.ring == nil || ex.ring.Turn != 0 || ex.ring.Primary != 1 || ex.from.ID != r.servers[0].id() || !ex.from.Pinned || ex.cfg.Outbox != r.outboxOf(1, 0) || ex.to.Server != 0 || ex.to.Sentinel != nil {
+		t.Fatalf("the executor of turn 0: ring %+v, from %+v, outbox %s, to %+v", ex.ring, ex.from, ex.cfg.Outbox, ex.to)
+	}
+	if _, _, err := Resume(with(nil)); err == nil || !strings.Contains(err.Error(), "turn 0 of policy serial 7 has no decision open: there is nothing to go on with") {
+		t.Fatalf("an executor that goes on with a turn nothing is decided in: %v", err)
+	}
+	if _, err := ex.DeclineStandbyTrigger(Trigger{Kind: TriggerCompromise}); err == nil || !strings.Contains(err.Error(), "a trigger on the primary of a turn is decided on") {
+		t.Fatalf("a trigger declined for being after a move, under a fleet: %v", err)
+	}
+
+	// A trigger with no server for the move to go to is declined, on the
+	// record, and the turn is still to be moved.
+	trigger := Trigger{Kind: TriggerCompromise, At: r.clock.Now().UTC(), Evidence: []byte("the sentinel's report")}
+	for to, why := range map[uint32]string{
+		0: "no server of the fleet for the move of turn 0 to go to: the drill names no server",
+		1: "the move of turn 0 goes to fleet server 1, the primary of that turn",
+		9: "names no fleet server of index 9",
+	} {
+		r.goes.Store(to)
+		rep, err := made("turn 0").Failover(ctx, trigger)
+		must(t, err)
+		if rep.Status != StatusDeclined || rep.Decision == nil || !strings.Contains(rep.Decision.Reason, why) {
+			t.Fatalf("a move to fleet server %d: %+v, decision %+v", to, rep, rep.Decision)
+		}
+	}
+	pr, err := ReadProgress(r.pol, c.audit.Events())
+	must(t, err)
+	if pr.Open != nil || pr.Ring.Turn != 0 || kindsOf(c)[audit_event.KindFailoverDecided] != 3 {
+		t.Fatalf("after three declined triggers: open %+v, ring %+v, log %v", pr.Open, pr.Ring, kindsOf(c))
+	}
+
+	// A decision open on the log: its move goes to the server it names.
+	gen := sentinel.SealRecord{Generation: 4, BundleSHA256: strings.Repeat("4", 64)}
+	r.decided(c, "d-1", 0, 3)
+	ex = made("turn 0, a decision open")
+	if ex.to.Server != 3 || ex.to.Sentinel == nil || ex.to.Sentinel.ID != r.servers[2].id() || ex.cfg.StandbyOutbox != r.outboxOf(3, 1) || ex.cfg.StandbySentinel == nil {
+		t.Fatalf("the executor of turn 0 with a decision open: to %+v, the outbox of the turn after %s", ex.to, ex.cfg.StandbyOutbox)
+	}
+	if _, _, err := Resume(with(nil)); err == nil || !strings.Contains(err.Error(), "has not carried out a failover: there is nothing to go on with") {
+		t.Fatalf("an executor that goes on with a turn whose restore is not confirmed: %v", err)
+	}
+	for what, lacks := range map[string]func(outbox string, verifier tee.Verifier) (string, tee.Verifier){
+		"no copy of the outbox the decision's server goes on in": func(_ string, verifier tee.Verifier) (string, tee.Verifier) { return "", verifier },
+		"no verifier for the decision's server":                  func(outbox string, _ tee.Verifier) (string, tee.Verifier) { return outbox, nil },
+	} {
+		refused(what, with(func(cfg *Config) {
+			inner := cfg.Fleet
+			cfg.Fleet = func(server uint32, turn uint64) (string, tee.Verifier) {
+				outbox, verifier := inner(server, turn)
+				if server == 3 {
+					return lacks(outbox, verifier)
+				}
+				return outbox, verifier
+			}
+		}), "was given no copy of the outbox fleet server 3 has in turn 1, or no verifier for its TEE")
+	}
+
+	// Its restore confirmed: the turn is gone on with, and nothing is
+	// decided beside it.
+	const spent = "turn 0 of policy serial 7 already carried out its move (decision d-1): its restore is confirmed, and what is left of the turn is the chain fleet server 3 goes on with"
+	r.restoredThere(c, "d-1", gen)
+	refused("turn 0, its restore confirmed", with(nil), spent)
+	on, pr, err := Resume(with(nil))
+	must(t, err)
+	if pr.Released == nil || pr.Released.Generation != 4 || on.to.Server != 3 || on.ring.Turn != 0 {
+		t.Fatalf("the executor that goes on with turn 0: released %+v, to %+v, ring %+v", pr.Released, on.to, on.ring)
+	}
+	if _, err := on.Failover(ctx, trigger); err == nil || !strings.Contains(err.Error(), spent) {
+		t.Fatalf("a trigger decided on beside a restore confirmed: %v", err)
+	}
+	if _, open, err := on.TakeUp(ctx, func() *Trigger { return &trigger }); !open || err == nil || !strings.Contains(err.Error(), spent) {
+		t.Fatalf("a decision taken up whose restore is confirmed: open %v, %v", open, err)
+	}
+
+	// The move done: the executor of turn 0 is over, and the next is of
+	// turn 1, on the server the genome went to.
+	first := sentinel.SealRecord{Generation: 5, BundleSHA256: strings.Repeat("5", 64), KeyID: "gk-5", SealedAt: r.clock.Now().UTC()}
+	r.continued(c, "d-1", 0, 3, gen, first)
+	for what, do := range map[string]func() error{
+		"decides": func() error { _, err := on.Failover(ctx, trigger); return err },
+		"takes a decision up": func() error {
+			_, _, err := on.TakeUp(ctx, func() *Trigger { return &trigger })
+			return err
+		},
+	} {
+		if err := do(); err == nil || !strings.Contains(err.Error(), "has the ring in turn 1 of policy serial 7, and this executor is of turn 0: its move is done") {
+			t.Fatalf("the executor of turn 0 %s after its move: %v", what, err)
+		}
+	}
+	ex = made("turn 1")
+	if ex.ring.Turn != 1 || ex.ring.Primary != 3 || ex.from.ID != r.servers[2].id() || ex.cfg.Outbox != r.outboxOf(3, 1) || ex.to.Server != 0 {
+		t.Fatalf("the executor of turn 1: ring %+v, from %+v, outbox %s, to %+v", ex.ring, ex.from, ex.cfg.Outbox, ex.to)
+	}
+}
+
+// Under a policy that names a fleet a custodian releases a share only in
+// the move of the turn its ring is in (ADR 0044, decision 2): under the
+// decision that is open on its log, to the fleet server that decision
+// names. Not to another server of the fleet, not under another decision or
+// one that was closed, and not once the move of the turn is done: one turn
+// performs at most one move.
+func TestRingGate_ReleasesOnlyInTheMoveOfTheTurn(t *testing.T) {
+	r := newRing(t)
+	c := r.custodians[0]
+	var all [][]byte
+	for _, s := range r.servers {
+		m := s.chip.Measurement()
+		all = append(all, m[:])
+	}
+	allow, err := kms.NewAllowListPolicy("allow-v1", map[tee.Provider][][]byte{tee.ProviderSimulated: all})
+	must(t, err)
+	gate, err := NewRingGate(allow, r.pol, c.audit.Events)
+	must(t, err)
+	released := func(what string, server uint32, decision string) {
+		t.Helper()
+		v, err := gate.AuthorizeKeyRelease(tee.ProviderSimulated, all[server-1], ids.DecisionID(decision), []ids.KeyID{"gk-1"})
+		if err != nil || !v.Authorized {
+			t.Fatalf("%s: a release to fleet server %d under %s: %+v, %v", what, server, decision, v, err)
+		}
+	}
+	refused := func(what string, server uint32, decision, want string) {
+		t.Helper()
+		v, err := gate.AuthorizeKeyRelease(tee.ProviderSimulated, all[server-1], ids.DecisionID(decision), []ids.KeyID{"gk-1"})
+		if err != nil || v.Authorized || !strings.Contains(v.Reason, want) {
+			t.Fatalf("%s: a release to fleet server %d under %s: %+v, %v", what, server, decision, v, err)
+		}
+	}
+	if got := gate.PolicyVersion(); got != "allow-v1;failover=7" {
+		t.Fatalf("the gate's policy version %q", got)
+	}
+
+	refused("nothing decided", 2, "d-1", "no decision is open in turn 0")
+	r.decided(c, "d-1", 0, 2)
+	released("the decision's server", 2, "d-1")
+	refused("another server of the fleet", 3, "d-1", "decision d-1 moves to fleet server 2")
+	refused("the primary of the turn", 1, "d-1", "decision d-1 moves to fleet server 2")
+	refused("another decision", 2, "d-0", "the decision open in turn 0 is d-1, not d-0")
+	r.cameToNothing(c, "d-1", 0)
+	refused("a decision closed", 2, "d-1", "no decision is open in turn 0")
+
+	gen := sentinel.SealRecord{Generation: 4, BundleSHA256: strings.Repeat("4", 64)}
+	r.decided(c, "d-2", 0, 3)
+	r.restoredThere(c, "d-2", gen)
+	released("the decision's server, its restore confirmed", 3, "d-2")
+	refused("the server of the decision before", 2, "d-2", "decision d-2 moves to fleet server 3")
+	r.continued(c, "d-2", 0, 3, gen, sentinel.SealRecord{Generation: 5, BundleSHA256: strings.Repeat("5", 64), KeyID: "gk-5", SealedAt: r.clock.Now().UTC()})
+	refused("the move of the turn done", 3, "d-2", "no decision is open in turn 1")
+	refused("the move of the turn done, to another server", 1, "d-2", "no decision is open in turn 1")
+
+	// The gate of one standby is of a policy that names one, and that of the
+	// ring of a policy that names a fleet.
+	q := newQuorum(t)
+	if _, err := NewRingGate(allow, q.pol, c.audit.Events); err == nil || !strings.Contains(err.Error(), "names no fleet: its release is narrowed to its standby by NewGate") {
+		t.Errorf("a ring gate under one standby: %v", err)
+	}
+	if _, err := NewRingGate(allow, r.pol, nil); err == nil || !strings.Contains(err.Error(), "this custodian's audit log are required") {
+		t.Errorf("a ring gate with no log: %v", err)
+	}
+	if _, err := NewRingGate(nil, r.pol, c.audit.Events); err == nil || !strings.Contains(err.Error(), "a release policy and this custodian's audit log are required") {
+		t.Errorf("a ring gate with no release policy: %v", err)
+	}
+	for server := uint32(1); server <= 3; server++ {
+		if v, err := NewGate(allow, r.pol).AuthorizeKeyRelease(tee.ProviderSimulated, all[server-1], "d-2", []ids.KeyID{"gk-1"}); err != nil || v.Authorized {
+			t.Errorf("the gate of one standby under a fleet released to fleet server %d: %+v, %v", server, v, err)
+		}
+	}
+}
+
+// moved has the custodians named decide on what they see of the primary of
+// the turn the ring is in, release their shares to the server the drill
+// chose, and confirm its restore: each one's executor, what it released,
+// and the generation restored.
+func (r *ring) moved(ctx context.Context, which ...int) (map[int]*Executor, map[int]Released, *GenomeReport) {
+	r.t.Helper()
+	type ran struct {
+		i   int
+		rep Report
+		err error
+	}
+	exs, done := map[int]*Executor{}, make(chan ran, len(which))
+	for _, i := range which {
+		ex, err := New(r.executorConfig(i))
+		must(r.t, err)
+		exs[i] = ex
+		go func(i int) {
+			rep, err := ex.Run(ctx)
+			done <- ran{i, rep, err}
+		}(i)
+	}
+	released := map[int]Released{}
+	var genome *GenomeReport
+	for range which {
+		d := <-done
+		must(r.t, d.err)
+		if d.rep.Status != StatusRestored || d.rep.Genome == nil {
+			r.t.Fatalf("custodian %d's move %+v", d.i, d.rep)
+		}
+		rel, err := ReleasedBy(d.rep)
+		must(r.t, err)
+		released[d.i], genome = rel, d.rep.Genome
+	}
+	return exs, released, genome
+}
+
+// The move of a turn is done when the server it went to goes on: its
+// sentinel seals, in the turn after, under the words of as many custodians
+// as give a key back (ADR 0044, decision 2). A restore confirmed is not
+// that. What the server's key seals in another turn, in no turn, or under
+// the word of one custodian is no move: nobody records it, and nobody
+// follows it. When the decision's life runs out the custodian closes it —
+// the server restored and did not go on —, gives that server no word more,
+// and the turn is still to be moved: on the alarm that stands the
+// custodians decide again, the genome goes to another server, which goes
+// on under their words, and a custodian that released nothing follows it
+// there, past what the first server sealed.
+func TestRing_AServerThatDoesNotGoOnLeavesTheTurnToBeMoved(t *testing.T) {
+	r := newRing(t)
+	ctx := context.Background()
+	endpoint := func(i int) string { return r.pol.Custody.Custodians[i-1].Endpoint }
+
+	// Turn 0 on fleet server 1: two generations, and a compromise.
+	words := &keeperWords{keepers: map[string]*Keeper{}}
+	ks := map[int]*Keeper{}
+	for i := 1; i <= 3; i++ {
+		ks[i] = r.turnKeeper(i, 0, 1)
+		words.answer(endpoint(i), ks[i])
+	}
+	tend(t, ks[1], ks[2], ks[3])
+	canary, results := r.primary(1, 0, r.state, "", words)
+	r.sealed(1, 0, 0)
+	tend(t, ks[1], ks[2], ks[3])
+	r.wordsTaken(1, 0, ks)
+	writeModel(t, r.state, "weights v2", 1.5, -2)
+	last := r.sealed(1, 0, 1)
+	tend(t, ks[1], ks[2], ks[3])
+	must(t, os.WriteFile(canary, []byte("read by an intruder"), 0o600))
+	if res := <-results; res.Outcome != sentinel.OutcomeCompromised {
+		t.Fatalf("the sentinel of turn 0 ended %+v", res)
+	}
+
+	// The move goes to fleet server 2: custodians one and three release, and
+	// the server restores.
+	restores := r.receives(2, 0, 1)
+	r.goes.Store(2)
+	exs, released, genome := r.moved(ctx, 1, 3)
+	restored, parent := filepath.Join(restores, genome.KeyID), filepath.Join(r.outboxOf(1, 0), genome.Bundle)
+	in := sentinel.RingTurn{PolicySerial: r.pol.Serial, PolicySHA256: hex.EncodeToString(r.pol.Digest()), Turn: 1}
+	from, err := r.pol.sentinelOf(1)
+	must(t, err)
+	own, err := r.pol.sentinelOf(2)
+	must(t, err)
+	sets := OwnSet(r.pol, r.verifiers)
+
+	// Custodian one gives the server its word of turn 1; custodian three
+	// gives none. Three sentinels under the server's key go on from the
+	// restored tree, the drill's, each in an outbox of its own: one in turn
+	// 2, one in no turn, and one in turn 1 that waits for the word of one
+	// custodian and not for two.
+	next := map[int]*Keeper{1: r.turnKeeper(1, 1, 2)}
+	tend(t, next[1])
+	one := &keeperWords{keepers: map[string]*Keeper{}}
+	one.answer(endpoint(1), next[1])
+	ofTurn2, err := r.pol.RingSentinelCustody(r.machineVerifiers(), 2)
+	must(t, err)
+	ofNoTurn, err := r.pol.sentinelCustody(r.machineVerifiers())
+	must(t, err)
+	ofNoTurn.Continues = true
+	underOneWord, err := r.pol.RingSentinelCustody(r.machineVerifiers(), 1)
+	must(t, err)
+	underOneWord.WordsBeforeFirstSeal = 1
+	another := r.pol
+	another.Schema, another.Signature = "", nil
+	another.NotAfter = another.NotAfter.Add(time.Hour)
+	another, err = Sign(another, r.operator)
+	must(t, err)
+	ofAnother, err := another.RingSentinelCustody(r.machineVerifiers(), 1)
+	must(t, err)
+	inTurn2, inNoTurn, underAnother := t.TempDir(), t.TempDir(), t.TempDir()
+	for outbox, custody := range map[string]*sentinel.CustodyConfig{inTurn2: ofTurn2, inNoTurn: ofNoTurn, underAnother: ofAnother, r.outboxOf(2, 1): underOneWord} {
+		custody.Ask, custody.AskEvery, custody.Lineage = one, 5*time.Millisecond, r.lineageOf()
+		if custody != underOneWord {
+			custody.WordsBeforeFirstSeal = 0 // these three take no word of turn 1 under this policy
+		}
+		r.sentinelOf(2, outbox, restored, parent, custody)
+	}
+	r.wordsTaken(2, 1, next)
+	writeModel(t, restored, "weights the server sealed without the custodians", 1.5, -2)
+	for outbox, want := range map[string][2]string{
+		inTurn2:  {"is sealed in turn 2 of policy serial 7", "is sealed in turn 2 of policy serial 7"},
+		inNoTurn: {"names no turn; it is to be sealed in turn 1 of policy serial 7", "names no turn; it is to be sealed in turn 1 of policy serial 7"},
+		underAnother: {"is sealed in turn 1 of policy serial 7 (policy " + hex.EncodeToString(another.Digest())[:12] + "); it is to be sealed in turn 1 of policy serial 7 (policy " + in.PolicySHA256[:12] + ")",
+			"is sealed in turn 1 of policy serial 7 (policy " + hex.EncodeToString(another.Digest())[:12] + ")"},
+		r.outboxOf(2, 1): {"the words of 1 custodian(s) of turn 1, naming generation 1 as the one restored, stand beside its shares; the move is done under the words of 2",
+			"the words of 1 machine(s) of the set it was dealt to"},
+	} {
+		r.sealedIn(2, outbox, last.Generation+1)
+		// No move for a custodian that released: the record is set aside.
+		c, rejected, err := findCustodianContinuation(outbox, r.pol, own, &in, released[1], sets, r.servers[1].verifier())
+		if err != nil || c != nil || rejected == nil || !strings.Contains(rejected.Reason, want[0]) {
+			t.Fatalf("what fleet server 2 sealed in %s, for a custodian that released: %+v, set aside %+v, %v", outbox, c, rejected, err)
+		}
+		// And none for one that would follow.
+		f, rejected, err := findFollowing(r.outboxOf(1, 0), outbox, r.pol, from, own, &in, sets, nil, r.servers[0].verifier(), r.servers[1].verifier())
+		if err != nil || f != nil || rejected == nil || !strings.Contains(rejected.Reason, want[1]) {
+			t.Fatalf("what fleet server 2 sealed in %s, for a custodian that would follow: %+v, set aside %+v, %v", outbox, f, rejected, err)
+		}
+	}
+	// Recorded as given, a generation of another turn is refused too.
+	wrong, _, err := sentinel.ReadRecord(inTurn2, last.Generation+1, r.servers[1].key.Public())
+	must(t, err)
+	if _, err := exs[1].RecordContinuation(Continuation{Record: wrong}, released[1]); err == nil || !strings.Contains(err.Error(), "is sealed in turn 2 of policy serial 7") {
+		t.Fatalf("a generation of turn 2 recorded as the move of turn 0: %v", err)
+	}
+	follower, err := New(r.executorConfig(2))
+	must(t, err)
+	if rep, ok, err := follower.FollowIfCarriedOut(); err != nil || ok {
+		t.Fatalf("custodian two follows what fleet server 2 sealed under one word: %+v, %v", rep, err)
+	}
+
+	// The custodians wait for the server as long as their decisions live,
+	// and no longer.
+	waited := make(chan error, 2)
+	for _, i := range []int{1, 3} {
+		go func(i int) {
+			_, err := exs[i].Continue(ctx, released[i])
+			waited <- err
+		}(i)
+	}
+	time.Sleep(100 * time.Millisecond)
+	select {
+	case err := <-waited:
+		t.Fatalf("a custodian stopped waiting for the server while its decision lives: %v", err)
+	default:
+	}
+	r.pass(r.life() + time.Second)
+	for range 2 {
+		if err := <-waited; !errors.Is(err, ErrDidNotGoOn) {
+			t.Fatalf("a custodian whose decision ran out while the server did not go on: %v", err)
+		}
+	}
+	for _, i := range []int{1, 3} {
+		c := r.custodians[i-1]
+		pr, err := ReadProgress(r.pol, c.audit.Events())
+		must(t, err)
+		if pr.Open != nil || pr.Released != nil || pr.Ring.Turn != 0 || pr.Ring.Primary != 1 || len(pr.Ring.Moves) != 0 {
+			t.Fatalf("custodian %d's log after the decision ran out: open %+v, released %+v, ring %+v", i, pr.Open, pr.Released, pr.Ring)
+		}
+		var closed notCompletedPayload
+		for _, e := range c.audit.Events() {
+			if e.Kind == audit_event.KindFailoverNotCompleted {
+				must(t, json.Unmarshal(e.Payload, &closed))
+			}
+		}
+		if closed.Turn == nil || *closed.Turn != 0 || !strings.Contains(closed.Reason, "fleet server 2 restored generation 1 and its sentinel did not go on from it") || !strings.Contains(closed.Reason, "the move of turn 0 is not done") {
+			t.Fatalf("custodian %d closed its decision as %+v", i, closed)
+		}
+		// Waited for again, there is nothing to wait for.
+		if _, err := exs[i].Continue(ctx, released[i]); err == nil || !strings.Contains(err.Error(), "holds no open decision") {
+			t.Fatalf("custodian %d waits again for the server of a decision closed: %v", i, err)
+		}
+	}
+	// The server is given custodian one's word no more.
+	next[1].Changed()
+	if err := next[1].Tend(ctx); err == nil || !strings.Contains(err.Error(), "turn 1 has no chain for a custodian to tend") || next[1].Word() != nil {
+		t.Fatalf("custodian one's keeper of turn 1 on fleet server 2, its decision closed: %v, word %s", err, next[1].Word())
+	}
+
+	// The turn is still to be moved, and the alarm stands: the custodians
+	// decide again, and the genome goes to fleet server 3, which goes on
+	// under the words of the two.
+	restores = r.receives(3, 0, 1)
+	r.goes.Store(3)
+	exs, released, genome = r.moved(ctx, 1, 3)
+	if genome.Generation != last.Generation || genome.BundleSHA256 != last.BundleSHA256 {
+		t.Fatalf("the generation moved the second time: %+v", genome)
+	}
+	restored = filepath.Join(restores, genome.KeyID)
+	next = map[int]*Keeper{}
+	two := &keeperWords{keepers: map[string]*Keeper{}}
+	for _, i := range []int{1, 3} {
+		next[i] = r.turnKeeper(i, 1, 3)
+		tend(t, next[i])
+		two.answer(endpoint(i), next[i])
+	}
+	canary, results = r.primary(3, 1, restored, parent, two)
+	r.wordsTaken(3, 1, next)
+	writeModel(t, restored, "weights trained on fleet server 3", 1.5, -2)
+	first := r.sealed(3, 1, last.Generation+1)
+	for _, i := range []int{1, 3} {
+		cr, err := exs[i].Continue(ctx, released[i])
+		must(t, err)
+		if cr.Generation != first.Generation || cr.BundleSHA256 != first.BundleSHA256 || cr.Sentinel != r.servers[2].id() {
+			t.Fatalf("custodian %d recorded the move as %+v", i, cr)
+		}
+		// Asked again, it records nothing twice; and another generation is no
+		// second move of the turn.
+		again, err := exs[i].Continue(ctx, released[i])
+		must(t, err)
+		if again.AuditID != cr.AuditID || kindsOf(r.custodians[i-1])[audit_event.KindChainContinued] != 1 {
+			t.Fatalf("custodian %d recorded the move twice: %+v, %+v", i, cr, again)
+		}
+		another := first
+		another.BundleSHA256 = strings.Repeat("f", 64)
+		if _, err := exs[i].RecordContinuation(Continuation{Record: another}, released[i]); err == nil || !strings.Contains(err.Error(), "already records the move of turn 0 as done with generation 2") {
+			t.Fatalf("custodian %d recorded another generation as the move of the turn: %v", i, err)
+		}
+	}
+	// Custodian two follows — to fleet server 3, past what server 2 sealed.
+	follower, err = New(r.executorConfig(2))
+	must(t, err)
+	rep, ok, err := follower.FollowIfCarriedOut()
+	must(t, err)
+	if !ok || rep.Status != StatusFollowed || rep.Continued == nil || rep.Continued.Sentinel != r.servers[2].id() || rep.Continued.Generation != first.Generation || len(rep.Continued.FollowedBy) != 2 {
+		t.Fatalf("custodian two follows %+v, continued %+v", rep, rep.Continued)
+	}
+	// Asked again by an executor of the turn that is over, the following
+	// is the one on record.
+	again, ok, err := follower.FollowIfCarriedOut()
+	must(t, err)
+	if !ok || again.Continued.AuditID != rep.Continued.AuditID || kindsOf(r.custodians[1])[audit_event.KindChainContinued] != 1 {
+		t.Fatalf("custodian two follows a second time: %+v, %+v", rep.Continued, again.Continued)
+	}
+	for i := 1; i <= 3; i++ {
+		pr, err := ReadProgress(r.pol, r.custodians[i-1].audit.Events())
+		must(t, err)
+		if pr.Ring.Turn != 1 || pr.Ring.Primary != 3 || len(pr.Ring.Moves) != 1 || pr.Ring.Moves[0].From != 1 || pr.Ring.Moves[0].To != 3 || pr.Open != nil {
+			t.Fatalf("custodian %d's log after the move: ring %+v, open %+v", i, pr.Ring, pr.Open)
+		}
+	}
+	if got := kindsOf(r.custodians[0]); got[audit_event.KindFailoverDecided] != 2 || got[audit_event.KindFailoverNotCompleted] != 1 {
+		t.Fatalf("custodian one's log: %v", got)
+	}
+
+	// Turn 1 goes on, on fleet server 3. What another key sealed in another
+	// turn is no generation for a move of turn 1 to leave from: beside the
+	// outbox of server 3, the generation server 2 sealed in turn 2 is the
+	// parent of nothing a custodian follows, and is not looked at.
+	r.wordsTaken(3, 1, next)
+	writeModel(t, restored, "more weights trained on fleet server 3", 1.5, -2)
+	newest := r.sealed(3, 1, first.Generation+1)
+	third, err := r.pol.sentinelOf(3)
+	must(t, err)
+	if f, rejected, err := findFollowing(inTurn2, r.outboxOf(3, 1), r.pol, own, third, &in, sets, nil, r.servers[1].verifier(), r.servers[2].verifier()); err != nil || f != nil || rejected != nil {
+		t.Fatalf("a move followed from a generation of another turn: %+v, set aside %+v, %v", f, rejected, err)
+	}
+
+	// A share that does not open is found in the turn it is of. An intruder
+	// trips the sentinel of turn 1; custodian one, which has not taken the
+	// newest generation, holds it to its checks for a move, finds that its
+	// envelope does not open, and records the fault — in turn 1, where its
+	// keeper of that turn reads it as its own chain's and finds it no second
+	// time.
+	c1 := r.custodians[0]
+	must(t, os.WriteFile(canary, []byte("read by an intruder"), 0o600))
+	if res := <-results; res.Outcome != sentinel.OutcomeCompromised {
+		t.Fatalf("the sentinel of turn 1 ended %+v", res)
+	}
+	dealtSpoiled(t, r.servers[2].key, r.servers[2].chip, r.outboxOf(3, 1), newest, 1)
+	ex, err := New(r.executorConfig(1))
+	must(t, err)
+	w, err := NewRingWatcher(r.pol, *ex.ring, r.outboxOf(3, 1), r.clock.Now, r.servers[2].verifier())
+	must(t, err)
+	trigger := w.Observe()
+	if trigger == nil {
+		t.Fatal("no trigger on the compromise of turn 1")
+	}
+	if _, err := ex.vouchKey(ctx, *trigger, ids.KeyID(newest.KeyID)); err == nil || !finding(err) {
+		t.Fatalf("a share of turn 1 that does not open: %v", err)
+	}
+	faults := faultsOn(t, c1)
+	if len(faults) != 1 || faults[0].Generation != newest.Generation || faults[0].Turn == nil || *faults[0].Turn != 1 || faults[0].Sentinel != r.servers[2].id() {
+		t.Fatalf("the faults on custodian one's log: %+v", faults)
+	}
+	next[1].Changed()
+	tend(t, next[1])
+	if got := faultsOn(t, c1); len(got) != 1 {
+		t.Fatalf("custodian one's keeper of turn 1 found the fault a second time: %+v", got)
+	}
+	if w := wordOf(t, next[1].Word()); len(w.Faults) != 1 || w.Faults[0].Generation != newest.Generation {
+		t.Fatalf("custodian one's word of turn 1: %+v", w)
+	}
+}
+
+// One turn performs at most one move, and a custodian's log holds it once
+// (ADR 0044, decision 2). A decision whose life ran out is closed at the
+// next trigger — with a restore confirmed, as one whose server did not go
+// on. A custodian follows nobody to the server of a restore it confirmed
+// itself, nor to the primary of the turn, nor by fewer words than give a
+// key back; it follows the others to another server, and its own decision
+// is closed. Once the move is on the log it is followed again as recorded,
+// another is refused, and the custodian's own decision is gone on with no
+// more.
+func TestRingExecutor_RecordsTheOneMoveOfItsTurn(t *testing.T) {
+	r := newRing(t)
+	c := r.custodians[0]
+	ctx := context.Background()
+	gen := sentinel.SealRecord{Generation: 4, BundleSHA256: strings.Repeat("4", 64)}
+	first := func(server uint32, sum string) sentinel.SealRecord {
+		rec := sentinel.SealRecord{Generation: 5, BundleSHA256: strings.Repeat(sum, 64), ParentBundleSHA256: gen.BundleSHA256, KeyID: "gk-5", SealedAt: r.clock.Now().UTC(),
+			Custody: &sentinel.Custody{PolicySerial: r.pol.Serial, PolicySHA256: hex.EncodeToString(r.pol.Digest()), Turn: turnOf(1)}}
+		if int(server) <= len(r.servers) {
+			rec.Sentinel = r.servers[server-1].id()
+		}
+		return rec
+	}
+	by := []FollowedWord{{Index: 2, Custodian: "custodian-2", WordSHA256: []byte{2}}, {Index: 3, Custodian: "custodian-3", WordSHA256: []byte{3}}}
+	following := func(server uint32, sum string, by []FollowedWord) Following {
+		return Following{Continuation: Continuation{Record: first(server, sum)}, Parent: Released{Generation: gen.Generation, BundleSHA256: gen.BundleSHA256}, By: by, Server: server}
+	}
+	closed := func() []notCompletedPayload {
+		t.Helper()
+		var out []notCompletedPayload
+		for _, e := range c.audit.Events() {
+			if e.Kind == audit_event.KindFailoverNotCompleted {
+				var p notCompletedPayload
+				must(t, json.Unmarshal(e.Payload, &p))
+				out = append(out, p)
+			}
+		}
+		return out
+	}
+	declined := func(ex *Executor) {
+		t.Helper()
+		rep, err := ex.Failover(ctx, Trigger{Kind: TriggerCompromise, At: r.clock.Now().UTC(), Evidence: []byte("the sentinel's report")})
+		must(t, err)
+		if rep.Status != StatusDeclined {
+			t.Fatalf("a trigger with no server to go to: %+v", rep)
+		}
+	}
+
+	// The primary's sentinel reports a compromise, and the server the move
+	// goes to answers nothing: the custodian comes to it for as long as its
+	// decision lives, then closes it — no restore there —, and the turn is
+	// still to be moved.
+	r.servers[0].compromise(t, r.outboxOf(1, 0), r.clock.Now().UTC(), r.under(0))
+	r.goes.Store(2)
+	ex, err := New(r.executorConfig(1))
+	must(t, err)
+	type ran struct {
+		rep Report
+		err error
+	}
+	ended := make(chan ran, 1)
+	go func() {
+		rep, err := ex.Run(ctx)
+		ended <- ran{rep, err}
+	}()
+	r.until("custodian one's decision", func() bool { return kindsOf(c)[audit_event.KindFailoverDecided] == 1 })
+	r.pass(r.life() + time.Second)
+	out := <-ended
+	must(t, out.err)
+	if out.rep.Status != StatusNotCompleted || !strings.Contains(out.rep.Error, "no confirmed restore on fleet server 2 within") || !strings.Contains(out.rep.Error, "the move of turn 0 is not done") {
+		t.Fatalf("a move to a server that answers nothing: %+v", out.rep)
+	}
+	if was := closed(); len(was) != 1 || was[0].Turn == nil || *was[0].Turn != 0 || was[0].DecisionID != out.rep.Decision.DecisionID {
+		t.Fatalf("the decision with no restore was closed as %+v", was)
+	}
+	r.goes.Store(0)
+
+	// A decision nobody carried out, and its life ran out: closed at the
+	// next trigger, in its turn. The trigger is declined — the drill names
+	// no server —, and its record names none: not the server the decision
+	// before moved to.
+	r.decided(c, "d-1", 0, 2)
+	r.pass(r.life() + time.Second)
+	ex, err = New(r.executorConfig(1))
+	must(t, err)
+	if ex.to.Server != 2 {
+		t.Fatalf("the executor of a decision open: to %+v", ex.to)
+	}
+	declined(ex)
+	if was := closed(); len(was) != 2 || was[1].DecisionID != "d-1" || was[1].Turn == nil || *was[1].Turn != 0 || !strings.Contains(was[1].Reason, "its life ran out while this custodian was not carrying it out") {
+		t.Fatalf("the decision nobody carried out was closed as %+v", was)
+	}
+	events := c.audit.Events()
+	var last decidedPayload
+	must(t, json.Unmarshal(events[len(events)-1].Payload, &last))
+	if last.Decision != DecisionDeclined || last.Turn == nil || *last.Turn != 0 || last.Server != 0 || last.StandbyEndpoint != "" || last.StandbyKind != "" {
+		t.Fatalf("the record of the trigger declined: %+v", last)
+	}
+	// One whose restore was confirmed: its server did not go on.
+	r.decided(c, "d-2", 0, 2)
+	r.restoredThere(c, "d-2", gen)
+	r.pass(r.life() + time.Second)
+	on, _, err := Resume(r.executorConfig(1))
+	must(t, err)
+	declined(on)
+	if was := closed(); len(was) != 3 || was[2].DecisionID != "d-2" || was[2].Turn == nil || *was[2].Turn != 0 ||
+		!strings.Contains(was[2].Reason, "fleet server 2 restored generation 4 and its sentinel did not go on from it") {
+		t.Fatalf("the decision whose server did not go on was closed as %+v", was)
+	}
+
+	// A restore this custodian confirmed on fleet server 3. The server of a
+	// decision that was closed is not waited for beside it.
+	r.decided(c, "d-3", 0, 3)
+	r.restoredThere(c, "d-3", gen)
+	on, _, err = Resume(r.executorConfig(1))
+	must(t, err)
+	soon, cancel := context.WithTimeout(ctx, 2*time.Second)
+	_, err = on.Continue(soon, Released{DecisionID: "d-2", Generation: gen.Generation, BundleSHA256: gen.BundleSHA256})
+	cancel()
+	if err == nil || !strings.Contains(err.Error(), "holds no open decision d-2 with a confirmed restore") {
+		t.Fatalf("the server of a decision closed waited for beside the one open: %v", err)
+	}
+	for what, c := range map[string]struct {
+		f    Following
+		want string
+	}{
+		"to the server of its own restore": {following(3, "a", by), "this custodian confirmed the restore of generation 4 on fleet server 3 itself (decision d-3): it goes on from that"},
+		"to the primary of the turn":       {following(1, "a", by), "the move of turn 0 is followed to fleet server 1, the primary of that turn"},
+		"to a server the fleet has not":    {following(9, "a", by), "names no fleet server of index 9"},
+		"by the word of one custodian":     {following(2, "a", by[:1]), "the words of 1 custodian(s) are fewer than the policy's threshold of 2"},
+	} {
+		if _, err := on.Follow(c.f); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Fatalf("followed %s: %v", what, err)
+		}
+	}
+	if got := kindsOf(c)[audit_event.KindChainContinued]; got != 0 {
+		t.Fatalf("%d moves on the log, and none was followed", got)
+	}
+
+	// The others went on at fleet server 2: this custodian follows them
+	// there, and its own decision — which moved to server 3 — is closed.
+	cr, err := on.Follow(following(2, "a", by))
+	must(t, err)
+	if cr.Sentinel != r.servers[1].id() || cr.Generation != 5 || len(cr.FollowedBy) != 2 {
+		t.Fatalf("followed to fleet server 2: %+v", cr)
+	}
+	if was := closed(); len(was) != 4 || was[3].DecisionID != "d-3" || was[3].Turn == nil || *was[3].Turn != 0 ||
+		!strings.Contains(was[3].Reason, "fleet server 2 restored generation 4 and goes on in turn 1, and this custodian's decision moved to fleet server 3") {
+		t.Fatalf("the decision that moved elsewhere was closed as %+v", was)
+	}
+	pr, err := ReadProgress(r.pol, c.audit.Events())
+	must(t, err)
+	if pr.Ring.Turn != 1 || pr.Ring.Primary != 2 || pr.Open != nil || len(pr.Ring.Moves) != 1 || pr.Ring.Moves[0].To != 2 || !pr.Ring.Moves[0].DecisionID.IsZero() {
+		t.Fatalf("the log after the following: ring %+v, open %+v", pr.Ring, pr.Open)
+	}
+
+	// The move is on the log, once.
+	again, err := on.Follow(following(2, "a", by))
+	must(t, err)
+	if again.AuditID != cr.AuditID || kindsOf(c)[audit_event.KindChainContinued] != 1 {
+		t.Fatalf("followed twice: %+v, %+v", cr, again)
+	}
+	const done = "already records the move of turn 0 as done with generation 5"
+	if _, err := on.Follow(following(2, "b", by)); err == nil || !strings.Contains(err.Error(), done) {
+		t.Fatalf("another generation followed as the move of the turn: %v", err)
+	}
+	if _, err := on.Follow(following(3, "a", by)); err == nil || !strings.Contains(err.Error(), done) {
+		t.Fatalf("the move of the turn followed to another server: %v", err)
+	}
+	own := Released{DecisionID: "d-3", Generation: gen.Generation, BundleSHA256: gen.BundleSHA256}
+	for what, rec := range map[string]sentinel.SealRecord{"another generation": first(3, "c"), "the generation followed": first(2, "a")} {
+		if _, err := on.RecordContinuation(Continuation{Record: rec}, own); err == nil || !strings.Contains(err.Error(), done) {
+			t.Fatalf("%s recorded under its own decision beside the move followed: %v", what, err)
+		}
+	}
+	if _, err := on.Continue(ctx, own); err == nil || !strings.Contains(err.Error(), "has the move of turn 0 done on fleet server 2") || !strings.Contains(err.Error(), "and not under decision d-3") {
+		t.Fatalf("its own decision gone on with beside the move followed: %v", err)
+	}
+	if got := kindsOf(c)[audit_event.KindChainContinued]; got != 1 {
+		t.Fatalf("%d moves of turn 0 on the log", got)
+	}
+}

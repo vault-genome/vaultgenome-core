@@ -6,33 +6,59 @@ package failover
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/vault-genome/vaultgenome-core/internal/bootstrap/crosscloud"
+	"github.com/vault-genome/vaultgenome-core/internal/bootstrap/restorer"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 )
 
 // ring is the quorum's rig under a policy that names a fleet (ADR 0044):
 // the quorum's three custodians, and three fleet servers the drill holds
-// the sentinel key and the chip of. Fleet server 1 is the primary of turn
-// 0. An outbox is of one turn: what a server's sentinel writes in a turn,
-// and each custodian's copy of it, stands where outboxOf says.
+// the sentinel key and the chip of, each at an endpoint of its own. Fleet
+// server 1 is the primary of turn 0. An outbox is of one turn: what a
+// server's sentinel writes in a turn, and each custodian's copy of it,
+// stands where outboxOf says.
 type ring struct {
 	*quorum
 	servers []ringServer
+	sites   []*ringSite
 	base    string
+	// goes is the fleet server the drill has every custodian choose for the
+	// move it decides on next (Config.Choose).
+	goes atomic.Uint32
+}
+
+// ringSite is a fleet server at its endpoint: what answers there while a
+// move goes to it (receives), and nothing before.
+type ringSite struct {
+	srv    *httptest.Server
+	routes atomic.Pointer[http.ServeMux]
+	taking atomic.Pointer[crosscloud.Receiver]
+	// restores is where the server restores what the move brings it.
+	restores string
 }
 
 func newRing(t *testing.T) *ring {
@@ -42,15 +68,27 @@ func newRing(t *testing.T) *ring {
 	for i := uint32(1); i <= 3; i++ {
 		key, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
 		must(t, err)
-		chip, err := tee.NewSimulated([]byte("fleet-server-v1"), bytes.Repeat([]byte{byte(0x10 + i)}, 32))
+		// Each server is its own image under its own chip: what one attests
+		// is not what another does.
+		chip, err := tee.NewSimulated([]byte(fmt.Sprintf("fleet-server-%d-v1", i)), bytes.Repeat([]byte{byte(0x10 + i)}, 32))
 		must(t, err)
+		site := &ringSite{}
+		site.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			mux := site.routes.Load()
+			if mux == nil {
+				http.Error(w, "no move goes to this server", http.StatusServiceUnavailable)
+				return
+			}
+			mux.ServeHTTP(w, req)
+		}))
+		t.Cleanup(site.srv.Close)
 		measurements := []string{hex.EncodeToString(chip.Measurement())}
 		fleet.Servers = append(fleet.Servers, FleetServer{
 			Index: i, Label: fmt.Sprintf("server-%d", i), Place: fmt.Sprintf("cloud-%d", i), Kind: string(tee.ProviderSimulated),
-			Endpoint: fmt.Sprintf("https://server-%d.example:8443", i), Measurements: measurements,
+			Endpoint: site.srv.URL, Measurements: measurements,
 			Sentinel: FleetSentinel{PublicKey: key.Public().Bytes, Measurements: measurements, AttestorPublicKey: chip.PublicKey()},
 		})
-		r.servers = append(r.servers, ringServer{key: key, chip: chip})
+		r.servers, r.sites = append(r.servers, ringServer{key: key, chip: chip}), append(r.sites, site)
 	}
 	// The lease of a fleet's rule is shorter than the silence the custodians
 	// move at (ADR 0044, decision 7): the rule's own lease, under a silence
@@ -63,6 +101,117 @@ func newRing(t *testing.T) *ring {
 	r.verifiers, err = r.pol.CustodianVerifiers(simulatedAnchor)
 	must(t, err)
 	return r
+}
+
+// anyChip verifies the report of whichever of the fleet's simulated chips
+// made it: a family of chips is verified by one verifier, and what tells
+// one server from another is what its report attests.
+type anyChip []tee.Verifier
+
+func (a anyChip) Verify(ev tee.Evidence, nonce tee.Nonce) (tee.Measurement, error) {
+	var first error
+	for _, v := range a {
+		m, err := v.Verify(ev, nonce)
+		if err == nil {
+			return m, nil
+		}
+		if first == nil {
+			first = err
+		}
+	}
+	return tee.Measurement{}, first
+}
+
+// executorConfig is custodian i's wiring under the fleet, as its host makes
+// it: what it holds of each fleet server in a turn (Fleet), the drill's
+// choice of the server a move goes to (goes), and a release narrowed to the
+// open decision of the turn the ring is in (NewRingGate) inside its stop
+// list.
+func (r *ring) executorConfig(i int) Config {
+	r.t.Helper()
+	c := r.custodians[i-1]
+	chips, measurements := anyChip{}, [][]byte{}
+	for _, s := range r.servers {
+		chips = append(chips, s.verifier())
+		m := s.chip.Measurement()
+		measurements = append(measurements, m[:])
+	}
+	allow, err := kms.NewAllowListPolicy("allow-v1", map[tee.Provider][][]byte{tee.ProviderSimulated: measurements})
+	must(r.t, err)
+	gate, err := NewRingGate(allow, r.pol, c.audit.Events)
+	must(r.t, err)
+	coord, err := kms.NewCoordinator(kms.Config{
+		AuditChain: c.audit, Signer: c.signer, Verifiers: tee.NewRegistryOf(map[tee.Provider]tee.Verifier{tee.ProviderSimulated: chips}),
+		Policy:      revocation.NewGate(gate, c.stop),
+		Transport:   c.transport,
+		IDGenerator: c.ids(string(c.kid)),
+		NonceSource: func(n int) ([]byte, error) { b := make([]byte, n); _, err := rand.Read(b); return b, err },
+		Clock:       r.clock, SigningKeyID: c.kid, Receipts: c.transport,
+	})
+	must(r.t, err)
+	return Config{
+		Policy: r.pol, Coordinator: coord, Audit: c.audit, Events: c.audit.Events,
+		IDs: c.ids(string(c.kid) + "-d"), Clock: r.clock, Poll: 20 * time.Millisecond,
+		Standby: c.transport, Custodian: &CustodianKeys{Keys: r.store(c), Verifiers: r.verifiers},
+		Log: slog.New(slog.NewTextHandler(&c.log, nil)),
+		Fleet: func(server uint32, turn uint64) (string, tee.Verifier) {
+			if server < 1 || int(server) > len(r.servers) {
+				return "", nil
+			}
+			return r.outboxOf(server, turn), r.servers[server-1].verifier()
+		},
+		Choose: func(context.Context, Trigger) (uint32, error) {
+			if to := r.goes.Load(); to != 0 {
+				return to, nil
+			}
+			return 0, errors.New("the drill names no server")
+		},
+	}
+}
+
+// receives has a fleet server take the move of a turn, as the daemon of a
+// fleet server does: a restorer over its copy of the outbox the turn's
+// primary has, and a receiver that takes the custodians' shares released in
+// a turn of this policy. It returns where the server restores.
+func (r *ring) receives(server uint32, turn uint64, primary uint32) string {
+	r.t.Helper()
+	site, s, from := r.sites[server-1], r.servers[server-1], r.servers[primary-1].key.Public()
+	clock := shared_time.NewSystemClock()
+	keystore := keys.NewInMemoryStore(clock)
+	site.restores = r.t.TempDir()
+	rest, err := restorer.New(restorer.Config{BundleDir: r.outboxOf(primary, turn), RestoreDir: site.restores, Keys: keystore, Erase: keystore.EraseSealing,
+		TEE: s.chip, Kind: tee.ProviderSimulated, Clock: r.clock, Rescan: 20 * time.Millisecond, Logger: slog.New(slog.DiscardHandler),
+		Retention:     func() sentinel.Retention { return r.pol.Retention() },
+		RefusedShares: func(kid ids.KeyID) []receipt.RefusedShare { return site.taking.Load().Refused(kid) },
+		LateReleases:  func(kid ids.KeyID) []receipt.Release { return site.taking.Load().Late(kid) }})
+	must(r.t, err)
+	resolver, indices := custodianKeys{}, map[ids.KeyID]uint32{}
+	for _, c := range r.custodians {
+		resolver[c.kid], indices[c.kid] = c.vk, c.index
+	}
+	custody := &crosscloud.Custody{Threshold: r.pol.Custody.Threshold, Custodians: indices,
+		PolicySerial: r.pol.Serial, PolicySHA256: hex.EncodeToString(r.pol.Digest()), Ring: true,
+		Assembling: func(setAside func(ids.KeyID) bool) (ids.KeyID, error) { return rest.Assembling(from, setAside) },
+		Words:      func() ([]kms.OutboxWord, error) { return rest.Words(from) }}
+	receiver, err := crosscloud.NewReceiver(crosscloud.Config{SourceAuthorityKeys: resolver, LocalTEE: s.chip, Kind: tee.ProviderSimulated,
+		Registrar: keystore, Clock: r.clock, OnDelivery: rest.Delivered, OnLate: rest.LateCame, Custody: custody})
+	must(r.t, err)
+	handler, err := crosscloud.NewHTTPHandler(crosscloud.HTTPHandlerConfig{Receiver: receiver, BearerToken: "drill-token", Logger: slog.New(slog.DiscardHandler)})
+	must(r.t, err)
+	mux := http.NewServeMux()
+	for path, h := range handler.Routes() {
+		mux.HandleFunc(path, h)
+	}
+	for path, h := range rest.Routes("drill-token") {
+		mux.HandleFunc(path, h)
+	}
+	site.taking.Store(receiver)
+	site.routes.Store(mux)
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() { rest.Run(ctx); close(stopped) }()
+	r.t.Cleanup(func() { cancel(); <-stopped })
+	return site.restores
 }
 
 // outboxOf is where the sentinel of a fleet server writes in a turn, and
@@ -79,10 +228,10 @@ func (r *ring) under(turn uint64) said {
 	return said{named: true, serial: r.pol.Serial, digest: hex.EncodeToString(r.pol.Digest()), turn: &turn}
 }
 
-// keeperConfigOf is custodian i's keeper of the chain of a turn of the
+// turnKeeperConfig is custodian i's keeper of the chain of a turn of the
 // ring, on the fleet server that is the primary in it, as its host wires
 // it: under a fleet no standby is asked what it holds.
-func (r *ring) keeperConfigOf(i int, turn uint64, server uint32) KeeperConfig {
+func (r *ring) turnKeeperConfig(i int, turn uint64, server uint32) KeeperConfig {
 	r.t.Helper()
 	cfg := r.keeperConfig(i, shared_time.NewSystemClock())
 	cfg.Standby, cfg.StandbyVerifier = nil, nil
@@ -93,9 +242,10 @@ func (r *ring) keeperConfigOf(i int, turn uint64, server uint32) KeeperConfig {
 	return cfg
 }
 
-func (r *ring) keeperOf(i int, turn uint64, server uint32) *Keeper {
+// turnKeeper is the keeper turnKeeperConfig wires.
+func (r *ring) turnKeeper(i int, turn uint64, server uint32) *Keeper {
 	r.t.Helper()
-	k, err := NewKeeper(r.keeperConfigOf(i, turn, server))
+	k, err := NewKeeper(r.turnKeeperConfig(i, turn, server))
 	must(r.t, err)
 	return k
 }
@@ -105,7 +255,7 @@ func (r *ring) keeperOf(i int, turn uint64, server uint32) *Keeper {
 // vouching for every record: in turn 0 on the state it is given, in a later
 // turn on a tree restored from parentBundle. It asks words for the
 // custodians' words, and deals by them.
-func (r *ring) primary(server uint32, turn uint64, state, parentBundle string, words sentinel.WordSource) <-chan sentinel.Result {
+func (r *ring) primary(server uint32, turn uint64, state, parentBundle string, words sentinel.WordSource) (canary string, results <-chan sentinel.Result) {
 	r.t.Helper()
 	custody, err := r.pol.RingSentinelCustody(r.machineVerifiers(), turn)
 	must(r.t, err)
@@ -114,11 +264,12 @@ func (r *ring) primary(server uint32, turn uint64, state, parentBundle string, w
 }
 
 // sentinelOf starts the sentinel of a fleet server in an outbox, dealing by
-// the custody it is given.
-func (r *ring) sentinelOf(server uint32, outbox, state, parentBundle string, custody *sentinel.CustodyConfig) <-chan sentinel.Result {
+// the custody it is given. It returns the canary the sentinel watches, and
+// where its run ends.
+func (r *ring) sentinelOf(server uint32, outbox, state, parentBundle string, custody *sentinel.CustodyConfig) (canary string, results <-chan sentinel.Result) {
 	r.t.Helper()
 	s := r.servers[server-1]
-	canary := filepath.Join(r.t.TempDir(), "canary")
+	canary = filepath.Join(r.t.TempDir(), "canary")
 	must(r.t, os.WriteFile(canary, []byte("no process reads this"), 0o600))
 	cfg := sentinel.Config{
 		Source: dirSource{state}, Outbox: outbox, Key: s.key, Custody: custody,
@@ -144,7 +295,7 @@ func (r *ring) sentinelOf(server uint32, outbox, state, parentBundle string, cus
 		}
 		out <- res
 	}()
-	return out
+	return canary, out
 }
 
 // sealed waits until the sentinel of a fleet server has sealed generation g
@@ -213,7 +364,7 @@ func (r *ring) emit(c *custodian, kind audit_event.Kind, payload any) {
 // a fleet server.
 func (r *ring) decided(c *custodian, id string, turn uint64, server uint32) {
 	r.t.Helper()
-	now := time.Now().UTC()
+	now := r.clock.Now().UTC()
 	r.emit(c, audit_event.KindFailoverDecided, decidedPayload{Decision: DecisionFailover, PolicySerial: r.pol.Serial, PolicySHA256: r.pol.Digest(),
 		DecisionID: ids.DecisionID(id), DecidedAt: now, TriggerAt: now, Turn: &turn, Server: server})
 }
@@ -222,7 +373,7 @@ func (r *ring) decided(c *custodian, id string, turn uint64, server uint32) {
 // a generation on the server the decision moves to.
 func (r *ring) restoredThere(c *custodian, id string, of sentinel.SealRecord) {
 	r.t.Helper()
-	r.emit(c, audit_event.KindCrossCloudRestoreCompleted, restoredOn{id, of.Generation, of.BundleSHA256, time.Now().UTC()})
+	r.emit(c, audit_event.KindCrossCloudRestoreCompleted, restoredOn{id, of.Generation, of.BundleSHA256, r.clock.Now().UTC()})
 }
 
 // cameToNothing records that c closed a decision whose move was not done.
@@ -240,5 +391,5 @@ func (r *ring) continued(c *custodian, id string, turn uint64, server uint32, pa
 	r.emit(c, audit_event.KindChainContinued, continuedPayload{PolicySerial: r.pol.Serial, PolicySHA256: r.pol.Digest(), DecisionID: ids.DecisionID(id),
 		Sentinel: r.servers[server-1].id(), StandbyKind: tee.ProviderSimulated, Generation: first.Generation, BundleSHA256: first.BundleSHA256,
 		KeyID: ids.KeyID(first.KeyID), SealedAt: first.SealedAt, ParentGeneration: parent.Generation, ParentBundleSHA256: parent.BundleSHA256,
-		RecordedAt: time.Now().UTC(), Turn: &turn, Server: server, FollowedBy: followed})
+		RecordedAt: r.clock.Now().UTC(), Turn: &turn, Server: server, FollowedBy: followed})
 }

@@ -35,7 +35,7 @@ func TestRingKeeper_IsOfATurnByItsCustodiansLog(t *testing.T) {
 	ctx := context.Background()
 	with := func(turn uint64, server uint32, edit func(*KeeperConfig)) KeeperConfig {
 		t.Helper()
-		cfg := r.keeperConfigOf(1, turn, server)
+		cfg := r.turnKeeperConfig(1, turn, server)
 		if edit != nil {
 			edit(&cfg)
 		}
@@ -232,7 +232,7 @@ func TestRingKeeper_TendsTheChainOfItsTurnAndOfNoOther(t *testing.T) {
 	words := &keeperWords{keepers: map[string]*Keeper{}}
 	ks := map[int]*Keeper{}
 	for i := 1; i <= 3; i++ {
-		ks[i] = r.keeperOf(i, 0, 1)
+		ks[i] = r.turnKeeper(i, 0, 1)
 		words.answer(endpoint(i), ks[i])
 	}
 	tend(t, ks[1], ks[2], ks[3])
@@ -280,7 +280,7 @@ func TestRingKeeper_TendsTheChainOfItsTurnAndOfNoOther(t *testing.T) {
 	mixed := t.TempDir()
 	copyOutbox(t, r.outboxOf(1, 0), mixed)
 	s1.beat(t, mixed, 900, time.Now().UTC(), sentinel.StatusWatching, r.under(2), gen2.Link())
-	cfg := r.keeperConfigOf(2, 0, 1)
+	cfg := r.turnKeeperConfig(2, 0, 1)
 	cfg.Outbox = mixed
 	k, err := NewKeeper(cfg)
 	must(t, err)
@@ -309,7 +309,7 @@ func TestRingKeeper_TendsTheChainOfItsTurnAndOfNoOther(t *testing.T) {
 		writeModel(t, state, "weights of another chain", 1.5, -2)
 		r.sentinelOf(1, outbox, state, "", custody)
 		r.sealedIn(1, outbox, 0)
-		cfg := r.keeperConfigOf(2, 0, 1)
+		cfg := r.turnKeeperConfig(2, 0, 1)
 		cfg.Outbox = outbox
 		k, err := NewKeeper(cfg)
 		must(t, err)
@@ -338,7 +338,7 @@ func TestRingKeeper_TendsTheChainOfItsTurnAndOfNoOther(t *testing.T) {
 		r.decided(c, "d-0", 0, 2)
 		r.restoredThere(c, "d-0", gen1)
 		had := len(r.store(c).Keys())
-		next[i] = r.keeperOf(i, 1, 2)
+		next[i] = r.turnKeeper(i, 1, 2)
 		tend(t, next[i])
 		w := says(next[i], 1)
 		if w.Sentinel != s2.id() || w.Restored == nil || w.Restored.Generation != 1 || w.Restored.BundleSHA256 != gen1.BundleSHA256 || len(r.store(c).Keys()) != had+1 {
@@ -392,7 +392,7 @@ func TestRingKeeper_TendsTheChainOfItsTurnAndOfNoOther(t *testing.T) {
 	c1 := r.custodians[0]
 	r.continued(c1, "", 0, 2, gen1, first, FollowedWord{Index: 2, Custodian: "custodian-2", WordSHA256: []byte{2}}, FollowedWord{Index: 3, Custodian: "custodian-3", WordSHA256: []byte{3}})
 	had := len(r.store(c1).Keys())
-	next[1] = r.keeperOf(1, 1, 2)
+	next[1] = r.turnKeeper(1, 1, 2)
 	tend(t, next[1])
 	holds(1, [2]uint64{0, 0}, [2]uint64{2, 1})
 	if w := says(next[1], 1, 2); w.Restored == nil || w.Restored.Generation != 1 || w.Restored.BundleSHA256 != gen1.BundleSHA256 || len(r.store(c1).Keys()) != had+1 {
@@ -420,7 +420,7 @@ func TestRingKeeper_TendsTheChainOfItsTurnAndOfNoOther(t *testing.T) {
 	// the one that move restored, and nothing of generation 2, which fleet
 	// server 1 sealed after it. Made anew, the keeper of that chain reads
 	// from the log what it took, and by which record.
-	closed := r.keeperConfigOf(1, 0, 1)
+	closed := r.turnKeeperConfig(1, 0, 1)
 	closed.Closed = true
 	kc, err := NewKeeper(closed)
 	must(t, err)
@@ -443,7 +443,7 @@ func TestRingKeeper_TendsTheChainOfItsTurnAndOfNoOther(t *testing.T) {
 	copyOutbox(t, r.outboxOf(1, 0), replayed)
 	s1.beat(t, replayed, 1, time.Now().UTC(), sentinel.StatusWatching, r.under(2), gen2.Link())
 	had = len(r.store(c1).Keys())
-	back := r.keeperOf(1, 2, 1)
+	back := r.turnKeeper(1, 2, 1)
 	before = events(1)
 	tend(t, back)
 	if got := events(1); got != before {
@@ -490,7 +490,7 @@ func TestRingKeeper_RecordsAFaultInTheChainOfItsTurn(t *testing.T) {
 	wrong := t.TempDir()
 	copyOutbox(t, r.outboxOf(1, 0), wrong)
 	dealtSpoiled(t, s1.key, s1.chip, wrong, gen1, 1)
-	cfg := r.keeperConfigOf(1, 0, 1)
+	cfg := r.turnKeeperConfig(1, 0, 1)
 	cfg.Outbox = wrong
 	check := func(k *Keeper) {
 		t.Helper()

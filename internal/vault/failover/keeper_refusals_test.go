@@ -584,9 +584,14 @@ func (silentChip) Quote(tee.Nonce) (tee.Evidence, error) {
 func (silentChip) Measurement() tee.Measurement { return nil }
 
 // A share's key is held to the policy: the custodian's escrow key, or the
-// key a word of that custodian offers, the word beside the share.
+// key a word of that custodian offers, the word beside the share. The
+// rig's sentinel seals generation 0 once it holds every custodian's word
+// (sealOnWords): sealed at once, a share of it went to an escrow key of the
+// policy, with no word beside it, whenever the sentinel sealed before that
+// word came in.
 func TestCustodyMatches_TheKeysOfWords(t *testing.T) {
 	q := newQuorum(t)
+	q.sealOnWords()
 	clock := shared_time.NewSystemClock()
 	ks := q.keepers(clock)
 	tend(t, ks...)

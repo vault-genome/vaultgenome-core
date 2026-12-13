@@ -137,6 +137,32 @@ given release can still open.
   re-dealing of its set, and is given nothing for them. The records of a
   policy that names one standby name no turn, and are written as they
   were.
+- **A custodian carries out the move of a turn** (ADR 0044, decision 2;
+  `internal/vault/failover`). Under a policy that names a fleet an
+  executor is of the turn its custodian's log has the ring in, on that
+  turn's primary: what the custodian holds of each fleet server in a turn
+  comes by `Config.Fleet`, and the server a move goes to is chosen when a
+  trigger is decided on (`Config.Choose`). The decision names the turn
+  and the server, and the share is released in the turn, under that
+  decision and to that server alone: `NewRingGate` narrows a release to
+  the decision open on the custodian's log in the turn the ring is in, so
+  nothing is released to another server of the fleet, under a decision
+  that was closed, or once the move of the turn is done. A restore
+  confirmed is waited on for as long as the decision lives
+  (`Executor.Continue`): the move is done by the first record of the turn
+  after in that server's outbox — under the server's sentinel and chip,
+  naming this policy and that turn, its parent the generation released,
+  and beside its shares the words of as many custodians as give a key
+  back, each of that turn and naming the generation restored. A server
+  that restored and did not go on has not taken the turn: the decision is
+  closed (`ErrDidNotGoOn`), and the custodian decides again on the alarm
+  that stands. A custodian that released nothing, or whose decision moved
+  elsewhere, follows by the same record on whichever server of the fleet
+  it stands, and a custodian's log holds the move of a turn once. With
+  the keeper of a turn, three moves in a row — from one server to a
+  second, to a third and back to the first — are carried out in the
+  package's tests with no new signature. No command carries a fleet
+  policy out yet.
 
 ### Changed
 
@@ -195,6 +221,16 @@ given release can still open.
   with what does not decode replaced; the command the template's outputs
   give a person reads it the same way.
 
+- **A fault found at a failover is on a custodian's log once**
+  (`internal/vault/failover`, `keeper.go`). A share that does not open is
+  recorded by whichever finds it first, the custodian's keeper at a pass
+  or the custodian itself when it opens its envelope at a failover. The
+  second kind is recorded with its reason whole, and a keeper that came
+  after read that reason as another than the one a word carries: it
+  recorded the same fault a second time, and one started again after it
+  would have put a reason longer than a word takes into the custodian's
+  word. The keeper now reads a fault back with the reason as a word
+  carries it.
 - **C63 has its anchor** (`VERIFIABLE-CLAIMS.md`). The custodians' record
   on hardware was the one claim with no `<a id>` above its heading, and the
   seven links to it — from the README, `docs/STATUS.md`, `KNOWN_ISSUES.md`,
