@@ -144,6 +144,7 @@ func (h *HTTPHandler) Routes() map[string]http.HandlerFunc {
 		"/v1/crosscloud/refusal":   h.HandleRefusal,
 		"/v1/crosscloud/custody":   h.HandleCustody,
 		"/v1/crosscloud/holding":   h.HandleHolding,
+		"/v1/crosscloud/statement": h.HandleStatement,
 	}
 }
 

@@ -158,6 +158,14 @@ func TestAssembling_TheNewestGenerationHeldWhole(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.Equal(t, sentinel.WholeGeneration{Generation: 1, KeyID: chain[1].KeyID, BundleSHA256: chain[1].BundleSHA256}, whole)
+	// And with when its record says it was sealed, as a server of a fleet
+	// says it of itself: the record's own time, and that generation's.
+	held, ok, err := f.r.HeldWhole(p.key.Public())
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.False(t, chain[1].SealedAt.IsZero())
+	require.NotEqual(t, chain[0].SealedAt, chain[1].SealedAt)
+	require.Equal(t, sentinel.HeldWhole{Generation: 1, KeyID: chain[1].KeyID, BundleSHA256: chain[1].BundleSHA256, SealedAt: chain[1].SealedAt}, held)
 	uploaded := filepath.Join(f.bundles, "uploaded.genome")
 	later := time.Now().Add(time.Hour)
 	for name, damaged := range map[string][]byte{

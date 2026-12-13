@@ -367,6 +367,16 @@ func (t *HTTPTransport) FetchHolding(ctx context.Context, endpoint string, query
 	return t.postJSON(ctx, joinEndpoint(endpoint, "/v1/crosscloud/holding"), query)
 }
 
+// FetchStatement sends a signed question — what do you say of yourself? —
+// to a server of a fleet and returns its answer as it came: POST
+// <endpoint>/v1/crosscloud/statement (ADR 0044, decision 3). Neither is
+// read here. The statement carries the report of the server's TEE and the
+// signature of its sentinel's key over the question's number, and whoever
+// asked holds it to both (sentinel.ParseStatement).
+func (t *HTTPTransport) FetchStatement(ctx context.Context, endpoint string, query []byte) ([]byte, error) {
+	return t.postJSON(ctx, joinEndpoint(endpoint, "/v1/crosscloud/statement"), query)
+}
+
 // postJSON is the shared POST + classified-error helper.
 func (t *HTTPTransport) postJSON(ctx context.Context, url string, body []byte) ([]byte, error) {
 	return t.do(ctx, http.MethodPost, url, body)

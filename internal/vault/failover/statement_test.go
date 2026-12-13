@@ -1,0 +1,282 @@
+// Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package failover
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
+)
+
+// asksAs is custodian i of the ring as one that asks the fleet's servers
+// what they say of themselves: under its signing key, with its own
+// anchors, over its own transport.
+func (r *ring) asksAs(i int) StatementAsk {
+	c, m := r.custodians[i-1], r.pol.Custody.Custodians[i-1]
+	return StatementAsk{Policy: r.pol, Asker: sentinel.Asker{Custodian: m.SigningKeyID, Index: m.Index}, Key: m.SigningKey(),
+		Sign:    func(msg []byte) ([]byte, error) { return c.signer.Sign(c.kid, keys.PurposeSigningAuthority, msg) },
+		Anchors: simulatedAnchor, Via: c.transport, Clock: r.clock}
+}
+
+// serverAsks is fleet server i as one that asks another server of the
+// fleet: under its sentinel's key.
+func (r *ring) serverAsks(i uint32) StatementAsk {
+	key := r.servers[i-1].key
+	return StatementAsk{Policy: r.pol, Asker: sentinel.Asker{Server: i}, Key: key.Public(), Sign: key.Sign,
+		Anchors: simulatedAnchor, Via: r.custodians[0].transport, Clock: r.clock}
+}
+
+// atWork starts the ring's first turn: the three keepers of turn 0, the
+// primary's sentinel on the state, and its first generation sealed. It
+// returns the keepers, the canary of the primary's sentinel, what that
+// sentinel ends with, and the record of generation 0.
+func (r *ring) atWork() (map[int]*Keeper, string, <-chan sentinel.Result, sentinel.SealRecord) {
+	r.t.Helper()
+	words := &keeperWords{keepers: map[string]*Keeper{}}
+	ks := map[int]*Keeper{}
+	for i := 1; i <= 3; i++ {
+		ks[i] = r.turnKeeper(i, 0, 1)
+		words.answer(r.pol.Custody.Custodians[i-1].Endpoint, ks[i])
+	}
+	tend(r.t, ks[1], ks[2], ks[3])
+	canary, results := r.primary(1, 0, r.state, "", words)
+	gen0 := r.sealed(1, 0, 0)
+	tend(r.t, ks[1], ks[2], ks[3])
+	return ks, canary, results, gen0
+}
+
+// A server of a fleet says of itself to those the policy names: a
+// custodian, under its signing key, and another server of the fleet, under
+// its sentinel's key. Each asks for itself, with a number of its own, and
+// holds the statement to the server as the policy pins it: the generation
+// the server holds whole and when it was sealed, the turn it knows, and
+// what its machine has where the system says it. Each asker is answered at
+// its own pace.
+func TestStatementAsk_AFleetServerSaysOfItselfToThoseThePolicyNames(t *testing.T) {
+	r := newRing(t)
+	ctx := context.Background()
+	_, _, _, gen0 := r.atWork()
+	r.receives(2, 0, 1)
+	r.receives(3, 0, 1)
+
+	first := r.asksAs(1)
+	before := r.clock.Now()
+	got, err := first.Of(ctx, 2)
+	must(t, err)
+	s := got.Statement
+	if s.Server != 2 || s.Sentinel != r.servers[1].id() || s.Asker != first.Asker || s.PolicySerial != r.pol.Serial || s.Turn != nil || s.StopSerial != nil ||
+		!bytes.Equal(got.Measurement, r.servers[1].chip.Measurement()) || got.AskedAt.Before(before.UTC()) || got.Took < 0 || got.Took > time.Minute || len(got.Raw) == 0 {
+		t.Fatalf("fleet server 2's statement to custodian 1: %+v, asked at %s, took %s, at %x", s, got.AskedAt, got.Took, got.Measurement)
+	}
+	// What it holds whole is the primary's generation, with the time the
+	// sentinel's record says it was sealed.
+	if s.Whole == nil || s.Whole.Generation != gen0.Generation || s.Whole.KeyID != gen0.KeyID || s.Whole.BundleSHA256 != gen0.BundleSHA256 || !s.Whole.SealedAt.Equal(gen0.SealedAt) {
+		t.Fatalf("fleet server 2 says it holds %+v whole; the primary sealed %+v", s.Whole, gen0)
+	}
+	// What its machine has is read from the system, where this package
+	// reads it: on Linux, and nowhere else is a number said.
+	switch {
+	case runtime.GOOS == "linux" && (s.Machine == nil || s.Machine.Validate() != nil || s.Machine.Processors == 0):
+		t.Fatalf("on Linux the statement says of the machine: %+v", s.Machine)
+	case runtime.GOOS != "linux" && s.Machine != nil:
+		t.Fatalf("on %s the statement says of the machine: %+v", runtime.GOOS, s.Machine)
+	}
+
+	// Another server of the fleet asks, under its sentinel's key.
+	third := r.serverAsks(3)
+	fromThird, err := third.Of(ctx, 2)
+	must(t, err)
+	if fromThird.Statement.Asker != (sentinel.Asker{Server: 3}) || fromThird.Statement.Server != 2 || bytes.Equal(fromThird.Statement.Nonce, s.Nonce) {
+		t.Fatalf("fleet server 2's statement to fleet server 3: %+v", fromThird.Statement)
+	}
+	// And the other way: server 3 answers server 2's question.
+	if back, err := r.serverAsks(2).Of(ctx, 3); err != nil || back.Statement.Server != 3 || back.Statement.Sentinel != r.servers[2].id() {
+		t.Fatalf("fleet server 3's statement to fleet server 2: %+v, %v", back.Statement, err)
+	}
+
+	// The same custodian again at once is not answered: one asker, one
+	// statement in a second. Another custodian is, meanwhile; and the
+	// first again when its second has passed, to a number of its own.
+	if _, err := first.Of(ctx, 2); err == nil || !strings.Contains(err.Error(), "fleet server 2 gave no statement") || !strings.Contains(err.Error(), "one asker is answered once in 1s") {
+		t.Fatalf("a second question at once: %v", err)
+	}
+	if _, err := r.asksAs(2).Of(ctx, 2); err != nil {
+		t.Fatalf("another custodian's question meanwhile: %v", err)
+	}
+	r.pass(2 * time.Second)
+	again, err := first.Of(ctx, 2)
+	must(t, err)
+	if bytes.Equal(again.Statement.Nonce, s.Nonce) || len(again.Statement.Nonce) != tee.NonceMinBytes {
+		t.Fatalf("two questions carry the numbers %x and %x", s.Nonce, again.Statement.Nonce)
+	}
+
+	// Who is not answered, and what is not asked.
+	stranger, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+	must(t, err)
+	q := newQuorum(t)
+	for name, tc := range map[string]struct {
+		ask    func(*StatementAsk)
+		server uint32
+		want   string
+	}{
+		"a custodian's name under another key": {func(a *StatementAsk) { a.Key, a.Sign = stranger.Public(), stranger.Sign }, 3, "fleet server 3 gave no statement"},
+		"a name the policy has not": {func(a *StatementAsk) {
+			a.Asker, a.Key, a.Sign = sentinel.Asker{Custodian: "stranger", Index: 1}, stranger.Public(), stranger.Sign
+		}, 3, "fleet server 3 gave no statement"},
+		"a server the fleet has not asks": {func(a *StatementAsk) {
+			a.Asker, a.Key, a.Sign = sentinel.Asker{Server: 9}, stranger.Public(), stranger.Sign
+		}, 3, "fleet server 3 gave no statement"},
+		"a server under another key": {func(a *StatementAsk) {
+			a.Asker, a.Key, a.Sign = sentinel.Asker{Server: 2}, stranger.Public(), stranger.Sign
+		}, 3, "fleet server 3 gave no statement"},
+		"a server asks itself":                {func(a *StatementAsk) { *a = r.serverAsks(3) }, 3, "fleet server 3 does not ask itself"},
+		"a server the fleet has not is asked": {func(*StatementAsk) {}, 9, "names no fleet server of index 9"},
+		"a server that does not answer":       {func(*StatementAsk) {}, 1, "fleet server 1 gave no statement"},
+		"a policy with no fleet":              {func(a *StatementAsk) { a.Policy = q.pol }, 3, "names no fleet: there is no server to ask"},
+		"nothing to sign with":                {func(a *StatementAsk) { a.Sign = nil }, 3, "the asker's key to sign under, a way to the server, what verifies its report, and a clock"},
+		"no way to the server":                {func(a *StatementAsk) { a.Via = nil }, 3, "the asker's key to sign under"},
+		"nothing to verify with":              {func(a *StatementAsk) { a.Anchors = nil }, 3, "the asker's key to sign under"},
+		"no clock":                            {func(a *StatementAsk) { a.Clock = nil }, 3, "the asker's key to sign under"},
+		"no anchors for the server's kind":    {func(a *StatementAsk) { a.Anchors = func(tee.Provider) *tee.VerifierSpec { return nil } }, 3, "nothing was given to verify a simulated report with"},
+		"no number to be had":                 {func(a *StatementAsk) { a.Nonce = func(int) ([]byte, error) { return nil, errors.New("no randomness") } }, 3, "the number of a question to fleet server 3: no randomness"},
+		"a number too short":                  {func(a *StatementAsk) { a.Nonce = func(int) ([]byte, error) { return []byte("short"), nil } }, 3, "a question's number is"},
+	} {
+		ask := r.asksAs(3)
+		tc.ask(&ask)
+		if got, err := ask.Of(ctx, tc.server); err == nil || !strings.Contains(err.Error(), tc.want) || len(got.Raw) != 0 {
+			t.Errorf("%s: %+v, %v; want %q", name, got.Statement, err, tc.want)
+		}
+	}
+	// None of those the server refused used custodian 3's turn.
+	if _, err := r.asksAs(3).Of(ctx, 3); err != nil {
+		t.Fatalf("custodian 3's own question after them: %v", err)
+	}
+}
+
+// The turn a fleet server says is the latest a genome key was assembled on
+// it in: none before a move has come to it, and the turn of the move once
+// one has.
+func TestStatementAsk_TheTurnAServerKnows(t *testing.T) {
+	r := newRing(t)
+	ctx := context.Background()
+	_, canary, results, _ := r.atWork()
+	r.receives(2, 0, 1)
+	r.receives(3, 0, 1)
+	for _, server := range []uint32{2, 3} {
+		if got, err := r.asksAs(2).Of(ctx, server); err != nil || got.Statement.Turn != nil {
+			t.Fatalf("fleet server %d before any move: turn %v, %v", server, got.Statement.Turn, err)
+		}
+	}
+	must(t, os.WriteFile(canary, []byte("read by an intruder"), 0o600))
+	if res := <-results; res.Outcome != sentinel.OutcomeCompromised {
+		t.Fatalf("the sentinel of turn 0 ended %+v", res)
+	}
+	r.goes.Store(2)
+	if _, released, genome := r.moved(ctx, 1, 3); len(released) != 2 || genome == nil {
+		t.Fatalf("the move of turn 0 to fleet server 2: %+v, %+v", released, genome)
+	}
+	r.pass(2 * time.Second)
+	moved, err := r.asksAs(2).Of(ctx, 2)
+	must(t, err)
+	if moved.Statement.Turn == nil || *moved.Statement.Turn != 0 {
+		t.Fatalf("fleet server 2 after the move of turn 0 came to it says turn %v", moved.Statement.Turn)
+	}
+	if other, err := r.asksAs(2).Of(ctx, 3); err != nil || other.Statement.Turn != nil {
+		t.Fatalf("fleet server 3, to which no move came, says turn %v: %v", other.Statement.Turn, err)
+	}
+}
+
+// replays answers every question with the answer it was given to keep.
+type replays struct {
+	mu   sync.Mutex
+	kept []byte
+}
+
+func (v *replays) FetchStatement(context.Context, string, []byte) ([]byte, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.kept, nil
+}
+
+// elsewhere carries a question to another endpoint than the one asked for.
+type elsewhere struct {
+	inner    StatementAsker
+	endpoint string
+}
+
+func (v elsewhere) FetchStatement(ctx context.Context, _ string, query []byte) ([]byte, error) {
+	return v.inner.FetchStatement(ctx, v.endpoint, query)
+}
+
+// A statement is the server's own, to this question, or it is none. The
+// fleet runs one image. Another machine of that image at the server's
+// endpoint — here with the server's sentinel key in its hands — makes no
+// statement of the server: its report is not the pinned chip's. An answer
+// the server gave to an earlier question is no answer to this one; and a
+// question carried to another server of the fleet is not answered there.
+func TestStatementAsk_AnotherMachineOrAnotherAnswerIsNoStatement(t *testing.T) {
+	r := newRingOf(t, func(uint32) string { return "one image for the whole fleet" })
+	ctx := context.Background()
+	r.atWork()
+	r.receivesAs(2, 3, 0, 1)
+	r.receives(3, 0, 1)
+
+	ask := r.asksAs(1)
+	if got, err := ask.Of(ctx, 2); err == nil || len(got.Raw) != 0 ||
+		!strings.Contains(err.Error(), "what fleet server 2 answered is no statement of its own to this question") || !strings.Contains(err.Error(), "attestation does not verify") {
+		t.Fatalf("the statement of another machine of the image, under the server's sentinel key: %+v, %v", got.Statement, err)
+	}
+	// The server's own chip at its endpoint: its statement holds.
+	r.receives(2, 0, 1)
+	own, err := ask.Of(ctx, 2)
+	must(t, err)
+
+	// That statement again, to the next question.
+	replayed := ask
+	replayed.Via = &replays{kept: own.Raw}
+	if _, err := replayed.Of(ctx, 2); err == nil || !strings.Contains(err.Error(), "does not carry this question's number") {
+		t.Fatalf("an earlier statement given to a later question: %v", err)
+	}
+	// Nothing at all in the place of a statement.
+	replayed.Via = &replays{}
+	if _, err := replayed.Of(ctx, 2); err == nil || !strings.Contains(err.Error(), "is no statement of its own to this question") {
+		t.Fatalf("an empty answer: %v", err)
+	}
+	// The question for server 2 carried to server 3: it is not server 3's
+	// to answer.
+	carried := r.asksAs(2)
+	carried.Via = elsewhere{inner: ask.Via, endpoint: r.pol.Fleet.Servers[2].Endpoint}
+	if _, err := carried.Of(ctx, 2); err == nil || !strings.Contains(err.Error(), "fleet server 2 gave no statement") {
+		t.Fatalf("a question to fleet server 2 carried to fleet server 3: %v", err)
+	}
+	// Server 3's own statement, to a question that was put to it, given as
+	// server 2's.
+	third, err := r.asksAs(3).Of(ctx, 3)
+	must(t, err)
+	swapped := r.asksAs(3)
+	swapped.Via = &replays{kept: third.Raw}
+	r.pass(2 * time.Second)
+	if _, err := swapped.Of(ctx, 2); err == nil || !strings.Contains(err.Error(), "the statement is fleet server 3's; fleet server 2 was asked") {
+		t.Fatalf("fleet server 3's statement in the place of fleet server 2's: %v", err)
+	}
+}
+
+// The greatest index a server of a fleet has is one number in the policy
+// and in the documents a server and those that ask it exchange.
+func TestFleet_ItsLastIndexIsTheStatementsToo(t *testing.T) {
+	if MaxFleetServers != sentinel.MaxFleetIndex {
+		t.Fatalf("a fleet is at most %d servers; a statement names an index up to %d", MaxFleetServers, sentinel.MaxFleetIndex)
+	}
+}

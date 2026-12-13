@@ -154,6 +154,10 @@ type Custody struct {
 	// when they keep none. Nil: nothing is kept across a start.
 	Ring     bool
 	LastTurn func() (turn uint64, known bool)
+	// Statement, with Ring, is what this server says of itself with when
+	// one the policy names asks (ADR 0044, decision 3; StatementConfig).
+	// Nil: it answers no such question.
+	Statement *StatementConfig
 	// HoldingEvery is the least time between two answers to one
 	// custodian; zero selects DefaultHoldingEvery.
 	HoldingEvery time.Duration
@@ -237,12 +241,17 @@ func (c *Custody) checked() (*Custody, error) {
 		return bad("a server of a fleet takes shares in the turns of one policy's ring: the policy's serial and the 64 hex of its digest")
 	case !c.Ring && c.LastTurn != nil:
 		return bad("LastTurn is a fleet server's: a destination of a policy that names no fleet takes shares of no turn")
+	}
+	statement, why := c.Statement.checked(c.Ring)
+	switch {
+	case why != "":
+		return bad(why)
 	case (c.Lineage == nil) != (c.SetOf == nil) || (c.Lineage == nil) != (c.KeepLineage == nil):
 		return bad("a destination that follows the set in force reads a lineage, holds it to the policy and keeps one a custodian brings: all three, or none")
 	}
 	out := &Custody{Threshold: c.Threshold, Custodians: make(map[ids.KeyID]uint32, len(c.Custodians)), MaxKeys: c.MaxKeys, Assembling: c.Assembling, Words: c.Words,
 		Whole: c.Whole, PolicySerial: c.PolicySerial, PolicySHA256: c.PolicySHA256, Sentinel: c.Sentinel, HoldingEvery: c.HoldingEvery, ShareLife: c.ShareLife,
-		Ring: c.Ring, LastTurn: c.LastTurn, Lineage: c.Lineage, SetOf: c.SetOf, KeepLineage: c.KeepLineage}
+		Ring: c.Ring, LastTurn: c.LastTurn, Statement: statement, Lineage: c.Lineage, SetOf: c.SetOf, KeepLineage: c.KeepLineage}
 	if out.MaxKeys == 0 {
 		out.MaxKeys = DefaultMaxKeysPerCustodian
 	}

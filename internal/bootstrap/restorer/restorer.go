@@ -621,6 +621,15 @@ func (r *Restorer) scan() map[string]string {
 // generation it releases a share of.
 func (r *Restorer) Whole(sentinelKey crypto.SuitePublicKey) (sentinel.WholeGeneration, bool, error) {
 	whole, ok, _, err := r.whole(sentinelKey, nil, false)
+	return sentinel.WholeGeneration{Generation: whole.Generation, KeyID: whole.KeyID, BundleSHA256: whole.BundleSHA256}, ok, err
+}
+
+// HeldWhole is Whole with when the generation's seal record says it was
+// sealed: what a server of a fleet says of itself to one that asks (ADR
+// 0044, decision 3). A custodian holds that time to the newest generation
+// it has a record of, and chooses no server whose copy is too far behind.
+func (r *Restorer) HeldWhole(sentinelKey crypto.SuitePublicKey) (sentinel.HeldWhole, bool, error) {
+	whole, ok, _, err := r.whole(sentinelKey, nil, false)
 	return whole, ok, err
 }
 
@@ -629,11 +638,11 @@ func (r *Restorer) Whole(sentinelKey crypto.SuitePublicKey) (sentinel.WholeGener
 // generation that is held whole, the newest first, and one it sets aside
 // is not the answer — the newest held whole before it is. It also says
 // how many were stepped over. A nil setAside sets none aside.
-func (r *Restorer) whole(sentinelKey crypto.SuitePublicKey, setAside func(ids.KeyID) bool, assembling bool) (sentinel.WholeGeneration, bool, int, error) {
+func (r *Restorer) whole(sentinelKey crypto.SuitePublicKey, setAside func(ids.KeyID) bool, assembling bool) (sentinel.HeldWhole, bool, int, error) {
 	over := 0
 	chain, _, err := sentinel.ReadChain(r.cfg.BundleDir, sentinelKey)
 	if err != nil {
-		return sentinel.WholeGeneration{}, false, over, fmt.Errorf("restorer: %w", err)
+		return sentinel.HeldWhole{}, false, over, fmt.Errorf("restorer: %w", err)
 	}
 	held := r.scan()
 	// What it assembles under a quarantine is a generation a failover may
@@ -682,9 +691,9 @@ func (r *Restorer) whole(sentinelKey crypto.SuitePublicKey, setAside func(ids.Ke
 			over++
 			continue
 		}
-		return sentinel.WholeGeneration{Generation: rec.Generation, KeyID: rec.KeyID, BundleSHA256: rec.BundleSHA256}, true, over, nil
+		return sentinel.HeldWhole{Generation: rec.Generation, KeyID: rec.KeyID, BundleSHA256: rec.BundleSHA256, SealedAt: rec.SealedAt}, true, over, nil
 	}
-	return sentinel.WholeGeneration{}, false, over, nil
+	return sentinel.HeldWhole{}, false, over, nil
 }
 
 // cutoff is the quarantine's cutoff as this destination's copy of the

@@ -240,6 +240,28 @@ given release can still open.
   of the server that was asked, to this asker and this number, under that
   server's sentinel key and its chip: the key without the chip, or the
   chip without the key, makes none. No program asks or answers yet.
+- **A fleet server answers with its statement, and those the policy names
+  ask** (ADR 0044, decision 3; `internal/bootstrap/crosscloud`,
+  `internal/vault/failover`, `internal/vault/kms`). A server of a fleet
+  answers `POST /v1/crosscloud/statement` (`Custody.Statement`,
+  `Receiver.HandleStatementQuery`): to a custodian of the set in force or
+  to another server of the fleet, each no more often than once a second;
+  with the latest turn a genome key was assembled on it in, the generation
+  it holds whole and when it was sealed (`Restorer.HeldWhole`), and what
+  its machine has where the system says it; under the report of its TEE
+  and its sentinel's key. A question changes nothing on the server.
+  `failover.StatementAsk` asks for one the policy names, over
+  `kms.HTTPTransport.FetchStatement`, and takes a statement only when it
+  is the server's own to this question: of the server as the policy pins
+  it (`Policy.FleetVerifiers`), under the sentinel key the policy names
+  for it, with the asker's number. It returns the statement with when the
+  question was asked and how long the answer took, by the asker's clock.
+  In the package's tests a custodian and another server of the fleet are
+  answered; a key the policy does not name, another machine of the
+  server's image at its endpoint with the server's sentinel key in its
+  hands, an earlier statement given to a later question, and another
+  server's statement are not taken. No command asks or answers yet: the
+  daemons still refuse a fleet policy by name.
 
 ### Changed
 

@@ -14,6 +14,7 @@ import (
 	cchr "github.com/vault-genome/vaultgenome-core/internal/contracts/cross_cloud_handshake_request"
 	krt "github.com/vault-genome/vaultgenome-core/internal/contracts/key_release_token"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
@@ -236,6 +237,9 @@ type Receiver struct {
 	// heldAsked is when each custodian was last answered what this
 	// destination holds whole, by its signing key ID.
 	heldAsked map[string]time.Time
+	// statementAsked is when each asker — a custodian, or a server of the
+	// fleet — was last given this server's statement of itself.
+	statementAsked map[sentinel.Asker]time.Time
 	// inForce is the set of custodians this destination hears, by the
 	// signing key ID of the machine in each place: the policy's, until a
 	// lineage its copy of the outbox keeps shows another (Custody.Lineage,
@@ -329,6 +333,7 @@ func NewReceiver(cfg Config) (*Receiver, error) {
 		custody:          custody,
 		assemblies:       make(map[ids.KeyID]*assembly),
 		heldAsked:        make(map[string]time.Time),
+		statementAsked:   make(map[sentinel.Asker]time.Time),
 		refusals:         make(map[ids.KeyID]map[uint32]*countedRefusal),
 	}
 	if r.clock == nil {

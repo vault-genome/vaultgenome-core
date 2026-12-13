@@ -25,7 +25,9 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
+	hostmachine "github.com/vault-genome/vaultgenome-core/internal/shared/machine"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
@@ -216,7 +218,21 @@ func (r *ring) receivesAs(server, on uint32, turn uint64, primary uint32) string
 	custody := &crosscloud.Custody{Threshold: r.pol.Custody.Threshold, Custodians: indices,
 		PolicySerial: r.pol.Serial, PolicySHA256: hex.EncodeToString(r.pol.Digest()), Ring: true,
 		Assembling: func(setAside func(ids.KeyID) bool) (ids.KeyID, error) { return rest.Assembling(from, setAside) },
-		Words:      func() ([]kms.OutboxWord, error) { return rest.Words(from) }}
+		Words:      func() ([]kms.OutboxWord, error) { return rest.Words(from) },
+		// What the server says of itself (ADR 0044, decision 3): under the
+		// key of its own sentinel, whichever machine answers at its endpoint;
+		// to the custodians and to the other servers of the fleet; the
+		// generation it holds whole of the turn's primary's, and the machine
+		// as this system says it.
+		Statement: &crosscloud.StatementConfig{Server: server, SentinelKey: r.servers[server-1].key,
+			FleetServer: func(index uint32) (crypto.SuitePublicKey, bool) {
+				if index < 1 || int(index) > len(r.servers) || index == server {
+					return crypto.SuitePublicKey{}, false
+				}
+				return r.servers[index-1].key.Public(), true
+			},
+			Whole:   func() (sentinel.HeldWhole, bool, error) { return rest.HeldWhole(from) },
+			Machine: func() (hostmachine.Resources, error) { return hostmachine.Read(site.restores) }}}
 	receiver, err := crosscloud.NewReceiver(crosscloud.Config{SourceAuthorityKeys: resolver, LocalTEE: s.chip, Kind: tee.ProviderSimulated,
 		Registrar: keystore, Clock: r.clock, OnDelivery: rest.Delivered, OnLate: rest.LateCame, Custody: custody})
 	must(r.t, err)
