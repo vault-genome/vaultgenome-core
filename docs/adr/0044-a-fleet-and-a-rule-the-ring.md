@@ -264,11 +264,20 @@ primary names; a processor that names no model matches none. The parts
 are counted in thousandths of a point and their sum is rounded.
 
 **The order.** A custodian signs its board and gives it to the other
-custodians when asked. It ranks the fleet by the median of the scores in
-the boards it holds that are no older than `fresh_seconds`, its own among
-them; with two boards, by the lower score. Ties go to the lower index. One
-custodian that lies moves no median past what the others saw. The filters
-a custodian applies are its own, and no board speaks for them.
+custodians when asked. A board is asked for with a number of the asker's
+own, under the asker's signing key, and answers that question and no
+other: a board given once is not given again as a newer one, nor taken by
+another custodian as its answer. It says every server's score and the
+name of the filter a server did not pass, the turn and its primary as its
+custodian's log had them, and nothing of why. It is taken only under the
+policy, of the policy's fleet server by server, and under the signing
+key the policy names for the custodian asked.
+
+A custodian ranks the fleet by the median of the scores in the boards it
+holds that are no older than `fresh_seconds`, its own among them; with
+two boards, by the lower score. Ties go to the lower index. One custodian
+that lies moves no median past what the others saw. The filters a
+custodian applies are its own, and no board speaks for them.
 
 ### 5. Choosing at a trigger: one server goes on a turn
 

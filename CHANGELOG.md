@@ -292,6 +292,18 @@ given release can still open.
   stays through a question that brought none, and once it is too old the
   board says what the last question came to. No program keeps a board
   yet.
+- **A custodian's board as it is given** (ADR 0044, decision 4;
+  `internal/vault/failover`, `board_document.go`). `BoardQuery` is one
+  custodian's question for another's board: a number of its own, under
+  its signing key (`SignBoardQuery`, `ParseBoardQuery`). `SignedBoard`
+  answers that question and no other, under the signing key of the
+  custodian whose board it is (`SignBoard`, `ParseBoard`): every fleet
+  server's score, the filter a server did not pass, the turn and its
+  primary — and nothing of why. A question is taken only from a
+  custodian of the policy; a board, only under the policy, of the
+  policy's fleet server by server, from the custodian asked and in
+  answer to the question asked. Nothing asks for a board or gives one
+  yet.
 
 ### Changed
 
