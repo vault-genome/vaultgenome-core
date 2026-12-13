@@ -366,11 +366,7 @@ func (r *ring) wordsTaken(server uint32, turn uint64, ks map[int]*Keeper) {
 	for i, k := range ks {
 		want := wordOf(r.t, k.Word()).Seq
 		deadline := time.Now().Add(10 * time.Second)
-		for {
-			raw, err := os.ReadFile(filepath.Join(outbox, sentinel.WordFile(uint32(i))))
-			if err == nil && wordOf(r.t, raw).Seq >= want {
-				break
-			}
+		for !heldBySentinel(outbox, r.servers[server-1].key.Public(), i, want) {
 			if time.Now().After(deadline) {
 				r.t.Fatalf("the sentinel of fleet server %d did not take word %d of custodian %d in turn %d", server, want, i, turn)
 			}
