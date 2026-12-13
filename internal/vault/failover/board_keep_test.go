@@ -5,8 +5,10 @@ package failover
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"os"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -525,5 +527,68 @@ func TestNewBoard_Refusals(t *testing.T) {
 	paced.Every = 7 * time.Second
 	if b, err = NewBoard(paced); err != nil || b.every != 7*time.Second {
 		t.Errorf("the pace a board is given: %v, %v", b, err)
+	}
+}
+
+// A custodian that released nothing and followed the others knows what the
+// genome moved away from by their words (ADR 0044, decision 6): one word
+// that names a compromise report is enough for its board to name the
+// server whose sentinel reported — under this policy, and no other; a
+// heartbeat that stopped names no server so.
+func TestBoard_ACompromiseTheWordsFollowedName(t *testing.T) {
+	r := newRing(t)
+	p := r.pol
+	_, one := p.Fleet.Servers[0].SentinelKey()
+	_, three := p.Fleet.Servers[2].SentinelKey()
+	turn := uint64(0)
+	alarm := func(kind TriggerKind, sid string) *sentinel.MoveCause {
+		return &sentinel.MoveCause{Trigger: string(kind), Sentinel: sid, EvidenceSHA256: strings.Repeat("c1", 32)}
+	}
+	followed := func(serial uint64, digest []byte, by ...*sentinel.MoveCause) []audit_event.AuditEvent {
+		c := continuedPayload{PolicySerial: serial, PolicySHA256: digest, Turn: &turn, Server: 2}
+		for i, cause := range by {
+			c.FollowedBy = append(c.FollowedBy, FollowedWord{Index: uint32(i + 1), Custodian: fmt.Sprintf("custodian-%d", i+1), WordSHA256: []byte{byte(i)}, Cause: cause})
+		}
+		return []audit_event.AuditEvent{eventOf(t, 1, audit_event.KindChainContinued, c)}
+	}
+	for name, tc := range map[string]struct {
+		log  []audit_event.AuditEvent
+		want map[uint32]bool
+	}{
+		"no word names an alarm":                         {followed(p.Serial, p.Digest(), nil, nil), map[uint32]bool{}},
+		"the words name a heartbeat that stopped":        {followed(p.Serial, p.Digest(), alarm(TriggerHeartbeatTimeout, one), alarm(TriggerHeartbeatTimeout, one)), map[uint32]bool{}},
+		"one word of two names a compromise":             {followed(p.Serial, p.Digest(), alarm(TriggerHeartbeatTimeout, one), alarm(TriggerCompromise, one)), map[uint32]bool{1: true}},
+		"the first word names it, and the second none":   {followed(p.Serial, p.Digest(), alarm(TriggerCompromise, one), nil), map[uint32]bool{1: true}},
+		"the words name the compromise of two sentinels": {followed(p.Serial, p.Digest(), alarm(TriggerCompromise, one), alarm(TriggerCompromise, three)), map[uint32]bool{1: true, 3: true}},
+		"a compromise of a sentinel the fleet has not":   {followed(p.Serial, p.Digest(), alarm(TriggerCompromise, "sentinel-"+strings.Repeat("0", 16))), map[uint32]bool{}},
+		"under the policy before":                        {followed(p.Serial-1, p.Digest(), alarm(TriggerCompromise, one)), map[uint32]bool{}},
+		"under another policy of the serial":             {followed(p.Serial, []byte("another policy of the serial"), alarm(TriggerCompromise, one)), map[uint32]bool{}},
+	} {
+		if got := compromiseReported(p, tc.log); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: the servers whose sentinels reported a compromise are %v, want %v", name, got, tc.want)
+		}
+	}
+
+	// The alarm the words followed name, as the move is read with it: a
+	// compromise, if any word names one; otherwise the first named.
+	timeout, compromise := alarm(TriggerHeartbeatTimeout, one), alarm(TriggerCompromise, one)
+	for name, tc := range map[string]struct {
+		by   []*sentinel.MoveCause
+		want *sentinel.MoveCause
+	}{
+		"no word":                             {nil, nil},
+		"no word names one":                   {[]*sentinel.MoveCause{nil, nil}, nil},
+		"the second names one":                {[]*sentinel.MoveCause{nil, timeout}, timeout},
+		"a compromise after a heartbeat":      {[]*sentinel.MoveCause{timeout, compromise}, compromise},
+		"a heartbeat after a compromise":      {[]*sentinel.MoveCause{compromise, timeout}, compromise},
+		"two heartbeats of different records": {[]*sentinel.MoveCause{timeout, alarm(TriggerHeartbeatTimeout, three)}, timeout},
+	} {
+		var by []FollowedWord
+		for i, cause := range tc.by {
+			by = append(by, FollowedWord{Index: uint32(i + 1), Cause: cause})
+		}
+		if got := causeNamed(by); got != tc.want {
+			t.Errorf("%s: the alarm named is %+v, want %+v", name, got, tc.want)
+		}
 	}
 }

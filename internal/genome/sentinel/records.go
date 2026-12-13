@@ -95,6 +95,8 @@ var (
 	recordNameRE = regexp.MustCompile(`^gen-([0-9]{6,})\.seal\.json$`)
 	sentinelIDRE = regexp.MustCompile(`^sentinel-[0-9a-f]{16}$`)
 	hexDigestRE  = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	// alarmRE is the kind of an alarm, as a record names it.
+	alarmRE = regexp.MustCompile(`^[a-z][a-z-]{0,62}[a-z]$`)
 )
 
 // KeyID names a sentinel key: "sentinel-" and the first 16 hex digits of the

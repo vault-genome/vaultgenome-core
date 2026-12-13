@@ -5,11 +5,13 @@ package failover
 
 import (
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 )
@@ -53,6 +55,30 @@ type Move struct {
 	// Continued is the generation the sentinel of To sealed first, as this
 	// custodian recorded it.
 	Continued ContinuationReport
+	// Cause is the alarm the move was made on, as this custodian's log has
+	// it (ADR 0044, decision 6): its own decision's, where the move was
+	// carried out under one; and where the custodian followed the others,
+	// the one their words named (causeNamed). Nil where it followed, and
+	// no word named an alarm.
+	Cause *sentinel.MoveCause
+}
+
+// causeNamed is the alarm the words a custodian followed say the move was
+// made on: a compromise, if any of them names one — one word is enough for
+// a custodian to keep away from a server —, and otherwise the first alarm
+// named. Nil when no word names one.
+func causeNamed(by []FollowedWord) *sentinel.MoveCause {
+	var named *sentinel.MoveCause
+	for _, w := range by {
+		switch {
+		case w.Cause == nil:
+		case TriggerKind(w.Cause.Trigger) == TriggerCompromise:
+			return w.Cause
+		case named == nil:
+			named = w.Cause
+		}
+	}
+	return named
 }
 
 // sentinelOf is the sentinel of the fleet's server of that index as the
@@ -202,6 +228,7 @@ func readRingProgress(p Policy, events []audit_event.AuditEvent) (Progress, erro
 			return Progress{}, fmt.Errorf("failover: audit event %s records %s as the sentinel that goes on at fleet server %d, whose sentinel is %s", k.auditID, c.Sentinel, c.Server, sid)
 		}
 		var restoredAt time.Time
+		cause := causeNamed(c.FollowedBy)
 		switch own, followed := !c.DecisionID.IsZero(), len(c.FollowedBy) > 0; {
 		case own == followed:
 			return Progress{}, fmt.Errorf("failover: audit event %s records a chain continued under a decision of this custodian's or by the words of the custodians it followed: one of the two", k.auditID)
@@ -217,8 +244,9 @@ func readRingProgress(p Policy, events []audit_event.AuditEvent) (Progress, erro
 				return Progress{}, fmt.Errorf("failover: audit event %s records a chain continued from a restore that is not on record", k.auditID)
 			}
 			restoredAt, moved[c.DecisionID] = r.rel.RestoredAt, true
+			cause = &sentinel.MoveCause{Trigger: string(d.Trigger), Sentinel: d.Sentinel, EvidenceSHA256: hex.EncodeToString(d.EvidenceSHA256)}
 		}
-		ring.Moves = append(ring.Moves, Move{Turn: ring.Turn, From: ring.Primary, To: c.Server, DecisionID: c.DecisionID, Continued: c.report(k.auditID, restoredAt)})
+		ring.Moves = append(ring.Moves, Move{Turn: ring.Turn, From: ring.Primary, To: c.Server, DecisionID: c.DecisionID, Continued: c.report(k.auditID, restoredAt), Cause: cause})
 		ring.Primary, ring.Turn = c.Server, ring.Turn+1
 	}
 
@@ -261,7 +289,7 @@ func readRingProgress(p Policy, events []audit_event.AuditEvent) (Progress, erro
 			return Progress{}, fmt.Errorf("failover: the audit log holds two open decisions in turn %d of policy serial %d (%s and %s): one of them was to be closed before the other was taken", turn, p.Serial, pr.Open.DecisionID, id)
 		default:
 			pr.Open = &OpenDecision{DecisionID: id, DecidedAt: dec.d.DecidedAt, TriggerAt: dec.d.TriggerAt, AuditID: dec.auditID, Server: dec.d.Server,
-				Trigger: dec.d.Trigger, EvidenceSHA256: dec.d.EvidenceSHA256, PrimaryMeasurementHex: dec.d.PrimaryMeasurementHex, ReportedLast: dec.d.ReportedLast}
+				Trigger: dec.d.Trigger, Sentinel: dec.d.Sentinel, EvidenceSHA256: dec.d.EvidenceSHA256, PrimaryMeasurementHex: dec.d.PrimaryMeasurementHex, ReportedLast: dec.d.ReportedLast}
 			if r, done := restored[id]; done {
 				rel := r.rel
 				pr.DecisionID, pr.Released = id, &rel

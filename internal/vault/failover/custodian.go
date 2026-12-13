@@ -410,7 +410,7 @@ func (e *Executor) custodianFailover(ctx context.Context, t Trigger) (Report, er
 	}
 	e.log.Warn("failover decided", slog.String("decision_id", string(payload.DecisionID)), slog.Uint64("custodian", uint64(e.me.Index)))
 	return e.carryOut(ctx, now, rep, OpenDecision{DecisionID: payload.DecisionID, DecidedAt: decidedAt, TriggerAt: t.At, AuditID: auditID, Server: e.to.Server,
-		Trigger: payload.Trigger, EvidenceSHA256: payload.EvidenceSHA256, PrimaryMeasurementHex: payload.PrimaryMeasurementHex, ReportedLast: payload.ReportedLast})
+		Trigger: payload.Trigger, Sentinel: payload.Sentinel, EvidenceSHA256: payload.EvidenceSHA256, PrimaryMeasurementHex: payload.PrimaryMeasurementHex, ReportedLast: payload.ReportedLast})
 }
 
 // didNotGoOn is why a decision of a turn is closed whose restore was
@@ -778,7 +778,7 @@ func (e *Executor) moveOn(rep *Report, open OpenDecision, to Chosen, said AskedS
 	}
 	decidedAt := e.cfg.Clock.Now().UTC()
 	payload := decidedPayload{
-		Decision: DecisionFailover, PolicySerial: p.Serial, PolicySHA256: p.Digest(), Sentinel: e.from.ID,
+		Decision: DecisionFailover, PolicySerial: p.Serial, PolicySHA256: p.Digest(), Sentinel: open.Sentinel,
 		Trigger: open.Trigger, TriggerAt: open.TriggerAt, EvidenceSHA256: open.EvidenceSHA256,
 		PrimaryMeasurementHex: open.PrimaryMeasurementHex, ReportedLast: open.ReportedLast,
 		StandbyKind: tee.Provider(e.to.Kind), StandbyEndpoint: e.to.Endpoint, DecidedAt: decidedAt,
@@ -803,7 +803,7 @@ func (e *Executor) moveOn(rep *Report, open OpenDecision, to Chosen, said AskedS
 	e.log.Warn("the failover is decided anew within its turn: the turn comes together on another server", slog.String("decision_id", string(payload.DecisionID)),
 		slog.String("moved_from", string(open.DecisionID)), slog.Uint64("from_server", uint64(from)), slog.Uint64("to_server", uint64(to.Server)))
 	return OpenDecision{DecisionID: payload.DecisionID, DecidedAt: decidedAt, TriggerAt: open.TriggerAt, AuditID: auditID, Server: e.to.Server,
-		Trigger: open.Trigger, EvidenceSHA256: open.EvidenceSHA256, PrimaryMeasurementHex: open.PrimaryMeasurementHex, ReportedLast: open.ReportedLast}, nil
+		Trigger: open.Trigger, Sentinel: open.Sentinel, EvidenceSHA256: open.EvidenceSHA256, PrimaryMeasurementHex: open.PrimaryMeasurementHex, ReportedLast: open.ReportedLast}, nil
 }
 
 // notCompleted closes a decision that ran out its life with no restore

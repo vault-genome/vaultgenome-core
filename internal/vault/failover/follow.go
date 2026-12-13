@@ -42,6 +42,10 @@ type FollowedWord struct {
 	Custodian string `json:"custodian"`
 	// WordSHA256 is the SHA-256 of the word as it stands beside the share.
 	WordSHA256 []byte `json:"word_sha256"`
+	// Cause is the alarm the word says the move was made on, when it says
+	// one (sentinel.Word.Cause): what a custodian that follows knows of
+	// what the genome moved away from.
+	Cause *sentinel.MoveCause `json:"cause,omitempty"`
 }
 
 // Following is the continuation a custodian can follow without a restore
@@ -249,7 +253,7 @@ func (p Policy) wordsBeside(set []Custodian, c *sentinel.Custody, doc escrow.Sha
 		// A word beside a share is of the turn the share's record names, when
 		// it names one: the sentinel of a turn takes a word of its turn only.
 		check.Restored, check.Turn = restored, c.Turn
-		_, next, err := sentinel.ParseWord(doc.Shares[i].Word, check)
+		w, next, err := sentinel.ParseWord(doc.Shares[i].Word, check)
 		switch {
 		case errors.Is(err, tee.ErrUnreachable):
 			return nil, fmt.Errorf("the word beside share %d could not be held to custodian %d's chip: %w", m.Index, m.Index, err)
@@ -257,7 +261,7 @@ func (p Policy) wordsBeside(set []Custodian, c *sentinel.Custody, doc escrow.Sha
 			continue
 		}
 		sum := sha256.Sum256(doc.Shares[i].Word)
-		by = append(by, FollowedWord{Index: m.Index, Custodian: m.SigningKeyID, WordSHA256: sum[:]})
+		by = append(by, FollowedWord{Index: m.Index, Custodian: m.SigningKeyID, WordSHA256: sum[:], Cause: w.Cause})
 	}
 	return by, nil
 }

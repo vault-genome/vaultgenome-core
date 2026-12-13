@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
@@ -89,15 +90,23 @@ type OpenDecision struct {
 	// Server, under a policy that names a fleet, is the index of the fleet
 	// server the decision's move goes to.
 	Server uint32
-	// Trigger is the sign of failure the decision was taken on, and
-	// EvidenceSHA256 the digest of the sentinel's record it stood on;
-	// PrimaryMeasurementHex and ReportedLast, what that record said of the
-	// primary, where it said it. A decision that moves within its turn
-	// (ADR 0044, decision 5) is taken on the same trigger.
+	// Trigger is the sign of failure the decision was taken on, Sentinel
+	// the sentinel it came from, and EvidenceSHA256 the digest of that
+	// sentinel's record it stood on; PrimaryMeasurementHex and
+	// ReportedLast, what that record said of the primary, where it said
+	// it. A decision that moves within its turn (ADR 0044, decision 5) is
+	// taken on the same trigger.
 	Trigger               TriggerKind
+	Sentinel              string
 	EvidenceSHA256        []byte
 	PrimaryMeasurementHex string
 	ReportedLast          *uint64
+}
+
+// cause is the alarm the decision was taken on, as the custodian's word in
+// the turn after names it (sentinel.Word.Cause).
+func (o OpenDecision) cause() *sentinel.MoveCause {
+	return &sentinel.MoveCause{Trigger: string(o.Trigger), Sentinel: o.Sentinel, EvidenceSHA256: hex.EncodeToString(o.EvidenceSHA256)}
 }
 
 // notCompletedPayload is the JSON payload of a KindFailoverNotCompleted

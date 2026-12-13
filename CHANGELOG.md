@@ -390,6 +390,18 @@ given release can still open.
   custodian that a closed decision binds so (`Progress.Bound`) declines
   an alarm, on its record, until that life has run out. No program is
   given a board yet.
+- **The alarm a move was made on reaches the custodian that follows**
+  (ADR 0044, decision 6; `internal/genome/sentinel`,
+  `internal/vault/failover`). A custodian's word in the turn after a
+  move names, beside the generation restored, the alarm the move was
+  made on (`cause`: the kind of the trigger, the sentinel it came from,
+  the SHA-256 of that sentinel's record) — by its own decision, or by
+  the words it followed. A custodian that released nothing keeps what
+  each word named in its record of the continuation
+  (`CHAIN_CONTINUED.followed_by[].cause`), and its board names a server
+  whose sentinel reported a compromise by such a word as it does by a
+  decision of its own: one word is enough. A word that names no alarm
+  is written as before.
 
 ### Changed
 

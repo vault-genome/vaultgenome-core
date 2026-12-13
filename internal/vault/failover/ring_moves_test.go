@@ -5,6 +5,7 @@ package failover
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -171,7 +172,7 @@ func TestRing_AShareReleasedTwice(t *testing.T) {
 	if second.Server != 2 || second.MovedFrom != first.DecisionID || second.DecisionID == first.DecisionID || second.Decision != DecisionFailover ||
 		second.Trigger != TriggerCompromise || second.Trigger != first.Trigger || !second.TriggerAt.Equal(first.TriggerAt) || !reflect.DeepEqual(second.EvidenceSHA256, first.EvidenceSHA256) ||
 		first.PrimaryMeasurementHex == "" || second.PrimaryMeasurementHex != first.PrimaryMeasurementHex || first.ReportedLast == nil || !reflect.DeepEqual(second.ReportedLast, first.ReportedLast) ||
-		second.Sentinel != first.Sentinel || second.Chosen == nil || second.Chosen.Server != 2 || second.Chosen.By != ChosenHolds || !reflect.DeepEqual(second.Chosen.Servers[1].Holds, []uint32{2}) ||
+		first.Sentinel == "" || second.Sentinel != first.Sentinel || second.Chosen == nil || second.Chosen.Server != 2 || second.Chosen.By != ChosenHolds || !reflect.DeepEqual(second.Chosen.Servers[1].Holds, []uint32{2}) ||
 		!strings.Contains(second.Reason, "custodian 1's share of the move of turn 0 goes to fleet server 2, where the turn comes together; fleet server 3 gave the share up under decision "+string(first.DecisionID)) {
 		t.Fatalf("the decision taken anew: %+v, chosen %+v", second, second.Chosen)
 	}
@@ -192,7 +193,8 @@ func TestRing_AShareReleasedTwice(t *testing.T) {
 	pr, err := ReadProgress(d.pol, events)
 	must(t, err)
 	if pr.Open == nil || pr.Open.DecisionID != second.DecisionID || pr.Open.Server != 2 || pr.Released == nil || pr.Open.Trigger != TriggerCompromise ||
-		!reflect.DeepEqual(pr.Open.EvidenceSHA256, first.EvidenceSHA256) || pr.Open.PrimaryMeasurementHex != first.PrimaryMeasurementHex || !reflect.DeepEqual(pr.Open.ReportedLast, first.ReportedLast) {
+		!reflect.DeepEqual(pr.Open.EvidenceSHA256, first.EvidenceSHA256) || pr.Open.PrimaryMeasurementHex != first.PrimaryMeasurementHex || !reflect.DeepEqual(pr.Open.ReportedLast, first.ReportedLast) ||
+		pr.Open.Sentinel != first.Sentinel || !reflect.DeepEqual(pr.Open.cause(), &sentinel.MoveCause{Trigger: string(TriggerCompromise), Sentinel: first.Sentinel, EvidenceSHA256: hex.EncodeToString(first.EvidenceSHA256)}) {
 		t.Fatalf("the ring by custodian 1's log: open %+v, released %+v", pr.Open, pr.Released)
 	}
 	// The open decision is read with the trigger its record names, whatever
@@ -416,7 +418,7 @@ func TestRing_AShareReleasedTwice(t *testing.T) {
 	// its release no more. (Last: the move goes on custodian 1's record.)
 	rep := Report{Custody: &CustodyReport{Released: []ids.KeyID{"a-key"}}, Release: &ReleaseReport{TokenID: "of-the-first"}, Genome: &GenomeReport{}}
 	open := OpenDecision{DecisionID: "the-first", DecidedAt: d.clock.Now(), TriggerAt: first.TriggerAt, Server: 3,
-		Trigger: TriggerHeartbeatTimeout, EvidenceSHA256: []byte("a record"), PrimaryMeasurementHex: "abcd", ReportedLast: &seven}
+		Trigger: TriggerHeartbeatTimeout, Sentinel: "the-sentinel-of-the-trigger", EvidenceSHA256: []byte("a record"), PrimaryMeasurementHex: "abcd", ReportedLast: &seven}
 	next, err := spare.moveOn(&rep, open, Chosen{Server: 2, Record: &ChosenRecord{Server: 2, By: ChosenHolds}}, AskedStatement{Raw: []byte("as it came")})
 	must(t, err)
 	if rep.Release != nil || rep.Genome != nil || len(rep.Custody.Released) != 0 || rep.Decision == nil || rep.Decision.DecisionID != next.DecisionID || rep.Decision.Decision != DecisionFailover ||
@@ -424,7 +426,7 @@ func TestRing_AShareReleasedTwice(t *testing.T) {
 		t.Errorf("the report after a move: release %+v, genome %+v, custody %+v, decision %+v", rep.Release, rep.Genome, rep.Custody, rep.Decision)
 	}
 	want := OpenDecision{DecisionID: next.DecisionID, DecidedAt: next.DecidedAt, TriggerAt: first.TriggerAt, AuditID: next.AuditID, Server: 2,
-		Trigger: TriggerHeartbeatTimeout, EvidenceSHA256: []byte("a record"), PrimaryMeasurementHex: "abcd", ReportedLast: &seven}
+		Trigger: TriggerHeartbeatTimeout, Sentinel: "the-sentinel-of-the-trigger", EvidenceSHA256: []byte("a record"), PrimaryMeasurementHex: "abcd", ReportedLast: &seven}
 	if !reflect.DeepEqual(next, want) || next.DecisionID == "" || next.AuditID == "" || next.DecidedAt.Before(open.DecidedAt) {
 		t.Errorf("the decision taken anew: %+v", next)
 	}
@@ -436,7 +438,7 @@ func TestRing_AShareReleasedTwice(t *testing.T) {
 	if closed.DecisionID != "the-first" || closed.GaveUp == nil || closed.GaveUp.Server != 3 || string(closed.GaveUp.Statement) != "as it came" || closed.Turn == nil || *closed.Turn != 0 {
 		t.Errorf("the closing a move records: %+v", closed)
 	}
-	if anew.DecisionID != next.DecisionID || anew.MovedFrom != "the-first" || anew.Server != 2 || anew.Trigger != TriggerHeartbeatTimeout || string(anew.EvidenceSHA256) != "a record" ||
+	if anew.DecisionID != next.DecisionID || anew.MovedFrom != "the-first" || anew.Server != 2 || anew.Trigger != TriggerHeartbeatTimeout || anew.Sentinel != "the-sentinel-of-the-trigger" || string(anew.EvidenceSHA256) != "a record" ||
 		anew.PrimaryMeasurementHex != "abcd" || anew.ReportedLast == nil || *anew.ReportedLast != 7 || !anew.TriggerAt.Equal(first.TriggerAt) || anew.Chosen == nil || anew.Chosen.By != ChosenHolds ||
 		anew.Turn == nil || *anew.Turn != 0 || anew.StandbyEndpoint == "" || anew.StandbyEndpoint != second.StandbyEndpoint || anew.StandbyKind != second.StandbyKind || !anew.DecidedAt.Equal(next.DecidedAt) {
 		t.Errorf("the decision a move records: %+v", anew)

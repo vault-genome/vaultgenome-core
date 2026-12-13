@@ -527,8 +527,11 @@ type Keeper struct {
 	chain string
 	// restored is, for the keeper of a turn above 0 that gives words, the
 	// generation the turn's chain goes on from, as this custodian's own log
-	// has it (heldToTheRing): every word names it.
+	// has it (heldToTheRing): every word names it; and cause the alarm the
+	// move it was restored by was made on, by that log, which every such
+	// word names beside it.
 	restored *sentinel.RestoredGeneration
+	cause    *sentinel.MoveCause
 	log      *slog.Logger
 	// digest is the policy's, in hex: computed once, the policy being the
 	// keeper's for its life.
@@ -900,25 +903,26 @@ func (k *Keeper) heldToTheRing(events []audit_event.AuditEvent) error {
 	if k.turn == nil {
 		return nil
 	}
-	restored, err := k.ofTheRing(events)
+	restored, cause, err := k.ofTheRing(events)
 	if err != nil {
 		k.mu.Lock()
 		k.word = nil
 		k.mu.Unlock()
 		return err
 	}
-	k.restored = restored
+	k.restored, k.cause = restored, cause
 	return nil
 }
 
 // ofTheRing is heldToTheRing's reading: the generation the chain of this
-// keeper's turn goes on from, when the keeper gives words in a turn above
-// 0, and an error when its turn and server are not what the log has.
-func (k *Keeper) ofTheRing(events []audit_event.AuditEvent) (*sentinel.RestoredGeneration, error) {
+// keeper's turn goes on from, and the alarm the move there was made on,
+// when the keeper gives words in a turn above 0; and an error when its
+// turn and server are not what the log has.
+func (k *Keeper) ofTheRing(events []audit_event.AuditEvent) (*sentinel.RestoredGeneration, *sentinel.MoveCause, error) {
 	p := k.cfg.Policy
 	pr, err := readRingProgress(p, events)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	ring, turn, server := pr.Ring, k.turn.Turn, k.cfg.Server
 	primary := func(of uint32) error {
@@ -930,25 +934,25 @@ func (k *Keeper) ofTheRing(events []audit_event.AuditEvent) (*sentinel.RestoredG
 	switch {
 	case turn < ring.Turn:
 		if !k.cfg.Closed {
-			return nil, fmt.Errorf("failover: by this custodian's log the move of turn %d of policy serial %d is done, and the ring is in turn %d: the chain of turn %d is tended closed", turn, p.Serial, ring.Turn, turn)
+			return nil, nil, fmt.Errorf("failover: by this custodian's log the move of turn %d of policy serial %d is done, and the ring is in turn %d: the chain of turn %d is tended closed", turn, p.Serial, ring.Turn, turn)
 		}
-		return nil, primary(ring.Moves[turn].From)
+		return nil, nil, primary(ring.Moves[turn].From)
 	case turn == ring.Turn:
 		switch {
 		case k.cfg.Closed && k.cfg.Under == 0:
-			return nil, fmt.Errorf("failover: by this custodian's log the ring is in turn %d of policy serial %d: no move closed that turn's chain", turn, p.Serial)
+			return nil, nil, fmt.Errorf("failover: by this custodian's log the ring is in turn %d of policy serial %d: no move closed that turn's chain", turn, p.Serial)
 		case k.cfg.Closed || turn == 0:
-			return nil, primary(ring.Primary)
+			return nil, nil, primary(ring.Primary)
 		}
-		c := ring.Moves[turn-1].Continued
-		return &sentinel.RestoredGeneration{Generation: c.ParentGeneration, BundleSHA256: c.ParentBundleSHA256}, primary(ring.Primary)
+		m := ring.Moves[turn-1]
+		return &sentinel.RestoredGeneration{Generation: m.Continued.ParentGeneration, BundleSHA256: m.Continued.ParentBundleSHA256}, m.Cause, primary(ring.Primary)
 	case turn == ring.Turn+1 && !k.cfg.Closed && pr.Open != nil && pr.Released != nil:
 		// The restore of the move of the turn before is confirmed under this
 		// custodian's open decision: its words are what the server's sentinel
 		// seals the first generation of this turn under.
-		return &sentinel.RestoredGeneration{Generation: pr.Released.Generation, BundleSHA256: pr.Released.BundleSHA256}, primary(pr.Open.Server)
+		return &sentinel.RestoredGeneration{Generation: pr.Released.Generation, BundleSHA256: pr.Released.BundleSHA256}, pr.Open.cause(), primary(pr.Open.Server)
 	}
-	return nil, fmt.Errorf("failover: by this custodian's log the ring is in turn %d of policy serial %d; turn %d has no chain for a custodian to tend: a chain is of that turn, of a turn before it, or of the turn after it once a restore is confirmed under an open decision", ring.Turn, p.Serial, turn)
+	return nil, nil, fmt.Errorf("failover: by this custodian's log the ring is in turn %d of policy serial %d; turn %d has no chain for a custodian to tend: a chain is of that turn, of a turn before it, or of the turn after it once a restore is confirmed under an open decision", ring.Turn, p.Serial, turn)
 }
 
 // Changed tells the keeper that something was put on this custodian's log
@@ -3024,6 +3028,14 @@ func (k *Keeper) say(trusted []sentinel.SealRecord, from uint64) error {
 		// sentinel of that turn takes it, and no other (ADR 0044, decision 2).
 		turn := k.turn.Turn
 		w.Turn = &turn
+		if k.cause != nil && k.cause.Check() == nil {
+			// Beside the generation restored (ofTheRing gives the two
+			// together), the alarm the move was made on (ADR 0044, decision
+			// 6): a custodian that follows by this word learns from it what
+			// the genome moved away from. An alarm this custodian's log does
+			// not name whole is not named.
+			w.Cause = k.cause
+		}
 	}
 	for _, rec := range trusted {
 		// What it holds is what it can give still: where the share is kept

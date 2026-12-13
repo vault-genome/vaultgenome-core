@@ -94,6 +94,15 @@ type Word struct {
 	// and that sentinel takes no word that names another. None in a word to
 	// the primary's sentinel.
 	Restored *RestoredGeneration `json:"restored,omitempty"`
+	// Cause is, beside Restored under a policy that names a fleet, the
+	// alarm the move of the turn before was made on, as this custodian's
+	// own log has it (ADR 0044, decisions 5 and 6): its own decision's, or,
+	// where it released nothing and followed the others, the one their
+	// words named. A custodian that follows by such words learns from them
+	// what the genome moved away from, and a server whose sentinel reported
+	// a compromise is one it does not choose again. None where the
+	// custodian's log names no alarm for that move.
+	Cause *MoveCause `json:"cause,omitempty"`
 	// Seq rises with every word of a custodian. The sentinel keeps the
 	// word with the highest: an older word put back changes nothing.
 	Seq uint64    `json:"seq"`
@@ -124,6 +133,25 @@ type Word struct {
 type RestoredGeneration struct {
 	Generation   uint64 `json:"generation"`
 	BundleSHA256 string `json:"bundle_sha256"`
+}
+
+// MoveCause is the alarm a move of the ring was made on: the kind of the
+// trigger, the sentinel it came from, and the hex SHA-256 of that
+// sentinel's record it stood on — its compromise report, or its last
+// heartbeat.
+type MoveCause struct {
+	Trigger        string `json:"trigger"`
+	Sentinel       string `json:"sentinel"`
+	EvidenceSHA256 string `json:"evidence_sha256"`
+}
+
+// Check holds the alarm to its form: a word names none that is not all of
+// it.
+func (c MoveCause) Check() error {
+	if !alarmRE.MatchString(c.Trigger) || !sentinelIDRE.MatchString(c.Sentinel) || !hexDigestRE.MatchString(c.EvidenceSHA256) {
+		return errors.New("sentinel: the alarm a move was made on is named by its kind, the sentinel it came from and the SHA-256 of that sentinel's record")
+	}
+	return nil
 }
 
 // HeldShare is one generation whose share a custodian holds.
@@ -232,6 +260,10 @@ func (w Word) form() error {
 		return errors.New("sentinel: a word names the re-dealing its custodian's set in force came by, by its ID")
 	case w.Restored != nil && !hexDigestRE.MatchString(w.Restored.BundleSHA256):
 		return errors.New("sentinel: a word names the generation restored by its number and the SHA-256 of its bundle")
+	case w.Cause != nil && (w.Restored == nil || w.Turn == nil):
+		return errors.New("sentinel: a word names the alarm a move was made on beside the generation restored, in the turn after the move")
+	case w.Cause != nil && w.Cause.Check() != nil:
+		return w.Cause.Check()
 	case w.Seq == 0 || w.At.IsZero():
 		return errors.New("sentinel: a word's seq and at required")
 	case len(w.Held) > MaxWordHeld || len(w.Faults) > MaxWordFaults:

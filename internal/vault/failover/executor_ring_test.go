@@ -159,6 +159,21 @@ func TestRing_ThreeTurnsInARow(t *testing.T) {
 			tend(t, next[i])
 			words.answer(endpoint(i), next[i])
 		}
+		// Beside the generation restored the word names the alarm the move
+		// was made on — the compromise the sentinel of this turn reported —,
+		// as the custodian's own decision has it; a decision that names no
+		// alarm (the drill's own, of a custodian stopped before it began)
+		// has its word name none.
+		alarm := func(w sentinel.Word) bool {
+			return w.Cause != nil && TriggerKind(w.Cause.Trigger) == TriggerCompromise && w.Cause.Sentinel == r.servers[primary-1].id() && len(w.Cause.EvidenceSHA256) == 64
+		}
+		for _, i := range move.release {
+			var w sentinel.Word
+			must(t, json.Unmarshal(next[i].Word(), &w))
+			if again := slices.Contains(move.startedAgain, i); w.Restored == nil || again != (w.Cause == nil) || (!again && !alarm(w)) {
+				t.Fatalf("turn %d: custodian %d's word of the turn after names the generation restored as %+v and the alarm of the move as %+v", turn, i, w.Restored, w.Cause)
+			}
+		}
 		restored := filepath.Join(restores, genome.KeyID)
 		canary, results = r.primary(move.to, turn+1, restored, filepath.Join(r.outboxOf(primary, turn), genome.Bundle), words)
 		r.wordsTaken(move.to, turn+1, next)
@@ -206,6 +221,22 @@ func TestRing_ThreeTurnsInARow(t *testing.T) {
 			if followed.StandbyKind != tee.ProviderSimulated || followed.Server != move.to || followed.Turn == nil || *followed.Turn != turn {
 				t.Fatalf("turn %d: custodian %d's record of the move it followed: %+v", turn, i, followed)
 			}
+			// The words it followed name the alarm the move was made on, and
+			// its record keeps that with each: it decided on no alarm itself.
+			for _, by := range followed.FollowedBy {
+				if c := by.Cause; c == nil || TriggerKind(c.Trigger) != TriggerCompromise || c.Sentinel != r.servers[primary-1].id() || len(c.EvidenceSHA256) != 64 {
+					t.Fatalf("turn %d: custodian %d followed the word of custodian %d, and its record has the alarm of the move as %+v", turn, i, by.Index, c)
+				}
+			}
+			for _, e := range events {
+				if e.Kind == audit_event.KindFailoverDecided {
+					var d decidedPayload
+					must(t, json.Unmarshal(e.Payload, &d))
+					if d.Turn != nil && *d.Turn == turn {
+						t.Fatalf("turn %d: custodian %d, which followed, has a decision of its own in the turn: %+v", turn, i, d)
+					}
+				}
+			}
 		}
 		for i := 1; i <= 3; i++ {
 			pr, err := ReadProgress(r.pol, r.custodians[i-1].audit.Events())
@@ -216,6 +247,15 @@ func TestRing_ThreeTurnsInARow(t *testing.T) {
 			}
 			if m := ring.Moves[turn]; m.Turn != turn || m.From != primary || m.To != move.to || m.Continued.Generation != first.Generation {
 				t.Fatalf("turn %d: custodian %d's log has the move as %+v", turn, i, m)
+			}
+			// And the alarm it was made on: by the custodian's own decision,
+			// or by the words it followed.
+			if c := ring.Moves[turn].Cause; slices.Contains(move.startedAgain, i) {
+				if c == nil || c.Check() == nil {
+					t.Fatalf("turn %d: custodian %d's decision names no alarm, and its log has the alarm of the move as %+v", turn, i, c)
+				}
+			} else if c == nil || c.Check() != nil || TriggerKind(c.Trigger) != TriggerCompromise || c.Sentinel != r.servers[primary-1].id() {
+				t.Fatalf("turn %d: custodian %d's log has the alarm of the move as %+v", turn, i, c)
 			}
 		}
 
@@ -241,6 +281,16 @@ func TestRing_ThreeTurnsInARow(t *testing.T) {
 			tend(t, next[i])
 		}
 		ks = next
+		// Every custodian's word of the new turn names the alarm the move
+		// was made on, by its own log: the one that followed, by the words
+		// it followed.
+		for i := 1; i <= 3; i++ {
+			var w sentinel.Word
+			must(t, json.Unmarshal(ks[i].Word(), &w))
+			if again := slices.Contains(move.startedAgain, i); w.Restored == nil || again != (w.Cause == nil) || (!again && !alarm(w)) {
+				t.Fatalf("turn %d: custodian %d's word in the turn after names the generation restored as %+v and the alarm of the move as %+v", turn, i, w.Restored, w.Cause)
+			}
+		}
 		// The new turn's sentinel deals on, to the keys of the words of that
 		// turn, and every custodian takes its share.
 		r.wordsTaken(move.to, turn+1, ks)
@@ -263,7 +313,8 @@ func TestRing_ThreeTurnsInARow(t *testing.T) {
 		// chain that server's sentinel seals in it: the newest generation
 		// it holds is the one sealed last. A custodian that decided the
 		// move on the sentinel's report names the server the genome left
-		// by that report.
+		// by that report; and so does one that followed, by the words it
+		// followed.
 		for i := 1; i <= 3; i++ {
 			v, err := r.board(i, nil).View()
 			must(t, err)
@@ -271,8 +322,8 @@ func TestRing_ThreeTurnsInARow(t *testing.T) {
 				v.Newest == nil || v.Newest.Generation != last.Generation || v.Newest.BundleSHA256 != last.BundleSHA256 {
 				t.Fatalf("turn %d: custodian %d's board after the move: %+v, the newest it holds %+v", turn, i, v, v.Newest)
 			}
-			if slices.Contains(move.release, i) && !slices.Contains(move.startedAgain, i) && v.Lines[primary-1].Failed != FilterCompromised {
-				t.Fatalf("turn %d: custodian %d decided the move on a compromise fleet server %d's sentinel reported; its board has that server as %+v", turn, i, primary, v.Lines[primary-1])
+			if !slices.Contains(move.startedAgain, i) && v.Lines[primary-1].Failed != FilterCompromised {
+				t.Fatalf("turn %d: custodian %d decided the move on a compromise fleet server %d's sentinel reported, or followed those that did; its board has that server as %+v", turn, i, primary, v.Lines[primary-1])
 			}
 		}
 		primary, turn = move.to, turn+1

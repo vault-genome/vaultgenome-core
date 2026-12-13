@@ -385,9 +385,20 @@ the continuation, takes up the next turn and watches the new primary's
 heartbeat; a trigger there is a trigger of that turn. A custodian that
 released nothing follows the others (ADR 0042) and takes up the turn too.
 
+A custodian's word in the new turn names, beside the generation
+restored, the alarm the move was made on: the kind of the trigger, the
+sentinel it came from, and the digest of that sentinel's record — by
+the custodian's own decision, or, where it followed, by the words it
+followed. A custodian that released nothing keeps what each word named
+with its record of the continuation, and so knows what the genome moved
+away from as one that decided does.
+
 The server that was the primary is lost or has halted (ADR 0045). When it
 answers again it is a fleet server standing by, and may be chosen in a
-later turn once it passes the filters.
+later turn once it passes the filters — which one whose sentinel
+reported a compromise under this serial does not (decision 4): by a
+custodian's own decision on that report, or by one word it followed that
+names it.
 
 ### 7. The product carries the copies
 

@@ -364,10 +364,12 @@ func (b *Board) generations(turn uint64, primary uint32) ([]sentinel.SealRecord,
 // compromiseReported is the fleet servers whose sentinels reported a
 // compromise under this policy, by a custodian's own log: every trigger a
 // custodian decides on, to move or to decline, is on its log with its kind
-// and the sentinel it came from (KindFailoverDecided). A server lost by
-// its silence is not among them, and may be chosen again once it answers
-// (ADR 0044, decision 6). The log is one ReadProgress read: every
-// decision on it decodes.
+// and the sentinel it came from (KindFailoverDecided); and where it
+// released nothing and followed the others, the alarm their words named is
+// on the record of that (KindChainContinued) — one word that names a
+// compromise is enough. A server lost by its silence is not among them,
+// and may be chosen again once it answers (ADR 0044, decision 6). The log
+// is one ReadProgress read: every such record on it decodes.
 func compromiseReported(p Policy, events []audit_event.AuditEvent) map[uint32]bool {
 	of := map[string]uint32{}
 	for _, s := range p.Fleet.Servers {
@@ -376,15 +378,28 @@ func compromiseReported(p Policy, events []audit_event.AuditEvent) map[uint32]bo
 	}
 	digest, reported := p.Digest(), map[uint32]bool{}
 	for _, e := range events {
-		if e.Kind != audit_event.KindFailoverDecided {
-			continue
-		}
-		var d decidedPayload
-		if json.Unmarshal(e.Payload, &d) != nil || d.PolicySerial != p.Serial || !bytes.Equal(d.PolicySHA256, digest) || d.Trigger != TriggerCompromise {
-			continue
-		}
-		if server, ok := of[d.Sentinel]; ok {
-			reported[server] = true
+		switch e.Kind {
+		case audit_event.KindFailoverDecided:
+			var d decidedPayload
+			if json.Unmarshal(e.Payload, &d) != nil || d.PolicySerial != p.Serial || !bytes.Equal(d.PolicySHA256, digest) || d.Trigger != TriggerCompromise {
+				continue
+			}
+			if server, ok := of[d.Sentinel]; ok {
+				reported[server] = true
+			}
+		case audit_event.KindChainContinued:
+			var c continuedPayload
+			if json.Unmarshal(e.Payload, &c) != nil || c.PolicySerial != p.Serial || !bytes.Equal(c.PolicySHA256, digest) {
+				continue
+			}
+			for _, w := range c.FollowedBy {
+				if w.Cause == nil || TriggerKind(w.Cause.Trigger) != TriggerCompromise {
+					continue
+				}
+				if server, ok := of[w.Cause.Sentinel]; ok {
+					reported[server] = true
+				}
+			}
 		}
 	}
 	return reported
