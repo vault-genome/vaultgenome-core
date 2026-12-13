@@ -344,8 +344,9 @@ given release can still open.
   it holds and whether a key was assembled from them. A custodian's
   question that asks its share to be given up (`StatementAsk.GiveUp`)
   has the server erase the share that custodian released to it under
-  that decision — only one it holds alone and has assembled nothing with
-  —, mark the decision for as long as a share may be kept, and take no
+  that decision — only one it has assembled no key with, whatever other
+  custodians released to it —, mark the decision for as long as a share
+  may be kept, and take no
   share under it while the mark stands, also one that was still on its
   way. The statement to that custodian says what was given up
   (`AskedStatement.GaveUp`). Such a question has a pace of its own. No

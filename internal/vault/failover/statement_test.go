@@ -282,8 +282,8 @@ func TestFleet_ItsLastIndexIsTheStatementsToo(t *testing.T) {
 }
 
 // A custodian that released its share to a fleet server asks the server to
-// give it up (ADR 0044, decision 5). The server, which holds that share
-// alone and has assembled nothing with it, erases it and says so in the
+// give it up (ADR 0044, decision 5). The server, which has assembled no
+// key with that share, erases it and says so in the
 // statement that answers — to that custodian, under its chip and its
 // sentinel's key —, and takes no share under that decision afterwards. A
 // fleet server asks no server to give a share up.

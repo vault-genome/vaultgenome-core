@@ -120,7 +120,7 @@ func TestStatement_SaysWhatTheServerHoldsOfShares(t *testing.T) {
 }
 
 // A custodian asks the server to give up the share it released to it: the
-// server erases a share it holds alone and has assembled nothing with,
+// server erases a share it has assembled no key with,
 // says so in the statement to that custodian, and takes no share under
 // that decision afterwards — until a share could be kept no longer.
 func TestStatement_AShareIsGivenUpAtItsCustodiansAsking(t *testing.T) {
@@ -185,9 +185,10 @@ func TestStatement_AShareIsGivenUpAtItsCustodiansAsking(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// What is not given up: a share a key was assembled with, a share beside
-// which another custodian's share of the turn is held, and a share that is
-// of another turn than the one asked of. The statement shows what is held.
+// What is not given up: a share a key was assembled with, and a share
+// that is of another turn than the one asked of. Another custodian's share
+// held beside it keeps no share here: each custodian's goes at its own
+// asking. The statement shows what is held.
 func TestStatement_WhatIsNotGivenUp(t *testing.T) {
 	t.Parallel()
 
@@ -253,8 +254,9 @@ func TestStatement_WhatIsNotGivenUp(t *testing.T) {
 	}, s.GaveUp)
 	require.Len(t, f.view(t).Keys[0].Held, 1)
 
-	// Another custodian's share of the turn beside it: two sharings of one
-	// key, one share of each, and no key yet.
+	// Another custodian's share of the turn beside it — two sharings of
+	// one key, one share of each, and no key yet — does not keep it here:
+	// the share asked for is erased, and the other stays as it is.
 	f = makeSharesFixture(t)
 	g = dealGenomeKey(t, 3)
 	again := dealKeyAs(t, g.key, g.kid)
@@ -263,14 +265,20 @@ func TestStatement_WhatIsNotGivenUp(t *testing.T) {
 	_, err = f.releaseIn(3, inTurn(2), again)
 	require.NoError(t, err)
 	require.Nil(t, f.registered.key(g.kid))
+	require.Equal(t, []sentinel.Assembling{{Turn: 2, KeyID: string(g.kid), Custodians: []uint32{1, 3}}}, f.says(custodianAsks(1)).Assembling)
 	s = f.givesUp(1, 2, decisionOf(1))
-	require.Empty(t, s.GaveUp)
-	require.Equal(t, []sentinel.Assembling{{Turn: 2, KeyID: string(g.kid), Custodians: []uint32{1, 3}}}, s.Assembling)
-	require.Len(t, f.view(t).Keys[0].Held, 2)
-	// A share under that decision is still taken: nothing was marked.
-	other := dealGenomeKey(t, 4)
-	_, err = f.releaseIn(1, inTurn(2), other)
-	require.NoError(t, err)
+	require.Equal(t, []sentinel.GaveUp{{Custodian: 1, Turn: 2, DecisionID: decisionOf(1)}}, s.GaveUp)
+	require.Equal(t, []sentinel.Assembling{{Turn: 2, KeyID: string(g.kid), Custodians: []uint32{3}}}, s.Assembling)
+	require.Len(t, f.view(t).Keys[0].Held, 1)
+	// No share under that decision is taken from here on: the key does not
+	// come of the share that stayed and one that custodian sends after.
+	_, err = f.releaseIn(1, inTurn(2), again)
+	require.ErrorContains(t, err, "this server gave up custodian 1's share under decision")
+	require.Nil(t, f.registered.key(g.kid))
+	// The other custodian's share goes at its own asking, and at no other's.
+	s = f.givesUp(3, 2, decisionOf(3))
+	require.Equal(t, []sentinel.GaveUp{{Custodian: 3, Turn: 2, DecisionID: decisionOf(3)}}, s.GaveUp)
+	require.Empty(t, s.Assembling)
 
 	// Asked of another turn than the share is of.
 	f = makeSharesFixture(t)

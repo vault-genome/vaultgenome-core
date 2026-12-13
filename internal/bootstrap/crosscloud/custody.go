@@ -1012,10 +1012,12 @@ type gaveUpMark struct {
 // share the custodian released to this server in a turn under a decision
 // (ADR 0044, decision 5): it erases the share and marks the decision, so
 // that a share under it that is still on its way is not taken either. A
-// server gives up only a share it holds alone and has assembled nothing
-// with: where a key was assembled with it, or another custodian's share of
-// that turn is held beside it, nothing is given up, and the statement that
-// follows shows which. A custodian has no more marks here than a
+// server gives up only a share it has assembled no key with: where a key
+// was assembled with it nothing is given up, and the statement that
+// follows shows it. What other custodians released here stays as it is —
+// each of them moves by the same rule, at its own asking —, so that the
+// custodians of a turn come together on one server whatever the number
+// of shares that give the key. A custodian has no more marks here than a
 // statement names (sentinel.MaxGaveUp). The caller holds the lock, and
 // has erased what is done with (expireLocked).
 func (r *Receiver) giveUpLocked(custodian uint32, ask sentinel.GiveUpAsk, now time.Time) {
@@ -1041,30 +1043,15 @@ func (r *Receiver) giveUpLocked(custodian uint32, ask sentinel.GiveUpAsk, now ti
 			}
 			continue
 		}
-		mine := false
 		for _, h := range a.held[custodian] {
-			if h.release.DecisionID != ask.DecisionID {
-				continue
-			}
-			if h.turn == nil || *h.turn != ask.Turn {
+			if h.release.DecisionID == ask.DecisionID && (h.turn == nil || *h.turn != ask.Turn) {
 				return // the share under that decision is of another turn than the one asked of
-			}
-			mine = true
-		}
-		if !mine {
-			continue
-		}
-		for index, of := range a.held {
-			for _, h := range of {
-				if index != custodian && h.turn != nil && *h.turn == ask.Turn {
-					return // another custodian's share of the turn is held beside it
-				}
 			}
 		}
 	}
-	// Held alone, or not held: it is erased where it is, and none under
-	// that decision is taken from here on. (A place left with no share in
-	// it goes with what is done with, as every place does: expireLocked.)
+	// Held, or not held: it is erased where it is, and none under that
+	// decision is taken from here on. (A place left with no share in it
+	// goes with what is done with, as every place does: expireLocked.)
 	for _, a := range r.assemblies {
 		if a.done != nil {
 			continue

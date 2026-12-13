@@ -320,9 +320,12 @@ primary. On it a custodian, by itself:
 finds another, lower in index, assembling the same turn with another
 custodian's share, moves. It asks the first server to give the share up:
 its question for a statement names the turn and its decision, under its
-signing key. That server gives up only a share it holds alone and has
-assembled nothing with; it destroys it and says so in its statement to
-that custodian. It marks the decision for as long as it may keep a
+signing key. That server gives up only a share it has assembled no key
+with; it destroys it and says so in its statement to that custodian.
+What other custodians released to it stays as it is: each of them moves
+by the same rule, at its own asking, so that the custodians of a turn
+come together on the lowest server whatever the number of shares that
+give the key. It marks the decision for as long as it may keep a
 share, and takes no share under it while the mark stands — nor one that
 was still on its way. On that statement, and on nothing else, the
 custodian releases to the other server and records it. Without it the
