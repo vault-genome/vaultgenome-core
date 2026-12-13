@@ -150,6 +150,12 @@ type Executor struct {
 	// me is this authority's place among the policy's custodians; nil
 	// under a policy of one authority.
 	me *Custodian
+	// from and to are the two ends of the move this executor carries out,
+	// as the policy pins them (ends.go): the sentinel in force before it,
+	// whose outbox is watched and whose generations are released, and where
+	// the genome goes.
+	from SentinelPin
+	to   Destination
 	// notFollowed is why this custodian last could not find out whether
 	// there is a chain for it to follow: said in the log once (follow.go).
 	notFollowed string
@@ -235,17 +241,19 @@ func wire(cfg Config) (*Executor, error) {
 			return nil, err
 		}
 	}
-	if cfg.Policy.PinsPrimary() && cfg.Primary == nil {
-		return nil, fmt.Errorf("failover: the policy pins the primary's %s TEE, and no verifier for it was given", cfg.Policy.Primary.Kind)
+	from, to := cfg.Policy.primarySentinel(), cfg.Policy.standby()
+	if from.Pinned && cfg.Primary == nil {
+		return nil, fmt.Errorf("failover: the policy pins the primary's %s TEE, and no verifier for it was given", from.Kind)
 	}
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.DiscardHandler)
 	}
-	_, sid := cfg.Policy.Sentinel()
 	return &Executor{
-		cfg: cfg,
-		log: cfg.Log.With(slog.Uint64("policy_serial", cfg.Policy.Serial), slog.String("sentinel", sid)),
-		me:  me,
+		cfg:  cfg,
+		log:  cfg.Log.With(slog.Uint64("policy_serial", cfg.Policy.Serial), slog.String("sentinel", from.ID)),
+		me:   me,
+		from: from,
+		to:   to,
 	}, nil
 }
 
@@ -309,7 +317,7 @@ func (e *Executor) Failover(ctx context.Context, t Trigger) (Report, error) {
 		return e.custodianFailover(ctx, t)
 	}
 	p := e.cfg.Policy
-	_, sid := p.Sentinel()
+	sid := e.from.ID
 	evidence := sha256.Sum256(t.Evidence)
 	rep := newReport(p, sid, t, evidence[:], t.Ignored)
 	// One serial, one failover — held here too, where the decision is
@@ -337,8 +345,8 @@ func (e *Executor) Failover(ctx context.Context, t Trigger) (Report, error) {
 		Trigger:         t.Kind,
 		TriggerAt:       t.At,
 		EvidenceSHA256:  evidence[:],
-		StandbyKind:     tee.Provider(p.Standby.Kind),
-		StandbyEndpoint: p.Standby.Endpoint,
+		StandbyKind:     tee.Provider(e.to.Kind),
+		StandbyEndpoint: e.to.Endpoint,
 		DecidedAt:       decidedAt,
 	}
 	if len(t.PrimaryMeasurement) > 0 {
@@ -385,8 +393,8 @@ func (e *Executor) Failover(ctx context.Context, t Trigger) (Report, error) {
 	}
 	res, err := e.cfg.Coordinator.CoordinateRestore(ctx, kms.CoordinationRequest{
 		DecisionID:          payload.DecisionID,
-		DestinationKind:     tee.Provider(p.Standby.Kind),
-		DestinationEndpoint: p.Standby.Endpoint,
+		DestinationKind:     tee.Provider(e.to.Kind),
+		DestinationEndpoint: e.to.Endpoint,
 		KeysToRelease:       []kms.KeyMaterial{{KeyID: ids.KeyID(choice.Record.KeyID), Purpose: krt.PurposeSealing, Plaintext: dek}},
 	})
 	clear(dek)
@@ -396,7 +404,7 @@ func (e *Executor) Failover(ctx context.Context, t Trigger) (Report, error) {
 	rep.Release = &ReleaseReport{
 		RequestID:              res.HandshakeRequestID,
 		TokenID:                res.TokenID,
-		DestinationKind:        p.Standby.Kind,
+		DestinationKind:        e.to.Kind,
 		DestinationMeasurement: hex.EncodeToString(res.DestinationMeasurement),
 		PolicyVersion:          res.PolicyVersion,
 		AuthorizedAt:           res.DispatchedAt,
@@ -410,7 +418,7 @@ func (e *Executor) Failover(ctx context.Context, t Trigger) (Report, error) {
 	}
 	creq := kms.ConfirmRequest{
 		Release:             release,
-		DestinationEndpoint: p.Standby.Endpoint,
+		DestinationEndpoint: e.to.Endpoint,
 		KeyID:               ids.KeyID(choice.Record.KeyID),
 		Expect:              &choice.Expected,
 		RequireGate:         p.RequireGate,

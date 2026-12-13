@@ -714,13 +714,7 @@ func (p Policy) PinsArming() bool { return p.SentinelArming != "" }
 // or none, is no word of the sentinel the operator armed: whoever reads it
 // reads silence.
 func (p Policy) CountsArming(arming string) error {
-	switch {
-	case p.SentinelArming == "" || arming == p.SentinelArming:
-		return nil
-	case arming == "":
-		return fmt.Errorf("it names no arming of the sentinel; the policy counts only what is said on the arming %s", p.SentinelArming)
-	}
-	return fmt.Errorf("it stands on the arming %s; the policy names %s", arming, p.SentinelArming)
+	return p.primarySentinel().CountsArming(arming)
 }
 
 // checkEndpoint accepts https, and plain http only to a loopback host. It

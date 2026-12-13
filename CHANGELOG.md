@@ -93,6 +93,17 @@ given release can still open.
 
 ### Changed
 
+- **What carries a failover out reads the two ends of its move in one
+  place** (`internal/vault/failover`, `ends.go`). A watcher, a keeper,
+  the reader of a chain and the executor each read the primary's sentinel
+  and the standby from the policy's own fields, and the standby's
+  sentinel was watched through a copy of the policy with the standby's
+  key written where the primary's stands. They read a sentinel as the
+  policy pins it — its key, its TEE, its arming — and a destination now,
+  both made from the policy in one place: the ends a policy that names a
+  fleet gives turn by turn (ADR 0044, decision 2) are to be the same two
+  values. No behaviour changed, and no test but the one that read the
+  copy.
 - **The tests of the keeper's count seal generation 0 on the custodians'
   words** (`internal/vault/failover`). Their rig had the sentinel seal
   generation 0 at once, and a sentinel deals a custodian's share to its

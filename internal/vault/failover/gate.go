@@ -20,17 +20,21 @@ import (
 type Gate struct {
 	inner kms.KeyReleasePolicy
 	p     Policy
+	// to is where the policy's move goes: the standby it names.
+	to Destination
 }
 
 // NewGate wraps inner with the policy's standby.
-func NewGate(inner kms.KeyReleasePolicy, p Policy) *Gate { return &Gate{inner: inner, p: p} }
+func NewGate(inner kms.KeyReleasePolicy, p Policy) *Gate {
+	return &Gate{inner: inner, p: p, to: p.standby()}
+}
 
 // AuthorizeKeyRelease implements kms.KeyReleasePolicy.
 func (g *Gate) AuthorizeKeyRelease(kind tee.Provider, measurement []byte, decision ids.DecisionID, keyIDs []ids.KeyID) (kms.PolicyVerdict, error) {
-	if !g.p.Allows(kind, measurement) {
+	if !g.to.Allows(kind, measurement) {
 		return kms.PolicyVerdict{Authorized: false, Reason: fmt.Sprintf(
 			"failover policy serial %d releases only to its standby (%s, measurement %v); %s %x is not it",
-			g.p.Serial, g.p.Standby.Kind, g.p.Standby.Measurements, kind, measurement)}, nil
+			g.p.Serial, g.to.Kind, g.to.Measurements, kind, measurement)}, nil
 	}
 	return g.inner.AuthorizeKeyRelease(kind, measurement, decision, keyIDs)
 }

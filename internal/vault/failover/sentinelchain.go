@@ -8,23 +8,20 @@ import (
 	"sync"
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
-	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/replace"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
 )
 
 // chainSource is where a sentinel's chain is read, and what it is held
-// to: a copy of the outbox laid out as the outbox is, the sentinel's key,
-// the policy, what verifies the reports of the primary's TEE, and whether
-// the sentinel is the standby's own, going on with the chain after this
-// policy's failover.
+// to: a copy of the outbox laid out as the outbox is, the sentinel as the
+// policy pins it — the primary's, or the standby's own, going on with the
+// chain after this policy's failover —, and what verifies the reports of
+// its TEE.
 type chainSource struct {
-	outbox    string
-	pub       crypto.SuitePublicKey
-	policy    Policy
-	primary   tee.Verifier
-	continued bool
+	outbox   string
+	pin      SentinelPin
+	verifier tee.Verifier
 	// ended is where the chain ends, of a chain this policy's failover
 	// closed, as the custodian's own log has it: the generation the standby
 	// went on from (Keeper.ended). The copy's records up to it are the
@@ -41,7 +38,7 @@ type chainSource struct {
 // standby's own sentinel's always, the primary's where the policy pins its
 // chip. What a keeper takes by a record held so it names on its log
 // (shareHeldPayload.RecordSHA256), and nothing else.
-func (s chainSource) heldToAChip() bool { return s.continued || s.policy.PinsPrimary() }
+func (s chainSource) heldToAChip() bool { return s.pin.Pinned }
 
 // sentinelChain is what a copy of a sentinel's outbox holds as the
 // sentinel's under a policy (ADR 0042), as it was last read: the
@@ -84,21 +81,18 @@ type sentinelRead struct {
 // the copy contradicts the sentinel's last link. What was trusted before
 // stays as it was then.
 func (c *sentinelChain) read(src chainSource) (sentinelRead, bool, error) {
-	p := src.policy
 	attested := func(rec attestedRecord) bool {
 		if !src.heldToAChip() {
 			return true
 		}
-		m, err := rec.Attested(src.primary)
-		if src.continued {
-			return err == nil && p.StandbySentinelAllows(m)
-		}
-		return err == nil && p.PrimaryAllows(m)
+		m, err := rec.Attested(src.verifier)
+		return err == nil && src.pin.Allows(m)
 	}
 	// The arming the policy names is the primary sentinel's: the standby's
-	// own sentinel, which goes on after a failover, is held to none.
-	armed := func(h sentinel.Heartbeat) bool { return src.continued || p.CountsArming(h.Arming) == nil }
-	h, raw, err := sentinel.ReadHeartbeat(src.outbox, src.pub)
+	// own sentinel, which goes on after a failover, is held to none
+	// (Policy.standby).
+	armed := func(h sentinel.Heartbeat) bool { return src.pin.CountsArming(h.Arming) == nil }
+	h, raw, err := sentinel.ReadHeartbeat(src.outbox, src.pin.Key)
 	if errors.Is(err, sentinel.ErrAbsent) || (err == nil && (!armed(h) || !attested(h) || h.Last == nil)) {
 		return sentinelRead{}, false, nil
 	}
@@ -114,7 +108,7 @@ func (c *sentinelChain) read(src chainSource) (sentinelRead, bool, error) {
 	if c.reached && c.last == last.Generation && c.sum == last.BundleSHA256 {
 		return sentinelRead{heartbeat: h, raw: raw}, true, nil
 	}
-	chain, _, err := sentinel.ReadChain(src.outbox, src.pub)
+	chain, _, err := sentinel.ReadChain(src.outbox, src.pin.Key)
 	if err != nil {
 		return sentinelRead{}, false, err
 	}
@@ -180,8 +174,7 @@ type ChainRecords struct {
 // policy p the chain was dealt under, the reports of the primary's TEE
 // verified by primary.
 func NewChainRecords(dir string, p Policy, primary tee.Verifier) *ChainRecords {
-	pub, _ := p.Sentinel()
-	return &ChainRecords{src: chainSource{outbox: dir, pub: pub, policy: p, primary: primary}}
+	return &ChainRecords{src: chainSource{outbox: dir, pin: p.primarySentinel(), verifier: primary}}
 }
 
 // Sealed gives what the sentinel's record of a generation says of its

@@ -428,7 +428,7 @@ func Resume(cfg Config) (*Executor, Progress, error) {
 		return nil, Progress{}, err
 	}
 	p := cfg.Policy
-	if !p.ContinuesChain() {
+	if e.to.Sentinel == nil {
 		if err := CheckNotSpent(p, cfg.Events()); err != nil {
 			return nil, Progress{}, err
 		}
@@ -451,22 +451,6 @@ func Resume(cfg Config) (*Executor, Progress, error) {
 	return e, pr, nil
 }
 
-// standbyView is the policy as the authority watches the standby under it
-// once the failover is done: the standby's sentinel where the primary's
-// was — its key, its TEE pinned — and the same triggers. The arming the
-// policy names is the primary sentinel's; the standby's sentinel is armed
-// on the standby after the restore, and the policy names none for it.
-func (p Policy) standbyView() (Policy, error) {
-	s := p.Standby.Sentinel
-	if s == nil {
-		return Policy{}, errors.New("failover: the policy names no standby sentinel")
-	}
-	v := p
-	v.SentinelPublicKey, v.SentinelAlg, v.SentinelArming = s.PublicKey, s.Alg, ""
-	v.Primary = &Primary{Kind: p.Standby.Kind, Measurements: s.Measurements, AttestorPublicKey: s.AttestorPublicKey}
-	return v, nil
-}
-
 // NewStandbyWatcher watches the standby's own outbox after a failover the
 // way NewWatcher watched the primary's: only what verifies under the
 // standby sentinel's key and carries the standby TEE's report, under
@@ -474,13 +458,11 @@ func (p Policy) standbyView() (Policy, error) {
 // primary by then, and one serial performs one failover: a trigger it
 // returns is for DeclineStandbyTrigger.
 func NewStandbyWatcher(p Policy, outbox string, now func() time.Time, verifier tee.Verifier) (*Watcher, error) {
-	view, err := p.standbyView()
-	if err != nil {
-		return nil, err
+	to := p.standby()
+	if to.Sentinel == nil {
+		return nil, errors.New("failover: the policy names no standby sentinel")
 	}
-	w := NewWatcher(view, outbox, now, verifier)
-	w.subject = "standby"
-	return w, nil
+	return newWatcher(p, *to.Sentinel, "standby", outbox, now, verifier), nil
 }
 
 // StandbyTriggerReport is a sign of failure on the standby after the
@@ -499,10 +481,10 @@ type StandbyTriggerReport struct {
 // appended.
 func (e *Executor) DeclineStandbyTrigger(t Trigger) (StandbyTriggerReport, error) {
 	p := e.cfg.Policy
-	_, sid, ok := p.StandbySentinel()
-	if !ok {
+	if e.to.Sentinel == nil {
 		return StandbyTriggerReport{}, errors.New("failover: the policy names no standby sentinel")
 	}
+	sid := e.to.Sentinel.ID
 	evidence := sha256.Sum256(t.Evidence)
 	rep := StandbyTriggerReport{Trigger: newReport(p, sid, t, evidence[:], t.Ignored).Trigger, Ignored: t.Ignored}
 	pr, err := ReadProgress(p, e.cfg.Events())
@@ -536,8 +518,8 @@ func (e *Executor) DeclineStandbyTrigger(t Trigger) (StandbyTriggerReport, error
 		Trigger:         t.Kind,
 		TriggerAt:       t.At,
 		EvidenceSHA256:  evidence[:],
-		StandbyKind:     tee.Provider(p.Standby.Kind),
-		StandbyEndpoint: p.Standby.Endpoint,
+		StandbyKind:     tee.Provider(e.to.Kind),
+		StandbyEndpoint: e.to.Endpoint,
 		DecidedAt:       decidedAt,
 	}
 	if len(t.PrimaryMeasurement) > 0 {

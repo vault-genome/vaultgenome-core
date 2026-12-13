@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
-	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
 
@@ -72,15 +71,18 @@ func (t Trigger) reportedLast() *sentinel.Link {
 	return nil
 }
 
-// Watcher turns what the primary's outbox holds into a trigger. It trusts
-// only what verifies under the policy's sentinel key; everything else it
-// notes, once, as ignored.
+// Watcher turns what the outbox of the sentinel in force holds into a
+// trigger. It trusts only what verifies under that sentinel's key as the
+// policy pins it (SentinelPin); everything else it notes, once, as
+// ignored.
 type Watcher struct {
-	policy  Policy
-	outbox  string
-	pub     crypto.SuitePublicKey
-	primary tee.Verifier
-	now     func() time.Time
+	policy Policy
+	outbox string
+	// pin is the sentinel watched, and verifier what verifies its TEE's
+	// reports when the policy pins that TEE.
+	pin      SentinelPin
+	verifier tee.Verifier
+	now      func() time.Time
 
 	hb    *sentinel.Heartbeat
 	hbRaw []byte
@@ -125,8 +127,13 @@ type Watcher struct {
 // NewWatcher watches outbox under p. primary verifies the records' TEE
 // reports when p pins the primary; it is ignored otherwise.
 func NewWatcher(p Policy, outbox string, now func() time.Time, primary tee.Verifier) *Watcher {
-	pub, _ := p.Sentinel()
-	return &Watcher{policy: p, outbox: outbox, pub: pub, primary: primary, now: now, seen: map[string]bool{}, subject: "primary",
+	return newWatcher(p, p.primarySentinel(), "primary", outbox, now, primary)
+}
+
+// newWatcher watches the outbox of the sentinel pin names, under p's
+// triggers; subject is the machine it runs on, as states and notes name it.
+func newWatcher(p Policy, pin SentinelPin, subject, outbox string, now func() time.Time, verifier tee.Verifier) *Watcher {
+	return &Watcher{policy: p, outbox: outbox, pin: pin, verifier: verifier, now: now, seen: map[string]bool{}, subject: subject,
 		log: slog.New(slog.DiscardHandler)}
 }
 
@@ -183,12 +190,12 @@ func (w *Watcher) Keep(dir string, log *slog.Logger) error {
 	if log != nil {
 		w.log = log
 	}
-	place := filepath.Join(dir, sentinel.KeyID(w.pub))
+	place := filepath.Join(dir, w.pin.ID)
 	if err := os.MkdirAll(place, 0o700); err != nil {
 		return fmt.Errorf("failover: where the last heartbeat of the %s's sentinel is kept: %w", w.subject, err)
 	}
 	w.kept = place
-	h, raw, err := sentinel.ReadHeartbeat(place, w.pub)
+	h, raw, err := sentinel.ReadHeartbeat(place, w.pin.Key)
 	var unread *fs.PathError
 	switch {
 	case errors.Is(err, sentinel.ErrAbsent):
@@ -272,22 +279,23 @@ type attestedRecord interface {
 }
 
 // attested checks a word of the sentinel's — a heartbeat, a compromise
-// report — against what the policy pins: the arming it says it stands on
-// (ADR 0043), and its TEE report against the pinned primary. It returns
-// the measurement the report attests; nil when the policy pins no TEE.
+// report — against what the policy pins for it: the arming it says it
+// stands on (ADR 0043), and its TEE report against the pinned TEE. It
+// returns the measurement the report attests; nil when the policy pins no
+// TEE.
 func (w *Watcher) attested(rec attestedRecord, arming string) (tee.Measurement, error) {
-	if err := w.policy.CountsArming(arming); err != nil {
+	if err := w.pin.CountsArming(arming); err != nil {
 		return nil, err
 	}
-	if !w.policy.PinsPrimary() {
+	if !w.pin.Pinned {
 		return nil, nil
 	}
-	m, err := rec.Attested(w.primary)
+	m, err := rec.Attested(w.verifier)
 	if err != nil {
 		return nil, err
 	}
-	if !w.policy.PrimaryAllows(m) {
-		return nil, fmt.Errorf("attested by %s measurement %x, which the policy does not pin as the %s", w.policy.Primary.Kind, m, w.subject)
+	if !w.pin.Allows(m) {
+		return nil, fmt.Errorf("attested by %s measurement %x, which the policy does not pin as the %s", w.pin.Kind, m, w.subject)
 	}
 	return m, nil
 }
@@ -339,7 +347,7 @@ func (w *Watcher) Observe() *Trigger {
 func (w *Watcher) observe() *Trigger {
 	now := w.now().UTC()
 	if w.policy.Triggers.CompromiseReport {
-		c, raw, err := sentinel.ReadCompromise(w.outbox, w.pub)
+		c, raw, err := sentinel.ReadCompromise(w.outbox, w.pin.Key)
 		var m tee.Measurement
 		if err == nil {
 			m, err = w.attested(c, c.Arming)
@@ -358,7 +366,7 @@ func (w *Watcher) observe() *Trigger {
 		w.State = fmt.Sprintf("holding the heartbeat this authority kept to the %s's chip: %v", w.subject, w.unheldErr)
 		return nil
 	}
-	h, raw, err := sentinel.ReadHeartbeat(w.outbox, w.pub)
+	h, raw, err := sentinel.ReadHeartbeat(w.outbox, w.pin.Key)
 	var m tee.Measurement
 	if err == nil && (w.hb == nil || h.Seq > w.hb.Seq) {
 		m, err = w.attested(h, h.Arming)

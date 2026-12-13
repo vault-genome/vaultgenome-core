@@ -96,12 +96,19 @@ func FindFollowing(primaryOutbox, standbyOutbox string, p Policy, sets SetResolv
 	if p.Custody == nil {
 		return nil, nil, fmt.Errorf("failover: policy serial %d names no custodians", p.Serial)
 	}
-	standbyPub, sid, ok := p.StandbySentinel()
-	if !ok {
+	own := p.standby().Sentinel
+	if own == nil {
 		return nil, nil, errors.New("failover: the policy names no standby sentinel")
 	}
-	pub, _ := p.Sentinel()
-	chain, _, err := sentinel.ReadChain(primaryOutbox, pub)
+	return findFollowing(primaryOutbox, standbyOutbox, p, p.primarySentinel(), *own, sets, took, primary, standby)
+}
+
+// findFollowing is FindFollowing between the two ends of a move: from, the
+// sentinel whose chain the genome left, and own, the sentinel that goes on
+// with it where the genome went.
+func findFollowing(primaryOutbox, standbyOutbox string, p Policy, from, own SentinelPin, sets SetResolver, took func(sentinel.SealRecord) bool, primary, standby tee.Verifier) (*Following, *sentinel.Rejected, error) {
+	sid := own.ID
+	chain, _, err := sentinel.ReadChain(primaryOutbox, from.Key)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -116,7 +123,7 @@ func FindFollowing(primaryOutbox, standbyOutbox string, p Policy, sets SetResolv
 				rejected = &sentinel.Rejected{File: sentinel.RecordName(generation), Reason: reason}
 			}
 		}
-		rec, raw, err := sentinel.ReadRecord(standbyOutbox, generation, standbyPub)
+		rec, raw, err := sentinel.ReadRecord(standbyOutbox, generation, own.Key)
 		switch {
 		case errors.Is(err, sentinel.ErrAbsent):
 			continue
@@ -127,7 +134,7 @@ func FindFollowing(primaryOutbox, standbyOutbox string, p Policy, sets SetResolv
 			setAside(fmt.Sprintf("names bundle %s as its parent; generation %d of the primary's chain is bundle %s", rec.ParentBundleSHA256, parent.Generation, parent.BundleSHA256))
 			continue
 		}
-		if p.PinsPrimary() {
+		if from.Pinned {
 			// The parent is the primary's as every generation a custodian
 			// vouches for is: under its chip — held to the reader's own log
 			// where it took its share by that record (took; Executor.hold).
@@ -139,7 +146,7 @@ func FindFollowing(primaryOutbox, standbyOutbox string, p Policy, sets SetResolv
 			switch {
 			case errors.Is(err, tee.ErrUnreachable):
 				return nil, nil, fmt.Errorf("generation %d of the primary's chain: the report of the primary's chip on its record could not be verified: %w", parent.Generation, err)
-			case err != nil || !p.PrimaryAllows(m):
+			case err != nil || !from.Allows(m):
 				setAside(fmt.Sprintf("continues generation %d of the primary's chain, whose record is not under the chip the policy pins as the primary", parent.Generation))
 				continue
 			}
@@ -148,8 +155,8 @@ func FindFollowing(primaryOutbox, standbyOutbox string, p Policy, sets SetResolv
 		switch {
 		case errors.Is(err, tee.ErrUnreachable):
 			return nil, nil, fmt.Errorf("generation %d of the standby's chain: the report of the standby's chip on its record could not be verified: %w", generation, err)
-		case err == nil && !p.StandbySentinelAllows(m):
-			err = fmt.Errorf("attested by %s measurement %x, which the policy does not pin for the standby's sentinel", p.Standby.Kind, m)
+		case err == nil && !own.Allows(m):
+			err = fmt.Errorf("attested by %s measurement %x, which the policy does not pin for the standby's sentinel", own.Kind, m)
 		}
 		if err != nil {
 			setAside(err.Error())
@@ -245,11 +252,11 @@ func (p Policy) wordsBeside(set []Custodian, c *sentinel.Custody, doc escrow.Sha
 // custodian confirmed itself — it has no need to follow.
 func (e *Executor) Follow(f Following) (ContinuationReport, error) {
 	p := e.cfg.Policy
-	_, sid, ok := p.StandbySentinel()
+	own := e.to.Sentinel
 	switch {
 	case e.me == nil:
 		return ContinuationReport{}, errors.New("failover: only a custodian follows the others; the one release authority carries its failover out itself")
-	case !ok:
+	case own == nil:
 		return ContinuationReport{}, errors.New("failover: the policy names no standby sentinel")
 	case len(f.By) < p.Custody.Threshold:
 		return ContinuationReport{}, fmt.Errorf("failover: the words of %d custodian(s) are fewer than the policy's threshold of %d", len(f.By), p.Custody.Threshold)
@@ -280,8 +287,8 @@ func (e *Executor) Follow(f Following) (ContinuationReport, error) {
 	payload := continuedPayload{
 		PolicySerial:       p.Serial,
 		PolicySHA256:       p.Digest(),
-		Sentinel:           sid,
-		StandbyKind:        tee.Provider(p.Standby.Kind),
+		Sentinel:           own.ID,
+		StandbyKind:        tee.Provider(e.to.Kind),
 		MeasurementHex:     hex.EncodeToString(f.Measurement),
 		Generation:         f.Record.Generation,
 		BundleSHA256:       f.Record.BundleSHA256,
@@ -306,7 +313,7 @@ func (e *Executor) Follow(f Following) (ContinuationReport, error) {
 		indices[n] = uint64(w.Index)
 	}
 	e.log.Warn("this custodian released nothing of the generation restored, and follows the others: the standby continues the chain",
-		slog.String("standby_sentinel", sid), slog.Uint64("generation", f.Record.Generation), slog.Uint64("after_generation", f.Parent.Generation),
+		slog.String("standby_sentinel", own.ID), slog.Uint64("generation", f.Record.Generation), slog.Uint64("after_generation", f.Parent.Generation),
 		slog.Any("by_the_words_of_custodians", indices))
 	return payload.report(auditID, f.Parent.RestoredAt), nil
 }
@@ -316,14 +323,14 @@ func (e *Executor) Follow(f Following) (ContinuationReport, error) {
 // this executor was given no copy of the standby's outbox. The record is
 // held to the set it names as this custodian's log has it now.
 func (e *Executor) following() (*Following, *sentinel.Rejected, error) {
-	if e.me == nil || !e.cfg.Policy.ContinuesChain() || e.cfg.StandbyOutbox == "" || e.cfg.StandbySentinel == nil {
+	if e.me == nil || e.to.Sentinel == nil || e.cfg.StandbyOutbox == "" || e.cfg.StandbySentinel == nil {
 		return nil, nil, nil
 	}
 	sets, err := e.setsNow()
 	if err != nil {
 		return nil, nil, err
 	}
-	return FindFollowing(e.cfg.Outbox, e.cfg.StandbyOutbox, e.cfg.Policy, sets, e.took, e.cfg.Primary, e.cfg.StandbySentinel)
+	return findFollowing(e.cfg.Outbox, e.cfg.StandbyOutbox, e.cfg.Policy, e.from, *e.to.Sentinel, sets, e.took, e.cfg.Primary, e.cfg.StandbySentinel)
 }
 
 // FollowIfCarriedOut is for a custodian that has decided nothing — it
@@ -332,8 +339,7 @@ func (e *Executor) following() (*Following, *sentinel.Rejected, error) {
 // and ok is true; with nothing to follow the report is empty of that.
 func (e *Executor) FollowIfCarriedOut() (rep Report, ok bool, err error) {
 	p := e.cfg.Policy
-	_, sid := p.Sentinel()
-	rep = Report{PolicySerial: p.Serial, PolicySHA256: hex.EncodeToString(p.Digest()), Sentinel: sid}
+	rep = Report{PolicySerial: p.Serial, PolicySHA256: hex.EncodeToString(p.Digest()), Sentinel: e.from.ID}
 	if e.me != nil {
 		rep.Custody = &CustodyReport{Index: e.me.Index, Threshold: p.Custody.Threshold, Custodians: len(p.Custody.Custodians)}
 	}

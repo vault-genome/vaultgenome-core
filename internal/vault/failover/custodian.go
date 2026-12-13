@@ -295,7 +295,7 @@ var errReleased = errors.New("this custodian has released its share of that key 
 // 0042, decision 5).
 func (e *Executor) custodianFailover(ctx context.Context, t Trigger) (Report, error) {
 	p := e.cfg.Policy
-	_, sid := p.Sentinel()
+	sid := e.from.ID
 	evidence := sha256.Sum256(t.Evidence)
 	rep := newReport(p, sid, t, evidence[:], t.Ignored)
 	rep.Custody = &CustodyReport{Index: e.me.Index, Threshold: p.Custody.Threshold, Custodians: len(p.Custody.Custodians)}
@@ -334,7 +334,7 @@ func (e *Executor) custodianFailover(ctx context.Context, t Trigger) (Report, er
 	payload := decidedPayload{
 		Decision: DecisionFailover, PolicySerial: p.Serial, PolicySHA256: p.Digest(), Sentinel: sid,
 		Trigger: t.Kind, TriggerAt: t.At, EvidenceSHA256: evidence[:],
-		StandbyKind: tee.Provider(p.Standby.Kind), StandbyEndpoint: p.Standby.Endpoint, DecidedAt: decidedAt,
+		StandbyKind: tee.Provider(e.to.Kind), StandbyEndpoint: e.to.Endpoint, DecidedAt: decidedAt,
 	}
 	if len(t.PrimaryMeasurement) > 0 {
 		payload.PrimaryMeasurementHex = hex.EncodeToString(t.PrimaryMeasurement)
@@ -383,7 +383,7 @@ func (e *Executor) TakeUp(ctx context.Context, observe func() *Trigger) (rep Rep
 		return Report{}, false, nil
 	}
 	p := e.cfg.Policy
-	_, sid := p.Sentinel()
+	sid := e.from.ID
 	rep = Report{PolicySerial: p.Serial, PolicySHA256: hex.EncodeToString(p.Digest()), Sentinel: sid,
 		Custody: &CustodyReport{Index: e.me.Index, Threshold: p.Custody.Threshold, Custodians: len(p.Custody.Custodians)}}
 	pr, err := ReadProgress(p, e.cfg.Events())
@@ -466,7 +466,7 @@ func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Re
 		if t != nil {
 			come, again := len(answered) == 0 && refused == "", bring{}
 			if !come && follow {
-				if at, err := e.cfg.Standby.FetchAssembling(ctx, p.Standby.Endpoint); err == nil {
+				if at, err := e.cfg.Standby.FetchAssembling(ctx, e.to.Endpoint); err == nil {
 					_, done := answered[at.KeyID]
 					paced := !e.cfg.Clock.Now().Before(notBefore)
 					switch {
@@ -501,7 +501,7 @@ func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Re
 					answered[v.keyID] = v
 					rep.Genome = e.genomeOf(v)
 					rep.Release = &ReleaseReport{
-						RequestID: res.HandshakeRequestID, TokenID: res.TokenID, DestinationKind: p.Standby.Kind,
+						RequestID: res.HandshakeRequestID, TokenID: res.TokenID, DestinationKind: e.to.Kind,
 						DestinationMeasurement: hex.EncodeToString(res.DestinationMeasurement), PolicyVersion: res.PolicyVersion,
 						AuthorizedAt: res.DispatchedAt, AuditID: res.KeyReleaseAuditID,
 					}
@@ -697,7 +697,6 @@ func (e *Executor) carried() []byte {
 // handshake carries this custodian's lineage, once a re-dealing made its set
 // (carried).
 func (e *Executor) releaseShare(ctx context.Context, open OpenDecision, t Trigger, answered map[ids.KeyID]vouched, again bring) (vouched, kms.CoordinationResult, error) {
-	p := e.cfg.Policy
 	var (
 		v      vouched
 		named  ids.KeyID
@@ -705,8 +704,8 @@ func (e *Executor) releaseShare(ctx context.Context, open OpenDecision, t Trigge
 	)
 	res, err := e.cfg.Coordinator.CoordinateRestore(ctx, kms.CoordinationRequest{
 		DecisionID:          open.DecisionID,
-		DestinationKind:     tee.Provider(p.Standby.Kind),
-		DestinationEndpoint: p.Standby.Endpoint,
+		DestinationKind:     tee.Provider(e.to.Kind),
+		DestinationEndpoint: e.to.Endpoint,
 		Lineage:             e.carried(),
 		Share: func(said kms.Named) ([]kms.KeyMaterial, error) {
 			named = said.KeyID
@@ -791,7 +790,7 @@ func (e *Executor) confirmReleased(ctx context.Context, open OpenDecision, answe
 				}
 			}
 			res, err := e.cfg.Coordinator.ConfirmRestore(ctx, kms.ConfirmRequest{
-				Release: rel, DestinationEndpoint: e.cfg.Policy.Standby.Endpoint, KeyID: kid,
+				Release: rel, DestinationEndpoint: e.to.Endpoint, KeyID: kid,
 				Expect: &v.expected, RequireGate: e.cfg.Policy.RequireGate, Own: e.ownRelease(open, events, all, kid),
 				SteppedBack: e.steppedBack(open, events, rel.DestinationMeasurement),
 			})
@@ -949,8 +948,7 @@ func (e *Executor) steppedBack(open OpenDecision, events []audit_event.AuditEven
 // restore of it has to be, for a share this custodian released before it
 // was started again.
 func (e *Executor) onRecord(kid ids.KeyID) (vouched, error) {
-	pub, _ := e.cfg.Policy.Sentinel()
-	chain, _, err := sentinel.ReadChain(e.cfg.Outbox, pub)
+	chain, _, err := sentinel.ReadChain(e.cfg.Outbox, e.from.Key)
 	if err != nil {
 		return vouched{}, err
 	}
@@ -1060,7 +1058,7 @@ func (e *Executor) hold(ctx context.Context, t Trigger, named kms.Named) (vouche
 	if limit := time.Duration(p.MaxRPOSeconds) * time.Second; limit > 0 && at.Sub(rec.SealedAt) > limit {
 		return vouched{}, found{fmt.Errorf("generation %d was sealed %s before the sentinel's last word; the policy allows at most %s", generation, at.Sub(rec.SealedAt).Round(time.Millisecond), limit)}
 	}
-	if p.PinsPrimary() {
+	if e.from.Pinned {
 		// The record's report is held to the primary's chip as the failover
 		// finds it — unless this custodian took its share by this very
 		// record: its own log names it, and its keeper held the report to the
@@ -1080,8 +1078,8 @@ func (e *Executor) hold(ctx context.Context, t Trigger, named kms.Named) (vouche
 			// The chip's maker did not answer: the record's report was
 			// neither found the primary's nor found another's.
 			return vouched{}, fmt.Errorf("generation %d: the report of the primary's chip on its record could not be verified: %w", generation, err)
-		case err == nil && !p.PrimaryAllows(m):
-			err = fmt.Errorf("attested by %s measurement %x, which the policy does not pin as the primary", p.Primary.Kind, m)
+		case err == nil && !e.from.Allows(m):
+			err = fmt.Errorf("attested by %s measurement %x, which the policy does not pin as the primary", e.from.Kind, m)
 		}
 		if err != nil {
 			return vouched{}, found{err}
@@ -1171,7 +1169,7 @@ func (e *Executor) shares(rec sentinel.SealRecord, doc escrow.Shares) ([]kms.Key
 		}
 	}
 	set, verifiers, known := e.setIn(rec.Custody.InForce)
-	_, sid := p.Sentinel()
+	sid := e.from.ID
 	// Dealt under a policy before this one to its own set, which names
 	// another machine than this policy's in a place: there what the
 	// sentinel dealt is none of this set's, and the generation is this
@@ -1359,9 +1357,8 @@ func shareMaterial(keyID string, share keyshare.Share, of keyshare.Commitments) 
 // its keeper found at a pass (Keeper.Tend), is the one found here, and is
 // not recorded a second time. It is said in the log either way.
 func (e *Executor) fault(rec sentinel.SealRecord, reason error) {
-	_, sid := e.cfg.Policy.Sentinel()
 	fault := custodyFaultPayload{
-		PolicySerial: e.cfg.Policy.Serial, Sentinel: sid, Index: e.me.Index, Generation: rec.Generation, KeyID: ids.KeyID(rec.KeyID),
+		PolicySerial: e.cfg.Policy.Serial, Sentinel: e.from.ID, Index: e.me.Index, Generation: rec.Generation, KeyID: ids.KeyID(rec.KeyID),
 		Sharing: rec.Custody.Commitments.ID(), Reason: reason.Error(), FoundAt: e.cfg.Clock.Now().UTC(),
 	}
 	if !e.faultOnRecord(fault) {
@@ -1428,8 +1425,7 @@ func (e *Executor) faultOnRecord(fault custodyFaultPayload) bool {
 // attested, and bytes that came by it and are not the sentinel's say
 // nothing of the generation.
 func (e *Executor) catchUp(ctx context.Context, generation uint64) (chain []sentinel.SealRecord, inCopy bool, err error) {
-	p := e.cfg.Policy
-	pub, _ := p.Sentinel()
+	pub := e.from.Key
 	chain, _, err = sentinel.ReadChain(e.cfg.Outbox, pub)
 	if err != nil {
 		return nil, false, err
@@ -1460,7 +1456,7 @@ func (e *Executor) catchUp(ctx context.Context, generation uint64) (chain []sent
 	// so that the copy is one chain at every moment.
 	for len(chain) > 0 && generation < chain[0].Generation {
 		g := chain[0].Generation - 1
-		raw, err := e.cfg.Standby.FetchOutboxFile(ctx, p.Standby.Endpoint, sentinel.RecordName(g), sentinel.MaxPublicFileBytes(sentinel.RecordName(g)))
+		raw, err := e.cfg.Standby.FetchOutboxFile(ctx, e.to.Endpoint, sentinel.RecordName(g), sentinel.MaxPublicFileBytes(sentinel.RecordName(g)))
 		if err != nil {
 			return nil, false, fmt.Errorf("this custodian's copy of the outbox begins after generation %d, and the standby gave no record of generation %d: %w", generation, g, err)
 		}
@@ -1495,7 +1491,7 @@ func (e *Executor) catchUp(ctx context.Context, generation uint64) (chain []sent
 		}
 	}
 	for g := next; g <= generation; g++ {
-		raw, err := e.cfg.Standby.FetchOutboxFile(ctx, p.Standby.Endpoint, sentinel.RecordName(g), sentinel.MaxPublicFileBytes(sentinel.RecordName(g)))
+		raw, err := e.cfg.Standby.FetchOutboxFile(ctx, e.to.Endpoint, sentinel.RecordName(g), sentinel.MaxPublicFileBytes(sentinel.RecordName(g)))
 		if err != nil {
 			return nil, false, fmt.Errorf("this custodian's copy of the outbox ends before generation %d, and the standby gave no record of generation %d: %w", generation, g, err)
 		}
@@ -1534,7 +1530,7 @@ func (e *Executor) catchUp(ctx context.Context, generation uint64) (chain []sent
 	if haveErr == nil && sharesOf(have) {
 		return chain, inCopy, nil
 	}
-	raw, err := e.cfg.Standby.FetchOutboxFile(ctx, p.Standby.Endpoint, sentinel.SharesName(generation), sentinel.MaxSharesFileBytes(rec.Custody))
+	raw, err := e.cfg.Standby.FetchOutboxFile(ctx, e.to.Endpoint, sentinel.SharesName(generation), sentinel.MaxSharesFileBytes(rec.Custody))
 	if err == nil {
 		_, err = sentinel.CheckSharesBytes(rec, raw)
 	}
@@ -1560,8 +1556,7 @@ func (e *Executor) catchUp(ctx context.Context, generation uint64) (chain []sent
 // one under a policy that pins no chip. An error, and false, when the
 // chip's maker did not answer: that is not found out.
 func (e *Executor) underTheChip(rec attestedRecord) (bool, error) {
-	p := e.cfg.Policy
-	if !p.PinsPrimary() {
+	if !e.from.Pinned {
 		return true, nil
 	}
 	m, err := rec.Attested(e.cfg.Primary)
@@ -1571,7 +1566,7 @@ func (e *Executor) underTheChip(rec attestedRecord) (bool, error) {
 	case err != nil:
 		return false, nil
 	}
-	return p.PrimaryAllows(m), nil
+	return e.from.Allows(m), nil
 }
 
 // recordOf says whether a file is the sentinel's seal record of that
@@ -1639,8 +1634,7 @@ func (e *Executor) adopt(name string, raw []byte, valid func(have []byte) bool) 
 // own watch would (standsDown; finding A6-6) — unless a report of a
 // compromise is the last word beside it.
 func (e *Executor) lastWord(ctx context.Context, t Trigger, named []kms.OutboxWord) (*sentinel.Link, time.Time, error) {
-	p := e.cfg.Policy
-	pub, _ := p.Sentinel()
+	pub := e.from.Key
 	last, at := t.reportedLast(), t.At
 	if t.Compromise != nil {
 		// The custodian's own word is the sentinel's report of a compromise:
@@ -1651,7 +1645,7 @@ func (e *Executor) lastWord(ctx context.Context, t Trigger, named []kms.OutboxWo
 	// counts: on the arming it names and under the chip it pins. An error
 	// when the chip's maker did not answer: that is not found out.
 	counts := func(rec attestedRecord, arming string) (bool, error) {
-		if p.CountsArming(arming) != nil {
+		if e.from.CountsArming(arming) != nil {
 			return false, nil
 		}
 		return e.underTheChip(rec)
@@ -1668,7 +1662,7 @@ func (e *Executor) lastWord(ctx context.Context, t Trigger, named []kms.OutboxWo
 			if w.Name != name {
 				continue
 			}
-			raw, err := e.cfg.Standby.FetchOutboxWord(ctx, p.Standby.Endpoint, w)
+			raw, err := e.cfg.Standby.FetchOutboxWord(ctx, e.to.Endpoint, w)
 			if err != nil {
 				return nil, time.Time{}, fmt.Errorf("the standby holds a word of the sentinel's (%s, sha256 %s), and it could not be read there: %w", w.Name, w.SHA256, err)
 			}

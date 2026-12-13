@@ -472,7 +472,13 @@ type Keeper struct {
 	me         Custodian
 	sid        string
 	pub        crypto.SuitePublicKey
-	log        *slog.Logger
+	// pin is the sentinel whose chain this keeper tends, as the policy pins
+	// it — the primary's, or, for the chain the standby continues, the
+	// standby's own —: sid and pub are its ID and its key. to is where the
+	// policy's move goes: the standby this keeper asks what it holds whole.
+	pin SentinelPin
+	to  Destination
+	log *slog.Logger
 	// digest is the policy's, in hex: computed once, the policy being the
 	// keeper's for its life.
 	digest string
@@ -623,6 +629,7 @@ type Keeper struct {
 // NewKeeper checks the wiring, finds this custodian's place in the policy
 // and reads back from its audit log what it holds.
 func NewKeeper(cfg KeeperConfig) (*Keeper, error) {
+	pin, to := cfg.Policy.primarySentinel(), cfg.Policy.standby()
 	switch {
 	case cfg.Outbox == "" || cfg.Keys == nil || cfg.Sign == nil || cfg.Chip == nil || cfg.ChipKind == "" || cfg.Clock == nil || cfg.Journal == nil:
 		return nil, errors.New("failover: a custodian's outbox, keys, signing key, TEE, clock and audit log required")
@@ -642,14 +649,17 @@ func NewKeeper(cfg KeeperConfig) (*Keeper, error) {
 		return nil, fmt.Errorf("failover: policy serial %d names no custodians", cfg.Policy.Serial)
 	case cfg.Machines != nil && cfg.Shows == nil:
 		return nil, errors.New("failover: a keeper of the re-dealings of its set says in its word the set it can show: Shows required with Machines")
-	case cfg.Continued && !cfg.Policy.ContinuesChain():
+	case cfg.Continued && to.Sentinel == nil:
 		return nil, fmt.Errorf("failover: policy serial %d names no standby sentinel: there is no chain of the standby's for a custodian to tend", cfg.Policy.Serial)
 	case cfg.Continued && cfg.Primary == nil:
-		return nil, fmt.Errorf("failover: the records of the standby's sentinel count only with the report of the standby's %s TEE, and no verifier for it was given", cfg.Policy.Standby.Kind)
+		return nil, fmt.Errorf("failover: the records of the standby's sentinel count only with the report of the standby's %s TEE, and no verifier for it was given", to.Kind)
 	case cfg.Continued && cfg.Restored == nil:
 		return nil, errors.New("failover: the keeper of the chain the standby continues names, in every word to the standby's sentinel, the generation that chain goes on from: Restored required")
-	case !cfg.Continued && cfg.Policy.PinsPrimary() && cfg.Primary == nil:
-		return nil, fmt.Errorf("failover: the policy pins the primary's %s TEE, and no verifier for it was given", cfg.Policy.Primary.Kind)
+	case !cfg.Continued && pin.Pinned && cfg.Primary == nil:
+		return nil, fmt.Errorf("failover: the policy pins the primary's %s TEE, and no verifier for it was given", pin.Kind)
+	}
+	if cfg.Continued {
+		pin = *to.Sentinel
 	}
 	me, err := cfg.Policy.custodianOf(cfg.Keys.Standing().Public, cfg.SigningKeyID)
 	switch spare, reserve := cfg.Policy.reserveOf(cfg.Keys.Standing().Public, cfg.SigningKeyID); {
@@ -684,12 +694,8 @@ func NewKeeper(cfg KeeperConfig) (*Keeper, error) {
 			return b, err
 		}
 	}
-	pub, sid := cfg.Policy.Sentinel()
-	if cfg.Continued {
-		pub, sid, _ = cfg.Policy.StandbySentinel()
-	}
 	k := &Keeper{
-		cfg: cfg, me: me, sid: sid, pub: pub, digest: hex.EncodeToString(cfg.Policy.Digest()), cameIn: ofReserve,
+		cfg: cfg, me: me, sid: pin.ID, pub: pin.Key, pin: pin, to: to, digest: hex.EncodeToString(cfg.Policy.Digest()), cameIn: ofReserve,
 		log:  cfg.Log.With(slog.Uint64("policy_serial", cfg.Policy.Serial), slog.Uint64("custodian", uint64(me.Index))),
 		held: map[string]heldShare{}, redealt: map[string]redealtShare{}, byRecord: map[string]bool{}, inherited: map[string]bool{}, notYet: map[string][]onLog{},
 		chains: map[string]string{}, took: map[string]map[string]uint64{},
@@ -1620,7 +1626,7 @@ func (k *Keeper) due(ctx context.Context, trusted []sentinel.SealRecord, from ui
 	if len(keys) == 0 && len(shares) == 0 {
 		return nil, nil
 	}
-	stopped, why, err := k.cfg.Stop(tee.Provider(p.Standby.Kind), word.measurement)
+	stopped, why, err := k.cfg.Stop(tee.Provider(k.to.Kind), word.measurement)
 	if err != nil {
 		return nil, fmt.Errorf("failover: the operator's stop list: %w", err)
 	}
@@ -1712,13 +1718,13 @@ func (k *Keeper) ask(ctx context.Context, trusted []sentinel.SealRecord, now tim
 	if err != nil {
 		return nil, fmt.Errorf("the question to the standby: %w", err)
 	}
-	answer, err := k.cfg.Standby.FetchHolding(ctx, p.Standby.Endpoint, raw)
+	answer, err := k.cfg.Standby.FetchHolding(ctx, k.to.Endpoint, raw)
 	if err != nil {
 		return nil, fmt.Errorf("the standby did not say what it holds whole: %w", err)
 	}
 	h, m, err := sentinel.ParseHolding(answer, sentinel.HoldingCheck{
 		PolicySerial: p.Serial, PolicySHA256: digest, Sentinel: k.sid, Custodian: k.me.SigningKeyID, Nonce: nonce,
-		Verifier: k.cfg.StandbyVerifier, Measurements: p.Standby.Measurements,
+		Verifier: k.cfg.StandbyVerifier, Measurements: k.to.Measurements,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("the standby's word of what it holds whole is not taken: %w", err)
@@ -2545,7 +2551,7 @@ func (k *Keeper) replaced(trusted []sentinel.SealRecord) ([]entry, error) {
 	if len(dues) > 0 {
 		// No standby's word is rested on, so no standby is named to the stop
 		// list: what is asked is whether it stops everything.
-		stopped, why, err := k.cfg.Stop(tee.Provider(p.Standby.Kind), nil)
+		stopped, why, err := k.cfg.Stop(tee.Provider(k.to.Kind), nil)
 		if err != nil {
 			return nil, fmt.Errorf("failover: the operator's stop list: %w", err)
 		}
@@ -2831,7 +2837,7 @@ func (k *Keeper) say(trusted []sentinel.SealRecord, from uint64) error {
 // source is where this keeper reads its sentinel's chain from, and by what
 // rules (sentinelChain.read).
 func (k *Keeper) source() chainSource {
-	return chainSource{outbox: k.cfg.Outbox, pub: k.pub, policy: k.cfg.Policy, primary: k.cfg.Primary, continued: k.cfg.Continued, ended: k.ended}
+	return chainSource{outbox: k.cfg.Outbox, pin: k.pin, verifier: k.cfg.Primary, ended: k.ended}
 }
 
 // tookBy keeps the record this custodian took a share by, as its log

@@ -94,10 +94,8 @@ func TestPolicyNamesTheSentinelsArming(t *testing.T) {
 	if two.Schema != SchemaV4 {
 		t.Fatalf("a policy that names the standby's sentinel and an arming is %q", two.Schema)
 	}
-	view, err := two.standbyView()
-	must(t, err)
-	if view.PinsArming() || view.CountsArming(armingB) != nil {
-		t.Fatal("the standby's sentinel is held to the primary sentinel's arming")
+	if own := two.standby().Sentinel; own == nil || own.Arming != "" || own.CountsArming(armingB) != nil {
+		t.Fatalf("the standby's sentinel is held to the primary sentinel's arming: %+v", own)
 	}
 }
 
