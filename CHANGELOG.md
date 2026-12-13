@@ -173,6 +173,22 @@ given release can still open.
   policy the chain is tended on from there, closed, as a chain before the
   policy in force is. A chain of a sentinel under a policy that names one
   standby is kept where it was.
+- **A verifier pinned to one machine** (`internal/shared/tee`,
+  `pinned.go`). `VerifierSpec.PinnedTo` holds a verifier to a list of
+  measurements and to one machine (`MachinePin`): the chip whose
+  identifier the report carries, on Compute Engine with and without the
+  vTPM and on Azure; on EC2, where the report names no chip, the
+  providers whose key may sign it; and a floor under that machine's
+  firmware. The floor stands beside the floors of the security bulletins
+  (`SEVSNPPolicy.AlsoAbove`) and never in their place: a report is held
+  to both. The pin narrows what the anchors accept and widens nothing — a
+  chip or a provider the anchors do not accept is refused when the
+  verifier is built. Proven on the bytes each family's own tests stand
+  on — the boot captured on Compute Engine, the first capture on EC2, the
+  chip-and-vTPM fixture for Azure: the machine of the report verifies
+  under its own pin, and not under the pin of another chip or of another
+  provider; and the machine captured on Compute Engine not under a floor
+  above its own firmware.
 
 ### Changed
 
