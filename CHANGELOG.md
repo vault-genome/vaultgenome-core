@@ -262,6 +262,22 @@ given release can still open.
   hands, an earlier statement given to a later question, and another
   server's statement are not taken. No command asks or answers yet: the
   daemons still refuse a fleet policy by name.
+- **A fleet server's line on a custodian's board** (ADR 0044, decision 4;
+  `internal/vault/failover`, `board.go`). `Policy.BoardLine` counts, for
+  one server, the filters and the score from the last statement of the
+  server the custodian verified and from what the custodian knows by
+  itself (`BoardOwn`): its clock, its own records of the generations, its
+  copy of the stop list, its log. A server that fails a filter has the
+  score 0, and the line names the filter and the fact: the primary of
+  the turn and a server whose sentinel reported a compromise first, then
+  the statement and its age, the copy, the machine, the place and the
+  stop list. The copy is held to the custodian's own record of the
+  generation the server names, and the time of sealing is that record's.
+  A server that passes is scored 1 to 100 by the rule's weights: how far
+  its copy is behind, how long its answer took against `fresh_seconds`,
+  what its machine has above what is asked, and whether its processor is
+  the one the newest generation was sealed on. The line keeps what it
+  stood on, for the record of a decision made by it.
 
 ### Changed
 

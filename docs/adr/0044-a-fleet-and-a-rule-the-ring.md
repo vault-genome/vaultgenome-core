@@ -223,17 +223,34 @@ the filter:
    `fresh_seconds`;
 2. the newest generation it holds whole was sealed no more than
    `lag_seconds` before the newest in the custodian's own copy of the
-   outbox;
-3. it has what `rule.resources` asks;
+   outbox — by the custodian's own record of that generation, whose key
+   and bundle the server must name: the time of sealing is the record's,
+   not the server's;
+3. it has what `rule.resources` asks: of memory, what a program started
+   now could have, and of room, what is free where bundles are kept;
 4. its `place` is not the primary's;
 5. the stop list does not revoke it;
 6. it is not the primary of the turn, and its sentinel has not reported a
    compromise under this serial.
 
+Who a server is comes before what it says: the primary of the turn, and
+a server whose sentinel reported, are named so whatever their statements
+say. A custodian that cannot read the stop list passes no server, and
+neither does one whose list stops everything.
+
 **The score** of a server that passes is 1 to 100, in whole numbers:
 freshness of its copy, the time its answer took, what it has above what
 is asked, and whether its processor is the one the newest generation was
 sealed on, each to the weight the rule gives it. The weights add to 100.
+The copy has its whole weight at the newest generation and nothing at
+`lag_seconds` behind; the answer its whole weight at once and nothing at
+`fresh_seconds`, nor where the custodian's clock went back while it came
+and could not time it; what the machine has, nothing at just what is asked and
+the whole weight at twice that and more, averaged over what the rule
+asks, and the whole weight where it asks nothing. The processor the
+newest generation was sealed on is the one the statement of the turn's
+primary names; a processor that names no model matches none. The parts
+are counted in thousandths of a point and their sum is rounded.
 
 **The order.** A custodian signs its board and gives it to the other
 custodians when asked. It ranks the fleet by the median of the scores in
