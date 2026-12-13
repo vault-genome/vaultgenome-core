@@ -200,6 +200,15 @@ the number. It says:
 - what it is: the primary, standing by, or halted; and, when it has gone
   on, the custodians' words it went on with.
 
+It is asked by those the policy names and by no one else: a custodian,
+under its signing key, or another server of the fleet, under its
+sentinel's key; and a server does not ask itself. The report is that of
+the server's own TEE, held by whoever asked to the server as the policy
+pins it (decision 1); the signature is its sentinel key's, over the
+statement and the report. Neither makes a statement without the other.
+What a server does not know it leaves out, and the statement shows that
+it did.
+
 ### 4. The board
 
 Each custodian keeps a board: for every fleet server the last statement it

@@ -225,6 +225,21 @@ given release can still open.
   (`Resources.Validate`), and on a system that is not read `Read` returns
   `ErrNotRead`, so that a statement says nothing of the machine in the
   place of a number nobody read.
+- **A fleet server's statement of itself: the documents** (ADR 0044,
+  decision 3; `internal/genome/sentinel`, `statement.go`).
+  `StatementQuery` is a question to one server of a fleet, signed under
+  the key the policy names for who asks — a custodian's signing key, or
+  the sentinel key of another server of the fleet — with a number of the
+  asker's own. `Statement` is the answer: the policy and the server, the
+  asker and the number, the latest turn a genome key was assembled on the
+  server in, the serial of the stop list its sentinel holds, the newest
+  generation it holds whole with the time it was sealed, and what its
+  machine has; under the report of the server's TEE, and over the report
+  the signature of the server's sentinel key. What a server does not know
+  is absent from its statement. `ParseStatement` takes a statement only
+  of the server that was asked, to this asker and this number, under that
+  server's sentinel key and its chip: the key without the chip, or the
+  chip without the key, makes none. No program asks or answers yet.
 
 ### Changed
 
