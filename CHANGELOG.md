@@ -210,6 +210,21 @@ given release can still open.
   it, and with the server's own chip there the move is carried out. A
   fleet server of a family this build pins no verifier for (`azure-cgpu`)
   is refused when the policy is read.
+- **What a machine has, read from its system** (ADR 0044, decision 3;
+  `internal/shared/machine`). A fleet server says in its statement what
+  its machine has, and a custodian chooses a server by it. `machine.Read`
+  reads it on Linux from the system's own account: the processors online
+  and the model they name (`/proc/cpuinfo`), the memory in all and what a
+  program started now could have without swapping (`MemTotal`,
+  `MemAvailable`), the room on the file system a directory stands on
+  (`statfs`), and the accelerators — the PCI functions whose class is a
+  3D controller or a processing accelerator, each with its address,
+  class, vendor and device. A VGA compatible controller is a display, and
+  is not counted. Nothing is guessed: a list is read whole or the read
+  fails, what is read is held to bounds a receiver applies again
+  (`Resources.Validate`), and on a system that is not read `Read` returns
+  `ErrNotRead`, so that a statement says nothing of the machine in the
+  place of a number nobody read.
 
 ### Changed
 
