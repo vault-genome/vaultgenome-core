@@ -17,6 +17,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 )
 
@@ -77,6 +78,12 @@ func TestRingKeeper_IsOfATurnByItsCustodiansLog(t *testing.T) {
 	refused("told what its chain goes on from", with(0, 1, func(cfg *KeeperConfig) {
 		cfg.Restored = &sentinel.RestoredGeneration{Generation: 4, BundleSHA256: strings.Repeat("4", 64)}
 	}), byTheLog)
+	const pinned = "it is given what verifies a report of its kind (Anchors), and no verifier ready made (Primary)"
+	refused("a verifier ready made", with(0, 1, func(cfg *KeeperConfig) { cfg.Primary = r.servers[0].verifier() }), pinned)
+	refused("nothing to verify the sentinel's reports with", with(0, 1, func(cfg *KeeperConfig) { cfg.Anchors = nil }), pinned)
+	refused("no anchors for the server's kind of chip", with(0, 1, func(cfg *KeeperConfig) {
+		cfg.Anchors = func(tee.Provider) *tee.VerifierSpec { return nil }
+	}), "nothing was given to verify a simulated report with")
 	const noCount = "no key is destroyed on the policy's count"
 	refused("a standby to ask", with(0, 1, func(cfg *KeeperConfig) { cfg.Standby = r.holder }), noCount)
 	refused("a verifier for a standby", with(0, 1, func(cfg *KeeperConfig) { cfg.StandbyVerifier = r.servers[1].verifier() }), noCount)
@@ -180,6 +187,7 @@ func TestRingKeeper_IsOfATurnByItsCustodiansLog(t *testing.T) {
 	for what, edit := range map[string]func(*KeeperConfig){
 		"a turn":   func(cfg *KeeperConfig) { cfg.Turn = turnOf(0) },
 		"a server": func(cfg *KeeperConfig) { cfg.Server = 1 },
+		"anchors":  func(cfg *KeeperConfig) { cfg.Anchors = simulatedAnchor },
 	} {
 		cfg := q.keeperConfig(1, shared_time.NewSystemClock())
 		edit(&cfg)
@@ -516,7 +524,7 @@ func TestRingKeeper_RecordsAFaultInTheChainOfItsTurn(t *testing.T) {
 	gen1 := r.sealed(1, 0, 1)
 	wrong := t.TempDir()
 	copyOutbox(t, r.outboxOf(1, 0), wrong)
-	dealtSpoiled(t, s1.key, s1.chip, wrong, gen1, 1)
+	dealtSpoiled(t, s1.key, s1.watch, wrong, gen1, 1)
 	cfg := r.turnKeeperConfig(1, 0, 1)
 	cfg.Outbox = wrong
 	check := func(k *Keeper) {

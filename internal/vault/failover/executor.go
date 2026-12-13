@@ -119,13 +119,22 @@ type Config struct {
 	Place uint32
 	// Fleet, under a policy that names a fleet (ADR 0044, decision 2), gives
 	// what this custodian holds of a fleet server in a turn of the ring: its
-	// copy of the outbox the server's sentinel has in that turn, and what
-	// verifies the reports of the server's TEE on the records there. The
-	// move of a turn has two such ends: the primary's in the turn, and, in
-	// the turn after, the server's the move goes to. Outbox, Primary,
-	// StandbyOutbox and StandbySentinel are the ends of the one move of a
-	// policy that names one standby, and are not given beside Fleet.
-	Fleet func(server uint32, turn uint64) (outbox string, verifier tee.Verifier)
+	// copy of the outbox the server's sentinel has in that turn. The move of
+	// a turn has two such ends: the primary's in the turn, and, in the turn
+	// after, the server's the move goes to. Outbox, Primary, StandbyOutbox
+	// and StandbySentinel are the ends of the one move of a policy that
+	// names one standby, and are not given beside Fleet.
+	Fleet func(server uint32, turn uint64) (outbox string)
+	// Anchors, under a policy that names a fleet, gives for a TEE kind what
+	// verifies a report of that kind whatever it measures: this custodian's
+	// own verifier configuration. The executor builds from it the verifier
+	// of every fleet server by the server's entry in the policy — its
+	// measurements, and the chip or the provider it is pinned to
+	// (Policy.FleetVerifiers) —, and holds to it the records of the
+	// server's sentinel, the report under which a share is released to the
+	// server, and the receipt of its restore. No verifier is given ready
+	// made: a server is verified as the policy pins it, and no other way.
+	Anchors func(kind tee.Provider) *tee.VerifierSpec
 	// Choose, under a policy that names a fleet, is the server a move goes
 	// to, chosen when a trigger is decided on (ADR 0044, decision 5): a
 	// server of the fleet other than the primary of the turn.
@@ -174,6 +183,15 @@ type Executor struct {
 	// executor was wired: it carries out the move of that turn, from the
 	// primary (from) to the server a decision names (to, set by goesTo).
 	ring *Ring
+	// machines and sentinels are, under a fleet, what verifies the reports
+	// of each fleet server — of its own TEE, and of its sentinel —, built
+	// from the server's entry in the policy (Policy.FleetVerifiers); and
+	// toMachine the verifier of the server the move goes to: the report a
+	// share is released under, and the receipt of the restore, are held to
+	// that one machine. Nil under a policy that names one standby: the
+	// standby is verified by the coordinator's registry and the gate.
+	machines, sentinels map[uint32]tee.Verifier
+	toMachine           tee.Verifier
 	// notFollowed is why this custodian last could not find out whether
 	// there is a chain for it to follow: said in the log once (follow.go).
 	notFollowed string
@@ -214,10 +232,10 @@ func wire(cfg Config) (*Executor, error) {
 	switch {
 	case fleet && (cfg.Outbox != "" || cfg.Primary != nil || cfg.StandbyOutbox != "" || cfg.StandbySentinel != nil):
 		return nil, errors.New("failover: under a policy that names a fleet the two ends of a move are fleet servers, and what this custodian holds of each comes by Fleet: Outbox, Primary, StandbyOutbox and StandbySentinel are not given")
-	case fleet && (cfg.Fleet == nil || cfg.Choose == nil):
-		return nil, errors.New("failover: under a policy that names a fleet what this custodian holds of each fleet server (Fleet) and the choice of the server a move goes to (Choose) are required")
-	case !fleet && (cfg.Fleet != nil || cfg.Choose != nil):
-		return nil, fmt.Errorf("failover: policy serial %d names no fleet: its move goes to the standby it names, and neither Fleet nor Choose is given", cfg.Policy.Serial)
+	case fleet && (cfg.Fleet == nil || cfg.Anchors == nil || cfg.Choose == nil):
+		return nil, errors.New("failover: under a policy that names a fleet what this custodian holds of each fleet server (Fleet), what it verifies a server's report with (Anchors) and the choice of the server a move goes to (Choose) are required")
+	case !fleet && (cfg.Fleet != nil || cfg.Anchors != nil || cfg.Choose != nil):
+		return nil, fmt.Errorf("failover: policy serial %d names no fleet: its move goes to the standby it names, and neither Fleet, Anchors nor Choose is given", cfg.Policy.Serial)
 	case (!fleet && cfg.Outbox == "") || cfg.Coordinator == nil || cfg.Audit == nil || cfg.Events == nil || cfg.IDs == nil || cfg.Clock == nil:
 		return nil, errors.New("failover: outbox, coordinator, audit log, ID generator and clock required")
 	case cfg.Poll <= 0 || (cfg.Policy.Custody == nil && cfg.ConfirmWait <= 0):
@@ -273,6 +291,7 @@ func wire(cfg Config) (*Executor, error) {
 	}
 	from, to := cfg.Policy.primarySentinel(), cfg.Policy.standby()
 	var ring *Ring
+	machines, sentinels := map[uint32]tee.Verifier{}, map[uint32]tee.Verifier{}
 	if fleet {
 		// The turn the ring is in, and its primary, as this custodian's own
 		// log has them: the executor is of that turn, and of no other.
@@ -292,11 +311,15 @@ func wire(cfg Config) (*Executor, error) {
 			if s.Index == ring.Primary {
 				turn = ring.Turn
 			}
-			if outbox, verifier := cfg.Fleet(s.Index, turn); outbox == "" || verifier == nil {
-				return nil, fmt.Errorf("failover: this custodian was given no copy of the outbox fleet server %d has in turn %d, or no verifier for its TEE", s.Index, turn)
+			if cfg.Fleet(s.Index, turn) == "" {
+				return nil, fmt.Errorf("failover: this custodian was given no copy of the outbox fleet server %d has in turn %d", s.Index, turn)
+			}
+			// The server as the policy pins it: its own TEE, and its sentinel.
+			if machines[s.Index], sentinels[s.Index], err = cfg.Policy.FleetVerifiers(s.Index, cfg.Anchors); err != nil {
+				return nil, err
 			}
 		}
-		cfg.Outbox, cfg.Primary = cfg.Fleet(ring.Primary, ring.Turn)
+		cfg.Outbox, cfg.Primary = cfg.Fleet(ring.Primary, ring.Turn), sentinels[ring.Primary]
 		to = Destination{}
 	}
 	if from.Pinned && cfg.Primary == nil {
@@ -314,6 +337,7 @@ func wire(cfg Config) (*Executor, error) {
 		ring: ring,
 	}
 	if fleet {
+		e.machines, e.sentinels = machines, sentinels
 		e.log = e.log.With(slog.Uint64("turn", ring.Turn), slog.Uint64("primary", uint64(ring.Primary)))
 		// A decision that is open on the log has its move go to the server
 		// it names.
@@ -355,8 +379,8 @@ func (e *Executor) goesTo(server uint32) error {
 	if err != nil {
 		return err
 	}
-	e.to = to
-	e.cfg.StandbyOutbox, e.cfg.StandbySentinel = e.cfg.Fleet(server, e.ring.Turn+1)
+	e.to, e.toMachine = to, e.machines[server]
+	e.cfg.StandbyOutbox, e.cfg.StandbySentinel = e.cfg.Fleet(server, e.ring.Turn+1), e.sentinels[server]
 	return nil
 }
 
@@ -382,7 +406,7 @@ func (e *Executor) Run(ctx context.Context) (Report, error) {
 	if e.ring != nil {
 		// The watch of a turn, on its primary (NewRingWatcher).
 		var err error
-		if w, err = NewRingWatcher(e.cfg.Policy, *e.ring, e.cfg.Outbox, e.cfg.Clock.Now, e.cfg.Primary); err != nil {
+		if w, err = NewRingWatcher(e.cfg.Policy, *e.ring, e.cfg.Outbox, e.cfg.Clock.Now, e.cfg.Anchors); err != nil {
 			return Report{}, err
 		}
 	}

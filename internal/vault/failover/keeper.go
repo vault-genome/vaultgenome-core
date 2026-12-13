@@ -225,9 +225,12 @@ type KeeperConfig struct {
 	// server's sentinel's in that turn, and nothing the sentinel said or
 	// sealed in another turn is part of it — a server may be the primary of
 	// more than one turn under one sentinel key —: Outbox is this custodian's
-	// copy of the outbox the sentinel has in the turn, Primary verifies the
-	// reports of the server's TEE, every word names the turn, and so does
-	// every record the keeper makes of a share.
+	// copy of the outbox the sentinel has in the turn, every word names the
+	// turn, and so does every record the keeper makes of a share. The
+	// sentinel's reports are held to the server as the policy pins it — its
+	// sentinel's measurements, and the chip or the provider the server is
+	// pinned to (Policy.FleetVerifiers) —, with Anchors, this custodian's own
+	// verifier configuration: Primary is not given.
 	//
 	// A keeper is of a turn by this custodian's own log, and by nothing it
 	// is told (Keeper.heldToTheRing): it tends the chain of the turn the ring
@@ -248,8 +251,9 @@ type KeeperConfig struct {
 	// (Place, Machines, Shown, Shows, Redealt, Inherited, Inherits). Its own
 	// copy of the chain (CopyTo) is kept by the turn: the chain of each turn
 	// in a place of its own. Nil and 0 under a policy that names one standby.
-	Turn   *uint64
-	Server uint32
+	Turn    *uint64
+	Server  uint32
+	Anchors func(kind tee.Provider) *tee.VerifierSpec
 	// Closed makes this the keeper of the primary's chain once this policy's
 	// failover is carried out and its restore confirmed, or followed: the
 	// chain is closed there — what the primary's sentinel deals after the
@@ -693,11 +697,16 @@ func NewKeeper(cfg KeeperConfig) (*Keeper, error) {
 		return nil, errors.New("failover: under a policy that names a fleet no key is destroyed on the policy's count: a keeper is given no standby to ask, and no chain before its own to count")
 	case fleet && (cfg.Place != 0 || cfg.Machines != nil || cfg.Shown != nil || cfg.Shows != nil || cfg.Redealt != nil || len(cfg.Inherited) > 0 || cfg.Inherits != nil):
 		return nil, errors.New("failover: under a policy that names a fleet a keeper tends what the turn's sentinel deals to the policy's own set: it is given nothing of a re-dealing of that set")
-	case !fleet && (cfg.Turn != nil || cfg.Server != 0):
+	case fleet && (cfg.Primary != nil || cfg.Anchors == nil):
+		return nil, errors.New("failover: under a policy that names a fleet a keeper holds the sentinel's reports to the server as the policy pins it: it is given what verifies a report of its kind (Anchors), and no verifier ready made (Primary)")
+	case !fleet && (cfg.Turn != nil || cfg.Server != 0 || cfg.Anchors != nil):
 		return nil, fmt.Errorf("failover: policy serial %d names no fleet: its keeper is of no turn", cfg.Policy.Serial)
 	case fleet:
 		var err error
 		if pin, err = cfg.Policy.sentinelOf(cfg.Server); err != nil {
+			return nil, err
+		}
+		if _, cfg.Primary, err = cfg.Policy.FleetVerifiers(cfg.Server, cfg.Anchors); err != nil {
 			return nil, err
 		}
 		turn = &sentinel.RingTurn{PolicySerial: cfg.Policy.Serial, PolicySHA256: hex.EncodeToString(cfg.Policy.Digest()), Turn: *cfg.Turn}

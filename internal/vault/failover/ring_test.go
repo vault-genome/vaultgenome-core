@@ -20,17 +20,48 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
 
-// ringServer is a server of the tests' fleet: its sentinel's key and its
-// chip.
+// ringServer is a server of the tests' fleet: its sentinel's key, and its
+// chip under the two images the server runs — its own, which takes a
+// genome key and restores (chip), and its sentinel's (watch). One chip, one
+// attestation key; two measurements, and the policy names each for what
+// attests it.
 type ringServer struct {
-	key  *crypto.SigningKey
-	chip *tee.Simulated
+	key   *crypto.SigningKey
+	chip  *tee.Simulated
+	watch *tee.Simulated
+}
+
+// newRingServer is a server that runs image, on the chip of seed.
+func newRingServer(t *testing.T, image string, seed byte) ringServer {
+	t.Helper()
+	key, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+	must(t, err)
+	chip, err := tee.NewSimulated([]byte(image), bytes.Repeat([]byte{seed}, 32))
+	must(t, err)
+	watch, err := tee.NewSimulated([]byte(image+", its sentinel"), bytes.Repeat([]byte{seed}, 32))
+	must(t, err)
+	if !bytes.Equal(chip.PublicKey(), watch.PublicKey()) || chip.Measurement().Equal(watch.Measurement()) {
+		t.Fatal("a server's two images are not one chip under two measurements")
+	}
+	return ringServer{key: key, chip: chip, watch: watch}
+}
+
+// entry writes the server into its entry of a fleet.
+func (s ringServer) entry(e *FleetServer) {
+	e.Measurements = []string{hex.EncodeToString(s.chip.Measurement())}
+	e.Sentinel = FleetSentinel{PublicKey: s.key.Public().Bytes, Measurements: []string{hex.EncodeToString(s.watch.Measurement())}, AttestorPublicKey: s.chip.PublicKey()}
 }
 
 func (s ringServer) id() string { return sentinel.KeyID(s.key.Public()) }
 
+// verifier verifies the reports of the server's own TEE, and
+// sentinelVerifier those of its sentinel.
 func (s ringServer) verifier() tee.Verifier {
 	return tee.NewSimulatedVerifier(s.chip.PublicKey(), s.chip.Measurement())
+}
+
+func (s ringServer) sentinelVerifier() tee.Verifier {
+	return tee.NewSimulatedVerifier(s.watch.PublicKey(), s.watch.Measurement())
 }
 
 // ringPolicy is v5Policy signed, its three servers ones the test holds the
@@ -40,15 +71,8 @@ func ringPolicy(t *testing.T) (Policy, []ringServer) {
 	p := v5Policy(t)
 	servers := make([]ringServer, len(p.Fleet.Servers))
 	for i := range p.Fleet.Servers {
-		key, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
-		must(t, err)
-		chip, err := tee.NewSimulated([]byte("fleet-server-v1"), bytes.Repeat([]byte{byte(0x10 + i)}, 32))
-		must(t, err)
-		measurements := []string{hex.EncodeToString(chip.Measurement())}
-		s := &p.Fleet.Servers[i]
-		s.Measurements = measurements
-		s.Sentinel = FleetSentinel{PublicKey: key.Public().Bytes, Measurements: measurements, AttestorPublicKey: chip.PublicKey()}
-		servers[i] = ringServer{key: key, chip: chip}
+		servers[i] = newRingServer(t, "fleet-server-v1", byte(0x10+i))
+		servers[i].entry(&p.Fleet.Servers[i])
 	}
 	_, op := operatorKey(t)
 	signed, err := Sign(p, op)
@@ -70,7 +94,7 @@ func TestPolicy_TheEndsOfAMoveAreFleetServers(t *testing.T) {
 		pin, err := p.sentinelOf(index)
 		must(t, err)
 		if pin.ID != srv.id() || !bytes.Equal(pin.Key.Bytes, srv.key.Public().Bytes) || !pin.Pinned || pin.Kind != string(tee.ProviderSimulated) ||
-			!pin.Allows(srv.chip.Measurement()) || pin.Allows(bytes.Repeat([]byte{9}, 32)) || !bytes.Equal(pin.AttestorPublicKey, srv.chip.PublicKey()) {
+			!pin.Allows(srv.watch.Measurement()) || pin.Allows(srv.chip.Measurement()) || pin.Allows(bytes.Repeat([]byte{9}, 32)) || !bytes.Equal(pin.AttestorPublicKey, srv.chip.PublicKey()) {
 			t.Fatalf("the sentinel of fleet server %d is read as %+v", index, pin)
 		}
 		if want := map[uint32]string{2: arming}[index]; pin.Arming != want {
@@ -79,7 +103,7 @@ func TestPolicy_TheEndsOfAMoveAreFleetServers(t *testing.T) {
 		to, err := p.destinationOf(index)
 		must(t, err)
 		if to.Server != index || to.Kind != p.Fleet.Servers[i].Kind || to.Endpoint != p.Fleet.Servers[i].Endpoint || to.Sentinel == nil || to.Sentinel.ID != srv.id() ||
-			!to.Allows(tee.ProviderSimulated, srv.chip.Measurement()) || to.Allows(tee.ProviderSimulated, bytes.Repeat([]byte{9}, 32)) {
+			!to.Allows(tee.ProviderSimulated, srv.chip.Measurement()) || to.Allows(tee.ProviderSimulated, srv.watch.Measurement()) || to.Allows(tee.ProviderSimulated, bytes.Repeat([]byte{9}, 32)) {
 			t.Fatalf("fleet server %d as a destination is %+v", index, to)
 		}
 	}
@@ -338,7 +362,7 @@ func (s ringServer) beat(t *testing.T, outbox string, seq uint64, at time.Time, 
 	if under.named {
 		h.Custody = &sentinel.HeartbeatCustody{PolicySerial: under.serial, PolicySHA256: under.digest, Turn: under.turn, Holders: holders()}
 	}
-	h, err := sentinel.AttestHeartbeat(h, s.chip, tee.ProviderSimulated)
+	h, err := sentinel.AttestHeartbeat(h, s.watch, tee.ProviderSimulated)
 	must(t, err)
 	h, err = sentinel.SignHeartbeat(h, s.key)
 	must(t, err)
@@ -356,7 +380,7 @@ func (s ringServer) compromise(t *testing.T, outbox string, at time.Time, under 
 	if under.named && under.turn != nil {
 		c.Ring = &sentinel.RingTurn{PolicySerial: under.serial, PolicySHA256: under.digest, Turn: *under.turn}
 	}
-	c, err := sentinel.AttestCompromise(c, s.chip, tee.ProviderSimulated)
+	c, err := sentinel.AttestCompromise(c, s.watch, tee.ProviderSimulated)
 	must(t, err)
 	c, err = sentinel.SignCompromise(c, s.key)
 	must(t, err)
@@ -382,7 +406,7 @@ func TestRingWatcher_CountsTheWordsOfItsTurn(t *testing.T) {
 	now := t0.Add(time.Hour)
 	clock := func() time.Time { return now }
 	outbox := t.TempDir()
-	w, err := NewRingWatcher(p, Ring{Turn: 1, Primary: 2}, outbox, clock, second.verifier())
+	w, err := NewRingWatcher(p, Ring{Turn: 1, Primary: 2}, outbox, clock, simulatedAnchor)
 	must(t, err)
 	if tr := w.Observe(); tr != nil || w.State != "waiting for the primary's first heartbeat" {
 		t.Fatalf("before any heartbeat: %+v, %q", tr, w.State)
@@ -434,6 +458,31 @@ func TestRingWatcher_CountsTheWordsOfItsTurn(t *testing.T) {
 	}
 	must(t, os.Remove(filepath.Join(outbox, sentinel.CompromiseFile)))
 
+	// Words of this turn under the sentinel's own key, and the report of a
+	// machine that is not the sentinel's: the chip of another server of the
+	// fleet, which runs the same image, and this server's own chip under
+	// the image of its own TEE. An image is not a machine, and a server's
+	// own TEE is not its sentinel: neither is counted, and neither fires.
+	for name, on := range map[string]*tee.Simulated{
+		"the chip of another server of the same image": servers[0].watch,
+		"its own chip under the image of its own TEE":  second.chip,
+	} {
+		if name != "its own chip under the image of its own TEE" && !on.Measurement().Equal(second.watch.Measurement()) {
+			t.Fatal("the servers of this fleet run one image")
+		}
+		stranger := ringServer{key: second.key, chip: on, watch: on}
+		now = now.Add(time.Second)
+		stranger.heartbeat(t, outbox, 901, now, sentinel.StatusStopped, under(1))
+		if tr := w.Observe(); tr != nil || w.hb.Seq != 5 || w.State != "watching" {
+			t.Fatalf("a heartbeat under %s moved the watch: %+v, seq %d, %q", name, tr, w.hb.Seq, w.State)
+		}
+		stranger.compromise(t, outbox, now, under(1))
+		if tr := w.Observe(); tr != nil {
+			t.Fatalf("a compromise report under %s fired: %+v", name, tr)
+		}
+		must(t, os.Remove(filepath.Join(outbox, sentinel.CompromiseFile)))
+	}
+
 	// The sentinel of this turn speaks on, with a number below those of the
 	// turn before: it counts.
 	now = now.Add(time.Second)
@@ -458,7 +507,7 @@ func TestRingWatcher_CountsTheWordsOfItsTurn(t *testing.T) {
 
 	// Its report of a compromise in this turn fires at once.
 	fresh := t.TempDir()
-	w, err = NewRingWatcher(p, Ring{Turn: 1, Primary: 2}, fresh, clock, second.verifier())
+	w, err = NewRingWatcher(p, Ring{Turn: 1, Primary: 2}, fresh, clock, simulatedAnchor)
 	must(t, err)
 	second.compromise(t, fresh, now, under(1))
 	if tr := w.Observe(); tr == nil || tr.Kind != TriggerCompromise || tr.Compromise.Turn() == nil || tr.Compromise.Turn().Turn != 1 {
@@ -490,7 +539,7 @@ func TestRingWatcher_KeepsTheLastWordOfItsTurn(t *testing.T) {
 	kept := t.TempDir()
 
 	old := t.TempDir()
-	w, err := NewRingWatcher(p, Ring{Turn: 0, Primary: 1}, old, clock, first.verifier())
+	w, err := NewRingWatcher(p, Ring{Turn: 0, Primary: 1}, old, clock, simulatedAnchor)
 	must(t, err)
 	must(t, w.Keep(kept, nil))
 	first.heartbeat(t, old, 50, now, sentinel.StatusStopped, under(0))
@@ -500,7 +549,7 @@ func TestRingWatcher_KeepsTheLastWordOfItsTurn(t *testing.T) {
 
 	// Started again in the same turn, the custodian goes on from the word
 	// it kept.
-	again, err := NewRingWatcher(p, Ring{Turn: 0, Primary: 1}, t.TempDir(), clock, first.verifier())
+	again, err := NewRingWatcher(p, Ring{Turn: 0, Primary: 1}, t.TempDir(), clock, simulatedAnchor)
 	must(t, err)
 	must(t, again.Keep(kept, nil))
 	if again.hb == nil || again.hb.Seq != 50 || !again.recalled {
@@ -509,7 +558,7 @@ func TestRingWatcher_KeepsTheLastWordOfItsTurn(t *testing.T) {
 
 	// Two moves later the ring is back on the first server, in turn 2.
 	outbox := t.TempDir()
-	back, err := NewRingWatcher(p, Ring{Turn: 2, Primary: 1}, outbox, clock, first.verifier())
+	back, err := NewRingWatcher(p, Ring{Turn: 2, Primary: 1}, outbox, clock, simulatedAnchor)
 	must(t, err)
 	must(t, back.Keep(kept, nil))
 	if back.hb != nil || !strings.Contains(strings.Join(back.Ignored, "\n"), "it is of turn 0 under policy serial 7") {
@@ -524,7 +573,7 @@ func TestRingWatcher_KeepsTheLastWordOfItsTurn(t *testing.T) {
 		t.Fatalf("the first heartbeat of turn 2: %+v, %+v, %q", tr, back.hb, back.State)
 	}
 	// And that is the word kept now.
-	next, err := NewRingWatcher(p, Ring{Turn: 2, Primary: 1}, t.TempDir(), clock, first.verifier())
+	next, err := NewRingWatcher(p, Ring{Turn: 2, Primary: 1}, t.TempDir(), clock, simulatedAnchor)
 	must(t, err)
 	must(t, next.Keep(kept, nil))
 	if next.hb == nil || next.hb.Seq != 1 {
@@ -555,7 +604,7 @@ func TestRingWatcher_CountsTheSentinelsLastTurnUnderThePolicyBefore(t *testing.T
 
 	// The policy before named a fleet, and the ring was in its turn 3.
 	outbox := t.TempDir()
-	w, err := NewRingWatcher(p, Ring{Turn: 0, Primary: 1}, outbox, clock, first.verifier())
+	w, err := NewRingWatcher(p, Ring{Turn: 0, Primary: 1}, outbox, clock, simulatedAnchor)
 	must(t, err)
 	first.heartbeat(t, outbox, 40, now, sentinel.StatusWatching, was(turnOf(3)))
 	if tr := w.Observe(); tr != nil || w.hb != nil {
@@ -583,7 +632,7 @@ func TestRingWatcher_CountsTheSentinelsLastTurnUnderThePolicyBefore(t *testing.T
 	// The policy before named one standby: its sentinel names no turn, and
 	// its report of a compromise no policy.
 	plain := t.TempDir()
-	w, err = NewRingWatcher(p, Ring{Turn: 0, Primary: 1}, plain, clock, first.verifier())
+	w, err = NewRingWatcher(p, Ring{Turn: 0, Primary: 1}, plain, clock, simulatedAnchor)
 	must(t, err)
 	must(t, w.CountsBefore(7, before, nil))
 	first.heartbeat(t, plain, 7, now, sentinel.StatusWatching, was(nil))
@@ -613,12 +662,12 @@ func TestRingWatcher_CountsTheSentinelsLastTurnUnderThePolicyBefore(t *testing.T
 	}
 
 	// What CountsBefore is given is the policy before, and turn 0's alone.
-	one, err := NewRingWatcher(p, Ring{Turn: 1, Primary: 2}, t.TempDir(), clock, servers[1].verifier())
+	one, err := NewRingWatcher(p, Ring{Turn: 1, Primary: 2}, t.TempDir(), clock, simulatedAnchor)
 	must(t, err)
 	if err := one.CountsBefore(7, before, nil); err == nil || !strings.Contains(err.Error(), "this watch is of turn 1") {
 		t.Fatalf("the policy before, in turn 1: %v", err)
 	}
-	zero, err := NewRingWatcher(p, Ring{Turn: 0, Primary: 1}, t.TempDir(), clock, first.verifier())
+	zero, err := NewRingWatcher(p, Ring{Turn: 0, Primary: 1}, t.TempDir(), clock, simulatedAnchor)
 	must(t, err)
 	for name, tc := range map[string]struct {
 		serial uint64

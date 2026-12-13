@@ -355,7 +355,7 @@ func (e *Executor) custodianFailover(ctx context.Context, t Trigger) (Report, er
 			err = e.goesTo(server)
 		}
 		if err != nil {
-			e.to, e.cfg.StandbyOutbox, e.cfg.StandbySentinel = Destination{}, "", nil
+			e.to, e.toMachine, e.cfg.StandbyOutbox, e.cfg.StandbySentinel = Destination{}, nil, "", nil
 			why = fmt.Sprintf("no server of the fleet for the move of turn %d to go to: %v", e.ring.Turn, err)
 		}
 	}
@@ -750,10 +750,15 @@ func (e *Executor) releaseShare(ctx context.Context, open OpenDecision, t Trigge
 		named  ids.KeyID
 		reason error
 	)
+	machine, err := e.heldTo()
+	if err != nil {
+		return vouched{}, kms.CoordinationResult{}, err
+	}
 	res, err := e.cfg.Coordinator.CoordinateRestore(ctx, kms.CoordinationRequest{
 		DecisionID:          open.DecisionID,
 		DestinationKind:     tee.Provider(e.to.Kind),
 		DestinationEndpoint: e.to.Endpoint,
+		Verifier:            machine,
 		Ring:                e.releasedIn(),
 		Lineage:             e.carried(),
 		Share: func(said kms.Named) ([]kms.KeyMaterial, error) {
@@ -804,6 +809,24 @@ func (e *Executor) releaseShare(ctx context.Context, open OpenDecision, t Trigge
 		fmt.Sprintf("failover: custodian %d could not hold key %s, which the standby is assembling, to its checks", e.me.Index, named), reason)
 }
 
+// heldTo is what the report of the machine a move goes to is held to, at
+// the release of a share and at the receipt of its restore. Under a policy
+// that names a fleet it is the verifier of the one server the move goes
+// to, as the policy pins it (Policy.FleetVerifiers), and a move that has
+// none is not carried out: the coordinator's registry verifies a family of
+// chips, and is never asked in a fleet server's place. Under a policy that
+// names one standby it is nil: the registry and the gate hold the standby.
+func (e *Executor) heldTo() (tee.Verifier, error) {
+	switch {
+	case e.ring == nil:
+		return nil, nil
+	case e.toMachine == nil:
+		return nil, shared_errors.Integrity(shared_errors.CodeFieldValueInvalid,
+			fmt.Sprintf("failover: custodian %d holds no verifier of the fleet server the move of turn %d goes to: nothing is released to it, and no receipt is taken from it", e.me.Index, e.ring.Turn), nil)
+	}
+	return e.toMachine, nil
+}
+
 // releasedIn is the turn a share is released in, under a policy that names
 // a fleet: the token names the policy and the turn under this custodian's
 // signature, and the server takes it by them (ADR 0044, decision 2). None
@@ -822,6 +845,10 @@ func (e *Executor) releasedIn() *krt.Ring {
 // it is of; nil while none does; and the first error that is not "not
 // yet", or else the first of those.
 func (e *Executor) confirmReleased(ctx context.Context, open OpenDecision, answered map[ids.KeyID]vouched) (*kms.ConfirmResult, vouched, error) {
+	machine, err := e.heldTo()
+	if err != nil {
+		return nil, vouched{}, err
+	}
 	events := e.cfg.Events()
 	all, err := kms.AuthorizedReleases(events)
 	if err != nil {
@@ -850,7 +877,7 @@ func (e *Executor) confirmReleased(ctx context.Context, open OpenDecision, answe
 				}
 			}
 			res, err := e.cfg.Coordinator.ConfirmRestore(ctx, kms.ConfirmRequest{
-				Release: rel, DestinationEndpoint: e.to.Endpoint, KeyID: kid,
+				Release: rel, DestinationEndpoint: e.to.Endpoint, Verifier: machine, KeyID: kid,
 				Expect: &v.expected, RequireGate: e.cfg.Policy.RequireGate, Own: e.ownRelease(open, events, all, kid),
 				SteppedBack: e.steppedBack(open, events, rel.DestinationMeasurement),
 			})

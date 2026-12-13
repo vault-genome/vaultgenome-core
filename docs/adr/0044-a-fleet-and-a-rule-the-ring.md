@@ -51,6 +51,24 @@ A policy of schema v5 carries `fleet` where earlier schemas carry
 - `primary`: the index of the server the ring starts on.
 - `rule`: how to choose (decision 4) and the lease (ADR 0045).
 
+A fleet server is verified by its entry, and by nothing else. Whoever
+holds a report of a fleet server to the policy — a custodian that watches
+its sentinel, tends its chain, releases a share to it or takes the receipt
+of its restore — builds the verifier from the entry: the measurements the
+entry names, the server's own for the TEE that takes a key and restores,
+the sentinel's for the sentinel; and the one machine the entry pins. That
+is the chip, where the family's report carries its identifier; the
+providers whose key may sign the report, where it names no chip; and the
+firmware floor, which stands beside the floors of the security bulletins
+and never in their place. The custodian brings what verifies a report of
+that family whatever it measures — the vendor's roots, the boot it
+accepts —, and the pin narrows that and widens nothing. An image is not a
+machine: another machine that runs the same image attests the same
+measurement, and is no server of the fleet. No report of a fleet server is
+held to a verifier of its family alone, and a custodian that holds no
+verifier of the server a move goes to releases nothing to it. A family
+for which no verifier can be pinned names no fleet server.
+
 A v5 policy carries `custody`: the ring runs under custodians and under
 nothing else. Endpoints and keys are distinct across the fleet, the
 custodians and the reserve, and the fleet stands in two places or more.

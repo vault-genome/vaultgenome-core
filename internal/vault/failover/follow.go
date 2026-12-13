@@ -410,7 +410,7 @@ func (e *Executor) followingInTheFleet() (*Following, *sentinel.Rejected, error)
 		if s.Index == e.ring.Primary {
 			continue
 		}
-		outbox, verifier := e.cfg.Fleet(s.Index, e.ring.Turn+1)
+		outbox, verifier := e.cfg.Fleet(s.Index, e.ring.Turn+1), e.sentinels[s.Index]
 		own, err := p.sentinelOf(s.Index)
 		if err != nil {
 			return nil, nil, err

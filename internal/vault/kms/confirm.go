@@ -184,8 +184,13 @@ func FindAuthorizedReleaseOf(events []audit_event.AuditEvent, decisionID ids.Dec
 type ConfirmRequest struct {
 	Release             AuthorizedRelease
 	DestinationEndpoint string
-	KeyID               ids.KeyID
-	Expect              *ExpectedGenome
+	// Verifier, when set, is what the receipt's Evidence is held to, in
+	// place of the registry's verifier for the destination's kind: the
+	// verifier of the one machine the share was released to
+	// (CoordinationRequest.Verifier).
+	Verifier tee.Verifier
+	KeyID    ids.KeyID
+	Expect   *ExpectedGenome
 	// RequireGate, when set (receipt.GateEquivalent or receipt.GateExact),
 	// requires the destination to have gated the restored model and the
 	// verdict to be at least that.
@@ -314,9 +319,11 @@ func (c *Coordinator) ConfirmRestore(ctx context.Context, req ConfirmRequest) (C
 	if err != nil {
 		return ConfirmResult{}, err
 	}
-	verifier, err := c.verifiers.Resolve(rel.DestinationKind)
-	if err != nil {
-		return ConfirmResult{}, err
+	verifier := req.Verifier
+	if verifier == nil {
+		if verifier, err = c.verifiers.Resolve(rel.DestinationKind); err != nil {
+			return ConfirmResult{}, err
+		}
 	}
 
 	signed, err := c.receipts.FetchRestoreReceipt(ctx, req.DestinationEndpoint, req.KeyID)

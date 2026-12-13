@@ -4,6 +4,7 @@
 package failover
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"regexp"
@@ -242,13 +243,89 @@ func fleetPinOf(kind tee.Provider) (int, error) {
 	switch kind {
 	case tee.ProviderSimulated:
 		return pinAttestor, nil
-	case tee.ProviderGCPSEVSNP, tee.ProviderGCPSEVSNPVTPM, tee.ProviderAzureSEVSNP, tee.ProviderAzureCGPU:
+	case tee.ProviderGCPSEVSNP, tee.ProviderGCPSEVSNPVTPM, tee.ProviderAzureSEVSNP:
 		return pinChip, nil
 	case tee.ProviderAWSSEVSNP:
 		return pinProvider, nil
 	default:
 		return 0, fmt.Errorf("this build does not say what pins a %s server of a fleet beside its measurement", kind)
 	}
+}
+
+// FleetVerifiers builds what verifies the reports of one fleet server, by
+// its entry in the policy and by nothing else (ADR 0044, decision 1): the
+// reports of the server's own TEE — which takes a genome key, restores,
+// and answers for what it holds — at the measurements the entry names, and
+// the reports of its sentinel at the sentinel's. Both are held to the one
+// machine the entry pins: the chip, where the family's report names it;
+// the providers whose key may sign the report, where it names none; the
+// firmware floor; and for a simulated server its attestation key. An image
+// is not a machine: another machine that runs the same image attests the
+// same measurement, and is no server of the fleet.
+//
+// anchor gives, for a TEE kind, what verifies a report of that kind
+// whatever it measures (PinnedVerifier): the configuration of whoever
+// verifies. The pin narrows what that entry accepts, and widens nothing.
+func (p Policy) FleetVerifiers(server uint32, anchor func(kind tee.Provider) *tee.VerifierSpec) (machine, itsSentinel tee.Verifier, err error) {
+	s, ok := p.FleetServer(server)
+	switch {
+	case !ok:
+		return nil, nil, fmt.Errorf("failover: policy serial %d names no fleet server of index %d", p.Serial, server)
+	case anchor == nil:
+		return nil, nil, fmt.Errorf("failover: fleet server %d: nothing was given to verify a report with", server)
+	}
+	kind, err := tee.ParseProvider(s.Kind)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failover: fleet server %d kind: %w", server, err)
+	}
+	who := fmt.Sprintf("fleet server %d", server)
+	if kind == tee.ProviderSimulated {
+		// A simulated server is pinned by its attestation key, which its
+		// sentinel's entry names: one machine, one key.
+		if machine, err = PinnedVerifier(who, s.Kind, s.Measurements, s.Sentinel.AttestorPublicKey, anchor(kind)); err != nil {
+			return nil, nil, err
+		}
+		if itsSentinel, err = PinnedVerifier(who+"'s sentinel", s.Kind, s.Sentinel.Measurements, s.Sentinel.AttestorPublicKey, anchor(kind)); err != nil {
+			return nil, nil, err
+		}
+		return machine, itsSentinel, nil
+	}
+	a := anchor(kind)
+	if a == nil || a.Provider != kind {
+		return nil, nil, fmt.Errorf("failover: the policy pins %s on %s, and nothing was given to verify a %s report with", who, kind, kind)
+	}
+	pin := tee.MachinePin{CSPIDs: s.Pin.CSPIDs, TCBFloor: s.Pin.TCBFloor}
+	if s.Pin.ChipID != "" {
+		raw, err := hex.DecodeString(s.Pin.ChipID)
+		if err != nil || len(raw) != 64 {
+			return nil, nil, fmt.Errorf("failover: %s: its chip_id is not 64 bytes of hex", who)
+		}
+		var chip [64]byte
+		copy(chip[:], raw)
+		pin.ChipID = &chip
+	}
+	build := func(who string, measurementsHex []string) (tee.Verifier, error) {
+		measurements := make([]tee.Measurement, 0, len(measurementsHex))
+		for _, m := range measurementsHex {
+			b, err := hex.DecodeString(m)
+			if err != nil {
+				return nil, fmt.Errorf("failover: %s measurement: %w", who, err)
+			}
+			measurements = append(measurements, tee.Measurement(b))
+		}
+		spec, err := a.PinnedTo(measurements, pin)
+		if err != nil {
+			return nil, fmt.Errorf("failover: %s: %w", who, err)
+		}
+		return tee.BuildVerifier(spec)
+	}
+	if machine, err = build(who, s.Measurements); err != nil {
+		return nil, nil, err
+	}
+	if itsSentinel, err = build(who+"'s sentinel", s.Sentinel.Measurements); err != nil {
+		return nil, nil, err
+	}
+	return machine, itsSentinel, nil
 }
 
 // validateFleetSchema holds the fleet to its schema — v5 has it, the

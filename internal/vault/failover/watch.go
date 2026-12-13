@@ -149,9 +149,11 @@ func newWatcher(p Policy, pin SentinelPin, subject, outbox string, now func() ti
 
 // NewRingWatcher watches, under a policy that names a fleet, the outbox of
 // the primary of the turn the ring is in (ADR 0044, decision 2): the
-// sentinel of that fleet server, as the policy pins it, its TEE's reports
-// verified by verifier. A heartbeat and a compromise report count only when
-// they name this policy and this turn.
+// sentinel of that fleet server, as the policy pins it — its key, its
+// measurements, and the chip or the provider the server is pinned to
+// (Policy.FleetVerifiers), with the anchors of whoever watches. A heartbeat
+// and a compromise report count only when they name this policy and this
+// turn.
 //
 // A server may be the primary of more than one turn, under one sentinel
 // key, and its sentinel numbers its heartbeats from the start in the
@@ -162,11 +164,17 @@ func newWatcher(p Policy, pin SentinelPin, subject, outbox string, now func() ti
 // stopped by its operator would stand the watch down while the primary is
 // lost. So what the sentinel said in another turn is no word of this one:
 // it is noted, once, and the watch goes on from what it holds.
-func NewRingWatcher(p Policy, ring Ring, outbox string, now func() time.Time, verifier tee.Verifier) (*Watcher, error) {
+func NewRingWatcher(p Policy, ring Ring, outbox string, now func() time.Time, anchor func(kind tee.Provider) *tee.VerifierSpec) (*Watcher, error) {
 	if !p.NamesFleet() {
 		return nil, fmt.Errorf("failover: policy serial %d names no fleet: its primary is watched by NewWatcher", p.Serial)
 	}
 	pin, err := p.sentinelOf(ring.Primary)
+	if err != nil {
+		return nil, err
+	}
+	// The sentinel's reports are held to the server as the policy pins it:
+	// its sentinel's measurements, on its own chip (Policy.FleetVerifiers).
+	_, verifier, err := p.FleetVerifiers(ring.Primary, anchor)
 	if err != nil {
 		return nil, err
 	}

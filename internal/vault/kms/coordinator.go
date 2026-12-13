@@ -207,7 +207,14 @@ type CoordinationRequest struct {
 	DecisionID          ids.DecisionID
 	DestinationKind     tee.Provider
 	DestinationEndpoint string
-	KeysToRelease       []KeyMaterial
+	// Verifier, when set, is what the destination's Evidence is held to, in
+	// place of the registry's verifier for its kind: the verifier of the one
+	// machine this release goes to. A custodian under a policy that names a
+	// fleet releases to a server that policy pins — its measurements, and
+	// its chip or its provider (ADR 0044, decision 1) —, and another machine
+	// that runs the same image is not that server.
+	Verifier      tee.Verifier
+	KeysToRelease []KeyMaterial
 
 	// Share, in place of KeysToRelease, is how a custodian releases (ADR
 	// 0042, decision 6). The destination says, under its Evidence, which
@@ -600,9 +607,11 @@ func (c *Coordinator) CoordinateRestore(
 	recipientPub := append([]byte(nil), hsResp.RecipientPublicKey...)
 	recipientKeyHash := crypto.SHA256(recipientPub)
 
-	verifier, err := c.verifiers.Resolve(req.DestinationKind)
-	if err != nil {
-		return early, err
+	verifier := req.Verifier
+	if verifier == nil {
+		if verifier, err = c.verifiers.Resolve(req.DestinationKind); err != nil {
+			return early, err
+		}
 	}
 	// A destination that names the key it is assembling quoted over the
 	// challenge that commits to the name as well, and to the words of the
@@ -895,7 +904,7 @@ func (c *Coordinator) validateRequest(req CoordinationRequest) error {
 	if req.DestinationKind == "" {
 		return shared_errors.Structural(shared_errors.CodeRequiredFieldMissing, "kms.CoordinateRestore: DestinationKind required", nil)
 	}
-	if !c.verifiers.Has(req.DestinationKind) {
+	if req.Verifier == nil && !c.verifiers.Has(req.DestinationKind) {
 		return shared_errors.Structural(
 			shared_errors.CodeFieldValueInvalid,
 			fmt.Sprintf("kms.CoordinateRestore: no verifier registered for %q (available: %v)", req.DestinationKind, c.verifiers.Providers()),

@@ -457,18 +457,32 @@ func TestRingExecutor_IsOfTheTurnOnItsCustodiansLog(t *testing.T) {
 	refused("a verifier for the primary", with(func(cfg *Config) { cfg.Primary = r.servers[0].verifier() }), byFleet)
 	refused("a standby's outbox", with(func(cfg *Config) { cfg.StandbyOutbox = t.TempDir() }), byFleet)
 	refused("a verifier for a standby", with(func(cfg *Config) { cfg.StandbySentinel = r.servers[1].verifier() }), byFleet)
-	const needed = "(Fleet) and the choice of the server a move goes to (Choose) are required"
+	const needed = "(Fleet), what it verifies a server's report with (Anchors) and the choice of the server a move goes to (Choose) are required"
 	refused("nothing of the fleet's servers", with(func(cfg *Config) { cfg.Fleet = nil }), needed)
+	refused("nothing to verify a server's report with", with(func(cfg *Config) { cfg.Anchors = nil }), needed)
 	refused("no choice", with(func(cfg *Config) { cfg.Choose = nil }), needed)
 	refused("no copy of the primary's outbox", with(func(cfg *Config) {
-		cfg.Fleet = func(uint32, uint64) (string, tee.Verifier) { return "", nil }
-	}), "was given no copy of the outbox fleet server 1 has in turn 0, or no verifier for its TEE")
+		cfg.Fleet = func(uint32, uint64) string { return "" }
+	}), "was given no copy of the outbox fleet server 1 has in turn 0")
+	refused("no copy of the outbox of a server a move may go to", with(func(cfg *Config) {
+		inner := cfg.Fleet
+		cfg.Fleet = func(server uint32, turn uint64) string {
+			if server == 3 {
+				return ""
+			}
+			return inner(server, turn)
+		}
+	}), "was given no copy of the outbox fleet server 3 has in turn 1")
+	refused("no anchors for the fleet's kind of chip", with(func(cfg *Config) {
+		cfg.Anchors = func(tee.Provider) *tee.VerifierSpec { return nil }
+	}), "the policy pins a simulated fleet server 1, and nothing was given to verify a simulated report with")
 	q := newQuorum(t)
 	for what, edit := range map[string]func(*Config){
 		"what it holds of fleet servers": func(cfg *Config) { cfg.Fleet = r.executorConfig(1).Fleet },
+		"anchors for fleet servers":      func(cfg *Config) { cfg.Anchors = simulatedAnchor },
 		"a choice":                       func(cfg *Config) { cfg.Choose = r.executorConfig(1).Choose },
 	} {
-		if _, err := New(q.config(1, edit)); err == nil || !strings.Contains(err.Error(), "names no fleet: its move goes to the standby it names, and neither Fleet nor Choose is given") {
+		if _, err := New(q.config(1, edit)); err == nil || !strings.Contains(err.Error(), "names no fleet: its move goes to the standby it names, and neither Fleet, Anchors nor Choose is given") {
 			t.Errorf("an executor under one standby given %s: %v", what, err)
 		}
 	}
@@ -516,21 +530,6 @@ func TestRingExecutor_IsOfTheTurnOnItsCustodiansLog(t *testing.T) {
 	}
 	if _, _, err := Resume(with(nil)); err == nil || !strings.Contains(err.Error(), "has not carried out a failover: there is nothing to go on with") {
 		t.Fatalf("an executor that goes on with a turn whose restore is not confirmed: %v", err)
-	}
-	for what, lacks := range map[string]func(outbox string, verifier tee.Verifier) (string, tee.Verifier){
-		"no copy of the outbox the decision's server goes on in": func(_ string, verifier tee.Verifier) (string, tee.Verifier) { return "", verifier },
-		"no verifier for the decision's server":                  func(outbox string, _ tee.Verifier) (string, tee.Verifier) { return outbox, nil },
-	} {
-		refused(what, with(func(cfg *Config) {
-			inner := cfg.Fleet
-			cfg.Fleet = func(server uint32, turn uint64) (string, tee.Verifier) {
-				outbox, verifier := inner(server, turn)
-				if server == 3 {
-					return lacks(outbox, verifier)
-				}
-				return outbox, verifier
-			}
-		}), "was given no copy of the outbox fleet server 3 has in turn 1, or no verifier for its TEE")
 	}
 
 	// Its restore confirmed: the turn is gone on with, and nothing is
@@ -693,6 +692,10 @@ func (r *ring) moved(ctx context.Context, which ...int) (map[int]*Executor, map[
 // there, past what the first server sealed.
 func TestRing_AServerThatDoesNotGoOnLeavesTheTurnToBeMoved(t *testing.T) {
 	r := newRing(t)
+	// These custodians' registries verify no kind of chip: a fleet server is
+	// verified by what its entry in the policy builds, at the release and at
+	// the receipt, and by nothing a custodian holds beside it.
+	r.registry = tee.NewRegistryOf(map[tee.Provider]tee.Verifier{})
 	ctx := context.Background()
 	endpoint := func(i int) string { return r.pol.Custody.Custodians[i-1].Endpoint }
 
@@ -773,12 +776,12 @@ func TestRing_AServerThatDoesNotGoOnLeavesTheTurnToBeMoved(t *testing.T) {
 	} {
 		r.sealedIn(2, outbox, last.Generation+1)
 		// No move for a custodian that released: the record is set aside.
-		c, rejected, err := findCustodianContinuation(outbox, r.pol, own, &in, released[1], sets, r.servers[1].verifier())
+		c, rejected, err := findCustodianContinuation(outbox, r.pol, own, &in, released[1], sets, r.servers[1].sentinelVerifier())
 		if err != nil || c != nil || rejected == nil || !strings.Contains(rejected.Reason, want[0]) {
 			t.Fatalf("what fleet server 2 sealed in %s, for a custodian that released: %+v, set aside %+v, %v", outbox, c, rejected, err)
 		}
 		// And none for one that would follow.
-		f, rejected, err := findFollowing(r.outboxOf(1, 0), outbox, r.pol, from, own, &in, sets, nil, r.servers[0].verifier(), r.servers[1].verifier())
+		f, rejected, err := findFollowing(r.outboxOf(1, 0), outbox, r.pol, from, own, &in, sets, nil, r.servers[0].sentinelVerifier(), r.servers[1].sentinelVerifier())
 		if err != nil || f != nil || rejected == nil || !strings.Contains(rejected.Reason, want[1]) {
 			t.Fatalf("what fleet server 2 sealed in %s, for a custodian that would follow: %+v, set aside %+v, %v", outbox, f, rejected, err)
 		}
@@ -918,7 +921,7 @@ func TestRing_AServerThatDoesNotGoOnLeavesTheTurnToBeMoved(t *testing.T) {
 	newest := r.sealed(3, 1, first.Generation+1)
 	third, err := r.pol.sentinelOf(3)
 	must(t, err)
-	if f, rejected, err := findFollowing(inTurn2, r.outboxOf(3, 1), r.pol, own, third, &in, sets, nil, r.servers[1].verifier(), r.servers[2].verifier()); err != nil || f != nil || rejected != nil {
+	if f, rejected, err := findFollowing(inTurn2, r.outboxOf(3, 1), r.pol, own, third, &in, sets, nil, r.servers[1].sentinelVerifier(), r.servers[2].sentinelVerifier()); err != nil || f != nil || rejected != nil {
 		t.Fatalf("a move followed from a generation of another turn: %+v, set aside %+v, %v", f, rejected, err)
 	}
 
@@ -933,10 +936,10 @@ func TestRing_AServerThatDoesNotGoOnLeavesTheTurnToBeMoved(t *testing.T) {
 	if res := <-results; res.Outcome != sentinel.OutcomeCompromised {
 		t.Fatalf("the sentinel of turn 1 ended %+v", res)
 	}
-	dealtSpoiled(t, r.servers[2].key, r.servers[2].chip, r.outboxOf(3, 1), newest, 1)
+	dealtSpoiled(t, r.servers[2].key, r.servers[2].watch, r.outboxOf(3, 1), newest, 1)
 	ex, err := New(r.executorConfig(1))
 	must(t, err)
-	w, err := NewRingWatcher(r.pol, *ex.ring, r.outboxOf(3, 1), r.clock.Now, r.servers[2].verifier())
+	w, err := NewRingWatcher(r.pol, *ex.ring, r.outboxOf(3, 1), r.clock.Now, simulatedAnchor)
 	must(t, err)
 	trigger := w.Observe()
 	if trigger == nil {

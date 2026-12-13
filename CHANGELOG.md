@@ -139,8 +139,8 @@ given release can still open.
 - **A custodian carries out the move of a turn** (ADR 0044, decision 2;
   `internal/vault/failover`). Under a policy that names a fleet an
   executor is of the turn its custodian's log has the ring in, on that
-  turn's primary: what the custodian holds of each fleet server in a turn
-  comes by `Config.Fleet`, and the server a move goes to is chosen when a
+  turn's primary: its copy of each fleet server's outbox in a turn comes
+  by `Config.Fleet`, and the server a move goes to is chosen when a
   trigger is decided on (`Config.Choose`). The decision names the turn
   and the server, and the share is released in the turn, under that
   decision and to that server alone: `NewRingGate` narrows a release to
@@ -189,6 +189,27 @@ given release can still open.
   under its own pin, and not under the pin of another chip or of another
   provider; and the machine captured on Compute Engine not under a floor
   above its own firmware.
+- **A fleet server is verified as the policy pins it** (ADR 0044,
+  decision 1; `internal/vault/failover`, `internal/vault/kms`). An image
+  is not a machine: another machine that runs a fleet server's image
+  attests the same measurement. `Policy.FleetVerifiers` builds, from a
+  server's entry and the anchors of whoever verifies, what verifies the
+  reports of the server's own TEE and of its sentinel — each at the
+  measurements the entry names for it, both on the one machine the entry
+  pins: its chip, or its provider, and its firmware floor. A custodian's
+  keeper, watcher and executor take anchors (`KeeperConfig.Anchors`,
+  `Config.Anchors`, `NewRingWatcher`) and no verifier ready made. A share
+  is released under the verifier of the server its decision names, and
+  the receipt of the restore is held to the same verifier
+  (`kms.CoordinationRequest.Verifier`, `kms.ConfirmRequest.Verifier`,
+  which stand in the place of the registry's verifier for the family); an
+  executor that holds no verifier of the server its move goes to releases
+  nothing and takes no receipt. In the package's tests a fleet runs one
+  image on every server, and the chip of another server answers at the
+  endpoint of the one a move goes to: no custodian releases a share to
+  it, and with the server's own chip there the move is carried out. A
+  fleet server of a family this build pins no verifier for (`azure-cgpu`)
+  is refused when the policy is read.
 
 ### Changed
 

@@ -4,7 +4,6 @@
 package failover
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -26,7 +25,6 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
-	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
@@ -49,6 +47,11 @@ type ring struct {
 	// goes is the fleet server the drill has every custodian choose for the
 	// move it decides on next (Config.Choose).
 	goes atomic.Uint32
+	// registry, when set, is the verifier registry of every custodian's
+	// coordinator in place of one that verifies any chip of the fleet's: a
+	// fleet server is verified by the verifier its policy's entry builds,
+	// and the registry is not asked.
+	registry *tee.Registry
 	// copies are the custodians' own copies of the chains they tend, by the
 	// custodian's number: a keeper of a custodian that has one keeps its
 	// chain there (KeeperConfig.CopyTo).
@@ -67,15 +70,20 @@ type ringSite struct {
 
 func newRing(t *testing.T) *ring {
 	t.Helper()
+	// Each server is its own image under its own chip: what one attests is
+	// not what another does.
+	return newRingOf(t, func(server uint32) string { return fmt.Sprintf("fleet-server-%d-v1", server) })
+}
+
+// newRingOf is newRing with the image each server runs: with one image for
+// all, every server attests the same measurement, and what tells one from
+// another is its chip alone.
+func newRingOf(t *testing.T, image func(server uint32) string) *ring {
+	t.Helper()
 	r := &ring{quorum: newQuorum(t), base: t.TempDir()}
 	fleet := &Fleet{Primary: 1}
 	for i := uint32(1); i <= 3; i++ {
-		key, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
-		must(t, err)
-		// Each server is its own image under its own chip: what one attests
-		// is not what another does.
-		chip, err := tee.NewSimulated([]byte(fmt.Sprintf("fleet-server-%d-v1", i)), bytes.Repeat([]byte{byte(0x10 + i)}, 32))
-		must(t, err)
+		server := newRingServer(t, image(i), byte(0x10+i))
 		site := &ringSite{}
 		site.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			mux := site.routes.Load()
@@ -86,13 +94,13 @@ func newRing(t *testing.T) *ring {
 			mux.ServeHTTP(w, req)
 		}))
 		t.Cleanup(site.srv.Close)
-		measurements := []string{hex.EncodeToString(chip.Measurement())}
-		fleet.Servers = append(fleet.Servers, FleetServer{
+		entry := FleetServer{
 			Index: i, Label: fmt.Sprintf("server-%d", i), Place: fmt.Sprintf("cloud-%d", i), Kind: string(tee.ProviderSimulated),
-			Endpoint: site.srv.URL, Measurements: measurements,
-			Sentinel: FleetSentinel{PublicKey: key.Public().Bytes, Measurements: measurements, AttestorPublicKey: chip.PublicKey()},
-		})
-		r.servers, r.sites = append(r.servers, ringServer{key: key, chip: chip}), append(r.sites, site)
+			Endpoint: site.srv.URL,
+		}
+		server.entry(&entry)
+		fleet.Servers = append(fleet.Servers, entry)
+		r.servers, r.sites = append(r.servers, server), append(r.sites, site)
 	}
 	// The lease of a fleet's rule is shorter than the silence the custodians
 	// move at (ADR 0044, decision 7): the rule's own lease, under a silence
@@ -144,8 +152,12 @@ func (r *ring) executorConfig(i int) Config {
 	must(r.t, err)
 	gate, err := NewRingGate(allow, r.pol, c.audit.Events)
 	must(r.t, err)
+	registry := tee.NewRegistryOf(map[tee.Provider]tee.Verifier{tee.ProviderSimulated: chips})
+	if r.registry != nil {
+		registry = r.registry
+	}
 	coord, err := kms.NewCoordinator(kms.Config{
-		AuditChain: c.audit, Signer: c.signer, Verifiers: tee.NewRegistryOf(map[tee.Provider]tee.Verifier{tee.ProviderSimulated: chips}),
+		AuditChain: c.audit, Signer: c.signer, Verifiers: registry,
 		Policy:      revocation.NewGate(gate, c.stop),
 		Transport:   c.transport,
 		IDGenerator: c.ids(string(c.kid)),
@@ -158,12 +170,13 @@ func (r *ring) executorConfig(i int) Config {
 		IDs: c.ids(string(c.kid) + "-d"), Clock: r.clock, Poll: 20 * time.Millisecond,
 		Standby: c.transport, Custodian: &CustodianKeys{Keys: r.store(c), Verifiers: r.verifiers},
 		Log: slog.New(slog.NewTextHandler(&c.log, nil)),
-		Fleet: func(server uint32, turn uint64) (string, tee.Verifier) {
+		Fleet: func(server uint32, turn uint64) string {
 			if server < 1 || int(server) > len(r.servers) {
-				return "", nil
+				return ""
 			}
-			return r.outboxOf(server, turn), r.servers[server-1].verifier()
+			return r.outboxOf(server, turn)
 		},
+		Anchors: simulatedAnchor,
 		Choose: func(context.Context, Trigger) (uint32, error) {
 			if to := r.goes.Load(); to != 0 {
 				return to, nil
@@ -179,7 +192,14 @@ func (r *ring) executorConfig(i int) Config {
 // a turn of this policy. It returns where the server restores.
 func (r *ring) receives(server uint32, turn uint64, primary uint32) string {
 	r.t.Helper()
-	site, s, from := r.sites[server-1], r.servers[server-1], r.servers[primary-1].key.Public()
+	return r.receivesAs(server, server, turn, primary)
+}
+
+// receivesAs is receives with another machine answering at the server's
+// endpoint: the chip of fleet server on, where the custodians reach server.
+func (r *ring) receivesAs(server, on uint32, turn uint64, primary uint32) string {
+	r.t.Helper()
+	site, s, from := r.sites[server-1], r.servers[on-1], r.servers[primary-1].key.Public()
 	clock := shared_time.NewSystemClock()
 	keystore := keys.NewInMemoryStore(clock)
 	site.restores = r.t.TempDir()
@@ -267,9 +287,7 @@ func (r *ring) turnKeeperConfig(i int, turn uint64, server uint32) KeeperConfig 
 	cfg := r.keeperConfig(i, shared_time.NewSystemClock())
 	cfg.Standby, cfg.StandbyVerifier = nil, nil
 	cfg.Turn, cfg.Server, cfg.Outbox, cfg.CopyTo = &turn, server, r.outboxOf(server, turn), r.copies[i]
-	if server >= 1 && int(server) <= len(r.servers) {
-		cfg.Primary = r.servers[server-1].verifier()
-	}
+	cfg.Primary, cfg.Anchors = nil, simulatedAnchor
 	return cfg
 }
 
@@ -304,7 +322,7 @@ func (r *ring) sentinelOf(server uint32, outbox, state, parentBundle string, cus
 	must(r.t, os.WriteFile(canary, []byte("no process reads this"), 0o600))
 	cfg := sentinel.Config{
 		Source: dirSource{state}, Outbox: outbox, Key: s.key, Custody: custody,
-		Attestor: s.chip, AttestorKind: tee.ProviderSimulated,
+		Attestor: s.watch, AttestorKind: tee.ProviderSimulated,
 		Wires: []sentinel.Wire{&sentinel.PathWire{Path: canary}}, Interval: 20 * time.Millisecond, Settle: 40 * time.Millisecond,
 	}
 	if parentBundle != "" {
