@@ -304,6 +304,22 @@ given release can still open.
   policy's fleet server by server, from the custodian asked and in
   answer to the question asked. Nothing asks for a board or gives one
   yet.
+- **The custodians' boards, given and ranked** (ADR 0044, decision 4;
+  `internal/vault/failover`, `board_order.go`). A `Board` that is given
+  a way to the other custodians (`BoardConfig.Boards`; over HTTP,
+  `HTTPCarrier.Board` to `BoardPath`, `/v1/custody/board`) asks each of
+  them for its board at the pace it asks the servers at, and gives its
+  own to the custodians of its policy (`Give`, `ServeBoard`), each no
+  more often than once a second: 403 for a question that is not taken,
+  429 for one asked too soon, 503 when it has no board to give now.
+  `Order` ranks the servers that pass the custodian's own filters, and
+  no others, by the median of their scores on the boards that count —
+  its own, and each other custodian's board of the same turn and
+  primary whose question is no older than `fresh_seconds` —: the lower
+  of the two middle scores where the boards are even in number, ties to
+  the lower index. The order keeps every board's score of each server,
+  and why a board did not count. No program asks for a board or serves
+  one yet.
 
 ### Changed
 

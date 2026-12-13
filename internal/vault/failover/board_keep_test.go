@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	hostmachine "github.com/vault-genome/vaultgenome-core/internal/shared/machine"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
@@ -497,6 +498,7 @@ func TestNewBoard_Refusals(t *testing.T) {
 		"a fleet server":                         {func(c *BoardConfig) { c.Ask = r.serverAsks(2) }, "is kept by a custodian of policy serial"},
 		"a custodian of another place":           {func(c *BoardConfig) { c.Ask.Asker.Index = 2 }, "is kept by a custodian of policy serial"},
 		"a custodian of another key":             {func(c *BoardConfig) { c.Ask.Asker.Custodian = "someone-else" }, "is kept by a custodian of policy serial"},
+		"one that names nobody":                  {func(c *BoardConfig) { c.Ask.Asker = sentinel.Asker{} }, "is kept by a custodian of policy serial"},
 		"nothing to verify a server's kind with": {func(c *BoardConfig) { c.Ask.Anchors = func(tee.Provider) *tee.VerifierSpec { return nil } }, "nothing was given to verify a simulated report with"},
 	} {
 		cfg := good()

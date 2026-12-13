@@ -273,11 +273,20 @@ custodian's log had them, and nothing of why. It is taken only under the
 policy, of the policy's fleet server by server, and under the signing
 key the policy names for the custodian asked.
 
-A custodian ranks the fleet by the median of the scores in the boards it
-holds that are no older than `fresh_seconds`, its own among them; with
-two boards, by the lower score. Ties go to the lower index. One custodian
-that lies moves no median past what the others saw. The filters a
-custodian applies are its own, and no board speaks for them.
+A custodian asks every other custodian for its board at the pace it asks
+the servers at, and is given one no more often than once a second. It
+ranks the fleet by the median of a server's scores on the boards that
+count: its own, and each board another custodian gave it that is of the
+turn and the primary its own log has, and whose question is no older
+than `fresh_seconds`. A server that passed no filter on a board has the
+score 0 there. Where the boards are even in number the median is the
+lower of the two scores in the middle: with two boards, the lower score.
+The higher median goes first, and ties go to the lower index. One
+custodian that lies moves no median past what the others saw; where
+there are two boards it can put a server down, and none up. The filters
+a custodian applies are its own, and no board speaks for them: its order
+holds the servers that pass them, and no others. The order keeps every
+board's score of each server, and of a board that did not count, why.
 
 ### 5. Choosing at a trigger: one server goes on a turn
 

@@ -39,9 +39,14 @@ type BoardConfig struct {
 	// everything or revokes a TEE of that kind at that measurement, and
 	// why (KeeperConfig.Stop).
 	Stop func(kind tee.Provider, measurement []byte) (bool, string, error)
-	// Every is the least time between two questions to one server. Zero
-	// selects a third of the rule's fresh_seconds: a server stays on the
-	// board through two questions that brought nothing.
+	// Boards carries this custodian's questions for the boards of the
+	// other custodians of its policy, by which it ranks the fleet beside
+	// its own (Order). With none it asks nobody, and ranks by its own.
+	Boards BoardCarrier
+	// Every is the least time between two questions to one server, and to
+	// one custodian. Zero selects a third of the rule's fresh_seconds: a
+	// server stays on the board through two questions that brought
+	// nothing.
 	Every  time.Duration
 	Logger *slog.Logger
 }
@@ -52,8 +57,10 @@ type BoardConfig struct {
 // says is counted when the board is looked at (View), from that and from
 // what the custodian holds itself then.
 type Board struct {
-	cfg   BoardConfig
-	p     Policy
+	cfg BoardConfig
+	p   Policy
+	// me is the custodian whose board it is, as the policy has it.
+	me    Custodian
 	every time.Duration
 	// patience is how long a question Tend sends has to be answered in:
 	// the rule's fresh_seconds, past which an answer counts for nothing.
@@ -76,6 +83,10 @@ type Board struct {
 	// its outbox held it when last read, and chainOf the turn it is of.
 	chain   sentinelChain
 	chainOf *uint64
+	// others is what the board keeps of every other custodian of the
+	// policy, by its place, and gave when each was last given this board.
+	others map[uint32]*boardOther
+	gave   map[uint32]time.Time
 }
 
 // boardKept is what a board keeps of one server.
@@ -109,15 +120,17 @@ func NewBoard(cfg BoardConfig) (*Board, error) {
 	}
 	// A board is a custodian's: a fleet server asks the others for itself,
 	// and keeps none.
-	keeps := false
-	for _, c := range p.Custody.Custodians {
-		keeps = keeps || (cfg.Ask.Asker == sentinel.Asker{Custodian: c.SigningKeyID, Index: c.Index})
-	}
-	if !keeps {
+	me, keeps := p.custodianAt(cfg.Ask.Asker.Index)
+	if !keeps || (cfg.Ask.Asker != sentinel.Asker{Custodian: me.SigningKeyID, Index: me.Index}) {
 		return nil, fmt.Errorf("failover: a board is kept by a custodian of policy serial %d, by its signing key and its place; %+v is none", p.Serial, cfg.Ask.Asker)
 	}
-	b := &Board{cfg: cfg, p: p, every: cfg.Every, patience: p.Fleet.Rule.Fresh(), log: cfg.Logger, kept: map[uint32]*boardKept{},
-		pins: map[uint32]SentinelPin{}, sentinels: map[uint32]tee.Verifier{}}
+	b := &Board{cfg: cfg, p: p, me: me, every: cfg.Every, patience: p.Fleet.Rule.Fresh(), log: cfg.Logger, kept: map[uint32]*boardKept{},
+		pins: map[uint32]SentinelPin{}, sentinels: map[uint32]tee.Verifier{}, others: map[uint32]*boardOther{}, gave: map[uint32]time.Time{}}
+	for _, c := range p.Custody.Custodians {
+		if c.Index != me.Index {
+			b.others[c.Index] = &boardOther{}
+		}
+	}
 	b.idle = sync.NewCond(&b.mu)
 	if b.every == 0 {
 		b.every = p.Fleet.Rule.Fresh() / 3
@@ -188,6 +201,10 @@ func (b *Board) ask(ctx context.Context, server uint32, k *boardKept) error {
 // fresh_seconds to be answered in, and is given up then: an answer that
 // took longer would count for nothing. Wait waits for the questions that
 // are out.
+//
+// A board that was given a way to the other custodians (Boards) asks each
+// of them for its board so too: at the same pace, none waiting on
+// another.
 func (b *Board) Tend(ctx context.Context) {
 	now := b.cfg.Ask.Clock.Now().UTC()
 	b.mu.Lock()
@@ -198,8 +215,24 @@ func (b *Board) Tend(ctx context.Context) {
 			due = append(due, s.Index)
 		}
 	}
-	b.out += len(due)
+	var boards []Custodian
+	if b.cfg.Boards != nil {
+		for _, c := range b.p.Custody.Custodians {
+			if k, other := b.others[c.Index]; other && !k.onItsWay && (k.askedAt.IsZero() || now.Sub(k.askedAt) >= b.every) {
+				k.onItsWay, k.askedAt = true, now
+				boards = append(boards, c)
+			}
+		}
+	}
+	b.out += len(due) + len(boards)
 	b.mu.Unlock()
+	for _, to := range boards {
+		go func() {
+			within, cancel := context.WithTimeout(ctx, b.patience)
+			defer cancel()
+			_ = b.askBoard(within, to, b.others[to.Index])
+		}()
+	}
 	for _, server := range due {
 		go func() {
 			within, cancel := context.WithTimeout(ctx, b.patience)
