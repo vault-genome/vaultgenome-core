@@ -82,7 +82,11 @@ func (s *StatementConfig) checked(ring bool) (*StatementConfig, string) {
 // statement — the policy, who asked, the question's number, the turn, the
 // stop list, the generation held whole, the machine — goes out under the
 // TEE's report and the sentinel key's signature. Nothing is changed here
-// by a question.
+// by a question — but by a custodian's question that asks its own share to
+// be given up (ADR 0044, decision 5; giveUpLocked): what was given up, and
+// what is held still, the statement that answers it says. Such a question
+// has a pace of its own, so that the questions a custodian asks for its
+// board do not hold it back.
 func (r *Receiver) HandleStatementQuery(raw []byte) ([]byte, error) {
 	c := r.custody
 	if c == nil || c.Statement == nil {
@@ -100,18 +104,29 @@ func (r *Receiver) HandleStatementQuery(raw []byte) ([]byte, error) {
 	}
 	now := r.clock.Now().UTC()
 	r.mu.Lock()
-	last, asked := r.statementAsked[q.Asker]
+	answered := r.statementAsked
+	if q.GiveUp != nil {
+		answered = r.giveUpAsked
+	}
+	last, asked := answered[q.Asker]
 	if asked && now.Sub(last) < st.Every {
 		r.mu.Unlock()
 		return nil, shared_errors.Operational(shared_errors.CodeResourceExhausted,
 			fmt.Sprintf("crosscloud.HandleStatementQuery: %s was answered %s ago; one asker is answered once in %s", q.Asker, now.Sub(last).Round(time.Millisecond), st.Every), nil)
 	}
-	r.statementAsked[q.Asker] = now
+	answered[q.Asker] = now
 	var turn *uint64
 	if r.lastTurn != nil {
 		in := *r.lastTurn
 		turn = &in
 	}
+	// What is held of shares, as it stands now: without what is done with,
+	// and after what this question asks to be given up.
+	r.expireLocked(now)
+	if q.GiveUp != nil {
+		r.giveUpLocked(q.Asker.Index, *q.GiveUp, now)
+	}
+	assembling, gaveUp := r.sharesSaidLocked(q.Asker)
 	r.mu.Unlock()
 	// The turn a key was last assembled here in: in this run, or before it,
 	// as this server's records keep it. The records have a lock of their
@@ -123,7 +138,7 @@ func (r *Receiver) HandleStatementQuery(raw []byte) ([]byte, error) {
 	}
 	s := sentinel.Statement{
 		PolicySerial: c.PolicySerial, PolicySHA256: c.PolicySHA256, Server: st.Server, Sentinel: sentinel.KeyID(st.SentinelKey.Public()),
-		Asker: q.Asker, Nonce: q.Nonce, Turn: turn,
+		Asker: q.Asker, Nonce: q.Nonce, Turn: turn, Assembling: assembling, GaveUp: gaveUp,
 	}
 	if st.StopSerial != nil {
 		if serial, held := st.StopSerial(); held {

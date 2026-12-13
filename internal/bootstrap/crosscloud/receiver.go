@@ -240,6 +240,13 @@ type Receiver struct {
 	// statementAsked is when each asker — a custodian, or a server of the
 	// fleet — was last given this server's statement of itself.
 	statementAsked map[sentinel.Asker]time.Time
+	// giveUpAsked is when each custodian last asked this server to give a
+	// share up, and gaveUp the shares it gave up at their custodians'
+	// asking: by the custodian's place and the decision the share was
+	// released under, for as long as a share may be kept here. While the
+	// mark stands no share under that decision is taken (giveUpLocked).
+	giveUpAsked map[sentinel.Asker]time.Time
+	gaveUp      map[gaveUpKey]gaveUpMark
 	// inForce is the set of custodians this destination hears, by the
 	// signing key ID of the machine in each place: the policy's, until a
 	// lineage its copy of the outbox keeps shows another (Custody.Lineage,
@@ -334,6 +341,8 @@ func NewReceiver(cfg Config) (*Receiver, error) {
 		assemblies:       make(map[ids.KeyID]*assembly),
 		heldAsked:        make(map[string]time.Time),
 		statementAsked:   make(map[sentinel.Asker]time.Time),
+		giveUpAsked:      make(map[sentinel.Asker]time.Time),
+		gaveUp:           make(map[gaveUpKey]gaveUpMark),
 		refusals:         make(map[ids.KeyID]map[uint32]*countedRefusal),
 	}
 	if r.clock == nil {

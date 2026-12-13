@@ -194,9 +194,10 @@ the number. It says:
   when it was sealed;
 - what the machine has: processors and their model, memory in all and
   free, room where bundles are kept, accelerators;
-- what it is assembling, if a decision is open on it: the turn, the key,
-  and the custodians whose shares it holds; and whether it has given a
-  share up;
+- what it holds of genome keys in shares: for each key and each turn,
+  the custodians whose shares those are, and whether the key was
+  assembled from them; and, to a custodian, the shares it gave up at that
+  custodian's asking: of which turn, under which decision;
 - what it is: the primary, standing by, or halted; and, when it has gone
   on, the custodians' words it went on with.
 
@@ -204,11 +205,13 @@ It is asked by those the policy names and by no one else: a custodian,
 under its signing key, or another server of the fleet, under its
 sentinel's key; and a server does not ask itself. Each of them is
 answered no more often than once a second, and a question changes
-nothing on the server. The report is that of the server's own TEE, held
-by whoever asked to the server as the policy pins it (decision 1); the
-signature is its sentinel key's, over the statement and the report.
-Neither makes a statement without the other. What a server does not know
-it leaves out, and the statement shows that it did.
+nothing on the server — but a custodian's question that asks its own
+share to be given up (decision 5), which has a pace of its own. The
+report is that of the server's own TEE, held by whoever asked to the
+server as the policy pins it (decision 1); the signature is its sentinel
+key's, over the statement and the report. Neither makes a statement
+without the other. What a server does not know it leaves out, and the
+statement shows that it did.
 
 ### 4. The board
 
@@ -309,13 +312,17 @@ primary. On it a custodian, by itself:
 
 **A share released twice.** A custodian that released to one server and
 finds another, lower in index, assembling the same turn with another
-custodian's share, moves. It asks the first server to give the share up.
-That server gives up only a share it holds alone and has assembled nothing
-with; it destroys it and says so in its statement. On that statement, and
-on nothing else, the custodian releases to the other server and records
-it. Without it the custodian releases nothing more for the turn until its
-decision's life has run out, by which time the server has destroyed what
-it held (ADR 0042).
+custodian's share, moves. It asks the first server to give the share up:
+its question for a statement names the turn and its decision, under its
+signing key. That server gives up only a share it holds alone and has
+assembled nothing with; it destroys it and says so in its statement to
+that custodian. It marks the decision for as long as it may keep a
+share, and takes no share under it while the mark stands — nor one that
+was still on its way. On that statement, and on nothing else, the
+custodian releases to the other server and records it. Without it the
+custodian releases nothing more for the turn until its decision's life
+has run out, by which time the server has destroyed what it held
+(ADR 0042).
 
 **Going on.** A destination goes on — its sentinel seals, the model trains
 and answers — only on the words of as many custodians as give a key back,

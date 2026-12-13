@@ -9,10 +9,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 )
@@ -72,6 +74,32 @@ type AskedStatement struct {
 // to this question, signed under the sentinel key the policy names for the
 // server and attested by the server's own TEE as the policy pins it.
 func (a StatementAsk) Of(ctx context.Context, server uint32) (AskedStatement, error) {
+	return a.ask(ctx, server, nil)
+}
+
+// GiveUp asks the fleet's server of that index to give up the share this
+// custodian released to it in a turn of the ring, under a decision of its
+// (ADR 0044, decision 5), and returns the statement that answers. Whether
+// the server gave the share up is what that statement says
+// (AskedStatement.GaveUp): it gives up only a share it holds alone and has
+// assembled nothing with. Only a custodian asks so, and only of its own
+// share: such a question of a fleet server is none, and is not signed
+// (sentinel.SignStatementQuery).
+func (a StatementAsk) GiveUp(ctx context.Context, server uint32, turn uint64, decision ids.DecisionID) (AskedStatement, error) {
+	return a.ask(ctx, server, &sentinel.GiveUpAsk{Turn: turn, DecisionID: string(decision)})
+}
+
+// GaveUp reports whether the statement says that its server gave up the
+// share of the custodian in that place, of that turn, released under that
+// decision: said to that custodian's own question, under the server's chip
+// and its sentinel's key.
+func (s AskedStatement) GaveUp(custodian uint32, turn uint64, decision ids.DecisionID) bool {
+	return slices.Contains(s.Statement.GaveUp, sentinel.GaveUp{Custodian: custodian, Turn: turn, DecisionID: string(decision)})
+}
+
+// ask asks the fleet's server of that index for its statement, and — when
+// giveUp is set — to give up the asker's share it names before it answers.
+func (a StatementAsk) ask(ctx context.Context, server uint32, giveUp *sentinel.GiveUpAsk) (AskedStatement, error) {
 	p := a.Policy
 	switch {
 	case !p.NamesFleet():
@@ -107,7 +135,7 @@ func (a StatementAsk) Of(ctx context.Context, server uint32) (AskedStatement, er
 	askedAt := a.Clock.Now().UTC()
 	q, err := sentinel.SignStatementQuery(sentinel.StatementQuery{
 		PolicySerial: p.Serial, PolicySHA256: digest, Server: server,
-		Asker: a.Asker, SigningKey: sentinel.SigningKeyDigest(a.Key), Nonce: nonce, At: askedAt,
+		Asker: a.Asker, SigningKey: sentinel.SigningKeyDigest(a.Key), Nonce: nonce, At: askedAt, GiveUp: giveUp,
 	}, a.Key, a.Sign)
 	if err != nil {
 		return AskedStatement{}, err

@@ -986,6 +986,151 @@ func (r *Receiver) expireLocked(now time.Time) {
 			delete(r.refusals, kid)
 		}
 	}
+	for share, mark := range r.gaveUp {
+		if !now.Before(mark.until) {
+			delete(r.gaveUp, share)
+		}
+	}
+}
+
+// gaveUpKey names a share this server gave up: its custodian, by its
+// place, and the decision the share was released under.
+type gaveUpKey struct {
+	custodian uint32
+	decision  string
+}
+
+// gaveUpMark is what the server keeps of a share it gave up: the turn it
+// was of, and until when the mark stands — as long as a share may be kept
+// here, so that it outlives every share under that decision.
+type gaveUpMark struct {
+	turn  uint64
+	until time.Time
+}
+
+// giveUpLocked gives up, at the asking of the custodian in that place, the
+// share the custodian released to this server in a turn under a decision
+// (ADR 0044, decision 5): it erases the share and marks the decision, so
+// that a share under it that is still on its way is not taken either. A
+// server gives up only a share it holds alone and has assembled nothing
+// with: where a key was assembled with it, or another custodian's share of
+// that turn is held beside it, nothing is given up, and the statement that
+// follows shows which. A custodian has no more marks here than a
+// statement names (sentinel.MaxGaveUp). The caller holds the lock, and
+// has erased what is done with (expireLocked).
+func (r *Receiver) giveUpLocked(custodian uint32, ask sentinel.GiveUpAsk, now time.Time) {
+	share := gaveUpKey{custodian, ask.DecisionID}
+	if _, gave := r.gaveUp[share]; gave {
+		return
+	}
+	marks := 0
+	for other := range r.gaveUp {
+		if other.custodian == custodian {
+			marks++
+		}
+	}
+	if marks >= sentinel.MaxGaveUp {
+		return
+	}
+	for _, a := range r.assemblies {
+		if a.done != nil {
+			for _, used := range a.done.Releases {
+				if used.Index == custodian && used.DecisionID == ask.DecisionID {
+					return // a key was assembled with it
+				}
+			}
+			continue
+		}
+		mine := false
+		for _, h := range a.held[custodian] {
+			if h.release.DecisionID != ask.DecisionID {
+				continue
+			}
+			if h.turn == nil || *h.turn != ask.Turn {
+				return // the share under that decision is of another turn than the one asked of
+			}
+			mine = true
+		}
+		if !mine {
+			continue
+		}
+		for index, of := range a.held {
+			for _, h := range of {
+				if index != custodian && h.turn != nil && *h.turn == ask.Turn {
+					return // another custodian's share of the turn is held beside it
+				}
+			}
+		}
+	}
+	// Held alone, or not held: it is erased where it is, and none under
+	// that decision is taken from here on. (A place left with no share in
+	// it goes with what is done with, as every place does: expireLocked.)
+	for _, a := range r.assemblies {
+		if a.done != nil {
+			continue
+		}
+		of := a.held[custodian]
+		for sharing, h := range of {
+			if h.release.DecisionID == ask.DecisionID {
+				zeroize(h.raw)
+				delete(of, sharing)
+			}
+		}
+	}
+	r.gaveUp[share] = gaveUpMark{turn: ask.Turn, until: now.Add(r.custody.ShareLife)}
+}
+
+// sharesSaidLocked is what this server's statement says of shares
+// (sentinel.Statement): for each genome key and each turn of the ring it
+// holds a share of, the custodians whose shares those are, and whether the
+// key was assembled from them — by turn, and by key within a turn —; and
+// the shares it gave up at the asking of the custodian that asks now, by
+// turn and decision. A statement names no more of either than its bounds:
+// of what is held, the latest turns. The caller holds the lock, and has
+// erased what is done with.
+func (r *Receiver) sharesSaidLocked(asker sentinel.Asker) (assembling []sentinel.Assembling, gaveUp []sentinel.GaveUp) {
+	for kid, a := range r.assemblies {
+		if a.done != nil && a.done.Ring != nil {
+			with := map[uint32]bool{}
+			for _, used := range a.done.Releases {
+				with[used.Index] = true
+			}
+			assembling = append(assembling, sentinel.Assembling{Turn: a.done.Ring.Turn, KeyID: string(kid), Custodians: sortedKeys(with), Assembled: true})
+			continue
+		}
+		// A share at a server of a fleet names its turn (turnOf).
+		byTurn := map[uint64]map[uint32]bool{}
+		for index, of := range a.held {
+			for _, h := range of {
+				if h.turn != nil {
+					if byTurn[*h.turn] == nil {
+						byTurn[*h.turn] = map[uint32]bool{}
+					}
+					byTurn[*h.turn][index] = true
+				}
+			}
+		}
+		for turn, with := range byTurn {
+			assembling = append(assembling, sentinel.Assembling{Turn: turn, KeyID: string(kid), Custodians: sortedKeys(with)})
+		}
+	}
+	slices.SortFunc(assembling, func(x, y sentinel.Assembling) int {
+		return cmp.Or(cmp.Compare(x.Turn, y.Turn), cmp.Compare(x.KeyID, y.KeyID))
+	})
+	if over := len(assembling) - sentinel.MaxAssembling; over > 0 {
+		assembling = assembling[over:]
+	}
+	// A mark is a custodian's, by its place: a server of the fleet that
+	// asks has none.
+	for share, mark := range r.gaveUp {
+		if share.custodian == asker.Index {
+			gaveUp = append(gaveUp, sentinel.GaveUp{Custodian: share.custodian, Turn: mark.turn, DecisionID: share.decision})
+		}
+	}
+	slices.SortFunc(gaveUp, func(x, y sentinel.GaveUp) int {
+		return cmp.Or(cmp.Compare(x.Turn, y.Turn), cmp.Compare(x.DecisionID, y.DecisionID))
+	})
+	return assembling, gaveUp
 }
 
 // forgetLocked erases a key assembled here once the last of the decisions
@@ -1099,6 +1244,15 @@ func (r *Receiver) takeShares(token krt.KeyReleaseToken, pk *pendingKey, custodi
 	if reason := r.notOfThisTurnLocked(turn, kept, entries); reason != "" {
 		r.mu.Unlock()
 		return 0, shared_errors.Authority(shared_errors.CodeAttestationDenied, "crosscloud.HandleKeyReleaseToken: "+reason, nil)
+	}
+	// A share under a decision whose share this server gave up at its
+	// custodian's asking is not taken (ADR 0044, decision 5): on the
+	// statement that said so the custodian released, or may release, to
+	// another server. Nothing goes on record against it for that.
+	if _, gave := r.gaveUp[gaveUpKey{custodian, release.DecisionID}]; gave {
+		r.mu.Unlock()
+		return 0, shared_errors.Authority(shared_errors.CodeAttestationDenied,
+			fmt.Sprintf("crosscloud.HandleKeyReleaseToken: this server gave up custodian %d's share under decision %q at that custodian's asking: no share under that decision is taken", custodian, release.DecisionID), nil)
 	}
 	// The sharings of each key this token brings, entry by entry: with what
 	// is held, no more sharings of a key than a custodian may have here. A

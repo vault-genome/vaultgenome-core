@@ -280,3 +280,90 @@ func TestFleet_ItsLastIndexIsTheStatementsToo(t *testing.T) {
 		t.Fatalf("a fleet is at most %d servers; a statement names an index up to %d", MaxFleetServers, sentinel.MaxFleetIndex)
 	}
 }
+
+// A custodian that released its share to a fleet server asks the server to
+// give it up (ADR 0044, decision 5). The server, which holds that share
+// alone and has assembled nothing with it, erases it and says so in the
+// statement that answers — to that custodian, under its chip and its
+// sentinel's key —, and takes no share under that decision afterwards. A
+// fleet server asks no server to give a share up.
+func TestStatementAsk_AFleetServerGivesUpAShareAtItsCustodiansAsking(t *testing.T) {
+	r := newRing(t)
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	_, canary, results, gen0 := r.atWork()
+	must(t, os.WriteFile(canary, []byte("read by an intruder"), 0o600))
+	if res := <-results; res.Outcome != sentinel.OutcomeCompromised {
+		t.Fatalf("the sentinel of fleet server 1 ended %+v", res)
+	}
+	r.receives(2, 0, 1)
+	r.goes.Store(2)
+
+	// Custodian 1 alone decides the move to server 2 and releases its
+	// share: one share is no key, and the server holds it.
+	ex, err := New(r.executorConfig(1))
+	must(t, err)
+	done := make(chan Report, 1)
+	go func() {
+		rep, _ := ex.Run(ctx)
+		done <- rep
+	}()
+	taking := r.sites[1].taking.Load()
+	held := func() int {
+		n := 0
+		view, _ := taking.CustodyView()
+		for _, k := range view.Keys {
+			n += len(k.Held)
+		}
+		return n
+	}
+	r.until("fleet server 2 to hold custodian 1's share", func() bool { return held() == 1 })
+	pr, err := ReadProgress(r.pol, r.custodians[0].audit.Events())
+	must(t, err)
+	if pr.Open == nil || pr.Open.Server != 2 {
+		t.Fatalf("custodian 1's open decision: %+v", pr.Open)
+	}
+	decision := pr.Open.DecisionID
+
+	// What the server says it is assembling, to another custodian.
+	seen, err := r.asksAs(2).Of(ctx, 2)
+	must(t, err)
+	if a := seen.Statement.Assembling; len(a) != 1 || a[0].Turn != 0 || a[0].KeyID != gen0.KeyID || len(a[0].Custodians) != 1 || a[0].Custodians[0] != 1 || a[0].Assembled ||
+		len(seen.Statement.GaveUp) != 0 || seen.GaveUp(1, 0, decision) {
+		t.Fatalf("what fleet server 2 says it holds of shares: %+v, gave up %+v", a, seen.Statement.GaveUp)
+	}
+
+	// Custodian 1 asks for its share to be given up.
+	first := r.asksAs(1)
+	given, err := first.GiveUp(ctx, 2, 0, decision)
+	must(t, err)
+	if !given.GaveUp(1, 0, decision) || given.GaveUp(1, 1, decision) || given.GaveUp(2, 0, decision) || given.GaveUp(1, 0, decision+"-another") ||
+		len(given.Statement.Assembling) != 0 || given.Statement.Asker != first.Asker || !bytes.Equal(given.Measurement, r.servers[1].chip.Measurement()) {
+		t.Fatalf("fleet server 2's statement to the custodian that asked its share to be given up: %+v", given.Statement)
+	}
+	if n := held(); n != 0 {
+		t.Fatalf("fleet server 2 holds %d shares after it gave up the only one", n)
+	}
+	// The custodian goes on with its decision while it is open: a share
+	// under it is not taken by that server any more.
+	for range 3 {
+		r.pass(time.Second)
+		time.Sleep(50 * time.Millisecond)
+		if n := held(); n != 0 {
+			t.Fatalf("fleet server 2 took a share under the decision it gave the share of up: it holds %d", n)
+		}
+	}
+
+	// A fleet server asks no server to give a share up.
+	if _, err := r.serverAsks(3).GiveUp(ctx, 2, 0, decision); err == nil || !strings.Contains(err.Error(), "a share is given up at the asking of the custodian that released it, and of no one else") {
+		t.Errorf("a fleet server asks a share to be given up: %v", err)
+	}
+
+	// The decision's life runs out with no restore: the turn is still to
+	// be moved.
+	r.pass(r.life())
+	rep := <-done
+	if rep.Status == StatusRestored {
+		t.Fatalf("the move was carried out from a share that was given up: %+v", rep)
+	}
+}

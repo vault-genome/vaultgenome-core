@@ -337,6 +337,19 @@ given release can still open.
   carry `GiveUp` — its own share of a turn, released under a decision of
   its — under the question's signature; a fleet server's question may
   not. A statement or a question that says neither is written as it was.
+- **A fleet server says what it holds of shares, and gives a share up at
+  its custodian's asking** (ADR 0044, decisions 3 and 5;
+  `internal/bootstrap/crosscloud`, `internal/vault/failover`). The
+  server's statement names, by turn and key, the custodians whose shares
+  it holds and whether a key was assembled from them. A custodian's
+  question that asks its share to be given up (`StatementAsk.GiveUp`)
+  has the server erase the share that custodian released to it under
+  that decision — only one it holds alone and has assembled nothing with
+  —, mark the decision for as long as a share may be kept, and take no
+  share under it while the mark stands, also one that was still on its
+  way. The statement to that custodian says what was given up
+  (`AskedStatement.GaveUp`). Such a question has a pace of its own. No
+  program asks so yet.
 
 ### Changed
 
