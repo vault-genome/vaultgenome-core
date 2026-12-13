@@ -346,13 +346,15 @@ func (e *Executor) custodianFailover(ctx context.Context, t Trigger) (Report, er
 	if err := p.ActiveAt(e.cfg.Clock.Now()); err != nil {
 		why = err.Error()
 	}
+	var stoodOn *ChosenRecord
 	if e.ring != nil && why == "" {
 		// Under a fleet the move goes to a server chosen now, at the trigger
 		// (ADR 0044, decision 5). No server to go to is no move: the trigger
 		// is declined on the record, and the turn is still to be moved.
-		server, err := e.cfg.Choose(ctx, t)
+		chosen, err := e.cfg.Choose(ctx, t)
+		stoodOn = chosen.Record
 		if err == nil {
-			err = e.goesTo(server)
+			err = e.goesTo(chosen.Server)
 		}
 		if err != nil {
 			e.to, e.toMachine, e.cfg.StandbyOutbox, e.cfg.StandbySentinel = Destination{}, nil, "", nil
@@ -364,7 +366,7 @@ func (e *Executor) custodianFailover(ctx context.Context, t Trigger) (Report, er
 		Decision: DecisionFailover, PolicySerial: p.Serial, PolicySHA256: p.Digest(), Sentinel: sid,
 		Trigger: t.Kind, TriggerAt: t.At, EvidenceSHA256: evidence[:],
 		StandbyKind: tee.Provider(e.to.Kind), StandbyEndpoint: e.to.Endpoint, DecidedAt: decidedAt,
-		Turn: e.turnOf(), Server: e.to.Server,
+		Turn: e.turnOf(), Server: e.to.Server, Chosen: stoodOn,
 	}
 	if len(t.PrimaryMeasurement) > 0 {
 		payload.PrimaryMeasurementHex = hex.EncodeToString(t.PrimaryMeasurement)

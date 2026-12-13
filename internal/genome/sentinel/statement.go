@@ -44,6 +44,11 @@ const (
 	MaxFleetIndex     = 255
 )
 
+// StatementEvery is the pace a fleet server answers one asker at when it
+// is not told another: once a second (ADR 0044, decision 3). One that was
+// answered within it holds the server's statement as of now.
+const StatementEvery = time.Second
+
 // MaxAssembling bounds the keys and turns a statement names shares of, and
 // MaxGaveUp the shares it says it gave up: what a server holds of either
 // is bounded by what a custodian may have on it at once.

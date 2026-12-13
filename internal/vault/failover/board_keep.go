@@ -65,7 +65,10 @@ type Board struct {
 	// patience is how long a question Tend sends has to be answered in:
 	// the rule's fresh_seconds, past which an answer counts for nothing.
 	patience time.Duration
-	log      *slog.Logger
+	// answer is how long a question asked at a trigger has to be answered
+	// in (Choose): the rule's answer_seconds.
+	answer time.Duration
+	log    *slog.Logger
 
 	// pins and sentinels are every fleet server's sentinel as the policy
 	// pins it, and what verifies the reports of its records: the chain of
@@ -94,14 +97,14 @@ type boardKept struct {
 	// last is the last statement of the server that verified; nil while
 	// none has.
 	last *AskedStatement
-	// askedAt is when the server was last asked, and onItsWay whether that
-	// question is still out. fault is why the last question that came back
-	// brought no statement — empty when it brought one — and faultAt when
-	// that question was asked.
-	askedAt  time.Time
-	onItsWay bool
-	fault    string
-	faultAt  time.Time
+	// askedAt is when the server was last asked, and out is closed when
+	// that question comes back: nil when none is on its way. fault is why
+	// the last question that came back brought no statement — empty when
+	// it brought one — and faultAt when that question was asked.
+	askedAt time.Time
+	out     chan struct{}
+	fault   string
+	faultAt time.Time
 }
 
 // NewBoard is the board of the custodian that asks as cfg.Ask says, of the
@@ -124,7 +127,7 @@ func NewBoard(cfg BoardConfig) (*Board, error) {
 	if !keeps || (cfg.Ask.Asker != sentinel.Asker{Custodian: me.SigningKeyID, Index: me.Index}) {
 		return nil, fmt.Errorf("failover: a board is kept by a custodian of policy serial %d, by its signing key and its place; %+v is none", p.Serial, cfg.Ask.Asker)
 	}
-	b := &Board{cfg: cfg, p: p, me: me, every: cfg.Every, patience: p.Fleet.Rule.Fresh(), log: cfg.Logger, kept: map[uint32]*boardKept{},
+	b := &Board{cfg: cfg, p: p, me: me, every: cfg.Every, patience: p.Fleet.Rule.Fresh(), answer: p.Fleet.Rule.Answer(), log: cfg.Logger, kept: map[uint32]*boardKept{},
 		pins: map[uint32]SentinelPin{}, sentinels: map[uint32]tee.Verifier{}, others: map[uint32]*boardOther{}, gave: map[uint32]time.Time{}}
 	for _, c := range p.Custody.Custodians {
 		if c.Index != me.Index {
@@ -151,6 +154,9 @@ func NewBoard(cfg BoardConfig) (*Board, error) {
 	return b, nil
 }
 
+// errOnItsWay: a server is asked one question at a time.
+var errOnItsWay = errors.New("is still on its way")
+
 // Ask asks one server of the fleet what it says of itself, now, and keeps
 // its statement when it verifies (StatementAsk.Of). A question that brings
 // none leaves the last statement that verified where it was — it grows old
@@ -162,11 +168,11 @@ func (b *Board) Ask(ctx context.Context, server uint32) error {
 	case !ok:
 		b.mu.Unlock()
 		return fmt.Errorf("failover: policy serial %d names no fleet server of index %d", b.p.Serial, server)
-	case k.onItsWay:
+	case k.out != nil:
 		b.mu.Unlock()
-		return fmt.Errorf("failover: this custodian's last question to fleet server %d is still on its way", server)
+		return fmt.Errorf("failover: this custodian's last question to fleet server %d %w", server, errOnItsWay)
 	}
-	k.onItsWay, k.askedAt = true, b.cfg.Ask.Clock.Now().UTC()
+	k.out, k.askedAt = make(chan struct{}), b.cfg.Ask.Clock.Now().UTC()
 	b.out++
 	b.mu.Unlock()
 	return b.ask(ctx, server, k)
@@ -178,7 +184,8 @@ func (b *Board) ask(ctx context.Context, server uint32, k *boardKept) error {
 	asked, err := b.cfg.Ask.Of(ctx, server)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	k.onItsWay = false
+	close(k.out)
+	k.out = nil
 	b.out--
 	b.idle.Broadcast()
 	if err != nil {
@@ -210,8 +217,8 @@ func (b *Board) Tend(ctx context.Context) {
 	b.mu.Lock()
 	var due []uint32
 	for _, s := range b.p.Fleet.Servers {
-		if k := b.kept[s.Index]; !k.onItsWay && (k.askedAt.IsZero() || now.Sub(k.askedAt) >= b.every) {
-			k.onItsWay, k.askedAt = true, now
+		if k := b.kept[s.Index]; k.out == nil && (k.askedAt.IsZero() || now.Sub(k.askedAt) >= b.every) {
+			k.out, k.askedAt = make(chan struct{}), now
 			due = append(due, s.Index)
 		}
 	}

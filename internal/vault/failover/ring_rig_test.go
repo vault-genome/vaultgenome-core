@@ -184,11 +184,11 @@ func (r *ring) executorConfig(i int) Config {
 			return r.outboxOf(server, turn)
 		},
 		Anchors: simulatedAnchor,
-		Choose: func(context.Context, Trigger) (uint32, error) {
+		Choose: func(context.Context, Trigger) (Chosen, error) {
 			if to := r.goes.Load(); to != 0 {
-				return to, nil
+				return Chosen{Server: to}, nil
 			}
-			return 0, errors.New("the drill names no server")
+			return Chosen{}, errors.New("the drill names no server")
 		},
 	}
 }

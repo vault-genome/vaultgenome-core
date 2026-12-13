@@ -20,7 +20,7 @@ import (
 // asker when a fleet server is not told: every statement is a report of
 // the TEE and a signature, and one that asks without pause is answered at
 // this pace, and the others at theirs.
-const DefaultStatementEvery = time.Second
+const DefaultStatementEvery = sentinel.StatementEvery
 
 // StatementConfig is what a server of a fleet says of itself with, to one
 // the operator's policy names (ADR 0044, decision 3): which server of the

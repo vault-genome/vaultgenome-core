@@ -45,6 +45,13 @@ func (q *questions) FetchStatement(ctx context.Context, endpoint string, query [
 	return q.via.FetchStatement(ctx, endpoint, query)
 }
 
+// holds has the answers of one endpoint held back from now on.
+func (q *questions) holds(endpoint string) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.held, q.free = endpoint, make(chan struct{})
+}
+
 // to is how many questions went to fleet server i.
 func (q *questions) to(r *ring, i uint32) int {
 	q.mu.Lock()

@@ -135,10 +135,13 @@ type Config struct {
 	// server, and the receipt of its restore. No verifier is given ready
 	// made: a server is verified as the policy pins it, and no other way.
 	Anchors func(kind tee.Provider) *tee.VerifierSpec
-	// Choose, under a policy that names a fleet, is the server a move goes
-	// to, chosen when a trigger is decided on (ADR 0044, decision 5): a
-	// server of the fleet other than the primary of the turn.
-	Choose func(ctx context.Context, t Trigger) (server uint32, err error)
+	// Choose, under a policy that names a fleet, chooses the server a move
+	// goes to when a trigger is decided on (ADR 0044, decision 5): a server
+	// of the fleet other than the primary of the turn, with what the choice
+	// stood on, which goes on the decision's record — also when no server
+	// could be chosen, and the decision is declined. A custodian's board
+	// chooses so (Board.Choose).
+	Choose func(ctx context.Context, t Trigger) (Chosen, error)
 }
 
 // Holder is what a custodian holds between failovers, as its keeper knows
@@ -456,6 +459,12 @@ type decidedPayload struct {
 	// standby.
 	Turn   *uint64 `json:"turn,omitempty"`
 	Server uint32  `json:"server,omitempty"`
+	// Chosen is what the choice of that server stood on (ADR 0044, decision
+	// 5): the custodian's order with every board's score, the facts each
+	// filter stood on for every server of the fleet, and the rule the
+	// server was chosen by. In a declined decision, what was found when no
+	// server could be chosen.
+	Chosen *ChosenRecord `json:"chosen,omitempty"`
 }
 
 // Failover acts on a trigger: choose the genome, record the decision,

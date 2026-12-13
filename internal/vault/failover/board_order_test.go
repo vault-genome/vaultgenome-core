@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"reflect"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	hostmachine "github.com/vault-genome/vaultgenome-core/internal/shared/machine"
 )
 
@@ -48,20 +50,47 @@ func (g *gives) Board(ctx context.Context, to Custodian, query []byte) ([]byte, 
 // drill. Each has asked every server once.
 func threeBoards(t *testing.T) (*ring, *gives, map[int]*Board) {
 	t.Helper()
-	r := newRing(t)
-	r.atWork()
-	r.machinesSaid()
+	d := boardsAtWork(t)
+	return d.ring, d.gives, d.boards
+}
+
+// boardsDrill is the drill of threeBoards with what the ring's first turn
+// stands on: the canary of the primary's sentinel, what that sentinel ends
+// with, and the generation it sealed first.
+type boardsDrill struct {
+	*ring
+	gives   *gives
+	boards  map[int]*Board
+	canary  string
+	results <-chan sentinel.Result
+	gen0    sentinel.SealRecord
+}
+
+func boardsAtWork(t *testing.T) *boardsDrill {
+	t.Helper()
+	d := &boardsDrill{ring: newRing(t), boards: map[int]*Board{}}
+	_, d.canary, d.results, d.gen0 = d.atWork()
+	d.machinesSaid()
 	for s := uint32(1); s <= 3; s++ {
-		r.receives(s, 0, 1)
+		d.receives(s, 0, 1)
 	}
-	g := &gives{boards: map[uint32]*Board{}, lies: map[uint32]func(context.Context, []byte) ([]byte, error){}, asked: map[uint32]int{}}
-	bs := map[int]*Board{}
+	d.gives = &gives{boards: map[uint32]*Board{}, lies: map[uint32]func(context.Context, []byte) ([]byte, error){}, asked: map[uint32]int{}}
 	for i := 1; i <= 3; i++ {
-		bs[i] = r.board(i, nil, func(cfg *BoardConfig) { cfg.Boards = g })
-		g.boards[uint32(i)] = bs[i]
-		asksServers(t, bs[i])
+		d.boards[i] = d.board(i, nil, func(cfg *BoardConfig) { cfg.Boards = d.gives })
+		d.gives.boards[uint32(i)] = d.boards[i]
+		asksServers(t, d.boards[i])
 	}
-	return r, g, bs
+	return d
+}
+
+// intruded has an intruder read the canary of the primary's sentinel: the
+// sentinel reports the compromise and ends.
+func (d *boardsDrill) intruded() {
+	d.t.Helper()
+	must(d.t, os.WriteFile(d.canary, []byte("read by an intruder"), 0o600))
+	if res := <-d.results; res.Outcome != sentinel.OutcomeCompromised {
+		d.t.Fatalf("the sentinel of fleet server 1 ended %+v", res)
+	}
 }
 
 // asksServers has a board ask every server of the fleet, one after

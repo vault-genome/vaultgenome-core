@@ -301,13 +301,19 @@ primary. On it a custodian, by itself:
    now, and waits for it no longer than the rule's `answer_seconds` —
    five when the policy does not say, and never longer than
    `fresh_seconds`: a server that has not answered by then is not chosen
-   on this trigger;
-2. chooses: among the servers that pass its own filters now, the one that
+   on this trigger. The servers are asked all at once; one that was asked
+   within the second before is not asked again — a server answers one
+   asker once in that time —, and a question that is on its way is
+   waited for;
+2. chooses: among the servers of its order whose statement is of now and
+   that pass its own filters as they stand after the asking, the one that
    already holds another custodian's share of this turn, the lowest index
-   if there are two; if none does, the first in its order;
+   if there are two; if none does, the first in its order. The
+   custodian's own share on a server is no such share;
 3. writes `FAILOVER_DECIDED` — the turn, the server, its order with every
    board's score, the facts each filter stood on — before anything is
-   released;
+   released. A trigger on which no server could be chosen is declined on
+   the record, with the same facts, and the turn is still to be moved;
 4. releases its share to that server, as ADR 0042 has it.
 
 **A share released twice.** A custodian that released to one server and

@@ -350,6 +350,21 @@ given release can still open.
   way. The statement to that custodian says what was given up
   (`AskedStatement.GaveUp`). Such a question has a pace of its own. No
   program asks so yet.
+- **At a trigger a custodian chooses by its board** (ADR 0044, decision
+  5; `internal/vault/failover`, `board_choice.go`). `Board.Choose` takes
+  the custodian's order and asks every server of it for a statement now
+  — all at once, waiting no longer than `answer_seconds`; a server asked
+  within the second before is not asked again, and a question on its way
+  is waited for. It chooses among the servers whose statement is of now
+  and that pass the custodian's filters as they stand then: the one that
+  already holds another custodian's share of this turn, the lowest index
+  of two, and otherwise the first in the order. `Config.Choose` returns
+  the choice with what it stood on, and `FAILOVER_DECIDED` keeps it
+  (`chosen`): the order with every board's score, each server's line and
+  whose shares of the turn it holds, the newest generation, the other
+  custodians' boards, the server and the rule it was chosen by. A
+  trigger on which no server could be chosen is declined with the same
+  record. No program is given a board yet.
 
 ### Changed
 
