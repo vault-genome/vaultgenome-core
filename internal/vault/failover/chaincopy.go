@@ -48,6 +48,66 @@ type ChainCopy struct {
 // the sentinel's key is named (the policy's sentinel ID).
 var sentinelIDRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,127}$`)
 
+// ringChainRE names, in the copy, the chain a fleet server's sentinel seals
+// in one turn of the ring: the sentinel's ID, then the serial of the policy
+// and the turn (copyName). No sentinel's key ID ends so (sentinel.KeyID).
+var ringChainRE = regexp.MustCompile(`^([a-z0-9][a-z0-9-]*)-p([0-9]{1,20})-t([0-9]{1,20})$`)
+
+// copyName names a chain in a custodian's copy of the chains it tends: the
+// ID of the sentinel that seals it, and — under a policy that names a fleet
+// — the serial of that policy and the turn with it (ADR 0044, decision 2).
+// A fleet server's sentinel seals a chain in each turn it is the primary
+// of, under one key, and each goes on from where a move left the genome:
+// two of them may hold records of the same generation numbers, and each
+// has a place of its own in the copy.
+func copyName(sentinelID string, turn *sentinel.RingTurn) string {
+	if turn == nil {
+		return sentinelID
+	}
+	return fmt.Sprintf("%s-p%d-t%d", sentinelID, turn.PolicySerial, turn.Turn)
+}
+
+// ringChain reads a name of the copy as the chain of a turn of the ring:
+// the sentinel that seals it, the serial of its policy and the turn. False
+// for the chain of a sentinel under a policy that names one standby.
+func ringChain(name string) (sentinelID string, serial, turn uint64, ok bool) {
+	m := ringChainRE.FindStringSubmatch(name)
+	if m == nil {
+		return "", 0, 0, false
+	}
+	serial, err := strconv.ParseUint(m[2], 10, 64)
+	if err != nil {
+		return "", 0, 0, false
+	}
+	if turn, err = strconv.ParseUint(m[3], 10, 64); err != nil {
+		return "", 0, 0, false
+	}
+	return m[1], serial, turn, true
+}
+
+// sealsChain says whether a chain of the copy, by its name, is one this
+// policy has sealed: the chain of the primary's sentinel it names — or, for
+// a policy that names a fleet, the chain of a turn of its own ring, sealed
+// by the sentinel of one of its servers.
+func (p Policy) sealsChain(name string) bool {
+	sid, serial, _, ring := ringChain(name)
+	if !ring {
+		// A policy that names a fleet names no primary's sentinel: the ID of
+		// the key it does not name is no chain's.
+		_, primary := p.Sentinel()
+		return !p.NamesFleet() && primary == name
+	}
+	if !p.NamesFleet() || p.Serial != serial {
+		return false
+	}
+	for _, s := range p.Fleet.Servers {
+		if _, id := s.SentinelKey(); id == sid {
+			return true
+		}
+	}
+	return false
+}
+
 // policyFileRE names a policy kept with a chain: its serial.
 var policyFileRE = regexp.MustCompile(`^policy-([0-9]{1,20})\.json$`)
 
@@ -215,6 +275,12 @@ func (c *ChainCopy) KeepHeartbeat(sentinelID string, h sentinel.Heartbeat, raw [
 // renamed into place). Another policy under a serial kept already is an
 // error: one serial is one policy.
 func (c *ChainCopy) KeepPolicy(sentinelID string, p Policy) error {
+	if _, _, _, ring := ringChain(sentinelID); ring != p.NamesFleet() || (ring && !p.sealsChain(sentinelID)) {
+		// The chain of a turn is kept with the policy whose ring the turn is
+		// of, and with no other; and a policy that names a fleet with no
+		// chain but one of a turn of its own.
+		return fmt.Errorf("failover: the chain %s is not one policy serial %d seals: it is not kept with that policy", sentinelID, p.Serial)
+	}
 	dir, err := c.Outbox(sentinelID)
 	if err != nil {
 		return err
@@ -260,7 +326,9 @@ func (c *ChainCopy) Chains() ([]string, error) {
 // Before is the newest policy kept with the copy of a sentinel's chain
 // whose serial is below that one and which names that sentinel as the
 // primary's — the policy the chain was last dealt under before —, verified
-// under the operator's key: none when the copy keeps no such policy.
+// under the operator's key: none when the copy keeps no such policy. Of the
+// chain of a turn of a ring it is the policy whose ring the turn is of
+// (Policy.sealsChain).
 func (c *ChainCopy) Before(sentinelID string, serial uint64, operator crypto.SuitePublicKey, kid string) (Policy, bool, error) {
 	dir, err := c.chainDir(sentinelID)
 	if err != nil {
@@ -295,7 +363,7 @@ func (c *ChainCopy) Before(sentinelID string, serial uint64, operator crypto.Sui
 		if p.Serial != n {
 			return Policy{}, false, fmt.Errorf("failover: the policy kept with the chain of %s as %s is serial %d", sentinelID, e.Name(), p.Serial)
 		}
-		if _, sid := p.Sentinel(); sid != sentinelID {
+		if !p.sealsChain(sentinelID) {
 			continue
 		}
 		best, found = p, true

@@ -6,7 +6,9 @@ package failover
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -82,7 +84,6 @@ func TestRingKeeper_IsOfATurnByItsCustodiansLog(t *testing.T) {
 		cfg.Before = func() map[string]map[ids.KeyID]uint64 { return nil }
 	}), noCount)
 	refused("chains before to count", with(0, 1, func(cfg *KeeperConfig) { cfg.Earlier = []string{r.servers[2].id()} }), noCount)
-	refused("a copy to keep", with(0, 1, func(cfg *KeeperConfig) { cfg.CopyTo = &ChainCopy{} }), noCount)
 	const noRedealing = "it is given nothing of a re-dealing of that set"
 	refused("a place", with(0, 1, func(cfg *KeeperConfig) { cfg.Place = 1 }), noRedealing)
 	refused("the machines of re-dealings", with(0, 1, func(cfg *KeeperConfig) { cfg.Machines = r.machineVerifiers() }), noRedealing)
@@ -203,6 +204,7 @@ func TestRingKeeper_IsOfATurnByItsCustodiansLog(t *testing.T) {
 // turn.
 func TestRingKeeper_TendsTheChainOfItsTurnAndOfNoOther(t *testing.T) {
 	r := newRing(t)
+	kept := r.keepsACopy(1)
 	s1, s2 := r.servers[0], r.servers[1]
 	ctx := context.Background()
 	endpoint := func(i int) string { return r.pol.Custody.Custodians[i-1].Endpoint }
@@ -463,6 +465,31 @@ func TestRingKeeper_TendsTheChainOfItsTurnAndOfNoOther(t *testing.T) {
 	} {
 		if got := back.ChainOf(keyID); got != want {
 			t.Fatalf("the generation of %s is of the chain %q on custodian one's log, want %q", keyID, got, want)
+		}
+	}
+
+	// Custodian one's own copy keeps the chain of each turn in a place of
+	// its own: what fleet server 1's sentinel sealed in turn 0, what server
+	// 2's sealed in turn 1 — and of turn 2 on server 1, under the key of
+	// turn 0, the policy and the heartbeat of that turn and no record: the
+	// records put there were of turn 0.
+	chains, err := kept.Chains()
+	must(t, err)
+	if want := []string{s1.id() + "-p7-t0", s1.id() + "-p7-t2", s2.id() + "-p7-t1"}; !slices.Equal(chains, slices.Sorted(slices.Values(want))) {
+		t.Fatalf("custodian one's copy holds the chains %v, want %v", chains, want)
+	}
+	for name, want := range map[string][]string{
+		s1.id() + "-p7-t0": {sentinel.RecordName(0), sentinel.RecordName(1), sentinel.RecordName(2)},
+		s2.id() + "-p7-t1": {sentinel.RecordName(2), sentinel.RecordName(3)},
+		s1.id() + "-p7-t2": nil,
+	} {
+		dir, err := kept.Outbox(name)
+		must(t, err)
+		if got := recordsIn(t, dir); !slices.Equal(got, want) {
+			t.Fatalf("the copy of the chain %s holds the records %v, want %v", name, got, want)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "policy-7.json")); err != nil {
+			t.Fatalf("the copy of the chain %s keeps no policy: %v", name, err)
 		}
 	}
 }

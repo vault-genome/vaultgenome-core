@@ -120,9 +120,14 @@ func (c *sentinelChain) read(src chainSource) (sentinelRead, bool, error) {
 	if err != nil {
 		return sentinelRead{}, false, err
 	}
-	var trusted, signed []sentinel.SealRecord
+	var trusted, signed, all []sentinel.SealRecord
 	reached := false // the copy holds the chain up to the sentinel's last link
 	for _, rec := range chain {
+		if ofTurn(rec.Turn()) {
+			// Every record of this chain, for the custodian's own copy of
+			// it: under a fleet, those the sentinel sealed in this turn.
+			all = append(all, rec)
+		}
 		if rec.Custody != nil {
 			signed = append(signed, rec)
 		}
@@ -142,7 +147,7 @@ func (c *sentinelChain) read(src chainSource) (sentinelRead, bool, error) {
 	// A copy that is still behind the sentinel's last word is read again at
 	// the next read: its records are on their way.
 	c.trusted, c.signed, c.last, c.sum, c.reached = trusted, signed, last.Generation, last.BundleSHA256, reached
-	return sentinelRead{heartbeat: h, raw: raw, all: chain, anew: true}, true, nil
+	return sentinelRead{heartbeat: h, raw: raw, all: all, anew: true}, true, nil
 }
 
 // sealed is what the sentinel's record of a generation says of its sharing,

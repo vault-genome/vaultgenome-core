@@ -140,7 +140,9 @@ confirmed: its word — which names the generation restored — is what that
 server's sentinel seals under, and it is given for as long as the
 decision stands open. A keeper whose turn is over gives no word. The word
 of a turn offers a key the keeper of that turn made, so that no key of a
-custodian's is offered in two turns.
+custodian's is offered in two turns. The custodian's own copy of the
+chains it tends keeps the chain of each turn in a place of its own, with
+the policy whose ring the turn is of.
 
 A custodian carries out the move of the turn its log has the ring in, and
 no other. It releases its share under the decision that is open on its

@@ -4,6 +4,7 @@
 package failover
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -51,6 +52,7 @@ type ringMove struct {
 // sentinel key, another chain.
 func TestRing_ThreeTurnsInARow(t *testing.T) {
 	r := newRing(t)
+	kept := r.keepsACopy(1)
 	ctx := context.Background()
 	endpoint := func(i int) string { return r.pol.Custody.Custodians[i-1].Endpoint }
 	tendAll := func(ks map[int]*Keeper) {
@@ -274,6 +276,145 @@ func TestRing_ThreeTurnsInARow(t *testing.T) {
 		if len(chains) != 2 || !chains["turn 0"] || !chains["turn 3"] {
 			t.Fatalf("custodian %d holds shares of fleet server 1's sentinel in %v, want turn 0 and turn 3", i, chains)
 		}
+	}
+
+	// Custodian one's own copy keeps the chain of each turn in a place of
+	// its own — the two that fleet server 1's sentinel sealed among them,
+	// each with the generations of its turn. Under the operator's next
+	// policy the custodian tends each on from that copy, closed: the policy
+	// kept with a chain is the one whose ring its turn is of, and the keeper
+	// of turn 0 holds from the copy what the custodian held of that turn.
+	s1, c1 := r.servers[0].id(), r.custodians[0]
+	names := []string{s1 + "-p7-t0", r.servers[1].id() + "-p7-t1", r.servers[2].id() + "-p7-t2", s1 + "-p7-t3"}
+	chains, err := kept.Chains()
+	must(t, err)
+	if !slices.Equal(chains, slices.Sorted(slices.Values(names))) {
+		t.Fatalf("custodian one's copy holds the chains %v, want %v", chains, names)
+	}
+	records := map[string][]string{}
+	for _, name := range names {
+		dir, err := kept.Outbox(name)
+		must(t, err)
+		if records[name] = recordsIn(t, dir); len(records[name]) < 2 {
+			t.Fatalf("the copy of the chain %s holds the records %v", name, records[name])
+		}
+		before, ok, err := kept.Before(name, r.pol.Serial+1, r.operator.Public(), "operator-1")
+		must(t, err)
+		if !ok || !bytes.Equal(before.Digest(), r.pol.Digest()) {
+			t.Fatalf("the policy kept with the chain %s: %v, serial %d", name, ok, before.Serial)
+		}
+		if _, ok, err := kept.Before(name, r.pol.Serial, r.operator.Public(), "operator-1"); err != nil || ok {
+			t.Fatalf("a policy before serial %d kept with the chain %s: %v, %v", r.pol.Serial, name, ok, err)
+		}
+	}
+	if slices.ContainsFunc(records[names[0]], func(rec string) bool { return slices.Contains(records[names[3]], rec) }) {
+		t.Fatalf("the chains of turn 0 and of turn 3 hold a generation in common: %v and %v", records[names[0]], records[names[3]])
+	}
+	if _, ok, err := kept.Before(s1, r.pol.Serial+1, r.operator.Public(), "operator-1"); err != nil || ok {
+		t.Fatalf("a policy kept with the chain of fleet server 1's sentinel in no turn: %v, %v", ok, err)
+	}
+	dir, err := kept.Outbox(names[0])
+	must(t, err)
+	under := r.turnKeeperConfig(1, 0, 1)
+	under.Closed, under.Under, under.Outbox, under.CopyTo = true, r.pol.Serial+1, dir, nil
+	k, err := NewKeeper(under)
+	must(t, err)
+	tend(t, k)
+	held, err := k.Held()
+	must(t, err)
+	var of0 []string
+	for _, h := range heldOn(t, c1) {
+		if h.Sentinel == s1 && *h.Turn == 0 {
+			of0 = append(of0, string(h.KeyID))
+		}
+	}
+	if len(of0) < 2 || !slices.Equal(held, of0) {
+		t.Fatalf("under the next policy the keeper of turn 0 holds %v from the copy; custodian one's log has it hold %v of that turn", held, of0)
+	}
+}
+
+// A chain has a name in a custodian's copy: its sentinel's ID, and under a
+// policy that names a fleet the serial of the policy and the turn with it.
+// A chain is kept with the policy that seals it, and with no other.
+func TestChainCopy_NamesTheChainOfATurn(t *testing.T) {
+	r := newRing(t)
+	q := newQuorum(t)
+	s1 := r.servers[0].id()
+	_, primary := q.pol.Sentinel()
+	if got := copyName(s1, &sentinel.RingTurn{PolicySerial: 7, PolicySHA256: hex.EncodeToString(r.pol.Digest()), Turn: 3}); got != s1+"-p7-t3" {
+		t.Fatalf("the chain of turn 3 is named %q", got)
+	}
+	if got := copyName(primary, nil); got != primary {
+		t.Fatalf("the chain of a sentinel under one standby is named %q", got)
+	}
+	type turnChain struct {
+		sentinel     string
+		serial, turn uint64
+	}
+	for name, want := range map[string]*turnChain{
+		s1 + "-p7-t3":                    {s1, 7, 3},
+		s1 + "-p12-t0":                   {s1, 12, 0},
+		s1:                               nil,
+		s1 + "-p7":                       nil,
+		s1 + "-t3":                       nil,
+		s1 + "-p7-t3-x":                  nil,
+		"-p7-t3":                         nil,
+		s1 + "-p99999999999999999999-t3": nil,
+		s1 + "-p7-t99999999999999999999": nil,
+	} {
+		sid, serial, turn, ok := ringChain(name)
+		if want == nil {
+			if ok {
+				t.Errorf("%q read as the chain of turn %d of policy serial %d", name, turn, serial)
+			}
+			continue
+		}
+		if !ok || sid != want.sentinel || serial != want.serial || turn != want.turn {
+			t.Errorf("%q read as %q, serial %d, turn %d, %v", name, sid, serial, turn, ok)
+		}
+	}
+	_, noKey := r.pol.Sentinel()                // the ID of the sentinel key a fleet's policy does not name
+	for name, want := range map[string][2]bool{ // sealed by the fleet's policy, by the policy of one standby
+		noKey:                             {false, false},
+		s1 + "-p7-t3":                     {true, false},
+		s1 + "-p8-t0":                     {false, false},
+		"sentinel-0000000000000000-p7-t0": {false, false},
+		s1:                                {false, false},
+		primary:                           {false, true},
+		primary + "-p7-t0":                {false, false},
+	} {
+		if got := [2]bool{r.pol.sealsChain(name), q.pol.sealsChain(name)}; got != want {
+			t.Errorf("the chain %q is sealed by the fleet's policy, by the policy of one standby: %v, want %v", name, got, want)
+		}
+	}
+	c, err := OpenChainCopy(filepath.Join(t.TempDir(), "chains"))
+	must(t, err)
+	must(t, c.KeepPolicy(s1+"-p7-t3", r.pol))
+	must(t, c.KeepPolicy(primary, q.pol))
+	for name, p := range map[string]Policy{s1: r.pol, s1 + "-p8-t0": r.pol, "sentinel-0000000000000000-p7-t0": r.pol, primary + "-p7-t0": q.pol} {
+		if err := c.KeepPolicy(name, p); err == nil || !strings.Contains(err.Error(), "is not one policy serial 7 seals") {
+			t.Errorf("a policy kept with the chain %q, which it does not seal: %v", name, err)
+		}
+	}
+	chains, err := c.Chains()
+	must(t, err)
+	if !slices.Equal(chains, slices.Sorted(slices.Values([]string{s1 + "-p7-t3", primary}))) {
+		t.Fatalf("the copy holds the chains %v", chains)
+	}
+	// A policy put beside a chain it does not seal — by whoever can write
+	// in the copy — is not the policy that chain was dealt under.
+	kept, err := c.Outbox(s1 + "-p7-t3")
+	must(t, err)
+	raw, err := os.ReadFile(filepath.Join(kept, "policy-7.json"))
+	must(t, err)
+	other, err := c.Outbox(s1 + "-p9-t0")
+	must(t, err)
+	must(t, os.WriteFile(filepath.Join(other, "policy-7.json"), raw, 0o600))
+	if _, ok, err := c.Before(s1+"-p9-t0", 10, r.operator.Public(), "operator-1"); err != nil || ok {
+		t.Fatalf("the policy of serial 7 taken as the one the chain of turn 0 of serial 9 was dealt under: %v, %v", ok, err)
+	}
+	if p, ok, err := c.Before(s1+"-p7-t3", 10, r.operator.Public(), "operator-1"); err != nil || !ok || p.Serial != 7 {
+		t.Fatalf("the policy the chain of turn 3 of serial 7 was dealt under: %v, %v", ok, err)
 	}
 }
 

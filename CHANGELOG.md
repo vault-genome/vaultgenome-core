@@ -133,10 +133,9 @@ given release can still open.
   once it holds the words of as many custodians as give a key back, so
   that no share of a turn goes to an escrow key of the policy its
   custodian may hold no more. Under a fleet a keeper destroys no key on the
-  policy's count, keeps no copy of its chain and takes no part in a
-  re-dealing of its set, and is given nothing for them. The records of a
-  policy that names one standby name no turn, and are written as they
-  were.
+  policy's count and takes no part in a re-dealing of its set, and is
+  given nothing for them. The records of a policy that names one standby
+  name no turn, and are written as they were.
 - **A custodian carries out the move of a turn** (ADR 0044, decision 2;
   `internal/vault/failover`). Under a policy that names a fleet an
   executor is of the turn its custodian's log has the ring in, on that
@@ -163,6 +162,17 @@ given release can still open.
   second, to a third and back to the first — are carried out in the
   package's tests with no new signature. No command carries a fleet
   policy out yet.
+- **A custodian's copy of its chains is kept by the turn** (ADR 0044,
+  decision 2; `internal/vault/failover`, `chaincopy.go`). A fleet
+  server's sentinel seals a chain in each turn it is the primary of,
+  under one key, and two of them may hold records of the same generation
+  numbers. The custodian's own copy keeps the chain of a turn in a place
+  of its own, named by the sentinel, the policy's serial and the turn,
+  with the records the sentinel sealed in that turn and no other, and
+  with the policy whose ring the turn is of; under the operator's next
+  policy the chain is tended on from there, closed, as a chain before the
+  policy in force is. A chain of a sentinel under a policy that names one
+  standby is kept where it was.
 
 ### Changed
 

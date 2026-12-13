@@ -49,6 +49,10 @@ type ring struct {
 	// goes is the fleet server the drill has every custodian choose for the
 	// move it decides on next (Config.Choose).
 	goes atomic.Uint32
+	// copies are the custodians' own copies of the chains they tend, by the
+	// custodian's number: a keeper of a custodian that has one keeps its
+	// chain there (KeeperConfig.CopyTo).
+	copies map[int]*ChainCopy
 }
 
 // ringSite is a fleet server at its endpoint: what answers there while a
@@ -214,6 +218,33 @@ func (r *ring) receives(server uint32, turn uint64, primary uint32) string {
 	return site.restores
 }
 
+// keepsACopy gives custodian i a copy of its own of the chains it tends.
+func (r *ring) keepsACopy(i int) *ChainCopy {
+	r.t.Helper()
+	c, err := OpenChainCopy(filepath.Join(r.t.TempDir(), "chains"))
+	must(r.t, err)
+	if r.copies == nil {
+		r.copies = map[int]*ChainCopy{}
+	}
+	r.copies[i] = c
+	return c
+}
+
+// recordsIn are the generations whose seal records a directory holds, by
+// their file names, in their order.
+func recordsIn(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	must(t, err)
+	var out []string
+	for _, e := range entries {
+		if recordFileRE.MatchString(e.Name()) {
+			out = append(out, e.Name())
+		}
+	}
+	return out
+}
+
 // outboxOf is where the sentinel of a fleet server writes in a turn, and
 // each custodian's copy of it.
 func (r *ring) outboxOf(server uint32, turn uint64) string {
@@ -235,7 +266,7 @@ func (r *ring) turnKeeperConfig(i int, turn uint64, server uint32) KeeperConfig 
 	r.t.Helper()
 	cfg := r.keeperConfig(i, shared_time.NewSystemClock())
 	cfg.Standby, cfg.StandbyVerifier = nil, nil
-	cfg.Turn, cfg.Server, cfg.Outbox = &turn, server, r.outboxOf(server, turn)
+	cfg.Turn, cfg.Server, cfg.Outbox, cfg.CopyTo = &turn, server, r.outboxOf(server, turn), r.copies[i]
 	if server >= 1 && int(server) <= len(r.servers) {
 		cfg.Primary = r.servers[server-1].verifier()
 	}

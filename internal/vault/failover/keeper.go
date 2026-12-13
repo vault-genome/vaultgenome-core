@@ -242,11 +242,12 @@ type KeeperConfig struct {
 	//
 	// Under a fleet no one server's word says that a later generation is
 	// held whole, and no key is destroyed on the policy's count: the keeper
-	// is given no standby to ask, no chain before its own to count (Before,
-	// Earlier) and no copy to keep (CopyTo). It tends what the turn's
-	// sentinel deals to the policy's own set, and is given nothing of a
-	// re-dealing of that set (Place, Machines, Shown, Shows, Redealt,
-	// Inherited, Inherits). Nil and 0 under a policy that names one standby.
+	// is given no standby to ask, and no chain before its own to count
+	// (Before, Earlier). It tends what the turn's sentinel deals to the
+	// policy's own set, and is given nothing of a re-dealing of that set
+	// (Place, Machines, Shown, Shows, Redealt, Inherited, Inherits). Its own
+	// copy of the chain (CopyTo) is kept by the turn: the chain of each turn
+	// in a place of its own. Nil and 0 under a policy that names one standby.
 	Turn   *uint64
 	Server uint32
 	// Closed makes this the keeper of the primary's chain once this policy's
@@ -688,8 +689,8 @@ func NewKeeper(cfg KeeperConfig) (*Keeper, error) {
 		return nil, fmt.Errorf("failover: policy serial %d names a fleet: a keeper tends the chain of one turn of its ring, and was told no turn", cfg.Policy.Serial)
 	case fleet && (cfg.Continued || cfg.Restored != nil):
 		return nil, errors.New("failover: under a policy that names a fleet a keeper is of a turn, and the generation its chain goes on from is on this custodian's own log: neither Continued nor Restored is given")
-	case fleet && (cfg.Standby != nil || cfg.StandbyVerifier != nil || cfg.Before != nil || len(cfg.Earlier) > 0 || cfg.CopyTo != nil):
-		return nil, errors.New("failover: under a policy that names a fleet no key is destroyed on the policy's count: a keeper is given no standby to ask, no chain before its own to count and no copy to keep")
+	case fleet && (cfg.Standby != nil || cfg.StandbyVerifier != nil || cfg.Before != nil || len(cfg.Earlier) > 0):
+		return nil, errors.New("failover: under a policy that names a fleet no key is destroyed on the policy's count: a keeper is given no standby to ask, and no chain before its own to count")
 	case fleet && (cfg.Place != 0 || cfg.Machines != nil || cfg.Shown != nil || cfg.Shows != nil || cfg.Redealt != nil || len(cfg.Inherited) > 0 || cfg.Inherits != nil):
 		return nil, errors.New("failover: under a policy that names a fleet a keeper tends what the turn's sentinel deals to the policy's own set: it is given nothing of a re-dealing of that set")
 	case !fleet && (cfg.Turn != nil || cfg.Server != 0):
@@ -2054,6 +2055,10 @@ func (k *Keeper) trusted() ([]sentinel.SealRecord, time.Time, error) {
 	return k.sc.trusted, r.heartbeat.At, nil
 }
 
+// copyName is where the custodian's own copy keeps the chain this keeper
+// tends: by its sentinel, and under a fleet by its turn with it (copyName).
+func (k *Keeper) copyName() string { return copyName(k.sid, k.turn) }
+
 // keepCopy has the custodian's own copy of this sentinel's chain
 // (KeeperConfig.CopyTo) hold what this custodian's copy of the outbox holds
 // of it, as last read — each generation it does not hold whole yet, its
@@ -2070,18 +2075,18 @@ func (k *Keeper) keepCopy(h sentinel.Heartbeat, raw []byte) {
 	}
 	var faults []error
 	if !k.policyKept {
-		if err := c.KeepPolicy(k.sid, k.cfg.Policy); err != nil {
+		if err := c.KeepPolicy(k.copyName(), k.cfg.Policy); err != nil {
 			faults = append(faults, err)
 		} else {
 			k.policyKept = true
 		}
 	}
-	pending, err := c.Keep(k.sid, k.cfg.Outbox, k.pub, k.toCopy)
+	pending, err := c.Keep(k.copyName(), k.cfg.Outbox, k.pub, k.toCopy)
 	k.toCopy = pending
 	if err != nil {
 		faults = append(faults, err)
 	}
-	seq, err := c.KeepHeartbeat(k.sid, h, raw, k.pub, k.copySeq)
+	seq, err := c.KeepHeartbeat(k.copyName(), h, raw, k.pub, k.copySeq)
 	k.copySeq = seq
 	if err != nil {
 		faults = append(faults, err)
