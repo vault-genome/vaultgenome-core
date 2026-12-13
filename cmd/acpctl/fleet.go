@@ -22,13 +22,13 @@ const fleetServerUsage = "identity=FILE,endpoint=URL,place=NAME,label=TEXT, and 
 
 // fleetRule is the rule of a fleet as `failover issue` takes it.
 type fleetRule struct {
-	fresh, lag, lease                                  time.Duration
+	fresh, lag, lease, answer                          time.Duration
 	weights                                            string
 	minProcessors, minMemory, minRoom, minAccelerators int64
 }
 
 func (r fleetRule) said() bool {
-	return r.fresh != 0 || r.lag != 0 || r.lease != 0 || r.weights != "" || r.minProcessors != 0 || r.minMemory != 0 || r.minRoom != 0 || r.minAccelerators != 0
+	return r.fresh != 0 || r.lag != 0 || r.lease != 0 || r.answer != 0 || r.weights != "" || r.minProcessors != 0 || r.minMemory != 0 || r.minRoom != 0 || r.minAccelerators != 0
 }
 
 // fleetServerFromFlag reads one value of `failover issue --fleet-server`.
@@ -131,12 +131,12 @@ func fleetFromFlags(servers []string, primary uint, rule fleetRule) (*failover.F
 	case len(servers) == 0 && primary == 0 && !rule.said():
 		return nil, nil
 	case len(servers) == 0:
-		return nil, errors.New("--fleet-primary and the rule's flags (--fleet-fresh, --fleet-lag, --fleet-lease, --fleet-weights, --fleet-min-…) go with the fleet: pass --fleet-server for each server")
+		return nil, errors.New("--fleet-primary and the rule's flags (--fleet-fresh, --fleet-lag, --fleet-lease, --fleet-answer, --fleet-weights, --fleet-min-…) go with the fleet: pass --fleet-server for each server")
 	}
 	for _, d := range []struct {
 		name string
 		d    time.Duration
-	}{{"--fleet-fresh", rule.fresh}, {"--fleet-lag", rule.lag}, {"--fleet-lease", rule.lease}} {
+	}{{"--fleet-fresh", rule.fresh}, {"--fleet-lag", rule.lag}, {"--fleet-lease", rule.lease}, {"--fleet-answer", rule.answer}} {
 		if d.d < 0 || d.d%time.Second != 0 {
 			return nil, fmt.Errorf("%s %s: a whole number of seconds, and not negative", d.name, d.d)
 		}
@@ -146,7 +146,8 @@ func fleetFromFlags(servers []string, primary uint, rule fleetRule) (*failover.F
 	}
 	f := &failover.Fleet{
 		Primary: uint32(primary), //nolint:gosec // held to the fleet's size when the policy is signed
-		Rule:    failover.Rule{FreshSeconds: int64(rule.fresh / time.Second), LagSeconds: int64(rule.lag / time.Second), LeaseSeconds: int64(rule.lease / time.Second)},
+		Rule: failover.Rule{FreshSeconds: int64(rule.fresh / time.Second), LagSeconds: int64(rule.lag / time.Second),
+			LeaseSeconds: int64(rule.lease / time.Second), AnswerSeconds: int64(rule.answer / time.Second)},
 	}
 	if rule.weights != "" {
 		parts := strings.Split(rule.weights, ",")
@@ -203,8 +204,8 @@ func describeFleetServer(s failover.FleetServer) string {
 // describeRule is the line of `failover verify` for the fleet's rule.
 func describeRule(r failover.Rule) string {
 	w := r.Weight()
-	line := fmt.Sprintf("a server's statement no older than %s; its copy no more than %s behind; a lease of %s; a score of copy %d, answer %d, headroom %d, processor %d",
-		r.Fresh(), r.Lag(), r.Lease(), w.Copy, w.Answer, w.Headroom, w.Processor)
+	line := fmt.Sprintf("a server's statement no older than %s, and at a trigger within %s; its copy no more than %s behind; a lease of %s; a score of copy %d, answer %d, headroom %d, processor %d",
+		r.Fresh(), r.Answer(), r.Lag(), r.Lease(), w.Copy, w.Answer, w.Headroom, w.Processor)
 	if res := r.Resources; res != nil {
 		line += fmt.Sprintf("; a server has at least %d processors, %d bytes of memory, %d bytes of room for bundles, %d accelerators", res.MinProcessors, res.MinMemoryBytes, res.MinBundleRoomBytes, res.MinAccelerators)
 	}

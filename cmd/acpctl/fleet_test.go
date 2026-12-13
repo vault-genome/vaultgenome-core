@@ -131,7 +131,7 @@ func TestFailover_IssueVerifyWithAFleet(t *testing.T) {
 		"fleet:            3 servers in 3 places; the ring starts on server 1 (a)",
 		"server 2:       b — simulated https://b.example:8443, place cloud-2",
 		"pinned by its sentinel's attestation key",
-		"rule:             a server's statement no older than 1m0s; its copy no more than 2m0s behind; a lease of 20s; a score of copy 40, answer 20, headroom 20, processor 20",
+		"rule:             a server's statement no older than 1m0s, and at a trigger within 5s; its copy no more than 2m0s behind; a lease of 20s; a score of copy 40, answer 20, headroom 20, processor 20",
 		"custody:          any 2 of 3 custodians",
 		"triggers:         compromise report, no heartbeat for 30s",
 	} {
@@ -143,12 +143,12 @@ func TestFailover_IssueVerifyWithAFleet(t *testing.T) {
 
 	// Where the ring starts and the rule, as the operator says them.
 	code, _, stderr = runCmd(failoverRun, with(append(append([]string{}, both...), "--heartbeat-timeout", "90s", "--fleet-primary", "2",
-		"--fleet-fresh", "30s", "--fleet-lag", "45s", "--fleet-lease", "1m", "--fleet-weights", "25, 25,25,25",
+		"--fleet-fresh", "30s", "--fleet-lag", "45s", "--fleet-lease", "1m", "--fleet-answer", "10s", "--fleet-weights", "25, 25,25,25",
 		"--fleet-min-processors", "8", "--fleet-min-memory-bytes", "34359738368", "--fleet-min-bundle-room-bytes", "107374182400", "--fleet-min-accelerators", "1")...)...)
 	require.Equal(t, 0, code, stderr)
 	p, _ = read()
 	require.EqualValues(t, 2, p.Fleet.Primary)
-	require.Equal(t, failover.Rule{FreshSeconds: 30, LagSeconds: 45, LeaseSeconds: 60,
+	require.Equal(t, failover.Rule{FreshSeconds: 30, LagSeconds: 45, LeaseSeconds: 60, AnswerSeconds: 10,
 		Weights:   &failover.Weights{Copy: 25, Answer: 25, Headroom: 25, Processor: 25},
 		Resources: &failover.Resources{MinProcessors: 8, MinMemoryBytes: 34359738368, MinBundleRoomBytes: 107374182400, MinAccelerators: 1}}, p.Fleet.Rule)
 
@@ -188,30 +188,33 @@ func TestFailover_IssueVerifyWithAFleet(t *testing.T) {
 		code int
 		want string
 	}{
-		"a sentinel beside the fleet":    {with(append(append([]string{}, both...), "--sentinel-pub", spub)...), 2, "names no sentinel, no standby and no primary of its own"},
-		"a standby beside the fleet":     {with(append(append([]string{}, both...), "--standby-kind", "gcp-sev-snp")...), 2, "names no sentinel, no standby and no primary of its own"},
-		"an arming beside the fleet":     {with(append(append([]string{}, both...), "--sentinel-arming", strings.Repeat("a", 64))...), 2, "names no sentinel, no standby and no primary of its own"},
-		"the rule and no fleet":          {with(append(append([]string{}, standby...), "--fleet-lease", "10s")...), 2, "go with the fleet"},
-		"where it starts and no fleet":   {with(append(append([]string{}, standby...), "--fleet-primary", "2")...), 2, "go with the fleet"},
-		"no serial":                      {append([]string{"issue", "--key", opSeed, "--kid", "operator-1", "--out", policy}, both...), 2, "with --fleet-server, --key, --kid, --serial and --out are required"},
-		"two servers":                    {with(append(append([]string{}, fleet[:4]...), custody...)...), 1, "a ring goes round at least 3"},
-		"no custodians":                  {with(fleet...), 1, "names the custodians that carry it out"},
-		"no heartbeat timeout":           {append([]string{"issue", "--key", opSeed, "--kid", "operator-1", "--serial", "9", "--out", policy}, both...), 1, "heartbeat_timeout_seconds is required"},
-		"a lease as long as the silence": {with(append(append([]string{}, both...), "--fleet-lease", "25s")...), 1, "shorter than the heartbeat timeout"},
-		"a lease of half a second":       {with(append(append([]string{}, both...), "--fleet-lease", "500ms")...), 2, "a whole number of seconds"},
-		"the ring starts past the end":   {with(append(append([]string{}, both...), "--fleet-primary", "4")...), 1, "fleet.primary 4"},
-		"three weights":                  {with(append(append([]string{}, both...), "--fleet-weights", "50,25,25")...), 2, "four numbers that add to 100"},
-		"a weight that is no number":     {with(append(append([]string{}, both...), "--fleet-weights", "40,20,20,x")...), 2, "is not a number"},
-		"weights of ninety":              {with(append(append([]string{}, both...), "--fleet-weights", "40,20,20,10")...), 1, "the weights add to 100"},
-		"an identity without the key":    {with(append([]string{"--fleet-server", "identity=" + noKey + ",endpoint=https://n.example:8443,place=cloud-9,label=n"}, both...)...), 2, "print the server's identity with --key"},
-		"an identity that is not there":  {with(append([]string{"--fleet-server", "identity=" + filepath.Join(dir, "absent.json") + ",endpoint=https://n.example:8443,place=cloud-9,label=n"}, both...)...), 2, "--fleet-server 1"},
-		"a label twice":                  {with(append([]string{"--fleet-server", server("a", "cloud-1") + ",label=again"}, custody...)...), 2, "label is given twice"},
-		"no label":                       {with(append([]string{"--fleet-server", "identity=" + serverIDs["a"] + ",endpoint=https://a.example:8443,place=cloud-1"}, custody...)...), 2, "no label"},
-		"a part that is none":            {with(append([]string{"--fleet-server", server("a", "cloud-1") + ",colour=red"}, custody...)...), 2, "is not one of identity"},
-		"a part with nothing":            {with(append([]string{"--fleet-server", server("a", "cloud-1") + ",chip="}, custody...)...), 2, "want identity=FILE"},
-		"a floor past a byte":            {with(append([]string{"--fleet-server", server("a", "cloud-1") + ",floor-snp=300"}, custody...)...), 2, "0 to 255"},
-		"a floor twice":                  {with(append([]string{"--fleet-server", server("a", "cloud-1") + ",floor-snp=1,floor-snp=2"}, custody...)...), 2, "floor-snp is given twice"},
-		"a chip for a simulated server":  {with(append([]string{"--fleet-server", server("a", "cloud-1") + ",chip=" + chip, "--fleet-server", server("b", "cloud-2"), "--fleet-server", server("c", "cloud-3")}, custody...)...), 1, "names no chip, no provider and no floor"},
+		"a sentinel beside the fleet":               {with(append(append([]string{}, both...), "--sentinel-pub", spub)...), 2, "names no sentinel, no standby and no primary of its own"},
+		"a standby beside the fleet":                {with(append(append([]string{}, both...), "--standby-kind", "gcp-sev-snp")...), 2, "names no sentinel, no standby and no primary of its own"},
+		"an arming beside the fleet":                {with(append(append([]string{}, both...), "--sentinel-arming", strings.Repeat("a", 64))...), 2, "names no sentinel, no standby and no primary of its own"},
+		"the rule and no fleet":                     {with(append(append([]string{}, standby...), "--fleet-lease", "10s")...), 2, "go with the fleet"},
+		"where it starts and no fleet":              {with(append(append([]string{}, standby...), "--fleet-primary", "2")...), 2, "go with the fleet"},
+		"no serial":                                 {append([]string{"issue", "--key", opSeed, "--kid", "operator-1", "--out", policy}, both...), 2, "with --fleet-server, --key, --kid, --serial and --out are required"},
+		"two servers":                               {with(append(append([]string{}, fleet[:4]...), custody...)...), 1, "a ring goes round at least 3"},
+		"no custodians":                             {with(fleet...), 1, "names the custodians that carry it out"},
+		"no heartbeat timeout":                      {append([]string{"issue", "--key", opSeed, "--kid", "operator-1", "--serial", "9", "--out", policy}, both...), 1, "heartbeat_timeout_seconds is required"},
+		"a lease as long as the silence":            {with(append(append([]string{}, both...), "--fleet-lease", "25s")...), 1, "shorter than the heartbeat timeout"},
+		"a lease of half a second":                  {with(append(append([]string{}, both...), "--fleet-lease", "500ms")...), 2, "a whole number of seconds"},
+		"a wait for an answer of half a second":     {with(append(append([]string{}, both...), "--fleet-answer", "500ms")...), 2, "--fleet-answer 500ms: a whole number of seconds"},
+		"a wait longer than a statement may be old": {with(append(append([]string{}, both...), "--fleet-answer", "2m")...), 1, "no longer than a statement may be old"},
+		"the wait for an answer and no fleet":       {with(append(append([]string{}, standby...), "--fleet-answer", "3s")...), 2, "go with the fleet"},
+		"the ring starts past the end":              {with(append(append([]string{}, both...), "--fleet-primary", "4")...), 1, "fleet.primary 4"},
+		"three weights":                             {with(append(append([]string{}, both...), "--fleet-weights", "50,25,25")...), 2, "four numbers that add to 100"},
+		"a weight that is no number":                {with(append(append([]string{}, both...), "--fleet-weights", "40,20,20,x")...), 2, "is not a number"},
+		"weights of ninety":                         {with(append(append([]string{}, both...), "--fleet-weights", "40,20,20,10")...), 1, "the weights add to 100"},
+		"an identity without the key":               {with(append([]string{"--fleet-server", "identity=" + noKey + ",endpoint=https://n.example:8443,place=cloud-9,label=n"}, both...)...), 2, "print the server's identity with --key"},
+		"an identity that is not there":             {with(append([]string{"--fleet-server", "identity=" + filepath.Join(dir, "absent.json") + ",endpoint=https://n.example:8443,place=cloud-9,label=n"}, both...)...), 2, "--fleet-server 1"},
+		"a label twice":                             {with(append([]string{"--fleet-server", server("a", "cloud-1") + ",label=again"}, custody...)...), 2, "label is given twice"},
+		"no label":                                  {with(append([]string{"--fleet-server", "identity=" + serverIDs["a"] + ",endpoint=https://a.example:8443,place=cloud-1"}, custody...)...), 2, "no label"},
+		"a part that is none":                       {with(append([]string{"--fleet-server", server("a", "cloud-1") + ",colour=red"}, custody...)...), 2, "is not one of identity"},
+		"a part with nothing":                       {with(append([]string{"--fleet-server", server("a", "cloud-1") + ",chip="}, custody...)...), 2, "want identity=FILE"},
+		"a floor past a byte":                       {with(append([]string{"--fleet-server", server("a", "cloud-1") + ",floor-snp=300"}, custody...)...), 2, "0 to 255"},
+		"a floor twice":                             {with(append([]string{"--fleet-server", server("a", "cloud-1") + ",floor-snp=1,floor-snp=2"}, custody...)...), 2, "floor-snp is given twice"},
+		"a chip for a simulated server":             {with(append([]string{"--fleet-server", server("a", "cloud-1") + ",chip=" + chip, "--fleet-server", server("b", "cloud-2"), "--fleet-server", server("c", "cloud-3")}, custody...)...), 1, "names no chip, no provider and no floor"},
 	} {
 		code, _, stderr := runCmd(failoverRun, tc.args...)
 		require.Equal(t, tc.code, code, "%s: %s", name, stderr)

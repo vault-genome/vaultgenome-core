@@ -116,6 +116,10 @@ type Rule struct {
 	// counted from the heartbeat the word names: twenty seconds when
 	// absent, and shorter than the heartbeat timeout by a third of it.
 	LeaseSeconds int64 `json:"lease_seconds,omitempty"`
+	// AnswerSeconds is how long a custodian waits for a server's statement
+	// when it asks at a trigger (ADR 0044, decision 5): five seconds when
+	// absent, and no longer than a statement may be old.
+	AnswerSeconds int64 `json:"answer_seconds,omitempty"`
 	// Resources is what a server must have for the model.
 	Resources *Resources `json:"resources,omitempty"`
 	// Weights are what the four parts of a score count for.
@@ -151,10 +155,11 @@ const (
 
 // What a rule says when the policy does not, and the most it may say.
 const (
-	DefaultFresh = 60 * time.Second
-	DefaultLag   = 120 * time.Second
-	DefaultLease = 20 * time.Second
-	MaxRuleWait  = 24 * time.Hour
+	DefaultFresh  = 60 * time.Second
+	DefaultLag    = 120 * time.Second
+	DefaultLease  = 20 * time.Second
+	DefaultAnswer = 5 * time.Second
+	MaxRuleWait   = 24 * time.Hour
 )
 
 // DefaultWeights is what the parts of a score count for when the rule does
@@ -170,6 +175,11 @@ func (r Rule) Lag() time.Duration { return seconds(r.LagSeconds, DefaultLag) }
 
 // Lease is how long a custodian's word keeps a primary at work.
 func (r Rule) Lease() time.Duration { return seconds(r.LeaseSeconds, DefaultLease) }
+
+// Answer is how long a custodian waits for a server's statement when it
+// asks at a trigger: a server that has not answered by then is not chosen
+// on that trigger.
+func (r Rule) Answer() time.Duration { return seconds(r.AnswerSeconds, DefaultAnswer) }
 
 // Weight is what the parts of a score count for.
 func (r Rule) Weight() Weights {
@@ -499,6 +509,7 @@ func (r Rule) validate(heartbeatTimeout int64) error {
 		{"fresh_seconds", r.FreshSeconds, DefaultFresh.String()},
 		{"lag_seconds", r.LagSeconds, DefaultLag.String()},
 		{"lease_seconds", r.LeaseSeconds, DefaultLease.String()},
+		{"answer_seconds", r.AnswerSeconds, DefaultAnswer.String()},
 	} {
 		if d.seconds < 0 || d.seconds > most {
 			return fmt.Errorf("failover: fleet.rule.%s %d: 1 second to %s (%s when the policy does not say)", d.name, d.seconds, MaxRuleWait, d.says)
@@ -507,6 +518,10 @@ func (r Rule) validate(heartbeatTimeout int64) error {
 	if lease := int64(r.Lease() / time.Second); 3*lease > 2*heartbeatTimeout {
 		return fmt.Errorf("failover: fleet.rule.lease_seconds %d with a heartbeat timeout of %d seconds: the lease must be shorter than the heartbeat timeout by a third of it (at most %d here), so that a primary the custodians do not hear has halted before they move",
 			lease, heartbeatTimeout, 2*heartbeatTimeout/3)
+	}
+	if answer, fresh := r.Answer(), r.Fresh(); answer > fresh {
+		return fmt.Errorf("failover: fleet.rule.answer_seconds %d with fresh_seconds %d: a custodian waits for a server's statement no longer than a statement may be old",
+			int64(answer/time.Second), int64(fresh/time.Second))
 	}
 	if w := r.Weights; w != nil {
 		for _, n := range []int{w.Copy, w.Answer, w.Headroom, w.Processor} {

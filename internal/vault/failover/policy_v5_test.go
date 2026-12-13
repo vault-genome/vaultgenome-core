@@ -193,27 +193,27 @@ func TestPolicyV5RuleSaidOrNot(t *testing.T) {
 	signed, err := Sign(v5Policy(t), op)
 	must(t, err)
 	r := signed.Fleet.Rule
-	if r.Fresh() != 60*time.Second || r.Lag() != 120*time.Second || r.Lease() != 20*time.Second {
-		t.Fatalf("a rule that does not say: fresh %s, lag %s, lease %s", r.Fresh(), r.Lag(), r.Lease())
+	if r.Fresh() != 60*time.Second || r.Lag() != 120*time.Second || r.Lease() != 20*time.Second || r.Answer() != 5*time.Second {
+		t.Fatalf("a rule that does not say: fresh %s, lag %s, lease %s, answer %s", r.Fresh(), r.Lag(), r.Lease(), r.Answer())
 	}
 	if w := r.Weight(); w != (Weights{Copy: 40, Answer: 20, Headroom: 20, Processor: 20}) {
 		t.Fatalf("a rule that does not say weighs %+v", w)
 	}
-	if raw := mustJSON(t, signed); bytes.Contains(raw, []byte("fresh_seconds")) || bytes.Contains(raw, []byte("weights")) || bytes.Contains(raw, []byte("resources")) {
+	if raw := mustJSON(t, signed); bytes.Contains(raw, []byte("fresh_seconds")) || bytes.Contains(raw, []byte("answer_seconds")) || bytes.Contains(raw, []byte("weights")) || bytes.Contains(raw, []byte("resources")) {
 		t.Fatalf("a rule that does not say is written with what it did not say: %s", raw)
 	}
 
 	said := v5Policy(t)
 	said.Triggers.HeartbeatTimeoutSeconds = 90
 	said.Fleet.Rule = Rule{
-		FreshSeconds: 30, LagSeconds: 45, LeaseSeconds: 60,
+		FreshSeconds: 30, LagSeconds: 45, LeaseSeconds: 60, AnswerSeconds: 30,
 		Resources: &Resources{MinProcessors: 8, MinMemoryBytes: 32 << 30, MinBundleRoomBytes: 100 << 30, MinAccelerators: 1},
 		Weights:   &Weights{Copy: 25, Answer: 25, Headroom: 25, Processor: 25},
 	}
 	signed, err = Sign(said, op)
 	must(t, err)
 	r = signed.Fleet.Rule
-	if r.Fresh() != 30*time.Second || r.Lag() != 45*time.Second || r.Lease() != time.Minute || r.Weight().Copy != 25 || r.Resources.MinProcessors != 8 {
+	if r.Fresh() != 30*time.Second || r.Lag() != 45*time.Second || r.Lease() != time.Minute || r.Answer() != 30*time.Second || r.Weight().Copy != 25 || r.Resources.MinProcessors != 8 {
 		t.Fatalf("a rule that says reads %+v", r)
 	}
 }
@@ -306,12 +306,16 @@ func TestPolicyV5Validation(t *testing.T) {
 		"a weight past a hundred": {func(p *Policy) {
 			p.Fleet.Rule.Weights = &Weights{Copy: 101, Answer: 0, Headroom: 0, Processor: 0}
 		}, "a weight is 0 to 100"},
-		"a negative lease":               {func(p *Policy) { p.Fleet.Rule.LeaseSeconds = -1 }, "lease_seconds"},
-		"a negative lag":                 {func(p *Policy) { p.Fleet.Rule.LagSeconds = -1 }, "lag_seconds"},
-		"a negative freshness":           {func(p *Policy) { p.Fleet.Rule.FreshSeconds = -1 }, "fresh_seconds"},
-		"a lease as long as the silence": {func(p *Policy) { p.Fleet.Rule.LeaseSeconds = 30 }, "shorter than the heartbeat timeout"},
-		"a lease within the margin":      {func(p *Policy) { p.Fleet.Rule.LeaseSeconds = 21 }, "shorter than the heartbeat timeout"},
-		"no heartbeat timeout":           {func(p *Policy) { p.Triggers.HeartbeatTimeoutSeconds = 0 }, "heartbeat_timeout_seconds"},
+		"a negative lease":                                     {func(p *Policy) { p.Fleet.Rule.LeaseSeconds = -1 }, "lease_seconds"},
+		"a negative lag":                                       {func(p *Policy) { p.Fleet.Rule.LagSeconds = -1 }, "lag_seconds"},
+		"a negative freshness":                                 {func(p *Policy) { p.Fleet.Rule.FreshSeconds = -1 }, "fresh_seconds"},
+		"a negative wait for an answer":                        {func(p *Policy) { p.Fleet.Rule.AnswerSeconds = -1 }, "fleet.rule.answer_seconds -1: 1 second to 24h0m0s (5s when the policy does not say)"},
+		"an answer awaited for two days":                       {func(p *Policy) { p.Fleet.Rule.AnswerSeconds, p.Fleet.Rule.FreshSeconds = 2*24*3600, 24*3600 }, "fleet.rule.answer_seconds 172800: 1 second to 24h0m0s"},
+		"an answer awaited longer than a statement may be old": {func(p *Policy) { p.Fleet.Rule.AnswerSeconds = 61 }, "fleet.rule.answer_seconds 61 with fresh_seconds 60: a custodian waits for a server's statement no longer than a statement may be old"},
+		"a statement that may be younger than the wait for it": {func(p *Policy) { p.Fleet.Rule.FreshSeconds = 4 }, "fleet.rule.answer_seconds 5 with fresh_seconds 4"},
+		"a lease as long as the silence":                       {func(p *Policy) { p.Fleet.Rule.LeaseSeconds = 30 }, "shorter than the heartbeat timeout"},
+		"a lease within the margin":                            {func(p *Policy) { p.Fleet.Rule.LeaseSeconds = 21 }, "shorter than the heartbeat timeout"},
+		"no heartbeat timeout":                                 {func(p *Policy) { p.Triggers.HeartbeatTimeoutSeconds = 0 }, "heartbeat_timeout_seconds"},
 		"weights that are not a hundred": {func(p *Policy) {
 			p.Fleet.Rule.Weights = &Weights{Copy: 40, Answer: 20, Headroom: 20, Processor: 10}
 		}, "add to 100"},

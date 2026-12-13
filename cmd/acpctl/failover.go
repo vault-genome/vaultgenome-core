@@ -78,6 +78,7 @@ func failoverIssueCmd(args []string, stdout, stderr io.Writer) int {
 	fleetPrimary := fs.Uint("fleet-primary", 0, "With --fleet-server: the index of the server the ring starts on (default 1)")
 	fs.DurationVar(&rule.fresh, "fleet-fresh", 0, "With --fleet-server: how old a server's statement may be when a custodian chooses by it (default 1m)")
 	fs.DurationVar(&rule.lag, "fleet-lag", 0, "With --fleet-server: how far behind the newest generation a server's copy may be (default 2m)")
+	fs.DurationVar(&rule.answer, "fleet-answer", 0, "With --fleet-server: how long a custodian waits for a server's statement when it asks at a trigger; a server that has not answered by then is not chosen on that trigger (default 5s)")
 	fs.DurationVar(&rule.lease, "fleet-lease", 0, "With --fleet-server: how long a custodian's word keeps a primary at work, counted from the heartbeat the word names (default 20s). Shorter than --heartbeat-timeout by a third of it, so that a primary the custodians do not hear has halted before they move")
 	fs.StringVar(&rule.weights, "fleet-weights", "", "With --fleet-server: what the parts of a server's score count for, of a hundred: copy,answer,headroom,processor (default 40,20,20,20)")
 	fs.Int64Var(&rule.minProcessors, "fleet-min-processors", 0, "With --fleet-server: the processors a server must have for the model")

@@ -320,6 +320,13 @@ given release can still open.
   the lower index. The order keeps every board's score of each server,
   and why a board did not count. No program asks for a board or serves
   one yet.
+- **The fleet's rule says how long a custodian waits for a server's
+  answer at a trigger** (ADR 0044, decision 5; `fleet.rule.answer_seconds`
+  in a v5 policy, `acpctl failover issue --fleet-answer`). Five seconds
+  when the policy does not say, and no longer than `fresh_seconds`: a
+  server that has not answered by then is not chosen on that trigger.
+  `failover verify` prints it with the rule. A policy that does not say
+  it is written as it was.
 
 ### Changed
 

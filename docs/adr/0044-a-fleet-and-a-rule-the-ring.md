@@ -295,7 +295,10 @@ stopped, a stop past its grace — under the sentinel key of the turn's
 primary. On it a custodian, by itself:
 
 1. takes its order and asks each server, down the order, for a statement
-   now;
+   now, and waits for it no longer than the rule's `answer_seconds` —
+   five when the policy does not say, and never longer than
+   `fresh_seconds`: a server that has not answered by then is not chosen
+   on this trigger;
 2. chooses: among the servers that pass its own filters now, the one that
    already holds another custodian's share of this turn, the lowest index
    if there are two; if none does, the first in its order;
