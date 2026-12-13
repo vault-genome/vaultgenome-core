@@ -11,8 +11,10 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/machine"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
@@ -40,6 +42,14 @@ const (
 	MaxStatementNonce = 64
 	MaxStatementBytes = 64 << 10
 	MaxFleetIndex     = 255
+)
+
+// MaxAssembling bounds the keys and turns a statement names shares of, and
+// MaxGaveUp the shares it says it gave up: what a server holds of either
+// is bounded by what a custodian may have on it at once.
+const (
+	MaxAssembling = 32
+	MaxGaveUp     = 32
 )
 
 // Asker is who asks a fleet server for its statement, as the operator's
@@ -95,10 +105,22 @@ type StatementQuery struct {
 	// it under the chip's report.
 	Nonce []byte    `json:"nonce"`
 	At    time.Time `json:"at"`
+	// GiveUp, in a custodian's question, asks the server to give up the
+	// share that custodian released to it, before it answers (ADR 0044,
+	// decision 5): the statement then says whether it did. A question
+	// without it changes nothing on the server.
+	GiveUp *GiveUpAsk `json:"give_up,omitempty"`
 	// Alg is the signature suite the question was signed under (ADR
 	// 0031): absent for ed25519, the suite id otherwise.
 	Alg       crypto.SignatureSuite `json:"alg,omitempty"`
 	Signature []byte                `json:"signature,omitempty"`
+}
+
+// GiveUpAsk names the share a custodian asks a fleet server to give up:
+// its own, of a turn of the ring, released under a decision of its.
+type GiveUpAsk struct {
+	Turn       uint64 `json:"turn"`
+	DecisionID string `json:"decision_id"`
 }
 
 func (q StatementQuery) unsigned() any { q.Signature = nil; return q }
@@ -123,6 +145,14 @@ func (q StatementQuery) form() error {
 	}
 	if q.Asker.Server == q.Server {
 		return fmt.Errorf("sentinel: fleet server %d is asked by itself", q.Server)
+	}
+	if g := q.GiveUp; g != nil {
+		if q.Asker.Server != 0 {
+			return errors.New("sentinel: a share is given up at the asking of the custodian that released it, and of no one else")
+		}
+		if err := ids.CheckWire(g.DecisionID); err != nil {
+			return fmt.Errorf("sentinel: a question that asks a share to be given up names the decision it was released under: %w", err)
+		}
 	}
 	return nil
 }
@@ -252,12 +282,42 @@ type Statement struct {
 	Whole *HeldWhole `json:"whole,omitempty"`
 	// Machine is what the server's machine has, as its system says it.
 	// Absent where the system does not say.
-	Machine     *machine.Resources `json:"machine,omitempty"`
-	Attestation *Attestation       `json:"attestation,omitempty"`
+	Machine *machine.Resources `json:"machine,omitempty"`
+	// Assembling is what the server holds of genome keys on their way in
+	// shares: for each key and each turn of the ring it holds a share of,
+	// the custodians whose shares those are, and whether the key has been
+	// assembled from them. Absent when it holds no share.
+	Assembling []Assembling `json:"assembling,omitempty"`
+	// GaveUp are the shares the server gave up at their custodians' asking
+	// (StatementQuery.GiveUp) and takes no more: whose, of which turn,
+	// under which decision. Absent when it gave none up.
+	GaveUp      []GaveUp     `json:"gave_up,omitempty"`
+	Attestation *Attestation `json:"attestation,omitempty"`
 	// Alg is the signature suite the statement was signed under (ADR
 	// 0031): absent for ed25519, the suite id otherwise.
 	Alg       crypto.SignatureSuite `json:"alg,omitempty"`
 	Signature []byte                `json:"signature,omitempty"`
+}
+
+// Assembling is a genome key a fleet server holds shares of, of one turn of
+// the ring.
+type Assembling struct {
+	Turn  uint64 `json:"turn"`
+	KeyID string `json:"key_id"`
+	// Custodians are the custodians whose shares of that key and turn the
+	// server holds, by their places in the policy, in rising order.
+	Custodians []uint32 `json:"custodians"`
+	// Assembled says that the key has been assembled from them.
+	Assembled bool `json:"assembled,omitempty"`
+}
+
+// GaveUp is a share a fleet server gave up: the custodian whose it was, by
+// its place in the policy, the turn of the ring, and the custodian's
+// decision the share was released under.
+type GaveUp struct {
+	Custodian  uint32 `json:"custodian"`
+	Turn       uint64 `json:"turn"`
+	DecisionID string `json:"decision_id"`
 }
 
 // HeldWhole names a generation a fleet server holds whole — its seal
@@ -305,7 +365,67 @@ func (s Statement) validate() error {
 			return fmt.Errorf("sentinel: a fleet server's statement: %w", err)
 		}
 	}
+	if err := checkAssembling(s.Assembling); err != nil {
+		return err
+	}
+	if err := checkGaveUp(s.GaveUp); err != nil {
+		return err
+	}
 	return s.Attestation.validate()
+}
+
+// checkAssembling holds what a statement says of the shares its server
+// holds to its form: genome keys, each with a turn once, and the
+// custodians of each by their places, each once, in rising order.
+func checkAssembling(of []Assembling) error {
+	if len(of) > MaxAssembling {
+		return fmt.Errorf("sentinel: a fleet server's statement names %d keys and turns it holds shares of; at most %d", len(of), MaxAssembling)
+	}
+	type keyInTurn struct {
+		keyID string
+		turn  uint64
+	}
+	seen := map[keyInTurn]bool{}
+	for _, a := range of {
+		if _, genome := bundle.GenerationOf(a.KeyID); !genome {
+			return fmt.Errorf("sentinel: a fleet server's statement names shares of %q, which is no genome key", a.KeyID)
+		}
+		if len(a.Custodians) == 0 {
+			return fmt.Errorf("sentinel: a fleet server's statement names %s in turn %d and no custodian whose share of it the server holds", a.KeyID, a.Turn)
+		}
+		for i, c := range a.Custodians {
+			if c < 1 || c > MaxFleetIndex || (i > 0 && c <= a.Custodians[i-1]) {
+				return fmt.Errorf("sentinel: a fleet server's statement names the custodians whose shares of %s it holds by their places, each once, in rising order", a.KeyID)
+			}
+		}
+		if seen[keyInTurn{a.KeyID, a.Turn}] {
+			return fmt.Errorf("sentinel: a fleet server's statement names the shares of %s in turn %d twice", a.KeyID, a.Turn)
+		}
+		seen[keyInTurn{a.KeyID, a.Turn}] = true
+	}
+	return nil
+}
+
+// checkGaveUp holds what a statement says its server gave up to its form:
+// a custodian by its place, and the decision by an ID, each share once.
+func checkGaveUp(of []GaveUp) error {
+	if len(of) > MaxGaveUp {
+		return fmt.Errorf("sentinel: a fleet server's statement names %d shares it gave up; at most %d", len(of), MaxGaveUp)
+	}
+	seen := map[GaveUp]bool{}
+	for _, g := range of {
+		if g.Custodian < 1 || g.Custodian > MaxFleetIndex {
+			return fmt.Errorf("sentinel: a fleet server's statement names a share it gave up as custodian %d's; a place is 1 to %d", g.Custodian, MaxFleetIndex)
+		}
+		if err := ids.CheckWire(g.DecisionID); err != nil {
+			return fmt.Errorf("sentinel: a fleet server's statement names a share it gave up by the decision it was released under: %w", err)
+		}
+		if seen[g] {
+			return fmt.Errorf("sentinel: a fleet server's statement names the share of custodian %d it gave up in turn %d twice", g.Custodian, g.Turn)
+		}
+		seen[g] = true
+	}
+	return nil
 }
 
 func (s Statement) unsigned() any              { s.Signature = nil; return s }

@@ -327,6 +327,16 @@ given release can still open.
   server that has not answered by then is not chosen on that trigger.
   `failover verify` prints it with the rule. A policy that does not say
   it is written as it was.
+- **A fleet server's statement says what it assembles and what it gave
+  up** (ADR 0044, decisions 3 and 5; `internal/genome/sentinel`,
+  `statement.go`). `Statement.Assembling` names, for each genome key and
+  turn of the ring the server holds a share of, the custodians whose
+  shares those are and whether the key was assembled from them;
+  `Statement.GaveUp`, the shares it gave up at their custodians' asking:
+  whose, of which turn, under which decision. A custodian's question may
+  carry `GiveUp` — its own share of a turn, released under a decision of
+  its — under the question's signature; a fleet server's question may
+  not. A statement or a question that says neither is written as it was.
 
 ### Changed
 

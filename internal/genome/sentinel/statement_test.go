@@ -7,13 +7,16 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/machine"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
@@ -336,6 +339,42 @@ func TestStatementRefusals(t *testing.T) {
 		"a machine with no processor":      {func(s *Statement) { s.Machine.Processors = 0 }, "a fleet server's statement: machine: no processor"},
 		"more memory free than there is":   {func(s *Statement) { s.Machine.MemoryFreeBytes = s.Machine.MemoryBytes + 1 }, "a fleet server's statement: machine:"},
 		"an accelerator that is a display": {func(s *Statement) { s.Machine.Accelerators[0].Class = "030000" }, "its class is not an accelerator's"},
+		// What it says of shares.
+		"shares of what is no genome key": {func(s *Statement) { s.Assembling = []Assembling{{Turn: 3, KeyID: "kek-1", Custodians: []uint32{1}}} }, `names shares of "kek-1", which is no genome key`},
+		"a key and no custodian":          {func(s *Statement) { s.Assembling = []Assembling{{Turn: 3, KeyID: genomeKeyID(4)}} }, "in turn 3 and no custodian whose share of it the server holds"},
+		"custodians out of their order": {func(s *Statement) {
+			s.Assembling = []Assembling{{Turn: 3, KeyID: genomeKeyID(4), Custodians: []uint32{3, 1}}}
+		}, "by their places, each once, in rising order"},
+		"a custodian twice": {func(s *Statement) {
+			s.Assembling = []Assembling{{Turn: 3, KeyID: genomeKeyID(4), Custodians: []uint32{1, 1}}}
+		}, "by their places, each once, in rising order"},
+		"a custodian of no place": {func(s *Statement) {
+			s.Assembling = []Assembling{{Turn: 3, KeyID: genomeKeyID(4), Custodians: []uint32{0, 2}}}
+		}, "by their places, each once, in rising order"},
+		"a custodian past the last place": {func(s *Statement) {
+			s.Assembling = []Assembling{{Turn: 3, KeyID: genomeKeyID(4), Custodians: []uint32{2, MaxFleetIndex + 1}}}
+		}, "by their places, each once, in rising order"},
+		"a key's turn twice": {func(s *Statement) {
+			s.Assembling = []Assembling{{Turn: 3, KeyID: genomeKeyID(4), Custodians: []uint32{1}}, {Turn: 3, KeyID: genomeKeyID(4), Custodians: []uint32{2}}}
+		}, "names the shares of " + genomeKeyID(4) + " in turn 3 twice"},
+		"more keys and turns than a statement names": {func(s *Statement) {
+			for turn := uint64(0); turn <= MaxAssembling; turn++ {
+				s.Assembling = append(s.Assembling, Assembling{Turn: turn, KeyID: genomeKeyID(4), Custodians: []uint32{1}})
+			}
+		}, "names 33 keys and turns it holds shares of; at most 32"},
+		"a share given up by custodian 0": {func(s *Statement) { s.GaveUp = []GaveUp{{Turn: 3, DecisionID: "decision-7"}} }, "as custodian 0's; a place is 1 to 255"},
+		"a share given up by custodian 256": {func(s *Statement) {
+			s.GaveUp = []GaveUp{{Custodian: MaxFleetIndex + 1, Turn: 3, DecisionID: "decision-7"}}
+		}, "as custodian 256's; a place is 1 to 255"},
+		"a share given up under no decision": {func(s *Statement) { s.GaveUp = []GaveUp{{Custodian: 2, Turn: 3}} }, "by the decision it was released under: an empty ID"},
+		"a share given up twice": {func(s *Statement) {
+			s.GaveUp = []GaveUp{{Custodian: 2, Turn: 3, DecisionID: "decision-7"}, {Custodian: 2, Turn: 3, DecisionID: "decision-7"}}
+		}, "names the share of custodian 2 it gave up in turn 3 twice"},
+		"more shares given up than a statement names": {func(s *Statement) {
+			for turn := uint64(0); turn <= MaxGaveUp; turn++ {
+				s.GaveUp = append(s.GaveUp, GaveUp{Custodian: 2, Turn: turn, DecisionID: "decision-7"})
+			}
+		}, "names 33 shares it gave up; at most 32"},
 	} {
 		s := r.statement(custodianTwo)
 		tc.edit(&s)
@@ -492,5 +531,90 @@ func TestStatementUnderAnotherSuite(t *testing.T) {
 	must(t, err)
 	if _, _, err := ParseStatement(raw, r.answer); err == nil || !strings.Contains(err.Error(), "signature does not verify") {
 		t.Fatalf("the statement with its suite taken out: %v", err)
+	}
+}
+
+// A server says what it is assembling — for each key and turn of the ring
+// it holds a share of, the custodians whose shares those are, and whether
+// the key was assembled from them — and what it gave up at a custodian's
+// asking. A custodian's question may ask that custodian's own share to be
+// given up, under the signature over the question; nobody else's may, and
+// a question that asks nothing changes nothing.
+func TestStatementSaysWhatItsServerAssemblesAndGaveUp(t *testing.T) {
+	r := newStatementRig(t)
+	s := r.statement(custodianTwo)
+	s.Assembling = []Assembling{
+		{Turn: 3, KeyID: genomeKeyID(4), Custodians: []uint32{1, 3}},
+		{Turn: 2, KeyID: genomeKeyID(4), Custodians: []uint32{2}, Assembled: true},
+		{Turn: 3, KeyID: genomeKeyID(3), Custodians: []uint32{MaxFleetIndex}},
+	}
+	s.GaveUp = []GaveUp{{Custodian: 2, Turn: 3, DecisionID: "decision-7"}, {Custodian: 2, Turn: 3, DecisionID: "decision-8"}, {Custodian: 1, Turn: 3, DecisionID: "decision-7"}}
+	got, _, err := ParseStatement(r.said(s), r.answer)
+	must(t, err)
+	if !reflect.DeepEqual(got.Assembling, s.Assembling) || !reflect.DeepEqual(got.GaveUp, s.GaveUp) {
+		t.Fatalf("what the server holds of shares, as it was read: %+v; what it gave up: %+v", got.Assembling, got.GaveUp)
+	}
+	// As many of each as a statement names.
+	full := r.statement(custodianTwo)
+	for turn := uint64(1); turn <= MaxAssembling; turn++ {
+		full.Assembling = append(full.Assembling, Assembling{Turn: turn, KeyID: genomeKeyID(4), Custodians: []uint32{1}})
+		full.GaveUp = append(full.GaveUp, GaveUp{Custodian: 2, Turn: turn, DecisionID: strings.Repeat("d", ids.MaxWireLen)})
+	}
+	if _, _, err := ParseStatement(r.said(full), r.answer); err != nil {
+		t.Errorf("a statement of thirty-two keys and thirty-two shares given up: %v", err)
+	}
+	// A server that holds no share and gave none up says neither.
+	if raw := r.said(r.statement(custodianTwo)); bytes.Contains(raw, []byte("assembling")) || bytes.Contains(raw, []byte("gave_up")) {
+		t.Errorf("a statement of a server with no share says of shares:\n%s", raw)
+	}
+
+	// The custodian's question that asks its share to be given up.
+	q := r.query(custodianTwo)
+	q.GiveUp = &GiveUpAsk{Turn: 3, DecisionID: "decision-7"}
+	asked, err := ParseStatementQuery(r.signed(q), r.asked)
+	must(t, err)
+	if asked.GiveUp == nil || *asked.GiveUp != (GiveUpAsk{Turn: 3, DecisionID: "decision-7"}) {
+		t.Fatalf("the question as the server read it asks %+v to be given up", asked.GiveUp)
+	}
+	plain := r.signed(r.query(custodianTwo))
+	if asked, err = ParseStatementQuery(plain, r.asked); err != nil || asked.GiveUp != nil || bytes.Contains(plain, []byte("give_up")) {
+		t.Errorf("a question that asks nothing to be given up: %+v, %v", asked.GiveUp, err)
+	}
+	// What is asked to be given up is under the question's signature: put
+	// into a question that was signed without it, or changed in one that
+	// was signed with it, it is no question of the custodian's.
+	var doc map[string]any
+	must(t, json.Unmarshal(plain, &doc))
+	doc["give_up"] = map[string]any{"turn": 3, "decision_id": "decision-7"}
+	added, err := json.Marshal(doc)
+	must(t, err)
+	if _, err := ParseStatementQuery(added, r.asked); err == nil || !strings.Contains(err.Error(), "signature does not verify") {
+		t.Errorf("a question with a give-up put in after it was signed: %v", err)
+	}
+	must(t, json.Unmarshal(r.signed(q), &doc))
+	doc["give_up"] = map[string]any{"turn": 4, "decision_id": "decision-7"}
+	changed, err := json.Marshal(doc)
+	must(t, err)
+	if _, err := ParseStatementQuery(changed, r.asked); err == nil || !strings.Contains(err.Error(), "signature does not verify") {
+		t.Errorf("a question whose give-up names another turn than was signed: %v", err)
+	}
+
+	// What is not signed as such a question.
+	for name, tc := range map[string]struct {
+		asker Asker
+		ask   GiveUpAsk
+		want  string
+	}{
+		"a fleet server asks":       {serverThree, GiveUpAsk{Turn: 3, DecisionID: "decision-7"}, "at the asking of the custodian that released it, and of no one else"},
+		"no decision":               {custodianTwo, GiveUpAsk{Turn: 3}, "names the decision it was released under: an empty ID"},
+		"a decision of 257 bytes":   {custodianTwo, GiveUpAsk{Turn: 3, DecisionID: strings.Repeat("d", ids.MaxWireLen+1)}, "names the decision it was released under: an ID of 257 bytes"},
+		"a decision with a newline": {custodianTwo, GiveUpAsk{Turn: 3, DecisionID: "decision\n7"}, "names the decision it was released under: an ID with a control character"},
+	} {
+		q := r.query(tc.asker)
+		q.GiveUp = &tc.ask
+		key := r.keyOf(tc.asker)
+		if _, err := SignStatementQuery(q, key.Public(), key.Sign); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("a question to give a share up, %s: %v; want %q", name, err, tc.want)
+		}
 	}
 }
