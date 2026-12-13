@@ -190,7 +190,10 @@ func (p Policy) dealtToPlace(set []Custodian, i int, c *sentinel.Custody, doc es
 	if err != nil {
 		return err
 	}
-	check.Earlier, check.Later = true, true
+	// The word beside a share is of the turn its record names, when the
+	// record names one (ADR 0044, decision 2): the sentinel that dealt the
+	// share took a word of its own turn only.
+	check.Earlier, check.Later, check.Turn = true, true, c.Turn
 	_, next, err := sentinel.ParseWord(doc.Shares[i].Word, check)
 	switch {
 	case errors.Is(err, tee.ErrUnreachable):
@@ -256,8 +259,11 @@ type CustodyReport struct {
 // event: a share that is not what its record says it is.
 type custodyFaultPayload struct {
 	PolicySerial uint64 `json:"policy_serial"`
-	// Sentinel is the sentinel whose generation the share is of.
+	// Sentinel is the sentinel whose generation the share is of, and Turn,
+	// under a policy that names a fleet, the turn of the ring that
+	// generation was sealed in (shareHeldPayload.Turn).
 	Sentinel   string    `json:"sentinel,omitempty"`
+	Turn       *uint64   `json:"turn,omitempty"`
 	Index      uint32    `json:"index"`
 	Generation uint64    `json:"generation"`
 	KeyID      ids.KeyID `json:"key_id"`

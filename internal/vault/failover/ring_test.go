@@ -97,10 +97,10 @@ func TestPolicy_TheEndsOfAMoveAreFleetServers(t *testing.T) {
 	}
 }
 
-// Nothing carries a policy that names a fleet out yet: an executor and a
-// keeper are of the one move a policy names with its standby, and refuse a
-// fleet's by name, whatever else they were given.
-func TestFleetPolicy_IsCarriedOutByNothingBuiltForOneStandby(t *testing.T) {
+// No executor carries a policy that names a fleet out yet: an executor is
+// of the one move a policy names with its standby, and refuses a fleet's
+// by name, whatever else it was given.
+func TestFleetPolicy_IsCarriedOutByNoExecutorBuiltForOneStandby(t *testing.T) {
 	p, _ := ringPolicy(t)
 	const want = "names a fleet of 3 servers (ADR 0044): it is carried out as a ring, turn after turn"
 	if _, err := New(Config{Policy: p}); err == nil || !strings.Contains(err.Error(), want) {
@@ -108,9 +108,6 @@ func TestFleetPolicy_IsCarriedOutByNothingBuiltForOneStandby(t *testing.T) {
 	}
 	if _, _, err := Resume(Config{Policy: p}); err == nil || !strings.Contains(err.Error(), want) {
 		t.Errorf("an executor that goes on under a fleet policy: %v", err)
-	}
-	if _, err := NewKeeper(KeeperConfig{Policy: p}); err == nil || !strings.Contains(err.Error(), want) {
-		t.Errorf("a keeper under a fleet policy: %v", err)
 	}
 	// The release gate of a policy that names no standby lets nothing out.
 	verdict, err := NewGate(nil, p).AuthorizeKeyRelease(tee.ProviderSimulated, bytes.Repeat([]byte{0x5a}, 32), "d", nil)
@@ -350,8 +347,14 @@ func holders() []sentinel.Holder {
 // its chip, that names itself under what under says.
 func (s ringServer) heartbeat(t *testing.T, outbox string, seq uint64, at time.Time, status string, under said) {
 	t.Helper()
-	h := sentinel.Heartbeat{Sentinel: s.id(), Seq: seq, At: at, StartedAt: at.Add(-time.Minute), Status: status, Wires: 1,
-		Last: &sentinel.Link{Generation: 4, BundleSHA256: strings.Repeat("1", 64), SealedAt: at.Add(-time.Second)}}
+	s.beat(t, outbox, seq, at, status, under, sentinel.Link{Generation: 4, BundleSHA256: strings.Repeat("1", 64), SealedAt: at.Add(-time.Second)})
+}
+
+// beat is heartbeat for a heartbeat that names last as the sentinel's last
+// link.
+func (s ringServer) beat(t *testing.T, outbox string, seq uint64, at time.Time, status string, under said, last sentinel.Link) {
+	t.Helper()
+	h := sentinel.Heartbeat{Sentinel: s.id(), Seq: seq, At: at, StartedAt: at.Add(-time.Minute), Status: status, Wires: 1, Last: &last}
 	if under.named {
 		h.Custody = &sentinel.HeartbeatCustody{PolicySerial: under.serial, PolicySHA256: under.digest, Turn: under.turn, Holders: holders()}
 	}

@@ -112,6 +112,31 @@ given release can still open.
   policy before as well (`Watcher.CountsBefore`). The records of a policy
   that names one standby name no turn, and are written as they were. No
   executor carries a fleet policy out yet.
+- **A custodian keeps its shares by the turn** (ADR 0044, decision 2;
+  `internal/vault/failover`, `keeper.go`). Under a policy that names a
+  fleet a keeper tends the chain of one turn of the ring
+  (`KeeperConfig.Turn`, `Server`): what that turn's primary's sentinel
+  says and seals in the turn, and nothing its key signed in another turn,
+  under another policy of the serial, or under none. Its word names the
+  turn and offers a key the keeper made itself, so that no key is offered
+  in two turns; the record of a share it takes (`KEY_SHARE_HELD`) and of a
+  fault it finds (`CUSTODY_FAULT`) names the turn, and the word beside a
+  share is held to the turn of the share's record. A keeper is of a turn
+  by its custodian's own log: it tends the chain of the turn the ring is
+  in; closed, the chain of a turn whose move is done, up to the generation
+  that move restored; and the chain of the turn after, on the server the
+  custodian's open decision moves to, once the restore there is
+  confirmed — with a word that names the generation restored, given for as
+  long as the decision stands open. A keeper whose turn is over gives no
+  word. `Policy.RingSentinelCustody` gives a fleet server's sentinel the
+  custody of its turn: in every turn it seals its first generation only
+  once it holds the words of as many custodians as give a key back, so
+  that no share of a turn goes to an escrow key of the policy its
+  custodian may hold no more. Under a fleet a keeper destroys no key on the
+  policy's count, keeps no copy of its chain and takes no part in a
+  re-dealing of its set, and is given nothing for them. The records of a
+  policy that names one standby name no turn, and are written as they
+  were.
 
 ### Changed
 

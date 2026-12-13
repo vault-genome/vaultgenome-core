@@ -22,6 +22,13 @@ type chainSource struct {
 	outbox   string
 	pin      SentinelPin
 	verifier tee.Verifier
+	// turn is, under a policy that names a fleet, the turn of the ring the
+	// chain is of (ADR 0044, decision 2): the sentinel's heartbeat and its
+	// records are this chain's only when they name it. A server may be the
+	// primary of more than one turn, under one sentinel key, and what its
+	// sentinel said and sealed in another turn is no part of this one. Nil
+	// under a policy that names one standby.
+	turn *sentinel.RingTurn
 	// ended is where the chain ends, of a chain this policy's failover
 	// closed, as the custodian's own log has it: the generation the standby
 	// went on from (Keeper.ended). The copy's records up to it are the
@@ -92,8 +99,9 @@ func (c *sentinelChain) read(src chainSource) (sentinelRead, bool, error) {
 	// own sentinel, which goes on after a failover, is held to none
 	// (Policy.standby).
 	armed := func(h sentinel.Heartbeat) bool { return src.pin.CountsArming(h.Arming) == nil }
+	ofTurn := func(named *sentinel.RingTurn) bool { return src.turn == nil || (named != nil && *named == *src.turn) }
 	h, raw, err := sentinel.ReadHeartbeat(src.outbox, src.pin.Key)
-	if errors.Is(err, sentinel.ErrAbsent) || (err == nil && (!armed(h) || !attested(h) || h.Last == nil)) {
+	if errors.Is(err, sentinel.ErrAbsent) || (err == nil && (!ofTurn(h.Turn()) || !armed(h) || !attested(h) || h.Last == nil)) {
 		return sentinelRead{}, false, nil
 	}
 	if err != nil {
@@ -126,7 +134,7 @@ func (c *sentinelChain) read(src chainSource) (sentinelRead, bool, error) {
 			return sentinelRead{}, false, nil
 		}
 		reached = reached || rec.Generation == last.Generation
-		if rec.Custody == nil || !attested(rec) {
+		if rec.Custody == nil || !ofTurn(rec.Turn()) || !attested(rec) {
 			continue
 		}
 		trusted = append(trusted, rec)
