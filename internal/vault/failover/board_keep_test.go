@@ -1,0 +1,520 @@
+// Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package failover
+
+import (
+	"context"
+	"net/http"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
+	hostmachine "github.com/vault-genome/vaultgenome-core/internal/shared/machine"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
+)
+
+// questions is the way a board's custodian asks by, with the questions
+// counted by where they went, and those to one endpoint held back until
+// they are let go.
+type questions struct {
+	via  StatementAsker
+	mu   sync.Mutex
+	sent map[string]int
+	held string
+	free chan struct{}
+}
+
+func (q *questions) FetchStatement(ctx context.Context, endpoint string, query []byte) ([]byte, error) {
+	q.mu.Lock()
+	q.sent[endpoint]++
+	hold, free := endpoint == q.held, q.free
+	q.mu.Unlock()
+	if hold {
+		select {
+		case <-free:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return q.via.FetchStatement(ctx, endpoint, query)
+}
+
+// to is how many questions went to fleet server i.
+func (q *questions) to(r *ring, i uint32) int {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.sent[r.pol.Fleet.Servers[i-1].Endpoint]
+}
+
+// board is the board of custodian i of the ring: it asks under its own
+// key, by via when one is given, and counts by its own log, its own stop
+// list and what the drill gives every custodian as its copy of an outbox.
+func (r *ring) board(i int, via StatementAsker, edit ...func(*BoardConfig)) *Board {
+	r.t.Helper()
+	c, ask := r.custodians[i-1], r.asksAs(i)
+	if via != nil {
+		ask.Via = via
+	}
+	cfg := BoardConfig{Ask: ask, Events: c.audit.Events,
+		Fleet: func(server uint32, turn uint64) string { return r.outboxOf(server, turn) },
+		Stop: func(kind tee.Provider, measurement []byte) (bool, string, error) {
+			stopped, why := c.stop.Denies(kind, measurement)
+			return stopped, why, nil
+		}}
+	for _, e := range edit {
+		e(&cfg)
+	}
+	b, err := NewBoard(cfg)
+	must(r.t, err)
+	return b
+}
+
+// machinesSaid has the three servers of the ring say what machines they
+// are: the first two of one processor, the third of another.
+func (r *ring) machinesSaid() {
+	same := hostmachine.Resources{Processors: 8, ProcessorModel: "AMD EPYC 7B13", MemoryBytes: 32 << 30, MemoryFreeBytes: 24 << 30, RoomBytes: 500 << 30, RoomFreeBytes: 400 << 30}
+	other := same
+	other.ProcessorModel = "Intel(R) Xeon(R) Platinum 8481C"
+	r.machines.Store(uint32(1), same)
+	r.machines.Store(uint32(2), same)
+	r.machines.Store(uint32(3), other)
+}
+
+// A custodian keeps the fleet on its board: it asks every server what it
+// says of itself, each for itself and at its own pace, and counts each
+// server's line from the statement it verified and from what it holds
+// itself — the turn and its primary by its own log, the generations in
+// its own copy of the primary's outbox, its own clock.
+func TestBoard_ACustodianKeepsTheFleetOnItsBoard(t *testing.T) {
+	r := newRing(t)
+	ks, _, _, gen0 := r.atWork()
+	r.machinesSaid()
+	for s := uint32(1); s <= 3; s++ {
+		r.receives(s, 0, 1)
+	}
+	sent := &questions{via: r.custodians[0].transport, sent: map[string]int{}}
+	b := r.board(1, sent)
+	ctx := t.Context()
+
+	// Nobody asked yet: the turn and its primary are the log's, and no
+	// server has a statement.
+	v, err := b.View()
+	must(t, err)
+	if v.Turn != 0 || v.Primary != 1 || len(v.Lines) != 3 || v.Lines[0].Failed != FilterPrimary ||
+		v.Lines[1].Failed != FilterStatement || v.Lines[1].Why != "no statement of it was verified" || v.Lines[2].Failed != FilterStatement {
+		t.Fatalf("the board before anyone is asked: %+v", v)
+	}
+	if _, ok := b.Statement(2); ok {
+		t.Fatal("the board holds a statement of a server it has not asked")
+	}
+
+	// Asked: the server of the same processor as the primary, with the
+	// newest generation whole, has every part; the server of another
+	// processor all but that one.
+	b.Tend(ctx)
+	b.Wait()
+	v, err = b.View()
+	must(t, err)
+	one, two, three := v.Lines[0], v.Lines[1], v.Lines[2]
+	if one.Server != 1 || one.Failed != FilterPrimary || one.Score != 0 {
+		t.Errorf("the primary of the turn on the board: %+v", one)
+	}
+	for _, c := range []struct {
+		line      BoardLine
+		server    uint32
+		processor int
+		score     int
+	}{{two, 2, 20000, 100}, {three, 3, 0, 80}} {
+		l := c.line
+		if l.Server != c.server || l.Failed != "" || l.Score != c.score || l.Parts.Copy != 40000 || l.Parts.Headroom != 20000 || l.Parts.Processor != c.processor ||
+			l.Parts.Answer < 19000 || l.Parts.Answer > 20000 || l.Whole == nil || *l.Whole != gen0.Generation || l.Lag != 0 || l.EvidenceSHA256 == "" {
+			t.Errorf("fleet server %d on the board: %+v", c.server, l)
+		}
+	}
+	if s, ok := b.Statement(2); !ok || s.Statement.Server != 2 || s.Statement.Whole == nil || s.Statement.Whole.Generation != gen0.Generation {
+		t.Errorf("the statement the board holds of fleet server 2: %+v, %v", s, ok)
+	}
+	for s := uint32(1); s <= 3; s++ {
+		if n := sent.to(r, s); n != 1 {
+			t.Errorf("fleet server %d was asked %d times in one round", s, n)
+		}
+	}
+
+	// At once again, and before the pace has passed: nobody is asked.
+	b.Tend(ctx)
+	b.Wait()
+	r.pass(b.every - time.Second)
+	b.Tend(ctx)
+	b.Wait()
+	for s := uint32(1); s <= 3; s++ {
+		if n := sent.to(r, s); n != 1 {
+			t.Errorf("fleet server %d was asked %d times before the pace had passed", s, n)
+		}
+	}
+
+	// The primary seals another generation. What the board holds of the
+	// servers names the one before: by this custodian's own records it is
+	// behind by the time between the two, and by nothing a server said.
+	r.wordsTaken(1, 0, ks)
+	writeModel(t, r.state, "weights v2", 1.5, -2)
+	gen1 := r.sealed(1, 0, 1)
+	behind := gen1.SealedAt.Sub(gen0.SealedAt)
+	r.until("the board's custodian to hold the record of generation 1", func() bool {
+		v, err = b.View()
+		must(t, err)
+		return v.Lines[1].Lag > 0
+	})
+	if l := v.Lines[1]; l.Failed != "" || l.Lag != behind || *l.Whole != gen0.Generation || l.Parts.Copy >= 40000 {
+		t.Errorf("a server a generation behind: %+v; the two were sealed %s apart", l, behind)
+	}
+
+	// The pace has passed: every server is asked again, and says the new
+	// generation.
+	r.pass(time.Second)
+	r.until("the servers to hold generation 1 whole", func() bool {
+		r.pass(b.every)
+		b.Tend(ctx)
+		b.Wait()
+		s, ok := b.Statement(2)
+		return ok && s.Statement.Whole != nil && s.Statement.Whole.Generation == gen1.Generation
+	})
+	v, err = b.View()
+	must(t, err)
+	if l := v.Lines[1]; l.Failed != "" || l.Lag != 0 || *l.Whole != gen1.Generation || l.Parts.Copy != 40000 {
+		t.Errorf("a server with the new generation: %+v", l)
+	}
+	if n := sent.to(r, 2); n < 2 {
+		t.Errorf("fleet server 2 was asked %d times over two rounds", n)
+	}
+
+	// Nobody asks any more: the statements grow old on the board, by the
+	// custodian's clock.
+	r.pass(r.pol.Fleet.Rule.Fresh() + time.Second)
+	v, err = b.View()
+	must(t, err)
+	if l := v.Lines[1]; l.Failed != FilterStatement || !strings.Contains(l.Why, "ago; at most 1m0s") || l.Score != 0 {
+		t.Errorf("a statement older than the rule lets: %+v", l)
+	}
+}
+
+// A server that is silent holds no other server's question back, is not
+// asked again while its question is out, and is on the board with what its
+// last question came to. A statement that verified stays on the board
+// through a question that brought none, until it is too old.
+func TestBoard_AServerThatDoesNotAnswer(t *testing.T) {
+	r := newRing(t)
+	r.atWork()
+	r.machinesSaid()
+	r.receives(1, 0, 1)
+	r.receives(2, 0, 1)
+	r.receives(3, 0, 1)
+	sent := &questions{via: r.custodians[0].transport, sent: map[string]int{}, held: r.pol.Fleet.Servers[2].Endpoint, free: make(chan struct{})}
+	b := r.board(1, sent)
+	ctx := t.Context()
+
+	// The question to server 3 is held on its way: the others answer.
+	b.Tend(ctx)
+	r.until("the servers that answer to be on the board", func() bool {
+		_, one := b.Statement(1)
+		_, two := b.Statement(2)
+		return one && two
+	})
+	if _, ok := b.Statement(3); ok {
+		t.Fatal("a statement of the server whose answer is held back")
+	}
+	soon, cancel := context.WithTimeout(ctx, 2*time.Second)
+	if err := b.Ask(soon, 3); err == nil || !strings.Contains(err.Error(), "is still on its way") {
+		t.Errorf("a second question to a server whose first is out: %v", err)
+	}
+	cancel()
+	// A round later the others are asked again, and the silent one is not.
+	r.pass(b.every)
+	b.Tend(ctx)
+	r.until("the second round's answers", func() bool { return sent.to(r, 1) == 2 && sent.to(r, 2) == 2 })
+	if n := sent.to(r, 3); n != 1 {
+		t.Errorf("the silent server was asked %d times while its question was out", n)
+	}
+	v, err := b.View()
+	must(t, err)
+	if v.Lines[1].Failed != "" || v.Lines[2].Failed != FilterStatement || v.Lines[2].Why != "no statement of it was verified" {
+		t.Errorf("the board while one server is silent: %+v", v.Lines)
+	}
+	close(sent.free)
+	b.Wait()
+	if _, ok := b.Statement(3); !ok {
+		t.Fatal("the answer let go was not taken")
+	}
+
+	// Server 2 stops answering. Its last statement stays, and counts while
+	// it is fresh; then the board says what the last question came to.
+	answering := r.sites[1].routes.Load()
+	r.sites[1].routes.Store(http.NewServeMux())
+	r.pass(b.every)
+	if err := b.Ask(ctx, 2); err == nil || !strings.Contains(err.Error(), "fleet server 2 gave no statement") {
+		t.Fatalf("a question to a server that answers nothing: %v", err)
+	}
+	if err := b.Ask(ctx, 9); err == nil || !strings.Contains(err.Error(), "names no fleet server of index 9") {
+		t.Errorf("a question to a server the fleet has not: %v", err)
+	}
+	v, err = b.View()
+	must(t, err)
+	if l := v.Lines[1]; l.Failed != "" || l.Score == 0 || l.Why != "" {
+		t.Errorf("a server whose last statement is fresh, after a question that brought none: %+v", l)
+	}
+	r.pass(r.pol.Fleet.Rule.Fresh())
+	v, err = b.View()
+	must(t, err)
+	if l := v.Lines[1]; l.Failed != FilterStatement || !strings.Contains(l.Why, "ago; at most 1m0s; its last question, 1m0") ||
+		!strings.Contains(l.Why, "s ago, brought none: failover: fleet server 2 gave no statement") {
+		t.Errorf("a server that stopped answering, once its statement is old: %+v", l)
+	}
+
+	// It answers again: the board holds its statement, and says nothing
+	// more of the question that brought none — also when this statement
+	// has grown old in its turn.
+	r.sites[1].routes.Store(answering)
+	must(t, b.Ask(ctx, 2))
+	v, err = b.View()
+	must(t, err)
+	if l := v.Lines[1]; l.Failed != "" || l.Why != "" {
+		t.Errorf("a server that answers again: %+v", l)
+	}
+	r.pass(r.pol.Fleet.Rule.Fresh() + time.Second)
+	v, err = b.View()
+	must(t, err)
+	if l := v.Lines[1]; l.Failed != FilterStatement || !strings.HasSuffix(l.Why, "ago; at most 1m0s") {
+		t.Errorf("a statement grown old after a question that brought none before it: %+v", l)
+	}
+
+	// A question Tend sends is given up when the time it has is over: the
+	// server that never answers is on the board with that.
+	held := &questions{via: r.custodians[1].transport, sent: map[string]int{}, held: r.pol.Fleet.Servers[2].Endpoint, free: make(chan struct{})}
+	patient := r.board(2, held)
+	patient.patience = 50 * time.Millisecond
+	patient.Tend(ctx)
+	patient.Wait()
+	v, err = patient.View()
+	must(t, err)
+	if l := v.Lines[2]; l.Failed != FilterStatement || !strings.Contains(l.Why, "brought none: failover: fleet server 3 gave no statement: context deadline exceeded") {
+		t.Errorf("a server whose answer did not come in the time a question has: %+v", l)
+	}
+	if b.patience != r.pol.Fleet.Rule.Fresh() {
+		t.Errorf("a question has %s to be answered in; the rule lets a statement be %s old", b.patience, r.pol.Fleet.Rule.Fresh())
+	}
+}
+
+// The board is counted by what its custodian holds itself: the turn and
+// its primary are its log's; a server whose sentinel reported a compromise
+// the custodian decided on — to move, or to decline — is named so, and one
+// lost by its silence is not; the generations are those of its own copy of
+// the outbox of the turn's primary; the stop list is the one it reads.
+func TestBoard_IsCountedByWhatTheCustodianHolds(t *testing.T) {
+	r := newRing(t)
+	_, _, _, gen0 := r.atWork()
+	r.machinesSaid()
+	for s := uint32(1); s <= 3; s++ {
+		r.receives(s, 0, 1)
+	}
+	c := r.custodians[0]
+	b := r.board(1, nil)
+	ctx := t.Context()
+	b.Tend(ctx)
+	b.Wait()
+	lines := func() []BoardLine {
+		t.Helper()
+		v, err := b.View()
+		must(t, err)
+		return v.Lines
+	}
+	if l := lines(); l[1].Failed != "" || l[2].Failed != "" {
+		t.Fatalf("the board at work: %+v", l)
+	}
+
+	// The stop list, as the custodian reads it now.
+	c.stop = revocation.List{Serial: 2, StopAll: true, Reason: "incident review"}
+	if l := lines(); l[1].Failed != FilterStop || !strings.Contains(l[1].Why, "the operator's stop list: ") || !strings.Contains(l[1].Why, "incident review") || l[2].Failed != FilterStop {
+		t.Errorf("the board under a stop of everything: %+v", l)
+	}
+	c.stop = revocation.List{Serial: 3}
+
+	// A custodian whose copy of the primary's outbox holds nothing has no
+	// record to hold a server's copy to. (A server answers one asker no
+	// more often than once a second: the drill lets one pass.)
+	empty := t.TempDir()
+	bare := r.board(1, nil, func(cfg *BoardConfig) { cfg.Fleet = func(uint32, uint64) string { return empty } })
+	r.pass(time.Second)
+	bare.Tend(ctx)
+	bare.Wait()
+	v, err := bare.View()
+	must(t, err)
+	if l := v.Lines[1]; l.Failed != FilterCopy || !strings.Contains(l.Why, "this custodian holds no record of a generation") {
+		t.Errorf("a board over an empty copy of the outbox: %+v", l)
+	}
+
+	// A compromise report of the primary's sentinel, declined: the server
+	// is named by it, and is still the primary.
+	_, sentinelOne := r.pol.Fleet.Servers[0].SentinelKey()
+	turn, now := uint64(0), r.clock.Now().UTC()
+	r.emit(c, audit_event.KindFailoverDecided, decidedPayload{Decision: DecisionDeclined, Reason: "no server of the fleet for the move of turn 0 to go to",
+		PolicySerial: r.pol.Serial, PolicySHA256: r.pol.Digest(), Sentinel: sentinelOne, Trigger: TriggerCompromise, TriggerAt: now, DecidedAt: now, Turn: &turn})
+	if l := lines(); l[0].Failed != FilterPrimary {
+		t.Errorf("the primary whose sentinel reported: %+v", l[0])
+	}
+
+	// The move of turn 0 is done, to server 2: the board is of turn 1, its
+	// primary is server 2, and server 1 — whose sentinel reported — is
+	// named so whatever it says. This custodian's copy of the new primary's
+	// outbox holds no generation yet.
+	r.decided(c, "d-1", 0, 2)
+	r.restoredThere(c, "d-1", gen0)
+	first := gen0
+	first.Generation++
+	r.continued(c, "d-1", 0, 2, gen0, first)
+	v, err = b.View()
+	must(t, err)
+	if v.Turn != 1 || v.Primary != 2 || v.Lines[0].Failed != FilterCompromised || v.Lines[1].Failed != FilterPrimary ||
+		v.Lines[2].Failed != FilterCopy || !strings.Contains(v.Lines[2].Why, "this custodian holds no record of a generation") {
+		t.Errorf("the board after the move of turn 0: %+v", v)
+	}
+
+	// Another custodian decided the same move on a heartbeat that stopped:
+	// on its board server 1 is a server like another.
+	other := r.custodians[1]
+	r.emit(other, audit_event.KindFailoverDecided, decidedPayload{Decision: DecisionFailover, PolicySerial: r.pol.Serial, PolicySHA256: r.pol.Digest(),
+		Sentinel: sentinelOne, Trigger: TriggerHeartbeatTimeout, DecisionID: "d-2", TriggerAt: now, DecidedAt: now, Turn: &turn, Server: 2})
+	r.restoredThere(other, "d-2", gen0)
+	r.continued(other, "d-2", 0, 2, gen0, first)
+	// What a sentinel reported under another policy — the serial before, or
+	// another policy of this serial — is no report under this one.
+	_, sentinelThree := r.pol.Fleet.Servers[2].SentinelKey()
+	r.emit(other, audit_event.KindFailoverDecided, decidedPayload{Decision: DecisionDeclined, Reason: "under the policy before",
+		PolicySerial: r.pol.Serial - 1, PolicySHA256: r.pol.Digest(), Sentinel: sentinelThree, Trigger: TriggerCompromise, TriggerAt: now, DecidedAt: now})
+	r.emit(other, audit_event.KindFailoverDecided, decidedPayload{Decision: DecisionDeclined, Reason: "under another policy of the serial",
+		PolicySerial: r.pol.Serial, PolicySHA256: []byte("another policy of the serial"), Sentinel: sentinelThree, Trigger: TriggerCompromise, TriggerAt: now, DecidedAt: now, Turn: &turn})
+	second := r.board(2, nil)
+	second.Tend(ctx)
+	second.Wait()
+	v, err = second.View()
+	must(t, err)
+	if v.Turn != 1 || v.Primary != 2 || v.Lines[0].Failed != FilterCopy || v.Lines[1].Failed != FilterPrimary || v.Lines[2].Failed != FilterCopy {
+		t.Errorf("the board of a custodian that moved on a heartbeat that stopped: %+v", v)
+	}
+
+	// A server may be the primary of more than one turn, under one
+	// sentinel key. What its sentinel sealed in another turn is no part of
+	// this one: a third custodian's log has the ring come back to server 1
+	// in turn 2, and what it holds as server 1's outbox is the chain of
+	// turn 0.
+	third := r.custodians[2]
+	again := first
+	again.Generation++
+	r.decided(third, "d-3", 0, 2)
+	r.restoredThere(third, "d-3", gen0)
+	r.continued(third, "d-3", 0, 2, gen0, first)
+	r.decided(third, "d-4", 1, 1)
+	r.restoredThere(third, "d-4", first)
+	r.continued(third, "d-4", 1, 1, first, again)
+	back := r.board(3, nil, func(cfg *BoardConfig) { cfg.Fleet = func(uint32, uint64) string { return r.outboxOf(1, 0) } })
+	back.Tend(ctx)
+	back.Wait()
+	v, err = back.View()
+	must(t, err)
+	if v.Turn != 2 || v.Primary != 1 || v.Lines[0].Failed != FilterPrimary || v.Lines[1].Failed != FilterCopy ||
+		!strings.Contains(v.Lines[1].Why, "this custodian holds no record of a generation") {
+		t.Errorf("a board of turn 2 over the chain its primary sealed in turn 0: %+v", v)
+	}
+}
+
+// A board is not counted from what its custodian cannot read: a log that
+// does not hold together, and a copy of the primary's outbox that holds
+// the sentinel's word and cannot be gone through.
+func TestBoard_WhatItsCustodianCannotRead(t *testing.T) {
+	r := newRing(t)
+	_, _, _, gen0 := r.atWork()
+
+	// A copy of the outbox whose files open by their names, and which
+	// cannot be listed. (Nothing is closed to the superuser.)
+	if os.Geteuid() != 0 {
+		closed := t.TempDir()
+		copyOutbox(t, r.outboxOf(1, 0), closed)
+		must(t, os.Chmod(closed, 0o300))
+		t.Cleanup(func() { _ = os.Chmod(closed, 0o700) })
+		b := r.board(1, nil, func(cfg *BoardConfig) { cfg.Fleet = func(uint32, uint64) string { return closed } })
+		if v, err := b.View(); err == nil || !strings.Contains(err.Error(), "this custodian's copy of the outbox of fleet server 1, the primary of turn 0: ") || len(v.Lines) != 0 {
+			t.Errorf("a board over a copy of the outbox that cannot be listed: %+v, %v", v, err)
+		}
+	}
+
+	// A log with the move of a turn it has not reached.
+	c := r.custodians[2]
+	first := gen0
+	first.Generation++
+	r.continued(c, "d-9", 5, 2, gen0, first)
+	if v, err := r.board(3, nil).View(); err == nil || !strings.Contains(err.Error(), "it is turn 0 that is to be moved") || len(v.Lines) != 0 {
+		t.Errorf("a board over a log that does not hold together: %+v, %v", v, err)
+	}
+
+	// A log that shows its host under the operator's next policy: the
+	// board of the policy before is not counted from it.
+	left := r.custodians[1]
+	r.emit(left, audit_event.KindPolicyInForce, map[string]any{"policy_serial": r.pol.Serial + 1})
+	if v, err := r.board(2, nil).View(); err == nil || !strings.Contains(err.Error(), "rollback refused") || len(v.Lines) != 0 {
+		t.Errorf("a board under a policy its custodian has left: %+v, %v", v, err)
+	}
+}
+
+// What keeps no board: a policy with no fleet, one that cannot ask, one
+// that brings nothing of its own to count by, a fleet server, and a
+// custodian the policy does not name.
+func TestNewBoard_Refusals(t *testing.T) {
+	r := newRing(t)
+	q := newQuorum(t)
+	good := func() BoardConfig {
+		return BoardConfig{Ask: r.asksAs(1), Fleet: func(uint32, uint64) string { return "" },
+			Events: r.custodians[0].audit.Events, Stop: func(tee.Provider, []byte) (bool, string, error) { return false, "", nil }}
+	}
+	if _, err := NewBoard(good()); err != nil {
+		t.Fatalf("a board as it is kept: %v", err)
+	}
+	for name, tc := range map[string]struct {
+		edit func(*BoardConfig)
+		want string
+	}{
+		"a policy with no fleet":                 {func(c *BoardConfig) { c.Ask.Policy = q.pol }, "names no fleet: there is no board to keep"},
+		"no key to sign under":                   {func(c *BoardConfig) { c.Ask.Sign = nil }, "is kept by one that asks the fleet's servers"},
+		"no way to the servers":                  {func(c *BoardConfig) { c.Ask.Via = nil }, "is kept by one that asks the fleet's servers"},
+		"nothing to verify with":                 {func(c *BoardConfig) { c.Ask.Anchors = nil }, "is kept by one that asks the fleet's servers"},
+		"no clock":                               {func(c *BoardConfig) { c.Ask.Clock = nil }, "is kept by one that asks the fleet's servers"},
+		"no copies of the outboxes":              {func(c *BoardConfig) { c.Fleet = nil }, "is counted by what its custodian holds itself"},
+		"no log":                                 {func(c *BoardConfig) { c.Events = nil }, "is counted by what its custodian holds itself"},
+		"no stop list":                           {func(c *BoardConfig) { c.Stop = nil }, "is counted by what its custodian holds itself"},
+		"a pace below nothing":                   {func(c *BoardConfig) { c.Every = -time.Second }, "is not negative"},
+		"a fleet server":                         {func(c *BoardConfig) { c.Ask = r.serverAsks(2) }, "is kept by a custodian of policy serial"},
+		"a custodian of another place":           {func(c *BoardConfig) { c.Ask.Asker.Index = 2 }, "is kept by a custodian of policy serial"},
+		"a custodian of another key":             {func(c *BoardConfig) { c.Ask.Asker.Custodian = "someone-else" }, "is kept by a custodian of policy serial"},
+		"nothing to verify a server's kind with": {func(c *BoardConfig) { c.Ask.Anchors = func(tee.Provider) *tee.VerifierSpec { return nil } }, "nothing was given to verify a simulated report with"},
+	} {
+		cfg := good()
+		tc.edit(&cfg)
+		if b, err := NewBoard(cfg); err == nil || b != nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v; want %q", name, err, tc.want)
+		}
+	}
+	// The pace a board asks at when it is given none: a third of what the
+	// rule lets a statement be old.
+	b, err := NewBoard(good())
+	must(t, err)
+	if b.every != 20*time.Second {
+		t.Errorf("the pace of a board under the rule's defaults: %s", b.every)
+	}
+	paced := good()
+	paced.Every = 7 * time.Second
+	if b, err = NewBoard(paced); err != nil || b.every != 7*time.Second {
+		t.Errorf("the pace a board is given: %v, %v", b, err)
+	}
+}

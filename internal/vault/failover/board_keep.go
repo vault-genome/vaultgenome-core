@@ -1,0 +1,351 @@
+// Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package failover
+
+import (
+	"bytes"
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
+)
+
+// BoardConfig is what a custodian keeps its board with (ADR 0044, decision
+// 4): how it asks the fleet's servers, and what it holds itself.
+type BoardConfig struct {
+	// Ask is this custodian as one that asks the fleet's servers what they
+	// say of themselves (StatementAsk): under its signing key, with its own
+	// anchors, by its own clock. Its policy is the board's.
+	Ask StatementAsk
+	// Fleet gives what this custodian holds of a fleet server in a turn of
+	// the ring: its copy of the outbox the server's sentinel has in that
+	// turn (Config.Fleet). The board reads the generations of the turn's
+	// primary there, by the rules a keeper reads its chain by.
+	Fleet func(server uint32, turn uint64) (outbox string)
+	// Events reads this custodian's own log: the turn of the ring, its
+	// primary and the compromise reports the custodian decided on are read
+	// from it, and from nothing else.
+	Events func() []audit_event.AuditEvent
+	// Stop says whether the operator's stop list, as it stands now, stops
+	// everything or revokes a TEE of that kind at that measurement, and
+	// why (KeeperConfig.Stop).
+	Stop func(kind tee.Provider, measurement []byte) (bool, string, error)
+	// Every is the least time between two questions to one server. Zero
+	// selects a third of the rule's fresh_seconds: a server stays on the
+	// board through two questions that brought nothing.
+	Every  time.Duration
+	Logger *slog.Logger
+}
+
+// Board is a custodian's board of the fleet (ADR 0044, decision 4): for
+// every server the last statement of the server the custodian verified,
+// when it last asked, and what that question came to. What a line of it
+// says is counted when the board is looked at (View), from that and from
+// what the custodian holds itself then.
+type Board struct {
+	cfg   BoardConfig
+	p     Policy
+	every time.Duration
+	// patience is how long a question Tend sends has to be answered in:
+	// the rule's fresh_seconds, past which an answer counts for nothing.
+	patience time.Duration
+	log      *slog.Logger
+
+	// pins and sentinels are every fleet server's sentinel as the policy
+	// pins it, and what verifies the reports of its records: the chain of
+	// whichever server is the primary of a turn is read by them.
+	pins      map[uint32]SentinelPin
+	sentinels map[uint32]tee.Verifier
+
+	mu   sync.Mutex
+	kept map[uint32]*boardKept
+	// out is how many questions are on their way, and idle is told when
+	// one comes back.
+	out  int
+	idle *sync.Cond
+	// chain is the chain of the turn's primary as this custodian's copy of
+	// its outbox held it when last read, and chainOf the turn it is of.
+	chain   sentinelChain
+	chainOf *uint64
+}
+
+// boardKept is what a board keeps of one server.
+type boardKept struct {
+	// last is the last statement of the server that verified; nil while
+	// none has.
+	last *AskedStatement
+	// askedAt is when the server was last asked, and onItsWay whether that
+	// question is still out. fault is why the last question that came back
+	// brought no statement — empty when it brought one — and faultAt when
+	// that question was asked.
+	askedAt  time.Time
+	onItsWay bool
+	fault    string
+	faultAt  time.Time
+}
+
+// NewBoard is the board of the custodian that asks as cfg.Ask says, of the
+// fleet its policy names. Nobody is asked yet.
+func NewBoard(cfg BoardConfig) (*Board, error) {
+	p := cfg.Ask.Policy
+	switch {
+	case !p.NamesFleet():
+		return nil, fmt.Errorf("failover: policy serial %d names no fleet: there is no board to keep", p.Serial)
+	case cfg.Ask.Sign == nil || cfg.Ask.Via == nil || cfg.Ask.Anchors == nil || cfg.Ask.Clock == nil:
+		return nil, errors.New("failover: a board is kept by one that asks the fleet's servers: its key to sign under, a way to the servers, what verifies their reports, and a clock")
+	case cfg.Fleet == nil || cfg.Events == nil || cfg.Stop == nil:
+		return nil, errors.New("failover: a board is counted by what its custodian holds itself: its copies of the fleet's outboxes (Fleet), its log (Events) and the operator's stop list (Stop)")
+	case cfg.Every < 0:
+		return nil, errors.New("failover: the time between two questions to a fleet server is not negative")
+	}
+	// A board is a custodian's: a fleet server asks the others for itself,
+	// and keeps none.
+	keeps := false
+	for _, c := range p.Custody.Custodians {
+		keeps = keeps || (cfg.Ask.Asker == sentinel.Asker{Custodian: c.SigningKeyID, Index: c.Index})
+	}
+	if !keeps {
+		return nil, fmt.Errorf("failover: a board is kept by a custodian of policy serial %d, by its signing key and its place; %+v is none", p.Serial, cfg.Ask.Asker)
+	}
+	b := &Board{cfg: cfg, p: p, every: cfg.Every, patience: p.Fleet.Rule.Fresh(), log: cfg.Logger, kept: map[uint32]*boardKept{},
+		pins: map[uint32]SentinelPin{}, sentinels: map[uint32]tee.Verifier{}}
+	b.idle = sync.NewCond(&b.mu)
+	if b.every == 0 {
+		b.every = p.Fleet.Rule.Fresh() / 3
+	}
+	if b.log == nil {
+		b.log = slog.New(slog.DiscardHandler)
+	}
+	for _, s := range p.Fleet.Servers {
+		// A board is of servers its custodian can verify, every one: a
+		// custodian with nothing to verify a server's kind with keeps none.
+		var err error
+		if _, b.sentinels[s.Index], err = p.FleetVerifiers(s.Index, cfg.Ask.Anchors); err != nil {
+			return nil, err
+		}
+		b.pins[s.Index], _ = p.sentinelOf(s.Index) // a server of the fleet has its sentinel
+		b.kept[s.Index] = &boardKept{}
+	}
+	return b, nil
+}
+
+// Ask asks one server of the fleet what it says of itself, now, and keeps
+// its statement when it verifies (StatementAsk.Of). A question that brings
+// none leaves the last statement that verified where it was — it grows old
+// there, and the board says so — and the board keeps why.
+func (b *Board) Ask(ctx context.Context, server uint32) error {
+	b.mu.Lock()
+	k, ok := b.kept[server]
+	switch {
+	case !ok:
+		b.mu.Unlock()
+		return fmt.Errorf("failover: policy serial %d names no fleet server of index %d", b.p.Serial, server)
+	case k.onItsWay:
+		b.mu.Unlock()
+		return fmt.Errorf("failover: this custodian's last question to fleet server %d is still on its way", server)
+	}
+	k.onItsWay, k.askedAt = true, b.cfg.Ask.Clock.Now().UTC()
+	b.out++
+	b.mu.Unlock()
+	return b.ask(ctx, server, k)
+}
+
+// ask carries a question that is marked as on its way, and keeps what it
+// came to.
+func (b *Board) ask(ctx context.Context, server uint32, k *boardKept) error {
+	asked, err := b.cfg.Ask.Of(ctx, server)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	k.onItsWay = false
+	b.out--
+	b.idle.Broadcast()
+	if err != nil {
+		// Kept for the board, and said in the log once for each reason, not
+		// at every question.
+		fault, was := bounded(err.Error()), k.fault
+		if k.fault, k.faultAt = fault, k.askedAt; fault != was {
+			b.log.Warn("a fleet server gave this custodian no statement it takes", slog.Uint64("server", uint64(server)), slog.String("reason", fault))
+		}
+		return err
+	}
+	k.last, k.fault = &asked, ""
+	return nil
+}
+
+// Tend asks every server of the fleet that is due a question — one never
+// asked, or last asked Every ago or longer, whose last question is not
+// still on its way — and does not wait for the answers: a server that is
+// silent holds no other server's question back. A question has the rule's
+// fresh_seconds to be answered in, and is given up then: an answer that
+// took longer would count for nothing. Wait waits for the questions that
+// are out.
+func (b *Board) Tend(ctx context.Context) {
+	now := b.cfg.Ask.Clock.Now().UTC()
+	b.mu.Lock()
+	var due []uint32
+	for _, s := range b.p.Fleet.Servers {
+		if k := b.kept[s.Index]; !k.onItsWay && (k.askedAt.IsZero() || now.Sub(k.askedAt) >= b.every) {
+			k.onItsWay, k.askedAt = true, now
+			due = append(due, s.Index)
+		}
+	}
+	b.out += len(due)
+	b.mu.Unlock()
+	for _, server := range due {
+		go func() {
+			within, cancel := context.WithTimeout(ctx, b.patience)
+			defer cancel()
+			_ = b.ask(within, server, b.kept[server])
+		}()
+	}
+}
+
+// Wait returns when no question is on its way: each is answered, or given
+// up.
+func (b *Board) Wait() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for b.out > 0 {
+		b.idle.Wait()
+	}
+}
+
+// Statement is the last statement of that server this custodian verified.
+func (b *Board) Statement(server uint32) (AskedStatement, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if k, ok := b.kept[server]; ok && k.last != nil {
+		return *k.last, true
+	}
+	return AskedStatement{}, false
+}
+
+// BoardView is a custodian's board as it stands at a moment: the turn of
+// the ring by the custodian's log and the primary of that turn, and a line
+// for every server of the fleet, in the order of their indices.
+type BoardView struct {
+	Turn    uint64
+	Primary uint32
+	At      time.Time
+	// Newest is the newest generation of the turn's primary in this
+	// custodian's own copy of its outbox, which a server's copy is counted
+	// behind; nil when the copy holds none that is the sentinel's.
+	Newest *sentinel.SealRecord
+	Lines  []BoardLine
+}
+
+// View counts the board as it stands now (Policy.BoardLine): each server's
+// last verified statement, held to what this custodian holds itself — the
+// turn and its primary by its log, the generations of that primary's chain
+// in its own copy of the outbox, the stop list as it reads it now, and the
+// compromise reports its log shows it decided on. The processor the newest
+// generation was sealed on is the one the last statement of the turn's
+// primary names. A server with no statement that counts is said with what
+// its last question came to.
+func (b *Board) View() (BoardView, error) {
+	events := b.cfg.Events()
+	pr, err := ReadProgress(b.p, events)
+	if err != nil {
+		return BoardView{}, err
+	}
+	reported := compromiseReported(b.p, events)
+	turn, primary := pr.Ring.Turn, pr.Ring.Primary
+
+	// What the board keeps, as it is now; it is counted with the board
+	// free to take answers.
+	b.mu.Lock()
+	records, err := b.generations(turn, primary)
+	kept := make(map[uint32]boardKept, len(b.kept))
+	for server, k := range b.kept {
+		kept[server] = *k
+	}
+	b.mu.Unlock()
+	if err != nil {
+		return BoardView{}, fmt.Errorf("failover: this custodian's copy of the outbox of fleet server %d, the primary of turn %d: %w", primary, turn, err)
+	}
+	byGeneration := make(map[uint64]sentinel.SealRecord, len(records))
+	for _, rec := range records {
+		byGeneration[rec.Generation] = rec
+	}
+	own := BoardOwn{
+		Now: b.cfg.Ask.Clock.Now().UTC(), Primary: primary,
+		Record:      func(g uint64) (sentinel.SealRecord, bool) { rec, ok := byGeneration[g]; return rec, ok },
+		Stop:        b.cfg.Stop,
+		Compromised: func(server uint32) bool { return reported[server] },
+	}
+	if n := len(records); n > 0 {
+		own.Newest = &records[n-1]
+	}
+	if of := kept[primary].last; of != nil && of.Statement.Machine != nil {
+		own.SealedOn = of.Statement.Machine.ProcessorModel
+	}
+	view := BoardView{Turn: turn, Primary: primary, At: own.Now, Newest: own.Newest}
+	for _, s := range b.p.Fleet.Servers {
+		k := kept[s.Index]
+		line, err := b.p.BoardLine(s.Index, k.last, own)
+		if err != nil {
+			return BoardView{}, err
+		}
+		if line.Failed == FilterStatement && k.fault != "" {
+			line.Why = bounded(fmt.Sprintf("%s; its last question, %s ago, brought none: %s", line.Why, own.Now.Sub(k.faultAt).Round(time.Millisecond), k.fault))
+		}
+		view.Lines = append(view.Lines, line)
+	}
+	return view, nil
+}
+
+// generations is the chain of the turn's primary as this custodian's own
+// copy of its outbox holds it now: the generations under the sentinel's
+// key, no newer than its last heartbeat, attested under the server's chip
+// as the policy pins it, oldest first (sentinelChain) — the one rule a
+// keeper reads its chain by. A turn's chain is read from its beginning.
+// The board's lock is held.
+func (b *Board) generations(turn uint64, primary uint32) ([]sentinel.SealRecord, error) {
+	if b.chainOf == nil || *b.chainOf != turn {
+		b.chain, b.chainOf = sentinelChain{}, &turn
+	}
+	src := chainSource{outbox: b.cfg.Fleet(primary, turn), pin: b.pins[primary], verifier: b.sentinels[primary],
+		turn: &sentinel.RingTurn{PolicySerial: b.p.Serial, PolicySHA256: hex.EncodeToString(b.p.Digest()), Turn: turn}}
+	if _, _, err := b.chain.read(src); err != nil {
+		return nil, err
+	}
+	return b.chain.trusted, nil
+}
+
+// compromiseReported is the fleet servers whose sentinels reported a
+// compromise under this policy, by a custodian's own log: every trigger a
+// custodian decides on, to move or to decline, is on its log with its kind
+// and the sentinel it came from (KindFailoverDecided). A server lost by
+// its silence is not among them, and may be chosen again once it answers
+// (ADR 0044, decision 6). The log is one ReadProgress read: every
+// decision on it decodes.
+func compromiseReported(p Policy, events []audit_event.AuditEvent) map[uint32]bool {
+	of := map[string]uint32{}
+	for _, s := range p.Fleet.Servers {
+		_, id := s.SentinelKey()
+		of[id] = s.Index
+	}
+	digest, reported := p.Digest(), map[uint32]bool{}
+	for _, e := range events {
+		if e.Kind != audit_event.KindFailoverDecided {
+			continue
+		}
+		var d decidedPayload
+		if json.Unmarshal(e.Payload, &d) != nil || d.PolicySerial != p.Serial || !bytes.Equal(d.PolicySHA256, digest) || d.Trigger != TriggerCompromise {
+			continue
+		}
+		if server, ok := of[d.Sentinel]; ok {
+			reported[server] = true
+		}
+	}
+	return reported
+}

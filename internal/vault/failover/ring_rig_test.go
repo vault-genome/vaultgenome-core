@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -58,6 +59,10 @@ type ring struct {
 	// custodian's number: a keeper of a custodian that has one keeps its
 	// chain there (KeeperConfig.CopyTo).
 	copies map[int]*ChainCopy
+	// machines are what the drill has a fleet server say of its machine, by
+	// the server's index (hostmachine.Resources): a server with none says
+	// what the system the tests run on says of itself.
+	machines sync.Map
 }
 
 // ringSite is a fleet server at its endpoint: what answers there while a
@@ -231,8 +236,13 @@ func (r *ring) receivesAs(server, on uint32, turn uint64, primary uint32) string
 				}
 				return r.servers[index-1].key.Public(), true
 			},
-			Whole:   func() (sentinel.HeldWhole, bool, error) { return rest.HeldWhole(from) },
-			Machine: func() (hostmachine.Resources, error) { return hostmachine.Read(site.restores) }}}
+			Whole: func() (sentinel.HeldWhole, bool, error) { return rest.HeldWhole(from) },
+			Machine: func() (hostmachine.Resources, error) {
+				if said, ok := r.machines.Load(server); ok {
+					return said.(hostmachine.Resources), nil
+				}
+				return hostmachine.Read(site.restores)
+			}}}
 	receiver, err := crosscloud.NewReceiver(crosscloud.Config{SourceAuthorityKeys: resolver, LocalTEE: s.chip, Kind: tee.ProviderSimulated,
 		Registrar: keystore, Clock: r.clock, OnDelivery: rest.Delivered, OnLate: rest.LateCame, Custody: custody})
 	must(r.t, err)

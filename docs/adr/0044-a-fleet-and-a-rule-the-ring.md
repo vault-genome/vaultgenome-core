@@ -215,6 +215,17 @@ it leaves out, and the statement shows that it did.
 Each custodian keeps a board: for every fleet server the last statement it
 verified, when, and how long the answer took.
 
+It asks every server at a pace of its own — a third of `fresh_seconds`
+unless it is given another —, each server for itself: a server that is
+silent holds no other server's question back, and a question is given up
+after `fresh_seconds`. A question that brings no statement leaves the
+last statement that verified on the board, where it grows old, and the
+board says what the last question came to. What the board is counted by
+is the custodian's own: the turn and its primary are those of its log;
+the generations, those of its own copy of that primary's outbox, read by
+the rule a keeper reads its chain by; a compromise report, one its log
+shows it decided on, to move or to decline.
+
 **Filters.** A server that fails one has the score 0, and the board names
 the filter:
 

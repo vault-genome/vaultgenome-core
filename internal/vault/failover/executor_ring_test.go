@@ -258,6 +258,23 @@ func TestRing_ThreeTurnsInARow(t *testing.T) {
 				t.Fatalf("turn %d: the share custodian %d took last: %+v", turn+1, i, h)
 			}
 		}
+		// Every custodian's board (ADR 0044, decision 4) is of the turn
+		// after, on the server the genome went to, and is counted by the
+		// chain that server's sentinel seals in it: the newest generation
+		// it holds is the one sealed last. A custodian that decided the
+		// move on the sentinel's report names the server the genome left
+		// by that report.
+		for i := 1; i <= 3; i++ {
+			v, err := r.board(i, nil).View()
+			must(t, err)
+			if v.Turn != turn+1 || v.Primary != move.to || v.Lines[move.to-1].Failed != FilterPrimary ||
+				v.Newest == nil || v.Newest.Generation != last.Generation || v.Newest.BundleSHA256 != last.BundleSHA256 {
+				t.Fatalf("turn %d: custodian %d's board after the move: %+v, the newest it holds %+v", turn, i, v, v.Newest)
+			}
+			if slices.Contains(move.release, i) && !slices.Contains(move.startedAgain, i) && v.Lines[primary-1].Failed != FilterCompromised {
+				t.Fatalf("turn %d: custodian %d decided the move on a compromise fleet server %d's sentinel reported; its board has that server as %+v", turn, i, primary, v.Lines[primary-1])
+			}
+		}
 		primary, turn = move.to, turn+1
 	}
 

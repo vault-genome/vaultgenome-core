@@ -278,6 +278,20 @@ given release can still open.
   what its machine has above what is asked, and whether its processor is
   the one the newest generation was sealed on. The line keeps what it
   stood on, for the record of a decision made by it.
+- **A custodian's board of the fleet** (ADR 0044, decision 4;
+  `internal/vault/failover`, `board_keep.go`). `Board` keeps, for every
+  fleet server, the last statement of the server its custodian verified,
+  and asks each at a pace of its own: `Tend` asks whoever is due — a
+  third of `fresh_seconds` apart unless told otherwise —, waits for
+  nobody, and gives a question up after `fresh_seconds`; `Ask` asks one
+  server now. `View` counts the board as it stands: the turn and its
+  primary by the custodian's own log, the generations by its own copy of
+  that primary's outbox — read by the one rule a keeper reads its chain
+  by —, the stop list as it reads now, and a compromise report by the
+  decisions on its log, taken or declined. A statement that verified
+  stays through a question that brought none, and once it is too old the
+  board says what the last question came to. No program keeps a board
+  yet.
 
 ### Changed
 
