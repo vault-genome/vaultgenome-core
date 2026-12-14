@@ -494,6 +494,27 @@ given release can still open.
 
 ### Fixed
 
+- **A custodian no longer comes to the standby again, in the last moments
+  of its decision, for what the standby let go at the end of its own
+  count** (`internal/vault/failover`). The standby holds a custodian's
+  share or refusal from its answer to the handshake for what the decision
+  had left when the custodian gave it, so its count ends before the
+  custodian's decision does, by the time between the two. A custodian
+  took a standby that held nothing of it in that gap for one started
+  again, and came again: a handshake, and a refusal or a share the
+  standby did not take, went on its record, and the close of its decision
+  named that come-again's failure instead of its refusal. The live suite
+  met it once in a full run
+  (`TestLiveCustody_ASpoiledShareIsNamedAndTheOthersRestore`: the look
+  fell 7 ms before the decision's end). A custodian now comes again — with
+  a share the standby lacks, a refusal it does not count, or to a standby
+  that names no key — only while the standby must still hold what it last
+  gave, by a bound it takes from its own clock (`heldUntil`: the release's
+  start, and what the decision had left at its end less the millisecond
+  the open time is counted down by); what the standby held comes with the
+  custodian's next decision. ADR 0042 says so. The tests widen the gap to
+  300 ms, and hold a refusal, a share and a standby that names no key to
+  it.
 - **`make build` rebuilds a binary whose source was edited** (`Makefile`).
   The build rules named the directory `cmd/<name>` as their only
   prerequisite. A directory changes when a file is added to it or taken

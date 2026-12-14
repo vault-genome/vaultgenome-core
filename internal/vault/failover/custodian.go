@@ -491,8 +491,13 @@ func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Re
 	var last error
 	var t *Trigger
 	// A share the standby says it no longer holds is brought again, at a
-	// pace of its own: what says so is not attested.
+	// pace of its own: what says so is not attested. And only while the
+	// standby must still hold what this custodian last gave it (heldUntil):
+	// past that it may have come to the end of its own count of this
+	// decision, as it should, and what it held comes with the custodian's
+	// next decision.
 	bringAgain, notBefore := e.cfg.Poll, time.Time{}
+	var held time.Time
 	// Beside this loop, which waits for no server but the one its decision
 	// went to, the custodian watches whether the turn comes together on
 	// another server (watchElsewhere): from when it sees the alarm, and no
@@ -538,28 +543,36 @@ func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Re
 		// held is gone — or it has stepped back from the key it named
 		// (decision 6): a standby that names nothing names a key at its
 		// next handshake, and this custodian answers for that key anew,
-		// whichever it is.
+		// whichever it is. That holds while the standby must still hold
+		// what this custodian last gave it: it counts it from its answer to
+		// the handshake for what the decision had left when the custodian
+		// gave it, so its count ends before this decision does, and a
+		// standby that holds nothing of it after that has come to the end of
+		// its count — it was not started again. Then this custodian comes
+		// with its next decision.
 		if t != nil {
 			come, again := len(answered) == 0 && refused == "", bring{}
 			if !come && follow {
 				if at, err := e.cfg.Standby.FetchAssembling(ctx, e.to.Endpoint); err == nil {
 					_, done := answered[at.KeyID]
-					paced := !e.cfg.Clock.Now().Before(notBefore)
+					now := e.cfg.Clock.Now()
+					paced, holding := !now.Before(notBefore), now.Before(held)
 					switch {
 					case at.KeyID == "":
-						if paced {
+						if paced && holding {
 							come, again = true, bring{any: true}
 						}
 					case at.KeyID == refused:
 						// The standby still names the generation this custodian
-						// refused. Its refusal stands there, or the standby was
-						// started again and is told again.
-						if !at.Assembled && !at.CountsRefusal(refused, e.me.Index) && paced {
+						// refused. Its refusal stands there; or the standby was
+						// started again and is told again; or its count of the
+						// refusal has ended, and the next decision tells it.
+						if !at.Assembled && !at.CountsRefusal(refused, e.me.Index) && paced && holding {
 							come, again = true, bring{any: true}
 						}
 					case !done:
 						come = true
-					case at.Lacks(e.me.Index) && paced:
+					case at.Lacks(e.me.Index) && paced && holding:
 						come, again = true, bring{kid: at.KeyID}
 					}
 					if again != (bring{}) {
@@ -568,7 +581,9 @@ func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Re
 				}
 			}
 			if come {
+				began := e.cfg.Clock.Now()
 				v, res, err := e.releaseShare(ctx, open, *t, answered, again)
+				gave := heldUntil(began, e.cfg.Clock.Now(), closes)
 				switch {
 				case err == nil:
 					if _, before := answered[v.keyID]; !before {
@@ -581,7 +596,7 @@ func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Re
 						DestinationMeasurement: hex.EncodeToString(res.DestinationMeasurement), PolicyVersion: res.PolicyVersion,
 						AuthorizedAt: res.DispatchedAt, AuditID: res.KeyReleaseAuditID,
 					}
-					refused, wait, last = "", e.cfg.Poll, nil
+					refused, wait, last, held = "", e.cfg.Poll, nil, gave
 					e.log.Info("this custodian's share released to the standby", slog.String("key_id", string(v.keyID)), slog.Uint64("generation", v.rec.Generation), slog.Int("sharings", len(v.shares)), slog.Bool("again", again != (bring{})))
 				case errors.Is(err, errReleased):
 					// The standby's attested word is a key already answered
@@ -604,7 +619,7 @@ func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Re
 					// standby names another.
 					var nv *kms.NotVouched
 					errors.As(err, &nv)
-					refused, last = nv.KeyID, err
+					refused, last, held = nv.KeyID, err, gave
 					e.log.Warn("no share released: this custodian refused the generation, and told the standby", slog.String("key_id", logSafe(string(nv.KeyID))),
 						slog.String("refusal_id", logSafe(string(res.RefusalID))), slog.String("reason", logSafe(nv.Error())))
 				default:
@@ -804,6 +819,21 @@ func (e *Executor) moveOn(rep *Report, open OpenDecision, to Chosen, said AskedS
 		slog.String("moved_from", string(open.DecisionID)), slog.Uint64("from_server", uint64(from)), slog.Uint64("to_server", uint64(to.Server)))
 	return OpenDecision{DecisionID: payload.DecisionID, DecidedAt: decidedAt, TriggerAt: open.TriggerAt, AuditID: auditID, Server: e.to.Server,
 		Trigger: open.Trigger, Sentinel: open.Sentinel, EvidenceSHA256: open.EvidenceSHA256, PrimaryMeasurementHex: open.PrimaryMeasurementHex, ReportedLast: open.ReportedLast}, nil
+}
+
+// heldUntil is, by a custodian's clock, until when the standby holds for
+// certain what the custodian gave it — a share, a refusal — in a release
+// that began at began and ended at ended, under a decision that closes at
+// closes. The standby holds it from its own answer to the handshake, which
+// came after began, for as long as the decision had left when the
+// custodian gave it: asked before ended, and said in whole milliseconds
+// counted down (kms.CoordinationRequest.OpenFor). Its count so ends before
+// the decision does, by the time between its answer and the custodian's
+// word. A standby that holds nothing of it before then has lost it — it was
+// started again —; one that holds nothing of it after may have come to the
+// end of its count.
+func heldUntil(began, ended, closes time.Time) time.Time {
+	return began.Add(closes.Sub(ended) - time.Millisecond)
 }
 
 // notCompleted closes a decision that ran out its life with no restore

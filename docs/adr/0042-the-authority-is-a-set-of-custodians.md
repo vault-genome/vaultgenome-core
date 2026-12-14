@@ -303,8 +303,16 @@ published work this record names where it uses it.
    not there, or that no key is named at all, and comes again — it
    brings its share again, of whichever key the standby then names —
    each time after twice the wait, since what the standby says there is
-   not attested. So a standby that is killed in the middle of a restore
-   and started again is brought the shares again by the custodians that
+   not attested. It comes so — with its share, or with a refusal the
+   standby no longer counts (decision 6) — while the standby must still
+   hold what it gave: the standby holds either from its own answer to
+   the handshake for what the decision had left when the custodian gave
+   it, so its count ends before the custodian's decision does, by the
+   time between the two. A standby that holds nothing of it after that
+   has come to the end of its count, and is not one started again: what
+   it held comes with the custodian's next decision. So a standby that
+   is killed in the middle of a restore and started again is brought the
+   shares again by the custodians that
    had released them, under the decisions they stand under, and
    restores. When the life has run out and no restore is confirmed, the
    custodian records that the failover was not completed

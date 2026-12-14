@@ -397,9 +397,20 @@ func TestCustodians_NothingGoesIntoTheCopyPastARecordOfTheKeyAlone(t *testing.T)
 // cutoff names the older at once (TestCustodians_UnderAQuarantineMore…).
 func quarantined(t *testing.T) (q *quorum, gen0, gen1 sentinel.SealRecord) {
 	t.Helper()
+	return quarantinedWith(t, nil)
+}
+
+// quarantinedWith is quarantined under a policy edited first.
+func quarantinedWith(t *testing.T, edit func(*Policy)) (q *quorum, gen0, gen1 sentinel.SealRecord) {
+	t.Helper()
 	q = newQuorum(t, 1.5, -2)
 	q.standbyNoCutoff.Store(true)
-	q.resign(func(p *Policy) { p.QuarantineSeconds = 1 })
+	q.resign(func(p *Policy) {
+		p.QuarantineSeconds = 1
+		if edit != nil {
+			edit(p)
+		}
+	})
 	var err error
 	q.verifiers, err = q.pol.CustodianVerifiers(simulatedAnchor)
 	must(t, err)
