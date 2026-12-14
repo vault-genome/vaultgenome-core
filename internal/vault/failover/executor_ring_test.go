@@ -346,8 +346,11 @@ func threeTurns(t *testing.T, own bool) {
 				v.Newest == nil || v.Newest.Generation != last.Generation || v.Newest.BundleSHA256 != last.BundleSHA256 {
 				t.Fatalf("turn %d: custodian %d's board after the move: %+v, the newest it holds %+v", turn, i, v, v.Newest)
 			}
-			if !slices.Contains(move.startedAgain, i) && v.Lines[primary-1].Failed != FilterCompromised {
-				t.Fatalf("turn %d: custodian %d decided the move on a compromise fleet server %d's sentinel reported, or followed those that did; its board has that server as %+v", turn, i, primary, v.Lines[primary-1])
+			// Every custodian's board names it so: also one whose decision on
+			// its log names no alarm (the drill's own, of a custodian stopped
+			// before it began) — its copy of the turn's chain holds the report.
+			if v.Lines[primary-1].Failed != FilterCompromised {
+				t.Fatalf("turn %d: the sentinel of fleet server %d reported a compromise; custodian %d's board has that server as %+v", turn, primary, i, v.Lines[primary-1])
 			}
 		}
 		primary, turn = move.to, turn+1

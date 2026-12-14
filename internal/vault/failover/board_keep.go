@@ -287,7 +287,8 @@ type BoardView struct {
 // last verified statement, held to what this custodian holds itself — the
 // turn and its primary by its log, the generations of that primary's chain
 // in its own copy of the outbox, the stop list as it reads it now, and the
-// compromise reports its log shows it decided on. The processor the newest
+// compromise reports its log shows it decided on or its own copies of the
+// chains of the ring hold (reportedIn). The processor the newest
 // generation was sealed on is the one the last statement of the turn's
 // primary names. A server with no statement that counts is said with what
 // its last question came to.
@@ -298,6 +299,7 @@ func (b *Board) View() (BoardView, error) {
 		return BoardView{}, err
 	}
 	reported := compromiseReported(b.p, events)
+	b.reportedIn(*pr.Ring, reported)
 	turn, primary := pr.Ring.Turn, pr.Ring.Primary
 
 	// What the board keeps, as it is now; it is counted with the board
@@ -359,6 +361,36 @@ func (b *Board) generations(turn uint64, primary uint32) ([]sentinel.SealRecord,
 		return nil, err
 	}
 	return b.chain.trusted, nil
+}
+
+// reportedIn adds to reported the fleet servers whose sentinel's compromise
+// report this custodian's own copy of a chain of the ring holds — of each
+// turn the ring was in, its primary's chain in it, and of the turn it is
+// in —: under that sentinel's key, armed as the policy counts arming,
+// reported on by the chip and the measurement the policy pins for that
+// sentinel, and naming that turn under this policy. So a report its
+// sentinel wrote after the genome moved away from it counts as the copies
+// carry it (ADR 0044, decisions 6 and 7), whatever the move was made on.
+func (b *Board) reportedIn(ring Ring, reported map[uint32]bool) {
+	digest := hex.EncodeToString(b.p.Digest())
+	read := func(server uint32, turn uint64) {
+		pin := b.pins[server] // a server of the ring is one of the fleet (readRingProgress)
+		c, _, err := sentinel.ReadCompromise(b.cfg.Fleet(server, turn), pin.Key)
+		if err != nil {
+			return
+		}
+		named := c.Turn()
+		if named == nil || *named != (sentinel.RingTurn{PolicySerial: b.p.Serial, PolicySHA256: digest, Turn: turn}) || pin.CountsArming(c.Arming) != nil {
+			return
+		}
+		if m, err := c.Attested(b.sentinels[server]); err == nil && pin.Allows(m) {
+			reported[server] = true
+		}
+	}
+	for t, m := range ring.Moves {
+		read(m.From, uint64(t))
+	}
+	read(ring.Primary, ring.Turn)
 }
 
 // compromiseReported is the fleet servers whose sentinels reported a

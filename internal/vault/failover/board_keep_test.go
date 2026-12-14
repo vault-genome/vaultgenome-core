@@ -5,9 +5,12 @@ package failover
 
 import (
 	"context"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -16,6 +19,7 @@ import (
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	hostmachine "github.com/vault-genome/vaultgenome-core/internal/shared/machine"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
@@ -325,7 +329,7 @@ func TestBoard_AServerThatDoesNotAnswer(t *testing.T) {
 // the outbox of the turn's primary; the stop list is the one it reads.
 func TestBoard_IsCountedByWhatTheCustodianHolds(t *testing.T) {
 	r := newRing(t)
-	_, _, _, gen0 := r.atWork()
+	_, canary, results, gen0 := r.atWork()
 	r.machinesSaid()
 	for s := uint32(1); s <= 3; s++ {
 		r.receives(s, 0, 1)
@@ -413,6 +417,18 @@ func TestBoard_IsCountedByWhatTheCustodianHolds(t *testing.T) {
 	must(t, err)
 	if v.Turn != 1 || v.Primary != 2 || v.Lines[0].Failed != FilterCopy || v.Lines[1].Failed != FilterPrimary || v.Lines[2].Failed != FilterCopy {
 		t.Errorf("the board of a custodian that moved on a heartbeat that stopped: %+v", v)
+	}
+	// Then server 1's sentinel reports a compromise, the genome gone from
+	// it: the custodian's copy of turn 0's chain holds the report, and its
+	// board names server 1 so, whatever the move was made on.
+	must(t, os.WriteFile(canary, []byte("read by an intruder"), 0o600))
+	if res := <-results; res.Outcome != sentinel.OutcomeCompromised {
+		t.Fatalf("the sentinel of fleet server 1 ended %+v", res)
+	}
+	v, err = second.View()
+	must(t, err)
+	if v.Lines[0].Failed != FilterCompromised || v.Lines[1].Failed != FilterPrimary {
+		t.Errorf("the board once fleet server 1's sentinel reported after the move: %+v", v.Lines)
 	}
 
 	// A server may be the primary of more than one turn, under one
@@ -591,4 +607,129 @@ func TestBoard_ACompromiseTheWordsFollowedName(t *testing.T) {
 			t.Errorf("%s: the alarm named is %+v, want %+v", name, got, tc.want)
 		}
 	}
+}
+
+// A compromise report a custodian's copy of a chain of the ring holds
+// counts when it is the sentinel's: under its key, armed as the policy
+// counts arming, reported on by the chip and the measurement the policy
+// pins for that sentinel, naming that turn under this policy — of each
+// turn the ring was in, by its primary, and of the turn it is in.
+func TestBoard_ACompromiseItsCopiesHold(t *testing.T) {
+	r := newRing(t)
+	_, canary, results, _ := r.atWork()
+	must(t, os.WriteFile(canary, []byte("read by an intruder"), 0o600))
+	if res := <-results; res.Outcome != sentinel.OutcomeCompromised {
+		t.Fatalf("the sentinel of fleet server 1 ended %+v", res)
+	}
+	real, err := os.ReadFile(filepath.Join(r.outboxOf(1, 0), sentinel.CompromiseFile))
+	must(t, err)
+	report, err := sentinel.ParseCompromise(real, r.servers[0].key.Public())
+	must(t, err)
+	remade := func(change func(*sentinel.Compromise), key *crypto.SigningKey, chip *tee.Simulated) []byte {
+		c := report
+		ring := *c.Ring
+		c.Ring = &ring
+		change(&c)
+		c.Signature, c.Attestation, c.Alg, c.Sentinel = nil, nil, "", sentinel.KeyID(key.Public())
+		c, err := sentinel.AttestCompromise(c, chip, tee.ProviderSimulated)
+		must(t, err)
+		c, err = sentinel.SignCompromise(c, key)
+		must(t, err)
+		out, err := json.Marshal(c)
+		must(t, err)
+		return out
+	}
+	board := func(p Policy) *Board {
+		b := &Board{p: p, pins: map[uint32]SentinelPin{}, sentinels: map[uint32]tee.Verifier{}}
+		for _, s := range p.Fleet.Servers {
+			b.pins[s.Index], _ = p.sentinelOf(s.Index)
+			_, b.sentinels[s.Index], err = p.FleetVerifiers(s.Index, simulatedAnchor)
+			must(t, err)
+		}
+		return b
+	}
+	dirs := map[string]string{}
+	place := func(server uint32, turn uint64, raw []byte) {
+		dir := t.TempDir()
+		must(t, os.WriteFile(filepath.Join(dir, sentinel.CompromiseFile), raw, 0o600))
+		dirs[fmt.Sprintf("%d/%d", server, turn)] = dir
+	}
+	reported := func(b *Board, ring Ring) map[uint32]bool {
+		b.cfg.Fleet = func(server uint32, turn uint64) string { return dirs[fmt.Sprintf("%d/%d", server, turn)] }
+		out := map[uint32]bool{}
+		b.reportedIn(ring, out)
+		return out
+	}
+	moved := Ring{Turn: 1, Primary: 2, Moves: []Move{{Turn: 0, From: 1, To: 2}}}
+
+	// The sentinel's report, in the copy of turn 0's chain: counted, from
+	// the turn the ring was in; and in the turn it is in.
+	place(1, 0, real)
+	if got := reported(board(r.pol), moved); !reflect.DeepEqual(got, map[uint32]bool{1: true}) {
+		t.Errorf("the sentinel's report of turn 0, the ring in turn 1: %v", got)
+	}
+	if got := reported(board(r.pol), Ring{Turn: 0, Primary: 1}); !reflect.DeepEqual(got, map[uint32]bool{1: true}) {
+		t.Errorf("the sentinel's report of the turn the ring is in: %v", got)
+	}
+	// What is not the sentinel's report of that turn under this policy.
+	for name, raw := range map[string][]byte{
+		"of another turn":                     remade(func(c *sentinel.Compromise) { c.Ring.Turn = 1 }, r.servers[0].key, r.servers[0].watch),
+		"under another policy":                remade(func(c *sentinel.Compromise) { c.Ring.PolicySHA256 = strings.Repeat("0", 64) }, r.servers[0].key, r.servers[0].watch),
+		"reported on by another chip":         remade(func(*sentinel.Compromise) {}, r.servers[0].key, r.servers[2].watch),
+		"reported on by its server's machine": remade(func(*sentinel.Compromise) {}, r.servers[0].key, r.servers[0].chip),
+		"under another sentinel's key":        remade(func(*sentinel.Compromise) {}, r.servers[2].key, r.servers[2].watch),
+	} {
+		place(1, 0, raw)
+		if got := reported(board(r.pol), moved); len(got) != 0 {
+			t.Errorf("a report %s: %v", name, got)
+		}
+	}
+	// A report whose chip's report verifies and attests a measurement the
+	// policy does not pin for the sentinel — the server's machine —: not
+	// counted. (A chip that pins the measurement itself never says one.)
+	place(1, 0, real)
+	for m, want := range map[string]bool{hex.EncodeToString(r.servers[0].chip.Measurement()): false, hex.EncodeToString(r.servers[0].watch.Measurement()): true} {
+		b := board(r.pol)
+		measurement, err := hex.DecodeString(m)
+		must(t, err)
+		b.sentinels[1] = saysMeasurement(measurement)
+		if got := reported(b, moved)[1]; got != want {
+			t.Errorf("a report whose chip says %s…: counted %v, want %v", m[:8], got, want)
+		}
+	}
+	// None, or nothing that reads as a report.
+	delete(dirs, "1/0")
+	if got := reported(board(r.pol), moved); len(got) != 0 {
+		t.Errorf("no report in the copy: %v", got)
+	}
+	place(1, 0, []byte("a compromise, it says"))
+	if got := reported(board(r.pol), moved); len(got) != 0 {
+		t.Errorf("what is no report: %v", got)
+	}
+	// Under a policy that names the arming the sentinel goes by, a report
+	// that names none counts for nothing — as the watch of the turn reads
+	// it.
+	armed := r.pol
+	armed.Fleet = &Fleet{Servers: append([]FleetServer(nil), r.pol.Fleet.Servers...), Primary: r.pol.Fleet.Primary, Rule: r.pol.Fleet.Rule}
+	armed.Fleet.Servers[0].Sentinel.Arming = strings.Repeat("a7", 32)
+	underArmed := remade(func(c *sentinel.Compromise) { c.Ring.PolicySHA256 = hex.EncodeToString(armed.Digest()) }, r.servers[0].key, r.servers[0].watch)
+	place(1, 0, underArmed)
+	if got := reported(board(armed), moved); len(got) != 0 {
+		t.Errorf("a report that names no arming, under a policy that names one: %v", got)
+	}
+	unarmed := armed
+	unarmed.Fleet = &Fleet{Servers: append([]FleetServer(nil), armed.Fleet.Servers...), Primary: armed.Fleet.Primary, Rule: armed.Fleet.Rule}
+	unarmed.Fleet.Servers[0].Sentinel.Arming = ""
+	place(1, 0, remade(func(c *sentinel.Compromise) { c.Ring.PolicySHA256 = hex.EncodeToString(unarmed.Digest()) }, r.servers[0].key, r.servers[0].watch))
+	if got := reported(board(unarmed), moved); !reflect.DeepEqual(got, map[uint32]bool{1: true}) {
+		t.Errorf("the same report under the policy that names no arming: %v", got)
+	}
+}
+
+// saysMeasurement is a verifier that takes any report for one of a chip
+// that attests that measurement.
+type saysMeasurement tee.Measurement
+
+func (s saysMeasurement) Verify(tee.Evidence, tee.Nonce) (tee.Measurement, error) {
+	return tee.Measurement(s), nil
 }

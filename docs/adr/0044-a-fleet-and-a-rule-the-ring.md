@@ -397,8 +397,13 @@ The server that was the primary is lost or has halted (ADR 0045). When it
 answers again it is a fleet server standing by, and may be chosen in a
 later turn once it passes the filters — which one whose sentinel
 reported a compromise under this serial does not (decision 4): by a
-custodian's own decision on that report, or by one word it followed that
-names it.
+custodian's own decision on that report, by one word it followed that
+names it, or by the report itself, as the custodian's own copy of the
+chain of a turn of the ring holds it — under that sentinel's key, armed
+as the policy counts arming, reported on by the chip and the
+measurement the policy pins, and naming that turn. A report the
+sentinel wrote after the genome moved away from it counts so too, as the
+copies carry it, whatever the move was made on.
 
 ### 7. The product carries the copies
 

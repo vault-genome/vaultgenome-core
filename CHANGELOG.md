@@ -449,6 +449,16 @@ given release can still open.
   (`Policy.CopyChain`, the one place a chain is built from the policy);
   every other file by the digest a record names. What came and was not
   kept, and what no server gave, is said. No program runs a copier yet.
+- **A board counts the compromise report its copies hold** (ADR 0044,
+  decisions 6 and 7; `internal/vault/failover`, `board_keep.go`). Beside
+  what its custodian's log names, a board reads the custodian's own copy
+  of the chain of every turn of the ring — its primary's — and of the
+  turn it is in: a compromise report there under that sentinel's key,
+  armed as the policy counts arming, reported on by the chip and the
+  measurement the policy pins, naming that turn under this policy, names
+  its server so (`FilterCompromised`). A report written after the genome
+  moved away counts too, whatever the move was made on; so does one a
+  custodian whose decision named no alarm finds in its copy.
 
 ### Changed
 
