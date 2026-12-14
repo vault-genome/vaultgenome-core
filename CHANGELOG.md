@@ -434,6 +434,21 @@ given release can still open.
   are its host's to say (`CopiesConfig.Chain`). A file it does not hold
   is answered 404 (`ErrNoSuchCopy`). The file gives itself from the byte
   asked for (`sentinel.GivenFile`). No program gives copies yet.
+- **A holder takes what it lacks of the chains of a fleet** (ADR 0044,
+  decision 7; `internal/genome/copies`; `internal/vault/failover`,
+  `fleet_copies.go`). A `copies.Copier` passes over the chains its host
+  says — what a fleet server's sentinel sealed in a turn — and takes
+  what the copy lacks: the newest heartbeat of the chain's turn, its
+  compromise report, its records down to the chain's first generation,
+  the shares each names, and for a fleet server the bundles of the
+  generations a failover under the policy may restore, the newest
+  first, going on with a bundle from where a taking stopped, on another
+  server too. It asks the chain's own server first, then the others.
+  What it keeps is under the sentinel's key, of the chain's turn, and
+  reported on by the chip and the measurement the policy pins
+  (`Policy.CopyChain`, the one place a chain is built from the policy);
+  every other file by the digest a record names. What came and was not
+  kept, and what no server gave, is said. No program runs a copier yet.
 
 ### Changed
 

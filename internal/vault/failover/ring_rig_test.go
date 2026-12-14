@@ -63,6 +63,11 @@ type ring struct {
 	// the server's index (hostmachine.Resources): a server with none says
 	// what the system the tests run on says of itself.
 	machines sync.Map
+	// ownCopies has every fleet server keep a copy of its own of the chains
+	// it does not seal, and give them and its own (ADR 0044, decision 7):
+	// what a server restores from, and says it holds whole, is its copy.
+	// Without it every server reads the primary's outbox where it stands.
+	ownCopies bool
 }
 
 // ringSite is a fleet server at its endpoint: what answers there while a
@@ -238,7 +243,11 @@ func (r *ring) receivesAs(server, on uint32, turn uint64, primary uint32) string
 	clock := shared_time.NewSystemClock()
 	keystore := keys.NewInMemoryStore(clock)
 	site.restores = r.t.TempDir()
-	rest, err := restorer.New(restorer.Config{BundleDir: r.outboxOf(primary, turn), RestoreDir: site.restores, Keys: keystore, Erase: keystore.EraseSealing,
+	bundles := r.outboxOf(primary, turn)
+	if r.ownCopies && server != primary {
+		bundles = r.copyOf(fmt.Sprintf("server-%d", server), primary, turn)
+	}
+	rest, err := restorer.New(restorer.Config{BundleDir: bundles, RestoreDir: site.restores, Keys: keystore, Erase: keystore.EraseSealing,
 		TEE: s.chip, Kind: tee.ProviderSimulated, Clock: r.clock, Rescan: 20 * time.Millisecond, Logger: slog.New(slog.DiscardHandler),
 		Retention:     func() sentinel.Retention { return r.pol.Retention() },
 		RefusedShares: func(kid ids.KeyID) []receipt.RefusedShare { return site.taking.Load().Refused(kid) },
@@ -271,6 +280,9 @@ func (r *ring) receivesAs(server, on uint32, turn uint64, primary uint32) string
 				}
 				return hostmachine.Read(site.restores)
 			}}}
+	if r.ownCopies {
+		custody.Copies = &crosscloud.CopiesConfig{Chain: r.chainsOf(server)}
+	}
 	receiver, err := crosscloud.NewReceiver(crosscloud.Config{SourceAuthorityKeys: resolver, LocalTEE: s.chip, Kind: tee.ProviderSimulated,
 		Registrar: keystore, Clock: r.clock, OnDelivery: rest.Delivered, OnLate: rest.LateCame, Custody: custody})
 	must(r.t, err)
@@ -317,6 +329,41 @@ func recordsIn(t *testing.T, dir string) []string {
 		}
 	}
 	return out
+}
+
+// copyPath is where a holder — "server-2", "custodian-1" — keeps its
+// copy of the chain a fleet server's sentinel sealed in a turn, and
+// copyOf that place, made.
+func (r *ring) copyPath(holder string, server uint32, turn uint64) string {
+	return filepath.Join(r.base, "copies", holder, fmt.Sprintf("server-%d-turn-%d", server, turn))
+}
+
+func (r *ring) copyOf(holder string, server uint32, turn uint64) string {
+	r.t.Helper()
+	dir := r.copyPath(holder, server, turn)
+	must(r.t, os.MkdirAll(dir, 0o700))
+	return dir
+}
+
+// chainsOf are the chains a fleet server gives (CopiesConfig.Chain): its
+// own sentinel's of a turn where that sentinel wrote, and those it keeps a
+// copy of.
+func (r *ring) chainsOf(server uint32) func(sid string, turn uint64) (string, bool) {
+	return func(sid string, turn uint64) (string, bool) {
+		for i, s := range r.servers {
+			if s.id() != sid {
+				continue
+			}
+			k := uint32(i + 1)
+			dir := filepath.Join(r.base, fmt.Sprintf("server-%d-turn-%d", k, turn))
+			if k != server {
+				dir = r.copyPath(fmt.Sprintf("server-%d", server), k, turn)
+			}
+			info, err := os.Stat(dir)
+			return dir, err == nil && info.IsDir()
+		}
+		return "", false
+	}
 }
 
 // outboxOf is where the sentinel of a fleet server writes in a turn, and

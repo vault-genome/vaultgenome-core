@@ -166,9 +166,6 @@ func TestTakeBundle_IsKeptOnlyAsItsRecordDescribesIt(t *testing.T) {
 
 	// All of it, in two pieces.
 	copyDir := t.TempDir()
-	if BundleStands(copyDir, rec) {
-		t.Fatal("a bundle stands in an empty copy")
-	}
 	p, err := TakeBundle(copyDir, rec)
 	must(t, err)
 	if p.Have() != 0 {
@@ -179,13 +176,13 @@ func TestTakeBundle_IsKeptOnlyAsItsRecordDescribesIt(t *testing.T) {
 			t.Fatalf("taking a piece: %d, %v", n, err)
 		}
 	}
-	if p.Have() != int64(len(bundle)) || holds(copyDir) || BundleStands(copyDir, rec) {
+	if p.Have() != int64(len(bundle)) || holds(copyDir) {
 		t.Fatalf("before it is kept: %d bytes came; the copy holds the bundle: %v", p.Have(), holds(copyDir))
 	}
 	must(t, p.Keep())
 	got, err := os.ReadFile(filepath.Join(copyDir, rec.Bundle))
 	must(t, err)
-	if !bytes.Equal(got, bundle) || !holds(copyDir) || !BundleStands(copyDir, rec) {
+	if !bytes.Equal(got, bundle) || !holds(copyDir) {
 		t.Fatalf("the bundle as it was kept: %d bytes, held %v", len(got), holds(copyDir))
 	}
 	if _, err := os.Lstat(part(copyDir)); !errors.Is(err, os.ErrNotExist) {
@@ -207,7 +204,7 @@ func TestTakeBundle_IsKeptOnlyAsItsRecordDescribesIt(t *testing.T) {
 	if p.Have() != int64(half) {
 		t.Fatalf("a taking gone on with has %d bytes, want %d", p.Have(), half)
 	}
-	if err := p.Keep(); err == nil || !strings.Contains(err.Error(), "of the") || holds(copyDir) || BundleStands(copyDir, rec) {
+	if err := p.Keep(); err == nil || !strings.Contains(err.Error(), "of the") || holds(copyDir) {
 		t.Fatalf("a bundle half of which came: %v; held %v", err, holds(copyDir))
 	}
 	p, err = TakeBundle(copyDir, rec)
@@ -266,7 +263,7 @@ func TestTakeBundle_IsKeptOnlyAsItsRecordDescribesIt(t *testing.T) {
 	must(t, err)
 	_, err = p.ReadFrom(bytes.NewReader(bundle))
 	must(t, err)
-	if err := p.Keep(); err == nil || !strings.Contains(err.Error(), "header is not the one its record describes") || BundleStands(copyDir, rec) {
+	if err := p.Keep(); err == nil || !strings.Contains(err.Error(), "header is not the one its record describes") || holds(copyDir) {
 		t.Fatalf("a bundle whose header is not the record's: %v", err)
 	}
 	if _, err := os.Lstat(part(copyDir)); !errors.Is(err, os.ErrNotExist) {
@@ -284,7 +281,7 @@ func TestTakeBundle_IsKeptOnlyAsItsRecordDescribesIt(t *testing.T) {
 		must(t, err)
 		_, err = p.ReadFrom(bytes.NewReader(wrong))
 		must(t, err)
-		if err := p.Keep(); err == nil || holds(copyDir) || BundleStands(copyDir, rec) {
+		if err := p.Keep(); err == nil || holds(copyDir) {
 			t.Errorf("%s: kept: %v", name, err)
 		}
 		if _, err := os.Lstat(part(copyDir)); !errors.Is(err, os.ErrNotExist) {
@@ -302,8 +299,8 @@ func TestTakeBundle_IsKeptOnlyAsItsRecordDescribesIt(t *testing.T) {
 	copyDir = t.TempDir()
 	must(t, os.WriteFile(part(copyDir), bytes.Repeat([]byte{1}, len(bundle)+1), 0o600))
 	must(t, os.WriteFile(filepath.Join(copyDir, rec.Bundle), bytes.Repeat([]byte{2}, len(bundle)), 0o600))
-	if holds(copyDir) || !BundleStands(copyDir, rec) {
-		t.Fatal("a file of the bundle's size under its name: held by its record, or not standing")
+	if holds(copyDir) {
+		t.Fatal("a file of the bundle's size under its name is held by its record")
 	}
 	p, err = TakeBundle(copyDir, rec)
 	must(t, err)
@@ -315,31 +312,6 @@ func TestTakeBundle_IsKeptOnlyAsItsRecordDescribesIt(t *testing.T) {
 	must(t, p.Keep())
 	if got, err := os.ReadFile(filepath.Join(copyDir, rec.Bundle)); err != nil || !bytes.Equal(got, bundle) || !holds(copyDir) {
 		t.Fatalf("the bundle in the place of a file that was not it: %v, held %v", err, holds(copyDir))
-	}
-
-	// What stands under the bundle's name and is not looked at as it: a
-	// file of another size, a directory.
-	copyDir = t.TempDir()
-	must(t, os.WriteFile(filepath.Join(copyDir, rec.Bundle), bundle[:half], 0o600))
-	if BundleStands(copyDir, rec) {
-		t.Error("half a bundle under its name stands for it")
-	}
-	copyDir = t.TempDir()
-	must(t, os.Mkdir(filepath.Join(copyDir, rec.Bundle), 0o700))
-	if BundleStands(copyDir, rec) {
-		t.Error("a directory under a bundle's name stands for it")
-	}
-	// A link is as long as the path it names: one that is as long as a
-	// bundle stands for no bundle.
-	short := rec
-	short.BundleBytes = 100
-	copyDir = t.TempDir()
-	must(t, os.Symlink(strings.Repeat("a", 100), filepath.Join(copyDir, rec.Bundle)))
-	if info, err := os.Lstat(filepath.Join(copyDir, rec.Bundle)); err != nil || info.Size() != short.BundleBytes {
-		t.Fatalf("the link is %d bytes long, %v; the bundle is said to be %d", info.Size(), err, short.BundleBytes)
-	}
-	if BundleStands(copyDir, short) {
-		t.Error("a link as long as the bundle stands for it")
 	}
 
 	// A record that names no bundle of an outbox names none to take.
@@ -357,12 +329,6 @@ func TestTakeBundle_IsKeptOnlyAsItsRecordDescribesIt(t *testing.T) {
 		}
 		if entries, _ := os.ReadDir(dir); len(entries) != 0 {
 			t.Errorf("a record that names %s leaves %d files in the copy", name, len(entries))
-		}
-	}
-	if bad := rec; true {
-		bad.Bundle = "../" + rec.Bundle
-		if BundleStands(filepath.Join(r.outbox, "x"), bad) {
-			t.Error("a bundle named by a path stands")
 		}
 	}
 	// The outbox the bundle was sealed in holds it: there is nothing to

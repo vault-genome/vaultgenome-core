@@ -101,20 +101,6 @@ func (g *GivenFile) WriteTo(w io.Writer) (int64, error) {
 // Close ends the giving.
 func (g *GivenFile) Close() error { return g.f.Close() }
 
-// BundleStands reports whether dir holds a file under the name of the
-// bundle rec names, of the size rec names. That is as much as a holder
-// looks at, pass after pass, before it takes a bundle for held: what
-// stands there was held to its record when it was kept (BundlePart.Keep),
-// and whoever restores from it holds it to the record again
-// (CheckGenomeShares).
-func BundleStands(dir string, rec SealRecord) bool {
-	if !bundleFileRE.MatchString(rec.Bundle) {
-		return false
-	}
-	info, err := os.Lstat(filepath.Join(dir, rec.Bundle))
-	return err == nil && info.Mode().IsRegular() && info.Size() == rec.BundleBytes
-}
-
 // ErrBundleHeld says that a copy of an outbox holds the bundle a record
 // names, whole: there is nothing of it to take.
 var ErrBundleHeld = errors.New("sentinel: the copy holds that bundle, as its record names it")

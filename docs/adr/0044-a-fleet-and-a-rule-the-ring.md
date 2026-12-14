@@ -423,6 +423,21 @@ time, and no more than two bundles are given at once unless the server's
 host says otherwise. A file the server does not hold is answered so,
 and the asker takes it elsewhere.
 
+A holder takes, pass after pass, what it lacks of each chain it keeps a
+copy of: the newest heartbeat the chain's sentinel said in the chain's
+turn, its compromise report, its records from the generation the
+heartbeat names down to the chain's first, the shares each record
+names, and — a fleet server — the bundles of the generations a failover
+under the policy may restore by that heartbeat (decision 8 of ADR 0042),
+the newest first. It asks the server whose sentinel sealed the chain
+first, and the other servers of the fleet in the order of their indices.
+Every record, heartbeat and report it keeps is under that sentinel's
+key, of that turn under this policy, and reported on by the chip and the
+measurement the policy pins for it; every other file by the digest a
+record names. Which chains a holder keeps is its host's to say: the
+chain of a turn is its primary's, as the custodians' records of the ring
+have it.
+
 A bundle comes into a copy beside the outbox's files, under a name no
 reader of them looks at, and stands under its own name only when all of
 it came and it is what the record describes: its SHA-256, its size, its

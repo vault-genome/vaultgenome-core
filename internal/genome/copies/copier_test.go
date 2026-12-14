@@ -1,0 +1,224 @@
+// Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package copies
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
+)
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+var policyDigest = strings.Repeat("cd", 32)
+
+// answers is a way to the fleet that answers every question with what its
+// test says, and keeps the questions.
+type answers struct {
+	mu     sync.Mutex
+	asked  []string
+	answer func(name string) (io.ReadCloser, error)
+}
+
+func (a *answers) OpenCopy(_ context.Context, endpoint string, question []byte) (io.ReadCloser, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var q struct{ Name string }
+	_ = json.Unmarshal(question, &q)
+	a.asked = append(a.asked, endpoint+" "+q.Name)
+	return a.answer(q.Name)
+}
+
+func (a *answers) questions() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return append([]string(nil), a.asked...)
+}
+
+// holder is a fleet server's copier config, and a chain of fleet server 1's
+// it copies from servers 1 and 3.
+func holder(t *testing.T, open Opener) (Config, Chain) {
+	t.Helper()
+	mine, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+	must(t, err)
+	theirs, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+	must(t, err)
+	cfg := Config{PolicySerial: 7, PolicySHA256: policyDigest, Asker: sentinel.Asker{Server: 2}, SigningKey: mine.Public(), Sign: mine.Sign,
+		Open: open, Clock: time.Now}
+	ch := Chain{Server: 1, Key: theirs.Public(), Turn: sentinel.RingTurn{PolicySerial: 7, PolicySHA256: policyDigest, Turn: 0},
+		Held: func(Attestable) error { return nil }, Dir: t.TempDir(), Bundles: true,
+		Sources: []Source{{Server: 1, Endpoint: "https://one.test"}, {Server: 2, Endpoint: "https://two.test"}, {Server: 3, Endpoint: "https://three.test"}}}
+	return cfg, ch
+}
+
+// What a copier needs, and what it is given otherwise.
+func TestNew(t *testing.T) {
+	cfg, _ := holder(t, &answers{})
+	for name, change := range map[string]func(*Config){
+		"under no policy":                func(c *Config) { c.PolicySerial = 0 },
+		"under a policy of no digest":    func(c *Config) { c.PolicySHA256 = "cd" },
+		"with no key to sign under":      func(c *Config) { c.SigningKey = crypto.SuitePublicKey{} },
+		"with nothing to sign by":        func(c *Config) { c.Sign = nil },
+		"with no chains":                 func(c *Config) { c.Chains = nil },
+		"with no way to the fleet":       func(c *Config) { c.Open = nil },
+		"with no clock":                  func(c *Config) { c.Clock = nil },
+		"with less than no time between": func(c *Config) { c.Every = -time.Second },
+	} {
+		bad := cfg
+		bad.Chains = func() []Chain { return nil }
+		change(&bad)
+		if _, err := New(bad); err == nil {
+			t.Errorf("a copier %s is made", name)
+		}
+	}
+	good := cfg
+	good.Chains = func() []Chain { return nil }
+	c, err := New(good)
+	must(t, err)
+	if c.cfg.Every != DefaultEvery || DefaultEvery != 2*time.Second || c.log == nil {
+		t.Errorf("a copier whose host says nothing passes every %s", c.cfg.Every)
+	}
+	good.Every = time.Minute
+	if c, err = New(good); err != nil || c.cfg.Every != time.Minute {
+		t.Errorf("a copier told to pass every minute: %v, %v", c.cfg.Every, err)
+	}
+}
+
+// A chain that is not one this holder copies is said so, and nothing is
+// asked of it; a pass whose context is done asks nothing.
+func TestPass_WhatIsNotAskedFor(t *testing.T) {
+	way := &answers{answer: func(string) (io.ReadCloser, error) { return nil, kms.ErrCopyAbsent }}
+	cfg, ch := holder(t, way)
+	var chains []Chain
+	cfg.Chains = func() []Chain { return chains }
+	c, err := New(cfg)
+	must(t, err)
+	for name, change := range map[string]func(*Chain){
+		"of no sentinel's key":               func(ch *Chain) { ch.Key = crypto.SuitePublicKey{} },
+		"with nothing to hold reports to":    func(ch *Chain) { ch.Held = nil },
+		"kept nowhere":                       func(ch *Chain) { ch.Dir = "" },
+		"under another serial":               func(ch *Chain) { ch.Turn.PolicySerial = 8 },
+		"under another policy of the serial": func(ch *Chain) { ch.Turn.PolicySHA256 = strings.Repeat("ef", 32) },
+	} {
+		bad := ch
+		change(&bad)
+		chains = []Chain{bad}
+		rep := c.Pass(context.Background())
+		if len(rep.Missed) != 1 || len(rep.Taken)+len(rep.Refused) != 0 || len(way.questions()) != 0 {
+			t.Errorf("a chain %s: %+v, asked %v", name, rep, way.questions())
+		}
+	}
+	chains = []Chain{ch}
+	done, stop := context.WithCancel(context.Background())
+	stop()
+	if rep := c.Pass(done); len(rep.Taken)+len(rep.Refused)+len(rep.Missed) != 0 || len(way.questions()) != 0 {
+		t.Errorf("a pass whose context is done: %+v, asked %v", rep, way.questions())
+	}
+	// Its own server is not asked of a chain: a server asks no question of
+	// itself.
+	c.Pass(context.Background())
+	for _, q := range way.questions() {
+		if strings.HasPrefix(q, "https://two.test ") {
+			t.Errorf("fleet server 2 asked itself: %s", q)
+		}
+	}
+	if got := way.questions(); len(got) != 2 || got[0] != "https://one.test heartbeat.json" || got[1] != "https://three.test heartbeat.json" {
+		t.Errorf("of a chain no server holds, the heartbeat was asked as %v", got)
+	}
+}
+
+// A question that cannot be signed, and a server that cannot be reached,
+// leave the file missed with why; what is no file of the sentinel's is
+// refused, and said in the log of a run, which ends with its context.
+func TestRun_WhatIsMissedAndRefused(t *testing.T) {
+	way := &answers{answer: func(string) (io.ReadCloser, error) { return nil, errors.New("the line is down") }}
+	cfg, ch := holder(t, way)
+	cfg.Chains = func() []Chain { return []Chain{ch} }
+	c, err := New(cfg)
+	must(t, err)
+	rep := c.Pass(context.Background())
+	if len(rep.Missed) != 1 || !strings.Contains(rep.Missed[0], "heartbeat.json: the line is down") {
+		t.Errorf("a heartbeat no server could be asked for: %+v", rep)
+	}
+	unsigned := cfg
+	unsigned.Sign = func([]byte) ([]byte, error) { return nil, errors.New("the key is busy") }
+	c, err = New(unsigned)
+	must(t, err)
+	if rep := c.Pass(context.Background()); len(rep.Missed) != 1 || !strings.Contains(rep.Missed[0], "the key is busy") || len(way.questions()) != 2 {
+		t.Errorf("a question that could not be signed: %+v, asked %v", rep, way.questions())
+	}
+
+	way.answer = func(string) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("no heartbeat")), nil }
+	var log lockedBuffer
+	cfg.Logger, cfg.Every = slog.New(slog.NewTextHandler(&log, nil)), time.Millisecond
+	c, err = New(cfg)
+	must(t, err)
+	ctx, stop := context.WithCancel(context.Background())
+	ended := make(chan error, 1)
+	go func() { ended <- c.Run(ctx) }()
+	deadline := time.Now().Add(10 * time.Second)
+	for !strings.Contains(log.String(), "a file of a copy came and was not kept") && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	stop()
+	if err := <-ended; !errors.Is(err, context.Canceled) {
+		t.Fatalf("a run whose context ended: %v", err)
+	}
+	if !strings.Contains(log.String(), "heartbeat.json from fleet server 1") {
+		t.Errorf("the run's log:\n%s", log.String())
+	}
+}
+
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+// Of two heartbeats of one sentinel the newer is the one said later by its
+// clock, and of two at one moment the one of the higher number.
+func TestNewer(t *testing.T) {
+	at := time.Date(2026, 12, 14, 8, 0, 0, 0, time.UTC)
+	for name, tc := range map[string]struct {
+		a, b sentinel.Heartbeat
+		want bool
+	}{
+		"later":                          {sentinel.Heartbeat{At: at.Add(time.Second), Seq: 1}, sentinel.Heartbeat{At: at, Seq: 9}, true},
+		"earlier":                        {sentinel.Heartbeat{At: at, Seq: 9}, sentinel.Heartbeat{At: at.Add(time.Second), Seq: 1}, false},
+		"at one moment, a higher number": {sentinel.Heartbeat{At: at, Seq: 2}, sentinel.Heartbeat{At: at, Seq: 1}, true},
+		"at one moment, a lower number":  {sentinel.Heartbeat{At: at, Seq: 1}, sentinel.Heartbeat{At: at, Seq: 2}, false},
+		"the same":                       {sentinel.Heartbeat{At: at, Seq: 1}, sentinel.Heartbeat{At: at, Seq: 1}, false},
+	} {
+		if got := newer(tc.a, tc.b); got != tc.want {
+			t.Errorf("%s: newer is %v", name, got)
+		}
+	}
+}
