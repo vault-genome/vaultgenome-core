@@ -412,6 +412,14 @@ A file is kept only when the sentinel's record that names it verifies
 under the key of the primary of the turn it was sealed in, and its digest
 is the record's. Copying adds files and removes none.
 
+A bundle comes into a copy beside the outbox's files, under a name no
+reader of them looks at, and stands under its own name only when all of
+it came and it is what the record describes: its SHA-256, its size, its
+header. A taking that stopped is gone on with from where it stopped;
+what came whole and is not the record's bundle is removed, and a file
+under the bundle's name that is not the record's bundle does not keep
+the bundle out.
+
 ### 8. Destroying old shares
 
 A custodian destroys its shares of a generation only when a newer one is

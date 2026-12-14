@@ -402,6 +402,16 @@ given release can still open.
   whose sentinel reported a compromise by such a word as it does by a
   decision of its own: one word is enough. A word that names no alarm
   is written as before.
+- **A copy of an outbox takes a bundle under the record that names it**
+  (ADR 0044, decision 7; `internal/genome/sentinel`, `copies.go`). What
+  one holder of a copy of an outbox gives another under a fleet is its
+  public files and its bundles (`IsCopyFile`), opened as they stand
+  (`OpenCopyFile`). A bundle is taken beside the outbox's files under a
+  name no reader of them looks at (`TakeBundle`), gone on with where a
+  taking stopped, and put under the bundle's name only when all of it
+  came and it is what the record describes — its SHA-256, its size, its
+  header (`BundlePart.Keep`); what came whole and is not that is
+  removed. Nothing takes a bundle so yet.
 
 ### Changed
 

@@ -124,7 +124,14 @@ func ReadChain(dir string, pub crypto.SuitePublicKey) ([]SealRecord, []Rejected,
 // describes — its SHA-256, its size, and its header's key ID, generation,
 // parent and payload — and returns the bundle's identity.
 func checkBundle(dir string, rec SealRecord) (bundle.Identity, error) {
-	id, err := bundle.Identify(filepath.Join(dir, rec.Bundle))
+	return bundleAt(filepath.Join(dir, rec.Bundle), rec)
+}
+
+// bundleAt is checkBundle of the file at path, under whatever name it
+// stands: what came of a bundle into a copy of an outbox is held to its
+// record before it has the bundle's name (BundlePart.Keep).
+func bundleAt(path string, rec SealRecord) (bundle.Identity, error) {
+	id, err := bundle.Identify(path)
 	if err != nil {
 		return bundle.Identity{}, err
 	}
