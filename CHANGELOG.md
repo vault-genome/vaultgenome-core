@@ -508,6 +508,11 @@ given release can still open.
   pass reports what each server said, and what was not taken. The
   three-turn drill holds every server's view to each move. acp-bootstrap
   does not run it yet.
+- **The TLS a daemon dials another with, in one place**
+  (`internal/shared/tlsclient`). A client certificate and its key, the CA
+  bundle the server's certificate is held to, the server's name, TLS 1.3:
+  sagvd builds on it, with the same messages; a fleet server will dial the
+  other servers of its fleet the same way.
 
 ### Changed
 

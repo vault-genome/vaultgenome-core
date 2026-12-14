@@ -5,7 +5,6 @@ package main
 
 import (
 	"crypto/tls"
-	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -20,6 +19,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/tlsclient"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
@@ -334,7 +334,7 @@ func buildHTTPTransport(teeCfg TEEConfig, cfg CrossCloudConfig) (*kms.HTTPTransp
 }
 
 // buildClientTLSConfig assembles a *tls.Config from the operator-
-// supplied client certificate, key, and CA bundle.
+// supplied client certificate, key, and CA bundle (tlsclient.Build).
 func buildClientTLSConfig(teeCfg TEEConfig, cfg TLSClientConfig) (*tls.Config, error) {
 	certPEM, err := os.ReadFile(cfg.ClientCert)
 	if err != nil {
@@ -345,22 +345,16 @@ func buildClientTLSConfig(teeCfg TEEConfig, cfg TLSClientConfig) (*tls.Config, e
 	if err != nil {
 		return nil, fmt.Errorf("sagvd: load mTLS client cert/key: %w", err)
 	}
-	clientCert, err := tls.X509KeyPair(certPEM, keyPEM)
-	if err != nil {
-		return nil, fmt.Errorf("sagvd: load mTLS client cert/key: %w", err)
-	}
 	caRaw, err := os.ReadFile(cfg.CABundle)
 	if err != nil {
 		return nil, fmt.Errorf("sagvd: read mTLS ca_bundle %q: %w", cfg.CABundle, err)
 	}
-	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM(caRaw) {
-		return nil, fmt.Errorf("sagvd: ca_bundle %q contained no valid PEM certificates", cfg.CABundle)
+	tc, err := tlsclient.Build(tlsclient.Config{CertPEM: certPEM, KeyPEM: keyPEM, CABundlePEM: caRaw, ServerName: cfg.ServerName})
+	switch {
+	case errors.Is(err, tlsclient.ErrKeyPair):
+		return nil, fmt.Errorf("sagvd: load mTLS client cert/key: %w", err)
+	case err != nil:
+		return nil, fmt.Errorf("sagvd: ca_bundle %q: %w", cfg.CABundle, err)
 	}
-	return &tls.Config{
-		Certificates: []tls.Certificate{clientCert},
-		RootCAs:      roots,
-		ServerName:   cfg.ServerName,
-		MinVersion:   tls.VersionTLS13, // acp-bootstrap accepts nothing older
-	}, nil
+	return tc, nil
 }
