@@ -189,7 +189,8 @@ func SignStatementQuery(q StatementQuery, pub crypto.SuitePublicKey, sign func(m
 // EncodeStatementQuery is the question as it is sent.
 func EncodeStatementQuery(q StatementQuery) ([]byte, error) { return encode(q) }
 
-// StatementQueryCheck is what a fleet server holds a question to: the
+// StatementQueryCheck is what a fleet server holds a question to — for
+// its statement, or for a file of a copy it holds (CopyQuery) —: the
 // policy it stands under, itself, and those the policy names.
 type StatementQueryCheck struct {
 	PolicySerial uint64
@@ -202,6 +203,43 @@ type StatementQueryCheck struct {
 	// FleetServer gives, for the index of a server of the fleet, its
 	// sentinel's key; false for an index the fleet has not.
 	FleetServer func(index uint32) (crypto.SuitePublicKey, bool)
+}
+
+// asked holds a question to a fleet server to who it is from and to: it
+// is under the server's policy and to this server, and from one the
+// policy names — a custodian in the place the policy gives it, or another
+// server of the fleet — who signs under the key the question names. It
+// returns that key, which the question's signature is then held to. Every
+// question to a fleet server is held so, whatever it asks.
+func (c StatementQueryCheck) asked(policySerial uint64, policySHA256 string, server uint32, asker Asker, signingKey string) (crypto.SuitePublicKey, error) {
+	switch {
+	case policySerial != c.PolicySerial || policySHA256 != c.PolicySHA256:
+		return crypto.SuitePublicKey{}, fmt.Errorf("sentinel: the question is under policy serial %d (%s); this server stands under serial %d (%s)",
+			policySerial, shortDigest(policySHA256), c.PolicySerial, shortDigest(c.PolicySHA256))
+	case server != c.Server:
+		return crypto.SuitePublicKey{}, fmt.Errorf("sentinel: the question is to fleet server %d; this is fleet server %d", server, c.Server)
+	}
+	var (
+		key crypto.SuitePublicKey
+		ok  bool
+	)
+	if asker.Server != 0 {
+		if c.FleetServer != nil {
+			key, ok = c.FleetServer(asker.Server)
+		}
+	} else if c.Custodian != nil {
+		var index uint32
+		if key, index, ok = c.Custodian(asker.Custodian); ok && asker.Index != index {
+			return crypto.SuitePublicKey{}, fmt.Errorf("sentinel: the question is custodian %d's (%q); the policy gives that key the place %d", asker.Index, asker.Custodian, index)
+		}
+	}
+	switch {
+	case !ok:
+		return crypto.SuitePublicKey{}, fmt.Errorf("sentinel: %s is not one this server's policy names: it is not answered", asker)
+	case signingKey != SigningKeyDigest(key):
+		return crypto.SuitePublicKey{}, fmt.Errorf("sentinel: the question names the signing key %s; the policy's %s signs under %s", shortDigest(signingKey), asker, shortDigest(SigningKeyDigest(key)))
+	}
+	return key, nil
 }
 
 // ParseStatementQuery decodes a question and accepts it only when it is
@@ -218,32 +256,9 @@ func ParseStatementQuery(raw []byte, c StatementQueryCheck) (StatementQuery, err
 	if err := q.form(); err != nil {
 		return StatementQuery{}, err
 	}
-	switch {
-	case q.PolicySerial != c.PolicySerial || q.PolicySHA256 != c.PolicySHA256:
-		return StatementQuery{}, fmt.Errorf("sentinel: the question is under policy serial %d (%s); this server stands under serial %d (%s)",
-			q.PolicySerial, shortDigest(q.PolicySHA256), c.PolicySerial, shortDigest(c.PolicySHA256))
-	case q.Server != c.Server:
-		return StatementQuery{}, fmt.Errorf("sentinel: the question is to fleet server %d; this is fleet server %d", q.Server, c.Server)
-	}
-	var (
-		key crypto.SuitePublicKey
-		ok  bool
-	)
-	if q.Asker.Server != 0 {
-		if c.FleetServer != nil {
-			key, ok = c.FleetServer(q.Asker.Server)
-		}
-	} else if c.Custodian != nil {
-		var index uint32
-		if key, index, ok = c.Custodian(q.Asker.Custodian); ok && q.Asker.Index != index {
-			return StatementQuery{}, fmt.Errorf("sentinel: the question is custodian %d's (%q); the policy gives that key the place %d", q.Asker.Index, q.Asker.Custodian, index)
-		}
-	}
-	switch {
-	case !ok:
-		return StatementQuery{}, fmt.Errorf("sentinel: %s is not one this server's policy names: it is not answered", q.Asker)
-	case q.SigningKey != SigningKeyDigest(key):
-		return StatementQuery{}, fmt.Errorf("sentinel: the question names the signing key %s; the policy's %s signs under %s", shortDigest(q.SigningKey), q.Asker, shortDigest(SigningKeyDigest(key)))
+	key, err := c.asked(q.PolicySerial, q.PolicySHA256, q.Server, q.Asker, q.SigningKey)
+	if err != nil {
+		return StatementQuery{}, err
 	}
 	msg, err := crypto.CanonicalJSON(q.unsigned())
 	if err != nil {

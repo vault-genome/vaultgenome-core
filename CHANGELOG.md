@@ -412,6 +412,17 @@ given release can still open.
   came and it is what the record describes — its SHA-256, its size, its
   header (`BundlePart.Keep`); what came whole and is not that is
   removed. Nothing takes a bundle so yet.
+- **The question for a file of a chain** (ADR 0044, decision 7;
+  `internal/genome/sentinel`, `copy_query.go`; `internal/vault/kms`).
+  `CopyQuery` asks one fleet server for one file of a chain it holds a
+  copy of — the chain by its sentinel and its turn, the file by its
+  name, a bundle from the byte its taking stopped at — under the key the
+  policy names for who asks; a custodian asks for no bundle.
+  `HTTPTransport.OpenCopy` sends it (`POST /v1/fleet/copy`) and gives
+  the answer to be read as it comes; a bundle's bytes go into the copy
+  from there (`BundlePart.ReadFrom`). A question to a fleet server, for
+  its statement or for a file, is held to who asks in one place. No
+  server answers the question yet.
 
 ### Changed
 

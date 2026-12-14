@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -398,14 +399,14 @@ func (t *HTTPTransport) doWithin(ctx context.Context, method, url string, body [
 	return respBody, nil
 }
 
-// exchange is one request and its answer: the status and the body, read
-// within limit bytes. An error is the request's own — it could not be
-// made, or no answer came —, never what the destination answered.
-func (t *HTTPTransport) exchange(ctx context.Context, method, url string, body []byte, limit int64) (int, []byte, error) {
+// request makes one request — the transport's bearer on it, within its
+// timeout — and returns the answer with its body still to be read; done
+// closes the body and ends the request. An error is the request's own: it
+// could not be made, or no answer came.
+func (t *HTTPTransport) request(ctx context.Context, method, url string, body []byte, accept string) (*http.Response, func(), error) {
+	cancel := func() {}
 	if t.timeout > 0 {
-		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, t.timeout)
-		defer cancel()
 	}
 	var reqBody io.Reader
 	if body != nil {
@@ -413,7 +414,8 @@ func (t *HTTPTransport) exchange(ctx context.Context, method, url string, body [
 	}
 	httpReq, err := http.NewRequestWithContext(ctx, method, url, reqBody)
 	if err != nil {
-		return 0, nil, shared_errors.Structural(
+		cancel()
+		return nil, nil, shared_errors.Structural(
 			shared_errors.CodeFieldValueInvalid,
 			"kms.HTTPTransport: build request failed",
 			err,
@@ -422,20 +424,74 @@ func (t *HTTPTransport) exchange(ctx context.Context, method, url string, body [
 	if body != nil {
 		httpReq.Header.Set("Content-Type", "application/json")
 	}
-	httpReq.Header.Set("Accept", "application/json")
+	httpReq.Header.Set("Accept", accept)
 	if t.bearerToken != "" {
 		httpReq.Header.Set("Authorization", "Bearer "+t.bearerToken)
 	}
 
 	resp, err := t.httpClient.Do(httpReq)
 	if err != nil {
-		return 0, nil, shared_errors.Operational(
+		cancel()
+		return nil, nil, shared_errors.Operational(
 			shared_errors.CodeResourceExhausted,
 			fmt.Sprintf("kms.HTTPTransport: %s %s failed", method, url),
 			err,
 		)
 	}
-	defer func() { _ = resp.Body.Close() }()
+	return resp, func() { _ = resp.Body.Close(); cancel() }, nil
+}
+
+// CopyPath is where a server of a fleet gives the files of the copies of
+// outboxes it holds (ADR 0044, decision 7).
+const CopyPath = "/v1/fleet/copy"
+
+// ErrCopyAbsent says that the server asked holds no such file of that
+// chain: there is nothing of it to take from there.
+var ErrCopyAbsent = errors.New("kms: the server holds no such file of that chain")
+
+// OpenCopy sends a signed question for one file of a chain (sentinel
+// .CopyQuery) to a server of a fleet and returns the answer to be read —
+// the file's bytes, from the byte the question names —: POST
+// <endpoint>/v1/fleet/copy. Whoever asked reads no more of it than the
+// file may be, closes it, and holds what came to the sentinel's record:
+// nothing is verified here, and nothing is written. An answer that stops
+// short of what the server said it would send ends in an error as it is
+// read. ErrCopyAbsent when the server holds no such file.
+func (t *HTTPTransport) OpenCopy(ctx context.Context, endpoint string, question []byte) (io.ReadCloser, error) {
+	url := joinEndpoint(endpoint, CopyPath)
+	resp, done, err := t.request(ctx, http.MethodPost, url, question, "application/octet-stream")
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		defer done()
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
+		if resp.StatusCode == http.StatusNotFound {
+			return nil, fmt.Errorf("%w: %w", ErrCopyAbsent, classifyHTTPError(resp.StatusCode, body, url))
+		}
+		return nil, classifyHTTPError(resp.StatusCode, body, url)
+	}
+	return answered{resp.Body, done}, nil
+}
+
+// answered is an answer's body as its asker reads it: closing it ends the
+// request it came by.
+type answered struct {
+	io.Reader
+	done func()
+}
+
+func (a answered) Close() error { a.done(); return nil }
+
+// exchange is one request and its answer: the status and the body, read
+// within limit bytes. An error is the request's own — it could not be
+// made, or no answer came —, never what the destination answered.
+func (t *HTTPTransport) exchange(ctx context.Context, method, url string, body []byte, limit int64) (int, []byte, error) {
+	resp, done, err := t.request(ctx, method, url, body, "application/json")
+	if err != nil {
+		return 0, nil, err
+	}
+	defer done()
 
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {

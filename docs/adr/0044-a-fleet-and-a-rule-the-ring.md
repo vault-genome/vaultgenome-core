@@ -412,6 +412,13 @@ A file is kept only when the sentinel's record that names it verifies
 under the key of the primary of the turn it was sealed in, and its digest
 is the record's. Copying adds files and removes none.
 
+A server gives a file to one the policy names, at its signed question:
+the chain by the sentinel that sealed it and the turn it sealed it in,
+the file by its name in the outbox, and — for a bundle whose taking
+stopped — the byte to go on from. A custodian's question is under its
+signing key, and a fleet server's under its sentinel's key. A custodian
+is given no bundle.
+
 A bundle comes into a copy beside the outbox's files, under a name no
 reader of them looks at, and stands under its own name only when all of
 it came and it is what the record describes: its SHA-256, its size, its
