@@ -230,6 +230,9 @@ func TestAWordThatIsNotTakenChangesNothing(t *testing.T) {
 			t.Fatalf("%s is in the outbox: %v", name, err)
 		}
 	}
+	if n := s.WordsHeld(); n != 1 {
+		t.Fatalf("the sentinel says it holds %d words: custodian one's, and none of those it did not take", n)
+	}
 	// The share of custodian two goes to its escrow key still.
 	gen1 := r.sealNext(s, "weights v3")
 	if gen1.Custody.Custodians[1].EscrowKey != escrow.KeyTag(pubs[1]) {
@@ -265,8 +268,8 @@ func TestAWordThatIsNotTakenChangesNothing(t *testing.T) {
 	must(t, os.WriteFile(filepath.Join(r.outbox, WordFile(3)), c3.said(clash), 0o644))
 	again, err := New(r.custody(2, pubs))
 	must(t, err)
-	if again.custody.words[0].ok || !again.custody.words[1].ok || again.custody.words[2].ok {
-		t.Fatalf("words taken up at the start: %v %v %v", again.custody.words[0].ok, again.custody.words[1].ok, again.custody.words[2].ok)
+	if again.custody.words[0].ok || !again.custody.words[1].ok || again.custody.words[2].ok || again.WordsHeld() != 1 {
+		t.Fatalf("words taken up at the start: %v %v %v (%d held)", again.custody.words[0].ok, again.custody.words[1].ok, again.custody.words[2].ok, again.WordsHeld())
 	}
 }
 
@@ -636,6 +639,9 @@ func TestTheFirstSealWaitsForTheCustodiansWords(t *testing.T) {
 	cfg.Custody.WordsBeforeFirstSeal = 2
 	s, err := New(cfg)
 	must(t, err)
+	if n := s.WordsHeld(); n != 0 {
+		t.Fatalf("a sentinel no custodian has answered holds %d words", n)
+	}
 	write(t, filepath.Join(r.state, "adapter.safetensors"), "weights v2, trained after the failover")
 	r.tickFor(s, 6*time.Second)
 	if n := len(r.chain()); n != 0 {
@@ -653,10 +659,16 @@ func TestTheFirstSealWaitsForTheCustodiansWords(t *testing.T) {
 	if n := len(r.chain()); n != 0 {
 		t.Fatalf("%d generations sealed with one word of the two needed", n)
 	}
+	if n := s.WordsHeld(); n != 1 {
+		t.Fatalf("the sentinel says it holds %d words; custodian one has given it one", n)
+	}
 
 	// Two are enough.
 	key3 := r.say(c3, s.ID(), nil, nil)
 	s.AskCustodians(context.Background())
+	if n := s.WordsHeld(); n != 2 {
+		t.Fatalf("the sentinel says it holds %d words; custodians one and three have given it theirs", n)
+	}
 	r.tickFor(s, 6*time.Second)
 	chain := r.chain()
 	if len(chain) != 1 {

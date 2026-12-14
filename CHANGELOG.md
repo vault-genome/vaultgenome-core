@@ -459,6 +459,13 @@ given release can still open.
   its server so (`FilterCompromised`). A report written after the genome
   moved away counts too, whatever the move was made on; so does one a
   custodian whose decision named no alarm finds in its copy.
+- **The sentinel says how many custodians' words it holds, and when it
+  last beat** (ADR 0045, decision 1; `internal/genome/sentinel`).
+  `WordsHeld` counts the words it took — held to their checks: after a
+  failover each names the generation restored, under a fleet the
+  sentinel's turn — and `LastHeartbeat` is when it last wrote a heartbeat,
+  which a heartbeat the chip would not vouch for does not move: the
+  sentinel as its custodians hear it. They are what the ring's hand reads.
 
 ### Changed
 

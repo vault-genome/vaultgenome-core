@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
@@ -121,6 +122,9 @@ type Sentinel struct {
 	// file it did not write stands where its next record goes (stood). It
 	// is said once, and the run ends on it.
 	stopped error
+	// beat is when the last heartbeat was written, in Unix nanoseconds by
+	// the sentinel's clock; zero before the first (LastHeartbeat).
+	beat atomic.Int64
 }
 
 // New checks cfg and reads the outbox: a sentinel resumes the chain it
@@ -297,6 +301,20 @@ func heldToLast(outbox string, was Heartbeat, chain []SealRecord) error {
 		}
 	}
 	return nil
+}
+
+// LastHeartbeat is when, by its own clock, the sentinel last wrote a
+// heartbeat, and false before its first. A heartbeat the chip will not
+// vouch for is not written (heartbeat): this is the sentinel as its
+// custodians hear it. The ring's hand holds a sentinel it has not heard
+// from for longer than the policy's heartbeat timeout as one that cannot
+// be heard, and stops the model (ADR 0045, decision 1).
+func (s *Sentinel) LastHeartbeat() (time.Time, bool) {
+	n := s.beat.Load()
+	if n == 0 {
+		return time.Time{}, false
+	}
+	return time.Unix(0, n).UTC(), true
 }
 
 // Arming is the digest of the arming record the sentinel stands on: what
@@ -622,6 +640,7 @@ func (s *Sentinel) heartbeat(status string) error {
 	}
 	if err == nil {
 		s.seq = h.Seq
+		s.beat.Store(h.At.UnixNano())
 	}
 	return err
 }

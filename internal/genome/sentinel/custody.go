@@ -749,6 +749,21 @@ func (s *Sentinel) askLoop(ctx context.Context) {
 	}
 }
 
+// WordsHeld is how many of its custodians the sentinel holds a word of
+// that it took: each held to its checks (WordCheck) — for a sentinel that
+// goes on after a failover, a word that names the generation restored,
+// and under a policy that names a fleet, one of the sentinel's turn. It is
+// what the ring's hand waits for before it starts the model on a fleet
+// server: the words of as many custodians as give a key back, each naming
+// that restore (ADR 0045, decision 1). Zero for a sentinel that has no
+// custodians.
+func (s *Sentinel) WordsHeld() int {
+	if s.custody == nil {
+		return 0
+	}
+	return s.wordsHeld()
+}
+
 // wordsHeld is how many custodians the sentinel holds a word of.
 func (s *Sentinel) wordsHeld() int {
 	st := s.custody
