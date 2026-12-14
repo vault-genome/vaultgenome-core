@@ -5,12 +5,16 @@ package failover
 
 import (
 	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"log/slog"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
 
 func (r *ring) viewConfig(server uint32) RingViewConfig {
@@ -56,24 +60,60 @@ func TestRingView_IsMadeAsItsServer(t *testing.T) {
 	}
 }
 
+// saying is a fleet server's endpoint as the test has it answer: a
+// statement of its own — under its sentinel's key and its chip's report,
+// to the question it is asked — with what edit puts in it; another
+// endpoint answers nothing.
+type saying struct {
+	r      *ring
+	server uint32
+	edit   func(*sentinel.Statement)
+}
+
+func (s saying) FetchStatement(_ context.Context, endpoint string, query []byte, _ int64) ([]byte, error) {
+	at, _ := s.r.pol.FleetServer(s.server)
+	if endpoint != at.Endpoint {
+		return nil, errors.New("nothing answers there")
+	}
+	var q sentinel.StatementQuery
+	if err := json.Unmarshal(query, &q); err != nil {
+		return nil, err
+	}
+	srv := s.r.servers[s.server-1]
+	st := sentinel.Statement{PolicySerial: s.r.pol.Serial, PolicySHA256: hex.EncodeToString(s.r.pol.Digest()), Server: s.server, Sentinel: srv.id(),
+		Asker: q.Asker, Nonce: q.Nonce, At: s.r.clock.Now().UTC(), Role: sentinel.RoleStandingBy}
+	s.edit(&st)
+	st, err := sentinel.AttestStatement(st, srv.chip, tee.ProviderSimulated)
+	if err != nil {
+		return nil, err
+	}
+	if st, err = sentinel.SignStatement(st, srv.key); err != nil {
+		return nil, err
+	}
+	return sentinel.EncodeStatement(st)
+}
+
 // A view moves on a primary's statement only: a server standing by whose
 // records keep a later turn shows nothing — it carries no words. What each
-// server said is in the pass's report. And a pass that moves the view in
-// one turn, to the server of a lower index, says that it moved it.
+// server said is in the pass's report, and so is one that answered
+// nothing. And a pass that moves the view in one turn, to the server of a
+// lower index, says that it moved it.
 func TestRingView_TakesOnlyAPrimary(t *testing.T) {
 	r := newRing(t)
 	ctx := context.Background()
-	r.atWork()
-	r.receives(2, 0, 1)
-	r.lastTurns.Store(uint32(2), uint64(4))
-	v, err := NewRingView(r.viewConfig(3))
+	c := r.viewConfig(3)
+	c.Ask.Via = saying{r: r, server: 2, edit: func(s *sentinel.Statement) {
+		four := uint64(4)
+		s.Turn = &four
+	}}
+	v, err := NewRingView(c)
 	must(t, err)
 	rep := v.Pass(ctx)
 	if rep.Said[2] != sentinel.RoleStandingBy || rep.Turns[2] != 4 || rep.Moved || v.Primary().Turn != 0 || v.Primary().Primary != 1 {
 		t.Fatalf("a server standing by, its records at turn 4: said %v, turns %v; the view %+v", rep.Said, rep.Turns, v.Primary())
 	}
 	if _, asked := rep.Refused[1]; !asked {
-		t.Fatalf("fleet server 1, which answers at no endpoint here, is not among those not taken: %v", rep.Refused)
+		t.Fatalf("fleet server 1, which answers nothing here, is not among those not taken: %v", rep.Refused)
 	}
 
 	// A ring that starts on fleet server 2, viewed by fleet server 1 whose
@@ -82,7 +122,7 @@ func TestRingView_TakesOnlyAPrimary(t *testing.T) {
 	fleet.Primary = 2
 	p := r.pol
 	p.Fleet = &fleet
-	c := r.viewConfig(1)
+	c = r.viewConfig(1)
 	c.Policy, c.Ask.Policy = p, p
 	c.Own = func() (uint64, bool) { return 0, true }
 	v, err = NewRingView(c)

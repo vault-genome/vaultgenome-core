@@ -513,6 +513,16 @@ given release can still open.
   bundle the server's certificate is held to, the server's name, TLS 1.3:
   sagvd builds on it, with the same messages; a fleet server will dial the
   other servers of its fleet the same way.
+- **A fleet server's receiving side** (ADR 0044; `internal/bootstrap/fleet`,
+  `restorer.LastRingTurn`). It takes the move of the turn its view of the
+  ring shows — the custodians' shares of that turn, the key of the newest
+  generation it holds whole of that turn's primary's chain, restored from
+  its copy — into a directory of that turn's own, says of itself and gives
+  the copies it holds; when the view shows another turn, or another
+  primary, it takes that move instead and stops the restorer of the one
+  before. The latest turn a key was restored on it before a start it
+  reads from the signed receipts of every turn. The ring drills now run
+  their fleet servers on it. acp-bootstrap does not run it yet.
 
 ### Changed
 

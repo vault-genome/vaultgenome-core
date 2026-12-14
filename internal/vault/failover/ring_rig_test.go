@@ -21,11 +21,10 @@ import (
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/bootstrap/crosscloud"
-	"github.com/vault-genome/vaultgenome-core/internal/bootstrap/restorer"
+	"github.com/vault-genome/vaultgenome-core/internal/bootstrap/fleet"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/copies"
-	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
@@ -76,10 +75,6 @@ type ring struct {
 	// by its index (crosscloud.StatementConfig.Role), as the drill sets it
 	// from one question to the next; one with none says it stands by.
 	roles sync.Map
-	// lastTurns are, by a fleet server's index, the turn its records keep
-	// a key was last assembled on it in (crosscloud.Custody.LastTurn); one
-	// with none keeps none.
-	lastTurns sync.Map
 }
 
 // role is what fleet server i says it is now, by the drill's roles.
@@ -115,8 +110,14 @@ type ringSite struct {
 	srv    *httptest.Server
 	routes atomic.Pointer[http.ServeMux]
 	taking atomic.Pointer[crosscloud.Receiver]
-	// restores is where the server restores what the move brings it.
-	restores string
+	// fleet is the server's receiving side, on the machine of fleet server
+	// on; view is the turn the drill shows it; roots are where each machine
+	// at the endpoint keeps its restores, by the machine — its disk, which
+	// a daemon started again finds as it left it.
+	fleet *fleet.Server
+	on    uint32
+	view  atomic.Pointer[shownTurn]
+	roots map[uint32]string
 }
 
 func newRing(t *testing.T) *ring {
@@ -276,78 +277,120 @@ func (r *ring) receives(server uint32, turn uint64, primary uint32) string {
 
 // receivesAs is receives with another machine answering at the server's
 // endpoint: the chip of fleet server on, where the custodians reach server.
+// The server is the fleet package's, as acp-bootstrap runs it: the first
+// call for an endpoint, or one for another machine there, starts it — a
+// daemon started —, and a later one has it look at the turn the drill
+// now shows it.
 func (r *ring) receivesAs(server, on uint32, turn uint64, primary uint32) string {
 	r.t.Helper()
-	site, s, from := r.sites[server-1], r.servers[on-1], r.servers[primary-1].key.Public()
-	clock := shared_time.NewSystemClock()
-	keystore := keys.NewInMemoryStore(clock)
-	site.restores = r.t.TempDir()
-	bundles := r.outboxOf(primary, turn)
-	if r.ownCopies && server != primary {
-		bundles = r.copyOf(fmt.Sprintf("server-%d", server), primary, turn)
+	site := r.sites[server-1]
+	site.view.Store(&shownTurn{turn: turn, primary: primary})
+	if site.fleet == nil || site.on != on {
+		if site.fleet != nil {
+			site.fleet.Close()
+		}
+		site.fleet, site.on = r.fleetServer(server, on), on
+		srv := site.fleet
+		r.t.Cleanup(srv.Close)
+	} else {
+		must(r.t, site.fleet.Look())
 	}
-	rest, err := restorer.New(restorer.Config{BundleDir: bundles, RestoreDir: site.restores, Keys: keystore, Erase: keystore.EraseSealing,
-		TEE: s.chip, Kind: tee.ProviderSimulated, Clock: r.clock, Rescan: 20 * time.Millisecond, Logger: slog.New(slog.DiscardHandler),
-		Retention:     func() sentinel.Retention { return r.pol.Retention() },
-		RefusedShares: func(kid ids.KeyID) []receipt.RefusedShare { return site.taking.Load().Refused(kid) },
-		LateReleases:  func(kid ids.KeyID) []receipt.Release { return site.taking.Load().Late(kid) }})
-	must(r.t, err)
+	site.taking.Store(site.fleet.Receiver())
+	mux := http.NewServeMux()
+	mux.Handle("/", site.fleet)
+	site.routes.Store(mux)
+	return site.fleet.RestoreDir(turn)
+}
+
+// startedAgain starts fleet server server's daemon again, on the machine
+// that answers at its endpoint: its receiving side made anew over what it
+// left on its disk.
+func (r *ring) startedAgain(server uint32) {
+	r.t.Helper()
+	site := r.sites[server-1]
+	site.fleet.Close()
+	site.fleet = r.fleetServer(server, site.on)
+	r.t.Cleanup(site.fleet.Close)
+	site.taking.Store(site.fleet.Receiver())
+	mux := http.NewServeMux()
+	mux.Handle("/", site.fleet)
+	site.routes.Store(mux)
+}
+
+// shownTurn is the turn the drill shows a fleet server, and its primary.
+type shownTurn struct {
+	turn    uint64
+	primary uint32
+}
+
+// fleetServer is fleet server server's receiving side on the machine of
+// fleet server on, taking the move of the turn the drill shows its site:
+// from the primary's outbox where every reader reads it, or from the
+// server's own copy (ownCopies).
+func (r *ring) fleetServer(server, on uint32) *fleet.Server {
+	r.t.Helper()
+	site, s := r.sites[server-1], r.servers[on-1]
+	clock := shared_time.NewSystemClock()
 	resolver, indices := custodianKeys{}, map[ids.KeyID]uint32{}
 	for _, c := range r.custodians {
 		resolver[c.kid], indices[c.kid] = c.vk, c.index
 	}
-	custody := &crosscloud.Custody{Threshold: r.pol.Custody.Threshold, Custodians: indices,
-		PolicySerial: r.pol.Serial, PolicySHA256: hex.EncodeToString(r.pol.Digest()), Ring: true,
-		LastTurn: func() (uint64, bool) {
-			if turn, ok := r.lastTurns.Load(server); ok {
-				return turn.(uint64), true
+	if site.roots == nil {
+		site.roots = map[uint32]string{}
+	}
+	root, kept := site.roots[on]
+	if !kept {
+		root = r.t.TempDir()
+		site.roots[on] = root
+	}
+	cfg := fleet.Config{
+		PolicySerial: r.pol.Serial, PolicySHA256: hex.EncodeToString(r.pol.Digest()), Threshold: r.pol.Custody.Threshold,
+		Custodians: indices, Signers: resolver,
+		// Under the key of its own sentinel, whichever machine answers at
+		// its endpoint.
+		Index: server, SentinelKey: r.servers[server-1].key,
+		FleetServer: func(index uint32) (crypto.SuitePublicKey, bool) {
+			if index < 1 || int(index) > len(r.servers) || index == server {
+				return crypto.SuitePublicKey{}, false
 			}
-			return 0, false
+			return r.servers[index-1].key.Public(), true
 		},
-		Assembling: func(setAside func(ids.KeyID) bool) (ids.KeyID, error) { return rest.Assembling(from, setAside) },
-		Words:      func() ([]kms.OutboxWord, error) { return rest.Words(from) },
-		// What the server says of itself (ADR 0044, decision 3): under the
-		// key of its own sentinel, whichever machine answers at its endpoint;
-		// to the custodians and to the other servers of the fleet; the
-		// generation it holds whole of the turn's primary's, and the machine
-		// as this system says it.
-		Statement: &crosscloud.StatementConfig{Server: server, SentinelKey: r.servers[server-1].key,
-			FleetServer: func(index uint32) (crypto.SuitePublicKey, bool) {
-				if index < 1 || int(index) > len(r.servers) || index == server {
-					return crypto.SuitePublicKey{}, false
-				}
-				return r.servers[index-1].key.Public(), true
-			},
-			Whole: func() (sentinel.HeldWhole, bool, error) { return rest.HeldWhole(from) },
-			Role:  func() (sentinel.ServerRole, uint64, [][]byte) { return r.role(server) },
-			Machine: func() (hostmachine.Resources, error) {
-				if said, ok := r.machines.Load(server); ok {
-					return said.(hostmachine.Resources), nil
-				}
-				return hostmachine.Read(site.restores)
-			}}}
+		View: func() (uint64, uint32) {
+			at := site.view.Load()
+			return at.turn, at.primary
+		},
+		SentinelOf: func(i uint32) (crypto.SuitePublicKey, bool) {
+			if i < 1 || int(i) > len(r.servers) {
+				return crypto.SuitePublicKey{}, false
+			}
+			return r.servers[i-1].key.Public(), true
+		},
+		ChainDir: func(primary uint32, turn uint64) string {
+			if r.ownCopies && server != primary {
+				return r.copyOf(fmt.Sprintf("server-%d", server), primary, turn)
+			}
+			return r.outboxOf(primary, turn)
+		},
+		RestoreRoot: root,
+		Keys:        keys.NewInMemoryStore(clock), TEE: s.chip, Kind: tee.ProviderSimulated,
+		Machine: func() (hostmachine.Resources, error) {
+			if said, ok := r.machines.Load(server); ok {
+				return said.(hostmachine.Resources), nil
+			}
+			return hostmachine.Read(root)
+		},
+		Role:        func() (sentinel.ServerRole, uint64, [][]byte) { return r.role(server) },
+		Retention:   func() sentinel.Retention { return r.pol.Retention() },
+		Rescan:      20 * time.Millisecond,
+		BearerToken: "drill-token",
+		Every:       time.Second, Clock: r.clock, Logger: slog.New(slog.DiscardHandler),
+	}
 	if r.ownCopies {
-		custody.Copies = &crosscloud.CopiesConfig{Chain: r.chainsOf(server)}
+		cfg.Copies = r.chainsOf(server)
 	}
-	receiver, err := crosscloud.NewReceiver(crosscloud.Config{SourceAuthorityKeys: resolver, LocalTEE: s.chip, Kind: tee.ProviderSimulated,
-		Registrar: keystore, Clock: r.clock, OnDelivery: rest.Delivered, OnLate: rest.LateCame, Custody: custody})
+	srv, err := fleet.New(cfg)
 	must(r.t, err)
-	handler, err := crosscloud.NewHTTPHandler(crosscloud.HTTPHandlerConfig{Receiver: receiver, BearerToken: "drill-token", Logger: slog.New(slog.DiscardHandler)})
-	must(r.t, err)
-	mux := http.NewServeMux()
-	for path, h := range handler.Routes() {
-		mux.HandleFunc(path, h)
-	}
-	for path, h := range rest.Routes("drill-token") {
-		mux.HandleFunc(path, h)
-	}
-	site.taking.Store(receiver)
-	site.routes.Store(mux)
-	ctx, cancel := context.WithCancel(context.Background())
-	stopped := make(chan struct{})
-	go func() { rest.Run(ctx); close(stopped) }()
-	r.t.Cleanup(func() { cancel(); <-stopped })
-	return site.restores
+	return srv
 }
 
 // keepsACopy gives custodian i a copy of its own of the chains it tends.

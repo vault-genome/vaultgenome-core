@@ -237,6 +237,15 @@ func TestStatementAsk_TheTurnAServerKnows(t *testing.T) {
 	if other, err := r.asksAs(2).Of(ctx, 3); err != nil || other.Statement.Turn != nil {
 		t.Fatalf("fleet server 3, to which no move came, says turn %v: %v", other.Statement.Turn, err)
 	}
+	// Started again, it says the turn by the receipt of the restore it
+	// keeps: no key assembled in this run, and the turn all the same.
+	r.startedAgain(2)
+	r.pass(2 * time.Second)
+	again, err := r.asksAs(2).Of(ctx, 2)
+	must(t, err)
+	if again.Statement.Turn == nil || *again.Statement.Turn != 0 {
+		t.Fatalf("fleet server 2, started again after the move of turn 0, says turn %v", again.Statement.Turn)
+	}
 }
 
 // replays answers every question with the answer it was given to keep.
