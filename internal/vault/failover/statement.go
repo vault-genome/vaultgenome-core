@@ -23,7 +23,7 @@ import (
 // answer back as it came (kms.HTTPTransport.FetchStatement). Neither is
 // read on the way.
 type StatementAsker interface {
-	FetchStatement(ctx context.Context, endpoint string, query []byte) ([]byte, error)
+	FetchStatement(ctx context.Context, endpoint string, query []byte, limit int64) ([]byte, error)
 }
 
 // StatementAsk is one the operator's policy names — a custodian, or a
@@ -144,14 +144,29 @@ func (a StatementAsk) ask(ctx context.Context, server uint32, giveUp *sentinel.G
 	if err != nil {
 		return AskedStatement{}, err
 	}
-	answer, err := a.Via.FetchStatement(ctx, to.Endpoint, raw)
+	// A primary's statement carries custodians' words: each is held to its
+	// custodian as the policy pins it, and the answer is read within what a
+	// statement with as many as give a key back is.
+	custodians, err := p.CustodianVerifiers(a.Anchors)
+	if err != nil {
+		return AskedStatement{}, err
+	}
+	words := func(index uint32) (sentinel.WordCheck, bool) {
+		m, ok := p.custodianAt(index)
+		if !ok {
+			return sentinel.WordCheck{}, false
+		}
+		c, err := p.WordCheck(m, "", custodians)
+		return c, err == nil
+	}
+	answer, err := a.Via.FetchStatement(ctx, to.Endpoint, raw, int64(sentinel.StatementBytesFor(p.Custody.Threshold)))
 	if err != nil {
 		return AskedStatement{}, fmt.Errorf("failover: fleet server %d gave no statement: %w", server, err)
 	}
 	took := a.Clock.Now().UTC().Sub(askedAt)
 	s, measurement, err := sentinel.ParseStatement(answer, sentinel.StatementCheck{
 		PolicySerial: p.Serial, PolicySHA256: digest, Server: server, SentinelKey: itsSentinel,
-		Asker: a.Asker, Nonce: nonce, Verifier: machine,
+		Asker: a.Asker, Nonce: nonce, Verifier: machine, Words: words, Threshold: p.Custody.Threshold,
 	})
 	if err != nil {
 		return AskedStatement{}, fmt.Errorf("failover: what fleet server %d answered is no statement of its own to this question: %w", server, err)

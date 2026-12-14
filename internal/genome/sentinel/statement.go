@@ -7,11 +7,13 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
@@ -291,8 +293,9 @@ type Statement struct {
 	Nonce []byte    `json:"nonce"`
 	At    time.Time `json:"at"`
 	// Turn is the latest turn of the policy's ring the server knows by its
-	// own records: the turn a genome key was last assembled on it in.
-	// Absent when it knows none.
+	// own records: the turn a genome key was last assembled on it in; a
+	// primary's, the turn its sentinel went on in. Absent when it knows
+	// none.
 	Turn *uint64 `json:"turn,omitempty"`
 	// StopSerial is the serial of the operator's stop list the server's
 	// sentinel holds. Absent when it holds none.
@@ -311,12 +314,56 @@ type Statement struct {
 	// GaveUp are the shares the server gave up at their custodians' asking
 	// (StatementQuery.GiveUp) and takes no more: whose, of which turn,
 	// under which decision. Absent when it gave none up.
-	GaveUp      []GaveUp     `json:"gave_up,omitempty"`
+	GaveUp []GaveUp `json:"gave_up,omitempty"`
+	// Role is what the server is: the primary of Turn, standing by, or
+	// halted.
+	Role ServerRole `json:"role"`
+	// Words are, from a primary, custodians' words its sentinel holds in
+	// Turn — those it went on with, or newer of the same custodians — as
+	// many as give a key back, each as its custodian gave it. They show it
+	// the primary to whoever asks (ADR 0045, decision 6). Absent from a
+	// server that is not the primary.
+	Words       [][]byte     `json:"words,omitempty"`
 	Attestation *Attestation `json:"attestation,omitempty"`
 	// Alg is the signature suite the statement was signed under (ADR
 	// 0031): absent for ed25519, the suite id otherwise.
 	Alg       crypto.SignatureSuite `json:"alg,omitempty"`
 	Signature []byte                `json:"signature,omitempty"`
+}
+
+// ServerRole is what a fleet server says it is (ADR 0044, decision 3).
+type ServerRole string
+
+const (
+	// RolePrimary: the server's sentinel went on in the statement's turn,
+	// on the words of as many custodians as give a key back, and the model
+	// runs under it; the statement carries those words.
+	RolePrimary ServerRole = "primary"
+	// RoleStandingBy: the server holds copies of the ring's chains and may
+	// be chosen; no model runs on it.
+	RoleStandingBy ServerRole = "standing_by"
+	// RoleHalted: the server's sentinel stopped — it reported a
+	// compromise, ended, or could not be heard — and the model on it
+	// stopped with it.
+	RoleHalted ServerRole = "halted"
+)
+
+// wordInStatement is the most one custodian's word takes as the statement
+// carries it: escrow.MaxWordBytes in base64, quoted, and the comma after
+// it. statementWordBytes is that, and the word once more where the report
+// of the server's TEE carries the document it was made over whole — the
+// simulated TEE's does (tee.Simulated.Quote); a chip binds a digest.
+const (
+	wordInStatement    = (escrow.MaxWordBytes+2)/3*4 + 3
+	statementWordBytes = wordInStatement + (wordInStatement+2)/3*4
+)
+
+// StatementBytesFor is the most a fleet server's statement is read within
+// under a policy whose custodians give a key back at threshold:
+// MaxStatementBytes, and the words a primary carries — as many as the
+// threshold, each at most escrow.MaxWordBytes.
+func StatementBytesFor(threshold int) int {
+	return MaxStatementBytes + max(threshold, 0)*statementWordBytes
 }
 
 // Assembling is a genome key a fleet server holds shares of, of one turn of
@@ -390,6 +437,26 @@ func (s Statement) validate() error {
 	}
 	if err := checkGaveUp(s.GaveUp); err != nil {
 		return err
+	}
+	switch s.Role {
+	case RolePrimary:
+		if s.Turn == nil || len(s.Words) == 0 {
+			return errors.New("sentinel: a fleet server that says it is the primary says of which turn, and carries the custodians' words it went on with")
+		}
+	case RoleStandingBy, RoleHalted:
+		if len(s.Words) != 0 {
+			return fmt.Errorf("sentinel: a fleet server %s carries %d custodians' words: words are a primary's", s.Role, len(s.Words))
+		}
+	default:
+		return fmt.Errorf("sentinel: a fleet server says it is %q; it is the primary, standing by or halted", s.Role)
+	}
+	if len(s.Words) > keyshare.MaxShares {
+		return fmt.Errorf("sentinel: a statement carries %d custodians' words; a policy names at most %d custodians", len(s.Words), keyshare.MaxShares)
+	}
+	for i, w := range s.Words {
+		if len(w) == 0 || len(w) > escrow.MaxWordBytes {
+			return fmt.Errorf("sentinel: word %d of the statement is %d bytes; a word is 1 to %d", i+1, len(w), escrow.MaxWordBytes)
+		}
 	}
 	return s.Attestation.validate()
 }
@@ -486,9 +553,9 @@ func EncodeStatement(s Statement) ([]byte, error) { return encode(s) }
 // formed and signed under that sentinel key. The report it carries was
 // verified when the statement was taken (ParseStatement); whoever reads it
 // again from a record holds the signature, and no verifier of the chip.
-func ReadStatement(raw []byte, key crypto.SuitePublicKey) (Statement, error) {
-	if len(raw) > MaxStatementBytes {
-		return Statement{}, fmt.Errorf("sentinel: a statement of %d bytes; at most %d", len(raw), MaxStatementBytes)
+func ReadStatement(raw []byte, key crypto.SuitePublicKey, threshold int) (Statement, error) {
+	if n := StatementBytesFor(threshold); len(raw) > n {
+		return Statement{}, fmt.Errorf("sentinel: a statement of %d bytes; at most %d", len(raw), n)
 	}
 	var s Statement
 	if err := decode(raw, &s); err != nil {
@@ -527,6 +594,14 @@ type StatementCheck struct {
 	// Verifier verifies the report of the server's own TEE, as the policy
 	// pins that server: its measurements, and its machine.
 	Verifier tee.Verifier
+	// Words gives, for a custodian's place in the policy, what its word is
+	// held to — the policy, the custodian's keys and its TEE as the policy
+	// pins it — and false for a place the policy has not. Threshold is how
+	// many custodians give a key back. A statement that says its server is
+	// the primary is taken only with the words of that many custodians,
+	// each to the statement's sentinel in its turn (wentOn).
+	Words     func(index uint32) (WordCheck, bool)
+	Threshold int
 }
 
 // ParseStatement decodes a fleet server's statement and accepts it only
@@ -536,8 +611,8 @@ type StatementCheck struct {
 // server's TEE. It returns the statement and the measurement it was
 // attested at.
 func ParseStatement(raw []byte, c StatementCheck) (Statement, tee.Measurement, error) {
-	if len(raw) > MaxStatementBytes {
-		return Statement{}, nil, fmt.Errorf("sentinel: a statement of %d bytes; at most %d", len(raw), MaxStatementBytes)
+	if n := StatementBytesFor(c.Threshold); len(raw) > n {
+		return Statement{}, nil, fmt.Errorf("sentinel: a statement of %d bytes; at most %d", len(raw), n)
 	}
 	var s Statement
 	if err := decode(raw, &s); err != nil {
@@ -563,5 +638,60 @@ func ParseStatement(raw []byte, c StatementCheck) (Statement, tee.Measurement, e
 	if err != nil {
 		return Statement{}, nil, fmt.Errorf("sentinel: the statement of fleet server %d: %w", c.Server, err)
 	}
+	if s.Role == RolePrimary {
+		if err := c.wentOn(s); err != nil {
+			return Statement{}, nil, fmt.Errorf("sentinel: fleet server %d says it is the primary of turn %d: %w", c.Server, *s.Turn, err)
+		}
+	}
 	return s, m, nil
+}
+
+// wentOn holds the words a primary's statement carries: each of a
+// custodian of the policy, held to that custodian's keys and TEE, to the
+// statement's sentinel in its turn; each custodian once, and as many as
+// give a key back; and each naming the same generation as the one its
+// chain goes on from — in a turn above 0 the generation the move into it
+// restored, in turn 0 none.
+func (c StatementCheck) wentOn(s Statement) error {
+	if c.Words == nil || c.Threshold < 1 {
+		return errors.New("whoever asked holds a custodian's word to nothing, and takes no server for the primary")
+	}
+	held := map[uint32]bool{}
+	var from *RestoredGeneration
+	for i, raw := range s.Words {
+		var whose struct {
+			Index uint32 `json:"index"`
+		}
+		if err := json.Unmarshal(raw, &whose); err != nil {
+			return fmt.Errorf("word %d is no custodian's word: %w", i+1, err)
+		}
+		check, ok := c.Words(whose.Index)
+		if !ok {
+			return fmt.Errorf("word %d is of a custodian in place %d, which the policy has not", i+1, whose.Index)
+		}
+		check.Turn, check.Sentinel, check.Restored = s.Turn, s.Sentinel, nil
+		w, _, err := ParseWord(raw, check)
+		if err != nil {
+			return fmt.Errorf("word %d: %w", i+1, err)
+		}
+		switch {
+		case held[w.Index]:
+			return fmt.Errorf("custodian %d's word is carried twice", w.Index)
+		case (*s.Turn > 0) != (w.Restored != nil):
+			return fmt.Errorf("custodian %d's word names %s as the generation restored; in a turn above 0 a word names the generation the move restored, and in turn 0 none", w.Index, restoredOf(w.Restored))
+		case i > 0 && !sameRestored(from, w.Restored):
+			return fmt.Errorf("custodian %d's word names %s as the generation restored, another custodian's %s", w.Index, restoredOf(w.Restored), restoredOf(from))
+		}
+		held[w.Index], from = true, w.Restored
+	}
+	if len(held) < c.Threshold {
+		return fmt.Errorf("it carries the words of %d custodians; it takes %d to give a key back", len(held), c.Threshold)
+	}
+	return nil
+}
+
+// sameRestored says whether two words name the same generation restored,
+// or both none.
+func sameRestored(a, b *RestoredGeneration) bool {
+	return (a == nil && b == nil) || (a != nil && b != nil && *a == *b)
 }

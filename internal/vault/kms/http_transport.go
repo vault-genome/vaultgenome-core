@@ -373,9 +373,11 @@ func (t *HTTPTransport) FetchHolding(ctx context.Context, endpoint string, query
 // <endpoint>/v1/crosscloud/statement (ADR 0044, decision 3). Neither is
 // read here. The statement carries the report of the server's TEE and the
 // signature of its sentinel's key over the question's number, and whoever
-// asked holds it to both (sentinel.ParseStatement).
-func (t *HTTPTransport) FetchStatement(ctx context.Context, endpoint string, query []byte) ([]byte, error) {
-	return t.postJSON(ctx, joinEndpoint(endpoint, "/v1/crosscloud/statement"), query)
+// asked holds it to both (sentinel.ParseStatement). The answer is read
+// within limit bytes: the most a statement is under the asker's policy
+// (sentinel.StatementBytesFor).
+func (t *HTTPTransport) FetchStatement(ctx context.Context, endpoint string, query []byte, limit int64) ([]byte, error) {
+	return t.doWithin(ctx, http.MethodPost, joinEndpoint(endpoint, "/v1/crosscloud/statement"), query, limit)
 }
 
 // postJSON is the shared POST + classified-error helper.

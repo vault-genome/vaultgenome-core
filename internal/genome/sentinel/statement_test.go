@@ -104,7 +104,7 @@ func (r *statementRig) statement(a Asker) Statement {
 	return Statement{
 		PolicySerial: r.answer.PolicySerial, PolicySHA256: r.answer.PolicySHA256, Server: 2, Sentinel: KeyID(r.sentinel.Public()),
 		Asker: a, Nonce: r.answer.Nonce, At: time.Date(2026, 12, 13, 8, 0, 1, 0, time.UTC),
-		Turn: &turn, StopSerial: &stop,
+		Turn: &turn, StopSerial: &stop, Role: RoleStandingBy,
 		Whole: &HeldWhole{Generation: 4, KeyID: genomeKeyID(4), BundleSHA256: strings.Repeat("4", 64), SealedAt: time.Date(2026, 12, 13, 7, 59, 0, 0, time.UTC)},
 		Machine: &machine.Resources{Processors: 8, ProcessorModel: "AMD EPYC 7B13", MemoryBytes: 32 << 30, MemoryFreeBytes: 24 << 30, RoomBytes: 500 << 30, RoomFreeBytes: 400 << 30,
 			Accelerators: []machine.Accelerator{{Address: "0000:00:05.0", Class: "030200", Vendor: "bbbb", Device: "0003"}}},
@@ -464,7 +464,7 @@ func TestStatementRefusals(t *testing.T) {
 		"too long":                               {make([]byte, MaxStatementBytes+1), r.answer, "at most"},
 		"not a document":                         {[]byte("{"), r.answer, "decode"},
 		"more after it":                          {append(append([]byte{}, good...), good...), r.answer, "trailing data"},
-		"a field it has not":                     {bytes.Replace(good, []byte(`"server"`), []byte(`"role": "primary", "server"`), 1), r.answer, "decode"},
+		"a field it has not":                     {bytes.Replace(good, []byte(`"server"`), []byte(`"leader": true, "server"`), 1), r.answer, "decode"},
 		"another schema":                         {edited(func(s *Statement) { s.Schema = HoldingSchema }), r.answer, "schema"},
 		"a report of no kind":                    {edited(func(s *Statement) { s.Attestation.Kind = "abacus" }), r.answer, "attestation kind"},
 		"another policy":                         {good, otherPolicy, "is under policy serial 7"},
@@ -629,7 +629,7 @@ func TestStatementIsReadAgainFromARecord(t *testing.T) {
 	raw := r.said(s)
 	taken, _, err := ParseStatement(raw, r.answer)
 	must(t, err)
-	read, err := ReadStatement(raw, r.sentinel.Public())
+	read, err := ReadStatement(raw, r.sentinel.Public(), 2)
 	must(t, err)
 	if !reflect.DeepEqual(read, taken) || len(read.GaveUp) != 1 || read.Attestation == nil {
 		t.Fatalf("the statement read from a record: %+v; as it was taken: %+v", read, taken)
@@ -650,9 +650,9 @@ func TestStatementIsReadAgainFromARecord(t *testing.T) {
 		"changed since it was signed":  {changed, r.sentinel.Public(), "signature does not verify"},
 		"what is no statement":         {[]byte("it gave the share up"), r.sentinel.Public(), "decode"},
 		"with more after it":           {append(append([]byte(nil), raw...), []byte("{}")...), r.sentinel.Public(), "trailing data"},
-		"too long":                     {append(append([]byte(nil), raw...), bytes.Repeat([]byte(" "), MaxStatementBytes)...), r.sentinel.Public(), "at most"},
+		"too long":                     {append(append([]byte(nil), raw...), bytes.Repeat([]byte(" "), StatementBytesFor(2))...), r.sentinel.Public(), "at most"},
 	} {
-		if got, err := ReadStatement(tc.raw, tc.key); err == nil || !strings.Contains(err.Error(), tc.want) || !reflect.DeepEqual(got, Statement{}) {
+		if got, err := ReadStatement(tc.raw, tc.key, 2); err == nil || !strings.Contains(err.Error(), tc.want) || !reflect.DeepEqual(got, Statement{}) {
 			t.Errorf("%s: %v; want %q", name, err, tc.want)
 		}
 	}

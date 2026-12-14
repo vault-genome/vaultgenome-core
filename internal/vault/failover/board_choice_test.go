@@ -186,9 +186,9 @@ type during struct {
 	do  func()
 }
 
-func (w during) FetchStatement(ctx context.Context, endpoint string, query []byte) ([]byte, error) {
+func (w during) FetchStatement(ctx context.Context, endpoint string, query []byte, limit int64) ([]byte, error) {
 	w.do()
-	return w.via.FetchStatement(ctx, endpoint, query)
+	return w.via.FetchStatement(ctx, endpoint, query, limit)
 }
 
 // A server of the order that answers now and no longer passes the

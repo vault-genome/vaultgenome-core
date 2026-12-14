@@ -4,6 +4,7 @@
 package failover
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -302,6 +303,26 @@ func TestRing_AShareReleasedTwice(t *testing.T) {
 		if _, err := ReadProgress(d.pol, closedAs(t, events, func(c *notCompletedPayload) { c.GaveUp.Statement = raw })); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("a statement of the server %s: %v; want %q", name, err, tc.want)
 		}
+	}
+	// One that says the server is the primary, with words that take it
+	// past MaxStatementBytes, is read too: what a statement under this
+	// policy can be, whatever else it says.
+	primary := said.Statement
+	turn := uint64(0)
+	long := bytes.Repeat([]byte("w"), 40<<10)
+	primary.Role, primary.Turn, primary.Words = sentinel.RolePrimary, &turn, [][]byte{long, long}
+	primary.Signature, primary.Attestation = nil, nil
+	primary, err = sentinel.AttestStatement(primary, d.servers[2].chip, tee.ProviderSimulated)
+	must(t, err)
+	primary, err = sentinel.SignStatement(primary, d.servers[2].key)
+	must(t, err)
+	raw, err := sentinel.EncodeStatement(primary)
+	must(t, err)
+	if len(raw) <= sentinel.MaxStatementBytes {
+		t.Fatalf("the statement with two words of 40 KiB is %d bytes", len(raw))
+	}
+	if _, err := ReadProgress(d.pol, closedAs(t, events, func(c *notCompletedPayload) { c.GaveUp.Statement = raw })); err != nil {
+		t.Errorf("a closing on a statement of %d bytes: %v", len(raw), err)
 	}
 	// A closing that names no custodian of the policy stands on no
 	// statement said to it.

@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -165,6 +166,48 @@ func TestStatementAsk_AFleetServerSaysOfItselfToThoseThePolicyNames(t *testing.T
 	}
 }
 
+// The primary says it is the primary of its turn, and shows the words of
+// as many custodians as give a key back that its sentinel went on with: a
+// custodian and another server of the fleet take it so, each holding every
+// word to its custodian as the policy pins it. The same words said of
+// another turn show nothing, and the statement is not taken.
+func TestStatementAsk_APrimaryShowsTheWordsItWentOnWith(t *testing.T) {
+	r := newRing(t)
+	ctx := context.Background()
+	r.atWork()
+	outbox := r.outboxOf(1, 0)
+	heldWords := func() [][]byte {
+		var out [][]byte
+		for i := 1; i <= len(r.pol.Custody.Custodians); i++ {
+			if raw, err := os.ReadFile(filepath.Join(outbox, sentinel.WordFile(uint32(i)))); err == nil {
+				out = append(out, raw)
+			}
+		}
+		return out
+	}
+	if n := len(heldWords()); n < r.pol.Custody.Threshold {
+		t.Fatalf("the primary's sentinel holds %d words", n)
+	}
+	of := uint64(0)
+	r.roles = map[uint32]func() (sentinel.ServerRole, uint64, [][]byte){
+		1: func() (sentinel.ServerRole, uint64, [][]byte) { return sentinel.RolePrimary, of, heldWords() },
+	}
+	r.receivesAs(1, 1, 0, 1)
+	for _, ask := range []StatementAsk{r.asksAs(2), r.serverAsks(3)} {
+		got, err := ask.Of(ctx, 1)
+		if err != nil || got.Statement.Role != sentinel.RolePrimary || got.Statement.Turn == nil || *got.Statement.Turn != 0 ||
+			len(got.Statement.Words) != r.pol.Custody.Threshold {
+			t.Fatalf("the primary's statement to %s: %+v, %v", ask.Asker, got.Statement, err)
+		}
+	}
+	// The same words, said to be of turn 1.
+	of = 1
+	r.pass(2 * time.Second)
+	if got, err := r.asksAs(2).Of(ctx, 1); err == nil || !strings.Contains(err.Error(), "fleet server 1 says it is the primary of turn 1: word 1: ") {
+		t.Fatalf("words of turn 0 said to be of turn 1: %+v, %v", got.Statement, err)
+	}
+}
+
 // The turn a fleet server says is the latest a genome key was assembled on
 // it in: none before a move has come to it, and the turn of the move once
 // one has.
@@ -204,7 +247,7 @@ type replays struct {
 	kept []byte
 }
 
-func (v *replays) FetchStatement(context.Context, string, []byte) ([]byte, error) {
+func (v *replays) FetchStatement(context.Context, string, []byte, int64) ([]byte, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	return v.kept, nil
@@ -216,8 +259,8 @@ type elsewhere struct {
 	endpoint string
 }
 
-func (v elsewhere) FetchStatement(ctx context.Context, _ string, query []byte) ([]byte, error) {
-	return v.inner.FetchStatement(ctx, v.endpoint, query)
+func (v elsewhere) FetchStatement(ctx context.Context, _ string, query []byte, limit int64) ([]byte, error) {
+	return v.inner.FetchStatement(ctx, v.endpoint, query, limit)
 }
 
 // A statement is the server's own, to this question, or it is none. The

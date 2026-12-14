@@ -480,6 +480,21 @@ given release can still open.
   a process leaves running when it ends is killed with it. Output goes on
   line by line under the process's name, and each exit keeps its last
   2 KiB. acp-bootstrap does not run it yet.
+- **A fleet server says what it is, and a primary shows the words it went
+  on with** (ADR 0044, decision 3; `internal/genome/sentinel`,
+  `internal/bootstrap/crosscloud`, `internal/vault/failover`,
+  `internal/vault/kms`). A statement now says whether its server is the
+  primary of its turn, standing by, or halted; a primary carries as many of
+  the custodians' words its sentinel holds as give a key back, and says
+  the turn its sentinel went on in. Whoever asks — a custodian, another
+  fleet server — takes a server for the primary only when each word
+  verifies as its custodian's, under the key and chip the policy pins, to
+  that server's sentinel in that turn, each custodian once, all naming the
+  generation the move restored (none in turn 0). A statement is read
+  within a bound the policy's threshold sets (`StatementBytesFor`), in the
+  transport too; a primary that holds fewer words says nothing. This is
+  what a fleet server learns the ring's primary from (ADR 0045,
+  decision 6).
 
 ### Changed
 

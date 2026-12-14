@@ -72,6 +72,10 @@ type ring struct {
 	ownCopies bool
 	// carriers are the copiers of the drill's holders, by holder (carry).
 	carriers map[string]*copies.Copier
+	// roles are what a fleet server answering at its endpoint says it is,
+	// by its index (crosscloud.StatementConfig.Role); one with none says
+	// it stands by.
+	roles map[uint32]func() (sentinel.ServerRole, uint64, [][]byte)
 }
 
 // ringSite is a fleet server at its endpoint: what answers there while a
@@ -278,6 +282,7 @@ func (r *ring) receivesAs(server, on uint32, turn uint64, primary uint32) string
 				return r.servers[index-1].key.Public(), true
 			},
 			Whole: func() (sentinel.HeldWhole, bool, error) { return rest.HeldWhole(from) },
+			Role:  r.roles[server],
 			Machine: func() (hostmachine.Resources, error) {
 				if said, ok := r.machines.Load(server); ok {
 					return said.(hostmachine.Resources), nil

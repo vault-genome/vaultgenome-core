@@ -199,7 +199,14 @@ the number. It says:
   assembled from them; and, to a custodian, the shares it gave up at that
   custodian's asking: of which turn, under which decision;
 - what it is: the primary, standing by, or halted; and, when it has gone
-  on, the custodians' words it went on with.
+  on, the custodians' words it went on with — as many as give a key
+  back, of those its sentinel holds in the turn it went on in. One who
+  asks takes a server for the primary only on them: each verifies as its
+  custodian's word under the key and the chip the policy pins, to that
+  server's sentinel in that turn, each custodian once, and all name the
+  generation the move into the turn restored (in turn 0, none). A
+  statement is read within the bound that many words, at their longest,
+  set; a primary that holds fewer words says nothing.
 
 It is asked by those the policy names and by no one else: a custodian,
 under its signing key, or another server of the fleet, under its

@@ -4,6 +4,7 @@
 package kms
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net/http"
@@ -38,25 +39,34 @@ func TestHTTPTransport_FetchStatement(t *testing.T) {
 	defer srv.Close()
 	tr := NewHTTPTransport(HTTPTransportConfig{BearerToken: "tok", HTTPClient: srv.Client()})
 
-	raw, err := tr.FetchStatement(ctx, srv.URL, []byte("a signed question"))
+	raw, err := tr.FetchStatement(ctx, srv.URL, []byte("a signed question"), 1<<10)
 	require.NoError(t, err)
 	require.Equal(t, "the statement to a signed question", string(raw))
 	// A base that ends in a slash is the same server.
-	raw, err = tr.FetchStatement(ctx, srv.URL+"/", []byte("another"))
+	raw, err = tr.FetchStatement(ctx, srv.URL+"/", []byte("another"), 1<<10)
 	require.NoError(t, err)
 	require.Equal(t, "the statement to another", string(raw))
 
+	// An answer longer than the asker's bound for a statement is not read.
+	long := bytes.Repeat([]byte("q"), 2000)
+	_, err = tr.FetchStatement(ctx, srv.URL, long, 1<<10)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "answered more than 1024 bytes")
+	raw, err = tr.FetchStatement(ctx, srv.URL, long, 4<<10)
+	require.NoError(t, err)
+	require.Len(t, raw, len("the statement to ")+2000)
+
 	refuse = true
-	_, err = tr.FetchStatement(ctx, srv.URL, []byte("a signed question"))
+	_, err = tr.FetchStatement(ctx, srv.URL, []byte("a signed question"), 1<<10)
 	require.True(t, shared_errors.Is(err, shared_errors.CategoryOperational), "a server that answers 503: %v", err)
 	refuse = false
 
 	stranger := NewHTTPTransport(HTTPTransportConfig{HTTPClient: srv.Client()})
-	_, err = stranger.FetchStatement(ctx, srv.URL, []byte("a signed question"))
+	_, err = stranger.FetchStatement(ctx, srv.URL, []byte("a signed question"), 1<<10)
 	require.True(t, shared_errors.Is(err, shared_errors.CategoryAuthority), "no bearer token: %v", err)
 
 	gone := srv.URL
 	srv.Close()
-	_, err = tr.FetchStatement(ctx, gone, []byte("a signed question"))
+	_, err = tr.FetchStatement(ctx, gone, []byte("a signed question"), 1<<10)
 	require.True(t, shared_errors.Is(err, shared_errors.CategoryOperational), "a server that is not there: %v", err)
 }

@@ -63,7 +63,7 @@ func (p Policy) gaveUp(first decidedPayload, closing notCompletedPayload) error 
 	}
 	server, _ := p.FleetServer(first.Server)
 	key, _ := server.SentinelKey()
-	s, err := sentinel.ReadStatement(said.Statement, key)
+	s, err := sentinel.ReadStatement(said.Statement, key, p.Custody.Threshold)
 	if err != nil {
 		return fmt.Errorf("the statement on the closing of decision %s is not one of fleet server %d: %w", first.DecisionID, first.Server, err)
 	}

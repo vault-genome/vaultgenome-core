@@ -36,7 +36,7 @@ type questions struct {
 	free chan struct{}
 }
 
-func (q *questions) FetchStatement(ctx context.Context, endpoint string, query []byte) ([]byte, error) {
+func (q *questions) FetchStatement(ctx context.Context, endpoint string, query []byte, limit int64) ([]byte, error) {
 	q.mu.Lock()
 	q.sent[endpoint]++
 	hold, free := endpoint == q.held, q.free
@@ -48,7 +48,7 @@ func (q *questions) FetchStatement(ctx context.Context, endpoint string, query [
 			return nil, ctx.Err()
 		}
 	}
-	return q.via.FetchStatement(ctx, endpoint, query)
+	return q.via.FetchStatement(ctx, endpoint, query, limit)
 }
 
 // holds has the answers of one endpoint held back from now on.

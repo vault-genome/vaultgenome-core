@@ -47,6 +47,14 @@ type StatementConfig struct {
 	// StopSerial is the serial of the operator's stop list this server's
 	// sentinel holds; false while it holds none.
 	StopSerial func() (uint64, bool)
+	// Role says what this server is (ADR 0044, decision 3): the primary of
+	// the turn its sentinel went on in — with that turn, and custodians'
+	// words its sentinel holds there, in the order of their places —;
+	// standing by; or halted. A primary that holds the words of fewer
+	// custodians than give a key back is answered with no statement: what
+	// it would say could not be taken. Nil: standing by — a server that
+	// runs no sentinel is no primary.
+	Role func() (role sentinel.ServerRole, turn uint64, words [][]byte)
 	// Every is the least time between two statements to one asker; zero
 	// selects DefaultStatementEvery.
 	Every time.Duration
@@ -138,7 +146,20 @@ func (r *Receiver) HandleStatementQuery(raw []byte) ([]byte, error) {
 	}
 	s := sentinel.Statement{
 		PolicySerial: c.PolicySerial, PolicySHA256: c.PolicySHA256, Server: st.Server, Sentinel: sentinel.KeyID(st.SentinelKey.Public()),
-		Asker: q.Asker, Nonce: q.Nonce, Turn: turn, Assembling: assembling, GaveUp: gaveUp,
+		Asker: q.Asker, Nonce: q.Nonce, Turn: turn, Assembling: assembling, GaveUp: gaveUp, Role: sentinel.RoleStandingBy,
+	}
+	if st.Role != nil {
+		role, in, words := st.Role()
+		s.Role = role
+		if role == sentinel.RolePrimary {
+			// What shows it the primary: as many words as give a key back,
+			// in the turn its sentinel went on in.
+			if len(words) < c.Threshold {
+				return nil, shared_errors.Operational(shared_errors.CodeResourceExhausted,
+					fmt.Sprintf("crosscloud.HandleStatementQuery: this server says it is the primary of turn %d, with the words of %d custodians; it takes %d", in, len(words), c.Threshold), nil)
+			}
+			s.Turn, s.Words = &in, words[:c.Threshold]
+		}
 	}
 	if st.StopSerial != nil {
 		if serial, held := st.StopSerial(); held {
