@@ -466,6 +466,20 @@ given release can still open.
   sentinel's turn — and `LastHeartbeat` is when it last wrote a heartbeat,
   which a heartbeat the chip would not vouch for does not move: the
   sentinel as its custodians hear it. They are what the ring's hand reads.
+- **The ring's hand** (ADR 0045, decision 1; `internal/bootstrap/hand`).
+  It runs the server's sentinel and the operator's two command lines, the
+  one that trains and the one that answers: the model starts once the
+  sentinel holds the words of as many custodians as give a key back, and
+  stops when the sentinel stops, ends or is not heard for longer than the
+  policy's heartbeat timeout — each process asked first, with SIGTERM to
+  the group it leads, and killed with it after the grace. When the daemon
+  stops, or the sentinel is not heard, the model stops before the
+  sentinel, so that it watches until the model is down. A process that
+  fails is started again after a pause that doubles for each failure in a
+  row, up to sixty first pauses; one that ends with status 0 is not; what
+  a process leaves running when it ends is killed with it. Output goes on
+  line by line under the process's name, and each exit keeps its last
+  2 KiB. acp-bootstrap does not run it yet.
 
 ### Changed
 
