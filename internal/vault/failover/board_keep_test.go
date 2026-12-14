@@ -71,7 +71,7 @@ func (r *ring) board(i int, via StatementAsker, edit ...func(*BoardConfig)) *Boa
 		ask.Via = via
 	}
 	cfg := BoardConfig{Ask: ask, Events: c.audit.Events,
-		Fleet: func(server uint32, turn uint64) string { return r.outboxOf(server, turn) },
+		Fleet: func(server uint32, turn uint64) string { return r.custodianOutbox(i, server, turn) },
 		Stop: func(kind tee.Provider, measurement []byte) (bool, string, error) {
 			stopped, why := c.stop.Denies(kind, measurement)
 			return stopped, why, nil

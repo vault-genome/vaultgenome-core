@@ -50,15 +50,32 @@ type ringMove struct {
 // is closed for its keepers; and the shares of the new turn are dealt to
 // the keys of the words of that turn. Turn 3 is on server 1 again: one
 // sentinel key, another chain.
-func TestRing_ThreeTurnsInARow(t *testing.T) {
+func TestRing_ThreeTurnsInARow(t *testing.T) { threeTurns(t, false) }
+
+// The same three turns with every outbox carried by the product (ADR 0044,
+// decision 7): every fleet server and every custodian reads its own copy
+// of each chain, and takes what it lacks of it from the fleet's servers —
+// a server restores the genome from its copy, and the next turn's sentinel
+// goes on from the bundle there.
+func TestRing_ThreeTurnsInARowOnTheProductsCopies(t *testing.T) { threeTurns(t, true) }
+
+func threeTurns(t *testing.T, own bool) {
 	r := newRing(t)
+	r.ownCopies = own
 	kept := r.keepsACopy(1)
 	ctx := context.Background()
 	endpoint := func(i int) string { return r.pol.Custody.Custodians[i-1].Endpoint }
 	tendAll := func(ks map[int]*Keeper) {
 		t.Helper()
+		r.carry()
 		for i := 1; i <= 3; i++ {
 			tend(t, ks[i])
+		}
+	}
+	if own {
+		// Every server of the fleet gives the chains it holds from the first.
+		for s := uint32(1); s <= 3; s++ {
+			r.receives(s, 0, 1)
 		}
 	}
 
@@ -93,6 +110,7 @@ func TestRing_ThreeTurnsInARow(t *testing.T) {
 		if res := <-results; res.Outcome != sentinel.OutcomeCompromised {
 			t.Fatalf("turn %d: the sentinel of fleet server %d ended %+v", turn, primary, res)
 		}
+		r.carry() // the report, and the bundle the move restores
 		restores := r.receives(move.to, turn, primary)
 		r.goes.Store(move.to)
 		for _, i := range move.startedAgain {
@@ -175,10 +193,15 @@ func TestRing_ThreeTurnsInARow(t *testing.T) {
 			}
 		}
 		restored := filepath.Join(restores, genome.KeyID)
-		canary, results = r.primary(move.to, turn+1, restored, filepath.Join(r.outboxOf(primary, turn), genome.Bundle), words)
+		parent := filepath.Join(r.outboxOf(primary, turn), genome.Bundle)
+		if own {
+			parent = filepath.Join(r.copyOf(fmt.Sprintf("server-%d", move.to), primary, turn), genome.Bundle) // the server's own copy
+		}
+		canary, results = r.primary(move.to, turn+1, restored, parent, words)
 		r.wordsTaken(move.to, turn+1, next)
 		writeModel(t, restored, fmt.Sprintf("weights trained on fleet server %d in turn %d", move.to, turn+1), 1.5, -2)
 		first := r.sealed(move.to, turn+1, last.Generation+1)
+		r.carry() // the first generation of the turn after, to every holder
 		if first.Custody == nil || first.Custody.Turn == nil || *first.Custody.Turn != turn+1 || first.ParentBundleSHA256 != last.BundleSHA256 || first.Sentinel != r.servers[move.to-1].id() {
 			t.Fatalf("turn %d: the first generation of the turn after: %+v, custody %+v", turn, first, first.Custody)
 		}
@@ -262,6 +285,7 @@ func TestRing_ThreeTurnsInARow(t *testing.T) {
 		// The keepers go to the next turn: the one of the turn before is over,
 		// and its chain is tended closed; every custodian tends the chain of
 		// the new turn, the one that followed with a first word of its own.
+		r.carry()
 		for i := 1; i <= 3; i++ {
 			ks[i].Changed()
 			if err := ks[i].Tend(ctx); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("the chain of turn %d is tended closed", turn)) {
@@ -327,6 +351,36 @@ func TestRing_ThreeTurnsInARow(t *testing.T) {
 			}
 		}
 		primary, turn = move.to, turn+1
+	}
+
+	// On the product's copies, every custodian's copy of every chain is the
+	// sentinel's chain as its outbox holds it, and holds no bundle; every
+	// fleet server's copy of a chain it took a move from holds the bundle it
+	// restored.
+	if own {
+		r.carry()
+		for turn, server := range []uint32{1, 2, 3, 1} {
+			outbox, key := r.outboxOf(server, uint64(turn)), r.servers[server-1].key.Public()
+			want, _, err := sentinel.ReadChain(outbox, key)
+			must(t, err)
+			for i := 1; i <= 3; i++ {
+				copy := r.copyPath(fmt.Sprintf("custodian-%d", i), server, uint64(turn))
+				got, rejected, err := sentinel.ReadChain(copy, key)
+				must(t, err)
+				if len(got) == 0 || len(got) != len(want) || len(rejected) != 0 || got[len(got)-1].BundleSHA256 != want[len(want)-1].BundleSHA256 {
+					t.Fatalf("custodian %d's copy of turn %d's chain: %d records, rejected %v; the outbox holds %d", i, turn, len(got), rejected, len(want))
+				}
+				if bundles, _ := filepath.Glob(filepath.Join(copy, "*.genome")); len(bundles) != 0 {
+					t.Fatalf("custodian %d's copy of turn %d's chain holds bundles: %v", i, turn, bundles)
+				}
+			}
+			if turn < 3 {
+				to := []uint32{1, 2, 3, 1}[turn+1]
+				if bundles, _ := filepath.Glob(filepath.Join(r.copyPath(fmt.Sprintf("server-%d", to), server, uint64(turn)), "*.genome")); len(bundles) == 0 {
+					t.Fatalf("fleet server %d, which the move of turn %d went to, holds no bundle of that turn's chain", to, turn)
+				}
+			}
+		}
 	}
 
 	// The ring is back on fleet server 1, in turn 3: the sentinel key of turn

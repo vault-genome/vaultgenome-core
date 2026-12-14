@@ -24,6 +24,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/bootstrap/restorer"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/copies"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
@@ -65,9 +66,12 @@ type ring struct {
 	machines sync.Map
 	// ownCopies has every fleet server keep a copy of its own of the chains
 	// it does not seal, and give them and its own (ADR 0044, decision 7):
-	// what a server restores from, and says it holds whole, is its copy.
-	// Without it every server reads the primary's outbox where it stands.
+	// what a server restores from, and says it holds whole, is its copy;
+	// and every custodian reads its own copy of each outbox. Without it
+	// every reader reads the sentinel's outbox where it stands.
 	ownCopies bool
+	// carriers are the copiers of the drill's holders, by holder (carry).
+	carriers map[string]*copies.Copier
 }
 
 // ringSite is a fleet server at its endpoint: what answers there while a
@@ -199,7 +203,7 @@ func (r *ring) executorConfig(i int) Config {
 			if server < 1 || int(server) > len(r.servers) {
 				return ""
 			}
-			return r.outboxOf(server, turn)
+			return r.custodianOutbox(i, server, turn)
 		},
 		Anchors: simulatedAnchor,
 		Chooser: drillChooser{r},
@@ -366,6 +370,17 @@ func (r *ring) chainsOf(server uint32) func(sid string, turn uint64) (string, bo
 	}
 }
 
+// custodianOutbox is where custodian i reads the outbox of a fleet server
+// in a turn: its own copy of it, which the product carries (ownCopies),
+// or the sentinel's outbox where it stands.
+func (r *ring) custodianOutbox(i int, server uint32, turn uint64) string {
+	r.t.Helper()
+	if r.ownCopies {
+		return r.copyOf(fmt.Sprintf("custodian-%d", i), server, turn)
+	}
+	return r.outboxOf(server, turn)
+}
+
 // outboxOf is where the sentinel of a fleet server writes in a turn, and
 // each custodian's copy of it.
 func (r *ring) outboxOf(server uint32, turn uint64) string {
@@ -387,7 +402,7 @@ func (r *ring) turnKeeperConfig(i int, turn uint64, server uint32) KeeperConfig 
 	r.t.Helper()
 	cfg := r.keeperConfig(i, shared_time.NewSystemClock())
 	cfg.Standby, cfg.StandbyVerifier = nil, nil
-	cfg.Turn, cfg.Server, cfg.Outbox, cfg.CopyTo = &turn, server, r.outboxOf(server, turn), r.copies[i]
+	cfg.Turn, cfg.Server, cfg.Outbox, cfg.CopyTo = &turn, server, r.custodianOutbox(i, server, turn), r.copies[i]
 	cfg.Primary, cfg.Anchors = nil, simulatedAnchor
 	return cfg
 }

@@ -29,8 +29,14 @@ import (
 // custodian i ("custodian-i") under its signing key, taking none.
 func (r *ring) copierOf(holder string, open copies.Opener, chains ...copies.Chain) *copies.Copier {
 	r.t.Helper()
+	return r.copierFor(holder, open, func() []copies.Chain { return chains })
+}
+
+// copierFor is copierOf of the chains its host says at each pass.
+func (r *ring) copierFor(holder string, open copies.Opener, chains func() []copies.Chain) *copies.Copier {
+	r.t.Helper()
 	cfg := copies.Config{PolicySerial: r.pol.Serial, PolicySHA256: fmt.Sprintf("%x", r.pol.Digest()), Open: open, Clock: r.clock.Now,
-		Chains: func() []copies.Chain { return chains }}
+		Chains: chains}
 	var s, i int
 	switch {
 	case func() bool { _, err := fmt.Sscanf(holder, "server-%d", &s); return err == nil }():
@@ -46,6 +52,51 @@ func (r *ring) copierOf(holder string, open copies.Opener, chains ...copies.Chai
 	cp, err := copies.New(cfg)
 	must(r.t, err)
 	return cp
+}
+
+// carry has every holder of the drill — the three fleet servers and the
+// three custodians — take what it lacks of every chain a sentinel of the
+// fleet has sealed in, as the product carries it (ADR 0044, decision 7),
+// a fleet server of every chain but its own sentinel's. Nothing a sentinel
+// sealed is refused. It does nothing while the servers read the
+// sentinels' outboxes where they stand (ownCopies).
+func (r *ring) carry() {
+	r.t.Helper()
+	if !r.ownCopies {
+		return
+	}
+	if r.carriers == nil {
+		r.carriers = map[string]*copies.Copier{}
+	}
+	for _, holder := range []string{"server-1", "server-2", "server-3", "custodian-1", "custodian-2", "custodian-3"} {
+		c, ok := r.carriers[holder]
+		if !ok {
+			c = r.copierFor(holder, r.custodians[0].transport, r.everyChain(holder))
+			r.carriers[holder] = c
+		}
+		if rep := c.Pass(context.Background()); len(rep.Refused) != 0 {
+			r.t.Fatalf("%s's copier refused %v", holder, rep.Refused)
+		}
+	}
+}
+
+// everyChain are the chains a holder keeps: of every turn whose sentinel
+// wrote, but a fleet server's own sentinel's.
+func (r *ring) everyChain(holder string) func() []copies.Chain {
+	return func() []copies.Chain {
+		var out []copies.Chain
+		for s := uint32(1); int(s) <= len(r.servers); s++ {
+			if holder == fmt.Sprintf("server-%d", s) {
+				continue
+			}
+			for turn := uint64(0); turn < 8; turn++ {
+				if info, err := os.Stat(filepath.Join(r.base, fmt.Sprintf("server-%d-turn-%d", s, turn))); err == nil && info.IsDir() {
+					out = append(out, r.chainFor(holder, s, turn))
+				}
+			}
+		}
+		return out
+	}
 }
 
 // chainFor is the chain a fleet server's sentinel sealed in a turn as the
