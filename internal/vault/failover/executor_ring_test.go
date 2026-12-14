@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -79,6 +80,39 @@ func threeTurns(t *testing.T, own bool) {
 		}
 	}
 
+	// Each server of the fleet views the ring as it is shown to it: by the
+	// policy at first, then by the primary's statement and its own
+	// sentinel (RingView).
+	views := map[uint32]*RingView{}
+	for s := uint32(1); s <= 3; s++ {
+		v, err := NewRingView(RingViewConfig{Policy: r.pol, Server: s, Ask: r.serverAsks(s), Every: time.Second, Clock: r.clock,
+			Log: slog.New(slog.DiscardHandler), Own: func() (uint64, bool) {
+				role, turn, _ := r.role(s)
+				return turn, role == sentinel.RolePrimary
+			}})
+		must(t, err)
+		if at := v.Primary(); at.Turn != 0 || at.Primary != 1 || at.By != "the policy" {
+			t.Fatalf("fleet server %d's view before anything is shown: %+v", s, at)
+		}
+		views[s] = v
+	}
+	// look has every server look once, a second after the last, and holds
+	// each to the turn and the primary shown.
+	look := func(turn uint64, primary uint32) {
+		t.Helper()
+		r.pass(time.Second)
+		for s, v := range views {
+			rep := v.Pass(ctx)
+			if at := v.Primary(); at.Turn != turn || at.Primary != primary {
+				t.Fatalf("turn %d: fleet server %d sees turn %d on fleet server %d (%s); not taken: %v", turn, s, at.Turn, at.Primary, at.By, rep.Refused)
+			}
+			// After a move the primary answers at its endpoint, and says so.
+			if s != primary && turn > 0 && (rep.Said[primary] != sentinel.RolePrimary || rep.Turns[primary] != turn) {
+				t.Fatalf("turn %d: fleet server %d heard fleet server %d say %q of turn %d", turn, s, primary, rep.Said[primary], rep.Turns[primary])
+			}
+		}
+	}
+
 	// Turn 0: the three custodians tend the chain of fleet server 1, and
 	// hold its generations 0 and 1.
 	words := &keeperWords{keepers: map[string]*Keeper{}}
@@ -93,6 +127,8 @@ func threeTurns(t *testing.T, own bool) {
 	r.sealed(1, 0, 0)
 	tendAll(ks)
 	r.wordsTaken(1, 0, ks)
+	r.primaryOf(1, 0)
+	look(0, 1)
 	writeModel(t, state, "weights v2", 1.5, -2)
 	last := r.sealed(1, 0, 1)
 	tendAll(ks)
@@ -353,6 +389,12 @@ func threeTurns(t *testing.T, own bool) {
 				t.Fatalf("turn %d: the sentinel of fleet server %d reported a compromise; custodian %d's board has that server as %+v", turn, primary, i, v.Lines[primary-1])
 			}
 		}
+		// The server the ring moved to says it is the primary of the turn
+		// after, and shows its words; the one it left is halted. Every
+		// server sees the turn after on it.
+		r.primaryOf(move.to, turn+1)
+		r.halted(primary)
+		look(turn+1, move.to)
 		primary, turn = move.to, turn+1
 	}
 

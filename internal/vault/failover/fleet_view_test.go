@@ -1,0 +1,166 @@
+// Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package failover
+
+import (
+	"context"
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+)
+
+func (r *ring) viewConfig(server uint32) RingViewConfig {
+	return RingViewConfig{Policy: r.pol, Server: server, Ask: r.serverAsks(server), Every: time.Second, Clock: r.clock, Log: slog.New(slog.DiscardHandler)}
+}
+
+// A fleet server views its ring under its policy, as itself: a policy that
+// names no fleet, a server the fleet has not, one that asks as another or
+// under another policy, and one with no clock, log or pace are refused.
+func TestRingView_IsMadeAsItsServer(t *testing.T) {
+	r := newRing(t)
+	q := newQuorum(t)
+	for name, tc := range map[string]struct {
+		edit func(*RingViewConfig)
+		want string
+	}{
+		"a policy with no fleet":     {func(c *RingViewConfig) { c.Policy = q.pol }, "names no fleet: a server of no fleet has no ring to view"},
+		"no clock":                   {func(c *RingViewConfig) { c.Clock = nil }, "needs a clock, a log and a time between passes"},
+		"no log":                     {func(c *RingViewConfig) { c.Log = nil }, "needs a clock, a log and a time between passes"},
+		"no pace":                    {func(c *RingViewConfig) { c.Every = 0 }, "needs a clock, a log and a time between passes"},
+		"asking as another":          {func(c *RingViewConfig) { c.Ask = r.serverAsks(3) }, "fleet server 2 views its ring asking as itself, not as fleet server 3"},
+		"asking under another":       {func(c *RingViewConfig) { c.Ask.Policy = q.pol }, "fleet server 2 asks under another policy than the one it views its ring under"},
+		"a server the fleet has not": {func(c *RingViewConfig) { c.Server, c.Ask.Asker = 9, sentinel.Asker{Server: 9} }, "names no fleet server of index 9"},
+	} {
+		c := r.viewConfig(2)
+		tc.edit(&c)
+		if _, err := NewRingView(c); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// The ring starts where the policy says: on fleet server 2 of a policy
+	// that names it so.
+	fleet := *r.pol.Fleet
+	fleet.Primary = 2
+	p := r.pol
+	p.Fleet = &fleet
+	c := r.viewConfig(3)
+	c.Policy, c.Ask.Policy = p, p
+	v, err := NewRingView(c)
+	must(t, err)
+	if at := v.Primary(); at.Turn != 0 || at.Primary != 2 || at.By != "the policy" {
+		t.Fatalf("the view of a ring that starts on fleet server 2: %+v", at)
+	}
+}
+
+// A view moves on a primary's statement only: a server standing by whose
+// records keep a later turn shows nothing — it carries no words. What each
+// server said is in the pass's report. And a pass that moves the view in
+// one turn, to the server of a lower index, says that it moved it.
+func TestRingView_TakesOnlyAPrimary(t *testing.T) {
+	r := newRing(t)
+	ctx := context.Background()
+	r.atWork()
+	r.receives(2, 0, 1)
+	r.lastTurns.Store(uint32(2), uint64(4))
+	v, err := NewRingView(r.viewConfig(3))
+	must(t, err)
+	rep := v.Pass(ctx)
+	if rep.Said[2] != sentinel.RoleStandingBy || rep.Turns[2] != 4 || rep.Moved || v.Primary().Turn != 0 || v.Primary().Primary != 1 {
+		t.Fatalf("a server standing by, its records at turn 4: said %v, turns %v; the view %+v", rep.Said, rep.Turns, v.Primary())
+	}
+	if _, asked := rep.Refused[1]; !asked {
+		t.Fatalf("fleet server 1, which answers at no endpoint here, is not among those not taken: %v", rep.Refused)
+	}
+
+	// A ring that starts on fleet server 2, viewed by fleet server 1 whose
+	// own sentinel is the primary of turn 0.
+	fleet := *r.pol.Fleet
+	fleet.Primary = 2
+	p := r.pol
+	p.Fleet = &fleet
+	c := r.viewConfig(1)
+	c.Policy, c.Ask.Policy = p, p
+	c.Own = func() (uint64, bool) { return 0, true }
+	v, err = NewRingView(c)
+	must(t, err)
+	if rep := v.Pass(ctx); !rep.Moved || v.Primary().Turn != 0 || v.Primary().Primary != 1 {
+		t.Fatalf("a pass that moves the view in turn 0 to fleet server 1: %+v, %+v", rep, v.Primary())
+	}
+}
+
+// Run looks every Every until its context ends.
+func TestRingView_RunsUntilItsContextEnds(t *testing.T) {
+	r := newRing(t)
+	c := r.viewConfig(1)
+	c.Every = 10 * time.Millisecond
+	looked := 0
+	c.Own = func() (uint64, bool) {
+		looked++
+		return uint64(looked), true
+	}
+	v, err := NewRingView(c)
+	must(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	ended := make(chan struct{})
+	go func() { v.Run(ctx); close(ended) }()
+	for deadline := time.Now().Add(5 * time.Second); v.Primary().Turn < 3; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("after five seconds the view is %+v", v.Primary())
+		}
+	}
+	cancel()
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not end with its context")
+	}
+}
+
+// A view goes to a later turn, and in one turn to the server of the lower
+// index (ADR 0044, decision 5); it never goes back. Its own sentinel shows
+// it too, when no other server answers.
+func TestRingView_GoesOnlyForward(t *testing.T) {
+	r := newRing(t)
+	v, err := NewRingView(r.viewConfig(3))
+	must(t, err)
+	for _, step := range []struct {
+		turn            uint64
+		server          uint32
+		wantT           uint64
+		wantS           uint32
+		why             string
+		wantBy, wasSeen string
+	}{
+		{2, 2, 2, 2, "a later turn", "seen 1", "seen 1"},
+		{1, 1, 2, 2, "an earlier turn", "seen 2", "seen 1"},
+		{2, 3, 2, 2, "the same turn, a higher index", "seen 3", "seen 1"},
+		{2, 1, 2, 1, "the same turn, a lower index", "seen 4", "seen 4"},
+		{2, 1, 2, 1, "the same turn and server again", "seen 5", "seen 4"},
+	} {
+		v.see(step.turn, step.server, step.wantBy)
+		if at := v.Primary(); at.Turn != step.wantT || at.Primary != step.wantS || at.By != step.wasSeen {
+			t.Fatalf("%s: the view is %+v", step.why, at)
+		}
+	}
+	// Its own sentinel, the primary of turn 5, with no other server there
+	// to ask.
+	own := r.viewConfig(3)
+	own.Own = func() (uint64, bool) { return 5, true }
+	v, err = NewRingView(own)
+	must(t, err)
+	rep := v.Pass(context.Background())
+	if at := v.Primary(); at.Turn != 5 || at.Primary != 3 || at.By != "this server's sentinel" || !rep.Moved || len(rep.Refused) != 2 {
+		t.Fatalf("a view on its own sentinel: %+v, %+v", at, rep)
+	}
+	// Not the primary: it shows nothing.
+	own.Own = func() (uint64, bool) { return 5, false }
+	v, err = NewRingView(own)
+	must(t, err)
+	if rep := v.Pass(context.Background()); rep.Moved || v.Primary().Turn != 0 {
+		t.Fatalf("a view on a sentinel that is not the primary: %+v", v.Primary())
+	}
+}

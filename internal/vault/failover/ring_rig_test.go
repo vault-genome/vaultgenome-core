@@ -73,9 +73,40 @@ type ring struct {
 	// carriers are the copiers of the drill's holders, by holder (carry).
 	carriers map[string]*copies.Copier
 	// roles are what a fleet server answering at its endpoint says it is,
-	// by its index (crosscloud.StatementConfig.Role); one with none says
-	// it stands by.
-	roles map[uint32]func() (sentinel.ServerRole, uint64, [][]byte)
+	// by its index (crosscloud.StatementConfig.Role), as the drill sets it
+	// from one question to the next; one with none says it stands by.
+	roles sync.Map
+	// lastTurns are, by a fleet server's index, the turn its records keep
+	// a key was last assembled on it in (crosscloud.Custody.LastTurn); one
+	// with none keeps none.
+	lastTurns sync.Map
+}
+
+// role is what fleet server i says it is now, by the drill's roles.
+func (r *ring) role(i uint32) (sentinel.ServerRole, uint64, [][]byte) {
+	if f, ok := r.roles.Load(i); ok {
+		return f.(func() (sentinel.ServerRole, uint64, [][]byte))()
+	}
+	return sentinel.RoleStandingBy, 0, nil
+}
+
+// primaryOf has fleet server i say it is the primary of turn, with the
+// custodians' words its sentinel holds in that turn's outbox.
+func (r *ring) primaryOf(i uint32, turn uint64) {
+	r.roles.Store(i, func() (sentinel.ServerRole, uint64, [][]byte) {
+		var words [][]byte
+		for c := 1; c <= len(r.pol.Custody.Custodians); c++ {
+			if raw, err := os.ReadFile(filepath.Join(r.outboxOf(i, turn), sentinel.WordFile(uint32(c)))); err == nil {
+				words = append(words, raw)
+			}
+		}
+		return sentinel.RolePrimary, turn, words
+	})
+}
+
+// halted has fleet server i say its sentinel stopped.
+func (r *ring) halted(i uint32) {
+	r.roles.Store(i, func() (sentinel.ServerRole, uint64, [][]byte) { return sentinel.RoleHalted, 0, nil })
 }
 
 // ringSite is a fleet server at its endpoint: what answers there while a
@@ -267,6 +298,12 @@ func (r *ring) receivesAs(server, on uint32, turn uint64, primary uint32) string
 	}
 	custody := &crosscloud.Custody{Threshold: r.pol.Custody.Threshold, Custodians: indices,
 		PolicySerial: r.pol.Serial, PolicySHA256: hex.EncodeToString(r.pol.Digest()), Ring: true,
+		LastTurn: func() (uint64, bool) {
+			if turn, ok := r.lastTurns.Load(server); ok {
+				return turn.(uint64), true
+			}
+			return 0, false
+		},
 		Assembling: func(setAside func(ids.KeyID) bool) (ids.KeyID, error) { return rest.Assembling(from, setAside) },
 		Words:      func() ([]kms.OutboxWord, error) { return rest.Words(from) },
 		// What the server says of itself (ADR 0044, decision 3): under the
@@ -282,7 +319,7 @@ func (r *ring) receivesAs(server, on uint32, turn uint64, primary uint32) string
 				return r.servers[index-1].key.Public(), true
 			},
 			Whole: func() (sentinel.HeldWhole, bool, error) { return rest.HeldWhole(from) },
-			Role:  r.roles[server],
+			Role:  func() (sentinel.ServerRole, uint64, [][]byte) { return r.role(server) },
 			Machine: func() (hostmachine.Resources, error) {
 				if said, ok := r.machines.Load(server); ok {
 					return said.(hostmachine.Resources), nil

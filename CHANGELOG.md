@@ -495,6 +495,19 @@ given release can still open.
   transport too; a primary that holds fewer words says nothing. This is
   what a fleet server learns the ring's primary from (ADR 0045,
   decision 6).
+- **A fleet server views its ring** (ADR 0044, decisions 3 and 7; ADR 0045,
+  decision 6; `internal/vault/failover`, `RingView`). The custodians' logs
+  say which turn the ring is in and which server is its primary; a fleet
+  server learns it from its policy — the server the ring starts on is the
+  primary of turn 0 —, from its own sentinel, and from what the other
+  servers of the fleet say of themselves, asked as itself under its
+  sentinel's key: a statement that says its server is the primary of a
+  turn, taken on the custodians' words it carries. A view goes to a later
+  turn, and in one turn to the server of the lower index, and never back;
+  a server standing by shows nothing, whatever turn its records keep. A
+  pass reports what each server said, and what was not taken. The
+  three-turn drill holds every server's view to each move. acp-bootstrap
+  does not run it yet.
 
 ### Changed
 

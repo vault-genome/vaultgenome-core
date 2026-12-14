@@ -189,9 +189,7 @@ func TestStatementAsk_APrimaryShowsTheWordsItWentOnWith(t *testing.T) {
 		t.Fatalf("the primary's sentinel holds %d words", n)
 	}
 	of := uint64(0)
-	r.roles = map[uint32]func() (sentinel.ServerRole, uint64, [][]byte){
-		1: func() (sentinel.ServerRole, uint64, [][]byte) { return sentinel.RolePrimary, of, heldWords() },
-	}
+	r.roles.Store(uint32(1), func() (sentinel.ServerRole, uint64, [][]byte) { return sentinel.RolePrimary, of, heldWords() })
 	r.receivesAs(1, 1, 0, 1)
 	for _, ask := range []StatementAsk{r.asksAs(2), r.serverAsks(3)} {
 		got, err := ask.Of(ctx, 1)
