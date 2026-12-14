@@ -423,6 +423,17 @@ given release can still open.
   from there (`BundlePart.ReadFrom`). A question to a fleet server, for
   its statement or for a file, is held to who asks in one place. No
   server answers the question yet.
+- **A fleet server gives the files of the copies it holds** (ADR 0044,
+  decision 7; `internal/bootstrap/crosscloud`, `copies.go`;
+  `internal/genome/sentinel`). With `Custody.Copies` a server of a fleet
+  answers the question for a file (`Receiver.OpenCopy`,
+  `POST /v1/fleet/copy`): to one its policy names, as its statement is
+  given, within `CopyQuestionLife` (two minutes) of the time the
+  question names; one file at a time to one asker, and no more than
+  `BundlesAtOnce` bundles at once (two by default). The chains it holds
+  are its host's to say (`CopiesConfig.Chain`). A file it does not hold
+  is answered 404 (`ErrNoSuchCopy`). The file gives itself from the byte
+  asked for (`sentinel.GivenFile`). No program gives copies yet.
 
 ### Changed
 

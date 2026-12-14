@@ -66,50 +66,86 @@ func TestCopyFile_WhatOneHolderGivesAnother(t *testing.T) {
 	}
 
 	r, rec, bundle := sealedOutbox(t)
+	given := func(f *GivenFile) []byte {
+		t.Helper()
+		var b bytes.Buffer
+		n, err := f.WriteTo(&b)
+		must(t, err)
+		if n != int64(b.Len()) || f.Left() != 0 {
+			t.Fatalf("%d bytes given, %d written, %d left", n, b.Len(), f.Left())
+		}
+		return b.Bytes()
+	}
 	// A file is opened as it stands, with its length.
 	for _, name := range []string{rec.Bundle, RecordName(0), SharesName(0), HeartbeatFile} {
-		f, size, err := OpenCopyFile(r.outbox, name)
+		f, err := OpenCopyFile(r.outbox, name)
 		must(t, err)
-		got, err := io.ReadAll(f)
-		must(t, err)
+		size, left := f.Size(), f.Left()
+		got := given(f)
 		must(t, f.Close())
 		want, err := os.ReadFile(filepath.Join(r.outbox, name))
 		must(t, err)
-		if !bytes.Equal(got, want) || size != int64(len(want)) || size == 0 {
-			t.Errorf("%s opened to be given: %d bytes read, %d said, %d in the outbox", name, len(got), size, len(want))
+		if !bytes.Equal(got, want) || size != int64(len(want)) || left != size || size == 0 {
+			t.Errorf("%s opened to be given: %d bytes given, %d said (%d left), %d in the outbox", name, len(got), size, left, len(want))
 		}
 	}
-	// It is read from where its reader says.
-	f, _, err := OpenCopyFile(r.outbox, rec.Bundle)
+	// It is given from where its taker says: a byte of its own, or its
+	// end; and from no byte outside it.
+	f, err := OpenCopyFile(r.outbox, rec.Bundle)
 	must(t, err)
-	_, err = f.Seek(10, io.SeekStart)
-	must(t, err)
-	rest, err := io.ReadAll(f)
-	must(t, err)
-	must(t, f.Close())
-	if !bytes.Equal(rest, bundle[10:]) {
-		t.Errorf("the bundle read from its tenth byte: %d bytes, want %d", len(rest), len(bundle)-10)
+	must(t, f.From(10))
+	if f.Left() != int64(len(bundle))-10 {
+		t.Fatalf("from its tenth byte %d bytes are left, want %d", f.Left(), len(bundle)-10)
 	}
+	if rest := given(f); !bytes.Equal(rest, bundle[10:]) {
+		t.Errorf("the bundle given from its tenth byte: %d bytes, want %d", len(rest), len(bundle)-10)
+	}
+	must(t, f.From(int64(len(bundle))))
+	if rest := given(f); len(rest) != 0 {
+		t.Errorf("the bundle given from its end: %d bytes", len(rest))
+	}
+	must(t, f.From(0))
+	if rest := given(f); !bytes.Equal(rest, bundle) {
+		t.Errorf("the bundle given again from its first byte: %d bytes", len(rest))
+	}
+	for _, at := range []int64{-1, int64(len(bundle)) + 1} {
+		if err := f.From(at); err == nil || !strings.Contains(err.Error(), "it is not given from byte") {
+			t.Errorf("given from byte %d: %v", at, err)
+		}
+	}
+	must(t, f.Close())
+	// A file that grows shorter while it is given gives what it has, and
+	// says that it gave fewer bytes than it was.
+	shrinking := t.TempDir()
+	must(t, os.WriteFile(filepath.Join(shrinking, rec.Bundle), bundle, 0o600))
+	f, err = OpenCopyFile(shrinking, rec.Bundle)
+	must(t, err)
+	must(t, os.Truncate(filepath.Join(shrinking, rec.Bundle), 100))
+	var short bytes.Buffer
+	if n, err := f.WriteTo(&short); err == nil || n != 100 || short.Len() != 100 {
+		t.Errorf("a file cut short while it was given: %d bytes, %v", n, err)
+	}
+	must(t, f.Close())
 	// What the outbox does not hold, and what is no such file.
-	if _, _, err := OpenCopyFile(r.outbox, CompromiseFile); !errors.Is(err, ErrAbsent) {
+	if _, err := OpenCopyFile(r.outbox, CompromiseFile); !errors.Is(err, ErrAbsent) {
 		t.Errorf("a file the outbox does not hold: %v", err)
 	}
-	if _, _, err := OpenCopyFile(r.outbox, BundleName(7)); !errors.Is(err, ErrAbsent) {
+	if _, err := OpenCopyFile(r.outbox, BundleName(7)); !errors.Is(err, ErrAbsent) {
 		t.Errorf("a bundle the outbox does not hold: %v", err)
 	}
 	must(t, os.WriteFile(filepath.Join(r.outbox, "arming.json"), []byte("{}"), 0o600))
 	for _, name := range []string{"arming.json", "../" + filepath.Base(r.outbox) + "/" + rec.Bundle, partName(rec), EscrowName(0)} {
-		if _, _, err := OpenCopyFile(r.outbox, name); err == nil || !strings.Contains(err.Error(), "is not a file of an outbox that one holder gives another") {
+		if _, err := OpenCopyFile(r.outbox, name); err == nil || !strings.Contains(err.Error(), "is not a file of an outbox that one holder gives another") {
 			t.Errorf("%q opened to be given: %v", name, err)
 		}
 	}
 	// A name of such a file under which something else stands.
 	must(t, os.Mkdir(filepath.Join(r.outbox, BundleName(8)), 0o700))
-	if _, _, err := OpenCopyFile(r.outbox, BundleName(8)); err == nil || !strings.Contains(err.Error(), "is not a regular file") {
+	if _, err := OpenCopyFile(r.outbox, BundleName(8)); err == nil || !strings.Contains(err.Error(), "is not a regular file") {
 		t.Errorf("a directory under a bundle's name: %v", err)
 	}
 	must(t, os.Symlink(filepath.Join(r.outbox, rec.Bundle), filepath.Join(r.outbox, BundleName(9))))
-	if _, _, err := OpenCopyFile(r.outbox, BundleName(9)); err == nil || !strings.Contains(err.Error(), "is not a regular file") {
+	if _, err := OpenCopyFile(r.outbox, BundleName(9)); err == nil || !strings.Contains(err.Error(), "is not a regular file") {
 		t.Errorf("a link under a bundle's name: %v", err)
 	}
 }

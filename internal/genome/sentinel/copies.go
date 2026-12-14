@@ -32,23 +32,33 @@ var bundleFileRE = regexp.MustCompile(`^gen-[0-9]{6,}\.genome$`)
 // shares file does: by the digest its record names.
 func IsCopyFile(name string) bool { return IsPublicFile(name) || bundleFileRE.MatchString(name) }
 
-// OpenCopyFile opens one such file of dir to be given, as it stands and
-// unverified, and says how many bytes it is: ErrAbsent when dir holds none
-// of that name. It is held, on the file opened itself, to a regular file
-// (readBounded says why). A file its writer renames into place while it is
-// read is read whole, the old one.
-func OpenCopyFile(dir, name string) (io.ReadSeekCloser, int64, error) {
+// GivenFile is a file of a copy of an outbox opened to be given to another
+// holder: as it stands, and unverified. It gives itself from the byte its
+// taker asks for (From, WriteTo): nothing outside this package streams an
+// outbox's file.
+type GivenFile struct {
+	f    *os.File
+	name string
+	size int64
+	from int64
+}
+
+// OpenCopyFile opens one such file of dir to be given: ErrAbsent when dir
+// holds none of that name. It is held, on the file opened itself, to a
+// regular file (readBounded says why). A file its writer renames into
+// place while it is given is given whole, the old one.
+func OpenCopyFile(dir, name string) (*GivenFile, error) {
 	if !IsCopyFile(name) {
-		return nil, 0, fmt.Errorf("sentinel: %q is not a file of an outbox that one holder gives another", name)
+		return nil, fmt.Errorf("sentinel: %q is not a file of an outbox that one holder gives another", name)
 	}
 	f, err := openToRead(filepath.Join(dir, name))
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return nil, 0, ErrAbsent
+		return nil, ErrAbsent
 	case err != nil && isLink(err):
-		return nil, 0, fmt.Errorf("sentinel: %s is not a regular file", name)
+		return nil, fmt.Errorf("sentinel: %s is not a regular file", name)
 	case err != nil:
-		return nil, 0, err
+		return nil, err
 	}
 	info, err := f.Stat()
 	if err == nil && !info.Mode().IsRegular() {
@@ -56,10 +66,40 @@ func OpenCopyFile(dir, name string) (io.ReadSeekCloser, int64, error) {
 	}
 	if err != nil {
 		_ = f.Close()
-		return nil, 0, err
+		return nil, err
 	}
-	return f, info.Size(), nil
+	return &GivenFile{f: f, name: name, size: info.Size()}, nil
 }
+
+// Size is how many bytes the file is, and Left how many of them are still
+// to be given: all of them, until From or WriteTo says otherwise.
+func (g *GivenFile) Size() int64 { return g.size }
+
+// Left is how many bytes of the file are still to be given.
+func (g *GivenFile) Left() int64 { return g.size - g.from }
+
+// From has the file given from that byte on: one of its own, or its end.
+func (g *GivenFile) From(at int64) error {
+	if at < 0 || at > g.size {
+		return fmt.Errorf("sentinel: %s is %d bytes; it is not given from byte %d", g.name, g.size, at)
+	}
+	if _, err := g.f.Seek(at, io.SeekStart); err != nil {
+		return err
+	}
+	g.from = at
+	return nil
+}
+
+// WriteTo gives what is left of the file to w: as many bytes as Left
+// says, and an error when the file gives fewer.
+func (g *GivenFile) WriteTo(w io.Writer) (int64, error) {
+	n, err := io.CopyN(w, g.f, g.Left())
+	g.from += n
+	return n, err
+}
+
+// Close ends the giving.
+func (g *GivenFile) Close() error { return g.f.Close() }
 
 // BundleStands reports whether dir holds a file under the name of the
 // bundle rec names, of the size rec names. That is as much as a holder

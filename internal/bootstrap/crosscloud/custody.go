@@ -158,6 +158,10 @@ type Custody struct {
 	// one the policy names asks (ADR 0044, decision 3; StatementConfig).
 	// Nil: it answers no such question.
 	Statement *StatementConfig
+	// Copies, with Statement, is what this server gives the copies of
+	// outboxes it holds by, to those the policy names (ADR 0044, decision
+	// 7; CopiesConfig). Nil: it gives none.
+	Copies *CopiesConfig
 	// HoldingEvery is the least time between two answers to one
 	// custodian; zero selects DefaultHoldingEvery.
 	HoldingEvery time.Duration
@@ -243,6 +247,10 @@ func (c *Custody) checked() (*Custody, error) {
 		return bad("LastTurn is a fleet server's: a destination of a policy that names no fleet takes shares of no turn")
 	}
 	statement, why := c.Statement.checked(c.Ring)
+	if why != "" {
+		return bad(why)
+	}
+	copies, why := c.Copies.checked(statement)
 	switch {
 	case why != "":
 		return bad(why)
@@ -251,7 +259,7 @@ func (c *Custody) checked() (*Custody, error) {
 	}
 	out := &Custody{Threshold: c.Threshold, Custodians: make(map[ids.KeyID]uint32, len(c.Custodians)), MaxKeys: c.MaxKeys, Assembling: c.Assembling, Words: c.Words,
 		Whole: c.Whole, PolicySerial: c.PolicySerial, PolicySHA256: c.PolicySHA256, Sentinel: c.Sentinel, HoldingEvery: c.HoldingEvery, ShareLife: c.ShareLife,
-		Ring: c.Ring, LastTurn: c.LastTurn, Statement: statement, Lineage: c.Lineage, SetOf: c.SetOf, KeepLineage: c.KeepLineage}
+		Ring: c.Ring, LastTurn: c.LastTurn, Statement: statement, Copies: copies, Lineage: c.Lineage, SetOf: c.SetOf, KeepLineage: c.KeepLineage}
 	if out.MaxKeys == 0 {
 		out.MaxKeys = DefaultMaxKeysPerCustodian
 	}

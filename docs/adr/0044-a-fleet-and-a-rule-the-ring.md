@@ -417,7 +417,11 @@ the chain by the sentinel that sealed it and the turn it sealed it in,
 the file by its name in the outbox, and — for a bundle whose taking
 stopped — the byte to go on from. A custodian's question is under its
 signing key, and a fleet server's under its sentinel's key. A custodian
-is given no bundle.
+is given no bundle. A question is answered within two minutes of the
+time it names, by the server's clock; one asker is given one file at a
+time, and no more than two bundles are given at once unless the server's
+host says otherwise. A file the server does not hold is answered so,
+and the asker takes it elsewhere.
 
 A bundle comes into a copy beside the outbox's files, under a name no
 reader of them looks at, and stands under its own name only when all of

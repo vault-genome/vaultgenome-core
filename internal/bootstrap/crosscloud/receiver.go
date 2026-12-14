@@ -247,6 +247,10 @@ type Receiver struct {
 	// mark stands no share under that decision is taken (giveUpLocked).
 	giveUpAsked map[sentinel.Asker]time.Time
 	gaveUp      map[gaveUpKey]gaveUpMark
+	// copyGiving is who is being given a file of a copy this server holds,
+	// and bundlesGiving how many bundles are being given (OpenCopy).
+	copyGiving    map[sentinel.Asker]bool
+	bundlesGiving int
 	// inForce is the set of custodians this destination hears, by the
 	// signing key ID of the machine in each place: the policy's, until a
 	// lineage its copy of the outbox keeps shows another (Custody.Lineage,
@@ -343,6 +347,7 @@ func NewReceiver(cfg Config) (*Receiver, error) {
 		statementAsked:   make(map[sentinel.Asker]time.Time),
 		giveUpAsked:      make(map[sentinel.Asker]time.Time),
 		gaveUp:           make(map[gaveUpKey]gaveUpMark),
+		copyGiving:       make(map[sentinel.Asker]bool),
 		refusals:         make(map[ids.KeyID]map[uint32]*countedRefusal),
 	}
 	if r.clock == nil {
