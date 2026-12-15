@@ -464,26 +464,73 @@ func (r *Restorer) LateCame(kid ids.KeyID) {
 // operator's next policy the ring begins again at turn 0 (ADR 0044,
 // decision 2), and a turn of another serial's ring says nothing of it.
 func LastRingTurn(serial uint64, dirs ...string) (uint64, bool, error) {
-	var names []string
-	for _, dir := range dirs {
-		in, err := filepath.Glob(filepath.Join(dir, "*"+receiptSuffix))
-		if err != nil {
-			return 0, false, fmt.Errorf("restorer: %w", err)
-		}
-		names = append(names, in...)
-	}
 	var last uint64
 	known := false
-	for _, name := range names {
-		_, rc, err := receipt.Load(name)
-		if err != nil {
-			return 0, false, fmt.Errorf("restorer: %w", err)
+	err := ringReceipts(serial, dirs, func(_ string, rc receipt.Receipt) {
+		if turn := rc.Custody.Ring.Turn; !known || turn > last {
+			last, known = turn, true
 		}
-		if c := rc.Custody; c != nil && c.Ring != nil && c.Ring.PolicySerial == serial && (!known || c.Ring.Turn > last) {
-			last, known = c.Ring.Turn, true
+	})
+	return last, known, err
+}
+
+// RingRestore is a restore of a turn's move on a fleet server, as its
+// signed receipt says it: the turn of the ring the key was assembled in,
+// the key, the tree the genome was restored to, and the genome — its
+// generation, the digests of its bundle and of its payload.
+type RingRestore struct {
+	Turn          uint64
+	KeyID         string
+	Tree          string
+	Generation    uint64
+	BundleSHA256  string
+	PayloadSHA256 string
+	RestoredAt    time.Time
+}
+
+// LatestRingRestore is, of the restores in any of dirs whose gate ran and
+// passed, the one of the latest turn of the ring of a policy of the serial
+// given, as their signed receipts say it, and false when there is none:
+// what the ring's hand goes on from (ADR 0045, decision 1). A restore
+// whose gate failed, or that no gate looked at, is not gone on from, as
+// genome.after_restore — whose place the hand takes — runs on none. Of two
+// in one turn, the one restored later.
+func LatestRingRestore(serial uint64, dirs ...string) (RingRestore, bool, error) {
+	var latest RingRestore
+	known := false
+	err := ringReceipts(serial, dirs, func(dir string, rc receipt.Receipt) {
+		if rc.Gate == nil || rc.Gate.Level == receipt.GateFail {
+			return
+		}
+		r := RingRestore{Turn: rc.Custody.Ring.Turn, KeyID: rc.KeyID, Tree: filepath.Join(dir, rc.KeyID), Generation: rc.Generation,
+			BundleSHA256: rc.BundleSHA256, PayloadSHA256: rc.PayloadSHA256, RestoredAt: rc.RestoredAt}
+		if !known || r.Turn > latest.Turn || (r.Turn == latest.Turn && r.RestoredAt.After(latest.RestoredAt)) {
+			latest, known = r, true
+		}
+	})
+	return latest, known, err
+}
+
+// ringReceipts calls take with every receipt in dirs of a key assembled
+// in a turn of the ring of a policy of the serial given, and the directory
+// it is in; a receipt that does not read is an error.
+func ringReceipts(serial uint64, dirs []string, take func(dir string, rc receipt.Receipt)) error {
+	for _, dir := range dirs {
+		names, err := filepath.Glob(filepath.Join(dir, "*"+receiptSuffix))
+		if err != nil {
+			return fmt.Errorf("restorer: %w", err)
+		}
+		for _, name := range names {
+			_, rc, err := receipt.Load(name)
+			if err != nil {
+				return fmt.Errorf("restorer: %w", err)
+			}
+			if c := rc.Custody; c != nil && c.Ring != nil && c.Ring.PolicySerial == serial {
+				take(dir, rc)
+			}
 		}
 	}
-	return last, known, nil
+	return nil
 }
 
 // loadReceipts reinstates completed restores from their receipts.

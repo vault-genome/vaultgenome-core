@@ -572,6 +572,13 @@ given release can still open.
   streamed into the extraction a restore makes, confined by `safetar`;
   the snapshot it returns names what was written, and its payload digest
   is the one a bundle sealed of the tree carries.
+- **The latest restore of the ring whose gate passed** (ADR 0045,
+  decision 1; `internal/bootstrap/restorer`, `LatestRingRestore`). Of the
+  restores whose gate ran and passed, the one of the latest turn of the
+  ring of the policy's serial, as its signed receipt says it — the tree,
+  the generation, the digests of the bundle and of the payload: what the
+  ring's hand goes on from. A restore whose gate failed, or that no gate
+  looked at, is not.
 
 ### Changed
 
