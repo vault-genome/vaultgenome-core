@@ -91,9 +91,10 @@ func (r *handRun) running() bool {
 
 // tend runs the hand of the turn this server is in, when it is not
 // running: the turn after its latest restore whose gate passed, or turn 0
-// on the server the ring starts on. A turn's hand runs once in a run of
-// the server: one whose sentinel ended is not run again until the server
-// is started again. The hand of an earlier turn is stopped when a later
+// on the server the ring starts on. A turn's hand is tried once in a run
+// of the server: one whose sentinel ended, or could not be made, is not
+// tried again — nor its genome copied again — until the server is
+// started again. The hand of an earlier turn is stopped when a later
 // turn's move came here; and a turn the view shows another server went on
 // in, or a later one, is not run (ADR 0045, decision 6: as far as the view
 // knows at the start; what moves while the hand runs is the lease's, step
@@ -105,9 +106,9 @@ func (s *Server) tend() error {
 		return err
 	}
 	s.mu.Lock()
-	run := s.run
+	run, tried := s.run, s.tried
 	s.mu.Unlock()
-	if run != nil && run.turn >= turn {
+	if tried > turn {
 		return nil
 	}
 	if shown, primary := s.cfg.View(); shown > turn || (shown == turn && primary != s.cfg.Index) {
@@ -123,6 +124,9 @@ func (s *Server) tend() error {
 		run.stop()
 		<-run.done
 	}
+	s.mu.Lock()
+	s.tried = turn + 1
+	s.mu.Unlock()
 	outbox := s.cfg.ChainDir(s.cfg.Index, turn)
 	var parent *bundle.Identity
 	if from != nil {
@@ -131,7 +135,11 @@ func (s *Server) tend() error {
 			return err
 		}
 		if !sealed {
-			if _, err := os.Stat(outbox); errors.Is(err, fs.ErrNotExist) {
+			// The sentinel of the turn was made here once it armed there;
+			// until then the genome restored is put in the model's place —
+			// an outbox directory with nothing of the sentinel's in it is
+			// not a turn it ran.
+			if _, err := os.Stat(filepath.Join(outbox, sentinel.ArmingFile)); errors.Is(err, fs.ErrNotExist) {
 				if err := s.putModel(*from); err != nil {
 					return err
 				}
@@ -264,8 +272,12 @@ func (s *Server) restoredBundle(r restorer.RingRestore) (bundle.Identity, error)
 
 // Role is what this server says it is (ADR 0044, decision 3): with a
 // hand, the primary of the turn its sentinel went on in while the hand of
-// that turn runs, with the words its sentinel holds there, and standing by
-// otherwise; without one, what its caller says (Config.Role).
+// that turn runs, with the words its sentinel holds there; halted once a
+// hand this run tried is not running — its sentinel ended, reported a
+// compromise, was not heard, or could not be made, and no model runs
+// (sentinel.RoleHalted) —; and standing by otherwise: in no turn yet, or
+// its hand waiting for the words. Without a hand, what its caller says
+// (Config.Role).
 func (s *Server) Role() (sentinel.ServerRole, uint64, [][]byte) {
 	if s.cfg.Hand == nil {
 		if s.cfg.Role == nil {
@@ -274,12 +286,15 @@ func (s *Server) Role() (sentinel.ServerRole, uint64, [][]byte) {
 		return s.cfg.Role()
 	}
 	s.mu.Lock()
-	run := s.run
+	run, tried := s.run, s.tried
 	s.mu.Unlock()
-	if run != nil && run.running() {
+	switch {
+	case run != nil && run.running():
 		if turn, words, ok := run.sentinel.Went(); ok {
 			return sentinel.RolePrimary, turn, words
 		}
+	case tried != 0:
+		return sentinel.RoleHalted, 0, nil
 	}
 	return sentinel.RoleStandingBy, 0, nil
 }

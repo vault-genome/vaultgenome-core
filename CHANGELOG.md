@@ -588,12 +588,16 @@ given release can still open.
   it, going on from the bundle the restore came from, and the operator's
   commands once the sentinel holds the words of as many custodians as
   give a key back; on the server the ring starts on, turn 0 over the
-  model as provisioned; started again, the turn it was in. A turn's hand
-  runs once in a run of the server; a later turn's move stops the hand
-  before it; a turn the view shows the ring went on past is not run.
-  What the server says it is comes from its hand: the primary of the
-  turn its sentinel went on in, with the words it holds, while the hand
-  runs.
+  model as provisioned; started again, the turn it was in — the genome
+  not put again where its sentinel armed in that turn's outbox. A
+  turn's hand is tried once in a run of the server: one whose sentinel
+  ended, or could not be made, is not tried again, nor its genome copied
+  again; a later turn's move stops the hand before it; a turn the view
+  shows the ring went on past is not run. What the server says it is
+  comes from its hand: the primary of the turn its sentinel went on in,
+  with the words it holds, while the hand runs; halted once a hand it
+  tried is not running — its sentinel stopped, or could not be made —;
+  standing by before.
 - **The custodians' client in one place, and an arming that says whether
   tripwires are its own** (`internal/genome/sentinel`).
   `CustodianClient` is the client a sentinel asks its custodians with —

@@ -137,10 +137,12 @@ type Server struct {
 	last  uint64
 	known bool
 	// run is the hand of the turn that runs, or ran last, in this run of
-	// the server; held, one more than the turn whose hand was last held
-	// back, that being said once (tend).
-	run  *handRun
-	held uint64
+	// the server; tried, one more than the latest turn whose hand this run
+	// tried — ran, or could not make —; held, one more than the turn whose
+	// hand was last held back, that being said once (tend).
+	run   *handRun
+	tried uint64
+	held  uint64
 }
 
 // taking is the receiving of one turn's move: from the chain of that

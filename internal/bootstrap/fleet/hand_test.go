@@ -208,8 +208,8 @@ func TestHand_IsMadeOfWhatItNeeds(t *testing.T) {
 // says it is the primary of turn 0 once its sentinel went on there, with
 // the words it holds — the view takes it for the primary when they are
 // enough —, and stands by before. A turn's hand runs once; Close stops the
-// model and the sentinel. A server the ring does not start on, with no
-// restore, runs nothing.
+// model and the sentinel, and the server says it is halted. A server the
+// ring does not start on, with no restore, runs nothing, and stands by.
 func TestHand_RunsTurnZeroOnTheServerTheRingStartsOn(t *testing.T) {
 	c, made, pid := withHand(t, &shown{primary: 2}, 2)
 	s, err := New(c)
@@ -258,7 +258,7 @@ func TestHand_RunsTurnZeroOnTheServerTheRingStartsOn(t *testing.T) {
 	if err := syscall.Kill(training, 0); !errors.Is(err, syscall.ESRCH) {
 		t.Fatalf("training runs after Close: %v", err)
 	}
-	if role, _, _ := s.Role(); role != sentinel.RoleStandingBy {
+	if role, _, _ := s.Role(); role != sentinel.RoleHalted {
 		t.Fatalf("after Close the server says %q", role)
 	}
 
@@ -270,10 +270,13 @@ func TestHand_RunsTurnZeroOnTheServerTheRingStartsOn(t *testing.T) {
 	if n := len(made2.all()); n != 0 {
 		t.Fatalf("a server the ring does not start on, with no restore, made %d sentinels", n)
 	}
+	if role, _, _ := o.Role(); role != sentinel.RoleStandingBy {
+		t.Fatalf("a server in no turn says %q", role)
+	}
 }
 
 // A turn's hand whose sentinel ended is not run again in this run of the
-// server; the server stands by.
+// server; the server says it is halted.
 func TestHand_RunsATurnOnce(t *testing.T) {
 	c, made, _ := withHand(t, &shown{primary: 2}, 2)
 	s, err := New(c)
@@ -284,7 +287,7 @@ func TestHand_RunsATurnOnce(t *testing.T) {
 	sn.goOn("w1", "w2")
 	close(sn.end)
 	<-sn.ended
-	eventually(t, "the hand ends with its sentinel", func() bool { role, _, _ := s.Role(); return role == sentinel.RoleStandingBy })
+	eventually(t, "the hand ends with its sentinel", func() bool { role, _, _ := s.Role(); return role == sentinel.RoleHalted })
 	must(t, s.tend())
 	if n := len(made.all()); n != 1 {
 		t.Fatalf("a turn whose sentinel ended ran again: %d sentinels", n)
@@ -372,12 +375,13 @@ func restoredHere(t *testing.T, c Config, turn uint64, kid, state, bundlePath st
 
 // After a restore whose gate passed, in turn 0, the hand runs turn 1: the
 // genome restored is put in the model's directory in place of what was
-// there — a copy, the restored tree kept, what a copy left before cleared
-// —, and the sentinel of turn 1 goes on from the bundle the restore came
-// from, which this server's copy of that turn's primary's chain holds (a
-// bundle of that generation in another server's chain is not it). Started
-// again before its sentinel sealed,
-// the server gives the sentinel the same parent and leaves the model as it
+// there — a copy, the restored tree kept, what a copy left before cleared;
+// an outbox directory with nothing of the sentinel's in it is not a turn
+// it ran —, and the sentinel of turn 1 goes on from the bundle the restore
+// came from, which this server's copy of that turn's primary's chain holds
+// (a bundle of that generation in another server's chain is not it).
+// Started again once its sentinel armed there, before it sealed, the
+// server gives the sentinel the same parent and leaves the model as it
 // is; once it sealed, no parent. A tree that is not the genome its receipt
 // names is not put in the model's place, and a bundle the copies do not
 // hold is no parent.
@@ -402,6 +406,7 @@ func TestHand_GoesOnFromTheLatestRestore(t *testing.T) {
 	sealIn(t, decoy, c.ChainDir(1, 0), one)
 	must(t, os.MkdirAll(c.Hand.ModelDir+".next", 0o700))
 	must(t, os.WriteFile(filepath.Join(c.Hand.ModelDir+".next", "half.bin"), []byte("half a copy"), 0o600))
+	must(t, os.MkdirAll(c.ChainDir(2, 1), 0o700))
 
 	s, err := New(c)
 	must(t, err)
@@ -428,9 +433,11 @@ func TestHand_GoesOnFromTheLatestRestore(t *testing.T) {
 	}
 	s.Close()
 
-	// Started again: the sentinel's outbox is there, nothing sealed in it.
-	// Training changed the model meanwhile; it stays.
-	must(t, os.MkdirAll(c.ChainDir(2, 1), 0o700))
+	// Started again: the sentinel of the turn was made in its outbox — its
+	// arming record is there —, nothing sealed in it. Training changed the
+	// model meanwhile; it stays.
+	_, err = sentinel.Arm(sentinel.Config{Outbox: c.ChainDir(2, 1), Key: c.SentinelKey})
+	must(t, err)
 	must(t, os.WriteFile(filepath.Join(c.Hand.ModelDir, "adapter.bin"), []byte("trained since"), 0o600))
 	again, made2 := restart(t, c)
 	must(t, again.tend())
@@ -503,9 +510,80 @@ func TestHand_RunsAtTheServersPace(t *testing.T) {
 	cancel()
 	<-ran
 	<-sn.ended
-	if role, _, _ := s.Role(); role != sentinel.RoleStandingBy {
+	if role, _, _ := s.Role(); role != sentinel.RoleHalted {
 		t.Fatalf("after Run the server says %q", role)
 	}
+}
+
+// A turn whose sentinel cannot be made is tried once in a run of the
+// server, as one whose sentinel ended: the server says it is halted, and
+// the genome restored is put in the model's place that once. The hand of
+// a later turn's move runs, going on from that move's restore; the server
+// stands by until its sentinel goes on there, and is halted once it ended.
+func TestHand_ATurnWhoseSentinelCannotBeMadeIsTriedOnce(t *testing.T) {
+	view := &shown{primary: 1}
+	c, made, _ := withHand(t, view, 1)
+	book := &logBook{}
+	c.Logger = slog.New(slog.NewTextHandler(book, nil))
+	state := t.TempDir()
+	must(t, os.WriteFile(filepath.Join(state, "adapter.bin"), []byte("the genome of turn 0"), 0o600))
+	one, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+	must(t, err)
+	restoredHere(t, c, 0, "genome-key-1", state, sealIn(t, state, c.ChainDir(1, 0), one))
+	var refuse atomic.Bool
+	refuse.Store(true)
+	c.Hand.Sentinel = func(turn uint64, outbox string, parent *bundle.Identity) (HandSentinel, error) {
+		if refuse.Load() {
+			return nil, errors.New("the outbox holds a report of a compromise")
+		}
+		return made.make(turn, outbox, parent)
+	}
+	s, err := New(c)
+	must(t, err)
+	defer s.Close()
+	if role, _, _ := s.Role(); role != sentinel.RoleStandingBy {
+		t.Fatalf("before its turn's hand was tried the server says %q", role)
+	}
+	if err := s.tend(); err == nil || !strings.Contains(err.Error(), "the sentinel of turn 1: the outbox holds a report of a compromise") {
+		t.Fatalf("a sentinel that cannot be made: %v", err)
+	}
+	if role, _, _ := s.Role(); role != sentinel.RoleHalted {
+		t.Fatalf("its turn's sentinel cannot be made, and the server says %q", role)
+	}
+	refuse.Store(false)
+	must(t, s.tend())
+	must(t, s.tend())
+	if n := len(made.all()); n != 0 {
+		t.Fatalf("the turn was tried again: %d sentinels made", n)
+	}
+	if n := book.count("the genome restored is the model"); n != 1 {
+		t.Fatalf("the genome restored was put in the model's place %d times", n)
+	}
+
+	other := t.TempDir()
+	must(t, os.WriteFile(filepath.Join(other, "adapter.bin"), []byte("the genome of turn 2"), 0o600))
+	three, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+	must(t, err)
+	later := sealIn(t, other, c.ChainDir(3, 2), three)
+	restoredHere(t, c, 2, "genome-key-2", other, later)
+	id, err := bundle.Identify(later)
+	must(t, err)
+	view.set(2, 3)
+	must(t, s.tend())
+	sns := made.all()
+	if len(sns) != 1 || sns[0].turn != 3 || sns[0].parent == nil || sns[0].parent.SHA256 != id.SHA256 {
+		t.Fatalf("the sentinels made for the later turn: %+v", sns)
+	}
+	if role, _, _ := s.Role(); role != sentinel.RoleStandingBy {
+		t.Fatalf("its sentinel of turn 3 made, not gone on, the server says %q", role)
+	}
+	sns[0].goOn("w1", "w2")
+	if role, turn, _ := s.Role(); role != sentinel.RolePrimary || turn != 3 {
+		t.Fatalf("gone on in turn 3, the server says %q of turn %d", role, turn)
+	}
+	close(sns[0].end)
+	<-sns[0].ended
+	eventually(t, "halted once its sentinel ended", func() bool { role, _, _ := s.Role(); return role == sentinel.RoleHalted })
 }
 
 // A later turn's move that comes here stops the hand of the turn before
