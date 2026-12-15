@@ -372,20 +372,11 @@ type payloadSource struct {
 	fingerprint func() (string, error)
 }
 
+// dirSource is a directory as a seal and a sentinel take it: the one rule
+// of contentdir.Source, which a fleet server's hand watches through too.
 func dirSource(dir string) payloadSource {
-	return payloadSource{
-		kind: ContentKindDir,
-		ref:  dir,
-		capture: func(w io.Writer) (json.RawMessage, int64, error) {
-			snap, n, err := contentdir.Capture(dir, w)
-			if err != nil {
-				return nil, 0, err
-			}
-			raw, err := json.Marshal(snap)
-			return raw, n, err
-		},
-		fingerprint: func() (string, error) { return contentdir.Fingerprint(dir) },
-	}
+	src := contentdir.Source{Dir: dir}
+	return payloadSource{kind: ContentKindDir, ref: dir, capture: src.Capture(), fingerprint: src.Fingerprint}
 }
 
 func ollamaSource(ref, home string) payloadSource {

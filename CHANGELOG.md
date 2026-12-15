@@ -563,6 +563,14 @@ given release can still open.
   key, or other tripwires, is not stood on; an outbox that holds a record
   of its own stands on that one; `Arm` and `Rearm` make an arming and are
   given none.
+- **A directory as the sentinel watches it, and a copy of one as a restore
+  extracts it** (ADR 0045, decision 1; `internal/contentdir`). `Source` is
+  a directory as a sentinel watches and seals it: acpctl's seal and
+  sentinel take it, and so does the ring's hand. `Copy` puts a tree in a
+  directory that is not there: the payload a seal of it captures,
+  streamed into the extraction a restore makes, confined by `safetar`;
+  the snapshot it returns names what was written, and its payload digest
+  is the one a bundle sealed of the tree carries.
 
 ### Changed
 
