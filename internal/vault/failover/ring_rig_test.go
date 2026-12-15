@@ -75,6 +75,14 @@ type ring struct {
 	// by its index (crosscloud.StatementConfig.Role), as the drill sets it
 	// from one question to the next; one with none says it stands by.
 	roles sync.Map
+	// hands has every fleet server run as acp-bootstrap runs it on a
+	// server of the ring (ring_hands_test.go): the sentinel of each turn is
+	// its hand's to make. handRuns are the sentinels the hands made, the
+	// latest by server and turn; wordsByTurn the custodians' words a
+	// hand's sentinel asks in a turn, by the turn.
+	hands       bool
+	handRuns    sync.Map
+	wordsByTurn sync.Map
 }
 
 // role is what fleet server i says it is now, by the drill's roles.
@@ -118,6 +126,10 @@ type ringSite struct {
 	on    uint32
 	view  atomic.Pointer[shownTurn]
 	roots map[uint32]string
+	// stop ends the Run of the server's daemon, with the hands (runs);
+	// log is what its daemons said.
+	stop func()
+	log  lockedBuffer
 }
 
 func newRing(t *testing.T) *ring {
@@ -287,11 +299,16 @@ func (r *ring) receivesAs(server, on uint32, turn uint64, primary uint32) string
 	site.view.Store(&shownTurn{turn: turn, primary: primary})
 	if site.fleet == nil || site.on != on {
 		if site.fleet != nil {
-			site.fleet.Close()
+			r.stopped(site)
 		}
 		site.fleet, site.on = r.fleetServer(server, on), on
 		srv := site.fleet
 		r.t.Cleanup(srv.Close)
+		if r.hands {
+			r.runs(site)
+		}
+	} else if r.hands {
+		r.took(site, turn, primary)
 	} else {
 		must(r.t, site.fleet.Look())
 	}
@@ -308,9 +325,12 @@ func (r *ring) receivesAs(server, on uint32, turn uint64, primary uint32) string
 func (r *ring) startedAgain(server uint32) {
 	r.t.Helper()
 	site := r.sites[server-1]
-	site.fleet.Close()
+	r.stopped(site)
 	site.fleet = r.fleetServer(server, site.on)
 	r.t.Cleanup(site.fleet.Close)
+	if r.hands {
+		r.runs(site)
+	}
 	site.taking.Store(site.fleet.Receiver())
 	mux := http.NewServeMux()
 	mux.Handle("/", site.fleet)
@@ -387,6 +407,9 @@ func (r *ring) fleetServer(server, on uint32) *fleet.Server {
 	}
 	if r.ownCopies {
 		cfg.Copies = r.chainsOf(server)
+	}
+	if r.hands {
+		r.handsOn(&cfg, server, on, site)
 	}
 	srv, err := fleet.New(cfg)
 	must(r.t, err)

@@ -35,7 +35,20 @@ type ringMove struct {
 	// startedAgain are those of release that had decided when they were
 	// stopped: the decision is on their log, and their executor takes it up.
 	startedAgain []int
+	// again, with the hands, is when the daemon of the fleet server the
+	// move goes to is started again in the turn after.
+	again serverAgain
 }
+
+// serverAgain is when a drill starts a fleet server's daemon again in a
+// turn: before its first generation there, or after it; the zero value,
+// not at all.
+type serverAgain int
+
+const (
+	againBeforeItsFirst serverAgain = iota + 1
+	againAfterItsFirst
+)
 
 // Three turns in a row, with no new signature (ADR 0044, decisions 2 and
 // 5): the genome moves from fleet server 1 to 2, from 2 to 3 and from 3
@@ -51,18 +64,34 @@ type ringMove struct {
 // is closed for its keepers; and the shares of the new turn are dealt to
 // the keys of the words of that turn. Turn 3 is on server 1 again: one
 // sentinel key, another chain.
-func TestRing_ThreeTurnsInARow(t *testing.T) { threeTurns(t, false) }
+func TestRing_ThreeTurnsInARow(t *testing.T) { threeTurns(t, false, false) }
 
 // The same three turns with every outbox carried by the product (ADR 0044,
 // decision 7): every fleet server and every custodian reads its own copy
 // of each chain, and takes what it lacks of it from the fleet's servers —
 // a server restores the genome from its copy, and the next turn's sentinel
 // goes on from the bundle there.
-func TestRing_ThreeTurnsInARowOnTheProductsCopies(t *testing.T) { threeTurns(t, true) }
+func TestRing_ThreeTurnsInARowOnTheProductsCopies(t *testing.T) { threeTurns(t, true, false) }
 
-func threeTurns(t *testing.T, own bool) {
+// The same three turns on the product's copies, each made by the hand of
+// the server the ring moves to (ADR 0045, decision 1): every fleet server
+// runs as acp-bootstrap runs it, its restores gated. Fleet server 1's hand
+// runs turn 0 over the model as provisioned. In each move the hand of the
+// server chosen puts the genome restored in its model's place — the tree
+// restored kept —, runs the sentinel of the turn after from the bundle in
+// its own copy of the chain, under the custodians' words of that turn,
+// and once the sentinel holds them its training seals the turn's first
+// generation; the custodians record the move as done by their logs. The
+// server the ring left says it is halted, its answering stopped with its
+// sentinel. Started again in a turn, a server goes on with that turn:
+// after its first generation, in the chain it sealed, training once more;
+// before it, in the same outbox from the same parent, the genome not put
+// in the model's place again.
+func TestRing_ThreeTurnsInARowByTheServersHands(t *testing.T) { threeTurns(t, true, true) }
+
+func threeTurns(t *testing.T, own, hands bool) {
 	r := newRing(t)
-	r.ownCopies = own
+	r.ownCopies, r.hands = own, hands
 	kept := r.keepsACopy(1)
 	ctx := context.Background()
 	endpoint := func(i int) string { return r.pol.Custody.Custodians[i-1].Endpoint }
@@ -72,6 +101,11 @@ func threeTurns(t *testing.T, own bool) {
 		for i := 1; i <= 3; i++ {
 			tend(t, ks[i])
 		}
+	}
+	if hands {
+		// Fleet server 1's machine holds the model as provisioned: the state
+		// the ring starts on.
+		r.provisions(1)
 	}
 	if own {
 		// Every server of the fleet gives the chains it holds from the first.
@@ -87,6 +121,10 @@ func threeTurns(t *testing.T, own bool) {
 	for s := uint32(1); s <= 3; s++ {
 		v, err := NewRingView(RingViewConfig{Policy: r.pol, Server: s, Ask: r.serverAsks(s), Every: time.Second, Clock: r.clock,
 			Log: slog.New(slog.DiscardHandler), Own: func() (uint64, bool) {
+				if hands {
+					// As acp-bootstrap wires it: by the server's hand.
+					return r.sites[s-1].fleet.Own()
+				}
 				role, turn, _ := r.role(s)
 				return turn, role == sentinel.RolePrimary
 			}})
@@ -97,8 +135,9 @@ func threeTurns(t *testing.T, own bool) {
 		views[s] = v
 	}
 	// look has every server look once, a second after the last, and holds
-	// each to the turn and the primary shown.
-	look := func(turn uint64, primary uint32) {
+	// each to the turn and the primary shown — and, with the hands, to what
+	// the server the ring left says of itself: halted.
+	look := func(turn uint64, primary, left uint32) {
 		t.Helper()
 		r.pass(time.Second)
 		for s, v := range views {
@@ -109,6 +148,9 @@ func threeTurns(t *testing.T, own bool) {
 			// After a move the primary answers at its endpoint, and says so.
 			if s != primary && turn > 0 && (rep.Said[primary] != sentinel.RolePrimary || rep.Turns[primary] != turn) {
 				t.Fatalf("turn %d: fleet server %d heard fleet server %d say %q of turn %d", turn, s, primary, rep.Said[primary], rep.Turns[primary])
+			}
+			if hands && left != 0 && s != left && rep.Said[left] != sentinel.RoleHalted {
+				t.Fatalf("turn %d: fleet server %d heard fleet server %d, which the ring left, say %q", turn, s, left, rep.Said[left])
 			}
 		}
 	}
@@ -123,28 +165,57 @@ func threeTurns(t *testing.T, own bool) {
 	}
 	tendAll(ks)
 	state := r.state
-	canary, results := r.primary(1, 0, state, "", words)
-	r.sealed(1, 0, 0)
+	var canary string
+	var results <-chan sentinel.Result
+	if hands {
+		// Fleet server 1's hand runs turn 0 over the model as provisioned:
+		// once its sentinel holds the custodians' words of turn 0 the model
+		// starts, training writes the weights, and the sentinel seals that.
+		state = r.modelOf(1)
+		r.givesWords(0, words)
+		run := r.handRun(1, 0, nil)
+		canary, results = run.canary, run.results
+		r.marked(1, "trained", 1)
+		r.settled(1, 0)
+	} else {
+		canary, results = r.primary(1, 0, state, "", words)
+		r.sealed(1, 0, 0)
+	}
 	tendAll(ks)
 	r.wordsTaken(1, 0, ks)
-	r.primaryOf(1, 0)
-	look(0, 1)
+	if !hands {
+		r.primaryOf(1, 0)
+	}
+	look(0, 1, 0)
 	writeModel(t, state, "weights v2", 1.5, -2)
-	last := r.sealed(1, 0, 1)
+	var last sentinel.SealRecord
+	if hands {
+		last = r.settled(1, 0)
+	} else {
+		last = r.sealed(1, 0, 1)
+	}
 	tendAll(ks)
 
 	primary, turn := uint32(1), uint64(0)
 	for _, move := range []ringMove{
-		{to: 2, release: []int{1, 3}, follows: []int{2}},
-		{to: 3, release: []int{1, 2, 3}, startedAgain: []int{2}},
+		{to: 2, release: []int{1, 3}, follows: []int{2}, again: againAfterItsFirst},
+		{to: 3, release: []int{1, 2, 3}, startedAgain: []int{2}, again: againBeforeItsFirst},
 		{to: 1, release: []int{2, 3}, follows: []int{1}},
 	} {
 		// An intruder reads the canary: the sentinel of the turn reports the
 		// compromise, in its turn, and stops. What it sealed last before that
 		// is what the custodians release.
+		answering := 0
+		if hands {
+			answering = r.marks(primary, "stopped")
+		}
 		must(t, os.WriteFile(canary, []byte("read by an intruder"), 0o600))
 		if res := <-results; res.Outcome != sentinel.OutcomeCompromised {
 			t.Fatalf("turn %d: the sentinel of fleet server %d ended %+v", turn, primary, res)
+		}
+		if hands {
+			// The hand stops the model with its sentinel: answering ends.
+			r.marked(primary, "stopped", answering+1)
 		}
 		r.carry() // the report, and the bundle the move restores
 		restores := r.receives(move.to, turn, primary)
@@ -202,6 +273,19 @@ func threeTurns(t *testing.T, own bool) {
 			}
 		}
 
+		if hands && move.again == againBeforeItsFirst {
+			// The server the ring moves to is started again once its hand made
+			// the sentinel of the turn after, before any custodian gave it a
+			// word there: its hand goes on in the same outbox from the same
+			// parent, and does not put the genome in the model's place again.
+			gone := r.handRun(move.to, turn+1, nil)
+			r.startedAgain(move.to)
+			r.handRun(move.to, turn+1, gone)
+			if n := strings.Count(r.sites[move.to-1].log.String(), fmt.Sprintf("msg=\"the genome restored is the model\" turn=%d ", turn)); n != 1 {
+				t.Fatalf("turn %d: fleet server %d, started again before its first generation, put the genome restored in the model's place %d times", turn, move.to, n)
+			}
+		}
+
 		// Each gives the server its word of the next turn — a keeper of the
 		// turn after the one the ring is in, by its open decision and the
 		// restore it confirmed —, and the server's sentinel goes on from the
@@ -233,9 +317,24 @@ func threeTurns(t *testing.T, own bool) {
 		if own {
 			parent = filepath.Join(r.copyOf(fmt.Sprintf("server-%d", move.to), primary, turn), genome.Bundle) // the server's own copy
 		}
-		canary, results = r.primary(move.to, turn+1, restored, parent, words)
-		r.wordsTaken(move.to, turn+1, next)
-		writeModel(t, restored, fmt.Sprintf("weights trained on fleet server %d in turn %d", move.to, turn+1), 1.5, -2)
+		if hands {
+			// The server's hand went on from the restore: its sentinel takes the
+			// words of the turn after, and its training seals the turn's first
+			// generation — the tree restored stays the genome released.
+			trained := r.marks(move.to, "trained")
+			r.givesWords(turn+1, words)
+			run := r.handRun(move.to, turn+1, nil)
+			canary, results = run.canary, run.results
+			r.wordsTaken(move.to, turn+1, next)
+			r.marked(move.to, "trained", trained+1)
+			if got := r.payloadOf(restored); got != last.PayloadSHA256 {
+				t.Fatalf("turn %d: the tree restored on fleet server %d is %s; the genome released %s", turn, move.to, got, last.PayloadSHA256)
+			}
+		} else {
+			canary, results = r.primary(move.to, turn+1, restored, parent, words)
+			r.wordsTaken(move.to, turn+1, next)
+			writeModel(t, restored, fmt.Sprintf("weights trained on fleet server %d in turn %d", move.to, turn+1), 1.5, -2)
+		}
 		first := r.sealed(move.to, turn+1, last.Generation+1)
 		r.carry() // the first generation of the turn after, to every holder
 		if first.Custody == nil || first.Custody.Turn == nil || *first.Custody.Turn != turn+1 || first.ParentBundleSHA256 != last.BundleSHA256 || first.Sentinel != r.servers[move.to-1].id() {
@@ -354,7 +453,22 @@ func threeTurns(t *testing.T, own bool) {
 		// The new turn's sentinel deals on, to the keys of the words of that
 		// turn, and every custodian takes its share.
 		r.wordsTaken(move.to, turn+1, ks)
-		writeModel(t, restored, fmt.Sprintf("more weights trained on fleet server %d in turn %d", move.to, turn+1), 1.5, -2)
+		switch {
+		case hands && move.again == againAfterItsFirst:
+			// The server is started again in the turn, after its first
+			// generation: its hand goes on with the chain it sealed there, and
+			// training once more seals the next.
+			trained := r.marks(move.to, "trained")
+			gone := r.handRun(move.to, turn+1, nil)
+			r.startedAgain(move.to)
+			run := r.handRun(move.to, turn+1, gone)
+			canary, results = run.canary, run.results
+			r.marked(move.to, "trained", trained+1)
+		case hands:
+			writeModel(t, r.modelOf(move.to), fmt.Sprintf("more weights trained on fleet server %d in turn %d", move.to, turn+1), 1.5, -2)
+		default:
+			writeModel(t, restored, fmt.Sprintf("more weights trained on fleet server %d in turn %d", move.to, turn+1), 1.5, -2)
+		}
 		last = r.sealed(move.to, turn+1, first.Generation+1)
 		for i, m := range last.Custody.Custodians {
 			if m.EscrowKey == r.pol.Custody.Custodians[i].escrowTag() {
@@ -392,9 +506,11 @@ func threeTurns(t *testing.T, own bool) {
 		// The server the ring moved to says it is the primary of the turn
 		// after, and shows its words; the one it left is halted. Every
 		// server sees the turn after on it.
-		r.primaryOf(move.to, turn+1)
-		r.halted(primary)
-		look(turn+1, move.to)
+		if !hands {
+			r.primaryOf(move.to, turn+1)
+			r.halted(primary)
+		}
+		look(turn+1, move.to, primary)
 		primary, turn = move.to, turn+1
 	}
 

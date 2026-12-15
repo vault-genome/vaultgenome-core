@@ -597,7 +597,11 @@ given release can still open.
   comes from its hand: the primary of the turn its sentinel went on in,
   with the words it holds, while the hand runs; halted once a hand it
   tried is not running — its sentinel stopped, or could not be made —;
-  standing by before.
+  standing by before. The three-turn drill runs on the servers' hands:
+  every move made by the hand of the server the ring moves to, under the
+  custodians' words, its training sealing the turn's first generation;
+  a server started again in a turn, before its first generation there
+  and after it, goes on with that turn.
 - **The custodians' client in one place, and an arming that says whether
   tripwires are its own** (`internal/genome/sentinel`).
   `CustodianClient` is the client a sentinel asks its custodians with —
