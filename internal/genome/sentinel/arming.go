@@ -267,14 +267,43 @@ func (ar armer) make(replaces string) (Arming, []byte, error) {
 // sentinel has not run in, and holds the tripwires to it as a start holds
 // them to the record it finds (Config.Arming).
 func (ar armer) standOn() (Arming, error) {
-	a, err := ParseArming(ar.given, ar.key.Public())
+	a, err := ar.givenArming()
 	if err != nil {
-		return Arming{}, fmt.Errorf("sentinel: the arming record given does not check out: %w", err)
+		return Arming{}, err
 	}
 	if err := ar.adopt(a); err != nil {
 		return Arming{}, err
 	}
 	return a, writeAtomic(ar.outbox, ArmingFile, ar.given, true)
+}
+
+// givenArming is the arming record the start is given, under the
+// sentinel's key.
+func (ar armer) givenArming() (Arming, error) {
+	a, err := ParseArming(ar.given, ar.key.Public())
+	if err != nil {
+		return Arming{}, fmt.Errorf("sentinel: the arming record given does not check out: %w", err)
+	}
+	return a, nil
+}
+
+// holdsGiven holds the arming record an outbox holds to the one the start
+// is given, when it is given one: the start stands on that arming — the
+// one the policy names; a sentinel on another reports what the
+// custodians do not count — and takes no other in its place.
+func (ar armer) holdsGiven(found Arming) error {
+	if ar.given == nil {
+		return nil
+	}
+	given, err := ar.givenArming()
+	if err != nil {
+		return err
+	}
+	if given.Digest() != found.Digest() {
+		return fmt.Errorf("sentinel: %s holds the arming %s, and this start is given the arming %s: a start stands on the arming it is given, and on no other. Look at what changed; an arming is changed by the operator, with `acpctl sentinel rearm` and a policy that names it",
+			filepath.Join(ar.outbox, ArmingFile), found.Digest(), given.Digest())
+	}
+	return nil
 }
 
 // first arms the wires and writes the first arming record of an outbox.
@@ -291,41 +320,68 @@ func (ar armer) first() (Arming, error) {
 // record, each once, in any order: a wire that was taken out, or put in,
 // is a change of the arming, and that is not this start's to make.
 func (ar armer) adopt(a Arming) error {
+	armed, err := a.match(ar.wires)
+	if err != nil {
+		return err
+	}
+	for i, w := range ar.wires {
+		if err := w.Adopt(armed[i]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Fits says whether wires are the tripwires the arming was armed with —
+// each once, in any order, none put in and none taken out —: what a start
+// holds them to before it adopts what each was armed with. A fleet server
+// holds the tripwires it is configured with to the arming its policy
+// names when it starts, and not first at a move (ADR 0044, decision 1).
+func (a Arming) Fits(wires []Wire) error {
+	_, err := a.match(wires)
+	return err
+}
+
+// match is the armed wire of the arming each of wires is, in their order.
+func (a Arming) match(wires []Wire) ([]ArmedWire, error) {
 	left := slices.Clone(a.Wires)
-	for n, w := range ar.wires {
+	armed := make([]ArmedWire, len(wires))
+	for n, w := range wires {
 		given := w.Armed()
-		for _, earlier := range ar.wires[:n] {
+		for _, earlier := range wires[:n] {
 			if given.same(earlier.Armed()) {
-				return fmt.Errorf("sentinel: the %s tripwire %q is given twice", given.Wire, given.Target)
+				return nil, fmt.Errorf("sentinel: the %s tripwire %q is given twice", given.Wire, given.Target)
 			}
 		}
 		i := slices.IndexFunc(left, given.same)
 		if i < 0 {
-			return fmt.Errorf("sentinel: the %s tripwire %q is not one this sentinel was armed with (%s, armed %s): the tripwires are changed with `acpctl sentinel rearm`, by the operator, and not by a start",
+			return nil, fmt.Errorf("sentinel: the %s tripwire %q is not one this sentinel was armed with (%s, armed %s): the tripwires are changed with `acpctl sentinel rearm`, by the operator, and not by a start",
 				given.Wire, given.Target, ArmingFile, a.ArmedAt.Format(time.RFC3339))
 		}
-		if err := w.Adopt(left[i]); err != nil {
-			return err
-		}
+		armed[n] = left[i]
 		left = slices.Delete(left, i, i+1)
 	}
 	if len(left) > 0 {
-		return fmt.Errorf("sentinel: this sentinel was armed with the %s tripwire %q (%s, armed %s) and is started without it: the tripwires are changed with `acpctl sentinel rearm`, by the operator, and not by a start",
+		return nil, fmt.Errorf("sentinel: this sentinel was armed with the %s tripwire %q (%s, armed %s) and is started without it: the tripwires are changed with `acpctl sentinel rearm`, by the operator, and not by a start",
 			left[0].Wire, left[0].Target, ArmingFile, a.ArmedAt.Format(time.RFC3339))
 	}
-	return nil
+	return armed, nil
 }
 
 // arm is what a start does with the tripwires. In an outbox the sentinel
 // has not run in, it arms them on what it finds and puts that on record —
 // or stands on the arming record it is given. In one that holds its arming
-// record, it holds them to the record. And in one it has run in whose
+// record, it holds them to the record — the one it is given, when it is
+// given one. And in one it has run in whose
 // arming record is gone, it does not start: what the wires were armed with
 // is not known, and what is there now may be what an intruder left.
 func (ar armer) arm() (Arming, error) {
 	a, _, err := ReadArming(ar.outbox, ar.key.Public())
 	switch {
 	case err == nil:
+		if err := ar.holdsGiven(a); err != nil {
+			return Arming{}, err
+		}
 		return a, ar.adopt(a)
 	case !errors.Is(err, ErrAbsent):
 		return Arming{}, fmt.Errorf("sentinel: the arming record in %s does not check out: %w", ar.outbox, err)

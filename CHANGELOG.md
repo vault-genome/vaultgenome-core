@@ -561,8 +561,10 @@ given release can still open.
   its arming, and each turn of the ring has an outbox of its own; in
   every one it stands on that record, its tripwires held to it, and what
   changed since the arming fires at the first tick. A record of another
-  key, or other tripwires, is not stood on; an outbox that holds a record
-  of its own stands on that one; `Arm` and `Rearm` make an arming and are
+  key, or other tripwires, is not stood on; in an outbox that holds
+  another record than the one given the sentinel does not start — the
+  policy names the one given, and a sentinel on another reports what the
+  custodians do not count —; `Arm` and `Rearm` make an arming and are
   given none.
 - **A directory as the sentinel watches it, and a copy of one as a restore
   extracts it** (ADR 0045, decision 1; `internal/contentdir`). `Source` is
@@ -593,6 +595,13 @@ given release can still open.
   What the server says it is comes from its hand: the primary of the
   turn its sentinel went on in, with the words it holds, while the hand
   runs. acp-bootstrap does not run it yet.
+- **The custodians' client in one place, and an arming that says whether
+  tripwires are its own** (`internal/genome/sentinel`).
+  `CustodianClient` is the client a sentinel asks its custodians with —
+  TLS 1.3, their certificates held to a CA bundle or the system's roots,
+  no redirect followed —: acpctl's sentinel asks with it, and so does the
+  ring's hand. `Arming.Fits` says whether tripwires are the ones an
+  arming was armed with, as a start holds them to it, adopting nothing.
 
 ### Changed
 

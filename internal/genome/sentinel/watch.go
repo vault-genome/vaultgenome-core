@@ -69,7 +69,9 @@ type Config struct {
 	// policy names its arming, and stands on that one record in the outbox
 	// of every turn of the ring (ADR 0044, decision 1). The tripwires are
 	// held to it as a start holds them to the record it finds; an outbox
-	// that holds an arming record of its own stands on that one.
+	// that holds an arming record is held to this one: on another the
+	// start does not go on — the policy names this one, and a sentinel on
+	// another reports what the custodians do not count.
 	Arming []byte
 	// Interval is the time between ticks; Settle is how long the state must
 	// stay unchanged before it is sealed, so a file being written is never
