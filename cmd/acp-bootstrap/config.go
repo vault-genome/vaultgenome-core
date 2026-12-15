@@ -416,6 +416,89 @@ type RingConfig struct {
 	// EverySeconds is how often it looks at the ring and takes copies.
 	// Defaults to 2.
 	EverySeconds int `json:"every_seconds,omitempty"`
+	// ModelDir is the model's directory (ADR 0045, decision 1): what this
+	// server's sentinel watches, where the operator's commands train and
+	// answer. On the server the ring starts on it holds the model as
+	// provisioned; a move puts there the genome restored.
+	ModelDir string `json:"model_dir"`
+	// Train and Answer are the operator's commands the ring's hand runs once
+	// the sentinel holds the custodians' words — the model's directory named
+	// in them as the operator names it; one of them at the least.
+	Train  *RingCommandConfig `json:"train,omitempty"`
+	Answer *RingCommandConfig `json:"answer,omitempty"`
+	// GraceSeconds is how long a command asked to stop is given before it is
+	// killed. Defaults to 30.
+	GraceSeconds int `json:"grace_seconds,omitempty"`
+	// Sentinel is how this server's sentinel watches the model.
+	Sentinel RingSentinelConfig `json:"sentinel"`
+}
+
+// RingCommandConfig is a command of the operator's the ring's hand runs:
+// its command line, and what it adds to the daemon's environment.
+type RingCommandConfig struct {
+	Command []string `json:"command"`
+	// Env adds KEY=VALUE pairs to the command's environment.
+	Env []string `json:"env,omitempty"`
+}
+
+// RingSentinelConfig is how a fleet server's sentinel watches the model:
+// its pace, the CA the custodians' certificates are held to, its tripwires,
+// and the arming record it stands on in the outbox of every turn.
+type RingSentinelConfig struct {
+	// IntervalSeconds is the time between its ticks: 3 when absent;
+	// SettleSeconds how long the model stays unchanged before it is
+	// sealed: 4; AskEverySeconds the time between its askings of the
+	// custodians: 5.
+	IntervalSeconds int `json:"interval_seconds,omitempty"`
+	SettleSeconds   int `json:"settle_seconds,omitempty"`
+	AskEverySeconds int `json:"ask_every_seconds,omitempty"`
+	// CustodianCA is the CA bundle the custodians' certificates are held to
+	// when the sentinel asks them for their words; the system's roots when
+	// empty.
+	CustodianCA string `json:"custodian_ca,omitempty"`
+	// Tripwires are files nothing reads, and Probes commands that exit 0
+	// while the machine is as it was armed (acpctl sentinel arm --tripwire,
+	// --probe).
+	Tripwires []string          `json:"tripwires,omitempty"`
+	Probes    []RingProbeConfig `json:"probes,omitempty"`
+	// Arming is the arming record this server's sentinel was armed with
+	// (`acpctl sentinel arm`), which the policy names: the sentinel stands
+	// on it in every turn's outbox. Required when the policy names this
+	// server's arming; when empty, each turn's sentinel arms its tripwires
+	// anew.
+	Arming string `json:"arming,omitempty"`
+}
+
+// RingProbeConfig is a probe: its command line, and how long it may take
+// (ten seconds when absent).
+type RingProbeConfig struct {
+	Command        []string `json:"command"`
+	TimeoutSeconds int      `json:"timeout_seconds,omitempty"`
+}
+
+// Grace is how long a command of the ring's hand asked to stop is given
+// before it is killed.
+func (r RingConfig) Grace() time.Duration {
+	if r.GraceSeconds <= 0 {
+		return 30 * time.Second
+	}
+	return time.Duration(r.GraceSeconds) * time.Second
+}
+
+// Interval, Settle and AskEvery are the sentinel's pace.
+func (s RingSentinelConfig) Interval() time.Duration { return secondsOr(s.IntervalSeconds, 3) }
+func (s RingSentinelConfig) Settle() time.Duration   { return secondsOr(s.SettleSeconds, 4) }
+func (s RingSentinelConfig) AskEvery() time.Duration { return secondsOr(s.AskEverySeconds, 5) }
+
+// Timeout is how long a probe may take.
+func (p RingProbeConfig) Timeout() time.Duration { return secondsOr(p.TimeoutSeconds, 10) }
+
+// secondsOr is n seconds, or otherwise seconds when n is not above 0.
+func secondsOr(n, otherwise int) time.Duration {
+	if n <= 0 {
+		n = otherwise
+	}
+	return time.Duration(n) * time.Second
 }
 
 // RingTransportConfig is how a fleet server reaches the other servers of
@@ -942,7 +1025,7 @@ func (g GenomeConfig) validate() []error {
 	if g.Ring != nil {
 		// A fleet server keeps the copies of the ring's chains, each in a
 		// directory of its own, and restores each turn's move apart.
-		dirs = map[string]string{"genome.ring.chains_dir": g.Ring.ChainsDir, "genome.restore_dir": g.RestoreDir}
+		dirs = map[string]string{"genome.ring.chains_dir": g.Ring.ChainsDir, "genome.ring.model_dir": g.Ring.ModelDir, "genome.restore_dir": g.RestoreDir}
 		errs = append(errs, g.Ring.validate(g)...)
 	}
 	for name, dir := range dirs {
@@ -1030,6 +1113,42 @@ func (r RingConfig) validate(g GenomeConfig) []error {
 	}
 	if t := r.Transport.TLS; t.Enabled && (t.ClientCert == "" || t.ClientKey == "" || t.CABundle == "") {
 		errs = append(errs, errors.New("genome.ring.transport.tls: client_cert, client_key and ca_bundle required when enabled"))
+	}
+	// The ring's hand (ADR 0045, decision 1).
+	for name, dir := range map[string]string{"genome.ring.chains_dir": r.ChainsDir, "genome.restore_dir": g.RestoreDir} {
+		if r.ModelDir != "" && dir != "" && apart(r.ModelDir, dir) != nil {
+			errs = append(errs, fmt.Errorf("genome.ring.model_dir and %s must be separate directories, neither inside the other", name))
+		}
+	}
+	if r.Train == nil && r.Answer == nil {
+		errs = append(errs, errors.New("genome.ring: train, answer or both required: the model the ring's hand runs (ADR 0045, decision 1)"))
+	}
+	for name, c := range map[string]*RingCommandConfig{"train": r.Train, "answer": r.Answer} {
+		if c == nil {
+			continue
+		}
+		if len(c.Command) == 0 || strings.TrimSpace(c.Command[0]) == "" {
+			errs = append(errs, fmt.Errorf("genome.ring.%s.command required", name))
+		}
+		for _, kv := range c.Env {
+			if k, _, ok := strings.Cut(kv, "="); !ok || k == "" {
+				errs = append(errs, fmt.Errorf("genome.ring.%s.env %q is not KEY=VALUE", name, kv))
+			}
+		}
+	}
+	sc := r.Sentinel
+	if r.GraceSeconds < 0 || sc.IntervalSeconds < 0 || sc.SettleSeconds < 0 || sc.AskEverySeconds < 0 {
+		errs = append(errs, errors.New("genome.ring: grace_seconds and the sentinel's interval, settle and ask_every seconds must not be negative"))
+	}
+	for _, w := range sc.Tripwires {
+		if !filepath.IsAbs(w) {
+			errs = append(errs, fmt.Errorf("genome.ring.sentinel.tripwires: %q must be an absolute path", w))
+		}
+	}
+	for i, pr := range sc.Probes {
+		if len(pr.Command) == 0 || strings.TrimSpace(pr.Command[0]) == "" || pr.TimeoutSeconds < 0 {
+			errs = append(errs, fmt.Errorf("genome.ring.sentinel.probes[%d]: a command, and a timeout that is not negative", i))
+		}
 	}
 	return errs
 }

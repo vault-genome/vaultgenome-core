@@ -479,7 +479,7 @@ given release can still open.
   row, up to sixty first pauses; one that ends with status 0 is not; what
   a process leaves running when it ends is killed with it. Output goes on
   line by line under the process's name, and each exit keeps its last
-  2 KiB. acp-bootstrap does not run it yet.
+  2 KiB.
 - **A fleet server says what it is, and a primary shows the words it went
   on with** (ADR 0044, decision 3; `internal/genome/sentinel`,
   `internal/bootstrap/crosscloud`, `internal/vault/failover`,
@@ -506,8 +506,7 @@ given release can still open.
   turn, and in one turn to the server of the lower index, and never back;
   a server standing by shows nothing, whatever turn its records keep. A
   pass reports what each server said, and what was not taken. The
-  three-turn drill holds every server's view to each move. acp-bootstrap
-  does not run it yet.
+  three-turn drill holds every server's view to each move.
 - **The TLS a daemon dials another with, in one place**
   (`internal/shared/tlsclient`). A client certificate and its key, the CA
   bundle the server's certificate is held to, the server's name, TLS 1.3:
@@ -523,7 +522,7 @@ given release can still open.
   before. The latest turn a key was restored on it before a start it
   reads from the signed receipts of every turn of its policy's serial:
   under the next policy the ring begins again. The ring drills now run
-  their fleet servers on it. acp-bootstrap does not run it yet.
+  their fleet servers on it.
 - **acp-bootstrap is a server of a fleet** (ADR 0044; `cmd/acp-bootstrap`,
   `genome.ring`). Under a policy that names a fleet, `genome.ring` says
   which of its servers this destination is: its index, the file of its
@@ -594,7 +593,7 @@ given release can still open.
   before it; a turn the view shows the ring went on past is not run.
   What the server says it is comes from its hand: the primary of the
   turn its sentinel went on in, with the words it holds, while the hand
-  runs. acp-bootstrap does not run it yet.
+  runs.
 - **The custodians' client in one place, and an arming that says whether
   tripwires are its own** (`internal/genome/sentinel`).
   `CustodianClient` is the client a sentinel asks its custodians with —
@@ -602,6 +601,19 @@ given release can still open.
   no redirect followed —: acpctl's sentinel asks with it, and so does the
   ring's hand. `Arming.Fits` says whether tripwires are the ones an
   arming was armed with, as a start holds them to it, adopting nothing.
+- **acp-bootstrap runs the ring's hand** (ADR 0045, decision 1;
+  `cmd/acp-bootstrap`, `genome.ring`). `genome.ring` names the model's
+  directory, the commands that train and answer, the grace a command is
+  given to stop, and the sentinel: its pace, the custodians' CA, its
+  tripwires and probes, and the arming record it stands on in every
+  turn's outbox. The sentinel of each turn is made under the policy —
+  the custodians of that turn, asked over TLS —, watches the model's
+  directory under the server's sentinel key and chip, and goes on from
+  the genome a move restored; the commands stop when it is not heard for
+  the policy's heartbeat timeout. What the server is armed with is held
+  when it starts: the record the policy names, of its sentinel's key, of
+  the tripwires configured. The view of the ring takes the server for
+  the primary of the turn it went on in.
 
 ### Changed
 

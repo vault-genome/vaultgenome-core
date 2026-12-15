@@ -19,6 +19,9 @@ import (
 
 	"github.com/vault-genome/vaultgenome-core/internal/bootstrap/crosscloud"
 	"github.com/vault-genome/vaultgenome-core/internal/bootstrap/fleet"
+	"github.com/vault-genome/vaultgenome-core/internal/bootstrap/hand"
+	"github.com/vault-genome/vaultgenome-core/internal/contentdir"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/copies"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
@@ -68,11 +71,20 @@ func newFleetSide(cfg Config, policy failover.Policy, signers keys.Resolver, cus
 	if err != nil {
 		return nil, err
 	}
+	ringsHand, err := ringHand(cfg, policy, at, key, anchors, producer, kind, clock, logger)
+	if err != nil {
+		return nil, err
+	}
 
+	// The view takes this server for the primary of the turn its hand's
+	// sentinel went on in (fleet.Server.Own); receive is made below, and
+	// the view does not look before it runs.
+	var receive *fleet.Server
 	view, err := failover.NewRingView(failover.RingViewConfig{
 		Policy: policy, Server: ring.Server,
 		Ask: failover.StatementAsk{Policy: policy, Asker: sentinel.Asker{Server: ring.Server}, Key: key.Public(), Sign: key.Sign,
 			Anchors: anchors, Via: transport, Clock: clock},
+		Own:   func() (uint64, bool) { return receive.Own() },
 		Every: ring.Every(), Clock: clock, Log: logger,
 	})
 	if err != nil {
@@ -89,7 +101,7 @@ func newFleetSide(cfg Config, policy failover.Policy, signers keys.Resolver, cus
 	}
 	digest := hex.EncodeToString(policy.Digest())
 	chainDir, chainHeld := chainsIn(ring.ChainsDir, policy)
-	receive, err := fleet.New(fleet.Config{
+	receive, err = fleet.New(fleet.Config{
 		PolicySerial: policy.Serial, PolicySHA256: digest, Threshold: custody.Threshold, Custodians: custody.Custodians,
 		Signers: signers, ShareLife: custody.ShareLife, Suites: suites,
 		Index: ring.Server, SentinelKey: key,
@@ -114,7 +126,7 @@ func newFleetSide(cfg Config, policy failover.Policy, signers keys.Resolver, cus
 		Gate:      gateConfig(cfg.Genome.Gate),
 		Retention: func() sentinel.Retention { return policy.Retention() }, MaxBundleBytes: cfg.Genome.MaxBundleBytes,
 		BodyReadTimeout: cfg.HTTP.WriteTimeout(), Rescan: time.Duration(cfg.Genome.RescanSeconds) * time.Second,
-		BearerToken: cfg.HTTP.BearerToken, Every: ring.Every(), Clock: clock, Logger: logger,
+		BearerToken: cfg.HTTP.BearerToken, Hand: ringsHand, Every: ring.Every(), Clock: clock, Logger: logger,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("acp-bootstrap: %w", err)
@@ -140,6 +152,110 @@ func newFleetSide(cfg Config, policy failover.Policy, signers keys.Resolver, cus
 		return nil, fmt.Errorf("acp-bootstrap: %w", err)
 	}
 	return &fleetSide{server: ring.Server, view: view, receive: receive, copier: copier, log: logger}, nil
+}
+
+// ringHand is the ring's hand of this server (ADR 0045, decision 1): the
+// model's directory and the operator's commands; the sentinel of each
+// turn, made under the policy — the custodians of that turn, asked for
+// their words over TLS; the model's directory watched under this server's
+// sentinel key and chip; its tripwires, standing on the arming the policy
+// names —; and the policy's heartbeat timeout, past which a sentinel not
+// heard has its model stopped.
+func ringHand(cfg Config, policy failover.Policy, at failover.FleetServer, key *crypto.SigningKey, anchors func(tee.Provider) *tee.VerifierSpec,
+	producer tee.Producer, kind tee.Provider, clock shared_time.Clock, logger *slog.Logger) (*fleet.Hand, error) {
+	ring := cfg.Genome.Ring
+	sc := ring.Sentinel
+	var caPEM []byte
+	if sc.CustodianCA != "" {
+		var err error
+		if caPEM, err = os.ReadFile(sc.CustodianCA); err != nil {
+			return nil, fmt.Errorf("acp-bootstrap: genome.ring.sentinel.custodian_ca: %w", err)
+		}
+	}
+	client, err := sentinel.CustodianClient(caPEM)
+	if err != nil {
+		return nil, fmt.Errorf("acp-bootstrap: genome.ring.sentinel.custodian_ca %s: %w", sc.CustodianCA, err)
+	}
+	arming, err := ringArming(sc, key, at.Sentinel.Arming, ring.Server)
+	if err != nil {
+		return nil, err
+	}
+	machines, err := policy.MachineVerifiers(anchors)
+	if err != nil {
+		return nil, fmt.Errorf("acp-bootstrap: %w", err)
+	}
+	deaf := time.Duration(policy.Triggers.HeartbeatTimeoutSeconds) * time.Second
+	return &fleet.Hand{ModelDir: ring.ModelDir, Start: policy.Fleet.Primary,
+		Sentinel: func(turn uint64, outbox string, parent *bundle.Identity) (fleet.HandSentinel, error) {
+			custody, err := policy.RingSentinelCustody(machines, turn)
+			if err != nil {
+				return nil, err
+			}
+			custody.Ask, custody.AskEvery, custody.Lineage = sentinel.HTTPWords{Client: client}, sc.AskEvery(), sentinel.HTTPLineage{Client: client}
+			sn, err := sentinel.New(sentinel.Config{Source: contentdir.Source{Dir: ring.ModelDir}, Outbox: outbox, Custody: custody,
+				Key: key, Attestor: producer, AttestorKind: kind, Parent: parent, Wires: ringWires(sc), Arming: arming,
+				Interval: sc.Interval(), Settle: sc.Settle(), Clock: clock.Now, Log: logger})
+			if err != nil {
+				return nil, err
+			}
+			return sn, nil
+		},
+		Train: handCommand(ring.Train), Answer: handCommand(ring.Answer), Grace: ring.Grace(),
+		Deaf: deaf, Every: min(time.Second, deaf/2), Out: os.Stderr}, nil
+}
+
+// ringArming is the arming record genome.ring.sentinel.arming names, held
+// to this server's sentinel key, to the arming the policy names for the
+// server — a policy that names one counts nothing said on another (ADR
+// 0044, decision 1) — and to the tripwires configured: every turn's outbox
+// stands on the record, and a sentinel started with other tripwires than
+// it was armed with does not start, which is said here and not first at a
+// move. A policy that names an arming needs the record: a sentinel armed
+// anew in each turn's outbox would stand on another.
+func ringArming(sc RingSentinelConfig, key *crypto.SigningKey, pinned string, server uint32) ([]byte, error) {
+	path := sc.Arming
+	if path == "" {
+		if pinned != "" {
+			return nil, fmt.Errorf("acp-bootstrap: genome.ring.sentinel.arming required: the policy names the arming %.12s for fleet server %d, and a sentinel armed anew in each turn's outbox would stand on another", pinned, server)
+		}
+		return nil, nil
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("acp-bootstrap: genome.ring.sentinel.arming: %w", err)
+	}
+	a, err := sentinel.ParseArming(raw, key.Public())
+	if err != nil {
+		return nil, fmt.Errorf("acp-bootstrap: genome.ring.sentinel.arming %s: %w", path, err)
+	}
+	if pinned != "" && a.Digest() != pinned {
+		return nil, fmt.Errorf("acp-bootstrap: genome.ring.sentinel.arming %s is the arming %.12s; the policy names %.12s for fleet server %d", path, a.Digest(), pinned, server)
+	}
+	if err := a.Fits(ringWires(sc)); err != nil {
+		return nil, fmt.Errorf("acp-bootstrap: genome.ring.sentinel: the tripwires and probes configured are not those of the arming %s: %w", path, err)
+	}
+	return raw, nil
+}
+
+// ringWires are the sentinel's tripwires, made anew for each sentinel: a
+// wire keeps what it was armed with.
+func ringWires(sc RingSentinelConfig) []sentinel.Wire {
+	var wires []sentinel.Wire
+	for _, path := range sc.Tripwires {
+		wires = append(wires, &sentinel.PathWire{Path: path})
+	}
+	for _, pr := range sc.Probes {
+		wires = append(wires, &sentinel.ProbeWire{Argv: pr.Command, Timeout: pr.Timeout()})
+	}
+	return wires
+}
+
+// handCommand is a command of genome.ring as the ring's hand runs it.
+func handCommand(c *RingCommandConfig) *hand.Command {
+	if c == nil {
+		return nil
+	}
+	return &hand.Command{Argv: c.Command, Env: c.Env}
 }
 
 // chainsIn is where a fleet server keeps the chains of the ring under
