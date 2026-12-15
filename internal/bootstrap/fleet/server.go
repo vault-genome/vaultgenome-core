@@ -327,6 +327,7 @@ func (s *Server) Close() {
 func (s *Server) Run(ctx context.Context) {
 	tick := time.NewTicker(s.cfg.Every)
 	defer tick.Stop()
+	s.cfg.Logger.Info("this fleet server takes the move of the turn its view of the ring shows", slog.Duration("looks_every", s.cfg.Every))
 	for {
 		select {
 		case <-ctx.Done():

@@ -49,6 +49,15 @@ func secretFiles(cfg Config) []sealedKeyEntry {
 	if cfg.HTTP.BearerTokenFile != "" {
 		files = append(files, sealedKeyEntry{Name: "http.bearer_token_file", Path: cfg.HTTP.BearerTokenFile})
 	}
+	if r := cfg.Genome.Ring; r != nil {
+		files = append(files, sealedKeyEntry{Name: "genome.ring.sentinel_key", Path: r.SentinelKey})
+		if r.Transport.TLS.Enabled && r.Transport.TLS.ClientKey != "" {
+			files = append(files, sealedKeyEntry{Name: "genome.ring.transport.tls.client_key", Path: r.Transport.TLS.ClientKey})
+		}
+		if r.Transport.BearerTokenFile != "" {
+			files = append(files, sealedKeyEntry{Name: "genome.ring.transport.bearer_token_file", Path: r.Transport.BearerTokenFile})
+		}
+	}
 	return files
 }
 

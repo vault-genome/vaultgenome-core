@@ -154,11 +154,16 @@ type Report struct {
 	Missed []string
 }
 
-// name is the chain as reports and the copier's books name it: its
-// sentinel, the policy's serial and the turn, as a custodian's own copies
-// name their chains.
+// ChainName is how a chain of a ring is named where it is kept — a
+// custodian's own copies, a fleet server's chains — and in reports: its
+// sentinel's key ID, the serial of the policy, and the turn.
+func ChainName(sentinelID string, turn sentinel.RingTurn) string {
+	return fmt.Sprintf("%s-p%d-t%d", sentinelID, turn.PolicySerial, turn.Turn)
+}
+
+// name is the chain as reports and the copier's books name it (ChainName).
 func (ch Chain) name() string {
-	return fmt.Sprintf("%s-p%d-t%d", sentinel.KeyID(ch.Key), ch.Turn.PolicySerial, ch.Turn.Turn)
+	return ChainName(sentinel.KeyID(ch.Key), ch.Turn)
 }
 
 // Pass takes, once, what the holder lacks of every chain it keeps a copy
@@ -172,12 +177,15 @@ func (c *Copier) Pass(ctx context.Context) Report {
 }
 
 // Run passes until ctx ends, one pass every Every. What came and was not
-// kept is said in the log.
+// kept is said in the log, and — at debug — what no server gave.
 func (c *Copier) Run(ctx context.Context) error {
 	for {
 		rep := c.Pass(ctx)
 		for _, r := range rep.Refused {
 			c.log.Warn("a file of a copy came and was not kept", slog.String("file", r))
+		}
+		for _, m := range rep.Missed {
+			c.log.Debug("a file of a copy was given by no server this pass", slog.String("file", m))
 		}
 		select {
 		case <-ctx.Done():

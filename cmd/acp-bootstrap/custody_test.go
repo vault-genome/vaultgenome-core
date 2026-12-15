@@ -239,10 +239,11 @@ func TestNewDaemon_CustodyIsHeldToThePolicy(t *testing.T) {
 			c.Custody.PolicyPath = u.policy(t, "one.json", measurement, u.operator, func(p *failover.Policy) { p.Custody = nil })
 		}, "names no custodians; a destination of one authority is configured with source_authority"},
 		"a policy for another standby": {func(c *Config) { c.Custody.PolicyPath = u.policy(t, "elsewhere.json", other, u.operator, nil) }, "names as its standby a simulated at"},
-		// A ring's policy (ADR 0044) is not this destination's to take shares under.
+		// A ring's policy (ADR 0044) is a fleet server's, which genome.ring
+		// says this destination is: without it, none of the fleet's.
 		"a policy with a fleet": {func(c *Config) {
 			c.Custody.PolicyPath = u.policy(t, "fleet.json", measurement, u.operator, func(p *failover.Policy) { fleettest.Of(t, p) })
-		}, "names a fleet of 3 servers"},
+		}, "names a fleet; genome.ring says which of its servers this is"},
 		"no policy file":               {func(c *Config) { c.Custody.PolicyPath = filepath.Join(u.dir, "absent.json") }, "custody.policy_path"},
 		"no operator key":              {func(c *Config) { c.Custody.OperatorPublicKeyPath = filepath.Join(u.dir, "absent.pub") }, "custody.operator_public_key_path"},
 		"an operator key that is none": {func(c *Config) { c.Custody.OperatorPublicKeyPath = filepath.Join(u.dir, "garbage.pub") }, "custody.operator_public_key_path"},
@@ -333,6 +334,12 @@ func TestCustody_TheProfileDecidesWhoseKeysAreTaken(t *testing.T) {
 		if _, _, _, err := loadCustody(tc.cfg, cnsa, tee.ProviderSimulated, measurement, clock); err == nil || !bytes.Contains([]byte(err.Error()), []byte(tc.want)) {
 			t.Errorf("%s under cnsa: %v", name, err)
 		}
+	}
+	// The sentinel keys of a fleet's servers are held to the profile too.
+	fleetOnEd := func(p *failover.Policy) { allOnEC(p); fleettest.Of(t, p) }
+	if _, _, _, err := loadCustody(underEC(u.policy(t, "ec-fleet.json", measurement, operatorEC, fleetOnEd)), cnsa, tee.ProviderSimulated, measurement, clock); err == nil ||
+		!bytes.Contains([]byte(err.Error()), []byte("of fleet server 1 is a ed25519 key, which the cnsa profile does not accept")) {
+		t.Errorf("a fleet's sentinel keys under cnsa: %v", err)
 	}
 	policy, resolver, custody, err := loadCustody(underEC(u.policy(t, "ec-all.json", measurement, operatorEC, allOnEC)), cnsa, tee.ProviderSimulated, measurement, clock)
 	if err != nil {

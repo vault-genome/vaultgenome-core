@@ -1,0 +1,281 @@
+// Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/vault-genome/vaultgenome-core/internal/bootstrap/crosscloud"
+	"github.com/vault-genome/vaultgenome-core/internal/bootstrap/fleet"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/copies"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/machine"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
+	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/tlsclient"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
+)
+
+// fleetSide is what a server of a fleet runs beside its API (ADR 0044):
+// its view of the ring, the receiving side of the move of the turn that
+// view shows, and the copies of that turn's primary's chain.
+type fleetSide struct {
+	server  uint32
+	view    *failover.RingView
+	receive *fleet.Server
+	copier  *copies.Copier
+	log     *slog.Logger
+}
+
+// newFleetSide makes a fleet server of this destination: the one of index
+// genome.ring.server in the policy's fleet, under the sentinel key the
+// policy names for it, on a machine the policy pins for it.
+func newFleetSide(cfg Config, policy failover.Policy, signers keys.Resolver, custody *crosscloud.Custody, keystore *keys.InMemoryStore,
+	producer tee.Producer, kind tee.Provider, suites kms.SuitePolicy, clock shared_time.Clock, logger *slog.Logger) (*fleetSide, error) {
+	ring := cfg.Genome.Ring
+	at, ok := policy.FleetServer(ring.Server)
+	if !ok {
+		return nil, fmt.Errorf("acp-bootstrap: genome.ring.server: policy serial %d names no fleet server of index %d", policy.Serial, ring.Server)
+	}
+	pinned, _ := at.SentinelKey()
+	key, err := ringSentinelKey(cfg, pinned)
+	if err != nil {
+		return nil, err
+	}
+	anchors, err := cfg.Custody.anchors()
+	if err != nil {
+		return nil, fmt.Errorf("acp-bootstrap: %w", err)
+	}
+	if err := isFleetServer(policy, ring.Server, anchors, producer); err != nil {
+		return nil, err
+	}
+	transport, err := ringTransport(cfg)
+	if err != nil {
+		return nil, err
+	}
+
+	view, err := failover.NewRingView(failover.RingViewConfig{
+		Policy: policy, Server: ring.Server,
+		Ask: failover.StatementAsk{Policy: policy, Asker: sentinel.Asker{Server: ring.Server}, Key: key.Public(), Sign: key.Sign,
+			Anchors: anchors, Via: transport, Clock: clock},
+		Every: ring.Every(), Clock: clock, Log: logger,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("acp-bootstrap: %w", err)
+	}
+
+	sentinelOf := func(i uint32) (crypto.SuitePublicKey, bool) {
+		s, ok := policy.FleetServer(i)
+		if !ok {
+			return crypto.SuitePublicKey{}, false
+		}
+		k, _ := s.SentinelKey()
+		return k, true
+	}
+	digest := hex.EncodeToString(policy.Digest())
+	chainDir, chainHeld := chainsIn(ring.ChainsDir, policy)
+	receive, err := fleet.New(fleet.Config{
+		PolicySerial: policy.Serial, PolicySHA256: digest, Threshold: custody.Threshold, Custodians: custody.Custodians,
+		Signers: signers, ShareLife: custody.ShareLife, Suites: suites,
+		Index: ring.Server, SentinelKey: key,
+		FleetServer: func(i uint32) (crypto.SuitePublicKey, bool) {
+			if i == ring.Server {
+				return crypto.SuitePublicKey{}, false
+			}
+			return sentinelOf(i)
+		},
+		View: func() (uint64, uint32) {
+			shown := view.Primary()
+			return shown.Turn, shown.Primary
+		},
+		SentinelOf: sentinelOf,
+		ChainDir: func(server uint32, turn uint64) string {
+			k, _ := sentinelOf(server)
+			return chainDir(sentinel.KeyID(k), turn)
+		},
+		Copies:      chainHeld,
+		RestoreRoot: cfg.Genome.RestoreDir, Keys: keystore, TEE: producer, Kind: kind,
+		Machine:   func() (machine.Resources, error) { return machine.Read(cfg.Genome.RestoreDir) },
+		Gate:      gateConfig(cfg.Genome.Gate),
+		Retention: func() sentinel.Retention { return policy.Retention() }, MaxBundleBytes: cfg.Genome.MaxBundleBytes,
+		BodyReadTimeout: cfg.HTTP.WriteTimeout(), Rescan: time.Duration(cfg.Genome.RescanSeconds) * time.Second,
+		BearerToken: cfg.HTTP.BearerToken, Every: ring.Every(), Clock: clock, Logger: logger,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("acp-bootstrap: %w", err)
+	}
+
+	// What it copies: the chain of the turn its view shows, from that
+	// turn's primary first and then from the other servers of the fleet —
+	// not from itself; its own chain it seals, and does not copy.
+	copier, err := copies.New(copies.Config{
+		PolicySerial: policy.Serial, PolicySHA256: digest, Asker: sentinel.Asker{Server: ring.Server},
+		SigningKey: key.Public(), Sign: key.Sign,
+		Chains: func() []copies.Chain {
+			chains, err := ringChains(policy, ring.Server, view.Primary(), anchors, chainDir)
+			if err != nil {
+				logger.Error("the chain of the turn the ring is in cannot be copied", slog.String("err", err.Error()))
+			}
+			return chains
+		},
+		Open: transport, Clock: clock.Now, Every: ring.Every(), Logger: logger,
+	})
+	if err != nil {
+		receive.Close()
+		return nil, fmt.Errorf("acp-bootstrap: %w", err)
+	}
+	return &fleetSide{server: ring.Server, view: view, receive: receive, copier: copier, log: logger}, nil
+}
+
+// chainsIn is where a fleet server keeps the chains of the ring under
+// root: each in a directory of its own, by the name a custodian's copies
+// give it (copies.ChainName); and whether it holds one — what it gives of
+// its chains (crosscloud.CopiesConfig.Chain).
+func chainsIn(root string, policy failover.Policy) (dir func(sentinelID string, turn uint64) string, held func(sentinelID string, turn uint64) (string, bool)) {
+	digest := hex.EncodeToString(policy.Digest())
+	dir = func(sentinelID string, turn uint64) string {
+		return filepath.Join(root, copies.ChainName(sentinelID, sentinel.RingTurn{PolicySerial: policy.Serial, PolicySHA256: digest, Turn: turn}))
+	}
+	held = func(sentinelID string, turn uint64) (string, bool) {
+		d := dir(sentinelID, turn)
+		info, err := os.Stat(d)
+		return d, err == nil && info.IsDir()
+	}
+	return dir, held
+}
+
+// ringChains is what a fleet server copies (ADR 0044, decision 7): the
+// chain of the turn its view shows, from that turn's primary first and
+// then from the other servers of the fleet, not from itself, with the
+// bundles a failover may restore; nothing when it is that turn's primary
+// itself — its own chain it seals, and does not copy.
+func ringChains(policy failover.Policy, server uint32, shown failover.Shown, anchors func(tee.Provider) *tee.VerifierSpec,
+	dir func(sentinelID string, turn uint64) string) ([]copies.Chain, error) {
+	if shown.Primary == server {
+		return nil, nil
+	}
+	ch, err := policy.CopyChain(shown.Primary, shown.Turn, anchors)
+	if err != nil {
+		return nil, fmt.Errorf("turn %d of fleet server %d: %w", shown.Turn, shown.Primary, err)
+	}
+	ch.Dir, ch.Bundles = dir(sentinel.KeyID(ch.Key), shown.Turn), true
+	ch.Sources = slices.DeleteFunc(ch.Sources, func(s copies.Source) bool { return s.Server == server })
+	return []copies.Chain{ch}, nil
+}
+
+// ringSentinelKey is this server's sentinel key, from genome.ring's seed:
+// bare, or sealed to this host under its field's name. Its public key is
+// the one the policy names for the server.
+func ringSentinelKey(cfg Config, pinned crypto.SuitePublicKey) (*crypto.SigningKey, error) {
+	ring := cfg.Genome.Ring
+	seed, err := readSecret(cfg.TEE, ring.SentinelKey, 0, "genome.ring.sentinel_key")
+	if err != nil {
+		return nil, err
+	}
+	defer zero(seed)
+	key, err := crypto.LoadSigningKey(pinned.Suite, seed)
+	if err != nil {
+		return nil, fmt.Errorf("acp-bootstrap: genome.ring.sentinel_key (%q): %w", ring.SentinelKey, err)
+	}
+	if got := key.Public(); got.Suite != pinned.Suite || !slices.Equal(got.Bytes, pinned.Bytes) {
+		return nil, fmt.Errorf("acp-bootstrap: genome.ring.sentinel_key (%q) is the key %s; the policy names %s for fleet server %d",
+			ring.SentinelKey, sentinel.KeyID(got), sentinel.KeyID(pinned), ring.Server)
+	}
+	return key, nil
+}
+
+// isFleetServer holds this machine to the policy's fleet server of that
+// index as the others hold it: its TEE's report over a number of its own,
+// verified by what the policy pins for that server.
+func isFleetServer(policy failover.Policy, server uint32, anchors func(tee.Provider) *tee.VerifierSpec, producer tee.Producer) error {
+	pinned, _, err := policy.FleetVerifiers(server, anchors)
+	if err != nil {
+		return fmt.Errorf("acp-bootstrap: %w", err)
+	}
+	nonce := make([]byte, tee.NonceMinBytes)
+	if _, err := rand.Read(nonce); err != nil {
+		return fmt.Errorf("acp-bootstrap: %w", err)
+	}
+	ev, err := producer.Quote(nonce)
+	if err != nil {
+		return fmt.Errorf("acp-bootstrap: this machine's TEE gave no report: %w", err)
+	}
+	if _, err := pinned.Verify(ev, nonce); err != nil {
+		return fmt.Errorf("acp-bootstrap: this machine is not fleet server %d as policy serial %d pins it: %w", server, policy.Serial, err)
+	}
+	return nil
+}
+
+// ringTransport is how this server asks the other servers of its fleet:
+// with the fleet's token, and, when it is on, the client side of the
+// fleet's mTLS (tlsclient).
+func ringTransport(cfg Config) (*kms.HTTPTransport, error) {
+	t := cfg.Genome.Ring.Transport
+	token := cfg.HTTP.BearerToken
+	if t.BearerTokenFile != "" {
+		raw, err := readSecret(cfg.TEE, t.BearerTokenFile, 0, "genome.ring.transport.bearer_token_file")
+		if err != nil {
+			return nil, err
+		}
+		token = strings.TrimSpace(string(raw))
+		zero(raw)
+	}
+	client := &http.Client{}
+	if t.TLS.Enabled {
+		certPEM, err := os.ReadFile(t.TLS.ClientCert)
+		if err != nil {
+			return nil, fmt.Errorf("acp-bootstrap: genome.ring.transport.tls.client_cert: %w", err)
+		}
+		keyPEM, err := readSecret(cfg.TEE, t.TLS.ClientKey, 0, "genome.ring.transport.tls.client_key")
+		if err != nil {
+			return nil, err
+		}
+		defer zero(keyPEM)
+		caPEM, err := os.ReadFile(t.TLS.CABundle)
+		if err != nil {
+			return nil, fmt.Errorf("acp-bootstrap: genome.ring.transport.tls.ca_bundle: %w", err)
+		}
+		tc, err := tlsclient.Build(tlsclient.Config{CertPEM: certPEM, KeyPEM: keyPEM, CABundlePEM: caPEM, ServerName: t.TLS.ServerName})
+		if err != nil {
+			return nil, fmt.Errorf("acp-bootstrap: genome.ring.transport.tls: %w", err)
+		}
+		client.Transport = &http.Transport{TLSClientConfig: tc}
+	}
+	return kms.NewHTTPTransport(kms.HTTPTransportConfig{HTTPClient: client, BearerToken: token, RequestTimeout: t.RequestTimeout()}), nil
+}
+
+// run runs the view of the ring, the copies and the receiving side until
+// ctx ends; the channel it returns is closed when all three have.
+func (f *fleetSide) run(ctx context.Context) <-chan struct{} {
+	var wg sync.WaitGroup
+	copying := func(ctx context.Context) {
+		if err := f.copier.Run(ctx); err != nil && ctx.Err() == nil {
+			f.log.Error("the copies of the ring's chains stopped", slog.String("err", err.Error()))
+		}
+	}
+	for _, run := range []func(context.Context){f.view.Run, copying, f.receive.Run} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			run(ctx)
+		}()
+	}
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	return done
+}

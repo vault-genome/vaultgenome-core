@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/vault-genome/vaultgenome-core/internal/genome/copies"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sharekeys"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
@@ -64,7 +65,7 @@ func copyName(sentinelID string, turn *sentinel.RingTurn) string {
 	if turn == nil {
 		return sentinelID
 	}
-	return fmt.Sprintf("%s-p%d-t%d", sentinelID, turn.PolicySerial, turn.Turn)
+	return copies.ChainName(sentinelID, *turn)
 }
 
 // ringChain reads a name of the copy as the chain of a turn of the ring:

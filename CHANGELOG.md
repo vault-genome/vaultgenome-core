@@ -523,6 +523,30 @@ given release can still open.
   before. The latest turn a key was restored on it before a start it
   reads from the signed receipts of every turn. The ring drills now run
   their fleet servers on it. acp-bootstrap does not run it yet.
+- **acp-bootstrap is a server of a fleet** (ADR 0044; `cmd/acp-bootstrap`,
+  `genome.ring`). Under a policy that names a fleet, `genome.ring` says
+  which of its servers this destination is: its index, the file of its
+  sentinel's seed, the directory its copies of the ring's chains are kept
+  in, and how it asks the other servers — the fleet's bearer token, its
+  client certificate and the CA their certificates are held to — and how
+  often. Before it serves it is held to the policy: the seed must give the
+  sentinel key the policy names for that index, and a report of its TEE,
+  on a nonce of its own, must verify under what the policy pins for that
+  server — the image, the chip or the provider, the floor under the
+  firmware. Then it views the ring, copies the chain of the turn its view
+  shows — from that turn's primary first, then from the others, never
+  from itself, with the bundles a failover may restore — and takes the
+  move of that turn, saying of itself, under its sentinel's key, to the
+  servers of the fleet that ask; the ring view, the copier and the
+  receiving side above run in it. A fleet server needs custody and a gate
+  that is required, and neither `genome.bundle_dir` nor
+  `genome.after_restore`; a policy of a fleet with a reserve of
+  custodians, a policy of a fleet with no `genome.ring`, and
+  `genome.ring` under a policy of one standby are refused by name, and a
+  fleet's sentinel keys are held to the crypto profile. `seal-keys` seals
+  the sentinel's seed, the client key and the token. A chain's directory
+  is named in one place (`copies.ChainName`). The ring's hand does not run
+  in it yet.
 
 ### Changed
 

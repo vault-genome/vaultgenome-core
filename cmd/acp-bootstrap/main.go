@@ -208,6 +208,9 @@ type daemon struct {
 	receiver *crosscloud.Receiver
 	keystore *keys.InMemoryStore
 	restorer *restorer.Restorer // nil unless genome restore is configured
+	// fleet is a server of a fleet's: its view of the ring, the receiving of
+	// each turn's move, its copies (nil unless genome.ring is configured).
+	fleet *fleetSide
 
 	api      *http.Server
 	apiLn    net.Listener
@@ -247,6 +250,16 @@ func newDaemon(cfg Config, logger *slog.Logger) (*daemon, error) {
 	}
 	if err != nil {
 		return nil, err
+	}
+	// A server of a fleet takes each turn's move with a receiver and a
+	// restorer of their own; a destination of one standby with one of each.
+	switch {
+	case policy.NamesFleet() && cfg.Genome.Ring == nil:
+		return nil, fmt.Errorf("acp-bootstrap: custody.policy_path: policy serial %d names a fleet; genome.ring says which of its servers this is", policy.Serial)
+	case cfg.Genome.Ring != nil && !policy.NamesFleet():
+		return nil, errors.New("acp-bootstrap: genome.ring is a server's of a fleet, and the custody policy names none")
+	case cfg.Genome.Ring != nil:
+		return newFleetDaemon(cfg, logger, policy, sourceResolver, custody, producer, kind, clock)
 	}
 
 	// Unwrapped DEKs land here. Each is encapsulated with the X25519 KEM
@@ -363,15 +376,8 @@ func newDaemon(cfg Config, logger *slog.Logger) (*daemon, error) {
 		return nil, err
 	}
 	d := &daemon{log: logger, receiver: receiver, keystore: keystore, restorer: rest, api: api, apiLn: apiLn}
-
-	if cfg.Health.ListenAddress != "" {
-		ln, err := net.Listen("tcp", cfg.Health.ListenAddress)
-		if err != nil {
-			_ = apiLn.Close()
-			return nil, fmt.Errorf("acp-bootstrap: bind health %s: %w", cfg.Health.ListenAddress, err)
-		}
-		d.health = &http.Server{ReadHeaderTimeout: 3 * time.Second, Handler: buildHealthMux()}
-		d.healthLn = ln
+	if err := d.listenHealth(cfg); err != nil {
+		return nil, err
 	}
 
 	if kind == tee.ProviderSimulated {
@@ -406,9 +412,12 @@ func (d *daemon) serve(ctx context.Context) error {
 	go func() { errCh <- d.api.Serve(d.apiLn) }()
 	restoreCtx, stopRestorer := context.WithCancel(context.Background())
 	restorerDone := make(chan struct{})
-	if d.restorer != nil {
+	switch {
+	case d.restorer != nil:
 		go func() { d.restorer.Run(restoreCtx); close(restorerDone) }()
-	} else {
+	case d.fleet != nil:
+		go func() { <-d.fleet.run(restoreCtx); close(restorerDone) }()
+	default:
 		close(restorerDone)
 	}
 	defer func() { stopRestorer(); <-restorerDone }()
@@ -440,6 +449,65 @@ func (d *daemon) serve(ctx context.Context) error {
 	}
 	d.log.Info("acp-bootstrap stopped")
 	return serveErr
+}
+
+// listenHealth binds the health port, when one is configured.
+func (d *daemon) listenHealth(cfg Config) error {
+	if cfg.Health.ListenAddress == "" {
+		return nil
+	}
+	ln, err := net.Listen("tcp", cfg.Health.ListenAddress)
+	if err != nil {
+		_ = d.apiLn.Close()
+		return fmt.Errorf("acp-bootstrap: bind health %s: %w", cfg.Health.ListenAddress, err)
+	}
+	d.health = &http.Server{ReadHeaderTimeout: 3 * time.Second, Handler: buildHealthMux()}
+	d.healthLn = ln
+	return nil
+}
+
+// newFleetDaemon is the daemon of a server of a fleet (ADR 0044): its API
+// serves the receiving side of the turn its view of the ring shows.
+func newFleetDaemon(cfg Config, logger *slog.Logger, policy failover.Policy, signers keys.Resolver, custody *crosscloud.Custody,
+	producer tee.Producer, kind tee.Provider, clock shared_time.Clock) (*daemon, error) {
+	keystore := keys.NewInMemoryStore(clock)
+	suites, err := cfg.Crypto.Policy()
+	if err != nil {
+		return nil, fmt.Errorf("acp-bootstrap: crypto: %w", err)
+	}
+	side, err := newFleetSide(cfg, policy, signers, custody, keystore, producer, kind, suites, clock, logger)
+	if err != nil {
+		return nil, err
+	}
+	api, apiLn, err := buildHTTPServer(cfg.TEE, cfg.HTTP, side.receive, logger)
+	if err != nil {
+		side.receive.Close()
+		return nil, err
+	}
+	d := &daemon{log: logger, keystore: keystore, fleet: side, api: api, apiLn: apiLn}
+	if err := d.listenHealth(cfg); err != nil {
+		side.receive.Close()
+		return nil, err
+	}
+	if kind == tee.ProviderSimulated {
+		logger.Warn("SIMULATED TEE: no hardware isolation — its Evidence is signed by a key read from a file; development and tests only")
+	}
+	turn, primary := side.receive.Taking()
+	logger.Info("acp-bootstrap ready: a server of a fleet",
+		"version", version,
+		"commit", commit,
+		"http_listen", apiLn.Addr().String(),
+		"tls", cfg.HTTP.TLS.Enabled,
+		"tee_provider", string(kind),
+		"measurement_hex", fmt.Sprintf("%x", producer.Measurement()),
+		"custody", custodyWord(policy),
+		"fleet_server", side.server,
+		"turn_taken", turn,
+		"its_primary", primary,
+		"chains_dir", cfg.Genome.Ring.ChainsDir,
+		"restore_dir", cfg.Genome.RestoreDir,
+	)
+	return d, nil
 }
 
 // gateConfig turns the genome.gate section into the restorer's gate.
@@ -574,20 +642,35 @@ func loadCustody(cfg CustodyConfig, sigPol kms.SignaturePolicy, kind tee.Provide
 	if err != nil {
 		return fail(fmt.Errorf("acp-bootstrap: custody.policy_path: %w", err))
 	}
-	// A policy with a fleet is a ring's (ADR 0044). This destination takes
-	// the shares of the one failover to the standby a policy names.
-	if err := p.OneStandby(); err != nil {
-		return fail(fmt.Errorf("acp-bootstrap: custody.policy_path: %w", err))
-	}
-	switch {
-	case p.Custody == nil:
+	if p.Custody == nil {
 		return fail(fmt.Errorf("acp-bootstrap: custody.policy_path: policy serial %d names no custodians; a destination of one authority is configured with source_authority", p.Serial))
-	case !p.Allows(kind, measurement):
-		return fail(fmt.Errorf("acp-bootstrap: custody.policy_path: policy serial %d names as its standby a %s at %v; this destination is a %s at %x", p.Serial, p.Standby.Kind, p.Standby.Measurements, kind, []byte(measurement)))
 	}
-	sentinelKey, sid := p.Sentinel()
-	if err := sigPol.CheckAcceptedKey("the policy's sentinel key "+sid, sentinelKey.Suite); err != nil {
-		return fail(fmt.Errorf("acp-bootstrap: custody.policy_path: %w", err))
+	if p.NamesFleet() {
+		// A server of a fleet (ADR 0044): which of its servers this is, and
+		// that this machine is that one, genome.ring says and the policy
+		// holds it to (newFleetSide). The set of custodians does not change
+		// under a fleet here: a reserve under a fleet is not carried out.
+		if len(p.Custody.Reserve) > 0 {
+			return fail(fmt.Errorf("acp-bootstrap: custody.policy_path: policy serial %d names a fleet and a reserve of custodians: a set of custodians that changes under a fleet is not carried out here", p.Serial))
+		}
+		for _, s := range p.Fleet.Servers {
+			k, id := s.SentinelKey()
+			if err := sigPol.CheckAcceptedKey(fmt.Sprintf("the sentinel key %s of fleet server %d", id, s.Index), k.Suite); err != nil {
+				return fail(fmt.Errorf("acp-bootstrap: custody.policy_path: %w", err))
+			}
+		}
+	} else {
+		// The shares of the one failover to the standby the policy names.
+		if err := p.OneStandby(); err != nil {
+			return fail(fmt.Errorf("acp-bootstrap: custody.policy_path: %w", err))
+		}
+		if !p.Allows(kind, measurement) {
+			return fail(fmt.Errorf("acp-bootstrap: custody.policy_path: policy serial %d names as its standby a %s at %v; this destination is a %s at %x", p.Serial, p.Standby.Kind, p.Standby.Measurements, kind, measurement))
+		}
+		sentinelKey, sid := p.Sentinel()
+		if err := sigPol.CheckAcceptedKey("the policy's sentinel key "+sid, sentinelKey.Suite); err != nil {
+			return fail(fmt.Errorf("acp-bootstrap: custody.policy_path: %w", err))
+		}
 	}
 	resolver := custodianKeys{}
 	// A share is kept for as long as the policy has a custodian's decision

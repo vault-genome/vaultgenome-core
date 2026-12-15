@@ -1,0 +1,521 @@
+// Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"log/slog"
+	"math/big"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
+	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
+	"github.com/vault-genome/vaultgenome-core/test/fleettest"
+)
+
+// sentinelSeed is a fleet server's sentinel key and the seed it is of.
+func sentinelSeed(t *testing.T) (*crypto.SigningKey, []byte) {
+	t.Helper()
+	seed := make([]byte, 32)
+	if _, err := rand.Read(seed); err != nil {
+		t.Fatal(err)
+	}
+	key, err := crypto.LoadSigningKey(crypto.SuiteEd25519, seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key, seed
+}
+
+// aFleet is a destination under custody that is fleet server 2 of the
+// policy's fleet: its sentinel's seed in a file of its own, the fleet's
+// servers 2 and 3 under sentinel keys the test holds, server 2 pinned at
+// this destination's simulated TEE.
+type aFleet struct {
+	*underCustody
+	two, three *crypto.SigningKey
+	seed       string
+	policy     string
+}
+
+func newAFleet(t *testing.T, edit func(p *failover.Policy)) *aFleet {
+	t.Helper()
+	f := &aFleet{underCustody: newUnderCustody(t)}
+	var seed []byte
+	f.two, seed = sentinelSeed(t)
+	f.three, _ = sentinelSeed(t)
+	f.seed = filepath.Join(f.dir, "sentinel.seed")
+	writeFile(t, f.seed, seed)
+	producer := f.producer(t)
+	f.policy = f.underCustody.policy(t, "fleet.json", producer.Measurement(), f.operator, func(p *failover.Policy) {
+		fleettest.Of(t, p)
+		p.Fleet.Servers[1].Sentinel.PublicKey, p.Fleet.Servers[1].Sentinel.AttestorPublicKey = f.two.Public().Bytes, []byte(producer.PublicKey())
+		p.Fleet.Servers[2].Sentinel.PublicKey = f.three.Public().Bytes
+		if edit != nil {
+			edit(p)
+		}
+	})
+	return f
+}
+
+// config is fleet server 2's configuration under the fleet's policy.
+func (f *aFleet) config() Config {
+	c := f.underCustody.config(f.policy)
+	c.Custody.InsecureSimulatedCustodians = true
+	c.Genome.BundleDir = ""
+	c.Genome.Gate = &GateConfig{Command: []string{"/bin/true"}, Required: true}
+	c.Genome.Ring = &RingConfig{Server: 2, SentinelKey: f.seed, ChainsDir: filepath.Join(f.dir, "chains"), EverySeconds: 1}
+	return c
+}
+
+// carried takes a question to the daemon's own address, whichever
+// endpoint of the fleet it was asked of: the daemon listens on a port of
+// the test's.
+type carried struct {
+	to  string
+	via *kms.HTTPTransport
+}
+
+func (c carried) FetchStatement(ctx context.Context, _ string, query []byte, limit int64) ([]byte, error) {
+	return c.via.FetchStatement(ctx, c.to, query, limit)
+}
+
+// A fleet server's section is held to what it needs before anything is
+// read: custody, a gate that is required, no bundle directory of one
+// standby and no after_restore, its index and sentinel key, a chains
+// directory apart from the restores, and the client side of mTLS whole.
+func TestConfig_AFleetServersSection(t *testing.T) {
+	f := newAFleet(t, nil)
+	if err := f.config().Validate(); err != nil {
+		t.Fatalf("a fleet server's section: %v", err)
+	}
+	for name, tc := range map[string]struct {
+		edit func(c *Config)
+		want string
+	}{
+		"no custody": {func(c *Config) {
+			c.Custody = CustodyConfig{}
+			c.SourceAuthority = f.destination.config().SourceAuthority
+		}, "genome.ring needs custody"},
+		"a bundle directory":     {func(c *Config) { c.Genome.BundleDir = filepath.Join(f.dir, "outbox") }, "genome.bundle_dir is a destination's of one standby"},
+		"an after_restore":       {func(c *Config) { c.Genome.AfterRestore = &AfterRestoreConfig{Command: []string{"/bin/true"}} }, "on a fleet server the ring's hand takes its place"},
+		"a gate not required":    {func(c *Config) { c.Genome.Gate.Required = false }, "genome.ring needs genome.gate with required set"},
+		"no gate":                {func(c *Config) { c.Genome.Gate = nil }, "genome.ring needs genome.gate with required set"},
+		"no index":               {func(c *Config) { c.Genome.Ring.Server = 0 }, "genome.ring.server"},
+		"no sentinel key":        {func(c *Config) { c.Genome.Ring.SentinelKey = "" }, "genome.ring.sentinel_key required"},
+		"no chains directory":    {func(c *Config) { c.Genome.Ring.ChainsDir = "" }, "genome.ring.chains_dir required"},
+		"a relative chains dir":  {func(c *Config) { c.Genome.Ring.ChainsDir = "chains" }, "genome.ring.chains_dir \"chains\" must be an absolute path"},
+		"chains inside restores": {func(c *Config) { c.Genome.Ring.ChainsDir = filepath.Join(c.Genome.RestoreDir, "chains") }, "genome.ring.chains_dir and genome.restore_dir must be separate"},
+		"a negative pace":        {func(c *Config) { c.Genome.Ring.EverySeconds = -1 }, "must not be negative"},
+		"a negative timeout":     {func(c *Config) { c.Genome.Ring.Transport.RequestTimeoutSeconds = -1 }, "must not be negative"},
+		"half a client's TLS": {func(c *Config) {
+			c.Genome.Ring.Transport.TLS = RingTLSConfig{Enabled: true, ClientCert: "/etc/fleet/client.crt"}
+		}, "client_cert, client_key and ca_bundle required when enabled"},
+		"no CA bundle": {func(c *Config) {
+			c.Genome.Ring.Transport.TLS = RingTLSConfig{Enabled: true, ClientCert: "/etc/fleet/client.crt", ClientKey: "/etc/fleet/client.key"}
+		}, "client_cert, client_key and ca_bundle required when enabled"},
+		"no client key": {func(c *Config) {
+			c.Genome.Ring.Transport.TLS = RingTLSConfig{Enabled: true, ClientCert: "/etc/fleet/client.crt", CABundle: "/etc/fleet/ca.crt"}
+		}, "client_cert, client_key and ca_bundle required when enabled"},
+	} {
+		c := f.config()
+		tc.edit(&c)
+		if err := c.Validate(); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v; want %q", name, err, tc.want)
+		}
+	}
+	r := RingConfig{}
+	if r.Every() != 2*time.Second || r.Transport.RequestTimeout() != 30*time.Second {
+		t.Fatalf("the defaults: every %s, timeout %s", r.Every(), r.Transport.RequestTimeout())
+	}
+}
+
+// The secret files of a fleet server are its sentinel's seed, and its
+// mTLS client key and the fleet's token when it names them: seal-keys
+// seals them, a Nitro enclave fetches them.
+func TestSecretFiles_AFleetServersKeys(t *testing.T) {
+	f := newAFleet(t, nil)
+	c := f.config()
+	c.Genome.Ring.Transport = RingTransportConfig{BearerTokenFile: "/etc/fleet/token", TLS: RingTLSConfig{Enabled: true, ClientKey: "/etc/fleet/client.key"}}
+	names := map[string]string{}
+	for _, e := range secretFiles(c) {
+		names[e.Name] = e.Path
+	}
+	if names["genome.ring.sentinel_key"] != f.seed || names["genome.ring.transport.tls.client_key"] != "/etc/fleet/client.key" ||
+		names["genome.ring.transport.bearer_token_file"] != "/etc/fleet/token" {
+		t.Fatalf("the secret files: %v", names)
+	}
+}
+
+// acp-bootstrap runs as fleet server 2: under the sentinel key the policy
+// names for it, on the machine the policy pins for it, it says of itself
+// to another server of the fleet that asks — standing by, under its
+// sentinel's key and its TEE's report —, and stops when asked.
+func TestNewDaemon_AFleetServer(t *testing.T) {
+	f := newAFleet(t, nil)
+	said := &lockedLog{}
+	d, err := newDaemon(f.config(), slog.New(slog.NewTextHandler(said, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	go func() { served <- d.serve(ctx) }()
+	// Its view asks the other servers of the fleet, and its copier the
+	// chain of turn 0 of them: neither is there, and the log says so.
+	for deadline := time.Now().Add(10 * time.Second); !said.has("a fleet server's statement was not taken") || !said.has("a file of a copy was given by no server this pass") ||
+		!said.has("this fleet server takes the move of the turn its view of the ring shows"); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the view of the ring and the copies do not run; the log:\n%s", said.String())
+		}
+	}
+
+	raw, err := os.ReadFile(f.policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, err := failover.Parse(raw, crypto.SuitePublicKey{Suite: crypto.SuiteEd25519, Bytes: f.operator.Public().Bytes}, "operator-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask := failover.StatementAsk{Policy: policy, Asker: sentinel.Asker{Server: 3}, Key: f.three.Public(), Sign: f.three.Sign,
+		Anchors: func(kind tee.Provider) *tee.VerifierSpec { return &tee.VerifierSpec{Provider: kind} },
+		Via:     carried{to: "http://" + d.apiLn.Addr().String(), via: kms.NewHTTPTransport(kms.HTTPTransportConfig{})},
+		Clock:   shared_time.NewSystemClock()}
+	got, err := ask.Of(ctx, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := got.Statement; s.Role != sentinel.RoleStandingBy || s.Server != 2 || s.Sentinel != sentinel.KeyID(f.two.Public()) || s.Turn != nil {
+		t.Fatalf("fleet server 2's statement: %+v", s)
+	}
+	if turn, primary := d.fleet.receive.Taking(); turn != 0 || primary != 1 {
+		t.Fatalf("it takes the move of turn %d on fleet server %d; nothing has shown it more than the policy", turn, primary)
+	}
+	cancel()
+	select {
+	case err := <-served:
+		if err != nil {
+			t.Fatalf("serve: %v", err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("the daemon did not stop")
+	}
+}
+
+// A fleet server is held to the policy before it serves: the sentinel key
+// the policy names for its index, the machine the policy pins for it, an
+// index the fleet has; a policy of a fleet with a reserve of custodians,
+// a policy of a fleet with no genome.ring, and genome.ring under a policy
+// of one standby, are refused.
+func TestNewDaemon_AFleetServerIsHeldToThePolicy(t *testing.T) {
+	_, otherSeed := sentinelSeed(t)
+	for name, tc := range map[string]struct {
+		policy func(p *failover.Policy)
+		config func(f *aFleet, c *Config)
+		want   func(f *aFleet) string
+	}{
+		"another sentinel key": {nil, func(f *aFleet, c *Config) {
+			path := filepath.Join(f.dir, "other.seed")
+			writeFile(t, path, otherSeed)
+			c.Genome.Ring.SentinelKey = path
+		}, func(f *aFleet) string {
+			return "the policy names " + sentinel.KeyID(f.two.Public()) + " for fleet server 2"
+		}},
+		"another machine": {func(p *failover.Policy) { p.Fleet.Servers[1].Sentinel.AttestorPublicKey = bytes.Repeat([]byte{7}, 32) }, nil,
+			func(*aFleet) string { return "this machine is not fleet server 2 as policy serial 9 pins it" }},
+		"an index the fleet has not": {nil, func(_ *aFleet, c *Config) { c.Genome.Ring.Server = 9 },
+			func(*aFleet) string { return "policy serial 9 names no fleet server of index 9" }},
+		"no seed": {nil, func(f *aFleet, c *Config) { c.Genome.Ring.SentinelKey = filepath.Join(f.dir, "absent.seed") },
+			func(*aFleet) string { return "genome.ring.sentinel_key" }},
+		"a fleet and a reserve": {func(p *failover.Policy) { withReserve(t, keys.NewInMemoryStore(shared_time.NewSystemClock()))(p) }, nil,
+			func(*aFleet) string { return "names a fleet and a reserve of custodians" }},
+		"a fleet and no genome.ring": {nil, func(_ *aFleet, c *Config) {
+			c.Genome.Ring, c.Genome.BundleDir = nil, c.Genome.RestoreDir+"-outbox"
+		}, func(*aFleet) string { return "names a fleet; genome.ring says which of its servers this is" }},
+		"genome.ring under one standby": {nil, func(f *aFleet, c *Config) {
+			c.Custody.PolicyPath = f.underCustody.policy(t, "one.json", f.producer(t).Measurement(), f.operator, nil)
+		}, func(*aFleet) string { return "genome.ring is a server's of a fleet, and the custody policy names none" }},
+	} {
+		f := newAFleet(t, tc.policy)
+		c := f.config()
+		if tc.config != nil {
+			tc.config(f, &c)
+		}
+		d, err := newDaemon(c, quietLog)
+		if err == nil {
+			_ = d.apiLn.Close()
+			if d.fleet != nil {
+				d.fleet.receive.Close()
+			}
+			t.Errorf("%s: the daemon started", name)
+			continue
+		}
+		if want := tc.want(f); !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v; want %q", name, err, want)
+		}
+	}
+}
+
+// fleetPolicy is the fleet's policy as the daemon reads it.
+func (f *aFleet) fleetPolicy(t *testing.T) failover.Policy {
+	t.Helper()
+	raw, err := os.ReadFile(f.policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := failover.Parse(raw, crypto.SuitePublicKey{Suite: crypto.SuiteEd25519, Bytes: f.operator.Public().Bytes}, "operator-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func simulatedOnly(kind tee.Provider) *tee.VerifierSpec {
+	if kind != tee.ProviderSimulated {
+		return nil
+	}
+	return &tee.VerifierSpec{Provider: kind}
+}
+
+// A fleet server keeps each chain of the ring in a directory of its own
+// under chains_dir, by the name a custodian's copies give it, and holds a
+// chain once that directory is there.
+func TestChainsIn(t *testing.T) {
+	f := newAFleet(t, nil)
+	p := f.fleetPolicy(t)
+	root := t.TempDir()
+	dir, held := chainsIn(root, p)
+	want := filepath.Join(root, sentinel.KeyID(f.two.Public())+"-p9-t3")
+	if got := dir(sentinel.KeyID(f.two.Public()), 3); got != want {
+		t.Fatalf("the chain of turn 3 is kept in %s, want %s", got, want)
+	}
+	if d, ok := held(sentinel.KeyID(f.two.Public()), 3); ok || d != want {
+		t.Fatalf("a chain not kept is held: %s %v", d, ok)
+	}
+	if err := os.MkdirAll(want, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if d, ok := held(sentinel.KeyID(f.two.Public()), 3); !ok || d != want {
+		t.Fatalf("a chain kept is not held: %s %v", d, ok)
+	}
+	// A file where the chain of turn 4 would be kept is no chain.
+	if err := os.WriteFile(dir(sentinel.KeyID(f.two.Public()), 4), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if d, ok := held(sentinel.KeyID(f.two.Public()), 4); ok {
+		t.Fatalf("a file is held as a chain: %s", d)
+	}
+}
+
+// A fleet server copies the chain of the turn its view shows — from that
+// turn's primary first, and from the other servers, not from itself, with
+// the bundles —, and nothing when it is that turn's primary itself.
+func TestRingChains(t *testing.T) {
+	f := newAFleet(t, nil)
+	p := f.fleetPolicy(t)
+	dir, _ := chainsIn("/var/lib/acp/chains", p)
+	chains, err := ringChains(p, 2, failover.Shown{Turn: 0, Primary: 1}, simulatedOnly, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	one, _ := p.FleetServer(1)
+	oneKey, _ := one.SentinelKey()
+	if len(chains) != 1 {
+		t.Fatalf("chains %+v", chains)
+	}
+	ch := chains[0]
+	if ch.Server != 1 || ch.Turn.Turn != 0 || !ch.Bundles || ch.Dir != dir(sentinel.KeyID(oneKey), 0) ||
+		len(ch.Sources) != 2 || ch.Sources[0].Server != 1 || ch.Sources[1].Server != 3 {
+		t.Fatalf("the chain of turn 0: %+v", ch)
+	}
+	if own, err := ringChains(p, 2, failover.Shown{Turn: 1, Primary: 2}, simulatedOnly, dir); err != nil || len(own) != 0 {
+		t.Fatalf("the server's own chain: %+v, %v", own, err)
+	}
+	if _, err := ringChains(p, 2, failover.Shown{Turn: 1, Primary: 9}, simulatedOnly, dir); err == nil {
+		t.Fatal("a chain of a server the fleet has not")
+	}
+}
+
+// fleetPKI is a CA of the fleet, a server certificate for 127.0.0.1 and a
+// client certificate it signed, in PEM files under dir; and a second CA.
+func fleetPKI(t *testing.T, dir string) (serverCert tls.Certificate, ca *x509.CertPool, clientCert, clientKey, caFile, otherCA string) {
+	t.Helper()
+	newKey := func() *ecdsa.PrivateKey {
+		k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+	write := func(name, typ string, der []byte) string {
+		path := filepath.Join(dir, name)
+		writeFile(t, path, pem.EncodeToMemory(&pem.Block{Type: typ, Bytes: der}))
+		return path
+	}
+	mkCA := func(name string) (*x509.Certificate, *ecdsa.PrivateKey, []byte) {
+		k := newKey()
+		tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: name}, NotBefore: time.Now().Add(-time.Hour),
+			NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+		der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &k.PublicKey, k)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := x509.ParseCertificate(der)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c, k, der
+	}
+	caCert, caKey, caDER := mkCA("fleet-ca")
+	_, _, otherDER := mkCA("another-ca")
+	issue := func(serial int64, usage x509.ExtKeyUsage) ([]byte, *ecdsa.PrivateKey) {
+		k := newKey()
+		tmpl := &x509.Certificate{SerialNumber: big.NewInt(serial), Subject: pkix.Name{CommonName: "fleet"}, NotBefore: time.Now().Add(-time.Hour),
+			NotAfter: time.Now().Add(time.Hour), ExtKeyUsage: []x509.ExtKeyUsage{usage}, IPAddresses: []net.IP{net.ParseIP("127.0.0.1")},
+			KeyUsage: x509.KeyUsageDigitalSignature}
+		der, err := x509.CreateCertificate(rand.Reader, tmpl, caCert, &k.PublicKey, caKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return der, k
+	}
+	sDER, sKey := issue(2, x509.ExtKeyUsageServerAuth)
+	cDER, cKey := issue(3, x509.ExtKeyUsageClientAuth)
+	sKeyDER, err := x509.MarshalECPrivateKey(sKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cKeyDER, err := x509.MarshalECPrivateKey(cKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverCert, err = tls.X509KeyPair(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: sDER}), pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: sKeyDER}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca = x509.NewCertPool()
+	ca.AddCert(caCert)
+	return serverCert, ca, write("client.crt", "CERTIFICATE", cDER), write("client.key", "EC PRIVATE KEY", cKeyDER),
+		write("ca.crt", "CERTIFICATE", caDER), write("other-ca.crt", "CERTIFICATE", otherDER)
+}
+
+// A fleet server asks the others with the fleet's token, presenting its
+// client certificate and holding theirs to the fleet's CA: a server that
+// requires both answers it; the daemon's own token, another CA, or no TLS
+// at all, and it does not. A file the section names that is not there is
+// said by its name.
+func TestRingTransport(t *testing.T) {
+	dir := t.TempDir()
+	serverCert, ca, clientCert, clientKey, caFile, otherCA := fleetPKI(t, dir)
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer fleet-token" {
+			http.Error(w, "no", http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte("the statement"))
+	}))
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{serverCert}, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: ca, MinVersion: tls.VersionTLS13}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	token := filepath.Join(dir, "fleet.token")
+	writeFile(t, token, []byte("fleet-token\n"))
+
+	base := func() Config {
+		c := DefaultConfig()
+		c.HTTP.BearerToken = "own-token"
+		c.Genome.Ring = &RingConfig{Transport: RingTransportConfig{BearerTokenFile: token,
+			TLS: RingTLSConfig{Enabled: true, ClientCert: clientCert, ClientKey: clientKey, CABundle: caFile}}}
+		return c
+	}
+	ask := func(c Config) ([]byte, error) {
+		tr, err := ringTransport(c)
+		if err != nil {
+			return nil, err
+		}
+		return tr.FetchStatement(context.Background(), srv.URL, []byte("a question"), 1<<10)
+	}
+	if got, err := ask(base()); err != nil || string(got) != "the statement" {
+		t.Fatalf("the fleet's token, its client certificate and its CA: %q, %v", got, err)
+	}
+	for name, edit := range map[string]func(c *Config){
+		"the daemon's own token": func(c *Config) { c.Genome.Ring.Transport.BearerTokenFile = "" },
+		"another CA":             func(c *Config) { c.Genome.Ring.Transport.TLS.CABundle = otherCA },
+		"no TLS":                 func(c *Config) { c.Genome.Ring.Transport.TLS = RingTLSConfig{} },
+	} {
+		c := base()
+		edit(&c)
+		if got, err := ask(c); err == nil {
+			t.Errorf("%s: answered %q", name, got)
+		}
+	}
+	for name, tc := range map[string]struct {
+		edit func(c *Config)
+		want string
+	}{
+		"no certificate": {func(c *Config) { c.Genome.Ring.Transport.TLS.ClientCert = filepath.Join(dir, "absent.crt") }, "genome.ring.transport.tls.client_cert"},
+		"no key":         {func(c *Config) { c.Genome.Ring.Transport.TLS.ClientKey = filepath.Join(dir, "absent.key") }, "genome.ring.transport.tls.client_key"},
+		"no CA bundle":   {func(c *Config) { c.Genome.Ring.Transport.TLS.CABundle = filepath.Join(dir, "absent.crt") }, "genome.ring.transport.tls.ca_bundle"},
+		"no token":       {func(c *Config) { c.Genome.Ring.Transport.BearerTokenFile = filepath.Join(dir, "absent.token") }, "genome.ring.transport.bearer_token_file"},
+		"another's key":  {func(c *Config) { c.Genome.Ring.Transport.TLS.ClientKey = filepath.Join(dir, "other.key") }, "genome.ring.transport.tls"},
+	} {
+		c := base()
+		if name == "another's key" {
+			k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			der, err := x509.MarshalECPrivateKey(k)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, filepath.Join(dir, "other.key"), pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der}))
+		}
+		tc.edit(&c)
+		if _, err := ringTransport(c); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v; want %q", name, err, tc.want)
+		}
+	}
+}
+
+// lockedLog is a log the daemon writes to from its goroutines.
+type lockedLog struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+func (l *lockedLog) has(s string) bool { return strings.Contains(l.String(), s) }

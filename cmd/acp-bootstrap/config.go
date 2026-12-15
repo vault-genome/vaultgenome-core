@@ -390,6 +390,76 @@ type GenomeConfig struct {
 	// gate passed (ADR 0041): what goes on at this destination — training,
 	// a sentinel, answers — is started by it. It needs gate.required.
 	AfterRestore *AfterRestoreConfig `json:"after_restore,omitempty"`
+
+	// Ring, when set, makes this destination a server of the fleet the
+	// custody policy names (ADR 0044): it takes the move of the turn its
+	// view of the ring shows, keeps copies of the ring's chains, and says
+	// of itself to those the policy names. It needs custody, a policy that
+	// names a fleet, gate.required, and no bundle_dir or after_restore.
+	Ring *RingConfig `json:"ring,omitempty"`
+}
+
+// RingConfig is what a server of a fleet runs by.
+type RingConfig struct {
+	// Server is this server's index in the policy's fleet.
+	Server uint32 `json:"server"`
+	// SentinelKey is the seed of this server's sentinel key: its bare bytes,
+	// or the file sealed to this host by `acp-bootstrap seal-keys` under
+	// "genome.ring.sentinel_key". Its public key is the one the policy
+	// names for Server.
+	SentinelKey string `json:"sentinel_key"`
+	// ChainsDir keeps the chains of the ring: this server's copies of the
+	// others', each in <chains_dir>/<sentinel>-p<serial>-t<turn>.
+	ChainsDir string `json:"chains_dir"`
+	// Transport is how this server asks the other servers of the fleet.
+	Transport RingTransportConfig `json:"transport"`
+	// EverySeconds is how often it looks at the ring and takes copies.
+	// Defaults to 2.
+	EverySeconds int `json:"every_seconds,omitempty"`
+}
+
+// RingTransportConfig is how a fleet server reaches the other servers of
+// its fleet: with the fleet's bearer token — the one they hold their own
+// API to, the custodians' too — and, to an https endpoint, a client
+// certificate and the CA bundle their certificates are held to.
+type RingTransportConfig struct {
+	// BearerTokenFile is the fleet's token; empty: this daemon's own
+	// (http.bearer_token, http.bearer_token_file).
+	BearerTokenFile string `json:"bearer_token_file,omitempty"`
+	// TLS is the client side of the fleet's mTLS.
+	TLS RingTLSConfig `json:"tls"`
+	// RequestTimeoutSeconds bounds a question to another server. Defaults
+	// to 30.
+	RequestTimeoutSeconds int `json:"request_timeout_seconds,omitempty"`
+}
+
+// RingTLSConfig is the client certificate a fleet server presents, its
+// key — bare, or sealed to this host by `acp-bootstrap seal-keys` under
+// "genome.ring.transport.tls.client_key" —, the CA bundle the other
+// servers' certificates are held to, and the name they carry when it is
+// not the endpoint's host.
+type RingTLSConfig struct {
+	Enabled    bool   `json:"enabled"`
+	ClientCert string `json:"client_cert,omitempty"`
+	ClientKey  string `json:"client_key,omitempty"`
+	CABundle   string `json:"ca_bundle,omitempty"`
+	ServerName string `json:"server_name,omitempty"`
+}
+
+// Every is how often a fleet server looks at its ring and takes copies.
+func (r RingConfig) Every() time.Duration {
+	if r.EverySeconds <= 0 {
+		return 2 * time.Second
+	}
+	return time.Duration(r.EverySeconds) * time.Second
+}
+
+// RequestTimeout bounds a question to another server of the fleet.
+func (t RingTransportConfig) RequestTimeout() time.Duration {
+	if t.RequestTimeoutSeconds <= 0 {
+		return 30 * time.Second
+	}
+	return time.Duration(t.RequestTimeoutSeconds) * time.Second
 }
 
 // AfterRestoreConfig configures the command a destination runs after a
@@ -751,6 +821,8 @@ func (c Config) Validate() error {
 		if !c.Genome.Enabled() {
 			errs = append(errs, errors.New("custody needs genome: a destination under custody restores, and tells the custodians which generation it holds whole"))
 		}
+	} else if c.Genome.Ring != nil {
+		errs = append(errs, errors.New("genome.ring needs custody: a server of a fleet takes the shares of the custodians its policy names"))
 	} else {
 		if c.SourceAuthority.KeyID == "" {
 			errs = append(errs, errors.New("source_authority.kid required"))
@@ -866,18 +938,22 @@ func (c Config) validateNitro() []error {
 
 func (g GenomeConfig) validate() []error {
 	var errs []error
-	for name, dir := range map[string]string{"genome.bundle_dir": g.BundleDir, "genome.restore_dir": g.RestoreDir} {
+	dirs := map[string]string{"genome.bundle_dir": g.BundleDir, "genome.restore_dir": g.RestoreDir}
+	if g.Ring != nil {
+		// A fleet server keeps the copies of the ring's chains, each in a
+		// directory of its own, and restores each turn's move apart.
+		dirs = map[string]string{"genome.ring.chains_dir": g.Ring.ChainsDir, "genome.restore_dir": g.RestoreDir}
+		errs = append(errs, g.Ring.validate(g)...)
+	}
+	for name, dir := range dirs {
 		if dir == "" {
 			errs = append(errs, fmt.Errorf("%s required when genome restore is configured", name))
 		} else if !filepath.IsAbs(dir) {
 			errs = append(errs, fmt.Errorf("%s %q must be an absolute path", name, dir))
 		}
 	}
-	if g.BundleDir != "" && g.RestoreDir != "" {
-		b, r := filepath.Clean(g.BundleDir), filepath.Clean(g.RestoreDir)
-		if b == r || strings.HasPrefix(r+string(filepath.Separator), b+string(filepath.Separator)) || strings.HasPrefix(b+string(filepath.Separator), r+string(filepath.Separator)) {
-			errs = append(errs, errors.New("genome.bundle_dir and genome.restore_dir must be separate directories, neither inside the other"))
-		}
+	if g.BundleDir != "" && g.RestoreDir != "" && apart(g.BundleDir, g.RestoreDir) != nil {
+		errs = append(errs, errors.New("genome.bundle_dir and genome.restore_dir must be separate directories, neither inside the other"))
 	}
 	if g.RescanSeconds < 0 {
 		errs = append(errs, errors.New("genome.rescan_seconds must not be negative"))
@@ -913,6 +989,47 @@ func (g GenomeConfig) validate() []error {
 		if g.Gate == nil || !g.Gate.Required {
 			errs = append(errs, errors.New("genome.after_restore needs genome.gate with required set: nothing starts on a model that was not proven here"))
 		}
+	}
+	return errs
+}
+
+// apart says whether two directories are separate, neither inside the
+// other.
+func apart(a, b string) error {
+	a, b = filepath.Clean(a), filepath.Clean(b)
+	if a == b || strings.HasPrefix(b+string(filepath.Separator), a+string(filepath.Separator)) || strings.HasPrefix(a+string(filepath.Separator), b+string(filepath.Separator)) {
+		return fmt.Errorf("%s and %s are not separate directories", a, b)
+	}
+	return nil
+}
+
+// validate holds a fleet server's section to what it needs, beside the
+// genome section it is part of.
+func (r RingConfig) validate(g GenomeConfig) []error {
+	var errs []error
+	if r.Server < 1 {
+		errs = append(errs, errors.New("genome.ring.server: this server's index in the policy's fleet, from 1, required"))
+	}
+	if r.SentinelKey == "" {
+		errs = append(errs, errors.New("genome.ring.sentinel_key required: a fleet server signs what it says of itself under its sentinel's key"))
+	}
+	if r.ChainsDir != "" && g.RestoreDir != "" && apart(r.ChainsDir, g.RestoreDir) != nil {
+		errs = append(errs, errors.New("genome.ring.chains_dir and genome.restore_dir must be separate directories, neither inside the other"))
+	}
+	if g.BundleDir != "" {
+		errs = append(errs, errors.New("genome.bundle_dir is a destination's of one standby: a fleet server keeps the copies of the ring's chains in genome.ring.chains_dir"))
+	}
+	if g.AfterRestore != nil {
+		errs = append(errs, errors.New("genome.after_restore is a destination's of one standby: on a fleet server the ring's hand takes its place (ADR 0045, decision 1)"))
+	}
+	if g.Gate == nil || !g.Gate.Required {
+		errs = append(errs, errors.New("genome.ring needs genome.gate with required set: a fleet server goes on only on a model proven here"))
+	}
+	if r.EverySeconds < 0 || r.Transport.RequestTimeoutSeconds < 0 {
+		errs = append(errs, errors.New("genome.ring: every_seconds and transport.request_timeout_seconds must not be negative"))
+	}
+	if t := r.Transport.TLS; t.Enabled && (t.ClientCert == "" || t.ClientKey == "" || t.CABundle == "") {
+		errs = append(errs, errors.New("genome.ring.transport.tls: client_cert, client_key and ca_bundle required when enabled"))
 	}
 	return errs
 }
