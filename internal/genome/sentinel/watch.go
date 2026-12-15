@@ -4,6 +4,7 @@
 package sentinel
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -62,6 +63,14 @@ type Config struct {
 	// from: the first generation sealed here follows it.
 	Parent *bundle.Identity
 	Wires  []Wire
+	// Arming, for an outbox the sentinel has not run in, is the signed
+	// arming record it stands on there in place of arming its tripwires on
+	// what it finds: a fleet server's sentinel is armed once, before the
+	// policy names its arming, and stands on that one record in the outbox
+	// of every turn of the ring (ADR 0044, decision 1). The tripwires are
+	// held to it as a start holds them to the record it finds; an outbox
+	// that holds an arming record of its own stands on that one.
+	Arming []byte
 	// Interval is the time between ticks; Settle is how long the state must
 	// stay unchanged before it is sealed, so a file being written is never
 	// sealed half-way.
@@ -125,6 +134,9 @@ type Sentinel struct {
 	// beat is when the last heartbeat was written, in Unix nanoseconds by
 	// the sentinel's clock; zero before the first (LastHeartbeat).
 	beat atomic.Int64
+	// went is that the outbox holds a generation the sentinel sealed: it
+	// has gone on in its turn (Went).
+	went atomic.Bool
 }
 
 // New checks cfg and reads the outbox: a sentinel resumes the chain it
@@ -205,7 +217,7 @@ func New(cfg Config) (*Sentinel, error) {
 		if err != nil {
 			return nil, fmt.Errorf("sentinel: the newest genome in %s does not check out: %w", cfg.Outbox, err)
 		}
-		s.last = &last
+		s.setLast(&last)
 		if cfg.Parent != nil {
 			return nil, errors.New("sentinel: a parent is only for an empty outbox; this one continues its own chain")
 		}
@@ -320,6 +332,33 @@ func (s *Sentinel) LastHeartbeat() (time.Time, bool) {
 // Arming is the digest of the arming record the sentinel stands on: what
 // the operator's policy names for its heartbeats to count.
 func (s *Sentinel) Arming() string { return s.arming }
+
+// Went is the turn of the ring the sentinel went on in, and the words of
+// as many of its custodians as give a key back that it holds there, as the
+// custodians said them, in the order of their places in the set: what a
+// fleet server shows when it says it is the primary of that turn (ADR 0044,
+// decision 3). A sentinel goes on with the first generation it seals in
+// its turn — under a policy that names a fleet, once it holds the words of
+// as many custodians as give a key back (CustodyConfig.WordsBeforeFirstSeal)
+// —, and one started again in the outbox of a turn it sealed in has gone on
+// there. ok is false before that, and for a sentinel of a policy that
+// names no fleet. The words are fewer when it holds fewer, and a statement
+// then says nothing. They are copies, the caller's to keep.
+func (s *Sentinel) Went() (turn uint64, words [][]byte, ok bool) {
+	c := s.cfg.Custody
+	if c == nil || c.Turn == nil || !s.went.Load() {
+		return 0, nil, false
+	}
+	st := s.custody
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	for _, w := range st.words {
+		if w.ok && len(words) < c.Threshold {
+			words = append(words, bytes.Clone(w.raw))
+		}
+	}
+	return *c.Turn, words, true
+}
 
 // ID is the sentinel's key ID.
 func (s *Sentinel) ID() string { return s.id }
@@ -529,7 +568,8 @@ func (s *Sentinel) seal(fp string, anew bool) error {
 	if err != nil {
 		return err
 	}
-	s.last, s.parent, s.sealedFP = &rec, nil, fp
+	s.setLast(&rec)
+	s.parent, s.sealedFP = nil, fp
 	s.sealed++
 	if rec.Custody != nil {
 		s.dealtUnder(rec)
@@ -587,7 +627,8 @@ func (s *Sentinel) stood(gen uint64) (bool, error) {
 		s.log.Error("the sentinel stops: a file it did not write stands where its next record goes", slog.String("file", name), slog.String("err", err.Error()))
 		return true, s.stopped
 	}
-	s.last, s.parent = &rec, nil
+	s.setLast(&rec)
+	s.parent = nil
 	s.sealed++
 	if rec.Custody != nil {
 		s.dealtUnder(rec)
@@ -595,6 +636,13 @@ func (s *Sentinel) stood(gen uint64) (bool, error) {
 	s.log.Warn("a seal whose record stood though its writing said an error is taken as sealed; nothing of it is written again",
 		slog.Uint64("generation", gen), slog.String("bundle_sha256", rec.BundleSHA256))
 	return true, nil
+}
+
+// setLast makes rec the newest generation of the sentinel's chain: from
+// then on it has gone on in its outbox's turn (Went).
+func (s *Sentinel) setLast(rec *SealRecord) {
+	s.last = rec
+	s.went.Store(true)
 }
 
 func (s *Sentinel) lastLink() *Link {

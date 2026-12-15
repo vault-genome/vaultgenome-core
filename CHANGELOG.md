@@ -547,6 +547,22 @@ given release can still open.
   the sentinel's seed, the client key and the token. A chain's directory
   is named in one place (`copies.ChainName`). The ring's hand does not run
   in it yet.
+- **A sentinel says the turn it went on in, and stands on the arming it is
+  given** (ADR 0044, decisions 1 and 3; `internal/genome/sentinel`). `Went`
+  is the turn of the ring the sentinel went on in — its first seal there,
+  under the words of as many custodians as give a key back, or the chain
+  it sealed there when started again — and those words as the custodians
+  said them, in the order of their places: what a fleet server shows when
+  it says it is the primary. Holding the words is not going on.
+  `Config.Arming` is the signed arming record a sentinel stands on in an
+  outbox it has not run in, in place of arming its tripwires on what it
+  finds: a fleet server's sentinel is armed once, before the policy names
+  its arming, and each turn of the ring has an outbox of its own; in
+  every one it stands on that record, its tripwires held to it, and what
+  changed since the arming fires at the first tick. A record of another
+  key, or other tripwires, is not stood on; an outbox that holds a record
+  of its own stands on that one; `Arm` and `Rearm` make an arming and are
+  given none.
 
 ### Changed
 

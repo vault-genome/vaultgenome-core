@@ -208,11 +208,14 @@ type armer struct {
 	attestor     tee.Producer
 	attestorKind tee.Provider
 	wires        []Wire
-	now          func() time.Time
+	// given is the arming record to stand on in an outbox the sentinel has
+	// not run in (Config.Arming).
+	given []byte
+	now   func() time.Time
 }
 
 func (cfg Config) armer() armer {
-	return armer{outbox: cfg.Outbox, key: cfg.Key, attestor: cfg.Attestor, attestorKind: cfg.AttestorKind, wires: cfg.Wires, now: cfg.Clock}
+	return armer{outbox: cfg.Outbox, key: cfg.Key, attestor: cfg.Attestor, attestorKind: cfg.AttestorKind, wires: cfg.Wires, given: cfg.Arming, now: cfg.Clock}
 }
 
 // worked reports whether the sentinel has run in the outbox before: it
@@ -260,6 +263,20 @@ func (ar armer) make(replaces string) (Arming, []byte, error) {
 	return a, raw, err
 }
 
+// standOn puts the arming record it is given on record in an outbox the
+// sentinel has not run in, and holds the tripwires to it as a start holds
+// them to the record it finds (Config.Arming).
+func (ar armer) standOn() (Arming, error) {
+	a, err := ParseArming(ar.given, ar.key.Public())
+	if err != nil {
+		return Arming{}, fmt.Errorf("sentinel: the arming record given does not check out: %w", err)
+	}
+	if err := ar.adopt(a); err != nil {
+		return Arming{}, err
+	}
+	return a, writeAtomic(ar.outbox, ArmingFile, ar.given, true)
+}
+
 // first arms the wires and writes the first arming record of an outbox.
 func (ar armer) first() (Arming, error) {
 	a, raw, err := ar.make("")
@@ -300,11 +317,11 @@ func (ar armer) adopt(a Arming) error {
 }
 
 // arm is what a start does with the tripwires. In an outbox the sentinel
-// has not run in, it arms them on what it finds and puts that on record.
-// In one that holds its arming record, it holds them to the record. And in
-// one it has run in whose arming record is gone, it does not start: what
-// the wires were armed with is not known, and what is there now may be
-// what an intruder left.
+// has not run in, it arms them on what it finds and puts that on record —
+// or stands on the arming record it is given. In one that holds its arming
+// record, it holds them to the record. And in one it has run in whose
+// arming record is gone, it does not start: what the wires were armed with
+// is not known, and what is there now may be what an intruder left.
 func (ar armer) arm() (Arming, error) {
 	a, _, err := ReadArming(ar.outbox, ar.key.Public())
 	switch {
@@ -319,6 +336,9 @@ func (ar armer) arm() (Arming, error) {
 		return Arming{}, err
 	case ran:
 		return Arming{}, fmt.Errorf("sentinel: %s holds this sentinel's records and no arming record (%s): what its tripwires were armed with is gone, and it does not arm them anew on what it finds. Look at what changed; then `acpctl sentinel rearm`, and a policy that names the new arming", ar.outbox, ArmingFile)
+	}
+	if ar.given != nil {
+		return ar.standOn()
 	}
 	return ar.first()
 }
@@ -424,6 +444,8 @@ func (cfg Config) armerFor() (armer, error) {
 		return armer{}, errors.New("sentinel: outbox and sentinel key required")
 	case (cfg.Attestor == nil) != (cfg.AttestorKind == ""):
 		return armer{}, errors.New("sentinel: attestor and attestor kind go together")
+	case cfg.Arming != nil:
+		return armer{}, errors.New("sentinel: an arming record to stand on is a start's (Config.Arming): arm and rearm make one")
 	}
 	if cfg.Clock == nil {
 		cfg.Clock = time.Now
