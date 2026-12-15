@@ -521,7 +521,8 @@ given release can still open.
   the copies it holds; when the view shows another turn, or another
   primary, it takes that move instead and stops the restorer of the one
   before. The latest turn a key was restored on it before a start it
-  reads from the signed receipts of every turn. The ring drills now run
+  reads from the signed receipts of every turn of its policy's serial:
+  under the next policy the ring begins again. The ring drills now run
   their fleet servers on it. acp-bootstrap does not run it yet.
 - **acp-bootstrap is a server of a fleet** (ADR 0044; `cmd/acp-bootstrap`,
   `genome.ring`). Under a policy that names a fleet, `genome.ring` says

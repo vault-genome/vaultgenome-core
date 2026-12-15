@@ -172,8 +172,8 @@ func (s *Server) turnDir(turn uint64) string {
 // RestoreDir is where the restores of a turn's move go.
 func (s *Server) RestoreDir(turn uint64) string { return s.turnDir(turn) }
 
-// readLast reads the latest turn a key was restored here in, from the
-// receipts in every turn's directory.
+// readLast reads the latest turn of the ring of the policy's serial a key
+// was restored here in, from the receipts in every turn's directory.
 func (s *Server) readLast() error {
 	entries, err := os.ReadDir(s.cfg.RestoreRoot)
 	if err != nil {
@@ -185,7 +185,7 @@ func (s *Server) readLast() error {
 			dirs = append(dirs, filepath.Join(s.cfg.RestoreRoot, e.Name()))
 		}
 	}
-	if s.last, s.known, err = restorer.LastRingTurn(dirs...); err != nil {
+	if s.last, s.known, err = restorer.LastRingTurn(s.cfg.PolicySerial, dirs...); err != nil {
 		return fmt.Errorf("fleet: %w", err)
 	}
 	return nil

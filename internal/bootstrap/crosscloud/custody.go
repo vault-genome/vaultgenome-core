@@ -149,9 +149,10 @@ type Custody struct {
 	// one a key was assembled here in is not taken; and the receipt names
 	// the turn. Without Ring a token that names a turn is refused.
 	//
-	// LastTurn, with Ring, is the latest turn a key was assembled here in
-	// before this daemon was started, as its own records keep it; false
-	// when they keep none. Nil: nothing is kept across a start.
+	// LastTurn, with Ring, is the latest turn of the ring of the policy's
+	// serial a key was assembled here in before this daemon was started, as
+	// its own records keep it; false when they keep none. A turn of another
+	// serial's ring is none of it. Nil: nothing is kept across a start.
 	Ring     bool
 	LastTurn func() (turn uint64, known bool)
 	// Statement, with Ring, is what this server says of itself with when

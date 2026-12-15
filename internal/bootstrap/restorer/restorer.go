@@ -454,13 +454,16 @@ func (r *Restorer) LateCame(kid ids.KeyID) {
 	r.log.Info("the receipt was signed again: it names what came after the key was assembled", slog.String("key_id", string(kid)), slog.Int("late", len(c.Late)), slog.Int("refused", len(c.Refused)))
 }
 
-// LastRingTurn is the latest turn of a policy's ring a genome key was
-// restored from in any of dirs, as the signed receipts of the restores
-// there say it (receipt.Custody.Ring), and false when none says one. A
-// fleet server keeps the restores of each turn's move in a directory of
-// their own, and says from them all, when it starts, the latest turn a key
-// was assembled on it in (crosscloud.Custody.LastTurn).
-func LastRingTurn(dirs ...string) (uint64, bool, error) {
+// LastRingTurn is the latest turn of the ring of a policy of the serial
+// given that a genome key was restored from in any of dirs, as the signed
+// receipts of the restores there say it (receipt.Custody.Ring), and false
+// when none says one. A fleet server keeps the restores of each turn's
+// move in a directory of their own, and says from them all, when it
+// starts, the latest turn a key was assembled on it in
+// (crosscloud.Custody.LastTurn). A turn is of one serial: under the
+// operator's next policy the ring begins again at turn 0 (ADR 0044,
+// decision 2), and a turn of another serial's ring says nothing of it.
+func LastRingTurn(serial uint64, dirs ...string) (uint64, bool, error) {
 	var names []string
 	for _, dir := range dirs {
 		in, err := filepath.Glob(filepath.Join(dir, "*"+receiptSuffix))
@@ -476,7 +479,7 @@ func LastRingTurn(dirs ...string) (uint64, bool, error) {
 		if err != nil {
 			return 0, false, fmt.Errorf("restorer: %w", err)
 		}
-		if c := rc.Custody; c != nil && c.Ring != nil && (!known || c.Ring.Turn > last) {
+		if c := rc.Custody; c != nil && c.Ring != nil && c.Ring.PolicySerial == serial && (!known || c.Ring.Turn > last) {
 			last, known = c.Ring.Turn, true
 		}
 	}
