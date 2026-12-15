@@ -98,6 +98,9 @@ type Config struct {
 	// BearerToken is what the routes of the receiver and the restorer
 	// hold a request to.
 	BearerToken string
+	// Hand, when set, is the ring's hand on this server: what it says it
+	// is comes from it, and Role is not set.
+	Hand *Hand
 	// Every is how often Run looks at the view.
 	Every  time.Duration
 	Clock  shared_time.Clock
@@ -116,6 +119,10 @@ func (c Config) check() error {
 		return errors.New("fleet: where restores go, the keystore and the TEE, required")
 	case c.Every <= 0 || c.Clock == nil || c.Logger == nil:
 		return errors.New("fleet: a pace, a clock and a log, required")
+	case c.Hand != nil && c.Role != nil:
+		return errors.New("fleet: a server with a hand says what it is by its hand, and is given no role")
+	case c.Hand != nil:
+		return c.Hand.check()
 	}
 	return nil
 }
@@ -129,6 +136,11 @@ type Server struct {
 	// of the turns before this run; known says there is one.
 	last  uint64
 	known bool
+	// run is the hand of the turn that runs, or ran last, in this run of
+	// the server; held, one more than the turn whose hand was last held
+	// back, that being said once (tend).
+	run  *handRun
+	held uint64
 }
 
 // taking is the receiving of one turn's move: from the chain of that
@@ -172,18 +184,27 @@ func (s *Server) turnDir(turn uint64) string {
 // RestoreDir is where the restores of a turn's move go.
 func (s *Server) RestoreDir(turn uint64) string { return s.turnDir(turn) }
 
-// readLast reads the latest turn of the ring of the policy's serial a key
-// was restored here in, from the receipts in every turn's directory.
-func (s *Server) readLast() error {
+// turnDirs are the directories of every turn's restores here.
+func (s *Server) turnDirs() ([]string, error) {
 	entries, err := os.ReadDir(s.cfg.RestoreRoot)
 	if err != nil {
-		return fmt.Errorf("fleet: %w", err)
+		return nil, fmt.Errorf("fleet: %w", err)
 	}
 	var dirs []string
 	for _, e := range entries {
 		if e.IsDir() && strings.HasPrefix(e.Name(), "turn-") {
 			dirs = append(dirs, filepath.Join(s.cfg.RestoreRoot, e.Name()))
 		}
+	}
+	return dirs, nil
+}
+
+// readLast reads the latest turn of the ring of the policy's serial a key
+// was restored here in, from the receipts in every turn's directory.
+func (s *Server) readLast() error {
+	dirs, err := s.turnDirs()
+	if err != nil {
+		return err
 	}
 	if s.last, s.known, err = restorer.LastRingTurn(s.cfg.PolicySerial, dirs...); err != nil {
 		return fmt.Errorf("fleet: %w", err)
@@ -233,7 +254,7 @@ func (s *Server) take(turn uint64, primary uint32) error {
 		// the fleet; the generation it holds whole of the turn's primary's.
 		Statement: &crosscloud.StatementConfig{Server: c.Index, SentinelKey: c.SentinelKey, FleetServer: c.FleetServer,
 			Whole:   func() (sentinel.HeldWhole, bool, error) { return rest.HeldWhole(from) },
-			Machine: c.Machine, Role: c.Role, StopSerial: c.StopSerial},
+			Machine: c.Machine, Role: s.Role, StopSerial: c.StopSerial},
 	}
 	if c.Copies != nil {
 		custody.Copies = &crosscloud.CopiesConfig{Chain: c.Copies}
@@ -313,17 +334,23 @@ func (s *Server) Look() error {
 	return s.take(turn, primary)
 }
 
-// Close stops the restorer of the turn this server takes the move of.
+// Close stops the hand of the turn that runs — the model, then the
+// sentinel — and the restorer of the turn this server takes the move of.
 func (s *Server) Close() {
 	s.mu.Lock()
-	at := s.at
+	at, run := s.at, s.run
 	s.mu.Unlock()
+	if run != nil {
+		run.stop()
+		<-run.done
+	}
 	at.stop()
 	<-at.stopped
 }
 
-// Run looks at the view every Every until ctx ends, and then stops the
-// restorer of the turn it takes (Close).
+// Run looks at the view every Every until ctx ends — and, with a hand,
+// runs the hand of the turn this server is in (tend) —, and then stops
+// both (Close).
 func (s *Server) Run(ctx context.Context) {
 	tick := time.NewTicker(s.cfg.Every)
 	defer tick.Stop()
@@ -336,6 +363,12 @@ func (s *Server) Run(ctx context.Context) {
 		case <-tick.C:
 			if err := s.Look(); err != nil {
 				s.cfg.Logger.Error("the move of the turn the view shows cannot be taken", slog.String("err", err.Error()))
+			}
+			if s.cfg.Hand == nil {
+				continue
+			}
+			if err := s.tend(); err != nil {
+				s.cfg.Logger.Error("the ring's hand cannot run the turn this server is in", slog.String("err", err.Error()))
 			}
 		}
 	}

@@ -579,6 +579,20 @@ given release can still open.
   the generation, the digests of the bundle and of the payload: what the
   ring's hand goes on from. A restore whose gate failed, or that no gate
   looked at, is not.
+- **The ring's hand on a fleet server** (ADR 0045, decision 1; ADR 0044,
+  decision 3; `internal/bootstrap/fleet`, `Hand`). A fleet server follows
+  its latest restore whose gate passed: it puts the genome restored in
+  the model's directory — a copy held to the payload the receipt names,
+  the restored tree kept — and runs the sentinel of the next turn over
+  it, going on from the bundle the restore came from, and the operator's
+  commands once the sentinel holds the words of as many custodians as
+  give a key back; on the server the ring starts on, turn 0 over the
+  model as provisioned; started again, the turn it was in. A turn's hand
+  runs once in a run of the server; a later turn's move stops the hand
+  before it; a turn the view shows the ring went on past is not run.
+  What the server says it is comes from its hand: the primary of the
+  turn its sentinel went on in, with the words it holds, while the hand
+  runs. acp-bootstrap does not run it yet.
 
 ### Changed
 
