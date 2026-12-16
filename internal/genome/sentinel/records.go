@@ -77,6 +77,25 @@ const (
 	StatusCompromised = "compromised" // a wire fired: see the compromise report
 )
 
+// Why a sentinel of a fleet's ring stops by itself (ADR 0045), as its
+// stopped heartbeat says (Halt).
+const (
+	// HaltOperator: the operator's stop list the sentinel holds stops
+	// everything, or revokes this server's measurement (decision 3).
+	HaltOperator = "operator"
+	// HaltNotHeard: the sentinel holds the words of fewer custodians that
+	// answer a heartbeat it wrote within the lease than give a key back
+	// (decision 5).
+	HaltNotHeard = "not_heard"
+	// HaltTurnMoved: as many custodians as give a key back are in a later
+	// turn of the ring (decision 6). The sentinel's run is over.
+	HaltTurnMoved = "turn_moved"
+)
+
+// HeartbeatNonceBytes is the size of the number a heartbeat of a fleet's
+// ring carries (Heartbeat.Nonce).
+const HeartbeatNonceBytes = 16
+
 // Outbox file names.
 const (
 	HeartbeatFile  = "heartbeat.json"
@@ -447,13 +466,56 @@ type Heartbeat struct {
 	Arming string `json:"arming,omitempty"`
 	// Custody is what the custodians the sentinel deals to have said they
 	// hold (ADR 0042, decision 4).
-	Custody     *HeartbeatCustody `json:"custody,omitempty"`
-	Attestation *Attestation      `json:"attestation,omitempty"`
+	Custody *HeartbeatCustody `json:"custody,omitempty"`
+	// Nonce, StopSerial and Halt are said by the sentinel of a fleet's ring,
+	// in a heartbeat that names its turn (v4), and in no other (ADR 0045).
+	// Nonce is a number of HeartbeatNonceBytes drawn at random for this
+	// heartbeat: a custodian's word names the newest it holds
+	// (Word.Answers), and the sentinel counts that word from when it wrote
+	// this heartbeat, by its own clock (decision 5). StopSerial is the
+	// serial of the operator's stop list the sentinel holds; none while it
+	// holds none (decision 3). Halt, in a stopped heartbeat, is why the
+	// sentinel stopped by itself; one whose run was ended says none.
+	Nonce       []byte       `json:"nonce,omitempty"`
+	StopSerial  uint64       `json:"stop_serial,omitempty"`
+	Halt        *Halt        `json:"halt,omitempty"`
+	Attestation *Attestation `json:"attestation,omitempty"`
 	// Alg is the signature suite the record was signed under (ADR 0031):
 	// absent for ed25519, the suite id otherwise. Under the signature,
 	// outside the attestation (which binds the content alone).
 	Alg       crypto.SignatureSuite `json:"alg,omitempty"`
 	Signature []byte                `json:"signature,omitempty"`
+}
+
+// Halt is why a sentinel of a fleet's ring stopped by itself (HaltOperator,
+// HaltNotHeard, HaltTurnMoved); Turn is, when the ring moved on, the turn
+// the custodians are in.
+type Halt struct {
+	Reason string  `json:"reason"`
+	Turn   *uint64 `json:"turn,omitempty"`
+}
+
+// check holds a halt to the heartbeat of turn turn that says it, under the
+// stop list of serial stopSerial.
+func (h *Halt) check(turn, stopSerial uint64) error {
+	switch h.Reason {
+	case HaltOperator:
+		if stopSerial == 0 {
+			return errors.New("sentinel: a heartbeat stopped under the operator's stop list names the list's serial")
+		}
+	case HaltNotHeard:
+	case HaltTurnMoved:
+		if h.Turn == nil || *h.Turn <= turn {
+			return fmt.Errorf("sentinel: a heartbeat of turn %d stopped because the ring moved on names the later turn the custodians are in", turn)
+		}
+		return nil
+	default:
+		return fmt.Errorf("sentinel: a heartbeat stopped for %q; a sentinel stops by itself for %q, %q or %q", h.Reason, HaltOperator, HaltNotHeard, HaltTurnMoved)
+	}
+	if h.Turn != nil {
+		return fmt.Errorf("sentinel: a heartbeat stopped for %q names a turn; only one the ring moved on from does", h.Reason)
+	}
+	return nil
 }
 
 // HeartbeatCustody is the sentinel's account of its custodians: under
@@ -576,6 +638,19 @@ func (h Heartbeat) validate() error {
 		return errors.New("sentinel: heartbeat seq, at and started_at required")
 	case h.Status != StatusWatching && h.Status != StatusStopped && h.Status != StatusCompromised:
 		return fmt.Errorf("sentinel: heartbeat status %q", h.Status)
+	}
+	ring := h.Schema == HeartbeatSchemaV4
+	switch {
+	case !ring && (len(h.Nonce) != 0 || h.StopSerial != 0 || h.Halt != nil):
+		return errors.New("sentinel: a heartbeat says a number of its own, the serial of a stop list and why it halted in a turn of a fleet's ring (v4), and in no other")
+	case ring && len(h.Nonce) != HeartbeatNonceBytes:
+		return fmt.Errorf("sentinel: a heartbeat in a turn of a fleet's ring carries a number of its own of %d bytes, not %d", HeartbeatNonceBytes, len(h.Nonce))
+	case h.Halt != nil && h.Status != StatusStopped:
+		return fmt.Errorf("sentinel: a heartbeat that says %q says why it halted; only a stopped one does", h.Status)
+	case h.Halt != nil:
+		if err := h.Halt.check(*h.Custody.Turn, h.StopSerial); err != nil {
+			return err
+		}
 	}
 	if h.Custody != nil {
 		if err := h.Custody.validate(); err != nil {

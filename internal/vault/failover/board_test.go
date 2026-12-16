@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	hostmachine "github.com/vault-genome/vaultgenome-core/internal/shared/machine"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 )
 
 // boardRig is a custodian that counts its board: a fleet of four servers —
@@ -25,7 +27,7 @@ type boardRig struct {
 	pol    Policy
 	now    time.Time
 	chain  []sentinel.SealRecord
-	stops  func(kind tee.Provider, measurement []byte) (bool, string, error)
+	stop   revocation.List
 	fallen map[uint32]bool
 }
 
@@ -43,8 +45,7 @@ func newBoardRig(t *testing.T, rule func(*Rule)) *boardRig {
 	_, op := operatorKey(t)
 	signed, err := Sign(p, op)
 	must(t, err)
-	r := &boardRig{t: t, pol: signed, now: t0.Add(time.Hour), fallen: map[uint32]bool{},
-		stops: func(tee.Provider, []byte) (bool, string, error) { return false, "", nil }}
+	r := &boardRig{t: t, pol: signed, now: t0.Add(time.Hour), fallen: map[uint32]bool{}}
 	// Six generations, the newest ten seconds old: sealed 300, 200, 130,
 	// 30, 11.5 and 10 seconds ago.
 	for g, ago := range []time.Duration{300 * time.Second, 200 * time.Second, 130 * time.Second, 30 * time.Second, 11500 * time.Millisecond, 10 * time.Second} {
@@ -67,7 +68,7 @@ func (r *boardRig) own() BoardOwn {
 			}
 			return r.chain[g], true
 		},
-		Stop:        func(kind tee.Provider, m []byte) (bool, string, error) { return r.stops(kind, m) },
+		Stop:        func() (revocation.List, error) { return r.stop, nil },
 		Compromised: func(server uint32) bool { return r.fallen[server] }}
 }
 
@@ -200,8 +201,7 @@ func TestBoardLine_TheFilterAServerDidNotPass(t *testing.T) {
 	r := newBoardRig(t, nil)
 	asked := Resources{MinProcessors: 4, MinMemoryBytes: 8 << 30, MinBundleRoomBytes: 100 << 30, MinAccelerators: 1}
 	asking := newBoardRig(t, func(rule *Rule) { rule.Resources = &asked })
-	var stoppedKind tee.Provider
-	var stoppedAt []byte
+	attested := hex.EncodeToString([]byte("the measurement the report attested"))
 	for name, tc := range map[string]struct {
 		rig    *boardRig
 		server uint32
@@ -252,14 +252,14 @@ func TestBoardLine_TheFilterAServerDidNotPass(t *testing.T) {
 		"no accelerator":      {asking, 2, func(r *boardRig) *AskedStatement { a := r.says(2, 5); a.Statement.Machine.Accelerators = nil; return a }, nil, FilterResources, "accelerators: it has 0, and the rule asks 1"},
 		"the primary's place": {r, 4, func(r *boardRig) *AskedStatement { return r.says(4, 5) }, nil, FilterPlace, `it stands in "cloud-1", where the primary of the turn stands`},
 		"revoked by the stop list": {r, 2, func(r *boardRig) *AskedStatement { return r.says(2, 5) }, func(_ *boardRig, o *BoardOwn) {
-			o.Stop = func(kind tee.Provider, m []byte) (bool, string, error) {
-				stoppedKind, stoppedAt = kind, m
-				return true, "list serial 9 revokes the measurement", nil
-			}
-		}, FilterStop, "the operator's stop list: list serial 9 revokes the measurement"},
+			o.Stop = revoking(string(tee.ProviderSimulated), attested)
+		}, FilterStop, "the operator's stop list: destination measurement revoked by the operator (revocation serial 9): the image was rebuilt"},
+		"stopped by the stop list": {r, 2, func(r *boardRig) *AskedStatement { return r.says(2, 5) }, func(_ *boardRig, o *BoardOwn) {
+			o.Stop = func() (revocation.List, error) { return revocation.List{Serial: 9, StopAll: true}, nil }
+		}, FilterStop, "the operator's stop list: operator stop in force (revocation serial 9): no reason given"},
 		"a stop list that could not be read": {r, 2, func(r *boardRig) *AskedStatement { return r.says(2, 5) }, func(_ *boardRig, o *BoardOwn) {
-			o.Stop = func(tee.Provider, []byte) (bool, string, error) {
-				return false, "", errors.New("the list's signature does not verify")
+			o.Stop = func() (revocation.List, error) {
+				return revocation.List{}, errors.New("the list's signature does not verify")
 			}
 		}, FilterStop, "this custodian could not read the operator's stop list: the list's signature does not verify"},
 		// In the decision's order, the first that fails is the one named.
@@ -271,7 +271,7 @@ func TestBoardLine_TheFilterAServerDidNotPass(t *testing.T) {
 		"its copy behind, and too few processors":    {asking, 2, func(r *boardRig) *AskedStatement { a := r.says(2, 1); a.Statement.Machine.Processors = 1; return a }, nil, FilterCopy, "was sealed"},
 		"too few processors, in the primary's place": {asking, 4, func(r *boardRig) *AskedStatement { a := r.says(4, 5); a.Statement.Machine.Processors = 1; return a }, nil, FilterResources, "processors: it has 1, and the rule asks 4"},
 		"in the primary's place, and revoked": {r, 4, func(r *boardRig) *AskedStatement { return r.says(4, 5) }, func(_ *boardRig, o *BoardOwn) {
-			o.Stop = func(tee.Provider, []byte) (bool, string, error) { return true, "revoked", nil }
+			o.Stop = func() (revocation.List, error) { return revocation.List{Serial: 9, StopAll: true}, nil }
 		}, FilterPlace, "where the primary of the turn stands"},
 	} {
 		own := tc.rig.own()
@@ -285,9 +285,35 @@ func TestBoardLine_TheFilterAServerDidNotPass(t *testing.T) {
 		}
 	}
 	// The stop list is asked of the server's kind, at the measurement its
-	// statement was attested at.
-	if stoppedKind != tee.ProviderSimulated || string(stoppedAt) != "the measurement the report attested" {
-		t.Errorf("the stop list was asked of %q at %q", stoppedKind, stoppedAt)
+	// statement was attested at: a list that revokes that measurement under
+	// another kind, or another measurement under that kind, passes it.
+	for _, other := range []StopList{revoking(string(tee.ProviderGCPSEVSNP), attested), revoking(string(tee.ProviderSimulated), strings.Repeat("ab", 48))} {
+		if got := r.line(2, r.says(2, 5), func(o *BoardOwn) { o.Stop = other }); got.Failed != "" {
+			t.Errorf("a list that revokes another server: %+v", got)
+		}
+	}
+	// The kind asked of the list is the server's own, as the policy pins
+	// it: a server of another kind of chip than the rest is stopped by a
+	// list that revokes its measurement under its kind, and passed by one
+	// that revokes it under another.
+	gcp := newBoardRig(t, nil)
+	p := gcp.pol
+	fleet := *p.Fleet
+	fleet.Servers = slices.Clone(fleet.Servers)
+	serverOnHardware(&fleet.Servers[1], tee.ProviderGCPSEVSNP, chipA)
+	p.Fleet, p.Signature = &fleet, nil
+	_, op := operatorKey(t)
+	var err error
+	gcp.pol, err = Sign(p, op)
+	must(t, err)
+	for _, kind := range []tee.Provider{tee.ProviderGCPSEVSNP, tee.ProviderSimulated} {
+		own := gcp.own()
+		own.Stop = revoking(string(kind), attested)
+		got, err := gcp.pol.BoardLine(2, gcp.says(2, 5), own)
+		must(t, err)
+		if stopped := got.Failed == FilterStop; stopped != (kind == tee.ProviderGCPSEVSNP) {
+			t.Errorf("a server of %s, under a list that revokes its measurement under %s: %+v", tee.ProviderGCPSEVSNP, kind, got)
+		}
 	}
 	// A statement just as old as the rule lets is fresh; and a line that
 	// came to the statement and the copy says what it stood on, also when
@@ -306,10 +332,20 @@ func TestBoardLine_TheFilterAServerDidNotPass(t *testing.T) {
 	}
 	// A long word of the stop list is said within bounds.
 	long := r.line(2, r.says(2, 5), func(o *BoardOwn) {
-		o.Stop = func(tee.Provider, []byte) (bool, string, error) { return true, strings.Repeat("w", 4096), nil }
+		o.Stop = func() (revocation.List, error) {
+			return revocation.List{Serial: 9, StopAll: true, Reason: strings.Repeat("w", 4096)}, nil
+		}
 	})
 	if long.Failed != FilterStop || len(long.Why) > 300 {
 		t.Errorf("a stop list's long word: %d bytes", len(long.Why))
+	}
+}
+
+// revoking is a stop list of serial 9 that revokes one measurement (hex)
+// of one kind of TEE.
+func revoking(kind, measurement string) StopList {
+	return func() (revocation.List, error) {
+		return revocation.List{Serial: 9, RevokedMeasurements: map[string][]string{kind: {measurement}}, Reason: "the image was rebuilt"}, nil
 	}
 }
 

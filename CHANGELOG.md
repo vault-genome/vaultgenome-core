@@ -622,6 +622,20 @@ given release can still open.
   when it starts: the record the policy names, of its sentinel's key, of
   the tripwires configured. The view of the ring takes the server for
   the primary of the turn it went on in.
+- **The word answers the heartbeat, names the turn's primary, and
+  carries the operator's stop list** (ADR 0045, decisions 2, 3 and 5;
+  `internal/genome/sentinel`, `internal/vault/failover`). A heartbeat in
+  a turn of a fleet's ring carries a number of its own, drawn at random
+  for it, and may say the serial of the operator's stop list its
+  sentinel holds and why it halted: under the list, the custodians not
+  heard, or the ring moved on. A custodian's word in a turn carries the
+  list as the custodian reads it — the operator's signed document,
+  whole —, the index of the turn's primary, and the number of the
+  newest heartbeat of that primary it holds; it is said anew for each
+  heartbeat, and not at all while the list cannot be read. One reader
+  of the list (`failover.StopList`) serves the keeper, the board and
+  the word. The schemas of the ring's word (v2) and heartbeat (v4) are
+  extended in place: neither is in a release yet.
 
 ### Changed
 

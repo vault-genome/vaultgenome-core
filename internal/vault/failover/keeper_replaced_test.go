@@ -447,8 +447,8 @@ func TestKeeper_AKeyOfReplacedSharesAndTheOperatorsStop(t *testing.T) {
 	}
 
 	stop := k.cfg.Stop
-	k.cfg.Stop = func(tee.Provider, []byte) (bool, string, error) {
-		return false, "", errors.New("the list does not verify")
+	k.cfg.Stop = func() (revocation.List, error) {
+		return revocation.List{}, errors.New("the list does not verify")
 	}
 	wantErr(t, "a stop list that cannot be read", k.Tend(context.Background()), "the operator's stop list: the list does not verify")
 	if !r.keyHeld(2, tag0) {

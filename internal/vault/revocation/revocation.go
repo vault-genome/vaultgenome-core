@@ -197,6 +197,11 @@ func (l List) validate() error {
 	return nil
 }
 
+// Validate holds a list read inside another document — a custodian's word
+// carries it whole (ADR 0045, decision 2) — to the format, as Parse holds
+// one it decodes. It checks no signature.
+func (l List) Validate() error { return l.validate() }
+
 // Sign validates l and signs it with the operator key. Schema is filled
 // in when empty: version 2 when l removes custodians, version 1 when it
 // does not. The removals are signed in their one order.

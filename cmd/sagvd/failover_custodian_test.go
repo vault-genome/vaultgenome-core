@@ -528,17 +528,17 @@ func TestCustodianHost_AHostThatFails(t *testing.T) {
 	require.NoError(t, err)
 	read, _, err := newOperatorStopSource(f.cfg.CrossCloud.OperatorStop, sigPol)
 	require.NoError(t, err)
-	stops := operatorStops(read)
-	stopped, _, err := stops(tee.ProviderSimulated, nil)
+	stops := failover.StopList(read)
+	stopped, _, _, err := stops.Denies(tee.ProviderSimulated, nil)
 	require.NoError(t, err)
 	require.False(t, stopped)
 	writeStopList(t, f.cfg.CrossCloud.OperatorStop.ListPath, f.operator, revocation.List{Serial: 2, StopAll: true, Reason: "an intrusion is being looked into"})
-	stopped, why, err := stops(tee.ProviderSimulated, nil)
+	stopped, why, _, err := stops.Denies(tee.ProviderSimulated, nil)
 	require.NoError(t, err)
 	require.True(t, stopped)
 	require.Contains(t, why, "an intrusion is being looked into")
 	require.NoError(t, os.WriteFile(f.cfg.CrossCloud.OperatorStop.ListPath, []byte("{"), 0o644))
-	_, _, err = stops(tee.ProviderSimulated, nil)
+	_, _, _, err = stops.Denies(tee.ProviderSimulated, nil)
 	require.Error(t, err)
 	writeStopList(t, f.cfg.CrossCloud.OperatorStop.ListPath, f.operator, revocation.List{Serial: 3})
 
@@ -592,7 +592,7 @@ func TestCustodianHost_HasOneReaderOfTheStopList(t *testing.T) {
 	readers := func(h *custodianHost) map[string]func() (said, error) {
 		return map[string]func() (said, error){
 			keeper: func() (said, error) {
-				stopped, _, err := h.keeperConfig().Stop(tee.ProviderSimulated, nil)
+				stopped, _, _, err := h.keeperConfig().Stop.Denies(tee.ProviderSimulated, nil)
 				return said{stopped: stopped, removed: -1}, err
 			},
 			rounds: func() (said, error) {

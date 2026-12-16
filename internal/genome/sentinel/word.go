@@ -17,6 +17,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 )
 
 // WordSchema names a custodian's word to the sentinel that deals to it
@@ -103,6 +104,20 @@ type Word struct {
 	// a compromise is one it does not choose again. None where the
 	// custodian's log names no alarm for that move.
 	Cause *MoveCause `json:"cause,omitempty"`
+	// Stop, Primary and Answers are said in a turn of a fleet's ring, beside
+	// Turn, and in no other word (ADR 0045, decision 2). Stop is the
+	// operator's stop list in force as the custodian holds it, whole: the
+	// operator's signed document, which the sentinel holds to the
+	// operator's key and not to the custodian that brings it; none while the
+	// custodian holds none. Primary is the index of the turn's primary among
+	// the fleet's servers, as the custodian's own log has it. Answers is the
+	// number of the newest heartbeat of the sentinel the word is given to
+	// that the custodian holds (Heartbeat.Nonce): the sentinel counts the
+	// word from when it wrote that heartbeat, and not from when the word
+	// came (decision 5); none while the custodian holds no heartbeat of it.
+	Stop    *revocation.List `json:"stop,omitempty"`
+	Primary uint32           `json:"primary,omitempty"`
+	Answers []byte           `json:"answers,omitempty"`
 	// Seq rises with every word of a custodian. The sentinel keeps the
 	// word with the highest: an older word put back changes nothing.
 	Seq uint64    `json:"seq"`
@@ -264,6 +279,14 @@ func (w Word) form() error {
 		return errors.New("sentinel: a word names the alarm a move was made on beside the generation restored, in the turn after the move")
 	case w.Cause != nil && w.Cause.Check() != nil:
 		return w.Cause.Check()
+	case w.Turn == nil && (w.Stop != nil || w.Primary != 0 || len(w.Answers) != 0):
+		return errors.New("sentinel: a word carries the stop list, the turn's primary and the heartbeat it answers in a turn of a fleet's ring (v2), and in no other")
+	case w.Turn != nil && w.Primary == 0:
+		return errors.New("sentinel: a word given in a turn names that turn's primary, by its index from 1")
+	case len(w.Answers) != 0 && len(w.Answers) != HeartbeatNonceBytes:
+		return fmt.Errorf("sentinel: a word answers a heartbeat by its number of %d bytes, not %d", HeartbeatNonceBytes, len(w.Answers))
+	case w.Stop != nil && w.Stop.Validate() != nil:
+		return fmt.Errorf("sentinel: the stop list a word carries: %w", w.Stop.Validate())
 	case w.Seq == 0 || w.At.IsZero():
 		return errors.New("sentinel: a word's seq and at required")
 	case len(w.Held) > MaxWordHeld || len(w.Faults) > MaxWordFaults:

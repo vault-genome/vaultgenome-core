@@ -26,6 +26,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 )
 
 // keeperWords is what the custodians answer when the sentinel asks: each
@@ -151,6 +152,27 @@ func (h *holder) FetchHolding(_ context.Context, endpoint string, raw []byte) ([
 	return sentinel.EncodeHolding(answer)
 }
 
+// stopList is the operator's stop list custodian c reads, as its host
+// reads it: signed under the operator's key, the key the policy is signed
+// with. A test says what the operator decided (custodian.stop), and the
+// list read is that decision, signed — issued at t0 unless it says when.
+// The zero list is none.
+func (q *quorum) stopList(c *custodian) StopList {
+	return func() (revocation.List, error) {
+		l := c.stop
+		if l.Serial == 0 {
+			return l, nil
+		}
+		if l.IssuedAt.IsZero() {
+			l.IssuedAt = t0
+		}
+		if l.SigningKeyID == "" {
+			l.SigningKeyID = q.pol.SigningKeyID
+		}
+		return revocation.Sign(l, q.operator)
+	}
+}
+
 // keeperConfig is custodian i's keeper as `sagvd failover` wires it on
 // its host: its keys, its signing key, its chip and its own audit log,
 // the way to the standby and the operator's stop list.
@@ -169,10 +191,7 @@ func (q *quorum) keeperConfigOf(c *custodian, clock shared_time.Clock) KeeperCon
 		Sign: func(msg []byte) ([]byte, error) { return c.signer.Sign(c.kid, keys.PurposeSigningAuthority, msg) },
 		Chip: c.chip, ChipKind: tee.ProviderSimulated, Clock: clock,
 		Standby: q.holder, StandbyVerifier: tee.NewSimulatedVerifier(q.standby.PublicKey(), q.standby.Measurement()),
-		Stop: func(kind tee.Provider, measurement []byte) (bool, string, error) {
-			stopped, why := c.stop.Denies(kind, measurement)
-			return stopped, why, nil
-		},
+		Stop: q.stopList(c),
 		Journal: func(act func([]audit_event.AuditEvent, func(audit_event.Kind, []byte) error) error) error {
 			return act(c.audit.Events(), func(kind audit_event.Kind, payload []byte) error {
 				_, err := c.audit.Emit(kind, payload, "", "", "")

@@ -92,7 +92,7 @@ func (r *primaryRig) wordOf(i int, turn uint64, from *RestoredGeneration, edit f
 	r.t.Helper()
 	c := r.words.custodians[i]
 	w := c.word(r.sid, nil, nil)
-	w.Turn, w.Restored = &turn, from
+	w.Turn, w.Primary, w.Restored = &turn, 2, from
 	if edit != nil {
 		edit(&w)
 	}

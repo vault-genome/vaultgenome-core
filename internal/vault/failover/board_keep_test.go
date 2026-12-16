@@ -76,10 +76,7 @@ func (r *ring) board(i int, via StatementAsker, edit ...func(*BoardConfig)) *Boa
 	}
 	cfg := BoardConfig{Ask: ask, Events: c.audit.Events,
 		Fleet: func(server uint32, turn uint64) string { return r.custodianOutbox(i, server, turn) },
-		Stop: func(kind tee.Provider, measurement []byte) (bool, string, error) {
-			stopped, why := c.stop.Denies(kind, measurement)
-			return stopped, why, nil
-		}}
+		Stop:  func() (revocation.List, error) { return c.stop, nil }}
 	for _, e := range edit {
 		e(&cfg)
 	}
@@ -502,7 +499,7 @@ func TestNewBoard_Refusals(t *testing.T) {
 	q := newQuorum(t)
 	good := func() BoardConfig {
 		return BoardConfig{Ask: r.asksAs(1), Fleet: func(uint32, uint64) string { return "" },
-			Events: r.custodians[0].audit.Events, Stop: func(tee.Provider, []byte) (bool, string, error) { return false, "", nil }}
+			Events: r.custodians[0].audit.Events, Stop: func() (revocation.List, error) { return revocation.List{}, nil }}
 	}
 	if _, err := NewBoard(good()); err != nil {
 		t.Fatalf("a board as it is kept: %v", err)

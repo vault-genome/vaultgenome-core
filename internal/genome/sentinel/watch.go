@@ -673,6 +673,14 @@ func (s *Sentinel) heartbeat(status string) error {
 	if s.cfg.Custody != nil {
 		h.Custody = s.holders()
 	}
+	if c := s.cfg.Custody; c != nil && c.Turn != nil {
+		// A number drawn at random, which the sentinel has not used: the
+		// words of its custodians answer it (ADR 0045, decision 5).
+		h.Nonce = make([]byte, HeartbeatNonceBytes)
+		if _, err := rand.Read(h.Nonce); err != nil {
+			return err
+		}
+	}
 	if s.cfg.Attestor != nil {
 		var err error
 		if h, err = AttestHeartbeat(h, s.cfg.Attestor, s.cfg.AttestorKind); err != nil {

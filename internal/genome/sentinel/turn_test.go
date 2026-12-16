@@ -4,6 +4,7 @@
 package sentinel
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -67,12 +68,16 @@ func TestRecordsOfARing_NameTheirTurn(t *testing.T) {
 	// A heartbeat.
 	one := uint64(1)
 	beat := func(turn *uint64, arming string) Heartbeat {
-		return Heartbeat{Sentinel: id, Seq: 1, At: now, StartedAt: now, Status: StatusWatching, Arming: arming, Custody: &HeartbeatCustody{
+		h := Heartbeat{Sentinel: id, Seq: 1, At: now, StartedAt: now, Status: StatusWatching, Arming: arming, Custody: &HeartbeatCustody{
 			PolicySerial: 7, PolicySHA256: digest, Turn: turn, Holders: []Holder{
 				{Index: 1, Custodian: "custodian-1", Word: 4, WordSHA256: strings.Repeat("4a", 32), Held: &one},
 				{Index: 2, Custodian: "custodian-2"},
 				{Index: 3, Custodian: "custodian-3"},
 			}}}
+		if turn != nil {
+			h.Nonce = bytes.Repeat([]byte{0x5e}, HeartbeatNonceBytes)
+		}
+		return h
 	}
 	for name, tc := range map[string]struct {
 		h      Heartbeat
@@ -173,6 +178,9 @@ func TestWord_NamesItsTurn(t *testing.T) {
 	of := func(turn *uint64) []byte {
 		w := r.word()
 		w.Turn = turn
+		if turn != nil {
+			w.Primary = 1
+		}
 		return r.said(w)
 	}
 	in := func(turn *uint64) WordCheck {
@@ -206,7 +214,7 @@ func TestWord_NamesItsTurn(t *testing.T) {
 	// its custodian, and to no turn of this policy; a word of this policy
 	// is held to its turn there too.
 	before := r.word()
-	before.PolicySerial, before.PolicySHA256, before.Turn = r.check.PolicySerial-1, strings.Repeat("cd", 32), inTurn(5)
+	before.PolicySerial, before.PolicySHA256, before.Turn, before.Primary = r.check.PolicySerial-1, strings.Repeat("cd", 32), inTurn(5), 3
 	beside := in(inTurn(0))
 	beside.Earlier = true
 	if _, _, err := ParseWord(r.said(before), beside); err != nil {
@@ -264,6 +272,9 @@ func TestSentinel_OfATurnSaysItInEveryRecord(t *testing.T) {
 		t.Helper()
 		w := c1.word(s.ID(), holds(gen0), nil)
 		w.Turn = turn
+		if turn != nil {
+			w.Primary = 1
+		}
 		r.book().put(c1.endpoint(), c1.said(w))
 		s.AskCustodians(context.Background())
 	}

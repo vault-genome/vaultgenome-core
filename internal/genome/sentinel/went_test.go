@@ -49,7 +49,7 @@ func TestSentinel_SaysTheTurnItWentOnInAndTheWords(t *testing.T) {
 		t.Helper()
 		c := r.custodians[i]
 		w := c.word(s.ID(), nil, nil)
-		w.Turn, w.Restored = inTurn(1), &restored
+		w.Turn, w.Primary, w.Restored = inTurn(1), 1, &restored
 		r.book().put(c.endpoint(), c.said(w))
 	}
 

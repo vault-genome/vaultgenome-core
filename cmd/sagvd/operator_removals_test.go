@@ -14,6 +14,7 @@ import (
 
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/hearing"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
@@ -42,7 +43,7 @@ func TestOperatorRemovals_GiveWhatTheStopListRemoves(t *testing.T) {
 	source, serial, err := newOperatorStopSource(cfg, kms.DefaultSignaturePolicy())
 	require.NoError(t, err)
 	require.Equal(t, uint64(4), serial)
-	read, stops := operatorRemovals(source), operatorStops(source)
+	read, stops := operatorRemovals(source), failover.StopList(source)
 	got, err := read()
 	require.NoError(t, err)
 	list, err := loadOperatorStop(cfg, kms.DefaultSignaturePolicy())
@@ -65,13 +66,13 @@ func TestOperatorRemovals_GiveWhatTheStopListRemoves(t *testing.T) {
 	// The keeper's stop goes by a newer list: an older one is then no list
 	// to the hearing either.
 	writeStopList(t, cfg.ListPath, key, revocation.List{Serial: 6, StopAll: true, Reason: "an intrusion is being looked into"})
-	stopped, why, err := stops(tee.ProviderSimulated, nil)
+	stopped, why, _, err := stops.Denies(tee.ProviderSimulated, nil)
 	require.NoError(t, err)
 	require.True(t, stopped)
 	require.Contains(t, why, "an intrusion is being looked into")
 	writeStopList(t, cfg.ListPath, key, revocation.List{Serial: 5})
 	_, err = read()
 	require.ErrorContains(t, err, "list serial 5 is older than serial 6 already consulted (rollback refused)")
-	_, _, err = stops(tee.ProviderSimulated, nil)
+	_, _, _, err = stops.Denies(tee.ProviderSimulated, nil)
 	require.ErrorContains(t, err, "rollback refused", "a stop is not lifted by putting an earlier list back")
 }

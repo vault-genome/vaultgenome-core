@@ -60,9 +60,8 @@ type BoardOwn struct {
 	// of that chain; false for one it holds no record of.
 	Newest *sentinel.SealRecord
 	Record func(generation uint64) (sentinel.SealRecord, bool)
-	// Stop is the operator's stop list as this custodian reads it: whether
-	// it revokes a TEE of that kind and measurement, and why.
-	Stop func(kind tee.Provider, measurement []byte) (bool, string, error)
+	// Stop reads the operator's stop list as this custodian reads it.
+	Stop StopList
 	// Compromised says whether the server's sentinel reported a compromise
 	// under this policy, by the custodian's own log.
 	Compromised func(server uint32) bool
@@ -205,7 +204,7 @@ func (p Policy) BoardLine(server uint32, asked *AskedStatement, own BoardOwn) (B
 	if entry.Place == primary.Place {
 		return failed(FilterPlace, fmt.Sprintf("it stands in %q, where the primary of the turn stands", entry.Place))
 	}
-	stopped, why, err := own.Stop(tee.Provider(entry.Kind), asked.Measurement)
+	stopped, why, _, err := own.Stop.Denies(tee.Provider(entry.Kind), asked.Measurement)
 	switch {
 	case err != nil:
 		return failed(FilterStop, bounded("this custodian could not read the operator's stop list: "+err.Error()))

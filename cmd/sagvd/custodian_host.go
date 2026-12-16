@@ -1367,7 +1367,7 @@ func (h *custodianHost) keeperConfig() failover.KeeperConfig {
 		Chip: mat.Producer, ChipKind: mat.Provider, Clock: clock, Log: h.logger,
 		// The operator's stop, under which a keeper destroys nothing: by the
 		// host's one reader of the list.
-		Stop: operatorStops(h.stops),
+		Stop: failover.StopList(h.stops),
 		// Its own copy of the chain it tends, which a policy after this one
 		// tends that chain on from (chainsBefore).
 		CopyTo: h.chains,
@@ -1499,7 +1499,7 @@ func (h *custodianHost) keptPrimary(outbox string, primary tee.Verifier, askStan
 // keeps shares of that chain in the place the re-dealing gave it; one that
 // has no place in that policy's set holds nothing of the chain, and none is
 // made for it.
-func (h *custodianHost) chainsBefore(stop func(tee.Provider, []byte) (bool, string, error)) ([]failover.KeeperConfig, error) {
+func (h *custodianHost) chainsBefore(stop failover.StopList) ([]failover.KeeperConfig, error) {
 	chains, err := h.chains.Chains()
 	if err != nil {
 		return nil, err
@@ -1934,23 +1934,6 @@ func (h *custodianHost) listen() error {
 	// cannot be heard would be held lost by them while it holds none.
 	h.runHearing()
 	return nil
-}
-
-// operatorStops says whether the operator's stop list stops everything or
-// refuses a destination of that kind at that measurement, and why. The
-// list is read, and verified under the pinned operator key, each time it
-// is asked: a stop the operator issued since the custodian started counts,
-// and a list older than one this host has gone by is no list (read: the
-// host's one reader of it, custodianHost.stops).
-func operatorStops(read trust.StopListSource) func(tee.Provider, []byte) (bool, string, error) {
-	return func(kind tee.Provider, measurement []byte) (bool, string, error) {
-		list, err := read()
-		if err != nil {
-			return false, "", err
-		}
-		stopped, why := list.Denies(kind, measurement)
-		return stopped, why, nil
-	}
 }
 
 // operatorRemovals gives what the operator's stop list removes of the

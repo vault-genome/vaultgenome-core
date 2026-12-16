@@ -109,7 +109,7 @@ func TestRingKeeper_IsOfATurnByItsCustodiansLog(t *testing.T) {
 	k0 := made("turn 0", with(0, 1, nil))
 	had := keys()
 	tend(t, k0)
-	if w := wordOf(t, k0.Word()); w.Turn == nil || *w.Turn != 0 || w.Restored != nil || w.Sentinel != r.servers[0].id() || len(w.Held) != 0 || keys() != had+1 {
+	if w := wordOf(t, k0.Word()); w.Turn == nil || *w.Turn != 0 || w.Primary != 1 || w.Restored != nil || w.Sentinel != r.servers[0].id() || len(w.Held) != 0 || keys() != had+1 {
 		t.Fatalf("the first word of turn 0: %+v; %d keys before it, %d after", w, had, keys())
 	}
 
@@ -126,7 +126,7 @@ func TestRingKeeper_IsOfATurnByItsCustodiansLog(t *testing.T) {
 	had = keys()
 	tend(t, k1)
 	want := sentinel.RestoredGeneration{Generation: gen.Generation, BundleSHA256: gen.BundleSHA256}
-	if w := wordOf(t, k1.Word()); w.Turn == nil || *w.Turn != 1 || w.Restored == nil || *w.Restored != want || w.Sentinel != r.servers[1].id() || len(w.Held) != 0 || keys() != had+1 {
+	if w := wordOf(t, k1.Word()); w.Turn == nil || *w.Turn != 1 || w.Primary != 2 || w.Restored == nil || *w.Restored != want || w.Sentinel != r.servers[1].id() || len(w.Held) != 0 || keys() != had+1 {
 		t.Fatalf("the first word of turn 1: %+v; %d keys before it, %d after", w, had, keys())
 	}
 	// Turn 0 is not over by a restore: its keeper goes on, with the word it

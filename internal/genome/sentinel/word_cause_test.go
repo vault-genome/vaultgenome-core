@@ -22,7 +22,7 @@ func TestWordNamesTheAlarmOfTheMove(t *testing.T) {
 	restored := RestoredGeneration{Generation: 4, BundleSHA256: strings.Repeat("e4", 32)}
 	cause := MoveCause{Trigger: "compromise-report", Sentinel: "sentinel-" + strings.Repeat("ab", 8), EvidenceSHA256: strings.Repeat("c1", 32)}
 	w := r.word()
-	w.Turn, w.Restored, w.Cause = &turn, &restored, &cause
+	w.Turn, w.Primary, w.Restored, w.Cause = &turn, 2, &restored, &cause
 	raw := r.said(w)
 
 	c := r.check
@@ -38,7 +38,7 @@ func TestWordNamesTheAlarmOfTheMove(t *testing.T) {
 	}
 	// A word that names none is a word as before.
 	none := r.word()
-	none.Turn, none.Restored = &turn, &restored
+	none.Turn, none.Primary, none.Restored = &turn, 2, &restored
 	plain := r.said(none)
 	if strings.Contains(string(plain), "cause") {
 		t.Fatalf("a word that names no alarm says: %s", plain)

@@ -362,6 +362,11 @@ func (s ringServer) beat(t *testing.T, outbox string, seq uint64, at time.Time, 
 	if under.named {
 		h.Custody = &sentinel.HeartbeatCustody{PolicySerial: under.serial, PolicySHA256: under.digest, Turn: under.turn, Holders: holders()}
 	}
+	if under.named && under.turn != nil {
+		// A heartbeat of a turn carries a number of its own (ADR 0045,
+		// decision 5): here one the sequence number gives.
+		h.Nonce = bytes.Repeat([]byte{byte(seq)}, sentinel.HeartbeatNonceBytes)
+	}
 	h, err := sentinel.AttestHeartbeat(h, s.watch, tee.ProviderSimulated)
 	must(t, err)
 	h, err = sentinel.SignHeartbeat(h, s.key)

@@ -125,10 +125,10 @@ type KeeperConfig struct {
 	// Nonce gives the number of a question; the system's randomness when
 	// nil.
 	Nonce func(n int) ([]byte, error)
-	// Stop says whether the operator's stop list, as it stands now, stops
-	// everything or refuses a standby of that kind at that measurement,
-	// and why. While it does, no key is destroyed. Every keeper has it.
-	Stop func(kind tee.Provider, measurement []byte) (bool, string, error)
+	// Stop reads the operator's stop list as it stands now. While it stops
+	// everything, or refuses the standby of that kind at that measurement,
+	// no key is destroyed. Every keeper has it.
+	Stop StopList
 	// Place is the place of a machine of the policy's reserve among the
 	// custodians: the one it takes in the re-dealing that deals to it. A
 	// custodian the policy names has its place from the policy. Machines
@@ -642,6 +642,9 @@ type Keeper struct {
 	// the outbox does not hold the chain up to the sentinel's last link.
 	offers        offering
 	sentinelHolds uint64
+	// answers is, under a fleet, the number of the sentinel's heartbeat this
+	// keeper read last (sentinel.Heartbeat.Nonce): the word answers it.
+	answers []byte
 	// offered says that this keeper of a standby's chain has made the key
 	// its first word offers. mine is the tag of the last key this keeper
 	// made for the custodian's next share: under a fleet its word offers
@@ -1853,7 +1856,7 @@ func (k *Keeper) due(ctx context.Context, trusted []sentinel.SealRecord, from ui
 	if len(keys) == 0 && len(shares) == 0 {
 		return nil, nil
 	}
-	stopped, why, err := k.cfg.Stop(tee.Provider(k.to.Kind), word.measurement)
+	stopped, why, _, err := k.cfg.Stop.Denies(tee.Provider(k.to.Kind), word.measurement)
 	if err != nil {
 		return nil, fmt.Errorf("failover: the operator's stop list: %w", err)
 	}
@@ -2061,6 +2064,7 @@ func (k *Keeper) trusted() ([]sentinel.SealRecord, time.Time, error) {
 	if k.sc.reached {
 		k.sentinelHolds = k.wordHeld(r.heartbeat)
 	}
+	k.answers = bytes.Clone(r.heartbeat.Nonce)
 	if r.anew {
 		k.toCopy = r.all
 	}
@@ -2782,7 +2786,7 @@ func (k *Keeper) replaced(trusted []sentinel.SealRecord) ([]entry, error) {
 	if len(dues) > 0 {
 		// No standby's word is rested on, so no standby is named to the stop
 		// list: what is asked is whether it stops everything.
-		stopped, why, err := k.cfg.Stop(tee.Provider(k.to.Kind), nil)
+		stopped, why, _, err := k.cfg.Stop.Denies(tee.Provider(k.to.Kind), nil)
 		if err != nil {
 			return nil, fmt.Errorf("failover: the operator's stop list: %w", err)
 		}
@@ -3036,6 +3040,18 @@ func (k *Keeper) say(trusted []sentinel.SealRecord, from uint64) error {
 			// not name whole is not named.
 			w.Cause = k.cause
 		}
+		// The word answers the newest heartbeat this custodian holds of the
+		// turn's primary, names that primary, and carries the operator's
+		// stop list as it stands (ADR 0045, decision 2). A list that cannot
+		// be read gives no word: the sentinel that hears none halts.
+		list, lerr := k.cfg.Stop()
+		if lerr != nil {
+			return fmt.Errorf("failover: custodian %d's word: the operator's stop list: %w", k.me.Index, lerr)
+		}
+		if list.Serial != 0 {
+			w.Stop = &list
+		}
+		w.Primary, w.Answers = k.cfg.Server, k.answers
 	}
 	for _, rec := range trusted {
 		// What it holds is what it can give still: where the share is kept

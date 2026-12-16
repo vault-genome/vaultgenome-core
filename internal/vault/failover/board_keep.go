@@ -35,10 +35,9 @@ type BoardConfig struct {
 	// primary and the compromise reports the custodian decided on are read
 	// from it, and from nothing else.
 	Events func() []audit_event.AuditEvent
-	// Stop says whether the operator's stop list, as it stands now, stops
-	// everything or revokes a TEE of that kind at that measurement, and
-	// why (KeeperConfig.Stop).
-	Stop func(kind tee.Provider, measurement []byte) (bool, string, error)
+	// Stop reads the operator's stop list as it stands now
+	// (KeeperConfig.Stop).
+	Stop StopList
 	// Boards carries this custodian's questions for the boards of the
 	// other custodians of its policy, by which it ranks the fleet beside
 	// its own (Order). With none it asks nobody, and ranks by its own.
