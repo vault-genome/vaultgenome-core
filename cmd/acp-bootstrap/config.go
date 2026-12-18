@@ -427,7 +427,9 @@ type RingConfig struct {
 	Train  *RingCommandConfig `json:"train,omitempty"`
 	Answer *RingCommandConfig `json:"answer,omitempty"`
 	// GraceSeconds is how long a command asked to stop is given before it is
-	// killed. Defaults to 30.
+	// killed, held at the start to the window the policy leaves between a
+	// lease that ran out and the heartbeat timeout (handPause). When absent,
+	// what that window leaves, thirty seconds at the most.
 	GraceSeconds int `json:"grace_seconds,omitempty"`
 	// Sentinel is how this server's sentinel watches the model.
 	Sentinel RingSentinelConfig `json:"sentinel"`
@@ -476,14 +478,10 @@ type RingProbeConfig struct {
 	TimeoutSeconds int      `json:"timeout_seconds,omitempty"`
 }
 
-// Grace is how long a command of the ring's hand asked to stop is given
-// before it is killed.
-func (r RingConfig) Grace() time.Duration {
-	if r.GraceSeconds <= 0 {
-		return 30 * time.Second
-	}
-	return time.Duration(r.GraceSeconds) * time.Second
-}
+// Grace is the grace configured for a command of the ring's hand asked to
+// stop, before it is killed: zero when none is, and the window the policy
+// leaves gives it (handPause).
+func (r RingConfig) Grace() time.Duration { return time.Duration(r.GraceSeconds) * time.Second }
 
 // Interval, Settle and AskEvery are the sentinel's pace.
 func (s RingSentinelConfig) Interval() time.Duration { return secondsOr(s.IntervalSeconds, 3) }

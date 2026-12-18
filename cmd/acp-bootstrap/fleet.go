@@ -199,7 +199,19 @@ func ringHand(cfg Config, policy failover.Policy, at failover.FleetServer, key *
 	if err != nil {
 		return nil, fmt.Errorf("acp-bootstrap: %w", err)
 	}
+	// The pace of the ring's sentinel and the pause of its hand are held to
+	// the policy at the start (ADR 0045, decisions 4 and 5): a daemon whose
+	// sentinel would lose its lease between two heartbeats, or whose model
+	// would answer past the heartbeat timeout, does not start.
+	if err := sentinel.CheckPace(sc.Interval(), sc.AskEvery(), policy.Fleet.Rule.Lease()); err != nil {
+		return nil, fmt.Errorf("acp-bootstrap: genome.ring.sentinel: %w", err)
+	}
 	deaf := time.Duration(policy.Triggers.HeartbeatTimeoutSeconds) * time.Second
+	every := min(time.Second, deaf/2)
+	grace, err := handPause(ring, policy, every)
+	if err != nil {
+		return nil, err
+	}
 	return &fleet.Hand{ModelDir: ring.ModelDir, Start: policy.Fleet.Primary,
 		Sentinel: func(turn uint64, outbox string, parent *bundle.Identity) (fleet.HandSentinel, error) {
 			custody, err := ringCustody(policy, machines, ring, client, turn)
@@ -214,8 +226,35 @@ func ringHand(cfg Config, policy failover.Policy, at failover.FleetServer, key *
 			}
 			return sn, nil
 		},
-		Train: handCommand(ring.Train), Answer: handCommand(ring.Answer), Grace: ring.Grace(),
-		Deaf: deaf, Every: min(time.Second, deaf/2), Out: os.Stderr}, nil
+		Train: handCommand(ring.Train), Answer: handCommand(ring.Answer), Grace: grace,
+		Deaf: deaf, Every: every, Out: os.Stderr}, nil
+}
+
+// handPause is the grace of the ring's hand — how long a command asked to
+// stop is given before it is killed —, held to the window the policy
+// leaves (ADR 0045, decision 4). A primary its custodians do not hear
+// halts once its lease runs out, and the move is decided a heartbeat
+// timeout after it was last heard: the model has stopped by then when the
+// sentinel's heartbeat that says it halted, the hand's look every every,
+// and the grace fit in the window between the two. A grace configured that
+// does not fit is refused; none configured is what the window leaves,
+// thirty seconds at the most.
+func handPause(ring *RingConfig, policy failover.Policy, every time.Duration) (time.Duration, error) {
+	deaf := time.Duration(policy.Triggers.HeartbeatTimeoutSeconds) * time.Second
+	lease := policy.Fleet.Rule.Lease()
+	left := deaf - lease - ring.Sentinel.Interval() - every
+	if ring.GraceSeconds == 0 {
+		if left <= 0 {
+			return 0, fmt.Errorf("acp-bootstrap: genome.ring: policy serial %d leaves %s between a lease that ran out (%s) and the heartbeat timeout (%s), and the sentinel's heartbeat (%s) and the hand's look (%s) take it all: no grace is left to stop the model in",
+				policy.Serial, deaf-lease, lease, deaf, ring.Sentinel.Interval(), every)
+		}
+		return min(30*time.Second, left), nil
+	}
+	if g := ring.Grace(); g > left {
+		return 0, fmt.Errorf("acp-bootstrap: genome.ring.grace_seconds: a grace of %s, and policy serial %d leaves %s between a lease that ran out (%s) and the heartbeat timeout (%s): with the sentinel's heartbeat (%s) and the hand's look (%s) the model would answer past it; %s at the most",
+			g, policy.Serial, deaf-lease, lease, deaf, ring.Sentinel.Interval(), every, max(0, left))
+	}
+	return ring.Grace(), nil
 }
 
 // ringArming is the arming record genome.ring.sentinel.arming names, held

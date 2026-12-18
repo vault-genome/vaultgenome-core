@@ -199,7 +199,7 @@ func TestConfig_AFleetServersSection(t *testing.T) {
 		}
 	}
 	r := RingConfig{}
-	if r.Every() != 2*time.Second || r.Transport.RequestTimeout() != 30*time.Second || r.Grace() != 30*time.Second ||
+	if r.Every() != 2*time.Second || r.Transport.RequestTimeout() != 30*time.Second || r.Grace() != 0 ||
 		r.Sentinel.Interval() != 3*time.Second || r.Sentinel.Settle() != 4*time.Second || r.Sentinel.AskEvery() != 5*time.Second ||
 		(RingProbeConfig{}).Timeout() != 10*time.Second {
 		t.Fatalf("the defaults: every %s, timeout %s, grace %s, the sentinel's %s %s %s, a probe's %s", r.Every(), r.Transport.RequestTimeout(),
@@ -315,6 +315,12 @@ func TestNewDaemon_AFleetServerIsHeldToThePolicy(t *testing.T) {
 		"a fleet and no genome.ring": {nil, func(_ *aFleet, c *Config) {
 			c.Genome.Ring, c.Genome.BundleDir = nil, c.Genome.RestoreDir+"-outbox"
 		}, func(*aFleet) string { return "names a fleet; genome.ring says which of its servers this is" }},
+		"a heartbeat slower than the lease asks": {nil, func(_ *aFleet, c *Config) { c.Genome.Ring.Sentinel.IntervalSeconds = 6 },
+			func(*aFleet) string { return "genome.ring.sentinel: sentinel: a heartbeat every 6s" }},
+		"custodians asked slower than the lease asks": {nil, func(_ *aFleet, c *Config) { c.Genome.Ring.Sentinel.AskEverySeconds = 6 },
+			func(*aFleet) string { return "the custodians asked every 6s under a lease of 20s" }},
+		"a grace past the window the policy leaves": {nil, func(_ *aFleet, c *Config) { c.Genome.Ring.GraceSeconds = 39 },
+			func(*aFleet) string { return "a grace of 39s, and policy serial 9 leaves 40s" }},
 		"genome.ring under one standby": {nil, func(f *aFleet, c *Config) {
 			c.Custody.PolicyPath = f.underCustody.policy(t, "one.json", f.producer(t).Measurement(), f.operator, nil)
 		}, func(*aFleet) string { return "genome.ring is a server's of a fleet, and the custody policy names none" }},

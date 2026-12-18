@@ -702,6 +702,12 @@ given release can still open.
   model's copy and the restored tree, and closes the restore: it is gone
   on from no more, and the server stands by. The receipt package writes
   the two records kept beside the restore, whole or not at all.
+- **The ring's sentinel and hand are held to the policy's lease at the
+  start** (ADR 0045, decisions 4 and 5; `cmd/acp-bootstrap`). A fleet
+  server does not start when its sentinel's pace would lose the lease,
+  or when the hand's grace would let the model answer past the heartbeat
+  timeout; a grace not configured is what the window between the lease
+  and the timeout leaves, thirty seconds at the most.
 
 ### Changed
 
