@@ -388,7 +388,7 @@ func (w *Watcher) recall(now time.Time) bool {
 	w.unheld, w.unheldErr = nil, nil
 	w.hb, w.hbRaw, w.hbAt, w.quietFrom, w.recalled = &h, k.raw, m, now, true
 	w.keptSeq, w.keptOK = h.Seq, true
-	if h.StoppedByOperator() {
+	if h.ProcessStopped() {
 		w.stoppedAt = now
 	}
 	w.log.Info("the sentinel's last word is taken up from this authority's record", slog.String("watching", "the "+w.subject),
@@ -544,7 +544,7 @@ func (w *Watcher) observe() *Trigger {
 			}
 		}
 		w.hb, w.hbRaw, w.hbAt, w.aliveAt, w.quietFrom, w.recalled = &h, raw, m, alive, quiet, false
-		if !h.StoppedByOperator() {
+		if !h.ProcessStopped() {
 			w.stoppedAt = time.Time{}
 		} else if w.stoppedAt.IsZero() {
 			w.stoppedAt = now
@@ -567,7 +567,7 @@ func (w *Watcher) observe() *Trigger {
 		if w.policy.Triggers.CompromiseReport {
 			return trigger(TriggerCompromise)
 		}
-	case w.hb.StoppedByOperator():
+	case w.hb.ProcessStopped():
 		grace := time.Duration(w.policy.Triggers.StoppedGraceSeconds) * time.Second
 		if grace <= 0 {
 			w.State = fmt.Sprintf("the %s's sentinel was stopped by its operator: standing down", w.subject)
@@ -582,7 +582,16 @@ func (w *Watcher) observe() *Trigger {
 	if t := w.policy.Triggers.HeartbeatTimeoutSeconds; t > 0 && now.Sub(w.quietFrom) >= time.Duration(t)*time.Second {
 		return trigger(TriggerHeartbeatTimeout)
 	}
-	if h := w.hb.Halt; h != nil {
+	switch h := w.hb.Halt; {
+	case h != nil && h.Reason == sentinel.HaltOperator:
+		// Halted under the operator's stop list, it speaks on: every
+		// heartbeat it writes is a sign of life, and its silence is counted
+		// as a working sentinel's. One lost under the stop is a trigger its
+		// custodians record as not acted on, and decide anew after the lift
+		// (ADR 0045, decisions 3 and 7).
+		w.State = fmt.Sprintf("the %s's sentinel is halted under the operator's stop list serial %d: it speaks on, and its silence is counted", w.subject, w.hb.StopSerial)
+		return nil
+	case h != nil:
 		// Halted by itself, and not by its operator: the count runs on.
 		w.State = fmt.Sprintf("the %s's sentinel halted (%s): its silence is counted from its last heartbeat that was not so", w.subject, h.Reason)
 		return nil

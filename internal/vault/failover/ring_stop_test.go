@@ -267,8 +267,7 @@ func TestRingExecutor_TheStopInTheMiddleOfAMoveClosesItsDecision(t *testing.T) {
 // or the ring moved on — speaks on, and is silent to the custodians' watch
 // all the same (ADR 0045, decision 5): no grace, and the silence and the
 // last sign of life are counted from its last heartbeat at work. Its
-// operator's stop, under the stop list or with its process stopped, is
-// the one the watch stands down for.
+// operator's stop of its process is the one the watch stands down for.
 func TestRingWatcher_CountsASentinelThatHaltedByItselfAsSilent(t *testing.T) {
 	p, servers := ringPolicy(t)
 	of1 := said{named: true, serial: 7, digest: hex.EncodeToString(p.Digest()), turn: turnOf(1)}
@@ -305,27 +304,20 @@ func TestRingWatcher_CountsASentinelThatHaltedByItselfAsSilent(t *testing.T) {
 		}
 	}
 
-	for name, halt := range map[string]*sentinel.Halt{
-		"halted under the operator's stop list": {Reason: sentinel.HaltOperator},
-		"its process stopped":                   nil,
-	} {
+	{
 		now := t0.Add(time.Hour)
 		outbox := t.TempDir()
 		w, err := NewRingWatcher(p, Ring{Turn: 1, Primary: 2}, outbox, func() time.Time { return now }, simulatedAnchor)
 		must(t, err)
 		second.heartbeat(t, outbox, 5, now, sentinel.StatusWatching, of1)
 		if tr := w.Observe(); tr != nil {
-			t.Fatalf("%s: %+v", name, tr)
+			t.Fatalf("its process stopped: %+v", tr)
 		}
 		now = now.Add(time.Second)
-		if halt != nil {
-			second.halted(t, outbox, 6, now, *halt, 2, of1)
-		} else {
-			second.heartbeat(t, outbox, 6, now, sentinel.StatusStopped, of1)
-		}
+		second.heartbeat(t, outbox, 6, now, sentinel.StatusStopped, of1)
 		now = now.Add(2 * timeout)
 		if tr := w.Observe(); tr != nil || w.hb.Seq != 6 || w.State != "the primary's sentinel was stopped by its operator: standing down" {
-			t.Fatalf("%s: %+v, %q", name, tr, w.State)
+			t.Fatalf("its process stopped: %+v, %q", tr, w.State)
 		}
 	}
 
@@ -350,9 +342,9 @@ func TestRingWatcher_CountsASentinelThatHaltedByItselfAsSilent(t *testing.T) {
 		t.Fatalf("the silence from the first heartbeat the watch took, halted: %+v", tr)
 	}
 
-	// A sentinel that halted by itself and is then stopped by its operator:
-	// the grace runs from the operator's stop, as the watch first saw it,
-	// and not from the halt before it.
+	// A sentinel that halted by itself and whose process its operator then
+	// stops: the grace runs from the operator's stop, as the watch first saw
+	// it, and not from the halt before it.
 	pg := p
 	pg.Triggers.StoppedGraceSeconds = 30
 	grace := 30 * time.Second
@@ -372,7 +364,7 @@ func TestRingWatcher_CountsASentinelThatHaltedByItselfAsSilent(t *testing.T) {
 	}
 	now = now.Add(5 * time.Second)
 	stopped := now
-	second.halted(t, outbox, 7, now, sentinel.Halt{Reason: sentinel.HaltOperator}, 2, ofg)
+	second.heartbeat(t, outbox, 7, now, sentinel.StatusStopped, ofg)
 	if tr := w.Observe(); tr != nil || w.State != "the primary's sentinel was stopped by its operator: standing down for 30s more" {
 		t.Fatalf("stopped by its operator after it halted by itself: %+v, %q", tr, w.State)
 	}
@@ -387,25 +379,22 @@ func TestRingWatcher_CountsASentinelThatHaltedByItselfAsSilent(t *testing.T) {
 }
 
 // A custodian stands down on a heartbeat the standby names only for its
-// operator's stop (Executor.standsDown): a sentinel that halted by itself
-// stands nothing down (ADR 0045, decision 5).
-func TestRingExecutor_StandsDownOnlyForTheOperatorsStop(t *testing.T) {
+// operator's stop of the sentinel's process (Executor.standsDown): a
+// sentinel halted under the operator's stop list speaks on, and one that
+// halted by itself stands nothing down (ADR 0045, decisions 3 and 5).
+func TestRingExecutor_StandsDownOnlyForTheProcessItsOperatorStopped(t *testing.T) {
 	r := newRing(t)
 	ex, err := New(r.executorConfig(1))
 	must(t, err)
 	timeout := Trigger{Kind: TriggerHeartbeatTimeout}
-	for name, h := range map[string]sentinel.Heartbeat{
-		"its process stopped":                   {Seq: 9, Status: sentinel.StatusStopped},
-		"halted under the operator's stop list": {Seq: 9, Status: sentinel.StatusStopped, StopSerial: 2, Halt: &sentinel.Halt{Reason: sentinel.HaltOperator}},
-	} {
-		if err := ex.standsDown(timeout, h); err == nil || !strings.Contains(err.Error(), "is that it was stopped by its operator") {
-			t.Fatalf("a standby that names a heartbeat %s: %v", name, err)
-		}
+	if err := ex.standsDown(timeout, sentinel.Heartbeat{Seq: 9, Status: sentinel.StatusStopped}); err == nil || !strings.Contains(err.Error(), "is that it was stopped by its operator") {
+		t.Fatalf("a standby that names a heartbeat its process stopped: %v", err)
 	}
 	for name, h := range map[string]sentinel.Heartbeat{
-		"at work":                          {Seq: 9, Status: sentinel.StatusWatching},
-		"halted, its custodians not heard": {Seq: 9, Status: sentinel.StatusStopped, Halt: &sentinel.Halt{Reason: sentinel.HaltNotHeard}},
-		"halted, the ring moved on":        {Seq: 9, Status: sentinel.StatusStopped, Halt: &sentinel.Halt{Reason: sentinel.HaltTurnMoved, Turn: turnOf(1), Server: 2}},
+		"at work":                               {Seq: 9, Status: sentinel.StatusWatching},
+		"halted under the operator's stop list": {Seq: 9, Status: sentinel.StatusStopped, StopSerial: 2, Halt: &sentinel.Halt{Reason: sentinel.HaltOperator}},
+		"halted, its custodians not heard":      {Seq: 9, Status: sentinel.StatusStopped, Halt: &sentinel.Halt{Reason: sentinel.HaltNotHeard}},
+		"halted, the ring moved on":             {Seq: 9, Status: sentinel.StatusStopped, Halt: &sentinel.Halt{Reason: sentinel.HaltTurnMoved, Turn: turnOf(1), Server: 2}},
 	} {
 		if err := ex.standsDown(timeout, h); err != nil {
 			t.Fatalf("a standby that names a heartbeat %s stood the custodian down: %v", name, err)

@@ -72,6 +72,14 @@ measurement:
 The model is left in a state that is sealed and that a key release can
 bring back.
 
+A sentinel halted under the stop speaks on: its heartbeats rise, and its
+custodians count its silence as they count a working sentinel's. A
+primary lost under the stop is a trigger they see, recorded as not acted
+on; after the lift it is decided anew (decision 7). Only the operator's
+stop of the sentinel's process — a heartbeat that says stopped and names
+no halt, the last it writes — is one a custodian stands down for, for the
+policy's `stopped_grace_seconds`.
+
 ### 4. Lifting it
 
 Under a list of a higher serial that stops nothing, the sentinel says it

@@ -2160,10 +2160,13 @@ func (e *Executor) lastWord(ctx context.Context, t Trigger, named []kms.OutboxWo
 // word is the last. A custodian whose own trigger is the stop overdue has
 // counted the grace already. A sentinel of a ring that halted by itself —
 // its custodians not heard, or the ring moved on — stands nothing down
-// (ADR 0045, decision 5). Standing down is an error and no finding:
-// nothing is refused, and the custodian comes again.
+// (ADR 0045, decision 5), and neither does one halted under the
+// operator's stop list, which speaks on (decision 3): only the operator's
+// stop of the sentinel's process does (sentinel.Heartbeat.ProcessStopped).
+// Standing down is an error and no finding: nothing is refused, and the
+// custodian comes again.
 func (e *Executor) standsDown(t Trigger, h sentinel.Heartbeat) error {
-	if !h.StoppedByOperator() {
+	if !h.ProcessStopped() {
 		e.stoppedFrom = time.Time{}
 		return nil
 	}

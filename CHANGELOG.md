@@ -708,6 +708,12 @@ given release can still open.
   or when the hand's grace would let the model answer past the heartbeat
   timeout; a grace not configured is what the window between the lease
   and the timeout leaves, thirty seconds at the most.
+- **A primary lost under the operator's stop is moved after the lift**
+  (ADR 0045, decisions 3 and 7; `internal/vault/failover`,
+  `internal/genome/sentinel`). A sentinel halted under the stop list
+  speaks on, and its custodians count its silence as a working
+  sentinel's; they stand down for the stopped grace only before the
+  operator's stop of the sentinel's process.
 
 ### Changed
 
