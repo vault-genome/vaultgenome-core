@@ -81,12 +81,13 @@ func (r *ring) carry() {
 }
 
 // everyChain are the chains a holder keeps: of every turn whose sentinel
-// wrote, but a fleet server's own sentinel's.
+// wrote, but a fleet server's own sentinel's, and those of a fleet server
+// cut off from it (cuts, lost).
 func (r *ring) everyChain(holder string) func() []copies.Chain {
 	return func() []copies.Chain {
 		var out []copies.Chain
 		for s := uint32(1); int(s) <= len(r.servers); s++ {
-			if holder == fmt.Sprintf("server-%d", s) {
+			if holder == fmt.Sprintf("server-%d", s) || r.cutOff(s, holder) {
 				continue
 			}
 			for turn := uint64(0); turn < 8; turn++ {

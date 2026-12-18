@@ -86,6 +86,10 @@ type ring struct {
 	hands       bool
 	handRuns    sync.Map
 	wordsByTurn sync.Map
+	// cut names the holders each fleet server is cut off from, by the
+	// server's number (cuts, lost): nothing its sentinel writes reaches
+	// their copies.
+	cut sync.Map
 }
 
 // role is what fleet server i says it is now, by the drill's roles.

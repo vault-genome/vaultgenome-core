@@ -714,6 +714,13 @@ given release can still open.
   speaks on, and its custodians count its silence as a working
   sentinel's; they stand down for the stopped grace only before the
   operator's stop of the sentinel's process.
+- **The ring's drills on the servers' hands** (ADR 0045, decisions 3 to
+  7; `internal/vault/failover`). The operator's stop halts the ring, and
+  its lift lets the same sentinel go on in the turn; a primary lost
+  under the stop is moved after the lift; a primary cut off from its
+  custodians halts before they move; and an attacker's word with an
+  uninformed custodian's keeps a primary only until the new primary's
+  statement comes.
 
 ### Changed
 
