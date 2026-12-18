@@ -726,6 +726,12 @@ given release can still open.
   servers in two places or more hold whole, by statements the custodian
   verified itself and held to its own records, the primary not counted.
   A line of a board and this count hold a statement to one rule.
+- **Under a fleet a custodian destroys old shares** (ADR 0044, decision
+  8; `internal/vault/failover`): its keeper of the turn the ring is in
+  destroys a key the policy no longer keeps once servers in two places
+  hold a later generation whole by its own board's count, over the
+  chains of the turns before; nothing while a move of the turn is open
+  or the operator's stop is in force for the ring.
 
 ### Changed
 

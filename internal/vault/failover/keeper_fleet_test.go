@@ -1,0 +1,394 @@
+// Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package failover
+
+import (
+	"context"
+	"encoding/hex"
+	"log/slog"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
+	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
+)
+
+// Under a fleet a custodian destroys its keys on the policy's count by
+// what servers in two places hold whole, by its own board's count (ADR
+// 0044, decision 8): the keeper of the turn the ring is in, over the chains
+// of the turns before. The rig for it is below.
+
+// countingRing is the ring at work in turn 0, as atWork has it, with every
+// custodian counting what the fleet holds whole on a board of its own and
+// its keeper of turn 0 destroying by that count (countingKeeper; edit, when
+// given, changes each keeper's wiring): the boards, the keepers, and the
+// record of generation 0. Every server of the fleet answers, and holds the
+// chain of turn 0.
+func countingRing(t *testing.T, edit ...func(i int, cfg *KeeperConfig)) (*ring, map[int]*Board, map[int]*Keeper, sentinel.SealRecord) {
+	t.Helper()
+	r := newRing(t)
+	boards := map[int]*Board{}
+	words := &keeperWords{keepers: map[string]*Keeper{}}
+	ks := map[int]*Keeper{}
+	for i := 1; i <= 3; i++ {
+		boards[i] = r.board(i, nil)
+		ks[i] = r.countingKeeper(i, 0, 1, boards[i], func(cfg *KeeperConfig) {
+			for _, e := range edit {
+				e(i, cfg)
+			}
+		})
+		words.answer(r.pol.Custody.Custodians[i-1].Endpoint, ks[i])
+	}
+	tend(t, ks[1], ks[2], ks[3])
+	r.primary(1, 0, r.state, "", words)
+	r.heard(1, 0, ks)
+	gen0 := r.sealed(1, 0, 0)
+	tend(t, ks[1], ks[2], ks[3])
+	for s := uint32(1); s <= 3; s++ {
+		r.receives(s, 0, 1)
+	}
+	return r, boards, ks, gen0
+}
+
+// countingKeeper is custodian i's keeper of a turn on a fleet server,
+// destroying by what its board counts the fleet holds whole, and saying
+// on the custodian's log why it does not.
+func (r *ring) countingKeeper(i int, turn uint64, server uint32, b *Board, edit ...func(*KeeperConfig)) *Keeper {
+	r.t.Helper()
+	cfg := r.turnKeeperConfig(i, turn, server)
+	cfg.Held, cfg.Log = b.HeldWhole, slog.New(slog.NewTextHandler(&r.custodians[i-1].log, nil))
+	for _, e := range edit {
+		e(&cfg)
+	}
+	k, err := NewKeeper(cfg)
+	must(r.t, err)
+	return k
+}
+
+// sealsNext has the primary of turn 0 seal generation g, once its sentinel
+// holds the keepers' words as they stand, and every keeper take its share:
+// each generation goes to a key of its own.
+func (r *ring) sealsNext(ks map[int]*Keeper, g uint64, weights string) sentinel.SealRecord {
+	r.t.Helper()
+	r.wordsTaken(1, 0, ks)
+	writeModel(r.t, r.state, weights, 1.5, -2)
+	rec := r.sealed(1, 0, g)
+	tend(r.t, ks[1], ks[2], ks[3])
+	return rec
+}
+
+// asksAll has every board ask every server again, the pace passed.
+func (r *ring) asksAll(boards map[int]*Board) {
+	r.t.Helper()
+	r.pass(boards[1].every)
+	for i := 1; i <= 3; i++ {
+		boards[i].Tend(context.Background())
+		boards[i].Wait()
+	}
+}
+
+// keyHeld says whether custodian i holds the key of that tag.
+func (r *ring) keyHeld(i int, tag string) bool {
+	key, ok := r.store(r.custodians[i-1]).Lookup(tag)
+	return ok && key.Held()
+}
+
+// dealtTo is the key custodian i's share of a generation was dealt to.
+func dealtTo(rec sentinel.SealRecord, i int) string { return rec.Custody.Custodians[i-1].EscrowKey }
+
+// serversCounted are the servers a destruction's record says were counted.
+func serversCounted(f *fleetGround) []uint32 {
+	var out []uint32
+	for _, h := range f.Holders {
+		out = append(out, h.Server)
+	}
+	return out
+}
+
+// A custodian destroys a key the policy no longer has it keep once servers
+// in two places hold whole, by the statements its own board verified, a
+// later generation than every one the key opens (ADR 0044, decision 8). The
+// keeper of the turn the ring is in destroys it, on a record that names the
+// turn and every server counted; what opens the generation two places
+// hold, and the one before it, is kept — however far the custodian's own
+// copy of the outbox is ahead of the servers. Before any server is asked,
+// and while the servers of one place alone answer, no key goes, and the
+// keeper says why.
+func TestRingKeeper_DestroysWhatServersInTwoPlacesHoldWhole(t *testing.T) {
+	r, boards, ks, gen0 := countingRing(t)
+	gen1 := r.sealsNext(ks, 1, "weights v2")
+	gen2 := r.sealsNext(ks, 2, "weights v3")
+	for i := 1; i <= 3; i++ {
+		if d := destructions(t, r.custodians[i-1]); len(d) != 0 || !r.keyHeld(i, dealtTo(gen0, i)) {
+			t.Fatalf("custodian %d destroyed %+v before any server was asked", i, d)
+		}
+	}
+
+	// Fleet server 3 does not answer: the servers of one place hold
+	// generation 2 whole, and no key goes.
+	r.sites[2].routes.Store(nil)
+	r.asksAll(boards)
+	tend(t, ks[1], ks[2], ks[3])
+	for i := 1; i <= 3; i++ {
+		if d := destructions(t, r.custodians[i-1]); len(d) != 0 {
+			t.Fatalf("custodian %d destroyed %+v on the servers of one place", i, d)
+		}
+	}
+	if said := r.custodians[0].log.String(); !strings.Contains(said, "the servers counted stand in cloud-2 alone") || !strings.Contains(said, "fleet server 3 is not counted") {
+		t.Fatalf("custodian one's keeper, the servers of one place counted, said: %s", said)
+	}
+
+	// It answers again: servers in two places hold generation 2 whole. Each
+	// custodian destroys the key of generation 0 and keeps those of
+	// generations 1 and 2, on records of turn 0 that name every server it
+	// counted.
+	r.receives(3, 0, 1)
+	r.asksAll(boards)
+	tend(t, ks[1], ks[2], ks[3])
+	for i := 1; i <= 3; i++ {
+		if r.keyHeld(i, dealtTo(gen0, i)) || !r.keyHeld(i, dealtTo(gen1, i)) || !r.keyHeld(i, dealtTo(gen2, i)) {
+			t.Fatalf("custodian %d holds the keys of generations 0, 1 and 2: %v, %v, %v", i, r.keyHeld(i, dealtTo(gen0, i)), r.keyHeld(i, dealtTo(gen1, i)), r.keyHeld(i, dealtTo(gen2, i)))
+		}
+		var of *shareDestroyedPayload
+		for _, d := range destructions(t, r.custodians[i-1]) {
+			if d.Fleet == nil || d.Standby != nil || d.Turn == nil || *d.Turn != 0 {
+				t.Fatalf("custodian %d's record of a destruction under a fleet: %+v", i, d)
+			}
+			if d.EscrowKey == dealtTo(gen0, i) {
+				of = &d
+			}
+		}
+		if of == nil {
+			t.Fatalf("custodian %d has no record of the destruction of generation 0's key", i)
+		}
+		if f := of.Fleet; f.Turn != 0 || f.Primary != 1 || f.Generation != gen2.Generation || string(f.KeyID) != gen2.KeyID || f.BundleSHA256 != gen2.BundleSHA256 ||
+			!slices.Equal(serversCounted(f), []uint32{2, 3}) || !slices.Equal(of.Generations, []uint64{0}) ||
+			!strings.Contains(of.Reason, "servers in two places or more hold generation 2 whole, or a later one, by statements this custodian verified itself") {
+			t.Fatalf("custodian %d's record of the destruction of generation 0's key: %+v, fleet %+v", i, of, f)
+		}
+	}
+
+	// The primary seals two generations more, and no server is asked: by
+	// the statements in hand the fleet holds generation 2 whole. The
+	// sentinel's records have the custodians keep generations 3 and 4; what
+	// the fleet holds has them keep generations 1 and 2 too.
+	gen3 := r.sealsNext(ks, 3, "weights v4")
+	gen4 := r.sealsNext(ks, 4, "weights v5")
+	tend(t, ks[1], ks[2], ks[3])
+	for i := 1; i <= 3; i++ {
+		for _, g := range []sentinel.SealRecord{gen1, gen2, gen3, gen4} {
+			if !r.keyHeld(i, dealtTo(g, i)) {
+				t.Fatalf("custodian %d destroyed the key of generation %d, and servers in two places hold generation 2 whole", i, g.Generation)
+			}
+		}
+	}
+	// The servers are asked: they hold generation 4 whole, and the keys of
+	// generations 1 and 2 go.
+	r.asksAll(boards)
+	tend(t, ks[1], ks[2], ks[3])
+	for i := 1; i <= 3; i++ {
+		if r.keyHeld(i, dealtTo(gen1, i)) || r.keyHeld(i, dealtTo(gen2, i)) || !r.keyHeld(i, dealtTo(gen3, i)) || !r.keyHeld(i, dealtTo(gen4, i)) {
+			t.Fatalf("custodian %d, servers in two places holding generation 4 whole, holds the keys of generations 1 to 4: %v, %v, %v, %v", i,
+				r.keyHeld(i, dealtTo(gen1, i)), r.keyHeld(i, dealtTo(gen2, i)), r.keyHeld(i, dealtTo(gen3, i)), r.keyHeld(i, dealtTo(gen4, i)))
+		}
+	}
+}
+
+// A custodian destroys nothing while a decision of the turn is open on its
+// log — the move needs what it restores — or while the operator's stop is
+// in force for the ring (ADR 0045, decisions 3 and 7): one that revokes the
+// measurement of the primary's sentinel, which its records attest, though
+// it leaves every server that holds a generation whole. Once neither
+// stands, it destroys as the others did.
+func TestRingKeeper_DestroysNothingWhileAMoveIsOpenOrTheStopStands(t *testing.T) {
+	r, boards, ks, gen0 := countingRing(t)
+	r.sealsNext(ks, 1, "weights v2")
+	r.sealsNext(ks, 2, "weights v3")
+	r.asksAll(boards)
+	one, two := r.custodians[0], r.custodians[1]
+	r.decided(one, "custodian-1-d-dec-1", 0, 2)
+	ks[1].Changed()
+	primary := hex.EncodeToString(r.servers[0].watch.Measurement()) // its sentinel's, which its records attest
+	two.stop = revocation.List{Serial: 2, RevokedMeasurements: map[string][]string{string(tee.ProviderSimulated): {primary}}, Reason: "incident review"}
+	tend(t, ks[1], ks[2], ks[3])
+	if !r.keyHeld(1, dealtTo(gen0, 1)) || len(destructions(t, one)) != 0 {
+		t.Fatalf("custodian one destroyed %+v with its decision of turn 0 open", destructions(t, one))
+	}
+	if !r.keyHeld(2, dealtTo(gen0, 2)) || len(destructions(t, two)) != 0 {
+		t.Fatalf("custodian two destroyed %+v under the operator's stop", destructions(t, two))
+	}
+	if said := two.log.String(); !strings.Contains(said, "the operator's stop list serial 2 is in force for the ring (it revokes the measurement fleet server 1 attests, the primary of turn 0: incident review)") {
+		t.Fatalf("custodian two's keeper under the stop said: %s", said)
+	}
+	if r.keyHeld(3, dealtTo(gen0, 3)) {
+		t.Fatal("custodian three, with no decision open and no stop, kept the key of generation 0")
+	}
+
+	// The decision closes as not done, and the stop is lifted: each destroys.
+	r.cameToNothing(one, "custodian-1-d-dec-1", 0)
+	ks[1].Changed()
+	two.stop = revocation.List{Serial: 3}
+	r.asksAll(boards)
+	tend(t, ks[1], ks[2])
+	if r.keyHeld(1, dealtTo(gen0, 1)) || r.keyHeld(2, dealtTo(gen0, 2)) {
+		t.Fatalf("once neither stands, custodians one and two hold the key of generation 0: %v, %v", r.keyHeld(1, dealtTo(gen0, 1)), r.keyHeld(2, dealtTo(gen0, 2)))
+	}
+}
+
+// A keeper destroys by a count of its own turn and primary, of a generation
+// it trusts by the same key and bundle: a count of another turn, of
+// another primary, or of a generation its copy of the outbox does not hold
+// so destroys nothing; and a keeper given no count destroys nothing.
+func TestRingKeeper_DestroysByACountOfItsOwnChain(t *testing.T) {
+	counts := func(edit func(*FleetHeld)) func(*KeeperConfig) {
+		return func(cfg *KeeperConfig) {
+			held := cfg.Held
+			cfg.Held = func() (FleetHeld, error) {
+				h, err := held()
+				if err == nil && h.Whole != nil {
+					edit(&h)
+				}
+				return h, err
+			}
+		}
+	}
+	for what, edit := range map[string]func(*KeeperConfig){
+		"another turn":                     counts(func(h *FleetHeld) { h.Turn = 5 }),
+		"another primary":                  counts(func(h *FleetHeld) { h.Primary = 2 }),
+		"another bundle of the generation": counts(func(h *FleetHeld) { w := *h.Whole; w.BundleSHA256 = strings.Repeat("0", 64); h.Whole = &w }),
+		"no count at all":                  func(cfg *KeeperConfig) { cfg.Held = nil },
+	} {
+		r, boards, ks, gen0 := countingRing(t, func(i int, cfg *KeeperConfig) {
+			if i == 1 {
+				edit(cfg)
+			}
+		})
+		r.sealsNext(ks, 1, "weights v2")
+		r.sealsNext(ks, 2, "weights v3")
+		r.asksAll(boards)
+		tend(t, ks[1], ks[2], ks[3])
+		if d := destructions(t, r.custodians[0]); len(d) != 0 || !r.keyHeld(1, dealtTo(gen0, 1)) {
+			t.Errorf("custodian one, by a count of %s, destroyed %+v", what, d)
+		}
+		if r.keyHeld(3, dealtTo(gen0, 3)) {
+			t.Errorf("custodian three, by its own count, kept the key of generation 0 (beside a count of %s)", what)
+		}
+	}
+}
+
+// The keeper of the turn the ring is in counts the keys of the turns
+// before, which its custodian tends closed (Before, Earlier): a
+// generation's number goes on from one turn to the next. Once servers in
+// two places hold whole a generation of turn 1, each custodian's keeper of
+// turn 1 destroys the keys of turn 0's generations the policy no longer
+// keeps, on records of turn 1; the keepers of turn 0, closed, count
+// nothing.
+func TestRingKeeper_OfTheTurnTheRingIsInCountsTheTurnsBefore(t *testing.T) {
+	r, boards, ks, gen0 := countingRing(t)
+	gen1 := r.sealsNext(ks, 1, "weights v2")
+	endpoint := func(i int) string { return r.pol.Custody.Custodians[i-1].Endpoint }
+
+	// The ring moves to fleet server 2, from generation 1. Each custodian's
+	// keeper of turn 1 counts by its board, over the chain of turn 0, which
+	// a closed keeper of its own tends once the move is done.
+	closed := map[int]*Keeper{}
+	restored := t.TempDir()
+	writeModel(t, restored, "weights v2", 1.5, -2)
+	words1 := &keeperWords{keepers: map[string]*Keeper{}}
+	next := map[int]*Keeper{}
+	for i := 1; i <= 3; i++ {
+		c := r.custodians[i-1]
+		r.decided(c, "d-0", 0, 2)
+		r.restoredThere(c, "d-0", gen1)
+		before := ks[i].Chain()
+		next[i] = r.countingKeeper(i, 1, 2, boards[i], func(cfg *KeeperConfig) {
+			cfg.Earlier = []string{before}
+			cfg.Before = func() map[string]map[ids.KeyID]uint64 { return closed[i].Opens() }
+		})
+		tend(t, next[i])
+		words1.answer(endpoint(i), next[i])
+	}
+	r.primary(2, 1, restored, filepath.Join(r.outboxOf(1, 0), gen1.Bundle), words1)
+	r.heard(2, 1, next)
+	r.wordsTaken(2, 1, next)
+	writeModel(t, restored, "weights v4, trained on server 2", 1.5, -2)
+	first := r.sealed(2, 1, 2)
+	for i := 1; i <= 3; i++ {
+		r.continued(r.custodians[i-1], "d-0", 0, 2, gen1, first)
+		cfg := r.turnKeeperConfig(i, 0, 1)
+		cfg.Closed = true
+		var err error
+		closed[i], err = NewKeeper(cfg)
+		must(t, err)
+		next[i].Changed()
+	}
+	tend(t, closed[1], closed[2], closed[3])
+	tend(t, next[1], next[2], next[3])
+
+	// Turn 1 seals another generation, and fleet servers 1 and 3 hold the
+	// chain of turn 1: servers in two places hold generation 3 whole.
+	r.wordsTaken(2, 1, next)
+	writeModel(t, restored, "weights v5, trained on server 2", 1.5, -2)
+	gen3 := r.sealed(2, 1, 3)
+	tend(t, next[1], next[2], next[3])
+	r.receives(1, 1, 2)
+	r.receives(3, 1, 2)
+	r.asksAll(boards)
+	tend(t, closed[1], closed[2], closed[3])
+	for i := 1; i <= 3; i++ {
+		if d := destructions(t, r.custodians[i-1]); len(d) != 0 {
+			t.Fatalf("custodian %d's closed keeper of turn 0 destroyed %+v", i, d)
+		}
+	}
+	tend(t, next[1], next[2], next[3])
+	for i := 1; i <= 3; i++ {
+		if r.keyHeld(i, dealtTo(gen0, i)) || r.keyHeld(i, dealtTo(gen1, i)) || !r.keyHeld(i, dealtTo(first, i)) || !r.keyHeld(i, dealtTo(gen3, i)) {
+			t.Fatalf("custodian %d holds the keys of generations 0, 1, 2 and 3: %v, %v, %v, %v", i,
+				r.keyHeld(i, dealtTo(gen0, i)), r.keyHeld(i, dealtTo(gen1, i)), r.keyHeld(i, dealtTo(first, i)), r.keyHeld(i, dealtTo(gen3, i)))
+		}
+		for _, d := range destructions(t, r.custodians[i-1]) {
+			if d.Turn == nil || *d.Turn != 1 || d.Sentinel != r.servers[1].id() || d.Fleet == nil || d.Fleet.Turn != 1 || d.Fleet.Primary != 2 ||
+				d.Fleet.Generation != gen3.Generation || !slices.Equal(serversCounted(d.Fleet), []uint32{1, 3}) {
+				t.Fatalf("custodian %d's record of a destruction by its keeper of turn 1: %+v, fleet %+v", i, d, d.Fleet)
+			}
+		}
+	}
+}
+
+// What a keeper is not given: under a fleet, a closed chain's keeper is
+// given no count and no chains before its own to count — the keeper of the
+// turn the ring is in counts —; under a policy that names one standby, no
+// count of what a fleet holds whole.
+func TestNewKeeper_TheCountOfWhatTheFleetHoldsWhole(t *testing.T) {
+	r := newRing(t)
+	held := func() (FleetHeld, error) { return FleetHeld{}, nil }
+	for what, edit := range map[string]func(*KeeperConfig){
+		"a count":                        func(cfg *KeeperConfig) { cfg.Held = held },
+		"chains before to count by keys": func(cfg *KeeperConfig) { cfg.Before = func() map[string]map[ids.KeyID]uint64 { return nil } },
+		"chains before to count":         func(cfg *KeeperConfig) { cfg.Earlier = []string{r.servers[2].id()} },
+	} {
+		cfg := r.turnKeeperConfig(1, 0, 1)
+		cfg.Closed = true
+		edit(&cfg)
+		if _, err := NewKeeper(cfg); err == nil || !strings.Contains(err.Error(), "a closed chain's keeper counts nothing: the keeper of the turn the ring is in counts its keys (Held, Before, Earlier)") {
+			t.Errorf("a closed chain's keeper given %s: %v", what, err)
+		}
+		cfg = r.turnKeeperConfig(1, 0, 1)
+		edit(&cfg)
+		if _, err := NewKeeper(cfg); err != nil {
+			t.Errorf("the keeper of a turn given %s: %v", what, err)
+		}
+	}
+	q := newQuorum(t)
+	cfg := q.keeperConfig(1, shared_time.NewSystemClock())
+	cfg.Held = held
+	if _, err := NewKeeper(cfg); err == nil || !strings.Contains(err.Error(), "names no fleet: there is no count of what a fleet holds whole to destroy by") {
+		t.Errorf("a keeper under a policy that names one standby, given a count: %v", err)
+	}
+}

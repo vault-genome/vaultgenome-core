@@ -87,13 +87,9 @@ func TestRingKeeper_IsOfATurnByItsCustodiansLog(t *testing.T) {
 	refused("no anchors for the server's kind of chip", with(0, 1, func(cfg *KeeperConfig) {
 		cfg.Anchors = func(tee.Provider) *tee.VerifierSpec { return nil }
 	}), "nothing was given to verify a simulated report with")
-	const noCount = "no key is destroyed on the policy's count"
-	refused("a standby to ask", with(0, 1, func(cfg *KeeperConfig) { cfg.Standby = r.holder }), noCount)
-	refused("a verifier for a standby", with(0, 1, func(cfg *KeeperConfig) { cfg.StandbyVerifier = r.servers[1].verifier() }), noCount)
-	refused("chains before to count by keys", with(0, 1, func(cfg *KeeperConfig) {
-		cfg.Before = func() map[string]map[ids.KeyID]uint64 { return nil }
-	}), noCount)
-	refused("chains before to count", with(0, 1, func(cfg *KeeperConfig) { cfg.Earlier = []string{r.servers[2].id()} }), noCount)
+	const noStandby = "a keeper is given no standby to ask, and destroys by what the fleet holds whole by its custodian's own count (Held)"
+	refused("a standby to ask", with(0, 1, func(cfg *KeeperConfig) { cfg.Standby = r.holder }), noStandby)
+	refused("a verifier for a standby", with(0, 1, func(cfg *KeeperConfig) { cfg.StandbyVerifier = r.servers[1].verifier() }), noStandby)
 	const noRedealing = "it is given nothing of a re-dealing of that set"
 	refused("a place", with(0, 1, func(cfg *KeeperConfig) { cfg.Place = 1 }), noRedealing)
 	refused("the machines of re-dealings", with(0, 1, func(cfg *KeeperConfig) { cfg.Machines = r.machineVerifiers() }), noRedealing)

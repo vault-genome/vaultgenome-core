@@ -465,6 +465,28 @@ held whole, by statements it verified itself, on two fleet servers or
 more, in two places or more, the primary not counted. What it retains
 regardless is unchanged.
 
+Its board counts what the fleet holds whole, by the filters that are
+about a statement: a server counts that is not the turn's primary, whose
+sentinel reported no compromise under the policy, whose statement the
+custodian asked no longer than `fresh_seconds` ago, whose newest
+generation held whole is one the custodian's own record names by its key
+and bundle, and that the stop list does not revoke. How far behind a
+copy is, what a machine has and the place are the choice's. Each place
+reaches the newest generation its servers hold whole, and what the fleet
+holds whole is the second place from the top: two places hold that
+generation or a newer one, so a place lost leaves one that does. A
+server that stands where the primary stands counts, as one place; the
+primary does not. The custodian keeps what opens that generation and the
+`retain_generations` − 1 before it, as it keeps on a standby's word.
+
+The keeper of the turn the ring is in destroys, over the chains of the
+turns before, which the custodian tends closed: a generation's number
+goes on from one turn to the next. It destroys nothing while a decision
+of that turn is open on its log — the move needs what it restores — or
+while the operator's stop is in force for the ring (ADR 0045). The
+record of a destruction names the turn, and every server counted with
+the statement the custodian verified.
+
 ### 9. The console
 
 The console shows the fleet from the custodians' boards: each server's
