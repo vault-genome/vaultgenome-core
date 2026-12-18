@@ -648,11 +648,10 @@ func loadCustody(cfg CustodyConfig, sigPol kms.SignaturePolicy, kind tee.Provide
 	if p.NamesFleet() {
 		// A server of a fleet (ADR 0044): which of its servers this is, and
 		// that this machine is that one, genome.ring says and the policy
-		// holds it to (newFleetSide). The set of custodians does not change
-		// under a fleet here: a reserve under a fleet is not carried out.
-		if len(p.Custody.Reserve) > 0 {
-			return fail(fmt.Errorf("acp-bootstrap: custody.policy_path: policy serial %d names a fleet and a reserve of custodians: a set of custodians that changes under a fleet is not carried out here", p.Serial))
-		}
+		// holds it to (newFleetSide). A reserve changes the set of custodians
+		// in force under a fleet as under one standby, and that set is the
+		// ring's, not a turn's (ADR 0044, decision 9): it is held below as a
+		// standby holds it.
 		for _, s := range p.Fleet.Servers {
 			k, id := s.SentinelKey()
 			if err := sigPol.CheckAcceptedKey(fmt.Sprintf("the sentinel key %s of fleet server %d", id, s.Index), k.Suite); err != nil {

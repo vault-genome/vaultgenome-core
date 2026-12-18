@@ -33,7 +33,6 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
-	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 	"github.com/vault-genome/vaultgenome-core/test/fleettest"
 )
@@ -287,9 +286,8 @@ func TestNewDaemon_AFleetServer(t *testing.T) {
 
 // A fleet server is held to the policy before it serves: the sentinel key
 // the policy names for its index, the machine the policy pins for it, an
-// index the fleet has; a policy of a fleet with a reserve of custodians,
-// a policy of a fleet with no genome.ring, and genome.ring under a policy
-// of one standby, are refused.
+// index the fleet has; a policy of a fleet with no genome.ring, and
+// genome.ring under a policy of one standby, are refused.
 func TestNewDaemon_AFleetServerIsHeldToThePolicy(t *testing.T) {
 	_, otherSeed := sentinelSeed(t)
 	for name, tc := range map[string]struct {
@@ -310,8 +308,6 @@ func TestNewDaemon_AFleetServerIsHeldToThePolicy(t *testing.T) {
 			func(*aFleet) string { return "policy serial 9 names no fleet server of index 9" }},
 		"no seed": {nil, func(f *aFleet, c *Config) { c.Genome.Ring.SentinelKey = filepath.Join(f.dir, "absent.seed") },
 			func(*aFleet) string { return "genome.ring.sentinel_key" }},
-		"a fleet and a reserve": {func(p *failover.Policy) { withReserve(t, keys.NewInMemoryStore(shared_time.NewSystemClock()))(p) }, nil,
-			func(*aFleet) string { return "names a fleet and a reserve of custodians" }},
 		"a fleet and no genome.ring": {nil, func(_ *aFleet, c *Config) {
 			c.Genome.Ring, c.Genome.BundleDir = nil, c.Genome.RestoreDir+"-outbox"
 		}, func(*aFleet) string { return "names a fleet; genome.ring says which of its servers this is" }},

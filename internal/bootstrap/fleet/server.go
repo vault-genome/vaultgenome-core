@@ -62,6 +62,15 @@ type Config struct {
 	Signers      keys.Resolver
 	ShareLife    time.Duration
 	Suites       kms.SuitePolicy
+	// SetOf, under a policy whose set of custodians changes — one that
+	// names a reserve —, holds a lineage to the policy and gives the set
+	// it shows in force (crosscloud.Custody.SetOf). That set is the
+	// ring's, not a turn's (ADR 0044, decision 9): the receiver of every
+	// turn hears it from the lineage its copy of that turn's primary's
+	// chain keeps, and from the lineage a custodian carries in its
+	// handshake, which it keeps in that copy before the set it shows is
+	// heard. Nil: the custodians are Custodians for good.
+	SetOf func(lineage []byte) (crosscloud.InForce, error)
 	// This server: its index in the fleet, the key of its sentinel —
 	// its statements are signed under it —, and the sentinel keys of the
 	// other servers of the fleet, by index.
@@ -264,6 +273,15 @@ func (s *Server) take(turn uint64, primary uint32) error {
 	}
 	if c.Copies != nil {
 		custody.Copies = &crosscloud.CopiesConfig{Chain: c.Copies}
+	}
+	if c.SetOf != nil {
+		// The set of custodians in force (ADR 0044, decision 9): the lineage
+		// the turn's primary's sentinel keeps beside its records, as this
+		// copy of its chain holds it, and the lineage a custodian carries in
+		// its handshake, kept there before its set is heard.
+		custody.SetOf = c.SetOf
+		custody.Lineage = func() ([]byte, error) { return rest.Lineage(c.PolicySerial) }
+		custody.KeepLineage = func(raw []byte) error { return rest.KeepLineage(c.PolicySerial, raw) }
 	}
 	receiver, err = crosscloud.NewReceiver(crosscloud.Config{SourceAuthorityKeys: c.Signers, LocalTEE: c.TEE, Kind: c.Kind,
 		Registrar: c.Keys, Clock: c.Clock, Suites: c.Suites, OnDelivery: rest.Delivered, OnLate: rest.LateCame, Custody: custody})

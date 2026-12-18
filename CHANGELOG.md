@@ -746,6 +746,13 @@ given release can still open.
   states the two limits that remain: the window of ADR 0042, and two
   machines of the set before the replacement against a server that holds
   nothing past it.
+- **Under a fleet a reserve changes the set of custodians in force**
+  (ADR 0044, decision 9; `acp-bootstrap`, `internal/bootstrap/fleet`): a
+  policy of a fleet may name a reserve, and the receiver of every turn a
+  fleet server takes the move of follows the set in force — the lineage
+  its copy of the turn's primary's chain keeps, and the one a custodian
+  carries in its handshake, kept in that copy before the set it shows is
+  heard. The machine that was replaced is heard there no more.
 
 ### Changed
 

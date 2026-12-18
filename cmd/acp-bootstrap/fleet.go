@@ -103,7 +103,7 @@ func newFleetSide(cfg Config, policy failover.Policy, signers keys.Resolver, cus
 	chainDir, chainHeld := chainsIn(ring.ChainsDir, policy)
 	receive, err = fleet.New(fleet.Config{
 		PolicySerial: policy.Serial, PolicySHA256: digest, Threshold: custody.Threshold, Custodians: custody.Custodians,
-		Signers: signers, ShareLife: custody.ShareLife, Suites: suites,
+		SetOf: custody.SetOf, Signers: signers, ShareLife: custody.ShareLife, Suites: suites,
 		Index: ring.Server, SentinelKey: key,
 		FleetServer: func(i uint32) (crypto.SuitePublicKey, bool) {
 			if i == ring.Server {
