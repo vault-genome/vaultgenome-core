@@ -175,10 +175,12 @@ func threeTurns(t *testing.T, own, hands bool) {
 		r.givesWords(0, words)
 		run := r.handRun(1, 0, nil)
 		canary, results = run.canary, run.results
+		r.heard(1, 0, ks)
 		r.marked(1, "trained", 1)
 		r.settled(1, 0)
 	} else {
 		canary, results = r.primary(1, 0, state, "", words)
+		r.heard(1, 0, ks)
 		r.sealed(1, 0, 0)
 	}
 	tendAll(ks)
@@ -325,6 +327,7 @@ func threeTurns(t *testing.T, own, hands bool) {
 			r.givesWords(turn+1, words)
 			run := r.handRun(move.to, turn+1, nil)
 			canary, results = run.canary, run.results
+			r.heard(move.to, turn+1, next)
 			r.wordsTaken(move.to, turn+1, next)
 			r.marked(move.to, "trained", trained+1)
 			if got := r.payloadOf(restored); got != last.PayloadSHA256 {
@@ -332,6 +335,7 @@ func threeTurns(t *testing.T, own, hands bool) {
 			}
 		} else {
 			canary, results = r.primary(move.to, turn+1, restored, parent, words)
+			r.heard(move.to, turn+1, next)
 			r.wordsTaken(move.to, turn+1, next)
 			writeModel(t, restored, fmt.Sprintf("weights trained on fleet server %d in turn %d", move.to, turn+1), 1.5, -2)
 		}
@@ -463,6 +467,7 @@ func threeTurns(t *testing.T, own, hands bool) {
 			r.startedAgain(move.to)
 			run := r.handRun(move.to, turn+1, gone)
 			canary, results = run.canary, run.results
+			r.heard(move.to, turn+1, ks)
 			r.marked(move.to, "trained", trained+1)
 		case hands:
 			writeModel(t, r.modelOf(move.to), fmt.Sprintf("more weights trained on fleet server %d in turn %d", move.to, turn+1), 1.5, -2)
@@ -991,6 +996,7 @@ func TestRing_AServerThatDoesNotGoOnLeavesTheTurnToBeMoved(t *testing.T) {
 	}
 	tend(t, ks[1], ks[2], ks[3])
 	canary, results := r.primary(1, 0, r.state, "", words)
+	r.heard(1, 0, ks)
 	r.sealed(1, 0, 0)
 	tend(t, ks[1], ks[2], ks[3])
 	r.wordsTaken(1, 0, ks)
@@ -1015,21 +1021,36 @@ func TestRing_AServerThatDoesNotGoOnLeavesTheTurnToBeMoved(t *testing.T) {
 	must(t, err)
 	sets := OwnSet(r.pol, r.verifiers)
 
-	// Custodian one gives the server its word of turn 1; custodian three
-	// gives none. Three sentinels under the server's key go on from the
-	// restored tree, the drill's, each in an outbox of its own: one in turn
-	// 2, one in no turn, and one in turn 1 that waits for the word of one
-	// custodian and not for two.
+	// Custodian one gives the server its word of turn 1. Four sentinels
+	// under the server's key go on from the restored tree, the drill's,
+	// each in an outbox of its own, as the server should not have gone on:
+	// one in turn 2, one in no turn, one in turn 1 under another policy of
+	// the serial, and one in turn 1 whose generation is dealt as under the
+	// word of custodian one alone. The sentinels of a turn go on under the
+	// lease (ADR 0045, decision 5): custodian three, made over, gives each
+	// of them a word of its turn and policy, and custodian one too, where
+	// its keeper gives none.
 	next := map[int]*Keeper{1: r.turnKeeper(1, 1, 2)}
 	tend(t, next[1])
 	one := &keeperWords{keepers: map[string]*Keeper{}}
 	one.answer(endpoint(1), next[1])
-	ofTurn2, err := r.pol.RingSentinelCustody(r.machineVerifiers(), 2)
+	restoredGen := wordOf(t, next[1].Word()).Restored
+	madeOver := func(p Policy, outbox string, turn uint64, from ...int) *wordsOf {
+		w := &wordsOf{p: p, outbox: outbox, sentinel: r.servers[1].key.Public(), keepers: map[string]*Keeper{}, of: map[string]*custodian{}, said: map[string][]byte{},
+			edit: func(w *sentinel.Word) {
+				w.Turn, w.Primary, w.Sentinel, w.Restored = &turn, 2, r.servers[1].id(), restoredGen
+			}}
+		for _, i := range from {
+			w.keepers[endpoint(i)], w.of[endpoint(i)] = map[int]*Keeper{1: next[1], 3: ks[3]}[i], r.custodians[i-1]
+		}
+		return w
+	}
+	ofTurn2, err := r.pol.RingSentinelCustody(r.machineVerifiers(), 2, 2)
 	must(t, err)
 	ofNoTurn, err := r.pol.sentinelCustody(r.machineVerifiers())
 	must(t, err)
 	ofNoTurn.Continues = true
-	underOneWord, err := r.pol.RingSentinelCustody(r.machineVerifiers(), 1)
+	underOneWord, err := r.pol.RingSentinelCustody(r.machineVerifiers(), 1, 2)
 	must(t, err)
 	underOneWord.WordsBeforeFirstSeal = 1
 	another := r.pol
@@ -1037,18 +1058,26 @@ func TestRing_AServerThatDoesNotGoOnLeavesTheTurnToBeMoved(t *testing.T) {
 	another.NotAfter = another.NotAfter.Add(time.Hour)
 	another, err = Sign(another, r.operator)
 	must(t, err)
-	ofAnother, err := another.RingSentinelCustody(r.machineVerifiers(), 1)
+	ofAnother, err := another.RingSentinelCustody(r.machineVerifiers(), 1, 2)
 	must(t, err)
 	inTurn2, inNoTurn, underAnother := t.TempDir(), t.TempDir(), t.TempDir()
+	asks := map[string]sentinel.WordSource{
+		inTurn2:          madeOver(r.pol, inTurn2, 2, 1, 3),
+		inNoTurn:         one,
+		underAnother:     madeOver(another, underAnother, 1, 1, 3),
+		r.outboxOf(2, 1): wordsBy{endpoint(1): one, endpoint(3): madeOver(r.pol, r.outboxOf(2, 1), 1, 3)},
+	}
 	for outbox, custody := range map[string]*sentinel.CustodyConfig{inTurn2: ofTurn2, inNoTurn: ofNoTurn, underAnother: ofAnother, r.outboxOf(2, 1): underOneWord} {
-		custody.Ask, custody.AskEvery, custody.Lineage = one, 5*time.Millisecond, r.lineageOf()
+		custody.Ask, custody.AskEvery, custody.Lineage = asks[outbox], 5*time.Millisecond, r.lineageOf()
 		if custody != underOneWord {
 			custody.WordsBeforeFirstSeal = 0 // these three take no word of turn 1 under this policy
 		}
 		r.sentinelOf(2, outbox, restored, parent, custody)
 	}
+	r.heard(2, 1, next)
 	r.wordsTaken(2, 1, next)
 	writeModel(t, restored, "weights the server sealed without the custodians", 1.5, -2)
+	r.dealtUnderOneWord(2, r.outboxOf(2, 1), r.sealedIn(2, r.outboxOf(2, 1), last.Generation+1), 1, 1, 3)
 	for outbox, want := range map[string][2]string{
 		inTurn2:  {"is sealed in turn 2 of policy serial 7", "is sealed in turn 2 of policy serial 7"},
 		inNoTurn: {"names no turn; it is to be sealed in turn 1 of policy serial 7", "names no turn; it is to be sealed in turn 1 of policy serial 7"},
@@ -1147,6 +1176,7 @@ func TestRing_AServerThatDoesNotGoOnLeavesTheTurnToBeMoved(t *testing.T) {
 		two.answer(endpoint(i), next[i])
 	}
 	canary, results = r.primary(3, 1, restored, parent, two)
+	r.heard(3, 1, next)
 	r.wordsTaken(3, 1, next)
 	writeModel(t, restored, "weights trained on fleet server 3", 1.5, -2)
 	first := r.sealed(3, 1, last.Generation+1)

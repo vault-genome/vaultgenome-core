@@ -8,10 +8,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 )
 
@@ -84,5 +87,31 @@ func TestRingKeeper_TheWordAnswersTheHeartbeatNamesThePrimaryAndCarriesTheStop(t
 	wantErr(t, "a stop list that cannot be read", k.Tend(context.Background()), "the operator's stop list: the list does not verify")
 	if !bytes.Equal(k.Word(), said) {
 		t.Fatal("a word was said while the stop list could not be read")
+	}
+}
+
+// A keeper answers the heartbeat of a sentinel that has sealed nothing yet:
+// the sentinel's first generation waits for words that answer its
+// heartbeats (ADR 0045, decision 5), and a keeper that waited for that
+// generation before it answered would wait for ever.
+func TestRingKeeper_AnswersASentinelThatHasSealedNothing(t *testing.T) {
+	r := newRing(t)
+	s1 := r.servers[0]
+	k := r.turnKeeper(1, 0, 1)
+	outbox := r.custodianOutbox(1, 1, 0)
+	under, now := r.under(0), time.Now().UTC()
+	h := sentinel.Heartbeat{Sentinel: s1.id(), Seq: 1, At: now, StartedAt: now, Status: sentinel.StatusWatching, Wires: 1,
+		Custody: &sentinel.HeartbeatCustody{PolicySerial: under.serial, PolicySHA256: under.digest, Turn: under.turn, Holders: holders()},
+		Nonce:   bytes.Repeat([]byte{0x7e}, sentinel.HeartbeatNonceBytes)}
+	h, err := sentinel.AttestHeartbeat(h, s1.watch, tee.ProviderSimulated)
+	must(t, err)
+	h, err = sentinel.SignHeartbeat(h, s1.key)
+	must(t, err)
+	raw, err := json.Marshal(h)
+	must(t, err)
+	must(t, os.WriteFile(filepath.Join(outbox, sentinel.HeartbeatFile), raw, 0o644))
+	tend(t, k)
+	if w := wordOf(t, k.Word()); w.Turn == nil || *w.Turn != 0 || w.Primary != 1 || !bytes.Equal(w.Answers, h.Nonce) || len(w.Held) != 0 {
+		t.Fatalf("the word to a sentinel that has sealed nothing: %+v", w)
 	}
 }

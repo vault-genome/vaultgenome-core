@@ -715,3 +715,29 @@ func TestNewDaemon_AFleetServersArming(t *testing.T) {
 		}
 	}
 }
+
+// The sentinel of a turn on a fleet server deals by the policy's custody
+// of that turn, on this server — the operator's key, the rule's lease and
+// this server's index, so that only words naming this server the primary
+// hold its lease (ADR 0045, decision 5) —, and asks its custodians at the
+// pace configured.
+func TestRingCustody_IsOfThisServer(t *testing.T) {
+	for _, server := range []uint32{1, 2} {
+		f := newAFleetAs(t, server, nil)
+		c := f.config()
+		policy := f.fleetPolicy(t)
+		machines, err := policy.MachineVerifiers(func(kind tee.Provider) *tee.VerifierSpec { return &tee.VerifierSpec{Provider: kind} })
+		if err != nil {
+			t.Fatal(err)
+		}
+		custody, err := ringCustody(policy, machines, c.Genome.Ring, http.DefaultClient, 3)
+		if err != nil {
+			t.Fatalf("fleet server %d: %v", server, err)
+		}
+		if custody.Server != server || custody.Turn == nil || *custody.Turn != 3 || !custody.Continues || custody.Lease != policy.Fleet.Rule.Lease() ||
+			custody.OperatorKey != policy.SigningKeyID || !bytes.Equal(custody.Operator.Bytes, f.operator.Public().Bytes) ||
+			custody.AskEvery != c.Genome.Ring.Sentinel.AskEvery() || custody.Ask == nil || custody.Lineage == nil {
+			t.Fatalf("the custody of the sentinel of turn 3 on fleet server %d: %+v", server, custody)
+		}
+	}
+}

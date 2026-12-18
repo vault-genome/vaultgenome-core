@@ -51,7 +51,7 @@ func (r *ring) handOf(server, on uint32) *fleet.Hand {
 	model, marks, s := r.modelOf(on), r.marksOf(on), r.servers[server-1]
 	return &fleet.Hand{ModelDir: model, Start: r.pol.Fleet.Primary,
 		Sentinel: func(turn uint64, outbox string, parent *bundle.Identity) (fleet.HandSentinel, error) {
-			custody, err := r.pol.RingSentinelCustody(r.machineVerifiers(), turn)
+			custody, err := r.pol.RingSentinelCustody(r.machineVerifiers(), turn, server)
 			if err != nil {
 				return nil, err
 			}

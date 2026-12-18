@@ -53,6 +53,7 @@ func (r *ring) atWork() (map[int]*Keeper, string, <-chan sentinel.Result, sentin
 	}
 	tend(r.t, ks[1], ks[2], ks[3])
 	canary, results := r.primary(1, 0, r.state, "", words)
+	r.heard(1, 0, ks)
 	gen0 := r.sealed(1, 0, 0)
 	tend(r.t, ks[1], ks[2], ks[3])
 	return ks, canary, results, gen0

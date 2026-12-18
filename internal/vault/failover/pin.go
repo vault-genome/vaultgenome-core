@@ -207,15 +207,25 @@ func (p Policy) SentinelCustody(machines MachineVerifiers) (*sentinel.CustodyCon
 // shares off those keys in a turn before, or under the policy before, and
 // may have destroyed them. And the move into a turn is done by that first
 // seal, under those words.
-func (p Policy) RingSentinelCustody(machines MachineVerifiers, turn uint64) (*sentinel.CustodyConfig, error) {
+func (p Policy) RingSentinelCustody(machines MachineVerifiers, turn uint64, server uint32) (*sentinel.CustodyConfig, error) {
 	if !p.NamesFleet() {
 		return nil, fmt.Errorf("failover: policy serial %d names no fleet: its sentinel deals in no turn (SentinelCustody)", p.Serial)
+	}
+	if _, ok := p.FleetServer(server); !ok {
+		return nil, fmt.Errorf("failover: policy serial %d names no fleet server of index %d for the sentinel of turn %d to run on", p.Serial, server, turn)
 	}
 	c, err := p.sentinelCustody(machines)
 	if err != nil {
 		return nil, err
 	}
 	c.Turn, c.Continues, c.WordsBeforeFirstSeal = &turn, turn > 0, p.Custody.Threshold
+	// The operator's stop list a custodian's word carries is held to the key
+	// the policy is signed with, under its signing key ID; the sentinel goes
+	// on under the rule's lease (ADR 0045, decisions 3 and 5).
+	if len(p.signer.Bytes) == 0 {
+		return nil, fmt.Errorf("failover: policy serial %d was not read under the operator's key: the sentinel of its ring holds the operator's stop list to that key (Parse)", p.Serial)
+	}
+	c.Operator, c.OperatorKey, c.Lease, c.Server = p.signer, p.SigningKeyID, p.Fleet.Rule.Lease(), server
 	return c, nil
 }
 

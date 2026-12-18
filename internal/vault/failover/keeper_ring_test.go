@@ -4,7 +4,9 @@
 package failover
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -16,6 +18,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
@@ -247,6 +250,7 @@ func TestRingKeeper_TendsTheChainOfItsTurnAndOfNoOther(t *testing.T) {
 	}
 	tend(t, ks[1], ks[2], ks[3])
 	r.primary(1, 0, r.state, "", words)
+	r.heard(1, 0, ks)
 	gen0 := r.sealed(1, 0, 0)
 	tend(t, ks[1], ks[2], ks[3])
 	r.wordsTaken(1, 0, ks)
@@ -310,12 +314,21 @@ func TestRingKeeper_TendsTheChainOfItsTurnAndOfNoOther(t *testing.T) {
 	must(t, err)
 	ofNoTurn, err := r.pol.sentinelCustody(r.machineVerifiers())
 	must(t, err)
-	ofAnother, err := another.RingSentinelCustody(r.machineVerifiers(), 0)
+	ofAnother, err := another.RingSentinelCustody(r.machineVerifiers(), 0, 1)
 	must(t, err)
 	for what, custody := range map[string]*sentinel.CustodyConfig{"under no turn": ofNoTurn, "under another policy of the serial": ofAnother} {
-		custody.Ask, custody.AskEvery, custody.Lineage = &keeperWords{keepers: map[string]*Keeper{}}, 5*time.Millisecond, r.lineageOf()
-		custody.WordsBeforeFirstSeal = 0 // the drill's: nobody gives these sentinels a word
 		state, outbox := t.TempDir(), t.TempDir()
+		custody.Ask, custody.AskEvery, custody.Lineage = &keeperWords{keepers: map[string]*Keeper{}}, 5*time.Millisecond, r.lineageOf()
+		custody.WordsBeforeFirstSeal = 0 // the drill's: no custodian's keeper gives these sentinels a word
+		if custody.Turn != nil {
+			// The sentinel of a turn goes on under the lease: custodians one and
+			// three say it words of its policy that answer its heartbeat.
+			made := &wordsOf{p: another, outbox: outbox, sentinel: s1.key.Public(), keepers: map[string]*Keeper{}, of: map[string]*custodian{}, said: map[string][]byte{}}
+			for _, i := range []int{1, 3} {
+				made.keepers[endpoint(i)], made.of[endpoint(i)] = ks[i], r.custodians[i-1]
+			}
+			custody.Ask = made
+		}
 		writeModel(t, state, "weights of another chain", 1.5, -2)
 		r.sentinelOf(1, outbox, state, "", custody)
 		r.sealedIn(1, outbox, 0)
@@ -359,6 +372,7 @@ func TestRingKeeper_TendsTheChainOfItsTurnAndOfNoOther(t *testing.T) {
 	// the move is done under the words of as many as give a key back.
 	words1.answer(endpoint(2), next[2])
 	r.primary(2, 1, restored, filepath.Join(r.outboxOf(1, 0), gen1.Bundle), words1)
+	r.heard(2, 1, map[int]*Keeper{2: next[2]})
 	r.wordsTaken(2, 1, map[int]*Keeper{2: next[2]})
 	writeModel(t, restored, "weights v4, trained on server 2", 1.5, -2)
 	time.Sleep(300 * time.Millisecond)
@@ -366,6 +380,7 @@ func TestRingKeeper_TendsTheChainOfItsTurnAndOfNoOther(t *testing.T) {
 		t.Fatalf("under the word of one custodian the sentinel of turn 1 sealed its first generation (%v)", err)
 	}
 	words1.answer(endpoint(3), next[3])
+	r.heard(2, 1, map[int]*Keeper{2: next[2], 3: next[3]})
 	first := r.sealed(2, 1, 2)
 	if first.Custody == nil || first.Custody.Turn == nil || *first.Custody.Turn != 1 || first.Sentinel != s2.id() || first.ParentBundleSHA256 != gen1.BundleSHA256 {
 		t.Fatalf("the first generation of turn 1: %+v, custody %+v", first, first.Custody)
@@ -510,15 +525,22 @@ func TestRingKeeper_RecordsAFaultInTheChainOfItsTurn(t *testing.T) {
 	r := newRing(t)
 	s1 := r.servers[0]
 	c := r.custodians[0]
-	// The drill's sentinel of turn 0 waits for no word, and deals to the
-	// escrow keys of the policy. In custodian one's copy the dealing of
+	// The drill's sentinel of turn 0 goes on under the words of custodians
+	// two and three, which answer its heartbeat (ADR 0045, decision 5), and
+	// deals custodian one's share, whose word it does not hold, to its
+	// escrow key of the policy. In custodian one's copy the dealing of
 	// generation 1 is one the sentinel got wrong: the custodian's envelope
 	// does not open.
-	custody, err := r.pol.RingSentinelCustody(r.machineVerifiers(), 0)
+	custody, err := r.pol.RingSentinelCustody(r.machineVerifiers(), 0, 1)
 	must(t, err)
-	custody.Ask, custody.AskEvery, custody.Lineage = &keeperWords{keepers: map[string]*Keeper{}}, 5*time.Millisecond, r.lineageOf()
-	custody.WordsBeforeFirstSeal = 0
+	words := &keeperWords{keepers: map[string]*Keeper{}}
+	others := map[int]*Keeper{2: r.turnKeeper(2, 0, 1), 3: r.turnKeeper(3, 0, 1)}
+	for i, kp := range others {
+		words.answer(r.pol.Custody.Custodians[i-1].Endpoint, kp)
+	}
+	custody.Ask, custody.AskEvery, custody.Lineage = words, 5*time.Millisecond, r.lineageOf()
 	r.sentinelOf(1, r.outboxOf(1, 0), r.state, "", custody)
+	r.heard(1, 0, others)
 	gen0 := r.sealed(1, 0, 0)
 	writeModel(t, r.state, "weights v2", 1.5, -2)
 	gen1 := r.sealed(1, 0, 1)
@@ -574,14 +596,33 @@ func TestPolicy_GivesASentinelTheCustodyOfItsTurn(t *testing.T) {
 		t.Errorf("the custody of a sentinel of no turn under a fleet: %v", err)
 	}
 	for turn, continues := range map[uint64]bool{0: false, 1: true, 7: true} {
-		c, err := r.pol.RingSentinelCustody(r.machineVerifiers(), turn)
+		c, err := r.pol.RingSentinelCustody(r.machineVerifiers(), turn, 3)
 		must(t, err)
-		if c.Turn == nil || *c.Turn != turn || c.Continues != continues || c.WordsBeforeFirstSeal != 2 || c.PolicySerial != r.pol.Serial || c.Threshold != 2 || len(c.Custodians) != 3 {
+		if c.Turn == nil || *c.Turn != turn || c.Continues != continues || c.WordsBeforeFirstSeal != 2 || c.PolicySerial != r.pol.Serial || c.Threshold != 2 || len(c.Custodians) != 3 || c.Server != 3 ||
+			c.Operator.Suite != r.operator.Public().Suite || !bytes.Equal(c.Operator.Bytes, r.operator.Public().Bytes) || c.OperatorKey != r.pol.SigningKeyID || c.Lease != r.pol.Fleet.Rule.Lease() {
 			t.Errorf("the custody of the sentinel of turn %d: %+v", turn, c)
 		}
 	}
+	// The sentinel holds the operator's stop list to the key the policy was
+	// signed with or read under (ADR 0045, decision 3): read back, the
+	// policy gives that key; one neither signed nor read here gives none.
+	raw, err := json.Marshal(r.pol)
+	must(t, err)
+	read, err := Parse(raw, r.operator.Public(), r.pol.SigningKeyID)
+	must(t, err)
+	if c, err := read.RingSentinelCustody(r.machineVerifiers(), 0, 1); err != nil || !bytes.Equal(c.Operator.Bytes, r.operator.Public().Bytes) || c.OperatorKey != r.pol.SigningKeyID {
+		t.Errorf("the custody of the sentinel of a policy read under the operator's key: %+v, %v", c, err)
+	}
+	unread := read
+	unread.signer = crypto.SuitePublicKey{}
+	if _, err := unread.RingSentinelCustody(r.machineVerifiers(), 0, 1); err == nil || !strings.Contains(err.Error(), "was not read under the operator's key") {
+		t.Errorf("the custody of the sentinel of a policy read under no key: %v", err)
+	}
+	if _, err := r.pol.RingSentinelCustody(r.machineVerifiers(), 0, 9); err == nil || !strings.Contains(err.Error(), "names no fleet server of index 9 for the sentinel of turn 0 to run on") {
+		t.Errorf("the custody of a sentinel on a server the fleet has not: %v", err)
+	}
 	q := newQuorum(t)
-	if _, err := q.pol.RingSentinelCustody(q.machineVerifiers(), 0); err == nil || !strings.Contains(err.Error(), "names no fleet: its sentinel deals in no turn (SentinelCustody)") {
+	if _, err := q.pol.RingSentinelCustody(q.machineVerifiers(), 0, 1); err == nil || !strings.Contains(err.Error(), "names no fleet: its sentinel deals in no turn (SentinelCustody)") {
 		t.Errorf("the custody of a sentinel of a turn under one standby: %v", err)
 	}
 	c, err := q.pol.SentinelCustody(q.machineVerifiers())

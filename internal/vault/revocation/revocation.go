@@ -261,17 +261,33 @@ func Parse(raw []byte, pub crypto.SuitePublicKey, kid string) (List, error) {
 	if err != nil {
 		return List{}, err
 	}
+	return l, l.signedBy(pub, kid)
+}
+
+// Verify holds a list read inside another document — a custodian's word
+// carries it whole (ADR 0045, decision 2) — as Parse holds one it decodes:
+// to the format, to kid as its signer, and to its signature under pub.
+func (l List) Verify(pub crypto.SuitePublicKey, kid string) error {
+	if err := l.validate(); err != nil {
+		return err
+	}
+	return l.signedBy(pub, kid)
+}
+
+// signedBy holds a list to kid as its signer, and to its signature under
+// pub.
+func (l List) signedBy(pub crypto.SuitePublicKey, kid string) error {
 	if l.SigningKeyID != kid {
-		return List{}, fmt.Errorf("revocation: list is signed by %q; this authority trusts %q", l.SigningKeyID, kid)
+		return fmt.Errorf("revocation: list is signed by %q; this authority trusts %q", l.SigningKeyID, kid)
 	}
 	msg, err := l.signedBytes()
 	if err != nil {
-		return List{}, err
+		return err
 	}
 	if err := pub.VerifyRecord(l.Alg, msg, l.Signature); err != nil {
-		return List{}, fmt.Errorf("revocation: signature does not verify under the operator key: %w", err)
+		return fmt.Errorf("revocation: signature does not verify under the operator key: %w", err)
 	}
-	return l, nil
+	return nil
 }
 
 // Denies reports whether the list refuses a release to measurement on

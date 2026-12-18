@@ -154,6 +154,21 @@ func newFleetSide(cfg Config, policy failover.Policy, signers keys.Resolver, cus
 	return &fleetSide{server: ring.Server, view: view, receive: receive, copier: copier, log: logger}, nil
 }
 
+// ringCustody is the custody the sentinel of a turn deals by on this fleet
+// server: the policy's for the turn (Policy.RingSentinelCustody) — the
+// operator's key the policy was read under, its key ID, the rule's lease,
+// and this server's index, so that only words naming this server the
+// primary hold its lease (ADR 0045, decision 5) —, asking the custodians
+// over client at the configured pace.
+func ringCustody(policy failover.Policy, machines failover.MachineVerifiers, ring *RingConfig, client *http.Client, turn uint64) (*sentinel.CustodyConfig, error) {
+	custody, err := policy.RingSentinelCustody(machines, turn, ring.Server)
+	if err != nil {
+		return nil, err
+	}
+	custody.Ask, custody.AskEvery, custody.Lineage = sentinel.HTTPWords{Client: client}, ring.Sentinel.AskEvery(), sentinel.HTTPLineage{Client: client}
+	return custody, nil
+}
+
 // ringHand is the ring's hand of this server (ADR 0045, decision 1): the
 // model's directory and the operator's commands; the sentinel of each
 // turn, made under the policy — the custodians of that turn, asked for
@@ -187,11 +202,10 @@ func ringHand(cfg Config, policy failover.Policy, at failover.FleetServer, key *
 	deaf := time.Duration(policy.Triggers.HeartbeatTimeoutSeconds) * time.Second
 	return &fleet.Hand{ModelDir: ring.ModelDir, Start: policy.Fleet.Primary,
 		Sentinel: func(turn uint64, outbox string, parent *bundle.Identity) (fleet.HandSentinel, error) {
-			custody, err := policy.RingSentinelCustody(machines, turn)
+			custody, err := ringCustody(policy, machines, ring, client, turn)
 			if err != nil {
 				return nil, err
 			}
-			custody.Ask, custody.AskEvery, custody.Lineage = sentinel.HTTPWords{Client: client}, sc.AskEvery(), sentinel.HTTPLineage{Client: client}
 			sn, err := sentinel.New(sentinel.Config{Source: contentdir.Source{Dir: ring.ModelDir}, Outbox: outbox, Custody: custody,
 				Key: key, Attestor: producer, AttestorKind: kind, Parent: parent, Wires: ringWires(sc), Arming: arming,
 				Interval: sc.Interval(), Settle: sc.Settle(), Clock: clock.Now, Log: logger})

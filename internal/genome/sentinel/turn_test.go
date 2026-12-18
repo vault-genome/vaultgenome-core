@@ -19,6 +19,40 @@ import (
 
 func inTurn(n uint64) *uint64 { return &n }
 
+// hear has the rig's custodians who answer the newest heartbeat of s — the
+// sentinel of a turn of a fleet's ring (leased) — with a word of its turn
+// that names it the primary and holds the generations sealed, changed by
+// edit when given, and s ask them: words that answer a heartbeat written
+// within the lease are what a sentinel of a ring goes on under (ADR 0045,
+// decision 5). A sentinel that has written no heartbeat ticks once first.
+func (r *rig) hear(s *Sentinel, edit func(*Word), who ...int) {
+	r.t.Helper()
+	if s.seq == 0 {
+		r.tickFor(s, 0)
+	}
+	newest := r.heartbeat().Nonce
+	for _, i := range who {
+		c := r.custodians[i]
+		w := c.word(s.ID(), holds(r.chain()...), nil)
+		w.Turn, w.Primary, w.Answers = s.cfg.Custody.Turn, s.cfg.Custody.Server, newest
+		if edit != nil {
+			edit(&w)
+		}
+		r.book().put(c.endpoint(), c.said(w))
+	}
+	s.AskCustodians(context.Background())
+}
+
+// leased gives the custody of a sentinel of a ring what such a sentinel
+// stands on (ADR 0045): an operator's key — one of its own, which signs no
+// list here —, the lease, of ringLease, and fleet server 1 to run on.
+func leased(t *testing.T, c *CustodyConfig) {
+	t.Helper()
+	op, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+	must(t, err)
+	c.Operator, c.OperatorKey, c.Lease, c.Server = op.Public(), "operator-1", ringLease, 1
+}
+
 // Under a policy that names a fleet every record of the sentinel names the
 // turn of the ring it belongs to (ADR 0044, decision 2): a seal record and
 // a heartbeat beside the policy their custodians are under, a compromise
@@ -251,12 +285,14 @@ func TestSentinel_OfATurnSaysItInEveryRecord(t *testing.T) {
 	write(t, canary, "do not touch")
 	cfg := r.custody(2, pubs, &PathWire{Path: canary})
 	cfg.Custody.Turn = inTurn(0)
+	leased(t, cfg.Custody)
 	s, err := New(cfg)
 	must(t, err)
 	if got := s.check(0, cfg.Custody.Custodians[0]).Turn; got == nil || *got != 0 {
 		t.Fatalf("the sentinel of turn 0 holds a word to turn %v", got)
 	}
 	want := RingTurn{PolicySerial: testPolicySerial, PolicySHA256: testPolicySHA256, Turn: 0}
+	r.hear(s, nil, 2, 3)
 	gen0 := r.sealNext(s, "weights v2")
 	if got := gen0.Turn(); gen0.Schema != SealSchemaV3 || got == nil || *got != want {
 		t.Fatalf("generation 0 is %q, of %+v", gen0.Schema, got)
@@ -273,7 +309,7 @@ func TestSentinel_OfATurnSaysItInEveryRecord(t *testing.T) {
 		w := c1.word(s.ID(), holds(gen0), nil)
 		w.Turn = turn
 		if turn != nil {
-			w.Primary = 1
+			w.Primary, w.Answers = 1, r.heartbeat().Nonce
 		}
 		r.book().put(c1.endpoint(), c1.said(w))
 		s.AskCustodians(context.Background())
@@ -329,8 +365,10 @@ func TestSentinel_OfALaterTurnGoesOnFromWhatWasRestored(t *testing.T) {
 	_, pubs := custodianKeys(t, 3)
 	cfg := prim.custody(2, pubs)
 	cfg.Custody.Turn = inTurn(0)
+	leased(t, cfg.Custody)
 	s, err := New(cfg)
 	must(t, err)
+	prim.hear(s, nil, 1, 2)
 	prim.tickFor(s, 3*time.Second)
 	if len(prim.chain()) != 1 {
 		t.Fatalf("the primary's chain %+v", prim.chain())
@@ -341,6 +379,7 @@ func TestSentinel_OfALaterTurnGoesOnFromWhatWasRestored(t *testing.T) {
 	r := newRig(t)
 	cfg = r.custody(2, pubs)
 	cfg.Custody.Continues, cfg.Parent, cfg.Custody.Turn = true, &parent, inTurn(1)
+	leased(t, cfg.Custody)
 	s, err = New(cfg)
 	must(t, err)
 	check := s.check(0, cfg.Custody.Custodians[0])
@@ -348,6 +387,7 @@ func TestSentinel_OfALaterTurnGoesOnFromWhatWasRestored(t *testing.T) {
 		t.Fatalf("the sentinel of turn 1 holds a word to turn %v and to %+v", check.Turn, check.Restored)
 	}
 	write(t, filepath.Join(r.state, "adapter.safetensors"), "weights trained where the genome went")
+	r.hear(s, func(w *Word) { w.Restored = check.Restored }, 1, 2)
 	r.tickFor(s, 3*time.Second)
 	chain := r.chain()
 	if len(chain) != 1 || chain[0].Generation != 1 || chain[0].ParentBundleSHA256 != parent.SHA256 {
@@ -356,12 +396,19 @@ func TestSentinel_OfALaterTurnGoesOnFromWhatWasRestored(t *testing.T) {
 	if got := chain[0].Turn(); got == nil || *got != (RingTurn{PolicySerial: testPolicySerial, PolicySHA256: testPolicySHA256, Turn: 1}) {
 		t.Fatalf("the first record of turn 1 is of %+v", got)
 	}
+	// The hand's word that the ring went on in a turn before the
+	// sentinel's own is no move (ADR 0045, decision 6).
+	s.StandDown(RingPlace{Turn: 0, Server: 3})
+	if res, done := r.tickFor(s, time.Second); done {
+		t.Fatalf("a stand-down to turn 0 ended the run of the sentinel of turn 1: %+v", res)
+	}
 
 	// Under the operator's next policy the ring begins again at turn 0
 	// where the sentinel is — in the outbox it has, which is of turn 1 of
 	// the policy before — and the sentinel is the one the ring begins on.
 	next := r.custody(2, pubs)
 	next.Custody.PolicySerial, next.Custody.PolicySHA256, next.Custody.Turn = testPolicySerial+1, strings.Repeat("cd", 32), inTurn(0)
+	leased(t, next.Custody)
 	if _, err := New(next); err != nil {
 		t.Fatalf("started under the next policy, at its turn 0, in the outbox of turn 1 of the policy before: %v", err)
 	}
@@ -379,6 +426,9 @@ func TestNew_HoldsASentinelToItsTurn(t *testing.T) {
 	of := func(r *rig, turn *uint64, continues bool) Config {
 		cfg := r.custody(2, pubs)
 		cfg.Custody.Turn, cfg.Custody.Continues = turn, continues
+		if turn != nil {
+			leased(t, cfg.Custody)
+		}
 		return cfg
 	}
 	// What the configuration alone says.
@@ -397,6 +447,7 @@ func TestNew_HoldsASentinelToItsTurn(t *testing.T) {
 	// An outbox of turn 0.
 	s, err := New(of(ring, inTurn(0), false))
 	must(t, err)
+	ring.hear(s, nil, 1, 2)
 	ring.tickFor(s, 3*time.Second)
 	if len(ring.chain()) != 1 {
 		t.Fatalf("the chain of turn 0: %+v", ring.chain())

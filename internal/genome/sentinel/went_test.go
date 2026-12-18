@@ -26,8 +26,10 @@ func TestSentinel_SaysTheTurnItWentOnInAndTheWords(t *testing.T) {
 	_, pubs := custodianKeys(t, 3)
 	cfg := prim.custody(2, pubs)
 	cfg.Custody.Turn = inTurn(0)
+	leased(t, cfg.Custody)
 	s0, err := New(cfg)
 	must(t, err)
+	prim.hear(s0, nil, 1, 2)
 	prim.tickFor(s0, 3*time.Second)
 	parent, err := bundle.Identify(filepath.Join(prim.outbox, BundleName(0)))
 	must(t, err)
@@ -36,6 +38,7 @@ func TestSentinel_SaysTheTurnItWentOnInAndTheWords(t *testing.T) {
 	r := newRig(t)
 	cfg = r.custody(2, pubs)
 	cfg.Custody.Continues, cfg.Parent, cfg.Custody.Turn, cfg.Custody.WordsBeforeFirstSeal = true, &parent, inTurn(1), 2
+	leased(t, cfg.Custody)
 	s, err := New(cfg)
 	must(t, err)
 	went := func(s *Sentinel) (uint64, [][]byte, bool) {
@@ -49,7 +52,7 @@ func TestSentinel_SaysTheTurnItWentOnInAndTheWords(t *testing.T) {
 		t.Helper()
 		c := r.custodians[i]
 		w := c.word(s.ID(), nil, nil)
-		w.Turn, w.Primary, w.Restored = inTurn(1), 1, &restored
+		w.Turn, w.Primary, w.Restored, w.Answers = inTurn(1), 1, &restored, r.heartbeat().Nonce
 		r.book().put(c.endpoint(), c.said(w))
 	}
 
@@ -136,8 +139,10 @@ func TestASealWhoseRecordStoodIsAGoingOn(t *testing.T) {
 	_, pubs := custodianKeys(t, 3)
 	cfg := r.custody(2, pubs)
 	cfg.Custody.Turn = inTurn(0)
+	leased(t, cfg.Custody)
 	s, err := New(cfg)
 	must(t, err)
+	r.hear(s, nil, 1, 2)
 	r.sealNext(s, "weights v2")
 	gen1 := r.sealNext(s, "weights v3")
 	chain := r.chain()

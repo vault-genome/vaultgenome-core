@@ -636,6 +636,27 @@ given release can still open.
   of the list (`failover.StopList`) serves the keeper, the board and
   the word. The schemas of the ring's word (v2) and heartbeat (v4) are
   extended in place: neither is in a release yet.
+- **The sentinel of a ring halts under the operator's stop, goes on
+  under the lease, and ends when the ring moved on** (ADR 0045,
+  decisions 3 to 6; `internal/genome/sentinel`,
+  `internal/vault/failover`, `cmd/acp-bootstrap`). The sentinel holds
+  the stop list a custodian's answer carries to the key the policy is
+  signed with, keeps the highest serial in its outbox and refuses a
+  lower one; while the list stops everything or revokes its server's
+  measurement it seals the state once, settled from the halt, says
+  in its heartbeats that it is stopped under that serial, and seals
+  nothing more, until a later list lifts it. It goes on only while
+  as many custodians as give a key back answer, in words that name its
+  server the primary, a heartbeat it wrote within the rule's lease;
+  with fewer it halts, the custodians not heard, and goes on when such
+  words come again. Words of a later turn from as many custodians, or
+  the hand's word that another server went on, end its run, its last
+  heartbeat saying where the ring is. A heartbeat names a halt only
+  while the sentinel runs halted, and when the ring moved on from it;
+  its tripwires are armed again only after it ended. The policy gives
+  its ring's sentinel the operator's key, the lease and the server's
+  index; a custodian's keeper answers a primary's heartbeat before its
+  first generation.
 
 ### Changed
 

@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -25,6 +26,8 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/copies"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
@@ -530,7 +533,7 @@ func (r *ring) turnKeeper(i int, turn uint64, server uint32) *Keeper {
 // custodians' words, and deals by them.
 func (r *ring) primary(server uint32, turn uint64, state, parentBundle string, words sentinel.WordSource) (canary string, results <-chan sentinel.Result) {
 	r.t.Helper()
-	custody, err := r.pol.RingSentinelCustody(r.machineVerifiers(), turn)
+	custody, err := r.pol.RingSentinelCustody(r.machineVerifiers(), turn, server)
 	must(r.t, err)
 	custody.Ask, custody.AskEvery, custody.Lineage = words, 5*time.Millisecond, r.lineageOf()
 	return r.sentinelOf(server, r.outboxOf(server, turn), state, parentBundle, custody)
@@ -615,6 +618,149 @@ func (r *ring) wordsTaken(server uint32, turn uint64, ks map[int]*Keeper) {
 			time.Sleep(5 * time.Millisecond)
 		}
 	}
+}
+
+// heard has the keepers of a turn answer the first heartbeat of the
+// sentinel of the fleet server that is the turn's primary, as a host's
+// keeper answers each heartbeat it reads: the sentinel of a ring goes on
+// only under words that answer a heartbeat it wrote within the lease (ADR
+// 0045, decision 5). It waits for that heartbeat, brings it to every
+// holder's copy (carry), and tends the keepers.
+func (r *ring) heard(server uint32, turn uint64, ks map[int]*Keeper) {
+	r.t.Helper()
+	outbox, pub := r.outboxOf(server, turn), r.servers[server-1].key.Public()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if _, _, err := sentinel.ReadHeartbeat(outbox, pub); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			r.t.Fatalf("the sentinel of fleet server %d wrote no heartbeat in turn %d", server, turn)
+		}
+	}
+	if r.ownCopies && r.sites[server-1].fleet == nil {
+		// The custodians' copies take the heartbeat from the servers' copies
+		// of the chain: the primary's own server gives its chain from its
+		// start, as acp-bootstrap runs it.
+		r.receives(server, turn, server)
+	}
+	r.carry()
+	for i := 1; i <= len(r.pol.Custody.Custodians); i++ {
+		tend(r.t, ks[i]) // one the turn has not is nil, and passed
+	}
+}
+
+// wordsOf gives, at the endpoint of each custodian of keepers, the word its
+// keeper last said made over to policy p — and to whatever else edit
+// makes it over to, when given —: of p, answering the first heartbeat of
+// the sentinel in outbox, holding nothing, under the custodian's chip and
+// signing key. It is what a custodian of p says to the sentinel of a turn
+// of p, which goes on only under such words (ADR 0045, decision 5), where
+// the drill has no keeper that says it.
+type wordsOf struct {
+	p        Policy
+	outbox   string
+	sentinel crypto.SuitePublicKey
+	edit     func(*sentinel.Word)
+	keepers  map[string]*Keeper
+	of       map[string]*custodian
+	mu       sync.Mutex
+	said     map[string][]byte
+}
+
+func (w *wordsOf) Word(_ context.Context, endpoint string) ([]byte, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if raw, ok := w.said[endpoint]; ok {
+		return raw, nil
+	}
+	k, c := w.keepers[endpoint], w.of[endpoint]
+	if k == nil || k.Word() == nil {
+		return nil, errors.New("the custodian gives no word here")
+	}
+	h, _, err := sentinel.ReadHeartbeat(w.outbox, w.sentinel)
+	if err != nil {
+		return nil, err
+	}
+	var word sentinel.Word
+	if err := json.Unmarshal(k.Word(), &word); err != nil {
+		return nil, err
+	}
+	word.PolicySHA256, word.Answers, word.Held, word.Faults = hex.EncodeToString(w.p.Digest()), h.Nonce, nil, nil
+	if w.edit != nil {
+		w.edit(&word)
+	}
+	word.Signature, word.Alg, word.Attestation = nil, "", nil
+	if word, err = sentinel.AttestWord(word, c.chip, tee.ProviderSimulated); err != nil {
+		return nil, err
+	}
+	sign := func(msg []byte) ([]byte, error) { return c.signer.Sign(c.kid, keys.PurposeSigningAuthority, msg) }
+	if word, err = sentinel.SignWord(word, crypto.SuitePublicKey{Suite: c.vk.Suite, Bytes: c.vk.PublicKey}, sign); err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(word)
+	if err == nil {
+		w.said[endpoint] = raw
+	}
+	return raw, err
+}
+
+// wordsBy gives each endpoint's word from the source it names, and none at
+// another.
+type wordsBy map[string]sentinel.WordSource
+
+func (w wordsBy) Word(ctx context.Context, endpoint string) ([]byte, error) {
+	if src, ok := w[endpoint]; ok {
+		return src.Word(ctx, endpoint)
+	}
+	return nil, errors.New("the custodian gives no word here")
+}
+
+// dealtUnderOneWord deals the key of generation rec of a fleet server's
+// sentinel, in outbox, anew as a server that went on under the word of
+// the custodian in place keep alone would have dealt it: that custodian's
+// share to the key its word beside the share offers, with the word, and
+// every other share to its custodian's escrow key of the policy, with
+// none — under the server's sentinel key and chip. The shares of the
+// places open give the key. An honest sentinel goes on under no fewer
+// words than give a key back (ADR 0045, decision 5): what a server that
+// did not would have left is made here, for the custodians to be held to.
+func (r *ring) dealtUnderOneWord(server uint32, outbox string, rec sentinel.SealRecord, keep int, open ...int) {
+	r.t.Helper()
+	doc, err := sentinel.CheckShares(outbox, rec)
+	must(r.t, err)
+	var shares []keyshare.Share
+	for _, i := range open {
+		sh, err := openShare(r.store(r.custodians[i-1]), doc, uint32(i))
+		must(r.t, err)
+		shares = append(shares, sh)
+	}
+	dek, err := keyshare.Combine(shares, rec.Custody.Commitments)
+	must(r.t, err)
+	to := make([]escrow.Recipient, len(doc.Shares))
+	for i := range doc.Shares {
+		c := r.custodians[i]
+		if i+1 != keep {
+			to[i] = escrow.Recipient{Key: c.escrow.PublicKey()}
+			continue
+		}
+		priv, err := r.store(c).Private(doc.Shares[i].Custodian)
+		must(r.t, err)
+		to[i] = escrow.Recipient{Key: priv.PublicKey(), Word: doc.Shares[i].Word}
+		priv.Clear()
+	}
+	anew, err := escrow.SealSharesTo(dek, rec.KeyID, doc.Threshold, to, rand.Reader)
+	must(r.t, err)
+	raw, err := json.Marshal(anew)
+	must(r.t, err)
+	must(r.t, os.WriteFile(filepath.Join(outbox, rec.Custody.Shares), raw, 0o644))
+	custody := *rec.Custody
+	custody.Commitments, custody.Custodians = anew.Commitments, slices.Clone(custody.Custodians)
+	for i := range custody.Custodians {
+		custody.Custodians[i].EscrowKey = anew.Shares[i].Custodian
+	}
+	rec.Custody = &custody
+	s := r.servers[server-1]
+	namedByItsRecord(r.t, s.key, s.watch, outbox, rec)
 }
 
 // The ring's records on a custodian's log, as its executor writes them

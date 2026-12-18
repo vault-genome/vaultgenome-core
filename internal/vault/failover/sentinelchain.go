@@ -84,9 +84,10 @@ type sentinelRead struct {
 
 // read reads the chain: false when nothing of it is the sentinel's now —
 // no heartbeat of its that counts (none, one that does not verify, is not
-// armed or not attested as the policy has it, or names no generation), or
-// the copy contradicts the sentinel's last link. What was trusted before
-// stays as it was then.
+// armed or not attested as the policy has it), or the copy contradicts the
+// sentinel's last link. What was trusted before stays as it was then. A
+// heartbeat that counts and names no generation is read, and nothing of
+// the outbox is trusted with it: the sentinel has sealed nothing yet.
 func (c *sentinelChain) read(src chainSource) (sentinelRead, bool, error) {
 	attested := func(rec attestedRecord) bool {
 		if !src.heldToAChip() {
@@ -101,11 +102,19 @@ func (c *sentinelChain) read(src chainSource) (sentinelRead, bool, error) {
 	armed := func(h sentinel.Heartbeat) bool { return src.pin.CountsArming(h.Arming) == nil }
 	ofTurn := func(named *sentinel.RingTurn) bool { return src.turn == nil || (named != nil && *named == *src.turn) }
 	h, raw, err := sentinel.ReadHeartbeat(src.outbox, src.pin.Key)
-	if errors.Is(err, sentinel.ErrAbsent) || (err == nil && (!ofTurn(h.Turn()) || !armed(h) || !attested(h) || h.Last == nil)) {
+	if errors.Is(err, sentinel.ErrAbsent) || (err == nil && (!ofTurn(h.Turn()) || !armed(h) || !attested(h))) {
 		return sentinelRead{}, false, nil
 	}
 	if err != nil {
 		return sentinelRead{}, false, nil // a heartbeat that does not verify is no word of the sentinel's
+	}
+	if h.Last == nil {
+		// The sentinel speaks and has sealed nothing: its heartbeat counts —
+		// the keeper of a ring answers it, and the sentinel's first
+		// generation waits for that answer (ADR 0045, decision 5) —, and
+		// nothing of the outbox is its chain.
+		c.trusted, c.signed, c.last, c.sum, c.reached = nil, nil, 0, "", false
+		return sentinelRead{heartbeat: h, raw: raw}, true, nil
 	}
 	// The sentinel's last link: the one its heartbeat names, or the end of
 	// a closed chain where that is later (chainSource.ended).

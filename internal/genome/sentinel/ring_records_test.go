@@ -44,6 +44,11 @@ func TestHeartbeatOfARing_SaysItsNumberItsStopAndWhyItHalted(t *testing.T) {
 	stopped := func(reason string, turn *uint64) func(*Heartbeat) {
 		return func(h *Heartbeat) { h.Status, h.Halt = StatusStopped, &Halt{Reason: reason, Turn: turn} }
 	}
+	movedTo := func(turn *uint64, server uint32) func(*Heartbeat) {
+		return func(h *Heartbeat) {
+			h.Status, h.Halt = StatusStopped, &Halt{Reason: HaltTurnMoved, Turn: turn, Server: server}
+		}
+	}
 	both := func(a, b func(*Heartbeat)) func(*Heartbeat) { return func(h *Heartbeat) { a(h); b(h) } }
 	serial := func(n uint64) func(*Heartbeat) { return func(h *Heartbeat) { h.StopSerial = n } }
 
@@ -53,7 +58,8 @@ func TestHeartbeatOfARing_SaysItsNumberItsStopAndWhyItHalted(t *testing.T) {
 		"stopped when its run was ended":        beat(inTurn(2), func(h *Heartbeat) { h.Status = StatusStopped }),
 		"stopped by the operator's list":        beat(inTurn(2), both(serial(3), stopped(HaltOperator, nil))),
 		"stopped: the custodians are not heard": beat(inTurn(2), stopped(HaltNotHeard, nil)),
-		"stopped: the ring moved to turn 3":     beat(inTurn(2), stopped(HaltTurnMoved, inTurn(3))),
+		"stopped: the ring moved to turn 3":     beat(inTurn(2), movedTo(inTurn(3), 1)),
+		"stopped: its turn went on on server 1": beat(inTurn(2), movedTo(inTurn(2), 1)),
 	} {
 		signed, err := SignHeartbeat(h, key)
 		if err != nil {
@@ -78,6 +84,7 @@ func TestHeartbeatOfARing_SaysItsNumberItsStopAndWhyItHalted(t *testing.T) {
 			strings.Replace(string(raw), `"stop_serial": 3`, `"stop_serial": 2`, 1),
 			strings.Replace(string(raw), `"reason": "not_heard"`, `"reason": "turn_moved"`, 1),
 			strings.Replace(string(raw), `"turn": 3`, `"turn": 4`, 1),
+			strings.Replace(string(raw), `"server": 1`, `"server": 2`, 1),
 		} {
 			if c != string(raw) {
 				changes = append(changes, c)
@@ -91,9 +98,10 @@ func TestHeartbeatOfARing_SaysItsNumberItsStopAndWhyItHalted(t *testing.T) {
 		said += len(changes)
 	}
 
-	// Six numbers, two serials, one reason and one turn were changed.
-	if said != 10 {
-		t.Fatalf("%d changes after the signature were tried, want 10", said)
+	// Seven numbers, two serials, one reason, one turn and two servers were
+	// changed.
+	if said != 13 {
+		t.Fatalf("%d changes after the signature were tried, want 13", said)
 	}
 
 	for name, tc := range map[string]struct {
@@ -109,9 +117,12 @@ func TestHeartbeatOfARing_SaysItsNumberItsStopAndWhyItHalted(t *testing.T) {
 		"stopped by a list it names not":  {beat(inTurn(2), stopped(HaltOperator, nil)), "names the list's serial"},
 		"not heard, in a turn":            {beat(inTurn(2), stopped(HaltNotHeard, inTurn(3))), `stopped for "not_heard" names a turn`},
 		"stopped by the operator, a turn": {beat(inTurn(2), both(serial(3), stopped(HaltOperator, inTurn(3)))), `stopped for "operator" names a turn`},
-		"moved on, to no turn":            {beat(inTurn(2), stopped(HaltTurnMoved, nil)), "names the later turn"},
-		"moved on, to its own turn":       {beat(inTurn(2), stopped(HaltTurnMoved, inTurn(2))), "names the later turn"},
-		"moved on, to an earlier turn":    {beat(inTurn(2), stopped(HaltTurnMoved, inTurn(1))), "names the later turn"},
+		"moved on, to no turn":            {beat(inTurn(2), movedTo(nil, 1)), "names where it is"},
+		"moved on, to no server":          {beat(inTurn(2), movedTo(inTurn(3), 0)), "names where it is"},
+		"moved on, to an earlier turn":    {beat(inTurn(2), movedTo(inTurn(1), 1)), "names where it is"},
+		"not heard, on a server": {beat(inTurn(2), func(h *Heartbeat) {
+			h.Status, h.Halt = StatusStopped, &Halt{Reason: HaltNotHeard, Server: 1}
+		}), `stopped for "not_heard" names a turn or a server`},
 		"stopped for a reason of no kind": {beat(inTurn(2), stopped("tired", nil)), `stopped for "tired"`},
 	} {
 		h := tc.h
@@ -206,6 +217,9 @@ func TestSentinel_OfARingNumbersEveryHeartbeat(t *testing.T) {
 		r := newRig(t)
 		cfg := r.custody(2, pubs)
 		cfg.Custody.Turn = turn
+		if turn != nil {
+			leased(t, cfg.Custody)
+		}
 		s, err := New(cfg)
 		must(t, err)
 		var got [][]byte

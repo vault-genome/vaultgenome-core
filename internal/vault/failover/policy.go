@@ -166,6 +166,11 @@ type Policy struct {
 	// absent for ed25519, the suite id otherwise.
 	Alg       crypto.SignatureSuite `json:"alg,omitempty"`
 	Signature []byte                `json:"signature,omitempty"`
+	// signer is the operator's key the policy was signed under (Sign) or
+	// read under (Parse); not part of the document. The sentinel of the
+	// policy's ring holds the operator's stop list to it (ADR 0045,
+	// decision 3: the key its policy is signed with).
+	signer crypto.SuitePublicKey
 }
 
 // Primary is the primary's TEE, as the policy pins it.
@@ -783,6 +788,7 @@ func Sign(p Policy, key *crypto.SigningKey) (Policy, error) {
 	if err != nil {
 		return Policy{}, err
 	}
+	p.signer = key.Public()
 	return p, nil
 }
 
@@ -803,6 +809,7 @@ func Parse(raw []byte, pub crypto.SuitePublicKey, kid string) (Policy, error) {
 	if err := pub.VerifyRecord(p.Alg, msg, p.Signature); err != nil {
 		return Policy{}, fmt.Errorf("failover: signature does not verify under the operator key: %w", err)
 	}
+	p.signer = pub
 	return p, nil
 }
 

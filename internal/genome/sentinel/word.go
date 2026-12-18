@@ -434,6 +434,26 @@ func WordDigest(raw []byte) string {
 // sentinel took before (c.Taken) —, and offers a key of the custodian's own
 // suite. It returns the word and the key it offers.
 func ParseWord(raw []byte, c WordCheck) (Word, escrow.PublicKey, error) {
+	return parseWord(raw, c, false)
+}
+
+// ParseMovedWord accepts a custodian's word of a later turn of the ring
+// than the one c is of — given to the primary of that turn —, held to all
+// ParseWord holds a word to but the sentinel it is given to and the
+// generation it names restored, which are that turn's: it is the word of
+// the custodian c names, under its policy, and says that the custodian has
+// moved on with the ring (ADR 0045, decision 6). It returns the turn the
+// word is of and that turn's primary.
+func ParseMovedWord(raw []byte, c WordCheck) (RingPlace, error) {
+	w, _, err := parseWord(raw, c, true)
+	if err != nil {
+		return RingPlace{}, err
+	}
+	return RingPlace{Turn: *w.Turn, Server: w.Primary}, nil
+}
+
+// parseWord is ParseWord, and with later ParseMovedWord.
+func parseWord(raw []byte, c WordCheck, later bool) (Word, escrow.PublicKey, error) {
 	var w Word
 	if err := decode(raw, &w); err != nil {
 		return Word{}, escrow.PublicKey{}, err
@@ -443,6 +463,10 @@ func ParseWord(raw []byte, c WordCheck) (Word, escrow.PublicKey, error) {
 		return Word{}, escrow.PublicKey{}, err
 	}
 	switch {
+	case later && (c.Turn == nil || w.Turn == nil || *w.Turn <= *c.Turn || w.PolicySerial != c.PolicySerial || w.PolicySHA256 != c.PolicySHA256):
+		return Word{}, escrow.PublicKey{}, fmt.Errorf("sentinel: the word is of %s under policy serial %d (%s); a later turn than %s under serial %d (%s) was asked for",
+			turnName(w.Turn), w.PolicySerial, shortDigest(w.PolicySHA256), turnName(c.Turn), c.PolicySerial, shortDigest(c.PolicySHA256))
+	case later:
 	case c.Earlier && w.PolicySerial < c.PolicySerial:
 		// Given under a policy before this one: held to the custodian
 		// below, not to that policy's digest, which is not here to compare.
@@ -457,13 +481,13 @@ func ParseWord(raw []byte, c WordCheck) (Word, escrow.PublicKey, error) {
 		return Word{}, escrow.PublicKey{}, fmt.Errorf("sentinel: the word is of turn %d; this sentinel is the primary's of turn %d", *w.Turn, *c.Turn)
 	}
 	switch {
-	case w.Sentinel != c.Sentinel:
+	case !later && w.Sentinel != c.Sentinel:
 		return Word{}, escrow.PublicKey{}, fmt.Errorf("sentinel: the word speaks of the generations of %s; this sentinel is %s", w.Sentinel, c.Sentinel)
 	case w.Custodian != c.Custodian || w.Index != c.Index:
 		return Word{}, escrow.PublicKey{}, fmt.Errorf("sentinel: the word is custodian %d's (%s); it was asked of custodian %d (%s)", w.Index, w.Custodian, c.Index, c.Custodian)
 	case w.SigningKey != SigningKeyDigest(c.Key):
 		return Word{}, escrow.PublicKey{}, fmt.Errorf("sentinel: the word names the signing key %s; the policy's custodian %d signs under %s", shortDigest(w.SigningKey), c.Index, shortDigest(SigningKeyDigest(c.Key)))
-	case c.Restored != nil && (w.Restored == nil || *w.Restored != *c.Restored):
+	case !later && c.Restored != nil && (w.Restored == nil || *w.Restored != *c.Restored):
 		return Word{}, escrow.PublicKey{}, fmt.Errorf("sentinel: custodian %d's word names %s as the generation restored; the chain of %s goes on from generation %d, bundle %s",
 			c.Index, restoredOf(w.Restored), c.Sentinel, c.Restored.Generation, shortDigest(c.Restored.BundleSHA256))
 	}

@@ -488,11 +488,13 @@ type Heartbeat struct {
 }
 
 // Halt is why a sentinel of a fleet's ring stopped by itself (HaltOperator,
-// HaltNotHeard, HaltTurnMoved); Turn is, when the ring moved on, the turn
-// the custodians are in.
+// HaltNotHeard, HaltTurnMoved). When the ring moved on, Turn and Server are
+// where it is: the turn — a later one, or the sentinel's own on a server
+// of a lower index (ADR 0045, decision 6) — and the index of its primary.
 type Halt struct {
 	Reason string  `json:"reason"`
 	Turn   *uint64 `json:"turn,omitempty"`
+	Server uint32  `json:"server,omitempty"`
 }
 
 // check holds a halt to the heartbeat of turn turn that says it, under the
@@ -505,17 +507,26 @@ func (h *Halt) check(turn, stopSerial uint64) error {
 		}
 	case HaltNotHeard:
 	case HaltTurnMoved:
-		if h.Turn == nil || *h.Turn <= turn {
-			return fmt.Errorf("sentinel: a heartbeat of turn %d stopped because the ring moved on names the later turn the custodians are in", turn)
+		if h.Turn == nil || *h.Turn < turn || h.Server == 0 {
+			return fmt.Errorf("sentinel: a heartbeat of turn %d stopped because the ring moved on names where it is: the turn, its own or a later one, and the index of that turn's primary", turn)
 		}
 		return nil
 	default:
 		return fmt.Errorf("sentinel: a heartbeat stopped for %q; a sentinel stops by itself for %q, %q or %q", h.Reason, HaltOperator, HaltNotHeard, HaltTurnMoved)
 	}
-	if h.Turn != nil {
-		return fmt.Errorf("sentinel: a heartbeat stopped for %q names a turn; only one the ring moved on from does", h.Reason)
+	if h.Turn != nil || h.Server != 0 {
+		return fmt.Errorf("sentinel: a heartbeat stopped for %q names a turn or a server; only one the ring moved on from does", h.Reason)
 	}
 	return nil
+}
+
+// Ended says whether the heartbeat is the last its sentinel writes: its
+// process was stopped, and it names no halt, or the ring moved on from it.
+// A sentinel of a ring that halted under the operator's stop, or because
+// its custodians do not hear it, runs on and writes again (ADR 0045,
+// decisions 3 to 6).
+func (h Heartbeat) Ended() bool {
+	return h.Status == StatusStopped && (h.Halt == nil || h.Halt.Reason == HaltTurnMoved)
 }
 
 // HeartbeatCustody is the sentinel's account of its custodians: under

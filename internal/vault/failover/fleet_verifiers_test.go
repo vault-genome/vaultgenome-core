@@ -309,6 +309,7 @@ func TestRing_AnotherMachineOfTheSameImageIsNoServerOfTheFleet(t *testing.T) {
 	}
 	tend(t, ks[1], ks[2], ks[3])
 	canary, results := r.primary(1, 0, r.state, "", words)
+	r.heard(1, 0, ks)
 	r.sealed(1, 0, 0)
 	tend(t, ks[1], ks[2], ks[3])
 	must(t, os.WriteFile(canary, []byte("read by an intruder"), 0o600))

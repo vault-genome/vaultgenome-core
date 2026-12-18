@@ -131,6 +131,22 @@ type CustodyConfig struct {
 	Lineage  LineageSource
 	SetOf    func(lineage []byte) (InForce, error)
 	SetTaken func(lineage []byte) (InForce, error)
+	// Operator and OperatorKey are, under a policy that names a fleet, the
+	// key the operator signs the policy with and its ID: the operator's stop
+	// list a custodian's answer carries is held to them, and to nothing the
+	// custodian says (ADR 0045, decision 3). Lease is the policy's lease
+	// (rule.lease_seconds): the sentinel goes on only while it holds, from
+	// as many custodians as give a key back, a word that answers a heartbeat
+	// it wrote no longer ago than that, by its own clock (decision 5). The
+	// three under a policy that names a fleet, and under no other.
+	Operator    crypto.SuitePublicKey
+	OperatorKey string
+	Lease       time.Duration
+	// Server, for the sentinel of a fleet's ring, is the index of the fleet
+	// server it runs on: a custodian's word counts toward the lease only
+	// when it names this server the primary of the turn (ADR 0045,
+	// decision 5). Zero under a policy that names no fleet.
+	Server uint32
 }
 
 // LineageDigest names a lineage as a heartbeat names the one its sentinel
@@ -195,6 +211,10 @@ func (c *CustodyConfig) validate() error {
 		return fmt.Errorf("sentinel: the words to hold before the first seal are %d; there are %d custodians", c.WordsBeforeFirstSeal, len(c.Custodians))
 	case (c.Lineage == nil) != (c.SetOf == nil) || (c.Lineage == nil) != (c.SetTaken == nil):
 		return errors.New("sentinel: a sentinel that is told of a set in force asks a custodian for its lineage, holds it to the policy, and reads again the one it held: all three, or none")
+	case c.Turn != nil && (!c.Operator.Suite.Valid() || len(c.Operator.Bytes) == 0 || c.OperatorKey == "" || c.Lease <= 0 || c.Server == 0):
+		return errors.New("sentinel: the sentinel of a fleet's ring holds the operator's stop list to the key the policy is signed with, and goes on under the policy's lease while words name its server the primary: the operator's key, its ID, the lease and the server's index required (ADR 0045)")
+	case c.Turn == nil && (len(c.Operator.Bytes) != 0 || c.OperatorKey != "" || c.Lease != 0 || c.Server != 0):
+		return errors.New("sentinel: the operator's key, the lease and the server's index are a fleet's ring's: a sentinel of a policy that names no fleet is given none")
 	}
 	seen := make(map[string]bool, len(c.Custodians))
 	for i, m := range c.Custodians {
@@ -582,6 +602,20 @@ func (s *Sentinel) take(i int, m CustodianConfig, raw []byte, err error) {
 	if err == nil && len(raw) > escrow.MaxWordBytes {
 		err = fmt.Errorf("sentinel: an answer of %d bytes; a word is at most %d", len(raw), escrow.MaxWordBytes)
 	}
+	if err == nil && s.ring != nil {
+		// Under a fleet an answer brings the operator's stop list, taken or
+		// not as the word is, and may be the custodian's word of a later turn
+		// of the ring: what moves this sentinel off it, and no word it deals
+		// by (ADR 0045, decisions 3 and 6).
+		s.stopIn(raw, i+1)
+		var later bool
+		if later, err = s.laterWord(i, m, raw); later && err == nil {
+			st.mu.Lock()
+			st.words[i].refused = ""
+			st.mu.Unlock()
+			return
+		}
+	}
 	if err == nil {
 		w, next, err = ParseWord(raw, s.check(i, m))
 	}
@@ -721,6 +755,11 @@ func (s *Sentinel) inForceNow(in InForce, lineage string) {
 			st.words[i], st.resealed[i] = heldWord{}, nil
 			st.anewAt[i], st.anewWait[i], st.waitSaid[i] = time.Time{}, 0, false
 			changed = append(changed, i)
+			if r := s.ring; r != nil {
+				r.mu.Lock()
+				r.moved[i] = RingPlace{}
+				r.mu.Unlock()
+			}
 		}
 	}
 	st.set, st.lineage, st.lineageSum = in.Custodians, in.Redealings, lineage
@@ -752,14 +791,17 @@ func (s *Sentinel) askLoop(ctx context.Context) {
 // WordsHeld is how many of its custodians the sentinel holds a word of
 // that it took: each held to its checks (WordCheck) — for a sentinel that
 // goes on after a failover, a word that names the generation restored,
-// and under a policy that names a fleet, one of the sentinel's turn. It is
-// what the ring's hand waits for before it starts the model on a fleet
+// and under a policy that names a fleet, one of the sentinel's turn that
+// answers a heartbeat it wrote within the lease (ADR 0045, decision 5). It
+// is what the ring's hand waits for before it starts the model on a fleet
 // server: the words of as many custodians as give a key back, each naming
-// that restore (ADR 0045, decision 1). Zero for a sentinel that has no
-// custodians.
+// that restore (decision 1). Zero for a sentinel that has no custodians.
 func (s *Sentinel) WordsHeld() int {
-	if s.custody == nil {
+	switch {
+	case s.custody == nil:
 		return 0
+	case s.ring != nil:
+		return s.fresh(s.now())
 	}
 	return s.wordsHeld()
 }

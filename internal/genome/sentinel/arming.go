@@ -477,6 +477,8 @@ func Rearm(cfg Config) (Arming, error) {
 		return Arming{}, fmt.Errorf("sentinel: the heartbeat in %s does not verify (%w): whether the sentinel is stopped is not known", ar.outbox, err)
 	case h.Status != StatusStopped:
 		return Arming{}, fmt.Errorf("sentinel: the newest heartbeat in %s says %q, not %q: stop the sentinel before its tripwires are armed again. One that died without a word is not armed again in its outbox: the authority fails over on its silence, and what runs here next starts an outbox of its own", ar.outbox, h.Status, StatusStopped)
+	case !h.Ended():
+		return Arming{}, fmt.Errorf("sentinel: the newest heartbeat in %s says the sentinel halted (%s) and runs on: stop it before its tripwires are armed again", ar.outbox, h.Halt.Reason)
 	}
 	// The wires are armed first: a rearm that cannot arm one of them leaves
 	// the outbox as it was. Then what stood there is put beside, and the
