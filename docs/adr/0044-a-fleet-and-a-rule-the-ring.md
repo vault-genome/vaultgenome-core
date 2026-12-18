@@ -438,15 +438,16 @@ and the asker takes it elsewhere.
 A holder takes, pass after pass, what it lacks of each chain it keeps a
 copy of: the newest heartbeat the chain's sentinel said in the chain's
 turn, its compromise report, its records from the generation the
-heartbeat names down to the chain's first, the shares each record
-names, and — a fleet server — the bundles of the generations a failover
-under the policy may restore by that heartbeat (decision 8 of ADR 0042),
-the newest first. It asks the server whose sentinel sealed the chain
-first, and the other servers of the fleet in the order of their indices.
-Every record, heartbeat and report it keeps is under that sentinel's
-key, of that turn under this policy, and reported on by the chip and the
-measurement the policy pins for it; every other file by the digest a
-record names. Which chains a holder keeps is its host's to say: the
+heartbeat names down to the chain's first, the lineage the heartbeat
+names by its digest where it names one (decision 9), the shares each
+record names, and — a fleet server — the bundles of the generations a
+failover under the policy may restore by that heartbeat (decision 8 of
+ADR 0042), the newest first. It asks the server whose sentinel sealed the
+chain first, and the other servers of the fleet in the order of their
+indices. Every record, heartbeat and report it keeps is under that
+sentinel's key, of that turn under this policy, and reported on by the
+chip and the measurement the policy pins for it; every other file by the
+digest a record or the heartbeat names. Which chains a holder keeps is its host's to say: the
 chain of a turn is its primary's, as the custodians' records of the ring
 have it.
 
@@ -487,7 +488,50 @@ while the operator's stop is in force for the ring (ADR 0045). The
 record of a destruction names the turn, and every server counted with
 the statement the custodian verified.
 
-### 9. The console
+### 9. A custodian replaced under a fleet
+
+A lost custodian is replaced under a fleet as without one (ADR 0042,
+decision 8): by the next machine of the policy's reserve, in the
+operator's order, with every generation of every chain the custodians
+that stay hold dealt anew, and no key assembled. The set in force and its
+lineage are the ring's and not a turn's. No policy is signed for a
+replacement (ADR 0042, decision 9), and a move does not take the ring
+back to the set the policy names.
+
+A custodian's handshake with a fleet server carries the lineage of its
+set in force, as its handshake with a standby does (ADR 0042, decision
+9). The server holds each lineage it is given to the policy as the
+standby does — every statement to its maker's signature and to what its
+report claims, the machine that came in the next of the policy's reserve
+in the one place that changed — and takes the furthest it is shown; a
+lineage that shows the set it holds, or one before it, takes it nowhere.
+From then on it takes shares and words from the machines of that set
+alone. The copies carry the lineage too: a holder takes, with a chain's
+newest heartbeat, the lineage that heartbeat names by its digest
+(decision 7), and a fleet server holds it to the policy when it takes it.
+The sentinel of the server that goes on keeps the lineage its server
+holds in its outbox before it seals, and deals to the set it shows; in
+the turn it learns a set the custodians' words show, as without a fleet.
+
+Two limits are the models' (`formal/README.md`, part nine). A move that
+comes before the re-dealing can be shown — before as many members as the
+threshold have recorded that it stands — finds no lineage to take, and
+the next turn deals to the set before the replacement, the lost machine's
+place to the lost machine, until the custodians' words show the step.
+That is ADR 0042's window ("One custodian at a time"), and the fleet does
+not widen it: a primary without a fleet deals so too, and the custodians
+destroy their shares of what was dealt then as of any other generation
+(decision 8). And the lost machine with one more machine of the set
+before the replacement holds two shares of the old sharing, past the
+threshold as two custodians lost at once are (ADR 0042): a fleet server
+that holds nothing past that set takes the two for it and goes on, and
+what it seals is theirs until a custodian that stayed, or a copy past the
+replacement, shows it the lineage. The lost machine's words then count
+for nothing, and the server halts as without the lease (ADR 0045,
+decision 5). A server whose copies reach past the replacement is not
+taken so.
+
+### 10. The console
 
 The console shows the fleet from the custodians' boards: each server's
 score and the filter it failed, the primary, the first in the order and
@@ -563,6 +607,7 @@ while the ring runs and larger models are stage 5 of the plan.
 
 In the order of the stage's page: the models of part `ring` before code;
 the policy; turns; the statement; the board; the choice; the copies; then
-ADR 0045's hand, stop and lease; the destroying rule; the kit
-`scripts/hardware-test/fleet-ring/`; the console's screen. The status
-becomes Accepted with the record on hardware.
+ADR 0045's hand, stop and lease; the destroying rule; the replacement
+under a fleet; the kit `scripts/hardware-test/fleet-ring/`; the
+console's screen. The status becomes Accepted with the record on
+hardware.

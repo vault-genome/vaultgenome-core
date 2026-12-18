@@ -732,6 +732,20 @@ given release can still open.
   hold a later generation whole by its own board's count, over the
   chains of the turns before; nothing while a move of the turn is open
   or the operator's stop is in force for the ring.
+- **A replacement the ring goes on with, modelled before it is built**
+  (ADR 0044, decision 9; `formal/README.md`, part nine): seven models in
+  a seventh family. The recorded run is now of 157 models and 1026
+  verdicts, the 150 before it with the same verdicts. The set of
+  custodians in force and its lineage outlive the turn: a custodian's
+  handshake with a fleet server carries its lineage, the copies carry the
+  one the primary's sentinel keeps, and the server that goes on deals to
+  the set it shows; with the lost machine and one custodian of the set in
+  force the attacker's, the next generation stays secret. The models
+  changed ADR 0044: a ring whose turns each dealt to the set the policy
+  names dealt the lost machine's place to the lost machine. Decision 9
+  states the two limits that remain: the window of ADR 0042, and two
+  machines of the set before the replacement against a server that holds
+  nothing past it.
 
 ### Changed
 

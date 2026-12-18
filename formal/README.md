@@ -1229,27 +1229,30 @@ binaries holds it (`TestLiveCustody_UnderTheNextPolicyAReplacementDealsTheChainB
 
 ## The ring: what is modelled, and where it is in ADR 0044 and ADR 0045
 
-Part nine. These thirty-one models were written before the code they describe (ADR 0044 and
+Part nine. These thirty-eight models were written before the code they describe (ADR 0044 and
 ADR 0045, proposed); the right column names the decision each line models. The operator's policy
 names a fleet — in the models three servers, A, B and C, each by its chip and by a sentinel key
 of its own — and three custodians hold the genome key in shares, two of which give it (part
-four). Six families, each with a template of its own: choosing a server and going on, in one turn
-(`ring-base` and the seven beside it); a share released twice (`ring-second-release`,
+four). Seven families, each with a template of its own: choosing a server and going on, in one
+turn (`ring-base` and the seven beside it); a share released twice (`ring-second-release`,
 `ring-give-up-`); the copies (`ring-copy`); the ring under the operator's stop (`ring-stop`); a
 later turn, and the operator's next policy (`ring-second-turn`, `ring-turn-`, `ring-next-policy`
-and the two beside them); and the lease, with a turn that moved (`ring-lease`,
-`ring-old-primary`).
+and the two beside them); the lease, with a turn that moved (`ring-lease`, `ring-old-primary`);
+and a replacement the ring goes on with (`ring-redeal`).
 
 The tool does not count and does not tell time. That a custodian gives its word to one server a
 turn is given to the tool as a restriction on the traces it considers, and one model takes it
 away; that a turn is spent once and a lower serial refused, and the seconds of the lease and of
 the heartbeat's silence, are the code's.
 
-Two of the families changed the decisions they were written for. With one custodian in the
+Three of the families changed the decisions they were written for. With one custodian in the
 attacker's hands and the other two choosing different servers, two servers go on in one turn:
-ADR 0044, decision 5, has the server that hears of the other halt. And a word counted from when
-it arrived keeps at work a primary the custodians have moved from: ADR 0045, decision 5, counts a
-word from the heartbeat it names.
+ADR 0044, decision 5, has the server that hears of the other halt. A word counted from when it
+arrived keeps at work a primary the custodians have moved from: ADR 0045, decision 5, counts a
+word from the heartbeat it names. And a ring whose turns each deal to the set the policy names
+deals a lost custodian's place to the lost machine after it was replaced: ADR 0044, decision 9,
+has the set in force and its lineage outlive the turn, carried by the custodians' handshakes and
+by the copies.
 
 ### Choosing and going on, in one turn
 
@@ -1533,6 +1536,81 @@ work after it. This is the row that changed ADR 0045, which had counted a word f
 arrived. And a word that says only that its custodian is there is given to A by custodians that
 have moved to B, while no word tells a sentinel that the turn moved: nothing stands it down (SD
 is of no event, and LS and LC are true).
+
+### A replacement the ring goes on with
+
+| In the model | In ADR 0042 and ADR 0044 |
+|---|---|
+| Custodian one was lost, and the next machine of the policy's reserve came into its place: custodians two and three dealt their shares of the generation anew, and the new set — the machine that came in, two and three — accepted the new sharing and put it in force | ADR 0042, decision 8; the shares are part eight's |
+| The lost machine is the attacker's from the start: its signing key, its escrow key, and its share of the sharing the re-dealing replaced. Custodian three is the attacker's too, taken whole after the re-dealing stood and before the move: its signing key, its escrow key and its share of the new sharing, its old share destroyed | NIST SP 800-152 §10.1, as in part eight; ADR 0042, "One custodian at a time" |
+| The ring moves. B, the primary of the next turn, takes two shares of one sharing, each in a token under its custodian's signing key that names the policy, the turn, the server, the generation, its place and the commitments, the share in an envelope bound to all of these and to the custodian; and holds what they give to the first commitment of the generation's record | ADR 0044, decisions 2 and 5; ADR 0042, decision 6 (`crosscloud.Receiver`) |
+| Each token carries the lineage of its custodian's set in force (in the code, the handshake it comes under). B holds a step of it to the policy — the acceptances of the three members of the new set, under the keys the policy names, the machine that came in the next of the policy's reserve —, takes the furthest it is shown, and takes a token only from the machine the set it holds has at that place | ADR 0044, decision 9; ADR 0042, decision 9 |
+| B's sentinel seals the next generation and deals its key, in shares, to the escrow keys of that set | ADR 0044, decision 9: "deals to the set it shows" |
+
+Abstractions. One move and one server that goes on; how B was chosen, and the words it goes on
+with, are the first family's. A step of a lineage is the acceptances of its three members; the
+records that it stands, of as many members as the threshold, are left out: these models have one
+re-dealing, a step shown moves a reader away from the lost machine and never towards it, and that
+of several re-dealings at most one stands is part eight's. B's key for the shares is one key made
+on its chip, and the envelope is bound to its custodian: in the code it is to a key B made in that
+custodian's own handshake (the first family binds it to the custodian's number). A server whose
+copies of the primary's outbox reach past the replacement holds the lineage they keep from the
+start. Not modelled: a re-dealing that comes to stand within a turn, which the turn's sentinel
+learns from the custodians' words as a sentinel without a fleet does (ADR 0042, decision 9); and
+what a server that learns the lineage after it went on does next, which is ADR 0045's lease.
+
+| | Query | Reads |
+|---|---|---|
+| **G1** | `attacker(kg1)` | the key of the generation the move restores stays secret |
+| **G2** | `attacker(kg2)` | the key of the next generation stays secret |
+| **D2** | `Dealt(e, two) ⇒ e = pk(skE4)` | a server that went on with custodian two's share deals the share of place one of its first generation only to the escrow key of the machine in force there: the one that came in |
+| **L** | `Dealt(e, two)` unreachable — expected false | a server goes on with custodian two's share and deals, so the other verdicts are not true of an empty model |
+
+| model | what changes | G1 | G2 | D2 | L |
+|---|---|---|---|---|---|
+| `ring-redeal.pv` | the next turn as ADR 0044, decision 9, has it | true | true | true | false |
+| `ring-redeal-set-resets.pv` | the server and its sentinel hold the policy's own set: the set does not outlive the turn (the alternative this part refuses) | true | **false** | **false** | false |
+| `ring-redeal-mid-move.pv` | the ring moves before the re-dealing can be shown, and no token carries a lineage; custodian three gives both its shares then, and is taken whole after the move, its old share destroyed | true | false (below) | false (below) | false |
+| `ring-redeal-two-of-the-old-set.pv` | custodian three is the attacker's with its old share as well: with the lost machine, two of the set before the replacement; the server's copies stop before the replacement | false (below) | false (below) | true | false |
+| `ring-redeal-two-of-the-old-set-copy.pv` | the same, and the server's copies reach past the replacement | false (below) | true | true | false |
+| `ring-redeal-two-of-the-old-set-copy-goes-back.pv` | the same, and a token that shows the policy's own set takes the server back to it (the alternative this part refuses) | false (below) | **false** | **false** | false |
+| `ring-redeal-two-of-the-old-set-copy-on-its-face.pv` | the same, and a step a token shows is taken without holding it to the policy (the alternative this part refuses) | false (below) | **false** | **false** | false |
+
+What the rows show. The set in force outlives the turn. With the lost machine and custodian three
+the attacker's — three taken after the re-dealing stood, the one custodian of the set in force
+that the threshold bears — the primary of the next turn deals the place of the lost machine to
+the machine that came in (D2), and the key of the next generation stays secret (G2, first row).
+The generation the move restores stays secret as well: the lost machine's old share and custodian
+three's new one are of two sharings (G1). B takes the set from the custodians that come to it: a
+token of the lost machine is not taken once a lineage shows the machine that came in, and a token
+of custodian three that carries no lineage does not take B back.
+
+Let the set not outlive the turn (second row) — what each turn did before this part, dealing to
+the custodians its policy names — and the next turn deals the lost machine's place to the lost
+machine: with custodian three's share, the next generation is the attacker's. That is the door
+"a custodian lost, and the ring deals its shares further" of the stage's page.
+
+The third row is the window of ADR 0042 ("One custodian at a time"). A move that comes before the
+re-dealing can be shown — before as many members as the threshold have recorded that it stands —
+finds no lineage, and the next turn deals to the set before the replacement, the lost machine's
+place to the lost machine: whoever takes custodian three after that has the generation dealt so,
+though three destroyed its old share. A primary without a fleet deals so too until the
+custodians' words show the step, and the custodians destroy their shares of what was dealt then
+as of any other generation (ADR 0044, decision 8).
+
+The last four rows are past the threshold. Custodian three still holds its old share, and with the
+lost machine two of the three shares of the old sharing are the attacker's: the generation the
+move restores is the attacker's (G1), as it is without a fleet when two custodians are lost at
+once (ADR 0042). They show how far the ring holds there. A server that holds nothing past the set
+before the replacement takes the lost machine's token and custodian three's, each with its old
+share, for that set's, and what it seals is theirs (fourth row, G2) — until a custodian that
+stayed, or a copy past the replacement, shows it the lineage; with custodian two's share it goes
+on by the set in force all the same (D2). A server whose copies reach past the replacement holds
+the lineage they keep: the lost machine's tokens are not taken, and the next generation stays
+secret with two machines of the old set in the attacker's hands (fifth row). What holds it there
+is that a lineage moves a server forward only, and only as the policy holds it. Let a token that
+shows the policy's own set take the server back (sixth row), or a step be taken on its face
+(seventh), and custodian three's token gives the lost machine's place back to the attacker.
 
 ## Reproduce
 

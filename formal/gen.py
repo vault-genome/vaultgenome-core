@@ -5932,6 +5932,278 @@ VARIANTS_RG6 = {
         DOWNCHECK="    0"),
 }
 
+# ---------------------------------------------------------------------------------------------
+# Part nine, seventh: a replacement the ring goes on with (ADR 0042, decisions 8 and 9; ADR 0044,
+# decisions 2 and 7; step 11a of the plan). A custodian of the ring was lost, and the machine
+# next in the policy's reserve came into its place: custodians two and three dealt their shares
+# of the generation anew, and the new set — the machine that came in, two and three — accepted
+# the new sharing and put it in force (part eight). Then the ring moved: B is the primary of the
+# next turn. It takes the shares of the generation from the custodians that come to it, each in
+# a token under its custodian's signing key, goes on, and its sentinel seals the next generation
+# and deals its key, in shares, to the escrow keys of the set it holds.
+#
+# Which set that is, is what this family is about. The policy names the set before the
+# replacement: no policy is signed for a replacement (ADR 0042, decision 9), and the ring moves
+# without the operator (ADR 0044). So the server holds the set a lineage shows. Each token
+# carries the lineage of its custodian's set in force; the server holds a step of it to the
+# policy — the acceptances of every member of the new set, the machine that came in the next of
+# the policy's reserve in the one place that changed — and takes the furthest it is shown; a
+# server whose copies of the primary's outbox reach past the replacement holds the lineage they
+# keep. The lost machine is the attacker's from the start: its signing key, its escrow key and
+# its share of the sharing the re-dealing replaced (part eight: what a lost site held is treated
+# as disclosed). So is custodian three, taken whole after the re-dealing stood and before the
+# move, its old share destroyed: the one custodian of the set in force the threshold bears.
+#
+# Queries, in the order the tool prints them:
+#   G1   the key of the generation the move restores stays secret
+#   G2   the key of the next generation stays secret
+#   D2   a server that went on with custodian two's share deals the share of place one of its
+#        first generation only to the machine in force there: the one that came in
+#   L    a server goes on with custodian two's share (the tool answers "false" to its
+#        unreachability)
+# The variants have the server and its sentinel hold the policy's own set (the set does not
+# outlive the turn: the alternative refused); move the ring before the re-dealing can be shown,
+# so that no token carries a lineage, with custodian three a custodian as any until it is taken
+# after the move; give the attacker custodian three with its old share — with the lost machine,
+# two of the set before the replacement — first with a server whose copies stop before the
+# replacement, then with one whose copies reach past it; and with such a copy, have the server
+# take a lineage that shows less than its copy, and a step it is shown without holding it to
+# the policy (the alternatives refused).
+
+TEMPLATE_RG7 = HEAD_RG + """
+const g1: bitstring.           (* the generation the move restores, and the next one *)
+const g2: bitstring.
+const next: bitstring.         (* the turn after the move *)
+const serial1: bitstring.      (* the policy serial *)
+const cidB: bitstring.         (* the primary of the next turn *)
+const TOKEN: bitstring.
+const ACCEPT: bitstring.
+const STEP: bitstring.
+const NOLIN: bitstring.        (* no lineage: the set of a token that carries none is the policy's own *)
+const one: bitstring.          (* the places *)
+const two: bitstring.
+const three: bitstring.
+const ok: bitstring.
+
+(* HPKE in base mode with additional data (a share's envelope). *)
+fun hpke(bitstring, pkey, bitstring): bitstring.
+reduc forall m: bitstring, k: skey, a: bitstring; hpke_open(hpke(m, pk(k), a), k, a) = m.
+
+(* A sharing, two of three, as in part eight: share(k, t, p, i) is the share at place i of the
+   key k with its blinding value t under the sharing p. Two shares of one sharing at two places
+   give (k, t); shares of two sharings give nothing. The commitments of a sharing give their
+   first, which is the same for every sharing of one (k, t). *)
+fun share(bitstring, bitstring, bitstring, bitstring): bitstring.
+fun commit(bitstring, bitstring, bitstring): bitstring.
+fun e0(bitstring, bitstring): bitstring.
+reduc forall k: bitstring, t: bitstring, p: bitstring; first(commit(k, t, p)) = e0(k, t).
+reduc forall k: bitstring, t: bitstring, p: bitstring; combine(share(k, t, p, one), share(k, t, p, two)) = (k, t);
+      forall k: bitstring, t: bitstring, p: bitstring; combine(share(k, t, p, two), share(k, t, p, one)) = (k, t);
+      forall k: bitstring, t: bitstring, p: bitstring; combine(share(k, t, p, one), share(k, t, p, three)) = (k, t);
+      forall k: bitstring, t: bitstring, p: bitstring; combine(share(k, t, p, three), share(k, t, p, one)) = (k, t);
+      forall k: bitstring, t: bitstring, p: bitstring; combine(share(k, t, p, two), share(k, t, p, three)) = (k, t);
+      forall k: bitstring, t: bitstring, p: bitstring; combine(share(k, t, p, three), share(k, t, p, two)) = (k, t).
+reduc forall k: bitstring, t: bitstring, p: bitstring, i: bitstring; checkshare(share(k, t, p, i), commit(k, t, p), i) = ok.
+
+(* The key a set has at a place: the machine in place one, given; custodians two and three. *)
+reduc forall a: pkey, b: pkey, d: pkey; keyof(one, a, b, d) = a;
+      forall a: pkey, b: pkey, d: pkey; keyof(two, a, b, d) = b;
+      forall a: pkey, b: pkey, d: pkey; keyof(three, a, b, d) = d.
+
+(* A step of a lineage, held to the policy: a re-dealing under the policy's serial that puts a
+   machine in place one, accepted by that machine and by the members at places two and three
+   under the keys the policy names for them. It gives the signing key and the escrow key of the
+   machine that came in, which the reader holds to the next machine of the policy's reserve. *)
+reduc forall ser: bitstring, rd: bitstring, k4: skey, e4: pkey, k2: skey, k3: skey;
+  stepto((STEP, rd, pk2b(pk(k4)), pk2b(e4),
+          sign((ACCEPT, ser, rd, one, pk2b(pk(k4)), pk2b(e4)), k4),
+          sign((ACCEPT, ser, rd, one, pk2b(pk(k4)), pk2b(e4)), k2),
+          sign((ACCEPT, ser, rd, one, pk2b(pk(k4)), pk2b(e4)), k3)), ser, pk(k2), pk(k3)) = (pk(k4), e4).
+(* A step taken on its face: the machine it names, whoever signed what it carries. *)
+reduc forall rd: bitstring, s: pkey, e: pkey, a: bitstring, b: bitstring, d: bitstring;
+  faceof((STEP, rd, pk2b(s), pk2b(e), a, b, d)) = (s, e).
+
+free skB: skey [private].      (* the key the primary of the next turn made on its chip, for the shares *)
+free skS1: skey [private].     (* the lost machine: its signing key and its escrow key *)
+free skE1: skey [private].
+free skS2: skey [private].     (* custodians two and three *)
+free skE2: skey [private].
+free skS3: skey [private].
+free skE3: skey [private].
+free skS4: skey [private].     (* the machine that came in: the next of the policy's reserve for place one *)
+free skE4: skey [private].
+free kg1: bitstring [private]. (* the key of the generation the move restores *)
+free kg2: bitstring [private]. (* the key of the next generation, which the next turn's primary seals *)
+
+event Dealt(pkey, bitstring).
+
+(* One declaration: the tool then saturates once for the four queries. *)
+query e: pkey;
+  attacker(kg1);
+  attacker(kg2);
+  event(Dealt(e, two)) ==> e = pk(skE4);
+  event(Dealt(e, two)).
+
+(* A custodian of the set in force releases its share of the new sharing to B: a token under its
+   signing key that names the policy, the turn, the server, the generation, its place and the
+   commitments of the share's sharing; the share in an envelope to B's key, bound to those and
+   to the custodian's key (in the code, to the key B made in that custodian's own handshake);
+   and the lineage of its set. *)
+let Custodian(idx: bitstring, skS: skey, sh: bitstring, cm: bitstring, lin: bitstring) =
+  let m = (TOKEN, serial1, next, cidB, g1, idx, cm, hpke(sh, pk(skB), (g1, idx, cm, pk(skS))), lin) in
+  out(c, (m, sign(m, skS))).
+
+(* B goes on, holding the set whose machine in place one has the signing key s1 and the escrow
+   key e1: each token under the key that set has at its place, the two shares of one sharing,
+   the key they give held to the first commitment of the generation's record (f). Its sentinel
+   then seals the next generation and deals its shares to that set. *)
+let GoesOn(s1: pkey, e1: pkey, f: bitstring, ma: bitstring, sa: bitstring, mb: bitstring, sb: bitstring,
+           ia: bitstring, ib: bitstring, cm: bitstring, cta: bitstring, ctb: bitstring) =
+  let ka = keyof(ia, s1, pk(skS2), pk(skS3)) in
+  let kb = keyof(ib, s1, pk(skS2), pk(skS3)) in
+  if checksig(sa, ka) = ma then
+  if checksig(sb, kb) = mb then
+  let sha = hpke_open(cta, skB, (g1, ia, cm, ka)) in
+  let shb = hpke_open(ctb, skB, (g1, ib, cm, kb)) in
+  if checkshare(sha, cm, ia) = ok then
+  if checkshare(shb, cm, ib) = ok then
+  let (x: bitstring, tt: bitstring) = combine(sha, shb) in
+  if e0(x, tt) = f then
+  new t2: bitstring; new p2: bitstring;
+  event Dealt(e1, ia);
+  event Dealt(e1, ib);
+  out(c, (hpke(share(kg2, t2, p2, one), e1, (g2, one)),
+          hpke(share(kg2, t2, p2, two), pk(skE2), (g2, two)),
+          hpke(share(kg2, t2, p2, three), pk(skE3), (g2, three)))).
+
+(* B, the primary of the next turn: two tokens for it, in this turn, of one generation and one
+   sharing. {SETSAYS} *)
+let Server(f: bitstring) =
+  in(c, (ma: bitstring, sa: bitstring, mb: bitstring, sb: bitstring));
+  let (=TOKEN, =serial1, =next, =cidB, =g1, ia: bitstring, cm: bitstring, cta: bitstring, lina: bitstring) = ma in
+  let (=TOKEN, =serial1, =next, =cidB, =g1, ib: bitstring, =cm, ctb: bitstring, linb: bitstring) = mb in
+{SETOF}.
+
+process
+  out(c, pk(skB));
+  out(c, pk(skS1)); out(c, pk(skS2)); out(c, pk(skS3)); out(c, pk(skS4));
+  out(c, pk(skE1)); out(c, pk(skE2)); out(c, pk(skE3)); out(c, pk(skE4));
+  (* the sharing the primary dealt (p0), the one the re-dealing made in its place (p1), and the
+     re-dealing (rd) *)
+  new t: bitstring; new p0: bitstring; new p1: bitstring; new rd: bitstring;
+  out(c, commit(kg1, t, p0)); out(c, commit(kg1, t, p1));
+  out(c, skS1); out(c, skE1); out(c, share(kg1, t, p0, one));
+{LEAK}{LINEAGE}  ( !Custodian(one, skS4, share(kg1, t, p1, one), commit(kg1, t, p1), {LIN})
+  | !Custodian(two, skS2, share(kg1, t, p1, two), commit(kg1, t, p1), {LIN})
+{THREE}  | !Server(e0(kg1, t)){TAKEN} )
+"""
+
+# The lineage of the set in force: the re-dealing that put the machine that came in at place one,
+# accepted by its three members. It is no secret.
+LINEAGE_RG7 = ("  let acc = (ACCEPT, serial1, rd, one, pk2b(pk(skS4)), pk2b(pk(skE4))) in\n"
+               "  let lin = (STEP, rd, pk2b(pk(skS4)), pk2b(pk(skE4)), sign(acc, skS4), sign(acc, skS2), sign(acc, skS3)) in\n"
+               "  out(c, lin);\n")
+
+
+def setof_rg7(rule):
+    """What B holds of the set, as a process that ends in GoesOn: by the lineages the two tokens
+    carry, held to the policy, the furthest (no copy); by its copy (copy); by its copy unless a
+    token shows the policy's own set (back); by a step a token shows, taken on its face, before
+    its copy (face); the policy's own set, whatever is shown (resets)."""
+    args = "f, ma, sa, mb, sb, ia, ib, cm, cta, ctb"
+    rd = f"GoesOn(pk(skS4), pk(skE4), {args})"
+    own = f"GoesOn(pk(skS1), pk(skE1), {args})"
+    if rule == "furthest":
+        return (f"  let (=pk(skS4), =pk(skE4)) = stepto(lina, serial1, pk(skS2), pk(skS3)) in {rd}\n"
+                f"  else let (=pk(skS4), =pk(skE4)) = stepto(linb, serial1, pk(skS2), pk(skS3)) in {rd}\n"
+                f"  else {own}")
+    if rule == "copy":
+        return f"  {rd}"
+    if rule == "back":
+        return (f"  if lina = NOLIN then {own}\n"
+                f"  else if linb = NOLIN then {own}\n"
+                f"  else {rd}")
+    if rule == "face":
+        return (f"  let (s1x: pkey, e1x: pkey) = faceof(lina) in GoesOn(s1x, e1x, {args})\n"
+                f"  else let (s1y: pkey, e1y: pkey) = faceof(linb) in GoesOn(s1y, e1y, {args})\n"
+                f"  else {rd}")
+    if rule == "resets":
+        return f"  {own}"
+    raise ValueError(rule)
+
+
+SETSAYS_RG7 = {
+    "furthest": ("It holds the lineage each token carries to the policy, and takes the\n"
+                 "   furthest it is shown; with none, the set is the policy's own."),
+    "copy": "Its copies reach past the replacement: it holds the lineage they keep.",
+    "back": ("Its copies reach past the replacement, and a token that shows the policy's own\n"
+             "   set takes it back there (the alternative refused)."),
+    "face": ("Its copies reach past the replacement, and a step a token shows is taken on its\n"
+             "   face (the alternative refused)."),
+    "resets": ("It and its sentinel hold the policy's own set, whatever is shown: the set does\n"
+               "   not outlive the turn (the alternative refused)."),
+}
+
+# Custodian three. As the set in force has it: taken whole after the re-dealing stood and before
+# the move — its signing key, its escrow key, its share of the new sharing; its old share it has
+# destroyed. It is the one custodian of the set in force that the threshold bears (ADR 0042,
+# "One custodian at a time"), and the attacker's tokens are its tokens. Beyond that: the
+# attacker's with its old share too, so that with the lost machine two of the set before the
+# replacement are the attacker's.
+THREE_TAKEN_RG7 = "  out(c, skS3); out(c, skE3); out(c, share(kg1, t, p1, three));\n"
+THREE_OLD_RG7 = "  out(c, skS3); out(c, skE3); out(c, share(kg1, t, p0, three)); out(c, share(kg1, t, p1, three));\n"
+OLD_TWO_RG7 = dict(LEAK=THREE_OLD_RG7)
+
+# The move before the re-dealing can be shown: custodian two has put the new sharing in force,
+# and custodian three and the machine that came in have not seen the acceptances yet; nobody
+# holds the records of as many members as the threshold that it stands, so no token carries a
+# lineage. Custodian three is a custodian as any: it gives both its shares, as every member gives
+# every share it has checked (part eight), and is taken whole later, after the next turn's
+# primary dealt its first generation, with its old share destroyed.
+MID_MOVE_RG7 = dict(
+    LEAK="", LINEAGE="", LIN="NOLIN",
+    THREE=("  | !Custodian(three, skS3, share(kg1, t, p0, three), commit(kg1, t, p0), NOLIN)\n"
+           "  | !Custodian(three, skS3, share(kg1, t, p1, three), commit(kg1, t, p1), NOLIN)\n"),
+    TAKEN="\n  | phase 1; ( out(c, skS3); out(c, skE3); out(c, share(kg1, t, p1, three)) )",
+)
+
+
+def rule_rg7(rule):
+    return dict(SETOF=setof_rg7(rule), SETSAYS=SETSAYS_RG7[rule])
+
+
+BASE_RG7 = dict(
+    LEAK=THREE_TAKEN_RG7,
+    LINEAGE=LINEAGE_RG7,
+    LIN="lin",
+    THREE="",
+    TAKEN="",
+    **rule_rg7("furthest"),
+)
+
+VARIANTS_RG7 = {
+    "ring-redeal.pv": dict(
+        title="The ring after a replacement: the primary of the next turn deals to the set the lineage shows (ADR 0042, decision 9; ADR 0044)"),
+    "ring-redeal-set-resets.pv": dict(
+        title="The alternative this part refuses: the primary of the next turn holds the policy's own set; the set does not outlive the turn",
+        **rule_rg7("resets")),
+    "ring-redeal-mid-move.pv": dict(
+        title="The ring moves before the re-dealing can be shown: no custodian holds the records of as many members as the threshold that it stands",
+        **MID_MOVE_RG7),
+    "ring-redeal-two-of-the-old-set.pv": dict(
+        title="Custodian three is the attacker's too: with the lost machine, two of the set before the replacement; the server's copies stop before it",
+        **OLD_TWO_RG7),
+    "ring-redeal-two-of-the-old-set-copy.pv": dict(
+        title="The same, and the server's copies of the primary's outbox reach past the replacement",
+        **OLD_TWO_RG7, **rule_rg7("copy")),
+    "ring-redeal-two-of-the-old-set-copy-goes-back.pv": dict(
+        title="The alternative this part refuses: the same, and a token that shows the policy's own set takes the server back to it",
+        **OLD_TWO_RG7, **rule_rg7("back")),
+    "ring-redeal-two-of-the-old-set-copy-on-its-face.pv": dict(
+        title="The alternative this part refuses: the same, and a step a token shows is taken without holding it to the policy",
+        **OLD_TWO_RG7, **rule_rg7("face")),
+}
+
 PARTS_RG = (
     (TEMPLATE_RG1, BASE_RG1, VARIANTS_RG1),
     (TEMPLATE_RG2, BASE_RG2, VARIANTS_RG2),
@@ -5939,6 +6211,7 @@ PARTS_RG = (
     (TEMPLATE_RG4, BASE_RG4, VARIANTS_RG4),
     (TEMPLATE_RG5, BASE_RG5, VARIANTS_RG5),
     (TEMPLATE_RG6, BASE_RG6, VARIANTS_RG6),
+    (TEMPLATE_RG7, BASE_RG7, VARIANTS_RG7),
 )
 
 

@@ -22,7 +22,7 @@ import subprocess
 import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
-RECORDED = HERE / "results" / "proverif-20261212T214701Z.txt"
+RECORDED = HERE / "results" / "proverif-20261218T222959Z.txt"
 MODEL_HEADER = re.compile(r"^### (\S+\.pv)$")
 
 
