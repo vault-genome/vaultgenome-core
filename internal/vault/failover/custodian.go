@@ -320,7 +320,11 @@ func (e *Executor) custodianFailover(ctx context.Context, t Trigger) (Report, er
 	case e.ring != nil && pr.Spent() && e.cfg.Clock.Now().Before(e.closes(*pr.Open)):
 		// The restore of this turn's move is confirmed, and its decision is
 		// open: what is left is for the server it went to to go on (Continue),
-		// and nothing is decided beside it.
+		// and nothing is decided beside it — unless the operator's stop
+		// closes the decision (stoppedAfterConfirm).
+		if next, closed, err := e.stoppedAfterConfirm(rep, *pr.Open); closed || err != nil {
+			return next, err
+		}
 		err := CheckNotSpent(p, e.cfg.Events())
 		return rep.fail(err), err
 	case pr.Open != nil && e.cfg.Clock.Now().Before(e.closes(*pr.Open)):
@@ -475,6 +479,38 @@ func (e *Executor) haltedMove(rep Report, open OpenDecision, s ringStop) (Report
 	return rep, nil
 }
 
+// stoppedAfterConfirm closes open — a decision whose restore this
+// custodian confirmed, and whose server has not gone on — when the
+// operator's stop is in force for the ring (ADR 0045, decision 7): the
+// server's sentinel is given no word (Keeper.say), and the move is not
+// done. As one the stop comes in the middle of carrying out (haltedMove),
+// the decision is closed now as not completed, the stop's serial on the
+// record, and the turn is not spent; the share this custodian released
+// binds it until the decision's life runs out (Progress.Bound). closed is
+// false, and nothing is recorded, when no stop is in force.
+func (e *Executor) stoppedAfterConfirm(rep Report, open OpenDecision) (Report, bool, error) {
+	m, err := open.measurement()
+	if err != nil {
+		return rep.fail(err), true, err
+	}
+	s, err := e.stopFor(m)
+	if err != nil {
+		return rep.fail(err), true, err
+	}
+	if !s.stops {
+		return rep, false, nil
+	}
+	reason := fmt.Sprintf("the operator's stop list serial %d came after the restore of the move of turn %d on fleet server %d was confirmed, before that server went on (%s): its sentinel is given no word, and the move is not done",
+		s.list.Serial, e.ring.Turn, open.Server, s.why)
+	if err := e.recordClosedUnder(open, reason, nil, s); err != nil {
+		return rep.fail(err), true, err
+	}
+	e.log.Warn("the operator's stop came after the restore was confirmed: the decision is closed as not completed, and the turn is still to be moved",
+		slog.String("decision_id", string(open.DecisionID)), slog.Uint64("stop_serial", s.list.Serial))
+	rep.Status, rep.Error = StatusNotCompleted, fmt.Sprintf("failover: custodian %d: %s", e.me.Index, reason)
+	return rep, true, nil
+}
+
 // didNotGoOn is why a decision of a turn is closed whose restore was
 // confirmed: the move of a turn is done when the server it went to goes on,
 // and that server did not within the decision's life (ADR 0044, decision
@@ -510,7 +546,13 @@ func (e *Executor) TakeUp(ctx context.Context, observe func() *Trigger) (rep Rep
 	case e.ring != nil && pr.Released != nil:
 		// Its restore is confirmed: there is nothing of it left to carry out
 		// here, and what is left is for the server it went to to go on
-		// (Resume, Continue).
+		// (Resume, Continue) — unless the operator's stop closes the decision
+		// while its life is open (stoppedAfterConfirm).
+		if e.cfg.Clock.Now().Before(e.closes(*pr.Open)) {
+			if next, closed, err := e.stoppedAfterConfirm(e.takenUp(rep, *pr.Open), *pr.Open); closed || err != nil {
+				return next, true, err
+			}
+		}
 		err := CheckNotSpent(p, e.cfg.Events())
 		return rep.fail(err), true, err
 	}

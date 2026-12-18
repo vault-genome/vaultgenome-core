@@ -532,7 +532,13 @@ type Keeper struct {
 	// word names beside it.
 	restored *sentinel.RestoredGeneration
 	cause    *sentinel.MoveCause
-	log      *slog.Logger
+	// moving is, for the keeper of the turn after the one the ring is in,
+	// the move it gives words on (heldToTheRing): under the operator's stop
+	// in force for the ring those words are not given (say).
+	moving *underWay
+	// unsaid is why the keeper last gave no word, said once.
+	unsaid string
+	log    *slog.Logger
 	// digest is the policy's, in hex: computed once, the policy being the
 	// keeper's for its life.
 	digest string
@@ -906,26 +912,37 @@ func (k *Keeper) heldToTheRing(events []audit_event.AuditEvent) error {
 	if k.turn == nil {
 		return nil
 	}
-	restored, cause, err := k.ofTheRing(events)
+	restored, cause, moving, err := k.ofTheRing(events)
 	if err != nil {
 		k.mu.Lock()
 		k.word = nil
 		k.mu.Unlock()
 		return err
 	}
-	k.restored, k.cause = restored, cause
+	k.restored, k.cause, k.moving = restored, cause, moving
 	return nil
+}
+
+// underWay is a move whose restore a custodian confirmed under its open
+// decision, and whose server has not gone on: from fleet server from, the
+// primary of turn, which attested measurement as the decision's record
+// names it — nothing, where the record names nothing.
+type underWay struct {
+	from        uint32
+	turn        uint64
+	measurement []byte
 }
 
 // ofTheRing is heldToTheRing's reading: the generation the chain of this
 // keeper's turn goes on from, and the alarm the move there was made on,
-// when the keeper gives words in a turn above 0; and an error when its
-// turn and server are not what the log has.
-func (k *Keeper) ofTheRing(events []audit_event.AuditEvent) (*sentinel.RestoredGeneration, *sentinel.MoveCause, error) {
+// when the keeper gives words in a turn above 0 — with the move under way,
+// when its turn is the one after the ring's —; and an error when its turn
+// and server are not what the log has.
+func (k *Keeper) ofTheRing(events []audit_event.AuditEvent) (*sentinel.RestoredGeneration, *sentinel.MoveCause, *underWay, error) {
 	p := k.cfg.Policy
 	pr, err := readRingProgress(p, events)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	ring, turn, server := pr.Ring, k.turn.Turn, k.cfg.Server
 	primary := func(of uint32) error {
@@ -937,25 +954,31 @@ func (k *Keeper) ofTheRing(events []audit_event.AuditEvent) (*sentinel.RestoredG
 	switch {
 	case turn < ring.Turn:
 		if !k.cfg.Closed {
-			return nil, nil, fmt.Errorf("failover: by this custodian's log the move of turn %d of policy serial %d is done, and the ring is in turn %d: the chain of turn %d is tended closed", turn, p.Serial, ring.Turn, turn)
+			return nil, nil, nil, fmt.Errorf("failover: by this custodian's log the move of turn %d of policy serial %d is done, and the ring is in turn %d: the chain of turn %d is tended closed", turn, p.Serial, ring.Turn, turn)
 		}
-		return nil, nil, primary(ring.Moves[turn].From)
+		return nil, nil, nil, primary(ring.Moves[turn].From)
 	case turn == ring.Turn:
 		switch {
 		case k.cfg.Closed && k.cfg.Under == 0:
-			return nil, nil, fmt.Errorf("failover: by this custodian's log the ring is in turn %d of policy serial %d: no move closed that turn's chain", turn, p.Serial)
+			return nil, nil, nil, fmt.Errorf("failover: by this custodian's log the ring is in turn %d of policy serial %d: no move closed that turn's chain", turn, p.Serial)
 		case k.cfg.Closed || turn == 0:
-			return nil, nil, primary(ring.Primary)
+			return nil, nil, nil, primary(ring.Primary)
 		}
 		m := ring.Moves[turn-1]
-		return &sentinel.RestoredGeneration{Generation: m.Continued.ParentGeneration, BundleSHA256: m.Continued.ParentBundleSHA256}, m.Cause, primary(ring.Primary)
+		return &sentinel.RestoredGeneration{Generation: m.Continued.ParentGeneration, BundleSHA256: m.Continued.ParentBundleSHA256}, m.Cause, nil, primary(ring.Primary)
 	case turn == ring.Turn+1 && !k.cfg.Closed && pr.Open != nil && pr.Released != nil:
 		// The restore of the move of the turn before is confirmed under this
 		// custodian's open decision: its words are what the server's sentinel
-		// seals the first generation of this turn under.
-		return &sentinel.RestoredGeneration{Generation: pr.Released.Generation, BundleSHA256: pr.Released.BundleSHA256}, pr.Open.cause(), primary(pr.Open.Server)
+		// seals the first generation of this turn under — while the
+		// operator's stop is not in force for the ring (say).
+		measurement, err := pr.Open.measurement()
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		return &sentinel.RestoredGeneration{Generation: pr.Released.Generation, BundleSHA256: pr.Released.BundleSHA256}, pr.Open.cause(),
+			&underWay{from: ring.Primary, turn: ring.Turn, measurement: measurement}, primary(pr.Open.Server)
 	}
-	return nil, nil, fmt.Errorf("failover: by this custodian's log the ring is in turn %d of policy serial %d; turn %d has no chain for a custodian to tend: a chain is of that turn, of a turn before it, or of the turn after it once a restore is confirmed under an open decision", ring.Turn, p.Serial, turn)
+	return nil, nil, nil, fmt.Errorf("failover: by this custodian's log the ring is in turn %d of policy serial %d; turn %d has no chain for a custodian to tend: a chain is of that turn, of a turn before it, or of the turn after it once a restore is confirmed under an open decision", ring.Turn, p.Serial, turn)
 }
 
 // Changed tells the keeper that something was put on this custodian's log
@@ -3048,6 +3071,28 @@ func (k *Keeper) say(trusted []sentinel.SealRecord, from uint64) error {
 		if lerr != nil {
 			return fmt.Errorf("failover: custodian %d's word: the operator's stop list: %w", k.me.Index, lerr)
 		}
+		if m := k.moving; m != nil {
+			// Under the operator's stop in force for the ring the custodian
+			// gives no word to the sentinel the move goes to (ADR 0045,
+			// decision 7): the word it gave is withdrawn, and the server does
+			// not go on; the executor closes the decision as not completed
+			// (Executor.stoppedAfterConfirm).
+			s, err := ringStopIn(k.cfg.Policy, list, m.from, m.turn, m.measurement)
+			if err != nil {
+				return err
+			}
+			if s.stops {
+				k.mu.Lock()
+				k.word = nil
+				k.mu.Unlock()
+				if why := fmt.Sprintf("the operator's stop list serial %d is in force (%s): no word is given to the sentinel of turn %d the move goes to", list.Serial, s.why, turn); why != k.unsaid {
+					k.unsaid = why
+					k.log.Warn("no word is given", slog.String("reason", why))
+				}
+				return nil
+			}
+		}
+		k.unsaid = ""
 		if list.Serial != 0 {
 			w.Stop = &list
 		}

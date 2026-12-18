@@ -39,28 +39,35 @@ type ringStop struct {
 }
 
 // stopFor reads the operator's stop list (Config.Stop) and says whether it
-// is in force for the ring (ADR 0045, decision 3): whether it stops
-// everything, or revokes measurement — what the record of the turn's
-// primary attests — on that server's kind of TEE. That is what stops the
-// primary's sentinel, and while it holds the custodian decides no move,
-// releases nothing and confirms no restore (decision 7). A list that
-// cannot be read is an error: nothing is done on what is not known.
+// is in force for the ring (ringStopIn): while it holds the custodian
+// decides no move, releases nothing and confirms no restore (ADR 0045,
+// decision 7). A list that cannot be read is an error: nothing is done on
+// what is not known.
 func (e *Executor) stopFor(measurement []byte) (ringStop, error) {
-	p := e.cfg.Policy
-	s, ok := p.FleetServer(e.ring.Primary)
-	if !ok {
-		return ringStop{}, fmt.Errorf("failover: policy serial %d names no fleet server of index %d, the primary of turn %d", p.Serial, e.ring.Primary, e.ring.Turn)
-	}
-	stops, _, list, err := e.cfg.Stop.Denies(tee.Provider(s.Kind), measurement)
+	list, err := e.cfg.Stop()
 	if err != nil {
 		return ringStop{}, fmt.Errorf("failover: custodian %d: the operator's stop list: %w", e.me.Index, err)
 	}
-	if !stops {
+	return ringStopIn(e.cfg.Policy, list, e.ring.Primary, e.ring.Turn, measurement)
+}
+
+// ringStopIn says whether list, the operator's stop list as a custodian
+// read it, is in force for a ring whose turn's primary is fleet server
+// primary (ADR 0045, decision 3): whether it stops everything, or revokes
+// measurement — what the record of that primary attests — on that
+// server's kind of TEE. That is what stops the primary's sentinel. The
+// executor and the keeper hold the ring to this one rule.
+func ringStopIn(p Policy, list revocation.List, primary uint32, turn uint64, measurement []byte) (ringStop, error) {
+	s, ok := p.FleetServer(primary)
+	if !ok {
+		return ringStop{}, fmt.Errorf("failover: policy serial %d names no fleet server of index %d, the primary of turn %d", p.Serial, primary, turn)
+	}
+	if stops, _ := list.Denies(tee.Provider(s.Kind), measurement); !stops {
 		return ringStop{list: list}, nil
 	}
 	why := "it stops everything"
 	if !list.StopAll {
-		why = fmt.Sprintf("it revokes the measurement fleet server %d attests, the primary of turn %d", e.ring.Primary, e.ring.Turn)
+		why = fmt.Sprintf("it revokes the measurement fleet server %d attests, the primary of turn %d", primary, turn)
 	}
 	if list.Reason != "" {
 		why += ": " + list.Reason

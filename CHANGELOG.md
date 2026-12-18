@@ -685,6 +685,13 @@ given release can still open.
   to the custodians: no grace, the silence counted from its last
   heartbeat at work. The executor of a ring is made only with the
   reader of the stop list.
+- **Under the operator's stop no word goes to the sentinel a move goes
+  to** (ADR 0045, decision 7; `internal/vault/failover`). While the stop
+  list is in force for the ring, the keeper of the turn after a restore
+  its custodian confirmed withdraws its word, and gives it again after
+  the lift; the executor closes the confirmed decision at once as not
+  completed with the stop's serial, and the turn is not spent. The
+  executor and the keeper hold the ring to one rule.
 
 ### Changed
 
