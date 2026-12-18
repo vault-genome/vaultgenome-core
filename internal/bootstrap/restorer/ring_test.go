@@ -51,7 +51,7 @@ func TestRestorer_SignsForAKeyAssembledInATurn(t *testing.T) {
 	ring := receipt.Ring{PolicySerial: 7, PolicySHA256: strings.Repeat("ab", 32), Turn: 2}
 	custody := assembledFrom()
 	custody.Ring = &ring
-	f.r.Delivered(crosscloud.Delivery{KeyIDs: []ids.KeyID{ids.KeyID(kid)}, At: time.Now().UTC(), Custody: custody})
+	f.r.Delivered(crosscloud.Delivery{KeyIDs: []ids.KeyID{ids.KeyID(kid)}, At: time.Now().UTC(), Custody: custody, Until: time.Now().Add(time.Hour).UTC()})
 	f.r.work(context.Background())
 
 	rec := f.record(kid)

@@ -77,13 +77,15 @@ func (h *Hand) check() error {
 
 // handRun is the hand of one turn: running until done is closed. moved,
 // set before done is closed, says that its sentinel ended because the ring
-// moved on.
+// moved on; closed, set under the server's lock, that the restore it ran
+// on was closed because its move did not go on (closeNotGoneOn).
 type handRun struct {
 	turn     uint64
 	sentinel HandSentinel
 	stop     context.CancelFunc
 	done     chan struct{}
 	moved    bool
+	closed   bool
 }
 
 func (r *handRun) running() bool {
@@ -288,9 +290,10 @@ func (s *Server) restoredBundle(r restorer.RingRestore) (bundle.Identity, error)
 // heard —, and once a hand this run tried is not running — its sentinel
 // ended, reported a compromise, was not heard, or could not be made, and
 // no model runs (sentinel.RoleHalted) —; and standing by otherwise: in no
-// turn yet, its hand waiting for the words, or its sentinel stood down for
-// the ring moved on (ADR 0045, decision 6). Without a hand, what its
-// caller says (Config.Role).
+// turn yet, its hand waiting for the words, its sentinel stood down for
+// the ring moved on (ADR 0045, decision 6), or the restore it ran on
+// closed because its move did not go on (decision 7). Without a hand,
+// what its caller says (Config.Role).
 func (s *Server) Role() (sentinel.ServerRole, uint64, [][]byte) {
 	if s.cfg.Hand == nil {
 		if s.cfg.Role == nil {
@@ -300,6 +303,7 @@ func (s *Server) Role() (sentinel.ServerRole, uint64, [][]byte) {
 	}
 	s.mu.Lock()
 	run, tried := s.run, s.tried
+	closed := run != nil && run.closed
 	s.mu.Unlock()
 	switch {
 	case run != nil && run.running():
@@ -309,7 +313,7 @@ func (s *Server) Role() (sentinel.ServerRole, uint64, [][]byte) {
 		if turn, words, ok := run.sentinel.Went(); ok {
 			return sentinel.RolePrimary, turn, words
 		}
-	case run != nil && run.moved:
+	case run != nil && (run.moved || closed):
 	case tried != 0:
 		return sentinel.RoleHalted, 0, nil
 	}

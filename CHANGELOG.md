@@ -692,6 +692,16 @@ given release can still open.
   the lift; the executor closes the confirmed decision at once as not
   completed with the stop's serial, and the turn is not spent. The
   executor and the keeper hold the ring to one rule.
+- **A restore whose move did not go on is destroyed when its decision
+  ends** (ADR 0045, decision 7; `internal/bootstrap/fleet`,
+  `internal/bootstrap/restorer`, `internal/bootstrap/crosscloud`,
+  `internal/genome/receipt`). The receiver hands the end of the key's
+  decision with the delivery and the restorer keeps it beside the
+  restore; at that end a fleet server whose sentinel of the next turn
+  sealed nothing stops that turn's hand, destroys the turn's outbox, the
+  model's copy and the restored tree, and closes the restore: it is gone
+  on from no more, and the server stands by. The receipt package writes
+  the two records kept beside the restore, whole or not at all.
 
 ### Changed
 

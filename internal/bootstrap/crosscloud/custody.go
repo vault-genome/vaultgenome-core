@@ -1681,7 +1681,7 @@ func (r *Receiver) assemble(kid ids.KeyID) bool {
 			defer r.mu.Unlock()
 			r.expireLocked(r.clock.Now().UTC())
 		})
-		delivery := Delivery{KeyIDs: []ids.KeyID{kid}, At: now, Custody: cloneCustody(done)}
+		delivery := Delivery{KeyIDs: []ids.KeyID{kid}, At: now, Custody: cloneCustody(done), Until: a.until}
 		r.mu.Unlock()
 
 		if r.onDelivery != nil {

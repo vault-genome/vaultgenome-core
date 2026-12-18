@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/bootstrap/hand"
+	"github.com/vault-genome/vaultgenome-core/internal/bootstrap/restorer"
 	"github.com/vault-genome/vaultgenome-core/internal/contentdir"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
@@ -394,6 +395,8 @@ func sealIn(t *testing.T, state, outbox string, key *crypto.SigningKey) string {
 // restoredHere puts in turn's directory of the server's restores a tree
 // restored from the bundle, and its receipt, signed by the server's TEE:
 // the key assembled in that turn of the policy's ring, the gate passed.
+// Beside it, as the restorer keeps it for a key of a ring's turn, the end
+// of the key's decision: an hour on.
 func restoredHere(t *testing.T, c Config, turn uint64, kid, state, bundlePath string) string {
 	t.Helper()
 	id, err := bundle.Identify(bundlePath)
@@ -420,6 +423,7 @@ func restoredHere(t *testing.T, c Config, turn uint64, kid, state, bundlePath st
 	signed, err := receipt.Sign(r, chip)
 	must(t, err)
 	must(t, receipt.Save(filepath.Join(dir, kid+".receipt.json"), signed))
+	must(t, restorer.WriteEnds(dir, kid, now.Add(time.Hour)))
 	return tree
 }
 

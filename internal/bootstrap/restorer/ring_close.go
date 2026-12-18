@@ -1,0 +1,107 @@
+// Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package restorer
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"time"
+
+	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
+)
+
+// Beside a key's restore in RestoreDir, at a server of a fleet: when the
+// decision its key came under ends, by this destination's count
+// (crosscloud.Delivery.Until) — kept when the key is delivered, before the
+// restore begins —; and, once the restore is closed because its server did
+// not go on before that end (CloseRing), why, the receipt kept under a
+// closed name (ADR 0045, decision 7). The records are the receipt
+// package's to write (receipt.DecisionEnd, receipt.Closed).
+const (
+	endsSuffix          = ".ends.json"
+	closedSuffix        = ".closed.json"
+	closedReceiptSuffix = ".receipt-closed.json"
+)
+
+// WriteEnds keeps beside kid's restore in dir when the decision its key
+// came under ends, by this destination's count.
+func WriteEnds(dir, kid string, at time.Time) error {
+	if err := receipt.SaveDecisionEnd(filepath.Join(dir, kid+endsSuffix), receipt.DecisionEnd{KeyID: kid, EndsAt: at.UTC()}); err != nil {
+		return fmt.Errorf("restorer: the end of the decision of key %s: %w", kid, err)
+	}
+	return nil
+}
+
+// Ends is when the decision kid's key came under ends, as dir keeps it
+// beside the key's restore (WriteEnds); false when none is kept.
+func Ends(dir, kid string) (time.Time, bool, error) {
+	e, err := receipt.LoadDecisionEnd(filepath.Join(dir, kid+endsSuffix))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return time.Time{}, false, nil
+	case err != nil:
+		return time.Time{}, false, fmt.Errorf("restorer: the end of the decision of key %s kept beside its restore does not read: %w", kid, err)
+	case e.KeyID != kid:
+		return time.Time{}, false, fmt.Errorf("restorer: the end of the decision of key %s kept beside its restore does not read: it names key %s", kid, e.KeyID)
+	}
+	return e.EndsAt, true, nil
+}
+
+// RingRestores are the restores in dirs of keys assembled in a turn of the
+// ring of a policy of the serial given, as their signed receipts say them,
+// whether a gate passed them or not; a restore closed (CloseRing) is none
+// of them.
+func RingRestores(serial uint64, dirs ...string) ([]RingRestore, error) {
+	var all []RingRestore
+	err := ringReceipts(serial, dirs, []string{receiptSuffix}, func(dir string, rc receipt.Receipt) {
+		all = append(all, ringRestoreOf(dir, rc))
+	})
+	return all, err
+}
+
+// CloseRing closes kid's restore in dir: its server did not go on before
+// the decision its key came under ended (ADR 0045, decision 7). The tree
+// restored is removed, why is kept beside it, and the receipt is kept
+// under a closed name: no hand goes on from it (LatestRingRestore), a
+// delivery of the key after that is restored anew, and its turn still
+// counts as one a key was assembled here in (LastRingTurn). Every step
+// may be taken again: a server stopped in the middle closes the restore
+// again when it is started. A restore that keeps no end of its decision
+// is not closed, and nothing of it is touched.
+func CloseRing(dir, kid string, at time.Time, reason string) error {
+	ends, kept, err := Ends(dir, kid)
+	if err != nil {
+		return err
+	}
+	if !kept {
+		return fmt.Errorf("restorer: the restore of key %s keeps no end of its decision: it is not closed", kid)
+	}
+	if err := os.RemoveAll(filepath.Join(dir, kid)); err != nil {
+		return fmt.Errorf("restorer: the tree of key %s: %w", kid, err)
+	}
+	if err := receipt.SaveClosed(filepath.Join(dir, kid+closedSuffix), receipt.Closed{KeyID: kid, EndsAt: ends, ClosedAt: at.UTC(), Reason: reason}); err != nil {
+		return fmt.Errorf("restorer: the record that the restore of key %s is closed: %w", kid, err)
+	}
+	if err := os.Rename(filepath.Join(dir, kid+receiptSuffix), filepath.Join(dir, kid+closedReceiptSuffix)); err != nil {
+		return fmt.Errorf("restorer: the receipt of key %s: %w", kid, err)
+	}
+	if err := os.Remove(filepath.Join(dir, kid+endsSuffix)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("restorer: %w", err)
+	}
+	return nil
+}
+
+// Forget lets go of what the restorer holds of kid's restore once it is
+// closed on the disk (CloseRing): it is served no more, and a delivery of
+// the key after that is restored anew.
+func (r *Restorer) Forget(kid string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.entries, kid)
+	r.order = slices.DeleteFunc(r.order, func(k string) bool { return k == kid })
+}

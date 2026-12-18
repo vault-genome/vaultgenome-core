@@ -577,6 +577,13 @@ func Save(path string, s Signed) error {
 	if err != nil {
 		return err
 	}
+	return writeWhole(path, raw)
+}
+
+// writeWhole writes raw to path atomically — a temporary file beside it,
+// synced, then renamed in its place —, so what is on disk is always
+// whole. It writes only this package's public statements.
+func writeWhole(path string, raw []byte) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
 	if err != nil {
 		return fmt.Errorf("receipt: save: %w", err)

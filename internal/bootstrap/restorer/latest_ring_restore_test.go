@@ -33,7 +33,7 @@ func gatedIn(t *testing.T, serial, turn uint64, gate *GateConfig) (string, Recor
 	require.NoError(t, f.keys.RegisterSealing(ids.KeyID(kid), dek))
 	custody := assembledFrom()
 	custody.Ring = &receipt.Ring{PolicySerial: serial, PolicySHA256: strings.Repeat("ab", 32), Turn: turn}
-	f.r.Delivered(crosscloud.Delivery{KeyIDs: []ids.KeyID{ids.KeyID(kid)}, At: time.Now().UTC(), Custody: custody})
+	f.r.Delivered(crosscloud.Delivery{KeyIDs: []ids.KeyID{ids.KeyID(kid)}, At: time.Now().UTC(), Custody: custody, Until: time.Now().Add(time.Hour).UTC()})
 	f.r.work(context.Background())
 	return f.restores, f.record(kid)
 }
@@ -58,7 +58,7 @@ func TestLatestRingRestore(t *testing.T) {
 
 	_, rc, err := receipt.Load(filepath.Join(three, rec.KeyID+receiptSuffix))
 	require.NoError(t, err)
-	want := RingRestore{Turn: 3, KeyID: rec.KeyID, Tree: filepath.Join(three, rec.KeyID), Generation: rc.Generation,
+	want := RingRestore{Turn: 3, KeyID: rec.KeyID, Dir: three, Tree: filepath.Join(three, rec.KeyID), Generation: rc.Generation,
 		BundleSHA256: rc.BundleSHA256, PayloadSHA256: rc.PayloadSHA256, RestoredAt: rc.RestoredAt}
 	require.Equal(t, rec.BundleSHA256, want.BundleSHA256)
 	require.Equal(t, rec.Result.PayloadSHA256, want.PayloadSHA256)

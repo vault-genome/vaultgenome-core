@@ -143,6 +143,10 @@ type Server struct {
 	run   *handRun
 	tried uint64
 	held  uint64
+	// unkept names the restores here that keep no end of their decision,
+	// once that was said (closeNotGoneOn). Run's loop alone reads and
+	// writes it.
+	unkept map[string]bool
 }
 
 // taking is the receiving of one turn's move: from the chain of that
@@ -167,7 +171,7 @@ func New(cfg Config) (*Server, error) {
 	if err := os.MkdirAll(cfg.RestoreRoot, 0o700); err != nil {
 		return nil, fmt.Errorf("fleet: %w", err)
 	}
-	s := &Server{cfg: cfg}
+	s := &Server{cfg: cfg, unkept: map[string]bool{}}
 	if err := s.readLast(); err != nil {
 		return nil, err
 	}
@@ -350,9 +354,10 @@ func (s *Server) Close() {
 	<-at.stopped
 }
 
-// Run looks at the view every Every until ctx ends — and, with a hand,
-// runs the hand of the turn this server is in (tend) —, and then stops
-// both (Close).
+// Run looks at the view every Every until ctx ends — closing the restores
+// whose move did not go on here by the end of their decision
+// (closeNotGoneOn), and, with a hand, running the hand of the turn this
+// server is in (tend) —, and then stops both (Close).
 func (s *Server) Run(ctx context.Context) {
 	tick := time.NewTicker(s.cfg.Every)
 	defer tick.Stop()
@@ -365,6 +370,11 @@ func (s *Server) Run(ctx context.Context) {
 		case <-tick.C:
 			if err := s.Look(); err != nil {
 				s.cfg.Logger.Error("the move of the turn the view shows cannot be taken", slog.String("err", err.Error()))
+			}
+			// Before the hand runs: a restore whose move did not go on here by
+			// the end of its decision is no turn to run.
+			if err := s.closeNotGoneOn(); err != nil {
+				s.cfg.Logger.Error("what a restore gave here whose move did not go on cannot be destroyed", slog.String("err", err.Error()))
 			}
 			if s.cfg.Hand == nil {
 				continue

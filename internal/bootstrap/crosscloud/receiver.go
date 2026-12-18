@@ -168,6 +168,12 @@ type Delivery struct {
 	// refused for it until then. DecisionID, RequestID and TokenID are
 	// then empty: there is no one release.
 	Custody *receipt.Custody
+	// Until, for a key assembled from shares, is when the last of the
+	// decisions its shares came under ends, by this destination's count
+	// (keptUntil): the key is erased then, and at a server of a fleet what
+	// a restore from it gave is destroyed then, unless the server went on
+	// (ADR 0045, decision 7). Zero for a key of one release.
+	Until time.Time
 }
 
 // Receiver handles cross-cloud handshake requests and key-release

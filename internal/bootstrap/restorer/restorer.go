@@ -365,8 +365,10 @@ func New(cfg Config) (*Restorer, error) {
 
 // sweep removes the trees no receipt stands beside: what a restore left
 // when the daemon was stopped between writing the tree and signing for
-// it. Only directories named as genome keys are the Restorer's to remove.
-// A daemon that cannot remove one does not start.
+// it; and the end of a decision kept beside no receipt, whose key went
+// with the daemon. Only directories named as genome keys, and those ends,
+// are the Restorer's to remove. A daemon that cannot remove one does not
+// start.
 func (r *Restorer) sweep() error {
 	names, err := os.ReadDir(r.cfg.RestoreDir)
 	if err != nil {
@@ -374,6 +376,14 @@ func (r *Restorer) sweep() error {
 	}
 	for _, n := range names {
 		kid := n.Name()
+		if of, ok := strings.CutSuffix(kid, endsSuffix); ok && !n.IsDir() {
+			if _, signed := r.entries[of]; !signed {
+				if err := os.Remove(filepath.Join(r.cfg.RestoreDir, kid)); err != nil {
+					return fmt.Errorf("restorer: the end of a decision kept beside no receipt could not be removed: %w", err)
+				}
+			}
+			continue
+		}
 		if _, signed := r.entries[kid]; signed || !n.IsDir() || !bundle.IsKeyID(kid) {
 			continue
 		}
@@ -386,14 +396,14 @@ func (r *Restorer) sweep() error {
 }
 
 // clear removes what restores of kid left under RestoreDir: the tree,
-// whole or in part, and the receipt.
+// whole or in part, the receipt, and the end of its decision kept beside
+// it.
 func (r *Restorer) clear(kid string) error {
-	errTree := os.RemoveAll(filepath.Join(r.cfg.RestoreDir, kid))
-	errReceipt := os.RemoveAll(filepath.Join(r.cfg.RestoreDir, kid+receiptSuffix))
-	if errTree != nil {
-		return errTree
-	}
-	return errReceipt
+	return errors.Join(
+		os.RemoveAll(filepath.Join(r.cfg.RestoreDir, kid)),
+		os.RemoveAll(filepath.Join(r.cfg.RestoreDir, kid+receiptSuffix)),
+		os.RemoveAll(filepath.Join(r.cfg.RestoreDir, kid+endsSuffix)),
+	)
 }
 
 // LateCame is told that a release of a key's sharing, or a share refused,
@@ -462,11 +472,13 @@ func (r *Restorer) LateCame(kid ids.KeyID) {
 // starts, the latest turn a key was assembled on it in
 // (crosscloud.Custody.LastTurn). A turn is of one serial: under the
 // operator's next policy the ring begins again at turn 0 (ADR 0044,
-// decision 2), and a turn of another serial's ring says nothing of it.
+// decision 2), and a turn of another serial's ring says nothing of it. A
+// restore closed because its move did not go on (CloseRing) counts: its
+// key was assembled here in that turn.
 func LastRingTurn(serial uint64, dirs ...string) (uint64, bool, error) {
 	var last uint64
 	known := false
-	err := ringReceipts(serial, dirs, func(_ string, rc receipt.Receipt) {
+	err := ringReceipts(serial, dirs, []string{receiptSuffix, closedReceiptSuffix}, func(_ string, rc receipt.Receipt) {
 		if turn := rc.Custody.Ring.Turn; !known || turn > last {
 			last, known = turn, true
 		}
@@ -476,11 +488,13 @@ func LastRingTurn(serial uint64, dirs ...string) (uint64, bool, error) {
 
 // RingRestore is a restore of a turn's move on a fleet server, as its
 // signed receipt says it: the turn of the ring the key was assembled in,
-// the key, the tree the genome was restored to, and the genome — its
-// generation, the digests of its bundle and of its payload.
+// the key, the directory of that turn's restores it is in and the tree the
+// genome was restored to, and the genome — its generation, the digests of
+// its bundle and of its payload.
 type RingRestore struct {
 	Turn          uint64
 	KeyID         string
+	Dir           string
 	Tree          string
 	Generation    uint64
 	BundleSHA256  string
@@ -494,16 +508,16 @@ type RingRestore struct {
 // what the ring's hand goes on from (ADR 0045, decision 1). A restore
 // whose gate failed, or that no gate looked at, is not gone on from, as
 // genome.after_restore — whose place the hand takes — runs on none. Of two
-// in one turn, the one restored later.
+// in one turn, the one restored later. A restore closed because its move
+// did not go on (CloseRing) is not gone on from.
 func LatestRingRestore(serial uint64, dirs ...string) (RingRestore, bool, error) {
 	var latest RingRestore
 	known := false
-	err := ringReceipts(serial, dirs, func(dir string, rc receipt.Receipt) {
+	err := ringReceipts(serial, dirs, []string{receiptSuffix}, func(dir string, rc receipt.Receipt) {
 		if rc.Gate == nil || rc.Gate.Level == receipt.GateFail {
 			return
 		}
-		r := RingRestore{Turn: rc.Custody.Ring.Turn, KeyID: rc.KeyID, Tree: filepath.Join(dir, rc.KeyID), Generation: rc.Generation,
-			BundleSHA256: rc.BundleSHA256, PayloadSHA256: rc.PayloadSHA256, RestoredAt: rc.RestoredAt}
+		r := ringRestoreOf(dir, rc)
 		if !known || r.Turn > latest.Turn || (r.Turn == latest.Turn && r.RestoredAt.After(latest.RestoredAt)) {
 			latest, known = r, true
 		}
@@ -511,14 +525,25 @@ func LatestRingRestore(serial uint64, dirs ...string) (RingRestore, bool, error)
 	return latest, known, err
 }
 
-// ringReceipts calls take with every receipt in dirs of a key assembled
-// in a turn of the ring of a policy of the serial given, and the directory
-// it is in; a receipt that does not read is an error.
-func ringReceipts(serial uint64, dirs []string, take func(dir string, rc receipt.Receipt)) error {
+// ringRestoreOf is the restore in dir that rc is the receipt of.
+func ringRestoreOf(dir string, rc receipt.Receipt) RingRestore {
+	return RingRestore{Turn: rc.Custody.Ring.Turn, KeyID: rc.KeyID, Dir: dir, Tree: filepath.Join(dir, rc.KeyID), Generation: rc.Generation,
+		BundleSHA256: rc.BundleSHA256, PayloadSHA256: rc.PayloadSHA256, RestoredAt: rc.RestoredAt}
+}
+
+// ringReceipts calls take with every receipt in dirs, under the names its
+// suffixes give, of a key assembled in a turn of the ring of a policy of
+// the serial given, and the directory it is in; a receipt that does not
+// read is an error.
+func ringReceipts(serial uint64, dirs, suffixes []string, take func(dir string, rc receipt.Receipt)) error {
 	for _, dir := range dirs {
-		names, err := filepath.Glob(filepath.Join(dir, "*"+receiptSuffix))
-		if err != nil {
-			return fmt.Errorf("restorer: %w", err)
+		var names []string
+		for _, suffix := range suffixes {
+			of, err := filepath.Glob(filepath.Join(dir, "*"+suffix))
+			if err != nil {
+				return fmt.Errorf("restorer: %w", err)
+			}
+			names = append(names, of...)
 		}
 		for _, name := range names {
 			_, rc, err := receipt.Load(name)
@@ -568,8 +593,13 @@ func (r *Restorer) loadReceipts() error {
 }
 
 // Delivered takes note of a key release the Receiver accepted. Keys that
-// do not name a genome (bundle.IsKeyID) are not the Restorer's. It never
-// blocks.
+// do not name a genome (bundle.IsKeyID) are not the Restorer's. It does
+// not wait for the restore. A key assembled in a turn of a fleet's ring
+// has the end of its decision kept beside its restore first
+// (Delivery.Until): at a server of a fleet what is restored and does not
+// go on is destroyed then (ADR 0045, decision 7), and a key whose end is
+// not known or cannot be kept is not restored. Elsewhere nothing closes a
+// restore, and no end is kept.
 func (r *Restorer) Delivered(d crosscloud.Delivery) {
 	r.mu.Lock()
 	for _, k := range d.KeyIDs {
@@ -577,9 +607,17 @@ func (r *Restorer) Delivered(d crosscloud.Delivery) {
 		if !bundle.IsKeyID(kid) {
 			continue
 		}
-		if e, ok := r.entries[kid]; ok && e.rec.State != StateFailed && e.rec.State != StateGateFailed {
+		e, known := r.entries[kid]
+		if known && e.rec.State != StateFailed && e.rec.State != StateGateFailed {
 			continue // already restored or on its way
-		} else if !ok {
+		}
+		if c := d.Custody; c != nil && c.Ring != nil {
+			if err := WriteEnds(r.cfg.RestoreDir, kid, d.Until); err != nil {
+				r.log.Error("genome key not restored: the end of its decision cannot be kept", slog.String("key_id", kid), slog.String("err", logSafe(err.Error())))
+				continue
+			}
+		}
+		if !known {
 			r.order = append(r.order, kid)
 		}
 		r.entries[kid] = &entry{rec: Record{

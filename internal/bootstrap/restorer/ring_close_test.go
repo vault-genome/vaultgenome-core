@@ -1,0 +1,238 @@
+// Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package restorer
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/vault-genome/vaultgenome-core/internal/bootstrap/crosscloud"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
+)
+
+// deliverInRing has the fixture's restorer — gated, the gate passing —
+// take a key assembled in a turn of the ring of policy serial 7, its
+// decision ending at until; the key's bundle is put where the restorer
+// looks, and the key in the keystore. It returns the key and its DEK.
+func (f *fixture) deliverInRing(turn uint64, until time.Time) (string, []byte) {
+	f.t.Helper()
+	blob, dek, kid := f.seal(modelGenome(f.t))
+	require.NoError(f.t, os.MkdirAll(f.bundles, 0o755))
+	require.NoError(f.t, os.WriteFile(filepath.Join(f.bundles, kid+".genome"), blob, 0o644))
+	f.redeliver(kid, dek, turn, until)
+	return kid, dek
+}
+
+// redeliver puts kid's DEK in the keystore — again, once the restorer
+// erased it when it signed the receipt — and delivers the key as one
+// assembled in a turn of the ring of policy serial 7, its decision ending
+// at until.
+func (f *fixture) redeliver(kid string, dek []byte, turn uint64, until time.Time) {
+	f.t.Helper()
+	require.NoError(f.t, f.keys.RegisterSealing(ids.KeyID(kid), dek))
+	custody := assembledFrom()
+	custody.Ring = &receipt.Ring{PolicySerial: 7, PolicySHA256: strings.Repeat("ab", 32), Turn: turn}
+	f.r.Delivered(crosscloud.Delivery{KeyIDs: []ids.KeyID{ids.KeyID(kid)}, At: time.Now().UTC(), Custody: custody, Until: until})
+}
+
+// At a server of a fleet the end of the decision a key came under is kept
+// beside its restore before the restore begins (crosscloud.Delivery.Until,
+// ADR 0045, decision 7), stays with the restore, and goes with one that
+// fails; a key of one release keeps none, and neither does a key assembled
+// from shares outside a fleet's ring. An end kept beside no receipt —
+// a restore that did not end before the daemon was stopped — is swept
+// when it is started again.
+func TestRestorer_KeepsTheEndOfTheDecisionBesideTheRestore(t *testing.T) {
+	f := newFixture(t)
+	f.r = f.goingOn(exactDoor(t), nil)
+	until := time.Date(2026, 12, 18, 3, 0, 0, 0, time.UTC)
+	kid, _ := f.deliverInRing(2, until)
+	got, kept, err := Ends(f.restores, kid)
+	require.NoError(t, err)
+	require.True(t, kept, "the end is kept before the restore begins")
+	require.True(t, until.Equal(got), "%s, want %s", got, until)
+	f.r.work(context.Background())
+	require.Equal(t, StateRestored, f.record(kid).State, f.record(kid).Error)
+	got, kept, err = Ends(f.restores, kid)
+	require.NoError(t, err)
+	require.True(t, kept && until.Equal(got), "the end stays with the restore")
+
+	// A key of one release keeps no end.
+	oneBlob, oneDEK, one := f.seal(modelGenome(t))
+	require.NoError(t, os.WriteFile(filepath.Join(f.bundles, one+".genome"), oneBlob, 0o644))
+	require.NoError(t, f.keys.RegisterSealing(ids.KeyID(one), oneDEK))
+	f.r.Delivered(crosscloud.Delivery{DecisionID: "dec-9", RequestID: "req-9", TokenID: "tok-9", KeyIDs: []ids.KeyID{ids.KeyID(one)}, At: time.Now().UTC()})
+	_, kept, err = Ends(f.restores, one)
+	require.NoError(t, err)
+	require.False(t, kept)
+	// Nor does a key assembled from shares outside a fleet's ring: no server
+	// of a fleet closes what is restored from it.
+	plainBlob, plainDEK, plain := f.seal(modelGenome(t))
+	require.NoError(t, os.WriteFile(filepath.Join(f.bundles, plain+".genome"), plainBlob, 0o644))
+	require.NoError(t, f.keys.RegisterSealing(ids.KeyID(plain), plainDEK))
+	f.r.Delivered(crosscloud.Delivery{KeyIDs: []ids.KeyID{ids.KeyID(plain)}, At: time.Now().UTC(), Custody: assembledFrom(), Until: until})
+	_, kept, err = Ends(f.restores, plain)
+	require.NoError(t, err)
+	require.False(t, kept, "a key assembled outside a ring keeps no end")
+
+	// An end beside no receipt goes when the daemon starts again; one beside
+	// a receipt stays.
+	require.NoError(t, WriteEnds(f.restores, "genome-key-of-no-receipt", until))
+	f.r = f.goingOn(exactDoor(t), nil)
+	_, kept, err = Ends(f.restores, "genome-key-of-no-receipt")
+	require.NoError(t, err)
+	require.False(t, kept, "an end kept beside no receipt is swept")
+	_, kept, err = Ends(f.restores, kid)
+	require.NoError(t, err)
+	require.True(t, kept, "an end kept beside a receipt stays")
+
+	// A restore that fails takes its end with it: nothing of the key is left.
+	blob, dek, bad := f.seal(modelGenome(t))
+	blob[len(blob)-3] ^= 0x01
+	require.NoError(t, os.WriteFile(filepath.Join(f.bundles, bad+".genome"), blob, 0o644))
+	f.redeliver(bad, dek, 2, until)
+	f.r.work(context.Background())
+	require.Equal(t, StateFailed, f.record(bad).State)
+	_, kept, err = Ends(f.restores, bad)
+	require.NoError(t, err)
+	require.False(t, kept, "a restore that failed keeps no end")
+
+	// An end that does not read is an error, and so is one that names
+	// another key.
+	require.NoError(t, os.WriteFile(filepath.Join(f.restores, kid+endsSuffix), []byte(`{"key_id":"another"}`), 0o600))
+	_, _, err = Ends(f.restores, kid)
+	require.ErrorContains(t, err, "does not read")
+	require.NoError(t, WriteEnds(f.restores, "another", until))
+	require.NoError(t, os.Rename(filepath.Join(f.restores, "another"+endsSuffix), filepath.Join(f.restores, kid+endsSuffix)))
+	_, _, err = Ends(f.restores, kid)
+	require.ErrorContains(t, err, "does not read: it names key another")
+}
+
+// A key of a ring's turn whose end of decision is not known, or cannot be
+// kept beside its restore, is not restored: nothing would destroy what it
+// gave if its move did not go on.
+func TestRestorer_DoesNotRestoreAKeyWhoseEndCannotBeKept(t *testing.T) {
+	f := newFixture(t)
+	f.r = f.goingOn(exactDoor(t), nil)
+	notKnown, _ := f.deliverInRing(3, time.Time{})
+	_, kept, err := Ends(f.restores, notKnown)
+	require.NoError(t, err)
+	require.False(t, kept)
+	for _, rec := range f.r.Records() {
+		require.NotEqual(t, notKnown, rec.KeyID, "a key whose end is not known is queued")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root writes in a directory regardless of its mode")
+	}
+	require.NoError(t, os.Chmod(f.restores, 0o500))
+	kid, _ := f.deliverInRing(3, time.Now().Add(time.Hour))
+	require.NoError(t, os.Chmod(f.restores, 0o700))
+	for _, rec := range f.r.Records() {
+		require.NotEqual(t, kid, rec.KeyID, "a key whose end could not be kept is queued")
+	}
+}
+
+// A restore closed because its move did not go on (CloseRing): its tree
+// goes, why is kept beside it with the end of its decision, and its
+// receipt under a closed name — no hand goes on from it, and it is none of
+// the ring's restores any more; its turn still counts as one a key was
+// assembled in. The restorer that held it, let go of it (Forget), serves
+// it no more and restores the key anew when it is delivered again.
+// Closing what is closed in part — the tree gone, the receipt still
+// there — does the rest.
+func TestCloseRing_ClosesARestoreWhoseMoveDidNotGoOn(t *testing.T) {
+	f := newFixture(t)
+	f.r = f.goingOn(exactDoor(t), nil)
+	until := time.Now().Add(-time.Second).UTC()
+	kid, dek := f.deliverInRing(4, until)
+	f.r.work(context.Background())
+	require.Equal(t, StateRestored, f.record(kid).State, f.record(kid).Error)
+	all, err := RingRestores(7, f.restores)
+	require.NoError(t, err)
+	require.Len(t, all, 1)
+	require.Equal(t, f.restores, all[0].Dir)
+	require.Equal(t, filepath.Join(f.restores, kid), all[0].Tree)
+
+	at := time.Now().UTC()
+	require.NoError(t, CloseRing(f.restores, kid, at, "the move did not go on"))
+	_, err = os.Stat(filepath.Join(f.restores, kid))
+	require.ErrorIs(t, err, os.ErrNotExist, "the tree restored is gone")
+	_, err = os.Stat(filepath.Join(f.restores, kid+receiptSuffix))
+	require.ErrorIs(t, err, os.ErrNotExist)
+	_, rc, err := receipt.Load(filepath.Join(f.restores, kid+closedReceiptSuffix))
+	require.NoError(t, err, "the receipt is kept under its closed name")
+	require.Equal(t, kid, rc.KeyID)
+	raw, err := os.ReadFile(filepath.Join(f.restores, kid+closedSuffix))
+	require.NoError(t, err)
+	var closed receipt.Closed
+	require.NoError(t, json.Unmarshal(raw, &closed))
+	require.Equal(t, kid, closed.KeyID)
+	require.Equal(t, "the move did not go on", closed.Reason)
+	require.True(t, until.Equal(closed.EndsAt) && at.Equal(closed.ClosedAt), "%+v", closed)
+	_, kept, err := Ends(f.restores, kid)
+	require.NoError(t, err)
+	require.False(t, kept)
+
+	all, err = RingRestores(7, f.restores)
+	require.NoError(t, err)
+	require.Empty(t, all, "a restore closed is none of the ring's restores")
+	_, ok, err := LatestRingRestore(7, f.restores)
+	require.NoError(t, err)
+	require.False(t, ok, "no hand goes on from a restore closed")
+	last, known, err := LastRingTurn(7, f.restores)
+	require.NoError(t, err)
+	require.True(t, known)
+	require.Equal(t, uint64(4), last, "its turn counts as one a key was assembled in")
+
+	// Let go of, the restore is served no more, and the key delivered
+	// again is restored anew.
+	_, _, held := f.r.Receipt(kid)
+	require.True(t, held)
+	f.r.Forget(kid)
+	_, _, held = f.r.Receipt(kid)
+	require.False(t, held)
+	for _, rec := range f.r.Records() {
+		require.NotEqual(t, kid, rec.KeyID)
+	}
+	f.redeliver(kid, dek, 4, until.Add(time.Hour))
+	f.r.work(context.Background())
+	require.Equal(t, StateRestored, f.record(kid).State, f.record(kid).Error)
+	_, err = os.Stat(filepath.Join(f.restores, kid+receiptSuffix))
+	require.NoError(t, err)
+
+	// Closed in part, and closed again: the rest is done.
+	require.NoError(t, os.RemoveAll(filepath.Join(f.restores, kid)))
+	require.NoError(t, CloseRing(f.restores, kid, at, "again"))
+	_, err = os.Stat(filepath.Join(f.restores, kid+receiptSuffix))
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+// A restore that keeps no end of its decision is not closed: nothing
+// would say the decision ended, and nothing of it is touched.
+func TestCloseRing_RefusesARestoreThatKeepsNoEnd(t *testing.T) {
+	f := newFixture(t)
+	f.r = f.goingOn(exactDoor(t), nil)
+	kid, _ := f.deliverInRing(4, time.Now().Add(-time.Second))
+	f.r.work(context.Background())
+	require.Equal(t, StateRestored, f.record(kid).State, f.record(kid).Error)
+	require.NoError(t, os.Remove(filepath.Join(f.restores, kid+endsSuffix)))
+
+	require.ErrorContains(t, CloseRing(f.restores, kid, time.Now(), "the move did not go on"), "keeps no end of its decision")
+	for _, name := range []string{kid, kid + receiptSuffix} {
+		_, err := os.Stat(filepath.Join(f.restores, name))
+		require.NoError(t, err, "%s is kept", name)
+	}
+	for _, name := range []string{kid + closedSuffix, kid + closedReceiptSuffix} {
+		_, err := os.Stat(filepath.Join(f.restores, name))
+		require.ErrorIs(t, err, os.ErrNotExist, "%s is not written", name)
+	}
+}

@@ -33,7 +33,7 @@ func restoredIn(t *testing.T, serial uint64, turn *uint64) string {
 	if turn != nil {
 		custody.Ring = &receipt.Ring{PolicySerial: serial, PolicySHA256: strings.Repeat("ab", 32), Turn: *turn}
 	}
-	f.r.Delivered(crosscloud.Delivery{KeyIDs: []ids.KeyID{ids.KeyID(kid)}, At: time.Now().UTC(), Custody: custody})
+	f.r.Delivered(crosscloud.Delivery{KeyIDs: []ids.KeyID{ids.KeyID(kid)}, At: time.Now().UTC(), Custody: custody, Until: time.Now().Add(time.Hour).UTC()})
 	f.r.work(context.Background())
 	require.Equal(t, StateRestored, f.record(kid).State, f.record(kid).Error)
 	return f.restores
