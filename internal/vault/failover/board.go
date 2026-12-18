@@ -141,46 +141,28 @@ func (p Policy) BoardLine(server uint32, asked *AskedStatement, own BoardOwn) (B
 		line.Failed, line.Why = filter, why
 		return line, nil
 	}
-	switch {
-	case server == own.Primary:
-		return failed(FilterPrimary, "it is the primary of the turn")
-	case own.Compromised(server):
-		return failed(FilterCompromised, "its sentinel reported a compromise under this policy")
-	case asked == nil:
-		return failed(FilterStatement, "no statement of it was verified")
+	rec, filter, why := p.wholeBy(server, asked, own)
+	if asked != nil && filter != FilterPrimary && filter != FilterCompromised {
+		// Its statement was looked at: the line says when it was asked, how
+		// long the answer took and which report it is — and, once it is
+		// fresh, the generation it names whole.
+		s := asked.Statement
+		line.AskedAt, line.Took, line.EvidenceSHA256 = asked.AskedAt, asked.Took, s.EvidenceSHA256()
+		if s.Whole != nil && filter != FilterStatement {
+			whole := s.Whole.Generation
+			line.Whole = &whole
+		}
+	}
+	if filter != "" {
+		return failed(filter, why)
 	}
 	s := asked.Statement
-	line.AskedAt, line.Took, line.EvidenceSHA256 = asked.AskedAt, asked.Took, s.EvidenceSHA256()
-	switch age := own.Now.Sub(asked.AskedAt); {
-	case age < 0:
-		return failed(FilterStatement, fmt.Sprintf("its statement was asked for %s after this custodian's clock", -age))
-	case age > rule.Fresh():
-		return failed(FilterStatement, fmt.Sprintf("its statement was asked for %s ago; at most %s", age.Round(time.Millisecond), rule.Fresh()))
-	}
-
-	// The copy, held to the custodian's own record of the generation the
-	// server names: the time of sealing is that record's, not the server's.
-	if s.Whole == nil {
-		return failed(FilterCopy, "it holds no generation whole")
-	}
-	whole := s.Whole.Generation
-	line.Whole = &whole
-	if own.Newest == nil {
-		return failed(FilterCopy, "this custodian holds no record of a generation to hold its copy to")
-	}
-	rec, ok := own.Record(whole)
-	switch {
-	case !ok:
-		return failed(FilterCopy, fmt.Sprintf("it names generation %d whole, of which this custodian holds no record", whole))
-	case rec.Generation != whole || rec.KeyID != s.Whole.KeyID || rec.BundleSHA256 != s.Whole.BundleSHA256:
-		return failed(FilterCopy, fmt.Sprintf("it names generation %d whole by a key or a bundle this custodian's record of that generation does not name", whole))
-	}
 	// A sentinel whose clock went back between two seals dated the newer
 	// generation before the older: the older is not ahead of the newest.
 	line.Lag = max(own.Newest.SealedAt.Sub(rec.SealedAt), 0)
 	if line.Lag > rule.Lag() {
 		return failed(FilterCopy, fmt.Sprintf("generation %d, the newest it holds whole, was sealed %s before the newest this custodian holds, generation %d; at most %s",
-			whole, line.Lag.Round(time.Millisecond), own.Newest.Generation, rule.Lag()))
+			rec.Generation, line.Lag.Round(time.Millisecond), own.Newest.Generation, rule.Lag()))
 	}
 
 	// What the machine has now, against what the rule asks.
@@ -204,12 +186,8 @@ func (p Policy) BoardLine(server uint32, asked *AskedStatement, own BoardOwn) (B
 	if entry.Place == primary.Place {
 		return failed(FilterPlace, fmt.Sprintf("it stands in %q, where the primary of the turn stands", entry.Place))
 	}
-	stopped, why, _, err := own.Stop.Denies(tee.Provider(entry.Kind), asked.Measurement)
-	switch {
-	case err != nil:
-		return failed(FilterStop, bounded("this custodian could not read the operator's stop list: "+err.Error()))
-	case stopped:
-		return failed(FilterStop, bounded("the operator's stop list: "+why))
+	if filter, why := stopOf(entry, asked, own); filter != "" {
+		return failed(filter, why)
 	}
 
 	// The score, in thousandths of a point. The weights add to 100 and no
@@ -238,6 +216,67 @@ func (p Policy) BoardLine(server uint32, asked *AskedStatement, own BoardOwn) (B
 	total := line.Parts.Copy + line.Parts.Answer + line.Parts.Headroom + line.Parts.Processor
 	line.Score = max((total+thousandths/2)/thousandths, 1)
 	return line, nil
+}
+
+// wholeBy holds the last statement a custodian verified of a fleet server —
+// nil when it has none — to who the server is and to what the custodian
+// holds itself, as a line of its board and its count of what the fleet
+// holds whole both do: not the turn's primary, and its sentinel reported
+// no compromise under this policy; a statement asked no longer than
+// fresh_seconds ago by the custodian's clock, and not after it; the newest
+// generation it holds whole one the custodian's own record of the
+// primary's chain names, by its key and bundle. It returns that record —
+// the time of sealing is the record's, not the server's —, or the filter
+// the server did not pass and why.
+func (p Policy) wholeBy(server uint32, asked *AskedStatement, own BoardOwn) (sentinel.SealRecord, string, string) {
+	fresh := p.Fleet.Rule.Fresh()
+	switch {
+	case server == own.Primary:
+		return sentinel.SealRecord{}, FilterPrimary, "it is the primary of the turn"
+	case own.Compromised(server):
+		return sentinel.SealRecord{}, FilterCompromised, "its sentinel reported a compromise under this policy"
+	case asked == nil:
+		return sentinel.SealRecord{}, FilterStatement, "no statement of it was verified"
+	}
+	switch age := own.Now.Sub(asked.AskedAt); {
+	case age < 0:
+		return sentinel.SealRecord{}, FilterStatement, fmt.Sprintf("its statement was asked for %s after this custodian's clock", -age)
+	case age > fresh:
+		return sentinel.SealRecord{}, FilterStatement, fmt.Sprintf("its statement was asked for %s ago; at most %s", age.Round(time.Millisecond), fresh)
+	}
+	// The copy, held to the custodian's own record of the generation the
+	// server names: the time of sealing is that record's, not the server's.
+	w := asked.Statement.Whole
+	switch {
+	case w == nil:
+		return sentinel.SealRecord{}, FilterCopy, "it holds no generation whole"
+	case own.Newest == nil:
+		return sentinel.SealRecord{}, FilterCopy, "this custodian holds no record of a generation to hold its copy to"
+	}
+	rec, ok := own.Record(w.Generation)
+	switch {
+	case !ok:
+		return sentinel.SealRecord{}, FilterCopy, fmt.Sprintf("it names generation %d whole, of which this custodian holds no record", w.Generation)
+	case rec.Generation != w.Generation || rec.KeyID != w.KeyID || rec.BundleSHA256 != w.BundleSHA256:
+		return sentinel.SealRecord{}, FilterCopy, fmt.Sprintf("it names generation %d whole by a key or a bundle this custodian's record of that generation does not name", w.Generation)
+	}
+	return rec, "", ""
+}
+
+// stopOf holds a fleet server to the operator's stop list as a custodian
+// reads it now: a list it cannot read passes no server, and one that stops
+// everything, or revokes the server's kind at the measurement its
+// statement was attested at, revokes it. It returns the filter and why;
+// nothing for a server the list leaves.
+func stopOf(entry FleetServer, asked *AskedStatement, own BoardOwn) (string, string) {
+	stopped, why, _, err := own.Stop.Denies(tee.Provider(entry.Kind), asked.Measurement)
+	switch {
+	case err != nil:
+		return FilterStop, bounded("this custodian could not read the operator's stop list: " + err.Error())
+	case stopped:
+		return FilterStop, bounded("the operator's stop list: " + why)
+	}
+	return "", ""
 }
 
 // thousandths is how many parts a point of a score is counted in.

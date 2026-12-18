@@ -721,6 +721,11 @@ given release can still open.
   custodians halts before they move; and an attacker's word with an
   uninformed custodian's keeps a primary only until the new primary's
   statement comes.
+- **A custodian's board counts what the fleet holds whole** (ADR 0044,
+  decision 8; `internal/vault/failover`): the newest generation that
+  servers in two places or more hold whole, by statements the custodian
+  verified itself and held to its own records, the primary not counted.
+  A line of a board and this count hold a statement to one rule.
 
 ### Changed
 

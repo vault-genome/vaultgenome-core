@@ -292,17 +292,44 @@ type BoardView struct {
 // primary names. A server with no statement that counts is said with what
 // its last question came to.
 func (b *Board) View() (BoardView, error) {
+	own, turn, kept, err := b.counted()
+	if err != nil {
+		return BoardView{}, err
+	}
+	if of := kept[own.Primary].last; of != nil && of.Statement.Machine != nil {
+		own.SealedOn = of.Statement.Machine.ProcessorModel
+	}
+	view := BoardView{Turn: turn, Primary: own.Primary, At: own.Now, Newest: own.Newest}
+	for _, s := range b.p.Fleet.Servers {
+		k := kept[s.Index]
+		line, err := b.p.BoardLine(s.Index, k.last, own)
+		if err != nil {
+			return BoardView{}, err
+		}
+		if line.Failed == FilterStatement && k.fault != "" {
+			line.Why = bounded(fmt.Sprintf("%s; its last question, %s ago, brought none: %s", line.Why, own.Now.Sub(k.faultAt).Round(time.Millisecond), k.fault))
+		}
+		view.Lines = append(view.Lines, line)
+	}
+	return view, nil
+}
+
+// counted is what this custodian counts its board by as it stands now —
+// the turn of the ring and its primary by its log, the generations of
+// that primary's chain in its own copy of the outbox, the stop list as it
+// reads it then, and the compromise reports its log shows it decided on or
+// its own copies of the chains of the ring hold (reportedIn) — and the last
+// statement it verified of each server, as the board keeps them: taken
+// with the board free to take answers.
+func (b *Board) counted() (BoardOwn, uint64, map[uint32]boardKept, error) {
 	events := b.cfg.Events()
 	pr, err := ReadProgress(b.p, events)
 	if err != nil {
-		return BoardView{}, err
+		return BoardOwn{}, 0, nil, err
 	}
 	reported := compromiseReported(b.p, events)
 	b.reportedIn(*pr.Ring, reported)
 	turn, primary := pr.Ring.Turn, pr.Ring.Primary
-
-	// What the board keeps, as it is now; it is counted with the board
-	// free to take answers.
 	b.mu.Lock()
 	records, err := b.generations(turn, primary)
 	kept := make(map[uint32]boardKept, len(b.kept))
@@ -311,7 +338,7 @@ func (b *Board) View() (BoardView, error) {
 	}
 	b.mu.Unlock()
 	if err != nil {
-		return BoardView{}, fmt.Errorf("failover: this custodian's copy of the outbox of fleet server %d, the primary of turn %d: %w", primary, turn, err)
+		return BoardOwn{}, 0, nil, fmt.Errorf("failover: this custodian's copy of the outbox of fleet server %d, the primary of turn %d: %w", primary, turn, err)
 	}
 	byGeneration := make(map[uint64]sentinel.SealRecord, len(records))
 	for _, rec := range records {
@@ -326,22 +353,7 @@ func (b *Board) View() (BoardView, error) {
 	if n := len(records); n > 0 {
 		own.Newest = &records[n-1]
 	}
-	if of := kept[primary].last; of != nil && of.Statement.Machine != nil {
-		own.SealedOn = of.Statement.Machine.ProcessorModel
-	}
-	view := BoardView{Turn: turn, Primary: primary, At: own.Now, Newest: own.Newest}
-	for _, s := range b.p.Fleet.Servers {
-		k := kept[s.Index]
-		line, err := b.p.BoardLine(s.Index, k.last, own)
-		if err != nil {
-			return BoardView{}, err
-		}
-		if line.Failed == FilterStatement && k.fault != "" {
-			line.Why = bounded(fmt.Sprintf("%s; its last question, %s ago, brought none: %s", line.Why, own.Now.Sub(k.faultAt).Round(time.Millisecond), k.fault))
-		}
-		view.Lines = append(view.Lines, line)
-	}
-	return view, nil
+	return own, turn, kept, nil
 }
 
 // generations is the chain of the turn's primary as this custodian's own
