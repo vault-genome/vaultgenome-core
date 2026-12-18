@@ -46,6 +46,12 @@ type fakeSentinel struct {
 	ran    chan struct{}
 	end    chan struct{}
 	ended  chan struct{}
+	// stop is the serial of the stop list it holds; halted, why it is
+	// halted; down, where the server told it the ring is, which ends its run.
+	stop    uint64
+	halted  *sentinel.Halt
+	down    *sentinel.RingPlace
+	downNow chan struct{}
 }
 
 func (f *fakeSentinel) Run(ctx context.Context) (sentinel.Result, error) {
@@ -60,6 +66,8 @@ func (f *fakeSentinel) Run(ctx context.Context) (sentinel.Result, error) {
 			return sentinel.Result{Outcome: sentinel.OutcomeStopped}, nil
 		case <-f.end:
 			return sentinel.Result{Outcome: sentinel.OutcomeCompromised}, nil
+		case <-f.downNow:
+			return sentinel.Result{Outcome: sentinel.OutcomeMoved}, nil
 		case <-tick.C:
 		}
 	}
@@ -83,6 +91,48 @@ func (f *fakeSentinel) Went() (uint64, [][]byte, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.turn, f.words, f.went
+}
+
+func (f *fakeSentinel) Halted() (sentinel.Halt, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.halted == nil {
+		return sentinel.Halt{}, false
+	}
+	return *f.halted, true
+}
+
+func (f *fakeSentinel) StopSerial() uint64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.stop
+}
+
+func (f *fakeSentinel) StandDown(on sentinel.RingPlace) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.down == nil {
+		f.down = &on
+		close(f.downNow)
+	}
+}
+
+func (f *fakeSentinel) setStop(serial uint64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.stop = serial
+}
+
+func (f *fakeSentinel) halt(h *sentinel.Halt) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.halted = h
+}
+
+func (f *fakeSentinel) stoodDown() *sentinel.RingPlace {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.down
 }
 
 // hold has the sentinel hold the custodians' words given; goOn has it go
@@ -112,7 +162,7 @@ type sentinels struct {
 func (s *sentinels) make(turn uint64, outbox string, parent *bundle.Identity) (HandSentinel, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	f := &fakeSentinel{turn: turn, outbox: outbox, parent: parent, ran: make(chan struct{}), end: make(chan struct{}), ended: make(chan struct{})}
+	f := &fakeSentinel{turn: turn, outbox: outbox, parent: parent, ran: make(chan struct{}), end: make(chan struct{}), ended: make(chan struct{}), downNow: make(chan struct{})}
 	s.made = append(s.made, f)
 	return f, nil
 }

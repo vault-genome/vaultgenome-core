@@ -52,10 +52,13 @@ type Hand struct {
 }
 
 // HandSentinel is the sentinel of a turn as the hand runs it, and as the
-// server says from it whether it went on.
+// server says from it whether it went on, and under which stop list; and
+// as the server tells it that the ring moved on (ADR 0045, decision 6).
 type HandSentinel interface {
 	hand.Sentinel
 	Went() (turn uint64, words [][]byte, ok bool)
+	StopSerial() uint64
+	StandDown(on sentinel.RingPlace)
 }
 
 func (h *Hand) check() error {
@@ -72,12 +75,15 @@ func (h *Hand) check() error {
 	return nil
 }
 
-// handRun is the hand of one turn: running until done is closed.
+// handRun is the hand of one turn: running until done is closed. moved,
+// set before done is closed, says that its sentinel ended because the ring
+// moved on.
 type handRun struct {
 	turn     uint64
 	sentinel HandSentinel
 	stop     context.CancelFunc
 	done     chan struct{}
+	moved    bool
 }
 
 func (r *handRun) running() bool {
@@ -96,9 +102,8 @@ func (r *handRun) running() bool {
 // tried again — nor its genome copied again — until the server is
 // started again. The hand of an earlier turn is stopped when a later
 // turn's move came here; and a turn the view shows another server went on
-// in, or a later one, is not run (ADR 0045, decision 6: as far as the view
-// knows at the start; what moves while the hand runs is the lease's, step
-// 10).
+// in, or a later one, is not run. While a hand runs, the view showing that
+// has its sentinel stand down: the ring moved on (ADR 0045, decision 6).
 func (s *Server) tend() error {
 	h := s.cfg.Hand
 	turn, from, ok, err := s.handTurn()
@@ -108,10 +113,15 @@ func (s *Server) tend() error {
 	s.mu.Lock()
 	run, tried := s.run, s.tried
 	s.mu.Unlock()
+	shown, primary := s.cfg.View()
+	movedOn := func(t uint64) bool { return shown > t || (shown == t && primary != s.cfg.Index) }
+	if run != nil && run.running() && movedOn(run.turn) {
+		run.sentinel.StandDown(sentinel.RingPlace{Turn: shown, Server: primary})
+	}
 	if tried > turn {
 		return nil
 	}
-	if shown, primary := s.cfg.View(); shown > turn || (shown == turn && primary != s.cfg.Index) {
+	if movedOn(turn) {
 		if s.held != turn+1 {
 			s.held = turn + 1
 			s.cfg.Logger.Warn("the ring went on past the turn this server would run; its hand does not start",
@@ -171,6 +181,7 @@ func (s *Server) tend() error {
 			s.cfg.Logger.Error("the ring's hand did not run", slog.Uint64("turn", turn), slog.String("err", err.Error()))
 			return
 		}
+		r.moved = rep.Sentinel.Outcome == sentinel.OutcomeMoved
 		why := ""
 		if rep.Err != nil {
 			why = rep.Err.Error()
@@ -272,12 +283,14 @@ func (s *Server) restoredBundle(r restorer.RingRestore) (bundle.Identity, error)
 
 // Role is what this server says it is (ADR 0044, decision 3): with a
 // hand, the primary of the turn its sentinel went on in while the hand of
-// that turn runs, with the words its sentinel holds there; halted once a
-// hand this run tried is not running — its sentinel ended, reported a
-// compromise, was not heard, or could not be made, and no model runs
-// (sentinel.RoleHalted) —; and standing by otherwise: in no turn yet, or
-// its hand waiting for the words. Without a hand, what its caller says
-// (Config.Role).
+// that turn runs, with the words its sentinel holds there; halted while
+// that sentinel is — under the operator's stop, or its custodians not
+// heard —, and once a hand this run tried is not running — its sentinel
+// ended, reported a compromise, was not heard, or could not be made, and
+// no model runs (sentinel.RoleHalted) —; and standing by otherwise: in no
+// turn yet, its hand waiting for the words, or its sentinel stood down for
+// the ring moved on (ADR 0045, decision 6). Without a hand, what its
+// caller says (Config.Role).
 func (s *Server) Role() (sentinel.ServerRole, uint64, [][]byte) {
 	if s.cfg.Hand == nil {
 		if s.cfg.Role == nil {
@@ -290,13 +303,38 @@ func (s *Server) Role() (sentinel.ServerRole, uint64, [][]byte) {
 	s.mu.Unlock()
 	switch {
 	case run != nil && run.running():
+		if _, halted := run.sentinel.Halted(); halted {
+			return sentinel.RoleHalted, 0, nil
+		}
 		if turn, words, ok := run.sentinel.Went(); ok {
 			return sentinel.RolePrimary, turn, words
 		}
+	case run != nil && run.moved:
 	case tried != 0:
 		return sentinel.RoleHalted, 0, nil
 	}
 	return sentinel.RoleStandingBy, 0, nil
+}
+
+// stopSerial is the serial of the operator's stop list this server's
+// sentinel holds, as its statement says it (ADR 0044, decision 3): with a
+// hand, the sentinel of the hand's turn; without, what its caller says
+// (Config.StopSerial).
+func (s *Server) stopSerial() (uint64, bool) {
+	if s.cfg.Hand == nil {
+		if s.cfg.StopSerial == nil {
+			return 0, false
+		}
+		return s.cfg.StopSerial()
+	}
+	s.mu.Lock()
+	run := s.run
+	s.mu.Unlock()
+	if run == nil {
+		return 0, false
+	}
+	n := run.sentinel.StopSerial()
+	return n, n != 0
 }
 
 // Own is the turn this server went on in, and true while it is the

@@ -256,7 +256,7 @@ func (s *Server) take(turn uint64, primary uint32) error {
 		// the fleet; the generation it holds whole of the turn's primary's.
 		Statement: &crosscloud.StatementConfig{Server: c.Index, SentinelKey: c.SentinelKey, FleetServer: c.FleetServer,
 			Whole:   func() (sentinel.HeldWhole, bool, error) { return rest.HeldWhole(from) },
-			Machine: c.Machine, Role: s.Role, StopSerial: c.StopSerial},
+			Machine: c.Machine, Role: s.Role, StopSerial: s.stopSerial},
 	}
 	if c.Copies != nil {
 		custody.Copies = &crosscloud.CopiesConfig{Chain: c.Copies}

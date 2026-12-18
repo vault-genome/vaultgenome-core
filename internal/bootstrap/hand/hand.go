@@ -41,6 +41,10 @@ type Sentinel interface {
 	// LastHeartbeat is when it last wrote a heartbeat, and false before
 	// its first.
 	LastHeartbeat() (time.Time, bool)
+	// Halted says why it is halted while it runs — under the operator's
+	// stop, or its custodians not heard (ADR 0045, decisions 3 and 5) —,
+	// and false while it goes on.
+	Halted() (sentinel.Halt, bool)
 }
 
 // Command is one of the operator's command lines: what it runs, and what
@@ -132,8 +136,18 @@ type Report struct {
 	Started time.Time
 	// Stopped says why the model stopped, or why it never started.
 	Stopped string
+	// Halts are the times the model stood stopped under a halted sentinel,
+	// in order.
+	Halts []Halt
 	// Exits are the processes the hand started, as each ended, in order.
 	Exits []Exit
+}
+
+// Halt is a time the model stood stopped under a halted sentinel: why,
+// from when, and until when — zero while it had not gone on again.
+type Halt struct {
+	Reason         string
+	Halted, Lifted time.Time
 }
 
 // Exit is how a process the hand started ended.
@@ -161,6 +175,9 @@ type ran struct {
 // each process is asked, and killed after the grace. When ctx ends — the
 // daemon stops — and when the sentinel is not heard, the hand stops the
 // sentinel after the model, so that it watches until the model is down.
+// While the sentinel is halted the model is stopped, and it starts again
+// when the sentinel goes on and holds the words: the same server, the same
+// turn, from the state the sentinel sealed (ADR 0045, decision 4).
 func Run(ctx context.Context, cfg Config) (Report, error) {
 	if err := cfg.check(); err != nil {
 		return Report{}, err
@@ -212,11 +229,27 @@ func Run(ctx context.Context, cfg Config) (Report, error) {
 			h.await(&rep, ended)
 			return rep, nil
 		}
-		if rep.Started.IsZero() {
+		halt, halted := cfg.Sentinel.Halted()
+		switch {
+		case halted && h.up:
+			h.up = false
+			rep.Halts = append(rep.Halts, Halt{Reason: halt.Reason, Halted: now})
+			h.stop(&rep, "the sentinel halted: "+haltReason(halt))
+			continue
+		case halted:
+			continue
+		case !h.up:
 			if held := cfg.Sentinel.WordsHeld(); held >= cfg.Words {
-				rep.Started = now
-				cfg.Log.Info("the model starts: the sentinel holds the custodians' words", slog.Int("words_held", held), slog.Int("words_needed", cfg.Words))
+				h.up = true
+				if rep.Started.IsZero() {
+					rep.Started = now
+					cfg.Log.Info("the model starts: the sentinel holds the custodians' words", slog.Int("words_held", held), slog.Int("words_needed", cfg.Words))
+				} else {
+					rep.Halts[len(rep.Halts)-1].Lifted = now
+					cfg.Log.Info("the model starts again: the sentinel goes on, and holds the custodians' words", slog.Int("words_held", held), slog.Int("words_needed", cfg.Words))
+				}
 				for _, s := range h.slots {
+					s.pause = cfg.Pause
 					h.start(&rep, s, now)
 				}
 			}
@@ -226,6 +259,17 @@ func Run(ctx context.Context, cfg Config) (Report, error) {
 	}
 }
 
+// haltReason says why a sentinel halted, as the hand's report says it.
+func haltReason(h sentinel.Halt) string {
+	switch h.Reason {
+	case sentinel.HaltOperator:
+		return "the operator's stop"
+	case sentinel.HaltNotHeard:
+		return "its custodians are not heard"
+	}
+	return h.Reason
+}
+
 // endedBy says why the sentinel's run ended.
 func endedBy(r ran) string {
 	switch {
@@ -233,16 +277,20 @@ func endedBy(r ran) string {
 		return "the sentinel ended with an error: " + r.err.Error()
 	case r.res.Outcome == sentinel.OutcomeCompromised:
 		return "the sentinel reported a compromise"
+	case r.res.Outcome == sentinel.OutcomeMoved:
+		return "the ring moved on: the server stands by"
 	default:
 		return "the sentinel stopped"
 	}
 }
 
-// hand is one run of the hand.
+// hand is one run of the hand. up says that the model runs: started, and
+// not stopped for a halt since.
 type hand struct {
 	cfg   Config
 	out   *lines
 	slots []*slot
+	up    bool
 }
 
 // slot is one of the two commands, and the process the hand runs for it.

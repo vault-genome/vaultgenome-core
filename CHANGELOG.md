@@ -657,6 +657,18 @@ given release can still open.
   its ring's sentinel the operator's key, the lease and the server's
   index; a custodian's keeper answers a primary's heartbeat before its
   first generation.
+- **The hand stops the model while its sentinel is halted** (ADR
+  0045, decisions 3, 4 and 6; `internal/bootstrap/hand`,
+  `internal/bootstrap/fleet`). Under the operator's stop, or with its
+  custodians not heard, the model is asked to stop and killed after
+  the grace; when the sentinel goes on and holds the words, the model
+  starts again on the same server and in the same turn, each process
+  paused after a failure as at its first start. The hand's report says
+  each halt and its lift. A fleet server whose view shows the ring went
+  on elsewhere has its running hand's sentinel stand down; it says
+  `halted` while its sentinel is halted and `standing_by` after the
+  ring moved on from it, and its statement names the stop list its
+  sentinel holds.
 
 ### Changed
 

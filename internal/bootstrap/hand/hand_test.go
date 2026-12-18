@@ -33,6 +33,18 @@ type testSentinel struct {
 	// is over.
 	stuck bool
 	over  chan struct{}
+	// halt is why it is halted, nil while it goes on; looked counts the
+	// hand's looks at it.
+	halt   atomic.Pointer[sentinel.Halt]
+	looked atomic.Int64
+}
+
+func (s *testSentinel) Halted() (sentinel.Halt, bool) {
+	s.looked.Add(1)
+	if h := s.halt.Load(); h != nil {
+		return *h, true
+	}
+	return sentinel.Halt{}, false
 }
 
 func newSentinel(t *testing.T, words int) *testSentinel {
