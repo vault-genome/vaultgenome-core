@@ -529,6 +529,17 @@ func (h Heartbeat) Ended() bool {
 	return h.Status == StatusStopped && (h.Halt == nil || h.Halt.Reason == HaltTurnMoved)
 }
 
+// StoppedByOperator says whether the heartbeat says that the sentinel was
+// stopped by its operator: its process was stopped, and it names no halt,
+// or it halted under the operator's stop list. That is the one stop a
+// custodian stands down for, for the policy's stopped_grace_seconds. A
+// sentinel of a ring that halted because its custodians do not hear it, or
+// because the ring moved on, is silent to them: they count the silence
+// from its last heartbeat that was not so (ADR 0045, decisions 5 and 6).
+func (h Heartbeat) StoppedByOperator() bool {
+	return h.Status == StatusStopped && (h.Halt == nil || h.Halt.Reason == HaltOperator)
+}
+
 // HeartbeatCustody is the sentinel's account of its custodians: under
 // which policy it deals, and for each custodian what its newest word
 // says. It is the sentinel's reading of words the custodians signed; the

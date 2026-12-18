@@ -258,6 +258,7 @@ func (r *ring) executorConfig(i int) Config {
 		},
 		Anchors: simulatedAnchor,
 		Chooser: drillChooser{r},
+		Stop:    r.stopList(c),
 	}
 }
 

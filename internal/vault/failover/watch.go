@@ -104,7 +104,7 @@ type Watcher struct {
 	// kept was taken up.
 	aliveAt   time.Time
 	quietFrom time.Time
-	stoppedAt time.Time // when the executor first saw the sentinel say stopped
+	stoppedAt time.Time // when the executor first saw the sentinel say its operator stopped it
 	seen      map[string]bool
 	// subject is the machine watched, as the states and notes name it:
 	// the primary — or the standby, once it is the one that goes on.
@@ -388,7 +388,7 @@ func (w *Watcher) recall(now time.Time) bool {
 	w.unheld, w.unheldErr = nil, nil
 	w.hb, w.hbRaw, w.hbAt, w.quietFrom, w.recalled = &h, k.raw, m, now, true
 	w.keptSeq, w.keptOK = h.Seq, true
-	if h.Status == sentinel.StatusStopped {
+	if h.StoppedByOperator() {
 		w.stoppedAt = now
 	}
 	w.log.Info("the sentinel's last word is taken up from this authority's record", slog.String("watching", "the "+w.subject),
@@ -531,8 +531,20 @@ func (w *Watcher) observe() *Trigger {
 	}
 	switch {
 	case err == nil && (w.hb == nil || h.Seq > w.hb.Seq):
-		w.hb, w.hbRaw, w.hbAt, w.aliveAt, w.quietFrom, w.recalled = &h, raw, m, now, now, false
-		if h.Status != sentinel.StatusStopped {
+		alive, quiet := now, now
+		if h.Status == sentinel.StatusStopped && !h.StoppedByOperator() {
+			// A sentinel of a ring that halted because its custodians do not
+			// hear it, or because the ring moved on, speaks on and is silent
+			// all the same: the silence, and the last sign of life, are
+			// counted from its last heartbeat that was not so (ADR 0045,
+			// decision 5) — from now, for the first this watch takes.
+			alive, quiet = w.aliveAt, w.quietFrom
+			if quiet.IsZero() {
+				quiet = now
+			}
+		}
+		w.hb, w.hbRaw, w.hbAt, w.aliveAt, w.quietFrom, w.recalled = &h, raw, m, alive, quiet, false
+		if !h.StoppedByOperator() {
 			w.stoppedAt = time.Time{}
 		} else if w.stoppedAt.IsZero() {
 			w.stoppedAt = now
@@ -550,12 +562,12 @@ func (w *Watcher) observe() *Trigger {
 	trigger := func(kind TriggerKind) *Trigger {
 		return &Trigger{Kind: kind, At: w.hb.At, ObservedAt: now, AliveObservedAt: w.aliveAt, Kept: w.recalled, Evidence: w.hbRaw, Heartbeat: w.hb, PrimaryMeasurement: w.hbAt}
 	}
-	switch w.hb.Status {
-	case sentinel.StatusCompromised:
+	switch {
+	case w.hb.Status == sentinel.StatusCompromised:
 		if w.policy.Triggers.CompromiseReport {
 			return trigger(TriggerCompromise)
 		}
-	case sentinel.StatusStopped:
+	case w.hb.StoppedByOperator():
 		grace := time.Duration(w.policy.Triggers.StoppedGraceSeconds) * time.Second
 		if grace <= 0 {
 			w.State = fmt.Sprintf("the %s's sentinel was stopped by its operator: standing down", w.subject)
@@ -569,6 +581,11 @@ func (w *Watcher) observe() *Trigger {
 	}
 	if t := w.policy.Triggers.HeartbeatTimeoutSeconds; t > 0 && now.Sub(w.quietFrom) >= time.Duration(t)*time.Second {
 		return trigger(TriggerHeartbeatTimeout)
+	}
+	if h := w.hb.Halt; h != nil {
+		// Halted by itself, and not by its operator: the count runs on.
+		w.State = fmt.Sprintf("the %s's sentinel halted (%s): its silence is counted from its last heartbeat that was not so", w.subject, h.Reason)
+		return nil
 	}
 	w.State = "watching"
 	return nil

@@ -745,10 +745,11 @@ func TestRingExecutor_IsOfTheTurnOnItsCustodiansLog(t *testing.T) {
 	refused("a verifier for the primary", with(func(cfg *Config) { cfg.Primary = r.servers[0].verifier() }), byFleet)
 	refused("a standby's outbox", with(func(cfg *Config) { cfg.StandbyOutbox = t.TempDir() }), byFleet)
 	refused("a verifier for a standby", with(func(cfg *Config) { cfg.StandbySentinel = r.servers[1].verifier() }), byFleet)
-	const needed = "(Fleet), what it verifies a server's report with (Anchors) and what chooses the server a move goes to (Chooser) are required"
+	const needed = "(Fleet), what it verifies a server's report with (Anchors), what chooses the server a move goes to (Chooser) and what reads the operator's stop list (Stop) are required"
 	refused("nothing of the fleet's servers", with(func(cfg *Config) { cfg.Fleet = nil }), needed)
 	refused("nothing to verify a server's report with", with(func(cfg *Config) { cfg.Anchors = nil }), needed)
 	refused("nothing to choose by", with(func(cfg *Config) { cfg.Chooser = nil }), needed)
+	refused("nothing to read the operator's stop list by", with(func(cfg *Config) { cfg.Stop = nil }), needed)
 	refused("no copy of the primary's outbox", with(func(cfg *Config) {
 		cfg.Fleet = func(uint32, uint64) string { return "" }
 	}), "was given no copy of the outbox fleet server 1 has in turn 0")
@@ -769,8 +770,9 @@ func TestRingExecutor_IsOfTheTurnOnItsCustodiansLog(t *testing.T) {
 		"what it holds of fleet servers": func(cfg *Config) { cfg.Fleet = r.executorConfig(1).Fleet },
 		"anchors for fleet servers":      func(cfg *Config) { cfg.Anchors = simulatedAnchor },
 		"a chooser":                      func(cfg *Config) { cfg.Chooser = r.executorConfig(1).Chooser },
+		"a reader of the stop list":      func(cfg *Config) { cfg.Stop = r.executorConfig(1).Stop },
 	} {
-		if _, err := New(q.config(1, edit)); err == nil || !strings.Contains(err.Error(), "names no fleet: its move goes to the standby it names, and neither Fleet, Anchors nor Chooser is given") {
+		if _, err := New(q.config(1, edit)); err == nil || !strings.Contains(err.Error(), "names no fleet: its move goes to the standby it names, and neither Fleet, Anchors, Chooser nor Stop is given") {
 			t.Errorf("an executor under one standby given %s: %v", what, err)
 		}
 	}

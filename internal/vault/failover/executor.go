@@ -139,6 +139,16 @@ type Config struct {
 	// of this custodian's ring go (ADR 0044, decision 5). A custodian's
 	// board is one (Board).
 	Chooser Chooser
+	// Stop, under a policy that names a fleet, reads the operator's stop
+	// list as this custodian holds it: the reader its keeper and its board
+	// are given. While the list stops everything, or revokes the
+	// measurement of the primary of the turn the custodian is in, the
+	// custodian decides no move, releases nothing and confirms no restore
+	// (ADR 0045, decisions 3 and 7): a trigger it sees is recorded as not
+	// acted on, a decision the stop comes in the middle of is closed as not
+	// completed, and both records name the list's serial. A list that
+	// cannot be read stops the custodian at what it was doing.
+	Stop StopList
 }
 
 // Chooser chooses where the moves of a custodian's ring go (ADR 0044,
@@ -253,10 +263,10 @@ func wire(cfg Config) (*Executor, error) {
 	switch {
 	case fleet && (cfg.Outbox != "" || cfg.Primary != nil || cfg.StandbyOutbox != "" || cfg.StandbySentinel != nil):
 		return nil, errors.New("failover: under a policy that names a fleet the two ends of a move are fleet servers, and what this custodian holds of each comes by Fleet: Outbox, Primary, StandbyOutbox and StandbySentinel are not given")
-	case fleet && (cfg.Fleet == nil || cfg.Anchors == nil || cfg.Chooser == nil):
-		return nil, errors.New("failover: under a policy that names a fleet what this custodian holds of each fleet server (Fleet), what it verifies a server's report with (Anchors) and what chooses the server a move goes to (Chooser) are required")
-	case !fleet && (cfg.Fleet != nil || cfg.Anchors != nil || cfg.Chooser != nil):
-		return nil, fmt.Errorf("failover: policy serial %d names no fleet: its move goes to the standby it names, and neither Fleet, Anchors nor Chooser is given", cfg.Policy.Serial)
+	case fleet && (cfg.Fleet == nil || cfg.Anchors == nil || cfg.Chooser == nil || cfg.Stop == nil):
+		return nil, errors.New("failover: under a policy that names a fleet what this custodian holds of each fleet server (Fleet), what it verifies a server's report with (Anchors), what chooses the server a move goes to (Chooser) and what reads the operator's stop list (Stop) are required")
+	case !fleet && (cfg.Fleet != nil || cfg.Anchors != nil || cfg.Chooser != nil || cfg.Stop != nil):
+		return nil, fmt.Errorf("failover: policy serial %d names no fleet: its move goes to the standby it names, and neither Fleet, Anchors, Chooser nor Stop is given", cfg.Policy.Serial)
 	case (!fleet && cfg.Outbox == "") || cfg.Coordinator == nil || cfg.Audit == nil || cfg.Events == nil || cfg.IDs == nil || cfg.Clock == nil:
 		return nil, errors.New("failover: outbox, coordinator, audit log, ID generator and clock required")
 	case cfg.Poll <= 0 || (cfg.Policy.Custody == nil && cfg.ConfirmWait <= 0):
@@ -493,6 +503,10 @@ type decidedPayload struct {
 	// server was chosen by. In a declined decision, what was found when no
 	// server could be chosen.
 	Chosen *ChosenRecord `json:"chosen,omitempty"`
+	// StopSerial, in a decision declined under the operator's stop (ADR
+	// 0045, decision 3), is the serial of the stop list in force: the
+	// trigger is not acted on, and is decided anew after the lift.
+	StopSerial uint64 `json:"stop_serial,omitempty"`
 }
 
 // Failover acts on a trigger: choose the genome, record the decision,

@@ -4,6 +4,8 @@
 package failover
 
 import (
+	"fmt"
+
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 )
@@ -26,4 +28,42 @@ func (read StopList) Denies(kind tee.Provider, measurement []byte) (bool, string
 	}
 	stopped, why := list.Denies(kind, measurement)
 	return stopped, why, list, nil
+}
+
+// ringStop is what the operator's stop list a custodian of a ring holds
+// says of the ring (Executor.stopFor).
+type ringStop struct {
+	stops bool            // it stops everything, or revokes the turn's primary
+	why   string          // how, as a person reads it
+	list  revocation.List // the list, as the custodian holds it
+}
+
+// stopFor reads the operator's stop list (Config.Stop) and says whether it
+// is in force for the ring (ADR 0045, decision 3): whether it stops
+// everything, or revokes measurement — what the record of the turn's
+// primary attests — on that server's kind of TEE. That is what stops the
+// primary's sentinel, and while it holds the custodian decides no move,
+// releases nothing and confirms no restore (decision 7). A list that
+// cannot be read is an error: nothing is done on what is not known.
+func (e *Executor) stopFor(measurement []byte) (ringStop, error) {
+	p := e.cfg.Policy
+	s, ok := p.FleetServer(e.ring.Primary)
+	if !ok {
+		return ringStop{}, fmt.Errorf("failover: policy serial %d names no fleet server of index %d, the primary of turn %d", p.Serial, e.ring.Primary, e.ring.Turn)
+	}
+	stops, _, list, err := e.cfg.Stop.Denies(tee.Provider(s.Kind), measurement)
+	if err != nil {
+		return ringStop{}, fmt.Errorf("failover: custodian %d: the operator's stop list: %w", e.me.Index, err)
+	}
+	if !stops {
+		return ringStop{list: list}, nil
+	}
+	why := "it stops everything"
+	if !list.StopAll {
+		why = fmt.Sprintf("it revokes the measurement fleet server %d attests, the primary of turn %d", e.ring.Primary, e.ring.Turn)
+	}
+	if list.Reason != "" {
+		why += ": " + list.Reason
+	}
+	return ringStop{stops: true, why: why, list: list}, nil
 }

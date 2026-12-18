@@ -669,6 +669,22 @@ given release can still open.
   `halted` while its sentinel is halted and `standing_by` after the
   ring moved on from it, and its statement names the stop list its
   sentinel holds.
+- **The custodians of a ring decide no move under the operator's stop**
+  (ADR 0045, decisions 3, 5 and 7; `internal/vault/failover`,
+  `internal/genome/sentinel`). While the stop list a custodian holds
+  stops everything, or revokes the measurement the record of the
+  turn's primary attests, a trigger is recorded once as not acted on,
+  with the list's serial, and decided anew after the lift; a decision
+  the stop comes in the middle of carrying out, before the restore is
+  confirmed, is closed as not completed with the serial, nothing more
+  is released under it, no restore is confirmed and the turn is not
+  spent; every closing of a ring's decision under the stop names the
+  serial, and a list that cannot be read stops the custodian at what
+  it was doing. A sentinel of a ring that halted by itself — its
+  custodians not heard, or the ring moved on — is silent
+  to the custodians: no grace, the silence counted from its last
+  heartbeat at work. The executor of a ring is made only with the
+  reader of the stop list.
 
 ### Changed
 

@@ -109,6 +109,16 @@ func (o OpenDecision) cause() *sentinel.MoveCause {
 	return &sentinel.MoveCause{Trigger: string(o.Trigger), Sentinel: o.Sentinel, EvidenceSHA256: hex.EncodeToString(o.EvidenceSHA256)}
 }
 
+// measurement is what the record the decision stood on attests of the
+// primary (PrimaryMeasurementHex): nothing, where it said nothing.
+func (o OpenDecision) measurement() ([]byte, error) {
+	m, err := hex.DecodeString(o.PrimaryMeasurementHex)
+	if err != nil {
+		return nil, fmt.Errorf("failover: decision %s names the primary's measurement as %q, which is not hex", o.DecisionID, o.PrimaryMeasurementHex)
+	}
+	return m, nil
+}
+
 // notCompletedPayload is the JSON payload of a KindFailoverNotCompleted
 // audit event: a custodian's decision that ran out its life with no
 // restore confirmed.
@@ -129,6 +139,11 @@ type notCompletedPayload struct {
 	// custodian decides again in the turn before the decision's life has
 	// run out.
 	GaveUp *GaveUpStatement `json:"gave_up,omitempty"`
+	// StopSerial, where the operator's stop list was in force for the ring
+	// when the decision was closed (ADR 0045, decision 7), is its serial: a
+	// move the stop came in the middle of, or one whose server did not go
+	// on under it. The turn is not spent.
+	StopSerial uint64 `json:"stop_serial,omitempty"`
 }
 
 // policyInForcePayload is the JSON payload of a KindPolicyInForce audit
