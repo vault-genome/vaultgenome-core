@@ -498,6 +498,18 @@ lineage are the ring's and not a turn's. No policy is signed for a
 replacement (ADR 0042, decision 9), and a move does not take the ring
 back to the set the policy names.
 
+What a re-dealing has a custodian destroy goes as its shares go
+(decision 8): a share it kept, past the policy's count; the key of a
+share whose sharing the re-dealing replaced; the keys it offered there,
+once the re-dealing is over for it. The keeper of the turn the ring is
+in destroys them, over the chains of the turns before, while no decision
+of that turn is open and never while the operator's stop is in force for
+the ring (ADR 0045), and the record names the turn: that keeper alone
+reads the stop as it stands, at the measurement the turn's primary
+attests. A re-dealing is over by the count only once what the custodian
+keeps no longer reaches back past that turn's chain, for the generations
+of the turns before were dealt to sets that keeper does not see.
+
 A custodian's handshake with a fleet server carries the lineage of its
 set in force, as its handshake with a standby does (ADR 0042, decision
 9). The server holds each lineage it is given to the policy as the

@@ -782,6 +782,17 @@ given release can still open.
   generation now shows whole once the sentinel deals to a later key —
   what the keeper of a turn after counts by, and what the key of a
   share a re-dealing replaced goes by; before, it never did.
+- **Under a fleet a keeper tends a re-dealing, and the keeper of the
+  ring's turn destroys what it leaves** (ADR 0044, decisions 8 and 9;
+  `internal/vault/failover`): a keeper of a turn is given the place,
+  the machines of re-dealings, the lineage it was shown and the shares
+  a re-dealing made, and inherits no re-dealing of a policy before.
+  What a re-dealing has a custodian destroy — a share kept past the
+  count, the key of a share it replaced, the keys offered in it — the
+  keeper of the turn the ring is in destroys, over the chains of the
+  turns before, never while a decision of that turn is open or the
+  operator's stop is in force for the ring; the records name the
+  turn, and a share's the fleet's count.
 
 ### Changed
 

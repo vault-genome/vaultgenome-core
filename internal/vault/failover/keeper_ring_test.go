@@ -91,14 +91,21 @@ func TestRingKeeper_IsOfATurnByItsCustodiansLog(t *testing.T) {
 	const noStandby = "a keeper is given no standby to ask, and destroys by what the fleet holds whole by its custodian's own count (Held)"
 	refused("a standby to ask", with(0, 1, func(cfg *KeeperConfig) { cfg.Standby = r.holder }), noStandby)
 	refused("a verifier for a standby", with(0, 1, func(cfg *KeeperConfig) { cfg.StandbyVerifier = r.servers[1].verifier() }), noStandby)
-	const noRedealing = "it is given nothing of a re-dealing of that set"
-	refused("a place", with(0, 1, func(cfg *KeeperConfig) { cfg.Place = 1 }), noRedealing)
-	refused("the machines of re-dealings", with(0, 1, func(cfg *KeeperConfig) { cfg.Machines = r.machineVerifiers() }), noRedealing)
-	refused("a lineage shown", with(0, 1, func(cfg *KeeperConfig) { cfg.Shown = func() ([]byte, error) { return nil, nil } }), noRedealing)
-	refused("a lineage to show", with(0, 1, func(cfg *KeeperConfig) { cfg.Shows = func() string { return "" } }), noRedealing)
-	refused("shares of re-dealings", with(0, 1, func(cfg *KeeperConfig) { cfg.Redealt = unlisted{} }), noRedealing)
-	refused("re-dealings inherited", with(0, 1, func(cfg *KeeperConfig) { cfg.Inherited = []string{"r-1"} }), noRedealing)
-	refused("re-dealings to inherit", with(0, 1, func(cfg *KeeperConfig) { cfg.Inherits = func() ([]string, error) { return nil, nil } }), noRedealing)
+	// The set in force is the ring's (ADR 0044, decision 9): a keeper of a
+	// turn is given what a re-dealing of it made — its place, the machines
+	// of re-dealings with the set it shows, the lineage it was shown, the
+	// shares of re-dealings —, and inherits no re-dealing of a policy before.
+	made("a place", with(0, 1, func(cfg *KeeperConfig) { cfg.Place = 1 }))
+	refused("another place than its own", with(0, 1, func(cfg *KeeperConfig) { cfg.Place = 2 }), "as custodian 1, and it was given the place 2")
+	made("the machines of re-dealings and the set it shows", with(0, 1, func(cfg *KeeperConfig) {
+		cfg.Machines, cfg.Shows = r.machineVerifiers(), func() string { return "" }
+	}))
+	refused("the machines of re-dealings and no set to show", with(0, 1, func(cfg *KeeperConfig) { cfg.Machines = r.machineVerifiers() }), "Shows required with Machines")
+	made("a lineage shown", with(0, 1, func(cfg *KeeperConfig) { cfg.Shown = func() ([]byte, error) { return nil, nil } }))
+	made("shares of re-dealings", with(0, 1, func(cfg *KeeperConfig) { cfg.Redealt = unlisted{} }))
+	const noInheriting = "a keeper inherits no re-dealing of a policy before (Inherited, Inherits)"
+	refused("re-dealings inherited", with(0, 1, func(cfg *KeeperConfig) { cfg.Inherited = []string{"r-1"} }), noInheriting)
+	refused("re-dealings to inherit", with(0, 1, func(cfg *KeeperConfig) { cfg.Inherits = func() ([]string, error) { return nil, nil } }), noInheriting)
 	refused("a server the fleet does not name", with(0, 9, nil), "names no fleet server of index 9")
 
 	// A log that holds no move: the ring is in turn 0, on the fleet's primary.

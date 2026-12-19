@@ -330,9 +330,10 @@ func TestRingKeeper_OfTheTurnTheRingIsInCountsTheTurnsBefore(t *testing.T) {
 // custodian's keeper of turn 1 counts by its board, over the chain of turn
 // 0, which a closed keeper of its own tends once the move is done — the
 // sentinel of turn 1 sealed its first generation, 2, under the custodians'
-// words. It returns the keepers of turn 1, the closed keepers of turn 0,
-// that first generation, and the model on server 2.
-func (r *ring) movesToServerTwo(ks map[int]*Keeper, boards map[int]*Board, gen1 sentinel.SealRecord) (next, closed map[int]*Keeper, first sentinel.SealRecord, restored string) {
+// words. Edit, when given, changes the wiring of each custodian's keepers
+// of both turns. It returns the keepers of turn 1, the closed keepers of
+// turn 0, that first generation, and the model on server 2.
+func (r *ring) movesToServerTwo(ks map[int]*Keeper, boards map[int]*Board, gen1 sentinel.SealRecord, edit ...func(i int, cfg *KeeperConfig)) (next, closed map[int]*Keeper, first sentinel.SealRecord, restored string) {
 	r.t.Helper()
 	closed, next = map[int]*Keeper{}, map[int]*Keeper{}
 	restored = r.t.TempDir()
@@ -346,6 +347,9 @@ func (r *ring) movesToServerTwo(ks map[int]*Keeper, boards map[int]*Board, gen1 
 		next[i] = r.countingKeeper(i, 1, 2, boards[i], func(cfg *KeeperConfig) {
 			cfg.Earlier = []string{before}
 			cfg.Before = func() map[string]map[ids.KeyID]uint64 { return closed[i].Opens() }
+			for _, e := range edit {
+				e(i, cfg)
+			}
 		})
 		tend(r.t, next[i])
 		words1.answer(r.pol.Custody.Custodians[i-1].Endpoint, next[i])
@@ -359,6 +363,9 @@ func (r *ring) movesToServerTwo(ks map[int]*Keeper, boards map[int]*Board, gen1 
 		r.continued(r.custodians[i-1], "d-0", 0, 2, gen1, first)
 		cfg := r.turnKeeperConfig(i, 0, 1)
 		cfg.Closed = true
+		for _, e := range edit {
+			e(i, &cfg)
+		}
 		var err error
 		closed[i], err = NewKeeper(cfg)
 		must(r.t, err)

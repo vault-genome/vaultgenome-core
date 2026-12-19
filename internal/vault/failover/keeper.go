@@ -251,12 +251,23 @@ type KeeperConfig struct {
 	// policy's count by what servers in two places hold whole, by this
 	// custodian's own count (Held), and by the keeper of the turn the ring is
 	// in alone, which counts the chains of the turns before, tended closed
-	// (Before, Earlier); a closed chain's keeper counts nothing. It tends what
-	// the turn's sentinel deals to the policy's own set, and is given nothing
-	// of a re-dealing of that set (Place, Machines, Shown, Shows, Redealt,
-	// Inherited, Inherits). Its own copy of the chain (CopyTo) is kept by the
-	// turn: the chain of each turn in a place of its own. Nil and 0 under a
-	// policy that names one standby.
+	// (Before, Earlier); a closed chain's keeper counts nothing. The set of
+	// custodians in force is the ring's, not a turn's (ADR 0044, decision
+	// 9): the keeper of every turn tends what a re-dealing of that set put
+	// in force of its chain's generations (Redealt), a machine of the
+	// reserve that came into the set tends its place in every turn (Place,
+	// Shown), and a keeper that gives words says in them the set it can
+	// show (Machines, Shows). What a re-dealing has the custodian destroy —
+	// a share it kept, past the policy's count; the key of a share whose
+	// sharing it replaced; the keys offered in it, once it is over — the
+	// keeper of the turn the ring is in destroys as it destroys a key on the
+	// count: over the chains of the turns before, while no decision of its
+	// turn is open, and never while the operator's stop is in force for the
+	// ring. It inherits no re-dealing of a policy before (Inherited,
+	// Inherits): a fleet the operator changes while its ring runs is not
+	// carried out. Its own copy of the chain (CopyTo) is kept by the turn:
+	// the chain of each turn in a place of its own. Nil and 0 under a policy
+	// that names one standby.
 	Turn    *uint64
 	Server  uint32
 	Anchors func(kind tee.Provider) *tee.VerifierSpec
@@ -399,17 +410,24 @@ type shareDestroyedPayload struct {
 // re-dealing, as the record of every share destroyed where a re-dealing is
 // kept does (replace.GoneSharePayload).
 type redealtDestroyedPayload struct {
-	PolicySerial uint64    `json:"policy_serial"`
-	PolicySHA256 string    `json:"policy_sha256"`
-	Sentinel     string    `json:"sentinel"`
-	Index        uint32    `json:"index"`
-	Redealing    string    `json:"redealing"`
-	Generation   uint64    `json:"generation"`
-	KeyID        ids.KeyID `json:"key_id"`
-	Sharing      string    `json:"sharing"`
-	Reason       string    `json:"reason"`
-	// Standby is the standby's word the destruction rests on.
-	Standby     *standbyGround `json:"standby"`
+	PolicySerial uint64 `json:"policy_serial"`
+	PolicySHA256 string `json:"policy_sha256"`
+	Sentinel     string `json:"sentinel"`
+	// Turn is, under a policy that names a fleet, the turn of the chain
+	// whose keeper destroyed the share: the turn the ring was in. Absent
+	// under a policy that names one standby.
+	Turn       *uint64   `json:"turn,omitempty"`
+	Index      uint32    `json:"index"`
+	Redealing  string    `json:"redealing"`
+	Generation uint64    `json:"generation"`
+	KeyID      ids.KeyID `json:"key_id"`
+	Sharing    string    `json:"sharing"`
+	Reason     string    `json:"reason"`
+	// Standby is the standby's word the destruction rests on. Fleet is,
+	// under a policy that names a fleet, what the fleet held whole by this
+	// custodian's own count (ADR 0044, decision 8).
+	Standby     *standbyGround `json:"standby,omitempty"`
+	Fleet       *fleetGround   `json:"fleet,omitempty"`
 	DestroyedAt time.Time      `json:"destroyed_at"`
 }
 
@@ -785,8 +803,8 @@ func NewKeeper(cfg KeeperConfig) (*Keeper, error) {
 		return nil, errors.New("failover: under a policy that names a fleet no one server's word says that a later generation is held whole: a keeper is given no standby to ask, and destroys by what the fleet holds whole by its custodian's own count (Held)")
 	case fleet && cfg.Closed && (cfg.Held != nil || cfg.Before != nil || len(cfg.Earlier) > 0):
 		return nil, errors.New("failover: under a policy that names a fleet a closed chain's keeper counts nothing: the keeper of the turn the ring is in counts its keys (Held, Before, Earlier)")
-	case fleet && (cfg.Place != 0 || cfg.Machines != nil || cfg.Shown != nil || cfg.Shows != nil || cfg.Redealt != nil || len(cfg.Inherited) > 0 || cfg.Inherits != nil):
-		return nil, errors.New("failover: under a policy that names a fleet a keeper tends what the turn's sentinel deals to the policy's own set: it is given nothing of a re-dealing of that set")
+	case fleet && (len(cfg.Inherited) > 0 || cfg.Inherits != nil):
+		return nil, errors.New("failover: under a policy that names a fleet a keeper inherits no re-dealing of a policy before (Inherited, Inherits): a fleet the operator changes while its ring runs is not carried out (ADR 0044, What it assumes)")
 	case fleet && (cfg.Primary != nil || cfg.Anchors == nil):
 		return nil, errors.New("failover: under a policy that names a fleet a keeper holds the sentinel's reports to the server as the policy pins it: it is given what verifies a report of its kind (Anchors), and no verifier ready made (Primary)")
 	case !fleet && (cfg.Turn != nil || cfg.Server != 0 || cfg.Anchors != nil):
@@ -1350,8 +1368,9 @@ func (k *Keeper) readBack(e audit_event.AuditEvent) error {
 		// that re-dealing, of that sharing — it holds the generation no more,
 		// and the destruction is carried out if it was not (unfinished).
 		// The record of the keeper's own — a share past the policy's count,
-		// on the standby's word — has what a re-dealing's record of a
-		// destroyed share has (replace.GoneSharePayload), and that word.
+		// on the standby's word or on what the fleet held whole — has what a
+		// re-dealing's record of a destroyed share has
+		// (replace.GoneSharePayload), and that ground.
 		var of redealtDestroyedPayload
 		if err := json.Unmarshal(e.Payload, &of); err != nil {
 			return bad(err)
@@ -1365,9 +1384,10 @@ func (k *Keeper) readBack(e audit_event.AuditEvent) error {
 			}
 			// It is carried out if it was not: of the share by which the
 			// custodian held the generation, whoever recorded it; and of any
-			// share where the record is this keeper's own. What a re-dealing
-			// records of another share is that re-dealing's to finish.
-			if held || of.Standby != nil {
+			// share where the record is a keeper's own — on the standby's word,
+			// or on what the fleet held whole. What a re-dealing records of
+			// another share is that re-dealing's to finish.
+			if held || of.Standby != nil || of.Fleet != nil {
 				k.unkept[[2]string{of.Redealing, keyID}] = of.DestroyedAt
 			}
 			return nil
@@ -1836,13 +1856,25 @@ func (k *Keeper) spendGone() error {
 // set put out of force is over for it at once (replace.Member's
 // settling). The keys of a re-dealing not in force for it are left to
 // that.
+//
+// Under a fleet the keeper of the turn the ring is in judges it, while no
+// decision of its turn is open, and never while the operator's stop is in
+// force for the ring (ADR 0044, decisions 8 and 9; ADR 0045, decision 3):
+// what the custodian keeps is the ring's, and while it reaches past this
+// keeper's chain into the turns before (keepsBefore) — whose generations
+// were dealt to sets this keeper does not see — no re-dealing is over by
+// the count.
 func (k *Keeper) spendOver(trusted []sentinel.SealRecord, from uint64) error {
 	if k.cfg.Redealt == nil {
+		return nil
+	}
+	if k.turn != nil && (!k.counts || len(trusted) == 0 || k.keepsBefore(trusted, from)) {
 		return nil
 	}
 	k.setsMu.Lock()
 	sets := slices.Clone(k.sets)
 	k.setsMu.Unlock()
+	var stop *ringStop
 	for i := 1; i < len(sets); i++ {
 		// The sets that came in force by this re-dealing and after it: what
 		// was dealt to those, it does not deal.
@@ -1860,11 +1892,31 @@ func (k *Keeper) spendOver(trusted []sentinel.SealRecord, from uint64) error {
 		if kept {
 			continue
 		}
+		if k.turn != nil && stop == nil {
+			s, err := k.stopOfTheRing(trusted)
+			if err != nil {
+				return err
+			}
+			if stop = &s; s.stops {
+				return nil
+			}
+		}
 		if err := k.cfg.Redealt.SpendOver(sets[i].by, k.me.Index, k.now(), k.cfg.Journal); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// keepsBefore says whether, under a fleet, what this custodian keeps by the
+// sentinel's records and its clock (from, keepFrom) reaches past the start
+// of this keeper's chain into the chains of the turns before: the turn is
+// above 0, and its chain holds fewer generations than the policy keeps, or
+// none the policy's quarantine has passed. A generation's number goes on
+// from one turn to the next, and what is kept is the ring's. Trusted holds
+// a record.
+func (k *Keeper) keepsBefore(trusted []sentinel.SealRecord, from uint64) bool {
+	return k.turn.Turn > 0 && (len(trusted) < k.cfg.Policy.Custody.Retain() || from < trusted[0].Generation)
 }
 
 // acts runs what changes this custodian's log, its keys or its word:
@@ -2013,7 +2065,7 @@ func (k *Keeper) due(ctx context.Context, trusted []sentinel.SealRecord, from ui
 		entries = append(entries, k.destruction(o, ground, at))
 	}
 	for _, o := range shares {
-		entries = append(entries, k.unkeeping(o, word, at))
+		entries = append(entries, k.unkeeping(o, ground, at))
 	}
 	return entries, nil
 }
@@ -2038,7 +2090,9 @@ func keptFrom(trusted []sentinel.SealRecord, index int, retain int) uint64 {
 
 // dueOnTheFleet is due under a policy that names a fleet (ADR 0044,
 // decision 8): a key outlived by the sentinel's records and this
-// custodian's clock (outlived) is destroyed when, beside that, servers in
+// custodian's clock (outlived), and a share kept of a re-dealing of a
+// generation the policy no longer keeps (outlivedShares), is destroyed
+// when, beside that, servers in
 // two places or more hold whole, by statements this custodian verified
 // itself (Held), a generation later than every one the key may open — what
 // opens the newest such generation and the policy's retain_generations − 1
@@ -2047,13 +2101,18 @@ func keptFrom(trusted []sentinel.SealRecord, index int, retain int) uint64 {
 // of that turn is open on this custodian's log (counts): its count goes
 // over the chains of the turns before, which the custodian tends closed
 // (Before, Earlier), for a generation's number goes on from one turn to the
-// next. No key goes without that count.
+// next. Nothing goes without that count.
 func (k *Keeper) dueOnTheFleet(trusted []sentinel.SealRecord, from uint64) ([]entry, error) {
 	if k.cfg.Held == nil || !k.counts {
 		return nil, nil
 	}
-	keys := k.outlived(trusted, from, k.now())
-	if len(keys) == 0 {
+	now := k.now()
+	keys := k.outlived(trusted, from, now)
+	shares, err := k.outlivedShares(trusted, from, now)
+	if err != nil {
+		return nil, err
+	}
+	if len(keys) == 0 && len(shares) == 0 {
 		return nil, nil
 	}
 	held, err := k.cfg.Held()
@@ -2086,43 +2145,59 @@ func (k *Keeper) dueOnTheFleet(trusted []sentinel.SealRecord, from uint64) ([]en
 		}
 		return keep
 	})
+	shares = slices.DeleteFunc(shares, func(o outlivedShare) bool {
+		keep := o.generation >= bound
+		if keep {
+			kept++
+		}
+		return keep
+	})
 	if kept > 0 {
 		k.wait(fmt.Sprintf("servers in two places hold generation %d whole: what opens it and the %d before it is kept", w.Generation, p.Custody.Retain()-1))
 	}
-	if len(keys) == 0 {
+	if len(keys) == 0 && len(shares) == 0 {
 		return nil, nil
 	}
-	// The operator's stop in force for the ring stops every destruction
-	// (ADR 0045, decision 3), read as the executor reads it (ringStopIn): at
-	// the measurement the newest record of the primary this custodian
-	// trusts attests, held to the server's chip.
-	list, err := k.cfg.Stop()
-	if err != nil {
-		return nil, fmt.Errorf("failover: the operator's stop list: %w", err)
-	}
-	var m tee.Measurement
-	if src := k.source(); src.heldToAChip() {
-		if m, err = trusted[len(trusted)-1].Attested(src.verifier); err != nil {
-			return nil, fmt.Errorf("failover: the measurement the newest record of fleet server %d attests: %w", k.cfg.Server, err)
-		}
-	}
-	s, err := ringStopIn(p, list, k.cfg.Server, k.turn.Turn, m)
+	s, err := k.stopOfTheRing(trusted)
 	if err != nil {
 		return nil, err
 	}
 	if s.stops {
-		k.wait(fmt.Sprintf("the operator's stop list serial %d is in force for the ring (%s)", list.Serial, s.why))
+		k.wait(fmt.Sprintf("the operator's stop list serial %d is in force for the ring (%s)", s.list.Serial, s.why))
 		return nil, nil
 	}
 	k.waiting = ""
 	// Dated now: with the count in hand and the operator's stop read.
 	at := k.now()
 	ground := fleetGroundOf(held)
-	entries := make([]entry, 0, len(keys))
+	entries := make([]entry, 0, len(keys)+len(shares))
 	for _, o := range keys {
 		entries = append(entries, k.destruction(o, ground, at))
 	}
+	for _, o := range shares {
+		entries = append(entries, k.unkeeping(o, ground, at))
+	}
 	return entries, nil
+}
+
+// stopOfTheRing reads the operator's stop list and says whether it is in
+// force for the ring (ringStopIn), for the keeper of the turn the ring is
+// in: at the measurement the newest of trusted — the records of the turn's
+// primary this custodian trusts, one at least, for what is destroyed rests
+// on them — attests, held to the server's chip, as the executor reads it.
+// While it is, the custodian destroys nothing (ADR 0045, decision 3).
+func (k *Keeper) stopOfTheRing(trusted []sentinel.SealRecord) (ringStop, error) {
+	list, err := k.cfg.Stop()
+	if err != nil {
+		return ringStop{}, fmt.Errorf("failover: the operator's stop list: %w", err)
+	}
+	var m tee.Measurement
+	if src := k.source(); src.heldToAChip() {
+		if m, err = trusted[len(trusted)-1].Attested(src.verifier); err != nil {
+			return ringStop{}, fmt.Errorf("failover: the measurement the newest record of fleet server %d attests: %w", k.cfg.Server, err)
+		}
+	}
+	return ringStopIn(k.cfg.Policy, list, k.cfg.Server, k.turn.Turn, m)
 }
 
 // notHeldWhole says why a count holds no generation whole in two places:
@@ -2850,18 +2925,18 @@ func (k *Keeper) outlivedShares(trusted []sentinel.SealRecord, from uint64, now 
 }
 
 // unkeeping is the record of the destruction of one share kept of a
-// re-dealing and the act that follows it: the share, the standby's word it
-// rests on, and when — at, this custodian's clock once it had that word.
-func (k *Keeper) unkeeping(o outlivedShare, word *standbyWord, at time.Time) entry {
+// re-dealing and the act that follows it: the share, what it rests on —
+// the standby's word, or what the fleet holds whole by this custodian's
+// own count —, and when: at, this custodian's clock once it had that.
+func (k *Keeper) unkeeping(o outlivedShare, on destructionGround, at time.Time) entry {
 	p := k.cfg.Policy
-	on := standbyGroundOf(word)
 	of := [2]string{o.redealing, o.keyID}
 	return entry{
 		kind: audit_event.KindKeyShareDestroyed,
-		payload: redealtDestroyedPayload{PolicySerial: p.Serial, PolicySHA256: k.digest, Sentinel: k.sid, Index: k.me.Index,
+		payload: redealtDestroyedPayload{PolicySerial: p.Serial, PolicySHA256: k.digest, Sentinel: k.sid, Turn: k.turnOfRecords(), Index: k.me.Index,
 			Redealing: o.redealing, Generation: o.generation, KeyID: ids.KeyID(o.keyID), Sharing: o.sharing, DestroyedAt: at,
 			Reason:  fmt.Sprintf("the policy has this custodian keep its shares of %d generations, and it has held generation %d, a later one, for the policy's quarantine; %s", p.Custody.Retain(), o.after, on.says),
-			Standby: on.standby},
+			Standby: on.standby, Fleet: on.fleet},
 		then: func() error {
 			delete(k.redealt, o.keyID)
 			k.unkept[of] = at
@@ -2984,10 +3059,28 @@ func (k *Keeper) Opens() map[string]map[ids.KeyID]uint64 {
 // force by a re-dealing, and what the sentinel of the chain it tends dealt
 // to the key is over — that sentinel alone may deal to the key still, and
 // this keeper's copy of its chain shows whether it does.
+//
+// Under a fleet the keeper of the turn the ring is in destroys such keys,
+// while no decision of its turn is open, and no other keeper does (ADR
+// 0044, decisions 8 and 9): over its chain and the chains of the turns
+// before, which the custodian tends closed. A key of those chains is its
+// own once its run in each is over — the keeper of that chain shows it
+// whole (Before) —; a key that opens a share of a chain it does not count,
+// the chain of the turn after, is not. The operator's stop is read as it
+// stands for the ring, and the record names the turn.
 func (k *Keeper) replaced(trusted []sentinel.SealRecord) ([]entry, error) {
 	if len(k.redealt) == 0 {
 		// Nothing a re-dealing replaced.
 		return nil, nil
+	}
+	if k.turn != nil && !k.counts {
+		// Under a fleet the keeper of the turn the ring is in destroys: it
+		// reads the operator's stop as it stands for the ring.
+		return nil, nil
+	}
+	var before map[string]map[ids.KeyID]uint64
+	if k.turn != nil && k.cfg.Before != nil {
+		before = k.cfg.Before()
 	}
 	keys := k.cfg.Keys.Keys()
 	seq := map[string]uint64{}
@@ -3017,6 +3110,18 @@ func (k *Keeper) replaced(trusted []sentinel.SealRecord) ([]entry, error) {
 		// generations would take with it a share nothing has replaced.
 		own, others := opens[key.Tag], k.ofOthers(key.Tag)
 		switch {
+		case k.turn != nil:
+			// Under a fleet every share the key opens in another chain is of
+			// a chain before, and its run there is over: what it opens there
+			// by this custodian's log is among what that chain's keeper shows
+			// it to open where its run is whole — and what that keeper shows
+			// is opened as much. A share of a chain no closed keeper tends,
+			// the turn after's, is shown by none.
+			shown := before[key.Tag]
+			if len(own) == 0 && len(others) == 0 || !shownWhole(others, shown) {
+				continue
+			}
+			maps.Copy(others, shown)
 		case len(own) == 0 && (len(others) == 0 || k.cfg.Closed || k.ofOneChain(others)):
 			continue
 		case len(others) > 0 && k.cfg.Closed:
@@ -3038,7 +3143,18 @@ func (k *Keeper) replaced(trusted []sentinel.SealRecord) ([]entry, error) {
 		dues = append(dues, due{key, grounds, over})
 	}
 	p := k.cfg.Policy
-	if len(dues) > 0 {
+	switch {
+	case len(dues) > 0 && k.turn != nil:
+		// Under a fleet the operator's stop in force for the ring stops every
+		// destruction (ADR 0045, decision 3), read as the count reads it.
+		s, err := k.stopOfTheRing(trusted)
+		if err != nil {
+			return nil, err
+		}
+		if s.stops {
+			stays, dues = fmt.Sprintf("the operator's stop list serial %d is in force for the ring (%s)", s.list.Serial, s.why), nil
+		}
+	case len(dues) > 0:
 		// No standby's word is rested on, so no standby is named to the stop
 		// list: what is asked is whether it stops everything.
 		stopped, why, _, err := k.cfg.Stop.Denies(tee.Provider(k.to.Kind), nil)
@@ -3064,7 +3180,7 @@ func (k *Keeper) replaced(trusted []sentinel.SealRecord) ([]entry, error) {
 		tag := d.key.Tag
 		entries = append(entries, entry{
 			kind: audit_event.KindKeyShareDestroyed,
-			payload: shareDestroyedPayload{PolicySerial: p.Serial, Sentinel: k.sid, Index: k.me.Index, EscrowKey: tag,
+			payload: shareDestroyedPayload{PolicySerial: p.Serial, Sentinel: k.sid, Turn: k.turnOfRecords(), Index: k.me.Index, EscrowKey: tag,
 				Generations: generations, KeyIDs: keyIDs, DestroyedAt: at, Replaced: d.grounds,
 				Reason: "every share this key opens is of a sharing that a re-dealing replaced, and its new share is in force for this custodian; " + d.over},
 			then: func() error {
@@ -3077,6 +3193,18 @@ func (k *Keeper) replaced(trusted []sentinel.SealRecord) ([]entry, error) {
 		})
 	}
 	return entries, nil
+}
+
+// shownWhole says whether every share a key opens in the chains of the
+// turns before, by this custodian's log (took), is among what the keepers
+// of those chains show the key to open where its run is whole (Before).
+func shownWhole(took, shown map[ids.KeyID]uint64) bool {
+	for id := range took {
+		if _, ok := shown[id]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // grounds holds every generation a key is known to open — at least one —
