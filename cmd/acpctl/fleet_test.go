@@ -203,6 +203,7 @@ func TestFailover_IssueVerifyWithAFleet(t *testing.T) {
 		"a wait longer than a statement may be old": {with(append(append([]string{}, both...), "--fleet-answer", "2m")...), 1, "no longer than a statement may be old"},
 		"the wait for an answer and no fleet":       {with(append(append([]string{}, standby...), "--fleet-answer", "3s")...), 2, "go with the fleet"},
 		"the ring starts past the end":              {with(append(append([]string{}, both...), "--fleet-primary", "4")...), 1, "fleet.primary 4"},
+		"the ring starts past every fleet":          {with(append(append([]string{}, both...), "--fleet-primary", "4294967297")...), 2, "--fleet-primary 4294967297: the ring starts on one of the fleet's servers, and a fleet is at most 255"},
 		"three weights":                             {with(append(append([]string{}, both...), "--fleet-weights", "50,25,25")...), 2, "four numbers that add to 100"},
 		"a weight that is no number":                {with(append(append([]string{}, both...), "--fleet-weights", "40,20,20,x")...), 2, "is not a number"},
 		"weights of ninety":                         {with(append(append([]string{}, both...), "--fleet-weights", "40,20,20,10")...), 1, "the weights add to 100"},

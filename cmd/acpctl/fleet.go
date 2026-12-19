@@ -144,8 +144,14 @@ func fleetFromFlags(servers []string, primary uint, rule fleetRule) (*failover.F
 	if primary == 0 {
 		primary = 1
 	}
+	// The policy holds the primary to the fleet it names; it reads the
+	// number as a uint32, so a number past every fleet is refused here, as
+	// given, before it is narrowed.
+	if primary > failover.MaxFleetServers {
+		return nil, fmt.Errorf("--fleet-primary %d: the ring starts on one of the fleet's servers, and a fleet is at most %d", primary, failover.MaxFleetServers)
+	}
 	f := &failover.Fleet{
-		Primary: uint32(primary), //nolint:gosec // held to the fleet's size when the policy is signed
+		Primary: uint32(primary),
 		Rule: failover.Rule{FreshSeconds: int64(rule.fresh / time.Second), LagSeconds: int64(rule.lag / time.Second),
 			LeaseSeconds: int64(rule.lease / time.Second), AnswerSeconds: int64(rule.answer / time.Second)},
 	}
@@ -167,12 +173,16 @@ func fleetFromFlags(servers []string, primary uint, rule fleetRule) (*failover.F
 	if rule.minProcessors != 0 || rule.minMemory != 0 || rule.minRoom != 0 || rule.minAccelerators != 0 {
 		f.Rule.Resources = &failover.Resources{MinProcessors: rule.minProcessors, MinMemoryBytes: rule.minMemory, MinBundleRoomBytes: rule.minRoom, MinAccelerators: rule.minAccelerators}
 	}
+	// Each server's index is its place among the --fleet-server flags,
+	// from 1; the policy holds the fleet to its size.
+	var index uint32
 	for i, v := range servers {
 		s, err := fleetServerFromFlag(v)
 		if err != nil {
 			return nil, fmt.Errorf("--fleet-server %d: %w", i+1, err)
 		}
-		s.Index = uint32(i + 1) //nolint:gosec // a fleet is at most 255 servers, held when the policy is signed
+		index++
+		s.Index = index
 		f.Servers = append(f.Servers, s)
 	}
 	return f, nil
