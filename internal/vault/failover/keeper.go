@@ -627,12 +627,15 @@ type Keeper struct {
 	recordsMu sync.Mutex
 	byRecord  map[string]bool
 	// chains is the chain each generation is of, by its genome key: the ID
-	// of the sentinel that sealed it, as this custodian's own log has it —
-	// on the record of the share it took of the generation or of the fault
-	// it found, and on its records of the re-dealings that dealt it anew
+	// of the sentinel that sealed it and, under a fleet, the turn — by the
+	// chain's name (chainName) —, as this custodian's own log has it — on
+	// the record of the share it took of the generation or of the fault it
+	// found, and on its records of the re-dealings that dealt it anew
 	// (chainOf). A generation whose share has gone stays in it, and one that
-	// two records of the log give to two sentinels is in it as of none.
-	chains map[string]string
+	// two records of the log give to two chains is in it as of none.
+	// chainIDs gives each chain so named as its sentinel and its turn.
+	chains   map[string]string
+	chainIDs map[string]replace.Chain
 	// took are the shares this custodian's log has it take, of whichever
 	// sentinel's dealing, by the tag of the key of its own each was dealt
 	// to: their genome keys, each with its generation's number. Which chain
@@ -865,7 +868,7 @@ func NewKeeper(cfg KeeperConfig) (*Keeper, error) {
 		cfg: cfg, me: me, sid: pin.ID, pub: pin.Key, pin: pin, to: to, turn: turn, chain: chainName(pin.ID, turn), digest: hex.EncodeToString(cfg.Policy.Digest()), cameIn: ofReserve,
 		log:  cfg.Log.With(slog.Uint64("policy_serial", cfg.Policy.Serial), slog.Uint64("custodian", uint64(me.Index))),
 		held: map[string]heldShare{}, redealt: map[string]redealtShare{}, byRecord: map[string]bool{}, inherited: map[string]bool{}, notYet: map[string][]onLog{},
-		chains: map[string]string{}, took: map[string]map[string]uint64{},
+		chains: map[string]string{}, chainIDs: map[string]replace.Chain{}, took: map[string]map[string]uint64{},
 		seen: map[string]time.Time{}, faulted: map[string]string{}, destroyed: map[string]bool{}, stood: map[string]standing{},
 		unkept: map[[2]string]time.Time{}, spendIn: map[string]bool{}, others: map[string]bool{}, unknown: map[string]bool{},
 		sets: []inForce{{custodians: cfg.Policy.Custody.Custodians}},
@@ -1184,7 +1187,7 @@ func (k *Keeper) readBack(e audit_event.AuditEvent) error {
 			return bad(err)
 		}
 		chain := chainName(p.Sentinel, ringTurnOf(p.PolicySerial, p.Turn))
-		k.chainOf(string(p.KeyID), chain)
+		k.chainOf(string(p.KeyID), p.Sentinel, p.PolicySerial, p.Turn)
 		k.tookWith(p.EscrowKey, string(p.KeyID), p.Generation)
 		if chain == k.chain {
 			k.held[string(p.KeyID)] = heldShare{generation: p.Generation, sharing: p.Sharing, tag: p.EscrowKey}
@@ -1199,7 +1202,7 @@ func (k *Keeper) readBack(e audit_event.AuditEvent) error {
 			return bad(err)
 		}
 		chain := chainName(p.Sentinel, ringTurnOf(p.PolicySerial, p.Turn))
-		k.chainOf(string(p.KeyID), chain)
+		k.chainOf(string(p.KeyID), p.Sentinel, p.PolicySerial, p.Turn)
 		if chain == k.chain {
 			// The reason as a word carries it (bounded): a fault this
 			// custodian found at a failover is on its log with the reason
@@ -1253,7 +1256,7 @@ func (k *Keeper) readBack(e audit_event.AuditEvent) error {
 		// Which chain each generation is of is said by the record itself, of
 		// whatever policy and place it is: it is this machine's own.
 		for _, g := range p.Generations {
-			k.chainOf(g.KeyID, g.Sentinel)
+			k.chainOf(g.KeyID, g.Sentinel, p.PolicySerial, g.Turn)
 		}
 		if me := string(k.cfg.SigningKeyID); len(p.Generations) == 0 && p.Index == k.me.Index && int(p.Index) <= min(len(p.To), len(p.From)) &&
 			p.To[p.Index-1].ID == me && p.From[p.Index-1].ID != me {
@@ -1325,7 +1328,7 @@ func (k *Keeper) readBack(e audit_event.AuditEvent) error {
 			return bad(err)
 		}
 		for _, g := range p.Generations {
-			k.chainOf(g.KeyID, g.Sentinel)
+			k.chainOf(g.KeyID, g.Sentinel, p.PolicySerial, g.Turn)
 		}
 	case audit_event.KindKeyShareDestroyed:
 		// A share destroyed where the custodian keeps a re-dealing is no key
@@ -1400,30 +1403,47 @@ func ringTurnOf(serial uint64, turn *uint64) *sentinel.RingTurn {
 }
 
 // chainOf takes from a record of this custodian's log which chain a
-// generation is of: the sentinel the record names for its genome key. A
-// record that names none says nothing. One that names another sentinel
-// than a record before it leaves the generation of no chain: an honest
-// log has no such two, and what nothing settles no keeper counts.
-func (k *Keeper) chainOf(keyID, sentinelID string) {
+// generation is of: the sentinel the record names for its genome key and,
+// under a fleet, the turn it names, under the policy of the record's serial
+// (chainName). A record that names no sentinel says nothing. One that
+// names another chain than a record before it leaves the generation of no
+// chain: an honest log has no such two, and what nothing settles no keeper
+// counts.
+func (k *Keeper) chainOf(keyID, sentinelID string, serial uint64, turn *uint64) {
 	if sentinelID == "" {
 		return
 	}
-	if was, known := k.chains[keyID]; known && was != sentinelID {
-		sentinelID = noChain
+	name := chainName(sentinelID, ringTurnOf(serial, turn))
+	if was, known := k.chains[keyID]; known && was != name {
+		name = noChain
 	}
-	k.chains[keyID] = sentinelID
+	k.chains[keyID] = name
+	if name != noChain {
+		id := replace.Chain{Sentinel: sentinelID}
+		if turn != nil {
+			t := *turn
+			id.Turn = &t
+		}
+		k.chainIDs[name] = id
+	}
 }
 
-// ChainOf is the chain a generation is of, by the ID of its sentinel, as
-// this custodian's own log has it for the generation's genome key
-// (chainOf): none when its log says nothing of it, or gives it to two. It
-// is what the keeper has read of the log, and is asked while no pass of
-// this keeper is under way.
-func (k *Keeper) ChainOf(keyID string) string {
-	if s := k.chains[keyID]; s != noChain {
-		return s
+// ChainOf is the chain a generation is of — the ID of its sentinel and,
+// under a fleet, its turn — as this custodian's own log has it for the
+// generation's genome key (chainOf): none when its log says nothing of it,
+// or gives it to two. It is what the keeper has read of the log, and is
+// asked while no pass of this keeper is under way.
+func (k *Keeper) ChainOf(keyID string) replace.Chain {
+	name := k.chains[keyID]
+	if name == "" || name == noChain {
+		return replace.Chain{}
 	}
-	return ""
+	id := k.chainIDs[name]
+	if id.Turn != nil {
+		t := *id.Turn
+		id.Turn = &t
+	}
+	return id
 }
 
 // tookWith takes from a record of this custodian's log that it took, with
@@ -1690,7 +1710,7 @@ func (k *Keeper) Tend(ctx context.Context) error {
 				payload: custodyFaultPayload{PolicySerial: k.cfg.Policy.Serial, Sentinel: k.sid, Turn: k.turnOfRecords(), Index: k.me.Index, Generation: rec.Generation,
 					KeyID: ids.KeyID(rec.KeyID), Sharing: rec.Custody.Commitments.ID(), Reason: reason, FoundAt: now},
 				then: func() error {
-					k.chainOf(rec.KeyID, k.chain)
+					k.chainOf(rec.KeyID, k.sid, k.cfg.Policy.Serial, k.turnOfRecords())
 					k.faulted[rec.KeyID] = reason
 					// A fault found of a share it had taken ends the holding.
 					_, had := k.held[rec.KeyID]
@@ -1721,7 +1741,7 @@ func (k *Keeper) Tend(ctx context.Context) error {
 				payload: shareHeldPayload{PolicySerial: k.cfg.Policy.Serial, Sentinel: k.sid, Turn: k.turnOfRecords(), Index: k.me.Index, Generation: rec.Generation,
 					KeyID: ids.KeyID(rec.KeyID), Sharing: sharing, EscrowKey: tag, RecordSHA256: digest, HeldAt: now},
 				then: func() error {
-					k.chainOf(rec.KeyID, k.chain)
+					k.chainOf(rec.KeyID, k.sid, k.cfg.Policy.Serial, k.turnOfRecords())
 					k.tookWith(tag, rec.KeyID, rec.Generation)
 					k.tookBy(digest)
 					k.held[rec.KeyID] = heldShare{generation: rec.Generation, sharing: sharing, tag: tag}

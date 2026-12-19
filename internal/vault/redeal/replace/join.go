@@ -69,9 +69,14 @@ type RedealtGeneration struct {
 	// ID says how old the generation is in its own chain, and after a
 	// failover a custodian tends two: what it counts by generations it
 	// counts by the chain its own log names for each (failover.Keeper).
-	Sentinel   string `json:"sentinel"`
-	Sharing    string `json:"sharing"`
-	NewSharing string `json:"new_sharing"`
+	Sentinel string `json:"sentinel"`
+	// Turn is, under a policy that names a fleet, the turn of the ring the
+	// chain is of, under the policy the record names (Chain): the sentinel
+	// of a server that was the primary of more than one turn seals a chain
+	// in each.
+	Turn       *uint64 `json:"turn,omitempty"`
+	Sharing    string  `json:"sharing"`
+	NewSharing string  `json:"new_sharing"`
 }
 
 // RedealtPayload is the JSON payload of a KindKeySharesRedealt audit event
@@ -456,7 +461,7 @@ func (m Member) record(h accepted) error {
 		}
 		for _, g := range h.a.Generations {
 			n, _ := bundle.GenerationOf(g.KeyID)
-			p.Generations = append(p.Generations, RedealtGeneration{Generation: n, KeyID: g.KeyID, Sentinel: chains[g.KeyID], Sharing: g.Sharing, NewSharing: g.Commitments.ID()})
+			p.Generations = append(p.Generations, RedealtGeneration{Generation: n, KeyID: g.KeyID, Sentinel: chains[g.KeyID].Sentinel, Turn: chains[g.KeyID].Turn, Sharing: g.Sharing, NewSharing: g.Commitments.ID()})
 		}
 		payload, err := json.Marshal(p)
 		if err != nil {

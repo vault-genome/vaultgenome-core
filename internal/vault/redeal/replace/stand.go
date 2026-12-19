@@ -730,7 +730,7 @@ func (m Member) stood(own accepted, record told, holds func(keyID string) bool) 
 			}
 			n, _ := bundle.GenerationOf(g.KeyID)
 			gens = append(gens, g)
-			p.Generations = append(p.Generations, RedealtGeneration{Generation: n, KeyID: g.KeyID, Sentinel: chains[g.KeyID], Sharing: g.Sharing, NewSharing: g.Commitments.ID()})
+			p.Generations = append(p.Generations, RedealtGeneration{Generation: n, KeyID: g.KeyID, Sentinel: chains[g.KeyID].Sentinel, Turn: chains[g.KeyID].Turn, Sharing: g.Sharing, NewSharing: g.Commitments.ID()})
 		}
 		if len(own.a.Generations) > 0 && len(gens) == 0 {
 			return nil

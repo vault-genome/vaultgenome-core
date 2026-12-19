@@ -389,31 +389,32 @@ func (t *tending) sealed(keyID string) (replace.Sealed, bool) {
 // chained is a keeper as it says which chain a generation is of
 // (failover.Keeper.ChainOf).
 type chained interface {
-	ChainOf(keyID string) string
+	ChainOf(keyID string) replace.Chain
 }
 
 // chainOf is the chain a genome key's generation is of, by the ID of its
-// sentinel, as this machine's own log has it: what its dealings name for a
-// generation, and its records of a re-dealing (replace.Member.Chain), and
-// what the policy's count then goes by (failover.Keeper). The record of the
-// share it took of the generation names the sentinel that dealt it, and its
-// records of the re-dealings since name the chain again. Every keeper of
-// the tending reads the one log, each as far as its last pass: the first
-// that has the generation says. None when the log says nothing of it — of a
-// generation the machine comes to hold by a re-dealing its dealers say
-// (replace.Member), and no record under a sentinel's key read now does.
-func chainOf[K chained](keyID string, keepers []K) string {
+// sentinel and, under a fleet, its turn, as this machine's own log has it:
+// what its dealings name for a generation, and its records of a re-dealing
+// (replace.Member.Chain), and what the policy's count then goes by
+// (failover.Keeper). The record of the share it took of the generation
+// names the sentinel that dealt it, and its records of the re-dealings
+// since name the chain again. Every keeper of the tending reads the one
+// log, each as far as its last pass: the first that has the generation
+// says. None when the log says nothing of it — of a generation the machine
+// comes to hold by a re-dealing its dealers say (replace.Member), and no
+// record under a sentinel's key read now does.
+func chainOf[K chained](keyID string, keepers []K) replace.Chain {
 	for _, k := range keepers {
-		if s := k.ChainOf(keyID); s != "" {
-			return s
+		if c := k.ChainOf(keyID); c.Named() {
+			return c
 		}
 	}
-	return ""
+	return replace.Chain{}
 }
 
 // chainOf is the chain a genome key's generation is of, as the keepers of
 // the tending have it from the machine's log (chainOf).
-func (t *tending) chainOf(keyID string) string { return chainOf(keyID, t.keepers()) }
+func (t *tending) chainOf(keyID string) replace.Chain { return chainOf(keyID, t.keepers()) }
 
 // errLeft is what a keeper is told once this custodian has left the
 // shares that keeper tends.
@@ -847,11 +848,11 @@ func (h *custodianHost) redeal() error {
 			}
 			return nil, nil
 		},
-		Chain: func(keyID string) string {
+		Chain: func(keyID string) replace.Chain {
 			if t := h.tendingNow(); t != nil {
 				return t.chainOf(keyID)
 			}
-			return ""
+			return replace.Chain{}
 		},
 		Journal: h.redealJournal(kc.Journal),
 		Clock:   h.clock,

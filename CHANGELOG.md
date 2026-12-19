@@ -767,6 +767,14 @@ given release can still open.
   the chain the move restored is held to the policy and put in the turn's
   outbox, so the turn's first generation goes to the set in force; on a
   lineage that does not hold no sentinel is made.
+- **A re-dealing names the turn each generation's chain is of** (ADR
+  0044, decision 2; `internal/vault/redeal`, `internal/vault/failover`):
+  under a fleet a chain is a sentinel's in a turn of the ring, and a
+  dealing, the records of a re-dealing and a keeper now name the turn
+  beside the sentinel. A custodian of the ring could deal nothing anew
+  before: the name it gave its chain was no sentinel's ID, which the
+  form of a dealing asks for. A dealing under a policy of one standby
+  is unchanged.
 
 ### Changed
 

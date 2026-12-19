@@ -22,6 +22,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/replace"
 )
 
 // Under a policy that names a fleet a keeper tends the chain of one turn of
@@ -477,13 +478,15 @@ func TestRingKeeper_TendsTheChainOfItsTurnAndOfNoOther(t *testing.T) {
 		t.Fatalf("the keeper of turn 2 holds %v (%v) of what its custodian holds of turn 0; it took generation 0 by its record: %v, generation 1: %v", held, err, back.TookBy(gen0), back.TookBy(gen1))
 	}
 	// Which chain a generation is of, the custodian's log says: the sentinel
-	// that sealed it, and the turn it sealed it in.
-	for keyID, want := range map[string]string{
-		gen1.KeyID: s1.id() + " in turn 0 of policy serial 7",
-		gen3.KeyID: s2.id() + " in turn 1 of policy serial 7",
+	// that sealed it, and the turn it sealed it in — what a dealing of the
+	// generation names (replace.Member.Chain; statement.GenerationDealing).
+	zero, one := uint64(0), uint64(1)
+	for keyID, want := range map[string]replace.Chain{
+		gen1.KeyID: {Sentinel: s1.id(), Turn: &zero},
+		gen3.KeyID: {Sentinel: s2.id(), Turn: &one},
 	} {
-		if got := back.ChainOf(keyID); got != want {
-			t.Fatalf("the generation of %s is of the chain %q on custodian one's log, want %q", keyID, got, want)
+		if got := back.ChainOf(keyID); !got.Same(want) || got.Turn == nil {
+			t.Fatalf("the generation of %s is of the chain %+v on custodian one's log, want %s in turn %d", keyID, got, want.Sentinel, *want.Turn)
 		}
 	}
 

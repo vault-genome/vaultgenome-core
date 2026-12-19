@@ -61,15 +61,15 @@ type Replacing struct {
 	// commitments of the sharing the sentinel dealt of a genome key
 	// (Keeper.Sealed), and the sets of its lineage with the re-dealings
 	// that stand for it (Keeper.Lineage). Chain is the chain a genome key's
-	// generation is of, by the ID of its sentinel, as this machine's own log
-	// has it (Keeper.ChainOf) — none when its log says nothing of the
-	// generation: what its dealings name for a generation, and its records
-	// of a re-dealing (replace.Member.Chain).
+	// generation is of — the ID of its sentinel and, under a fleet, its turn
+	// — as this machine's own log has it (Keeper.ChainOf): none when its log
+	// says nothing of the generation. It is what its dealings name for a
+	// generation, and its records of a re-dealing (replace.Member.Chain).
 	Holds   func() ([]statement.Holding, error)
 	Share   func(keyID, sharing string) (keyshare.Share, error)
 	Sealed  func(keyID string) (replace.Sealed, bool)
 	Lineage func() ([][]statement.Seat, []string)
-	Chain   func(keyID string) string
+	Chain   func(keyID string) replace.Chain
 	// Journal opens this machine's audit log for the time of act, and Clock
 	// is its clock. Rand is what a dealing draws from: the system's when
 	// nil.

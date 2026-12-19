@@ -492,8 +492,8 @@ func TestReplacing_TheMachinesReplaceACustodianThatIsLost(t *testing.T) {
 		m.keeper.Changed()
 		tend(t, m.keeper)
 		for _, g := range gens {
-			if got := m.keeper.ChainOf(g.KeyID); got != sid {
-				t.Fatalf("%s: its keeper has generation %d of the chain %q, want %s", m.c.kid, g.Generation, got, sid)
+			if got := m.keeper.ChainOf(g.KeyID); got != (replace.Chain{Sentinel: sid}) {
+				t.Fatalf("%s: its keeper has generation %d of the chain %+v, want %s", m.c.kid, g.Generation, got, sid)
 			}
 		}
 	}

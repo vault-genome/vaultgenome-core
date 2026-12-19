@@ -26,6 +26,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/replace"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 )
 
@@ -706,8 +707,8 @@ func TestKeeper_AFaultIsSaidAndAnswered(t *testing.T) {
 	// the record of a share taken does: the keeper has the generation of
 	// that chain from then on, and so has one started again.
 	_, sid := q.pol.Sentinel()
-	if now, again := ks[1].ChainOf(gen0.KeyID), q.keeper(2, clock).ChainOf(gen0.KeyID); now != sid || again != sid {
-		t.Fatalf("after the fault the keeper has generation 0 of the chain %q; started again, of %q; want %s", now, again, sid)
+	if now, again := ks[1].ChainOf(gen0.KeyID), q.keeper(2, clock).ChainOf(gen0.KeyID); now != (replace.Chain{Sentinel: sid}) || again != (replace.Chain{Sentinel: sid}) {
+		t.Fatalf("after the fault the keeper has generation 0 of the chain %+v; started again, of %+v; want %s", now, again, sid)
 	}
 	// The same fault at the next pass is on record already.
 	tend(t, ks[1])

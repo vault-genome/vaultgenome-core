@@ -120,15 +120,17 @@ type Member struct {
 	// generation that no opening names — unless the set it was dealt to is
 	// the one the re-dealing deals to (replaces.go).
 	Sharing func(keyID string) (Sealed, bool)
-	// Chain gives the chain a genome key's generation is of, by the ID of
-	// the sentinel that sealed it, as this machine's own log has it — none
+	// Chain gives the chain a genome key's generation is of — by the ID of
+	// the sentinel that sealed it and, under a policy that names a fleet,
+	// the turn it was sealed in — as this machine's own log has it: none
 	// when its log says nothing of the generation, and none from a nil
 	// Chain. The record of a share it took from a sentinel names that
-	// sentinel, and its records of the re-dealings since name the chain
-	// again. It is what the machine's dealing names for a generation
-	// (statement.GenerationDealing.Sentinel), and what its records of its
-	// shares in the re-dealing name (RedealtGeneration.Sentinel; chains).
-	Chain func(keyID string) string
+	// sentinel and that turn, and its records of the re-dealings since name
+	// the chain again. It is what the machine's dealing names for a
+	// generation (statement.GenerationDealing.Sentinel and Turn), and what
+	// its records of its shares in the re-dealing name (RedealtGeneration;
+	// chains).
+	Chain func(keyID string) Chain
 	// Holds gives the sharings this machine holds a checked share of, for
 	// every generation of which it holds a share of a sharing that a
 	// re-dealing made: the one in force for it, and those it has joined in
@@ -192,32 +194,56 @@ type FaultPayload struct {
 	FoundAt    time.Time `json:"found_at"`
 }
 
+// Chain is the chain a genome key's generation is of: the ID of the
+// sentinel that sealed it, and — under a policy that names a fleet — the
+// turn of the ring it was sealed in, under the policy the re-dealing names
+// (ADR 0044, decision 2). A server may be the primary of more than one turn
+// under one sentinel key, and what it seals in each is a chain of its own.
+// The zero Chain is none.
+type Chain struct {
+	Sentinel string
+	Turn     *uint64
+}
+
+// Named says whether the chain is one: a sentinel's.
+func (c Chain) Named() bool { return c.Sentinel != "" }
+
+// Same says whether c and o are one chain: the same sentinel, in the same
+// turn or in none.
+func (c Chain) Same(o Chain) bool {
+	if c.Sentinel != o.Sentinel || (c.Turn == nil) != (o.Turn == nil) {
+		return false
+	}
+	return c.Turn == nil || *c.Turn == *o.Turn
+}
+
 // chain is the chain a genome key's generation is of, as this machine's own
 // log has it (Chain).
-func (m Member) chain(keyID string) string {
+func (m Member) chain(keyID string) Chain {
 	if m.Chain == nil {
-		return ""
+		return Chain{}
 	}
 	return m.Chain(keyID)
 }
 
 // chains gives the chain each generation of an acceptance of this machine's
-// is of, by the ID of its sentinel: what the machine's records of its shares
-// in the re-dealing name for it (RedealtGeneration.Sentinel), and what its
-// keeper's count then goes by. The machine's own log says first (Chain). Of
-// a generation its log says nothing of — it comes to hold it by this
+// is of, by the ID of its sentinel and its turn: what the machine's records
+// of its shares in the re-dealing name for it (RedealtGeneration), and what
+// its keeper's count then goes by. The machine's own log says first (Chain).
+// Of a generation its log says nothing of — it comes to hold it by this
 // re-dealing — the dealers say: each names the chain in its dealing, from
 // its own log, and the machine takes it when every dealing the acceptance
-// is of names one, and all the same. Its share is joined from all of them,
-// as many as the threshold: a chain they name with one voice is named by an
-// honest dealer while fewer than the threshold are not. Where one names
-// none, or two name two, the machine names none: the generation is counted
-// by nobody on it, and its share stays (failover.Keeper).
-func (m Member) chains(a statement.Acceptance) (map[string]string, error) {
-	out := map[string]string{}
-	var named map[string][]string
+// is of names one, and all the same — the same sentinel, in the same turn.
+// Its share is joined from all of them, as many as the threshold: a chain
+// they name with one voice is named by an honest dealer while fewer than
+// the threshold are not. Where one names none, or two name two, the machine
+// names none: the generation is counted by nobody on it, and its share
+// stays (failover.Keeper).
+func (m Member) chains(a statement.Acceptance) (map[string]Chain, error) {
+	out := map[string]Chain{}
+	var named map[string][]Chain
 	for _, g := range a.Generations {
-		if own := m.chain(g.KeyID); own != "" {
+		if own := m.chain(g.KeyID); own.Named() {
 			out[g.KeyID] = own
 			continue
 		}
@@ -230,7 +256,7 @@ func (m Member) chains(a statement.Acceptance) (map[string]string, error) {
 		// Every dealing the acceptance is of, and one at least: each names
 		// what the first names. What they all leave unnamed stays so.
 		of := named[g.KeyID]
-		if len(of) > 0 && len(of) == len(a.Dealings) && !slices.ContainsFunc(of, func(s string) bool { return s != of[0] }) {
+		if len(of) > 0 && len(of) == len(a.Dealings) && of[0].Named() && !slices.ContainsFunc(of, func(c Chain) bool { return !c.Same(of[0]) }) {
 			out[g.KeyID] = of[0]
 		}
 	}
@@ -240,12 +266,12 @@ func (m Member) chains(a statement.Acceptance) (map[string]string, error) {
 // named gives, for each generation, the chain that each dealing an
 // acceptance is of names for it, as this machine keeps those dealings: one
 // entry for each dealing that deals the generation.
-func (m Member) named(a statement.Acceptance) (map[string][]string, error) {
+func (m Member) named(a statement.Acceptance) (map[string][]Chain, error) {
 	said, err := m.Kept.Said(kept.Dealing)
 	if err != nil {
 		return nil, err
 	}
-	out := map[string][]string{}
+	out := map[string][]Chain{}
 	for _, ref := range a.Dealings {
 		for _, s := range said {
 			if s.Digest != ref.SHA256 {
@@ -256,7 +282,7 @@ func (m Member) named(a statement.Acceptance) (map[string][]string, error) {
 				return nil, fmt.Errorf("replace: a dealing this machine keeps, of place %d: %w", ref.Place, err)
 			}
 			for _, g := range d.Generations {
-				out[g.KeyID] = append(out[g.KeyID], g.Sentinel)
+				out[g.KeyID] = append(out[g.KeyID], Chain{Sentinel: g.Sentinel, Turn: g.Turn})
 			}
 			break
 		}

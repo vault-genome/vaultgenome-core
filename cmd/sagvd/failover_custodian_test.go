@@ -1292,9 +1292,9 @@ func TestCustodianHost_ARedealingThatWaitsIsSaidAfterThePolicysTime(t *testing.T
 
 // logged is a keeper as it says which chain a generation is of: what it has
 // read of the machine's log.
-type logged map[string]string
+type logged map[string]replace.Chain
 
-func (l logged) ChainOf(keyID string) string { return l[keyID] }
+func (l logged) ChainOf(keyID string) replace.Chain { return l[keyID] }
 
 // Which chain a generation is of — what a machine names in its dealings and
 // on its records of a re-dealing (replace.Member.Chain) — its own log says,
@@ -1302,21 +1302,26 @@ func (l logged) ChainOf(keyID string) string { return l[keyID] }
 // as its last pass, and the first that has the generation says. Nothing
 // says it of a generation that is on no keeper's reading of the log.
 func TestCustodianHost_WhichChainAGenerationIsOf(t *testing.T) {
-	const standbys, primarys = "sentinel-00000000000000a1", "sentinel-00000000000000a2"
-	tends := logged{"taken-from-the-standbys": standbys, "read-by-both": standbys, "read-apart": standbys}
+	standbys, primarys := replace.Chain{Sentinel: "sentinel-00000000000000a1"}, replace.Chain{Sentinel: "sentinel-00000000000000a2"}
+	// Under a fleet a chain is a sentinel's in a turn (ADR 0044, decision 2):
+	// the turn comes with it.
+	turn := uint64(4)
+	ofATurn := replace.Chain{Sentinel: "sentinel-00000000000000a3", Turn: &turn}
+	tends := logged{"taken-from-the-standbys": standbys, "read-by-both": standbys, "read-apart": standbys, "of-a-turn": ofATurn}
 	closed := logged{"taken-from-the-primarys": primarys, "read-by-both": standbys, "read-by-the-second-alone": primarys, "read-apart": primarys}
-	for keyID, want := range map[string]string{
+	for keyID, want := range map[string]replace.Chain{
 		"taken-from-the-standbys":  standbys,
 		"taken-from-the-primarys":  primarys,
 		"read-by-both":             standbys,
 		"read-by-the-second-alone": primarys,
 		"read-apart":               standbys, // the keeper that tends is asked first
-		"on-no-log":                "",
+		"of-a-turn":                ofATurn,
+		"on-no-log":                {},
 	} {
 		require.Equal(t, want, chainOf(keyID, []logged{tends, closed}), keyID)
 	}
-	require.Empty(t, chainOf("taken-from-the-primarys", []logged{tends}), "a keeper that has not read it says nothing")
-	require.Empty(t, chainOf("taken-from-the-primarys", []logged(nil)), "with no keeper nothing says")
+	require.False(t, chainOf("taken-from-the-primarys", []logged{tends}).Named(), "a keeper that has not read it says nothing")
+	require.False(t, chainOf("taken-from-the-primarys", []logged(nil)).Named(), "with no keeper nothing says")
 }
 
 // told is a keeper as the tending has it pass: what each of its passes puts
