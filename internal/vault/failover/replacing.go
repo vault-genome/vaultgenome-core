@@ -55,16 +55,18 @@ type Replacing struct {
 	// Store is where this machine keeps re-dealings, and the lineage it was
 	// shown when it came into a set.
 	Store *kept.Store
-	// Holds, Share, Sealed and Lineage are its keeper's: the sharings this
-	// machine holds a checked share of (Keeper.Holdings), its share of a
-	// genome key in one of them by the sharing (Keeper.ShareOf), the
-	// commitments of the sharing the sentinel dealt of a genome key
-	// (Keeper.Sealed), and the sets of its lineage with the re-dealings
-	// that stand for it (Keeper.Lineage). Chain is the chain a genome key's
+	// Holds, Share, Sealed and Chain are its keepers', as one machine has
+	// them (Keepers): the sharings this machine holds a checked share of
+	// (Keepers.Holdings), its share of a genome key in one of them by the
+	// sharing (Keepers.ShareOf), the commitments of the sharing the sentinel
+	// dealt of a genome key (Keepers.Sealed), and the chain a genome key's
 	// generation is of — the ID of its sentinel and, under a fleet, its turn
-	// — as this machine's own log has it (Keeper.ChainOf): none when its log
-	// says nothing of the generation. It is what its dealings name for a
-	// generation, and its records of a re-dealing (replace.Member.Chain).
+	// — as this machine's own log has it (Keepers.ChainOf): none when its log
+	// says nothing of the generation. That chain is what its dealings name
+	// for a generation, and its records of a re-dealing
+	// (replace.Member.Chain). Lineage is the sets of its lineage with the
+	// re-dealings that stand for it, as the keeper whose word the machine
+	// answers with has them (Keeper.Lineage).
 	Holds   func() ([]statement.Holding, error)
 	Share   func(keyID, sharing string) (keyshare.Share, error)
 	Sealed  func(keyID string) (replace.Sealed, bool)

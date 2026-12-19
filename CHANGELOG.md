@@ -825,6 +825,20 @@ given release can still open.
   other packages' tests, generation 0 having gone to an escrow key of the
   policy. The rig's sentinel seals generation 0 once it holds every
   custodian's word. No assertion changed.
+- **The keepers of one machine hold as one in `failover`, for the host
+  and the ring's rig alike** (`internal/vault/failover`, `keepers.go`;
+  `cmd/sagvd`). What a machine's keepers hold — of the chain it answers
+  with and of the chains it tends closed beside it — it holds once: a
+  round deals it, its opening names it, and a re-dealing asks a share
+  or the sentinel's record of whichever keeper has it. The host's
+  tending did that merging alone; it is `failover.Keepers` now, which
+  the tending gives its keepers by, and the ring's rig will run a
+  re-dealing over the keepers of two turns with. A machine with no
+  keeper holds nothing, and gives no share. Nothing the host does
+  changed. The tests moved with the merging, and the keepers of one
+  machine are tested as the machine has them: two of one chain, and
+  two of two turns of the ring, the later asked first and holding
+  nothing of the earlier.
 
 ### Fixed
 

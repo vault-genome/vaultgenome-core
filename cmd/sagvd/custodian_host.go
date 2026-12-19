@@ -165,48 +165,16 @@ type tending struct {
 }
 
 // keepers are the tending's keepers: the one whose word is answered with,
-// and the keepers of the closed chains beside it.
-func (t *tending) keepers() []*failover.Keeper {
-	return append([]*failover.Keeper{t.keeper}, t.closed...)
+// and the keepers of the closed chains beside it — one machine's keepers,
+// as what they hold goes into its rounds (failover.Keepers).
+func (t *tending) keepers() failover.Keepers {
+	return append(failover.Keepers{t.keeper}, t.closed...)
 }
 
-// tend is a pass of every keeper of the tending, one after the other. The
-// keepers read one log, the custodian's: when a pass has put something on
-// it — a share taken, a fault, a destruction — the others are told
-// (failover.Keeper.Changed), and each reads the log on before its own pass
-// does anything else. What one took with a key the others count that key
-// by, and a keeper that finds the log read short when it is to destroy
-// decides again a pass later (failover.Keeper).
-func (t *tending) tend(ctx context.Context) error {
-	return tendEach(ctx, t.keepers())
-}
-
-// passer is a keeper as the tending has it pass (failover.Keeper).
-type passer interface {
-	Tend(ctx context.Context) error
-	Recorded() uint64
-	Changed()
-}
-
-// tendEach is a pass of each keeper, in their order, each told of what a
-// pass before it — of another keeper's, in this round or one before — put
-// on the log they share (tend).
-func tendEach[K passer](ctx context.Context, keepers []K) error {
-	var errs []error
-	for i, k := range keepers {
-		was := k.Recorded()
-		errs = append(errs, k.Tend(ctx))
-		if k.Recorded() == was {
-			continue
-		}
-		for j, other := range keepers {
-			if j != i {
-				other.Changed()
-			}
-		}
-	}
-	return errors.Join(errs...)
-}
+// tend is a pass of every keeper of the tending, one after the other, each
+// told of what a pass before it put on the custodian's log
+// (failover.Keepers.Tend).
+func (t *tending) tend(ctx context.Context) error { return t.keepers().Tend(ctx) }
 
 // before is what the custodian's keys open in the chains before this
 // policy that the tending tends closed, as each one's keeper has it from
@@ -229,12 +197,8 @@ func (t *tending) before() map[string]map[ids.KeyID]uint64 {
 }
 
 // changed tells every keeper of the tending that something was put on the
-// custodian's log beside it (failover.Keeper.Changed).
-func (t *tending) changed() {
-	for _, k := range t.keepers() {
-		k.Changed()
-	}
-}
+// custodian's log beside it (failover.Keepers.Changed).
+func (t *tending) changed() { t.keepers().Changed() }
 
 // between is what a custodian does between two decisions of its own, once
 // one has run out its life with no restore confirmed and before it watches
@@ -272,149 +236,34 @@ func (h *custodianHost) recordedBeside() {
 
 // held is what a round deals: the genome keys every keeper of the tending
 // holds, each once — the keeper of the standby's chain's, then the closed
-// chain's —, as many as one opening names (statement.MaxGenerations): every
-// one of the first keeper, and of the next the newest that fit. A keeper
-// names no more than a word does (failover.Keeper.Held); two, after a
-// failover, can, and an opening of more is refused by every reader.
-func (t *tending) held() ([]string, error) {
-	var lists [][]string
-	for _, k := range t.keepers() {
-		ids, err := k.Held()
-		if err != nil {
-			return nil, err
-		}
-		lists = append(lists, ids)
-	}
-	return heldOf(lists), nil
-}
-
-// heldOf is what a round deals of what the keepers hold, each list in the
-// order of its generations: every key once, all of the first list and of
-// each next the newest that fit in one opening (statement.MaxGenerations).
-func heldOf(lists [][]string) []string {
-	var out []string
-	room := statement.MaxGenerations
-	for _, ids := range lists {
-		var fresh []string
-		for _, id := range ids {
-			if !slices.Contains(out, id) && !slices.Contains(fresh, id) {
-				fresh = append(fresh, id)
-			}
-		}
-		fresh = fresh[max(0, len(fresh)-room):]
-		room -= len(fresh)
-		out = append(out, fresh...)
-	}
-	return out
-}
+// chain's —, as many as one opening names (failover.Keepers.Held).
+func (t *tending) held() ([]string, error) { return t.keepers().Held() }
 
 // holdings is what this machine's opening names: what every keeper of the
-// tending holds, as one machine holds it (openingOf).
-func (t *tending) holdings() ([]statement.Holding, error) { return openingOf(t.keepers()) }
-
-// sharer is a keeper as what it holds goes into its machine's opening
-// (failover.Keeper.Sharings).
-type sharer interface {
-	Sharings() ([]failover.HeldGeneration, error)
-}
-
-// openingOf is what the opening of a machine names of what its keepers
-// hold together: the generations in order, and of each every sharing the
-// machine holds a checked share of, in one order (failover.MergeHeld) — not
-// one keeper's list after another's —, by the rule an opening is made by
-// (failover.OpeningOf; ADR 0042, decision 8). What a keeper cannot say is
-// the opening's error: it is made once, and not of less than the machine
-// holds.
-func openingOf[K sharer](keepers []K) ([]statement.Holding, error) {
-	var of [][]failover.HeldGeneration
-	// As many generations as one opening names, as a round deals them
-	// (heldOf): every one of the first keeper, and of the next the newest
-	// that fit. A generation a keeper before holds too costs no room: its
-	// sharings are merged into those of the one before.
-	room, taken := statement.MaxGenerations, map[string]bool{}
-	for _, k := range keepers {
-		held, err := k.Sharings()
-		if err != nil {
-			return nil, err
-		}
-		var fresh, again []failover.HeldGeneration
-		for _, g := range held {
-			if taken[g.KeyID] {
-				again = append(again, g)
-			} else {
-				fresh = append(fresh, g)
-			}
-		}
-		fresh = fresh[max(0, len(fresh)-room):]
-		room -= len(fresh)
-		for _, g := range fresh {
-			taken[g.KeyID] = true
-		}
-		of = append(of, append(again, fresh...))
-	}
-	held, err := failover.MergeHeld(of...)
-	if err != nil {
-		return nil, err
-	}
-	return failover.OpeningOf(held), nil
-}
+// tending holds, as one machine holds it (failover.Keepers.Holdings).
+func (t *tending) holdings() ([]statement.Holding, error) { return t.keepers().Holdings() }
 
 // shareOf is this machine's share of a generation in one of its sharings,
-// from whichever keeper of the tending holds it.
+// from whichever keeper of the tending holds it (failover.Keepers.ShareOf).
 func (t *tending) shareOf(keyID, sharing string) (keyshare.Share, error) {
-	var errs []error
-	for _, k := range t.keepers() {
-		sh, err := k.ShareOf(keyID, sharing)
-		if err == nil {
-			return sh, nil
-		}
-		errs = append(errs, err)
-	}
-	return keyshare.Share{}, errors.Join(errs...)
+	return t.keepers().ShareOf(keyID, sharing)
 }
 
 // sealed is what the sentinel's record of a generation says of its sharing,
-// from whichever keeper of the tending holds the record — or, of a chain
-// before this policy that this machine holds for its records alone, from
-// those records (custodianHost.refreshRecords).
+// from whichever keeper of the tending holds the record
+// (failover.Keepers.Sealed) — or, of a chain before this policy that this
+// machine holds for its records alone, from those records
+// (custodianHost.refreshRecords).
 func (t *tending) sealed(keyID string) (replace.Sealed, bool) {
-	for _, k := range t.keepers() {
-		if s, ok := k.Sealed(keyID); ok {
-			return s, true
-		}
+	if s, ok := t.keepers().Sealed(keyID); ok {
+		return s, true
 	}
 	return t.host.recordsSealed(keyID)
 }
 
-// chained is a keeper as it says which chain a generation is of
-// (failover.Keeper.ChainOf).
-type chained interface {
-	ChainOf(keyID string) replace.Chain
-}
-
-// chainOf is the chain a genome key's generation is of, by the ID of its
-// sentinel and, under a fleet, its turn, as this machine's own log has it:
-// what its dealings name for a generation, and its records of a re-dealing
-// (replace.Member.Chain), and what the policy's count then goes by
-// (failover.Keeper). The record of the share it took of the generation
-// names the sentinel that dealt it, and its records of the re-dealings
-// since name the chain again. Every keeper of the tending reads the one
-// log, each as far as its last pass: the first that has the generation
-// says. None when the log says nothing of it — of a generation the machine
-// comes to hold by a re-dealing its dealers say (replace.Member), and no
-// record under a sentinel's key read now does.
-func chainOf[K chained](keyID string, keepers []K) replace.Chain {
-	for _, k := range keepers {
-		if c := k.ChainOf(keyID); c.Named() {
-			return c
-		}
-	}
-	return replace.Chain{}
-}
-
 // chainOf is the chain a genome key's generation is of, as the keepers of
-// the tending have it from the machine's log (chainOf).
-func (t *tending) chainOf(keyID string) replace.Chain { return chainOf(keyID, t.keepers()) }
+// the tending have it from the machine's log (failover.Keepers.ChainOf).
+func (t *tending) chainOf(keyID string) replace.Chain { return t.keepers().ChainOf(keyID) }
 
 // errLeft is what a keeper is told once this custodian has left the
 // shares that keeper tends.

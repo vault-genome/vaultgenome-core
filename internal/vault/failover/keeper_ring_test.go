@@ -10,6 +10,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -410,6 +411,41 @@ func TestRingKeeper_TendsTheChainOfItsTurnAndOfNoOther(t *testing.T) {
 		ks[i].Changed()
 		if err := ks[i].Tend(ctx); err == nil || !strings.Contains(err.Error(), "the chain of turn 0 is tended closed") {
 			t.Fatalf("custodian %d's keeper of turn 0, its move done: %v", i, err)
+		}
+	}
+
+	// The machine's keepers give what each holds (Keepers): the keeper of
+	// turn 1, asked first, holds nothing of turn 0 — no record of its
+	// sentinel's, no share of its generations —; a round of the machine
+	// deals generation 0 of turn 0, and what the sentinel's record of it
+	// says and the machine's share of it come from the keeper of turn 0, its
+	// chain tended closed.
+	for _, i := range []int{2, 3} {
+		machine, sharing := Keepers{next[i], ks[i]}, gen0.Custody.Commitments.ID()
+		held, err := next[i].Held()
+		must(t, err)
+		if slices.Contains(held, gen0.KeyID) {
+			t.Fatalf("custodian %d's keeper of turn 1 holds generation 0 of turn 0", i)
+		}
+		if _, ok := next[i].Sealed(gen0.KeyID); ok {
+			t.Fatalf("custodian %d's keeper of turn 1 has the sentinel's record of generation 0 of turn 0", i)
+		}
+		if _, err := next[i].ShareOf(gen0.KeyID, sharing); err == nil {
+			t.Fatalf("custodian %d's keeper of turn 1 gives a share of generation 0 of turn 0", i)
+		}
+		dealt, err := machine.Held()
+		must(t, err)
+		if !slices.Contains(dealt, gen0.KeyID) {
+			t.Fatalf("a round of custodian %d's machine deals %v: not generation 0 of turn 0, which its keeper of turn 0 holds", i, dealt)
+		}
+		got, ok := machine.Sealed(gen0.KeyID)
+		if want, had := ks[i].Sealed(gen0.KeyID); !ok || !had || !reflect.DeepEqual(got, want) {
+			t.Fatalf("custodian %d's machine has the record of generation 0 say %+v (%v); its keeper of turn 0, %+v (%v)", i, got, ok, want, had)
+		}
+		share, err := machine.ShareOf(gen0.KeyID, sharing)
+		must(t, err)
+		if want, err := ks[i].ShareOf(gen0.KeyID, sharing); err != nil || !reflect.DeepEqual(share, want) {
+			t.Fatalf("custodian %d's machine's share of generation 0 is not the one its keeper of turn 0 holds (%v)", i, err)
 		}
 	}
 

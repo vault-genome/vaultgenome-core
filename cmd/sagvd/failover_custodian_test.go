@@ -15,7 +15,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
-	"errors"
 	"io"
 	"log/slog"
 	"math/big"
@@ -1288,98 +1287,6 @@ func TestCustodianHost_ARedealingThatWaitsIsSaidAfterThePolicysTime(t *testing.T
 	require.Equal(t, &stood, said.StoodAt)
 	_, none := waited(replace.Waiting{Stood: stood}, to, began, began.Add(time.Hour), lost)
 	require.Empty(t, none, "said while nothing waits")
-}
-
-// logged is a keeper as it says which chain a generation is of: what it has
-// read of the machine's log.
-type logged map[string]replace.Chain
-
-func (l logged) ChainOf(keyID string) replace.Chain { return l[keyID] }
-
-// Which chain a generation is of — what a machine names in its dealings and
-// on its records of a re-dealing (replace.Member.Chain) — its own log says,
-// as its keepers have read it: every keeper reads the one log, each as far
-// as its last pass, and the first that has the generation says. Nothing
-// says it of a generation that is on no keeper's reading of the log.
-func TestCustodianHost_WhichChainAGenerationIsOf(t *testing.T) {
-	standbys, primarys := replace.Chain{Sentinel: "sentinel-00000000000000a1"}, replace.Chain{Sentinel: "sentinel-00000000000000a2"}
-	// Under a fleet a chain is a sentinel's in a turn (ADR 0044, decision 2):
-	// the turn comes with it.
-	turn := uint64(4)
-	ofATurn := replace.Chain{Sentinel: "sentinel-00000000000000a3", Turn: &turn}
-	tends := logged{"taken-from-the-standbys": standbys, "read-by-both": standbys, "read-apart": standbys, "of-a-turn": ofATurn}
-	closed := logged{"taken-from-the-primarys": primarys, "read-by-both": standbys, "read-by-the-second-alone": primarys, "read-apart": primarys}
-	for keyID, want := range map[string]replace.Chain{
-		"taken-from-the-standbys":  standbys,
-		"taken-from-the-primarys":  primarys,
-		"read-by-both":             standbys,
-		"read-by-the-second-alone": primarys,
-		"read-apart":               standbys, // the keeper that tends is asked first
-		"of-a-turn":                ofATurn,
-		"on-no-log":                {},
-	} {
-		require.Equal(t, want, chainOf(keyID, []logged{tends, closed}), keyID)
-	}
-	require.False(t, chainOf("taken-from-the-primarys", []logged{tends}).Named(), "a keeper that has not read it says nothing")
-	require.False(t, chainOf("taken-from-the-primarys", []logged(nil)).Named(), "with no keeper nothing says")
-}
-
-// told is a keeper as the tending has it pass: what each of its passes puts
-// on the log, in turn; how often it was told that something was put there
-// beside it; and how often it had been told when each of its passes began.
-type told struct {
-	puts    []uint64
-	put     uint64
-	changed int
-	began   []int
-	err     error
-}
-
-func (k *told) Tend(context.Context) error {
-	if n := len(k.began); n < len(k.puts) {
-		k.put += k.puts[n]
-	}
-	k.began = append(k.began, k.changed)
-	return k.err
-}
-
-func (k *told) Recorded() uint64 { return k.put }
-func (k *told) Changed()         { k.changed++ }
-
-// The keepers of a tending read one log, the custodian's. When a pass of
-// one has put something on it — a share taken, a fault, a destruction —,
-// each of the others is told before its own next pass, and reads the log on
-// then: what one took with a key the others count that key by
-// (failover.Keeper). The keeper that put it there is not told of its own
-// records, and nobody is told of a pass that put nothing there. A pass that
-// fails is a pass still: the others are told of what it put on the log
-// before it failed, each passes, and the error is the round's.
-func TestCustodianHost_AKeeperIsToldWhenAnotherPutSomethingOnTheLog(t *testing.T) {
-	tends, closed, before := &told{puts: []uint64{1, 0, 2}}, &told{puts: []uint64{0, 3, 0}}, &told{}
-	keepers := []*told{tends, closed, before}
-	for round, want := range [][3][]int{
-		// The keeper that tends took a share: the two beside it are told
-		// before they pass.
-		{{0}, {1}, {1}},
-		// The keeper of the closed chain destroyed a key: the keeper that
-		// tends is told for its next pass, the third for this one.
-		{{0, 0}, {1, 1}, {1, 2}},
-		{{0, 0, 1}, {1, 1, 2}, {1, 2, 3}},
-		// A round that put nothing on the log tells nobody.
-		{{0, 0, 1, 1}, {1, 1, 2, 2}, {1, 2, 3, 3}},
-	} {
-		require.NoError(t, tendEach(t.Context(), keepers))
-		for i, k := range keepers {
-			require.Equal(t, want[i], k.began, "round %d, keeper %d: how often it had been told when each of its passes began", round+1, i+1)
-		}
-	}
-	require.Equal(t, []int{1, 2, 3}, []int{tends.changed, closed.changed, before.changed})
-
-	failing, last := &told{puts: []uint64{1}, err: errors.New("the copy of the standby's outbox is not read")}, &told{}
-	require.ErrorIs(t, tendEach(t.Context(), []*told{failing, last}), failing.err)
-	require.Equal(t, []int{1}, last.began, "the keeper after one whose pass failed was told of what that pass put on the log, and passed")
-	require.Zero(t, failing.changed)
-	require.NoError(t, tendEach(t.Context(), []*told(nil)))
 }
 
 // Beside the keeper that tends, the keeper of this policy's chain closed

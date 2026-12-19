@@ -3802,7 +3802,7 @@ func (k *Keeper) Sharings() ([]HeldGeneration, error) {
 // made, by the rule of OpeningOf: what its opening says when its set is
 // dealt anew and this keeper is the only one of its machine
 // (replace.Member.Holds). A machine with more keepers names what they hold
-// together (MergeHeld).
+// together (Keepers.Holdings).
 func (k *Keeper) Holdings() ([]statement.Holding, error) {
 	held, err := k.Sharings()
 	if err != nil {
