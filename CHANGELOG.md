@@ -850,6 +850,14 @@ given release can still open.
   both chains in force, and the sentinel of turn 1 seals the state anew
   for the set in force and deals the next generation to it. Only tests
   changed.
+- **The ring's drill moves on to turn 2 with the set the replacement
+  left** (`internal/vault/failover`, tests). The ring's fleet servers
+  hear the set in force as acp-bootstrap has them under a policy that
+  names a reserve. The sentinel of turn 1 is compromised; fleet server 3
+  assembles the key from the shares of custodian 1 and of the machine
+  that came in, in its place, as its receipt names them; custodian 2
+  follows; the sentinel of turn 2 deals to the set in force. Only tests
+  changed.
 
 ### Fixed
 

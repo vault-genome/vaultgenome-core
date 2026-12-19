@@ -4,13 +4,16 @@
 package failover
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
@@ -156,12 +159,17 @@ func (rr *ringReplacing) sealedAnew(server uint32, turn uint64, r statement.Rede
 // turn 1's wait: it has no record of them until it follows the move of turn
 // 0, as a custodian that released nothing does, by the first record of
 // turn 1 and the words beside it. Then the re-dealing stands with every
-// generation in force, and each of its keepers holds what the re-dealing
-// put in force of its own chain. The sentinel of turn 1 learns the set
-// from the words and the lineage, seals the state anew for it and deals
-// the next generation to it: every machine of the set takes its share —
-// the machine that came in in the place it took —, and nobody records a
-// fault.
+// generation in force: each keeper of the machine holds them all, and
+// gives the sentinel's record of its own chain's alone. The sentinel of
+// turn 1 learns the set from the words and the lineage, seals the state
+// anew for it and deals the next generation to it: every machine of the
+// set takes its share, the machine that came in in the place it took,
+// and nobody records a fault. Then the ring moves on with that set:
+// the sentinel of turn 1 is compromised; fleet server 3 hears the set in
+// force by the lineage that sentinel keeps and the machines carry, and
+// assembles the key from the shares of custodian 1 and of the machine
+// that came in, in its place; custodian 2 follows; the sentinel of turn
+// 2 deals to the set in force, and every machine of it takes its share.
 func TestRing_AReplacementTheRingGoesOnWith(t *testing.T) {
 	rr := newRingReplacing(t, 1)
 	r := rr.ring
@@ -211,7 +219,7 @@ func TestRing_AReplacementTheRingGoesOnWith(t *testing.T) {
 		tend(t, ks1[i])
 		words1.answer(m.named.Endpoint, ks1[i])
 	}
-	r.primary(2, 1, restored, filepath.Join(r.outboxOf(1, 0), gen1.Bundle), words1)
+	canary, results := r.primary(2, 1, restored, filepath.Join(r.outboxOf(1, 0), gen1.Bundle), words1)
 	r.heard(2, 1, ks1)
 	writeModel(t, restored, "weights v3, trained on server 2", 1.5, -2)
 	first := r.sealed(2, 1, 2)
@@ -355,4 +363,119 @@ func TestRing_AReplacementTheRingGoesOnWith(t *testing.T) {
 		t.Fatalf("the generation after the state sealed anew: %+v", next.Custody)
 	}
 	rr.x.dealtTo(next, set)
+
+	// The ring moves on with the set in force. An intruder reads the canary
+	// on fleet server 2: the sentinel of turn 1 reports the compromise and
+	// stops, and what it sealed last is what the set releases. Fleet server
+	// 3 takes the move.
+	must(t, os.WriteFile(canary, []byte("read by an intruder"), 0o600))
+	if res := <-results; res.Outcome != sentinel.OutcomeCompromised {
+		t.Fatalf("the sentinel of turn 1 ended %+v", res)
+	}
+	restores := r.receives(3, 1, 2)
+	r.goes.Store(3)
+	// The set releases: custodian 1 and the machine that came in, each by
+	// its executor, to the server chosen; custodian 2 releases nothing.
+	ctx := context.Background()
+	type ran struct {
+		m   *replacer
+		ex  *Executor
+		rep Report
+		err error
+	}
+	done := make(chan ran, 2)
+	for m, place := range map[*replacer]uint32{ms[1]: 0, in: 3} {
+		ex := rr.executorOf(m, place)
+		go func() {
+			rep, err := ex.Run(ctx)
+			done <- ran{m, ex, rep, err}
+		}()
+	}
+	runs := map[*replacer]ran{}
+	for range 2 {
+		select {
+		case d := <-done:
+			if d.err != nil || d.rep.Status != StatusRestored || d.rep.Genome == nil || d.rep.Genome.Generation != next.Generation || d.rep.Genome.BundleSHA256 != next.BundleSHA256 {
+				t.Fatalf("%s's move: %+v, genome %+v (%v); generation %d is the one to restore", d.m.c.kid, d.rep, d.rep.Genome, d.err, next.Generation)
+			}
+			runs[d.m] = d
+		case <-time.After(30 * time.Second):
+			t.Fatal("the set in force did not restore on fleet server 3")
+		}
+	}
+	// Fleet server 3 heard the set in force as the machines came to it — by
+	// the lineage its copy of turn 1's chain keeps, which the sentinel of
+	// turn 1 keeps beside its records, and by the one each machine of the
+	// set carries in its handshake —: the re-dealing, the machine that came
+	// in in place 3, and no place for the machine that was lost. Its receipt,
+	// signed, names the releases the key was assembled from: custodian 1's
+	// in place 1 and the machine that came in's in place 3, of the sharing
+	// the sentinel of turn 1 dealt to that set.
+	view, _ := r.sites[2].taking.Load().CustodyView()
+	places := map[string]uint32{}
+	for _, c := range view.Custodians {
+		places[c.SigningKeyID] = c.Index
+	}
+	if view.InForce != r1.ID() || len(places) != 3 || places[string(in.c.kid)] != 3 || places[string(lost.c.kid)] != 0 {
+		t.Fatalf("the set fleet server 3 holds in force: %+v", view)
+	}
+	want := []string{"1:" + string(ms[1].c.kid), "3:" + string(in.c.kid)}
+	for m, d := range runs {
+		c := d.rep.Custody
+		if c == nil {
+			t.Fatalf("%s's move names no custody", m.c.kid)
+		}
+		var by []string
+		for _, rel := range c.Releases {
+			by = append(by, fmt.Sprintf("%d:%s", rel.Index, rel.Custodian))
+		}
+		if used := c.ShareUsed != nil && *c.ShareUsed; !used || c.Sharing != next.Custody.Commitments.ID() || !slices.Equal(by, want) {
+			t.Fatalf("%s's receipt: its share used %v, the sharing %.12s, the releases %v; want its share used, the sharing %.12s, the releases %v", m.c.kid, used, c.Sharing, by, next.Custody.Commitments.ID(), want)
+		}
+	}
+
+	// Turn 2, on fleet server 3: the two that released give their words of
+	// it, and the server's sentinel goes on from the generation restored
+	// under them, learns the set in force from the words and the lineage,
+	// and deals to it what training on the server wrote.
+	state, parent := filepath.Join(restores, next.KeyID), filepath.Join(r.outboxOf(2, 1), next.Bundle)
+	placeOf := map[int]uint32{1: 0, 2: 0, 3: 3}
+	words2, ks2 := &keeperWords{keepers: map[string]*Keeper{}}, map[int]*Keeper{}
+	for i, m := range map[int]*replacer{1: ms[1], 3: in} {
+		ks2[i] = rr.turnKeeperOf(m, 2, 3, false, placeOf[i])
+		tend(t, ks2[i])
+		words2.answer(m.named.Endpoint, ks2[i])
+	}
+	r.primary(3, 2, state, parent, words2)
+	r.heard(3, 2, ks2)
+	writeModel(t, state, "weights v5, trained on server 3", 1.5, -2)
+	turn2 := r.sealed(3, 2, next.Generation+1)
+	if turn2.Custody == nil || turn2.Custody.InForce != r1.ID() || turn2.Custody.Turn == nil || *turn2.Custody.Turn != 2 || turn2.ParentBundleSHA256 != next.BundleSHA256 {
+		t.Fatalf("the first generation of turn 2: %+v, custody %+v", turn2, turn2.Custody)
+	}
+	// The move is done: the two that released record it, and custodian 2
+	// follows by their words.
+	for m, d := range runs {
+		released, err := ReleasedBy(d.rep)
+		must(t, err)
+		if cr, err := d.ex.Continue(ctx, released); err != nil || cr.Generation != turn2.Generation || cr.ParentGeneration != next.Generation {
+			t.Fatalf("%s recorded the move as %+v (%v)", m.c.kid, cr, err)
+		}
+	}
+	if rep, ok, err := rr.executorOf(ms[2], 0).FollowIfCarriedOut(); err != nil || !ok || rep.Status != StatusFollowed || rep.Continued == nil || rep.Continued.Generation != turn2.Generation {
+		t.Fatalf("custodian 2 follows the move of turn 1: %+v, %v, %v", rep, ok, err)
+	}
+	// Each machine of the set answers with its keeper of turn 2 and tends
+	// the chains of turns 1 and 0 closed beside it; each takes its share of
+	// the first generation of turn 2, and nobody records a fault.
+	for i, m := range map[int]*replacer{1: ms[1], 2: ms[2], 3: in} {
+		k := ks2[i]
+		if k == nil {
+			k = rr.turnKeeperOf(m, 2, 3, false, placeOf[i])
+		}
+		m.keeper, m.beside = k, []*Keeper{rr.turnKeeperOf(m, 1, 2, true, placeOf[i]), rr.turnKeeperOf(m, 0, 1, true, placeOf[i])}
+		m.machine().Changed()
+		tendMachine(t, m.machine())
+	}
+	rr.x.dealtTo(turn2, set)
 }

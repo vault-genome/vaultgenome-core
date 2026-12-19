@@ -366,10 +366,7 @@ func (r *ring) fleetServer(server, on uint32) *fleet.Server {
 	r.t.Helper()
 	site, s := r.sites[server-1], r.servers[on-1]
 	clock := shared_time.NewSystemClock()
-	resolver, indices := custodianKeys{}, map[ids.KeyID]uint32{}
-	for _, c := range r.custodians {
-		resolver[c.kid], indices[c.kid] = c.vk, c.index
-	}
+	resolver, indices := r.signers()
 	if site.roots == nil {
 		site.roots = map[uint32]string{}
 	}
@@ -419,6 +416,12 @@ func (r *ring) fleetServer(server, on uint32) *fleet.Server {
 		Rescan:      20 * time.Millisecond,
 		BearerToken: "drill-token",
 		Every:       time.Second, Clock: r.clock, Logger: slog.New(slog.DiscardHandler),
+	}
+	if len(r.reserve) > 0 {
+		// Under a policy that names a reserve the set of custodians in force
+		// is the ring's: the server hears it as acp-bootstrap has it (ADR
+		// 0044, decision 9).
+		cfg.SetOf = heardSet(r.pol, r.machineVerifiers())
 	}
 	if r.ownCopies {
 		cfg.Copies = r.chainsOf(server)

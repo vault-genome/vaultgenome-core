@@ -71,7 +71,18 @@ func (q *quorum) provideReserve(n int) {
 // every machine's signing key known to it.
 func (q *quorum) followingStandby() {
 	q.t.Helper()
-	pol, machines := q.pol, q.machineVerifiers()
+	pol := q.pol
+	resolver, indices := q.signers()
+	q.serve(resolver, &crosscloud.Custody{Threshold: pol.Custody.Threshold, Custodians: indices,
+		Lineage:     func() ([]byte, error) { return q.rest.Lineage(pol.Serial) },
+		KeepLineage: func(raw []byte) error { return q.rest.KeepLineage(pol.Serial, raw) },
+		SetOf:       heardSet(pol, q.machineVerifiers())})
+}
+
+// signers resolves the signing key of every machine the policy names — its
+// custodians and the machines of its reserve — and gives each custodian
+// its place, as a destination of a move knows them.
+func (q *quorum) signers() (custodianKeys, map[ids.KeyID]uint32) {
 	resolver, indices := custodianKeys{}, map[ids.KeyID]uint32{}
 	for _, c := range q.custodians {
 		resolver[c.kid], indices[c.kid] = c.vk, c.index
@@ -79,20 +90,26 @@ func (q *quorum) followingStandby() {
 	for _, c := range q.reserve {
 		resolver[c.kid] = c.vk
 	}
-	q.serve(resolver, &crosscloud.Custody{Threshold: pol.Custody.Threshold, Custodians: indices,
-		Lineage:     func() ([]byte, error) { return q.rest.Lineage(pol.Serial) },
-		KeepLineage: func(raw []byte) error { return q.rest.KeepLineage(pol.Serial, raw) },
-		SetOf: func(raw []byte) (crosscloud.InForce, error) {
-			members, redealings, err := pol.HoldLineage(machines, raw)
-			if err != nil {
-				return crosscloud.InForce{}, err
-			}
-			in := crosscloud.InForce{Custodians: map[ids.KeyID]uint32{}, Redealings: redealings}
-			for _, m := range members {
-				in.Custodians[ids.KeyID(m.SigningKeyID)] = m.Index
-			}
-			return in, nil
-		}})
+	return resolver, indices
+}
+
+// heardSet is how a destination hears the set of custodians in force under
+// a policy that names a reserve, as acp-bootstrap has it: a lineage held
+// to the policy with every machine's TEE verified, and the set it shows —
+// the machine in each place, and the lineage's re-dealings
+// (crosscloud.Custody.SetOf).
+func heardSet(pol Policy, machines MachineVerifiers) func(raw []byte) (crosscloud.InForce, error) {
+	return func(raw []byte) (crosscloud.InForce, error) {
+		members, redealings, err := pol.HoldLineage(machines, raw)
+		if err != nil {
+			return crosscloud.InForce{}, err
+		}
+		in := crosscloud.InForce{Custodians: map[ids.KeyID]uint32{}, Redealings: redealings}
+		for _, m := range members {
+			in.Custodians[ids.KeyID(m.SigningKeyID)] = m.Index
+		}
+		return in, nil
+	}
 }
 
 // The policy's side of a set in force: the set it names, the machines a
