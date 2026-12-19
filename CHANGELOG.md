@@ -853,6 +853,13 @@ given release can still open.
 
 ### Fixed
 
+- **The hand's tests give a process that stops when asked the time to say
+  so** (`internal/bootstrap/hand`, tests). A grace of 300 ms between the
+  ask and the kill was less than a busy machine takes to run a process's
+  trap, and a commit's run read that as a process that did not say it
+  was asked. The rig's grace is three seconds, with its reason beside it;
+  no rule of a test changed.
+
 - **A job seen finished is counted** (`cmd/sagvd`). The daemon recorded
   a job's outcome in its queue, where `GET /v1/jobs/{id}` reads it, and
   only then counted it in `sagvd_release_decisions_total` and

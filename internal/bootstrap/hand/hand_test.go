@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -91,6 +92,13 @@ func (s *testSentinel) beating() {
 	}()
 }
 
+// grace is the rig's grace: long enough for a process that stops when
+// asked to be scheduled and run its trap under the load of a whole test
+// run, so that "stopped when asked" says what the process did, and not
+// how busy the machine was. A test of the kill after the grace waits it
+// out.
+const grace = 3 * time.Second
+
 // Scripts of the operator's commands. Each puts its process ID in
 // $MARK/$NAME.started when it starts, and says "started" on its output.
 const (
@@ -143,7 +151,7 @@ func newHandRig(t *testing.T, s *testSentinel, train, answer string) *rig {
 	}
 	r.cfg = Config{
 		Sentinel: s, Words: 2, Train: cmd(Train, train), Answer: cmd(Answer, answer),
-		Grace: 300 * time.Millisecond, Deaf: 2 * time.Second, Every: 10 * time.Millisecond, Pause: 20 * time.Millisecond,
+		Grace: grace, Deaf: 2 * time.Second, Every: 10 * time.Millisecond, Pause: 20 * time.Millisecond,
 		Clock: time.Now, Log: slog.New(slog.NewTextHandler(r.log, nil)), Out: r.out,
 	}
 	return r
@@ -277,7 +285,7 @@ func TestHand_AProcessThatDoesNotStopIsKilledAfterTheGrace(t *testing.T) {
 		t.Fatalf("the model stopped %s after it was asked; the grace is %s", took, r.cfg.Grace)
 	}
 	train, answer := exitsOf(rep, Train), exitsOf(rep, Answer)
-	if len(train) != 1 || train[0].How != "killed after the grace of 300ms" || train[0].Code != -1 {
+	if len(train) != 1 || train[0].How != fmt.Sprintf("killed after the grace of %s", grace) || train[0].Code != -1 {
 		t.Fatalf("the training: %+v", train)
 	}
 	if len(answer) != 1 || answer[0].How != "stopped when asked" || answer[0].Code != 0 {
@@ -422,7 +430,7 @@ func TestHand_TheDaemonStoppingStopsTheModelBeforeTheSentinel(t *testing.T) {
 	cancel()
 	cancelled := time.Now()
 	rep = <-done
-	if rep.Err == nil || !strings.Contains(rep.Err.Error(), "the sentinel did not end within 300ms of being stopped") {
+	if rep.Err == nil || !strings.Contains(rep.Err.Error(), fmt.Sprintf("the sentinel did not end within %s of being stopped", grace)) {
 		t.Fatalf("a sentinel that did not end: %+v", rep)
 	}
 	if took := time.Since(cancelled); took > 2*r.cfg.Grace+2*time.Second {
