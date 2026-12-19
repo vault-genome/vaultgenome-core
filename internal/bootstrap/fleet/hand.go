@@ -105,7 +105,9 @@ func (r *handRun) running() bool {
 // started again. The hand of an earlier turn is stopped when a later
 // turn's move came here; and a turn the view shows another server went on
 // in, or a later one, is not run. While a hand runs, the view showing that
-// has its sentinel stand down: the ring moved on (ADR 0045, decision 6).
+// has its sentinel stand down: the ring moved on (ADR 0045, decision 6). A
+// turn that goes on from a restore has its sentinel deal to the set of
+// custodians in force as this server held it at that move (lineageInto).
 func (s *Server) tend() error {
 	h := s.cfg.Hand
 	turn, from, ok, err := s.handTurn()
@@ -158,11 +160,14 @@ func (s *Server) tend() error {
 			} else if err != nil {
 				return fmt.Errorf("fleet: %w", err)
 			}
-			p, err := s.restoredBundle(*from)
+			p, chain, err := s.restoredBundle(*from)
 			if err != nil {
 				return err
 			}
 			parent = &p
+			if err := s.lineageInto(outbox, chain, turn); err != nil {
+				return err
+			}
 		}
 	}
 	sn, err := h.Sentinel(turn, outbox, parent)
@@ -262,25 +267,68 @@ func (s *Server) putModel(r restorer.RingRestore) error {
 
 // restoredBundle is the bundle a restore came from, in this server's copy
 // of the chain of the turn it was restored in: the one of the generation
-// its receipt names, of the digest it names.
-func (s *Server) restoredBundle(r restorer.RingRestore) (bundle.Identity, error) {
+// its receipt names, of the digest it names; and that copy's directory.
+func (s *Server) restoredBundle(r restorer.RingRestore) (bundle.Identity, string, error) {
 	name := sentinel.BundleName(r.Generation)
 	for i := uint32(1); ; i++ {
 		if _, ok := s.cfg.SentinelOf(i); !ok {
 			break
 		}
-		path := filepath.Join(s.cfg.ChainDir(i, r.Turn), name)
-		id, err := bundle.Identify(path)
+		dir := s.cfg.ChainDir(i, r.Turn)
+		id, err := bundle.Identify(filepath.Join(dir, name))
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
 			continue
 		case err != nil:
-			return bundle.Identity{}, fmt.Errorf("fleet: %w", err)
+			return bundle.Identity{}, "", fmt.Errorf("fleet: %w", err)
 		case id.SHA256 == r.BundleSHA256:
-			return id, nil
+			return id, dir, nil
 		}
 	}
-	return bundle.Identity{}, fmt.Errorf("fleet: the bundle of generation %d that turn %d's move restored (%.12s) is in no copy of a chain of that turn here", r.Generation, r.Turn, r.BundleSHA256)
+	return bundle.Identity{}, "", fmt.Errorf("fleet: the bundle of generation %d that turn %d's move restored (%.12s) is in no copy of a chain of that turn here", r.Generation, r.Turn, r.BundleSHA256)
+}
+
+// lineageInto keeps, in the outbox of the turn this server goes on in, the
+// lineage of the set of custodians in force as this server held it at the
+// move it goes on from (ADR 0044, decision 9): the one kept beside the
+// chain that move restored — where the copies put the lineage the chain's
+// sentinel kept, and where the move's receiver kept one a custodian
+// carried —, held to the policy (Config.SetOf). The sentinel of the turn
+// then deals to the set it shows from its first generation, as a sentinel
+// deals by a lineage another hand put in its outbox (ADR 0042, decision 9).
+// An outbox that keeps a lineage keeps its own. Under a policy whose set
+// does not change, or with nothing kept beside the chain, nothing is put
+// there, and the sentinel deals to the set the policy names until the
+// custodians' words show it another. A lineage that does not hold to the
+// policy has no sentinel made on it: the turn's hand does not run.
+func (s *Server) lineageInto(outbox, chain string, turn uint64) error {
+	if s.cfg.SetOf == nil {
+		return nil
+	}
+	held, err := sentinel.ReadLineage(outbox, s.cfg.PolicySerial)
+	if err != nil {
+		return fmt.Errorf("fleet: the lineage the outbox of turn %d keeps: %w", turn, err)
+	}
+	if held != nil {
+		return nil
+	}
+	raw, err := sentinel.ReadLineage(chain, s.cfg.PolicySerial)
+	if err != nil {
+		return fmt.Errorf("fleet: the lineage kept beside the chain turn %d goes on from: %w", turn, err)
+	}
+	if raw == nil {
+		return nil
+	}
+	if _, err := s.cfg.SetOf(raw); err != nil {
+		return fmt.Errorf("fleet: the lineage kept beside the chain turn %d goes on from does not hold to the policy, and the sentinel of the turn is not made on it: %w", turn, err)
+	}
+	if err := os.MkdirAll(outbox, 0o700); err != nil {
+		return fmt.Errorf("fleet: %w", err)
+	}
+	if err := sentinel.WriteLineage(outbox, s.cfg.PolicySerial, raw); err != nil {
+		return fmt.Errorf("fleet: the lineage put in the outbox of turn %d: %w", turn, err)
+	}
+	return nil
 }
 
 // Role is what this server says it is (ADR 0044, decision 3): with a

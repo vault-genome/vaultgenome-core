@@ -761,6 +761,12 @@ given release can still open.
   lineage that heartbeat names by its digest, and no other bytes under
   its name. A fleet server whose copies reach past a replacement holds
   the set it left in force.
+- **The sentinel of a turn deals to the set its server held at the move**
+  (ADR 0044, decision 9; `internal/bootstrap/fleet`): before the sentinel
+  of a turn that goes on from a restore is made, the lineage kept beside
+  the chain the move restored is held to the policy and put in the turn's
+  outbox, so the turn's first generation goes to the set in force; on a
+  lineage that does not hold no sentinel is made.
 
 ### Changed
 
