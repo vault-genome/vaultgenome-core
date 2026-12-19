@@ -8,15 +8,19 @@
 // and from the other servers of the fleet when it does not. What it keeps
 // is what that sentinel sealed: a heartbeat, a compromise report and every
 // record under the sentinel's key and its chip's report, of the chain's
-// turn under the policy; the shares a record names, and — for a server of
-// the fleet — the bundles of the generations a failover under the policy
-// may restore, by the digest the record names. Copying adds files and
-// removes none. Nothing here writes a file: the sentinel package does.
+// turn under the policy; the lineage of the set of custodians it deals to,
+// by the digest its heartbeat names (ADR 0044, decision 9); the shares a
+// record names, and — for a server of the fleet — the bundles of the
+// generations a failover under the policy may restore, by the digest the
+// record names. Copying adds files and removes none. Nothing here writes a
+// file: the sentinel package does.
 package copies
 
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -206,10 +210,11 @@ func (c *Copier) check(ch Chain) error {
 	return nil
 }
 
-// chain is one pass over one chain: its heartbeat and compromise report;
-// its records, from the sentinel's last word down to the chain's first;
-// the shares of each, and — for a holder that takes bundles — the bundles
-// a failover may restore, the newest first.
+// chain is one pass over one chain: its heartbeat and compromise report,
+// and the lineage the heartbeat names; its records, from the sentinel's
+// last word down to the chain's first; the shares of each, and — for a
+// holder that takes bundles — the bundles a failover may restore, the
+// newest first.
 func (c *Copier) chain(ctx context.Context, ch Chain, rep *Report) {
 	name := ch.name()
 	if err := c.check(ch); err != nil {
@@ -219,6 +224,9 @@ func (c *Copier) chain(ctx context.Context, ch Chain, rep *Report) {
 	hb, first, ok := c.heartbeat(ctx, ch, rep)
 	if first != nil {
 		c.compromise(ctx, ch, *first, rep)
+	}
+	if ok {
+		c.lineage(ctx, ch, hb, rep)
 	}
 	if !ok || hb.Last == nil {
 		return // nothing of the sentinel's says how far the chain goes
@@ -403,6 +411,35 @@ func (c *Copier) compromise(ctx context.Context, ch Chain, src Source, rep *Repo
 		}
 		return sentinel.ReplacePublicFile(ch.Dir, sentinel.CompromiseFile, raw)
 	})
+}
+
+// lineage keeps the lineage of the set of custodians the chain's sentinel
+// deals to, as its newest heartbeat the copy holds names it by its digest
+// (ADR 0044, decisions 7 and 9): the one the copy holds, when it is that
+// one, or the first a source gives that is. A heartbeat that names none
+// asks for none. The digest says that it is the lineage the sentinel dealt
+// by; what the set it shows is, a reader holds to the operator's policy, as
+// any lineage is held (crosscloud.Custody.SetOf).
+func (c *Copier) lineage(ctx context.Context, ch Chain, hb sentinel.Heartbeat, rep *Report) {
+	if hb.Custody == nil || hb.Custody.LineageSHA256 == "" {
+		return
+	}
+	want, name := hb.Custody.LineageSHA256, sentinel.LineageFile(ch.Turn.PolicySerial)
+	if raw, err := sentinel.ReadPublicFile(ch.Dir, name); err == nil && digestHex(raw) == want {
+		return
+	}
+	c.small(ctx, ch, name, rep, func(_ Source, raw []byte) error {
+		if got := digestHex(raw); got != want {
+			return fmt.Errorf("copies: not the lineage the sentinel's heartbeat names: it is %.12s, the heartbeat names %.12s", got, want)
+		}
+		return sentinel.ReplacePublicFile(ch.Dir, name, raw)
+	})
+}
+
+// digestHex is the hex SHA-256 of raw, as a heartbeat names a lineage.
+func digestHex(raw []byte) string {
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
 }
 
 // record keeps the chain's record of generation g: the one the copy

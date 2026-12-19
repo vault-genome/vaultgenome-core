@@ -26,16 +26,20 @@ import (
 // record, the heartbeat, the compromise report.
 const maxRecordBytes = 1 << 20
 
-// MaxPublicFileBytes bounds one of the outbox's records or shares files by
-// what it is (finding A1-7): a shares file by the most a shares document
-// can be under the bounds the operator's policy is held to — of as many
-// custodians as a policy may name (escrow.MaxSharesBytes,
-// keyshare.MaxShares) —, any other file by what a record may be. A reader
-// that holds the record of a shares file holds it to that record's
+// MaxPublicFileBytes bounds one of the outbox's records or shares files, or
+// the lineage it keeps, by what it is (finding A1-7): a shares file by the
+// most a shares document can be under the bounds the operator's policy is
+// held to — of as many custodians as a policy may name
+// (escrow.MaxSharesBytes, keyshare.MaxShares) —, a lineage by what a lineage
+// may be (MaxLineageBytes), any other file by what a record may be. A
+// reader that holds the record of a shares file holds it to that record's
 // custodians (MaxSharesFileBytes).
 func MaxPublicFileBytes(name string) int64 {
-	if strings.HasSuffix(name, ".genome.shares") {
+	switch {
+	case strings.HasSuffix(name, ".genome.shares"):
 		return int64(escrow.MaxSharesBytes(keyshare.MaxShares))
+	case lineageFileRE.MatchString(name):
+		return MaxLineageBytes
 	}
 	return maxRecordBytes
 }
@@ -256,15 +260,24 @@ func CheckSharesBytes(rec SealRecord, raw []byte) (escrow.Shares, error) {
 }
 
 // publicFileRE matches the outbox's files that say nothing to anyone who
-// may not know it: the sentinel's signed records and the custodians'
-// shares, each sealed to its custodian. The bundles are not among them.
-var publicFileRE = regexp.MustCompile(`^(gen-[0-9]{6,}\.(seal\.json|genome\.shares)|heartbeat\.json|compromise\.json)$`)
+// may not know it: the sentinel's signed records, the custodians' shares,
+// each sealed to its custodian, and the lineage of the set the sentinel
+// deals to, which whoever reads it holds to the operator's policy (ADR 0042,
+// decision 9). The bundles are not among them.
+var publicFileRE = regexp.MustCompile(`^(gen-[0-9]{6,}\.(seal\.json|genome\.shares)|heartbeat\.json|compromise\.json|custody-lineage-[0-9]+\.json)$`)
+
+// lineageFileRE matches the name of the lineage an outbox keeps under a
+// policy's serial (LineageFile).
+var lineageFileRE = regexp.MustCompile(`^custody-lineage-[0-9]+\.json$`)
 
 // IsPublicFile reports whether name is one of the outbox's records or
-// shares files: what one holder of a copy of the outbox may give another
-// (ADR 0042, decision 6). They authenticate themselves — records by the
-// sentinel's signature and its chip's report, shares by the record's
-// commitments — so who hands them over does not matter.
+// shares files, or the lineage it keeps: what one holder of a copy of the
+// outbox may give another (ADR 0042, decision 6; ADR 0044, decision 7).
+// They authenticate themselves — records by the sentinel's signature and
+// its chip's report, shares by the record's commitments, a lineage by the
+// statements it carries, held to the policy, and by the digest the
+// sentinel's heartbeat names it by — so who hands them over does not
+// matter.
 func IsPublicFile(name string) bool { return publicFileRE.MatchString(name) }
 
 // ReadPublicFile reads one of the outbox's records or shares files as it
@@ -272,7 +285,7 @@ func IsPublicFile(name string) bool { return publicFileRE.MatchString(name) }
 // A name that is not such a file is refused.
 func ReadPublicFile(dir, name string) ([]byte, error) {
 	if !IsPublicFile(name) {
-		return nil, fmt.Errorf("sentinel: %q is not a record or a shares file of an outbox", name)
+		return nil, fmt.Errorf("sentinel: %q is not a record, a shares file or the lineage of an outbox", name)
 	}
 	return readRecord(dir, name)
 }
@@ -285,7 +298,7 @@ func ReadPublicFile(dir, name string) ([]byte, error) {
 // and the newer of two heartbeats is for the reader to tell.
 func AdoptPublicFile(dir, name string, raw []byte) error {
 	if !IsPublicFile(name) {
-		return fmt.Errorf("sentinel: %q is not a record or a shares file of an outbox", name)
+		return fmt.Errorf("sentinel: %q is not a record, a shares file or the lineage of an outbox", name)
 	}
 	if limit := MaxPublicFileBytes(name); len(raw) == 0 || int64(len(raw)) > limit {
 		return fmt.Errorf("sentinel: %s is %d bytes; such a file is 1 to %d", name, len(raw), limit)
@@ -308,7 +321,7 @@ func AdoptPublicFile(dir, name string, raw []byte) error {
 // verifies: what never was a record does not keep a record out.
 func ReplacePublicFile(dir, name string, raw []byte) error {
 	if !IsPublicFile(name) {
-		return fmt.Errorf("sentinel: %q is not a record or a shares file of an outbox", name)
+		return fmt.Errorf("sentinel: %q is not a record, a shares file or the lineage of an outbox", name)
 	}
 	if limit := MaxPublicFileBytes(name); len(raw) == 0 || int64(len(raw)) > limit {
 		return fmt.Errorf("sentinel: %s is %d bytes; such a file is 1 to %d", name, len(raw), limit)

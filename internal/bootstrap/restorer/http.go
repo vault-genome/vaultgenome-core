@@ -76,7 +76,7 @@ func (r *Restorer) Routes(bearerToken string) map[string]http.HandlerFunc {
 		"/v1/genome/outbox": guard(func(w http.ResponseWriter, req *http.Request) {
 			name := req.URL.Query().Get("name")
 			if !sentinel.IsPublicFile(name) {
-				writeError(w, http.StatusBadRequest, "name must be a seal record, a shares file, the heartbeat or the compromise report of an outbox")
+				writeError(w, http.StatusBadRequest, "name must be a seal record, a shares file, the heartbeat, the compromise report or the lineage of an outbox")
 				return
 			}
 			// A word of the sentinel's this destination named in a handshake

@@ -753,6 +753,14 @@ given release can still open.
   its copy of the turn's primary's chain keeps, and the one a custodian
   carries in its handshake, kept in that copy before the set it shows is
   heard. The machine that was replaced is heard there no more.
+- **The copies of a chain carry the lineage its heartbeat names** (ADR
+  0044, decisions 7 and 9; `internal/genome/copies`,
+  `internal/genome/sentinel`): the lineage of the set of custodians a
+  sentinel deals to is one of the outbox's public files, bounded by what a
+  lineage may be, and a holder takes, with a chain's newest heartbeat, the
+  lineage that heartbeat names by its digest, and no other bytes under
+  its name. A fleet server whose copies reach past a replacement holds
+  the set it left in force.
 
 ### Changed
 

@@ -1,0 +1,123 @@
+// Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package copies
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
+)
+
+// heartbeatNaming is a heartbeat of the chain's sentinel in the chain's
+// turn, signed under key, that names the lineage of those bytes — or none,
+// when lineage is nil.
+func heartbeatNaming(t *testing.T, key *crypto.SigningKey, ch Chain, lineage []byte) []byte {
+	t.Helper()
+	turn := ch.Turn.Turn
+	custody := &sentinel.HeartbeatCustody{PolicySerial: ch.Turn.PolicySerial, PolicySHA256: ch.Turn.PolicySHA256, Turn: &turn,
+		Holders: []sentinel.Holder{{Index: 1, Custodian: "custodian-1"}, {Index: 2, Custodian: "custodian-2"}, {Index: 3, Custodian: "custodian-3"}}}
+	if lineage != nil {
+		sum := sha256.Sum256(lineage)
+		custody.InForce, custody.LineageSHA256 = strings.Repeat("e", 64), hex.EncodeToString(sum[:])
+	}
+	now := time.Now().UTC()
+	h, err := sentinel.SignHeartbeat(sentinel.Heartbeat{Sentinel: sentinel.KeyID(key.Public()), Seq: 1, At: now, StartedAt: now,
+		Status: sentinel.StatusWatching, Custody: custody, Nonce: bytes.Repeat([]byte{1}, sentinel.HeartbeatNonceBytes)}, key)
+	must(t, err)
+	raw, err := json.Marshal(h)
+	must(t, err)
+	return raw
+}
+
+// lineSays reports whether one of a report's lines says s.
+func lineSays(lines []string, s string) bool {
+	for _, l := range lines {
+		if strings.Contains(l, s) {
+			return true
+		}
+	}
+	return false
+}
+
+// The copies carry the lineage of the set of custodians the chain's
+// sentinel deals to (ADR 0044, decisions 7 and 9): the one its newest
+// heartbeat names by its digest is taken from the first source that gives
+// it; other bytes under its name are not kept, and are said; a lineage the
+// copy holds already is not asked again; and of a heartbeat that names
+// none, none is asked.
+func TestPass_TakesTheLineageTheHeartbeatNames(t *testing.T) {
+	theirs, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+	must(t, err)
+	lineage := []byte(`{"lineage":"of the set the sentinel deals to"}`)
+	files := map[string][]byte{}
+	way := &answers{answer: func(name string) (io.ReadCloser, error) {
+		raw, ok := files[name]
+		if !ok {
+			return nil, kms.ErrCopyAbsent
+		}
+		return io.NopCloser(bytes.NewReader(raw)), nil
+	}}
+	cfg, ch := holder(t, way)
+	ch.Key = theirs.Public()
+	chains := []Chain{ch}
+	cfg.Chains = func() []Chain { return chains }
+	c, err := New(cfg)
+	must(t, err)
+	name := sentinel.LineageFile(7)
+	kept := func(dir string) []byte {
+		raw, _ := os.ReadFile(filepath.Join(dir, name))
+		return raw
+	}
+	asked := func(from int) bool {
+		for _, q := range way.questions()[from:] {
+			if strings.HasSuffix(q, " "+name) {
+				return true
+			}
+		}
+		return false
+	}
+
+	// Other bytes under the lineage's name: not kept, and said.
+	files[sentinel.HeartbeatFile] = heartbeatNaming(t, theirs, ch, lineage)
+	files[name] = []byte(`{"lineage":"another"}`)
+	rep := c.Pass(context.Background())
+	if kept(ch.Dir) != nil || !lineSays(rep.Refused, "not the lineage the sentinel's heartbeat names") {
+		t.Fatalf("other bytes under the lineage's name: %q kept; %+v", kept(ch.Dir), rep)
+	}
+	// The lineage the heartbeat names: taken.
+	files[name] = lineage
+	rep = c.Pass(context.Background())
+	if !bytes.Equal(kept(ch.Dir), lineage) || !lineSays(rep.Taken, name) {
+		t.Fatalf("the lineage the heartbeat names: %q kept; %+v", kept(ch.Dir), rep)
+	}
+	// Held already: not asked again.
+	before := len(way.questions())
+	c.Pass(context.Background())
+	if asked(before) {
+		t.Fatalf("a lineage the copy holds was asked again: %v", way.questions()[before:])
+	}
+
+	// A heartbeat that names no lineage: none is asked.
+	other := ch
+	other.Dir = t.TempDir()
+	chains = []Chain{other}
+	files[sentinel.HeartbeatFile] = heartbeatNaming(t, theirs, other, nil)
+	before = len(way.questions())
+	c.Pass(context.Background())
+	if asked(before) || kept(other.Dir) != nil {
+		t.Fatalf("of a heartbeat that names no lineage, one was asked: %v", way.questions()[before:])
+	}
+}

@@ -37,28 +37,29 @@ func sealedOutbox(t *testing.T) (*rig, SealRecord, []byte) {
 
 // What one holder of a copy of an outbox gives another under a fleet (ADR
 // 0044, decision 7): the records, the shares, the heartbeat, the compromise
-// report and the bundles, by their names in the outbox — and nothing else
-// that stands in it.
+// report, the lineage the heartbeat names and the bundles, by their names
+// in the outbox — and nothing else that stands in it.
 func TestCopyFile_WhatOneHolderGivesAnother(t *testing.T) {
 	for name, want := range map[string]bool{
-		"gen-000000.seal.json":       true,
-		"gen-000012.genome.shares":   true,
-		"gen-000012.genome":          true,
-		"gen-1234567.genome":         true,
-		HeartbeatFile:                true,
-		CompromiseFile:               true,
-		"gen-000012.genome.escrow":   false,
-		"gen-12.genome":              false,
-		"gen-000012.genome.copy":     false,
-		".gen-000012.genome.copy":    false,
-		".gen-000012.genome.partial": false,
-		"arming.json":                false,
-		"custodian-1.word.json":      false,
-		"custody-lineage-7.json":     false,
-		"../gen-000012.genome":       false,
-		"gen-000012.genome/":         false,
-		"x/gen-000012.genome":        false,
-		"":                           false,
+		"gen-000000.seal.json":        true,
+		"gen-000012.genome.shares":    true,
+		"gen-000012.genome":           true,
+		"gen-1234567.genome":          true,
+		HeartbeatFile:                 true,
+		CompromiseFile:                true,
+		"gen-000012.genome.escrow":    false,
+		"gen-12.genome":               false,
+		"gen-000012.genome.copy":      false,
+		".gen-000012.genome.copy":     false,
+		".gen-000012.genome.partial":  false,
+		"arming.json":                 false,
+		"custodian-1.word.json":       false,
+		"custody-lineage-7.json":      true,
+		".custody-lineage-7.json.tmp": false,
+		"../gen-000012.genome":        false,
+		"gen-000012.genome/":          false,
+		"x/gen-000012.genome":         false,
+		"":                            false,
 	} {
 		if got := IsCopyFile(name); got != want {
 			t.Errorf("%q is a file one holder gives another: %v, want %v", name, got, want)
