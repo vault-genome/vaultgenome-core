@@ -11,6 +11,27 @@ given release can still open.
 
 ## [Unreleased]
 
+### Security
+
+- Go 1.27.5 and, in the AWS Nitro kit's `vsock-attest` module,
+  `golang.org/x/net` 0.64.0. Four advisories of the standard library,
+  published 2026-12-08, reach the tree's code: GO-2026-7038
+  (CVE-2026-97050, `encoding/json`: errors a decoding does not use can
+  take excessive memory; `receipt.Parse` and `kept.Redealing.Own` decode
+  with it), GO-2026-7049 (CVE-2026-97053, `net/http`: an HTTP/2
+  connection made through an HTTPS proxy is pooled under the target's
+  authority), GO-2026-7051 (CVE-2026-97044, `net/http`: converting a
+  long, invalid Unicode hostname to ASCII can take excessive CPU) and
+  GO-2026-7052 (CVE-2026-97047, `net/http/httputil`: a backend that
+  returns very many trailers can make a `ReverseProxy` spend excessive
+  CPU). `govulncheck` traces the two of `net/http` through the NVIDIA
+  RIM fetcher and the GCE vTPM producer's fetch of an intermediate
+  certificate; nothing outside a test forwards through a
+  `ReverseProxy`. `x/net` carries the last two as well, and the kit
+  requires it through `mdlayher/vsock`.
+  `go.mod`, the seven workflows and the three builder images move
+  together; the next release's binaries are built with it.
+
 ### Changed
 
 - **The tests of the keeper's count seal generation 0 on the custodians'
