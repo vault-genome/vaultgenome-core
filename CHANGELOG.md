@@ -34,16 +34,19 @@ given release can still open.
 
 ### Changed
 
-- **The tests of the keeper's count seal generation 0 on the custodians'
-  words** (`internal/vault/failover`). Their rig had the sentinel seal
-  generation 0 at once, and a sentinel deals a custodian's share to its
-  escrow key in the policy until it holds that custodian's word: whenever
-  it sealed before a word came in, the share of generation 0 went to that
-  escrow key, which the tests of the count hold apart from the keys of the
-  primary's generations. One failed so under the race detector on GitHub's
-  runner. The rig's sentinel seals generation 0 once it holds every
-  custodian's word (`CustodyConfig.WordsBeforeFirstSeal`) now. No
-  assertion changed.
+- **The keeper's tests' rig waits for what the sentinel holds**
+  (`internal/vault/failover`). The rig had the sentinel seal generation 0
+  at once, and a sentinel deals a custodian's share to its escrow key in
+  the policy until it holds that custodian's word: whenever it sealed
+  before a word came in, the share of generation 0 went to that escrow
+  key, where the tests mean the key of the word. One test of the count
+  failed so under the race detector on GitHub's runner, and tests of the
+  standby and of the words' keys on a loaded machine. The rig's sentinel
+  seals generation 0 once it holds the word of every custodian whose
+  keeper has one when it starts (`CustodyConfig.WordsBeforeFirstSeal`),
+  for every test that does not deal otherwise, and the rig waits for a
+  word by the sentinel's heartbeat, not by the word's file, which the
+  sentinel writes before it holds the word. Tests only.
 
 ### Fixed
 

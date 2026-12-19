@@ -145,8 +145,7 @@ func wordTaken(t *testing.T, side *standbySide, i int, k *Keeper) {
 	want := wordOf(t, k.Word()).Seq
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
-		raw, err := os.ReadFile(filepath.Join(side.outbox, sentinel.WordFile(uint32(i))))
-		if err == nil && wordOf(t, raw).Seq >= want {
+		if heldBySentinel(side.outbox, side.key.Public(), i, want) {
 			return
 		}
 		time.Sleep(5 * time.Millisecond)
