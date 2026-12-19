@@ -48,6 +48,15 @@ given release can still open.
   word by the sentinel's heartbeat, not by the word's file, which the
   sentinel writes before it holds the word. Tests only.
 
+- **The integration test of the next policy waits for the state, not for
+  the generation first sealed** (`test/integration`). A sentinel started
+  under the operator's next policy may seal the same state anew for a
+  custodian that destroyed the key the policy named before the sentinel
+  held its word; the test waited for the generation first sealed, which
+  that custodian could never hold. It waits for the state in one sharing
+  now, and holds the sentinel to having said that it sealed anew. Tests
+  only.
+
 ### Fixed
 
 - **The Azure deployment reads the guest's serial log as bytes**
