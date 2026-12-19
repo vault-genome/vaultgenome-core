@@ -775,6 +775,13 @@ given release can still open.
   before: the name it gave its chain was no sentinel's ID, which the
   form of a dealing asks for. A dealing under a policy of one standby
   is unchanged.
+- **A keeper of a turn above 0 holds where its chain begins** (ADR 0044,
+  decision 2; `internal/vault/failover`): by the record of the move
+  into its turn on its custodian's log, which names the first
+  generation the turn's sentinel sealed. The run of the key of that
+  generation now shows whole once the sentinel deals to a later key —
+  what the keeper of a turn after counts by, and what the key of a
+  share a re-dealing replaced goes by; before, it never did.
 
 ### Changed
 

@@ -739,8 +739,11 @@ type Keeper struct {
 	// chainBegins is the generation the sentinel's chain begins at: 0, or —
 	// for a sentinel that went on with a chain after a failover — the one
 	// this custodian's log has the chain continued with (CHAIN_CONTINUED),
-	// the last such record of this sentinel's it holds. It says where what
-	// the sentinel dealt to a key may begin (whole).
+	// the last such record of this sentinel's it holds. Under a fleet, of a
+	// turn above 0, it is the one the move into the turn went on with, as
+	// the record of that move on this custodian's log names it; until that
+	// record is there it is 0, and the run of no key shows where it began.
+	// It says where what the sentinel dealt to a key may begin (whole).
 	chainBegins uint64
 	// ended is where this sentinel's chain ends, for the keeper of a chain
 	// that a failover closed — this policy's, or, of a chain before the
@@ -1231,9 +1234,19 @@ func (k *Keeper) readBack(e audit_event.AuditEvent) error {
 			// Under a fleet a sentinel's key may be the primary's of more than
 			// one turn, and more than one move is on the log: the chain of
 			// this keeper's turn is closed by the move of its own turn, which
-			// went on from the generation the record names as its parent.
-			if k.cfg.Closed && p.Turn != nil && *p.Turn == k.turn.Turn && p.PolicySerial == k.turn.PolicySerial && hex.EncodeToString(p.PolicySHA256) == k.turn.PolicySHA256 {
+			// went on from the generation the record names as its parent; and
+			// it begins where the move into its turn went on, at the generation
+			// the record of that move names: the first the turn's sentinel
+			// sealed. That the move went to this keeper's server, the log holds
+			// it to as it holds the keeper to its turn (heldToTheRing).
+			if p.Turn == nil || p.PolicySerial != k.turn.PolicySerial || hex.EncodeToString(p.PolicySHA256) != k.turn.PolicySHA256 {
+				break
+			}
+			if k.cfg.Closed && *p.Turn == k.turn.Turn {
 				k.ended = &sentinel.Link{Generation: p.ParentGeneration, BundleSHA256: p.ParentBundleSHA256}
+			}
+			if *p.Turn+1 == k.turn.Turn {
+				k.chainBegins = p.Generation
 			}
 			break
 		}
@@ -3105,7 +3118,8 @@ func (k *Keeper) grounds(opens map[ids.KeyID]uint64) ([]replacedGround, string) 
 // was dealt to it when the sentinel's first generation is in it. The
 // sentinel's first generation is 0, or, for a sentinel that went on with a
 // chain after a failover, the one this custodian's log has the chain
-// continued with (chainBegins). It shows that the run is over when a
+// continued with — under a fleet, of a turn above 0, the one the move into
+// the turn went on with (chainBegins). It shows that the run is over when a
 // generation in it deals to a later key of this custodian's, or when the
 // sentinel's heartbeat names a word of this custodian's that offers a later
 // key and the copy holds the chain up to the heartbeat's last link — every
