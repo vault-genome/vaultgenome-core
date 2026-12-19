@@ -723,6 +723,18 @@ func (q *quorum) sentinel(ctx context.Context) <-chan sentinel.Result {
 		custody, err := q.pol.SentinelCustody(q.machineVerifiers())
 		must(q.t, err)
 		custody.Ask, custody.AskEvery, custody.Lineage = q.words, 5*time.Millisecond, q.lineageOf()
+		// The sentinel seals what it finds as it starts, and asks the
+		// custodians for their words in the same moment. A custodian whose
+		// keeper has its word by then is one whose share of the first
+		// generation the test means to go to the key of that word: the
+		// sentinel waits for those words before it seals first, as an
+		// operator's does (CustodyConfig.WordsBeforeFirstSeal). Without it
+		// the first generation went to an escrow key of the policy whenever
+		// the seal came before a word did: to the custodian asked last, on
+		// a machine busy with the other packages' tests, in one run of many.
+		if said, ok := q.words.(*keeperWords); ok {
+			custody.WordsBeforeFirstSeal = said.said(custody.Custodians)
+		}
 		if q.dealing != nil {
 			q.dealing(custody)
 		}

@@ -46,6 +46,20 @@ func (k *keeperWords) Word(_ context.Context, endpoint string) ([]byte, error) {
 	return kp.Word(), nil
 }
 
+// said counts, among custodians, those whose keeper has a word: the words
+// a sentinel that is started now finds when it asks.
+func (k *keeperWords) said(custodians []sentinel.CustodianConfig) int {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	n := 0
+	for _, m := range custodians {
+		if kp, ok := k.keepers[m.Endpoint]; ok && kp.Word() != nil {
+			n++
+		}
+	}
+	return n
+}
+
 // answer has kp answer at endpoint from now on; nobody, when kp is nil.
 func (k *keeperWords) answer(endpoint string, kp *Keeper) {
 	k.mu.Lock()
@@ -200,13 +214,32 @@ func (q *quorum) taken(i int, k *Keeper) {
 	want := wordOf(q.t, k.Word()).Seq
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
-		raw, err := os.ReadFile(filepath.Join(q.outbox, sentinel.WordFile(uint32(i))))
-		if err == nil && wordOf(q.t, raw).Seq >= want {
+		if heldBySentinel(q.outbox, q.sentinelKey.Public(), i, want) {
 			return
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
 	q.t.Fatalf("the sentinel did not take word %d of custodian %d", want, i)
+}
+
+// heldBySentinel says whether the sentinel whose outbox this is holds word
+// want of custodian i, or a later one, by its heartbeat: the heartbeat
+// says what the sentinel holds in memory, and the next generation's shares
+// go by that. The word's file is no such sign. The sentinel writes the
+// file first, so that a restart finds the word, and holds the word a
+// moment later: a generation sealed between the two still goes to the key
+// before it, and on a machine that is busy the moment is long enough.
+func heldBySentinel(outbox string, key crypto.SuitePublicKey, i int, want uint64) bool {
+	h, _, err := sentinel.ReadHeartbeat(outbox, key)
+	if err != nil || h.Custody == nil {
+		return false
+	}
+	for _, holder := range h.Custody.Holders {
+		if holder.Index == uint32(i) {
+			return holder.Word >= want
+		}
+	}
+	return false
 }
 
 func wordOf(t *testing.T, raw []byte) sentinel.Word {

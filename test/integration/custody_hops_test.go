@@ -128,42 +128,75 @@ func (h *hop) armed(t *testing.T) {
 
 // sealed has training write content where the primary's sentinel watches,
 // waits for the generation it seals, and for the custodians in force to
-// hold it in one sharing; it returns the generation.
+// hold that state in one sharing; it returns the generation they hold it
+// as. That is the generation the sentinel sealed first or, sealed anew, a
+// later one of the same state: a sentinel that holds no word of a
+// custodian yet under its policy deals that custodian's share to the key
+// the policy names, which the custodian may have destroyed on the count
+// since; the custodian then says that it cannot take its share, and the
+// sentinel seals the same state anew for its word (sentinel.maybeReseal).
+// Which of the two a run takes turns on whether the word came before the
+// seal.
 func (h *hop) sealed(t *testing.T, content string) uint64 {
 	t.Helper()
 	before, _ := newestIn(t, h.primaryOutbox)
 	if err := os.WriteFile(filepath.Join(h.primaryContent, "adapter", "adapter_model.safetensors"), []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	var g uint64
+	var first uint64
 	waitFor(t, 30*time.Second, fmt.Sprintf("a generation sealed under policy %d", h.serial), func() bool {
 		var ok bool
-		g, ok = newestIn(t, h.primaryOutbox)
-		return ok && g > before
+		first, ok = newestIn(t, h.primaryOutbox)
+		return ok && first > before
 	})
-	if g > 0 && payloadOf(t, h.primaryOutbox, g) == payloadOf(t, h.primaryOutbox, g-1) {
-		t.Fatalf("generation %d under policy %d is the state of generation %d, not what training wrote", g, h.serial, g-1)
+	if first > 0 && payloadOf(t, h.primaryOutbox, first) == payloadOf(t, h.primaryOutbox, first-1) {
+		t.Fatalf("generation %d under policy %d is the state of generation %d, not what training wrote", first, h.serial, first-1)
 	}
-	h.heldBySet(t, g)
-	return g
+	state := payloadOf(t, h.primaryOutbox, first)
+	var held uint64
+	waitFor(t, 60*time.Second, fmt.Sprintf("the custodians in force to hold the state of generation %d in one sharing", first), func() bool {
+		newest, ok := newestIn(t, h.primaryOutbox)
+		if !ok {
+			return false
+		}
+		for g := newest; g >= first; g-- {
+			if payloadOf(t, h.primaryOutbox, g) == state && h.holdInOneSharing(g) {
+				held = g
+				return true
+			}
+		}
+		return false
+	})
+	// The sentinel says when it sealed a state anew, and only then is the
+	// state held as a later generation than the first. Where the hop runs
+	// the sentinel itself its word is read; a standby that went on by
+	// itself runs its own, and the records say it: the same state, twice.
+	if h.primary != nil && held != first && !strings.Contains(h.primary.log.String(), "a custodian could not take its share: the state is sealed anew") {
+		t.Fatalf("the custodians in force hold the state as generation %d, the first sealed being %d, and the sentinel did not say that it sealed it anew", held, first)
+	}
+	return held
+}
+
+// holdInOneSharing says whether every custodian in force holds generation g
+// by one and the same sharing.
+func (h *hop) holdInOneSharing(g uint64) bool {
+	dealt := ""
+	for _, c := range h.set {
+		w, ok := wordOf(c)
+		s := w.heldBy(g)
+		if !ok || s == "" || (dealt != "" && s != dealt) {
+			return false
+		}
+		dealt = s
+	}
+	return true
 }
 
 // heldBySet waits for the custodians in force to hold generation g in one
 // sharing.
 func (h *hop) heldBySet(t *testing.T, g uint64) {
 	t.Helper()
-	waitFor(t, 60*time.Second, fmt.Sprintf("the custodians in force to hold generation %d", g), func() bool {
-		dealt := ""
-		for _, c := range h.set {
-			w, ok := wordOf(c)
-			s := w.heldBy(g)
-			if !ok || s == "" || (dealt != "" && s != dealt) {
-				return false
-			}
-			dealt = s
-		}
-		return true
-	})
+	waitFor(t, 60*time.Second, fmt.Sprintf("the custodians in force to hold generation %d", g), func() bool { return h.holdInOneSharing(g) })
 }
 
 // lose loses the primary and the custodian in place at once. The two that
