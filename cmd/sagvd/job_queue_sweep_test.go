@@ -42,7 +42,7 @@ func TestJobQueue_FinishedJobsExpireFromTheStore(t *testing.T) {
 		return id
 	}
 	complete := func(id string) {
-		q.CompleteGated(id, returnpath.CandidateOutput{OutputKind: "bytes", Bytes: []byte("ok")}, "worker-1", GateView{Level: "EXACT"}, nil, nil)
+		q.CompleteGated(id, returnpath.CandidateOutput{OutputKind: "bytes", Bytes: []byte("ok")}, "worker-1", GateView{Level: "EXACT"}, nil, nil, nil)
 	}
 
 	a := submit("req-a")

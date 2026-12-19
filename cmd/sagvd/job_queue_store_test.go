@@ -73,7 +73,7 @@ func TestJobQueue_StoreRecordsSubmissionTransitionsAndTheView(t *testing.T) {
 		t.Fatal(err)
 	}
 	clock.advance(5 * time.Second)
-	q.CompleteGated(id, returnpath.CandidateOutput{OutputKind: "bytes", Bytes: []byte("ok")}, "worker-1", GateView{Level: "EXACT"}, nil, nil)
+	q.CompleteGated(id, returnpath.CandidateOutput{OutputKind: "bytes", Bytes: []byte("ok")}, "worker-1", GateView{Level: "EXACT"}, nil, nil, nil)
 	if rec, _, _ = store.Get(id); rec.Status != jobstore.StatusSucceeded || rec.LastError != "" {
 		t.Fatalf("after CompleteGated: %+v", rec)
 	}
@@ -105,7 +105,7 @@ func TestJobQueue_StoreRecordsSubmissionTransitionsAndTheView(t *testing.T) {
 	if _, err := q.Next(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	q.CompleteFailure(id2, errors.New("the worker never answered"))
+	q.CompleteFailure(id2, errors.New("the worker never answered"), nil)
 	if rec, _, _ = store.Get(id2); rec.Status != jobstore.StatusFailed || rec.LastError != "the worker never answered" {
 		t.Fatalf("after CompleteFailure: %+v", rec)
 	}
@@ -239,8 +239,8 @@ func TestJobQueue_FinishedJobsLeaveMemoryOnceTheStoreHasTheView(t *testing.T) {
 	if q.Held() != 2 {
 		t.Fatalf("two jobs in flight, held %d", q.Held())
 	}
-	q.CompleteGated(ok, returnpath.CandidateOutput{OutputKind: "bytes", Bytes: []byte("ok")}, "worker-1", GateView{Level: "EXACT"}, nil, nil)
-	q.CompleteFailure(failed, errors.New("the worker never answered"))
+	q.CompleteGated(ok, returnpath.CandidateOutput{OutputKind: "bytes", Bytes: []byte("ok")}, "worker-1", GateView{Level: "EXACT"}, nil, nil, nil)
+	q.CompleteFailure(failed, errors.New("the worker never answered"), nil)
 	if q.Held() != 0 {
 		t.Fatalf("finished jobs still in memory: %d", q.Held())
 	}
@@ -265,7 +265,7 @@ func TestJobQueue_FinishedJobsLeaveMemoryOnceTheStoreHasTheView(t *testing.T) {
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	q.CompleteGated(stuck, returnpath.CandidateOutput{OutputKind: "bytes", Bytes: []byte("ok")}, "worker-1", GateView{Level: "EXACT"}, nil, nil)
+	q.CompleteGated(stuck, returnpath.CandidateOutput{OutputKind: "bytes", Bytes: []byte("ok")}, "worker-1", GateView{Level: "EXACT"}, nil, nil, nil)
 	if q.Held() != 1 {
 		t.Fatalf("a job whose view the store refused must stay in memory, held %d", q.Held())
 	}
@@ -282,7 +282,7 @@ func TestJobQueue_FinishedJobsLeaveMemoryOnceTheStoreHasTheView(t *testing.T) {
 	if _, err := alone.Next(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	alone.CompleteFailure(id, errors.New("refused"))
+	alone.CompleteFailure(id, errors.New("refused"), nil)
 	if alone.Held() != 1 {
 		t.Fatalf("without a store the finished job must stay, held %d", alone.Held())
 	}

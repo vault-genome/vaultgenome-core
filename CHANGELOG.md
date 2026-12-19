@@ -842,6 +842,16 @@ given release can still open.
 
 ### Fixed
 
+- **A job seen finished is counted** (`cmd/sagvd`). The daemon recorded
+  a job's outcome in its queue, where `GET /v1/jobs/{id}` reads it, and
+  only then counted it in `sagvd_release_decisions_total` and
+  `sagvd_jobs_completed_total`: a reader that saw the job finished could
+  read the counts without it, and a daemon test that reads them so read
+  one empty in a commit's run. The queue now runs the outcome's count as
+  part of recording it, before the job is seen finished
+  (`JobQueue.CompleteGated`, `CompleteFailure`); a test of the queue
+  holds the order.
+
 - **A custodian no longer comes to the standby again, in the last moments
   of its decision, for what the standby let go at the end of its own
   count** (`internal/vault/failover`). The standby holds a custodian's

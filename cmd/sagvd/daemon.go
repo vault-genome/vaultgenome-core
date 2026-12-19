@@ -322,7 +322,7 @@ func (d *Daemon) Zeroize() {
 //  2. server.Accept the 4-frame handshake
 //  3. queue.Next — block until a job is available or ctx is done
 //  4. the flow's stages 2–9 around sess.ServeOneJobVerified
-//  5. queue.CompleteGated / CompleteFailure
+//  5. queue.CompleteGated / CompleteFailure, the outcome counted first
 //  6. sess.WriteShutdown + sess.Close
 //
 // Any error is logged with its classification; the connection is
@@ -585,10 +585,11 @@ func (d *Daemon) serveOne(parent context.Context, raw net.Conn) {
 	}
 
 	if decision.Release {
-		d.queue.CompleteGated(job.ID, out, workerKID, j.Gate, &j.Top1, nil)
-		d.metrics.releases.Inc(metrics.Label{Name: "decision", Value: "release"})
-		d.metrics.jobsCompleted.Inc(metrics.Label{Name: "outcome", Value: "success"})
-		d.metrics.lastSuccessUnix.Set(float64(d.clock.Now().Unix()))
+		d.queue.CompleteGated(job.ID, out, workerKID, j.Gate, &j.Top1, nil, func() {
+			d.metrics.releases.Inc(metrics.Label{Name: "decision", Value: "release"})
+			d.metrics.jobsCompleted.Inc(metrics.Label{Name: "outcome", Value: "success"})
+			d.metrics.lastSuccessUnix.Set(float64(d.clock.Now().Unix()))
+		})
 		_ = sess.WriteShutdown(transport.CodeShutdownNormal, "sagvd: job complete")
 		log.Info("sagvd release authorized",
 			"manifest_id", man.ManifestID,
@@ -616,9 +617,10 @@ func (d *Daemon) serveOne(parent context.Context, raw net.Conn) {
 		refusal = shared_errors.Operational(CodeReleaseRefused,
 			fmt.Sprintf("release refused: validation %s (%s)", vr.OverallVerdict, firstFindingText(vr)), nil)
 	}
-	d.queue.CompleteGated(job.ID, out, workerKID, j.Gate, &j.Top1, refusal)
-	d.metrics.releases.Inc(metrics.Label{Name: "decision", Value: "refuse"})
-	d.metrics.jobsCompleted.Inc(metrics.Label{Name: "outcome", Value: outcomeFromError(refusal)})
+	d.queue.CompleteGated(job.ID, out, workerKID, j.Gate, &j.Top1, refusal, func() {
+		d.metrics.releases.Inc(metrics.Label{Name: "decision", Value: "refuse"})
+		d.metrics.jobsCompleted.Inc(metrics.Label{Name: "outcome", Value: outcomeFromError(refusal)})
+	})
 	_ = sess.WriteShutdown(transport.CodeShutdownNormal, "sagvd: job judged")
 	log.Warn("sagvd release refused",
 		"manifest_id", man.ManifestID,
@@ -650,9 +652,10 @@ func (d *Daemon) refuseAtTrust(job Job, dec trust.Decision, sess *server.Session
 		d.abortJob(job, "seal", sealErr, sess, log)
 		return
 	}
-	d.queue.CompleteFailure(job.ID, err)
-	d.metrics.releases.Inc(metrics.Label{Name: "decision", Value: "trust_denied"})
-	d.metrics.jobsCompleted.Inc(metrics.Label{Name: "outcome", Value: "fail"})
+	d.queue.CompleteFailure(job.ID, err, func() {
+		d.metrics.releases.Inc(metrics.Label{Name: "decision", Value: "trust_denied"})
+		d.metrics.jobsCompleted.Inc(metrics.Label{Name: "outcome", Value: "fail"})
+	})
 	_ = sess.WriteShutdown(transport.CodeShutdownNormal, "sagvd: request denied at trust admission")
 	log.Warn("sagvd trust admission denied the request",
 		"attestation_id", dec.Result.AttestationID,
@@ -665,15 +668,15 @@ func (d *Daemon) refuseAtTrust(job Job, dec trust.Decision, sess *server.Session
 }
 
 // abortJob ends a job the flow could not carry to a decision: on record
-// first (the flow's abort), then in the queue, then on the wire.
+// first (the flow's abort), then counted and in the queue, then on the
+// wire.
 func (d *Daemon) abortJob(job Job, stage string, err error, sess *server.Session, log *slog.Logger) {
 	if auditErr := job.Flow.Abort(stage, err); auditErr != nil {
 		log.Error("sagvd audit log refused a record", "stage", stage, "err", auditErr)
 	}
-	d.queue.CompleteFailure(job.ID, err)
-	d.metrics.jobsCompleted.Inc(
-		metrics.Label{Name: "outcome", Value: outcomeFromError(err)},
-	)
+	d.queue.CompleteFailure(job.ID, err, func() {
+		d.metrics.jobsCompleted.Inc(metrics.Label{Name: "outcome", Value: outcomeFromError(err)})
+	})
 	_ = sess.WriteShutdown(shared_errors.CodeOf(err), "sagvd: job failed")
 	log.Warn("sagvd job failed",
 		"stage", stage,

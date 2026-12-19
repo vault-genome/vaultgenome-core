@@ -657,8 +657,15 @@ func (q *JobQueue) MarkDispatched(id string, deadline time.Time) {
 // CompleteGated records a judged job's outcome: the ladder's verdict and
 // the top-1 agreement, and with a nil err the worker's output as the
 // released result; with err the job failed on that classified error,
-// the verdicts still on record and the output withheld.
-func (q *JobQueue) CompleteGated(id string, out returnpath.CandidateOutput, workerKID string, gate GateView, top1 *equivalence.Top1Report, err error) {
+// the verdicts still on record and the output withheld. count, when not
+// nil, is what the daemon counts of the outcome: it runs before the
+// outcome is recorded, so that whoever reads the job finished reads it
+// counted. A job the queue does not hold is counted too: its outcome was
+// decided.
+func (q *JobQueue) CompleteGated(id string, out returnpath.CandidateOutput, workerKID string, gate GateView, top1 *equivalence.Top1Report, err error, count func()) {
+	if count != nil {
+		count()
+	}
 	q.mu.Lock()
 	j, ok := q.jobs[id]
 	if !ok {
@@ -702,8 +709,12 @@ func (q *JobQueue) viewJSON(j *Job) []byte {
 }
 
 // CompleteFailure records a classified failure. err is mapped through
-// newJobError.
-func (q *JobQueue) CompleteFailure(id string, err error) {
+// newJobError. count, when not nil, runs before the failure is recorded,
+// as CompleteGated's does.
+func (q *JobQueue) CompleteFailure(id string, err error, count func()) {
+	if count != nil {
+		count()
+	}
 	q.mu.Lock()
 	j, ok := q.jobs[id]
 	if !ok {

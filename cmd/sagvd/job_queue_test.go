@@ -268,7 +268,7 @@ func TestJobQueue_CompleteGated_RecordsVerdictsAndWithholdsRefusedOutput(t *test
 	clock.advance(100 * time.Millisecond)
 	out := returnpath.CandidateOutput{ManifestID: "m", SessionID: "s", OutputKind: rjm.OutputKindBytesFixedLength, Bytes: []byte("{}"), ProducedAt: clock.Now()}
 	top1 := &equivalence.Top1Report{Total: 3, Agreed: 3, Results: []equivalence.Top1Result{{ID: "fx-000", Agree: true}}}
-	q.CompleteGated(id, out, "worker-kid-1", GateView{Level: "EXACT", Door: "pinned replay", Fixtures: 3}, top1, nil)
+	q.CompleteGated(id, out, "worker-kid-1", GateView{Level: "EXACT", Door: "pinned replay", Fixtures: 3}, top1, nil, nil)
 	view, _ := q.Get(id)
 	if view.Status != JobStatusSucceeded || view.Result == nil || view.Result.WorkerSigningKeyID != "worker-kid-1" || view.Result.ByteCount != 2 {
 		t.Fatalf("released job: %+v", view)
@@ -288,7 +288,7 @@ func TestJobQueue_CompleteGated_RecordsVerdictsAndWithholdsRefusedOutput(t *test
 		t.Fatalf("Next: %v", err)
 	}
 	q.CompleteGated(id2, out, "worker-kid-1", GateView{Level: "FAIL", Fixtures: 3}, top1,
-		shared_errors.Operational(CodeGateFailed, "missed", nil))
+		shared_errors.Operational(CodeGateFailed, "missed", nil), nil)
 	view, _ = q.Get(id2)
 	if view.Status != JobStatusFailed || view.Error == nil || view.Error.Code != CodeGateFailed || view.Result != nil {
 		t.Fatalf("refused gate job: %+v", view)
@@ -296,7 +296,7 @@ func TestJobQueue_CompleteGated_RecordsVerdictsAndWithholdsRefusedOutput(t *test
 	if view.Gate == nil || view.Gate.Level != "FAIL" {
 		t.Fatalf("refused gate job view lacks the verdict: %+v", view)
 	}
-	q.CompleteGated("no-such-id", out, "k", GateView{}, nil, nil) // no panic
+	q.CompleteGated("no-such-id", out, "k", GateView{}, nil, nil, nil) // no panic
 }
 
 func TestJobQueue_CompleteFailure_RecordsClassifiedError(t *testing.T) {
@@ -305,7 +305,7 @@ func TestJobQueue_CompleteFailure_RecordsClassifiedError(t *testing.T) {
 	id, _ := submit(t, q, ta, "req-fail")
 
 	failErr := shared_errors.Authority("worker_rejected_job", "queue_test: simulated reject", nil)
-	q.CompleteFailure(id, failErr)
+	q.CompleteFailure(id, failErr, nil)
 
 	view, ok := q.Get(id)
 	if !ok {
@@ -314,7 +314,7 @@ func TestJobQueue_CompleteFailure_RecordsClassifiedError(t *testing.T) {
 	if view.Status != JobStatusFailed || view.Error == nil || view.Error.Category != "authority" || view.Error.Code != "worker_rejected_job" {
 		t.Fatalf("failed job: %+v", view)
 	}
-	q.CompleteFailure("no-such-id", errors.New("dummy")) // no panic
+	q.CompleteFailure("no-such-id", errors.New("dummy"), nil) // no panic
 	if _, ok := q.Get("no-such-id"); ok {
 		t.Fatal("Get on missing id returned ok=true")
 	}
@@ -390,5 +390,52 @@ func TestJobQueue_Concurrent_SubmitAndNext(t *testing.T) {
 
 	if len(got) != N {
 		t.Fatalf("got %d unique ids want %d", len(got), N)
+	}
+}
+
+// A job's outcome is counted before the job is seen finished
+// (CompleteGated, CompleteFailure): the count runs while the job is still
+// running, and once it has run the job is finished. A job the queue does
+// not hold is counted too.
+func TestJobQueue_AnOutcomeIsCountedBeforeTheJobIsSeenFinished(t *testing.T) {
+	q := NewJobQueue(nil, 10*time.Millisecond)
+	ta := newTestAuthority(t, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	out := returnpath.CandidateOutput{OutputKind: rjm.OutputKindBytesFixedLength, Bytes: []byte("{}")}
+	for _, end := range []struct {
+		name     string
+		complete func(id string, count func())
+		finished JobStatus
+	}{
+		{"released", func(id string, count func()) {
+			q.CompleteGated(id, out, "worker-kid-1", GateView{Level: "EXACT"}, nil, nil, count)
+		}, JobStatusSucceeded},
+		{"refused", func(id string, count func()) {
+			q.CompleteGated(id, out, "worker-kid-1", GateView{Level: "FAIL"}, nil, shared_errors.Operational(CodeGateFailed, "missed", nil), count)
+		}, JobStatusFailed},
+		{"failed", func(id string, count func()) {
+			q.CompleteFailure(id, errors.New("the worker never answered"), count)
+		}, JobStatusFailed},
+	} {
+		id, _ := submit(t, q, ta, "req-"+end.name)
+		if _, err := q.Next(ctx); err != nil {
+			t.Fatalf("%s: Next: %v", end.name, err)
+		}
+		counted, seen := 0, JobStatus("")
+		end.complete(id, func() {
+			counted++
+			view, _ := q.Get(id)
+			seen = view.Status
+		})
+		if view, _ := q.Get(id); counted != 1 || seen != JobStatusRunning || view.Status != end.finished {
+			t.Fatalf("%s: counted %d time(s), the job %q as it was counted and %q after", end.name, counted, seen, view.Status)
+		}
+	}
+	counted := 0
+	q.CompleteGated("no-such-id", out, "k", GateView{}, nil, nil, func() { counted++ })
+	q.CompleteFailure("no-such-id", errors.New("dummy"), func() { counted++ })
+	if counted != 2 {
+		t.Fatalf("the outcomes of jobs the queue does not hold were counted %d time(s), not 2", counted)
 	}
 }
