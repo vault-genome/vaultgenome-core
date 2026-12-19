@@ -21,10 +21,20 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 )
 
-// withReserve has the operator's policy name a reserve of n machines, each
-// provisioned as a custodian is: a signing key, an escrow key and a chip of
-// its own, an empty log, a copy of the outbox, and a place of its own.
+// withReserve has the operator's policy name a reserve of n machines
+// (provideReserve), and the standby hear the set in force
+// (followingStandby).
 func (q *quorum) withReserve(n int) {
+	q.t.Helper()
+	q.provideReserve(n)
+	q.followingStandby()
+}
+
+// provideReserve has the operator's policy name a reserve of n machines,
+// each provisioned as a custodian is: a signing key, an escrow key and a
+// chip of its own, an empty log, a copy of the outbox, and a place of its
+// own. Under a fleet no standby follows the set: the fleet servers do.
+func (q *quorum) provideReserve(n int) {
 	q.t.Helper()
 	var named []Custodian
 	for i := 1; i <= n; i++ {
@@ -52,7 +62,6 @@ func (q *quorum) withReserve(n int) {
 	var err error
 	q.verifiers, err = q.pol.CustodianVerifiers(simulatedAnchor)
 	must(q.t, err)
-	q.followingStandby()
 }
 
 // followingStandby has the standby hear the set of custodians in force, as

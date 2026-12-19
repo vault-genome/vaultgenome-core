@@ -38,6 +38,10 @@ type replacer struct {
 	c      *custodian
 	named  Custodian
 	keeper *Keeper
+	// beside are the keepers of the chains the machine tends closed beside
+	// its keeper — under a fleet, those of the turns before —: with it, the
+	// machine's keepers (machine).
+	beside []*Keeper
 	dir    string
 	store  *kept.Store
 	rs     *Replacements
@@ -51,6 +55,32 @@ type replacer struct {
 	// unlearned is why the machine, asked into a set it had not been shown,
 	// could not be shown it at its last round: none, when it could.
 	unlearned error
+}
+
+// machine is what the machine holds by, as its host has it: its keeper and
+// those beside it, as one (Keepers) — none for a machine of the reserve
+// that no re-dealing has asked in yet.
+func (m *replacer) machine() Keepers {
+	if m.keeper == nil {
+		return Keepers(m.beside)
+	}
+	return append(Keepers{m.keeper}, m.beside...)
+}
+
+// tendMachine is one pass of every keeper of a machine, as its host passes
+// them (Keepers.Tend): each is told of what a pass before it put on the log
+// they share. The standby may be asked in every pass, as tend has it.
+func tendMachine(t *testing.T, machine Keepers) {
+	t.Helper()
+	for _, k := range machine {
+		k.nextAsk = time.Time{}
+	}
+	defer func() {
+		if p := recover(); p != nil {
+			t.Fatalf("a pass brought a keeper down: %v", p)
+		}
+	}()
+	must(t, machine.Tend(context.Background()))
 }
 
 // hands is a carrier from hand to hand: each machine by the endpoint the
@@ -309,20 +339,21 @@ func (x *replacingRig) wire(c *custodian, place uint32, was *replacer) *replacer
 	return m
 }
 
-// round is one pass of a machine's keeper and one round of it in a
-// re-dealing: the generations it deals are those its keeper holds. Before
-// the round a machine that was asked into a set it has not been shown asks
-// how that set came to be; one that has not been shown it yet takes no
-// round, and nothing is kept of the re-dealing. It returns what the round
-// came to.
+// round is one pass of a machine's keepers and one round of it in a
+// re-dealing: the generations it deals are those its keepers hold
+// (machine). Before the round a machine that was asked into a set it has
+// not been shown asks how that set came to be; one that has not been shown
+// it yet takes no round, and nothing is kept of the re-dealing. It returns
+// what the round came to.
 func (x *replacingRig) round(m *replacer, r statement.Redealing) replace.Turned {
 	x.t.Helper()
-	tend(x.t, m.keeper)
+	machine := m.machine()
+	tendMachine(x.t, machine)
 	var carrier Carrier = x.carrier
 	if m.out != nil {
 		carrier = m.out
 	}
-	held, err := m.keeper.Held()
+	held, err := machine.Held()
 	must(x.t, err)
 	// What it is given for the lineage may not hold yet — the custodian it
 	// asks has not the word of a second member that the set stands —: it
@@ -335,7 +366,7 @@ func (x *replacingRig) round(m *replacer, r statement.Redealing) replace.Turned 
 	must(x.t, err)
 	if n := len(turned.Parcel.InForce); n != m.stood[r.ID()] {
 		m.stood[r.ID()] = n
-		m.keeper.Changed()
+		machine.Changed()
 	}
 	return turned
 }

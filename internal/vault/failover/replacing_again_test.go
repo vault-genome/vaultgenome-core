@@ -19,6 +19,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/kept"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/replace"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
@@ -402,22 +403,29 @@ func (x *replacingRig) inForceAt(r statement.Redealing) sentinel.Heartbeat {
 // heartbeat names it. It returns that generation.
 func (q *quorum) sealedAnewFor(r statement.Redealing) sentinel.SealRecord {
 	q.t.Helper()
+	return sealedAnewIn(q.t, q.outbox, q.sentinelKey.Public(), r)
+}
+
+// sealedAnewIn is sealedAnewFor in an outbox, by the key of the sentinel
+// that writes there.
+func sealedAnewIn(t *testing.T, outbox string, pub crypto.SuitePublicKey, r statement.Redealing) sentinel.SealRecord {
+	t.Helper()
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-		chain, _, err := sentinel.ReadChain(q.outbox, q.sentinelKey.Public())
-		must(q.t, err)
+		chain, _, err := sentinel.ReadChain(outbox, pub)
+		must(t, err)
 		n := len(chain)
 		if n < 2 || chain[n-1].Custody == nil || chain[n-1].Custody.InForce != r.ID() {
 			continue
 		}
-		if h, _, err := sentinel.ReadHeartbeat(q.outbox, q.sentinelKey.Public()); err != nil || h.Last == nil || h.Last.Generation != chain[n-1].Generation {
+		if h, _, err := sentinel.ReadHeartbeat(outbox, pub); err != nil || h.Last == nil || h.Last.Generation != chain[n-1].Generation {
 			continue
 		}
 		if chain[n-1].PayloadSHA256 != chain[n-2].PayloadSHA256 {
-			q.t.Fatalf("generation %d, the first dealt to the set the re-dealing %.12s left, is not the state of generation %d sealed anew", chain[n-1].Generation, r.ID(), chain[n-2].Generation)
+			t.Fatalf("generation %d, the first dealt to the set the re-dealing %.12s left, is not the state of generation %d sealed anew", chain[n-1].Generation, r.ID(), chain[n-2].Generation)
 		}
 		return chain[n-1]
 	}
-	q.t.Fatalf("the state was not sealed anew for the set the re-dealing %.12s left", r.ID())
+	t.Fatalf("the state was not sealed anew for the set the re-dealing %.12s left", r.ID())
 	return sentinel.SealRecord{}
 }
 

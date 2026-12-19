@@ -225,7 +225,14 @@ func (a anyChip) Verify(ev tee.Evidence, nonce tee.Nonce) (tee.Measurement, erro
 // list.
 func (r *ring) executorConfig(i int) Config {
 	r.t.Helper()
-	c := r.custodians[i-1]
+	return r.executorConfigOf(r.custodians[i-1], fmt.Sprintf("custodian-%d", i))
+}
+
+// executorConfigOf is executorConfig for a machine of the drill — a
+// custodian, or a machine of the reserve — that reads its copies as holder
+// (holderOutbox).
+func (r *ring) executorConfigOf(c *custodian, holder string) Config {
+	r.t.Helper()
 	chips, measurements := anyChip{}, [][]byte{}
 	for _, s := range r.servers {
 		chips = append(chips, s.verifier())
@@ -258,7 +265,7 @@ func (r *ring) executorConfig(i int) Config {
 			if server < 1 || int(server) > len(r.servers) {
 				return ""
 			}
-			return r.custodianOutbox(i, server, turn)
+			return r.holderOutbox(holder, server, turn)
 		},
 		Anchors: simulatedAnchor,
 		Chooser: drillChooser{r},
@@ -491,8 +498,15 @@ func (r *ring) chainsOf(server uint32) func(sid string, turn uint64) (string, bo
 // or the sentinel's outbox where it stands.
 func (r *ring) custodianOutbox(i int, server uint32, turn uint64) string {
 	r.t.Helper()
+	return r.holderOutbox(fmt.Sprintf("custodian-%d", i), server, turn)
+}
+
+// holderOutbox is custodianOutbox for a holder of the drill by its name: a
+// custodian, or a machine of the reserve.
+func (r *ring) holderOutbox(holder string, server uint32, turn uint64) string {
+	r.t.Helper()
 	if r.ownCopies {
-		return r.copyOf(fmt.Sprintf("custodian-%d", i), server, turn)
+		return r.copyOf(holder, server, turn)
 	}
 	return r.outboxOf(server, turn)
 }
@@ -516,9 +530,19 @@ func (r *ring) under(turn uint64) said {
 // it: under a fleet no standby is asked what it holds.
 func (r *ring) turnKeeperConfig(i int, turn uint64, server uint32) KeeperConfig {
 	r.t.Helper()
-	cfg := r.keeperConfig(i, shared_time.NewSystemClock())
+	cfg := r.turnKeeperConfigOf(r.custodians[i-1], fmt.Sprintf("custodian-%d", i), turn, server)
+	cfg.CopyTo = r.copies[i]
+	return cfg
+}
+
+// turnKeeperConfigOf is turnKeeperConfig for a machine of the drill — a
+// custodian, or a machine of the reserve — that reads its copies as holder
+// (holderOutbox).
+func (r *ring) turnKeeperConfigOf(c *custodian, holder string, turn uint64, server uint32) KeeperConfig {
+	r.t.Helper()
+	cfg := r.keeperConfigOf(c, shared_time.NewSystemClock())
 	cfg.Standby, cfg.StandbyVerifier = nil, nil
-	cfg.Turn, cfg.Server, cfg.Outbox, cfg.CopyTo = &turn, server, r.custodianOutbox(i, server, turn), r.copies[i]
+	cfg.Turn, cfg.Server, cfg.Outbox = &turn, server, r.holderOutbox(holder, server, turn)
 	cfg.Primary, cfg.Anchors = nil, simulatedAnchor
 	return cfg
 }

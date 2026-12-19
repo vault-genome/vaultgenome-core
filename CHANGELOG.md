@@ -839,6 +839,17 @@ given release can still open.
   machine are tested as the machine has them: two of one chain, and
   two of two turns of the ring, the later asked first and holding
   nothing of the earlier.
+- **The ring's drill replaces a custodian in the middle of the ring**
+  (`internal/vault/failover`, tests). The ring's rig takes a reserve,
+  and the machines of a replacement under the ring hold by the keepers
+  of the turns their logs have, as one. In turn 1 a custodian is lost;
+  the first machine of the reserve, asked into its place, takes the
+  dealings of turn 0's generations at once, and that of turn 1's after
+  it has followed the ring's move — the record of that generation is
+  turn 1's chain's. The replacement stands with every generation of
+  both chains in force, and the sentinel of turn 1 seals the state anew
+  for the set in force and deals the next generation to it. Only tests
+  changed.
 
 ### Fixed
 
