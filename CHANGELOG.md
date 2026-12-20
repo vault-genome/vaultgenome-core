@@ -879,6 +879,19 @@ given release can still open.
   the set in force then, which the log itself shows. A fleet server hears
   the set by the lineage its copy of the turn's primary's chain keeps
   (`Policy.HeardSet`) and holds a primary's words to it.
+- **The ring's drill of a replacement spends the re-dealing's keys by the
+  ring's count** (`internal/vault/failover`, tests). The ring's rig takes
+  the number of its fleet's servers, and the drill runs on four, so that
+  in turn 2 — the primary on server 3, the sentinel of server 2
+  compromised — servers in two places can hold its chain whole. Each
+  machine of the set counts the fleet on a board of its own, and its
+  keeper of turn 2, given the chains of the turns before as its host gives
+  them, destroys the shares of the generations the re-dealing dealt anew
+  once servers in two places hold the first generation of turn 2 whole,
+  spending the keys it offered for them; the keys that stay go once a
+  second generation of turn 2 is held whole. Each board holds the
+  primary's statement of turn 2 with the word of the machine that came
+  in. Only tests changed.
 
 ### Fixed
 

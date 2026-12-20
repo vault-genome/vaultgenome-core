@@ -143,14 +143,17 @@ func newRing(t *testing.T) *ring {
 	t.Helper()
 	// Each server is its own image under its own chip: what one attests is
 	// not what another does.
-	return newRingOf(t, func(server uint32) string { return fmt.Sprintf("fleet-server-%d-v1", server) })
+	return newRingOf(t, eachItsOwnImage)
 }
+
+// eachItsOwnImage is the image of each fleet server of the rig its own.
+func eachItsOwnImage(server uint32) string { return fmt.Sprintf("fleet-server-%d-v1", server) }
 
 // newRingOfThree is newRing with a key that all three custodians' shares
 // give, and no two of them.
 func newRingOfThree(t *testing.T) *ring {
 	t.Helper()
-	return newRingWith(t, 3, func(server uint32) string { return fmt.Sprintf("fleet-server-%d-v1", server) })
+	return newRingWith(t, 3, 3, eachItsOwnImage)
 }
 
 // newRingOf is newRing with the image each server runs: with one image for
@@ -158,15 +161,16 @@ func newRingOfThree(t *testing.T) *ring {
 // another is its chip alone.
 func newRingOf(t *testing.T, image func(server uint32) string) *ring {
 	t.Helper()
-	return newRingWith(t, 2, image)
+	return newRingWith(t, 2, 3, image)
 }
 
-// newRingWith is newRingOf with the number of shares that give the key.
-func newRingWith(t *testing.T, threshold int, image func(server uint32) string) *ring {
+// newRingWith is newRingOf with the number of shares that give the key
+// and the number of the fleet's servers, each in a place of its own.
+func newRingWith(t *testing.T, threshold, servers int, image func(server uint32) string) *ring {
 	t.Helper()
 	r := &ring{quorum: newQuorumOf(t, threshold), base: t.TempDir()}
 	fleet := &Fleet{Primary: 1}
-	for i := uint32(1); i <= 3; i++ {
+	for i := uint32(1); i <= uint32(servers); i++ {
 		server := newRingServer(t, image(i), byte(0x10+i))
 		site := &ringSite{}
 		site.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {

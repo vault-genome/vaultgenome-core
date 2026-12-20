@@ -5,8 +5,10 @@ package failover
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -15,10 +17,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sharekeys"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
@@ -39,9 +43,9 @@ type ringReplacing struct {
 	x *replacingRig
 }
 
-func newRingReplacing(t *testing.T, reserve int) *ringReplacing {
+func newRingReplacing(t *testing.T, reserve, servers int) *ringReplacing {
 	t.Helper()
-	r := newRing(t)
+	r := newRingWith(t, 2, servers, eachItsOwnImage)
 	r.provideReserve(reserve)
 	x := &replacingRig{quorum: r.quorum, clock: shared_time.NewSystemClock(), words: &keeperWords{keepers: map[string]*Keeper{}}, carrier: hands{}}
 	x.machines = r.machineVerifiers()
@@ -147,6 +151,205 @@ func (rr *ringReplacing) sealedAnew(server uint32, turn uint64, r statement.Rede
 	return sealedAnewIn(rr.t, rr.outboxOf(server, turn), rr.servers[server-1].key.Public(), r)
 }
 
+// machineBoard is machine m's board under the set in force, as its host
+// keeps it: it asks the fleet's servers from the place m holds (place; 0
+// for a custodian's own), reads the set in force as m's keeper holds it,
+// and counts by m's log, its stop list and its copies of the outboxes.
+func (rr *ringReplacing) machineBoard(m *replacer, place uint32) *Board {
+	rr.t.Helper()
+	seat := place
+	if seat == 0 {
+		seat = m.named.Index
+	}
+	ask := rr.machineAsks(m.c, m.named, seat)
+	ask.Set = func() ([]Custodian, CustodianVerifiers) { return m.keeper.InForce() }
+	return rr.boardAs(m.c, holderOf(m), ask, func(cfg *BoardConfig) { cfg.Place = place })
+}
+
+// countingTurnKeeperOf is machine m's keeper of the turn the ring is in,
+// destroying by what board b counts the fleet holds whole, as its host
+// wires it beside a board (countingKeeper, for a machine of the set).
+func (rr *ringReplacing) countingTurnKeeperOf(m *replacer, turn uint64, server, place uint32, b *Board) *Keeper {
+	rr.t.Helper()
+	cfg := rr.turnKeeperConfigFor(m, turn, server, false, place)
+	cfg.Held, cfg.Log = b.HeldWhole, slog.New(slog.NewTextHandler(&m.c.log, nil))
+	// The chains of the turns before are the machine's closed keepers', as
+	// its host gives them: by their names (Earlier), and what their keys
+	// open (Before).
+	for _, c := range m.beside {
+		cfg.Earlier = append(cfg.Earlier, c.Chain())
+	}
+	cfg.Before = func() map[string]map[ids.KeyID]uint64 {
+		out := map[string]map[ids.KeyID]uint64{}
+		for _, c := range m.beside {
+			for tag, of := range c.Opens() {
+				if out[tag] == nil {
+					out[tag] = map[ids.KeyID]uint64{}
+				}
+				for id, generation := range of {
+					out[tag][id] = generation
+				}
+			}
+		}
+		return out
+	}
+	k, err := NewKeeper(cfg)
+	must(rr.t, err)
+	return k
+}
+
+// spentByTheCount is the drill's last part (ADR 0044, decisions 8 and 9;
+// ADR 0042, decision 8, *Who comes in*): the ring in turn 2 on fleet
+// server 3, each machine of the set counts what the fleet holds whole on a
+// board of its own, and its keeper of turn 2 destroys by that count; the
+// keepers of turns 1 and 0 beside it are closed and count nothing. While
+// one server holds the chain of turn 2 whole — the primary is no holder,
+// and the sentinel of server 2 was compromised —, nothing goes. Once
+// servers in two places hold its first generation whole, the keeper of
+// turn 2 at each machine destroys its shares of the generations the
+// re-dealing dealt anew, older than what the policy keeps — of the chains
+// of turns 0 and 1, which it is given the keys of —, and spends the keys
+// it offered for them, one record of each on its log; the re-dealing is
+// not over while what the policy keeps reaches into the chain of turn 1,
+// and its other keys stay. Each board holds the primary's statement of
+// turn 2 with the words it went on with, the word of the machine that
+// came in among them. Once servers in two places hold a second generation
+// of turn 2 whole, the re-dealing is over for each machine, and the keys
+// that stayed are spent; the closed keepers, tended first, spend none, and
+// what opens the two generations of turn 2 stays.
+func (rr *ringReplacing) spentByTheCount(machines map[int]*replacer, placeOf map[int]uint32, r1 statement.Redealing, redealt []string, turn2 sentinel.SealRecord, state string) {
+	t, r := rr.t, rr.ring
+	t.Helper()
+	live := func(m *replacer) int {
+		of, err := m.store.Of(r1)
+		must(t, err)
+		l, err := of.LiveOffers()
+		must(t, err)
+		return len(l)
+	}
+	spent := func(m *replacer) int {
+		n := 0
+		for _, e := range m.c.audit.Events() {
+			var p replace.SpentPayload
+			if e.Kind == audit_event.KindKeySharesRedealt && json.Unmarshal(e.Payload, &p) == nil && p.Act == replace.ActSpent && p.Redealing == r1.ID() {
+				n++
+			}
+		}
+		return n
+	}
+	offered, boards := map[int]int{}, map[int]*Board{}
+	for i, m := range machines {
+		offered[i] = live(m)
+		boards[i] = rr.machineBoard(m, placeOf[i])
+		m.keeper = rr.countingTurnKeeperOf(m, 2, 3, placeOf[i], boards[i])
+		m.machine().Changed()
+	}
+	if offered[3] == 0 {
+		t.Fatal("the machine that came in holds no key it offered the dealers of the re-dealing")
+	}
+	stays := func(while string) {
+		t.Helper()
+		for i, m := range machines {
+			tendMachine(t, m.machine())
+			if live(m) != offered[i] || spent(m) != 0 {
+				t.Fatalf("machine %d spent %d of its %d keys of the re-dealing, %d left, %s", i, spent(m), offered[i], live(m), while)
+			}
+		}
+	}
+
+	r.receives(1, 2, 3)
+	r.asksAll(boards)
+	stays("while one server holds the chain of turn 2 whole")
+	r.receives(4, 2, 3)
+	r.asksAll(boards)
+	spentThen := map[int]int{}
+	for i, m := range machines {
+		tendMachine(t, m.machine())
+		for _, keyID := range redealt {
+			if rr.x.holds(m, r1, keyID) {
+				t.Fatalf("machine %d holds its share of %s the re-dealing dealt anew, the first generation of turn 2 held whole in two places", i, keyID)
+			}
+		}
+		spentThen[i] = spent(m)
+		if spentThen[i] == 0 || live(m) == 0 || spentThen[i]+live(m) != offered[i] {
+			t.Fatalf("machine %d spent %d of its %d keys of the re-dealing, %d left, while the chain of turn 2 holds one generation", i, spentThen[i], offered[i], live(m))
+		}
+	}
+	// Fleet server 3 says it is the primary of turn 2, with the words of
+	// the two whose releases it assembled the key from — custodian 1's and
+	// the machine that came in's, in place 3 — as its sentinel holds them
+	// (the rig gives a server its role, as a hand gives its server's): each
+	// board holds that statement, every word to the machine in its place in
+	// the set in force.
+	outbox := r.outboxOf(3, 2)
+	wentOnWith := func() [][]byte {
+		var out [][]byte
+		for _, place := range []uint32{1, 3} {
+			raw, err := os.ReadFile(filepath.Join(outbox, sentinel.WordFile(place)))
+			must(t, err)
+			out = append(out, raw)
+		}
+		return out
+	}
+	r.roles.Store(uint32(3), func() (sentinel.ServerRole, uint64, [][]byte) { return sentinel.RolePrimary, 2, wentOnWith() })
+	r.asksAll(boards)
+	for i, b := range boards {
+		b.mu.Lock()
+		var said *AskedStatement
+		if k := b.kept[3]; k != nil {
+			said = k.last
+		}
+		b.mu.Unlock()
+		places := map[uint32]bool{}
+		if said != nil {
+			for _, w := range said.Statement.Words {
+				var whose struct {
+					Index uint32 `json:"index"`
+				}
+				if json.Unmarshal(w, &whose) == nil {
+					places[whose.Index] = true
+				}
+			}
+		}
+		if said == nil || said.Statement.Role != sentinel.RolePrimary || !places[3] {
+			t.Fatalf("machine %d's board holds no statement of the primary of turn 2 with the word of the machine in place 3: %+v", i, said)
+		}
+	}
+
+	// Turn 2 seals its second generation, every machine takes its share,
+	// and the two servers hold it whole.
+	writeModel(t, state, "weights v6, trained on server 3", 1.5, -2)
+	g2 := r.sealed(3, 2, turn2.Generation+1)
+	for _, m := range machines {
+		tendMachine(t, m.machine())
+	}
+	r.receives(1, 2, 3)
+	r.receives(4, 2, 3)
+	r.asksAll(boards)
+	for i, m := range machines {
+		spentThen[i] = spent(m)
+		tend(t, m.beside...)
+		if spent(m) != spentThen[i] {
+			t.Fatalf("machine %d's closed keepers spent %d keys of the re-dealing", i, spent(m)-spentThen[i])
+		}
+	}
+	for i, m := range machines {
+		tendMachine(t, m.machine())
+		if live(m) != 0 || spent(m) != offered[i] {
+			t.Fatalf("machine %d recorded %d keys spent of the %d it offered, %d left", i, spent(m), offered[i], live(m))
+		}
+		place := placeOf[i]
+		if place == 0 {
+			place = m.named.Index
+		}
+		for _, rec := range []sentinel.SealRecord{turn2, g2} {
+			if key, ok := r.store(m.c).Lookup(dealtTo(rec, int(place))); !ok || !key.Held() {
+				t.Fatalf("machine %d holds no key of generation %d of turn 2", i, rec.Generation)
+			}
+		}
+	}
+}
+
 // A custodian replaced in the middle of the ring (ADR 0044, decision 9).
 // The ring moves from fleet server 1 to fleet server 2; in turn 1
 // custodian three is lost, and the first machine of the reserve takes its
@@ -170,8 +373,10 @@ func (rr *ringReplacing) sealedAnew(server uint32, turn uint64, r statement.Rede
 // assembles the key from the shares of custodian 1 and of the machine
 // that came in, in its place; custodian 2 follows; the sentinel of turn
 // 2 deals to the set in force, and every machine of it takes its share.
+// Last, on the fourth server of the fleet, the re-dealing's keys go by the
+// ring's count (spentByTheCount).
 func TestRing_AReplacementTheRingGoesOnWith(t *testing.T) {
-	rr := newRingReplacing(t, 1)
+	rr := newRingReplacing(t, 1, 4)
 	r := rr.ring
 	s1, s2 := r.servers[0], r.servers[1]
 	ms := map[int]*replacer{}
@@ -478,4 +683,5 @@ func TestRing_AReplacementTheRingGoesOnWith(t *testing.T) {
 		tendMachine(t, m.machine())
 	}
 	rr.x.dealtTo(turn2, set)
+	rr.spentByTheCount(map[int]*replacer{1: ms[1], 2: ms[2], 3: in}, placeOf, r1, []string{gen0.KeyID, gen1.KeyID, first.KeyID}, turn2, state)
 }
