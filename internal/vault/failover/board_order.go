@@ -55,13 +55,17 @@ func (c HTTPCarrier) Board(ctx context.Context, to Custodian, query []byte) ([]b
 	return c.do(ctx, http.MethodPost, to.Endpoint, BoardPath, nil, query, MaxBoardBytes)
 }
 
-// boardOther is what a board keeps of another custodian of its policy.
+// boardOther is what a board keeps of the custodian in another place of
+// the set in force.
 type boardOther struct {
 	// last is the last board of the custodian that was taken, and at when
 	// the question it answers was asked, by this custodian's clock: a board
-	// is as old as its question.
+	// is as old as its question. from is the signing key of the machine it
+	// was taken from: a machine that holds the place no more, replaced by
+	// a re-dealing, has its board counted no more.
 	last *SignedBoard
 	at   time.Time
+	from string
 	// askedAt is when the custodian was last asked, and onItsWay whether
 	// that question is still out. fault is why the last question that came
 	// back brought no board — empty when it brought one.
@@ -75,7 +79,7 @@ type boardOther struct {
 // (ParseBoard). A question that brings none leaves the last board taken
 // where it was, to grow old.
 func (b *Board) AskBoard(ctx context.Context, custodian uint32) error {
-	to, known := b.p.custodianAt(custodian)
+	to, known := memberAt(b.setNow(), custodian)
 	b.mu.Lock()
 	k, ok := b.others[custodian]
 	switch {
@@ -84,7 +88,7 @@ func (b *Board) AskBoard(ctx context.Context, custodian uint32) error {
 		return errors.New("failover: this board was given no way to the other custodians")
 	case !ok || !known:
 		b.mu.Unlock()
-		return fmt.Errorf("failover: policy serial %d has no other custodian at place %d", b.p.Serial, custodian)
+		return fmt.Errorf("failover: the set in force under policy serial %d has no other custodian at place %d", b.p.Serial, custodian)
 	case k.onItsWay:
 		b.mu.Unlock()
 		return fmt.Errorf("failover: this custodian's last question to custodian %d is still on its way", custodian)
@@ -112,7 +116,7 @@ func (b *Board) askBoard(ctx context.Context, to Custodian, k *boardOther) error
 		}
 		return err
 	}
-	k.last, k.at, k.fault = &taken, askedAt, ""
+	k.last, k.at, k.fault, k.from = &taken, askedAt, "", to.SigningKeyID
 	return nil
 }
 
@@ -146,7 +150,7 @@ func (b *Board) boardOf(ctx context.Context, to Custodian) (SignedBoard, time.Ti
 	if err != nil {
 		return SignedBoard{}, time.Time{}, fmt.Errorf("failover: custodian %d gave no board: %w", to.Index, err)
 	}
-	board, err := ParseBoard(given, b.p, to.Index, q)
+	board, err := ParseBoard(given, b.p, []Custodian{to}, to.Index, q)
 	return board, askedAt, err
 }
 
@@ -157,7 +161,11 @@ func (b *Board) boardOf(ctx context.Context, to Custodian) (SignedBoard, time.Ti
 // A board that cannot be counted or signed now is ErrNoBoardNow: the
 // fault is this custodian's, and the question was taken.
 func (b *Board) Give(query []byte) ([]byte, error) {
-	q, err := ParseBoardQuery(query, b.p, b.me.Index)
+	set := b.setNow()
+	if !b.seated(set) {
+		return nil, fmt.Errorf("failover: %s holds no place in the set in force: it gives no board", b.me.SigningKeyID)
+	}
+	q, err := ParseBoardQuery(query, b.p, set, b.me.Index)
 	if err != nil {
 		return nil, err
 	}
@@ -282,8 +290,9 @@ func (b *Board) Order() (BoardOrder, error) {
 		boards []*SignedBoard
 		whose  []uint32
 	)
+	set := b.setNow()
 	b.mu.Lock()
-	for _, c := range b.p.Custody.Custodians {
+	for _, c := range set {
 		k, other := b.others[c.Index]
 		if !other {
 			continue
@@ -292,6 +301,8 @@ func (b *Board) Order() (BoardOrder, error) {
 		switch age := v.At.Sub(k.at); {
 		case k.last == nil:
 			held.Why = "no board of it was taken"
+		case k.from != c.SigningKeyID:
+			held.Why = fmt.Sprintf("its board was taken from %s, which holds place %d no more", k.from, c.Index)
 		case k.last.Turn != v.Turn || k.last.Primary != v.Primary:
 			held.Why = fmt.Sprintf("its board is of turn %d on fleet server %d; this custodian's log has the ring in turn %d on fleet server %d", k.last.Turn, k.last.Primary, v.Turn, v.Primary)
 		case age < 0:

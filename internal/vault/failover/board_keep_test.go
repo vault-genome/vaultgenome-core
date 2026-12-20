@@ -66,16 +66,23 @@ func (q *questions) to(r *ring, i uint32) int {
 }
 
 // board is the board of custodian i of the ring: it asks under its own
-// key, by via when one is given, and counts by its own log, its own stop
-// list and what the drill gives every custodian as its copy of an outbox.
+// key, by via when one is given (boardAs).
 func (r *ring) board(i int, via StatementAsker, edit ...func(*BoardConfig)) *Board {
 	r.t.Helper()
-	c, ask := r.custodians[i-1], r.asksAs(i)
+	ask := r.asksAs(i)
 	if via != nil {
 		ask.Via = via
 	}
+	return r.boardAs(r.custodians[i-1], fmt.Sprintf("custodian-%d", i), ask, edit...)
+}
+
+// boardAs is the board of a machine of the ring that asks so: it counts by
+// its own log, its own stop list and what the drill gives the holder as
+// its copy of an outbox (holderOutbox).
+func (r *ring) boardAs(c *custodian, holder string, ask StatementAsk, edit ...func(*BoardConfig)) *Board {
+	r.t.Helper()
 	cfg := BoardConfig{Ask: ask, Events: c.audit.Events,
-		Fleet: func(server uint32, turn uint64) string { return r.custodianOutbox(i, server, turn) },
+		Fleet: func(server uint32, turn uint64) string { return r.holderOutbox(holder, server, turn) },
 		Stop:  func() (revocation.List, error) { return c.stop, nil }}
 	for _, e := range edit {
 		e(&cfg)

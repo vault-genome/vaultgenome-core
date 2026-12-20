@@ -39,9 +39,20 @@ type BoardConfig struct {
 	// (KeeperConfig.Stop).
 	Stop StopList
 	// Boards carries this custodian's questions for the boards of the
-	// other custodians of its policy, by which it ranks the fleet beside
-	// its own (Order). With none it asks nobody, and ranks by its own.
+	// other custodians of the set in force, by which it ranks the fleet
+	// beside its own (Order). With none it asks nobody, and ranks by its
+	// own.
 	Boards BoardCarrier
+	// Place is the place a machine of the policy's reserve holds in the
+	// set in force, given it by a re-dealing (KeeperConfig.Place): the
+	// board is kept by it there. Zero for a custodian the policy names, in
+	// its own place.
+	Place uint32
+	// Set reads the set in force as this machine's keeper holds it, place
+	// by place (Keeper.InForce): the custodians whose boards this board is
+	// given to and taken from. Nil is the policy's own set; under a policy
+	// that names a reserve, whose set a re-dealing changes, it is given.
+	Set func() []Custodian
 	// Every is the least time between two questions to one server, and to
 	// one custodian. Zero selects a third of the rule's fresh_seconds: a
 	// server stays on the board through two questions that brought
@@ -58,7 +69,8 @@ type BoardConfig struct {
 type Board struct {
 	cfg BoardConfig
 	p   Policy
-	// me is the custodian whose board it is, as the policy has it.
+	// me is the custodian whose board it is, in the place it holds: its
+	// own, or the one a re-dealing gave a machine of the reserve.
 	me    Custodian
 	every time.Duration
 	// patience is how long a question Tend sends has to be answered in:
@@ -121,10 +133,26 @@ func NewBoard(cfg BoardConfig) (*Board, error) {
 		return nil, errors.New("failover: the time between two questions to a fleet server is not negative")
 	}
 	// A board is a custodian's: a fleet server asks the others for itself,
-	// and keeps none.
-	me, keeps := p.custodianAt(cfg.Ask.Asker.Index)
+	// and keeps none. A machine of the policy's reserve keeps it in the
+	// place a re-dealing gave it, as its keeper holds shares there.
+	me, keeps := p.machine(cfg.Ask.Asker.Custodian)
+	_, named := p.custodianAt(me.Index)
+	switch {
+	case !keeps:
+	case named && me.Index != 0 && (cfg.Place == 0 || cfg.Place == me.Index):
+	case !named && cfg.Place >= 1 && int(cfg.Place) <= len(p.Custody.Custodians):
+		me.Index = cfg.Place
+	default:
+		keeps = false
+	}
 	if !keeps || (cfg.Ask.Asker != sentinel.Asker{Custodian: me.SigningKeyID, Index: me.Index}) {
 		return nil, fmt.Errorf("failover: a board is kept by a custodian of policy serial %d, by its signing key and its place; %+v is none", p.Serial, cfg.Ask.Asker)
+	}
+	if !bytes.Equal(me.SigningPublicKey, cfg.Ask.Key.Bytes) || me.SigningKey().Suite != cfg.Ask.Key.Suite {
+		return nil, fmt.Errorf("failover: the policy names another signing key for %s than the one this board asks under", me.SigningKeyID)
+	}
+	if len(p.Custody.Reserve) > 0 && cfg.Set == nil {
+		return nil, fmt.Errorf("failover: policy serial %d names a reserve, and a re-dealing changes its set: the board reads the set in force (Set)", p.Serial)
 	}
 	b := &Board{cfg: cfg, p: p, me: me, every: cfg.Every, patience: p.Fleet.Rule.Fresh(), answer: p.Fleet.Rule.Answer(), log: cfg.Logger, kept: map[uint32]*boardKept{},
 		pins: map[uint32]SentinelPin{}, sentinels: map[uint32]tee.Verifier{}, others: map[uint32]*boardOther{}, gave: map[uint32]time.Time{}}
@@ -222,8 +250,8 @@ func (b *Board) Tend(ctx context.Context) {
 		}
 	}
 	var boards []Custodian
-	if b.cfg.Boards != nil {
-		for _, c := range b.p.Custody.Custodians {
+	if set := b.setNow(); b.cfg.Boards != nil && b.seated(set) {
+		for _, c := range set {
 			if k, other := b.others[c.Index]; other && !k.onItsWay && (k.askedAt.IsZero() || now.Sub(k.askedAt) >= b.every) {
 				k.onItsWay, k.askedAt = true, now
 				boards = append(boards, c)
@@ -446,4 +474,20 @@ func compromiseReported(p Policy, events []audit_event.AuditEvent) map[uint32]bo
 		}
 	}
 	return reported
+}
+
+// setNow is the set in force as this board's machine holds it now (Set),
+// or the policy's own set.
+func (b *Board) setNow() []Custodian {
+	if b.cfg.Set == nil {
+		return b.p.Custody.Custodians
+	}
+	return b.cfg.Set()
+}
+
+// seated says whether this board's machine holds its place in a set: a
+// machine a later re-dealing replaced gives and asks for no board.
+func (b *Board) seated(set []Custodian) bool {
+	c, ok := memberAt(set, b.me.Index)
+	return ok && c.SigningKeyID == b.me.SigningKeyID
 }

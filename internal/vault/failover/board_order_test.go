@@ -200,7 +200,7 @@ func TestBoard_TheOrderIsTheMedianOfTheBoards(t *testing.T) {
 	// have them, and the order is as it was.
 	lie := func(edit func(*SignedBoard)) func(context.Context, []byte) ([]byte, error) {
 		return func(_ context.Context, query []byte) ([]byte, error) {
-			q, err := ParseBoardQuery(query, r.pol, 3)
+			q, err := ParseBoardQuery(query, r.pol, r.pol.Custody.Custodians, 3)
 			if err != nil {
 				return nil, err
 			}
@@ -362,7 +362,7 @@ func TestBoard_IsGivenToTheCustodiansOfItsPolicy(t *testing.T) {
 	must(t, err)
 	given, err := HTTPCarrier{}.Board(ctx, two, raw)
 	must(t, err)
-	board, err := ParseBoard(given, r.pol, 2, q)
+	board, err := ParseBoard(given, r.pol, r.pol.Custody.Custodians, 2, q)
 	must(t, err)
 	v, err := bs[2].View()
 	must(t, err)

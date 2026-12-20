@@ -22,11 +22,18 @@ import (
 )
 
 // asksAs is custodian i of the ring as one that asks the fleet's servers
-// what they say of themselves: under its signing key, with its own
-// anchors, over its own transport.
+// what they say of themselves, from its own place (machineAsks).
 func (r *ring) asksAs(i int) StatementAsk {
-	c, m := r.custodians[i-1], r.pol.Custody.Custodians[i-1]
-	return StatementAsk{Policy: r.pol, Asker: sentinel.Asker{Custodian: m.SigningKeyID, Index: m.Index}, Key: m.SigningKey(),
+	m := r.pol.Custody.Custodians[i-1]
+	return r.machineAsks(r.custodians[i-1], m, m.Index)
+}
+
+// machineAsks is a machine of the set in force as one that asks the fleet's
+// servers what they say of themselves: under its signing key, from the
+// place it holds — a custodian's own, or the one a re-dealing gave a
+// machine of the reserve —, with its own anchors, over its own transport.
+func (r *ring) machineAsks(c *custodian, named Custodian, place uint32) StatementAsk {
+	return StatementAsk{Policy: r.pol, Asker: sentinel.Asker{Custodian: named.SigningKeyID, Index: place}, Key: named.SigningKey(),
 		Sign:    func(msg []byte) ([]byte, error) { return c.signer.Sign(c.kid, keys.PurposeSigningAuthority, msg) },
 		Anchors: simulatedAnchor, Via: c.transport, Clock: r.clock}
 }

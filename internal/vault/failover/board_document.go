@@ -116,7 +116,7 @@ func EncodeBoardQuery(q BoardQuery) ([]byte, error) { return encodeBoard(q) }
 // to that custodian, and verifies under the signing key the policy names
 // for the custodian that asks: a board is given to the custodians of its
 // policy, and to no one else.
-func ParseBoardQuery(raw []byte, p Policy, me uint32) (BoardQuery, error) {
+func ParseBoardQuery(raw []byte, p Policy, set []Custodian, me uint32) (BoardQuery, error) {
 	var q BoardQuery
 	if err := decodeBoard(raw, &q); err != nil {
 		return BoardQuery{}, err
@@ -131,9 +131,9 @@ func ParseBoardQuery(raw []byte, p Policy, me uint32) (BoardQuery, error) {
 	case q.To != me:
 		return BoardQuery{}, fmt.Errorf("failover: the question is to custodian %d; this is custodian %d", q.To, me)
 	}
-	asker, ok := p.custodianAt(q.Asker.Index)
+	asker, ok := memberAt(set, q.Asker.Index)
 	if !ok || asker.SigningKeyID != q.Asker.Custodian {
-		return BoardQuery{}, fmt.Errorf("failover: %s is no custodian of policy serial %d: it is given no board", q.Asker, p.Serial)
+		return BoardQuery{}, fmt.Errorf("failover: %s is no custodian of the set in force under policy serial %d: it is given no board", q.Asker, p.Serial)
 	}
 	msg, err := crypto.CanonicalJSON(q.unsigned())
 	if err != nil {
@@ -274,7 +274,7 @@ func EncodeBoard(b SignedBoard) ([]byte, error) { return encodeBoard(b) }
 // accepts it only when it is well formed, is under p and of p's fleet, is
 // that custodian's — under the signing key the policy names for it — and
 // answers that question: the asker and the number are q's.
-func ParseBoard(raw []byte, p Policy, from uint32, q BoardQuery) (SignedBoard, error) {
+func ParseBoard(raw []byte, p Policy, set []Custodian, from uint32, q BoardQuery) (SignedBoard, error) {
 	var b SignedBoard
 	if err := decodeBoard(raw, &b); err != nil {
 		return SignedBoard{}, err
@@ -283,10 +283,10 @@ func ParseBoard(raw []byte, p Policy, from uint32, q BoardQuery) (SignedBoard, e
 		return SignedBoard{}, err
 	}
 	digest := hex.EncodeToString(p.Digest())
-	its, ok := p.custodianAt(from)
+	its, ok := memberAt(set, from)
 	switch {
 	case !ok:
-		return SignedBoard{}, fmt.Errorf("failover: policy serial %d has no custodian at place %d", p.Serial, from)
+		return SignedBoard{}, fmt.Errorf("failover: the set in force under policy serial %d has no custodian at place %d", p.Serial, from)
 	case b.PolicySerial != p.Serial || b.PolicySHA256 != digest:
 		return SignedBoard{}, fmt.Errorf("failover: the board is under policy serial %d (%.12s); it was asked for under serial %d (%.12s)", b.PolicySerial, b.PolicySHA256, p.Serial, digest)
 	case b.Index != from || b.Custodian != its.SigningKeyID:
@@ -312,7 +312,13 @@ func (p Policy) custodianAt(index uint32) (Custodian, bool) {
 	if p.Custody == nil {
 		return Custodian{}, false
 	}
-	for _, c := range p.Custody.Custodians {
+	return memberAt(p.Custody.Custodians, index)
+}
+
+// memberAt is the custodian of a set at that place: of the set in force,
+// which a re-dealing may have changed from the policy's own.
+func memberAt(set []Custodian, index uint32) (Custodian, bool) {
+	for _, c := range set {
 		if c.Index == index {
 			return c, true
 		}

@@ -858,6 +858,16 @@ given release can still open.
   that came in, in its place, as its receipt names them; custodian 2
   follows; the sentinel of turn 2 deals to the set in force. Only tests
   changed.
+- **A board follows the set in force** (ADR 0044, decision 9;
+  `internal/vault/failover`, `board_keep.go`, `board_order.go`,
+  `board_document.go`). A machine of the policy's reserve that a
+  re-dealing put in a place keeps its board there (`BoardConfig.Place`),
+  and a board reads the set in force as its machine's keeper holds it
+  (`BoardConfig.Set`, required under a policy that names a reserve): it
+  is given to and taken from the members of that set, a board taken from
+  a machine that holds its place no more is not counted, and the
+  documents of boards are verified by the member at the place they name.
+  A board asks under the key the policy names for its machine.
 
 ### Fixed
 

@@ -29,13 +29,19 @@ func (r *ring) signsAs(i int) func(msg []byte) ([]byte, error) {
 // it would sign it; edit changes it before it is signed.
 func (r *ring) asksFor(from, to int, edit ...func(*BoardQuery)) BoardQuery {
 	r.t.Helper()
-	m := r.pol.Custody.Custodians[from-1]
+	return r.asksBy(r.custodians[from-1], r.pol.Custody.Custodians[from-1], to, edit...)
+}
+
+// asksBy is asksFor for any machine of the set in force: c asks as m, from
+// the place m names.
+func (r *ring) asksBy(c *custodian, m Custodian, to int, edit ...func(*BoardQuery)) BoardQuery {
+	r.t.Helper()
 	q := BoardQuery{PolicySerial: r.pol.Serial, PolicySHA256: hex.EncodeToString(r.pol.Digest()), To: uint32(to),
-		Asker: sentinel.Asker{Custodian: m.SigningKeyID, Index: m.Index}, Nonce: bytes.Repeat([]byte{byte(from)}, tee.NonceMinBytes), At: t0}
+		Asker: sentinel.Asker{Custodian: m.SigningKeyID, Index: m.Index}, Nonce: bytes.Repeat([]byte{byte(m.Index)}, tee.NonceMinBytes), At: t0}
 	for _, e := range edit {
 		e(&q)
 	}
-	signed, err := SignBoardQuery(q, m.SigningKey(), r.signsAs(from))
+	signed, err := SignBoardQuery(q, m.SigningKey(), func(msg []byte) ([]byte, error) { return c.signer.Sign(c.kid, keys.PurposeSigningAuthority, msg) })
 	must(r.t, err)
 	return signed
 }
@@ -64,7 +70,13 @@ func (r *ring) questionOf(from, to int, edit ...func(*BoardQuery)) []byte {
 // says: signed under i's key with no look at its form.
 func (r *ring) boardOf(i int, q BoardQuery, edit ...func(*SignedBoard)) []byte {
 	r.t.Helper()
-	m := r.pol.Custody.Custodians[i-1]
+	return r.boardBy(r.custodians[i-1], r.pol.Custody.Custodians[i-1], q, edit...)
+}
+
+// boardBy is boardOf for any machine of the set in force: c signs it as m,
+// in the place m names.
+func (r *ring) boardBy(c *custodian, m Custodian, q BoardQuery, edit ...func(*SignedBoard)) []byte {
+	r.t.Helper()
 	b := SignedBoard{Schema: BoardSchema, PolicySerial: r.pol.Serial, PolicySHA256: hex.EncodeToString(r.pol.Digest()),
 		Custodian: m.SigningKeyID, Index: m.Index, Asker: q.Asker, Nonce: q.Nonce, Turn: 4, Primary: 1, At: t0.Add(time.Minute),
 		Lines: []SignedLine{{Server: 1, Failed: FilterPrimary}, {Server: 2, Score: 93}, {Server: 3, Failed: FilterCopy}},
@@ -74,7 +86,7 @@ func (r *ring) boardOf(i int, q BoardQuery, edit ...func(*SignedBoard)) []byte {
 	}
 	msg, err := crypto.CanonicalJSON(b.unsigned())
 	must(r.t, err)
-	b.Signature, err = r.signsAs(i)(msg)
+	b.Signature, err = c.signer.Sign(c.kid, keys.PurposeSigningAuthority, msg)
 	must(r.t, err)
 	raw, err := EncodeBoard(b)
 	must(r.t, err)
@@ -112,7 +124,7 @@ func TestBoardDocuments_AQuestionAndTheBoardThatAnswersIt(t *testing.T) {
 	q := r.asksFor(1, 2)
 	raw, err := EncodeBoardQuery(q)
 	must(t, err)
-	asked, err := ParseBoardQuery(raw, r.pol, 2)
+	asked, err := ParseBoardQuery(raw, r.pol, r.pol.Custody.Custodians, 2)
 	must(t, err)
 	if !reflect.DeepEqual(asked, q) || asked.Schema != BoardQuerySchema || asked.To != 2 || asked.Asker.Index != 1 || len(asked.Signature) == 0 {
 		t.Fatalf("the question as custodian 2 took it: %+v; as it was signed: %+v", asked, q)
@@ -123,7 +135,7 @@ func TestBoardDocuments_AQuestionAndTheBoardThatAnswersIt(t *testing.T) {
 	must(t, err)
 	given, err := EncodeBoard(board)
 	must(t, err)
-	taken, err := ParseBoard(given, r.pol, 2, q)
+	taken, err := ParseBoard(given, r.pol, r.pol.Custody.Custodians, 2, q)
 	must(t, err)
 	want := []SignedLine{{Server: 1, Failed: FilterPrimary}, {Server: 2, Score: 93}, {Server: 3, Failed: FilterCopy}}
 	if !reflect.DeepEqual(taken, board) || taken.Schema != BoardSchema || taken.Custodian != two.SigningKeyID || taken.Index != 2 ||
@@ -136,10 +148,10 @@ func TestBoardDocuments_AQuestionAndTheBoardThatAnswersIt(t *testing.T) {
 	}
 	// The same board is no answer to the question of another custodian, nor
 	// to this custodian's next question.
-	if _, err := ParseBoard(given, r.pol, 2, r.asksFor(3, 2)); err == nil || !strings.Contains(err.Error(), "answers another question") {
+	if _, err := ParseBoard(given, r.pol, r.pol.Custody.Custodians, 2, r.asksFor(3, 2)); err == nil || !strings.Contains(err.Error(), "answers another question") {
 		t.Errorf("a board given to custodian 1, taken by custodian 3: %v", err)
 	}
-	if _, err := ParseBoard(given, r.pol, 2, r.asksFor(1, 2, func(q *BoardQuery) { q.Nonce = bytes.Repeat([]byte{9}, tee.NonceMinBytes) })); err == nil || !strings.Contains(err.Error(), "answers another question") {
+	if _, err := ParseBoard(given, r.pol, r.pol.Custody.Custodians, 2, r.asksFor(1, 2, func(q *BoardQuery) { q.Nonce = bytes.Repeat([]byte{9}, tee.NonceMinBytes) })); err == nil || !strings.Contains(err.Error(), "answers another question") {
 		t.Errorf("a board given to one question, taken for the next: %v", err)
 	}
 }
@@ -169,8 +181,8 @@ func TestParseBoardQuery_Refusals(t *testing.T) {
 		"under the serial after":                  {encoded(r.asksFor(1, 2, func(q *BoardQuery) { q.PolicySerial++ })), "the question is under policy serial"},
 		"under another policy":                    {encoded(r.asksFor(1, 2, func(q *BoardQuery) { q.PolicySHA256 = strings.Repeat("0", 64) })), "the question is under policy serial"},
 		"to another custodian":                    {encoded(r.asksFor(1, 3)), "the question is to custodian 3; this is custodian 2"},
-		"from a key the policy has not":           {encoded(r.asksFor(1, 2, func(q *BoardQuery) { q.Asker.Custodian = "someone-else" })), "is no custodian of policy serial"},
-		"from a custodian's key at another place": {encoded(r.asksFor(1, 2, func(q *BoardQuery) { q.Asker.Index = 3 })), "is no custodian of policy serial"},
+		"from a key the policy has not":           {encoded(r.asksFor(1, 2, func(q *BoardQuery) { q.Asker.Custodian = "someone-else" })), "is no custodian of the set in force under policy serial"},
+		"from a custodian's key at another place": {encoded(r.asksFor(1, 2, func(q *BoardQuery) { q.Asker.Index = 3 })), "is no custodian of the set in force under policy serial"},
 		"signed under another custodian's key":    {encoded(underAnotherKey), "the question's signature does not verify"},
 		"with another number than was signed":     {changed(t, good(), func(d map[string]any) { d["nonce"] = "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk=" }), "the question's signature does not verify"},
 		"with another time than was signed":       {changed(t, good(), func(d map[string]any) { d["at"] = "2026-09-15T01:00:01Z" }), "the question's signature does not verify"},
@@ -194,7 +206,7 @@ func TestParseBoardQuery_Refusals(t *testing.T) {
 		"too long":                          {append(good(), bytes.Repeat([]byte(" "), MaxBoardBytes)...), "are at most"},
 		"that is no document":               {[]byte("board, please"), "decode"},
 	} {
-		if q, err := ParseBoardQuery(tc.raw, r.pol, 2); err == nil || !strings.Contains(err.Error(), tc.want) || !reflect.DeepEqual(q, BoardQuery{}) {
+		if q, err := ParseBoardQuery(tc.raw, r.pol, r.pol.Custody.Custodians, 2); err == nil || !strings.Contains(err.Error(), tc.want) || !reflect.DeepEqual(q, BoardQuery{}) {
 			t.Errorf("%s: %+v, %v; want %q", name, q, err, tc.want)
 		}
 	}
@@ -233,7 +245,7 @@ func TestParseBoardQuery_Refusals(t *testing.T) {
 func TestParseBoard_Refusals(t *testing.T) {
 	r := newRing(t)
 	q := r.asksFor(1, 2)
-	if _, err := ParseBoard(r.boardOf(2, q), r.pol, 2, q); err != nil {
+	if _, err := ParseBoard(r.boardOf(2, q), r.pol, r.pol.Custody.Custodians, 2, q); err != nil {
 		t.Fatalf("a board as it is given: %v", err)
 	}
 	three := r.pol.Custody.Custodians[2]
@@ -287,13 +299,13 @@ func TestParseBoard_Refusals(t *testing.T) {
 		"with more after it":                  {append(r.boardOf(2, q), []byte("{}")...), 2, "trailing data"},
 		"too long":                            {append(r.boardOf(2, q), bytes.Repeat([]byte(" "), MaxBoardBytes)...), 2, "are at most"},
 	} {
-		if b, err := ParseBoard(tc.raw, r.pol, tc.from, q); err == nil || !strings.Contains(err.Error(), tc.want) || !reflect.DeepEqual(b, SignedBoard{}) {
+		if b, err := ParseBoard(tc.raw, r.pol, r.pol.Custody.Custodians, tc.from, q); err == nil || !strings.Contains(err.Error(), tc.want) || !reflect.DeepEqual(b, SignedBoard{}) {
 			t.Errorf("%s: %+v, %v; want %q", name, b, err, tc.want)
 		}
 	}
 	// Under a policy with no custodians there is nobody a board is taken
 	// from.
-	if _, err := ParseBoard(r.boardOf(2, q), Policy{Serial: r.pol.Serial}, 2, q); err == nil || !strings.Contains(err.Error(), "has no custodian at place 2") {
+	if _, err := ParseBoard(r.boardOf(2, q), Policy{Serial: r.pol.Serial}, nil, 2, q); err == nil || !strings.Contains(err.Error(), "has no custodian at place 2") {
 		t.Errorf("a board taken under a policy with no custodians: %v", err)
 	}
 }
