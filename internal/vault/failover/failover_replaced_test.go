@@ -240,6 +240,22 @@ func TestCustodians_FailOverAfterAReplacementTheStandbysCopyDoesNotShow(t *testi
 		!slices.ContainsFunc(members, func(m Custodian) bool { return m.Index == 3 && m.SigningKeyID == string(in1.c.kid) }) {
 		t.Fatalf("what the standby's copy keeps of the lineage after the failover: %+v, %v, %v", members, redealings, err)
 	}
+	// A fleet server holds a primary's words to the set the same lineage
+	// shows, with the verifiers of its machines by their places
+	// (HeardSet); with no lineage, to the policy's own set; with one that
+	// does not hold, to the policy's own set, and says why.
+	same := func(a, b Custodian) bool { return a.Index == b.Index && a.SigningKeyID == b.SigningKeyID }
+	heard, verifiers, err := x.pol.HeardSet(x.machines, kept)
+	if err != nil || len(heard) != 3 || verifiers[3] == nil ||
+		!slices.ContainsFunc(heard, func(m Custodian) bool { return m.Index == 3 && m.SigningKeyID == string(in1.c.kid) }) {
+		t.Fatalf("the set a fleet server hears by the lineage: %+v, %v", heard, err)
+	}
+	if own, _, err := x.pol.HeardSet(x.machines, nil); err != nil || !slices.EqualFunc(own, x.pol.Custody.Custodians, same) {
+		t.Fatalf("the set a fleet server hears with no lineage: %+v, %v", own, err)
+	}
+	if own, _, err := x.pol.HeardSet(x.machines, []byte("junk")); err == nil || !slices.EqualFunc(own, x.pol.Custody.Custodians, same) {
+		t.Fatalf("the set a fleet server hears by a lineage that does not hold: %+v, %v", own, err)
+	}
 }
 
 // A generation dealt to the policy's set before a replacement is held after

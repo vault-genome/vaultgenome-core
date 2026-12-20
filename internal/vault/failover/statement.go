@@ -50,6 +50,12 @@ type StatementAsk struct {
 	// The system's randomness when nil.
 	Nonce func(n int) ([]byte, error)
 	Clock shared_time.Clock
+	// Set reads the set in force the custodians' words in a primary's
+	// statement are held to, place by place, with what verifies the
+	// machine in each place (Keeper.InForce): under a re-dealing a machine
+	// of the reserve gives its word in the place it took. Nil is the
+	// policy's own set, verified by its entries (Policy.CustodianVerifiers).
+	Set func() ([]Custodian, CustodianVerifiers)
 }
 
 // AskedStatement is a fleet server's statement as its asker took it:
@@ -144,15 +150,21 @@ func (a StatementAsk) ask(ctx context.Context, server uint32, giveUp *sentinel.G
 	if err != nil {
 		return AskedStatement{}, err
 	}
-	// A primary's statement carries custodians' words: each is held to its
-	// custodian as the policy pins it, and the answer is read within what a
-	// statement with as many as give a key back is.
+	// A primary's statement carries custodians' words: each is held to the
+	// machine in its place in the set in force (Set) — the policy's own set
+	// while no re-dealing changed it —, as the policy pins that machine, and
+	// the answer is read within what a statement with as many as give a key
+	// back is.
+	set := p.Custody.Custodians
 	custodians, err := p.CustodianVerifiers(a.Anchors)
 	if err != nil {
 		return AskedStatement{}, err
 	}
+	if a.Set != nil {
+		set, custodians = a.Set()
+	}
 	words := func(index uint32) (sentinel.WordCheck, bool) {
-		m, ok := p.custodianAt(index)
+		m, ok := memberAt(set, index)
 		if !ok {
 			return sentinel.WordCheck{}, false
 		}

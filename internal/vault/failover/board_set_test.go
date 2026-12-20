@@ -44,19 +44,23 @@ func TestNewBoard_AMachineOfTheReserveKeepsItsBoardInItsPlace(t *testing.T) {
 	r := newRing(t)
 	r.provideReserve(1)
 	set, spare, named := placedSet(t, r)
-	inForce := func() []Custodian { return set }
+	inForce := func() ([]Custodian, CustodianVerifiers) { return set, nil }
 	stop := func() (revocation.List, error) { return revocation.List{}, nil }
 	good := func() BoardConfig {
-		return BoardConfig{Ask: r.machineAsks(spare, named, 3), Fleet: func(uint32, uint64) string { return "" },
-			Events: spare.audit.Events, Stop: stop, Place: 3, Set: inForce}
+		ask := r.machineAsks(spare, named, 3)
+		ask.Set = inForce
+		return BoardConfig{Ask: ask, Fleet: func(uint32, uint64) string { return "" },
+			Events: spare.audit.Events, Stop: stop, Place: 3}
 	}
 	b, err := NewBoard(good())
 	if err != nil || b.me.Index != 3 || b.me.SigningKeyID != named.SigningKeyID {
 		t.Fatalf("the board of the machine in place 3: %v", err)
 	}
 	for _, place := range []uint32{0, 1} {
-		cfg := BoardConfig{Ask: r.asksAs(1), Fleet: func(uint32, uint64) string { return "" },
-			Events: r.custodians[0].audit.Events, Stop: stop, Place: place, Set: inForce}
+		ask := r.asksAs(1)
+		ask.Set = inForce
+		cfg := BoardConfig{Ask: ask, Fleet: func(uint32, uint64) string { return "" },
+			Events: r.custodians[0].audit.Events, Stop: stop, Place: place}
 		if _, err := NewBoard(cfg); err != nil {
 			t.Fatalf("custodian 1's board, given the place %d: %v", place, err)
 		}
@@ -72,7 +76,7 @@ func TestNewBoard_AMachineOfTheReserveKeepsItsBoardInItsPlace(t *testing.T) {
 			c.Ask, c.Events, c.Place = r.asksAs(1), r.custodians[0].audit.Events, 2
 		}, "is kept by a custodian of policy serial"},
 		"a key the policy does not name for it": {func(c *BoardConfig) { c.Ask.Key = r.pol.Custody.Custodians[0].SigningKey() }, "names another signing key"},
-		"no set in force under a reserve":       {func(c *BoardConfig) { c.Set = nil }, "names a reserve, and a re-dealing changes its set"},
+		"no set in force under a reserve":       {func(c *BoardConfig) { c.Ask.Set = nil }, "names a reserve, and a re-dealing changes its set"},
 	} {
 		cfg := good()
 		tc.edit(&cfg)
@@ -161,7 +165,9 @@ func TestBoard_ABoardOfAMachineThatLeftItsPlaceCountsNoMore(t *testing.T) {
 	}
 	set := slices.Clone(one.p.Custody.Custodians)
 	set[2].SigningKeyID = "reserve-1"
-	one.cfg.Set = func() []Custodian { return set }
+	verifiers, err := one.p.CustodianVerifiers(one.cfg.Ask.Anchors)
+	must(t, err)
+	one.cfg.Ask.Set = func() ([]Custodian, CustodianVerifiers) { return set, verifiers }
 	o, err = one.Order()
 	if err != nil || !slices.Equal(boardsCounted(o), []uint32{2}) || len(o.Others) != 2 || !strings.Contains(o.Others[1].Why, "which holds place 3 no more") {
 		t.Fatalf("custodian 1's order, another machine in place 3: %v, the boards counted %v, %+v", err, boardsCounted(o), o.Others)
@@ -179,7 +185,7 @@ func TestBoard_ABoardOfAMachineThatLeftItsPlaceCountsNoMore(t *testing.T) {
 	}
 	mine := slices.Clone(one.p.Custody.Custodians)
 	mine[0].SigningKeyID = "reserve-2"
-	one.cfg.Set = func() []Custodian { return mine }
+	one.cfg.Ask.Set = func() ([]Custodian, CustodianVerifiers) { return mine, verifiers }
 	query, err := EncodeBoardQuery(r.asksFor(2, 1))
 	must(t, err)
 	if _, err := one.Give(query); err == nil || !strings.Contains(err.Error(), "holds no place in the set in force") {

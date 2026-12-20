@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,6 +22,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/replace"
 )
 
 // firstTo is a custodian's board that chooses, at the trigger, the server
@@ -252,8 +254,8 @@ func TestRing_AShareReleasedTwice(t *testing.T) {
 		"what is no statement":                 {func(c *notCompletedPayload) { c.GaveUp.Statement = []byte("it gave the share up") }, "is not one of fleet server 3"},
 		"a statement said to be another's":     {func(c *notCompletedPayload) { c.GaveUp.Server = 2 }, "the share was released to fleet server 3"},
 		"a statement from before it was asked": {func(c *notCompletedPayload) { c.GaveUp.Statement = before.Raw }, "does not say that fleet server 3 gave up custodian 1's share of turn 0 released under it"},
-		"a statement to another custodian":     {func(c *notCompletedPayload) { c.GaveUp.Statement = other.Raw }, "and not to custodian 1 of this policy"},
-		"a closing of another custodian's":     {func(c *notCompletedPayload) { c.Index = 2 }, "and not to custodian 2 of this policy"},
+		"a statement to another custodian":     {func(c *notCompletedPayload) { c.GaveUp.Statement = other.Raw }, "and not to the custodian in place 1 of the set in force"},
+		"a closing of another custodian's":     {func(c *notCompletedPayload) { c.Index = 2 }, "and not to the custodian in place 2 of the set in force"},
 	} {
 		if pr, err := ReadProgress(d.pol, closedAs(t, events, tc.change)); err == nil || !strings.Contains(err.Error(), tc.want) ||
 			!strings.Contains(err.Error(), "records decision "+string(second.DecisionID)+" of turn 0 after another of that turn") || pr.Open != nil {
@@ -288,8 +290,8 @@ func TestRing_AShareReleasedTwice(t *testing.T) {
 		"of another decision's": {func(s *sentinel.Statement) {
 			s.GaveUp = []sentinel.GaveUp{{Custodian: 1, Turn: 0, DecisionID: string(second.DecisionID)}}
 		}, notSaid},
-		"to another key in custodian 1's place": {func(s *sentinel.Statement) { s.Asker.Custodian = "custodian-2" }, "and not to custodian 1 of this policy"},
-		"to custodian 1's key in another place": {func(s *sentinel.Statement) { s.Asker.Index = 2 }, "and not to custodian 1 of this policy"},
+		"to another key in custodian 1's place": {func(s *sentinel.Statement) { s.Asker.Custodian = "custodian-2" }, "and not to the custodian in place 1 of the set in force"},
+		"to custodian 1's key in another place": {func(s *sentinel.Statement) { s.Asker.Index = 2 }, "and not to the custodian in place 1 of the set in force"},
 	} {
 		forged := said.Statement
 		tc.change(&forged)
@@ -326,7 +328,7 @@ func TestRing_AShareReleasedTwice(t *testing.T) {
 	}
 	// A closing that names no custodian of the policy stands on no
 	// statement said to it.
-	if _, err := ReadProgress(d.pol, closedAs(t, events, func(c *notCompletedPayload) { c.Index = 9 })); err == nil || !strings.Contains(err.Error(), "and not to custodian 9 of this policy") {
+	if _, err := ReadProgress(d.pol, closedAs(t, events, func(c *notCompletedPayload) { c.Index = 9 })); err == nil || !strings.Contains(err.Error(), "and not to the custodian in place 9 of the set in force") {
 		t.Errorf("a closing of no custodian of the policy: %v", err)
 	}
 	// Nothing more for the turn until the first decision's life has run
@@ -463,6 +465,28 @@ func TestRing_AShareReleasedTwice(t *testing.T) {
 		anew.PrimaryMeasurementHex != "abcd" || anew.ReportedLast == nil || *anew.ReportedLast != 7 || !anew.TriggerAt.Equal(first.TriggerAt) || anew.Chosen == nil || anew.Chosen.By != ChosenHolds ||
 		anew.Turn == nil || *anew.Turn != 0 || anew.StandbyEndpoint == "" || anew.StandbyEndpoint != second.StandbyEndpoint || anew.StandbyKind != second.StandbyKind || !anew.DecidedAt.Equal(next.DecidedAt) {
 		t.Errorf("the decision a move records: %+v", anew)
+	}
+
+	// The closing is held to the machine in its place in the set in force
+	// then: with another machine in place 1, the statement said to
+	// custodian 1 holds for the closing no more (gaveUp).
+	elsewhere := slices.Clone(d.pol.Custody.Custodians)
+	elsewhere[0].SigningKeyID = "reserve-1"
+	if err := d.pol.gaveUp(first, closing, elsewhere); err == nil || !strings.Contains(err.Error(), "and not to the custodian in place 1 of the set in force") {
+		t.Errorf("the closing held to another machine in place 1: %v", err)
+	}
+	if err := d.pol.gaveUp(first, closing, d.pol.Custody.Custodians); err != nil {
+		t.Errorf("the closing held to custodian 1 in place 1: %v", err)
+	}
+	// The log's changes of the set are read, and one the policy does not
+	// hold is an error, not a set taken.
+	to := d.pol.Set()
+	to[0].ID = "nobody"
+	stood, err := json.Marshal(replace.StoodPayload{PolicySerial: d.pol.Serial, Index: 1, From: d.pol.Set(), To: to})
+	must(t, err)
+	unheld := append(slices.Clone(events), audit_event.AuditEvent{EventID: "a-set-nobody-holds", Kind: audit_event.KindCustodySetChanged, Payload: stood})
+	if _, err := ReadProgress(d.pol, unheld); err == nil || !strings.Contains(err.Error(), "puts in force a set policy serial") {
+		t.Errorf("a change of the set the policy does not hold: %v", err)
 	}
 }
 

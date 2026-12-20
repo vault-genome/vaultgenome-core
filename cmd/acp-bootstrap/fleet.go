@@ -75,6 +75,10 @@ func newFleetSide(cfg Config, policy failover.Policy, signers keys.Resolver, cus
 	if err != nil {
 		return nil, err
 	}
+	machines, err := policy.MachineVerifiers(anchors)
+	if err != nil {
+		return nil, fmt.Errorf("acp-bootstrap: %w", err)
+	}
 
 	// The view takes this server for the primary of the turn its hand's
 	// sentinel went on in (fleet.Server.Own); receive is made below, and
@@ -83,7 +87,8 @@ func newFleetSide(cfg Config, policy failover.Policy, signers keys.Resolver, cus
 	view, err := failover.NewRingView(failover.RingViewConfig{
 		Policy: policy, Server: ring.Server,
 		Ask: failover.StatementAsk{Policy: policy, Asker: sentinel.Asker{Server: ring.Server}, Key: key.Public(), Sign: key.Sign,
-			Anchors: anchors, Via: transport, Clock: clock},
+			Anchors: anchors, Via: transport, Clock: clock,
+			Set: func() ([]failover.Custodian, failover.CustodianVerifiers) { return heardSet(policy, machines, receive) }},
 		Own:   func() (uint64, bool) { return receive.Own() },
 		Every: ring.Every(), Clock: clock, Log: logger,
 	})
@@ -447,4 +452,21 @@ func (f *fleetSide) run(ctx context.Context) <-chan struct{} {
 	done := make(chan struct{})
 	go func() { wg.Wait(); close(done) }()
 	return done
+}
+
+// heardSet is the set in force as this fleet server hears it now — by the
+// lineage its copy of the turn's primary's chain keeps (fleet.Server's
+// Restorer) —, with the verifiers of the machines of that set: the set the
+// custodians' words in a primary's statement are held to. The policy's own
+// set while the server holds no lineage under this policy, or one it
+// cannot hold: a word of a machine of the reserve is then refused.
+func heardSet(policy failover.Policy, machines failover.MachineVerifiers, receive *fleet.Server) ([]failover.Custodian, failover.CustodianVerifiers) {
+	var lineage []byte
+	if receive != nil {
+		if rest := receive.Restorer(); rest != nil {
+			lineage, _ = rest.Lineage(policy.Serial)
+		}
+	}
+	set, verifiers, _ := policy.HeardSet(machines, lineage)
+	return set, verifiers
 }

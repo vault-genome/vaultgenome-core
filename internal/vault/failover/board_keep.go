@@ -48,11 +48,6 @@ type BoardConfig struct {
 	// board is kept by it there. Zero for a custodian the policy names, in
 	// its own place.
 	Place uint32
-	// Set reads the set in force as this machine's keeper holds it, place
-	// by place (Keeper.InForce): the custodians whose boards this board is
-	// given to and taken from. Nil is the policy's own set; under a policy
-	// that names a reserve, whose set a re-dealing changes, it is given.
-	Set func() []Custodian
 	// Every is the least time between two questions to one server, and to
 	// one custodian. Zero selects a third of the rule's fresh_seconds: a
 	// server stays on the board through two questions that brought
@@ -151,8 +146,8 @@ func NewBoard(cfg BoardConfig) (*Board, error) {
 	if !bytes.Equal(me.SigningPublicKey, cfg.Ask.Key.Bytes) || me.SigningKey().Suite != cfg.Ask.Key.Suite {
 		return nil, fmt.Errorf("failover: the policy names another signing key for %s than the one this board asks under", me.SigningKeyID)
 	}
-	if len(p.Custody.Reserve) > 0 && cfg.Set == nil {
-		return nil, fmt.Errorf("failover: policy serial %d names a reserve, and a re-dealing changes its set: the board reads the set in force (Set)", p.Serial)
+	if len(p.Custody.Reserve) > 0 && cfg.Ask.Set == nil {
+		return nil, fmt.Errorf("failover: policy serial %d names a reserve, and a re-dealing changes its set: the board reads the set in force (Ask.Set)", p.Serial)
 	}
 	b := &Board{cfg: cfg, p: p, me: me, every: cfg.Every, patience: p.Fleet.Rule.Fresh(), answer: p.Fleet.Rule.Answer(), log: cfg.Logger, kept: map[uint32]*boardKept{},
 		pins: map[uint32]SentinelPin{}, sentinels: map[uint32]tee.Verifier{}, others: map[uint32]*boardOther{}, gave: map[uint32]time.Time{}}
@@ -476,13 +471,16 @@ func compromiseReported(p Policy, events []audit_event.AuditEvent) map[uint32]bo
 	return reported
 }
 
-// setNow is the set in force as this board's machine holds it now (Set),
-// or the policy's own set.
+// setNow is the set in force as this board's machine holds it now, as
+// its asking reads it (StatementAsk.Set): the set it is given to and
+// taken from, and whose words a primary's statement is held to. The
+// policy's own set when the asking reads none.
 func (b *Board) setNow() []Custodian {
-	if b.cfg.Set == nil {
+	if b.cfg.Ask.Set == nil {
 		return b.p.Custody.Custodians
 	}
-	return b.cfg.Set()
+	set, _ := b.cfg.Ask.Set()
+	return set
 }
 
 // seated says whether this board's machine holds its place in a set: a

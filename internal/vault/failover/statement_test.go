@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -205,6 +206,25 @@ func TestStatementAsk_APrimaryShowsTheWordsItWentOnWith(t *testing.T) {
 			len(got.Statement.Words) != r.pol.Custody.Threshold {
 			t.Fatalf("the primary's statement to %s: %+v, %v", ask.Asker, got.Statement, err)
 		}
+	}
+	// Each word is held to the machine in its place in the set in force
+	// the asker reads (StatementAsk.Set): read as the policy's own set, the
+	// statement is taken; with another machine in place 1, the word
+	// custodian 1 gave holds there no more, and the statement is not taken.
+	verifiers, err := r.pol.CustodianVerifiers(simulatedAnchor)
+	must(t, err)
+	elsewhere := slices.Clone(r.pol.Custody.Custodians)
+	elsewhere[0].SigningKeyID = "reserve-1"
+	held := r.asksAs(2)
+	held.Set = func() ([]Custodian, CustodianVerifiers) { return r.pol.Custody.Custodians, verifiers }
+	r.pass(2 * time.Second)
+	if _, err := held.Of(ctx, 1); err != nil {
+		t.Fatalf("the primary's statement held to the policy's own set, read as the set in force: %v", err)
+	}
+	held.Set = func() ([]Custodian, CustodianVerifiers) { return elsewhere, verifiers }
+	r.pass(2 * time.Second)
+	if got, err := held.Of(ctx, 1); err == nil || !strings.Contains(err.Error(), "word 1: ") {
+		t.Fatalf("the primary's statement held to a set with another machine in place 1: %+v, %v", got.Statement, err)
 	}
 	// The same words, said to be of turn 1.
 	of = 1

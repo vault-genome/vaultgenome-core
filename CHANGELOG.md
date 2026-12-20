@@ -868,6 +868,17 @@ given release can still open.
   a machine that holds its place no more is not counted, and the
   documents of boards are verified by the member at the place they name.
   A board asks under the key the policy names for its machine.
+- **A primary's words, a closing and a fleet server's set follow the set
+  in force** (ADR 0044, decision 9; `internal/vault/failover`,
+  `statement.go`, `ring.go`, `ring_moves.go`, `set.go`;
+  `cmd/acp-bootstrap`). The words in a primary's statement are held to
+  the machine in each place of the set in force as the asker reads it
+  (`StatementAsk.Set`, which a board now reads its set from): a machine
+  of the reserve that took a place gives its word there. The closing of a
+  decision is held to the statement said to the machine in its place in
+  the set in force then, which the log itself shows. A fleet server hears
+  the set by the lineage its copy of the turn's primary's chain keeps
+  (`Policy.HeardSet`) and holds a primary's words to it.
 
 ### Fixed
 

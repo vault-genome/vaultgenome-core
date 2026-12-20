@@ -40,12 +40,12 @@ type GaveUpStatement struct {
 // the server it went to that the server gave the share up (gaveUp); why
 // the closing carries none is then the error. The zero time, and no
 // error, for a decision that does not bind.
-func (p Policy) boundUntil(first decidedPayload, closing notCompletedPayload, released bool) (time.Time, error) {
+func (p Policy) boundUntil(first decidedPayload, closing notCompletedPayload, released bool, in []Custodian) (time.Time, error) {
 	end := first.DecidedAt.Add(p.Custody.DecisionLife())
 	if !released || !closing.ClosedAt.Before(end) {
 		return time.Time{}, nil
 	}
-	if err := p.gaveUp(first, closing); err != nil {
+	if err := p.gaveUp(first, closing, in); err != nil {
 		return end, err
 	}
 	return time.Time{}, nil
@@ -53,9 +53,10 @@ func (p Policy) boundUntil(first decidedPayload, closing notCompletedPayload, re
 
 // gaveUp holds the closing of a decision to the statement of the server
 // the decision went to — under that server's sentinel key as the policy
-// names it, under this policy, said to the custodian whose log this is —
-// that it gave up that custodian's share of the turn under that decision.
-func (p Policy) gaveUp(first decidedPayload, closing notCompletedPayload) error {
+// names it, under this policy, said to the custodian whose log this is:
+// the machine in the closing's place in the set in force then (in) — that
+// it gave up that custodian's share of the turn under that decision.
+func (p Policy) gaveUp(first decidedPayload, closing notCompletedPayload, in []Custodian) error {
 	said := closing.GaveUp
 	if said == nil {
 		return fmt.Errorf("decision %s was closed before its life of %s ran out, with a share released under it to fleet server %d, and its closing carries no statement of that server that it gave the share up",
@@ -67,14 +68,14 @@ func (p Policy) gaveUp(first decidedPayload, closing notCompletedPayload) error 
 	if err != nil {
 		return fmt.Errorf("the statement on the closing of decision %s is not one of fleet server %d: %w", first.DecisionID, first.Server, err)
 	}
-	whose, _ := p.custodianAt(closing.Index)
+	whose, _ := memberAt(in, closing.Index)
 	switch {
 	case said.Server != first.Server || s.Server != first.Server:
 		return fmt.Errorf("the statement on the closing of decision %s is of fleet server %d; the share was released to fleet server %d", first.DecisionID, s.Server, first.Server)
 	case s.PolicySerial != p.Serial || s.PolicySHA256 != hex.EncodeToString(p.Digest()):
 		return fmt.Errorf("the statement on the closing of decision %s is under policy serial %d, and not under this policy", first.DecisionID, s.PolicySerial)
 	case s.Asker != (sentinel.Asker{Custodian: whose.SigningKeyID, Index: whose.Index}):
-		return fmt.Errorf("the statement on the closing of decision %s was said to %s, and not to custodian %d of this policy", first.DecisionID, s.Asker, closing.Index)
+		return fmt.Errorf("the statement on the closing of decision %s was said to %s, and not to the custodian in place %d of the set in force", first.DecisionID, s.Asker, closing.Index)
 	case !slices.Contains(s.GaveUp, sentinel.GaveUp{Custodian: closing.Index, Turn: *first.Turn, DecisionID: string(first.DecisionID)}):
 		return fmt.Errorf("the statement on the closing of decision %s does not say that fleet server %d gave up custodian %d's share of turn %d released under it", first.DecisionID, first.Server, closing.Index, *first.Turn)
 	}

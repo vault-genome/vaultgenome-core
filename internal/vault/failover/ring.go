@@ -14,6 +14,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/replace"
 )
 
 // Under a policy that names a fleet the genome moves turn after turn (ADR
@@ -142,6 +143,10 @@ func readRingProgress(p Policy, events []audit_event.AuditEvent) (Progress, erro
 		decisions []decision
 		of        = map[ids.DecisionID]decidedPayload{}
 		closed    = map[ids.DecisionID]notCompletedPayload{}
+		// inForce is the set in force as the log has it so far, and
+		// closedIn the set in force when each decision was closed.
+		inForce   = p.Custody.Custodians
+		closedIn  = map[ids.DecisionID][]Custodian{}
 		restored  = map[ids.DecisionID]restore{}
 		continued []continuation
 		digest    = p.Digest()
@@ -177,7 +182,22 @@ func readRingProgress(p Policy, events []audit_event.AuditEvent) (Progress, erro
 				return Progress{}, fmt.Errorf("failover: audit event %s does not decode", e.EventID)
 			}
 			if c.PolicySerial == p.Serial {
-				closed[c.DecisionID] = c
+				closed[c.DecisionID], closedIn[c.DecisionID] = c, inForce
+			}
+		case audit_event.KindCustodySetChanged:
+			// A re-dealing that stands for this machine puts in force the set
+			// it left (Keeper): a decision closed after it was closed by the
+			// machine in its place in that set, a machine of the reserve too.
+			var sp replace.StoodPayload
+			if json.Unmarshal(e.Payload, &sp) != nil {
+				return Progress{}, fmt.Errorf("failover: audit event %s does not decode", e.EventID)
+			}
+			if len(sp.Generations) == 0 && sp.PolicySerial == p.Serial {
+				set, err := p.InForce(sp.To)
+				if err != nil {
+					return Progress{}, fmt.Errorf("failover: audit event %s puts in force a set policy serial %d does not hold: %w", e.EventID, p.Serial, err)
+				}
+				inForce = set
 			}
 		case audit_event.KindCrossCloudRestoreCompleted:
 			var c struct {
@@ -271,7 +291,7 @@ func readRingProgress(p Policy, events []audit_event.AuditEvent) (Progress, erro
 		// server's statement that it gave the share up.
 		if first, again := before[turn]; again {
 			if closing, was := closed[first.DecisionID]; was {
-				if until, why := p.boundUntil(first, closing, released[first.DecisionID]); dec.d.DecidedAt.Before(until) {
+				if until, why := p.boundUntil(first, closing, released[first.DecisionID], closedIn[closing.DecisionID]); dec.d.DecidedAt.Before(until) {
 					return Progress{}, fmt.Errorf("failover: audit event %s records decision %s of turn %d after another of that turn, and before the life of that one ran out: %w", dec.auditID, id, turn, why)
 				}
 			}
@@ -300,7 +320,7 @@ func readRingProgress(p Policy, events []audit_event.AuditEvent) (Progress, erro
 	// custodian still.
 	if last, taken := before[ring.Turn]; taken {
 		if closing, was := closed[last.DecisionID]; was {
-			if until, _ := p.boundUntil(last, closing, released[last.DecisionID]); !until.IsZero() {
+			if until, _ := p.boundUntil(last, closing, released[last.DecisionID], closedIn[closing.DecisionID]); !until.IsZero() {
 				pr.Bound = &BoundDecision{DecisionID: last.DecisionID, Server: last.Server, Until: until}
 			}
 		}
