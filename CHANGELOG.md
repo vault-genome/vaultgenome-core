@@ -34,6 +34,15 @@ given release can still open.
 
 ### Changed
 
+- **The rig's sentinel says what it did when a test fails**
+  (`internal/vault/failover`). Its log went nowhere, and a failure that
+  turned on what the sentinel did — a state sealed anew, a word not
+  taken — left nothing to read it by: one test of a replacement failed
+  so once under the race detector on a loaded machine. The log goes to
+  a buffer now, and a test that fails prints it once the sentinel has
+  stopped, as the integration tests print each daemon's output. Tests
+  only.
+
 - **The keeper's tests' rig waits for what the sentinel holds**
   (`internal/vault/failover`). The rig had the sentinel seal generation 0
   at once, and a sentinel deals a custodian's share to its escrow key in

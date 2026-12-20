@@ -743,6 +743,18 @@ func (q *quorum) sentinel(ctx context.Context) <-chan sentinel.Result {
 	if q.chip != nil {
 		cfg.Attestor, cfg.AttestorKind = q.chip, tee.ProviderSimulated
 	}
+	// What the sentinel says goes to a buffer, and a test that fails
+	// prints it once the sentinel has stopped, as the integration tests
+	// print each daemon's output: a failure that turns on what the
+	// sentinel did — a state sealed anew, a word not taken — is read from
+	// it, a rare one too.
+	said := &logged{}
+	cfg.Log = slog.New(slog.NewTextHandler(said, nil))
+	q.t.Cleanup(func() {
+		if q.t.Failed() {
+			q.t.Logf("---- the rig's sentinel said ----\n%s", said.String())
+		}
+	})
 	s, err := sentinel.New(cfg)
 	must(q.t, err)
 	ctx, cancel := context.WithCancel(ctx)
