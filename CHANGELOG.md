@@ -59,6 +59,17 @@ given release can still open.
 
 ### Fixed
 
+- **A job is counted before it is seen completed.** `sagvd` completed a
+  job in its queue and moved the job's counters after it
+  (`sagvd_jobs_completed_total`, `sagvd_release_decisions_total`,
+  `sagvd_last_success_unix`), in each of the four ways a job ends:
+  released, refused, denied at trust admission, aborted. Whoever polled
+  `GET /v1/jobs/{id}` to the end and then read `/metrics` could find the
+  job finished and not yet counted. The counters now move first. Seen as
+  a test that failed under load, `TestDaemon_ValidationRefusesWhatTheGatePassed`;
+  a test now holds the queue at the moment a job is completed and finds
+  the counters moved and the job still running.
+
 - **The Azure deployment reads the guest's serial log as bytes**
   (`deploy/azure/deploy.sh`, `deploy/azure/make-template.sh`,
   `deploy/azure/azuredeploy.json`). `az vm boot-diagnostics get-boot-log`
