@@ -53,16 +53,26 @@ build: $(BINARIES:%=bin/%)
 .PHONY: build-fips
 build-fips: $(BINARIES:%=bin/%-fips)
 
+# A binary is built every time it is asked for. Its prerequisite is the
+# command's directory, and a directory's time moves only when a file is
+# added to it or taken from it: not when a source file is edited in place,
+# and never for a change under internal/. With that alone make leaves the
+# binary of an earlier tree in bin/ and says there is nothing to be done.
+# The Go tool keeps its own account of what changed and compiles nothing
+# twice, so asking it each time costs little.
+.PHONY: FORCE
+FORCE:
+
 # CGO_ENABLED=0: static binaries that run on any linux/amd64 without a
 # libc to match, and that anyone rebuilds byte for byte from any host with
 # the pinned Go (docs/operator/05_release_procedure.md §5). Nothing in the
 # tree imports "C"; the TEE drivers are reached through ioctls.
-bin/%: cmd/%
+bin/%: cmd/% FORCE
 	@mkdir -p bin
 	CGO_ENABLED=0 $(GO) build $(GOFLAGS_REPRO) -o $@ ./$<
 
 # The same, on the certified module (the shorter stem wins the pattern).
-bin/%-fips: cmd/%
+bin/%-fips: cmd/% FORCE
 	@mkdir -p bin
 	CGO_ENABLED=0 GOFIPS140=$(FIPS_MODULE) $(GO) build $(GOFLAGS_REPRO) -o $@ ./$<
 
@@ -85,7 +95,7 @@ build-cross: $(CROSS_BINARIES:%=bin/%)
 # One rule per tool and platform, so `make bin/acpctl-darwin-arm64` works
 # and the pattern rules above never see these stems.
 define cross_rule
-bin/$(call cross_name,$(1),$(2)): cmd/$(1)
+bin/$(call cross_name,$(1),$(2)): cmd/$(1) FORCE
 	@mkdir -p bin
 	CGO_ENABLED=0 GOOS=$(word 1,$(subst -, ,$(2))) GOARCH=$(word 2,$(subst -, ,$(2))) $$(GO) build $$(GOFLAGS_REPRO) -o $$@ ./$$<
 endef
