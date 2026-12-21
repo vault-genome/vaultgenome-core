@@ -43,6 +43,7 @@
 #   dry-run.sh replace a custodian lost between moves: the machine of the
 #                      reserve replaces it, and the next move takes its key
 #                      from the new set's shares
+# shellcheck source-path=SCRIPTDIR
 set -euo pipefail
 MODE="${1:-ring}"
 case "$MODE" in

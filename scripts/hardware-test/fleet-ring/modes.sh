@@ -12,9 +12,6 @@
 #
 # shellcheck shell=bash
 
-# whole_at <server> <of server> <turn>: the server holds a generation the
-# primary of that turn sealed whole, in its copy.
-whole_at() { ls "$(copy_of "$1" "$2" "$3")"/gen-*.genome > /dev/null 2>&1; }
 # decided <custodian> <turn>: the custodian decided the move of that turn.
 decided() { said "custodian-$1" sagvd "failover decided" "turn=$2"; }
 # closed_under <custodian> <turn> <serial>: it closed its decision of the

@@ -1,0 +1,217 @@
+#!/usr/bin/env bash
+# Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The fleet-ring kit on machines of the clouds: the ring's five servers and
+# three custodians on real chips, the model on the servers, and a mode run on
+# them as dry-run.sh runs it on a workstation — the same machine scripts,
+# the same modes, the same record and check.sh. Every machine and rule it
+# makes it removes, on the record, whatever the run comes to.
+#
+#   run.sh <mode> one-cloud      every machine on Compute Engine: the rehearsal
+#   run.sh <mode> three-clouds   the stage's fleet: servers on Compute Engine,
+#                                EC2 and Azure, a custodian in each of the three
+#
+# The modes on machines: ring (the acceptance), stale, stop, lift, split.
+#
+# VG_GCP_PROJECT names the project; the AWS and Azure command lines are the
+# runner's, signed in. The record goes in evidence/<layout>/<mode>/<stamp>.
+# shellcheck source-path=SCRIPTDIR
+set -euo pipefail
+MODE="${1:-}" LAYOUT="${2:-}"
+case "$MODE:$LAYOUT" in
+  ring:one-cloud | ring:three-clouds | stale:* | stop:* | lift:* | split:*) ;;
+  *) sed -n '2,/^set -euo/p' "$0" | sed '$d'; exit 2 ;;
+esac
+case "$LAYOUT" in one-cloud | three-clouds) ;; *) sed -n '2,/^set -euo/p' "$0" | sed '$d'; exit 2 ;; esac
+PROJECT="${VG_GCP_PROJECT:?run.sh: VG_GCP_PROJECT names the Compute Engine project}"
+KIT="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$KIT/../../.." && pwd)"
+STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+LOW="$(echo "$STAMP" | tr '[:upper:]' '[:lower:]')"
+W="$(mktemp -d)"
+BUILD="$W/build"; BIN="$BUILD/host"; OP="$W/operator"
+EVIDENCE="$KIT/evidence/$LAYOUT/$MODE/$STAMP"
+mkdir -p "$BUILD" "$BIN" "$OP" "$EVIDENCE"
+# A generation takes some four minutes on a machine (eighty steps of the
+# recipe), where a dry run's takes twelve seconds: every wait of a mode is
+# a workstation's, times TEMPO.
+# The machines are made, and set up, at their own pace: TEMPO is 1 until
+# the mode.
+TEMPO=1
+export W KIT BIN OP EVIDENCE MODE TEMPO
+# shellcheck source=lib.sh
+. "$KIT/lib.sh"
+# shellcheck source=clouds.sh
+. "$KIT/clouds.sh"
+IDLE=""; RESERVE=no
+holders() { echo custodian-1 custodian-2 custodian-3; }
+RESULT=FAIL
+MACHINES="server-1 server-2 server-3 server-4 server-5 custodian-1 custodian-2 custodian-3"
+
+cleanup() {
+  set +e
+  [ ! -f "$W/mirror.pid" ] || kill "$(cat "$W/mirror.pid")" 2> /dev/null
+  step "8. the machines removed, and every rule"
+  if down; then note "nothing of the run is left in the clouds"; else note "FAILED: the clouds list what the run made: $(cat "$EVIDENCE/left-after-the-run.txt")"; RESULT=FAIL; fi
+  ( cd "$EVIDENCE" && python3 "$ROOT/scripts/hardware-test/redact-record.py" . && find . -type f ! -name sha256sums.txt -exec shasum -a 256 {} + | sort -k2 > sha256sums.txt )
+  echo "RUN ($MODE, $LAYOUT): $RESULT — the record: $EVIDENCE"
+  rm -rf "$W"
+}
+trap cleanup EXIT
+
+# --- 1. the programs ------------------------------------------------------------------------------------------------
+step "1. the programs, built from $(git -C "$ROOT" rev-parse --short HEAD): linux/amd64 for the machines, and this machine's acpctl and keygen for the operator"
+echo "$MODE" > "$EVIDENCE/mode.txt"; echo "$LAYOUT" > "$EVIDENCE/layout.txt"
+git -C "$ROOT" rev-parse HEAD > "$EVIDENCE/code-rev.txt"
+git -C "$ROOT" status --porcelain -- cmd internal go.mod go.sum workers/genome scripts/hardware-test/fleet-ring \
+  scripts/hardware-test/training-continuity/recipe.sh scripts/hardware-test/gcp-failover/common.sh \
+  ':(exclude)scripts/hardware-test/fleet-ring/evidence' > "$EVIDENCE/code-dirty.txt"
+( cd "$ROOT" && export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=status.showUntrackedFiles GIT_CONFIG_VALUE_0=no
+  for p in acp-bootstrap sagvd acpctl; do CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$BUILD/$p" "./cmd/$p"; done
+  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$BUILD/keygen" ./cmd/acp-keygen
+  go build -trimpath -o "$BIN/acpctl" ./cmd/acpctl && go build -trimpath -o "$BIN/keygen" ./cmd/acp-keygen )
+COPYFILE_DISABLE=1 tar --no-xattrs -czf "$BUILD/worker.tgz" -C "$ROOT/workers/genome" --exclude __pycache__ --exclude .pytest_cache \
+  vg_genome requirements.txt requirements-ci.lock requirements-cuda.lock requirements-torch-cpu.lock requirements-torch-cu126.lock examples
+# The AMD chains the machines' reports are signed under: Milan's from the
+# record the Compute Engine kits made, EC2's VLEK chain from the aws-sev-snp
+# kit's, Genoa's and Turin's as the verifiers' tests hold them. A verifier
+# takes none on trust: the root of each is one the binary pins (ADR 0024).
+cp "$ROOT/scripts/hardware-test/gcp-sev-snp/keybind-evidence/20260913T222343Z/kds-vcek-cert_chain.pem" "$BUILD/amd-milan-cert_chain.pem"
+cp "$ROOT/scripts/hardware-test/aws-sev-snp/evidence/20261029T164825Z/guest/amd-milan-vlek-cert_chain.pem" "$BUILD/amd-milan-vlek-cert_chain.pem"
+cp "$ROOT/internal/shared/tee/testdata/amd/kds-Genoa-cert_chain.pem" "$BUILD/amd-genoa-cert_chain.pem"
+( cd "$BUILD" && shasum -a 256 acp-bootstrap sagvd acpctl keygen worker.tgz amd-*.pem ) > "$EVIDENCE/binaries.sha256"
+( cd "$KIT" && shasum -a 256 -- *.sh *.py ../training-continuity/recipe.sh ../gcp-failover/common.sh ) > "$EVIDENCE/kit.sha256"
+
+# --- 2. the machines ------------------------------------------------------------------------------------------------
+step "2. the machines ($LAYOUT), each on its chip, reached by the run's key alone"
+MYIP="$(curl -sS https://checkip.amazonaws.com | tr -d '[:space:]')"
+keys $MACHINES
+for m in $MACHINES; do up "$m"; known "$m"; mkdir -p "$W/$m"; done
+open $MACHINES
+for m in $MACHINES; do echo "$m $(where "$m")"; done > "$EVIDENCE/machines.txt"
+for m in $MACHINES; do
+  wait_for 600 "$m to answer over ssh with the host key the run gave it" ssh_to "$m" true
+done
+step "   the programs, the kit and the AMD chains on every machine; the model's runtime on every server"
+for m in $MACHINES; do
+  ssh_to "$m" "mkdir -p $HOME_ON/live $KIT_ON $BIN_ON /opt/fr/training-continuity /opt/fr/gcp-failover"
+  for p in acp-bootstrap sagvd acpctl keygen; do put "$m" "$BUILD/$p" "../bin/$p"; done
+  ssh_to "$m" "chmod 755 $BIN_ON/*"
+  for f in "$KIT"/*.sh "$KIT"/*.py; do put "$m" "$f" "../kit/$(basename "$f")"; done
+  put "$m" "$KIT/../training-continuity/recipe.sh" ../training-continuity/recipe.sh
+  put "$m" "$KIT/../gcp-failover/common.sh" ../gcp-failover/common.sh
+  for c in "$BUILD"/amd-*.pem; do put "$m" "$c" "$(basename "$c")"; done
+  case "$m" in
+    server-*) { echo "VG_INDEX='${m#server-}'"; echo "VG_PORTS='8443 8080'"; } > "$W/env.$m" ;;
+    *) { echo "VG_KID='$m'"; echo "VG_PORTS='9443 9080 9081 8444'"; echo "VG_RESERVE='$RESERVE'"; } > "$W/env.$m" ;;
+  esac
+  { echo "VG_BIN='$BIN_ON'"; echo "VG_TEE='$(family_of "$m")'"; echo "VG_ADDR='$(cat "$W/ip.$m")'"; echo "VG_LISTEN='0.0.0.0'"; } >> "$W/env.$m"
+  put "$m" "$W/env.$m" env
+  on "$m" "${m%%-*}.sh" chip > "$W/$m-chip.txt" 2>&1 || { note "FAILED: $m's chip could not be read"; exit 1; }
+done
+for i in $SERVERS; do
+  put "server-$i" "$BUILD/worker.tgz" worker.tgz
+  ( on "server-$i" server.sh runtime > "$W/server-$i-runtime.txt" 2>&1; echo $? > "$W/server-$i-runtime.rc" ) &
+done
+wait
+for i in $SERVERS; do [ "$(cat "$W/server-$i-runtime.rc")" = 0 ] || { note "FAILED: server $i's model runtime: $(tail -3 "$W/server-$i-runtime.txt")"; exit 1; }; done
+note "the model's runtime on every server"
+
+# --- 3. the operator's keys, and each machine's own ---------------------------------------------------------------
+step "3. the operator's keys; each server's sentinel key, arming, sealed keys and identity — server 1's first generation"
+OP="$OP" BIN="$BIN" bash "$KIT/operator.sh" keys
+for i in $SERVERS; do
+  m="server-$i"
+  for f in shared/tls/ca.crt acp-compute/tls/client.crt acp-compute/tls/client.key; do put "$m" "$OP/tree/$f" "tree/$f"; done
+  put "$m" "$OP/transport/api_token" api_token
+  put "$m" "$OP/operator.pem" operator.pem
+  on "$m" server.sh provision
+  get "$m" identity.json "$OP/identity-$m.json"
+  get "$m" server.crt "$W/$m-server.crt"
+done
+for i in $SERVERS; do cat "$W/server-$i-server.crt"; done > "$OP/fleet-cas.pem"
+for i in $SERVERS; do put "server-$i" "$OP/fleet-cas.pem" fleet-cas.pem; done
+anchors servers
+step "   each custodian's keys, sealed, its escrow and its identity"
+for m in $(holders); do
+  put "$m" "$OP/anchors.json" anchors.json
+  put "$m" "$OP/fleet-cas.pem" fleet-cas.pem
+  put "$m" "$OP/operator.pem" operator.pem
+  put "$m" "$OP/stop.json" stop.json
+  for f in client.crt client.key api_token; do put "$m" "$OP/transport/$f" "transport/$f"; done
+  on "$m" custodian.sh provision
+  get "$m" identity.json "$OP/identity-$m.json"
+  get "$m" word-ca.pem "$W/$m-word-ca.pem"
+done
+
+# --- 4. the policy --------------------------------------------------------------------------------------------------
+step "4. the operator's policy: the fleet of five, each pinned to its chip — or on EC2 its provider —, the three custodians, the rule by default"
+: > "$OP/fleet.txt"; : > "$OP/custodians.txt"; : > "$OP/reserve.txt"
+for i in $SERVERS; do
+  m="server-$i" pin=""
+  chip="$(json "$OP/identity-$m.json" 'd.get("chip_id_hex", "")')" csp="$(json "$OP/identity-$m.json" 'd.get("csp_id", "")')"
+  [ -z "$chip" ] || pin=",chip=$chip"
+  [ -z "$csp" ] || pin=",csp=$csp"
+  echo "identity=$OP/identity-$m.json,endpoint=https://$(cat "$W/ip.$m"):8443,place=$(place_of "$m"),label=server $i,arming=$(get "$m" arming.txt /dev/stdout)$pin" >> "$OP/fleet.txt"
+done
+for m in $(holders); do
+  echo "identity=$OP/identity-$m.json,endpoint=https://$(cat "$W/ip.$m"):8444,place=$(place_of "$m")" >> "$OP/custodians.txt"
+done
+OP="$OP" BIN="$BIN" bash "$KIT/operator.sh" policy "the fleet-ring kit on machines: $MODE, $LAYOUT"
+for m in $(holders); do cat "$W/$m-word-ca.pem"; done > "$OP/word-cas.pem"
+anchors all
+for m in $MACHINES; do
+  put "$m" "$OP/policy.json" policy.json
+  put "$m" "$OP/word-cas.pem" word-cas.pem
+  put "$m" "$OP/anchors.json" anchors.json
+  on "$m" "${m%%-*}.sh" registry
+done
+
+# --- 5. the ring starts ---------------------------------------------------------------------------------------------
+step "5. the servers start, and the custodians; the ring starts on server 1"
+mirror $MACHINES
+ready() { ssh_to "$1" "curl -sf http://127.0.0.1:8080/readyz > /dev/null"; }
+for i in $SERVERS; do
+  start "server-$i" acp-bootstrap "$BIN_ON/acp-bootstrap" -config "$HOME_ON/config.json"
+  wait_for 120 "server $i to say it is ready" ready "server-$i"
+done
+for m in $(holders); do
+  start "$m" sagvd "$BIN_ON/sagvd" failover -config "$HOME_ON/sagvd.json" -policy "$HOME_ON/policy.json" -poll 1s -report "$HOME_ON/report.json"
+done
+wait_for 300 "every custodian to hold its share of a generation server 1 sealed in turn 0" held_by_all 1 0
+
+# --- 6. the mode ----------------------------------------------------------------------------------------------------
+# A generation takes some four minutes on a machine (eighty steps of the
+# recipe), where a dry run's takes twelve seconds: every wait of the mode
+# is a workstation's, times TEMPO. None of the modes run.sh runs needs one
+# of the hooks modes.sh names.
+TEMPO="${VG_TEMPO:-6}"
+# shellcheck source=modes.sh
+. "$KIT/modes.sh"
+"mode_$MODE"
+
+# --- 7. the record --------------------------------------------------------------------------------------------------
+step "7. the record: the operator's, each machine's public records and logs; the custodians' logs once they are stopped"
+mkdir -p "$EVIDENCE/operator"
+cp "$OP"/policy.json "$OP"/policy-issue.txt "$OP"/policy-verify.txt "$OP"/fleet.txt "$OP"/custodians.txt "$OP"/identity-*.json "$OP"/stop*.json \
+  "$OP/word-cas.pem" "$OP/fleet-cas.pem" "$OP/anchors.json" "$EVIDENCE/operator/"
+for m in $(holders); do mkdir -p "$EVIDENCE/$m"; cp "$W/$m/report.json" "$EVIDENCE/$m/" 2> /dev/null || true; done
+for m in $(holders); do stop_machine "$m"; done
+echo "$SET" > "$EVIDENCE/set.txt"
+for m in $(holders); do
+  d="$EVIDENCE/$m"
+  for f in identity.json sagvd.json live/sagvd.log; do get "$m" "$f" "$d/$(basename "$f")"; done
+  ssh_to "$m" "$BIN_ON/acpctl audit query --audit $HOME_ON/xcc-audit.db --limit 0 --json" > "$d/audit-events.jsonl"
+  json "$d/identity.json" 'd["audit_public_key_pem"]' > "$W/$m-audit.pem"
+  put "$m" "$W/$m-audit.pem" audit.pem
+  ssh_to "$m" "$BIN_ON/acpctl audit verify --audit $HOME_ON/xcc-audit.db --audit-pubkey $HOME_ON/audit.pem --audit-kid $m-audit --json" > "$d/audit-verify.json"
+done
+for i in $SERVERS; do
+  m="server-$i" d="$EVIDENCE/server-$i"
+  mkdir -p "$d"
+  for f in identity.json armed.json config.json live/acp-bootstrap.log; do get "$m" "$f" "$d/$(basename "$f")" 2> /dev/null || true; done
+  [ ! -d "$W/$m/chains" ] || cp -R "$W/$m/chains" "$d/chains"
+done
+( cd "$EVIDENCE" && python3 "$ROOT/scripts/hardware-test/redact-record.py" . && find . -type f ! -name sha256sums.txt -exec shasum -a 256 {} + | sort -k2 > sha256sums.txt )
+if bash "$KIT/check.sh" "$EVIDENCE"; then RESULT=PASS; fi

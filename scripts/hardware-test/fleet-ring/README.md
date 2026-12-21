@@ -98,6 +98,36 @@ while it may (ADR 0045, decision 7; ADR 0044, decision 5). On a workstation
 | `moves.txt`, `degraded.txt` | each move (turn, from, to), and each candidate whose copy was made to fall behind |
 | `sha256sums.txt` | the sums of every file of the record |
 
+## On machines of the clouds
+
+`run.sh <mode> <layout>` runs a mode on machines: `one-cloud`, every machine
+on Compute Engine — the rehearsal —; `three-clouds`, the stage's fleet and
+custodians on Compute Engine, EC2 and Azure (the table above). The modes on
+machines are `ring`, `stale`, `stop`, `lift` and `split`. `VG_GCP_PROJECT`
+names the project; the AWS and Azure command lines are the runner's own.
+
+Every machine is reached the same way, whatever cloud it stands in: over ssh,
+as the user `vg`, with the run's own key, its host key given it by the run so
+that nothing is trusted on first sight; port 22 is open to the runner's
+address alone, the servers' API (8443) and the custodians' words (8444) to
+the run's machines alone (`clouds.sh`). The run reads each machine through a
+mirror of its public records — heartbeats, seal records, the arming, a
+custodian's report, the daemons' logs, the list of the bundles it holds whole
+(`records.sh`) —, refreshed every two seconds; no bundle, share or key is
+mirrored. A machine is made of what the machine scripts make on a workstation
+and of its chip: the family's TEE section, the key files sealed to the chip
+(`seal-keys`), a registry of verifiers built from the ring's anchors with the
+AMD chain of each family's product (`chip.sh`), the model's runtime and the
+recipe's first generation on server 1, the model's own door at the gate. A
+destroyed machine's kernel crashes (`sysrq c`). Every machine and rule is
+removed when the run ends, whatever it comes to, and what the clouds list
+after it is in the record (`left-after-the-run.txt`).
+
+On EC2 a report names no chip (the provider's VLEK signs it): a server there
+is pinned to the provider (`csp=`) and its measurement, and its sealed files
+open on any EC2 guest of that measurement (ADR 0038; KNOWN_ISSUES 19). A
+server on Compute Engine or Azure is pinned to its chip (`chip=`).
+
 ## Dry run
 
 `dry-run.sh <mode>` runs a mode on one workstation: every machine a directory

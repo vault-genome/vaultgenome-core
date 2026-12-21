@@ -21,11 +21,15 @@
 #                              anchors the operator has given it
 #                              (anchors.json): what it holds the other
 #                              servers and the custodians to on real chips
+#   server.sh chip             (a real chip) what its reports are read through
+#   server.sh runtime          (a machine of the clouds) the model's runtime:
+#                              python and the worker, the base model
 #   server.sh hold-gate        its gate waits: a restore stands at it
 #   server.sh let-gate-go      and is let through
 #   server.sh stop-copies <chain>   its copy of that chain takes nothing more,
 #                              as a disk that takes nothing
 #   server.sh mend-copies <chain>   and takes again
+# shellcheck source-path=SCRIPTDIR
 set -euo pipefail
 H="$PWD"
 KIT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -217,6 +221,11 @@ PY
 case "$cmd" in
   provision) provision ;;
   registry) python3 "$KIT_DIR/verifiers.py" "$H/anchors.json" "$H" "$H/verifiers.json" ;;
+  chip) chip_ready ;;
+  runtime)
+    mkdir -p /opt/worker && tar -xzf worker.tgz -C /opt/worker
+    python_runtime https://download.pytorch.org/whl/cpu
+    base_model ;;
   hold-gate) touch gate.hold ;;
   let-gate-go) rm -f gate.hold ;;
   stop-copies) chmod 0500 "chains/${2:?the chain}" ;;

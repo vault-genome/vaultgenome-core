@@ -8,6 +8,43 @@
 #
 # shellcheck shell=bash
 
+# chip_ready: what the chip's reports are read through, set up and looked
+# at, in live/chip.txt — as authority-quorum's tsm does. A family with no
+# vTPM gives them through configfs-tsm; on Azure there is no sev-guest device
+# and no configfs-tsm under the paravisor: the report is the one the vTPM
+# holds, read with tpm2-tools; Compute Engine's family with a vTPM has both.
+chip_ready() {
+  # The chips' certificates a verifier of this machine fetches from AMD are
+  # kept here (verifiers.py names it).
+  mkdir -p live vcek-cache
+  if [ "$VG_TEE" = azure-sev-snp ]; then
+    vtpm_tools || { echo "tpm2-tools could not be installed: the vTPM cannot be read" | tee live/chip.txt; return 1; }
+    { ls -la /dev/tpm0 /dev/tpmrm0 2>&1; tpm2_nvreadpublic 2>&1 | grep -A3 0x1400001; } > live/chip.txt 2>&1 || true
+    return 0
+  fi
+  modprobe sev-guest 2> /dev/null || {
+    apt_install "linux-modules-extra-$(uname -r)"
+    modprobe sev-guest 2> /dev/null || true
+  }
+  mountpoint -q /sys/kernel/config || mount -t configfs none /sys/kernel/config
+  local n=0
+  while [ ! -d /sys/kernel/config/tsm/report ] && [ "$n" -lt 30 ]; do sleep 1; n=$((n + 1)); done
+  { ls -la /sys/kernel/config/tsm/report 2>&1; ls -la /dev/sev-guest 2>&1; } > live/chip.txt 2>&1 || true
+  [ -d /sys/kernel/config/tsm/report ] || { echo "no configfs-tsm report directory: the chip's reports cannot be read" | tee -a live/chip.txt; return 1; }
+  if [ "$VG_TEE" = gcp-sev-snp-vtpm ]; then
+    vtpm_tools || { echo "tpm2-tools could not be installed: the vTPM cannot be read" | tee -a live/chip.txt; return 1; }
+  fi
+}
+# apt_install <package>: from the distribution's archive, once the machine's
+# own first updates leave the lock.
+apt_install() {
+  export DEBIAN_FRONTEND=noninteractive
+  for _ in $(seq 1 60); do fuser /var/lib/dpkg/lock-frontend > /dev/null 2>&1 || break; sleep 5; done
+  apt-get -o DPkg::Lock::Timeout=300 update -qq > /dev/null 2>&1 || true
+  apt-get -o DPkg::Lock::Timeout=300 install -y -qq "$1" > /dev/null 2>&1 || true
+}
+vtpm_tools() { command -v tpm2_nvread > /dev/null 2>&1 || apt_install tpm2-tools; command -v tpm2_nvread > /dev/null 2>&1; }
+
 # chip_chain: on a real chip, its AMD product — in `product` — and the name
 # of the chain its reports are signed under — in `chain` — beside the
 # machine's other files. Compute Engine's N2D and EC2's m6a are Milan; an

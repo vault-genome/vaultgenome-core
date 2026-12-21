@@ -22,9 +22,11 @@
 #   custodian.sh provision   its keys, its share keys' escrow, its
 #                            configuration, its word's certificate, and what
 #                            it prints of itself for the policy
+#   custodian.sh chip        (a real chip) what its reports are read through
 #   custodian.sh registry    its registry of verifiers and its allow list,
 #                            again, from the anchors the operator has given it
 #                            since: every machine of the ring's
+# shellcheck source-path=SCRIPTDIR
 set -euo pipefail
 H="$PWD"
 KIT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -36,7 +38,8 @@ registry() { python3 "$KIT_DIR/verifiers.py" "$H/anchors.json" "$H" "$H/verifier
 case "${1:-}" in
   provision) ;;
   registry) registry; exit 0 ;;
-  *) echo "custodian.sh: provision or registry" >&2; exit 2 ;;
+  chip) chip_ready; exit $? ;;
+  *) echo "custodian.sh: provision, registry or chip" >&2; exit 2 ;;
 esac
 
 # The keys its shares are dealt to, and its re-dealings, are its own: no

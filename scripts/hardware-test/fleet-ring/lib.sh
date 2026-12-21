@@ -203,6 +203,9 @@ held_by_all() {
 halted() { [ "$(heartbeat "$1" "$2" '(d.get("halt") or {}).get("reason", "")' 2>/dev/null)" = "$3" ]; }
 # going_on <server> <turn>: its sentinel speaks, halted for no reason.
 going_on() { [ "$(heartbeat "$1" "$2" 'd.get("halt") is None' 2>/dev/null)" = True ]; }
+# whole_at <server> <of server> <turn>: the server holds a generation the
+# primary of that turn sealed whole, in its copy.
+whole_at() { ls "$(copy_of "$1" "$2" "$3")"/gen-*.genome > /dev/null 2>&1; }
 # newest_sealed <dir>: when the newest generation dir holds whole was
 # sealed, in seconds since the epoch, as the record beside its bundle says.
 newest_sealed() {
