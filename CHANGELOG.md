@@ -835,6 +835,11 @@ given release can still open.
   (`test/integration`): a custodian lost in turn 0 is replaced by the
   machine of the reserve in its place, the sentinel of the turn deals to
   the new set, and the next move takes its key from that set's shares.
+- **The shares of a move of the ring split and come together**
+  (`test/integration`): with one share on each of two servers, the
+  custodian whose share went to the server higher in index has it given
+  up there and takes its decision anew to the lower; the key comes
+  together on that one server.
 
 ### Changed
 

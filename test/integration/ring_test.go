@@ -836,3 +836,67 @@ func TestLiveRing_ACustodianReplacedByTheReserveMidRing(t *testing.T) {
 	}
 	t.Logf("custodian 3 lost, the machine of the reserve came into place 3, and the move of turn 0 went to fleet server %d with its share", to)
 }
+
+// serverSaid reports whether fleet server s said msg, as its JSON log has
+// it.
+func (r *ringRig) serverSaid(s uint32, msg string) bool {
+	return strings.Contains(r.server(s).p.log.String(), `"msg":"`+msg+`"`)
+}
+
+// The shares of a move split between two servers and come together on one
+// (stage 4 of the plan, §6; ADR 0044, decision 5: a share released twice),
+// on the built programs, where two shares give the key. With custodians 2
+// and 3 held still, and fleet servers 2 and 4 too, the primary is
+// destroyed: custodian 1 decides alone and releases its share to fleet
+// server 3, the one server that answers it now. Then fleet server 3 is held
+// still in its turn, and custodian 2 and fleet server 2 let go: custodian 2
+// decides and releases its share to fleet server 2, the one that answers
+// it now. One share is on each of two servers, and neither can assemble
+// the key. Fleet servers 3 and 4 are let go: custodian 1 sees the turn
+// coming together on fleet server 2, lower in index, which holds custodian
+// 2's share; it asks fleet server 3 to give its share up and, on fleet
+// server 3's statement that it did, closes its decision and takes it anew
+// to fleet server 2. The key comes together there from the two shares —
+// custodian 3 still held still —, and fleet server 2 goes on; fleet server
+// 3 restored nothing. Custodian 3, let go after, follows the move.
+func TestLiveRing_SharesSplitAndComeTogether(t *testing.T) {
+	r := newRingRig(t, ringOptions{servers: 4})
+	r.waitHeld(t, 0, 1)
+	r.waitWhole(t, 0, 1)
+	goOn2, goOn3 := r.running[2].hold(t), r.running[3].hold(t)
+	server2, server4 := r.server(2).p.hold(t), r.server(4).p.hold(t)
+	r.destroyed(t, 1)
+	released := func(i int) {
+		waitFor(t, 60*time.Second, fmt.Sprintf("custodian %d to release its share of turn 0", i), func() bool {
+			r.alive(t)
+			return r.said(i, "this custodian's share released to the standby", field("turn", 0))
+		})
+	}
+	released(1)
+	server3 := r.server(3).p.hold(t)
+	server2()
+	goOn2()
+	released(2)
+	server3()
+	server4()
+	waitFor(t, 60*time.Second, "custodian 1 to take its decision anew to fleet server 2, fleet server 3 having given its share up", func() bool {
+		r.alive(t)
+		return r.said(1, "the failover is decided anew within its turn: the turn comes together on another server", field("from_server", 3), field("to_server", 2))
+	})
+	for _, i := range []int{1, 2} {
+		waitFor(t, 60*time.Second, fmt.Sprintf("custodian %d to see the move of turn 0 under way on fleet server 2", i), func() bool {
+			r.alive(t)
+			return r.said(i, "the move of the turn is under way: this custodian gives the server it went to its word for the turn after, and waits for it to go on",
+				field("turn", 0), field("server", 2))
+		})
+	}
+	goOn3()
+	if to := r.moved(t, 0, 1, 3*time.Minute); to != 2 {
+		t.Fatalf("the move of turn 0 went to fleet server %d; the shares came together on fleet server 2", to)
+	}
+	if !r.serverSaid(2, "genome restored") || r.serverSaid(3, "genome restored") {
+		t.Fatalf("the genome restored on fleet server 2: %t, on fleet server 3: %t; the shares came together on fleet server 2 only",
+			r.serverSaid(2, "genome restored"), r.serverSaid(3, "genome restored"))
+	}
+	t.Logf("custodian 1's share went to fleet server 3 and custodian 2's to fleet server 2; fleet server 3 gave its share up, and the move of turn 0 came together on fleet server 2")
+}
