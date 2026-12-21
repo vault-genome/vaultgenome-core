@@ -909,6 +909,15 @@ given release can still open.
 
 ### Fixed
 
+- **A copier makes the place of the copy it keeps**
+  (`internal/genome/copies`). A fleet server's copier wrote the files of
+  its copy of another server's chain into the directory its host named
+  for that chain, and nothing made that directory: as built, the server
+  would have kept no such copy. The ring's drills made it themselves. The
+  copier now makes it at its first pass over the chain, a directory of the
+  holder's alone; one it cannot make is said in the pass's report, and
+  nothing of the chain is asked.
+
 - **The hand's tests give a process that stops when asked the time to say
   so** (`internal/bootstrap/hand`, tests). A grace of 300 ms between the
   ask and the kill was less than a busy machine takes to run a process's

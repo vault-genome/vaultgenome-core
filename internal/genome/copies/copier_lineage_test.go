@@ -52,6 +52,48 @@ func lineSays(lines []string, s string) bool {
 	return false
 }
 
+// A copier keeps a copy where its host says, and makes that place at its
+// first pass over the chain, a directory of the holder's alone: the host
+// of a fleet server and a custodian's name a directory for each chain, and
+// nothing else makes it.
+func TestPass_MakesThePlaceOfTheCopy(t *testing.T) {
+	theirs, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+	must(t, err)
+	files := map[string][]byte{}
+	way := &answers{answer: func(name string) (io.ReadCloser, error) {
+		raw, ok := files[name]
+		if !ok {
+			return nil, kms.ErrCopyAbsent
+		}
+		return io.NopCloser(bytes.NewReader(raw)), nil
+	}}
+	cfg, ch := holder(t, way)
+	ch.Key, ch.Dir = theirs.Public(), filepath.Join(t.TempDir(), "copies", "a-chain")
+	cfg.Chains = func() []Chain { return []Chain{ch} }
+	c, err := New(cfg)
+	must(t, err)
+	files[sentinel.HeartbeatFile] = heartbeatNaming(t, theirs, ch, nil)
+	rep := c.Pass(context.Background())
+	held, err := os.ReadFile(filepath.Join(ch.Dir, sentinel.HeartbeatFile))
+	if err != nil || !bytes.Equal(held, files[sentinel.HeartbeatFile]) || !lineSays(rep.Taken, sentinel.HeartbeatFile) || len(rep.Refused) != 0 {
+		t.Fatalf("a copy whose place was not made before: %v; %+v", err, rep)
+	}
+	if info, err := os.Stat(ch.Dir); err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
+		t.Fatalf("the place of the copy: %v, %v", info, err)
+	}
+	// A place that cannot be made: nothing of the chain is asked, and the
+	// pass says why.
+	blocked := ch
+	blocked.Dir = filepath.Join(ch.Dir, sentinel.HeartbeatFile, "under-a-file")
+	cfg.Chains = func() []Chain { return []Chain{blocked} }
+	c, err = New(cfg)
+	must(t, err)
+	before := len(way.questions())
+	if rep := c.Pass(context.Background()); len(rep.Missed) != 1 || !strings.Contains(rep.Missed[0], "the place the copy is kept in") || len(way.questions()) != before {
+		t.Fatalf("a copy whose place cannot be made: %+v, asked %v", rep, way.questions()[before:])
+	}
+}
+
 // The copies carry the lineage of the set of custodians the chain's
 // sentinel deals to (ADR 0044, decisions 7 and 9): the one its newest
 // heartbeat names by its digest is taken from the first source that gives

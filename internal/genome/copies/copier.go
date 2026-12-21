@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"slices"
 	"sync"
 	"time"
@@ -72,7 +73,8 @@ type Chain struct {
 	// generations a failover under it may restore (sentinel.Retention
 	// .Named).
 	Retention sentinel.Retention
-	// Dir is where the holder keeps the copy.
+	// Dir is where the holder keeps the copy: the copier makes it, at the
+	// first pass over the chain, as a directory of the holder's alone.
 	Dir string
 	// Sources are the servers asked, in the order asked: the one whose
 	// sentinel sealed the chain first.
@@ -219,6 +221,13 @@ func (c *Copier) chain(ctx context.Context, ch Chain, rep *Report) {
 	name := ch.name()
 	if err := c.check(ch); err != nil {
 		rep.Missed = append(rep.Missed, name+": "+err.Error())
+		return
+	}
+	// The copy is the copier's to keep where its host says, and nothing
+	// else makes that place: a fleet server's host and a custodian's name
+	// a directory of their own for each chain, and leave it to this.
+	if err := os.MkdirAll(ch.Dir, 0o700); err != nil {
+		rep.Missed = append(rep.Missed, name+": the place the copy is kept in: "+err.Error())
 		return
 	}
 	hb, first, ok := c.heartbeat(ctx, ch, rep)
