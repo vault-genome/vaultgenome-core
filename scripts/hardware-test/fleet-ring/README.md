@@ -63,10 +63,12 @@ while it may (ADR 0045, decision 7; ADR 0044, decision 5). On a workstation
    deployment's transport.
 3. Each server makes its sentinel's key, arms its tripwire on the record
    (ADR 0043) and prints what the policy pins it by
-   (`acp-bootstrap identity -fleet`). Each custodian makes its keys and its
-   share keys' escrow, its registry anchored at the server the ring starts
-   on, and prints its identity; it answers its word over TLS under a CA of its
-   own.
+   (`acp-bootstrap identity -fleet`), and a certificate for the address it
+   answers at. Each custodian makes its keys and its share keys' escrow, its
+   registry anchored at the server the ring starts on, and a certificate for
+   the address it answers its word at, and prints its identity. Every key
+   stays on the machine that made it; the operator gathers the certificates
+   into two bundles, which every machine holds the others to.
 4. The operator signs the policy (schema v5): the fleet of five, each server
    at the identity it printed and the arming it was armed with, the three
    custodians, the rule the stage's page names — the product's defaults — and
@@ -86,7 +88,7 @@ while it may (ADR 0045, decision 7; ADR 0044, decision 5). On a workstation
 | `binaries.sha256`, `kit.sha256` | the programs and the kit's scripts it ran |
 | `machines.txt` | each machine and its place |
 | `steps.txt` | each step, each wait and how long it took |
-| `operator/` | the policy, what `failover issue` and `verify` said, every identity, every stop list, the bundle of the custodians' CAs |
+| `operator/` | the policy, what `failover issue` and `verify` said, every identity, every stop list, the bundles of the servers' and of the custodians' certificates (`fleet-cas.pem`, `word-cas.pem`) |
 | `server-N/` | its configuration, identity, arming, log; of each chain it keeps the heartbeats, the seal records and the arming |
 | `custodian-N/` | its configuration, identity, report, log, its audit log as `acpctl audit query` reads it and what `audit verify` says of it |
 | `moves.txt`, `degraded.txt` | each move (turn, from, to), and each candidate whose copy was made to fall behind |
