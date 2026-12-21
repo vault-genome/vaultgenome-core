@@ -816,6 +816,11 @@ given release can still open.
   fleet. The primary of each turn is destroyed, and the custodians move
   the genome to a server their boards choose, which goes on under their
   words; three times, each on the primary the move before made.
+- **The ring of built programs stands under the operator's stop in its
+  third move** (`test/integration`): while the restore on the server
+  chosen stands at its gate, the operator stops everything; every
+  custodian closes its decision under the stop, and nothing moves until
+  the lift, after which the trigger is decided anew and the move is done.
 
 ### Changed
 

@@ -258,41 +258,46 @@ func (r *ringRig) report(t *testing.T, i int) *ringReport {
 	return &rep
 }
 
-// held reports whether custodian i's log has it hold its share of a
-// generation of turn, sealed by the sentinel of fleet server primary. A
-// custodian makes its log at the first thing it records: before, it holds
-// nothing.
-func (r *ringRig) held(t *testing.T, i int, turn uint64, primary uint32) bool {
+// outbox is fleet server s's own outbox of turn: where its sentinel seals
+// when it is the primary of that turn.
+func (r *ringRig) outbox(s uint32, turn uint64) string {
+	return filepath.Join(r.server(s).chains, fmt.Sprintf("%s-p1-t%d", r.server(s).sentinel, turn))
+}
+
+// waitHeld waits until every custodian holds its share of a generation the
+// primary of turn sealed in it, as that sentinel's heartbeat says — the
+// public record of what each custodian's word said it holds; a custodian's
+// log is the custodian's while it runs.
+func (r *ringRig) waitHeld(t *testing.T, turn uint64, primary uint32) {
 	t.Helper()
-	c := r.custodians[i-1]
-	if info, err := os.Stat(c.auditLog); err != nil || info.Size() == 0 {
-		return false
-	}
-	for _, e := range c.auditEvents(t) {
-		if e.Kind != "KEY_SHARE_HELD" {
+	waitFor(t, 60*time.Second, fmt.Sprintf("every custodian to hold its share of turn %d on fleet server %d", turn, primary), func() bool {
+		r.alive(t)
+		h, ok := heartbeatIn(t, r.outbox(primary, turn))
+		if !ok || h.Custody == nil || len(h.Custody.Holders) != len(r.custodians) {
+			return false
+		}
+		for _, holder := range h.Custody.Holders {
+			if holder.Held == nil {
+				return false
+			}
+		}
+		return true
+	})
+}
+
+// said reports whether custodian i's daemon said msg of turn, as its JSON
+// log on stderr has it, and of what else more accepts.
+func (r *ringRig) said(i int, msg string, turn uint64, more func(line map[string]any) bool) bool {
+	for _, raw := range strings.Split(r.running[i].log.String(), "\n") {
+		var line map[string]any
+		if !strings.HasPrefix(raw, "{\"time\"") || json.Unmarshal([]byte(raw), &line) != nil || line["msg"] != msg {
 			continue
 		}
-		var p struct {
-			Sentinel string  `json:"sentinel"`
-			Turn     *uint64 `json:"turn"`
-		}
-		if json.Unmarshal(e.Payload, &p) == nil && p.Turn != nil && *p.Turn == turn && p.Sentinel == r.server(primary).sentinel {
+		if got, ok := line["turn"].(float64); ok && uint64(got) == turn && (more == nil || more(line)) {
 			return true
 		}
 	}
 	return false
-}
-
-// waitHeld waits until every custodian holds its share of a generation the
-// primary of turn sealed in it.
-func (r *ringRig) waitHeld(t *testing.T, turn uint64, primary uint32) {
-	t.Helper()
-	for i := 1; i <= len(r.custodians); i++ {
-		waitFor(t, 60*time.Second, fmt.Sprintf("custodian %d to hold its share of turn %d on fleet server %d", i, turn, primary), func() bool {
-			r.alive(t)
-			return r.held(t, i, turn, primary)
-		})
-	}
 }
 
 // alive fails the test when a custodian or a server of the rig has exited.
@@ -358,6 +363,70 @@ func (r *ringRig) destroyed(t *testing.T, s uint32) {
 	r.server(s).gone = true
 }
 
+// holdGate has the door of every server of the rig wait: a restore stands
+// at its gate until the function returned is called.
+func (r *ringRig) holdGate(t *testing.T) (letGo func()) {
+	t.Helper()
+	hold := filepath.Join(r.x.dir, "gate.hold")
+	if err := os.WriteFile(hold, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	door := "#!/bin/sh\ncat >/dev/null\nwhile [ -e " + hold + " ]; do sleep 0.1; done\ncat " + filepath.Join(r.x.dir, "right.json") + "\n"
+	if err := os.WriteFile(r.door, []byte(door), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		if err := os.Remove(hold); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// decidedIn waits until every custodian has decided to move the genome in
+// turn.
+func (r *ringRig) decidedIn(t *testing.T, turn uint64) {
+	t.Helper()
+	for i := 1; i <= len(r.custodians); i++ {
+		waitFor(t, 60*time.Second, fmt.Sprintf("custodian %d to decide the move of turn %d", i, turn), func() bool {
+			r.alive(t)
+			return r.said(i, "failover decided", turn, nil)
+		})
+	}
+}
+
+// closedUnder waits until every custodian has closed its decision of turn,
+// the operator's stop list of that serial coming in the middle of the move.
+func (r *ringRig) closedUnder(t *testing.T, turn, serial uint64) {
+	t.Helper()
+	under := func(line map[string]any) bool {
+		s, ok := line["stop_serial"].(float64)
+		return ok && uint64(s) == serial
+	}
+	for i := 1; i <= len(r.custodians); i++ {
+		waitFor(t, 60*time.Second, fmt.Sprintf("custodian %d to close its decision of turn %d under the stop of serial %d", i, turn, serial), func() bool {
+			r.alive(t)
+			return r.said(i, "the operator's stop came in the middle of the move: the decision is closed as not completed, and the turn is still to be moved", turn, under)
+		})
+	}
+}
+
+// standsFor holds that the ring stands in turn for as long as d: no
+// custodian records its move, nor reports the ring in a later turn.
+func (r *ringRig) standsFor(t *testing.T, turn uint64, d time.Duration) {
+	t.Helper()
+	for until := time.Now().Add(d); time.Now().Before(until); time.Sleep(500 * time.Millisecond) {
+		r.alive(t)
+		for i := 1; i <= len(r.custodians); i++ {
+			if r.said(i, "the move of the turn is done: the server went on, and the ring is in the turn after", turn, nil) {
+				t.Fatalf("custodian %d recorded the move of turn %d under the operator's stop", i, turn)
+			}
+			if rep := r.report(t, i); rep != nil && rep.Ring != nil && rep.Ring.Turn > turn {
+				t.Fatalf("custodian %d reports the ring in turn %d under the operator's stop", i, rep.Ring.Turn)
+			}
+		}
+	}
+}
+
 // waitWhole waits until every server of the fleet the rig has not
 // destroyed, but the primary of turn, holds a generation the primary sealed
 // in it whole — the bundle in its copy of the chain, which a copy keeps
@@ -378,21 +447,40 @@ func (r *ringRig) waitWhole(t *testing.T, turn uint64, primary uint32) {
 	}
 }
 
-// Three moves in a row, on built programs, with no one between them (stage
-// 4 of the plan, §6 and §7): the turn's primary is destroyed, its sentinel
+// Three moves in a row, on built programs, with no one between them, and
+// the operator's stop in the middle of the third (stage 4 of the plan, §6
+// and §7: the kit's ring): the turn's primary is destroyed, its sentinel
 // falls silent, the custodians decide, each chooses a server by its board,
 // releases its share there and confirms the restore; the server's sentinel
 // goes on under their words of the turn after, and the custodians record
 // the move. Three times, each on the primary the move before made: on four
-// servers, so that a server stands to go to each time.
-func TestLiveRing_ThreeMovesInARow(t *testing.T) {
+// servers, so that a server stands to go to each time. In the third, while
+// the restore stands at its gate, the operator stops everything: every
+// custodian closes its decision under the stop, and nothing moves — the
+// restore let through meanwhile included —; at the lift the trigger, which
+// stands, is decided anew and the move is done.
+func TestLiveRing_ThreeMovesInARowAndTheStopInTheThird(t *testing.T) {
 	r := newRingRig(t, 4)
 	r.waitHeld(t, 0, 1)
 	from := uint32(1)
 	for turn := uint64(0); turn < 3; turn++ {
 		r.waitWhole(t, turn, from)
+		third := turn == 2
+		var letGo func()
+		if third {
+			letGo = r.holdGate(t)
+		}
 		began := time.Now()
 		r.destroyed(t, from)
+		if third {
+			r.decidedIn(t, turn)
+			r.x.issueStop(t, "2", "-all", "-reason", "the ring drill's stop in the middle of the third move")
+			r.closedUnder(t, turn, 2)
+			letGo()
+			r.standsFor(t, turn, 15*time.Second)
+			t.Logf("turn %d stood under the operator's stop: every custodian closed its decision under serial 2, and none recorded the move", turn)
+			r.x.issueStop(t, "3", "-reason", "the ring drill's lift")
+		}
 		to := r.moved(t, turn, from, 3*time.Minute)
 		if to == from {
 			t.Fatalf("the move of turn %d went to fleet server %d, its own primary", turn, to)
@@ -402,14 +490,8 @@ func TestLiveRing_ThreeMovesInARow(t *testing.T) {
 		from = to
 	}
 	for i := 1; i <= len(r.custodians); i++ {
-		continued := 0
-		for _, e := range r.custodians[i-1].auditEvents(t) {
-			if e.Kind == "CHAIN_CONTINUED" {
-				continued++
-			}
-		}
-		if continued != 3 {
-			t.Errorf("custodian %d recorded %d moves; three were made", i, continued)
+		if rep := r.report(t, i); rep == nil || rep.Ring == nil || len(rep.Ring.Moves) != 3 || rep.Ring.Turn != 3 {
+			t.Errorf("custodian %d's report has the ring %+v; three moves were made", i, rep)
 		}
 	}
 }
