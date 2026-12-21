@@ -35,18 +35,27 @@ HOME_ON=/opt/fr/home   # every machine's home of the kit
 KIT_ON=/opt/fr/kit     # the kit, as the runner gave it
 BIN_ON=/opt/fr/bin     # the programs, as the runner built them
 
+# A server of the fleet on Compute Engine is an n2d-standard-8, the
+# training kits' machine for the recipe's eight threads; in the rehearsal,
+# where all five servers and three custodians stand on Compute Engine, an
+# n2d-standard-4: 26 vCPUs in all, as a project with a quota of 32 vCPUs
+# across regions and 16 N2D vCPUs in a region has room for. Training is
+# slower there, and the ring the same.
+GCP_SERVER=n2d-standard-8
+[ "$LAYOUT" != one-cloud ] || GCP_SERVER=n2d-standard-4
+
 # where <machine>: where the machine stands in the run's layout — its cloud,
 # its zones (Compute Engine) or region, its type, its chip's family.
 where() {
   local gz
   case "$LAYOUT:$1" in
-    *:server-1) echo "gcp europe-west4-a,europe-west4-b,europe-west4-c n2d-standard-8 gcp-sev-snp" ;;
+    *:server-1) echo "gcp europe-west4-a,europe-west4-b,europe-west4-c $GCP_SERVER gcp-sev-snp" ;;
     three-clouds:server-2) echo "aws $AWS_REGION m6a.2xlarge aws-sev-snp" ;;
-    one-cloud:server-2) echo "gcp us-east4-a,us-east4-b,us-east4-c n2d-standard-8 gcp-sev-snp" ;;
+    one-cloud:server-2) echo "gcp us-east4-a,us-east4-b,us-east4-c $GCP_SERVER gcp-sev-snp" ;;
     three-clouds:server-3) echo "azure $AZ_LOCATION Standard_DC8as_v5 azure-sev-snp" ;;
-    one-cloud:server-3) echo "gcp europe-west1-b,europe-west1-c,europe-west1-d n2d-standard-8 gcp-sev-snp" ;;
-    *:server-4) echo "gcp us-central1-a,us-central1-b,us-central1-c,us-central1-f n2d-standard-8 gcp-sev-snp" ;;
-    *:server-5) echo "gcp europe-west3-a,europe-west3-b,europe-west3-c n2d-standard-8 gcp-sev-snp" ;;
+    one-cloud:server-3) echo "gcp europe-west1-b,europe-west1-c,europe-west1-d $GCP_SERVER gcp-sev-snp" ;;
+    *:server-4) echo "gcp us-central1-a,us-central1-b,us-central1-c,us-central1-f $GCP_SERVER gcp-sev-snp" ;;
+    *:server-5) echo "gcp europe-west3-a,europe-west3-b,europe-west3-c $GCP_SERVER gcp-sev-snp" ;;
     *:custodian-1) echo "gcp europe-west4-a,europe-west4-b,europe-west4-c n2d-standard-2 gcp-sev-snp-vtpm" ;;
     three-clouds:custodian-2) echo "aws $AWS_REGION m6a.large aws-sev-snp" ;;
     one-cloud:custodian-2) echo "gcp us-east4-a,us-east4-b,us-east4-c n2d-standard-2 gcp-sev-snp-vtpm" ;;
@@ -68,22 +77,27 @@ family_of() { local _a _b _c f; read -r _a _b _c f <<< "$(where "$1")"; echo "$f
 
 # --- the run's keys --------------------------------------------------------------------------------------------------
 
-# keys <machine>...: the run's key, and each machine's host key and the
-# cloud-config it is made with: the user vg, the run's key the one that may
-# come in, the host key the run knows it by.
+# keys <machine>...: the run's key, and the cloud-config each machine is
+# made with: the user vg, the run's key the one that may come in. A machine
+# of EC2 or Azure is given its host key too, which the run knows it by; on
+# Compute Engine the guest agent makes the machine's host keys at its first
+# boot and publishes them in the machine's guest attributes, which the run
+# reads through Compute Engine's API (known), as gcloud's own ssh does.
 keys() {
   local m
   mkdir -p "$W/keys"
   [ -f "$W/keys/kit" ] || ssh-keygen -q -t ed25519 -N '' -C "$TAG" -f "$W/keys/kit"
   : > "$W/keys/known_hosts"
   for m in "$@"; do
-    ssh-keygen -q -t ed25519 -N '' -C "$TAG-$m" -f "$W/keys/host-$m"
     { echo '#cloud-config'
-      echo 'ssh_deletekeys: true'
-      echo 'ssh_keys:'
-      echo '  ed25519_private: |'
-      sed 's/^/    /' "$W/keys/host-$m"
-      echo "  ed25519_public: $(cat "$W/keys/host-$m.pub")"
+      if [ "$(where "$m" | cut -d' ' -f1)" != gcp ]; then
+        ssh-keygen -q -t ed25519 -N '' -C "$TAG-$m" -f "$W/keys/host-$m"
+        echo 'ssh_deletekeys: true'
+        echo 'ssh_keys:'
+        echo '  ed25519_private: |'
+        sed 's/^/    /' "$W/keys/host-$m"
+        echo "  ed25519_public: $(cat "$W/keys/host-$m.pub")"
+      fi
       echo 'users:'
       echo '  - default'
       echo '  - name: vg'
@@ -122,7 +136,7 @@ gcp_up() {
           --confidential-compute-type SEV_SNP --maintenance-policy TERMINATE \
           --image-family ubuntu-2404-lts-amd64 --image-project ubuntu-os-cloud --boot-disk-size 40GB \
           --tags "$TAG" --no-service-account --no-scopes \
-          --metadata "block-project-ssh-keys=TRUE,enable-oslogin=FALSE" --metadata-from-file "user-data=$W/keys/user-data-$m" \
+          --metadata "block-project-ssh-keys=TRUE,enable-oslogin=FALSE,enable-guest-attributes=TRUE" --metadata-from-file "user-data=$W/keys/user-data-$m" \
           ${vtpm[@]+"${vtpm[@]}"} > /dev/null 2> "$W/up-$m.err"; then
         echo "$z" > "$W/zone.$m"
         gcloud compute instances describe "$name" --project "$PROJECT" --zone "$z" \
@@ -251,9 +265,24 @@ ssh_to() {
   local m="$1"; shift
   ssh -i "$W/keys/kit" -o UserKnownHostsFile="$W/keys/known_hosts" -o ControlPath="$W/keys/cm-$m" "${SSH_OPTS[@]}" "vg@$(cat "$W/ip.$m")" "sudo bash -c $(printf '%q' "$*")"
 }
-# known <machine>: the machine's host key, as the run gave it, is the one ssh
-# knows it by.
-known() { echo "$(cat "$W/ip.$1") $(cut -d' ' -f1,2 "$W/keys/host-$1.pub")" >> "$W/keys/known_hosts"; }
+# known <machine>: the machine's host key is the one ssh knows it by — the
+# one the run gave it, or on Compute Engine the one its guest agent
+# published, as the API gives it.
+known() {
+  local key="" n=0
+  if [ -f "$W/keys/host-$1.pub" ]; then
+    key="$(cut -d' ' -f1,2 "$W/keys/host-$1.pub")"
+  else
+    while [ -z "$key" ] && [ "$n" -lt 60 ]; do
+      key="$(gcloud compute instances get-guest-attributes "$TAG-$1" --project "$PROJECT" --zone "$(cat "$W/zone.$1")" \
+        --query-path=hostkeys/ssh-ed25519 --format='value(value)' 2> /dev/null || true)"
+      # The attribute holds the key's base64 alone, or with its type.
+      if [ -n "$key" ]; then key="ssh-ed25519 ${key#ssh-ed25519 }"; else sleep 5; n=$((n + 1)); fi
+    done
+    [ -n "$key" ] || { log "   $1 published no host key in its guest attributes"; return 1; }
+  fi
+  echo "$(cat "$W/ip.$1") $key" >> "$W/keys/known_hosts"
+}
 
 # The channel's verbs, as lib.sh names them, over ssh.
 on() {
