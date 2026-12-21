@@ -826,6 +826,11 @@ given release can still open.
   the policy pins, and a fleet server's machine answering at another's
   address has no place on any custodian's board; the move goes to a
   server where the policy has it.
+- **A primary of the ring cut off from its custodians stops by itself**
+  (`test/integration`): with the custodians and the primary behind relays
+  the test cuts, the primary's sentinel, its lease not renewed, halts;
+  every custodian decides after it, and the move goes to a server their
+  boards choose once they are heard again.
 
 ### Changed
 

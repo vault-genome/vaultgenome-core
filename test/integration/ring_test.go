@@ -8,11 +8,14 @@ package integration
 import (
 	"encoding/json"
 	"fmt"
+	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -34,15 +37,113 @@ type ringRig struct {
 	// reports where each writes its report.
 	running map[int]*proc
 	reports map[int]string
+	// relays are the rig's relays in front of the machines the policy
+	// names through them, by name ("custodian-i", "fleet-i"); none unless
+	// the rig was asked for them.
+	relays map[string]*relay
+}
+
+// ringOptions shape a ring: how many servers its fleet has, which of them
+// the rig provisions and does not start, and whether the policy names the
+// custodians and fleet server 1 at relays of the rig's, which a test cuts.
+type ringOptions struct {
+	servers int
+	idle    []uint32
+	relays  bool
+}
+
+// relay is a TCP relay of a test's in front of an address: the policy
+// names a machine there while the machine listens elsewhere. Cut, it ends
+// what it carries and takes no connection, until it is joined again.
+type relay struct {
+	ln    net.Listener
+	to    string
+	mu    sync.Mutex
+	cut   bool
+	conns map[net.Conn]bool
+}
+
+// newRelay starts a relay in front of to, on a loopback port of its own.
+func newRelay(t *testing.T, to string) *relay {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rl := &relay{ln: ln, to: to, conns: map[net.Conn]bool{}}
+	go rl.serve()
+	t.Cleanup(func() {
+		_ = ln.Close()
+		rl.cutOff()
+	})
+	return rl
+}
+
+func (rl *relay) addr() string { return rl.ln.Addr().String() }
+
+func (rl *relay) serve() {
+	for {
+		in, err := rl.ln.Accept()
+		if err != nil {
+			return
+		}
+		go rl.carry(in)
+	}
+}
+
+// carry carries one connection to the address the relay stands in front
+// of, both ways, unless the relay is cut.
+func (rl *relay) carry(in net.Conn) {
+	out, err := net.Dial("tcp", rl.to)
+	rl.mu.Lock()
+	if err != nil || rl.cut {
+		rl.mu.Unlock()
+		_ = in.Close()
+		if out != nil {
+			_ = out.Close()
+		}
+		return
+	}
+	rl.conns[in], rl.conns[out] = true, true
+	rl.mu.Unlock()
+	done := make(chan struct{}, 2)
+	go func() { _, _ = io.Copy(out, in); done <- struct{}{} }()
+	go func() { _, _ = io.Copy(in, out); done <- struct{}{} }()
+	<-done
+	_ = in.Close()
+	_ = out.Close()
+	rl.mu.Lock()
+	delete(rl.conns, in)
+	delete(rl.conns, out)
+	rl.mu.Unlock()
+}
+
+// cutOff ends what the relay carries, and has it take nothing more.
+func (rl *relay) cutOff() {
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+	rl.cut = true
+	for c := range rl.conns {
+		_ = c.Close()
+	}
+	clear(rl.conns)
+}
+
+// join has the relay carry again.
+func (rl *relay) join() {
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+	rl.cut = false
 }
 
 // fleetServer is a server of a ring's fleet as the rig provisions it.
 type fleetServer struct {
 	index uint32
 	cfg   string
-	// endpoint is where the policy names it, and health where it says it
-	// is ready.
-	endpoint, health string
+	// endpoint is where it listens, and health where it says it is ready;
+	// listed is where the policy names it — its endpoint, or a relay of the
+	// rig's in front of it.
+	endpoint, health, listed string
 	// seed is its sentinel's key; identity what `acpctl sentinel identity`
 	// printed of it, as the policy reads it.
 	seed, identity string
@@ -80,16 +181,17 @@ type ringReport struct {
 	} `json:"ring"`
 }
 
-// newRingRig provisions a ring of servers servers and starts it: the
-// fleet's servers, each ready — but those idle names, which the policy
-// names and the rig does not start —, and the custodians, each watching
-// turn 0 on fleet server 1. The policy's times are the least a ring holds
-// to: a lease of four seconds, a heartbeat silent for eight, a board's
-// statement fresh for six.
-func newRingRig(t *testing.T, servers int, idle ...uint32) *ringRig {
+// newRingRig provisions a ring as o shapes it and starts it: the fleet's
+// servers, each ready — but the idle ones, which the policy names and the
+// rig does not start —, and the custodians, each watching turn 0 on fleet
+// server 1. The policy's times are the least a ring holds to: a lease of
+// four seconds, a heartbeat silent for eight, a board's statement fresh
+// for six.
+func newRingRig(t *testing.T, o ringOptions) *ringRig {
 	t.Helper()
 	x := newXCC(t)
-	r := &ringRig{x: x, machines: &custodyRig{x: x}, policy: filepath.Join(x.dir, "ring.json"), running: map[int]*proc{}, reports: map[int]string{}}
+	r := &ringRig{x: x, machines: &custodyRig{x: x}, policy: filepath.Join(x.dir, "ring.json"), running: map[int]*proc{}, reports: map[int]string{},
+		relays: map[string]*relay{}}
 	state, rightResp := modelGenomeDir(t, "AADAPwAAAMA=", "AACAPgAAQEA=") // [1.5, -2], [0.25, 3]
 	right := filepath.Join(x.dir, "right.json")
 	if err := os.WriteFile(right, rightResp, 0o644); err != nil {
@@ -102,14 +204,19 @@ func newRingRig(t *testing.T, servers int, idle ...uint32) *ringRig {
 	issue := []string{"failover", "issue", "--key", x.operatorSeed, "--kid", "operator-1", "--serial", "1",
 		"--heartbeat-timeout", "8s", "--require-gate", "EQUIVALENT", "--reason", "ring drill", "--threshold", "2",
 		"--decision-life", "30s", "--fleet-lease", "4s", "--fleet-fresh", "6s", "--fleet-answer", "3s", "--out", r.policy}
-	for i := uint32(1); int(i) <= servers; i++ {
+	for i := uint32(1); int(i) <= o.servers; i++ {
 		model := ""
 		if i == 1 {
 			model = state
 		}
 		s := r.newServer(t, i, model)
+		s.listed = s.endpoint
+		if o.relays && i == 1 {
+			rl := newRelay(t, strings.TrimPrefix(s.endpoint, "https://"))
+			r.relays["fleet-1"], s.listed = rl, "https://"+rl.addr()
+		}
 		r.servers = append(r.servers, s)
-		issue = append(issue, "--fleet-server", fmt.Sprintf("identity=%s,endpoint=%s,place=cloud-%d,label=server %d", s.identity, s.endpoint, i, i))
+		issue = append(issue, "--fleet-server", fmt.Sprintf("identity=%s,endpoint=%s,place=cloud-%d,label=server %d", s.identity, s.listed, i, i))
 	}
 	// The custodians' registry anchors the fleet's (simulated) chips, and
 	// their allow list names the image every server runs: each server is
@@ -120,14 +227,19 @@ func newRingRig(t *testing.T, servers int, idle ...uint32) *ringRig {
 		c := r.machines.newMachineOn(t, i, fmt.Sprintf("custodian-%d", i), anchor, vaultDescriptor)
 		c.site = fmt.Sprintf("site-%d", i)
 		r.custodians = append(r.custodians, c)
-		issue = append(issue, "--custodian", fmt.Sprintf("identity=%s,endpoint=http://%s,place=%s", c.identity, c.listen, c.site))
+		listed := c.listen
+		if o.relays {
+			rl := newRelay(t, c.listen)
+			r.relays[c.kid], listed = rl, rl.addr()
+		}
+		issue = append(issue, "--custodian", fmt.Sprintf("identity=%s,endpoint=http://%s,place=%s", c.identity, listed, c.site))
 	}
 	acpctl(t, issue...)
 	if out := acpctl(t, "failover", "verify", "--in", r.policy, "--pubkey", x.operatorPEM, "--kid", "operator-1"); !strings.Contains(out, "stands") {
 		t.Fatalf("failover verify: %s", out)
 	}
 	for _, s := range r.servers {
-		if !slices.Contains(idle, s.index) {
+		if !slices.Contains(o.idle, s.index) {
 			s.start(t)
 		}
 	}
@@ -469,7 +581,7 @@ func (r *ringRig) waitWhole(t *testing.T, turn uint64, primary uint32) {
 // restore let through meanwhile included —; at the lift the trigger, which
 // stands, is decided anew and the move is done.
 func TestLiveRing_ThreeMovesInARowAndTheStopInTheThird(t *testing.T) {
-	r := newRingRig(t, 4)
+	r := newRingRig(t, ringOptions{servers: 4})
 	r.waitHeld(t, 0, 1)
 	from := uint32(1)
 	for turn := uint64(0); turn < 3; turn++ {
@@ -529,7 +641,7 @@ func (r *ringRig) reconfigured(t *testing.T, s *fleetServer, name string, edit f
 // custodian takes what it says there for server 2's, and the move of the
 // turn goes to a server that is where the policy has it.
 func TestLiveRing_AStrangerAtAnAddressOfTheList(t *testing.T) {
-	r := newRingRig(t, 4, 2)
+	r := newRingRig(t, ringOptions{servers: 4, idle: []uint32{2}})
 	two := r.server(2)
 	foreign := r.reconfigured(t, two, "fleet-2-another-chip", func(cfg map[string]any) {
 		seed := filepath.Join(t.TempDir(), "another_tee_seed")
@@ -576,4 +688,62 @@ func TestLiveRing_AStrangerAtAnAddressOfTheList(t *testing.T) {
 		}
 	}
 	t.Logf("the move of turn 0 went to fleet server %d; fleet server 2's address answered with fleet server 3's machine, and no custodian took it", to)
+}
+
+// ringHeartbeat is what a test reads of a sentinel's heartbeat beside the
+// holders: when it was said, and whether its sentinel halted, and why.
+type ringHeartbeat struct {
+	At   time.Time `json:"at"`
+	Halt *struct {
+		Reason string `json:"reason"`
+	} `json:"halt"`
+}
+
+// A primary cut off from its custodians stops by itself before they give
+// anything out (stage 4 of the plan, §6; ADR 0045, decision 5). The policy
+// names the custodians and fleet server 1 at relays of the rig's, which the
+// test cuts: server 1 hears no custodian, and no custodian hears it. Its
+// sentinel, whose lease no word renews, halts; the custodians, who hear it
+// no more, count its silence and decide, each after it halted; and the move
+// goes to a server their boards choose, whose sentinel is given their words
+// once their relays carry again.
+func TestLiveRing_APrimaryCutOffFromItsCustodians(t *testing.T) {
+	r := newRingRig(t, ringOptions{servers: 4, relays: true})
+	r.waitHeld(t, 0, 1)
+	r.waitWhole(t, 0, 1)
+	r.relays["fleet-1"].cutOff()
+	for i := 1; i <= len(r.custodians); i++ {
+		r.relays[r.custodians[i-1].kid].cutOff()
+	}
+	var haltedAt time.Time
+	waitFor(t, 30*time.Second, "fleet server 1's sentinel to halt, its custodians not heard", func() bool {
+		raw, err := os.ReadFile(filepath.Join(r.outbox(1, 0), "heartbeat.json"))
+		var h ringHeartbeat
+		if err != nil || json.Unmarshal(raw, &h) != nil || h.Halt == nil {
+			return false
+		}
+		if h.Halt.Reason != "not_heard" {
+			t.Fatalf("fleet server 1's sentinel halted for %q; its custodians were cut off from it", h.Halt.Reason)
+		}
+		haltedAt = h.At
+		return true
+	})
+	r.decidedIn(t, 0)
+	for i := 1; i <= len(r.custodians); i++ {
+		r.relays[r.custodians[i-1].kid].join()
+		for _, raw := range strings.Split(r.running[i].log.String(), "\n") {
+			var line struct {
+				Time time.Time `json:"time"`
+				Msg  string    `json:"msg"`
+			}
+			if json.Unmarshal([]byte(raw), &line) == nil && line.Msg == "failover decided" && !line.Time.After(haltedAt) {
+				t.Fatalf("custodian %d decided at %s, and fleet server 1's sentinel was still at work then (it halted by %s)", i, line.Time, haltedAt)
+			}
+		}
+	}
+	to := r.moved(t, 0, 1, 3*time.Minute)
+	if to == 1 {
+		t.Fatal("the move of turn 0 went to fleet server 1, its own primary")
+	}
+	t.Logf("fleet server 1, cut off, halted by %s; every custodian decided after it, and the move went to fleet server %d", haltedAt.Format(time.RFC3339), to)
 }
