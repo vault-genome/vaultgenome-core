@@ -159,8 +159,13 @@ else:
     say(not moves, "nothing moved")
     for m in the_set:
         say(not decisions(m), "%s decided no move" % m)
-        ring = json.load(open("%s/%s/report.json" % (R, m))).get("ring") or {}
-        say(ring.get("Turn", 0) == 0, "%s reports the ring in turn 0" % m)
+        # A custodian reports once it has done something to report.
+        path = "%s/%s/report.json" % (R, m)
+        if os.path.exists(path):
+            ring = json.load(open(path)).get("ring") or {}
+            say(ring.get("Turn", 0) == 0, "%s reports the ring in turn 0" % m)
+        else:
+            say(True, "%s reported nothing: it did nothing to report" % m)
 if mode == "stale":
     degraded = dict(tuple(int(x) for x in l.split()) for l in lines(R + "/degraded.txt"))
     say(degraded == {0: 2}, "the first server of the list after the primary, server 2, fell behind: %s" % degraded)

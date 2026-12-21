@@ -8,8 +8,8 @@
 #
 #   operator.sh keys
 #       its stop key (operator-1) and a first list that stops nothing; the
-#       deployment's tree (keygen): the CA every server and custodian
-#       reaches a server under, a server's certificate, a client's, and the
+#       deployment's tree (keygen): the CA a server of the fleet holds the
+#       machines that ask it to, a client's certificate of it, and the
 #       transport's token
 #   operator.sh policy <reason>
 #       the fleet's servers, the custodians and the reserve as the runner
@@ -31,7 +31,6 @@ case "$cmd" in
     "$BIN/acpctl" stop issue -key operator.seed -kid operator-1 -serial 1 -reason "the ring's first list: nothing stops" -out stop.json
     "$BIN/keygen" -out "$OP/tree" -quiet
     mkdir -p transport
-    cp tree/shared/tls/ca.crt transport/ca.crt
     cp tree/acp-compute/tls/client.crt transport/client.crt
     cp tree/acp-compute/tls/client.key transport/client.key
     head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > transport/api_token

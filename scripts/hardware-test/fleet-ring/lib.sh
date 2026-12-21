@@ -18,6 +18,9 @@
 # The caller sets W (the run's directory), KIT (this directory), BIN (the
 # programs the run is made of), OP (the operator's directory), EVIDENCE
 # (the record) and MODE.
+#
+# shellcheck shell=bash
+# shellcheck disable=SC2034  # the lists below are read by dry-run.sh, which sources this file
 
 # --- what a run says ------------------------------------------------------------------------------------------------
 

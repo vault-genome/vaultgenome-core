@@ -163,12 +163,15 @@ for i in $SERVERS; do
   on "$m" server.sh provision
   get "$m" identity.json "$OP/identity-$m.json"
 done
+for i in $SERVERS; do cat "$(at "server-$i" server.crt)"; done > "$OP/fleet-cas.pem"
+for i in $SERVERS; do put "server-$i" "$OP/fleet-cas.pem" fleet-cas.pem; done
 step "   each custodian's keys and identity, its registry anchored at the server the ring starts on"
 for m in $(holders); do
   put "$m" "$OP/identity-server-1.json" anchor.json
+  put "$m" "$OP/fleet-cas.pem" fleet-cas.pem
   put "$m" "$OP/operator.pem" operator.pem
   put "$m" "$OP/stop.json" stop.json
-  for f in ca.crt client.crt client.key api_token; do put "$m" "$OP/transport/$f" "transport/$f"; done
+  for f in client.crt client.key api_token; do put "$m" "$OP/transport/$f" "transport/$f"; done
   on "$m" custodian.sh provision
   get "$m" identity.json "$OP/identity-$m.json"
 done
@@ -503,7 +506,7 @@ mode_replace() {
 step "7. the record: the operator's, each machine's public records and logs; the custodians' logs once they are stopped"
 mkdir -p "$EVIDENCE/operator"
 cp "$OP"/policy.json "$OP"/policy-issue.txt "$OP"/policy-verify.txt "$OP"/fleet.txt "$OP"/custodians.txt "$OP"/identity-*.json "$OP"/stop*.json \
-  "$OP/word-cas.pem" "$EVIDENCE/operator/"
+  "$OP/word-cas.pem" "$OP/fleet-cas.pem" "$EVIDENCE/operator/"
 # A custodian's report says what it did last, and a custodian that is
 # stopped reports that it stopped: each report is taken while it runs.
 for m in $(holders); do

@@ -49,6 +49,12 @@ provision() {
   # Its chip: on a workstation, a simulated TEE of its own, on the fleet's
   # image (one workload descriptor for every server).
   head -c 32 /dev/urandom > tee.seed && chmod 600 tee.seed
+  # Its certificate, made here for the address it answers at; its key
+  # stays here. Every machine that asks it holds it to the operator's
+  # bundle of the fleet's certificates (fleet-cas.pem).
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 7 -subj "/CN=server-$VG_INDEX" \
+    -addext "subjectAltName=IP:$VG_ADDR" -keyout server.key -out server.crt 2> /dev/null
+  chmod 600 server.key
   "$VG_BIN/acpctl" sentinel keygen --out sentinel.seed --pub sentinel.pem
   printf 'no process reads this\n' > canary && chmod 600 canary
   # The tripwire is armed before the policy is signed, and the policy names
@@ -79,7 +85,7 @@ H, e = sys.argv[1], os.environ
 tree = H + "/tree"
 cfg = {
     "http": {"listen_address": e["VG_ADDR"] + ":" + e["PORT_HTTP"], "bearer_token_file": H + "/api_token",
-             "tls": {"enabled": True, "server_cert": tree + "/sagvd/tls/server.crt", "server_key": tree + "/sagvd/tls/server.key",
+             "tls": {"enabled": True, "server_cert": H + "/server.crt", "server_key": H + "/server.key",
                      "client_cas": tree + "/shared/tls/ca.crt"}},
     "tee": {"provider": e["VG_TEE"], "insecure_simulation": True, "workload_descriptor": "acp-bootstrap-destination-v1",
             "seed_path": H + "/tee.seed"},
@@ -92,10 +98,11 @@ cfg = {
         "ring": {
             "server": int(e["VG_INDEX"]), "sentinel_key": H + "/sentinel.seed", "chains_dir": H + "/chains", "model_dir": H + "/model",
             "train": {"command": ["sh", "-c", e["TRAIN"]]},
-            # The servers ask one another as the custodians ask them: under
-            # the deployment's CA, with a client certificate of it.
+            # The servers ask one another as the custodians ask them: each
+            # held to the fleet's bundle, with a client certificate of the
+            # deployment's CA.
             "transport": {"tls": {"enabled": True, "client_cert": tree + "/acp-compute/tls/client.crt",
-                                  "client_key": tree + "/acp-compute/tls/client.key", "ca_bundle": tree + "/shared/tls/ca.crt"}},
+                                  "client_key": tree + "/acp-compute/tls/client.key", "ca_bundle": H + "/fleet-cas.pem"}},
             # The custodians answer their words over TLS, each under its own
             # CA: the operator's bundle of them is what they are held to.
             "sentinel": {"tripwires": [H + "/canary"], "arming": H + "/armed/arming.json", "custodian_ca": H + "/word-cas.pem"},
