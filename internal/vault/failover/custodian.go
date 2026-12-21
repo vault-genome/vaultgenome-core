@@ -744,6 +744,16 @@ func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Re
 					e.log.Warn("no share released: this custodian refused the generation, and told the standby", slog.String("key_id", logSafe(string(nv.KeyID))),
 						slog.String("refusal_id", logSafe(string(res.RefusalID))), slog.String("reason", logSafe(nv.Error())))
 				default:
+					// Under a fleet the operator's stop that came between this
+					// custodian's look at the list and its release refuses the
+					// release: read again, the list closes the decision as one
+					// the stop came in the middle of (ADR 0045, decision 7), and
+					// nothing of it is final — the turn is still to be moved.
+					if e.ring != nil {
+						if s, serr := e.stopFor(primary); serr == nil && s.stops {
+							return e.haltedMove(rep, open, s)
+						}
+					}
 					return rep.fail(err), err // the operator's stop, a standby that does not attest: final
 				}
 			}

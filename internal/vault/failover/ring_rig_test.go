@@ -90,6 +90,10 @@ type ring struct {
 	// server's number (cuts, lost): nothing its sentinel writes reaches
 	// their copies.
 	cut sync.Map
+	// gateWrap, when set, wraps the release policy of every custodian's
+	// coordinator the rig wires (executorConfigOf): what has a test come in
+	// at the moment a release is asked.
+	gateWrap func(kms.KeyReleasePolicy) kms.KeyReleasePolicy
 }
 
 // role is what fleet server i says it is now, by the drill's roles.
@@ -251,9 +255,13 @@ func (r *ring) executorConfigOf(c *custodian, holder string) Config {
 	if r.registry != nil {
 		registry = r.registry
 	}
+	policy := kms.KeyReleasePolicy(revocation.NewGate(gate, c.stop))
+	if r.gateWrap != nil {
+		policy = r.gateWrap(policy)
+	}
 	coord, err := kms.NewCoordinator(kms.Config{
 		AuditChain: c.audit, Signer: c.signer, Verifiers: registry,
-		Policy:      revocation.NewGate(gate, c.stop),
+		Policy:      policy,
 		Transport:   c.transport,
 		IDGenerator: c.ids(string(c.kid)),
 		NonceSource: func(n int) ([]byte, error) { b := make([]byte, n); _, err := rand.Read(b); return b, err },

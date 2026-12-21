@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 )
 
@@ -418,4 +420,77 @@ func (s ringServer) halted(t *testing.T, outbox string, seq uint64, at time.Time
 	raw, err := json.Marshal(h)
 	must(t, err)
 	must(t, os.WriteFile(filepath.Join(outbox, sentinel.HeartbeatFile), raw, 0o644))
+}
+
+// atTheRelease is a release policy under which the operator's stop comes
+// at the moment a release is asked: it says so (stopped), and asks the
+// policy under it.
+type atTheRelease struct {
+	kms.KeyReleasePolicy
+	stopped *atomic.Bool
+}
+
+func (a atTheRelease) AuthorizeKeyRelease(kind tee.Provider, measurement []byte, decision ids.DecisionID, keyIDs []ids.KeyID) (kms.PolicyVerdict, error) {
+	a.stopped.Store(true)
+	return a.KeyReleasePolicy.AuthorizeKeyRelease(kind, measurement, decision, keyIDs)
+}
+
+// The operator's stop that comes between a custodian's look at the list
+// and its release (ADR 0045, decision 7): the release is refused under the
+// stop, the custodian reads the list again, and its decision is closed as
+// one the stop came in the middle of — nothing of it is final, the turn is
+// still to be moved, and the custodian's run goes on. Found by the ring of
+// built programs, where the stop came between the two and the custodian's
+// process ended.
+func TestRingExecutor_TheStopThatComesAtTheReleaseClosesTheDecision(t *testing.T) {
+	r := newRing(t)
+	ctx := context.Background()
+	c := r.custodians[0]
+	ks, canary, results, _ := r.atWork()
+	r.wordsTaken(1, 0, ks)
+	must(t, os.WriteFile(canary, []byte("read by an intruder"), 0o600))
+	if res := <-results; res.Outcome != sentinel.OutcomeCompromised {
+		t.Fatalf("the sentinel of turn 0 ended %+v", res)
+	}
+	r.receives(3, 0, 1)
+	r.goes.Store(3)
+
+	// The coordinator releases under a list that stops everything; the
+	// custodian's own look at the list sees it only once a release is asked.
+	c.stop = revocation.List{Serial: 2, StopAll: true, Reason: "incident review"}
+	var stopped atomic.Bool
+	r.gateWrap = func(p kms.KeyReleasePolicy) kms.KeyReleasePolicy { return atTheRelease{p, &stopped} }
+	cfg := r.executorConfig(1)
+	r.gateWrap = nil
+	look := cfg.Stop
+	cfg.Stop = func() (revocation.List, error) {
+		if !stopped.Load() {
+			return revocation.List{}, nil
+		}
+		return look()
+	}
+	ex, err := New(cfg)
+	must(t, err)
+	rep, err := ex.Run(ctx)
+	const why = "the operator's stop list serial 2 came in the middle of the move of turn 0 to fleet server 3 (it stops everything: incident review): no more is released under this decision and no restore is confirmed"
+	if err != nil || rep.Status != StatusNotCompleted || rep.Error != "failover: custodian 1: "+why || !stopped.Load() {
+		t.Fatalf("a decision whose release the stop came at: %+v, %v (a release asked: %t)", rep, err, stopped.Load())
+	}
+	var closed notCompletedPayload
+	for _, ev := range c.audit.Events() {
+		if ev.Kind == audit_event.KindFailoverNotCompleted {
+			must(t, json.Unmarshal(ev.Payload, &closed))
+		}
+	}
+	if closed.StopSerial != 2 || closed.Turn == nil || *closed.Turn != 0 || closed.Reason != why {
+		t.Fatalf("its record: %+v", closed)
+	}
+	if k := kindsOf(c); k[audit_event.KindKeyReleaseAuthorized] != 0 || k[audit_event.KindCrossCloudRestoreCompleted] != 0 {
+		t.Fatalf("released or confirmed under the stop: %v", k)
+	}
+	pr, err := ReadProgress(r.pol, c.audit.Events())
+	must(t, err)
+	if pr.Open != nil || pr.Ring.Turn != 0 || len(pr.Ring.Moves) != 0 {
+		t.Fatalf("after the stop: open %+v, ring %+v", pr.Open, pr.Ring)
+	}
 }

@@ -937,6 +937,13 @@ given release can still open.
 
 ### Fixed
 
+- **A release the operator's stop comes at closes a move of the ring**
+  (`internal/vault/failover`; ADR 0045, decision 7). A stop that came
+  between a custodian's look at the list and its release had the release
+  refused, and the refusal was taken for final: the custodian's run
+  ended. Under a fleet the decision is now closed as one the stop came
+  in the middle of, and the turn is still to be moved.
+
 - **The keeper a custodian's failover holds by reads the log**
   (`cmd/sagvd`). It was made with no log to read, and under a fleet a
   keeper holds its turn to the log when it is made: an empty log is turn
