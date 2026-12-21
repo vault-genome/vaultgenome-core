@@ -831,6 +831,10 @@ given release can still open.
   the test cuts, the primary's sentinel, its lease not renewed, halts;
   every custodian decides after it, and the move goes to a server their
   boards choose once they are heard again.
+- **A custodian of the ring replaced by the reserve mid-ring**
+  (`test/integration`): a custodian lost in turn 0 is replaced by the
+  machine of the reserve in its place, the sentinel of the turn deals to
+  the new set, and the next move takes its key from that set's shares.
 
 ### Changed
 

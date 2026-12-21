@@ -41,6 +41,12 @@ type ringRig struct {
 	// names through them, by name ("custodian-i", "fleet-i"); none unless
 	// the rig was asked for them.
 	relays map[string]*relay
+	// spares are the machines of the policy's reserve, each running as
+	// sagvd failover runs it, and spareRuns and spareReports their runs and
+	// where each writes its report, in the reserve's order.
+	spares       []*custodianHost
+	spareRuns    []*proc
+	spareReports []string
 }
 
 // ringOptions shape a ring: how many servers its fleet has, which of them
@@ -50,6 +56,12 @@ type ringOptions struct {
 	servers int
 	idle    []uint32
 	relays  bool
+	// reserve is how many machines the policy names in its reserve, and
+	// lostAfter how long a custodian goes without an answer of another
+	// before it holds it lost (`acpctl failover issue --lost-after`): every
+	// machine keeps the re-dealings of its set then.
+	reserve   int
+	lostAfter string
 }
 
 // relay is a TCP relay of a test's in front of an address: the policy
@@ -190,8 +202,8 @@ type ringReport struct {
 func newRingRig(t *testing.T, o ringOptions) *ringRig {
 	t.Helper()
 	x := newXCC(t)
-	r := &ringRig{x: x, machines: &custodyRig{x: x}, policy: filepath.Join(x.dir, "ring.json"), running: map[int]*proc{}, reports: map[int]string{},
-		relays: map[string]*relay{}}
+	r := &ringRig{x: x, machines: &custodyRig{x: x, redealings: o.reserve > 0}, policy: filepath.Join(x.dir, "ring.json"), running: map[int]*proc{},
+		reports: map[int]string{}, relays: map[string]*relay{}}
 	state, rightResp := modelGenomeDir(t, "AADAPwAAAMA=", "AACAPgAAQEA=") // [1.5, -2], [0.25, 3]
 	right := filepath.Join(x.dir, "right.json")
 	if err := os.WriteFile(right, rightResp, 0o644); err != nil {
@@ -234,6 +246,15 @@ func newRingRig(t *testing.T, o ringOptions) *ringRig {
 		}
 		issue = append(issue, "--custodian", fmt.Sprintf("identity=%s,endpoint=http://%s,place=%s", c.identity, listed, c.site))
 	}
+	for j := 1; j <= o.reserve; j++ {
+		c := r.machines.newMachineOn(t, 0, fmt.Sprintf("reserve-%d", j), anchor, vaultDescriptor)
+		c.site = fmt.Sprintf("site-%d", 3+j)
+		r.spares = append(r.spares, c)
+		issue = append(issue, "--reserve", fmt.Sprintf("identity=%s,endpoint=http://%s,place=%s", c.identity, c.listen, c.site))
+	}
+	if o.lostAfter != "" {
+		issue = append(issue, "--lost-after", o.lostAfter)
+	}
 	acpctl(t, issue...)
 	if out := acpctl(t, "failover", "verify", "--in", r.policy, "--pubkey", x.operatorPEM, "--kid", "operator-1"); !strings.Contains(out, "stands") {
 		t.Fatalf("failover verify: %s", out)
@@ -246,7 +267,21 @@ func newRingRig(t *testing.T, o ringOptions) *ringRig {
 	for i := 1; i <= 3; i++ {
 		r.startCustodian(t, i)
 	}
+	for _, c := range r.spares {
+		report := filepath.Join(t.TempDir(), "report.json")
+		r.spareRuns = append(r.spareRuns, startProc(t, c.kid, bins.sagvd, "failover", "-config", c.cfg, "-policy", r.policy, "-poll", "200ms", "-report", report))
+		r.spareReports = append(r.spareReports, report)
+	}
 	return r
+}
+
+// standsIn has machine spare of the reserve stand in place in the rig's
+// reading: the custodian there is lost, and what the rig reads of place —
+// its run, its report, its words — is now that machine's, which a
+// re-dealing brings in.
+func (r *ringRig) standsIn(place, spare int) {
+	r.custodians[place-1] = r.spares[spare-1]
+	r.running[place], r.reports[place] = r.spareRuns[spare-1], r.spareReports[spare-1]
 }
 
 // newServer provisions fleet server i: a (simulated) chip of its own, the
@@ -746,4 +781,58 @@ func TestLiveRing_APrimaryCutOffFromItsCustodians(t *testing.T) {
 		t.Fatal("the move of turn 0 went to fleet server 1, its own primary")
 	}
 	t.Logf("fleet server 1, cut off, halted by %s; every custodian decided after it, and the move went to fleet server %d", haltedAt.Format(time.RFC3339), to)
+}
+
+// A custodian of the ring lost in the middle of the ring is replaced by a
+// machine of the reserve, and the next move takes its key from the new
+// set's shares (stage 4 of the plan, §6; ADR 0044, decision 9; ADR 0042,
+// decision 8). Custodian 3 is killed in turn 0; custodians 1 and 2 hold it
+// lost on its silence, and the replacement they open brings the machine of
+// the reserve into place 3: the three say so in their words, under one
+// re-dealing, and the sentinel of the turn deals to that set. Then the
+// turn's primary is destroyed: the three decide — the machine of the
+// reserve among them, in place 3 —, each releases its share of the new
+// set, and the server their boards chose assembles the key from those
+// shares and goes on.
+func TestLiveRing_ACustodianReplacedByTheReserveMidRing(t *testing.T) {
+	r := newRingRig(t, ringOptions{servers: 4, reserve: 1, lostAfter: "10s"})
+	r.waitHeld(t, 0, 1)
+	r.running[3].kill()
+	r.standsIn(3, 1)
+	spare := r.custodians[2]
+	waitFor(t, 3*time.Minute, "the replacement to stand for the machine of the reserve in place 3 and the two that stayed", func() bool {
+		r.alive(t)
+		inForce := ""
+		for k, c := range r.custodians {
+			w, ok := wordOf(c)
+			if !ok || w.Custodian != c.kid || w.Index != uint32(k+1) || w.InForce == "" || (inForce != "" && w.InForce != inForce) {
+				return false
+			}
+			inForce = w.InForce
+		}
+		return true
+	})
+	waitFor(t, 60*time.Second, "the sentinel of turn 0 to deal to the set the replacement left, each of it holding its share", func() bool {
+		r.alive(t)
+		h, ok := heartbeatIn(t, r.outbox(1, 0))
+		if !ok || h.Custody == nil || h.Custody.InForce == "" || len(h.Custody.Holders) != 3 || h.Custody.Holders[2].Custodian != spare.kid {
+			return false
+		}
+		for _, holder := range h.Custody.Holders {
+			if holder.Held == nil {
+				return false
+			}
+		}
+		return true
+	})
+	r.waitWhole(t, 0, 1)
+	r.destroyed(t, 1)
+	to := r.moved(t, 0, 1, 3*time.Minute)
+	if to == 1 {
+		t.Fatal("the move of turn 0 went to fleet server 1, its own primary")
+	}
+	if !r.said(3, "this custodian's share released to the standby", field("turn", 0)) {
+		t.Fatalf("the machine of the reserve, in place 3, released no share of the move of turn 0\n%s", r.running[3].log.String())
+	}
+	t.Logf("custodian 3 lost, the machine of the reserve came into place 3, and the move of turn 0 went to fleet server %d with its share", to)
 }
