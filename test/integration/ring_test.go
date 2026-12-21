@@ -156,9 +156,11 @@ type fleetServer struct {
 	// listed is where the policy names it — its endpoint, or a relay of the
 	// rig's in front of it.
 	endpoint, health, listed string
-	// seed is its sentinel's key; identity what `acpctl sentinel identity`
-	// printed of it, as the policy reads it.
-	seed, identity string
+	// seed is its sentinel's key; identity what it printed of itself
+	// (`acp-bootstrap identity -fleet`), as the policy reads it; arming the
+	// digest of the record its sentinel was armed with, as the policy names
+	// it.
+	seed, identity, arming string
 	// sentinel is its sentinel's key ID, as every record it seals names it.
 	sentinel string
 	// model is the model's directory its hand runs on; canary the tripwire
@@ -170,7 +172,8 @@ type fleetServer struct {
 	p    *proc
 }
 
-// ringIdentity is what `acpctl sentinel identity --key` prints.
+// ringIdentity is what a server prints of itself (`acp-bootstrap identity
+// -fleet`).
 type ringIdentity struct {
 	TEE                  string `json:"tee"`
 	MeasurementHex       string `json:"measurement_hex"`
@@ -202,8 +205,8 @@ type ringReport struct {
 func newRingRig(t *testing.T, o ringOptions) *ringRig {
 	t.Helper()
 	x := newXCC(t)
-	r := &ringRig{x: x, machines: &custodyRig{x: x, redealings: o.reserve > 0}, policy: filepath.Join(x.dir, "ring.json"), running: map[int]*proc{},
-		reports: map[int]string{}, relays: map[string]*relay{}}
+	r := &ringRig{x: x, machines: &custodyRig{x: x, redealings: o.reserve > 0, wordCAs: filepath.Join(x.dir, "word-cas.pem")}, policy: filepath.Join(x.dir, "ring.json"),
+		running: map[int]*proc{}, reports: map[int]string{}, relays: map[string]*relay{}}
 	state, rightResp := modelGenomeDir(t, "AADAPwAAAMA=", "AACAPgAAQEA=") // [1.5, -2], [0.25, 3]
 	right := filepath.Join(x.dir, "right.json")
 	if err := os.WriteFile(right, rightResp, 0o644); err != nil {
@@ -228,7 +231,7 @@ func newRingRig(t *testing.T, o ringOptions) *ringRig {
 			r.relays["fleet-1"], s.listed = rl, "https://"+rl.addr()
 		}
 		r.servers = append(r.servers, s)
-		issue = append(issue, "--fleet-server", fmt.Sprintf("identity=%s,endpoint=%s,place=cloud-%d,label=server %d", s.identity, s.listed, i, i))
+		issue = append(issue, "--fleet-server", fmt.Sprintf("identity=%s,endpoint=%s,place=cloud-%d,label=server %d,arming=%s", s.identity, s.listed, i, i, s.arming))
 	}
 	// The custodians' registry anchors the fleet's (simulated) chips, and
 	// their allow list names the image every server runs: each server is
@@ -244,13 +247,27 @@ func newRingRig(t *testing.T, o ringOptions) *ringRig {
 			rl := newRelay(t, c.listen)
 			r.relays[c.kid], listed = rl, rl.addr()
 		}
-		issue = append(issue, "--custodian", fmt.Sprintf("identity=%s,endpoint=http://%s,place=%s", c.identity, listed, c.site))
+		issue = append(issue, "--custodian", fmt.Sprintf("identity=%s,endpoint=%s,place=%s", c.identity, c.endpoint(listed), c.site))
 	}
 	for j := 1; j <= o.reserve; j++ {
 		c := r.machines.newMachineOn(t, 0, fmt.Sprintf("reserve-%d", j), anchor, vaultDescriptor)
 		c.site = fmt.Sprintf("site-%d", 3+j)
 		r.spares = append(r.spares, c)
-		issue = append(issue, "--reserve", fmt.Sprintf("identity=%s,endpoint=http://%s,place=%s", c.identity, c.listen, c.site))
+		issue = append(issue, "--reserve", fmt.Sprintf("identity=%s,endpoint=%s,place=%s", c.identity, c.endpoint(c.listen), c.site))
+	}
+	// Every machine answers its word over TLS under its own deployment's
+	// CA; the custodians, the machines of the reserve and every server's
+	// sentinel hold each of them to the bundle of those CAs.
+	var cas []byte
+	for _, c := range append(slices.Clone(r.custodians), r.spares...) {
+		raw, err := os.ReadFile(c.ca)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cas = append(cas, raw...)
+	}
+	if err := os.WriteFile(r.machines.wordCAs, cas, 0o644); err != nil {
+		t.Fatal(err)
 	}
 	if o.lostAfter != "" {
 		issue = append(issue, "--lost-after", o.lostAfter)
@@ -306,6 +323,17 @@ func (r *ringRig) newServer(t *testing.T, i uint32, model string) *fleetServer {
 	writeSecret(t, s.canary, []byte("no process reads this"))
 	s.seed = filepath.Join(dir, "sentinel.seed")
 	acpctl(t, "sentinel", "keygen", "--out", s.seed, "--pub", filepath.Join(dir, "sentinel.pem"))
+	// Its sentinel's tripwire is armed before the policy is signed, and the
+	// policy names the record (ADR 0043): every turn's sentinel of this
+	// server stands on it.
+	armed := filepath.Join(dir, "armed")
+	var a struct {
+		Arming string `json:"arming"`
+	}
+	if out, err := runJSON(t, &a, bins.acpctl, "sentinel", "arm", "--outbox", armed, "--key", s.seed, "--tripwire", s.canary); err != nil || len(a.Arming) != 64 {
+		t.Fatalf("%s: sentinel arm: %v\n%s", name, err, out)
+	}
+	s.arming = a.Arming
 	sec := func(p ...string) string { return filepath.Join(append([]string{x.secrets}, p...)...) }
 	// The model trains while it is let: its weights change every three
 	// seconds, written whole and put in place, and the sentinel seals each
@@ -329,7 +357,8 @@ func (r *ringRig) newServer(t *testing.T, i uint32, model string) *fleetServer {
 				// the deployment's CA, with a client certificate of it.
 				"transport": map[string]any{"tls": map[string]any{"enabled": true, "client_cert": sec("acp-compute", "tls", "client.crt"),
 					"client_key": sec("acp-compute", "tls", "client.key"), "ca_bundle": sec("shared", "tls", "ca.crt")}},
-				"sentinel": map[string]any{"interval_seconds": 1, "settle_seconds": 1, "ask_every_seconds": 1, "tripwires": []string{s.canary}},
+				"sentinel": map[string]any{"interval_seconds": 1, "settle_seconds": 1, "ask_every_seconds": 1, "tripwires": []string{s.canary},
+					"arming": filepath.Join(armed, "arming.json"), "custodian_ca": r.machines.wordCAs},
 			},
 		},
 	})

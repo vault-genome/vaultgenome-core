@@ -852,6 +852,13 @@ given release can still open.
   printed the chip a fleet entry pins. `acpctl sentinel identity` prints
   the chip too, and `--fleet-server` holds `chip=` and `csp=` to what the
   identity names. The ring's built servers are pinned by what they print.
+- **The ring of built programs runs as it runs on machines**
+  (`test/integration`): every custodian and machine of the reserve
+  answers its word over TLS under its own deployment's CA, held to the
+  bundle of those CAs by the others (`peer_ca`) and by every server's
+  sentinel (`genome.ring.sentinel.custodian_ca`); each server's sentinel
+  stands on the arming the policy names (`arming=`,
+  `genome.ring.sentinel.arming`).
 
 ### Changed
 
