@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -32,12 +33,16 @@ func (r fleetRule) said() bool {
 }
 
 // fleetServerFromFlag reads one value of `failover issue --fleet-server`.
-// The identity is the file `acpctl sentinel identity --key` printed on the
-// server — its TEE, what that TEE attests, its sentinel's key — so that no
-// key is copied by hand. Where the server is reached, the place it stands
-// in and what a person calls it are the operator's to say, and so is what
-// the server's family pins beside the measurement: the chip, or on EC2 the
-// provider, and a floor under the firmware.
+// The identity is the file the server printed of itself — `acp-bootstrap
+// identity -fleet`, which a server of a fleet runs, or `acpctl sentinel
+// identity --key` —: its TEE, what that TEE attests, its sentinel's key,
+// and the chip or the provider its reports name, so that no key is copied
+// by hand. Where the server is reached, the place it stands in and what a
+// person calls it are the operator's to say, and so is what the server's
+// family pins beside the measurement: the chip, or on EC2 the provider,
+// and a floor under the firmware. The chip and the provider are held to
+// what the identity names, where it names them: a server is pinned to the
+// machine that printed it.
 func fleetServerFromFlag(value string) (failover.FleetServer, error) {
 	var none failover.FleetServer
 	one := map[string]string{}
@@ -82,13 +87,21 @@ func fleetServerFromFlag(value string) (failover.FleetServer, error) {
 	}
 	var id sentinelIdentity
 	if err := json.Unmarshal(raw, &id); err != nil {
-		return none, fmt.Errorf("%s: not what `acpctl sentinel identity` prints: %w", one["identity"], err)
+		return none, fmt.Errorf("%s: not a server's identity as `acp-bootstrap identity -fleet` or `acpctl sentinel identity` prints it: %w", one["identity"], err)
 	}
 	switch {
 	case id.TEE == "" || id.MeasurementHex == "":
-		return none, fmt.Errorf("%s: no TEE and measurement (tee, measurement_hex): not what `acpctl sentinel identity` prints", one["identity"])
+		return none, fmt.Errorf("%s: no TEE and measurement (tee, measurement_hex): not a server's identity as `acp-bootstrap identity -fleet` or `acpctl sentinel identity` prints it", one["identity"])
 	case id.SentinelPublicKeyPEM == "":
-		return none, fmt.Errorf("%s: no sentinel key (sentinel_public_key_pem): print the server's identity with --key, its sentinel's key file", one["identity"])
+		return none, fmt.Errorf("%s: no sentinel key (sentinel_public_key_pem): print the server's identity with its sentinel's key (`acp-bootstrap identity -fleet`, or `acpctl sentinel identity --key`)", one["identity"])
+	case id.ChipIDHex != "" && one["chip"] == "":
+		return none, fmt.Errorf("%q: %s names the chip %s; pin the server to it: chip=%s", value, one["identity"], id.ChipIDHex, id.ChipIDHex)
+	case id.ChipIDHex != "" && !strings.EqualFold(one["chip"], id.ChipIDHex):
+		return none, fmt.Errorf("%q: chip=%s is not the chip %s names, %s: a server is pinned to the machine that printed its identity", value, one["chip"], one["identity"], id.ChipIDHex)
+	case id.CSPID != "" && len(csps) == 0:
+		return none, fmt.Errorf("%q: %s names the provider %q, whose VLEK signs its reports; pin the server to it: csp=%s", value, one["identity"], id.CSPID, id.CSPID)
+	case id.CSPID != "" && !slices.Contains(csps, id.CSPID):
+		return none, fmt.Errorf("%q: csp= does not name %q, the provider whose VLEK signs the reports of the server %s names", value, id.CSPID, one["identity"])
 	}
 	key, err := crypto.ParsePublicKeyFile([]byte(id.SentinelPublicKeyPEM))
 	if err != nil {

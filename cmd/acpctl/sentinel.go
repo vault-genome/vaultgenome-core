@@ -291,7 +291,12 @@ func (f teeFlags) producer() (tee.Provider, tee.Producer, error) {
 // readSeedBytes reads a 32-byte seed file, refusing one other users can read.
 
 // sentinelIdentity is what `acpctl sentinel identity` prints: what the
-// operator pins with --primary-kind and --primary-measurement.
+// operator pins with --primary-kind and --primary-measurement. A server of
+// a fleet prints the same form with `acp-bootstrap identity -fleet`, and
+// --fleet-server reads it. ChipIDHex is the CHIP_ID the machine's reports
+// name, where its family's name one; CSPID, on EC2, the provider whose
+// VLEK signs them: what a fleet entry pins the machine by beside its
+// measurement (chip=, csp=).
 type sentinelIdentity struct {
 	TEE                    string `json:"tee"`
 	MeasurementHex         string `json:"measurement_hex"`
@@ -299,6 +304,8 @@ type sentinelIdentity struct {
 	SentinelKeyID          string `json:"sentinel,omitempty"`
 	SentinelPublicKeyPEM   string `json:"sentinel_public_key_pem,omitempty"`
 	SentinelSignatureSuite string `json:"sentinel_signature_suite,omitempty"`
+	ChipIDHex              string `json:"chip_id_hex,omitempty"`
+	CSPID                  string `json:"csp_id,omitempty"`
 }
 
 func sentinelIdentityCmd(args []string, stdout, stderr io.Writer) int {
@@ -320,6 +327,9 @@ func sentinelIdentityCmd(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	id := sentinelIdentity{TEE: string(provider), MeasurementHex: hex.EncodeToString(producer.Measurement())}
+	if chip, ok := tee.ChipOf(producer); ok {
+		id.ChipIDHex = chip
+	}
 	if sim, ok := producer.(*tee.Simulated); ok {
 		pemBytes, err := crypto.PublicKeyPEM(sim.PublicKey())
 		if err != nil {

@@ -333,10 +333,9 @@ func (r *ringRig) newServer(t *testing.T, i uint32, model string) *fleetServer {
 			},
 		},
 	})
-	out, err := exec.Command(bins.acpctl, "sentinel", "identity", "--tee", "simulated", "--tee-seed", filepath.Join(x.dir, name+"_tee_seed"),
-		"--workload-descriptor", destinationDescriptor, "--key", s.seed).Output()
+	out, err := exec.Command(bins.bootstrap, "identity", "-config", s.cfg, "-fleet").Output()
 	if err != nil {
-		t.Fatalf("%s: sentinel identity: %v", name, err)
+		t.Fatalf("%s: acp-bootstrap identity -fleet: %v", name, err)
 	}
 	s.identity = filepath.Join(dir, "identity.json")
 	if err := os.WriteFile(s.identity, out, 0o644); err != nil {
@@ -362,7 +361,8 @@ func (r *ringRig) newServer(t *testing.T, i uint32, model string) *fleetServer {
 	return s
 }
 
-// readIdentity reads what `acpctl sentinel identity` printed of the server.
+// readIdentity reads what the server printed of itself
+// (`acp-bootstrap identity -fleet`).
 func (s *fleetServer) readIdentity(t *testing.T) ringIdentity {
 	t.Helper()
 	raw, err := os.ReadFile(s.identity)

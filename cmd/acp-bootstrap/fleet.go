@@ -356,19 +356,31 @@ func ringChains(policy failover.Policy, server uint32, shown failover.Shown, anc
 // bare, or sealed to this host under its field's name. Its public key is
 // the one the policy names for the server.
 func ringSentinelKey(cfg Config, pinned crypto.SuitePublicKey) (*crypto.SigningKey, error) {
+	key, err := ringSentinelKeyOf(cfg, pinned.Suite)
+	if err != nil {
+		return nil, err
+	}
+	if got := key.Public(); got.Suite != pinned.Suite || !slices.Equal(got.Bytes, pinned.Bytes) {
+		key.Zeroize()
+		return nil, fmt.Errorf("acp-bootstrap: genome.ring.sentinel_key (%q) is the key %s; the policy names %s for fleet server %d",
+			cfg.Genome.Ring.SentinelKey, sentinel.KeyID(got), sentinel.KeyID(pinned), cfg.Genome.Ring.Server)
+	}
+	return key, nil
+}
+
+// ringSentinelKeyOf is the key genome.ring's seed gives under suite: what
+// the server signs with as its sentinel, and what `identity -fleet`
+// prints for the policy to name.
+func ringSentinelKeyOf(cfg Config, suite crypto.SignatureSuite) (*crypto.SigningKey, error) {
 	ring := cfg.Genome.Ring
 	seed, err := readSecret(cfg.TEE, ring.SentinelKey, 0, "genome.ring.sentinel_key")
 	if err != nil {
 		return nil, err
 	}
 	defer zero(seed)
-	key, err := crypto.LoadSigningKey(pinned.Suite, seed)
+	key, err := crypto.LoadSigningKey(suite, seed)
 	if err != nil {
 		return nil, fmt.Errorf("acp-bootstrap: genome.ring.sentinel_key (%q): %w", ring.SentinelKey, err)
-	}
-	if got := key.Public(); got.Suite != pinned.Suite || !slices.Equal(got.Bytes, pinned.Bytes) {
-		return nil, fmt.Errorf("acp-bootstrap: genome.ring.sentinel_key (%q) is the key %s; the policy names %s for fleet server %d",
-			ring.SentinelKey, sentinel.KeyID(got), sentinel.KeyID(pinned), ring.Server)
 	}
 	return key, nil
 }

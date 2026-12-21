@@ -94,13 +94,18 @@ func printUsage() {
 USAGE
     acp-bootstrap -config /path/to/config.json
     acp-bootstrap identity -config /path/to/config.json
+    acp-bootstrap identity -config /path/to/config.json -fleet [-signature-suite SUITE]
     acp-bootstrap seal-keys -config /path/to/config.json
     acp-bootstrap version
     acp-bootstrap help
 
     identity prints, as JSON, what the source operator pins for this
     destination: TEE provider, measurement, and (simulated backend) the
-    attestation public key. It opens no listener.
+    attestation public key. It opens no listener. With -fleet, on a server
+    of a fleet (genome.ring), what the operator's failover policy pins the
+    server by (acpctl failover issue --fleet-server identity=): its TEE,
+    measurement, its sentinel's key, and the chip its reports name or, on
+    EC2, the provider whose VLEK signs them.
 
 CONFIG FORMAT
     JSON file with sections: http, tee, source_authority or custody, genome,

@@ -207,7 +207,7 @@ func TestFailover_IssueVerifyWithAFleet(t *testing.T) {
 		"three weights":                             {with(append(append([]string{}, both...), "--fleet-weights", "50,25,25")...), 2, "four numbers that add to 100"},
 		"a weight that is no number":                {with(append(append([]string{}, both...), "--fleet-weights", "40,20,20,x")...), 2, "is not a number"},
 		"weights of ninety":                         {with(append(append([]string{}, both...), "--fleet-weights", "40,20,20,10")...), 1, "the weights add to 100"},
-		"an identity without the key":               {with(append([]string{"--fleet-server", "identity=" + noKey + ",endpoint=https://n.example:8443,place=cloud-9,label=n"}, both...)...), 2, "print the server's identity with --key"},
+		"an identity without the key":               {with(append([]string{"--fleet-server", "identity=" + noKey + ",endpoint=https://n.example:8443,place=cloud-9,label=n"}, both...)...), 2, "print the server's identity with its sentinel's key"},
 		"an identity that is not there":             {with(append([]string{"--fleet-server", "identity=" + filepath.Join(dir, "absent.json") + ",endpoint=https://n.example:8443,place=cloud-9,label=n"}, both...)...), 2, "--fleet-server 1"},
 		"a label twice":                             {with(append([]string{"--fleet-server", server("a", "cloud-1") + ",label=again"}, custody...)...), 2, "label is given twice"},
 		"no label":                                  {with(append([]string{"--fleet-server", "identity=" + serverIDs["a"] + ",endpoint=https://a.example:8443,place=cloud-1"}, custody...)...), 2, "no label"},

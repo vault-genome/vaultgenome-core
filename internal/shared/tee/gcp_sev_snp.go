@@ -135,6 +135,7 @@ type GCPSEVProducer struct {
 	cfg         GCPSEVProducerConfig
 	measurement Measurement // launch MEASUREMENT (full 48-byte SHA-384)
 	policy      uint64      // guest POLICY, as the launch report carries it
+	chipID      [64]byte    // CHIP_ID, as the launch report names it (ChipOf)
 
 	mu  sync.Mutex
 	tsm tsmReporter // nil once closed
@@ -208,6 +209,7 @@ func newGCPSEVProducer(cfg GCPSEVProducerConfig, tsm tsmReporter) (*GCPSEVProduc
 	// length (no truncation to 32 — ADR-0007).
 	p.measurement = append(Measurement(nil), report.Measurement[:]...)
 	p.policy = report.Policy
+	p.chipID = report.ChipID
 	return p, nil
 }
 

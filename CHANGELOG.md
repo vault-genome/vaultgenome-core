@@ -840,6 +840,18 @@ given release can still open.
   custodian whose share went to the server higher in index has it given
   up there and takes its decision anew to the lower; the key comes
   together on that one server.
+- **A server of a fleet prints what its entry in the policy pins** (ADR
+  0044, decision 1; `acp-bootstrap identity -fleet`): from the server's
+  own configuration, the form `acpctl failover issue --fleet-server
+  identity=` reads — its TEE and measurement, the attestation key of a
+  simulated TEE, its sentinel's key under `-signature-suite` — and the
+  CHIP_ID its reports name (`chip_id_hex`: gcp-sev-snp, gcp-sev-snp-vtpm,
+  azure-sev-snp) or, on EC2, the provider whose VLEK signs them
+  (`csp_id`). Every family a fleet admits is printed so, where `acpctl
+  sentinel identity` runs gcp-sev-snp and simulated, and no command
+  printed the chip a fleet entry pins. `acpctl sentinel identity` prints
+  the chip too, and `--fleet-server` holds `chip=` and `csp=` to what the
+  identity names. The ring's built servers are pinned by what they print.
 
 ### Changed
 
