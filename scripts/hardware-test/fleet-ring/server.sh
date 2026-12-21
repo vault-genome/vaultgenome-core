@@ -13,6 +13,10 @@
 #   server.sh provision        its sentinel's key, its tripwire armed on the
 #                              record, its configuration, and what it prints
 #                              of itself for the policy (identity.json)
+#   server.sh registry         its registry of verifiers, from the ring's
+#                              anchors the operator has given it
+#                              (anchors.json): what it holds the other
+#                              servers and the custodians to on real chips
 #   server.sh hold-gate        its gate waits: a restore stands at it
 #   server.sh let-gate-go      and is let through
 #   server.sh stop-copies <chain>   its copy of that chain takes nothing more,
@@ -20,7 +24,8 @@
 #   server.sh mend-copies <chain>   and takes again
 set -euo pipefail
 H="$PWD"
-cmd="${1:?server.sh: provision, hold-gate, let-gate-go, stop-copies or mend-copies}"
+KIT_DIR="$(cd "$(dirname "$0")" && pwd)"
+cmd="${1:?server.sh: provision, registry, hold-gate, let-gate-go, stop-copies or mend-copies}"
 
 # model_tree <dir>: a tree in a genome's shape — the description, two
 # fixtures with their references, the weights as a file — where a machine
@@ -120,6 +125,7 @@ PY
 
 case "$cmd" in
   provision) provision ;;
+  registry) python3 "$KIT_DIR/verifiers.py" "$H/anchors.json" "$H" "$H/verifiers.json" ;;
   hold-gate) touch gate.hold ;;
   let-gate-go) rm -f gate.hold ;;
   stop-copies) chmod 0500 "chains/${2:?the chain}" ;;

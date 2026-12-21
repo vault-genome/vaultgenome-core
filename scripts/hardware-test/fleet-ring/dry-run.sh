@@ -132,7 +132,7 @@ git -C "$ROOT" status --porcelain -- cmd internal go.mod go.sum scripts/hardware
   for p in acp-bootstrap sagvd acpctl; do go build -trimpath -o "$BIN/$p" "./cmd/$p"; done
   go build -trimpath -o "$BIN/keygen" ./cmd/acp-keygen )
 (cd "$BIN" && shasum -a 256 acp-bootstrap sagvd acpctl keygen) > "$EVIDENCE/binaries.sha256"
-(cd "$KIT" && shasum -a 256 -- *.sh relay.py) > "$EVIDENCE/kit.sha256"
+(cd "$KIT" && shasum -a 256 -- *.sh *.py) > "$EVIDENCE/kit.sha256"
 
 # --- 2. the machines ------------------------------------------------------------------------------------------------
 step "2. the machines: five servers of the fleet and three custodians, each a directory and its process groups"
@@ -165,9 +165,20 @@ for i in $SERVERS; do
 done
 for i in $SERVERS; do cat "$(at "server-$i" server.crt)"; done > "$OP/fleet-cas.pem"
 for i in $SERVERS; do put "server-$i" "$OP/fleet-cas.pem" fleet-cas.pem; done
+# anchors servers|all: the ring's anchors, by what its servers — or all its
+# machines — printed of themselves (anchors.py), in OP/anchors.json.
+anchors() {
+  local m dirs=()
+  for m in $(for i in $SERVERS; do echo "server-$i"; done) $([ "$1" = servers ] || holders); do
+    mkdir -p "$OP/machines/$m" && cp "$OP/identity-$m.json" "$OP/machines/$m/identity.json"
+    dirs+=("$OP/machines/$m")
+  done
+  python3 "$KIT/anchors.py" "$OP/anchors.json" "${dirs[@]}"
+}
+anchors servers
 step "   each custodian's keys and identity, its registry anchored at the server the ring starts on"
 for m in $(holders); do
-  put "$m" "$OP/identity-server-1.json" anchor.json
+  put "$m" "$OP/anchors.json" anchors.json
   put "$m" "$OP/fleet-cas.pem" fleet-cas.pem
   put "$m" "$OP/operator.pem" operator.pem
   put "$m" "$OP/stop.json" stop.json
@@ -199,6 +210,11 @@ for m in custodian-1 custodian-2 custodian-3; do
 done
 [ "$RESERVE" = no ] || echo "identity=$OP/identity-reserve-1.json,endpoint=$(listed reserve-1),place=$(place_of reserve-1)" >> "$OP/reserve.txt"
 OP="$OP" BIN="$BIN" bash "$KIT/operator.sh" policy "the fleet-ring kit's dry run: $MODE"
+# The ring's anchors, by every machine of it, and each machine's registry
+# built from them.
+anchors all
+for i in $SERVERS; do put "server-$i" "$OP/anchors.json" anchors.json; on "server-$i" server.sh registry; done
+for m in $(holders); do put "$m" "$OP/anchors.json" anchors.json; on "$m" custodian.sh registry; done
 for m in $(holders); do cat "$(at "$m" word-ca.pem)"; done > "$OP/word-cas.pem"
 for m in $(for i in $SERVERS; do echo "server-$i"; done) $(holders); do
   put "$m" "$OP/policy.json" policy.json
@@ -506,7 +522,7 @@ mode_replace() {
 step "7. the record: the operator's, each machine's public records and logs; the custodians' logs once they are stopped"
 mkdir -p "$EVIDENCE/operator"
 cp "$OP"/policy.json "$OP"/policy-issue.txt "$OP"/policy-verify.txt "$OP"/fleet.txt "$OP"/custodians.txt "$OP"/identity-*.json "$OP"/stop*.json \
-  "$OP/word-cas.pem" "$OP/fleet-cas.pem" "$EVIDENCE/operator/"
+  "$OP/word-cas.pem" "$OP/fleet-cas.pem" "$OP/anchors.json" "$EVIDENCE/operator/"
 # A custodian's report says what it did last, and a custodian that is
 # stopped reports that it stopped: each report is taken while it runs.
 for m in $(holders); do

@@ -72,7 +72,11 @@ while it may (ADR 0045, decision 7; ADR 0044, decision 5). On a workstation
 4. The operator signs the policy (schema v5): the fleet of five, each server
    at the identity it printed and the arming it was armed with, the three
    custodians, the rule the stage's page names — the product's defaults — and
-   `failover verify` says it stands.
+   `failover verify` says it stands. It gathers the ring's anchors from what
+   every machine printed of itself (`anchors.py`): by family of chip, what
+   verifies a report of the family, and every measurement a server was
+   printed at. Each machine builds its registry of verifiers from them, and a
+   custodian its allow list (`verifiers.py`).
 5. The servers and the custodians start; the ring starts on server 1.
 6. The mode.
 7. The record: the operator's, each machine's public records and logs, the

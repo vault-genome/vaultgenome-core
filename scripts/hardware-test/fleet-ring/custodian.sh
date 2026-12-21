@@ -8,18 +8,29 @@
 # environment: VG_KID (its name in the policy), VG_BIN, VG_TEE, VG_ADDR,
 # VG_PORTS (its vault, its API, its health, and where it answers its word),
 # VG_RESERVE (yes when the policy names a reserve: every machine keeps the
-# re-dealings of its set). The operator has put beside it what the fleet is
-# verified by (anchor.json: the identity of the server the ring starts on),
-# the bundle of the fleet's certificates (fleet-cas.pem), the operator's key
-# and the deployment's transport (transport/: a client's certificate, the
-# token). sagvd failover itself is started by the runner.
+# re-dealings of its set). The operator has put beside it the ring's anchors
+# (anchors.json: anchors.py), the bundle of the fleet's certificates
+# (fleet-cas.pem), the operator's key and the deployment's transport
+# (transport/: a client's certificate, the token). sagvd failover itself is
+# started by the runner.
 #
 #   custodian.sh provision   its keys, its share keys' escrow, its
 #                            configuration, its word's certificate, and what
 #                            it prints of itself for the policy
+#   custodian.sh registry    its registry of verifiers and its allow list,
+#                            again, from the anchors the operator has given it
+#                            since: every machine of the ring's
 set -euo pipefail
 H="$PWD"
-[ "${1:-}" = provision ] || { echo "custodian.sh: provision" >&2; exit 2; }
+KIT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# registry: what verifies the ring's reports, and what this custodian
+# releases a share to (verifiers.py).
+registry() { python3 "$KIT_DIR/verifiers.py" "$H/anchors.json" "$H" "$H/verifiers.json" "$H/allow.json"; }
+case "${1:-}" in
+  provision) ;;
+  registry) registry; exit 0 ;;
+  *) echo "custodian.sh: provision or registry" >&2; exit 2 ;;
+esac
 
 # The keys its shares are dealt to, and its re-dealings, are its own: no
 # other user of the machine reads them (sagvd holds it to that).
@@ -33,20 +44,10 @@ mkdir -m 700 share-keys
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 7 -subj "/CN=$VG_KID" \
   -addext "subjectAltName=IP:$VG_ADDR" -keyout word.key -out word.crt 2> /dev/null
 chmod 600 word.key
-# What verifies the fleet's reports: the family and the image every server
-# runs, as the server the ring starts on printed them; the policy's entry
-# of each server pins its own machine beside them.
-python3 - "$H" <<'PY'
-import json, sys
-H = sys.argv[1]
-a = json.load(open(H + "/anchor.json"))
-open(H + "/anchor-attestor.pem", "w").write(a.get("attestor_public_key_pem", ""))
-entry = {"provider": a["tee"], "expected_measurement_hex": a["measurement_hex"]}
-if a["tee"] == "simulated":
-    entry["attestor_pubkey_path"] = H + "/anchor-attestor.pem"
-json.dump({"verifiers": [entry]}, open(H + "/verifiers.json", "w"), indent=2)
-json.dump({"version": "fleet-ring-v1", "allowed": {a["tee"]: [a["measurement_hex"]]}}, open(H + "/allow.json", "w"), indent=2)
-PY
+# What verifies the fleet's reports, by the anchors of the servers the
+# operator has given it so far: the policy's entry of each server pins its
+# own machine beside them.
+registry
 # config <with custody: yes|no>: sagvd's configuration — without the
 # custodian's part for the escrow to be made under, with it after.
 config() {
