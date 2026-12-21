@@ -196,18 +196,21 @@ test-fips140-only:
 
 # The package of the release binaries runs as long as what it waits for —
 # heartbeats, a custodian held lost after 20 s, decisions and their lives,
-# rounds of re-dealings, policy after policy —, not as long as its CPU:
-# with ten losses in a row (step 12 of the plan's stage 1), 866 s on four
-# cores of an AMD EPYC 9R14 (taskset and GOMAXPROCS=4: the size of a GitHub
-# runner, ubuntu-latest), 853 s on an Apple M-series machine and 847 to
-# 856 s on eight cores (23.11.2026, at 492d2443 to 2d3d1059); before them
-# 475, 469 and 369 s (at c85090e1). That had grown past half of the 25 min
-# it was given. 35 min: more than twice the package, under the 45 min of
-# the CI job that runs it (vault-gate.yml, tests) — with what checks out,
-# sets up and builds before it —, so that a test that hangs ends with go
-# test's stacks of every goroutine, not with the job cut off; measure again
-# when the package grows past half of it.
-INTEGRATION_TIMEOUT ?= 35m
+# rounds of re-dealings, policy after policy, the moves of a ring —, not as
+# long as its CPU. With the ring of built programs (stage 4 of the plan:
+# six scenarios on four fleet servers), 1558 s on an Apple M4 Pro
+# (21.12.2026, at 80a86462); on the same machine before the ring, 1227 to
+# 1237 s (13 and 19.12.2026). With ten losses in a row (step 12 of the
+# plan's stage 1), 866 s on four cores of an AMD EPYC 9R14 (taskset and
+# GOMAXPROCS=4: the size of a GitHub runner, ubuntu-latest), 853 s on an
+# Apple M-series machine and 847 to 856 s on eight cores (23.11.2026, at
+# 492d2443 to 2d3d1059). That had grown past half of the 35 min it was
+# given. 60 min: more than twice the package, under the 75 min of the CI
+# job that runs it (vault-gate.yml, tests) — with what checks out, sets up
+# and builds before it —, so that a test that hangs ends with go test's
+# stacks of every goroutine, not with the job cut off; measure again when
+# the package grows past half of it.
+INTEGRATION_TIMEOUT ?= 60m
 
 .PHONY: test-integration
 test-integration:
