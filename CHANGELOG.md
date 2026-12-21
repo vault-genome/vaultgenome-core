@@ -859,6 +859,13 @@ given release can still open.
   sentinel (`genome.ring.sentinel.custodian_ca`); each server's sentinel
   stands on the arming the policy names (`arming=`,
   `genome.ring.sentinel.arming`).
+- **A copy behind is left out; the stop before an alarm**
+  (`test/integration`): a server whose copy of the primary's chain fell
+  behind by more than the rule's lag is left out by every custodian's
+  board, and each decision says so; under the operator's stop the
+  primary's sentinel halts and the hand stops the model, at the lift both
+  go on in the same turn with nothing moved, and a primary lost under the
+  stop is moved from only after the lift.
 
 ### Changed
 

@@ -62,6 +62,10 @@ type ringOptions struct {
 	// machine keeps the re-dealings of its set then.
 	reserve   int
 	lostAfter string
+	// lag is how long before the newest generation a custodian holds a
+	// record of the newest a server holds whole may have been sealed
+	// (`acpctl failover issue --fleet-lag`): the rule's default when empty.
+	lag string
 }
 
 // relay is a TCP relay of a test's in front of an address: the policy
@@ -271,6 +275,9 @@ func newRingRig(t *testing.T, o ringOptions) *ringRig {
 	}
 	if o.lostAfter != "" {
 		issue = append(issue, "--lost-after", o.lostAfter)
+	}
+	if o.lag != "" {
+		issue = append(issue, "--fleet-lag", o.lag)
 	}
 	acpctl(t, issue...)
 	if out := acpctl(t, "failover", "verify", "--in", r.policy, "--pubkey", x.operatorPEM, "--kid", "operator-1"); !strings.Contains(out, "stands") {
@@ -763,6 +770,21 @@ type ringHeartbeat struct {
 	} `json:"halt"`
 }
 
+// ringHeartbeatIn is the heartbeat the sentinel of the outbox last said;
+// false before it said one.
+func ringHeartbeatIn(t *testing.T, outbox string) (ringHeartbeat, bool) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(outbox, "heartbeat.json"))
+	if err != nil {
+		return ringHeartbeat{}, false
+	}
+	var h ringHeartbeat
+	if err := json.Unmarshal(raw, &h); err != nil {
+		t.Fatalf("heartbeat: %v\n%s", err, raw)
+	}
+	return h, true
+}
+
 // A primary cut off from its custodians stops by itself before they give
 // anything out (stage 4 of the plan, §6; ADR 0045, decision 5). The policy
 // names the custodians and fleet server 1 at relays of the rig's, which the
@@ -781,9 +803,8 @@ func TestLiveRing_APrimaryCutOffFromItsCustodians(t *testing.T) {
 	}
 	var haltedAt time.Time
 	waitFor(t, 30*time.Second, "fleet server 1's sentinel to halt, its custodians not heard", func() bool {
-		raw, err := os.ReadFile(filepath.Join(r.outbox(1, 0), "heartbeat.json"))
-		var h ringHeartbeat
-		if err != nil || json.Unmarshal(raw, &h) != nil || h.Halt == nil {
+		h, ok := ringHeartbeatIn(t, r.outbox(1, 0))
+		if !ok || h.Halt == nil {
 			return false
 		}
 		if h.Halt.Reason != "not_heard" {
@@ -928,4 +949,198 @@ func TestLiveRing_SharesSplitAndComeTogether(t *testing.T) {
 			r.serverSaid(2, "genome restored"), r.serverSaid(3, "genome restored"))
 	}
 	t.Logf("custodian 1's share went to fleet server 3 and custodian 2's to fleet server 2; fleet server 3 gave its share up, and the move of turn 0 came together on fleet server 2")
+}
+
+// newestSealed is the newest generation dir holds whole — an outbox of a
+// turn, or a server's copy of one — and when it was sealed, as the record
+// beside its bundle says.
+func newestSealed(t *testing.T, dir string) (time.Time, bool) {
+	t.Helper()
+	bundles, err := filepath.Glob(filepath.Join(dir, "gen-*.genome"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(bundles)
+	for i := len(bundles) - 1; i >= 0; i-- {
+		raw, err := os.ReadFile(strings.TrimSuffix(bundles[i], ".genome") + ".seal.json")
+		var rec struct {
+			SealedAt time.Time `json:"sealed_at"`
+		}
+		if err == nil && json.Unmarshal(raw, &rec) == nil && !rec.SealedAt.IsZero() {
+			return rec.SealedAt, true
+		}
+	}
+	return time.Time{}, false
+}
+
+// sealedAt is when the generation of the outbox was sealed, as its record
+// says; false while there is no record of it.
+func sealedAt(t *testing.T, outbox string, generation uint64) (time.Time, bool) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(outbox, fmt.Sprintf("gen-%06d.seal.json", generation)))
+	var rec struct {
+		SealedAt time.Time `json:"sealed_at"`
+	}
+	if err != nil || json.Unmarshal(raw, &rec) != nil || rec.SealedAt.IsZero() {
+		return time.Time{}, false
+	}
+	return rec.SealedAt, true
+}
+
+// ringChoice is what a custodian's decision says it chose by (the choice's
+// record in FAILOVER_DECIDED): the server, and each server of its order.
+type ringChoice struct {
+	Turn   uint64 `json:"turn"`
+	Chosen struct {
+		Server  uint32             `json:"server"`
+		Servers []ringChoiceServer `json:"servers"`
+	} `json:"chosen"`
+}
+
+// ringChoiceServer is a server of a custodian's order as its decision names
+// it: the filter that left it out, and why.
+type ringChoiceServer struct {
+	Server uint32 `json:"server"`
+	Failed string `json:"failed"`
+	Why    string `json:"why"`
+}
+
+// choicesIn are custodian i's decisions of turn, as its log has them: read
+// once the custodians are stopped, when the log is where they left it.
+func (r *ringRig) choicesIn(t *testing.T, i int, turn uint64) []ringChoice {
+	t.Helper()
+	var choices []ringChoice
+	for _, e := range r.custodians[i-1].auditEvents(t) {
+		var c ringChoice
+		if e.Kind != "FAILOVER_DECIDED" {
+			continue
+		}
+		if err := json.Unmarshal(e.Payload, &c); err != nil {
+			t.Fatalf("custodian %d: FAILOVER_DECIDED %s: %v", i, e.Payload, err)
+		}
+		if c.Turn == turn {
+			choices = append(choices, c)
+		}
+	}
+	return choices
+}
+
+// A server whose copy is behind is not chosen, and every custodian's
+// decision says why (stage 4 of the plan, §7: the best by the board, and
+// `stale`; ADR 0044, decision 4). Under a rule whose copy may be ten
+// seconds behind, fleet server 2 — the first of the list after the primary
+// — keeps nothing more of the primary's chain: its copy of it can be
+// written no more, as a disk that takes nothing. Once every custodian holds
+// its share of a generation sealed more than that after the newest fleet
+// server 2 holds whole, the primary is destroyed: every custodian's board holds fleet
+// server 2 to the rule and leaves it out, and the move goes to another
+// server. Each custodian's decision of the move, on its log, names fleet
+// server 2 left out by its copy.
+func TestLiveRing_AServerWhoseCopyIsBehindIsNotChosen(t *testing.T) {
+	r := newRingRig(t, ringOptions{servers: 4, lag: "10s"})
+	r.waitHeld(t, 0, 1)
+	r.waitWhole(t, 0, 1)
+	copyOf := filepath.Join(r.server(2).chains, filepath.Base(r.outbox(1, 0)))
+	if err := os.Chmod(copyOf, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(copyOf, 0o700) })
+	held, ok := newestSealed(t, copyOf)
+	if !ok {
+		t.Fatal("fleet server 2 holds no generation of turn 0 whole")
+	}
+	// A custodian holds fleet server 2 to the rule by the newest record it
+	// holds itself: once each holds its share of a generation sealed more
+	// than the lag after the newest server 2 holds whole, as server 1's
+	// heartbeat says, every board leaves server 2 out.
+	waitFor(t, 90*time.Second, "every custodian to hold its share of a generation sealed more than the lag after the newest fleet server 2 holds whole", func() bool {
+		r.alive(t)
+		h, ok := heartbeatIn(t, r.outbox(1, 0))
+		if !ok || h.Custody == nil || len(h.Custody.Holders) != len(r.custodians) {
+			return false
+		}
+		for _, holder := range h.Custody.Holders {
+			if holder.Held == nil {
+				return false
+			}
+			sealed, ok := sealedAt(t, r.outbox(1, 0), *holder.Held)
+			if !ok || sealed.Sub(held) <= 12*time.Second {
+				return false
+			}
+		}
+		return true
+	})
+	r.destroyed(t, 1)
+	to := r.moved(t, 0, 1, 3*time.Minute)
+	if to == 2 {
+		t.Fatal("the move of turn 0 went to fleet server 2, whose copy is behind")
+	}
+	for i := 1; i <= len(r.custodians); i++ {
+		r.running[i].stop()
+	}
+	for i := 1; i <= len(r.custodians); i++ {
+		choices := r.choicesIn(t, i, 0)
+		if len(choices) == 0 {
+			t.Fatalf("custodian %d decided nothing in turn 0", i)
+		}
+		for _, c := range choices {
+			at := slices.IndexFunc(c.Chosen.Servers, func(s ringChoiceServer) bool { return s.Server == 2 })
+			if at < 0 || c.Chosen.Servers[at].Failed != "copy" || c.Chosen.Server == 2 {
+				t.Fatalf("custodian %d's decision of turn 0 chose by %+v; fleet server 2's copy is behind", i, c.Chosen)
+			}
+		}
+	}
+	t.Logf("fleet server 2's copy fell behind; every custodian left it out by its copy, and the move of turn 0 went to fleet server %d", to)
+}
+
+// The operator's stop before an alarm, and its lift (stage 4 of the plan,
+// §7: `stop` and `lift`; ADR 0045, decisions 3 and 4). Under the stop of
+// everything the primary's sentinel halts, its heartbeat saying it is the
+// operator's, and the hand stops the model; at the lift the sentinel goes
+// on, on the same server in the same turn, the hand starts the model
+// again, and no custodian has decided anything. Under a stop again the
+// primary is destroyed: no custodian decides while the stop stands; at its
+// lift the alarm, which stands, is decided and the move is done.
+func TestLiveRing_TheStopBeforeAnAlarmAndItsLift(t *testing.T) {
+	r := newRingRig(t, ringOptions{servers: 4})
+	r.waitHeld(t, 0, 1)
+	halted := func(serial string) {
+		t.Helper()
+		waitFor(t, 30*time.Second, "fleet server 1's sentinel to halt under the operator's stop of serial "+serial, func() bool {
+			r.alive(t)
+			h, ok := ringHeartbeatIn(t, r.outbox(1, 0))
+			return ok && h.Halt != nil && h.Halt.Reason == "operator"
+		})
+	}
+	r.x.issueStop(t, "2", "-all", "-reason", "the ring drill's stop before an alarm")
+	halted("2")
+	waitFor(t, 30*time.Second, "fleet server 1's hand to stop the model", func() bool {
+		return r.serverSaid(1, "the model stops: each process is asked, and killed after the grace")
+	})
+	r.x.issueStop(t, "3", "-reason", "the ring drill's lift")
+	waitFor(t, 30*time.Second, "fleet server 1's sentinel to go on in turn 0, and its hand to start the model again", func() bool {
+		r.alive(t)
+		h, ok := ringHeartbeatIn(t, r.outbox(1, 0))
+		return ok && h.Halt == nil && r.serverSaid(1, "the model starts again: the sentinel goes on, and holds the custodians' words")
+	})
+	for i := 1; i <= len(r.custodians); i++ {
+		if r.said(i, "failover decided") {
+			t.Fatalf("custodian %d decided a move under no alarm\n%s", i, r.running[i].log.String())
+		}
+	}
+	r.x.issueStop(t, "4", "-all", "-reason", "the ring drill's stop, and the primary lost under it")
+	halted("4")
+	r.destroyed(t, 1)
+	r.standsFor(t, 0, 20*time.Second)
+	for i := 1; i <= len(r.custodians); i++ {
+		if r.said(i, "failover decided") {
+			t.Fatalf("custodian %d decided a move while the operator's stop stood\n%s", i, r.running[i].log.String())
+		}
+	}
+	r.x.issueStop(t, "5", "-reason", "the ring drill's lift, the primary lost")
+	to := r.moved(t, 0, 1, 3*time.Minute)
+	if to == 1 {
+		t.Fatal("the move of turn 0 went to fleet server 1, its own primary")
+	}
+	t.Logf("the stop halted fleet server 1 and its model, the lift let them go on in turn 0 with nothing moved; under the stop again the primary was lost and nothing moved, and at the lift the move went to fleet server %d", to)
 }
