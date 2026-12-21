@@ -8,13 +8,15 @@
 #
 # Every machine is reached the same way, whatever cloud it stands in: over
 # ssh, as the user vg, with the run's own key, its host key given it by the
-# run (cloud-config) so that nothing is trusted on first sight; port 22
-# open to the runner's address alone. The run reads each machine through a
-# mirror of its public records on the runner's machine — heartbeats, seal
-# records, the arming, a custodian's report, the daemons' logs, the list of
-# the bundles it holds whole —, refreshed every two seconds: what lib.sh
-# and modes.sh read there, they read as on a workstation. No bundle, share
-# or key is mirrored: the ring copies its chains by itself (stage 4, §3.5).
+# run (cloud-config) so that nothing is trusted on first sight — on Compute
+# Engine the one its guest agent publishes too, should it make its own —;
+# port 22 open to the runner's address alone. The run reads each machine
+# through a mirror of its public records on the runner's machine —
+# heartbeats, seal records, the arming, a custodian's report, the daemons'
+# logs, the list of the bundles it holds whole —, refreshed every two
+# seconds: what lib.sh and modes.sh read there, they read as on a
+# workstation. No bundle, share or key is mirrored: the ring copies its
+# chains by itself (stage 4, §3.5).
 #
 # The caller sets W, KIT, BUILD, EVIDENCE, LAYOUT (one-cloud or
 # three-clouds), LOW (the run's name, lower case), PROJECT (Compute Engine's)
@@ -78,26 +80,21 @@ family_of() { local _a _b _c f; read -r _a _b _c f <<< "$(where "$1")"; echo "$f
 # --- the run's keys --------------------------------------------------------------------------------------------------
 
 # keys <machine>...: the run's key, and the cloud-config each machine is
-# made with: the user vg, the run's key the one that may come in. A machine
-# of EC2 or Azure is given its host key too, which the run knows it by; on
-# Compute Engine the guest agent makes the machine's host keys at its first
-# boot and publishes them in the machine's guest attributes, which the run
-# reads through Compute Engine's API (known), as gcloud's own ssh does.
+# made with: its host key, which the run knows it by; the user vg, the run's
+# key the one that may come in.
 keys() {
   local m
   mkdir -p "$W/keys"
   [ -f "$W/keys/kit" ] || ssh-keygen -q -t ed25519 -N '' -C "$TAG" -f "$W/keys/kit"
   : > "$W/keys/known_hosts"
   for m in "$@"; do
+    ssh-keygen -q -t ed25519 -N '' -C "$TAG-$m" -f "$W/keys/host-$m"
     { echo '#cloud-config'
-      if [ "$(where "$m" | cut -d' ' -f1)" != gcp ]; then
-        ssh-keygen -q -t ed25519 -N '' -C "$TAG-$m" -f "$W/keys/host-$m"
-        echo 'ssh_deletekeys: true'
-        echo 'ssh_keys:'
-        echo '  ed25519_private: |'
-        sed 's/^/    /' "$W/keys/host-$m"
-        echo "  ed25519_public: $(cat "$W/keys/host-$m.pub")"
-      fi
+      echo 'ssh_deletekeys: true'
+      echo 'ssh_keys:'
+      echo '  ed25519_private: |'
+      sed 's/^/    /' "$W/keys/host-$m"
+      echo "  ed25519_public: $(cat "$W/keys/host-$m.pub")"
       echo 'users:'
       echo '  - default'
       echo '  - name: vg'
@@ -110,6 +107,44 @@ keys() {
 }
 
 # --- the machines ----------------------------------------------------------------------------------------------------
+
+# fits <machine>...: the machines the run makes on Compute Engine fit the
+# project's quotas as they stand — vCPUs across regions, N2D vCPUs and
+# external addresses in each region —, with room left for the public clock's
+# machine, which the same project makes twice a day in us-central1 (four
+# vCPUs, an N2D or a C3, and an address); the run makes nothing otherwise.
+# What EC2 allows is not read: the account's user may not read it.
+fits() {
+  local m
+  python3 - "$PROJECT" "$(for m in "$@"; do where "$m"; done)" <<'PY'
+import collections, json, subprocess, sys
+project, lines = sys.argv[1], sys.argv[2].splitlines()
+need_all, need = 4, collections.defaultdict(collections.Counter)
+need["us-central1"].update({"N2D_CPUS": 4, "IN_USE_ADDRESSES": 1})  # the public clock's machine
+for line in lines:
+    cloud, zones, kind, _ = line.split()
+    if cloud != "gcp":
+        continue
+    region, vcpus = zones.split(",")[0].rsplit("-", 1)[0], int(kind.rsplit("-", 1)[1])
+    need_all += vcpus
+    need[region].update({"N2D_CPUS": vcpus if kind.startswith("n2d-") else 0, "IN_USE_ADDRESSES": 1})
+def quotas(*what):
+    out = subprocess.run(["gcloud", "compute", *what, "--project", project, "--format=json"], check=True, capture_output=True, text=True).stdout
+    return {q["metric"]: q for q in json.loads(out)["quotas"]}
+ok = True
+def holds(where, q, metric, n):
+    global ok
+    room = int(q[metric]["limit"] - q[metric]["usage"])
+    print("%s, %s: %d needed, %d of %d free" % (where, metric, n, room, q[metric]["limit"]))
+    ok = ok and n <= room
+holds("all regions", quotas("project-info", "describe"), "CPUS_ALL_REGIONS", need_all)
+for region in sorted(need):
+    q = quotas("regions", "describe", region)
+    for metric in sorted(need[region]):
+        holds(region, q, metric, need[region][metric])
+sys.exit(0 if ok else 1)
+PY
+}
 
 # up <machine>: the machine made where it stands, its address in
 # $W/ip.<machine>. A Compute Engine machine is tried zone by zone, in
@@ -259,30 +294,38 @@ remaining() {
 
 # --- the channel -----------------------------------------------------------------------------------------------------
 
-SSH_OPTS=(-o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ControlMaster=auto -o ControlPersist=30m)
+SSH_OPTS=(-o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o Compression=yes
+  -o ControlMaster=auto -o ControlPersist=30m)
 # ssh_to <machine> <command>: the command on the machine, as root.
 ssh_to() {
   local m="$1"; shift
   ssh -i "$W/keys/kit" -o UserKnownHostsFile="$W/keys/known_hosts" -o ControlPath="$W/keys/cm-$m" "${SSH_OPTS[@]}" "vg@$(cat "$W/ip.$m")" "sudo bash -c $(printf '%q' "$*")"
 }
-# known <machine>: the machine's host key is the one ssh knows it by — the
-# one the run gave it, or on Compute Engine the one its guest agent
-# published, as the API gives it.
-known() {
-  local key="" n=0
-  if [ -f "$W/keys/host-$1.pub" ]; then
-    key="$(cut -d' ' -f1,2 "$W/keys/host-$1.pub")"
-  else
-    while [ -z "$key" ] && [ "$n" -lt 60 ]; do
-      key="$(gcloud compute instances get-guest-attributes "$TAG-$1" --project "$PROJECT" --zone "$(cat "$W/zone.$1")" \
-        --query-path=hostkeys/ssh-ed25519 --format='value(value)' 2> /dev/null || true)"
-      # The attribute holds the key's base64 alone, or with its type.
-      if [ -n "$key" ]; then key="ssh-ed25519 ${key#ssh-ed25519 }"; else sleep 5; n=$((n + 1)); fi
-    done
-    [ -n "$key" ] || { log "   $1 published no host key in its guest attributes"; return 1; }
-  fi
-  echo "$(cat "$W/ip.$1") $key" >> "$W/keys/known_hosts"
+# close_channels: the run's connections to its machines, closed.
+close_channels() {
+  local c
+  for c in "$W"/keys/cm-*; do [ ! -S "$c" ] || ssh -o ControlPath="$c" -O exit vg@run 2> /dev/null; done
+  return 0
 }
+# known <machine>: the host key the run gave the machine is the one ssh
+# knows it by.
+known() { echo "$(cat "$W/ip.$1") $(cut -d' ' -f1,2 "$W/keys/host-$1.pub")" >> "$W/keys/known_hosts"; }
+# published <machine>: on Compute Engine, should the machine's guest agent
+# make host keys of its own at the first boot, the one it publishes in the
+# machine's guest attributes, read through Compute Engine's API as gcloud's
+# own ssh reads it: ssh knows the machine by that one too.
+published() {
+  local key line
+  [ -f "$W/zone.$1" ] || return 0
+  key="$(gcloud compute instances get-guest-attributes "$TAG-$1" --project "$PROJECT" --zone "$(cat "$W/zone.$1")" \
+    --query-path=hostkeys/ssh-ed25519 --format='value(value)' 2> /dev/null || true)"
+  [ -n "$key" ] || return 0
+  # The attribute holds the key's base64 alone, or with its type.
+  line="$(cat "$W/ip.$1") ssh-ed25519 ${key#ssh-ed25519 }"
+  grep -qxF "$line" "$W/keys/known_hosts" || { echo "$line" >> "$W/keys/known_hosts"; note "$1: its guest agent published a host key of its own"; }
+}
+# reach <machine>: the machine answers over ssh, by a host key the run knows.
+reach() { ssh_to "$1" true 2> /dev/null || { published "$1"; return 1; }; }
 
 # The channel's verbs, as lib.sh names them, over ssh.
 on() {
@@ -349,7 +392,7 @@ mirror() {
           --rsync-path="sudo rsync" --include='*/' --include='heartbeat.json' --include='gen-*.seal.json' --include='arming.json' \
           --include='report.json' --include='endpoint.txt' --include='identity.json' --include='chains.index' --include='units.txt' \
           --include='live/*.log' --include='live/*.out' --include='live/*.json' --exclude='*' --prune-empty-dirs \
-          "vg@$(cat "$W/ip.$m"):$HOME_ON/" "$W/$m/" 2> /dev/null || true
+          "vg@$(cat "$W/ip.$m"):$HOME_ON/" "$W/$m/" 2> "$W/mirror-$m.err" || true
       done
       sleep 2
     done ) &

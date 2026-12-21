@@ -89,11 +89,14 @@ while it may (ADR 0045, decision 7; ADR 0044, decision 5). On a workstation
 | File | What it is |
 |---|---|
 | `mode.txt`, `code-rev.txt`, `code-dirty.txt` | the mode, the code it was built from, what of it was not committed |
+| `tempo.txt` | what the mode's waits were a workstation's times: 1 in a dry run |
 | `binaries.sha256`, `kit.sha256` | the programs and the kit's scripts it ran |
 | `machines.txt` | each machine and its place |
+| `certificates.txt` | (on machines) the certificates of the ring's chips every machine held before the ring started, by chip and TCB |
+| `quotas.txt` | (on machines) what the run needed of Compute Engine's quotas, and what was free |
 | `steps.txt` | each step, each wait and how long it took |
 | `operator/` | the policy, what `failover issue` and `verify` said, every identity, every stop list, the bundles of the servers' and of the custodians' certificates (`fleet-cas.pem`, `word-cas.pem`) |
-| `server-N/` | its configuration, identity, arming, log; of each chain it keeps the heartbeats, the seal records and the arming |
+| `server-N/` | its configuration, identity, arming, log; of each chain it keeps the heartbeats, the seal records and the arming; on machines the model's runtime as pip froze it, and what each training said |
 | `custodian-N/` | its configuration, identity, report, log, its audit log as `acpctl audit query` reads it and what `audit verify` says of it |
 | `moves.txt`, `degraded.txt` | each move (turn, from, to), and each candidate whose copy was made to fall behind |
 | `sha256sums.txt` | the sums of every file of the record |
@@ -121,7 +124,24 @@ AMD chain of each family's product (`chip.sh`), the model's runtime and the
 recipe's first generation on server 1, the model's own door at the gate. A
 destroyed machine's kernel crashes (`sysrq c`). Every machine and rule is
 removed when the run ends, whatever it comes to, and what the clouds list
-after it is in the record (`left-after-the-run.txt`).
+after it is in the record (`left-after-the-run.txt`). The run makes nothing
+unless its machines on Compute Engine fit the project's quotas with room left
+for the public clock's machine, which the same project makes twice a day
+(`quotas.txt`).
+
+Each machine on Compute Engine fetches the certificate AMD gives its chip
+before the ring starts (`acpctl tee prefetch`), and every machine is given
+them all: no verifier asks AMD for one when the ring starts, as each would at
+once, and AMD answers a burst with a wait.
+
+On a machine the daemons are root, whom a directory's mode does not stop: a
+copy a mode makes fall behind is made immutable there (`chattr +i`). The
+recipe's threads are the machine's vCPUs — eight on the stage's servers, as
+the recipe has it, four on the rehearsal's —, and the genome carries them to
+every server that trains it on and every gate that runs it. A mode's waits,
+and its windows in which nothing may happen, are a workstation's times
+`VG_TEMPO` (6 by default; `tempo.txt`); the life of the decisions a stop
+closes is the protocol's, and is waited out as it is.
 
 On EC2 a report names no chip (the provider's VLEK signs it): a server there
 is pinned to the provider (`csp=`) and its measurement, and its sealed files

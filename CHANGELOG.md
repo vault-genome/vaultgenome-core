@@ -866,21 +866,26 @@ given release can still open.
   primary's sentinel halts and the hand stops the model, at the lift both
   go on in the same turn with nothing moved, and a primary lost under the
   stop is moved from only after the lift.
-- **A kit for the ring, and its dry run** (ADR 0044, ADR 0045;
-  `scripts/hardware-test/fleet-ring`). A fleet of five servers — the ring
-  starts on the first — and three custodians, and eight modes, each a
-  scenario the integration tests also run on the built programs: `ring`
-  (three moves in a row, nobody acting between; before each a candidate
-  falls behind and every custodian leaves it out, saying why; the
-  operator's stop in the middle of the third, and its lift), `stale`,
+- **A kit for the ring, its dry run, and its run on machines** (ADR 0044,
+  ADR 0045; `scripts/hardware-test/fleet-ring`). A fleet of five servers —
+  the ring starts on the first — and three custodians, and eight modes,
+  each a scenario the integration tests also run on the built programs:
+  `ring` (three moves in a row, nobody acting between; before each a
+  candidate falls behind and every custodian leaves it out, saying why;
+  the operator's stop in the middle of the third, and its lift), `stale`,
   `split`, `stranger`, `stop`, `cut`, `lift` and `replace`. The kit
-  carries no copy and no word: it makes the machines, signs the policy
-  and the stop lists, destroys, holds, takes from and cuts off a machine
-  as a mode says, and reads the public records each machine leaves;
-  `check.sh` holds the record to them. The policy is the one a run on
-  machines signs — every server at the identity it printed of itself and
-  the arming it was armed on, words over TLS, the rule by default.
-  `dry-run.sh` runs a mode on one workstation, with a simulated TEE.
+  carries no copy and no word: it makes the machines, signs the policy and
+  the stop lists, destroys, holds, takes from and cuts off a machine as a
+  mode says, and reads the public records each machine leaves; `check.sh`
+  holds the record to them. The policy is the one a run on machines signs
+  — every server at the identity it printed of itself and the arming it
+  was armed on, words over TLS, the rule by default. `dry-run.sh` runs a
+  mode on one workstation, with a simulated TEE. `run.sh` runs `ring`,
+  `stale`, `stop`, `lift` and `split` on machines of the clouds, each on
+  its chip — every machine on Compute Engine, or the stage's fleet and
+  custodians on Compute Engine, EC2 and Azure — with the same machine
+  scripts, modes and `check.sh`; every machine and rule it makes it
+  removes, on the record.
 
 ### Changed
 

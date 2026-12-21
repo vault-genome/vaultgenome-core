@@ -161,19 +161,19 @@ alive() {
   done
 }
 # wait_for <seconds> <what is waited for> <command> [args...]: until the
-# command holds, once a second; the run fails, saying what it waited for,
-# when it does not within the time, or when a daemon of it ended. The time
-# is a workstation's, times the run's TEMPO: on machines a generation takes
-# minutes, where a dry run's takes seconds.
+# command holds, looking once a second; the run fails, saying what it waited
+# for, when it does not within the time, or when a daemon of it ended. The
+# time is a workstation's, times the run's TEMPO — on machines a generation
+# takes minutes, where a dry run's takes seconds —, and the clock's: on
+# machines a look itself can take seconds.
 wait_for() {
-  local s=$(( $1 * ${TEMPO:-1} )) what="$2" n=0; shift 2
+  local s=$(( $1 * ${TEMPO:-1} )) what="$2" t0=$SECONDS; shift 2
   until "$@" > /dev/null; do
     alive || return 1
-    n=$((n + 1))
-    if [ "$n" -ge "$s" ]; then note "FAILED: not within ${s}s: $what"; log "FAILED: not within ${s}s: $what"; return 1; fi
+    if [ $((SECONDS - t0)) -ge "$s" ]; then note "FAILED: not within ${s}s: $what"; log "FAILED: not within ${s}s: $what"; return 1; fi
     sleep 1
   done
-  note "within ${n}s: $what"
+  note "within $((SECONDS - t0))s: $what"
 }
 
 # --- the public records ---------------------------------------------------------------------------------------------

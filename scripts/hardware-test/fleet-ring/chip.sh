@@ -45,6 +45,23 @@ apt_install() {
 }
 vtpm_tools() { command -v tpm2_nvread > /dev/null 2>&1 || apt_install tpm2-tools; command -v tpm2_nvread > /dev/null 2>&1; }
 
+# chip_prefetch: on Compute Engine, the certificate AMD gives for this
+# machine's chip at its TCB, in the machine's cache (vcek-cache), as the
+# verifiers of both Compute Engine families name it — fetched by acpctl tee
+# prefetch, which verifies this machine's own report with AMD reachable. The
+# runner gives every machine of the ring the certificates of all, so that no
+# verifier asks AMD for one when the ring starts, as each would at once
+# (a cache is checked on use as a fresh one is, and never trusted alone).
+chip_prefetch() {
+  python3 - "$PWD" <<'PY'
+import json, sys
+H = sys.argv[1]
+peer = {"provider": "gcp-sev-snp", "amd_cert_chain_path": H + "/" + open(H + "/chain").read().strip(), "vcek_cache_dir": H + "/vcek-cache"}
+json.dump({"tee": {"provider": "gcp-sev-snp", "peer": peer}}, open(H + "/prefetch.json", "w"), indent=2)
+PY
+  "$VG_BIN/acpctl" tee prefetch -config "$PWD/prefetch.json" -json > live/prefetch.json
+}
+
 # chip_chain: on a real chip, its AMD product — in `product` — and the name
 # of the chain its reports are signed under — in `chain` — beside the
 # machine's other files. Compute Engine's N2D and EC2's m6a are Milan; an

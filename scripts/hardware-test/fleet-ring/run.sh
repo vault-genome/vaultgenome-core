@@ -52,6 +52,7 @@ MACHINES="server-1 server-2 server-3 server-4 server-5 custodian-1 custodian-2 c
 cleanup() {
   set +e
   [ ! -f "$W/mirror.pid" ] || kill "$(cat "$W/mirror.pid")" 2> /dev/null
+  close_channels
   step "8. the machines removed, and every rule"
   if down; then note "nothing of the run is left in the clouds"; else note "FAILED: the clouds list what the run made: $(cat "$EVIDENCE/left-after-the-run.txt")"; RESULT=FAIL; fi
   ( cd "$EVIDENCE" && python3 "$ROOT/scripts/hardware-test/redact-record.py" . && find . -type f ! -name sha256sums.txt -exec shasum -a 256 {} + | sort -k2 > sha256sums.txt )
@@ -85,18 +86,27 @@ cp "$ROOT/internal/shared/tee/testdata/amd/kds-Genoa-cert_chain.pem" "$BUILD/amd
 
 # --- 2. the machines ------------------------------------------------------------------------------------------------
 step "2. the machines ($LAYOUT), each on its chip, reached by the run's key alone"
+if fits $MACHINES > "$EVIDENCE/quotas.txt"; then
+  note "the machines fit Compute Engine's quotas, with room left for the public clock's machine"
+else
+  cat "$EVIDENCE/quotas.txt"; note "FAILED: the machines do not fit Compute Engine's quotas with room left for the public clock's machine"; exit 1
+fi
 MYIP="$(curl -sS https://checkip.amazonaws.com | tr -d '[:space:]')"
 keys $MACHINES
 for m in $MACHINES; do up "$m"; known "$m"; mkdir -p "$W/$m"; done
 open $MACHINES
 for m in $MACHINES; do echo "$m $(where "$m")"; done > "$EVIDENCE/machines.txt"
 for m in $MACHINES; do
-  wait_for 600 "$m to answer over ssh with the host key the run gave it" ssh_to "$m" true
+  wait_for 600 "$m to answer over ssh by a host key the run knows" reach "$m"
 done
 step "   the programs, the kit and the AMD chains on every machine; the model's runtime on every server"
 for m in $MACHINES; do
   ssh_to "$m" "mkdir -p $HOME_ON/live $KIT_ON $BIN_ON /opt/fr/training-continuity /opt/fr/gcp-failover"
-  for p in acp-bootstrap sagvd acpctl keygen; do put "$m" "$BUILD/$p" "../bin/$p"; done
+  # A server runs acp-bootstrap and arms its sentinel with acpctl; a
+  # custodian runs sagvd and makes its keys with keygen, and its audit log
+  # is read with acpctl.
+  case "$m" in server-*) progs="acp-bootstrap acpctl" ;; *) progs="sagvd keygen acpctl" ;; esac
+  for p in $progs; do put "$m" "$BUILD/$p" "../bin/$p"; done
   ssh_to "$m" "chmod 755 $BIN_ON/*"
   for f in "$KIT"/*.sh "$KIT"/*.py; do put "$m" "$f" "../kit/$(basename "$f")"; done
   put "$m" "$KIT/../training-continuity/recipe.sh" ../training-continuity/recipe.sh
@@ -112,7 +122,7 @@ for m in $MACHINES; do
 done
 for i in $SERVERS; do
   put "server-$i" "$BUILD/worker.tgz" worker.tgz
-  ( on "server-$i" server.sh runtime > "$W/server-$i-runtime.txt" 2>&1; echo $? > "$W/server-$i-runtime.rc" ) &
+  ( rc=0; on "server-$i" server.sh runtime > "$W/server-$i-runtime.txt" 2>&1 || rc=$?; echo "$rc" > "$W/server-$i-runtime.rc" ) &
 done
 wait
 for i in $SERVERS; do [ "$(cat "$W/server-$i-runtime.rc")" = 0 ] || { note "FAILED: server $i's model runtime: $(tail -3 "$W/server-$i-runtime.txt")"; exit 1; }; done
@@ -167,10 +177,29 @@ for m in $MACHINES; do
   put "$m" "$OP/anchors.json" anchors.json
   on "$m" "${m%%-*}.sh" registry
 done
+step "   every chip's certificate from AMD, ahead: each machine on Compute Engine fetches its own, and every machine holds them all"
+mkdir -p "$W/vcek"
+for m in $MACHINES; do
+  case "$(family_of "$m")" in
+    gcp-sev-snp | gcp-sev-snp-vtpm)
+      on "$m" "${m%%-*}.sh" prefetch || { note "FAILED: $m could not fetch its chip's certificate from AMD"; exit 1; }
+      ssh_to "$m" "tar -C $HOME_ON/vcek-cache -cf - ." | tar -C "$W/vcek" -xf - ;;
+  esac
+done
+# EC2's reports carry their VLEK, and no machine there keeps a cache.
+for m in $MACHINES; do
+  [ "$(family_of "$m")" = aws-sev-snp ] || COPYFILE_DISABLE=1 tar --no-xattrs -C "$W/vcek" -cf - . |
+    ssh_to "$m" "tar -C $HOME_ON/vcek-cache --no-same-owner --no-overwrite-dir -xf -"
+done
+( cd "$W/vcek" && ls ) > "$EVIDENCE/certificates.txt"
+note "every machine holds the certificates of the ring's chips on Compute Engine: $(wc -l < "$EVIDENCE/certificates.txt" | tr -d ' ')"
 
 # --- 5. the ring starts ---------------------------------------------------------------------------------------------
 step "5. the servers start, and the custodians; the ring starts on server 1"
 mirror $MACHINES
+for m in $MACHINES; do
+  wait_for 60 "the mirror to hold $m's records" test -f "$W/$m/units.txt" || { tail -3 "$W/mirror-$m.err" 2> /dev/null; exit 1; }
+done
 ready() { ssh_to "$1" "curl -sf http://127.0.0.1:8080/readyz > /dev/null"; }
 for i in $SERVERS; do
   start "server-$i" acp-bootstrap "$BIN_ON/acp-bootstrap" -config "$HOME_ON/config.json"
@@ -187,6 +216,7 @@ wait_for 300 "every custodian to hold its share of a generation server 1 sealed 
 # is a workstation's, times TEMPO. None of the modes run.sh runs needs one
 # of the hooks modes.sh names.
 TEMPO="${VG_TEMPO:-6}"
+echo "$TEMPO" > "$EVIDENCE/tempo.txt"
 # shellcheck source=modes.sh
 . "$KIT/modes.sh"
 "mode_$MODE"
@@ -210,7 +240,9 @@ done
 for i in $SERVERS; do
   m="server-$i" d="$EVIDENCE/server-$i"
   mkdir -p "$d"
-  for f in identity.json armed.json config.json live/acp-bootstrap.log; do get "$m" "$f" "$d/$(basename "$f")" 2> /dev/null || true; done
+  for f in identity.json armed.json config.json live/acp-bootstrap.log live/pip-freeze.txt live/first-genome.json live/train.json; do
+    get "$m" "$f" "$d/$(basename "$f")" 2> /dev/null || rm -f "$d/$(basename "$f")"
+  done
   [ ! -d "$W/$m/chains" ] || cp -R "$W/$m/chains" "$d/chains"
 done
 ( cd "$EVIDENCE" && python3 "$ROOT/scripts/hardware-test/redact-record.py" . && find . -type f ! -name sha256sums.txt -exec shasum -a 256 {} + | sort -k2 > sha256sums.txt )

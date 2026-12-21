@@ -22,6 +22,7 @@
 #                              (anchors.json): what it holds the other
 #                              servers and the custodians to on real chips
 #   server.sh chip             (a real chip) what its reports are read through
+#   server.sh prefetch         (Compute Engine) its chip's certificate, ahead
 #   server.sh runtime          (a machine of the clouds) the model's runtime:
 #                              python and the worker, the base model
 #   server.sh hold-gate        its gate waits: a restore stands at it
@@ -95,8 +96,14 @@ provision() {
   # first generation.
   if [ "$VG_INDEX" = 1 ]; then
     if real; then
+      # The recipe's, with as many threads as the machine has vCPUs: eight
+      # on the stage's servers, as the recipe has it, four on the
+      # rehearsal's. The genome carries them: every server that trains it
+      # on, and every gate that runs it, runs it with the same.
+      local recipe=("${RECIPE[@]}") i
+      for i in "${!recipe[@]}"; do [ "${recipe[$i]}" != --threads ] || recipe[i+1]="$(nproc)"; done
       rm -rf "$H/model"
-      vg finetune --base /opt/base --base-name "$BASE_REPO" "${DATA[@]}" --out "$H/model" "${RECIPE[@]}" --steps "$STEPS_0" > live/first-genome.json 2> live/first-genome.log
+      vg finetune --base /opt/base --base-name "$BASE_REPO" "${DATA[@]}" --out "$H/model" "${recipe[@]}" --steps "$STEPS_0" > live/first-genome.json 2> live/first-genome.log
     else
       model_tree "$H/model"
     fi
@@ -130,9 +137,10 @@ EOF
   if real; then
     # On a machine the recipe goes on, eighty steps a generation, from the
     # step the genome says it is at; the next state takes the model's place
-    # in two renames, which a stop (SIGTERM) does not part: one that comes
-    # in between is kept, and ends training once the model is whole again.
-    # The hand's own names (.next, .was) are its, not training's.
+    # in two renames, which a stop (SIGTERM, to the whole group) does not
+    # part: the renames ignore it, and a stop that comes in between is kept,
+    # and ends training once the model is whole again. The hand's own names
+    # (.next, .was) are its, not training's.
     cat > train.sh <<EOF
 #!/bin/bash
 set -u
@@ -143,7 +151,7 @@ while :; do
   PYTHONPATH=/opt/worker TOKENIZERS_PARALLELISM=false /opt/vg/bin/python -m vg_genome finetune --continue "\$M" --base /opt/base --steps \$((step + 80)) --out "\$M.trained" >> "$H/live/train.json" 2>> "$H/live/train.log" || exit 1
   stop=no
   trap 'stop=yes' TERM
-  mv "\$M" "\$M.replaced" && mv "\$M.trained" "\$M" && rm -rf "\$M.replaced"
+  ( trap '' TERM; mv "\$M" "\$M.replaced" && mv "\$M.trained" "\$M" && rm -rf "\$M.replaced" )
   trap - TERM
   [ "\$stop" = no ] || exit 0
 done
@@ -222,13 +230,17 @@ case "$cmd" in
   provision) provision ;;
   registry) python3 "$KIT_DIR/verifiers.py" "$H/anchors.json" "$H" "$H/verifiers.json" ;;
   chip) chip_ready ;;
+  prefetch) chip_prefetch ;;
   runtime)
-    mkdir -p /opt/worker && tar -xzf worker.tgz -C /opt/worker
-    python_runtime https://download.pytorch.org/whl/cpu
+    # What the runtime is made of, as pip froze it, in live/.
+    mkdir -p live /opt/worker && tar -xzf worker.tgz -C /opt/worker
+    OUT="$H/live" python_runtime https://download.pytorch.org/whl/cpu
     base_model ;;
   hold-gate) touch gate.hold ;;
   let-gate-go) rm -f gate.hold ;;
-  stop-copies) chmod 0500 "chains/${2:?the chain}" ;;
-  mend-copies) chmod 0700 "chains/${2:?the chain}" ;;
+  # On a machine of the clouds the daemons are root, whom a directory's mode
+  # does not stop: the copy is made immutable there, and mutable again.
+  stop-copies) if real; then chattr +i "chains/${2:?the chain}"; else chmod 0500 "chains/${2:?the chain}"; fi ;;
+  mend-copies) if real; then chattr -i "chains/${2:?the chain}"; else chmod 0700 "chains/${2:?the chain}"; fi ;;
   *) echo "server.sh: no command $cmd" >&2; exit 2 ;;
 esac

@@ -23,6 +23,7 @@
 #                            configuration, its word's certificate, and what
 #                            it prints of itself for the policy
 #   custodian.sh chip        (a real chip) what its reports are read through
+#   custodian.sh prefetch    (Compute Engine) its chip's certificate, ahead
 #   custodian.sh registry    its registry of verifiers and its allow list,
 #                            again, from the anchors the operator has given it
 #                            since: every machine of the ring's
@@ -39,7 +40,8 @@ case "${1:-}" in
   provision) ;;
   registry) registry; exit 0 ;;
   chip) chip_ready; exit $? ;;
-  *) echo "custodian.sh: provision, registry or chip" >&2; exit 2 ;;
+  prefetch) chip_prefetch; exit $? ;;
+  *) echo "custodian.sh: provision, registry, chip or prefetch" >&2; exit 2 ;;
 esac
 
 # The keys its shares are dealt to, and its re-dealings, are its own: no

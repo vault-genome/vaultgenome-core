@@ -25,11 +25,14 @@ bad() { echo "FAIL $*"; FAILED=1; }
 # holds <what> <command> [args...]: ok when the command holds, FAIL else.
 holds() { local what="$1"; shift; if "$@"; then ok "$what"; else bad "$what"; fi; }
 MODE="$(cat "$R/mode.txt" 2>/dev/null)"
+# The waits of the mode were a workstation's times this: 1 in a dry run.
+TEMPO="$(cat "$R/tempo.txt" 2>/dev/null)"
+case "$TEMPO" in '' | *[!0-9]*) TEMPO=1 ;; esac
 
 echo "== the record ($MODE)"
 holds "every file of the record is as its sums say" bash -c "cd '$R' && shasum -a 256 -c sha256sums.txt > /dev/null"
 holds "the record names no account of whoever ran it" python3 "$ROOT/scripts/hardware-test/redact-record.py" --check "$R"
-for f in mode.txt code-rev.txt binaries.sha256 kit.sha256 machines.txt steps.txt; do holds "$f is in the record" test -s "$R/$f"; done
+for f in mode.txt tempo.txt code-rev.txt binaries.sha256 kit.sha256 machines.txt steps.txt; do holds "$f is in the record" test -s "$R/$f"; done
 holds "the code it was built from had nothing uncommitted" test ! -s "$R/code-dirty.txt"
 
 echo "== the policy"
@@ -108,12 +111,13 @@ for path in sorted(glob.glob(R + "/custodian-*/report.json")):
             say(decided and (decided[-1].get("chosen") or {}).get("server") == to, "%s's last decision of turn 2, after the lift, went to server %d" % (who, to))
 sys.exit(1 if fails else 0)
 PY
-    holds "under the stop no custodian recorded the move of turn 2 for 20 s" grep -q "for 20 s under the stop no custodian recorded the move of turn 2" "$R/steps.txt"
+    holds "under the stop no custodian recorded the move of turn 2 for $((20 * TEMPO)) s" \
+      grep -q "for $((20 * TEMPO)) s under the stop no custodian recorded the move of turn 2" "$R/steps.txt"
     ;;
   stale|split|stranger|stop|cut|lift|replace)
-    python3 - "$R" "$MODE" <<'PY' || FAILED=1
+    python3 - "$R" "$MODE" "$TEMPO" <<'PY' || FAILED=1
 import calendar, glob, json, os, sys, time
-R, mode = sys.argv[1], sys.argv[2]
+R, mode, tempo = sys.argv[1], sys.argv[2], int(sys.argv[3])
 fails = []
 def say(ok, what):
     print(("ok   " if ok else "FAIL ") + what)
@@ -190,7 +194,9 @@ if mode == "stranger":
     for m in the_set:
         say(said(m, "sagvd", "a fleet server gave this custodian no statement it takes", server=2), "%s took no statement of server 2" % m)
 if mode == "stop":
-    say("under the operator's stop, with the primary destroyed, no custodian decided anything for 60 s" in steps, "the primary destroyed under the stop: for 60 s nothing moved")
+    window = 60 * tempo
+    say("under the operator's stop, with the primary destroyed, no custodian decided anything for %d s" % window in steps,
+        "the primary destroyed under the stop: for %d s nothing moved" % window)
     for m in the_set:
         declined = decisions(m, decision="declined")
         say(any("stop list serial 2 is in force" in (d.get("reason") or "") for d in declined), "%s recorded the alarm as not acted on, under the stop of serial 2" % m)

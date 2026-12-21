@@ -58,7 +58,7 @@ live_servers() {
 }
 
 mode_ring() {
-  local turn from=1 to candidate i
+  local turn from=1 to candidate i t0 life
   for turn in 0 1 2; do
     step "6.$((turn + 1)) the move of turn $turn, from server $from"
     for i in $(live_servers); do
@@ -83,12 +83,13 @@ mode_ring() {
       for i in $CUSTODIANS; do wait_for 120 "custodian $i to close its decision of turn 2 under the stop of serial 2" closed_under "$i" 2 2; done
       for i in $(live_servers); do on "server-$i" server.sh let-gate-go; done
       note "every server's gate is let go: what stood at it goes through, under the stop"
-      i=0
-      while [ "$i" -lt 20 ]; do
+      # Long enough for a restore and its record on the run's machines.
+      t0=$SECONDS
+      while [ $((SECONDS - t0)) -lt $((20 * TEMPO)) ]; do
         if moved_by_all 2 "$from" > /dev/null; then note "FAILED: the move of turn 2 was recorded under the operator's stop"; return 1; fi
-        sleep 1; i=$((i + 1))
+        sleep 1
       done
-      note "for 20 s under the stop no custodian recorded the move of turn 2"
+      note "for $((20 * TEMPO)) s under the stop no custodian recorded the move of turn 2"
       stop_list 3 "the lift of the operator's stop"
       # A server that restored under the stop is not confirmed, and holds the
       # key until the decision the stop closed ends its life — 15 min by
@@ -96,7 +97,10 @@ mode_ring() {
       # anew, and no share is released while that server may hold one
       # (ADR 0045, decision 7; ADR 0044, decision 5).
       note "the move of turn 2 is decided anew once the decisions the stop closed have run out their life (15 min by default)"
-      wait_for 1260 "every custodian to record the move of turn 2, decided anew after the lift" moved_by_all 2 "$from"
+      # The wait is that life, which no machine's pace changes, and a move's
+      # own wait after it.
+      life=$((900 + 360 * TEMPO))
+      TEMPO=1 wait_for "$life" "every custodian to record the move of turn 2, decided anew after the lift" moved_by_all 2 "$from"
     fi
     wait_for 300 "every custodian to record the move of turn $turn" moved_by_all "$turn" "$from"
     to="$(moved_by_all "$turn" "$from")"
@@ -177,9 +181,11 @@ mode_stop() {
   wait_for 60 "server 1's sentinel to halt under the operator's stop" halted 1 0 operator
   wait_for 60 "server 1's hand to stop the model" the_model_stopped
   destroy server-1
-  stands 0 60
+  # Long enough for the move to be made without the stop — the primary
+  # held lost, the decision, the restore — on the run's machines.
+  stands 0 $((60 * TEMPO))
   nobody_decided || { note "FAILED: a custodian decided a move under the operator's stop"; return 1; }
-  note "under the operator's stop, with the primary destroyed, no custodian decided anything for 60 s"
+  note "under the operator's stop, with the primary destroyed, no custodian decided anything for $((60 * TEMPO)) s"
 }
 mode_lift() {
   step "6. the operator's stop, and its lift: the primary goes on in the same turn, and nothing has moved"
@@ -192,14 +198,15 @@ mode_lift() {
   nobody_decided || { note "FAILED: a custodian decided a move under no alarm"; return 1; }
   note "at the lift server 1 went on in turn 0, and no custodian decided anything"
 }
-# stands <turn> <seconds>: for that long no custodian records the move of the turn.
+# stands <turn> <seconds>: for that long, by the clock, no custodian records
+# the move of the turn.
 stands() {
-  local n=0 m
-  while [ "$n" -lt "$2" ]; do
+  local t0=$SECONDS m
+  while [ $((SECONDS - t0)) -lt "$2" ]; do
     for m in $SET; do
       if move_of "$m" "$1" > /dev/null 2>&1; then note "FAILED: $m recorded the move of turn $1"; return 1; fi
     done
-    sleep 1; n=$((n + 1))
+    sleep 1
   done
 }
 

@@ -121,7 +121,10 @@ disown "$GUARD"
 
 # --- 1. the programs ------------------------------------------------------------------------------------------------
 step "1. the programs, built from $(git -C "$ROOT" rev-parse --short HEAD)"
-echo "$MODE" > "$EVIDENCE/mode.txt"
+# The waits of a mode are a workstation's own: on machines (run.sh) they
+# are times TEMPO.
+TEMPO=1
+echo "$MODE" > "$EVIDENCE/mode.txt"; echo "$TEMPO" > "$EVIDENCE/tempo.txt"
 git -C "$ROOT" rev-parse HEAD > "$EVIDENCE/code-rev.txt"
 # What the run is made of — the code and this kit, its records aside — and
 # what of it differs from that commit.
