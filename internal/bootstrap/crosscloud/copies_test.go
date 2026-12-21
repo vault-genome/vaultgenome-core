@@ -277,8 +277,10 @@ func TestCopies_WhatIsNotGiven(t *testing.T) {
 	require.ErrorContains(t, err, "it answers no such question")
 }
 
-// One asker is given one file at a time, and no more bundles are given at
-// once than the server's host says; a file given ends what it held.
+// One asker is given, of a chain, one file at a time and the chain's
+// heartbeat beside it — a file of another chain too —, and no more bundles
+// are given at once than the server's host says; a file given ends what it
+// held.
 func TestCopies_OneFileAtATimeAndBundlesBounded(t *testing.T) {
 	t.Parallel()
 	f := makeCopiesFixture(t, func(c *CopiesConfig) { c.BundlesAtOnce = 1 })
@@ -294,11 +296,20 @@ func TestCopies_OneFileAtATimeAndBundlesBounded(t *testing.T) {
 	}
 	record := sentinel.RecordName(4)
 
-	// Custodian 1 is being given a record: it is given nothing beside it;
-	// custodian 2 is.
+	// Custodian 1 is being given a record of a chain: it is given nothing
+	// more of that chain beside it, and a file of another chain it is;
+	// custodian 2 is given that record.
 	g, release, err := f.receiver.OpenCopy(f.asksFor(custodianAsks(1), f.own, 3, record, 0))
 	require.NoError(t, err)
-	busy(f.asksFor(custodianAsks(1), f.own, 3, sentinel.SharesName(4), 0), `custodian 1 ("custodian-1") is being given a file; one asker is given one file at a time`)
+	busy(f.asksFor(custodianAsks(1), f.own, 3, sentinel.SharesName(4), 0), `custodian 1 ("custodian-1") is being given a file of the chain `)
+	busy(f.asksFor(custodianAsks(1), f.own, 3, sentinel.SharesName(4), 0), ` sealed in turn 3; one asker is given, of a chain, one file at a time and its heartbeat beside it`)
+	g3, release3, err := f.receiver.OpenCopy(f.asksFor(custodianAsks(1), f.other, 2, record, 0))
+	require.NoError(t, err)
+	given(t, g3, release3)
+	beat, releaseBeat, err := f.receiver.OpenCopy(f.asksFor(custodianAsks(1), f.own, 3, sentinel.HeartbeatFile, 0))
+	require.NoError(t, err)
+	busy(f.asksFor(custodianAsks(1), f.own, 3, sentinel.HeartbeatFile, 0), `is being given a file of the chain `)
+	given(t, beat, releaseBeat)
 	g2, release2, err := f.receiver.OpenCopy(f.asksFor(custodianAsks(2), f.own, 3, record, 0))
 	require.NoError(t, err)
 	given(t, g2, release2)

@@ -430,9 +430,9 @@ the file by its name in the outbox, and — for a bundle whose taking
 stopped — the byte to go on from. A custodian's question is under its
 signing key, and a fleet server's under its sentinel's key. A custodian
 is given no bundle. A question is answered within two minutes of the
-time it names, by the server's clock; one asker is given one file at a
-time, and no more than two bundles are given at once unless the server's
-host says otherwise. A file the server does not hold is answered so,
+time it names, by the server's clock; one asker is given, of a chain, one
+file at a time and the chain's heartbeat beside it, and no more than two
+bundles are given at once unless the server's host says otherwise. A file the server does not hold is answered so,
 and the asker takes it elsewhere.
 
 A holder takes, pass after pass, what it lacks of each chain it keeps a
@@ -449,7 +449,12 @@ sentinel's key, of that turn under this policy, and reported on by the
 chip and the measurement the policy pins for it; every other file by the
 digest a record or the heartbeat names. Which chains a holder keeps is its host's to say: the
 chain of a turn is its primary's, as the custodians' records of the ring
-have it.
+have it. Each chain is taken on passes of its own, its heartbeat on one
+and its other files on another: a server that does not answer — the
+primary of a turn that is gone — holds up only what it is asked for, and
+the newest heartbeat of every chain reaches the holder at its pace; a
+custodian counts the lease of a turn's sentinel by the heartbeats its copy
+holds (ADR 0045, decision 5).
 
 A bundle comes into a copy beside the outbox's files, under a name no
 reader of them looks at, and stands under its own name only when all of

@@ -124,6 +124,9 @@ type Copier struct {
 	held     map[string]map[uint64]sentinel.SealRecord
 	sharesOK map[string]map[uint64]bool
 	bundleOK map[string]map[uint64]bool
+	// said are the chains the holder's host said at Run's last asking, by
+	// name: what the run of each chain passes over.
+	said map[string]Chain
 }
 
 // New is a copier under cfg.
@@ -182,20 +185,96 @@ func (c *Copier) Pass(ctx context.Context) Report {
 	return rep
 }
 
-// Run passes until ctx ends, one pass every Every. What came and was not
-// kept is said in the log, and — at debug — what no server gave.
+// Run keeps the copies until ctx ends: every chain the holder's host says
+// (Chains) on runs of its own — its heartbeat on one, its other files on
+// another —, a pass of each every Every. A server that does not answer —
+// the primary of a turn that is gone — holds up only what it is asked for,
+// and the newest heartbeat of every chain reaches the holder at its pace:
+// a custodian counts the lease of a turn's sentinel by the heartbeats its
+// copy holds (ADR 0045, decision 5). The host is asked for its chains every
+// Every; a chain it no longer says is let go, and one it says again is
+// taken up anew. What came and was not kept is said in the log, and — at
+// debug — what no server gave.
 func (c *Copier) Run(ctx context.Context) error {
-	for {
-		rep := c.Pass(ctx)
-		for _, r := range rep.Refused {
-			c.log.Warn("a file of a copy came and was not kept", slog.String("file", r))
+	var (
+		runs = map[string]context.CancelFunc{}
+		wg   sync.WaitGroup
+	)
+	defer func() {
+		for _, stop := range runs {
+			stop()
 		}
-		for _, m := range rep.Missed {
-			c.log.Debug("a file of a copy was given by no server this pass", slog.String("file", m))
+		wg.Wait()
+	}()
+	for {
+		said := map[string]Chain{}
+		for _, ch := range c.cfg.Chains() {
+			said[ch.name()] = ch
+		}
+		c.mu.Lock()
+		c.said = said
+		c.mu.Unlock()
+		for name, stop := range runs {
+			if _, ok := said[name]; !ok {
+				stop()
+				delete(runs, name)
+			}
+		}
+		for name := range said {
+			if _, ok := runs[name]; ok {
+				continue
+			}
+			chainCtx, stop := context.WithCancel(ctx)
+			runs[name] = stop
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				c.keep(chainCtx, name)
+			}()
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-time.After(c.cfg.Every):
+		}
+	}
+}
+
+// keep keeps the chain of that name, as the host said it last, until ctx
+// ends: its heartbeat on a run of its own (beat), and its other files on
+// another (files).
+func (c *Copier) keep(ctx context.Context, name string) {
+	var beats sync.WaitGroup
+	beats.Add(1)
+	go func() {
+		defer beats.Done()
+		c.every(ctx, name, func(ch Chain, rep *Report) { c.beat(ctx, ch, rep) })
+	}()
+	c.every(ctx, name, func(ch Chain, rep *Report) { c.files(ctx, ch, rep) })
+	beats.Wait()
+}
+
+// every runs pass over the chain of that name, as the host said it last,
+// until ctx ends: once every Every, saying what came and was not kept, and
+// — at debug — what no server gave.
+func (c *Copier) every(ctx context.Context, name string, pass func(Chain, *Report)) {
+	for {
+		c.mu.Lock()
+		ch, ok := c.said[name]
+		c.mu.Unlock()
+		if ok {
+			var rep Report
+			pass(ch, &rep)
+			for _, r := range rep.Refused {
+				c.log.Warn("a file of a copy came and was not kept", slog.String("file", r))
+			}
+			for _, m := range rep.Missed {
+				c.log.Debug("a file of a copy was given by no server this pass", slog.String("file", m))
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
 		case <-time.After(c.cfg.Every):
 		}
 	}
@@ -212,32 +291,53 @@ func (c *Copier) check(ch Chain) error {
 	return nil
 }
 
-// chain is one pass over one chain: its heartbeat and compromise report,
-// and the lineage the heartbeat names; its records, from the sentinel's
-// last word down to the chain's first; the shares of each, and — for a
-// holder that takes bundles — the bundles a failover may restore, the
-// newest first.
+// chain is one pass over one chain: its heartbeat (beat), then what the
+// heartbeat says of it (files).
 func (c *Copier) chain(ctx context.Context, ch Chain, rep *Report) {
+	if c.beat(ctx, ch, rep) {
+		c.files(ctx, ch, rep)
+	}
+}
+
+// beat is one pass over a chain's heartbeat: the newest its sentinel said
+// in the chain's turn, and its compromise report beside it. It reports
+// whether the chain is one this holder keeps a copy of, its place made.
+func (c *Copier) beat(ctx context.Context, ch Chain, rep *Report) bool {
 	name := ch.name()
 	if err := c.check(ch); err != nil {
 		rep.Missed = append(rep.Missed, name+": "+err.Error())
-		return
+		return false
 	}
 	// The copy is the copier's to keep where its host says, and nothing
 	// else makes that place: a fleet server's host and a custodian's name
 	// a directory of their own for each chain, and leave it to this.
 	if err := os.MkdirAll(ch.Dir, 0o700); err != nil {
 		rep.Missed = append(rep.Missed, name+": the place the copy is kept in: "+err.Error())
-		return
+		return false
 	}
-	hb, first, ok := c.heartbeat(ctx, ch, rep)
-	if first != nil {
+	if _, first, _ := c.heartbeat(ctx, ch, rep); first != nil {
 		c.compromise(ctx, ch, *first, rep)
 	}
-	if ok {
-		c.lineage(ctx, ch, hb, rep)
+	return true
+}
+
+// files is one pass over what the newest heartbeat of a chain its copy
+// holds says of it: the lineage the heartbeat names; the records, from
+// the sentinel's last word down to the chain's first; the shares of each,
+// and — for a holder that takes bundles — the bundles a failover may
+// restore, the newest first. Nothing before the copy holds a heartbeat of
+// the chain.
+func (c *Copier) files(ctx context.Context, ch Chain, rep *Report) {
+	name := ch.name()
+	if c.check(ch) != nil {
+		return
 	}
-	if !ok || hb.Last == nil {
+	hb, _, err := sentinel.ReadHeartbeat(ch.Dir, ch.Key)
+	if err != nil || ofChain(ch, hb.Turn(), hb) != nil {
+		return
+	}
+	c.lineage(ctx, ch, hb, rep)
+	if hb.Last == nil {
 		return // nothing of the sentinel's says how far the chain goes
 	}
 	top := hb.Last.Generation

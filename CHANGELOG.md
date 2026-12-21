@@ -925,6 +925,17 @@ given release can still open.
 
 ### Fixed
 
+- **A holder keeps each chain, and its heartbeat, on runs of their own**
+  (`internal/genome/copies`, `internal/bootstrap/crosscloud`; ADR 0044,
+  decision 7). On the ring as built, with the primary of a turn
+  destroyed, a holder's questions for files of its chain waited out the
+  transport's timeout there, and the newest heartbeat of the sentinel the
+  move went to reached a custodian's copy too late for its lease: the
+  sentinel halted before it sealed the generation that does the move.
+  Each chain's heartbeat and its other files are now taken on runs of
+  their own, and a server gives one asker, of a chain, one file at a time
+  and the chain's heartbeat beside it.
+
 - **A copier makes the place of the copy it keeps**
   (`internal/genome/copies`). A fleet server's copier wrote the files of
   its copy of another server's chain into the directory its host named

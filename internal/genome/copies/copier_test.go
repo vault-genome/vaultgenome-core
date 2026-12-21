@@ -10,6 +10,8 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -201,6 +203,195 @@ func (l *lockedBuffer) String() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.b.String()
+}
+
+// byChain is a way to the fleet that answers each question by the chain it
+// names — the sentinel —, and counts the questions of each.
+type byChain struct {
+	mu      sync.Mutex
+	asked   map[string]int
+	answers map[string]func(ctx context.Context, name string) (io.ReadCloser, error)
+}
+
+func (b *byChain) OpenCopy(ctx context.Context, _ string, question []byte) (io.ReadCloser, error) {
+	var q struct{ Sentinel, Name string }
+	_ = json.Unmarshal(question, &q)
+	b.mu.Lock()
+	b.asked[q.Sentinel]++
+	answer := b.answers[q.Sentinel]
+	b.mu.Unlock()
+	return answer(ctx, q.Name)
+}
+
+func (b *byChain) questions(sentinelID string) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.asked[sentinelID]
+}
+
+// Each chain is kept on a run of its own: a server that does not answer —
+// the primary of a turn that is gone — holds up only the chain it is asked
+// for, and the newest heartbeat of the other is taken pass after pass
+// beside it. A chain the host no longer says is let go.
+func TestRun_AChainThatDoesNotAnswerHoldsUpNoOther(t *testing.T) {
+	goneKey, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+	must(t, err)
+	liveKey, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+	must(t, err)
+	way := &byChain{asked: map[string]int{}, answers: map[string]func(context.Context, string) (io.ReadCloser, error){}}
+	cfg, gone := holder(t, way)
+	gone.Key = goneKey.Public()
+	live := gone
+	live.Key, live.Dir = liveKey.Public(), t.TempDir()
+	goneID, liveID := sentinel.KeyID(goneKey.Public()), sentinel.KeyID(liveKey.Public())
+	var mu sync.Mutex
+	heartbeat := heartbeatNaming(t, liveKey, live, nil)
+	letGo := make(chan struct{}, 64)
+	way.answers[goneID] = func(ctx context.Context, _ string) (io.ReadCloser, error) {
+		<-ctx.Done() // a server that is gone: no answer comes
+		letGo <- struct{}{}
+		return nil, ctx.Err()
+	}
+	way.answers[liveID] = func(_ context.Context, name string) (io.ReadCloser, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if name != sentinel.HeartbeatFile {
+			return nil, kms.ErrCopyAbsent
+		}
+		return io.NopCloser(bytes.NewReader(heartbeat)), nil
+	}
+	chains := []Chain{gone, live}
+	cfg.Chains = func() []Chain {
+		mu.Lock()
+		defer mu.Unlock()
+		return chains
+	}
+	cfg.Every = 5 * time.Millisecond
+	c, err := New(cfg)
+	must(t, err)
+	ctx, stop := context.WithCancel(context.Background())
+	ended := make(chan error, 1)
+	go func() { ended <- c.Run(ctx) }()
+	holds := func(want []byte) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		got, err := os.ReadFile(filepath.Join(live.Dir, sentinel.HeartbeatFile))
+		return err == nil && bytes.Equal(got, want)
+	}
+	waitUntil := func(what string, ok func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); !ok(); time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s; the questions: %d of the chain that does not answer, %d of the other", what, way.questions(goneID), way.questions(liveID))
+			}
+		}
+	}
+
+	// The chain that does not answer is asked; the other is copied beside it.
+	mu.Lock()
+	first := heartbeat
+	mu.Unlock()
+	waitUntil("the heartbeat of the chain that answers was not taken while the other waited", func() bool { return holds(first) })
+	// A newer heartbeat is taken at a later pass, the other chain waiting still.
+	time.Sleep(2 * time.Millisecond)
+	mu.Lock()
+	heartbeat = heartbeatNaming(t, liveKey, live, nil)
+	newer := heartbeat
+	mu.Unlock()
+	waitUntil("the newer heartbeat of the chain that answers was not taken while the other waited", func() bool { return holds(newer) })
+	if way.questions(goneID) == 0 {
+		t.Fatal("the chain that does not answer was not asked")
+	}
+
+	// The host no longer says the chain that does not answer: it is let go
+	// — the question waiting for its server ends — and asked nothing more.
+	mu.Lock()
+	chains = []Chain{live}
+	mu.Unlock()
+	select {
+	case <-letGo:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the question of the chain the host no longer says was not let go")
+	}
+	asked := way.questions(goneID)
+	waitUntil("the chain the host no longer says was asked again", func() bool {
+		before := way.questions(goneID)
+		time.Sleep(50 * time.Millisecond)
+		return way.questions(goneID) == before && before == asked
+	})
+	stop()
+	if err := <-ended; !errors.Is(err, context.Canceled) {
+		t.Fatalf("a run whose context ended: %v", err)
+	}
+}
+
+// A chain's heartbeat is taken on a run of its own: a record no server
+// gives in time — the server asked for it is gone, and holds the question
+// — holds up no heartbeat of the chain, and the newest is taken pass after
+// pass beside it.
+func TestRun_TheHeartbeatWaitsOnNoOtherFile(t *testing.T) {
+	key, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+	must(t, err)
+	way := &byChain{asked: map[string]int{}, answers: map[string]func(context.Context, string) (io.ReadCloser, error){}}
+	cfg, ch := holder(t, way)
+	ch.Key = key.Public()
+	var mu sync.Mutex
+	beat := func() []byte {
+		turn := ch.Turn.Turn
+		now := time.Now().UTC()
+		h, err := sentinel.SignHeartbeat(sentinel.Heartbeat{Sentinel: sentinel.KeyID(key.Public()), Seq: 1, At: now, StartedAt: now,
+			Status: sentinel.StatusWatching, Last: &sentinel.Link{Generation: 1, BundleSHA256: strings.Repeat("ab", 32), SealedAt: now},
+			Custody: &sentinel.HeartbeatCustody{PolicySerial: ch.Turn.PolicySerial, PolicySHA256: ch.Turn.PolicySHA256, Turn: &turn,
+				Holders: []sentinel.Holder{{Index: 1, Custodian: "custodian-1"}, {Index: 2, Custodian: "custodian-2"}, {Index: 3, Custodian: "custodian-3"}}},
+			Nonce: bytes.Repeat([]byte{1}, sentinel.HeartbeatNonceBytes)}, key)
+		must(t, err)
+		raw, err := json.Marshal(h)
+		must(t, err)
+		return raw
+	}
+	heartbeat := beat()
+	way.answers[sentinel.KeyID(key.Public())] = func(ctx context.Context, name string) (io.ReadCloser, error) {
+		switch name {
+		case sentinel.CompromiseFile:
+			return nil, kms.ErrCopyAbsent // the sentinel reported none
+		case sentinel.HeartbeatFile:
+		default:
+			<-ctx.Done() // the record the heartbeat names: asked of a server that is gone
+			return nil, ctx.Err()
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		return io.NopCloser(bytes.NewReader(heartbeat)), nil
+	}
+	cfg.Chains = func() []Chain { return []Chain{ch} }
+	cfg.Every = 5 * time.Millisecond
+	c, err := New(cfg)
+	must(t, err)
+	ctx, stop := context.WithCancel(context.Background())
+	ended := make(chan error, 1)
+	go func() { ended <- c.Run(ctx) }()
+	holds := func(want []byte) bool {
+		got, err := os.ReadFile(filepath.Join(ch.Dir, sentinel.HeartbeatFile))
+		return err == nil && bytes.Equal(got, want)
+	}
+	for i := 0; i < 3; i++ {
+		mu.Lock()
+		want := heartbeat
+		mu.Unlock()
+		for deadline := time.Now().Add(10 * time.Second); !holds(want); time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("heartbeat %d of the chain was not taken while its record waited", i+1)
+			}
+		}
+		time.Sleep(2 * time.Millisecond)
+		mu.Lock()
+		heartbeat = beat()
+		mu.Unlock()
+	}
+	stop()
+	if err := <-ended; !errors.Is(err, context.Canceled) {
+		t.Fatalf("a run whose context ended: %v", err)
+	}
 }
 
 // Of two heartbeats of one sentinel the newer is the one said later by its
