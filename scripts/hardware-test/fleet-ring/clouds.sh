@@ -46,6 +46,17 @@ BIN_ON=/opt/fr/bin     # the programs, as the runner built them
 GCP_SERVER=n2d-standard-8
 [ "$LAYOUT" != one-cloud ] || GCP_SERVER=n2d-standard-4
 
+# Compute Engine offers SEV-SNP on N2D in few regions — authority-quorum's
+# machines stood in europe-west4, us-central1, europe-west3 and
+# asia-southeast1 —, and us-east4 refuses it in every zone, as
+# authority-quorum's records of 2026-11-29 found and the rehearsal's first
+# run again. Five servers need places of their own, and
+# three custodians as well: in the rehearsal, where every machine stands on
+# Compute Engine, a machine's place is the zone it stands in, no two servers
+# in one zone and no two custodians (gcp_up). In three clouds a place is a
+# region. Each list of zones begins with a zone where authority-quorum's
+# machines stood.
+#
 # where <machine>: where the machine stands in the run's layout — its cloud,
 # its zones (Compute Engine) or region, its type, its chip's family.
 where() {
@@ -53,27 +64,41 @@ where() {
   case "$LAYOUT:$1" in
     *:server-1) echo "gcp europe-west4-a,europe-west4-b,europe-west4-c $GCP_SERVER gcp-sev-snp" ;;
     three-clouds:server-2) echo "aws $AWS_REGION m6a.2xlarge aws-sev-snp" ;;
-    one-cloud:server-2) echo "gcp us-east4-a,us-east4-b,us-east4-c $GCP_SERVER gcp-sev-snp" ;;
+    one-cloud:server-2) echo "gcp us-central1-a,us-central1-c,us-central1-b,us-central1-f $GCP_SERVER gcp-sev-snp" ;;
     three-clouds:server-3) echo "azure $AZ_LOCATION Standard_DC8as_v5 azure-sev-snp" ;;
-    one-cloud:server-3) echo "gcp europe-west1-b,europe-west1-c,europe-west1-d $GCP_SERVER gcp-sev-snp" ;;
-    *:server-4) echo "gcp us-central1-a,us-central1-b,us-central1-c,us-central1-f $GCP_SERVER gcp-sev-snp" ;;
+    one-cloud:server-3) echo "gcp asia-southeast1-a,asia-southeast1-b,asia-southeast1-c $GCP_SERVER gcp-sev-snp" ;;
+    *:server-4) echo "gcp us-central1-c,us-central1-a,us-central1-b,us-central1-f $GCP_SERVER gcp-sev-snp" ;;
     *:server-5) echo "gcp europe-west3-a,europe-west3-b,europe-west3-c $GCP_SERVER gcp-sev-snp" ;;
     *:custodian-1) echo "gcp europe-west4-a,europe-west4-b,europe-west4-c n2d-standard-2 gcp-sev-snp-vtpm" ;;
     three-clouds:custodian-2) echo "aws $AWS_REGION m6a.large aws-sev-snp" ;;
-    one-cloud:custodian-2) echo "gcp us-east4-a,us-east4-b,us-east4-c n2d-standard-2 gcp-sev-snp-vtpm" ;;
+    one-cloud:custodian-2) echo "gcp us-central1-c,us-central1-a,us-central1-b,us-central1-f n2d-standard-2 gcp-sev-snp-vtpm" ;;
     three-clouds:custodian-3) echo "azure $AZ_LOCATION Standard_DC4as_v5 azure-sev-snp" ;;
-    one-cloud:custodian-3) echo "gcp europe-west1-b,europe-west1-c,europe-west1-d n2d-standard-2 gcp-sev-snp-vtpm" ;;
+    one-cloud:custodian-3) echo "gcp europe-west3-a,europe-west3-b,europe-west3-c n2d-standard-2 gcp-sev-snp-vtpm" ;;
     *:reserve-1) gz="europe-west3-a,europe-west3-b,europe-west3-c"; echo "gcp $gz n2d-standard-2 gcp-sev-snp-vtpm" ;;
     *) echo "clouds.sh: no place for $1 in $LAYOUT" >&2; return 1 ;;
   esac
 }
 # place_of <machine>: its place as the policy names it — its cloud and
-# region. This run's, in place of lib.sh's.
+# region, or in the rehearsal the zone it stands in. This run's, in place of
+# lib.sh's.
 place_of() {
   local cloud zones _
   read -r cloud zones _ <<< "$(where "$1")" || return 1
-  if [ "$cloud" = gcp ]; then zones="${zones%%,*}"; zones="${zones%-*}"; fi
+  if [ "$cloud" = gcp ] && [ "$LAYOUT" = one-cloud ]; then
+    zones="$(cat "$W/zone.$1")"
+  elif [ "$cloud" = gcp ]; then
+    zones="${zones%%,*}"; zones="${zones%-*}"
+  fi
   echo "$cloud-$zones"
+}
+# taken <machine> <zone>: in the rehearsal, another machine of its kind — a
+# server, a custodian — stands in the zone already.
+taken() {
+  local f
+  for f in "$W/zone.${1%%-*}"-*; do
+    [ -f "$f" ] && [ "$f" != "$W/zone.$1" ] && [ "$(cat "$f")" = "$2" ] && return 0
+  done
+  return 1
 }
 family_of() { local _a _b _c f; read -r _a _b _c f <<< "$(where "$1")"; echo "$f"; }
 
@@ -166,6 +191,7 @@ gcp_up() {
   for round in $(seq 1 10); do
     again=0
     for z in ${2//,/ }; do
+      if [ "$LAYOUT" = one-cloud ] && taken "$m" "$z"; then continue; fi
       if gcloud compute instances create "$name" --project "$PROJECT" --zone "$z" \
           --machine-type "$type" --min-cpu-platform "AMD Milan" \
           --confidential-compute-type SEV_SNP --maintenance-policy TERMINATE \
@@ -179,7 +205,11 @@ gcp_up() {
         log "   $m: $type, $family, in $z, at $(cat "$W/ip.$m") (round $round)"
         return 0
       fi
-      said="$(tr -s '\n ' '  ' < "$W/up-$m.err" | cut -c1-300)"
+      # What the zone said, in one line: Google's own sentence when there is
+      # one, as authority-quorum's boot reads it.
+      said="$(tr -s '\n ' '  ' < "$W/up-$m.err")"
+      case "$said" in *"message: A "*) said="A ${said#*message: A }"; said="${said%% For more information*}" ;; esac
+      said="$(printf '%s' "$said" | cut -c1-300)"
       if grep -q 'configuration_availability\|is not supported in the' "$W/up-$m.err"; then
         log "   $z does not offer this configuration for $m: $said"
       elif grep -q 'ZONE_RESOURCE_POOL_EXHAUSTED\|currently unavailable\|does not have enough resources' "$W/up-$m.err"; then

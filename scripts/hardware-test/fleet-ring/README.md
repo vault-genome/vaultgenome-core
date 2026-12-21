@@ -108,6 +108,11 @@ on Compute Engine — the rehearsal —; `three-clouds`, the stage's fleet and
 custodians on Compute Engine, EC2 and Azure (the table above). The modes on
 machines are `ring`, `stale`, `stop`, `lift` and `split`. `VG_GCP_PROJECT`
 names the project; the AWS and Azure command lines are the runner's own.
+Compute Engine offers SEV-SNP in few regions — the rehearsal's machines
+stand in europe-west4, us-central1, europe-west3 and asia-southeast1, where
+authority-quorum's stood —, and five servers need places of their own: in
+the rehearsal a machine's place is the zone it stands in, no two servers in
+one zone and no two custodians; in three clouds a place is a region.
 
 Every machine is reached the same way, whatever cloud it stands in: over ssh,
 as the user `vg`, with the run's own key, its host key given it by the run so
