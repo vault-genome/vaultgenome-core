@@ -5,9 +5,13 @@
 # A server of the fleet, on its own machine: what it is made of before the
 # operator signs the policy, and what is done to it in a run. The runner
 # calls it in the machine's home (lib.sh, on), with the machine's
-# environment: VG_INDEX (its place in the fleet's list), VG_BIN, VG_TEE,
-# VG_ADDR and VG_PORTS (its API and its health), VG_RUN (where the run's
-# machines stand, for what it serves to name). acp-bootstrap itself is
+# environment: VG_INDEX (its place in the fleet's list), VG_BIN, VG_TEE (its
+# chip's family: simulated on a workstation, a family of real chips on a
+# machine of the clouds — gcp-sev-snp, gcp-sev-snp-vtpm, aws-sev-snp,
+# azure-sev-snp), VG_ADDR (the address the policy names it at, and its
+# certificate),
+# VG_LISTEN (where it listens; VG_ADDR when unset) and VG_PORTS (its API and
+# its health, which only the machine itself asks). acp-bootstrap itself is
 # started by the runner.
 #
 #   server.sh provision        its sentinel's key, its tripwire armed on the
@@ -30,6 +34,20 @@ cmd="${1:?server.sh: provision, registry, hold-gate, let-gate-go, stop-copies or
 # model_tree <dir>: a tree in a genome's shape — the description, two
 # fixtures with their references, the weights as a file — where a machine
 # has no model: what the hand trains on and the gate holds a restore to.
+# On a machine of the clouds the model's runtime is the training kits' own
+# (gcp-failover/common.sh: python, the worker, the base model; and the
+# recipe, training-continuity/recipe.sh), which the runner put beside this
+# kit.
+real() { [ "$VG_TEE" != simulated ]; }
+# shellcheck source=chip.sh
+. "$KIT_DIR/chip.sh"
+if real; then
+  # shellcheck source=../gcp-failover/common.sh
+  . "$KIT_DIR/../gcp-failover/common.sh"
+  # shellcheck source=../training-continuity/recipe.sh
+  . "$KIT_DIR/../training-continuity/recipe.sh"
+fi
+
 model_tree() {
   mkdir -p "$1/adapter"
   python3 - "$1" <<'PY'
@@ -53,7 +71,10 @@ provision() {
   read -r port_http port_health <<< "$VG_PORTS"
   # Its chip: on a workstation, a simulated TEE of its own, on the fleet's
   # image (one workload descriptor for every server).
-  head -c 32 /dev/urandom > tee.seed && chmod 600 tee.seed
+  # Its chip: on a workstation a simulated TEE of its own, on the fleet's
+  # image (one workload descriptor for every server); on a machine of the
+  # clouds the machine's own, which signs its reports.
+  real || { head -c 32 /dev/urandom > tee.seed && chmod 600 tee.seed; }
   # Its certificate, made here for the address it answers at; its key
   # stays here. Every machine that asks it holds it to the operator's
   # bundle of the fleet's certificates (fleet-cas.pem).
@@ -66,43 +87,105 @@ provision() {
   # the record (ADR 0043): every turn's sentinel of this server stands on it.
   "$VG_BIN/acpctl" sentinel arm --outbox armed --key sentinel.seed --tripwire "$H/canary" > armed.json
   # The ring starts on server 1, with the model as provisioned; the others
-  # have nothing until a move restores it there.
-  [ "$VG_INDEX" != 1 ] || model_tree "$H/model"
+  # have nothing until a move restores it there. On a machine, the recipe's
+  # first generation.
+  if [ "$VG_INDEX" = 1 ]; then
+    if real; then
+      rm -rf "$H/model"
+      vg finetune --base /opt/base --base-name "$BASE_REPO" "${DATA[@]}" --out "$H/model" "${RECIPE[@]}" --steps "$STEPS_0" > live/first-genome.json 2> live/first-genome.log
+    else
+      model_tree "$H/model"
+    fi
+  fi
   # The gate's door answers each fixture of the restored genome with the
   # reference it holds, as the right model would — and waits while the
   # runner holds the gate (gate.hold).
-  cat > door.sh <<EOF
+  if real; then
+    # On a machine the model's own door, which runs the restored genome on
+    # every fixture — waiting, as on a workstation, while the runner holds
+    # the gate.
+    cat > door.sh <<EOF
+#!/bin/sh
+while [ -e "$H/gate.hold" ]; do sleep 0.2; done
+PYTHONPATH=/opt/worker TOKENIZERS_PARALLELISM=false exec /opt/vg/bin/python -m vg_genome door --genome "\$1" --base /opt/base --device cpu
+EOF
+  else
+    cat > door.sh <<EOF
 #!/bin/sh
 cat > /dev/null
 while [ -e "$H/gate.hold" ]; do sleep 0.2; done
 exec python3 -c "import json,sys; fx = json.load(open(sys.argv[1] + '/fixtures.json'))['fixtures']; print(json.dumps({'outputs': {f['id']: f['expected'] for f in fx}}))" "\$1"
 EOF
+  fi
   chmod 755 door.sh
   # Training, while the hand lets it run: new weights every twelve seconds,
   # written whole and put in place. The sentinel seals a state that has not
   # changed for its settle (4 s), looking once in its interval (3 s): a
   # state that lasts longer than the two is sealed.
   local weights="$H/model/adapter/adapter_model.safetensors"
-  TRAIN="trap 'exit 0' TERM; i=0; while :; do i=\$((i+1)); echo \"lora weights, epoch \$i\" > $weights.next && mv $weights.next $weights; sleep 12; done" \
+  if real; then
+    # On a machine the recipe goes on, eighty steps a generation, from the
+    # step the genome says it is at; the next state takes the model's place
+    # in two renames, which a stop (SIGTERM) does not part: one that comes
+    # in between is kept, and ends training once the model is whole again.
+    # The hand's own names (.next, .was) are its, not training's.
+    cat > train.sh <<EOF
+#!/bin/bash
+set -u
+M="$H/model"
+while :; do
+  step=\$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["training"]["step"])' "\$M/genome.json")
+  rm -rf "\$M.trained"
+  PYTHONPATH=/opt/worker TOKENIZERS_PARALLELISM=false /opt/vg/bin/python -m vg_genome finetune --continue "\$M" --base /opt/base --steps \$((step + 80)) --out "\$M.trained" >> "$H/live/train.json" 2>> "$H/live/train.log" || exit 1
+  stop=no
+  trap 'stop=yes' TERM
+  mv "\$M" "\$M.replaced" && mv "\$M.trained" "\$M" && rm -rf "\$M.replaced"
+  trap - TERM
+  [ "\$stop" = no ] || exit 0
+done
+EOF
+    chmod 755 train.sh
+    TRAIN_COMMAND='["/bin/bash", "'"$H"'/train.sh"]'
+  else
+    TRAIN_COMMAND=""
+  fi
+  TRAIN="trap 'exit 0' TERM; i=0; while :; do i=\$((i+1)); echo \"lora weights, epoch \$i\" > $weights.part && mv $weights.part $weights; sleep 12; done" \
+  TRAIN_COMMAND="$TRAIN_COMMAND" \
   PORT_HTTP="$port_http" PORT_HEALTH="$port_health" python3 - "$H" <<'PY'
 import json, os, sys
 H, e = sys.argv[1], os.environ
 tree = H + "/tree"
+family = e["VG_TEE"]
+custody = {"policy_path": H + "/policy.json", "operator_kid": "operator-1", "operator_public_key_path": H + "/operator.pem"}
+gate = {"command": [H + "/door.sh", "{genome}"], "atol": 0.01, "rtol": 0.001, "required": True}
+if family == "simulated":
+    tee = {"provider": family, "insecure_simulation": True, "workload_descriptor": "acp-bootstrap-destination-v1", "seed_path": H + "/tee.seed"}
+    custody["insecure_simulated_custodians"] = True
+    train = {"command": ["sh", "-c", e["TRAIN"]]}
+else:
+    # The machine's chip signs its reports, and seals its key files
+    # (seal-keys); what it holds every other machine of the ring to is the
+    # registry the ring's anchors build (server.sh registry).
+    tee = {"provider": family, "workload_descriptor": "acp-bootstrap-destination-v1"}
+    if family == "azure-sev-snp":
+        # PCR 10 is IMA's, which moves as files are read (ADR 0037).
+        tee["vtpm_quote_pcrs"] = tee["vtpm_seal_pcrs"] = "sha256:0-9,11-14"
+    custody["custodian_verifiers"] = H + "/verifiers.json"
+    gate["timeout_seconds"] = 300
+    train = {"command": json.loads(e["TRAIN_COMMAND"])}
 cfg = {
-    "http": {"listen_address": e["VG_ADDR"] + ":" + e["PORT_HTTP"], "bearer_token_file": H + "/api_token",
+    "http": {"listen_address": e.get("VG_LISTEN", e["VG_ADDR"]) + ":" + e["PORT_HTTP"], "bearer_token_file": H + "/api_token",
              "tls": {"enabled": True, "server_cert": H + "/server.crt", "server_key": H + "/server.key",
                      "client_cas": tree + "/shared/tls/ca.crt"}},
-    "tee": {"provider": e["VG_TEE"], "insecure_simulation": True, "workload_descriptor": "acp-bootstrap-destination-v1",
-            "seed_path": H + "/tee.seed"},
+    "tee": tee,
     "source_authority": {},
-    "custody": {"policy_path": H + "/policy.json", "operator_kid": "operator-1", "operator_public_key_path": H + "/operator.pem",
-                "insecure_simulated_custodians": True},
+    "custody": custody,
     "genome": {
         "restore_dir": H + "/restored", "rescan_seconds": 1,
-        "gate": {"command": [H + "/door.sh", "{genome}"], "atol": 0.01, "rtol": 0.001, "required": True},
+        "gate": gate,
         "ring": {
             "server": int(e["VG_INDEX"]), "sentinel_key": H + "/sentinel.seed", "chains_dir": H + "/chains", "model_dir": H + "/model",
-            "train": {"command": ["sh", "-c", e["TRAIN"]]},
+            "train": train,
             # The servers ask one another as the custodians ask them: each
             # held to the fleet's bundle, with a client certificate of the
             # deployment's CA.
@@ -113,11 +196,19 @@ cfg = {
             "sentinel": {"tripwires": [H + "/canary"], "arming": H + "/armed/arming.json", "custodian_ca": H + "/word-cas.pem"},
         },
     },
-    "health": {"listen_address": e["VG_ADDR"] + ":" + e["PORT_HEALTH"]},
+    "health": {"listen_address": "127.0.0.1:" + e["PORT_HEALTH"]},
     "log": {"level": "debug", "format": "json"},
 }
 json.dump(cfg, open(H + "/config.json", "w"), indent=2)
 PY
+  if real; then
+    # Its chip's AMD product, for the ring's anchors.
+    chip_chain
+    # Its key files sealed to this chip, before it prints what it is.
+    "$VG_BIN/acp-bootstrap" seal-keys -config "$H/config.json" > live/seal-keys.json
+    # What a vTPM measured of this boot, for the ring's anchors.
+    case "$VG_TEE" in gcp-sev-snp-vtpm | azure-sev-snp) "$VG_BIN/acp-bootstrap" identity -config "$H/config.json" > boot.json ;; esac
+  fi
   "$VG_BIN/acp-bootstrap" identity -config "$H/config.json" -fleet > identity.json
   python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["arming"])' armed.json > arming.txt
   echo "https://$VG_ADDR:$port_http" > endpoint.txt

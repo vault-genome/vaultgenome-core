@@ -126,6 +126,22 @@ stop_machine() {
   signal "$1" KILL
 }
 
+# --- the operator's -------------------------------------------------------------------------------------------------
+
+# anchors servers|all: the ring's anchors, by what its servers — or all its
+# machines — printed of themselves (anchors.py), in OP/anchors.json; with,
+# for a machine of a real chip, its chip's product and what its vTPM
+# measured of the boot.
+anchors() {
+  local m f dirs=()
+  for m in $(for i in $SERVERS; do echo "server-$i"; done) $([ "$1" = servers ] || holders); do
+    mkdir -p "$OP/machines/$m" && cp "$OP/identity-$m.json" "$OP/machines/$m/identity.json"
+    for f in product boot.json; do get "$m" "$f" "$OP/machines/$m/$f" 2> /dev/null || true; done
+    dirs+=("$OP/machines/$m")
+  done
+  python3 "$KIT/anchors.py" "$OP/anchors.json" "${dirs[@]}"
+}
+
 # --- waiting --------------------------------------------------------------------------------------------------------
 
 # alive: every daemon of the run runs still, but those of a machine the run
@@ -146,9 +162,11 @@ alive() {
 }
 # wait_for <seconds> <what is waited for> <command> [args...]: until the
 # command holds, once a second; the run fails, saying what it waited for,
-# when it does not within the time, or when a daemon of it ended.
+# when it does not within the time, or when a daemon of it ended. The time
+# is a workstation's, times the run's TEMPO: on machines a generation takes
+# minutes, where a dry run's takes seconds.
 wait_for() {
-  local s="$1" what="$2" n=0; shift 2
+  local s=$(( $1 * ${TEMPO:-1} )) what="$2" n=0; shift 2
   until "$@" > /dev/null; do
     alive || return 1
     n=$((n + 1))
