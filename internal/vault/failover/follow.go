@@ -396,30 +396,64 @@ func (e *Executor) following() (*Following, *sentinel.Rejected, error) {
 	return findFollowing(e.cfg.Outbox, e.cfg.StandbyOutbox, e.cfg.Policy, e.from, *e.to.Sentinel, nil, sets, e.took, e.cfg.Primary, e.cfg.StandbySentinel)
 }
 
-// followingInTheFleet is following under a policy that names a fleet: the
-// move of this executor's turn may have gone to any server of the fleet but
-// the primary — each custodian chooses for itself —, and this custodian
-// looks, in its copy of the outbox each has in the turn after, for the
-// first record of that turn that it can follow. The first that can be
-// followed, in the order of the fleet, is the one; what was set aside on
-// the way is the first that was.
+// followingInTheFleet is following under a policy that names a fleet
+// (FindRingFollowing), with this executor's wiring: the turn it is of, its
+// copies of the fleet's outboxes, and the verifiers of the servers'
+// sentinels it was wired with.
 func (e *Executor) followingInTheFleet() (*Following, *sentinel.Rejected, error) {
-	p := e.cfg.Policy
 	sets, err := e.setsNow()
 	if err != nil {
 		return nil, nil, err
 	}
+	return e.cfg.Policy.ringFollowing(*e.ring, e.cfg.Fleet, sets, e.took, e.sentinels)
+}
+
+// FindRingFollowing is FindFollowing under a policy that names a fleet: the
+// move of the turn the ring is in may have gone to any server of the fleet
+// but its primary — each custodian chooses for itself —, and the custodian
+// looks, in its copy of the outbox each has in the turn after, for the
+// first record of that turn that it can follow. The first that can be
+// followed, in the order of the fleet, is the one; what was set aside on
+// the way is the first that was. fleet gives the custodian's copy of the
+// outbox a server has in a turn (Config.Fleet): of the primary in the turn
+// the ring is in, of every other server in the turn after. Each sentinel's
+// reports are held to its server as the policy pins it, by anchors
+// (Policy.FleetVerifiers). It is what a custodian's host looks for outside
+// its log, between its decisions, before it follows (Executor.
+// FollowIfCarriedOut).
+func (p Policy) FindRingFollowing(ring Ring, fleet func(server uint32, turn uint64) string, sets SetResolver, took func(sentinel.SealRecord) bool, anchors func(kind tee.Provider) *tee.VerifierSpec) (*Following, *sentinel.Rejected, error) {
+	if !p.NamesFleet() {
+		return nil, nil, fmt.Errorf("failover: policy serial %d names no fleet: its move goes to the standby it names (FindFollowing)", p.Serial)
+	}
+	sentinels := map[uint32]tee.Verifier{}
+	for _, s := range p.Fleet.Servers {
+		var err error
+		if _, sentinels[s.Index], err = p.FleetVerifiers(s.Index, anchors); err != nil {
+			return nil, nil, err
+		}
+	}
+	return p.ringFollowing(ring, fleet, sets, took, sentinels)
+}
+
+// ringFollowing is FindRingFollowing with the verifiers of the servers'
+// sentinels, by the server's index.
+func (p Policy) ringFollowing(ring Ring, fleet func(server uint32, turn uint64) string, sets SetResolver, took func(sentinel.SealRecord) bool, sentinels map[uint32]tee.Verifier) (*Following, *sentinel.Rejected, error) {
+	from, err := p.sentinelOf(ring.Primary)
+	if err != nil {
+		return nil, nil, err
+	}
+	after := sentinel.RingTurn{PolicySerial: p.Serial, PolicySHA256: hex.EncodeToString(p.Digest()), Turn: ring.Turn + 1}
+	primaryOutbox := fleet(ring.Primary, ring.Turn)
 	var rejected *sentinel.Rejected
 	for _, s := range p.Fleet.Servers {
-		if s.Index == e.ring.Primary {
+		if s.Index == ring.Primary {
 			continue
 		}
-		outbox, verifier := e.cfg.Fleet(s.Index, e.ring.Turn+1), e.sentinels[s.Index]
 		own, err := p.sentinelOf(s.Index)
 		if err != nil {
 			return nil, nil, err
 		}
-		f, aside, err := findFollowing(e.cfg.Outbox, outbox, p, e.from, own, e.turnAfter(), sets, e.took, e.cfg.Primary, verifier)
+		f, aside, err := findFollowing(primaryOutbox, fleet(s.Index, ring.Turn+1), p, from, own, &after, sets, took, sentinels[ring.Primary], sentinels[s.Index])
 		switch {
 		case err != nil:
 			return nil, nil, fmt.Errorf("fleet server %d: %w", s.Index, err)

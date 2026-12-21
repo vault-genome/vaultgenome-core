@@ -33,8 +33,10 @@ type BoardConfig struct {
 	Fleet func(server uint32, turn uint64) (outbox string)
 	// Events reads this custodian's own log: the turn of the ring, its
 	// primary and the compromise reports the custodian decided on are read
-	// from it, and from nothing else.
-	Events func() []audit_event.AuditEvent
+	// from it, and from nothing else. A log that cannot be read is an
+	// error, and the board counts nothing by it: no log is no turn, and
+	// an empty one would be the first.
+	Events func() ([]audit_event.AuditEvent, error)
 	// Stop reads the operator's stop list as it stands now
 	// (KeeperConfig.Stop).
 	Stop StopList
@@ -345,7 +347,10 @@ func (b *Board) View() (BoardView, error) {
 // statement it verified of each server, as the board keeps them: taken
 // with the board free to take answers.
 func (b *Board) counted() (BoardOwn, uint64, map[uint32]boardKept, error) {
-	events := b.cfg.Events()
+	events, err := b.cfg.Events()
+	if err != nil {
+		return BoardOwn{}, 0, nil, fmt.Errorf("failover: this custodian's log, which its board is counted by: %w", err)
+	}
 	pr, err := ReadProgress(b.p, events)
 	if err != nil {
 		return BoardOwn{}, 0, nil, err

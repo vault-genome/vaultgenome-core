@@ -1111,6 +1111,12 @@ func TestRing_AServerThatDoesNotGoOnLeavesTheTurnToBeMoved(t *testing.T) {
 	if rep, ok, err := follower.FollowIfCarriedOut(); err != nil || ok {
 		t.Fatalf("custodian two follows what fleet server 2 sealed under one word: %+v, %v", rep, err)
 	}
+	// Its host, looking outside its log, finds nothing to follow either, and
+	// sets aside what the executor does.
+	tookByTwo := func(rec sentinel.SealRecord) bool { return tookByLog(r.custodians[1].audit.Events(), rec) }
+	if f, rejected, err := r.pol.FindRingFollowing(Ring{Turn: 0, Primary: 1}, r.executorConfig(2).Fleet, sets, tookByTwo, simulatedAnchor); err != nil || f != nil || rejected == nil || !strings.Contains(rejected.Reason, "the words of 1 machine(s) of the set it was dealt to") {
+		t.Fatalf("custodian two's host looks for a move to follow: %+v, set aside %+v, %v", f, rejected, err)
+	}
 
 	// The custodians wait for the server as long as their decisions live,
 	// and no longer.
@@ -1177,11 +1183,30 @@ func TestRing_AServerThatDoesNotGoOnLeavesTheTurnToBeMoved(t *testing.T) {
 		tend(t, next[i])
 		two.answer(endpoint(i), next[i])
 	}
+	// Before fleet server 3 seals, its host finds nothing outside the log,
+	// and a look under it records nothing.
+	if c, rejected, err := r.pol.FindRingContinuation(r.executorConfig(1).Fleet(3, 1), 0, 3, released[1], sets, r.servers[2].sentinelVerifier()); err != nil || c != nil || rejected != nil {
+		t.Fatalf("custodian one's host looks for the move before fleet server 3 sealed: %+v, set aside %+v, %v", c, rejected, err)
+	}
+	if cr, done, aside, err := exs[1].ContinueOnce(released[1]); err != nil || done || aside != nil || cr.Generation != 0 || kindsOf(r.custodians[0])[audit_event.KindChainContinued] != 0 {
+		t.Fatalf("custodian one looks once before fleet server 3 sealed: %+v, done %t, set aside %+v, %v", cr, done, aside, err)
+	}
 	canary, results = r.primary(3, 1, restored, parent, two)
 	r.heard(3, 1, next)
 	r.wordsTaken(3, 1, next)
 	writeModel(t, restored, "weights trained on fleet server 3", 1.5, -2)
 	first := r.sealed(3, 1, last.Generation+1)
+	// Its host finds the first record of turn 1 outside the log, as the
+	// executor does; and custodian one records it in one look under it.
+	for _, i := range []int{1, 3} {
+		c, rejected, err := r.pol.FindRingContinuation(r.executorConfig(i).Fleet(3, 1), 0, 3, released[i], sets, r.servers[2].sentinelVerifier())
+		if err != nil || c == nil || rejected != nil || c.Record.Generation != first.Generation || c.Record.BundleSHA256 != first.BundleSHA256 {
+			t.Fatalf("custodian %d's host looks for the move once fleet server 3 sealed: %+v, set aside %+v, %v", i, c, rejected, err)
+		}
+	}
+	if cr, done, aside, err := exs[1].ContinueOnce(released[1]); err != nil || !done || aside != nil || cr.Generation != first.Generation || kindsOf(r.custodians[0])[audit_event.KindChainContinued] != 1 {
+		t.Fatalf("custodian one looks once after fleet server 3 sealed: %+v, done %t, set aside %+v, %v", cr, done, aside, err)
+	}
 	for _, i := range []int{1, 3} {
 		cr, err := exs[i].Continue(ctx, released[i])
 		must(t, err)
@@ -1201,7 +1226,12 @@ func TestRing_AServerThatDoesNotGoOnLeavesTheTurnToBeMoved(t *testing.T) {
 			t.Fatalf("custodian %d recorded another generation as the move of the turn: %v", i, err)
 		}
 	}
-	// Custodian two follows — to fleet server 3, past what server 2 sealed.
+	// Custodian two's host finds the move to follow outside its log — to
+	// fleet server 3, past what server 2 sealed —; and custodian two follows
+	// it.
+	if f, rejected, err := r.pol.FindRingFollowing(Ring{Turn: 0, Primary: 1}, r.executorConfig(2).Fleet, sets, tookByTwo, simulatedAnchor); err != nil || f == nil || rejected != nil || f.Server != 3 || f.Record.Generation != first.Generation || f.Record.BundleSHA256 != first.BundleSHA256 {
+		t.Fatalf("custodian two's host looks for a move to follow once fleet server 3 went on: %+v, set aside %+v, %v", f, rejected, err)
+	}
 	follower, err = New(r.executorConfig(2))
 	must(t, err)
 	rep, ok, err := follower.FollowIfCarriedOut()
@@ -1456,5 +1486,24 @@ func TestRingExecutor_RecordsTheOneMoveOfItsTurn(t *testing.T) {
 	}
 	if got := kindsOf(c)[audit_event.KindChainContinued]; got != 1 {
 		t.Fatalf("%d moves of turn 0 on the log", got)
+	}
+}
+
+// What a custodian's host looks with outside its log under a fleet is of
+// a fleet: under a policy that names one standby its move is looked for
+// with FindCustodianContinuation and FindFollowing. And a move goes to a
+// server of the fleet, and to no other.
+func TestRingFinders_AreOfAPolicyThatNamesAFleet(t *testing.T) {
+	q := newQuorum(t)
+	released := Released{DecisionID: "d-1", Generation: 1, BundleSHA256: strings.Repeat("a", 64)}
+	if _, _, err := q.pol.FindRingContinuation(t.TempDir(), 0, 2, released, OwnSet(q.pol, q.verifiers), nil); err == nil || !strings.Contains(err.Error(), "names no fleet: its move goes to the standby it names") {
+		t.Errorf("a move of the ring looked for under a policy that names one standby: %v", err)
+	}
+	if _, _, err := q.pol.FindRingFollowing(Ring{}, func(uint32, uint64) string { return t.TempDir() }, OwnSet(q.pol, q.verifiers), nil, simulatedAnchor); err == nil || !strings.Contains(err.Error(), "names no fleet: its move goes to the standby it names") {
+		t.Errorf("a move of the ring to follow under a policy that names one standby: %v", err)
+	}
+	r := newRing(t)
+	if _, _, err := r.pol.FindRingContinuation(r.outboxOf(2, 1), 0, 9, released, OwnSet(r.pol, r.verifiers), r.servers[1].sentinelVerifier()); err == nil || !strings.Contains(err.Error(), "names no fleet server of index 9") {
+		t.Errorf("a move of the ring looked for on a server the fleet does not have: %v", err)
 	}
 }

@@ -50,7 +50,7 @@ func TestNewBoard_AMachineOfTheReserveKeepsItsBoardInItsPlace(t *testing.T) {
 		ask := r.machineAsks(spare, named, 3)
 		ask.Set = inForce
 		return BoardConfig{Ask: ask, Fleet: func(uint32, uint64) string { return "" },
-			Events: spare.audit.Events, Stop: stop, Place: 3}
+			Events: logOf(spare), Stop: stop, Place: 3}
 	}
 	b, err := NewBoard(good())
 	if err != nil || b.me.Index != 3 || b.me.SigningKeyID != named.SigningKeyID {
@@ -60,7 +60,7 @@ func TestNewBoard_AMachineOfTheReserveKeepsItsBoardInItsPlace(t *testing.T) {
 		ask := r.asksAs(1)
 		ask.Set = inForce
 		cfg := BoardConfig{Ask: ask, Fleet: func(uint32, uint64) string { return "" },
-			Events: r.custodians[0].audit.Events, Stop: stop, Place: place}
+			Events: logOf(r.custodians[0]), Stop: stop, Place: place}
 		if _, err := NewBoard(cfg); err != nil {
 			t.Fatalf("custodian 1's board, given the place %d: %v", place, err)
 		}
@@ -73,7 +73,7 @@ func TestNewBoard_AMachineOfTheReserveKeepsItsBoardInItsPlace(t *testing.T) {
 		"a machine of the reserve past the places":          {func(c *BoardConfig) { c.Place = 4 }, "is kept by a custodian of policy serial"},
 		"a machine of the reserve that names another place": {func(c *BoardConfig) { c.Ask.Asker.Index = 2 }, "is kept by a custodian of policy serial"},
 		"a custodian given another place": {func(c *BoardConfig) {
-			c.Ask, c.Events, c.Place = r.asksAs(1), r.custodians[0].audit.Events, 2
+			c.Ask, c.Events, c.Place = r.asksAs(1), logOf(r.custodians[0]), 2
 		}, "is kept by a custodian of policy serial"},
 		"a key the policy does not name for it": {func(c *BoardConfig) { c.Ask.Key = r.pol.Custody.Custodians[0].SigningKey() }, "names another signing key"},
 		"no set in force under a reserve":       {func(c *BoardConfig) { c.Ask.Set = nil }, "names a reserve, and a re-dealing changes its set"},

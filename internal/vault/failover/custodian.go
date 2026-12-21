@@ -571,11 +571,8 @@ func (e *Executor) takenUp(rep Report, open OpenDecision) Report {
 	return rep
 }
 
-// closes is when a custodian's decision is closed: the policy's decision
-// life after it was recorded, by this custodian's clock.
-func (e *Executor) closes(open OpenDecision) time.Time {
-	return open.DecidedAt.Add(e.cfg.Policy.Custody.DecisionLife())
-}
+// closes is when a custodian's decision is closed (OpenDecision.Closes).
+func (e *Executor) closes(open OpenDecision) time.Time { return open.Closes(e.cfg.Policy) }
 
 // carryOut carries a custodian's open decision out, until it is closed:
 // its share released to the standby, and the standby's receipt confirmed.

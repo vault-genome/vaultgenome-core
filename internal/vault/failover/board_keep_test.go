@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -81,7 +82,7 @@ func (r *ring) board(i int, via StatementAsker, edit ...func(*BoardConfig)) *Boa
 // its copy of an outbox (holderOutbox).
 func (r *ring) boardAs(c *custodian, holder string, ask StatementAsk, edit ...func(*BoardConfig)) *Board {
 	r.t.Helper()
-	cfg := BoardConfig{Ask: ask, Events: c.audit.Events,
+	cfg := BoardConfig{Ask: ask, Events: logOf(c),
 		Fleet: func(server uint32, turn uint64) string { return r.holderOutbox(holder, server, turn) },
 		Stop:  func() (revocation.List, error) { return c.stop, nil }}
 	for _, e := range edit {
@@ -90,6 +91,12 @@ func (r *ring) boardAs(c *custodian, holder string, ask StatementAsk, edit ...fu
 	b, err := NewBoard(cfg)
 	must(r.t, err)
 	return b
+}
+
+// logOf is custodian c's log as its board reads it (BoardConfig.Events):
+// the drill keeps it in memory, and it is always read.
+func logOf(c *custodian) func() ([]audit_event.AuditEvent, error) {
+	return func() ([]audit_event.AuditEvent, error) { return c.audit.Events(), nil }
 }
 
 // machinesSaid has the three servers of the ring say what machines they
@@ -496,6 +503,26 @@ func TestBoard_WhatItsCustodianCannotRead(t *testing.T) {
 	if v, err := r.board(2, nil).View(); err == nil || !strings.Contains(err.Error(), "rollback refused") || len(v.Lines) != 0 {
 		t.Errorf("a board under a policy its custodian has left: %+v, %v", v, err)
 	}
+
+	// A log that cannot be read at all: no turn is read from it — an
+	// empty log would be turn 0 —, and the board counts nothing by it,
+	// ranks nothing and chooses nothing.
+	unread := errors.New("the log's store cannot be read")
+	b := r.board(1, nil, func(cfg *BoardConfig) {
+		cfg.Events = func() ([]audit_event.AuditEvent, error) { return nil, unread }
+	})
+	if v, err := b.View(); !errors.Is(err, unread) || !strings.Contains(err.Error(), "which its board is counted by") || len(v.Lines) != 0 {
+		t.Errorf("a board over a log that cannot be read: %+v, %v", v, err)
+	}
+	if held, err := b.HeldWhole(); !errors.Is(err, unread) || held.Whole != nil {
+		t.Errorf("what a board over a log that cannot be read holds whole: %+v, %v", held, err)
+	}
+	if order, err := b.Order(); !errors.Is(err, unread) || len(order.Ranked) != 0 {
+		t.Errorf("a board over a log that cannot be read ranks %+v, %v", order.Ranked, err)
+	}
+	if chosen, err := b.Choose(context.Background()); !errors.Is(err, unread) || chosen.Server != 0 {
+		t.Errorf("a board over a log that cannot be read chooses %+v, %v", chosen, err)
+	}
 }
 
 // What keeps no board: a policy with no fleet, one that cannot ask, one
@@ -506,7 +533,7 @@ func TestNewBoard_Refusals(t *testing.T) {
 	q := newQuorum(t)
 	good := func() BoardConfig {
 		return BoardConfig{Ask: r.asksAs(1), Fleet: func(uint32, uint64) string { return "" },
-			Events: r.custodians[0].audit.Events, Stop: func() (revocation.List, error) { return revocation.List{}, nil }}
+			Events: logOf(r.custodians[0]), Stop: func() (revocation.List, error) { return revocation.List{}, nil }}
 	}
 	if _, err := NewBoard(good()); err != nil {
 		t.Fatalf("a board as it is kept: %v", err)

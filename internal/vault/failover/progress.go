@@ -103,6 +103,13 @@ type OpenDecision struct {
 	ReportedLast          *uint64
 }
 
+// Closes is when the decision is closed under policy p: the policy's
+// decision life after it was recorded, by the custodian's clock (ADR 0042,
+// decision 5).
+func (o OpenDecision) Closes(p Policy) time.Time {
+	return o.DecidedAt.Add(p.Custody.DecisionLife())
+}
+
 // cause is the alarm the decision was taken on, as the custodian's word in
 // the turn after names it (sentinel.Word.Cause).
 func (o OpenDecision) cause() *sentinel.MoveCause {

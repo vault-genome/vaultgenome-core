@@ -892,6 +892,20 @@ given release can still open.
   second generation of turn 2 is held whole. Each board holds the
   primary's statement of turn 2 with the word of the machine that came
   in. Only tests changed.
+- **A custodian's host looks for the move of the ring outside its log**
+  (`internal/vault/failover`). The words that let the server a move went
+  to go on are acts on the custodian's log, and the executor of the ring
+  waited for that server with the log open: a host that runs its keepers'
+  acts on the same log could not have given them. The first record of
+  the turn after is now looked for outside the log
+  (`Policy.FindRingContinuation`), and so is the move to follow
+  (`Policy.FindRingFollowing`); one look under the log records the move,
+  or closes a decision whose life ran out with the server not gone on
+  (`Executor.ContinueOnce`, `OpenDecision.Closes`). `Executor.Continue`
+  and the executor's following go through the same code. A board counts
+  nothing by a log it cannot read: its custodian's log is read with an
+  error (`BoardConfig.Events`), for no log is no turn, and an empty one
+  would be turn 0.
 
 ### Fixed
 
