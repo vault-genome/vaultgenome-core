@@ -1611,10 +1611,12 @@ func (h *custodianHost) chainsFrom(ctx context.Context, r statement.Redealing) e
 // one), on this host's keys — not the keeper that tends the shares, whose
 // knowledge is its passes', and a pass may still be on its way when the
 // watch ends. It opens no audit log of its own: the log is one handle's at
-// a time, the failover's while it runs, and the failover has it read that
-// log on before each thing it asks (failover.Holder.ReadOn). Nil when the
-// host has not tended the primary's chain.
-func (h *custodianHost) holding() (*failover.Keeper, error) {
+// a time, the failover's while it runs, and the keeper reads it through
+// the failover's handle (events) when it is made — under a fleet a keeper
+// holds its turn to the log then — and before each thing the failover asks
+// (failover.Holder.ReadOn). It writes nothing there. Nil when the host has
+// not tended the primary's chain.
+func (h *custodianHost) holding(events func() []audit_event.AuditEvent) (*failover.Keeper, error) {
 	h.mu.Lock()
 	kc, ok := h.primary, h.tendsPrimary
 	h.mu.Unlock()
@@ -1622,7 +1624,7 @@ func (h *custodianHost) holding() (*failover.Keeper, error) {
 		return nil, nil
 	}
 	kc.Journal = func(act func([]audit_event.AuditEvent, func(audit_event.Kind, []byte) error) error) error {
-		return act(nil, nil)
+		return act(events(), nil)
 	}
 	// The keeper that tends the chain keeps the copy of it: this one, made
 	// beside it for a failover, writes nothing there.

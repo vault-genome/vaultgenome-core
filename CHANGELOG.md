@@ -809,6 +809,13 @@ given release can still open.
   follows; a decision declined it decides anew once its board has asked
   the fleet again. Under a fleet `-outbox`, `-standby-outbox`,
   `-confirm-wait` and `-ask-standby-every` are refused.
+- **A ring of built programs moves three times in a row**
+  (`test/integration`): four fleet servers — acp-bootstrap in fleet
+  mode, each on a simulated chip of its own, with a model that trains —
+  and three custodians — sagvd failover under the policy that names the
+  fleet. The primary of each turn is destroyed, and the custodians move
+  the genome to a server their boards choose, which goes on under their
+  words; three times, each on the primary the move before made.
 
 ### Changed
 
@@ -924,6 +931,13 @@ given release can still open.
   would be turn 0.
 
 ### Fixed
+
+- **The keeper a custodian's failover holds by reads the log**
+  (`cmd/sagvd`). It was made with no log to read, and under a fleet a
+  keeper holds its turn to the log when it is made: an empty log is turn
+  0, and a decision of a custodian of the ring in turn 1 ended its run.
+  It reads the log through the failover's handle, and writes nothing
+  there.
 
 - **A holder keeps each chain, and its heartbeat, on runs of their own**
   (`internal/genome/copies`, `internal/bootstrap/crosscloud`; ADR 0044,

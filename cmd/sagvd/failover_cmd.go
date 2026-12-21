@@ -677,7 +677,7 @@ func (r *failoverRun) onTheLog(resumed bool, act func(*failover.Executor) error)
 	if r.host != nil {
 		// What it holds is what its log and its keys say when the standby
 		// asks, by a keeper of the run's own that reads this log.
-		held, err := r.host.holding()
+		held, err := r.host.holding(xcc.AuditChain.Events)
 		if err != nil {
 			return failoverOutput{}, err
 		}
