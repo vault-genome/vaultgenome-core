@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
@@ -142,6 +143,14 @@ type custodianHost struct {
 	inForce  map[string]int
 	began    map[string]time.Time
 	said     map[string]string
+
+	// ring is this host's side of a ring, under a policy that names a fleet
+	// (openRing): its copies of the fleet's outboxes, its board, what
+	// verifies a fleet server's report. Nil under a policy that names one
+	// standby. logOpen is the log as what holds the floor has it open, for
+	// what reads the log beside the acts that change it (readLog).
+	ring    *ringSide
+	logOpen atomic.Pointer[openLog]
 }
 
 // tending is one keeper of this host, and whether it has left its shares
@@ -156,12 +165,19 @@ type tending struct {
 	// once this policy's failover is carried out, of the primary's chain it
 	// closed, beside the keeper of the standby's (tendStandby); and, under
 	// a policy after the one a chain was dealt under, of that chain, from
-	// this custodian's own copy of it (chainsBefore). What the custodian
-	// holds of a closed chain it holds still, and its set is dealt anew
-	// with it. earlier are those of them of the chains before this policy.
+	// this custodian's own copy of it (chainsBefore); under a fleet, of each
+	// turn whose move is done (tendTurn). What the custodian holds of a
+	// closed chain it holds still, and its set is dealt anew with it.
+	// earlier are those of them whose chains the keeper that counts counts
+	// with its own: of the chains before this policy, and under a fleet of
+	// the turns before.
 	closed  []*failover.Keeper
 	earlier []*failover.Keeper
-	left    bool // under host.floor
+	// after says that the keeper is the turn after's, while the move of the
+	// turn the ring is in is under way (tendAfter): it holds a part of what
+	// this machine holds, and no round of a re-dealing is taken beside it.
+	after bool
+	left  bool // under host.floor
 }
 
 // keepers are the tending's keepers: the one whose word is answered with,
@@ -383,28 +399,25 @@ func startCustodian(cfg Config, clock shared_time.Clock, mat *materials, pol fai
 // asked in says of a share it is asked for: it holds none.
 var errNoShareYet = errors.New("failover: this machine of the reserve has come into no set yet, and holds no share")
 
-// startReserve is a machine of the policy's reserve until a re-dealing of
-// the custodians brings it into their set (ADR 0042, decision 8): it keeps
-// the re-dealings it is asked into, answers at its listener the
+// startReserve has h, a machine of the policy's reserve, wait until a
+// re-dealing of the custodians brings it into their set (ADR 0042, decision
+// 8): it keeps the re-dealings it is asked into, answers at its listener the
 // custodians that deal — for a key, for what its parcel holds and each
-// statement of it, for how its set came to be —, and comes in (comeIn).
-// It returns once a re-dealing stands for it: from then on it is a
-// custodian in the place that re-dealing gave it, and is run as one.
-func startReserve(ctx context.Context, cfg Config, clock shared_time.Clock, mat *materials, pol failover.Policy, custodianKeys failover.CustodianKeys, outbox string, primary tee.Verifier, askStandbyEvery, poll time.Duration, logger *slog.Logger) (*custodianHost, error) {
-	h, err := newCustodianHost(cfg, clock, mat, pol, custodianKeys, logger)
-	if err != nil {
-		return nil, err
-	}
+// statement of it, for how its set came to be —, and comes in (comeIn),
+// doing then what come does in the place it was given. It returns once a
+// re-dealing stands for it: from then on it is a custodian in that place,
+// and is run as one.
+func startReserve(ctx context.Context, h *custodianHost, poll time.Duration, come func() error) error {
 	h.reserve = true
 	if err := h.redeal(); err != nil {
-		return nil, err
+		return err
 	}
 	if err := h.listen(); err != nil {
-		return nil, err
+		return err
 	}
-	if err := h.comeIn(ctx, outbox, primary, askStandbyEvery, poll); err != nil {
+	if err := h.comeIn(ctx, poll, come); err != nil {
 		h.Close()
-		return nil, err
+		return err
 	}
 	// From here on it is a custodian of the set: it hears the set in force
 	// for it, and is heard by it, as the others are.
@@ -418,21 +431,22 @@ func startReserve(ctx context.Context, cfg Config, clock shared_time.Clock, mat 
 	}
 	if err != nil {
 		h.Close()
-		return nil, err
+		return err
 	}
-	return h, nil
+	return nil
 }
 
 // comeIn waits for a re-dealing to bring this machine of the reserve into
 // the custodians' set. A machine comes into one place: the one the first
 // re-dealing that asks it in gives it — kept where it keeps that
 // re-dealing, and read from there when it is started again. From then on
-// it keeps shares in that place: its keeper is the primary's chain's in
-// that place, and it takes its rounds after each pass of it. It asks how
-// the set it is asked into came to be, when it was not shown that. It
-// returns once a re-dealing stands for it, and with ctx's error when ctx
-// ends first.
-func (h *custodianHost) comeIn(ctx context.Context, outbox string, primary tee.Verifier, askStandbyEvery, poll time.Duration) error {
+// it keeps shares in that place — come is what it does then: under a
+// policy that names one standby it keeps the primary's chain there, under
+// one that names a fleet it takes its place in the ring —, and it takes its
+// rounds after each pass of its keeper. It asks how the set it is asked
+// into came to be, when it was not shown that. It returns once a
+// re-dealing stands for it, and with ctx's error when ctx ends first.
+func (h *custodianHost) comeIn(ctx context.Context, poll time.Duration, come func() error) error {
 	trouble := ""
 	for {
 		err := h.replacing.Learn(ctx, h.carrier)
@@ -442,7 +456,7 @@ func (h *custodianHost) comeIn(ctx context.Context, outbox string, primary tee.V
 			err = errors.Join(err, kerr)
 			if h.place != 0 {
 				h.logger.Info("this machine of the reserve is asked into the custodians' set", slog.Uint64("place", uint64(h.place)))
-				if err := h.tendPrimary(outbox, primary, askStandbyEvery); err != nil {
+				if err := come(); err != nil {
 					return err
 				}
 			}
@@ -652,7 +666,11 @@ func (h *custodianHost) goesOnWith() (bool, error) {
 // policy, reserve or none (failover.Replacing), and answers the others of
 // it, until it stands for each of them with every generation in force.
 func (h *custodianHost) redeal() error {
-	if h.kept == nil {
+	switch {
+	case h.kept == nil:
+		return nil
+	case len(h.pol.Custody.Reserve) == 0 && h.pol.NamesFleet():
+		// Under a fleet nothing of a policy before is gone on with (keeperConfig).
 		return nil
 	}
 	if len(h.pol.Custody.Reserve) == 0 {
@@ -1239,15 +1257,23 @@ func (h *custodianHost) keeperConfig() failover.KeeperConfig {
 		// What a re-dealing put in force for it, the lineage it was shown when
 		// it came into its set, and what verifies the machines of a set a
 		// re-dealing left.
-		kc.Machines, kc.Redealt, kc.Shown, kc.Inherited = h.machines, failover.KeptShares(h.kept), h.kept.Lineage, h.inherited
-		// What this policy inherits as of now: a re-dealing of a policy before
-		// it that this machine goes on with under it may come to stand for it
-		// only then (failover.KeeperConfig.Inherits). Asked at each pass while
-		// that is so, and said by the keeper when it is: nothing said here.
+		kc.Machines, kc.Redealt, kc.Shown = h.machines, failover.KeptShares(h.kept), h.kept.Lineage
+	}
+	if h.kept != nil && !h.pol.NamesFleet() {
+		// What this policy inherits of re-dealings under a policy before it,
+		// and as of now: a re-dealing of a policy before it that this machine
+		// goes on with under it may come to stand for it only then
+		// (failover.KeeperConfig.Inherits). Asked at each pass while that is
+		// so, and said by the keeper when it is: nothing said here. Under a
+		// fleet a keeper inherits nothing: a fleet the operator changes while
+		// its ring runs is not carried out (ADR 0044, What it assumes).
+		kc.Inherited = h.inherited
 		me := string(mat.AuthoritySigningKeyID)
 		kc.Inherits = func() ([]string, error) {
 			return failover.InheritedRedealings(h.pol, h.machines, h.kept, me, nil)
 		}
+	}
+	if h.kept != nil {
 		// Its word names what it can show of its lineage (Replacements.Shows):
 		// nothing before its re-dealings are opened (redeal).
 		kc.Shows = func() string {
@@ -1580,13 +1606,14 @@ func (h *custodianHost) chainsFrom(ctx context.Context, r statement.Redealing) e
 
 // holding is what this custodian holds between failovers, for a failover to
 // hold the generation the standby names to (failover.Config.Held): a keeper
-// of the primary's chain of its own, as tendPrimary last made one, on this
-// host's keys — not the keeper that tends the shares, whose knowledge is
-// its passes', and a pass may still be on its way when the watch ends. It
-// opens no audit log of its own: the log is one handle's at a time, the
-// failover's while it runs, and the failover has it read that log on before
-// each thing it asks (failover.Holder.ReadOn). Nil when the host has not
-// tended the primary's chain.
+// of the primary's chain of its own, as tendPrimary last made one (under a
+// fleet, of the chain of the turn the ring is in, as tendTurn last made
+// one), on this host's keys — not the keeper that tends the shares, whose
+// knowledge is its passes', and a pass may still be on its way when the
+// watch ends. It opens no audit log of its own: the log is one handle's at
+// a time, the failover's while it runs, and the failover has it read that
+// log on before each thing it asks (failover.Holder.ReadOn). Nil when the
+// host has not tended the primary's chain.
 func (h *custodianHost) holding() (*failover.Keeper, error) {
 	h.mu.Lock()
 	kc, ok := h.primary, h.tendsPrimary
@@ -1746,6 +1773,11 @@ func (h *custodianHost) listen() error {
 	// authenticates itself (failover.ChainCopy; ADR 0042, decision 6).
 	mux.HandleFunc("GET "+failover.ChainsPath, h.chains.ServeChains)
 	mux.HandleFunc("GET "+failover.ChainPath, h.chains.ServeChain)
+	if h.ring != nil {
+		// Its board, to the other custodians of its set: what they rank the
+		// fleet by beside their own (ADR 0044, decision 4).
+		mux.HandleFunc("POST "+failover.BoardPath, h.serveBoard)
+	}
 	if rs := h.replacing; rs != nil {
 		// What it says in the re-dealings of its set: an offer for a key,
 		// what its parcel holds and each statement of it, and how its set
@@ -1829,7 +1861,10 @@ func loadCustodianTLS(teeCfg TEEConfig, cfg TLSConfig) (tls.Certificate, error) 
 // custodian tends now, as it stands, or 404 before it has one. A word is
 // addressed to one sentinel, so the primary's is no answer to the
 // standby's: between a failover and its confirmed restore the standby's
-// sentinel is given a word it does not take, and asks again.
+// sentinel is given a word it does not take, and asks again. Under a fleet
+// the chain is the turn's, and while a move is under way the turn after's,
+// on the server the move went to (tendAfter): the sentinel of the turn's
+// primary is given that word then, and takes none.
 func (h *custodianHost) word(w http.ResponseWriter, _ *http.Request) {
 	var raw []byte
 	if t := h.tendingNow(); t != nil {
@@ -1849,6 +1884,9 @@ func (h *custodianHost) Addr() string { return h.ln.Addr().String() }
 // Close stops asking the other custodians, and answering.
 func (h *custodianHost) Close() {
 	h.stopHearing()
+	if h.ring != nil {
+		h.ring.close()
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	_ = h.server.Shutdown(ctx)
@@ -1902,7 +1940,10 @@ func (h *custodianHost) tendBeside(ctx context.Context, poll time.Duration, logg
 func (h *custodianHost) tend(ctx context.Context, t *tending, poll time.Duration, logger *slog.Logger) {
 	trouble := ""
 	for {
-		err := errors.Join(t.tend(ctx), h.rounds(ctx, t))
+		err := t.tend(ctx)
+		if !t.after {
+			err = errors.Join(err, h.rounds(ctx, t))
+		}
 		switch {
 		case ctx.Err() != nil:
 			return

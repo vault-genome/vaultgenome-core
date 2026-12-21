@@ -1,0 +1,191 @@
+// Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/vault-genome/vaultgenome-core/internal/genome/copies"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
+	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
+	"github.com/vault-genome/vaultgenome-core/test/fleettest"
+)
+
+// ringPolicy is the fixture's policy of three custodians as a ring's (ADR
+// 0044): the fleet of fleettest stands where the standby stood. edit makes
+// one of the custodians this authority, or none when nil.
+func (f *failoverFixture) ringPolicy(t *testing.T, name string, edit func(c *failover.Custody)) (string, failover.Policy) {
+	t.Helper()
+	p := f.readPolicy(t, f.custodyPolicyWith(t, name, edit))
+	p.Schema, p.Signature = "", nil
+	fleettest.Of(t, &p)
+	signed, err := failover.Sign(p, f.operator)
+	require.NoError(t, err)
+	require.Equal(t, failover.SchemaV5, signed.Schema)
+	raw, err := json.Marshal(signed)
+	require.NoError(t, err)
+	return writeFile(t, f.dir, name, raw), signed
+}
+
+// Under a policy that names a fleet the two ends of a move are fleet
+// servers, whose outboxes a custodian copies itself, and it waits for a
+// move for as long as its decision lives: what sagvd failover is told of
+// one standby is refused, each flag with why, before anything is opened.
+func TestFailoverCmd_UnderAFleetTheFlagsOfOneStandbyAreRefused(t *testing.T) {
+	f := newFailoverFixture(t)
+	path, pol := f.ringPolicy(t, "failover-fleet.json", nil)
+	for flag, args := range map[string][]string{
+		"-outbox":            {"-outbox", f.outbox},
+		"-standby-outbox":    {"-standby-outbox", f.outbox},
+		"-confirm-wait":      {"-confirm-wait", "1m"},
+		"-ask-standby-every": {"-ask-standby-every", "1m"},
+	} {
+		code, err := runFailoverCmd(context.Background(), append([]string{"-config", f.cfgPath, "-policy", path}, args...))
+		require.Equal(t, failoverExitFailed, code, flag)
+		require.ErrorContains(t, err, fmt.Sprintf("policy serial %d names a fleet: %s is not given", pol.Serial, flag), flag)
+	}
+	// And of one standby, the primary's outbox is what it watches.
+	code, err := runFailoverCmd(context.Background(), []string{"-config", f.cfgPath, "-policy", f.custodyPolicy(t)})
+	require.Equal(t, failoverExitFailed, code)
+	require.ErrorContains(t, err, "-outbox required: the primary's outbox, replicated here")
+}
+
+// A custodian of the ring, started: it gives the primary of turn 0 its
+// word of that turn — a key of its own, no share held —, makes the places
+// of its copies of the chains of the turn and of the turn after, and gives
+// its board at its listener to a question it takes, and to no other. Stopped
+// by a signal, it says so.
+func TestFailoverCmd_ACustodianOfTheRingStarts(t *testing.T) {
+	f := newFailoverFixture(t)
+	addr := f.asCustodianHost(t)
+	path, pol := f.ringPolicy(t, "failover-fleet-mine.json", f.mine(t, 2))
+	report := filepath.Join(f.dir, "report.json")
+	ctx, cancel := context.WithCancel(context.Background())
+	type result struct {
+		code int
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		code, err := runFailoverCmd(ctx, []string{"-config", f.cfgPath, "-policy", path, "-poll", "100ms", "-report", report})
+		done <- result{code, err}
+	}()
+	raw := ask(t, http.DefaultClient, "http://"+addr)
+
+	// Its board: a question it does not take is refused, and only a
+	// question is posted.
+	resp, err := http.Post("http://"+addr+failover.BoardPath, "application/json", bytes.NewReader([]byte("{}")))
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	require.Equal(t, http.StatusForbidden, resp.StatusCode)
+	resp, err = http.Get("http://" + addr + failover.BoardPath)
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	require.Equal(t, http.StatusMethodNotAllowed, resp.StatusCode)
+
+	cancel()
+	res := <-done
+	require.NoError(t, res.err)
+	require.Equal(t, failoverExitRestored, res.code)
+
+	// The word is of turn 0, to the sentinel of fleet server 1, offering a
+	// key of its own.
+	server1, ok := pol.FleetServer(1)
+	require.True(t, ok)
+	_, sid := server1.SentinelKey()
+	verifiers, err := pol.CustodianVerifiers(func(kind tee.Provider) *tee.VerifierSpec { return &tee.VerifierSpec{Provider: kind} })
+	require.NoError(t, err)
+	check, err := pol.WordCheck(pol.Custody.Custodians[1], sid, verifiers)
+	require.NoError(t, err)
+	zero := uint64(0)
+	check.Turn = &zero
+	w, next, err := sentinel.ParseWord(raw, check)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, w.Index)
+	require.Empty(t, w.Held)
+	standing, err := pol.Custody.Custodians[1].EscrowKey()
+	require.NoError(t, err)
+	require.False(t, next.Equal(standing), "the word offers a key of its own, not the escrow key of the policy")
+
+	// The places of its copies: the chain of turn 0 on server 1, and the
+	// chains of turn 1 on servers 2 and 3.
+	fleet := filepath.Join(f.cfg.CrossCloud.Custody.KeysDir, fleetDir)
+	for _, c := range []ringChain{{1, 0}, {2, 1}, {3, 1}} {
+		s, ok := pol.FleetServer(c.server)
+		require.True(t, ok)
+		_, id := s.SentinelKey()
+		info, err := os.Stat(filepath.Join(fleet, copies.ChainName(id, sentinel.RingTurn{PolicySerial: pol.Serial, PolicySHA256: hex.EncodeToString(pol.Digest()), Turn: c.turn})))
+		require.NoError(t, err, "the copy of server %d's chain of turn %d", c.server, c.turn)
+		require.True(t, info.IsDir())
+	}
+
+	var out failoverOutput
+	rep, err := os.ReadFile(report)
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(rep, &out))
+	require.Equal(t, "stopped", out.Status)
+	require.Equal(t, sid, out.Sentinel)
+}
+
+// The chains of the ring a custodian copies are its log's: of each turn
+// whose move is done its primary's, the primary's of the turn the ring is
+// in, and every other server's of the turn after.
+func TestChainsOf_TheRingAsTheLogHasIt(t *testing.T) {
+	p := failover.Policy{Fleet: &failover.Fleet{Servers: []failover.FleetServer{{Index: 1}, {Index: 2}, {Index: 3}}}}
+	require.Equal(t, []ringChain{{1, 0}, {2, 1}, {3, 1}}, chainsOf(p, failover.Ring{Turn: 0, Primary: 1}))
+	two := failover.Ring{Turn: 2, Primary: 3, Moves: []failover.Move{{Turn: 0, From: 1, To: 2}, {Turn: 1, From: 2, To: 3}}}
+	require.Equal(t, []ringChain{{1, 0}, {2, 1}, {3, 2}, {1, 3}, {2, 3}}, chainsOf(p, two))
+}
+
+// What reads a custodian's log beside the acts that change it — its board,
+// its copier — reads it through the handle a failover holds open while it
+// runs; with the floor free it opens the log for the read alone; held by an
+// act that has the log not open, it waits a moment, and says so rather
+// than read nothing.
+func TestCustodianHost_ReadsItsLogBesideTheActs(t *testing.T) {
+	f := newFailoverFixture(t)
+	h := &custodianHost{cfg: f.cfg, clock: shared_time.NewSystemClock()}
+	events, err := h.readLog()
+	require.NoError(t, err)
+	xcc, err := LoadCrossCloudMaterials(f.cfg, h.clock)
+	require.NoError(t, err)
+	want := xcc.AuditChain.Events()
+	require.Equal(t, len(want), len(events))
+
+	// A failover holds the floor with the log open: read through its handle.
+	h.floor.Lock()
+	h.logOpen.Store(&openLog{events: xcc.AuditChain.Events})
+	events, err = h.readLog()
+	require.NoError(t, err)
+	require.Equal(t, len(want), len(events))
+
+	// An act holds the floor, and nothing open is given to read by: it
+	// waits as the hearing waits for the floor, and says so.
+	h.logOpen.Store(nil)
+	began := time.Now()
+	events, err = h.readLog()
+	require.ErrorIs(t, err, errLogTaken)
+	require.Nil(t, events)
+	require.GreaterOrEqual(t, time.Since(began), time.Second)
+	h.floor.Unlock()
+	require.NoError(t, xcc.Close())
+
+	// The floor free again, the log is read.
+	events, err = h.readLog()
+	require.NoError(t, err)
+	require.Equal(t, len(want), len(events))
+}

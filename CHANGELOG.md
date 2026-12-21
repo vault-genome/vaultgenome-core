@@ -793,6 +793,22 @@ given release can still open.
   turns before, never while a decision of that turn is open or the
   operator's stop is in force for the ring; the records name the
   turn, and a share's the fleet's count.
+- **sagvd hosts a custodian of the ring** (ADR 0044, ADR 0045;
+  `cmd/sagvd`). Under a policy that names a fleet `sagvd failover` runs
+  a custodian of the ring — and a machine of its reserve once a
+  re-dealing brings it into the set — from turn to turn. It keeps its
+  own copies of the fleet's outboxes, by the ring its log has, in
+  `crosscloud.custody.keys_dir/fleet`; it keeps a board of the fleet and
+  gives it to the other custodians at `POST /v1/custody/board`; it tends
+  the keeper of the turn the ring is in, which counts by the board, with
+  the keepers of the turns before closed beside it. On a trigger it
+  decides, chooses the server by its board and releases under the
+  ring's gate; once the restore there is confirmed it gives that
+  server's sentinel its word for the turn after, waits for it with its
+  log closed, and records the move. A move the others carried out it
+  follows; a decision declined it decides anew once its board has asked
+  the fleet again. Under a fleet `-outbox`, `-standby-outbox`,
+  `-confirm-wait` and `-ask-standby-every` are refused.
 
 ### Changed
 

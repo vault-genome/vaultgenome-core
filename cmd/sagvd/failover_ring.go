@@ -1,0 +1,305 @@
+// Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package main
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
+)
+
+// ring is sagvd failover under a policy that names a fleet (ADR 0044, ADR
+// 0045): this host is a custodian of the ring — or a machine of its
+// reserve, until a re-dealing brings it into the set (ADR 0042, decision
+// 8) —, and it goes from turn to turn for as long as it runs, each turn as
+// its own log has the ring.
+//
+// In a turn it tends its shares of the turn's chain and of the turns
+// before, and watches the turn's primary on its own copy of that primary's
+// outbox. On a trigger it decides: it chooses the server the move goes to
+// by its board, releases its share there and confirms the restore from
+// that server's receipt. Then it gives that server's sentinel its word for
+// the turn after, and records the move once the server goes on: the ring is
+// in the turn after. A move the others carried out without it, it follows.
+// A decision that ran out, or a server that did not go on, leaves the turn
+// to be moved, and it watches again; a decision declined — under the
+// operator's stop, or with no server to go to — is decided anew once its
+// board has asked the fleet again.
+//
+// The audit log is opened for each thing there is to record, and for a
+// failover for as long as it is carried out: what this custodian waits for
+// otherwise it waits for with the log closed, so that its keepers can give
+// their words. It ends on a signal (failoverExitRestored), or on a failure.
+func (r *failoverRun) ring(ctx context.Context, inReserve bool) (int, error) {
+	if err := r.ringStands(); err != nil {
+		return failoverExitFailed, err
+	}
+	host, err := startRing(ctx, r.cfg, r.clock, r.mat, r.pol, *r.custodianKeys, inReserve, r.poll, r.logger)
+	switch {
+	case err != nil && ctx.Err() != nil:
+		return failoverExitRestored, printFailover(failoverOutput{Report: failover.Report{Status: "stopped", PolicySerial: r.pol.Serial}}, r.reportPath)
+	case err != nil:
+		return failoverExitFailed, err
+	}
+	defer host.Close()
+	r.host = host
+	r.logger.Info("the custodian of the ring answers for its word and gives its board", slog.String("address", host.Addr()),
+		slog.String("word", sentinel.WordPath), slog.String("board", failover.BoardPath))
+	for {
+		if ctx.Err() != nil {
+			return failoverExitRestored, printFailover(failoverOutput{Report: failover.Report{Status: "stopped", PolicySerial: r.pol.Serial}}, r.reportPath)
+		}
+		pr, err := host.ringProgress()
+		if err != nil {
+			return failoverExitFailed, err
+		}
+		ring := *pr.Ring
+		if pr.Open != nil && pr.Released != nil {
+			// The restore of this custodian's decision is confirmed: the move
+			// is under way, and is gone on with.
+			if e := r.moveOn(ctx, ring, *pr.Open, *pr.Released); e != nil {
+				return e.code, e.err
+			}
+			continue
+		}
+		if err := host.tendTurn(ring); err != nil {
+			return failoverExitFailed, err
+		}
+		watcher, err := failover.NewRingWatcher(r.pol, ring, host.fleetCopy(ring.Primary, ring.Turn), r.clock.Now, host.ring.anchors)
+		if err != nil {
+			return failoverExitFailed, err
+		}
+		if err := watcher.Keep(r.lastWord, r.logger); err != nil {
+			return failoverExitFailed, err
+		}
+		sid, err := ringSentinel(r.pol, ring.Primary)
+		if err != nil {
+			return failoverExitFailed, err
+		}
+		out, e := r.decide(ctx, watcher, pr.Open, sid, func(ctx context.Context, w *failover.Watcher) (*failover.Trigger, bool, error) {
+			return r.watchAndLook(ctx, w, func() bool {
+				f, _, err := r.pol.FindRingFollowing(ring, host.fleetCopy, host.setIn, host.tookBy, host.ring.anchors)
+				return err == nil && f != nil
+			})
+		})
+		if e != nil {
+			return e.code, e.err
+		}
+		switch rep := out.Report; rep.Status {
+		case failover.StatusNotCompleted:
+			// A decision of this custodian's ran out its life with no restore
+			// confirmed, or what it would have followed was not there: the turn
+			// is still to be moved. It tends its shares, brings what it knows
+			// of the others up to date, and watches again (ADR 0042, decision
+			// 5; custodianHost.between).
+			if rep.Error != "" {
+				r.logger.Warn("the move of the turn was not completed; this custodian tends its shares and watches again", slog.Uint64("turn", ring.Turn), slog.String("why", rep.Error))
+			}
+			if err := host.tendTurn(ring); err != nil {
+				return failoverExitFailed, err
+			}
+			if err := host.between(ctx); err != nil && ctx.Err() == nil {
+				r.logger.Warn("between its decisions this custodian could not bring all it knows of the others up to date; it watches again", slog.String("err", err.Error()))
+			}
+		case failover.StatusDeclined:
+			if err := r.afterADecline(ctx, ring); err != nil {
+				return failoverExitFailed, err
+			}
+		}
+		// Restored: the move is under way, and the log says so at the next
+		// look. Followed: the ring is in the turn after.
+	}
+}
+
+// ringStands checks, on the audit log as it stands, that the policy may
+// run: it stands, and this host's log does not show it under a policy
+// newer than this one (failover.ReadProgress). Unlike a policy that names
+// one standby, a ring's is never spent: each turn has its move, and a move
+// under way is gone on with.
+func (r *failoverRun) ringStands() error {
+	if err := r.pol.ActiveAt(r.clock.Now()); err != nil {
+		return err
+	}
+	xcc, err := LoadCrossCloudMaterials(r.cfg, r.clock)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = xcc.Close() }()
+	_, err = failover.ReadProgress(r.pol, xcc.AuditChain.Events())
+	return err
+}
+
+// ringSentinel is the ID of the sentinel of a fleet server, as the policy
+// names it: the sentinel a turn's report names, when that server is the
+// turn's primary.
+func ringSentinel(p failover.Policy, server uint32) (string, error) {
+	s, ok := p.FleetServer(server)
+	if !ok {
+		return "", fmt.Errorf("failover: policy serial %d names no fleet server of index %d", p.Serial, server)
+	}
+	_, id := s.SentinelKey()
+	return id, nil
+}
+
+// moveOn goes on with the move of the turn ring is in, once the restore on
+// the server this custodian's decision went to is confirmed (ADR 0044,
+// decision 2): it gives that server's sentinel its word for the turn after
+// (custodianHost.tendAfter), tending beside, and at every poll looks
+// outside its log for the first record of that turn in its copy of the
+// server's outbox (failover.Policy.FindRingContinuation). It opens the log
+// to record what it found, and to close the decision once its life has run
+// out with the server not gone on (failover.Executor.ContinueOnce) — the
+// turn is then still to be moved. Stopped meanwhile, it leaves the decision
+// open on its log, and the next start goes on with it. It returns how the
+// run ends, or nil once the log has moved on.
+func (r *failoverRun) moveOn(ctx context.Context, ring failover.Ring, open failover.OpenDecision, released failover.Released) *ended {
+	host := r.host
+	sid, err := ringSentinel(r.pol, open.Server)
+	if err != nil {
+		return &ended{failoverExitFailed, err}
+	}
+	_, verifier, err := r.pol.FleetVerifiers(open.Server, host.ring.anchors)
+	if err != nil {
+		return &ended{failoverExitFailed, err}
+	}
+	if err := host.tendAfter(ring, open.Server); err != nil {
+		return &ended{failoverExitFailed, err}
+	}
+	stop := host.tendBeside(ctx, r.poll, r.logger)
+	defer stop()
+	outbox, closes := host.fleetCopy(open.Server, ring.Turn+1), open.Closes(r.pol)
+	log := r.logger.With(slog.Uint64("turn", ring.Turn), slog.Uint64("server", uint64(open.Server)), slog.String("decision_id", string(open.DecisionID)))
+	log.Info("the move of the turn is under way: this custodian gives the server it went to its word for the turn after, and waits for it to go on",
+		slog.Uint64("generation", released.Generation), slog.Time("closes", closes))
+	report := func(rep failover.Report, out failoverOutput) error {
+		rep.PolicySerial, rep.PolicySHA256, rep.Sentinel = r.pol.Serial, hex.EncodeToString(r.pol.Digest()), sid
+		out.Report = rep
+		return printFailover(out, r.reportPath)
+	}
+	said := ""
+	for {
+		c, aside, err := r.pol.FindRingContinuation(outbox, ring.Turn, open.Server, released, host.setIn, verifier)
+		switch {
+		case err != nil && err.Error() != said:
+			said = err.Error()
+			log.Warn("whether the server went on could not be found out; this custodian looks again", slog.String("err", said))
+		case aside != nil && aside.Reason != said:
+			said = aside.Reason
+			log.Warn("a record in the server's outbox does not continue the chain", slog.String("file", aside.File), slog.String("reason", aside.Reason))
+		}
+		if c != nil || !r.clock.Now().Before(closes) {
+			var (
+				cr      failover.ContinuationReport
+				done    bool
+				stepErr error
+			)
+			out, err := r.afterTheFailover(func(ex *failover.Executor) error {
+				cr, done, _, stepErr = ex.ContinueOnce(released)
+				return nil
+			})
+			switch {
+			case err != nil:
+				return &ended{failoverExitFailed, err}
+			case errors.Is(stepErr, failover.ErrDidNotGoOn):
+				log.Warn("the server the move went to did not go on within the life of the decision: the decision is closed, and the turn is still to be moved")
+				if err := report(failover.Report{Status: failover.StatusNotCompleted, Error: stepErr.Error()}, out); err != nil {
+					return &ended{failoverExitFailed, err}
+				}
+				return nil
+			case stepErr != nil:
+				return &ended{failoverExitFailed, stepErr}
+			case done:
+				log.Info("the move of the turn is done: the server went on, and the ring is in the turn after", slog.Uint64("generation", cr.Generation))
+				rep := failover.Report{Status: failover.StatusRestored, Decision: &failover.DecisionReport{Decision: failover.DecisionFailover, DecisionID: released.DecisionID},
+					Genome: &failover.GenomeReport{Generation: released.Generation, BundleSHA256: released.BundleSHA256}, Continued: &cr}
+				if err := report(rep, out); err != nil {
+					return &ended{failoverExitFailed, err}
+				}
+				return nil
+			}
+		}
+		select {
+		case <-ctx.Done():
+			if err := report(failover.Report{Status: "stopped", Error: "stopped while the move of this custodian's decision is under way: the next start goes on with it"}, failoverOutput{}); err != nil {
+				return &ended{failoverExitFailed, err}
+			}
+			return &ended{failoverExitRestored, nil}
+		case <-time.After(r.poll):
+		}
+	}
+}
+
+// afterADecline is what a custodian of the ring does once a decision of
+// its was declined — under the operator's stop, or with no server to go to
+// (ADR 0044, decision 5; ADR 0045, decision 3): it tends its shares for as
+// long as its board takes to ask the fleet again, and then decides anew on
+// what it sees then. A trigger that stands under the stop is recorded once
+// under each serial of the list, and a decision with no server to go to
+// says each time what the board stood on: deciding anew at every poll would
+// say it at every poll.
+func (r *failoverRun) afterADecline(ctx context.Context, ring failover.Ring) error {
+	if err := r.host.tendTurn(ring); err != nil {
+		return err
+	}
+	stop := r.host.tendBeside(ctx, r.poll, r.logger)
+	defer stop()
+	select {
+	case <-ctx.Done():
+	case <-time.After(r.host.ring.every):
+	}
+	return nil
+}
+
+// startRing is a custodian of the ring as its host starts (ADR 0044): the
+// host, and its side of the ring (openRing). A custodian the policy names
+// takes its place at once — its board and its copier ask the fleet from it
+// (seat) —, keeps the turn the ring is in by its log (tendTurn), is a member
+// of the re-dealings of its set, and answers at its listener. A machine of
+// the reserve waits until a re-dealing brings it into the set, and then
+// does the same in the place it was given (startReserve).
+func startRing(ctx context.Context, cfg Config, clock shared_time.Clock, mat *materials, pol failover.Policy, keys failover.CustodianKeys, inReserve bool, poll time.Duration, logger *slog.Logger) (*custodianHost, error) {
+	h, err := newCustodianHost(cfg, clock, mat, pol, keys, logger)
+	if err != nil {
+		return nil, err
+	}
+	if err := h.openRing(poll); err != nil {
+		return nil, err
+	}
+	come := func() error {
+		if err := h.seat(); err != nil {
+			return err
+		}
+		pr, err := h.ringProgress()
+		if err != nil {
+			return err
+		}
+		return h.tendTurn(*pr.Ring)
+	}
+	if inReserve {
+		if err := startReserve(ctx, h, poll, come); err != nil {
+			return nil, err
+		}
+		return h, nil
+	}
+	if err := come(); err != nil {
+		h.ring.close()
+		return nil, err
+	}
+	if err := h.redeal(); err != nil {
+		h.ring.close()
+		return nil, err
+	}
+	if err := h.listen(); err != nil {
+		h.ring.close()
+		return nil, err
+	}
+	return h, nil
+}
