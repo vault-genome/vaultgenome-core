@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -80,11 +81,12 @@ type ringReport struct {
 }
 
 // newRingRig provisions a ring of servers servers and starts it: the
-// fleet's servers, each ready, and the custodians, each watching turn 0 on
-// fleet server 1. The policy's times are the least a ring holds to: a lease
-// of four seconds, a heartbeat silent for eight, a board's statement fresh
-// for six.
-func newRingRig(t *testing.T, servers int) *ringRig {
+// fleet's servers, each ready — but those idle names, which the policy
+// names and the rig does not start —, and the custodians, each watching
+// turn 0 on fleet server 1. The policy's times are the least a ring holds
+// to: a lease of four seconds, a heartbeat silent for eight, a board's
+// statement fresh for six.
+func newRingRig(t *testing.T, servers int, idle ...uint32) *ringRig {
 	t.Helper()
 	x := newXCC(t)
 	r := &ringRig{x: x, machines: &custodyRig{x: x}, policy: filepath.Join(x.dir, "ring.json"), running: map[int]*proc{}, reports: map[int]string{}}
@@ -125,7 +127,9 @@ func newRingRig(t *testing.T, servers int) *ringRig {
 		t.Fatalf("failover verify: %s", out)
 	}
 	for _, s := range r.servers {
-		s.start(t)
+		if !slices.Contains(idle, s.index) {
+			s.start(t)
+		}
 	}
 	for i := 1; i <= 3; i++ {
 		r.startCustodian(t, i)
@@ -285,19 +289,27 @@ func (r *ringRig) waitHeld(t *testing.T, turn uint64, primary uint32) {
 	})
 }
 
-// said reports whether custodian i's daemon said msg of turn, as its JSON
-// log on stderr has it, and of what else more accepts.
-func (r *ringRig) said(i int, msg string, turn uint64, more func(line map[string]any) bool) bool {
+// said reports whether custodian i's daemon said msg, as its JSON log on
+// stderr has it, in a line every one of with accepts.
+func (r *ringRig) said(i int, msg string, with ...func(line map[string]any) bool) bool {
 	for _, raw := range strings.Split(r.running[i].log.String(), "\n") {
 		var line map[string]any
 		if !strings.HasPrefix(raw, "{\"time\"") || json.Unmarshal([]byte(raw), &line) != nil || line["msg"] != msg {
 			continue
 		}
-		if got, ok := line["turn"].(float64); ok && uint64(got) == turn && (more == nil || more(line)) {
+		if !slices.ContainsFunc(with, func(w func(map[string]any) bool) bool { return !w(line) }) {
 			return true
 		}
 	}
 	return false
+}
+
+// field accepts a line whose field of that name is the number n.
+func field(name string, n uint64) func(line map[string]any) bool {
+	return func(line map[string]any) bool {
+		got, ok := line[name].(float64)
+		return ok && uint64(got) == n
+	}
 }
 
 // alive fails the test when a custodian or a server of the rig has exited.
@@ -389,7 +401,7 @@ func (r *ringRig) decidedIn(t *testing.T, turn uint64) {
 	for i := 1; i <= len(r.custodians); i++ {
 		waitFor(t, 60*time.Second, fmt.Sprintf("custodian %d to decide the move of turn %d", i, turn), func() bool {
 			r.alive(t)
-			return r.said(i, "failover decided", turn, nil)
+			return r.said(i, "failover decided", field("turn", turn))
 		})
 	}
 }
@@ -398,14 +410,11 @@ func (r *ringRig) decidedIn(t *testing.T, turn uint64) {
 // the operator's stop list of that serial coming in the middle of the move.
 func (r *ringRig) closedUnder(t *testing.T, turn, serial uint64) {
 	t.Helper()
-	under := func(line map[string]any) bool {
-		s, ok := line["stop_serial"].(float64)
-		return ok && uint64(s) == serial
-	}
 	for i := 1; i <= len(r.custodians); i++ {
 		waitFor(t, 60*time.Second, fmt.Sprintf("custodian %d to close its decision of turn %d under the stop of serial %d", i, turn, serial), func() bool {
 			r.alive(t)
-			return r.said(i, "the operator's stop came in the middle of the move: the decision is closed as not completed, and the turn is still to be moved", turn, under)
+			return r.said(i, "the operator's stop came in the middle of the move: the decision is closed as not completed, and the turn is still to be moved",
+				field("turn", turn), field("stop_serial", serial))
 		})
 	}
 }
@@ -417,7 +426,7 @@ func (r *ringRig) standsFor(t *testing.T, turn uint64, d time.Duration) {
 	for until := time.Now().Add(d); time.Now().Before(until); time.Sleep(500 * time.Millisecond) {
 		r.alive(t)
 		for i := 1; i <= len(r.custodians); i++ {
-			if r.said(i, "the move of the turn is done: the server went on, and the ring is in the turn after", turn, nil) {
+			if r.said(i, "the move of the turn is done: the server went on, and the ring is in the turn after", field("turn", turn)) {
 				t.Fatalf("custodian %d recorded the move of turn %d under the operator's stop", i, turn)
 			}
 			if rep := r.report(t, i); rep != nil && rep.Ring != nil && rep.Ring.Turn > turn {
@@ -436,7 +445,7 @@ func (r *ringRig) waitWhole(t *testing.T, turn uint64, primary uint32) {
 	t.Helper()
 	chain := fmt.Sprintf("%s-p1-t%d", r.server(primary).sentinel, turn)
 	for _, s := range r.servers {
-		if s.index == primary || s.gone {
+		if s.index == primary || s.gone || s.p == nil {
 			continue
 		}
 		waitFor(t, 60*time.Second, fmt.Sprintf("fleet server %d to hold a generation of turn %d whole", s.index, turn), func() bool {
@@ -494,4 +503,77 @@ func TestLiveRing_ThreeMovesInARowAndTheStopInTheThird(t *testing.T) {
 			t.Errorf("custodian %d's report has the ring %+v; three moves were made", i, rep)
 		}
 	}
+}
+
+// reconfigured writes fleet server s's configuration again under name, as
+// edit has it: what a stranger is started with.
+func (r *ringRig) reconfigured(t *testing.T, s *fleetServer, name string, edit func(cfg map[string]any)) string {
+	t.Helper()
+	raw, err := os.ReadFile(s.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	edit(cfg)
+	return writeJSON(t, name+".json", cfg)
+}
+
+// A machine the policy does not pin for a server of the fleet is that
+// server nowhere (ADR 0044, decision 3). An acp-bootstrap on another chip,
+// given fleet server 2's configuration, refuses to start as it; and the
+// machine of fleet server 3 answering at server 2's address — a stranger
+// at an address of the list — is given no place on any board: no
+// custodian takes what it says there for server 2's, and the move of the
+// turn goes to a server that is where the policy has it.
+func TestLiveRing_AStrangerAtAnAddressOfTheList(t *testing.T) {
+	r := newRingRig(t, 4, 2)
+	two := r.server(2)
+	foreign := r.reconfigured(t, two, "fleet-2-another-chip", func(cfg map[string]any) {
+		seed := filepath.Join(t.TempDir(), "another_tee_seed")
+		writeSecret(t, seed, randomBytes(t, 32))
+		cfg["tee"].(map[string]any)["seed_path"] = seed
+	})
+	p := startProc(t, "fleet-2-another-chip", bins.bootstrap, "-config", foreign)
+	select {
+	case <-p.exited:
+	case <-time.After(30 * time.Second):
+		t.Fatalf("an acp-bootstrap on another chip serves as fleet server 2\n%s", p.log.String())
+	}
+	if !strings.Contains(p.log.String(), "this machine is not fleet server 2 as policy serial 1 pins it") {
+		t.Fatalf("an acp-bootstrap on another chip, given fleet server 2's configuration:\n%s", p.log.String())
+	}
+
+	dir := t.TempDir()
+	model := filepath.Join(dir, "model")
+	if err := os.MkdirAll(model, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	health := loopback(t)
+	stranger := r.reconfigured(t, r.server(3), "fleet-3-at-2", func(cfg map[string]any) {
+		cfg["http"].(map[string]any)["listen_address"] = strings.TrimPrefix(two.endpoint, "https://")
+		cfg["health"] = map[string]any{"listen_address": health}
+		genome := cfg["genome"].(map[string]any)
+		genome["restore_dir"] = filepath.Join(dir, "restored")
+		ring := genome["ring"].(map[string]any)
+		ring["chains_dir"], ring["model_dir"] = filepath.Join(dir, "chains"), model
+	})
+	at := startProc(t, "fleet-3-at-2", bins.bootstrap, "-config", stranger)
+	waitReady(t, at, "http://"+health+"/readyz")
+
+	r.waitHeld(t, 0, 1)
+	r.waitWhole(t, 0, 1)
+	r.destroyed(t, 1)
+	to := r.moved(t, 0, 1, 3*time.Minute)
+	if to == 2 {
+		t.Fatal("the move of turn 0 went to fleet server 2's address, where fleet server 3's machine answers")
+	}
+	for i := 1; i <= len(r.custodians); i++ {
+		if !r.said(i, "a fleet server gave this custodian no statement it takes", field("server", 2)) {
+			t.Errorf("custodian %d did not say that it took no statement of fleet server 2", i)
+		}
+	}
+	t.Logf("the move of turn 0 went to fleet server %d; fleet server 2's address answered with fleet server 3's machine, and no custodian took it", to)
 }

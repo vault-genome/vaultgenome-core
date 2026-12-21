@@ -821,6 +821,11 @@ given release can still open.
   chosen stands at its gate, the operator stops everything; every
   custodian closes its decision under the stop, and nothing moves until
   the lift, after which the trigger is decided anew and the move is done.
+- **A stranger at an address of the ring's list** (`test/integration`):
+  an acp-bootstrap on another chip refuses to start as a fleet server
+  the policy pins, and a fleet server's machine answering at another's
+  address has no place on any custodian's board; the move goes to a
+  server where the policy has it.
 
 ### Changed
 
