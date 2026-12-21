@@ -1,0 +1,107 @@
+# fleet-ring — the ring on machines
+
+The kit of stage 4 of the plan: a fleet of five servers and three custodians,
+and the model moving among the servers by itself — the ring
+([ADR 0044](../../../docs/adr/0044-a-fleet-and-a-rule-the-ring.md),
+[ADR 0045](../../../docs/adr/0045-the-stop-halts-the-ring.md)). The primary of
+a turn is destroyed; its sentinel falls silent; each custodian counts the
+silence, chooses a server by its own board, and releases its share there; the
+server assembles the key, restores the model, holds it to its gate, and goes on
+under the custodians' words of the turn after. Nobody acts between moves.
+
+Every mode of the kit is a scenario the integration tests also run on the built
+programs (`test/integration/ring_test.go`, `TestLiveRing_*`): the tests hold the
+product to each rule; the kit shows the same on machines, and leaves a record
+that `check.sh` reads.
+
+## The machines
+
+| Machine | Place (the stage's page, §7) | Runs |
+|---|---|---|
+| server 1 | Google europe-west4 — the ring starts here | `acp-bootstrap` under the policy: the ring's hand, its sentinel, the model |
+| server 2 | AWS us-east-2 | the same |
+| server 3 | Azure westeurope | the same |
+| server 4 | Google us-central1 | the same |
+| server 5 | Google europe-west3 | the same |
+| custodian 1 | Google europe-west4 | `sagvd failover` under the policy |
+| custodian 2 | AWS us-east-2 | the same |
+| custodian 3 | Azure westeurope | the same |
+
+The kit carries no copy and no word: the servers copy each other's chains,
+the custodians copy what they hold records of, and every word goes from a
+custodian to a sentinel. What the kit does is what an operator and an
+adversary do: it makes the machines, signs the operator's policy and stop
+lists, destroys a primary, holds a machine still, takes what a server writes,
+cuts a machine off — and it reads the public records each machine leaves.
+
+## The modes
+
+| Mode | What it shows | On the built programs |
+|---|---|---|
+| `ring` | The acceptance: the primary destroyed, and the ring moves — three times, each from the primary the move before made, nobody acting between. Before each move one candidate's copy can take nothing more, until it is behind by more than the rule's lag (the best by the board): every custodian leaves it out, and its decision says why. In the middle of the third the operator stops everything: every custodian closes its decision, and nothing moves; after the lift the move is done. | `TestLiveRing_ThreeMovesInARowAndTheStopInTheThird`, `TestLiveRing_AServerWhoseCopyIsBehindIsNotChosen` |
+| `stale` | The first server of the list after the primary is behind: every custodian leaves it out by its copy, and the move goes to another server. | `TestLiveRing_AServerWhoseCopyIsBehindIsNotChosen` |
+| `split` | The shares of a move split between two servers — one on server 3, one on server 2 — and come together on one: server 3 gives its share up at custodian 1's asking, custodian 1 takes its decision anew to server 2, and the key comes together there; server 3 restores nothing. | `TestLiveRing_SharesSplitAndComeTogether` |
+| `stranger` | Another chip given server 2's configuration does not start as server 2; server 3's machine answers at server 2's address, and no custodian takes what it says there. | `TestLiveRing_AStrangerAtAnAddressOfTheList` |
+| `stop` | The operator's stop before an alarm: the model stands; the primary destroyed under the stop, every custodian records the alarm as not acted on, and nothing moves. | `TestLiveRing_TheStopBeforeAnAlarmAndItsLift` |
+| `cut` | The primary cut off from its custodians (the kit's relays in front of server 1 and of each custodian, `relay.py`): its sentinel, its lease not renewed, halts — not heard — before any custodian decides; once the custodians are heard again, the move goes to a server their boards choose. | `TestLiveRing_APrimaryCutOffFromItsCustodians` |
+| `lift` | The operator's stop and its lift: the primary's sentinel halts and the model stops; at the lift both go on, on the same server in the same turn, and nothing has moved. | `TestLiveRing_TheStopBeforeAnAlarmAndItsLift` |
+| `replace` | A custodian lost between moves: custodians 1 and 2 hold custodian 3 lost on its silence (the kit's policy holds a custodian lost after 60 s), the replacement brings the machine of the reserve into place 3, the sentinel of the turn deals to the new set, and the next move takes its key from that set's shares — the machine of the reserve releases its share. | `TestLiveRing_ACustodianReplacedByTheReserveMidRing` |
+
+What a mode takes, at the rule by default: a move about a minute after the
+primary is destroyed (the alarm is 30 s); a candidate falls behind in some
+two minutes (the lag is 120 s). After the lift in the middle of `ring`'s
+third move the move waits for the decisions the stop closed to run out their
+life — 15 minutes by default —: the server they went to restored under the
+stop, is not confirmed, and holds the key until then; no share is released
+while it may (ADR 0045, decision 7; ADR 0044, decision 5). On a workstation
+`ring` runs some half an hour, each other mode two to five minutes.
+
+## The run
+
+1. The programs are built; their sums go in the record.
+2. The machines are made. The operator makes its stop key and the
+   deployment's transport.
+3. Each server makes its sentinel's key, arms its tripwire on the record
+   (ADR 0043) and prints what the policy pins it by
+   (`acp-bootstrap identity -fleet`). Each custodian makes its keys and its
+   share keys' escrow, its registry anchored at the server the ring starts
+   on, and prints its identity; it answers its word over TLS under a CA of its
+   own.
+4. The operator signs the policy (schema v5): the fleet of five, each server
+   at the identity it printed and the arming it was armed with, the three
+   custodians, the rule the stage's page names — the product's defaults — and
+   `failover verify` says it stands.
+5. The servers and the custodians start; the ring starts on server 1.
+6. The mode.
+7. The record: the operator's, each machine's public records and logs, the
+   custodians' logs once they are stopped (`acpctl audit query`, `audit
+   verify`), no bundle and no key; names of whoever ran it written out
+   (`redact-record.py`); the sums. Then `check.sh`.
+
+## The record
+
+| File | What it is |
+|---|---|
+| `mode.txt`, `code-rev.txt`, `code-dirty.txt` | the mode, the code it was built from, what of it was not committed |
+| `binaries.sha256`, `kit.sha256` | the programs and the kit's scripts it ran |
+| `machines.txt` | each machine and its place |
+| `steps.txt` | each step, each wait and how long it took |
+| `operator/` | the policy, what `failover issue` and `verify` said, every identity, every stop list, the bundle of the custodians' CAs |
+| `server-N/` | its configuration, identity, arming, log; of each chain it keeps the heartbeats, the seal records and the arming |
+| `custodian-N/` | its configuration, identity, report, log, its audit log as `acpctl audit query` reads it and what `audit verify` says of it |
+| `moves.txt`, `degraded.txt` | each move (turn, from, to), and each candidate whose copy was made to fall behind |
+| `sha256sums.txt` | the sums of every file of the record |
+
+## Dry run
+
+`dry-run.sh <mode>` runs a mode on one workstation: every machine a directory
+and the process groups it leads, a simulated TEE, a tree of files in a genome's
+shape where the model would be, a door that answers the gate with the fixtures'
+references. The policy and the configurations are those of a run on machines:
+TLS everywhere, sentinels armed on the record, the rule by default.
+
+What a dry run cannot show is what only machines show: the reports of real
+chips and what pins a server to its chip (`chip=`, `csp=`), keys sealed to
+hardware, the model and its gate, the network between clouds, memory taken
+from a server (a statement says nothing of a machine that is not Linux), the
+timings.

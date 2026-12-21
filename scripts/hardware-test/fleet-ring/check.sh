@@ -1,0 +1,212 @@
+#!/usr/bin/env bash
+# Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# What a record of the fleet-ring kit is held to, wherever it is read: an
+# auditor with the record alone, and no machine of the run. Each line says
+# ok or FAIL, and why; the check fails when one does.
+#
+#   check.sh <record>
+#
+# The whole: the sums of the record, which names no account of whoever ran
+# it; the programs and the kit it was made with; the operator's policy —
+# schema v5, a fleet of five in places of their own, each server pinned and
+# armed as it printed itself, three custodians, the rule —, which stands;
+# every custodian's log, whole under its own key. Then what the mode said
+# would be done, as the machines' public records and the custodians' logs
+# say it was.
+set -uo pipefail
+R="${1:?check.sh <record>}"
+KIT="$(cd "$(dirname "$0")" && pwd)"
+ROOT="${VG_ROOT:-$(cd "$KIT/../../.." && pwd)}"
+FAILED=0
+ok() { echo "ok   $*"; }
+bad() { echo "FAIL $*"; FAILED=1; }
+# holds <what> <command> [args...]: ok when the command holds, FAIL else.
+holds() { local what="$1"; shift; if "$@"; then ok "$what"; else bad "$what"; fi; }
+MODE="$(cat "$R/mode.txt" 2>/dev/null)"
+
+echo "== the record ($MODE)"
+holds "every file of the record is as its sums say" bash -c "cd '$R' && shasum -a 256 -c sha256sums.txt > /dev/null"
+holds "the record names no account of whoever ran it" python3 "$ROOT/scripts/hardware-test/redact-record.py" --check "$R"
+for f in mode.txt code-rev.txt binaries.sha256 kit.sha256 machines.txt steps.txt; do holds "$f is in the record" test -s "$R/$f"; done
+holds "the code it was built from had nothing uncommitted" test ! -s "$R/code-dirty.txt"
+
+echo "== the policy"
+holds "the operator's policy stands (failover verify)" grep -q stands "$R/operator/policy-verify.txt"
+python3 - "$R" <<'PY' || FAILED=1
+import json, os, sys
+R = sys.argv[1]
+p = json.load(open(R + "/operator/policy.json"))
+body = p.get("policy", p)
+fails = []
+def say(ok, what):
+    print(("ok   " if ok else "FAIL ") + what)
+    if not ok:
+        fails.append(what)
+fleet = body.get("fleet") or {}
+servers = fleet.get("servers") or []
+say(body.get("schema", "").endswith("v5") or "v5" in json.dumps(body.get("schema", "")), "the policy is of schema v5: " + str(body.get("schema")))
+say(len(servers) == 5, "the fleet has five servers: %d" % len(servers))
+places = [s.get("place") for s in servers]
+say(len(set(places)) == 5, "each server stands in a place of its own: %s" % places)
+for i, s in enumerate(servers, 1):
+    ident = json.load(open("%s/operator/identity-server-%d.json" % (R, i)))
+    armed = json.load(open("%s/server-%d/armed.json" % (R, i)))
+    say(s.get("kind") == ident["tee"] and ident["measurement_hex"] in (s.get("measurements") or []),
+        "server %d is pinned at the TEE and the measurement it printed of itself" % i)
+    say((s.get("sentinel") or {}).get("arming") == armed["arming"], "server %d's sentinel is armed on the record the policy names" % i)
+say(fleet.get("rule") is None, "the rule is the product's default, as the stage's page names it: the policy says none of its own")
+custodians = (body.get("custody") or {}).get("custodians") or []
+say(len(custodians) == 3, "three custodians: %d" % len(custodians))
+say(all((c.get("endpoint") or "").startswith("https://") for c in custodians), "every custodian answers its word over TLS")
+sys.exit(1 if fails else 0)
+PY
+
+echo "== the custodians' logs"
+for d in "$R"/custodian-*; do
+  [ -d "$d" ] || continue
+  holds "$(basename "$d")'s log is whole under its own key" python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("ok") else 1)' "$d/audit-verify.json"
+done
+
+echo "== $MODE"
+case "$MODE" in
+  ring)
+    python3 - "$R" <<'PY' || FAILED=1
+import glob, json, os, sys
+R = sys.argv[1]
+fails = []
+def say(ok, what):
+    print(("ok   " if ok else "FAIL ") + what)
+    if not ok:
+        fails.append(what)
+moves = [tuple(int(x) for x in l.split()) for l in open(R + "/moves.txt") if l.strip()]
+degraded = dict(tuple(int(x) for x in l.split()) for l in open(R + "/degraded.txt") if l.strip())
+say([m[0] for m in moves] == [0, 1, 2], "three moves, of turns 0, 1 and 2: %s" % moves)
+for (turn, frm, to), (nturn, nfrm, _) in zip(moves, moves[1:]):
+    say(nfrm == to, "the move of turn %d is from the server the move of turn %d went to (%d)" % (nturn, turn, to))
+for turn, frm, to in moves:
+    say(to != frm and to != degraded.get(turn), "the move of turn %d went from server %d to server %d: not its own primary, nor server %s, whose copy was behind" % (turn, frm, to, degraded.get(turn)))
+for path in sorted(glob.glob(R + "/custodian-*/report.json")):
+    who = path.split("/")[-2]
+    ring = json.load(open(path)).get("ring") or {}
+    got = [(m["Turn"], m["From"], m["To"]) for m in ring.get("Moves") or []]
+    say(ring.get("Turn") == 3 and got == moves, "%s records the three moves as the run made them: %s" % (who, got))
+    events = [json.loads(l) for l in open(os.path.dirname(path) + "/audit-events.jsonl") if l.strip()]
+    for turn, frm, to in moves:
+        decided = [e["payload"] for e in events if e["kind"] == "FAILOVER_DECIDED" and (e["payload"] or {}).get("turn", 0) == turn
+                   and (e["payload"] or {}).get("decision") == "failover"]
+        say(len(decided) >= 1, "%s decided the move of turn %d" % (who, turn))
+        for d in decided:
+            chosen = d.get("chosen") or {}
+            line = [s for s in chosen.get("servers") or [] if s.get("server") == degraded.get(turn)]
+            say(bool(line) and line[0].get("failed") == "copy",
+                "%s's decision of turn %d left server %s out by its copy: %s" % (who, turn, degraded.get(turn), (line[0].get("why") if line else "not in its order")))
+        if turn == 2:
+            closed = [e["payload"] for e in events if e["kind"] == "FAILOVER_NOT_COMPLETED" and (e["payload"] or {}).get("turn", 0) == 2]
+            say(any(c.get("stop_serial") == 2 for c in closed), "%s closed its decision of turn 2 under the operator's stop of serial 2" % who)
+            say(decided and (decided[-1].get("chosen") or {}).get("server") == to, "%s's last decision of turn 2, after the lift, went to server %d" % (who, to))
+sys.exit(1 if fails else 0)
+PY
+    holds "under the stop no custodian recorded the move of turn 2 for 20 s" grep -q "for 20 s under the stop no custodian recorded the move of turn 2" "$R/steps.txt"
+    ;;
+  stale|split|stranger|stop|cut|lift|replace)
+    python3 - "$R" "$MODE" <<'PY' || FAILED=1
+import calendar, glob, json, os, sys, time
+R, mode = sys.argv[1], sys.argv[2]
+fails = []
+def say(ok, what):
+    print(("ok   " if ok else "FAIL ") + what)
+    if not ok:
+        fails.append(what)
+def lines(path):
+    try:
+        return [l for l in open(path).read().splitlines() if l.strip()]
+    except OSError:
+        return []
+def log(machine, daemon):
+    out = []
+    for raw in lines("%s/%s/%s.log" % (R, machine, daemon)):
+        try:
+            line = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(line, dict):
+            out.append(line)
+    return out
+def said(machine, daemon, msg, **fields):
+    return any(l.get("msg") == msg and all(str(l.get(k)) == str(v) for k, v in fields.items()) for l in log(machine, daemon))
+def events(machine):
+    return [json.loads(l) for l in lines("%s/%s/audit-events.jsonl" % (R, machine))]
+def decisions(machine, turn=0, decision="failover"):
+    # A trigger under the operator's stop is on the record too, as declined.
+    return [e["payload"] for e in events(machine) if e["kind"] == "FAILOVER_DECIDED" and (e["payload"] or {}).get("turn", 0) == turn
+            and (e["payload"] or {}).get("decision") == decision]
+def stamp(s):
+    return calendar.timegm(time.strptime(s[:19], "%Y-%m-%dT%H:%M:%S")) + float("0." + (s[20:].rstrip("Z") or "0"))
+the_set = open(R + "/set.txt").read().split()
+moves = [tuple(int(x) for x in l.split()) for l in lines(R + "/moves.txt")]
+steps = open(R + "/steps.txt").read()
+moved = mode not in ("stop", "lift")
+if moved:
+    say(len(moves) == 1 and moves[0][:2] == (0, 1), "one move, of turn 0, from server 1: %s" % moves)
+    to = moves[0][2] if moves else None
+    for m in the_set:
+        ring = json.load(open("%s/%s/report.json" % (R, m))).get("ring") or {}
+        got = [(x["Turn"], x["From"], x["To"]) for x in ring.get("Moves") or []]
+        say(got[:1] == moves[:1], "%s records the move as the run made it: %s" % (m, got))
+else:
+    say(not moves, "nothing moved")
+    for m in the_set:
+        say(not decisions(m), "%s decided no move" % m)
+        ring = json.load(open("%s/%s/report.json" % (R, m))).get("ring") or {}
+        say(ring.get("Turn", 0) == 0, "%s reports the ring in turn 0" % m)
+if mode == "stale":
+    degraded = dict(tuple(int(x) for x in l.split()) for l in lines(R + "/degraded.txt"))
+    say(degraded == {0: 2}, "the first server of the list after the primary, server 2, fell behind: %s" % degraded)
+    say(to != 2, "the move did not go to server 2")
+    for m in the_set:
+        for d in decisions(m):
+            line = [x for x in (d.get("chosen") or {}).get("servers") or [] if x.get("server") == 2]
+            say(bool(line) and line[0].get("failed") == "copy", "%s's decision left server 2 out by its copy: %s" % (m, line[0].get("why") if line else "not in its order"))
+if mode == "split":
+    say(to == 2, "the key came together on server 2")
+    c1 = events("custodian-1")
+    closed = [e["payload"] for e in c1 if e["kind"] == "FAILOVER_NOT_COMPLETED" and (e["payload"] or {}).get("gave_up")]
+    say(len(closed) == 1 and closed[0]["gave_up"].get("server") == 3, "custodian 1 closed its first decision on server 3's statement that it gave its share up")
+    ds = decisions("custodian-1")
+    say(len(ds) == 2 and ds[0].get("server") == 3 and ds[1].get("server") == 2, "custodian 1 decided for server 3, then anew for server 2: %s" % [d.get("server") for d in ds])
+    say(said("server-2", "acp-bootstrap", "genome restored"), "server 2 restored the genome")
+    say(not said("server-3", "acp-bootstrap", "genome restored"), "server 3, which gave its one share up, restored nothing")
+if mode == "stranger":
+    say(any("this machine is not fleet server 2 as policy serial 1 pins it" in json.dumps(l) for l in log("foreign-2", "acp-bootstrap")),
+        "another chip given server 2's configuration refused to start as it")
+    say(to != 2, "the move did not go to server 2's address, where server 3's machine answered")
+    for m in the_set:
+        say(said(m, "sagvd", "a fleet server gave this custodian no statement it takes", server=2), "%s took no statement of server 2" % m)
+if mode == "stop":
+    say("under the operator's stop, with the primary destroyed, no custodian decided anything for 60 s" in steps, "the primary destroyed under the stop: for 60 s nothing moved")
+    for m in the_set:
+        declined = decisions(m, decision="declined")
+        say(any("stop list serial 2 is in force" in (d.get("reason") or "") for d in declined), "%s recorded the alarm as not acted on, under the stop of serial 2" % m)
+    say(said("server-1", "acp-bootstrap", "the model stops: each process is asked, and killed after the grace"), "server 1's hand stopped the model under the stop")
+if mode == "lift":
+    say(said("server-1", "acp-bootstrap", "the model stops: each process is asked, and killed after the grace"), "server 1's hand stopped the model under the stop")
+    say(said("server-1", "acp-bootstrap", "the model starts again: the sentinel goes on, and holds the custodians' words"), "at the lift server 1's hand started the model again")
+if mode == "cut":
+    halted = stamp(open(R + "/cut-halted-at.txt").read().strip())
+    say(to != 1, "the move went from server 1, cut off, to server %s" % to)
+    for m in the_set:
+        ds = decisions(m)
+        say(bool(ds) and all(stamp(d["decided_at"]) > halted for d in ds), "%s decided only after server 1's sentinel halted, not heard" % m)
+if mode == "replace":
+    say(the_set == ["custodian-1", "custodian-2", "reserve-1"], "the set the replacement left: custodians 1 and 2, the machine of the reserve in place 3: %s" % the_set)
+    say(said("reserve-1", "sagvd", "this custodian's share released to the standby", turn=0), "the machine of the reserve released its share of the move")
+sys.exit(1 if fails else 0)
+PY
+    ;;
+  *) bad "no check for the mode $MODE" ;;
+esac
+
+if [ "$FAILED" = 0 ]; then echo "CHECK: PASS"; else echo "CHECK: FAIL"; fi
+exit "$FAILED"
