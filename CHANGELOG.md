@@ -1000,6 +1000,15 @@ given release can still open.
   nothing by a log it cannot read: its custodian's log is read with an
   error (`BoardConfig.Events`), for no log is no turn, and an empty one
   would be turn 0.
+- **`acpctl tee prefetch` fills an Azure confidential VM's VCEK cache**
+  (`cmd/acpctl`). On `azure-sev-snp` it takes the report the host's vTPM
+  holds and verifies it as the configured peer verifier would, pinned to
+  this host's own measurement and to the boot its vTPM measured
+  (ADR 0037), with AMD reachable: the VCEK of this chip at its TCB is
+  then in `tee.peer.vcek_cache_dir`. Before, prefetch covered Compute
+  Engine's families alone, and an operator who fills the certificate of
+  every chip a custodian verifies before arming (`07_failover.md`) had
+  no way to fill an Azure chip's but to run the daemon once.
 
 ### Fixed
 
