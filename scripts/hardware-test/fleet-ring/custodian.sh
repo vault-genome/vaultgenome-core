@@ -23,7 +23,7 @@
 #                            configuration, its word's certificate, and what
 #                            it prints of itself for the policy
 #   custodian.sh chip        (a real chip) what its reports are read through
-#   custodian.sh prefetch    (Compute Engine) its chip's certificate, ahead
+#   custodian.sh prefetch    (Compute Engine, Azure) its chip's certificate, ahead
 #   custodian.sh registry    its registry of verifiers and its allow list,
 #                            again, from the anchors the operator has given it
 #                            since: every machine of the ring's

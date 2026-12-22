@@ -202,11 +202,11 @@ for m in $MACHINES; do
   put "$m" "$OP/anchors.json" anchors.json
   on "$m" "${m%%-*}.sh" registry
 done
-step "   every chip's certificate from AMD, ahead: each machine on Compute Engine fetches its own, and every machine holds them all"
+step "   every chip's certificate from AMD, ahead: each machine on Compute Engine and Azure fetches its own, and every machine holds them all"
 mkdir -p "$W/vcek"
 for m in $MACHINES; do
   case "$(family_of "$m")" in
-    gcp-sev-snp | gcp-sev-snp-vtpm)
+    gcp-sev-snp | gcp-sev-snp-vtpm | azure-sev-snp)
       on "$m" "${m%%-*}.sh" prefetch || { note "FAILED: $m could not fetch its chip's certificate from AMD"; exit 1; }
       ssh_to "$m" "tar -C $HOME_ON/vcek-cache -cf - ." | tar -C "$W/vcek" -xf - ;;
   esac
@@ -217,7 +217,7 @@ for m in $MACHINES; do
     ssh_to "$m" "tar -C $HOME_ON/vcek-cache --no-same-owner --no-overwrite-dir -xf -"
 done
 ( cd "$W/vcek" && ls ) > "$EVIDENCE/certificates.txt"
-note "every machine holds the certificates of the ring's chips on Compute Engine: $(wc -l < "$EVIDENCE/certificates.txt" | tr -d ' ')"
+note "every machine holds the certificates of the ring's chips on Compute Engine and Azure: $(wc -l < "$EVIDENCE/certificates.txt" | tr -d ' ')"
 
 # --- 5. the ring starts ---------------------------------------------------------------------------------------------
 step "5. the servers start, and the custodians; the ring starts on server 1"

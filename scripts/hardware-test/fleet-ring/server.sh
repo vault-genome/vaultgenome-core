@@ -22,7 +22,7 @@
 #                              (anchors.json): what it holds the other
 #                              servers and the custodians to on real chips
 #   server.sh chip             (a real chip) what its reports are read through
-#   server.sh prefetch         (Compute Engine) its chip's certificate, ahead
+#   server.sh prefetch         (Compute Engine, Azure) its chip's certificate, ahead
 #   server.sh runtime          (a machine of the clouds) the model's runtime:
 #                              python and the worker, the base model
 #   server.sh hold-gate        its gate waits: a restore stands at it
