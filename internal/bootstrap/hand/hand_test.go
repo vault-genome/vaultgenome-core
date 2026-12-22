@@ -106,9 +106,9 @@ const (
 	stubborn  = `echo "$$" >> "$MARK/$NAME.started"; trap '' TERM; echo started; while :; do sleep 0.02; done`
 	failing   = `echo "$$" >> "$MARK/$NAME.started"; echo failing; exit 3`
 	finishing = `echo "$$" >> "$MARK/$NAME.started"; echo finished; exit 0`
-	// parent starts a child in its group, which says so when it is
-	// asked to stop, and names it.
-	parent = `sh -c 'trap "echo child asked; exit 0" TERM; while :; do sleep 0.02; done' & echo "$!" > "$MARK/$NAME.child"; echo "$$" >> "$MARK/$NAME.started"; trap 'exit 0' TERM; while :; do sleep 0.02; done`
+	// parent starts a child in its group, which says it started once it
+	// can be asked to stop and says so when it is, and names it.
+	parent = `sh -c 'trap "echo child asked; exit 0" TERM; echo child started; while :; do sleep 0.02; done' & echo "$!" > "$MARK/$NAME.child"; echo "$$" >> "$MARK/$NAME.started"; trap 'exit 0' TERM; while :; do sleep 0.02; done`
 	// leaves starts a child, and ends with it still running.
 	leaves = `sleep 30 & echo "$!" > "$MARK/$NAME.child"; echo "$$" >> "$MARK/$NAME.started"; exit 5`
 )
@@ -309,6 +309,7 @@ func TestHand_AProcessGoesWithItsGroup(t *testing.T) {
 	r.gone("the child the answering process left running", first)
 	r.until("the answering process started again", func() bool { return len(r.starts(Answer)) >= 2 })
 	child := r.child(Train)
+	r.until("the training's child said it started", func() bool { return strings.Contains(r.out.String(), "train: child started\n") })
 	s.end <- ran{res: sentinel.Result{Outcome: sentinel.OutcomeStopped}}
 	rep := <-done
 	r.gone("the training's child", child)

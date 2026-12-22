@@ -30,6 +30,11 @@ func TestHand_TheModelStopsWhileTheSentinelIsHaltedAndStartsAgain(t *testing.T) 
 
 	s.halt.Store(nil)
 	r.until("the model started", func() bool { return len(r.starts(Train)) == 1 && len(r.starts(Answer)) == 1 })
+	// A process can be asked to stop once it says it started: it puts its
+	// ID down before it sets its trap.
+	r.until("both processes said they started", func() bool {
+		return strings.Contains(r.out.String(), "train: started\n") && strings.Contains(r.out.String(), "answer: started\n")
+	})
 	first := r.starts(Train)[0]
 	s.halt.Store(&sentinel.Halt{Reason: sentinel.HaltOperator})
 	r.gone("the first training process", first)
