@@ -76,6 +76,9 @@ where() {
     three-clouds:custodian-3) echo "azure $AZ_LOCATION Standard_DC4as_v5 azure-sev-snp" ;;
     one-cloud:custodian-3) echo "gcp europe-west3-a,europe-west3-b,europe-west3-c n2d-standard-2 gcp-sev-snp-vtpm" ;;
     *:reserve-1) gz="europe-west3-a,europe-west3-b,europe-west3-c"; echo "gcp $gz n2d-standard-2 gcp-sev-snp-vtpm" ;;
+    # Another chip of the family of a server of the fleet on Compute Engine
+    # (stranger): no server of the fleet, named by no policy.
+    *:foreign) echo "gcp europe-west4-a,europe-west4-b,europe-west4-c n2d-standard-2 gcp-sev-snp" ;;
     *) echo "clouds.sh: no place for $1 in $LAYOUT" >&2; return 1 ;;
   esac
 }
@@ -93,14 +96,16 @@ place_of() {
   echo "$cloud-$zones"
 }
 # taken <machine> <zone>: in the rehearsal, another machine of its kind — a
-# server, a custodian — stands in the zone already.
+# server; a custodian, or the machine of the reserve, which takes a
+# custodian's place — stands in the zone already.
 taken() {
   local f
-  for f in "$W/zone.${1%%-*}"-*; do
-    [ -f "$f" ] && [ "$f" != "$W/zone.$1" ] && [ "$(cat "$f")" = "$2" ] && return 0
+  for f in "$W"/zone.*; do
+    [ -f "$f" ] && [ "$f" != "$W/zone.$1" ] && [ "$(kind_of "${f##*/zone.}")" = "$(kind_of "$1")" ] && [ "$(cat "$f")" = "$2" ] && return 0
   done
   return 1
 }
+kind_of() { case "$1" in server-*) echo server ;; custodian-* | reserve-*) echo holder ;; *) echo "$1" ;; esac; }
 family_of() { local _a _b _c f; read -r _a _b _c f <<< "$(where "$1")"; echo "$f"; }
 
 # --- the run's keys --------------------------------------------------------------------------------------------------
@@ -445,7 +450,7 @@ mirror() {
         rsync -a --timeout=20 -e "ssh -i $W/keys/kit -o UserKnownHostsFile=$W/keys/known_hosts -o ControlPath=$W/keys/cm-$m ${SSH_OPTS[*]}" \
           --rsync-path="sudo rsync" --include='*/' --include='heartbeat.json' --include='gen-*.seal.json' --include='arming.json' \
           --include='report.json' --include='endpoint.txt' --include='identity.json' --include='chains.index' --include='units.txt' \
-          --include='live/*.log' --include='live/*.out' --include='live/*.json' --exclude='*' --prune-empty-dirs \
+          --include='live/*.log' --include='live/*.out' --include='live/*.json' --include='live/*.jsonl' --exclude='*' --prune-empty-dirs \
           "vg@$(cat "$W/ip.$m"):$HOME_ON/" "$W/$m/" 2> "$W/mirror-$m.err" || true
       done
       sleep 2

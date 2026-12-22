@@ -206,11 +206,12 @@ if mode == "split":
     say(said("server-2", "acp-bootstrap", "genome restored"), "server 2 restored the genome")
     say(not said("server-3", "acp-bootstrap", "genome restored"), "server 3, which gave its one share up, restored nothing")
 if mode == "stranger":
-    say(any("this machine is not fleet server 2 as policy serial 1 pins it" in json.dumps(l) for l in log("foreign-2", "acp-bootstrap")),
-        "another chip given server 2's configuration refused to start as it")
-    say(to != 2, "the move did not go to server 2's address, where server 3's machine answered")
+    victim, stranger = (int(x) for x in open(R + "/stranger.txt").read().split())
+    say(any("this machine is not fleet server %d as policy serial 1 pins it" % victim in json.dumps(l) for l in log("foreign", "acp-bootstrap")),
+        "another chip given server %d's home refused to start as it" % victim)
+    say(to != victim, "the move did not go to server %d's address, where server %d's machine answered" % (victim, stranger))
     for m in the_set:
-        say(said(m, "sagvd", "a fleet server gave this custodian no statement it takes", server=2), "%s took no statement of server 2" % m)
+        say(said(m, "sagvd", "a fleet server gave this custodian no statement it takes", server=victim), "%s took no statement of server %d" % (m, victim))
 if mode == "stop":
     window = 60 * tempo
     say("under the operator's stop, with the primary destroyed, no custodian decided anything for %d s" % window in steps,

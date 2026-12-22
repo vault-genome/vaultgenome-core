@@ -6,10 +6,11 @@
 # for, over the run's channel (lib.sh) — the same on a workstation
 # (dry-run.sh) and on machines of the clouds (run.sh). What depends on where
 # the machines stand the run's script gives as hooks: processor_of,
-# degrade_by, degrade, short_of_memory and mend (ring), foreign_server_2,
-# stranger_at_server_2 and foreign_refused (stranger), cut_off_primary and
-# join_custodians (cut), word_of (replace). Sourced by the run's script after
-# lib.sh; never run alone.
+# degrade_by, degrade, short_of_memory and mend (ring), foreign_server,
+# stranger_at_victim and foreign_refused (stranger: of server V, whose
+# stranger is server S's machine), cut_off_primary and join_custodians
+# (cut), word_of (replace). Sourced by the run's script after lib.sh; never
+# run alone.
 #
 # shellcheck shell=bash
 
@@ -182,25 +183,26 @@ mode_split() {
 }
 
 # --- stranger --------------------------------------------------------------------------------------------------------
-# Server 2 is provisioned, named by the policy, and never started (IDLE=2);
-# the run's hooks make the foreign chip and the stranger (foreign_server_2,
-# stranger_at_server_2), and say whether the foreign chip refused
-# (foreign_refused).
-took_no_statement_of_2() { local m; for m in $SET; do said "$m" sagvd "a fleet server gave this custodian no statement it takes" server=2 || return 1; done; }
+# Server V is provisioned, named by the policy, and never started (IDLE=V);
+# the run's hooks make the foreign chip and the stranger — server S's
+# machine at V's address — (foreign_server, stranger_at_victim), and say
+# whether the foreign chip refused (foreign_refused).
+took_no_statement_of() { local m; for m in $SET; do said "$m" sagvd "a fleet server gave this custodian no statement it takes" "server=$1" || return 1; done; }
 mode_stranger() {
   local to
-  step "6. a stranger at an address of the list: another chip refuses to be server 2; server 3's machine answers at server 2's address"
-  foreign_server_2
-  wait_for 60 "an acp-bootstrap on another chip, given server 2's configuration, to refuse to start as it" foreign_refused
-  stranger_at_server_2
-  for i in 3 4 5; do wait_for 120 "server $i to hold a generation of turn 0 whole" whole_at "$i" 1 0; done
+  step "6. a stranger at an address of the list: another chip refuses to be server $V; server $S's machine answers at server $V's address"
+  echo "$V $S" > "$EVIDENCE/stranger.txt"
+  foreign_server
+  wait_for 60 "an acp-bootstrap on another chip, given server $V's home, to refuse to start as it" foreign_refused
+  stranger_at_victim
+  for i in $(live_servers); do [ "$i" = 1 ] || wait_for 120 "server $i to hold a generation of turn 0 whole" whole_at "$i" 1 0; done
   destroy server-1
   wait_for 300 "every custodian to record the move of turn 0" moved_by_all 0 1
   to="$(moved_by_all 0 1)"
   echo "0 1 $to" >> "$EVIDENCE/moves.txt"
-  [ "$to" != 2 ] || { note "FAILED: the move went to server 2's address, where server 3's machine answers"; return 1; }
-  took_no_statement_of_2 || { note "FAILED: a custodian did not say that it took no statement of server 2"; return 1; }
-  note "every custodian took no statement of server 2: what answers at its address is server 3's machine"
+  [ "$to" != "$V" ] || { note "FAILED: the move went to server $V's address, where server $S's machine answers"; return 1; }
+  took_no_statement_of "$V" || { note "FAILED: a custodian did not say that it took no statement of server $V"; return 1; }
+  note "every custodian took no statement of server $V: what answers at its address is server $S's machine"
 }
 
 # --- stop and lift ---------------------------------------------------------------------------------------------------

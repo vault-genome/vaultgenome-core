@@ -12,7 +12,8 @@
 #   run.sh <mode> three-clouds   the stage's fleet: servers on Compute Engine,
 #                                EC2 and Azure, a custodian in each of the three
 #
-# The modes on machines: ring (the acceptance), stale, stop, lift, split.
+# Every mode on machines: ring (the acceptance), stale, split, stranger,
+# stop, cut, lift, replace.
 #
 # VG_GCP_PROJECT names the project; the AWS and Azure command lines are the
 # runner's, signed in. VG_MAX_RUN is the minutes after which each cloud ends
@@ -21,8 +22,8 @@
 # shellcheck source-path=SCRIPTDIR
 set -euo pipefail
 MODE="${1:-}" LAYOUT="${2:-}"
-case "$MODE:$LAYOUT" in
-  ring:one-cloud | ring:three-clouds | stale:* | stop:* | lift:* | split:*) ;;
+case "$MODE" in
+  ring | stale | split | stranger | stop | cut | lift | replace) ;;
   *) sed -n '2,/^set -euo/p' "$0" | sed '$d'; exit 2 ;;
 esac
 case "$LAYOUT" in one-cloud | three-clouds) ;; *) sed -n '2,/^set -euo/p' "$0" | sed '$d'; exit 2 ;; esac
@@ -49,15 +50,28 @@ export W KIT BIN OP EVIDENCE MODE TEMPO
 . "$KIT/lib.sh"
 # shellcheck source=clouds.sh
 . "$KIT/clouds.sh"
+# What a mode needs of the run: a server provisioned and never started, V,
+# whose stranger is server S's machine, and another chip (stranger); the
+# machine of the reserve under a policy that names it (replace). V is a
+# server pinned to its chip, of the family the other chip is of: in three
+# clouds server 2 stands on EC2, pinned to its provider, and no other chip
+# of Azure's is in the run — V is server 4 there.
 IDLE=""; RESERVE=no
-holders() { echo custodian-1 custodian-2 custodian-3; }
+MACHINES="server-1 server-2 server-3 server-4 server-5 custodian-1 custodian-2 custodian-3"
+case "$MODE:$LAYOUT" in
+  stranger:one-cloud) V=2 S=3; IDLE=$V; MACHINES="$MACHINES foreign" ;;
+  stranger:three-clouds) V=4 S=5; IDLE=$V; MACHINES="$MACHINES foreign" ;;
+  replace:*) RESERVE=yes; export LOST_AFTER=60s; MACHINES="$MACHINES reserve-1" ;;
+esac
+holders() { echo custodian-1 custodian-2 custodian-3; [ "$RESERVE" = no ] || echo reserve-1; }
+# script_of <machine>: the machine's script — a server's, or a holder's.
+script_of() { case "$1" in server-* | foreign) echo server.sh ;; *) echo custodian.sh ;; esac; }
 # In ring the candidate of the move of turn 1 falls behind by its machine's
 # memory: the rule asks a server to have MIN_MEMORY free, and the run leaves
 # the candidate's machine KEEP_FREE (degrade, below).
 MIN_MEMORY=$((4 << 30)) KEEP_FREE=$((2 << 30))
 [ "$MODE" != ring ] || export FLEET_MIN_MEMORY="$MIN_MEMORY"
 RESULT=FAIL
-MACHINES="server-1 server-2 server-3 server-4 server-5 custodian-1 custodian-2 custodian-3"
 
 cleanup() {
   set +e
@@ -135,7 +149,7 @@ for m in $MACHINES; do
   # A server runs acp-bootstrap and arms its sentinel with acpctl; a
   # custodian runs sagvd and makes its keys with keygen, and its audit log
   # is read with acpctl.
-  case "$m" in server-*) progs="acp-bootstrap acpctl" ;; *) progs="sagvd keygen acpctl" ;; esac
+  case "$m" in server-* | foreign) progs="acp-bootstrap acpctl" ;; *) progs="sagvd keygen acpctl" ;; esac
   for p in $progs; do put "$m" "$BUILD/$p" "../bin/$p"; done
   ssh_to "$m" "chmod 755 $BIN_ON/*"
   for f in "$KIT"/*.sh "$KIT"/*.py; do put "$m" "$f" "../kit/$(basename "$f")"; done
@@ -144,11 +158,12 @@ for m in $MACHINES; do
   for c in "$BUILD"/amd-*.pem; do put "$m" "$c" "$(basename "$c")"; done
   case "$m" in
     server-*) { echo "VG_INDEX='${m#server-}'"; echo "VG_PORTS='8443 8080'"; } > "$W/env.$m" ;;
+    foreign) { echo "VG_INDEX='$V'"; echo "VG_PORTS='8443 8080'"; } > "$W/env.$m" ;;
     *) { echo "VG_KID='$m'"; echo "VG_PORTS='9443 9080 9081 8444'"; echo "VG_RESERVE='$RESERVE'"; } > "$W/env.$m" ;;
   esac
   { echo "VG_BIN='$BIN_ON'"; echo "VG_TEE='$(family_of "$m")'"; echo "VG_ADDR='$(cat "$W/ip.$m")'"; echo "VG_LISTEN='0.0.0.0'"; } >> "$W/env.$m"
   put "$m" "$W/env.$m" env
-  on "$m" "${m%%-*}.sh" chip > "$W/$m-chip.txt" 2>&1 || { note "FAILED: $m's chip could not be read"; exit 1; }
+  on "$m" "$(script_of "$m")" chip > "$W/$m-chip.txt" 2>&1 || { note "FAILED: $m's chip could not be read"; exit 1; }
   [ "${m%%-*}" != server ] || on "$m" server.sh processor > "$W/processor.$m"
 done
 for i in $SERVERS; do echo "server $i: $(cat "$W/processor.server-$i")"; done > "$EVIDENCE/processors.txt"
@@ -199,9 +214,10 @@ for i in $SERVERS; do
   [ -z "$csp" ] || pin=",csp=$csp"
   echo "identity=$OP/identity-$m.json,endpoint=https://$(cat "$W/ip.$m"):8443,place=$(place_of "$m"),label=server $i,arming=$(get "$m" arming.txt /dev/stdout)$pin" >> "$OP/fleet.txt"
 done
-for m in $(holders); do
+for m in custodian-1 custodian-2 custodian-3; do
   echo "identity=$OP/identity-$m.json,endpoint=https://$(cat "$W/ip.$m"):8444,place=$(place_of "$m")" >> "$OP/custodians.txt"
 done
+[ "$RESERVE" = no ] || echo "identity=$OP/identity-reserve-1.json,endpoint=https://$(cat "$W/ip.reserve-1"):8444,place=$(place_of reserve-1)" >> "$OP/reserve.txt"
 OP="$OP" BIN="$BIN" bash "$KIT/operator.sh" policy "the fleet-ring kit on machines: $MODE, $LAYOUT"
 for m in $(holders); do cat "$W/$m-word-ca.pem"; done > "$OP/word-cas.pem"
 anchors all
@@ -209,14 +225,14 @@ for m in $MACHINES; do
   put "$m" "$OP/policy.json" policy.json
   put "$m" "$OP/word-cas.pem" word-cas.pem
   put "$m" "$OP/anchors.json" anchors.json
-  on "$m" "${m%%-*}.sh" registry
+  on "$m" "$(script_of "$m")" registry
 done
 step "   every chip's certificate from AMD, ahead: each machine on Compute Engine and Azure fetches its own, and every machine holds them all"
 mkdir -p "$W/vcek"
 for m in $MACHINES; do
   case "$(family_of "$m")" in
     gcp-sev-snp | gcp-sev-snp-vtpm | azure-sev-snp)
-      on "$m" "${m%%-*}.sh" prefetch || { note "FAILED: $m could not fetch its chip's certificate from AMD"; exit 1; }
+      on "$m" "$(script_of "$m")" prefetch || { note "FAILED: $m could not fetch its chip's certificate from AMD"; exit 1; }
       ssh_to "$m" "tar -C $HOME_ON/vcek-cache -cf - ." | tar -C "$W/vcek" -xf - ;;
   esac
 done
@@ -226,7 +242,7 @@ for m in $MACHINES; do
     ssh_to "$m" "tar -C $HOME_ON/vcek-cache --no-same-owner --no-overwrite-dir -xf -"
 done
 ( cd "$W/vcek" && ls ) > "$EVIDENCE/certificates.txt"
-note "every machine holds the certificates of the ring's chips on Compute Engine and Azure: $(wc -l < "$EVIDENCE/certificates.txt" | tr -d ' ')"
+note "every machine holds the certificates of the run's chips on Compute Engine and Azure: $(wc -l < "$EVIDENCE/certificates.txt" | tr -d ' ')"
 
 # --- 5. the ring starts ---------------------------------------------------------------------------------------------
 step "5. the servers start, and the custodians; the ring starts on server 1"
@@ -236,9 +252,14 @@ for m in $MACHINES; do
 done
 ready() { ssh_to "$1" "curl -sf http://127.0.0.1:8080/readyz > /dev/null"; }
 for i in $SERVERS; do
+  case " $IDLE " in *" $i "*) note "server $i is provisioned and named by the policy, and not started"; continue ;; esac
   start "server-$i" acp-bootstrap "$BIN_ON/acp-bootstrap" -config "$HOME_ON/config.json"
   wait_for 120 "server $i to say it is ready" ready "server-$i"
 done
+# cut: what cuts a listener off is the machine's own packet filter.
+if [ "$MODE" = cut ]; then
+  for m in server-1 $(holders); do ssh_to "$m" "command -v iptables > /dev/null" || { note "FAILED: $m has no iptables, which cut cuts its listener with"; exit 1; }; done
+fi
 for m in $(holders); do
   start "$m" sagvd "$BIN_ON/sagvd" failover -config "$HOME_ON/sagvd.json" -policy "$HOME_ON/policy.json" -poll 1s -report "$HOME_ON/report.json"
 done
@@ -274,6 +295,50 @@ mend() {
     memory) ssh_to "server-$2" "systemctl stop fr-hog"; note "server $2's memory is let go" ;;
   esac
 }
+# cut_off_primary / join_custodians (cut): as the dry run's relays are cut —
+# no connection taken at the address the policy names, and each one carried
+# ended at once —, the listener the policy names refuses every packet with
+# a reset, on server 1 and on every custodian; the custodians' take packets
+# again, server 1's stays cut.
+cut_rule() { echo "INPUT -p tcp --dport $1 -j REJECT --reject-with tcp-reset"; }
+cut_off_primary() {
+  local m
+  ssh_to server-1 "iptables -I $(cut_rule 8443)"
+  for m in $(holders); do ssh_to "$m" "iptables -I $(cut_rule 8444)"; done
+  note "the listeners the policy names of server 1 and of every custodian are cut: every packet to them is refused with a reset"
+}
+join_custodians() {
+  local m
+  for m in $(holders); do ssh_to "$m" "iptables -D $(cut_rule 8444)"; done
+  note "the custodians' listeners take packets again; server 1's stays cut"
+}
+# foreign_server / foreign_refused / stranger_at_victim (stranger): another
+# chip, the machine foreign, given server V's home whole — its
+# configuration, its sealed files, its sentinel's key —, streamed from V's
+# machine to it through the run's channel and written nowhere between; it
+# is to end by itself. Server S's machine answers at V's address: the kit's
+# relay on V's machine carries what comes there to S's own listener, and
+# what answers is S, under the certificate of its own address.
+foreign_server() {
+  ssh_to "server-$V" "tar -C $HOME_ON -cf - ." | ssh_to foreign "mkdir -p $HOME_ON && tar -C $HOME_ON -xf -"
+  touch "$W/foreign/stopped"
+  start foreign acp-bootstrap "$BIN_ON/acp-bootstrap" -config "$HOME_ON/config.json"
+}
+foreign_refused() {
+  ! grep -q "^vg-acp-bootstrap.service active$" "$W/foreign/units.txt" 2> /dev/null &&
+    grep -q "this machine is not fleet server $V as policy serial 1 pins it" "$W/foreign/live/acp-bootstrap.log" 2> /dev/null
+}
+answers_as() { ssh_to "server-$1" "openssl s_client -connect 127.0.0.1:8443 < /dev/null 2> /dev/null | openssl x509 -noout -subject | grep -q 'CN *= *server-$2\$'"; }
+stranger_at_victim() {
+  ssh_to "server-$V" "mkdir -p $HOME_ON/relay && echo $(cat "$W/ip.server-$S"):8443 > $HOME_ON/relay/target"
+  start "server-$V" relay python3 "$KIT_ON/relay.py" --listen 0.0.0.0:8443 --target "$HOME_ON/relay/target" --cut "$HOME_ON/relay/cut" --log "$HOME_ON/live/relay.jsonl"
+  wait_for 60 "server $S's machine to answer at server $V's address" answers_as "$V" "$S"
+}
+# word_of <machine> (replace): the word the machine answers with at the
+# address the policy names it at, held to the operator's bundle of the
+# custodians' certificates — asked from server 1's machine: the runner's
+# own address is not one the machines' listeners take.
+word_of() { ssh_to server-1 "curl -sS --fail --max-time 5 --cacert $HOME_ON/word-cas.pem https://$(cat "$W/ip.$1"):8444/v1/custody/word"; }
 TEMPO="${VG_TEMPO:-6}"
 echo "$TEMPO" > "$EVIDENCE/tempo.txt"
 # shellcheck source=modes.sh
@@ -299,11 +364,13 @@ done
 for i in $SERVERS; do
   m="server-$i" d="$EVIDENCE/server-$i"
   mkdir -p "$d"
-  for f in identity.json armed.json config.json live/acp-bootstrap.log live/pip-freeze.txt live/first-genome.json live/train.json; do
+  for f in identity.json armed.json config.json live/acp-bootstrap.log live/pip-freeze.txt live/first-genome.json live/train.json live/relay.jsonl; do
     get "$m" "$f" "$d/$(basename "$f")" 2> /dev/null || rm -f "$d/$(basename "$f")"
   done
   [ ! -d "$W/$m/chains" ] || cp -R "$W/$m/chains" "$d/chains"
 done
+# The other chip's start (stranger).
+case " $MACHINES " in *" foreign "*) mkdir -p "$EVIDENCE/foreign"; get foreign live/acp-bootstrap.log "$EVIDENCE/foreign/acp-bootstrap.log" ;; esac
 touch "$W/recorded"
 ( cd "$EVIDENCE" && python3 "$ROOT/scripts/hardware-test/redact-record.py" . && find . -type f ! -name sha256sums.txt -exec shasum -a 256 {} + | sort -k2 > sha256sums.txt )
 if bash "$KIT/check.sh" "$EVIDENCE"; then RESULT=PASS; fi

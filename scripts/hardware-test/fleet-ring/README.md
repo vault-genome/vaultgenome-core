@@ -41,7 +41,7 @@ cuts a machine off — and it reads the public records each machine leaves.
 | `ring` | The acceptance: the primary destroyed, and the ring moves — three times, each from the primary the move before made, nobody acting between. Before each move the candidate the boards would choose first — the first live server of the list on the processor the primary seals on, else the first — is made worse: its copy can take nothing more, until it is behind by more than the rule's lag; on machines, in the move of turn 1, a process of the kit's holds its machine's memory, under a rule that asks a server to have 4 GiB free (`hog.py`). Every custodian leaves it out, and its decision says why. In the middle of the third the operator stops everything: every custodian closes its decision, and nothing moves; after the lift the move is done. | `TestLiveRing_ThreeMovesInARowAndTheStopInTheThird`, `TestLiveRing_AServerWhoseCopyIsBehindIsNotChosen` |
 | `stale` | The first server of the list after the primary is behind: every custodian leaves it out by its copy, and the move goes to another server. | `TestLiveRing_AServerWhoseCopyIsBehindIsNotChosen` |
 | `split` | The shares of a move split between two servers — one on server 3, one on server 2 — and come together on one: server 3 gives its share up at custodian 1's asking, custodian 1 takes its decision anew to server 2, and the key comes together there; server 3 restores nothing. | `TestLiveRing_SharesSplitAndComeTogether` |
-| `stranger` | Another chip given server 2's configuration does not start as server 2; server 3's machine answers at server 2's address, and no custodian takes what it says there. | `TestLiveRing_AStrangerAtAnAddressOfTheList` |
+| `stranger` | Another chip given a server's home does not start as that server; the next server's machine answers at its address, and no custodian takes what it says there. The server is 2 and its stranger 3 — in three clouds 4 and 5: server 2 stands on EC2, pinned to its provider, and the run has no other chip of Azure's. | `TestLiveRing_AStrangerAtAnAddressOfTheList` |
 | `stop` | The operator's stop before an alarm: the model stands; the primary destroyed under the stop, every custodian records the alarm as not acted on, and nothing moves. | `TestLiveRing_TheStopBeforeAnAlarmAndItsLift` |
 | `cut` | The primary cut off from its custodians (the kit's relays in front of server 1 and of each custodian, `relay.py`): its sentinel, its lease not renewed, halts — not heard — before any custodian decides; once the custodians are heard again, the move goes to a server their boards choose. | `TestLiveRing_APrimaryCutOffFromItsCustodians` |
 | `lift` | The operator's stop and its lift: the primary's sentinel halts and the model stops; at the lift both go on, on the same server in the same turn, and nothing has moved. | `TestLiveRing_TheStopBeforeAnAlarmAndItsLift` |
@@ -128,7 +128,13 @@ and of its chip: the family's TEE section, the key files sealed to the chip
 AMD chain of each family's product (`chip.sh`), the model's runtime and the
 recipe's first generation on server 1, the model's own door at the gate. A
 destroyed machine's kernel crashes (`sysrq c`); on EC2 it powers off at once
-(`sysrq o`), and EC2 terminates it. Every machine and rule is removed when
+(`sysrq o`), and EC2 terminates it. A listener is cut by the machine's own
+packet filter, every packet to it refused with a reset (`iptables`), as a
+relay of the dry run is cut. A stranger is server S's own listener at
+server V's address, through the kit's relay on V's machine, under S's
+certificate, which names S's address; on a workstation every address is
+127.0.0.1. The other chip, given V's home, is a machine of its own, as is
+the machine of the reserve. Every machine and rule is removed when
 the run ends, whatever it comes to, and what the clouds list after it is in
 the record (`left-after-the-run.txt`). Should the runner's own machine go
 down first, each cloud ends a machine of the run by itself once it has run

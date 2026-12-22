@@ -882,9 +882,9 @@ given release can still open.
   holds the record to them. The policy is the one a run on machines signs
   — every server at the identity it printed of itself and the arming it
   was armed on, words over TLS, the rule by default. `dry-run.sh` runs a
-  mode on one workstation, with a simulated TEE. `run.sh` runs `ring`,
-  `stale`, `stop`, `lift` and `split` on machines of the clouds, each on
-  its chip — every machine on Compute Engine, or the stage's fleet and
+  mode on one workstation, with a simulated TEE. `run.sh` runs every mode
+  on machines of the clouds, each on its chip — every machine on Compute
+  Engine, or the stage's fleet and
   custodians on Compute Engine, EC2 and Azure — with the same machine
   scripts, modes and `check.sh`; every machine and rule it makes it
   removes, on the record, and should the runner go down first each cloud

@@ -31,9 +31,9 @@
 #                      come together on one: one share on server 3, one on
 #                      server 2; server 3 gives its share up at custodian 1's
 #                      asking, and the key comes together on server 2
-#   dry-run.sh stranger  another chip given server 2's configuration does not
-#                      start as it; server 3's machine answers at server 2's
-#                      address, and no custodian takes what it says there
+#   dry-run.sh stranger  another chip given server 2's home does not start as
+#                      it; server 3's machine answers at server 2's address,
+#                      and no custodian takes what it says there
 #   dry-run.sh stop    the operator's stop before an alarm: the model stands;
 #                      the primary is destroyed under it, and nothing moves
 #   dry-run.sh cut     the primary cut off from its custodians: its sentinel
@@ -59,12 +59,13 @@ export W KIT BIN OP EVIDENCE MODE
 # shellcheck source=lib.sh
 . "$KIT/lib.sh"
 RESULT=FAIL
-# What a mode needs of the run: a server provisioned and never started
-# (stranger), the kit's relays in front of server 1 and of each custodian
-# (cut), the machine of the reserve under a policy that names it (replace).
+# What a mode needs of the run: a server provisioned and never started, V,
+# whose stranger is server S's machine (stranger), the kit's relays in front
+# of server 1 and of each custodian (cut), the machine of the reserve under
+# a policy that names it (replace).
 IDLE=""; RELAYS=no; RESERVE=no
 case "$MODE" in
-  stranger) IDLE=2 ;;
+  stranger) V=2 S=3; IDLE=$V ;;
   cut) RELAYS=yes ;;
   replace) RESERVE=yes; export LOST_AFTER=60s ;;
 esac
@@ -253,29 +254,29 @@ exec(sys.argv[3], {"c": c})
 json.dump(c, open(sys.argv[2], "w"), indent=2)
 PY
 }
-foreign_refused() { ! kill -0 "$(cat "$W/pids/foreign-2@acp-bootstrap.pid")" 2>/dev/null && grep -q "this machine is not fleet server 2 as policy serial 1 pins it" "$W/foreign-2/live/acp-bootstrap.log"; }
+foreign_refused() { ! kill -0 "$(cat "$W/pids/foreign@acp-bootstrap.pid")" 2>/dev/null && grep -q "this machine is not fleet server $V as policy serial 1 pins it" "$W/foreign/live/acp-bootstrap.log"; }
 
-# foreign_server_2: another chip given server 2's configuration — its
-# sentinel's key too —: a seed of its own, and the rest as server 2 has it.
-# It is to end by itself.
-foreign_server_2() {
-  machine foreign-2
-  head -c 32 /dev/urandom > "$W/foreign-2/tee.seed" && chmod 600 "$W/foreign-2/tee.seed"
-  reconfigured server-2 foreign-2 "c['tee']['seed_path'] = '$W/foreign-2/tee.seed'"
-  touch "$W/foreign-2/stopped"
-  start foreign-2 acp-bootstrap "$BIN/acp-bootstrap" -config "$W/foreign-2/config.json"
+# foreign_server: another chip given server V's home — its sentinel's key
+# too —: a seed of its own, and the rest as server V has it. It is to end by
+# itself.
+foreign_server() {
+  machine foreign
+  head -c 32 /dev/urandom > "$W/foreign/tee.seed" && chmod 600 "$W/foreign/tee.seed"
+  reconfigured "server-$V" foreign "c['tee']['seed_path'] = '$W/foreign/tee.seed'"
+  touch "$W/foreign/stopped"
+  start foreign acp-bootstrap "$BIN/acp-bootstrap" -config "$W/foreign/config.json"
 }
-# stranger_at_server_2: server 3's machine — its chip, its sentinel's key —
-# listening where the policy names server 2.
-stranger_at_server_2() {
+# stranger_at_victim: server S's machine — its chip, its sentinel's key —
+# listening where the policy names server V.
+stranger_at_victim() {
   local two health
-  read -r two _ <<< "$(grep VG_PORTS "$W/server-2/env" | cut -d"'" -f2)"
+  read -r two _ <<< "$(grep VG_PORTS "$W/server-$V/env" | cut -d"'" -f2)"
   read -r health <<< "$(ports 1)"
   machine stranger "VG_PORTS=$two $health"
   mkdir -p "$W/stranger/restored" "$W/stranger/chains" "$W/stranger/model"
-  reconfigured server-3 stranger "c['http']['listen_address'] = '127.0.0.1:$two'; c['health']['listen_address'] = '127.0.0.1:$health'; c['genome']['restore_dir'] = '$W/stranger/restored'; c['genome']['ring']['chains_dir'] = '$W/stranger/chains'; c['genome']['ring']['model_dir'] = '$W/stranger/model'"
+  reconfigured "server-$S" stranger "c['http']['listen_address'] = '127.0.0.1:$two'; c['health']['listen_address'] = '127.0.0.1:$health'; c['genome']['restore_dir'] = '$W/stranger/restored'; c['genome']['ring']['chains_dir'] = '$W/stranger/chains'; c['genome']['ring']['model_dir'] = '$W/stranger/model'"
   start stranger acp-bootstrap "$BIN/acp-bootstrap" -config "$W/stranger/config.json"
-  wait_for 60 "server 3's machine to answer at server 2's address" ready stranger
+  wait_for 60 "server $S's machine to answer at server $V's address" ready stranger
 }
 
 # cut_off_primary / join_custodians: the policy names server 1 and each
@@ -324,7 +325,7 @@ for m in $(holders); do
   json "$W/$m/identity.json" 'd["audit_public_key_pem"]' > "$W/$m/audit.pem"
   "$BIN/acpctl" audit verify --audit "$W/$m/xcc-audit.db" --audit-pubkey "$W/$m/audit.pem" --audit-kid "$m-audit" --json > "$d/audit-verify.json"
 done
-for m in stranger foreign-2 relay-server-1 relay-custodian-1 relay-custodian-2 relay-custodian-3; do
+for m in stranger foreign relay-server-1 relay-custodian-1 relay-custodian-2 relay-custodian-3; do
   [ -d "$W/$m/live" ] || continue
   mkdir -p "$EVIDENCE/$m" && cp "$W/$m"/live/* "$EVIDENCE/$m/"
 done
