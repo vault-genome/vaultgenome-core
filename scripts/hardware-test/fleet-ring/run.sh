@@ -64,6 +64,10 @@ case "$MODE:$LAYOUT" in
   replace:*) RESERVE=yes; export LOST_AFTER=60s; MACHINES="$MACHINES reserve-1" ;;
 esac
 holders() { echo custodian-1 custodian-2 custodian-3; [ "$RESERVE" = no ] || echo reserve-1; }
+# ring_machines: the machines of the ring, which the policy names — the
+# fleet's servers and the holders; the other chip of stranger is none: it
+# has nothing of the ring's but the home it is given.
+ring_machines() { for i in $SERVERS; do echo "server-$i"; done; holders; }
 # script_of <machine>: the machine's script — a server's, or a holder's.
 script_of() { case "$1" in server-* | foreign) echo server.sh ;; *) echo custodian.sh ;; esac; }
 # In ring the candidate of the move of turn 1 falls behind by its machine's
@@ -95,6 +99,8 @@ cleanup() {
   ( cd "$EVIDENCE" && python3 "$ROOT/scripts/hardware-test/redact-record.py" . && find . -type f ! -name sha256sums.txt -exec shasum -a 256 {} + | sort -k2 > sha256sums.txt )
   echo "RUN ($MODE, $LAYOUT): $RESULT — the record: $EVIDENCE"
   rm -rf "$W"
+  # The run's status is its result, as a dry run's is.
+  [ "$RESULT" = PASS ] || exit 1
 }
 trap cleanup EXIT
 
@@ -221,7 +227,7 @@ done
 OP="$OP" BIN="$BIN" bash "$KIT/operator.sh" policy "the fleet-ring kit on machines: $MODE, $LAYOUT"
 for m in $(holders); do cat "$W/$m-word-ca.pem"; done > "$OP/word-cas.pem"
 anchors all
-for m in $MACHINES; do
+for m in $(ring_machines); do
   put "$m" "$OP/policy.json" policy.json
   put "$m" "$OP/word-cas.pem" word-cas.pem
   put "$m" "$OP/anchors.json" anchors.json
@@ -229,7 +235,7 @@ for m in $MACHINES; do
 done
 step "   every chip's certificate from AMD, ahead: each machine on Compute Engine and Azure fetches its own, and every machine holds them all"
 mkdir -p "$W/vcek"
-for m in $MACHINES; do
+for m in $(ring_machines); do
   case "$(family_of "$m")" in
     gcp-sev-snp | gcp-sev-snp-vtpm | azure-sev-snp)
       on "$m" "$(script_of "$m")" prefetch || { note "FAILED: $m could not fetch its chip's certificate from AMD"; exit 1; }
@@ -237,12 +243,12 @@ for m in $MACHINES; do
   esac
 done
 # EC2's reports carry their VLEK, and no machine there keeps a cache.
-for m in $MACHINES; do
+for m in $(ring_machines); do
   [ "$(family_of "$m")" = aws-sev-snp ] || COPYFILE_DISABLE=1 tar --no-xattrs -C "$W/vcek" -cf - . |
     ssh_to "$m" "tar -C $HOME_ON/vcek-cache --no-same-owner --no-overwrite-dir -xf -"
 done
 ( cd "$W/vcek" && ls ) > "$EVIDENCE/certificates.txt"
-note "every machine holds the certificates of the run's chips on Compute Engine and Azure: $(wc -l < "$EVIDENCE/certificates.txt" | tr -d ' ')"
+note "every machine of the ring holds the certificates of its chips on Compute Engine and Azure: $(wc -l < "$EVIDENCE/certificates.txt" | tr -d ' ')"
 
 # --- 5. the ring starts ---------------------------------------------------------------------------------------------
 step "5. the servers start, and the custodians; the ring starts on server 1"
@@ -365,7 +371,13 @@ for i in $SERVERS; do
   m="server-$i" d="$EVIDENCE/server-$i"
   mkdir -p "$d"
   for f in identity.json armed.json config.json live/acp-bootstrap.log live/pip-freeze.txt live/first-genome.json live/train.json live/relay.jsonl; do
-    get "$m" "$f" "$d/$(basename "$f")" 2> /dev/null || rm -f "$d/$(basename "$f")"
+    # A destroyed machine's are what the mirror held while it lived: should
+    # it come back, its disk holds what the crash left of the newest lines.
+    if [ -e "$W/$m/destroyed" ]; then
+      [ ! -f "$W/$m/$f" ] || cp "$W/$m/$f" "$d/$(basename "$f")"
+    else
+      get "$m" "$f" "$d/$(basename "$f")" 2> /dev/null || rm -f "$d/$(basename "$f")"
+    fi
   done
   [ ! -d "$W/$m/chains" ] || cp -R "$W/$m/chains" "$d/chains"
 done

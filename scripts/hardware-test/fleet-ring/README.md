@@ -122,7 +122,8 @@ the run's machines alone (`clouds.sh`). The run reads each machine through a
 mirror of its public records — heartbeats, seal records, the arming, a
 custodian's report, the daemons' logs, the list of the bundles it holds whole
 (`records.sh`) —, refreshed every two seconds; no bundle, share or key is
-mirrored. A machine is made of what the machine scripts make on a workstation
+mirrored. A destroyed machine's files in the record are the mirror's, as
+it held them while the machine lived. A machine is made of what the machine scripts make on a workstation
 and of its chip: the family's TEE section, the key files sealed to the chip
 (`seal-keys`), a registry of verifiers built from the ring's anchors with the
 AMD chain of each family's product (`chip.sh`), the model's runtime and the

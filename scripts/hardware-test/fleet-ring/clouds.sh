@@ -15,8 +15,9 @@
 # heartbeats, seal records, the arming, a custodian's report, the daemons'
 # logs, the list of the bundles it holds whole —, refreshed every two
 # seconds: what lib.sh and modes.sh read there, they read as on a
-# workstation. No bundle, share or key is mirrored: the ring copies its
-# chains by itself (stage 4, §3.5).
+# workstation, and what the record takes of a machine the run destroyed.
+# No bundle, share or key is mirrored: the ring copies its chains by
+# itself (stage 4, §3.5).
 #
 # The caller sets W, KIT, BUILD, EVIDENCE, LAYOUT (one-cloud or
 # three-clouds), LOW (the run's name, lower case), PROJECT (Compute Engine's),
@@ -450,6 +451,7 @@ mirror() {
         rsync -a --timeout=20 -e "ssh -i $W/keys/kit -o UserKnownHostsFile=$W/keys/known_hosts -o ControlPath=$W/keys/cm-$m ${SSH_OPTS[*]}" \
           --rsync-path="sudo rsync" --include='*/' --include='heartbeat.json' --include='gen-*.seal.json' --include='arming.json' \
           --include='report.json' --include='endpoint.txt' --include='identity.json' --include='chains.index' --include='units.txt' \
+          --include='armed.json' --include='config.json' --include='live/pip-freeze.txt' \
           --include='live/*.log' --include='live/*.out' --include='live/*.json' --include='live/*.jsonl' --exclude='*' --prune-empty-dirs \
           "vg@$(cat "$W/ip.$m"):$HOME_ON/" "$W/$m/" 2> "$W/mirror-$m.err" || true
       done
