@@ -9,9 +9,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -188,4 +190,97 @@ func TestCustodianHost_ReadsItsLogBesideTheActs(t *testing.T) {
 	events, err = h.readLog()
 	require.NoError(t, err)
 	require.Equal(t, len(want), len(events))
+}
+
+// A custodian of the ring reads how far its log has the ring once no other
+// act on the log holds it — as its host comes into its place, and from turn
+// to turn —, where its board and its copier count nothing that pass. Held
+// by an act that has the log not open, for longer than the moment they
+// wait, the log is read again at the next poll and the wait is said once:
+// the custodian neither stops nor fails, and stopped meanwhile it says so.
+// (The rehearsal of the fleet-ring kit on machines of Compute Engine of
+// 2026-12-21 ended there: a custodian's run, on a log an act held over
+// that moment.)
+func TestFailoverRun_ACustodianOfTheRingWaitsOutAnActOnItsLog(t *testing.T) {
+	f := newFailoverFixture(t)
+	f.asCustodianHost(t)
+	_, pol := f.ringPolicy(t, "failover-fleet-mine.json", f.mine(t, 2))
+	clock := shared_time.NewSystemClock()
+	mat, err := LoadMaterials(f.cfg, clock)
+	require.NoError(t, err)
+	defer func() { mat.Store.Zeroize(); _ = mat.Close() }()
+	keys, err := openCustodianKeys(f.cfg, mat, pol)
+	require.NoError(t, err)
+	const poll = 100 * time.Millisecond
+	const waits = "this custodian waits for its log: another act on it holds it; it reads the log again at the next poll"
+
+	// As its host comes into its place: held, it waits; free, it comes in.
+	var cameLog syncBuffer
+	h, err := newCustodianHost(f.cfg, clock, mat, pol, keys, slog.New(slog.NewJSONHandler(&cameLog, nil)))
+	require.NoError(t, err)
+	require.NoError(t, h.openRing(poll))
+	h.floor.Lock()
+	came := make(chan error, 1)
+	go func() { came <- h.come(context.Background(), poll) }()
+	select {
+	case err := <-came:
+		h.floor.Unlock()
+		t.Fatalf("it came into its place while an act held its log: %v", err)
+	case <-time.After(3*h.floorWait() + 3*poll):
+	}
+	h.floor.Unlock()
+	select {
+	case err := <-came:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("it did not come into its place once the log was free")
+	}
+	h.ring.close()
+	require.Equal(t, 1, strings.Count(cameLog.String(), waits), "the wait is said once")
+
+	// From turn to turn: held, it waits and says so once; stopped meanwhile,
+	// it says so.
+	var turnsLog syncBuffer
+	logger := slog.New(slog.NewJSONHandler(&turnsLog, nil))
+	host, err := startRing(context.Background(), f.cfg, clock, mat, pol, keys, false, poll, logger)
+	require.NoError(t, err)
+	defer host.Close()
+	report := filepath.Join(f.dir, "report.json")
+	r := &failoverRun{cfg: f.cfg, pol: pol, clock: clock, mat: mat, logger: logger, poll: poll, reportPath: report,
+		custodianKeys: &keys, lastWord: lastWordDir(f.cfg), host: host}
+	host.floor.Lock()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	type result struct {
+		code int
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		code, err := r.turns(ctx, host)
+		done <- result{code, err}
+	}()
+	select {
+	case res := <-done:
+		host.floor.Unlock()
+		t.Fatalf("it ended while an act held its log: %d, %v", res.code, res.err)
+	case <-time.After(3*host.floorWait() + 3*poll):
+	}
+	require.Equal(t, 1, strings.Count(turnsLog.String(), waits), "the wait is said once")
+	cancel()
+	var res result
+	select {
+	case res = <-done:
+	case <-time.After(10 * time.Second):
+		host.floor.Unlock()
+		t.Fatal("stopped while an act held its log, it did not end")
+	}
+	host.floor.Unlock()
+	require.NoError(t, res.err)
+	require.Equal(t, failoverExitRestored, res.code)
+	var out failoverOutput
+	rep, err := os.ReadFile(report)
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(rep, &out))
+	require.Equal(t, "stopped", out.Status)
 }

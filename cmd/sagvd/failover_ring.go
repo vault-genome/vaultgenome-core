@@ -53,12 +53,22 @@ func (r *failoverRun) ring(ctx context.Context, inReserve bool) (int, error) {
 	r.host = host
 	r.logger.Info("the custodian of the ring answers for its word and gives its board", slog.String("address", host.Addr()),
 		slog.String("word", sentinel.WordPath), slog.String("board", failover.BoardPath))
+	return r.turns(ctx, host)
+}
+
+// turns is the custodian of the ring on its host, from turn to turn (ring):
+// each turn as its own log has the ring, read once no other act on the log
+// holds it (custodianHost.ringNow).
+func (r *failoverRun) turns(ctx context.Context, host *custodianHost) (int, error) {
 	for {
 		if ctx.Err() != nil {
 			return failoverExitRestored, printFailover(failoverOutput{Report: failover.Report{Status: "stopped", PolicySerial: r.pol.Serial}}, r.reportPath)
 		}
-		pr, err := host.ringProgress()
-		if err != nil {
+		pr, err := host.ringNow(ctx, r.poll)
+		switch {
+		case err != nil && ctx.Err() != nil:
+			continue
+		case err != nil:
 			return failoverExitFailed, err
 		}
 		ring := *pr.Ring
@@ -273,23 +283,13 @@ func startRing(ctx context.Context, cfg Config, clock shared_time.Clock, mat *ma
 	if err := h.openRing(poll); err != nil {
 		return nil, err
 	}
-	come := func() error {
-		if err := h.seat(); err != nil {
-			return err
-		}
-		pr, err := h.ringProgress()
-		if err != nil {
-			return err
-		}
-		return h.tendTurn(*pr.Ring)
-	}
 	if inReserve {
-		if err := startReserve(ctx, h, poll, come); err != nil {
+		if err := startReserve(ctx, h, poll, func() error { return h.come(ctx, poll) }); err != nil {
 			return nil, err
 		}
 		return h, nil
 	}
-	if err := come(); err != nil {
+	if err := h.come(ctx, poll); err != nil {
 		h.ring.close()
 		return nil, err
 	}

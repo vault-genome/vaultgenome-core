@@ -336,6 +336,42 @@ func (h *custodianHost) ringProgress() (failover.Progress, error) {
 	return failover.ReadProgress(h.pol, events)
 }
 
+// ringNow is how far this custodian's log has the ring, read once no other
+// act on the log holds it for longer than a moment: what the custodian
+// does next stands on it (failoverRun.turns, come), where its board and
+// its copier count nothing that pass (readLog). Held, the log is looked at
+// again at every poll, the wait said once; the wait ends with ctx.
+func (h *custodianHost) ringNow(ctx context.Context, poll time.Duration) (failover.Progress, error) {
+	for {
+		pr, err := h.ringProgress()
+		if !errors.Is(err, errLogTaken) {
+			h.sayRing("progress", "", "")
+			return pr, err
+		}
+		h.sayRing("progress", "this custodian waits for its log: another act on it holds it; it reads the log again at the next poll", err.Error())
+		select {
+		case <-ctx.Done():
+			return failover.Progress{}, ctx.Err()
+		case <-time.After(poll):
+		}
+	}
+}
+
+// come is this machine taking its place in the set (seat), and keeping the
+// turn the ring is in by its log (tendTurn), read once no other act holds
+// the log (ringNow): as a custodian the policy names starts, and as a
+// machine of the reserve comes in (startRing).
+func (h *custodianHost) come(ctx context.Context, poll time.Duration) error {
+	if err := h.seat(); err != nil {
+		return err
+	}
+	pr, err := h.ringNow(ctx, poll)
+	if err != nil {
+		return err
+	}
+	return h.tendTurn(*pr.Ring)
+}
+
 // turnKeeper is the keeper of the chain of a turn of the ring as this host
 // makes it (ADR 0044, decision 2): on the fleet server that is the primary
 // in that turn, over this custodian's copy of the outbox the server's
