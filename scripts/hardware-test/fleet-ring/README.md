@@ -129,7 +129,12 @@ AMD chain of each family's product (`chip.sh`), the model's runtime and the
 recipe's first generation on server 1, the model's own door at the gate. A
 destroyed machine's kernel crashes (`sysrq c`). Every machine and rule is
 removed when the run ends, whatever it comes to, and what the clouds list
-after it is in the record (`left-after-the-run.txt`). The run makes nothing
+after it is in the record (`left-after-the-run.txt`). Compute Engine
+deletes each machine of a run by itself once it has run for `VG_MAX_RUN`
+(4 h by default), should the runner's own machine go down first; a run
+that ended
+before its record keeps what the mirror held of each machine, and the
+operator's public files. The run makes nothing
 unless its machines on Compute Engine fit the project's quotas with room left
 for the public clock's machine, which the same project makes twice a day
 (`quotas.txt`).

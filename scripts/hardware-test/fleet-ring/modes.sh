@@ -87,6 +87,8 @@ mode_ring() {
       t0=$SECONDS
       while [ $((SECONDS - t0)) -lt $((20 * TEMPO)) ]; do
         if moved_by_all 2 "$from" > /dev/null; then note "FAILED: the move of turn 2 was recorded under the operator's stop"; return 1; fi
+        # Nothing moved says nothing of a custodian whose daemon ended.
+        alive || return 1
         sleep 1
       done
       note "for $((20 * TEMPO)) s under the stop no custodian recorded the move of turn 2"
@@ -206,6 +208,8 @@ stands() {
     for m in $SET; do
       if move_of "$m" "$1" > /dev/null 2>&1; then note "FAILED: $m recorded the move of turn $1"; return 1; fi
     done
+    # Nothing moved says nothing of a custodian whose daemon ended.
+    alive || return 1
     sleep 1
   done
 }

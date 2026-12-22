@@ -33,6 +33,11 @@ AZ_LOCATION="${VG_AZURE_LOCATION:-westeurope}"
 AZ_ZONE="${VG_AZURE_ZONE:-1}"
 AZ_IMAGE="Canonical:ubuntu-24_04-lts:cvm:latest"
 AZ_RG="$TAG"
+# Compute Engine deletes each machine of the run once it has run for this
+# long (--max-run-duration), whatever becomes of the runner: should the
+# runner's own machine go down before the run removes its machines, none
+# is left running for longer. A run of the ring takes some two hours.
+MAX_RUN="${VG_MAX_RUN:-4h}"
 HOME_ON=/opt/fr/home   # every machine's home of the kit
 KIT_ON=/opt/fr/kit     # the kit, as the runner gave it
 BIN_ON=/opt/fr/bin     # the programs, as the runner built them
@@ -195,6 +200,7 @@ gcp_up() {
       if gcloud compute instances create "$name" --project "$PROJECT" --zone "$z" \
           --machine-type "$type" --min-cpu-platform "AMD Milan" \
           --confidential-compute-type SEV_SNP --maintenance-policy TERMINATE \
+          --max-run-duration "$MAX_RUN" --instance-termination-action DELETE \
           --image-family ubuntu-2404-lts-amd64 --image-project ubuntu-os-cloud --boot-disk-size 40GB \
           --tags "$TAG" --no-service-account --no-scopes \
           --metadata "block-project-ssh-keys=TRUE,enable-oslogin=FALSE,enable-guest-attributes=TRUE" --metadata-from-file "user-data=$W/keys/user-data-$m" \

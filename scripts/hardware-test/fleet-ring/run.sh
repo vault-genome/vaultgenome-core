@@ -53,6 +53,17 @@ cleanup() {
   set +e
   [ ! -f "$W/mirror.pid" ] || kill "$(cat "$W/mirror.pid")" 2> /dev/null
   close_channels
+  # A run that ended before its record keeps what the mirror held of each
+  # machine — its public records and its daemons' logs, no bundle and no
+  # key —, and the operator's public files.
+  if [ ! -e "$W/recorded" ]; then
+    for m in $MACHINES; do [ ! -d "$W/$m" ] || { mkdir -p "$EVIDENCE/$m"; cp -R "$W/$m/." "$EVIDENCE/$m/"; }; done
+    mkdir -p "$EVIDENCE/operator"
+    for f in policy.json policy-issue.txt policy-verify.txt fleet.txt custodians.txt word-cas.pem fleet-cas.pem anchors.json operator.pem; do
+      [ ! -f "$OP/$f" ] || cp "$OP/$f" "$EVIDENCE/operator/"
+    done
+    cp "$OP"/identity-*.json "$OP"/stop*.json "$EVIDENCE/operator/" 2> /dev/null
+  fi
   step "8. the machines removed, and every rule"
   if down; then note "nothing of the run is left in the clouds"; else note "FAILED: the clouds list what the run made: $(cat "$EVIDENCE/left-after-the-run.txt")"; RESULT=FAIL; fi
   ( cd "$EVIDENCE" && python3 "$ROOT/scripts/hardware-test/redact-record.py" . && find . -type f ! -name sha256sums.txt -exec shasum -a 256 {} + | sort -k2 > sha256sums.txt )
@@ -245,5 +256,6 @@ for i in $SERVERS; do
   done
   [ ! -d "$W/$m/chains" ] || cp -R "$W/$m/chains" "$d/chains"
 done
+touch "$W/recorded"
 ( cd "$EVIDENCE" && python3 "$ROOT/scripts/hardware-test/redact-record.py" . && find . -type f ! -name sha256sums.txt -exec shasum -a 256 {} + | sort -k2 > sha256sums.txt )
 if bash "$KIT/check.sh" "$EVIDENCE"; then RESULT=PASS; fi
