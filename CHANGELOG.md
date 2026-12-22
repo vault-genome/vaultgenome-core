@@ -885,7 +885,8 @@ given release can still open.
   its chip — every machine on Compute Engine, or the stage's fleet and
   custodians on Compute Engine, EC2 and Azure — with the same machine
   scripts, modes and `check.sh`; every machine and rule it makes it
-  removes, on the record.
+  removes, on the record, and should the runner go down first each cloud
+  ends the run's machines by itself (`VG_MAX_RUN`).
 
 ### Changed
 

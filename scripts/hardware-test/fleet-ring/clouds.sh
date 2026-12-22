@@ -19,8 +19,9 @@
 # chains by itself (stage 4, §3.5).
 #
 # The caller sets W, KIT, BUILD, EVIDENCE, LAYOUT (one-cloud or
-# three-clouds), LOW (the run's name, lower case), PROJECT (Compute Engine's)
-# and MYIP (the runner's address).
+# three-clouds), LOW (the run's name, lower case), PROJECT (Compute Engine's),
+# MAX_RUN (the minutes after which each cloud ends a machine of the run by
+# itself) and MYIP (the runner's address).
 #
 # shellcheck shell=bash
 # shellcheck disable=SC2034  # the paths of a machine below are read by run.sh too
@@ -33,11 +34,6 @@ AZ_LOCATION="${VG_AZURE_LOCATION:-westeurope}"
 AZ_ZONE="${VG_AZURE_ZONE:-1}"
 AZ_IMAGE="Canonical:ubuntu-24_04-lts:cvm:latest"
 AZ_RG="$TAG"
-# Compute Engine deletes each machine of the run once it has run for this
-# long (--max-run-duration), whatever becomes of the runner: should the
-# runner's own machine go down before the run removes its machines, none
-# is left running for longer. A run of the ring takes some two hours.
-MAX_RUN="${VG_MAX_RUN:-4h}"
 HOME_ON=/opt/fr/home   # every machine's home of the kit
 KIT_ON=/opt/fr/kit     # the kit, as the runner gave it
 BIN_ON=/opt/fr/bin     # the programs, as the runner built them
@@ -111,7 +107,7 @@ family_of() { local _a _b _c f; read -r _a _b _c f <<< "$(where "$1")"; echo "$f
 
 # keys <machine>...: the run's key, and the cloud-config each machine is
 # made with: its host key, which the run knows it by; the user vg, the run's
-# key the one that may come in.
+# key the one that may come in; on EC2, its power-off after MAX_RUN minutes.
 keys() {
   local m
   mkdir -p "$W/keys"
@@ -132,6 +128,10 @@ keys() {
       echo '    shell: /bin/bash'
       echo '    ssh_authorized_keys:'
       echo "      - $(cat "$W/keys/kit.pub")"
+      if [ "$(where "$m" | cut -d' ' -f1)" = aws ]; then
+        echo 'runcmd:'
+        echo "  - [shutdown, -P, \"+$MAX_RUN\"]"
+      fi
     } > "$W/keys/user-data-$m"
   done
 }
@@ -181,6 +181,15 @@ PY
 # rounds, as authority-quorum's boot does: a zone out of capacity again in
 # the next round, one that does not offer the configuration, or refuses
 # otherwise, not again.
+#
+# Each machine is made to end by its cloud's own hand once it has run for
+# MAX_RUN minutes, whatever becomes of the runner: should the runner's own
+# machine go down before the run removes its machines, none runs on.
+# Compute Engine deletes it (--max-run-duration); on EC2 it powers itself
+# off (its cloud-config), and EC2 terminates a machine of the run that
+# powers off (its shutdown behaviour); Azure deallocates it (auto-shutdown),
+# its disk and address left in the run's resource group. A run of the ring
+# takes some two hours.
 up() {
   local m="$1" cloud zones type family
   read -r cloud zones type family <<< "$(where "$m")"
@@ -200,7 +209,7 @@ gcp_up() {
       if gcloud compute instances create "$name" --project "$PROJECT" --zone "$z" \
           --machine-type "$type" --min-cpu-platform "AMD Milan" \
           --confidential-compute-type SEV_SNP --maintenance-policy TERMINATE \
-          --max-run-duration "$MAX_RUN" --instance-termination-action DELETE \
+          --max-run-duration "${MAX_RUN}m" --instance-termination-action DELETE \
           --image-family ubuntu-2404-lts-amd64 --image-project ubuntu-os-cloud --boot-disk-size 40GB \
           --tags "$TAG" --no-service-account --no-scopes \
           --metadata "block-project-ssh-keys=TRUE,enable-oslogin=FALSE,enable-guest-attributes=TRUE" --metadata-from-file "user-data=$W/keys/user-data-$m" \
@@ -241,6 +250,7 @@ aws_up() {
   sg="$(cat "$W/aws-sg")"
   id="$(aws ec2 run-instances --region "$AWS_REGION" --image-id "$ami" --instance-type "$type" --cpu-options AmdSevSnp=enabled \
     --security-group-ids "$sg" --associate-public-ip-address --user-data "file://$W/keys/user-data-$m" \
+    --instance-initiated-shutdown-behavior terminate \
     --block-device-mappings '[{"DeviceName":"/dev/sda1","Ebs":{"VolumeSize":40,"VolumeType":"gp3","DeleteOnTermination":true}}]' \
     --tag-specifications "ResourceType=instance,Tags=[{Key=Name,Value=$TAG-$m},{Key=app,Value=vaultgenome},{Key=purpose,Value=fleet-ring-kit}]" \
     --query 'Instances[0].InstanceId' --output text)"
@@ -250,7 +260,7 @@ aws_up() {
   log "   $m: $type with AmdSevSnp enabled in $AWS_REGION ($id), at $(cat "$W/ip.$m")"
 }
 azure_up() {
-  local m="$1" size="$2"
+  local m="$1" size="$2" at
   [ -e "$W/azure-rg" ] || { az group create -n "$AZ_RG" -l "$AZ_LOCATION" --tags app=vaultgenome purpose=fleet-ring-kit -o none && touch "$W/azure-rg"; }
   az vm create -g "$AZ_RG" -n "$TAG-$m" -l "$AZ_LOCATION" --zone "$AZ_ZONE" --image "$AZ_IMAGE" --size "$size" \
     --security-type ConfidentialVM --os-disk-security-encryption-type DiskWithVMGuestState \
@@ -258,7 +268,10 @@ azure_up() {
     --public-ip-sku Standard --admin-username vg --ssh-key-values "@$W/keys/kit.pub" \
     --custom-data "$W/keys/user-data-$m" --nsg-rule NONE \
     --query publicIpAddress -o tsv > "$W/ip.$m"
-  log "   $m: $size, a Confidential VM, in $AZ_LOCATION zone $AZ_ZONE, at $(cat "$W/ip.$m")"
+  # Its time of day in UTC: the minute after MAX_RUN minutes from now.
+  at="$(python3 -c 'import datetime as d, sys; print((d.datetime.now(d.timezone.utc) + d.timedelta(minutes=int(sys.argv[1]) + 1)).strftime("%H%M"))' "$MAX_RUN")"
+  az vm auto-shutdown -g "$AZ_RG" -n "$TAG-$m" --time "$at" -o none
+  log "   $m: $size, a Confidential VM, in $AZ_LOCATION zone $AZ_ZONE, at $(cat "$W/ip.$m"); Azure deallocates it at ${at:0:2}:${at:2:2} UTC"
 }
 
 # open <machine>...: what may reach the machines — port 22 from the runner
@@ -383,10 +396,15 @@ start() {
   echo "$m@$d $(date +%s)" >> "$W/units"
 }
 destroy() {
-  # The kernel crashes, as a machine that is lost does: nothing of it says
-  # anything more. It is removed when the run ends, on the record.
-  ssh_to "$1" "echo 1 > /proc/sys/kernel/sysrq; echo c > /proc/sysrq-trigger" > /dev/null 2>&1 &
-  touch "$W/$1/destroyed"; note "$1 destroyed: its kernel crashed (sysrq c)"
+  # Nothing of the machine says anything more, as of a machine that is lost:
+  # its kernel crashes (sysrq c), and it is removed when the run ends, on
+  # the record, or ended by its cloud at the end of its time. On EC2, where
+  # nothing of the cloud ends a machine whose kernel crashed, it powers off
+  # at once (sysrq o), and EC2 terminates it.
+  local how=c said="its kernel crashed (sysrq c)"
+  [ ! -f "$W/aws-id.$1" ] || { how=o; said="it powered off at once (sysrq o), and EC2 terminates it"; }
+  ssh_to "$1" "echo 1 > /proc/sys/kernel/sysrq; echo $how > /proc/sysrq-trigger" > /dev/null 2>&1 &
+  touch "$W/$1/destroyed"; note "$1 destroyed: $said"
 }
 hold() { ssh_to "$1" "systemctl kill --signal=SIGSTOP 'vg-*.service'"; note "$1 held still"; }
 let_go() { ssh_to "$1" "systemctl kill --signal=SIGCONT 'vg-*.service'"; note "$1 let go"; }

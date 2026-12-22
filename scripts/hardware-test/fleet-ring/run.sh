@@ -15,7 +15,9 @@
 # The modes on machines: ring (the acceptance), stale, stop, lift, split.
 #
 # VG_GCP_PROJECT names the project; the AWS and Azure command lines are the
-# runner's, signed in. The record goes in evidence/<layout>/<mode>/<stamp>.
+# runner's, signed in. VG_MAX_RUN is the minutes after which each cloud ends
+# a machine of the run by itself, should the runner go down first: 240 by
+# default, under a day. The record goes in evidence/<layout>/<mode>/<stamp>.
 # shellcheck source-path=SCRIPTDIR
 set -euo pipefail
 MODE="${1:-}" LAYOUT="${2:-}"
@@ -25,6 +27,9 @@ case "$MODE:$LAYOUT" in
 esac
 case "$LAYOUT" in one-cloud | three-clouds) ;; *) sed -n '2,/^set -euo/p' "$0" | sed '$d'; exit 2 ;; esac
 PROJECT="${VG_GCP_PROJECT:?run.sh: VG_GCP_PROJECT names the Compute Engine project}"
+MAX_RUN="${VG_MAX_RUN:-240}"
+case "$MAX_RUN" in 0* | *[!0-9]*) false ;; *) [ "$MAX_RUN" -lt 1440 ] ;; esac ||
+  { echo "run.sh: VG_MAX_RUN is the minutes, from 1 to 1439: $MAX_RUN" >&2; exit 2; }
 KIT="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$KIT/../../.." && pwd)"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -51,7 +56,9 @@ MACHINES="server-1 server-2 server-3 server-4 server-5 custodian-1 custodian-2 c
 
 cleanup() {
   set +e
-  [ ! -f "$W/mirror.pid" ] || kill "$(cat "$W/mirror.pid")" 2> /dev/null
+  # The mirror's loop ends, and is waited for: the shell says nothing of
+  # its end in the run's log.
+  [ ! -f "$W/mirror.pid" ] || { kill "$(cat "$W/mirror.pid")" 2> /dev/null; wait "$(cat "$W/mirror.pid")" 2> /dev/null; }
   close_channels
   # A run that ended before its record keeps what the mirror held of each
   # machine — its public records and its daemons' logs, no bundle and no
@@ -109,6 +116,13 @@ open $MACHINES
 for m in $MACHINES; do echo "$m $(where "$m")"; done > "$EVIDENCE/machines.txt"
 for m in $MACHINES; do
   wait_for 600 "$m to answer over ssh by a host key the run knows" reach "$m"
+done
+# A machine on EC2 ends by its own power-off, scheduled once its
+# cloud-config has run: the run sees it stand. Compute Engine and Azure
+# take their ends when the machine is made (clouds.sh).
+for m in $MACHINES; do
+  [ ! -f "$W/aws-id.$m" ] || wait_for 300 "$m to have its power-off after $MAX_RUN minutes scheduled" \
+    ssh_to "$m" "shutdown --show > /dev/null 2>&1"
 done
 step "   the programs, the kit and the AMD chains on every machine; the model's runtime on every server"
 for m in $MACHINES; do
