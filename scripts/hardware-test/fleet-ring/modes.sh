@@ -5,7 +5,8 @@
 # The fleet-ring kit's modes: what each does to the ring, and what it waits
 # for, over the run's channel (lib.sh) — the same on a workstation
 # (dry-run.sh) and on machines of the clouds (run.sh). What depends on where
-# the machines stand the run's script gives as hooks: foreign_server_2,
+# the machines stand the run's script gives as hooks: processor_of,
+# degrade_by, degrade, short_of_memory and mend (ring), foreign_server_2,
 # stranger_at_server_2 and foreign_refused (stranger), cut_off_primary and
 # join_custodians (cut), word_of (replace). Sourced by the run's script after
 # lib.sh; never run alone.
@@ -56,22 +57,51 @@ live_servers() {
     [ -e "$W/server-$i/destroyed" ] || echo "$i"
   done
 }
+# best_by_board <primary>: the candidate the boards would choose first, and
+# so the one a mode makes worse: the first live server of the list on the
+# processor the primary seals on — a board counts that above the rest (its
+# processor's part, board.go) —, else the first live server of the list.
+best_by_board() {
+  local i first=""
+  for i in $(live_servers); do
+    [ "$i" != "$1" ] || continue
+    [ -n "$first" ] || first="$i"
+    [ "$(processor_of "$i")" != "$(processor_of "$1")" ] || { echo "$i"; return 0; }
+  done
+  echo "$first"
+}
 
 mode_ring() {
-  local turn from=1 to candidate i t0 life
+  local turn from=1 to candidate how worse i t0 life
   for turn in 0 1 2; do
     step "6.$((turn + 1)) the move of turn $turn, from server $from"
     for i in $(live_servers); do
       [ "$i" = "$from" ] || wait_for 120 "server $i to hold a generation of turn $turn whole" whole_at "$i" "$from" "$turn"
     done
-    # The best by the board: the first candidate of the list can keep
-    # nothing more of the primary's chain, until it is behind by more than
-    # the rule lets a copy be.
-    candidate="$(live_servers | grep -vx "$from" | head -1)"
-    on "server-$candidate" server.sh stop-copies "$(sentinel_of "$from")-p1-t$turn"
-    echo "$turn $candidate" >> "$EVIDENCE/degraded.txt"
-    note "server $candidate's copy of the chain of turn $turn takes nothing more"
-    wait_for 300 "every custodian to hold its share of a generation sealed more than the lag after the newest server $candidate holds whole" behind "$candidate" "$from" "$turn"
+    # The best by the board is made worse (degrade_by): its copy of the
+    # primary's chain takes nothing more, until it is behind by more than
+    # the rule lets a copy be; or a process holds its machine's memory,
+    # until it has less free than the rule asks.
+    candidate="$(best_by_board "$from")"
+    how="$(degrade_by "$turn")"
+    degrade "$how" "$candidate" "$from" "$turn"
+    echo "$turn $candidate $how" >> "$EVIDENCE/degraded.txt"
+    case "$how" in
+      copy)
+        worse="whose copy was behind"
+        wait_for 300 "every custodian to hold its share of a generation sealed more than the lag after the newest server $candidate holds whole" behind "$candidate" "$from" "$turn"
+        ;;
+      memory)
+        worse="whose machine had less memory free than the rule asks"
+        wait_for 120 "server $candidate's machine to have less memory free than the rule asks" short_of_memory "$candidate"
+        # A custodian asks each server at a third of the time a statement
+        # stays fresh (fresh_seconds, 60 s by default): in that time every
+        # board takes one that says how little the machine has free.
+        t0=$SECONDS
+        while [ $((SECONDS - t0)) -lt 60 ]; do alive || return 1; sleep 1; done
+        note "for 60 s every custodian's board asked server $candidate, whose machine has less memory free than the rule asks"
+        ;;
+    esac
     if [ "$turn" = 2 ]; then
       for i in $(live_servers); do on "server-$i" server.sh hold-gate; done
       note "every server's gate holds a restore at it"
@@ -108,8 +138,8 @@ mode_ring() {
     to="$(moved_by_all "$turn" "$from")"
     echo "$turn $from $to" >> "$EVIDENCE/moves.txt"
     note "the move of turn $turn: from server $from to server $to"
-    [ "$to" != "$candidate" ] || { note "FAILED: the move went to server $candidate, whose copy was behind"; return 1; }
-    on "server-$candidate" server.sh mend-copies "$(sentinel_of "$from")-p1-t$turn"
+    [ "$to" != "$candidate" ] || { note "FAILED: the move went to server $candidate, $worse"; return 1; }
+    mend "$how" "$candidate" "$from" "$turn"
     wait_for 180 "every custodian to hold its share of a generation server $to sealed in turn $((turn + 1))" held_by_all "$to" $((turn + 1))
     from="$to"
   done
@@ -119,7 +149,7 @@ mode_stale() {
   step "6. the first server of the list after the primary falls behind: server $candidate"
   for i in $(live_servers); do [ "$i" = "$from" ] || wait_for 120 "server $i to hold a generation of turn 0 whole" whole_at "$i" "$from" 0; done
   on "server-$candidate" server.sh stop-copies "$(sentinel_of "$from")-p1-t0"
-  echo "0 $candidate" >> "$EVIDENCE/degraded.txt"
+  echo "0 $candidate copy" >> "$EVIDENCE/degraded.txt"
   wait_for 300 "every custodian to hold its share of a generation sealed more than the lag after the newest server $candidate holds whole" behind "$candidate" "$from" 0
   destroy "server-$from"
   wait_for 300 "every custodian to record the move of turn 0" moved_by_all 0 "$from"

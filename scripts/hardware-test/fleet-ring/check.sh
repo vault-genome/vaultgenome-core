@@ -59,7 +59,21 @@ for i, s in enumerate(servers, 1):
     say(s.get("kind") == ident["tee"] and ident["measurement_hex"] in (s.get("measurements") or []),
         "server %d is pinned at the TEE and the measurement it printed of itself" % i)
     say((s.get("sentinel") or {}).get("arming") == armed["arming"], "server %d's sentinel is armed on the record the policy names" % i)
-say(fleet.get("rule") is None, "the rule is the product's default, as the stage's page names it: the policy says none of its own")
+    pin = s.get("pin") or {}
+    if ident.get("chip_id_hex"):
+        say(pin == {"chip_id": ident["chip_id_hex"]}, "server %d is pinned to the chip it printed of itself" % i)
+    elif ident.get("csp_id"):
+        say(pin == {"csp_ids": [ident["csp_id"]]}, "server %d, on EC2, is pinned to its provider: a report there names no chip" % i)
+    else:
+        say(not pin, "server %d, on a TEE that names no chip, is pinned at its measurement alone" % i)
+degraded = R + "/degraded.txt"
+if os.path.exists(degraded) and any(l.split()[2:] == ["memory"] for l in open(degraded)):
+    rule = fleet.get("rule") or {}
+    least = (rule.get("resources") or {}).get("min_memory_bytes") or 0
+    say(rule == {"resources": {"min_memory_bytes": least}} and least > 0,
+        "the rule is the product's default but for the memory a server must have free, %d bytes, which the run takes from a candidate: %s" % (least, rule))
+else:
+    say(fleet.get("rule") is None, "the rule is the product's default, as the stage's page names it: the policy says none of its own")
 custodians = (body.get("custody") or {}).get("custodians") or []
 say(len(custodians) == 3, "three custodians: %d" % len(custodians))
 say(all((c.get("endpoint") or "").startswith("https://") for c in custodians), "every custodian answers its word over TLS")
@@ -84,12 +98,15 @@ def say(ok, what):
     if not ok:
         fails.append(what)
 moves = [tuple(int(x) for x in l.split()) for l in open(R + "/moves.txt") if l.strip()]
-degraded = dict(tuple(int(x) for x in l.split()) for l in open(R + "/degraded.txt") if l.strip())
+# turn -> (server, how): its copy fell behind, or its machine's memory.
+degraded = {int(t): (int(s), how) for t, s, how in (l.split() for l in open(R + "/degraded.txt") if l.strip())}
+filters = {"copy": "copy", "memory": "resources"}
 say([m[0] for m in moves] == [0, 1, 2], "three moves, of turns 0, 1 and 2: %s" % moves)
 for (turn, frm, to), (nturn, nfrm, _) in zip(moves, moves[1:]):
     say(nfrm == to, "the move of turn %d is from the server the move of turn %d went to (%d)" % (nturn, turn, to))
 for turn, frm, to in moves:
-    say(to != frm and to != degraded.get(turn), "the move of turn %d went from server %d to server %d: not its own primary, nor server %s, whose copy was behind" % (turn, frm, to, degraded.get(turn)))
+    worse, how = degraded.get(turn, (None, None))
+    say(to != frm and to != worse, "the move of turn %d went from server %d to server %d: not its own primary, nor server %s, made worse by its %s" % (turn, frm, to, worse, how))
 for path in sorted(glob.glob(R + "/custodian-*/report.json")):
     who = path.split("/")[-2]
     ring = json.load(open(path)).get("ring") or {}
@@ -102,9 +119,10 @@ for path in sorted(glob.glob(R + "/custodian-*/report.json")):
         say(len(decided) >= 1, "%s decided the move of turn %d" % (who, turn))
         for d in decided:
             chosen = d.get("chosen") or {}
-            line = [s for s in chosen.get("servers") or [] if s.get("server") == degraded.get(turn)]
-            say(bool(line) and line[0].get("failed") == "copy",
-                "%s's decision of turn %d left server %s out by its copy: %s" % (who, turn, degraded.get(turn), (line[0].get("why") if line else "not in its order")))
+            worse, how = degraded.get(turn, (None, None))
+            line = [s for s in chosen.get("servers") or [] if s.get("server") == worse]
+            say(bool(line) and line[0].get("failed") == filters.get(how),
+                "%s's decision of turn %d left server %s out by its %s: %s" % (who, turn, worse, filters.get(how), (line[0].get("why") if line else "not in its order")))
         if turn == 2:
             closed = [e["payload"] for e in events if e["kind"] == "FAILOVER_NOT_COMPLETED" and (e["payload"] or {}).get("turn", 0) == 2]
             say(any(c.get("stop_serial") == 2 for c in closed), "%s closed its decision of turn 2 under the operator's stop of serial 2" % who)
@@ -171,8 +189,8 @@ else:
         else:
             say(True, "%s reported nothing: it did nothing to report" % m)
 if mode == "stale":
-    degraded = dict(tuple(int(x) for x in l.split()) for l in lines(R + "/degraded.txt"))
-    say(degraded == {0: 2}, "the first server of the list after the primary, server 2, fell behind: %s" % degraded)
+    degraded = [l.split() for l in lines(R + "/degraded.txt")]
+    say(degraded == [["0", "2", "copy"]], "the first server of the list after the primary, server 2, fell behind by its copy: %s" % degraded)
     say(to != 2, "the move did not go to server 2")
     for m in the_set:
         for d in decisions(m):

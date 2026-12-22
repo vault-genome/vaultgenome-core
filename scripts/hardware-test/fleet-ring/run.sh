@@ -51,6 +51,11 @@ export W KIT BIN OP EVIDENCE MODE TEMPO
 . "$KIT/clouds.sh"
 IDLE=""; RESERVE=no
 holders() { echo custodian-1 custodian-2 custodian-3; }
+# In ring the candidate of the move of turn 1 falls behind by its machine's
+# memory: the rule asks a server to have MIN_MEMORY free, and the run leaves
+# the candidate's machine KEEP_FREE (degrade, below).
+MIN_MEMORY=$((4 << 30)) KEEP_FREE=$((2 << 30))
+[ "$MODE" != ring ] || export FLEET_MIN_MEMORY="$MIN_MEMORY"
 RESULT=FAIL
 MACHINES="server-1 server-2 server-3 server-4 server-5 custodian-1 custodian-2 custodian-3"
 
@@ -144,7 +149,9 @@ for m in $MACHINES; do
   { echo "VG_BIN='$BIN_ON'"; echo "VG_TEE='$(family_of "$m")'"; echo "VG_ADDR='$(cat "$W/ip.$m")'"; echo "VG_LISTEN='0.0.0.0'"; } >> "$W/env.$m"
   put "$m" "$W/env.$m" env
   on "$m" "${m%%-*}.sh" chip > "$W/$m-chip.txt" 2>&1 || { note "FAILED: $m's chip could not be read"; exit 1; }
+  [ "${m%%-*}" != server ] || on "$m" server.sh processor > "$W/processor.$m"
 done
+for i in $SERVERS; do echo "server $i: $(cat "$W/processor.server-$i")"; done > "$EVIDENCE/processors.txt"
 for i in $SERVERS; do
   put "server-$i" "$BUILD/worker.tgz" worker.tgz
   ( rc=0; on "server-$i" server.sh runtime > "$W/server-$i-runtime.txt" 2>&1 || rc=$?; echo "$rc" > "$W/server-$i-runtime.rc" ) &
@@ -181,7 +188,9 @@ for m in $(holders); do
 done
 
 # --- 4. the policy --------------------------------------------------------------------------------------------------
-step "4. the operator's policy: the fleet of five, each pinned to its chip — or on EC2 its provider —, the three custodians, the rule by default"
+rule="the rule by default"
+[ "$MODE" != ring ] || rule="the rule by default but for the memory a server must have free"
+step "4. the operator's policy: the fleet of five, each pinned to its chip — or on EC2 its provider —, the three custodians, $rule"
 : > "$OP/fleet.txt"; : > "$OP/custodians.txt"; : > "$OP/reserve.txt"
 for i in $SERVERS; do
   m="server-$i" pin=""
@@ -238,8 +247,33 @@ wait_for 300 "every custodian to hold its share of a generation server 1 sealed 
 # --- 6. the mode ----------------------------------------------------------------------------------------------------
 # A generation takes some four minutes on a machine (eighty steps of the
 # recipe), where a dry run's takes twelve seconds: every wait of the mode
-# is a workstation's, times TEMPO. None of the modes run.sh runs needs one
-# of the hooks modes.sh names.
+# is a workstation's, times TEMPO.
+#
+# processor_of, degrade_by, degrade, short_of_memory, mend (ring): each
+# server's processor as its statement names it; the candidate of the move
+# of turn 1 falls behind by its machine's memory — a process of the kit's
+# (hog.py, out of the units a hold stops, the first the system ends should
+# it run short) leaves it KEEP_FREE of the MIN_MEMORY the rule asks —, the
+# others by their copy.
+processor_of() { cat "$W/processor.server-$1"; }
+degrade_by() { if [ "$1" = 1 ]; then echo memory; else echo copy; fi; }
+degrade() {
+  case "$1" in
+    copy) on "server-$2" server.sh stop-copies "$(sentinel_of "$3")-p1-t$4"; note "server $2's copy of the chain of turn $4 takes nothing more" ;;
+    memory)
+      ssh_to "server-$2" "systemd-run --unit fr-hog -p OOMScoreAdjust=1000 python3 $KIT_ON/hog.py $KEEP_FREE" > /dev/null
+      note "a process of the kit's holds server $2's memory: its machine keeps $KEEP_FREE bytes free, of the $MIN_MEMORY the rule asks"
+      ;;
+  esac
+}
+# MemAvailable in kB, as the system says it: no number of awk's in between.
+short_of_memory() { [ "$(ssh_to "server-$1" "awk '/^MemAvailable:/ { print \$2 }' /proc/meminfo")" -lt $((MIN_MEMORY / 1024)) ]; }
+mend() {
+  case "$1" in
+    copy) on "server-$2" server.sh mend-copies "$(sentinel_of "$3")-p1-t$4" ;;
+    memory) ssh_to "server-$2" "systemctl stop fr-hog"; note "server $2's memory is let go" ;;
+  esac
+}
 TEMPO="${VG_TEMPO:-6}"
 echo "$TEMPO" > "$EVIDENCE/tempo.txt"
 # shellcheck source=modes.sh

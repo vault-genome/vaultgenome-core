@@ -66,6 +66,14 @@ PY
   "$VG_BIN/acpctl" tee prefetch -config "$PWD/prefetch.json" -json > live/prefetch.json
 }
 
+# chip_processor: the model names of this machine's processors as its
+# statement names them (internal/shared/machine): each "model name" of
+# /proc/cpuinfo once, in the order the system lists them, joined by "; ".
+chip_processor() {
+  awk '/^model name[ \t]*:/ { v = $0; sub(/^[^:]*:[ \t]*/, "", v); sub(/[ \t]+$/, "", v)
+    if (v != "" && !seen[v]++) out = out (out == "" ? "" : "; ") v } END { print out }' /proc/cpuinfo
+}
+
 # chip_chain: on a real chip, its AMD product — in `product` — and the name
 # of the chain its reports are signed under — in `chain` — beside the
 # machine's other files. Compute Engine's N2D and EC2's m6a are Milan; an

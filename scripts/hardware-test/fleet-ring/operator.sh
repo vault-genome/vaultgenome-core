@@ -16,7 +16,9 @@
 #       wrote them, one identity=…,endpoint=…,place=… a line, in
 #       OP/fleet.txt, OP/custodians.txt and OP/reserve.txt: signs the
 #       policy of serial 1 under the rule the stage's page names — the
-#       product's defaults —, and has `failover verify` say it stands
+#       product's defaults, but the memory a server must have free when the
+#       run takes a candidate's (FLEET_MIN_MEMORY) —, and has `failover
+#       verify` say it stands
 #   operator.sh stop <serial> <reason> [-all]
 #       the stop list of that serial: everything stops (-all), or it lifts
 #       what stood (no -all); the runner carries it to every custodian
@@ -47,6 +49,7 @@ case "$cmd" in
       args+=(--lost-after "${LOST_AFTER:?the time a custodian is held lost after}")
     fi
     [ -z "${FLEET_LAG:-}" ] || args+=(--fleet-lag "$FLEET_LAG")
+    [ -z "${FLEET_MIN_MEMORY:-}" ] || args+=(--fleet-min-memory-bytes "$FLEET_MIN_MEMORY")
     "$BIN/acpctl" "${args[@]}" > policy-issue.txt
     "$BIN/acpctl" failover verify --in policy.json --pubkey operator.pem --kid operator-1 > policy-verify.txt
     grep -q stands policy-verify.txt

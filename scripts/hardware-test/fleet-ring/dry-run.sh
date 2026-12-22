@@ -236,6 +236,13 @@ wait_for 180 "every custodian to hold its share of a generation server 1 sealed 
 
 # --- 6. the mode ----------------------------------------------------------------------------------------------------
 # What the modes need of where the machines stand: this workstation's.
+# processor_of, degrade_by, degrade, mend (ring): the servers of a
+# workstation share its processor and its memory, and a candidate falls
+# behind by its copy alone.
+processor_of() { echo "this workstation's"; }
+degrade_by() { echo copy; }
+degrade() { on "server-$2" server.sh stop-copies "$(sentinel_of "$3")-p1-t$4"; note "server $2's copy of the chain of turn $4 takes nothing more"; }
+mend() { on "server-$2" server.sh mend-copies "$(sentinel_of "$3")-p1-t$4"; }
 # reconfigured <from machine> <to machine> <python statements over c>: the
 # configuration of a machine, edited, as another machine's.
 reconfigured() {

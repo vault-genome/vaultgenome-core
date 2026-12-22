@@ -870,8 +870,10 @@ given release can still open.
   ADR 0045; `scripts/hardware-test/fleet-ring`). A fleet of five servers —
   the ring starts on the first — and three custodians, and eight modes,
   each a scenario the integration tests also run on the built programs:
-  `ring` (three moves in a row, nobody acting between; before each a
-  candidate falls behind and every custodian leaves it out, saying why;
+  `ring` (three moves in a row, nobody acting between; before each the
+  candidate the boards would choose first is made worse — its copy falls
+  behind, or on machines its machine's memory is held — and every
+  custodian leaves it out, saying why;
   the operator's stop in the middle of the third, and its lift), `stale`,
   `split`, `stranger`, `stop`, `cut`, `lift` and `replace`. The kit
   carries no copy and no word: it makes the machines, signs the policy and
