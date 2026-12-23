@@ -134,7 +134,7 @@ PY
     ;;
   stale|split|stranger|stop|cut|lift|replace)
     python3 - "$R" "$MODE" "$TEMPO" <<'PY' || FAILED=1
-import calendar, glob, json, os, sys, time
+import calendar, glob, json, os, re, sys, time
 R, mode, tempo = sys.argv[1], sys.argv[2], int(sys.argv[3])
 fails = []
 def say(ok, what):
@@ -165,7 +165,22 @@ def decisions(machine, turn=0, decision="failover"):
     return [e["payload"] for e in events(machine) if e["kind"] == "FAILOVER_DECIDED" and (e["payload"] or {}).get("turn", 0) == turn
             and (e["payload"] or {}).get("decision") == decision]
 def stamp(s):
-    return calendar.timegm(time.strptime(s[:19], "%Y-%m-%dT%H:%M:%S")) + float("0." + (s[20:].rstrip("Z") or "0"))
+    # A time as the programs write it (RFC 3339: its fraction of any length,
+    # Z or an offset — a dry run's daemons write the workstation's own).
+    m = re.match(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?(Z|[+-]\d\d:\d\d)$", s.strip())
+    if not m:
+        raise ValueError("no time: %r" % s)
+    at = calendar.timegm(time.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S")) + float(m.group(2) or 0)
+    if m.group(3) != "Z":
+        at -= (1 if m.group(3)[0] == "+" else -1) * (int(m.group(3)[1:3]) * 3600 + int(m.group(3)[4:6]) * 60)
+    return at
+def why(reason):
+    # Of a refusal, the words that say what turned it away, and some before.
+    for w in ("failed to verify certificate", "attestation_denied", "pins"):
+        i = reason.find(w)
+        if i >= 0:
+            return "…" + reason[max(0, i - 80): i + 100]
+    return reason[:180]
 the_set = open(R + "/set.txt").read().split()
 moves = [tuple(int(x) for x in l.split()) for l in lines(R + "/moves.txt")]
 steps = open(R + "/steps.txt").read()
@@ -216,8 +231,19 @@ if mode == "stranger":
         say(any("this machine is not fleet server %d as policy serial 1 pins it" % victim in json.dumps(l) for l in started),
             "another chip given server %d's home refused to start as it: the policy pins server %d to its own chip" % (victim, victim))
     say(to != victim, "the move did not go to server %d's address, where server %d's machine answered" % (victim, stranger))
+    # What answered at the victim's address is turned away for what it is,
+    # once it answers there: by its certificate, which names its own address
+    # (on machines); by its own refusal of a question to another server, or
+    # by the chip the policy pins (on a workstation, every address
+    # 127.0.0.1). A refusal before, with no one there, proves nothing.
+    there = [l for l in steps.splitlines() if "server %d's machine to answer at server %d's address" % (stranger, victim) in l]
+    answered = stamp(there[0].split()[0]) if there else None
     for m in the_set:
-        say(said(m, "sagvd", "a fleet server gave this custodian no statement it takes", server=victim), "%s took no statement of server %d" % (m, victim))
+        turned = [l.get("reason") or "" for l in log(m, "sagvd") if answered is not None and l.get("msg") == "a fleet server gave this custodian no statement it takes"
+                  and str(l.get("server")) == str(victim) and stamp(l.get("time", "")) >= answered
+                  and any(w in (l.get("reason") or "") for w in ("failed to verify certificate", "attestation_denied", "pins"))]
+        say(bool(turned), "%s turned away what answered at server %d's address once server %d's machine answered there: %s"
+            % (m, victim, stranger, why(turned[0]) if turned else "nothing after %s" % (there[0].split()[0] if there else "it answered")))
 if mode == "stop":
     window = 60 * tempo
     say("under the operator's stop, with the primary destroyed, no custodian decided anything for %d s" % window in steps,
