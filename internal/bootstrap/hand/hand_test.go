@@ -190,14 +190,46 @@ func (r *rig) starts(name string) []int {
 	return out
 }
 
-// until waits, for no longer than five seconds, for what is said.
+// until waits, for no longer than five seconds, for what is said. A wait
+// that runs out says what the hand logged, what the model's processes
+// said, each line under its process's name — which of them started, set
+// its trap, was asked to stop —, and of each process that put its ID down
+// whether it runs still.
 func (r *rig) until(what string, come func() bool) {
 	r.t.Helper()
 	for deadline := time.Now().Add(5 * time.Second); !come(); time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			r.t.Fatalf("not within five seconds: %s; the hand's log:\n%s", what, r.log.String())
+			r.t.Fatalf("not within five seconds: %s; the hand's log:\n%s\nwhat the processes said:\n%s\nthe processes: %s",
+				what, r.log.String(), r.out.String(), r.processes())
 		}
 	}
+}
+
+// processes says, of every process a command of the model put its ID down
+// for, whether it runs still or is gone: for a wait that runs out.
+func (r *rig) processes() string {
+	var says []string
+	for _, name := range []string{Train, Answer} {
+		raw, err := os.ReadFile(filepath.Join(r.mark, name+".started"))
+		if err != nil {
+			continue
+		}
+		for _, f := range strings.Fields(string(raw)) {
+			pid, err := strconv.Atoi(f)
+			if err != nil {
+				continue
+			}
+			state := "runs"
+			if errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
+				state = "is gone"
+			}
+			says = append(says, fmt.Sprintf("%s %d %s", name, pid, state))
+		}
+	}
+	if len(says) == 0 {
+		return "none put its ID down"
+	}
+	return strings.Join(says, "; ")
 }
 
 // gone waits for a process to be gone; a zombie its new parent has not
