@@ -83,7 +83,7 @@ func TestReplacing_ALossAfterAReplacementThatNeverStood(t *testing.T) {
 			first, err := x.pol.Replacement(x.pol.Set(), c.away, 1)
 			must(t, err)
 			intoAway := x.wire(x.reserve[0], c.away, nil)
-			if _, err := one.rs.Round(context.Background(), first, x.carrier, keyIDs); err != nil {
+			if _, err := one.rs.Round(context.Background(), first, x.carrier, keyIDs, nil); err != nil {
 				t.Fatalf("custodian one's round in the replacement of custodian %d: %v", c.away, err)
 			}
 			if lost.kept(t) != 1 || intoAway.kept(t) != 1 {
@@ -99,7 +99,7 @@ func TestReplacing_ALossAfterAReplacementThatNeverStood(t *testing.T) {
 			if second.ID() == first.ID() || second.Rank != first.Rank {
 				t.Fatalf("the two replacements are %.12s and %.12s, of ranks %d and %d", first.ID(), second.ID(), first.Rank, second.Rank)
 			}
-			if _, err := one.rs.Round(context.Background(), second, x.carrier, keyIDs); err != nil {
+			if _, err := one.rs.Round(context.Background(), second, x.carrier, keyIDs, nil); err != nil {
 				t.Fatalf("custodian one's round in the replacement of custodian %d, after one of custodian %d that never stood: %v", c.lost, c.away, err)
 			}
 			if opened, err := one.rs.Opened(second); err != nil || !opened {
@@ -227,7 +227,7 @@ func TestReplacing_ReDealingsOneCustodianBeganAloneHoldNothingBack(t *testing.T)
 	for _, place := range []uint32{3, 2} {
 		r, err := x.pol.Replacement(x.pol.Set(), place, 1)
 		must(t, err)
-		if _, err := one.rs.Round(context.Background(), r, x.carrier, keyIDs); err != nil {
+		if _, err := one.rs.Round(context.Background(), r, x.carrier, keyIDs, nil); err != nil {
 			t.Fatalf("custodian one's round in the replacement of place %d: %v", place, err)
 		}
 		// The custodian of the other place stays in it, and keeps it on its

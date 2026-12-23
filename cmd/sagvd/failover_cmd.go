@@ -375,7 +375,7 @@ func runFailoverCmd(ctx context.Context, args []string) (int, error) {
 		}
 		// What it knows of the others it brings up to date before it watches
 		// again (custodianHost.between).
-		if err := host.between(ctx); err != nil && ctx.Err() == nil {
+		if err := host.between(ctx, poll); err != nil && ctx.Err() == nil {
 			logger.Warn("between its decisions this custodian could not bring all it knows of the others up to date; it watches again", slog.String("err", err.Error()))
 		}
 	}

@@ -193,7 +193,7 @@ func TestCustodianHost_RoundsBeginNothingOnceTheTendingHasEnded(t *testing.T) {
 				err = fmt.Errorf("the rounds went on: %v", p)
 			}
 		}()
-		return h.rounds(ended, nil)
+		return h.rounds(ended, nil, nil)
 	}()
 	require.ErrorIs(t, err, context.Canceled)
 	require.False(t, read, "the rounds read the stop list after the tending had ended")
@@ -242,7 +242,7 @@ func TestCustodianHost_RoundsGoOnlyOnAStopListThatStopsNothing(t *testing.T) {
 					err = fmt.Errorf("the rounds went on: %v", p)
 				}
 			}()
-			return h.rounds(context.Background(), nil)
+			return h.rounds(context.Background(), nil, nil)
 		}()
 		if tc.want == "" {
 			require.NoError(t, err, name)

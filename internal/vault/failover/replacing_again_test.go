@@ -126,12 +126,12 @@ func TestReplacing_ASecondCustodianIsLostAndReplaced(t *testing.T) {
 	// The machine that comes in does not know that set to have been in
 	// force, and takes no part by itself: its round is refused, and it keeps
 	// nothing.
-	if _, err := in2.rs.Round(context.Background(), r2, x.carrier, nil); !errors.Is(err, ErrNotShown) {
+	if _, err := in2.rs.Round(context.Background(), r2, x.carrier, nil, nil); !errors.Is(err, ErrNotShown) {
 		t.Fatalf("the round of a machine in a re-dealing of a set it was not shown: %v", err)
 	}
 	// Nobody has asked it anything: it asks nobody how a set came to be.
 	asked := 0
-	must(t, in2.rs.Learn(context.Background(), shows{hands: x.carrier, asked: &asked}))
+	must(t, in2.rs.Learn(context.Background(), shows{hands: x.carrier, asked: &asked}, nil))
 	// Nor does a question that is not its asker's have it ask anybody: the
 	// question of custodian two for a key, under another signature.
 	dealer, err := two.rs.c.member(r2, nil)
@@ -146,7 +146,7 @@ func TestReplacing_ASecondCustodianIsLostAndReplaced(t *testing.T) {
 	if _, err := in2.rs.Asked(unsigned); err == nil || errors.Is(err, ErrNotShown) {
 		t.Fatalf("a question under another signature than its asker's: %v", err)
 	}
-	must(t, in2.rs.Learn(context.Background(), shows{hands: x.carrier, asked: &asked}))
+	must(t, in2.rs.Learn(context.Background(), shows{hands: x.carrier, asked: &asked}, nil))
 	if asked != 0 || in2.kept(t) != 0 {
 		t.Fatalf("after a question that is nobody's the machine asked for a lineage %d times, and keeps %d re-dealings", asked, in2.kept(t))
 	}
@@ -193,14 +193,14 @@ func TestReplacing_ASecondCustodianIsLostAndReplaced(t *testing.T) {
 		"nobody answers the question for the lineage": {nil, "ask custodian-2 how its set came to be: nobody answers"},
 	} {
 		asked = 0
-		err := in2.rs.Learn(context.Background(), shows{hands: x.carrier, lineage: c.lineage, asked: &asked})
+		err := in2.rs.Learn(context.Background(), shows{hands: x.carrier, lineage: c.lineage, asked: &asked}, nil)
 		if err == nil || !strings.Contains(err.Error(), c.want) || asked != 1 {
 			t.Fatalf("%s: %v (asked %d times), want %q", name, err, asked, c.want)
 		}
 		if raw, err := in2.store.Lineage(); err != nil || raw != nil {
 			t.Fatalf("%s: the machine keeps a lineage: %v", name, err)
 		}
-		if _, err := in2.rs.Round(context.Background(), r2, x.carrier, nil); !errors.Is(err, ErrNotShown) {
+		if _, err := in2.rs.Round(context.Background(), r2, x.carrier, nil, nil); !errors.Is(err, ErrNotShown) {
 			t.Fatalf("%s: after it, the machine's round: %v", name, err)
 		}
 	}
@@ -210,13 +210,13 @@ func TestReplacing_ASecondCustodianIsLostAndReplaced(t *testing.T) {
 	// answers the custodian's question for a key — before it has taken a
 	// round of its own.
 	asked = 0
-	must(t, in2.rs.Learn(context.Background(), shows{hands: x.carrier, lineage: whole, asked: &asked}))
+	must(t, in2.rs.Learn(context.Background(), shows{hands: x.carrier, lineage: whole, asked: &asked}, nil))
 	raw, err := in2.store.Lineage()
 	must(t, err)
 	if asked != 1 || !bytes.Equal(raw, whole) {
 		t.Fatalf("shown the lineage, the machine asked %d times, and keeps what it was shown: %v", asked, bytes.Equal(raw, whole))
 	}
-	must(t, in2.rs.Learn(context.Background(), shows{hands: x.carrier, asked: &asked}))
+	must(t, in2.rs.Learn(context.Background(), shows{hands: x.carrier, asked: &asked}, nil))
 	if asked != 1 {
 		t.Fatalf("a machine that has been shown its set asked for the lineage again: %d times", asked)
 	}
@@ -985,7 +985,7 @@ func TestReplacing_WhatASetIsKnownBy(t *testing.T) {
 	// came to be.
 	back, err := x.pol.Replacement(r1.To, 1, 1)
 	must(t, err)
-	if _, err := two.rs.Round(context.Background(), back, x.carrier, nil); !errors.Is(err, ErrNoMember) || !strings.Contains(err.Error(), "it is to the machine at rank 1 of the reserve, and the set it deals anew came by a replacement to rank 2") {
+	if _, err := two.rs.Round(context.Background(), back, x.carrier, nil, nil); !errors.Is(err, ErrNoMember) || !strings.Contains(err.Error(), "it is to the machine at rank 1 of the reserve, and the set it deals anew came by a replacement to rank 2") {
 		t.Fatalf("a custodian's round in a re-dealing back in the reserve: %v", err)
 	}
 	late := x.wire(x.reserve[0], 1, nil)
@@ -993,7 +993,7 @@ func TestReplacing_WhatASetIsKnownBy(t *testing.T) {
 	must(t, err)
 	must(t, late.store.PutLineage(whole))
 	must(t, late.rs.Refresh())
-	if _, err := late.rs.Round(context.Background(), back, x.carrier, nil); !errors.Is(err, ErrNoMember) || !strings.Contains(err.Error(), "the reserve is gone through in the operator's order") {
+	if _, err := late.rs.Round(context.Background(), back, x.carrier, nil, nil); !errors.Is(err, ErrNoMember) || !strings.Contains(err.Error(), "the reserve is gone through in the operator's order") {
 		t.Fatalf("the round of the machine that would come in by a re-dealing back in the reserve: %v", err)
 	}
 	if two.kept(t) != 1 || late.kept(t) != 0 {
@@ -1003,7 +1003,7 @@ func TestReplacing_WhatASetIsKnownBy(t *testing.T) {
 	// re-dealing to it is one a custodian of the set takes part in.
 	next, err := x.pol.Replacement(r1.To, 1, 3)
 	must(t, err)
-	if _, err := two.rs.Round(context.Background(), next, x.carrier, nil); err != nil {
+	if _, err := two.rs.Round(context.Background(), next, x.carrier, nil, nil); err != nil {
 		t.Fatalf("a custodian's round in a re-dealing to the next machine of the reserve: %v", err)
 	}
 
@@ -1025,7 +1025,7 @@ func TestReplacing_WhatASetIsKnownBy(t *testing.T) {
 		t.Fatalf("a custodian asked for a key in a re-dealing of a set it does not know: %v", err)
 	}
 	asked := 0
-	must(t, two.rs.Learn(context.Background(), shows{hands: x.carrier, asked: &asked}))
+	must(t, two.rs.Learn(context.Background(), shows{hands: x.carrier, asked: &asked}, nil))
 	if asked != 0 {
 		t.Fatalf("a custodian that stays asked for a lineage %d times", asked)
 	}
@@ -1037,7 +1037,7 @@ func TestReplacing_WhatASetIsKnownBy(t *testing.T) {
 	if err := unread.rs.Refresh(); err == nil || !strings.Contains(err.Error(), "the lineage this machine keeps as shown to it") {
 		t.Fatalf("a kept lineage that does not read: %v", err)
 	}
-	if _, err := unread.rs.Round(context.Background(), next, x.carrier, nil); err == nil || !strings.Contains(err.Error(), "the lineage this machine keeps as shown to it") {
+	if _, err := unread.rs.Round(context.Background(), next, x.carrier, nil, nil); err == nil || !strings.Contains(err.Error(), "the lineage this machine keeps as shown to it") {
 		t.Fatalf("the round of a machine whose kept lineage does not read: %v", err)
 	}
 	// And a re-dealing that stands for a machine by its log, of which it

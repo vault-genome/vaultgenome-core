@@ -116,7 +116,7 @@ func (r *failoverRun) turns(ctx context.Context, host *custodianHost) (int, erro
 			if err := host.tendTurn(ring); err != nil {
 				return failoverExitFailed, err
 			}
-			if err := host.between(ctx); err != nil && ctx.Err() == nil {
+			if err := host.between(ctx, r.poll); err != nil && ctx.Err() == nil {
 				r.logger.Warn("between its decisions this custodian could not bring all it knows of the others up to date; it watches again", slog.String("err", err.Error()))
 			}
 		case failover.StatusDeclined:

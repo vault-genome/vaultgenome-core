@@ -32,6 +32,9 @@ type ChainsTake struct {
 	Before      uint64
 	Skip        func(sentinelID string) bool
 	Wait        time.Duration
+	// Meanwhile is what the taker does while it waits for the dealers: the
+	// copy takes what came once the wait is over.
+	Meanwhile Meanwhile
 	// Say says a thing once for as long as it stays what it is: what a
 	// dealer gave and the copy does not hold.
 	Say func(key, what, why string)
@@ -60,7 +63,8 @@ type givenFiles struct {
 // re-dealing waits on its members (Replacements.Round): a dealer that
 // answers slowly, or not at all, costs the taking that time and no more,
 // and keeps nothing of the others from coming; one whose time ran out is
-// asked nothing more. Of each chain it asks for its policies, the few it
+// asked nothing more; and the taker does what t.Meanwhile has it do while
+// it waits. Of each chain it asks for its policies, the few it
 // was tended under; for those of its records the copy does not hold yet,
 // which may be thousands; and for its heartbeat, which goes on changing.
 // What did not come comes with the next taking, which asks only for what
@@ -76,7 +80,7 @@ func (c *ChainCopy) TakeFrom(ctx context.Context, giver ChainGiver, dealers []Cu
 			got[i] = c.ask(dctx, giver, from, t.Skip)
 		})
 	}
-	asking.Wait()
+	t.Meanwhile.Wait(asking.Wait)
 	var errs []error
 	took := false
 	for _, g := range got {

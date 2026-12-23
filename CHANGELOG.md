@@ -1014,6 +1014,25 @@ given release can still open.
 
 ### Fixed
 
+- **A custodian's word keeps its pace while a round of a re-dealing
+  waits** (`cmd/sagvd`, `internal/vault/failover`; ADR 0042, decision 8;
+  ADR 0045, decision 2). A custodian took its rounds after a pass of its
+  keeper, and its next pass once the rounds were over; a round waits for
+  a member as long as the policy's time for an answer, a sixth of the
+  time after which a silent custodian is held lost. Under a fleet the
+  word a pass makes answers the newest heartbeat of the turn's sentinel:
+  on servers, while custodian 3 was replaced and a member of the
+  re-dealing answered slowly, the custodians that stayed gave no new word
+  for a minute, the sentinel of the turn halted, not heard, and the ring
+  moved. While a round waits for the others — and while a custodian waits
+  for the lineage of its set, for the others' word on one it holds lost,
+  for the copies of the chains its dealers keep — the keeper's passes now
+  go on, a poll apart, in the same goroutine (`failover.Meanwhile`): what
+  a round reads of the keeper it still reads when no pass does. A test of
+  the ring replaces a custodian while the machine of the reserve is held
+  still, the time for an answer longer than the lease; as first built its
+  sentinel halted.
+
 - **A release the operator's stop comes at closes a move of the ring**
   (`internal/vault/failover`; ADR 0045, decision 7). A stop that came
   between a custodian's look at the list and its release had the release

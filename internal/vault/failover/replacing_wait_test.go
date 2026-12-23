@@ -117,7 +117,7 @@ func TestReplacing_ARoundWaitsForAMemberNoLongerThanThePolicysTimeForAnAnswer(t 
 		began := time.Now()
 		go func() {
 			defer close(done)
-			turned, rerr = m.rs.Round(context.Background(), r, s, held)
+			turned, rerr = m.rs.Round(context.Background(), r, s, held, nil)
 		}()
 		select {
 		case <-done:
@@ -216,7 +216,7 @@ func TestReplacing_ARoundWaitsForAMemberNoLongerThanThePolicysTimeForAnAnswer(t 
 	learnt := make(chan error, 1)
 	began := time.Now()
 	go func() {
-		learnt <- in2.rs.Learn(context.Background(), stalls{hands: x.carrier, at: at(two), gone: gone})
+		learnt <- in2.rs.Learn(context.Background(), stalls{hands: x.carrier, at: at(two), gone: gone}, nil)
 	}()
 	select {
 	case err = <-learnt:

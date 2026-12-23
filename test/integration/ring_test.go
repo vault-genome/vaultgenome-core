@@ -850,18 +850,7 @@ func TestLiveRing_ACustodianReplacedByTheReserveMidRing(t *testing.T) {
 	r.running[3].kill()
 	r.standsIn(3, 1)
 	spare := r.custodians[2]
-	waitFor(t, 3*time.Minute, "the replacement to stand for the machine of the reserve in place 3 and the two that stayed", func() bool {
-		r.alive(t)
-		inForce := ""
-		for k, c := range r.custodians {
-			w, ok := wordOf(c)
-			if !ok || w.Custodian != c.kid || w.Index != uint32(k+1) || w.InForce == "" || (inForce != "" && w.InForce != inForce) {
-				return false
-			}
-			inForce = w.InForce
-		}
-		return true
-	})
+	r.replacedInto3(t)
 	waitFor(t, 60*time.Second, "the sentinel of turn 0 to deal to the set the replacement left, each of it holding its share", func() bool {
 		r.alive(t)
 		h, ok := heartbeatIn(t, r.outbox(1, 0))
@@ -885,6 +874,69 @@ func TestLiveRing_ACustodianReplacedByTheReserveMidRing(t *testing.T) {
 		t.Fatalf("the machine of the reserve, in place 3, released no share of the move of turn 0\n%s", r.running[3].log.String())
 	}
 	t.Logf("custodian 3 lost, the machine of the reserve came into place 3, and the move of turn 0 went to fleet server %d with its share", to)
+}
+
+// A round of a re-dealing that waits long for a member holds no word back
+// (stage 4 of the plan, §14: the run of `replace` on servers). The policy
+// holds a custodian lost after a minute, so the machines of a re-dealing
+// wait ten seconds for each other's answers — more than twice the ring's
+// lease of four. The machine of the reserve is held still, and custodian 3
+// is killed: custodians 1 and 2 hold it lost, decide, and open its
+// replacement into place 3, and each of their rounds waits its ten seconds
+// for the machine of the reserve, which does not answer. All the while
+// their words answer the heartbeats of turn 0's sentinel: it does not halt,
+// and neither custodian's watch triggers. Then the machine of the reserve
+// is let go, and the replacement stands for the three. As first built, a
+// round held back the passes of the custodian's keeper, and its word with
+// them: on servers, while a member of a re-dealing answered slowly, turn
+// 0's sentinel halted, not heard, and the ring moved.
+func TestLiveRing_ARoundThatWaitsHoldsNoWordBack(t *testing.T) {
+	r := newRingRig(t, ringOptions{servers: 4, reserve: 1, lostAfter: "60s"})
+	r.waitHeld(t, 0, 1)
+	goOn := r.spareRuns[0].hold(t)
+	r.running[3].kill()
+	r.standsIn(3, 1)
+	for i := 1; i <= 2; i++ {
+		waitFor(t, 3*time.Minute, fmt.Sprintf("custodian %d to open the replacement of custodian 3", i), func() bool {
+			r.alive(t)
+			return r.said(i, "the custodians decided a custodian lost: this custodian opens its replacement")
+		})
+	}
+	// Three of the rounds' waits, and the ring's lease many times over.
+	for end := time.Now().Add(35 * time.Second); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
+		r.alive(t)
+		if h, ok := ringHeartbeatIn(t, r.outbox(1, 0)); ok && h.Halt != nil {
+			t.Fatalf("fleet server 1's sentinel halted (%s) while the rounds of the replacement waited for the machine of the reserve", h.Halt.Reason)
+		}
+		for i := 1; i <= 2; i++ {
+			if r.said(i, "failover triggered") {
+				t.Fatalf("custodian %d's watch triggered while the rounds of the replacement waited for the machine of the reserve\n%s", i, r.running[i].log.String())
+			}
+		}
+	}
+	goOn()
+	r.replacedInto3(t)
+	t.Logf("the rounds of the replacement waited for the machine of the reserve, held still, and fleet server 1's sentinel heard its custodians all the while; let go, the machine came into place 3")
+}
+
+// replacedInto3 waits for a replacement to stand for the machine of the
+// reserve the rig reads in place 3 and for the two custodians that stayed:
+// each names, in its word, its place and one re-dealing, the same for the
+// three.
+func (r *ringRig) replacedInto3(t *testing.T) {
+	t.Helper()
+	waitFor(t, 3*time.Minute, "the replacement to stand for the machine of the reserve in place 3 and the two that stayed", func() bool {
+		r.alive(t)
+		inForce := ""
+		for k, c := range r.custodians {
+			w, ok := wordOf(c)
+			if !ok || w.Custodian != c.kid || w.Index != uint32(k+1) || w.InForce == "" || (inForce != "" && w.InForce != inForce) {
+				return false
+			}
+			inForce = w.InForce
+		}
+		return true
+	})
 }
 
 // serverSaid reports whether fleet server s said msg, as its JSON log has

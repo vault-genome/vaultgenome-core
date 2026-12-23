@@ -347,7 +347,7 @@ func TestReplacing_UnderTheNextPolicyNoReDealingOfThePolicyBeforeIsTakenUpAnew(t
 	x.nextPolicyOf(r.To)
 	members := x.startedAgain(was)
 	for _, m := range members {
-		_, err := m.rs.Round(context.Background(), fake, x.carrier, nil)
+		_, err := m.rs.Round(context.Background(), fake, x.carrier, nil, nil)
 		if !errors.Is(err, ErrNoMember) || !strings.Contains(err.Error(), "this machine took no part in it under that policy") {
 			t.Fatalf("%s's round under the next policy in a re-dealing of the policy before it took no part in: %v", m.c.kid, err)
 		}

@@ -358,8 +358,8 @@ func (x *replacingRig) round(m *replacer, r statement.Redealing) replace.Turned 
 	// What it is given for the lineage may not hold yet — the custodian it
 	// asks has not the word of a second member that the set stands —: it
 	// asks again at its next round.
-	m.unlearned = m.rs.Learn(context.Background(), asking{Carrier: carrier, t: x.t, me: m.named})
-	turned, err := m.rs.Round(context.Background(), r, asking{Carrier: carrier, t: x.t, me: m.named}, held)
+	m.unlearned = m.rs.Learn(context.Background(), asking{Carrier: carrier, t: x.t, me: m.named}, nil)
+	turned, err := m.rs.Round(context.Background(), r, asking{Carrier: carrier, t: x.t, me: m.named}, held, nil)
 	if errors.Is(err, ErrNotShown) {
 		return replace.Turned{}
 	}
@@ -1104,7 +1104,7 @@ func TestReplacing_WhatAMachineTakesNoPartIn(t *testing.T) {
 	} {
 		// By its own round, which is how a machine begins: nothing is kept of
 		// what it takes no part in.
-		_, err := c.of.rs.Round(context.Background(), c.r, x.carrier, nil)
+		_, err := c.of.rs.Round(context.Background(), c.r, x.carrier, nil, nil)
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want %q", name, err, c.want)
 		}
@@ -1277,7 +1277,7 @@ func TestReplacing_WhatAMachineTakesNoPartIn(t *testing.T) {
 	dry.Rand = bytes.NewReader(nil)
 	drawn, err := NewReplacements(dry)
 	must(t, err)
-	if _, err := drawn.Round(context.Background(), r, x.carrier, nil); !errors.Is(err, io.EOF) {
+	if _, err := drawn.Round(context.Background(), r, x.carrier, nil, nil); !errors.Is(err, io.EOF) {
 		t.Fatalf("a round of a machine whose source gives nothing: %v", err)
 	}
 	// Made with no source of its own, a machine draws what it deals from the
@@ -1314,7 +1314,7 @@ func TestReplacing_ARoundThatCannotTellTheKeysItWantsGoesOn(t *testing.T) {
 		t.Fatalf("a parcel before any round: %v", err)
 	}
 	tend(t, one.keeper)
-	turned, err := one.rs.Round(context.Background(), r, x.carrier, []string{"no genome key"})
+	turned, err := one.rs.Round(context.Background(), r, x.carrier, []string{"no genome key"}, nil)
 	if err != nil {
 		t.Fatalf("a round that cannot tell the keys it wants: %v", err)
 	}
@@ -1583,7 +1583,7 @@ func TestReplacing_TwoMachinesThatAskEachOtherAtOneMomentAnswerEachOther(t *test
 		held, err := c.keeper.Held()
 		must(t, err)
 		go func() {
-			turned, err := c.rs.Round(context.Background(), r, asking{Carrier: from{m, c.named.Endpoint}, t: t, me: c.named}, held)
+			turned, err := c.rs.Round(context.Background(), r, asking{Carrier: from{m, c.named.Endpoint}, t: t, me: c.named}, held, nil)
 			done <- ended{c, turned, err}
 		}()
 	}
