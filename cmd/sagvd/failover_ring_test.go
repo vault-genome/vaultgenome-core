@@ -160,7 +160,9 @@ func TestChainsOf_TheRingAsTheLogHasIt(t *testing.T) {
 // than read nothing.
 func TestCustodianHost_ReadsItsLogBesideTheActs(t *testing.T) {
 	f := newFailoverFixture(t)
-	h := &custodianHost{cfg: f.cfg, clock: shared_time.NewSystemClock()}
+	auditKeys, err := auditKeysOf(f.cfg)
+	require.NoError(t, err)
+	h := &custodianHost{cfg: f.cfg, clock: shared_time.NewSystemClock(), auditKeys: auditKeys}
 	events, err := h.readLog()
 	require.NoError(t, err)
 	xcc, err := LoadCrossCloudMaterials(f.cfg, h.clock)

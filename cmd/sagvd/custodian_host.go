@@ -28,6 +28,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sharekeys"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
@@ -60,6 +61,9 @@ type custodianHost struct {
 	pol    failover.Policy
 	logger *slog.Logger
 	keys   failover.CustodianKeys
+	// auditKeys verifies this host's audit log by the audit key's public
+	// half alone (readLog): taken once, when the host is made.
+	auditKeys keys.Resolver
 
 	server *http.Server
 	ln     net.Listener
@@ -559,6 +563,13 @@ func startAfterFailover(cfg Config, clock shared_time.Clock, mat *materials, pol
 func newCustodianHost(cfg Config, clock shared_time.Clock, mat *materials, pol failover.Policy, custodianKeys failover.CustodianKeys, logger *slog.Logger) (*custodianHost, error) {
 	h := &custodianHost{cfg: cfg, clock: clock, mat: mat, pol: pol, logger: logger, keys: custodianKeys, served: make(chan struct{}),
 		records: map[string]*failover.ChainRecords{}, fetched: map[string]bool{}}
+	// What reads the log often verifies it by the audit key's public half,
+	// taken here once.
+	auditKeys, err := auditKeysOf(cfg)
+	if err != nil {
+		return nil, err
+	}
+	h.auditKeys = auditKeys
 	sigPol, err := cfg.Crypto.SignaturePolicy()
 	if err != nil {
 		return nil, fmt.Errorf("failover: crypto: %w", err)
@@ -586,6 +597,36 @@ func newCustodianHost(cfg Config, clock shared_time.Clock, mat *materials, pol f
 	}
 	h.chains = chains
 	return h, nil
+}
+
+// auditKeysOf is the audit key of cfg by its public half alone: the key is
+// read — unsealed, where it is sealed to this host — once, and let go.
+func auditKeysOf(cfg Config) (keys.Resolver, error) {
+	auditKey, err := loadSigningKey(cfg.TEE, cfg.Keys.AuditSigning, "keys.audit_signing")
+	if err != nil {
+		return nil, err
+	}
+	pub := auditKey.Public()
+	auditKey.Zeroize()
+	return auditKeyResolver{key: keys.VerifyingKey{KeyID: ids.KeyID(cfg.Keys.AuditSigning.KeyID), Purpose: keys.PurposeSigningAudit,
+		Suite: pub.Suite, PublicKey: pub.Bytes}}, nil
+}
+
+// auditKeyResolver is this host's audit key by its public half: what
+// verifies its log, and signs nothing.
+type auditKeyResolver struct{ key keys.VerifyingKey }
+
+// Resolve implements keys.Resolver: the audit key alone, for audit records.
+func (r auditKeyResolver) Resolve(kid ids.KeyID, want keys.Purpose) (keys.VerifyingKey, error) {
+	if kid != r.key.KeyID {
+		return keys.VerifyingKey{}, shared_errors.Authority(shared_errors.CodeRequiredFieldMissing,
+			fmt.Sprintf("sagvd: the audit log names the key %q; this host's audit key is %q", kid, r.key.KeyID), nil)
+	}
+	if want != keys.PurposeSigningAudit {
+		return keys.VerifyingKey{}, shared_errors.Integrity(shared_errors.CodeFieldValueInvalid,
+			fmt.Sprintf("sagvd: the audit key verifies audit records alone, not %s", want), nil)
+	}
+	return r.key, nil
 }
 
 // chainsDir is where in crosscloud.custody.keys_dir a custodian keeps its

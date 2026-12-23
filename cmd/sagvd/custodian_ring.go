@@ -312,12 +312,7 @@ func (h *custodianHost) readLog() ([]audit_event.AuditEvent, error) {
 		}
 		if h.floor.TryLock() {
 			defer h.floor.Unlock()
-			xcc, err := LoadCrossCloudMaterials(h.cfg, h.clock)
-			if err != nil {
-				return nil, err
-			}
-			defer func() { _ = xcc.Close() }()
-			return xcc.AuditChain.Events(), nil
+			return readAuditEvents(h.cfg.CrossCloud, h.auditKeys)
 		}
 		if waited >= wait {
 			return nil, errLogTaken

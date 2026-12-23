@@ -16,6 +16,7 @@ import (
 
 	"github.com/vault-genome/vaultgenome-core/internal/audit/chain"
 	"github.com/vault-genome/vaultgenome-core/internal/audit/store"
+	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
@@ -243,6 +244,25 @@ func LoadCrossCloudMaterials(cfg Config, clock shared_time.Clock) (*crossCloudMa
 		IDGenerator:      newCryptoRandIDGenerator("xcc-req-", "xcc-dec-"),
 		NonceSource:      freshNonceSource(),
 	}, nil
+}
+
+// readAuditEvents is the audit log read alone, for what reads it often — a
+// custodian's board, its copier, the ring's progress: the log's file
+// opened, its chain verified end to end under resolver — the audit key's
+// public half —, and closed again. It reads nothing secret and asks
+// nothing of the chip; an act on the log loads LoadCrossCloudMaterials.
+func readAuditEvents(cfg CrossCloudConfig, resolver keys.Resolver) ([]audit_event.AuditEvent, error) {
+	logStore, err := store.Open(cfg.AuditLogPath)
+	if err != nil {
+		return nil, fmt.Errorf("sagvd: open crosscloud.audit_log_path: %w", err)
+	}
+	defer func() { _ = logStore.Close() }()
+	c, err := chain.OpenPersistentChain(logStore, resolver)
+	if err != nil {
+		return nil, fmt.Errorf("sagvd: crosscloud.audit_log_path %q: %w", cfg.AuditLogPath, err)
+	}
+	// Read before the file is closed: the chain loads its events from it.
+	return c.Events(), nil
 }
 
 // loadVerifierRegistry reads the JSON file at path and constructs a
