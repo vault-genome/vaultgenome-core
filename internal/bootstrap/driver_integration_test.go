@@ -80,6 +80,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
+	"github.com/vault-genome/vaultgenome-core/test/audittest"
 )
 
 // ---- fixture IDs ----------------------------------------------------------
@@ -554,11 +555,11 @@ func TestDriver_HappyPath(t *testing.T) {
 
 	// Stage G kinds appear in-order between the last DISCLOSURE_RECEIVED
 	// and the terminal RECONSTITUTION_DECIDED.
-	started, ok := h.chain.EventAt(len(h.messages))
+	started, ok := audittest.EventAt(t, h.chain, len(h.messages))
 	require.True(t, ok)
-	completed, ok := h.chain.EventAt(len(h.messages) + 1)
+	completed, ok := audittest.EventAt(t, h.chain, len(h.messages)+1)
 	require.True(t, ok)
-	decided, ok := h.chain.EventAt(len(h.messages) + 2)
+	decided, ok := audittest.EventAt(t, h.chain, len(h.messages)+2)
 	require.True(t, ok)
 	require.Equal(t, audit_event.KindRecvValidationStarted, started.Kind)
 	require.Equal(t, audit_event.KindRecvValidationCompleted, completed.Kind)

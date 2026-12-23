@@ -666,7 +666,7 @@ func TestFailoverByAnAuthorityStartedAgainAfterTheTripwiresWereArmedAgain(t *tes
 	place := t.TempDir()
 	executor := func() *Executor {
 		ex, err := New(Config{
-			Policy: p, Outbox: d.outbox, Escrow: d.escrow, Coordinator: d.coord, Audit: d.audit, Events: d.audit.Events,
+			Policy: p, Outbox: d.outbox, Escrow: d.escrow, Coordinator: d.coord, Audit: d.audit, Events: d.audit.read,
 			IDs: &seqIDs{}, Clock: shared_time.NewSystemClock(), Poll: 20 * time.Millisecond, ConfirmWait: 20 * time.Second, LastWord: place,
 		})
 		must(t, err)

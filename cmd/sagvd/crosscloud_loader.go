@@ -224,7 +224,10 @@ func LoadCrossCloudMaterials(cfg Config, clock shared_time.Clock) (*crossCloudMa
 	}
 	stopList, err := loadOperatorStop(cfg.CrossCloud.OperatorStop, sigPol)
 	if err == nil {
-		err = revocation.CheckNotRolledBack(stopList, auditChain.Events())
+		var events []audit_event.AuditEvent
+		if events, err = auditChain.Events(); err == nil {
+			err = revocation.CheckNotRolledBack(stopList, events)
+		}
 	}
 	if err != nil {
 		_ = logStore.Close()
@@ -263,7 +266,7 @@ func readAuditEvents(cfg CrossCloudConfig, resolver keys.Resolver) ([]audit_even
 		return nil, fmt.Errorf("sagvd: crosscloud.audit_log_path %q: %w", cfg.AuditLogPath, err)
 	}
 	// Read before the file is closed: the chain loads its events from it.
-	return c.Events(), nil
+	return c.Events()
 }
 
 // loadVerifierRegistry reads the JSON file at path and constructs a

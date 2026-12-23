@@ -1014,6 +1014,21 @@ given release can still open.
 
 ### Fixed
 
+- **A log that cannot be read is not read as an empty one**
+  (`internal/audit/chain`, `internal/vault/failover`, `cmd/sagvd`). The
+  persistent audit chain answered a store it could not read with no
+  events (`Events`), and with an index out of range (`EventAt`), and its
+  readers took that for what the log holds: on such a log a failover
+  policy read as one that had carried out no failover, an operator's stop
+  list as no older than the newest the log had applied, the progress of a
+  ring as none, and the console as having put no stop list in force — the
+  serial under which it refuses an older one. A closed store is such a
+  log. Both now answer with the store's error, and so does the executor's
+  `Config.Events`; every reader in the product takes it for the error it
+  is, and decides nothing on a log it did not read. A fault of a share is
+  recorded even when the log does not say whether it is on it: twice at
+  worst, and never not at all.
+
 - **A server holds an idle connection longer than the machines that ask
   it** (`internal/shared/idle`; `cmd/sagvd`, `cmd/acp-bootstrap`,
   `cmd/vgconsole`, `internal/genome/sentinel`,

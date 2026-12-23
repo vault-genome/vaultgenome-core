@@ -223,14 +223,14 @@ func TestRing_AShareReleasedTwice(t *testing.T) {
 	// no statement neither reads a ring at all.
 	const moved = "turn 0 of policy serial 7 already carried out its move (decision custodian-1-d-dec-2)"
 	for want, log := range map[string][]audit_event.AuditEvent{moved: events, none: unstated} {
-		gate, err := NewRingGate(allow, d.pol, func() []audit_event.AuditEvent { return log })
+		gate, err := NewRingGate(allow, d.pol, func() ([]audit_event.AuditEvent, error) { return log, nil })
 		must(t, err)
 		verdict, err := gate.AuthorizeKeyRelease(tee.ProviderSimulated, m[:], second.DecisionID, []ids.KeyID{"a-key"})
 		if (want == moved) != (err == nil && verdict.Authorized) || (want == none && (err == nil || !strings.Contains(err.Error(), none))) {
 			t.Errorf("the gate of custodian 1's releases, by its log (%s): %+v, %v", want, verdict, err)
 		}
 		cfg := d.executorConfig(1)
-		cfg.Events = func() []audit_event.AuditEvent { return log }
+		cfg.Events = func() ([]audit_event.AuditEvent, error) { return log, nil }
 		ex, err := New(cfg)
 		if err == nil {
 			_, _, err = ex.TakeUp(ctx, func() *Trigger { return nil })

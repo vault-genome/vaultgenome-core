@@ -81,7 +81,7 @@ func TestAStartUnderAPolicyIsOnTheRecord(t *testing.T) {
 	must(t, err)
 	log := &memAudit{}
 	config := func(p Policy) Config {
-		return Config{Policy: p, Outbox: t.TempDir(), Escrow: key, Coordinator: &kms.Coordinator{}, Audit: log, Events: log.Events, IDs: &seqIDs{},
+		return Config{Policy: p, Outbox: t.TempDir(), Escrow: key, Coordinator: &kms.Coordinator{}, Audit: log, Events: log.read, IDs: &seqIDs{},
 			Clock: shared_time.NewSystemClock(), Poll: time.Millisecond, ConfirmWait: time.Second}
 	}
 	starts := func(kinds []audit_event.Kind) (n int) {

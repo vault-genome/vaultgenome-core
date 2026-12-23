@@ -249,7 +249,7 @@ func (r *ring) executorConfigOf(c *custodian, holder string) Config {
 	}
 	allow, err := kms.NewAllowListPolicy("allow-v1", map[tee.Provider][][]byte{tee.ProviderSimulated: measurements})
 	must(r.t, err)
-	gate, err := NewRingGate(allow, r.pol, c.audit.Events)
+	gate, err := NewRingGate(allow, r.pol, c.audit.read)
 	must(r.t, err)
 	registry := tee.NewRegistryOf(map[tee.Provider]tee.Verifier{tee.ProviderSimulated: chips})
 	if r.registry != nil {
@@ -269,7 +269,7 @@ func (r *ring) executorConfigOf(c *custodian, holder string) Config {
 	})
 	must(r.t, err)
 	return Config{
-		Policy: r.pol, Coordinator: coord, Audit: c.audit, Events: c.audit.Events,
+		Policy: r.pol, Coordinator: coord, Audit: c.audit, Events: c.audit.read,
 		IDs: c.ids(string(c.kid) + "-d"), Clock: r.clock, Poll: 20 * time.Millisecond,
 		Standby: c.transport, Custodian: &CustodianKeys{Keys: r.store(c), Verifiers: r.verifiers},
 		Log: slog.New(slog.NewTextHandler(&c.log, nil)),

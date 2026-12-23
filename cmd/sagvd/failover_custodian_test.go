@@ -42,6 +42,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/replace"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
+	"github.com/vault-genome/vaultgenome-core/test/audittest"
 	"github.com/vault-genome/vaultgenome-core/test/porttest"
 )
 
@@ -887,7 +888,7 @@ func TestFailoverCmd_ACustodianTakesItsSharesAndSaysSo(t *testing.T) {
 	xcc, err := LoadCrossCloudMaterials(f.cfg, shared_time.NewSystemClock())
 	require.NoError(t, err)
 	kinds := map[audit_event.Kind]int{}
-	for _, e := range xcc.AuditChain.Events() {
+	for _, e := range audittest.Events(t, xcc.AuditChain) {
 		kinds[e.Kind]++
 	}
 	require.NoError(t, xcc.Close())
@@ -1149,7 +1150,7 @@ func custodianSeesTheFailure(t *testing.T, edit func(t *testing.T, c *failover.C
 	xcc, err := LoadCrossCloudMaterials(f.cfg, shared_time.NewSystemClock())
 	require.NoError(t, err)
 	kinds := map[audit_event.Kind]int{}
-	for _, e := range xcc.AuditChain.Events() {
+	for _, e := range audittest.Events(t, xcc.AuditChain) {
 		kinds[e.Kind]++
 	}
 	require.NoError(t, xcc.Close())

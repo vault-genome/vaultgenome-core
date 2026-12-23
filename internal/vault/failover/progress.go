@@ -221,7 +221,11 @@ func kindOf(events []audit_event.AuditEvent, id ids.AuditEventID) audit_event.Ki
 func (e *Executor) inForce() error {
 	p := e.cfg.Policy
 	digest := p.Digest()
-	for _, ev := range e.cfg.Events() {
+	events, err := e.cfg.Events()
+	if err != nil {
+		return err
+	}
+	for _, ev := range events {
 		if ev.Kind != audit_event.KindPolicyInForce {
 			continue
 		}
@@ -512,7 +516,11 @@ func Resume(cfg Config) (*Executor, Progress, error) {
 	}
 	p := cfg.Policy
 	if e.to.Sentinel == nil {
-		if err := CheckNotSpent(p, cfg.Events()); err != nil {
+		events, err := cfg.Events()
+		if err != nil {
+			return nil, Progress{}, err
+		}
+		if err := CheckNotSpent(p, events); err != nil {
 			return nil, Progress{}, err
 		}
 		if e.ring != nil {
@@ -520,7 +528,11 @@ func Resume(cfg Config) (*Executor, Progress, error) {
 		}
 		return nil, Progress{}, fmt.Errorf("failover: policy serial %d has not carried out a failover: there is nothing to go on with", p.Serial)
 	}
-	pr, err := ReadProgress(p, cfg.Events())
+	events, err := cfg.Events()
+	if err != nil {
+		return nil, Progress{}, err
+	}
+	pr, err := ReadProgress(p, events)
 	switch {
 	case err != nil:
 		return nil, Progress{}, err
@@ -579,14 +591,18 @@ func (e *Executor) DeclineStandbyTrigger(t Trigger) (StandbyTriggerReport, error
 	sid := e.to.Sentinel.ID
 	evidence := sha256.Sum256(t.Evidence)
 	rep := StandbyTriggerReport{Trigger: newReport(p, sid, t, evidence[:], t.Ignored).Trigger, Ignored: t.Ignored}
-	pr, err := ReadProgress(p, e.cfg.Events())
+	events, err := e.cfg.Events()
+	if err != nil {
+		return rep, err
+	}
+	pr, err := ReadProgress(p, events)
 	switch {
 	case err != nil:
 		return rep, err
 	case pr.Released == nil:
 		return rep, errors.New("failover: the standby is watched only after a failover whose restore there was confirmed")
 	}
-	for _, ev := range e.cfg.Events() {
+	for _, ev := range events {
 		if ev.Kind != audit_event.KindFailoverDecided {
 			continue
 		}

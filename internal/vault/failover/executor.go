@@ -66,9 +66,11 @@ type Config struct {
 	// Coordinator releases keys under a release policy that includes this
 	// failover policy's Gate, and confirms receipts (Config.Receipts set).
 	Coordinator *kms.Coordinator
-	// Audit is the log the coordinator appends to; Events reads it back.
+	// Audit is the log the coordinator appends to; Events reads it back,
+	// or says why it could not: nothing is decided on a log that was not
+	// read.
 	Audit  kms.AuditEmitter
-	Events func() []audit_event.AuditEvent
+	Events func() ([]audit_event.AuditEvent, error)
 	IDs    kms.IDGenerator
 	Clock  shared_time.Clock
 	// Poll is how often the outbox is read; ConfirmWait bounds how long the
@@ -242,7 +244,11 @@ func New(cfg Config) (*Executor, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := CheckNotSpent(cfg.Policy, cfg.Events()); err != nil {
+	events, err := cfg.Events()
+	if err != nil {
+		return nil, err
+	}
+	if err := CheckNotSpent(cfg.Policy, events); err != nil {
 		return nil, err
 	}
 	if err := e.inForce(); err != nil {
@@ -326,7 +332,11 @@ func wire(cfg Config) (*Executor, error) {
 	if fleet {
 		// The turn the ring is in, and its primary, as this custodian's own
 		// log has them: the executor is of that turn, and of no other.
-		pr, err := ReadProgress(cfg.Policy, cfg.Events())
+		events, err := cfg.Events()
+		if err != nil {
+			return nil, err
+		}
+		pr, err := ReadProgress(cfg.Policy, events)
 		if err != nil {
 			return nil, err
 		}
@@ -390,7 +400,11 @@ func wire(cfg Config) (*Executor, error) {
 // on when the move of a turn is done, and an executor wired in a turn
 // carries out nothing of the next. Its host wires another from the log.
 func (e *Executor) progress() (Progress, error) {
-	pr, err := ReadProgress(e.cfg.Policy, e.cfg.Events())
+	events, err := e.cfg.Events()
+	if err != nil {
+		return Progress{}, err
+	}
+	pr, err := ReadProgress(e.cfg.Policy, events)
 	if err == nil && e.ring != nil && pr.Ring.Turn != e.ring.Turn {
 		err = fmt.Errorf("failover: this custodian's log has the ring in turn %d of policy serial %d, and this executor is of turn %d: its move is done", pr.Ring.Turn, e.cfg.Policy.Serial, e.ring.Turn)
 	}
@@ -524,7 +538,11 @@ func (e *Executor) Failover(ctx context.Context, t Trigger) (Report, error) {
 	rep := newReport(p, sid, t, evidence[:], t.Ignored)
 	// One serial, one failover — held here too, where the decision is
 	// taken, and not only where the executor was built.
-	if err := CheckNotSpent(p, e.cfg.Events()); err != nil {
+	events, err := e.cfg.Events()
+	if err != nil {
+		return rep.fail(err), err
+	}
+	if err := CheckNotSpent(p, events); err != nil {
 		return rep.fail(err), err
 	}
 
@@ -614,7 +632,11 @@ func (e *Executor) Failover(ctx context.Context, t Trigger) (Report, error) {
 	}
 	e.log.Info("genome key released to the standby", slog.String("request_id", string(res.HandshakeRequestID)))
 
-	release, err := kms.FindAuthorizedRelease(e.cfg.Events(), payload.DecisionID)
+	events, err = e.cfg.Events()
+	if err != nil {
+		return rep.fail(err), err
+	}
+	release, err := kms.FindAuthorizedRelease(events, payload.DecisionID)
 	if err != nil {
 		return rep.fail(err), err
 	}

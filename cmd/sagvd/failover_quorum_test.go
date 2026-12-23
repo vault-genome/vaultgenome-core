@@ -39,6 +39,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/replace"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
+	"github.com/vault-genome/vaultgenome-core/test/audittest"
 )
 
 // asReserve makes a machine of the policy's reserve this authority as it
@@ -221,7 +222,7 @@ func heardOf(t *testing.T, f *failoverFixture) []string {
 	require.NoError(t, err)
 	defer func() { _ = xcc.Close() }()
 	out := []string{}
-	for _, e := range xcc.AuditChain.Events() {
+	for _, e := range audittest.Events(t, xcc.AuditChain) {
 		if e.Kind != audit_event.KindCustodianLost && e.Kind != audit_event.KindCustodianHeard {
 			continue
 		}

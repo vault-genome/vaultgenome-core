@@ -876,7 +876,7 @@ func TestRingGate_ReleasesOnlyInTheMoveOfTheTurn(t *testing.T) {
 	}
 	allow, err := kms.NewAllowListPolicy("allow-v1", map[tee.Provider][][]byte{tee.ProviderSimulated: all})
 	must(t, err)
-	gate, err := NewRingGate(allow, r.pol, c.audit.Events)
+	gate, err := NewRingGate(allow, r.pol, c.audit.read)
 	must(t, err)
 	released := func(what string, server uint32, decision string) {
 		t.Helper()
@@ -917,13 +917,13 @@ func TestRingGate_ReleasesOnlyInTheMoveOfTheTurn(t *testing.T) {
 	// The gate of one standby is of a policy that names one, and that of the
 	// ring of a policy that names a fleet.
 	q := newQuorum(t)
-	if _, err := NewRingGate(allow, q.pol, c.audit.Events); err == nil || !strings.Contains(err.Error(), "names no fleet: its release is narrowed to its standby by NewGate") {
+	if _, err := NewRingGate(allow, q.pol, c.audit.read); err == nil || !strings.Contains(err.Error(), "names no fleet: its release is narrowed to its standby by NewGate") {
 		t.Errorf("a ring gate under one standby: %v", err)
 	}
 	if _, err := NewRingGate(allow, r.pol, nil); err == nil || !strings.Contains(err.Error(), "this custodian's audit log are required") {
 		t.Errorf("a ring gate with no log: %v", err)
 	}
-	if _, err := NewRingGate(nil, r.pol, c.audit.Events); err == nil || !strings.Contains(err.Error(), "a release policy and this custodian's audit log are required") {
+	if _, err := NewRingGate(nil, r.pol, c.audit.read); err == nil || !strings.Contains(err.Error(), "a release policy and this custodian's audit log are required") {
 		t.Errorf("a ring gate with no release policy: %v", err)
 	}
 	for server := uint32(1); server <= 3; server++ {

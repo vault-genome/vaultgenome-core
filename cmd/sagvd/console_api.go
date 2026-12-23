@@ -137,16 +137,25 @@ func newConsoleServer(cfg Config, mat *materials, api *HTTPAPIServer, queue *Job
 			return nil, fmt.Errorf("sagvd: console people list: %w", err)
 		}
 	}
-	s.stopSerial.Store(s.stopsOnRecord())
+	serial, err := s.stopsOnRecord()
+	if err != nil {
+		return nil, fmt.Errorf("sagvd: console: the stop lists on the audit log: %w", err)
+	}
+	s.stopSerial.Store(serial)
 	return s, nil
 }
 
 // stopsOnRecord is the highest serial of a stop list the console put in
-// force, as its actions on the audit log say: 0 when it put none.
-func (s *consoleServer) stopsOnRecord() uint64 {
+// force, as its actions on the audit log say: 0 when it put none. A log
+// that cannot be read answers with its error: it does not say that no
+// list was put in force.
+func (s *consoleServer) stopsOnRecord() (uint64, error) {
 	var highest uint64
 	for i := s.audit.Base(); i < s.audit.Len(); i++ {
-		evt, ok := s.audit.EventAt(i)
+		evt, ok, err := s.audit.EventAt(i)
+		if err != nil {
+			return 0, err
+		}
 		if !ok {
 			break
 		}
@@ -159,7 +168,7 @@ func (s *consoleServer) stopsOnRecord() uint64 {
 			highest = max(highest, p.Serial)
 		}
 	}
-	return highest
+	return highest, nil
 }
 
 func (s *consoleServer) peoplePath() string { return filepath.Join(s.cfg.Dir, "people.json") }
@@ -575,7 +584,11 @@ func (s *consoleServer) handleJournal(w http.ResponseWriter, r *http.Request, _ 
 	}
 	page := console.JournalPage{Base: base, Total: total, From: from, Events: []audit_event.AuditEvent{}}
 	for i := from; i < total && len(page.Events) < consoleJournalPage; i++ {
-		evt, ok := s.audit.EventAt(i)
+		evt, ok, err := s.audit.EventAt(i)
+		if err != nil {
+			consoleError(w, http.StatusInternalServerError, "journal_unread", "the journal could not be read")
+			return
+		}
 		if !ok {
 			break
 		}

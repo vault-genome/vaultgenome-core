@@ -120,11 +120,11 @@ func TestFailoverOnCompromiseWithAPinnedPrimary(t *testing.T) {
 	primary, verifier := primaryTEE(t)
 	pol := d.pinned(primary)
 	d.coordinator(mustRegistry(t, d), mustAuthority(t))
-	if _, err := New(Config{Policy: pol, Outbox: d.outbox, Escrow: d.escrow, Coordinator: d.coord, Audit: d.audit, Events: d.audit.Events,
+	if _, err := New(Config{Policy: pol, Outbox: d.outbox, Escrow: d.escrow, Coordinator: d.coord, Audit: d.audit, Events: d.audit.read,
 		IDs: &seqIDs{}, Clock: d.clock(), Poll: 20 * time.Millisecond, ConfirmWait: 20 * time.Second}); err == nil || !strings.Contains(err.Error(), "no verifier") {
 		t.Fatalf("a pinning policy without a verifier: %v", err)
 	}
-	ex, err := New(Config{Policy: pol, Outbox: d.outbox, Escrow: d.escrow, Primary: verifier, Coordinator: d.coord, Audit: d.audit, Events: d.audit.Events,
+	ex, err := New(Config{Policy: pol, Outbox: d.outbox, Escrow: d.escrow, Primary: verifier, Coordinator: d.coord, Audit: d.audit, Events: d.audit.read,
 		IDs: &seqIDs{}, Clock: d.clock(), Poll: 20 * time.Millisecond, ConfirmWait: 20 * time.Second})
 	must(t, err)
 	reports := make(chan Report, 1)
@@ -386,7 +386,7 @@ func TestStoppedSentinelIsOverdueAfterTheGrace(t *testing.T) {
 	p, err := Sign(p, d.operator)
 	must(t, err)
 	d.coordinator(mustRegistry(t, d), mustAuthority(t))
-	ex, err := New(Config{Policy: p, Outbox: d.outbox, Escrow: d.escrow, Coordinator: d.coord, Audit: d.audit, Events: d.audit.Events,
+	ex, err := New(Config{Policy: p, Outbox: d.outbox, Escrow: d.escrow, Coordinator: d.coord, Audit: d.audit, Events: d.audit.read,
 		IDs: &seqIDs{}, Clock: d.clock(), Poll: 20 * time.Millisecond, ConfirmWait: 20 * time.Second})
 	must(t, err)
 	// Standing down first, then overdue.

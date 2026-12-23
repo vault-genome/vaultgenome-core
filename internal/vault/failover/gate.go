@@ -58,12 +58,13 @@ func (g *Gate) PolicyVersion() string {
 type RingGate struct {
 	inner  kms.KeyReleasePolicy
 	p      Policy
-	events func() []audit_event.AuditEvent
+	events func() ([]audit_event.AuditEvent, error)
 }
 
 // NewRingGate wraps inner with the fleet policy p and this custodian's log,
-// as events reads it.
-func NewRingGate(inner kms.KeyReleasePolicy, p Policy, events func() []audit_event.AuditEvent) (*RingGate, error) {
+// as events reads it: a log it cannot read releases nothing, and its
+// error is the answer.
+func NewRingGate(inner kms.KeyReleasePolicy, p Policy, events func() ([]audit_event.AuditEvent, error)) (*RingGate, error) {
 	switch {
 	case !p.NamesFleet():
 		return nil, fmt.Errorf("failover: policy serial %d names no fleet: its release is narrowed to its standby by NewGate", p.Serial)
@@ -78,7 +79,11 @@ func (g *RingGate) AuthorizeKeyRelease(kind tee.Provider, measurement []byte, de
 	refuse := func(why string) (kms.PolicyVerdict, error) {
 		return kms.PolicyVerdict{Authorized: false, Reason: fmt.Sprintf("failover policy serial %d releases a share only in the move of the turn its ring is in: %s", g.p.Serial, why)}, nil
 	}
-	pr, err := ReadProgress(g.p, g.events())
+	events, err := g.events()
+	if err != nil {
+		return kms.PolicyVerdict{}, err
+	}
+	pr, err := ReadProgress(g.p, events)
 	switch {
 	case err != nil:
 		return kms.PolicyVerdict{}, err

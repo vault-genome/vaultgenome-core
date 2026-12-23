@@ -253,36 +253,37 @@ func (c *PersistentChain) Base() int {
 }
 
 // EventAt implements Chain: the event is read from the store. An index
-// before the live segment, or a store that cannot be read, answers as
-// out of range.
-func (c *PersistentChain) EventAt(idx int) (audit_event.AuditEvent, bool) {
+// before the live segment answers as out of range; a store that cannot
+// be read answers with its error, as it is.
+func (c *PersistentChain) EventAt(idx int) (audit_event.AuditEvent, bool, error) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	if idx < c.base {
-		return audit_event.AuditEvent{}, false
+		return audit_event.AuditEvent{}, false, nil
 	}
 	evt, ok, err := c.store.At(idx - c.base)
 	if err != nil || !ok {
-		return audit_event.AuditEvent{}, false
+		return audit_event.AuditEvent{}, false, err
 	}
-	return cloneEvent(evt), true
+	return cloneEvent(evt), true, nil
 }
 
 // Events implements Chain: every event of the live segment, read from
-// the store, each a copy. A store that cannot be read answers with no
-// events.
-func (c *PersistentChain) Events() []audit_event.AuditEvent {
+// the store, each a copy. A store that cannot be read answers with its
+// error, as it is: a log closed, or one that does not decode, is not
+// one with no events.
+func (c *PersistentChain) Events() ([]audit_event.AuditEvent, error) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	events, err := c.store.Load()
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	out := make([]audit_event.AuditEvent, len(events))
 	for i := range events {
 		out[i] = cloneEvent(events[i])
 	}
-	return out
+	return out, nil
 }
 
 var _ Chain = (*PersistentChain)(nil)

@@ -143,7 +143,11 @@ func (r *failoverRun) ringStands() error {
 		return err
 	}
 	defer func() { _ = xcc.Close() }()
-	_, err = failover.ReadProgress(r.pol, xcc.AuditChain.Events())
+	events, err := xcc.AuditChain.Events()
+	if err != nil {
+		return err
+	}
+	_, err = failover.ReadProgress(r.pol, events)
 	return err
 }
 

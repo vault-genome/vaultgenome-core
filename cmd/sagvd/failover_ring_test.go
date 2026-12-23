@@ -24,6 +24,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
+	"github.com/vault-genome/vaultgenome-core/test/audittest"
 	"github.com/vault-genome/vaultgenome-core/test/fleettest"
 )
 
@@ -167,7 +168,7 @@ func TestCustodianHost_ReadsItsLogBesideTheActs(t *testing.T) {
 	require.NoError(t, err)
 	xcc, err := LoadCrossCloudMaterials(f.cfg, h.clock)
 	require.NoError(t, err)
-	want := xcc.AuditChain.Events()
+	want := audittest.Events(t, xcc.AuditChain)
 	require.Equal(t, len(want), len(events))
 
 	// A failover holds the floor with the log open: read through its handle.

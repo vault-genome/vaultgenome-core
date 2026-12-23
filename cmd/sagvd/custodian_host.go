@@ -1312,7 +1312,11 @@ func (h *custodianHost) keeperConfig() failover.KeeperConfig {
 				return err
 			}
 			defer func() { _ = xcc.Close() }()
-			return act(xcc.AuditChain.Events(), func(kind audit_event.Kind, payload []byte) error {
+			events, err := xcc.AuditChain.Events()
+			if err != nil {
+				return err
+			}
+			return act(events, func(kind audit_event.Kind, payload []byte) error {
 				_, err := xcc.AuditEmitter.Emit(kind, payload, "", "", "")
 				return err
 			})
@@ -1681,7 +1685,7 @@ func (h *custodianHost) chainsFrom(ctx context.Context, r statement.Redealing, m
 // holds its turn to the log then — and before each thing the failover asks
 // (failover.Holder.ReadOn). It writes nothing there. Nil when the host has
 // not tended the primary's chain.
-func (h *custodianHost) holding(events func() []audit_event.AuditEvent) (*failover.Keeper, error) {
+func (h *custodianHost) holding(events func() ([]audit_event.AuditEvent, error)) (*failover.Keeper, error) {
 	h.mu.Lock()
 	kc, ok := h.primary, h.tendsPrimary
 	h.mu.Unlock()
@@ -1689,7 +1693,11 @@ func (h *custodianHost) holding(events func() []audit_event.AuditEvent) (*failov
 		return nil, nil
 	}
 	kc.Journal = func(act func([]audit_event.AuditEvent, func(audit_event.Kind, []byte) error) error) error {
-		return act(events(), nil)
+		log, err := events()
+		if err != nil {
+			return err
+		}
+		return act(log, nil)
 	}
 	// The keeper that tends the chain keeps the copy of it: this one, made
 	// beside it for a failover, writes nothing there.

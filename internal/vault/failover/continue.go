@@ -377,7 +377,11 @@ func (e *Executor) RecordContinuation(c Continuation, released Released) (Contin
 	case c.Record.Generation != released.Generation+1 || c.Record.ParentBundleSHA256 != released.BundleSHA256:
 		return ContinuationReport{}, fmt.Errorf("failover: generation %d does not follow the released generation %d", c.Record.Generation, released.Generation)
 	}
-	pr, err := ReadProgress(p, e.cfg.Events())
+	events, err := e.cfg.Events()
+	if err != nil {
+		return ContinuationReport{}, err
+	}
+	pr, err := ReadProgress(p, events)
 	if err != nil {
 		return ContinuationReport{}, err
 	}
@@ -495,7 +499,11 @@ func (e *Executor) ContinueOnce(released Released) (cr ContinuationReport, done 
 		return ContinuationReport{}, false, nil, errors.New("failover: there is no confirmed restore for the standby to go on from")
 	}
 	if e.ring != nil {
-		pr, err := ReadProgress(p, e.cfg.Events())
+		events, err := e.cfg.Events()
+		if err != nil {
+			return ContinuationReport{}, false, nil, err
+		}
+		pr, err := ReadProgress(p, events)
 		switch {
 		case err != nil:
 			return ContinuationReport{}, false, nil, err

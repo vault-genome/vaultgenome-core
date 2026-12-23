@@ -704,7 +704,11 @@ func (r *failoverRun) onTheLog(resumed bool, act func(*failover.Executor) error)
 	if r.pol.NamesFleet() {
 		// The ring as the log has it after the act: the turn, its primary,
 		// and the moves that are done.
-		pr, err := failover.ReadProgress(r.pol, xcc.AuditChain.Events())
+		events, err := xcc.AuditChain.Events()
+		if err != nil {
+			return failoverOutput{}, err
+		}
+		pr, err := failover.ReadProgress(r.pol, events)
 		if err != nil {
 			return failoverOutput{}, err
 		}
@@ -1011,14 +1015,22 @@ func preflightFailover(cfg Config, clock shared_time.Clock, pol failover.Policy)
 		if err := pol.ActiveAt(clock.Now()); err != nil {
 			return failover.Progress{}, err
 		}
-		if err := failover.CheckNotSpent(pol, xcc.AuditChain.Events()); err != nil || pol.Custody == nil {
+		events, err := xcc.AuditChain.Events()
+		if err != nil {
+			return failover.Progress{}, err
+		}
+		if err := failover.CheckNotSpent(pol, events); err != nil || pol.Custody == nil {
 			return failover.Progress{}, err
 		}
 		// A custodian's policy is not spent by a decision that is open on
 		// its log: the run goes on with it (ADR 0042, decision 5).
-		return failover.ReadProgress(pol, xcc.AuditChain.Events())
+		return failover.ReadProgress(pol, events)
 	}
-	progress, err := failover.ReadProgress(pol, xcc.AuditChain.Events())
+	events, err := xcc.AuditChain.Events()
+	if err != nil {
+		return failover.Progress{}, err
+	}
+	progress, err := failover.ReadProgress(pol, events)
 	switch {
 	case err != nil:
 		return failover.Progress{}, err

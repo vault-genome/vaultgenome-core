@@ -180,6 +180,12 @@ func TestExecutor_AFaultIsTheSameAsFarAsAWordCarriesItsReason(t *testing.T) {
 	c2 := q.custodians[1]
 	ex, err := q.executor(2)
 	must(t, err)
+	onRecord := func(fault custodyFaultPayload) bool {
+		t.Helper()
+		on, err := ex.faultOnRecord(fault)
+		must(t, err)
+		return on
+	}
 	_, sid := q.pol.Sentinel()
 	long := strings.Repeat("the envelope does not open under the key it names; ", 12)
 	if len(long) <= sentinel.MaxWordFaultReason {
@@ -187,7 +193,7 @@ func TestExecutor_AFaultIsTheSameAsFarAsAWordCarriesItsReason(t *testing.T) {
 	}
 	found := custodyFaultPayload{PolicySerial: q.pol.Serial, Sentinel: sid, Index: 2, Generation: 1, KeyID: ids.KeyID(chain[1].KeyID),
 		Sharing: chain[1].Custody.Commitments.ID(), Reason: long, FoundAt: time.Now().UTC()}
-	if ex.faultOnRecord(found) {
+	if onRecord(found) {
 		t.Fatal("a fault is on a log that holds none")
 	}
 	kept := found
@@ -196,17 +202,17 @@ func TestExecutor_AFaultIsTheSameAsFarAsAWordCarriesItsReason(t *testing.T) {
 	must(t, err)
 	_, err = c2.audit.Emit(audit_event.KindCustodyFault, raw, "", "", "")
 	must(t, err)
-	if !ex.faultOnRecord(found) {
+	if !onRecord(found) {
 		t.Fatal("the fault a keeper recorded, its reason cut to what a word carries, is not the fault found with the reason whole")
 	}
 	beyond := found
 	beyond.Reason = long + "and something past what a word carries"
-	if !ex.faultOnRecord(beyond) {
+	if !onRecord(beyond) {
 		t.Fatal("two reasons that are one as far as a word carries them are two faults")
 	}
 	within := found
 	within.Reason = "x" + long
-	if ex.faultOnRecord(within) {
+	if onRecord(within) {
 		t.Fatal("a fault for another reason is taken for the one on the log")
 	}
 }

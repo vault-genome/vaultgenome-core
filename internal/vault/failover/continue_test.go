@@ -98,7 +98,7 @@ func (d *drill) turning(s *standbySide) Policy {
 func (d *drill) turnExecutor(p Policy, s *standbySide, standbyOutbox string, log *slog.Logger) *Executor {
 	d.t.Helper()
 	ex, err := New(Config{
-		Policy: p, Outbox: d.outbox, Escrow: d.escrow, Coordinator: d.coord, Audit: d.audit, Events: d.audit.Events,
+		Policy: p, Outbox: d.outbox, Escrow: d.escrow, Coordinator: d.coord, Audit: d.audit, Events: d.audit.read,
 		IDs: &seqIDs{}, Clock: shared_time.NewSystemClock(), Poll: 20 * time.Millisecond, ConfirmWait: 20 * time.Second,
 		StandbyOutbox: standbyOutbox, StandbySentinel: s.verifier, Log: log,
 	})

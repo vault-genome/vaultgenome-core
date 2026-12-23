@@ -66,7 +66,7 @@ var errLogTaken = errors.New("failover: this custodian's audit log is held by an
 // openLog is the log as what holds the floor has it open, for what reads it
 // beside (readLog): a failover, for as long as it is carried out.
 type openLog struct {
-	events func() []audit_event.AuditEvent
+	events func() ([]audit_event.AuditEvent, error)
 }
 
 // openRing makes this host a custodian of a ring's: what verifies a fleet
@@ -308,7 +308,7 @@ func (h *custodianHost) readLog() ([]audit_event.AuditEvent, error) {
 	const look = 2 * time.Millisecond
 	for waited, wait := time.Duration(0), h.floorWait(); ; waited += look {
 		if open := h.logOpen.Load(); open != nil {
-			return open.events(), nil
+			return open.events()
 		}
 		if h.floor.TryLock() {
 			defer h.floor.Unlock()

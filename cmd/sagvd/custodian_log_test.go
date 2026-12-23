@@ -16,6 +16,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
+	"github.com/vault-genome/vaultgenome-core/test/audittest"
 )
 
 // What reads a custodian's log often — its board, its copier, the ring's
@@ -40,7 +41,7 @@ func TestCustodianHost_ReadsItsLogWithNothingSecret(t *testing.T) {
 	require.NoError(t, err)
 	_, err = xcc.AuditEmitter.Emit(audit_event.KindCrossCloudHandshakeInitiated, []byte(`{}`), "", "", "")
 	require.NoError(t, err)
-	written := xcc.AuditChain.Events()
+	written := audittest.Events(t, xcc.AuditChain)
 	require.NoError(t, xcc.Close())
 	require.NotEmpty(t, written)
 

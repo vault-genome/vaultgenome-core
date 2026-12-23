@@ -140,6 +140,10 @@ func (m *memAudit) Events() []audit_event.AuditEvent {
 	return append([]audit_event.AuditEvent(nil), m.events...)
 }
 
+// read is the log as an executor reads it back (Config.Events): one in
+// memory is always read.
+func (m *memAudit) read() ([]audit_event.AuditEvent, error) { return m.Events(), nil }
+
 func (m *memAudit) kinds() []audit_event.Kind {
 	var out []audit_event.Kind
 	for _, e := range m.Events() {
@@ -302,7 +306,7 @@ func (d *drill) policy() Policy {
 
 func (d *drill) executor(p Policy) (*Executor, error) {
 	return New(Config{
-		Policy: p, Outbox: d.outbox, Escrow: d.escrow, Coordinator: d.coord, Audit: d.audit, Events: d.audit.Events,
+		Policy: p, Outbox: d.outbox, Escrow: d.escrow, Coordinator: d.coord, Audit: d.audit, Events: d.audit.read,
 		IDs: &seqIDs{}, Clock: shared_time.NewSystemClock(), Poll: 20 * time.Millisecond, ConfirmWait: 20 * time.Second,
 	})
 }

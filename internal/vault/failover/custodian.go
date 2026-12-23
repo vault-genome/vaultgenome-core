@@ -325,7 +325,10 @@ func (e *Executor) custodianFailover(ctx context.Context, t Trigger) (Report, er
 		if next, closed, err := e.stoppedAfterConfirm(rep, *pr.Open); closed || err != nil {
 			return next, err
 		}
-		err := CheckNotSpent(p, e.cfg.Events())
+		events, err := e.cfg.Events()
+		if err == nil {
+			err = CheckNotSpent(p, events)
+		}
 		return rep.fail(err), err
 	case pr.Open != nil && e.cfg.Clock.Now().Before(e.closes(*pr.Open)):
 		return e.carryOut(ctx, now, e.takenUp(rep, *pr.Open), *pr.Open)
@@ -442,7 +445,11 @@ func (e *Executor) custodianFailover(ctx context.Context, t Trigger) (Report, er
 // reported on that record.
 func (e *Executor) notActedOn(rep Report, kind TriggerKind, serial uint64) (Report, bool, error) {
 	p := e.cfg.Policy
-	for _, ev := range e.cfg.Events() {
+	events, err := e.cfg.Events()
+	if err != nil {
+		return rep.fail(err), false, err
+	}
+	for _, ev := range events {
 		if ev.Kind != audit_event.KindFailoverDecided {
 			continue
 		}
@@ -553,7 +560,10 @@ func (e *Executor) TakeUp(ctx context.Context, observe func() *Trigger) (rep Rep
 				return next, true, err
 			}
 		}
-		err := CheckNotSpent(p, e.cfg.Events())
+		events, err := e.cfg.Events()
+		if err == nil {
+			err = CheckNotSpent(p, events)
+		}
 		return rep.fail(err), true, err
 	}
 	rep, err = e.carryOut(ctx, observe, e.takenUp(rep, *pr.Open), *pr.Open)
@@ -1204,7 +1214,10 @@ func (e *Executor) confirmReleased(ctx context.Context, open OpenDecision, answe
 	if err != nil {
 		return nil, vouched{}, err
 	}
-	events := e.cfg.Events()
+	events, err := e.cfg.Events()
+	if err != nil {
+		return nil, vouched{}, err
+	}
 	all, err := kms.AuthorizedReleases(events)
 	if err != nil {
 		return nil, vouched{}, err
@@ -1444,11 +1457,17 @@ func (e *Executor) vouch(ctx context.Context, t Trigger, named kms.Named) (vouch
 	return v, err
 }
 
-// took says whether this custodian took its share of a generation by this
-// very record, as its own log has it now (tookByLog): the record whose
-// report its keeper held to the chip as it read it.
-func (e *Executor) took(rec sentinel.SealRecord) bool {
-	return tookByLog(e.cfg.Events(), rec)
+// tookOnTheLog says, of a record, whether this custodian took its share of
+// a generation by that very record, as its own log has it now — read
+// once, here (tookByLog): the record whose report its keeper held to the
+// chip as it read it. A log that cannot be read says nothing of any
+// record, and its error is the answer.
+func (e *Executor) tookOnTheLog() (func(sentinel.SealRecord) bool, error) {
+	events, err := e.cfg.Events()
+	if err != nil {
+		return nil, err
+	}
+	return func(rec sentinel.SealRecord) bool { return tookByLog(events, rec) }, nil
 }
 
 // hold is vouch's checks; what it finds is marked found.
@@ -1511,7 +1530,11 @@ func (e *Executor) hold(ctx context.Context, t Trigger, named kms.Named) (vouche
 		// a maker that does not answer (ADR 0042, "What a later reader cannot
 		// check"; finding N10).
 		read := rec.Attested
-		if e.took(rec) {
+		took, err := e.tookOnTheLog()
+		if err != nil {
+			return vouched{}, fmt.Errorf("generation %d: whether this custodian took its share by the record, as its log has it now: %w", generation, err)
+		}
+		if took(rec) {
 			read = rec.Claimed
 		}
 		m, err := read(e.cfg.Primary)
@@ -1606,7 +1629,11 @@ func (e *Executor) hold(ctx context.Context, t Trigger, named kms.Named) (vouche
 func (e *Executor) shares(rec sentinel.SealRecord, doc escrow.Shares) ([]kms.KeyMaterial, error) {
 	p := e.cfg.Policy
 	if e.cfg.Held != nil {
-		if err := e.cfg.Held.ReadOn(e.cfg.Events()); err != nil {
+		events, err := e.cfg.Events()
+		if err == nil {
+			err = e.cfg.Held.ReadOn(events)
+		}
+		if err != nil {
 			return nil, fmt.Errorf("generation %d: what this custodian holds, as its log has it now: %w", rec.Generation, err)
 		}
 	}
@@ -1755,7 +1782,11 @@ func (e *Executor) inForceNow() ([]Custodian, error) {
 	if e.cfg.Held == nil {
 		return e.cfg.Policy.Custody.Custodians, nil
 	}
-	if err := e.cfg.Held.ReadOn(e.cfg.Events()); err != nil {
+	events, err := e.cfg.Events()
+	if err == nil {
+		err = e.cfg.Held.ReadOn(events)
+	}
+	if err != nil {
 		return nil, fmt.Errorf("failover: the set in force for this custodian, as its log has it now: %w", err)
 	}
 	set, _ := e.cfg.Held.InForce()
@@ -1778,7 +1809,11 @@ func (e *Executor) inForceWith() ([]Custodian, CustodianVerifiers) {
 // record of the primary's is when a release is made from it.
 func (e *Executor) setsNow() (SetResolver, error) {
 	if e.cfg.Held != nil {
-		if err := e.cfg.Held.ReadOn(e.cfg.Events()); err != nil {
+		events, err := e.cfg.Events()
+		if err == nil {
+			err = e.cfg.Held.ReadOn(events)
+		}
+		if err != nil {
 			return nil, fmt.Errorf("failover: what this custodian holds, as its log has it now: %w", err)
 		}
 	}
@@ -1803,7 +1838,13 @@ func (e *Executor) fault(rec sentinel.SealRecord, reason error) {
 		PolicySerial: e.cfg.Policy.Serial, Sentinel: e.from.ID, Turn: e.turnOf(), Index: e.me.Index, Generation: rec.Generation, KeyID: ids.KeyID(rec.KeyID),
 		Sharing: rec.Custody.Commitments.ID(), Reason: reason.Error(), FoundAt: e.cfg.Clock.Now().UTC(),
 	}
-	if !e.faultOnRecord(fault) {
+	// A log that cannot be read does not say the fault is on it: it is
+	// recorded, once more at worst, rather than not at all.
+	on, err := e.faultOnRecord(fault)
+	if err != nil {
+		e.log.Error("this custodian's log could not be read for the faults on it", slog.String("err", err.Error()))
+	}
+	if !on {
 		raw, err := json.Marshal(fault)
 		if err == nil {
 			_, err = e.cfg.Audit.Emit(audit_event.KindCustodyFault, raw, "", "", "")
@@ -1821,8 +1862,12 @@ func (e *Executor) fault(rec sentinel.SealRecord, reason error) {
 // as far as a word carries a reason, which is how far a keeper records
 // one. A fault of another key, of another sentinel's chain or for another
 // reason is another fault, and is recorded.
-func (e *Executor) faultOnRecord(fault custodyFaultPayload) bool {
-	for _, ev := range e.cfg.Events() {
+func (e *Executor) faultOnRecord(fault custodyFaultPayload) (bool, error) {
+	events, err := e.cfg.Events()
+	if err != nil {
+		return false, err
+	}
+	for _, ev := range events {
 		if ev.Kind != audit_event.KindCustodyFault {
 			continue
 		}
@@ -1831,10 +1876,10 @@ func (e *Executor) faultOnRecord(fault custodyFaultPayload) bool {
 			continue
 		}
 		if p.Sentinel == fault.Sentinel && p.KeyID == fault.KeyID && bounded(p.Reason) == bounded(fault.Reason) {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 // catchUp returns the verified chain of this custodian's copy of the

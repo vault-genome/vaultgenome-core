@@ -35,6 +35,7 @@ import (
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
+	"github.com/vault-genome/vaultgenome-core/test/audittest"
 )
 
 // consoleFixture is the listener on loopback over a simulated chip, an audit
@@ -168,10 +169,10 @@ func (p *consolePerson) signStop(t *testing.T, serial uint64, stop bool) []byte 
 	return raw
 }
 
-func (f *consoleFixture) actions() map[string]int {
+func (f *consoleFixture) actions(t *testing.T) map[string]int {
 	out := map[string]int{}
 	for i := f.srv.audit.Base(); i < f.srv.audit.Len(); i++ {
-		e, ok := f.srv.audit.EventAt(i)
+		e, ok := audittest.EventAt(t, f.srv.audit, i)
 		if !ok || e.Kind != audit_event.KindConsoleAction {
 			continue
 		}
@@ -223,7 +224,7 @@ func TestConsoleJoinIsSingleUse(t *testing.T) {
 	st := f.check(t, anna)
 	require.Equal(t, "Anna", st.You.Name)
 	require.Len(t, st.People, 1)
-	require.Equal(t, 1, f.actions()[console.ActionPersonJoined], "joining is on the record, once")
+	require.Equal(t, 1, f.actions(t)[console.ActionPersonJoined], "joining is on the record, once")
 
 	// The list survives a restart of the listener's process.
 	raw, err := os.ReadFile(f.srv.peoplePath())
@@ -362,7 +363,7 @@ func TestConsoleStop(t *testing.T) {
 	require.Equal(t, http.StatusConflict, status)
 	require.Equal(t, "list_old", errCode(t, raw))
 
-	acts := f.actions()
+	acts := f.actions(t)
 	require.Equal(t, 1, acts[console.ActionStopReady])
 	require.Equal(t, 1, acts[console.ActionStopSet])
 	require.Equal(t, 2, acts[console.ActionStopLifted])
@@ -397,7 +398,7 @@ func TestConsoleRoles(t *testing.T) {
 	// The journal says whose request it was.
 	found := false
 	for i := f.srv.audit.Base(); i < f.srv.audit.Len(); i++ {
-		e, ok := f.srv.audit.EventAt(i)
+		e, ok := audittest.EventAt(t, f.srv.audit, i)
 		if ok && e.Kind == audit_event.KindRequestReceived && strings.Contains(string(e.Payload), `"requester_identity":"person:Operator"`) {
 			found = true
 		}
@@ -446,7 +447,7 @@ func TestConsoleInviteAndRemove(t *testing.T) {
 	status, raw = anna.doJSON(t, http.MethodPost, "/v1/console/check", console.CheckRequest{NonceHex: strings.Repeat("00", console.NonceBytes)})
 	require.Equal(t, http.StatusForbidden, status)
 	require.Equal(t, "not_listed", errCode(t, raw))
-	acts := f.actions()
+	acts := f.actions(t)
 	require.Equal(t, 1, acts[console.ActionInviteMade])
 	require.Equal(t, 1, acts[console.ActionPersonRemoved])
 }
@@ -598,11 +599,11 @@ func TestConsoleMove(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, status)
 	require.Equal(t, "no_genome", errCode(t, raw))
 
-	acts := m.from.actions()
+	acts := m.from.actions(t)
 	require.Equal(t, 1, acts[console.ActionMoveOrdered])
 	require.Equal(t, 1, acts[console.ActionModelReleased])
 	require.Equal(t, 1, acts[console.ActionModelSent])
-	require.Equal(t, 2, m.to.actions()[console.ActionModelReceived], "the bundle and its envelope")
+	require.Equal(t, 2, m.to.actions(t)[console.ActionModelReceived], "the bundle and its envelope")
 
 	// One order, one move.
 	status, raw = m.owner.do(t, http.MethodPost, "/v1/console/move", m.order(t, "order-1", nil))
@@ -612,7 +613,7 @@ func TestConsoleMove(t *testing.T) {
 	status, raw = m.owner.do(t, http.MethodPost, "/v1/console/move", m.order(t, "order-2", nil))
 	require.Equal(t, http.StatusConflict, status)
 	require.Equal(t, "already_here", errCode(t, raw))
-	require.Equal(t, 1, m.from.actions()[console.ActionModelReleased], "no key is released for a model already there")
+	require.Equal(t, 1, m.from.actions(t)[console.ActionModelReleased], "no key is released for a model already there")
 }
 
 // Every way an order can be wrong is refused before anything moves.
@@ -673,7 +674,7 @@ func TestConsoleMoveRefusals(t *testing.T) {
 	// A target with no escrow key cannot receive one.
 	m.to.srv.mat.Escrow = nil
 	refused("no key to receive under", m.order(t, "h", nil), http.StatusConflict, "target_no_key")
-	require.Zero(t, m.from.actions()[console.ActionModelSent])
+	require.Zero(t, m.from.actions(t)[console.ActionModelSent])
 }
 
 // The door a model comes in by: a peer or an owner, a proper name, the hash the

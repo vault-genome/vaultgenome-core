@@ -302,7 +302,11 @@ func (e *Executor) Follow(f Following) (ContinuationReport, error) {
 	case f.Record.Generation != f.Parent.Generation+1 || f.Record.ParentBundleSHA256 != f.Parent.BundleSHA256:
 		return ContinuationReport{}, fmt.Errorf("failover: generation %d does not follow generation %d of the primary's chain", f.Record.Generation, f.Parent.Generation)
 	}
-	pr, err := ReadProgress(p, e.cfg.Events())
+	events, err := e.cfg.Events()
+	if err != nil {
+		return ContinuationReport{}, err
+	}
+	pr, err := ReadProgress(p, events)
 	switch {
 	case err != nil:
 		return ContinuationReport{}, err
@@ -393,7 +397,11 @@ func (e *Executor) following() (*Following, *sentinel.Rejected, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return findFollowing(e.cfg.Outbox, e.cfg.StandbyOutbox, e.cfg.Policy, e.from, *e.to.Sentinel, nil, sets, e.took, e.cfg.Primary, e.cfg.StandbySentinel)
+	took, err := e.tookOnTheLog()
+	if err != nil {
+		return nil, nil, err
+	}
+	return findFollowing(e.cfg.Outbox, e.cfg.StandbyOutbox, e.cfg.Policy, e.from, *e.to.Sentinel, nil, sets, took, e.cfg.Primary, e.cfg.StandbySentinel)
 }
 
 // followingInTheFleet is following under a policy that names a fleet
@@ -405,7 +413,11 @@ func (e *Executor) followingInTheFleet() (*Following, *sentinel.Rejected, error)
 	if err != nil {
 		return nil, nil, err
 	}
-	return e.cfg.Policy.ringFollowing(*e.ring, e.cfg.Fleet, sets, e.took, e.sentinels)
+	took, err := e.tookOnTheLog()
+	if err != nil {
+		return nil, nil, err
+	}
+	return e.cfg.Policy.ringFollowing(*e.ring, e.cfg.Fleet, sets, took, e.sentinels)
 }
 
 // FindRingFollowing is FindFollowing under a policy that names a fleet: the

@@ -20,6 +20,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
+	"github.com/vault-genome/vaultgenome-core/test/audittest"
 )
 
 // The rest of what failover refuses before it arms: a config it cannot
@@ -138,9 +139,9 @@ func TestFailoverCmd_DeclinesWhenTheOutboxHoldsNoGenome(t *testing.T) {
 	xcc, err := LoadCrossCloudMaterials(f.cfg, shared_time.NewSystemClock())
 	require.NoError(t, err)
 	defer func() { _ = xcc.Close() }()
-	require.Len(t, xcc.AuditChain.Events(), 2)
-	require.Equal(t, "POLICY_IN_FORCE", string(xcc.AuditChain.Events()[0].Kind), "the start under the policy")
-	require.Equal(t, "FAILOVER_DECIDED", string(xcc.AuditChain.Events()[1].Kind))
+	require.Len(t, audittest.Events(t, xcc.AuditChain), 2)
+	require.Equal(t, "POLICY_IN_FORCE", string(audittest.Events(t, xcc.AuditChain)[0].Kind), "the start under the policy")
+	require.Equal(t, "FAILOVER_DECIDED", string(audittest.Events(t, xcc.AuditChain)[1].Kind))
 
 	// A decision taken but a report that cannot be written is a failure
 	// the exit code reports, after the decision went on the record.

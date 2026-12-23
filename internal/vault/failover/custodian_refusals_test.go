@@ -576,7 +576,7 @@ func TestCustodians_HowARunEndsOtherwise(t *testing.T) {
 	// A log that no longer shows this custodian's own release cannot hold
 	// a receipt to it: the run ends, and says why.
 	c3 := q.custodians[2]
-	ex, err = q.executorWith(3, func(c *Config) { c.Events = func() []audit_event.AuditEvent { return nil } })
+	ex, err = q.executorWith(3, func(c *Config) { c.Events = func() ([]audit_event.AuditEvent, error) { return nil, nil } })
 	must(t, err)
 	if rep, err = ex.Failover(ctx, trigger); err == nil || !strings.Contains(err.Error(), "records no authorized release of key "+`"`+chain[1].KeyID+`"`) {
 		t.Fatalf("a release that is not on the record: %+v, %v", rep, err)

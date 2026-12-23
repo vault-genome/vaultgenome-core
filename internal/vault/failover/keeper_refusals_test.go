@@ -143,7 +143,7 @@ func TestKeeper_WhatItIsNotStartedOn(t *testing.T) {
 	})
 	wantErr(t, "an executor without a verifier for another custodian", err, "no verifier for the TEE of custodian 3")
 	one := newDrill(t)
-	_, err = New(Config{Policy: one.policy(), Outbox: one.outbox, Coordinator: one.coord, Audit: one.audit, Events: one.audit.Events,
+	_, err = New(Config{Policy: one.policy(), Outbox: one.outbox, Coordinator: one.coord, Audit: one.audit, Events: one.audit.read,
 		IDs: &seqIDs{}, Clock: clock, Poll: time.Second, ConfirmWait: time.Second})
 	wantErr(t, "one authority without an escrow key", err, "the release authority's escrow key required")
 }

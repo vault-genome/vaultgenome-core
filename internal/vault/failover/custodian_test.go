@@ -646,7 +646,7 @@ func (q *quorum) configOf(c *custodian, edit func(*Config)) Config {
 	})
 	must(q.t, err)
 	cfg := Config{
-		Policy: q.pol, Outbox: c.outbox, Coordinator: coord, Audit: c.audit, Events: c.audit.Events,
+		Policy: q.pol, Outbox: c.outbox, Coordinator: coord, Audit: c.audit, Events: c.audit.read,
 		IDs: c.ids(string(c.kid) + "-d"), Clock: q.clock, Poll: 20 * time.Millisecond,
 		Standby: c.transport, Custodian: &CustodianKeys{Keys: q.store(c), Verifiers: q.verifiers},
 		Log: slog.New(slog.NewTextHandler(&c.log, nil)),
@@ -1419,7 +1419,7 @@ func TestCustodians_WhoMayCarryOutACustodyPolicy(t *testing.T) {
 	// Without a way to read the standby there is no knowing what it
 	// assembles (custodian two's own keys and its own coordinator).
 	c := q.custodians[1]
-	if _, err := New(Config{Policy: q.pol, Outbox: c.outbox, Custodian: &CustodianKeys{Keys: q.store(c), Verifiers: q.verifiers}, Coordinator: ex.cfg.Coordinator, Audit: c.audit, Events: c.audit.Events,
+	if _, err := New(Config{Policy: q.pol, Outbox: c.outbox, Custodian: &CustodianKeys{Keys: q.store(c), Verifiers: q.verifiers}, Coordinator: ex.cfg.Coordinator, Audit: c.audit, Events: c.audit.read,
 		IDs: &seqIDs{}, Clock: shared_time.NewSystemClock(), Poll: time.Second, ConfirmWait: time.Second}); err == nil || !strings.Contains(err.Error(), "the standby is read as well as released to") {
 		t.Fatalf("a custodian without a reader of the standby: %v", err)
 	}

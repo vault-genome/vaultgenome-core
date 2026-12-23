@@ -29,6 +29,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/hearing"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
+	"github.com/vault-genome/vaultgenome-core/test/audittest"
 )
 
 // neighbour is a custodian of the policy that the test runs itself: its
@@ -160,7 +161,7 @@ func heldLost(t *testing.T, cfg Config) []string {
 	require.NoError(t, err)
 	defer func() { require.NoError(t, xcc.Close()) }()
 	var out []string
-	for _, e := range xcc.AuditChain.Events() {
+	for _, e := range audittest.Events(t, xcc.AuditChain) {
 		var p struct {
 			Subject uint32 `json:"subject"`
 			Ground  string `json:"ground"`

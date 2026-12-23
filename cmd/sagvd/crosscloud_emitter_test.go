@@ -13,6 +13,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
+	"github.com/vault-genome/vaultgenome-core/test/audittest"
 )
 
 // makeEmitterFixture wires a fresh in-memory chain + audit-purpose
@@ -104,7 +105,7 @@ func TestChainAuditEmitter_Emit_HappyPath(t *testing.T) {
 	if c.Len() != 1 {
 		t.Errorf("chain.Len = %d; want 1", c.Len())
 	}
-	evt, ok := c.EventAt(0)
+	evt, ok := audittest.EventAt(t, c, 0)
 	if !ok {
 		t.Fatal("EventAt(0) returned false")
 	}
@@ -146,7 +147,7 @@ func TestChainAuditEmitter_Emit_FourCrossCloudKindsInOrder(t *testing.T) {
 		t.Errorf("chain.Len = %d; want 4", c.Len())
 	}
 	for i, want := range kinds {
-		evt, _ := c.EventAt(i)
+		evt, _ := audittest.EventAt(t, c, i)
 		if evt.Kind != want {
 			t.Errorf("event[%d].Kind = %s; want %s", i, evt.Kind, want)
 		}
@@ -178,8 +179,8 @@ func TestChainAuditEmitter_Emit_HashChainContinuity(t *testing.T) {
 	}
 	// Each event's PrevHash must equal previous event's Hash.
 	for i := 1; i < c.Len(); i++ {
-		curr, _ := c.EventAt(i)
-		prev, _ := c.EventAt(i - 1)
+		curr, _ := audittest.EventAt(t, c, i)
+		prev, _ := audittest.EventAt(t, c, i-1)
 		if string(curr.PrevHash) != string(prev.Hash) {
 			t.Errorf("event[%d].PrevHash != event[%d].Hash", i, i-1)
 		}
