@@ -40,6 +40,14 @@ holds "the operator's policy stands (failover verify)" grep -q stands "$R/operat
 python3 - "$R" <<'PY' || FAILED=1
 import json, os, sys
 R = sys.argv[1]
+# A record a run left before its end lacks what its end writes: what of it
+# the record does not hold is said, and the part stops there.
+def unread(kind, e, tb):
+    if issubclass(kind, OSError) and getattr(e, "filename", None):
+        print("FAIL %s is in the record" % os.path.relpath(e.filename, R))
+    else:
+        sys.__excepthook__(kind, e, tb)
+sys.excepthook = unread
 p = json.load(open(R + "/operator/policy.json"))
 body = p.get("policy", p)
 fails = []
@@ -83,7 +91,7 @@ PY
 echo "== the custodians' logs"
 for d in "$R"/custodian-*; do
   [ -d "$d" ] || continue
-  holds "$(basename "$d")'s log is whole under its own key" python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("ok") else 1)' "$d/audit-verify.json"
+  holds "$(basename "$d")'s log is whole under its own key" python3 -c 'import json,os,sys; p = sys.argv[1]; sys.exit(0 if os.path.isfile(p) and json.load(open(p)).get("ok") else 1)' "$d/audit-verify.json"
 done
 
 echo "== $MODE"
@@ -92,6 +100,14 @@ case "$MODE" in
     python3 - "$R" <<'PY' || FAILED=1
 import glob, json, os, sys
 R = sys.argv[1]
+# A record a run left before its end lacks what its end writes: what of it
+# the record does not hold is said, and the part stops there.
+def unread(kind, e, tb):
+    if issubclass(kind, OSError) and getattr(e, "filename", None):
+        print("FAIL %s is in the record" % os.path.relpath(e.filename, R))
+    else:
+        sys.__excepthook__(kind, e, tb)
+sys.excepthook = unread
 fails = []
 def say(ok, what):
     print(("ok   " if ok else "FAIL ") + what)
@@ -136,6 +152,14 @@ PY
     python3 - "$R" "$MODE" "$TEMPO" <<'PY' || FAILED=1
 import calendar, glob, json, os, re, sys, time
 R, mode, tempo = sys.argv[1], sys.argv[2], int(sys.argv[3])
+# A record a run left before its end lacks what its end writes: what of it
+# the record does not hold is said, and the part stops there.
+def unread(kind, e, tb):
+    if issubclass(kind, OSError) and getattr(e, "filename", None):
+        print("FAIL %s is in the record" % os.path.relpath(e.filename, R))
+    else:
+        sys.__excepthook__(kind, e, tb)
+sys.excepthook = unread
 fails = []
 def say(ok, what):
     print(("ok   " if ok else "FAIL ") + what)
