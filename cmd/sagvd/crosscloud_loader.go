@@ -17,6 +17,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/audit/chain"
 	"github.com/vault-genome/vaultgenome-core/internal/audit/store"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/idle"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
@@ -343,7 +344,7 @@ func buildHTTPTransport(teeCfg TEEConfig, cfg CrossCloudConfig) (*kms.HTTPTransp
 		if err != nil {
 			return nil, err
 		}
-		httpClient.Transport = &http.Transport{TLSClientConfig: tlsConfig}
+		httpClient.Transport = &http.Transport{TLSClientConfig: tlsConfig, IdleConnTimeout: idle.Asker}
 	}
 	httpClient.Timeout = cfg.RequestTimeout() + 5*time.Second // outer ceiling > per-request timeout
 	return kms.NewHTTPTransport(kms.HTTPTransportConfig{

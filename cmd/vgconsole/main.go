@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/shared/buildinfo"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/idle"
 )
 
 var (
@@ -119,7 +120,7 @@ func runConsole(args []string) error {
 	defer func() { _ = os.Remove(runningPath) }()
 	fmt.Fprintln(os.Stderr, "vgconsole: open", url)
 	w := newWeb(app, token, addr)
-	srv := &http.Server{Handler: w.handler(), ReadHeaderTimeout: 5 * time.Second}
+	srv := &http.Server{Handler: w.handler(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: idle.Server}
 	if !*noOpen {
 		openBrowser(url)
 	}

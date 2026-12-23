@@ -31,6 +31,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/awskms"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/idle"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
@@ -466,7 +467,7 @@ func (d *daemon) listenHealth(cfg Config) error {
 		_ = d.apiLn.Close()
 		return fmt.Errorf("acp-bootstrap: bind health %s: %w", cfg.Health.ListenAddress, err)
 	}
-	d.health = &http.Server{ReadHeaderTimeout: 3 * time.Second, Handler: buildHealthMux()}
+	d.health = &http.Server{ReadHeaderTimeout: 3 * time.Second, IdleTimeout: idle.Server, Handler: buildHealthMux()}
 	d.healthLn = ln
 	return nil
 }
@@ -881,7 +882,7 @@ func buildHTTPServer(teeCfg TEEConfig, cfg HTTPConfig, handler http.Handler, log
 		TLSConfig:         tlsCfg,
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout(),
 		WriteTimeout:      cfg.WriteTimeout(),
-		IdleTimeout:       60 * time.Second,
+		IdleTimeout:       idle.Server,
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
 	}
 	return srv, ln, nil

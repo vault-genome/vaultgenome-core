@@ -30,6 +30,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/console"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/idle"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
@@ -184,6 +185,7 @@ func (a *App) newServer(pass console.Pass) (*server, error) {
 	client := &http.Client{Timeout: 60 * time.Second, Transport: &http.Transport{
 		TLSClientConfig:     &tls.Config{RootCAs: pool, ServerName: console.ServerName, Certificates: []tls.Certificate{a.cert}, MinVersion: tls.VersionTLS13},
 		TLSHandshakeTimeout: 15 * time.Second,
+		IdleConnTimeout:     idle.Asker,
 	}}
 	return &server{id: id, base: "https://" + address, pass: pass, certDER: der, client: client, cacheDir: cacheDir, provider: provider, verifier: verifier, resolver: resolver}, nil
 }

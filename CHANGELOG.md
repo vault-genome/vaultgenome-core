@@ -1014,6 +1014,25 @@ given release can still open.
 
 ### Fixed
 
+- **A server holds an idle connection longer than the machines that ask
+  it** (`internal/shared/idle`; `cmd/sagvd`, `cmd/acp-bootstrap`,
+  `cmd/vgconsole`, `internal/genome/sentinel`,
+  `internal/observability/health`, `internal/shared/awskms`,
+  `internal/shared/tee`). The custodians' server named no time for a
+  connection that carries nothing, and net/http held one for the server's
+  ReadTimeout, 10 s; on servers the custodians asked each other every
+  10 s, on a client that held a connection for 90 s. A question written
+  on a connection as the other's server let go of it ended in EOF, and
+  net/http does not send a POST again once it was written: in the run
+  that replaced custodian 3, five questions of the custodians ended so,
+  and a statement of a release posted to a fleet server, which held an
+  idle connection for 60 s, on a client that held one with no limit.
+  Every server of the product now holds an idle connection for
+  `idle.Server`, 2 min; every transport it makes holds one for
+  `idle.Asker`, 30 s, or none; net/http's own transport holds one for
+  90 s. The doctrine tests hold every server and every transport of the
+  product to it.
+
 - **A custodian's word keeps its pace while a round of a re-dealing
   waits** (`cmd/sagvd`, `internal/vault/failover`; ADR 0042, decision 8;
   ADR 0045, decision 2). A custodian took its rounds after a pass of its

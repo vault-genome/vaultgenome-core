@@ -29,6 +29,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sharekeys"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/idle"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
@@ -1264,9 +1265,10 @@ func (h *custodianHost) question(w http.ResponseWriter, r *http.Request) {
 // system's roots, or the bundle crosscloud.custody.peer_ca names. It
 // shows no certificate of its own: a question is under its asker's
 // signature. How long an answer is waited for is the hearing's to say,
-// with each question.
+// with each question. It lets go of an idle connection before the other
+// custodian's server does (internal/shared/idle).
 func peerClient(hc CustodianHostConfig) (*http.Client, error) {
-	transport := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13}, MaxIdleConnsPerHost: 2, IdleConnTimeout: 90 * time.Second}
+	transport := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13}, MaxIdleConnsPerHost: 2, IdleConnTimeout: idle.Asker}
 	if hc.PeerCA != "" {
 		pemBytes, err := os.ReadFile(hc.PeerCA)
 		if err != nil {
@@ -1852,7 +1854,7 @@ func (h *custodianHost) listen() error {
 		mux.HandleFunc("GET "+failover.StatementPath, rs.ServeStatement)
 		mux.HandleFunc("GET "+sentinel.LineagePath, rs.ServeLineage)
 	}
-	h.server = &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, MaxHeaderBytes: 8 << 10}
+	h.server = &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: idle.Server, MaxHeaderBytes: 8 << 10}
 	hc := h.cfg.CrossCloud.Custody
 	var err error
 	if h.ln, err = net.Listen("tcp", hc.ListenAddress); err != nil {

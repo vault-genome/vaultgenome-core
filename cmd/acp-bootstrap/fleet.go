@@ -25,6 +25,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/genome/copies"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/idle"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/machine"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
@@ -440,7 +441,7 @@ func ringTransport(cfg Config) (*kms.HTTPTransport, error) {
 		if err != nil {
 			return nil, fmt.Errorf("acp-bootstrap: genome.ring.transport.tls: %w", err)
 		}
-		client.Transport = &http.Transport{TLSClientConfig: tc}
+		client.Transport = &http.Transport{TLSClientConfig: tc, IdleConnTimeout: idle.Asker}
 	}
 	return kms.NewHTTPTransport(kms.HTTPTransportConfig{HTTPClient: client, BearerToken: token, RequestTimeout: t.RequestTimeout()}), nil
 }
