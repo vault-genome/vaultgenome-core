@@ -207,8 +207,14 @@ if mode == "split":
     say(not said("server-3", "acp-bootstrap", "genome restored"), "server 3, which gave its one share up, restored nothing")
 if mode == "stranger":
     victim, stranger = (int(x) for x in open(R + "/stranger.txt").read().split())
-    say(any("this machine is not fleet server %d as policy serial 1 pins it" % victim in json.dumps(l) for l in log("foreign", "acp-bootstrap")),
-        "another chip given server %d's home refused to start as it" % victim)
+    started = log("foreign", "acp-bootstrap")
+    if os.path.exists(R + "/layout.txt"):
+        # On machines a server's home is sealed to its chip.
+        say(any("this host does not open it" in json.dumps(l) for l in started),
+            "another chip given server %d's home did not start as it: what is sealed to server %d's chip does not open on another" % (victim, victim))
+    else:
+        say(any("this machine is not fleet server %d as policy serial 1 pins it" % victim in json.dumps(l) for l in started),
+            "another chip given server %d's home refused to start as it: the policy pins server %d to its own chip" % (victim, victim))
     say(to != victim, "the move did not go to server %d's address, where server %d's machine answered" % (victim, stranger))
     for m in the_set:
         say(said(m, "sagvd", "a fleet server gave this custodian no statement it takes", server=victim), "%s took no statement of server %d" % (m, victim))

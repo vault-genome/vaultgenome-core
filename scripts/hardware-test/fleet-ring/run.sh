@@ -330,9 +330,13 @@ foreign_server() {
   touch "$W/foreign/stopped"
   start foreign acp-bootstrap "$BIN_ON/acp-bootstrap" -config "$HOME_ON/config.json"
 }
+# On a real chip a server's secrets are sealed to it (seal-keys), its
+# sentinel's key among them: the other chip, given V's home, cannot open
+# them, and stops there — where a dry run, with nothing sealed, is turned
+# away by the policy's pin.
 foreign_refused() {
   ! grep -q "^vg-acp-bootstrap.service active$" "$W/foreign/units.txt" 2> /dev/null &&
-    grep -q "this machine is not fleet server $V as policy serial 1 pins it" "$W/foreign/live/acp-bootstrap.log" 2> /dev/null
+    grep -q "this host does not open it" "$W/foreign/live/acp-bootstrap.log" 2> /dev/null
 }
 answers_as() { ssh_to "server-$1" "openssl s_client -connect 127.0.0.1:8443 < /dev/null 2> /dev/null | openssl x509 -noout -subject | grep -q 'CN *= *server-$2\$'"; }
 stranger_at_victim() {
