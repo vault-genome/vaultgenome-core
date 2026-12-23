@@ -944,6 +944,7 @@ func TestFailoverCmd_TheHostsReplaceASecondLostCustodian(t *testing.T) {
 		clock := shared_time.NewSystemClock()
 		mat, err := LoadMaterials(f.cfg, clock)
 		require.NoError(t, err)
+		require.NoError(t, mat.holdCrossCloud(f.cfg, clock))
 		keys, err := openCustodianKeys(f.cfg, mat, next)
 		require.NoError(t, err)
 		host, err := newCustodianHost(f.cfg, clock, mat, next, keys, slog.New(slog.DiscardHandler))

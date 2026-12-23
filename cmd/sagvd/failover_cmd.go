@@ -177,6 +177,12 @@ func runFailoverCmd(ctx context.Context, args []string) (int, error) {
 		return failoverExitFailed, err
 	}
 	defer func() { mat.Store.Zeroize(); _ = mat.Close() }()
+	// And the cross-cloud keys its acts on the audit log are taken with,
+	// held as the authority's are: unsealed now, once, and not at each act
+	// (ADR 0023).
+	if err := mat.holdCrossCloud(cfg, clock); err != nil {
+		return failoverExitFailed, err
+	}
 	logger.Info("failover escrow key", slog.String("escrow_key", escrow.KeyTag(mat.EscrowPublic)), slog.String("storage", mat.EscrowSource))
 	// Under a policy that names custodians this authority is one of them,
 	// or the policy is not its to carry out (ADR 0042): said now, before
@@ -216,7 +222,7 @@ func runFailoverCmd(ctx context.Context, args []string) (int, error) {
 
 	// Before watching: the policy stands and names a standby this authority
 	// can verify — and how far the audit log shows its failover went.
-	progress, err := preflightFailover(cfg, clock, pol)
+	progress, err := preflightFailover(cfg, clock, mat, pol)
 	if err != nil {
 		return failoverExitFailed, err
 	}
@@ -606,7 +612,7 @@ type failoverRun struct {
 // — a new one, or the one of a failover already carried out — runs act
 // with it, and closes the log again. It returns the log's state after.
 func (r *failoverRun) onTheLog(resumed bool, act func(*failover.Executor) error) (failoverOutput, error) {
-	xcc, err := LoadCrossCloudMaterials(r.cfg, r.clock)
+	xcc, err := openCrossCloudMaterials(r.cfg, r.clock, r.mat.crossCloud)
 	if err != nil {
 		return failoverOutput{}, err
 	}
@@ -1002,8 +1008,8 @@ func verifierAnchors(cfg Config) (func(tee.Provider) *tee.VerifierSpec, error) {
 // confirmed, and what is left is to go on. It returns how far the log
 // shows the failover went: for a custodian, also a decision of its own
 // that is open there.
-func preflightFailover(cfg Config, clock shared_time.Clock, pol failover.Policy) (failover.Progress, error) {
-	xcc, err := LoadCrossCloudMaterials(cfg, clock)
+func preflightFailover(cfg Config, clock shared_time.Clock, mat *materials, pol failover.Policy) (failover.Progress, error) {
+	xcc, err := openCrossCloudMaterials(cfg, clock, mat.crossCloud)
 	if err != nil {
 		return failover.Progress{}, err
 	}

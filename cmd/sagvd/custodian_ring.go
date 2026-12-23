@@ -85,11 +85,8 @@ func (h *custodianHost) openRing(poll time.Duration) error {
 			return fmt.Errorf("%w (a custodian of the ring verifies the report of every server of the fleet: this authority's verifier registry needs an entry of each server's kind)", err)
 		}
 	}
-	transport, err := buildHTTPTransport(h.cfg.TEE, h.cfg.CrossCloud)
-	if err != nil {
-		return err
-	}
-	h.ring = &ringSide{anchors: anchors, transport: transport, dir: filepath.Join(h.cfg.CrossCloud.Custody.KeysDir, fleetDir),
+	// Its releases go by the transport the command holds (crossCloudKeys).
+	h.ring = &ringSide{anchors: anchors, transport: h.mat.crossCloud.transport, dir: filepath.Join(h.cfg.CrossCloud.Custody.KeysDir, fleetDir),
 		digest: hex.EncodeToString(h.pol.Digest()), every: h.pol.Fleet.Rule.Fresh() / 3, poll: poll, said: map[string]string{}}
 	return nil
 }

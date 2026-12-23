@@ -138,7 +138,7 @@ func (r *failoverRun) ringStands() error {
 	if err := r.pol.ActiveAt(r.clock.Now()); err != nil {
 		return err
 	}
-	xcc, err := LoadCrossCloudMaterials(r.cfg, r.clock)
+	xcc, err := openCrossCloudMaterials(r.cfg, r.clock, r.mat.crossCloud)
 	if err != nil {
 		return err
 	}

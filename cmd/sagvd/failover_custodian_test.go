@@ -469,6 +469,7 @@ func TestCustodianHost_AHostThatFails(t *testing.T) {
 	mat, err := LoadMaterials(f.cfg, clock)
 	require.NoError(t, err)
 	defer func() { mat.Store.Zeroize(); _ = mat.Close() }()
+	require.NoError(t, mat.holdCrossCloud(f.cfg, clock))
 
 	// No sealer, no key of the directory: said before anything is opened.
 	sealer, mode := mat.sealer, mat.tee.Sealer
@@ -495,15 +496,15 @@ func TestCustodianHost_AHostThatFails(t *testing.T) {
 	// What the keeper asks the standby with, and the operator's stop it
 	// destroys nothing under, are held to the configuration before it
 	// starts: the verifier registry, a verifier for the standby's TEE, the
-	// transport to the standby, the profile the stop list is verified
-	// under.
-	noRegistry, noTransport, noProfile, otherStandby := f.cfg, f.cfg, f.cfg, pol
+	// profile the stop list is verified under. The transport to the
+	// standby is the one the command holds from its start: one that does
+	// not build is known at the hold (TestMaterials_HoldTheCrossCloudKeysOnce).
+	noRegistry, noProfile, otherStandby := f.cfg, f.cfg, pol
 	// And the operator's stop list is read before the host is anything: a
 	// custodian does not start on a list it cannot verify.
 	noStop := f.cfg
 	noStop.CrossCloud.OperatorStop.ListPath = filepath.Join(f.dir, "absent-stop.json")
 	noRegistry.CrossCloud.VerifierRegistryPath = filepath.Join(f.dir, "absent-registry.json")
-	noTransport.CrossCloud.TransportTLS = TLSClientConfig{Enabled: true, ClientCert: filepath.Join(f.dir, "absent.crt"), ClientKey: filepath.Join(f.dir, "absent.key"), CABundle: filepath.Join(f.dir, "absent-ca.crt")}
 	noProfile.Crypto.Profile = "no-such-profile"
 	otherStandby.Standby.Kind = string(tee.ProviderGCPSEVSNP)
 	for name, tc := range map[string]struct {
@@ -513,7 +514,6 @@ func TestCustodianHost_AHostThatFails(t *testing.T) {
 	}{
 		"no verifier registry":        {noRegistry, pol, "verifier_registry_path"},
 		"no verifier for the standby": {f.cfg, otherStandby, "this authority has no verifier for it"},
-		"no transport to the standby": {noTransport, pol, "load mTLS client cert/key"},
 		"no such profile":             {noProfile, pol, "failover: crypto"},
 		"no stop list":                {noStop, pol, "failover: crosscloud.operator_stop: sagvd: operator_stop: list_path"},
 	} {
@@ -570,6 +570,7 @@ func TestCustodianHost_HasOneReaderOfTheStopList(t *testing.T) {
 	mat, err := LoadMaterials(f.cfg, clock)
 	require.NoError(t, err)
 	defer func() { mat.Store.Zeroize(); _ = mat.Close() }()
+	require.NoError(t, mat.holdCrossCloud(f.cfg, clock))
 	keys, err := openCustodianKeys(f.cfg, mat, pol)
 	require.NoError(t, err)
 	path := f.cfg.CrossCloud.OperatorStop.ListPath
@@ -1173,6 +1174,7 @@ func TestCustodianHost_TheWatchReturnsOnceTheTendingIsOver(t *testing.T) {
 	mat, err := LoadMaterials(f.cfg, clock)
 	require.NoError(t, err)
 	defer func() { mat.Store.Zeroize(); _ = mat.Close() }()
+	require.NoError(t, mat.holdCrossCloud(f.cfg, clock))
 	keys, err := openCustodianKeys(f.cfg, mat, pol)
 	require.NoError(t, err)
 	host, err := newCustodianHost(f.cfg, clock, mat, pol, keys, slog.New(slog.DiscardHandler))
@@ -1227,6 +1229,7 @@ func TestCustodianHost_TheKeepersReadOnWhatTheRunRecords(t *testing.T) {
 	mat, err := LoadMaterials(f.cfg, clock)
 	require.NoError(t, err)
 	defer func() { mat.Store.Zeroize(); _ = mat.Close() }()
+	require.NoError(t, mat.holdCrossCloud(f.cfg, clock))
 	keys, err := openCustodianKeys(f.cfg, mat, pol)
 	require.NoError(t, err)
 	logger := slog.New(slog.DiscardHandler)

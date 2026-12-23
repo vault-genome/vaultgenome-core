@@ -31,6 +31,7 @@ func TestCustodianHost_ReadsItsLogWithNothingSecret(t *testing.T) {
 	mat, err := LoadMaterials(f.cfg, clock)
 	require.NoError(t, err)
 	defer func() { mat.Store.Zeroize(); _ = mat.Close() }()
+	require.NoError(t, mat.holdCrossCloud(f.cfg, clock))
 	custodianKeys, err := openCustodianKeys(f.cfg, mat, pol)
 	require.NoError(t, err)
 	h, err := newCustodianHost(f.cfg, clock, mat, pol, custodianKeys, slog.New(slog.NewJSONHandler(io.Discard, nil)))

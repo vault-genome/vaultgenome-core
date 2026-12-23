@@ -1014,6 +1014,25 @@ given release can still open.
 
 ### Fixed
 
+- **The cross-cloud keys are unsealed once, where a command starts**
+  (`cmd/sagvd`). Every act on a custodian's audit log — each record of
+  its keeper, of its hearing and of its re-dealings, and each reading on
+  after a failover put something there — opened the cross-cloud
+  materials anew, and each opening unsealed two keys: the audit-signing
+  seed and the transport's client key. The custodians of the run that
+  replaced custodian 3 sealed them to their chip and their vTPM; what
+  read their logs beside the acts found a log held longer than a second,
+  again and again, a custodian's word to the sentinel came up to 77 s
+  apart against a lease of 20 s, and the ring moved three times off live
+  servers. As ADR 0023 has a daemon's keys — in memory while it runs,
+  unsealed at start, zeroed on exit — `sagvd failover` now unseals both
+  where it starts and holds them with the authority's keys: every act
+  opens the log with them and unseals nothing, the standby and the
+  fleet are asked by the one transport, and the audit key is zeroed when
+  the command ends. A key that does not open is known at the start. The
+  commands of one act, `sagvd crosscloud restore` and `sagvd crosscloud
+  confirm`, unseal theirs for that act and zero them after it.
+
 - **A log that cannot be read is not read as an empty one**
   (`internal/audit/chain`, `internal/vault/failover`, `cmd/sagvd`). The
   persistent audit chain answered a store it could not read with no

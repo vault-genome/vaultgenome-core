@@ -161,9 +161,10 @@ func TestChainsOf_TheRingAsTheLogHasIt(t *testing.T) {
 // than read nothing.
 func TestCustodianHost_ReadsItsLogBesideTheActs(t *testing.T) {
 	f := newFailoverFixture(t)
-	auditKeys, err := auditKeysOf(f.cfg)
+	held, err := loadCrossCloudKeys(f.cfg, shared_time.NewSystemClock())
 	require.NoError(t, err)
-	h := &custodianHost{cfg: f.cfg, clock: shared_time.NewSystemClock(), auditKeys: auditKeys}
+	defer func() { _ = held.Close() }()
+	h := &custodianHost{cfg: f.cfg, clock: shared_time.NewSystemClock(), auditKeys: held.resolver()}
 	events, err := h.readLog()
 	require.NoError(t, err)
 	xcc, err := LoadCrossCloudMaterials(f.cfg, h.clock)
@@ -212,6 +213,7 @@ func TestFailoverRun_ACustodianOfTheRingWaitsOutAnActOnItsLog(t *testing.T) {
 	mat, err := LoadMaterials(f.cfg, clock)
 	require.NoError(t, err)
 	defer func() { mat.Store.Zeroize(); _ = mat.Close() }()
+	require.NoError(t, mat.holdCrossCloud(f.cfg, clock))
 	keys, err := openCustodianKeys(f.cfg, mat, pol)
 	require.NoError(t, err)
 	const poll = 100 * time.Millisecond

@@ -139,6 +139,7 @@ func TestCustodianHost_ItsDecisionWaitsBesideThePasses(t *testing.T) {
 	mat, err := LoadMaterials(f.cfg, clock)
 	require.NoError(t, err)
 	defer func() { mat.Store.Zeroize(); _ = mat.Close() }()
+	require.NoError(t, mat.holdCrossCloud(f.cfg, clock))
 	keys, err := openCustodianKeys(f.cfg, mat, pol)
 	require.NoError(t, err)
 	host, err := newCustodianHost(f.cfg, clock, mat, pol, keys, slog.New(slog.DiscardHandler))

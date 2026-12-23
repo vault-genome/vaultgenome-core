@@ -570,13 +570,13 @@ func startAfterFailover(cfg Config, clock shared_time.Clock, mat *materials, pol
 func newCustodianHost(cfg Config, clock shared_time.Clock, mat *materials, pol failover.Policy, custodianKeys failover.CustodianKeys, logger *slog.Logger) (*custodianHost, error) {
 	h := &custodianHost{cfg: cfg, clock: clock, mat: mat, pol: pol, logger: logger, keys: custodianKeys, served: make(chan struct{}),
 		records: map[string]*failover.ChainRecords{}, fetched: map[string]bool{}}
-	// What reads the log often verifies it by the audit key's public half,
-	// taken here once.
-	auditKeys, err := auditKeysOf(cfg)
-	if err != nil {
-		return nil, err
+	// Every act on its log is taken with the cross-cloud keys the command
+	// holds from its start, and what reads the log often verifies it by
+	// the audit key's public half.
+	if mat.crossCloud == nil {
+		return nil, errors.New("failover: a custodian's host acts on its log with the cross-cloud keys its command holds from its start, and it holds none (materials.holdCrossCloud)")
 	}
-	h.auditKeys = auditKeys
+	h.auditKeys = mat.crossCloud.resolver()
 	sigPol, err := cfg.Crypto.SignaturePolicy()
 	if err != nil {
 		return nil, fmt.Errorf("failover: crypto: %w", err)
@@ -604,19 +604,6 @@ func newCustodianHost(cfg Config, clock shared_time.Clock, mat *materials, pol f
 	}
 	h.chains = chains
 	return h, nil
-}
-
-// auditKeysOf is the audit key of cfg by its public half alone: the key is
-// read — unsealed, where it is sealed to this host — once, and let go.
-func auditKeysOf(cfg Config) (keys.Resolver, error) {
-	auditKey, err := loadSigningKey(cfg.TEE, cfg.Keys.AuditSigning, "keys.audit_signing")
-	if err != nil {
-		return nil, err
-	}
-	pub := auditKey.Public()
-	auditKey.Zeroize()
-	return auditKeyResolver{key: keys.VerifyingKey{KeyID: ids.KeyID(cfg.Keys.AuditSigning.KeyID), Purpose: keys.PurposeSigningAudit,
-		Suite: pub.Suite, PublicKey: pub.Bytes}}, nil
 }
 
 // auditKeyResolver is this host's audit key by its public half: what
@@ -1305,9 +1292,10 @@ func (h *custodianHost) keeperConfig() failover.KeeperConfig {
 		// tends that chain on from (chainsBefore).
 		CopyTo: h.chains,
 		// The log is opened, verified end to end, for each thing there is to
-		// record, and closed again: other releases can run meanwhile.
+		// record, and closed again: other releases can run meanwhile. It is
+		// opened with the keys the command holds, and nothing is unsealed.
 		Journal: func(act func([]audit_event.AuditEvent, func(audit_event.Kind, []byte) error) error) error {
-			xcc, err := LoadCrossCloudMaterials(cfg, clock)
+			xcc, err := openCrossCloudMaterials(cfg, clock, mat.crossCloud)
 			if err != nil {
 				return err
 			}
@@ -1393,13 +1381,11 @@ func (h *custodianHost) primaryKeeper(outbox string, primary tee.Verifier, askSt
 	if err != nil {
 		return failover.KeeperConfig{}, fmt.Errorf("failover: the policy's standby is %s, and this authority has no verifier for it: %w", h.pol.Standby.Kind, err)
 	}
-	transport, err := buildHTTPTransport(h.cfg.TEE, h.cfg.CrossCloud)
-	if err != nil {
-		return failover.KeeperConfig{}, err
-	}
 	kc := h.keeperConfig()
 	kc.Outbox, kc.Primary = outbox, primary
-	kc.Standby, kc.StandbyVerifier, kc.AskStandbyEvery = transport, standby, askStandbyEvery
+	// The standby is asked by the transport the command holds
+	// (crossCloudKeys).
+	kc.Standby, kc.StandbyVerifier, kc.AskStandbyEvery = h.mat.crossCloud.transport, standby, askStandbyEvery
 	return kc, nil
 }
 
