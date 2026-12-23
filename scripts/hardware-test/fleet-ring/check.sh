@@ -94,6 +94,65 @@ for d in "$R"/custodian-*; do
   holds "$(basename "$d")'s log is whole under its own key" python3 -c 'import json,os,sys; p = sys.argv[1]; sys.exit(0 if os.path.isfile(p) and json.load(open(p)).get("ok") else 1)' "$d/audit-verify.json"
 done
 
+# Every sentinel of the run holds its custodians' words from the start of
+# the ring to the record — its lease renewed: none halts, not heard, in
+# that time, but the primary the cut mode cuts off from its custodians,
+# which stays cut from its step on. After the record's step the kit stops
+# the custodians to take their logs, and a sentinel that halts then halts
+# as it should. A record a run left before its end has the time of its
+# first failure for the record's.
+echo "== the sentinels"
+python3 - "$R" "$MODE" <<'PY' || FAILED=1
+import glob, json, os, sys
+from datetime import datetime
+R, MODE = sys.argv[1], sys.argv[2]
+# A record a run left before its end lacks what its end writes: what of it
+# the record does not hold is said, and the part stops there.
+def unread(kind, e, tb):
+    if issubclass(kind, OSError) and getattr(e, "filename", None):
+        print("FAIL %s is in the record" % os.path.relpath(e.filename, R))
+    else:
+        sys.__excepthook__(kind, e, tb)
+sys.excepthook = unread
+def when(stamp):
+    return datetime.strptime(stamp[:19], "%Y-%m-%dT%H:%M:%S")
+marks = {}
+for line in open(R + "/steps.txt"):
+    stamp, _, rest = line.rstrip("\n").partition(" ")
+    for mark in ("5. ", "6. ", "7. "):
+        if rest.startswith(mark):
+            marks.setdefault(mark, when(stamp))
+    if "FAILED" in rest:
+        marks.setdefault("failed", when(stamp))
+if "5. " not in marks:
+    print("FAIL the ring's start is in the record's steps")
+    sys.exit(1)
+start = marks["5. "]
+ends = [marks[k] for k in ("7. ", "failed") if k in marks]
+end = min(ends) if ends else None
+# The server's log: where the record has it once the run ended, or as the
+# mirror held it, in a record a run left before its end.
+halted = []
+logs = sorted(glob.glob(R + "/server-*/acp-bootstrap.log")) or sorted(glob.glob(R + "/server-*/live/acp-bootstrap.log"))
+for log in logs:
+    server = [p for p in log.split(os.sep) if p.startswith("server-")][0]
+    for line in open(log, errors="replace"):
+        if '"the sentinel halts' not in line:
+            continue
+        d = json.loads(line)
+        if d.get("reason") != "not_heard":
+            continue
+        t = when(d["time"])
+        if t < start or (end is not None and t >= end):
+            continue
+        if MODE == "cut" and server == "server-1" and "6. " in marks and t >= marks["6. "]:
+            continue
+        halted.append("%s's at %s" % (server, d["time"][11:19]))
+what = "no sentinel halted, not heard, while the ring ran" + (", but the primary the mode cuts off" if MODE == "cut" else "")
+print(("ok   " + what) if not halted else ("FAIL %s: %s" % (what, ", ".join(halted))))
+sys.exit(1 if halted else 0)
+PY
+
 echo "== $MODE"
 case "$MODE" in
   ring)
