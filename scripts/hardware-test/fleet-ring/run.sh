@@ -70,6 +70,84 @@ holders() { echo custodian-1 custodian-2 custodian-3; [ "$RESERVE" = no ] || ech
 ring_machines() { for i in $SERVERS; do echo "server-$i"; done; holders; }
 # script_of <machine>: the machine's script — a server's, or a holder's.
 script_of() { case "$1" in server-* | foreign) echo server.sh ;; *) echo custodian.sh ;; esac; }
+# equip <machine>: the programs, the kit, the AMD chains and its settings on
+# the machine, and its chip looked at.
+equip() {
+  local m="$1" progs p f c
+  ssh_to "$m" "mkdir -p $HOME_ON/live $KIT_ON $BIN_ON /opt/fr/training-continuity /opt/fr/gcp-failover"
+  # A server runs acp-bootstrap and arms its sentinel with acpctl; a
+  # custodian runs sagvd and makes its keys with keygen, and its audit log
+  # is read with acpctl.
+  case "$m" in server-* | foreign) progs="acp-bootstrap acpctl" ;; *) progs="sagvd keygen acpctl" ;; esac
+  for p in $progs; do put "$m" "$BUILD/$p" "../bin/$p"; done
+  ssh_to "$m" "chmod 755 $BIN_ON/*"
+  for f in "$KIT"/*.sh "$KIT"/*.py; do put "$m" "$f" "../kit/$(basename "$f")"; done
+  put "$m" "$KIT/../training-continuity/recipe.sh" ../training-continuity/recipe.sh
+  put "$m" "$KIT/../gcp-failover/common.sh" ../gcp-failover/common.sh
+  for c in "$BUILD"/amd-*.pem; do put "$m" "$c" "$(basename "$c")"; done
+  case "$m" in
+    server-*) { echo "VG_INDEX='${m#server-}'"; echo "VG_PORTS='8443 8080'"; } > "$W/env.$m" ;;
+    foreign) { echo "VG_INDEX='$V'"; echo "VG_PORTS='8443 8080'"; } > "$W/env.$m" ;;
+    *) { echo "VG_KID='$m'"; echo "VG_PORTS='9443 9080 9081 8444'"; echo "VG_RESERVE='$RESERVE'"; } > "$W/env.$m" ;;
+  esac
+  { echo "VG_BIN='$BIN_ON'"; echo "VG_TEE='$(family_of "$m")'"; echo "VG_ADDR='$(cat "$W/ip.$m")'"; echo "VG_LISTEN='0.0.0.0'"; } >> "$W/env.$m"
+  put "$m" "$W/env.$m" env
+  on "$m" "$(script_of "$m")" chip > "$W/$m-chip.txt" 2>&1 || { note "FAILED: $m's chip could not be read"; exit 1; }
+  [ "${m%%-*}" != server ] || on "$m" server.sh processor > "$W/processor.$m"
+}
+# settle <machine>: a machine on Azure, on a host the ring can have. The host
+# is Azure's to choose: where it cannot have one, or a zone makes no
+# machine, the run gives the machine up and asks for another in the next
+# zone, each time on the record; anything else that goes wrong ends the run.
+# A machine given up stands until the next one is made: Azure cannot choose
+# its place on that host again.
+settle() {
+  local m="$1" round why given_up=""
+  for round in $(seq 1 "$AZ_ROUNDS"); do
+    if up "$m" "$round"; then
+      azure_drop "$given_up"; given_up=""
+      known "$m"
+      wait_for 600 "$m to answer over ssh by a host key the run knows" reach "$m"
+      equip "$m"
+      why="$(unfit "$m")" || { note "FAILED: $m's chip: $why"; log "FAILED: $m's chip: $why"; return 1; }
+      if [ -z "$why" ]; then
+        note "$m: the verifier takes the chip of its host, in $AZ_LOCATION zone $(azure_zone "$round"), round $round"
+        return 0
+      fi
+      note "$m: the host Azure chose in $AZ_LOCATION zone $(azure_zone "$round"), round $round, is not taken: $why"
+      log "   $m: the host Azure chose is not taken, and the run asks for another: $why"
+      close_channel "$m"
+      given_up="$(cat "$W/azure-rg.$m")"
+    else
+      note "$m: $AZ_LOCATION zone $(azure_zone "$round") made no machine in round $round"
+      azure_drop "$given_up"; given_up=""
+      azure_drop "$(cat "$W/azure-rg.$m")"
+      sleep 60
+    fi
+  done
+  note "FAILED: in $round rounds Azure chose no host for $m whose chip the verifier takes"
+  return 1
+}
+# unfit <machine>: why the ring cannot have the host of a machine on Azure:
+# in the verifier's words, its chip's firmware is below AMD's floor or lacks
+# a mitigation AMD names; or its chip is of another AMD product than that of
+# the run's other machine there, and a registry of verifiers has one entry
+# of a family (anchors.py). Nothing, where it can. It fails, and says why,
+# when the chip could not be looked at.
+unfit() {
+  local m="$1" said other
+  if ! said="$(on "$m" "$(script_of "$m")" prefetch 2>&1)"; then
+    echo "$said" | tr -s '\n ' '  ' | cut -c1-600
+    case "$said" in *"TCB floor"* | *ALIAS_CHECK_COMPLETE* | *CURRENT_MIT_VECTOR*) return 0 ;; *) return 1 ;; esac
+  fi
+  get "$m" product "$W/product.$m" || { echo "its AMD product is not known"; return 1; }
+  for other in "$W"/product.*; do
+    cmp -s "$other" "$W/product.$m" && continue
+    echo "it is of AMD's $(cat "$W/product.$m"), and ${other##*/product.} of $(cat "$other")"
+    rm "$W/product.$m"
+    return 0
+  done
+}
 # In ring the candidate of the move of turn 1 falls behind by its machine's
 # memory: the rule asks a server to have MIN_MEMORY free, and the run leaves
 # the candidate's machine KEEP_FREE (degrade, below).
@@ -136,7 +214,11 @@ else
 fi
 MYIP="$(curl -sS https://checkip.amazonaws.com | tr -d '[:space:]')"
 keys $MACHINES
-for m in $MACHINES; do up "$m"; known "$m"; mkdir -p "$W/$m"; done
+for m in $MACHINES; do mkdir -p "$W/$m"; done
+# Azure's first: they may take several rounds, and no other machine of the
+# run stands and waits meanwhile.
+for m in $MACHINES; do [ "$(cloud_of "$m")" != azure ] || settle "$m"; done
+for m in $MACHINES; do [ "$(cloud_of "$m")" = azure ] || { up "$m"; known "$m"; }; done
 open $MACHINES
 for m in $MACHINES; do echo "$m $(where "$m")"; done > "$EVIDENCE/machines.txt"
 for m in $MACHINES; do
@@ -150,28 +232,7 @@ for m in $MACHINES; do
     ssh_to "$m" "shutdown --show > /dev/null 2>&1"
 done
 step "   the programs, the kit and the AMD chains on every machine; the model's runtime on every server"
-for m in $MACHINES; do
-  ssh_to "$m" "mkdir -p $HOME_ON/live $KIT_ON $BIN_ON /opt/fr/training-continuity /opt/fr/gcp-failover"
-  # A server runs acp-bootstrap and arms its sentinel with acpctl; a
-  # custodian runs sagvd and makes its keys with keygen, and its audit log
-  # is read with acpctl.
-  case "$m" in server-* | foreign) progs="acp-bootstrap acpctl" ;; *) progs="sagvd keygen acpctl" ;; esac
-  for p in $progs; do put "$m" "$BUILD/$p" "../bin/$p"; done
-  ssh_to "$m" "chmod 755 $BIN_ON/*"
-  for f in "$KIT"/*.sh "$KIT"/*.py; do put "$m" "$f" "../kit/$(basename "$f")"; done
-  put "$m" "$KIT/../training-continuity/recipe.sh" ../training-continuity/recipe.sh
-  put "$m" "$KIT/../gcp-failover/common.sh" ../gcp-failover/common.sh
-  for c in "$BUILD"/amd-*.pem; do put "$m" "$c" "$(basename "$c")"; done
-  case "$m" in
-    server-*) { echo "VG_INDEX='${m#server-}'"; echo "VG_PORTS='8443 8080'"; } > "$W/env.$m" ;;
-    foreign) { echo "VG_INDEX='$V'"; echo "VG_PORTS='8443 8080'"; } > "$W/env.$m" ;;
-    *) { echo "VG_KID='$m'"; echo "VG_PORTS='9443 9080 9081 8444'"; echo "VG_RESERVE='$RESERVE'"; } > "$W/env.$m" ;;
-  esac
-  { echo "VG_BIN='$BIN_ON'"; echo "VG_TEE='$(family_of "$m")'"; echo "VG_ADDR='$(cat "$W/ip.$m")'"; echo "VG_LISTEN='0.0.0.0'"; } >> "$W/env.$m"
-  put "$m" "$W/env.$m" env
-  on "$m" "$(script_of "$m")" chip > "$W/$m-chip.txt" 2>&1 || { note "FAILED: $m's chip could not be read"; exit 1; }
-  [ "${m%%-*}" != server ] || on "$m" server.sh processor > "$W/processor.$m"
-done
+for m in $MACHINES; do [ "$(cloud_of "$m")" = azure ] || equip "$m"; done
 for i in $SERVERS; do echo "server $i: $(cat "$W/processor.server-$i")"; done > "$EVIDENCE/processors.txt"
 for i in $SERVERS; do
   put "server-$i" "$BUILD/worker.tgz" worker.tgz

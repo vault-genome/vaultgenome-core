@@ -25,7 +25,8 @@
 #   custodian.sh config <yes|no>  its configuration alone, with the
 #                            custodian's part or without, for the family of
 #                            chip its environment names
-#   custodian.sh chip        (a real chip) what its reports are read through
+#   custodian.sh chip        (a real chip) what its reports are read through,
+#                            its AMD product and its chain
 #   custodian.sh prefetch    (Compute Engine, Azure) its chip's certificate, ahead
 #   custodian.sh registry    its registry of verifiers and its allow list,
 #                            again, from the anchors the operator has given it
@@ -113,8 +114,8 @@ case "${1:-}" in
   provision) ;;
   config) config "${2:?custodian.sh config: yes or no}"; exit 0 ;;
   registry) registry; exit 0 ;;
-  chip) chip_ready; exit $? ;;
-  prefetch) chip_prefetch; exit $? ;;
+  chip) chip_ready; chip_chain; exit 0 ;;
+  prefetch) chip_prefetch; exit 0 ;;
   *) echo "custodian.sh: provision, config, registry, chip or prefetch" >&2; exit 2 ;;
 esac
 
@@ -134,11 +135,7 @@ chmod 600 word.key
 # operator has given it so far: the policy's entry of each server pins its
 # own machine beside them.
 registry
-if [ "$VG_TEE" != simulated ]; then
-  # Its chip's AMD product, and the chain its reports are signed under.
-  chip_chain
-  head -c 48 /dev/zero > peer.meas
-fi
+[ "$VG_TEE" = simulated ] || head -c 48 /dev/zero > peer.meas
 config no
 # Its keys sealed to its chip, as a release's operator seals them.
 [ "$VG_TEE" = simulated ] || "$VG_BIN/sagvd" seal-keys -config "$H/sagvd-provision.json" > live/seal-keys.json

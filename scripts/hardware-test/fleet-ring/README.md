@@ -142,17 +142,26 @@ the record (`left-after-the-run.txt`). Should the runner's own machine go
 down first, each cloud ends a machine of the run by itself once it has run
 for `VG_MAX_RUN` minutes (240 by default): Compute Engine deletes it, a
 machine on EC2 powers itself off and EC2 terminates it, Azure deallocates
-it, its disk and address left in the run's resource group. A run that ended
+it, its disk and address left in its resource group. A run that ended
 before its record keeps what the mirror held of each machine, and the
 operator's public files. The run makes nothing
 unless its machines on Compute Engine fit the project's quotas with room left
 for the public clock's machine, which the same project makes twice a day
 (`quotas.txt`).
 
-Each machine on Compute Engine fetches the certificate AMD gives its chip
-before the ring starts (`acpctl tee prefetch`), and every machine is given
-them all: no verifier asks AMD for one when the ring starts, as each would at
-once, and AMD answers a burst with a wait.
+Each machine on Compute Engine and Azure fetches the certificate AMD gives
+its chip before the ring starts (`acpctl tee prefetch`), and every machine is
+given them all: no verifier asks AMD for one when the ring starts, as each
+would at once, and AMD answers a burst with a wait.
+
+Which host a machine stands on is Azure's to choose, and some of its hosts
+run chip firmware below AMD's floor, which the programs' verifier refuses
+(ADR 0033, `docs/compliance/sev-snp-tcb-floors.md`). So the run makes its
+machines on Azure first, one at a time, and has the verifier look at each
+chip (the same `acpctl tee prefetch`). A machine on a host it does not take is
+given up, and asked for again in the next zone (`VG_AZURE_ZONES`, `1 2 3` by
+default), `VG_AZURE_ROUNDS` times at most (18 by default); `steps.txt` has the
+verifier's reason each time.
 
 On a machine the daemons are root, whom a directory's mode does not stop: a
 copy a mode makes fall behind is made immutable there (`chattr +i`). The

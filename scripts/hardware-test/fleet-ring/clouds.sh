@@ -30,11 +30,15 @@
 TAG="vg-fr-$LOW"
 AWS_REGION="${VG_AWS_REGION:-us-east-2}"
 AZ_LOCATION="${VG_AZURE_LOCATION:-westeurope}"
-# The zone of Azure's hosts whose firmware stands above AMD's floor, as
-# authority-quorum's record of 2026-11-28 found westeurope's zone 1.
-AZ_ZONE="${VG_AZURE_ZONE:-1}"
+# The zones a machine on Azure is asked for in, one after another. The host
+# is Azure's to choose, and some of its hosts run chip firmware below AMD's
+# floor, which the programs' verifier refuses (ADR 0033): in westeurope
+# those of zones 2 and 3 on 2026-11-28, by authority-quorum's record, and one
+# of zone 1 on 2026-12-24, by this kit's. The run asks until the verifier
+# takes the chip (run.sh, settle), AZ_ROUNDS times at most.
+AZ_ZONES="${VG_AZURE_ZONES:-1 2 3}"
+AZ_ROUNDS="${VG_AZURE_ROUNDS:-18}"
 AZ_IMAGE="Canonical:ubuntu-24_04-lts:cvm:latest"
-AZ_RG="$TAG"
 HOME_ON=/opt/fr/home   # every machine's home of the kit
 KIT_ON=/opt/fr/kit     # the kit, as the runner gave it
 BIN_ON=/opt/fr/bin     # the programs, as the runner built them
@@ -108,6 +112,7 @@ taken() {
 }
 kind_of() { case "$1" in server-*) echo server ;; custodian-* | reserve-*) echo holder ;; *) echo "$1" ;; esac; }
 family_of() { local _a _b _c f; read -r _a _b _c f <<< "$(where "$1")"; echo "$f"; }
+cloud_of() { local c _; read -r c _ <<< "$(where "$1")"; echo "$c"; }
 
 # --- the run's keys --------------------------------------------------------------------------------------------------
 
@@ -134,7 +139,7 @@ keys() {
       echo '    shell: /bin/bash'
       echo '    ssh_authorized_keys:'
       echo "      - $(cat "$W/keys/kit.pub")"
-      if [ "$(where "$m" | cut -d' ' -f1)" = aws ]; then
+      if [ "$(cloud_of "$m")" = aws ]; then
         echo 'runcmd:'
         echo "  - [shutdown, -P, \"+$MAX_RUN\"]"
       fi
@@ -182,11 +187,12 @@ sys.exit(0 if ok else 1)
 PY
 }
 
-# up <machine>: the machine made where it stands, its address in
+# up <machine> [<round>]: the machine made where it stands, its address in
 # $W/ip.<machine>. A Compute Engine machine is tried zone by zone, in
 # rounds, as authority-quorum's boot does: a zone out of capacity again in
 # the next round, one that does not offer the configuration, or refuses
-# otherwise, not again.
+# otherwise, not again. A machine on Azure is asked for in the zone of the
+# round.
 #
 # Each machine is made to end by its cloud's own hand once it has run for
 # MAX_RUN minutes, whatever becomes of the runner: should the runner's own
@@ -194,15 +200,15 @@ PY
 # Compute Engine deletes it (--max-run-duration); on EC2 it powers itself
 # off (its cloud-config), and EC2 terminates a machine of the run that
 # powers off (its shutdown behaviour); Azure deallocates it (auto-shutdown),
-# its disk and address left in the run's resource group. A run of the ring
-# takes some two hours.
+# its disk and address left in its resource group. A run of the ring takes
+# some two hours.
 up() {
   local m="$1" cloud zones type family
   read -r cloud zones type family <<< "$(where "$m")"
   case "$cloud" in
     gcp) gcp_up "$m" "$zones" "$type" "$family" ;;
     aws) aws_up "$m" "$type" ;;
-    azure) azure_up "$m" "$type" ;;
+    azure) azure_up "$m" "$type" "$2" ;;
   esac
 }
 gcp_up() {
@@ -265,29 +271,54 @@ aws_up() {
   aws ec2 describe-instances --region "$AWS_REGION" --instance-ids "$id" --query 'Reservations[0].Instances[0].PublicIpAddress' --output text > "$W/ip.$m"
   log "   $m: $type with AmdSevSnp enabled in $AWS_REGION ($id), at $(cat "$W/ip.$m")"
 }
+# azure_zone <round>: the zone of the round.
+azure_zone() { local z; read -ra z <<< "$AZ_ZONES"; echo "${z[$((($1 - 1) % ${#z[@]}))]}"; }
+# azure_up <machine> <type> <round>: each machine asked for has a resource
+# group of its own, named before it is made, which takes everything of the
+# machine with it when it goes. Port 22 is open to the runner's address
+# alone. It fails when Azure makes no machine there.
 azure_up() {
-  local m="$1" size="$2" at
-  [ -e "$W/azure-rg" ] || { az group create -n "$AZ_RG" -l "$AZ_LOCATION" --tags app=vaultgenome purpose=fleet-ring-kit -o none && touch "$W/azure-rg"; }
-  az vm create -g "$AZ_RG" -n "$TAG-$m" -l "$AZ_LOCATION" --zone "$AZ_ZONE" --image "$AZ_IMAGE" --size "$size" \
+  local m="$1" type="$2" rg="$TAG-$1-$3" zone at
+  zone="$(azure_zone "$3")"
+  echo "$rg" > "$W/azure-rg.$m"; echo "$rg" >> "$W/azure-rgs"
+  az group create -n "$rg" -l "$AZ_LOCATION" --tags app=vaultgenome purpose=fleet-ring-kit -o none || return 1
+  if ! az vm create -g "$rg" -n "$TAG-$m" -l "$AZ_LOCATION" --zone "$zone" --image "$AZ_IMAGE" --size "$type" \
     --security-type ConfidentialVM --os-disk-security-encryption-type DiskWithVMGuestState \
     --enable-secure-boot true --enable-vtpm true \
     --public-ip-sku Standard --admin-username vg --ssh-key-values "@$W/keys/kit.pub" \
     --custom-data "$W/keys/user-data-$m" --nsg-rule NONE \
-    --query publicIpAddress -o tsv > "$W/ip.$m"
+    --query publicIpAddress -o tsv > "$W/ip.$m" 2> "$W/up-$m.err"; then
+    log "   $AZ_LOCATION zone $zone makes no $m: $(sed '/^Selecting /d; /^WARNING/d' "$W/up-$m.err" | tr -s '\n ' '  ' | cut -c1-600)"
+    return 1
+  fi
+  azure_allow "$m" ssh 100 22 "$MYIP/32" || return 1
   # Its time of day in UTC: the minute after MAX_RUN minutes from now.
   at="$(python3 -c 'import datetime as d, sys; print((d.datetime.now(d.timezone.utc) + d.timedelta(minutes=int(sys.argv[1]) + 1)).strftime("%H%M"))' "$MAX_RUN")"
-  az vm auto-shutdown -g "$AZ_RG" -n "$TAG-$m" --time "$at" -o none
-  log "   $m: $size, a Confidential VM, in $AZ_LOCATION zone $AZ_ZONE, at $(cat "$W/ip.$m"); Azure deallocates it at ${at:0:2}:${at:2:2} UTC"
+  az vm auto-shutdown -g "$rg" -n "$TAG-$m" --time "$at" -o none 2>> "$W/up-$m.err" || return 1
+  log "   $m: $type, a Confidential VM, in $AZ_LOCATION zone $zone, at $(cat "$W/ip.$m") (round $3); Azure deallocates it at ${at:0:2}:${at:2:2} UTC"
 }
+# azure_allow <machine> <rule> <priority> <ports> <address>...: who may reach
+# those ports of the machine.
+azure_allow() {
+  local m="$1" rule="$2" priority="$3" ports nsg rg; read -ra ports <<< "$4"; shift 4
+  rg="$(cat "$W/azure-rg.$m")"
+  nsg="$(az network nsg list -g "$rg" --query '[0].name' -o tsv)" && [ -n "$nsg" ] || return 1
+  az network nsg rule create -g "$rg" --nsg-name "$nsg" -n "$rule" --priority "$priority" --protocol Tcp \
+    --destination-port-ranges "${ports[@]}" --source-address-prefixes "$@" --access Allow -o none
+}
+# azure_drop <resource group>: Azure removes it, with everything in it, while
+# the run goes on. No name, nothing to remove.
+azure_drop() { [ -z "$1" ] || az group delete -n "$1" --yes --no-wait -o none 2> /dev/null || true; }
+azure_rgs() { [ ! -f "$W/azure-rgs" ] || cat "$W/azure-rgs"; }
 
 # open <machine>...: what may reach the machines — port 22 from the runner
 # alone; the API of a server (8443) and a custodian's word (8444) from the
 # run's machines alone.
 open() {
-  local m ips=() cidrs nsg
+  local m ips=() cidrs
   for m in "$@"; do ips+=("$(cat "$W/ip.$m")/32"); done
   cidrs="$(IFS=,; echo "${ips[*]}")"
-  if grep -q '^gcp ' <(for m in "$@"; do where "$m"; done); then
+  if grep -q '^gcp$' <(for m in "$@"; do cloud_of "$m"; done); then
     gcloud compute firewall-rules create "$TAG-ssh" --project "$PROJECT" --allow tcp:22 --source-ranges "$MYIP/32" --target-tags "$TAG" -q > /dev/null
     gcloud compute firewall-rules create "$TAG-ring" --project "$PROJECT" --allow tcp:8443,tcp:8444 --source-ranges "$cidrs" --target-tags "$TAG" -q > /dev/null
   fi
@@ -299,28 +330,27 @@ open() {
         --ip-permissions "IpProtocol=tcp,FromPort=8443,ToPort=8444,IpRanges=[{CidrIp=$c}]" > /dev/null
     done
   fi
-  if [ -e "$W/azure-rg" ]; then
-    for m in "$@"; do
-      [ "$(where "$m" | cut -d' ' -f1)" = azure ] || continue
-      nsg="$(az network nsg list -g "$AZ_RG" --query "[?contains(name, '$TAG-$m')].name | [0]" -o tsv)"
-      az network nsg rule create -g "$AZ_RG" --nsg-name "$nsg" -n ssh --priority 100 --protocol Tcp --destination-port-ranges 22 \
-        --source-address-prefixes "$MYIP/32" --access Allow -o none
-      az network nsg rule create -g "$AZ_RG" --nsg-name "$nsg" -n ring --priority 110 --protocol Tcp --destination-port-ranges 8443 8444 \
-        --source-address-prefixes "${ips[@]}" --access Allow -o none
-    done
-  fi
+  for m in "$@"; do
+    [ "$(cloud_of "$m")" != azure ] || azure_allow "$m" ring 110 "8443 8444" "${ips[@]}"
+  done
 }
 
 # down: every machine of the run, and every rule, removed; what is left after
-# three passes is listed, and the run fails on it.
+# three passes is listed, and the run fails on it. The clouds remove their
+# machines side by side: Azure takes longest, is asked first and waited for
+# last.
 down() {
-  local m z left=""
+  local m z rg p left="" pids
   for _ in 1 2 3; do
+    for rg in $(azure_rgs); do azure_drop "$rg"; done
+    pids=()
     for z in "$W"/zone.*; do
       [ -f "$z" ] || continue
       m="${z##*/zone.}"
-      gcloud compute instances delete "$TAG-$m" --project "$PROJECT" --zone "$(cat "$z")" --quiet > /dev/null 2>&1 || true
+      gcloud compute instances delete "$TAG-$m" --project "$PROJECT" --zone "$(cat "$z")" --quiet > /dev/null 2>&1 &
+      pids+=("$!")
     done
+    for p in ${pids[@]+"${pids[@]}"}; do wait "$p" || true; done
     gcloud compute firewall-rules delete "$TAG-ssh" "$TAG-ring" --project "$PROJECT" --quiet > /dev/null 2>&1 || true
     for z in "$W"/aws-id.*; do
       [ -f "$z" ] || continue
@@ -330,21 +360,25 @@ down() {
       for z in "$W"/aws-id.*; do [ -f "$z" ] && aws ec2 wait instance-terminated --region "$AWS_REGION" --instance-ids "$(cat "$z")" 2> /dev/null; done
       aws ec2 delete-security-group --region "$AWS_REGION" --group-id "$(cat "$W/aws-sg")" > /dev/null 2>&1 || true
     fi
-    [ ! -e "$W/azure-rg" ] || az group delete -n "$AZ_RG" --yes -o none 2> /dev/null || true
+    for rg in $(azure_rgs); do az group wait -n "$rg" --deleted --timeout 1800 > /dev/null 2>&1 || true; done
     left="$(remaining)"
     [ -n "$left" ] || break
   done
   echo "${left:-nothing}" > "$EVIDENCE/left-after-the-run.txt"
   [ -z "$left" ]
 }
-# remaining: what of the run the clouds still list.
+# remaining: what of the run the clouds still list. A cloud that cannot be
+# asked is named too: what it holds is not known to be nothing.
 remaining() {
-  gcloud compute instances list --project "$PROJECT" --filter "name~^$TAG-" --format 'value(name)' 2> /dev/null
-  gcloud compute firewall-rules list --project "$PROJECT" --filter "name~^$TAG-" --format 'value(name)' 2> /dev/null
-  [ ! -s "$W/aws-sg" ] || aws ec2 describe-instances --region "$AWS_REGION" --filters "Name=tag:Name,Values=$TAG-*" \
-    "Name=instance-state-name,Values=pending,running,stopping,stopped" --query 'Reservations[].Instances[].InstanceId' --output text 2> /dev/null
-  if [ -e "$W/azure-rg" ] && az group exists -n "$AZ_RG" 2> /dev/null | grep -q true; then echo "azure resource group $AZ_RG"; fi
-  return 0
+  gcloud compute instances list --project "$PROJECT" --filter "name~^$TAG-" --format 'value(name)' 2> /dev/null || echo "Compute Engine's machines, which could not be listed"
+  gcloud compute firewall-rules list --project "$PROJECT" --filter "name~^$TAG-" --format 'value(name)' 2> /dev/null || echo "Compute Engine's rules, which could not be listed"
+  if [ -s "$W/aws-sg" ]; then
+    aws ec2 describe-instances --region "$AWS_REGION" --filters "Name=tag:Name,Values=$TAG-*" "Name=instance-state-name,Values=pending,running,stopping,stopped" \
+      --query 'Reservations[].Instances[].InstanceId' --output text 2> /dev/null || echo "EC2's machines, which could not be listed"
+    aws ec2 describe-security-groups --region "$AWS_REGION" --filters "Name=group-name,Values=$TAG" \
+      --query 'SecurityGroups[].GroupName' --output text 2> /dev/null || echo "EC2's rules, which could not be listed"
+  fi
+  [ ! -f "$W/azure-rgs" ] || az group list --query "[?starts_with(name, '$TAG-')].name" -o tsv 2> /dev/null || echo "Azure's resource groups, which could not be listed"
 }
 
 # --- the channel -----------------------------------------------------------------------------------------------------
@@ -356,12 +390,10 @@ ssh_to() {
   local m="$1"; shift
   ssh -i "$W/keys/kit" -o UserKnownHostsFile="$W/keys/known_hosts" -o ControlPath="$W/keys/cm-$m" "${SSH_OPTS[@]}" "vg@$(cat "$W/ip.$m")" "sudo bash -c $(printf '%q' "$*")"
 }
-# close_channels: the run's connections to its machines, closed.
-close_channels() {
-  local c
-  for c in "$W"/keys/cm-*; do [ ! -S "$c" ] || ssh -o ControlPath="$c" -O exit vg@run 2> /dev/null; done
-  return 0
-}
+# close_channel <machine>, close_channels: the run's connection to the
+# machine closed, and to every one.
+close_channel() { [ ! -S "$W/keys/cm-$1" ] || ssh -o ControlPath="$W/keys/cm-$1" -O exit vg@run 2> /dev/null || true; }
+close_channels() { local c; for c in "$W"/keys/cm-*; do close_channel "${c##*/cm-}"; done; }
 # known <machine>: the host key the run gave the machine is the one ssh
 # knows it by.
 known() { echo "$(cat "$W/ip.$1") $(cut -d' ' -f1,2 "$W/keys/host-$1.pub")" >> "$W/keys/known_hosts"; }

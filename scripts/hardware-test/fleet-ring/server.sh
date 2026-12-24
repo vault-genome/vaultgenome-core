@@ -23,7 +23,8 @@
 #                              anchors the operator has given it
 #                              (anchors.json): what it holds the other
 #                              servers and the custodians to on real chips
-#   server.sh chip             (a real chip) what its reports are read through
+#   server.sh chip             (a real chip) what its reports are read
+#                              through, its AMD product and its chain
 #   server.sh prefetch         (Compute Engine, Azure) its chip's certificate, ahead
 #   server.sh processor        (a machine) its processors' model names, as its statement names them
 #   server.sh runtime          (a machine of the clouds) the model's runtime:
@@ -225,8 +226,6 @@ EOF
   fi
   config
   if real; then
-    # Its chip's AMD product, for the ring's anchors.
-    chip_chain
     # Its key files sealed to this chip, before it prints what it is.
     "$VG_BIN/acp-bootstrap" seal-keys -config "$H/config.json" > live/seal-keys.json
     # What a vTPM measured of this boot, for the ring's anchors.
@@ -241,7 +240,7 @@ case "$cmd" in
   provision) provision ;;
   config) config ;;
   registry) python3 "$KIT_DIR/verifiers.py" "$H/anchors.json" "$H" "$H/verifiers.json" ;;
-  chip) chip_ready ;;
+  chip) chip_ready; chip_chain ;;
   prefetch) chip_prefetch ;;
   processor) chip_processor ;;
   runtime)
