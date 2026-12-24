@@ -303,14 +303,18 @@ type KeeperConfig struct {
 	// custodian's log says (laterInForce), and the key of the share it
 	// replaced goes as under the chain's own policy (replaced).
 	Under uint64
-	// Acts runs whatever changes this custodian's log, its keys or its
-	// word: one such thing at a time, and none once the custodian has
-	// left its shares for a failover — then it returns an error and act
-	// is not run. Nil runs act as it is. What a pass waits for from
-	// outside, the standby's answer or a chip's certificate, it waits for
-	// outside Acts.
+	// Acts runs whatever changes this custodian's log, its keys or what
+	// its word says of them: one such thing at a time, and none once the
+	// custodian has left its shares for a failover — then it returns an
+	// error and act is not run. Nil runs act as it is. What a pass waits
+	// for from outside, the standby's answer or a chip's certificate, it
+	// waits for outside Acts.
 	Acts func(act func() error) error
-	Log  *slog.Logger
+	// Renews runs a renewal of the word (Keeper.Renew), which waits for
+	// nothing of Acts: none once the custodian has left its shares for a
+	// failover, as Acts has it. Nil runs it as it is.
+	Renews func(renew func() error) error
+	Log    *slog.Logger
 }
 
 // RedealtShares is where a custodian keeps the shares that re-dealings made
@@ -739,9 +743,6 @@ type Keeper struct {
 	// the outbox does not hold the chain up to the sentinel's last link.
 	offers        offering
 	sentinelHolds uint64
-	// answers is, under a fleet, the number of the sentinel's heartbeat this
-	// keeper read last (sentinel.Heartbeat.Nonce): the word answers it.
-	answers []byte
 	// offered says that this keeper of a standby's chain has made the key
 	// its first word offers. mine is the tag of the last key this keeper
 	// made for the custodian's next share: under a fleet its word offers
@@ -781,9 +782,30 @@ type Keeper struct {
 	// dealt to a key is shown whole only by a copy that reaches it (whole).
 	ended *sentinel.Link
 
+	// giving is held while a word is given or taken back: by a pass, and by
+	// a renewal beside it (Renew). Under it: says is what the word says by
+	// the last pass, nil before the first and while no word is given; and
+	// answers, under a fleet, the number of the sentinel's heartbeat the
+	// word answers (sentinel.Heartbeat.Nonce).
+	giving  sync.Mutex
+	says    *wordOfPass
+	answers []byte
+
 	mu      sync.Mutex
 	word    []byte
 	content []byte
+}
+
+// wordOfPass is what a custodian's word says by a pass of its keeper: all of
+// it but the heartbeat it answers and the operator's stop list, which are
+// read as the word is given (Keeper.give). moving is the move under way the
+// pass read on the custodian's log, whose word is taken back under a stop;
+// passed is when the pass was over.
+type wordOfPass struct {
+	word   sentinel.Word
+	next   string // the tag of the key it offers
+	moving *underWay
+	passed time.Time
 }
 
 // NewKeeper checks the wiring, finds this custodian's place in the policy
@@ -1018,9 +1040,10 @@ func (k *Keeper) heldToTheRing(events []audit_event.AuditEvent) error {
 		restored, cause, moving, err = k.ofTheRing(pr)
 	}
 	if err != nil {
-		k.mu.Lock()
-		k.word = nil
-		k.mu.Unlock()
+		k.giving.Lock()
+		k.says = nil
+		k.takeBack()
+		k.giving.Unlock()
 		k.counts = false
 		return err
 	}
@@ -2389,7 +2412,6 @@ func (k *Keeper) trusted() ([]sentinel.SealRecord, time.Time, error) {
 	if k.sc.reached {
 		k.sentinelHolds = k.wordHeld(r.heartbeat)
 	}
-	k.answers = bytes.Clone(r.heartbeat.Nonce)
 	if r.anew {
 		k.toCopy = r.all
 	}
@@ -3349,7 +3371,8 @@ func (k *Keeper) destruction(o outlivedKey, on destructionGround, at time.Time) 
 // say gives the sentinel the custodian's word again when what it says has
 // changed: the shares it holds, the faults on what it is to keep, and the
 // key of its next share — the newest key of its store, a new one once the
-// sentinel has dealt to that.
+// sentinel has dealt to that. What it says stands until the next pass, and
+// a renewal gives it again for each newer heartbeat meanwhile (Renew).
 func (k *Keeper) say(trusted []sentinel.SealRecord, from uint64) error {
 	keys := k.cfg.Keys.Keys()
 	next := keys[len(keys)-1]
@@ -3423,40 +3446,7 @@ func (k *Keeper) say(trusted []sentinel.SealRecord, from uint64) error {
 			// not name whole is not named.
 			w.Cause = k.cause
 		}
-		// The word answers the newest heartbeat this custodian holds of the
-		// turn's primary, names that primary, and carries the operator's
-		// stop list as it stands (ADR 0045, decision 2). A list that cannot
-		// be read gives no word: the sentinel that hears none halts.
-		list, lerr := k.cfg.Stop()
-		if lerr != nil {
-			return fmt.Errorf("failover: custodian %d's word: the operator's stop list: %w", k.me.Index, lerr)
-		}
-		if m := k.moving; m != nil {
-			// Under the operator's stop in force for the ring the custodian
-			// gives no word to the sentinel the move goes to (ADR 0045,
-			// decision 7): the word it gave is withdrawn, and the server does
-			// not go on; the executor closes the decision as not completed
-			// (Executor.stoppedAfterConfirm).
-			s, err := ringStopIn(k.cfg.Policy, list, m.from, m.turn, m.measurement)
-			if err != nil {
-				return err
-			}
-			if s.stops {
-				k.mu.Lock()
-				k.word = nil
-				k.mu.Unlock()
-				if why := fmt.Sprintf("the operator's stop list serial %d is in force (%s): no word is given to the sentinel of turn %d the move goes to", list.Serial, s.why, turn); why != k.unsaid {
-					k.unsaid = why
-					k.log.Warn("no word is given", slog.String("reason", why))
-				}
-				return nil
-			}
-		}
-		k.unsaid = ""
-		if list.Serial != 0 {
-			w.Stop = &list
-		}
-		w.Primary, w.Answers = k.cfg.Server, k.answers
+		w.Primary = k.cfg.Server
 	}
 	for _, rec := range trusted {
 		// What it holds is what it can give still: where the share is kept
@@ -3475,17 +3465,112 @@ func (k *Keeper) say(trusted []sentinel.SealRecord, from uint64) error {
 	}
 	w.Held = w.Held[max(0, len(w.Held)-sentinel.MaxWordHeld):]
 	w.Faults = w.Faults[max(0, len(w.Faults)-sentinel.MaxWordFaults):]
+	if err != nil {
+		return fmt.Errorf("failover: custodian %d's word: %w", k.me.Index, err)
+	}
+	k.giving.Lock()
+	defer k.giving.Unlock()
+	k.says = &wordOfPass{word: w, next: next.Tag, moving: k.moving, passed: k.now()}
+	seq, err := k.give()
+	if err != nil {
+		return err
+	}
+	if seq != 0 && k.offers.key != next.Tag {
+		k.offers = offering{key: next.Tag, seq: next.Seq, since: seq}
+	}
+	return nil
+}
+
+// Renew gives the word again when the sentinel has a heartbeat newer than
+// the one the word answers: what the word says stands as the last pass
+// left it, and the heartbeat and the operator's stop list are read now.
+// Under a fleet the sentinel goes on only while the words it holds answer
+// heartbeats it wrote within the policy's lease (ADR 0045, decision 5), and
+// a pass can take longer than that: it waits for its turn on the
+// custodian's log, and a round of a re-dealing makes keys, seals them and
+// opens them, each by the chip. A renewal waits for none of it: it takes
+// no log, no key of the custodian's and nothing of the re-dealings, and
+// runs beside the passes.
+//
+// It vouches for no longer than the passes do: once the last that was over
+// is older than the policy's time to hold a silent custodian lost, no word
+// is renewed, and a sentinel that hears none halts. It gives nothing
+// before a first pass, nothing where the word was taken back, and nothing
+// to a sentinel whose word answers no heartbeat — of a policy that names
+// one standby, and of a closed chain.
+func (k *Keeper) Renew() error {
+	if k.turn == nil || k.cfg.Closed {
+		return nil
+	}
+	renew := func() error {
+		k.giving.Lock()
+		defer k.giving.Unlock()
+		if k.says == nil || k.now().Sub(k.says.passed) > k.cfg.Policy.Custody.LostAfter() {
+			return nil
+		}
+		_, err := k.give()
+		return err
+	}
+	if k.cfg.Renews == nil {
+		return renew()
+	}
+	return k.cfg.Renews(renew)
+}
+
+// give gives the word that stands (says) as it is to be now, when that
+// says something the last one did not, and returns its number; 0 when
+// nothing was given. The caller holds giving.
+func (k *Keeper) give() (uint64, error) {
+	w := k.says.word
+	if k.turn != nil {
+		// The word answers the newest heartbeat this custodian holds of the
+		// turn's primary, names that primary, and carries the operator's
+		// stop list as it stands (ADR 0045, decision 2). A list that cannot
+		// be read gives no word: the sentinel that hears none halts.
+		list, err := k.cfg.Stop()
+		if err != nil {
+			return 0, fmt.Errorf("failover: custodian %d's word: the operator's stop list: %w", k.me.Index, err)
+		}
+		if m := k.says.moving; m != nil {
+			// Under the operator's stop in force for the ring the custodian
+			// gives no word to the sentinel the move goes to (ADR 0045,
+			// decision 7): the word it gave is withdrawn, and the server does
+			// not go on; the executor closes the decision as not completed
+			// (Executor.stoppedAfterConfirm).
+			s, err := ringStopIn(k.cfg.Policy, list, m.from, m.turn, m.measurement)
+			if err != nil {
+				return 0, err
+			}
+			if s.stops {
+				k.takeBack()
+				if why := fmt.Sprintf("the operator's stop list serial %d is in force (%s): no word is given to the sentinel of turn %d the move goes to", list.Serial, s.why, k.turn.Turn); why != k.unsaid {
+					k.unsaid = why
+					k.log.Warn("no word is given", slog.String("reason", why))
+				}
+				return 0, nil
+			}
+		}
+		k.unsaid = ""
+		if list.Serial != 0 {
+			w.Stop = &list
+		}
+		// The heartbeat as the copy has it now, not as the pass found it;
+		// while the copy gives none that counts, the one answered last. So a
+		// word never answers a heartbeat older than the word before it did.
+		at := chainSource{outbox: k.cfg.Outbox, pin: k.pin, verifier: k.cfg.Primary, turn: k.turn}
+		if h, _, ok := at.heartbeat(); ok {
+			k.answers = bytes.Clone(h.Nonce)
+		}
+		w.Answers = k.answers
+	}
 	// What the word says, without its number and its time: said again
 	// only when that has changed.
-	var content []byte
-	if err == nil {
-		content, err = json.Marshal(w)
-	}
+	content, err := json.Marshal(w)
 	k.mu.Lock()
 	same := err == nil && bytes.Equal(content, k.content)
 	k.mu.Unlock()
 	if same {
-		return nil
+		return 0, nil
 	}
 	if err == nil {
 		w.Seq, err = k.cfg.Keys.NextWordSeq()
@@ -3502,16 +3587,21 @@ func (k *Keeper) say(trusted []sentinel.SealRecord, from uint64) error {
 		raw, err = sentinel.EncodeWord(w)
 	}
 	if err != nil {
-		return fmt.Errorf("failover: custodian %d's word: %w", k.me.Index, err)
+		return 0, fmt.Errorf("failover: custodian %d's word: %w", k.me.Index, err)
 	}
 	k.mu.Lock()
 	k.word, k.content = raw, content
 	k.mu.Unlock()
-	if k.offers.key != next.Tag {
-		k.offers = offering{key: next.Tag, seq: next.Seq, since: w.Seq}
-	}
-	k.log.Info("this custodian's word", slog.Uint64("seq", w.Seq), slog.Int("held", len(w.Held)), slog.Int("faults", len(w.Faults)), slog.String("next_key", next.Tag))
-	return nil
+	k.log.Info("this custodian's word", slog.Uint64("seq", w.Seq), slog.Int("held", len(w.Held)), slog.Int("faults", len(w.Faults)), slog.String("next_key", k.says.next))
+	return w.Seq, nil
+}
+
+// takeBack has the custodian answer with no word, until one is given
+// again. The caller holds giving.
+func (k *Keeper) takeBack() {
+	k.mu.Lock()
+	k.word, k.content = nil, nil
+	k.mu.Unlock()
 }
 
 // source is where this keeper reads its sentinel's chain from, and by what

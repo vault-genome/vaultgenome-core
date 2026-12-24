@@ -55,7 +55,10 @@ type ringSide struct {
 	board  *failover.Board
 	said   map[string]string
 	cancel context.CancelFunc
-	runs   sync.WaitGroup
+	// last is the ring as the copier read it last on this custodian's log
+	// (fleetChains).
+	last *failover.Ring
+	runs sync.WaitGroup
 }
 
 // errLogTaken is what reads this custodian's log beside the acts that
@@ -242,10 +245,22 @@ func chainsOf(p failover.Policy, ring failover.Ring) []ringChain {
 }
 
 // fleetChains are what the copier of this custodian copies, by its log as
-// it stands (chainsOf), without the bundles. A log it cannot read is said,
-// and nothing is copied that pass.
+// it stands (chainsOf), without the bundles. While another act has the log
+// for longer than a moment they are the chains as the copier read the log
+// last: it brings the heartbeats the custodian's word answers, and stands
+// in no line for the log; what it copies decides nothing, and a move done
+// meanwhile is read at the next pass. A log it cannot read is said, and
+// nothing is copied that pass.
 func (h *custodianHost) fleetChains() []copies.Chain {
 	pr, err := h.ringProgress()
+	h.ring.mu.Lock()
+	switch {
+	case err == nil:
+		h.ring.last = pr.Ring
+	case errors.Is(err, errLogTaken) && h.ring.last != nil:
+		pr.Ring, err = h.ring.last, nil
+	}
+	h.ring.mu.Unlock()
 	if err != nil {
 		h.sayRing("copies", "this custodian copies nothing of the fleet this pass: its log could not be read", err.Error())
 		return nil
@@ -427,7 +442,7 @@ func (h *custodianHost) takeTurn(kc failover.KeeperConfig, closed []failover.Kee
 		t.earlier = append(t.earlier, k)
 		kc.Earlier = append(kc.Earlier, k.Chain())
 	}
-	kc.Acts, kc.Before = t.acts, t.before
+	kc.Acts, kc.Renews, kc.Before = t.acts, t.renews, t.before
 	keeper, err := failover.NewKeeper(kc)
 	if err != nil {
 		return err
@@ -455,7 +470,7 @@ func (h *custodianHost) tendAfter(ring failover.Ring, to uint32) error {
 	}
 	kc := h.turnKeeper(ring.Turn+1, to)
 	t := &tending{host: h, after: true}
-	kc.Acts = t.acts
+	kc.Acts, kc.Renews = t.acts, t.renews
 	keeper, err := failover.NewKeeper(kc)
 	if err != nil {
 		return err

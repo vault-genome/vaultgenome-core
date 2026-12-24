@@ -104,6 +104,16 @@ is stopped because the custodians are not heard, and the hand stops the
 model. When the words come again, naming it the primary of the turn the
 custodians are in, it goes on as after a lift.
 
+A custodian renews its word for each newer heartbeat beside whatever else
+it does. Its work on its audit log, and on the re-dealings of its set,
+takes as long as its TEE does to seal and to open a key, and the lease
+stands in no line for it. What the word says beside the heartbeat and the
+stop list is what the custodian's last pass over its shares found; it
+renews that for no longer than the policy's `lost_seconds` after that
+pass, the time after which the others hold a custodian that is silent
+lost. A custodian that has ended its tending renews no word, and it ends
+it before it decides on a move.
+
 A policy is refused unless `lease_seconds` is shorter than the heartbeat
 timeout by a margin. A custodian that takes no heartbeat of the primary
 has none to answer, so the silence the custodian counts and the lease the

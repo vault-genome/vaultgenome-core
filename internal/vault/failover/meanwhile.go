@@ -12,9 +12,10 @@ package failover
 // whenever Meanwhile returns. What waits reads nothing of the machine's
 // keepers and writes nothing they read, and their passes take nothing it
 // holds: the caller may take those passes meanwhile, and a round that
-// waits long for a member holds back nothing of theirs — under a fleet,
-// the custodian's word, which a pass makes, answers each heartbeat of the
-// sentinel all the while. A nil Meanwhile does nothing.
+// waits long for a member holds back nothing of theirs — the shares they
+// take, and the custodian's word, which is renewed between two passes for
+// no longer than the policy holds a silent custodian there (Keeper.Renew).
+// A nil Meanwhile does nothing.
 type Meanwhile func(over <-chan struct{})
 
 // Wait runs wait, and m beside it in this goroutine until wait is over;

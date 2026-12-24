@@ -1014,6 +1014,25 @@ given release can still open.
 
 ### Fixed
 
+- **A custodian of the ring renews its word beside its work**
+  (`internal/vault/failover`, `internal/genome/sharekeys`, `cmd/sagvd`).
+  Under a fleet the primary goes on only while its custodians' words
+  answer its newest heartbeats, and a word was said by a pass of the
+  custodian's keeper alone, at its end, on the custodian's log: the
+  lease stood in line for whatever the custodian did there and in the
+  re-dealings of its set, whose keys each go to the chip and its vTPM
+  and back. In the run that replaced custodian 3 on machines and passed,
+  a custodian gave no new word for 9.9 s; the sentinel had halted when
+  every custodian's word paused for 10.8 to 12.3 s. What a pass finds
+  the word to say now stands until the next one, and a renewal beside
+  the passes gives it again for each newer heartbeat, the operator's
+  stop list read anew: it takes no log, no key and nothing of the
+  re-dealings. It vouches for no longer than the policy holds a silent
+  custodian there, a word taken back is not renewed, and a custodian
+  that has left its tending — as it does before it decides on a failover
+  — renews none. While an act holds the log, the custodian copies the
+  chains the log last had it copy: the heartbeats go on coming.
+
 - **The cross-cloud keys are unsealed once, where a command starts**
   (`cmd/sagvd`). Every act on a custodian's audit log — each record of
   its keeper, of its hearing and of its re-dealings, and each reading on

@@ -4,7 +4,6 @@
 package failover
 
 import (
-	"errors"
 	"sync"
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
@@ -46,6 +45,35 @@ type chainSource struct {
 // chip. What a keeper takes by a record held so it names on its log
 // (shareHeldPayload.RecordSHA256), and nothing else.
 func (s chainSource) heldToAChip() bool { return s.pin.Pinned }
+
+// attested says whether a record of the source counts by the report of its
+// TEE: under the chip the policy pins, or any, where it pins none.
+func (s chainSource) attested(rec attestedRecord) bool {
+	if !s.heldToAChip() {
+		return true
+	}
+	m, err := rec.Attested(s.verifier)
+	return err == nil && s.pin.Allows(m)
+}
+
+// ofTurn says whether what names a turn is of the source's chain.
+func (s chainSource) ofTurn(named *sentinel.RingTurn) bool {
+	return s.turn == nil || (named != nil && *named == *s.turn)
+}
+
+// heartbeat is the sentinel's last heartbeat as the source holds it now,
+// raw as it was read, when one counts: it is under the sentinel's key, of
+// the source's turn, armed as the policy counts arming — the primary
+// sentinel's is what the policy names; the standby's own sentinel, which
+// goes on after a failover, is held to none (Policy.standby) —, and
+// attested. One that does not verify is no word of the sentinel's.
+func (s chainSource) heartbeat() (sentinel.Heartbeat, []byte, bool) {
+	h, raw, err := sentinel.ReadHeartbeat(s.outbox, s.pin.Key)
+	if err != nil || !s.ofTurn(h.Turn()) || s.pin.CountsArming(h.Arming) != nil || !s.attested(h) {
+		return sentinel.Heartbeat{}, nil, false
+	}
+	return h, raw, true
+}
 
 // sentinelChain is what a copy of a sentinel's outbox holds as the
 // sentinel's under a policy (ADR 0042), as it was last read: the
@@ -89,24 +117,9 @@ type sentinelRead struct {
 // heartbeat that counts and names no generation is read, and nothing of
 // the outbox is trusted with it: the sentinel has sealed nothing yet.
 func (c *sentinelChain) read(src chainSource) (sentinelRead, bool, error) {
-	attested := func(rec attestedRecord) bool {
-		if !src.heldToAChip() {
-			return true
-		}
-		m, err := rec.Attested(src.verifier)
-		return err == nil && src.pin.Allows(m)
-	}
-	// The arming the policy names is the primary sentinel's: the standby's
-	// own sentinel, which goes on after a failover, is held to none
-	// (Policy.standby).
-	armed := func(h sentinel.Heartbeat) bool { return src.pin.CountsArming(h.Arming) == nil }
-	ofTurn := func(named *sentinel.RingTurn) bool { return src.turn == nil || (named != nil && *named == *src.turn) }
-	h, raw, err := sentinel.ReadHeartbeat(src.outbox, src.pin.Key)
-	if errors.Is(err, sentinel.ErrAbsent) || (err == nil && (!ofTurn(h.Turn()) || !armed(h) || !attested(h))) {
+	h, raw, ok := src.heartbeat()
+	if !ok {
 		return sentinelRead{}, false, nil
-	}
-	if err != nil {
-		return sentinelRead{}, false, nil // a heartbeat that does not verify is no word of the sentinel's
 	}
 	if h.Last == nil {
 		// The sentinel speaks and has sealed nothing: its heartbeat counts —
@@ -132,7 +145,7 @@ func (c *sentinelChain) read(src chainSource) (sentinelRead, bool, error) {
 	var trusted, signed, all []sentinel.SealRecord
 	reached := false // the copy holds the chain up to the sentinel's last link
 	for _, rec := range chain {
-		if ofTurn(rec.Turn()) {
+		if src.ofTurn(rec.Turn()) {
 			// Every record of this chain, for the custodian's own copy of
 			// it: under a fleet, those the sentinel sealed in this turn.
 			all = append(all, rec)
@@ -148,7 +161,7 @@ func (c *sentinelChain) read(src chainSource) (sentinelRead, bool, error) {
 			return sentinelRead{}, false, nil
 		}
 		reached = reached || rec.Generation == last.Generation
-		if rec.Custody == nil || !ofTurn(rec.Turn()) || !attested(rec) {
+		if rec.Custody == nil || !src.ofTurn(rec.Turn()) || !src.attested(rec) {
 			continue
 		}
 		trusted = append(trusted, rec)

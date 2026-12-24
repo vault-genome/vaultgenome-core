@@ -183,6 +183,11 @@ type tending struct {
 	// this machine holds, and no round of a re-dealing is taken beside it.
 	after bool
 	left  bool // under host.floor
+	// word is held while the tending's word is renewed (renews); over,
+	// under it, says that the custodian has left this tending: no word of
+	// it is renewed after.
+	word sync.Mutex
+	over bool
 	// besideSaid is what the last of its passes taken while a round waited
 	// that failed came to (passing): said once. What takes its passes alone
 	// touches it.
@@ -245,7 +250,9 @@ func (h *custodianHost) between(ctx context.Context, poll time.Duration) error {
 		errs = append(errs, hh.Pass(ctx))
 	}
 	if t := h.tendingNow(); t != nil {
+		renewed := h.renewing(ctx, t, poll, h.logger)
 		errs = append(errs, t.tend(ctx), h.rounds(ctx, t, h.passing(ctx, t, poll)))
+		renewed()
 	}
 	return errors.Join(errs...)
 }
@@ -306,9 +313,26 @@ func (t *tending) acts(act func() error) error {
 	return act()
 }
 
-// leave ends the tending: an act under way is let finish, and none is
-// begun after it.
+// renews is the keeper's Renews: a renewal of the tending's word, which
+// waits for no act on this host's log, and none once the custodian has
+// left this tending.
+func (t *tending) renews(renew func() error) error {
+	t.word.Lock()
+	defer t.word.Unlock()
+	if t.over {
+		return errLeft
+	}
+	return renew()
+}
+
+// leave ends the tending: a renewal of its word and an act under way are
+// let finish, and none is begun after it. A custodian decides on a failover
+// only after it: no word of its extends the lease of the primary it decides
+// against.
 func (t *tending) leave() {
+	t.word.Lock()
+	t.over = true
+	t.word.Unlock()
 	t.host.floor.Lock()
 	defer t.host.floor.Unlock()
 	t.left = true
@@ -1786,7 +1810,7 @@ func (t *tending) given(kc failover.KeeperConfig, closed []failover.KeeperConfig
 			earlier = append(earlier, sid)
 		}
 	}
-	kc.Acts, kc.Before, kc.Earlier = t.acts, t.before, earlier
+	kc.Acts, kc.Renews, kc.Before, kc.Earlier = t.acts, t.renews, t.before, earlier
 	beside := make([]failover.KeeperConfig, len(closed))
 	for i, cc := range closed {
 		beside[i] = t.beside(cc, earlier)
@@ -1976,13 +2000,15 @@ func (h *custodianHost) watch(ctx context.Context, w *failover.Watcher, poll tim
 }
 
 // tendBeside tends this host's shares — the keeper in use, of the primary's
-// chain or of the one the standby continues (tendStandby) — until ctx ends
-// or the returned function is called. That function ends the tending: an
-// act under way is let finish and none is begun after, and it returns once
-// the pass and the rounds under way are over.
+// chain or of the one the standby continues (tendStandby) — and renews its
+// word beside (renewing), until ctx ends or the returned function is
+// called. That function ends the tending: an act and a renewal under way
+// are let finish and none is begun after, and it returns once the pass and
+// the rounds under way are over.
 func (h *custodianHost) tendBeside(ctx context.Context, poll time.Duration, logger *slog.Logger) (stop func()) {
 	t := h.tendingNow()
 	tending, cancel := context.WithCancel(ctx)
+	renewed := h.renewing(tending, t, poll, logger)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -1991,15 +2017,57 @@ func (h *custodianHost) tendBeside(ctx context.Context, poll time.Duration, logg
 	return func() {
 		cancel()
 		t.leave()
+		renewed()
+		<-done
+	}
+}
+
+// renewing renews the word of tending t beside its passes and its rounds
+// (failover.Keeper.Renew), a poll apart, until ctx ends or the returned
+// function is called, which returns once a renewal under way is over.
+// Under a fleet the primary goes on only while its custodians' words answer
+// its newest heartbeats, and the custodian's work on its log and on the
+// re-dealings of its set takes as long as its chip does. On servers, with
+// the word said by the passes alone, a custodian in the first round of a
+// replacement gave no new word for ten seconds, of the two whose words the
+// sentinel needed; and a sentinel halted when all of its custodians' words
+// paused for eleven to twelve. Nothing under a policy that names one
+// standby: its words answer no heartbeat.
+func (h *custodianHost) renewing(ctx context.Context, t *tending, poll time.Duration, logger *slog.Logger) (stop func()) {
+	if !h.pol.NamesFleet() {
+		return func() {}
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		trouble := ""
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(poll):
+			}
+			switch err := t.keeper.Renew(); {
+			case err == nil || errors.Is(err, errLeft):
+				trouble = ""
+			case err.Error() != trouble:
+				trouble = err.Error()
+				logger.Error("the custodian could not renew its word; it will try again", slog.String("err", trouble))
+			}
+		}
+	}()
+	return func() {
+		cancel()
 		<-done
 	}
 }
 
 // passing is what the custodian does while its rounds wait for the others
 // (rounds; failover.Meanwhile): the passes of tending t's keepers, a poll
-// apart, until the wait is over. A pass makes the custodian's word, and
-// under a fleet the word answers the newest heartbeat of the turn's
-// sentinel, which the pass reads (failover.Keeper.Tend). As first built the
+// apart, until the wait is over. A pass takes what the sentinel dealt and
+// says the custodian's word; between two passes the word is renewed
+// (renewing), for as long as the last one vouches for it. As first built the
 // rounds held the passes back while they waited — a round waits for a
 // member as long as the policy's time for an answer —, and on servers the
 // sentinel of the turn, its lease run out, halted, not heard, while a
