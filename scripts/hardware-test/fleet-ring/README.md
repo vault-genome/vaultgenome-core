@@ -105,9 +105,10 @@ while it may (ADR 0045, decision 7; ADR 0044, decision 5). On a workstation
 
 `run.sh <mode> <layout>` runs a mode on machines: `one-cloud`, every machine
 on Compute Engine — the rehearsal —; `three-clouds`, the stage's fleet and
-custodians on Compute Engine, EC2 and Azure (the table above). The modes on
-machines are `ring`, `stale`, `stop`, `lift` and `split`. `VG_GCP_PROJECT`
-names the project; the AWS and Azure command lines are the runner's own.
+custodians on Compute Engine, EC2 and Azure (the table above). Every mode
+runs on machines. `VG_GCP_PROJECT` names the project; the AWS and Azure
+command lines are the runner's own. In the rehearsal, from the programs built
+to the machines removed, `ring` took 84 minutes, and each other mode 23 to 40.
 Compute Engine offers SEV-SNP in few regions — the rehearsal's machines
 stand in europe-west4, us-central1, europe-west3 and asia-southeast1, where
 authority-quorum's stood —, and five servers need places of their own: in
