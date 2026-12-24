@@ -347,15 +347,15 @@ type TEEConfig struct {
 	// VTPMSealPCRs is the PCR selection the escrow key is sealed to on a
 	// host whose TEE gives no sealing key of its own — gcp-tdx and
 	// azure-cgpu seal to the guest's vTPM (ADR 0022). "sha256:<n>,<n>,...";
-	// empty means every PCR the azure-cgpu quote covers (sha256:0-14).
+	// empty means every PCR the azure-cgpu quote covers (0 to 14).
 	VTPMSealPCRs string `json:"vtpm_seal_pcrs,omitempty"`
 
 	// VTPMQuotePCRs is the PCR selection the vTPM quotes where the quote
-	// carries the boot (ADR 0037): gcp-sev-snp-vtpm (empty means sha256:0-9,
-	// the firmware's and GRUB's — the kernel, its command line and initrd
-	// among them), azure-sev-snp and azure-cgpu (empty means sha256:0-14;
-	// `acpctl provision` writes sha256:0-9,11-14, the boot without IMA's
-	// PCR 10, so the pinned boot holds across a restart).
+	// carries the boot (ADR 0037): gcp-sev-snp-vtpm (empty means PCRs 0 to
+	// 9, the firmware's and GRUB's — the kernel, its command line and
+	// initrd among them), azure-sev-snp and azure-cgpu (empty means 0 to 14;
+	// `acpctl provision` writes tee.TPMBootPCRsWithoutIMA, the boot without
+	// IMA's PCR 10, so the pinned boot holds across a restart).
 	VTPMQuotePCRs string `json:"vtpm_quote_pcrs,omitempty"`
 
 	// AKIntermediatesPath is a PEM file of the certificates between the
@@ -495,7 +495,7 @@ type PeerTEEConfig struct {
 	PCRDigests []string `json:"pcr_digests,omitempty"`
 
 	// PCRSelection is the selection a gcp-sev-snp-vtpm peer's quote must
-	// cover; empty means sha256:0-9. GCEProjectIDs, when set, are the
+	// cover; empty means PCRs 0 to 9. GCEProjectIDs, when set, are the
 	// Compute Engine projects such a peer may be an instance of, as its
 	// vTPM's attestation-key certificate names them. GCEEKAKRootsPath adds
 	// roots (PEM) to Google's EK/AK root, which the binary pins.

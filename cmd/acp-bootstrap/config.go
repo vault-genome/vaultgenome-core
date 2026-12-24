@@ -211,15 +211,15 @@ type TEEConfig struct {
 	// /dev/sev-guest). gcp-sev-snp only.
 	SEVGuestDevice string `json:"sev_guest_device,omitempty"`
 	// VTPMSealPCRs is the PCR selection the secret files are sealed to on
-	// a gcp-tdx or azure-cgpu host (ADR 0022; default sha256:0-14, the
+	// a gcp-tdx or azure-cgpu host (ADR 0022; default PCRs 0 to 14, the
 	// boot the operator pins). Those providers only.
 	VTPMSealPCRs string `json:"vtpm_seal_pcrs,omitempty"`
 
 	// VTPMQuotePCRs is the PCR selection the destination's vTPM quotes where
-	// the quote carries the boot (ADR 0037): gcp-sev-snp-vtpm (default
-	// sha256:0-9), azure-sev-snp and azure-cgpu (default sha256:0-14;
-	// sha256:0-9,11-14 leaves out IMA's PCR 10, so the pinned boot holds
-	// across a restart). AKIntermediatesPath is a PEM file of the
+	// the quote carries the boot (ADR 0037): gcp-sev-snp-vtpm (default PCRs
+	// 0 to 9), azure-sev-snp and azure-cgpu (default 0 to 14;
+	// tee.TPMBootPCRsWithoutIMA leaves out IMA's PCR 10, so the pinned boot
+	// holds across a restart). AKIntermediatesPath is a PEM file of the
 	// certificates between a gcp-sev-snp-vtpm destination's attestation-key
 	// certificate and Google's EK/AK root (default: the one the
 	// certificate's issuer URL serves); gcp-sev-snp-vtpm only.

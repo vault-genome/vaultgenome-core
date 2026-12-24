@@ -1014,6 +1014,18 @@ given release can still open.
 
 ### Fixed
 
+- **The Azure runbooks name the boot PCRs as the daemons take them**
+  (`docs/operator/runbooks`, `docs/operator/08_upgrading.md`, ADR 0022,
+  ADR 0037). For an image that runs IMA they told an operator who
+  configures a host by hand to write `sha256:0-9,11-14` as
+  `tee.vtpm_quote_pcrs` and `tee.vtpm_seal_pcrs`; a selection is a list of
+  single PCRs, as tpm2-tools take it, and every daemon refuses a range.
+  They give the value `acpctl provision` writes,
+  `sha256:0,1,2,3,4,5,6,7,8,9,11,12,13,14`. The fleet-ring kit had taken
+  the short form from them, and its first run in three clouds ended at the
+  Azure server's configuration; what the kit writes for every family of
+  chip now goes through the programs' own tests.
+
 - **A custodian of the ring renews its word beside its work**
   (`internal/vault/failover`, `internal/genome/sharekeys`, `cmd/sagvd`).
   Under a fleet the primary goes on only while its custodians' words

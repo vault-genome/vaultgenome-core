@@ -22,6 +22,9 @@
 #   custodian.sh provision   its keys, its share keys' escrow, its
 #                            configuration, its word's certificate, and what
 #                            it prints of itself for the policy
+#   custodian.sh config <yes|no>  its configuration alone, with the
+#                            custodian's part or without, for the family of
+#                            chip its environment names
 #   custodian.sh chip        (a real chip) what its reports are read through
 #   custodian.sh prefetch    (Compute Engine, Azure) its chip's certificate, ahead
 #   custodian.sh registry    its registry of verifiers and its allow list,
@@ -36,32 +39,11 @@ KIT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # registry: what verifies the ring's reports, and what this custodian
 # releases a share to (verifiers.py).
 registry() { python3 "$KIT_DIR/verifiers.py" "$H/anchors.json" "$H" "$H/verifiers.json" "$H/allow.json"; }
-case "${1:-}" in
-  provision) ;;
-  registry) registry; exit 0 ;;
-  chip) chip_ready; exit $? ;;
-  prefetch) chip_prefetch; exit $? ;;
-  *) echo "custodian.sh: provision, registry, chip or prefetch" >&2; exit 2 ;;
-esac
-
-# The keys its shares are dealt to, and its re-dealings, are its own: no
-# other user of the machine reads them (sagvd holds it to that).
-mkdir -p live
-mkdir -m 700 share-keys
-[ "${VG_RESERVE:-no}" != yes ] || mkdir -m 700 re-dealings
-"$VG_BIN/keygen" -out "$H/tree" -quiet
-# The certificate it answers its word under, made here for the address it
-# answers at; its key stays here. The others hold it to the operator's
-# bundle of the custodians' certificates (word-cas.pem).
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 7 -subj "/CN=$VG_KID" \
-  -addext "subjectAltName=IP:$VG_ADDR" -keyout word.key -out word.crt 2> /dev/null
-chmod 600 word.key
-# What verifies the fleet's reports, by the anchors of the servers the
-# operator has given it so far: the policy's entry of each server pins its
-# own machine beside them.
-registry
-# config <with custody: yes|no>: sagvd's configuration — without the
-# custodian's part for the escrow to be made under, with it after.
+# config <with custody: yes|no>: sagvd's configuration, for the family of
+# chip the environment names — without the custodian's part for the escrow to
+# be made under, with it after. That the program takes what is written here
+# for every family is held by its own test (cmd/sagvd/kit_config_test.go),
+# before any machine is paid for.
 config() {
   local vault api health word
   read -r vault api health word <<< "$VG_PORTS"
@@ -85,8 +67,9 @@ else:
         peer["pcr_digests"] = ["00" * 32]
     tee = {"workload_descriptor": "sagvd-fleet-ring-custodian-v1", "provider": family, "peer": peer}
     if family == "azure-sev-snp":
-        # PCR 10 is IMA's, which moves as files are read (ADR 0037).
-        tee["vtpm_quote_pcrs"] = tee["vtpm_seal_pcrs"] = "sha256:0-9,11-14"
+        # The boot without PCR 10, which is IMA's and moves as files are
+        # read, as `acpctl provision` writes it (ADR 0037).
+        tee["vtpm_quote_pcrs"] = tee["vtpm_seal_pcrs"] = "sha256:0,1,2,3,4,5,6,7,8,9,11,12,13,14"
 cfg = {
     "genome": {"gate": {"atol": 1e-2, "rtol": 1e-3, "max_non_critical_outliers": 0}},
     "audit": {},
@@ -126,6 +109,31 @@ cfg["crosscloud"] = xc
 json.dump(cfg, open(H + ("/sagvd.json" if e["WITH"] == "yes" else "/sagvd-provision.json"), "w"), indent=2)
 PY
 }
+case "${1:-}" in
+  provision) ;;
+  config) config "${2:?custodian.sh config: yes or no}"; exit 0 ;;
+  registry) registry; exit 0 ;;
+  chip) chip_ready; exit $? ;;
+  prefetch) chip_prefetch; exit $? ;;
+  *) echo "custodian.sh: provision, config, registry, chip or prefetch" >&2; exit 2 ;;
+esac
+
+# The keys its shares are dealt to, and its re-dealings, are its own: no
+# other user of the machine reads them (sagvd holds it to that).
+mkdir -p live
+mkdir -m 700 share-keys
+[ "${VG_RESERVE:-no}" != yes ] || mkdir -m 700 re-dealings
+"$VG_BIN/keygen" -out "$H/tree" -quiet
+# The certificate it answers its word under, made here for the address it
+# answers at; its key stays here. The others hold it to the operator's
+# bundle of the custodians' certificates (word-cas.pem).
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 7 -subj "/CN=$VG_KID" \
+  -addext "subjectAltName=IP:$VG_ADDR" -keyout word.key -out word.crt 2> /dev/null
+chmod 600 word.key
+# What verifies the fleet's reports, by the anchors of the servers the
+# operator has given it so far: the policy's entry of each server pins its
+# own machine beside them.
+registry
 if [ "$VG_TEE" != simulated ]; then
   # Its chip's AMD product, and the chain its reports are signed under.
   chip_chain

@@ -115,15 +115,15 @@ type TEEConfig struct {
 
 	// SEVGuestDevice is the sev-guest device a gcp-sev-snp host seals its
 	// key files through (default /dev/sev-guest); VTPMSealPCRs the PCR
-	// selection a gcp-tdx or azure-cgpu host seals them to (default
-	// sha256:0-14). ADR 0023: `acp-compute seal-keys`.
+	// selection a gcp-tdx or azure-cgpu host seals them to (default PCRs 0
+	// to 14). ADR 0023: `acp-compute seal-keys`.
 	SEVGuestDevice string `json:"sev_guest_device,omitempty"`
 	VTPMSealPCRs   string `json:"vtpm_seal_pcrs,omitempty"`
 
 	// VTPMQuotePCRs is the PCR selection the worker's vTPM quotes where the
-	// quote carries the boot (ADR 0037): gcp-sev-snp-vtpm (default
-	// sha256:0-9), azure-sev-snp and azure-cgpu (default sha256:0-14;
-	// `acpctl provision` writes sha256:0-9,11-14, the boot without IMA's
+	// quote carries the boot (ADR 0037): gcp-sev-snp-vtpm (default PCRs 0
+	// to 9), azure-sev-snp and azure-cgpu (default 0 to 14; `acpctl
+	// provision` writes tee.TPMBootPCRsWithoutIMA, the boot without IMA's
 	// PCR 10, so the pinned boot holds across a restart).
 	// AKIntermediatesPath is a PEM file of the certificates between a
 	// gcp-sev-snp-vtpm worker's attestation-key certificate and Google's
@@ -253,7 +253,7 @@ type PeerTEEConfig struct {
 	PCRDigests []string `json:"pcr_digests,omitempty"`
 
 	// PCRSelection, GCEProjectIDs and GCEEKAKRootsPath: a gcp-sev-snp-vtpm
-	// peer's quote selection (default sha256:0-9), the Compute Engine
+	// peer's quote selection (default PCRs 0 to 9), the Compute Engine
 	// projects it may be an instance of, and roots added to Google's pinned
 	// EK/AK root. gcp-sev-snp-vtpm peers only.
 	PCRSelection     string   `json:"pcr_selection,omitempty"`

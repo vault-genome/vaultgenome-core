@@ -75,7 +75,7 @@ type RegistryEntry struct {
 
 	// gcp-sev-snp-vtpm (ADR 0037), with the AMD fields above: the boots the
 	// destination may run, required (pcr_digests); the selection its quote
-	// covers (default sha256:0-9); the Compute Engine projects it may be an
+	// covers (default PCRs 0 to 9); the Compute Engine projects it may be an
 	// instance of; roots added to Google's pinned EK/AK root.
 	PCRSelection     string   `json:"pcr_selection,omitempty"`
 	GCEProjectIDs    []string `json:"gce_project_ids,omitempty"`

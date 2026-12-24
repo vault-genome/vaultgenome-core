@@ -180,4 +180,8 @@ What a dry run cannot show is what only machines show: the reports of real
 chips and what pins a server to its chip (`chip=`, `csp=`), keys sealed to
 hardware, the model and its gate, the network between clouds, memory taken
 from a server (a statement says nothing of a machine that is not Linux), the
-timings.
+timings. What the kit writes for each family of chip is read before any
+machine is made: the configurations of a server and of a custodian, and the
+registry built from what machines of the three clouds printed of themselves,
+go through the programs that take them on a machine
+(`cmd/acp-bootstrap/kit_config_test.go`, `cmd/sagvd/kit_config_test.go`).
