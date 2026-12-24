@@ -30,8 +30,8 @@ import (
 func TestCustodians_FailOverThatStepsBackAfterAReplacement(t *testing.T) {
 	x := newReplacingRig(t, 1)
 	x.standbyNoCutoff.Store(true)
-	quarantine := stepBackQuarantine()
-	x.resign(func(p *Policy) { p.QuarantineSeconds = int64(quarantine / time.Second) })
+	x.primaryClock, x.clock = x.quorum.clock.Now, x.quorum.clock
+	x.resign(func(p *Policy) { p.QuarantineSeconds = int64(drillQuarantine / time.Second) })
 	var err error
 	x.verifiers, err = x.pol.CustodianVerifiers(simulatedAnchor)
 	must(t, err)
@@ -60,17 +60,17 @@ func TestCustodians_FailOverThatStepsBackAfterAReplacement(t *testing.T) {
 	x.dealtTo(x.sealedAnewFor(r1), set)
 	// Generation 2 is the first of its run: it is sealed a segment of the
 	// quarantine or more after generation 1 was sealed anew for the set.
-	time.Sleep(segmentOf(quarantine, x.pol.Custody.Retain()))
+	x.pass(segmentOf(drillQuarantine, x.pol.Custody.Retain()))
 	gen2 := x.next(after, 3, "weights v2")
 	x.dealtTo(gen2, set)
 	// Generation 2 is sealed before the quarantine, generation 3 within it.
-	time.Sleep(quarantine + 500*time.Millisecond)
+	x.pass(drillQuarantine + time.Second)
 	gen3 := x.next(after, 4, "weights v3")
 	x.dealtTo(gen3, set)
 	seen := x.compromise(results, gen3)
 	// The drill's premise, by the cutoff the sentinel's last word sets:
 	// generation 2 sealed by it, and generation 3 after it.
-	if cutoff := seen.Add(-quarantine); gen2.SealedAt.After(cutoff) || !gen3.SealedAt.After(cutoff) {
+	if cutoff := seen.Add(-drillQuarantine); gen2.SealedAt.After(cutoff) || !gen3.SealedAt.After(cutoff) {
 		t.Fatalf("the intruder was seen at %s, which puts the cutoff at %s; generation 2 was sealed at %s and generation 3 at %s, %s before the intruder was seen: not one by the cutoff and one after it",
 			seen.Format(time.RFC3339Nano), cutoff.Format(time.RFC3339Nano), gen2.SealedAt.Format(time.RFC3339Nano), gen3.SealedAt.Format(time.RFC3339Nano), seen.Sub(gen3.SealedAt))
 	}
@@ -138,18 +138,6 @@ func TestCustodian_TheSetInForceIsItsKeepersOnceTheLogIsReadOn(t *testing.T) {
 	if len(got) != 3 || got[2].SigningKeyID != plain.pol.Custody.Custodians[2].SigningKeyID {
 		t.Fatalf("under a policy with no reserve the set in force is %+v, want the policy's own", got)
 	}
-}
-
-// stepBackQuarantine is the policy's quarantine in this drill: a second,
-// and five under the race detector. Generation 3 is dealt to the set and
-// the intruder is seen within it: under the race detector, with every core
-// of a 14-core Mac loaded, that took 0.38 to 0.52 s; on GitHub's runner it
-// took longer than a second, and generation 3 fell before the cutoff.
-func stepBackQuarantine() time.Duration {
-	if raceDetector {
-		return 5 * time.Second
-	}
-	return time.Second
 }
 
 // segmentOf is how wide a segment of the quarantine is, as

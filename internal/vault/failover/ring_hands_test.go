@@ -275,17 +275,34 @@ func (r *ring) stops(ks map[int]*Keeper, list revocation.List) {
 	r.tendAll(ks)
 }
 
+// counted says whether the sentinel the hand of a fleet server made for a
+// turn counts a heartbeat of at, by its clock, or a later one as its last
+// (sentinel.LastHeartbeat). The hand goes by that count, and a heartbeat
+// is in the outbox before it counts: the write ends once the disk has it.
+// A drill that read a heartbeat there and moved its clock on before it
+// counted had the hand add the silence before that heartbeat to the one
+// after, and stop a sentinel the policy's timeout still allows.
+func (r *ring) counted(server uint32, turn uint64, at time.Time) bool {
+	run, ok := r.handRuns.Load(handKey{server, turn})
+	if !ok {
+		return false
+	}
+	last, beat := run.(*handRunOf).LastHeartbeat()
+	return beat && !last.Before(at)
+}
+
 // haltedBy waits until the sentinel of a fleet server says, in the newest
 // heartbeat of a turn, that it is halted for the reason given under the
-// stop list of the serial given, and the server says it is halted; it
-// returns that heartbeat.
+// stop list of the serial given, counts that heartbeat as written
+// (counted), and the server says it is halted; it returns that heartbeat.
 func (r *ring) haltedBy(server uint32, turn uint64, reason string, serial uint64) sentinel.Heartbeat {
 	r.t.Helper()
 	outbox, pub := r.outboxOf(server, turn), r.servers[server-1].key.Public()
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
 		h, _, err := sentinel.ReadHeartbeat(outbox, pub)
 		role, _, _ := r.sites[server-1].fleet.Role()
-		if err == nil && h.Status == sentinel.StatusStopped && h.Halt != nil && h.Halt.Reason == reason && h.StopSerial == serial && role == sentinel.RoleHalted {
+		says := err == nil && h.Status == sentinel.StatusStopped && h.Halt != nil && h.Halt.Reason == reason && h.StopSerial == serial
+		if says && role == sentinel.RoleHalted && r.counted(server, turn, h.At) {
 			return h
 		}
 		if time.Now().After(deadline) {
@@ -461,12 +478,13 @@ func (r *ring) lost(server uint32) {
 }
 
 // beatsAt waits until the sentinel of a fleet server has written, in a
-// turn, a heartbeat at a time no earlier than at by its clock.
+// turn, a heartbeat at a time no earlier than at by its clock, and counts
+// it as written (counted).
 func (r *ring) beatsAt(server uint32, turn uint64, at time.Time) {
 	r.t.Helper()
 	outbox, pub := r.outboxOf(server, turn), r.servers[server-1].key.Public()
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
-		if h, _, err := sentinel.ReadHeartbeat(outbox, pub); err == nil && !h.At.Before(at) {
+		if h, _, err := sentinel.ReadHeartbeat(outbox, pub); err == nil && !h.At.Before(at) && r.counted(server, turn, at) {
 			return
 		}
 		if time.Now().After(deadline) {

@@ -114,7 +114,7 @@ func TestCustodians_WhatTheStandbyLetsGoAtTheEndOfItsCountIsNotGivenAgain(t *tes
 		t.Run(name, func(t *testing.T) {
 			q, _, gen1 := quarantinedWith(t, twoSeconds)
 			q.answerLate.Store(int64(late))
-			trigger := *NewWatcher(q.pol, q.outbox, time.Now, nil).Observe()
+			trigger := *NewWatcher(q.pol, q.outbox, q.clock.Now, nil).Observe()
 			ex, err := q.executorWith(1, func(c *Config) {
 				if standby != nil {
 					c.Standby = standby(c.Standby)

@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -24,9 +25,74 @@ type stalls struct {
 	at   map[string]bool
 	slow time.Duration
 	gone chan struct{}
+	// waits, when set, is told of everything asked.
+	waits *waits
+}
+
+// waits are what the machines were asked through a carrier, by endpoint.
+type waits struct {
+	mu sync.Mutex
+	of map[string]*waited
+}
+
+// waited is when a machine was first asked, and by when each thing asked
+// of it was to come: the end of the context it was asked under, zero for
+// one with none.
+type waited struct {
+	first time.Time
+	ends  []time.Time
+}
+
+func (w *waits) asked(ctx context.Context, endpoint string) {
+	if w == nil {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.of == nil {
+		w.of = map[string]*waited{}
+	}
+	if w.of[endpoint] == nil {
+		w.of[endpoint] = &waited{first: time.Now()}
+	}
+	end, _ := ctx.Deadline()
+	w.of[endpoint].ends = append(w.of[endpoint].ends, end)
+}
+
+// within holds what was asked to a time for an answer: all that was asked
+// of a machine was to come by one end, no later than that time after the
+// machine was first asked, and each machine was asked before the wait for
+// any other was over: at once, and not one after another. It goes by the
+// ends the asker set, and not by how long it took: that has the asker's
+// own work in it, a second and more on a machine that had other work.
+func (w *waits) within(t *testing.T, wait time.Duration, machines ...*replacer) {
+	t.Helper()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(w.of) != len(machines) {
+		t.Fatalf("%d machines were asked, not %d", len(w.of), len(machines))
+	}
+	for _, m := range machines {
+		a := w.of[m.named.Endpoint]
+		if a == nil {
+			t.Fatalf("%s was asked nothing", m.c.kid)
+		}
+		for i, end := range a.ends {
+			if end.IsZero() || !end.Equal(a.ends[0]) || end.After(a.first.Add(wait)) {
+				t.Fatalf("what was asked of %s in place %d was to come by %s, the first thing by %s, first asked at %s; the time for an answer is %s",
+					m.c.kid, i, end.Format(time.RFC3339Nano), a.ends[0].Format(time.RFC3339Nano), a.first.Format(time.RFC3339Nano), wait)
+			}
+		}
+		for other, b := range w.of {
+			if !a.first.Before(b.ends[0]) {
+				t.Fatalf("%s was asked at %s, once the wait for the machine at %s was over (%s)", m.c.kid, a.first.Format(time.RFC3339Nano), other, b.ends[0].Format(time.RFC3339Nano))
+			}
+		}
+	}
 }
 
 func (s stalls) hold(ctx context.Context, to Custodian) error {
+	s.waits.asked(ctx, to.Endpoint)
 	if !s.at[to.Endpoint] {
 		return nil
 	}
@@ -100,15 +166,16 @@ func TestReplacing_ARoundWaitsForAMemberNoLongerThanThePolicysTimeForAnAnswer(t 
 	gone := make(chan struct{})
 	t.Cleanup(func() { close(gone) })
 
-	// timed is one round of a machine by a carrier that stalls the machines
-	// named, and how long it took. A round that waits past four times the
-	// time for an answer fails the test, and is let go when it is over.
-	timed := func(m *replacer, s stalls) (replace.Turned, time.Duration) {
+	// round is one round of a machine by a carrier that stalls the machines
+	// named, and how long it took; what it asked of the two others is held
+	// to the time for an answer (within). A round that does not end in ten
+	// times that time fails the test, and is let go when it is over.
+	round := func(m *replacer, others []*replacer, s stalls) (replace.Turned, time.Duration) {
 		t.Helper()
 		tend(t, m.keeper)
 		held, err := m.keeper.Held()
 		must(t, err)
-		s.hands, s.gone = x.carrier, gone
+		s.hands, s.gone, s.waits = x.carrier, gone, &waits{}
 		var (
 			turned replace.Turned
 			rerr   error
@@ -121,11 +188,13 @@ func TestReplacing_ARoundWaitsForAMemberNoLongerThanThePolicysTimeForAnAnswer(t 
 		}()
 		select {
 		case <-done:
-		case <-time.After(4 * wait):
-			t.Fatalf("the round of %s waited past four times the policy's time for an answer", m.c.kid)
+		case <-time.After(10 * wait):
+			t.Fatalf("the round of %s did not end in ten times the policy's time for an answer", m.c.kid)
 		}
+		took := time.Since(began)
 		must(t, rerr)
-		return turned, time.Since(began)
+		s.waits.within(t, wait, others...)
+		return turned, took
 	}
 	// What a round left for the next, said of one machine.
 	of := func(turned replace.Turned, id string) string {
@@ -147,8 +216,9 @@ func TestReplacing_ARoundWaitsForAMemberNoLongerThanThePolicysTimeForAnAnswer(t 
 
 	// Custodian two and the machine of the reserve do not answer: custodian
 	// one's round waits for both at once, the time for an answer once.
-	turned, took := timed(one, stalls{at: at(two, in)})
-	if took < wait*9/10 || took > wait*3/2 {
+	others := []*replacer{two, in}
+	turned, took := round(one, others, stalls{at: at(two, in)})
+	if took < wait*9/10 {
 		t.Fatalf("a round with two members that do not answer took %s; the time for an answer is %s", took, wait)
 	}
 	for _, m := range []*replacer{two, in} {
@@ -160,10 +230,7 @@ func TestReplacing_ARoundWaitsForAMemberNoLongerThanThePolicysTimeForAnAnswer(t 
 	// The machine of the reserve does not answer; custodian two does, and
 	// what it gives is taken in the same round: its offer, and its parcel
 	// as far as there is one.
-	turned, took = timed(one, stalls{at: at(in)})
-	if took > wait*3/2 {
-		t.Fatalf("a round with one member that does not answer took %s; the time for an answer is %s", took, wait)
-	}
+	turned, _ = round(one, others, stalls{at: at(in)})
 	if said := of(turned, string(two.c.kid)); strings.Contains(said, context.DeadlineExceeded.Error()) || strings.Contains(said, "for a key") {
 		t.Fatalf("of custodian two, which answers, the round says %q", said)
 	}
@@ -177,19 +244,13 @@ func TestReplacing_ARoundWaitsForAMemberNoLongerThanThePolicysTimeForAnAnswer(t 
 	// opening, comes, and the rest waits no longer than the time for an
 	// answer from the start — the key of the generation and the parcel are
 	// said, and come with the rounds after.
-	turned, took = timed(one, stalls{at: at(in), slow: wait * 9 / 10})
-	if took > wait*3/2 {
-		t.Fatalf("a round with a member that answers each thing late took %s; the time for an answer is %s", took, wait)
-	}
+	turned, _ = round(one, others, stalls{at: at(in), slow: wait * 9 / 10})
 	if said := of(turned, string(in.c.kid)); strings.Count(said, "for a key: "+context.DeadlineExceeded.Error()) != 1 || !strings.Contains(said, "for its parcel: "+context.DeadlineExceeded.Error()) || strings.Contains(said, "the offer of") {
 		t.Fatalf("of the machine of the reserve, which answered late, the round says %q", said)
 	}
 	// What came is not asked for again: the round after asks it for the key
 	// of the generation alone, which comes; then the parcel is left.
-	turned, took = timed(one, stalls{at: at(in), slow: wait * 9 / 10})
-	if took > wait*3/2 {
-		t.Fatalf("a round with a member that answers each thing late took %s; the time for an answer is %s", took, wait)
-	}
+	turned, _ = round(one, others, stalls{at: at(in), slow: wait * 9 / 10})
 	if said := of(turned, string(in.c.kid)); strings.Contains(said, "for a key") || !strings.Contains(said, "for its parcel: "+context.DeadlineExceeded.Error()) {
 		t.Fatalf("of the machine of the reserve, asked for the key it had not given, the round says %q", said)
 	}
@@ -213,18 +274,18 @@ func TestReplacing_ARoundWaitsForAMemberNoLongerThanThePolicysTimeForAnAnswer(t 
 	if _, err := in2.rs.Asked(question); !errors.Is(err, ErrNotShown) {
 		t.Fatalf("the machine that comes in, asked before it was shown its set: %v", err)
 	}
-	learnt := make(chan error, 1)
-	began := time.Now()
+	learnt, lineage := make(chan error, 1), &waits{}
 	go func() {
-		learnt <- in2.rs.Learn(context.Background(), stalls{hands: x.carrier, at: at(two), gone: gone}, nil)
+		learnt <- in2.rs.Learn(context.Background(), stalls{hands: x.carrier, at: at(two), gone: gone, waits: lineage}, nil)
 	}()
 	select {
 	case err = <-learnt:
-	case <-time.After(4 * wait):
-		t.Fatal("the machine that comes in waited for the lineage of its set past four times the policy's time for an answer")
+	case <-time.After(10 * wait):
+		t.Fatal("the machine that comes in waited for the lineage of its set past ten times the policy's time for an answer")
 	}
-	if took := time.Since(began); took > wait*3/2 || !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("asked of a machine that does not answer, the lineage took %s and came to %v", took, err)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("asked of a machine that does not answer, the lineage came to %v", err)
 	}
+	lineage.within(t, wait, two)
 	_ = results
 }
