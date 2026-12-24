@@ -25,7 +25,6 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
-	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 )
 
 // The standby goes on by itself (ADR 0041): what it has of its own once it
@@ -99,7 +98,7 @@ func (d *drill) turnExecutor(p Policy, s *standbySide, standbyOutbox string, log
 	d.t.Helper()
 	ex, err := New(Config{
 		Policy: p, Outbox: d.outbox, Escrow: d.escrow, Coordinator: d.coord, Audit: d.audit, Events: d.audit.read,
-		IDs: &seqIDs{}, Clock: shared_time.NewSystemClock(), Poll: 20 * time.Millisecond, ConfirmWait: 20 * time.Second,
+		IDs: &seqIDs{}, Clock: d.clock(), Poll: 20 * time.Millisecond, ConfirmWait: 20 * time.Second,
 		StandbyOutbox: standbyOutbox, StandbySentinel: s.verifier, Log: log,
 	})
 	must(d.t, err)
@@ -429,6 +428,16 @@ func (l *lines) count(what string) int {
 	return strings.Count(l.buf.String(), what)
 }
 
+// until waits until the log says what.
+func (l *lines) until(t *testing.T, what string) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); l.count(what) == 0; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the log does not say %q", what)
+		}
+	}
+}
+
 // A generation whose files are still on their way to the authority is
 // waited for: what was missing is noted once, and the generation is
 // recorded when it is whole.
@@ -460,11 +469,7 @@ func TestTheContinuationIsWaitedFor(t *testing.T) {
 	// their way.
 	const noted = "a record in the standby's outbox does not continue the chain"
 	copyFile(t, filepath.Join(side.outbox, sentinel.RecordName(2)), filepath.Join(arriving, sentinel.RecordName(2)))
-	for deadline := time.Now().Add(10 * time.Second); logged.count(noted) == 0; time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("the missing bundle was not noted")
-		}
-	}
+	logged.until(t, noted)
 	time.Sleep(100 * time.Millisecond) // the outbox is read again and again meanwhile
 	select {
 	case r := <-done:

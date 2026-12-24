@@ -17,7 +17,6 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
-	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 )
 
 // The limits on the primary's word (ADR 0017): its TEE must vouch for
@@ -164,7 +163,7 @@ func TestFailoverOnCompromiseWithAPinnedPrimary(t *testing.T) {
 func TestStolenSeedWithoutTheChipIsSilence(t *testing.T) {
 	d := newDrill(t)
 	primary, verifier := primaryTEE(t)
-	pol := d.pinned(primary)
+	pol := d.pinned(primary, silentAfter(1))
 	ctx, cancel := context.WithCancel(context.Background())
 	results := d.attested(ctx, primary)
 	chain := d.waitChain(1)
@@ -450,5 +449,3 @@ func TestStoppedSentinelIsOverdueAfterTheGrace(t *testing.T) {
 }
 
 func escrowTag(d *drill) string { return escrow.KeyTag(d.escrow.PublicKey()) }
-
-func (d *drill) clock() shared_time.Clock { return shared_time.NewSystemClock() }

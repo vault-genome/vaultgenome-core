@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -221,10 +222,7 @@ func TestFailoverWhenATripwireChangedWhileTheSentinelWasDown(t *testing.T) {
 	must(t, err)
 
 	// The policy names the arming, as the operator's does.
-	p := d.policy()
-	p.Schema, p.Signature, p.SentinelArming = "", nil, arming.Digest()
-	p, err = Sign(p, d.operator)
-	must(t, err)
+	p := d.policy(func(p *Policy) { p.SentinelArming = arming.Digest() })
 
 	// While the sentinel is down: the canary is touched, the model changed.
 	must(t, os.WriteFile(d.canary, []byte("read by an intruder"), 0o600))
@@ -253,9 +251,9 @@ func TestFailoverWhenATripwireChangedWhileTheSentinelWasDown(t *testing.T) {
 
 // armedDrill runs the drill's sentinel to its first generation, stops it,
 // and returns that generation, its arming, and a policy that names the
-// arming and bounds how long a sentinel that said `stopped` stands the
-// authority down — as the operator's does.
-func armedDrill(t *testing.T) (*drill, sentinel.SealRecord, sentinel.Arming, Policy) {
+// arming and stands the authority down for graceSeconds, and no longer, on
+// a sentinel that said `stopped` — as the operator's does.
+func armedDrill(t *testing.T, graceSeconds int64) (*drill, sentinel.SealRecord, sentinel.Arming, Policy) {
 	t.Helper()
 	d := newDrill(t, 1.5, -2)
 	first, stop := context.WithCancel(context.Background())
@@ -267,12 +265,7 @@ func armedDrill(t *testing.T) (*drill, sentinel.SealRecord, sentinel.Arming, Pol
 	}
 	arming, _, err := sentinel.ReadArming(d.outbox, d.sentinelKey.Public())
 	must(t, err)
-	p := d.policy()
-	p.Schema, p.Signature, p.SentinelArming = "", nil, arming.Digest()
-	p.Triggers.StoppedGraceSeconds = 1
-	p, err = Sign(p, d.operator)
-	must(t, err)
-	return d, chain[0], arming, p
+	return d, chain[0], arming, d.policy(func(p *Policy) { p.SentinelArming, p.Triggers.StoppedGraceSeconds = arming.Digest(), graceSeconds })
 }
 
 // The record of what the tripwires were armed with is taken away while
@@ -280,7 +273,7 @@ func armedDrill(t *testing.T) (*drill, sentinel.SealRecord, sentinel.Arming, Pol
 // what it finds. To the authority that is a sentinel that did not come
 // back, and it fails over to what was sealed before.
 func TestFailoverWhenTheArmingRecordIsGone(t *testing.T) {
-	d, gen0, _, p := armedDrill(t)
+	d, gen0, _, p := armedDrill(t, 1)
 	must(t, os.Remove(filepath.Join(d.outbox, sentinel.ArmingFile)))
 	must(t, os.WriteFile(d.canary, []byte("read by an intruder"), 0o600))
 	_, err := sentinel.New(sentinel.Config{
@@ -310,10 +303,9 @@ func TestFailoverWhenTheArmingRecordIsGone(t *testing.T) {
 // signed for, it never came back. What it seals from then on comes after
 // its last word that counted, and is not what is restored.
 func TestFailoverWhenTheTripwiresWereArmedAgainWithoutAPolicy(t *testing.T) {
-	d, gen0, arming, p := armedDrill(t)
-	// The authority is watching: the sentinel's last word to it is that it
-	// was stopped, on the arming the policy names.
-	ex, err := d.executor(p)
+	d, gen0, arming, p := armedDrill(t, 60)
+	logged := &lines{}
+	ex, err := d.executor(p, func(cfg *Config) { cfg.Log = slog.New(slog.NewTextHandler(logged, nil)) })
 	must(t, err)
 	reports := make(chan Report, 1)
 	go func() {
@@ -323,6 +315,9 @@ func TestFailoverWhenTheTripwiresWereArmedAgainWithoutAPolicy(t *testing.T) {
 		}
 		reports <- rep
 	}()
+	// The authority is watching: the sentinel's last word to it is that it
+	// was stopped, on the arming the policy names.
+	logged.until(t, "sentinel was stopped by its operator")
 
 	must(t, os.WriteFile(d.canary, []byte("read by an intruder"), 0o600))
 	again, err := sentinel.Rearm(sentinel.Config{Outbox: d.outbox, Key: d.sentinelKey, Wires: []sentinel.Wire{&sentinel.PathWire{Path: d.canary}}})
@@ -333,6 +328,7 @@ func TestFailoverWhenTheTripwiresWereArmedAgainWithoutAPolicy(t *testing.T) {
 	writeModel(t, d.state, "weights planted by the intruder", 9, 9)
 	d.runSentinel(context.Background())
 	planted := d.waitChain(2)[1]
+	d.time.pass(time.Minute) // the policy's grace, with the sentinel speaking on its new arming
 
 	rep := <-reports
 	if rep.Status != StatusRestored || rep.Trigger.Kind != TriggerStoppedOverdue || rep.Genome.KeyID != gen0.KeyID {
@@ -380,7 +376,7 @@ func TestCustodians_WhatWasSealedOnAnotherArmingIsNotRestored(t *testing.T) {
 	must(t, err)
 	q.resign(func(p *Policy) {
 		p.SentinelArming = arming.Digest()
-		p.Triggers.StoppedGraceSeconds = 2
+		p.Triggers.StoppedGraceSeconds, p.Triggers.HeartbeatTimeoutSeconds = 60, 30
 	})
 	q.verifiers, err = q.pol.CustodianVerifiers(simulatedAnchor)
 	must(t, err)
@@ -428,6 +424,7 @@ func TestCustodians_WhatWasSealedOnAnotherArmingIsNotRestored(t *testing.T) {
 		if res := <-rearmed; res.Outcome != sentinel.OutcomeCompromised || res.Compromise.Arming != again.Digest() || res.Last.Generation != planted.Generation {
 			t.Errorf("the sentinel armed again: %+v", res)
 		}
+		q.pass(time.Minute) // the policy's grace
 	}, which...)
 	for n, err := range errs {
 		if err != nil || reports[n].Trigger.Kind != TriggerStoppedOverdue {

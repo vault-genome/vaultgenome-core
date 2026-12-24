@@ -230,9 +230,10 @@ type drillClock struct{ ahead atomic.Int64 }
 
 func (c *drillClock) Now() time.Time                  { return time.Now().Add(time.Duration(c.ahead.Load())) }
 func (c *drillClock) Since(t time.Time) time.Duration { return c.Now().Sub(t) }
+func (c *drillClock) pass(d time.Duration)            { c.ahead.Add(int64(d)) }
 
 // pass lets that much time pass for the custodians and the standby.
-func (q *quorum) pass(d time.Duration) { q.clock.ahead.Add(int64(d)) }
+func (q *quorum) pass(d time.Duration) { q.clock.pass(d) }
 
 // until waits for what a drill is waiting on. What did not come is told
 // with the end of every custodian's log, which says what each was doing.
