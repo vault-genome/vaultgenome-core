@@ -33,10 +33,11 @@ func (c *chipCertificates) verify(report *sevSNPReport, file string) error {
 	if err != nil {
 		return fmt.Errorf("AMD chain: %w", err)
 	}
-	now := time.Now()
+	clock := time.Now
 	if c.now != nil {
-		now = c.now()
+		clock = c.now
 	}
+	now := clock()
 	ask := func() ([]byte, error) { return amdKDSGetVCEKFor(c.kdsURL, report) }
 	holds := func(vcek []byte) (*x509.Certificate, error) {
 		if err := verifyAMDChain(vcek, chain); err != nil {
