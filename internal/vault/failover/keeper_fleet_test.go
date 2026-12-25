@@ -329,8 +329,8 @@ func TestRingKeeper_OfTheTurnTheRingIsInCountsTheTurnsBefore(t *testing.T) {
 // 0 to fleet server 2, from gen1, the generation restored there: each
 // custodian's keeper of turn 1 counts by its board, over the chain of turn
 // 0, which a closed keeper of its own tends once the move is done — the
-// sentinel of turn 1 sealed its first generation, 2, under the custodians'
-// words. Edit, when given, changes the wiring of each custodian's keepers
+// sentinel of turn 1 sealed its first generation, 2: what was restored,
+// under the custodians' words. Edit, when given, changes the wiring of each custodian's keepers
 // of both turns. It returns the keepers of turn 1, the closed keepers of
 // turn 0, that first generation, and the model on server 2.
 func (r *ring) movesToServerTwo(ks map[int]*Keeper, boards map[int]*Board, gen1 sentinel.SealRecord, edit ...func(i int, cfg *KeeperConfig)) (next, closed map[int]*Keeper, first sentinel.SealRecord, restored string) {
@@ -357,7 +357,6 @@ func (r *ring) movesToServerTwo(ks map[int]*Keeper, boards map[int]*Board, gen1 
 	r.primary(2, 1, restored, filepath.Join(r.outboxOf(1, 0), gen1.Bundle), words1)
 	r.heard(2, 1, next)
 	r.wordsTaken(2, 1, next)
-	writeModel(r.t, restored, "weights v4, trained on server 2", 1.5, -2)
 	first = r.sealed(2, 1, 2)
 	for i := 1; i <= 3; i++ {
 		r.continued(r.custodians[i-1], "d-0", 0, 2, gen1, first)

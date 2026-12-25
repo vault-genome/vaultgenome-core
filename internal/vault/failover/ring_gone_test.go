@@ -14,9 +14,11 @@ import (
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 )
 
@@ -190,7 +192,6 @@ func restoredAnew(t *testing.T, later time.Duration, want []audit_event.Kind) {
 	r.primary(2, 1, restored, filepath.Join(r.outboxOf(1, 0), gen0.Bundle), two)
 	r.heard(2, 1, next)
 	r.wordsTaken(2, 1, next)
-	writeModel(t, restored, "weights trained on fleet server 2", 1.5, -2)
 	first := r.sealed(2, 1, gen0.Generation+1)
 	for i, rel := range again {
 		ex, _, err := Resume(r.executorConfig(i))
@@ -293,6 +294,13 @@ func TestRing_TheRestoreConfirmedLastIsTheDecisions(t *testing.T) {
 	open.DecisionID, open.TriggerAt = "d-2", open.TriggerAt.Add(r.life()+time.Second)
 	if err := ex.oneAlarm(open, events, "d-1"); !shared_errors.Is(err, shared_errors.CategoryOperational) || !strings.Contains(err.Error(), "the two are about two alarms") {
 		t.Fatalf("two alarms of a turn of the ring: %v", err)
+	}
+	// The receipt of such a restore names this custodian's release under it.
+	of := receipt.Release{Index: 1, DecisionID: "d-1", RequestID: "req-1", TokenID: "tok-1"}
+	own := ex.ownRelease(open, events, []kms.AuthorizedRelease{{DecisionID: "d-1", RequestID: "req-1", TokenID: "tok-1"}}, "gk-5")
+	if _, err := own(of); !shared_errors.Is(err, shared_errors.CategoryOperational) ||
+		!strings.Contains(err.Error(), "what fleet server 3 restored on the first is no restore of this move: this custodian waits for the one done under the decisions open now") {
+		t.Fatalf("the release a receipt of another alarm names: %v", err)
 	}
 	if err := ex.oneAlarm(open, events, ids.DecisionID("d-0")); err == nil || shared_errors.Is(err, shared_errors.CategoryOperational) {
 		t.Fatalf("a decision that is not on the log: %v", err)

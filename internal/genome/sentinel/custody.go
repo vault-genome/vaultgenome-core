@@ -324,6 +324,10 @@ type custodyState struct {
 	// sentinel started: each was asked once, answered or not. A sentinel
 	// that continues a chain seals nothing before that (awaitsAsking).
 	asked bool
+	// begun and ended count the rounds of asking (AskCustodians); rest is the
+	// round whose end the first generation of a turn waits for when a word is
+	// missing (awaitsRest), 0 while none is waited for.
+	begun, ended, rest int
 	// unasked says that a machine came into the set in force (inForceNow)
 	// and the set has not been asked since; unaskedSaid, that the log has
 	// said what waits for it. The state is not sealed anew for the set
@@ -550,6 +554,9 @@ func (s *Sentinel) AskCustodians(ctx context.Context) {
 	}
 	s.custody.asking.Lock()
 	defer s.custody.asking.Unlock()
+	s.custody.mu.Lock()
+	s.custody.begun++
+	s.custody.mu.Unlock()
 	for i, m := range s.inForce() {
 		actx, cancel := context.WithTimeout(ctx, timeout)
 		raw, err := c.Ask.Word(actx, m.Endpoint)
@@ -561,6 +568,7 @@ func (s *Sentinel) AskCustodians(ctx context.Context) {
 	}
 	s.custody.mu.Lock()
 	s.custody.asked, s.custody.unasked = true, false
+	s.custody.ended = s.custody.begun
 	s.custody.mu.Unlock()
 	s.learn(ctx, timeout)
 }
@@ -865,6 +873,33 @@ func (s *Sentinel) awaitsWords() bool {
 		s.saidAwaiting = true
 		s.log.Info("no generation is sealed yet: the sentinel waits for the custodians' words, so that every share goes to a key its custodian holds",
 			slog.Int("words_needed", c.WordsBeforeFirstSeal), slog.Int("words_held", held))
+	}
+	return true
+}
+
+// awaitsRest reports whether the sentinel of a turn of the ring, holding as
+// many words as the first generation of the turn waits for (awaitsWords),
+// is still to ask the custodians it holds none of once more before it seals
+// that generation, and says so once. A custodian gives its word of the turn
+// when it has confirmed the restore, each at its own pace; and the share of
+// one whose word is not there goes to its escrow key in the policy, which it
+// may have destroyed in a turn before. One that does not answer holds the
+// generation up for no longer than a round of asking begun from now.
+func (s *Sentinel) awaitsRest() bool {
+	if s.ring == nil || s.cfg.Custody.WordsBeforeFirstSeal == 0 || s.last != nil {
+		return false
+	}
+	held := s.wordsHeld()
+	st := s.custody
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if held == len(st.words) || (st.rest != 0 && st.ended >= st.rest) {
+		return false
+	}
+	if st.rest == 0 {
+		st.rest = st.begun + 1
+		s.log.Info("no generation is sealed yet: the custodians whose word the sentinel does not hold are asked once more, so that every share goes to a key its custodian holds",
+			slog.Int("custodians", len(st.words)), slog.Int("words_held", held))
 	}
 	return true
 }

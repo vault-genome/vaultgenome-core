@@ -101,8 +101,22 @@ sentinel takes a word of its turn only. In every turn the sentinel seals
 its first generation only once it holds the words of as many custodians
 as give a key back: it holds none when the turn begins, and what it
 sealed at once would go to the custodians' escrow keys of the policy,
-which they may have destroyed in a turn before. Under the operator's next
-policy the ring begins again at turn 0, on the server the sentinel is on.
+which they may have destroyed in a turn before. A custodian whose word is
+still missing then is asked once more before that seal, for the same
+reason; one that does not answer holds the seal up by that asking and no
+longer. Under the operator's next policy the ring begins again at turn 0,
+on the server the sentinel is on.
+
+The first generation of a later turn is what was restored, sealed as soon
+as the sentinel goes on: the content of the generation the turn goes on
+from, under a key of its own that is dealt to the custodians in force. It
+does not wait for the model to change. That generation is what everybody
+else knows the move by — the custodians' records, the other servers'
+copies, the server itself, which closes at the end of the decision what it
+restored if it did not go on —, and a model that only answers changes
+nothing, ever. A sentinel that halts before it went on seals no such
+generation at its halt (ADR 0045, decision 3): a halt begins no turn. It
+seals it after the lift.
 
 A share is released in a turn: its token names the policy and the turn
 under the custodian's signature, and the custodian's record of the

@@ -80,8 +80,10 @@ func TestRing_ThreeTurnsInARowOnTheProductsCopies(t *testing.T) { threeTurns(t, 
 // server chosen puts the genome restored in its model's place — the tree
 // restored kept —, runs the sentinel of the turn after from the bundle in
 // its own copy of the chain, under the custodians' words of that turn,
-// and once the sentinel holds them its training seals the turn's first
-// generation; the custodians record the move as done by their logs. The
+// and once the sentinel holds them its training goes on, and the sentinel
+// seals the turn's first generation — what was restored, or what training
+// wrote over it before the seal — and what the training wrote; the
+// custodians record the move as done by their logs. The
 // server the ring left says it is halted, its answering stopped with its
 // sentinel. Started again in a turn, a server goes on with that turn:
 // after its first generation, in the chain it sealed, training once more;
@@ -321,8 +323,8 @@ func threeTurns(t *testing.T, own, hands bool) {
 		}
 		if hands {
 			// The server's hand went on from the restore: its sentinel takes the
-			// words of the turn after, and its training seals the turn's first
-			// generation — the tree restored stays the genome released.
+			// words of the turn after and seals the turn's first generation, and
+			// its training goes on — the tree restored stays the genome released.
 			trained := r.marks(move.to, "trained")
 			r.givesWords(turn+1, words)
 			run := r.handRun(move.to, turn+1, nil)
@@ -334,10 +336,10 @@ func threeTurns(t *testing.T, own, hands bool) {
 				t.Fatalf("turn %d: the tree restored on fleet server %d is %s; the genome released %s", turn, move.to, got, last.PayloadSHA256)
 			}
 		} else {
+			// What was restored is the turn's first generation, as it is.
 			canary, results = r.primary(move.to, turn+1, restored, parent, words)
 			r.heard(move.to, turn+1, next)
 			r.wordsTaken(move.to, turn+1, next)
-			writeModel(t, restored, fmt.Sprintf("weights trained on fleet server %d in turn %d", move.to, turn+1), 1.5, -2)
 		}
 		first := r.sealed(move.to, turn+1, last.Generation+1)
 		r.carry() // the first generation of the turn after, to every holder
@@ -472,9 +474,15 @@ func threeTurns(t *testing.T, own, hands bool) {
 		case hands:
 			writeModel(t, r.modelOf(move.to), fmt.Sprintf("more weights trained on fleet server %d in turn %d", move.to, turn+1), 1.5, -2)
 		default:
-			writeModel(t, restored, fmt.Sprintf("more weights trained on fleet server %d in turn %d", move.to, turn+1), 1.5, -2)
+			writeModel(t, restored, fmt.Sprintf("weights trained on fleet server %d in turn %d", move.to, turn+1), 1.5, -2)
 		}
-		last = r.sealed(move.to, turn+1, first.Generation+1)
+		if hands {
+			// Whether the training wrote before the turn's first seal or after
+			// it, the model as it is now is the last generation.
+			last = r.settled(move.to, turn+1)
+		} else {
+			last = r.sealed(move.to, turn+1, first.Generation+1)
+		}
 		for i, m := range last.Custody.Custodians {
 			if m.EscrowKey == r.pol.Custody.Custodians[i].escrowTag() {
 				t.Fatalf("turn %d: generation %d deals custodian %d's share to its escrow key of the policy, and not to the key of its word", turn+1, last.Generation, i+1)
@@ -1194,7 +1202,6 @@ func TestRing_AServerThatDoesNotGoOnLeavesTheTurnToBeMoved(t *testing.T) {
 	canary, results = r.primary(3, 1, restored, parent, two)
 	r.heard(3, 1, next)
 	r.wordsTaken(3, 1, next)
-	writeModel(t, restored, "weights trained on fleet server 3", 1.5, -2)
 	first := r.sealed(3, 1, last.Generation+1)
 	// Its host finds the first record of turn 1 outside the log, as the
 	// executor does; and custodian one records it in one look under it.
@@ -1262,7 +1269,7 @@ func TestRing_AServerThatDoesNotGoOnLeavesTheTurnToBeMoved(t *testing.T) {
 	// outbox of server 3, the generation server 2 sealed in turn 2 is the
 	// parent of nothing a custodian follows, and is not looked at.
 	r.wordsTaken(3, 1, next)
-	writeModel(t, restored, "more weights trained on fleet server 3", 1.5, -2)
+	writeModel(t, restored, "weights trained on fleet server 3", 1.5, -2)
 	newest := r.sealed(3, 1, first.Generation+1)
 	third, err := r.pol.sentinelOf(3)
 	must(t, err)

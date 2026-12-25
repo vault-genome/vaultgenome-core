@@ -1387,6 +1387,20 @@ given release can still open.
   decide no move while such a list is in force. They now confirm no restore
   on that server and give its sentinel no word, and the turn goes to
   another.
+- **A turn of the ring begins with what was restored**
+  (`internal/genome/sentinel`; ADR 0044, decision 2). A move is done
+  by the first generation the new server's sentinel seals in its turn,
+  and the sentinel sealed nothing while the state was what the server
+  had restored. A model that trains ended its move with its first new
+  state, minutes after it was at work again; the server lost in
+  between, the custodians waited its decision out. A model that only
+  answers changes nothing: its move was never done, its server stopped
+  it and destroyed what it had restored when the decision's life ran
+  out, and the ring took it to the next server, and the next. The
+  sentinel now seals what was restored as the turn's first generation,
+  under a key of its own, as soon as its custodians hear it. One of
+  them whose word is missing then is waited for, a quarter of the lease
+  and no longer, so that its share goes to a key it holds.
 
 ## [0.15.0] — 2026-11-29
 

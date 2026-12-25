@@ -411,9 +411,8 @@ func TestRing_AReplacementTheRingGoesOnWith(t *testing.T) {
 
 	// The move: the three released generation 1 to fleet server 2 and
 	// confirmed its restore there, as their logs have it. That server's
-	// sentinel goes on from it under their words of turn 1; the model trains
-	// on there, and the sentinel seals what it became: generation 2, the
-	// first of turn 1.
+	// sentinel goes on from it under their words of turn 1, and seals what
+	// was restored: generation 2, the first of turn 1.
 	restored := t.TempDir()
 	writeModel(t, restored, "weights v2", 1.5, -2)
 	words1, ks1 := &keeperWords{keepers: map[string]*Keeper{}}, map[int]*Keeper{}
@@ -426,7 +425,6 @@ func TestRing_AReplacementTheRingGoesOnWith(t *testing.T) {
 	}
 	canary, results := r.primary(2, 1, restored, filepath.Join(r.outboxOf(1, 0), gen1.Bundle), words1)
 	r.heard(2, 1, ks1)
-	writeModel(t, restored, "weights v3, trained on server 2", 1.5, -2)
 	first := r.sealed(2, 1, 2)
 	// The move is done on their logs: each answers with its keeper of turn
 	// 1, and tends the chain of turn 0 closed beside it. Each holds the two
@@ -642,7 +640,7 @@ func TestRing_AReplacementTheRingGoesOnWith(t *testing.T) {
 	// Turn 2, on fleet server 3: the two that released give their words of
 	// it, and the server's sentinel goes on from the generation restored
 	// under them, learns the set in force from the words and the lineage,
-	// and deals to it what training on the server wrote.
+	// and deals the turn's first generation to it.
 	state, parent := filepath.Join(restores, next.KeyID), filepath.Join(r.outboxOf(2, 1), next.Bundle)
 	placeOf := map[int]uint32{1: 0, 2: 0, 3: 3}
 	words2, ks2 := &keeperWords{keepers: map[string]*Keeper{}}, map[int]*Keeper{}
@@ -653,7 +651,6 @@ func TestRing_AReplacementTheRingGoesOnWith(t *testing.T) {
 	}
 	r.primary(3, 2, state, parent, words2)
 	r.heard(3, 2, ks2)
-	writeModel(t, state, "weights v5, trained on server 3", 1.5, -2)
 	turn2 := r.sealed(3, 2, next.Generation+1)
 	if turn2.Custody == nil || turn2.Custody.InForce != r1.ID() || turn2.Custody.Turn == nil || *turn2.Custody.Turn != 2 || turn2.ParentBundleSHA256 != next.BundleSHA256 {
 		t.Fatalf("the first generation of turn 2: %+v, custody %+v", turn2, turn2.Custody)

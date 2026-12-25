@@ -313,13 +313,17 @@ acpctl failover verify --in failover-1.json --pubkey operator.pem --kid operator
   of their own. `--decision-life` is how long a custodian's decision is
   open, and so how long a share it released waits at the standby for
   the others': fifteen minutes unless the policy says otherwise ("A
-  decision has a life", in §5). `--lost-after` is how long a custodian
-  goes without an answer of another before it holds it lost: five
-  minutes unless the policy says otherwise. Shorter, and a break in the
-  network between two custodians is taken for a loss; longer, and the
-  set stands a custodian short for that much longer. Such a policy is
-  carried out by the custodians themselves: "Under a policy that names
-  custodians", in §5.
+  decision has a life", in §5). Under a policy that names a fleet the
+  whole move must fit in it, on the slowest server of the list: the
+  restore, its gate, and the sealing of what was restored as the first
+  generation of the turn. A server that has not sealed by then closes
+  what it restored, and the turn is decided anew. `--lost-after` is how
+  long a custodian goes without an answer of another before it holds it
+  lost: five minutes unless the policy says otherwise. Shorter, and a
+  break in the network between two custodians is taken for a loss;
+  longer, and the set stands a custodian short for that much longer. Such
+  a policy is carried out by the custodians themselves: "Under a policy
+  that names custodians", in §5.
 - `--stopped-grace` bounds how long a sentinel that said `stopped` stands
   the authority down; not back watching within it, the primary fails over
   (`stopped-overdue`). Without it `stopped` is honoured indefinitely, and the

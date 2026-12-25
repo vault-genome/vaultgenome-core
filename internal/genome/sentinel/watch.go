@@ -428,7 +428,8 @@ func (s *Sentinel) now() time.Time { return s.cfg.Clock().UTC() }
 // fired, halted or not — then, for the sentinel of a fleet's ring, whether
 // the ring moved on (the run ends), whether it halts, and whether its
 // custodians hear it; then seals the state if it settled into something
-// new, then writes a heartbeat.
+// new or into what the turn begins with (maybeSeal), then writes a
+// heartbeat.
 func (s *Sentinel) tick() (Result, bool, error) {
 	var trips []Trip
 	for _, w := range s.cfg.Wires {
@@ -485,10 +486,16 @@ func (s *Sentinel) maybeSeal() {
 		// a start is held to (New).
 		return
 	}
-	if s.awaitsWords() || s.awaitsAsking() {
+	if s.awaitsWords() || s.awaitsAsking() || s.awaitsRest() {
 		return
 	}
-	s.sealAt(fp)
+	// The sentinel of a turn of the ring begins the turn with what was
+	// restored, whether or not the model has changed it since: the first
+	// generation of the turn is what everybody else knows the move by, and
+	// its key is the turn's own, dealt to the custodians in force (ADR 0044,
+	// decision 2). Waited for, a model that only answers would never give it,
+	// and its server would close at the end of the decision what runs there.
+	s.sealAt(fp, s.ring != nil && s.last == nil)
 }
 
 // settled reads the state and says whether it has settled — unchanged for
@@ -507,10 +514,10 @@ func (s *Sentinel) settled() (string, bool) {
 }
 
 // sealAt seals the state the fingerprint fp names, and says whether it
-// did. A seal that fails is tried again once the state settles again: most
-// often the state changed while it was read.
-func (s *Sentinel) sealAt(fp string) bool {
-	if err := s.seal(fp, false); err != nil {
+// did; anew as in seal. A seal that fails is tried again once the state
+// settles again: most often the state changed while it was read.
+func (s *Sentinel) sealAt(fp string, anew bool) bool {
+	if err := s.seal(fp, anew); err != nil {
 		s.seenSince = s.now()
 		s.log.Warn("seal failed; will try again", slog.String("err", err.Error()))
 		return false
@@ -524,7 +531,10 @@ func (s *Sentinel) sealAt(fp string) bool {
 // or no model ran here — the first generation waits for the custodians'
 // words, and so does the model —; false while the state settles, which it
 // does from the halt: what was quiet before it says nothing of what the
-// model writes as it stops.
+// model writes as it stops; and false while a custodian whose word is
+// missing is asked once more before the first generation (awaitsRest). A
+// halt begins no turn: what was restored and is as it was is not sealed, the
+// generation it was restored from holds it.
 func (s *Sentinel) sealOnce() bool {
 	fp, _ := s.settled()
 	switch {
@@ -538,15 +548,18 @@ func (s *Sentinel) sealOnce() bool {
 		return false
 	case s.awaitsWords():
 		return true
+	case s.awaitsRest():
+		return false
 	}
-	return s.sealAt(fp)
+	return s.sealAt(fp, false)
 }
 
 // seal describes the state and, if it is not what was last sealed, seals
 // it as the next generation: bundle, then the key's escrow envelope or,
 // under custody, its shares, then — the commit point — the signed record.
-// With anew, the state is sealed though it is what was last sealed: a
-// generation of the same content under a new key (maybeReseal).
+// With anew, the state is sealed though it is what was last sealed, or what
+// was restored: a generation of the same content under a new key
+// (maybeReseal, maybeSeal).
 func (s *Sentinel) seal(fp string, anew bool) error {
 	src := s.cfg.Source
 	h, err := bundle.Describe(src.Kind(), src.Ref(), src.Capture())
@@ -558,7 +571,11 @@ func (s *Sentinel) seal(fp string, anew bool) error {
 		return nil
 	}
 	if !anew && s.last == nil && s.parent != nil && s.parent.Header.PayloadSHA256 == h.PayloadSHA256 {
-		s.sealedFP = fp // the state as it was restored: the parent holds it
+		// The state as it was restored: the parent holds it. The sentinel of
+		// a turn of the ring that halted seals it once it goes on (maybeSeal).
+		if s.ring == nil {
+			s.sealedFP = fp
+		}
 		return nil
 	}
 	switch {

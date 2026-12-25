@@ -594,8 +594,8 @@ func (r *ring) turnKeeper(i int, turn uint64, server uint32) *Keeper {
 // primary starts the sentinel of a fleet server as the primary's of a turn
 // (Policy.RingSentinelCustody), in the outbox of that turn, its chip
 // vouching for every record: in turn 0 on the state it is given, in a later
-// turn on a tree restored from parentBundle. It asks words for the
-// custodians' words, and deals by them.
+// turn on a tree restored from parentBundle, which is what it seals first
+// there. It asks words for the custodians' words, and deals by them.
 func (r *ring) primary(server uint32, turn uint64, state, parentBundle string, words sentinel.WordSource) (canary string, results <-chan sentinel.Result) {
 	r.t.Helper()
 	custody, err := r.pol.RingSentinelCustody(r.machineVerifiers(), turn, server)

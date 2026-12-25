@@ -568,8 +568,9 @@ func (r *ring) attackerOf(i int, turn uint64, server uint32) *Keeper {
 // goesOn has the custodians given give their words of the turn after the
 // one their move was of to the fleet server it went to, and waits until its
 // hand runs the sentinel of that turn under them and its training's weights
-// are sealed: the first generation of the turn, which it returns with the
-// keepers once every holder has taken it (carry).
+// are sealed. It returns the first generation of the turn — what was
+// restored, or the training's weights where they came before the seal —
+// with the keepers, once every holder has the chain (carry).
 func (r *ring) goesOn(to uint32, turn uint64, custodians ...int) (sentinel.SealRecord, map[int]*Keeper) {
 	r.t.Helper()
 	next := map[int]*Keeper{}
@@ -585,7 +586,9 @@ func (r *ring) goesOn(to uint32, turn uint64, custodians ...int) (sentinel.SealR
 	r.heard(to, turn+1, next)
 	r.wordsTaken(to, turn+1, next)
 	r.marked(to, "trained", trained+1)
-	first := r.settled(to, turn+1)
+	r.settled(to, turn+1)
+	chain, _, err := sentinel.ReadChain(r.outboxOf(to, turn+1), r.servers[to-1].key.Public())
+	must(r.t, err)
 	r.carry()
-	return first, next
+	return chain[0], next
 }

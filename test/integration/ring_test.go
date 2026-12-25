@@ -18,6 +18,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 )
 
 // ringRig is a ring of built programs (ADR 0044, ADR 0045): the servers of
@@ -27,10 +30,12 @@ import (
 // names the fleet —, under the operator's stop list. The custodians are
 // provisioned as a custody rig provisions them (newMachineOn).
 type ringRig struct {
-	x          *xcc
-	machines   *custodyRig
-	policy     string
-	door       string
+	x        *xcc
+	machines *custodyRig
+	policy   string
+	door     string
+	// still says that the model only answers (ringOptions.still).
+	still      bool
 	servers    []*fleetServer
 	custodians []*custodianHost
 	// running are the custodians' runs of sagvd failover, by number, and
@@ -66,6 +71,8 @@ type ringOptions struct {
 	// record of the newest a server holds whole may have been sealed
 	// (`acpctl failover issue --fleet-lag`): the rule's default when empty.
 	lag string
+	// still has the model only answer: it writes nothing into its directory.
+	still bool
 }
 
 // relay is a TCP relay of a test's in front of an address: the policy
@@ -171,6 +178,9 @@ type fleetServer struct {
 	// of its sentinel; chains where it keeps its own chain and its copies of
 	// the others'.
 	model, canary, chains string
+	// runs is where a model that only answers notes that it was started and
+	// that it was stopped (ringOptions.still).
+	runs string
 	// gone says that the rig destroyed it (destroyed).
 	gone bool
 	p    *proc
@@ -209,7 +219,7 @@ type ringReport struct {
 func newRingRig(t *testing.T, o ringOptions) *ringRig {
 	t.Helper()
 	x := newXCC(t)
-	r := &ringRig{x: x, machines: &custodyRig{x: x, redealings: o.reserve > 0, wordCAs: filepath.Join(x.dir, "word-cas.pem")}, policy: filepath.Join(x.dir, "ring.json"),
+	r := &ringRig{x: x, still: o.still, machines: &custodyRig{x: x, redealings: o.reserve > 0, wordCAs: filepath.Join(x.dir, "word-cas.pem")}, policy: filepath.Join(x.dir, "ring.json"),
 		running: map[int]*proc{}, reports: map[int]string{}, relays: map[string]*relay{}}
 	state, rightResp := modelGenomeDir(t, "AADAPwAAAMA=", "AACAPgAAQEA=") // [1.5, -2], [0.25, 3]
 	right := filepath.Join(x.dir, "right.json")
@@ -344,11 +354,18 @@ func (r *ringRig) newServer(t *testing.T, i uint32, model string) *fleetServer {
 	sec := func(p ...string) string { return filepath.Join(append([]string{x.secrets}, p...)...) }
 	// The model trains while it is let: its weights change every three
 	// seconds, written whole and put in place, and the sentinel seals each
-	// state once it settles — the first generation of a turn too, which does
-	// the move (a state that does not change seals nothing new).
+	// state once it settles; beside that, what was restored as the first
+	// generation of a turn, which does the move. A model that is still only
+	// answers, and its server notes, beside it, each time it was started and
+	// each time it was stopped.
 	weights := filepath.Join(s.model, "adapter", "adapter_model.safetensors")
 	train := "trap 'exit 0' TERM; i=0; while :; do i=$((i+1)); echo \"lora weights, epoch $i\" > " + weights + ".next && mv " + weights + ".next " +
 		weights + "; sleep 3; done"
+	s.runs = filepath.Join(dir, "runs")
+	work, command := "train", train
+	if r.still {
+		work, command = "answer", "trap 'echo stopped >> "+s.runs+"; exit 0' TERM; echo started >> "+s.runs+"; while :; do sleep 1; done"
+	}
 	s.chains = filepath.Join(dir, "chains")
 	s.cfg = x.destinationConfig(t, name, map[string]any{
 		"source_authority": map[string]any{},
@@ -359,7 +376,7 @@ func (r *ringRig) newServer(t *testing.T, i uint32, model string) *fleetServer {
 			"gate": map[string]any{"command": []string{r.door, "{genome}"}, "atol": 1e-3, "rtol": 1e-3, "required": true},
 			"ring": map[string]any{
 				"server": i, "sentinel_key": s.seed, "chains_dir": s.chains, "model_dir": s.model, "every_seconds": 1,
-				"train": map[string]any{"command": []string{"sh", "-c", train}},
+				work: map[string]any{"command": []string{"sh", "-c", command}},
 				// The servers ask one another as the custodians ask them: under
 				// the deployment's CA, with a client certificate of it.
 				"transport": map[string]any{"tls": map[string]any{"enabled": true, "client_cert": sec("acp-compute", "tls", "client.crt"),
@@ -699,10 +716,10 @@ func (r *ringRig) standsFor(t *testing.T, turn uint64, d time.Duration) {
 		r.alive(t)
 		for i := 1; i <= len(r.custodians); i++ {
 			if r.said(i, "the move of the turn is done: the server went on, and the ring is in the turn after", field("turn", turn)) {
-				t.Fatalf("custodian %d recorded the move of turn %d under the operator's stop", i, turn)
+				t.Fatalf("custodian %d recorded the move of turn %d, and the ring was to stand in it", i, turn)
 			}
 			if rep := r.report(t, i); rep != nil && rep.Ring != nil && rep.Ring.Turn > turn {
-				t.Fatalf("custodian %d reports the ring in turn %d under the operator's stop", i, rep.Ring.Turn)
+				t.Fatalf("custodian %d reports the ring in turn %d, and it was to stand in turn %d", i, rep.Ring.Turn, turn)
 			}
 		}
 	}
@@ -1380,6 +1397,79 @@ func TestLiveRing_AMoveThatComesToNothingGoesToAnotherServer(t *testing.T) {
 		}
 	}
 	t.Logf("the restore on fleet server %d failed at its gate, and with one custodian of three gone the move of turn 0 went to fleet server %d", broken(), to)
+}
+
+// sealedIn is the chain fleet server s's sentinel sealed as the primary of
+// turn, each record held to that sentinel's key.
+func (r *ringRig) sealedIn(t *testing.T, s uint32, turn uint64) []sentinel.SealRecord {
+	t.Helper()
+	seed, err := os.ReadFile(r.server(s).seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := crypto.SigningKeyFromSeed(crypto.SuiteEd25519, seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer key.Zeroize()
+	chain, _, err := sentinel.ReadChain(r.outbox(s, turn), key.Public())
+	if err != nil {
+		t.Fatalf("the chain fleet server %d sealed in turn %d: %v", s, turn, err)
+	}
+	return chain
+}
+
+// A model that only answers goes round the ring as one that trains does
+// (ADR 0044, decision 2). It writes nothing, ever: the first generation of
+// each turn is what was restored there, sealed as soon as the custodians
+// hear the server's sentinel, and the move is done by it. Past the life of
+// the decisions it was made by, the model still runs where it went, started
+// once and never stopped, and no custodian decided anything more; and when
+// that server is destroyed the turn after moves as the first did.
+func TestLiveRing_AModelThatWritesNothingGoesRound(t *testing.T) {
+	r := newRingRig(t, ringOptions{servers: 4, still: true})
+	r.waitHeld(t, 0, 1)
+	r.waitWhole(t, 0, 1)
+	before := r.sealedIn(t, 1, 0)
+	if len(before) != 1 {
+		t.Fatalf("the model writes nothing, and fleet server 1 sealed %d generations of it", len(before))
+	}
+	first, on := before[0], uint32(1)
+	for turn := range uint64(2) {
+		gone := time.Now()
+		r.destroyed(t, on)
+		on = r.moved(t, turn, on, 2*time.Minute)
+		done := time.Since(gone)
+		if turn == 0 {
+			r.standsFor(t, 1, 35*time.Second) // a decision lives 30 s
+		}
+		r.waitHeld(t, turn+1, on)
+		r.waitWhole(t, turn+1, on)
+		chain := r.sealedIn(t, on, turn+1)
+		if len(chain) != 1 || chain[0].Generation != turn+1 || chain[0].ParentBundleSHA256 != before[0].BundleSHA256 || chain[0].PayloadSHA256 != first.PayloadSHA256 || chain[0].KeyID == before[0].KeyID {
+			t.Fatalf("fleet server %d went on in turn %d from %+v with %+v", on, turn+1, before[0], chain)
+		}
+		if runs, err := os.ReadFile(r.server(on).runs); err != nil || string(runs) != "started\n" {
+			t.Fatalf("the model on fleet server %d: %q, %v; it was to run on from its start", on, runs, err)
+		}
+		before = chain
+		t.Logf("turn %d: the model, which writes nothing, went to fleet server %d, and every custodian had the move %s after its server was destroyed", turn, on, done.Round(100*time.Millisecond))
+	}
+	for i := 1; i <= len(r.custodians); i++ {
+		r.running[i].stop()
+	}
+	for i := 1; i <= len(r.custodians); i++ {
+		for turn := range uint64(2) {
+			if n := len(r.choicesIn(t, i, turn)); n > 1 {
+				t.Errorf("custodian %d decided the move of turn %d %d times", i, turn, n)
+			}
+		}
+		for _, e := range r.custodians[i-1].auditEvents(t) {
+			if e.Kind == "FAILOVER_NOT_COMPLETED" {
+				t.Errorf("custodian %d closed a decision: %s", i, e.Payload)
+			}
+		}
+	}
 }
 
 // The operator's stop before an alarm, and its lift (stage 4 of the plan,
