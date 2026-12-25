@@ -90,6 +90,7 @@ func (r *failoverRun) turns(ctx context.Context, host *custodianHost) (int, erro
 		if err := watcher.Keep(r.lastWord, r.logger); err != nil {
 			return failoverExitFailed, err
 		}
+		host.ring.watch.Store(watcher)
 		sid, err := ringSentinel(r.pol, ring.Primary)
 		if err != nil {
 			return failoverExitFailed, err
@@ -278,7 +279,8 @@ func (r *failoverRun) afterADecline(ctx context.Context, ring failover.Ring) err
 // (seat) —, keeps the turn the ring is in by its log (tendTurn), is a member
 // of the re-dealings of its set, and answers at its listener. A machine of
 // the reserve waits until a re-dealing brings it into the set, and then
-// does the same in the place it was given (startReserve).
+// does the same in the place it was given (startReserve). Its console, where
+// it has one, answers before either (openConsole).
 func startRing(ctx context.Context, cfg Config, clock shared_time.Clock, mat *materials, pol failover.Policy, keys failover.CustodianKeys, inReserve bool, poll time.Duration, logger *slog.Logger) (*custodianHost, error) {
 	h, err := newCustodianHost(cfg, clock, mat, pol, keys, logger)
 	if err != nil {
@@ -287,23 +289,16 @@ func startRing(ctx context.Context, cfg Config, clock shared_time.Clock, mat *ma
 	if err := h.openRing(poll); err != nil {
 		return nil, err
 	}
+	come := func() error { return h.come(ctx, poll) }
+	steps := []func() error{h.openConsole, come, h.redeal, h.listen}
 	if inReserve {
-		if err := startReserve(ctx, h, poll, func() error { return h.come(ctx, poll) }); err != nil {
+		steps = []func() error{h.openConsole, func() error { return startReserve(ctx, h, poll, come) }}
+	}
+	for _, step := range steps {
+		if err := step(); err != nil {
+			h.ring.close()
 			return nil, err
 		}
-		return h, nil
-	}
-	if err := h.come(ctx, poll); err != nil {
-		h.ring.close()
-		return nil, err
-	}
-	if err := h.redeal(); err != nil {
-		h.ring.close()
-		return nil, err
-	}
-	if err := h.listen(); err != nil {
-		h.ring.close()
-		return nil, err
 	}
 	return h, nil
 }

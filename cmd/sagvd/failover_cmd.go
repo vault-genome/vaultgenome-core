@@ -154,6 +154,8 @@ func runFailoverCmd(ctx context.Context, args []string) (int, error) {
 		}
 	} else {
 		switch {
+		case cfg.CrossCloud.Custody.Console.Enabled():
+			return failoverExitFailed, fmt.Errorf("failover: crosscloud.custody.console: a custodian's console tells of the fleet it keeps the keys of (ADR 0046), and policy serial %d names none", pol.Serial)
 		case outbox == "":
 			return failoverExitFailed, errors.New("failover: -outbox required: the primary's outbox, replicated here")
 		case pol.ContinuesChain() && standbyOutbox == "":
@@ -618,10 +620,11 @@ func (r *failoverRun) onTheLog(resumed bool, act func(*failover.Executor) error)
 	}
 	defer func() { _ = xcc.Close() }()
 	if r.host != nil {
-		// What reads the custodian's log beside the failover — its board, its
-		// copier — reads it through this handle for as long as it is open
-		// (custodianHost.readLog): the run holds the floor meanwhile.
-		r.host.logOpen.Store(&openLog{events: xcc.AuditChain.Events})
+		// What takes the custodian's log beside the failover — its board and
+		// its copier, which read it, and its console, which puts there what a
+		// person did — takes it through this handle for as long as it is open
+		// (custodianHost.besideTheActs): the run holds the floor meanwhile.
+		r.host.logOpen.Store(&openLog{events: xcc.AuditChain.Events, record: xcc.record})
 		defer r.host.logOpen.Store(nil)
 	}
 	suites, err := r.cfg.Crypto.Policy()

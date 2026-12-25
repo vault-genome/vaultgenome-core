@@ -1288,11 +1288,19 @@ type CustodianHostConfig struct {
 	// there: keep it, as keys_dir, on storage that is neither snapshotted
 	// nor backed up.
 	RedealingsDir string `json:"redealings_dir,omitempty"`
+
+	// Console is where people's consoles reach this machine, under a policy
+	// that names a fleet (ADR 0046): to be told what it knows of the fleet,
+	// and to bring it the operator's stop list. An address of its own, and a
+	// directory of its own: a daemon on this host with a console has
+	// another. crosscloud.operator_stop.list_path is written by it: the
+	// process needs its directory writable.
+	Console ConsoleConfig `json:"console,omitempty"`
 }
 
 // Set reports whether the section says anything.
 func (c CustodianHostConfig) Set() bool {
-	return c.KeysDir != "" || c.ListenAddress != "" || c.TLS.Enabled || c.PeerCA != "" || c.RedealingsDir != ""
+	return c.KeysDir != "" || c.ListenAddress != "" || c.TLS.Enabled || c.PeerCA != "" || c.RedealingsDir != "" || c.Console != ConsoleConfig{}
 }
 
 // OperatorStopConfig points at the operator's stop list and the public
@@ -1695,6 +1703,17 @@ func (c Config) Validate() error {
 			}
 			if h.TLS.Enabled && (h.TLS.ServerCert == "" || h.TLS.ServerKey == "") {
 				errs = append(errs, errors.New("crosscloud.custody.tls.server_cert and server_key required when crosscloud.custody.tls.enabled=true"))
+			}
+			if d := h.Console; d != (ConsoleConfig{}) {
+				if d.ListenAddress == "" || d.Dir == "" {
+					errs = append(errs, errors.New("crosscloud.custody.console: listen_address and dir go together"))
+				}
+				if d.Dir != "" && c.Console.Dir != "" && filepath.Clean(d.Dir) == filepath.Clean(c.Console.Dir) {
+					errs = append(errs, errors.New("crosscloud.custody.console.dir and console.dir must be different directories: each console has its own certificate, people and invites"))
+				}
+				if sameListenPort(d.ListenAddress, h.ListenAddress, c.Console.ListenAddress, c.Vault.ListenAddress, c.HTTPAPI.ListenAddress, c.Health.ListenAddress) {
+					errs = append(errs, errors.New("crosscloud.custody.console.listen_address must not share a port with crosscloud.custody.listen_address, console.listen_address, vault.listen_address, http_api.listen_address or health.listen_address"))
+				}
 			}
 		}
 	}

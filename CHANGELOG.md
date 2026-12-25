@@ -926,6 +926,21 @@ given release can still open.
   may read the people list by itself (`GET /v1/console/people`). A
   deployment's directory, its people and the passes it gave are what they
   were.
+- **A custodian answers the consoles of the fleet's people** (ADR 0046,
+  decisions 1, 2, 3 and 6; `cmd/sagvd`). `crosscloud.custody.console`
+  (`listen_address`, `dir`) opens a listener of its own in `sagvd failover
+  custodian`, under a policy that names a fleet: on every custodian, and on
+  a machine of the reserve before it has a place. `POST /v1/console/fleet`
+  gives a person what the machine knows of the fleet. The ring is counted
+  for it once a second at most, beside the custodian's acts: while one of
+  them has the log, an older count is told for up to 15 seconds, with the
+  moment it was made, and after that the machine says that it cannot tell.
+  `PUT /v1/console/stop` takes the operator's next stop list. A stop is in
+  force first and on the record after, so that no act on the log keeps it
+  back; what is not recorded yet is kept beside, through a restart too. A
+  lift is on the record first. The operator is an owner with no invitation,
+  by the key that signs the policy and the list; a machine whose operator's
+  key is not Ed25519 does not start a console. Off by default.
 
 ### Changed
 

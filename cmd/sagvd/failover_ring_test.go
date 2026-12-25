@@ -30,12 +30,16 @@ import (
 
 // ringPolicy is the fixture's policy of three custodians as a ring's (ADR
 // 0044): the fleet of fleettest stands where the standby stood. edit makes
-// one of the custodians this authority, or none when nil.
-func (f *failoverFixture) ringPolicy(t *testing.T, name string, edit func(c *failover.Custody)) (string, failover.Policy) {
+// one of the custodians this authority, or none when nil; with edits the
+// policy once it has its fleet, before the operator signs it.
+func (f *failoverFixture) ringPolicy(t *testing.T, name string, edit func(c *failover.Custody), with ...func(p *failover.Policy)) (string, failover.Policy) {
 	t.Helper()
 	p := f.readPolicy(t, f.custodyPolicyWith(t, name, edit))
 	p.Schema, p.Signature = "", nil
 	fleettest.Of(t, &p)
+	for _, w := range with {
+		w(&p)
+	}
 	signed, err := failover.Sign(p, f.operator)
 	require.NoError(t, err)
 	require.Equal(t, failover.SchemaV5, signed.Schema)

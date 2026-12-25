@@ -17,6 +17,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/audit/chain"
 	"github.com/vault-genome/vaultgenome-core/internal/audit/store"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/idle"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
@@ -111,6 +112,24 @@ func (m *crossCloudMaterials) Close() error {
 	return err
 }
 
+// record puts one event on the log these materials hold open.
+func (m *crossCloudMaterials) record(kind audit_event.Kind, payload []byte) error {
+	_, err := m.AuditEmitter.Emit(kind, payload, "", "", "")
+	return err
+}
+
+// operatorKey is the pinned operator key, of a suite this host accepts.
+func operatorKey(cfg OperatorStopConfig, pol kms.SignaturePolicy) (crypto.SuitePublicKey, error) {
+	pub, err := loadSigningPublicKey(cfg.PublicKeyPath)
+	if err == nil {
+		err = pol.CheckAcceptedKey("operator key "+cfg.KeyID, pub.Suite)
+	}
+	if err != nil {
+		return crypto.SuitePublicKey{}, fmt.Errorf("public_key_path %q: %w", cfg.PublicKeyPath, err)
+	}
+	return pub, nil
+}
+
 // loadOperatorStop reads the operator's stop list and verifies it under
 // the pinned operator key.
 func loadOperatorStop(cfg OperatorStopConfig, pol kms.SignaturePolicy) (revocation.List, error) {
@@ -121,12 +140,9 @@ func loadOperatorStop(cfg OperatorStopConfig, pol kms.SignaturePolicy) (revocati
 // readOperatorStop is loadOperatorStop that gives the list's bytes too, as
 // they were read and verified.
 func readOperatorStop(cfg OperatorStopConfig, pol kms.SignaturePolicy) (revocation.List, []byte, error) {
-	pub, err := loadSigningPublicKey(cfg.PublicKeyPath)
+	pub, err := operatorKey(cfg, pol)
 	if err != nil {
-		return revocation.List{}, nil, fmt.Errorf("public_key_path %q: %w", cfg.PublicKeyPath, err)
-	}
-	if err := pol.CheckAcceptedKey("operator key "+cfg.KeyID, pub.Suite); err != nil {
-		return revocation.List{}, nil, fmt.Errorf("public_key_path %q: %w", cfg.PublicKeyPath, err)
+		return revocation.List{}, nil, err
 	}
 	raw, err := os.ReadFile(cfg.ListPath)
 	if err != nil {

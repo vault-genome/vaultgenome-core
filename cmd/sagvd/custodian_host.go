@@ -136,12 +136,14 @@ type custodianHost struct {
 	// everything on this host that goes by it: a release of its failover,
 	// its keepers' destructions, the rounds of its re-dealings and its
 	// hearing of removals. One reader, with one memory: a list older than
-	// one any of them has gone by is refused to all of them
-	// (newOperatorStopSource). Each of the three below reads by it, and is
-	// made where it is (newCustodianHost): stopsAll says whether the
+	// one any of them has gone by is refused to all of them (operatorStop).
+	// Each of those below reads by it, and is made where it is
+	// (newCustodianHost): stops gives the list, stopsAll says whether the
 	// operator's stop of everything stands, for the rounds; removals gives
 	// what the list removes, for the hearing; and every keeper's
-	// configuration takes its stop from it (keeperConfig).
+	// configuration takes its stop from it (keeperConfig). The console
+	// shows the list by it, and puts the operator's next one in its place.
+	stop     *operatorStop
 	stops    trust.StopListSource
 	stopsAll func() (bool, string, error)
 	removals func() (hearing.Removals, error)
@@ -607,9 +609,10 @@ func newCustodianHost(cfg Config, clock shared_time.Clock, mat *materials, pol f
 	}
 	// A custodian does not start on a stop list it cannot verify: without a
 	// valid list nothing is released, and nothing destroyed.
-	if h.stops, _, err = newOperatorStopSource(cfg.CrossCloud.OperatorStop, sigPol); err != nil {
+	if h.stop, err = openOperatorStop(cfg.CrossCloud.OperatorStop, sigPol); err != nil {
 		return nil, fmt.Errorf("failover: crosscloud.operator_stop: %w", err)
 	}
+	h.stops = h.stop.list
 	h.stopsAll = func() (bool, string, error) {
 		list, err := h.stops()
 		if err != nil || !list.StopAll {
@@ -1110,6 +1113,23 @@ type (
 	journal    = func(act journalAct) error
 )
 
+// onItsLog is this custodian's log for one act on it (journal), under the
+// floor: opened, verified end to end, for each thing there is to record, and
+// closed again, so that other releases can run meanwhile. It is opened with
+// the keys the command holds, and nothing is unsealed.
+func (h *custodianHost) onItsLog(act journalAct) error {
+	xcc, err := openCrossCloudMaterials(h.cfg, h.clock, h.mat.crossCloud)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = xcc.Close() }()
+	events, err := xcc.AuditChain.Events()
+	if err != nil {
+		return err
+	}
+	return act(events, xcc.record)
+}
+
 // redealJournal is the re-dealings' Journal. What a round puts on the log
 // it puts there when nothing else has the log (whenTheFloorIsFree): a
 // failover holds it for as long as it is carried out. And nothing once the
@@ -1297,42 +1317,28 @@ func peerClient(hc CustodianHostConfig) (*http.Client, error) {
 	return &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, nil
 }
 
+// sign signs under the key the policy names for this machine.
+func (h *custodianHost) sign(msg []byte) ([]byte, error) {
+	return h.mat.Store.Sign(h.mat.AuthoritySigningKeyID, keys.PurposeSigningAuthority, msg)
+}
+
 // keeperConfig is what every keeper of this host has: the policy, its
 // keys, the key it signs its word under, its chip, and its audit log.
 func (h *custodianHost) keeperConfig() failover.KeeperConfig {
-	cfg, clock, mat := h.cfg, h.clock, h.mat
+	mat := h.mat
 	kc := failover.KeeperConfig{
 		Policy: h.pol, CustodianKeys: h.keys,
 		SigningKeyID: mat.AuthoritySigningKeyID,
 		SigningKey:   crypto.SuitePublicKey{Suite: mat.AuthoritySigningSuite, Bytes: mat.AuthoritySigningPublicKey},
-		Sign: func(msg []byte) ([]byte, error) {
-			return mat.Store.Sign(mat.AuthoritySigningKeyID, keys.PurposeSigningAuthority, msg)
-		},
-		Chip: mat.Producer, ChipKind: mat.Provider, Clock: clock, Log: h.logger,
+		Sign:         h.sign,
+		Chip:         mat.Producer, ChipKind: mat.Provider, Clock: h.clock, Log: h.logger,
 		// The operator's stop, under which a keeper destroys nothing: by the
 		// host's one reader of the list.
 		Stop: failover.StopList(h.stops),
 		// Its own copy of the chain it tends, which a policy after this one
 		// tends that chain on from (chainsBefore).
-		CopyTo: h.chains,
-		// The log is opened, verified end to end, for each thing there is to
-		// record, and closed again: other releases can run meanwhile. It is
-		// opened with the keys the command holds, and nothing is unsealed.
-		Journal: func(act func([]audit_event.AuditEvent, func(audit_event.Kind, []byte) error) error) error {
-			xcc, err := openCrossCloudMaterials(cfg, clock, mat.crossCloud)
-			if err != nil {
-				return err
-			}
-			defer func() { _ = xcc.Close() }()
-			events, err := xcc.AuditChain.Events()
-			if err != nil {
-				return err
-			}
-			return act(events, func(kind audit_event.Kind, payload []byte) error {
-				_, err := xcc.AuditEmitter.Emit(kind, payload, "", "", "")
-				return err
-			})
-		},
+		CopyTo:  h.chains,
+		Journal: h.onItsLog,
 	}
 	if h.kept != nil {
 		// What a re-dealing put in force for it, the lineage it was shown when

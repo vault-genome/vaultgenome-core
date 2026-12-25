@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
@@ -59,17 +60,25 @@ type ringSide struct {
 	// (fleetChains).
 	last *failover.Ring
 	runs sync.WaitGroup
+
+	// console is this machine's console, where its configuration has one
+	// (openConsole), and watch the watch of the turn's primary the run keeps
+	// (failoverRun.turns), whose last look the console tells of.
+	console *custodianConsole
+	watch   atomic.Pointer[failover.Watcher]
 }
 
-// errLogTaken is what reads this custodian's log beside the acts that
-// change it (readLog) is told when the log is another's for longer than a
-// moment, and not open through a handle it may read by.
+// errLogTaken is what takes this custodian's log beside the acts that change
+// it (besideTheActs) is told when the log is another's for longer than a
+// moment, and not open through a handle it may take it by.
 var errLogTaken = errors.New("failover: this custodian's audit log is held by an act on it for longer than a moment; it is read again at the next count")
 
-// openLog is the log as what holds the floor has it open, for what reads it
-// beside (readLog): a failover, for as long as it is carried out.
+// openLog is the log as what holds the floor has it open, for what takes it
+// beside (besideTheActs): a failover, for as long as it is carried out. It
+// is read, and one event is put on it, through the one handle.
 type openLog struct {
 	events func() ([]audit_event.AuditEvent, error)
+	record func(kind audit_event.Kind, payload []byte) error
 }
 
 // openRing makes this host a custodian of a ring's: what verifies a fleet
@@ -172,8 +181,12 @@ func (rs *ringSide) boardNow() *failover.Board {
 	return rs.board
 }
 
-// close stops the board's questions and the copier, and waits for them.
+// close stops the console, the board's questions and the copier, and waits
+// for them.
 func (rs *ringSide) close() {
+	if rs.console != nil {
+		rs.console.close()
+	}
 	rs.mu.Lock()
 	cancel := rs.cancel
 	rs.mu.Unlock()
@@ -307,30 +320,65 @@ func (h *custodianHost) sayRing(head, msg, what string) {
 	}
 }
 
-// readLog is this custodian's log as it stands, for what reads it beside
-// the acts that change it: its board and its copier. The log is one
-// handle's at a time. What holds the floor with the log open — a failover,
-// for as long as it is carried out — has it read through that handle
-// (logOpen). With the floor free it is opened for the read alone, under
-// the floor. Held by an act that has not opened it, or has closed it, it is
-// looked at again in a moment — for no longer than the hearing waits for
-// the floor (floorWait): a board that cannot read the log counts nothing
-// until it can (failover.BoardConfig.Events).
-func (h *custodianHost) readLog() ([]audit_event.AuditEvent, error) {
+// besideTheActs takes this custodian's log for a moment beside the acts that
+// change it. The log is one handle's at a time. What holds the floor with
+// the log open — a failover, for as long as it is carried out — has it taken
+// through that handle (logOpen). With the floor free, by is given no handle
+// and has the floor. Held by an act that has not opened it, or has closed
+// it, it is looked at again in a moment — for no longer than the hearing
+// waits for the floor (floorWait).
+func (h *custodianHost) besideTheActs(by func(open *openLog) error) error {
 	const look = 2 * time.Millisecond
 	for waited, wait := time.Duration(0), h.floorWait(); ; waited += look {
 		if open := h.logOpen.Load(); open != nil {
-			return open.events()
+			return by(open)
 		}
 		if h.floor.TryLock() {
 			defer h.floor.Unlock()
-			return readAuditEvents(h.cfg.CrossCloud, h.auditKeys)
+			return by(nil)
 		}
 		if waited >= wait {
-			return nil, errLogTaken
+			return errLogTaken
 		}
 		time.Sleep(look)
 	}
+}
+
+// readLog is this custodian's log as it stands, for what reads it beside
+// the acts that change it: its board, its copier and its console. With the
+// floor free it is opened for the read alone. A board that cannot read the
+// log counts nothing until it can (failover.BoardConfig.Events).
+func (h *custodianHost) readLog() (events []audit_event.AuditEvent, err error) {
+	err = h.besideTheActs(func(open *openLog) error {
+		if open != nil {
+			events, err = open.events()
+		} else {
+			events, err = readAuditEvents(h.cfg.CrossCloud, h.auditKeys)
+		}
+		return err
+	})
+	return events, err
+}
+
+// recordBeside puts one event on this custodian's log beside the acts that
+// change it — what a person did at its console —, through the handle of a
+// failover that has the log open, or with the log opened for it. The
+// keepers of the tending are told, as they are of what a run records beside
+// them (recordedBeside). While an act has the log for longer than a moment
+// nothing is put there, and that is said (errLogTaken).
+func (h *custodianHost) recordBeside(kind audit_event.Kind, payload []byte) error {
+	err := h.besideTheActs(func(open *openLog) error {
+		if open != nil {
+			return open.record(kind, payload)
+		}
+		return h.onItsLog(func(_ []audit_event.AuditEvent, record func(audit_event.Kind, []byte) error) error {
+			return record(kind, payload)
+		})
+	})
+	if err == nil {
+		h.recordedBeside()
+	}
+	return err
 }
 
 // ringProgress is how far this custodian's log has the ring (failover.
