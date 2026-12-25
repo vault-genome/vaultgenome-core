@@ -42,8 +42,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Without the test of saving. A save panel, any program's, waits for the system's icons, and what draws them on
-          # macOS 26 dies in Metal at each start on this machine. The package is held to that test on macOS 15, below.
+          # Without the test of saving. A save panel, any program's, waits for the service that draws icons, and on this
+          # machine that aborts in Metal, by the system's own reports. On macOS 15, below, the package is held to it.
           - {system: macos, runner: macos-26-intel, without: TestWindowSaves, programs: "vgconsole-darwin-arm64 vgconsole-darwin-amd64"}
           - {system: windows, runner: windows-2025, programs: "vgconsole-windows-amd64.exe vgconsole-windows-arm64.exe"}
           # A program is linked with the libraries of the system it is made on, and runs there and on later ones.

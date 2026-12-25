@@ -9,10 +9,6 @@ esac
 
 # shellcheck disable=SC2016 # the names in the last one are PowerShell's
 makes() {
-  if [ "$RUNNER_OS-$RUNNER_ARCH" = Windows-ARM64 ]; then # the package is made elsewhere, and is there
-    pwsh -NoProfile -Command 'exit (Start-Process (Get-Item "dist\*-setup.exe").FullName "/VERYSILENT", "/SUPPRESSMSGBOXES" -Wait -PassThru).ExitCode'
-    return
-  fi
   rm -rf dist
   case "$RUNNER_OS" in
     Linux) deploy/console/make-linux-app.sh "$VERSION" bin dist && sudo apt-get install -qy --reinstall ./dist/vault-genome_*.deb ;;

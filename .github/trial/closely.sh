@@ -7,22 +7,9 @@ bad=0
 # shellcheck source=/dev/null
 . .github/trial/window.sh
 ELSEWHERE=TestWindowShowsNothingElse
-[ "$RUNNER_OS-$RUNNER_ARCH" != Windows-X64 ] || ELSEWHERE="$ELSEWHERE $ELSEWHERE $ELSEWHERE $ELSEWHERE $ELSEWHERE $ELSEWHERE"
+[ "$RUNNER_OS" != Windows ] || ELSEWHERE="$ELSEWHERE $ELSEWHERE $ELSEWHERE $ELSEWHERE $ELSEWHERE $ELSEWHERE"
 makes > makes.log 2>&1 || { tail -40 makes.log; exit 2; }
 mkdir -p look
-
-# How long the system takes to name a process, as the tests ask it to again and again.
-if [ "$RUNNER_OS" = Windows ]; then
-  for _ in 1 2 3 4; do
-    began="$(date +%s%N)"
-    powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='explorer.exe'\" | ForEach-Object { \$_.ProcessId }"
-    echo "asked for a process: $((($(date +%s%N) - began) / 1000000)) ms"
-  done
-fi
-if [ "$RUNNER_OS-$RUNNER_ARCH" = Windows-ARM64 ]; then
-  go test -count=1 -v -timeout 15m -tags window ./deploy/console 2>&1 | grep -v '^=== '
-  exit "${PIPESTATUS[0]}"
-fi
 
 # An icon asked of the system by a program of its own. A panel has icons, and waits for whoever keeps them.
 icon() {

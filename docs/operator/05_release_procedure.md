@@ -97,10 +97,12 @@ The tag push runs `.github/workflows/release.yml`:
    install the package as a person does, open the application, watch it
    (`go test -tags window ./deploy/console`), and take it off. The same
    packages are then tried on other machines they are for: Windows on Arm, a
-   later Ubuntu, and, at a tag alone, a Mac with Apple silicon and an older
-   macOS. GitHub has few of those Macs and ends a job that has waited a
+   later Ubuntu, an older macOS, and, at a tag alone, a Mac with Apple
+   silicon. GitHub has few of those Macs and ends a job that has waited a
    quarter of an hour for one: run the failed jobs again (`gh run rerun
-   --failed`). The build job takes the packages from them and holds the
+   --failed`). Its Macs with macOS 26 seldom show any program a save panel:
+   the older macOS is where saving is tried. The build job takes the
+   packages from these jobs and holds the
    SHA-256 of every `vgconsole` they were packed from to the one it builds
    itself. A system whose application is not made, or does not run, stops
    the release. An application is not reproducible byte for byte: a disk

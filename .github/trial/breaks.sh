@@ -16,7 +16,8 @@ watched() {
 }
 
 # try NAME OLD NEW: the source with NEW in the place of OLD, which is there once. The test is TEST, or TestWindow. TRIES
-# is for a break that shows only when two things meet.
+# is for a break that shows only when two things meet. A test of saving that fails for want of the system's dialog has
+# caught nothing: it is to say that the file is not there.
 try() {
   n=$((n + 1))
   [ $((n % of)) = $((part % of)) ] || return 0
@@ -31,9 +32,11 @@ try() {
     echo "NOT BUILT: $1"
     bad=$((bad + 1))
   else
-    local i caught=""
+    local i caught="" says=.
+    [ "${TEST:-}" != TestWindowSaves ] || says="the file is where the person said"
     for i in $(seq "${TRIES:-1}"); do
-      if ! watched "${TEST:-TestWindow}" > "$RUNNER_TEMP/watched.log" 2>&1; then caught=yes; fi
+      if ! watched "${TEST:-TestWindow}" > "$RUNNER_TEMP/watched.log" 2>&1 &&
+        grep -q "$says" "$RUNNER_TEMP/watched.log"; then caught=yes; fi
       ends
       [ -z "$caught" ] || break
     done
