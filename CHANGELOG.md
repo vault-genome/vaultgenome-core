@@ -1713,6 +1713,13 @@ given release can still open.
   forms and no flags, and named `-h` as the place to find them; those of the
   form for one host stand below it now. `test/doctrine` holds every command
   that writes its own help to the flags it defines.
+- **A share does not come again to a server whose restore failed**
+  (`internal/vault/failover`; ADR 0044, decision 5). A custodian asked a server
+  first whether its restore is done, and then what it holds. Where the restore
+  failed between the two questions, the server held nothing any more, and the
+  custodian brought its share again, only to have it given up a moment later.
+  What the server says of itself is asked first now, and what its TEE signed
+  after it, before a share is brought.
 
 ## [0.15.0] — 2026-11-29
 

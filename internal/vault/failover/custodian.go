@@ -720,11 +720,61 @@ func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Re
 			watching.Go(func() { e.watchElsewhere(beside, open.Server, elsewhere) })
 		}
 
+		// There is a reason to come to the standby with a share: at the
+		// start; whenever it says it is assembling another key than those
+		// this custodian has answered for; when it says it holds no share
+		// of this custodian's of the key it is assembling, or counts no
+		// refusal of this custodian's of the key it refused; and when it
+		// names no key at all. In those it was started again, and what it
+		// held is gone — or it has stepped back from the key it named
+		// (decision 6): a standby that names nothing names a key at its
+		// next handshake, and this custodian answers for that key anew,
+		// whichever it is. That holds while the standby must still hold
+		// what this custodian last gave it: it counts it from its answer to
+		// the handshake for what the decision had left when the custodian
+		// gave it, so its count ends before this decision does, and a
+		// standby that holds nothing of it after that has come to the end of
+		// its count — it was not started again. Then this custodian comes
+		// with its next decision.
+		asks := t != nil && there.signed == nil
+		come, again := asks && len(answered) == 0 && refused == "", bring{}
+		if asks && !come && follow {
+			if at, err := e.cfg.Standby.FetchAssembling(ctx, e.to.Endpoint); err == nil {
+				there.hadKey = there.hadKey || at.Assembled
+				_, done := answered[at.KeyID]
+				now := e.cfg.Clock.Now()
+				paced, holding := !now.Before(notBefore), now.Before(held)
+				switch {
+				case at.KeyID == "":
+					if paced && holding {
+						come, again = true, bring{any: true}
+					}
+				case at.KeyID == refused:
+					// The standby still names the generation this custodian
+					// refused. Its refusal stands there; or the standby was
+					// started again and is told again; or its count of the
+					// refusal has ended, and the next decision tells it.
+					if !at.Assembled && !at.CountsRefusal(refused, e.me.Index) && paced && holding {
+						come, again = true, bring{any: true}
+					}
+				case !done:
+					come = true
+				case at.Lacks(e.me.Index) && paced && holding:
+					come, again = true, bring{kid: at.KeyID}
+				}
+				if again != (bring{}) {
+					notBefore, bringAgain = e.cfg.Clock.Now().Add(bringAgain), min(2*bringAgain, 30*time.Second)
+				}
+			}
+		}
+
 		// Confirm: the receipt of a key this custodian released a share of
 		// under this decision — in this run or, by its record, before it
-		// was started again. Before anything more is released: a fleet server
-		// whose restore failed has let go of the key, and what its TEE signed
-		// of that is heard before a share is brought to it again.
+		// was started again. After the standby was asked what it holds, and
+		// before anything more is released: a fleet server whose restore
+		// failed signs that it did, and then lets go of the key. Asked in the
+		// other order the failure could fall between the two, and a share
+		// come again to a server that is to be left.
 		var of *kms.DestinationError
 		confirmed, v, err := e.confirmReleased(ctx, open, answered, list)
 		switch {
@@ -777,119 +827,71 @@ func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Re
 			last = err
 		}
 
-		// Release, when there is a reason to come to the standby: at the
-		// start; whenever it says it is assembling another key than those
-		// this custodian has answered for; when it says it holds no share
-		// of this custodian's of the key it is assembling, or counts no
-		// refusal of this custodian's of the key it refused; and when it
-		// names no key at all. In those it was started again, and what it
-		// held is gone — or it has stepped back from the key it named
-		// (decision 6): a standby that names nothing names a key at its
-		// next handshake, and this custodian answers for that key anew,
-		// whichever it is. That holds while the standby must still hold
-		// what this custodian last gave it: it counts it from its answer to
-		// the handshake for what the decision had left when the custodian
-		// gave it, so its count ends before this decision does, and a
-		// standby that holds nothing of it after that has come to the end of
-		// its count — it was not started again. Then this custodian comes
-		// with its next decision.
-		if t != nil && there.signed == nil {
-			come, again := len(answered) == 0 && refused == "", bring{}
-			if !come && follow {
-				if at, err := e.cfg.Standby.FetchAssembling(ctx, e.to.Endpoint); err == nil {
-					there.hadKey = there.hadKey || at.Assembled
-					_, done := answered[at.KeyID]
-					now := e.cfg.Clock.Now()
-					paced, holding := !now.Before(notBefore), now.Before(held)
-					switch {
-					case at.KeyID == "":
-						if paced && holding {
-							come, again = true, bring{any: true}
-						}
-					case at.KeyID == refused:
-						// The standby still names the generation this custodian
-						// refused. Its refusal stands there; or the standby was
-						// started again and is told again; or its count of the
-						// refusal has ended, and the next decision tells it.
-						if !at.Assembled && !at.CountsRefusal(refused, e.me.Index) && paced && holding {
-							come, again = true, bring{any: true}
-						}
-					case !done:
-						come = true
-					case at.Lacks(e.me.Index) && paced && holding:
-						come, again = true, bring{kid: at.KeyID}
+		if come && there.signed == nil {
+			began := e.cfg.Clock.Now()
+			v, res, err := e.releaseShare(ctx, open, *t, answered, again)
+			gave := heldUntil(began, e.cfg.Clock.Now(), closes)
+			there.released(err, e.cfg.Clock.Now())
+			switch {
+			case err == nil:
+				if _, before := answered[v.keyID]; !before {
+					rep.Custody.Released = append(rep.Custody.Released, v.keyID)
+				}
+				answered[v.keyID] = v
+				rep.Genome = e.genomeOf(v)
+				rep.Release = &ReleaseReport{
+					RequestID: res.HandshakeRequestID, TokenID: res.TokenID, DestinationKind: e.to.Kind,
+					DestinationMeasurement: hex.EncodeToString(res.DestinationMeasurement), PolicyVersion: res.PolicyVersion,
+					AuthorizedAt: res.DispatchedAt, AuditID: res.KeyReleaseAuditID,
+				}
+				refused, wait, last, held = "", e.cfg.Poll, nil, gave
+				e.log.Info("this custodian's share released to the standby", slog.String("key_id", string(v.keyID)), slog.Uint64("generation", v.rec.Generation), slog.Int("sharings", len(v.shares)), slog.Bool("again", again != (bring{})))
+				// It may have been the last share the key needed, or the key
+				// is restored already: the receipt is asked for at once.
+				continue
+			case errors.Is(err, errReleased):
+				// The standby's attested word is a key already answered
+				// for; its unattested word said otherwise, and is not
+				// followed again.
+				follow = false
+			case shared_errors.Is(err, shared_errors.CategoryOperational):
+				// The standby could not be reached, or holds nothing whole
+				// yet, or moved on between the handshake and the token; or
+				// this custodian could not hold the generation to its
+				// checks — a record, or the word of the sentinel's the
+				// standby named, did not come. Nothing is said of the
+				// generation, and whoever runs this custodian reads here
+				// what it waits for.
+				last, wait = err, min(2*wait, 30*time.Second)
+				e.log.Warn("no share released, and no word on the generation: this custodian comes again", slog.String("reason", err.Error()), slog.Duration("in", wait))
+			case errors.As(err, new(*kms.NotVouched)):
+				// Not this custodian's generation to release, and the
+				// standby has its word on it; it comes again when the
+				// standby names another.
+				var nv *kms.NotVouched
+				errors.As(err, &nv)
+				refused, last, held = nv.KeyID, err, gave
+				e.log.Warn("no share released: this custodian refused the generation, and told the standby", slog.String("key_id", logSafe(string(nv.KeyID))),
+					slog.String("refusal_id", logSafe(string(res.RefusalID))), slog.String("reason", logSafe(nv.Error())))
+			default:
+				// Under a fleet the operator's stop that came between this
+				// custodian's look at the list and its release refuses the
+				// release: read again, the list closes the decision as one
+				// the stop came in the middle of (ADR 0045, decision 7), and
+				// nothing of it is final — the turn is still to be moved.
+				// Nor is a server that does not attest, or that nothing is
+				// released to: the move came to nothing there (leave).
+				if e.ring != nil {
+					if s, serr := e.stopFor(primary); serr == nil && s.stops {
+						return e.haltedMove(rep, open, s)
 					}
-					if again != (bring{}) {
-						notBefore, bringAgain = e.cfg.Clock.Now().Add(bringAgain), min(2*bringAgain, 30*time.Second)
+					if errors.As(err, &of) {
+						last, wait = err, min(2*wait, 30*time.Second)
+						e.log.Warn("no share released: the fleet server did not prove itself one this custodian releases to", slog.String("reason", logSafe(err.Error())))
+						break
 					}
 				}
-			}
-			if come {
-				began := e.cfg.Clock.Now()
-				v, res, err := e.releaseShare(ctx, open, *t, answered, again)
-				gave := heldUntil(began, e.cfg.Clock.Now(), closes)
-				there.released(err, e.cfg.Clock.Now())
-				switch {
-				case err == nil:
-					if _, before := answered[v.keyID]; !before {
-						rep.Custody.Released = append(rep.Custody.Released, v.keyID)
-					}
-					answered[v.keyID] = v
-					rep.Genome = e.genomeOf(v)
-					rep.Release = &ReleaseReport{
-						RequestID: res.HandshakeRequestID, TokenID: res.TokenID, DestinationKind: e.to.Kind,
-						DestinationMeasurement: hex.EncodeToString(res.DestinationMeasurement), PolicyVersion: res.PolicyVersion,
-						AuthorizedAt: res.DispatchedAt, AuditID: res.KeyReleaseAuditID,
-					}
-					refused, wait, last, held = "", e.cfg.Poll, nil, gave
-					e.log.Info("this custodian's share released to the standby", slog.String("key_id", string(v.keyID)), slog.Uint64("generation", v.rec.Generation), slog.Int("sharings", len(v.shares)), slog.Bool("again", again != (bring{})))
-					// It may have been the last share the key needed, or the key
-					// is restored already: the receipt is asked for at once.
-					continue
-				case errors.Is(err, errReleased):
-					// The standby's attested word is a key already answered
-					// for; its unattested word said otherwise, and is not
-					// followed again.
-					follow = false
-				case shared_errors.Is(err, shared_errors.CategoryOperational):
-					// The standby could not be reached, or holds nothing whole
-					// yet, or moved on between the handshake and the token; or
-					// this custodian could not hold the generation to its
-					// checks — a record, or the word of the sentinel's the
-					// standby named, did not come. Nothing is said of the
-					// generation, and whoever runs this custodian reads here
-					// what it waits for.
-					last, wait = err, min(2*wait, 30*time.Second)
-					e.log.Warn("no share released, and no word on the generation: this custodian comes again", slog.String("reason", err.Error()), slog.Duration("in", wait))
-				case errors.As(err, new(*kms.NotVouched)):
-					// Not this custodian's generation to release, and the
-					// standby has its word on it; it comes again when the
-					// standby names another.
-					var nv *kms.NotVouched
-					errors.As(err, &nv)
-					refused, last, held = nv.KeyID, err, gave
-					e.log.Warn("no share released: this custodian refused the generation, and told the standby", slog.String("key_id", logSafe(string(nv.KeyID))),
-						slog.String("refusal_id", logSafe(string(res.RefusalID))), slog.String("reason", logSafe(nv.Error())))
-				default:
-					// Under a fleet the operator's stop that came between this
-					// custodian's look at the list and its release refuses the
-					// release: read again, the list closes the decision as one
-					// the stop came in the middle of (ADR 0045, decision 7), and
-					// nothing of it is final — the turn is still to be moved.
-					// Nor is a server that does not attest, or that nothing is
-					// released to: the move came to nothing there (leave).
-					if e.ring != nil {
-						if s, serr := e.stopFor(primary); serr == nil && s.stops {
-							return e.haltedMove(rep, open, s)
-						}
-						if errors.As(err, &of) {
-							last, wait = err, min(2*wait, 30*time.Second)
-							e.log.Warn("no share released: the fleet server did not prove itself one this custodian releases to", slog.String("reason", logSafe(err.Error())))
-							break
-						}
-					}
-					return rep.fail(err), err // the operator's stop, a standby that does not attest: final
-				}
+				return rep.fail(err), err // the operator's stop, a standby that does not attest: final
 			}
 		}
 

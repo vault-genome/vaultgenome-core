@@ -10,7 +10,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -177,11 +179,6 @@ func TestRing_AMoveLeavesAServerWhoseRestoreFailed(t *testing.T) {
 		if !reflect.DeepEqual(servers, []uint32{2, 3}) || len(closings) != 1 || closings[0].ServerFault != FaultRestoreFailed || closings[0].GaveUp == nil || closings[0].GaveUp.Server != 2 {
 			t.Fatalf("custodian %d decided for servers %v and closed %+v", i, servers, closings)
 		}
-		want := []audit_event.Kind{audit_event.KindFailoverDecided, audit_event.KindKeyReleaseAuthorized, audit_event.KindFailoverNotCompleted,
-			audit_event.KindFailoverDecided, audit_event.KindKeyReleaseAuthorized, audit_event.KindCrossCloudRestoreCompleted}
-		if got := kinds(c.audit.Events()); !reflect.DeepEqual(got, want) {
-			t.Fatalf("custodian %d's log: %v; want %v", i, got, want)
-		}
 		if took := closings[0].ClosedAt.Sub(began); took > 30*time.Second {
 			t.Errorf("custodian %d left the server %s after the alarm", i, took)
 		}
@@ -189,9 +186,64 @@ func TestRing_AMoveLeavesAServerWhoseRestoreFailed(t *testing.T) {
 			t.Errorf("custodian %d's reason: %s", i, reason)
 		}
 	}
+	d.oneShareToEach()
 	if d.held(2) != 0 {
 		t.Errorf("the server that was left holds %d shares", d.held(2))
 	}
+}
+
+// oneShareToEach holds the custodians' logs to a move that left one server
+// for the next: each released its share once under each of two decisions.
+func (d *boardsDrill) oneShareToEach() {
+	d.t.Helper()
+	want := []audit_event.Kind{audit_event.KindFailoverDecided, audit_event.KindKeyReleaseAuthorized, audit_event.KindFailoverNotCompleted,
+		audit_event.KindFailoverDecided, audit_event.KindKeyReleaseAuthorized, audit_event.KindCrossCloudRestoreCompleted}
+	for i, c := range d.custodians[:3] {
+		if got := kinds(c.audit.Events()); !reflect.DeepEqual(got, want) {
+			d.t.Fatalf("custodian %d's log: %v; want %v", i+1, got, want)
+		}
+	}
+}
+
+// A restore that fails between a custodian's two questions — is there a
+// receipt? what do you hold? — has the server say that it holds nothing of
+// the custodian's: it signed that it failed, and let go of the key. The
+// custodian hears what was signed before it brings its share again, and
+// leaves the server.
+func TestRing_AShareDoesNotComeAgainToAServerThatFailed(t *testing.T) {
+	r := newRing(t)
+	fails := filepath.Join(t.TempDir(), "fails")
+	r.gates = map[uint32]*restorer.GateConfig{2: {Command: []string{"sh", "-c", "until [ -e '" + fails + "' ]; do sleep 0.01; done; exit 7"}, Required: true}}
+	d := boardsOf(t, r)
+	server := func(req *http.Request, path string) *httptest.ResponseRecorder {
+		answer, asked := httptest.NewRecorder(), req.Clone(req.Context())
+		asked.URL.Path = path
+		d.sites[1].routes.Load().ServeHTTP(answer, asked)
+		return answer
+	}
+	gone := func(req *http.Request) bool {
+		return server(req, req.URL.Path).Code == http.StatusUnprocessableEntity && !strings.Contains(server(req, "/v1/crosscloud/custody").Body.String(), `"assembled"`)
+	}
+	var first sync.Once
+	d.between(2, func(w http.ResponseWriter, req *http.Request) (answered bool) {
+		if req.URL.Path == "/v1/genome/receipt" {
+			first.Do(func() {
+				notYet := server(req, req.URL.Path)
+				must(t, os.WriteFile(fails, nil, 0o600))
+				for !gone(req) && req.Context().Err() == nil {
+					time.Sleep(time.Millisecond)
+				}
+				maps.Copy(w.Header(), notYet.Header())
+				w.WriteHeader(notYet.Code)
+				_, _ = w.Write(notYet.Body.Bytes())
+				answered = true
+			})
+		}
+		return answered
+	})
+	d.intruded()
+	d.restoredOn(3, map[int]<-chan []executorRun{1: d.moves(1), 2: d.moves(2), 3: d.moves(3)})
+	d.oneShareToEach()
 }
 
 // releasesNothingTo is a release policy that refuses the machine of the

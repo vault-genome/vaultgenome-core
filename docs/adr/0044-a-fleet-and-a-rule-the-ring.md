@@ -493,7 +493,9 @@ The custodian leaves. What the server's TEE signed ends the move there at
 once: that its restore failed; that what it restored is not what the
 custodian released its share for; that the machine is one the policy
 releases nothing to, or one the operator's list revoked since. What
-nobody signed ends nothing by what it says. A server that does not
+nobody signed ends nothing by what it says. It is asked for first, and
+what was signed after it: a server whose restore failed holds nothing any
+more, and no share comes to it again on that. A server that does not
 answer, does not prove itself or takes no share is waited for as long as
 what a server says of itself stands, `fresh_seconds`, and left when it
 took none in all that time: whoever stands on the way to it can bring
