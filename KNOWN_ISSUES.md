@@ -676,11 +676,10 @@ addressed on the `honest-reference` branch (honesty pass → defect fixes
    does not switch the bank's clients, and the sealed model travels whole, with no
    resume. The page reads the live segment of the journal; closed segments stay
    `acpctl`'s. Updating a server is not on the page: `08_upgrading.md` is still a
-   person with a terminal. The application is built for six platforms and has run
-   on macOS on Apple silicon; the macOS and Windows files are not yet signed by a
+   person with a terminal. The macOS and Windows files are not yet signed by a
    Developer ID or an Authenticode certificate, so those systems warn before the
-   first opening. It has a window of its own on macOS; on Windows and Linux its
-   page opens in the browser.
+   first opening. On a Linux that is not Debian or Ubuntu the page opens in the
+   browser.
 
    Of a fleet (ADR 0046) it shows one at a time: one data directory keeps the
    pass of one. The key that stops the fleet is the key its policy is signed

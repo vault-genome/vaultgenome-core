@@ -152,6 +152,21 @@ program, shows its page, and gives it the files a person opens; it
 verifies nothing and decides nothing. ADR 0039's reasons against Electron
 and Tauri stand: no engine is shipped, and no dependency of theirs.
 
+Each application is made on a machine of its system, installed there as a
+person installs it, run and watched from outside, on every change and at
+every release (`.github/workflows/apps.yml`): a disk image, an installer
+that asks for no administrator, a Debian package.
+
+A file the page gives a person is saved by the system's dialog. Windows and
+macOS hide a file's kind at first: a name given there without one gets the
+file's own.
+
+The window has its engine ask no address but the program's for a page. On
+Windows two things the engine sends to Microsoft by itself are off: the
+addresses and files its SmartScreen looks up, and its crash dumps. No
+application can turn off the engine's diagnostic data; what is optional
+of them follows the person's setting for diagnostic data in Windows.
+
 The window reads the page's address from the program and holds the
 program's standard input open. When it is gone, the program leaves by
 itself, and not before a list signed here has arrived.
