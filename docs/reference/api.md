@@ -200,6 +200,7 @@ integration surface; the shapes are `internal/console`'s.
 | `GET /v1/console/jobs/{id}` | people | A job without its model output |
 | `POST /v1/console/restore-check` | `operator`, `owner` | A gate job on the named sealed genome or the newest, `requester_identity` `person:<name>` |
 | `PUT /v1/console/stop` | `owner` | A stop list signed under the operator key; refused unless newer than the one in force |
+| `GET /v1/console/people` | `owner` | The people list by itself; the state of a check has it too |
 | `POST /v1/console/invites` | `owner` | A new single-use code |
 | `POST /v1/console/people/remove` | `owner` | Takes a person off the list; not the holder of the stop |
 | `POST /v1/console/move` | `owner` | Carries out an order signed under the operator key: verifies the target's chip here, wraps the key to the key it names, sends the bundle and the envelope |

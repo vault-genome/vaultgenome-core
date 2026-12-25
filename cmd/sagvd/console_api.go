@@ -4,10 +4,8 @@
 package main
 
 import (
-	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -20,11 +18,9 @@ import (
 	"io/fs"
 	"log/slog"
 	"math/big"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -36,7 +32,6 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/console"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
-	"github.com/vault-genome/vaultgenome-core/internal/shared/idle"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
@@ -53,31 +48,14 @@ import (
 // the services do not pause for it (ADR 0027 stays true of acpctl). Whatever
 // a person changes goes on the audit chain before it takes effect.
 
-// ConsoleConfig is the console's listener. Empty ListenAddress: no listener.
-type ConsoleConfig struct {
-	// ListenAddress is where consoles connect. It may be off loopback:
-	// the listener admits only keys on the people list and what an
-	// invite's single-use code adds to it.
-	ListenAddress string `json:"listen_address,omitempty"`
-	// Dir holds the listener's certificate and sealed key, people.json and
-	// the invites/ the operator made.
-	Dir string `json:"dir,omitempty"`
-}
-
-// Enabled reports whether the listener is configured.
-func (c ConsoleConfig) Enabled() bool { return c.ListenAddress != "" }
-
 const (
 	consoleKeyName     = "console.tls_key"
-	consoleMaxBody     = 64 << 10
 	consoleJournalPage = 500
-	consoleInviteHours = 72
 )
 
-var consoleNameRE = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N} ._'()-]{0,63}$`)
-
+// consoleServer is the authority's daemon behind the door of its console.
 type consoleServer struct {
-	cfg       ConsoleConfig
+	*consoleDoor
 	stop      OperatorStopConfig
 	sigPol    kms.SignaturePolicy
 	genomeDir string
@@ -85,12 +63,8 @@ type consoleServer struct {
 	api       *HTTPAPIServer
 	queue     *JobQueue
 	audit     *returnPathAudit
-	clock     shared_time.Clock
-	log       *slog.Logger
 	started   time.Time
 
-	mu     sync.Mutex // the people file, the invites, the stop list
-	people []console.Person
 	// stopSerial is the highest serial of a stop list this server put in
 	// force, from its audit log when it starts and from each list since: a
 	// list in force that cannot be read is not taken for none.
@@ -99,10 +73,6 @@ type consoleServer struct {
 	moveMu    sync.Mutex // one move at a time
 	movesDone map[string]bool
 	cacheDir  string
-
-	cert     tls.Certificate
-	listener net.Listener
-	server   *http.Server
 }
 
 // newConsoleServer loads or makes the listener's certificate and reads the
@@ -115,27 +85,16 @@ func newConsoleServer(cfg Config, mat *materials, api *HTTPAPIServer, queue *Job
 	if err != nil {
 		return nil, fmt.Errorf("sagvd: crypto: %w", err)
 	}
-	if err := os.MkdirAll(filepath.Join(cfg.Console.Dir, "invites"), 0o700); err != nil {
-		return nil, fmt.Errorf("sagvd: console.dir: %w", err)
-	}
 	s := &consoleServer{
-		cfg: cfg.Console, stop: cfg.OperatorStop, sigPol: sigPol, genomeDir: cfg.Genome.BundleDir,
-		mat: mat, api: api, queue: queue, audit: audit, clock: clock, log: logger, started: clock.Now(),
+		stop: cfg.OperatorStop, sigPol: sigPol, genomeDir: cfg.Genome.BundleDir,
+		mat: mat, api: api, queue: queue, audit: audit, started: clock.Now(),
 		movesDone: map[string]bool{}, cacheDir: filepath.Join(cfg.Console.Dir, "cache"),
 	}
-	s.cert, err = consoleTLSCertificate(cfg, mat, clock)
-	if err != nil {
+	if s.consoleDoor, err = newConsoleDoor(cfg.Console, s, clock, logger); err != nil {
 		return nil, err
 	}
-	raw, err := os.ReadFile(s.peoplePath())
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-	case err != nil:
-		return nil, fmt.Errorf("sagvd: console people list: %w", err)
-	default:
-		if err := json.Unmarshal(raw, &s.people); err != nil {
-			return nil, fmt.Errorf("sagvd: console people list: %w", err)
-		}
+	if s.cert, err = consoleTLSCertificate(cfg, mat, clock); err != nil {
+		return nil, err
 	}
 	serial, err := s.stopsOnRecord()
 	if err != nil {
@@ -169,12 +128,6 @@ func (s *consoleServer) stopsOnRecord() (uint64, error) {
 		}
 	}
 	return highest, nil
-}
-
-func (s *consoleServer) peoplePath() string { return filepath.Join(s.cfg.Dir, "people.json") }
-
-func (s *consoleServer) invitePath(code string) string {
-	return filepath.Join(s.cfg.Dir, "invites", console.InviteKey(code)+".json")
 }
 
 // consoleTLSCertificate reads the listener's certificate and key, or makes
@@ -242,210 +195,45 @@ func consoleTLSCertificate(cfg Config, mat *materials, clock shared_time.Clock) 
 	return tls.X509KeyPair(certPEM, keyPEM)
 }
 
-// writeConsoleFile writes a file whole or not at all.
-func writeConsoleFile(path string, data []byte, mode os.FileMode) error {
-	if err := replaceFile(path, data); err != nil {
-		return fmt.Errorf("sagvd: console: write %s: %w", path, err)
-	}
-	if err := os.Chmod(path, mode); err != nil {
-		return fmt.Errorf("sagvd: console: chmod %s: %w", path, err)
-	}
-	return nil
-}
-
-// Start binds the listener.
+// Start opens the door, and has the daemon behind it.
 func (s *consoleServer) Start() error {
-	ln, err := net.Listen("tcp", s.cfg.ListenAddress)
-	if err != nil {
-		return fmt.Errorf("sagvd: console listen %q: %w", s.cfg.ListenAddress, err)
-	}
-	s.listener = tls.NewListener(ln, &tls.Config{
-		Certificates: []tls.Certificate{s.cert},
-		ClientAuth:   tls.RequireAnyClientCert,
-		MinVersion:   tls.VersionTLS13,
-	})
-	mux := http.NewServeMux()
-	mux.HandleFunc("POST /v1/console/join", s.handleJoin)
+	mux := s.entrance()
 	mux.HandleFunc("POST /v1/console/check", s.listed(console.RolePeer, s.handleCheck))
 	mux.HandleFunc("GET /v1/console/journal", s.listed(console.RoleViewer, s.handleJournal))
 	mux.HandleFunc("GET /v1/console/jobs/{id}", s.listed(console.RoleViewer, s.handleJob))
 	mux.HandleFunc("POST /v1/console/restore-check", s.listed(console.RoleOperator, s.handleRestoreCheck))
 	mux.HandleFunc("PUT /v1/console/stop", s.listed(console.RoleOwner, s.handleStop))
-	mux.HandleFunc("POST /v1/console/invites", s.listed(console.RoleOwner, s.handleInvite))
-	mux.HandleFunc("POST /v1/console/people/remove", s.listed(console.RoleOwner, s.handleRemove))
 	mux.HandleFunc("POST /v1/console/move", s.listed(console.RoleOwner, s.handleMove))
 	mux.HandleFunc("PUT /v1/console/incoming/{name}", s.listed(console.RolePeer, s.handleIncoming))
-	s.server = &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: idle.Server}
-	go func() {
-		if err := s.server.Serve(s.listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			s.log.Error("sagvd console listener stopped", "err", err.Error())
-		}
-	}()
-	s.log.Info("sagvd console listener", "address", s.listener.Addr().String(), "people", len(s.people))
-	return nil
+	return s.serve(mux)
 }
 
-// Addr is the bound address.
-func (s *consoleServer) Addr() string {
-	if s.listener == nil {
-		return ""
-	}
-	return s.listener.Addr().String()
+// record implements consoleHouse: on the daemon's own open log.
+func (s *consoleServer) record(p console.ActionPayload) error {
+	return s.audit.emit(audit_event.KindConsoleAction, p)
 }
 
-// Close stops the listener.
-func (s *consoleServer) Close(ctx context.Context) error {
-	if s.server == nil {
+// knows implements consoleHouse: the daemon knows nobody who has not joined.
+func (s *consoleServer) knows(string) (console.Person, bool) { return console.Person{}, false }
+
+// stopFor implements consoleHouse: the first owner's key becomes the operator
+// key that signs the stop list. It was made on their computer and has never
+// been anywhere else. A key file that is there and cannot be read is
+// somebody's: nobody is given the stop over it.
+func (s *consoleServer) stopFor(owner ed25519.PublicKey) func() error {
+	if s.stop.PublicKeyPath == "" {
 		return nil
 	}
-	return s.server.Shutdown(ctx)
-}
-
-func consoleError(w http.ResponseWriter, status int, code, message string) {
-	writeJSON(w, status, console.ErrorBody{Code: code, Message: message})
-}
-
-// callerKey is the Ed25519 key the caller proved it holds in the handshake.
-func callerKey(r *http.Request) (ed25519.PublicKey, bool) {
-	if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 {
-		return nil, false
+	if _, err := os.Stat(s.stop.PublicKeyPath); !errors.Is(err, fs.ErrNotExist) {
+		return nil
 	}
-	pub, ok := r.TLS.PeerCertificates[0].PublicKey.(ed25519.PublicKey)
-	return pub, ok
-}
-
-func (s *consoleServer) lookup(pub ed25519.PublicKey) (console.Person, bool) {
-	want := console.PublicKeyHex(pub)
-	now := s.clock.Now()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, p := range s.people {
-		if p.PublicKeyHex == want {
-			if p.ExpiresAt != nil && now.After(*p.ExpiresAt) {
-				return console.Person{}, false
-			}
-			return p, true
-		}
-	}
-	return console.Person{}, false
-}
-
-// listed admits a caller whose key is on the people list with at least min.
-func (s *consoleServer) listed(min console.Role, h func(http.ResponseWriter, *http.Request, console.Person)) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		pub, ok := callerKey(r)
-		if !ok {
-			consoleError(w, http.StatusForbidden, "key_required", "this console needs an Ed25519 key")
-			return
-		}
-		p, ok := s.lookup(pub)
-		if !ok {
-			consoleError(w, http.StatusForbidden, "not_listed", "this key is not on the people list")
-			return
-		}
-		if !p.Role.Allows(min) {
-			consoleError(w, http.StatusForbidden, "role_refused", "this person's role does not allow it")
-			return
-		}
-		h(w, r, p)
-	}
-}
-
-func decodeConsole(w http.ResponseWriter, r *http.Request, v any) bool {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, consoleMaxBody))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
-		consoleError(w, http.StatusBadRequest, "decode_body", "not one JSON object of this request's shape")
-		return false
-	}
-	return true
-}
-
-// handleJoin redeems a pass: the caller's key goes on the list under the
-// name and role the invite says, and the code is dead. The first owner's key
-// becomes the operator key that signs the stop list; it was made on their
-// computer and has never been anywhere else.
-func (s *consoleServer) handleJoin(w http.ResponseWriter, r *http.Request) {
-	pub, ok := callerKey(r)
-	if !ok {
-		consoleError(w, http.StatusForbidden, "key_required", "this console needs an Ed25519 key")
-		return
-	}
-	var req console.JoinRequest
-	if !decodeConsole(w, r, &req) {
-		return
-	}
-	if req.Code == "" {
-		consoleError(w, http.StatusForbidden, "invite_unknown", "this pass is not known or was used already")
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	keyHex := console.PublicKeyHex(pub)
-	for _, p := range s.people {
-		if p.PublicKeyHex == keyHex {
-			writeJSON(w, http.StatusOK, p)
-			return
-		}
-	}
-	path := s.invitePath(req.Code)
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		consoleError(w, http.StatusForbidden, "invite_unknown", "this pass is not known or was used already")
-		return
-	}
-	var inv console.Invite
-	if err := json.Unmarshal(raw, &inv); err != nil || !inv.Role.Valid() {
-		consoleError(w, http.StatusInternalServerError, "invite_unreadable", "the invite on the server cannot be read")
-		return
-	}
-	now := s.clock.Now()
-	if now.After(inv.ExpiresAt) {
-		_ = os.Remove(path)
-		consoleError(w, http.StatusForbidden, "invite_expired", "this pass has expired")
-		return
-	}
-	holdsStop := false
-	if inv.Role == console.RoleOwner && s.stop.PublicKeyPath != "" {
-		if _, err := os.Stat(s.stop.PublicKeyPath); errors.Is(err, fs.ErrNotExist) {
-			holdsStop = true
-		}
-	}
-	person := console.Person{Name: inv.Name, Role: inv.Role, PublicKeyHex: keyHex, AddedAt: now.UTC()}
-	if inv.Role == console.RolePeer {
-		expires := inv.ExpiresAt
-		person.ExpiresAt = &expires
-	}
-	if err := s.audit.emit(audit_event.KindConsoleAction, console.ActionPayload{
-		Schema: console.ActionSchema, Action: console.ActionPersonJoined, Person: person.Name,
-		Role: person.Role, PublicKeyHex: keyHex, HoldsStop: holdsStop,
-	}); err != nil {
-		consoleError(w, http.StatusServiceUnavailable, "audit_unavailable", "the record could not be written, so nothing was changed")
-		return
-	}
-	if err := os.Remove(path); err != nil {
-		consoleError(w, http.StatusInternalServerError, "invite_not_consumed", "the pass could not be used up")
-		return
-	}
-	if holdsStop {
-		pemKey, err := publicKeyPEM(pub)
-		if err == nil {
-			err = writeConsoleFile(s.stop.PublicKeyPath, pemKey, 0o644)
-		}
+	return func() error {
+		pemKey, err := publicKeyPEM(owner)
 		if err != nil {
-			s.log.Error("sagvd console: the operator key was not written", "err", err.Error())
-			consoleError(w, http.StatusInternalServerError, "stop_key_not_written", "the emergency stop could not be given to this person")
-			return
+			return err
 		}
+		return writeConsoleFile(s.stop.PublicKeyPath, pemKey, 0o644)
 	}
-	people := append(append([]console.Person(nil), s.people...), person)
-	if err := s.savePeople(people); err != nil {
-		consoleError(w, http.StatusInternalServerError, "people_not_written", "the people list could not be written")
-		return
-	}
-	s.people = people
-	s.log.Info("sagvd console: a person joined", "name", logSafe(person.Name), "role", string(person.Role), "holds_stop", holdsStop)
-	writeJSON(w, http.StatusOK, person)
 }
 
 func publicKeyPEM(pub ed25519.PublicKey) ([]byte, error) {
@@ -456,24 +244,11 @@ func publicKeyPEM(pub ed25519.PublicKey) ([]byte, error) {
 	return pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}), nil
 }
 
-func (s *consoleServer) savePeople(people []console.Person) error {
-	raw, err := json.MarshalIndent(people, "", "  ")
-	if err != nil {
-		return err
-	}
-	return writeConsoleFile(s.peoplePath(), append(raw, '\n'), 0o600)
-}
-
 // handleCheck is the check: the state as it stands, and the chip's evidence
 // over the person's challenge, this listener's certificate and that state.
 func (s *consoleServer) handleCheck(w http.ResponseWriter, r *http.Request, p console.Person) {
-	var req console.CheckRequest
-	if !decodeConsole(w, r, &req) {
-		return
-	}
-	challenge, err := hex.DecodeString(req.NonceHex)
-	if err != nil || len(challenge) != console.NonceBytes {
-		consoleError(w, http.StatusBadRequest, "nonce_invalid", "the challenge must be 32 bytes of hex")
+	challenge, ok := decodeChallenge(w, r)
+	if !ok {
 		return
 	}
 	state, err := json.Marshal(s.buildState(p))
@@ -706,19 +481,11 @@ func (s *consoleServer) handleStop(w http.ResponseWriter, r *http.Request, p con
 		consoleError(w, http.StatusConflict, "list_old", fmt.Sprintf("this list's number %d is not newer than the one in force (%d)", list.Serial, current))
 		return
 	}
-	action := console.ActionStopLifted
-	switch {
-	case list.StopAll:
-		action = console.ActionStopSet
-	case current == 0:
-		action = console.ActionStopReady
+	done := stopAction(p, list, raw)
+	if current == 0 && !list.StopAll {
+		done.Action = console.ActionStopReady
 	}
-	sum := sha256.Sum256(raw)
-	if err := s.audit.emit(audit_event.KindConsoleAction, console.ActionPayload{
-		Schema: console.ActionSchema, Action: action, Person: p.Name, Role: p.Role,
-		Serial: list.Serial, StopAll: list.StopAll, Reason: list.Reason, ListSHA256: hex.EncodeToString(sum[:]),
-	}); err != nil {
-		consoleError(w, http.StatusServiceUnavailable, "audit_unavailable", "the record could not be written, so nothing was changed")
+	if !s.onRecord(w, done) {
 		return
 	}
 	// The record names the list now: so does the server, as a restart
@@ -733,92 +500,9 @@ func (s *consoleServer) handleStop(w http.ResponseWriter, r *http.Request, p con
 	writeJSON(w, http.StatusOK, now)
 }
 
-// handleInvite makes a single-use code for a new person.
-func (s *consoleServer) handleInvite(w http.ResponseWriter, r *http.Request, p console.Person) {
-	var req console.InviteRequest
-	if !decodeConsole(w, r, &req) {
-		return
-	}
-	if !consoleNameRE.MatchString(req.Name) || !req.Role.Valid() {
-		consoleError(w, http.StatusBadRequest, "invite_invalid", "a name of up to 64 letters and a role of viewer, operator or owner")
-		return
-	}
-	hours := req.Hours
-	if hours <= 0 || hours > 24*30 {
-		hours = consoleInviteHours
-	}
-	buf := make([]byte, 32)
-	if _, err := rand.Read(buf); err != nil {
-		consoleError(w, http.StatusInternalServerError, "invite_not_made", "no randomness")
-		return
-	}
-	code := hex.EncodeToString(buf)
-	inv := console.Invite{Name: req.Name, Role: req.Role, ExpiresAt: s.clock.Now().UTC().Add(time.Duration(hours) * time.Hour)}
-	raw, err := json.Marshal(inv)
-	if err != nil {
-		consoleError(w, http.StatusInternalServerError, "invite_not_made", "the invite could not be encoded")
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.audit.emit(audit_event.KindConsoleAction, console.ActionPayload{
-		Schema: console.ActionSchema, Action: console.ActionInviteMade, Person: p.Name, Role: req.Role, Subject: req.Name,
-	}); err != nil {
-		consoleError(w, http.StatusServiceUnavailable, "audit_unavailable", "the record could not be written, so nothing was changed")
-		return
-	}
-	if err := writeConsoleFile(s.invitePath(code), raw, 0o600); err != nil {
-		consoleError(w, http.StatusInternalServerError, "invite_not_made", "the invite could not be written")
-		return
-	}
-	writeJSON(w, http.StatusOK, console.InviteResponse{Code: code, ExpiresAt: inv.ExpiresAt})
-}
-
-// handleRemove takes a person off the list. The holder of the emergency stop
-// cannot be removed here: their key signs the stop list.
-func (s *consoleServer) handleRemove(w http.ResponseWriter, r *http.Request, p console.Person) {
-	var req console.RemoveRequest
-	if !decodeConsole(w, r, &req) {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if holder := s.stopHolderLocked(); holder != "" && holder == req.PublicKeyHex {
-		consoleError(w, http.StatusConflict, "holder_not_removed", "this person holds the emergency stop")
-		return
-	}
-	idx := -1
-	for i, q := range s.people {
-		if q.PublicKeyHex == req.PublicKeyHex {
-			idx = i
-		}
-	}
-	if idx < 0 {
-		consoleError(w, http.StatusNotFound, "not_listed", "no such person")
-		return
-	}
-	if err := s.audit.emit(audit_event.KindConsoleAction, console.ActionPayload{
-		Schema: console.ActionSchema, Action: console.ActionPersonRemoved, Person: p.Name, Role: s.people[idx].Role, Subject: s.people[idx].Name, PublicKeyHex: req.PublicKeyHex,
-	}); err != nil {
-		consoleError(w, http.StatusServiceUnavailable, "audit_unavailable", "the record could not be written, so nothing was changed")
-		return
-	}
-	people := append(append([]console.Person(nil), s.people[:idx]...), s.people[idx+1:]...)
-	if err := s.savePeople(people); err != nil {
-		consoleError(w, http.StatusInternalServerError, "people_not_written", "the people list could not be written")
-		return
-	}
-	s.people = people
-	writeJSON(w, http.StatusOK, map[string]int{"people": len(people)})
-}
-
-func (s *consoleServer) stopHolderLocked() string {
-	pub, err := loadSigningPublicKey(s.stop.PublicKeyPath)
-	if err != nil {
-		return ""
-	}
-	return hex.EncodeToString(pub.Bytes)
-}
+// stopHolder implements consoleHouse: the operator key, once somebody holds
+// it.
+func (s *consoleServer) stopHolder() string { return stopHolderOf(s.stop) }
 
 // newConsoleStopSource is the stop list where the console gives out the
 // operator key: before the first owner has joined nobody holds the stop and

@@ -918,6 +918,14 @@ given release can still open.
   signing key the policy names for it (`ConsoleCertificate`), and the
   policy gives a console that issuer and no other (`Policy.ConsoleIssuer`).
   No command gives a view yet.
+- **One door for the consoles' listeners** (ADR 0046, decision 1;
+  `cmd/sagvd`). What the daemon's console has of a listener — the
+  certificate it shows, the people list, the single-use codes, the roles,
+  and the record made before a person's change takes effect — is a part of
+  its own now, which another command can have behind its own port. An owner
+  may read the people list by itself (`GET /v1/console/people`). A
+  deployment's directory, its people and the passes it gave are what they
+  were.
 
 ### Changed
 

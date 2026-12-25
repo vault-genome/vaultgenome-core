@@ -82,21 +82,33 @@ type consolePerson struct {
 
 func (f *consoleFixture) person(t *testing.T) *consolePerson {
 	t.Helper()
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
-	require.NoError(t, err)
-	serial, err := rand.Int(rand.Reader, big.NewInt(1<<62))
-	require.NoError(t, err)
-	tmpl := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: "test"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, pub, priv)
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
 	leaf, err := x509.ParseCertificate(f.certDER)
 	require.NoError(t, err)
-	pool := x509.NewCertPool()
-	pool.AddCert(leaf)
-	return &consolePerson{priv: priv, base: "https://" + f.srv.Addr(), client: &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
-		TLSClientConfig: &tls.Config{RootCAs: pool, ServerName: console.ServerName, MinVersion: tls.VersionTLS13,
+	pinned := x509.NewCertPool()
+	pinned.AddCert(leaf)
+	return newConsolePerson(t, priv, f.srv.Addr(), pinned)
+}
+
+// newConsolePerson is the console of whoever holds priv, which knows the
+// listener at addr by those issuers.
+func newConsolePerson(t *testing.T, priv ed25519.PrivateKey, addr string, issuers *x509.CertPool) *consolePerson {
+	t.Helper()
+	serial, err := rand.Int(rand.Reader, big.NewInt(1<<62))
+	require.NoError(t, err)
+	tmpl := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: "test"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, priv.Public(), priv)
+	require.NoError(t, err)
+	return &consolePerson{priv: priv, base: "https://" + addr, client: &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
+		TLSClientConfig: &tls.Config{RootCAs: issuers, ServerName: console.ServerName, MinVersion: tls.VersionTLS13,
 			Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: priv}}},
 	}}}
+}
+
+// key is the person's public key, as a people list names it.
+func (p *consolePerson) key() string {
+	return console.PublicKeyHex(p.priv.Public().(ed25519.PublicKey))
 }
 
 func (p *consolePerson) do(t *testing.T, method, path string, body []byte) (int, []byte) {
