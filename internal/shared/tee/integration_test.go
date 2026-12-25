@@ -334,6 +334,7 @@ func TestIntegration_GCPSEVSNP(t *testing.T) {
 	mkVerifier := func(t *testing.T, expected Measurement) *GCPSEVVerifier {
 		t.Helper()
 		v, err := NewGCPSEVVerifier(nil, expected, GCPSEVVerifierConfig{
+			AMDRootPEM:     amdFixtureChain(t, "Milan"),
 			AMDKDSURL:      "https://fake.kdsintf.amd.com",
 			MinReportedTCB: 50,
 		})
@@ -360,6 +361,7 @@ func TestIntegration_GCPSEVSNP(t *testing.T) {
 		p := mkProducer(t)
 		defer p.Close()
 		v, err := NewGCPSEVVerifier(nil, wantMeas, GCPSEVVerifierConfig{
+			AMDRootPEM:     amdFixtureChain(t, "Milan"),
 			AMDKDSURL:      "https://fake.kdsintf.amd.com",
 			MinReportedTCB: 0xDE1D000000000005, // one above the fake's Milan-at-the-floors TCB
 		})
@@ -414,6 +416,7 @@ func TestIntegration_GCPSEVSNP(t *testing.T) {
 		// Pin acceptable HostData to a value the fake won't produce.
 		bogus := [32]byte{0xDE, 0xAD, 0xBE, 0xEF}
 		v, err := NewGCPSEVVerifier(nil, wantMeas, GCPSEVVerifierConfig{
+			AMDRootPEM:         amdFixtureChain(t, "Milan"),
 			AMDKDSURL:          "https://fake.kdsintf.amd.com",
 			AcceptableHostData: [][32]byte{bogus},
 		})

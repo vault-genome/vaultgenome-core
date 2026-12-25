@@ -59,7 +59,7 @@
 //     and pinned on the other side, the operator's token and audit key
 //     are kept, each daemon's key files are sealed; provision.json says
 //     what was done.
-//   - tee fetch-amd-chain: the ASK+ARK chain of an AMD product line from
-//     AMD KDS, verified against the roots this build pins (ADR 0024),
-//     written for the daemons' amd_cert_chain_path.
+//   - tee fetch-amd-chain: the ASK+ARK chain of an AMD product line, or of
+//     several in one file, from AMD KDS, verified against the roots this
+//     build pins (ADR 0024), written for the daemons' amd_cert_chain_path.
 package main

@@ -109,7 +109,7 @@ Commands:
   failover verify  Check a failover policy against the operator public key
   console invite   Make a pass: the single-use file a person opens in their console (ADR 0039)
   console fleet-pass  Make the pass of a fleet: its operator opens it to watch the fleet and to stop it (ADR 0046)
-  tee fetch-amd-chain  Fetch an AMD product line's ASK+ARK chain (or, with --signer vlek, its ASVK+ARK chain) from AMD KDS, verified against the pinned roots, for amd_cert_chain_path
+  tee fetch-amd-chain  Fetch an AMD product line's ASK+ARK chain (or, with --signer vlek, its ASVK+ARK chain), or those of several, from AMD KDS, verified against the pinned roots, for amd_cert_chain_path
   tee prefetch         Fill a daemon's peer-verifier caches (VCEK, Intel PCS documents) while the vendors are reachable — for a host that will be air-gapped
   tee cache-status     What those caches hold and until when; exit 1 when anything is expired or missing
   attest nitro         Audit a captured AWS Nitro attestation document offline with the daemons' verifier

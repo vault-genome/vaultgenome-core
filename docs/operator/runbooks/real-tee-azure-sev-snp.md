@@ -97,11 +97,13 @@ The daemon on the VM (root, or a user that may read the vTPM):
   measured, in East US Milan; the report's CPUID family and model say
   which (`scripts/hardware-test/azure-sev-snp/scripts/02b-cryptographic-attestation.sh`
   reads them; the kit below reads them before it fetches the chain).
-  `acpctl tee fetch-amd-chain --product milan|genoa` fetches the chain
-  from AMD KDS and verifies it against the roots the binary pins (ADR
-  0024); Azure's IMDS THIM endpoint
+  `acpctl tee fetch-amd-chain --product milan,genoa` fetches the chains of
+  both into one file, for Azure may start the machine again on the other,
+  and verifies them against the roots the binary pins (ADR 0024); Azure's
+  IMDS THIM endpoint
   (`169.254.169.254/metadata/THIM/amd/certification`) serves the same
-  chain and the VCEK for this chip. A Milan chain refuses a Genoa VCEK.
+  chain and the VCEK for this chip. A chip is held to the chain of its own
+  line, and one of a line the file does not hold is refused by its name.
 - `vcek_cache_dir`: fill it at deploy time (one handshake); with it empty
   and AMD KDS unreachable the verifier refuses.
 - `pcr_digests` (required): what the peer's vTPM measured of its boot —

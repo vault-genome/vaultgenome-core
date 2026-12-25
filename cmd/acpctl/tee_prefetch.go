@@ -225,7 +225,7 @@ func prefetchSpec(cfg teeConfigFile, family tee.Provider) (tee.VerifierSpec, err
 		}
 		chain, err := os.ReadFile(p.AMDCertChainPath)
 		if err != nil {
-			return spec, fmt.Errorf("read tee.peer.amd_cert_chain_path (%q): %w — `acpctl tee fetch-amd-chain --product <milan|genoa|turin> --out %s` writes it while a route to AMD KDS exists", p.AMDCertChainPath, err, p.AMDCertChainPath)
+			return spec, fmt.Errorf("read tee.peer.amd_cert_chain_path (%q): %w — `acpctl tee fetch-amd-chain --product milan,genoa --out %s` writes it, with the product lines its peer's chip may be of (milan, genoa, turin), while a route to AMD KDS exists", p.AMDCertChainPath, err, p.AMDCertChainPath)
 		}
 		if family == tee.ProviderGCPSEVSNP {
 			spec.GCPSEV = tee.GCPSEVVerifierConfig{AMDRootPEM: chain, AMDKDSURL: p.AMDKDSURL, VCEKCacheDir: p.VCEKCacheDir, MinReportedTCB: p.MinReportedTCB}

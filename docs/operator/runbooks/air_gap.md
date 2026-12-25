@@ -38,7 +38,9 @@ On each release host, with the vendors still reachable:
    from the locks ([09_first_deployment.md](../09_first_deployment.md)).
 2. **The AMD chain** of the chip's product line:
    `acpctl tee fetch-amd-chain --product <milan|genoa|turin> --out <file>`
-   — verified against the pinned roots before it is written.
+   — verified against the pinned roots before it is written; the chains of
+   several in one file, as `--product milan,genoa`, where the peers' chips
+   are of several.
 3. **The key material, the identities and the pins** as in the first
    deployment: `acp-keygen -private`, `sagvd identity`, `acp-compute
    identity`, each measurement into the other's `tee.peer.measurement_path`.

@@ -52,9 +52,10 @@ func TestFleetRingKit_ItsCustodiansConfigurationIsTakenForEveryFamily(t *testing
 // Every machine of the ring verifies the others by a registry the kit
 // builds of what they printed of themselves (anchors.py, verifiers.py):
 // here a custodian and a server of each family of the stage's three clouds,
-// as real machines of each printed themselves on the quorum kit's record.
+// as real machines of each printed themselves on the quorum kit's record,
+// the two on Azure on hosts of two generations of AMD's processors.
 // The program reads it whole: an entry of every family, held to what its
-// machines measure.
+// machines measure and to the chain of each of their chips.
 func TestFleetRingKit_TheRegistryOfThreeCloudsIsRead(t *testing.T) {
 	kit, err := filepath.Abs("../../scripts/hardware-test")
 	require.NoError(t, err)
@@ -67,7 +68,7 @@ func TestFleetRingKit_TheRegistryOfThreeCloudsIsRead(t *testing.T) {
 	}
 	var machines []string
 	measured, boots := map[tee.Provider]string{}, map[tee.Provider]string{}
-	for _, c := range []struct{ machine, product string }{{"custodian-1", "milan"}, {"custodian-2", "milan"}, {"custodian-3", "genoa"}} {
+	for _, c := range []struct{ machine, product, server string }{{"custodian-1", "milan", "milan"}, {"custodian-2", "milan", "milan"}, {"custodian-3", "genoa", "milan"}} {
 		var printed struct {
 			Kind        tee.Provider `json:"tee_provider"`
 			Measurement string       `json:"tee_measurement_hex"`
@@ -89,10 +90,9 @@ func TestFleetRingKit_TheRegistryOfThreeCloudsIsRead(t *testing.T) {
 		write(filepath.Join(custodian, "identity.json"), json.RawMessage(raw))
 		write(filepath.Join(server, "identity.json"), map[string]string{"tee": string(printed.Kind), "measurement_hex": printed.Measurement, "csp_id": printed.AWS.CSPID})
 		write(filepath.Join(server, "boot.json"), json.RawMessage(raw))
-		for _, m := range []string{custodian, server} {
-			require.NoError(t, os.WriteFile(filepath.Join(m, "product"), []byte(c.product+"\n"), 0o600))
-			machines = append(machines, m)
-		}
+		require.NoError(t, os.WriteFile(filepath.Join(custodian, "product"), []byte(c.product+"\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(server, "product"), []byte(c.server+"\n"), 0o600))
+		machines = append(machines, custodian, server)
 	}
 	// The AMD chains the runner gives every machine (run.sh, step 1).
 	for name, from := range map[string]string{
@@ -123,6 +123,17 @@ func TestFleetRingKit_TheRegistryOfThreeCloudsIsRead(t *testing.T) {
 		require.Equal(t, measured[s.Provider], hex.EncodeToString(s.Spec.ExpectedMeasurement), "%s", s.Provider)
 	}
 	of := tee.Anchors(specs)
+	lines := func(chains []byte) (lines []string) {
+		infos, err := tee.VerifyAMDCertChains(chains)
+		require.NoError(t, err)
+		for _, i := range infos {
+			lines = append(lines, i.Product+" "+i.Signer)
+		}
+		return lines
+	}
+	require.Equal(t, []string{"Milan vcek"}, lines(of(tee.ProviderGCPSEVSNPVTPM).GCPSEVVTPM.SEV.AMDRootPEM))
+	require.Equal(t, []string{"Milan vlek"}, lines(of(tee.ProviderAWSSEVSNP).AWSSEVSNP.SEV.AMDRootPEM))
+	require.Equal(t, []string{"Genoa vcek", "Milan vcek"}, lines(of(tee.ProviderAzureSEVSNP).AzureSEVSNP.AMDRootPEM))
 	require.Equal(t, []string{"CN=cc-us-east-2.amazonaws.com"}, of(tee.ProviderAWSSEVSNP).AWSSEVSNP.CSPIDs)
 	require.Equal(t, boots[tee.ProviderGCPSEVSNPVTPM], hex.EncodeToString(of(tee.ProviderGCPSEVSNPVTPM).GCPSEVVTPM.AcceptablePCRDigests[0]))
 	require.Equal(t, boots[tee.ProviderAzureSEVSNP], hex.EncodeToString(of(tee.ProviderAzureSEVSNP).AzureSEVSNP.AcceptablePCRDigests[0]))

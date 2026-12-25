@@ -11,11 +11,13 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"fmt"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -47,17 +49,144 @@ func TestPinnedAMDRoots_MatchRecordedFingerprints(t *testing.T) {
 	}
 }
 
-// TestVerifyAMDCertChain_KDSChains: the chains AMD KDS serves for each
-// product line verify and are recognised as that product's.
-func TestVerifyAMDCertChain_KDSChains(t *testing.T) {
+// TestVerifyAMDCertChains_KDSChains: the chains AMD KDS serves for each
+// product line verify and are recognised as that product's, and a file holds
+// them together: each is named, in the order of the file.
+func TestVerifyAMDCertChains_KDSChains(t *testing.T) {
 	t.Parallel()
+	var all []byte
+	var want []AMDChainInfo
 	for _, p := range AMDProducts {
-		info, err := VerifyAMDCertChain(amdFixtureChain(t, p))
+		of := AMDChainInfo{Product: p, Signer: AMDSignerVCEK, ASKSubjectCN: "SEV-" + p, ARKSubjectCN: "ARK-" + p, ARKFingerprintSHA256: AMDRootFingerprintSHA256[p]}
+		infos, err := VerifyAMDCertChains(amdFixtureChain(t, p))
 		require.NoError(t, err, p)
-		require.Equal(t, p, info.Product)
-		require.Equal(t, "SEV-"+p, info.ASKSubjectCN)
-		require.Equal(t, "ARK-"+p, info.ARKSubjectCN)
-		require.Equal(t, AMDRootFingerprintSHA256[p], info.ARKFingerprintSHA256)
+		require.Equal(t, []AMDChainInfo{of}, infos)
+		all, want = append(all, amdFixtureChain(t, p)...), append(want, of)
+	}
+	infos, err := VerifyAMDCertChains(all)
+	require.NoError(t, err)
+	require.Equal(t, want, infos)
+	infos, err = VerifyAMDCertChains(append(amdFixtureChain(t, "Genoa"), all...))
+	require.NoError(t, err)
+	require.Equal(t, []AMDChainInfo{want[1], want[0], want[2]}, infos, "a chain that is there twice counts once")
+}
+
+// TestAMDChainOf: a chip is held to the chain of its own product line, whatever
+// else the file holds and in whatever order, and to none when its own is not
+// there.
+func TestAMDChainOf(t *testing.T) {
+	t.Parallel()
+	all := slices.Concat(amdFixtureChain(t, "Genoa"), amdFixtureChain(t, "Milan"), amdFixtureChain(t, "Turin"))
+	mixed := certPEMs(t, all)
+	slices.Reverse(mixed)
+	for _, p := range AMDProducts {
+		for name, file := range map[string][]byte{"alone": amdFixtureChain(t, p), "among others": all, "in another order": slices.Concat(mixed...)} {
+			chain, err := amdChainOf(file, p)
+			require.NoError(t, err, "%s, %s", p, name)
+			require.Equal(t, certPEMs(t, amdFixtureChain(t, p)), certPEMs(t, chain), "%s, %s: as AMD serves it", p, name)
+		}
+	}
+	_, err := amdChainOf(slices.Concat(amdFixtureChain(t, "Milan"), amdFixtureChain(t, "Turin")), "Genoa")
+	require.ErrorContains(t, err, "the chip is of AMD's product line Genoa, and amd_cert_chain_path holds the chain of Milan and Turin")
+	_, err = amdChainOf(nil, "Milan")
+	require.ErrorContains(t, err, "no certificate")
+}
+
+// TestAMDRevoked_IsWhatAMDLists: the intermediates this build refuses are those
+// of the lists AMD signs, no more and no less, and the document names them.
+func TestAMDRevoked_IsWhatAMDLists(t *testing.T) {
+	document, err := os.ReadFile("../../../docs/compliance/sev-snp-tcb-floors.md")
+	require.NoError(t, err)
+	require.Contains(t, string(document), "with or without a route to AMD. Read on "+amdRevokedReadOn+"\n")
+	roots, err := pinnedAMDRoots()
+	require.NoError(t, err)
+	var listed []string
+	for _, root := range roots {
+		der, err := os.ReadFile(filepath.Join("testdata", "amd", "kds-"+root.product+"-crl.der"))
+		require.NoError(t, err)
+		list, err := x509.ParseRevocationList(der)
+		require.NoError(t, err)
+		require.NoError(t, list.CheckSignatureFrom(root.cert), "AMD's own list")
+		for _, e := range list.RevokedCertificateEntries {
+			listed = append(listed, fmt.Sprintf("| %s | %#x | %s |", root.product, e.SerialNumber, e.RevocationTime.Format(time.DateOnly)))
+		}
+	}
+	var refused []string
+	for _, r := range amdRevoked {
+		refused = append(refused, fmt.Sprintf("| %s | %#x | %s |", r.Product, r.Serial, r.On))
+		require.Contains(t, string(document), refused[len(refused)-1])
+	}
+	require.Equal(t, listed, refused)
+}
+
+// TestAMDChain_ARevokedIntermediateIsRefused: a chain AMD signed is refused once
+// AMD has revoked its intermediate, wherever a chain is taken: at load, at
+// construction, at verification. The one it revoked is not among our files, so
+// the one it serves stands in its place.
+func TestAMDChain_ARevokedIntermediateIsRefused(t *testing.T) {
+	was := amdRevoked
+	t.Cleanup(func() { amdRevoked = was })
+	genoaLists := func(serial int64) {
+		amdRevoked = slices.Clone(was)
+		amdRevoked[0].Serial = serial
+	}
+	genoa, milan := amdFixtureChain(t, "Genoa"), amdFixtureChain(t, "Milan")
+	genoaLists(0x020002)
+	const refusal = "AMD revoked the intermediate \"SEV-Genoa\" of serial 0x20002 on 2022-10-31: `acpctl tee fetch-amd-chain` takes the one in its place"
+	_, err := VerifyAMDCertChains(slices.Concat(milan, genoa))
+	require.EqualError(t, err, refusal)
+	_, err = NewGCPSEVVerifier(nil, Measurement{}, GCPSEVVerifierConfig{AMDRootPEM: genoa})
+	require.ErrorContains(t, err, refusal)
+	vcek, err := os.ReadFile(filepath.Join(azureCGPUCapture, "vcek.pem"))
+	require.NoError(t, err)
+	require.EqualError(t, realVerifyAMDChain(vcek, genoa), refusal)
+
+	_, err = VerifyAMDCertChains(milan)
+	require.NoError(t, err)
+	genoaLists(0x010001) // the serial of Milan's intermediate
+	_, err = VerifyAMDCertChains(milan)
+	require.NoError(t, err, "a list is of one root's certificates")
+}
+
+// TestAMDChain_TheIntermediateIsOfTheRootsLine: one that a pinned root signed is
+// refused all the same for another line than the root's, and under a name that is
+// no intermediate's. AMD has issued none such, so a root of ours stands among the
+// pinned ones.
+func TestAMDChain_TheIntermediateIsOfTheRootsLine(t *testing.T) {
+	roots, err := pinnedAMDRoots()
+	require.NoError(t, err)
+	t.Cleanup(func() { amdRoots = roots })
+	key, der := selfSignedP384(t, "ARK-Milan", nil)
+	ark, err := x509.ParseCertificate(der)
+	require.NoError(t, err)
+	amdRoots = append(slices.Clone(roots), amdRoot{product: "Milan", cert: ark})
+	for name, want := range map[string]string{
+		"SEV-Milan":      "",
+		"SEV-VLEK-Milan": "",
+		"SEV-Genoa":      `the intermediate "SEV-Genoa" is not of the product line of the root "ARK-Milan"`,
+		"SEV-VLEK-Genoa": `the intermediate "SEV-VLEK-Genoa" is not of the product line of the root "ARK-Milan"`,
+		"Milan":          `the intermediate "Milan" is neither an ASK (SEV-<product>) nor an ASVK (SEV-VLEK-<product>)`,
+	} {
+		_, ask := issuedP384(t, name, der, key)
+		_, err := VerifyAMDCertChains(certPEM(ask, der))
+		if want == "" {
+			require.NoError(t, err, name)
+			continue
+		}
+		require.EqualError(t, err, want)
+	}
+}
+
+// certPEMs is the certificates of a file, each as its own PEM.
+func certPEMs(t *testing.T, file []byte) [][]byte {
+	t.Helper()
+	var certs [][]byte
+	for rest := file; ; {
+		var b *pem.Block
+		if b, rest = pem.Decode(rest); b == nil {
+			return certs
+		}
+		certs = append(certs, pem.EncodeToMemory(b))
 	}
 }
 
@@ -120,27 +249,30 @@ func foreignAMDChain(t *testing.T) (chainPEM, vcekDER []byte) {
 }
 
 // TestAMDChain_ForeignRootRefused: a chain whose signatures all check but
-// whose root is not AMD's is refused — at load (VerifyAMDCertChain), at
-// verification (realVerifyAMDChain) and at construction of both verifiers.
-// Before ADR 0024 the first two accepted it.
+// whose root is not AMD's is refused — at load (VerifyAMDCertChains), at
+// verification (realVerifyAMDChain) and at construction of both verifiers —,
+// and so is a file that holds one beside a genuine chain. Before ADR 0024 the
+// first two accepted it.
 func TestAMDChain_ForeignRootRefused(t *testing.T) {
 	t.Parallel()
 	chain, vcek := foreignAMDChain(t)
 
-	_, err := VerifyAMDCertChain(chain)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "not an AMD root this build pins")
+	for _, file := range [][]byte{chain, slices.Concat(amdFixtureChain(t, "Genoa"), chain), slices.Concat(chain, amdFixtureChain(t, "Genoa"))} {
+		_, err := VerifyAMDCertChains(file)
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "not an AMD root this build pins")
 
-	err = realVerifyAMDChain(vcek, chain)
+		_, err = NewGCPSEVVerifier(nil, Measurement{}, GCPSEVVerifierConfig{AMDRootPEM: file})
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "not an AMD root this build pins")
+
+		_, err = NewAzureCGPUVerifier(nil, Measurement{}, AzureCGPUVerifierConfig{AMDRootPEM: file})
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "not an AMD root this build pins")
+	}
+
+	err := realVerifyAMDChain(vcek, chain)
 	require.Error(t, err, "the leaf chains to the fake ASK and ARK, and must still be refused")
-	require.Contains(t, err.Error(), "not an AMD root this build pins")
-
-	_, err = NewGCPSEVVerifier(nil, Measurement{}, GCPSEVVerifierConfig{AMDRootPEM: chain})
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "not an AMD root this build pins")
-
-	_, err = NewAzureCGPUVerifier(nil, Measurement{}, AzureCGPUVerifierConfig{AMDRootPEM: chain})
-	require.Error(t, err)
 	require.Contains(t, err.Error(), "not an AMD root this build pins")
 
 	// The genuine chains construct both verifiers.
@@ -148,38 +280,51 @@ func TestAMDChain_ForeignRootRefused(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// TestVerifyAMDCertChain_Malformed: not a chain, one certificate, two
-// roots — each refused with a reason, none accepted.
-func TestVerifyAMDCertChain_Malformed(t *testing.T) {
+// TestVerifyAMDCertChains_Malformed: not a chain, half of one, an intermediate
+// of another line or of another kind, two for one root — each refused with a
+// reason, none accepted.
+func TestVerifyAMDCertChains_Malformed(t *testing.T) {
 	t.Parallel()
-	_, err := VerifyAMDCertChain([]byte("not pem"))
-	require.Error(t, err)
-	milan := amdFixtureChain(t, "Milan")
-	blk, _ := pem.Decode(milan)
-	one := pem.EncodeToMemory(blk)
-	_, err = VerifyAMDCertChain(one)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "expected 2 certs")
-	// The Genoa ASK under the Milan ARK: signatures do not check.
-	genoa := amdFixtureChain(t, "Genoa")
-	gblk, _ := pem.Decode(genoa)
-	var milanARK []byte
-	for rest := milan; ; {
-		var b *pem.Block
-		b, rest = pem.Decode(rest)
-		if b == nil {
-			break
-		}
-		c, perr := x509.ParseCertificate(b.Bytes)
-		require.NoError(t, perr)
-		if c.Subject.CommonName == "ARK-Milan" {
-			milanARK = pem.EncodeToMemory(b)
-		}
+	milan, genoa := certPEMs(t, amdFixtureChain(t, "Milan")), certPEMs(t, amdFixtureChain(t, "Genoa"))
+	vlek := certPEMs(t, awsCapture(t, "host-a", "kds/vlek-Milan-cert_chain.pem"))
+	require.Len(t, milan, 2)
+	require.Len(t, vlek, 2)
+	for name, tc := range map[string]struct {
+		file []byte
+		want string
+	}{
+		"not PEM":                             {[]byte("not pem"), "no certificate"},
+		"an intermediate alone":               {milan[0], `the intermediate "SEV-Milan" is there with no root (ARK) of its own`},
+		"a root alone":                        {milan[1], `the root "ARK-Milan" is there with no intermediate`},
+		"half of a second chain":              {slices.Concat(milan[0], milan[1], genoa[0]), `the intermediate "SEV-Genoa" is there with no root`},
+		"the other half of it":                {slices.Concat(milan[0], milan[1], genoa[1]), `the root "ARK-Genoa" is there with no intermediate`},
+		"an intermediate under another root":  {slices.Concat(genoa[0], milan[1]), "with no intermediate"},
+		"two intermediates of one root":       {slices.Concat(milan[0], vlek[0], milan[1]), "a file holds one chain of a product line"},
+		"chains for two kinds of leaf":        {slices.Concat(genoa[0], genoa[1], vlek[0], vlek[1]), `the intermediate "SEV-Genoa" vouches for VCEKs and "SEV-VLEK-Milan" for VLEKs`},
+		"an intermediate that names the root": {slices.Concat(forgedASK(t, milan[1]), milan[1]), "ASK not signed by ARK"},
+	} {
+		_, err := VerifyAMDCertChains(tc.file)
+		require.ErrorContains(t, err, tc.want, name)
 	}
-	require.NotEmpty(t, milanARK)
-	_, err = VerifyAMDCertChain(append(pem.EncodeToMemory(gblk), milanARK...))
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "ASK not signed by ARK")
+}
+
+// forgedASK is an intermediate that names a root of AMD's as its issuer and is
+// signed by somebody else.
+func forgedASK(t *testing.T, arkPEM []byte) []byte {
+	t.Helper()
+	blk, _ := pem.Decode(arkPEM)
+	ark, err := x509.ParseCertificate(blk.Bytes)
+	require.NoError(t, err)
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	issuer := *ark
+	issuer.PublicKey = &key.PublicKey
+	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{
+		SerialNumber: big.NewInt(4), Subject: pkix.Name{CommonName: "SEV-Milan"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign, SignatureAlgorithm: x509.SHA384WithRSAPSS,
+	}, &issuer, &key.PublicKey, key)
+	require.NoError(t, err)
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 }
 
 // TestFetchAMDCertChain: fetched from a server that serves KDS's bytes,
@@ -198,6 +343,10 @@ func TestFetchAMDCertChain(t *testing.T) {
 	mux.HandleFunc("/wrong/vcek/v1/Milan/cert_chain", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write(amdFixtureChain(t, "Genoa"))
 	})
+	// And one that answers with two chains.
+	mux.HandleFunc("/both/vcek/v1/Milan/cert_chain", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(slices.Concat(amdFixtureChain(t, "Milan"), amdFixtureChain(t, "Genoa")))
+	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 
@@ -210,6 +359,8 @@ func TestFetchAMDCertChain(t *testing.T) {
 	_, _, err := FetchAMDCertChain(srv.URL+"/wrong", "milan")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "returned a Genoa chain for Milan")
+	_, _, err = FetchAMDCertChain(srv.URL+"/both", "milan")
+	require.ErrorContains(t, err, "returned 2 chains for Milan")
 	_, _, err = FetchAMDCertChain(srv.URL, "rome")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "unknown AMD product line")

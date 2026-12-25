@@ -79,9 +79,10 @@ type AzureCGPUProducerConfig struct {
 // AzureCGPUVerifierConfig configures the verifier, anywhere.
 type AzureCGPUVerifierConfig struct {
 	// AMDKDSURL overrides AMD KDS; AMDRootPEM is the ASK+ARK chain (PEM)
-	// of the chip's product (Genoa for NCC H100 v5), required, and its root
-	// must be one the binary pins (ADR 0024); VCEKCacheDir keeps fetched
-	// VCEKs; MinReportedTCB is the TCB floor.
+	// of the chip's product line (Genoa for NCC H100 v5), one of each line
+	// that is accepted, required, and its root must be one the binary pins
+	// (ADR 0024); VCEKCacheDir keeps the VCEKs that reports have verified
+	// under; MinReportedTCB is the TCB floor.
 	AMDKDSURL      string
 	AMDRootPEM     []byte
 	VCEKCacheDir   string
@@ -312,11 +313,11 @@ func (p *AzureCGPUProducer) Close() error {
 
 // NewAzureCGPUVerifier constructs the composite verifier.
 func NewAzureCGPUVerifier(_ crypto.PublicKey, expected Measurement, cfg AzureCGPUVerifierConfig) (*AzureCGPUVerifier, error) {
-	snp, err := newAzureSNPChecker(string(ProviderAzureCGPU), cfg.AMDRootPEM, cfg.AMDKDSURL, cfg.VCEKCacheDir, cfg.MinReportedTCB, cfg.AcceptablePCRDigests, cfg.SEVSNP)
+	chips := &chipCertificates{chainPEM: cfg.AMDRootPEM, kdsURL: cfg.AMDKDSURL, now: cfg.Now, cache: vcekCache{dir: cfg.VCEKCacheDir}}
+	snp, err := newAzureSNPChecker(string(ProviderAzureCGPU), chips, cfg.MinReportedTCB, cfg.AcceptablePCRDigests, cfg.SEVSNP)
 	if err != nil {
 		return nil, err
 	}
-	cfg.AMDKDSURL = snp.kdsURL
 	if cfg.NRASJWKSURL == "" {
 		cfg.NRASJWKSURL = DefaultNRASJWKSURL
 	}

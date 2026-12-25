@@ -9,11 +9,12 @@ anchors (anchors.py), with this machine's own paths.
 The registry is what a custodian verifies the servers' reports with
 (crosscloud.verifier_registry_path) and what a server of the fleet verifies
 the other servers and the custodians with (custody.custodian_verifiers): one
-entry a family — the AMD chain its machines' reports are signed under, which
-the operator gave the machine beside the anchors, and the policy's pin narrows
-it to each machine. The allow list, a custodian's, names every measurement a
-server of the fleet was printed at, by family: what the custodian releases a
-share to. As authority-quorum's lib.sh (verifiers_file) builds the registry.
+entry a family — the AMD chains its machines' reports are signed under, which
+the operator gave the machine beside the anchors, in one file; the policy's pin
+narrows the entry to each machine. The allow list, a custodian's, names every
+measurement a server of the fleet was printed at, by family: what the custodian
+releases a share to. As authority-quorum's lib.sh (verifiers_file) builds the
+registry.
 """
 import json
 import sys
@@ -27,7 +28,9 @@ for a in json.load(open(anchors))["anchors"]:
         open(home + "/anchor-attestor.pem", "w").write(a["attestor_public_key_pem"])
         v["attestor_pubkey_path"] = home + "/anchor-attestor.pem"
     else:
-        v["amd_cert_chain_path"] = home + "/" + a["chain"]
+        v["amd_cert_chain_path"] = home + "/chains-of-" + a["provider"] + ".pem"
+        with open(v["amd_cert_chain_path"], "w") as f:
+            f.writelines(open(home + "/" + name).read() for name in a["chains"])
         if a["provider"] != "aws-sev-snp":  # no VCEK under a VLEK: the VLEK travels with the report
             v["vcek_cache_dir"] = home + "/vcek-cache"
         for key in ("csp_ids", "pcr_digests", "gce_project_ids"):

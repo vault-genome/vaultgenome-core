@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
@@ -45,7 +46,8 @@ func TestVerify_GenuineSEVSNPReceipt(t *testing.T) {
 	require.NoError(t, err)
 	m, err := hex.DecodeString(claimed.DestinationMeasurement)
 	require.NoError(t, err)
-	v, err := tee.NewGCPSEVVerifier(nil, tee.Measurement(m), tee.GCPSEVVerifierConfig{AMDRootPEM: chain, VCEKCacheDir: cache})
+	v, err := tee.NewGCPSEVVerifier(nil, tee.Measurement(m), tee.GCPSEVVerifierConfig{AMDRootPEM: chain, VCEKCacheDir: cache,
+		Now: func() time.Time { return time.Date(2026, 9, 14, 23, 0, 0, 0, time.UTC) }}) // the day of the run: the certificate ends in 2033
 	require.NoError(t, err)
 
 	rc, got, err := Verify(s, v)

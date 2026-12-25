@@ -148,7 +148,8 @@ type GCPSEVVTPMVerifierConfig struct {
 	ProjectIDs []string
 	// ExtraRootsPEM are roots the operator adds to Google's pinned one.
 	ExtraRootsPEM []byte
-	// Now is the clock the AK certificate is checked at; nil means time.Now.
+	// Now is the clock the AK certificate and the VCEK are checked at; nil
+	// means time.Now.
 	Now func() time.Time
 }
 
@@ -190,6 +191,7 @@ func NewGCPSEVVTPMVerifier(pub crypto.PublicKey, expected Measurement, cfg GCPSE
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
+	cfg.SEV.Now = cfg.Now
 	chip, err := NewGCPSEVVerifier(pub, expected, cfg.SEV)
 	if err != nil {
 		return nil, err

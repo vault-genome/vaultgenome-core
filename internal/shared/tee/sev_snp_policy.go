@@ -80,7 +80,11 @@ type SEVTCB struct {
 }
 
 func (t SEVTCB) String() string {
-	return fmt.Sprintf("bootloader %#x tee %#x snp %#x microcode %#x", t.BootLoader, t.TEE, t.SNP, t.Microcode)
+	fmc := ""
+	if t.FMC != 0 {
+		fmc = fmt.Sprintf("fmc %#x ", t.FMC)
+	}
+	return fmc + fmt.Sprintf("bootloader %#x tee %#x snp %#x microcode %#x", t.BootLoader, t.TEE, t.SNP, t.Microcode)
 }
 
 // sevTCBFromRaw decomposes a TCB_VERSION for the product line.

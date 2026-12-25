@@ -55,14 +55,15 @@ func pemDER(t *testing.T, b []byte) []byte {
 func TestAWSSEVSNP_FirstCaptureHoldsOnTheRealBytes(t *testing.T) {
 	chain := awsCapture(t, "host-a", "kds/vlek-Milan-cert_chain.pem")
 	vcekChain := awsCapture(t, "host-a", "kds/vcek-Milan-cert_chain.pem")
-	info, err := VerifyAMDCertChain(chain)
+	infos, err := VerifyAMDCertChains(chain)
 	require.NoError(t, err)
-	require.Equal(t, AMDChainInfo{Product: "Milan", Signer: AMDSignerVLEK, ASKSubjectCN: "SEV-VLEK-Milan", ARKSubjectCN: "ARK-Milan", ARKFingerprintSHA256: AMDRootFingerprintSHA256["Milan"]}, info,
+	require.Equal(t, []AMDChainInfo{{Product: "Milan", Signer: AMDSignerVLEK, ASKSubjectCN: "SEV-VLEK-Milan", ARKSubjectCN: "ARK-Milan", ARKFingerprintSHA256: AMDRootFingerprintSHA256["Milan"]}}, infos,
 		"the VLEK chain ends in the same ARK-Milan this build pins")
-	vinfo, err := VerifyAMDCertChain(vcekChain)
+	infos, err = VerifyAMDCertChains(vcekChain)
 	require.NoError(t, err)
-	require.Equal(t, AMDSignerVCEK, vinfo.Signer)
-	require.Equal(t, "SEV-Milan", vinfo.ASKSubjectCN)
+	require.Len(t, infos, 1)
+	require.Equal(t, AMDSignerVCEK, infos[0].Signer)
+	require.Equal(t, "SEV-Milan", infos[0].ASKSubjectCN)
 
 	var measurements []string
 	var vleks [][]byte
@@ -110,7 +111,7 @@ func TestAWSSEVSNP_FirstCaptureHoldsOnTheRealBytes(t *testing.T) {
 		vleks = append(vleks, vlek)
 
 		// The VLEK, the chain, the signature — the real cryptography.
-		vd, err := checkVLEK(vlek, report, "Milan", awsCaptureDay())
+		vd, err := checkVLEK(vlek, report, awsCaptureDay())
 		require.NoError(t, err, host)
 		require.Equal(t, "SEV-VLEK", vd.SubjectCN)
 		require.Equal(t, "SEV-VLEK-Milan", vd.IssuerCN)
@@ -121,8 +122,7 @@ func TestAWSSEVSNP_FirstCaptureHoldsOnTheRealBytes(t *testing.T) {
 		require.NoError(t, realVerifySEVReportSignature(report, vlek), "%s: the VLEK signed the report", host)
 		require.NoError(t, realVerifySEVReportSignature(second, vlek))
 		err = realVerifyAMDChainVLEK(vlek, vcekChain)
-		require.ErrorContains(t, err, "SEV-Milan", "the VCEK chain does not vouch for a VLEK")
-		require.ErrorContains(t, err, "VLEK not signed")
+		require.ErrorContains(t, err, `VLEK not signed by the chain's intermediate "SEV-Milan", which vouches for VCEKs; a VLEK chains through the ASVK (SEV-VLEK-<product>)`)
 		measurements = append(measurements, hex.EncodeToString(report.Measurement[:]))
 	}
 	require.Equal(t, awsCaptureMeasurement2, measurements[0], "host-a: AWS's UEFI release 20260814 measured for 2 vCPUs")
@@ -138,11 +138,9 @@ func TestAWSSEVSNP_FirstCaptureHoldsOnTheRealBytes(t *testing.T) {
 
 	// A VCEK (the GCP capture) under the VLEK chain is refused by name.
 	if vcek, err := os.ReadFile(filepath.Join(genuineEvidenceDir(t), "cert-VCEK.bin")); err == nil {
-		err := realVerifyAMDChainVLEK(vcek, chain)
-		require.ErrorContains(t, err, "VLEK not signed")
-		require.ErrorContains(t, err, "SEV-VLEK-Milan")
-		err = realVerifyAMDChain(vleks[0], vcekChain)
-		require.ErrorContains(t, err, "VCEK not signed")
+		require.ErrorContains(t, realVerifyAMDChain(vcek, chain), `VCEK not signed by the chain's intermediate "SEV-VLEK-Milan", which vouches for VLEKs; a VCEK chains through the ASK (SEV-<product>)`)
+		require.ErrorContains(t, realVerifyAMDChainVLEK(vcek, chain), `VLEK not signed by ASVK "SEV-VLEK-Milan"`)
+		require.ErrorContains(t, realVerifyAMDChain(vleks[0], vcekChain), `VCEK not signed by ASK "SEV-Milan"`)
 	}
 	_, _, err = FetchAMDCertChainSigned("", "milan", "asvk")
 	require.ErrorContains(t, err, "unknown AMD signer kind")

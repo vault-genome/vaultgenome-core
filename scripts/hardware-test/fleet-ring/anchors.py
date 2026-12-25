@@ -16,9 +16,9 @@ AMD product the machine's chip is of (milan, genoa, turin), where the host
 chooses it. A family's entry carries the measurement of its first machine;
 a policy pins each machine at its own (ADR 0044, decision 1), and a
 custodian's allow list names every measurement a server of the family was
-printed at. One registry holds one entry of a family: two machines of one
-family on chips of two products are refused here, before any machine reads
-the anchors. As authority-quorum's lib.sh (anchors_file) builds them.
+printed at. One registry holds one entry of a family, and the entry the AMD
+chain of every product its machines' chips are of. As authority-quorum's
+lib.sh (anchors_file) builds them.
 """
 import json
 import os
@@ -41,12 +41,6 @@ def add(a, key, value):
         a[key].append(value)
 
 
-def chain(a, name):
-    if a.setdefault("chain", name) != name:
-        sys.exit("anchors: two machines on %s stand on chips of two products (%s, %s); a registry has one entry of a family"
-                 % (a["provider"], a["chain"], name))
-
-
 for m in machines:
     d = json.load(open(os.path.join(m, "identity.json")))
     server = "tee" in d
@@ -65,10 +59,10 @@ for m in machines:
     if product not in ("milan", "genoa", "turin"):
         sys.exit("anchors: %s names the product %r" % (m, product))
     if kind == "aws-sev-snp":
-        chain(a, "amd-%s-vlek-cert_chain.pem" % product)
+        add(a, "chains", "amd-%s-vlek-cert_chain.pem" % product)
         add(a, "csp_ids", d.get("csp_id") if server else (d.get("aws_sev_snp") or {}).get("csp_id"))
     else:
-        chain(a, "amd-%s-cert_chain.pem" % product)
+        add(a, "chains", "amd-%s-cert_chain.pem" % product)
     if kind in ("gcp-sev-snp-vtpm", "azure-sev-snp"):
         boot = json.load(open(os.path.join(m, "boot.json"))) if server else d
         add(a, "pcr_digests", (boot.get("vtpm") or {}).get("pcr_digest_hex"))

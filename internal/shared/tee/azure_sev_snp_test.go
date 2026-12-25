@@ -79,7 +79,7 @@ func TestAzureSEVSNPVerifierAcceptsTheChipAndTheVTPM(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, m.Equal(f.measurement))
 	require.Equal(t, ProviderAzureSEVSNP, d.Provider)
-	entries, err := os.ReadDir(v.snp.vceks.dir)
+	entries, err := os.ReadDir(v.snp.chips.cache.dir)
 	require.NoError(t, err)
 	require.Len(t, entries, 1, "the VCEK fetched for the chip is kept")
 }

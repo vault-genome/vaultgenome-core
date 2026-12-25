@@ -76,7 +76,7 @@ func TestClaimed_GCPSEVSNP(t *testing.T) {
 	require.NoError(t, json.Unmarshal(f.evidence, &env))
 	report := Evidence(env.Report)
 	with := func(cacheDir string) *GCPSEVVerifier {
-		v, err := NewGCPSEVVerifier(nil, f.measure, GCPSEVVerifierConfig{AMDRootPEM: f.chain, VCEKCacheDir: cacheDir, AMDKDSURL: "http://127.0.0.1:1"})
+		v, err := NewGCPSEVVerifier(nil, f.measure, GCPSEVVerifierConfig{AMDRootPEM: f.chain, VCEKCacheDir: cacheDir, AMDKDSURL: "http://127.0.0.1:1", Now: gceBootBDay})
 		require.NoError(t, err)
 		return v
 	}
@@ -107,18 +107,25 @@ func TestClaimed_GCPSEVSNPVTPM(t *testing.T) {
 	require.NoError(t, err)
 	claimedAsVerified(t, v, f.evidence, f.nonce, m)
 
-	// The VCEK not at hand and AMD's service silent; thirty years on, the
-	// certificate Google gave the vTPM's key past its validity (16.10.2056).
+	// The VCEK not at hand and AMD's service silent; hours before the validity
+	// of the certificate Google gave the vTPM's key; seven years on, the one
+	// AMD gave the chip's key past its own.
 	silent := f.verifier(t, func(c *GCPSEVVTPMVerifierConfig) { c.SEV.VCEKCacheDir = t.TempDir() })
 	_, err = silent.Verify(f.evidence, f.nonce)
 	requireIntegrityErr(t, err, "fetch VCEK")
 	claimedAsVerified(t, silent, f.evidence, f.nonce, m)
-	stale := f.verifier(t, func(c *GCPSEVVTPMVerifierConfig) {
-		c.Now = func() time.Time { return time.Date(2056, 11, 1, 0, 0, 0, 0, time.UTC) }
-	})
-	_, err = stale.Verify(f.evidence, f.nonce)
-	requireIntegrityErr(t, err, "AK")
-	claimedAsVerified(t, stale, f.evidence, f.nonce, m)
+	for _, at := range []struct {
+		now  time.Time
+		want string
+	}{
+		{time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC), "AK"},
+		{time.Date(2033, 11, 1, 0, 0, 0, 0, time.UTC), "the VCEK is valid from 2026-10-23T16:09:43Z to 2033-10-23T16:09:43Z; now is 2033-11-01T00:00:00Z"},
+	} {
+		v := f.verifier(t, func(c *GCPSEVVTPMVerifierConfig) { c.Now = func() time.Time { return at.now } })
+		_, err = v.Verify(f.evidence, f.nonce)
+		requireIntegrityErr(t, err, at.want)
+		claimedAsVerified(t, v, f.evidence, f.nonce, m)
+	}
 
 	other := append(Nonce(nil), f.nonce...)
 	other[0] ^= 1

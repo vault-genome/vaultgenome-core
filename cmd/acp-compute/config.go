@@ -204,8 +204,9 @@ type PeerTEEConfig struct {
 
 	// AMDCertChainPath is the AMD ASK+ARK certificate chain (PEM) the
 	// vault's VCEK must chain to — the chip's product line, as AMD KDS
-	// serves it (`acpctl tee fetch-amd-chain`); its root must be one of
-	// the AMD roots the binary pins (ADR 0024). Required for gcp-sev-snp
+	// serves it (`acpctl tee fetch-amd-chain`), or the chains of every line
+	// its chip may be of; each root must be one of the AMD roots the
+	// binary pins (ADR 0024). Required for gcp-sev-snp
 	// and azure-cgpu and azure-sev-snp peers.
 	AMDCertChainPath string `json:"amd_cert_chain_path,omitempty"`
 
@@ -213,9 +214,10 @@ type PeerTEEConfig struct {
 	// peers only.
 	AMDKDSURL string `json:"amd_kds_url,omitempty"`
 
-	// VCEKCacheDir keeps fetched VCEK certificates on disk so each chip
-	// is asked of AMD KDS once; a cached certificate is still checked
-	// against the pinned chain on every use. gcp-sev-snp peers only.
+	// VCEKCacheDir keeps on disk the VCEK certificates that reports have
+	// verified under, so each chip's is asked of AMD KDS once; one read back
+	// is checked as a fresh one is. Not for an aws-sev-snp peer, whose VLEK
+	// travels with its report.
 	VCEKCacheDir string `json:"vcek_cache_dir,omitempty"`
 
 	// MinReportedTCB is the lowest REPORTED_TCB accepted from the vault.
@@ -795,7 +797,7 @@ func validateTEE(t TEEConfig) []error {
 			errs = append(errs, errors.New("tee.peer.public_key_path applies to a simulated peer only; an Azure SEV-SNP VM's report is signed by the chip's VCEK"))
 		}
 		if t.Peer.AMDCertChainPath == "" && !t.Peer.Verifier.delegated() {
-			errs = append(errs, errors.New("tee.peer.amd_cert_chain_path required when tee.peer.provider=azure-sev-snp (the AMD ASK+ARK chain of the chip's product, Milan or Genoa as the report says)"))
+			errs = append(errs, errors.New("tee.peer.amd_cert_chain_path required when tee.peer.provider=azure-sev-snp (the AMD ASK+ARK chain of the chip's product line; Azure chooses it, Milan or Genoa, so both: acpctl tee fetch-amd-chain --product milan,genoa)"))
 		}
 		if t.Peer.PCSURL != "" || t.Peer.PCSCacheDir != "" || len(t.Peer.AcceptableTCBStatuses) > 0 {
 			errs = append(errs, errors.New("tee.peer.pcs_url, pcs_cache_dir and acceptable_tcb_statuses apply to a gcp-tdx peer only"))

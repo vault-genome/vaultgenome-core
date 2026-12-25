@@ -1482,6 +1482,34 @@ given release can still open.
   looked for half of the heartbeat timeout. On Linux a stop now also
   reaches the processes that left the command's group, as the workers of
   a training launcher do: they used to run on.
+- **Chips of several AMD product lines verify side by side**
+  (`internal/shared/tee`, `cmd/acpctl`; ADR 0024, amended). A cloud
+  gives a machine the host it has, and the machines of one fleet stand
+  on processors of more than one generation; `amd_cert_chain_path` held
+  the chain of one product line, so the reports of the others were
+  refused. It now holds one chain of each line that is accepted, which
+  `acpctl tee fetch-amd-chain --product milan,genoa` writes as one file,
+  and each chip is held to its own line's.
+- **A chip's certificate is held to its report** (`internal/shared/tee`;
+  ADR 0024, amended). The certificate a report is verified under was
+  held to AMD's root, and not to the chip, the firmware and the time: a
+  wrong or damaged file in `vcek_cache_dir` had every report of its chip
+  refused and was never asked for anew, and what AMD's service gave was
+  kept whatever the report it was asked for was worth. It must now be of
+  the chip and of the TCB the report names, in its validity, and is kept
+  once a report has verified under it.
+- **Turin, Turin Dense, Bergamo and Siena chips are asked for as AMD's
+  service has them** (`internal/shared/tee`). A Turin's certificate was
+  asked for with a Milan's identity and parameters, and the reports of a
+  Turin Dense, a Bergamo or a Siena were of no product line at all,
+  though their TCB floors were on record.
+- **An intermediate that AMD has revoked is refused**
+  (`internal/shared/tee`; ADR 0024, amended;
+  `docs/compliance/sev-snp-tcb-floors.md`). AMD revoked the first
+  intermediate of its Genoa line on 2022-10-31, and a chain through it
+  would have been accepted. The binary now carries what AMD's revocation
+  lists name, as it carries AMD's roots, and refuses such a chain with a
+  route to AMD or without.
 
 ## [0.15.0] — 2026-11-29
 

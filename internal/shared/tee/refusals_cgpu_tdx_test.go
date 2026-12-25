@@ -93,7 +93,7 @@ func TestAzureCGPUVerifierRefusesMoreDefects(t *testing.T) {
 
 	fetch, chain := amdKDSGetVCEKFor, verifyAMDChain
 	t.Cleanup(func() { amdKDSGetVCEKFor, verifyAMDChain = fetch, chain })
-	amdKDSGetVCEKFor = func(string, string, [64]byte, uint64) ([]byte, error) { return nil, errors.New("kds unreachable") }
+	amdKDSGetVCEKFor = func(string, *sevSNPReport) ([]byte, error) { return nil, errors.New("kds unreachable") }
 	fresh := azureCGPUVerifier(t, f, nil)
 	_, err = fresh.Verify(good, nonce)
 	requireIntegrityErr(t, err, "fetch VCEK")
@@ -107,8 +107,8 @@ func TestAzureCGPUVerifierRefusesMoreDefects(t *testing.T) {
 	require.NoError(t, err)
 	dir := t.TempDir()
 	key := fmt.Sprintf("%s-%x-%d", "genoa", parsed.SNP.ChipID, parsed.SNP.ReportedTCB)
-	require.NoError(t, os.WriteFile(filepath.Join(dir, key+".der"), []byte("vcek-from-disk"), 0o600))
-	amdKDSGetVCEKFor = func(string, string, [64]byte, uint64) ([]byte, error) { return nil, errors.New("must not be asked") }
+	require.NoError(t, os.WriteFile(filepath.Join(dir, key+".der"), vcekOf(t, parsed.SNP), 0o600))
+	amdKDSGetVCEKFor = func(string, *sevSNPReport) ([]byte, error) { return nil, errors.New("must not be asked") }
 	onDisk := azureCGPUVerifier(t, f, func(c *AzureCGPUVerifierConfig) { c.VCEKCacheDir = dir })
 	_, err = onDisk.Verify(good, nonce)
 	require.NoError(t, err, "a VCEK on disk is served without asking AMD")

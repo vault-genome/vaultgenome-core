@@ -159,7 +159,7 @@ func (o *provisionOptions) authorityFlags(flags *flag.FlagSet) {
 	flags.StringVar(&o.consoleListen, "console-listen", "", "Where sagvd listens for the people's consoles (ADR 0039), as host:port; empty: no console. Passes are made with `acpctl console invite`")
 	flags.StringVar(&o.vaultHealth, "vault-health", "127.0.0.1:9081", "sagvd's health and metrics listen address")
 	flags.StringVar(&o.amdCertChain, "amd-cert-chain", "", "the AMD ASK+ARK chain (PEM) of the worker's chip's product, for sagvd's verifier of a SEV-SNP worker")
-	flags.StringVar(&o.fetchAMDChain, "fetch-amd-chain", "", "fetch the AMD chain for the worker's product (milan, genoa, turin) from AMD KDS into the deployment directory, verified against the pinned roots (ADR 0024); the VLEK chain for an aws-sev-snp worker (ADR 0038)")
+	flags.StringVar(&o.fetchAMDChain, "fetch-amd-chain", "", "fetch the AMD chain for the worker's product (milan, genoa, turin; or several, as milan,genoa, where the cloud chooses its chip) from AMD KDS into the deployment directory, verified against the pinned roots (ADR 0024); the VLEK chain for an aws-sev-snp worker (ADR 0038)")
 	flags.StringVar(&o.kdsURL, "kds-url", "", "AMD KDS base URL for the chain fetches (default https://kdsintf.amd.com)")
 	flags.StringVar(&o.pcsCacheDir, "pcs-cache-dir", "", "Intel PCS cache directory for a gcp-tdx peer (default <out>/pcs-cache)")
 	flags.StringVar(&o.genomeDir, "genome-dir", "", "sagvd's genome.bundle_dir (default <out>/genomes)")
@@ -433,24 +433,29 @@ func amdSignerFor(family tee.Provider) string {
 }
 
 // amdChain resolves a SEV-SNP peer's chain: the PEM given, or fetched for
-// the product named into out — the chain of signer (vcek or vlek); the
-// result is an absolute path.
+// the product named into out — the chain of signer (vcek or vlek) —, or for
+// several, their chains in one file; the result is an absolute path.
 func amdChain(out, given, fetch, kdsURL, signer, what string, stdout io.Writer) (string, error) {
 	chain := given
 	if fetch != "" {
-		name := "amd-" + strings.ToLower(fetch) + "-cert_chain.pem"
-		if signer == tee.AMDSignerVLEK {
-			name = "amd-" + strings.ToLower(fetch) + "-vlek-cert_chain.pem"
-		}
-		chain = filepath.Join(out, name)
-		pem, info, err := tee.FetchAMDCertChainSigned(kdsURL, fetch, signer)
+		pem, chains, err := tee.FetchAMDCertChains(kdsURL, fetch, signer)
 		if err != nil {
 			return "", fmt.Errorf("fetch the AMD %s chain for %s: %w", signer, fetch, err)
 		}
+		name := "amd-"
+		for _, c := range chains {
+			name += strings.ToLower(c.Product) + "-"
+		}
+		if signer == tee.AMDSignerVLEK {
+			name += "vlek-"
+		}
+		chain = filepath.Join(out, name+"cert_chain.pem")
 		if err := os.WriteFile(chain, pem, 0o600); err != nil {
 			return "", err
 		}
-		fmt.Fprintf(stdout, "  AMD %s chain (%s): %s (%s; ARK %s, a root this build pins)\n", strings.ToUpper(signer), what, chain, info.Product, info.ARKFingerprintSHA256)
+		for _, c := range chains {
+			fmt.Fprintf(stdout, "  AMD %s chain (%s): %s (%s; ARK %s, a root this build pins)\n", strings.ToUpper(signer), what, chain, c.Product, c.ARKFingerprintSHA256)
+		}
 	}
 	if chain == "" {
 		return "", nil
@@ -1163,7 +1168,7 @@ func provisionAuthorityCmd(args []string, stdout, stderr io.Writer) int {
 	o.authorityFlags(flags)
 	flags.StringVar(&o.workerProvider, "worker-provider", "", "the TEE family the worker attests with on its host (default: this host's family)")
 	flags.StringVar(&o.ownAMDCertChain, "own-amd-chain", "", "the AMD chain (PEM) of this host's chip's product, carried in the bundle for the worker's verifier of a SEV-SNP authority")
-	flags.StringVar(&o.fetchOwnAMDChain, "fetch-own-amd-chain", "", "fetch the AMD chain for this host's product (milan, genoa, turin) from AMD KDS for the bundle")
+	flags.StringVar(&o.fetchOwnAMDChain, "fetch-own-amd-chain", "", "fetch the AMD chain for this host's product (milan, genoa, turin; or several, as milan,genoa, where the cloud chooses its chip) from AMD KDS for the bundle")
 	flags.Usage = func() {
 		fmt.Fprintln(stderr, "usage: acpctl provision authority --out DIR --provider FAMILY [--worker-provider FAMILY] --vault-listen ADDR --vault-address HOST:PORT [flags]")
 		fmt.Fprintln(stderr)

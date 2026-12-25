@@ -65,6 +65,7 @@ func TestCacheStatus_ReportsEveryKindWithItsValidity(t *testing.T) {
 	write(dirs.VCEK, chip+"-15.der", goodVCEK)
 	oldVCEK, _, _ := selfSignedDER(t, "SEV-VCEK", now.Add(-48*time.Hour), now.Add(-24*time.Hour))
 	write(dirs.VCEK, chip+"-7.der", oldVCEK)
+	write(dirs.VCEK, "Genoa-"+chip+"-9.der", goodVCEK) // as the azure families name theirs
 	write(dirs.VCEK, "junk.der", []byte("not a certificate"))
 
 	// A current TCB info with its issuer chain, and a QE identity whose chain file is missing.
@@ -92,7 +93,7 @@ func TestCacheStatus_ReportsEveryKindWithItsValidity(t *testing.T) {
 	for _, e := range entries {
 		byFile[e.File] = e
 	}
-	if len(entries) != 8 {
+	if len(entries) != 9 {
 		t.Fatalf("entries: got %d: %+v", len(entries), entries)
 	}
 	check := func(file, kind string, current bool, subjectHas, noteHas string) {
@@ -113,6 +114,7 @@ func TestCacheStatus_ReportsEveryKindWithItsValidity(t *testing.T) {
 	}
 	check(chip+"-15.der", CacheKindVCEK, true, "SEV-VCEK", "chip abababababababab…, TCB 15")
 	check(chip+"-7.der", CacheKindVCEK, false, "SEV-VCEK", "TCB 7")
+	check("Genoa-"+chip+"-9.der", CacheKindVCEK, true, "SEV-VCEK", "chip abababababababab…, TCB 9")
 	check("junk.der", CacheKindVCEK, false, "", "not a certificate")
 	check("tdx-tcb-00806f050000.json", CacheKindPCS, true, "tcbInfo TDX fmspc=00806f050000", "")
 	check("tdx-qe-identity.json", CacheKindPCS, false, "enclaveIdentity TD_QE", "issuer chain file missing")

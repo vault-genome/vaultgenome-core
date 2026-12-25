@@ -104,6 +104,8 @@ if fam == 0x19 and mod <= 0x0F:
     print("milan")
 elif fam == 0x19 and (0x10 <= mod <= 0x1F or 0xA0 <= mod <= 0xAF):
     print("genoa")
+elif fam == 0x1A and mod <= 0x1F:
+    print("turin")
 else:
     sys.exit("family %#x model %#x: no product this kit knows" % (fam, mod))
 PY

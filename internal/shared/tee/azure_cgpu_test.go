@@ -43,10 +43,6 @@ type azureCGPUFixture struct {
 
 func newAzureCGPUFixture(t *testing.T) *azureCGPUFixture {
 	t.Helper()
-	chain, err := os.ReadFile(filepath.Join("..", "..", "..", "scripts", "hardware-test", "azure-sev-snp", "live-evidence", "cert_chain.pem"))
-	if err != nil {
-		t.Skip("azure live-evidence not present")
-	}
 	ak, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)
 	n := base64.RawURLEncoding.EncodeToString(ak.PublicKey.N.Bytes())
@@ -85,7 +81,7 @@ func newAzureCGPUFixture(t *testing.T) *azureCGPUFixture {
 	hcl = append(hcl, rt...)
 	hcl = append(hcl, runtime...)
 	m, _ := MeasurementFromBytes(report[sevOffMeasurement : sevOffMeasurement+48])
-	return &azureCGPUFixture{ak: ak, hcl: hcl, measurement: m, nras: newFakeNRAS(t, "nv-eat-kid-test"), now: time.Date(2026, 9, 16, 14, 0, 0, 0, time.UTC), chain: chain}
+	return &azureCGPUFixture{ak: ak, hcl: hcl, measurement: m, nras: newFakeNRAS(t, "nv-eat-kid-test"), now: time.Date(2026, 9, 16, 14, 0, 0, 0, time.UTC), chain: amdFixtureChain(t, "Genoa")}
 }
 
 // quote signs a TPM quote over PCRs with extraData under the test AK.
@@ -116,9 +112,9 @@ func stubAMD(t *testing.T, ok bool) {
 	oldFetch, oldChain, oldSig := amdKDSGetVCEKFor, verifyAMDChain, verifySEVReportSignature
 	t.Cleanup(func() { amdKDSGetVCEKFor, verifyAMDChain, verifySEVReportSignature = oldFetch, oldChain, oldSig })
 	fetched := []string{}
-	amdKDSGetVCEKFor = func(_ string, product string, _ [64]byte, _ uint64) ([]byte, error) {
-		fetched = append(fetched, product)
-		return []byte("vcek"), nil
+	amdKDSGetVCEKFor = func(_ string, report *sevSNPReport) ([]byte, error) {
+		fetched = append(fetched, sevProductName(report))
+		return vcekOf(t, report), nil
 	}
 	verifyAMDChain = func(_ []byte, _ []byte) error { return nil }
 	verifySEVReportSignature = func(_ *sevSNPReport, _ []byte) error {

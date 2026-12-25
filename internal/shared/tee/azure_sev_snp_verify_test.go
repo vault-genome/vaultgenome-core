@@ -48,9 +48,9 @@ func TestRealSEVSNP_VerifiesGenuineAzureReport(t *testing.T) {
 		if testing.Short() {
 			t.Skip("no cached VCEK/chain and -short set (live fetch needs network)")
 		}
-		vcek, err = realAMDKDSGetVCEK("", report.ChipID, report.ReportedTCB)
+		vcek, err = realAMDKDSGetVCEKFor("", report)
 		require.NoError(t, err, "fetch VCEK from AMD KDS")
-		chain, err = realAMDKDSGetCertChain("")
+		chain, err = realAMDKDSGetCertChainFor("", "Milan")
 		require.NoError(t, err, "fetch cert chain from AMD KDS")
 		require.NoError(t, os.WriteFile(vcekPath, vcek, 0o644))
 		require.NoError(t, os.WriteFile(chainPath, chain, 0o644))

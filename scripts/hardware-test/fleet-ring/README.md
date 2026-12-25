@@ -145,8 +145,9 @@ mirrored. A destroyed machine's files in the record are the mirror's, as
 it held them while the machine lived. A machine is made of what the machine scripts make on a workstation
 and of its chip: the family's TEE section, the key files sealed to the chip
 (`seal-keys`), a registry of verifiers built from the ring's anchors with the
-AMD chain of each family's product (`chip.sh`), the model's runtime and the
-recipe's first generation on server 1, the model's own door at the gate. A
+AMD chains of the products each family's machines stand on (`chip.sh`), the
+model's runtime and the recipe's first generation on server 1, the model's own
+door at the gate. A
 destroyed machine's kernel crashes (`sysrq c`); on EC2 it powers off at once
 (`sysrq o`), and EC2 terminates it. A listener is cut by the machine's own
 packet filter, every packet to it refused with a reset (`iptables`), as a

@@ -135,14 +135,12 @@ settle() {
   return 1
 }
 # unfit <machine>: why the ring cannot have the host of a machine on Azure:
-# its chip is of an AMD product the kit has no chain of; in the verifier's
-# words, its firmware is below AMD's floor or lacks a mitigation AMD names;
-# or it is of another AMD product than that of the run's other machine
-# there, and a registry of verifiers has one entry of a family (anchors.py).
+# its chip is of an AMD product the kit has no chain of; or in the verifier's
+# words, its firmware is below AMD's floor or lacks a mitigation AMD names.
 # Nothing, where it can. It fails, and says why, when the chip could not be
 # looked at.
 unfit() {
-  local m="$1" said other
+  local m="$1" said
   if ! said="$(look_at "$m")"; then
     echo "$said"
     case "$said" in *"no product this kit knows"*) return 0 ;; *) return 1 ;; esac
@@ -151,13 +149,6 @@ unfit() {
     echo "$said" | tr -s '\n ' '  ' | cut -c1-600
     case "$said" in *"TCB floor"* | *ALIAS_CHECK_COMPLETE* | *CURRENT_MIT_VECTOR*) return 0 ;; *) return 1 ;; esac
   fi
-  get "$m" product "$W/product.$m" || { echo "its AMD product is not known"; return 1; }
-  for other in "$W"/product.*; do
-    cmp -s "$other" "$W/product.$m" && continue
-    echo "it is of AMD's $(cat "$W/product.$m"), and ${other##*/product.} of $(cat "$other")"
-    rm "$W/product.$m"
-    return 0
-  done
 }
 # In ring the candidate of the move of turn 1 falls behind by its machine's
 # memory: the rule asks a server to have MIN_MEMORY free, and the run leaves
@@ -215,6 +206,7 @@ COPYFILE_DISABLE=1 tar --no-xattrs -czf "$BUILD/worker.tgz" -C "$ROOT/workers/ge
 cp "$ROOT/scripts/hardware-test/gcp-sev-snp/keybind-evidence/20260913T222343Z/kds-vcek-cert_chain.pem" "$BUILD/amd-milan-cert_chain.pem"
 cp "$ROOT/scripts/hardware-test/aws-sev-snp/evidence/20261029T164825Z/guest/amd-milan-vlek-cert_chain.pem" "$BUILD/amd-milan-vlek-cert_chain.pem"
 cp "$ROOT/internal/shared/tee/testdata/amd/kds-Genoa-cert_chain.pem" "$BUILD/amd-genoa-cert_chain.pem"
+cp "$ROOT/internal/shared/tee/testdata/amd/kds-Turin-cert_chain.pem" "$BUILD/amd-turin-cert_chain.pem"
 ( cd "$BUILD" && shasum -a 256 acp-bootstrap sagvd acpctl keygen worker.tgz amd-*.pem host/* ) > "$EVIDENCE/binaries.sha256"
 ( cd "$KIT" && shasum -a 256 -- *.sh *.py ../training-continuity/recipe.sh ../gcp-failover/common.sh ) > "$EVIDENCE/kit.sha256"
 
