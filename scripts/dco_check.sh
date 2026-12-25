@@ -30,6 +30,11 @@ RANGE="${1:-origin/main..HEAD}"
 SINCE="2026-10-14T00:00:00Z"
 FAILED=0
 CHECKED=0
+# A range that git cannot read fails the check: no commit was checked.
+if ! COMMITS=$(git rev-list --no-merges "$RANGE" --); then
+  echo "dco_check: FAIL — git cannot read the range $RANGE"
+  exit 1
+fi
 while IFS= read -r sha; do
   [ -n "$sha" ] || continue
   author_email=$(git log -1 --format='%ae' "$sha")
@@ -54,7 +59,7 @@ while IFS= read -r sha; do
     echo "  trailer(s): $(echo "$signoffs" | tr '\n' ';')"
     FAILED=1
   fi
-done < <(git rev-list --no-merges "$RANGE" 2>/dev/null || true)
+done <<< "$COMMITS"
 
 if [ "$FAILED" -ne 0 ]; then
   echo "dco_check: FAIL"

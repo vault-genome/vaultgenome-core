@@ -70,12 +70,11 @@ INCLUDE_GLOBS=(
   '*.sh'
 )
 
-# Build the file list once.
-FILES=()
-while IFS= read -r -d '' f; do
-  FILES+=("$f")
-done < <(
-  find . -type f \( \
+# Build the file list once. A list that could not be made, or a file that
+# could not be read, fails the check: it has not been checked.
+LIST="$(mktemp)"
+trap 'rm -f "$LIST"' EXIT
+if ! find . -type f \( \
        -name '*.go' -o -name '*.md' -o -name '*.yml' \
     -o -name '*.yaml' -o -name '*.proto' -o -name '*.sh' \
   \) \
@@ -87,17 +86,24 @@ done < <(
   -not -path './test/doctrine/*' \
   -not -path './docs/doctrine/terminology.md' \
   -not -name 'terminology_check.sh' \
-  -print0
-)
+  -print0 > "$LIST"
+then
+  echo "terminology_check: FAIL — the files to check could not be listed"
+  exit 1
+fi
 
-if [ "${#FILES[@]}" -eq 0 ]; then
+if [ ! -s "$LIST" ]; then
   echo "terminology_check: no in-scope files to check"
   echo "terminology_check: PASS"
   exit 0
 fi
 
 for pat in "${PATTERNS[@]}"; do
-  MATCHES=$(grep -nE "$pat" "${FILES[@]}" 2>/dev/null || true)
+  # grep says 1 for no match, and more for a file it could not read.
+  if ! MATCHES=$(xargs -0 sh -c 'grep -nE -e "$0" -- /dev/null "$@"; [ $? -le 1 ]' "$pat" < "$LIST"); then
+    echo "terminology_check: FAIL — the files could not be read for the pattern: $pat"
+    exit 1
+  fi
   if [ -n "$MATCHES" ]; then
     echo "terminology_check: deprecated term matched by pattern: $pat"
     echo "$MATCHES" | head -20

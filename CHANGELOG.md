@@ -1510,6 +1510,11 @@ given release can still open.
   would have been accepted. The binary now carries what AMD's revocation
   lists name, as it carries AMD's roots, and refuses such a chain with a
   route to AMD or without.
+- **A check that cannot read what it checks fails** (`scripts/`). The
+  terminology, licence header and records checks printed PASS where the
+  list of files could not be made, the first and the last also where a
+  file could not be read, and the sign-off check for a range of commits
+  git does not know. Each now fails and says so.
 
 ## [0.15.0] — 2026-11-29
 
