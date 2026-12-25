@@ -83,15 +83,15 @@ func stays(t *testing.T, asked func(string) int) {
 // puts a 2 before that name, and there the file is. It is still of its kind, which the
 // dialogs of Windows and macOS do not show.
 func TestWindowSaves(t *testing.T) {
-	const name, file = "Олег.vgpass", `{"name": "Олег"}`
+	const name, kind, file = "Олег", ".vgpass", `{"name": "Олег"}`
 	folder := t.TempDir()
 	home, asked := shows(t, fmt.Sprintf(`
 const a = document.createElement("a");
 a.href = URL.createObjectURL(new Blob([%q], {type: "application/json"}));
-a.download = %q; document.body.appendChild(a); a.click(); a.remove();`, file, name), "")
-	saves(t, windowOf(home), folder, "2")
+a.download = %q; document.body.appendChild(a); a.click(); a.remove();`, file, name+kind), "")
+	saves(t, windowOf(home), folder, "2", name)
 	require.Eventually(t, func() bool {
-		raw, err := os.ReadFile(filepath.Join(folder, "2"+name))
+		raw, err := os.ReadFile(filepath.Join(folder, "2"+name+kind))
 		return err == nil && string(raw) == file
 	}, time.Minute, 100*time.Millisecond, "the file is where the person said")
 	stays(t, asked)

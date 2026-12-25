@@ -34,7 +34,7 @@ func opens(app string) [][]string { return [][]string{{"gio", "open"}, {app}} }
 
 // By the keys a person has for it: the folder, and more, is written before the name
 // that stands there, and Return saves.
-func saves(t *testing.T, _ int, folder, before string) {
+func saves(t *testing.T, _ int, folder, before, _ string) {
 	t.Helper()
 	within, done := context.WithTimeout(context.Background(), time.Minute)
 	defer done()

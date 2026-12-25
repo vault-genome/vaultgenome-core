@@ -30,16 +30,18 @@ func runs(t *testing.T, app, home string, passes ...string) {
 func opens(app string) [][]string { return [][]string{{"/usr/bin/open", "-a", app}} }
 
 // By the keys a person has for it: the folder is asked for by its name, and Return
-// saves in it, under the name that stands there with what is written before it. The
-// dialog takes no Return while something covers it, such as the window in which the
-// folder was given, which is slow to go: it is pressed until the dialog is gone.
+// saves in it, under the name that stands there with what is written before it. What
+// else stands behind that name is taken away: a dialog that shows a file's kind lets a
+// person lose it. The dialog takes no Return while something covers it, such as the
+// window in which the folder was given, which is slow to go: it is pressed until the
+// dialog is gone.
 // What is there the window server says. Whoever runs the test must be let control
 // the computer (System Settings, Privacy & Security, Accessibility).
-func saves(t *testing.T, window int, folder, before string) {
+func saves(t *testing.T, window int, folder, before, name string) {
 	t.Helper()
 	within, done := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer done()
-	said, err := exec.CommandContext(within, "/usr/bin/osascript", "-l", "JavaScript", "-e", `function run([window, folder, before]) {
+	said, err := exec.CommandContext(within, "/usr/bin/osascript", "-l", "JavaScript", "-e", `function run([window, folder, before, name]) {
 	ObjC.import("CoreGraphics")
 	const shown = () => ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, 0)))
 		.filter(w => w.kCGWindowOwnerPID == window).length
@@ -54,12 +56,14 @@ func saves(t *testing.T, window int, folder, before string) {
 	delay(2)
 	person.keyCode(123, {using: "command down"}) // to the beginning of the name
 	person.keystroke(before)
+	for (const _ of name) person.keyCode(124) // over its letters
+	person.keystroke("k", {using: "control down"}) // and what is behind them goes
 	do {
 		delay(1)
 		person.keystroke("\r")
 		delay(1)
 	} while (shown() > 1)
-}`, strconv.Itoa(window), folder, before).CombinedOutput()
+}`, strconv.Itoa(window), folder, before, name).CombinedOutput()
 	require.NoError(t, err, "%s", said)
 }
 

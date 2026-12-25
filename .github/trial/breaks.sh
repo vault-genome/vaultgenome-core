@@ -17,7 +17,7 @@ watched() {
 
 # try NAME OLD NEW: the source with NEW in the place of OLD, which is there once. The test is TEST, or TestWindow. TRIES
 # is for a break that shows only when two things meet. A test of saving that fails for want of the system's dialog has
-# caught nothing: it is to say that the file is not there.
+# caught nothing: it is to say that the file is not there, or that the dialog, which is, does not have its name.
 try() {
   n=$((n + 1))
   [ $((n % of)) = $((part % of)) ] || return 0
@@ -32,18 +32,19 @@ try() {
     echo "NOT BUILT: $1"
     bad=$((bad + 1))
   else
-    local i caught="" says=.
-    [ "${TEST:-}" != TestWindowSaves ] || says="the file is where the person said"
+    local i caught="" says=. how
+    [ "${TEST:-}" != TestWindowSaves ] || says="the file is where the person said|the dialog has the file's name"
     for i in $(seq "${TRIES:-1}"); do
       if ! watched "${TEST:-TestWindow}" > "$RUNNER_TEMP/watched.log" 2>&1 &&
-        grep -q "$says" "$RUNNER_TEMP/watched.log"; then caught=yes; fi
+        grep -qE "$says" "$RUNNER_TEMP/watched.log"; then caught=yes; fi
       ends
       [ -z "$caught" ] || break
     done
+    how="$(grep -E 'Messages:|Error Trace:|panic:' "$RUNNER_TEMP/watched.log" | sed -E 's/.*(window_[a-z_]*test\.go:[0-9]+|Messages:|panic:)/\1/' | tr -s ' \t' ' ' | tr '\n' ' ')"
     if [ -n "$caught" ]; then
-      echo "caught: $1 (try $i): $(grep -E 'Messages:|Error Trace:|panic:' "$RUNNER_TEMP/watched.log" | sed -E 's/.*(window_[a-z_]*test\.go:[0-9]+|Messages:|panic:)/\1/' | tr -s ' \t' ' ' | tr '\n' ' ')"
+      echo "caught: $1 (try $i): $how"
     else
-      echo "NOT CAUGHT: $1"
+      echo "NOT CAUGHT: $1: $how"
       bad=$((bad + 1))
     fi
   fi
