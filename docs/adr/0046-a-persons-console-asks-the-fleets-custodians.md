@@ -157,6 +157,10 @@ person installs it, run and watched from outside, on every change and at
 every release (`.github/workflows/apps.yml`): a disk image, an installer
 that asks for no administrator, a Debian package.
 
+A file the page gives a person is saved by the system's dialog. Windows and
+macOS hide a file's kind: there it keeps it, whatever the person calls the
+file.
+
 The window has its engine ask no address but the program's for a page. On
 Windows two things the engine sends to Microsoft by itself are off: the
 addresses and files its SmartScreen looks up, and its crash dumps. No

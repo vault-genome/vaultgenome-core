@@ -23,10 +23,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {system: macos, nth: 1, runner: macos-26-intel, prepare: nothing, programs: "vgconsole-darwin-arm64 vgconsole-darwin-amd64"}
-          - {system: macos, nth: 2, runner: macos-26-intel, prepare: restart, programs: "vgconsole-darwin-arm64 vgconsole-darwin-amd64"}
-          - {system: macos, nth: 3, runner: macos-26-intel, prepare: warm, programs: "vgconsole-darwin-arm64 vgconsole-darwin-amd64"}
-          - {system: macos, nth: 4, runner: macos-15-intel, prepare: nothing, programs: "vgconsole-darwin-arm64 vgconsole-darwin-amd64"}
+          - {system: windows, nth: 1, runner: windows-2025, prepare: nothing, programs: "vgconsole-windows-amd64.exe vgconsole-windows-arm64.exe"}
+          - {system: macos, nth: 1, runner: macos-15-intel, prepare: nothing, programs: "vgconsole-darwin-arm64 vgconsole-darwin-amd64"}
+          - {system: linux, nth: 1, runner: ubuntu-22.04, prepare: nothing, programs: "vgconsole-linux-amd64"}
     defaults:
       run:
         shell: bash
@@ -192,9 +191,9 @@ jobs:
         include:
           - {system: linux, runner: ubuntu-22.04, part: 1, of: 2, programs: "vgconsole-linux-amd64"}
           - {system: linux, runner: ubuntu-22.04, part: 2, of: 2, programs: "vgconsole-linux-amd64"}
-          - {system: macos, runner: macos-26-intel, part: 1, of: 3, programs: "vgconsole-darwin-arm64 vgconsole-darwin-amd64"}
-          - {system: macos, runner: macos-26-intel, part: 2, of: 3, programs: "vgconsole-darwin-arm64 vgconsole-darwin-amd64"}
-          - {system: macos, runner: macos-26-intel, part: 3, of: 3, programs: "vgconsole-darwin-arm64 vgconsole-darwin-amd64"}
+          - {system: macos, runner: macos-15-intel, part: 1, of: 3, programs: "vgconsole-darwin-arm64 vgconsole-darwin-amd64"}
+          - {system: macos, runner: macos-15-intel, part: 2, of: 3, programs: "vgconsole-darwin-arm64 vgconsole-darwin-amd64"}
+          - {system: macos, runner: macos-15-intel, part: 3, of: 3, programs: "vgconsole-darwin-arm64 vgconsole-darwin-amd64"}
           - {system: windows, runner: windows-2025, part: 1, of: 4, programs: "vgconsole-windows-amd64.exe vgconsole-windows-arm64.exe"}
           - {system: windows, runner: windows-2025, part: 2, of: 4, programs: "vgconsole-windows-amd64.exe vgconsole-windows-arm64.exe"}
           - {system: windows, runner: windows-2025, part: 3, of: 4, programs: "vgconsole-windows-amd64.exe vgconsole-windows-arm64.exe"}

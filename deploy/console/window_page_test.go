@@ -20,9 +20,10 @@ import (
 
 // shows opens the application with a page of the test's that runs that script. A
 // program runs in home already, as the next one hears, and this is its page: the
-// address it says goes on there while it is itself still being loaded. asked is how
-// often the window, or the page, came for something.
-func shows(t *testing.T, script string) (home string, asked func(path string) int) {
+// address it says goes on there while it is itself still being loaded. Its /away
+// sends whoever comes to another address. asked is how often the window, or the page,
+// came for something.
+func shows(t *testing.T, script, away string) (home string, asked func(path string) int) {
 	t.Helper()
 	app := os.Getenv("VG_APP")
 	require.NotEmpty(t, app, "VG_APP names the application")
@@ -34,6 +35,8 @@ func shows(t *testing.T, script string) (home string, asked func(path string) in
 		mu.Unlock()
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		switch r.URL.Path {
+		case "/away":
+			http.Redirect(w, r, away, http.StatusFound)
 		case "/":
 			// An engine may look at nothing before some kilobytes have come.
 			_, _ = fmt.Fprintf(w, `<!doctype html><title>Vault Genome</title><!--%8192s--><script>location.assign("/page")</script>`, "")
@@ -84,7 +87,7 @@ func TestWindowSaves(t *testing.T) {
 	home, asked := shows(t, fmt.Sprintf(`
 const a = document.createElement("a");
 a.href = URL.createObjectURL(new Blob([%q], {type: "application/json"}));
-a.download = %q; document.body.appendChild(a); a.click(); a.remove();`, file, name))
+a.download = %q; document.body.appendChild(a); a.click(); a.remove();`, file, name), "")
 	saves(t, windowOf(home), folder, "2")
 	require.Eventually(t, func() bool {
 		raw, err := os.ReadFile(filepath.Join(folder, "2"+name))
@@ -94,9 +97,9 @@ a.download = %q; document.body.appendChild(a); a.click(); a.remove();`, file, na
 }
 
 // Nothing but the program's page is shown, neither in its place nor beside it, and
-// no other address so much as hears of it. An engine that asks for a page before it
-// knows whether it is to be shown does so now and then: the page goes there again and
-// again.
+// no other address so much as hears of it, in whatever way the page goes there. An
+// engine may ask for a page before it knows whether it is to be shown, and does so now
+// and then: the page goes each way twenty times.
 func TestWindowShowsNothingElse(t *testing.T) {
 	var mu sync.Mutex
 	var elsewhere []string
@@ -107,8 +110,16 @@ func TestWindowShowsNothingElse(t *testing.T) {
 	}))
 	t.Cleanup(other.Close)
 	_, asked := shows(t, fmt.Sprintf(`
-open(%q);
-for (let i = 0; i < 40; i++) setTimeout(() => location.assign([%q, "about:blank"][i %% 2]), 50 * i);`, other.URL+"/beside", other.URL+"/instead"))
+const there = %q, made = (what, is) => document.body.appendChild(Object.assign(document.createElement(what), is));
+const ways = [
+	() => open(there + "/beside"),
+	() => location.assign(there + "/instead"),
+	() => location.assign("/away"),
+	() => location.assign("about:blank"),
+	() => made("a", {href: there + "/given", download: "it"}).click(),
+	() => made("form", {action: there + "/sent", method: "post"}).submit(),
+];
+for (let i = 0; i < 20 * ways.length; i++) setTimeout(ways[i %% ways.length], 50 * i);`, other.URL), other.URL+"/away")
 	stays(t, asked)
 	mu.Lock()
 	defer mu.Unlock()

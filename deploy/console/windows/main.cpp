@@ -23,6 +23,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 using Microsoft::WRL::Callback;
@@ -384,16 +385,16 @@ class Console {
   /// Asks where the file goes. It stays of its kind, whatever the person calls it: Windows hides the kinds it knows, and
   /// a pass that has lost its own opens on no double click.
   void save() {
-    wchar_t* named = nullptr;
-    saving_->get_ResultFilePath(&named);
-    const std::wstring name = PathFindFileNameW(named), kind = PathFindExtensionW(named), all = L"*" + kind;
-    CoTaskMemFree(named);
+    wchar_t* path = nullptr;
+    std::wstring name;  // none if the engine is gone already
+    if (SUCCEEDED(saving_->get_ResultFilePath(&path))) name = PathFindFileNameW(path);
+    CoTaskMemFree(std::exchange(path, nullptr));
+    const std::wstring kind = PathFindExtensionW(name.c_str()), all = L"*" + kind;
     SHFILEINFOW known{};
     SHGetFileInfoW(name.c_str(), FILE_ATTRIBUTE_NORMAL, &known, sizeof known, SHGFI_TYPENAME | SHGFI_USEFILEATTRIBUTES);
     const COMDLG_FILTERSPEC type{known.szTypeName, all.c_str()};
     ComPtr<IFileSaveDialog> dialog;
     ComPtr<IShellItem> chosen;
-    wchar_t* path = nullptr;
     const bool there = SUCCEEDED(CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&dialog))) &&
                        SUCCEEDED(dialog->SetFileTypes(1, &type)) &&
                        SUCCEEDED(dialog->SetDefaultExtension(kind.empty() ? L"" : kind.c_str() + 1)) &&
@@ -439,10 +440,9 @@ class Console {
     if (!web_) return engine();
     began_ = GetTickCount64();
     page_.clear();
-    HANDLE itsInput, input, output, itsOutput;
-    CreatePipe(&itsInput, &input, nullptr, 0);
-    CreatePipe(&output, &itsOutput, nullptr, 0);
-    const bool ran = run(L" --window", itsInput, itsOutput);
+    HANDLE itsInput = nullptr, input = nullptr, output = nullptr, itsOutput = nullptr;
+    const bool ran = CreatePipe(&itsInput, &input, nullptr, 0) && CreatePipe(&output, &itsOutput, nullptr, 0) &&
+                     run(L" --window", itsInput, itsOutput);
     CloseHandle(itsInput);
     CloseHandle(itsOutput);
     if (held_) CloseHandle(held_);
