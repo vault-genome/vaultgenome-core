@@ -889,6 +889,15 @@ given release can still open.
   scripts, modes and `check.sh`; every machine and rule it makes it
   removes, on the record, and should the runner go down first each cloud
   ends the run's machines by itself (`VG_MAX_RUN`).
+- **A person's console asks the fleet's custodians: a decision, proposed**
+  (ADR 0046, which amends ADR 0039). Under a fleet there is no one server
+  to ask. Each machine that keeps the fleet's keys answers a person's
+  console at a listener of its own, with what it knows signed under its
+  key; the console puts the answers together on that person's computer and
+  shows what as many custodians say as give a key back. The stop of
+  everything is one signature of the operator's there, brought to every
+  machine. The application has a window of its own beside the browser's
+  page.
 
 ### Changed
 
