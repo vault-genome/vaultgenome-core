@@ -995,6 +995,15 @@ given release can still open.
   made worse was not ready, and each press on every custodian's log. The
   integration drill of a stop before an alarm and its lift presses at the
   same program (`TestLiveRing_TheStopBeforeAnAlarmAndItsLift`).
+- **`acpctl failover issue --after` signs the next policy of a running
+  fleet** (`cmd/acpctl`; ADR 0044, decision 2). `--after` names the policy
+  before it, `--after-turn` the turn the ring is in, and `--fleet-primary`
+  the server it is on. The three go together and none has a default: the
+  operator reads the turn and the server in a custodian's report
+  (`ring.turn`, `ring.primary`), and every machine holds what was signed to
+  what it knows itself. `failover verify` says which ring a policy goes on
+  with, in which turn and on which server. Guide 07 says what a report's
+  `ring` holds.
 
 ### Changed
 

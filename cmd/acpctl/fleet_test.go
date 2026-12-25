@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -54,7 +55,8 @@ func hardwareIdentity(t *testing.T, dir, name string, kind tee.Provider) string 
 // The operator's flow with a fleet: each server's own identity file, where
 // it is reached, where it stands and what it is called; the policy signed
 // is v5, it names no standby and no sentinel of its own, and `failover
-// verify` says where the ring starts and what pins every server.
+// verify` says where the ring starts and what pins every server. The policy
+// after it goes on with the same ring.
 func TestFailover_IssueVerifyWithAFleet(t *testing.T) {
 	dir := t.TempDir()
 	opSeed, opPub := filepath.Join(dir, "operator.seed"), filepath.Join(dir, "operator.pem")
@@ -152,6 +154,50 @@ func TestFailover_IssueVerifyWithAFleet(t *testing.T) {
 		Weights:   &failover.Weights{Copy: 25, Answer: 25, Headroom: 25, Processor: 25},
 		Resources: &failover.Resources{MinProcessors: 8, MinMemoryBytes: 34359738368, MinBundleRoomBytes: 107374182400, MinAccelerators: 1}}, p.Fleet.Rule)
 
+	// The next policy, for the ring that goes round under this one: it is in
+	// turn 3, on server 1 as the next policy's order has it. A server is taken
+	// out of the fleet and another in.
+	before := filepath.Join(dir, "before.json")
+	raw, err = os.ReadFile(policy)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(before, raw, 0o644))
+	serverIDs["d"] = fleetIdentity(t, dir, "d", 4)
+	changed := append([]string{"--fleet-server", server("c", "cloud-3"), "--fleet-server", server("b", "cloud-2"), "--fleet-server", server("d", "cloud-4")}, custody...)
+	next := func(extra ...string) []string {
+		return append(append([]string{"issue", "--key", opSeed, "--kid", "operator-1", "--serial", "10", "--heartbeat-timeout", "90s", "--out", policy}, changed...), extra...)
+	}
+	code, stdout, stderr = runCmd(failoverRun, next("--after", before, "--after-turn", "3", "--fleet-primary", "1")...)
+	require.Equal(t, 0, code, stderr)
+	require.Contains(t, stdout, "serial 10 written to "+policy+": a fleet of 3 servers, the ring going on in turn 3 on server 1 (c), its keys")
+	digest := hex.EncodeToString(p.Digest())
+	p, _ = read()
+	require.Equal(t, &failover.GoesOn{PolicySerial: 9, PolicySHA256: digest, Turn: 3}, p.Fleet.GoesOn)
+	code, stdout, stderr = runCmd(failoverRun, "verify", "--in", policy, "--pubkey", opPub, "--kid", "operator-1")
+	require.Equal(t, 0, code, stderr)
+	require.Contains(t, stdout, "fleet:            3 servers in 3 places; the ring that began under policy serial 9 ("+digest[:12]+") goes on in turn 3, on server 1 (c); the custodians choose each move")
+	otherSeed := filepath.Join(dir, "other.seed")
+	code, _, stderr = runStop("keygen", "-out", otherSeed, "-pub", filepath.Join(dir, "other.pem"))
+	require.Equal(t, 0, code, stderr)
+	for name, tc := range map[string]struct {
+		args []string
+		code int
+		want string
+	}{
+		"the turn not said":            {next("--after", before, "--fleet-primary", "1"), 2, "--after, --after-turn and --fleet-primary go together"},
+		"the server not said":          {next("--after", before, "--after-turn", "0"), 2, "--after, --after-turn and --fleet-primary go together"},
+		"a turn after nothing":         {next("--after-turn", "0", "--fleet-primary", "1"), 2, "--after, --after-turn and --fleet-primary go together"},
+		"no fleet":                     {with("--after", before, "--after-turn", "0"), 2, "--after and --after-turn go with the fleet"},
+		"no such policy":               {next("--after", filepath.Join(dir, "none.json"), "--after-turn", "0", "--fleet-primary", "1"), 1, "--after: open "},
+		"an empty name for it":         {next("--after", "", "--after-turn", "0", "--fleet-primary", "1"), 1, "--after: open "},
+		"signed under another key":     {next("--after", before, "--after-turn", "3", "--fleet-primary", "1", "--key", otherSeed), 1, "--after: failover: "},
+		"a server the ring is not on":  {next("--after", before, "--after-turn", "3", "--fleet-primary", "3"), 1, "--after: failover: the ring cannot be on server 3 (d)"},
+		"a serial that is not a later": {next("--after", before, "--after-turn", "3", "--fleet-primary", "1", "--serial", "9"), 1, "policy serial 9 is not after serial 9"},
+	} {
+		code, _, stderr := runCmd(failoverRun, tc.args...)
+		require.Equal(t, tc.code, code, "%s: %s", name, stderr)
+		require.Contains(t, stderr, tc.want, name)
+	}
+
 	// Servers on hardware, each pinned as its family lets it be: a chip
 	// where the report names one, with a floor under its firmware, and the
 	// provider on EC2.
@@ -203,7 +249,7 @@ func TestFailover_IssueVerifyWithAFleet(t *testing.T) {
 		"a wait longer than a statement may be old": {with(append(append([]string{}, both...), "--fleet-answer", "2m")...), 1, "no longer than a statement may be old"},
 		"the wait for an answer and no fleet":       {with(append(append([]string{}, standby...), "--fleet-answer", "3s")...), 2, "go with the fleet"},
 		"the ring starts past the end":              {with(append(append([]string{}, both...), "--fleet-primary", "4")...), 1, "fleet.primary 4"},
-		"the ring starts past every fleet":          {with(append(append([]string{}, both...), "--fleet-primary", "4294967297")...), 2, "--fleet-primary 4294967297: the ring starts on one of the fleet's servers, and a fleet is at most 255"},
+		"the ring starts past every fleet":          {with(append(append([]string{}, both...), "--fleet-primary", "4294967297")...), 2, "--fleet-primary 4294967297: the ring is on one of the fleet's servers, and a fleet is at most 255"},
 		"three weights":                             {with(append(append([]string{}, both...), "--fleet-weights", "50,25,25")...), 2, "four numbers that add to 100"},
 		"a weight that is no number":                {with(append(append([]string{}, both...), "--fleet-weights", "40,20,20,x")...), 2, "is not a number"},
 		"weights of ninety":                         {with(append(append([]string{}, both...), "--fleet-weights", "40,20,20,10")...), 1, "the weights add to 100"},

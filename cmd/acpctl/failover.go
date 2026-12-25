@@ -75,7 +75,9 @@ func failoverIssueCmd(args []string, stdout, stderr io.Writer) int {
 		lost      = fs.Duration("lost-after", 0, "With --custodian: how long a custodian goes without an answer of another before it holds it lost, and the others can replace it from the reserve (default 5m). Shorter, and a break in the network between two custodians is taken for a loss; longer, and the set stands a custodian short for that much longer")
 	)
 	var rule fleetRule
-	fleetPrimary := fs.Uint("fleet-primary", 0, "With --fleet-server: the index of the server the ring starts on (default 1)")
+	fleetPrimary := fs.Uint("fleet-primary", 0, "With --fleet-server: the index of the server the ring starts on (default 1), or, with --after, of the one it is on")
+	after := fs.String("after", "", "With --fleet-server: the policy before this one, a `file`, for a ring that goes on under this one: the machines keep what they hold, and the turns are counted on. Say with it where the ring is, as a custodian's report has it (sagvd failover -report): --after-turn and --fleet-primary. Without it a ring begins in turn 0, and a custodian whose log has one refuses the policy")
+	afterTurn := fs.Uint64("after-turn", 0, "With --after: the turn the ring is in")
 	fs.DurationVar(&rule.fresh, "fleet-fresh", 0, "With --fleet-server: how old a server's statement may be when a custodian chooses by it (default 1m)")
 	fs.DurationVar(&rule.lag, "fleet-lag", 0, "With --fleet-server: how far behind the newest generation a server's copy may be (default 2m)")
 	fs.DurationVar(&rule.answer, "fleet-answer", 0, "With --fleet-server: how long a custodian waits for a server's statement when it asks at a trigger; a server that has not answered by then is not chosen on that trigger (default 5s)")
@@ -99,7 +101,15 @@ func failoverIssueCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "acpctl failover issue: %v\n", err)
 		return 2
 	}
+	given := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
 	switch {
+	case (given["after"] || given["after-turn"]) && fleet == nil:
+		fmt.Fprintln(stderr, "acpctl failover issue: --after and --after-turn go with the fleet: pass --fleet-server for each server")
+		return 2
+	case given["after"] != given["after-turn"] || given["after"] && !given["fleet-primary"]:
+		fmt.Fprintln(stderr, "acpctl failover issue: --after, --after-turn and --fleet-primary go together: the policy before this one, the turn the ring is in and the server it is on (ring.turn and ring.primary of a custodian's report)")
+		return 2
 	case fleet != nil && (*sentinelPub != "" || *arming != "" || *kind != "" || *endpoint != "" || len(measurements) != 0 || *standbySentinelPub != "" ||
 		len(standbySentinelMeasurements) != 0 || *standbySentinelAttestor != "" || *primaryKind != "" || len(primaryMeasurements) != 0 || *primaryPub != ""):
 		fmt.Fprintln(stderr, "acpctl failover issue: a policy with a fleet names no sentinel, no standby and no primary of its own (--sentinel-pub, --sentinel-arming, --standby-…, --primary-…): each server's sentinel, measurement and pin are in its --fleet-server")
@@ -203,6 +213,19 @@ func failoverIssueCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	if fleet != nil {
 		policy.Fleet = fleet
+		if given["after"] {
+			raw, err := os.ReadFile(*after)
+			if err == nil {
+				var before failover.Policy
+				if before, err = failover.Parse(raw, key.Public(), *kid); err == nil {
+					err = policy.GoOn(before, *afterTurn)
+				}
+			}
+			if err != nil {
+				fmt.Fprintf(stderr, "acpctl failover issue: --after: %v\n", err)
+				return 1
+			}
+		}
 	} else {
 		policy.SentinelPublicKey, policy.SentinelAlg, policy.SentinelArming = spub.Bytes, crypto.RecordAlg(spub.Suite), strings.ToLower(*arming)
 		policy.Primary = primary
@@ -230,8 +253,12 @@ func failoverIssueCmd(args []string, stdout, stderr io.Writer) int {
 		held = fmt.Sprintf(", its keys with %d custodians of whom any %d release one (a reserve of %d)", len(c.Custodians), c.Threshold, len(c.Reserve))
 	}
 	if start, ok := p.FleetServer(fleetStart(p)); ok {
-		fmt.Fprintf(stdout, "failover policy serial %d written to %s: a fleet of %d servers, the ring starting on server %d (%s)%s, until %s\n",
-			p.Serial, *out, len(p.Fleet.Servers), start.Index, start.Label, held, p.NotAfter.Format(time.RFC3339))
+		ring := "starting"
+		if p.Fleet.GoesOn != nil {
+			ring = fmt.Sprintf("going on in turn %d", p.RingFrom())
+		}
+		fmt.Fprintf(stdout, "failover policy serial %d written to %s: a fleet of %d servers, the ring %s on server %d (%s)%s, until %s\n",
+			p.Serial, *out, len(p.Fleet.Servers), ring, start.Index, start.Label, held, p.NotAfter.Format(time.RFC3339))
 		return 0
 	}
 	armed := ""
@@ -243,8 +270,8 @@ func failoverIssueCmd(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// fleetStart is the index of the server a policy's ring starts on; 0 for
-// a policy with no fleet.
+// fleetStart is the index of the server a policy's ring starts on, or is on
+// when it goes on; 0 for a policy with no fleet.
 func fleetStart(p failover.Policy) uint32 {
 	if p.Fleet == nil {
 		return 0
@@ -313,7 +340,11 @@ func failoverVerifyCmd(args []string, stdout, stderr io.Writer) int {
 			places[s.Place] = true
 		}
 		start, _ := p.FleetServer(f.Primary)
-		fmt.Fprintf(stdout, "  fleet:            %d servers in %d places; the ring starts on server %d (%s); the custodians choose each move, and one server goes on a turn (ADR 0044)\n", len(f.Servers), len(places), start.Index, start.Label)
+		ring := fmt.Sprintf("the ring starts on server %d (%s)", start.Index, start.Label)
+		if began := p.RingBegan(); f.GoesOn != nil {
+			ring = fmt.Sprintf("the ring that began under policy serial %d (%.12s) goes on in turn %d, on server %d (%s)", began.Serial, began.SHA256, p.RingFrom(), start.Index, start.Label)
+		}
+		fmt.Fprintf(stdout, "  fleet:            %d servers in %d places; %s; the custodians choose each move, and one server goes on a turn (ADR 0044)\n", len(f.Servers), len(places), ring)
 		for _, s := range f.Servers {
 			fmt.Fprintf(stdout, "    server %d:       %s\n", s.Index, describeFleetServer(s))
 		}

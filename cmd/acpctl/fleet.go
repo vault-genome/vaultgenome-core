@@ -161,7 +161,7 @@ func fleetFromFlags(servers []string, primary uint, rule fleetRule) (*failover.F
 	// number as a uint32, so a number past every fleet is refused here, as
 	// given, before it is narrowed.
 	if primary > failover.MaxFleetServers {
-		return nil, fmt.Errorf("--fleet-primary %d: the ring starts on one of the fleet's servers, and a fleet is at most %d", primary, failover.MaxFleetServers)
+		return nil, fmt.Errorf("--fleet-primary %d: the ring is on one of the fleet's servers, and a fleet is at most %d", primary, failover.MaxFleetServers)
 	}
 	f := &failover.Fleet{
 		Primary: uint32(primary),
